@@ -205,10 +205,10 @@ export function EntryFilesDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || !dirty(selected)}
+						busy={busy}
+						disabled={!dirty(selected)}
 						onClick={save}
 					>
-						{busy && <Spinner size={12} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -284,7 +284,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="upload"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFiles}
 							>
 								{t("agentPages.files.uploadFiles")}
@@ -292,7 +292,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="folderPlus"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFolder}
 							>
 								{t("agentPages.files.uploadFolder")}

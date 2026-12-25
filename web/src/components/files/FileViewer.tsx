@@ -633,7 +633,7 @@ export function FileViewer({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={saving}
+						pending={saving}
 						onClick={() => discardDraft(key)}
 					>
 						{t("files.viewer.discard")}
@@ -643,7 +643,8 @@ export function FileViewer({
 					<Button
 						size="sm"
 						variant="primary"
-						disabled={!dirty || saving}
+						pending={saving}
+						disabled={!dirty}
 						onClick={() => void save(false)}
 						title={t("editor.saveHint")}
 					>

@@ -18,7 +18,6 @@ import {
 	ErrorText,
 	Select,
 	type SelectOption,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
@@ -109,8 +108,9 @@ export function ProfileManageDialog({
 						variant="danger"
 						icon="trash"
 						className="mr-auto"
-						disabled={!!held || busy}
-						title={held ? t("browserProfiles.deleteHeld") : undefined}
+						pending={busy}
+						disabled={!!held}
+						disabledReason={t("browserProfiles.deleteHeld")}
 						onClick={() => void remove()}
 					>
 						{t("common.delete")}
@@ -122,9 +122,9 @@ export function ProfileManageDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
+						busy={update.isPending}
 						disabled={!valid || busy}
 					>
-						{update.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>

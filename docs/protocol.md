@@ -65,7 +65,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`term.watch`|`WsClientTermWatch{threadId, on}`|C→S。须先 `sub`（否则 `error{code:"not_subscribed"}`）。`terminal_output` 只发给开启的连接，线上仍是普通 `frame` 消息；`terminal_opened / exit / closed` 照常广播|
 |`term.lagged`|`WsServerTermLagged{threadId}`|S→C。本连接待发超过 1MiB 时丢弃 `terminal_output`、关闭该连接的 `term.watch` 并发送（不断开连接）；或收到 orbd 的 `terminal.gap` 时发给全部开启者（不改开关）。客户端以 `terminal_list` + `terminal_snapshot` 重同步后重新 `term.watch{on:true}`|
 |`term.resized`|`WsServerTermResized{threadId, terminalId, cols, rows}`|S→C。某连接的 `terminal_resize` 入队后发给该线程全部订阅者（含发起方）；omp 自身不为 resize 发帧|
-|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（开着 dev server 的 orb 仍能冻结）|
+|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（保活只看终端里有没有程序在跑，见「终端里的程序与休眠」）|
 
 终端恢复的权威是 omp：`terminal_snapshot` 先 flush，此前发出的 `terminal_output` 的 `seq` 都 ≤ 快照 `seq` 且已含在 `data` 中；`seq` = 累计输出字符数；回滚 256K 字符。客户端规则：`start = seq − data.length`；`seq ≤ lastSeq` 丢弃；`start = lastSeq` 全写；`start < lastSeq` 写 `data[lastSeq−start:]`；`start > lastSeq` 视为缺口并重同步。
 
@@ -225,13 +225,13 @@ orb 停机（`stopped`）时，文件面板只读浏览文件，不唤醒 orb。
   - 10s 无人认领回 503 `provider_unavailable`；认领后 60s 未回应回 504 `orbd_timeout`。
   - `roots` 的工作目录候选依次为线程 `cwd`、`/home/user/workspace/repo`、`/home/user/workspace`，取第一个存在的目录，都不存在时为 `$HOME`。
 - **provider 侧的共同规则**（docker 与 firecracker 驱动）：
-  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`。
+  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`；此时索引里没有的路径回 409 `offline_incomplete`（没读到，不代表不存在）。
   - 建索引期间所有操作回 503 `offline_indexing`（`Retry-After: 2`，message 带已扫描条数）。
   - `$HOME/.oryn` 不进索引，直接访问回 403 `protected_path`。符号链接在索引内解析，越出 `$HOME` 回 403 `outside_home`。
   - `read` 支持单区间 Range。`stat` 读前 8KiB 判定 `text`。
 - **docker provider**：
   - 只服务 `exited` / `created` 的容器，否则回 409 `orb_not_stopped`。缓存键是容器 `Id` + `State.FinishedAt`。
-  - 以 `docker cp <orb>:/home/user -` 读一遍 tar 头建立索引，内容丢弃。实测 950MB / 2.9 万个文件约 9s。
+  - 以 `docker cp` 的 tar 流建立索引，内容丢弃：先读 `/home/user/workspace`，再读整个 `/home/user`，每次至多读 2 GiB（docker 按名字顺序给出文件，先读代码才不会被 `.cache` 之类的大目录用完预算）。实测 950MB / 2.9 万个文件约 9s。
   - `read` 对单个文件再执行一次 `docker cp`。
 - **firecracker provider**：
   - firecracker 进程仍在（运行或冻结）时回 409 `orb_not_stopped`。缓存键是基础盘 id + 可写盘 `disk.ext4` 的大小与修改时间 + 磁盘代数。
@@ -1216,7 +1216,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 - `Thread` 新增可选：`kind: ThreadKind`（省略 = `work`）、`spaceId`、`shippedAt`、`schedule: ThreadScheduleSummary{enabled, nextRunAt?}`（该线程的线程内定时）、`scheduleRun: ThreadScheduleRun{scheduleId, run}`（由 `new_thread` 定时第 `run` 次运行创建）。随 `index` / `index.patch` / `thread.snapshot` 到达。
 - `CreateThreadRequest.spaceId`（未给 `projectId` 时取 Space 的项目）；`ThreadPatch.spaceId`（空串 = 移出，只对 `work`）、`ThreadPatch.shipped`（`true` 记 `shippedAt` 并归档；`false` 清除）。`listThreads` 新增 `kind`（`work | space | assistant | all`，缺省 `work`）与 `space`。
 - `Orb.coordinator`（协调 orb 为 true，否则省略）。
-- `Space{id, name(1–100), goal(≤2000), projectId?, threadId, createdAt, updatedAt, archivedAt?}`；`SpaceCreate{name, goal?, projectId?}`；`SpacePatch{name?, goal?, projectId?(空串 = 无项目), archived?}`；`SpaceProgress{days: SpaceProgressDay{date, shipped, archived, open}[]}`。
+- `Space{id, name(1–100), goal(≤2000), icon?, projectId?, threadId, createdAt, updatedAt, archivedAt?}`（`icon` 同项目图标：单个字形 ≤16 字节，没有时由 Space 内首个带卡片图标的自动标题填入一次）；`SpaceCreate{name, goal?, icon?, projectId?}`；`SpacePatch{name?, goal?, icon?(空串 = 清除), projectId?(空串 = 无项目), archived?}`；`SpaceProgress{days: SpaceProgressDay{date, shipped, archived, open}[]}`。
 - `ScheduleInput`（创建 / 替换 / 预览共用）与 `Schedule`、`ScheduleRun`：字段与规则见规格里的 `ScheduleInput` 描述。`Schedule.openRuns` = 未结束的运行数；`thread` 模式下 `overlap` 恒为 `skip`、`keepLast` 恒为 5。`ScheduleRun.threadId` 在 `new_thread` 模式建出线程前省略。
 - `ScheduleInput.role?` / `Schedule.role?`（0044）：仅 `new_thread`，每次运行的新线程以该 omp 模型 role 开场（同 `CreateThreadRequest.role`，首条提示词前先发 `oryn_select_model{role}`）；与 `model` 互斥（同给 → 400 `invalid_schedule`），都省略 = omp 的默认模型（不写模型来源记录，与显式 `role: "default"` 不同）。网页端定时对话框用首页的 role 胶囊选：原定义两者都没有且没换过对象时保存仍都不写，显式的 `default` 原样带回。CLI `oryn schedule add|update --role`，全局助手的 `set_schedule` 同样接受 `role`。
 - `CoordinatorStatus{available, reason?, ompVersion?, sandbox?: CoordinatorSandbox{landlockAbi, network: namespace|port, pidNamespace, ipcScope, uid, seccomp}}`；`sandbox` 只在协调宿主至少成功启动过一次后出现。
@@ -2310,12 +2310,12 @@ firecracker:
   disk_gb: 40
   uid_base: 200000
   network: { cidr: "172.31.0.0/16", host_addr: "172.31.255.1", dns: ["1.1.1.1", "1.0.0.1"] }
-  limits: { max_vms: 8, max_memory_mb: 32768 }
+  limits: { max_vms: 0, max_memory_mb: 0 }   # 0 = 不限台数 / 宿主物理内存（至少 32768）
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
 
-只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 1 与槽位数（16320）之间、`limits.max_memory_mb ≥ 1`；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
+只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 0（不限台数）与槽位数（16320）之间、`limits.max_memory_mb ≥ 0`（0 = 宿主物理内存，至少 32768）；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
 
 ### fcguest（Firecracker 宿主 ↔ guest，`internal/fcguest`）
 
@@ -3504,7 +3504,7 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 状态迁移：`prepared → transferring → activating → succeeded | failed | canceled`。部署意图（`repo`、`root`、`source`、`set_public`）只记在 `box_deploys` 行上，激活成功的事务里才写到 `box_apps` 与 `box_releases`。
 
 1. **`prepared`**：`PrepareDeploy` 等待 box 就绪且上报 `box` 特性（至多 10 分钟；有 link 却无 `box` 特性立即回 `box_unsupported`，orb `failed` 立即回 `box_not_ready`），在同一事务中把超过 60 分钟的 `prepared` 行收为 `canceled`、校验无未结束部署（否则 `deploy_in_progress`）与仓库绑定（跨 box 同名 `app_exists_elsewhere`，本 box 仓库或 `root` 不同且未带 `move` 则 `app_repo_mismatch`），首次部署建 `live_release_id IS NULL` 的临时 `box_apps` 行（`first = true`），插入 `prepared` 部署行，返回源 orb 打包落点 `~/.cache/oryn/box-releases/<deployId>.tar.gz` 与构建可见的三项 `ORYN_DEPLOYMENT_{URL,NAME,BOX}`。
-2. **`transferring`**：`CommitDeploy` 校验 `sizeBytes ≤ 512 MiB`（超出回 413 `release_too_large`），先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
+2. **`transferring`**：`CommitDeploy` 先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
 3. **`activating`**：传输完成后以条件更新 `SetBoxDeployActivating`（`WHERE state = 'transferring'`）转入 `activating`。进入 `activating` 后 `CancelDeploy` 回 409 `deploy_in_progress`（不再掐断，避免符号链接切到一半）；只有删 box 或进程退出才取消 `abortCtx`。控制面解密 `box_secrets`，拼上四项 `ORYN_DEPLOYMENT_{URL,NAME,BOX,DATA_DIRECTORY}`，调 box `POST /box/apps/{app}/activate`（上限 10 分钟，`keep = 3`，`readyTimeoutSec = 60`）。
 4. **终态**：`ok: true` 在单个脱离取消的事务（`completeDeployTx`）中标 `succeeded`、写新 `live` release、原 `live` 改 `kept`、`pruned` 列表改 `pruned`、更新 `box_apps` 的 `live_release_id / repo / root / source`（及 `set_public`，公开改私有时调 `DropApp`）并记 `deployed` 活动；`ok: false` 在 `finishDeployTx` 中标 `failed`、记 `deploy_failed` 活动。`finishDeployTx`（`failed` 或 `canceled`）与 `CancelDeploy` 均在 `first = true` 时删除 `live_release_id IS NULL` 的临时 `box_apps` 行，让出名字与端口。
 5. **未知结果与重启补完**：`activate` 调用本身因断连或超时出错，以及控制面启动和每轮对账扫描不在 `inflight` 中的行时（`sweepDeploys`）：
@@ -3549,7 +3549,6 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 |`orb_is_box`|409|经 `/orbs/{id}` 暂停 / 恢复 / 删除 box 的 orb，或以 `executor.kind = orb` 在 box 上建线程|
 |`app_exists_elsewhere`、`app_repo_mismatch`、`app_not_deployed`|409|同名 app 已在另一台 box 上；app 绑定的 `repo` 或 `root` 不符且未带 `--move`；app 尚无 live release|
 |`deploy_in_progress`、`box_changes`|409|该 app（或改名时的该 box）有未结束部署，或取消已进入 `activating` 的部署；box 上带源码的 live release 有未提交或未包含进新提交的改动|
-|`release_too_large`|413|release 压缩包超过 512 MiB|
 
 ### ctl `box.call`（orbd→orynd 请求）
 
@@ -3563,7 +3562,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`start` / `stop`|`{box}`|`Box`|
 |`rename`|`{box, name}`|`Box`|
 |`schedule`|`{box, on?, off?, tz?, clear?}`|`Box`|
-|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, maxBytes, env}`|
+|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, env}`|
 |`deploy.commit`|`{deployId, sha256, sizeBytes, services, discardBoxChanges?}`|`{ok, url, releaseId, code, message, log}`|
 |`deploy.cancel`|`{box, app}`|`{}`|
 |`visibility`|`{box, app, public}`|`BoxApp`|
@@ -3585,9 +3584,9 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 
 |路由|请求 → 响应|语义与校验错误|
 |---|---|---|
-|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节（≤ 512 MiB）→ `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；超上限回 413 `too_large`，字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
+|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节 → `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；大小没有固定上限，开始前会按估算留出 1 GiB，留不出时回 507 `no_space`；字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
 |`GET /box/apps`|— → `200 OrbBoxAppsState`|无锁读取原子快照。试运行期间 `live` 与 `releases` 报 `Trial.Prev` 的已确认状态（首次部署为 `live: ""`），从进入 `activate` / `rollback`（参数校验后）到返回全程带 `activating`|
-|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；单包解压 ≤ 4 GiB、≤ 500000 条目）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
+|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；开始前会按估算留出 1 GiB）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
 |`POST /box/apps/{app}/rollback`|`OrbBoxRollbackRequest` → `200 OrbBoxResult`|切回已在 `Releases` 中的版本并探测端口（不解包、不裁剪），失败退回原 `live` 且保留目标目录|
 |`POST /box/apps/{app}/restart`|`OrbBoxRestartRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|更新 `env`（`ORYN_DEPLOYMENT_DATA_DIRECTORY` 的 `~/…` 展开为绝对路径）并重启全部服务、探测端口；不就绪不回退，新 `env` 保留|
 |`DELETE /box/apps/{app}?purge=0\|1`|— → `204`|停止服务、从状态移除并删除 `releases/` 与 `current`（`purge=1` 连 `data/` 一起删，否则保留非空 `data/`）；app 不存在也回 204|
@@ -3603,7 +3602,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`release_exists`|`activate` 的 `releaseId` 已在保留列表中且非当前 `live`（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
 |`box_changes`|新旧 release 的 `source` 均为真、`current/.git` 存在且未传 `discardBoxChanges` 时，线上目录有未提交改动，或线上 `HEAD` 不是新 release `HEAD` 的祖先|
 |`bad_archive`|非合法 gzip / tar、条目路径非法或逃出根、硬链接目标非法，或含设备 / FIFO 等不支持条目|
-|`too_large`|解包后总字节数超过 4 GiB 或条目数超过 500000|
+|`no_space`|box 的磁盘放不下：没有固定上限，开始前会按估算留出 1 GiB|
 |`switch_failed`|`switchApp` 落盘或原子切换 `current` 符号链接失败（`activate` / `rollback` 随即回退）|
 |`not_listening`|`readyTimeoutSec` 内未监听端口，或该 app 的服务全部进入 `failed`（`activate` / `rollback` 回退，`restart` 不回退）|
 |`release_not_found`|`rollback` 的 `releaseId` 不在 `Releases` 中或磁盘目录缺失（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
@@ -7322,6 +7321,12 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
 - `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
 
+### 终端里的程序与休眠（`metrics.sample.terminals`、`Orb.terminals`）
+
+- orbd 随每次采样（15 秒）上报各线程的终端里正在运行的程序：进程有控制终端，且会话首进程是该线程 omp 的后代。前台、后台（`&`）与 agent 用终端工具起的命令都算；shell 本身、按 Ctrl-Z 停住的、已退出的，以及 agent 打开后停着的 SSH 会话不算。只报可执行文件名，不带参数，至多 5 个。
+- 控制面收到非空的上报就记一次 agent 活动（`last_agent_activity_at`），空闲评估因此不会冻结这台 orb；程序结束后重新计时。线程全部归档时照常立即冻结。
+- `Orb.terminals` 与算力页环境行的 `terminals` 取自当前 link 最近一次上报，断线即清空，不落库；有变化时推送 orb。旧 orbd 不上报，那些环境照旧休眠。
+
 ### 申请与批准（表 `orb_resizes`）
 
 |方法与路径|operationId|请求|响应|
@@ -7337,6 +7342,13 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **只作用于线程现在所在的 orb**：批准、拒绝与恢复都先确认申请的线程还在这台上，批准与它的状态变化在同一个事务里（转为热换时就是登记 `swap_ops` 的那个事务）。线程已换到别的 orb 时回 409 `resize_orb_replaced`，申请记为 `cancelled`；主人点的是批准时，告诉线程批准没有生效。
 - **与更换环境互斥**：热换受理之后，新的批准与恢复（含自动恢复）都被拒绝或推迟。受理之前已经批准、还没有结果的，以及正在恢复的，热换停在 `quiesce` 等它有结果，再拍快照；控制面重启后照旧。等待以受理后 16 分钟为限，到时热换以 `quiesce_timeout` 失败，线程留在原来的 orb。先生效再换走的调整不随线程过来：回执写明以新环境为准，申请最后记为 `cancelled`（`appliedAt` 有值）。
 - 只有 provider 明确报告失败才记 `failed`。结果没写进库、等待超时或控制面重启时，申请留在 `applying`、不通知线程，由每分钟的检查重做（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+
+### provider 任务的先后与重试
+
+- **先后**：同一台 orb 的任务按入队顺序逐个执行。不同 orb 之间 `spawn` 最先，删除最后；`snapshot`、`delete`、`delete_snapshot` 在一台 provider 上合计同时最多两件，新建和唤醒不用等它们做完。provider 同时执行的任务数是宿主的 CPU 数（至少 4）。
+- **重试**：一次失败之后隔 2 秒、再隔 8 秒重试，第三次失败才算失败。`orb_unavailable:`（暂时查不到机器、Docker 没有应答）不计次数，一直等到恢复；快照不这样等（热换期间线程不能发消息），照常三次。
+- **删除不放弃**：`delete` 与 `delete_snapshot` 失败后一直重试，间隔逐渐拉长到 10 分钟；orb 期间停在 `deleting`。早先的版本三次失败就放弃、机器留在宿主上：控制面启动时，最近一次变化是 `deleting → failed` 且已没有线程的 orb 会接着删。
+- **名额不够**（Firecracker，错误以 `capacity:` 开头）：控制面停掉这台 provider 上冻结最久的 orb，任务等它停好再试；已有 orb 正在停机时先等它。没有冻结的可停时任务直接失败；预热池补位与预先构建不为自己停掉别的 orb。
 
 ### provider 任务 `resize`
 

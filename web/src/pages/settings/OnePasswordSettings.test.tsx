@@ -91,7 +91,7 @@ describe("设置 → 密码", () => {
 		expect(screen.getByRole("button", { name: "连接" })).toBeDisabled();
 		const install = cli.getByRole("button", { name: "安装 2.43.0" });
 		fireEvent.click(install);
-		await waitFor(() => expect(install).toBeDisabled());
+		await waitFor(() => expect(install).toHaveAttribute("aria-busy", "true"));
 		expect(cli.getByText(/几十秒/)).toBeVisible();
 		expect(await cli.findByText("/var/lib/oryn/onepassword/op")).toBeVisible();
 		expect(cli.getByText("由 Oryn 安装")).toBeVisible();

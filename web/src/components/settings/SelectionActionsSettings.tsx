@@ -123,7 +123,9 @@ export default function SelectionActionsSettings(): ReactNode {
 					<Button
 						size="sm"
 						icon="plus"
-						disabled={full || pending || !q.data}
+						pending={pending}
+						disabled={full || !q.data}
+						disabledReason={full ? t("selectionActions.limit") : undefined}
 						onClick={() => setDraft({ id: null, name: "", prompt: "" })}
 					>
 						{t("selectionActions.add")}
@@ -159,14 +161,16 @@ export default function SelectionActionsSettings(): ReactNode {
 											icon="chevronUp"
 											box="sm"
 											label={t("selectionActions.moveUp")}
-											disabled={pending || i === 0}
+											pending={pending}
+											disabled={i === 0}
 											onClick={() => move(i, -1)}
 										/>
 										<IconButton
 											icon="chevronDown"
 											box="sm"
 											label={t("selectionActions.moveDown")}
-											disabled={pending || i === actions.length - 1}
+											pending={pending}
+											disabled={i === actions.length - 1}
 											onClick={() => move(i, 1)}
 										/>
 									</Reveal>
@@ -276,7 +280,8 @@ function ActionDialog({
 						type="submit"
 						form="selection-action-form"
 						variant="primary"
-						disabled={!valid || pending}
+						busy={pending}
+						disabled={!valid}
 					>
 						{t("common.save")}
 					</Button>

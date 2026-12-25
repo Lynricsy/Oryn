@@ -27,6 +27,15 @@ func diskUsedBytes(path string) (uint64, bool) {
 	return (st.Blocks - st.Bfree) * uint64(st.Bsize), true
 }
 
+// diskFreeBytes 返回 path 所在文件系统还能写入的字节数（非特权用户）。
+func diskFreeBytes(path string) (int64, bool) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, false
+	}
+	return int64(st.Bavail) * int64(st.Bsize), true
+}
+
 // fileID 返回文件的 inode 号（文件被替换时变化）；取不到时为 0。
 func fileID(_ string, fi os.FileInfo) uint64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {

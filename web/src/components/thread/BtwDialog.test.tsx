@@ -215,7 +215,10 @@ describe("BtwDialog", () => {
 
 		// 切到另一个话题：追问禁用（Core 一次只跑一个）
 		fireEvent.click(option("旧话题"));
-		expect(button(i18n.t("btw.followUp"))).toBeDisabled();
+		expect(button(i18n.t("btw.followUp"))).toHaveAttribute(
+			"aria-disabled",
+			"true",
+		);
 		expect(screen.getByText(i18n.t("btw.busy"))).toBeInTheDocument();
 
 		// 新话题：输入与提问都禁用

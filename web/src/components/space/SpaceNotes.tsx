@@ -140,12 +140,9 @@ function OwnerNotesDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
+						busy={put.isPending}
 						disabled={
-							draft === null ||
-							draft.text === notes.ownerNotes ||
-							over ||
-							stale ||
-							put.isPending
+							draft === null || draft.text === notes.ownerNotes || over || stale
 						}
 						onClick={() => draft && save(draft.base)}
 					>
@@ -242,7 +239,8 @@ function AgentNotesDialog({
 				<>
 					<Button
 						variant="danger"
-						disabled={!notes.notes || clear.isPending}
+						pending={clear.isPending}
+						disabled={!notes.notes}
 						onClick={() => void onClear()}
 					>
 						{t("space.notes.clear")}

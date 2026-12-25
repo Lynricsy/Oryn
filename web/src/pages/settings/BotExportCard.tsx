@@ -5,12 +5,7 @@
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useExportBot } from "../../api/bot-import-queries";
-import {
-	Button,
-	Checkbox,
-	ErrorText,
-	Spinner,
-} from "../../components/ui/primitives";
+import { Button, Checkbox, ErrorText } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { downloadBlob } from "../../lib/artifacts/download";
 import { exportFileName } from "../../lib/bot-import";
@@ -50,7 +45,7 @@ export function BotExportCard({
 							<Button
 								size="sm"
 								icon="download"
-								disabled={run.isPending}
+								busy={run.isPending}
 								onClick={() =>
 									run.mutate(withMemory, {
 										onSuccess: (pkg) =>
@@ -63,7 +58,6 @@ export function BotExportCard({
 									})
 								}
 							>
-								{run.isPending && <Spinner size={12} />}
 								{t("botImport.export.action")}
 							</Button>
 						</>

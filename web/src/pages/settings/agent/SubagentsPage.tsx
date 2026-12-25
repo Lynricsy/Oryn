@@ -525,7 +525,7 @@ export default function SubagentsPage(): ReactNode {
 										size="sm"
 										variant="ghost"
 										icon="trash"
-										disabled={avatarSave.busy}
+										pending={avatarSave.busy}
 										onClick={() => void putAvatar(a.name, {})}
 									>
 										{t("agentPages.removeAvatar")}
@@ -774,10 +774,10 @@ function AgentDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (showErrors && invalid)}
+						busy={busy}
+						disabled={showErrors && invalid}
 						onClick={() => void save()}
 					>
-						{busy && <Spinner size={12} />}
 						{creating ? t("common.create") : t("common.save")}
 					</Button>
 				</>

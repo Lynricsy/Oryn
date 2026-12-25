@@ -27,7 +27,7 @@ function SyncButton({
 			size="sm"
 			icon="refresh"
 			className="mt-2"
-			disabled={action.busy}
+			busy={action.busy}
 			onClick={action.sync}
 		>
 			{t("projectRepo.sync")}

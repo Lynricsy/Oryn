@@ -68,7 +68,7 @@ export function ReviewBar({
 					size="sm"
 					variant="secondary"
 					icon="send"
-					disabled={handing}
+					pending={handing}
 					title={t("review.private")}
 					onClick={onHandOff}
 				>
@@ -138,7 +138,8 @@ export function ReviewOverview({
 					<Button
 						variant="primary"
 						icon="send"
-						disabled={handing || unresolved.length === 0}
+						busy={handing}
+						disabled={unresolved.length === 0}
 						onClick={() => onHandOff(again)}
 					>
 						{again

@@ -16,7 +16,12 @@ import {
 	useIndex,
 } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
-import { OrbResizeCard, PressureNotice, ResizeNotice } from "./OrbResize";
+import {
+	OrbResizeCard,
+	PressureNotice,
+	ResizeNotice,
+	TerminalAwakeNotice,
+} from "./OrbResize";
 
 const T = "T-0193a1b2-0000-7000-8000-0000000006a1";
 const SIBLING = "T-0193a1b2-0000-7000-8000-0000000006a2";
@@ -155,7 +160,7 @@ describe("确认卡", () => {
 		const approve = screen.getByRole("button", { name: "批准" });
 		const decline = screen.getByRole("button", { name: "拒绝" });
 		fireEvent.click(approve);
-		await waitFor(() => expect(approve).toBeDisabled());
+		await waitFor(() => expect(approve).toHaveAttribute("aria-busy", "true"));
 		expect(decline).toBeDisabled();
 		fireEvent.click(approve);
 		fireEvent.click(decline);
@@ -164,7 +169,7 @@ describe("确认卡", () => {
 		indexStore.getState().upsertOrb(orbOf({ resize: resize() }));
 		resolve(reply(resize({ state: "applying" })));
 		await waitFor(() => expect(qc.isMutating()).toBe(0));
-		expect(approve).toBeDisabled();
+		expect(approve).toHaveAttribute("aria-busy", "true");
 		fireEvent.click(approve);
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
@@ -283,6 +288,21 @@ describe("信息面板", () => {
 		expect(screen.getByTestId("orb-resize-notice")).toHaveTextContent(
 			"memory 9.8 GB in use",
 		);
+	});
+
+	it("终端里有程序在跑时说明为什么不休眠；停着的环境不显示", () => {
+		const { rerender } = render(
+			<TerminalAwakeNotice orb={orbOf({ terminals: ["make", "node"] })} />,
+		);
+		expect(screen.getByTestId("orb-terminal-awake")).toHaveTextContent(
+			/make.*node/,
+		);
+		rerender(
+			<TerminalAwakeNotice
+				orb={orbOf({ terminals: ["make"], state: "frozen" })}
+			/>,
+		);
+		expect(screen.queryByTestId("orb-terminal-awake")).toBeNull();
 	});
 
 	it("压力提示列出紧张的资源，只有磁盘才说明换配置没有用", () => {

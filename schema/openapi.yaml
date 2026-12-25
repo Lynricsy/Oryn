@@ -13403,7 +13403,8 @@ components:
       description: |
         只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
         其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-        provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+        provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+        文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
         接受 `1` / `true`
       schema: { type: boolean, default: false }
     OrbThreadQuery:
@@ -21584,6 +21585,10 @@ components:
         nestedDocker: { type: boolean }
         snapshotKind: { $ref: '#/components/schemas/OrbSnapshotKind' }
         failureReason: { type: string }
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
         kept: { $ref: '#/components/schemas/OrbKept' }
         stateChangedAt: { $ref: '#/components/schemas/TimestampMs' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
@@ -22783,6 +22788,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OrbPressureKind' }
           description: 现在持续紧张的资源；没有或 orb 不在运行时省略
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
         swap:
           allOf:
             - $ref: '#/components/schemas/OrbSwap'
@@ -23762,6 +23771,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OrbPressureKind' }
           description: 持续紧张的资源；没有时省略。旧 orbd 不上报
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
     OrbPressureKind:
       type: string
       enum: [cpu, memory, tmp, disk]
@@ -23843,6 +23856,9 @@ components:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          description: 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
         projectId:
           allOf:
             - $ref: '#/components/schemas/ProjectId'
@@ -23860,6 +23876,10 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          maxLength: 16
+          description: 单个字形（一个字素，≤16 字节）；空串等同省略
         projectId: { $ref: '#/components/schemas/ProjectId' }
     SpacePatch:
       type: object
@@ -23867,6 +23887,10 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          maxLength: 16
+          description: 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
         projectId:
           type: string
           description: '`prj_…`；空串 = 改为无项目'

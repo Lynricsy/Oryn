@@ -196,7 +196,7 @@ export function LinkedReposSection({
 								<Button
 									size="sm"
 									className="w-full justify-start"
-									disabled={mount.isPending}
+									pending={mount.isPending}
 									onClick={() => mount.mutate(l.linkedProjectId)}
 								>
 									<span className="font-mono">{l.mountName}</span>

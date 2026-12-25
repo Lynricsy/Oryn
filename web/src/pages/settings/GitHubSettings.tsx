@@ -173,9 +173,9 @@ function OAuthAppDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
-						{save.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -449,7 +449,7 @@ function IdentityRow({
 						<Button
 							size="sm"
 							variant={identity ? "primary" : "secondary"}
-							disabled={connecting}
+							busy={connecting}
 							onClick={onConnect}
 						>
 							{identity
@@ -878,10 +878,9 @@ function AuditGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={audit.isFetchingNextPage}
+							busy={audit.isFetchingNextPage}
 							onClick={() => void audit.fetchNextPage()}
 						>
-							{audit.isFetchingNextPage && <Spinner size={12} />}
 							{t("github.audit.more")}
 						</Button>
 					</div>

@@ -288,7 +288,7 @@ function MultilineField({
 									size="sm"
 									variant="ghost"
 									aria-label={t("identity.revertField", { field: label })}
-									disabled={busy}
+									pending={busy}
 									onClick={() => setDraft(null)}
 								>
 									{t("identity.personaRevert")}
@@ -298,7 +298,8 @@ function MultilineField({
 								size="sm"
 								variant="primary"
 								aria-label={t("identity.saveField", { field: label })}
-								disabled={!dirty || over || busy || disabled}
+								pending={busy}
+								disabled={!dirty || over || disabled}
 								onClick={() =>
 									void onSave(text).then((ok) => {
 										if (ok) setDraft(clearSent<string | null>(text, null));

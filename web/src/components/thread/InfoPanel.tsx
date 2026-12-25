@@ -103,7 +103,7 @@ import {
 import { JobsSection } from "./JobsSection";
 import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
-import { PressureNotice, ResizeNotice } from "./OrbResize";
+import { PressureNotice, ResizeNotice, TerminalAwakeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
 import {
 	faultyServices,
@@ -164,8 +164,7 @@ function WakeButton({ threadId }: { threadId: string }) {
 	};
 	return (
 		<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
-			<Button size="sm" disabled={pending} onClick={() => void wake()}>
-				{pending ? <Spinner size={12} /> : null}
+			<Button size="sm" busy={pending} onClick={() => void wake()}>
 				{t("thread.orbWake")}
 			</Button>
 			{error !== null && <ErrorText error={error} />}
@@ -802,8 +801,7 @@ function WorkspaceSection({
 				</div>
 				{!restoring && (
 					<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
-						<Button size="sm" disabled={pending} onClick={() => void restore()}>
-							{pending ? <Spinner size={12} /> : null}
+						<Button size="sm" busy={pending} onClick={() => void restore()}>
 							{t(failed ? "env.retry" : "envBanner.restoreNow")}
 						</Button>
 					</div>
@@ -958,6 +956,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
 				<KeptOrbs threadId={threadId} />
 				<PressureNotice orb={orb} />
+				<TerminalAwakeNotice orb={orb} />
 				<ResizeNotice key={orb.resize?.id} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && (

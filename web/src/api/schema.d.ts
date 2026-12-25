@@ -17080,6 +17080,8 @@ export interface components {
             nestedDocker?: boolean;
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             failureReason?: string;
+            /** @description 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略 */
+            terminals?: string[];
             kept?: components["schemas"]["OrbKept"];
             stateChangedAt: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -17985,6 +17987,8 @@ export interface components {
             resize?: components["schemas"]["OrbResize"];
             /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略 */
+            terminals?: string[];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -18665,6 +18669,8 @@ export interface components {
             netTxBytes: number;
             /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报 */
+            terminals?: string[];
         };
         /**
          * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
@@ -18728,6 +18734,8 @@ export interface components {
             id: components["schemas"]["SpaceId"];
             name: string;
             goal: string;
+            /** @description 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次 */
+            icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             /** @description 它的协调聊天线程（`kind = space`） */
@@ -18739,12 +18747,16 @@ export interface components {
         SpaceCreate: {
             name: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串等同省略 */
+            icon?: string;
             projectId?: components["schemas"]["ProjectId"];
         };
         /** @description 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启 */
         SpacePatch: {
             name?: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入） */
+            icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             archived?: boolean;
@@ -23628,7 +23640,8 @@ export interface components {
         /**
          * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
          *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+         *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
          *     接受 `1` / `true`
          */
         OrbOfflineQuery: boolean;
@@ -27128,7 +27141,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27216,7 +27230,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27260,7 +27275,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27302,7 +27318,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];

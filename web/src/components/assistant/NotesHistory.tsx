@@ -102,10 +102,10 @@ function NotesHistoryDialog({
 					<Button
 						variant="primary"
 						icon="undo"
-						disabled={!chosen || restore.isPending}
+						busy={restore.isPending}
+						disabled={!chosen}
 						onClick={() => chosen && void run(chosen.id)}
 					>
-						{restore.isPending && <Spinner size={12} />}
 						{t("proactive.notesHistory.restore")}
 					</Button>
 				</>

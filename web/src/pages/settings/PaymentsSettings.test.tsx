@@ -69,7 +69,7 @@ describe("设置 → 支付", () => {
 		const group = within(screen.getByRole("region", { name: "支付宝 AI 付" }));
 		const install = group.getByRole("button", { name: "安装" });
 		fireEvent.click(install);
-		await waitFor(() => expect(install).toBeDisabled());
+		await waitFor(() => expect(install).toHaveAttribute("aria-busy", "true"));
 		expect(sent).toEqual([
 			{ method: "POST", path: "/api/v1/payments/alipay/install", body: null },
 		]);

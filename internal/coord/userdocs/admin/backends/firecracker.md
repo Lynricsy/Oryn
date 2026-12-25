@@ -82,7 +82,7 @@ driver: firecracker
 firecracker:
   disk_gb: 40                                  # 每台 VM 的可写盘（稀疏文件，按实际写入占空间）
   # uid_base: 2000000000                       # 槽位 n 的 jailer uid/gid = uid_base + n；须避开 subuid/subgid 与已有用户
-  limits: { max_vms: 8, max_memory_mb: 32768 } # 超出时 spawn 失败，原因 capacity
+  limits: { max_vms: 0, max_memory_mb: 0 }     # 0 = 不限台数 / 宿主物理内存（至少 32768）
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -136,8 +136,8 @@ sudo systemctl enable --now oryn-provider-fc
 | 项 | 值 |
 |---|---|
 | 每台 VM 的可写盘 | `firecracker.disk_gb`，示例与缺省均为 40 GB |
-| VM 数上限 | `firecracker.limits.max_vms`，缺省 8；超出时创建失败，原因 `capacity` |
-| 全部 VM 的内存合计 | `firecracker.limits.max_memory_mb`，缺省 32768 MiB，冻结的 VM 也算在内 |
+| VM 数上限 | `firecracker.limits.max_vms`，缺省 0（不限台数，只按内存算）；超出时先停掉冻结最久的环境腾出名额（它的主人回来时照常唤醒），没有可停的才创建失败，原因 `capacity` |
+| 全部 VM 的内存合计 | `firecracker.limits.max_memory_mb`，缺省是宿主的物理内存（至少 32768 MiB），冻结的 VM 也算在内 |
 | 槽位 uid/gid 区间 | `[uid_base, uid_base+16320)` |
 | 停机等待 | 30 秒后强杀 |
 | 串口日志 | 4 MiB tmpfs；超过 2 MiB 时裁到最后 512 KiB |

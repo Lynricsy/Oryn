@@ -651,6 +651,28 @@ func TestProgress(t *testing.T) {
 	assert.Equal(t, apigen.SpaceProgressDay{Date: "2026-11-13", Shipped: 1, Open: 2}, p.Days[0], "按 UTC 自然日，00:30 的那条落在 11-13")
 }
 
+// 图标：单个字形；没给时不动，空串清除，非单个字形拒绝。
+func TestSpaceIcon(t *testing.T) {
+	e := newEnv(t, true)
+	sp, err := e.c.CreateSpace(e.ctx, apigen.SpaceCreate{Name: "Alpha", Icon: new(" 🚀 ")})
+	require.NoError(t, err)
+	require.NotNil(t, sp.Icon)
+	assert.Equal(t, "🚀", *sp.Icon)
+
+	sp, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{Name: new("Beta")})
+	require.NoError(t, err)
+	require.NotNil(t, sp.Icon, "没给 icon 时不动")
+
+	_, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{Icon: new("ab")})
+	var ce *Error
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, CodeInvalid, ce.Code)
+
+	sp, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{Icon: new("")})
+	require.NoError(t, err)
+	assert.Nil(t, sp.Icon, "空串清除")
+}
+
 // DeleteSpace：先清 space_id 的「新建线程」定时与线程，再删聊天线程（spaces 行级联删除）。
 func TestDeleteSpace(t *testing.T) {
 	e := newEnv(t, true)

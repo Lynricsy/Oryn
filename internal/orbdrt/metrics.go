@@ -65,6 +65,7 @@ func (r *Runtime) metricsLoop(ctx context.Context) {
 			s := r.metrics.sample(now)
 			if pressure != nil {
 				r.observePressure(pressure, now, &s)
+				s.Terminals = r.terminalPrograms(ctx)
 			}
 			r.notify("metrics.sample", s)
 		case <-ctx.Done():

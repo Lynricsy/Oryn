@@ -430,7 +430,7 @@ function RunRow({
 				<Button
 					size="sm"
 					icon="newspaper"
-					disabled={pending}
+					pending={pending}
 					data-testid="bot-recap-run"
 					onClick={onRun}
 				>

@@ -18,7 +18,6 @@ import {
 	ErrorText,
 	Field,
 	Select,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
@@ -139,9 +138,8 @@ export function HostDialog({
 						variant="primary"
 						type="submit"
 						form="ssh-host-form"
-						disabled={pending}
+						busy={pending}
 					>
-						{pending && <Spinner size={12} />}
 						{host ? t("common.save") : t("sshPage.hostDialog.create")}
 					</Button>
 				</>

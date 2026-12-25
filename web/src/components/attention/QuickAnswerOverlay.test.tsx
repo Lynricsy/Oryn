@@ -510,7 +510,10 @@ describe("快答浮层", () => {
 		fireEvent.click(skip());
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
 		// 重新挂载的卡仍显示提交中：按钮禁用，数字键与点按都不再提交
-		expect(screen.getByRole("button", { name: "是" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "是" })).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 		fireEvent.click(screen.getByRole("button", { name: "是" }));
 		await act(() => new Promise((r) => setTimeout(r, 30)));

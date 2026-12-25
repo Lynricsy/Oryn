@@ -34,7 +34,6 @@ import { anchorOf } from "../../lib/context-menu/selection";
 import {
 	ircNoticeMessage,
 	isGuidedGoalKickoff,
-	isSkillPromptCustomMessage,
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
@@ -127,6 +126,7 @@ import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
 	foldTurns,
 	isAgentRow,
+	isTurnBreak,
 	type LatestTurn,
 	latestTurnOf,
 	type TurnFold,
@@ -532,12 +532,7 @@ export function layoutTurns(items: readonly BubbleRow[]): TurnLayout {
 			return;
 		}
 		// 会话分隔以及用户触发的 /skill: 都是回合边界：其后的助手正文另起一个回合（带头像）
-		const isSkillTurnStart =
-			(it.kind === "custom_message" && isSkillPromptCustomMessage(it.entry)) ||
-			(it.kind === "message" &&
-				it.message.role === "custom" &&
-				isSkillPromptCustomMessage(it.message));
-		if (it.kind === "session_divider" || isSkillTurnStart) {
+		if (isTurnBreak(it)) {
 			close();
 			openStart = undefined;
 			return;
@@ -1071,6 +1066,7 @@ export const Transcript = memo(function Transcript({
 			mainline || rewinding
 				? NO_FOLDS
 				: foldTurns(rows, turns.starts, openTurn, rowKeyOf, {
+						hasResult: (id) => toolResults.has(id),
 						isWork: (call) =>
 							isMediaWork(
 								call.name,
@@ -1749,7 +1745,11 @@ export const Transcript = memo(function Transcript({
 				// 目标在收起的回合里：先展开那一轮，工具卡才会挂上
 				const fold = bubbles
 					? undefined
-					: foldsRef.current.find((f) => index >= f.start && index <= f.end);
+					: foldsRef.current.find(
+							(f) =>
+								(index >= f.start && index <= f.end) ||
+								f.hidden.includes(index),
+						);
 				if (fold)
 					setOpenFolds((prev) =>
 						prev.has(fold.key) ? prev : new Set(prev).add(fold.key),

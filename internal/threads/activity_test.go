@@ -169,6 +169,48 @@ func TestOnFrameIndependentDecodeErrors(t *testing.T) {
 	assert.Equal(t, []json.RawMessage{raw(start), raw(delta), raw(badEvent), raw(badIntent)}, th.live.LiveFrames())
 }
 
+// Space 与项目同一条规则：工作线程的标题卡图标只填给尚无图标的 Space；协调对话自己的标题不算。
+func TestAutoTitleAdoptsSpaceIcon(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	mkThread := func(kind string, space *string) *thread {
+		id := ids.Thread()
+		require.NoError(t, f.st.Q.CreateThread(f.ctx, db.CreateThreadParams{Kind: kind, ID: id, SpaceID: space, OrbID: &orb, TitleSource: "auto", State: StateIdle, SessionDir: sessionDirOf(id), CreatedAt: 1, UpdatedAt: 1}))
+		th, err := f.s.get(f.ctx, id)
+		require.NoError(t, err)
+		return th
+	}
+	mkSpace := func(icon *string) (string, *thread) {
+		id := ids.New("spc")
+		chat := mkThread(KindSpace, &id)
+		require.NoError(t, f.st.Q.CreateSpace(f.ctx, db.CreateSpaceParams{ID: id, Name: id, Icon: icon, ThreadID: chat.id, CreatedAt: 1, UpdatedAt: 1}))
+		return id, chat
+	}
+	title := func(th *thread, s string) {
+		b, _ := json.Marshal(map[string]any{"type": "session_info_update", "title": s})
+		f.s.onFrame(f.ctx, th, orb, b)
+	}
+	icon := func(space string) *string {
+		sp, err := f.st.Q.GetSpace(f.ctx, space)
+		require.NoError(t, err)
+		return sp.Icon
+	}
+
+	empty, chat := mkSpace(nil)
+	title(chat, "🗂 PLAN: 协调对话")
+	assert.Nil(t, icon(empty), "协调对话的标题不采用")
+	title(mkThread(KindWork, &empty), "🧪 FLAKY: 修复不稳定的重连测试")
+	require.NotNil(t, icon(empty), "线程没有项目时也采用")
+	assert.Equal(t, "🧪", *icon(empty))
+	title(mkThread(KindWork, &empty), "🚀 REL: 发布")
+	assert.Equal(t, "🧪", *icon(empty), "只填一次")
+
+	manual := "\uf121"
+	picked, _ := mkSpace(&manual)
+	title(mkThread(KindWork, &picked), "🚀 REL: 发布")
+	assert.Equal(t, manual, *icon(picked), "不覆盖手选")
+}
+
 // 自动标题带卡片图标：项目尚无图标时采用，已有图标（含先前采用的）不覆盖。
 func TestAutoTitleAdoptsProjectIcon(t *testing.T) {
 	f := newFixture(t, Config{})

@@ -223,10 +223,9 @@ function DeleteSkillDialog({
 					</Button>
 					<Button
 						variant="danger"
-						disabled={del.isPending}
+						busy={del.isPending}
 						onClick={() => del.mutate(name, { onSuccess: onClose })}
 					>
-						{del.isPending && <Spinner size={12} />}
 						{t("common.delete")}
 					</Button>
 				</>

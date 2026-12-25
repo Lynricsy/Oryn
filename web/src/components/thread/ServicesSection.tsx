@@ -102,7 +102,7 @@ export function ServiceLogDialog({
 					box="xs"
 					size={13}
 					label={t("services.logRefresh")}
-					disabled={log.isFetching}
+					busy={log.isFetching}
 					onClick={() => void log.refetch()}
 				/>
 			</div>

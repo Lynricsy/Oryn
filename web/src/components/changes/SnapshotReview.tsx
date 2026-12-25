@@ -65,7 +65,7 @@ export function SnapshotReview({
 							size="sm"
 							variant="ghost"
 							icon="refresh"
-							disabled={snapshot.refreshing}
+							pending={snapshot.refreshing}
 							onClick={snapshot.refresh}
 						>
 							{t("runReview.compare.refresh")}

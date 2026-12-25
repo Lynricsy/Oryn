@@ -413,22 +413,22 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 							size="sm"
 							variant={lost ? "primary" : undefined}
 							className={lost ? undefined : "order-1"}
+							busy={pending === "renew"}
 							disabled={pending !== null || !orb}
 							title={t("envBanner.renewHint")}
 							onClick={() => void act("renew", () => renewOrb(orb?.id ?? ""))}
 						>
-							{pending === "renew" ? <Spinner size={12} /> : null}
 							{t("envBanner.renew")}
 						</Button>
 						<Button
 							size="sm"
 							variant={lost ? undefined : "primary"}
+							busy={pending === "recheck"}
 							disabled={pending !== null || !orb}
 							onClick={() =>
 								void act("recheck", () => resumeOrb(orb?.id ?? ""))
 							}
 						>
-							{pending === "recheck" ? <Spinner size={12} /> : null}
 							{t(lost ? "envBanner.lookAgain" : "envBanner.retryNow")}
 						</Button>
 						<ErrorText error={error} />
@@ -505,10 +505,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<Button
 							size="sm"
 							variant="primary"
+							busy={pending === "wake"}
 							disabled={pending !== null}
 							onClick={() => void act("wake", () => wakeThread(threadId))}
 						>
-							{pending === "wake" ? <Spinner size={12} /> : null}
 							{t("env.retry")}
 						</Button>
 						<ErrorText error={error} />
@@ -524,6 +524,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				size="sm"
 				variant={variant}
 				icon="restart"
+				busy={pending === "restore"}
 				disabled={pending !== null}
 				onClick={() =>
 					void act("restore", async () => {
@@ -531,7 +532,6 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 					})
 				}
 			>
-				{pending === "restore" ? <Spinner size={12} /> : null}
 				{label}
 			</Button>
 			<ErrorText error={error} />
@@ -669,10 +669,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						size="sm"
 						variant="primary"
 						icon="sparkle"
+						busy={pending === banner.key}
 						disabled={pending !== null}
 						onClick={() => void act(banner.key, () => startThread(banner))}
 					>
-						{pending === banner.key ? <Spinner size={12} /> : null}
 						{askLabel}
 					</Button>
 					<ErrorText error={error} />
@@ -759,7 +759,7 @@ export function SetupLogDialog({
 						<Button
 							variant="primary"
 							icon="sparkle"
-							disabled={busy}
+							busy={busy}
 							onClick={async () => {
 								setBusy(true);
 								setError(null);

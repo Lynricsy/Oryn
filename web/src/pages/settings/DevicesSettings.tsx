@@ -135,7 +135,7 @@ function DeviceList() {
 											<Button
 												size="sm"
 												variant="danger"
-												disabled={revoke.busy}
+												pending={revoke.busy}
 												onClick={() => void onRevoke(d)}
 											>
 												{t("devices.revoke")}

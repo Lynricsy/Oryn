@@ -155,7 +155,7 @@ func deployFake(t *testing.T, entries *map[string]string, commit *boxCommitParam
 	return &fakeBoxAPI{orb: true, handlers: map[string]func(map[string]any) (any, error){
 		"deploy.prepare": func(p map[string]any) (any, error) {
 			return boxPrepareResult{DeployID: "bxd_1", ReleaseID: "bxr_1", Box: str(p, "box"), App: str(p, "app"),
-				URL: "https://" + str(p, "app") + ".apps.test", ArchivePath: "~/.cache/oryn/box-releases/bxd_1.tar.gz", MaxBytes: 512 << 20,
+				URL: "https://" + str(p, "app") + ".apps.test", ArchivePath: "~/.cache/oryn/box-releases/bxd_1.tar.gz",
 				Env: map[string]string{"ORYN_DEPLOYMENT_NAME": str(p, "app")}}, nil
 		},
 		"deploy.commit": func(p map[string]any) (any, error) {
