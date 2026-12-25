@@ -696,7 +696,7 @@ export function FileBrowser({
 			{tools}
 			{rootActions.length > 0 && (
 				<div className="flex shrink-0 items-center">
-					{compact ? (
+					{compact && rootActions.length > 1 ? (
 						<Menu
 							items={rootActions}
 							trigger={(p) => (

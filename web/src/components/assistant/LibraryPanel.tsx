@@ -266,6 +266,7 @@ function FileRow({
 						items={menu}
 						trigger={(p) => (
 							<IconButton
+								busy={busy}
 								{...p}
 								icon="more"
 								label={t("files.actions.more", { name: file.name })}

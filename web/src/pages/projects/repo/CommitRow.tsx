@@ -51,7 +51,9 @@ export function CommitRow({
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<span className="shrink-0 font-mono">{c.shortSha}</span>
 						{author && (
-							<span className="max-w-28 shrink-0 truncate">{c.authorName}</span>
+							<span className="max-w-28 shrink-0 truncate sm:max-w-40">
+								{c.authorName}
+							</span>
 						)}
 						{c.thread && (
 							<Link

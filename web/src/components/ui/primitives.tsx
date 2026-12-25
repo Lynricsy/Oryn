@@ -425,7 +425,8 @@ export function Dialog({
 			const first =
 				(bodyRef.current && focusablesIn(bodyRef.current)[0]) ??
 				focusablesIn(panel)[0];
-			(first ?? panel).focus();
+			// 第一个可聚焦元素可能在长正文下方，不跟着滚过去
+			(first ?? panel).focus({ preventScroll: true });
 		}
 		const onKey = (e: KeyboardEvent) => {
 			if (!isTopModal(host)) return;
