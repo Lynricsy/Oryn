@@ -648,7 +648,9 @@ function ScheduleForm({
 	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
 	const [initial, setInitial] = useState(s);
-	const dirty = JSON.stringify(s) !== JSON.stringify(initial);
+	/** Webhook 小节里写了还没存的签名密钥 */
+	const [hookDirty, setHookDirty] = useState(false);
+	const dirty = hookDirty || JSON.stringify(s) !== JSON.stringify(initial);
 	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
 	const [guarded, setGuarded] = useState(false);
 	if (dirty && !guarded) setGuarded(true);
@@ -805,7 +807,7 @@ function ScheduleForm({
 		setInitial(initialState(undefined, target));
 		setBaseRev(named ? undefined : 0);
 	};
-	/** 后退、Esc、右上角关闭与点遮罩：改过就先确认（「取消」直接放弃）。 */
+	/** 后退、Esc、右上角关闭、点遮罩与「取消」：改过就先确认。 */
 	const leave = async () => {
 		if (saving) return;
 		if (
@@ -890,7 +892,7 @@ function ScheduleForm({
 							{t("schedule.runNow")}
 						</Button>
 					)}
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={!canSave}
@@ -1335,7 +1337,10 @@ function ScheduleForm({
 				)}
 				{newThread &&
 					(existing ? (
-						<ScheduleWebhookSection schedule={existing} />
+						<ScheduleWebhookSection
+							schedule={existing}
+							onDirty={setHookDirty}
+						/>
 					) : (
 						<p className="text-faint text-xs">
 							{t("schedule.webhook.saveFirst")}

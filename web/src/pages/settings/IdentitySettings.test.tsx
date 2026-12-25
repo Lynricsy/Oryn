@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import { identityKeys } from "../../api/identity-queries";
 import { loadAvatarSource, renderAvatar } from "../../lib/avatar-image";
+import { hasRegisteredUnsaved } from "../../lib/leave-page";
+import { toastsStore } from "../../state/toasts";
 import { pickAvatarGlyph } from "../../test/glyph-picker";
 import {
 	AgentIdentityCard,
@@ -200,6 +202,31 @@ describe("Agent 身份", () => {
 		fireEvent.blur(name);
 		await waitFor(() => expect(puts()).toHaveLength(1));
 		expect(puts()[0]?.body).toEqual({ avatarIcon: "🦊" });
+	});
+
+	it("改完名字就离开：已交去保存的不算没保存；离开后才失败的给一条提示", async () => {
+		agent = { name: "Ling" };
+		const view = mount();
+		const name = within(card("agent")).getByLabelText("名字");
+		await waitFor(() => expect(name).toHaveValue("Ling"));
+		let fail!: () => void;
+		holdNextPut = new Promise((_, reject) => {
+			fail = () => reject(new Error("断网"));
+		});
+		fireEvent.change(name, { target: { value: "新名字" } });
+		expect(hasRegisteredUnsaved()).toBe(true);
+		fireEvent.blur(name);
+		expect(hasRegisteredUnsaved()).toBe(false);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		view.unmount();
+		expect(toastsStore.getState().toasts).toEqual([]);
+		fail();
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts).toMatchObject([
+				{ text: "「名字」没保存：新名字", tone: "err" },
+			]),
+		);
+		toastsStore.setState({ toasts: [] });
 	});
 
 	it("名字没变时失焦不保存", async () => {

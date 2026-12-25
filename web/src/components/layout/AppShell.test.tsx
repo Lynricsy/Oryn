@@ -623,7 +623,7 @@ describe("桌面壳里（M6）", () => {
 			expect(await deleting).toBe(true);
 		});
 
-		it("移动壳照旧直接跳", async () => {
+		it("手机 App 里点通知同样先确认", async () => {
 			// 测试里的宿主是网页形态，没有 mobile；只看有没有它
 			const shell = host as { mobile: unknown };
 			await open("<input />");
@@ -631,7 +631,9 @@ describe("桌面壳里（M6）", () => {
 			shell.mobile = {};
 			onNav("/items/42");
 			shell.mobile = null;
-			expect(where()).toBe("/items/42");
+			expect(where()).toBe("/t/T-1");
+			await answerConfirm(true);
+			await waitFor(() => expect(where()).toBe("/items/42"));
 		});
 	});
 

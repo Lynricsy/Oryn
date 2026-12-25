@@ -511,6 +511,7 @@ function ItemBody({
 	};
 	const submitForm = () => {
 		if (!form?.text.trim()) return;
+		const sent = form.text;
 		const v = form.text.trim();
 		patch(
 			{
@@ -518,7 +519,8 @@ function ItemBody({
 				...(form.to === "waiting" ? { note: v } : { reason: v }),
 				...(form.force ? { force: true } : {}),
 			},
-			() => setForm(null),
+			// 等应答时又接着写的留着
+			() => setForm((now) => (now?.text === sent ? null : now)),
 		);
 	};
 	const refresh = () => {

@@ -46,9 +46,10 @@ import {
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
-import { clearSent } from "../../lib/dialog-draft";
+import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useUnsaved } from "../../lib/leave-page";
+import { showToast } from "../../state/toasts";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
@@ -152,7 +153,8 @@ function AvatarKind({
 
 /**
  * 单行文字（名字、头衔）：失焦或回车时与服务端值不同才保存（回车即失焦，只走一条保存路径）。
- * `counted` 时标签旁显示字数与上限。还没提交、或提交失败的改动算没保存（离开页面先确认）。
+ * `counted` 时标签旁显示字数与上限。还没提交、或提交失败的改动算没保存（离开页面先确认）；
+ * 已经交去保存的不拦，离开以后才失败的用轻提示说明。
  */
 function LineField({
 	label,
@@ -173,6 +175,7 @@ function LineField({
 	disabled: boolean;
 	onCommit: (text: string) => Promise<boolean>;
 }): ReactNode {
+	const { t } = useTranslation();
 	const [draft, setDraft] = useState(value ?? "");
 	/** 已交去保存的内容 */
 	const [committed, setCommitted] = useState<string | null>(null);
@@ -183,7 +186,8 @@ function LineField({
 		if (draft === followed || draft === committed) setDraft(value ?? "");
 	}
 	const dirty = draft.trim() !== (value ?? "");
-	useUnsaved(dirty);
+	useUnsaved(dirty && draft !== committed);
+	const mounted = useMounted();
 	return (
 		<FormField
 			label={label}
@@ -203,7 +207,16 @@ function LineField({
 						if (draft.trim() === (value ?? "")) return;
 						setCommitted(draft);
 						void onCommit(draft).then((ok) => {
-							if (!ok) setCommitted(null);
+							if (ok) return;
+							setCommitted(null);
+							if (!mounted.current)
+								showToast({
+									text: t("identity.lineNotSaved", {
+										label,
+										text: draft.trim(),
+									}),
+									tone: "err",
+								});
 						});
 					}}
 					onKeyDown={(e) => {

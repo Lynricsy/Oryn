@@ -52,6 +52,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 
 /** 授权接口、手动回调与公网回调带回来的错误码里有专门文案的；其余显示带错误码的通用文案。 */
@@ -347,6 +348,9 @@ function ClientDialog({
 	const [clientId, setClientId] = useState(owner?.clientId ?? "");
 	const [secret, setSecret] = useState("");
 	const [mode, setMode] = useState(server.callback.mode);
+	const draft = { clientId, secret, mode };
+	const [opened] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, opened, onClose);
 	const id = clientId.trim();
 	const modeChanged = mode !== server.callback.mode;
 	// 没有登记时必须填 Client ID；已登记时清空 = 清除登记；只改回调方式也能保存（clientId 空串对非主人登记是空操作）
@@ -361,11 +365,12 @@ function ClientDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("mcpOAuth.dialog.title")}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

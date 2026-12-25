@@ -20,6 +20,7 @@ import {
 	useUpdateRoom,
 } from "../../api/room-queries";
 import { roomPath } from "../../lib/bots";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -127,6 +128,8 @@ export function BotPicker({
 	);
 }
 
+const BLANK_ROOM = { selected: [], typed: null, topic: "" };
+
 /** 新建房间：建好后进入房间页（手机上随之收起侧栏）。 */
 export function CreateRoomDialog({
 	open,
@@ -164,6 +167,11 @@ export function CreateRoomDialog({
 		reset();
 		onClose();
 	};
+	const { dirty, leave } = useDialogDraft(
+		{ selected, typed, topic },
+		BLANK_ROOM,
+		close,
+	);
 	const submit = () => {
 		if (!valid || create.isPending) return;
 		create.mutate(
@@ -185,11 +193,12 @@ export function CreateRoomDialog({
 	return (
 		<Dialog
 			open={open}
-			onClose={close}
+			unsaved={dirty || create.isPending}
+			onClose={leave}
 			title={t("rooms.createTitle")}
 			footer={
 				<>
-					<Button onClick={close}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						busy={create.isPending}

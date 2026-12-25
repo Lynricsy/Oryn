@@ -115,6 +115,15 @@ const trackSaves: Middleware = {
 	},
 };
 
+/**
+ * 离开前先让正在写的单行输入框失焦：失焦才保存的（名字、上限、时间……）就此存下。点链接时浏览器自己会失焦，
+ * 后退与壳的跳转不会。
+ */
+export function commitFocusedField(): void {
+	const el = document.activeElement;
+	if (el instanceof HTMLInputElement && isTypingTarget(el)) el.blur();
+}
+
 /** 记录改动，在捕获阶段监听，页面里 `stopPropagation` 不影响。返回卸载函数。 */
 export function installEditTracking(): () => void {
 	const note = (el: Element) => {
@@ -154,6 +163,7 @@ export function installEditTracking(): () => void {
 	window.addEventListener("blur", onBlur);
 	window.addEventListener("focusin", onFocusIn, true);
 	window.addEventListener("beforeunload", onBeforeUnload);
+	window.addEventListener("popstate", commitFocusedField, true);
 	api.use(trackSaves);
 	return () => {
 		api.eject(trackSaves);
@@ -162,6 +172,7 @@ export function installEditTracking(): () => void {
 		window.removeEventListener("blur", onBlur);
 		window.removeEventListener("focusin", onFocusIn, true);
 		window.removeEventListener("beforeunload", onBeforeUnload);
+		window.removeEventListener("popstate", commitFocusedField, true);
 		edited.clear();
 	};
 }
