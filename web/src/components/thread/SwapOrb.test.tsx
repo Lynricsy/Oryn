@@ -326,8 +326,8 @@ describe("信息面板 SwapNotice", () => {
 	});
 
 	it.each([
-		["transfer", "export", "正在跨 provider 换成 large · 导出工作区"],
-		["transfer", "import", "正在跨 provider 换成 large · 导入工作区"],
+		["transfer", "export", "正在跨节点换成 large · 导出工作区"],
+		["transfer", "import", "正在跨节点换成 large · 导入工作区"],
 		["restore", "import", "正在恢复工作区 · 导入工作区"],
 	] as const)("%s / %s：进度文案", (kind, stage, text) => {
 		mount(orbOf({ swap: swap({ kind, stage, cancellable: false }) }));

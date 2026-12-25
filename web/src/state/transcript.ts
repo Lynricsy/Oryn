@@ -21,6 +21,7 @@ import {
 	ruleInjectionBlocks,
 } from "../lib/custom-messages";
 import type { SessionFiles } from "../lib/local-url";
+import { parseOrynMessage } from "../lib/oryn-message";
 import { openingText, splitReaction } from "../lib/reaction";
 import { indexSpotlight, type SpotlightRecord } from "../lib/spotlight";
 import {
@@ -415,6 +416,71 @@ class RulePairing {
 	}
 }
 
+/** 助手消息里有没有正文、思考或工具调用。 */
+function hasOutput(message: JsonRecord): boolean {
+	return (
+		Array.isArray(message.content) &&
+		message.content.some(
+			(b) =>
+				isRecord(b) &&
+				(b.type === "toolCall" ||
+					[b.text, b.thinking].some(
+						(v) => typeof v === "string" && v.trim() !== "",
+					)),
+		)
+	);
+}
+
+/**
+ * 这一批工具执行时主人按了中断：Core 在结果之后补一条空的 `aborted` 助手消息。已经打印过内容的命令这时只把
+ * 输出当错误正文返回，没有任何标记；阻塞的 `task` 只把没跑完的子 agent 记成 `aborted`。补上 `orynStopped`，
+ * 卡片与折叠行按「已中断」显示。中断前自己失败的命令带退出码或超时标记，不受影响。
+ */
+function markStoppedResults(
+	results: Map<string, JsonRecord>,
+	ids: readonly string[],
+) {
+	for (const id of ids) {
+		const result = results.get(id);
+		if (!result) continue;
+		const details = isRecord(result.details) ? result.details : {};
+		const stopped =
+			result.toolName === "task"
+				? Array.isArray(details.results) &&
+					details.results.some((r) => isRecord(r) && r.aborted === true)
+				: (result.toolName === "bash" || result.toolName === "eval") &&
+					result.isError === true &&
+					details.exitCode === undefined &&
+					details.timedOut !== true;
+		if (stopped)
+			results.set(id, {
+				...result,
+				details: { ...details, orynStopped: true },
+			});
+	}
+}
+
+/** 提问被消息打断时补上是谁的消息：`message` 是自动消息（卡片说明原因、让主人补答），`owner` 是主人改用消息回答。 */
+function markAskEnded(
+	results: Map<string, JsonRecord>,
+	ids: readonly string[],
+	message: JsonRecord,
+) {
+	for (const id of ids) {
+		const result = results.get(id);
+		if (result?.toolName !== "ask" || result.isError !== true) continue;
+		const details = isRecord(result.details) ? result.details : {};
+		if (details.orynAskEnded !== undefined) continue;
+		const text = userText(message);
+		// 「[Oryn] …」是系统通知（换配置、浏览器授权等），没有来源头行
+		const by =
+			text.startsWith("[Oryn] ") || parseOrynMessage(text)
+				? "message"
+				: "owner";
+		results.set(id, { ...result, details: { ...details, orynAskEnded: by } });
+	}
+}
+
 function toolCallIdsOf(message: JsonRecord, into: Set<string>) {
 	if (!Array.isArray(message.content)) return;
 	for (const b of message.content) {
@@ -670,7 +736,11 @@ export function buildTranscriptHistory(
 	let spotlight: Map<string, SpotlightRecord> | undefined;
 	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
+	// 上一条助手消息之后到达的工具结果
+	let batch: string[] = [];
 	for (const e of s.entries) {
+		// 子 agent 会话里的调用编号可能与主会话相同（模型服务每次都从 `call_0` 编起）：只认主会话的结果
+		if (!isMainFile(e.file)) continue;
 		const id = toolResultIdOf(e);
 		if (id || e.type === "custom") spotlight = indexSpotlight(spotlight, e, id);
 		// 调用返回后才结束的后台任务：卡片用它的最后一帧收尾（条目在调用结果之后落盘）
@@ -683,14 +753,21 @@ export function buildTranscriptHistory(
 			);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
 			toolResults.set(id, e.payload.message);
+			batch.push(id);
 			resultFiles.set(id, e.file);
 			const answer = resultAnswerOf(e.payload.message);
 			if (answer) addAnswer(seen, id, answer, e.seq);
 		}
-		if (isMainFile(e.file)) {
-			mainEntryIds.add(e.entryId);
-			mainFile = e.file;
-		}
+		const message =
+			e.type === "message" && isRecord(e.payload) && e.payload.message;
+		if (isRecord(message) && message.role === "assistant") {
+			if (message.stopReason === "aborted" && !hasOutput(message))
+				markStoppedResults(toolResults, batch);
+			batch = [];
+		} else if (isRecord(message) && message.role === "user")
+			markAskEnded(toolResults, batch, message);
+		mainEntryIds.add(e.entryId);
+		mainFile = e.file;
 	}
 	const viewAnswers: ViewAnswers = new Map();
 	for (const [id, blocks] of seen) {

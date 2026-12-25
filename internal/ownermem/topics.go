@@ -196,8 +196,12 @@ func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMe
 				*chs = append(*chs, change{kind: apigen.OwnerMemoryChangeTopicKept, topicID: keep.ModelID, subject: keep.Name})
 			}
 		} else {
+			lang, err := s.cfg.Memory.Language(ctx)
+			if err != nil {
+				return err
+			}
 			id := newTopicID(name, now)
-			if err := b.Call(ctx, http.MethodPost, "/mental-models", topicSpec(id, name, scope), nil); err != nil {
+			if err := b.Call(ctx, http.MethodPost, "/mental-models", topicSpec(id, name, scope, lang.Label), nil); err != nil {
 				return upstream("创建主题「"+name+"」", err)
 			}
 			if err := s.cfg.Q.UpsertOwnerMemoryTopic(ctx, db.UpsertOwnerMemoryTopicParams{

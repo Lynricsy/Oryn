@@ -6,7 +6,8 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { realtime } from "../../realtime/socket";
+import i18n from "../../i18n";
+import { OmpCommandError, realtime } from "../../realtime/socket";
 import { getComposerDraft } from "../../state/composer-drafts";
 import {
 	addOptimisticQueue,
@@ -24,6 +25,38 @@ const TID = "T-queue";
 describe("QueueBar：引导与排队消息展示", () => {
 	beforeEach(() => {
 		resetThreadStores();
+	});
+
+	it("断线时删除：说明没有改动，那条还在", async () => {
+		toastsStore.setState({ toasts: [] });
+		const cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockRejectedValue(
+				new OmpCommandError("queue_remove", "disconnected", "not connected"),
+			);
+		getThreadStore(TID)
+			.getState()
+			.apply([
+				{
+					type: "frame",
+					frame: {
+						type: "queue_update",
+						steering: [],
+						followUp: [
+							{ id: "f1", text: "跑测试", editable: true, timestamp: 1 },
+						],
+					},
+				},
+			]);
+		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "删除" })),
+		);
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+			i18n.t("queue.notConnected"),
+		]);
+		expect(screen.getByText("跑测试")).toBeVisible();
+		cmd.mockRestore();
 	});
 
 	it("收到新版 omp 对象格式 queue_update 后立即渲染引导与排队消息（带可编辑控制）", () => {

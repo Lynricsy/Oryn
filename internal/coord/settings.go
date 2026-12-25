@@ -572,7 +572,7 @@ func (s *Service) mcpServerTools(ctx context.Context, srv agentcfg.MCPServer) ([
 	defer cancel()
 	tools, err := s.mcpTools.Tools(ctx, rt)
 	if errors.Is(err, orbs.ErrMCPNotAuthorized) {
-		return nil, errf(CodeInvalid, "MCP server %q is not authorized yet; authorize it in Settings → MCP authorization", srv.Name)
+		return nil, errf(CodeInvalid, "MCP server %q is not authorized yet; authorize it in Settings → MCP servers", srv.Name)
 	}
 	if err != nil {
 		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", srv.Name, "err", err)

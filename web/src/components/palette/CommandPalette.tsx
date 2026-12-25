@@ -19,7 +19,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useArtifacts } from "../../api/artifact-queries";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { useProjects } from "../../api/queries";
@@ -40,10 +40,14 @@ import {
 	queryTerms,
 	type TextRange,
 } from "../../lib/palette-match";
+import { plainSnippet } from "../../lib/plain-snippet";
+import { SETTINGS_ROWS, settingsRowPath } from "../../lib/settings-index";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
+import { useBreakpoint } from "../../lib/viewport";
+import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
 import { type ThemeMode, useTheme } from "../../state/theme";
@@ -52,7 +56,8 @@ import { recentAt } from "../artifacts/artifacts-model";
 import { revealWhenReady } from "../transcript/reveal";
 import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import { describeError, Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
+import { Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette, paletteStore } from "./palette-state";
 
@@ -118,6 +123,8 @@ interface Candidate {
 	recency: number;
 	/** 同分时排在后面（已归档） */
 	demote?: boolean;
+	/** 标题没命中、只命中其余字段时，同分排在后面 */
+	demoteWeak?: boolean;
 	row: (ranges: TextRange[][]) => ItemRow;
 }
 
@@ -140,9 +147,12 @@ function rank(
 		const m = matchFields(terms, c.fields);
 		if (m) hits.push({ c, score: m.score, ranges: m.ranges });
 	}
+	const weak = (h: (typeof hits)[number]) =>
+		h.c.demoteWeak === true && h.score <= terms.length;
 	hits.sort(
 		(a, b) =>
 			b.score - a.score ||
+			Number(weak(a)) - Number(weak(b)) ||
 			Number(a.c.demote ?? false) - Number(b.c.demote ?? false) ||
 			b.c.recency - a.c.recency,
 	);
@@ -153,7 +163,9 @@ function rank(
 
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
+	const bp = useBreakpoint();
 	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const listId = useId();
@@ -247,7 +259,7 @@ export function CommandPalette(): ReactNode {
 				row: (ranges) => ({
 					kind: "item",
 					key: `space:${s.id}`,
-					leading: <Icon name="target" size={15} className="text-muted" />,
+					leading: <ProjectBadge name={s.name} icon={s.icon} size={16} />,
 					label: s.name,
 					labelRanges: ranges[0],
 					detail: s.goal || undefined,
@@ -302,15 +314,17 @@ export function CommandPalette(): ReactNode {
 
 	const settingCands = useMemo<Candidate[]>(
 		() =>
-			visibleEntries(host.desktop !== null).map((e) => {
+			visibleEntries(host.desktop !== null).flatMap((e) => {
 				const label = t(`settings.${e.id}`);
-				return {
+				const section: Candidate = {
 					fields: [
 						fold(label),
 						fold(e.id),
 						fold(t(`settings.keywords.${e.id}`)),
 					],
-					recency: 0,
+					// 名字同样命中时分区在前；只靠关键词命中时让位给具体的那一行
+					recency: 1,
+					demoteWeak: true,
 					row: (ranges) => ({
 						kind: "item",
 						key: `setting:${e.id}`,
@@ -320,8 +334,64 @@ export function CommandPalette(): ReactNode {
 						run: () => go(`/settings/${e.id}`),
 					}),
 				};
+				// 与分区同名的行就是分区本身，不重复列
+				const rows = SETTINGS_ROWS.filter(
+					(r) => r.page === e.id && t(r.labelKey) !== label,
+				).map((r): Candidate => {
+					const name = t(r.labelKey);
+					return {
+						fields: [fold(name), fold(label), fold(r.keywords)],
+						recency: 0,
+						row: (ranges) => ({
+							kind: "item",
+							key: `setting:${e.id}:${r.id}`,
+							leading: <Icon name={e.icon} size={15} className="text-muted" />,
+							label: name,
+							labelRanges: ranges[0],
+							detail: label,
+							detailRanges: ranges[1],
+							run: () => go(settingsRowPath(r)),
+						}),
+					};
+				});
+				return [section, ...rows];
 			}),
 		[t, go],
+	);
+
+	/** 停在某个项目里时，它的各个设置标签 */
+	const here = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
+	const hereName = here && projectName.get(here);
+	const projectSettingCands = useMemo<Candidate[]>(
+		() =>
+			hereName
+				? PROJECT_SETTINGS_TABS.map((tab) => {
+						const label = t(`projectSettings.tabs.${tab}`);
+						const detail = `${hereName} · ${t("projectSettings.title")}`;
+						return {
+							fields: [
+								fold(label),
+								fold(detail),
+								fold(t(`projectSettings.keywords.${tab}`)),
+							],
+							// 正在这个项目里：同分时排在全局设置前
+							recency: 2,
+							row: (ranges) => ({
+								kind: "item",
+								key: `project-setting:${tab}`,
+								leading: (
+									<Icon name="settings" size={15} className="text-muted" />
+								),
+								label,
+								labelRanges: ranges[0],
+								detail,
+								detailRanges: ranges[1],
+								run: () => go(`/projects/${here}/settings/${tab}`),
+							}),
+						};
+					})
+				: [],
+		[here, hereName, t, go],
 	);
 
 	const actions = useAvailableActions();
@@ -389,6 +459,10 @@ export function CommandPalette(): ReactNode {
 	const contentMore = contentPages !== undefined && content.hasNextPage;
 	// 当前关键词的内容搜索最终失败：内容组照样列出，用来显示错误（否则落到「没有匹配的结果」）
 	const contentFailed = debounced === q.trim() && content.isError;
+	// 有一份清单没读到：结果不完整，不能说「没有匹配的结果」
+	const listsFailed = [projects, spaces, artifacts].some(
+		(l) => l.error && !l.data,
+	);
 
 	const contentRows = useMemo<ItemRow[]>(
 		() =>
@@ -399,6 +473,7 @@ export function CommandPalette(): ReactNode {
 				if (h.archived) tags.push(t("palette.archived"));
 				if (h.copies > 1)
 					tags.push(t("palette.forks", { count: h.copies - 1 }));
+				const snippet = plainSnippet(h.snippet, h.highlights);
 				return {
 					kind: "item",
 					key: `content:${h.threadId}:${h.entryId}`,
@@ -410,8 +485,8 @@ export function CommandPalette(): ReactNode {
 						/>
 					),
 					label: title,
-					detail: h.snippet,
-					detailRanges: h.highlights,
+					detail: snippet.text,
+					detailRanges: snippet.ranges,
 					multiline: true,
 					tags,
 					meta: h.ts > 0 ? formatRelative(h.ts) : undefined,
@@ -439,7 +514,7 @@ export function CommandPalette(): ReactNode {
 			artifacts: run("artifacts", artifactCands),
 			projects: run("projects", projectCands),
 			spaces: run("spaces", spaceCands),
-			settings: run("settings", settingCands),
+			settings: run("settings", [...projectSettingCands, ...settingCands]),
 			actions: run("actions", actionCands),
 		};
 	}, [
@@ -451,6 +526,7 @@ export function CommandPalette(): ReactNode {
 		projectCands,
 		spaceCands,
 		settingCands,
+		projectSettingCands,
 		actionCands,
 	]);
 
@@ -619,7 +695,9 @@ export function CommandPalette(): ReactNode {
 	return (
 		<PaletteFrame
 			title={t("palette.title")}
-			placeholder={t("palette.placeholder")}
+			placeholder={t(
+				bp === "compact" ? "palette.placeholderShort" : "palette.placeholder",
+			)}
 			query={q}
 			maxLength={200}
 			onQuery={(v) => {
@@ -645,10 +723,17 @@ export function CommandPalette(): ReactNode {
 					{t("palette.back")}
 				</button>
 			)}
-			{groups.length === 0 && (
-				<p className="px-2.5 py-6 text-center text-faint text-sm">
-					{t("palette.empty")}
-				</p>
+			{listsFailed && (
+				<div className="flex flex-col gap-2 px-2.5 py-1.5">
+					{!projects.data && <LoadError query={projects} />}
+					{!spaces.data && <LoadError query={spaces} />}
+					{!artifacts.data && <LoadError query={artifacts} />}
+				</div>
+			)}
+			{groups.length === 0 && !listsFailed && (
+				<div className="px-2.5">
+					<EmptyLine>{t("palette.empty")}</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => (
 				// biome-ignore lint/a11y/useSemanticElements: listbox 里的选项分组（WAI-ARIA group），不是表单的 fieldset
@@ -667,11 +752,12 @@ export function CommandPalette(): ReactNode {
 						)}
 					</div>
 					{g.key === "content" && contentFailed && (
-						<p className="px-2.5 py-1.5 text-err text-xs">
-							{t("palette.searchFailed", {
-								error: describeError(content.error, t),
-							})}
-						</p>
+						<div className="px-2.5 py-1.5">
+							<LoadError
+								query={content}
+								onRetry={() => inputRef.current?.focus()}
+							/>
+						</div>
 					)}
 					{g.rows.map((row) => {
 						index++;

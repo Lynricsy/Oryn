@@ -27,6 +27,7 @@ import (
 const (
 	ToolAskOwner         = "ask_owner"
 	ToolWithdrawQuestion = "withdraw_question"
+	ToolNotifyOwner      = "notify_owner"
 )
 
 // 提问卡的状态（owner_questions.state）。
@@ -62,6 +63,8 @@ const (
 	questionDescMax    = 300
 	questionAnswerMax  = 4000
 	questionReasonMax  = 500
+	// ownerNoticeMax 是主动通知正文的上限：一句话，手机通知上完整显示。
+	ownerNoticeMax = 200
 )
 
 // questionOption 是一个选项（owner_questions.options 里的 JSON）。
@@ -79,13 +82,65 @@ func (s *Service) noteQuestions(threadID string) {
 	}
 }
 
+// OwnerNotices 是 Space 协调者触达主人的通知（notify.Service 实现）。
+type OwnerNotices interface {
+	// QuestionAsked 登记一张待答的提问卡；inTurn 为真表示挂卡的回合还在跑。QuestionSettled 在卡结掉之后调用。
+	QuestionAsked(threadID, questionID string, inTurn bool)
+	QuestionSettled(threadID, questionID string)
+	// SpaceNotice 发出主动通知，返回结局（notify.Notice*）。
+	SpaceNotice(ctx context.Context, threadID, text string) (string, error)
+}
+
+// SetOwnerNotices 设置通知的去处；须在 Run 之前调用。nil = 不通知。
+func (s *Service) SetOwnerNotices(n OwnerNotices) { s.ownerNotices = n }
+
+// restoreQuestionNotices 在启动时重新登记待答的卡：还没发出的通知只在内存里。已经通知过的由通知服务滤掉。
+func (s *Service) restoreQuestionNotices(ctx context.Context) {
+	if s.ownerNotices == nil {
+		return
+	}
+	rows, err := s.st.Q.ListOpenOwnerQuestions(ctx, s.nowMs())
+	if err != nil {
+		slog.Warn("coord: 读取待答的提问卡失败", "err", err)
+		return
+	}
+	for _, r := range rows {
+		s.ownerNotices.QuestionAsked(r.OwnerQuestion.ThreadID, r.OwnerQuestion.ID, false)
+	}
+}
+
+// notifyOwner 执行 notify_owner：线程回报等自动消息触发的回合结束时缺省不通知主人，重要结果由协调者自己说。
+func (s *Service) notifyOwner(ctx context.Context, c toolCtx) (any, string, error) {
+	var a struct {
+		Text string `json:"text"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return nil, "", err
+	}
+	a.Text = strings.Join(strings.Fields(a.Text), " ")
+	if a.Text == "" || utf8.RuneCountInString(a.Text) > ownerNoticeMax {
+		return nil, truncRunes(a.Text, ownerNoticeMax), errf(CodeInvalid, "text is required and must be at most %d characters", ownerNoticeMax)
+	}
+	if s.ownerNotices == nil {
+		return nil, a.Text, errf(CodeInvalid, "notifications are not available")
+	}
+	if !s.lim.allow(c.ThreadID+"|notify", s.cfg.Now(), notifyOwnerRules) {
+		return nil, a.Text, errf(CodeRateLimited, "too many notifications to the owner; say it in your reply instead, the conversation is marked unread")
+	}
+	status, err := s.ownerNotices.SpaceNotice(ctx, c.ThreadID, a.Text)
+	if err != nil {
+		return nil, a.Text, err
+	}
+	return map[string]any{"status": status}, a.Text, nil
+}
+
 // QuestionThreadRetired 在线程归档或删除之后调用：归档的对话由 Run 立即结掉待答的卡，删除的已随线程行一起删掉。
 func (s *Service) QuestionThreadRetired(threadID string) {
 	s.kick()
 	s.noteQuestions(threadID)
 }
 
-// questionTools 是提问卡的工具定义。
+// questionTools 是提问卡与主动通知的工具定义。
 func questionTools() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
 		tool(ToolAskOwner, "Put a question card in front of the owner and return at once; it does not wait. The answer arrives later as an automatic message beginning with \"[Oryn question <questionId>\". At most 5 cards can wait at a time; an unanswered card expires after 7 days. Nothing is ever chosen on the owner's behalf.", obj{
@@ -102,19 +157,25 @@ func questionTools() []apigen.OmpFrame {
 			"questionId": str("The id returned by ask_owner (oqs_…)."),
 			"reason":     str("Why it is withdrawn (max 500 characters)."),
 		}, "questionId", "reason"),
+		tool(ToolNotifyOwner, "Send the owner one push notification. Only for a result they would want to know right away, such as a finished release or a failure that needs them; never for progress, routine thread reports or acknowledgements. Turns started by thread reports, schedules or other agents end without notifying the owner, so this is how an important result from such a turn reaches them. Do not use it in a turn the owner started (its end already notifies them), nor for a question (ask_owner notifies on its own). At most 3 per 30 minutes and 12 per day. Returns status sent, owner_is_watching (not sent: they have this conversation open) or notifications_off (the owner turned notifications off for this Space; it is only listed).", obj{
+			"text": str("One sentence of plain text that makes sense on its own, in the owner's language (max 200 characters)."),
+		}, "text"),
 	}
 }
 
-// questionTool 分派提问卡的工具；只给 Space 协调者。每次写操作无论成败都记审计。
+// questionTool 分派提问卡与主动通知的工具；只给 Space 协调者。每次写操作无论成败都记审计。
 func (s *Service) questionTool(ctx context.Context, c toolCtx) (v any, err error) {
 	if c.Kind != threads.KindSpace {
 		return nil, errf("unknown_tool", "no tool named %q", c.Name)
 	}
 	var summary string
 	defer func() { s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, c.Name, "", "", summary, err) }()
-	if c.Name == ToolWithdrawQuestion {
+	switch c.Name {
+	case ToolWithdrawQuestion:
 		v, summary, err = s.withdrawQuestion(ctx, c)
-	} else {
+	case ToolNotifyOwner:
+		v, summary, err = s.notifyOwner(ctx, c)
+	default:
 		v, summary, err = s.askOwner(ctx, c)
 	}
 	return v, err
@@ -168,6 +229,9 @@ func (s *Service) askOwner(ctx context.Context, c toolCtx) (any, string, error) 
 		return nil, summary, err
 	}
 	s.noteQuestions(c.ThreadID)
+	if s.ownerNotices != nil {
+		s.ownerNotices.QuestionAsked(c.ThreadID, id, true)
+	}
 	return map[string]any{
 		"status": "awaiting_owner", "questionId": id, "expiresAt": time.UnixMilli(expires).UTC().Format(time.RFC3339),
 		"note": "The card is in front of the owner. Go on with work that does not depend on it, or end your turn; the answer will arrive as an automatic message. Do not ask again.",
@@ -401,6 +465,9 @@ func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, stat
 		return settledQuestion(cur.State)
 	}
 	s.noteQuestions(row.ThreadID)
+	if s.ownerNotices != nil {
+		s.ownerNotices.QuestionSettled(row.ThreadID, row.ID)
+	}
 	s.kick()
 	return nil
 }
@@ -511,7 +578,8 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 		}
 	}
 	bg := context.WithoutCancel(ctx)
-	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message}, func(err error) {
+	owner := row.State == questionAnswered || row.State == questionDismissed
+	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message, OwnerReply: owner}, func(err error) {
 		go s.questionAcked(bg, row, err)
 	}); err != nil {
 		s.questionAcked(bg, row, err)

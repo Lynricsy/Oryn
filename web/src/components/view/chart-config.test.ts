@@ -65,10 +65,35 @@ describe("buildChartConfig", () => {
 			true,
 		);
 		expect(c.data.datasets[0]).toMatchObject({
-			backgroundColor: ["#111111", "#222222", "#333333", "#111111"],
+			// 色板用完后是第一色压深的变体，不重复
+			backgroundColor: ["#111111", "#222222", "#333333", "#0a0a0a"],
 			borderColor: "#ffffff",
 		});
 		expect(c.options).toMatchObject({ plugins: { legend: { display: true } } });
+	});
+
+	it("12 类各有各的颜色；折线从第二轮起另用虚线区分", () => {
+		const theme = {
+			...THEME,
+			palette: Array.from({ length: 8 }, (_, i) => `#${i + 1}0a0c0`),
+		};
+		const colors = buildChartConfig(
+			{ chartType: "pie", data: { datasets: [{ data: Array(12).fill(1) }] } },
+			theme,
+			true,
+		).data.datasets[0]?.backgroundColor as string[];
+		expect(new Set(colors).size).toBe(12);
+		const lines = buildChartConfig(
+			{
+				chartType: "line",
+				data: { datasets: Array.from({ length: 12 }, () => ({ data: [1] })) },
+			},
+			theme,
+			true,
+		).data.datasets;
+		expect(new Set(lines.map((d) => d.borderColor)).size).toBe(12);
+		expect(lines[7]?.borderDash).toBeUndefined();
+		expect(lines[8]?.borderDash).toEqual([5, 4]);
 	});
 
 	it("options 深合并覆盖基础选项；不动画时关掉动画", () => {

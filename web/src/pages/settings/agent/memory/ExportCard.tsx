@@ -91,7 +91,7 @@ export function ExportCard(): ReactNode {
 				</Callout>
 			)}
 			<MemoryError step="createExport" error={create.error} />
-			<MemoryError step="loadExport" error={q.error} />
+			<MemoryError step="loadExport" query={q} />
 		</Group>
 	);
 }

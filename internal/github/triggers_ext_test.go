@@ -105,8 +105,8 @@ func TestTriggerUntrustedAgentRequired(t *testing.T) {
 	assert.Empty(t, e.ct.created())
 	sys := e.n.systemPosts()
 	require.Len(t, sys, 1)
-	assert.True(t, strings.HasPrefix(sys[0], "error\nGitHub trigger skipped\n"), sys[0])
-	assert.Contains(t, sys[0], `"open" on acme/widgets#1`)
+	assert.True(t, strings.HasPrefix(sys[0], "error\n已跳过 GitHub 触发\n"), sys[0])
+	assert.Contains(t, sys[0], "acme/widgets#1 上的 GitHub 触发规则「open」")
 	assert.True(t, strings.HasSuffix(sys[0], "\n"+githubSettingsPath))
 	assert.Empty(t, e.fake.CallsTo("POST", "/repos/acme/widgets/issues/1/reactions"))
 

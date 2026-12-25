@@ -20,11 +20,17 @@ type Service struct {
 	apply  func()
 	syncMu sync.Mutex
 	active atomic.Pointer[[]string]
+
+	retryAfter time.Duration // 读不到登录状态时首次重试的间隔，之后翻倍到 1 分钟
+	retrying   atomic.Bool
+	closed     context.Context
+	stop       context.CancelFunc
 }
 
 // New 使用与 orb、协调宿主及中央模型目录相互独立的 Core 主目录。
 func New(dir, ompPath string, apply func()) *Service {
-	s := &Service{host: newHost(dir, ompPath), apply: apply}
+	s := &Service{host: newHost(dir, ompPath), apply: apply, retryAfter: 5 * time.Second}
+	s.closed, s.stop = context.WithCancel(context.Background())
 	s.login = newLogins(s.host, s.syncAccounts)
 	return s
 }
@@ -37,18 +43,42 @@ func (s *Service) Restore() {
 }
 
 func (s *Service) syncAccounts() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if s.readAccounts() == nil {
+		return
+	}
+	// 凭据写入后若读失败，停止使用旧授权，读到之后重建。
+	s.syncMu.Lock()
+	s.publish(nil)
+	s.syncMu.Unlock()
+	slog.Warn("无法同步提供商登录状态，稍后自动重试；一直不恢复时请检查控制面 Core")
+	if s.retrying.CompareAndSwap(false, true) {
+		go s.retryAccounts()
+	}
+}
+
+func (s *Service) readAccounts() error {
+	ctx, cancel := context.WithTimeout(s.closed, 20*time.Second)
 	defer cancel()
 	rt, err := s.host.get(ctx)
 	if err == nil {
 		_, err = s.accounts(ctx, rt)
 	}
-	if err != nil {
-		// 凭据写入后若读失败，停止使用旧授权，下一次读取状态时重建。
-		s.syncMu.Lock()
-		s.publish(nil)
-		s.syncMu.Unlock()
-		slog.Warn("无法同步提供商登录状态，请检查控制面 Core")
+	return err
+}
+
+// retryAccounts 反复读取登录状态直到成功：机器刚启动、负载高时 Core 起得慢，不重试的话已登录的模型要等主人打开设置页才回来。
+func (s *Service) retryAccounts() {
+	defer s.retrying.Store(false)
+	for wait := s.retryAfter; ; wait = min(2*wait, time.Minute) {
+		select {
+		case <-s.closed.Done():
+			return
+		case <-time.After(wait):
+		}
+		if s.readAccounts() == nil {
+			slog.Info("已恢复提供商登录状态", "providers", s.Active())
+			return
+		}
 	}
 }
 
@@ -80,7 +110,7 @@ func (s *Service) Builtins() []agentcfg.BuiltinProvider {
 }
 
 // Close 先取消正在进行的授权，再关闭本地网关和凭据服务。
-func (s *Service) Close() { s.login.close(); s.host.close() }
+func (s *Service) Close() { s.stop(); s.login.close(); s.host.close() }
 
 // Begin 启动一次限时登录。
 func (s *Service) Begin(ctx context.Context, provider string) (Login, error) {

@@ -608,7 +608,7 @@ func (a AccessTokens) validate() []error {
 }
 
 // Workspace 是工作区回收与备份归档（M39）：停机久了的 orb 把工作区存成归档后删盘，发消息时再恢复。
-// 四个键都可在设置 → 控制面覆盖（见 internal/opsconf）；取值 0 表示不做对应的回收或限制。
+// 四个键都可在设置 → 回收与存储覆盖（见 internal/opsconf）；取值 0 表示不做对应的回收或限制。
 type Workspace struct {
 	// ReclaimAfter 是 orb 无活动多久后回收（保存工作区并删除 orb）；0 = 永不回收。
 	ReclaimAfter Duration `yaml:"reclaim_after"`
@@ -1118,7 +1118,7 @@ type Docker struct {
 	// PidsLimit 是所有类型的 `docker run --pids-limit`（M11a 审查修复）；缺省 4096，0 = 不限。
 	PidsLimit int `yaml:"pids_limit"`
 	// PullInterval 是 provider 定时 `docker pull` Image 的间隔：标签指向新构建时，之后新建的 orb 用新镜像（GHCR 的
-	// oryn-orb:<版本> 每天重建）。缺省 DefaultPullInterval，0 = 不检查；本机构建、从没拉取过的镜像（没有 RepoDigests）跳过。
+	// oryn-orb:<版本> 每周重建）。缺省 DefaultPullInterval，0 = 不检查；本机构建、从没拉取过的镜像（没有 RepoDigests）跳过。
 	PullInterval Duration `yaml:"pull_interval"`
 	// Sandbox 是 docker 后端的 agent 沙箱设置（M30）。
 	Sandbox DockerSandbox `yaml:"sandbox"`

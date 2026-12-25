@@ -91,7 +91,7 @@ afterEach(() => {
 });
 
 describe("SharePage", () => {
-	it("加载中显示转圈", () => {
+	it("加载中显示占位", () => {
 		stubFetch(() => new Promise<Response>(() => {}));
 		renderAt(SLUG);
 		expect(screen.getByRole("status")).toBeInTheDocument();
@@ -833,7 +833,6 @@ describe("SharePage task 卡片的 agent 头像（M13 R9）", () => {
 			toolCall("c2", {
 				tasks: [{ name: "Beta", agent: "reviewer", task: "b" }],
 			}),
-			// 带正文的消息是这一轮的答复，不随整轮折叠收起
 			{ type: "text", text: "派好了" },
 		]),
 	];
@@ -857,6 +856,8 @@ describe("SharePage task 卡片的 agent 头像（M13 R9）", () => {
 			return Response.json({ code: "unauthorized" }, { status: 401 });
 		});
 		renderAt(SLUG);
+		// 工具卡随整轮折叠收起，先点开
+		fireEvent.click(await screen.findByRole("button", { name: /2 步/ }));
 		const img = await waitFor(() => {
 			const el = document.querySelector('img[data-avatar="image"]');
 			if (!el) throw new Error("还没有 agent 头像图片");

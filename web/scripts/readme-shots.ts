@@ -3855,7 +3855,7 @@ const modelCache: Shooter = async (scheme) => {
 	]);
 };
 
-/** Agent 沙箱与 Provider 总览。 */
+/** Agent 沙箱与节点总览。 */
 const sandboxProviders: Shooter = async (scheme) =>
 	duo(
 		scheme,
@@ -3878,7 +3878,7 @@ const sandboxProviders: Shooter = async (scheme) =>
 		),
 		[
 			["Agent 沙箱", "零凭据、用完即焚，断网跑不可信代码"],
-			["Provider 总览", "宿主机负载、磁盘与每台 orb 的实占"],
+			["节点总览", "宿主机负载、磁盘与每台 orb 的实占"],
 		],
 	);
 

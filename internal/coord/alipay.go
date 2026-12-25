@@ -187,10 +187,14 @@ func alipayPayCheck(link, summary string) (string, error) {
 
 // requestAlipayPay 给自动回合里的付款挂确认卡（参数已经 alipayPayCheck 校验）。
 func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string) (any, error) {
+	body := "用你的支付宝 AI 钱包付款。\n\n" + summary + "\n\n付款链接：" + link + "\n\n支付宝可能还会要你在支付宝里再确认一次。"
+	if s.st.OwnerEnglish(ctx) {
+		body = "Pay with your Alipay AI wallet.\n\n" + summary + "\n\nPayment link: " + link + "\n\nAlipay may still ask you to confirm in the Alipay app."
+	}
 	return s.requestConfirm(ctx, tc, confirmReq{
 		Action: ToolAlipayPay, Target: "alipay", TargetLabel: "Alipay",
 		Title:   "Pay with Alipay: " + truncRunes(summary, 120) + "?",
-		Summary: "Pay with your Alipay AI wallet.\n\n" + summary + "\n\nPayment link: " + link + "\n\nAlipay may still ask you to confirm in the Alipay app.",
+		Summary: body,
 		Args:    alipayPayArgs{Link: link, Summary: summary},
 		Card:    &confirmCard{Kind: cardAlipayPay, Object: summary, Reason: reasonPayment, Facts: fact("paymentLink", link)},
 	})

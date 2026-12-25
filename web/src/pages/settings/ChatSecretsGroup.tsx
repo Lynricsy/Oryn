@@ -1,5 +1,5 @@
 /**
- * 对话密钥（`@s:`）列表：全局设置 → 密钥里列全局的（`ChatSecretsGroup`），项目设置 → 密钥里列本项目的（`ChatSecretsCard`）。
+ * 对话密钥（`@s:`）列表：全局设置 → 密钥与环境变量里列全局的（`ChatSecretsGroup`），项目设置 → 密钥里列本项目的（`ChatSecretsCard`）。
  * 行 = id（等宽）+ 种类标签 · 长度、更新时间 · 删除（先确认）。值从不返回，也不能在这里新建：
  * 密钥在输入框粘贴时起名保存，之后在 `@` 菜单的 Secrets 里引用。
  */
@@ -12,6 +12,7 @@ import {
 	deleteChatSecret,
 	useChatSecrets,
 } from "../../api/chat-secret-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Card, ListRow } from "../../components/ui/data";
@@ -19,8 +20,8 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
-	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
@@ -48,11 +49,11 @@ function useScopedChatSecrets(projectId?: string) {
 		void qc.invalidateQueries({ queryKey: chatSecretKeys.all });
 	};
 	return {
-		pending: query.isPending,
+		query,
 		secrets,
 		remove,
 		busy: del.busy,
-		error: query.error ?? del.error,
+		error: del.error,
 	};
 }
 
@@ -86,7 +87,7 @@ function ChatSecretRow({
 		<IconButton
 			icon="trash"
 			box="sm"
-			disabled={busy}
+			pending={busy}
 			label={t("chatSecrets.deleteLabel", { id: s.id })}
 			onClick={onDelete}
 		/>
@@ -100,17 +101,18 @@ function ChatSecretRow({
 	);
 }
 
-/** 全局设置 → 密钥：全局作用域的对话密钥。 */
+/** 全局设置 → 密钥与环境变量：全局作用域的对话密钥。 */
 export function ChatSecretsGroup(): ReactNode {
 	const { t } = useTranslation();
-	const { pending, secrets, remove, busy, error } = useScopedChatSecrets();
+	const { query, secrets, remove, busy, error } = useScopedChatSecrets();
 	return (
 		<Group id="chat-secrets" title={t("chatSecrets.title")}>
 			<p className="px-1.5 text-muted text-sm">{t("chatSecrets.intro")}</p>
-			{pending && <Spinner />}
+			{query.isPending && <Skeleton count={2} />}
+			<LoadError query={query} />
 			<ErrorText error={error} />
 			{secrets?.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("chatSecrets.empty")}</p>
+				<EmptyPanel>{t("chatSecrets.empty")}</EmptyPanel>
 			)}
 			{secrets && secrets.length > 0 && (
 				<GroupList>
@@ -136,13 +138,14 @@ export function ChatSecretsCard({
 	projectId: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { pending, secrets, remove, busy, error } =
+	const { query, secrets, remove, busy, error } =
 		useScopedChatSecrets(projectId);
 	return (
 		<Card title={t("chatSecrets.title")} icon="key">
 			<div data-testid="chat-secrets" className="flex flex-col gap-2">
 				<p className="text-muted text-sm">{t("chatSecrets.introProject")}</p>
-				{pending && <Spinner />}
+				{query.isPending && <Skeleton variant="rows" count={2} />}
+				<LoadError query={query} />
 				<ErrorText error={error} />
 				{secrets && secrets.length > 0 && (
 					<ul className="-mx-2 flex flex-col">

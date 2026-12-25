@@ -154,7 +154,8 @@ export function ExportDialog({
 					<Button
 						variant="primary"
 						icon="download"
-						disabled={busy || (hasFindings && !ack)}
+						busy={busy}
+						disabled={hasFindings && !ack}
 						onClick={() => void submit()}
 					>
 						{hasFindings

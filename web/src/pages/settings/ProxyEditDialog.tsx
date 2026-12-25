@@ -23,10 +23,10 @@ import {
 	Dialog,
 	ErrorText,
 	FIELD,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
 import { FormField } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 
 type Proxy = Schemas["BrowserProxy"];
 
@@ -139,6 +139,9 @@ export function ProxyEditDialog({
 	const [name, setName] = useState(proxy?.name ?? "");
 	const [url, setUrl] = useState(proxy?.url ?? "");
 	const [clear, setClear] = useState(false);
+	const draft = { name, url, clear };
+	const [opened] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, opened, onClose);
 	const pending = create.isPending || update.isPending;
 	const withAuth = hasUserinfo(url.trim());
 	const valid = validProfileName(name) && url.trim().length > 0;
@@ -168,7 +171,8 @@ export function ProxyEditDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || pending}
+			onClose={leave}
 			title={
 				proxy
 					? t("browserProfiles.proxy.editTitle")
@@ -176,16 +180,16 @@ export function ProxyEditDialog({
 			}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || pending}
+						busy={pending}
+						disabled={!valid}
 					>
-						{pending && <Spinner size={13} />}
 						{proxy ? t("common.save") : t("common.create")}
 					</Button>
 				</>

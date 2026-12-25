@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../../api/client";
 import type { SqliteReader } from "../../../lib/file-source";
 import { Icon } from "../../ui/icons";
-import { Button, ErrorText, IconButton, Spinner } from "../../ui/primitives";
+import { Button, EmptyState, IconButton } from "../../ui/primitives";
+import { LoadError, Skeleton } from "../../ui/QueryState";
 import { DataGrid, MAX_GRID_COLS } from "./DataGrid";
 import { PreviewNote } from "./PreviewNote";
 
@@ -63,16 +64,18 @@ function ReadError({
 				: code === "orbd_outdated"
 					? t("files.outdated")
 					: null;
+	if (!note)
+		return (
+			<div className="p-3">
+				<LoadError query={{ error, isFetching: false, refetch: onRetry }} />
+			</div>
+		);
 	return (
 		<div className="flex flex-col items-start gap-2 p-3 text-sm">
-			{note ? (
-				<p role="alert" className="flex items-start gap-1.5 text-warn">
-					<Icon name="alert" size={13} className="mt-[3px] shrink-0" />
-					{note}
-				</p>
-			) : (
-				<ErrorText error={error} />
-			)}
+			<p role="alert" className="flex items-start gap-1.5 text-warn">
+				<Icon name="alert" size={13} className="mt-[3px] shrink-0" />
+				{note}
+			</p>
 			<Button size="sm" onClick={onRetry}>
 				{t("files.retry")}
 			</Button>
@@ -152,12 +155,10 @@ function TableView({
 					<ReadError error={page.error} onRetry={retry} />
 				) : !rows ? (
 					<div className="p-3">
-						<Spinner />
+						<Skeleton variant="block" height={240} />
 					</div>
 				) : rows.rows.length === 0 ? (
-					<p className="p-3 text-faint text-sm">
-						{t("files.preview.sqlite.noRows")}
-					</p>
+					<EmptyState icon="table" title={t("files.preview.sqlite.noRows")} />
 				) : (
 					<DataGrid
 						// 换页回到左上角
@@ -213,16 +214,14 @@ export default function SqlitePreview({
 	if (!tables.data)
 		return (
 			<div className="p-3">
-				<Spinner />
+				<Skeleton variant="block" height={320} />
 			</div>
 		);
 	const names = tables.data;
 	const active = picked !== null && names.includes(picked) ? picked : names[0];
 	if (active === undefined)
 		return (
-			<p className="p-3 text-faint text-sm">
-				{t("files.preview.sqlite.noTables")}
-			</p>
+			<EmptyState icon="database" title={t("files.preview.sqlite.noTables")} />
 		);
 	return (
 		<div className="@container h-full">

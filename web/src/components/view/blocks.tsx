@@ -25,6 +25,7 @@ import type {
 import { Markdown } from "../markdown/Markdown";
 import { Meter, type Tone as UiTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
+import { useFirstItems } from "./more";
 
 /** 视图的语气 → 界面元件的语气：info 用霜蓝，不占强调色（强调色只给「需要你」的东西）。 */
 const TONE: Record<Tone, UiTone> = {
@@ -104,7 +105,7 @@ export function HeadingView({ block }: { block: HeadingBlock }): ReactNode {
 	return <h5 className={cls}>{block.text}</h5>;
 }
 
-/** Markdown 正文：不加载图片（显示成链接），不渲染内嵌 HTML。 */
+/** Markdown 正文：图片照常显示，不渲染内嵌 HTML（尖括号按字面显示）。 */
 export function TextView({
 	block,
 	streaming,
@@ -114,7 +115,7 @@ export function TextView({
 }): ReactNode {
 	return (
 		<div className={`view-md ${block.muted ? "text-muted" : "text-fg"}`}>
-			<Markdown text={block.text} streaming={streaming} images={false} />
+			<Markdown text={block.text} streaming={streaming} />
 		</div>
 	);
 }
@@ -199,7 +200,9 @@ export function StatsView({ block }: { block: StatsBlock }): ReactNode {
 	const { t } = useTranslation();
 	const fmt = useFormatValue();
 	return (
-		<dl className={`m-0 grid gap-2 ${STATS_GRID[block.items.length]}`}>
+		<dl
+			className={`m-0 grid gap-2 ${STATS_GRID[block.items.length] ?? STATS_GRID[8]}`}
+		>
 			{block.items.map((it, i) => (
 				<div
 					// biome-ignore lint/suspicious/noArrayIndexKey: 读数可能重名，顺序即身份
@@ -241,9 +244,10 @@ export function StatsView({ block }: { block: StatsBlock }): ReactNode {
 /** 键值：两列网格（标签列共用最宽的那格），行间发丝线。 */
 export function KeyValueView({ block }: { block: KeyValueBlock }): ReactNode {
 	const fmt = useFormatValue();
-	return (
+	const { limit, note } = useFirstItems(block.items.length, "items");
+	const list = (
 		<dl className="view-rows m-0 grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-[18px]">
-			{block.items.map((it, i) => (
+			{block.items.slice(0, limit).map((it, i) => (
 				<div
 					// biome-ignore lint/suspicious/noArrayIndexKey: 键值可能重名，顺序即身份
 					key={i}
@@ -256,6 +260,25 @@ export function KeyValueView({ block }: { block: KeyValueBlock }): ReactNode {
 				</div>
 			))}
 		</dl>
+	);
+	return <WithNote note={note}>{list}</WithNote>;
+}
+
+/** 数据块与它下方的总数；没有总数时不加外层。 */
+export function WithNote({
+	note,
+	children,
+}: {
+	note: ReactNode;
+	children: ReactNode;
+}): ReactNode {
+	return note ? (
+		<div className="flex min-w-0 flex-col gap-1">
+			{children}
+			{note}
+		</div>
+	) : (
+		children
 	);
 }
 
@@ -290,6 +313,7 @@ function Cell({
 export function TableView({ block }: { block: TableBlock }): ReactNode {
 	const { t } = useTranslation();
 	const fmt = useFormatValue();
+	const { limit, note } = useFirstItems(block.rows.length, "rows");
 	return (
 		<figure className="m-0 flex min-w-0 flex-col gap-1.5">
 			{block.caption && (
@@ -323,7 +347,7 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 								</td>
 							</tr>
 						)}
-						{block.rows.map((row, ri) => (
+						{block.rows.slice(0, limit).map((row, ri) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: 行没有键，顺序即身份
 							<tr key={ri} className="border-border border-t">
 								{block.columns.map((c) => (
@@ -339,6 +363,7 @@ export function TableView({ block }: { block: TableBlock }): ReactNode {
 					</tbody>
 				</table>
 			</div>
+			{note}
 		</figure>
 	);
 }
@@ -354,7 +379,8 @@ export function ListView({ block }: { block: ListBlock }): ReactNode {
 	const { t } = useTranslation();
 	const fmt = useFormatValue();
 	const anyDesc = block.items.some((it) => it.description);
-	const items = block.items.map((it, i) => {
+	const { limit, note } = useFirstItems(block.items.length, "items");
+	const items = block.items.slice(0, limit).map((it, i) => {
 		const tone = it.tone ?? "neutral";
 		const mark = it.icon ?? (it.tone ? TONE_ICON[it.tone] : undefined);
 		const content = (
@@ -433,10 +459,14 @@ export function ListView({ block }: { block: ListBlock }): ReactNode {
 		);
 	});
 	const cls = `view-tray view-rows m-0 flex list-none flex-col p-0 ${anyDesc ? "" : "py-0.5"}`;
-	return block.ordered ? (
-		<ol className={cls}>{items}</ol>
-	) : (
-		<ul className={cls}>{items}</ul>
+	return (
+		<WithNote note={note}>
+			{block.ordered ? (
+				<ol className={cls}>{items}</ol>
+			) : (
+				<ul className={cls}>{items}</ul>
+			)}
+		</WithNote>
 	);
 }
 
@@ -481,11 +511,12 @@ export function TimelineView({ block }: { block: TimelineBlock }): ReactNode {
 	const { t } = useTranslation();
 	const hasTime = block.items.some((it) => it.time);
 	const hasState = block.items.some((it) => it.state);
-	return (
+	const { limit, note } = useFirstItems(block.items.length, "items");
+	const list = (
 		<ol
 			className={`view-tray view-tl m-0 grid list-none gap-x-[11px] px-4 py-[13px] ${hasTime ? "grid-cols-[minmax(0,max-content)_18px_minmax(0,1fr)]" : "grid-cols-[18px_minmax(0,1fr)]"}`}
 		>
-			{block.items.map((it, i) => {
+			{block.items.slice(0, limit).map((it, i) => {
 				const state = it.state ?? (hasState ? "upcoming" : "event");
 				return (
 					<li
@@ -534,6 +565,7 @@ export function TimelineView({ block }: { block: TimelineBlock }): ReactNode {
 			})}
 		</ol>
 	);
+	return <WithNote note={note}>{list}</WithNote>;
 }
 
 const RANGE_FILL: Record<Tone, string> = {

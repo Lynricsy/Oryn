@@ -2,7 +2,7 @@
  * 统计页 `/stats/:tab`（M10 计划 5.3）：用量 / Orb / 产出三个标签，范围与筛选都在 URL 查询串里（刷新、分享后视图不变）。
  * 独立的全宽数据页（不进设置），整页懒加载。回填未完成时页头下方一条提示。
  * 用量标签挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
- * 没设上限时页头的「预算…」链到「设置 → 通知与预算」。
+ * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
  */
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
 import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
+import { KpiSkeleton } from "../components/stats/parts";
 import {
 	type ExportLinks,
 	StatsTitleBar,
@@ -35,7 +36,7 @@ import {
 } from "../components/stats/statsParams";
 import { UsageTab } from "../components/stats/UsageTab";
 import { Callout, Sheet } from "../components/ui/data";
-import { Spinner } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useBreakpoint } from "../lib/viewport";
 import { notificationsStore, useNotifications } from "../state/notifications";
 
@@ -123,7 +124,8 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const budget = useBudget(tab === "usage");
 	useReadBudgetNotifications(tab === "usage");
 	// `all` 范围的起点依赖 meta.earliestTs：meta 尚未返回时先不以 30 天兜底窗发一轮会被丢弃的查询（省去 9 个双发请求）
-	const waitingAllRange = params.range === "all" && meta.isPending;
+	// 没读到 meta 时同样不查：兜底窗只有 30 天，会被当成「全部」
+	const waitingAllRange = params.range === "all" && !meta.data;
 	const w = statsWindow(params, Date.now(), meta.data?.earliestTs);
 	const onChange = (patch: Partial<StatsParams>) => {
 		const search = statsSearch({ ...params, ...patch });
@@ -159,12 +161,17 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							})}
 						</Callout>
 					)}
+					<LoadError query={meta} />
 					{waitingAllRange ? (
-						<div className="flex min-h-40 items-center justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						meta.isPending && (
+							<>
+								<KpiSkeleton count={tab === "usage" ? 8 : 6} />
+								<Skeleton variant="block" height={300} />
+							</>
+						)
 					) : (
 						<>
+							{tab === "usage" && <LoadError query={budget} />}
 							{tab === "usage" && (
 								<UsageTab
 									params={params}

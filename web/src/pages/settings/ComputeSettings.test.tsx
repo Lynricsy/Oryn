@@ -1,5 +1,5 @@
 /**
- * 设置 → 算力：Provider 与 Runner 两组同构——行尾在线状态与 ⋯（删除），「新建」对话框创建后原地一次性显示令牌。
+ * 设置 → 运行节点：Provider 与 Runner 两组同构——行尾在线状态与 ⋯（删除），「新建」对话框创建后原地一次性显示令牌。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -51,10 +51,10 @@ function mount() {
 
 const group = (name: string) => screen.getByRole("region", { name });
 
-describe("设置 → 算力", () => {
+describe("设置 → 运行节点", () => {
 	it("Provider 与 Runner 各一组：行带在线状态，Provider 组可进总览", async () => {
 		mount();
-		const providers = group("Provider");
+		const providers = group("节点");
 		const local = (await within(providers).findByText("local")).closest(
 			"li",
 		) as HTMLElement;
@@ -76,16 +76,17 @@ describe("设置 → 算力", () => {
 	it("新建 provider：对话框里填名字，创建后原地显示一次性令牌", async () => {
 		mount();
 		fireEvent.click(
-			within(group("Provider")).getByRole("button", { name: "新建" }),
+			within(group("节点")).getByRole("button", { name: "新建" }),
 		);
-		const dialog = await screen.findByRole("dialog", { name: "新建 provider" });
+		const dialog = await screen.findByRole("dialog", { name: "新建节点" });
 		fireEvent.change(within(dialog).getByRole("textbox", { name: "名字" }), {
 			target: { value: "gpu-box" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
 		const token = await within(dialog).findByTestId("compute-token");
-		expect(token).toHaveTextContent("provider gpu-box 的令牌只显示这一次");
+		expect(token).toHaveTextContent("节点 gpu-box 的令牌只显示这一次");
 		expect(token).toHaveTextContent("opv_mock_ONLY_SHOWN_ONCE");
+		expect(token).toHaveTextContent("systemctl restart oryn-provider");
 		expect(requests).toContain("POST /api/v1/providers");
 		fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -104,7 +105,7 @@ describe("设置 → 算力", () => {
 		const token = await within(dialog).findByTestId("compute-token");
 		expect(token).toHaveTextContent("runner studio-2 的令牌只显示这一次");
 		expect(token).toHaveTextContent("启动命令");
-		expect(token).toHaveTextContent("orbd run --runner --dir");
+		expect(token).toHaveTextContent('orbd run --runner --dir "$PWD"');
 		await waitFor(() =>
 			expect(within(group("Runner")).getByText("studio-2")).toBeVisible(),
 		);

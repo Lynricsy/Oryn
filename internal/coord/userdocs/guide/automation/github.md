@@ -35,7 +35,7 @@ GitHub OAuth App 的注册、回调地址与 scope 由管理员完成，见 [Git
 
 全自动线程的身份按以下规则决定：
 
-- **不可信入口**：驱动者为「任何人」的触发规则，以及外部 PR 评审规则，只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（`GitHub trigger skipped`）。
+- **不可信入口**：驱动者为「任何人」的触发规则，以及外部 PR 评审规则，只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
 - **定时的入站 Webhook**：同样只用 Agent 账号，不可用时这次运行失败（`github_agent_required`），不回退。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它；否则回退到我的账号，并在首条提示词末尾追加一行：
 

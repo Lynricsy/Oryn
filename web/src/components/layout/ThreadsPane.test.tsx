@@ -2,6 +2,7 @@
  * 「线程」分区侧栏：线程树与链接文字契约；空间分组、线程内定时的时钟标记、定时运行的折叠行（M9，数据走 mock 后端，
  * 夹具同截图）；M9.6 起不再有「全局助手」固定行与底部「已连接 + 图标」行。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -16,9 +17,10 @@ import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import { botCards } from "../../lib/attention";
+import { confirmStore } from "../../lib/confirm";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
-import { inboxBadgeCount } from "../../lib/inbox";
+import { inboxCounts } from "../../lib/inbox";
 import { parseTitleCard } from "../../lib/title";
 import {
 	threads as fixtureThreads,
@@ -29,6 +31,7 @@ import {
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { connectionStore, indexStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { groupThreads, ThreadRow, ThreadsPane } from "./ThreadsPane";
@@ -455,8 +458,11 @@ describe("线程分区（M9 / M9.6）", () => {
 		mount();
 		const link = await screen.findByRole("link", { name: /发布 M9/ });
 		expect(link).toHaveAttribute("href", `/space/${M9_IDS.space}`);
-		expect(link).toHaveTextContent("3");
-		expect(within(link).getByRole("img", { name: "未读" })).toBeVisible();
+		// 自选图标在行首，首字不再出现
+		expect(link).toHaveTextContent(/^🚢发布 M9$/u);
+		const row = within(link.parentElement as HTMLElement);
+		expect(row.getByText("3")).toBeVisible();
+		expect(row.getByRole("img", { name: "未读" })).toBeVisible();
 		// 协调对话本身不作为线程行出现
 		expect(
 			screen
@@ -504,11 +510,12 @@ describe("线程分区（M9 / M9.6）", () => {
 			}),
 		).toBeNull();
 		const row = within(spaceBox()).getByRole("link", { name: /发布 M9/ });
-		expect(within(row).queryByTitle("等待输入")).toBeNull();
+		const head = within(row.parentElement as HTMLElement);
+		expect(head.queryByTitle("等待输入")).toBeNull();
 		fireEvent.click(toggle);
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(threadLinks(spaceBox())).toEqual([]);
-		expect(within(row).getByTitle("等待输入")).toBeVisible();
+		expect(head.getByTitle("等待输入")).toBeVisible();
 		expect(row).not.toHaveAttribute("aria-current");
 	});
 
@@ -628,13 +635,58 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(entry).toHaveAttribute("href", "/inbox");
 		const cards = botCards(server.attention.snapshot("").waiting).length;
 		expect(cards).toBeGreaterThan(0);
-		const n = inboxBadgeCount(
+		const { you, news } = inboxCounts(
 			fixtureThreads.filter((t) => !t.archivedAt),
 			Date.now(),
 			cards + server.ownerQuestions.open.length,
 		);
 		await waitFor(() =>
-			expect(entry).toHaveAccessibleName(`收件箱，${n} 项待处理`),
+			expect(entry).toHaveAccessibleName(
+				`收件箱，${you} 件等你，${news} 个新结果`,
+			),
 		);
+	});
+
+	it("出错的线程写一句原因：认得出的说人话，认不出的取原文第一行", () => {
+		const row = (error: Thread["error"]) => {
+			const { container, unmount } = render(
+				<MemoryRouter>
+					<ThreadRow thread={th("e", { state: "error", error })} now={NOW} />
+				</MemoryRouter>,
+			);
+			const text = container.querySelector("[data-failure]")?.textContent;
+			unmount();
+			return text;
+		};
+		expect(row({ reason: "docker: denied", cause: "image_pull_denied" })).toBe(
+			"拉取环境镜像被拒绝：镜像不存在或没有权限",
+		);
+		expect(row({ reason: "boom", kind: "agent_crashed" })).toBe(
+			"上一轮异常结束",
+		);
+		expect(row({ reason: "\nquota exceeded\nat x", cause: "unknown" })).toBe(
+			"quota exceeded",
+		);
+	});
+
+	it("全部归档不再确认，合成一条提示，撤销后都回到「不活跃」", async () => {
+		toastsStore.setState({ toasts: [] });
+		mount();
+		const inactive = () =>
+			groupThreads(Object.values(indexStore.getState().threads), Date.now())
+				.inactive.map((t) => t.id)
+				.sort();
+		const before = inactive();
+		expect(before.length).toBeGreaterThan(1);
+		fireEvent.click(screen.getByRole("button", { name: "全部归档" }));
+		expect(confirmStore.getState().pending).toBeNull();
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+				`已归档 ${before.length} 个线程`,
+			]),
+		);
+		expect(inactive()).toEqual([]);
+		act(() => toastsStore.getState().toasts[0]?.action?.run());
+		await waitFor(() => expect(inactive()).toEqual(before));
 	});
 });

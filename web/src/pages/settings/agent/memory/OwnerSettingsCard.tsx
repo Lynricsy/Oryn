@@ -22,6 +22,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { EmptyLine } from "../../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -71,7 +72,7 @@ export function OwnerSettingsCard({
 		<>
 			<GroupList>
 				<GroupRow
-					icon="memory"
+					icon="brain"
 					title={t("memoryPage.owner.settings.enabled")}
 					meta={t("memoryPage.owner.settings.enabledHint")}
 					trailing={
@@ -122,6 +123,14 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 	return (
 		<GroupPanel>
 			<FormField
+				error={
+					problem &&
+					problem !== "empty" &&
+					t(`memoryPage.owner.settings.nameProblem.${problem}`, {
+						max: OWNER_NAMES_MAX,
+						chars: OWNER_NAME_MAX_CHARS,
+					})
+				}
 				label={t("memoryPage.owner.settings.names")}
 				aside={t("memoryPage.owner.settings.namesHint", {
 					max: OWNER_NAMES_MAX,
@@ -156,14 +165,6 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					</div>
 				)}
 			</FormField>
-			{problem && problem !== "empty" && (
-				<p className="text-err text-xs" role="alert">
-					{t(`memoryPage.owner.settings.nameProblem.${problem}`, {
-						max: OWNER_NAMES_MAX,
-						chars: OWNER_NAME_MAX_CHARS,
-					})}
-				</p>
-			)}
 			{form.conflicts.length > 0 && (
 				<FieldConflicts
 					form={form}
@@ -173,9 +174,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 			)}
 			<div className="flex flex-wrap items-center gap-2">
 				{names.length === 0 ? (
-					<p className="text-[12.5px] text-muted">
-						{t("memoryPage.owner.settings.noNames")}
-					</p>
+					<EmptyLine>{t("memoryPage.owner.settings.noNames")}</EmptyLine>
 				) : (
 					<ul
 						className="flex min-w-0 flex-1 flex-wrap gap-1.5"
@@ -190,7 +189,6 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 								<IconButton
 									icon="close"
 									box="xs"
-									size={12}
 									label={t("memoryPage.owner.settings.removeName", {
 										name: n,
 									})}
@@ -203,10 +201,11 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 				<Button
 					variant="primary"
 					className="ml-auto"
-					disabled={!dirty || form.conflicts.length > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={!dirty || form.conflicts.length > 0}
 					onClick={() =>
 						put.mutate(
-							{ enabled: settings.enabled, ownerNames: names },
+							{ ownerNames: names },
 							{
 								onSuccess: (saved) =>
 									form.settle(form.edits, { names: saved.ownerNames }),
@@ -287,13 +286,13 @@ export function OwnerDecideCard({
 						if (canSave && !busy) save();
 					}}
 				>
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{decide
 							? t("memoryPage.owner.decide.configuredHint")
 							: t("memoryPage.owner.decide.unsetHint")}
 					</p>
 					<div className="flex flex-wrap items-center gap-2">
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs text-muted">
 							{t("memoryPage.owner.decide.presets")}
 						</span>
 						{DECIDE_PRESETS.map((p) => (
@@ -301,7 +300,7 @@ export function OwnerDecideCard({
 								key={p.id}
 								size="sm"
 								variant="ghost"
-								disabled={busy}
+								pending={busy}
 								onClick={() => {
 									form.set("baseUrl", p.baseUrl);
 									form.set("model", p.model);
@@ -388,7 +387,12 @@ export function OwnerDecideCard({
 								onConfirm={() => del.mutate()}
 							/>
 						)}
-						<Button type="submit" variant="primary" disabled={!canSave || busy}>
+						<Button
+							type="submit"
+							variant="primary"
+							pending={busy}
+							disabled={!canSave}
+						>
 							{t("common.save")}
 						</Button>
 					</div>

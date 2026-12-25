@@ -10,11 +10,13 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter, useSearchParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GateSettingsPatch as Body } from "../../api/gate-queries";
 import { gateKeys } from "../../api/gate-queries";
+import { LeaveGuard } from "../../components/layout/LeaveGuard";
 import { MockServer } from "../../mock/server";
+import { answerConfirm } from "../../test/confirm";
 import GateSettings from "./GateSettings";
 
 let server: MockServer;
@@ -51,12 +53,12 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function mount() {
+function mount(tab = "") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={["/settings/assistant-gate"]}>
-				<GateSettings />
+				<GateSettings tab={tab} />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -77,8 +79,19 @@ async function choose(combo: HTMLElement, option: string | RegExp) {
 	fireEvent.click(await screen.findByRole("option", { name: option }));
 }
 
+/** 按地址换标签的守门人页。 */
+function TabbedGate() {
+	const tab = useSearchParams()[0].get("tab");
+	return (
+		<>
+			<Link to="?tab=log">记录</Link>
+			<GateSettings tab={tab ? `?tab=${tab}` : ""} />
+		</>
+	);
+}
+
 describe("设置 → 守门人", () => {
-	it("加载后展示模式、统计、工具表、限额、身份、说明、模型与审查记录", async () => {
+	it("加载后展示模式、工具表、限额、身份、说明与模型", async () => {
 		mount();
 		await screen.findByText("list_issues");
 		// 模式：自动是缺省
@@ -88,12 +101,6 @@ describe("设置 → 守门人", () => {
 		expect(el('[data-gate-mode="allow"]')).toHaveTextContent(
 			"只对你亲自发起的对话生效：不经守门人判断，付款、改权限也直接执行",
 		);
-		// 统计
-		await waitFor(() =>
-			expect(el('[data-gate-stat="calls"]')).toHaveTextContent("132"),
-		);
-		expect(screen.getByText("底线卡")).toBeVisible();
-		expect(screen.getByText("平均审查延迟")).toBeVisible();
 		// 工具表：判定预览、注解、覆盖与放行提示、服务器错误
 		expect(
 			within(toolRow("list_issues")).getByText("免审"),
@@ -150,6 +157,17 @@ describe("设置 → 守门人", () => {
 		expect(
 			screen.getByRole("link", { name: "打开模型与角色" }),
 		).toHaveAttribute("href", "/settings/agent-models");
+		expect(screen.queryByTestId("gate-reviews")).toBeNull();
+	});
+
+	it("「记录」标签：近 7 天的统计与审查记录", async () => {
+		mount("?tab=log");
+		// 统计
+		await waitFor(() =>
+			expect(el('[data-gate-stat="calls"]')).toHaveTextContent("132"),
+		);
+		expect(screen.getByText("底线卡")).toBeVisible();
+		expect(screen.getByText("平均审查延迟")).toBeVisible();
 		// 审查记录：底线理由本地化、对话链接
 		const reviews = await screen.findByTestId("gate-reviews");
 		const floor = el('[data-gate-review="gtr_01JD0000000000000000GTR012"]');
@@ -353,5 +371,26 @@ describe("设置 → 守门人", () => {
 				environment: "只在工作日处理邮件。",
 			}),
 		);
+	});
+
+	it("写到一半点「记录」先问：留下时原文还在", async () => {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<MemoryRouter initialEntries={["/settings/assistant-gate"]}>
+					<LeaveGuard>
+						<TabbedGate />
+					</LeaveGuard>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		await screen.findByText("list_issues");
+		const env = () => el('[data-gate-field="environment"]');
+		fireEvent.change(env(), { target: { value: "写到一半" } });
+		fireEvent.click(screen.getByRole("link", { name: "记录" }));
+		await answerConfirm(false);
+		expect(env()).toHaveValue("写到一半");
+		fireEvent.click(screen.getByRole("link", { name: "记录" }));
+		await answerConfirm(true);
+		expect(await screen.findByTestId("gate-stats")).toBeInTheDocument();
 	});
 });

@@ -16,8 +16,21 @@ function useRefItems(
 	empty: string,
 	enabled: boolean,
 ): MenuItem[] {
+	const { t } = useTranslation();
 	const q = useRepoRefs(projectId, kind, enabled);
-	const refs = q.data?.pages.flatMap((p) => p.refs) ?? [];
+	if (!q.data)
+		return q.error && !q.isFetching
+			? [
+					{ key: "failed", label: t("loadState.failed"), disabled: true },
+					{
+						key: "retry",
+						label: t("loadState.retry"),
+						icon: "refresh",
+						onSelect: () => void q.refetch(),
+					},
+				]
+			: [{ key: "loading", label: t("loadState.loading"), disabled: true }];
+	const refs = q.data.pages.flatMap((p) => p.refs);
 	if (refs.length === 0) return [{ key: "none", label: empty, disabled: true }];
 	return refs.map((r) => ({
 		key: r.name,

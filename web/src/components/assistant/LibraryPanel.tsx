@@ -15,6 +15,7 @@ import {
 	useDeleteAssistantFile,
 	useSetAssistantFileScope,
 } from "../../api/library-queries";
+import { downloadUrl } from "../../lib/artifacts/download";
 import {
 	isLegacyOfficeName,
 	officeTypeOfName,
@@ -30,6 +31,7 @@ import {
 } from "../../lib/share-sheet";
 import { storedFileSource } from "../../lib/stored-file-source";
 import { parseTitleCard } from "../../lib/title";
+import { useBreakpoint } from "../../lib/viewport";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { FileViewer } from "../files/FileViewer";
@@ -42,9 +44,11 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
-	Spinner,
+	Menu,
+	type MenuItem,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 /** 单个库文件的只读来源：`FileViewer` 以文件名为路径读取它。 */
 function libraryFileSource(file: AssistantFile): FileSource {
@@ -56,13 +60,6 @@ function libraryFileSource(file: AssistantFile): FileSource {
 		mime: file.mime,
 		url: assistantFileContentUrl(file.id),
 	});
-}
-
-function download(file: AssistantFile) {
-	const a = document.createElement("a");
-	a.href = assistantFileContentUrl(file.id);
-	a.download = file.name;
-	a.click();
 }
 
 /** 取回文件交给系统分享面板（M52）；失败时 toast 提示。 */
@@ -135,7 +132,57 @@ function FileRow({
 	onToArtifact?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const compact = useBreakpoint() === "compact";
 	const shared = file.scope === "shared";
+	const download = () =>
+		downloadUrl(assistantFileContentUrl(file.id), file.name);
+	const scopeLabel = t(
+		shared ? "library.makeConversation" : "library.makeShared",
+	);
+	const menu: MenuItem[] = [
+		{
+			key: "download",
+			icon: "download",
+			label: t("library.download"),
+			onSelect: download,
+		},
+		...(file.size <= SHARE_MAX_BYTES
+			? [
+					{
+						key: "share",
+						icon: "systemShare" as const,
+						label: t("shareSheet.action"),
+						onSelect: () => void shareFile(file),
+					},
+				]
+			: []),
+		...(onToArtifact
+			? [
+					{
+						key: "toArtifact",
+						icon: "fileText" as const,
+						label: t("files.actions.toArtifact"),
+						disabled: busy,
+						onSelect: onToArtifact,
+					},
+				]
+			: []),
+		{
+			key: "scope",
+			icon: "share",
+			label: scopeLabel,
+			disabled: busy,
+			onSelect: onToggleShared,
+		},
+		{
+			key: "delete",
+			icon: "trash",
+			label: t("library.delete"),
+			danger: true,
+			disabled: busy,
+			onSelect: onDelete,
+		},
+	];
 	return (
 		<li
 			aria-label={file.name}
@@ -207,47 +254,64 @@ function FileRow({
 					</span>
 				)}
 			</span>
-			<span className="ml-auto flex shrink-0 items-center gap-0.5">
+			<span className="ml-auto flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 				<IconButton
 					icon="eye"
 					label={t("library.preview")}
 					onClick={onPreview}
 				/>
-				<IconButton
-					icon="download"
-					label={t("library.download")}
-					onClick={() => download(file)}
-				/>
-				{file.size <= SHARE_MAX_BYTES && (
-					<IconButton
-						icon="systemShare"
-						data-testid="library-share"
-						label={t("shareSheet.action")}
-						onClick={(e) => void shareFile(file, anchorOf(e.currentTarget))}
+				{compact ? (
+					// 手机上只留打开，其余收进菜单：大小、日期与来源才放得下
+					<Menu
+						items={menu}
+						trigger={(p) => (
+							<IconButton
+								busy={busy}
+								{...p}
+								icon="more"
+								label={t("files.actions.more", { name: file.name })}
+							/>
+						)}
 					/>
+				) : (
+					<>
+						<IconButton
+							icon="download"
+							label={t("library.download")}
+							onClick={download}
+						/>
+						{file.size <= SHARE_MAX_BYTES && (
+							<IconButton
+								icon="systemShare"
+								data-testid="library-share"
+								label={t("shareSheet.action")}
+								onClick={(e) => void shareFile(file, anchorOf(e.currentTarget))}
+							/>
+						)}
+						{onToArtifact && (
+							<IconButton
+								icon="fileText"
+								pending={busy}
+								label={t("files.actions.toArtifact")}
+								onClick={onToArtifact}
+							/>
+						)}
+						<IconButton
+							icon="share"
+							active={shared}
+							pending={busy}
+							label={scopeLabel}
+							onClick={onToggleShared}
+						/>
+						<IconButton
+							icon="trash"
+							pending={busy}
+							label={t("library.delete")}
+							className="hover:text-err"
+							onClick={onDelete}
+						/>
+					</>
 				)}
-				{onToArtifact && (
-					<IconButton
-						icon="fileText"
-						disabled={busy}
-						label={t("files.actions.toArtifact")}
-						onClick={onToArtifact}
-					/>
-				)}
-				<IconButton
-					icon="share"
-					active={shared}
-					disabled={busy}
-					label={t(shared ? "library.makeConversation" : "library.makeShared")}
-					onClick={onToggleShared}
-				/>
-				<IconButton
-					icon="trash"
-					disabled={busy}
-					label={t("library.delete")}
-					className="hover:text-err"
-					onClick={onDelete}
-				/>
 			</span>
 		</li>
 	);
@@ -270,7 +334,9 @@ function Preview({
 				path={file.name}
 				readOnly
 				onBack={onBack}
-				onDownload={() => download(file)}
+				onDownload={() =>
+					downloadUrl(assistantFileContentUrl(file.id), file.name)
+				}
 				onToArtifact={onToArtifact}
 			/>
 		</div>
@@ -361,8 +427,9 @@ export function LibraryPanel({ threadId }: { threadId: string }): ReactNode {
 					{t("library.filter.all")}
 				</button>
 			</div>
-			{q.isPending && <Spinner />}
-			<ErrorText error={q.error ?? setScope.error ?? remove.error} />
+			{q.isPending && <Skeleton variant="rows" />}
+			<LoadError query={q} />
+			<ErrorText error={setScope.error ?? remove.error} />
 			{q.isSuccess && list.length === 0 && (
 				<EmptyState icon="folder" title={t("library.empty")}>
 					{t("library.hint")}

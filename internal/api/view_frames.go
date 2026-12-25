@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"math"
 	"net/http"
 
@@ -157,6 +156,5 @@ func writeViewFrameErr(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusServiceUnavailable, "unavailable", "too many open frames, try again later")
 		return
 	}
-	slog.Error("api: 申请视图帧失败", "err", err)
-	WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+	writeInternalErr(w, "申请视图帧失败", err)
 }

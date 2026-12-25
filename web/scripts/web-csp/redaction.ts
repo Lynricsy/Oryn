@@ -1234,7 +1234,7 @@ export function redactionScenarios(): Scenario[] {
 			},
 		},
 		{
-			name: "打码：没连上时点发送，说明没发出、内容都在，连上后再点只发一次",
+			name: "打码：没连上时点发送，连上后自动发出，只发一次",
 			async run(openDevice) {
 				const a = await openDevice();
 				const thread = await a.newThread();
@@ -1252,24 +1252,10 @@ export function redactionScenarios(): Scenario[] {
 				await a.context.setOffline(true);
 				await a.context.setOffline(false);
 				await submit(a);
-				await a.page.getByText("未连接到服务器").first().waitFor();
-
-				const reconnected = a.page
-					.waitForEvent("websocket")
-					.then((ws) => ws.waitForEvent("framereceived"));
+				await a.page.getByText("恢复连接后发送").first().waitFor();
+				assert((await box(a).inputValue()) === "", "等着发的还留在输入框里");
+				assert(!heard(a, thread, "while-offline"), "没连上，消息却发出去了");
 				await a.context.unroute(ticket);
-				await reconnected;
-				assert(
-					(await box(a).inputValue()).endsWith("while-offline") &&
-						(await chip(a, COPY).count()) === 1,
-					"没发出去的内容不在输入框里",
-				);
-				assert(
-					!heard(a, thread, "while-offline"),
-					"页面说没连上，消息却发出去了",
-				);
-
-				await submit(a);
 				await delivered(a, thread, "while-offline");
 				const users = filesUnder(join(a.m.home, ".oryn", "threads", thread))
 					.filter((f) => f.endsWith(".jsonl"))
@@ -1451,6 +1437,9 @@ export function redactionScenarios(): Scenario[] {
 					.locator('[class*="group/msg"]')
 					.filter({ hasText: "several" })
 					.first();
+				// 假 agent 把附件说明原样复述，回复比一屏长：先像主人那样往上翻，转录才不再跟到底部
+				await a.page.getByTestId("transcript").hover();
+				await a.page.mouse.wheel(0, -200);
 				await row.scrollIntoViewIfNeeded();
 				if (!a.touch) await row.hover();
 				await row.getByRole("button", { name: "消息操作" }).first().click();

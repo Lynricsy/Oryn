@@ -262,7 +262,7 @@ export function AvatarCropDialog({
 				<>
 					<Button
 						variant="ghost"
-						icon="refresh"
+						icon="rotateCcw"
 						className="mr-auto"
 						onClick={() => update(initialCrop(d))}
 					>

@@ -13,9 +13,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// OutputLanguageLabel 是设置页显示的记忆输出语言（V1：固定简体中文）。
-const OutputLanguageLabel = "简体中文"
-
 // privateHTTPPrefixes 是允许明文 http 的地址段：私有网段（含 docker 网桥 172.17.0.0/16）、ULA 与链路本地。
 var privateHTTPPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -81,18 +78,17 @@ func (s *Service) Settings(ctx context.Context) (apigen.MemorySettings, error) {
 	if err != nil {
 		return apigen.MemorySettings{}, err
 	}
-	return settingsView(st), nil
-}
-
-func settingsView(st db.MemorySetting) apigen.MemorySettings {
-	out := apigen.MemorySettings{
+	lang, err := s.outputLanguage(ctx, st)
+	if err != nil {
+		return apigen.MemorySettings{}, err
+	}
+	return apigen.MemorySettings{
 		Enabled:         st.Enabled != 0,
 		HindsightURL:    st.HindsightUrl,
 		KeysGenerated:   len(st.HindsightKeyEnc) > 0 && st.RelayTokenHash != nil,
 		KeysGeneratedAt: st.KeysRotatedAt,
-		OutputLanguage:  OutputLanguageLabel,
-	}
-	return out
+		OutputLanguage:  lang.Label,
+	}, nil
 }
 
 // PutSettings 修改地址与全局开关；`hindsightUrl` 省略或为空表示清空。全局生效值变化时标记全部线程待重启。
@@ -169,6 +165,7 @@ func (s *Service) PutProject(ctx context.Context, projectID string, enabled bool
 	}
 	id := p.ID
 	s.restartIfChanged(ctx, before, s.ProjectEnabled(ctx, p.ID), &id)
+	s.Sync()
 	return apigen.MemoryProjectToggle{ProjectID: p.ID, Name: p.Name, Enabled: enabled, Overridden: true}, nil
 }
 

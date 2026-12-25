@@ -400,7 +400,9 @@ describe("服务小节", () => {
 				Response.json(
 					input.url.endsWith("/config-copies")
 						? { copies: [], unsaved: [] }
-						: { ...SERVICES[1], status: restartAs },
+						: input.url.endsWith("/kept-code")
+							? { enabled: true, repos: [] }
+							: { ...SERVICES[1], status: restartAs },
 				),
 			),
 		);

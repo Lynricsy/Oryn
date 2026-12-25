@@ -178,6 +178,7 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"id":"<A>","version":9}`, code: artifacts.CodeNotFound}},
 	ToolReadArtifactComments: {{args: `{"id":"<A>"}`, masked: true}, {args: `{"id":"<E>"}`, code: artifacts.CodeNotFound, masked: true}},
 	ToolAskOwner:             {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
+	ToolNotifyOwner:          {{args: `{"text":"use <E>"}`}, {args: `{"text":""}`, code: CodeInvalid}},
 	// 撤不掉时列出还在等的问题
 	ToolWithdrawQuestion: {{args: `{"questionId":"<Q>","reason":"<E>"}`}, {args: `{"questionId":"<Q>x","reason":"r"}`, code: CodeNotFound, masked: true}},
 }
@@ -204,6 +205,7 @@ type leakySpace struct {
 func newLeakySpace(t *testing.T) *leakySpace {
 	t.Helper()
 	l := &leakySpace{env: newEnv(t, true), project: ids.New("prj"), targets: map[string]bool{}}
+	l.c.SetOwnerNotices(&recNotices{})
 	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))

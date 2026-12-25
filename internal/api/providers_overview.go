@@ -273,6 +273,9 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 				CreatedAt:      o.CreatedAt,
 				Kept:           kept[o.ID],
 			}
+			if s.Orbs != nil && s.Orbs.Service != nil {
+				summary.Terminals = s.Orbs.Service.Terminals(o.ID)
+			}
 			if o.ProjectID != nil {
 				if name, ok := projectNameByID[*o.ProjectID]; ok {
 					summary.ProjectName = &name

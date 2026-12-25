@@ -126,7 +126,7 @@ describe("Composer：常用语与习惯", () => {
 		expect(posted("feedback")[0]?.body).toEqual({
 			threadId: A,
 			accepted: "总结一下",
-			shown: ["继续", "总结一下", "看日志", "跑测试"],
+			shown: ["看日志", "跑测试"],
 		});
 	});
 
@@ -138,7 +138,7 @@ describe("Composer：常用语与习惯", () => {
 		});
 		expect(posted("shown")[0]?.body).toEqual({
 			threadId: A,
-			shown: ["继续", "总结一下", "看日志", "跑测试"],
+			shown: ["看日志", "跑测试"],
 		});
 		// 打字再删回空：还是同一组，不再登记
 		fireEvent.change(box(), { target: { value: "x" } });

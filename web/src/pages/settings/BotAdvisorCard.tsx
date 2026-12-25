@@ -15,6 +15,7 @@ import {
 	Spinner,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 
 export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
@@ -29,11 +30,9 @@ export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
 			title={t("botAdvisor.title")}
 			action={(q.isFetching || put.isPending) && <Spinner />}
 		>
-			{q.data && <ErrorText error={q.error} />}
+			<LoadError query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<ErrorText error={q.error} />
+				<Skeleton count={1} />
 			) : (
 				a && (
 					<GroupList>
@@ -56,7 +55,7 @@ export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={put.isPending}
+											pending={put.isPending}
 											onClick={() => put.mutate(null)}
 										>
 											{t("botAdvisor.reset")}

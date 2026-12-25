@@ -422,9 +422,6 @@ func TestConcurrentPrepareAndCommit(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.s.CommitDeploy(e.ctx, mkOrb(t, e.env, false), CommitParams{DeployID: prep2.DeployID, SHA256: cp.SHA256, SizeBytes: 2, Services: cp.Services})
 	assert.Equal(t, CodeDeployNotFound, codeOf(err))
-	_, err = e.s.CommitDeploy(e.ctx, e.src, CommitParams{DeployID: prep2.DeployID, SHA256: cp.SHA256, SizeBytes: MaxReleaseBytes + 1, Services: cp.Services})
-	assert.Equal(t, CodeReleaseTooLarge, codeOf(err))
-	assert.Equal(t, deployPrepared, e.deployRow(prep2.DeployID).State, "过大时行仍是 prepared")
 }
 
 // ---- 成功 ----
@@ -913,7 +910,7 @@ func TestOnCall(t *testing.T) {
 		"box": "b1", "app": "hello", "repo": "r", "root": "", "branch": "main", "commit": "c", "source": true,
 	})
 	require.NoError(t, err)
-	for _, k := range []string{"deployId", "releaseId", "box", "app", "url", "archivePath", "maxBytes", "env"} {
+	for _, k := range []string{"deployId", "releaseId", "box", "app", "url", "archivePath", "env"} {
 		assert.Contains(t, res, k)
 	}
 	e.srcFile[res["archivePath"].(string)] = []byte("v1")

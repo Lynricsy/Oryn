@@ -287,9 +287,9 @@ export function ImageAnnotator({
 					<Button
 						variant="primary"
 						onClick={() => void done()}
-						disabled={!image || saving}
+						busy={saving}
+						disabled={!image}
 					>
-						{saving && <Spinner size={12} />}
 						{t("imageAnnotator.done")}
 					</Button>
 				</div>
@@ -332,7 +332,7 @@ export function ImageAnnotator({
 						className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-muted text-xs"
 					>
 						<span>{t("imageAnnotator.onCopy")}</span>
-						<Button size="sm" disabled={saving} onClick={onUseOriginal}>
+						<Button size="sm" pending={saving} onClick={onUseOriginal}>
 							{t("imageAnnotator.useOriginal")}
 						</Button>
 					</div>

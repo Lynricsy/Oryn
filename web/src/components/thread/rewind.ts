@@ -55,21 +55,24 @@ export function draftFromLeafSwitch(
 	const { text } = parseDraftEditsBlock(parsed.text);
 	const images = draft.editorImages ?? [];
 	const byId = new Map(threadAttachments.map((a) => [a.id, a]));
-	const files = attachments.flatMap((m) => {
+	// 正文里的写法见 `attachmentRefs`：随图片发出的按图片编号，其余按附件块里的顺序编号
+	const files = attachments.flatMap((m, i) => {
 		const a = m.id ? byId.get(m.id) : undefined;
-		return a ? [a] : [];
+		return a ? [{ a, ref: `[Attachment #${i + 1}: ${m.name}]` }] : [];
 	});
-	const imageFiles = files.filter((a) => a.mime.startsWith("image/")).length;
+	const imageFiles = files.filter(({ a }) =>
+		a.mime.startsWith("image/"),
+	).length;
 	const paired = imageFiles === images.length;
 	let next = 0;
-	const items: RestoredAttachment[] = files.map((a) => {
+	const items: RestoredAttachment[] = files.map(({ a, ref }) => {
 		const image =
 			paired && a.mime.startsWith("image/") ? images[next++] : undefined;
 		return {
 			name: a.name,
 			size: a.size,
 			attachment: a,
-			...(image ? { image } : {}),
+			...(image ? { image, ref: `[Image #${next}]` } : { ref }),
 		};
 	});
 	if (imageFiles === 0)
@@ -79,6 +82,7 @@ export function draftFromLeafSwitch(
 				name: `image-${i + 1}.${IMAGE_EXT[image.mimeType] ?? "img"}`,
 				size: Math.floor((image.data.length * 3) / 4),
 				image,
+				ref: `[Image #${i + 1}]`,
 				near: from.id ? [from.id] : from.near,
 			});
 		});

@@ -74,6 +74,23 @@ func (q *Queries) ClearMemoryStaleModel(ctx context.Context, arg ClearMemoryStal
 	return result.RowsAffected()
 }
 
+const delayMemoryTombstone = `-- name: DelayMemoryTombstone :exec
+UPDATE memory_tombstones SET next_attempt_at = ?1, last_error = ?2
+WHERE document_id = ?3
+`
+
+type DelayMemoryTombstoneParams struct {
+	NextAttemptAt int64   `json:"nextAttemptAt"`
+	LastError     *string `json:"lastError"`
+	DocumentID    string  `json:"documentId"`
+}
+
+// Not a failure: the write that would bring the document back is still queued; look again soon.
+func (q *Queries) DelayMemoryTombstone(ctx context.Context, arg DelayMemoryTombstoneParams) error {
+	_, err := q.db.ExecContext(ctx, delayMemoryTombstone, arg.NextAttemptAt, arg.LastError, arg.DocumentID)
+	return err
+}
+
 const deleteAllMemoryStaleHolds = `-- name: DeleteAllMemoryStaleHolds :exec
 DELETE FROM memory_stale_holds
 `
@@ -514,6 +531,38 @@ func (q *Queries) ListMemoryCandidates(ctx context.Context) ([]MemoryCandidate, 
 	return items, nil
 }
 
+const listMemoryDeletedProjects = `-- name: ListMemoryDeletedProjects :many
+SELECT CAST(project_id AS TEXT) AS project_id FROM (
+    SELECT project_id FROM memory_documents
+    UNION SELECT project_id FROM memory_tombstones WHERE bank = 'oryn'
+) WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM projects)
+ORDER BY project_id
+`
+
+// Deleted projects that still own documents or pending deletes in Hindsight.
+func (q *Queries) ListMemoryDeletedProjects(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryDeletedProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var project_id string
+		if err := rows.Scan(&project_id); err != nil {
+			return nil, err
+		}
+		items = append(items, project_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemoryDocumentsByProject = `-- name: ListMemoryDocumentsByProject :many
 SELECT document_id, project_id, thread_id, created_at, updated_at FROM memory_documents WHERE project_id = ?1
 ORDER BY updated_at DESC, document_id LIMIT ?3 OFFSET ?2
@@ -646,6 +695,35 @@ func (q *Queries) ListMemoryModels(ctx context.Context) ([]MemoryModel, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryOpenProjects = `-- name: ListMemoryOpenProjects :many
+SELECT p.id FROM projects p LEFT JOIN memory_projects m ON m.project_id = p.id
+WHERE COALESCE(m.enabled, 1) <> 0 ORDER BY p.id
+`
+
+// Projects whose memory may leave the server: existing (archived included) and not switched off.
+func (q *Queries) ListMemoryOpenProjects(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryOpenProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

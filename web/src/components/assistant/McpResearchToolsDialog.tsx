@@ -1,5 +1,5 @@
 /**
- * 设置 → 全局助手 → MCP 服务器行的「研究可用工具」（M26）：勾选后台研究可以调用的该服务器工具。
+ * 设置 → MCP 服务器行的「研究可用工具」（M26）：勾选后台研究可以调用的该服务器工具。
  * orynd 现连服务器列出工具：每个一个复选框，服务器自报只读的旁标「自报只读」；不预先勾选任何一项（已保存在白名单里的
  * 显示为已勾，服务器这次没列出的已保存项也列出来，可以取消）。列不出来（SSE 服务器或上游失败）时改为每行一个工具名的
  * 输入框。保存时把该服务器的名单并入 `mcpTools`（名单为空则去掉该服务器）后整体 PUT 研究设置，成功即关闭（关闭规则见 `lib/dialog-draft.ts`）。
@@ -23,9 +23,9 @@ import {
 	describeError,
 	ErrorText,
 	Field,
-	Spinner,
 	TextArea,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 export function McpResearchToolsDialog({
 	server,
@@ -47,8 +47,9 @@ export function McpResearchToolsDialog({
 	const listed = tools.data?.tools ?? [];
 	const unlisted = saved.filter((n) => !listed.some((x) => x.name === n));
 	// 已列出过的，重取失败仍按勾选：换成手动输入会丢掉勾选
-	const manualMode = tools.isLoadingError;
 	const manualText = manual ?? saved.join("\n");
+	// 手填到一半重试成功：手填的还没保存，留在手填里，不换成勾选丢掉它
+	const manualMode = tools.isLoadingError || manualText !== saved.join("\n");
 	// 手动输入：每行一个工具名，去掉首尾空白、空行与重复
 	const names = manualMode
 		? [
@@ -96,13 +97,8 @@ export function McpResearchToolsDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={
-							!current ||
-							tools.isPending ||
-							patch.isPending ||
-							tooMany ||
-							tooLong
-						}
+						busy={patch.isPending}
+						disabled={!current || tooMany || tooLong}
 						onClick={save}
 					>
 						{t("common.save")}
@@ -112,17 +108,30 @@ export function McpResearchToolsDialog({
 		>
 			<div data-testid="mcp-research-tools" className="flex flex-col gap-3">
 				<Callout tone="warn">{t("settings.research.mcpTools.note")}</Callout>
+				<LoadError query={envelope} />
 				{tools.isPending || envelope.isPending ? (
-					<Spinner size={14} />
+					<Skeleton variant="rows" />
 				) : envelope.isLoadingError ? null : manualMode ? (
 					<>
-						<p className="text-muted text-xs">
-							{sse
-								? t("settings.research.mcpTools.sse")
-								: t("settings.research.mcpTools.failed", {
-										error: describeError(tools.error, t),
-									})}
-						</p>
+						{tools.error && (
+							<p className="text-muted text-xs">
+								{sse
+									? t("settings.research.mcpTools.sse")
+									: t("settings.research.mcpTools.failed", {
+											error: describeError(tools.error, t),
+										})}
+							</p>
+						)}
+						{tools.error && !sse && (
+							<Button
+								size="sm"
+								icon="refresh"
+								className="self-start"
+								onClick={() => void tools.refetch()}
+							>
+								{t("loadState.retry")}
+							</Button>
+						)}
 						<Field label={t("settings.research.mcpTools.manualLabel")}>
 							<TextArea
 								rows={6}
@@ -132,9 +141,7 @@ export function McpResearchToolsDialog({
 						</Field>
 					</>
 				) : listed.length === 0 && unlisted.length === 0 ? (
-					<p className="text-faint text-sm">
-						{t("settings.research.mcpTools.empty")}
-					</p>
+					<EmptyLine>{t("settings.research.mcpTools.empty")}</EmptyLine>
 				) : (
 					<ul className="flex flex-col gap-1">
 						{[
@@ -193,7 +200,7 @@ export function McpResearchToolsDialog({
 						})}
 					</p>
 				)}
-				<ErrorText error={envelope.error ?? patch.error} />
+				<ErrorText error={patch.error} />
 			</div>
 		</Dialog>
 	);

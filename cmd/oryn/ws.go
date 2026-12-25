@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -82,6 +83,20 @@ func (w *wsConn) read(ctx context.Context) (wsEnvelope, error) {
 
 func (w *wsConn) close() { _ = w.ws.Close(websocket.StatusNormalClosure, "") }
 
+// unconfirmedError 表示命令已经发出，没等到应答连接就断了（或到了时限）：可能执行了，也可能没有。
+type unconfirmedError struct {
+	threadID string
+	err      error
+}
+
+func (e *unconfirmedError) Error() string {
+	return fmt.Sprintf("没有确认送达（%v）：可能已经执行，也可能没有，没有自动重发。重发之前请先核对：\n"+
+		"  oryn thread attach %s    看它在不在对话里、有没有执行结果；暂时看不到，不等于没有送到\n"+
+		"  没有送达的消息会放在网页里这条线程的输入框上方", e.err, e.threadID)
+}
+
+func (e *unconfirmedError) Unwrap() error { return e.err }
+
 // wsCommand 经 WebSocket 下发一条 omp 命令并等待其应答。
 func wsCommand(ctx context.Context, c *apiClient, threadID string, frame any) (json.RawMessage, error) {
 	conn, err := dialWS(ctx, c)
@@ -96,7 +111,7 @@ func wsCommand(ctx context.Context, c *apiClient, threadID string, frame any) (j
 	for {
 		m, err := conn.read(ctx)
 		if err != nil {
-			return nil, err
+			return nil, &unconfirmedError{threadID: threadID, err: err}
 		}
 		if m.ID != id {
 			continue

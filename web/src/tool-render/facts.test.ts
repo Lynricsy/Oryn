@@ -204,6 +204,35 @@ describe("toolFacts", () => {
 		expect(toolFacts({ name: "computer_bash", args: {} }).tool).toBe("bash");
 	});
 
+	it("被中断停下的调用算中断，不算失败；中断之前自己失败的仍算失败", () => {
+		const status = (text: string, details?: unknown) =>
+			toolFacts({
+				name: "bash",
+				args: { command: "sleep 60" },
+				result: {
+					content: [{ type: "text", text }],
+					details,
+					isError: true,
+				},
+			}).status;
+		expect(status("[aborted]")).toBe("interrupted");
+		expect(status("第一行\n\n[aborted]")).toBe("interrupted");
+		expect(status("Operation aborted")).toBe("interrupted");
+		expect(
+			status("Tool execution was aborted: Interrupted by user", {
+				__synthetic: true,
+				source: "assistant_stop_aborted",
+			}),
+		).toBe("interrupted");
+		expect(status("make: *** [all] Error 2")).toBe("error");
+		expect(
+			status("not executed", {
+				__synthetic: true,
+				source: "assistant_stop_error",
+			}),
+		).toBe("error");
+	});
+
 	it("task：按名册数完成与未成功的子 agent，累计 token；还没有进度时按派工数", () => {
 		const f = toolFacts({
 			name: "task",
@@ -248,6 +277,34 @@ describe("toolFacts", () => {
 	});
 });
 
+describe("混合批次里后台子 agent 的失败", () => {
+	const facts = (bStatus: string) =>
+		toolFacts({
+			name: "task",
+			args: { tasks: [{ name: "A" }, { name: "B" }, { name: "C" }] },
+			result: {
+				content: [],
+				details: {
+					results: [{ index: 0, id: "A", exitCode: 1 }],
+					progress: [
+						{ index: 0, id: "A", status: "failed" },
+						{ index: 1, id: "B", status: bStatus },
+						{ index: 2, id: "C", status: "running" },
+					],
+					async: { state: "running", jobId: "B", jobIds: ["B", "C"] },
+				},
+			},
+			jobStatus: "running",
+			jobsRunning: 1,
+			jobsFailed: 1,
+		}).counts.agentsFailed;
+
+	it("名册已经记下的不再加一次，没记下的补上", () => {
+		expect(facts("failed")).toBe(2);
+		expect(facts("pending")).toBe(2);
+	});
+});
+
 describe("summarizeToolFacts", () => {
 	it("按状态计数，改动文件跨调用去重，行数相加", () => {
 		const s = summarizeToolFacts([
@@ -282,6 +339,7 @@ describe("summarizeToolFacts", () => {
 			running: 1,
 			background: 1,
 			failed: 1,
+			agentsFailed: 0,
 			interrupted: 1,
 			pending: 0,
 			files: ["a.ts", "b.ts", "d.ts"],

@@ -19,7 +19,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
 import { MemoryError } from "./errors";
@@ -33,12 +34,13 @@ export function OwnerTopicsCard(): ReactNode {
 	const items = q.data?.items ?? [];
 	return (
 		<Group
+			id="owner-topics"
 			title={t("memoryPage.owner.topics.title")}
 			action={
 				<Button
 					size="sm"
 					icon="sparkle"
-					disabled={curate.isPending}
+					pending={curate.isPending}
 					onClick={() => curate.mutate()}
 				>
 					{t("memoryPage.owner.topics.curate")}
@@ -46,12 +48,10 @@ export function OwnerTopicsCard(): ReactNode {
 			}
 		>
 			<MemoryError step="ownerCurate" error={curate.error} />
-			{q.data && <MemoryError step="ownerLoadTopics" error={q.error} />}
+			<MemoryError step="ownerLoadTopics" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="ownerLoadTopics" error={q.error} />
-			) : (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : (
 				<>
 					{items.length === 0 ? (
 						<EmptyPanel>{t("memoryPage.owner.topics.empty")}</EmptyPanel>
@@ -99,7 +99,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 					<Badge tone="warn">{t("memoryPage.owner.topics.newerThanPin")}</Badge>
 				)}
 			</div>
-			<p className="break-words text-[12.5px] text-muted">
+			<p className="break-words text-xs/normal text-muted">
 				{t("memoryPage.owner.topics.scope", { scope: tp.scope })}
 			</p>
 			<ItemMeta
@@ -135,7 +135,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 							size="sm"
 							variant="ghost"
 							icon="refresh"
-							disabled={refresh.isPending}
+							pending={refresh.isPending}
 							onClick={() => refresh.mutate(tp.id)}
 						>
 							{t("memoryPage.owner.topics.refresh")}
@@ -182,7 +182,7 @@ function Curation({
 	return (
 		<div
 			role={c.error ? "alert" : undefined}
-			className="flex flex-col gap-0.5 px-1.5 text-[12.5px] text-muted"
+			className="flex flex-col gap-0.5 px-1.5 text-xs/normal text-muted"
 		>
 			<p className={`font-[550] ${c.error ? "text-err" : "text-fg"}`}>
 				{t("memoryPage.owner.topics.lastCuration", {

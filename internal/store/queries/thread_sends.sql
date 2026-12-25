@@ -82,9 +82,11 @@ DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key;
 -- name: ListReadAnswers :many
 SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT @limit;
 
--- A thread report or a message between Spaces is kept until it is settled: the key is what keeps it from being delivered twice.
+-- Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. A thread report or a message between
+-- Spaces is kept until it is settled: the key is what keeps it from being delivered twice. Only rows without a body are deleted.
 -- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_sends.thread_id = @thread_id AND thread_sends.created_at < @before AND frame IS NULL AND state <> 'held'
+DELETE FROM thread_sends WHERE thread_sends.thread_id = @thread_id AND frame IS NULL AND state <> 'held'
+  AND thread_sends.created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(@telegram_before AS INTEGER) ELSE CAST(@before AS INTEGER) END
   AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
     AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key))
   AND NOT EXISTS (SELECT 1 FROM space_messages AS m WHERE m.id = thread_sends.key AND (m.settled_at IS NULL OR m.unconfirmed = 1));

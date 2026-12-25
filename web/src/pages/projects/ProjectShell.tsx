@@ -16,12 +16,8 @@ import {
 import { useAsync } from "../../components/settings/useAsync";
 import { Callout, ProjectBadge, Sheet } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
-import {
-	Button,
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../../components/ui/primitives";
+import { Button, ErrorText, IconButton } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	uiStore,
@@ -127,7 +123,7 @@ function ArchivedNotice({ project }: { project: Project }): ReactNode {
 				actions={
 					<Button
 						size="sm"
-						disabled={unarchive.busy}
+						pending={unarchive.busy}
 						onClick={() =>
 							void unarchive.run(async () => {
 								await unwrap(
@@ -222,9 +218,14 @@ export function ProjectGate({
 	if (found.status === "loading")
 		return (
 			<ProjectShell>
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
+				<Skeleton variant="block" height={96} />
+				<Skeleton count={4} />
+			</ProjectShell>
+		);
+	if (found.status === "failed")
+		return (
+			<ProjectShell>
+				<LoadError query={found.query} />
 			</ProjectShell>
 		);
 	if (found.status === "missing")
@@ -234,7 +235,6 @@ export function ProjectGate({
 					data-testid="project-not-found"
 					className="flex flex-col items-center gap-2 p-8 text-center"
 				>
-					<ErrorText error={found.error} />
 					<p className="text-muted text-sm">{t("projectsPage.notFound")}</p>
 					<Link to="/projects" className="text-accent-ink text-sm underline">
 						{t("projects.title")}

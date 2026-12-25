@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
+import { useForgetMemoryThread } from "../../api/memory-queries";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { threadHomePath } from "../../lib/bots";
@@ -21,6 +22,7 @@ import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { host } from "../../lib/host";
 import { isDark, markHex } from "../../lib/native-header";
 import { openInAppUrl } from "../../lib/open-in-app";
+import { orbStatus, useShownOrb } from "../../lib/orb-status";
 import { swapBlock, threadOrbNow } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
 import { openShareSheet } from "../../lib/share-sheet";
@@ -37,6 +39,7 @@ import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
 import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex, useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
@@ -67,35 +70,11 @@ export function useOrbOf(threadId: string): Orb | undefined {
 	return fromIndex ?? fromThread;
 }
 
-/**
- * orb 的状态文案：orb 本身就绪、但最近一次 setup / resume 失败时报环境失败（`failed`），与托盘里的提示条一致；
- * 其它状态（冻结、停机、唤醒、恢复、失败等）照实呈现生命周期，历史失败不覆盖。
- */
-export function orbStatus(
-	orb: Orb,
-	t: TFunction,
-): { failed: boolean; label: string } {
-	const failedRun =
-		orb.state !== "ready"
-			? undefined
-			: orb.lastSetup && !orb.lastSetup.ok
-				? orb.lastSetup
-				: orb.lastResume && !orb.lastResume.ok
-					? orb.lastResume
-					: undefined;
-	return failedRun
-		? {
-				failed: true,
-				label: t(
-					failedRun.phase === "resume" ? "env.resumeFailed" : "env.setupFailed",
-				),
-			}
-		: { failed: false, label: t(`orbState.${orb.state}`) };
-}
-
 /** orb 状态胶囊：状态珠 + 状态文字（页头窄时只留状态珠）；点击打开信息面板。环境失败时是错误色圆点 + 文案。 */
-function OrbChip({ orb, working }: { orb: Orb; working: boolean }): ReactNode {
+function OrbChip(props: { orb: Orb; working: boolean }): ReactNode {
 	const { t } = useTranslation();
+	const orb = useShownOrb(props.orb) ?? props.orb;
+	const { working } = props;
 	const { failed: failedRun, label: state } = orbStatus(orb, t);
 	return (
 		<button
@@ -305,6 +284,31 @@ export function useThreadProject(projectId: string | null | undefined) {
 		: undefined;
 }
 
+/**
+ * 宽页头面包屑里的项目段（线程页与 Space 页共用）：整段显示或整段隐藏，页头够宽时带项目名，中等宽度只留徽标，
+ * 再窄连徽标一起隐藏。
+ */
+export function ProjectSegment({
+	project,
+}: {
+	project: { name: string; icon?: string };
+}): ReactNode {
+	return (
+		<span
+			className="hidden shrink-0 items-center gap-2 text-sm @md/header:inline-flex"
+			title={project.name}
+		>
+			<ProjectBadge name={project.name} icon={project.icon} />
+			<span className="hidden max-w-40 truncate text-muted @lg/header:inline">
+				{project.name}
+			</span>
+			<span aria-hidden className="text-ghost">
+				/
+			</span>
+		</span>
+	);
+}
+
 /** 线程所属的 Space（Space 聊天里派出的线程）。 */
 export function useThreadSpace(spaceId: string | null | undefined) {
 	const spaces = useSpaces();
@@ -352,6 +356,9 @@ export function useThreadActions(threadId: string): {
 		);
 	};
 	const { archive, dialog: archiveDialog } = useArchiveThread();
+	const forgetMemory = useForgetMemoryThread();
+	const title =
+		parseTitleCard(thread?.title ?? "").text || t("thread.untitled");
 	const items: MenuItem[] = [
 		{
 			key: "pin",
@@ -414,6 +421,8 @@ export function useThreadActions(threadId: string): {
 						key: "archiveShipped",
 						icon: "rocket" as const,
 						label: t("thread.archiveShipped"),
+						hint: t("thread.archiveShippedHint"),
+						title: t("thread.archiveShippedTitle"),
 						onSelect: act(() => archive(thread ?? { id: threadId }, true)),
 					},
 				]),
@@ -431,7 +440,7 @@ export function useThreadActions(threadId: string): {
 		},
 		{
 			key: "color",
-			icon: "target",
+			icon: "palette",
 			label: t("thread.color"),
 			children: [
 				...THREAD_COLORS.map((c) => ({
@@ -538,6 +547,31 @@ export function useThreadActions(threadId: string): {
 			onSelect: () => uiStore.getState().open({ kind: "debug" }),
 		},
 		{
+			key: "forgetMemory",
+			icon: "brain",
+			label: t("memoryPage.browse.forget"),
+			onSelect: async () => {
+				if (
+					!(await confirmAction({
+						title: t("memoryPage.browse.forgetTitle", { title }),
+						body: t("memoryPage.browse.forgetBody"),
+						action: t("memoryPage.browse.forget"),
+						danger: true,
+					}))
+				)
+					return;
+				act(async () => {
+					const { deleted, pending } = await forgetMemory.mutateAsync(threadId);
+					const done = t("memoryPage.browse.forgotten", { n: deleted });
+					showToast({
+						text: pending
+							? `${done} ${t("memoryPage.browse.forgetPending", { n: pending })}`
+							: done,
+					});
+				})();
+			},
+		},
+		{
 			key: "delete",
 			icon: "trash",
 			danger: true,
@@ -545,7 +579,7 @@ export function useThreadActions(threadId: string): {
 			onSelect: async () => {
 				if (
 					!(await confirmAction({
-						title: t("thread.deleteConfirm"),
+						title: t("thread.deleteConfirm", { title }),
 						body: t(
 							threadOrbNow(threadId)?.missing
 								? "thread.deleteConfirmBodyMissing"
@@ -557,13 +591,52 @@ export function useThreadActions(threadId: string): {
 				)
 					return;
 				act(async () => {
+					const from = location.pathname;
 					await deleteThread(threadId);
-					navigate(threadHomePath(thread));
+					// 等的时候去了别处：不带走，只说一声
+					if (location.pathname === from) navigate(threadHomePath(thread));
+					else showToast({ text: t("thread.deleted", { title }) });
 				})();
 			},
 		},
 	];
 	return { items, act, error, openSchedule, archiveDialog };
+}
+
+/**
+ * 宽页头的菜单：常用的在前，相近的收进一级子菜单，组间画分隔线，一屏放得下。每个线程操作都要出现在某一组里。
+ * 手机标题菜单自己分组（`CompactThreadHeader`）。
+ */
+export function groupThreadMenu(
+	items: readonly MenuItem[],
+	t: TFunction,
+): MenuItem[] {
+	const pick = (...keys: string[]) =>
+		keys.flatMap((k) => items.find((i) => i.key === k) ?? []);
+	return [
+		pick("rename", "pin", "snooze", "schedule"),
+		pick("fork", "swapOrb", "attachments", "export"),
+		[
+			{
+				key: "sharing",
+				icon: "share" as const,
+				label: t("thread.menuShare"),
+				children: pick("link", "share", "systemShare", "openInApp"),
+			},
+			...pick("color"),
+			{
+				key: "other",
+				icon: "list" as const,
+				label: t("thread.menuOther"),
+				children: pick("labels", "mute", "costUsage", "debug", "forgetMemory"),
+			},
+		],
+		pick("archive", "archiveShipped", "delete"),
+	].flatMap((group, g) =>
+		group.map((item, i) =>
+			g > 0 && i === 0 ? { ...item, divider: true } : item,
+		),
+	);
 }
 
 /**
@@ -609,6 +682,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 	const space = useThreadSpace(thread?.spaceId);
 	const { items, act, error, openSchedule, archiveDialog } =
 		useThreadActions(threadId);
+	const menu = groupThreadMenu(items, t);
 	const isRunner = orb?.kind === "runner";
 	// iPhone Duo 竖栏在时树、信息面板、更多这三个进竖栏（Rail.tsx），页头只留标题与状态
 	const rail = useRail() !== null;
@@ -636,7 +710,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 						id: "more",
 						icon: "more",
 						label: t("thread.moreActions"),
-						menu: items,
+						menu,
 					},
 				]
 			: null,
@@ -677,7 +751,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					className="hidden shrink-0 items-center gap-2 text-sm @xl/header:inline-flex"
 					title={space.name}
 				>
-					<Icon name="target" size={14} aria-hidden className="text-faint" />
+					<ProjectBadge name={space.name} icon={space.icon} />
 					<span className="max-w-32 truncate text-muted hover:text-fg">
 						{space.name}
 					</span>
@@ -686,21 +760,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					</span>
 				</Link>
 			)}
-			{project && (
-				// 项目段整段显示或整段隐藏：页头够宽（D 稿）带项目名，中等宽度只留徽标，再窄连徽标一起隐藏
-				<span
-					className="hidden shrink-0 items-center gap-2 text-sm @md/header:inline-flex"
-					title={project.name}
-				>
-					<ProjectBadge name={project.name} icon={project.icon} />
-					<span className="hidden max-w-40 truncate text-muted @lg/header:inline">
-						{project.name}
-					</span>
-					<span aria-hidden className="text-ghost">
-						/
-					</span>
-				</span>
-			)}
+			{project && <ProjectSegment project={project} />}
 			{/* 面包屑只有 项目 / 标题卡 / 标题；没有标题图标时线程色是一根短竖条 */}
 			{!card.icon && hue !== undefined && editing === null && (
 				<span
@@ -735,7 +795,11 @@ export const ThreadHeader = memo(function ThreadHeader({
 			) : (
 				<button
 					type="button"
-					className="flex min-w-0 shrink items-center gap-1.5 rounded-md px-1 py-1 text-left font-semibold text-sm tracking-tight transition-colors duration-150 hover:bg-hover"
+					className="flex shrink-[99] items-center gap-1.5 rounded-md px-1 py-1 text-left font-semibold text-sm tracking-tight transition-colors duration-150 hover:bg-hover"
+					// 标题是点击改名的入口，再挤也留着：先把标题缩到这么宽，还不够才收起后面放不下的胶囊；短标题不撑宽
+					style={{
+						minWidth: `min(9rem, ${(card.text.length || 6) * 0.5 + 2.5}em)`,
+					}}
 					title={t("thread.clickToRename")}
 					onClick={() => setEditing(card.text)}
 				>
@@ -772,80 +836,85 @@ export const ThreadHeader = memo(function ThreadHeader({
 					)}
 				</button>
 			)}
-			{editing === null && (thread?.publicShares ?? 0) > 0 && (
-				// 有未撤销的公开链接：中性徽标，点开分享对话框管理；窄页头只留地球图标，把宽度让给标题。
-				// 读屏名固定为「已公开」（与宽页头上看得见的字一致），链接数量在悬停提示里
-				<button
-					type="button"
-					className="inline-flex shrink-0 rounded-sm"
-					aria-label={t("share.header.badge")}
-					title={t("share.header.badgeTitle", { n: thread?.publicShares ?? 0 })}
-					onClick={() => uiStore.getState().open({ kind: "share" })}
-				>
-					<span className="hidden @md/header:inline-flex">
-						<Badge icon="globe">{t("share.header.badge")}</Badge>
-					</span>
-					<span className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted @md/header:hidden">
-						<Icon name="globe" size={14} />
-					</span>
-				</button>
-			)}
-			{editing === null && thread?.schedule && (
-				<ScheduleChip
-					schedule={thread.schedule}
-					onOpen={() => openSchedule({ mode: "thread" })}
-				/>
-			)}
-			{editing === null && thread?.scheduleRun && (
-				<ScheduleRunChip
-					run={thread.scheduleRun}
-					onOpen={() =>
-						openSchedule({
-							mode: "new_thread",
-							id: thread.scheduleRun?.scheduleId ?? "",
-						})
-					}
-				/>
-			)}
-			{editing === null &&
-				thread?.pulls
-					?.slice(0, 2)
-					.map((p) => (
-						<PrChip
-							key={`${p.repo}#${p.number}`}
-							threadId={threadId}
-							pull={p}
-							repoLabel={prRepoLabel(
-								p,
-								project?.github?.fullName,
-								thread.linkedRepos,
-							)}
+			{/* 状态胶囊：放不下时横向滚动，不挤标题 */}
+			<div className="focus-inset flex h-[26px] min-w-0 shrink items-center gap-x-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] empty:hidden [&::-webkit-scrollbar]:hidden">
+				{editing === null && (thread?.publicShares ?? 0) > 0 && (
+					// 有未撤销的公开链接：中性徽标，点开分享对话框管理；窄页头只留地球图标，把宽度让给标题。
+					// 读屏名固定为「已公开」（与宽页头上看得见的字一致），链接数量在悬停提示里
+					<button
+						type="button"
+						className="inline-flex shrink-0 rounded-sm"
+						aria-label={t("share.header.badge")}
+						title={t("share.header.badgeTitle", {
+							n: thread?.publicShares ?? 0,
+						})}
+						onClick={() => uiStore.getState().open({ kind: "share" })}
+					>
+						<span className="hidden @md/header:inline-flex">
+							<Badge icon="globe">{t("share.header.badge")}</Badge>
+						</span>
+						<span className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted @md/header:hidden">
+							<Icon name="globe" size={14} />
+						</span>
+					</button>
+				)}
+				{editing === null && thread?.schedule && (
+					<ScheduleChip
+						schedule={thread.schedule}
+						onOpen={() => openSchedule({ mode: "thread" })}
+					/>
+				)}
+				{editing === null && thread?.scheduleRun && (
+					<ScheduleRunChip
+						run={thread.scheduleRun}
+						onOpen={() =>
+							openSchedule({
+								mode: "new_thread",
+								id: thread.scheduleRun?.scheduleId ?? "",
+							})
+						}
+					/>
+				)}
+				{editing === null &&
+					thread?.pulls
+						?.slice(0, 2)
+						.map((p) => (
+							<PrChip
+								key={`${p.repo}#${p.number}`}
+								threadId={threadId}
+								pull={p}
+								repoLabel={prRepoLabel(
+									p,
+									project?.github?.fullName,
+									thread.linkedRepos,
+								)}
+							/>
+						))}
+				{editing === null && thread?.githubTask && (
+					<GitHubTaskChip task={thread.githubTask} />
+				)}
+				{editing === null &&
+					orb &&
+					!infoBeside &&
+					(isRunner ? (
+						<RunnerChip
+							orb={orb}
+							cwd={thread?.cwd}
+							working={thread?.state === "working"}
 						/>
+					) : orb.box ? (
+						<BoxChip
+							orb={orb}
+							cwd={thread?.cwd}
+							working={thread?.state === "working"}
+						/>
+					) : (
+						<OrbChip orb={orb} working={thread?.state === "working"} />
 					))}
-			{editing === null && thread?.githubTask && (
-				<GitHubTaskChip task={thread.githubTask} />
-			)}
-			{editing === null &&
-				orb &&
-				!infoBeside &&
-				(isRunner ? (
-					<RunnerChip
-						orb={orb}
-						cwd={thread?.cwd}
-						working={thread?.state === "working"}
-					/>
-				) : orb.box ? (
-					<BoxChip
-						orb={orb}
-						cwd={thread?.cwd}
-						working={thread?.state === "working"}
-					/>
-				) : (
-					<OrbChip orb={orb} working={thread?.state === "working"} />
-				))}
-			{editing === null && thread?.kind === "work" && (
-				<BrowserRelayChip threadId={threadId} />
-			)}
+				{editing === null && thread?.kind === "work" && (
+					<BrowserRelayChip threadId={threadId} />
+				)}
+			</div>
 			<span className="min-w-0 flex-1" />
 			{error && (
 				<span className="max-w-40 truncate text-err text-xs" title={error}>
@@ -868,16 +937,9 @@ export const ThreadHeader = memo(function ThreadHeader({
 						/>
 					)}
 					<Menu
-						items={items}
+						items={menu}
 						trigger={(p) => (
-							<button
-								type="button"
-								aria-label={t("thread.moreActions")}
-								className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-								{...p}
-							>
-								<Icon name="more" size={16} />
-							</button>
+							<IconButton icon="more" label={t("thread.moreActions")} {...p} />
 						)}
 					/>
 				</>

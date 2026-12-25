@@ -43,6 +43,7 @@ func newBare(t *testing.T, mod func(*Config)) *bare {
 	st, err := store.Open(ctx, t.TempDir())
 	require.NoError(t, err)
 	b := &bare{t: t, st: st, q: jobs.New(st), provID: ids.New("prov")}
+	b.q.RetryDelay = 0
 	cfg := Config{
 		Idle:     config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(time.Hour)},
 		TokenKey: []byte("0123456789abcdef0123456789abcdef"), ConnectTimeout: 10 * time.Second, ShutdownGrace: 1,

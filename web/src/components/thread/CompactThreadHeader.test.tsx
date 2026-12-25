@@ -211,6 +211,28 @@ describe("CompactThreadHeader 标题菜单", () => {
 		opened.mockRestore();
 	});
 
+	it("菜单里能「从记忆里忘掉」：先确认，确认后才忘掉当前线程", async () => {
+		mount();
+		fireEvent.click(capsule());
+		const forget = item("forgetMemory");
+		if (!forget) throw new Error("没有「从记忆里忘掉」");
+		const posts = () =>
+			vi
+				.mocked(fetch)
+				.mock.calls.map(([r]) => r as Request)
+				.filter((r) => r.method === "POST")
+				.map((r) => new URL(r.url).pathname);
+		fireEvent.click(forget);
+		expect(await screen.findByRole("dialog")).toHaveTextContent(
+			i18n.t("memoryPage.browse.forgetTitle", { title: "线程 A" }),
+		);
+		expect(posts()).toEqual([]);
+		await answerConfirm(true);
+		await waitFor(() =>
+			expect(posts()).toEqual([`/api/v1/memory/threads/${A}/forget`]),
+		);
+	});
+
 	it("菜单选「删除」后取消确认：焦点回到标题胶囊，不掉到 body", async () => {
 		mount();
 		fireEvent.click(capsule());
@@ -292,7 +314,9 @@ describe("CompactThreadHeader iOS 原生页头", () => {
 		// 胶囊第二行的运行环境段与菜单的说明行同一档位
 		expect(title.meta.at(-1)?.icon?.orb).toBe("ready");
 		const groups = title.menu.groups.flat();
-		expect(groups.map((i) => i.id)).toContain("export");
+		expect(groups.map((i) => i.id)).toEqual(
+			expect.arrayContaining(["export", "forgetMemory"]),
+		);
 		expect(groups.find((i) => i.id === "link")?.copy).toBe(
 			`${location.origin}/t/${A}`,
 		);

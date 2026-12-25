@@ -41,7 +41,7 @@ import { useAskDraft } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
-import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
+import { noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
@@ -269,7 +269,7 @@ export function McpAuthorizationBody({
 					size="sm"
 					variant="primary"
 					icon="external"
-					disabled={authorize.isPending}
+					busy={authorize.isPending}
 					onClick={start}
 				>
 					{t("mcpOAuth.card.go")}
@@ -351,6 +351,7 @@ function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
 		>
 			<TextInput
 				ref={field}
+				aria-label={req.title}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
 				data-draft-kept=""
@@ -376,6 +377,7 @@ function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 		<div className="flex flex-col gap-2">
 			<TextArea
 				rows={8}
+				aria-label={req.title}
 				ref={field}
 				data-draft-kept=""
 				value={value}
@@ -497,7 +499,7 @@ export function TitleDetail({ head, text }: { head: string; text: string }) {
 		<div className="mb-2.5">
 			{noticeBodyFormat(text) === "markdown" ? (
 				<div className="text-fg [&_.md]:text-sm! [&_.md]:leading-relaxed!">
-					<Markdown text={escapeAngles(text)} />
+					<Markdown text={text} />
 				</div>
 			) : (
 				pre(text)
@@ -680,7 +682,7 @@ export function UiRequestCard({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={sending}
+							pending={sending}
 							onClick={() =>
 								answer({
 									type: "extension_ui_response",

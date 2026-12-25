@@ -42,6 +42,7 @@ import {
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -54,6 +55,7 @@ import {
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
+import { KeptCodeBanner } from "../components/thread/KeptCode";
 import { LostAnswers } from "../components/thread/LostAnswers";
 import {
 	AboveEditorWidgets,
@@ -97,12 +99,17 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
+import { useBackGuard } from "../lib/back-guard";
 import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { confirmDiscard } from "../lib/dialog-draft";
+import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
+import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -111,6 +118,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -127,6 +135,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
@@ -286,6 +295,8 @@ export function ThreadPage(): ReactNode {
 			: undefined;
 	});
 	const { pathname } = useLocation();
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
@@ -294,25 +305,40 @@ export function ThreadPage(): ReactNode {
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
-function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+function ChatRedirect({
+	pathname,
+	fallbackSearch = "",
+}: {
+	pathname: string;
+	fallbackSearch?: string;
+}): ReactNode {
 	const { search, hash, state } = useLocation();
 	const intentKey = useIntentKey();
 	return (
 		<Navigate
-			to={{ pathname, search, hash }}
+			to={{ pathname, search: search || fallbackSearch, hash }}
 			state={intentKey ? state : undefined}
 			replace
 		/>
 	);
 }
 
-/** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
+/**
+ * Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。系统通知只带线程地址（同一线程只留最新
+ * 一条），由 `latest` 翻到最近一条提问通知里的卡。
+ */
 function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaceOf = useIndex((s) => s.threads[threadId]?.spaceId);
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
+	if (id)
+		return (
+			<ChatRedirect
+				pathname={`/space/${id}`}
+				fallbackSearch="?question=latest"
+			/>
+		);
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return <ThreadScreen threadId={threadId} variant="thread" />;
@@ -322,6 +348,24 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function UnarchivedToast({ threadId }: { threadId: string }): null {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+	return null;
+}
 
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
@@ -443,6 +487,17 @@ export function ThreadScreen({
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
+	useBackGuard(
+		peer && !onAgent && !hidden,
+		() => {
+			const back = () => uiStore.getState().setThreadTab("agent");
+			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
+			if (!hasRegisteredUnsaved()) back();
+			else void confirmDiscard(t).then((ok) => ok && back());
+		},
+		threadId,
+	);
 	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
 	const showPanelColumn = useUi(
 		(s) =>
@@ -473,7 +528,7 @@ export function ThreadScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
+	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
 	const liveMessage = useThread(threadId, (s) => s.liveMessage);
@@ -498,10 +553,22 @@ export function ThreadScreen({
 		() => loadEarlierEntries(threadId),
 		[threadId],
 	);
-	// 活动叶落在尾窗之前（回退到窗口外的条目后重订阅）：向前补页直到窗口包含它；失败时留给「加载更早」
+	// 活动分支大半落在尾窗之前（回退到很早的位置后重订阅）：向前补页直到够看；失败时留给「加载更早」
 	const leafBefore = useThread(threadId, leafBeforeWindow);
+	const [filling, setFilling] = useState(false);
 	useEffect(() => {
-		if (leafBefore) loadEarlierUntilLeaf(threadId).catch(() => {});
+		if (!leafBefore) return;
+		let alive = true;
+		setFilling(true);
+		loadEarlierUntilLeaf(threadId)
+			.catch(() => {})
+			.finally(() => {
+				if (alive) setFilling(false);
+			});
+		return () => {
+			alive = false;
+			setFilling(false);
+		};
 	}, [threadId, leafBefore]);
 	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
@@ -939,11 +1006,7 @@ export function ThreadScreen({
 								{(!snapshotReceived || awaitingReplay) &&
 								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
-										{known || conn !== "open" ? (
-											<Spinner size={18} />
-										) : (
-											t("thread.notFound")
-										)}
+										<Spinner size={18} />
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
@@ -975,6 +1038,7 @@ export function ThreadScreen({
 													rewind={rewind.transcript}
 													windowStart={windowStart}
 													onLoadEarlier={loadEarlier}
+													fillingEarlier={filling}
 												/>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
@@ -1134,8 +1198,15 @@ export function ThreadScreen({
 											held={firstUi !== undefined || Boolean(plan)}
 										/>
 									)}
-									{!coordinator && (
+									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+									{(!coordinator || failedToStart) && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									)}
+									{!coordinator && (
+										<KeptCodeBanner
+											key={`kept-code:${threadId}`}
+											threadId={threadId}
+										/>
 									)}
 									{!coordinator && (
 										<ConfigCopiesBanner
@@ -1234,6 +1305,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />

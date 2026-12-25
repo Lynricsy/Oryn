@@ -164,11 +164,10 @@ function SandboxRow({
 						<IconButton
 							icon="trash"
 							box="sm"
-							size={14}
 							label={t("infoPanel.sandboxes.destroyLabel", {
 								id: sb.id,
 							})}
-							disabled={pending}
+							pending={pending}
 							onClick={() => onDestroy(sb)}
 						/>
 					) : undefined

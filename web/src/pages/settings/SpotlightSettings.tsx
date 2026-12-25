@@ -1,3 +1,4 @@
+/** 设置 → 工具与行为末尾的 Spotlight 实验：开关、Stencil 登录状态与参数，都写进 config.yml（也下发给全局助手）。 */
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,11 +8,11 @@ import {
 	isModifiedError,
 	OMP_CONFIG_PATH,
 	type OmpConfig,
+	useAgentText,
 	useOmpConfig,
 } from "../../api/agent-config-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
 import {
-	AgentPageHead,
 	EditConflict,
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
@@ -24,6 +25,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -58,7 +60,7 @@ function StencilStatus() {
 					meta={
 						logins.isPending ? (
 							<Spinner />
-						) : logins.error || !provider ? (
+						) : logins.isLoadingError ? undefined : !provider ? (
 							t("spotlightSettings.loadError")
 						) : provider.shadowed ? (
 							t("providerLogins.shadowed", { provider: "stencil" })
@@ -76,42 +78,25 @@ function StencilStatus() {
 							{t("settings.provider-logins")}
 						</Link>
 					}
-				/>
+				>
+					{logins.error && <LoadError query={logins} />}
+				</GroupRow>
 			</GroupList>
 		</Group>
 	);
 }
 
-export default function SpotlightSettings() {
+export function SpotlightGroups() {
 	const { t } = useTranslation();
-	const qc = useQueryClient();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const settings = useMemo(
 		() => config.doc && readSpotlight(config.doc),
 		[config.doc],
 	);
 	const [switchError, setSwitchError] = useState(false);
-	if (config.error)
-		return (
-			<Callout
-				tone="warn"
-				actions={
-					<Button
-						size="sm"
-						onClick={() =>
-							void qc.invalidateQueries({
-								queryKey: agentConfigKeys.text(OMP_CONFIG_PATH),
-							})
-						}
-					>
-						{t("privacy.retry")}
-					</Button>
-				}
-			>
-				{t("spotlightSettings.loadError")}
-			</Callout>
-		);
-	if (settings === undefined) return <Spinner />;
+	if (settings === undefined)
+		return configFile.error ? <LoadError query={configFile} /> : <Skeleton />;
 	if (!settings)
 		return (
 			<Callout
@@ -140,9 +125,7 @@ export default function SpotlightSettings() {
 	};
 	return (
 		<>
-			<AgentPageHead reachesAssistant>
-				{t("spotlightSettings.restart")}
-			</AgentPageHead>
+			<LoadError query={configFile} />
 			<Group
 				title={t("spotlightSettings.title")}
 				action={config.pending && <Spinner />}
@@ -167,7 +150,8 @@ export default function SpotlightSettings() {
 					/>
 				</GroupList>
 				<GroupNote>
-					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}
+					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}{" "}
+					{t("spotlightSettings.restart")} {t("agentPages.scopeConfig")}
 				</GroupNote>
 				{settings.customUrl && (
 					<Callout
@@ -364,7 +348,8 @@ function OptionsForm({
 							</span>
 						)}
 						<Button
-							disabled={config.pending || conflict}
+							pending={config.pending}
+							disabled={conflict}
 							variant="ghost"
 							onClick={() => update(SPOTLIGHT_DEFAULTS)}
 						>
@@ -372,7 +357,8 @@ function OptionsForm({
 						</Button>
 						<Button
 							type="submit"
-							disabled={!changed || config.pending || conflict}
+							pending={config.pending}
+							disabled={!changed || conflict}
 							variant="primary"
 						>
 							{t("common.save")}

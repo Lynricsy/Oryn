@@ -219,6 +219,111 @@ func TestReturnWaitingHeld(t *testing.T) {
 	assert.Equal(t, []string{"暂持一"}, f.copies(th.id))
 }
 
+// autoReplies 记下发起方得到的答复。
+type autoReplies struct {
+	mu  sync.Mutex
+	got []error
+}
+
+func (r *autoReplies) ack(err error) { r.mu.Lock(); defer r.mu.Unlock(); r.got = append(r.got, err) }
+
+func (r *autoReplies) list() []error { r.mu.Lock(); defer r.mu.Unlock(); return slices.Clone(r.got) }
+
+// 换环境途中暂持的、发起方自己会重投的消息（GitHub 回流、定时）：主人取回后不再送，发起方恰好得到一次「已有结论」，不然它会再投一次。
+// 换完、agent 还没就绪时取回也一样。
+func TestReturnWaitingHeldAuto(t *testing.T) {
+	for name, released := range map[string]bool{"还在换": false, "换完还没就绪": true} {
+		t.Run(name, func(t *testing.T) {
+			f, th := startingThread(t)
+			o, r := &recObserver{}, &autoReplies{}
+			f.s.AddObserver(o)
+			op := f.startSwap(th.orbID)
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "有新评论", Tag: "github:turn_1"}, r.ack)
+			require.NoError(t, err)
+			if released {
+				f.releaseNow(th, op)
+			}
+			got := f.waiting(th.id)
+			require.Len(t, got, 1)
+			require.Equal(t, map[string]string{got[0].Key: "returned"}, f.returnKeys(th.id, got[0].Key))
+			assert.Equal(t, []error{nil}, r.list())
+			if !released {
+				f.releaseNow(th, op)
+			}
+			assert.Zero(t, countText(sent(onProc(th, "bootA.1", f.s)), "有新评论"))
+			assert.Empty(t, f.copies(th.id))
+			assert.Len(t, r.list(), 1, "只答复一次")
+			o.mu.Lock()
+			require.Len(t, o.turns, 1)
+			assert.Equal(t, TurnError, o.turns[0].Status)
+			o.mu.Unlock()
+			_, a := restartReady(t, f, th.id)
+			assert.Zero(t, countText(sent(a), "有新评论"))
+		})
+	}
+}
+
+// 主人取回自己的一条，不带走没点的自动消息：它换完照常送一次，应答也只有一次。
+func TestReturnWaitingHeldKeepsOthers(t *testing.T) {
+	f, th := startingThread(t)
+	r := &autoReplies{}
+	op := f.startSwap(th.orbID)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "有新评论", Tag: "github:turn_1"}, r.ack)
+	require.NoError(t, err)
+	f.sendKeyed(th.id, "held-key-1", promptText("带键的"), noReply)
+	require.NoError(t, f.s.Command(f.ctx, th.id, prompt("不带键的"), nil))
+	_, err = f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "派活", Tag: "rep_1"}, nil)
+	require.NoError(t, err)
+	got := f.waiting(th.id)
+	require.Len(t, got, 4)
+	res := f.returnKeys(th.id, got[1].Key, got[2].Key, got[3].Key)
+	assert.Equal(t, map[string]string{got[1].Key: "returned", got[2].Key: "returned", got[3].Key: "returned"}, res)
+	assert.Empty(t, r.list())
+	f.releaseNow(th, op)
+	frames := sent(onProc(th, "bootA.1", f.s))
+	for _, text := range []string{"带键的", "不带键的", "派活"} {
+		assert.Zero(t, countText(frames, text), text)
+	}
+	assert.Equal(t, []string{"带键的", "不带键的"}, f.copies(th.id))
+	i := slices.IndexFunc(frames, func(fr string) bool { return countText([]string{fr}, "有新评论") == 1 })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, 1, countText(frames, "有新评论"))
+	f.respond(th, frames[i], true, `{"agentInvoked":true}`)
+	assert.Equal(t, []error{nil}, r.list())
+}
+
+// 收件与线程回报（助手一类的对话）、提问结果（不带标签，也会送到工作线程）不列进等待条：取回带不走，发起方不销账，换完各送一次。
+func TestReturnWaitingHeldNotListed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind string
+		m    AutoMessage
+	}{
+		"收件":   {KindAssistant, AutoMessage{Text: "正文", Tag: "inr_1"}},
+		"线程回报": {KindSpace, AutoMessage{Text: "正文"}},
+		"提问结果": {KindWork, AutoMessage{Text: "正文"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, th := startingThread(t)
+			th.mu.Lock()
+			th.kind = tc.kind
+			th.mu.Unlock()
+			r := &autoReplies{}
+			op := f.startSwap(th.orbID)
+			_, err := f.s.Deliver(f.ctx, th.id, tc.m, r.ack)
+			require.NoError(t, err)
+			th.mu.Lock()
+			require.Len(t, th.swapHeld, 1)
+			key := heldSendKey(th.swapHeld[0].frame)
+			th.mu.Unlock()
+			assert.Empty(t, f.waitingKeys(th.id))
+			assert.Equal(t, map[string]string{key: "handed_over"}, f.returnKeys(th.id, key))
+			assert.Empty(t, r.list(), "没有结论，发起方不能销账")
+			f.releaseNow(th, op)
+			assert.Equal(t, 1, countText(sent(onProc(th, "bootA.1", f.s)), "正文"))
+		})
+	}
+}
+
 // 取回带图的消息：能发的附件一起放回，打过码的那张不放回。
 func TestReturnWaitingAttachments(t *testing.T) {
 	f, th := startingThread(t)

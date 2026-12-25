@@ -16,6 +16,7 @@ const PROJECT: Project = {
 	name: "widgets",
 	repoUrl: "https://github.com/acme/widgets",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],

@@ -330,17 +330,13 @@ export function SuggestionDialog({
 			footer={
 				<>
 					{busy && <Spinner size={12} />}
-					<Button
-						variant="ghost"
-						disabled={busy}
-						onClick={() => act("dismiss")}
-					>
+					<Button variant="ghost" pending={busy} onClick={() => act("dismiss")}>
 						{t("proactive.suggestion.dismiss")}
 					</Button>
 					<Button
 						variant="primary"
 						icon="play"
-						disabled={busy}
+						pending={busy}
 						onClick={() => act("start")}
 					>
 						{t("proactive.suggestion.start")}
@@ -427,7 +423,7 @@ function SuggestionRow({
 					<Button
 						size="sm"
 						icon="play"
-						disabled={busy}
+						pending={busy}
 						onClick={() => act("start")}
 					>
 						{t("proactive.suggestion.start")}
@@ -435,7 +431,7 @@ function SuggestionRow({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy}
+						pending={busy}
 						onClick={() => act("dismiss")}
 					>
 						{t("proactive.suggestion.dismiss")}

@@ -25,25 +25,18 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useMatch } from "react-router";
-import { useAttention } from "../../api/attention-queries";
 import type { Schemas, Thread, ThreadState } from "../../api/client";
 import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
-import { botCards } from "../../lib/attention";
 import { workThreadPath } from "../../lib/bots";
-import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
-import {
-	activityOf,
-	inboxBadgeCount,
-	promptedAt,
-	waitingInputOf,
-} from "../../lib/inbox";
+import { activityOf, promptedAt, waitingInputOf } from "../../lib/inbox";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
+import { threadFailureText } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { realtime } from "../../realtime/socket";
@@ -52,20 +45,21 @@ import {
 	preloadSubagentPage,
 	preloadThreadPage,
 } from "../../routes/preload";
-import { patchThread } from "../../state/actions";
+import { archiveThreads } from "../../state/archive";
 import { useNotifications } from "../../state/notifications";
 import { openShellDialog } from "../../state/shell-dialog";
-import { TAIL_ENTRIES } from "../../state/stores";
+import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
 import { threadRowGroups } from "../thread/thread-row-menu";
-
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
+import { useInboxCounts } from "./inbox-counts";
 import {
 	CardGlyph,
 	CountPill,
@@ -76,6 +70,7 @@ import {
 	PANE_SCROLL,
 	PaneLinks,
 	PaneLinksContext,
+	PaneLoadError,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
@@ -385,6 +380,8 @@ export const ThreadRow = memo(function ThreadRow({
 	const title = card.text || t("thread.untitled");
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
+	const failure =
+		thread.state === "error" ? threadFailureText(t, thread.error) : "";
 	const waiting = thread.state === "awaiting_input";
 	// 在等你回答什么：这次等待的未解决 input 通知（与收件箱行同源；通知 store 只有最近 50 条，取不到只显示已等多久）
 	const input = useNotifications((s) =>
@@ -488,6 +485,15 @@ export const ThreadRow = memo(function ThreadRow({
 						data-activity={activity}
 						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
 					/>
+				)}
+				{failure && (
+					<span
+						data-failure=""
+						title={thread.error?.reason || failure}
+						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
+					>
+						{failure}
+					</span>
 				)}
 				{waiting && (
 					<span
@@ -652,6 +658,11 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const archived = useArchivedThreads(open);
+	const live = useIndex((s) => s.threads);
+	// 列表取回之后又移出归档的（撤销、接着聊）不再列在这里
+	const rows = archived.data?.threads.filter(
+		(th) => (live[th.id] ?? th).archivedAt,
+	);
 	return (
 		<Group
 			fold
@@ -660,12 +671,13 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={archived} />
 			{open &&
-				archived.data?.threads.map((th) => (
-					<ThreadRow key={th.id} thread={th} now={now} />
-				))}
-			{archived.data?.threads.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				rows?.map((th) => <ThreadRow key={th.id} thread={th} now={now} />)}
+			{rows?.length === 0 && (
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -871,7 +883,6 @@ function SpacesGroup({
 				<IconButton
 					icon="plus"
 					box="xs"
-					size={13}
 					label={t("space.new")}
 					onClick={() => openShellDialog({ kind: "newSpace" })}
 				/>
@@ -895,11 +906,8 @@ function SpacesGroup({
 	);
 }
 
-/** 空间下线程的缩进：线程行的状态图标与空间行的对齐（空间行左侧留 1.75rem 给展开箭头）。 */
-const SPACE_DEPTH = 1.25;
-
 /**
- * 一个空间：空间行加它的线程，默认展开。收起时，藏起来的线程（含子孙与定时运行）里需要你的状态上卷到空间行的图标。
+ * 一个空间：空间行加它的线程，版式同项目分组（线程行不缩进，展开时与下一个空间之间留间隔），默认展开。收起时，藏起来的线程（含子孙与定时运行）里需要你的状态上卷到空间行的图标。
  * 线程所属项目不是空间的项目（或空间没有项目）时在行尾标出项目。
  */
 function SpaceItem({
@@ -938,7 +946,10 @@ function SpaceItem({
 			state = rolled;
 	}
 	return (
-		<div data-space={space.id}>
+		<div
+			data-space={space.id}
+			className={section && open ? "pb-2 last:pb-0" : undefined}
+		>
 			<SpaceRow
 				space={space}
 				state={state}
@@ -954,7 +965,6 @@ function SpaceItem({
 					byId={byId}
 					stackNames={stackNames}
 					childMap={childMap}
-					depth={SPACE_DEPTH}
 					now={now}
 					projectOf={(th) =>
 						th.projectId && th.projectId !== space.projectId
@@ -967,7 +977,11 @@ function SpaceItem({
 	);
 }
 
-/** 空间行：展开箭头 + 状态 + Space 名 + 聊天未读点 + 未归档线程数。点行进 Space 页，只有箭头控制展开。 */
+/**
+ * 空间行：图标 + Space 名 + 展开箭头 + 聊天未读点 + 提问数 + 状态 + 未归档线程数，与项目分组的标题行（`Group`）对齐。
+ * 点行进 Space 页（链接的点击区铺满整行），只有箭头控制展开；展开时箭头悬停才显现，触屏没有悬停，一直显示。
+ * 空闲是常态，不画状态图标。
+ */
 const SpaceRow = memo(function SpaceRow({
 	space,
 	state,
@@ -989,14 +1003,28 @@ const SpaceRow = memo(function SpaceRow({
 	const { t } = useTranslation();
 	const { anchor, isActive } = usePaneLink(`/space/${space.id}`);
 	return (
-		<div className="relative">
+		<div
+			{...hoverCard("space", space.id)}
+			className={`group/space relative flex h-8 items-center gap-2 rounded-lg pr-2 pl-2.5 font-semibold text-xs transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] text-fg" : `${unread ? "text-fg" : "text-muted"} hover:bg-[var(--sb-hover)] hover:text-fg`}`}
+		>
+			<a
+				href={anchor.href}
+				aria-current={anchor["aria-current"]}
+				onClick={anchor.onClick}
+				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
+				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
+				className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg after:absolute after:inset-0"
+			>
+				<ProjectBadge name={space.name} icon={space.icon} />
+				<span className="min-w-0 flex-1 truncate">{space.name}</span>
+			</a>
 			{open !== undefined && (
 				<button
 					type="button"
 					aria-expanded={open}
 					aria-label={t("sidebar.spaceThreads", { name: space.name })}
 					onClick={() => uiStore.getState().toggleSpace(space.id)}
-					className="absolute top-0 left-0 grid h-8 w-7 place-items-center rounded-lg text-faint transition-colors duration-150 hover:text-fg"
+					className={`-mx-1.5 relative z-[1] grid h-8 w-6 shrink-0 place-items-center rounded-lg text-ghost transition-[color,opacity] duration-150 hover:text-fg ${open ? "pointer-fine:opacity-0 focus-visible:opacity-100 group-focus-within/space:opacity-100 group-hover/space:opacity-100" : ""}`}
 				>
 					<Icon
 						name={open ? "chevronDown" : "chevronRight"}
@@ -1005,64 +1033,55 @@ const SpaceRow = memo(function SpaceRow({
 					/>
 				</button>
 			)}
-			<a
-				href={anchor.href}
-				aria-current={anchor["aria-current"]}
-				onClick={anchor.onClick}
-				{...hoverCard("space", space.id)}
-				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
-				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
-				className={NAV_ROW({ isActive })}
-				style={{ paddingLeft: `${0.5 + SPACE_DEPTH}rem` }}
-			>
-				<ThreadStateIcon state={state} size={14} />
-				<span
-					className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
-				>
-					{space.name}
-				</span>
-				{unread && <UnreadDot />}
-				{asking > 0 && (
-					<Badge tone="accent">
-						{t("space.questions.badge", { count: asking })}
-					</Badge>
-				)}
-				<CountPill n={count} />
-			</a>
+			{unread && <UnreadDot />}
+			{asking > 0 && (
+				<Badge tone="accent">
+					{t("space.questions.badge", { count: asking })}
+				</Badge>
+			)}
+			{state !== "idle" && <ThreadStateIcon state={state} size={14} />}
+			<CountPill n={count} />
 		</div>
 	);
 });
 
 /**
- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：角标 = 等你处理 + 已完成未读 + 出错的线程数 + 「Bot 等你的」卡数（M48）；
- * 计数是中性信息，用描边计数签，不用强调色。
+ * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：侧栏里唯一写数字的待办，分「等你的」与「新结果」（已完成未读、出错），
+ * 一件事只算在一边（见 `useInboxCounts`）。
  */
-function InboxEntry({
-	threads,
-	now,
-}: {
-	threads: Thread[];
-	now: number;
-}): ReactNode {
+function InboxEntry(): ReactNode {
 	const { t } = useTranslation();
-	const attention = useAttention();
-	const cards =
-		botCards(attention.data?.waiting ?? []).length + useOwnerQuestions().length;
-	const count = useMemo(
-		() => inboxBadgeCount(threads, now, cards),
-		[threads, now, cards],
-	);
+	const { you, news } = useInboxCounts();
 	return (
 		<NavLink
 			to="/inbox"
 			data-testid="inbox-entry"
-			aria-label={count ? t("inbox.entryLabel", { count }) : undefined}
+			aria-label={
+				you + news > 0
+					? [
+							t("inbox.title"),
+							you > 0 && t("inbox.waiting", { count: you }),
+							news > 0 && t("inbox.news", { count: news }),
+						]
+							.filter(Boolean)
+							.join(t("inbox.entryJoin"))
+					: undefined
+			}
 			onClick={closeOnCompact}
 			className={NAV_ROW}
 		>
 			<Icon name="tray" size={14} aria-hidden className="shrink-0 text-muted" />
 			<span className="min-w-0 flex-1 truncate">{t("inbox.title")}</span>
-			{count > 0 && <CountPill n={count} />}
+			{you > 0 && (
+				<span className="shrink-0 font-medium text-2xs text-accent-ink tabular-nums">
+					{t("inbox.waiting", { count: you })}
+				</span>
+			)}
+			{news > 0 && (
+				<span className="shrink-0 font-normal text-2xs text-muted tabular-nums">
+					{t("inbox.news", { count: news })}
+				</span>
+			)}
 		</NavLink>
 	);
 }
@@ -1117,7 +1136,8 @@ const ThreadList = memo(function ThreadList({
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
-	const spaces = useSpaces().data?.spaces;
+	const spacesQuery = useSpaces();
+	const spaces = spacesQuery.data?.spaces;
 	const spaceIds = useMemo(() => new Set(spaces?.map((s) => s.id)), [spaces]);
 	const promptOrder = useMemo(createPromptOrder, []);
 	const groups = useMemo(
@@ -1160,7 +1180,7 @@ const ThreadList = memo(function ThreadList({
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
-				<InboxEntry threads={threadValues} now={now} />
+				<InboxEntry />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
 				{groups.needsYou.length > 0 && (
@@ -1185,10 +1205,12 @@ const ThreadList = memo(function ThreadList({
 					stackNames={stackNames}
 					now={now}
 				/>
+				<PaneLoadError query={spacesQuery} />
+				<PaneLoadError query={projects} />
 				{empty && (
-					<p className="px-3 py-4 text-faint text-sm">
-						{t("sidebar.noThreads")}
-					</p>
+					<div className="px-3">
+						<EmptyLine>{t("sidebar.noThreads")}</EmptyLine>
+					</div>
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>
@@ -1236,19 +1258,12 @@ const ThreadList = memo(function ThreadList({
 								<button
 									type="button"
 									className="shrink-0 rounded-sm px-1.5 py-0.5 text-2xs text-faint hover:bg-[var(--sb-hover)] hover:text-fg"
-									onClick={async () => {
-										if (
-											!(await confirmAction({
-												title: t("sidebar.archiveAllConfirm", {
-													count: groups.inactive.length,
-												}),
-												action: t("common.archive"),
-											}))
+									onClick={() =>
+										void archiveThreads(
+											t,
+											groups.inactive.map((th) => th.id),
 										)
-											return;
-										for (const th of groups.inactive)
-											void patchThread(th.id, { archived: true });
-									}}
+									}
 								>
 									{t("sidebar.archiveAll")}
 								</button>

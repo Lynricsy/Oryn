@@ -22,9 +22,6 @@ SELECT * FROM composer_phrases WHERE id = @id;
 -- name: GetComposerPhraseByKey :one
 SELECT * FROM composer_phrases WHERE key = @key;
 
--- name: CountComposerPhrases :one
-SELECT COUNT(*) FROM composer_phrases;
-
 -- Appends after the last phrase. A duplicate key fails on the UNIQUE constraint.
 -- name: InsertComposerPhrase :one
 INSERT INTO composer_phrases (id, text, key, position, created_at, updated_at)

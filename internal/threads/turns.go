@@ -335,6 +335,9 @@ type assistantHead struct {
 	Role         string `json:"role"`
 	StopReason   string `json:"stopReason"`
 	ErrorMessage string `json:"errorMessage"`
+	StopDetails  struct {
+		Type string `json:"type"`
+	} `json:"stopDetails"`
 }
 
 // assistantOutcome 按 assistant 消息的 stopReason 给出结局：error → {error, errorMessage 或默认原因}，aborted → {aborted}，

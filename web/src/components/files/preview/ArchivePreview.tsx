@@ -13,9 +13,11 @@ import {
 	MAX_TGZ_EXPANDED_BYTES,
 } from "../../../lib/archive-list";
 import { formatBytes, formatDateTime } from "../../../lib/format";
+import { textScaleFactor } from "../../../state/theme";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { Icon } from "../../ui/icons";
-import { ErrorText, Spinner } from "../../ui/primitives";
+import { EmptyState, ErrorText } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
 const ROW_PX = 28;
@@ -88,17 +90,18 @@ export default function ArchivePreview({
 		return { files, dirs, bytes };
 	}, [listing]);
 
+	const rowPx = ROW_PX * textScaleFactor();
 	const virtualizer = useVirtualizer({
 		count: sorted.length,
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => ROW_PX,
+		estimateSize: () => rowPx,
 		overscan: 12,
 	});
 
 	if (state.status === "loading") {
 		return (
-			<div className="flex h-full items-center justify-center text-faint">
-				<Spinner />
+			<div className="p-3">
+				<Skeleton variant="rows" count={5} />
 			</div>
 		);
 	}
@@ -158,9 +161,7 @@ export default function ArchivePreview({
 				</p>
 			)}
 			{sorted.length === 0 ? (
-				<div className="flex flex-1 items-center justify-center p-6 text-faint text-sm">
-					{t("files.preview.archive.empty")}
-				</div>
+				<EmptyState icon="archive" title={t("files.preview.archive.empty")} />
 			) : (
 				<>
 					<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_5.5rem] gap-3 border-border border-b px-3 py-1 text-faint text-xs @lg:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem]">
@@ -191,7 +192,10 @@ function Row({ entry, top }: { entry: ArchiveEntry; top: number }) {
 	return (
 		<div
 			className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3 px-3 text-xs hover:bg-hover @lg:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem]"
-			style={{ height: ROW_PX, transform: `translateY(${top}px)` }}
+			style={{
+				height: ROW_PX * textScaleFactor(),
+				transform: `translateY(${top}px)`,
+			}}
 		>
 			<span className="flex min-w-0 items-center gap-1.5" title={entry.path}>
 				<FileTypeIcon

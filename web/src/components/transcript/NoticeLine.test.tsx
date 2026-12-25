@@ -87,6 +87,19 @@ describe("NoticeLine", () => {
 		expect(screen.getByText(n.text)).toBeInTheDocument();
 	});
 
+	it("没有模型时说该去接入模型，不照抄给命令行用的说明；别的出错原因保留原文", () => {
+		const n = notice({
+			kind: "prompt_error",
+			level: "error",
+			text: "No model selected.\n\nUse /login, set an API key environment variable",
+		});
+		const { rerender } = render(<NoticeLine notice={n} />);
+		expect(screen.getByText(/没有可用的模型/)).toBeInTheDocument();
+		expect(screen.queryByText(/\/login/)).toBeNull();
+		rerender(<NoticeLine notice={{ ...n, text: "rate limited" }} />);
+		expect(screen.getByText("rate limited")).toBeInTheDocument();
+	});
+
 	it("Spotlight 缺凭据仍按规则筛选，拒绝时保留上游原因", () => {
 		const n = notice({
 			kind: "notice",
@@ -254,9 +267,20 @@ describe("NoticeLine", () => {
 		);
 	});
 
-	it("没有正文的提示只有一行标签，没有复制按钮", () => {
-		render(<NoticeLine notice={notice({ kind: "compaction_done" })} />);
+	it("不写条目的压缩画成分隔线，写明方法，没有复制按钮", () => {
+		render(
+			<NoticeLine
+				notice={notice({
+					kind: "compaction_done",
+					detail: {
+						type: "manual_compaction_end",
+						result: { details: { method: "shake" } },
+					},
+				})}
+			/>,
+		);
 		expect(screen.getByText("上下文已压缩")).toBeInTheDocument();
+		expect(screen.getByText("Shake")).toBeInTheDocument();
 		expect(screen.queryByTestId("notice-copy")).toBeNull();
 		expect(screen.queryByTestId("notice-body")).toBeNull();
 	});

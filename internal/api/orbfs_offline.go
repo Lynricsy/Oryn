@@ -64,7 +64,7 @@ func (s *Server) serveOfflineFs(w http.ResponseWriter, r *http.Request, orbID st
 		return true
 	}
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "读取 orb 的 provider 失败", err)
 		return true
 	}
 	var caps apigen.ProviderCapabilities
@@ -105,7 +105,7 @@ func (s *Server) serveOfflineFs(w http.ResponseWriter, r *http.Request, orbID st
 		WriteError(w, http.StatusGatewayTimeout, "orbd_timeout", "provider 未按时回应")
 		return true
 	default:
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "停机预览请求失败", err)
 		return true
 	}
 	defer rep.Done()

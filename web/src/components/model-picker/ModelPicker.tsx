@@ -49,12 +49,14 @@ import {
 	useModelPrefs,
 } from "../../lib/model-prefs";
 import type { ModelRef } from "../../lib/model-roles";
+import { focusKeys } from "../../lib/roving";
 import { formatCombo, isApplePlatform } from "../../lib/shortcuts";
 import { useBreakpoint } from "../../lib/viewport";
 import { Icon } from "../ui/icons";
 import { ModelCatalogFooter } from "../ui/ModelCatalogFooter";
 import { ModelLogo } from "../ui/ModelLogo";
 import { ErrorText, Kbd, Spinner } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { LevelGlyph } from "../ui/ThinkingDial";
 
 /** 列表顶部「对象」区的一项：role、全局助手、跟随默认等，由调用方组装。 */
@@ -616,7 +618,8 @@ export function ModelPicker({
 			onScroll={onScroll}
 			className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2"
 		>
-			<ErrorText error={error ?? (given ? undefined : catalog.error)} />
+			<ErrorText error={error} />
+			{!given && <LoadError query={catalog} />}
 			{loading && (
 				<div className="flex items-center gap-2 px-2 py-3 text-muted text-sm">
 					<Spinner />
@@ -660,7 +663,11 @@ export function ModelPicker({
 					)}
 				</section>
 			))}
-			{empty && <p className="px-2 py-3 text-muted text-sm">{empty}</p>}
+			{empty && (
+				<div className="px-2">
+					<EmptyLine>{empty}</EmptyLine>
+				</div>
+			)}
 		</div>
 	);
 
@@ -691,6 +698,7 @@ export function ModelPicker({
 		thinking && current && levelChoice ? (
 			<div
 				role="radiogroup"
+				onKeyDown={focusKeys}
 				aria-label={t("model.thinking")}
 				title={levelChoice.known ? undefined : t("modelPicker.levelsUnknown")}
 				className={

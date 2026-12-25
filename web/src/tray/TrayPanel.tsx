@@ -113,7 +113,7 @@ function FooterButton({
 			aria-label={iconOnly ? label : undefined}
 			aria-expanded={active || undefined}
 			onClick={onClick}
-			className={`inline-flex h-7 items-center gap-1.5 rounded-md text-[12.5px] transition-colors duration-150 hover:bg-hover hover:text-fg ${active ? "bg-hover text-fg" : "text-muted"} ${iconOnly ? "w-7 justify-center" : "px-2"}`}
+			className={`inline-flex h-7 items-center gap-1.5 rounded-md text-xs/normal transition-colors duration-150 hover:bg-hover hover:text-fg ${active ? "bg-hover text-fg" : "text-muted"} ${iconOnly ? "w-7 justify-center" : "px-2"}`}
 		>
 			<Icon name={icon} size={15} />
 			{!iconOnly && <span className="truncate">{label}</span>}
@@ -213,7 +213,7 @@ export function TrayPanel(): ReactNode {
 			<header className="flex h-11 shrink-0 items-center gap-2 px-3.5">
 				<BrandMark size={18} />
 				<span className="wordmark text-[15px] leading-none">Oryn</span>
-				<span className="ml-auto flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
+				<span className="ml-auto flex min-w-0 items-center gap-1.5 text-xs/normal text-muted">
 					<span
 						aria-hidden
 						className={`h-1.5 w-1.5 shrink-0 rounded-full ${connected ? "bg-ok ring-[3px] ring-ok/15" : "bg-ghost"}`}
@@ -259,7 +259,7 @@ export function TrayPanel(): ReactNode {
 					</div>
 					<div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1">
 						{groups.length === 0 ? (
-							<p className="px-3 py-5 text-center text-[12.5px] text-faint">
+							<p className="px-3 py-5 text-center text-xs text-faint">
 								{t("tray.empty")}
 							</p>
 						) : (
@@ -290,7 +290,7 @@ export function TrayPanel(): ReactNode {
 															{r.title}
 														</span>
 														{r.sub && (
-															<span className="block truncate text-[11.5px] text-faint leading-4">
+															<span className="block truncate text-xs text-faint leading-4">
 																{r.sub}
 															</span>
 														)}
@@ -311,7 +311,7 @@ export function TrayPanel(): ReactNode {
 					<button
 						type="button"
 						onClick={() => act({ kind: "update" })}
-						className="mb-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-accent/12 font-medium text-[12.5px] text-accent transition-colors duration-150 hover:bg-accent/18"
+						className="mb-1.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-accent/12 font-medium text-xs/normal text-accent transition-colors duration-150 hover:bg-accent/18"
 					>
 						<Icon name="restart" size={14} />
 						{t("tray.restartToUpdate", { version: state.update })}

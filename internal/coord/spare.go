@@ -65,7 +65,7 @@ func (s *Service) kickSpare() {
 // ConfigApplied 处理一次 omp 配置下发（orbs.OnOmpApplied）：agent 只在启动时读模型与默认角色，备用对话要换一个新的。这里只
 // 打标记，由认领与常驻检查处理：备用对话可能正在启动、等着这次下发完成，在回调里删它会互相等待。
 func (s *Service) ConfigApplied(rep orbs.ApplyReport) {
-	if rep.ProjectID == "" && (slices.Contains(rep.Changed, agentcfg.ModelsFile) || slices.Contains(rep.Changed, agentcfg.ConfigFile)) {
+	if rep.BuiltinsChanged || rep.ProjectID == "" && (slices.Contains(rep.Changed, agentcfg.ModelsFile) || slices.Contains(rep.Changed, agentcfg.ConfigFile)) {
 		s.spareStale.Store(true)
 		s.kickSpare()
 	}

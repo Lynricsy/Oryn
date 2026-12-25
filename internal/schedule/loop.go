@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -389,7 +390,9 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 	}
 	s.notifyChanged(id)
 	if held {
-		s.post(ctx, threadID, "", fmt.Sprintf("Schedule %q is on hold: the environment of its thread cannot be found", displayName(heldName)))
+		s.post(ctx, threadID, "", s.st.OwnerText(ctx,
+			fmt.Sprintf("定时「%s」先停着：找不到它所在线程的环境", cmp.Or(heldName, unnamedZH)),
+			fmt.Sprintf("Schedule %q is on hold: the environment of its thread cannot be found", displayName(heldName))))
 	}
 	if fp != nil {
 		s.start(ctx, *fp)
@@ -614,7 +617,9 @@ func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, 
 		}
 	}
 	s.finishRun(ctx, sc.ID, runID, runFailed, reason)
-	s.post(ctx, threadID, "", fmt.Sprintf("Scheduled run %q could not be delivered: %s", displayName(sc.Name), reason))
+	s.post(ctx, threadID, "", s.st.OwnerText(ctx,
+		fmt.Sprintf("定时「%s」这次没送达：%s", cmp.Or(sc.Name, unnamedZH), reason),
+		fmt.Sprintf("Scheduled run %q could not be delivered: %s", displayName(sc.Name), reason)))
 	s.countFailure(ctx, sc.ID)
 }
 
@@ -655,7 +660,7 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 	if err != nil {
 		reason := truncate(errText(err), maxRunError)
 		s.finishRun(ctx, sc.ID, fp.runID, runFailed, reason)
-		s.post(ctx, "", fmt.Sprintf("Schedule %q", sc.Name), "Scheduled run could not start a thread: "+reason)
+		s.post(ctx, "", s.noticeTitle(ctx, sc.Name), s.st.OwnerText(ctx, "定时运行没能开出线程："+reason, "Scheduled run could not start a thread: "+reason))
 		s.countFailure(ctx, sc.ID)
 		return
 	}
@@ -1132,9 +1137,11 @@ func (s *Service) countFailure(ctx context.Context, scheduleID string) {
 	threadID := deref(sc.ThreadID)
 	title := ""
 	if threadID == "" {
-		title = fmt.Sprintf("Schedule %q", sc.Name)
+		title = s.noticeTitle(ctx, sc.Name)
 	}
-	s.post(ctx, threadID, title, fmt.Sprintf("Schedule %q was paused after %d consecutive failures", displayName(sc.Name), failures))
+	s.post(ctx, threadID, title, s.st.OwnerText(ctx,
+		fmt.Sprintf("定时「%s」连续失败 %d 次，已暂停", cmp.Or(sc.Name, unnamedZH), failures),
+		fmt.Sprintf("Schedule %q was paused after %d consecutive failures", displayName(sc.Name), failures)))
 	s.changed(ctx, scheduleID, threadID)
 }
 
@@ -1227,7 +1234,7 @@ func (s *Service) requeue(ctx context.Context, r db.ScheduleRun, now time.Time) 
 		return false
 	}
 	slog.Info("schedule: 重投重启前没投出的运行", "schedule", sc.ID, "run", r.ID)
-	s.start(ctx, fireParams{sc: sc, runID: r.ID, run: sc.RunCount, scheduledFor: r.ScheduledFor, trigger: r.Trigger, missed: r.Missed})
+	s.start(ctx, fireParams{sc: sc, runID: r.ID, run: sc.RunCount, scheduledFor: r.ScheduledFor, trigger: r.Trigger, missed: r.Missed, payload: deref(r.Payload)})
 	return true
 }
 
@@ -1295,6 +1302,14 @@ func expand(fp fireParams, now time.Time, loc *time.Location) string {
 		"{{run_number}}", strconv.FormatInt(fp.run, 10),
 		"{{last_run_at}}", last,
 	).Replace(fp.sc.Prompt)
+}
+
+// unnamedZH 是中文通知里没起名字的定时的叫法。
+const unnamedZH = "未命名"
+
+// noticeTitle 是不属于线程的定时通知的标题。
+func (s *Service) noticeTitle(ctx context.Context, name string) string {
+	return s.st.OwnerText(ctx, fmt.Sprintf("定时「%s」", cmp.Or(name, unnamedZH)), fmt.Sprintf("Schedule %q", name))
 }
 
 func displayName(name string) string {

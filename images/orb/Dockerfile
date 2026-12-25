@@ -69,7 +69,7 @@ RUN case "$TARGETARCH" in amd64) a=x86_64 ;; arm64) a=aarch64 ;; *) exit 1 ;; es
 # mesa 同理（chromium、tigervnc 的依赖）：桌面 Chromium 的 WebGL 跑在它的 llvmpipe 上（orbd browserArgs 的 --use-angle=gl）。
 # adwaita-icon-theme-legacy 同理（gtk3 的依赖）：pcmanfm 的图标 system-file-manager 只有这个主题里有。
 # Docker（M11a 嵌套 Docker）：docker（含 dockerd、docker-init、docker-proxy，依赖 containerd、runc）与 buildx / compose 插件
-# 随 pacman 取仓库最新版、按包签名校验（镜像每天重建，跟进上游）；两种架构的仓库都有这三个包。
+# 随 pacman 取仓库最新版、按包签名校验（镜像每周重建，跟进上游）；两种架构的仓库都有这三个包。
 RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d/blackarch-mirrorlist \
       blackarch-mirrorlist \
       base-devel ca-certificates curl wget openssl git git-lfs openssh rsync sudo bash dash \

@@ -22,7 +22,7 @@ export function cardTokens(present: readonly ComposerToken[]): CardToken[] {
 
 const CHIP =
 	"attachment-chip-in relative flex max-w-72 items-center rounded-lg border border-border bg-panel text-xs shadow-xs";
-const BODY = "flex min-w-0 items-center gap-2 py-1 pr-2.5 pl-1 text-left";
+const BODY = "flex min-w-0 items-center gap-2 py-1 pr-4.5 pl-1 text-left";
 
 export function TokenCards({
 	tokens,

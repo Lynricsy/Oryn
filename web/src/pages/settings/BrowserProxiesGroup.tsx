@@ -1,5 +1,5 @@
 /**
- * 设置 → 浏览器 Profile 页里的「出口代理」分组（M36）：桌面 Chromium 可以经主人配置的上游代理上网，凭据只存在控制面。
+ * 设置 → 网站登录 页里的「出口代理」分组（M36）：桌面 Chromium 可以经主人配置的上游代理上网，凭据只存在控制面。
  * 每行 = 名字 · 「带凭据」徽标 · 去掉凭据的 URL · 最近一次测试（出口 IP 与延迟，或错误原因）· 「测试」· ⋯（编辑、删除）。
  * 新增与编辑用 `ProxyEditDialog`，保存后自动测试一次；测试结果按代理 id 从 mutation 缓存里读，不论从哪里发起都显示在对应行上。
  * 删除先经应用内确认；仍被引用（409 `proxy_in_use`）时在行下列出引用方：绑定它的 Profile 与临时覆盖它的 orb（用代表线程标识）。
@@ -15,6 +15,7 @@ import {
 	useDeleteBrowserProxy,
 	useTestBrowserProxy,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -23,6 +24,7 @@ import {
 	Menu,
 	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -78,7 +80,7 @@ function InUseList({
 	return (
 		<div role="alert" className="flex flex-col gap-1 text-err text-sm">
 			<p>{t("browserProfiles.proxy.inUse")}</p>
-			<ul className="flex flex-col gap-0.5 text-[12.5px] text-muted">
+			<ul className="flex flex-col gap-0.5 text-xs/normal text-muted">
 				{conflict.profiles.map((p) => (
 					<li key={p.id}>
 						{t("browserProfiles.proxy.usedByProfile", { name: p.name })}
@@ -112,7 +114,7 @@ function TestStatus({ proxy }: { proxy: Proxy }): ReactNode {
 	const run = useBrowserProxyTestState(proxy.id);
 	if (run?.status === "pending")
 		return (
-			<span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted">
+			<span className="inline-flex items-center gap-1.5 text-xs/normal text-muted">
 				<Spinner size={11} />
 				{t("browserProfiles.proxy.testing")}
 			</span>
@@ -267,8 +269,8 @@ export default function BrowserProxiesGroup(): ReactNode {
 				</Button>
 			}
 		>
-			{proxies.isPending && <Spinner />}
-			<ErrorText error={proxies.error} />
+			{proxies.isPending && <Skeleton count={2} />}
+			<LoadError query={proxies} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((p) => (
@@ -281,14 +283,11 @@ export default function BrowserProxiesGroup(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			{proxies.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.proxy.emptyTitle")}</EmptyPanel>
+			)}
 			{proxies.isSuccess && (
 				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.proxy.emptyTitle")}
-							{" · "}
-						</span>
-					)}
 					{t("browserProfiles.proxy.hint")}
 				</p>
 			)}

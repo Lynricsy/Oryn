@@ -22,7 +22,10 @@ import {
 	useRunBotPatrol,
 } from "../../api/patrol-queries";
 import { suggestionSource } from "../../components/attention/SuggestionList";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import {
 	Button,
@@ -31,6 +34,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatUpcoming } from "../../lib/attention";
 import { formatRelative } from "../../lib/format";
@@ -64,11 +68,9 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 				)
 			}
 		>
-			{q.data && <ErrorText error={q.error} />}
+			<LoadError query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<ErrorText error={q.error} />
+				<Skeleton count={4} />
 			) : (
 				p && (
 					<div data-testid="bot-patrol" className="contents">
@@ -92,7 +94,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 											<Button
 												size="sm"
 												variant="ghost"
-												disabled={put.isPending}
+												pending={put.isPending}
 												onClick={() => put.mutate(null)}
 											>
 												{t("proactive.patrol.reset")}
@@ -151,7 +153,8 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 									<Button
 										size="sm"
 										icon="eye"
-										disabled={!p.on || run.isPending}
+										pending={run.isPending}
+										disabled={!p.on}
 										onClick={() => run.mutate()}
 									>
 										{t("proactive.patrol.runNow")}
@@ -215,7 +218,7 @@ function SuggestLimitRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={pending}
+							pending={pending}
 							onClick={() => onSubmit(null)}
 						>
 							{t("proactive.patrol.suggestDailyReset")}
@@ -256,13 +259,11 @@ function RecentSuggestions({
 			data-testid="bot-patrol-recent"
 			className="flex flex-col gap-1.5 pt-1"
 		>
-			<h4 className="m-0 px-1.5 font-semibold text-[12.5px] text-muted">
+			<h4 className="m-0 px-1.5 font-semibold text-xs text-muted">
 				{t("proactive.patrol.recent")}
 			</h4>
 			{items.length === 0 ? (
-				<p className="m-0 px-1.5 text-faint text-xs">
-					{t("proactive.patrol.recentEmpty")}
-				</p>
+				<EmptyPanel>{t("proactive.patrol.recentEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{items.map((s) => {

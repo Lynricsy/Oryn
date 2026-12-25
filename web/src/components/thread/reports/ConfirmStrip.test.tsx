@@ -1,7 +1,7 @@
 /**
  * 确认条卸载回归（M12.1 走查问题 1）：较新的 Chromium 里 `scrollIntoView` 返回 Promise，
  * 确认条若把它当 effect 的返回值交给 React，卸载时会被当成清理函数调用而抛 TypeError，整页白屏。
- * 这里让 `scrollIntoView` 返回 Promise，走一遍各条会卸载确认条的路径：停止任务、放弃目标、重置额度、「保留」/「取消」。
+ * 这里让 `scrollIntoView` 返回 Promise，走一遍各条会卸载确认条的路径：停止任务、放弃目标、「保留」。
  */
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,16 +29,6 @@ const BASH = {
 	status: "running",
 	label: "sleep 300",
 	startTime: Date.now() - 5_000,
-};
-
-const ACCOUNT = {
-	label: "owner@example.com",
-	provider: "anthropic",
-	providerLabel: "Claude",
-	availableCount: 2,
-	redeemableCount: 1,
-	target: { provider: "anthropic", credentialId: 7 },
-	active: true,
 };
 
 const GOAL = {
@@ -69,24 +59,6 @@ beforeEach(() => {
 				return { cancelled: true };
 			case "get_goal":
 				return GOAL;
-			case "get_usage":
-				return {
-					reports: [],
-					session: {
-						input: 1,
-						output: 1,
-						cacheRead: 0,
-						cacheWrite: 0,
-						totalTokens: 2,
-						orchestrationTokens: 0,
-						premiumRequests: 0,
-						cost: 0.01,
-					},
-				};
-			case "list_reset_credits":
-				return { accounts: [ACCOUNT] };
-			case "redeem_reset_credit":
-				return { ok: true, code: "reset", message: "Reset applied" };
 			default:
 				return {};
 		}
@@ -105,17 +77,6 @@ const jobRow = () =>
 		return el;
 	});
 
-const creditRow = async () => {
-	fireEvent.click(await screen.findByRole("button", { name: /查看重置额度/ }));
-	return vi.waitFor(() => {
-		const el = document.querySelector<HTMLElement>(
-			'[data-credit="anthropic/7"]',
-		);
-		if (!el) throw new Error("重置额度未就绪");
-		return el;
-	});
-};
-
 const goalCard = async () => {
 	const h = await screen.findByRole("heading", { name: "当前目标" });
 	const s = h.closest("section");
@@ -129,6 +90,9 @@ describe("ConfirmStrip：scrollIntoView 返回 Promise 时卸载不崩", () => {
 		const row = await jobRow();
 		fireEvent.click(within(row).getByRole("button", { name: "停止" }));
 		expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+		expect(
+			within(row).getByRole("group", { name: "停止后台任务「sleep 300」？" }),
+		).toHaveTextContent("「sleep 300」停止后不会再继续");
 		fireEvent.click(within(row).getByRole("button", { name: "保留" }));
 		expect(
 			within(await jobRow()).getByRole("button", { name: "停止" }),
@@ -173,18 +137,5 @@ describe("ConfirmStrip：scrollIntoView 返回 Promise 时卸载不崩", () => {
 			expect(screen.queryByRole("button", { name: "放弃目标" })).toBeNull(),
 		);
 		expect(await goalCard()).toBeTruthy();
-	});
-
-	it("重置额度：「取消」与「确认使用」卸载确认条后对话框仍在", async () => {
-		openThreadDialog(T, { kind: "report", report: "get_usage" });
-		const row = await creditRow();
-		fireEvent.click(within(row).getByRole("button", { name: "使用一次" }));
-		fireEvent.click(within(row).getByRole("button", { name: "取消" }));
-		fireEvent.click(await screen.findByRole("button", { name: "使用一次" }));
-		fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
-		expect(
-			await screen.findByText(/已为「owner@example.com」重置限额/),
-		).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "确认使用" })).toBeNull();
 	});
 });

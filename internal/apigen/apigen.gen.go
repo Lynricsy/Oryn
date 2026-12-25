@@ -830,6 +830,27 @@ func (e AttentionWaitingKind) Valid() bool {
 	}
 }
 
+// Defines values for AuthStateSession.
+const (
+	AuthStateSessionNone     AuthStateSession = "none"
+	AuthStateSessionRecovery AuthStateSession = "recovery"
+	AuthStateSessionWeb      AuthStateSession = "web"
+)
+
+// Valid indicates whether the value is a known member of the AuthStateSession enum.
+func (e AuthStateSession) Valid() bool {
+	switch e {
+	case AuthStateSessionNone:
+		return true
+	case AuthStateSessionRecovery:
+		return true
+	case AuthStateSessionWeb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AutomationActionAction.
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
@@ -2858,6 +2879,174 @@ func (e JobState) Valid() bool {
 	}
 }
 
+// Defines values for KeptChangeStatus.
+const (
+	KeptChangeStatusAdded    KeptChangeStatus = "added"
+	KeptChangeStatusDeleted  KeptChangeStatus = "deleted"
+	KeptChangeStatusModified KeptChangeStatus = "modified"
+)
+
+// Valid indicates whether the value is a known member of the KeptChangeStatus enum.
+func (e KeptChangeStatus) Valid() bool {
+	switch e {
+	case KeptChangeStatusAdded:
+		return true
+	case KeptChangeStatusDeleted:
+		return true
+	case KeptChangeStatusModified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptCodePending.
+const (
+	KeptCodePendingDiskFull    KeptCodePending = "disk_full"
+	KeptCodePendingFailed      KeptCodePending = "failed"
+	KeptCodePendingOutdated    KeptCodePending = "outdated"
+	KeptCodePendingQuota       KeptCodePending = "quota"
+	KeptCodePendingSaving      KeptCodePending = "saving"
+	KeptCodePendingUnreachable KeptCodePending = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the KeptCodePending enum.
+func (e KeptCodePending) Valid() bool {
+	switch e {
+	case KeptCodePendingDiskFull:
+		return true
+	case KeptCodePendingFailed:
+		return true
+	case KeptCodePendingOutdated:
+		return true
+	case KeptCodePendingQuota:
+		return true
+	case KeptCodePendingSaving:
+		return true
+	case KeptCodePendingUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRefKind.
+const (
+	KeptRefKindBranch   KeptRefKind = "branch"
+	KeptRefKindStash    KeptRefKind = "stash"
+	KeptRefKindTag      KeptRefKind = "tag"
+	KeptRefKindWorktree KeptRefKind = "worktree"
+)
+
+// Valid indicates whether the value is a known member of the KeptRefKind enum.
+func (e KeptRefKind) Valid() bool {
+	switch e {
+	case KeptRefKindBranch:
+		return true
+	case KeptRefKindStash:
+		return true
+	case KeptRefKindTag:
+		return true
+	case KeptRefKindWorktree:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreMode.
+const (
+	KeptRestoreModeAuto    KeptRestoreMode = "auto"
+	KeptRestoreModeBranch  KeptRestoreMode = "branch"
+	KeptRestoreModeCompare KeptRestoreMode = "compare"
+	KeptRestoreModeInPlace KeptRestoreMode = "in_place"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreMode enum.
+func (e KeptRestoreMode) Valid() bool {
+	switch e {
+	case KeptRestoreModeAuto:
+		return true
+	case KeptRestoreModeBranch:
+		return true
+	case KeptRestoreModeCompare:
+		return true
+	case KeptRestoreModeInPlace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreResultReason.
+const (
+	Collision   KeptRestoreResultReason = "collision"
+	Dirty       KeptRestoreResultReason = "dirty"
+	Diverged    KeptRestoreResultReason = "diverged"
+	RemoteAhead KeptRestoreResultReason = "remote_ahead"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreResultReason enum.
+func (e KeptRestoreResultReason) Valid() bool {
+	switch e {
+	case Collision:
+		return true
+	case Dirty:
+		return true
+	case Diverged:
+		return true
+	case RemoteAhead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreResultState.
+const (
+	KeptRestoreResultStateChoose   KeptRestoreResultState = "choose"
+	KeptRestoreResultStateFailed   KeptRestoreResultState = "failed"
+	KeptRestoreResultStateReady    KeptRestoreResultState = "ready"
+	KeptRestoreResultStateRestored KeptRestoreResultState = "restored"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreResultState enum.
+func (e KeptRestoreResultState) Valid() bool {
+	switch e {
+	case KeptRestoreResultStateChoose:
+		return true
+	case KeptRestoreResultStateFailed:
+		return true
+	case KeptRestoreResultStateReady:
+		return true
+	case KeptRestoreResultStateRestored:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptSkipReason.
+const (
+	KeptSkipReasonIgnored    KeptSkipReason = "ignored"
+	KeptSkipReasonLfsMissing KeptSkipReason = "lfs_missing"
+	KeptSkipReasonUnreadable KeptSkipReason = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the KeptSkipReason enum.
+func (e KeptSkipReason) Valid() bool {
+	switch e {
+	case KeptSkipReasonIgnored:
+		return true
+	case KeptSkipReasonLfsMissing:
+		return true
+	case KeptSkipReasonUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LanguageCode.
 const (
 	En   LanguageCode = "en"
@@ -4316,6 +4505,54 @@ func (e OrbGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for OrbKeepRepoOperation.
+const (
+	Am         OrbKeepRepoOperation = "am"
+	Bisect     OrbKeepRepoOperation = "bisect"
+	CherryPick OrbKeepRepoOperation = "cherry_pick"
+	Merge      OrbKeepRepoOperation = "merge"
+	Rebase     OrbKeepRepoOperation = "rebase"
+	Revert     OrbKeepRepoOperation = "revert"
+)
+
+// Valid indicates whether the value is a known member of the OrbKeepRepoOperation enum.
+func (e OrbKeepRepoOperation) Valid() bool {
+	switch e {
+	case Am:
+		return true
+	case Bisect:
+		return true
+	case CherryPick:
+		return true
+	case Merge:
+		return true
+	case Rebase:
+		return true
+	case Revert:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbKeepRepoProblem.
+const (
+	OrbKeepRepoProblemFailed OrbKeepRepoProblem = "failed"
+	OrbKeepRepoProblemNotGit OrbKeepRepoProblem = "not_git"
+)
+
+// Valid indicates whether the value is a known member of the OrbKeepRepoProblem enum.
+func (e OrbKeepRepoProblem) Valid() bool {
+	switch e {
+	case OrbKeepRepoProblemFailed:
+		return true
+	case OrbKeepRepoProblemNotGit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbKind.
 const (
 	OrbKindOrb    OrbKind = "orb"
@@ -5251,25 +5488,25 @@ func (e ProjectRepoErrorCode) Valid() bool {
 
 // Defines values for ProjectRepoLfsError.
 const (
-	LfsAuthFailed  ProjectRepoLfsError = "lfs_auth_failed"
-	LfsCorrupt     ProjectRepoLfsError = "lfs_corrupt"
-	LfsMissing     ProjectRepoLfsError = "lfs_missing"
-	LfsNoSpace     ProjectRepoLfsError = "lfs_no_space"
-	LfsUnreachable ProjectRepoLfsError = "lfs_unreachable"
+	ProjectRepoLfsErrorLfsAuthFailed  ProjectRepoLfsError = "lfs_auth_failed"
+	ProjectRepoLfsErrorLfsCorrupt     ProjectRepoLfsError = "lfs_corrupt"
+	ProjectRepoLfsErrorLfsMissing     ProjectRepoLfsError = "lfs_missing"
+	ProjectRepoLfsErrorLfsNoSpace     ProjectRepoLfsError = "lfs_no_space"
+	ProjectRepoLfsErrorLfsUnreachable ProjectRepoLfsError = "lfs_unreachable"
 )
 
 // Valid indicates whether the value is a known member of the ProjectRepoLfsError enum.
 func (e ProjectRepoLfsError) Valid() bool {
 	switch e {
-	case LfsAuthFailed:
+	case ProjectRepoLfsErrorLfsAuthFailed:
 		return true
-	case LfsCorrupt:
+	case ProjectRepoLfsErrorLfsCorrupt:
 		return true
-	case LfsMissing:
+	case ProjectRepoLfsErrorLfsMissing:
 		return true
-	case LfsNoSpace:
+	case ProjectRepoLfsErrorLfsNoSpace:
 		return true
-	case LfsUnreachable:
+	case ProjectRepoLfsErrorLfsUnreachable:
 		return true
 	default:
 		return false
@@ -6206,6 +6443,36 @@ func (e SecretMode) Valid() bool {
 	}
 }
 
+// Defines values for SessionFilesPending.
+const (
+	SessionFilesPendingDiskFull    SessionFilesPending = "disk_full"
+	SessionFilesPendingFailed      SessionFilesPending = "failed"
+	SessionFilesPendingOutdated    SessionFilesPending = "outdated"
+	SessionFilesPendingQuota       SessionFilesPending = "quota"
+	SessionFilesPendingSaving      SessionFilesPending = "saving"
+	SessionFilesPendingUnreachable SessionFilesPending = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the SessionFilesPending enum.
+func (e SessionFilesPending) Valid() bool {
+	switch e {
+	case SessionFilesPendingDiskFull:
+		return true
+	case SessionFilesPendingFailed:
+		return true
+	case SessionFilesPendingOutdated:
+		return true
+	case SessionFilesPendingQuota:
+		return true
+	case SessionFilesPendingSaving:
+		return true
+	case SessionFilesPendingUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetupPhase.
 const (
 	SetupPhaseResume SetupPhase = "resume"
@@ -6335,6 +6602,27 @@ const (
 func (e ShareScanConflictCode) Valid() bool {
 	switch e {
 	case ShareScanConflictCodeSecretsFound:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpaceNotifyLevel.
+const (
+	SpaceNotifyAll       SpaceNotifyLevel = "all"
+	SpaceNotifyImportant SpaceNotifyLevel = "important"
+	SpaceNotifyOff       SpaceNotifyLevel = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceNotifyLevel enum.
+func (e SpaceNotifyLevel) Valid() bool {
+	switch e {
+	case SpaceNotifyAll:
+		return true
+	case SpaceNotifyImportant:
+		return true
+	case SpaceNotifyOff:
 		return true
 	default:
 		return false
@@ -10695,6 +10983,9 @@ type AuthRecoveryResponse struct {
 
 // AuthSetupBeginRequest defines model for AuthSetupBeginRequest.
 type AuthSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Name Passkey 显示名
 	Name *string `json:"name,omitempty"`
 
@@ -10717,6 +11008,21 @@ type AuthSetupFinishResponse struct {
 	// RecoveryCodes 首次初始化时返回 10 个恢复码（仅此一次）；恢复流程重新注册时为空
 	RecoveryCodes []string `json:"recoveryCodes,omitempty"`
 }
+
+// AuthState defines model for AuthState.
+type AuthState struct {
+	// Initialized 已经有所有者
+	Initialized bool `json:"initialized"`
+
+	// Session 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+	Session AuthStateSession `json:"session"`
+
+	// SetupCommand 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
+	SetupCommand *string `json:"setupCommand,omitempty"`
+}
+
+// AuthStateSession 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+type AuthStateSession string
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
@@ -12420,7 +12726,10 @@ type ComposerDerivationInput struct {
 
 // ComposerDraft defines model for ComposerDraft.
 type ComposerDraft struct {
-	// Conflicts 冲突副本，按时间升序
+	// AutoCopies 没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本）， 不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿
+	AutoCopies []ComposerConflict `json:"autoCopies,omitempty"`
+
+	// Conflicts 冲突副本，按时间升序；不含 `autoCopies`
 	Conflicts []ComposerConflict `json:"conflicts"`
 
 	// Device 最后写入的设备；没有时省略
@@ -12530,7 +12839,7 @@ type ComposerPhrase struct {
 
 // ComposerPhraseInput defines model for ComposerPhraseInput.
 type ComposerPhraseInput struct {
-	// Text 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点
+	// Text 去首尾空白后不能为空；去重忽略大小写、空白与首尾标点
 	Text string `json:"text"`
 }
 
@@ -12767,7 +13076,7 @@ type CreateThreadRequest struct {
 	// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 	// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 	// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-	// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+	// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 	// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 	// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
@@ -12785,7 +13094,7 @@ type CreateThreadRequest struct {
 // `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 // 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 // `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 // `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 // 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 type CreateThreadRequestStartMode string
@@ -14198,6 +14507,163 @@ type JobSpawnSandbox struct {
 // JobState defines model for JobState.
 type JobState string
 
+// KeptBtwHistory defines model for KeptBtwHistory.
+type KeptBtwHistory struct {
+	Records []map[string]interface{} `json:"records"`
+}
+
+// KeptChange defines model for KeptChange.
+type KeptChange struct {
+	// Both 新环境里的版本也改过这个文件
+	Both   *bool            `json:"both,omitempty"`
+	Path   string           `json:"path"`
+	Status KeptChangeStatus `json:"status"`
+}
+
+// KeptChangeStatus defines model for KeptChange.Status.
+type KeptChangeStatus string
+
+// KeptCode defines model for KeptCode.
+type KeptCode struct {
+	// Enabled 项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除
+	Enabled bool `json:"enabled"`
+
+	// Pending 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+	Pending *KeptCodePending `json:"pending,omitempty"`
+	Repos   []KeptCodeRepo   `json:"repos"`
+}
+
+// KeptCodePending 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+type KeptCodePending string
+
+// KeptCodeRepo defines model for KeptCodeRepo.
+type KeptCodeRepo struct {
+	Bytes int64 `json:"bytes"`
+
+	// Current 来自线程现在的环境；false 是换到新环境时留下的，可以放回
+	Current bool `json:"current"`
+
+	// Gone 原来的仓库已不在环境里（被删掉或重新克隆过），这一份留到主人删除，也可以放回现在的环境；没有时省略
+	Gone *bool  `json:"gone,omitempty"`
+	ID   string `json:"id"`
+
+	// Missing 登记还在、内容不在了或损坏，放不回去；没有时省略
+	Missing *bool `json:"missing,omitempty"`
+
+	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+	Repo   OrbKeepRepo        `json:"repo"`
+	Result *KeptRestoreResult `json:"result,omitempty"`
+
+	// SavedAt UTC 毫秒时间戳
+	SavedAt TimestampMs `json:"savedAt"`
+
+	// Turn 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+	Turn *KeptTurn `json:"turn,omitempty"`
+}
+
+// KeptCodeUsage defines model for KeptCodeUsage.
+type KeptCodeUsage struct {
+	Bytes int64 `json:"bytes"`
+	Repos int   `json:"repos"`
+}
+
+// KeptCommit defines model for KeptCommit.
+type KeptCommit struct {
+	Sha     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// KeptLfs defines model for KeptLfs.
+type KeptLfs struct {
+	Oid  string `json:"oid"`
+	Size int64  `json:"size"`
+}
+
+// KeptRef defines model for KeptRef.
+type KeptRef struct {
+	Kind KeptRefKind `json:"kind"`
+
+	// Name 分支或标签的短名、stash 的说明、另一个工作树的目录名
+	Name string `json:"name"`
+	Sha  string `json:"sha"`
+}
+
+// KeptRefKind defines model for KeptRef.Kind.
+type KeptRefKind string
+
+// KeptRestoreMode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+// 不动工作区、分支与 stash，不记结果，不告诉 agent。
+type KeptRestoreMode string
+
+// KeptRestoreResult defines model for KeptRestoreResult.
+type KeptRestoreResult struct {
+	// Branch 放回之后所在的分支，或新建的分支
+	Branch      *string `json:"branch,omitempty"`
+	ChangeCount *int    `json:"changeCount,omitempty"`
+
+	// Changes 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条
+	Changes []KeptChange `json:"changes,omitempty"`
+
+	// Code `failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail`
+	Code *string `json:"code,omitempty"`
+
+	// Created 因为同名分支有别的内容而另建的分支
+	Created []string `json:"created,omitempty"`
+	Detail  *string  `json:"detail,omitempty"`
+
+	// Dirty 新环境里已有改动的文件
+	Dirty []string `json:"dirty,omitempty"`
+
+	// InPlace 可以选 `in_place`：不会丢掉新环境里的内容
+	InPlace *bool `json:"inPlace,omitempty"`
+
+	// Patch 存下的内容相对共同起点的差异；太大时省略
+	Patch *string `json:"patch,omitempty"`
+
+	// Reason `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+	// `collision` 会盖掉没有跟踪的文件
+	Reason *KeptRestoreResultReason `json:"reason,omitempty"`
+
+	// State `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+	State KeptRestoreResultState `json:"state"`
+
+	// Theirs 新环境的分支上多出来的提交
+	Theirs []KeptCommit `json:"theirs,omitempty"`
+}
+
+// KeptRestoreResultReason `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+// `collision` 会盖掉没有跟踪的文件
+type KeptRestoreResultReason string
+
+// KeptRestoreResultState `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+type KeptRestoreResultState string
+
+// KeptSkip defines model for KeptSkip.
+type KeptSkip struct {
+	// Path 以 `/` 结尾的是整个目录
+	Path string `json:"path"`
+
+	// Reason `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+	Reason KeptSkipReason `json:"reason"`
+}
+
+// KeptSkipReason `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+type KeptSkipReason string
+
+// KeptTurn 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+type KeptTurn struct {
+	Seq int64 `json:"seq"`
+
+	// Text 正文的一行摘要，至多 120 字
+	Text string `json:"text"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
 // LanguageCode 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 type LanguageCode string
 
@@ -14240,6 +14706,10 @@ type LinkCtlAgentStartParams struct {
 
 	// InitFrames `ready` 并完成 `negotiate_protocol` 后依次发送的 omp 命令帧
 	InitFrames []OmpFrame `json:"initFrames"`
+
+	// Interrupted 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+	// 补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+	Interrupted *bool `json:"interrupted,omitempty"`
 
 	// Language 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 	Language *LanguageCode `json:"language,omitempty"`
@@ -14721,7 +15191,11 @@ type LinkCtlFsCopyTreeParams struct {
 // LinkCtlFsMoveParams defines model for LinkCtlFsMoveParams.
 type LinkCtlFsMoveParams struct {
 	From string `json:"from"`
-	To   string `json:"to"`
+
+	// SessionID 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+	// 与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+	SessionID *string `json:"sessionId,omitempty"`
+	To        string  `json:"to"`
 }
 
 // LinkCtlGithubCallParams M15（orbd→orynd）：orb 内 agent 的 GitHub 工具调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档。
@@ -16855,7 +17329,7 @@ type MemorySettings struct {
 	// KeysGeneratedAt 最近一次生成 .env 的时间（Unix 秒）
 	KeysGeneratedAt *int64 `json:"keysGeneratedAt,omitempty"`
 
-	// OutputLanguage 记忆的输出语言（固定为简体中文，只读）
+	// OutputLanguage 记忆的输出语言（只读）：取生成 `.env` 时的全局语言
 	OutputLanguage string `json:"outputLanguage"`
 }
 
@@ -16881,6 +17355,9 @@ type MemoryStatus struct {
 
 	// FailedTasks bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
 	FailedTasks *int64 `json:"failedTasks,omitempty"`
+
+	// HeldBatches 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+	HeldBatches *int64 `json:"heldBatches,omitempty"`
 
 	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
 	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
@@ -16983,6 +17460,9 @@ type Notification struct {
 
 	// Kind `done` 回合完成、`input` 等待作答、`error` 出错、`budget` 预算告警（不属于任何线程）；也是渠道 `events` 的元素
 	Kind NotificationKind `json:"kind"`
+
+	// QuestionIds 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
+	QuestionIds []string `json:"questionIds,omitempty"`
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
@@ -17160,7 +17640,9 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	Options []NotificationQuickOption `json:"options"`
+	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+	Markdown *bool                     `json:"markdown,omitempty"`
+	Options  []NotificationQuickOption `json:"options"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`
@@ -17441,6 +17923,10 @@ type Orb struct {
 	// LastUserInteractionAt UTC 毫秒时间戳
 	LastUserInteractionAt *TimestampMs `json:"lastUserInteractionAt,omitempty"`
 
+	// LinkDownAt `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+	// orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+	LinkDownAt *TimestampMs `json:"linkDownAt,omitempty"`
+
 	// MemoryMB 内存配额（MiB）；0 = 不限
 	MemoryMB int `json:"memoryMB"`
 
@@ -17515,7 +18001,10 @@ type Orb struct {
 
 	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
 	// 给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
-	Swap      *OrbSwap   `json:"swap,omitempty"`
+	Swap *OrbSwap `json:"swap,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
+	Terminals []string   `json:"terminals,omitempty"`
 	ThreadIds []ThreadID `json:"threadIds"`
 	Type      string     `json:"type"`
 }
@@ -17920,6 +18409,104 @@ type OrbGroupBy string
 // Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
 type OrbID = string
 
+// OrbKeepFile defines model for OrbKeepFile.
+type OrbKeepFile struct {
+	MtimeMs int64 `json:"mtimeMs"`
+
+	// Path 相对线程会话目录
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// OrbKeepFileList orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`）
+type OrbKeepFileList struct {
+	Files []OrbKeepFile `json:"files"`
+}
+
+// OrbKeepPackRequest defines model for OrbKeepPackRequest.
+type OrbKeepPackRequest struct {
+	// Bases 已经存下的各份依赖的、当时远端有的提交；远端分支合并后删掉、现在远端不再有的，回 409 `keep_bases_gone`，要重存完整的一份
+	Bases []string `json:"bases,omitempty"`
+
+	// Have 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在
+	Have []string `json:"have"`
+	Path string   `json:"path"`
+	Want []string `json:"want"`
+}
+
+// OrbKeepRepo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+type OrbKeepRepo struct {
+	// Bases 远端已有、这份内容依赖的提交
+	Bases []string `json:"bases"`
+
+	// Branch 游离 HEAD 时省略
+	Branch      *string `json:"branch,omitempty"`
+	ChangeCount int     `json:"changeCount"`
+
+	// Changes 没提交的改动，至多 200 条
+	Changes []KeptChange `json:"changes"`
+
+	// Clean 没有需要存的内容
+	Clean       bool `json:"clean"`
+	CommitCount int  `json:"commitCount"`
+
+	// Commits 没推送的提交，新的在前，至多 50 条
+	Commits []KeptCommit `json:"commits"`
+	Detail  *string      `json:"detail,omitempty"`
+
+	// Head 还没有提交时省略
+	Head *string   `json:"head,omitempty"`
+	Lfs  []KeptLfs `json:"lfs"`
+
+	// Operation 进行到一半的操作。文件和提交都存，操作本身的进度不存
+	Operation *OrbKeepRepoOperation `json:"operation,omitempty"`
+
+	// Path 相对家目录
+	Path string `json:"path"`
+
+	// Problem `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+	Problem *OrbKeepRepoProblem `json:"problem,omitempty"`
+	Refs    []KeptRef           `json:"refs"`
+
+	// Remote origin 的地址，不含凭据
+	Remote *string `json:"remote,omitempty"`
+
+	// Skipped 没有存的文件，至多 200 条
+	Skipped      []KeptSkip `json:"skipped"`
+	SkippedCount int        `json:"skippedCount"`
+
+	// Snapshot 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区
+	Snapshot  *string `json:"snapshot,omitempty"`
+	Submodule *bool   `json:"submodule,omitempty"`
+
+	// Tag 这份内容的标识，没变化时相同
+	Tag string `json:"tag"`
+}
+
+// OrbKeepRepoOperation 进行到一半的操作。文件和提交都存，操作本身的进度不存
+type OrbKeepRepoOperation string
+
+// OrbKeepRepoProblem `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+type OrbKeepRepoProblem string
+
+// OrbKeepRepoList defines model for OrbKeepRepoList.
+type OrbKeepRepoList struct {
+	Repos []OrbKeepRepo `json:"repos"`
+}
+
+// OrbKeepRestoreMeta orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>`
+type OrbKeepRestoreMeta struct {
+	ID string `json:"id"`
+
+	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+	// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+	// 不动工作区、分支与 stash，不记结果，不告诉 agent。
+	Mode KeptRestoreMode `json:"mode"`
+
+	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+	Repo OrbKeepRepo `json:"repo"`
+}
+
 // OrbKept defines model for OrbKept.
 type OrbKept struct {
 	// DiskUsedMB 最后一次采样的磁盘用量；从未采样过时省略
@@ -17960,6 +18547,9 @@ type OrbMetricSample struct {
 
 	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
 	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
+	Terminals []string `json:"terminals,omitempty"`
 
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
@@ -18737,7 +19327,10 @@ type OwnerMemoryDecideUpdate struct {
 
 // OwnerMemoryExclusion defines model for OwnerMemoryExclusion.
 type OwnerMemoryExclusion struct {
-	CreatedAt int64                    `json:"createdAt"`
+	CreatedAt int64 `json:"createdAt"`
+
+	// Forgotten 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条
+	Forgotten bool                     `json:"forgotten"`
 	Kind      OwnerMemoryExclusionKind `json:"kind"`
 
 	// Name 对话标题或项目名
@@ -19097,6 +19690,9 @@ type PasswordEnrollFinishRequest struct {
 
 // PasswordSetupBeginRequest defines model for PasswordSetupBeginRequest.
 type PasswordSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Token `ost_…` 初始化令牌；恢复流程中省略
 	Token *string `json:"token,omitempty"`
 }
@@ -19383,12 +19979,15 @@ type Project struct {
 	Icon *string `json:"icon,omitempty"`
 
 	// ID `prj_<ulid>`
-	ID           ProjectID `json:"id"`
-	Name         string    `json:"name"`
-	RepoURL      *string   `json:"repoUrl,omitempty"`
-	ResumeScript *string   `json:"resumeScript,omitempty"`
-	SetupScript  *string   `json:"setupScript,omitempty"`
-	ShallowClone bool      `json:"shallowClone"`
+	ID ProjectID `json:"id"`
+
+	// KeepUnpushed 每轮结束后保存没推送的代码（缺省 true）
+	KeepUnpushed bool    `json:"keepUnpushed"`
+	Name         string  `json:"name"`
+	RepoURL      *string `json:"repoUrl,omitempty"`
+	ResumeScript *string `json:"resumeScript,omitempty"`
+	SetupScript  *string `json:"setupScript,omitempty"`
+	ShallowClone bool    `json:"shallowClone"`
 
 	// Snapshots 是否为本项目建立并使用项目快照（M11a；缺省 true）
 	Snapshots bool `json:"snapshots"`
@@ -19547,7 +20146,10 @@ type ProjectPatch struct {
 	Icon *string `json:"icon,omitempty"`
 
 	// IfUpdatedAt 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
-	IfUpdatedAt  *int64  `json:"ifUpdatedAt,omitempty"`
+	IfUpdatedAt *int64 `json:"ifUpdatedAt,omitempty"`
+
+	// KeepUnpushed 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除
+	KeepUnpushed *bool   `json:"keepUnpushed,omitempty"`
 	Name         *string `json:"name,omitempty"`
 	RepoURL      *string `json:"repoUrl,omitempty"`
 	ResumeScript *string `json:"resumeScript,omitempty"`
@@ -20541,9 +21143,12 @@ type ProviderOrbSummary struct {
 
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
-	ThreadIds      []ThreadID  `json:"threadIds"`
-	ThreadTitles   []string    `json:"threadTitles"`
-	Type           string      `json:"type"`
+
+	// Terminals 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
+	Terminals    []string   `json:"terminals,omitempty"`
+	ThreadIds    []ThreadID `json:"threadIds"`
+	ThreadTitles []string   `json:"threadTitles"`
+	Type         string     `json:"type"`
 }
 
 // ProviderOverviewItem defines model for ProviderOverviewItem.
@@ -22169,6 +22774,31 @@ type SelectionActions struct {
 	Actions []SelectionAction `json:"actions"`
 }
 
+// SessionFiles defines model for SessionFiles.
+type SessionFiles struct {
+	// Bytes 已经存好的原文字节数
+	Bytes int64 `json:"bytes"`
+
+	// Files 已经存好的文件数
+	Files int `json:"files"`
+
+	// Missing 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略
+	Missing *int `json:"missing,omitempty"`
+
+	// MissingPaths `missing` 的那些文件，相对会话目录
+	MissingPaths []string `json:"missingPaths,omitempty"`
+
+	// Pending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+	// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+	// `failed` 其它原因，自动重试。
+	Pending *SessionFilesPending `json:"pending,omitempty"`
+}
+
+// SessionFilesPending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+// `failed` 其它原因，自动重试。
+type SessionFilesPending string
+
 // SetupPhase defines model for SetupPhase.
 type SetupPhase string
 
@@ -22351,9 +22981,16 @@ type Space struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 	Goal      string      `json:"goal"`
 
+	// Icon 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
+	Icon *string `json:"icon,omitempty"`
+
 	// ID `spc_<ulid>`（M9）
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel SpaceNotifyLevel `json:"notifyLevel"`
 
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
@@ -22368,6 +23005,9 @@ type Space struct {
 // SpaceCreate defines model for SpaceCreate.
 type SpaceCreate struct {
 	Goal *string `json:"goal,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串等同省略
+	Icon *string `json:"icon,omitempty"`
 	Name string  `json:"name"`
 
 	// ProjectID `prj_<ulid>`
@@ -22397,6 +23037,10 @@ type SpaceNotes struct {
 	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
 }
 
+// SpaceNotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+type SpaceNotifyLevel string
+
 // SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
 type SpaceOwnerNotesInput struct {
 	// BaseRevision 这次改写所依据的 `ownerRevision`
@@ -22408,7 +23052,14 @@ type SpaceOwnerNotesInput struct {
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
 	Goal     *string `json:"goal,omitempty"`
-	Name     *string `json:"name,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
+	Icon *string `json:"icon,omitempty"`
+	Name *string `json:"name,omitempty"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel *SpaceNotifyLevel `json:"notifyLevel,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
@@ -25308,6 +25959,9 @@ type GitRootQuery = string
 // `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
 type GitScopeQuery = GitScope
 
+// KeptIDPath defines model for KeptIdPath.
+type KeptIDPath = string
+
 // MemoryCandidateIDPath defines model for MemoryCandidateIdPath.
 type MemoryCandidateIDPath = string
 
@@ -25921,7 +26575,8 @@ type DeleteOrbFsParams struct {
 type ReadOrbFileParams struct {
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -25967,7 +26622,8 @@ type ListOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26000,7 +26656,8 @@ type GetOrbFsRootsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26116,7 +26773,8 @@ type StatOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26316,6 +26974,12 @@ type ListOwnerMemoryChangesParams struct {
 	// Before 只列这条之前的（上一页最后一条的 id）
 	Before *string `form:"before,omitempty" json:"before,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DeleteOwnerMemoryExclusionParams defines parameters for DeleteOwnerMemoryExclusion.
+type DeleteOwnerMemoryExclusionParams struct {
+	// Forgotten 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」
+	Forgotten *bool `form:"forgotten,omitempty" json:"forgotten,omitempty"`
 }
 
 // ListOwnerMemoryFactsParams defines parameters for ListOwnerMemoryFacts.
@@ -26868,6 +27532,14 @@ type GetThreadPullJobLogParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// RestoreThreadKeptCodeJSONBody defines parameters for RestoreThreadKeptCode.
+type RestoreThreadKeptCodeJSONBody struct {
+	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+	// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+	// 不动工作区、分支与 stash，不记结果，不告诉 agent。
+	Mode KeptRestoreMode `json:"mode"`
+}
+
 // ListMainMessagesParams defines parameters for ListMainMessages.
 type ListMainMessagesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -26880,6 +27552,12 @@ type ListMainMessagesParams struct {
 type ListMentionableThreadsParams struct {
 	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// ReadThreadSessionFileParams defines parameters for ReadThreadSessionFile.
+type ReadThreadSessionFileParams struct {
+	// Path 相对线程会话目录（`~/.oryn/threads/<线程 id>/`）的路径
+	Path string `form:"path" json:"path"`
 }
 
 // CloseSubagentSteerParams defines parameters for CloseSubagentSteer.
@@ -27526,6 +28204,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// RestoreThreadKeptCodeJSONRequestBody defines body for RestoreThreadKeptCode for application/json ContentType.
+type RestoreThreadKeptCodeJSONRequestBody RestoreThreadKeptCodeJSONBody
 
 // MountThreadLinkedRepoJSONRequestBody defines body for MountThreadLinkedRepo for application/json ContentType.
 type MountThreadLinkedRepoJSONRequestBody = MountLinkedRepoRequest
@@ -31414,6 +32095,9 @@ type ServerInterface interface {
 	// AuthSetupFinish 完成注册 Passkey
 	// (POST /api/v1/auth/setup/finish)
 	AuthSetupFinish(w http.ResponseWriter, r *http.Request)
+	// GetAuthState 登录页与初始化页要知道的状态
+	// (GET /api/v1/auth/state)
+	GetAuthState(w http.ResponseWriter, r *http.Request)
 	// ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 	// (GET /api/v1/automation/actions)
 	ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams)
@@ -31888,7 +32572,7 @@ type ServerInterface interface {
 	// GetMemoryStatus Hindsight 的连接状态、版本与记忆数（实时探测，最多 10 秒）
 	// (GET /api/v1/memory/status)
 	GetMemoryStatus(w http.ResponseWriter, r *http.Request)
-	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+	// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 	// (POST /api/v1/memory/threads/{id}/forget)
 	ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
@@ -32109,7 +32793,7 @@ type ServerInterface interface {
 	ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.Request)
 	// DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 	// (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
+	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams)
 	// PutOwnerMemoryExclusion 设为不进助手记忆（已写入的随之遗忘）
 	// (PUT /api/v1/owner-memory/exclusions/{kind}/{targetId})
 	PutOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
@@ -32248,6 +32932,12 @@ type ServerInterface interface {
 	// CreateGitHubTrigger 新建触发规则（项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`）
 	// (POST /api/v1/projects/{id}/github/triggers)
 	CreateGitHubTrigger(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// DeleteProjectKeptCode 删除项目里全部没推送代码的留存
+	// (DELETE /api/v1/projects/{id}/kept-code)
+	DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectKeptCode 项目里没推送代码的留存用量
+	// (GET /api/v1/projects/{id}/kept-code)
+	GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// ListProjectLinks 项目的关联项目（M53）
 	// (GET /api/v1/projects/{id}/links)
 	ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -32863,6 +33553,15 @@ type ServerInterface interface {
 	// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
 	// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
 	GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams)
+	// GetThreadKeptCode 没推送的代码的留存
+	// (GET /api/v1/threads/{id}/kept-code)
+	GetThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DeleteThreadKeptCode 删除一份没推送代码的留存
+	// (DELETE /api/v1/threads/{id}/kept-code/{keptId})
+	DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath)
+	// RestoreThreadKeptCode 把留存的代码放回线程现在的环境
+	// (POST /api/v1/threads/{id}/kept-code/{keptId}/restore)
+	RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath)
 	// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
 	// (POST /api/v1/threads/{id}/linked-repos)
 	MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32887,6 +33586,15 @@ type ServerInterface interface {
 	// PutThreadSchedule 设置线程内定时（没有则新建，有则替换定义；隐含 `mode = thread`）
 	// (PUT /api/v1/threads/{id}/schedule)
 	PutThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadSessionFiles 会话附属文件的留存情况
+	// (GET /api/v1/threads/{id}/session-files)
+	GetThreadSessionFiles(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListThreadKeptBtw 留存的旁问记录
+	// (GET /api/v1/threads/{id}/session-files/btw)
+	ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ReadThreadSessionFile 读取留存的一份会话附属文件
+	// (GET /api/v1/threads/{id}/session-files/content)
+	ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ReadThreadSessionFileParams)
 	// ListThreadShares 该线程未撤销的公开分享（按创建时间降序）
 	// (GET /api/v1/threads/{id}/shares)
 	ListThreadShares(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -33748,6 +34456,12 @@ func (_ Unimplemented) AuthSetupBegin(w http.ResponseWriter, r *http.Request) {
 // AuthSetupFinish 完成注册 Passkey
 // (POST /api/v1/auth/setup/finish)
 func (_ Unimplemented) AuthSetupFinish(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAuthState 登录页与初始化页要知道的状态
+// (GET /api/v1/auth/state)
+func (_ Unimplemented) GetAuthState(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -34699,7 +35413,7 @@ func (_ Unimplemented) GetMemoryStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 // (POST /api/v1/memory/threads/{id}/forget)
 func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -35139,7 +35853,7 @@ func (_ Unimplemented) ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.
 
 // DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 // (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string) {
+func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35416,6 +36130,18 @@ func (_ Unimplemented) ListGitHubTriggers(w http.ResponseWriter, r *http.Request
 // CreateGitHubTrigger 新建触发规则（项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`）
 // (POST /api/v1/projects/{id}/github/triggers)
 func (_ Unimplemented) CreateGitHubTrigger(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProjectKeptCode 删除项目里全部没推送代码的留存
+// (DELETE /api/v1/projects/{id}/kept-code)
+func (_ Unimplemented) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectKeptCode 项目里没推送代码的留存用量
+// (GET /api/v1/projects/{id}/kept-code)
+func (_ Unimplemented) GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36649,6 +37375,24 @@ func (_ Unimplemented) GetThreadPullJobLog(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetThreadKeptCode 没推送的代码的留存
+// (GET /api/v1/threads/{id}/kept-code)
+func (_ Unimplemented) GetThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteThreadKeptCode 删除一份没推送代码的留存
+// (DELETE /api/v1/threads/{id}/kept-code/{keptId})
+func (_ Unimplemented) DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreThreadKeptCode 把留存的代码放回线程现在的环境
+// (POST /api/v1/threads/{id}/kept-code/{keptId}/restore)
+func (_ Unimplemented) RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
 // (POST /api/v1/threads/{id}/linked-repos)
 func (_ Unimplemented) MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
@@ -36694,6 +37438,24 @@ func (_ Unimplemented) GetThreadSchedule(w http.ResponseWriter, r *http.Request,
 // PutThreadSchedule 设置线程内定时（没有则新建，有则替换定义；隐含 `mode = thread`）
 // (PUT /api/v1/threads/{id}/schedule)
 func (_ Unimplemented) PutThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadSessionFiles 会话附属文件的留存情况
+// (GET /api/v1/threads/{id}/session-files)
+func (_ Unimplemented) GetThreadSessionFiles(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListThreadKeptBtw 留存的旁问记录
+// (GET /api/v1/threads/{id}/session-files/btw)
+func (_ Unimplemented) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReadThreadSessionFile 读取留存的一份会话附属文件
+// (GET /api/v1/threads/{id}/session-files/content)
+func (_ Unimplemented) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ReadThreadSessionFileParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40172,6 +40934,20 @@ func (siw *ServerInterfaceWrapper) AuthSetupFinish(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AuthSetupFinish(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAuthState operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthState(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthState(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -47551,8 +48327,24 @@ func (siw *ServerInterfaceWrapper) DeleteOwnerMemoryExclusion(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteOwnerMemoryExclusionParams
+
+	// ------------- Optional query parameter "forgotten" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "forgotten", r.URL.Query(), &params.Forgotten, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "forgotten"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "forgotten", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID)
+		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -48671,6 +49463,58 @@ func (siw *ServerInterfaceWrapper) CreateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProjectKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProjectKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectKeptCode(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -55173,6 +56017,102 @@ func (siw *ServerInterfaceWrapper) GetThreadPullJobLog(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "keptId" -------------
+	var keptID KeptIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keptId", chi.URLParam(r, "keptId"), &keptID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keptId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteThreadKeptCode(w, r, id, keptID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "keptId" -------------
+	var keptID KeptIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keptId", chi.URLParam(r, "keptId"), &keptID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keptId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreThreadKeptCode(w, r, id, keptID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // MountThreadLinkedRepo operation middleware
 func (siw *ServerInterfaceWrapper) MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request) {
 
@@ -55417,6 +56357,100 @@ func (siw *ServerInterfaceWrapper) PutThreadSchedule(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutThreadSchedule(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetThreadSessionFiles operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadSessionFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadSessionFiles(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListThreadKeptBtw operation middleware
+func (siw *ServerInterfaceWrapper) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListThreadKeptBtw(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadThreadSessionFile operation middleware
+func (siw *ServerInterfaceWrapper) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadThreadSessionFileParams
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadThreadSessionFile(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -56298,6 +57332,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/healthz", wrapper.GetHealthz)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/auth/state", wrapper.GetAuthState)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/auth/setup/begin", wrapper.AuthSetupBegin)
 	})
 	r.Group(func(r chi.Router) {
@@ -56469,6 +57506,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/blob", wrapper.GetProjectRepoBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/kept-code", wrapper.DeleteProjectKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/kept-code", wrapper.GetProjectKeptCode)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/projects/{id}/snapshots", wrapper.DeleteProjectSnapshots)
 	})
 	r.Group(func(r chi.Router) {
@@ -56623,6 +57666,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files", wrapper.GetThreadSessionFiles)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files/content", wrapper.ReadThreadSessionFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files/btw", wrapper.ListThreadKeptBtw)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/kept-code", wrapper.GetThreadKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/kept-code/{keptId}", wrapper.DeleteThreadKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/kept-code/{keptId}/restore", wrapper.RestoreThreadKeptCode)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies", wrapper.ListThreadConfigCopies)

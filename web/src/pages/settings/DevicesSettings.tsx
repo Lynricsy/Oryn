@@ -11,15 +11,16 @@ import { useBrowserRelayClients } from "../../api/browser-relay-queries";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useDevices, useMe } from "../../api/queries";
 import { PairApproval } from "../../components/PairApproval";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button, ErrorText } from "../../components/ui/primitives";
 import { QrCode } from "../../components/ui/QrCode";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	Reveal,
 	StatusText,
@@ -49,7 +50,7 @@ function PairQr() {
 				label={t("devices.pairQr.label", { server: origin })}
 				testId="pair-qr"
 			/>
-			<p className="break-all font-mono text-[12.5px] text-muted">{origin}</p>
+			<p className="break-all font-mono text-xs text-muted">{origin}</p>
 		</div>
 	);
 }
@@ -71,6 +72,7 @@ function DeviceList() {
 		if (
 			!(await confirmAction({
 				title: t("devices.revokeConfirm", { name: d.name }),
+				body: t("devices.revokeConfirmBody"),
 				action: t("common.revoke"),
 				danger: true,
 			}))
@@ -88,13 +90,9 @@ function DeviceList() {
 	return (
 		<Group id="devices" title={t("devices.title")}>
 			{devices.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
-			) : list.length === 0 && !devices.error ? (
-				<GroupPanel>
-					<p className="text-faint text-sm">{t("devices.empty")}</p>
-				</GroupPanel>
+				<Skeleton />
+			) : devices.data && list.length === 0 ? (
+				<EmptyPanel>{t("devices.empty")}</EmptyPanel>
 			) : (
 				list.length > 0 && (
 					<GroupList>
@@ -135,7 +133,7 @@ function DeviceList() {
 											<Button
 												size="sm"
 												variant="danger"
-												disabled={revoke.busy}
+												pending={revoke.busy}
 												onClick={() => void onRevoke(d)}
 											>
 												{t("devices.revoke")}
@@ -148,7 +146,8 @@ function DeviceList() {
 					</GroupList>
 				)
 			)}
-			<ErrorText error={devices.error ?? revoke.error} />
+			<LoadError query={devices} />
+			<ErrorText error={revoke.error} />
 		</Group>
 	);
 }
@@ -173,7 +172,7 @@ function PairGroup() {
 								href="/pair"
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-[12.5px] text-accent-ink underline underline-offset-3"
+								className="text-xs/normal text-accent-ink underline underline-offset-3"
 							>
 								{t("devices.pairInBrowserLink")}
 							</a>
@@ -202,13 +201,17 @@ function PairGroup() {
 					title={t("devices.browserRelay.title")}
 					meta={t("devices.browserRelay.hint")}
 					trailing={
-						<StatusText tone={online > 0 ? "ok" : "neutral"}>
-							{online > 0
-								? t("devices.browserRelay.onlineCount", { count: online })
-								: t("devices.browserRelay.noneOnline")}
-						</StatusText>
+						relayClients.data && (
+							<StatusText tone={online > 0 ? "ok" : "neutral"}>
+								{online > 0
+									? t("devices.browserRelay.onlineCount", { count: online })
+									: t("devices.browserRelay.noneOnline")}
+							</StatusText>
+						)
 					}
-				/>
+				>
+					{relayClients.error ? <LoadError query={relayClients} /> : null}
+				</GroupRow>
 			</GroupList>
 		</Group>
 	);

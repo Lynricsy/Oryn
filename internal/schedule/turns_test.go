@@ -41,7 +41,7 @@ func TestTaggedPromptErrorFailsAndPauses(t *testing.T) {
 	assert.EqualValues(t, 3, sc.Failures)
 	assert.False(t, sc.Enabled)
 	assert.Equal(t, pausedFailures, deref(sc.PausedReason))
-	assert.Equal(t, []post{{th, "", `Schedule "nightly" was paused after 3 consecutive failures`}}, f.n.Posts(),
+	assert.Equal(t, []post{{th, "", `定时「nightly」连续失败 3 次，已暂停`}}, f.n.Posts(),
 		"已下发的运行失败不另发投递失败通知")
 }
 
@@ -159,7 +159,7 @@ func TestAckErrorAndTurnEndedCountOnce(t *testing.T) {
 		assert.NotContains(t, f.timers.Active(), deliverTimeout, "撤掉投递超时")
 		f.ack(0, &threads.Error{Code: "invalid", Message: "bad prompt"})
 		assert.EqualValues(t, 1, f.sched(s.ID).Failures)
-		assert.Equal(t, []post{{th, "", `Scheduled run "n" could not be delivered: bad prompt`}}, f.n.Posts())
+		assert.Equal(t, []post{{th, "", `定时「n」这次没送达：bad prompt`}}, f.n.Posts())
 	})
 }
 
@@ -353,6 +353,20 @@ func TestRecoverRequeuesUndeliveredRun(t *testing.T) {
 	assert.Len(t, f.th.Delivers(), 3)
 	assert.Equal(t, runFailed, f.run(late.ID).Status)
 	assert.Equal(t, "interrupted", deref(f.run(late.ID).Error))
+}
+
+// Webhook 触发的运行重投时带着原来的请求正文。
+func TestRequeuedWebhookRunKeepsPayload(t *testing.T) {
+	f, _, sid := recoverFixture(t, "hook")
+	f.advanceTick(time.Hour)
+	run := f.runs(sid)[0]
+	require.Equal(t, runPending, run.Status)
+	f.exec(`UPDATE schedule_runs SET trigger = 'webhook', payload = ? WHERE id = ?`, `{"body":"disk full"}`, run.ID)
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	ds := f.th.Delivers()
+	require.Len(t, ds, 2)
+	assert.Contains(t, ds[1].text, "<untrusted-webhook-content>\n{\"body\":\"disk full\"}")
 }
 
 func TestRunAnchor(t *testing.T) {

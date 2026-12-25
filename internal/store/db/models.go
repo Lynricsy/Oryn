@@ -1037,6 +1037,61 @@ type Job struct {
 	ClaimKey   string  `json:"claimKey"`
 }
 
+type KeptBlob struct {
+	ID     string `json:"id"`
+	Size   int64  `json:"size"`
+	Sealed []byte `json:"sealed"`
+}
+
+type KeptCodePending struct {
+	OrbID  string `json:"orbId"`
+	Reason string `json:"reason"`
+	Since  int64  `json:"since"`
+}
+
+type KeptFile struct {
+	ThreadID    string `json:"threadId"`
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	MtimeMs     int64  `json:"mtimeMs"`
+	Sha256      string `json:"sha256"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	Broken      bool   `json:"broken"`
+	NotRestored bool   `json:"notRestored"`
+}
+
+type KeptFilePart struct {
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	N        int64  `json:"n"`
+	BlobID   string `json:"blobId"`
+}
+
+type KeptPending struct {
+	ThreadID string `json:"threadId"`
+	Reason   string `json:"reason"`
+	Since    int64  `json:"since"`
+}
+
+type KeptRepo struct {
+	ID         string  `json:"id"`
+	OrbID      string  `json:"orbId"`
+	Path       string  `json:"path"`
+	Tag        string  `json:"tag"`
+	Meta       []byte  `json:"meta"`
+	SavedAt    int64   `json:"savedAt"`
+	RestoredTo *string `json:"restoredTo"`
+	Result     []byte  `json:"result"`
+	GoneAt     *int64  `json:"goneAt"`
+}
+
+type KeptRepoPack struct {
+	RepoID string  `json:"repoId"`
+	N      int64   `json:"n"`
+	Oid    *string `json:"oid"`
+	BlobID string  `json:"blobId"`
+}
+
 type MainMessage struct {
 	ID            string  `json:"id"`
 	ThreadID      string  `json:"threadId"`
@@ -1645,6 +1700,7 @@ type Project struct {
 	Hosted                  bool    `json:"hosted"`
 	UntrustedCredentials    string  `json:"untrustedCredentials"`
 	AgentAutoResume         *bool   `json:"agentAutoResume"`
+	KeepUnpushed            bool    `json:"keepUnpushed"`
 }
 
 type ProjectLink struct {
@@ -2158,14 +2214,16 @@ type SlashCommandCache struct {
 }
 
 type Space struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Goal       string  `json:"goal"`
-	ProjectID  *string `json:"projectId"`
-	ThreadID   string  `json:"threadId"`
-	CreatedAt  int64   `json:"createdAt"`
-	UpdatedAt  int64   `json:"updatedAt"`
-	ArchivedAt *int64  `json:"archivedAt"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Goal        string  `json:"goal"`
+	ProjectID   *string `json:"projectId"`
+	ThreadID    string  `json:"threadId"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+	Icon        *string `json:"icon"`
+	NotifyLevel string  `json:"notifyLevel"`
 }
 
 type SpaceMessage struct {

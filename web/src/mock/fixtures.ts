@@ -39,6 +39,7 @@ export const projects: Project[] = [
 		defaultOrbType: "medium",
 		setupScript: "bun install --cwd web",
 		shallowClone: true,
+		keepUnpushed: true,
 		snapshots: true,
 		// 预热 1 台（M11a）：mock 里对应 `POOL_ORB`
 		warmOrbs: 1,
@@ -62,6 +63,7 @@ export const projects: Project[] = [
 		},
 		baseBranch: "oryn",
 		shallowClone: false,
+		keepUnpushed: true,
 		snapshots: true,
 		warmOrbs: 0,
 		untrustedCredentials: [],
@@ -76,6 +78,7 @@ export const projects: Project[] = [
 		name: "legacy-site",
 		description: "旧官网，已迁到 docs-site",
 		shallowClone: false,
+		keepUnpushed: true,
 		snapshots: true,
 		warmOrbs: 0,
 		untrustedCredentials: [],
@@ -92,6 +95,7 @@ export const projects: Project[] = [
 		cloneUrl: "https://oryn.example.com/git/prj_01JCZ000000000000000HOSTED.git",
 		baseBranch: "main",
 		shallowClone: false,
+		keepUnpushed: true,
 		webhook: {
 			url: "https://ci.example.com/hooks/oryn",
 			hasSecret: true,
@@ -1568,7 +1572,9 @@ export const spaces: Schemas["Space"][] = [
 		id: M9_IDS.space,
 		name: "发布 M9",
 		goal: "Space、全局助手与定时三件事在 Web 上落地，截图自查通过后合入 main。",
+		icon: "🚢",
 		projectId: projects[0]?.id,
+		notifyLevel: "important",
 		threadId: M9_IDS.spaceChat,
 		createdAt: NOW - 3 * 24 * HOUR,
 		updatedAt: NOW - 2 * HOUR,
@@ -6550,6 +6556,7 @@ export function buildToolZooTranscript(): Entry[] {
 				firstKeptEntryId: out[0]?.entryId,
 				tokensBefore: 142_000,
 				tokensAfter: 31_500,
+				method: "remote",
 			});
 		}
 	});

@@ -22,7 +22,10 @@ import {
 	useRefreshAntigravityQuota,
 	useSignOutAntigravity,
 } from "../../api/antigravity-queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Callout, Meter, type Tone } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
@@ -36,6 +39,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -267,10 +271,10 @@ function RuntimeGroup({ status }: { status: AntigravityStatus }): ReactNode {
 							<Button
 								size="sm"
 								variant={binary.path ? "secondary" : "primary"}
-								disabled={running || install.isPending}
+								busy={running || install.isPending}
+								disabled={running}
 								onClick={() => install.mutate()}
 							>
-								{(running || install.isPending) && <Spinner size={12} />}
 								{binary.path
 									? t("antigravity.runtime.update")
 									: t("antigravity.runtime.install")}
@@ -332,7 +336,7 @@ function RuntimeGroup({ status }: { status: AntigravityStatus }): ReactNode {
 							<StatusText tone={yesNo(sandbox.restrictConnect)}>
 								{t("antigravity.sandbox.restrictConnect")}
 							</StatusText>
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								Landlock ABI {sandbox.landlockAbi}
 							</span>
 						</div>
@@ -395,9 +399,9 @@ function LoginDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!loginId || !trimmed || finish.isPending}
+						busy={finish.isPending}
+						disabled={!loginId || !trimmed}
 					>
-						{finish.isPending && <Spinner size={13} />}
 						{t("antigravity.login.submit")}
 					</Button>
 				</>
@@ -452,7 +456,7 @@ function LoginDialog({
 								size="sm"
 								variant="secondary"
 								className="self-start"
-								disabled={cancel.isPending}
+								pending={cancel.isPending}
 								onClick={restart}
 							>
 								{t("antigravity.login.restart")}
@@ -509,7 +513,7 @@ function AccountGroup({ status }: { status: AntigravityStatus }): ReactNode {
 								<Button
 									size="sm"
 									variant="secondary"
-									disabled={signOut.isPending}
+									pending={signOut.isPending}
 									onClick={async () => {
 										if (
 											await confirmAction({
@@ -522,7 +526,6 @@ function AccountGroup({ status }: { status: AntigravityStatus }): ReactNode {
 											signOut.mutate();
 									}}
 								>
-									{signOut.isPending && <Spinner size={12} />}
 									{t("antigravity.account.signOut")}
 								</Button>
 							)}
@@ -557,7 +560,8 @@ function QuotaGroup({ status }: { status: AntigravityStatus }): ReactNode {
 					icon="refresh"
 					box="sm"
 					label={t("antigravity.quota.refresh")}
-					disabled={!signedIn || refresh.isPending}
+					pending={refresh.isPending}
+					disabled={!signedIn}
 					onClick={() => refresh.mutate()}
 				/>
 			}
@@ -647,11 +651,7 @@ function ModelsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 			}
 		>
 			{status.models.length === 0 ? (
-				<GroupPanel>
-					<p className="text-[13px] text-muted">
-						{t("antigravity.models.empty")}
-					</p>
-				</GroupPanel>
+				<EmptyPanel>{t("antigravity.models.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{status.models.map((m) => (
@@ -724,7 +724,7 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 			data-draft-kept=""
 		>
 			{draft.length === 0 && (
-				<p className="text-[13px] text-muted">{t("antigravity.rules.none")}</p>
+				<EmptyLine>{t("antigravity.rules.none")}</EmptyLine>
 			)}
 			{draft.map((r, i) => (
 				<div
@@ -784,10 +784,10 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={!valid || put.isPending}
+							busy={put.isPending}
+							disabled={!valid}
 							onClick={() => put.mutate({ cloakRules: draft })}
 						>
-							{put.isPending && <Spinner size={12} />}
 							{t("common.save")}
 						</Button>
 						<Button size="sm" variant="ghost" onClick={() => setDraft(saved)}>
@@ -853,7 +853,7 @@ function OptionsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 				<RuleEditor saved={s.cloakRules} />
 			</GroupPanel>
 			{s.builtinRules.length > 0 && (
-				<details className="glass-static rounded-[22px] px-4 py-3">
+				<details className="glass-static rounded-lg px-4 py-3">
 					<summary className="cursor-pointer font-[550] text-[13px] text-fg">
 						{t("antigravity.rules.builtin", { n: s.builtinRules.length })}
 					</summary>
@@ -968,22 +968,12 @@ export default function AntigravitySettings(): ReactNode {
 	const { t } = useTranslation();
 	const q = useAntigravity();
 	useConsumerSync(q.data);
-	if (q.isPending)
-		return (
-			<GroupPanel>
-				<Spinner />
-			</GroupPanel>
-		);
-	if (q.isLoadingError)
-		return (
-			<GroupPanel>
-				<ErrorText error={q.error} />
-			</GroupPanel>
-		);
+	if (q.isPending) return <Skeleton count={4} />;
+	if (q.isLoadingError) return <LoadError query={q} />;
 	const status = q.data;
 	return (
 		<div className="flex flex-col gap-6" data-testid="antigravity-settings">
-			<ErrorText error={q.error} />
+			<LoadError query={q} />
 			<AccountBanner status={status} />
 			<p className="px-1.5 text-[13px] text-muted leading-normal">
 				{t("antigravity.intro")}

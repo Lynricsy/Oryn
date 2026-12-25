@@ -272,7 +272,10 @@ func (q *Queue) ClaimFsHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
 		return
 	}
-	fr, found := q.fs.Claim(r.Context(), p.ID, time.Duration(req.WaitSeconds)*time.Second)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(q.stopping, cancel)()
+	fr, found := q.fs.Claim(ctx, p.ID, time.Duration(req.WaitSeconds)*time.Second)
 	if !found {
 		if r.Context().Err() == nil {
 			w.WriteHeader(http.StatusNoContent)

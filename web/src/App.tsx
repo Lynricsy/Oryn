@@ -9,6 +9,7 @@ import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { quickHost } from "./lib/quick-host";
+import { movedRowPath } from "./lib/settings-index";
 import { HomePage } from "./pages/HomePage";
 import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
@@ -164,10 +165,24 @@ const QuickApp = lazy(() =>
 	loadQuickPage().then((m) => ({ default: m.QuickApp })),
 );
 
-/** 旧设置地址 → 新分区，保留查询串与锚点（GitHub OAuth 回调带 `?connected=` / `?error=`）。 */
+/**
+ * 旧设置地址 → 新位置，保留查询串（GitHub OAuth 回调带 `?connected=` / `?error=`）。带锚点时直接到那一行现在的地方：
+ * 原来同一页的行可能分到了不同分区。
+ */
 function LegacySettings({ to }: { to: string }): ReactNode {
-	const { search, hash } = useLocation();
-	return <Navigate to={`/settings/${to}${search}${hash}`} replace />;
+	const { pathname, search, hash } = useLocation();
+	const target = new URL(`/settings/${to}`, "http://x");
+	for (const [key, value] of new URLSearchParams(search))
+		target.searchParams.append(key, value);
+	return (
+		<Navigate
+			to={
+				movedRowPath({ pathname, search, hash }) ??
+				`${target.pathname}${target.search}${hash || target.hash}`
+			}
+			replace
+		/>
+	);
 }
 
 /** 路由表（SPA）；外层由 main.tsx 提供 BrowserRouter、离开确认（LeaveGuard）与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
@@ -276,15 +291,6 @@ export function App(): ReactNode {
 							element={<Navigate to="/projects" replace />}
 						/>
 						<Route path="settings" element={<SettingsPage />} />
-						<Route
-							path="settings/antigravity"
-							element={
-								<Navigate
-									to="/settings/provider-logins?provider=antigravity"
-									replace
-								/>
-							}
-						/>
 						{SETTINGS_SECTIONS.map((s) => (
 							<Route
 								key={s}
@@ -292,12 +298,17 @@ export function App(): ReactNode {
 								element={<SettingsPage section={s} />}
 							/>
 						))}
-						{/* 设置 → Bots → 导入（M47）：静态段优先于 `:botId` */}
+						{/* 设置 → Bot → 导入（M47）：静态段优先于 `:botId` */}
 						<Route
 							path="settings/bots/import"
 							element={<SettingsPage section="bots" />}
 						/>
-						{/* 设置 → Bots 里某个 Bot 的详情（M44） */}
+						{/* 设置 → Bot → 通用设置（对所有 Bot 生效） */}
+						<Route
+							path="settings/bots/defaults"
+							element={<SettingsPage section="bots" />}
+						/>
+						{/* 设置 → Bot 里某个 Bot 的详情（M44） */}
 						<Route
 							path="settings/bots/:botId"
 							element={<SettingsPage section="bots" />}

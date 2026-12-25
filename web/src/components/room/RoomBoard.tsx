@@ -30,18 +30,22 @@ import {
 	Button,
 	Dialog,
 	describeError,
-	Spinner,
+	EmptyState,
 	TextArea,
 } from "../ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	type ReadQuery,
+	Skeleton,
+} from "../ui/QueryState";
 
 /** 页头的白板入口：写过时带 `v{n}`。 */
 export function RoomBoardButton({
 	room,
-	compact,
 	onOpen,
 }: {
 	room: Room;
-	compact: boolean;
 	onOpen: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -53,15 +57,11 @@ export function RoomBoardButton({
 			aria-label={
 				n > 0 ? t("rooms.board.openVersion", { n }) : t("rooms.board.open")
 			}
-			className={
-				compact
-					? "glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-muted text-xs"
-					: "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
-			}
+			className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
 			onClick={onOpen}
 		>
 			<Icon name="fileText" size={15} aria-hidden />
-			{!compact && <span>{t("rooms.board.open")}</span>}
+			<span>{t("rooms.board.open")}</span>
 			{n > 0 && (
 				<span aria-hidden className="text-faint tabular-nums">
 					{t("rooms.board.version", { n })}
@@ -183,7 +183,8 @@ function BoardDialog({
 				<Button onClick={() => void cancelEdit()}>{t("common.cancel")}</Button>
 				<Button
 					variant="primary"
-					disabled={over > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={over > 0}
 					onClick={save}
 				>
 					{t("rooms.save")}
@@ -192,7 +193,7 @@ function BoardDialog({
 		) : latest ? (
 			<>
 				{latest.version > 0 && (
-					<Button icon="clock" onClick={() => setMode("history")}>
+					<Button icon="history" onClick={() => setMode("history")}>
 						{t("rooms.board.history")}
 					</Button>
 				)}
@@ -207,20 +208,14 @@ function BoardDialog({
 	let body: ReactNode;
 	if (!latest) {
 		body = board.isPending ? (
-			<div className="flex justify-center py-8 text-muted">
-				<Spinner size={18} />
-			</div>
+			<Skeleton variant="text" count={5} />
 		) : (
-			<p role="alert" className="py-4 text-err text-sm">
-				{t("rooms.board.loadFailed")} · {describeError(board.error, t)}
-			</p>
+			<LoadError query={board} />
 		);
 	} else if (mode === "history") {
 		body = (
 			<BoardHistory
-				items={versions.data?.items}
-				pending={versions.isPending}
-				error={versions.error}
+				query={versions}
 				current={latest.version}
 				archived={archived}
 				authorOf={authorOf}
@@ -323,15 +318,9 @@ function BoardDialog({
 				{latest.text ? (
 					<BoardText text={latest.text} />
 				) : (
-					<div className="flex flex-col items-center gap-1.5 py-8 text-center">
-						<Icon name="fileText" size={22} className="text-faint" />
-						<p className="font-medium text-fg text-sm">
-							{t("rooms.board.empty")}
-						</p>
-						{!archived && (
-							<p className="text-muted text-xs">{t("rooms.board.emptyHint")}</p>
-						)}
-					</div>
+					<EmptyState icon="fileText" title={t("rooms.board.empty")}>
+						{!archived && t("rooms.board.emptyHint")}
+					</EmptyState>
 				)}
 				{archived && (
 					<p className="flex items-center gap-1.5 text-faint text-xs">
@@ -360,7 +349,7 @@ function BoardDialog({
 function BoardText({ text }: { text: string }): ReactNode {
 	return (
 		<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-			<Markdown text={text} images={false} />
+			<Markdown text={text} />
 		</div>
 	);
 }
@@ -404,9 +393,7 @@ function BoardMeta({
 }
 
 function BoardHistory({
-	items,
-	pending,
-	error,
+	query,
 	current,
 	archived,
 	authorOf,
@@ -414,9 +401,7 @@ function BoardHistory({
 	restoreError,
 	onRestore,
 }: {
-	items: RoomBoard[] | undefined;
-	pending: boolean;
-	error: unknown;
+	query: ReadQuery<{ items: RoomBoard[] }>;
 	current: number;
 	archived: boolean;
 	authorOf: (b: RoomBoard) => string;
@@ -433,18 +418,16 @@ function BoardHistory({
 			if (!next.delete(v)) next.add(v);
 			return next;
 		});
+	const items = query.data?.items;
 	if (!items)
-		return pending ? (
-			<div className="flex justify-center py-8 text-muted">
-				<Spinner size={18} />
-			</div>
+		return query.error ? (
+			<LoadError query={query} />
 		) : (
-			<p role="alert" className="py-4 text-err text-sm">
-				{t("rooms.board.loadFailed")} · {describeError(error, t)}
-			</p>
+			<Skeleton variant="rows" />
 		);
 	return (
 		<div className="flex flex-col gap-2">
+			<LoadError query={query} />
 			{restoreError !== null && (
 				<p role="alert" className="text-err text-xs">
 					{isBoardConflict(restoreError)
@@ -453,9 +436,7 @@ function BoardHistory({
 				</p>
 			)}
 			{items.length === 0 ? (
-				<p className="py-6 text-center text-muted text-sm">
-					{t("rooms.board.versionsEmpty")}
-				</p>
+				<EmptyLine>{t("rooms.board.versionsEmpty")}</EmptyLine>
 			) : (
 				<ul
 					data-testid="room-board-versions"

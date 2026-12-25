@@ -50,6 +50,28 @@ const upd = (ev: Record<string, unknown>): OmpFrame => ({
 	assistantMessageEvent: ev,
 });
 
+describe("叠加层里的工具由主会话的结果落定", () => {
+	it("子 agent 会话里编号相同的结果不清掉主会话在跑的工具", () => {
+		const running = frames(initialThreadState(TID), [
+			{ type: "agent_start" },
+			{
+				type: "tool_execution_start",
+				toolCallId: "call_0",
+				toolName: "task",
+				args: {},
+			},
+		]);
+		const landed = msgEntry("r", { role: "toolResult", toolCallId: "call_0" });
+		const sub = { ...landed, file: "s/Kid.jsonl" };
+		expect(
+			applyEntries(running, { entries: [sub] }).liveTools.call_0,
+		).toBeDefined();
+		expect(
+			applyEntries(running, { entries: [landed] }).liveTools.call_0,
+		).toBeUndefined();
+	});
+});
+
 describe("帧 reducer：流式消息", () => {
 	it("delta 投影重建思考、文本与工具调用参数", () => {
 		const s = frames(initialThreadState(TID), [
@@ -713,6 +735,107 @@ describe("帧覆盖面", () => {
 			effectsOf({ type: "message_end", message: { role: "user" } }),
 		).toEqual([]);
 		expect(effectsOf({ type: "turn_end" })).toEqual(["refresh_context"]);
+	});
+
+	it.each([
+		{
+			when: "自动压缩写了条目",
+			frame: {
+				type: "auto_compaction_end",
+				action: "remote",
+				result: { summary: "s", tokensBefore: 9 },
+			},
+			kinds: [],
+		},
+		{
+			when: "手动压缩写了条目",
+			frame: {
+				type: "manual_compaction_end",
+				result: { summary: "s", tokensBefore: 9 },
+			},
+			kinds: [],
+		},
+		{
+			when: "自动 Spotlight 不写条目",
+			frame: { type: "auto_compaction_end", action: "spotlight" },
+			kinds: ["compaction_done"],
+		},
+		{
+			when: "手动 Shake 的 result 没有对应条目",
+			frame: {
+				type: "manual_compaction_end",
+				result: { summary: "s", details: { method: "shake" } },
+			},
+			kinds: ["compaction_done"],
+		},
+		{
+			when: "自动压缩没有可压的内容",
+			frame: { type: "auto_compaction_end", action: "shake", skipped: true },
+			kinds: [],
+		},
+		{
+			when: "压缩失败",
+			frame: {
+				type: "auto_compaction_end",
+				action: "remote",
+				errorMessage: "Auto-compaction failed: boom",
+			},
+			kinds: ["compaction"],
+		},
+	])("$when：提示为 $kinds", ({ frame, kinds }) => {
+		const s = applyFrame(initialThreadState(TID), {
+			aborted: false,
+			...frame,
+		});
+		expect(s.compaction).toBeNull();
+		expect(s.notices.map((n) => n.kind)).toEqual(kinds);
+	});
+
+	describe("压缩失败与通知同文", () => {
+		const text =
+			"snapcompact could not fit; trying the next preferred compaction method.";
+		const start = {
+			type: "auto_compaction_start",
+			reason: "threshold",
+			action: "snapcompact",
+		};
+		const noticeFrom = (source: string) => ({
+			type: "notice",
+			level: "warning",
+			message: text,
+			source,
+		});
+		const end = {
+			type: "auto_compaction_end",
+			action: "snapcompact",
+			aborted: false,
+			errorMessage: text,
+		};
+		it.each([
+			{
+				when: "这次压缩期间的压缩通知：只留通知",
+				list: [start, noticeFrom("compaction"), end],
+				kinds: ["notice"],
+			},
+			{
+				when: "压缩开始前的旧通知不顶替这次失败",
+				list: [noticeFrom("compaction"), start, end],
+				kinds: ["notice", "compaction"],
+			},
+			{
+				when: "上一次失败留下的通知不顶替下一次",
+				list: [start, noticeFrom("compaction"), end, start, end],
+				kinds: ["notice", "compaction"],
+			},
+			{
+				when: "别的来源的同文通知不顶替",
+				list: [start, noticeFrom("oryn"), end],
+				kinds: ["notice", "compaction"],
+			},
+		])("$when", ({ list, kinds }) => {
+			const s = frames(initialThreadState(TID), list);
+			expect(s.notices.map((n) => n.kind)).toEqual(kinds);
+		});
 	});
 
 	it("工具挂载变动提示（xdev / toolCommands）不进转录，其它 notice 照常", () => {

@@ -41,6 +41,11 @@ export interface TranscriptContextValue {
 	/** 只读（分享页）：消息菜单只留「复制」，task 卡片不提供「查看转录」。 */
 	readOnly?: boolean;
 	/**
+	 * 子 agent 会话的转录：`threadId` 仍是所属线程，但调用编号是子会话自己的，可能与主会话相同，
+	 * 所以不按编号去取线程的在途工具与后台任务。
+	 */
+	subSession?: boolean;
+	/**
 	 * 回合头身份（分享页从匿名身份接口组出）。不给时：只读 → 全部默认品牌标；
 	 * 否则由转录自己读站内设置（role 头像、助手 / agent 身份）。
 	 */

@@ -55,10 +55,15 @@ type AutoMessage struct {
 	// Key 非空时按它去重（须带 Tag 或 Peer）：消息落库，同一个线程对同一个 Key 只收一次，控制面重启后也一样；再投一次得到第一次的结果，还没有结果
 	// 的等它的结果。确定没有送达的可以用同一个 Key 重投。没有送达时只答复发起方，不放到输入框上方。
 	Key string
+	// OwnerReply 为真表示正文是主人在卡片上的答复：带起的回合在通知上按主人发起（StateEvent.Auto 为假），其余仍按自动消息处理。
+	OwnerReply bool
 }
 
-// autoInfo 是自动投递随命令记下的事（AutoMessage 的 Tag 与 Peer）；主人的命令为零值。
-type autoInfo struct{ tag, peer string }
+// autoInfo 是自动投递随命令记下的事（AutoMessage 的 Tag、Peer 与 OwnerReply）；主人的命令为零值。
+type autoInfo struct {
+	tag, peer  string
+	ownerReply bool
+}
 
 // HostToolCall 是协调线程里 omp 发来的一次宿主工具调用。
 type HostToolCall struct {
@@ -274,6 +279,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	t.mu.Lock()
 	s.recompute(ctx, t)
 	t.mu.Unlock()
+	if first && !p.Main {
+		s.standIn(ctx, t, p.Prompt, len(p.Images), nil)
+	}
 	out, err := s.Get(ctx, id)
 	if err != nil {
 		return apigen.Thread{}, err
@@ -417,6 +425,9 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	s.publish(ctx, id)
 	needWake := len(raw) > 0 && !t.agentReady()
 	t.mu.Unlock()
+	if first {
+		s.standIn(ctx, t, p.Prompt, len(p.Images), nil)
+	}
 	if needWake {
 		// 就绪检查之后 agent 退出了：首批命令已排队，照新建对话那样唤醒
 		s.wake(id, orbID)
@@ -775,7 +786,7 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	}
 	var p *pendingCmd
 	dispatch := func(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) (err error) {
-		p, err = s.command(ctx, threadID, frame, reply, originAuto, autoInfo{tag: m.Tag, peer: m.Peer})
+		p, err = s.command(ctx, threadID, frame, reply, originAuto, autoInfo{tag: m.Tag, peer: m.Peer, ownerReply: m.OwnerReply})
 		return err
 	}
 	if m.Key == "" {

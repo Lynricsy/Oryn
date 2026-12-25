@@ -4,6 +4,7 @@ package glyph
 
 import (
 	"regexp"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -54,8 +55,23 @@ func isRegional(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
 // cardLine 与 omp 的 CARD_LINE 相同：`^(\S+) ([A-Z0-9]{1,6}): (\S.*)$`。
 var cardLine = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,6}): (\S.*)$`)
 
-// MaxIconBytes 是项目图标与卡片图标的字节上限。
+// MaxIconBytes 是项目、空间图标与卡片图标的字节上限。
 const MaxIconBytes = 16
+
+// ParseIcon 校验用户给的图标：nil 或空白 → nil（未设置 / 清除）；不是单个字形或超过 MaxIconBytes 时 ok 为假。
+func ParseIcon(v *string) (icon *string, ok bool) {
+	if v == nil {
+		return nil, true
+	}
+	s := strings.TrimSpace(*v)
+	if s == "" {
+		return nil, true
+	}
+	if !Single(s, MaxIconBytes) {
+		return nil, false
+	}
+	return &s, true
+}
 
 // TitleCard 是解析出的标题卡片。
 type TitleCard struct {

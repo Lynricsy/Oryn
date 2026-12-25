@@ -1,6 +1,6 @@
 /**
  * 设置页「外观」（default export，由设置页接入），四组：
- * 1. 主题：明暗（分段）、主题色（色块）、壁纸（缩略卡 + 自定义图片）、App 图标（仅 iOS 移动壳）。
+ * 1. 主题：明暗（三张小窗）、主题色（色块）、壁纸（缩略卡 + 自定义图片）、App 图标（仅 iOS 移动壳）。
  * 2. 显示：文字大小、对话宽度、动效、透明效果（分段；只影响这台设备）。
  * 3. 语言：全局语言（分段，跨设备同步），全站唯一入口。
  * 4. 布局：重置界面布局（侧栏、面板宽度、卡片折叠、Desktop 缩放；只影响这台设备）。
@@ -19,12 +19,13 @@ import {
 	saveLanguageSettings,
 	useLanguageSettings,
 } from "../../api/language-queries";
-import { radioKeys } from "../../components/settings/radioKeys";
 import { useAsync } from "../../components/settings/useAsync";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { REDUCE_PREFS } from "../../lib/motion";
+import { rovingKeys } from "../../lib/roving";
 import { processWallpaper, readWallpaperImage } from "../../lib/wallpaper";
 import {
 	ACCENTS,
@@ -32,7 +33,6 @@ import {
 	CONV_WIDTHS,
 	MODES,
 	TEXT_SCALES,
-	type ThemeMode,
 	themeStore,
 	useTheme,
 	WALLPAPERS,
@@ -53,14 +53,8 @@ const SWATCH: Record<AccentName, string> = {
 	graphite: "light-dark(oklch(0.3 0.015 260), oklch(0.9 0.015 260))",
 };
 
-const MODE_ICON: Record<ThemeMode, IconName> = {
-	system: "monitor",
-	light: "sun",
-	dark: "moon",
-};
-
 /**
- * 分段单选（WAI-ARIA radiogroup）：明暗与语言共用。方向键在选项间移动并选中（radioKeys）。
+ * 分段单选（WAI-ARIA radiogroup）；手机上占满一行。方向键在选项间移动并选中（rovingKeys）。
  */
 function Segmented<T extends string>({
 	label,
@@ -79,8 +73,8 @@ function Segmented<T extends string>({
 		<div
 			role="radiogroup"
 			aria-label={label}
-			onKeyDown={radioKeys}
-			className="inline-flex w-fit max-w-full rounded-full border border-border bg-inset p-0.5"
+			onKeyDown={rovingKeys}
+			className="inline-flex w-fit max-w-full rounded-full border border-border bg-inset p-0.5 max-sm:w-full"
 		>
 			{options.map((o) => {
 				const on = value === o.value;
@@ -94,7 +88,7 @@ function Segmented<T extends string>({
 						tabIndex={on ? 0 : -1}
 						disabled={disabled}
 						onClick={() => onChange(o.value)}
-						className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-medium text-xs transition-[background-color,color,box-shadow] duration-150 ${on ? "bg-panel text-fg shadow-xs ring-1 ring-border" : "text-muted hover:text-fg"}`}
+						className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-3 font-medium text-xs max-sm:flex-1 max-sm:px-1.5 transition-[background-color,color,box-shadow] duration-150 ${on ? "bg-panel text-fg shadow-xs ring-1 ring-border" : "text-muted hover:text-fg"}`}
 					>
 						{o.icon && <Icon name={o.icon} size={14} />}
 						{o.label}
@@ -113,8 +107,8 @@ function AccentPicker() {
 		<div
 			role="radiogroup"
 			aria-label={t("appearance.accent")}
-			onKeyDown={radioKeys}
-			className="flex flex-wrap gap-x-1 gap-y-3 sm:gap-x-3"
+			onKeyDown={rovingKeys}
+			className="grid grid-cols-6 sm:flex sm:gap-x-3"
 		>
 			{ACCENTS.map((a) => {
 				const on = accent === a;
@@ -129,7 +123,7 @@ function AccentPicker() {
 						aria-label={label}
 						tabIndex={on ? 0 : -1}
 						onClick={() => setAccent(a)}
-						className={`flex w-12 flex-col items-center gap-1.5 rounded-md py-1 text-2xs transition-colors duration-150 ${on ? "font-medium text-fg" : "text-muted hover:text-fg"}`}
+						className={`flex flex-col sm:w-12 items-center gap-1.5 rounded-md py-1 text-2xs transition-colors duration-150 ${on ? "font-medium text-fg" : "text-muted hover:text-fg"}`}
 					>
 						{/* 细内描边：色块和面板底色接近时（深色下的石墨）也能一眼分辨边界 */}
 						<span
@@ -185,7 +179,7 @@ function WallpaperRow() {
 	const thumb = (w: (typeof WALLPAPERS)[number], on: boolean) => (
 		<span
 			aria-hidden
-			className={`wp-${w} block h-[60px] w-24 rounded-lg inset-ring-1 inset-ring-fg/15 ring-offset-2 ring-offset-panel transition-shadow duration-150 ${on ? "ring-2 ring-[var(--ring)]" : ""}`}
+			className={`wp-${w} block aspect-[8/5] w-full rounded-lg inset-ring-1 inset-ring-fg/15 ring-offset-2 ring-offset-panel transition-shadow duration-150 ${on ? "ring-2 ring-[var(--ring)]" : ""}`}
 			style={
 				w === "custom" && image
 					? ({
@@ -209,7 +203,7 @@ function WallpaperRow() {
 						<Button
 							size="sm"
 							icon="upload"
-							disabled={busy}
+							pending={busy}
 							onClick={() => fileRef.current?.click()}
 						>
 							{t("appearance.wallpaperReplace")}
@@ -218,7 +212,7 @@ function WallpaperRow() {
 							size="sm"
 							variant="ghost"
 							icon="trash"
-							disabled={busy}
+							pending={busy}
 							onClick={() => {
 								themeStore.getState().removeCustomWallpaper();
 								setImage(null);
@@ -235,8 +229,8 @@ function WallpaperRow() {
 				<div
 					role="radiogroup"
 					aria-label={t("appearance.wallpaper")}
-					onKeyDown={radioKeys}
-					className="flex flex-wrap gap-3"
+					onKeyDown={rovingKeys}
+					className="grid grid-cols-[repeat(4,minmax(0,6rem))] gap-2 sm:gap-3"
 				>
 					{WALLPAPERS.map((w) => {
 						const label = t(`appearance.wallpapers.${w}`);
@@ -252,7 +246,7 @@ function WallpaperRow() {
 								>
 									<span
 										aria-hidden
-										className="grid h-[60px] w-24 place-items-center rounded-lg border border-border-strong border-dashed text-faint"
+										className="grid aspect-[8/5] w-full place-items-center rounded-lg border border-border-strong border-dashed text-faint"
 									>
 										{busy ? <Spinner /> : <Icon name="upload" size={16} />}
 									</span>
@@ -294,10 +288,61 @@ function WallpaperRow() {
 	);
 }
 
-function ThemeGroup() {
+/** 明暗：三张画着浅色 / 深色窗口的小卡，跟随系统是两张各半。 */
+function ModePicker() {
 	const { t } = useTranslation();
 	const mode = useTheme((s) => s.mode);
 	const setMode = useTheme((s) => s.setMode);
+	return (
+		<div
+			role="radiogroup"
+			aria-label={t("appearance.mode")}
+			onKeyDown={rovingKeys}
+			className="grid max-w-lg grid-cols-3 gap-2.5 pt-1 sm:gap-4"
+		>
+			{MODES.map((m) => {
+				const on = mode === m;
+				return (
+					// biome-ignore lint/a11y/useSemanticElements: 缩略卡外观的单选（WAI-ARIA radio），原生 radio 画不出
+					<button
+						key={m}
+						type="button"
+						role="radio"
+						aria-checked={on}
+						tabIndex={on ? 0 : -1}
+						onClick={() => setMode(m)}
+						className={`flex flex-col items-center gap-2 rounded-md text-xs transition-colors duration-150 ${on ? "font-medium text-fg" : "text-muted hover:text-fg"}`}
+					>
+						<span
+							aria-hidden
+							className={`mode-thumb rounded-md ring-offset-2 ring-offset-panel transition-shadow duration-150 ${on ? "ring-2 ring-[var(--ring)]" : ""}`}
+						>
+							{m !== "dark" && <ModeWindow tone="light" />}
+							{m !== "light" && <ModeWindow tone="dark" />}
+						</span>
+						{t(`appearance.modes.${m}`)}
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+function ModeWindow({ tone }: { tone: "light" | "dark" }) {
+	return (
+		<span data-tone={tone}>
+			<i />
+			<b>
+				<u />
+				<u />
+				<s />
+			</b>
+		</span>
+	);
+}
+
+function ThemeGroup() {
+	const { t } = useTranslation();
 	return (
 		<Group title={t("appearance.theme")}>
 			<GroupList>
@@ -305,19 +350,9 @@ function ThemeGroup() {
 					id="theme-mode"
 					icon="circleHalf"
 					title={t("appearance.mode")}
-					trailing={
-						<Segmented
-							label={t("appearance.mode")}
-							value={mode}
-							options={MODES.map((m) => ({
-								value: m,
-								label: t(`appearance.modes.${m}`),
-								icon: MODE_ICON[m],
-							}))}
-							onChange={setMode}
-						/>
-					}
-				/>
+				>
+					<ModePicker />
+				</GroupRow>
 				<GroupRow
 					id="accent-color"
 					icon="palette"
@@ -448,7 +483,10 @@ function LanguageGroup() {
 					}
 				>
 					{q.error || save.error ? (
-						<ErrorText error={q.error ?? save.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={q} />
+							<ErrorText error={save.error} />
+						</div>
 					) : null}
 				</GroupRow>
 			</GroupList>
@@ -471,7 +509,7 @@ function LayoutGroup() {
 					trailing={
 						<>
 							{done && (
-								<span role="status" className="text-[12.5px] text-muted">
+								<span role="status" className="text-xs/normal text-muted">
 									{t("appearance.resetLayoutDone")}
 								</span>
 							)}

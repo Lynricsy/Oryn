@@ -39,7 +39,12 @@ function row(group: string, title: string): HTMLElement {
 
 describe("发送键", () => {
 	it("默认 Enter 发送；改成 Ctrl+Enter 后存进本机、Enter 换行、Ctrl+Enter 发送，快捷键一览跟着变", async () => {
-		renderPage(<InputSettings />);
+		renderPage(
+			<>
+				<InputSettings />
+				<InputSettings tab="?tab=shortcuts" />
+			</>,
+		);
 		const select = within(region("输入框")).getByRole("combobox", {
 			name: "发送键",
 		});
@@ -72,7 +77,12 @@ describe("发送键", () => {
 
 describe("输入预测", () => {
 	it("两个开关写 config.yml（预测缺省开启）；关掉预测后「提供多个候选」不可用，说明里写明是 omp 配置", async () => {
-		renderPage(<InputSettings />);
+		renderPage(
+			<>
+				<InputSettings />
+				<InputSettings tab="?tab=shortcuts" />
+			</>,
+		);
 		const predictions = within(region("输入框")).getByRole("switch", {
 			name: "预测我的下一条消息",
 		});
@@ -105,7 +115,7 @@ describe("输入预测", () => {
 
 describe("快捷键", () => {
 	it("应用级与线程页组合键来自清单，非 mac 显示 Ctrl；输入框按键带上忙时说明", () => {
-		renderPage(<InputSettings />);
+		renderPage(<InputSettings tab="?tab=shortcuts" />);
 		expect(row("快捷键", "命令面板")).toHaveTextContent("Ctrl+K");
 		expect(row("快捷键", "新对话")).toHaveTextContent("Ctrl+Shift+O");
 		expect(row("快捷键", "收起 / 展开侧边栏")).toHaveTextContent(
@@ -119,7 +129,7 @@ describe("快捷键", () => {
 	});
 
 	it("四个分区可以分别改键，禁用、单项恢复和全部恢复互不混淆", () => {
-		renderPage(<InputSettings />);
+		renderPage(<InputSettings tab="?tab=shortcuts" />);
 		const shortcuts = within(region("快捷键"));
 		const first = row("快捷键", "切换到线程分区");
 		const second = shortcuts.getByText("Ctrl+2").closest("li");
@@ -149,7 +159,7 @@ describe("快捷键", () => {
 	});
 
 	it("冲突保留双方原键位，录制不冒泡；释放键位后恢复默认也要检查冲突", () => {
-		renderPage(<InputSettings />);
+		renderPage(<InputSettings tab="?tab=shortcuts" />);
 		const palette = row("快捷键", "命令面板");
 		const thread = row("快捷键", "新对话");
 		const edit = within(thread).getByRole("button", { name: /录制快捷键/ });
@@ -186,7 +196,7 @@ describe("快捷键", () => {
 
 	it("键盘启动录制，忽略组字，Esc、Tab 与失焦取消录制", async () => {
 		const user = userEvent.setup();
-		renderPage(<InputSettings />);
+		renderPage(<InputSettings tab="?tab=shortcuts" />);
 		const palette = within(row("快捷键", "命令面板"));
 		const edit = palette.getByRole("button", { name: /录制快捷键/ });
 		edit.focus();

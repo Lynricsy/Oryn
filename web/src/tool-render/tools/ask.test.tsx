@@ -1,6 +1,6 @@
 /** ask 卡片：问卷（逐题、选项、推荐项）、回执（选中高亮、自由填写）、等待作答状态。 */
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ToolView } from "../ToolView";
 
 const HTML =
@@ -59,7 +59,30 @@ describe("ask 卡片", () => {
 		expect(sheet?.querySelector(".tv-ask-free")).toHaveTextContent(
 			"先做 Linux",
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("已答 3 / 3");
+		// 收起也看得到选了什么
+		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+			"删除 · macOS, Linux · 先做 Linux",
+		);
+	});
+
+	it("表单里有密码：读数只写已答几题，不带出内容", () => {
+		const { container } = render(
+			<ToolView
+				name="ask"
+				args={{
+					html: '<form><label>口令 <input type="password" name="p"></label></form>',
+				}}
+				result={{
+					content: [],
+					details: {
+						answers: [{ name: "p", question: "口令", answer: "hunter2" }],
+					},
+				}}
+			/>,
+		);
+		const meta = container.querySelector(".tv-meta");
+		expect(meta).toHaveTextContent("已答 1 / 1");
+		expect(meta).not.toHaveTextContent("hunter2");
 	});
 
 	it("等待作答：头部读数与输出段都给等待状态", () => {
@@ -76,6 +99,51 @@ describe("ask 卡片", () => {
 		const { container } = render(<ToolView name="ask" args={{}} />);
 		expect(container.querySelector(".tv-err-text")).toHaveTextContent(
 			"[invalid html]",
+		);
+	});
+});
+
+describe("提问被消息结束", () => {
+	const result = (by?: string) => ({
+		content: [{ type: "text", text: "Ask interrupted by message" }],
+		details: by ? { orynAskEnded: by } : {},
+		isError: true,
+	});
+
+	it("主人改用消息回答：不标失败，不显示英文原文", () => {
+		const { container } = render(
+			<ToolView
+				name="ask"
+				args={{ html: HTML }}
+				result={result("owner")}
+				defaultOpen
+			/>,
+		);
+		expect(container.querySelector(".tv-card--error")).toBeNull();
+		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+			"已用消息回答",
+		);
+		expect(container).not.toHaveTextContent("interrupted by message");
+	});
+
+	it("被自动消息打断：写明原因，点一个选项就把题目和答案写进输入框", () => {
+		const draftReply = vi.fn();
+		const { container, getByRole } = render(
+			<ToolView
+				name="ask"
+				args={{ html: HTML }}
+				result={result("message")}
+				defaultOpen
+				host={{ draftReply }}
+			/>,
+		);
+		expect(container.querySelector(".tv-card--error")).toBeNull();
+		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+			"被另一条消息打断",
+		);
+		fireEvent.click(getByRole("button", { name: "删除" }));
+		expect(draftReply).toHaveBeenCalledWith(
+			"关于「要保留旧的固定间隔吗？」：删除",
 		);
 	});
 });

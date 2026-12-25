@@ -55,6 +55,7 @@ import {
 	subagentFiles,
 	subagentLabel,
 	subagentMessages,
+	subagentName,
 } from "../../state/subagent-entries";
 import {
 	type SubagentNode,
@@ -65,6 +66,7 @@ import {
 	subagentVisualState,
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
@@ -89,15 +91,18 @@ import {
 	Dialog,
 	describeError,
 	EmptyState,
+	ErrorDetail,
 	ErrorText,
+	explainError,
 	Field,
+	IconButton,
 	Radio,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
@@ -273,10 +278,11 @@ function SessionTreeDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!selected || busy}
+						busy={busy}
+						disabled={!selected}
 						onClick={() => void jump()}
 					>
-						{busy ? <Spinner /> : t("tree.jump")}
+						{t("tree.jump")}
 					</Button>
 				</>
 			}
@@ -312,8 +318,9 @@ function SessionTreeDialog({
 					onChange={(e) => setInstructions(e.target.value)}
 				/>
 			)}
-			<ErrorText error={error ?? tree.error} />
-			{tree.isPending && <Spinner />}
+			<ErrorText error={error} />
+			<LoadError query={tree} />
+			{tree.isPending && <Skeleton variant="text" count={8} />}
 			<ul className="flex flex-col gap-px">
 				{visible.map(({ node, depth }) => (
 					<li key={node.entryId}>
@@ -362,17 +369,15 @@ function SessionTreeDialog({
 									</Button>
 								</form>
 							) : (
-								<button
-									type="button"
-									className="grid h-6 w-6 shrink-0 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-									aria-label={t("tree.editLabel")}
+								<IconButton
+									icon="edit"
+									box="xs"
+									label={t("tree.editLabel")}
 									onClick={() => {
 										setSelected(node.entryId);
 										setLabelDraft(node.label ?? "");
 									}}
-								>
-									<Icon name="edit" size={13} />
-								</button>
+								/>
 							)}
 						</div>
 					</li>
@@ -411,13 +416,25 @@ export function ForkDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						onClick={async () => {
 							setBusy(true);
 							try {
+								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
-								// 等的时候关掉了对话框：人已经在做别的，不带走
-								if (!open.current) return;
+								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
+								if (!open.current || location.pathname !== from) {
+									if (open.current) onClose();
+									showToast({
+										text: t("fork.done"),
+										action: {
+											label: t("fork.open"),
+											run: () => navigate(`/t/${thread.id}`),
+											leaves: true,
+										},
+									});
+									return;
+								}
 								onClose();
 								closeOnCompact();
 								navigate(`/t/${thread.id}`);
@@ -428,7 +445,7 @@ export function ForkDialog({
 							}
 						}}
 					>
-						{busy ? <Spinner /> : t("fork.submit")}
+						{t("fork.submit")}
 					</Button>
 				</>
 			}
@@ -597,14 +614,10 @@ function ReportDialog({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={q.isFetching}
+						busy={q.isFetching}
 						onClick={refetch}
 					>
-						{q.isFetching ? (
-							<Spinner size={12} />
-						) : (
-							<Icon name="refresh" size={13} />
-						)}
+						<Icon name="refresh" size={13} />
 						{t("report.refresh")}
 					</Button>
 				)
@@ -653,12 +666,12 @@ export function openSubagent(row: SubagentNode["row"]) {
 		);
 }
 
-/** 对话框页头的上级 / 下级入口：状态头像 + agent 名 + 标签，点开即换成它的对话框。 */
+/** 对话框页头的上级 / 下级入口：状态头像 + 名字 + 标签，点开即换成它的对话框。 */
 function SubagentLink({ node }: { node: SubagentNode }) {
 	const { t } = useTranslation();
 	const { row } = node;
 	const state = subagentVisualState(row);
-	const name = row.agent || row.id;
+	const name = subagentName(row.id);
 	return (
 		<button
 			type="button"
@@ -848,6 +861,29 @@ export function useSubagentSession(
 	};
 }
 
+/** 子 agent 的记录没能读取：说明原因，由主人点重试（不自动重发）。对话框与整页共用。 */
+export function SubagentLoadFailed({
+	msgs,
+}: {
+	msgs: { error: unknown; isFetching: boolean; refetch: () => unknown };
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<EmptyState icon="alert" title={t("subagent.loadFailed")}>
+			<p role="alert" className="mb-3 [overflow-wrap:anywhere]">
+				{describeError(msgs.error, t)}
+			</p>
+			<Button
+				icon="refresh"
+				busy={msgs.isFetching}
+				onClick={() => void msgs.refetch()}
+			>
+				{t("subagent.retry")}
+			</Button>
+		</EmptyState>
+	);
+}
+
 /**
  * 子 agent 对话框（转录里的 task 卡片、信息面板的子 agent 分组打开；侧栏打开的是整页 `SubagentPage`）。
  * agent 不可查询时控制按钮与引导输入禁用。
@@ -912,6 +948,7 @@ export function SubagentDialog({
 			}
 		return {
 			threadId,
+			subSession: true,
 			toolResults: results,
 			sessionFiles: { byTool, spotlight, main: savedFile },
 			liveTools: {},
@@ -946,7 +983,7 @@ export function SubagentDialog({
 			wide
 			divided
 			onClose={onClose}
-			title={`${agent ?? t("subagent.title")} · ${description ?? id}`}
+			title={description ?? subagentName(id)}
 			header={
 				<header className="flex min-w-0 flex-col gap-3">
 					<div className="flex min-w-0 items-start gap-3">
@@ -961,20 +998,26 @@ export function SubagentDialog({
 							}
 						/>
 						<div className="min-w-0 flex-1">
-							<h2 className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight">
-								{description ?? agent ?? t("subagent.title")}
+							<h2
+								className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight"
+								title={description ? undefined : id}
+							>
+								{description ?? subagentName(id)}
 							</h2>
 							<div
 								data-testid="subagent-meta"
 								className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-faint text-xs"
 							>
 								{agent && <Badge>{agent}</Badge>}
-								<span
-									className="min-w-0 truncate font-mono text-muted"
-									title={id}
-								>
-									{id.slice(id.lastIndexOf(".") + 1)}
-								</span>
+								{/* 没有描述时标题已经是编号 */}
+								{description && (
+									<span
+										className="min-w-0 truncate font-mono text-muted"
+										title={id}
+									>
+										{subagentName(id)}
+									</span>
+								)}
 								{modelRole && (
 									<>
 										{dot}
@@ -1099,7 +1142,7 @@ export function SubagentDialog({
 				</div>
 			}
 		>
-			<ErrorText error={msgs.error} />
+			{visible.length > 0 && <LoadError query={msgs} />}
 			<TranscriptContext.Provider value={ctx}>
 				{visible.length > 0 ? (
 					// inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算
@@ -1110,15 +1153,13 @@ export function SubagentDialog({
 						))}
 					</div>
 				) : msgs.isLoading ? (
-					<div className="flex justify-center py-12">
-						<Spinner />
-					</div>
+					<Skeleton variant="text" count={6} />
+				) : msgs.error ? (
+					<SubagentLoadFailed msgs={msgs} />
 				) : (
-					!msgs.error && (
-						<EmptyState icon="message" title={t("subagent.empty")}>
-							{controllable ? t("subagent.emptyLive") : undefined}
-						</EmptyState>
-					)
+					<EmptyState icon="message" title={t("subagent.empty")}>
+						{controllable ? t("subagent.emptyLive") : undefined}
+					</EmptyState>
 				)}
 			</TranscriptContext.Provider>
 		</Dialog>
@@ -1165,7 +1206,7 @@ function GoalFailure({
 	error: unknown;
 }): ReactNode {
 	const { t } = useTranslation();
-	const raw = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	const reason =
 		error instanceof Error
 			? GOAL_CORE_REASONS[error.message.trim()]
@@ -1177,12 +1218,13 @@ function GoalFailure({
 					<span className="block break-words">
 						{t(`goal.coreReason.${reason}`)} {t("goal.refreshed")}
 					</span>
-					<span className="mt-0.5 block break-words font-mono opacity-80">
-						{raw}
-					</span>
+					<ErrorDetail>{(error as Error).message}</ErrorDetail>
 				</>
 			) : (
-				<span className="break-words">{raw}</span>
+				<>
+					<span className="block break-words">{text}</span>
+					{detail && <ErrorDetail>{detail}</ErrorDetail>}
+				</>
 			)}
 		</Callout>
 	);
@@ -1288,7 +1330,7 @@ function GoalDialog({
 				/>
 			) : (
 				<div className="flex flex-col gap-5">
-					<ErrorText error={goal.error} />
+					<LoadError query={goal} />
 					{/* 没有目标时不单列「当前目标 / 当前没有目标」：下面的设定表单本身就说明了空态 */}
 					{hasGoal && g ? (
 						<ReportSection title={t("goal.current")}>
@@ -1363,7 +1405,7 @@ function GoalDialog({
 											<Button
 												size="sm"
 												icon="play"
-												disabled={busy !== null}
+												pending={busy !== null}
 												onClick={() =>
 													void act("resume", {
 														type: "set_goal",
@@ -1377,7 +1419,7 @@ function GoalDialog({
 											<Button
 												size="sm"
 												icon="pause"
-												disabled={busy !== null}
+												pending={busy !== null}
 												onClick={() =>
 													void act("pause", {
 														type: "set_goal",
@@ -1391,7 +1433,7 @@ function GoalDialog({
 										<Button
 											size="sm"
 											variant="danger"
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() => {
 												setFailure(null);
 												setConfirmDrop(true);
@@ -1445,7 +1487,8 @@ function GoalDialog({
 									<Button
 										type="submit"
 										size="sm"
-										disabled={!(parsedBudget > 0) || busy !== null}
+										pending={busy !== null}
+										disabled={!(parsedBudget > 0)}
 									>
 										{t("goal.updateBudget")}
 									</Button>
@@ -1453,7 +1496,7 @@ function GoalDialog({
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() =>
 												void act("clearBudget", {
 													type: "set_goal",
@@ -1510,7 +1553,8 @@ function GoalDialog({
 								<div className="flex flex-wrap gap-2">
 									<Button
 										variant="primary"
-										disabled={!objective.trim() || busy !== null}
+										pending={busy !== null}
+										disabled={!objective.trim()}
 										onClick={() =>
 											void act("set", {
 												type: "set_goal",
@@ -1531,7 +1575,7 @@ function GoalDialog({
 									{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
 									{!replacing && (
 										<Button
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() =>
 												void act(
 													"guided",
@@ -1738,8 +1782,11 @@ function AttachmentsDialog({
 	return (
 		<>
 			<Dialog open wide onClose={onClose} title={t("attachments.title")}>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error ?? error} />
+				{q.isPending && <Skeleton variant="rows" />}
+				<LoadError query={q} />
+				{/* 撤回公开链接要用发布记录：只在有已公开的附件时说明没读到 */}
+				{list.some((a) => a.publicUrl) && <LoadError query={overview} />}
+				<ErrorText error={error} />
 				{q.isSuccess && list.length === 0 && (
 					<EmptyState icon="attach" title={t("attachments.empty")}>
 						{t("attachments.hint")}
@@ -1835,7 +1882,7 @@ function AttachmentsDialog({
 										size="sm"
 										variant="danger"
 										icon="trash"
-										disabled={deleting === a.id}
+										busy={deleting === a.id}
 										onClick={async () => {
 											if (
 												!(await confirmAction({
@@ -1898,9 +1945,7 @@ function DebugDialog({
 	return (
 		<Dialog open wide onClose={onClose} title={t("debug.title")}>
 			<p className="mb-2 text-muted text-xs">{t("debug.hint")}</p>
-			{debug.length === 0 && (
-				<p className="text-faint text-sm">{t("debug.empty")}</p>
-			)}
+			{debug.length === 0 && <EmptyLine>{t("debug.empty")}</EmptyLine>}
 			<div className="flex flex-col gap-2">
 				{[...debug].reverse().map((d) => (
 					<section
@@ -2066,7 +2111,8 @@ export function PlanProposalDialog({
 						variant="accent"
 						icon="paperPlane"
 						className="ml-auto"
-						disabled={busy || !feedback.trim()}
+						busy={busy}
+						disabled={!feedback.trim()}
 					>
 						{t("plan.sendFeedback")}
 					</Button>
@@ -2099,7 +2145,8 @@ export function PlanProposalDialog({
 						variant="accent"
 						icon="download"
 						className="ml-auto"
-						disabled={busy || !savePath.trim()}
+						busy={busy}
+						disabled={!savePath.trim()}
 					>
 						{t("plan.option.save")}
 					</Button>
@@ -2148,7 +2195,7 @@ export function PlanProposalDialog({
 						variant="ghost"
 						icon="edit"
 						className="-ml-2.5"
-						disabled={busy}
+						pending={busy}
 						onClick={() => goto("refine")}
 					>
 						{t("plan.option.refine")}
@@ -2156,7 +2203,7 @@ export function PlanProposalDialog({
 					<Button
 						variant="ghost"
 						icon="download"
-						disabled={busy}
+						pending={busy}
 						onClick={() => goto("save")}
 					>
 						{t("plan.option.save")}
@@ -2175,14 +2222,10 @@ export function PlanProposalDialog({
 						<Button
 							variant="accent"
 							className="shrink-0 max-sm:flex-1"
-							disabled={busy}
+							busy={busy}
 							onClick={() => void submit(mode)}
 						>
-							{busy ? (
-								<Spinner size={13} />
-							) : (
-								<Icon name="play" size={14} weight="fill" aria-hidden />
-							)}
+							<Icon name="play" size={14} weight="fill" aria-hidden />
 							{t(`plan.option.${mode}`)}
 						</Button>
 					</div>
