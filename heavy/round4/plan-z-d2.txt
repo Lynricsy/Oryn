@@ -1,0 +1,12 @@
+m1 typeedit desktop 5 busy drop
+m1 typeedit desktop 5 busy autofix
+m1 typeedit desktop 5 busy mid
+m1 typeedit desktop 5 busy dev2
+m1 typeedit desktop 5 busy again
+m1 typeedit desktop 5 idle again
+m1 typeedit desktop 5 idle againack
+m1 typeedit desktop 5 busy imetap
+m1 typeedit desktop 5 idle imetap
+m1 typeedit desktop 5 busy imeaway
+m1 typeedit desktop 5 idle imeaway
+m1 typeedit desktop 5 idle dev2
