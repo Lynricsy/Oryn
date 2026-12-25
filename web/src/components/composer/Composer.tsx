@@ -98,6 +98,7 @@ import {
 	slashPromptFrame,
 } from "../../state/actions";
 import {
+	type ComposerDraft,
 	claimComposer,
 	composerMounted,
 	enqueueComposerRestore,
@@ -284,8 +285,10 @@ export const Composer = memo(function Composer({
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	const insert = useComposerDraft(threadId, (d) => d.insert);
 	const inFlight = useComposerDraft(threadId, (d) => d.inFlight);
-	const setText = (next: string) =>
-		patchComposerDraft(threadId, { text: next });
+	/** 程序改写正文：不经过编辑事件，等待中的那一段从此不再认。 */
+	const rewrite = (patch: Partial<ComposerDraft>) =>
+		patchComposerDraft(threadId, patch, true);
+	const setText = (next: string) => rewrite({ text: next });
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
@@ -549,7 +552,7 @@ export const Composer = memo(function Composer({
 		if (!editorText || getComposerDraft(threadId).editorText === editorText)
 			return;
 		const prev = getComposerDraft(threadId).text;
-		patchComposerDraft(threadId, {
+		rewrite({
 			editorText,
 			text: editorText.prepend ? `${editorText.text}${prev}` : editorText.text,
 		});
@@ -736,8 +739,8 @@ export const Composer = memo(function Composer({
 		withRefs: boolean,
 	) => {
 		const now = getComposerDraft(threadId);
-		if (now.text === sent.text && draftRef.current.items === sent.items)
-			reset(sent, withRefs);
+		const same = now.text === sent.text && !now.inFlight?.edited;
+		if (same && draftRef.current.items === sent.items) reset(sent, withRefs);
 		else {
 			clearTextIfUnchanged(sent);
 			detachSent(sent);
@@ -997,7 +1000,7 @@ export const Composer = memo(function Composer({
 	const restoreDraft = (sent: typeof draftRef.current, order: number) => {
 		setLeft([]);
 		const now = getComposerDraft(threadId);
-		patchComposerDraft(threadId, {
+		rewrite({
 			...putBack(threadId, now, sent, order),
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,

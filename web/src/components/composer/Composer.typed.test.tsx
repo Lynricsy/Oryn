@@ -24,7 +24,12 @@ import {
 	patchComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
-import { resetComposerSync } from "../../state/composer-sync";
+import {
+	type ComposerConflict,
+	insertComposerConflict,
+	replaceWithComposerConflict,
+	resetComposerSync,
+} from "../../state/composer-sync";
 import {
 	connectionStore,
 	getThreadStore,
@@ -48,9 +53,11 @@ vi.mock("../../lib/images", async (orig) => ({
 vi.mock("../../realtime/socket", () => ({
 	realtime: {
 		cmd: (tid: string, frame: { type: string }, ...rest: unknown[]) =>
-			["prompt", "steer", "follow_up"].includes(frame.type)
+			["prompt", "steer", "follow_up", "btw"].includes(frame.type)
 				? cmd(tid, frame, ...rest)
-				: new Promise(() => undefined),
+				: /^(set_plan_mode|get_state)$/.test(frame.type)
+					? Promise.resolve({})
+					: new Promise(() => undefined),
 		uiResponse: () => true,
 		subscribe: () => () => undefined,
 		focus: () => undefined,
@@ -146,7 +153,7 @@ async function sendAndHold(path: Path, text = SENT) {
 		await waitFor(() => expect(server.text).toBe(text));
 		holdCmd = g.wait;
 		await enter();
-		expect(frames()).toHaveLength(1);
+		await waitFor(() => expect(frames()).toHaveLength(1));
 	} else {
 		holdPut = g.wait;
 		edit(text);
@@ -765,3 +772,80 @@ it("草稿还没存好、原文没动就按「中断并发送」：有说明，�
 	expect(sentTexts()).toEqual([SENT]);
 	expect(box().value).toBe("");
 });
+
+const copy = (text: string) =>
+	({ id: "c1", text, state: "", createdAt: 1 }) as ComposerConflict;
+
+describe.each(PATHS)("等上一条时由程序改写输入框：%s", (path) => {
+	const LONG = `${SENT}页和首页`;
+	it.each<[string, () => void, string]>([
+		[
+			"替换成开头相同的副本",
+			() => replaceWithComposerConflict(A, copy(LONG)),
+			LONG,
+		],
+		[
+			"替换成一模一样的副本",
+			() => replaceWithComposerConflict(A, copy(SENT)),
+			SENT,
+		],
+		[
+			"把副本插到最前面",
+			() => void insertComposerConflict(A, copy(LONG), 0),
+			LONG + SENT,
+		],
+		[
+			"会话带回的草稿",
+			() =>
+				getThreadStore(A).setState({
+					editorText: { text: LONG, prepend: true, nonce: 1 },
+				}),
+			LONG + SENT,
+		],
+	])("%s：整份留下并说明", async (_name, write, want) => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		await act(async () => write());
+		expect(box().value).toBe(want);
+		await release();
+		expect(box().value).toBe(want);
+		expect(hints()).toBe(1);
+		expect(sentTexts()).toEqual([SENT]);
+	});
+	it("把副本插到末尾：照旧只去掉已发的那段", async () => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		act(() => void insertComposerConflict(A, copy("再改首页"), SENT.length));
+		await release();
+		expect(box().value).toBe("再改首页");
+		expect(hints()).toBe(0);
+	});
+});
+
+describe.each(["/queue 修登录", "/btw 修登录", "/plan 修登录"])(
+	"等命令应答时：%s",
+	(text) => {
+		it.each<[string, () => void]>([
+			[
+				"替换成一模一样的副本",
+				() => act(() => replaceWithComposerConflict(A, copy(text))),
+			],
+			[
+				"全选重打一模一样的",
+				() => {
+					edit("/", "insertText", true);
+					edit(text);
+				},
+			],
+		])("%s：完成后留下", async (_name, write) => {
+			mount("空闲");
+			await tick();
+			const release = await sendAndHold("空闲", text);
+			write();
+			await release();
+			expect(box().value).toBe(text);
+		});
+	},
+);

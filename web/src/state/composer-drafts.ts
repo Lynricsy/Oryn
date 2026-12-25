@@ -171,10 +171,13 @@ function isEmptyDraft(d: ComposerDraft): boolean {
 export function patchComposerDraft(
 	threadId: string,
 	patch: Partial<ComposerDraft>,
+	rewrite = false,
 ): void {
 	const prev = getComposerDraft(threadId);
-	if (prev.inFlight && patch.text !== undefined)
+	if (prev.inFlight && patch.text !== undefined) {
+		if (rewrite) prev.inFlight.edited = true;
 		followSent(prev.inFlight, prev.text, patch.text);
+	}
 	const next = { ...prev, ...patch };
 	// 所有字段回到初始空态时直接回收该线程槽位，避免跨线程切换长期累积空记录（WA1-10）
 	if (isEmptyDraft(next)) {
