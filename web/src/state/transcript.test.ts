@@ -1162,3 +1162,50 @@ describe("被 agent 崩溃打断的工具调用（issue #9）", () => {
 		);
 	});
 });
+
+describe("被消息结束的提问", () => {
+	const ended = (text: string) => {
+		const entries = [
+			entry("s1.jsonl", "message", {
+				message: {
+					role: "assistant",
+					content: [{ type: "toolCall", id: "a1", name: "ask", arguments: {} }],
+					stopReason: "toolUse",
+				},
+			}),
+			entry("s1.jsonl", "message", {
+				message: {
+					role: "toolResult",
+					toolCallId: "a1",
+					toolName: "ask",
+					content: [{ type: "text", text: "Ask interrupted by message" }],
+					isError: true,
+				},
+			}),
+			entry("s1.jsonl", "message", {
+				message: { role: "user", content: text },
+			}),
+		];
+		const model = buildTranscript({
+			entries,
+			leafEntryId: undefined,
+			liveMessage: null,
+			liveTools: {},
+			liveToolOrder: [],
+			notices: [],
+		});
+		return model.toolResults.get("a1")?.details;
+	};
+
+	it("按紧跟着的消息分清是主人回答的，还是别的线程发来的", () => {
+		expect(ended("用甲方案")).toEqual({ orynAskEnded: "owner" });
+		expect(ended("[Oryn] 环境配置已更换。")).toEqual({
+			orynAskEnded: "message",
+		});
+		expect(
+			ended(
+				'[Oryn message from thread "接口" (T-1) — sent by an agent, not typed by the owner]\n改名了',
+			),
+		).toEqual({ orynAskEnded: "message" });
+	});
+});

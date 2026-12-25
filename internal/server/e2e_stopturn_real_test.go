@@ -37,6 +37,8 @@ type holdLLM struct {
 	gates map[string]chan struct{}
 	seen  map[string]int // 名字 → 带着它的请求数
 	last  []byte         // 最近一次主会话请求的正文
+	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」。
+	calls map[string][]map[string]any
 }
 
 var holdRe = regexp.MustCompile(`HOLD-([a-z0-9]+)`)
@@ -93,6 +95,19 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-l.gate(name):
 		case <-r.Context().Done():
+			return
+		}
+		l.mu.Lock()
+		var call map[string]any
+		if next := l.calls[name]; len(next) > 0 {
+			call, l.calls[name] = next[0], next[1:]
+		}
+		n := l.seen[name]
+		l.mu.Unlock()
+		if call != nil {
+			chunk(map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%s_%d", name, n), "type": "function", "function": call}}}, nil)
+			chunk(map[string]any{}, "tool_calls")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
 	}
