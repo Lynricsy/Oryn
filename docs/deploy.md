@@ -1434,7 +1434,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
 - **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务，这一版不执行它们，记忆页「升级前扣住的批量写入」是还有多少个。内容留在 Hindsight 的 `async_operations.task_payload` 里，不会丢，也不会发出；删除或忘掉的内容如果和要留的在同一个任务里，会留在「删除待重试」里并写明还没删除。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
-- **已放弃的任务**：模型供应商连续出错（包括限流）约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
   ```bash
   curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |

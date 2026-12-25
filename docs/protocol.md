@@ -2929,7 +2929,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
 - **外发前的关口**（对话、嵌入、重排都经过）：
   - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
-  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。模型供应商或嵌入接口回 429 时同样这样应答（不带恢复时间的话 Hindsight 重试约 4 分钟就永久放弃任务），但有人在等的 `reflect` 与全局记忆的同步写入照旧转回原应答，嵌入不带 `X-Should-Retry: false`（召回也用它，先让客户端自己重试几次）。
   - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
   - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。

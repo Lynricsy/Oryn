@@ -69,12 +69,14 @@ func (s *Service) bankRunning(ctx context.Context, bank string) bool {
 	return err != nil || n > 0
 }
 
-// writeHold 让 Hindsight 把这次的任务推迟。
-func writeHold(w http.ResponseWriter, reason string, seconds int) {
+// writeHold 让 Hindsight 把这次的任务推迟。sdkRetry 为真时让它的 OpenAI SDK 先自己重试几次。
+func writeHold(w http.ResponseWriter, reason string, seconds int, sdkRetry bool) {
 	b, _ := json.Marshal(map[string]any{"error": map[string]string{"code": holdCode, "type": holdCode, "message": reason}})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", strconv.Itoa(seconds))
-	w.Header().Set("X-Should-Retry", "false") // OpenAI SDK 不要自己立即重试
+	if !sdkRetry {
+		w.Header().Set("X-Should-Retry", "false")
+	}
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = w.Write(b)
 }
@@ -100,11 +102,11 @@ func (h *relay) clear(w http.ResponseWriter, r *http.Request, purpose string, bo
 		if !errors.As(err, &me) {
 			slog.Warn("记忆中转：检查请求里的密钥失败", "err", err)
 		}
-		writeHold(w, errScrub.Message, holdSeconds)
+		writeHold(w, errScrub.Message, holdSeconds, false)
 		return nil, false
 	}
 	if reason, seconds := h.s.held(ctx, bank, purpose, body); reason != "" {
-		writeHold(w, reason, seconds)
+		writeHold(w, reason, seconds, false)
 		return nil, false
 	}
 	return out, true
