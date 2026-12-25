@@ -259,11 +259,8 @@ func (r *rcRig) llm(ctx context.Context, _ string, body []byte) (memory.GatewayR
 				Schema map[string]any `json:"schema"`
 			} `json:"json_schema"`
 		} `json:"response_format"`
-		Tools      []any    `json:"tools"`
-		ToolChoice rcChoice `json:"tool_choice"`
 	}
 	_ = json.Unmarshal(body, &m)
-	finish := "stop"
 	kind := strings.TrimPrefix(m.Model, "oai/")
 	bad := func(code int) (memory.GatewayReply, error) {
 		return memory.GatewayReply{Status: code, ContentType: "application/json", Body: []byte(`{"error":{"message":"假错误","type":"rate_limit_error"}}`)}, nil
@@ -297,19 +294,12 @@ func (r *rcRig) llm(ctx context.Context, _ string, body []byte) (memory.GatewayR
 		msg["content"] = string(b)
 	case kind == "consolidation":
 		msg["content"] = `{"creates":[],"updates":[],"deletes":[]}`
-	case kind == "reflect" && len(m.Tools) > 0:
-		// 指定了工具就调那个，否则直接交答案
-		name, args := "done", map[string]any{"answer": "整理结果：" + last, "answer_found": true}
-		if m.ToolChoice.Function.Name != "" && m.ToolChoice.Function.Name != "done" {
-			name, args = m.ToolChoice.Function.Name, map[string]any{"reason": "核对", "query": last}
-		}
-		b, _ := json.Marshal(args)
-		msg["content"] = nil
-		msg["tool_calls"] = []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": name, "arguments": string(b)}}}
-		finish = "tool_calls"
+	case kind == "reflect" && m.ResponseFormat.JSONSchema.Schema != nil:
+		b, _ := json.Marshal(rcFill(m.ResponseFormat.JSONSchema.Schema, nil, last))
+		msg["content"] = string(b)
 	}
 	b, _ := json.Marshal(map[string]any{"id": "x", "object": "chat.completion", "created": 1, "model": m.Model,
-		"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": msg}},
+		"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": msg}},
 		"usage":   map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
 	return memory.GatewayReply{Status: 200, ContentType: "application/json", Body: b}, nil
 }
@@ -431,15 +421,44 @@ func (r *rcRig) noop(id, change string) bool {
 	return strings.Contains(out, "noop=1")
 }
 
-// rcChoice 是请求指定的工具；写成字符串（auto、required）时留空。
-type rcChoice struct {
-	Function struct {
-		Name string `json:"name"`
-	} `json:"function"`
-}
-
-func (c *rcChoice) UnmarshalJSON(b []byte) error {
-	type plain rcChoice
-	_ = json.Unmarshal(b, (*plain)(c))
+// rcFill 按请求给的结构填一个合法的值。
+func rcFill(s, defs map[string]any, text string) any {
+	if d, ok := s["$defs"].(map[string]any); ok {
+		defs = d
+	}
+	if ref, ok := s["$ref"].(string); ok {
+		d, _ := defs[ref[strings.LastIndex(ref, "/")+1:]].(map[string]any)
+		return rcFill(d, defs, text)
+	}
+	if e, ok := s["enum"].([]any); ok {
+		return e[0]
+	}
+	if c, ok := s["const"]; ok {
+		return c
+	}
+	for _, k := range []string{"anyOf", "oneOf"} {
+		if l, ok := s[k].([]any); ok {
+			d, _ := l[0].(map[string]any)
+			return rcFill(d, defs, text)
+		}
+	}
+	switch s["type"] {
+	case "object":
+		out := map[string]any{}
+		props, _ := s["properties"].(map[string]any)
+		for k, v := range props {
+			d, _ := v.(map[string]any)
+			out[k] = rcFill(d, defs, text)
+		}
+		return out
+	case "array":
+		return []any{}
+	case "integer", "number":
+		return 5
+	case "boolean":
+		return false
+	case "string":
+		return text
+	}
 	return nil
 }

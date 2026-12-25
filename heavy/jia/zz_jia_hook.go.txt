@@ -1,0 +1,35 @@
+package server
+
+// 只在复测的临时树里：把记忆服务的对话请求交给假模型。Oryn 自己的中转、遮挡与开关都照走，换掉的只有最末端的供应商。
+
+import (
+	"context"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+)
+
+type (
+	jiaGatewayFunc = func(ctx context.Context, path string, body []byte) (memory.GatewayReply, error)
+	jiaFamilyFunc  = func(ctx context.Context, providerKey, modelID string) (apigen.MemoryFamily, error)
+)
+
+var jiaLLM jiaGatewayFunc
+
+func jiaGateway(real jiaGatewayFunc) jiaGatewayFunc {
+	return func(ctx context.Context, path string, body []byte) (memory.GatewayReply, error) {
+		if jiaLLM != nil {
+			return jiaLLM(ctx, path, body)
+		}
+		return real(ctx, path, body)
+	}
+}
+
+func jiaFamily(real jiaFamilyFunc) jiaFamilyFunc {
+	return func(ctx context.Context, p, m string) (apigen.MemoryFamily, error) {
+		if jiaLLM != nil {
+			return apigen.MemoryFamilyOpenai, nil
+		}
+		return real(ctx, p, m)
+	}
+}

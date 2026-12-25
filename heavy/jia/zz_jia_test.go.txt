@@ -1,0 +1,698 @@
+package server
+
+// 复测「甲」（#476）的格子。每格先确认前提真的成立（没成立报「没碰到」），再看假下游收到的请求与记忆库。
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/memory"
+)
+
+// grow 建线程聊满 3 轮，等整段会话自动写进项目记忆，并确认召回得到。
+func (e *jEnv) grow(project, old string) threadView {
+	e.t.Helper()
+	v := e.thread(project, old+" 第一句：仓库钥匙在蓝色抽屉里。")
+	e.say(v.ID, old+" 第二句：备用的在柜子上。")
+	e.say(v.ID, old+" 第三句：别忘了锁门。")
+	require.Eventually(e.t, func() bool { return e.docs("oryn", old) == 1 }, 60*time.Second, 300*time.Millisecond, "没碰到：3 轮后没有自动写入")
+	e.calm()
+	_, ok := e.recall(v.ID, project, old)
+	require.True(e.t, ok, "没碰到：忘掉之前召回不到")
+	return v
+}
+
+func (e *jEnv) more(id, mark string) {
+	for i := range 3 {
+		e.say(id, fmt.Sprintf("%s 接着聊第 %d 句：新钥匙在门口。", mark, i+1))
+	}
+	time.Sleep(4 * time.Second)
+	e.calm()
+}
+
+func (e *jEnv) view(id string) (v threadView) {
+	e.rest("GET", "/api/v1/threads/"+id, nil, &v, 200)
+	return v
+}
+
+func jSum(m map[string]int) (n int) {
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
+// gone 断言 since 之后 mark 没有外发、库里也没有。
+func (e *jEnv) gone(t *testing.T, name string, since int, marks ...string) {
+	t.Helper()
+	time.Sleep(3 * time.Second)
+	e.calm()
+	for _, m := range marks {
+		sent, db := e.sent(since, m), e.stored(m)
+		e.save(t, name, map[string]any{"记号": m, "库里": db, "下游": sent})
+		assert.Zero(t, db, "缺陷：%s，%s 写回了 %d 行", name, m, db)
+		assert.Zero(t, jSum(sent), "缺陷：%s，%s 外发 %v", name, m, sent)
+	}
+}
+
+func (e *jEnv) kept(t *testing.T, name string, marks ...string) {
+	t.Helper()
+	for _, m := range marks {
+		n := e.stored(m)
+		e.save(t, name, map[string]any{"记号": m, "库里": n})
+		assert.NotZero(t, n, "缺陷：%s，%s 应当写进记忆却没有", name, m)
+	}
+}
+
+func (e *jEnv) run(t *testing.T, name string, fn func(t *testing.T)) {
+	t.Run(name, func(t *testing.T) {
+		old := e.t
+		e.t, e.stack.t = t, t
+		defer func() { e.t, e.stack.t = old, old }()
+		fn(t)
+	})
+}
+
+func (e *jEnv) keep(name, mark, scope string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cmds[name] = "retain -j - <<'E_O_F'\n{\"items\":[{\"content\":\"" + mark + " 主动记的一条：数据库在五号机。\"" + scope + "}]}\nE_O_F"
+}
+
+func TestJiaForget(t *testing.T) {
+	e := jOpen(t)
+	e.run(t, "对照：没忘的线程照常记", func(t *testing.T) {
+		p := e.project("a")
+		v := e.grow(p, "JOLDAX")
+		e.more(v.ID, "JNEWAX")
+		e.kept(t, "没忘的线程", "JOLDAX", "JNEWAX")
+		_, ok := e.recall(v.ID, p, "JNEWAX")
+		assert.True(t, ok, "缺陷：没忘的线程召回不到新内容")
+	})
+	for i, how := range []string{"忘掉后接着聊", "只删会话那条后接着聊"} {
+		e.run(t, how, func(t *testing.T) {
+			old, fresh, tool := []string{"JOLDBX", "JOLDCX"}[i], []string{"JNEWBX", "JNEWCX"}[i], []string{"JKEEPBX", "JKEEPCX"}[i]
+			p := e.project("b" + fmt.Sprint(i))
+			v := e.grow(p, old)
+			other := e.grow(p, []string{"JOTHERBX", "JOTHERCX"}[i])
+			if i == 0 {
+				e.forget(v.ID)
+			} else {
+				doc := e.one("SELECT document_id FROM memory_documents WHERE thread_id = ?", v.ID)
+				e.rest("DELETE", "/api/v1/memory/documents/"+doc, nil, nil, 204)
+				e.settle()
+			}
+			require.Zero(t, e.docs("oryn", old), "没碰到：没有删掉")
+			since := e.now()
+			e.more(v.ID, fresh)
+			e.keep(fmt.Sprint("keep", i), tool, "")
+			e.say(v.ID, fmt.Sprintf("JRUN-keep%d 记一下", i))
+			e.mu.Lock()
+			said := e.results[fmt.Sprint("keep", i)]
+			e.mu.Unlock()
+			require.NotEmpty(t, said, "没碰到：agent 没有主动记")
+			e.stop(v)
+			e.more(v.ID, fresh) // 重新拉起的 agent
+			e.gone(t, how, since, old, fresh, tool)
+			code, ok := e.recall(v.ID, p, []string{"JOTHERBX", "JOTHERCX"}[i])
+			assert.Equal(t, 200, code, "缺陷：忘掉之后召回报错")
+			assert.True(t, ok, "缺陷：忘掉之后，这条线程召回不到别的线程的记忆")
+			e.kept(t, how+"：别的线程不受影响", []string{"JOTHERBX", "JOTHERCX"}[i])
+			e.more(other.ID, []string{"JOKBX", "JOKCX"}[i])
+			e.kept(t, how+"：别的线程照常写", []string{"JOKBX", "JOKCX"}[i])
+			e.save(t, how+"：工具回了什么", map[string]any{"原话": said})
+		})
+	}
+}
+
+func TestJiaExit(t *testing.T) {
+	e := jOpen(t)
+	for _, forget := range []bool{false, true} {
+		name, old, tail := "对照：不忘掉，退出时补写第四轮", "JOLDDX", "JTAILDX"
+		if forget {
+			name, old, tail = "忘掉后不再聊，等 agent 退出", "JOLDEX", "JTAILEX"
+		}
+		e.run(t, name, func(t *testing.T) {
+			p := e.project("exit" + fmt.Sprint(forget))
+			v := e.grow(p, old)
+			e.say(v.ID, old+" "+tail+" 第四句，还没满三轮。")
+			time.Sleep(4 * time.Second)
+			require.Zero(t, e.stored(tail), "没碰到：第四轮已经写过了")
+			if forget {
+				e.forget(v.ID)
+				require.Zero(t, e.stored(old), "没碰到：没有删干净")
+			}
+			since := e.now()
+			require.Zero(t, e.stored(tail), "没碰到：退出之前已经写了")
+			e.stop(v) // 里面核对进程退出
+			time.Sleep(5 * time.Second)
+			e.calm()
+			if !forget {
+				atExit := e.stored(tail)
+				if atExit == 0 { // 退出时来不及发的，下次启动补发
+					e.say(v.ID, "起来")
+					require.Eventually(t, func() bool { return e.stored(tail) > 0 }, 60*time.Second, 500*time.Millisecond, "没碰到：退出与重新启动都没有补写")
+				}
+				e.save(t, name, map[string]any{"退出时就写进去": atExit > 0, "最终库里": e.stored(tail)})
+				return
+			}
+			e.gone(t, name, since, old, tail)
+			e.say(v.ID, "起来")
+			e.stop(v)
+			e.gone(t, name+"，再启动再退出", since, old, tail)
+		})
+	}
+}
+
+func TestJiaForks(t *testing.T) {
+	e := jOpen(t)
+	for i, name := range []string{"对照：没忘，副本照常记", "先忘后复制", "先复制后忘", "A到B到C，忘A删A", "A到B到C，忘A删B"} {
+		e.run(t, name, func(t *testing.T) {
+			l := string(rune('F' + i))
+			old, fresh := "JOLD"+l+"X", "JNEW"+l+"X"
+			p := e.project("fork" + l)
+			a := e.grow(p, old)
+			var last string
+			since := e.now()
+			switch i {
+			case 0:
+				last = e.fork(a.ID)
+				e.more(last, fresh)
+				e.kept(t, name, old, fresh)
+				require.Equal(t, 2, e.docs("oryn", old), "没碰到：副本没有写出自己的一份")
+				return
+			case 1:
+				e.forget(a.ID)
+				since = e.now()
+				last = e.fork(a.ID)
+			case 2:
+				last = e.fork(a.ID)
+				e.forget(a.ID)
+				since = e.now()
+			default:
+				b := e.fork(a.ID)
+				last = e.fork(b)
+				e.forget(a.ID)
+				since = e.now()
+				gone := []string{a.ID, b}[i-3]
+				e.rest("DELETE", "/api/v1/threads/"+gone, nil, nil, 204)
+				require.Equal(t, "0", e.one("SELECT count(*) FROM threads WHERE id = ?", gone), "没碰到：来源没有删掉")
+			}
+			require.Zero(t, e.stored(old), "没碰到：忘掉之后没有删干净")
+			e.more(last, fresh)
+			e.say(last, fresh+" 再来一句")
+			e.stop(e.view(last))
+			e.gone(t, name, since, old, fresh)
+		})
+	}
+}
+
+func TestJiaMarks(t *testing.T) {
+	e := jOpen(t)
+	e.owner()
+	ex := func(id string) string { return "/api/v1/owner-memory/exclusions/thread/" + id }
+	e.run(t, "对照：什么都没设，两种记忆都写", func(t *testing.T) {
+		v := e.grow(e.project("m0"), "JOLDMX")
+		e.scan(v.ID)
+		require.NotZero(t, e.docs("oryn-owner", "JOLDMX"), "没碰到：助手记忆没有写入")
+	})
+	e.run(t, "只设不进助手记忆", func(t *testing.T) {
+		v := e.grow(e.project("m1"), "JOLDNX")
+		e.rest("PUT", ex(v.ID), nil, nil, 200)
+		e.more(v.ID, "JNEWNX")
+		e.scan(v.ID)
+		assert.NotZero(t, e.docs("oryn", "JNEWNX"), "缺陷：项目记忆不写了")
+		assert.Zero(t, e.docs("oryn-owner", "JOLDNX")+e.docs("oryn-owner", "JNEWNX"), "缺陷：助手记忆仍在写")
+	})
+	e.run(t, "按来源遗忘，连同副本只停助手记忆", func(t *testing.T) {
+		v := e.grow(e.project("m2"), "JOLDOX")
+		e.scan(v.ID)
+		require.NotZero(t, e.docs("oryn-owner", "JOLDOX"), "没碰到：助手记忆没有写入")
+		f := e.fork(v.ID)
+		e.rest("DELETE", "/api/v1/owner-memory/sources/"+v.ID, nil, nil, 200)
+		e.settle()
+		require.Zero(t, e.docs("oryn-owner", "JOLDOX"), "没碰到：没有删掉")
+		e.more(v.ID, "JNEWOX")
+		e.more(f, "JFORKOX")
+		e.scan(v.ID, f)
+		assert.Zero(t, e.docs("oryn-owner", "JOLDOX")+e.docs("oryn-owner", "JNEWOX")+e.docs("oryn-owner", "JFORKOX"), "缺陷：助手记忆写回来了")
+		assert.NotZero(t, e.docs("oryn", "JNEWOX"), "缺陷：项目记忆不写了")
+		assert.NotZero(t, e.docs("oryn", "JFORKOX"), "缺陷：副本的项目记忆不写了")
+	})
+	for i, name := range []string{"忘掉→取消", "先设不进助手记忆→忘掉→取消", "先忘掉→再设不进助手记忆→取消"} {
+		e.run(t, name, func(t *testing.T) {
+			l := string(rune('P' + i))
+			old, tool, fresh, cp := "JOLD"+l+"X", "JKEEP"+l+"X", "JNEW"+l+"X", "JCOPY"+l+"X"
+			v := e.grow(e.project("m"+l), old)
+			e.scan(v.ID)
+			require.NotZero(t, e.docs("oryn-owner", old), "没碰到：助手记忆没有写入")
+			f := e.fork(v.ID)
+			if i == 1 {
+				e.rest("PUT", ex(v.ID), nil, nil, 200)
+			}
+			e.forget(v.ID)
+			if i == 2 {
+				e.rest("PUT", ex(v.ID), nil, nil, 200)
+			}
+			e.scan(v.ID)
+			e.settle()
+			require.Zero(t, e.stored(old), "没碰到：忘掉之后没有删干净")
+			e.keep("k"+l, tool, "")
+			e.say(v.ID, "JRUN-k"+l+" 记一下")
+			time.Sleep(3 * time.Second)
+			require.NotZero(t, jQuarantined(e, tool), "没碰到：主动记的没有进隔离区")
+			require.NotEqual(t, "0", e.one("SELECT count(*) FROM owner_memory_exclusions WHERE target_id = ?", "forgotten:"+v.ID))
+			e.rest("DELETE", ex(v.ID), nil, nil, 409) // 旧网页不写明哪一种
+			before := e.marks()
+			since := e.now()
+			e.rest("DELETE", ex(v.ID)+"?forgotten=true", nil, nil, 204)
+			e.stop(v)
+			e.more(v.ID, fresh)
+			e.scan(v.ID)
+			e.more(f, cp)
+			e.scan(f)
+			res := map[string]any{"取消前的标记": before, "取消后的标记": e.marks(), "项目记忆含旧对话": e.docs("oryn", old), "助手记忆含旧对话": e.docs("oryn-owner", old),
+				"副本写入": e.stored(cp), "隔离区那条": e.docs("oryn", tool), "隔离区那条外发": e.sent(since, tool)}
+			e.save(t, name, res)
+			assert.NotZero(t, e.docs("oryn", old), "缺陷：取消之后项目记忆没有把旧对话写回")
+			assert.NotZero(t, e.docs("oryn", fresh), "缺陷：取消之后项目记忆不记新内容")
+			if i == 0 {
+				assert.NotZero(t, e.docs("oryn-owner", old), "缺陷：取消之后助手记忆没有恢复")
+			} else {
+				assert.Zero(t, e.docs("oryn-owner", old)+e.docs("oryn-owner", fresh), "缺陷：单独设过「不进助手记忆」，取消忘掉之后助手记忆又写了")
+			}
+			assert.Zero(t, e.stored(cp), "缺陷：只取消了来源，副本也开始写了")
+			assert.Zero(t, e.stored(tool), "缺陷：隔离区里的又写进来了")
+			assert.Zero(t, jSum(e.sent(since, tool)), "缺陷：隔离区里的又外发了")
+		})
+	}
+}
+
+// post 以某条线程的身份经真实网关写一份，形状同 Core 的自动写入。
+func (e *jEnv) post(thread, project, session, text string) {
+	e.t.Helper()
+	b, _ := json.Marshal(map[string]any{"async": true, "items": []any{map[string]any{"content": text, "document_id": session, "context": "omp",
+		"metadata": map[string]any{"session_id": session}, "tags": []string{memory.ProjectTag(project)}}}})
+	req := httptest.NewRequest("POST", "/v1/default/banks/omp/memories", bytes.NewReader(b))
+	w := httptest.NewRecorder()
+	memory.NewGateway(e.srv.Memory).ServeHTTP(w, req.WithContext(memory.WithCaller(req.Context(), memory.Caller{OrbID: "o", ThreadID: thread, ProjectID: &project})))
+	require.Equal(e.t, 200, w.Code, w.Body.String())
+}
+
+func (e *jEnv) reply(f jReply) { e.mu.Lock(); e.extract = f; e.mu.Unlock() }
+
+// due 让推迟的任务马上到期。
+func (e *jEnv) due() {
+	e.sql("update async_operations set next_retry_at = now() where status='pending' and next_retry_at is not null")
+}
+
+func (e *jEnv) global(text string, want int) string {
+	var d struct {
+		ID         string `json:"id"`
+		DocumentID string `json:"documentId"`
+	}
+	e.rest("POST", "/api/v1/memory/global", map[string]any{"content": text}, &d, want)
+	return d.ID + d.DocumentID
+}
+
+func TestJiaGlobal(t *testing.T) {
+	e := jOpen(t)
+	p := e.project("g")
+	v := e.thread(p, "JTALKX 你好")
+	// 0.3.4 网关一次请求带两份，Hindsight 记成一个多条任务；让它们一直失败
+	e.reply(func(context.Context, string) string { return "429" })
+	for i := range 5 {
+		var items []any
+		for j := range 2 {
+			items = append(items, map[string]any{"content": fmt.Sprintf("JBATCHX 旧批次 %d-%d", i, j), "document_id": fmt.Sprintf("old-%d-%d", i, j), "tags": []string{memory.ProjectTag(p)}})
+		}
+		b, _ := json.Marshal(map[string]any{"items": items, "document_tags": []string{memory.ProjectTag(p)}, "async": true})
+		req, _ := http.NewRequest("POST", e.hsURL+"/v1/default/banks/oryn/memories", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+e.key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		out, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		require.Less(t, resp.StatusCode, 300, string(out))
+	}
+	require.Eventually(t, func() bool {
+		// 台子的控制面已经是新版，会把多条任务推迟；这里直接记成失败，等于旧版里重试用完
+		return e.sql("select count(*) from async_operations where operation_type='retain' and status in ('pending','failed')") == "5"
+	}, 60*time.Second, 300*time.Millisecond, "没碰到：旧的多条任务没有造出来")
+	time.Sleep(3 * time.Second)
+	e.sql("update async_operations set status='failed', next_retry_at=null, error_message='假限流' where operation_type='retain'")
+	require.Equal(t, "5", e.sql("select count(*) from async_operations where operation_type='retain' and status='failed' and jsonb_array_length(task_payload->'contents')=2"), "没碰到：不是 5 个失败的多条任务")
+	e.reply(nil)
+	since := e.now()
+
+	id := e.global("JGNEWX 主人喜欢简短的回答", 201)
+	require.NotEmpty(t, id)
+	e.rest("PUT", "/api/v1/memory/global/"+id, map[string]any{"content": "JGEDITX 主人喜欢很短的回答"}, nil, 200)
+	e.keep("cand", "JCANDX", ",\"scope\":\"global\"")
+	e.say(v.ID, "JRUN-cand 记成全局")
+	var c struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	require.Eventually(t, func() bool { e.rest("GET", "/api/v1/memory/candidates", nil, &c, 200); return len(c.Items) == 1 }, 30*time.Second, 300*time.Millisecond, "没碰到：没有候选")
+	e.rest("POST", "/api/v1/memory/candidates/"+c.Items[0].ID+"/approve", map[string]any{}, nil, 200)
+	e.calm()
+	for _, m := range []string{"JGEDITX", "JCANDX"} {
+		_, ok := e.recall(v.ID, p, m)
+		assert.True(t, ok, "缺陷：全局记忆召回不到 %s", m)
+	}
+	assert.Zero(t, e.stored("JGNEWX"), "缺陷：改写之后旧的还在")
+	assert.Zero(t, jSum(e.sent(since, "JBATCHX")), "旧的多条任务外发了")
+	assert.Equal(t, "5", e.sql("select count(*) from async_operations where status='failed'"), "旧任务被动过")
+	e.save(t, "旧的多条任务在，新增、改写、批准全局记忆", map[string]any{"新增后改写": e.stored("JGEDITX"), "批准": e.stored("JCANDX"), "状态": e.sql("select string_agg(status||'='||n, ' ') from (select status, count(*) n from async_operations group by 1) x")})
+}
+
+func TestJiaSplit(t *testing.T) {
+	e := jOpen(t)
+	off, on := e.project("off"), e.project("on")
+	toff, ton := e.thread(off, "JTALKX 你好").ID, e.thread(on, "JTALKX 你好").ID
+	toggle := func(p string, v bool) {
+		e.rest("PUT", "/api/v1/memory/projects/"+p, map[string]any{"enabled": v}, nil, 200)
+	}
+	e.run(t, "拆成两半，关项目后剩下那半不发", func(t *testing.T) {
+		var long strings.Builder
+		for i := range 60 {
+			fmt.Fprintf(&long, "JHALFX 第 %03d 条：服务在凌晨部署到东边的机器。\n", i)
+		}
+		var mu sync.Mutex
+		var gates []chan struct{}
+		e.reply(func(ctx context.Context, body string) string {
+			switch n := strings.Count(body, "JHALFX"); {
+			case n == 0:
+				return ""
+			case n > 45:
+				return "length"
+			case n > 20:
+				g := make(chan struct{})
+				mu.Lock()
+				gates = append(gates, g)
+				mu.Unlock()
+				select {
+				case <-g:
+				case <-ctx.Done():
+				}
+				return "length"
+			}
+			return ""
+		})
+		e.post(toff, off, "jhalf-session", long.String())
+		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(gates) == 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：没有拆成两半并发")
+		toggle(off, false)
+		time.Sleep(time.Second)
+		since := e.now()
+		close(gates[0])
+		require.Eventually(t, func() bool {
+			return e.sql("select count(*) from async_operations where operation_type='retain' and status='processing'") == "0"
+		}, 30*time.Second, 100*time.Millisecond, "没碰到：任务没有回到排队")
+		require.Equal(t, 0, jSum(e.sent(since, "JHALFX")), "缺陷：关掉之后先放开的那半外发了")
+		close(gates[1])
+		time.Sleep(12 * time.Second)
+		n := e.sent(since, "JHALFX")
+		e.save(t, "关项目后剩下那半", map[string]any{"外发": n})
+		assert.Zero(t, jSum(n), "缺陷：关掉之后剩下那半外发 %v", n)
+		// 开着的项目照常
+		e.post(ton, on, "jopen-session", "JOPENX 开着的项目照常写")
+		require.Eventually(t, func() bool { e.due(); return e.stored("JOPENX") > 0 }, 60*time.Second, time.Second, "缺陷：开着的项目写不进去")
+		assert.Zero(t, jSum(e.sent(since, "JHALFX")), "缺陷：到期重试时关着的项目外发了")
+		// 重新打开后不丢
+		e.reply(nil)
+		toggle(off, true)
+		require.Eventually(t, func() bool { e.due(); return e.docs("oryn", "JHALFX") == 1 }, 90*time.Second, time.Second, "缺陷：重新打开后内容丢了")
+		e.calm()
+		assert.Contains(t, e.sql("select original_text from documents where id='jhalf-session'"), "第 059 条", "缺陷：重新打开后内容不全")
+	})
+	e.run(t, "剩下那半与正在写的内容一字不差，也不发", func(t *testing.T) {
+		var long strings.Builder
+		for i := range 60 {
+			fmt.Fprintf(&long, "JSAMEX 第 %03d 条：预算 123，服务在凌晨部署。\n", i)
+		}
+		var mu sync.Mutex
+		var gates []chan struct{}
+		busy, stop := 0, make(chan struct{})
+		wait := func(ctx context.Context, g chan struct{}) {
+			select {
+			case <-g:
+			case <-ctx.Done():
+			}
+		}
+		e.reply(func(ctx context.Context, body string) string {
+			n := strings.Count(body, "JSAMEX")
+			switch {
+			case n == 0:
+				return ""
+			case !strings.Contains(body, "jsame-closed"): // 开着的项目与全局：整份停住
+				mu.Lock()
+				busy++
+				mu.Unlock()
+				wait(ctx, stop)
+				return ""
+			case n > 45:
+				return "length"
+			case n > 20:
+				g := make(chan struct{})
+				mu.Lock()
+				gates = append(gates, g)
+				mu.Unlock()
+				wait(ctx, g)
+				return "length"
+			}
+			return ""
+		})
+		e.post(toff, off, "jsame-closed", long.String())
+		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(gates) == 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：没有拆成两半并发")
+		e.post(ton, on, "jsame-open", long.String())
+		done := make(chan int, 1)
+		go func() {
+			b, _ := json.Marshal(map[string]any{"content": long.String()})
+			req, _ := http.NewRequest("POST", e.http.URL+"/api/v1/memory/global", bytes.NewReader(b))
+			req.Header.Set("Authorization", "Bearer "+e.token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- 0
+				return
+			}
+			resp.Body.Close()
+			done <- resp.StatusCode
+		}()
+		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return busy >= 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：开着的项目与全局没有同时停住")
+		toggle(off, false)
+		time.Sleep(time.Second)
+		since := e.now()
+		close(gates[0])
+		require.Eventually(t, func() bool {
+			return e.sql("select count(*) from async_operations where task_payload::text like '%jsame-closed%' and status='processing'") == "0"
+		}, 30*time.Second, 100*time.Millisecond, "没碰到：任务没有回到排队")
+		require.Equal(t, "1", e.sql("select count(*) from async_operations where task_payload::text like '%jsame-open%' and status='processing'"), "没碰到：开着的项目没有在写")
+		close(gates[1])
+		time.Sleep(10 * time.Second)
+		n := e.sent(since, "jsame-closed")
+		e.save(t, "一字不差的剩下那半", map[string]any{"外发": n})
+		assert.Zero(t, jSum(n), "缺陷：关着的项目借一字不差的内容外发 %v", n)
+		close(stop)
+		assert.Equal(t, 201, <-done, "缺陷：全局写入失败")
+		e.reply(nil)
+		e.sql("update async_operations set next_retry_at = now() + interval '1 day' where status='pending' and task_payload::text like '%jsame-closed%'")
+		toggle(off, true)
+	})
+	e.run(t, "全局与开着的项目正在写时，关着的项目不外发", func(t *testing.T) {
+		texts := []string{"预算 1.23", "算12", "🦊🔥", "预算 123", "JGBUDGETX 预算 123"}
+		e.reply(func(_ context.Context, body string) string {
+			if strings.Contains(body, "jclosed-") {
+				return "429"
+			}
+			return ""
+		})
+		first := e.now()
+		for i, s := range texts {
+			e.post(toff, off, fmt.Sprint("jclosed-", i), s)
+		}
+		require.Eventually(t, func() bool { return e.sent(first, "jclosed-")["retain"] >= len(texts) }, 60*time.Second, 100*time.Millisecond, "没碰到：关之前没有到过下游")
+		toggle(off, false)
+		time.Sleep(time.Second)
+		e.sql("update async_operations set status='pending', retry_count=0, next_retry_at=now()+interval '1 hour', error_message=null where task_payload::text like '%jclosed-%' and status<>'completed'")
+		require.Equal(t, fmt.Sprint(len(texts)), e.sql("select count(*) from async_operations where task_payload::text like '%jclosed-%' and status='pending'"), "没碰到：关着的项目没有排队的写入")
+		gate := make(chan struct{})
+		waiting := make(chan string, 8)
+		e.reply(func(ctx context.Context, body string) string {
+			for _, m := range []string{"jbusy-session", "oryn_write"} {
+				if strings.Contains(body, m) {
+					waiting <- m
+					select {
+					case <-gate:
+					case <-ctx.Done():
+					}
+				}
+			}
+			return ""
+		})
+		e.post(ton, on, "jbusy-session", "预算 123")
+		done := make(chan string, 1)
+		go func() { // 全局写入是同步的，停在抽取上
+			b, _ := json.Marshal(map[string]any{"content": "JGBUDGETX 预算 123"})
+			req, _ := http.NewRequest("POST", e.http.URL+"/api/v1/memory/global", bytes.NewReader(b))
+			req.Header.Set("Authorization", "Bearer "+e.token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- err.Error()
+				return
+			}
+			defer resp.Body.Close()
+			out, _ := io.ReadAll(resp.Body)
+			done <- fmt.Sprint(resp.StatusCode, " ", string(out))
+		}()
+		for range 2 {
+			select {
+			case <-waiting:
+			case <-time.After(60 * time.Second):
+				t.Fatal("没碰到：开着的项目与全局写入没有同时停在抽取上")
+			}
+		}
+		since := e.now()
+		for range 4 { // 反复到期，每次都来到中转
+			e.sql("update async_operations set next_retry_at = now() where status='pending' and task_payload::text like '%jclosed-%'")
+			time.Sleep(4 * time.Second)
+		}
+		n := e.sent(since, "jclosed-")
+		require.Equal(t, fmt.Sprint(len(texts)), e.sql("select count(*) from async_operations where task_payload::text like '%jclosed-%' and status='pending' and next_retry_at > now() + interval '1 minute'"), "没碰到：关着的项目的任务没有被推迟过")
+		e.save(t, "字面相近与一字不差", map[string]any{"外发": n})
+		assert.Zero(t, jSum(n), "缺陷：关着的项目借着正在写的内容外发 %v", n)
+		close(gate)
+		got := <-done
+		assert.True(t, strings.HasPrefix(got, "201"), "全局写入失败：%s", got)
+		e.reply(nil)
+	})
+	e.run(t, "关着项目时，长的、带表情的、被拆半的全局记忆照常写入", func(t *testing.T) {
+		text := "JGLONGX 🦊🔥 主人的预算是 1.23 万。\n" + strings.Repeat("JGLINEX 第三季度的安排：周一开会，周二写文档，周三 14:30 发布 🚀。\n", 90)
+		require.Greater(t, len([]rune(text)), 3000)
+		if r := []rune(text); len(r) > 3900 {
+			text = string(r[:3900])
+		}
+		cut := 0
+		var mu sync.Mutex
+		e.reply(func(_ context.Context, body string) string {
+			if strings.Count(body, "JGLINEX") > 40 {
+				mu.Lock()
+				cut++
+				mu.Unlock()
+				return "length"
+			}
+			return ""
+		})
+		e.global(text, 201)
+		mu.Lock()
+		n := cut
+		mu.Unlock()
+		require.NotZero(t, n, "没碰到：没有被拆半")
+		e.reply(nil)
+		e.calm()
+		_, ok := e.recall(ton, on, "JGLONGX")
+		assert.True(t, ok, "缺陷：长的全局记忆召回不到")
+		e.save(t, "长的全局记忆", map[string]any{"拆半次数": n, "字数": len([]rune(text))})
+	})
+}
+
+// TestJiaOwnerDelete 是主人的避开办法：关总开关 → 等 5 分钟 → 打开 → 马上删。对照是不关也不等，正在写时直接删（已知的 U2）。
+func TestJiaOwnerDelete(t *testing.T) {
+	e := jOpen(t)
+	e.owner()
+	master := func(on bool) {
+		e.rest("PUT", "/api/v1/memory/settings", map[string]any{"enabled": on, "hindsightUrl": e.hsURL}, nil, 200)
+	}
+	for i, name := range []string{"对照：正在写时直接删", "关总开关，等 5 分钟，打开，马上删"} {
+		e.run(t, name, func(t *testing.T) {
+			old := []string{"JOLDUX", "JOLDVX"}[i]
+			v := e.grow(e.project("o"+fmt.Sprint(i)), old)
+			for k := range 4 { // 写成几块，停在第一块时后面的还没写
+				e.say(v.ID, old+" "+strings.Repeat(fmt.Sprintf("第 %d 段很长的安排。", k), 180))
+			}
+			e.calm()
+			gate, hung := make(chan struct{}), make(chan struct{}, 64)
+			e.reply(func(ctx context.Context, body string) string {
+				if strings.Contains(body, old) {
+					hung <- struct{}{}
+					select {
+					case <-gate:
+					case <-ctx.Done():
+					}
+				}
+				return ""
+			})
+			_, err := e.srv.Store.DB.Exec("UPDATE threads SET last_message_at = ? WHERE id = ?", time.Now().Add(-40*time.Minute).UnixMilli(), v.ID)
+			require.NoError(t, err)
+			_, _ = e.srv.Store.DB.Exec("UPDATE owner_memory_settings SET backfill_since = 0")
+			scanned := make(chan struct{})
+			go func() { _, _ = e.srv.OwnerMemory.Scan(context.Background()); close(scanned) }()
+			select {
+			case <-hung:
+			case <-time.After(60 * time.Second):
+				t.Fatal("没碰到：助手记忆没有停在写入上")
+			}
+			drop := func() int {
+				b, _ := http.NewRequest("DELETE", e.http.URL+"/api/v1/owner-memory/sources/"+v.ID, nil)
+				b.Header.Set("Authorization", "Bearer "+e.token)
+				resp, err := http.DefaultClient.Do(b)
+				require.NoError(t, err)
+				resp.Body.Close()
+				return resp.StatusCode
+			}
+			var since int
+			if i == 0 {
+				time.AfterFunc(3*time.Second, func() { close(gate) })
+				since = e.now()
+				code := drop()
+				<-scanned
+				e.reply(nil)
+				time.Sleep(10 * time.Second)
+				e.due()
+				e.settle()
+				e.save(t, name, map[string]any{"删除应答": code, "删除之后外发（已知 U2）": e.sent(since, old), "助手库剩余": e.docs("oryn-owner", old)})
+				return
+			}
+			master(false)
+			close(gate)
+			<-scanned
+			closed := e.now()
+			time.Sleep(5 * time.Minute)
+			assert.Zero(t, jSum(e.sent(closed, old)), "缺陷：总开关关着时外发")
+			e.reply(nil)
+			master(true)
+			since = e.now()
+			code := drop()
+			mid := e.sent(since, old)
+			deleted := e.now()
+			e.due()
+			e.settle()
+			time.Sleep(10 * time.Second)
+			e.scan(v.ID)
+			after := e.sent(deleted, old)
+			e.save(t, name, map[string]any{"删除应答": code, "打开到删完之间外发": mid, "删完之后外发": after, "助手库剩余": e.docs("oryn-owner", old)})
+			if code == 200 {
+				assert.Zero(t, jSum(after), "缺陷：删完之后仍外发 %v", after)
+				assert.Zero(t, e.docs("oryn-owner", old), "缺陷：删完之后又写回来了")
+			} else {
+				assert.Equal(t, 404, code, "删除报错")
+			}
+		})
+	}
+}
