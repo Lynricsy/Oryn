@@ -1,0 +1,77 @@
+package server
+
+// 页面：线程菜单的「忘掉」、确认框、记忆页、排除项。起真实控制面与记忆服务，页面由 jia-ui.ts 操作，操作完在这里核对结果。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+func TestJiaUi(t *testing.T) {
+	out := os.Getenv("JIA_UI")
+	if out == "" {
+		t.Skip("只由 run.sh ui 运行")
+	}
+	e := jOpen(t, func(c *config.Orynd) {
+		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
+	})
+	e.owner()
+	require.NoError(t, e.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+	var consent apigen.AiDataConsent
+	e.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+	ids := []string{}
+	for _, r := range consent.Recipients {
+		ids = append(ids, r.ID)
+	}
+	e.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, nil, 200)
+	p := e.project("probe")
+	type set struct{ Menu, Page, Empty, Both string } // 菜单里忘、记忆页里忘、归档且没有记忆、两种标记都有
+	var sets []set
+	for i := range 4 {
+		s := set{Menu: e.grow(p, fmt.Sprintf("JMENU%dX", i)).ID, Page: e.grow(p, fmt.Sprintf("JPAGE%dX", i)).ID,
+			Empty: e.thread(p, fmt.Sprintf("JEMPTY%dX", i)).ID, Both: e.thread(p, fmt.Sprintf("JBOTH%dX", i)).ID}
+		_, err := e.srv.Store.DB.Exec("UPDATE threads SET archived_at = ? WHERE id = ?", time.Now().UnixMilli(), s.Empty)
+		require.NoError(t, err)
+		e.rest("PUT", "/api/v1/owner-memory/exclusions/thread/"+s.Both, nil, nil, 200)
+		e.rest("POST", "/api/v1/memory/threads/"+s.Both+"/forget", nil, nil, 200)
+		sets = append(sets, s)
+	}
+	session, err := auth.CreateWebSession(context.Background(), e.srv.Store, "jia-ui")
+	require.NoError(t, err)
+	fin := make(chan struct{})
+	ctl := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); close(fin) }), "")
+	defer ctl.Close()
+	b, _ := json.Marshal(map[string]any{"url": e.cfg.PublicURL, "session": session, "project": p, "thread": sets[0].Menu, "done": ctl.URL, "orb": "", "space": "", "home": "", "sets": sets})
+	require.NoError(t, os.WriteFile(out+".tmp", b, 0o600))
+	require.NoError(t, os.Rename(out+".tmp", out))
+	select {
+	case <-fin:
+	case <-time.After(12 * time.Minute):
+		t.Fatal("页面脚本没有跑完")
+	}
+	e.settle()
+	marks := " " + e.marks() + " "
+	for i, s := range sets {
+		for _, id := range []string{s.Menu, s.Page, s.Empty} {
+			assert.Contains(t, marks, " forgotten:"+id+" ", "缺陷：页面上忘掉了，控制面没记下")
+			assert.NotContains(t, marks, " "+id+" ", "缺陷：忘掉时顺带设了「不进助手记忆」")
+		}
+		assert.NotContains(t, marks, "forgotten:"+s.Both, "缺陷：取消忘掉没有生效")
+		assert.Contains(t, marks, " "+s.Both+" ", "缺陷：取消忘掉把单独设的也撤了")
+		assert.Zero(t, e.stored(fmt.Sprintf("JMENU%dX", i))+e.stored(fmt.Sprintf("JPAGE%dX", i)), "缺陷：忘掉之后库里还有")
+	}
+}

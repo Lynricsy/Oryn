@@ -440,149 +440,101 @@ func TestJiaSplit(t *testing.T) {
 		e.calm()
 		assert.Contains(t, e.sql("select original_text from documents where id='jhalf-session'"), "第 059 条", "缺陷：重新打开后内容不全")
 	})
-	e.run(t, "剩下那半与正在写的内容一字不差，也不发", func(t *testing.T) {
-		var long strings.Builder
-		for i := range 60 {
-			fmt.Fprintf(&long, "JSAMEX 第 %03d 条：预算 123，服务在凌晨部署。\n", i)
-		}
-		var mu sync.Mutex
-		var gates []chan struct{}
-		busy, stop := 0, make(chan struct{})
-		wait := func(ctx context.Context, g chan struct{}) {
-			select {
-			case <-g:
-			case <-ctx.Done():
-			}
-		}
-		e.reply(func(ctx context.Context, body string) string {
-			n := strings.Count(body, "JSAMEX")
-			switch {
-			case n == 0:
-				return ""
-			case !strings.Contains(body, "jsame-closed"): // 开着的项目与全局：整份停住
-				mu.Lock()
-				busy++
-				mu.Unlock()
-				wait(ctx, stop)
-				return ""
-			case n > 45:
-				return "length"
-			case n > 20:
-				g := make(chan struct{})
-				mu.Lock()
-				gates = append(gates, g)
-				mu.Unlock()
-				wait(ctx, g)
-				return "length"
-			}
-			return ""
-		})
-		e.post(toff, off, "jsame-closed", long.String())
-		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(gates) == 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：没有拆成两半并发")
-		e.post(ton, on, "jsame-open", long.String())
-		done := make(chan int, 1)
-		go func() {
-			b, _ := json.Marshal(map[string]any{"content": long.String()})
-			req, _ := http.NewRequest("POST", e.http.URL+"/api/v1/memory/global", bytes.NewReader(b))
-			req.Header.Set("Authorization", "Bearer "+e.token)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				done <- 0
-				return
-			}
-			resp.Body.Close()
-			done <- resp.StatusCode
-		}()
-		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return busy >= 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：开着的项目与全局没有同时停住")
-		toggle(off, false)
-		time.Sleep(time.Second)
-		since := e.now()
-		close(gates[0])
-		require.Eventually(t, func() bool {
-			return e.sql("select count(*) from async_operations where task_payload::text like '%jsame-closed%' and status='processing'") == "0"
-		}, 30*time.Second, 100*time.Millisecond, "没碰到：任务没有回到排队")
-		require.Equal(t, "1", e.sql("select count(*) from async_operations where task_payload::text like '%jsame-open%' and status='processing'"), "没碰到：开着的项目没有在写")
-		close(gates[1])
-		time.Sleep(10 * time.Second)
-		n := e.sent(since, "jsame-closed")
-		e.save(t, "一字不差的剩下那半", map[string]any{"外发": n})
-		assert.Zero(t, jSum(n), "缺陷：关着的项目借一字不差的内容外发 %v", n)
-		close(stop)
-		assert.Equal(t, 201, <-done, "缺陷：全局写入失败")
-		e.reply(nil)
-		e.sql("update async_operations set next_retry_at = now() + interval '1 day' where status='pending' and task_payload::text like '%jsame-closed%'")
-		toggle(off, true)
-	})
-	e.run(t, "全局与开着的项目正在写时，关着的项目不外发", func(t *testing.T) {
-		texts := []string{"预算 1.23", "算12", "🦊🔥", "预算 123", "JGBUDGETX 预算 123"}
-		e.reply(func(_ context.Context, body string) string {
-			if strings.Contains(body, "jclosed-") {
-				return "429"
-			}
-			return ""
-		})
-		first := e.now()
-		for i, s := range texts {
-			e.post(toff, off, fmt.Sprint("jclosed-", i), s)
-		}
-		require.Eventually(t, func() bool { return e.sent(first, "jclosed-")["retain"] >= len(texts) }, 60*time.Second, 100*time.Millisecond, "没碰到：关之前没有到过下游")
-		toggle(off, false)
-		time.Sleep(time.Second)
-		e.sql("update async_operations set status='pending', retry_count=0, next_retry_at=now()+interval '1 hour', error_message=null where task_payload::text like '%jclosed-%' and status<>'completed'")
-		require.Equal(t, fmt.Sprint(len(texts)), e.sql("select count(*) from async_operations where task_payload::text like '%jclosed-%' and status='pending'"), "没碰到：关着的项目没有排队的写入")
-		gate := make(chan struct{})
-		waiting := make(chan string, 8)
-		e.reply(func(ctx context.Context, body string) string {
-			for _, m := range []string{"jbusy-session", "oryn_write"} {
-				if strings.Contains(body, m) {
-					waiting <- m
+	// 关着的项目剩下的那半已经没有任务可对，只能靠认内容或来源；这时恰好有别的在写字面相近的内容。
+	texts := []struct{ name, closed, busy string }{
+		{"预算1.23对预算123", "预算 1.23\n", "预算 123\n"},
+		{"算12对算1-2", "算12\n", "算 1-2\n"},
+		{"纯表情", "🦊🔥\n", "预算 123\n"},
+		{"一字不差", "预算 123，凌晨部署。\n", "预算 123，凌晨部署。\n"},
+	}
+	for i, x := range texts {
+		for _, busyGlobal := range []bool{true, false} {
+			name := x.name + map[bool]string{true: "，全局正在写", false: "，开着的项目正在写"}[busyGlobal]
+			e.run(t, name, func(t *testing.T) {
+				closed, open := fmt.Sprintf("jclosed-%d-%v", i, busyGlobal), fmt.Sprintf("jopen-%d-%v", i, busyGlobal)
+				fill := func(line string) string { return strings.Repeat(line, 1600/len([]rune(line))) }
+				var mu sync.Mutex
+				var gates []chan struct{}
+				busy, stop := 0, make(chan struct{})
+				wait := func(ctx context.Context, g chan struct{}) {
 					select {
-					case <-gate:
+					case <-g:
 					case <-ctx.Done():
 					}
 				}
-			}
-			return ""
-		})
-		e.post(ton, on, "jbusy-session", "预算 123")
-		done := make(chan string, 1)
-		go func() { // 全局写入是同步的，停在抽取上
-			b, _ := json.Marshal(map[string]any{"content": "JGBUDGETX 预算 123"})
-			req, _ := http.NewRequest("POST", e.http.URL+"/api/v1/memory/global", bytes.NewReader(b))
-			req.Header.Set("Authorization", "Bearer "+e.token)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				done <- err.Error()
-				return
-			}
-			defer resp.Body.Close()
-			out, _ := io.ReadAll(resp.Body)
-			done <- fmt.Sprint(resp.StatusCode, " ", string(out))
-		}()
-		for range 2 {
-			select {
-			case <-waiting:
-			case <-time.After(60 * time.Second):
-				t.Fatal("没碰到：开着的项目与全局写入没有同时停在抽取上")
-			}
+				e.reply(func(ctx context.Context, body string) string {
+					if strings.Contains(body, open) || strings.Contains(body, "oryn_write: ") {
+						mu.Lock()
+						busy++
+						mu.Unlock()
+						wait(ctx, stop)
+						return ""
+					}
+					if !strings.Contains(body, closed) {
+						return ""
+					}
+					_, text, _ := strings.Cut(body, "\n\nContent:\n")
+					switch n := strings.Count(text, strings.TrimSpace(x.closed)) * len([]rune(x.closed)); {
+					case n > 1200:
+						return "length"
+					case n > 500:
+						g := make(chan struct{})
+						mu.Lock()
+						gates = append(gates, g)
+						mu.Unlock()
+						wait(ctx, g)
+						return "length"
+					}
+					return ""
+				})
+				e.post(toff, off, closed, fill(x.closed))
+				require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(gates) == 2 }, 60*time.Second, 100*time.Millisecond, "没碰到：没有拆成两半并发")
+				done := make(chan int, 1)
+				if busyGlobal {
+					go func() {
+						b, _ := json.Marshal(map[string]any{"content": fill(x.busy)})
+						req, _ := http.NewRequest("POST", e.http.URL+"/api/v1/memory/global", bytes.NewReader(b))
+						req.Header.Set("Authorization", "Bearer "+e.token)
+						req.Header.Set("Content-Type", "application/json")
+						resp, err := http.DefaultClient.Do(req)
+						if err != nil {
+							done <- 0
+							return
+						}
+						resp.Body.Close()
+						done <- resp.StatusCode
+					}()
+				} else {
+					e.post(ton, on, open, fill(x.busy))
+				}
+				require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return busy >= 1 }, 60*time.Second, 100*time.Millisecond, "没碰到：另一边没有停在写入上")
+				toggle(off, false)
+				time.Sleep(500 * time.Millisecond)
+				since := e.now()
+				close(gates[0])
+				require.Eventually(t, func() bool {
+					return e.sql("select count(*) from async_operations where task_payload::text like '%"+closed+"%' and status='processing'") == "0"
+				}, 30*time.Second, 100*time.Millisecond, "没碰到：任务没有回到排队")
+				close(gates[1])
+				time.Sleep(8 * time.Second)
+				n := e.sent(since, closed)
+				e.save(t, name, map[string]any{"外发": n})
+				assert.Zero(t, jSum(n), "缺陷：关着的项目外发 %v", n)
+				close(stop)
+				if busyGlobal {
+					assert.Equal(t, 201, <-done, "缺陷：全局写入失败")
+				} else {
+					require.Eventually(t, func() bool { return e.sql("select count(*) from documents where id='"+open+"'") == "1" }, 60*time.Second, 500*time.Millisecond, "缺陷：开着的项目没有写进去")
+				}
+				e.reply(nil)
+				toggle(off, true)
+				require.Eventually(t, func() bool { e.due(); return e.sql("select count(*) from documents where id='"+closed+"'") == "1" }, 90*time.Second, time.Second, "缺陷：重新打开后内容丢了")
+				e.calm()
+			})
 		}
-		since := e.now()
-		for range 4 { // 反复到期，每次都来到中转
-			e.sql("update async_operations set next_retry_at = now() where status='pending' and task_payload::text like '%jclosed-%'")
-			time.Sleep(4 * time.Second)
-		}
-		n := e.sent(since, "jclosed-")
-		require.Equal(t, fmt.Sprint(len(texts)), e.sql("select count(*) from async_operations where task_payload::text like '%jclosed-%' and status='pending' and next_retry_at > now() + interval '1 minute'"), "没碰到：关着的项目的任务没有被推迟过")
-		e.save(t, "字面相近与一字不差", map[string]any{"外发": n})
-		assert.Zero(t, jSum(n), "缺陷：关着的项目借着正在写的内容外发 %v", n)
-		close(gate)
-		got := <-done
-		assert.True(t, strings.HasPrefix(got, "201"), "全局写入失败：%s", got)
-		e.reply(nil)
-	})
+	}
 	e.run(t, "关着项目时，长的、带表情的、被拆半的全局记忆照常写入", func(t *testing.T) {
+		toggle(off, false)
 		text := "JGLONGX 🦊🔥 主人的预算是 1.23 万。\n" + strings.Repeat("JGLINEX 第三季度的安排：周一开会，周二写文档，周三 14:30 发布 🚀。\n", 90)
 		require.Greater(t, len([]rune(text)), 3000)
 		if r := []rune(text); len(r) > 3900 {

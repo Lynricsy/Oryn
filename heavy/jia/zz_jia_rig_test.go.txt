@@ -65,7 +65,7 @@ func jAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-func jOpen(t *testing.T) *jEnv {
+func jOpen(t *testing.T, opts ...func(*config.Orynd)) *jEnv {
 	t.Helper()
 	out := os.Getenv("JIA_STATE")
 	if out == "" {
@@ -77,7 +77,7 @@ func jOpen(t *testing.T) *jEnv {
 	e := &jEnv{t: t, out: out, cmds: map[string]string{}, results: map[string]string{}}
 	jiaLLM = e.llm
 	t.Cleanup(func() { jiaLLM = nil })
-	e.stack = newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
+	e.stack = newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}, opts...)
 	t.Setenv("ORYN_AGENT_BIN", omp)
 
 	model := httptest.NewServer(http.HandlerFunc(e.chat))
