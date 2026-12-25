@@ -71,7 +71,7 @@
 - 打印 `not_listening`：服务没有在 `$PORT` 上监听。用 `oryn boxes logs workbench --app wiki` 看服务日志，确认 `command` 能启动并监听 `PORT`。
 - 打印 `uncommitted changes are not deployed; building commit <提交> in a clean worktree`：工作区里有未提交的改动，这次部署的是 `HEAD` 提交，不含这些改动。先提交再部署。
 - 打印 `too_large` 或 `release_too_large`：这台 box 是 0.4.1 之前创建的，或控制面还没升级，release 仍限 512 MiB（解包后 4 GiB）。在 `.oryn/box.yaml` 里改用 `source: false` 加 `artifacts`，只打包构建产物。
-- 打印 `no_space`：这台 box 的磁盘放不下（始终留出 1 GiB）。清理 box，或在 `.oryn/box.yaml` 里改用 `source: false` 加 `artifacts`，只打包构建产物。
+- 打印 `no_space`：这台 box 的磁盘放不下（开始前会按估算留出 1 GiB）。清理 box，或在 `.oryn/box.yaml` 里改用 `source: false` 加 `artifacts`，只打包构建产物。
 
 部署失败时 box 退回上一个 release，不留半成品。
 

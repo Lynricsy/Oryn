@@ -41,7 +41,7 @@ import (
 
 const (
 	boxStateVersion = 1
-	// boxDiskReserve：release 的大小没有固定上限，只要放得下——收包与解包之后，box 的磁盘至少还空着这么多。
+	// boxDiskReserve：release 的大小没有固定上限，只要放得下——收包与解包开始前，按估算给 box 的磁盘留出这么多。
 	boxDiskReserve = 1 << 30
 	// maxBoxJSONBody 是带 env 的请求体（activate、restart）上限：1 MiB 的密钥经 JSON 转义最坏约 6 倍。
 	maxBoxJSONBody = 8 << 20
