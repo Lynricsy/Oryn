@@ -352,7 +352,20 @@ function PageList({ pages }: { pages: Record<string, unknown>[] }): ReactNode {
 						<div className="tv-br-page-main">
 							<div className="tv-br-page-title">{title}</div>
 							{url && url !== title && (
-								<div className="tv-br-page-url">{truncate(url, 140)}</div>
+								<div className="tv-br-page-url">
+									{/^https?:\/\//.test(url) ? (
+										<a
+											className="tv-br-bar-link"
+											href={url}
+											target="_blank"
+											rel="noreferrer noopener"
+										>
+											{url}
+										</a>
+									) : (
+										url
+									)}
+								</div>
 							)}
 						</div>
 						{name && <Badge>{name}</Badge>}

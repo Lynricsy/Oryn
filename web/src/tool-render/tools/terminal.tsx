@@ -116,9 +116,13 @@ function OpenInPanel({ id }: { id?: string }): ReactNode {
 		<button
 			type="button"
 			className="tv-term-open"
+			aria-label={t("toolRender.terminal.viewInPanel")}
+			title={t("toolRender.terminal.viewInPanel")}
 			onClick={() => revealTerminal(id)}
 		>
-			{t("toolRender.terminal.viewInPanel")}
+			<span className="tv-term-open-text">
+				{t("toolRender.terminal.viewInPanel")}
+			</span>
 			<span aria-hidden="true">↗</span>
 		</button>
 	);

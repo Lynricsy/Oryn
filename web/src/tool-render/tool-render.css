@@ -388,6 +388,8 @@
 	line-height: 17px;
 	color: var(--tv-muted);
 	vertical-align: 1px;
+	/* 窄处不把中文标签压成一字一行；带空格的长标签仍可换行 */
+	word-break: keep-all;
 }
 
 .tv-badge--accent {
@@ -2690,9 +2692,8 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 
 .tv-term-title {
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	padding: 4px 0;
+	overflow-wrap: anywhere;
 	font-family: var(--tv-mono);
 	font-size: 12px;
 	color: var(--tv-fg);
@@ -2745,6 +2746,13 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 		color-mix(in oklab, var(--tv-accent) 80%, var(--tv-fg))
 	);
 	cursor: pointer;
+}
+
+/* 手机上只留箭头，位置让给终端名（按钮的读屏名字不变） */
+@media (max-width: 480px) {
+	.tv-term-open-text {
+		display: none;
+	}
 }
 
 .tv-term-open:hover {
@@ -3113,6 +3121,8 @@ button.tv-term-row:hover {
 	padding-right: 0;
 	font-size: 11px;
 	text-align: right;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 /* 反汇编：地址、机器码、指令、符号按内容定宽，整张表在窄卡里横向滚动；当前指令指针所在行高亮 */
@@ -3195,9 +3205,7 @@ button.tv-term-row:hover {
 
 .tv-ida-db-sub .tv-path {
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 	color: var(--tv-faint);
 }
 
@@ -5558,9 +5566,9 @@ button.tv-term-row:hover {
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
-	height: 26px;
-	padding: 0 10px 0 8px;
-	border-radius: 999px;
+	min-height: 26px;
+	padding: 3px 10px 3px 8px;
+	border-radius: 13px;
 	background: var(--tv-inset);
 	box-shadow: inset 0 0 0 1px var(--tv-border);
 	font-size: 12px;
@@ -5593,9 +5601,7 @@ button.tv-term-row:hover {
 .tv-br-url {
 	display: block;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .tv-br-url-host {
@@ -5641,7 +5647,8 @@ button.tv-term-row:hover {
 
 .tv-br-chrome .tv-br-bar {
 	flex: 1;
-	height: 22px;
+	min-height: 22px;
+	padding-block: 1px;
 	background: var(--tv-panel);
 }
 
@@ -5765,9 +5772,7 @@ button.tv-term-row:hover {
 
 .tv-br-page-title,
 .tv-br-page-url {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .tv-br-page-title {
