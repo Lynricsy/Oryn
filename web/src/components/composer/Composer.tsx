@@ -54,6 +54,7 @@ import {
 	composerKey,
 	coreChoices,
 	type StripItem,
+	REPORT_MAX,
 	shownSet,
 	shownSignature,
 	stripItems,
@@ -514,7 +515,11 @@ export const Composer = memo(function Composer({
 	/** 主人接受了一个候选（Tab / → / 点击）：回报这一次展示。 */
 	const reportAccepted = (accepted: string) => {
 		if (!reportable) return;
-		postComposerFeedback(threadId, accepted, shownRef.current);
+		postComposerFeedback(
+			threadId,
+			accepted.slice(0, REPORT_MAX),
+			shownRef.current,
+		);
 		lastShown.current = "";
 	};
 	// 回合结束：这轮的消息已学进习惯，重拉本线程的候选

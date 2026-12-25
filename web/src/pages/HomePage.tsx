@@ -1231,7 +1231,7 @@ export function HomePage(): ReactNode {
 						</div>
 						{/* 与线程页输入坞同一块 D 稿托盘：同一材质（glass-dock）、同样的分行；首页大一档圆角（18px） */}
 						<div
-							className={`home-tray relative isolate col-start-1 row-start-1 ${rise("delay-[120ms]", false)}`}
+							className={`home-tray relative isolate col-start-1 min-w-0 row-start-1 ${rise("delay-[120ms]", false)}`}
 						>
 							{/* 托盘背后的光场：玻璃底下有东西可模糊，居中态也看得出是玻璃；色相随舞台的对象 */}
 							<div aria-hidden className="home-field" />

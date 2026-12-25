@@ -11496,7 +11496,7 @@
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
-		"deleteConfirm": "删除常用语「{{text}}」？",
+		"deleteConfirm": "删除这条常用语？",
 		"errors": {
 			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。"
 		}

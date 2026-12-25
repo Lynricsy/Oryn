@@ -128,7 +128,7 @@ describe("composerGhost", () => {
 });
 
 describe("stripItems", () => {
-	it("常用语全在前、最多 2 个习惯；按归一化键与 Core 候选、灰字、常用语去重", () => {
+	it("全部常用语、最多 2 个习惯排在前 4 位里；按归一化键与 Core 候选、灰字、常用语去重", () => {
 		const items = stripItems({
 			phrases: ["继续", "先跑一下测试", "总结一下", "看 diff", "第五条"],
 			habits: ["继续。", "部署", "Run tests", "回滚"],
@@ -137,10 +137,10 @@ describe("stripItems", () => {
 		expect(items).toEqual([
 			{ text: "继续", kind: "phrase" },
 			{ text: "先跑一下测试", kind: "phrase" },
-			{ text: "看 diff", kind: "phrase" },
-			{ text: "第五条", kind: "phrase" },
 			{ text: "Run tests", kind: "habit" },
 			{ text: "回滚", kind: "habit" },
+			{ text: "看 diff", kind: "phrase" },
+			{ text: "第五条", kind: "phrase" },
 		]);
 	});
 });

@@ -93,7 +93,8 @@ function dedupe(texts: Iterable<string>, exclude: Set<string>): string[] {
 	return out;
 }
 
-/** 小条里习惯的上限。 */
+/** 习惯排在第几个之前、最多几条：常用语再多，习惯也不会被挤到看不见的地方而算成「没选」。 */
+const STRIP_LEAD = 4;
 export const STRIP_HABITS = 2;
 
 export interface StripItem {
@@ -102,7 +103,7 @@ export interface StripItem {
 }
 
 /**
- * 小条：常用语全部在前（主人置顶）、习惯至多 2 个在后；跟 `exclude`（Core 候选、当前灰字）按归一化键去重。
+ * 小条：全部常用语按主人排的顺序，习惯至多 2 个、占第 4 位及之前；跟 `exclude`（Core 候选、当前灰字）按归一化键去重。
  */
 export function stripItems(input: {
 	phrases: readonly string[];
@@ -114,10 +115,12 @@ export function stripItems(input: {
 	// 习惯与常用语也互相去重（常用语优先）
 	for (const p of phrases) seen.add(composerKey(p));
 	const habits = dedupe(input.habits, seen).slice(0, STRIP_HABITS);
-	return [
-		...phrases.map((text) => ({ text, kind: "phrase" as const })),
-		...habits.map((text) => ({ text, kind: "habit" as const })),
-	];
+	const items = phrases.map((text): StripItem => ({ text, kind: "phrase" }));
+	return items.toSpliced(
+		STRIP_LEAD - habits.length,
+		0,
+		...habits.map((text): StripItem => ({ text, kind: "habit" })),
+	);
 }
 
 /** 本地前缀补全至少要打这么多个字符（太短时匹配面太宽，灰字乱跳）。 */
@@ -181,16 +184,20 @@ export function composerGhost(input: ComposerGhostInput): ComposerGhostView {
 	};
 }
 
+/** 上报的文字最长多少字：超过的不会是习惯。 */
+export const REPORT_MAX = 500;
+
 /** 一次展示的候选（灰字在前，再是小条里的习惯；常用语不计数，不报），按归一化键去重；供 `shown` / `feedback` 上报。 */
 export function shownSet(
 	ghost: string | null,
 	strip: readonly StripItem[],
 ): string[] {
+	// 服务端一条最多收 2000 字节；只给习惯计数，而习惯都是短句
 	return dedupe(
 		[
 			...(ghost === null ? [] : [ghost]),
 			...strip.flatMap((s) => (s.kind === "habit" ? [s.text] : [])),
-		],
+		].filter((s) => s.length <= REPORT_MAX),
 		new Set(),
 	);
 }

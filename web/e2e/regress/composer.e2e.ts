@@ -377,3 +377,33 @@ test("附件名不被移除按钮挡住；折叠的粘贴与前面的字隔开",
 	});
 	await expect(box(page)).toHaveValue(/^前文 \S/);
 });
+
+test("存了很多条长常用语：首页与线程的输入框不被撑出屏幕，小条里都能找到", async ({
+	page,
+}) => {
+	await open(page, "/");
+	const prompt = page.getByRole("textbox", { name: "提示词" });
+	await prompt.waitFor();
+	await page.evaluate(async () => {
+		for (let i = 1; i <= 15; i++)
+			await fetch("/api/v1/composer/phrases", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					text: `第 ${i} 条：${"改完先跑相关测试，再写更新日志。".repeat(20)}`,
+				}),
+			});
+	});
+	const chips = page.getByTestId("composer-suggestions");
+	const last = chips.getByRole("button", { name: /第 15 条/ });
+	const width = page.viewportSize()?.width ?? 0;
+	for (const path of ["/", `/t/${T1}`]) {
+		await goTo(page, path);
+		await expect(last).toHaveCount(1);
+		await expect(send(page)).toBeInViewport({ ratio: 1 });
+		const strip = await chips.boundingBox();
+		expect((strip?.x ?? 0) + (strip?.width ?? 0)).toBeLessThanOrEqual(width);
+		await last.scrollIntoViewIfNeeded();
+		await expect(last).toBeInViewport();
+	}
+});

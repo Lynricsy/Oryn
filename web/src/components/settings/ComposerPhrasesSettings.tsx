@@ -169,7 +169,8 @@ function PhrasesGroup(): ReactNode {
 	const remove = async (p: ComposerPhrase) => {
 		if (
 			!(await confirmAction({
-				title: t("composerSettings.deleteConfirm", { text: p.text }),
+				title: t("composerSettings.deleteConfirm"),
+				body: p.text,
 				action: t("common.delete"),
 				danger: true,
 			}))
