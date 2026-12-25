@@ -27,18 +27,19 @@ import {
 	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments";
-import {
-	ChromeLead,
-	useChromeSides,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { useChromeSides } from "../components/layout/WindowControls";
+import { CompactHeader } from "../components/thread/CompactHeader";
+import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import {
 	SubagentLoadFailed,
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
 import { SubagentSteers } from "../components/thread/SubagentSteers";
-import { HEADER_VEIL } from "../components/thread/ThreadHeader";
+import {
+	COMPACT_HEADER_VEIL,
+	HEADER_VEIL,
+} from "../components/thread/ThreadHeader";
 import {
 	AgentAvatar,
 	agentStateLabel,
@@ -55,7 +56,8 @@ import {
 } from "../components/transcript/SubagentReadout";
 import { Transcript } from "../components/transcript/Transcript";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
-import { Badge, Sheet } from "../components/ui/data";
+import { Badge, Sheet, TitleGlyph } from "../components/ui/data";
+import { ROUND_GLASS } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { ModelLogo } from "../components/ui/ModelLogo";
 import {
@@ -104,8 +106,12 @@ import {
 	buildTranscriptHistory,
 	type TranscriptItem,
 } from "../state/transcript";
-import { uiStore, useSidebarShown, useUi } from "../state/ui";
-import { DC_DOCK_BOTTOM, DC_SHEET_RIGHT } from "./ThreadPage";
+import { uiStore, useSidebarShown } from "../state/ui";
+import {
+	DC_DOCK_BOTTOM,
+	DC_SHEET_RIGHT,
+	type ScreenHeaderLayout,
+} from "./ThreadPage";
 
 const noop = () => undefined;
 const NO_TOOLS = {};
@@ -258,6 +264,8 @@ function SubagentScreen({
 	// 窄屏页面铺到状态栏下面：页头让出顶部安全区（同线程页）
 	const bleed = !expanded;
 	const bleedTop = bleed ? safeTop : 0;
+	const compact = bp === "compact";
+	const veil = compact ? COMPACT_HEADER_VEIL : HEADER_VEIL;
 	const rootRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const main = rootRef.current?.closest("main");
@@ -330,7 +338,7 @@ function SubagentScreen({
 						) : items.length > 0 ? (
 							<Transcript
 								items={items}
-								insetTop={HEADER_VEIL + bleedTop}
+								insetTop={veil + bleedTop}
 								insetBottom={dockH + 16}
 							/>
 						) : (
@@ -364,16 +372,21 @@ function SubagentScreen({
 						subagents={session.children}
 						controllable={session.controllable}
 						act={act}
-						sidebarToggle={!expanded}
-						safeTop={bleedTop}
-						chromeLeft={!sidebarShown}
+						compact={compact}
+						layout={{
+							sidebarToggle: !expanded,
+							veil,
+							safeTop: bleedTop,
+							chromeLeft: !sidebarShown,
+							chromeRight: true,
+						}}
 						onCancel={cancel}
 					/>
 				</div>
 				{conn !== "open" && (
 					<div
 						className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
-						style={{ top: HEADER_VEIL + bleedTop - 8 }}
+						style={{ top: veil + bleedTop - 8 }}
 					>
 						<div className="glass flex items-center gap-2 rounded-full px-3 py-1 text-muted text-xs">
 							<Spinner size={11} />
@@ -479,8 +492,8 @@ function SubagentStrip({
 }
 
 /**
- * 页头（渐进模糊纱，同线程页的宽页头）：侧栏开关、回到所属线程、上级子 agent、本子 agent 的状态头像与标题，
- * 更多菜单里是停止 / 复活 / 终止与下级子 agent。
+ * 页头：宽屏是同线程页的面包屑（所属线程 / 上级子 agent / 本子 agent 的状态头像与标题），更多菜单里是停止 / 复活 / 终止与
+ * 下级子 agent；手机是同线程页的三件玻璃，右边圆钮回到所属线程，操作与上下级都在标题菜单里。
  */
 function SubagentHeader({
 	threadId,
@@ -493,9 +506,8 @@ function SubagentHeader({
 	subagents,
 	controllable,
 	act,
-	sidebarToggle,
-	safeTop,
-	chromeLeft,
+	compact,
+	layout,
 	onCancel,
 }: {
 	threadId: string;
@@ -509,18 +521,21 @@ function SubagentHeader({
 	subagents: readonly SubagentNode[];
 	controllable: boolean;
 	act: (frame: OmpCommand) => Promise<boolean>;
-	sidebarToggle: boolean;
-	safeTop: number;
-	chromeLeft: boolean;
+	compact: boolean;
+	layout: ScreenHeaderLayout;
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
-	const threadTitle = useIndex((s) => s.threads[threadId]?.title) ?? "";
+	const threadCard = parseTitleCard(
+		useIndex((s) => s.threads[threadId]?.title) ?? "",
+	);
+	const threadTitle = threadCard.text || t("thread.untitled");
 	const threadPath = useWorkThreadPath(threadId);
+	const parentPath =
+		parent && subagentPath(threadPath, parent.row.id, parent.row.file);
 	const title = description ?? subagentName(id);
-	const items: MenuItem[] = [
+	const controls: MenuItem[] = [
 		{
 			key: "cancel",
 			icon: "xCircle",
@@ -544,16 +559,18 @@ function SubagentHeader({
 			onSelect: () => void act({ type: "abort_subagent", agentId: id }),
 		},
 	];
+	const childItems: MenuItem[] = [];
 	if (subagents.length > 0)
-		items.push({
+		childItems.push({
 			key: "children",
 			icon: "tree",
 			label: t("subagent.children", { n: subagents.length }),
-			children: subagents.map(({ row }) => {
+			children: subagents.map(({ row }, i) => {
 				const rowState = subagentVisualState(row);
 				const name = subagentName(row.id);
 				return {
-					key: row.key,
+					// 原生菜单的 id 有长度限制，存档路径放不下
+					key: String(i),
 					leading: (
 						<AgentAvatar
 							agent={row.agent ?? ""}
@@ -567,100 +584,148 @@ function SubagentHeader({
 				};
 			}),
 		});
-	return (
-		<header
-			data-window-drag=""
-			className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-1.5 px-2 sm:px-3"
-			style={
-				safeTop > 0 ? { height: 48 + safeTop, paddingTop: safeTop } : undefined
-			}
-		>
-			<div
-				aria-hidden
-				className="veil"
-				data-band={safeTop > 0 ? "" : undefined}
-				style={{ height: HEADER_VEIL + safeTop }}
-			>
-				<i />
-				<i />
-				<i />
-			</div>
-			<ChromeLead show={chromeLeft} />
-			{(sidebarToggle || sidebarCollapsed) && (
-				<IconButton
-					icon={sidebarToggle ? "menu" : "sidebar"}
-					label={t("nav.sidebar")}
-					data-sidebar-toggle=""
-					onClick={() => uiStore.getState().toggleSidebar()}
-				/>
-			)}
-			<nav
-				aria-label={t("subagent.hierarchy")}
-				className="flex min-w-0 flex-1 items-center gap-1.5 text-sm"
-			>
-				{/* 回到所属线程：窄页头只留返回箭头 */}
-				<Link
-					to={threadPath}
-					data-testid="subagent-thread"
-					title={threadTitle}
-					className="inline-flex h-8 min-w-0 shrink items-center gap-1 rounded-md px-1.5 text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-				>
-					<Icon name="chevronLeft" size={14} aria-hidden className="shrink-0" />
-					<span className="hidden max-w-48 truncate @lg/header:inline">
-						{parseTitleCard(threadTitle).text}
-					</span>
-				</Link>
-				{parent && (
-					<>
-						<Link
-							to={subagentPath(threadPath, parent.row.id, parent.row.file)}
-							title={t("subagent.parent")}
-							className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
-						>
-							{subagentName(parent.row.id)}
-						</Link>
-						<span aria-hidden className="hidden text-ghost @xl/header:inline">
-							/
-						</span>
-					</>
-				)}
-				<AgentAvatar
-					agent={agent ?? ""}
-					state={state}
-					size={20}
-					title={
-						agentStateLabel(t, state, archiveReason) ??
-						agent ??
-						t("subagent.title")
-					}
-				/>
-				<h1
-					className="min-w-0 truncate font-medium text-fg text-sm"
-					title={`${agent ?? t("subagent.title")} · ${id}`}
-				>
-					{title}
-				</h1>
-				{agent && (
-					<span className="hidden shrink-0 @md/header:inline-flex">
-						<Badge>{agent}</Badge>
-					</span>
-				)}
-			</nav>
-			<Menu
-				items={items}
-				trigger={(p) => (
-					<button
-						type="button"
-						aria-label={t("thread.moreActions")}
-						className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-						{...p}
+	const stateLabel = agentStateLabel(t, state, archiveReason);
+	const avatar = (size: number) => (
+		<AgentAvatar
+			agent={agent ?? ""}
+			state={state}
+			size={size}
+			title={stateLabel ?? agent ?? t("subagent.title")}
+		/>
+	);
+	if (compact)
+		return (
+			<CompactHeader
+				id={threadId}
+				testId="subagent-header"
+				titleTestId="subagent-title"
+				veil={layout.veil}
+				safeTop={layout.safeTop}
+				chromeLeft={layout.chromeLeft}
+				chromeRight={layout.chromeRight}
+				title={title}
+				glyph={avatar(18)}
+				meta={[
+					<span key="thread" className="inline-flex min-w-0 items-center gap-1">
+						<Icon name="branch" size={11} className="shrink-0 opacity-80" />
+						<span className="truncate">{threadTitle}</span>
+					</span>,
+					...(agent
+						? [
+								<span
+									key="agent"
+									className="inline-flex shrink-0 items-center gap-1"
+								>
+									<span className="max-w-24 truncate">{agent}</span>
+								</span>,
+							]
+						: []),
+				]}
+				quick={controls}
+				status={[
+					{
+						key: "thread",
+						icon: "reply",
+						label: t("subagent.backToThread"),
+						sub: threadTitle,
+						native: { sub: { text: threadTitle } },
+						onSelect: () => navigate(threadPath),
+					},
+					...(parent && parentPath
+						? [
+								{
+									key: "parent",
+									icon: "tree" as const,
+									label: t("subagent.parent"),
+									sub: subagentName(parent.row.id),
+									native: { sub: { text: subagentName(parent.row.id) } },
+									onSelect: () => navigate(parentPath),
+								},
+							]
+						: []),
+				]}
+				groups={[childItems]}
+				native={() => ({
+					meta: [
+						{ text: threadTitle, icon: { symbol: "arrow.triangle.branch" } },
+						...(agent ? [{ text: agent }] : []),
+						// 原生胶囊画不了头像外圈的状态，写成文字；存档的说明在输入坞里
+						...(stateLabel && state !== "archived"
+							? [{ text: stateLabel }]
+							: []),
+					],
+				})}
+				trailing={
+					<Link
+						to={threadPath}
+						data-testid="subagent-thread"
+						aria-label={t("subagent.backToThread")}
+						title={threadTitle}
+						className={ROUND_GLASS}
 					>
-						<Icon name="more" size={16} />
-					</button>
-				)}
+						<Icon name="reply" size={19} />
+					</Link>
+				}
 			/>
-			<WindowControls side="right" className="ml-1" />
-		</header>
+		);
+	return (
+		<CoordinatorHeader
+			layout={layout}
+			title={
+				<nav
+					aria-label={t("subagent.hierarchy")}
+					className="flex min-w-0 flex-1 items-center gap-1.5 text-sm"
+				>
+					{/* 面包屑与线程页同一种写法：所属线程 / 上级 / 本子 agent */}
+					<Link
+						to={threadPath}
+						data-testid="subagent-thread"
+						title={threadTitle}
+						className="inline-flex h-8 min-w-0 shrink items-center gap-2 text-muted hover:text-fg"
+					>
+						{threadCard.icon && <TitleGlyph icon={threadCard.icon} size={18} />}
+						<span className="max-w-48 truncate">{threadTitle}</span>
+					</Link>
+					<span aria-hidden className="text-ghost">
+						/
+					</span>
+					{parent && parentPath && (
+						<>
+							<Link
+								to={parentPath}
+								title={t("subagent.parent")}
+								className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
+							>
+								{subagentName(parent.row.id)}
+							</Link>
+							<span aria-hidden className="hidden text-ghost @xl/header:inline">
+								/
+							</span>
+						</>
+					)}
+					{avatar(20)}
+					<h1
+						className="min-w-0 truncate font-semibold text-fg text-sm tracking-tight"
+						title={`${agent ?? t("subagent.title")} · ${id}`}
+					>
+						{title}
+					</h1>
+					{agent && (
+						<span className="hidden shrink-0 @md/header:inline-flex">
+							<Badge>{agent}</Badge>
+						</span>
+					)}
+				</nav>
+			}
+			actions={
+				<Menu
+					items={[...controls, ...childItems]}
+					trigger={(p) => (
+						<IconButton icon="more" label={t("thread.moreActions")} {...p} />
+					)}
+				/>
+			}
+		/>
 	);
 }
 

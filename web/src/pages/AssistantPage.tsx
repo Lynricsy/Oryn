@@ -37,7 +37,6 @@ import { BotBranchHeader } from "../components/assistant/BotBranchHeader";
 import {
 	BotHeroHeader,
 	HERO,
-	HeroNativeContext,
 	HeroPickerContext,
 	type HeroSide,
 	HeroSideContext,
@@ -61,6 +60,7 @@ import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { useIntentKey } from "../lib/intent";
+import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
@@ -392,11 +392,11 @@ function MainlineLayout({
 					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
-					<HeroNativeContext.Provider value={!away}>
+					<NativeHeaderContext.Provider value={!away}>
 						{screen(
 							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
 						)}
-					</HeroNativeContext.Provider>
+					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
 					<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
 				</div>
@@ -416,14 +416,14 @@ function MainlineLayout({
 								<div className="relative z-10 shrink-0">
 									{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
 									<HeroPickerContext.Provider value={false}>
-										<HeroNativeContext.Provider value={away}>
+										<NativeHeaderContext.Provider value={away}>
 											{header({
 												sidebarToggle: true,
 												veil: HERO.compact.veil,
 												chromeLeft,
 												chromeRight: true,
 											})}
-										</HeroNativeContext.Provider>
+										</NativeHeaderContext.Provider>
 									</HeroPickerContext.Provider>
 								</div>
 							)}

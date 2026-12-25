@@ -215,6 +215,7 @@ export const ModeStrip = memo(function ModeStrip({
 			on: vibe ?? false,
 			icon: "bolt",
 			label: t("mode.vibe"),
+			title: t("mode.vibeHint"),
 			onClick: () =>
 				void run({ type: "set_vibe_mode", enabled: !(vibe ?? false) }),
 		},
@@ -250,6 +251,7 @@ export const ModeStrip = memo(function ModeStrip({
 			on: state?.prewalkArmed ?? false,
 			icon: "clock",
 			label: t("mode.prewalk"),
+			title: t("mode.prewalkHint"),
 			onClick: () =>
 				void run({
 					type: "set_prewalk",

@@ -3,7 +3,7 @@
  * D 分组列表：每条一行（名称 + 提示词首行），行尾悬停出现上移 / 下移，⋯ 里编辑 / 删除（删除先经应用内确认
  * `confirmAction`）；新增与编辑在对话框里填（关闭规则见 `lib/dialog-draft.ts`）。每次改动都整体 PUT（`saveSelectionActions`，成功后写回查询缓存，
  * 菜单读的副本由 AppShell 的 `useSelectionActionsSync` 跟上）。
- * 上限 12 条、名称 ≤ 24 字、提示词 ≤ 2000 字，与服务端校验一致。
+ * 名称 ≤ 24 字、提示词 ≤ 2000 字，与服务端校验一致。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
@@ -27,7 +27,6 @@ import {
 } from "../ui/primitives";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
 
-const MAX_ACTIONS = 12;
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 /** 8 位 `[a-z0-9]` 的新 id，避开已有的。 */
@@ -54,7 +53,6 @@ export default function SelectionActionsSettings(): ReactNode {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const [draft, setDraft] = useState<Draft | null>(null);
-	const full = actions.length >= MAX_ACTIONS;
 
 	/** 在服务端最新的列表上改；成功返回 true，失败把错误交给 `fail`。 */
 	const save = async (
@@ -116,7 +114,6 @@ export default function SelectionActionsSettings(): ReactNode {
 		<Group
 			id="selection-actions"
 			title={t("selectionActions.title")}
-			meta={full ? t("selectionActions.limit") : undefined}
 			action={
 				<>
 					{pending && <Spinner />}
@@ -124,8 +121,7 @@ export default function SelectionActionsSettings(): ReactNode {
 						size="sm"
 						icon="plus"
 						pending={pending}
-						disabled={full || !q.data}
-						disabledReason={full ? t("selectionActions.limit") : undefined}
+						disabled={!q.data}
 						onClick={() => setDraft({ id: null, name: "", prompt: "" })}
 					>
 						{t("selectionActions.add")}

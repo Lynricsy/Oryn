@@ -16,23 +16,17 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// MaxPhrases 是常用语条数上限。
-const MaxPhrases = 50
-
 var (
 	// ErrNotFound：常用语不存在。
 	ErrNotFound = errors.New("常用语不存在")
 	// ErrDuplicate：已有归一化键相同的常用语（忽略大小写、空白与首尾标点）。
 	ErrDuplicate = errors.New("已有相同的常用语")
-	// ErrTooMany：常用语已到上限。
-	ErrTooMany = fmt.Errorf("常用语最多 %d 条", MaxPhrases)
 	// ErrNoOwner：尚未初始化所有者，设置无处可写。
 	ErrNoOwner = errors.New("尚未初始化所有者")
 	// ErrThreadNotFound：按线程算 scope 时线程不存在。
@@ -159,14 +153,11 @@ func boolInt(b bool) int64 {
 
 // ---------- 常用语 ----------
 
-// cleanPhrase 校验常用语：去首尾空白后 1..MaxTextRunes 个字符、不含换行以外的控制字符、归一化键非空。返回原文与键。
+// cleanPhrase 校验常用语：去首尾空白后不为空、不含换行以外的控制字符、归一化键非空。返回原文与键。
 func cleanPhrase(text string) (string, string, error) {
 	t := strings.TrimSpace(text)
 	if t == "" {
 		return "", "", invalid("常用语不能为空")
-	}
-	if n := utf8.RuneCountInString(t); n > MaxTextRunes {
-		return "", "", invalid("常用语最长 %d 个字符（现为 %d）", MaxTextRunes, n)
 	}
 	if strings.ContainsFunc(t, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) {
 		return "", "", invalid("常用语不能含控制字符")
@@ -183,7 +174,7 @@ func (s *Service) Phrases(ctx context.Context) ([]db.ComposerPhrase, error) {
 	return s.st.Q.ListComposerPhrases(ctx)
 }
 
-// CreatePhrase 在末尾追加一条常用语。已满 → ErrTooMany；与已有的重复 → ErrDuplicate。
+// CreatePhrase 在末尾追加一条常用语。与已有的重复 → ErrDuplicate。
 func (s *Service) CreatePhrase(ctx context.Context, text string) (db.ComposerPhrase, error) {
 	t, k, err := cleanPhrase(text)
 	if err != nil {
@@ -191,17 +182,11 @@ func (s *Service) CreatePhrase(ctx context.Context, text string) (db.ComposerPhr
 	}
 	var out db.ComposerPhrase
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		n, err := q.CountComposerPhrases(ctx)
-		if err != nil {
-			return err
-		}
-		if n >= MaxPhrases {
-			return ErrTooMany
-		}
 		if err := checkPhraseKey(ctx, q, k, ""); err != nil {
 			return err
 		}
-		out, err = q.InsertComposerPhrase(ctx, db.InsertComposerPhraseParams{ID: ids.New("phr"), Text: t, Key: k, Now: s.now()})
+		p, err := q.InsertComposerPhrase(ctx, db.InsertComposerPhraseParams{ID: ids.New("phr"), Text: t, Key: k, Now: s.now()})
+		out = p
 		return uniqueAsDuplicate(err)
 	})
 	if err != nil {
