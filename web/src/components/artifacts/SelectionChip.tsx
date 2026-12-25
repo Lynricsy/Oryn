@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ArtifactSelectionRef } from "../../lib/artifacts/prompt";
 import { Icon } from "../ui/icons";
+import { IconButton } from "../ui/primitives";
 import { anchorLabel, locLabel } from "./anchors";
 
 export function SelectionChip({
@@ -46,15 +47,12 @@ export function SelectionChip({
 						</code>
 					)}
 				</p>
-				<button
-					type="button"
-					aria-label={t("artifacts.selection.remove")}
-					title={t("artifacts.selection.remove")}
-					className="inline-grid h-6 w-6 shrink-0 place-items-center rounded-md text-faint transition-colors hover:bg-hover hover:text-fg"
+				<IconButton
+					icon="close"
+					box="xs"
+					label={t("artifacts.selection.remove")}
 					onClick={onRemove}
-				>
-					<Icon name="close" size={12} />
-				</button>
+				/>
 			</div>
 		</div>
 	);

@@ -264,7 +264,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListSpaces, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
-		ToolListFiles, ToolReadFile, ToolShareThreadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
+		ToolListFiles, ToolReadFile, ToolShareThreadFile, ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
 	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments,
 		ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多 artifact 的三个只读工具与待办工具")
@@ -312,7 +312,7 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	}
 	spaceOnly := []string{
 		ToolReadThreadActivity, ToolGetThreadStatus, // #243
-		ToolListModels, ToolListSpaces, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+		ToolListModels, ToolListSpaces, ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
 		ToolAbortThread, // #280
 	}
 	unbound := append([]string{
@@ -366,7 +366,14 @@ func TestAbortThreadReportsWaiting(t *testing.T) {
 		assert.EqualValues(t, 1, res["waiting"], who)
 		assert.Contains(t, res["note"], "Only the owner can take them back", who)
 	}
+	// 这时再发一条：受理了，但还没交给 agent
+	res := details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+id+`","message":"补充一句"}`, true))
+	assert.Equal(t, true, res["ok"])
+	assert.EqualValues(t, 2, res["waiting"])
+	assert.Contains(t, res["note"], "do not send this message again")
 	e.orbs.Hold(false)
 	e.orbs.Release(*e.row(id).OrbID)
 	require.Eventually(t, func() bool { r := e.row(id); return r.State == threads.StateIdle && r.LeafEntryID != nil }, 30*time.Second, 20*time.Millisecond)
+	res = details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+id+`","message":"再来一条"}`, true))
+	assert.NotContains(t, res, "waiting", "已经交给 agent")
 }

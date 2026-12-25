@@ -15,18 +15,15 @@ import {
 	lastDeployedApp,
 } from "../components/boxes/box-model";
 import { NewBoxDialog } from "../components/boxes/NewBoxDialog";
+import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
 } from "../components/layout/WindowControls";
 import { Callout, ListRow, Sheet, StatusDot } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
-import {
-	Button,
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../components/ui/primitives";
+import { Button, IconButton } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { formatRelative } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
@@ -44,20 +41,19 @@ export function BoxesPage(): ReactNode {
 	const noUrl = list.some((b) => b.apps.some((a) => !a.url));
 
 	let body: ReactNode;
-	if (boxes.isPending)
-		body = (
-			<div className="flex justify-center pt-[12vh]">
-				<Spinner size={20} />
+	if (!boxes.data)
+		body = boxes.isPending && (
+			<div className={PAGE_LIST}>
+				<Skeleton variant="rows" count={5} />
 			</div>
 		);
-	else if (boxes.isError) body = <ErrorText error={boxes.error} />;
 	else if (list.length === 0)
 		body = (
 			<BoxesHero wide={bp === "expanded"} onCreate={() => setCreating(true)} />
 		);
 	else
 		body = (
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+			<div className={`${PAGE_LIST} flex flex-col gap-8`}>
 				{noUrl && <Callout tone="warn">{t("boxes.noUrl")}</Callout>}
 				<section>
 					<h2 className="mb-2 px-2 font-medium text-faint text-xs">
@@ -111,13 +107,12 @@ export function BoxesPage(): ReactNode {
 					<h2 className="mb-2 px-2 font-medium text-faint text-xs">
 						{t("boxes.list.recent")}
 					</h2>
-					{activity.isPending ? (
-						<Spinner />
-					) : activity.isError ? (
-						<ErrorText error={activity.error} />
-					) : (
-						<BoxActivityList items={activity.data.items} showBox />
-					)}
+					<QueryState
+						query={activity}
+						skeleton={<Skeleton variant="rows" count={3} />}
+					>
+						{(data) => <BoxActivityList items={data.items} showBox />}
+					</QueryState>
 				</section>
 			</div>
 		);
@@ -155,8 +150,9 @@ export function BoxesPage(): ReactNode {
 			</header>
 			<div
 				data-testid="boxes-scroll"
-				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 			>
+				<LoadError query={boxes} />
 				{body}
 			</div>
 			{creating && <NewBoxDialog onClose={() => setCreating(false)} />}

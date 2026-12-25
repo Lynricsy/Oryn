@@ -2140,7 +2140,6 @@ async function R16() {
 	const mk = async (mode: string) => {
 		const s = await apiJson<Share>("POST", `/api/v1/threads/${tid}/shares`, {
 			mode,
-			acknowledgeFindings: true,
 		});
 		createdShares.add(s.id);
 		note(`${mode} 分享 ${s.slug}（${s.id}）`);

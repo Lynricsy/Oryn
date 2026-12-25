@@ -21,6 +21,7 @@ import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
 import { parseTitleCard } from "../../lib/title";
 import { deleteThread, patchThread } from "../../state/actions";
+import { archiveThread } from "../../state/archive";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
@@ -163,7 +164,7 @@ export function threadRowGroups(
 						: thread.worktree
 							? () =>
 									dialogStore.setState({ dialog: { kind: "archive", thread } })
-							: run(() => patchThread(id, { archived: true })),
+							: run(() => archiveThread(t, id)),
 				},
 			],
 		},
@@ -190,7 +191,7 @@ export function threadRowGroups(
 				},
 				{
 					key: "color",
-					icon: "target",
+					icon: "palette",
 					label: t("thread.color"),
 					children: [...THREAD_COLORS, "none" as const].map((c) => ({
 						key: c,
@@ -229,7 +230,10 @@ export function threadRowGroups(
 					onSelect: async () => {
 						if (
 							!(await confirmAction({
-								title: t("thread.deleteConfirm"),
+								title: t("thread.deleteConfirm", {
+									title:
+										parseTitleCard(thread.title).text || t("thread.untitled"),
+								}),
 								body: t(
 									threadOrbNow(id)?.missing
 										? "thread.deleteConfirmBodyMissing"
@@ -331,7 +335,11 @@ export function assistantRowGroups(
 					onSelect: async () => {
 						if (
 							!(await confirmAction({
-								title: t("assistantPane.deleteConfirm"),
+								title: t("assistantPane.deleteConfirm", {
+									title:
+										parseTitleCard(thread.title).text ||
+										t("assistant.untitled"),
+								}),
 								body: t("assistantPane.deleteConfirmBody"),
 								action: t("common.delete"),
 								danger: true,

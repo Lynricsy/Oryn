@@ -125,6 +125,20 @@ func (q *Queries) ListOrbResizesByState(ctx context.Context, state string) ([]Or
 	return items, nil
 }
 
+const orbResizeInFlight = `-- name: OrbResizeInFlight :one
+SELECT CAST(EXISTS (SELECT 1 FROM orb_resizes r WHERE r.orb_id = ?1 AND r.state = 'applying')
+    OR EXISTS (SELECT 1 FROM jobs j WHERE j.orb_id = ?1 AND j.op = 'resize' AND j.state IN ('queued', 'claimed')) AS BOOLEAN) AS in_flight
+`
+
+// The approved size change of an orb has no recorded result yet, or a provider job is still working on its size
+// (a restore has no state of its own; after a control-plane restart its job is the only trace).
+func (q *Queries) OrbResizeInFlight(ctx context.Context, orbID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, orbResizeInFlight, orbID)
+	var in_flight bool
+	err := row.Scan(&in_flight)
+	return in_flight, err
+}
+
 const setOrbResizeBase = `-- name: SetOrbResizeBase :exec
 UPDATE orb_resizes SET from_type = ?1 WHERE id = ?2
 `

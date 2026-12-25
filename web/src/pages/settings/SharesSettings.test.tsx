@@ -1,4 +1,4 @@
-/** 设置 → 分享与 Artifacts 的公开线程与文件两组；都为空时只有一组空态；撤销与撤回经 ⋯ 菜单并先确认。 */
+/** 设置 → 分享与公开 的公开线程与文件两组；都为空时只有一组空态；撤销与撤回经 ⋯ 菜单并先确认。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	fireEvent,
@@ -33,6 +33,7 @@ const SHARE: ThreadShare = {
 		recordedFrom: 0,
 		oldContent: false,
 		lostKeys: 0,
+		needsConfirm: false,
 	},
 };
 const FILE: PublishedFile = {

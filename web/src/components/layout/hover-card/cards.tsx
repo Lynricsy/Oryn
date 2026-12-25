@@ -3,6 +3,7 @@
  * 头部（徽标 + 名称 + 状态一行，底下一层取自条目颜色的柔光）→ 此刻最要紧的一段话 → 事实表 / 状态条 / 最近的线程 → 页脚时间。
  *
  * 数据只读侧栏已经在用的索引与查询缓存，按 id 实时订阅；条目已不存在时不渲染。没有值的事实整行不出，不写占位。
+ * 例外是用量（`usage.tsx`）与 orb 占用（`orb.tsx`）：侧栏没有这份数据，卡片弹出时才取。
  */
 import type { TFunction } from "i18next";
 import {
@@ -56,7 +57,10 @@ import { Floating } from "../../ui/Floating";
 import { Icon, type IconName } from "../../ui/icons";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { ThreadStateIcon, threadStateLabel } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
+import { OrbLoad, OrbTotals, useCardOrbs } from "./orb";
 import { type HoverTarget, hoverTargetOf } from "./target";
+import { ThreadUsage, WeekUsage } from "./usage";
 
 type Project = Schemas["Project"];
 
@@ -286,7 +290,7 @@ function ThreadDigest({
 	const { t } = useTranslation();
 	const now = useSharedClock(60_000);
 	if (threads.length === 0)
-		return <p className="m-0 text-faint text-xs">{t("hoverCard.noThreads")}</p>;
+		return <EmptyLine>{t("hoverCard.noThreads")}</EmptyLine>;
 	const counts = STATE_FILL.map(([state, fill]) => ({
 		state,
 		fill,
@@ -465,7 +469,15 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 					},
 					!!space && {
 						label: t("hoverCard.space"),
-						value: <Line mark={<LineIcon name="target" />}>{space.name}</Line>,
+						value: (
+							<Line
+								mark={
+									<ProjectBadge name={space.name} icon={space.icon} size={14} />
+								}
+							>
+								{space.name}
+							</Line>
+						),
 					},
 					!!thread.originBotId && {
 						label: t("hoverCard.origin"),
@@ -491,6 +503,14 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 								)}
 							</Line>
 						),
+					},
+					{
+						label: t("hoverCard.usage"),
+						value: <ThreadUsage id={id} since={thread.createdAt} />,
+					},
+					!!thread.orbId && {
+						label: t("panel.orb"),
+						value: <OrbLoad orbId={thread.orbId} threadId={id} />,
 					},
 					!!thread.worktree && {
 						label: t("hoverCard.branch"),
@@ -700,6 +720,7 @@ function ProjectCard({ id, ...surface }: CardProps): ReactNode {
 	const { t } = useTranslation();
 	const project = useProject(id);
 	const threads = useWorkThreads((th) => th.projectId === id);
+	const orbs = useCardOrbs((o) => o.projectId === id);
 	if (!project) return null;
 	const open = threads.flatMap((th) =>
 		(th.pulls ?? []).filter((p) => p.state === "open"),
@@ -761,9 +782,14 @@ function ProjectCard({ id, ...surface }: CardProps): ReactNode {
 							</span>
 						),
 					},
+					orbs.length > 0 && {
+						label: t("panel.orb"),
+						value: <OrbTotals orbs={orbs} />,
+					},
 				]}
 			/>
 			<ThreadDigest title={t("hoverCard.recent")} threads={threads} />
+			<WeekUsage title={t("hoverCard.usageWeek")} project={id} />
 		</CardFrame>
 	);
 }
@@ -775,6 +801,9 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 	const chat = useIndex((s) => (space ? s.threads[space.threadId] : undefined));
 	const asking = useOwnerQuestions().filter((q) => q.spaceId === id).length;
 	const threads = useWorkThreads((th) => th.spaceId === id);
+	const orbs = useCardOrbs(
+		(o) => o.id === chat?.orbId || threads.some((th) => th.orbId === o.id),
+	);
 	if (!space) return null;
 	const latest = Math.max(
 		threads[0] ? activityOf(threads[0]) : 0,
@@ -784,11 +813,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 		<CardFrame
 			{...surface}
 			hue={nameHue(space.name)}
-			mark={
-				<MarkTile>
-					<Icon name="target" size={18} aria-hidden />
-				</MarkTile>
-			}
+			mark={<ProjectBadge name={space.name} icon={space.icon} size={32} />}
 			title={space.name}
 			meta={
 				<>
@@ -815,7 +840,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 			{space.goal ? (
 				<Note>{space.goal}</Note>
 			) : (
-				<p className="m-0 text-faint text-xs">{t("hoverCard.noGoal")}</p>
+				<EmptyLine>{t("hoverCard.noGoal")}</EmptyLine>
 			)}
 			<Facts
 				rows={[
@@ -823,9 +848,14 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 						label: t("hoverCard.defaultProject"),
 						value: <ProjectLine project={project} />,
 					},
+					orbs.length > 0 && {
+						label: t("panel.orb"),
+						value: <OrbTotals orbs={orbs} />,
+					},
 				]}
 			/>
 			<ThreadDigest title={t("hoverCard.recent")} threads={threads} />
+			<WeekUsage title={t("hoverCard.usageWeek")} space={id} />
 		</CardFrame>
 	);
 }
@@ -876,6 +906,12 @@ function ScheduleCard({ id, ...surface }: CardProps): ReactNode {
 								{" · "}
 								{t("hoverCard.runCount", { count: schedule.runCount })}
 							</span>
+						),
+					},
+					!!lastRun?.threadId && {
+						label: t("hoverCard.lastUsage"),
+						value: (
+							<ThreadUsage id={lastRun.threadId} since={lastRun.startedAt} />
 						),
 					},
 					!!project && {
@@ -933,8 +969,19 @@ function BotCard({ id, ...surface }: CardProps): ReactNode {
 					{duties}
 				</p>
 			)}
+			<Facts
+				rows={[
+					!!main?.orbId && {
+						label: t("panel.orb"),
+						value: <OrbLoad orbId={main.orbId} threadId={main.id} />,
+					},
+				]}
+			/>
 			{workers.length > 0 && (
 				<ThreadDigest title={t("hoverCard.dispatched")} threads={workers} />
+			)}
+			{main && (
+				<WeekUsage title={t("hoverCard.chatUsageWeek")} thread={main.id} />
 			)}
 		</CardFrame>
 	);

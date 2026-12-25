@@ -69,6 +69,8 @@ type guard struct {
 	// pausedAt 是连续失败从何时开始（毫秒；0 = 正常）。
 	pausedAt int64
 	masks    map[string]*mask
+	// gen 在主人改变某个分享的选择时加一：改之前开始算的规则不进缓存。
+	gen int
 
 	// opens 是还没落库的访问次数。
 	opensMu sync.Mutex
@@ -81,7 +83,7 @@ type guard struct {
 type openCount struct{ n, at int64 }
 
 type checkState struct {
-	set             *secrets.KnownSet
+	mask            *mask
 	rev, upto       int64
 	masked, exposed int64
 }
@@ -135,12 +137,12 @@ func (s *Service) maskOf(ctx context.Context, sh db.ThreadShare) (*mask, error) 
 	}
 	g := &s.guard
 	g.mu.Lock()
-	m := g.masks[sh.ID]
+	m, gen := g.masks[sh.ID], g.gen
 	g.mu.Unlock()
 	if m != nil && m.set == set {
 		return m, nil
 	}
-	allowed, err := s.allowedOf(ctx, set, sh)
+	allowed, err := s.allowedOf(ctx, sh)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("分享：读取确认过的值失败", "share", sh.ID, "err", err)
@@ -151,13 +153,17 @@ func (s *Service) maskOf(ctx context.Context, sh db.ThreadShare) (*mask, error) 
 	var keep func(id, text string) bool
 	if len(allowed) > 0 {
 		keep = func(id, text string) bool {
-			return id != "" && allowed[id] || allowed[hex.EncodeToString(g.known.Digest(text))]
+			if _, ok := allowed[id]; ok && id != "" {
+				return true
+			}
+			_, ok := allowed[s.digest(text)]
+			return ok
 		}
 	}
 	m = &mask{red: set.Redactor.With(maskLabel, keep), set: set}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.set == set {
+	if g.set == set && g.gen == gen { // 期间主人改过选择的不缓存
 		if old := g.masks[sh.ID]; old != nil {
 			return old, nil
 		}
@@ -166,100 +172,81 @@ func (s *Service) maskOf(ctx context.Context, sh db.ThreadShare) (*mask, error) 
 	return m, nil
 }
 
-// allowedOf 读出主人创建分享时确认过的值（摘要，十六进制）。
-func (s *Service) allowedOf(ctx context.Context, set *secrets.KnownSet, sh db.ThreadShare) (map[string]bool, error) {
-	if sh.Findings == 0 {
+// revealed 报告分享是否有主人确认过、按原文公开的值。升级前建的分享只记了命中处数，没有记下主人当时确认的是哪些：一律先遮住，
+// 等主人看过清单重新确认（allow_pending 变成 allowConfirmed）才算数。早先按内容推断写进 thread_share_allowed 的行因此也不生效。
+func revealed(sh db.ThreadShare) bool {
+	return sh.Findings > 0 && (sh.ProtectedFrom == sh.CreatedAt || sh.AllowPending == allowConfirmed)
+}
+
+// needsConfirm 报告这是升级前确认过、现在先遮住了的分享。
+func needsConfirm(sh db.ThreadShare) bool { return sh.Findings > 0 && !revealed(sh) }
+
+// thread_shares.allow_pending 的取值；0 与 1 都表示还没重新确认、也还没告诉主人。
+const (
+	allowConfirmed = 2 // 主人在升级后重新选过（按原文公开，或改回遮住）
+	allowTold      = 3 // 已经通知主人这个分享先遮住了
+)
+
+// allowedOf 读出主人确认过按原文公开的值（摘要，十六进制）。
+func (s *Service) allowedOf(ctx context.Context, sh db.ThreadShare) (map[string]struct{}, error) {
+	// 传进来的可能是连接建立时的旧行
+	cur, err := s.st.Reader().GetThreadShare(ctx, sh.ID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	cur, err := s.st.Reader().GetThreadShare(ctx, sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	if cur.AllowPending != 0 {
-		// 升级前确认过的分享只记了处数：按创建时会扫到的内容与值重算一次
-		if err := s.settleAllowed(ctx, set, cur); err != nil {
-			return nil, err
-		}
+	if !revealed(cur) {
+		return nil, nil
 	}
-	macs, err := s.st.Q.ListShareAllowed(ctx, sh.ID)
+	macs, err := s.st.Reader().ListShareAllowed(ctx, sh.ID)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]bool, len(macs))
+	out := make(map[string]struct{}, len(macs))
 	for _, m := range macs {
-		out[hex.EncodeToString(m)] = true
+		out[hex.EncodeToString(m)] = struct{}{}
 	}
 	return out, nil
 }
 
-func (s *Service) settleAllowed(ctx context.Context, set *secrets.KnownSet, sh db.ThreadShare) error {
-	sc, err := s.openScope(ctx, sh)
-	if err != nil {
-		return err
-	}
-	atts, err := s.publicAttachments(ctx, sc)
-	if err != nil {
-		return err
-	}
-	al := s.newAllowlist(set, sh.CreatedAt)
-	al.text(sc.title)
-	for _, a := range atts {
-		al.text(a.Name)
-	}
-	if err := sc.eachBranchEntry(ctx, s.st.Reader(), publicPageBytes, func(e transcript.Entry) error {
-		if e.TS == nil || *e.TS <= sh.CreatedAt {
-			al.entry(e)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	return s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := al.save(ctx, q, sh.ID); err != nil {
-			return err
-		}
-		return q.SetShareAllowReady(ctx, sh.ID)
-	})
-}
-
-// allowlist 收集主人确认过的值：只收创建分享时的扫描（scan.go 的规则表与密钥库）会列给他看的那些；只有这里的规则才认得的
-// 写法（各种编码、对话密钥）他没有见过，仍然遮掉。
-type allowlist struct {
+// listed 把扫描（scan.go 的规则表与密钥库）列给主人看的值换成遮挡时认得的摘要。只有遮挡规则才认得的写法（各种编码、对话密钥、
+// 太短的值）没有列出来，不在其中，仍然遮住。
+type listed struct {
 	s     *Service
 	set   *secrets.KnownSet
-	until int64
-	macs  map[string]struct{}
+	vault map[string]bool
 }
 
-// newAllowlist 只认 until（毫秒）之前就在密钥表里的值。
-func (s *Service) newAllowlist(set *secrets.KnownSet, until int64) *allowlist {
-	return &allowlist{s: s, set: set, until: until, macs: map[string]struct{}{}}
-}
-
-func (a *allowlist) entry(e transcript.Entry) { a.collect(string(e.Payload), true) }
-func (a *allowlist) text(t string)            { a.collect(t, false) }
-
-func (a *allowlist) collect(p string, isJSON bool) {
-	if p == "" {
-		return
+func (s *Service) newListed(set *secrets.KnownSet, needles []vaultNeedle) listed {
+	l := listed{s: s, set: set, vault: make(map[string]bool, len(needles))}
+	for _, nd := range needles {
+		l.vault[s.digest(string(nd.raw))] = true
 	}
+	return l
+}
+
+func (s *Service) digest(v string) string { return hex.EncodeToString(s.guard.known.Digest(v)) }
+
+func (l listed) macs(p string, isJSON bool) map[string]struct{} {
+	out := map[string]struct{}{}
 	var shown []string
 	countMatches([]byte(p), nil, func(k matchKey, _ string, _ int) { shown = append(shown, k.value) })
-	red := a.set.Redactor.With("", func(id, text string) bool {
+	red := l.set.Redactor.With("", func(id, text string) bool {
 		if id != "" {
 			plain := text
 			if strings.Contains(text, `\`) {
 				_ = json.Unmarshal([]byte(`"`+text+`"`), &plain)
 			}
-			v, ok := a.set.Values[id]
-			if ok && v.Since <= a.until && hex.EncodeToString(a.s.guard.known.Digest(plain)) == id {
-				a.macs[id] = struct{}{}
+			if l.vault[id] && l.s.digest(plain) == id {
+				out[id] = struct{}{}
 			}
 			return false
 		}
 		for _, sh := range shown {
 			if strings.Contains(sh, text) || strings.Contains(text, sh) {
-				a.macs[hex.EncodeToString(a.s.guard.known.Digest(text))] = struct{}{}
+				out[l.s.digest(text)] = struct{}{}
 				break
 			}
 		}
@@ -270,10 +257,11 @@ func (a *allowlist) collect(p string, isJSON bool) {
 	} else {
 		red.Text(p)
 	}
+	return out
 }
 
-func (a *allowlist) save(ctx context.Context, q *db.Queries, shareID string) error {
-	for m := range a.macs {
+func saveAllowed(ctx context.Context, q *db.Queries, shareID string, macs map[string]struct{}) error {
+	for m := range macs {
 		b, _ := hex.DecodeString(m)
 		if err := q.InsertShareAllowed(ctx, db.InsertShareAllowedParams{ShareID: shareID, Mac: b}); err != nil {
 			return err
@@ -313,8 +301,8 @@ func (m *mask) textBlobHidden(mime string, size int64, read func() ([]byte, erro
 // ---- 主人看到的状态 ----
 
 // hits 数出一段公开内容里会被遮住的处数。exposed 是其中曾以明文公开过的：它公开的时刻（at）早于遮挡开始，或早于控制面
-// 知道这个值。同一处可能被几条规则命中，按值去重后仍以出现次数计。
-func (m *mask) hits(sh db.ThreadShare, at int64, p string, isJSON bool) (out map[string]hit) {
+// 知道这个值，或在 was（主人改选择之前的规则，可为 nil）下按原文公开。同一处可能被几条规则命中，按值去重后仍以出现次数计。
+func (m *mask) hits(sh db.ThreadShare, was *mask, at int64, p string, isJSON bool) (out map[string]hit) {
 	red := m.red.With(maskLabel, func(id, text string) bool {
 		if m.red.Kept(id, text) {
 			return true
@@ -328,7 +316,7 @@ func (m *mask) hits(sh db.ThreadShare, at int64, p string, isJSON bool) (out map
 		if v, ok := m.set.Values[id]; ok {
 			since = v.Since
 		}
-		h.exposed = at < sh.ProtectedFrom || at < since
+		h.exposed = at < sh.ProtectedFrom || at < since || was != nil && was.red.Kept(id, text)
 		out[id] = h
 		return false
 	})
@@ -354,13 +342,13 @@ func publicSince(sh db.ThreadShare, ts *int64) int64 {
 }
 
 // inspect 逐条检查 (after, 末尾] 的公开内容，把命中交给 visit；after 为 0 时也检查标题与附件名。返回检查到的 seq。
-func (s *Service) inspect(ctx context.Context, sh db.ThreadShare, m *mask, after int64, visit func(e transcript.Entry, hits map[string]hit)) (int64, error) {
+func (s *Service) inspect(ctx context.Context, sh db.ThreadShare, m, was *mask, after int64, visit func(e transcript.Entry, hits map[string]hit)) (int64, error) {
 	sc, err := s.openScope(ctx, sh)
 	if err != nil {
 		return 0, err
 	}
 	if after == 0 {
-		if h := m.hits(sh, sh.CreatedAt, sc.title, false); len(h) > 0 {
+		if h := m.hits(sh, was, sh.CreatedAt, sc.title, false); len(h) > 0 {
 			visit(transcript.Entry{EntryID: titleFindingID}, h)
 		}
 		atts, err := s.publicAttachments(ctx, sc)
@@ -368,13 +356,13 @@ func (s *Service) inspect(ctx context.Context, sh db.ThreadShare, m *mask, after
 			return 0, err
 		}
 		for _, a := range atts {
-			if h := m.hits(sh, max(sh.CreatedAt, a.CreatedAt), a.Name, false); len(h) > 0 {
+			if h := m.hits(sh, was, max(sh.CreatedAt, a.CreatedAt), a.Name, false); len(h) > 0 {
 				visit(transcript.Entry{EntryID: attachmentFindingPrefix + a.ID}, h)
 			}
 		}
 	}
 	err = sc.walkBranch(ctx, s.st.Reader(), after, publicPageBytes, sc.accept, func(e transcript.Entry) error {
-		if h := m.hits(sh, publicSince(sh, e.TS), string(e.Payload), true); len(h) > 0 {
+		if h := m.hits(sh, was, publicSince(sh, e.TS), string(e.Payload), true); len(h) > 0 {
 			visit(e, h)
 		}
 		return ctx.Err()
@@ -396,7 +384,7 @@ func (s *Service) Protection(ctx context.Context, id string) (apigen.ShareProtec
 		return apigen.ShareProtectionReport{}, err
 	}
 	out := apigen.ShareProtectionReport{Items: []apigen.ShareProtectionItem{}}
-	if _, err := s.inspect(ctx, sh, m, 0, func(e transcript.Entry, hits map[string]hit) {
+	if _, err := s.inspect(ctx, sh, m, nil, 0, func(e transcript.Entry, hits map[string]hit) {
 		for id, h := range hits {
 			out.Masked += int(h.n)
 			if h.exposed {
@@ -440,7 +428,8 @@ func (s *Service) protectionOf(ctx context.Context, sh db.ThreadShare, th *db.Th
 		Masked: int(sh.Masked), Exposed: int(sh.Exposed), RecordedFrom: sh.ProtectedFrom, Opens: int(sh.Opens + n),
 		LastOpenAt: sh.LastOpenAt,
 		// 记录旧密钥之前就有的内容：那之前换掉、删除的值认不出来
-		OldContent: th != nil && th.CreatedAt < since,
+		OldContent:   th != nil && th.CreatedAt < since,
+		NeedsConfirm: needsConfirm(sh),
 	}
 	if at > 0 {
 		out.LastOpenAt = &at
@@ -532,10 +521,13 @@ func (s *Service) Sweep(ctx context.Context) error {
 		s.guard.checked = map[string]checkState{}
 	}
 	live := make(map[string]bool, len(rows))
-	var masked, exposed []db.ThreadShare
+	var masked, exposed, reset []db.ThreadShare
 	for _, r := range rows {
 		sh := r.ThreadShare
 		live[sh.ID] = true
+		if needsConfirm(sh) && sh.AllowPending != allowTold {
+			reset = append(reset, sh)
+		}
 		level, e := s.check(ctx, sh, r.LastSeq, r.TranscriptRev)
 		if e != nil {
 			err = errors.Join(err, e)
@@ -554,7 +546,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		}
 	}
 	maps.DeleteFunc(s.guard.checked, func(id string, _ checkState) bool { return !live[id] })
-	return errors.Join(err, s.notify(ctx, exposed, true), s.notify(ctx, masked, false))
+	return errors.Join(err, s.notifyReset(ctx, reset), s.notify(ctx, exposed, true), s.notify(ctx, masked, false))
 }
 
 // check 检查一个分享还没看过的内容（密钥集合变了或转录被重写时从头检查），返回应通知到的级别。
@@ -564,14 +556,14 @@ func (s *Service) check(ctx context.Context, sh db.ThreadShare, lastSeq, rev int
 		return 0, err
 	}
 	st := s.guard.checked[sh.ID]
-	prev := st.set
-	if st.set != m.set || st.rev != rev {
-		st = checkState{set: m.set, rev: rev}
+	prev := st.mask
+	if st.mask != m || st.rev != rev {
+		st = checkState{mask: m, rev: rev}
 	} else if lastSeq <= st.upto || sh.Mode == string(apigen.ShareModeSnapshot) {
 		return 0, nil
 	}
 	before := st
-	upto, err := s.inspect(ctx, sh, m, st.upto, func(_ transcript.Entry, hits map[string]hit) {
+	upto, err := s.inspect(ctx, sh, m, nil, st.upto, func(_ transcript.Entry, hits map[string]hit) {
 		for _, h := range hits {
 			st.masked += h.n
 			if h.exposed {
@@ -591,13 +583,13 @@ func (s *Service) check(ctx context.Context, sh db.ThreadShare, lastSeq, rev int
 	}
 	s.guard.checked[sh.ID] = st
 	// 新加入的密钥在旧内容里也有：让开着的页面重新拉取遮挡后的版本
-	if prev != nil && prev != m.set && st.masked > sh.Masked {
+	if prev != nil && prev.set != m.set && st.masked > sh.Masked {
 		s.hub.ResetPublic(sh.ID)
 	}
 	switch {
 	case st.exposed > 0:
 		return noticeExposed, nil
-	case st.masked > 0:
+	case st.masked > sh.Masked: // 建分享时已经遮住的，主人当场看得到
 		return noticeMasked, nil
 	}
 	return 0, nil
@@ -622,9 +614,27 @@ func (s *Service) notify(ctx context.Context, shares []db.ThreadShare, exposed b
 	return nil
 }
 
+// notifyReset 告诉主人：升级前确认过的分享现在先全部遮住了，以及怎样恢复公开。每个分享只说一次。
+func (s *Service) notifyReset(ctx context.Context, shares []db.ThreadShare) error {
+	if len(shares) == 0 || s.cfg.Notify == nil {
+		return nil
+	}
+	if err := s.cfg.Notify(ctx, Notice{Shares: shares, Reset: true}); err != nil {
+		return err
+	}
+	for _, sh := range shares {
+		if err := s.st.Q.SetShareAllowTold(ctx, sh.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Notice 是一轮检查里新发现的、需要告诉主人的分享。
 type Notice struct {
 	Shares []db.ThreadShare
 	// Exposed 为真表示其中有密钥曾以明文公开过（应更换），否则只是新内容里的密钥已被遮住。
 	Exposed bool
+	// Reset 为真表示这些分享是升级前确认过可以公开的，现在先遮住了，等主人重新确认。
+	Reset bool
 }

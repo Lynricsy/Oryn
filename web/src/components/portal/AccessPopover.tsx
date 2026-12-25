@@ -167,7 +167,7 @@ export function AccessBody({
 						size="sm"
 						variant="danger"
 						icon="stop"
-						disabled={busy}
+						pending={busy}
 						onClick={() => end.mutate({ port: portal.port })}
 					>
 						{t("portal.end")}
@@ -212,7 +212,7 @@ export function AccessBody({
 							size="sm"
 							variant="primary"
 							icon="globe"
-							disabled={busy}
+							busy={busy}
 							onClick={() => publish(pending)}
 						>
 							{t("portal.confirm")}
@@ -280,7 +280,6 @@ export function AccessPopover({
 				ref={triggerRef}
 				icon="settings"
 				box="sm"
-				size={15}
 				label={t("portal.access")}
 				aria-expanded={open}
 				aria-haspopup="dialog"

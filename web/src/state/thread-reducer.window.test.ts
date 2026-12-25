@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread, WsThreadSnapshot } from "../api/client";
 import {
 	getThreadStore,
+	leafBeforeWindow,
 	loadEarlierEntries,
 	reduceThread,
 	type ThreadMessage,
@@ -260,5 +261,37 @@ describe("loadEarlierEntries（向前翻页）", () => {
 		await loadEarlierEntries(TID);
 		expect(asked).toHaveLength(2);
 		expect(getThreadStore(TID).getState().windowStart).toBe(0);
+	});
+});
+
+describe("活动分支落在尾窗之前", () => {
+	/** 分支上的一条：上级缺省是前一条 */
+	const linked = (seq: number, parent = seq - 1): Entry => ({
+		...entry(seq),
+		parentId: parent > 0 ? `e${parent}` : undefined,
+	});
+	const chain = (from: number, to: number) =>
+		Array.from({ length: to - from + 1 }, (_, i) => linked(from + i));
+	const view = (entries: Entry[], windowStart: number, leaf: string) => {
+		const store = getThreadStore(`T-branch-${windowStart}-${entries.length}`);
+		store.setState({
+			entries,
+			windowStart,
+			leafEntryId: leaf,
+			lastSeq: entries.at(-1)?.seq ?? 0,
+			snapshotLastSeq: entries.at(-1)?.seq ?? 0,
+		});
+		return leafBeforeWindow(store.getState());
+	};
+
+	it("回退到很早的位置又发了新消息：上级在窗口外，要补取；补到上级后停下", () => {
+		// 1..18 是上文，19..1000 是被放弃的分支，1001 接在 18 后面
+		const latest = linked(1001, 18);
+		expect(view([...chain(401, 1000), latest], 400, "e1001")).toBe(true);
+		expect(view([...chain(1, 1000), latest], 0, "e1001")).toBe(false);
+	});
+
+	it("没有回退过的长对话不补取", () => {
+		expect(view(chain(401, 1000), 400, "e1000")).toBe(false);
 	});
 });

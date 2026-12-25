@@ -56,7 +56,7 @@ func (a orbsAdapter) HandleStream(t string, fn func(context.Context, string, lin
 func (a orbsAdapter) Subscribe(fn func(threads.OrbEvent)) {
 	// orbs.Event 另有 Screen（M45 EventDesktop 的屏）；线程服务只需推送整台 orb，不关心是哪块屏
 	a.Service.Subscribe(func(e orbs.Event) {
-		fn(threads.OrbEvent{OrbID: e.OrbID, Kind: e.Kind, From: e.From, To: e.To, Orb: e.Orb, Seq: e.Seq})
+		fn(threads.OrbEvent{OrbID: e.OrbID, Kind: e.Kind, From: e.From, To: e.To, Orb: e.Orb, Seq: e.Seq, Link: e.Link})
 	})
 }
 
@@ -155,10 +155,13 @@ func mcpGateExec(o *orbs.Service) coord.GateExec {
 
 // notifyShares 把公开分享里新发现的密钥命中写成一条系统通知：一轮发现多个分享也只发一条。正文不含密钥名与内容。
 func (s *Server) notifyShares(ctx context.Context, n share.Notice) error {
-	lang, err := s.Store.Q.GetOwnerLanguage(ctx)
-	en := err == nil && apigen.LanguageCode(lang) == apigen.En
+	en := s.Store.OwnerEnglish(ctx)
 	var title, body string
 	switch {
+	case n.Reset && en:
+		title, body = "Secrets in a public share are now masked", "The link still works. Before this upgrade Oryn didn't record which secrets you chose to publish, so all of them are masked. To publish them again, open the share and confirm the list."
+	case n.Reset:
+		title, body = "公开分享里的密钥先遮住了", "链接照常可用。升级前没有记下你当时确认公开的是哪些密钥，所以先全部遮住。要恢复公开，打开这个分享，看过清单后重新确认。"
 	case n.Exposed && en:
 		title, body = "A public share showed a secret in plain text", "It is masked now, but visitors could read it before. Replace these secrets, then decide whether to keep the share."
 	case n.Exposed:

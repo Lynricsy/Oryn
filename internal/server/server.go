@@ -46,6 +46,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
+	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/links"
@@ -177,7 +178,7 @@ type Server struct {
 	// Stats 是 M10 的统计后台（提交采样、保留期、预算）与 meta / 预算接口。
 	Stats *stats.Service
 	Work  *workstate.Service
-	// Ops 是控制面运维参数的覆盖层（设置→控制面）：Config 是纯 YAML，Ops.Current() 才是叠上覆盖后的生效值。
+	// Ops 是控制面运维参数的覆盖层（设置 → 回收与存储）：Config 是纯 YAML，Ops.Current() 才是叠上覆盖后的生效值。
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service
@@ -200,6 +201,8 @@ type Server struct {
 	WorkspaceArchives *wsarchive.Service
 	// ConfigCopies 是 orb 里改过的全局 omp 配置的留底。
 	ConfigCopies *cfgkeep.Service
+	// SessionFiles 是会话附属文件的留存。
+	SessionFiles *keep.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
 	// Links 是 M53 的项目关联。
@@ -485,8 +488,17 @@ func (s *Server) init(ctx context.Context) error {
 	setup.KnownSecrets = secretSrc.All
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
 	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
-	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key)), Global: s.Home, Projects: s.ProjectHomes, Reach: s.Orbs.ConfigReach, Changed: s.Orbs.ConfigKept}, s.Store)
+	known := secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key))
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Global: s.Home, Projects: s.ProjectHomes, Reach: s.Orbs.ConfigReach, Changed: s.Orbs.ConfigKept}, s.Store)
 	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
+	// 会话附属文件（local://、大输出全文、旁问记录）每轮结束后存一份
+	s.SessionFiles = keep.New(keep.Config{
+		DataDir: cfg.DataDir, Box: box, MinFree: minFree, Changed: s.Orbs.ConfigKept,
+		DiskFree: func() (int64, error) { return repos.FreeBytes(cfg.DataDir) },
+		DiskSize: func() (int64, error) { return repos.DiskBytes(cfg.DataDir) },
+	}, s.Store, s.Orbs)
+	s.Threads.SetSessionFiles(s.SessionFiles)
+	s.Threads.AddObserver(s.SessionFiles)
 	s.Orbs.HandleStream(link.StreamSSH, s.SSH.ServeStream)
 	// ssh.call：orb 内 agent 的 ssh_exec_many（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodSSHCall), s.SSH.OnCall)
@@ -505,7 +517,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M13：agent-config 写入后防抖下发到运行中的 orb，再按变化让会话 reload_plugins 或标为需重启
 	if err := s.Orbs.EnableOmpApply(orbs.OmpApplyConfig{
 		Home: s.Home, Projects: s.ProjectHomes, Dir: filepath.Join(cfg.DataDir, "omp-home-applied"),
-		SSHState: s.SSH.LayerState,
+		SSHState: s.SSH.LayerState, Builtins: s.modelBuiltins,
 	}); err != nil {
 		return err
 	}
@@ -665,6 +677,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
+	s.Coord.SetOwnerNotices(s.Notify)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
@@ -677,6 +690,7 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})
+	s.Threads.SetSendOutcomes(s.Notify.SendOutcomes)
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)
@@ -784,7 +798,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart,
-		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
+		Secrets: known, // 与公开分享同一套已知密钥：写入、读出与外发都按它脱敏
+		Q:       s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,
@@ -914,6 +929,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Boxes.Run(runCtx)
 	go s.Sandboxes.Run(runCtx)
 	go s.WorkspaceArchives.Run(runCtx)
+	go s.SessionFiles.Run(runCtx)
 	go s.Repos.Run(runCtx)
 	// M16：重试删除失败的 Hindsight 记忆，并在记忆启用时保证 user-preferences 存在
 	go s.Memory.RunTombstones(runCtx)
@@ -1028,6 +1044,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.ConfigCopies = s.ConfigCopies
+	s.API.SessionFiles = s.SessionFiles
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
 	s.API.Links = &api.LinksDeps{Service: s.Links}
 	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话

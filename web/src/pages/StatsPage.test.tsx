@@ -112,6 +112,37 @@ function queries(path: string): Record<string, string>[] {
 
 const w30 = () => statsWindow({ range: "30d" }, Date.now());
 
+describe("StatsPage 读取失败", () => {
+	const fail = () =>
+		Response.json({ code: "internal", message: "x" }, { status: 500 });
+
+	it("用量没读到：指标、主图与各表都说没读到，不说「没有数据」", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/stats/usage" ? fail() : undefined;
+		mount("/stats/usage");
+		// 指标、主图、五张分组表
+		await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(7));
+		expect(screen.queryByText("这段时间没有数据")).toBeNull();
+		expect(screen.queryByTestId("kpi-cost")).toBeNull();
+		override = () => undefined;
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "重试" })[0] as HTMLElement,
+		);
+		expect(await screen.findByTestId("kpi-cost")).toBeInTheDocument();
+	});
+
+	it("「全部」范围的起点没读到：不拿 30 天的数当全部", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/stats/meta" ? fail() : undefined;
+		mount("/stats/output?range=all");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(queries("stats/output")).toHaveLength(0);
+		override = () => undefined;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("kpi-created")).toBeInTheDocument();
+	});
+});
+
 describe("StatsPage 用量", () => {
 	it("发出的请求：主图（by + series + limit 8）、本期与上一周期总计、五张分组表与工具表", async () => {
 		mount("/stats/usage");
@@ -160,7 +191,7 @@ describe("StatsPage 用量", () => {
 		expect(kpi.parentElement?.className).toMatch(/\bgrid\b/);
 	});
 
-	it("模型名是「品牌 logo + 淡色短名」：按模型表的行与主图图例带 logo，全名在 title；项目表不带", async () => {
+	it("模型名是「品牌 logo + 完整模型名」：按模型表的行与主图图例带 logo，连同供应商的键在 title；项目表不带", async () => {
 		mount("/stats/usage");
 		const table = await screen.findByTestId("table-model");
 		const row = (await within(table).findAllByRole("button")).find(
@@ -169,7 +200,7 @@ describe("StatsPage 用量", () => {
 		expect(row.querySelector("[data-brand=anthropic]")).not.toBeNull();
 		const name = row.querySelector("[data-model-name]") as HTMLElement;
 		expect(name).toHaveAttribute("title", "anthropic/claude-sonnet-5");
-		expect(within(name).getByText("sonnet-5")).toHaveClass("text-muted");
+		expect(within(name).getByText("claude-sonnet-5")).toHaveClass("text-muted");
 		// 主图图例同一写法
 		const legend = screen
 			.getAllByTitle("anthropic/claude-sonnet-5")
@@ -178,6 +209,21 @@ describe("StatsPage 用量", () => {
 		const projectTable = await screen.findByTestId("table-project");
 		await within(projectTable).findAllByRole("button");
 		expect(projectTable.querySelector("[data-brand]")).toBeNull();
+	});
+
+	it("长表先显示 10 行，点「显示全部」才铺开", async () => {
+		mount("/stats/usage");
+		const table = await screen.findByTestId("table-thread");
+		const more = await within(table).findByRole("button", {
+			name: /^显示全部 \d+ 项$/,
+		});
+		const rows = () => table.querySelectorAll("[data-row-key]");
+		expect(rows()).toHaveLength(10);
+		fireEvent.click(more);
+		expect(rows()).toHaveLength(
+			Number(/\d+/.exec(more.textContent ?? "")?.[0]),
+		);
+		expect(more).not.toBeInTheDocument();
 	});
 
 	it("点项目表的一行设为筛选：URL 带 project，之后的请求都带它", async () => {

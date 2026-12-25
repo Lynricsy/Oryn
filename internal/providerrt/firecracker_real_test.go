@@ -355,3 +355,30 @@ func sparseFind(path string, re *regexp.Regexp) (string, error) {
 		off = hole
 	}
 }
+
+// 名额占满时控制面的做法在真机上走得通：冻结的 VM 占着名额，新的启动报 capacity；把它恢复、停机之后新的能启动，
+// 新的删掉之后原来那台照常重新开机。前提见 newFCReal（名额只有一台）。
+func TestFirecrackerRealMakeRoom(t *testing.T) {
+	r := newFCReal(t, "2g", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"code":"unauthorized"}`, http.StatusUnauthorized)
+	}))
+	frozen, fresh := ids.Orb(), ids.Orb()
+	t.Cleanup(func() {
+		for _, id := range []string{frozen, fresh} {
+			_, _ = r.d.Exec(context.Background(), Job{Op: "delete", OrbID: id}, io.Discard)
+		}
+	})
+	const token = "oot_fc_real_room_token"
+	r.run(t, r.spawnJob(frozen, token), token)
+	r.run(t, Job{Op: "pause", OrbID: frozen, PauseMode: "freeze"}, token)
+	_, err := r.d.Exec(r.ctx, r.spawnJob(fresh, token), io.Discard)
+	require.ErrorContains(t, err, "capacity: ")
+
+	r.run(t, r.spawnJob(frozen, token), token)
+	r.run(t, Job{Op: "pause", OrbID: frozen, PauseMode: "stop"}, token)
+	r.run(t, r.spawnJob(fresh, token), token)
+	assert.Equal(t, fcStateRunning, r.state(t, fresh))
+	r.run(t, Job{Op: "delete", OrbID: fresh}, token)
+	r.run(t, r.spawnJob(frozen, token), token)
+	assert.Equal(t, fcStateRunning, r.state(t, frozen))
+}

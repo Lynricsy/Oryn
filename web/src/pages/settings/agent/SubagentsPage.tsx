@@ -12,9 +12,12 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Document } from "yaml";
 import {
+	agentConfigKeys,
 	isModifiedError,
+	OMP_CONFIG_PATH,
 	useAgentFileActions,
 	useAgentFiles,
+	useAgentText,
 	useAgentTexts,
 	useOmpConfig,
 } from "../../../api/agent-config-queries";
@@ -52,11 +55,11 @@ import {
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -282,6 +285,7 @@ export default function SubagentsPage(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const avatars = useAgentAvatars();
 	const roleList = useRoleIdentities();
 	const files = useAgentFiles();
@@ -415,23 +419,21 @@ export default function SubagentsPage(): ReactNode {
 	return (
 		<>
 			<AgentPageHead />
+			<LoadError query={configFile} />
 			<Group
 				id="subagents-bundled"
 				title={t("agentPages.subagents.bundledTitle")}
-				action={avatars.isPending && <Spinner />}
 			>
-				{avatars.error ? (
-					<ErrorText error={avatars.error} />
-				) : (
-					bundled.length > 0 && (
-						<GroupList>
-							{bundled.map((a) =>
-								row(a.name, {
-									description: bundledDescription(a.name, a.description),
-								}),
-							)}
-						</GroupList>
-					)
+				<LoadError query={avatars} />
+				{avatars.isPending && <Skeleton count={5} />}
+				{bundled.length > 0 && (
+					<GroupList>
+						{bundled.map((a) =>
+							row(a.name, {
+								description: bundledDescription(a.name, a.description),
+							}),
+						)}
+					</GroupList>
 				)}
 				<GroupNote>{t("agentPages.subagents.bundledHint")}</GroupNote>
 			</Group>
@@ -444,10 +446,9 @@ export default function SubagentsPage(): ReactNode {
 					</Button>
 				}
 			>
-				{files.error ? (
-					<ErrorText error={files.error} />
-				) : files.data === undefined ? (
-					<Spinner />
+				<LoadError query={files} />
+				{files.data === undefined ? (
+					files.isPending && <Skeleton count={2} />
 				) : entries.length === 0 ? (
 					<EmptyPanel>{t("agentPages.subagents.empty")}</EmptyPanel>
 				) : (
@@ -460,7 +461,6 @@ export default function SubagentsPage(): ReactNode {
 									<IconButton
 										icon="edit"
 										box="sm"
-										size={14}
 										label={t("agentPages.edit", { name })}
 										disabled={a === null}
 										onClick={() => a && setEditing(a)}
@@ -468,7 +468,6 @@ export default function SubagentsPage(): ReactNode {
 									<IconButton
 										icon="trash"
 										box="sm"
-										size={14}
 										label={t("agentPages.delete", { name })}
 										disabled={a === null}
 										onClick={() => a && setDeleting(a)}
@@ -525,7 +524,7 @@ export default function SubagentsPage(): ReactNode {
 										size="sm"
 										variant="ghost"
 										icon="trash"
-										disabled={avatarSave.busy}
+										pending={avatarSave.busy}
 										onClick={() => void putAvatar(a.name, {})}
 									>
 										{t("agentPages.removeAvatar")}
@@ -538,7 +537,16 @@ export default function SubagentsPage(): ReactNode {
 				</Group>
 			)}
 			<div className="flex flex-col gap-1 empty:hidden">
-				{textError ? <ErrorText error={textError} /> : null}
+				<LoadError
+					query={{
+						error: textError,
+						isFetching: false,
+						refetch: () => {
+							for (const p of paths)
+								void qc.refetchQueries({ queryKey: agentConfigKeys.text(p) });
+						},
+					}}
+				/>
 				{avatarSave.error ? <ErrorText error={avatarSave.error} /> : null}
 				<AgentErrorText error={config.mutateError} />
 			</div>
@@ -774,10 +782,10 @@ function AgentDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (showErrors && invalid)}
+						busy={busy}
+						disabled={showErrors && invalid}
 						onClick={() => void save()}
 					>
-						{busy && <Spinner size={12} />}
 						{creating ? t("common.create") : t("common.save")}
 					</Button>
 				</>
@@ -804,6 +812,7 @@ function AgentDialog({
 				) : (
 					<>
 						<Field
+							error={showErrors && nameError}
 							label={t("agentPages.name")}
 							hint={creating ? t("agentPages.nameHint") : undefined}
 						>
@@ -817,9 +826,6 @@ function AgentDialog({
 								onChange={(e) => setName(e.target.value)}
 							/>
 						</Field>
-						{showErrors && nameError && (
-							<p className="-mt-2 text-err text-xs">{nameError}</p>
-						)}
 						<Field
 							label={t("agentPages.fields.description")}
 							hint={t("agentPages.subagents.descriptionHint")}

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"maps"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -56,15 +59,35 @@ type vaultNeedle struct {
 	preview      string
 }
 
-func (s *Service) vaultNeedles(ctx context.Context) []vaultNeedle {
+// vaultNeedles 是公开、导出、发布之前的比对用的密钥值。有任何一条读不出来就返回 secrets_unreadable：漏比对一个值，
+// 主人就不会知道它在里面。
+func (s *Service) vaultNeedles(ctx context.Context) ([]vaultNeedle, error) {
 	if s.sec == nil {
-		return nil
+		return nil, nil
+	}
+	if _, err := s.current(ctx); err != nil {
+		return nil, s.unreadable(err)
 	}
 	all, err := s.sec.All(ctx)
 	if err != nil {
-		slog.Warn("share: 读取密钥库失败，跳过 vault_secret 规则", "err", err)
-		return nil
+		return nil, s.unreadable(err)
 	}
+	return needlesOf(all), nil
+}
+
+// unreadable 把读密钥的失败换成给主人看的错误，消息就是原因（只含密钥名）。
+func (s *Service) unreadable(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	reason := err.Error()
+	if _, r, ok := s.paused(); ok {
+		reason = r
+	}
+	return errf(http.StatusServiceUnavailable, CodeSecretsUnreadable, "%s", reason)
+}
+
+func needlesOf(all map[string]string) []vaultNeedle {
 	names := make([]string, 0, len(all))
 	for n := range all {
 		names = append(names, n)
@@ -113,20 +136,57 @@ const (
 // scan 扫描公开面上的全部文本：标题、范围内每条公开条目的 payload、将要列出的附件名（F4）。
 // 每个 (规则, 条目) 合并成一项；标题与附件名的命中以 entryId `__title__` / `attachment:<id>`、seq 0 报告。
 // 范围内的条目总是读完（即使命中已截断）：创建快照时 accept 要据此固化每一行的摘要。
-func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (apigen.ShareScan, error) {
-	res := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
-	needles := s.vaultNeedles(ctx)
-	addFindings(&res, scanText(titleFindingID, sc.title, needles, nil))
+// review 是一次检查的结果。
+type review struct {
+	// scan 是要给主人看的命中：给了 seen 时只含新出现的值所在的条目。
+	scan apigen.ShareScan
+	// macs 是列给主人看过（含 seen 里已经看过）的值的摘要，确认后只有它们按原文公开。
+	macs map[string]struct{}
+	// total 是全部命中处数，含因为看过而没有再列的。
+	total int
+}
+
+// scan 扫描 sc 的全部公开文本。seen 为 nil 时列出全部命中；否则跳过其中的值都已经看过的条目。
+func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment, seen map[string]struct{}) (review, error) {
+	res := review{scan: apigen.ShareScan{Findings: []apigen.ShareFinding{}}, macs: map[string]struct{}{}}
+	needles, err := s.vaultNeedles(ctx)
+	if err != nil {
+		return review{}, err
+	}
+	set, err := s.current(ctx)
+	if err != nil {
+		return review{}, s.unreadable(err)
+	}
+	listed := s.newListed(set, needles)
+	add := func(fs []apigen.ShareFinding, text string, isJSON bool) {
+		if len(fs) == 0 {
+			return
+		}
+		for _, f := range fs {
+			res.total += f.Count
+		}
+		if res.scan.Truncated {
+			return // 没有列出来的值不算看过
+		}
+		macs := listed.macs(text, isJSON)
+		if seen == nil || !subset(macs, seen) {
+			if addFindings(&res.scan, fs); res.scan.Truncated {
+				return
+			}
+		}
+		maps.Copy(res.macs, macs)
+	}
+	add(scanText(titleFindingID, sc.title, needles, nil), sc.title, false)
 	after := int64(0)
 	for {
 		// 按字节分页：扫描只需逐条看，没必要一次把 rangeBatch 条完整 payload 读进内存
 		es, more, release, err := sc.page(ctx, s.st.Q, after, sc.until, rangeBatch, publicPageBytes)
 		if err != nil {
-			return apigen.ShareScan{}, err
+			return review{}, err
 		}
 		for _, e := range es {
-			res.Scanned++
-			addFindings(&res, scanEntry(e, needles, nil))
+			res.scan.Scanned++
+			add(scanEntry(e, needles, nil), string(e.Payload), true)
 		}
 		release()
 		if !more || len(es) == 0 {
@@ -135,9 +195,18 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 		after = es[len(es)-1].Seq
 	}
 	for _, a := range atts {
-		addFindings(&res, scanText(attachmentFindingPrefix+a.ID, a.Name, needles, nil))
+		add(scanText(attachmentFindingPrefix+a.ID, a.Name, needles, nil), a.Name, false)
 	}
 	return res, nil
+}
+
+func subset(a, b map[string]struct{}) bool {
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func addFindings(res *apigen.ShareScan, fs []apigen.ShareFinding) {
@@ -183,9 +252,12 @@ func scanText(id, text string, needles []vaultNeedle, seen map[matchKey]int) []a
 
 // ScanContent 用同一套规则（规则表与密钥库）扫描一组文件内容（M14 发布 artifact 前用）：每个文件算一个条目，
 // 命中项的 entryId 是文件路径、seq 为 0；按路径顺序扫描，命中超过 MaxFindings 时截断。
-func (s *Service) ScanContent(ctx context.Context, files map[string][]byte) apigen.ShareScan {
+func (s *Service) ScanContent(ctx context.Context, files map[string][]byte) (apigen.ShareScan, error) {
 	res := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
-	needles := s.vaultNeedles(ctx)
+	needles, err := s.vaultNeedles(ctx)
+	if err != nil {
+		return res, err
+	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -204,7 +276,7 @@ func (s *Service) ScanContent(ctx context.Context, files map[string][]byte) apig
 			res.Findings = append(res.Findings, f)
 		}
 	}
-	return res
+	return res, nil
 }
 
 // matchKey 标识一个命中的值，只在内存里用来对账：规则命中用原文，密钥库命中用密钥名。
@@ -274,7 +346,16 @@ func (s *Service) RedactText(ctx context.Context, text string) (string, int) {
 	}
 	type span struct{ from, to int }
 	var spans []span
-	for _, nd := range s.vaultNeedles(ctx) {
+	var known []vaultNeedle
+	if s.sec != nil {
+		// 这里的文本不公开；读不到密钥时仍按规则表替换，不丢掉整段内容
+		all, err := s.sec.All(ctx)
+		if err != nil {
+			slog.Warn("脱敏：读取密钥库失败，只按规则表替换", "err", err)
+		}
+		known = needlesOf(all)
+	}
+	for _, nd := range known {
 		for _, needle := range [][]byte{nd.raw, nd.escaped} {
 			if len(needle) == 0 {
 				continue

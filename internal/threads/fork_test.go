@@ -19,6 +19,7 @@ import (
 // nopOrbs 是只用于直接调用入库路径的 Orbs 替身。
 type nopOrbs struct{}
 
+func (nopOrbs) LinkGen(string) uint64                         { return 0 }
 func (nopOrbs) CloseWrites(string) bool                       { return true }
 func (nopOrbs) OpenWrites(string, bool)                       {}
 func (nopOrbs) StopForArchive(context.Context, string) error  { return nil }
@@ -66,6 +67,8 @@ func (nopOrbs) MountLinked(context.Context, string, []orbs.LinkedMount) error { 
 func (nopOrbs) CopyLinked(context.Context, string, string) error              { return nil }
 func (nopOrbs) Resize(context.Context, string, string) error                  { return nil }
 func (nopOrbs) Pressure(string) []apigen.OrbPressureKind                      { return nil }
+func (nopOrbs) ApplyLink(*apigen.Orb)                                         {}
+func (nopOrbs) Terminals(string) []string                                     { return nil }
 func (nopOrbs) FlushOmpApply(context.Context)                                 {}
 func (nopOrbs) SyncLinked(context.Context, string) error                      { return nil }
 

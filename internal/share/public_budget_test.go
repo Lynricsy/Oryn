@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/share"
 )
 
 // 匿名分页按字节截页：大条目时一页远不到 limit 条，hasMore 指引继续翻，翻完拿到全部且不重不漏。
@@ -23,7 +24,7 @@ func TestPublicEntriesPageByteBudget(t *testing.T) {
 		parent = id
 	}
 	e.leaf(tid, parent)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	page, err := e.svc.PublicEntries(e.ctx, sh.Slug, 0, 500)
@@ -39,7 +40,7 @@ func TestPublicEntriesPageByteBudget(t *testing.T) {
 func TestMarkdownHead(t *testing.T) {
 	e := newEnv(t)
 	e.branchy()
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	rec := do(t, e.svc.PageHandler(spa()), http.MethodHead, "/s/"+sh.Slug+".md")
 	assert.Equal(t, http.StatusOK, rec.Code)

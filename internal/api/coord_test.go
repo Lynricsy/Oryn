@@ -235,7 +235,7 @@ func TestCoordinatorREST(t *testing.T) {
 
 	// 协调对话不可分享 / fork；工作线程可以
 	for _, id := range []string{sp.ThreadID, asst.Thread.ID} {
-		code, body = e.do("POST", "/api/v1/threads/"+id+"/shares", map[string]any{"mode": "snapshot", "acknowledgeFindings": true})
+		code, body = e.do("POST", "/api/v1/threads/"+id+"/shares", map[string]any{"mode": "snapshot"})
 		assert.Equal(t, 400, code)
 		assert.Equal(t, threads.CodeCoordinatorRestricted, errCode(body))
 	}

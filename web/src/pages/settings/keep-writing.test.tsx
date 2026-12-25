@@ -14,6 +14,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Schemas } from "../../api/client";
 import { BotNotesDialog } from "../../components/assistant/BotNotesDialog";
 import { ProjectTodoList } from "../../components/project-todos/ProjectTodoList";
 import SelectionActionsSettings from "../../components/settings/SelectionActionsSettings";
@@ -24,9 +25,11 @@ import { clearKeptDrafts, useKeptDraft } from "../../state/kept-drafts";
 import { answerConfirm } from "../../test/confirm";
 import AssistantSettings from "./AssistantSettings";
 import MemoryPage from "./agent/MemoryPage";
+import { OwnerSettingsCard } from "./agent/memory/OwnerSettingsCard";
 import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import { ProactiveDialog } from "./ProactiveDialog";
+import { ResearchCard } from "./ResearchCard";
 
 const T = i18n.t;
 const BOT = M44_IDS.researcher;
@@ -248,7 +251,7 @@ describe("重取失败时表单还在", () => {
 		],
 		[
 			"后台研究偏好",
-			() => mount(<AssistantSettings />),
+			() => mount(<ResearchCard />),
 			'[data-testid="research-card"] textarea',
 			/\/research\/settings$/,
 		],
@@ -331,24 +334,18 @@ describe("重取失败时表单还在", () => {
 		expect(box).toBeInTheDocument();
 		expect(box).toHaveValue("改到一半");
 	});
-
-	it("助手设置晚于研究设置到达：写到一半的研究偏好还在", async () => {
-		down = /\/settings\/assistant$/;
-		const { qc } = mount(<AssistantSettings />);
-		const selector = '[data-testid="research-card"] textarea';
-		fireEvent.change(await find(selector), { target: { value: "先写偏好" } });
-		down = null;
-		await act(() => qc.invalidateQueries());
-		await find('[data-testid="assistant-prompt-card"] textarea');
-		expect(document.querySelector(selector)).toHaveValue("先写偏好");
-	});
 });
 
 describe("旧页面的保存不带回别处改过的内容", () => {
 	const patch = (path: string, body: unknown) => elsewhere("PATCH", path, body);
 
 	it("拨联网开关：别处刚存的提示词与研究偏好还在", async () => {
-		mount(<AssistantSettings />);
+		mount(
+			<>
+				<AssistantSettings />
+				<ResearchCard />
+			</>,
+		);
 		const web = await screen.findByRole("switch", {
 			name: T("assistantSettings.webAccess"),
 		});
@@ -501,6 +498,64 @@ describe("旧页面的保存不带回别处改过的内容", () => {
 					{ id: "bbbbbbbb", name: "乙", prompt: "乙改过的长提示词" },
 					{ id: "cccccccc", name: "丙", prompt: "别处新加的" },
 				],
+			}),
+		);
+	});
+
+	it("选区快捷动作：只改名称，不把别处改过的提示词写回旧的", async () => {
+		const path = "settings/selection-actions";
+		await elsewhere("PUT", path, {
+			actions: [{ id: "aaaaaaaa", name: "甲", prompt: "甲的提示词" }],
+		});
+		mount(<SelectionActionsSettings />);
+		await screen.findByText("甲");
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("selectionActions.more") }),
+		);
+		fireEvent.click(
+			await screen.findByRole("menuitem", { name: i18n.t("common.edit") }),
+		);
+		await elsewhere("PUT", path, {
+			actions: [{ id: "aaaaaaaa", name: "甲", prompt: "别处改过的提示词" }],
+		});
+		fireEvent.change(screen.getByLabelText(i18n.t("selectionActions.name")), {
+			target: { value: "新名字" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.save") }),
+		);
+		await waitFor(async () =>
+			expect(await elsewhere("GET", path)).toEqual({
+				actions: [
+					{ id: "aaaaaaaa", name: "新名字", prompt: "别处改过的提示词" },
+				],
+			}),
+		);
+	});
+
+	it("助手记忆：存名字不把别处关掉的开关又打开", async () => {
+		const path = "owner-memory/settings";
+		await elsewhere("PUT", path, { enabled: true, ownerNames: ["甲", "乙"] });
+		const settings = await elsewhere<Schemas["OwnerMemorySettings"]>(
+			"GET",
+			path,
+		);
+		mount(<OwnerSettingsCard settings={settings} />);
+		await elsewhere("PUT", path, { enabled: false, ownerNames: ["甲", "乙"] });
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("memoryPage.owner.settings.removeName", { name: "乙" }),
+			}),
+		);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("memoryPage.owner.settings.saveNames"),
+			}),
+		);
+		await waitFor(async () =>
+			expect(await elsewhere("GET", path)).toMatchObject({
+				enabled: false,
+				ownerNames: ["甲"],
 			}),
 		);
 	});

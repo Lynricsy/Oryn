@@ -256,7 +256,9 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 				job.toolCallId = callId;
 				job.toolName = toolName;
 				job.command = command;
-				job.label = command ? firstLine(command) : toolName;
+				job.label = command
+					? firstLine(command)
+					: commandlessLabel(frame.jobId, toolName);
 				job.intent = call?.intent;
 				job.cwd = str(args.cwd) ?? undefined;
 				job.timeoutSec =
@@ -321,15 +323,16 @@ export function jobKeyOfEntry(
 /**
  * 一次调用转入后台的任务合起来的状态：`task` 一次派出多个子 agent 时每个各是一个任务（结果的 `details.async.jobIds`），
  * 只看第一个会在它先结束时把还在跑的、失败的都漏掉。有一个在跑就算在跑，否则有一个失败就算失败。
+ * `running` / `failed` 是在跑、已失败的任务个数。
  */
 export function callJobs(
 	jobs: ThreadJobs,
 	toolCallId: string,
 	details: unknown,
-): { job?: JobView; status?: JobStatus; failed: boolean } {
+): { job?: JobView; status?: JobStatus; running: number; failed: number } {
 	const key = jobs.byToolCall.get(toolCallId);
 	const job = key ? jobs.byKey.get(key) : undefined;
-	if (!job) return { failed: false };
+	if (!job) return { running: 0, failed: 0 };
 	const frame = isRecord(details) ? details.async : undefined;
 	const ids: unknown[] =
 		isRecord(frame) && Array.isArray(frame.jobIds) ? frame.jobIds : [];
@@ -337,13 +340,19 @@ export function callJobs(
 		job,
 		...jobs.jobs.filter((j) => j !== job && ids.includes(j.id)),
 	];
-	const failed = all.some((j) => j.status === "failed");
-	const status = all.some((j) => j.status === "running")
-		? "running"
-		: failed
-			? "failed"
-			: job.status;
-	return { job, status, failed };
+	let running = 0;
+	let failed = 0;
+	for (const j of all) {
+		if (j.status === "running") running++;
+		else if (j.status === "failed") failed++;
+	}
+	const status = running > 0 ? "running" : failed > 0 ? "failed" : job.status;
+	return { job, status, running, failed };
+}
+
+/** 启动结果里没有命令的任务的名字：子 agent 用它的编号（任务 id），类型名「task」分不清谁是谁；其余用工具名。 */
+function commandlessLabel(jobId: string, toolName: string): string {
+	return toolName === "task" ? jobId : toolName;
 }
 
 function liveText(raw: unknown): string | undefined {
@@ -423,7 +432,9 @@ export function mergeJobs(
 			job.toolCallId = tool.toolCallId;
 			job.toolName = tool.toolName;
 			job.command = command;
-			job.label = command ? firstLine(command) : tool.toolName;
+			job.label = command
+				? firstLine(command)
+				: commandlessLabel(frame.jobId, tool.toolName);
 			job.intent = tool.intent;
 			job.cwd = str(args.cwd) ?? undefined;
 			job.startedAt = tool.startedAt;

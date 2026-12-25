@@ -64,6 +64,7 @@ function Harness({
 				onToggle(e.path);
 				setExpanded((x) => ({ ...x, [e.path]: !x[e.path] }));
 			}}
+			onRetry={() => {}}
 			onOpen={(e) => onOpen(e.path)}
 			onAction={() => {}}
 			onDropFiles={() => {}}

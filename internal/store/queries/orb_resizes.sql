@@ -37,3 +37,9 @@ UPDATE orb_resizes SET state = 'restored', finished_at = @finished_at
 WHERE orb_resizes.id = @id AND orb_resizes.state = 'applied'
   AND EXISTS (SELECT 1 FROM orbs o WHERE o.id = orb_resizes.orb_id AND o.type = orb_resizes.from_type)
   AND NOT EXISTS (SELECT 1 FROM orb_resizes a WHERE a.orb_id = orb_resizes.orb_id AND a.state = 'applying');
+
+-- The approved size change of an orb has no recorded result yet, or a provider job is still working on its size
+-- (a restore has no state of its own; after a control-plane restart its job is the only trace).
+-- name: OrbResizeInFlight :one
+SELECT CAST(EXISTS (SELECT 1 FROM orb_resizes r WHERE r.orb_id = @orb_id AND r.state = 'applying')
+    OR EXISTS (SELECT 1 FROM jobs j WHERE j.orb_id = @orb_id AND j.op = 'resize' AND j.state IN ('queued', 'claimed')) AS BOOLEAN) AS in_flight;

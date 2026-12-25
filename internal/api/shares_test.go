@@ -75,7 +75,7 @@ func TestPublicShareBlobContentType(t *testing.T) {
 	require.NoError(t, st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &leaf, ID: tid}))
 
 	svc := share.New(share.Config{PublicURL: h2PublicURL}, st, th, nopShareHub{}, nil, nil, nil)
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeSnapshot, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	cfg := config.DefaultOrynd()
 	cfg.PublicURL, cfg.DataDir = h2PublicURL, dir
@@ -132,7 +132,7 @@ func TestPublicShareIdentity(t *testing.T) {
 	}
 
 	svc := share.New(share.Config{PublicURL: h2PublicURL}, st, shareBlobThreads{}, nopShareHub{}, nil, nil, nil)
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	cfg := config.DefaultOrynd()
 	cfg.PublicURL, cfg.DataDir = h2PublicURL, dir

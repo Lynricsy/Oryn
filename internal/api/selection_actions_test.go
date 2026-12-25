@@ -55,12 +55,7 @@ func TestSelectionActionsAPI(t *testing.T) {
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.JSONEq(t, want, string(r.body))
 
-	thirteen := make([]map[string]any, 13)
-	for i := range thirteen {
-		thirteen[i] = selectionAction(fmt.Sprintf("a%07d", i), "n", "p")
-	}
 	for name, bad := range map[string]map[string]any{
-		"13 条":    body(thirteen...),
 		"id 重复":   body(selectionAction("abcd1234", "a", "p"), selectionAction("abcd1234", "b", "p")),
 		"空名字":     body(selectionAction("abcd1234", "   ", "p")),
 		"id 格式不对": body(selectionAction("ABCD1234", "a", "p")),
@@ -71,6 +66,14 @@ func TestSelectionActionsAPI(t *testing.T) {
 	}
 	r = e.do("GET", selectionActionsPath, c, nil)
 	assert.JSONEq(t, want, string(r.body), "被拒的请求不写库")
+
+	// 不限条数
+	many := make([]map[string]any, 30)
+	for i := range many {
+		many[i] = selectionAction(fmt.Sprintf("a%07d", i), "n", "p")
+	}
+	r = e.do("PUT", selectionActionsPath, c, body(many...))
+	require.Equal(t, 200, r.status, string(r.body))
 
 	// 清空后读回空列表（不是 null）
 	r = e.do("PUT", selectionActionsPath, c, body())

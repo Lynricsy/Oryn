@@ -44,7 +44,6 @@ export function FileOriginBar({ threadId }: { threadId: string }): ReactNode {
 			)}
 			<IconButton
 				icon="close"
-				size={12}
 				box="sm"
 				className="ml-auto"
 				label={t("common.dismiss")}

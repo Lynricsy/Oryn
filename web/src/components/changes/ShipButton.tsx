@@ -89,7 +89,7 @@ export function ShipButton({
 				variant="ghost"
 				icon={done ? "check" : hosted ? "upload" : "pullRequest"}
 				data-testid="ship-button"
-				disabled={sending}
+				pending={sending}
 				onClick={() => void send()}
 			>
 				{label}

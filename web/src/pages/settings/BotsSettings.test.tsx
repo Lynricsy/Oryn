@@ -190,56 +190,30 @@ describe("设置 → Bots", () => {
 		);
 	});
 
-	it("归档先确认并说明后果；取消不发请求，确认后移到「已归档」，展开可取消归档", async () => {
+	it("归档直接做、不弹确认，提示里能撤销；撤销后回到列表", async () => {
+		toastsStore.setState({ toasts: [] });
 		mount();
 		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
-		const archive = () =>
+		const sent = (action: string) =>
+			calls.filter(
+				(c) =>
+					c.method === "POST" &&
+					c.path === `/api/v1/bots/${M44_IDS.researcher}/${action}`,
+			).length;
+		fireEvent.click(
 			within(row(M44_IDS.researcher) as HTMLElement).getByRole("button", {
 				name: "归档「研究员」",
-			});
-		fireEvent.click(archive());
-		let confirm = await screen.findByRole("dialog", {
-			name: "归档 Bot「研究员」？",
-		});
-		expect(confirm).toHaveTextContent(
-			"主线随之归档、它的定时暂停；取消归档即恢复",
+			}),
 		);
-		fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(calls.some((c) => c.path.endsWith("/archive"))).toBe(false);
-
-		fireEvent.click(archive());
-		confirm = await screen.findByRole("dialog", {
-			name: "归档 Bot「研究员」？",
-		});
-		fireEvent.click(within(confirm).getByRole("button", { name: "归档" }));
-		await waitFor(() =>
-			expect(
-				calls.some(
-					(c) =>
-						c.method === "POST" &&
-						c.path === `/api/v1/bots/${M44_IDS.researcher}/archive`,
-				),
-			).toBe(true),
-		);
-		const show = await screen.findByRole("button", { name: "展开" });
+		await waitFor(() => expect(sent("archive")).toBe(1));
+		expect(screen.queryByRole("dialog")).toBeNull();
 		// mock 里的运维本来就已归档（M46 房间夹具）
 		expect(await screen.findByText("已归档（2）")).toBeInTheDocument();
-		fireEvent.click(show);
-		const archived = screen.getByTestId("bot-archived");
-		// 已归档里有运维与研究员两行：只点研究员那一行的
-		const researcher = within(archived).getByText("研究员").closest("li");
-		if (!researcher) throw new Error("已归档里没有研究员");
-		fireEvent.click(
-			within(researcher).getByRole("button", { name: "取消归档" }),
-		);
-		await waitFor(() =>
-			expect(
-				calls.some(
-					(c) => c.path === `/api/v1/bots/${M44_IDS.researcher}/unarchive`,
-				),
-			).toBe(true),
-		);
+		await waitFor(() => expect(toastsStore.getState().toasts).toHaveLength(1));
+		const [toast] = toastsStore.getState().toasts;
+		expect(toast?.text).toContain("研究员");
+		act(() => toast?.action?.run());
+		await waitFor(() => expect(sent("unarchive")).toBe(1));
 		await waitFor(() => expect(screen.queryByText("已归档（2）")).toBeNull());
 	});
 
@@ -261,7 +235,7 @@ describe("设置 → Bots", () => {
 			avatarIcon: "🔬",
 		});
 		await waitFor(() =>
-			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+			expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 				"论文研究员",
 			),
 		);
@@ -329,7 +303,7 @@ describe("设置 → Bots", () => {
 			fireEvent.click(screen.getByRole("button", { name: "导出" }));
 		const heading = (name: string) =>
 			waitFor(() =>
-				expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+				expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 					name,
 				),
 			);
@@ -373,7 +347,7 @@ describe("设置 → Bots", () => {
 		fireEvent.change(name, { target: { value: "论文助手" } });
 		fireEvent.blur(name);
 		await waitFor(() =>
-			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+			expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 				"论文助手",
 			),
 		);
@@ -401,7 +375,7 @@ describe("设置 → Bots", () => {
 		// 自己的电脑：先确认，取消不发请求
 		fireEvent.click(choice("own"));
 		let confirm = await screen.findByRole("dialog", {
-			name: "给它一台自己的电脑？",
+			name: "给「研究员」一台自己的电脑？",
 		});
 		fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -414,7 +388,7 @@ describe("设置 → Bots", () => {
 		expect(binds()).toHaveLength(0);
 		fireEvent.click(choice("own"));
 		confirm = await screen.findByRole("dialog", {
-			name: "给它一台自己的电脑？",
+			name: "给「研究员」一台自己的电脑？",
 		});
 		fireEvent.click(within(confirm).getByRole("button", { name: "给它一台" }));
 		await waitFor(() => expect(binds()).toHaveLength(1));

@@ -159,6 +159,7 @@ func TestTurnEndedOutcomes(t *testing.T) {
 
 	// 带标签的 steer：成功应答后等下一个终态 agent_end
 	f.frame(th, `{"type":"agent_start"}`)
+	runTool(f, th)
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "steer me", Tag: "rep_s", Steer: true})
 	assert.Contains(t, cmd, `"type":"steer"`)
 	f.respond(th, cmd, true, "")
@@ -251,36 +252,29 @@ func (f *fixture) relink(th *thread, a2 *agentConn, newProc bool) {
 }
 
 // F04-01：带标签投递已获成功应答、回合进行中 orbd 硬重启（旧 agent 被 SIGKILL，没有 agent.status exited、没有
-// agent.gap），新 orbd 拉起新进程（starting → 新流 → ready），新进程的 get_state 报静止：原标签恰好以 agent_exited
-// 结算一次，线程不再 working。
-func TestTurnEndedOrbdHardRestart(t *testing.T) {
+// agent.gap），新 orbd 拉起新进程（starting → 新流 → ready）：同 agent 崩溃一样自动续跑恰好一次，标签随续跑的回合结算，
+// 不把没做完的一轮显示成已完成。
+func TestTurnResumedAfterOrbdHardRestart(t *testing.T) {
 	f := newFixture(t, Config{})
-	th, a, o := readyThread(f)
-	f.agentStatus(th, "ready")
-	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp}) // 预热 orb 状态缓存（ready）
-	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "scheduled run", Tag: "srn_hard"})
-	f.respond(th, cmd, true, `{"agentInvoked":true}`)
-	f.frame(th, `{"type":"agent_start"}`)
+	th, o := runningTagged(t, f, "srn_hard")
 	require.Equal(t, StateWorking, f.s.status(th))
 
 	a2 := fakeAgent(64)
 	f.relink(th, a2, true)
-	var getState string
-	for _, s := range sent(a2) {
-		if strings.Contains(s, `"get_state"`) {
-			getState = s
-		}
-	}
+	out := sent(a2)
+	getState, resume := frameOf(out, `"get_state"`), frameOf(out, "[Oryn auto-resume")
 	require.NotEmpty(t, getState, "新进程就绪后控制面应发 get_state")
+	require.NotEmpty(t, resume)
 	f.respond(th, getState, true, `{"isStreaming":false,"isSettled":true}`)
+	assert.Empty(t, o.turnEvents())
+	assert.Equal(t, StateWorking, f.s.status(th))
 
-	require.Len(t, o.turnEvents(), 1, "旧进程的标签回合应恰好结算一次")
-	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_hard", Status: TurnError, Error: "agent_exited"}, o.turnEvents()[0])
-	assert.NotEqual(t, StateWorking, f.s.status(th), "新进程静止，线程不应仍为 working")
-	th.mu.Lock()
-	assert.Empty(t, th.turns)
-	assert.False(t, th.unsynced)
-	th.mu.Unlock()
+	f.respond(th, resume, true, `{"agentInvoked":true}`)
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, agentEnd(true, assistantMsg("recovered", "stop", "")))
+	f.frame(th, `{"type":"prompt_result","id":"`+frameID(t, resume)+`","status":"completed","agentInvoked":true}`)
+	require.Len(t, o.turnEvents(), 1)
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_hard", Status: TurnCompleted, Text: "recovered", HasText: true}, o.turnEvents()[0])
 }
 
 // 同一 orbd、同一进程只是换链（没有 starting）：标签保留，等后到的 prompt_result 按 id 结算。

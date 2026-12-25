@@ -4,7 +4,7 @@
 # 用法：ci-scope.sh <ci|mobile|desktop> [-- <改动的文件…>]
 # - pull_request：比较检出的合并提交与它的第一父提交（PR 的目标分支，checkout 须 fetch-depth: 2），得到改动的文件。
 # - 其他事件（推送 main、发版 tag 经 workflow_call、手动触发）：一律全跑。
-# - 改了本脚本或该工作流自身：全跑。
+# - 改了本脚本、该工作流自身或它直接运行的脚本：全跑。
 # - `--` 之后给出文件时直接用它们（本地核对规则用），不看事件。
 #
 # 原则：只跳过「改动不可能影响结果」的检查，拿不准的一律算相关。各组路径的依据写在数组旁边；
@@ -38,6 +38,8 @@ fi
 
 # 改了就全跑：本脚本与调用它的工作流
 self=(.github/scripts/ci-scope.sh ".github/workflows/$wf.yml")
+# ci.yml 的 go-test 直接运行的脚本，改坏了只有跑一遍才知道
+[[ $wf == ci ]] && self+=(.github/scripts/go-test-shard.sh .github/scripts/warm-chromium.sh)
 
 # ---- ci.yml 的 go job（make check-gen、go vet、go test）----
 # 改了也不影响 Go 的路径；其余一律算相关（Go 测试读 images/、deploy/、schema/ 等目录下的文件）

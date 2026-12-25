@@ -212,6 +212,11 @@ func (q *gwReq) readBody() (map[string]json.RawMessage, bool) {
 		WriteError(q.w, http.StatusRequestEntityTooLarge, codeInvalid, "请求体过大")
 		return nil, false
 	}
+	// 先对整个请求体脱敏：写入、候选、召回与反思的问题都从这里取字段
+	if raw, err = q.h.clean(q.r.Context(), raw); err != nil {
+		q.writeErr(err)
+		return nil, false
+	}
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
 		WriteError(q.w, http.StatusBadRequest, codeInvalid, "请求体不是 JSON 对象")
@@ -220,7 +225,16 @@ func (q *gwReq) readBody() (map[string]json.RawMessage, bool) {
 	return body, true
 }
 
-// forward 把请求发给 Hindsight 的 bank `oryn`（rel 相对 bank 根），返回状态与脱敏后的应答体。
+// writeErr 写出脱敏失败的应答。
+func (q *gwReq) writeErr(err error) {
+	var e *Error
+	if !errors.As(err, &e) {
+		e = errScrub
+	}
+	WriteError(q.w, e.Status, e.Code, e.Message)
+}
+
+// forward 把请求发给 Hindsight 的 bank `oryn`（rel 相对 bank 根；body 只能来自 readBody，已脱敏），返回状态与脱敏后的应答体。
 // 不带任何客户端请求头；body 为 nil 时不发请求体。上游不可达时已写出 502，ok 为假。
 func (q *gwReq) forward(method, rel string, query url.Values, body any) (int, []byte, bool) {
 	var rd io.Reader
@@ -258,6 +272,11 @@ func (q *gwReq) forward(method, rel string, query url.Values, body any) (int, []
 	}
 	if k := q.h.Key(); k != "" {
 		raw = bytes.ReplaceAll(raw, []byte(k), []byte(redacted))
+	}
+	// 记忆里更早存下的原文会随应答进 agent 的上下文，再发给它的模型
+	if raw, err = q.h.clean(q.r.Context(), raw); err != nil {
+		q.writeErr(err)
+		return 0, nil, false
 	}
 	return resp.StatusCode, raw, true
 }
@@ -358,6 +377,14 @@ func (g *Gateway) retain(q *gwReq) {
 	if !ok {
 		return
 	}
+	if forgotten, err := g.svc.cfg.Q.IsThreadForgotten(q.r.Context(), q.caller.ThreadID); err != nil {
+		slog.Warn("记忆网关：读取线程是否已忘掉失败", "thread", q.caller.ThreadID, "err", err)
+		WriteError(q.w, http.StatusInternalServerError, "internal", "读取线程是否已忘掉失败")
+		return
+	} else if forgotten {
+		q.writeErr(errThreadForgotten)
+		return
+	}
 	var items []map[string]json.RawMessage
 	if err := json.Unmarshal(body["items"], &items); err != nil || len(items) == 0 {
 		WriteError(q.w, http.StatusBadRequest, codeInvalid, "items 必须是非空数组")
@@ -421,13 +448,39 @@ func (g *Gateway) retain(q *gwReq) {
 			return
 		}
 	}
-	out := map[string]any{"items": forward, "document_tags": []string{q.projTag}}
-	if v, ok := body["async"]; ok {
-		out["async"] = v
+	// 一律异步：同步写入没有任务可查，中转认不出它属于哪个项目。每份 document 单独成一个任务：Hindsight 会并发处理一个任务里的多份，
+	// 其中一份被中转推迟后任务就不算在跑了，其余的还在发，出口认不出它们。
+	var status int
+	var raw []byte
+	for _, group := range byDocument(forward) {
+		out := map[string]any{"items": group, "document_tags": []string{q.projTag}, "async": true}
+		// 任务 id 由内容算出：中途失败时 Core 整批重发，已受理的那几份不会再排一次
+		out["operation_id"] = uuid.NewSHA1(uuid.NameSpaceOID, rawJSON(out)).String()
+		if status, raw, ok = q.forward(http.MethodPost, "/memories", nil, out); !ok {
+			return
+		}
+		if status >= 300 {
+			break
+		}
 	}
-	if status, raw, ok := q.forward(http.MethodPost, "/memories", nil, out); ok {
-		writeRaw(q.w, status, raw)
+	writeRaw(q.w, status, raw)
+}
+
+// byDocument 把写入按 document 分组，组间与组内都保持原来的次序。
+func byDocument(items []map[string]json.RawMessage) [][]map[string]json.RawMessage {
+	var out [][]map[string]json.RawMessage
+	at := map[string]int{}
+	for _, it := range items {
+		id := string(it["document_id"])
+		i, ok := at[id]
+		if !ok {
+			i = len(out)
+			at[id] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], it)
 	}
+	return out
 }
 
 // candidate 把一条写入转成候选。id 由线程与 document_id 派生，Core 重发同一事件时不会重复入队。

@@ -48,6 +48,9 @@ type options struct {
 	legacyCore bool
 	// modelUsage（FAKEOMP_MODEL_USAGE=1）：默认回合结束前追加一条分支外的 model_usage{purpose:"title"}（M10 统计测试用）。
 	modelUsage bool
+	// userFrames（FAKEOMP_USER_FRAMES=1）：开始执行一条消息时像真实 Core 那样发出它的 message_start / message_end；控制面靠它
+	// 认出消息已进入会话（被停下的回合没有别的信号）。
+	userFrames bool
 	// forkFrom（FAKEOMP_FORK=1）：实现 fork_from（copyBranchToNewSession 同形）；默认关，fork_from 走 Unknown command。
 	forkFrom bool
 	// forkResult（FAKEOMP_FORK_RESULT）：RPC fork 的结果。空 = 照常 fork；busy = 以 session_busy 失败；cancelled = 成功应答但
@@ -68,6 +71,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	o.startupDialog = getenv("FAKEOMP_STARTUP_DIALOG")
 	o.legacyCore = getenv("FAKEOMP_LEGACY_CORE") == "1"
 	o.modelUsage = getenv("FAKEOMP_MODEL_USAGE") == "1"
+	o.userFrames = getenv("FAKEOMP_USER_FRAMES") == "1"
 	o.forkFrom = getenv("FAKEOMP_FORK") == "1"
 	o.forkResult = getenv("FAKEOMP_FORK_RESULT")
 	o.threadID = getenv("ORYN_THREAD_ID")

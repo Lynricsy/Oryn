@@ -1,7 +1,7 @@
 /**
  * Bot 主线右栏的「进行中」（M49 事项）：在做的（working + waiting）每件一行（两行以内，见 `WorkItemRow`），先显示 5 件，
  * 其余点「再显示 N 个」就地展开；计划中、已关闭各是一个可折叠的小组标题，点开就地列出。一件都没有（或还在读）时整段不显示，
- * 读失败时一句错误。新建事项在右栏页头的「…」菜单里。不列 worker（派出的线程在侧栏「它派出的」里）。
+ * 读失败时给原因与重试，读到的那一半照常列出。新建事项在右栏页头的「…」菜单里。不列 worker（派出的线程在侧栏「它派出的」里）。
  * 巡视对某件在做事项的建议（链接 `/items/N`）由调用方按编号传进来，挂在那一行上（`onSuggestion`）。分组规则见 `work-item-view.ts`。
  */
 import { type ReactNode, useMemo, useState } from "react";
@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useWorkItems, type WorkItem } from "../../api/workitem-queries";
 import type { AttentionWaiting } from "../../lib/attention";
 import { SideHeading, SideMore } from "../assistant/side-parts";
-import { ErrorText } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { WorkItemRow } from "./WorkItemRow";
 import { groupWorkItems } from "./work-item-view";
 
@@ -86,20 +86,12 @@ export function WorkItemsSection({
 			),
 		[groups.active, suggestions],
 	);
-	const error = open.error ?? closed.error;
-	if (error)
-		return (
-			<section data-testid="bot-side-items" className="flex flex-col gap-0.5">
-				<SideHeading>{t("botSide.inProgress")}</SideHeading>
-				<div className="px-2">
-					<ErrorText error={error} />
-				</div>
-			</section>
-		);
+	const failed = open.isError || closed.isError;
 	if (
-		open.isPending ||
-		closed.isPending ||
-		groups.active.length + groups.planned.length + groups.closed.length === 0
+		!failed &&
+		(open.isPending ||
+			closed.isPending ||
+			groups.active.length + groups.planned.length + groups.closed.length === 0)
 	)
 		return null;
 	// 只有读满一页时才可能还有；open 一页里两组混在一起，分不出是哪组的，两组都标
@@ -108,7 +100,15 @@ export function WorkItemsSection({
 	const rest = active.length - shown.length;
 	return (
 		<section data-testid="bot-side-items" className="flex flex-col gap-0.5">
-			<SideHeading count={active.length}>{t("botSide.inProgress")}</SideHeading>
+			<SideHeading count={open.data && active.length}>
+				{t("botSide.inProgress")}
+			</SideHeading>
+			{failed && (
+				<div className="flex flex-col gap-2 px-2">
+					<LoadError query={open} />
+					<LoadError query={closed} />
+				</div>
+			)}
 			<ul className="m-0 flex list-none flex-col p-0">
 				{shown.map((it) => (
 					<WorkItemRow

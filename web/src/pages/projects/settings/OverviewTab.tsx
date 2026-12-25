@@ -13,6 +13,7 @@ import { useRepoStatus } from "../../../api/repo-queries";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
 import { Button, ErrorText } from "../../../components/ui/primitives";
+import { LoadError } from "../../../components/ui/QueryState";
 import { confirmAction } from "../../../lib/confirm";
 import { formatBytes, formatRelative } from "../../../lib/format";
 import { leaveNow } from "../../../lib/leave-page";
@@ -81,7 +82,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							<Button
 								size="sm"
 								icon="archive"
-								disabled={archive.busy}
+								pending={archive.busy}
 								onClick={() => setArchived(false)}
 							>
 								{t("projectShell.unarchive")}
@@ -99,7 +100,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							<Button
 								size="sm"
 								icon="archive"
-								disabled={archive.busy}
+								pending={archive.busy}
 								onClick={async () => {
 									if (
 										await confirmAction({
@@ -126,7 +127,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							size="sm"
 							variant="danger"
 							icon="trash"
-							disabled={del.busy}
+							pending={del.busy}
 							onClick={async () => {
 								if (
 									!(await confirmAction({
@@ -164,7 +165,8 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 /** 「仓库镜像」卡：就绪时写镜像大小与同步时间，其余状态同主页仓库行的文字；右侧「立即同步」。 */
 function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
-	const { data: status, error } = useRepoStatus(project.id);
+	const repo = useRepoStatus(project.id);
+	const status = repo.data;
 	const action = useRepoSyncAction(project.id, status);
 	return (
 		<div data-testid="project-repo-mirror">
@@ -186,14 +188,14 @@ function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 						<Button
 							size="sm"
 							icon="refresh"
-							disabled={action.busy}
+							pending={action.busy}
 							onClick={action.sync}
 						>
 							{t("projectRepo.sync")}
 						</Button>
 					)}
 				</div>
-				{!status && <ErrorText error={error} />}
+				<LoadError query={repo} />
 			</Card>
 		</div>
 	);

@@ -41,7 +41,17 @@ var stateLabel = map[string]string{
 // 快照不足 1 小时时沿用，否则重新生成并写入快照。
 // 生成期间若发生遗忘或固定变化（snapGen 变了），这次的结果可能含刚被遗忘的内容或旧的固定版本：作废并重新生成；
 // 连续几次都被打断时不注入记忆段，也不写快照（M49 遗忘底线）。
+//
+// 结果会进助手的系统提示词；快照与固定的主题版本可能是没有脱敏的旧内容，给出前统一脱敏。
 func (s *Service) Brief(ctx context.Context, threadID string) (string, error) {
+	text, err := s.brief(ctx, threadID)
+	if err != nil {
+		return "", err
+	}
+	return s.scrub(ctx, text)
+}
+
+func (s *Service) brief(ctx context.Context, threadID string) (string, error) {
 	if !s.Enabled(ctx) {
 		return "", nil
 	}
@@ -111,6 +121,17 @@ func (s *Service) freshSnapshot(ctx context.Context, threadID string, now time.T
 
 // Preview 是注入预览（管理页）：给了对话时返回它仍有效的快照，否则现生成（不写快照）。
 func (s *Service) Preview(ctx context.Context, threadID *string) (apigen.OwnerMemoryBrief, error) {
+	out, err := s.preview(ctx, threadID)
+	if err == nil {
+		out.Content, err = s.scrub(ctx, out.Content) // 助手也读得到预览
+	}
+	if err != nil {
+		return apigen.OwnerMemoryBrief{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) preview(ctx context.Context, threadID *string) (apigen.OwnerMemoryBrief, error) {
 	now := s.cfg.Now()
 	if !s.Enabled(ctx) {
 		return apigen.OwnerMemoryBrief{GeneratedAt: now.UnixMilli()}, nil

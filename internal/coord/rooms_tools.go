@@ -519,9 +519,12 @@ func (s *Service) toolCreateRoom(ctx context.Context, c toolCtx, b db.Bot) (any,
 	if err := s.allowMutate(c); err != nil {
 		return nil, err
 	}
-	summary := fmt.Sprintf("%s wants to create the room %q with %s.", rooms.BotName(b), name, botNames(members))
+	summary, topicLabel := fmt.Sprintf("%s 想建房间「%s」，成员：%s。", rooms.BotName(b), name, botNames(members)), "话题："
+	if s.st.OwnerEnglish(ctx) {
+		summary, topicLabel = fmt.Sprintf("%s wants to create the room %q with %s.", rooms.BotName(b), name, botNames(members)), "Topic: "
+	}
 	if topic != nil {
-		summary += "\n\nTopic: " + *topic
+		summary += "\n\n" + topicLabel + *topic
 	}
 	return s.requestConfirm(ctx, c, confirmReq{
 		Action: ToolCreateRoom, Target: name, TargetLabel: name,
@@ -572,10 +575,14 @@ func (s *Service) toolSetRoomMembers(ctx context.Context, c toolCtx, b db.Bot) (
 	if err := s.allowMutate(c); err != nil {
 		return nil, err
 	}
+	summary := fmt.Sprintf("%s 想把房间「%s」的成员改成：%s。", rooms.BotName(b), room.Name, botNames(members))
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("%s wants the room %q to have these members: %s.", rooms.BotName(b), room.Name, botNames(members))
+	}
 	return s.requestConfirm(ctx, c, confirmReq{
 		Action: ToolSetRoomMembers, Target: room.ID, TargetLabel: room.Name,
 		Title:   fmt.Sprintf("Let %s change the members of the room %q?", rooms.BotName(b), room.Name),
-		Summary: fmt.Sprintf("%s wants the room %q to have these members: %s.", rooms.BotName(b), room.Name, botNames(members)),
+		Summary: summary,
 		Args:    setRoomMembersArgs{RoomID: room.ID, BotIDs: botIDs(members), By: b.ID},
 		Card:    &confirmCard{Kind: cardSetRoomMembers, Object: room.Name, Reason: reasonRoom, Facts: fact("members", botNames(members))},
 	})

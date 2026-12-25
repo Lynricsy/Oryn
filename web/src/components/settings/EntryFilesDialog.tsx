@@ -26,13 +26,8 @@ import { MAX_EDIT_BYTES } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	IconButton,
-	Spinner,
-	TextInput,
-} from "../ui/primitives";
+import { Button, Dialog, IconButton, TextInput } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { AgentErrorText, CodeField, EditConflict } from "./agent-config-ui";
 import { DropArea, type PickedFile, usePickers } from "./DropArea";
 
@@ -205,10 +200,10 @@ export function EntryFilesDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || !dirty(selected)}
+						busy={busy}
+						disabled={!dirty(selected)}
 						onClick={save}
 					>
-						{busy && <Spinner size={12} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -284,7 +279,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="upload"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFiles}
 							>
 								{t("agentPages.files.uploadFiles")}
@@ -292,7 +287,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="folderPlus"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFolder}
 							>
 								{t("agentPages.files.uploadFolder")}
@@ -391,7 +386,7 @@ function FileRow({
 			<button
 				type="button"
 				aria-current={selected ? "true" : undefined}
-				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[12.5px]"
+				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-xs/normal"
 				onClick={onSelect}
 			>
 				<span className="min-w-0 truncate font-mono text-fg">{rel}</span>
@@ -410,7 +405,6 @@ function FileRow({
 			<IconButton
 				icon="trash"
 				box="xs"
-				size={13}
 				label={
 					isMain
 						? t("agentPages.files.mainLocked")
@@ -450,8 +444,8 @@ function FilePane({
 		);
 	const base = draft ? draft.base : isNew ? null : q.data;
 	if (base === undefined) {
-		if (q.error) return <AgentErrorText error={q.error} />;
-		return <Spinner />;
+		if (q.error) return <LoadError query={q} />;
+		return <Skeleton variant="block" height={320} />;
 	}
 	// 解码出 NUL 或替换字符：按二进制处理，不进编辑器（保存会损坏原文件）
 	if (base !== null && (base.includes("\u0000") || base.includes("\uFFFD")))

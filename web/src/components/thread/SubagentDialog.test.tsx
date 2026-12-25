@@ -18,7 +18,11 @@ import i18n from "../../i18n";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import { makeOrb } from "../../mock/fixtures";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
-import type { SubagentLive, ThreadViewState } from "../../state/thread-reducer";
+import type {
+	LiveTool,
+	SubagentLive,
+	ThreadViewState,
+} from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
 import { SubagentDialog } from "./Dialogs";
 import { InfoPanel } from "./InfoPanel";
@@ -165,6 +169,51 @@ describe("SubagentDialog", () => {
 		expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
 	});
 
+	it("主会话在跑的调用与子会话里的编号相同：子会话的卡片仍是自己的工具与结果", async () => {
+		const live: LiveTool = {
+			toolCallId: "call_0",
+			toolName: "task",
+			args: { name: "0-Scout" },
+			startedAt: 0,
+			ended: false,
+		};
+		setup({
+			agentStatus: "ready",
+			entries: [
+				...ENTRIES,
+				entry(6, SUB, "message", {
+					message: {
+						role: "assistant",
+						content: [
+							{
+								type: "toolCall",
+								id: "call_0",
+								name: "bash",
+								arguments: { command: "ls web" },
+							},
+						],
+					},
+				}),
+				entry(7, SUB, "message", {
+					message: {
+						role: "toolResult",
+						toolCallId: "call_0",
+						toolName: "bash",
+						content: [{ type: "text", text: "src" }],
+						isError: false,
+					},
+				}),
+			],
+			liveTools: { call_0: live },
+			liveToolOrder: ["call_0"],
+		});
+		await screen.findByText("子 agent 的回答");
+		const head = document.querySelector(".tv-card .tv-head");
+		expect(head).toHaveTextContent("bash");
+		expect(head).not.toHaveTextContent("task");
+		expect(head?.querySelector(".tv-status--ok")).not.toBeNull();
+	});
+
 	it("没有入库转录且 agent 在线：向 agent 拉取", async () => {
 		setup({ agentStatus: "ready", entries: [], snapshotReceived: true });
 		await vi.waitFor(() =>
@@ -294,7 +343,7 @@ describe("SubagentDialog", () => {
 	it("冷加载标题读持久化的 title_change，不用完整 task；与热态的 description 一致", () => {
 		const cold = setup({ agentStatus: "none", entries: ENTRIES });
 		const coldName = screen.getByRole("dialog").getAttribute("aria-label");
-		expect(coldName).toBe(`scout · ${TITLE}`);
+		expect(coldName).toBe(TITLE);
 		cold.unmount();
 		resetThreadStores();
 		setup({
@@ -355,7 +404,7 @@ describe("SubagentDialog", () => {
 		);
 		const meta = screen.getByTestId("subagent-meta");
 		expect(within(meta).getByText("task")).toBeInTheDocument();
-		expect(within(meta).getByText("Leaf2")).toHaveAttribute(
+		expect(screen.getByRole("heading", { name: "Leaf2" })).toHaveAttribute(
 			"title",
 			"FixTest1.Leaf2",
 		);
@@ -441,8 +490,8 @@ describe("SubagentDialog", () => {
 describe("信息面板子 agent 列表", () => {
 	it("agent 离线、无实时与快照：列出已入库的子 agent（标签是持久化标题），点开即该存档的对话框", () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
-		expandSettled(1, /scout/);
-		const row = screen.getByRole("button", { name: /scout/ });
+		expandSettled(1, /scout/i);
+		const row = screen.getByRole("button", { name: /scout/i });
 		expect(row).toHaveTextContent(TITLE);
 		expect(row).not.toHaveTextContent("请逐条核对");
 		fireEvent.click(row);
@@ -456,8 +505,8 @@ describe("信息面板子 agent 列表", () => {
 
 	it("热态（实时 description）与冷态（持久化标题）的行标签一致", () => {
 		const cold = renderPanel({ agentStatus: "none", entries: ENTRIES });
-		expandSettled(1, /scout/);
-		const coldText = screen.getByRole("button", { name: /scout/ }).textContent;
+		expandSettled(1, /scout/i);
+		const coldText = screen.getByRole("button", { name: /scout/i }).textContent;
 		cold.unmount();
 		resetThreadStores();
 		renderPanel({
@@ -465,8 +514,8 @@ describe("信息面板子 agent 列表", () => {
 			entries: ENTRIES,
 			subagents: liveSub({ description: TITLE, task: LONG_TASK }),
 		});
-		expandSettled(1, /scout/);
-		expect(screen.getByRole("button", { name: /scout/ }).textContent).toBe(
+		expandSettled(1, /scout/i);
+		expect(screen.getByRole("button", { name: /scout/i }).textContent).toBe(
 			coldText,
 		);
 	});
@@ -477,8 +526,8 @@ describe("信息面板子 agent 列表", () => {
 			entries: ENTRIES,
 			subagents: liveSub({ task: LONG_TASK }),
 		});
-		expandSettled(1, /scout/);
-		const row = screen.getByRole("button", { name: /scout/ });
+		expandSettled(1, /scout/i);
+		const row = screen.getByRole("button", { name: /scout/i });
 		expect(row).toHaveTextContent(TITLE);
 		expect(row).not.toHaveTextContent("请逐条核对");
 	});
@@ -514,7 +563,7 @@ describe("信息面板子 agent 列表", () => {
 			entries: ENTRIES,
 			subagents: liveSub({ status: "running", description: TITLE }),
 		});
-		const row = screen.getByRole("button", { name: /scout/ });
+		const row = screen.getByRole("button", { name: /scout/i });
 		expect(within(row).queryByText(TITLE)).not.toBeNull();
 		const avatar = within(row).getByRole("img");
 		expect(avatar).toHaveAttribute("data-state", "running");
@@ -530,9 +579,9 @@ describe("信息面板子 agent 列表", () => {
 
 	it("只剩存档的行：头像是存档态，tooltip 说明只剩保存的转录", () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
-		expandSettled(1, /scout/);
+		expandSettled(1, /scout/i);
 		const avatar = within(
-			screen.getByRole("button", { name: /scout/ }),
+			screen.getByRole("button", { name: /scout/i }),
 		).getByRole("img");
 		expect(avatar).toHaveAttribute("data-state", "archived");
 		expect(avatar).toHaveAttribute("title", i18n.t("subagent.offline"));
@@ -574,7 +623,7 @@ describe("子 agent 派发树", () => {
 	function panelRows(): [string, number, boolean][] {
 		// closest 返回 Element；根节点的按钮最近的 <ul> 就是卡片的顶层列表
 		const list = screen
-			.getByRole("button", { name: /scout/ })
+			.getByRole("button", { name: /scout/i })
 			.closest("ul") as HTMLElement;
 		return within(list)
 			.getAllByRole("listitem")
@@ -617,19 +666,19 @@ describe("子 agent 派发树", () => {
 	it("orb 冻结只剩存档：按存档路径推出层级，下级以引导线连到上级，摘要计数含所有层级", () => {
 		renderPanel({ agentStatus: "none", entries: NESTED });
 		// 按根收起：两棵根子树都已结束
-		expandSettled(2, /scout/);
+		expandSettled(2, /scout/i);
 		expect(panelRows()).toEqual([
-			["scout", 0, false],
-			["worker", 1, true],
-			["leaf", 2, true],
-			["other", 0, false],
+			["0-Scout", 0, false],
+			["0-Worker", 1, true],
+			["0-Leaf", 2, true],
+			["1-Other", 0, false],
 		]);
 		expect(screen.getByText("共 4 个")).toBeInTheDocument();
 	});
 
 	it("热态（实时帧的 parentSubagentId）与冷态得到同一棵树", () => {
 		const cold = renderPanel({ agentStatus: "none", entries: NESTED });
-		expandSettled(2, /scout/);
+		expandSettled(2, /scout/i);
 		const coldRows = panelRows();
 		cold.unmount();
 		resetThreadStores();
@@ -658,10 +707,10 @@ describe("子 agent 派发树", () => {
 		renderPanel({ agentStatus: "ready", entries: [] });
 		await screen.findByText("4 个运行中");
 		expect(panelRows()).toEqual([
-			["scout", 0, false],
-			["worker", 1, true],
-			["leaf", 2, true],
-			["other", 0, false],
+			["0-Scout", 0, false],
+			["0-Worker", 1, true],
+			["0-Leaf", 2, true],
+			["1-Other", 0, false],
 		]);
 	});
 
@@ -673,7 +722,7 @@ describe("子 agent 派发树", () => {
 		const nav = screen.getByRole("navigation", { name: "派发层级" });
 		expect(nav).toHaveTextContent("上级");
 		expect(nav).not.toHaveTextContent("下级");
-		fireEvent.click(within(nav).getByRole("button", { name: /worker/ }));
+		fireEvent.click(within(nav).getByRole("button", { name: /worker/i }));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",
 			id: "0-Scout.0-Worker",
@@ -692,14 +741,14 @@ describe("子 agent 派发树", () => {
 			within(nav2)
 				.getAllByRole("button")
 				.map((b) => b.querySelector(".font-medium")?.textContent),
-		).toEqual(["scout", "leaf"]);
-		fireEvent.click(within(nav2).getByRole("button", { name: /leaf/ }));
+		).toEqual(["0-Scout", "0-Leaf"]);
+		fireEvent.click(within(nav2).getByRole("button", { name: /leaf/i }));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",
 			id: "0-Scout.0-Worker.0-Leaf",
 			file: LEAF,
 		});
-		fireEvent.click(within(nav2).getByRole("button", { name: /scout/ }));
+		fireEvent.click(within(nav2).getByRole("button", { name: /scout/i }));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",
 			id: "0-Scout",
@@ -714,7 +763,7 @@ describe("子 agent 派发树", () => {
 			subagents: LIVE,
 		});
 		const nav = screen.getByRole("navigation", { name: "派发层级" });
-		fireEvent.click(within(nav).getByRole("button", { name: /worker/ }));
+		fireEvent.click(within(nav).getByRole("button", { name: /worker/i }));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",
 			id: "0-Scout.0-Worker",
@@ -810,14 +859,14 @@ describe("已结束子 agent 的自动收起", () => {
 		mountPanel();
 		await waitFor(() => expect(sentTypes()).toContain("get_subagents"));
 		await screen.findByRole("button", { name: "已结束 1 个" });
-		expect(screen.queryByRole("button", { name: /scout/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: /scout/i })).toBeNull();
 	});
 
 	it("冷打开：刚在 Core 里结束（含复活后再结束）的照常列出", async () => {
 		coreSnapshot(Date.now() - 1_000);
 		subscribeSnapshot();
 		mountPanel();
-		await screen.findByRole("button", { name: /scout/ });
+		await screen.findByRole("button", { name: /scout/i });
 		expect(screen.queryByRole("button", { name: /^已结束/ })).toBeNull();
 	});
 });

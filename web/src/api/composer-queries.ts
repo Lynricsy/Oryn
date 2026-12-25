@@ -22,10 +22,6 @@ export type ComposerSettings = Schemas["ComposerSettings"];
 export type ComposerPhrase = Schemas["ComposerPhrase"];
 export type ComposerSuggestions = Schemas["ComposerSuggestions"];
 
-/** 常用语条数与每条长度上限（同服务端）。 */
-export const MAX_PHRASES = 50;
-export const MAX_PHRASE_CHARS = 120;
-
 const SETTINGS_STALE_MS = 5 * 60_000;
 const SUGGESTIONS_STALE_MS = 60_000;
 

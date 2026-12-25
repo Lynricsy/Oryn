@@ -925,7 +925,7 @@ func TestDesktopAgentConfig(t *testing.T) {
 	e.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	args := procArgs(t, pid)
 	// 关联仓库覆盖层（M53）在前，桌面覆盖层紧随其后。
-	assert.Equal(t, []string{e.rt.linkedOverlayPath(), overlay, e.rt.browserRelayOverlayPath(thread1)}, configArgs(args))
+	assert.Equal(t, []string{e.rt.linkedOverlayPath(), overlay, e.rt.toolChangesOverlayPath(), e.rt.browserRelayOverlayPath(thread1)}, configArgs(args))
 	envtest.Equal(t, procEnv(t, pid), "DISPLAY", ":1")
 }
 

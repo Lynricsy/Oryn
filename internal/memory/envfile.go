@@ -38,10 +38,58 @@ const (
 	AliasRerank = "oryn-rerank"
 )
 
-// OutputLanguage 是写进 `HINDSIGHT_API_LLM_OUTPUT_LANGUAGE` 的值。Hindsight 把它原样拼进提示词
-// 「Respond exclusively in <值>. Translate any source content into <值>.」（hindsight_api/engine/prompt_utils.py
-// 的 output_language_directive，步骤 0.2 附录 A 第 8 项），所以用模型最不会误解的英文语言名。
-const OutputLanguage = "Simplified Chinese"
+// OutputLanguage 是记忆的输出语言，生成 `.env` 时取全局语言。
+type OutputLanguage struct {
+	Locale apigen.LanguageCode
+	// Env 写进 `HINDSIGHT_API_LLM_OUTPUT_LANGUAGE`。Hindsight 把它原样拼进提示词
+	// 「Respond exclusively in <值>. Translate any source content into <值>.」（hindsight_api/engine/prompt_utils.py
+	// 的 output_language_directive，步骤 0.2 附录 A 第 8 项），所以用模型最不会误解的英文语言名。
+	Env string
+	// Label 是设置页显示的名字，也写进 bank 的 mission。
+	Label string
+	// recorded 为真表示它记在生成过的 `.env` 里；没记的旧 `.env` 固定是简体中文，bank 的 mission 也一样。
+	recorded bool
+}
+
+func outputLanguageOf(locale string) OutputLanguage {
+	if apigen.LanguageCode(locale) == apigen.En {
+		return OutputLanguage{Locale: apigen.En, Env: "English", Label: "English"}
+	}
+	return OutputLanguage{Locale: apigen.ZhCN, Env: "Simplified Chinese", Label: "简体中文"}
+}
+
+// ownerLanguage 是全局语言对应的输出语言；还没有所有者时为简体中文。
+func (s *Service) ownerLanguage(ctx context.Context) (OutputLanguage, error) {
+	v, err := s.cfg.Q.GetOwnerLanguage(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return OutputLanguage{}, err
+	}
+	return outputLanguageOf(v), nil
+}
+
+// Language 是记忆此刻生效的输出语言，主人记忆与 Bot 私有记忆的口径用它。
+func (s *Service) Language(ctx context.Context) (OutputLanguage, error) {
+	st, err := s.loadSettings(ctx)
+	if err != nil {
+		return OutputLanguage{}, err
+	}
+	return s.outputLanguage(ctx, st)
+}
+
+// outputLanguage 是此刻生效的输出语言：生成过 `.env` 的以它里面的为准（没记语言的旧 `.env` 固定写简体中文），
+// 否则是下次生成时会用的全局语言。
+func (s *Service) outputLanguage(ctx context.Context, st db.MemorySetting) (OutputLanguage, error) {
+	dep, generated, err := deployedConfig(st)
+	if err != nil {
+		return OutputLanguage{}, err
+	}
+	if generated {
+		lang := outputLanguageOf(dep[deployedLanguageKey])
+		lang.recorded = dep[deployedLanguageKey] != ""
+		return lang, nil
+	}
+	return s.ownerLanguage(ctx)
+}
 
 // 固定的部署参数。
 const (
@@ -126,7 +174,8 @@ type envInput struct {
 	relayToken   string
 	embedDims    *int64
 	// rerank 是重排模式：配了重排接口为 cohere，否则为 rrf（v5）；无效值按 rrf。
-	rerank apigen.MemoryEndpointsRerankMode
+	rerank   apigen.MemoryEndpointsRerankMode
+	language OutputLanguage
 }
 
 // purposeLines 是一种用途的四行 LLM 配置。协议恒为 openai：中转经 Core 网关，由 Core 按所选模型换成上游协议。
@@ -167,7 +216,7 @@ func envLines(in envInput) []envLine {
 		{Value: "固定 worker ID（issue #2165）、中文检索、输出语言与并发上限"},
 		{Key: "HINDSIGHT_API_WORKER_ID", Value: workerID},
 		{Key: "HINDSIGHT_API_TEXT_SEARCH_EXTENSION", Value: "pgroonga"},
-		{Key: "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE", Value: OutputLanguage},
+		{Key: "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE", Value: in.language.Env},
 		{Key: "HINDSIGHT_API_LLM_MAX_CONCURRENT", Value: llmConcurrency},
 		{Key: "HINDSIGHT_API_WORKER_MAX_SLOTS", Value: workerSlots},
 		{Value: "关闭显式上下文缓存：中转按请求换真实模型，缓存对象无法跨请求复用，开着只会每次建缓存失败再回退；" +
@@ -277,31 +326,43 @@ func rerankModeOf(eps []db.MemoryEndpoint) apigen.MemoryEndpointsRerankMode {
 	return apigen.MemoryRerankRrf
 }
 
-// deployedRerankKey 是 deployed_families JSON 里记录已部署重排模式的键，与各用途的协议类型存在一起（无需迁移）。
-const deployedRerankKey = "rerank"
+// deployed_families JSON 里记录已部署的重排模式与输出语言的键，与各用途的协议类型存在一起（无需迁移）。
+const (
+	deployedRerankKey   = "rerank"
+	deployedLanguageKey = "language"
+)
 
-// deployedJSON 是写进 deployed_families 的内容：各用途的协议类型（生成的 `.env` 恒为 openai），加上重排模式。
-func deployedJSON(rerank apigen.MemoryEndpointsRerankMode) (string, error) {
-	out := make(map[string]string, len(Purposes)+1)
+// deployedJSON 是写进 deployed_families 的内容：各用途的协议类型（生成的 `.env` 恒为 openai），加上重排模式与输出语言。
+func deployedJSON(rerank apigen.MemoryEndpointsRerankMode, lang OutputLanguage) (string, error) {
+	out := make(map[string]string, len(Purposes)+2)
 	for _, p := range Purposes {
 		out[string(p)] = string(apigen.MemoryFamilyOpenai)
 	}
 	out[deployedRerankKey] = string(rerank)
+	out[deployedLanguageKey] = string(lang.Locale)
 	raw, err := json.Marshal(out)
 	return string(raw), err
+}
+
+// deployedConfig 解析 deployed_families；generated 为假表示还没生成过 `.env`。
+func deployedConfig(st db.MemorySetting) (dep map[string]string, generated bool, err error) {
+	if st.RelayTokenHash == nil || *st.RelayTokenHash == "" {
+		return nil, false, nil
+	}
+	if st.DeployedFamilies != "" {
+		if err := json.Unmarshal([]byte(st.DeployedFamilies), &dep); err != nil {
+			return nil, true, err
+		}
+	}
+	return dep, true, nil
 }
 
 // deployedRerank 返回 `.env` 里已部署的重排模式；generated 为假表示还没生成过 `.env`（谈不上重启）。
 // v5 之前的 deployed_families 没有 rerank 键，那时 `.env` 固定写 cohere，按 cohere 处理。
 func deployedRerank(st db.MemorySetting) (mode apigen.MemoryEndpointsRerankMode, generated bool, err error) {
-	if st.RelayTokenHash == nil || *st.RelayTokenHash == "" {
-		return "", false, nil
-	}
-	var dep map[string]string
-	if st.DeployedFamilies != "" {
-		if err := json.Unmarshal([]byte(st.DeployedFamilies), &dep); err != nil {
-			return "", true, err
-		}
+	dep, generated, err := deployedConfig(st)
+	if err != nil || !generated {
+		return "", generated, err
 	}
 	if m := apigen.MemoryEndpointsRerankMode(dep[deployedRerankKey]); m.Valid() {
 		return m, true, nil
@@ -343,7 +404,11 @@ func (s *Service) GenerateEnvFile(ctx context.Context) (apigen.MemoryEnvFile, er
 	if err != nil {
 		return apigen.MemoryEnvFile{}, err
 	}
-	deployed, err := deployedJSON(rerank)
+	lang, err := s.ownerLanguage(ctx)
+	if err != nil {
+		return apigen.MemoryEnvFile{}, err
+	}
+	deployed, err := deployedJSON(rerank, lang)
 	if err != nil {
 		return apigen.MemoryEnvFile{}, err
 	}
@@ -364,7 +429,7 @@ func (s *Service) GenerateEnvFile(ctx context.Context) (apigen.MemoryEnvFile, er
 		return apigen.MemoryEnvFile{}, err
 	}
 	s.restartIfChanged(ctx, before, s.Enabled(ctx), nil)
-	in := envInput{publicURL: s.cfg.PublicURL, hindsightKey: key, relayToken: token, embedDims: dims, rerank: rerank}
+	in := envInput{publicURL: s.cfg.PublicURL, hindsightKey: key, relayToken: token, embedDims: dims, rerank: rerank, language: lang}
 	header := fmt.Sprintf("# Oryn 生成的 Hindsight 配置（deploy/hindsight/.env）。API key 与中转令牌只显示这一次，\n"+
 		"# 重新生成会让旧值立即失效。生成时间（Unix 秒）：%d\n\n", now)
 	return apigen.MemoryEnvFile{Content: header + renderEnv(envLines(in), false), GeneratedAt: now}, nil

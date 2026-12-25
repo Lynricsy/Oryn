@@ -22,6 +22,7 @@ import {
 	TEXT_SIZE,
 } from "../../../lib/artifacts/canvas-doc";
 import { isImeKeyEvent } from "../../../lib/ime";
+import { focusKeys } from "../../../lib/roving";
 import type { IconName } from "../../ui/icons";
 import {
 	Field,
@@ -30,6 +31,7 @@ import {
 	Toggle,
 	tabClass,
 } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import {
 	ALIGN_EDGES,
 	ALIGN_MIN,
@@ -145,6 +147,7 @@ export function PropsPanel({
 		>
 			<div
 				role="tablist"
+				onKeyDown={focusKeys}
 				aria-label={t("artifacts.canvas.props.title")}
 				className="flex h-10 shrink-0 items-center gap-1 border-border border-b px-2"
 			>
@@ -167,11 +170,13 @@ export function PropsPanel({
 					single?.type === "page" && tweaks ? (
 						tweaks(single.value)
 					) : (
-						<p className="px-3 py-4 text-faint text-sm">
-							{single?.type === "page"
-								? t("artifacts.canvas.props.tweaksEmpty")
-								: t("artifacts.canvas.props.tweaksPick")}
-						</p>
+						<div className="px-3">
+							<EmptyLine>
+								{single?.type === "page"
+									? t("artifacts.canvas.props.tweaksEmpty")
+									: t("artifacts.canvas.props.tweaksPick")}
+							</EmptyLine>
+						</div>
 					)
 				) : (
 					<>
@@ -200,7 +205,6 @@ export function PropsPanel({
 										key={a.key}
 										icon={a.icon}
 										box="sm"
-										size={15}
 										label={a.label}
 										disabled={a.disabled}
 										data-testid={`canvas-${a.key}`}
@@ -212,7 +216,6 @@ export function PropsPanel({
 								<IconButton
 									icon="copy"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.duplicate")}
 									data-testid="canvas-duplicate"
 									disabled={duplicateOps(doc, selected).ops.length === 0}
@@ -224,7 +227,6 @@ export function PropsPanel({
 								<IconButton
 									icon={locked ? "lockOpen" : "lock"}
 									box="sm"
-									size={15}
 									label={t(
 										locked
 											? "artifacts.canvas.props.unlock"
@@ -236,21 +238,18 @@ export function PropsPanel({
 								<IconButton
 									icon="bringFront"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.bringFront")}
 									onClick={() => commit(orderOps(doc, selected, "front"))}
 								/>
 								<IconButton
 									icon="sendBack"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.sendBack")}
 									onClick={() => commit(orderOps(doc, selected, "back"))}
 								/>
 								<IconButton
 									icon="trash"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.delete")}
 									data-testid="canvas-delete"
 									className="hover:text-err"

@@ -15,6 +15,7 @@ import (
 // orb 状态中本包关心的几个（与 internal/orbs 的状态名一致）。
 const (
 	orbStateReady   = "ready"
+	orbStateStopped = "stopped"
 	orbStateDeleted = "deleted"
 	orbStateFailed  = "failed"
 )
@@ -149,14 +150,20 @@ type OrbEvent struct {
 	// Seq 是该次状态变化写入的 orb_events.id（单调）；非状态事件为当时已知的最大值。
 	// 事件在事务提交后才发出、可能乱序到达：Seq 小于已应用值的状态事件是过时的。
 	Seq int64
+	// Link 是 link_up / link_down 所说的那条 link 的代号（见 Orbs.LinkGen）。
+	Link uint64
 }
 
 // Orbs 是线程服务依赖的 orb 生命周期接口（契约 §2.1，由 internal/orbs.Service 经薄适配实现）。
 type Orbs interface {
 	// Resize 就地把 orb 改成类型 typ 并等待完成；provider 报告的失败是 *orbs.ResizeError，其它错误不能说明变没变。
 	Resize(ctx context.Context, orbID, typ string) error
+	// ApplyLink 给 ready 却没有 link 的 orb 补上断开的时刻（Orb.linkDownAt）。
+	ApplyLink(v *apigen.Orb)
 	// Pressure 返回 orb 现在持续紧张的资源。
 	Pressure(orbID string) []apigen.OrbPressureKind
+	// Terminals 返回 orb 的终端里正在运行的程序（有它们时 orb 不休眠）。
+	Terminals(orbID string) []string
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
 	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。
@@ -164,6 +171,8 @@ type Orbs interface {
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
+	// LinkGen 是 orb 最近一条 link 的代号（可能已断开），越新越大；0 = 还没连上过。
+	LinkGen(orbID string) uint64
 	// FlushOmpApply 在起 agent 之前把已保存、还没下发的 omp 配置发完；没有待下发的立即返回（internal/orbs/apply.go）。
 	FlushOmpApply(ctx context.Context)
 	HandleRequest(method string, fn func(ctx context.Context, orbID string, params json.RawMessage) (any, error))

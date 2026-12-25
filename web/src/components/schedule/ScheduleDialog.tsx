@@ -61,6 +61,7 @@ import { confirmAction } from "../../lib/confirm";
 import { useSettle } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 import { modelSelector } from "../../lib/model-picker";
+import { rovingKeys } from "../../lib/roving";
 import {
 	browserZone,
 	CRON_PRESETS,
@@ -90,12 +91,13 @@ import {
 	ErrorText,
 	Field,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 	tabClass,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { useScheduleTitle } from "./ScheduleRow";
 import { ScheduleWebhookSection, WebhookPayload } from "./ScheduleWebhook";
 
 export type ScheduleTarget =
@@ -479,16 +481,19 @@ function GateHostField({
 	);
 	if (list.length === 0)
 		return (
-			<Field
-				label={t("schedule.gate.host")}
-				hint={t("schedule.gate.hostManual")}
-			>
-				<TextInput
-					className="font-mono"
-					value={value}
-					onChange={(e) => onChange(e.target.value)}
-				/>
-			</Field>
+			<div className="flex flex-col gap-2">
+				<Field
+					label={t("schedule.gate.host")}
+					hint={t("schedule.gate.hostManual")}
+				>
+					<TextInput
+						className="font-mono"
+						value={value}
+						onChange={(e) => onChange(e.target.value)}
+					/>
+				</Field>
+				<LoadError query={hosts} />
+			</div>
 		);
 	return (
 		<Field label={t("schedule.gate.host")}>
@@ -566,9 +571,7 @@ export function ScheduleDialog({
 				title={t("schedule.title")}
 				unsaved={false}
 			>
-				<div className="flex justify-center py-6 text-muted">
-					<Spinner />
-				</div>
+				<Skeleton variant="block" height={360} />
 			</Dialog>
 		);
 	if (q?.failed) {
@@ -587,7 +590,7 @@ export function ScheduleDialog({
 						{!notFound && (
 							<Button
 								variant="primary"
-								disabled={q.fetching}
+								busy={q.fetching}
 								onClick={() => void q.refetch()}
 							>
 								{t("schedule.retry")}
@@ -643,11 +646,14 @@ function ScheduleForm({
 	/** 从这里删掉的那条：删除途中又改过时对话框留着，再保存就新建 */
 	const [deletedId, setDeletedId] = useState<string>();
 	const existing = [loaded, created].find((x) => x && x.id !== deletedId);
+	const title = useScheduleTitle(existing);
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
 	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
 	const [initial, setInitial] = useState(s);
-	const dirty = JSON.stringify(s) !== JSON.stringify(initial);
+	/** Webhook 小节里写了还没存的签名密钥 */
+	const [hookDirty, setHookDirty] = useState(false);
+	const dirty = hookDirty || JSON.stringify(s) !== JSON.stringify(initial);
 	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
 	const [guarded, setGuarded] = useState(false);
 	if (dirty && !guarded) setGuarded(true);
@@ -787,7 +793,7 @@ function ScheduleForm({
 	const remove = async (id: string) => {
 		if (
 			!(await confirmAction({
-				title: t("schedule.deleteConfirm"),
+				title: t("schedule.deleteConfirm", { name: title }),
 				body: t("schedule.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
@@ -804,7 +810,7 @@ function ScheduleForm({
 		setInitial(initialState(undefined, target));
 		setBaseRev(named ? undefined : 0);
 	};
-	/** 后退、Esc、右上角关闭与点遮罩：改过就先确认（「取消」直接放弃）。 */
+	/** 后退、Esc、右上角关闭、点遮罩与「取消」：改过就先确认。 */
 	const leave = async () => {
 		if (saving) return;
 		if (
@@ -866,7 +872,7 @@ function ScheduleForm({
 						{existing && (
 							<Button
 								variant="danger"
-								disabled={del.isPending}
+								pending={del.isPending}
 								onClick={() => void remove(existing.id)}
 							>
 								{t("common.delete")}
@@ -881,7 +887,7 @@ function ScheduleForm({
 					{existing && (
 						<Button
 							icon="play"
-							disabled={runNow.isPending}
+							pending={runNow.isPending}
 							onClick={() =>
 								void runNow.mutateAsync(existing.id).catch(() => undefined)
 							}
@@ -889,7 +895,7 @@ function ScheduleForm({
 							{t("schedule.runNow")}
 						</Button>
 					)}
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={!canSave}
@@ -915,12 +921,12 @@ function ScheduleForm({
 							title={t("schedule.conflict.title")}
 						>
 							<span className="mt-1.5 flex flex-wrap gap-1.5">
-								<Button size="sm" disabled={refreshing} onClick={reload}>
+								<Button size="sm" pending={refreshing} onClick={reload}>
 									{t("schedule.conflict.reload")}
 								</Button>
 								<Button
 									size="sm"
-									disabled={refreshing || saving}
+									pending={refreshing || saving}
 									onClick={overwrite}
 								>
 									{t("schedule.conflict.overwrite")}
@@ -951,6 +957,7 @@ function ScheduleForm({
 				>
 					<div className="flex min-w-0 flex-col gap-1">
 						<Field
+							error={nameTaken && t("schedule.nameTaken")}
 							label={named ? t("schedule.name") : t("schedule.nameOptional")}
 							hint={
 								nameTaken
@@ -969,11 +976,6 @@ function ScheduleForm({
 								onChange={(e) => set("name", e.target.value)}
 							/>
 						</Field>
-						{nameTaken && (
-							<p role="alert" className="text-err text-xs">
-								{t("schedule.nameTaken")}
-							</p>
-						)}
 					</div>
 					{newThread && (
 						<Field label={t("schedule.project")}>
@@ -1001,8 +1003,12 @@ function ScheduleForm({
 						</Field>
 					)}
 				</div>
+				{newThread && <LoadError query={projects} />}
+				{newThread && <LoadError query={providers} />}
+				{newThread && spaceId && <LoadError query={spaces} />}
 				<div
 					role="radiogroup"
+					onKeyDown={rovingKeys}
 					aria-label={t("schedule.kindLabel")}
 					className="flex gap-1 self-start rounded-full bg-inset p-0.5"
 				>
@@ -1120,11 +1126,11 @@ function ScheduleForm({
 							</span>
 						</div>
 						{preview === null ? (
-							<Spinner size={12} />
+							<Skeleton variant="text" count={5} />
 						) : "error" in preview ? (
 							<ErrorText error={preview.error} />
 						) : preview.next.length === 0 ? (
-							<span className="text-faint">{t("schedule.previewNone")}</span>
+							<EmptyLine>{t("schedule.previewNone")}</EmptyLine>
 						) : (
 							<ol className="flex flex-col gap-0.5 text-fg tabular-nums">
 								{preview.next.map((ms) => (
@@ -1182,6 +1188,7 @@ function ScheduleForm({
 								<div className="flex flex-col gap-1">
 									<div
 										role="radiogroup"
+										onKeyDown={rovingKeys}
 										aria-label={t("schedule.gate.whereLabel")}
 										className="flex gap-1 self-start rounded-full bg-inset p-0.5"
 									>
@@ -1336,7 +1343,10 @@ function ScheduleForm({
 				)}
 				{newThread &&
 					(existing ? (
-						<ScheduleWebhookSection schedule={existing} />
+						<ScheduleWebhookSection
+							schedule={existing}
+							onDirty={setHookDirty}
+						/>
 					) : (
 						<p className="text-faint text-xs">
 							{t("schedule.webhook.saveFirst")}
@@ -1349,13 +1359,14 @@ function ScheduleForm({
 						<h3 className="font-medium text-muted text-xs">
 							{t("schedule.runs")}
 						</h3>
+						<LoadError query={runs} />
 						{runs.isPending ? (
-							<Spinner size={12} />
-						) : (runs.data?.runs ?? []).length === 0 ? (
-							<p className="text-faint text-xs">{t("schedule.noRuns")}</p>
+							<Skeleton variant="rows" count={2} />
+						) : !runs.data ? null : runs.data.runs.length === 0 ? (
+							<EmptyLine>{t("schedule.noRuns")}</EmptyLine>
 						) : (
 							<ul data-testid="schedule-runs" className="flex flex-col">
-								{(runs.data?.runs ?? []).slice(0, 20).map((r) => (
+								{runs.data.runs.slice(0, 20).map((r) => (
 									<RunRow key={r.id} run={r} newThread={newThread} />
 								))}
 							</ul>

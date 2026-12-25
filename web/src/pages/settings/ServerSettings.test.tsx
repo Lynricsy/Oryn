@@ -1,5 +1,5 @@
 /**
- * 设置 → 控制面：四组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
+ * 设置 → 回收与存储：四组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -54,6 +54,15 @@ function mount() {
 const input = (name: string) =>
 	screen.findByRole("spinbutton", { name }) as Promise<HTMLInputElement>;
 
+const way = (name: string) =>
+	screen.getByRole("combobox", { name: `${name}：方式` });
+
+/** 在「不限 / 自定义」一类的下拉里选一种。 */
+async function pick(name: string, option: string) {
+	fireEvent.click(way(name));
+	fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
 async function commit(name: string, value: string) {
 	const el = await input(name);
 	fireEvent.change(el, { target: { value } });
@@ -61,7 +70,7 @@ async function commit(name: string, value: string) {
 	return el;
 }
 
-describe("设置 → 控制面", () => {
+describe("设置 → 回收与存储", () => {
 	it("四个分组与生效值", async () => {
 		mount();
 		expect(await input("Agent 空闲时长")).toHaveValue(5);
@@ -156,43 +165,68 @@ describe("设置 → 控制面", () => {
 		expect(patches).toEqual([{ statsRetention: { samplesMs: 43200000 } }]);
 	});
 
-	it("工作区回收：四项读写，0 的含义写在说明里", async () => {
+	it("页面上没有裸的 0：表示默认值的显示默认值，表示一种选择的用下拉", async () => {
 		mount();
-		const after = await input("无活动多久后释放环境");
-		expect(after).toHaveValue(7);
+		expect(await input("无活动多久后释放环境")).toHaveValue(7);
 		expect(await input("到期前提示")).toHaveValue(72);
-		expect(await input("工作区备份")).toHaveValue(0);
 		expect(await input("备份总量上限")).toHaveValue(200);
-		const group = screen.getByRole("region", { name: "工作区回收" });
-		for (const hint of [
-			"0 = 永不回收",
-			"0 = 不提示，须短于释放时长",
-			"0 = 跟随线程（线程全部删除后才删）",
-			"0 = 不限",
-		])
-			expect(group).toHaveTextContent(hint);
+		expect(way("工作区备份")).toHaveTextContent("跟随线程");
+		expect(screen.queryByRole("spinbutton", { name: "工作区备份" })).toBeNull();
+		for (const el of screen.getAllByRole("spinbutton"))
+			expect(el).not.toHaveValue(0);
 
-		// 0 = 永不回收：直接提交，不弹确认
-		await commit("无活动多久后释放环境", "0");
+		// 选一种方式就直接提交 0，不弹确认
+		await pick("无活动多久后释放环境", "不释放");
 		await waitFor(() =>
 			expect(patches).toEqual([{ workspace: { reclaimAfterMs: 0 } }]),
 		);
-		await waitFor(() => expect(after).toHaveValue(0));
-		await commit("备份总量上限", "0");
+		await waitFor(() =>
+			expect(way("无活动多久后释放环境")).toHaveTextContent("不释放"),
+		);
+		await waitFor(() => expect(way("备份总量上限")).toBeEnabled());
+		await pick("备份总量上限", "不限");
 		await waitFor(() =>
 			expect(patches).toEqual([
 				{ workspace: { reclaimAfterMs: 0 } },
 				{ workspace: { archiveMaxTotalGb: 0 } },
 			]),
 		);
-		await waitFor(async () =>
-			expect(await input("备份总量上限")).toHaveValue(0),
+	});
+
+	it("选了「自定义」没填就离开：退回原来的方式，不提交", async () => {
+		mount();
+		await input("到期前提示");
+		await pick("工作区备份", "自定义");
+		fireEvent.blur(await input("工作区备份"));
+		await waitFor(() =>
+			expect(way("工作区备份")).toHaveTextContent("跟随线程"),
 		);
+		expect(patches).toEqual([]);
+	});
+
+	it("数字框里填 0 不会悄悄变成「不释放」；改选回原来的方式时错误一起消失", async () => {
+		mount();
+		await commit("无活动多久后释放环境", "0");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"请输入大于 0 的数字",
+		);
+		await commit("无活动多久后释放环境", "7");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await pick("工作区备份", "自定义");
+		await commit("工作区备份", "-1");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		await pick("工作区备份", "跟随线程");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await pick("工作区备份", "自定义");
+		expect(await input("工作区备份")).toHaveValue(null);
+		expect(patches).toEqual([]);
 	});
 
 	it("备份保留期从「跟随线程」改成定期：先确认", async () => {
 		mount();
-		const el = await commit("工作区备份", "30");
+		await input("到期前提示");
+		await pick("工作区备份", "自定义");
+		await commit("工作区备份", "30");
 		const req = await answerConfirm(true);
 		expect(req.title).toBe("缩短「工作区备份」的保留期？");
 		expect(req.body).toBe(
@@ -203,7 +237,9 @@ describe("设置 → 控制面", () => {
 				{ workspace: { archiveRetentionMs: 2592000000 } },
 			]),
 		);
-		await waitFor(() => expect(el).toHaveValue(30));
+		await waitFor(async () =>
+			expect(await input("工作区备份")).toHaveValue(30),
+		);
 	});
 
 	it("到期前提示不短于释放时长：服务端拒绝，错误显示在工作区分组下", async () => {
@@ -217,7 +253,7 @@ describe("设置 → 控制面", () => {
 		expect(patches).toEqual([{ workspace: { reclaimNoticeMs: 604800000 } }]);
 	});
 
-	it("工作区回收下方的备份用量：已用 / 上限、份数、最近失败；上限改成 0 后显示不限", async () => {
+	it("工作区回收下方的备份用量：已用 / 上限、份数、最近失败；上限改成不限后跟着变", async () => {
 		mount();
 		const usage = await screen.findByTestId("archive-usage");
 		// mock：两份备份 1.2 GB + 3.4 GB，上限 200 GB
@@ -226,14 +262,16 @@ describe("设置 → 控制面", () => {
 		const group = screen.getByRole("region", { name: "工作区回收" });
 		expect(group).toHaveTextContent("2 份备份 · 1 台环境等待释放");
 		const failures = within(group).getByTestId("archive-failures");
-		expect(failures).toHaveTextContent("最近失败：验收时没能恢复出一样的内容");
 		expect(failures).toHaveTextContent(
-			"最近失败：有内容保存不了 · /home/user/workspace/data/pg/PG_VERSION · 3.4 GB",
+			"orb-01jd39fail00000000000000001 · 那次没能释放：验收时没能恢复出一样的内容",
+		);
+		expect(failures).toHaveTextContent(
+			"那次没能释放：有内容保存不了 · /home/user/workspace/data/pg/PG_VERSION · 3.4 GB打开线程，在信息面板里看是哪些文件",
 		);
 		expect(
 			within(failures).getByRole("link", { name: "整理导出脚本" }),
 		).toHaveAttribute("href", `/t/${M39_IDS.blockedThread}`);
-		await commit("备份总量上限", "0");
+		await pick("备份总量上限", "不限");
 		await waitFor(() =>
 			expect(screen.getByTestId("archive-usage")).toHaveTextContent(
 				"4.6 GB / 不限",

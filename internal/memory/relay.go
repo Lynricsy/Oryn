@@ -27,6 +27,9 @@ import (
 //     `family_mismatch`，请主人按新 `.env`（统一 openai）重启；
 //   - `embed/embeddings`、`rerank/v1/rerank`：按 memory_endpoints 转发；嵌入响应缺失的 `data[].index` 按位置补齐。
 // 其余路径一律 404，别的东西到不了上游。
+//
+// 每个请求外发前都经 clear：遮掉请求体里的密钥（Hindsight 库里更早的原文与排队的任务只有这里拦得住），开关关着或读不到
+// 密钥库时让 Hindsight 推迟任务（hold.go）。
 
 // ModelUpstream 是中央模型目录里一个模型的上游，由 orynd 用 models.yml 的出站路由实现（relayroute 包）；
 // 守门人等控制面直连模型的调用方用它。
@@ -229,6 +232,11 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 	if sel.ThinkingLevel != nil {
 		level = *sel.ThinkingLevel
 	}
+	// 紧挨着外发：遮掉密钥并确认开关，两者之间不再有等待
+	body, ok = h.clear(w, r, string(purpose), body)
+	if !ok {
+		return
+	}
 	if body, err = gatewayBody(body, path, sel.ProviderKey+"/"+sel.ModelID, level); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是 JSON 对象")
 		return
@@ -240,6 +248,12 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 		}
 		slog.Warn("记忆中转：Core 网关失败", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID, "err", err)
 		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "Core 网关失败："+err.Error())
+		return
+	}
+	if reply.Status == http.StatusTooManyRequests && purpose != apigen.MemoryPurposeReflect && !h.s.fromGlobal(body) {
+		// 网关的应答不带恢复时间，原样转回去 Hindsight 重试几分钟就永久放弃：让它推迟。reflect 与全局记忆的同步写入有人在等，推迟不了
+		slog.Warn("记忆中转：模型限流，推迟任务", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID)
+		writeHold(w, "模型供应商限流", holdSeconds, false)
 		return
 	}
 	w.Header().Set("Content-Type", reply.ContentType)
@@ -267,6 +281,7 @@ func gatewayBody(body []byte, path, selector, level string) ([]byte, error) {
 		return nil, errors.New("not a JSON object")
 	}
 	m["model"] = selector
+	delete(m, "user") // bank 名只给中转看（见 clear）
 	if level == "" || level == "auto" {
 		return json.Marshal(m)
 	}
@@ -306,7 +321,7 @@ func gatewayBody(body []byte, path, selector, level string) ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// replaceModel 把请求体顶层的 `model` 换成真实模型名。
+// replaceModel 把请求体顶层的 `model` 换成真实模型名，并去掉 bank 标记。
 func replaceModel(body []byte, model string) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil || m == nil {
@@ -317,6 +332,7 @@ func replaceModel(body []byte, model string) ([]byte, error) {
 		return nil, err
 	}
 	m["model"] = mv
+	delete(m, "user") // 同 gatewayBody
 	return json.Marshal(m)
 }
 
@@ -349,6 +365,10 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		}
 		key = string(plain)
 	}
+	body, ok := h.clear(w, r, string(kind), body)
+	if !ok {
+		return
+	}
 	if body, err = replaceModel(body, ep.Model); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是 JSON 对象")
 		return
@@ -376,7 +396,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := guarded.Do(req)
 	if err != nil {
-		slog.Warn("记忆中转：接口不可达", "kind", kind, "host", u.Host, "err", redact(err.Error(), key))
+		slog.Warn("记忆中转：接口不可达", "kind", kind, "host", u.Host, "err", hideKey(err.Error(), key))
 		WriteError(w, http.StatusBadGateway, "upstream_unreachable", "接口不可达")
 		return
 	}
@@ -385,6 +405,12 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	if resp.StatusCode/100 == 3 {
 		slog.Warn("记忆中转：拦下接口的重定向", "kind", kind, "host", u.Host, "status", resp.StatusCode)
 		WriteError(w, http.StatusBadGateway, "upstream_redirect", "接口返回了重定向，已拦下（不跟随到没有配置过的主机）")
+		return
+	}
+	if kind == apigen.MemoryEndpointEmbed && resp.StatusCode == http.StatusTooManyRequests {
+		slog.Warn("记忆中转：嵌入接口限流，推迟任务", "host", u.Host)
+		// 召回也用嵌入，而且有人在等：先让 SDK 重试，还不行才推迟
+		writeHold(w, "嵌入接口限流", holdSeconds, true)
 		return
 	}
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, relayRespMax+1))
@@ -403,7 +429,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 			continue
 		}
 		for _, v := range vs {
-			w.Header().Add(k, redact(v, key))
+			w.Header().Add(k, hideKey(v, key))
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
@@ -449,8 +475,8 @@ func fillEmbeddingIndex(body []byte) []byte {
 	return out
 }
 
-// redact 把 s 里的真实值换成 redacted；secret 为空时原样返回。
-func redact(s, secret string) string {
+// hideKey 把 s 里的真实值换成 redacted；secret 为空时原样返回。
+func hideKey(s, secret string) string {
 	if secret == "" {
 		return s
 	}

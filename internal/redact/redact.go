@@ -70,10 +70,10 @@ func pattern(expr string, lits ...string) format {
 	return format{regexp.MustCompile(`^(` + expr + `)`), lits, wordStart}
 }
 
-// wordStart 除词边界外还认 JSON 转义的换行与制表（`\n`、`\r`、`\t`）：文本里可能嵌着未解码的 JSON 字符串，这时转义
+// wordStart 除词边界外还认下划线（`my_ghp_…`）与 JSON 转义的换行与制表（`\n`、`\r`、`\t`）：文本里可能嵌着未解码的 JSON 字符串，这时转义
 // 字母与凭据之间没有词边界。
 func wordStart(s string, at int) bool {
-	return at == 0 || !isWord(s[at-1]) || escapedSpace(s[:at])
+	return at == 0 || !isWord(s[at-1]) || s[at-1] == '_' || escapedSpace(s[:at])
 }
 
 // afterScheme 报告 at 之前是 URL 的协议名（2 到 16 个字符，以字母开头）。
@@ -99,12 +99,12 @@ var patterns = []format{
 	pattern(`(?:sk|xai|rk|pk)-[A-Za-z0-9_-]{20,}\b`, "sk-", "xai-", "rk-", "pk-"),
 	pattern(`sk-ant-[A-Za-z0-9_-]{20,}\b`, "sk-ant-"),
 	pattern(`apikey_[a-f0-9_]{40,}\b`, "apikey_"),
-	pattern(`gh[pousr]_[A-Za-z0-9]{24,}\b`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+	pattern(`gh[pousr]_[A-Za-z0-9]{20,}\b`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
 	pattern(`xox[abprs]-[A-Za-z0-9-]{10,}\b`, "xox"),
 	pattern(`AKIA[0-9A-Z]{16}\b`, "AKIA"),
 	pattern(`AIza[0-9A-Za-z_-]{35}\b`, "AIza"),
 	pattern(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`, "eyJ"),
-	pattern(`[Bb]earer\s+[A-Za-z0-9._~+/-]{24,}=*`, "Bearer", "bearer"),
+	pattern(`(?i:bearer)\s+[A-Za-z0-9._~+/-]{20,}=*`, "Bearer", "bearer", "BEARER"),
 }
 
 // threadPatterns 是读线程内容时追加的格式（分享前扫描也认这几种）：GitHub 细粒度令牌、Oryn 自己的令牌、URL 里的密码。

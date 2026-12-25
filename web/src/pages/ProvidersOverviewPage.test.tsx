@@ -583,15 +583,12 @@ describe("Provider 总览页", () => {
 		};
 		mount();
 		const storageKpi = await screen.findByTestId("kpi-providers-storage");
-		// 仅展示 3.0 GB 快照缓存，而不是 360 GB + 3 GB
-		expect(storageKpi).toHaveTextContent("3.0 GB");
+		// 环境占多少还没有量到：不拿快照的大小顶替，也不拿容器里看到的整块盘用量充数
+		expect(storageKpi).toHaveTextContent("—");
 		expect(storageKpi).not.toHaveTextContent("360");
 		expect(storageKpi).not.toHaveTextContent("363");
-		// 逐台 orb 行仍保留各自的 statfs 文件系统样本（180 GB）
-		const rows = screen.getAllByTestId("provider-orb-row");
-		expect(rows).toHaveLength(2);
-		expect(rows[0]).toHaveTextContent("180 GB");
-		expect(rows[1]).toHaveTextContent("180 GB");
+		const disks = screen.getAllByTestId("provider-orb-disk");
+		expect(disks.map((d) => d.textContent)).toEqual(["—", "—"]);
 	});
 
 	it("Docker 稀疏文件导致 orbDiskBytes 大于 statfs 已用空间时，磁盘条按真实 statfs 渲染且不错误扣减", async () => {

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -139,9 +141,10 @@ func (c adminClient) deleteDocument(ctx context.Context, id string) error {
 
 // retainGlobal 同步写入一条全局记忆：标签固定为 `oryn:global`；同一 document_id 以 replace 方式重写。
 // 用同步写入是为了随后刷新 user-preferences 时新事实已经抽取完成。
-func (c adminClient) retainGlobal(ctx context.Context, docID, content string, context_ *string) error {
+func (c adminClient) retainGlobal(ctx context.Context, docID, content string, context_ *string, mark string) error {
 	item := map[string]any{
 		"content": content, "document_id": docID, "tags": []string{GlobalTag}, "update_mode": "replace",
+		"metadata": map[string]string{writeMark: mark},
 	}
 	if context_ != nil && *context_ != "" {
 		item["context"] = *context_
@@ -395,7 +398,14 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 	}
 	tags := []string{GlobalTag}
 	if projectID != nil {
-		tags = []string{ProjectTag(*projectID), GlobalTag}
+		on, _, err := s.projectSwitch(ctx, *projectID, true)
+		if err != nil {
+			return apigen.MemorySearchResult{}, err
+		}
+		// 关闭的项目不检索：命中的内容会发给重排模型
+		if on {
+			tags = []string{ProjectTag(*projectID), GlobalTag}
+		}
 	}
 	c, err := s.admin(ctx)
 	if err != nil {
@@ -433,6 +443,7 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 
 // DeleteDocument 删除一个 document（连同派生记忆），并让它所在范围的 mental model 在全量刷新前对 orb 隐藏（R19）。
 // 归属先查 memory_documents，查不到再看 Hindsight 里的标签；两边都没有时 404。标记失败时不删除。
+// 删的是线程的会话本身时等于忘掉这个线程：先记下不再写入（见 forget.go），再删。
 func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	c, err := s.admin(ctx)
 	if err != nil {
@@ -467,13 +478,49 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	}
 	// 删除结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
-	derr := c.deleteDocument(ctx, docID)
+	// 先登记再删：删的途中出口就认得出它；中途重启由后台接着删
+	target := tombstoneTarget{id: docID, projectID: row.ProjectID}
+	tombs, err := s.cfg.Q.ListMemoryTombstones(ctx, BankID)
+	if err != nil {
+		return err
+	}
+	already := slices.ContainsFunc(tombs, func(t db.MemoryTombstone) bool { return t.DocumentID == docID })
+	var marked []string
+	if isConversation(row) {
+		if marked, err = s.forgetThread(ctx, *row.ThreadID); err != nil {
+			return err
+		}
+	}
+	if err := s.tombstone(ctx, target, errToDelete); err != nil {
+		return err
+	}
+	queued, err := s.dropWrites(ctx, c, []string{docID})
+	if err == nil {
+		err = c.deleteDocument(ctx, docID)
+	}
 	s.releaseStale(ctx, marks)
-	if derr != nil {
-		return errUpstream("删除记忆", derr)
+	if err != nil {
+		// 如实报失败，不在主人以为没删的时候继续删；之前就答应会删的（忘掉线程等）留着接着删
+		if already {
+			if terr := s.tombstone(ctx, target, err); terr != nil {
+				return terr
+			}
+			return errUpstream("还在删，会自动重试。这次删除", err)
+		}
+		if terr := s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), docID); terr != nil {
+			return terr
+		}
+		// 这次彻底不删了：把刚记的也撤掉，之前就有的留着
+		if terr := s.unmark(ctx, marked); terr != nil {
+			return terr
+		}
+		return errUpstream("删除记忆", err)
 	}
 	if _, err := s.cfg.Q.DeleteMemoryDocument(ctx, docID); err != nil {
 		return err
+	}
+	if err := queued[docID]; err != nil { // 还有任务带着它：留在重试队列里
+		return s.tombstone(ctx, target, err)
 	}
 	if err := s.cfg.Q.DeleteMemoryTombstone(ctx, docID); err != nil {
 		return err
@@ -483,8 +530,12 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 }
 
 // ForgetThread 删除该线程写入的全部 document（memory_documents 里记到这个线程的），其它线程的不动（R19）。
-// 删除失败的进入重试队列计入 pending；受影响项目的 mental model 在全量刷新前对 orb 隐藏。
+// 删除失败的进入重试队列计入 pending；受影响项目的 mental model 在全量刷新前对 orb 隐藏。先记下线程与副本不再写入（见
+// forget.go），没有 document 的线程也记；副本已写入的不删。
 func (s *Service) ForgetThread(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
+	if _, err := s.forgetThread(ctx, threadID); err != nil {
+		return apigen.MemoryForgetResult{}, err
+	}
 	rows, err := s.cfg.Q.ListMemoryDocumentsByThread(ctx, &threadID)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
@@ -512,6 +563,17 @@ func (s *Service) ListCandidates(ctx context.Context) (apigen.MemoryCandidateLis
 	titles := map[string]*string{}
 	out := apigen.MemoryCandidateList{Items: make([]apigen.MemoryCandidate, 0, len(rows))}
 	for _, r := range rows {
+		// 更早入队的候选没有脱敏过；助手也读得到这个列表
+		if r.Content, err = s.ScrubText(ctx, r.Content); err != nil {
+			return apigen.MemoryCandidateList{}, err
+		}
+		if r.Context != nil {
+			c, err := s.ScrubText(ctx, *r.Context)
+			if err != nil {
+				return apigen.MemoryCandidateList{}, err
+			}
+			r.Context = &c
+		}
 		out.Items = append(out.Items, apigen.MemoryCandidate{
 			ID: r.ID, Content: r.Content, Context: r.Context, CreatedAt: r.CreatedAt,
 			SourceThreadID: r.SourceThreadID, SourceProjectID: r.SourceProjectID,
@@ -606,6 +668,10 @@ func (s *Service) writeGlobal(ctx context.Context, docID, content string, contex
 	if content == "" || len([]rune(content)) > 4000 {
 		return apigen.MemoryDocument{}, errInvalid("内容须为 1–4000 字")
 	}
+	content, err := s.ScrubText(ctx, content)
+	if err != nil {
+		return apigen.MemoryDocument{}, err
+	}
 	c, err := s.admin(ctx)
 	if err != nil {
 		return apigen.MemoryDocument{}, err
@@ -620,7 +686,14 @@ func (s *Service) writeGlobal(ctx context.Context, docID, content string, contex
 		// 改写结束（成功或失败）才释放 hold；defer 兜底
 		defer s.releaseStale(ctx, marks)
 	}
-	rerr := c.retainGlobal(ctx, docID, content, context_)
+	mark, about := uuid.NewString(), ""
+	if context_ != nil {
+		about = *context_
+	}
+	s.globals.Store(mark, about)
+	defer s.globals.Delete(mark) // 写完、失败、超时都作废
+	rerr := c.retainGlobal(ctx, docID, content, context_, mark)
+	s.globals.Delete(mark)
 	s.releaseStale(ctx, marks)
 	if rerr != nil {
 		return apigen.MemoryDocument{}, errUpstream("写入全局记忆", rerr)

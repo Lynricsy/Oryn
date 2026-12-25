@@ -231,7 +231,6 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 				</div>
 				<IconButton
 					icon="close"
-					size={13}
 					box="sm"
 					label={t("common.close")}
 					onClick={() => closeSideAsk()}

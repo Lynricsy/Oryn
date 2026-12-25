@@ -43,7 +43,7 @@ Linux 运行时依赖：WebKitGTK 4.1、GTK 3、librsvg，托盘需要 `libayata
 - **全局快捷键**：默认 `Control+Alt+Space`，用来显示或隐藏主窗口。可在「设置 → 桌面应用」改成其它组合（格式如 `Control+Alt+K`），留空表示不注册。快捷键被别的程序占用、或与快速提问的快捷键相同时，设置页会显示原因并保留旧值。
 - **窗口位置与大小**：退出前自动保存，下次启动时恢复。Windows 与 Linux 不恢复全屏：那里的全屏只来自网页里的元素全屏（如桌面面板的「全屏」），隐藏到托盘、退出或重启前会先退出全屏；在全屏中退出而存下了盖满整块屏幕的窗口尺寸时，下次启动改为最大化。
 - **退出**：托盘「退出 Oryn」，或在命令行运行 `oryn-desktop --quit`，后者让正在运行的实例正常退出。
-- **下载**：网页里的下载保存到系统「下载」目录，同名文件自动编号，完成后弹一条通知。
+- **下载**：网页里的下载保存到系统「下载」目录，同名文件自动编号。下载期间应用内一直显示「正在下载」，完成或失败时换成结果，并弹一条系统通知。
 - **分享出去**：线程链接、图片、文件等的「分享…」在 macOS 弹系统分享菜单（`NSSharingServicePicker`，锚在点的按钮上），在 Windows 弹系统「共享」面板（`DataTransferManager`，不需要 MSIX）。Windows 不回报你选了什么或取消了，面板弹出即算分享过。Linux 没有系统分享面板，页面改为显示 Oryn 自己的菜单（复制、保存、邮件、二维码）。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。macOS 与 Windows 的原生面板尚未真机验收，调用失败时同样退到 Oryn 自己的菜单。
 - **分享进来**（M52）：把文件交给 Oryn 后弹出「分享到 Oryn」选择页，选新线程、最近的工作线程、全局助手、Bot 或 Space 的协调对话，文件按落点上传到附件池或助手文件库并预填进那里的输入框，由你补话后发送。入口：
   - Linux：文件管理器的「打开方式 → Oryn」（deb / rpm 的 desktop 文件声明了常见类型，`Exec` 带 `%U`）；也可在命令行 `oryn-desktop <文件…>`。
@@ -163,7 +163,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 1. 修改 `web/src-tauri/Cargo.toml` 的 `version`。这是全产品版本号的唯一来源，`tauri.conf.json` 不写版本，服务端的版本号由 tag 注入。
 2. 提交并推送到 `main`。
-3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。反过来，紧急的服务端修复要跳过全部客户端时在说明里写 `[server-only]`（约 16 分钟发完，不必等客户端构建与模拟器检查）：客户端的基线不变，期间积累的客户端改动会在下一次正常发版时照常检测到并构建；但这次服务端若依赖新的壳或宿主桥接，就不能用它。两个标记不能同时出现。
+3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。反过来，紧急的服务端修复要跳过全部客户端时在说明里写 `[server-only]`（约 16 分钟发完，不必等客户端构建与模拟器检查）：客户端的基线不变，期间积累的客户端改动会在下一次正常发版时照常检测到并构建；但这次服务端若依赖新的壳或宿主桥接，就不能用它。两个标记不能同时出现。iOS 签名暂时走不通（例如描述文件没更新）时在说明里写 `[skip-ios]`，见下面「iOS 签名走不通时」。
 
 `.github/workflows/release.yml` 依次执行：
 
@@ -178,7 +178,19 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 - 构建了桌面端时生成 `latest.json`（`web/scripts/updater-manifest.ts`）；不是预发布时再用它覆盖 `desktop-updater`，已安装的 App 随后会收到更新。没构建桌面端时不动更新通道。
 - 跳过了哪个客户端，就在 Release 说明末尾的「客户端」一节写明沿用哪个版本的安装包。
 
-只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每日重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
+### iOS 签名走不通时
+
+描述文件（secret `IOS_MOBILE_PROVISION`）缺少 App 声明的能力时，`ios-release` 失败，整个 Release 停在草稿。tag 说明打完就改不了，所以按时机选：
+
+1. **打 tag 之前就知道描述文件没确认**：在注解 tag 的说明里写 `[skip-ios]`。只跳过 `ios-release`（签名打包）与 `ios-testflight`（上传）；`ios-build` 与五项 `ios-sim` 照跑，失败照样不发布。Release 说明写明这一版没有 iOS 包，并附一个标记文件 `Oryn_<版本>_no-ios.txt`：下一次发版据此把客户端文件分别与 iOS、Android 最近发出的版本比较，任一有改动就构建移动端，不会因为这一版带了 APK 就以为 iOS 也发过。不要删它。这几个标记按原文匹配：说明里只要出现就生效，哪怕是「新增 `[skip-ios]` 开关」这样的介绍；大小写写错则不生效。不想跳过就不要在 tag 说明里写这几个字。
+2. **正常打了 tag，签名才失败，而描述文件能更新**：更新 secret 后在这次运行里点「Re-run failed jobs」。只重跑失败的作业和它后面的作业，已成功的服务端、桌面端、Android 与 orb 镜像不重新构建。不要点「Re-run all jobs」，那会重新构建并覆盖草稿里的产物，校验值随之改变。最迟在首次运行后 30 天内重跑。
+3. **描述文件更新不了**：不动旧 tag，改 `Cargo.toml` 发下一个补丁版本，说明里带 `[skip-ios]`。上一版的草稿 Release 不要发布，标题改成「未发布，由 <新版本> 取代」或直接删除（只删 Release，保留 tag）。GHCR 上的 `oryn-orb:<旧版本>` 已经推送，见下。
+
+**给已发布的版本补发 iOS**：描述文件更新后运行 `gh workflow run mobile.yml --ref v<版本> -f ios_release=true`（或在 Actions 里手动运行 `mobile`，ref 选该 tag、勾选 `ios_release`）。它用该 tag 的源码重跑模拟器检查、签名并上传 TestFlight，对 Release 没有写权限，已发布的产物和校验值不变。该 tag 必须已包含这个入口（0.4.0 起）。只给正式版补发，不要给预发布补发：`v0.4.0-rc.1` 与 `v0.4.0` 在 TestFlight 里是同一个版本，补发用的构建号比正式发版的大，之后正式版会因为构建号变小而上传失败。上传成功后手动改 Release 说明里的 iOS 一行，再删掉标记文件：`gh release delete-asset v<版本> Oryn_<版本>_no-ios.txt`；忘了删只会让下一版多构建一次移动端。
+
+**没发布成功的版本，镜像标签仍在**：orb 镜像在 `publish` 之前就推送，Release 停在草稿时 `oryn-orb:<版本>` 和 `:<版本>-<UTC 日期>` 已经可以拉取。仓库不推 `latest`，provider 只拉取自己配置里写明的标签，每周重建只认已发布的 Release，所以已有的部署不会自动用上它，它也不会再更新。只有人手工把 `docker.image` 改成这个版本才会用到，那时控制面与镜像版本不一致。部署前以「Release 已发布」为准，不要以「镜像拉得到」为准。确定作废时在仓库的 Packages → `oryn-orb` 里删掉这个版本的标签。
+
+只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每周重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 

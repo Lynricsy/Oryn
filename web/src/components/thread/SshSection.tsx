@@ -32,9 +32,9 @@ import {
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextInput,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
@@ -90,8 +90,11 @@ function ManagedSsh({ threadId }: { threadId: string }): ReactNode {
 			// 展开前只知道可见范围内的主机数，展开后以这台 orb 实际能用的为准
 			status={<HostCount count={list.data ? hosts.length : scoped.length} />}
 		>
-			{list.isPending && <Spinner size={12} />}
-			<ErrorText error={list.error ?? test.error} />
+			{list.isPending && (
+				<Skeleton variant="rows" count={Math.min(scoped.length, 4)} />
+			)}
+			<LoadError query={list} />
+			<ErrorText error={test.error} />
 			{hosts.length > 0 && (
 				<ul className="-mx-1.5 flex flex-col gap-px" data-testid="ssh-panel">
 					{hosts.map(({ host, usable, blocked }) => (
@@ -121,9 +124,8 @@ function ManagedSsh({ threadId }: { threadId: string }): ReactNode {
 										/>
 										<IconButton
 											icon="play"
-											size={13}
 											box="xs"
-											disabled={test.isPending && test.variables === host.id}
+											busy={test.isPending && test.variables === host.id}
 											label={t("sshPanel.test", { name: host.name })}
 											onClick={() => test.mutate(host.id)}
 										/>
@@ -239,7 +241,8 @@ function RunnerHostDialog({
 						variant="primary"
 						type="submit"
 						form="ssh-runner-form"
-						disabled={!form.name.trim() || !form.host.trim() || save.isPending}
+						busy={save.isPending}
+						disabled={!form.name.trim() || !form.host.trim()}
 					>
 						{t("common.save")}
 					</Button>
@@ -376,7 +379,6 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 			action={
 				<IconButton
 					icon="plus"
-					size={13}
 					box="xs"
 					label={t("sshPanel.runner.add")}
 					onClick={() => setDialog({ kind: "add" })}
@@ -384,8 +386,11 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 			}
 		>
 			<p className="mb-2 text-faint text-xs">{t("sshPanel.runner.hint")}</p>
-			{hosts.isPending && hosts.fetchStatus !== "idle" && <Spinner size={12} />}
-			<ErrorText error={hosts.error ?? test.error ?? remove.error} />
+			{hosts.isPending && hosts.fetchStatus !== "idle" && (
+				<Skeleton variant="rows" count={2} />
+			)}
+			<LoadError query={hosts} />
+			<ErrorText error={test.error ?? remove.error} />
 			{data && !data.openSshAvailable && (
 				<Callout tone="warn">{t("sshPanel.runner.noSsh")}</Callout>
 			)}
@@ -395,7 +400,7 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 				</Callout>
 			))}
 			{data && list.length === 0 && (
-				<p className="text-faint text-xs">{t("sshPanel.runner.empty")}</p>
+				<EmptyLine>{t("sshPanel.runner.empty")}</EmptyLine>
 			)}
 			{list.length > 0 && (
 				<ul className="-mx-1.5 flex flex-col gap-px" data-testid="ssh-runner">
@@ -439,9 +444,8 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 										<>
 											<IconButton
 												icon="play"
-												size={13}
 												box="xs"
-												disabled={test.isPending && test.variables === h}
+												busy={test.isPending && test.variables === h}
 												label={t("sshPanel.test", { name: h.name })}
 												onClick={() => test.mutate(h)}
 											/>
@@ -449,16 +453,14 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 												<>
 													<IconButton
 														icon="edit"
-														size={13}
 														box="xs"
 														label={t("sshPanel.runner.edit", { name: h.name })}
 														onClick={() => setDialog({ kind: "edit", host: h })}
 													/>
 													<IconButton
 														icon="trash"
-														size={13}
 														box="xs"
-														disabled={remove.isPending}
+														pending={remove.isPending}
 														label={t("sshPanel.runner.delete", {
 															name: h.name,
 														})}

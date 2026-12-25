@@ -1,15 +1,12 @@
 /**
- * 设置 → 全局助手（M19 步骤 1.6 / 4.4，M26，M41，M44）：助手相关的设置都在这一页，按工作台原生（D）分组：
- * 1. 主 Bot 的身份、技能与备忘：只放指向「设置 → Bots」里主 Bot 详情的入口（`BotsEntryCard`，M44；一个设置只有一个家）。
- * 2. 模型与思考档位：全局助手默认使用的模型与思考档位（留空跟随系统默认）；改动同时切换主线，已有其他对话不变。
- * 3. 自定义提示词：附加到全局助手系统提示词中的指令（最多 8000 字，不影响内置工具与安全规则）；改动后未归档助手对话在空闲后自动应用。
- * 4. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；MCP 服务器只放指向
+ * 设置 → Bot → 通用设置（M19 步骤 1.6 / 4.4，M41，M44）：对主 Bot 和所有专职 Bot 生效的几项。
+ * 1. 模型与思考档位：默认使用的模型与思考档位（留空跟随系统默认）；改动同时切换主线，已有其他对话不变。
+ * 2. 自定义提示词：附加到系统提示词中的指令（最多 8000 字，不影响内置工具与安全规则）；改动后未归档助手对话在空闲后自动应用。
+ * 3. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；MCP 服务器只放指向
  *    「设置 → MCP 服务器」的入口（Bots 侧开关、使用范围、授权与研究可用工具都在那里，一个设置只有一个家）。
- * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，另有自己的设置接口；
- *    标题行的「⋯」菜单打开「主动消息」对话框（M55，`ProactiveDialog`：三个每日推送上限、主动偏好与其历史版本）。
- * 6. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
- * 7. 助手记忆（M17，`OwnerMemorySection`）。
- * 2–4、6 共用一份助手设置：加载与加载失败在页内统一处理一次；每次只提交改过的字段，请求进行中先显示要改成的值；
+ * 4. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
+ * 5. 只属于主 Bot 的后台研究在它自己的详情里，这里放一行入口：研究花费到上限的通知仍落到这一页。
+ * 1–4 共用一份助手设置：加载与加载失败在页内统一处理一次；每次只提交改过的字段，请求进行中先显示要改成的值；
  * 保存失败的错误显示在发起改动的那一组下方，重取失败时各组照旧。
  */
 import { type ReactNode, useState } from "react";
@@ -38,10 +35,10 @@ import {
 	Menu,
 	type MenuItem,
 	Select,
-	Spinner,
 	TextArea,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { LevelGlyph, type LevelKey } from "../../components/ui/ThinkingDial";
 import {
 	Group,
@@ -52,10 +49,9 @@ import {
 import { useUnsaved } from "../../lib/leave-page";
 import { THINKING_LEVELS } from "../../lib/omp-config";
 import { withEdit } from "../../lib/patch";
+import { RESEARCH_PATH } from "../../lib/settings-index";
 import { useModelCaps } from "../../state/model-caps";
-import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
-import { BotsEntryCard, LINK_BUTTON } from "./BotsSettings";
-import { ResearchCard } from "./ResearchCard";
+import { LINK_BUTTON } from "./link-button";
 
 /** 自定义附加系统提示词的字数上限（同服务端）。 */
 const SYSTEM_PROMPT_LIMIT = 8000;
@@ -92,17 +88,36 @@ export default function AssistantSettings(): ReactNode {
 		},
 		saveError: (at) => (area === at ? <ErrorText error={patch.error} /> : null),
 	};
-	// 后台研究有自己的设置：位置固定，不随助手设置的加载重新挂载（会丢掉写到一半的偏好）
 	return (
 		<>
-			<BotsEntryCard />
-			<ErrorText error={settings.error} />
-			{settings.isPending && <Spinner />}
+			<LoadError query={settings} />
+			{settings.isPending && <Skeleton count={4} />}
 			{editor && <MainGroups editor={editor} />}
-			<ResearchCard />
 			{editor && <ComputerGroup editor={editor} />}
-			<OwnerMemorySection />
+			<PrimaryOnlyGroup />
 		</>
+	);
+}
+
+/** 只属于主 Bot 的设置在它的详情里。 */
+function PrimaryOnlyGroup(): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<Group title={t("bots.primaryOnly")}>
+			<GroupList>
+				<GroupRow
+					icon="globe"
+					title={t("settings.research.title")}
+					meta={t("bots.primaryOnlyHint")}
+					trailing={
+						<Link to={RESEARCH_PATH} className={LINK_BUTTON}>
+							{t("bots.primaryOnlyOpen")}
+							<Icon name="chevronRight" size={13} aria-hidden />
+						</Link>
+					}
+				/>
+			</GroupList>
+		</Group>
 	);
 }
 
@@ -183,7 +198,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy}
+											pending={busy}
 											onClick={() => save("model", { model: null })}
 										>
 											{t("assistantSettings.modelReset")}
@@ -193,7 +208,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											aria-expanded={pickingModel}
-											disabled={busy}
+											pending={busy}
 											onClick={() => setPickingModel((v) => !v)}
 										>
 											{t("assistantSettings.modelChange")}
@@ -233,7 +248,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy}
+											pending={busy}
 											onClick={() => save("model", { thinkingLevel: null })}
 										>
 											{t("assistantSettings.modelReset")}
@@ -249,7 +264,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 												<Button
 													size="sm"
 													data-testid="assistant-thinking"
-													disabled={busy}
+													pending={busy}
 													aria-label={t("model.thinkingButton", {
 														level: thinkingLabel(thinking),
 													})}
@@ -313,7 +328,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={busy}
+										pending={busy}
 										onClick={() =>
 											save("prompt", { systemPrompt: null }, () =>
 												setPromptDraft(null),
@@ -326,7 +341,8 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 								<Button
 									size="sm"
 									variant="primary"
-									disabled={!promptDirty || promptOver || busy}
+									pending={busy}
+									disabled={!promptDirty || promptOver}
 									onClick={() =>
 										save(
 											"prompt",
@@ -467,6 +483,7 @@ function ComputerGroup({ editor }: { editor: Editor }): ReactNode {
 					}
 				/>
 			</GroupList>
+			<LoadError query={providers} />
 			<GroupNote>{t("assistantSettings.computerHint")}</GroupNote>
 			{saveError("computer")}
 		</Group>

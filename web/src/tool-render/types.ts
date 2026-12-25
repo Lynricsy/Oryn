@@ -128,6 +128,8 @@ export interface ToolRenderHost {
 	): Promise<{ text: string; truncated: boolean }>;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
+	/** 把一段文字接到当前线程输入框的末尾（回答被打断的提问）；只读的分享页不提供。 */
+	draftReply?(text: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */
 	libraryFileUrl?(id: string): string;
 	/**
@@ -237,6 +239,11 @@ export interface ToolRenderer {
 	 * 渲染 null 时整段不出现。
 	 */
 	Result?: ComponentType<ToolRenderProps>;
+	/**
+	 * 一次调用做了几件事、各有成败时（`task` 的子 agent）整体算什么：`part` 是有成有败，头部按警告显示，不算成功也不算
+	 * 失败；`failed` 是一件都没成；`ok` 是结果标成出错、其实不算（主人改用消息回答了提问）。null 时照结果自己的成败。
+	 */
+	outcome?(props: ToolRenderProps): "part" | "failed" | "ok" | null;
 	/** 为真时渲染器自己展示 partial，ToolView 不再输出文本尾巴。 */
 	livePartial?: boolean;
 	/** 直出：有它时不出卡片外壳（头部 / 展开体）、不随批次开合，直接渲染它（视图）。 */

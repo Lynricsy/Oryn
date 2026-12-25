@@ -37,8 +37,15 @@ type OrbResize = Schemas["OrbResize"];
 function alreadyHandled(error: unknown): boolean {
 	return (
 		error instanceof ApiError &&
-		(error.code === "resize_not_pending" || error.code === "resize_not_applied")
+		(error.code === "resize_not_pending" ||
+			error.code === "resize_not_applied" ||
+			orbReplaced(error))
 	);
+}
+
+/** 线程已经换到别的 orb：这张卡片说的是换下的那台，什么都没有调整。 */
+function orbReplaced(error: unknown): boolean {
+	return error instanceof ApiError && error.code === "resize_orb_replaced";
 }
 
 /** 线程所在 orb 上等主人批准的申请数（0 或 1）：并进输入坞的「另有 N 个待答」与胶囊的「N 项待你处理」。 */
@@ -98,7 +105,11 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 		} catch (e) {
 			// 卡片会随刷新消失，结果用轻提示说明；其它错误留在卡片里
 			if (!alreadyHandled(e)) return;
-			showToast({ text: t("orbResize.alreadyHandled") });
+			showToast({
+				text: t(
+					orbReplaced(e) ? "orbResize.orbReplaced" : "orbResize.alreadyHandled",
+				),
+			});
 			void refreshOrb(orb.id).catch(() => undefined);
 		}
 	};
@@ -139,13 +150,13 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						<ErrorText error={decide.error} />
 					</div>
 				)}
-				<Button disabled={busy} onClick={() => void submit("decline")}>
+				<Button pending={busy} onClick={() => void submit("decline")}>
 					{pick("decline")}
 					{t("orbResize.decline")}
 				</Button>
 				<Button
 					variant="accent"
-					disabled={busy}
+					pending={busy}
 					onClick={() => void submit("approve")}
 				>
 					{pick("approve")}
@@ -251,7 +262,13 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 			await restore.mutateAsync({ orb, resize });
 		} catch (e) {
 			if (!alreadyHandled(e)) return;
-			showToast({ text: t("orbResize.alreadyRestored") });
+			showToast({
+				text: t(
+					orbReplaced(e)
+						? "orbResize.orbReplaced"
+						: "orbResize.alreadyRestored",
+				),
+			});
 			void refreshOrb(orb.id).catch(() => undefined);
 		}
 	};
@@ -314,13 +331,33 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 				<Button
 					size="sm"
 					className="-my-1 shrink-0"
-					disabled={restore.isPending}
+					busy={restore.isPending}
 					onClick={() => void submit()}
 				>
-					{restore.isPending && <Spinner size={12} />}
 					{t("orbResize.restore")}
 				</Button>
 			)}
+		</div>
+	);
+}
+
+/** 终端里还有程序在跑：说明这台 orb 为什么一直不休眠。 */
+export function TerminalAwakeNotice({ orb }: { orb: Orb }): ReactNode {
+	const { t, i18n } = useTranslation();
+	// Box 本来就不因空闲休眠
+	if (orb.state !== "ready" || orb.box || !orb.terminals?.length) return null;
+	return (
+		<div
+			role="status"
+			data-testid="orb-terminal-awake"
+			className="mt-2.5 flex items-start gap-1.5 text-muted text-xs leading-[18px]"
+		>
+			<Icon name="terminal" size={14} aria-hidden className="mt-0.5 shrink-0" />
+			<div className="min-w-0 break-words">
+				{t("orbAwake.terminal", {
+					names: new Intl.ListFormat(i18n.language).format(orb.terminals),
+				})}
+			</div>
 		</div>
 	);
 }

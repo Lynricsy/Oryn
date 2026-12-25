@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,13 +71,14 @@ func (r *recHandOver) Calls() []string {
 }
 
 type swapEnv struct {
-	t   *testing.T
-	ctx context.Context
-	st  *store.Store
-	o   *threadstest.Orbs
-	s   *threads.Service
-	cfg threads.Config
-	ho  *recHandOver
+	waitsResize func(orbID string) // 热换在等配置调整做完
+	t           *testing.T
+	ctx         context.Context
+	st          *store.Store
+	o           *threadstest.Orbs
+	s           *threads.Service
+	cfg         threads.Config
+	ho          *recHandOver
 	// M39：wsa 非 nil 时装配给线程服务（恢复与跨 provider 热换）；profiles、reclaimer 非 nil 时同样装配；hand 非 nil 时代替 ho。
 	wsa       threads.WorkspaceArchives
 	profiles  threads.Profiles
@@ -118,6 +121,9 @@ func (e *swapEnv) start() {
 	}
 	if e.reclaimer != nil {
 		e.s.SetReclaimer(e.reclaimer)
+	}
+	if e.waitsResize != nil {
+		e.s.OnSwapWaitsResizeForTest(e.waitsResize)
 	}
 	require.NoError(e.t, e.s.StartSwaps())
 	e.t.Cleanup(e.s.Close)
@@ -598,6 +604,43 @@ func TestSwapRollback(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(row.StartupFrames), `"orynHeld":true`, "没有被暂持")
 	})
+	// omp 停机时往旧盘的会话里记一行，在新 orb 上一启动又记一行：两边长短不同，但没有新消息，照样能回去
+	t.Run("bookkeeping only", func(t *testing.T) {
+		e := newSwapEnv(t, nil)
+		a := e.thread("")
+		x := e.orbOf(a)
+		log := func(orb, id, pad string) {
+			t.Helper()
+			files, err := filepath.Glob(filepath.Join(e.o.Home(orb), ".oryn", "threads", a, "*.jsonl"))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			f, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0)
+			require.NoError(t, err)
+			_, err = fmt.Fprintf(f, `{"type":"custom","id":%q,"parentId":null,"timestamp":%q,"customType":"session","data":%q}`+"\n",
+				id, time.Now().UTC().Format(time.RFC3339Nano), pad)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}
+		has := func(id string) bool {
+			var n int
+			require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT count(*) FROM entries WHERE thread_id = ? AND entry_id = ?`, a, id).Scan(&n))
+			return n == 1
+		}
+		first := e.waitFinished(e.swap(x, "large").ID)
+		require.Equal(t, threads.SwapStageDone, first.Stage, "error: %v", first.Error)
+		y := *first.ToOrbID
+		e.waitIdle(a)
+		log(x, "exit0001", strings.Repeat("x", 90))
+		log(y, "actv0001", "")
+		require.Eventually(t, func() bool { return has("actv0001") }, 10*time.Second, 10*time.Millisecond)
+
+		v, err := e.s.RollbackSwap(e.ctx, y, "owner")
+		require.NoError(t, err)
+		op := e.waitFinished(v.ID)
+		require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+		e.prompt(a, "back home")
+		e.waitText(a, "back home")
+	})
 	t.Run("diverged", func(t *testing.T) {
 		e := newSwapEnv(t, nil)
 		a := e.thread("")
@@ -615,7 +658,7 @@ func TestSwapRollback(t *testing.T) {
 		op := e.waitFinished(v.ID)
 		assert.Equal(t, threads.SwapStageFailed, op.Stage)
 		assert.Equal(t, threads.SwapFailProbe, *op.ErrorCode)
-		assert.Contains(t, *op.Error, "cursor_beyond_eof")
+		assert.Contains(t, *op.Error, "new messages since the move")
 		assert.Equal(t, y, e.orbOf(a), "线程留在新 orb")
 		assert.NotContains(t, e.o.Deletes(), x, "回滚失败不删保留的旧 orb")
 		assert.Contains(t, e.o.Pauses()[pauses:], x+" freeze", "唤醒的旧 orb 重新冻结")

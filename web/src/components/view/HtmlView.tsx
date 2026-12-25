@@ -302,7 +302,7 @@ export function HtmlView({
 				</div>
 			) : (
 				<div
-					className={`overflow-hidden ${phase === "ready" ? "" : "view-tray animate-pulse"}`}
+					className={`overflow-hidden ${phase === "ready" ? "" : "skeleton rounded-md"}`}
 					style={{ height }}
 				>
 					{src && (

@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/runnerpath"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -28,8 +29,10 @@ type orbLink struct {
 	gen   uint64
 	// pressure 是 orbd 上报的持续紧张的资源（s.mu 保护），随 link 消失。
 	pressure []apigen.OrbPressureKind
-	sess     *link.Session
-	ctl      *link.Ctl
+	// terminals 是 orbd 上报的终端里正在运行的程序（s.mu 保护），随 link 消失。
+	terminals []string
+	sess      *link.Session
+	ctl       *link.Ctl
 	// helloCh 在收到 hello 后关闭。
 	helloCh chan struct{}
 	hello   apigen.LinkCtlHelloParams
@@ -86,6 +89,26 @@ func (s *Service) HandleStream(t string, fn StreamFunc) {
 	s.hmu.Lock()
 	s.streams[t] = fn
 	s.hmu.Unlock()
+}
+
+type linkCtxKey struct{}
+
+// WithLink 给 ctx 记上通知或流来自哪条 link。
+func WithLink(ctx context.Context, gen uint64) context.Context {
+	return context.WithValue(ctx, linkCtxKey{}, gen)
+}
+
+// LinkFrom 返回通知、流处理器的 ctx 所属 link 的代号；0 = 未知。代号全局递增，同一台 orb 上大的更新。
+func LinkFrom(ctx context.Context) uint64 {
+	gen, _ := ctx.Value(linkCtxKey{}).(uint64)
+	return gen
+}
+
+// LinkGen 返回 orb 最近一条发布的 link 的代号，它可能已经断开；0 = 本进程里还没连上过。
+func (s *Service) LinkGen(orbID string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.linkUps[orbID]
 }
 
 // Ctl 返回 orb 当前活动 link 的 ctl。
@@ -319,7 +342,9 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	s.mu.Lock()
 	s.linkGen++
 	l.gen = s.linkGen
+	l.streamCtx = WithLink(l.streamCtx, l.gen)
 	s.linkUps[orb.ID] = l.gen
+	delete(s.linkDown, orb.ID)
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
 	var firing *runnerTimer
@@ -456,6 +481,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 			slog.Warn("写入 orb 采样失败", "orb", l.orbID, "err", err)
 		}
 		s.setPressure(ctx, l, m.Pressure)
+		s.setTerminals(ctx, l, m.Terminals)
 	case string(apigen.MethodSetupLog):
 		s.onSetupLog(l.orbID, params)
 	case string(apigen.MethodSetupResult):
@@ -470,7 +496,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 	s.hmu.RUnlock()
 	switch {
 	case fn != nil:
-		fn(ctx, l.orbID, params)
+		fn(WithLink(ctx, l.gen), l.orbID, params)
 	case method == string(apigen.MethodHello), method == string(apigen.MethodMetricsSample),
 		method == string(apigen.MethodSetupLog), method == string(apigen.MethodSetupResult),
 		method == string(apigen.MethodServicesState), method == string(apigen.MethodDesktopState):
@@ -537,7 +563,7 @@ func (s *Service) onHello(l *orbLink) {
 	if orb.State == StateConnecting {
 		s.runPhase(l)
 	}
-	s.emitInfo(ctx, EventLinkUp, orb)
+	s.emitLink(ctx, EventLinkUp, orb, l.gen)
 }
 
 // unconfiguredReason 是 ready 的 orb 因 orbd 重启过、尚未配置（hello 的 configured = false）而退回 connecting 的事件原因。
@@ -658,6 +684,11 @@ func (s *Service) runPhase(l *orbLink) {
 		plan, err = s.setup.Plan(ctx, orb)
 		if err != nil {
 			slog.Warn("生成 setup 参数失败", "orb", l.orbID, "err", err)
+			if store.Busy(err) {
+				// 数据库暂时忙不算环境坏了：退回 connecting，由周期对账重来
+				_, _ = s.settle(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "database busy during " + phase})
+				return
+			}
 			fail(err.Error())
 			return
 		}
@@ -845,6 +876,7 @@ func (s *Service) onLinkDown(l *orbLink) {
 	current := s.links[l.orbID] == l
 	if current {
 		delete(s.links, l.orbID)
+		s.linkDown[l.orbID] = s.now()
 	}
 	s.mu.Unlock()
 	slog.Info("orb link 断开", "orb", l.orbID, "current", current)
@@ -856,9 +888,21 @@ func (s *Service) onLinkDown(l *orbLink) {
 	if err != nil {
 		return
 	}
-	s.emitInfo(ctx, EventLinkDown, orb)
+	if fn := s.hookLinkDown.Load(); fn != nil {
+		(*fn)(l.orbID)
+	}
+	s.emitLink(ctx, EventLinkDown, orb, l.gen)
 	if l.runner {
 		s.armRunnerOffline(l.orbID)
+		return
+	}
+	switch orb.State {
+	case StateReady:
+		if s.inUse(ctx, l.orbID) {
+			s.reviveSoon(l.orbID)
+		}
+	case StateConnecting, StateSettingUp, StateResuming:
+		s.reviveSoon(l.orbID)
 	}
 }
 

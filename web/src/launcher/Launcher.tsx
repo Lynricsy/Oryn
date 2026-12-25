@@ -31,6 +31,7 @@ import {
 	TextInput,
 } from "../components/ui/primitives";
 import { holdSplash } from "../lib/boot-splash";
+import { copyToClipboard } from "../lib/clipboard";
 import { applyDeviceGeometry } from "../lib/device-corners";
 import { watchChrome } from "../lib/host-chrome";
 import { scannedServer } from "../lib/pair-qr";
@@ -176,6 +177,8 @@ export function Launcher(): ReactNode {
 	const [state, setState] = useState<LauncherState | null>(null);
 	const [url, setUrl] = useState("");
 	const [busy, setBusy] = useState(false);
+	/** 配对码没写进剪贴板：浏览器照常打开，本页说明要手动输入 */
+	const [copyFailed, setCopyFailed] = useState(false);
 	/** IPC 本身失败（不是壳给出的业务错误）。 */
 	const [failure, setFailure] = useState<unknown>(null);
 	/** 在错误页点了「更换服务器…」，等本页确认。 */
@@ -282,12 +285,8 @@ export function Launcher(): ReactNode {
 
 	/** 移动端：先把配对码放进剪贴板（手机浏览器里粘贴），再打开浏览器。 */
 	const copyAndOpen = async (code: string) => {
-		try {
-			await navigator.clipboard.writeText(code);
-		} catch (e) {
-			// 剪贴板不可用时仍打开浏览器：配对码就在本页上，可手动输入
-			console.warn("[launcher] clipboard failed", e);
-		}
+		// 剪贴板不可用时仍打开浏览器：配对码就在本页上，说明没复制上、要手动输入
+		setCopyFailed(!(await copyToClipboard(code)));
 		await run("launcher_open_browser");
 	};
 
@@ -325,7 +324,7 @@ export function Launcher(): ReactNode {
 				<div className="flex flex-wrap gap-2">
 					<Button
 						variant="danger"
-						disabled={busy}
+						pending={busy}
 						data-testid="launcher-change-confirm"
 						onClick={() =>
 							void run("launcher_change_server", { confirm: true })
@@ -381,14 +380,14 @@ export function Launcher(): ReactNode {
 				<div className="flex flex-wrap gap-2">
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						onClick={() => {
 							setProposed(null);
 							void run("launcher_connect", { url: confirming });
 						}}
 						data-testid="launcher-confirm-connect"
 					>
-						{busy ? <Spinner /> : t("launcher.connect")}
+						{t("launcher.connect")}
 					</Button>
 					<Button
 						variant="ghost"
@@ -438,7 +437,7 @@ export function Launcher(): ReactNode {
 							{scannable && (
 								<Button
 									icon="qr"
-									disabled={busy}
+									pending={busy}
 									onClick={() => void scan()}
 									data-testid="launcher-scan"
 								>
@@ -450,10 +449,11 @@ export function Launcher(): ReactNode {
 					<Button
 						type="submit"
 						variant="primary"
-						disabled={busy || !url.trim()}
+						busy={busy}
+						disabled={!url.trim()}
 						data-testid="launcher-connect"
 					>
-						{busy ? <Spinner /> : t("launcher.connect")}
+						{t("launcher.connect")}
 					</Button>
 					{scanError === "denied" && (
 						<div className="flex flex-wrap items-center gap-2">
@@ -505,11 +505,16 @@ export function Launcher(): ReactNode {
 					</span>
 					<CopyButton text={state.code} label={t("common.copy")} />
 				</div>
+				{copyFailed && (
+					<p role="alert" className="mb-4 text-warn text-xs">
+						{t("launcher.copyFailed")}
+					</p>
+				)}
 				<div className="flex flex-wrap gap-2">
 					{mobile ? (
 						<Button
 							variant="primary"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void copyAndOpen(state.code)}
 							data-testid="launcher-open-browser"
 						>
@@ -517,7 +522,7 @@ export function Launcher(): ReactNode {
 						</Button>
 					) : (
 						<Button
-							disabled={busy}
+							pending={busy}
 							onClick={() => void run("launcher_open_browser")}
 							data-testid="launcher-open-browser"
 						>
@@ -553,15 +558,15 @@ export function Launcher(): ReactNode {
 				<div className="mt-4 flex flex-wrap gap-2">
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						data-testid="launcher-retry"
 						onClick={() => void run("launcher_retry")}
 					>
-						{busy ? <Spinner /> : t("launcher.retry")}
+						{t("launcher.retry")}
 					</Button>
 					<Button
 						variant="ghost"
-						disabled={busy}
+						pending={busy}
 						onClick={() => setConfirmLocal(true)}
 					>
 						{t("launcher.changeServer")}

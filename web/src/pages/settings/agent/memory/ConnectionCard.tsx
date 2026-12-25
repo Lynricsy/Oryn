@@ -13,10 +13,10 @@ import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import {
 	Button,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -36,12 +36,10 @@ export function ConnectionCard(): ReactNode {
 	const q = useMemorySettings();
 	return (
 		<Group id="memory-connection" title={t("memoryPage.connection.title")}>
-			{q.data && <MemoryError step="loadSettings" error={q.error} />}
+			<MemoryError step="loadSettings" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadSettings" error={q.error} />
-			) : (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : (
 				<ConnectionForm settings={q.data} />
 			)}
 		</Group>
@@ -73,8 +71,9 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 		<>
 			<GroupList>
 				<GroupRow
-					icon="memory"
+					icon="brain"
 					title={t("memoryPage.connection.enabled")}
+					meta={t("memoryPage.connection.enabledHint")}
 					trailing={
 						<Toggle
 							hideLabel

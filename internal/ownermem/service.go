@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,9 +43,9 @@ type Service struct {
 	gates   map[string]*sourceGate
 	// afterDueCheck（仅测试）在写入通过最后一次资格检查之后调用
 	afterDueCheck func(threadID string)
-	// botMu 保护 botBanks：同一进程里已创建并配置过的专职 Bot 私有 bank（见 ensureBotBank）
+	// botMu 保护 botBanks：同一进程里已创建并配置过的专职 Bot 私有 bank 与当时的输出语言（见 ensureBotBank）
 	botMu    sync.Mutex
-	botBanks map[string]bool
+	botBanks map[string]string
 	// verMu 保护 purgeGen 与 snapGen，并串行化主题版本的写入、固定、遗忘清洗与注入快照的写入（见 versions.go、brief.go）
 	verMu    sync.Mutex
 	purgeGen uint64
@@ -66,7 +67,12 @@ func New(cfg Config) *Service {
 	if cfg.HTTP == nil {
 		cfg.HTTP = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Service{cfg: cfg}
+	s := &Service{cfg: cfg}
+	if cfg.Memory != nil {
+		// 关掉助手记忆后，Hindsight 里这个 bank 还没做完的任务也不再外发
+		cfg.Memory.GateBank(BankID, s.Enabled)
+	}
+	return s
 }
 
 // Error 是带 HTTP 状态与码的领域错误（与 memory.Error 同形，API 层按它写响应）。
@@ -125,15 +131,30 @@ func (s *Service) bank(ctx context.Context) (*memory.Bank, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, hash := bankConfig(ownerNames(st))
+	lang, err := s.cfg.Memory.Language(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cfg, hash := bankConfig(ownerNames(st), lang.Label)
 	if st.ConfigHash != nil && *st.ConfigHash == hash {
 		return b, nil
 	}
 	if err := b.Ensure(ctx, cfg); err != nil {
 		return nil, upstream("配置 bank "+BankID, err)
 	}
-	if err := s.ensureSeed(ctx, b); err != nil {
+	if err := s.ensureSeed(ctx, b, lang.Label); err != nil {
 		return nil, err
+	}
+	// 主题的 source_query 里也写着输出语言
+	topics, err := s.cfg.Q.ListOwnerMemoryTopics(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range topics {
+		err := b.Call(ctx, http.MethodPatch, "/mental-models/"+url.PathEscape(t.ModelID), map[string]any{"source_query": sourceQuery(t.Name, t.Scope, lang.Label)}, nil)
+		if err != nil && hsStatus(err) != http.StatusNotFound {
+			return nil, upstream("更新主题 "+t.ModelID, err)
+		}
 	}
 	if err := s.cfg.Q.SetOwnerMemoryConfigHash(ctx, &hash); err != nil {
 		return nil, err
@@ -142,13 +163,13 @@ func (s *Service) bank(ctx context.Context) (*memory.Bank, error) {
 }
 
 // ensureSeed 创建固定种子主题 `owner-profile`（R8）：本地没有记录时在 bank 里建 mental model（已存在按成功），再记入本地。
-func (s *Service) ensureSeed(ctx context.Context, b *memory.Bank) error {
+func (s *Service) ensureSeed(ctx context.Context, b *memory.Bank, lang string) error {
 	if _, err := s.cfg.Q.GetOwnerMemoryTopic(ctx, ProfileTopicID); err == nil {
 		return nil
 	} else if !errors.Is(err, errNoRows) {
 		return err
 	}
-	err := b.Call(ctx, http.MethodPost, "/mental-models", topicSpec(ProfileTopicID, profileName, profileScope), nil)
+	err := b.Call(ctx, http.MethodPost, "/mental-models", topicSpec(ProfileTopicID, profileName, profileScope, lang), nil)
 	if err != nil && hsStatus(err) != http.StatusConflict {
 		return upstream("创建主题 "+ProfileTopicID, err)
 	}
@@ -174,6 +195,14 @@ func upstream(what string, err error) error {
 		return err
 	}
 	return &Error{Status: http.StatusBadGateway, Code: "memory_upstream", Message: what + "失败：" + err.Error()}
+}
+
+// scrub 遮掉要交给模型的一段文本里的密钥；读不到密钥库时返回错误，调用方不得改用原文。
+func (s *Service) scrub(ctx context.Context, text string) (string, error) {
+	if s.cfg.Memory == nil {
+		return text, nil
+	}
+	return s.cfg.Memory.ScrubText(ctx, text)
 }
 
 // redact 按配置脱敏。

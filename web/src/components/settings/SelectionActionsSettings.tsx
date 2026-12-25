@@ -3,7 +3,7 @@
  * D 分组列表：每条一行（名称 + 提示词首行），行尾悬停出现上移 / 下移，⋯ 里编辑 / 删除（删除先经应用内确认
  * `confirmAction`）；新增与编辑在对话框里填（关闭规则见 `lib/dialog-draft.ts`）。每次改动都整体 PUT（`saveSelectionActions`，成功后写回查询缓存，
  * 菜单读的副本由 AppShell 的 `useSelectionActionsSync` 跟上）。
- * 上限 12 条、名称 ≤ 24 字、提示词 ≤ 2000 字，与服务端校验一致。
+ * 名称 ≤ 24 字、提示词 ≤ 2000 字，与服务端校验一致。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
@@ -25,9 +25,10 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
+import { EmptyPanel } from "./agent-config-ui";
 
-const MAX_ACTIONS = 12;
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 /** 8 位 `[a-z0-9]` 的新 id，避开已有的。 */
@@ -54,7 +55,6 @@ export default function SelectionActionsSettings(): ReactNode {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const [draft, setDraft] = useState<Draft | null>(null);
-	const full = actions.length >= MAX_ACTIONS;
 
 	/** 在服务端最新的列表上改；成功返回 true，失败把错误交给 `fail`。 */
 	const save = async (
@@ -92,7 +92,8 @@ export default function SelectionActionsSettings(): ReactNode {
 	const remove = async (action: SelectionAction) => {
 		if (
 			!(await confirmAction({
-				title: t("selectionActions.deleteConfirm"),
+				title: t("selectionActions.deleteConfirm", { name: action.name }),
+				body: t("selectionActions.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
 			}))
@@ -100,15 +101,17 @@ export default function SelectionActionsSettings(): ReactNode {
 			return;
 		saveList((latest) => latest.filter((a) => a.id !== action.id));
 	};
+	/** 已有的条目只写回 `changed` 里的字段：没动过的可能在别处改过了。 */
 	const saveDraft = (
-		{ id, name, prompt }: SelectionAction,
+		action: SelectionAction,
+		changed: Partial<SelectionAction>,
 		fail: (e: unknown) => void,
 	) =>
 		save(
 			(latest) =>
-				latest.some((a) => a.id === id)
-					? latest.map((a) => (a.id === id ? { ...a, name, prompt } : a))
-					: [...latest, { id, name, prompt }],
+				latest.some((a) => a.id === action.id)
+					? latest.map((a) => (a.id === action.id ? { ...a, ...changed } : a))
+					: [...latest, action],
 			fail,
 		);
 
@@ -116,14 +119,14 @@ export default function SelectionActionsSettings(): ReactNode {
 		<Group
 			id="selection-actions"
 			title={t("selectionActions.title")}
-			meta={full ? t("selectionActions.limit") : undefined}
 			action={
 				<>
 					{pending && <Spinner />}
 					<Button
 						size="sm"
 						icon="plus"
-						disabled={full || pending || !q.data}
+						pending={pending}
+						disabled={!q.data}
 						onClick={() => setDraft({ id: null, name: "", prompt: "" })}
 					>
 						{t("selectionActions.add")}
@@ -131,15 +134,11 @@ export default function SelectionActionsSettings(): ReactNode {
 				</>
 			}
 		>
-			{q.data && <ErrorText error={q.error} />}
-			{q.isLoadingError ? (
-				<ErrorText error={q.error} />
-			) : !q.data ? (
-				<Spinner />
-			) : actions.length === 0 ? (
-				<p className="px-1.5 text-faint text-sm">
-					{t("selectionActions.empty")}
-				</p>
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton />
+			) : !q.data ? null : actions.length === 0 ? (
+				<EmptyPanel>{t("selectionActions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{actions.map((a, i) => (
@@ -159,14 +158,16 @@ export default function SelectionActionsSettings(): ReactNode {
 											icon="chevronUp"
 											box="sm"
 											label={t("selectionActions.moveUp")}
-											disabled={pending || i === 0}
+											pending={pending}
+											disabled={i === 0}
 											onClick={() => move(i, -1)}
 										/>
 										<IconButton
 											icon="chevronDown"
 											box="sm"
 											label={t("selectionActions.moveDown")}
-											disabled={pending || i === actions.length - 1}
+											pending={pending}
+											disabled={i === actions.length - 1}
 											onClick={() => move(i, 1)}
 										/>
 									</Reveal>
@@ -234,9 +235,10 @@ function ActionDialog({
 	/** 已有条目的 id */
 	taken: readonly string[];
 	pending: boolean;
-	/** 成功返回 true，失败把错误交给 `fail` */
+	/** `changed` 是其中改过的字段；成功返回 true，失败把错误交给 `fail` */
 	onSave: (
 		action: SelectionAction,
+		changed: Partial<SelectionAction>,
 		fail: (e: unknown) => void,
 	) => Promise<boolean>;
 	onClose: () => void;
@@ -252,8 +254,14 @@ function ActionDialog({
 		if (!valid || pending) return;
 		setError(null);
 		const id = draft.id ?? newActionId(taken);
+		const name = draft.name.trim();
+		const prompt = draft.prompt.trim();
 		const ok = await onSave(
-			{ id, name: draft.name.trim(), prompt: draft.prompt.trim() },
+			{ id, name, prompt },
+			{
+				...(name !== saved.name ? { name } : {}),
+				...(prompt !== saved.prompt ? { prompt } : {}),
+			},
 			setError,
 		);
 		if (!ok || settle(draft)) return;
@@ -276,7 +284,8 @@ function ActionDialog({
 						type="submit"
 						form="selection-action-form"
 						variant="primary"
-						disabled={!valid || pending}
+						busy={pending}
+						disabled={!valid}
 					>
 						{t("common.save")}
 					</Button>

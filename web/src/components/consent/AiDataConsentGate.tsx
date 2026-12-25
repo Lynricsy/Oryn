@@ -7,7 +7,7 @@
  *   不同意就只能更换服务器。拿不到接收方清单时同样拦住并给出重试。健康数据（M57）是框里单独的一项，缺省不勾，不勾也能
  *   继续；勾了才另记一份同意，接着弹系统授权页。
  * - WebAccessDialog：助手联网开着、服务器上还没有同意时，各端都会问（`required`）。目标是任意公网网站，不是主人配置的服务；
- *   可以先关掉，下次加载再问，期间只有助手联网不可用。
+ *   选「暂不允许」就关掉助手联网、不再问，在设置里重新打开时再问。
  */
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
@@ -17,6 +17,7 @@ import {
 	type AiDataPurpose,
 	type AiDataRecipient,
 	agreeWebAccess,
+	aiDataConsentKey,
 	earlierConsentAt,
 	inIosApp,
 	saveIosConsent,
@@ -25,11 +26,19 @@ import {
 	useIosConsentAt,
 	WEB_RECIPIENT_ID,
 } from "../../api/ai-consent-queries";
+import { usePatchAssistantSettings } from "../../api/assistant-queries";
 import { setHealthConsent, syncHealthDevice } from "../../api/health-queries";
 import { changeServerFn } from "../../lib/change-server";
 import { privacyPolicyUrl } from "../../lib/privacy";
+import { showToast } from "../../state/toasts";
 import { useAsync } from "../settings/useAsync";
-import { Button, Checkbox, Dialog, ErrorText } from "../ui/primitives";
+import {
+	Button,
+	Checkbox,
+	Dialog,
+	describeError,
+	ErrorText,
+} from "../ui/primitives";
 
 const PURPOSES: readonly AiDataPurpose[] = ["chat", "memory", "web"];
 
@@ -116,26 +125,43 @@ export function AiDataConsentGate(): ReactNode {
 	return data?.required ? <WebAccessDialog data={data} /> : null;
 }
 
-/** 助手联网的询问。 */
+/** 助手联网的询问；选「暂不允许」就把助手联网关掉，不再问。 */
 function WebAccessDialog({ data }: { data: AiDataConsent }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const [open, setOpen] = useState(true);
 	const agree = useAsync();
+	const settings = usePatchAssistantSettings();
+	// 暂不允许就关掉助手联网：没有同意本来也连不出去，记在服务器上，各端都不再问；想用时在设置里打开，那时再问
+	const decline = () => {
+		setOpen(false);
+		settings.mutate(
+			{ webAccess: false },
+			{
+				// 当场记下不用再问：以后重新打开联网时，状态变回「要问」才会再弹
+				onSuccess: () => {
+					qc.setQueryData<AiDataConsent>(
+						aiDataConsentKey,
+						(old) => old && { ...old, required: false },
+					);
+					void qc.invalidateQueries({ queryKey: aiDataConsentKey });
+				},
+				onError: (e) => showToast({ tone: "err", text: describeError(e, t) }),
+			},
+		);
+	};
 	return (
 		<Dialog
 			open={open}
-			onClose={() => setOpen(false)}
+			onClose={decline}
 			wrapTitle
 			title={t("webConsent.title")}
 			footer={
 				<>
-					<Button onClick={() => setOpen(false)}>
-						{t("webConsent.later")}
-					</Button>
+					<Button onClick={decline}>{t("webConsent.later")}</Button>
 					<Button
 						variant="primary"
-						disabled={agree.busy}
+						busy={agree.busy}
 						onClick={() => void agree.run(() => agreeWebAccess(qc))}
 					>
 						{t("webConsent.allow")}
@@ -189,7 +215,7 @@ function IosConsentDialog({
 						{leave}
 						<Button
 							variant="primary"
-							disabled={consent.isFetching}
+							busy={consent.isFetching}
 							onClick={() => void consent.refetch()}
 						>
 							{t("aiConsent.retry")}
@@ -232,12 +258,12 @@ function IosConsentDialog({
 			bodyTestId="ai-consent-body"
 			footer={
 				<>
-					<Button disabled={agree.busy} onClick={() => setDeclined(true)}>
+					<Button pending={agree.busy} onClick={() => setDeclined(true)}>
 						{t("aiConsent.decline")}
 					</Button>
 					<Button
 						variant="primary"
-						disabled={agree.busy}
+						pending={agree.busy}
 						onClick={() =>
 							void agree
 								.run(async () => {

@@ -61,7 +61,7 @@ import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { CornerLevel } from "../ui/ThinkingDial";
-import { PillButton } from "./PillButton";
+import { PillButton, type PillShape } from "./PillButton";
 
 /** 新对话的对象：全局助手（可指定模型）、某个 role、或指定的模型（普通线程）。 */
 export type Target =
@@ -274,7 +274,7 @@ export const RoleCapsule = memo(function RoleCapsule({
 	allowAssistant,
 	open: openProp,
 	onOpenChange,
-	compactPill = false,
+	shape = "pill",
 	shortcut,
 	side,
 	assistantOnly = false,
@@ -287,8 +287,8 @@ export const RoleCapsule = memo(function RoleCapsule({
 	/** 受控的展开状态（首屏 Ctrl+S）；不给时自己管 */
 	open?: boolean;
 	onOpenChange?: (open: boolean) => void;
-	/** 窄屏：胶囊只留头像圆圈 */
-	compactPill?: boolean;
+	/** 胶囊形态（见 `PillButton`）：窄屏用 `short`，小窗只留头像圆圈 */
+	shape?: PillShape;
 	/** 悬停提示里的快捷键（首屏 Ctrl+S）；没有快捷键的地方（定时对话框）不给 */
 	shortcut?: string;
 	/** 桌面弹层向上（首屏托盘下方没有空间，缺省）或向下（对话框里）展开 */
@@ -384,10 +384,11 @@ export const RoleCapsule = memo(function RoleCapsule({
 			: value.role === "default" && defaultAs
 				? defaultAs
 				: value.role;
+	const circle = shape === "circle";
 	let face: ReactElement;
 	let main: string;
 	if (value.kind === "assistant") {
-		face = <AssistantFace size={compactPill ? 20 : 16} />;
+		face = <AssistantFace size={circle ? 20 : 16} />;
 		main = value.model
 			? `${assistantName} · ${modelShortName(value.model)}`
 			: assistantName;
@@ -396,13 +397,13 @@ export const RoleCapsule = memo(function RoleCapsule({
 			<ModelLogo
 				model={value.model.id}
 				provider={value.model.provider}
-				size={compactPill ? 16 : 13}
+				size={circle ? 16 : 13}
 			/>
 		);
 		main = modelShortName(value.model);
 	} else if (value.role === "default" && role?.alias) {
 		// 「默认」说明不了是谁：default 只是另一个 role 的别名（如 `@Cyrene`）时直接显示那个 role
-		face = <RoleFace option={role.alias} size={compactPill ? 20 : 16} />;
+		face = <RoleFace option={role.alias} size={circle ? 20 : 16} />;
 		main = role.alias.name;
 	} else if (value.role === "default" && role?.model) {
 		// 「默认」这个名字说明不了用哪个模型：胶囊直接显示 default role 解析出的模型
@@ -410,13 +411,13 @@ export const RoleCapsule = memo(function RoleCapsule({
 			<ModelLogo
 				model={role.model.id}
 				provider={role.model.provider}
-				size={compactPill ? 16 : 13}
+				size={circle ? 16 : 13}
 			/>
 		);
 		main = modelShortName(role.model);
 	} else {
 		face = role ? (
-			<RoleFace option={role} size={compactPill ? 20 : 16} />
+			<RoleFace option={role} size={circle ? 20 : 16} />
 		) : (
 			<Icon name="sparkle" size={13} />
 		);
@@ -554,7 +555,9 @@ export const RoleCapsule = memo(function RoleCapsule({
 	);
 
 	return (
-		<span className="relative inline-flex min-w-0 shrink">
+		<span
+			className={`relative inline-flex ${shape === "short" ? "shrink-0" : "min-w-0 shrink"}`}
+		>
 			<PillButton
 				icon={face}
 				text={{
@@ -564,7 +567,7 @@ export const RoleCapsule = memo(function RoleCapsule({
 				shortcut={shortcut}
 				active={open}
 				onClick={() => (open ? close() : setOpen(true))}
-				shape={compactPill ? "circle" : "pill"}
+				shape={shape}
 			/>
 			{/* 思考级别不写文字：实际生效的级别画成右下角的角标（已知不能调节思考的模型不画） */}
 			{shownLevel && caps?.thinking.length !== 0 && (

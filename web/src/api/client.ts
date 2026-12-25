@@ -30,6 +30,10 @@ export type OmpFrameObject = Schemas["OmpFrame"];
 
 export const UNAUTHORIZED_EVENT = "oryn:unauthorized";
 
+/** 登录、初始化与恢复自己的 401 是「没通过」，不说明已有的会话失效了：不广播，免得清掉别的标签页的草稿。 */
+const SIGN_IN_RE =
+	/\/api\/v1\/auth\/(?:login\/|password\/login|recovery$|setup\/|password\/setup\/)/;
+
 /** 服务端错误体 `{code, message}` 包装成的异常。 */
 export class ApiError extends Error {
 	readonly status: number;
@@ -64,8 +68,12 @@ const csrf: Middleware = {
 		if (isMutation(request.method)) request.headers.set("X-Oryn-CSRF", "1");
 		return request;
 	},
-	onResponse({ response }) {
-		if (response.status === 401 && typeof window !== "undefined") {
+	onResponse({ request, response }) {
+		if (
+			response.status === 401 &&
+			typeof window !== "undefined" &&
+			!SIGN_IN_RE.test(request.url)
+		) {
 			window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 		}
 		return response;

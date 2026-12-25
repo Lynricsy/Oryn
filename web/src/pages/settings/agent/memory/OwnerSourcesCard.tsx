@@ -25,17 +25,14 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../../../components/ui/data";
-import {
-	Button,
-	Dialog,
-	Select,
-	Spinner,
-} from "../../../../components/ui/primitives";
+import { Button, Dialog, Select } from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { confirmAction } from "../../../../lib/confirm";
 import { formatRelative } from "../../../../lib/format";
 import { parseTitleCard } from "../../../../lib/title";
 import { MemoryError } from "./errors";
@@ -55,7 +52,7 @@ export function OwnerSourcesCard(): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.owner.sources.title")}>
+		<Group id="owner-sources" title={t("memoryPage.owner.sources.title")}>
 			{result && (
 				<Callout tone={result.pending > 0 ? "warn" : "ok"} role="status">
 					{t("memoryPage.owner.sources.forgotten", { n: result.deleted })}
@@ -64,11 +61,10 @@ export function OwnerSourcesCard(): ReactNode {
 				</Callout>
 			)}
 			<MemoryError step="ownerForgetSource" error={forget.error} />
+			<MemoryError step="ownerLoadSources" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadSources" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>
 					{offset === 0
 						? t("memoryPage.owner.sources.empty")
@@ -108,7 +104,7 @@ export function OwnerSourcesCard(): ReactNode {
 						</Button>
 						<Button
 							variant="danger"
-							disabled={forget.isPending}
+							pending={forget.isPending}
 							onClick={() => {
 								if (!target) return;
 								forget.mutate(target.threadId, {
@@ -178,7 +174,8 @@ function SourceRow({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy || s.chunks === 0}
+						pending={busy}
+						disabled={s.chunks === 0}
 						onClick={onForget}
 					>
 						{t("memoryPage.owner.sources.forget")}
@@ -226,17 +223,19 @@ export function OwnerExclusionsCard(): ReactNode {
 		(p) => !p.archivedAt && !excluded.has(p.id),
 	);
 	return (
-		<Group title={t("memoryPage.owner.exclusions.title")}>
+		<Group id="owner-exclusions" title={t("memoryPage.owner.exclusions.title")}>
+			<MemoryError step="ownerLoadExclusions" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadExclusions" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={1} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.owner.exclusions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{items.map((e) => (
-						<ExclusionRow key={`${e.kind}:${e.targetId}`} exclusion={e} />
+						<ExclusionRow
+							key={`${e.kind}:${e.targetId}:${e.forgotten}`}
+							exclusion={e}
+						/>
 					))}
 				</GroupList>
 			)}
@@ -263,11 +262,13 @@ export function OwnerExclusionsCard(): ReactNode {
 				<Button
 					type="submit"
 					icon="minusCircle"
-					disabled={!projectId || put.isPending}
+					busy={put.isPending}
+					disabled={!projectId}
 				>
 					{t("memoryPage.owner.exclusions.excludeProject")}
 				</Button>
 			</form>
+			<LoadError query={projects} />
 			<MemoryError step="ownerSaveExclusion" error={put.error} />
 			<GroupNote>{t("memoryPage.owner.exclusions.hint")}</GroupNote>
 		</Group>
@@ -281,24 +282,40 @@ function ExclusionRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
+	const kind = e.forgotten ? "forgotten" : e.kind;
 	const name =
-		e.kind === "thread" && e.name
+		e.kind === "thread" && e.name !== undefined
 			? parseTitleCard(e.name).text || t("thread.untitled")
 			: (e.name ?? e.targetId);
+	const remove = async (): Promise<void> => {
+		const ok =
+			!e.forgotten ||
+			(await confirmAction({
+				title: t("memoryPage.owner.exclusions.restoreTitle", { name }),
+				body: t("memoryPage.owner.exclusions.restoreBody"),
+				action: t("memoryPage.owner.exclusions.remove"),
+			}));
+		if (ok)
+			del.mutate({
+				kind: e.kind,
+				targetId: e.targetId,
+				forgotten: e.forgotten,
+			});
+	};
 	return (
 		<GroupRow
 			title={
 				<span
 					className="truncate"
 					title={e.targetId}
-					data-exclusion={`${e.kind}:${e.targetId}`}
+					data-exclusion={`${kind}:${e.targetId}`}
 				>
 					{name}
 				</span>
 			}
 			meta={
 				<>
-					<span>{t(`memoryPage.owner.exclusions.kind.${e.kind}`)}</span>
+					<span>{t(`memoryPage.owner.exclusions.kind.${kind}`)}</span>
 					<span aria-hidden className="text-faint">
 						·
 					</span>
@@ -309,8 +326,8 @@ function ExclusionRow({
 				<Button
 					size="sm"
 					variant="ghost"
-					disabled={del.isPending}
-					onClick={() => del.mutate({ kind: e.kind, targetId: e.targetId })}
+					pending={del.isPending}
+					onClick={() => void remove()}
 				>
 					{t("memoryPage.owner.exclusions.remove")}
 				</Button>

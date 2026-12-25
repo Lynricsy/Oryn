@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -461,7 +462,7 @@ func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
 		return false, err
 	}
 	for _, e := range excl {
-		if (e.Kind == string(apigen.OwnerMemoryExclusionThread) && e.TargetID == t.ID) ||
+		if (e.Kind == string(apigen.OwnerMemoryExclusionThread) && strings.TrimPrefix(e.TargetID, memory.ForgottenMark) == t.ID) ||
 			(e.Kind == string(apigen.OwnerMemoryExclusionProject) && t.ProjectID != nil && e.TargetID == *t.ProjectID) {
 			return false, nil
 		}

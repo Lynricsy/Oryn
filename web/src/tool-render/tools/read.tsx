@@ -331,7 +331,7 @@ function UrlBody({ text, info }: { text: string; info: ReadInfo }): ReactNode {
 					{type && <span className="tv-fh-aside">{type}</span>}
 				</div>
 			)}
-			{body && <MarkdownBlock text={body} />}
+			{body && <MarkdownBlock text={body} html />}
 		</>
 	);
 }

@@ -225,7 +225,7 @@ func (s *Server) threadWorkdir(w http.ResponseWriter, r *http.Request, orbID, th
 		return "", false
 	}
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "读取线程的工作目录失败", err)
 		return "", false
 	}
 	if t.Cwd == nil {
@@ -331,7 +331,7 @@ func serveOrbProxy(w http.ResponseWriter, r *http.Request, rt http.RoundTripper,
 				WriteError(w, http.StatusGatewayTimeout, "orbd_timeout", errOrbTimeout.Error())
 			default:
 				slog.Debug("orb 代理失败", "orb", orbID, "path", upstream, "err", err)
-				WriteError(w, http.StatusBadGateway, "orbd_unreachable", "无法连接 orbd: "+err.Error())
+				WriteError(w, http.StatusBadGateway, "orbd_unreachable", "无法连接 orbd")
 			}
 		},
 		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
@@ -415,7 +415,10 @@ func (s *Server) ListOrbFs(w http.ResponseWriter, r *http.Request, id apigen.Orb
 
 // StatOrbFs 实现 GET /api/v1/orbs/{id}/fs/stat。
 func (s *Server) StatOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.StatOrbFsParams) {
-	if offlineFlag(params.Offline) && s.serveOfflineFs(w, r, id, apigen.Stat, params.Path) {
+	if s.serveKeptFs(w, r, id, params.Path, true, true) {
+		return
+	}
+	if offlineFlag(params.Offline) && s.offlineOrKept(w, r, id, apigen.Stat, params.Path) {
 		return
 	}
 	s.proxyOrb(w, r, id, "/fs/stat", orbProxyOpt{bg: bgFlag(params.Bg)})
@@ -423,7 +426,10 @@ func (s *Server) StatOrbFs(w http.ResponseWriter, r *http.Request, id apigen.Orb
 
 // ReadOrbFile 实现 GET /api/v1/orbs/{id}/fs/file（支持 Range）。
 func (s *Server) ReadOrbFile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.ReadOrbFileParams) {
-	if offlineFlag(params.Offline) && s.serveOfflineFs(w, r, id, apigen.Read, params.Path) {
+	if s.serveKeptFs(w, r, id, params.Path, false, true) {
+		return
+	}
+	if offlineFlag(params.Offline) && s.offlineOrKept(w, r, id, apigen.Read, params.Path) {
 		return
 	}
 	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{raw: true, filename: path.Base(params.Path)})

@@ -26,7 +26,7 @@ import {
 } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
-import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
+import { noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Menu, type MenuItem, Spinner } from "../ui/primitives";
@@ -215,6 +215,7 @@ export const ModeStrip = memo(function ModeStrip({
 			on: vibe ?? false,
 			icon: "bolt",
 			label: t("mode.vibe"),
+			title: t("mode.vibeHint"),
 			onClick: () =>
 				void run({ type: "set_vibe_mode", enabled: !(vibe ?? false) }),
 		},
@@ -250,6 +251,7 @@ export const ModeStrip = memo(function ModeStrip({
 			on: state?.prewalkArmed ?? false,
 			icon: "clock",
 			label: t("mode.prewalk"),
+			title: t("mode.prewalkHint"),
 			onClick: () =>
 				void run({
 					type: "set_prewalk",
@@ -417,7 +419,7 @@ function Widgets({
 						data-widget={key}
 						className="max-h-48 overflow-y-auto px-3 py-1.5 text-muted [&_.md]:text-xs! [&_.md]:leading-5!"
 					>
-						<Markdown text={escapeAngles(text)} />
+						<Markdown text={text} />
 					</div>
 				) : (
 					<pre

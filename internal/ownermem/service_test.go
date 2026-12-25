@@ -19,20 +19,24 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // fakeHS 记录对 bank `oryn-owner` 的请求。
 type fakeHS struct {
 	srv *httptest.Server
 
-	mu         sync.Mutex
-	puts       int
-	patches    []map[string]any
-	models     []map[string]any
-	retains    [][]map[string]any // 每次 retain 请求的 items
-	retainSync []bool             // 每次 retain 请求是否同步（async=false）
-	deletes    []string           // 删除的 document id
-	down       bool
+	mu             sync.Mutex
+	puts           int
+	patches        []map[string]any
+	models         []map[string]any
+	queries        []string           // PATCH 主题时写的 source_query
+	retains        [][]map[string]any // 每次 retain 请求的 items
+	projectRetains int                // 工程记忆收到的写入
+	projectDeletes int                // 工程记忆收到的删除，一律失败
+	retainSync     []bool             // 每次 retain 请求是否同步（async=false）
+	deletes        []string           // 删除的 document id
+	down           bool
 	// retainCalls 计全部 retain 请求（含失败的）；failRetainFrom > 0 时第 failRetainFrom 次（从 1 计）及之后的请求失败
 	retainCalls    int
 	failRetainFrom int
@@ -114,6 +118,9 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == root+"/mental-models":
 		f.models = append(f.models, body)
 		_, _ = w.Write([]byte(`{"operation_id":"op"}`))
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, root+"/mental-models/"):
+		f.queries = append(f.queries, body["source_query"].(string))
+		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodPost && r.URL.Path == root+"/memories":
 		f.retainCalls++
 		if f.failRetain || (f.failRetainFrom > 0 && f.retainCalls >= f.failRetainFrom) {
@@ -195,6 +202,14 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		bk := `{"time":"t","statuses":{},"total":2,"tokens":{"input":100,"output":10,"cached":0,"total":110}}`
 		_, _ = w.Write([]byte(`{"buckets":[` + strings.TrimSuffix(strings.Repeat(bk+",", n), ",") + `]}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/default/banks/"+memory.BankID+"/memories":
+		f.projectRetains++
+		_, _ = w.Write([]byte(`{"operation_id":"op"}`))
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/"):
+		_, _ = w.Write([]byte(`{"items":[],"operations":[],"total":0}`))
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/documents/"):
+		f.projectDeletes++
+		http.Error(w, `{"detail":"boom"}`, http.StatusInternalServerError)
 	default:
 		http.NotFound(w, r)
 	}
@@ -323,6 +338,18 @@ func TestBankConfig(t *testing.T) {
 	assert.Contains(t, e.hs.patches[1]["retain_mission"], "Ling、小狐")
 	assert.NotContains(t, e.hs.patches[1]["retain_mission"], "酒狐")
 	assert.Len(t, e.hs.models, 1, "种子主题只建一次")
+
+	// 换了输出语言：bank 与已有主题的口径一起换
+	require.NoError(t, e.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err = e.st.Q.SetOwnerLanguage(ctx, "en")
+	require.NoError(t, err)
+	_, err = e.mem.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	_, err = e.svc.Status(ctx)
+	require.NoError(t, err)
+	require.Len(t, e.hs.patches, 3)
+	assert.Contains(t, e.hs.patches[2]["reflect_mission"], "用English")
+	assert.Contains(t, e.hs.queries[len(e.hs.queries)-1], "用English")
 }
 
 // TestStatus:状态带 bank 统计与 Hindsight 记录的用量；连不上时 state 为 error，本地计数照常。

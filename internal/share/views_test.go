@@ -42,7 +42,7 @@ func TestPublicToolCall(t *testing.T) {
 	e.leaf(tid, "u2")
 
 	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
-		sh, err := e.svc.Create(e.ctx, tid, mode, false)
+		sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: mode})
 		require.NoError(t, err)
 		args, err := e.svc.PublicToolCall(e.ctx, sh.Slug, "call_ok", "render_html")
 		require.NoError(t, err, mode)

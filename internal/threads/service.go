@@ -70,9 +70,9 @@ type Config struct {
 	WakeOnFocus bool
 	// AgentStartTimeout 是 agent.start 的应答超时（默认 60s）。
 	AgentStartTimeout time.Duration
-	// CallTimeout 是内部 omp 命令（fork_from 等）的超时（默认 2 分钟，含唤醒时间）；也是带附件的命令等待 agent 就绪的上限。
+	// CallTimeout 是内部 omp 命令（fork_from 等）的超时（默认 2 分钟，含唤醒时间）。
 	CallTimeout time.Duration
-	// ProvisionTimeout 是新建线程的首条提示词（带附件）等待 orb 与 agent 就绪的上限（默认 30 分钟）。
+	// ProvisionTimeout 是带附件的消息等待 orb 与 agent 就绪的上限（默认 30 分钟）。
 	ProvisionTimeout time.Duration
 	// PortalURLTemplate 返回线程的 portal 地址模板（短码已代入、保留 `{port}`）；返回空串或为 nil 时
 	// Thread.portalUrlTemplate 省略（未配置 portal_domain）。
@@ -121,13 +121,25 @@ type Attachments interface {
 type Service struct {
 	// resizeNotify 通知主人有新的换配置申请（SetResizeNotify）。
 	resizeNotify func(ctx context.Context, threadID, body string)
+	// sendOutcomes 告诉不看网页的发送方消息的结局（SetSendOutcomes）；outcomes 是等着合成一次的，由 outcomeMu 保护。
+	sendOutcomes func(ctx context.Context, en bool, batch []SendOutcome)
+	outcomeMu    sync.Mutex
+	outcomes     []SendOutcome
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
 	resizing sync.Map
-	cfg      Config
-	st       *store.Store
-	orbs     Orbs
-	sink     atomic.Pointer[sinkBox]
-	obs      atomic.Pointer[observerList]
+	// restoring 是本进程正在恢复原配置的 orb（id → struct{}），热换要等它。
+	restoring sync.Map
+	// hookAgentStream 见 HookAgentStream。
+	hookAgentStream atomic.Pointer[func(link uint64)]
+	// rewrote 供测试在就绪流程重写完一条消息时改变外部状态；nil = 不通知。
+	rewrote func(key string)
+	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
+	swapWaitsResize func(orbID string)
+	cfg             Config
+	st              *store.Store
+	orbs            Orbs
+	sink            atomic.Pointer[sinkBox]
+	obs             atomic.Pointer[observerList]
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -136,6 +148,8 @@ type Service struct {
 	coord Coordinator
 	// attach 由 SetAttachments 在服务对外可用之前设置；nil = 不支持附件。
 	attach Attachments
+	// sessionFiles 是会话附属文件的留存（nil = 不写回）。
+	sessionFiles SessionFiles
 	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
 	links LinkResolver
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
@@ -207,7 +221,9 @@ type Service struct {
 	// answerWait 见 defaultAnswerWait。
 	answerWait time.Duration
 	// sendCheck 见 defaultSendCheck。
-	sendCheck  time.Duration
+	sendCheck time.Duration
+	// startCheck 见 defaultStartCheck。
+	startCheck time.Duration
 	beforeNote func()
 
 	events eventQueue
@@ -289,6 +305,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		cmdIDPrefix: newCmdIDPrefix(),
 		recallWait:  defaultRecallWait,
 		sendCheck:   defaultSendCheck,
+		startCheck:  defaultStartCheck,
 		answerWait:  defaultAnswerWait,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
@@ -503,9 +520,24 @@ type thread struct {
 	// unsynced 为真表示运行 / 静止标志可能与 agent 实际状态不符（控制面重启时线程正忙、agent 流丢帧、agent 退出后待重启）：
 	// 直到下一次 get_state 应答恢复 working / settled 之前，线程不算静止（不得冻结）。
 	unsynced bool
+	// began 为真表示 live.working 对应的回合真的开始了（见到 agent_start），而不只是消息刚写给 agent：没开始的由发送那一边处理，
+	// 不当作被打断的回合续跑。
+	began bool
+	// wasBusy 为真表示控制面重启前线程正忙，还没见到它的 agent 进程是原来那个（ready）还是重新起的（见 turnCutLocked）。
+	wasBusy bool
+	// resettle 为真表示 settled 是被一条没有开始回合的 prompt 清掉的：下一次 get_state 说静止就恢复（见 resettleLocked）。
+	resettle bool
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
+	// rewriting 为真表示就绪流程正在重写应答丢了的消息（dispatchReadyLocked），期间排进队列的由它按序下发。
+	rewriting bool
+	// startAgain：这次 agent.start 还没收尾时又要求启动过；statusLink 是最近一次 agent.status 来自哪条 link；watchingStart /
+	// startProbe 见 startwatch.go。
+	startAgain    bool
+	statusLink    statusLink
+	watchingStart bool
+	startProbe    *agentConn
 	// gapUI 是 agent 流丢帧（onFramesLost）时实时缓冲里仍待答的请求 id（含 PlanRequestID）：gap 只是帧不连续，同一进程会在新流上重放
 	// 仍待答的交互，因此不立即对它们发 InputResolved；gap 之后第一份成功的 get_state 应答到达时（重放帧必然先于它）
 	// 对没有重现的发 InputResolved（reconcileGapUILocked）；实时缓冲真正丢弃（resetLiveLocked）时一并解决。
@@ -546,6 +578,8 @@ type thread struct {
 	ingestedLeafJumps []ingestedLeafJump
 	// deliveries 是在途的附件投递数（命令在投递完成后才入队）：>0 时线程算 working、不静止。
 	deliveries int
+	// steered 是 agent 已收下、子 agent 还没结束的插话（见 judgeSteeredLocked）。
+	steered []*outSend
 	// msgOrder 是已受理、尚未入队的消息命令（prompt / steer / follow_up / abort_and_prompt），按受理顺序排列：
 	// 带附件的消息受理时即占位，投递完成后才可下发；其后的消息排在它后面，不得越过。非消息命令不经过这里。
 	msgOrder []*msgSlot
@@ -569,11 +603,16 @@ type thread struct {
 	stops   []Stopper
 	// releaseQueue 为真表示协调者刚中止了回合，还要放行停住的队列（releaseQueueLocked）；下一个 run 开始时清零。
 	releaseQueue bool
+	// cutIns 是该插话、为了不打断提问先排在后面的自动消息（cutin.go）；cutInBatch 是最近一次写成或提升为插话时 Live 的 batch。
+	cutIns     []cutIn
+	cutInBatch int
 	// inputs / turnTag / groupInputs 是协调线程的回合归属（M46，见 turntag.go）：已下发、还没作为 user 输入出现在 agent 流上的
 	// 消息命令；当前回合实际在执行的投递标签（空 = 主人消息、无标签或归属不明）；自上一条 assistant 消息以来出现的 user 输入数。
 	inputs      []turnInput
 	turnTag     string
 	groupInputs int
+	// titlePending 为真表示标题是用第一条消息顶上的，omp 的还没到（firsttitle.go）。
+	titlePending bool
 	// segMsgs 为真表示自上次 session_settled（或 agent 退出）以来已下发过消息命令；autoOnly 据此判断“静止后的第一条”。
 	segMsgs bool
 	// autoOnly 为真表示这段活动里下发的消息全是自动化投递（静止后的第一条取其来源，其后逐条取与）；quiet 为真表示
@@ -868,11 +907,11 @@ func newThread(row db.Thread) *thread {
 		// 重启前回合正在进行：agent_start 已在重启前送达、不会重放。先按库里的状态保持 working，
 		// 重连后的 get_state（isStreaming / isSettled）给出权威值（CP10）。
 		t.live.SetWorking(true)
-		t.settled, t.unsynced = false, true
+		t.settled, t.unsynced, t.wasBusy = false, true, true
 		loseSourceLocked(t)
 	case StateAwaitingInput:
 		// 待答 UI 由 orbd 在新 agent 流上重放；在 get_state 之前同样不算静止
-		t.settled, t.unsynced = false, true
+		t.settled, t.unsynced, t.wasBusy = false, true, true
 		loseSourceLocked(t)
 	}
 	if op := parseForkOp(row.ForkOp); op != nil {
@@ -1455,6 +1494,15 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			continue
 		}
 		t.mu.Lock()
+		if t.orbID != ev.OrbID {
+			// 查库之后线程换了 orb：旧 orb 的事件与它无关；反过来，新 orb 的由 rebound 接着启动
+			t.mu.Unlock()
+			continue
+		}
+		if (state == orbStateStopped || state == orbStateFailed || state == orbStateDeleted) && !orbs.IsRunner(o) {
+			// runner 离线也记作 stopped，但它的进程还在跑，重连后接着用
+			s.endLostProcLocked(t, state)
+		}
 		if orbGoingDown(state) && state != orbStateFailed && state != orbStateDeleted {
 			s.recheckResumedLocked(ctx, t)
 		}
@@ -1475,8 +1523,10 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 				restore = append(restore, t)
 			}
 		case ev.Kind == OrbEventLinkDown:
-			// agent 仍在 orbd 中运行；重连后 agent.start 会重新上报 ready
-			if t.agentStatus == apigen.AgentStatusReady {
+			// agent 仍在 orbd 中运行；重连后它会重新上报 ready。这条 link 的断开可能晚于新 link 上的 ready 才送达
+			// （唤醒时控制面先关旧 link、orbd 随即重连），那时不能再退回 starting：ready 每条流只报一次。
+			// 在 t.mu 里比较：新 link 的 ready 要拿到 t.mu 才生效，此刻没有更新的 link，它就一定在这之后
+			if t.agentStatus == apigen.AgentStatusReady && s.orbs.LinkGen(ev.OrbID) <= ev.Link {
 				s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 			}
 		}

@@ -15,7 +15,8 @@ import {
 	usePinOwnerMemoryTopicVersion,
 } from "../../../../api/owner-memory-queries";
 import { Badge, Callout } from "../../../../components/ui/data";
-import { Button, Dialog, Spinner } from "../../../../components/ui/primitives";
+import { Button, Dialog } from "../../../../components/ui/primitives";
+import { EmptyLine, Skeleton } from "../../../../components/ui/QueryState";
 import { formatDateTime } from "../../../../lib/format";
 import { MemoryError } from "./errors";
 
@@ -53,14 +54,11 @@ export function TopicVersionsDialog({
 						{t("memoryPage.owner.versions.newer")}
 					</Callout>
 				)}
+				<MemoryError step="ownerLoadVersions" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.error ? (
-					<MemoryError step="ownerLoadVersions" error={q.error} />
-				) : items.length === 0 ? (
-					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
-						{t("memoryPage.owner.versions.empty")}
-					</p>
+					<Skeleton variant="rows" />
+				) : q.isLoadingError ? null : items.length === 0 ? (
+					<EmptyLine>{t("memoryPage.owner.versions.empty")}</EmptyLine>
 				) : (
 					<ul className="m-0 flex list-none flex-col gap-2 p-0">
 						{items.map((v) => (
@@ -101,7 +99,7 @@ function VersionItem({
 			data-topic-version={v.id}
 			className={`flex flex-col gap-1.5 rounded-md border px-3 py-2 ${pinned ? "border-border-strong" : "border-border"}`}
 		>
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/normal">
 				<span className="font-[550] text-fg">
 					{t(`memoryPage.owner.versions.source.${v.source}`)}
 				</span>
@@ -129,7 +127,7 @@ function VersionItem({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => onPin(null)}
 						>
 							{t("memoryPage.owner.versions.unpin")}
@@ -139,7 +137,7 @@ function VersionItem({
 							<Button
 								size="sm"
 								icon="pin"
-								disabled={busy}
+								pending={busy}
 								onClick={() => onPin(v.id)}
 							>
 								{t("memoryPage.owner.versions.pin")}
@@ -149,7 +147,7 @@ function VersionItem({
 				</span>
 			</div>
 			{purged ? (
-				<p data-version-purged="" className="m-0 text-[12.5px] text-faint">
+				<p data-version-purged="" className="m-0 text-xs/normal text-faint">
 					{t("memoryPage.owner.versions.purged")}
 				</p>
 			) : (

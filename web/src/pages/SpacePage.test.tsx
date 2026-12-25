@@ -174,6 +174,38 @@ describe("SpacePage", () => {
 		]);
 	});
 
+	it.each([1280, 390])(
+		"更多菜单里选通知档位，立即保存（%i 宽）",
+		async (width) => {
+			mount(width);
+			const open = async () => {
+				fireEvent.click(
+					width === 390
+						? await screen.findByTestId("space-title")
+						: await screen.findByRole("button", { name: "空间操作" }),
+				);
+				fireEvent.click(await screen.findByRole("menuitem", { name: /^通知/ }));
+			};
+			await open();
+			expect(
+				await screen.findByRole("menuitemradio", { name: "只通知要紧的" }),
+			).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByRole("menuitemradio", { name: "不通知" }));
+			await waitFor(() =>
+				expect(
+					server.automation.spaces.find((s) => s.id === M9_IDS.space)
+						?.notifyLevel,
+				).toBe("off"),
+			);
+			await waitFor(async () => {
+				if (!screen.queryByRole("menuitemradio")) await open();
+				expect(
+					screen.getByRole("menuitemradio", { name: "不通知" }),
+				).toHaveAttribute("aria-checked", "true");
+			});
+		},
+	);
+
 	it("线程三段随索引实时变化", async () => {
 		mount(1280);
 		await screen.findByTestId("space-threads");
@@ -233,8 +265,37 @@ describe("SpacePage", () => {
 		);
 	});
 
-	it("窄屏：「聊天 | 线程」两项标签；切到线程时聊天保持挂载、仍在布局中（透明 + inert，不用 display:none）", async () => {
+	it("手机：页头是名称、项目与目标，右边圆钮切换聊天与线程，标题菜单里有编辑、归档、删除", async () => {
 		mount(390);
+		const chat = await screen.findByTestId("screen");
+		const pane = screen.getByTestId("space-chat");
+		const title = within(chat).getByTestId("space-title");
+		expect(title).toHaveTextContent("发布 M9");
+		await waitFor(() => expect(title).toHaveTextContent("Oryn"));
+		expect(title).toHaveTextContent("Space、全局助手与定时三件事");
+		fireEvent.click(title);
+		const menu = screen.getByTestId("title-menu");
+		for (const name of ["编辑", "归档", "删除空间"])
+			expect(within(menu).getByRole("menuitem", { name })).toBeEnabled();
+		// 方向键在菜单项之间走（同宽屏的共享菜单）
+		within(menu).getByRole("menuitem", { name: "编辑" }).focus();
+		fireEvent.keyDown(document.activeElement as Element, { key: "End" });
+		expect(
+			within(menu).getByRole("menuitem", { name: "删除空间" }),
+		).toHaveFocus();
+		fireEvent.keyDown(menu, { key: "Escape" });
+		fireEvent.click(within(chat).getByRole("button", { name: "线程" }));
+		expect(screen.getByTestId("space-side")).toBeVisible();
+		expect(pane).toHaveAttribute("inert");
+		const back = screen
+			.getAllByRole("button", { name: "聊天" })
+			.find((x) => !pane.contains(x)) as HTMLElement;
+		fireEvent.click(back);
+		expect(pane).not.toHaveAttribute("inert");
+	});
+
+	it("medium：「聊天 | 线程」两项标签；切到线程时聊天保持挂载、仍在布局中（透明 + inert，不用 display:none）", async () => {
+		mount(800);
 		const chat = await screen.findByTestId("screen");
 		const tabs = within(chat).getByTestId("space-tabs");
 		expect(
@@ -266,7 +327,7 @@ describe("SpacePage", () => {
 	it("同一 Space 的通知从线程标签回到原聊天", async () => {
 		mount(390);
 		const chat = await screen.findByTestId("screen");
-		fireEvent.click(within(chat).getByRole("tab", { name: "线程" }));
+		fireEvent.click(within(chat).getByRole("button", { name: "线程" }));
 		await screen.findByTestId("space-progress");
 		expect(chat.parentElement).toHaveAttribute("inert");
 		fireEvent.click(screen.getByText("打开通知"));
@@ -286,7 +347,7 @@ describe("SpacePage", () => {
 			return handle(req);
 		});
 		mount(390);
-		fireEvent.click(await screen.findByRole("button", { name: "空间操作" }));
+		fireEvent.click(await screen.findByTestId("space-title"));
 		fireEvent.click(screen.getByRole("menuitem", { name: "删除空间" }));
 		await answerConfirm(true);
 		fireEvent.click(screen.getByText("助手通知"));
@@ -311,6 +372,7 @@ describe("SpacePage", () => {
 				id: B,
 				name: "另一个空间",
 				goal: "另一个目标",
+				notifyLevel: "important",
 				threadId: M9_IDS.spaceIdle,
 				createdAt: 1,
 				updatedAt: 1,
@@ -510,8 +572,12 @@ describe("SpacePage", () => {
 		});
 	});
 
-	it("找不到 Space：空状态", async () => {
+	it("找不到 Space：带顶栏的「找不到」页，能回首页", async () => {
 		mount(1280, "spc_01JD0000000000000000NOPE00");
-		expect(await screen.findByText("找不到这个空间")).toBeVisible();
+		expect(
+			await screen.findByText("找不到这个空间，可能已经删除"),
+		).toBeVisible();
+		expect(screen.getByRole("heading", { name: "空间" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "回首页" })).toBeVisible();
 	});
 });

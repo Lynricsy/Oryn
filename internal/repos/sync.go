@@ -553,6 +553,15 @@ func dirSize(ctx context.Context, dir string, limit int64) (int64, error) {
 	return n, nil
 }
 
+// DiskBytes 是 dir 所在文件系统的总容量。
+func DiskBytes(dir string) (int64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return int64(st.Blocks) * st.Bsize, nil
+}
+
 // FreeBytes 是 dir 所在文件系统对非特权用户的可用空间。
 func FreeBytes(dir string) (int64, error) {
 	var st syscall.Statfs_t

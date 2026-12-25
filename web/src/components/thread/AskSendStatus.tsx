@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAskDrafts, writtenText } from "../../state/ask-drafts";
 import { answerFailure, sendAskAnswer, useAskSend } from "../../state/ask-send";
+import { useConnection } from "../../state/stores";
 import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Button, describeError } from "../ui/primitives";
@@ -25,6 +26,8 @@ export function AskSendStatus({
 	const send = useAskSend(threadId, reqId);
 	const draft = useAskDrafts(threadId).find((d) => d.reqId === reqId);
 	const sending = send !== undefined && send.error === undefined;
+	const online = useConnection((s) => s.status === "open");
+	const cancel = online ? undefined : send?.cancel;
 	const [slow, setSlow] = useState(false);
 	useEffect(() => {
 		if (!sending) return;
@@ -34,7 +37,7 @@ export function AskSendStatus({
 			setSlow(false);
 		};
 	}, [sending]);
-	if (sending ? !slow : !send && !draft?.sent) return null;
+	if (sending ? !slow && !cancel : !send && !draft?.sent) return null;
 	const text = draft ? writtenText(draft) : "";
 	// 忽略没送达之后才写的，草稿里没有那次提交的记录
 	const rewritten =
@@ -51,7 +54,7 @@ export function AskSendStatus({
 				<div className="flex flex-col gap-1.5">
 					<span>
 						{sending
-							? t("ui.answerSending")
+							? t(cancel ? "ui.answerOffline" : "ui.answerSending")
 							: send
 								? t(
 										answerFailure(send.error) === "undelivered"
@@ -70,11 +73,18 @@ export function AskSendStatus({
 									)}
 					</span>
 					<div className="flex flex-wrap items-center gap-1.5">
+						{cancel && (
+							<Button size="sm" onClick={cancel}>
+								{t("common.cancel")}
+							</Button>
+						)}
 						{send && !sending && !rewritten && (
 							<Button
 								size="sm"
 								icon="refresh"
-								onClick={() => void sendAskAnswer(threadId, send.response)}
+								onClick={() =>
+									void sendAskAnswer(threadId, send.response, send.declined)
+								}
 							>
 								{t("actionError.retry")}
 							</Button>

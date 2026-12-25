@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,7 @@ type fakeGateway struct {
 	mu    sync.Mutex
 	calls []gatewayCall
 	fail  error
+	limit bool // 供应商限流
 }
 
 func (g *fakeGateway) do(_ context.Context, path string, body []byte) (memory.GatewayReply, error) {
@@ -56,10 +58,13 @@ func (g *fakeGateway) do(_ context.Context, path string, body []byte) (memory.Ga
 	}
 	g.mu.Lock()
 	g.calls = append(g.calls, gatewayCall{Path: path, Body: m})
-	fail := g.fail
+	fail, limit := g.fail, g.limit
 	g.mu.Unlock()
 	if fail != nil {
 		return memory.GatewayReply{}, fail
+	}
+	if limit {
+		return memory.GatewayReply{Status: http.StatusTooManyRequests, ContentType: "application/json", Body: []byte(`{"error":{"message":"slow down"}}`)}, nil
 	}
 	if m["stream"] == true {
 		return memory.GatewayReply{Status: http.StatusOK, ContentType: "text/event-stream",
@@ -106,6 +111,8 @@ type fakeUpstream struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	reqs []upstreamReq
+	// limit 为真时一律限流
+	limit atomic.Bool
 }
 
 func newFakeUpstream(t *testing.T) *fakeUpstream {
@@ -138,6 +145,10 @@ func (f *fakeUpstream) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Echo-Auth", r.Header.Get("Authorization")+r.Header.Get("X-Api-Key")+r.Header.Get("X-Goog-Api-Key"))
+	if f.limit.Load() {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	echo := r.Header.Get("Authorization") + "|" + r.Header.Get("X-Api-Key") + "|" + r.Header.Get("X-Goog-Api-Key")
 	var out map[string]any
 	switch r.URL.Path {
@@ -170,6 +181,8 @@ type relayEnv struct {
 	up    *fakeUpstream
 	gw    *fakeGateway
 	token string
+	cfg   memory.Config
+	known *fakeKnown
 }
 
 // newRelayEnv 建一个带真实路由解析（models.yml 判定上游协议）的记忆服务，对话请求交给假 Core 网关，并生成 `.env`
@@ -202,11 +215,15 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	routes := relayroute.New(home, vault)
 	gw := &fakeGateway{}
 	now := time.Unix(1_800_000_000, 0)
-	svc := memory.New(memory.Config{
+	known := newFakeKnown()
+	cfg := memory.Config{
 		Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return now },
-		Family: routes.Family, Gateway: gw.do, HTTP: client,
-	})
-	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw}
+		Family: routes.Family, Gateway: gw.do, HTTP: client, Secrets: known,
+	}
+	svc := memory.New(cfg)
+	svc.NoOldBatches()
+	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw, cfg: cfg, known: known}
+	e.enable(t, true)
 	e.selectModel(t, "default", "oai", "gpt-real-1")
 	e.selectModel(t, "reflect", "claude", "claude-real")
 	e.selectModel(t, "consolidation", "gem", "gemini-real")
@@ -220,6 +237,14 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	}
 	e.token = envValue(t, out.Content, "HINDSIGHT_API_LLM_API_KEY")
 	return e
+}
+
+// enable 拨动记忆总开关。
+func (e *relayEnv) enable(t *testing.T, on bool) {
+	t.Helper()
+	u := "http://127.0.0.1:8888"
+	_, err := e.svc.PutSettings(context.Background(), apigen.MemorySettingsUpdate{Enabled: on, HindsightURL: &u})
+	require.NoError(t, err)
 }
 
 func (e *relayEnv) selectModel(t *testing.T, purpose, provider, model string) {
@@ -437,6 +462,30 @@ func TestRelayLLMUpstreamFailures(t *testing.T) {
 	rows, err := e.st.Q.SumMemoryUsageSince(context.Background(), 0)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
+}
+
+// 模型或嵌入接口限流：带上恢复时间，Hindsight 把任务推迟而不是重试几分钟就放弃；有人在等的 reflect 照旧立即报错。
+func TestRelayRateLimitDefersTasks(t *testing.T) {
+	e := newRelayEnv(t)
+	e.gw.limit = true
+	e.up.limit.Store(true)
+	for _, c := range []struct {
+		path     string
+		deferred bool
+	}{{"retain/chat/completions", true}, {"consolidation/chat/completions", true}, {"embed/embeddings", true}, {"reflect/chat/completions", false}} {
+		w := e.post(t, c.path, "", e.token, map[string]any{"model": "m", "input": []string{"x"}})
+		assert.Equal(t, http.StatusTooManyRequests, w.Code, c.path)
+		if !c.deferred {
+			assert.Empty(t, w.Header().Get("Retry-After"), c.path)
+			continue
+		}
+		after, err := strconv.Atoi(w.Header().Get("Retry-After"))
+		require.NoError(t, err, c.path)
+		assert.Greater(t, after, 60, "大于 Hindsight 的最长退避才会推迟")
+		assert.Contains(t, w.Body.String(), `"code":"insufficient_quota"`, c.path)
+		// 召回也用嵌入：偶发一次限流时由客户端自己重试，不直接报错
+		assert.Equal(t, c.path != "embed/embeddings", w.Header().Get("X-Should-Retry") == "false", c.path)
+	}
 }
 
 func TestRelayEndpointsForwardWithTheirKeys(t *testing.T) {

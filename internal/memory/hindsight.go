@@ -19,9 +19,10 @@ const maxHindsightBody = 8 << 20
 
 // bankMission 是 orynd 创建 bank `oryn` 时写入的 reflect mission。orb 发来的建 bank 请求一律丢弃 body，
 // 共享 bank 的 mission 只由这里决定。
+// 末尾接上输出语言（与 `.env` 里的一致）。
 const bankMission = "这是 Oryn 的共享记忆库，记录主人在各个软件项目中的约定、决策、偏好与踩坑经验。" +
 	"带 `project:<项目>` 标签的记忆只属于该项目；带 `oryn:global` 标签的是主人批准过的全局记忆，适用于所有项目。" +
-	"回答与提炼一律使用简体中文，保留代码、命令、路径与专有名词的原文。"
+	"回答与提炼一律使用%s，保留代码、命令、路径与专有名词的原文。"
 
 // Hindsight 是 orynd 访问 Hindsight API 的客户端：根地址与 API key 来自记忆设置，请求一律带 Bearer。
 // 只包含 orynd 自己用到的端点；网关转发用 NewRequest / Do。
@@ -29,6 +30,22 @@ type Hindsight struct {
 	base string
 	key  string
 	http *http.Client
+	// scrub 遮掉请求与应答里的密钥（见 scrub.go）；nil 时不处理。
+	scrub func(ctx context.Context, raw []byte) ([]byte, error)
+}
+
+// plain 返回不脱敏的客户端：只用于不含记忆内容的端点（版本、就绪、统计、任务计数），读不到密钥库时状态页仍能用。
+func (h *Hindsight) plain() *Hindsight {
+	out := *h
+	out.scrub = nil
+	return &out
+}
+
+func (h *Hindsight) clean(ctx context.Context, raw []byte) ([]byte, error) {
+	if h.scrub == nil {
+		return raw, nil
+	}
+	return h.scrub(ctx, raw)
 }
 
 // NewHindsight 以根地址（不带末尾斜杠）与 API key 构造客户端。
@@ -83,6 +100,9 @@ func (h *Hindsight) call(ctx context.Context, method, path string, in, out any) 
 		if err != nil {
 			return err
 		}
+		if buf, err = h.clean(ctx, buf); err != nil {
+			return err
+		}
 		body = bytes.NewReader(buf)
 	}
 	req, err := h.NewRequest(ctx, method, path, body)
@@ -102,10 +122,15 @@ func (h *Hindsight) call(ctx context.Context, method, path string, in, out any) 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		// 错误说明可能带着原文；检查不了就不要它
+		raw, _ = h.clean(ctx, raw)
 		return &HTTPError{Status: resp.StatusCode, Body: truncate(string(raw), 300)}
 	}
 	if out == nil {
 		return nil
+	}
+	if raw, err = h.clean(ctx, raw); err != nil {
+		return err
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("解析 Hindsight 应答失败：%w", err)
@@ -118,7 +143,7 @@ func (h *Hindsight) Version(ctx context.Context) (string, error) {
 	var v struct {
 		APIVersion string `json:"api_version"`
 	}
-	if err := h.call(ctx, http.MethodGet, "/version", nil, &v); err != nil {
+	if err := h.plain().call(ctx, http.MethodGet, "/version", nil, &v); err != nil {
 		return "", err
 	}
 	return v.APIVersion, nil
@@ -126,7 +151,7 @@ func (h *Hindsight) Version(ctx context.Context) (string, error) {
 
 // Ready 探测 `/health/ready`：200 = 数据库可达；其余状态返回 *HTTPError。
 func (h *Hindsight) Ready(ctx context.Context) error {
-	return h.call(ctx, http.MethodGet, "/health/ready", nil, nil)
+	return h.plain().call(ctx, http.MethodGet, "/health/ready", nil, nil)
 }
 
 // BankStats 是 `/v1/default/banks/{bank}/stats` 里 orynd 关心的字段。
@@ -139,14 +164,34 @@ type BankStats struct {
 // BankStats 读 bank 的统计；bank 不存在时返回 Status 404 的 *HTTPError。
 func (h *Hindsight) BankStats(ctx context.Context, bank string) (BankStats, error) {
 	var st BankStats
-	err := h.call(ctx, http.MethodGet, "/v1/default/banks/"+url.PathEscape(bank)+"/stats", nil, &st)
+	err := h.plain().call(ctx, http.MethodGet, "/v1/default/banks/"+url.PathEscape(bank)+"/stats", nil, &st)
 	return st, err
 }
 
-// EnsureBank 创建（或更新）bank 并写入 Oryn 的中文 mission。Hindsight 的 PUT 是 upsert，重复调用无副作用。
-func (h *Hindsight) EnsureBank(ctx context.Context, bank string) error {
-	return h.call(ctx, http.MethodPut, "/v1/default/banks/"+url.PathEscape(bank),
-		map[string]string{"reflect_mission": bankMission}, nil)
+// operations 数出 bank 里处于 status 的后台任务。一次写入在 Hindsight 里是父子两条，父任务不计。
+func (h *Hindsight) operations(ctx context.Context, bank, status string) (int64, error) {
+	var out struct {
+		Total int64 `json:"total"`
+	}
+	err := h.plain().call(ctx, http.MethodGet, "/v1/default/banks/"+url.PathEscape(bank)+"/operations?limit=1&exclude_parents=true&status="+status, nil, &out)
+	return out.Total, err
+}
+
+// Tasks 返回 bank 里排队（含推迟）与已放弃的后台任务数；读不到时为 nil。已放弃的不会自己重试，仍留在库里。
+func (h *Hindsight) Tasks(ctx context.Context, bank string) (pending, failed *int64) {
+	if n, err := h.operations(ctx, bank, "pending"); err == nil {
+		pending = &n
+	}
+	if n, err := h.operations(ctx, bank, "failed"); err == nil {
+		failed = &n
+	}
+	return pending, failed
+}
+
+// EnsureBank 创建（或更新）bank 并写入 Oryn 的 mission，提炼用 lang 指定的语言。Hindsight 的 PUT 是 upsert，重复调用无副作用。
+func (h *Hindsight) EnsureBank(ctx context.Context, bank string, lang OutputLanguage) error {
+	return h.plain().call(ctx, http.MethodPut, "/v1/default/banks/"+url.PathEscape(bank),
+		map[string]string{"reflect_mission": fmt.Sprintf(bankMission, lang.Label)}, nil)
 }
 
 // truncate 按字节截断（保持 UTF-8 完整）。

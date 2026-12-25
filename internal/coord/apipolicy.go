@@ -52,6 +52,8 @@ type opPolicy struct {
 	ConfirmNote string                                           // ConfirmWhen 的文字说明，进操作文档
 	Check       func(path map[string]string) error               // 额外的参数规则
 	BodyDigest  func(body any) any                               // 非 nil 时，请求体进确认卡正文与审计摘要前先经它改写（如文件内容换成字节数）
+	OwnerOnly   []string                                         // 请求体里只有主人自己能选的字段：协调者给了就拒绝
+	NeedQuery   string                                           // 接口里可省、助手必须写明的 query 参数，写进确认卡
 	PinBot      bool                                             // 请求体的 botId 固定为对话所属 Bot（M44）：给了别的 Bot 拒绝，POST 没给时补上
 	Note        string                                           // 追加到确认卡正文与操作文档
 	Deny        string                                           // opDeny 的原因（英文一句，含替代做法）；空串 = 内部接口，不进文档
@@ -121,7 +123,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
+	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
 		"listNewThreadMentionableThreads")
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")
@@ -138,6 +140,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
 		"deleteThreadConfigCopy", "previewThreadConfigCopyApply", "applyThreadConfigCopy", "undoThreadConfigCopyApply",
 		"previewUndoThreadConfigCopyApply", "undoThreadConfigCopyApplyPartly")
+	// 会话附属文件的原文与旁问记录同样可能含密钥
+	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
+	// 没推送代码的留存含差异原文；放回与删除只由主人决定
+	set("threads", opDeny, deny(denyHuman), "getThreadKeptCode", "deleteThreadKeptCode", "restoreThreadKeptCode")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
@@ -193,6 +199,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
 		"deleteProjectTodo", "clearDoneProjectTodos", "deleteProjectLink")
+	set("projects", opRead, none, "getProjectKeptCode")
+	set("projects", opDeny, deny(denyHuman), "deleteProjectKeptCode")
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 	// Space 协调者对待办的改动记录只给主人看；助手对待办的权限不随 M56 变化
 	set("projects", opDeny, deny("the owner reviews the Space coordinator's changes in the web UI"), "listProjectTodoSpaceEdits")
@@ -227,7 +235,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyBinary("read the file at its ~/library path (list_files shows it)")), "getAssistantFileContent")
 	set("assistant", opDeny, deny("only the owner inspects MCP servers"), "listAssistantMcpServerTools")
 	// 按 Bot 的 MCP 访问：哪些 Bot 能用哪个服务器或工具由主人定，Bot 改了就能给自己放行
-	set("assistant", opDeny, deny("only the owner decides which Bots may use an MCP server, in Settings → Global assistant → MCP"),
+	set("assistant", opDeny, deny("only the owner decides which Bots may use an MCP server, in Settings → MCP servers"),
 		"getMcpServerAccess", "putMcpServerAccess")
 	// M42：守门人的设置与审查记录只有主人能看、能改（Bot 改了就能给自己放行）
 	set("assistant", opDeny, deny("only the owner reads the action gate settings"), "getAssistantGate")
@@ -363,9 +371,11 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// shares（全部另计 share 限速；撤回只收窄可见范围，不过守门人）
 	set("shares", opRead, share, "listThreadShares", "listShares", "getShareProtection")
-	set("shares", opWrite, share, "revokeShare", "revokePublishedFile")
+	set("shares", opWrite, share, "revokeShare", "remaskShare", "revokePublishedFile")
+	set("shares", opDeny, deny("it publishes secrets in plain text; only the owner can confirm that, in the share dialog"), "revealShare")
 	set("shares", opWrite, opPolicy{Share: true, Guard: guardOrb}, "endOrbPortalShare")
-	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread}, "createThreadShare")
+	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread, OwnerOnly: []string{"reveal"},
+		Note: "Known secrets in the shared content are always masked. Only the owner can publish them in plain text, in the share dialog."}, "createThreadShare")
 	set("shares", opConfirm, opPolicy{Share: true, Guard: guardOrb}, "publishOrbFile", "setOrbPortalShare")
 	set("shares", opConfirm, share, "publishAttachment")
 
@@ -443,10 +453,13 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("owner-memory", opRead, none, "getOwnerMemorySettings", "getOwnerMemoryStatus", "listOwnerMemoryTopics", "getOwnerMemoryBrief",
 		"listOwnerMemoryFacts", "listOwnerMemorySources", "listOwnerMemoryExclusions", "listOwnerMemoryExplicit",
 		"listOwnerMemoryChanges", "listOwnerMemoryTopicVersions")
-	set("owner-memory", opWrite, none, "refreshOwnerMemoryTopic", "curateOwnerMemoryTopics", "setOwnerMemoryFactState", "deleteOwnerMemoryExclusion")
+	set("owner-memory", opWrite, none, "refreshOwnerMemoryTopic", "curateOwnerMemoryTopics", "setOwnerMemoryFactState")
 	// M49：撤销整理改动与固定主题旧版会改注入内容，口径同 forgetOwnerMemorySource
 	set("owner-memory", opConfirm, none, "putOwnerMemorySettings", "putOwnerMemoryDecideEndpoint", "deleteOwnerMemoryDecideEndpoint",
 		"forgetOwnerMemorySource", "putOwnerMemoryExclusion", "deleteOwnerMemoryExplicit", "undoOwnerMemoryChange", "pinOwnerMemoryTopicVersion")
+	// 取消「忘掉」会把整段旧对话重新写进记忆并外发：要主人确认，也要写明取消哪一种
+	set("owner-memory", opConfirm, opPolicy{NeedQuery: "forgotten", Note: "forgotten=true undoes \"forget in memory\": the thread's whole earlier conversation is written to memory again and sent to the model providers. " +
+		"forgotten=false only lets the thread or project back into assistant memory."}, "deleteOwnerMemoryExclusion")
 	set("owner-memory", opDeny, deny(denyNative("remember")), "createOwnerMemoryExplicit")
 	set("owner-memory", opDeny, deny(denyHuman), "updateOwnerMemoryExplicit", "approveOwnerMemoryExplicit")
 
@@ -483,7 +496,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyAgentConfigBatch")
 	set("settings", opDeny, deny(denyBinary("write a whole entry with applyAgentConfigBatch")), "importAgentConfig")
 	set("settings", opDeny, deny(denyClient), "getMe")
-	set("settings", opDeny, deny(denyHuman), "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
+	set("settings", opDeny, deny(denyHuman), "getAuthState", "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
 		"authLogout", "createAppSession", "devicePairStart", "getDevicePairing", "devicePairApprove", "devicePairPoll", "patchOpsSettings",
 		"listPasskeys", "addPasskeyBegin", "addPasskeyFinish", "renamePasskey", "deletePasskey", "reauthBegin", "reauthFinish",
 		"getRecoveryCodeStatus", "regenerateRecoveryCodes", "authPasswordSetupBegin", "authPasswordSetupFinish", "authPasswordLogin",
@@ -566,4 +579,16 @@ func AllowedAPIOps() []string {
 func APIEndpoint(op string) (method, path string, ok bool) {
 	rt, ok := apiRoutes()[op]
 	return rt.Method, rt.Path, ok
+}
+
+// policyNoteZH 是 opPolicy.Note 的中文，与语言包 assistant.card.value.note 同一句（TestConfirmCardZhStrings 核对）：
+// 通知、推送与 Telegram 只看确认卡的正文，删了什么、丢了什么必须写在里面。
+var policyNoteZH = map[string]string{
+	"deleteProject":              "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
+	"swapOrb":                    "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换节点时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
+	"renewOrb":                   "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
+	"rollbackOrbSwap":            "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
+	"createThreadShare":          "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
+	"deleteArtifact":             "这是永久删除；移到「最近删除」用 delete_artifact。",
+	"deleteOwnerMemoryExclusion": "forgotten=true 是取消「从记忆里忘掉」：整段旧对话会重新写进记忆，并发给记忆用的模型供应商。forgotten=false 只恢复助手记忆。",
 }

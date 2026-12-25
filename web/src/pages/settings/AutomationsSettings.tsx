@@ -27,9 +27,11 @@ import { useSpaces } from "../../api/space-queries";
 import { BotTag } from "../../components/assistant/bot-options";
 import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { editTarget, ScheduleRow } from "../../components/schedule/ScheduleRow";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -38,6 +40,7 @@ import {
 } from "../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { describeEvery } from "../../lib/schedule";
+import { RESEARCH_PATH } from "../../lib/settings-index";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
@@ -54,7 +57,7 @@ type Editing =
 function DialogById({ id, onClose }: { id: string; onClose: () => void }) {
 	const one = useSchedule(id);
 	if (one.isPending) return null;
-	if (!one.data) return <ErrorText error={one.error} />;
+	if (!one.data) return <LoadError query={one} />;
 	return (
 		<ScheduleDialog
 			scheduleId={id}
@@ -64,7 +67,7 @@ function DialogById({ id, onClose }: { id: string; onClose: () => void }) {
 	);
 }
 
-/** 一组定时：空时一句说明。外层 `data-testid` 给测试与验收脚本定位。 */
+/** 一组定时：空时一句说明，还没读到（`schedules` 为 undefined）时只有 `children`。外层 `data-testid` 给测试与验收脚本定位。 */
 function ScheduleGroup({
 	testId,
 	title,
@@ -78,7 +81,7 @@ function ScheduleGroup({
 	title: string;
 	meta?: ReactNode;
 	action?: ReactNode;
-	schedules: readonly Schedule[];
+	schedules: readonly Schedule[] | undefined;
 	onEdit: (s: Schedule) => void;
 	children?: ReactNode;
 }): ReactNode {
@@ -87,9 +90,10 @@ function ScheduleGroup({
 		<div data-testid={testId} className="contents">
 			<Group title={title} meta={meta} action={action}>
 				{children}
-				{schedules.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">{t("automation.none")}</p>
-				) : (
+				{schedules?.length === 0 && (
+					<EmptyPanel>{t("automation.none")}</EmptyPanel>
+				)}
+				{schedules && schedules.length > 0 && (
 					<GroupList>
 						{schedules.map((s) => (
 							<ScheduleRow
@@ -129,8 +133,8 @@ function Schedules(): ReactNode {
 	}, [deepLink, setParams]);
 	const close = () => setEditing(null);
 	const edit = (s: Schedule) => setEditing({ kind: "edit", schedule: s });
-	const list = all.data?.schedules ?? [];
-	const projectRuns = list.filter(
+	const list = all.data?.schedules;
+	const projectRuns = list?.filter(
 		(s) =>
 			s.mode === "new_thread" &&
 			(projectFilter === undefined ||
@@ -138,7 +142,7 @@ function Schedules(): ReactNode {
 					? !s.projectId
 					: s.projectId === projectFilter)),
 	);
-	const threadRuns = list.filter((s) => s.mode === "thread");
+	const threadRuns = list?.filter((s) => s.mode === "thread");
 	const filterName =
 		projectFilter === "none"
 			? t("sidebar.noProject")
@@ -169,16 +173,16 @@ function Schedules(): ReactNode {
 						icon="plus"
 						onClick={() => setEditing({ kind: "new" })}
 					>
-						{t("common.create")}
+						{t("agentPages.new")}
 					</Button>
 				}
-				schedules={all.isSuccess ? projectRuns : []}
+				schedules={projectRuns}
 				onEdit={edit}
 			>
-				{all.isPending && <Spinner />}
-				<ErrorText error={all.error} />
+				{all.isPending && <Skeleton />}
+				<LoadError query={all} />
 			</ScheduleGroup>
-			{projectFilter === undefined && all.isSuccess && (
+			{projectFilter === undefined && threadRuns && (
 				<ScheduleGroup
 					testId="automation-thread-schedules"
 					title={t("automation.threadSchedules")}
@@ -265,7 +269,7 @@ function Target({ id }: { id: string }): ReactNode {
 
 const ACTOR_ICON: Record<AutomationAction["actorKind"], IconName> = {
 	space: "chats",
-	assistant: "globe",
+	assistant: "sparkle",
 	agent: "robot",
 };
 
@@ -302,7 +306,7 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 			}
 		>
 			{a.summary && (
-				<p className="min-w-0 break-words text-[12.5px] text-muted">
+				<p className="min-w-0 break-words text-xs/normal text-muted">
 					{a.summary}
 				</p>
 			)}
@@ -317,7 +321,7 @@ const JOB_ICON: Record<SystemJob["kind"], IconName> = {
 	research_mcp: "envelope",
 	patrol: "eye",
 	recap: "newspaper",
-	memory_retain: "memory",
+	memory_retain: "brain",
 	memory_curate: "stack",
 };
 
@@ -340,12 +344,14 @@ function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
 			icon={JOB_ICON[j.kind]}
 			title={
 				<span data-job={j.id} className="flex min-w-0 items-center gap-1.5">
-					{/* 链到开关所在的设置页：巡视与回顾在所属 Bot 的详情里，其余在全局助手页 */}
+					{/* 链到开关所在的设置页：巡视与回顾在所属 Bot 的详情里，记忆整理在助手记忆，其余是主 Bot 的后台研究 */}
 					<Link
 						to={
 							(j.kind === "patrol" || j.kind === "recap") && j.botId
 								? `/settings/bots/${encodeURIComponent(j.botId)}`
-								: "/settings/assistant"
+								: j.kind === "memory_retain" || j.kind === "memory_curate"
+									? "/settings/assistant-memory"
+									: RESEARCH_PATH
 						}
 						className="truncate text-fg hover:underline"
 					>
@@ -402,8 +408,8 @@ function SystemJobs(): ReactNode {
 	return (
 		<div data-testid="automation-jobs" className="contents">
 			<Group id="system-jobs" title={t("automation.jobs.title")}>
-				{jobs.isPending && <Spinner />}
-				<ErrorText error={jobs.error} />
+				{jobs.isPending && <Skeleton count={4} />}
+				<LoadError query={jobs} />
 				{list.length > 0 && (
 					<GroupList>
 						{list.map((j) => (
@@ -425,8 +431,8 @@ function ActionsLog(): ReactNode {
 	return (
 		<div data-testid="automation-actions" className="contents">
 			<Group id="action-log" title={t("automation.log")}>
-				{actions.isPending && <Spinner />}
-				<ErrorText error={actions.error} />
+				{actions.isPending && <Skeleton count={4} />}
+				<LoadError query={actions} />
 				{list.length > 0 && (
 					<GroupList>
 						{list.map((a) => (
@@ -438,19 +444,17 @@ function ActionsLog(): ReactNode {
 					<div>
 						<Button
 							size="sm"
-							disabled={actions.isFetching}
+							busy={actions.isFetching}
 							onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ACTIONS))}
 						>
 							{t("automation.loadMore")}
 						</Button>
 					</div>
 				)}
-				<p className="px-1.5 text-faint text-xs">
-					{!actions.isPending && list.length === 0
-						? `${t("automation.logEmpty")} `
-						: ""}
-					{t("automation.logHint")}
-				</p>
+				{actions.data && list.length === 0 && (
+					<EmptyPanel>{t("automation.logEmpty")}</EmptyPanel>
+				)}
+				<p className="px-1.5 text-faint text-xs">{t("automation.logHint")}</p>
 			</Group>
 		</div>
 	);

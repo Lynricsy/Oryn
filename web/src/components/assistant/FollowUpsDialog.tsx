@@ -24,6 +24,7 @@ import {
 } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
+import { RESEARCH_PATH } from "../../lib/settings-index";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
@@ -32,13 +33,14 @@ import {
 	describeError,
 	ErrorText,
 	Field,
+	IconButton,
 	Menu,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 /** 标题与问题的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_MAX = 80;
@@ -148,7 +150,8 @@ function TopicForm({
 					type="submit"
 					size="sm"
 					variant="primary"
-					disabled={!ready || pending}
+					busy={pending}
+					disabled={!ready}
 				>
 					{submitLabel}
 				</Button>
@@ -272,14 +275,11 @@ function TopicRow({
 					},
 				]}
 				trigger={(p) => (
-					<button
-						type="button"
-						aria-label={t("mainline.followUps.menu", { title: topic.title })}
-						className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
+					<IconButton
+						icon="more"
+						label={t("mainline.followUps.menu", { title: topic.title })}
 						{...p}
-					>
-						<Icon name="more" size={16} />
-					</button>
+					/>
 				)}
 			/>
 		</li>
@@ -373,7 +373,7 @@ export function FollowUpsDialog({
 						tone="warn"
 						actions={
 							<Link
-								to="/settings/assistant"
+								to={RESEARCH_PATH}
 								// 有没保存的内容时留给 `LeaveGuard` 问，同意了换页，对话框随页面卸载
 								onClick={dirty ? undefined : onClose}
 								className="font-medium text-accent-ink hover:underline"
@@ -410,10 +410,10 @@ export function FollowUpsDialog({
 						}}
 					/>
 				</section>
-				{topics.isPending && <Spinner size={14} />}
-				<ErrorText error={topics.error} />
-				{!topics.isPending && list.length === 0 && (
-					<p className="text-faint text-sm">{t("mainline.followUps.empty")}</p>
+				{topics.isPending && <Skeleton variant="rows" />}
+				<LoadError query={topics} />
+				{topics.data && list.length === 0 && (
+					<EmptyLine>{t("mainline.followUps.empty")}</EmptyLine>
 				)}
 				{list.length > 0 && (
 					<ul className="-mx-2 flex flex-col">

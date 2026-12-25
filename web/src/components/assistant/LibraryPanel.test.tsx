@@ -109,6 +109,28 @@ describe("LibraryPanel", () => {
 		);
 	});
 
+	it("手机上一行只留打开和更多，其余操作在菜单里照常能用", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		mount();
+		await screen.findByRole("listitem", { name: "周报-11月第2周.md" });
+		const file = row("周报-11月第2周.md");
+		expect(
+			within(file)
+				.getAllByRole("button")
+				.map((b) => b.getAttribute("aria-label"))
+				.filter(Boolean),
+		).toEqual(["预览", "周报-11月第2周.md 的操作"]);
+		fireEvent.click(
+			within(file).getByRole("button", { name: "周报-11月第2周.md 的操作" }),
+		);
+		expect(screen.getByRole("menuitem", { name: "下载" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "删除" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("menuitem", { name: "设为库内共享" }));
+		await waitFor(() =>
+			expect(scopeOf("周报-11月第2周.md")).toHaveTextContent("库内共享"),
+		);
+	});
+
 	it("切换共享调用 PATCH，行内范围标记随之更新", async () => {
 		mount();
 		await screen.findByRole("listitem", { name: "周报-11月第2周.md" });

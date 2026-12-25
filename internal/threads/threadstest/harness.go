@@ -713,6 +713,9 @@ func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	if orb.State == "ready" {
 		return nil
 	}
+	if _, up := o.Ctl(orbID); up && orb.State == orbs.StateConnecting {
+		return nil // 正在启动时无操作（同真实服务）：再起一台会杀掉刚就绪的 agent
+	}
 	if orb.LostAt != nil {
 		return orbs.ErrOrbLost
 	}
@@ -1043,6 +1046,10 @@ func (o *Orbs) RunnerOrb(ctx context.Context, providerID string) (orbs.Runner, e
 
 // Pressure 实现 threads.Orbs：替身没有压力采样。
 func (o *Orbs) Pressure(string) []apigen.OrbPressureKind { return nil }
+func (o *Orbs) ApplyLink(*apigen.Orb)                    {}
+
+// Terminals 实现 threads.Orbs：替身没有终端。
+func (o *Orbs) Terminals(string) []string { return nil }
 
 // OnResize 设置 Resize 的行为（nil = 成功）；fn 在改规格之前调用。
 func (o *Orbs) OnResize(fn func(orbID, typ string) error) {
@@ -1121,6 +1128,11 @@ func (o *Orbs) Commands(threadID string) []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]string(nil), o.commands[threadID]...)
+}
+
+// LinkDown 只发出一次 link_down 事件，连接与 agent 照旧：旧连接的断开晚于新连接接上才处理时，线程服务看到的就是这样。
+func (o *Orbs) LinkDown(orbID string) {
+	o.emit(threads.OrbEvent{OrbID: orbID, Kind: threads.OrbEventLinkDown})
 }
 
 // Kick 关闭 orb 的 link。
@@ -1509,8 +1521,7 @@ func (d *Orbd) agentStart(p apigen.LinkCtlAgentStartParams) (any, error) {
 	}
 	if a := d.agents[p.ThreadID]; a != nil {
 		d.mu.Unlock()
-		// 幂等：已在运行
-		_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "ready"})
+		// 幂等：已在运行。与真实 orbd 一样不重报 ready（它每条 agent 流只报一次）
 		return apigen.LinkCtlAgentStartResult{Pid: a.cmd.Process.Pid, Variant: a.variant}, nil
 	}
 	dir := d.resolve(p.SessionDir)
@@ -1775,3 +1786,6 @@ func copyFile(src, dst string) error {
 	}
 	return os.WriteFile(dst, b, 0o644)
 }
+
+// LinkGen 实现 threads.Orbs：夹具不发 link_down。
+func (o *Orbs) LinkGen(string) uint64 { return 0 }

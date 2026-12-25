@@ -13,7 +13,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Document } from "yaml";
-import { useOmpConfig } from "../../../api/agent-config-queries";
+import {
+	OMP_CONFIG_PATH,
+	useAgentText,
+	useOmpConfig,
+} from "../../../api/agent-config-queries";
 import type { Schemas } from "../../../api/client";
 import {
 	saveRoleAvatar,
@@ -42,6 +46,7 @@ import {
 	Spinner,
 	TextInput,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../../components/ui/workbench";
 import i18n from "../../../i18n";
 import { roleDefaultGlyph } from "../../../lib/avatar-defaults";
@@ -230,6 +235,7 @@ export default function RolesPage(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const identities = useRoleIdentities();
 	const avatarSave = useAsync();
 	const [open, setOpen] = useState<string | null>(null);
@@ -352,7 +358,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="chevronUp"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.moveUp", { name: label })}
 									disabled={!ready || index === 0}
 									onClick={() => move(role, (cur) => cur.indexOf(role) - 1)}
@@ -360,7 +365,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="chevronDown"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.moveDown", { name: label })}
 									disabled={!ready || index === cycle.length - 1}
 									onClick={() => move(role, (cur) => cur.indexOf(role) + 1)}
@@ -368,7 +372,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="minusCircle"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.removeFromCycle", {
 										name: label,
 									})}
@@ -386,7 +389,6 @@ export default function RolesPage(): ReactNode {
 							<IconButton
 								icon="plus"
 								box="sm"
-								size={14}
 								label={t("agentPages.roles.addToCycle", { name: label })}
 								disabled={!ready}
 								onClick={() =>
@@ -469,10 +471,9 @@ export default function RolesPage(): ReactNode {
 					</span>
 				}
 			>
-				{config.error ? (
-					<ErrorText error={config.error} />
-				) : config.doc === undefined ? (
-					<Spinner />
+				<LoadError query={configFile} />
+				{config.doc === undefined ? (
+					configFile.isPending && <Skeleton count={4} />
 				) : (
 					<div data-testid="roles-cycle" className="contents">
 						<GroupList>{cycle.map((r, i) => row(r, i, true))}</GroupList>
@@ -488,7 +489,8 @@ export default function RolesPage(): ReactNode {
 					<GroupNote>{t("agentPages.roles.othersHint")}</GroupNote>
 				</Group>
 			)}
-			{orphans.length > 0 && (
+			{/* config.yml 没读到时分不清哪些 role 还在用，不当作遗留 */}
+			{config.doc !== undefined && orphans.length > 0 && (
 				<Group title={t("agentPages.roles.orphansTitle")}>
 					<GroupList>
 						{orphans.map((r) => {
@@ -506,7 +508,7 @@ export default function RolesPage(): ReactNode {
 											size="sm"
 											variant="ghost"
 											icon="trash"
-											disabled={avatarSave.busy}
+											pending={avatarSave.busy}
 											onClick={() => void putAvatar(r.role, {})}
 										>
 											{t("agentPages.removeAvatar")}
@@ -520,7 +522,7 @@ export default function RolesPage(): ReactNode {
 				</Group>
 			)}
 			<div className="flex flex-col gap-1 empty:hidden">
-				{identities.error ? <ErrorText error={identities.error} /> : null}
+				<LoadError query={identities} />
 				{avatarSave.error ? <ErrorText error={avatarSave.error} /> : null}
 				<AgentErrorText error={config.mutateError} />
 			</div>
@@ -790,6 +792,7 @@ function NewRoleDialog({
 				}}
 			>
 				<Field
+					error={showErrors && error}
 					label={t("agentPages.roles.roleId")}
 					hint={t("agentPages.roles.roleIdHint")}
 				>
@@ -801,9 +804,6 @@ function NewRoleDialog({
 						onChange={(e) => setRole(e.target.value)}
 					/>
 				</Field>
-				{showErrors && error && (
-					<p className="-mt-2 text-err text-xs">{error}</p>
-				)}
 				<Field label={t("agentPages.roles.displayName")}>
 					<TextInput value={name} onChange={(e) => setName(e.target.value)} />
 				</Field>

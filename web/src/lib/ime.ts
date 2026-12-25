@@ -40,6 +40,8 @@ export interface ImeKeyDownEventLike {
 export interface ImeCompositionGuard {
 	/** React 渲染态：当前是否处于输入法组字中（用于隐藏幽灵字等 UI）。 */
 	composing: boolean;
+	/** 此刻是否在组字，供异步代码读取 */
+	isComposing: () => boolean;
 	onCompositionStart: () => void;
 	onCompositionEnd: () => void;
 	onBlur: () => void;
@@ -75,6 +77,7 @@ export function useImeComposition(): ImeCompositionGuard {
 
 	return {
 		composing,
+		isComposing: useCallback(() => composingRef.current, []),
 		onCompositionStart,
 		onCompositionEnd,
 		onBlur,

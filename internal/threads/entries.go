@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/sessiondigest"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // entriesBatch 是单条 WS `entries` 消息的条目上限。
@@ -420,7 +421,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	entries := make([]Entry, 0, len(out))
 	for _, in := range out {
 		pe := in.parsed
-		entry := Entry{Seq: in.seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload}
+		entry := Entry{Seq: in.seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: transcript.WithoutTrace(pe.Payload)}
 		entries = append(entries, entry)
 		t.lastSeq = max(t.lastSeq, in.seq)
 		blobs = append(blobs, pe.BlobRefs...)
@@ -482,6 +483,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	s.recompute(ctx, t)
 	if titled {
+		t.titlePending = false
 		notifyTitle(s.observer(), t.id)
 	}
 	if len(entries) > 0 {

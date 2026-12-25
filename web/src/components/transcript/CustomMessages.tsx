@@ -45,7 +45,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
-import { escapeAngles, MD_SIZE } from "./NoticeLine";
+import { MD_SIZE } from "./NoticeLine";
 
 /** 与 Core 一致：顾问卡片默认展示前 3 条，超出时可点击展开全部。 */
 const COLLAPSED_ADVISOR_NOTES = 3;
@@ -228,7 +228,7 @@ export function AdvisorCard({
 							toggleClassName="-ml-1.5 pt-1"
 						>
 							<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-								<Markdown text={escapeAngles(soleNote.note)} />
+								<Markdown text={soleNote.note} />
 							</div>
 						</Foldable>
 					</div>
@@ -275,7 +275,7 @@ export function AdvisorCard({
 											</div>
 										)}
 										<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-											<Markdown text={escapeAngles(note.note)} />
+											<Markdown text={note.note} />
 										</div>
 									</div>
 								</li>
@@ -488,7 +488,7 @@ export function SkillPromptCard({
 				<div className="px-3.5 py-2.5">
 					{parsed.draft && (
 						<div className={`text-fg ${MD_SIZE}`}>
-							<Markdown text={escapeAngles(parsed.draft)} />
+							<Markdown text={parsed.draft} />
 						</div>
 					)}
 					{images}
@@ -497,7 +497,7 @@ export function SkillPromptCard({
 			{open && parsed.promptText && (
 				<div className="border-border border-t bg-inset/60 px-3.5 py-2.5">
 					<div className={`max-h-96 overflow-auto text-muted ${MD_SIZE}`}>
-						<Markdown text={escapeAngles(parsed.promptText)} />
+						<Markdown text={parsed.promptText} />
 					</div>
 				</div>
 			)}
@@ -623,7 +623,7 @@ export function IrcMessageCard({
 					toggleClassName="px-2 pb-1.5"
 				>
 					<div className={`px-3.5 py-2.5 text-fg ${MD_SIZE}`}>
-						<Markdown text={escapeAngles(parsed.body)} />
+						<Markdown text={parsed.body} />
 					</div>
 				</Foldable>
 			)}

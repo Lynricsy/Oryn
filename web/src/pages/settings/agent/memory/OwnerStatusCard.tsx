@@ -12,11 +12,8 @@ import {
 	useOwnerMemoryStatus,
 } from "../../../../api/owner-memory-queries";
 import type { Tone } from "../../../../components/ui/data";
-import {
-	Button,
-	IconButton,
-	Spinner,
-} from "../../../../components/ui/primitives";
+import { Button, IconButton } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -45,6 +42,7 @@ export function OwnerStatusCard(): ReactNode {
 	const [briefOpen, setBriefOpen] = useState(false);
 	return (
 		<Group
+			id="owner-status"
 			title={t("memoryPage.owner.status.title")}
 			action={
 				<span className="flex items-center gap-1">
@@ -54,19 +52,17 @@ export function OwnerStatusCard(): ReactNode {
 					<IconButton
 						icon="refresh"
 						box="sm"
-						size={14}
 						label={t("memoryPage.status.recheck")}
-						disabled={q.isFetching}
+						busy={q.isFetching}
 						onClick={() => void q.refetch()}
 					/>
 				</span>
 			}
 		>
+			<MemoryError step="ownerLoadStatus" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadStatus" error={q.error} />
-			) : (
+				<Skeleton count={10} />
+			) : q.isLoadingError ? null : (
 				<StatusBody status={q.data} />
 			)}
 			<OwnerBriefDialog open={briefOpen} onClose={() => setBriefOpen(false)} />
@@ -77,7 +73,7 @@ export function OwnerStatusCard(): ReactNode {
 /** 行尾的数值：次要灰、等宽数字。 */
 function Value({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<span className="text-[12.5px] text-muted tabular-nums">{children}</span>
+		<span className="text-xs/normal text-muted tabular-nums">{children}</span>
 	);
 }
 
@@ -89,7 +85,7 @@ function StatusBody({ status: s }: { status: OwnerMemoryStatus }): ReactNode {
 		<div data-owner-memory-state={s.state} className="contents">
 			<GroupList>
 				<GroupRow
-					icon="memory"
+					icon="brain"
 					title={t("memoryPage.owner.status.state")}
 					meta={
 						s.state !== "ok" && (
@@ -130,6 +126,22 @@ function StatusBody({ status: s }: { status: OwnerMemoryStatus }): ReactNode {
 				<GroupRow
 					title={t("memoryPage.owner.status.pendingExplicit")}
 					trailing={<Value>{s.pendingExplicit}</Value>}
+				/>
+				<GroupRow
+					title={t("memoryPage.status.pendingTasks")}
+					meta={
+						s.state === "disabled" &&
+						(s.pendingTasks ?? 0) > 0 &&
+						t("memoryPage.status.pendingTasksHeld")
+					}
+					trailing={<Value>{count(s.pendingTasks)}</Value>}
+				/>
+				<GroupRow
+					title={t("memoryPage.status.failedTasks")}
+					meta={
+						(s.failedTasks ?? 0) > 0 && t("memoryPage.status.failedTasksHint")
+					}
+					trailing={<Value>{count(s.failedTasks)}</Value>}
 				/>
 				<GroupRow
 					title={t("memoryPage.owner.status.bank")}

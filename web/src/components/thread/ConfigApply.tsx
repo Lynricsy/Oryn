@@ -16,7 +16,8 @@ import { formatShortDateTime } from "../../lib/format";
 import { useThread } from "../../state/stores";
 import { PatchView } from "../changes/FileDiff";
 import { Badge } from "../ui/data";
-import { Button, Checkbox, ErrorText, Spinner } from "../ui/primitives";
+import { Button, Checkbox, ErrorText } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { useThreadProject } from "./ThreadHeader";
 
 type ConfigCopy = Schemas["ConfigCopy"];
@@ -124,7 +125,7 @@ function AppliedRow({
 				</span>
 				<Button
 					size="sm"
-					disabled={undo.isPending}
+					pending={undo.isPending}
 					onClick={() => undo.mutate()}
 				>
 					{t("configCopies.apply.undo")}
@@ -213,8 +214,9 @@ function Panel({
 				)}
 				{data && <Reach target={target} reach={data.reach} />}
 			</div>
-			{query.isPending && <Spinner size={14} />}
-			<ErrorText error={query.error ?? submit.error} />
+			{query.isFetching && <Skeleton variant="text" count={4} />}
+			<LoadError query={query} />
+			<ErrorText error={submit.error} />
 			{data && !query.isRefetching && (
 				<Choices
 					key={data.revision}
@@ -373,7 +375,8 @@ function Choices({
 					<Button
 						size="sm"
 						variant="primary"
-						disabled={busy || chosen.size === 0}
+						pending={busy}
+						disabled={chosen.size === 0}
 						onClick={() => onSubmit([...chosen].sort((a, b) => a - b))}
 					>
 						{t(

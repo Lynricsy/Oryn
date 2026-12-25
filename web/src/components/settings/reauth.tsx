@@ -80,7 +80,7 @@ function VerifyDialog({
 				<>
 					<Button onClick={() => onDone(false)}>{t("common.cancel")}</Button>
 					{passkey && (
-						<Button disabled={op.busy} onClick={() => void withPasskey()}>
+						<Button pending={op.busy} onClick={() => void withPasskey()}>
 							{t("account.passkeys.verifyAction")}
 						</Button>
 					)}
@@ -88,7 +88,8 @@ function VerifyDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={op.busy || !valid}
+						pending={op.busy}
+						disabled={!valid}
 					>
 						{t("account.password.verifyAction")}
 					</Button>

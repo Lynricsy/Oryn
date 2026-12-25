@@ -33,6 +33,15 @@ func (q *Queries) DeleteRetiredSecretValue(ctx context.Context, id int64) error 
 	return err
 }
 
+const deleteShareAllowed = `-- name: DeleteShareAllowed :exec
+DELETE FROM thread_share_allowed WHERE share_id = ?1
+`
+
+func (q *Queries) DeleteShareAllowed(ctx context.Context, shareID string) error {
+	_, err := q.db.ExecContext(ctx, deleteShareAllowed, shareID)
+	return err
+}
+
 const getSecretByID = `-- name: GetSecretByID :one
 SELECT id, name, mode, value_enc, hosts, created_at, updated_at, project_id, secret FROM secrets WHERE id = ?1
 `
@@ -272,12 +281,27 @@ func (q *Queries) ListSharesToCheck(ctx context.Context) ([]ListSharesToCheckRow
 	return items, nil
 }
 
-const setShareAllowReady = `-- name: SetShareAllowReady :exec
-UPDATE thread_shares SET allow_pending = 0 WHERE id = ?1
+const setShareAllowConfirmed = `-- name: SetShareAllowConfirmed :exec
+UPDATE thread_shares SET findings = ?1, allow_pending = 2 WHERE id = ?2
 `
 
-func (q *Queries) SetShareAllowReady(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, setShareAllowReady, id)
+type SetShareAllowConfirmedParams struct {
+	Findings int64  `json:"findings"`
+	ID       string `json:"id"`
+}
+
+// allow_pending values are named in internal/share/guard.go.
+func (q *Queries) SetShareAllowConfirmed(ctx context.Context, arg SetShareAllowConfirmedParams) error {
+	_, err := q.db.ExecContext(ctx, setShareAllowConfirmed, arg.Findings, arg.ID)
+	return err
+}
+
+const setShareAllowTold = `-- name: SetShareAllowTold :exec
+UPDATE thread_shares SET allow_pending = 3 WHERE id = ?1 AND allow_pending <> 2
+`
+
+func (q *Queries) SetShareAllowTold(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setShareAllowTold, id)
 	return err
 }
 

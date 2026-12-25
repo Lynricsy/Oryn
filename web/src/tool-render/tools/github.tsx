@@ -483,7 +483,7 @@ function Input({ args }: ToolRenderProps): ReactNode {
 		<>
 			{lead}
 			<ArgsGrid args={args} skip={skip} />
-			{body && <MarkdownBlock text={body} maxHeight={200} />}
+			{body && <MarkdownBlock text={body} maxHeight={200} html />}
 		</>
 	);
 }

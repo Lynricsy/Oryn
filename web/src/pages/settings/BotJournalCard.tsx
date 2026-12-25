@@ -3,7 +3,7 @@
  * - 专职 Bot 用 `remember scope=self` 写进自己私有记忆的工作日志：分页列出（日期、全文、写它的对话），总数写在标题旁；
  *   逐条删除前确认，写明删了不可恢复。刚写的日志入库有几秒延迟。
  * - 记忆未启用（409 `bot_memory_unavailable`）时一行说明。
- * - 主 Bot 没有私有日志，它的记忆就是主人记忆：一行说明并链到「设置 → 全局助手」的助手记忆。
+ * - 主 Bot 没有私有日志，它的记忆就是主人记忆：一行说明并链到「设置 → 助手记忆」。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,7 @@ import {
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
 import { ErrorText, IconButton, Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { ItemMeta, ItemRow, Pager } from "./agent/memory/rows";
@@ -42,7 +43,7 @@ export function BotJournalCard({
 					<span data-testid="bot-journal-primary">
 						{t("proactive.journal.primary")}{" "}
 						<Link
-							to="/settings/assistant"
+							to="/settings/assistant-memory"
 							className="text-accent-ink underline-offset-2 hover:underline"
 						>
 							{t("proactive.journal.primaryLink")}
@@ -93,13 +94,12 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 			action={(q.isFetching || del.isPending) && <Spinner />}
 		>
 			<div data-testid="bot-journal" className="contents">
+				{!unavailable && <LoadError query={q} />}
 				{q.isPending ? (
-					<Spinner />
+					<Skeleton />
 				) : unavailable ? (
 					<EmptyPanel>{t("proactive.journal.unavailable")}</EmptyPanel>
-				) : q.isError ? (
-					<ErrorText error={q.error} />
-				) : items.length === 0 ? (
+				) : !q.data ? null : items.length === 0 ? (
 					<EmptyPanel>{t("proactive.journal.empty")}</EmptyPanel>
 				) : (
 					<>
@@ -114,11 +114,10 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												label={t("proactive.journal.deleteNamed", {
 													date: e.date,
 												})}
-												disabled={del.isPending}
+												pending={del.isPending}
 												onClick={() => void remove(e)}
 											/>
 										}

@@ -152,7 +152,7 @@ export function QuickAnswerHost(): ReactNode {
 	) : null;
 }
 
-/** 铃铛旁的「N 件等你」：点开快答浮层；没有等你的项时不显示。 */
+/** 铃铛旁的「快速作答」：点开快答浮层，件数写在收件箱入口；没有等你的项时不显示。 */
 export function WaitingPill(): ReactNode {
 	const { t } = useTranslation();
 	const n = useWaitingQueue().length;
@@ -161,12 +161,13 @@ export function WaitingPill(): ReactNode {
 		<button
 			type="button"
 			data-waiting-pill=""
+			title={t("attention.quick.pill", { count: n })}
 			aria-haspopup="dialog"
 			onClick={openQuickAnswer}
 			className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 font-medium text-accent-ink text-xs tabular-nums transition-colors duration-150 hover:bg-accent/20"
 		>
 			<Icon name="bolt" size={12} aria-hidden />
-			{t("attention.quick.pill", { count: n })}
+			{t("attention.quick.open")}
 		</button>
 	);
 }

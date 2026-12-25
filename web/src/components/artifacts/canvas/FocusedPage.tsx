@@ -122,7 +122,6 @@ export function FocusedPage({
 				<IconButton
 					icon="back"
 					box="sm"
-					size={15}
 					label={t("artifacts.canvas.focus.prev")}
 					data-testid="canvas-focus-prev"
 					disabled={index === 0}
@@ -137,7 +136,6 @@ export function FocusedPage({
 				<IconButton
 					icon="forward"
 					box="sm"
-					size={15}
 					label={t("artifacts.canvas.focus.next")}
 					data-testid="canvas-focus-next"
 					disabled={index >= total - 1}

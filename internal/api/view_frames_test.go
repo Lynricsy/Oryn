@@ -140,7 +140,7 @@ func TestThreadViewFrame(t *testing.T) {
 
 func TestPublicShareViewFrame(t *testing.T) {
 	srv, shares := newViewFramesEnv(t)
-	sh, err := shares.Create(t.Context(), viewThread, apigen.ShareModeLive, true)
+	sh, err := shares.Create(t.Context(), viewThread, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	url := srv.URL + "/api/v1/public/shares/" + sh.Slug + "/view-frames"
 	hdr := map[string]string{"Content-Type": "application/json"}

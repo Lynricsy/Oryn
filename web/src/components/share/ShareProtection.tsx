@@ -8,11 +8,15 @@ import { useTranslation } from "react-i18next";
 import {
 	type ShareProtectionItem,
 	type ThreadShare,
+	useRemaskShare,
+	useRevealShare,
 	useShareProtection,
 } from "../../api/share-queries";
 import { formatRelative } from "../../lib/format";
 import { Badge, Callout } from "../ui/data";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
+import { Button, ErrorText } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
+import { ScanFindings } from "./ScanFindings";
 
 function Item({
 	item,
@@ -71,6 +75,96 @@ function Item({
 	);
 }
 
+/** 按原文公开了密钥的分享：写明访客看得到原文，可以改回遮住；升级后先遮住了的旧分享：说明原因，看过清单后恢复公开。 */
+function Choice({
+	share,
+	onLocate,
+}: {
+	share: ThreadShare;
+	onLocate?: (item: ShareProtectionItem) => boolean | Promise<boolean>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const reveal = useRevealShare(share.id);
+	const remask = useRemaskShare(share.id);
+	if (share.findings > 0)
+		return (
+			<>
+				<Callout
+					tone="warn"
+					actions={
+						<Button
+							size="sm"
+							pending={remask.isPending}
+							onClick={() => remask.mutate()}
+						>
+							{t("share.reveal.remask")}
+						</Button>
+					}
+				>
+					{t("share.reveal.active", { n: share.findings })}
+				</Callout>
+				<ErrorText error={remask.error} />
+			</>
+		);
+	const found = reveal.data?.kind === "findings" ? reveal.data : null;
+	return (
+		<>
+			<Callout
+				tone="warn"
+				title={t("share.reveal.oldTitle")}
+				actions={
+					!found && (
+						<Button
+							size="sm"
+							pending={reveal.isPending}
+							onClick={() => reveal.mutate(undefined)}
+						>
+							{t("share.reveal.review")}
+						</Button>
+					)
+				}
+			>
+				{t("share.reveal.old")}
+			</Callout>
+			{found && (
+				<>
+					<ScanFindings
+						source={{
+							kind: "thread",
+							threadId: share.threadId,
+							onLocate: onLocate
+								? (f) =>
+										onLocate({
+											...f,
+											kind: "format",
+											exposed: false,
+										})
+								: () => false,
+						}}
+						scan={found.scan}
+						title={t("share.reveal.title")}
+						hint={t("share.reveal.hint")}
+					/>
+					<div className="flex justify-end gap-2">
+						<Button size="sm" onClick={() => reveal.reset()}>
+							{t("share.reveal.keep")}
+						</Button>
+						<Button
+							size="sm"
+							variant="danger"
+							pending={reveal.isPending}
+							onClick={() => reveal.mutate(found.ackToken)}
+						>
+							{t("share.reveal.confirm")}
+						</Button>
+					</div>
+				</>
+			)}
+			<ErrorText error={reveal.error} />
+		</>
+	);
+}
+
 export function ShareProtection({
 	share,
 	onLocate,
@@ -98,32 +192,37 @@ export function ShareProtection({
 					{t("share.protection.paused", { reason: p.paused.reason })}
 				</Callout>
 			)}
+			{(share.findings > 0 || p.needsConfirm) && (
+				<Choice share={share} onLocate={onLocate} />
+			)}
 			{p.exposed > 0 && (
 				<Callout tone="err" role="alert">
 					{t("share.protection.exposed", { n: p.exposed })}
 				</Callout>
 			)}
-			<div className="flex flex-wrap items-center gap-x-2 text-muted">
-				<span>
-					{p.masked > 0
-						? t("share.protection.masked", { n: p.masked })
-						: t("share.protection.clean")}
-				</span>
-				{p.masked > 0 && (
-					<Button
-						size="sm"
-						variant="ghost"
-						aria-expanded={open}
-						onClick={() => setOpen((v) => !v)}
-					>
-						{open ? t("share.protection.hide") : t("share.protection.show")}
-					</Button>
-				)}
-			</div>
+			{(p.masked > 0 || share.findings === 0) && (
+				<div className="flex flex-wrap items-center gap-x-2 text-muted">
+					<span>
+						{p.masked > 0
+							? t("share.protection.masked", { n: p.masked })
+							: t("share.protection.clean")}
+					</span>
+					{p.masked > 0 && (
+						<Button
+							size="sm"
+							variant="ghost"
+							aria-expanded={open}
+							onClick={() => setOpen((v) => !v)}
+						>
+							{open ? t("share.protection.hide") : t("share.protection.show")}
+						</Button>
+					)}
+				</div>
+			)}
 			{open && (
 				<>
-					{report.isPending && <Spinner />}
-					<ErrorText error={report.error} />
+					{report.isPending && <Skeleton variant="text" />}
+					<LoadError query={report} />
 					{report.data && report.data.items.length > 0 && (
 						<ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
 							{report.data.items.map((it, i) => (

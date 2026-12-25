@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // fakeAPI 记录进程内 REST 请求并返回预设响应。
@@ -145,6 +148,14 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	res = e.call(conv, ToolOryn, `{"op":"nope"}`, true)
 	require.True(t, res.IsError)
 	assert.True(t, strings.HasPrefix(res.Text, CodeUnknownOp+":"), res.Text)
+
+	// 把密钥按原文公开只能由主人在分享对话框里看过清单后选
+	res = e.call(conv, ToolOryn, orynArgs("revealShare", map[string]any{"id": "shr_1", "body": map[string]any{}}), true)
+	require.True(t, res.IsError)
+	assert.True(t, strings.HasPrefix(res.Text, CodeNotAvailable+":"), res.Text)
+	res = e.call(conv, ToolOryn, orynArgs("createThreadShare", map[string]any{"id": "T-x", "body": map[string]any{"mode": "live", "reveal": true}}), true)
+	require.True(t, res.IsError)
+	assert.True(t, strings.HasPrefix(res.Text, CodeInvalid+":"), res.Text)
 	assert.Zero(t, fake.count())
 
 	// 守卫失败的写操作也进审计
@@ -215,7 +226,9 @@ func TestOrynConfirmFlow(t *testing.T) {
 	assert.Equal(t, "putSecret /api/v1/secrets/A/B", row.Target)
 	assert.Contains(t, row.Summary, "***")
 	assert.NotContains(t, row.Summary, "s3cret")
-	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
+	// 通知与推送只有标题和正文：中文界面不露出内部操作名
+	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「写入密钥 · A/B」？"`)
+	assert.NotContains(t, row.Summary, "putSecret")
 
 	ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
 	got := fake.last(t)
@@ -286,4 +299,62 @@ func TestOrynAgentConfigBatchDigest(t *testing.T) {
 
 	// 其它操作不受影响
 	assert.Nil(t, apiPolicy["putProjectAgentConfigFile"].BodyDigest)
+}
+
+// 助手取消排除项必须写明取消哪一种：没写就拒绝，不挂卡也不执行；写明的等主人批准，卡上看得到是哪一种和后果。
+func TestOrynExclusionNeedsType(t *testing.T) {
+	ce := newConfirmEnv(t)
+	fake := &fakeAPI{}
+	ce.c.SetAPI(fake)
+	conv := ce.assistant()
+	_, err := ce.st.DB.Exec(`UPDATE threads SET title = '忘掉的线程' WHERE id = ?`, conv.ID)
+	require.NoError(t, err)
+	path := "/api/v1/owner-memory/exclusions/thread/" + conv.ID + "?forgotten="
+	for _, args := range []string{`{"kind":"thread","targetId":"T-a"}`, `{"kind":"thread","targetId":"T-a","forgotten":null}`} {
+		res := ce.call(conv, ToolOryn, `{"op":"deleteOwnerMemoryExclusion","args":`+args+`}`, true)
+		require.True(t, res.IsError, res.Text)
+		assert.True(t, strings.HasPrefix(res.Text, CodeInvalid+":"), res.Text)
+		assert.Contains(t, res.Text, "forgotten=true")
+	}
+	for _, want := range []string{"true", "false"} {
+		n := fake.count()
+		res := ce.call(conv, ToolOryn, `{"op":"deleteOwnerMemoryExclusion","args":{"kind":"thread","targetId":"`+conv.ID+`","forgotten":`+want+`}}`, true)
+		require.False(t, res.IsError, res.Text)
+		var v map[string]any
+		require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
+		assert.Equal(t, "awaiting_owner", v["status"])
+		assert.Equal(t, n, fake.count(), "批准之前不执行")
+		id := v["confirmationId"].(string)
+		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, id)
+		require.NoError(t, err)
+		assert.Contains(t, row.Target, "forgotten="+want)
+		assert.Contains(t, row.Params, "sent to the model providers")
+		assert.Contains(t, row.Params, "忘掉的线程 ("+conv.ID+")", "写明是哪条线程")
+		if want == "false" {
+			ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":false}`))
+			assert.Equal(t, n, fake.count(), "主人不同意就不执行")
+			continue
+		}
+		ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
+		got := fake.last(t)
+		assert.Equal(t, "DELETE", got.method)
+		assert.Equal(t, path+want, got.target)
+	}
+}
+
+// 界面语言是英文时，确认卡的标题与正文是英文。
+func TestOrynConfirmEnglishOwner(t *testing.T) {
+	ce := newConfirmEnv(t)
+	ce.c.SetAPI(&fakeAPI{})
+	require.NoError(t, ce.st.Q.CreateOwner(ce.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := ce.st.Q.SetOwnerLanguage(ce.ctx, string(apigen.En))
+	require.NoError(t, err)
+	res := ce.call(ce.assistant(), ToolOryn, `{"op":"putSecret","args":{"name":"A/B","body":{"value":"s3cret","mode":"env"}}}`, true)
+	require.False(t, res.IsError, res.Text)
+	var v map[string]any
+	require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
+	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
+	require.NoError(t, err)
+	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
+	assert.Contains(t, row.Summary, "putSecret — PUT /api/v1/secrets/A/B")
 }

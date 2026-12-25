@@ -197,6 +197,10 @@ func TestOrbListBatchMatchesDetail(t *testing.T) {
 		require.NoError(t, err)
 		v, err := orbs.View(t.Context(), e.st.Reader(), row)
 		require.NoError(t, err)
+		if item.State == apigen.OrbStateReady { // 没有 link 的就绪 orb 另补断开的时刻，不来自库
+			require.NotNil(t, item.LinkDownAt)
+			v.LinkDownAt = item.LinkDownAt
+		}
 		data, err := json.Marshal(v)
 		require.NoError(t, err)
 		var detail apigen.Orb

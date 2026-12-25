@@ -52,6 +52,11 @@ const COMMANDS: RpcAvailableSlashCommand[] = [
 		],
 	},
 	{ name: "skill:review", source: "skill", description: "Review a diff" },
+	{
+		name: "prewalk",
+		source: "builtin",
+		description: "Arm, restart, or cancel a one-shot model handoff",
+	},
 ];
 
 function mount(coordinator = false) {
@@ -120,6 +125,14 @@ describe("CommandMenu", () => {
 		);
 		type(box, "/prec");
 		expect(labels()).toEqual(["/precise"]);
+	});
+
+	it("Core 执行的 /prewalk 也用界面里的中文说明，不显示 Core 的英文", () => {
+		const box = mount();
+		type(box, "/prewalk");
+		expect(labels()).toEqual(["/prewalk"]);
+		expect(screen.getAllByText(/接力（prewalk）/).length).toBeGreaterThan(0);
+		expect(screen.queryByText(/one-shot model handoff/)).toBeNull();
 	});
 
 	it("命令名后显示参数提示：客户端命令用自带提示，omp 命令用 input.hint", () => {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +23,29 @@ const setupTokenFile = "setup-token.sha256"
 
 // ErrAlreadyInitialized 表示已存在所有者，不再签发初始化令牌。
 var ErrAlreadyInitialized = errors.New("已完成初始化；丢失 Passkey 请在 /login 使用恢复码")
+
+// SignInState 是登录页、初始化页打开时要知道的：有没有所有者，这个浏览器带着哪种会话（都没有时 Session 为空）。
+type SignInState struct {
+	Initialized   bool
+	Web, Recovery bool
+}
+
+// SignInState 只看会话 Cookie，不续期。
+func (s *Service) SignInState(ctx context.Context, r *http.Request) (SignInState, error) {
+	var st SignInState
+	if _, err := s.st.Q.GetOwner(ctx); err == nil {
+		st.Initialized = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return st, err
+	}
+	ws, _, ok, err := sessionFromCookie(ctx, s.st.Q, r)
+	if err != nil {
+		return st, err
+	}
+	st.Recovery = ok && ws.Kind == sessionKindRecovery
+	st.Web = ok && !st.Recovery
+	return st, nil
+}
 
 // EnsureSetupToken 在尚无所有者时生成新的 ost_ 初始化令牌（覆盖旧令牌）并返回
 // `<public_url>/setup#token=…`（令牌放在 URL 片段里，不进反代访问日志；页面从 location.hash 读出后照旧放进请求体），created=true；已有所有者时返回 created=false 且不改动任何东西。
@@ -69,7 +93,7 @@ func checkSetupToken(dataDir, tok string) (string, error) {
 	}
 	h := ids.Hash(tok)
 	if cur == "" || ids.TokenPrefix(tok) != "ost" || subtle.ConstantTimeCompare([]byte(cur), []byte(h)) != 1 {
-		return "", newErr(401, "unauthorized", "初始化令牌无效或已被重新生成")
+		return "", errSetupToken
 	}
 	return h, nil
 }

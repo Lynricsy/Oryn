@@ -34,7 +34,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
-import { ErrorText, IconButton, Spinner } from "../../ui/primitives";
+import { ErrorText, IconButton } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
 /** 只含几何的格式所用的中性灰。 */
@@ -179,8 +180,8 @@ export default function ModelPreview({
 		<div className="relative h-full min-h-0 overflow-hidden bg-inset">
 			<div ref={hostRef} className="absolute inset-0" />
 			{state.status === "loading" && (
-				<div className="absolute inset-0 flex items-center justify-center text-faint">
-					<Spinner />
+				<div className="absolute inset-0 overflow-hidden p-3">
+					<Skeleton variant="block" height={320} />
 				</div>
 			)}
 			{state.status === "error" && (
@@ -209,14 +210,12 @@ export default function ModelPreview({
 						<IconButton
 							icon="frameCorners"
 							box="sm"
-							size={15}
 							label={t("files.preview.model.resetView")}
 							onClick={() => viewRef.current?.reset()}
 						/>
 						<IconButton
 							icon="box"
 							box="sm"
-							size={15}
 							active={wireframe}
 							label={t("files.preview.model.wireframe")}
 							onClick={() => setWireframe((w) => !w)}

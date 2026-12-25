@@ -43,9 +43,9 @@ import {
 	describeError,
 	EmptyState,
 	Select,
-	Spinner,
 	Toggle,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { anchorLabel, orderThreads } from "./anchors";
 import {
 	COMMENT_FIELD,
@@ -167,21 +167,14 @@ export function CommentsPanel({
 	);
 	if (comments.isPending)
 		return (
-			<div className="flex justify-center py-8 text-faint">
-				<Spinner />
+			<div className="p-2">
+				<Skeleton variant="rows" />
 			</div>
 		);
 	if (comments.isLoadingError)
 		return (
-			<div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted text-sm">
-				<span className="break-words">{describeError(comments.error, t)}</span>
-				<Button
-					size="sm"
-					icon="refresh"
-					onClick={() => void comments.refetch()}
-				>
-					{t("artifacts.viewer.retry")}
-				</Button>
+			<div className="p-2">
+				<LoadError query={comments} />
 			</div>
 		);
 
@@ -202,9 +195,9 @@ export function CommentsPanel({
 		>
 			{topBar}
 			{open.length === 0 && (
-				<p className="px-1 py-2 text-center text-muted text-sm">
-					{t("artifacts.comments.allResolved")}
-				</p>
+				<div className="px-1">
+					<EmptyLine>{t("artifacts.comments.allResolved")}</EmptyLine>
+				</div>
 			)}
 			<ol
 				aria-label={t("artifacts.comments.open")}
@@ -434,11 +427,11 @@ function SendBar({
 				/>
 				<Button
 					variant="primary"
-					icon={busy ? undefined : "send"}
+					icon="send"
+					busy={busy}
 					disabled={disabled}
 					onClick={() => void send()}
 				>
-					{busy ? <Spinner size={12} /> : null}
 					{t("artifacts.comments.send")}
 				</Button>
 			</div>
@@ -555,7 +548,7 @@ function ThreadCard({
 					size="sm"
 					variant="ghost"
 					icon={isResolved ? "restart" : "check"}
-					disabled={resolve.isPending}
+					pending={resolve.isPending}
 					onClick={() =>
 						resolve.mutate({
 							id: artifactId,

@@ -224,7 +224,7 @@ func (s *Service) EvaluateBudget(ctx context.Context) {
 		if top == "" {
 			continue
 		}
-		title, body := budgetText(p, top, st.SpentUsd, b)
+		title, body := budgetText(p, top, st.SpentUsd, b, s.st.OwnerEnglish(ctx))
 		slog.Info("预算告警", "period", p.name, "key", p.key, "level", top, "spent", st.SpentUsd, "limit", *p.limit)
 		if s.n == nil {
 			continue
@@ -235,8 +235,19 @@ func (s *Service) EvaluateBudget(ctx context.Context) {
 	}
 }
 
-// budgetText 返回预算告警的标题与正文（固定英文短语，与 M9 的定时通知一致）。
-func budgetText(p budgetPeriod, lv apigen.BudgetLevel, spent float64, b apigen.Budget) (string, string) {
+// budgetText 返回预算告警的标题与正文，en 为主人的界面语言是不是英文。
+func budgetText(p budgetPeriod, lv apigen.BudgetLevel, spent float64, b apigen.Budget, en bool) (string, string) {
+	if !en {
+		period := "今日"
+		if p.name == "month" {
+			period = "本月"
+		}
+		body := fmt.Sprintf("已花 $%.2f，预算 $%.2f", spent, *p.limit)
+		if lv == apigen.BudgetLevelOver {
+			return period + "预算已超出", fmt.Sprintf("%s（%s，%s）。", body, p.key, b.Timezone)
+		}
+		return period + "预算快用完了", fmt.Sprintf("%s，超过了 %d%% 的提醒线（%s，%s）。", body, b.WarnPct, p.key, b.Timezone)
+	}
 	period := "Daily"
 	if p.name == "month" {
 		period = "Monthly"

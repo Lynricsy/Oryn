@@ -33,6 +33,7 @@ export const ORYN: Project = {
 	name: "oryn",
 	repoUrl: "https://github.com/x/oryn",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],
@@ -44,6 +45,7 @@ export const CORE: Project = {
 	id: "prj_b",
 	name: "core",
 	shallowClone: true,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],
@@ -55,6 +57,7 @@ export const LEGACY: Project = {
 	name: "legacy",
 	description: "旧官网",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],
@@ -308,6 +311,8 @@ export async function handle(req: Request): Promise<Response> {
 			projects: q.get("archived") === "true" ? kit.archived : kit.projects,
 		});
 	}
+	if (/^\/api\/v1\/projects\/[^/]+\/kept-code$/.test(path))
+		return Response.json({ repos: 0, bytes: 0 });
 	const snaps = /^\/api\/v1\/projects\/([^/]+)\/snapshots$/.exec(path);
 	if (snaps) {
 		if (req.method !== "DELETE")
@@ -473,6 +478,13 @@ export async function handle(req: Request): Promise<Response> {
 				},
 			],
 		});
+	if (
+		path === "/api/v1/secrets" ||
+		/^\/api\/v1\/projects\/[^/]+\/secrets$/.test(path)
+	)
+		return Response.json({ secrets: [] });
+	if (path === "/api/v1/assistant/mcp-servers")
+		return Response.json({ servers: [] });
 	return Response.json({ code: "not_found", message: path }, { status: 404 });
 }
 

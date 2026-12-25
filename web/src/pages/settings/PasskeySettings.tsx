@@ -32,11 +32,14 @@ import {
 	usePasswordEnrollForm,
 } from "../../components/PasswordTotp";
 import {
+	RecoveryCodeList,
+	SaveRecoveryCodes,
+} from "../../components/RecoveryCodes";
+import {
 	type EnsureVerified,
 	useCeremony,
 	useEnsureVerified,
 } from "../../components/settings/reauth";
-import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -44,13 +47,12 @@ import {
 	ErrorText,
 	Field,
 	IconButton,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	Reveal,
 } from "../../components/ui/workbench";
@@ -113,7 +115,8 @@ function RenameDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={op.busy || !trimmed || trimmed === passkey.name}
+						busy={op.busy}
+						disabled={!trimmed || trimmed === passkey.name}
 						onClick={() => void submit()}
 					>
 						{t("common.save")}
@@ -160,10 +163,10 @@ function AddDialog({ onClose }: { onClose: () => void }) {
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={op.busy}
+						busy={op.busy}
 						onClick={() => void submit()}
 					>
-						{op.busy ? <Spinner /> : t("account.passkeys.add")}
+						{t("account.passkeys.add")}
 					</Button>
 				</>
 			}
@@ -225,7 +228,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 					<Button
 						size="sm"
 						icon="plus"
-						disabled={op.busy || list.isPending}
+						pending={op.busy || list.isPending}
 						onClick={onAdd}
 					>
 						{t("account.passkeys.add")}
@@ -233,100 +236,103 @@ function PasskeyGroup({ account }: { account: Account }) {
 				) : undefined
 			}
 		>
+			<LoadError query={list} />
 			{list.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
+				<Skeleton count={2} />
 			) : (
-				<GroupList>
-					{items.length === 0 && (
-						<GroupRow
-							icon="key"
-							title={t("account.passkeys.empty")}
-							meta={t("account.passkeys.emptyHint")}
-						/>
-					)}
-					{items.map((pk) => (
-						<GroupRow
-							key={pk.id}
-							icon="key"
-							title={
-								<>
-									<span className="truncate">{pk.name}</span>
-									{pk.current && (
-										<Badge tone="accent">{t("account.passkeys.current")}</Badge>
-									)}
-								</>
-							}
-							meta={
-								<>
-									<span>
-										{t("account.passkeys.created", { date: day(pk.createdAt) })}
-									</span>
-									{SEP}
-									<span>
-										{t("account.passkeys.lastUsed", {
-											date: pk.lastUsedAt
-												? day(pk.lastUsedAt)
-												: t("account.passkeys.never"),
-										})}
-									</span>
-									{pk.backedUp && (
-										<>
-											{SEP}
-											<span>{t("account.passkeys.synced")}</span>
-										</>
-									)}
-								</>
-							}
-							trailing={
-								<Reveal>
-									<IconButton
-										icon="edit"
-										box="sm"
-										size={14}
-										label={t("account.passkeys.rename", { name: pk.name })}
-										disabled={op.busy}
-										onClick={() => setRenaming(pk)}
-									/>
-									{deletable && (
+				(list.data || !webauthn) && (
+					<GroupList>
+						{list.data && items.length === 0 && (
+							<GroupRow
+								icon="key"
+								title={t("account.passkeys.empty")}
+								meta={t("account.passkeys.emptyHint")}
+							/>
+						)}
+						{items.map((pk) => (
+							<GroupRow
+								key={pk.id}
+								icon="key"
+								title={
+									<>
+										<span className="truncate">{pk.name}</span>
+										{pk.current && (
+											<Badge tone="accent">
+												{t("account.passkeys.current")}
+											</Badge>
+										)}
+									</>
+								}
+								meta={
+									<>
+										<span>
+											{t("account.passkeys.created", {
+												date: day(pk.createdAt),
+											})}
+										</span>
+										{SEP}
+										<span>
+											{t("account.passkeys.lastUsed", {
+												date: pk.lastUsedAt
+													? day(pk.lastUsedAt)
+													: t("account.passkeys.never"),
+											})}
+										</span>
+										{pk.backedUp && (
+											<>
+												{SEP}
+												<span>{t("account.passkeys.synced")}</span>
+											</>
+										)}
+									</>
+								}
+								trailing={
+									<Reveal>
 										<IconButton
-											icon="trash"
+											icon="edit"
 											box="sm"
-											size={14}
-											label={t("account.passkeys.delete", { name: pk.name })}
-											disabled={op.busy}
-											onClick={() => void onDelete(pk)}
+											label={t("account.passkeys.rename", { name: pk.name })}
+											pending={op.busy}
+											onClick={() => setRenaming(pk)}
 										/>
-									)}
-								</Reveal>
-							}
-						/>
-					))}
-					{!webauthn && (
-						<GroupRow
-							icon="globe"
-							title={t("account.passkeys.browserOnlyTitle")}
-							meta={
-								passwordEnabled
-									? t("account.passkeys.browserOnlyAdd")
-									: t("account.passkeys.browserOnly")
-							}
-							trailing={
-								<a
-									href={`${window.location.origin}/settings/account`}
-									target="_blank"
-									rel="noreferrer"
-									className="text-[12.5px] text-accent-ink underline underline-offset-3"
-								>
-									{t("account.passkeys.openInBrowser")}
-								</a>
-							}
-						/>
-					)}
-				</GroupList>
+										{deletable && (
+											<IconButton
+												icon="trash"
+												box="sm"
+												label={t("account.passkeys.delete", { name: pk.name })}
+												pending={op.busy}
+												onClick={() => void onDelete(pk)}
+											/>
+										)}
+									</Reveal>
+								}
+							/>
+						))}
+						{!webauthn && (
+							<GroupRow
+								icon="globe"
+								title={t("account.passkeys.browserOnlyTitle")}
+								meta={
+									passwordEnabled
+										? t("account.passkeys.browserOnlyAdd")
+										: t("account.passkeys.browserOnly")
+								}
+								trailing={
+									<a
+										href={`${window.location.origin}/settings/account`}
+										target="_blank"
+										rel="noreferrer"
+										className="text-xs/normal text-accent-ink underline underline-offset-3"
+									>
+										{t("account.passkeys.openInBrowser")}
+									</a>
+								}
+							/>
+						)}
+					</GroupList>
+				)
 			)}
-			<ErrorText error={list.error ?? op.error} />
+			<ErrorText error={op.error} />
 			{adding && <AddDialog onClose={() => setAdding(false)} />}
 			{renaming && (
 				<RenameDialog passkey={renaming} onClose={() => setRenaming(null)} />
@@ -377,9 +383,10 @@ function PasswordEnrollDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={op.busy || !form.valid}
+						busy={op.busy}
+						disabled={!form.valid}
 					>
-						{op.busy ? <Spinner /> : t("account.password.finish")}
+						{t("account.password.finish")}
 					</Button>
 				</>
 			}
@@ -444,19 +451,19 @@ function PasswordGroup({ account }: { account: Account }) {
 					trailing={
 						!canVerify ? undefined : enabled ? (
 							<div className="flex gap-2">
-								<Button size="sm" disabled={op.busy} onClick={onEnroll}>
+								<Button size="sm" pending={op.busy} onClick={onEnroll}>
 									{t("account.password.reset")}
 								</Button>
 								<Button
 									size="sm"
-									disabled={op.busy}
+									pending={op.busy}
 									onClick={() => void onDisable()}
 								>
 									{t("account.password.disable")}
 								</Button>
 							</div>
 						) : (
-							<Button size="sm" disabled={op.busy} onClick={onEnroll}>
+							<Button size="sm" pending={op.busy} onClick={onEnroll}>
 								{t("account.password.setup")}
 							</Button>
 						)
@@ -484,14 +491,25 @@ function CodesDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	// 按 Esc、点遮罩与右上角关闭时先问：关掉就再也看不到
+	const dismiss = async () => {
+		if (
+			await confirmAction({
+				title: t("account.recovery.leaveTitle"),
+				body: t("account.recovery.leaveBody"),
+				action: t("account.recovery.saved"),
+			})
+		)
+			onClose();
+	};
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			onClose={() => void dismiss()}
 			title={t("account.recovery.codesTitle")}
 			footer={
 				<>
-					<CopyButton text={codes.join("\n")} label={t("common.copy")} />
+					<SaveRecoveryCodes codes={codes} />
 					<Button variant="primary" onClick={onClose}>
 						{t("account.recovery.saved")}
 					</Button>
@@ -501,16 +519,7 @@ function CodesDialog({
 			<p className="mb-3 text-muted text-sm">
 				{t("account.recovery.codesHint", { n: codes.length })}
 			</p>
-			<ul className="grid grid-cols-2 gap-1.5 whitespace-nowrap font-mono text-xs">
-				{codes.map((c) => (
-					<li
-						key={c}
-						className="rounded-md bg-inset px-2 py-1 text-center tabular-nums"
-					>
-						{c}
-					</li>
-				))}
-			</ul>
+			<RecoveryCodeList codes={codes} />
 		</Dialog>
 	);
 }
@@ -543,10 +552,9 @@ function RecoveryGroup({ account }: { account: Account }) {
 
 	return (
 		<Group id="recovery-codes" title={t("account.recovery.title")}>
+			<LoadError query={status} />
 			{status.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
+				<Skeleton count={1} />
 			) : (
 				s && (
 					<GroupList>
@@ -585,7 +593,7 @@ function RecoveryGroup({ account }: { account: Account }) {
 								account.canVerify ? (
 									<Button
 										size="sm"
-										disabled={op.busy}
+										pending={op.busy}
 										onClick={() => void onRegenerate()}
 									>
 										{t("account.recovery.regenerate")}
@@ -596,7 +604,7 @@ function RecoveryGroup({ account }: { account: Account }) {
 					</GroupList>
 				)
 			)}
-			<ErrorText error={status.error ?? op.error} />
+			<ErrorText error={op.error} />
 			{codes && <CodesDialog codes={codes} onClose={() => setCodes(null)} />}
 		</Group>
 	);

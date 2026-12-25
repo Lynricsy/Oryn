@@ -61,11 +61,14 @@ describe("PromptsPage", () => {
 		);
 	});
 
-	it("SYSTEM.md 存在时显示警示，编辑时也有；保存带新内容", async () => {
+	it("SYSTEM.md 的整段警示只在编辑时出现，列表里是一枚标签；保存带新内容", async () => {
 		renderPage(<PromptsPage />);
-		expect(await screen.findByText(WARNING)).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "编辑 SYSTEM.md" }));
+		fireEvent.click(
+			await screen.findByRole("button", { name: "编辑 SYSTEM.md" }),
+		);
 		const dialog = await screen.findByRole("dialog");
+		// 页面上只有编辑器里这一条
+		expect(screen.getAllByText(WARNING)).toHaveLength(1);
 		expect(within(dialog).getByText(WARNING)).toBeInTheDocument();
 		const editor = await within(dialog).findByLabelText("editor:SYSTEM.md");
 		expect(editor).toHaveValue("你是一个助手。\n");

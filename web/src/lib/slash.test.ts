@@ -5,7 +5,6 @@ import {
 	coordinatorAllows,
 	hiddenFromMenu,
 	inlineArgHint,
-	loopHasCondition,
 	matchModelSelector,
 	parseSlash,
 	resolveSlash,
@@ -610,14 +609,16 @@ describe("新建线程开场模式", () => {
 		expect(startModePrompt("/loop ON")).toBeNull();
 	});
 
-	it("/loop 的 --while / --until 条件被拦下（Core 的 RPC 循环不执行条件）", () => {
-		expect(loopHasCondition("--until 'make test' 修")).toBe(true);
-		expect(loopHasCondition("5 --while=true 修")).toBe(true);
-		expect(loopHasCondition("10 minutes --until x 修")).toBe(true);
-		expect(loopHasCondition("5 修好单测 然后 别用 --until")).toBe(false);
-		expect(
-			resolveSlash({ name: "loop", args: "5 --until 'make test' 修" }, ctx),
-		).toEqual({ kind: "unavailable", name: "loop", reason: "loopCondition" });
+	it("/loop 的 --while / --until 条件原样交给 Core（旧 Core 由控制面拦下）", () => {
+		const args = "5 --until 'make test' 修";
+		expect(resolveSlash({ name: "loop", args }, ctx)).toEqual({
+			kind: "rpc",
+			frame: { type: "set_loop_mode", enabled: true, args },
+		});
+		expect(startModePrompt(`/loop ${args}`)).toEqual({
+			mode: "loop",
+			prompt: args,
+		});
 	});
 });
 

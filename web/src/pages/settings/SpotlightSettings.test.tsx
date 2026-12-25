@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hasRegisteredUnsaved } from "../../lib/leave-page";
 import { readConfigDoc } from "../../lib/omp-config";
 import { agentFetch, home, resetHome } from "./agent/agent-config-mock";
-import SpotlightSettings from "./SpotlightSettings";
+import { SpotlightGroups } from "./SpotlightSettings";
 
 function setup(files: Record<string, string>, shadowed = false) {
 	resetHome(files);
@@ -40,7 +40,7 @@ function setup(files: Record<string, string>, shadowed = false) {
 	render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
-				<SpotlightSettings />
+				<SpotlightGroups />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);

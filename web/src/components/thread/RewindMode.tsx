@@ -20,7 +20,7 @@ import { isImeKeyEvent } from "../../lib/ime";
 import { showToast } from "../../state/toasts";
 import type { ToolsExpandState } from "../transcript/active-tools";
 import { Icon } from "../ui/icons";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
+import { Button, ErrorText, IconButton } from "../ui/primitives";
 import { rewindTo } from "./rewind";
 import {
 	buildRewindTargets,
@@ -668,14 +668,12 @@ export function RewindDockBar({ ctrl }: { ctrl: RewindController }): ReactNode {
 							? `${ctrl.position.at}/${ctrl.position.total}`
 							: t("rewind.noMatchesShort")}
 					</span>
-					<button
-						type="button"
+					<IconButton
+						icon="close"
+						box="xs"
+						label={t("rewind.clearFilter")}
 						onClick={ctrl.closeFilter}
-						aria-label={t("rewind.clearFilter")}
-						className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-hover hover:text-fg"
-					>
-						<Icon name="close" size={12} />
-					</button>
+					/>
 				</div>
 			)}
 
@@ -795,17 +793,14 @@ export function RewindDockBar({ ctrl }: { ctrl: RewindController }): ReactNode {
 					<Button
 						size="sm"
 						variant="primary"
+						busy={ctrl.busy}
 						disabled={!canSubmit}
 						onClick={ctrl.confirm}
 						data-testid="rewind-submit"
 					>
-						{ctrl.busy ? (
-							<Spinner size={12} />
-						) : ctrl.selectedTarget?.rewindsBefore ? (
-							t("rewind.submitEdit")
-						) : (
-							t("rewind.submitHere")
-						)}
+						{ctrl.selectedTarget?.rewindsBefore
+							? t("rewind.submitEdit")
+							: t("rewind.submitHere")}
 					</Button>
 				</div>
 			</div>

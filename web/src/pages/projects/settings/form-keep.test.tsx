@@ -16,8 +16,8 @@ import { hasRegisteredUnsaved } from "../../../lib/leave-page";
 import { kit, mount, ORYN, resetKit } from "../projects-test-kit";
 
 const page = (tab: string) => `/projects/${ORYN.id}/settings/${tab}`;
-const setup = () => screen.findByLabelText<HTMLTextAreaElement>(/^setup 脚本/);
-const resume = () => screen.getByLabelText<HTMLTextAreaElement>(/^resume 脚本/);
+const setup = () => screen.findByLabelText<HTMLTextAreaElement>(/^初始化脚本/);
+const resume = () => screen.getByLabelText<HTMLTextAreaElement>(/^唤醒脚本/);
 const save = () =>
 	screen.getAllByRole("button", { name: "保存" })[0] as HTMLElement;
 const type = (el: HTMLElement, value: string) =>
@@ -44,6 +44,24 @@ beforeEach(() => {
 afterEach(() => {
 	window.innerWidth = width;
 	vi.unstubAllGlobals();
+});
+
+it("关掉「保存没推送的代码」：只提交这一个字段，写明已有的怎么处理", async () => {
+	mount(page("environment"));
+	const toggle = await screen.findByRole("switch", {
+		name: "保存没推送的代码",
+	});
+	expect(toggle).toBeChecked();
+	expect(screen.getByTestId("keep-unpushed")).toHaveTextContent(
+		"已有的保留到你删除",
+	);
+	fireEvent.click(toggle);
+	fireEvent.click(save());
+	await waitFor(() => expect(server().keepUnpushed).toBe(false));
+	expect(kit.writes.at(-1)?.body).toEqual({
+		keepUnpushed: false,
+		ifUpdatedAt: 1,
+	});
 });
 
 describe("别处改了项目", () => {

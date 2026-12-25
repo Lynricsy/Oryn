@@ -1,5 +1,5 @@
 /**
- * 设置 → 通知与预算（M5 计划 6.3），工作台原生（D）分组列表（components/ui/workbench.tsx）。
+ * 设置 → 通知（M5 计划 6.3），工作台原生（D）分组列表（components/ui/workbench.tsx）。
  * 1. 此设备：系统通知权限、「后台推送」开关（Web Push 订阅 / 退订）、其它已订阅的浏览器。
  *    桌面壳（M6）里系统通知由壳发送：只有一句说明与「发送测试通知」，不渲染权限与推送开关；
  *    移动壳（M7）换成 `MobilePushCard`（壳注册的 UnifiedPush / FCM 推送状态）。
@@ -51,6 +51,7 @@ import {
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { kindIcon } from "../../components/notify/NotificationBell";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ActionError, DeliveryFailure } from "../../components/ui/ActionError";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, StatusDot } from "../../components/ui/data";
@@ -70,6 +71,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -96,7 +98,6 @@ import {
 	notificationsStore,
 	useNotifications,
 } from "../../state/notifications";
-import { BudgetGroup } from "./BudgetSettings";
 import MobilePushCard from "./MobilePushCard";
 
 type Kind = Schemas["NotificationChannelKind"];
@@ -352,63 +353,64 @@ function DeviceCard() {
 				</GroupList>
 				{error ? (
 					<ActionError step={error.step} error={error.error} />
-				) : subs.error ? (
-					<ActionError step="pushList" error={subs.error} />
 				) : (
 					<ActionError step="pushRemove" error={remove.error} />
 				)}
 			</Group>
-			{others.length > 0 && (
+			{(others.length > 0 || subs.error) && (
 				<Group title={t("notifySettings.device.others")}>
-					<GroupList>
-						{others.map((s) => (
-							<GroupRow
-								key={s.id}
-								icon={s.kind === "gateway" ? "phone" : "browser"}
-								title={
-									<span className="truncate" title={s.userAgent}>
-										{uaSummary(s.userAgent)}
-									</span>
-								}
-								meta={
-									<>
-										<span>
-											{t("notifySettings.device.subscribedAt", {
-												when: formatRelative(s.createdAt),
-											})}
+					<LoadError query={subs} />
+					{others.length > 0 && (
+						<GroupList>
+							{others.map((s) => (
+								<GroupRow
+									key={s.id}
+									icon={s.kind === "gateway" ? "phone" : "browser"}
+									title={
+										<span className="truncate" title={s.userAgent}>
+											{uaSummary(s.userAgent)}
 										</span>
-										{s.kind === "gateway" && (
-											<>
-												{SEP}
-												<span data-testid="push-sub-gateway">
-													{t("notifySettings.device.viaGateway", {
-														host: URL.canParse(s.endpoint)
-															? new URL(s.endpoint).host
-															: s.endpoint,
-													})}
-												</span>
-											</>
-										)}
-										{s.lastError && (
-											<>
-												{SEP}
-												<span className="text-err">{s.lastError}</span>
-											</>
-										)}
-									</>
-								}
-								trailing={
-									<Button
-										size="sm"
-										disabled={remove.isPending}
-										onClick={() => remove.mutate(s.id)}
-									>
-										{t("notifySettings.device.remove")}
-									</Button>
-								}
-							/>
-						))}
-					</GroupList>
+									}
+									meta={
+										<>
+											<span>
+												{t("notifySettings.device.subscribedAt", {
+													when: formatRelative(s.createdAt),
+												})}
+											</span>
+											{s.kind === "gateway" && (
+												<>
+													{SEP}
+													<span data-testid="push-sub-gateway">
+														{t("notifySettings.device.viaGateway", {
+															host: URL.canParse(s.endpoint)
+																? new URL(s.endpoint).host
+																: s.endpoint,
+														})}
+													</span>
+												</>
+											)}
+											{s.lastError && (
+												<>
+													{SEP}
+													<span className="text-err">{s.lastError}</span>
+												</>
+											)}
+										</>
+									}
+									trailing={
+										<Button
+											size="sm"
+											pending={remove.isPending}
+											onClick={() => remove.mutate(s.id)}
+										>
+											{t("notifySettings.device.remove")}
+										</Button>
+									}
+								/>
+							))}
+						</GroupList>
+					)}
 				</Group>
 			)}
 		</>
@@ -557,7 +559,8 @@ function ChannelDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || busy}
+						busy={busy}
+						disabled={!valid}
 					>
 						{editing ? t("common.save") : t("common.create")}
 					</Button>
@@ -588,7 +591,7 @@ function ChannelDialog({
 							// biome-ignore lint/a11y/noLabelWithoutControl: 控件是包在里面的 Checkbox（原生 input）
 							<label
 								key={ev}
-								className="inline-flex items-center gap-[7px] text-[13.5px]"
+								className="inline-flex items-center gap-[7px] text-sm/normal"
 							>
 								<Checkbox
 									checked={form.events.includes(ev)}
@@ -627,7 +630,7 @@ function ChannelDialog({
 							{t("notifySettings.config.title")}
 						</h3>
 						{editing && (
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								{t("notifySettings.config.hidden")}
 							</span>
 						)}
@@ -690,13 +693,13 @@ function ChannelDialog({
 						);
 					})}
 					{editing ? (
-						<p className="flex items-center gap-1.5 border-border border-t pt-2.5 text-[12.5px] text-muted">
+						<p className="flex items-center gap-1.5 border-border border-t pt-2.5 text-xs/normal text-muted">
 							<Icon name="lock" size={13} aria-hidden className="shrink-0" />
 							{t("notifySettings.config.note")}
 						</p>
 					) : (
 						kind === "telegram" && (
-							<p className="border-border border-t pt-2.5 text-[12.5px] text-muted">
+							<p className="border-border border-t pt-2.5 text-xs/normal text-muted">
 								{t("notifySettings.telegramHint")}
 							</p>
 						)
@@ -831,7 +834,7 @@ function FailureStatus({
 				aria-expanded={open}
 				aria-controls={open ? popId : undefined}
 				onClick={() => setOpen((v) => !v)}
-				className="-mx-1.5 -my-0.5 inline-flex min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[12.5px] text-err transition-colors duration-150 hover:bg-err/10 aria-expanded:bg-err/10"
+				className="-mx-1.5 -my-0.5 inline-flex min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-xs text-err transition-colors duration-150 hover:bg-err/10 aria-expanded:bg-err/10"
 			>
 				<StatusDot tone="err" />
 				<span className="truncate">{t("notifySettings.state.failed")}</span>
@@ -848,9 +851,7 @@ function FailureStatus({
 					className="w-72"
 					bodyClassName="flex flex-col gap-1 p-3"
 				>
-					<code className="break-all font-mono text-[12.5px] text-fg">
-						{error}
-					</code>
+					<code className="break-all font-mono text-xs text-fg">{error}</code>
 					{detail && <span className="text-muted text-xs">{detail}</span>}
 					<div className="mt-2 flex">
 						<Button
@@ -971,7 +972,7 @@ function ChannelRow({
 					<Reveal>
 						<Button
 							size="sm"
-							disabled={test.isPending}
+							pending={test.isPending}
 							onClick={() => void runTest()}
 						>
 							{t("notifySettings.test")}
@@ -1093,12 +1094,10 @@ function ChannelsCard() {
 				/>
 			}
 		>
-			{channels.isPending && <Spinner />}
-			<ErrorText error={channels.error} />
+			{channels.isPending && <Skeleton count={2} />}
+			<LoadError query={channels} />
 			{channels.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("notifySettings.noChannels")}
-				</p>
+				<EmptyPanel>{t("notifySettings.noChannels")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -1157,10 +1156,10 @@ function RecentCard() {
 	const list = recent.data?.notifications ?? [];
 	return (
 		<Group id="notify-recent" title={t("notifySettings.recent")}>
-			{recent.isPending && <Spinner />}
-			<ErrorText error={recent.error} />
+			{recent.isPending && <Skeleton count={4} />}
+			<LoadError query={recent} />
 			{recent.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("notify.empty")}</p>
+				<EmptyPanel>{t("notify.empty")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -1290,7 +1289,10 @@ function SummaryGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 				{saved?.enabled && (
@@ -1322,7 +1324,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => save({ model: null, thinkingLevel: null })}
 									>
 										{t("notifySettings.summary.modelReset")}
@@ -1332,7 +1334,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										aria-expanded={picking}
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => setPicking((v) => !v)}
 									>
 										{t("notifySettings.summary.modelChange")}
@@ -1414,7 +1416,6 @@ export default function NotificationsSettings(): ReactNode {
 			)}
 			<ChannelsCard />
 			<SummaryGroup />
-			<BudgetGroup />
 			<RecentCard />
 		</>
 	);

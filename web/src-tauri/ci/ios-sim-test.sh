@@ -116,6 +116,28 @@ check "sim_shot_retry：第一次超时、重截成功 → 成功" 'SHOT=once si
 check "重截前的超时记进 sim-shot-failures.log（第 1 次）" 'grep -q "hang-once.png 第 1 次" "$t/sim-shot-failures.log"'
 PATH=${PATH#"$t/bin-hang:"}
 
+# 6. main_idle：只看主线程，过半样本停在运行循环等事件才算空闲
+cat >"$t/idle.txt" <<'EOF'
+Call graph:
+    100 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 98 CFRunLoopRun  (in CoreFoundation)
+    + ! 90 __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x1]
+    + !   90 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1]
+    + 2 layout  (in UIKitCore)
+    100 Thread_2: worker
+    + 100 compute  (in Oryn)
+EOF
+sed -e 's/90 __CFRunLoopServiceMachPort/90 busy/' -e 's/100 compute/100 __CFRunLoopServiceMachPort/' "$t/idle.txt" >"$t/busy.txt"
+sed 's/90 __CFRunLoopServiceMachPort/90 IPC::Connection::sendSyncMessage/' "$t/idle.txt" >"$t/sync.txt"
+check "主线程在等事件 → 空闲" 'main_idle "$t/idle.txt"'
+check "主线程在忙、别的线程在等事件 → 不算空闲" '! main_idle "$t/busy.txt"'
+check "主线程卡在同步 IPC → 不算空闲" '! main_idle "$t/sync.txt"'
+check "没有主线程记录 → 不算空闲" '! main_idle /dev/null'
+
+# 7. pg_timeout：设了 PG_DUMP 时超时前留下进程组清单，退出码仍是 124
+mkdir -p "$t/dump"
+check "超时返回 124 并留下卡住的进程" 'rc=0; PG_DUMP=$t/dump pg_timeout 1 sleep 30 || rc=$?; ((rc == 124)) && grep -q "sleep 30" "$t"/dump/hang-*-ps.txt'
+
 if ((failures > 0)); then
   echo "${failures} 项失败" >&2
   exit 1

@@ -45,6 +45,10 @@ func (s *Service) Status(ctx context.Context) (apigen.OwnerMemoryStatus, error) 
 		return out, nil
 	case st.Enabled == 0:
 		out.State = apigen.OwnerMemoryStateDisabled
+		// 关闭后任务留在 Hindsight 里：读得到就告诉主人有多少条
+		if b, err := s.cfg.Memory.Bank(ctx, BankID); err == nil {
+			out.PendingTasks, out.FailedTasks = b.Tasks(ctx)
+		}
 		return out, nil
 	}
 	b, err := s.bank(ctx)
@@ -78,6 +82,7 @@ func (s *Service) fillBankStats(ctx context.Context, b *memory.Bank, out *apigen
 		return upstream("读取 bank 统计", err)
 	}
 	out.MemoryCount, out.DocumentCount = &bs.TotalNodes, &bs.TotalDocuments
+	out.PendingTasks, out.FailedTasks = b.Tasks(ctx)
 	usage := func(period string) (*apigen.MemoryUsageCounts, error) {
 		var st llmStats
 		if err := b.Call(ctx, http.MethodGet, "/llm-requests/stats?period="+url.QueryEscape(period), nil, &st); err != nil {

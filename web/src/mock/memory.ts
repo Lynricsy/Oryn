@@ -207,8 +207,19 @@ export class MockMemory {
 			candidates: this.data.candidates.length,
 			embedLocked: count > 0,
 			checkedAt: nowSec(),
+			pendingTasks: 2,
+			failedTasks: 1,
+			...(this.settings.enabled ? {} : { hold: "disabled" as const }),
 		};
 		const flag = this.flag();
+		if (flag === "secrets" && this.settings.enabled)
+			return {
+				...base,
+				state: "ok",
+				version: "1.3.2",
+				memoryCount: count,
+				hold: "secrets",
+			};
 		const forced = STATES.find((s) => s === flag);
 		const url = this.settings.hindsightUrl ?? "";
 		if (forced === "unconfigured" || !url)
