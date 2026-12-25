@@ -4,9 +4,10 @@
 
 - 原始 **509** 条：审查报告 299 条，未关的项目待办 210 条
 - 按根因去重后 **465** 条（`R-` 编号，见「根因清单」）；为便于分批，又归成 **197** 个展示分组
-- 已修：36 个根因，31 个分组（原始 41 条）
-- 要修：228 个根因，129 个分组（原始 248 条）
-- 不修：201 个根因，37 个分组（原始 220 条）
+- 已修：37 个根因，32 个分组（原始 42 条）
+- 要修：223 个根因，126 个分组（原始 242 条）
+- 先不做：5 个根因，3 个分组（原始 6 条）
+- 不修：200 个根因，36 个分组（原始 219 条）
 
 同一处改动能一起修好的算同一个根因；依据是报告和待办的描述，没有逐条读代码确认。一条原始记录里写了几件小事的，仍算一条。
 
@@ -100,6 +101,7 @@
 | 5-09 | 模型限流或没有回应时，页面长时间只有三个点，重试次数也不对 | 低 | J2-10 J2-12 F811GQ | `web/src/state/thread-reducer.ts`<br>`web/src/components/transcript/WorkingFooter.tsx` | 改 Core |
 | 5-10 | 工作线程加载工具组后，下一步仍可能用不了新工具 | 低 | EFBXGD | 见原报告 | 建议照全局助手的做法改 |
 | 5-11 | 记忆写入碰上限流，几分钟后就永久放弃，也没有重试按钮；旧版留下的几批也扣着没写 | 低 | EMS89C 2CDXCN DB1TVK | 见原报告 | 等 #476 合入 |
+| 5-12 | 控制面重启时恰好读不到登录账号，用托管登录的模型会消失，打开设置页才回来 | 中 | B1-19 | `internal/providerlogin/service.go` | 原 X-30，主人定为要修 |
 
 ### 6 首页与线程页
 
@@ -198,19 +200,25 @@
 | W-02 | 几个协调者先后派活给同一条线程，先派的收不到结果；协调者之间也不能直接说话 | 中 | K22W39 CO-01 CO-02 CO-03 CO-04 CO-05 CO-06 CO-07 CO-08 CO-09 CO-10 CO-11 CO-12 CO-13 | `internal/threads/outbox.go`<br>`internal/coord（分支 tern/space-messages）` | 草稿 #420、#425；CO 各条在分支里已改，差第三轮复核 |
 | W-03 | 控制面重启时，GitHub 事件、子线程结果这类自动消息可能丢失或执行两遍 | 中 | PW80JJ KRCM6N TAFWH9 321H5A 7JYK14 ZY0YWD B1-17 | `internal/threads/waiting.go`<br>`internal/threads/service.go`<br>`internal/threads/swaphold.go`<br>`internal/github/listen.go`<br>`internal/coord/item_mail.go`<br>`internal/coord/reports.go` | 草稿 #473，建议按已定的小范围做，不再扩大 |
 
-### 单独立项
+### 单独立项（主人已定：做）
+
+| 序号 | 用户看到的问题 | 程度 | 来源 | 涉及文件 | 说明 |
+|---|---|---|---|---|---|
+| N-02 | 设置页重新分类：同一个助手有两个设置页、一组 14 项混着四类东西、保存方式有四种 | 中 | F3-05 F3-06 F3-07 F3-12 F3-16 F3-20 F3-26 F3-27 | `web/src/pages/settings/AssistantSettings.tsx`<br>`web/src/lib/context-menu/registry.ts`<br>`web/src/pages/settings/registry.ts`<br>`web/src/tool-render/registry.ts`<br>`web/src/pages/settings/BrowserProfilesSettings.tsx`<br>`web/src/pages/settings/OnePasswordSettings.tsx`<br>`web/src/pages/projects/settings/SecretsTab.tsx`<br>`web/src/pages/settings/SecretsSettings.tsx` 等 | 审查线程已有目标结构 |
+| N-04 | 输入框下的 7 个无文字图标重新整理 | 中 | F2-16 | `web/src/components/composer/Composer.tsx`<br>`web/src/components/thread/ModeBar.tsx` |  |
+| N-05 | 在线程里查找文字 | 低 | F1-13 | `web/src/components/palette/CommandPalette.tsx`<br>`web/src/components/transcript/Transcript.tsx` |  |
+| N-06 | 每个 Bot 单独选模型 | 低 | F3-04 | `schema/openapi.yaml`<br>`web/src/pages/settings/BotsSettings.tsx` |  |
+| N-08 | 回答提问时也能插入密钥 | 低 | 69ETQ1 | `web/src/components/thread/UiRequestCard.tsx`<br>`web/src/components/thread/AskBody.tsx`<br>`web/src/components/thread/AskFormView.tsx`<br>`internal/threads/agent.go`<br>`docs/protocol.md` | 主人提出过 |
+
+## 先不做
+
+主人定的：确实是问题或需求，但这一轮不做。
 
 | 序号 | 用户看到的问题 | 程度 | 来源 | 涉及文件 | 说明 |
 |---|---|---|---|---|---|
 | N-01 | 在界面里接模型和 MCP，不用手写配置文件 | 高 | F3-01 F3-08 F3-22 | `web/src/pages/settings/AgentConfigSettings.tsx`<br>`web/src/pages/settings/ProviderLoginsSettings.tsx`<br>`web/src/pages/settings/McpServersSettings.tsx`<br>`internal/config/config.go`<br>`web/src/lib/omp-config.ts` |  |
-| N-02 | 设置页重新分类：同一个助手有两个设置页、一组 14 项混着四类东西、保存方式有四种 | 中 | F3-05 F3-06 F3-07 F3-12 F3-16 F3-20 F3-26 F3-27 | `web/src/pages/settings/AssistantSettings.tsx`<br>`web/src/lib/context-menu/registry.ts`<br>`web/src/pages/settings/registry.ts`<br>`web/src/tool-render/registry.ts`<br>`web/src/pages/settings/BrowserProfilesSettings.tsx`<br>`web/src/pages/settings/OnePasswordSettings.tsx`<br>`web/src/pages/projects/settings/SecretsTab.tsx`<br>`web/src/pages/settings/SecretsSettings.tsx` 等 | 审查线程已有目标结构 |
-| N-03 | 退回、重新生成时把文件也还原到那一刻；至少先写明现在不会还原 | 中 | J1-14 B2-23 | `web/src/components/thread/RewindMode.tsx`<br>`web/src/components/transcript/MessageView.tsx`<br>`internal/orbdrt/assets/oryn-orb.ts`<br>`internal/orbdrt/turnsnap.go`<br>`internal/orbdrt/turnstore.go`<br>`schema/openapi.yaml`<br>`web/src/components/changes/turn-snapshot.ts` |  |
-| N-04 | 输入框下的 7 个无文字图标重新整理 | 中 | F2-16 | `web/src/components/composer/Composer.tsx`<br>`web/src/components/thread/ModeBar.tsx` |  |
-| N-05 | 在线程里查找文字 | 低 | F1-13 | `web/src/components/palette/CommandPalette.tsx`<br>`web/src/components/transcript/Transcript.tsx` |  |
-| N-06 | 每个 Bot 单独选模型 | 低 | F3-04 | `schema/openapi.yaml`<br>`web/src/pages/settings/BotsSettings.tsx` |  |
+| N-03 | 退回、重新生成时把文件也还原到那一刻 | 中 | J1-14 B2-23 | `web/src/components/thread/RewindMode.tsx`<br>`web/src/components/transcript/MessageView.tsx`<br>`internal/orbdrt/assets/oryn-orb.ts`<br>`internal/orbdrt/turnsnap.go`<br>`internal/orbdrt/turnstore.go`<br>`schema/openapi.yaml`<br>`web/src/components/changes/turn-snapshot.ts` | 页面说明也不加 |
 | N-07 | 通知免打扰时段；手机和浏览器推送可选类型 | 低 | F3-21 | `web/src/pages/settings/NotificationsSettings.tsx` |  |
-| N-08 | 回答提问时也能插入密钥 | 低 | 69ETQ1 | `web/src/components/thread/UiRequestCard.tsx`<br>`web/src/components/thread/AskBody.tsx`<br>`web/src/components/thread/AskFormView.tsx`<br>`internal/threads/agent.go`<br>`docs/protocol.md` | 主人提出过 |
-| N-09 | 「上下文显示问题」：待办里只有这几个字 | 低 | 6A71NQ | 见原报告 | 要主人说明 |
 
 ## 不修
 
@@ -245,7 +253,6 @@
 | X-27 | 命令行和 Telegram 的提示不够清楚，取回后不更正 | 内容都在网页里，不丢 | 需求小或没人用到 | ADMADQ X46099 HR45WT Q4PEM6 B4AFJ0 X5JM09 G66FZG 5771YC 9ATFZ5 B72SSG |
 | X-28 | 零散小功能：文件树搜未展开目录、托盘菜单、触屏终端搜索、排队区单条撤回、部分成功的编辑卡片等 | 有替代办法 | 需求小或没人用到 | N0RG3W DA0E1V 0A1ZRY P7NH6V 5VWK7T PCY9XN 00893G |
 | X-29 | 用 Google 模型时界面工具参数过大；记忆模型刷新超时；归档项目不停记忆 | 少见，或已在页面写明 | 需求小或没人用到 | RCXKNS 9C92RM 2SSFNF |
-| X-30 | 控制面重启时恰好读不到登录账号，用托管登录的模型会消失，打开设置页才回来 | 要重启时正好超时；不修清单里最值得挑回来的一条 | 极端情况 | B1-19 |
 | X-31 | 两轮交接的一瞬间停止按钮挪位 | 不会停错，窗口极短 | 极端情况 | NYA4CP CZJQFR |
 | X-32 | 两台设备同时回答同一提问；线程在别处被删后这边还能写 | 一个人用很少遇到 | 极端情况 | J2-04 J2-05 |
 | X-33 | 安全加固类，细节见来源线程或项目待办 | 按主人定的标准不做过严加固 | 过严的安全加固 | B3b-12 |
@@ -289,6 +296,7 @@
 | D-29 | 关掉单个项目的记忆后仍外发 | #461 | X46G3M |  |
 | D-30 | 发送后紧接着打的字丢失 | #475（修复中） | 74EN9V |  |
 | D-31 | 同一个人连发几条乱序执行 | 连发乱序（修复中） | KNKEDS B1CJAF | 小办法在修；#463 草稿不再继续 |
+| D-32 | 「上下文显示问题」 | 未查 PR | 6A71NQ | 主人说已经做过；待办已勾选 |
 
 ## 根因清单
 
@@ -312,7 +320,7 @@
 | R-016 | 不修 | X-02 | 每次线程小变化都重查整份线程摘要，且持有线程锁 | B1-16 |
 | R-017 | 要修 | W-03 | 回报和事项通知约 15 分钟投不出去就永久放弃 | B1-17 |
 | R-018 | 要修 | 11-04 | 初始化后第一眼是「允许助手联网？」，选「暂不允许」后每次打开页面都再问 | J1-10 B1-18 |
-| R-019 | 不修 | X-30 | 控制面启动时读托管登录账号失败一次，这些供应商就整体消失，要打开设置页才恢复 | B1-19 |
+| R-019 | 要修 | 5-12 | 控制面启动时读托管登录账号失败一次，这些供应商就整体消失，要打开设置页才恢复 | B1-19 |
 | R-020 | 不修 | X-01 | 读盘失败被当成「文件或记录不存在」 | B1-20 |
 | R-021 | 不修 | X-02 | 环境重连一次查库约 75 次，同一行读了 13 遍 | B1-21 |
 | R-022 | 不修 | X-03 | 回合还在跑时另一条消息被拒，线程误报「空闲」并标未读 | B2-01 |
@@ -337,7 +345,7 @@
 | R-041 | 不修 | X-21 | 回合结束帧若不带消息，失败会被记成「完成」 | B2-20 |
 | R-042 | 不修 | X-03 | 崩溃后的「出错」和待续跑只记在内存，控制面一重启就变成空闲 | B2-21 5E3XYW |
 | R-043 | 要修 | 3-07 | 每条消息最多 20 个附件，超出的直接不收 | F2-24 B2-22 |
-| R-044 | 要修 | N-03 | 回退、编辑重发、重新生成都不还原文件，界面也不说 | J1-14 B2-23 |
+| R-044 | 先不做 | N-03 | 回退、编辑重发、重新生成都不还原文件，界面也不说 | J1-14 B2-23 |
 | R-045 | 不修 | X-01 | 换模型后写库失败一次，重启又回到旧模型 | B2-24 |
 | R-046 | 不修 | X-21 | 关键路径缺测试，上面的问题因此没被发现 | B2-25 |
 | R-047 | 不修 | X-21 | 回合状态散在多个字段和文件，每加一条路径就容易漏改 | B2-26 |
@@ -479,14 +487,14 @@
 | R-183 | 要修 | 3-12 | 选区快捷动作最多 12 个 | F2-26 |
 | R-184 | 不修 | X-23 | 输入以 `!`、`$`、`?`、`->` 开头时不提示会怎样处理；首页又完全不认这些前缀 | F2-27 |
 | R-185 | 要修 | 8-10 | 文档写着“首页新建输入框不同步”，实际早已同步 | F2-28 |
-| R-186 | 要修 | N-01 | 用 API Key 或兼容接口接模型，只能手写 `models.yml` | F3-01 |
+| R-186 | 先不做 | N-01 | 用 API Key 或兼容接口接模型，只能手写 `models.yml` | F3-01 |
 | R-187 | 要修 | 9-02 | 「日上限」「月上限」不限制任何东西，设了以后默认连提醒也没有 | F3-02 AYY2XP |
 | R-188 | 要修 | 9-03 | 「全局助手」页的设置对所有 Bot 生效，页面没有说 | F3-03 |
 | R-189 | 要修 | N-06 | 专职 Bot 不能单独选模型 | F3-04 |
 | R-190 | 要修 | N-02 | 同一个全局助手有两个设置页 | F3-05 |
 | R-191 | 要修 | N-02 | 「助手与 Agent」一组 14 项，混了四类东西 | F3-06 |
 | R-192 | 要修 | N-02 | 让 Bot 登录网站：入口分在三处，建完登录态没有下一步 | F3-07 |
-| R-193 | 要修 | N-01 | MCP 页不能添加服务器，只能手写 `mcp.json` | F3-08 |
+| R-193 | 先不做 | N-01 | MCP 页不能添加服务器，只能手写 `mcp.json` | F3-08 |
 | R-194 | 要修 | 9-09 | 进入靠后的分区时，左侧导航不会滚到当前项 | F3-09 |
 | R-195 | 要修 | 9-06 | 设置搜索漏掉大量内容，也不支持键盘直达 | F3-10 |
 | R-196 | 要修 | 9-06 | 命令面板搜不到具体设置，两处搜索都搜不到项目设置 | F3-11 |
@@ -498,8 +506,8 @@
 | R-202 | 要修 | 2-02 | 读取失败时，自动化页同时说「还没有定时任务」「还没有操作记录」 | F3-18 |
 | R-203 | 要修 | 11-09 | 新实例第一次配模型就提示「2 个会话需重启」，说明还对不上 | F3-19 |
 | R-204 | 要修 | N-02 | 设置、运行记录和数据管理堆在同一页，单页最长近 6000px | F3-20 |
-| R-205 | 要修 | N-07 | 没有免打扰时段；浏览器和手机推送不能选「什么事才通知我」 | F3-21 |
-| R-206 | 要修 | N-01 | 几项界面已经提到的配置，只能改文件 | F3-22 |
+| R-205 | 先不做 | N-07 | 没有免打扰时段；浏览器和手机推送不能选「什么事才通知我」 | F3-21 |
+| R-206 | 先不做 | N-01 | 几项界面已经提到的配置，只能改文件 | F3-22 |
 | R-207 | 要修 | 1-07 | 字段说明被截断，触屏上没有办法看全 | F3-24 |
 | R-208 | 要修 | 9-08 | 「控制面」页把 0 用成七种意思 | F3-25 |
 | R-209 | 要修 | N-02 | 项目设置和全局设置是两套界面语言 | F3-26 |
@@ -642,7 +650,7 @@
 | R-346 | 不修 | X-09 | 同一个全新 HOME 里几个 omp 同时首次启动，可能互相锁住 agent.db 而退出。实测 2026-12-23，真实 omp 19.… | AFGTZ6 ACVVZ9 1YH54K N5ZNKH |
 | R-347 | 不修 | X-15 | Core（上游问题，oryn-core packages/coding-agent/src/exec/direnv.ts 的 loadSta… | 6S2276 |
 | R-348 | 要修 | 3-05 | 停止后的界面说明：消息已经进了主对话、模型还没开口就点停止时，界面只在消息下面显示「已中断」，没有说明这条会在下一轮被模型读到。/btw 旁… | VXE94H |
-| R-349 | 要修 | N-09 | 上下文显示问题 | 6A71NQ |
+| R-349 | 已修 | D-32 | 上下文显示问题 | 6A71NQ |
 | R-350 | 不修 | X-34 | 项目设置里只勾选、不写字（不可信凭据那张卡）时，刷新也会问「有没保存的内容」，与「只勾选不问」的约定不符（UntrustedCredenti… | SMY128 |
 | R-351 | 不修 | X-34 | 已停在某条 Space 聊天 / 助手对话页时，从命令面板的对话内容结果点同一对话里较近（已加载）的消息：先定位到，随后又被拉回最底部（疑似… | C81D1Z |
 | R-352 | 不修 | X-10 | artifact 评论：新评论已写进服务端但应答丢失时，评论框仍当作没发出，重发会多出一条相同的评论。步骤：写评论 → 提交时让服务端收下、… | ZC7VC6 |
@@ -782,7 +790,7 @@
 | B1-16 | R-016 | 不修 | X-02 | 每次线程小变化都重查整份线程摘要，且持有线程锁 | `internal/threads/convert.go`<br>`internal/threads/service.go` | 未核 |
 | B1-17 | R-017 | 要修 | W-03 | 回报和事项通知约 15 分钟投不出去就永久放弃 | `internal/coord/item_mail.go`<br>`internal/coord/reports.go` | 文件自审查后没改过 |
 | B1-18 | R-018 | 要修 | 11-04 | 助手联网有两道开关，拒绝不会被记住，关掉后仍可能联网 | `docs/app-store.md`<br>`docs/deploy.md`<br>`internal/aiconsent/aiconsent.go`<br>`internal/coord/settings.go`<br>`internal/egress/web.go` 等 | 未核 |
-| B1-19 | R-019 | 不修 | X-30 | 控制面启动时读托管登录账号失败一次，这些供应商就整体消失，要打开设置页才恢复 | `internal/providerlogin/service.go` | 看过当前代码 |
+| B1-19 | R-019 | 要修 | 5-12 | 控制面启动时读托管登录账号失败一次，这些供应商就整体消失，要打开设置页才恢复 | `internal/providerlogin/service.go` | 看过当前代码 |
 | B1-20 | R-020 | 不修 | X-01 | 读盘失败被当成「文件或记录不存在」 | `internal/api/blobs.go`<br>`internal/attachments/attachments.go`<br>`internal/share/public.go`<br>`internal/api/artifacts.go`<br>`internal/repos/hosted.go` 等 | 未核 |
 | B1-21 | R-021 | 不修 | X-02 | 环境重连一次查库约 75 次，同一行读了 13 遍 | `internal/orbs/link.go`<br>`internal/orbs/service.go` | 未核 |
 | B2-01 | R-022 | 不修 | X-03 | 回合还在跑时另一条消息被拒，线程误报「空闲」并标未读 | `internal/threads/agent.go` | 未核 |
@@ -807,7 +815,7 @@
 | B2-20 | R-041 | 不修 | X-21 | 回合结束帧若不带消息，失败会被记成「完成」 | `internal/threads/turns.go` | 文件自审查后没改过 |
 | B2-21 | R-042 | 不修 | X-03 | 崩溃后的「出错」和待续跑只记在内存，控制面一重启就变成空闲 | `internal/threads/crashresume.go`<br>`internal/threads/service.go` | 未核 |
 | B2-22 | R-043 | 要修 | 3-07 | 每条消息最多 20 个附件，找不到依据 | `docs/desktop.md`<br>`docs/mobile.md`<br>`internal/attachments/attachments.go`<br>`internal/threads/agent.go`<br>`web/src/lib/attachments.ts` | 未核 |
-| B2-23 | R-044 | 要修 | N-03 | J1-14 可行性：能做「逐文件还原」，但现有快照分不清是谁改的 | `internal/orbdrt/assets/oryn-orb.ts`<br>`internal/orbdrt/turnsnap.go`<br>`internal/orbdrt/turnstore.go`<br>`schema/openapi.yaml`<br>`web/src/components/changes/turn-snapshot.ts` 等 | 未核 |
+| B2-23 | R-044 | 先不做 | N-03 | J1-14 可行性：能做「逐文件还原」，但现有快照分不清是谁改的 | `internal/orbdrt/assets/oryn-orb.ts`<br>`internal/orbdrt/turnsnap.go`<br>`internal/orbdrt/turnstore.go`<br>`schema/openapi.yaml`<br>`web/src/components/changes/turn-snapshot.ts` 等 | 未核 |
 | B2-24 | R-045 | 不修 | X-01 | 换模型后写库失败一次，重启又回到旧模型 | `internal/threads/agent.go` | 看过当前代码 |
 | B2-25 | R-046 | 不修 | X-21 | 关键路径缺测试，上面的问题因此没被发现 | 见原报告 | 未核 |
 | B2-26 | R-047 | 不修 | X-21 | 回合状态散在多个字段和文件，每加一条路径就容易漏改 | `internal/artifacts/live.go`<br>`internal/threads/live.go`<br>`internal/threads/turns.go`<br>`internal/threads/agent.go` | 未核 |
@@ -952,14 +960,14 @@
 | F2-27 | R-184 | 不修 | X-23 | 输入以 `!`、`$`、`?`、`->` 开头时不提示会怎样处理；首页又完全不认这些前缀 | `web/src/components/composer/Composer.tsx`<br>`web/src/lib/composer.ts` | 未核 |
 | F2-28 | R-185 | 要修 | 8-10 | 文档写着“首页新建输入框不同步”，实际早已同步 | `docs/features.md` | 未核 |
 | F2-29 | R-057 | 已修 | D-11 | 环境或 agent 启动失败时，只给一段英文原文和「重试」 | `web/src/components/thread/EnvBanner.tsx` | 看过当前代码 |
-| F3-01 | R-186 | 要修 | N-01 | 用 API Key 或兼容接口接模型，只能手写 `models.yml` | `web/src/pages/settings/AgentConfigSettings.tsx`<br>`web/src/pages/settings/ProviderLoginsSettings.tsx` | 文件自审查后没改过 |
+| F3-01 | R-186 | 先不做 | N-01 | 用 API Key 或兼容接口接模型，只能手写 `models.yml` | `web/src/pages/settings/AgentConfigSettings.tsx`<br>`web/src/pages/settings/ProviderLoginsSettings.tsx` | 文件自审查后没改过 |
 | F3-02 | R-187 | 要修 | 9-02 | 「日上限」「月上限」不限制任何东西，设了以后默认连提醒也没有 | `web/src/pages/settings/BudgetSettings.tsx` | 文件自审查后没改过 |
 | F3-03 | R-188 | 要修 | 9-03 | 「全局助手」页的设置对所有 Bot 生效，页面没有说 | `internal/coord/profile.go`<br>`internal/coord/settings.go`<br>`web/src/pages/settings/AssistantSettings.tsx` | 未核 |
 | F3-04 | R-189 | 要修 | N-06 | 专职 Bot 不能单独选模型 | `schema/openapi.yaml`<br>`web/src/pages/settings/BotsSettings.tsx` | 未核 |
 | F3-05 | R-190 | 要修 | N-02 | 同一个全局助手有两个设置页 | `web/src/pages/settings/AssistantSettings.tsx` | 文件自审查后没改过 |
 | F3-06 | R-191 | 要修 | N-02 | 「助手与 Agent」一组 14 项，混了四类东西 | `web/src/lib/context-menu/registry.ts`<br>`web/src/pages/settings/registry.ts`<br>`web/src/tool-render/registry.ts` | 文件自审查后没改过 |
 | F3-07 | R-192 | 要修 | N-02 | 让 Bot 登录网站：入口分在三处，建完登录态没有下一步 | `web/src/pages/settings/BrowserProfilesSettings.tsx`<br>`web/src/pages/settings/OnePasswordSettings.tsx` | 文件自审查后没改过 |
-| F3-08 | R-193 | 要修 | N-01 | MCP 页不能添加服务器，只能手写 `mcp.json` | `web/src/pages/settings/McpServersSettings.tsx` | 文件自审查后没改过 |
+| F3-08 | R-193 | 先不做 | N-01 | MCP 页不能添加服务器，只能手写 `mcp.json` | `web/src/pages/settings/McpServersSettings.tsx` | 文件自审查后没改过 |
 | F3-09 | R-194 | 要修 | 9-09 | 进入靠后的分区时，左侧导航不会滚到当前项 | `web/src/pages/SettingsPage.tsx`<br>`web/src/pages/settings/SettingsNav.tsx` | 文件自审查后没改过 |
 | F3-10 | R-195 | 要修 | 9-06 | 设置搜索漏掉大量内容，也不支持键盘直达 | `web/src/lib/settings-index.ts`<br>`web/src/pages/settings/SettingsNav.tsx` | 文件自审查后没改过 |
 | F3-11 | R-196 | 要修 | 9-06 | 命令面板搜不到具体设置，两处搜索都搜不到项目设置 | `web/src/components/palette/CommandPalette.tsx` | 文件自审查后没改过 |
@@ -972,8 +980,8 @@
 | F3-18 | R-202 | 要修 | 2-02 | 读取失败时，自动化页同时说「还没有定时任务」「还没有操作记录」 | `web/src/pages/settings/AutomationsSettings.tsx` | 文件自审查后没改过 |
 | F3-19 | R-203 | 要修 | 11-09 | 新实例第一次配模型就提示「2 个会话需重启」，说明还对不上 | `internal/threads/apply.go`<br>`web/src/components/settings/ApplyStatusBanner.tsx` | 文件自审查后没改过 |
 | F3-20 | R-204 | 要修 | N-02 | 设置、运行记录和数据管理堆在同一页，单页最长近 6000px | `web/src/pages/settings/AssistantSettings.tsx`<br>`web/src/pages/settings/BotsSettings.tsx`<br>`web/src/pages/settings/GateSettings.tsx`<br>`web/src/pages/settings/InputSettings.tsx`<br>`web/src/pages/settings/agent/MemoryPage.tsx` | 文件自审查后没改过 |
-| F3-21 | R-205 | 要修 | N-07 | 没有免打扰时段；浏览器和手机推送不能选「什么事才通知我」 | `web/src/pages/settings/NotificationsSettings.tsx` | 文件自审查后没改过 |
-| F3-22 | R-206 | 要修 | N-01 | 几项界面已经提到的配置，只能改文件 | `internal/config/config.go`<br>`web/src/lib/omp-config.ts` | 文件自审查后没改过 |
+| F3-21 | R-205 | 先不做 | N-07 | 没有免打扰时段；浏览器和手机推送不能选「什么事才通知我」 | `web/src/pages/settings/NotificationsSettings.tsx` | 文件自审查后没改过 |
+| F3-22 | R-206 | 先不做 | N-01 | 几项界面已经提到的配置，只能改文件 | `internal/config/config.go`<br>`web/src/lib/omp-config.ts` | 文件自审查后没改过 |
 | F3-23 | R-085 | 要修 | 1-02 | 浅色主题下，警告、成功等标签和提示文字对比度不足 | `web/src/components/ui/data.tsx` | 文件自审查后没改过 |
 | F3-24 | R-207 | 要修 | 1-07 | 字段说明被截断，触屏上没有办法看全 | `web/src/components/ui/workbench.tsx` | 文件自审查后没改过 |
 | F3-25 | R-208 | 要修 | 9-08 | 「控制面」页把 0 用成七种意思 | `web/src/pages/settings/ServerSettings.tsx` | 未核 |
@@ -1005,7 +1013,7 @@
 | J1-11 | R-230 | 已修 | D-18 | 环境还在准备时再发消息，第一轮一开始就全部报错退回 | `internal/threads/agent.go`<br>`web/src/components/composer/Composer.tsx` | 按 PR 对照 |
 | J1-12 | R-034 | 要修 | 5-02 | 「共用当前 orb」分叉后，整段对话出现两遍，中间夹一段内部路径 | `internal/threads/threads.go` | 看过当前代码 |
 | J1-13 | R-061 | 不修 | X-20 | 「连环境一起分叉」后 agent 起不来，点重试也没用 | `internal/threads/agent.go` | 未核 |
-| J1-14 | R-044 | 要修 | N-03 | 回退、编辑重发、重新生成都不还原文件，界面也不说 | `web/src/components/thread/RewindMode.tsx`<br>`web/src/components/transcript/MessageView.tsx` | 文件自审查后没改过 |
+| J1-14 | R-044 | 先不做 | N-03 | 回退、编辑重发、重新生成都不还原文件，界面也不说 | `web/src/components/thread/RewindMode.tsx`<br>`web/src/components/transcript/MessageView.tsx` | 文件自审查后没改过 |
 | J1-15 | R-231 | 要修 | 7-01 | 提问卡上的「取消」会结束整轮，界面没有说明 | `web/src/components/thread/AskFormView.tsx`<br>`web/src/components/thread/UiRequestCard.tsx` | 未核 |
 | J1-16 | R-232 | 要修 | 6-09 | 「改动」面板常常看不到真正的改动 | `web/src/components/changes/RunReview.tsx`<br>`web/src/i18n/locales/zh-CN.json` | 未核 |
 | J1-17 | R-233 | 要修 | 7-04 | 标题没生成时，所有线程都叫「未命名线程」，侧栏、收件箱、通知里分不清 | `web/src/components/layout/ThreadsPane.tsx`<br>`web/src/components/layout/hover-card/cards.tsx`<br>`web/src/components/palette/CommandPalette.tsx`<br>`web/src/pages/InboxPage.tsx` | 文件自审查后没改过 |
@@ -1131,7 +1139,7 @@
 | AFGTZ6 | R-346 | 不修 | X-09 | 同一个全新 HOME 里几个 omp 同时首次启动，可能互相锁住 agent.db 而退出。实测 2026-12-23，真实 omp 19.… | 见原报告 | 未核 |
 | 6S2276 | R-347 | 不修 | X-15 | Core（上游问题，oryn-core packages/coding-agent/src/exec/direnv.ts 的 loadSta… | 见原报告 | 未核 |
 | VXE94H | R-348 | 要修 | 3-05 | 停止后的界面说明：消息已经进了主对话、模型还没开口就点停止时，界面只在消息下面显示「已中断」，没有说明这条会在下一轮被模型读到。/btw 旁… | `web/src/components/transcript/MessageView.tsx` | 未核 |
-| 6A71NQ | R-349 | 要修 | N-09 | 上下文显示问题 | 见原报告 | 未核 |
+| 6A71NQ | R-349 | 已修 | D-32 | 上下文显示问题 | 见原报告 | 未核 |
 | SMY128 | R-350 | 不修 | X-34 | 项目设置里只勾选、不写字（不可信凭据那张卡）时，刷新也会问「有没保存的内容」，与「只勾选不问」的约定不符（UntrustedCredenti… | `web/src/pages/projects/settings/UntrustedCredentialsCard.tsx` | 未核 |
 | C81D1Z | R-351 | 不修 | X-34 | 已停在某条 Space 聊天 / 助手对话页时，从命令面板的对话内容结果点同一对话里较近（已加载）的消息：先定位到，随后又被拉回最底部（疑似… | 见原报告 | 未核 |
 | ZC7VC6 | R-352 | 不修 | X-10 | artifact 评论：新评论已写进服务端但应答丢失时，评论框仍当作没发出，重发会多出一条相同的评论。步骤：写评论 → 提交时让服务端收下、… | `web/src/components/artifacts/ArtifactViewer.tsx`<br>`web/src/components/artifacts/CommentsPanel.tsx` | 未核 |
