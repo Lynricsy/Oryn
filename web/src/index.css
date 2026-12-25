@@ -515,10 +515,13 @@ main.pt-safe[data-safe-bleed] {
 	@media (pointer: coarse) {
 		.tap {
 			position: relative;
+			isolation: isolate;
 		}
+		/* 压在内容下面：里面的文字、链接照常点得到 */
 		.tap::after {
 			content: "";
 			position: absolute;
+			z-index: -1;
 			inset-block: min(0px, (100% - 40px) / 2);
 			inset-inline: var(--tap-x, min(-4px, (100% - 32px) / 2));
 		}
