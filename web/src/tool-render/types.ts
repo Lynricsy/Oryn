@@ -111,10 +111,12 @@ export interface ToolRenderHost {
 	/** 在当前线程的右面板里打开一个 artifact（转录里的 artifact 卡片）；只读的分享页不提供。 */
 	openArtifact?(id: string): void;
 	/**
-	 * 当前线程 orb 上某个文件的地址（`desktop_record` 卡片内嵌播放录像）。orb 已删除时返回 null；
-	 * 只读的分享页不提供，卡片只显示路径。
+	 * 当前线程 orb 上某个文件的地址（没有存档的录像从这里放）。orb 已删除时返回 null；
+	 * 只读的分享页不提供。
 	 */
 	orbFileUrl?(path: string): string | null;
+	/** 这次调用的结果里某个文件存在控制面上的快照地址（`Entry.embeds`，录屏的录像）；没有存档时 null。分享页也提供。 */
+	snapshotUrl?(path: string): string | null;
 	/**
 	 * 把这次调用所在会话的 `local://` 地址解析成 orb 上的路径（`~/…`，可交给 `orbFileUrl`）；不是 `local://`、
 	 * 不知道所属会话时 null。只读的分享页不提供。

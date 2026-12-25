@@ -5652,7 +5652,7 @@
 			"stoppedByLimit": "The recording hit the 10-minute limit and stopped automatically",
 			"stoppedByError": "The recording stopped on an error (for example, the desktop resolution changed); the video only covers what came before",
 			"stoppedByControl": "The recording stopped automatically before someone took over the desktop, so it doesn't interfere with manual input",
-			"storedInOrb": "The video is stored in the thread's environment and is deleted along with it",
+			"notSaved": "This recording wasn't saved. The video exists only in the thread's environment, so it can't be played here",
 			"video": "Desktop recording",
 			"loadFailed": "Couldn't load the video: the environment may have been deleted, or the file cleaned up",
 			"openInFiles": "Open in Files"

@@ -3,24 +3,21 @@
  * 参数 `{action: "start" | "stop"}`。start 的 details 是 `{path}`，头部是带录制红点的「开始录制桌面」，输出段一行回执；
  * stop 的 details 是 `{recording: DesktopRecording, libraryFileId?}`：视频不超过传输上限时存进文件库，
  * 才带 `libraryFileId`。出错时 isError（`already_recording | not_recording | not_ready | control_user`），同 desktop_record。
- * 有 `libraryFileId` 且宿主给了 `libraryFileUrl` 时放映框内嵌 `<video>` 播放文件库里的那份；否则（超过上限没存、分享页）
- * 放映框里只给说明，引导去电脑的「文件」页签，下面是电脑上的路径。展示部件与 `desktop_record` 共用。
+ * 有 `libraryFileId` 且宿主给了 `libraryFileUrl` 时播放文件库里的那份；否则（超过上限没存、分享页）只给说明，
+ * 引导去电脑的「文件」页签。录像卡片与 `desktop_record` 共用。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArgsTree } from "../generic";
-import { Note, PathText } from "../parts";
+import { PathText } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";
 import { detailsRecord, resultTextOf, str } from "../util";
 import {
 	type DesktopRecordingCard,
 	parseRecording,
 	RecordErrorResult,
-	RecordFacts,
-	RecordingVideo,
+	RecordingCard,
 	RecordMeta,
-	RecordNotes,
-	RecordPoster,
 	RecordStarted,
 	RecordSummary,
 } from "./desktop-record";
@@ -55,7 +52,11 @@ function Meta({ result }: ToolRenderProps): ReactNode {
 	return <RecordMeta rec={computerRecordingOf(result)?.rec ?? null} />;
 }
 
-function Result({ args, result, host }: ToolRenderProps): ReactNode {
+export function ComputerRecordResult({
+	args,
+	result,
+	host,
+}: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	if (!result) return null;
 	if (result.isError) return <RecordErrorResult result={result} />;
@@ -70,27 +71,15 @@ function Result({ args, result, host }: ToolRenderProps): ReactNode {
 			/>
 		);
 	}
-	const src =
-		card.libraryFileId && host?.libraryFileUrl
-			? host.libraryFileUrl(card.libraryFileId)
-			: null;
+	const url = card.libraryFileId && host?.libraryFileUrl?.(card.libraryFileId);
 	return (
-		<>
-			<RecordNotes rec={card.rec} />
-			{src ? (
-				<RecordingVideo
-					key={src}
-					src={src}
-					rec={card.rec}
-					failed={
-						<Note tone="err">{t("toolRender.computerRecord.loadFailed")}</Note>
-					}
-				/>
-			) : (
-				<RecordPoster>{t("toolRender.computerRecord.onComputer")}</RecordPoster>
-			)}
-			<RecordFacts rec={card.rec} />
-		</>
+		<RecordingCard
+			rec={card.rec}
+			args={args}
+			sources={url ? [{ url, preload: "metadata" }] : []}
+			missing={t("toolRender.computerRecord.onComputer")}
+			failed={t("toolRender.computerRecord.loadFailed")}
+		/>
 	);
 }
 
@@ -98,5 +87,5 @@ export const computerRecordRenderer: ToolRenderer = {
 	Summary,
 	Meta,
 	Input: ArgsTree,
-	Result,
+	Result: ComputerRecordResult,
 };

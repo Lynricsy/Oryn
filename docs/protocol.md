@@ -1014,7 +1014,7 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 - **参数与保留**：每台 orb 同时最多一个录制；ffmpeg `x11grab` 录 `:1`（15 fps，`libx264 -preset veryfast -crf 28 -pix_fmt yuv420p -movflags +faststart`，宽高取开始时的根窗口偶数尺寸，缺省 1280×800），单次上限 10 分钟（`stoppedBy="limit"`），`$HOME/recordings/` 只保留最新 20 个录制文件；停止时往 stdin 写 `q` 等待至多 10s 收尾，超时对进程组 `SIGKILL` 并置 `truncated=true`。显示失效或 ffmpeg 异常退出记 `stoppedBy="error"`。M45 起录制器按屏：每块屏同时最多一个，本机路由带 `?screen=`，非 `main` 屏的文件在 `$HOME/recordings/<屏幕 id>/`，各保留 20 个，见「M45」。
 - **人工输入前停录**：录制进行中若控制状态进入 `user`、`ask` 或从 `agent` 变回 `idle`，orbd 先在锁外以 `stoppedBy="control"` 结束录制并等 ffmpeg 退出，再按原顺序上报新控制状态，保证网页放开人工输入前录制已停；`user` 与 `ask` 状态下拒绝 `start`（`control_user`）。唯一的例外是 M47 的演示录制：主人在控制面的演示入口主动开始，只在主人持有这块屏时录，接管不结束它，见「M47」的「演示模式」。
 - **错误码**（本机路由 HTTP 409，sock 同名 `code`）：`already_recording`（已在录制）、`not_recording`（未在录制且无待取走结果）、`not_ready`（显示未就绪）、`control_user`（控制状态为 `user` 或 `ask`）；其它内部错误本机路由回 500 `failed`、sock 回 `internal`。
-- **工具调用链**：线程内扩展工具 `desktop_record {action: start|stop}` 经 `ORYN_ARTIFACT_SOCK`（`orbd.sock`，已加入允许列表）调用，网页卡片以 `orbFileSource` 的 `fs/file` 地址流式播放（`preload="none"`）；全局助手宿主工具 `computer_record {action: start|stop}` 由控制面经 `fs` 流调本机路由，停止后若 `bytes ≤ transferMax` 则经 `GET /fs/file` 存入文件库（`Source: assistant`），工具 `details` 为 `{recording, libraryFileId?}`。
+- **工具调用链**：线程内扩展工具 `desktop_record {action: start|stop, title?, summary?}`（stop 必须带 `title` 与 `summary`，缺了报错且不停止录制）经 `ORYN_ARTIFACT_SOCK`（`orbd.sock`，已加入允许列表）调用，网页把标题、说明与录像拼成一张录像卡片直接放在回复里（不套工具卡），播放控制面上的快照（`Entry.embeds`，见 M51「快照」）；没有快照时（旧录像、超过 100 MiB）以 `orbFileSource` 的 `fs/file` 地址流式播放（`preload="none"`）；全局助手宿主工具 `computer_record {action: start|stop}` 由控制面经 `fs` 流调本机路由，停止后若 `bytes ≤ transferMax` 则经 `GET /fs/file` 存入文件库（`Source: assistant`），工具 `details` 为 `{recording, libraryFileId?}`。
 
 ## M36：桌面浏览器出口代理与 Profile 管理
 
@@ -6713,7 +6713,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 
 ### 快照
 
-- **触发**：orbd tailer 每读到一行 `type: message`、`role: assistant` 的完整行，用 `internal/embedref` 从 text 块里提取 `![…](本地媒体)` 的目标。提取时跳过围栏代码与行内代码，不认带 scheme 的目标（`file://` 除外）。
+- **触发**：orbd tailer 每读到一行 `type: message`、`role: assistant` 的完整行，用 `internal/embedref` 从 text 块里提取 `![…](本地媒体)` 的目标。提取时跳过围栏代码与行内代码，不认带 scheme 的目标（`file://` 除外）。`desktop_record` 成功停止的结果行（`role: toolResult`，含经 `xd://` 或 bash 工具命令派发的）同样触发，目标是录像路径 `details.path`。
 - **限制**：
   - 必须是普通文件（跟随符号链接，`O_NONBLOCK` 打开以防 FIFO）。
   - 单个不超过 100 MiB，每行最多 16 个。
@@ -6725,7 +6725,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - `target` 是 CommonMark 链接目的地的值（同 mdast `image.url`：去掉尖括号，处理反斜杠转义与字符引用；不做百分号解码）。
   - `mime` 按扩展名决定。
 - **控制面校验**：逐项检查，不合格的丢弃：
-  - 下标在本批之内，所在行是 assistant 消息。
+  - 下标在本批之内，所在行是 assistant 消息或工具结果。
   - sha 是 64 位 hex。
   - mime 等于扩展名对应的类型。
   - size 不超过 100 MiB。
@@ -6746,7 +6746,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
   - SVG 永不内联，Web 取回文本、清洗后显示。
-- **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）、且条目在分享范围内。
+- **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）或公开的录屏结果里、且条目在分享范围内。
 - **CSP**：Web 的 `media-src` 放行 `https:`，与 `img-src` 同一口径。
 
 ### 控制面对象

@@ -10,7 +10,7 @@ import type {
 import { buildViewReceipt, formatFormAnswer } from "../lib/view/answer";
 import { normalizeUiSpec } from "../lib/view/spec";
 import type { SessionState } from "../omp/types";
-import { CHART_SHA } from "./embeds";
+import { CHART_SHA, DEMO_SHA } from "./embeds";
 
 export const NOW = Date.now();
 const MIN = 60_000;
@@ -2525,6 +2525,8 @@ interface ZooCall {
 	/** 追加在文本之后的内容块（音频、视频引用）。 */
 	blocks?: unknown[];
 	providerMetadata?: unknown;
+	/** 结果条目带的文件快照（录屏的录像） */
+	embeds?: Schemas["EntryEmbed"][];
 }
 
 /** 演示用的短提示音（8 kHz、8 位单声道、0.6 秒 440 Hz，逐渐减弱）WAV 的 base64。 */
@@ -4073,7 +4075,7 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 		],
 	},
 	{
-		// 录屏（M25 3.3 / 3.4）：desktop_record 的 start 一行、stop 的 details 是 DesktopRecording，卡片内嵌播放 orb 上的录像；
+		// 录屏（M25 3.3 / 3.4）：desktop_record 的 start 一行；stop 的录像存在控制面上（embeds），与标题、说明拼成录像卡片；
 		// computer_record（助手的电脑）为人工操作提前结束、没存进文件库，只给电脑上的路径
 		text: "把复现过程录下来：",
 		calls: [
@@ -4084,7 +4086,12 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "desktop_record",
-				args: { action: "stop" },
+				args: {
+					action: "stop",
+					title: "断线后自动重连",
+					summary:
+						"先断开网络，页面顶部出现「正在重连」；恢复网络后 2 秒内连上，未发出的消息自动补发。",
+				},
 				text: "录制已结束：/home/user/recordings/20261122-101500.mp4（1:23，3.0 MB）",
 				details: {
 					path: "/home/user/recordings/20261122-101500.mp4",
@@ -4095,6 +4102,14 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 					truncated: false,
 					stoppedBy: "agent",
 				},
+				embeds: [
+					{
+						target: "/home/user/recordings/20261122-101500.mp4",
+						sha256: DEMO_SHA,
+						size: 6021,
+						mime: "video/mp4",
+					},
+				],
 			},
 			{
 				name: "computer_record",
@@ -6525,6 +6540,7 @@ export function buildToolZooTranscript(): Entry[] {
 					timestamp: ts + 4000,
 				},
 			});
+			if (c.embeds) (out[out.length - 1] as Entry).embeds = c.embeds;
 		}
 		if (gi === 0) {
 			push("message", {

@@ -239,6 +239,7 @@ function SubagentScreen({
 			threadId,
 			subSession: true,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			interruptedTools: model.interruptedTools,
 			sessionFiles,
 			openSubagent: (sid) => navigate(subagentPath(threadPath, sid)),
@@ -252,6 +253,7 @@ function SubagentScreen({
 		[
 			threadId,
 			model.toolResults,
+			model.toolEmbeds,
 			model.interruptedTools,
 			sessionFiles,
 			navigate,

@@ -6260,6 +6260,111 @@ button.tv-term-row:hover {
 	color: var(--tv-muted);
 }
 
+/* 录像卡片：放在回复正文里（外面没有 .tv-card），颜色用全站令牌 */
+.rec-card {
+	width: min(100%, 42rem);
+	margin: 0.6em 0;
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--raised);
+	font-family: var(--sans);
+	overflow: hidden;
+}
+
+/* 按录像宽高比预留（行内 style）；竖屏录像限高，两侧留底色 */
+.rec-video {
+	display: block;
+	width: 100%;
+	max-height: 28rem;
+	background: var(--inset);
+	object-fit: contain;
+}
+
+.rec-poster {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 9rem;
+	padding: 16px;
+	background: var(--inset);
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--text-muted);
+	text-align: center;
+}
+
+.rec-caption {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 10px 14px 12px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+
+.rec-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.rec-title {
+	min-width: 0;
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: 1.5;
+	color: var(--text);
+}
+
+.rec-download {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin: -3px -6px 0 0;
+	border-radius: var(--r-xs);
+	color: var(--text-muted);
+}
+
+.rec-download:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+
+.rec-download:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+
+.rec-summary {
+	margin: 0;
+	font-size: 13.5px;
+	line-height: 1.6;
+	color: var(--text-muted);
+	white-space: pre-line;
+}
+
+.rec-facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 12px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+}
+
+.rec-note {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--warn);
+}
+
 :where(:root[data-motion="reduce"]) {
 	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.tv-json-caret svg,

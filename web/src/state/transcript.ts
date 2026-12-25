@@ -473,6 +473,8 @@ export type ViewAnswers = Map<string, Map<string, ViewAnswer>>;
 export interface TranscriptModel {
 	items: TranscriptItem[];
 	toolResults: Map<string, JsonRecord>;
+	/** 工具结果条目带的文件快照（`Entry.embeds`，录屏的录像）：调用 id → 快照。 */
+	toolEmbeds: ReadonlyMap<string, NonNullable<Entry["embeds"]>>;
 	liveTools: Record<string, LiveTool>;
 	/** 视图（M33）已有的作答（C10）：来自主人消息里的回执与工具结果的 `details.view.answer`。 */
 	viewAnswers: ViewAnswers;
@@ -580,6 +582,8 @@ export interface TranscriptHistory {
 	items: TranscriptItem[];
 	overlayAt: number;
 	toolResults: Map<string, JsonRecord>;
+	/** 工具结果条目带的文件快照（`Entry.embeds`，录屏的录像）：调用 id → 快照。 */
+	toolEmbeds: ReadonlyMap<string, NonNullable<Entry["embeds"]>>;
 	/** 历史行里的消息调用过的工具。 */
 	calledIds: ReadonlySet<string>;
 	/** 视图（M33）作答：活动分支上主人消息里的回执与工具结果条目的 `details.view.answer`。 */
@@ -710,6 +714,7 @@ export function buildTranscriptHistory(
 		trail,
 	});
 	const toolResults = new Map<string, JsonRecord>();
+	const toolEmbeds = new Map<string, NonNullable<Entry["embeds"]>>();
 	const resultFiles = new Map<string, string>();
 	let spotlight: Map<string, SpotlightRecord> | undefined;
 	let mainFile: string | undefined;
@@ -731,6 +736,7 @@ export function buildTranscriptHistory(
 			);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
 			toolResults.set(id, e.payload.message);
+			if (e.embeds) toolEmbeds.set(id, e.embeds);
 			batch.push(id);
 			resultFiles.set(id, e.file);
 			const answer = resultAnswerOf(e.payload.message);
@@ -786,6 +792,7 @@ export function buildTranscriptHistory(
 		items: out,
 		overlayAt,
 		toolResults,
+		toolEmbeds,
 		calledIds,
 		viewAnswers,
 		interruptedTools: interruptedTools ?? NO_IDS,
@@ -900,6 +907,7 @@ export function buildTranscript(
 	return {
 		items,
 		toolResults,
+		toolEmbeds: history.toolEmbeds,
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),
 		interruptedTools: history.interruptedTools,
