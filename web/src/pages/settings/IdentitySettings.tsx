@@ -48,7 +48,7 @@ import { runeCount } from "../../lib/artifacts/editable";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
-import { useUnsaved } from "../../lib/leave-page";
+import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
@@ -186,8 +186,10 @@ function LineField({
 		if (draft === followed || draft === committed) setDraft(value ?? "");
 	}
 	const dirty = draft.trim() !== (value ?? "");
-	useUnsaved(dirty && draft !== committed);
+	const unsaved = dirty && draft !== committed;
+	useUnsaved(unsaved);
 	const mounted = useMounted();
+	const latest = useRef(0);
 	return (
 		<FormField
 			label={label}
@@ -201,13 +203,18 @@ function LineField({
 					placeholder={placeholder}
 					disabled={disabled}
 					value={draft}
-					data-draft-kept={dirty ? undefined : ""}
+					data-draft-kept={unsaved ? undefined : ""}
 					onChange={(e) => setDraft(e.target.value)}
 					onBlur={() => {
 						if (draft.trim() === (value ?? "")) return;
 						setCommitted(draft);
+						const turn = ++latest.current;
+						// 请求还没回来就刷新、关页面，由浏览器问一句
+						const release = holdsOnUnload(() => true);
 						void onCommit(draft).then((ok) => {
-							if (ok) return;
+							release();
+							// 之后又交过一次的，以后一次为准
+							if (ok || turn !== latest.current) return;
 							setCommitted(null);
 							if (!mounted.current)
 								showToast({

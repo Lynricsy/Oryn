@@ -11,8 +11,9 @@ import {
 	within,
 } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LeaveGuard } from "../../components/layout/LeaveGuard";
 import { CreateRoomDialog } from "../../components/room/RoomDialogs";
 import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { SpaceDialog } from "../../components/space/SpaceDialog";
@@ -37,6 +38,10 @@ beforeEach(() => {
 	);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+function Where() {
+	return <span data-testid="where">{useLocation().pathname}</span>;
+}
 
 /** 由调用方控制开合的弹窗。 */
 function Opened({ of }: { of: (close: () => void) => ReactNode }): ReactNode {
@@ -83,6 +88,7 @@ it.each<[string, ReactNode, RegExp | null, string, boolean]>([
 		"Client Secret",
 		true,
 	],
+	// 这三个自己拦后退（`useBackGuard`）：后退只关弹窗、不换页
 	[
 		"新建房间",
 		<Opened
@@ -91,9 +97,8 @@ it.each<[string, ReactNode, RegExp | null, string, boolean]>([
 		/>,
 		null,
 		"话题",
-		true,
+		false,
 	],
-	// 这两个自己拦后退（`useBackGuard`）：后退只关弹窗、不换页
 	[
 		"新建空间",
 		<Opened key="d" of={(close) => <SpaceDialog onClose={close} />} />,
@@ -166,3 +171,24 @@ it.each<[string, ReactNode, RegExp | null, string, boolean]>([
 		await waitFor(() => expect(dialog).not.toBeInTheDocument());
 	},
 );
+
+it("新建房间：建好后直接进房间，不再问没保存", async () => {
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<MemoryRouter>
+				<LeaveGuard>
+					<Where />
+					<Opened of={(close) => <CreateRoomDialog open onClose={close} />} />
+				</LeaveGuard>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const dialog = await screen.findByRole("dialog");
+	const bots = await within(dialog).findAllByRole("checkbox");
+	for (const b of bots.slice(0, 2)) fireEvent.click(b);
+	fireEvent.click(within(dialog).getByRole("button", { name: "新建" }));
+	await waitFor(() =>
+		expect(screen.getByTestId("where").textContent).toMatch(/rooms\//),
+	);
+	expect(confirmStore.getState().pending).toBeNull();
+});

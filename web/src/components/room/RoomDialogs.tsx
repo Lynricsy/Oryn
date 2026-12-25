@@ -19,8 +19,9 @@ import {
 	usePutRoomMembers,
 	useUpdateRoom,
 } from "../../api/room-queries";
+import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
-import { useDialogDraft } from "../../lib/dialog-draft";
+import { confirmDiscard, sameDraft } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -167,11 +168,16 @@ export function CreateRoomDialog({
 		reset();
 		onClose();
 	};
-	const { dirty, leave } = useDialogDraft(
-		{ selected, typed, topic },
-		BLANK_ROOM,
-		close,
-	);
+	const dirty = !sameDraft({ selected, typed, topic }, BLANK_ROOM);
+	// 弹窗跨页面留着，后退由它自己拦：只关弹窗，不换页。改过就一直拦着：改回原样时不撤标记，
+	// 否则接着再改会和异步的 history.back() 抢先后
+	const [guarded, setGuarded] = useState(false);
+	if (dirty && !guarded) setGuarded(true);
+	const leave = async () => {
+		if (create.isPending) return;
+		if (!dirty || (await confirmDiscard(t))) close();
+	};
+	useBackGuard(guarded, () => void leave());
 	const submit = () => {
 		if (!valid || create.isPending) return;
 		create.mutate(
@@ -194,11 +200,11 @@ export function CreateRoomDialog({
 		<Dialog
 			open={open}
 			unsaved={dirty || create.isPending}
-			onClose={leave}
+			onClose={() => void leave()}
 			title={t("rooms.createTitle")}
 			footer={
 				<>
-					<Button onClick={leave}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						busy={create.isPending}

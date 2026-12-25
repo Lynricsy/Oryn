@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import { identityKeys } from "../../api/identity-queries";
 import { loadAvatarSource, renderAvatar } from "../../lib/avatar-image";
-import { hasRegisteredUnsaved } from "../../lib/leave-page";
+import { hasRegisteredUnsaved, losesOnUnload } from "../../lib/leave-page";
 import { toastsStore } from "../../state/toasts";
 import { pickAvatarGlyph } from "../../test/glyph-picker";
 import {
@@ -217,6 +217,8 @@ describe("Agent 身份", () => {
 		expect(hasRegisteredUnsaved()).toBe(true);
 		fireEvent.blur(name);
 		expect(hasRegisteredUnsaved()).toBe(false);
+		// 请求没回来之前刷新仍要问
+		expect(losesOnUnload()).toBe(true);
 		await waitFor(() => expect(puts()).toHaveLength(1));
 		view.unmount();
 		expect(toastsStore.getState().toasts).toEqual([]);
@@ -226,6 +228,7 @@ describe("Agent 身份", () => {
 				{ text: "「名字」没保存：新名字", tone: "err" },
 			]),
 		);
+		expect(losesOnUnload()).toBe(false);
 		toastsStore.setState({ toasts: [] });
 	});
 

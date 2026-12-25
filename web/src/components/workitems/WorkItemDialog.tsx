@@ -519,8 +519,11 @@ function ItemBody({
 				...(form.to === "waiting" ? { note: v } : { reason: v }),
 				...(form.force ? { force: true } : {}),
 			},
-			// 等应答时又接着写的留着
-			() => setForm((now) => (now?.text === sent ? null : now)),
+			// 等应答时又接着写的留着，此后与刚存下的比
+			() =>
+				setForm((now) =>
+					now && now.text !== sent ? { ...now, from: sent } : null,
+				),
 		);
 	};
 	const refresh = () => {

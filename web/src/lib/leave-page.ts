@@ -12,6 +12,7 @@
 import type { TFunction } from "i18next";
 import type { Middleware } from "openapi-fetch";
 import { useLayoutEffect } from "react";
+import { flushSync } from "react-dom";
 import { matchPath } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -121,7 +122,9 @@ const trackSaves: Middleware = {
  */
 export function commitFocusedField(): void {
 	const el = document.activeElement;
-	if (el instanceof HTMLInputElement && isTypingTarget(el)) el.blur();
+	// 失焦引起的状态变化要当场生效：紧接着就要判断有没有没保存的内容
+	if (el instanceof HTMLInputElement && isTypingTarget(el))
+		flushSync(() => el.blur());
 }
 
 /** 记录改动，在捕获阶段监听，页面里 `stopPropagation` 不影响。返回卸载函数。 */
