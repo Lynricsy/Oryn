@@ -33,6 +33,7 @@ import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
+import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
 import {
 	ChromeLead,
@@ -388,9 +389,9 @@ export function InboxPage(): ReactNode {
 				</div>
 				<WindowControls side="right" className="-mr-1" />
 			</header>
-			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
+			<div className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}>
 				{(attention.error || questionList.error) && (
-					<div className="mx-auto mb-6 flex max-w-3xl flex-col gap-2">
+					<div className={`${PAGE_LIST} mb-6 flex flex-col gap-2`}>
 						<LoadError query={attention} />
 						<LoadError query={questionList} />
 					</div>
@@ -411,19 +412,19 @@ export function InboxPage(): ReactNode {
 							</div>
 						) : (
 							(attention.isPending || questionList.isPending) && (
-								<div className="mx-auto max-w-3xl">
+								<div className={PAGE_LIST}>
 									<Skeleton count={3} />
 								</div>
 							)
 						)}
 						{(upcoming?.length ?? 0) > 0 && (
-							<div className="mx-auto mt-10 flex max-w-3xl flex-col gap-6 pb-10">
+							<div className={`${PAGE_LIST} mt-10 flex flex-col gap-6 pb-10`}>
 								{upcomingSections()}
 							</div>
 						)}
 					</>
 				) : (
-					<div className="mx-auto flex max-w-3xl flex-col gap-6 pb-10">
+					<div className={`${PAGE_LIST} flex flex-col gap-6 pb-10`}>
 						<InboxSummary
 							counts={counts}
 							only={only}

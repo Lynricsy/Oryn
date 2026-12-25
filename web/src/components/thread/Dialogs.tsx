@@ -1101,7 +1101,7 @@ export function SubagentDialog({
 								icon="send"
 								aria-label={t("common.send")}
 								title={t("common.send")}
-								className="w-8 shrink-0 px-0"
+								className="w-8 shrink-0 px-0!"
 								disabled={!controllable || !steer.trim()}
 							/>
 						</form>

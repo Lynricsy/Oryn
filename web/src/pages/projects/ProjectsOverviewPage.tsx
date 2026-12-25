@@ -183,7 +183,6 @@ export function ProjectsOverviewPage(): ReactNode {
 	);
 	return (
 		<ProjectShell
-			wide
 			actions={
 				<>
 					<Menu
