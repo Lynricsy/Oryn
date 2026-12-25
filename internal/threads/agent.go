@@ -1347,6 +1347,9 @@ read:
 			}
 			if m.Lost {
 				s.onFramesLost(ctx, t)
+				if started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
+					s.reaskSends(t)
+				}
 			}
 			t.rxSeq.Store(m.Seq - 1)
 			started = true

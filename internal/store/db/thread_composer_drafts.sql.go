@@ -52,6 +52,7 @@ func (q *Queries) DeleteThreadComposerConflict(ctx context.Context, arg DeleteTh
 
 const deleteThreadComposerConflictsMatching = `-- name: DeleteThreadComposerConflictsMatching :exec
 DELETE FROM thread_composer_conflicts WHERE thread_id = ?1 AND text = ?2 AND state = ?3
+  AND device NOT LIKE 'unsent-%-auto' AND device NOT LIKE 'recalled-%-main-auto'
 `
 
 type DeleteThreadComposerConflictsMatchingParams struct {
@@ -60,7 +61,8 @@ type DeleteThreadComposerConflictsMatchingParams struct {
 	State    string `json:"state"`
 }
 
-// Copies identical to the new main draft are resolved by it.
+// Copies identical to the new main draft are resolved by it, except messages the owner did not write (ComposerConflict.Auto): the agent
+// never got them, and clearing the draft would lose them.
 func (q *Queries) DeleteThreadComposerConflictsMatching(ctx context.Context, arg DeleteThreadComposerConflictsMatchingParams) error {
 	_, err := q.db.ExecContext(ctx, deleteThreadComposerConflictsMatching, arg.ThreadID, arg.Text, arg.State)
 	return err

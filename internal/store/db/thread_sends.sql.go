@@ -381,16 +381,19 @@ func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwne
 }
 
 const pruneThreadSends = `-- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_id = ?1 AND created_at < ?2 AND frame IS NULL AND state <> 'held'
+DELETE FROM thread_sends WHERE thread_id = ?1 AND frame IS NULL AND state <> 'held'
+  AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(?2 AS INTEGER) ELSE CAST(?3 AS INTEGER) END
 `
 
 type PruneThreadSendsParams struct {
-	ThreadID string `json:"threadId"`
-	Before   int64  `json:"before"`
+	ThreadID       string `json:"threadId"`
+	TelegramBefore int64  `json:"telegramBefore"`
+	Before         int64  `json:"before"`
 }
 
+// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Only rows without a body are deleted.
 func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsParams) error {
-	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.Before)
+	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.TelegramBefore, arg.Before)
 	return err
 }
 
