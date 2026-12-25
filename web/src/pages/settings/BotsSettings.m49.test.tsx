@@ -208,7 +208,7 @@ describe("BotJournalCard", () => {
 		const line = await screen.findByTestId("bot-journal-primary");
 		expect(within(line).getByRole("link")).toHaveAttribute(
 			"href",
-			"/settings/assistant",
+			"/settings/assistant-memory",
 		);
 	});
 });

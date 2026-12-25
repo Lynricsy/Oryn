@@ -25,7 +25,7 @@ import {
 } from "../../lib/queue-message";
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
 import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
-import { realtime } from "../../realtime/socket";
+import { neverSent, realtime } from "../../realtime/socket";
 import {
 	currentQueueEdit,
 	dropQueueEdit,
@@ -35,7 +35,12 @@ import {
 	useQueueEdits,
 } from "../../state/queue-edits";
 import { type QueuedRef, queuedRef } from "../../state/queued-image";
-import { getThreadStore, useIndex, useThread } from "../../state/stores";
+import {
+	getThreadStore,
+	useConnection,
+	useIndex,
+	useThread,
+} from "../../state/stores";
 import type {
 	HeldReason,
 	OptimisticQueuedMessage,
@@ -49,14 +54,22 @@ import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, describeError, IconButton, TextArea } from "../ui/primitives";
+import {
+	Button,
+	describeError,
+	IconButton,
+	Menu,
+	TextArea,
+} from "../ui/primitives";
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
-	/** 由服务端暂存及其原因：orb 搬迁（M37）搬完才下发，工作区恢复（M39）恢复后才下发 */
+	/** 暂存及其原因：orb 搬迁（M37）搬完才下发，工作区恢复（M39）恢复后才下发，断网时恢复连接后才发出 */
 	held?: HeldReason;
+	/** 断网时暂存的：发出之前放回输入框 */
+	cancel?: () => void;
 	optimisticAttachments?: OptimisticAttachmentMeta[];
 };
 
@@ -72,9 +85,19 @@ function attachmentThumbById(
 	return assets.attachment(id, true) ?? undefined;
 }
 
+/** 改动排队的消息；没做成的说明没有改动，重连后也不补做：那时排着的可能已经不是这些。 */
 async function run(threadId: string, frame: OmpCommand) {
-	await realtime.cmd(threadId, frame);
-	await refreshQueue(threadId);
+	try {
+		await realtime.cmd(threadId, frame);
+	} catch (e) {
+		showToast({
+			tone: "err",
+			text: neverSent(e)
+				? i18n.t("queue.notConnected")
+				: i18n.t("queue.failed", { reason: describeError(e, i18n.t) }),
+		});
+	}
+	await refreshQueue(threadId).catch(() => undefined);
 }
 
 async function refreshQueue(threadId: string) {
@@ -168,6 +191,7 @@ function mergeLane(
 		timestamp: o.timestamp,
 		pending: true,
 		...(o.held ? { held: o.held } : {}),
+		...(o.cancel ? { cancel: o.cancel } : {}),
 	}));
 	return [...base, ...extra];
 }
@@ -245,6 +269,7 @@ function Item({
 	item,
 	lane,
 	index,
+	last,
 	edit,
 	onView,
 }: {
@@ -255,10 +280,13 @@ function Item({
 	edit: QueueEdit | undefined;
 	lane: QueueLane;
 	index: number;
+	/** 后面没有能换位置的了 */
+	last: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const assets = useAssetUrls();
 	const editing = edit?.text ?? null;
+	const online = useConnection((s) => s.status === "open");
 	// 只在主人点「编辑」时聚焦：切回线程时挂上的不抢输入框的焦点
 	const [started, setStarted] = useState(false);
 	const isSteer = lane === "steering";
@@ -389,6 +417,13 @@ function Item({
 		extraGalleryItems.length > 0 ||
 		extraImages > 0;
 	const displayBody = parsed.body.trim();
+	const moveTo = (toIndex: number) =>
+		void run(threadId, {
+			type: "queue_move",
+			queueId: item.id,
+			toIndex,
+			toLane: lane,
+		});
 	return (
 		<li
 			draggable={item.editable}
@@ -423,12 +458,35 @@ function Item({
 			} ${item.pending ? "opacity-80" : ""}`}
 		>
 			{item.editable && (
-				<span
-					className="mt-0.5 cursor-grab select-none text-ghost active:cursor-grabbing"
-					aria-hidden="true"
-				>
-					⋮⋮
-				</span>
+				// 拖动排序在触屏和键盘上用不了：点开它可以上移、下移
+				<Menu
+					align="left"
+					trigger={(p) => (
+						<button
+							type="button"
+							{...p}
+							aria-label={t("queue.reorder")}
+							title={t("queue.reorder")}
+							className="tap mt-0.5 cursor-grab select-none rounded-xs text-faint hover:text-fg active:cursor-grabbing"
+						>
+							⋮⋮
+						</button>
+					)}
+					items={[
+						{
+							key: "up",
+							label: t("queue.moveUp"),
+							disabled: index === 0,
+							onSelect: () => moveTo(index - 1),
+						},
+						{
+							key: "down",
+							label: t("queue.moveDown"),
+							disabled: last,
+							onSelect: () => moveTo(index + 1),
+						},
+					]}
+				/>
 			)}
 			<span
 				className={`mt-0.5 inline-flex shrink-0 items-center ${isSteer ? "text-accent-ink" : "text-faint"}`}
@@ -621,17 +679,27 @@ function Item({
 				<span className="mt-0.5 shrink-0 pr-1 text-2xs text-faint">
 					{item.held === "restore"
 						? t("workspace.held")
-						: item.held
+						: item.held === "swap"
 							? t("orbSwap.held")
-							: t("queue.sending")}
+							: item.held && !online
+								? t("queue.offline")
+								: t("queue.sending")}
 				</span>
 			)}
+			{item.cancel && !online && (
+				<IconButton
+					icon="close"
+					size={13}
+					box="xs"
+					label={t("queue.cancelOffline")}
+					onClick={item.cancel}
+				/>
+			)}
 			{item.editable && editing === null && (
-				<div className="flex shrink-0 items-center gap-0.5">
+				<div className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 					{lane === "followUp" && (
 						<IconButton
 							icon="bolt"
-							size={13}
 							box="xs"
 							label={t("queue.promote")}
 							onClick={() =>
@@ -644,7 +712,6 @@ function Item({
 					)}
 					<IconButton
 						icon="edit"
-						size={13}
 						box="xs"
 						label={t("queue.edit")}
 						onClick={() => {
@@ -660,7 +727,6 @@ function Item({
 					/>
 					<IconButton
 						icon="close"
-						size={13}
 						box="xs"
 						label={t("queue.remove")}
 						onClick={() =>
@@ -801,9 +867,7 @@ function QueueList({
 								<div key={lane}>
 									<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
 										<span>{t(`queue.${lane}`)}</span>
-										<span className="tabular-nums opacity-75">
-											{list.length}
-										</span>
+										<span className="tabular-nums">{list.length}</span>
 									</div>
 									<ul className="flex flex-col gap-1">
 										{list.map((item, i) => (
@@ -814,6 +878,7 @@ function QueueList({
 												item={item}
 												lane={lane}
 												index={i}
+												last={!list[i + 1] || list[i + 1]?.pending === true}
 												edit={editOf.get(item)}
 											/>
 										))}

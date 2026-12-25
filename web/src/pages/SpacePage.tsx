@@ -1,8 +1,10 @@
 /**
  * Space 页（M9）：Space = 名称 + 目标 + 默认项目 + 一个协调聊天。
  * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列 320px（进度图 → 笔记 → 定时 → 线程）。
- * medium / compact：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
- * 页头：Space 名、可点开编辑的目标、项目徽标、菜单（编辑 / 归档 / 删除）。
+ * medium：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
+ * compact：同两个视图，由页头右边的圆钮切换（线程页的视图菜单也在那里）。
+ * 页头：项目、Space 名、可点开编辑的目标、菜单（编辑 / 归档 / 删除）；手机是同线程页的三件玻璃（`CompactHeader`），
+ * 项目与目标在标题胶囊第二行，操作在标题菜单里。
  * 进度图在本 Space 线程的归档 / 交付 / 新建变化时重取（Space 没有实时推送，线程索引有）。
  */
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,25 +26,38 @@ import {
 	useSpaceProgress,
 	useUpdateSpace,
 } from "../api/space-queries";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
 import { SpaceProgress } from "../components/space/SpaceProgress";
 import { SpaceSchedules } from "../components/space/SpaceSchedules";
 import { SpaceThreads } from "../components/space/SpaceThreads";
+import { badgeSeg, CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
-import { HEADER_VEIL } from "../components/thread/ThreadHeader";
-import { ProjectBadge, Sheet } from "../components/ui/data";
+import {
+	COMPACT_HEADER_VEIL,
+	HEADER_VEIL,
+	ProjectSegment,
+} from "../components/thread/ThreadHeader";
+import { Badge, ProjectBadge, Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import {
 	describeError,
-	EmptyState,
+	IconButton,
 	Menu,
-	Spinner,
+	type MenuItem,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import { intentGeneration, useIntentKey } from "../lib/intent";
-import { useBreakpoint } from "../lib/viewport";
+import {
+	NativeHeaderContext,
+	useNativeHeaderAvailable,
+} from "../lib/native-header";
+import { useNerdMask } from "../lib/nerd-mask";
+import { focusKeys } from "../lib/roving";
+import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { usePageChromeLeft } from "../state/ui";
 import {
@@ -86,6 +101,7 @@ function SpaceTabs({
 	return (
 		<div
 			role="tablist"
+			onKeyDown={focusKeys}
 			aria-label={t("space.tabs")}
 			data-testid="space-tabs"
 			className="flex items-center gap-1"
@@ -111,10 +127,13 @@ function SpaceTabs({
 function SpaceHeader({
 	space,
 	layout,
+	view,
 	onEdit,
 }: {
 	space: Space;
 	layout: ScreenHeaderLayout;
+	/** 手机：当前视图与切换（页头右边的圆钮）；宽屏不给 */
+	view?: { tab: SpaceTab; onTab: (tab: SpaceTab) => void };
 	onEdit: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -126,43 +145,170 @@ function SpaceHeader({
 		? projects.data?.projects?.find((p) => p.id === space.projectId)
 		: undefined;
 	const error = update.error ?? del.error;
+	const nativeOn = useNativeHeaderAvailable();
+	const spaceMask = useNerdMask(space.icon, nativeOn);
+	const projectMask = useNerdMask(project?.icon, nativeOn);
+	const goal = space.goal || t("space.goalEmpty");
+	const editItem: MenuItem = {
+		key: "edit",
+		icon: "edit",
+		label: t("space.edit"),
+		onSelect: onEdit,
+	};
+	// 协调对话的通知档位：立即生效，只有主人能改
+	const notifyItem: MenuItem = {
+		key: "notify",
+		icon: "bell",
+		label: t("space.notify.title"),
+		hint: t(`space.notify.${space.notifyLevel}`),
+		note: t("space.notify.note"),
+		children: (["all", "important", "off"] as const).map((level) => ({
+			key: level,
+			label: t(`space.notify.${level}`),
+			checked: space.notifyLevel === level,
+			onSelect: () => update.mutate({ notifyLevel: level }),
+		})),
+	};
+	const archiveItem: MenuItem = {
+		key: "archive",
+		icon: "archive",
+		label: space.archivedAt ? t("space.unarchive") : t("space.archive"),
+		onSelect: () => update.mutate({ archived: !space.archivedAt }),
+	};
+	const deleteItem: MenuItem = {
+		key: "delete",
+		icon: "trash",
+		danger: true,
+		label: t("space.delete"),
+		onSelect: async () => {
+			const generation = intentGeneration();
+			if (
+				!(await confirmAction({
+					title: t("space.deleteConfirm", { name: space.name }),
+					body: t("space.deleteConfirmBody"),
+					action: t("common.delete"),
+					danger: true,
+				}))
+			)
+				return;
+			void del.mutateAsync(space.id).then(
+				() => {
+					if (generation === intentGeneration()) navigate("/");
+				},
+				() => undefined,
+			);
+		},
+	};
+	if (view) {
+		const next: SpaceTab = view.tab === "chat" ? "threads" : "chat";
+		const nextIcon = next === "chat" ? "chats" : "list";
+		const nextLabel = t(`space.tab.${next}`);
+		return (
+			<CompactHeader
+				id={space.id}
+				testId="space-header"
+				titleTestId="space-title"
+				veil={layout.veil}
+				safeTop={layout.safeTop}
+				chromeLeft={layout.chromeLeft}
+				chromeRight={layout.chromeRight}
+				title={space.name}
+				glyph={<ProjectBadge name={space.name} icon={space.icon} size={16} />}
+				meta={[
+					...(space.archivedAt
+						? [
+								<span key="archived" className="inline-flex shrink-0">
+									{t("space.archived")}
+								</span>,
+							]
+						: []),
+					...(project
+						? [
+								<span
+									key="project"
+									className="inline-flex min-w-0 shrink-0 items-center gap-1"
+								>
+									<ProjectBadge
+										name={project.name}
+										icon={project.icon}
+										size={13}
+									/>
+									<span className="max-w-24 truncate">{project.name}</span>
+								</span>,
+							]
+						: []),
+					<span key="goal" className="inline-flex min-w-0 items-center gap-1">
+						<span className="truncate">{goal}</span>
+					</span>,
+				]}
+				error={error ? describeError(error, t) : undefined}
+				// 宫格一格只放得下短词，说的是哪个 Space 就在胶囊上
+				quick={[
+					{ ...editItem, label: t("common.edit") },
+					{
+						key: "view",
+						icon: nextIcon,
+						label: nextLabel,
+						onSelect: () => view.onTab(next),
+					},
+					{
+						...archiveItem,
+						label: space.archivedAt
+							? t("thread.unarchive")
+							: t("thread.archive"),
+					},
+				]}
+				status={[
+					{
+						key: "goal",
+						icon: "target",
+						label: t("space.goal"),
+						sub: goal,
+						native: { sub: { text: goal } },
+						onSelect: onEdit,
+					},
+				]}
+				groups={[[notifyItem], [deleteItem]]}
+				native={({ dark }) => ({
+					icon: badgeSeg(space, spaceMask, dark).icon,
+					meta: [
+						...(space.archivedAt ? [{ text: t("space.archived") }] : []),
+						...(project ? [badgeSeg(project, projectMask, dark)] : []),
+						{ text: goal },
+					],
+				})}
+				tools={[
+					{
+						id: next,
+						icon: nextIcon,
+						label: nextLabel,
+						onSelect: () => view.onTab(next),
+						attrs: { "data-space-tab": next },
+					},
+				]}
+			/>
+		);
+	}
 	return (
 		<CoordinatorHeader
 			layout={layout}
 			title={
 				<>
-					<Icon
-						name="target"
-						size={16}
-						aria-hidden
-						className="shrink-0 text-faint"
-					/>
+					{project && <ProjectSegment project={project} />}
+					<ProjectBadge name={space.name} icon={space.icon} />
 					<h1 className="min-w-0 shrink truncate font-semibold text-sm tracking-tight">
 						{space.name}
 					</h1>
-					{space.archivedAt && (
-						<span className="shrink-0 text-faint text-xs">
-							{t("space.archived")}
-						</span>
-					)}
+					{space.archivedAt && <Badge>{t("space.archived")}</Badge>}
 					<button
 						type="button"
 						data-testid="space-goal"
 						onClick={onEdit}
-						title={space.goal || t("space.goalEmpty")}
+						title={goal}
 						className="hidden min-w-0 shrink truncate rounded-md px-1.5 py-0.5 text-left text-muted text-xs hover:bg-hover hover:text-fg @lg/header:inline"
 					>
-						{space.goal || t("space.goalEmpty")}
+						{goal}
 					</button>
-					{project && (
-						<span
-							className="hidden shrink-0 items-center gap-1.5 text-muted text-xs @md/header:inline-flex"
-							title={project.name}
-						>
-							<ProjectBadge name={project.name} icon={project.icon} size={16} />
-							<span className="max-w-28 truncate">{project.name}</span>
-						</span>
-					)}
 				</>
 			}
 			actions={
@@ -173,55 +319,9 @@ function SpaceHeader({
 						</span>
 					) : null}
 					<Menu
-						items={[
-							{
-								key: "edit",
-								icon: "edit",
-								label: t("space.edit"),
-								onSelect: onEdit,
-							},
-							{
-								key: "archive",
-								icon: "archive",
-								label: space.archivedAt
-									? t("space.unarchive")
-									: t("space.archive"),
-								onSelect: () => update.mutate({ archived: !space.archivedAt }),
-							},
-							{
-								key: "delete",
-								icon: "trash",
-								danger: true,
-								label: t("space.delete"),
-								onSelect: async () => {
-									const generation = intentGeneration();
-									if (
-										!(await confirmAction({
-											title: t("space.deleteConfirm", { name: space.name }),
-											body: t("space.deleteConfirmBody"),
-											action: t("common.delete"),
-											danger: true,
-										}))
-									)
-										return;
-									void del.mutateAsync(space.id).then(
-										() => {
-											if (generation === intentGeneration()) navigate("/");
-										},
-										() => undefined,
-									);
-								},
-							},
-						]}
+						items={[editItem, notifyItem, archiveItem, deleteItem]}
 						trigger={(p) => (
-							<button
-								type="button"
-								aria-label={t("space.menu")}
-								className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-								{...p}
-							>
-								<Icon name="more" size={16} />
-							</button>
+							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}
 					/>
 				</>
@@ -240,13 +340,12 @@ function SpaceSide({ space }: { space: Space }): ReactNode {
 				<h3 className="font-semibold text-muted text-xs">
 					{t("space.progress.title")}
 				</h3>
-				{progress.data ? (
-					<SpaceProgress days={progress.data.days} />
-				) : progress.isError ? (
-					<p className="text-err text-xs">{describeError(progress.error, t)}</p>
-				) : (
-					<Spinner size={12} />
-				)}
+				<QueryState
+					query={progress}
+					skeleton={<Skeleton variant="block" height={96} />}
+				>
+					{(data) => <SpaceProgress days={data.days} />}
+				</QueryState>
 			</section>
 			<SpaceNotes key={space.id} spaceId={space.id} />
 			{/* 换 Space 时重建：填到一半的新定时、打开的线程选择器不带到另一个 Space */}
@@ -282,9 +381,10 @@ function SpaceView({
 	spaceId: string;
 	onEdit: (space: Space) => void;
 }): ReactNode {
-	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
+	const compact = bp === "compact";
+	const safeTop = useSafeTop();
 	const chromeLeft = usePageChromeLeft();
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
@@ -303,28 +403,38 @@ function SpaceView({
 		() =>
 			s
 				? (layout: ScreenHeaderLayout) => (
-						<SpaceHeader space={s} layout={layout} onEdit={() => onEdit(s)} />
+						<SpaceHeader
+							space={s}
+							layout={layout}
+							view={compact ? { tab, onTab: setTab } : undefined}
+							onEdit={() => onEdit(s)}
+						/>
 					)
 				: undefined,
-		[s, onEdit],
+		[s, onEdit, compact, tab],
 	);
-	if (!s || !header)
+	if (!s || !header) {
+		if (space.isPending)
+			return (
+				<Sheet
+					inset={expanded}
+					className="h-full min-w-0 flex-1 px-4 pt-[72px]"
+				>
+					<div className="mx-auto w-full max-w-[var(--conv-max-w)]">
+						<Skeleton variant="rows" count={5} />
+					</div>
+				</Sheet>
+			);
+		if (isMissing(space.error)) return <NotFoundPage kind="space" />;
 		return (
 			<Sheet
 				inset={expanded}
-				className="flex h-full min-w-0 flex-1 items-center justify-center"
+				className="flex h-full min-w-0 flex-1 items-center justify-center p-6"
 			>
-				{space.isPending ? (
-					<span className="text-muted">
-						<Spinner size={18} />
-					</span>
-				) : (
-					<EmptyState icon="target" title={t("space.notFound")}>
-						{space.error ? describeError(space.error, t) : null}
-					</EmptyState>
-				)}
+				<LoadError query={space} />
 			</Sheet>
 		);
+	}
 	const tabs = <SpaceTabs tab={tab} onTab={setTab} />;
 	const away = !expanded && tab !== "chat";
 	const sideShown = expanded || away;
@@ -343,15 +453,18 @@ function SpaceView({
 				inert={away}
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 			>
-				<ThreadScreen
-					threadId={s.threadId}
-					variant="coordinator"
-					space={s}
-					header={header}
-					subheader={expanded ? undefined : tabs}
-					edgeRight={expanded ? false : undefined}
-					hidden={away}
-				/>
+				<NativeHeaderContext.Provider value={!away}>
+					<ThreadScreen
+						threadId={s.threadId}
+						variant="coordinator"
+						space={s}
+						header={header}
+						headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
+						subheader={bp === "medium" ? tabs : undefined}
+						edgeRight={expanded ? false : undefined}
+						hidden={away}
+					/>
+				</NativeHeaderContext.Provider>
 			</div>
 			{(sideShown || sideMounted) && (
 				<aside
@@ -364,16 +477,24 @@ function SpaceView({
 						className={`h-full ${expanded ? `overflow-y-auto p-4 ${DC_SHEET_RIGHT}` : "flex min-w-0 flex-col"}`}
 					>
 						{!expanded && (
-							<div className="relative z-10 shrink-0">
-								{header({
-									sidebarToggle: true,
-									veil: HEADER_VEIL + TAB_ROW,
-									chromeLeft,
-									chromeRight: true,
-								})}
-								<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-									{tabs}
-								</div>
+							<div
+								className="relative z-10 shrink-0"
+								// 手机：聊天那份页头铺在状态栏下面、紧贴安全区；这一份在安全区内边距之下，自带的 8px 上边距要抵掉，切换时页头才不跳
+								style={compact && safeTop > 0 ? { marginTop: -8 } : undefined}
+							>
+								<NativeHeaderContext.Provider value={away}>
+									{header({
+										sidebarToggle: true,
+										veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL + TAB_ROW,
+										chromeLeft,
+										chromeRight: true,
+									})}
+								</NativeHeaderContext.Provider>
+								{!compact && (
+									<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
+										{tabs}
+									</div>
+								)}
 							</div>
 						)}
 						<div

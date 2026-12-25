@@ -52,7 +52,6 @@ export function CompactBar({
 					<IconButton
 						icon="message"
 						box="sm"
-						size={15}
 						active={commenting}
 						data-testid="canvas-tool-comment"
 						label={t("artifacts.canvas.tools.comment")}
@@ -62,7 +61,6 @@ export function CompactBar({
 				<IconButton
 					icon="maximize"
 					box="sm"
-					size={15}
 					data-testid="canvas-zoom-fit"
 					label={t("artifacts.canvas.zoomFit")}
 					onClick={onFit}

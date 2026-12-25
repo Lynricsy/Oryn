@@ -714,6 +714,9 @@ func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	if orb.State == "ready" {
 		return nil
 	}
+	if _, up := o.Ctl(orbID); up && orb.State == orbs.StateConnecting {
+		return nil // 正在启动时无操作（同真实服务）：再起一台会杀掉刚就绪的 agent
+	}
 	if orb.LostAt != nil {
 		return orbs.ErrOrbLost
 	}
@@ -1044,6 +1047,10 @@ func (o *Orbs) RunnerOrb(ctx context.Context, providerID string) (orbs.Runner, e
 
 // Pressure 实现 threads.Orbs：替身没有压力采样。
 func (o *Orbs) Pressure(string) []apigen.OrbPressureKind { return nil }
+func (o *Orbs) ApplyLink(*apigen.Orb)                    {}
+
+// Terminals 实现 threads.Orbs：替身没有终端。
+func (o *Orbs) Terminals(string) []string { return nil }
 
 // OnResize 设置 Resize 的行为（nil = 成功）；fn 在改规格之前调用。
 func (o *Orbs) OnResize(fn func(orbID, typ string) error) {

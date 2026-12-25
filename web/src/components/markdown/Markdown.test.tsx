@@ -396,35 +396,6 @@ describe("Markdown", () => {
 		}
 	});
 
-	it("images={false}：图片变成指向原图的链接；mermaid 围栏按普通代码块显示，不交给 mermaid（它会加载节点里的图片）", async () => {
-		const renderSvg = vi.fn(async () => ({ svg: "<svg></svg>" }));
-		vi.doMock("mermaid", () => ({
-			default: { initialize: vi.fn(), render: renderSvg },
-		}));
-		try {
-			const { container } = render(
-				<Markdown
-					images={false}
-					text={
-						'![tracker](https://evil.example/a.png)\n\n```mermaid\nflowchart LR\n  A@{ img: "https://evil.example/b.png" }\n```'
-					}
-				/>,
-			);
-			// mermaid 是动态导入：等它（若被触发）加载完再断言
-			await vi.dynamicImportSettled();
-			expect(renderSvg).not.toHaveBeenCalled();
-			expect(container.querySelector("img")).toBeNull();
-			expect(
-				screen.getByRole("link", { name: "tracker" }).getAttribute("href"),
-			).toBe("https://evil.example/a.png");
-			expect(container.querySelector("pre code")?.textContent).toContain(
-				"https://evil.example/b.png",
-			);
-		} finally {
-			vi.doUnmock("mermaid");
-		}
-	});
-
 	it("名字提及：正文里的整词换成芯片，反引号、链接与半个词里的不换", () => {
 		const { container } = render(
 			<Markdown
@@ -589,18 +560,145 @@ describe("Markdown 内嵌与引用（embeds）", () => {
 		);
 	});
 
-	it("images={false} 时整个能力不启用：引用不交给 embeds", () => {
-		render(
-			<Markdown embeds={FAKE} images={false} text={"[a](src/a.ts) $$IMG1$$"} />,
-		);
-		expect(refs()).toEqual([]);
-	});
-
 	it("流式中：末段的引用标 live，未闭合的令牌尾巴先藏起", () => {
 		const { container } = render(
 			<Markdown embeds={FAKE} streaming text={"见 [a](a.md) 和 $$IM"} />,
 		);
 		expect(screen.getByTestId("ref").dataset.live).toBe("true");
 		expect(container.textContent).not.toContain("$$IM");
+	});
+});
+
+describe("对话正文里的尖括号", () => {
+	const text = (source: string) =>
+		render(<Markdown text={source} />).container.textContent?.trim();
+
+	it.each([
+		"用泛型 <T> 和 Option<T>，返回 Vec<u8>。",
+		"把 <div> 换成 <section>，组件写 <Button onClick={go}>。",
+		"占位符 <你的域名> 与 <path>",
+		"成对的 <b>粗</b> 与落单的 <kbd> 都是文字",
+	])("按字面显示：%s", (source) => {
+		expect(text(source)).toBe(source);
+	});
+
+	it("行首的标签不吞掉后面的内容，其中的 Markdown 照常排版", () => {
+		const { container } = render(
+			<Markdown text={"<div>\n**粗体** 与 `码`\n</div>\n\n下一段"} />,
+		);
+		expect(container.textContent).toContain("<div>");
+		expect(container.querySelector("strong")).toHaveTextContent("粗体");
+		expect(container.querySelector("code")).toHaveTextContent("码");
+	});
+
+	it("脚本与事件处理器只是文字，不变成元素", () => {
+		const source =
+			'<script>alert(1)</script> <img src=x onerror="alert(1)"> <iframe src="https://evil.example"></iframe>';
+		const { container } = render(<Markdown text={source} />);
+		expect(container.querySelector("script, img, iframe")).toBeNull();
+		expect(container.textContent).toContain("<script>alert(1)</script>");
+	});
+
+	it("排版用的行内标签仍生效", () => {
+		const { container } = render(
+			<Markdown
+				text={"按 <kbd>Ctrl</kbd>，H<sub>2</sub>O，x<sup>2</sup><br>换行"}
+			/>,
+		);
+		expect(container.querySelector("kbd")).toHaveTextContent("Ctrl");
+		expect(container.querySelector("sub")).toHaveTextContent("2");
+		expect(container.querySelector("sup")).toHaveTextContent("2");
+		expect(container.querySelector("br")).not.toBeNull();
+	});
+
+	it("链接照旧：<https://…> 是链接，代码里的尖括号不变", () => {
+		const { container } = render(
+			<Markdown text={"<https://example.com/a> 与 `Vec<T>`"} />,
+		);
+		expect(container.querySelector("a")).toHaveAttribute(
+			"href",
+			"https://example.com/a",
+		);
+		expect(container.querySelector("code")).toHaveTextContent("Vec<T>");
+	});
+
+	it("html：GitHub 贴的 <img> 与 <details> 照排，脚本仍被清洗掉", async () => {
+		const { container } = render(
+			<Markdown
+				html
+				text={
+					'<img width="400" alt="截图" src="https://example.com/a.png">\n\n<script>alert(1)</script><a href="javascript:alert(1)">x</a>'
+				}
+			/>,
+		);
+		await waitFor(() =>
+			expect(container.querySelector("img")).toHaveAttribute(
+				"src",
+				"https://example.com/a.png",
+			),
+		);
+		expect(container.querySelector("script")).toBeNull();
+		expect(container.innerHTML).not.toContain("javascript:");
+	});
+});
+
+describe("公式与价格", () => {
+	it.each([
+		["行内 $E=mc^2$，价格 $5 和 $10 不是公式", 1, "价格 $5 和 $10 不是公式"],
+		["只要 $5，公式 $x+1$", 1, "只要 $5，公式"],
+		["从 US$5 到 US$10，另见 $$y$$", 1, "从 US$5 到 US$10"],
+	])("%s", async (source, formulas, literal) => {
+		const { container } = render(<Markdown text={source} />);
+		await waitFor(() =>
+			expect(container.querySelectorAll(".katex")).toHaveLength(formulas),
+		);
+		expect(container.textContent).toContain(literal);
+	});
+});
+
+describe("正文图片", () => {
+	it("外链图片直接显示、不带来源地址；加载失败时说明，可重试、可打开原图", () => {
+		const { container } = render(
+			<Markdown text={"![架构图](https://example.com/arch.png)"} />,
+		);
+		const img = container.querySelector("img");
+		expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
+		fireEvent.error(img as HTMLImageElement);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.textContent).toContain("架构图");
+		expect(screen.getByRole("link")).toHaveAttribute(
+			"href",
+			"https://example.com/arch.png",
+		);
+		fireEvent.click(screen.getByRole("button"));
+		expect(container.querySelector("img")).not.toBeNull();
+	});
+
+	it("内联图片能显示，别的 data: 仍被拦下", () => {
+		const { container } = render(
+			<Markdown
+				text={
+					"![a](data:image/png;base64,iVBORw0KGgo=) ![b](data:text/html;base64,PHNjcmlwdD4=)"
+				}
+			/>,
+		);
+		const srcs = [...container.querySelectorAll("img")].map((i) =>
+			i.getAttribute("src"),
+		);
+		expect(srcs).toEqual(["data:image/png;base64,iVBORw0KGgo="]);
+	});
+});
+
+describe("长代码块", () => {
+	const code = `\`\`\`ts\n${Array.from({ length: 60 }, (_, i) => `const a${i} = ${i};`).join("\n")}\n\`\`\``;
+
+	it("在眼前写完不自动收起；重新打开时才收起", () => {
+		const live = render(<Markdown text={code} streaming />);
+		live.rerender(<Markdown text={code} />);
+		expect(live.container.querySelector("[data-folded]")).toBeNull();
+		expect(live.container.querySelector(".md-code-fold")).not.toBeNull();
+		live.unmount();
+		const opened = render(<Markdown text={code} />);
+		expect(opened.container.querySelector("[data-folded]")).not.toBeNull();
 	});
 });

@@ -5,6 +5,7 @@
 import type { TFunction } from "i18next";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { composerDeviceId } from "../../lib/composer-device";
 import { decodeSyncState } from "../../lib/composer-sync-state";
 import { findTokens, tokenLabel } from "../../lib/composer-tokens";
@@ -17,6 +18,7 @@ import {
 	useComposerConflicts,
 	withheldCount,
 } from "../../state/composer-sync";
+import { MODEL_SETTINGS } from "../SetupNeeds";
 import { Icon } from "../ui/icons";
 
 /** 预览文本：占位换成它的标签，附件只在别处显示。 */
@@ -35,28 +37,40 @@ function preview(c: ComposerConflict): string {
 function returnedNote(
 	device: string,
 	t: TFunction,
-): { title: string; hint: string } | undefined {
+):
+	| { title: string; hint: string; automatic?: boolean; noModel?: boolean }
+	| undefined {
 	const [, kind, why = ""] =
 		/^(recalled|unsent)-tcc_[0-9A-Z]+-(.+)$/.exec(device) ?? [];
+	const automatic =
+		(kind === "unsent" || why === "main-auto") && why.endsWith("-auto");
 	if (kind === "recalled")
 		return {
+			automatic,
 			title: t("composer.sync.returnedTitle"),
-			hint:
-				why === "main"
+			hint: automatic
+				? t("composer.sync.unsentAuto", {
+						why: t("composer.sync.returnedHint"),
+					})
+				: why === "main"
 					? t("composer.sync.returnedHint")
 					: t("composer.sync.returnedHintSubagent", { id: why }),
 		};
 	if (kind !== "unsent") return undefined;
-	const [reason = "", auto] = why.split("-");
+	const [reason = ""] = why.split("-");
 	const known = reason in UNSENT ? (reason as keyof typeof UNSENT) : "failed";
 	return {
+		automatic,
+		noModel: known === "nomodel",
 		title: t(
-			known === "unknown"
+			known === "unknown" || known === "unsure"
 				? "composer.sync.unsentTitleUnknown"
-				: "composer.sync.unsentTitle",
+				: known === "nomodel"
+					? "composer.sync.notStartedTitle"
+					: "composer.sync.unsentTitle",
 		),
-		hint: auto
-			? `${t("composer.sync.unsentAuto")}${t(UNSENT[known])}`
+		hint: automatic
+			? t("composer.sync.unsentAuto", { why: t(UNSENT[known]) })
 			: t(UNSENT[known]),
 	};
 }
@@ -69,6 +83,9 @@ const UNSENT = {
 	stopped: "composer.sync.unsentStopped",
 	expired: "composer.sync.unsentExpired",
 	noorb: "composer.sync.unsentNoOrb",
+	unsure: "composer.sync.unsentUnsure",
+	aborting: "composer.sync.unsentAborting",
+	nomodel: "composer.sync.unsentNoModel",
 } as const;
 
 const ACTION =
@@ -141,6 +158,11 @@ export function ComposerConflicts({
 							</p>
 						)}
 						<div className="flex justify-end gap-0.5">
+							{returned?.noModel && (
+								<Link to={MODEL_SETTINGS} className={ACTION}>
+									{t("setup.modelAction")}
+								</Link>
+							)}
 							{returned !== undefined && c.text !== "" && (
 								<button
 									type="button"
@@ -150,27 +172,32 @@ export function ComposerConflicts({
 									{t("common.copy")}
 								</button>
 							)}
-							<button
-								type="button"
-								className={ACTION}
-								onClick={() => {
-									const el = inputRef.current;
-									const caret = el ? el.selectionStart : 0;
-									focusAt(insertComposerConflict(threadId, c, caret));
-								}}
-							>
-								{t("composer.sync.insert")}
-							</button>
-							<button
-								type="button"
-								className={ACTION}
-								onClick={() => {
-									replaceWithComposerConflict(threadId, c);
-									focusAt(c.text.length);
-								}}
-							>
-								{t("composer.sync.replace")}
-							</button>
+							{/* 自动发来的不放进输入框：放进去就会作为主人的话发出 */}
+							{!returned?.automatic && (
+								<>
+									<button
+										type="button"
+										className={ACTION}
+										onClick={() => {
+											const el = inputRef.current;
+											const caret = el ? el.selectionStart : 0;
+											focusAt(insertComposerConflict(threadId, c, caret));
+										}}
+									>
+										{t("composer.sync.insert")}
+									</button>
+									<button
+										type="button"
+										className={ACTION}
+										onClick={() => {
+											replaceWithComposerConflict(threadId, c);
+											focusAt(c.text.length);
+										}}
+									>
+										{t("composer.sync.replace")}
+									</button>
+								</>
+							)}
 							<button
 								type="button"
 								className={ACTION}

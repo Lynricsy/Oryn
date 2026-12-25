@@ -786,7 +786,11 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 			}
 		}
 		if r.Proc != proc { // 收下它的进程已经不在：不自动发给新的，由主人决定
-			if s.returnToComposer(ctx, t.id, r.Message, frameImageRefs(r.Frame), returnedMain) {
+			to := returnedMain
+			if src, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: t.id, Key: r.SendKey, Rev: -1}); err == nil && len(src) > 0 && cmdOrigin(src[0].Origin) == originAuto {
+				to += autoCopy
+			}
+			if s.returnToComposer(ctx, t.id, r.Message, frameImageRefs(r.Frame), to) {
 				s.dropRecalled(r.Key)
 			}
 			continue

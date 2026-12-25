@@ -148,15 +148,20 @@ func (s *Server) deleteComposerConflict(w http.ResponseWriter, r *http.Request, 
 }
 
 func composerDraftAPI(d threads.ComposerDraft) apigen.ComposerDraft {
-	out := apigen.ComposerDraft{Rev: d.Rev, Text: d.Text, State: d.State, UpdatedAt: d.UpdatedAt, Withheld: d.Withheld, Conflicts: make([]apigen.ComposerConflict, len(d.Conflicts))}
+	out := apigen.ComposerDraft{Rev: d.Rev, Text: d.Text, State: d.State, UpdatedAt: d.UpdatedAt, Withheld: d.Withheld, Conflicts: []apigen.ComposerConflict{}}
 	if d.Device != "" {
 		out.Device = &d.Device
 	}
 	if d.SentDevice != "" {
 		out.SentRev, out.SentDevice = &d.SentRev, &d.SentDevice
 	}
-	for i, c := range d.Conflicts {
-		out.Conflicts[i] = apigen.ComposerConflict{ID: c.ID, Device: c.Device, Text: c.Text, State: c.State, BaseRev: c.BaseRev, CreatedAt: c.CreatedAt}
+	for _, c := range d.Conflicts {
+		v := apigen.ComposerConflict{ID: c.ID, Device: c.Device, Text: c.Text, State: c.State, BaseRev: c.BaseRev, CreatedAt: c.CreatedAt}
+		if c.Auto() {
+			out.AutoCopies = append(out.AutoCopies, v)
+		} else {
+			out.Conflicts = append(out.Conflicts, v)
+		}
 	}
 	return out
 }

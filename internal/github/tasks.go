@@ -392,7 +392,9 @@ func (s *Service) scanDeadlines(ctx context.Context) {
 		}
 		if s.n != nil {
 			full, _ := s.repoFullName(ctx, ti.RepoID)
-			body := fmt.Sprintf("GitHub task time limit reached: the current turn on %s#%d was stopped.", full, ti.Number)
+			body := s.st.OwnerText(ctx,
+				fmt.Sprintf("GitHub 任务到了时限：%s#%d 上正在进行的回合已停止。", full, ti.Number),
+				fmt.Sprintf("GitHub task time limit reached: the current turn on %s#%d was stopped.", full, ti.Number))
 			if err := s.n.PostThread(ctx, ti.ThreadID, "error", body); err != nil {
 				slog.Warn("github: 发送任务时限通知失败", "thread", ti.ThreadID, "err", err)
 			}

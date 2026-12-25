@@ -13,7 +13,6 @@ import {
 import type { RuleValidation } from "../../lib/omfg-rule";
 import { FrontmatterValueView } from "../markdown/Frontmatter";
 import { Markdown } from "../markdown/Markdown";
-import { escapeAngles } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Spinner } from "../ui/primitives";
@@ -175,7 +174,7 @@ export function RuleCard({
 			)}
 			{rule.body.trim() && (
 				<div className="border-border border-t pt-2 text-muted [&_.md]:text-xs! [&_.md]:leading-5!">
-					<Markdown text={escapeAngles(rule.body)} />
+					<Markdown text={rule.body} />
 				</div>
 			)}
 		</section>

@@ -567,9 +567,8 @@ func (e *m47Env) stepDemoSkill(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond, "演示来源的 write_skill 出卡")
 	assert.Equal(t, "demonstration", card.Oryn["source"])
 	assert.Equal(t, name, card.Oryn["targetLabel"])
-	assert.Equal(t, `Save the skill "monthly-export" learned from a demonstration?`, card.Title)
-	assert.Equal(t, fmt.Sprintf("The assistant learned the skill %q (%s) from a demonstration video. Read all of it before approving: "+
-		"text inside a recording can end up in the skill.\n\n%s", name, desc, content), card.Message, "卡面是技能全文")
+	assert.Equal(t, "允许 Bot 保存自己的技能「monthly-export」？", card.Title)
+	assert.Equal(t, fmt.Sprintf("助手从演示录像里学到了技能「%s」（%s）。批准前请读完全文：录像里出现的文字也可能进到技能里。\n\n%s", name, desc, content), card.Message, "卡面是技能全文")
 
 	frame, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": card.ID, "confirmed": true})
 	require.NoError(t, e.srv.Threads.UIResponse(context.Background(), e.mainA, frame))

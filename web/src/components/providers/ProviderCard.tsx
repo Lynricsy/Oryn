@@ -23,12 +23,12 @@ import {
 	formatUptime,
 	withUnlimitedCount,
 } from "../../lib/format";
-import { useIndex } from "../../state/stores";
-import { confirmDeleteKept } from "../thread/kept-orbs";
+import { indexStore, useIndex } from "../../state/stores";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
 import { ErrorText, IconButton } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 
 type OrbFilter = "all" | "running" | "frozen" | "stopped" | "failed";
 
@@ -395,7 +395,8 @@ function OrbRow({
 				onClick={() =>
 					onInspect(orb.id, `${primaryTitle} · ${shortId(orb.id)}`)
 				}
-				className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+				// 手机上身份独占一行，用量与操作排到下一行：名字读得全，停止、删除不会点错台
+				className="flex min-w-0 basis-full items-center gap-2.5 text-left sm:flex-1"
 				title={t("providers.overview.orbs.inspect")}
 			>
 				<StatusDot
@@ -453,6 +454,18 @@ function OrbRow({
 								<span className="truncate">{orb.projectName}</span>
 							</>
 						)}
+						{isRunning && !isBox && !!orb.terminals?.length && (
+							<>
+								<span aria-hidden>·</span>
+								<span
+									title={t("orbAwake.terminal", {
+										names: orb.terminals.join(", "),
+									})}
+								>
+									{t("orbAwake.short", { names: orb.terminals.join(", ") })}
+								</span>
+							</>
+						)}
 						{orb.failureReason && (
 							<>
 								<span aria-hidden>·</span>
@@ -466,7 +479,7 @@ function OrbRow({
 			</button>
 
 			{/* 实时资源三联读数 */}
-			<div className="flex shrink-0 items-center gap-3 font-mono text-muted text-xs tabular-nums">
+			<div className="flex shrink-0 items-center gap-3 font-mono text-muted text-xs tabular-nums max-sm:pl-4.5">
 				{sample ? (
 					<>
 						<span
@@ -485,37 +498,27 @@ function OrbRow({
 								? `${formatMemoryMB(sample.memUsedMB)} / ${sample.memLimitMB > 0 ? formatMemoryMB(sample.memLimitMB) : formatOrbMemory(orb.memoryMB)}`
 								: "—"}
 						</span>
-						{orb.diskBytes !== undefined ? (
-							<span
-								className="hidden items-center gap-1 sm:inline-flex"
-								title={t("providers.overview.orbs.exclusiveDisk")}
-							>
-								<Icon name="database" size={12} className="text-faint" />
-								{formatBytes(orb.diskBytes)}
-							</span>
-						) : (
-							<span
-								className="hidden items-center gap-1 sm:inline-flex"
-								title={t("providers.overview.orbs.fsUsed")}
-							>
-								<Icon name="database" size={12} className="text-faint" />
-								{formatMemoryMB(sample.diskUsedMB)}
-							</span>
-						)}
 					</>
 				) : (
 					<span className="text-faint">
 						{t("providers.overview.orbs.noSample")}
 					</span>
 				)}
+				<span
+					data-testid="provider-orb-disk"
+					className="inline-flex items-center gap-1"
+					title={t("providers.overview.orbs.exclusiveDisk")}
+				>
+					<Icon name="database" size={12} className="text-faint" />
+					{orb.diskBytes === undefined ? "—" : formatBytes(orb.diskBytes)}
+				</span>
 			</div>
 
 			{/* 快捷跳转与生命周期操作 */}
-			<div className="flex shrink-0 items-center gap-0.5">
+			<div className="ml-auto flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 				<IconButton
 					icon="chart"
 					box="xs"
-					size={13}
 					label={t("providers.overview.orbs.inspect")}
 					onClick={() =>
 						onInspect(orb.id, `${primaryTitle} · ${shortId(orb.id)}`)
@@ -528,7 +531,7 @@ function OrbRow({
 						aria-label={t("providers.overview.orbs.openThread")}
 						className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
 					>
-						<Icon name="arrowUpRight" size={13} />
+						<Icon name="arrowUpRight" size={14} />
 					</Link>
 				)}
 				{isBox && (
@@ -538,15 +541,14 @@ function OrbRow({
 						aria-label={t("providers.overview.orbs.openBox")}
 						className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
 					>
-						<Icon name="hardDrives" size={13} />
+						<Icon name="hardDrives" size={14} />
 					</Link>
 				)}
 				{!isBox && !isDeleting && isRunning && canFreeze && (
 					<IconButton
 						icon="pause"
 						box="xs"
-						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.freeze")}
 						onClick={() => onAction(orb, "freeze")}
 					/>
@@ -555,8 +557,7 @@ function OrbRow({
 					<IconButton
 						icon="stop"
 						box="xs"
-						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.stop")}
 						onClick={() => onAction(orb, "stop")}
 					/>
@@ -565,8 +566,7 @@ function OrbRow({
 					<IconButton
 						icon="play"
 						box="xs"
-						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.resume")}
 						onClick={() => onAction(orb, "resume")}
 					/>
@@ -575,8 +575,7 @@ function OrbRow({
 					<IconButton
 						icon="trash"
 						box="xs"
-						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.delete")}
 						onClick={() => onAction(orb, "delete")}
 					/>
@@ -773,11 +772,7 @@ export function ProviderCard({
 	const hostDiskPct = hasHostDisk
 		? ((hm?.diskUsedBytes ?? 0) / (hm?.diskTotalBytes ?? 1)) * 100
 		: undefined;
-	const diskPrimary = hasOrbDisk
-		? formatBytes(orbOwnDiskBytes)
-		: snapshots.totalBytes > 0
-			? formatBytes(snapshots.totalBytes)
-			: "—";
+	const diskPrimary = hasOrbDisk ? formatBytes(orbOwnDiskBytes) : "—"; // 量不出来就说没有，不拿快照的大小顶替
 	const diskVolumeBar: VolumeUsageBarProps | undefined =
 		hostDiskPct !== undefined && hm
 			? {
@@ -869,16 +864,26 @@ export function ProviderCard({
 				setActionError(e);
 				return;
 			}
-			const ok = full.kept
-				? await confirmDeleteKept(full, t)
-				: await confirmAction({
-						title: t("providers.overview.orbs.deleteConfirm", {
-							id: shortId(orb.id),
-						}),
-						body: full.missing ? t("keptOrb.deleteBodyMissing") : undefined,
-						action: t("common.delete"),
-						danger: true,
-					});
+			const ok = await confirmAction({
+				title: t("providers.overview.orbs.deleteConfirm", {
+					name:
+						orb.threadTitles[0] ||
+						indexStore.getState().threads[orb.kept?.threadIds[0] ?? ""]
+							?.title ||
+						orb.projectName ||
+						t("providers.overview.orbs.untitled"),
+					id: shortId(orb.id),
+				}),
+				body: t(
+					full.missing
+						? "keptOrb.deleteBodyMissing"
+						: full.kept
+							? "keptOrb.deleteBody"
+							: "providers.overview.orbs.deleteConfirmBody",
+				),
+				action: t("common.delete"),
+				danger: true,
+			});
 			if (!ok) return;
 		}
 		setBusyOrbId(orb.id);
@@ -1241,13 +1246,15 @@ export function ProviderCard({
 					<div className="border-border/60 border-t px-2 py-1.5">
 						<ErrorText error={actionError} />
 						{orbs.total === 0 ? (
-							<p className="px-2 py-3 text-faint text-xs">
-								{t("providers.overview.orbs.empty")}
-							</p>
+							<div className="px-2">
+								<EmptyLine>{t("providers.overview.orbs.empty")}</EmptyLine>
+							</div>
 						) : filteredOrbs.length === 0 ? (
-							<p className="px-2 py-3 text-faint text-xs">
-								{t("providers.overview.orbs.emptyFilter")}
-							</p>
+							<div className="px-2">
+								<EmptyLine>
+									{t("providers.overview.orbs.emptyFilter")}
+								</EmptyLine>
+							</div>
 						) : (
 							<ul className="flex flex-col divide-y divide-border/50">
 								{filteredOrbs.map((orb) => (

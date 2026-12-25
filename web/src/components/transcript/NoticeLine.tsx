@@ -20,6 +20,7 @@ import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon, type IconName } from "../ui/icons";
+import { CompactionNotice } from "./CompactionLine";
 import { ConfigListTable } from "./ConfigListTable";
 import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
@@ -68,25 +69,6 @@ export function noticeBodyFormat(text: string): NoticeBodyFormat {
 	return "markdown";
 }
 
-/**
- * 命令输出里的 `<id>`、`<path>` 是用法占位符，不是 HTML：Markdown 不渲染原始 HTML，会把它们整个吞掉
- * （「/jobs kill <id>」显示成「/jobs kill 」）。围栏与行内代码以外的 `<` 转义成字面量。
- */
-export function escapeAngles(text: string): string {
-	const lines = text.split("\n");
-	const prose = proseLines(lines);
-	return lines
-		.map((line, i) =>
-			prose[i]
-				? line
-						.split(/(`+[^`]*`+)/)
-						.map((seg, j) => (j % 2 ? seg : seg.replaceAll("<", "\\<")))
-						.join("")
-				: line,
-		)
-		.join("\n");
-}
-
 /** Core `/handoff --local` 输出的首行（`saveLocalHandoff`）：`Local handoff: <交接稿在 orb 上的绝对路径>`。 */
 const LOCAL_HANDOFF_RE = /^Local handoff: (\/.*\S)\s*$/;
 
@@ -132,6 +114,8 @@ export const MD_SIZE = "[&_.md]:text-sm! [&_.md]:leading-relaxed!";
 
 export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 	const { t } = useTranslation();
+	if (notice.kind === "compaction_done")
+		return <CompactionNotice detail={notice.detail} />;
 	// Core 的纠偏通知把次数放在英文前缀里；只识别明确的来源和格式，格式变化时仍显示原文。
 	const correction =
 		notice.kind === "notice" &&
@@ -148,6 +132,10 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 		/^Spotlight ranking is off: (.*?) Tool output is cut by the unranked fallback rules/s.exec(
 			notice.text,
 		);
+	// Core 开始之前就拒绝了：它的说明是给命令行用的（/login、环境变量），在这里照做没有用
+	const noModel =
+		notice.kind === "prompt_error" &&
+		/^No (model selected|API key found)/.test(notice.text);
 	const label = correction
 		? t("notice.precise", { progress: correction[1] })
 		: spotlight
@@ -175,7 +163,9 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 			? t("notice.spotlightMissing")
 			: denied
 				? t("notice.spotlightDenied", { reason: denied[1] })
-				: notice.text;
+				: noModel
+					? t("notice.noModel")
+					: notice.text;
 	const text = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 	const format = noticeBodyFormat(text);
 	// `/mcp list`、`/ssh list` 的固定格式行：渲染成表格
@@ -207,7 +197,7 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 				</span>
 				{inline && text ? (
 					<div className="min-w-0 flex-1 py-0.5 text-fg [&_.md]:text-xs! [&_.md]:leading-5!">
-						<Markdown text={escapeAngles(text)} />
+						<Markdown text={text} />
 					</div>
 				) : (
 					<span className="flex-1" />
@@ -301,7 +291,7 @@ function NoticeBody({
 				</pre>
 			) : (
 				<div className={`px-3.5 py-2.5 text-fg ${MD_SIZE}`}>
-					<Markdown text={escapeAngles(text)} />
+					<Markdown text={text} />
 				</div>
 			)}
 		</Foldable>

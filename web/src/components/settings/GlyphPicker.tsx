@@ -22,8 +22,10 @@ import {
 import { isImeKeyEvent } from "../../lib/ime";
 import { isNerdGlyph } from "../../lib/title";
 import { useBreakpoint } from "../../lib/viewport";
+import { textScaleFactor } from "../../state/theme";
 import { Popover } from "../ui/PickerPopover";
 import { TextInput, tabClass } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 
 export type GlyphTab = "icons" | "emoji";
 const TABS: readonly GlyphTab[] = ["icons", "emoji"];
@@ -228,10 +230,11 @@ function GlyphPanel({
 	}, [featured, tab, catalog, query, t]);
 
 	const scroller = useRef<HTMLDivElement>(null);
+	const rowPx = ROW * textScaleFactor();
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement: () => scroller.current,
-		estimateSize: () => ROW,
+		estimateSize: () => rowPx,
 		overscan: 6,
 	});
 	// 换页或改搜索词：回到顶部
@@ -312,9 +315,9 @@ function GlyphPanel({
 					className="h-72 min-h-0 shrink overflow-y-auto overscroll-contain px-1.5 pb-1.5"
 				>
 					{rows.length === 0 && query ? (
-						<p className="px-1 py-3 text-muted text-sm">
-							{t("glyphPicker.noMatch", { q: query })}
-						</p>
+						<div className="px-1">
+							<EmptyLine>{t("glyphPicker.noMatch", { q: query })}</EmptyLine>
+						</div>
 					) : (
 						<div
 							className="relative w-full"
@@ -328,7 +331,7 @@ function GlyphPanel({
 										key={row.key}
 										className="absolute top-0 left-0 w-full"
 										style={{
-											height: ROW,
+											height: rowPx,
 											transform: `translateY(${v.start}px)`,
 										}}
 									>

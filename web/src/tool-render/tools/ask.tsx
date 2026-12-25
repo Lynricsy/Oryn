@@ -18,6 +18,7 @@ import {
 } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import {
+	askEndedBy,
 	detailsRecord,
 	formatElapsed,
 	isRecord,
@@ -385,7 +386,7 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	);
 }
 
-/** 右侧读数：等待作答（强调色、呼吸点）/ 已作答 n 题 / 超时 / 取消。 */
+/** 右侧读数：等待作答（强调色、呼吸点）/ 选了什么（带密码题的只写已答几题）/ 超时 / 取消。 */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { result } = props;
@@ -399,10 +400,19 @@ function Meta(props: ToolRenderProps): ReactNode {
 	if (!result) return null;
 	const details = detailsRecord(result);
 	const answers = answersOf(details);
+	const endedBy = askEndedBy(result);
+	if (endedBy)
+		return (
+			<span className={endedBy === "message" ? "tv-meta-warn" : undefined}>
+				{t(
+					endedBy === "message"
+						? "toolRender.ask.cutOff"
+						: "toolRender.ask.byMessage",
+				)}
+			</span>
+		);
 	if (result.isError || answers === null)
-		return result.isError ? (
-			<span className="tv-meta-err">{t("toolRender.ask.cancelled")}</span>
-		) : null;
+		return result.isError ? <span>{t("toolRender.ask.cancelled")}</span> : null;
 	if (details?.timedOut === true)
 		return (
 			<span className="tv-meta-warn">
@@ -411,10 +421,21 @@ function Meta(props: ToolRenderProps): ReactNode {
 					: t("toolRender.ask.timedOut")}
 			</span>
 		);
-	const given = answers.filter((a) => a.answer !== "").length;
+	const given = answers.filter((a) => a.answer !== "");
+	const secret = /type\s*=\s*["']?password/i.test(formHtml(props.args) ?? "");
+	if (secret || given.length === 0)
+		return (
+			<span className={given.length > 0 ? "tv-meta-ok" : undefined}>
+				{t("toolRender.ask.answered", {
+					given: given.length,
+					total: answers.length,
+				})}
+			</span>
+		);
+	const text = given.map((a) => normalizeWs(a.answer)).join(" · ");
 	return (
-		<span className={given > 0 ? "tv-meta-ok" : undefined}>
-			{t("toolRender.ask.answered", { given, total: answers.length })}
+		<span className="tv-meta-ok" title={text}>
+			{truncate(text, 28)}
 		</span>
 	);
 }
@@ -515,13 +536,66 @@ function Waiting({ startedAt }: { startedAt?: number }): ReactNode {
 	);
 }
 
+/** 提问被别处来的消息打断：说明原因，点一个选项（或「回答」）就把题目和答案写进输入框，由主人发出。 */
+function CutOff({
+	questions,
+	reply,
+}: {
+	questions: readonly AskQuestion[];
+	reply: ((text: string) => void) | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			<Note tone="warn">
+				{t(
+					reply && questions.length > 0
+						? "toolRender.ask.cutOffNote"
+						: "toolRender.ask.cutOffOnly",
+				)}
+			</Note>
+			{reply &&
+				questions.map((q) => {
+					const choose = (answer: string) =>
+						reply(
+							t("toolRender.ask.replyDraft", { question: q.question, answer }),
+						);
+					return (
+						<div key={q.name} className="tv-ask-qbody">
+							<div className="tv-ask-qtext">{q.question}</div>
+							<div className="tv-ask-opts">
+								{q.options.map((opt, n) => (
+									<button
+										key={n}
+										type="button"
+										className="tv-ask-opt tv-ask-opt--pick"
+										onClick={() => choose(opt.main)}
+									>
+										{opt.main}
+									</button>
+								))}
+								<button
+									type="button"
+									className="tv-ask-opt tv-ask-opt--pick"
+									onClick={() => choose("")}
+								>
+									{t("toolRender.ask.replyOwn")}
+								</button>
+							</div>
+						</div>
+					);
+				})}
+		</>
+	);
+}
+
 /**
  * 输出：回执。逐题给出选择（选中高亮、未选淡出、自由填写单列）与选项备注；等待中给等待状态；
  * 没有结构化回答时给结果文本（取消、出错、Core 19 的「超时时必填项仍空」）。
  */
 function Result(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
-	const { args, result, startedAt } = props;
+	const { args, result, startedAt, host } = props;
 	const questions = useQuestions(formHtml(args));
 	if (props.running === true && !result)
 		return <Waiting startedAt={startedAt} />;
@@ -529,6 +603,10 @@ function Result(props: ToolRenderProps): ReactNode {
 	const answers = answersOf(details);
 	if (!answers || answers.length === 0) {
 		if (!result) return null;
+		const endedBy = askEndedBy(result);
+		if (endedBy === "message")
+			return <CutOff questions={questions ?? []} reply={host?.draftReply} />;
+		if (endedBy) return <Note>{t("toolRender.ask.byMessageNote")}</Note>;
 		if (result.isError) return <ErrorBlock text={resultTextOf(result)} />;
 		return details?.timedOut === true ? (
 			<Note tone="warn">{t("toolRender.ask.timedOutEmptyNote")}</Note>
@@ -607,4 +685,10 @@ function Result(props: ToolRenderProps): ReactNode {
 	);
 }
 
-export const askRenderer: ToolRenderer = { Summary, Meta, Input, Result };
+export const askRenderer: ToolRenderer = {
+	Summary,
+	Meta,
+	Input,
+	Result,
+	outcome: ({ result }) => (askEndedBy(result) === "owner" ? "ok" : null),
+};

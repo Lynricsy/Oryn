@@ -24,6 +24,8 @@ const (
 	returnedMain   = "main"
 	// unsentDevice 是没送达、或无法确认有没有送达的消息，之后是原因（见 returnReason）。
 	unsentDevice = "unsent-"
+	// autoCopy 是自动发来的消息的收件人或原因的后缀（ComposerConflict.Auto）。
+	autoCopy = "-auto"
 )
 
 // returned 是一条要放回输入框的消息。message 可以带附件块，refs 是附件 id 与内联图片的来源。

@@ -424,19 +424,22 @@ func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwne
 }
 
 const pruneThreadSends = `-- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_sends.thread_id = ?1 AND created_at < ?2 AND frame IS NULL AND state <> 'held'
+DELETE FROM thread_sends WHERE thread_sends.thread_id = ?1 AND frame IS NULL AND state <> 'held'
+  AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(?2 AS INTEGER) ELSE CAST(?3 AS INTEGER) END
   AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
     AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key))
 `
 
 type PruneThreadSendsParams struct {
-	ThreadID string `json:"threadId"`
-	Before   int64  `json:"before"`
+	ThreadID       string `json:"threadId"`
+	TelegramBefore int64  `json:"telegramBefore"`
+	Before         int64  `json:"before"`
 }
 
-// A thread report is kept until its registration is settled: the key is what keeps it from being delivered twice.
+// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. A thread report is kept until its
+// registration is settled: the key is what keeps it from being delivered twice. Only rows without a body are deleted.
 func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsParams) error {
-	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.Before)
+	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.TelegramBefore, arg.Before)
 	return err
 }
 

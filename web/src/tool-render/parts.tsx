@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../components/markdown/Markdown";
+import { ChatImage } from "../components/ui/ChatImage";
 import { FileTypeIcon } from "../components/ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../components/ui/ImageViewer";
 import { Icon, type IconName } from "../components/ui/icons";
@@ -26,8 +27,8 @@ import {
 	useHighlightedLines,
 	useLanguagesReady,
 } from "../lib/highlight";
-import { imageSrc } from "../lib/image-src";
-import type { ToolRenderHost, ToolResultLike } from "./types";
+import { imageRefOf, useImageSources } from "../lib/svg-image";
+import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import {
 	formatElapsed,
 	languageFromPath,
@@ -233,7 +234,12 @@ export function ExpandToggle({
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<button type="button" className="tv-expand" onClick={onToggle}>
+		<button
+			type="button"
+			className="tv-expand"
+			aria-expanded={expanded}
+			onClick={onToggle}
+		>
 			{expanded
 				? t("toolRender.collapse")
 				: t("toolRender.moreLines", { count: hidden })}
@@ -241,9 +247,15 @@ export function ExpandToggle({
 	);
 }
 
+/** 失败的输出收起时，除了结尾再留开头这几行。 */
+const ERROR_HEAD_LINES = 3;
+
 /**
  * Expandable text block — the workhorse for command output, file previews,
  * search results. Tabs are widened, ANSI escapes stripped.
+ *
+ * 失败的输出（`error`）原因通常在最后：收起时显示开头几行与最后 `maxLines` 行，省略中间。
+ * 展开后限高、在内部滚动（`.tv-out[data-expanded]`），收起按钮总在手边，也不把后面的对话推走。
  */
 export function Output({
 	text,
@@ -260,8 +272,11 @@ export function Output({
 		[text],
 	);
 	const lines = useMemo(() => clean.split("\n"), [clean]);
-	const collapsible = lines.length > maxLines + 1;
-	const count = collapsible && !expanded ? maxLines : lines.length;
+	const head = error ? ERROR_HEAD_LINES : maxLines;
+	const kept = error ? head + maxLines : maxLines;
+	const collapsible = lines.length > kept + 1;
+	const folded = collapsible && !expanded;
+	const count = folded ? head : lines.length;
 	const shown = useMemo(
 		() => (count === lines.length ? clean : lines.slice(0, count).join("\n")),
 		[count, lines, clean],
@@ -277,8 +292,18 @@ export function Output({
 	if (variant === "plain") classes.push("tv-pre--wrap");
 	if (error) classes.push("tv-pre--error");
 	if (bare) classes.push("tv-pre--bare");
+	const toggle = collapsible && (
+		<ExpandToggle
+			expanded={expanded}
+			hidden={lines.length - kept}
+			onToggle={() => setExpanded((v) => !v)}
+		/>
+	);
 	return (
-		<div className="tv-out">
+		<div
+			className="tv-out"
+			data-expanded={collapsible && expanded ? "" : undefined}
+		>
 			{title && <div className="tv-out-title">{title}</div>}
 			{html !== null ? (
 				<pre
@@ -291,12 +316,11 @@ export function Output({
 					{shown}
 				</pre>
 			)}
-			{collapsible && (
-				<ExpandToggle
-					expanded={expanded}
-					hidden={lines.length - maxLines}
-					onToggle={() => setExpanded((v) => !v)}
-				/>
+			{toggle}
+			{folded && error && (
+				<pre className={classes.join(" ")}>
+					{lines.slice(-maxLines).join("\n")}
+				</pre>
 			)}
 		</div>
 	);
@@ -411,54 +435,54 @@ export function JsonResultText({
 	return <Output text={json} lang="json" variant="code" maxLines={maxLines} />;
 }
 
-/** Thumbnails for every image block in a result; click opens the in-app viewer. */
+/** 工具结果里的图片：点开进看图器。 */
 export function ResultImages({
 	result,
 }: {
 	result: ToolResultLike | undefined;
 }): ReactNode {
+	return <PictureStrip images={resultImagesOf(result)} />;
+}
+
+/** 一组图片，点开进看图器；`thumbs` 为真时是一行小图，横向滚动。 */
+export function PictureStrip({
+	images,
+	thumbs = false,
+}: {
+	images: readonly ToolResultImage[];
+	thumbs?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const [viewing, setViewing] = useState<number | null>(null);
 	const assets = useAssetUrls();
-	const images = resultImagesOf(result);
+	const refs = images.map((img) => imageRefOf(img, assets.blob));
+	const sources = useImageSources(refs);
 	if (images.length === 0) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByRaw = new Map<number, number>();
-	const srcs = images.map((img, i) => {
-		const src = imageSrc(img.data, img.mimeType, assets.blob);
-		if (src) {
-			galleryIndexByRaw.set(i, gallery.length);
-			gallery.push({
-				src,
-				alt: t("image.alt", { n: i + 1 }),
-			});
-		}
-		return src;
+	sources.forEach((src, i) => {
+		if (!src) return;
+		galleryIndexByRaw.set(i, gallery.length);
+		gallery.push({ src, alt: t("image.alt", { n: i + 1 }) });
 	});
 	return (
-		<div className="tv-imgs">
-			{images.map((img, i) => {
-				const src = srcs[i];
-				const n = i + 1;
-				if (!src)
-					return (
-						<Badge key={i} tone="warn">
-							{t("image.unsupported", { type: img.mimeType })}
-						</Badge>
-					);
-				const gIdx = galleryIndexByRaw.get(i) ?? 0;
-				return (
-					<button
+		<div className={thumbs ? "tv-imgs tv-imgs--thumbs" : "tv-imgs"}>
+			{images.map((img, i) =>
+				refs[i] ? (
+					<ChatImage
 						key={i}
-						type="button"
-						style={{ all: "unset", display: "inline-flex", cursor: "zoom-in" }}
-						onClick={() => setViewing(gIdx)}
-						aria-label={t("image.open", { n })}
-					>
-						<img className="tv-img" src={src} alt={t("image.alt", { n })} />
-					</button>
-				);
-			})}
+						className="tv-img"
+						src={sources[i]}
+						alt={t("image.alt", { n: i + 1 })}
+						onOpen={() => setViewing(galleryIndexByRaw.get(i) ?? 0)}
+						openLabel={t("image.open", { n: i + 1 })}
+					/>
+				) : (
+					<Badge key={i} tone="warn">
+						{t("image.unsupported", { type: img.mimeType })}
+					</Badge>
+				),
+			)}
 			{viewing !== null && gallery.length > 0 && (
 				<ImageViewer
 					images={gallery}
@@ -470,7 +494,6 @@ export function ResultImages({
 	);
 }
 
-/** Callout block. */
 export function Note({
 	tone,
 	children,
@@ -731,19 +754,18 @@ function siteHue(host: string): number {
 /**
  * 卡片里的 Markdown（文档、搜索答案、网页正文、MCP 文本结果）：卡片默认等宽 12px，
  * 正文退回无衬线并用卡片正文字号，避免整段文档读成代码。
- * `images={false}`：外部来源的正文（搜索答案、抓取的网页）不加载远程图片（可能是追踪像素），
- * 图片留作链接，mermaid 也不渲染。
+ * `html`：GitHub 的正文，内嵌 HTML 清洗后照排。
  */
 export function CardMarkdown({
 	text,
-	images,
+	html,
 }: {
 	text: string;
-	images?: boolean;
+	html?: boolean;
 }): ReactNode {
 	return (
 		<div className="font-sans [&>.md]:text-sm">
-			<Markdown text={text} images={images} />
+			<Markdown text={text} html={html} />
 		</div>
 	);
 }
@@ -755,12 +777,12 @@ export function CardMarkdown({
 export function MarkdownBlock({
 	text,
 	maxHeight = 280,
-	images,
+	html,
 }: {
 	text: string;
 	maxHeight?: number;
-	/** 见 `CardMarkdown`：外部内容传 false。 */
-	images?: boolean;
+	/** 见 `CardMarkdown`。 */
+	html?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const innerRef = useRef<HTMLDivElement>(null);
@@ -783,10 +805,11 @@ export function MarkdownBlock({
 			<div
 				className="tv-mdblock-clip"
 				data-clamped={clamped ? "" : undefined}
+				data-expanded={tall && expanded ? "" : undefined}
 				style={{ "--tv-md-max": `${maxHeight}px` } as CSSProperties}
 			>
 				<div ref={innerRef}>
-					<CardMarkdown text={text} images={images} />
+					<CardMarkdown text={text} html={html} />
 				</div>
 			</div>
 			{tall && (

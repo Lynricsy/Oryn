@@ -327,11 +327,16 @@ func (s *Service) toolRequestMCPAuthorization(ctx context.Context, c toolCtx) (a
 	if s.mcpAuthStatus(ctx, srv.RouteKey) == apigen.McpOAuthOk {
 		return map[string]any{"status": "authorized", "server": srv.Name, "serverUrl": srv.ServerURL}, nil
 	}
+	title := fmt.Sprintf("授权 MCP 服务器「%s」", srv.Name)
+	summary := fmt.Sprintf("助手请你授权 MCP 服务器 %s（%s）。打开授权页登录即可；令牌留在 Oryn，由出口代理注入，不会交给任何 agent。", srv.Name, srv.ServerURL)
+	if s.st.OwnerEnglish(ctx) {
+		title = fmt.Sprintf("Authorize MCP server %q", srv.Name)
+		summary = fmt.Sprintf("The assistant asks you to authorize the MCP server %s (%s). Open the authorization page and sign in; "+
+			"the token stays in Oryn and is injected by the egress proxy, never handed to any agent.", srv.Name, srv.ServerURL)
+	}
 	return s.requestConfirm(ctx, c, confirmReq{
 		Action: ToolRequestMCPAuthorization, Target: srv.RouteKey, TargetLabel: srv.Name,
-		Title: fmt.Sprintf("Authorize MCP server %q", srv.Name),
-		Summary: fmt.Sprintf("The assistant asks you to authorize the MCP server %s (%s). Open the authorization page and sign in; "+
-			"the token stays in Oryn and is injected by the egress proxy, never handed to any agent.", srv.Name, srv.ServerURL),
+		Title: title, Summary: summary,
 		Args:  mcpCardArgs{Key: srv.RouteKey},
 		Extra: map[string]string{"mcpKey": srv.RouteKey, "serverUrl": srv.ServerURL},
 	})

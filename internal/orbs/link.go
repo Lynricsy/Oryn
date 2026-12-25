@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/runnerpath"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -28,8 +29,10 @@ type orbLink struct {
 	gen   uint64
 	// pressure 是 orbd 上报的持续紧张的资源（s.mu 保护），随 link 消失。
 	pressure []apigen.OrbPressureKind
-	sess     *link.Session
-	ctl      *link.Ctl
+	// terminals 是 orbd 上报的终端里正在运行的程序（s.mu 保护），随 link 消失。
+	terminals []string
+	sess      *link.Session
+	ctl       *link.Ctl
 	// helloCh 在收到 hello 后关闭。
 	helloCh chan struct{}
 	hello   apigen.LinkCtlHelloParams
@@ -341,6 +344,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	l.gen = s.linkGen
 	l.streamCtx = WithLink(l.streamCtx, l.gen)
 	s.linkUps[orb.ID] = l.gen
+	delete(s.linkDown, orb.ID)
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
 	var firing *runnerTimer
@@ -477,6 +481,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 			slog.Warn("写入 orb 采样失败", "orb", l.orbID, "err", err)
 		}
 		s.setPressure(ctx, l, m.Pressure)
+		s.setTerminals(ctx, l, m.Terminals)
 	case string(apigen.MethodSetupLog):
 		s.onSetupLog(l.orbID, params)
 	case string(apigen.MethodSetupResult):
@@ -679,6 +684,11 @@ func (s *Service) runPhase(l *orbLink) {
 		plan, err = s.setup.Plan(ctx, orb)
 		if err != nil {
 			slog.Warn("生成 setup 参数失败", "orb", l.orbID, "err", err)
+			if store.Busy(err) {
+				// 数据库暂时忙不算环境坏了：退回 connecting，由周期对账重来
+				_, _ = s.settle(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "database busy during " + phase})
+				return
+			}
 			fail(err.Error())
 			return
 		}
@@ -866,6 +876,7 @@ func (s *Service) onLinkDown(l *orbLink) {
 	current := s.links[l.orbID] == l
 	if current {
 		delete(s.links, l.orbID)
+		s.linkDown[l.orbID] = s.now()
 	}
 	s.mu.Unlock()
 	slog.Info("orb link 断开", "orb", l.orbID, "current", current)
@@ -883,6 +894,15 @@ func (s *Service) onLinkDown(l *orbLink) {
 	s.emitLink(ctx, EventLinkDown, orb, l.gen)
 	if l.runner {
 		s.armRunnerOffline(l.orbID)
+		return
+	}
+	switch orb.State {
+	case StateReady:
+		if s.inUse(ctx, l.orbID) {
+			s.reviveSoon(l.orbID)
+		}
+	case StateConnecting, StateSettingUp, StateResuming:
+		s.reviveSoon(l.orbID)
 	}
 }
 

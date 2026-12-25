@@ -59,6 +59,26 @@ export const ARCHIVE_FAIL_CODES = [
 	"image_outdated",
 ] as const;
 
+/** 需要主人动手（或该知道不用动手）的原因各有做法；其余会自动重试。 */
+const ARCHIVE_FIX_CODES = [
+	"quota_exceeded",
+	"disk_full",
+	"host_disk_full",
+	"host_inodes_full",
+	"no_sandbox",
+	"incomplete",
+	"orbd_outdated",
+	"image_outdated",
+] as const;
+
+/** 没能释放时怎么处理。 */
+export function archiveFixLabel(
+	code: string,
+): `workspace.failureFix.${(typeof ARCHIVE_FIX_CODES)[number] | "unknown"}` {
+	const known = ARCHIVE_FIX_CODES.find((c) => c === code);
+	return `workspace.failureFix.${known ?? "unknown"}`;
+}
+
 export function archiveFailLabel(
 	code: string,
 ): `workspace.failure.${(typeof ARCHIVE_FAIL_CODES)[number] | "unknown"}` {

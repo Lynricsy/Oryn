@@ -52,7 +52,7 @@ export function UnsentComments({
 						{x.body}
 					</p>
 					<div className="flex flex-wrap gap-1.5">
-						<Button size="sm" disabled={x.sending} onClick={() => resend(x)}>
+						<Button size="sm" pending={x.sending} onClick={() => resend(x)}>
 							{t("artifacts.comments.resend")}
 						</Button>
 						<Button
@@ -65,7 +65,7 @@ export function UnsentComments({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={x.sending}
+							pending={x.sending}
 							onClick={() => dropUnsentComment(artifactId, x.id)}
 						>
 							{t("artifacts.edit.discard")}

@@ -34,8 +34,6 @@ import (
 )
 
 const (
-	// MaxPerMessage 是每条消息（含新建线程）可带的附件数上限。
-	MaxPerMessage = 20
 	// maxName 是净化后文件名的字节上限（与 orbd 一致）。
 	maxName = 200
 	// unboundTTL：创建超过该时长仍未绑定线程的附件由 Run 清理。
@@ -422,12 +420,9 @@ func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) e
 	return nil
 }
 
-// CheckUnbound 校验 ids（≤MaxPerMessage、不重复、存在）且每个都未绑定或已绑定到 threadID（空 = 新线程，须未绑定）。
+// CheckUnbound 校验 ids（不重复、存在）且每个都未绑定或已绑定到 threadID（空 = 新线程，须未绑定）。
 // 只做预检（新建线程前避免白建 orb）；真正的绑定在事务里做。
 func (s *Service) CheckUnbound(ctx context.Context, threadID string, list []string) error {
-	if len(list) > MaxPerMessage {
-		return errf(CodeInvalid, "at most %d attachments per message", MaxPerMessage)
-	}
 	seen := make(map[string]bool, len(list))
 	for _, id := range list {
 		if seen[id] {
@@ -486,9 +481,6 @@ func (s *Service) Check(ctx context.Context, list []string) error {
 // 不在则 PUT /attachments/file（体为本地文件，orbd 校验 sha256）。orb 须已可用（不唤醒）。
 // 整次投递的时限按总字节伸缩（deliverTimeout）。
 func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []string) ([]threads.DeliveredAttachment, error) {
-	if len(list) > MaxPerMessage {
-		return nil, errf(CodeInvalid, "at most %d attachments per message", MaxPerMessage)
-	}
 	rows := make([]db.Attachment, 0, len(list))
 	var total int64
 	for _, id := range list {

@@ -37,7 +37,9 @@ export function ConfirmHost(): ReactNode {
 				</>
 			}
 		>
-			{pending?.body && <p className="text-muted text-sm">{pending.body}</p>}
+			{pending?.body && (
+				<p className="whitespace-pre-line text-muted text-sm">{pending.body}</p>
+			)}
 		</Dialog>
 	);
 }

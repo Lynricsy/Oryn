@@ -5,8 +5,8 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type Thread, unwrap } from "../../api/client";
-import { patchThread } from "../../state/actions";
+import { ApiError, api, type Thread, unwrap } from "../../api/client";
+import { archiveThread } from "../../state/archive";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -14,7 +14,6 @@ import {
 	Dialog,
 	describeError,
 	ErrorText,
-	Spinner,
 } from "../ui/primitives";
 
 /** 在 runner 上移除线程的 worktree（`git worktree remove`，不带 `--force`）。 */
@@ -52,10 +51,7 @@ export function ArchiveDialog({
 		setError(null);
 		try {
 			if (!archived) {
-				await patchThread(thread.id, {
-					archived: true,
-					...(shipped ? { shipped: true } : {}),
-				});
+				await archiveThread(t, thread.id, { shipped, undo: !remove });
 				setArchived(true);
 			}
 			if (remove && worktree) await removeThreadWorktree(thread.id);
@@ -81,12 +77,7 @@ export function ArchiveDialog({
 						<Button onClick={onClose} disabled={busy}>
 							{t("common.cancel")}
 						</Button>
-						<Button
-							variant="primary"
-							disabled={busy}
-							onClick={() => void run()}
-						>
-							{busy && <Spinner size={13} />}
+						<Button variant="primary" busy={busy} onClick={() => void run()}>
 							{t(shipped ? "thread.archiveShipped" : "thread.archive")}
 						</Button>
 					</>
@@ -135,7 +126,9 @@ export function ArchiveDialog({
 							</p>
 							{/* git 的报错原样显示（常见：有未提交的改动） */}
 							<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-inset px-2.5 py-2 font-mono text-fg text-xs">
-								{describeError(error, t)}
+								{error instanceof ApiError && error.code.startsWith("worktree_")
+									? error.message
+									: describeError(error, t)}
 							</pre>
 						</div>
 					) : (
@@ -154,14 +147,11 @@ export function useArchiveThread(): {
 	archive(thread: ArchiveTarget, shipped?: boolean): Promise<unknown>;
 	dialog: ReactNode;
 } {
+	const { t } = useTranslation();
 	const [pending, setPending] = useState<Pending | null>(null);
 	return {
 		archive: async (thread, shipped = false) => {
-			if (!thread.worktree)
-				return patchThread(thread.id, {
-					archived: true,
-					...(shipped ? { shipped: true } : {}),
-				});
+			if (!thread.worktree) return archiveThread(t, thread.id, { shipped });
 			setPending({ thread, shipped });
 		},
 		dialog: pending && (

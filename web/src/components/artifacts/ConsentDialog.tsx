@@ -92,12 +92,12 @@ export function ConsentDialog({
 			onClose={() => void answer(false)}
 			footer={
 				<>
-					<Button disabled={busy} onClick={() => void answer(false)}>
+					<Button pending={busy} onClick={() => void answer(false)}>
 						{t("artifacts.consent.deny")}
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy}
+						pending={busy}
 						onClick={() => void answer(true)}
 					>
 						{t("artifacts.consent.allow")}

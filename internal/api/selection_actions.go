@@ -15,7 +15,6 @@ import (
 
 // 与 schema/openapi.yaml 的 SelectionAction / SelectionActions 保持一致。
 const (
-	selectionActionsMax   = 12
 	selectionActionName   = 24
 	selectionActionPrompt = 2000
 )
@@ -63,11 +62,8 @@ func (s *Server) PutSelectionActions(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, apigen.SelectionActions{Actions: actions})
 }
 
-// normalizeSelectionActions 校验并规整列表：条数上限、id 格式与唯一、名称与提示词去首尾空白后非空且不超长（按字符计）。
+// normalizeSelectionActions 校验并规整列表：id 格式与唯一、名称与提示词去首尾空白后非空且不超长（按字符计）。
 func normalizeSelectionActions(in []apigen.SelectionAction) ([]apigen.SelectionAction, error) {
-	if len(in) > selectionActionsMax {
-		return nil, errInvalid(fmt.Sprintf("actions 至多 %d 条", selectionActionsMax))
-	}
 	out := make([]apigen.SelectionAction, 0, len(in))
 	seen := make(map[string]struct{}, len(in))
 	for i, a := range in {

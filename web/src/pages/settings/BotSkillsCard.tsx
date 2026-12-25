@@ -19,7 +19,6 @@ import {
 	EmptyPanel,
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
-import { escapeAngles } from "../../components/transcript/NoticeLine";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -29,6 +28,7 @@ import {
 	Select,
 	Spinner,
 } from "../../components/ui/primitives";
+import { QueryState, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../lib/format";
 
@@ -61,58 +61,62 @@ export function BotSkillsCard({ botId }: { botId: string }): ReactNode {
 	const q = useBotSkills(botId);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<string | null>(null);
-	const skills = q.data?.skills ?? [];
 	return (
 		<Group title={t("botSkills.title")} action={q.isFetching && <Spinner />}>
 			<div data-testid="bot-skills" className="contents">
-				{q.isError ? (
-					<ErrorText error={q.error} />
-				) : q.isPending ? null : skills.length === 0 ? (
-					<EmptyPanel>{t("botSkills.empty")}</EmptyPanel>
-				) : (
-					<GroupList>
-						{skills.map((s) => (
-							<GroupRow
-								key={s.name}
-								icon="sparkle"
-								title={
-									<span data-bot-skill={s.name} className="truncate font-mono">
-										{s.name}
-									</span>
-								}
-								meta={
-									<>
-										{s.description && (
-											<span className="line-clamp-2 w-full min-w-0">
-												{s.description}
-											</span>
-										)}
-										<SkillFacts skill={s} />
-									</>
-								}
-								trailing={
-									<>
-										<Button
-											size="sm"
-											variant="ghost"
-											aria-label={t("botSkills.viewNamed", { name: s.name })}
-											onClick={() => setViewing(s.name)}
+				<QueryState
+					query={q}
+					skeleton={<Skeleton count={1} />}
+					isEmpty={(d) => d.skills.length === 0}
+					empty={<EmptyPanel>{t("botSkills.empty")}</EmptyPanel>}
+				>
+					{(d) => (
+						<GroupList>
+							{d.skills.map((s) => (
+								<GroupRow
+									key={s.name}
+									icon="sparkle"
+									title={
+										<span
+											data-bot-skill={s.name}
+											className="truncate font-mono"
 										>
-											{t("botSkills.view")}
-										</Button>
-										<IconButton
-											icon="trash"
-											box="sm"
-											size={14}
-											label={t("botSkills.deleteNamed", { name: s.name })}
-											onClick={() => setDeleting(s.name)}
-										/>
-									</>
-								}
-							/>
-						))}
-					</GroupList>
-				)}
+											{s.name}
+										</span>
+									}
+									meta={
+										<>
+											{s.description && (
+												<span className="line-clamp-2 w-full min-w-0">
+													{s.description}
+												</span>
+											)}
+											<SkillFacts skill={s} />
+										</>
+									}
+									trailing={
+										<>
+											<Button
+												size="sm"
+												variant="ghost"
+												aria-label={t("botSkills.viewNamed", { name: s.name })}
+												onClick={() => setViewing(s.name)}
+											>
+												{t("botSkills.view")}
+											</Button>
+											<IconButton
+												icon="trash"
+												box="sm"
+												label={t("botSkills.deleteNamed", { name: s.name })}
+												onClick={() => setDeleting(s.name)}
+											/>
+										</>
+									}
+								/>
+							))}
+						</GroupList>
+					)}
+				</QueryState>
 			</div>
 			<GroupNote>{t("botSkills.hint")}</GroupNote>
 			{viewing && (
@@ -147,7 +151,6 @@ function SkillDialog({
 	// undefined = 现行版本
 	const [version, setVersion] = useState<number | undefined>(undefined);
 	const q = useBotSkill(botId, name, version);
-	const d = q.data;
 	return (
 		<Dialog
 			open
@@ -156,45 +159,46 @@ function SkillDialog({
 			// 字符串标题：对话框的可读名称就是技能名；关闭用对话框自带的按钮
 			title={name}
 		>
-			{q.isError ? (
-				<ErrorText error={q.error} />
-			) : !d ? (
-				<Spinner />
-			) : (
-				<div data-testid="bot-skill-view" className="flex flex-col gap-3">
-					<div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[12.5px] text-muted">
-						<Select
-							size="sm"
-							className="w-auto min-w-56"
-							aria-label={t("botSkills.versionPick")}
-							value={String(d.skill.version)}
-							options={d.versions.map((v) => ({
-								value: String(v.version),
-								label: v.deleted
-									? t("botSkills.versionDeleted", { n: v.version })
-									: t("botSkills.version", { n: v.version }),
-								hint: formatDateTime(v.createdAt),
-							}))}
-							onChange={(v) => setVersion(Number(v))}
-						/>
-						{q.isFetching && <Spinner size={12} />}
-						<SkillFacts skill={d.skill} />
-						{d.skill.deleted && (
-							<Badge tone="warn">{t("botSkills.deleted")}</Badge>
+			<QueryState
+				query={q}
+				skeleton={<Skeleton variant="block" height={240} />}
+			>
+				{(d) => (
+					<div data-testid="bot-skill-view" className="flex flex-col gap-3">
+						<div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-xs/normal text-muted">
+							<Select
+								size="sm"
+								className="w-auto min-w-56"
+								aria-label={t("botSkills.versionPick")}
+								value={String(d.skill.version)}
+								options={d.versions.map((v) => ({
+									value: String(v.version),
+									label: v.deleted
+										? t("botSkills.versionDeleted", { n: v.version })
+										: t("botSkills.version", { n: v.version }),
+									hint: formatDateTime(v.createdAt),
+								}))}
+								onChange={(v) => setVersion(Number(v))}
+							/>
+							{q.isFetching && <Spinner size={12} />}
+							<SkillFacts skill={d.skill} />
+							{d.skill.deleted && (
+								<Badge tone="warn">{t("botSkills.deleted")}</Badge>
+							)}
+						</div>
+						{d.skill.description && (
+							<p className="text-fg text-sm">{d.skill.description}</p>
+						)}
+						{d.skill.deleted ? (
+							<p className="text-muted text-sm">{t("botSkills.tombstone")}</p>
+						) : (
+							<div className="rounded-[14px] bg-inset px-3.5 py-2.5">
+								<Markdown text={d.content} />
+							</div>
 						)}
 					</div>
-					{d.skill.description && (
-						<p className="text-fg text-sm">{d.skill.description}</p>
-					)}
-					{d.skill.deleted ? (
-						<p className="text-muted text-sm">{t("botSkills.tombstone")}</p>
-					) : (
-						<div className="rounded-[14px] bg-inset px-3.5 py-2.5">
-							<Markdown text={escapeAngles(d.content)} images={false} />
-						</div>
-					)}
-				</div>
-			)}
+				)}
+			</QueryState>
 		</Dialog>
 	);
 }
@@ -224,10 +228,9 @@ function DeleteSkillDialog({
 					</Button>
 					<Button
 						variant="danger"
-						disabled={del.isPending}
+						busy={del.isPending}
 						onClick={() => del.mutate(name, { onSuccess: onClose })}
 					>
-						{del.isPending && <Spinner size={12} />}
 						{t("common.delete")}
 					</Button>
 				</>

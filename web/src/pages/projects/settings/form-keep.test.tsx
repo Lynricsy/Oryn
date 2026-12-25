@@ -46,6 +46,24 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+it("关掉「保存没推送的代码」：只提交这一个字段，写明已有的怎么处理", async () => {
+	mount(page("environment"));
+	const toggle = await screen.findByRole("switch", {
+		name: "保存没推送的代码",
+	});
+	expect(toggle).toBeChecked();
+	expect(screen.getByTestId("keep-unpushed")).toHaveTextContent(
+		"已有的保留到你删除",
+	);
+	fireEvent.click(toggle);
+	fireEvent.click(save());
+	await waitFor(() => expect(server().keepUnpushed).toBe(false));
+	expect(kit.writes.at(-1)?.body).toEqual({
+		keepUnpushed: false,
+		ifUpdatedAt: 1,
+	});
+});
+
 describe("别处改了项目", () => {
 	it("写到一半的脚本留着，没动过的字段更新成新值；保存不把旧值写回去", async () => {
 		const { refetch } = mount(page("environment"));

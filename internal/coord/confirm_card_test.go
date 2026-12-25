@@ -88,7 +88,9 @@ func TestConfirmCardZhStrings(t *testing.T) {
 		cardConfigPut, cardConfigDelete, cardUpdateProfile, cardWriteSkill, cardDeleteSkill, cardCreateBot, cardArchiveBot, cardCreateRoom,
 		cardSetRoomMembers} {
 		assert.True(t, has("assistant.card.kind."+k), k)
-		assert.True(t, has("assistant.card.title."+k), k)
+		// 通知与推送里的标题由服务端写，和网页卡片必须是同一句
+		title := zh["assistant"].(map[string]any)["card"].(map[string]any)["title"].(map[string]any)[k]
+		assert.Equal(t, title, strings.ReplaceAll(cardTitlesZH[k], "%s", "{{object}}"), k)
 	}
 	for _, r := range []string{reasonUnattended, reasonDeletion, reasonForceClose, reasonCancelOwner, reasonReopenOwner, reasonPayment,
 		reasonAPISensitive, reasonAPICondition, reasonAgentConfig, reasonRoom, reasonDemonstration} {
@@ -96,6 +98,10 @@ func TestConfirmCardZhStrings(t *testing.T) {
 	}
 	for op, pol := range apiPolicy {
 		note := pol.Note
+		if note != "" {
+			notes := zh["assistant"].(map[string]any)["card"].(map[string]any)["value"].(map[string]any)["note"].(map[string]any)
+			assert.Equal(t, notes[op], policyNoteZH[op], op)
+		}
 		if pol.ConfirmWhen != nil {
 			note = cmp.Or(pol.ConfirmNote, note)
 		} else if pol.Class != opConfirm {

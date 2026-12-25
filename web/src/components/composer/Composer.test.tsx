@@ -1020,7 +1020,7 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(box().value).toContain("重启前发的");
 		expect(box().value).toContain("正在写的新内容");
 		expect(strip().getByText("a.txt")).toBeInTheDocument();
-		expect(screen.getByRole("alert")).toHaveTextContent("无法确认");
+		expect(screen.getByRole("alert")).toHaveTextContent("可能已经收到");
 	});
 
 	it("agent 已就绪：不显示气泡，草稿等应答后才清空", async () => {
@@ -1210,7 +1210,7 @@ describe("中文输入法（IME）回车确认英文不误发送", () => {
 	});
 });
 
-describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_deliver_queue）", () => {
+describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 	beforeEach(() => {
 		cmd.mockReset();
 		resetThreadStores();
@@ -1229,6 +1229,32 @@ describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_de
 		expect(framesOf("prompt")).toHaveLength(0);
 		expect(box().value).toBe("");
 		expect(pendingPromptStore.getState().prompts[A]).toBeUndefined();
+	});
+
+	it("忙时发送钮旁的菜单：只用鼠标也能排到这轮之后；空闲时没有，没写内容或写的是命令时点不了", async () => {
+		cmd.mockResolvedValue({});
+		wrap(<Composer threadId={A} />);
+		const menu = () =>
+			screen.queryByRole("button", { name: i18n.t("composer.sendAs") });
+		type("先跑测试");
+		expect(menu()).toBeNull();
+		act(() => getThreadStore(A).setState({ running: true }));
+		// 命令立即执行，不按这里选的发
+		type("!ls");
+		expect(menu()).toBeDisabled();
+		type("先跑测试");
+		fireEvent.click(menu() as HTMLElement);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("menuitem", {
+					name: new RegExp(i18n.t("composer.sendQueue").slice(0, 2)),
+				}),
+			);
+		});
+		expect(framesOf("follow_up")).toMatchObject([{ message: "先跑测试" }]);
+		expect(framesOf("steer")).toHaveLength(0);
+		// 发出后仍占着位置：停止钮不会挪到发送钮原来的地方
+		expect(menu()).toBeDisabled();
 	});
 
 	it("忙时输入 '.'：Enter 发 resume；Ctrl+Enter 排队原文 '.'（follow_up）", async () => {
@@ -1273,25 +1299,19 @@ describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_de
 		expect(box().value).toBe(".");
 	});
 
-	it("忙时且有排队消息时，空输入框按 Enter 发 abort_and_deliver_queue；无排队时不发", async () => {
+	it("忙时有排队消息，空输入框多按一次 Enter：什么也不发，不打断正在做的事", async () => {
 		cmd.mockResolvedValue({ aborted: true });
-		getThreadStore(A).setState({ running: true, turn: RUNNING_TURN });
-		wrap(<Composer threadId={A} />);
-		await act(async () => {
-			enter();
-		});
-		expect(framesOf("abort_and_deliver_queue")).toHaveLength(0);
-
 		getThreadStore(A).setState({
 			running: true,
+			turn: RUNNING_TURN,
 			queue: { steering: ["next step"], followUp: [], liveSteered: 0 },
 		});
+		wrap(<Composer threadId={A} />);
+		cmd.mockClear();
 		await act(async () => {
 			enter();
 		});
-		expect(framesOf("abort_and_deliver_queue")).toEqual([
-			{ type: "abort_and_deliver_queue", orynTurn: "t1" },
-		]);
+		expect(cmd).not.toHaveBeenCalled();
 	});
 });
 
@@ -1300,6 +1320,7 @@ describe("忙时「中断并发送」只中断看到的那个回合", () => {
 		cmd.mockReset();
 		resetThreadStores();
 		resetComposerDrafts();
+		toastsStore.setState({ toasts: [] });
 		getThreadStore(A).setState({
 			agentStatus: "ready",
 			running: true,
@@ -1541,7 +1562,7 @@ describe("omp TUI 输入快捷对齐：? /btw、->/=> 队列简写、$/$$ Python
 		expect(framesOf("follow_up")).toMatchObject([{ message: "空闲也能排队" }]);
 	});
 
-	it("$ / $$ 发 Python eval 命令（$$ 带 excludeFromContext）；协调对话按原文发 prompt", async () => {
+	it("$ / $$ 发 Python eval 命令（$$ 带 excluded）；协调对话按原文发 prompt", async () => {
 		cmd.mockResolvedValue({});
 		const view = wrap(<Composer threadId={A} />);
 		type("$ print(42)");
@@ -1562,7 +1583,7 @@ describe("omp TUI 输入快捷对齐：? /btw、->/=> 队列简写、$/$$ Python
 				type: "eval",
 				language: "python",
 				code: "1 + 1",
-				excludeFromContext: true,
+				excluded: true,
 			},
 		]);
 		view.unmount();

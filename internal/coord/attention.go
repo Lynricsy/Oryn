@@ -315,6 +315,9 @@ func (a *attentionBuild) asks(carded, deskIDs map[string]bool) ([]apigen.Attenti
 		for _, f := range frames {
 			rid := frameID(f)
 			p := uiprompt.Describe(f, uiprompt.Labels{})
+			if p.Markdown {
+				p.Title = strings.ReplaceAll(notify.Plain(p.Title), "\n", " ")
+			}
 			w := apigen.AttentionWaiting{
 				Kind: apigen.AttentionAsk, BotID: row.BotID, ThreadID: row.ID, RequestID: &rid, Request: ompFrame(f),
 				Title: cmp.Or(p.Title, row.Title), Summary: p.Body, CreatedAt: row.StateChangedAt,

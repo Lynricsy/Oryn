@@ -18,10 +18,11 @@ import {
 	ErrorText,
 	Field,
 	Select,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { LoadError } from "../../../../components/ui/QueryState";
+import { useDialogDraft } from "../../../../lib/dialog-draft";
 import { changedOnly } from "../../../../lib/patch";
 import { KeyDialog } from "./KeysCard";
 
@@ -66,6 +67,24 @@ export function HostDialog({
 	const [compat, setCompat] = useState<Compat>(
 		host?.compat === undefined ? "default" : host.compat ? "on" : "off",
 	);
+	const draft = {
+		name,
+		address,
+		port,
+		username,
+		authType,
+		keyId,
+		password,
+		jumpHostId,
+		description,
+		tags,
+		enabled,
+		allowAutomation,
+		allowForward,
+		compat,
+	};
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const [newKey, setNewKey] = useState(false);
 	const pending = create.isPending || update.isPending;
 	const error = create.error ?? update.error;
@@ -124,7 +143,8 @@ export function HostDialog({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || pending}
+			onClose={leave}
 			title={
 				host
 					? t("sshPage.hostDialog.editTitle", { name: host.name })
@@ -132,16 +152,15 @@ export function HostDialog({
 			}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
 						variant="primary"
 						type="submit"
 						form="ssh-host-form"
-						disabled={pending}
+						busy={pending}
 					>
-						{pending && <Spinner size={12} />}
 						{host ? t("common.save") : t("sshPage.hostDialog.create")}
 					</Button>
 				</>
@@ -235,6 +254,11 @@ export function HostDialog({
 							}
 						/>
 					</Field>
+				)}
+				{authType === "key" && keys.error && (
+					<div className="sm:col-span-2">
+						<LoadError query={keys} />
+					</div>
 				)}
 				<Field
 					label={t("sshPage.hostDialog.jump")}

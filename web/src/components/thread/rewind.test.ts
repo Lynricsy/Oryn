@@ -62,8 +62,14 @@ describe("draftFromLeafSwitch", () => {
 				size: 10,
 				attachment: threadAttachments[0],
 				image: inline,
+				ref: "[Image #1]",
 			},
-			{ name: "spec.pdf", size: 10, attachment: threadAttachments[1] },
+			{
+				name: "spec.pdf",
+				size: 10,
+				attachment: threadAttachments[1],
+				ref: "[Attachment #2: spec.pdf]",
+			},
 		]);
 	});
 
@@ -78,7 +84,12 @@ describe("draftFromLeafSwitch", () => {
 			threadAttachments,
 		);
 		expect(items).toEqual([
-			{ name: "shot.png", size: 10, attachment: threadAttachments[0] },
+			{
+				name: "shot.png",
+				size: 10,
+				attachment: threadAttachments[0],
+				ref: "[Attachment #1: shot.png]",
+			},
 		]);
 	});
 
@@ -89,7 +100,13 @@ describe("draftFromLeafSwitch", () => {
 		);
 		expect(text).toBe("改一下");
 		expect(items).toEqual([
-			{ name: "image-1.webp", size: 3, image: inline, near: [] },
+			{
+				name: "image-1.webp",
+				size: 3,
+				image: inline,
+				ref: "[Image #1]",
+				near: [],
+			},
 		]);
 	});
 });

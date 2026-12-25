@@ -46,6 +46,7 @@ import {
 } from "../../lib/format";
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
+import { useShownOrb } from "../../lib/orb-status";
 import {
 	renewFailKey,
 	swapActive,
@@ -69,6 +70,7 @@ import {
 	useIndex,
 	useThread,
 } from "../../state/stores";
+import { subagentName } from "../../state/subagent-entries";
 import {
 	type SubagentNode,
 	subagentVisualState,
@@ -87,6 +89,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
 import { ContextBar, ContextLegend, useContextParts } from "./ContextBreakdown";
@@ -101,15 +104,17 @@ import {
 	Spec,
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
+import { KeptCodeRow } from "./KeptCode";
 import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
-import { PressureNotice, ResizeNotice } from "./OrbResize";
+import { PressureNotice, ResizeNotice, TerminalAwakeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
 import {
 	faultyServices,
 	ServiceLogDialog,
 	ServicesRow,
 } from "./ServicesSection";
+import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
 import { useOrbOf } from "./ThreadHeader";
@@ -120,22 +125,6 @@ const NO_SAMPLES: readonly Schemas["OrbMetricSample"][] = [];
 
 type OrbService = Schemas["OrbService"];
 type SetupRun = NonNullable<Orb["lastSetup"]>;
-
-/** 块内的紧凑空态：图标 + 一行说明。 */
-function EmptyLine({
-	icon,
-	children,
-}: {
-	icon: IconName;
-	children: ReactNode;
-}) {
-	return (
-		<p className="flex items-center gap-2 text-faint text-xs">
-			<Icon name={icon} size={14} aria-hidden className="shrink-0" />
-			{children}
-		</p>
-	);
-}
 
 /** 分组收起状态（`uiStore.collapsedCards`，所有线程共用并存 localStorage）。 */
 function useCardFold(key: string) {
@@ -164,8 +153,7 @@ function WakeButton({ threadId }: { threadId: string }) {
 	};
 	return (
 		<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
-			<Button size="sm" disabled={pending} onClick={() => void wake()}>
-				{pending ? <Spinner size={12} /> : null}
+			<Button size="sm" busy={pending} onClick={() => void wake()}>
 				{t("thread.orbWake")}
 			</Button>
 			{error !== null && <ErrorText error={error} />}
@@ -802,8 +790,7 @@ function WorkspaceSection({
 				</div>
 				{!restoring && (
 					<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
-						<Button size="sm" disabled={pending} onClick={() => void restore()}>
-							{pending ? <Spinner size={12} /> : null}
+						<Button size="sm" busy={pending} onClick={() => void restore()}>
 							{t(failed ? "env.retry" : "envBanner.restoreNow")}
 						</Button>
 					</div>
@@ -855,7 +842,7 @@ function WorkspaceSection({
 
 function OrbSection({ threadId }: { threadId: string }) {
 	const { t, i18n } = useTranslation();
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	const workspace = useThread(threadId, (s) => s.thread?.workspace);
 	const working = useThread(threadId, (s) => s.thread?.state === "working");
 	const running = useThread(threadId, (s) => s.running);
@@ -880,7 +867,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
 		return (
 			<InfoBlock>
-				<EmptyLine icon="box">{t("panel.noOrb")}</EmptyLine>
+				<EmptyLine>{t("panel.noOrb")}</EmptyLine>
 			</InfoBlock>
 		);
 	}
@@ -938,7 +925,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 						terminal && (
 							<IconButton
 								icon="terminal"
-								size={16}
 								box="sm"
 								className="-mt-1 -mr-1.5 self-start text-faint"
 								label={t("toolRender.terminal.viewInPanel")}
@@ -958,6 +944,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
 				<KeptOrbs threadId={threadId} />
 				<PressureNotice orb={orb} />
+				<TerminalAwakeNotice orb={orb} />
 				<ResizeNotice key={orb.resize?.id} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && (
@@ -975,6 +962,8 @@ function OrbRows({ threadId }: { threadId: string }) {
 		<>
 			<ServicesRow threadId={threadId} orb={orb} />
 			{orb.kind !== "runner" && <EnvRow orb={orb} />}
+			{orb.kind !== "runner" && <KeptCodeRow threadId={threadId} />}
+			{orb.kind !== "runner" && <SessionFilesRow threadId={threadId} />}
 			<ConfigCopiesRow threadId={threadId} />
 			<DesktopProfileRow orb={orb} />
 		</>
@@ -1368,13 +1357,23 @@ function SubagentBranch({
 							title={agentStateLabel(t, state, row.archiveReason) ?? row.agent}
 						/>
 					}
-					title={<span className="truncate font-medium">{row.agent}</span>}
+					title={
+						<span
+							className="truncate font-medium"
+							title={row.agent ? `${row.agent} · ${row.id}` : row.id}
+						>
+							{subagentName(row.id)}
+						</span>
+					}
 					meta={
-						(row.description || now) && (
+						(row.description || row.agent || now) && (
 							// 头像要保持在行的中线上（引导线接在那里），所以当前动作放进 meta 而不是 detail
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-								{row.description && (
-									<span className="min-w-0 truncate">{row.description}</span>
+								{/* 派工时没给描述才写类型名 */}
+								{(row.description || row.agent) && (
+									<span className="min-w-0 truncate">
+										{row.description || row.agent}
+									</span>
 								)}
 								<SubagentNow activity={now} />
 							</span>
@@ -1530,7 +1529,6 @@ function ContextSection({ threadId }: { threadId: string }) {
 					)}
 					<IconButton
 						icon="info"
-						size={14}
 						box="sm"
 						className="text-faint"
 						label={t("report.get_context_report")}
@@ -1580,7 +1578,7 @@ function ContextSection({ threadId }: { threadId: string }) {
 				</>
 			) : (
 				<div className="mt-2">
-					<EmptyLine icon="database">{t("common.none")}</EmptyLine>
+					<EmptyLine>{t("common.none")}</EmptyLine>
 				</div>
 			)}
 		</InfoBlock>

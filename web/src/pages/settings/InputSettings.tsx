@@ -1,5 +1,5 @@
 /**
- * 设置 → 输入与快捷键（个人）：
+ * 设置 → 输入与快捷键（个人），「输入」「快捷键」两个标签，前四项在「输入」：
  * 1. 新对话：默认对象（`NewThreadTargetCard`，在 IdentitySettings）。
  * 2. 输入框：发送键（本机偏好，`lib/composer` 的 `setSendKey`）；下一条消息预测两个开关（omp `config.yml`：
  *    `composer.predictions` 总开关，`composer.predictionAlternatives` 只在总开关打开时可改；关闭即删除该键，
@@ -10,7 +10,11 @@
  */
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useOmpConfig } from "../../api/agent-config-queries";
+import {
+	OMP_CONFIG_PATH,
+	useAgentText,
+	useOmpConfig,
+} from "../../api/agent-config-queries";
 import { ApplyStatusBanner } from "../../components/settings/ApplyStatusBanner";
 import { AgentErrorText } from "../../components/settings/agent-config-ui";
 import ComposerPhrasesSettings from "../../components/settings/ComposerPhrasesSettings";
@@ -19,13 +23,13 @@ import { Callout } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
 	Button,
-	ErrorText,
 	IconButton,
 	Kbd,
 	Select,
 	Spinner,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import {
 	ACTIONS,
@@ -53,14 +57,14 @@ import {
 } from "../../lib/shortcuts";
 import { NewThreadTargetCard } from "./IdentitySettings";
 
-export default function InputSettings(): ReactNode {
+export default function InputSettings({ tab }: { tab?: string }): ReactNode {
+	if (tab === "?tab=shortcuts") return <ShortcutsGroup />;
 	return (
 		<>
 			<NewThreadTargetCard />
 			<ComposerGroup />
 			<ComposerPhrasesSettings />
 			<SelectionActionsSettings />
-			<ShortcutsGroup />
 		</>
 	);
 }
@@ -72,6 +76,7 @@ function ComposerGroup(): ReactNode {
 	const send = useSendKey();
 	const mac = isApplePlatform();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const settings = useMemo(
 		() => composerPredictionSettings(config.doc),
 		[config.doc],
@@ -155,7 +160,7 @@ function ComposerGroup(): ReactNode {
 					})}
 				</Callout>
 			)}
-			<ErrorText error={config.error} />
+			<LoadError query={configFile} />
 			<AgentErrorText error={config.mutateError} />
 			<ApplyStatusBanner />
 		</Group>
@@ -263,7 +268,7 @@ function ShortcutRow({
 						onClick={() => bind(null)}
 					/>
 					<IconButton
-						icon="undo"
+						icon="rotateCcw"
 						label={t("actions.reset", { name })}
 						disabled={keymap[action.id] === undefined && !displaced.length}
 						onClick={(e) => {

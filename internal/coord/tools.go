@@ -134,8 +134,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListSpaces(ctx, tc)
-	case ToolAskOwner, ToolWithdrawQuestion:
-		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+	case ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner:
+		// 提问卡与主动通知（只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
 	case ToolShareThreadFile:
 		v, err = s.toolShareThreadFile(ctx, tc)
@@ -1347,10 +1347,6 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		return nil, err
 	}
 	name := label(sc.Name)
-	what := fmt.Sprintf("the schedule %q (%s)", name, sc.ID)
-	if sc.Name == "" {
-		what = "the schedule " + sc.ID
-	}
 	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
 	switch {
 	case sc.At != nil:
@@ -1361,10 +1357,14 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		card.Repeat = *sc.Every
 	}
 	card.TZ = sc.Timezone
+	summary := fmt.Sprintf("助手想删除定时「%s」（%s）。", name, sc.ID)
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to delete the schedule %q (%s).", name, sc.ID)
+	}
 	r := confirmReq{
 		Action: string(apigen.ActionDeleteSchedule), Target: sc.ID, TargetLabel: name,
 		Title:         fmt.Sprintf("Delete schedule %q (%s)?", name, sc.ID),
-		Summary:       "The assistant wants to delete " + what + ".",
+		Summary:       summary,
 		AuditSchedule: sc.ID, Args: deleteScheduleArgs{ScheduleID: sc.ID}, Card: card,
 	}
 	if sc.ThreadID != nil {
@@ -1384,6 +1384,9 @@ func (s *Service) confirmDeleteSchedule(ctx context.Context, _ db.AssistantConfi
 	}
 	return "", s.sched.Delete(ctx, a.ScheduleID)
 }
+
+// scheduleModeZH 是定时运行方式的中文说法（语言包 assistant.card.value.mode）。
+var scheduleModeZH = map[string]string{schedule.ModeThread: "在这个对话里运行", schedule.ModeNewThread: "每次新开线程运行"}
 
 // setScheduleConfirmArgs 是非主人回合 set_schedule{action: set} 的确认执行参数：原参数与发起的对话。
 type setScheduleConfirmArgs struct {
@@ -1415,8 +1418,12 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	if a.At != nil {
 		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
 	}
-	summary := fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
-		verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	summary := fmt.Sprintf("助手想在不是你发起的回合里%s定时「%s」（%s，%s）。\n\n提示词：\n%s",
+		map[string]string{"create": "新建", "change": "修改"}[verb], name, spec, scheduleModeZH[in.Mode], truncRunes(a.Prompt, 1200))
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
+			verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	}
 	card := &confirmCard{
 		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
 		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),

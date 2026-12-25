@@ -159,6 +159,7 @@ func TestRelayHoldsWhenSwitchedOffOrUnreadable(t *testing.T) {
 	assert.Zero(t, sent())
 	// 重启控制面：开关在库里
 	e.svc = memory.New(e.cfg)
+	e.svc.NoOldBatches()
 	e.h = e.svc.RelayHandler()
 	e.all(t, "", http.StatusTooManyRequests)
 	assert.Zero(t, sent())
@@ -206,6 +207,7 @@ func TestGatewayScrubsBothWays(t *testing.T) {
 	k := newFakeKnown()
 	g.cfg.Secrets = k
 	g.svc = memory.New(g.cfg)
+	g.svc.NoOldBatches()
 	g.gw = memory.NewGateway(g.svc)
 	tag := memory.ProjectTag(prjA)
 	id := memory.ProjectModelIDs(prjA)[0]

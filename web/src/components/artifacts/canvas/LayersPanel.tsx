@@ -19,6 +19,7 @@ import {
 import { isImeKeyEvent } from "../../../lib/ime";
 import { Icon } from "../../ui/icons";
 import { IconButton } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 
 export interface LayersPanelProps {
 	doc: CanvasDoc;
@@ -197,15 +198,14 @@ export function LayersPanel({
 				<IconButton
 					icon="close"
 					box="sm"
-					size={14}
 					label={t("artifacts.canvas.layers.close")}
 					onClick={onClose}
 				/>
 			</div>
 			{empty ? (
-				<p className="px-3 py-4 text-faint text-sm">
-					{t("artifacts.canvas.layers.empty")}
-				</p>
+				<div className="px-3">
+					<EmptyLine>{t("artifacts.canvas.layers.empty")}</EmptyLine>
+				</div>
 			) : (
 				<div
 					ref={tree}

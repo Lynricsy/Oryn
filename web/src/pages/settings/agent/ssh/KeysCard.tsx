@@ -12,6 +12,7 @@ import {
 	useRenameSshKey,
 	useSshKeys,
 } from "../../../../api/ssh-queries";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import {
 	Button,
@@ -20,10 +21,10 @@ import {
 	Field,
 	IconButton,
 	Menu,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -78,9 +79,9 @@ export function KeyDialog({
 							variant="primary"
 							type="submit"
 							form="ssh-key-form"
-							disabled={!ready || create.isPending}
+							busy={create.isPending}
+							disabled={!ready}
 						>
-							{create.isPending && <Spinner size={12} />}
 							{t(`sshPage.keys.${mode}`)}
 						</Button>
 					</>
@@ -186,7 +187,8 @@ function RenameDialog({
 						variant="primary"
 						type="submit"
 						form="ssh-key-rename"
-						disabled={!name.trim() || rename.isPending}
+						busy={rename.isPending}
+						disabled={!name.trim()}
 					>
 						{t("common.save")}
 					</Button>
@@ -336,10 +338,10 @@ export function KeysCard(): ReactNode {
 					</>
 				}
 			>
-				{keys.isPending && <Spinner size={12} />}
-				<ErrorText error={keys.error} />
+				{keys.isPending && <Skeleton count={2} />}
+				<LoadError query={keys} />
 				{keys.isSuccess && list.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">{t("sshPage.keys.empty")}</p>
+					<EmptyPanel>{t("sshPage.keys.empty")}</EmptyPanel>
 				)}
 				{list.length > 0 && (
 					<GroupList>

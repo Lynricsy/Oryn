@@ -360,7 +360,6 @@ export function RoomTimeline({
 								<IconButton
 									icon="reply"
 									box="xs"
-									size={13}
 									label={t("rooms.replyTo", { name: authorName(msg) })}
 									className={`absolute top-0 bg-[var(--panel)] opacity-0 focus-visible:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 ${msg.authorKind === "owner" ? "left-0" : "right-0"}`}
 									onClick={() => onReply(msg)}
@@ -421,11 +420,7 @@ export function RoomTimeline({
 									<RoomCard msg={msg} botName={nameOf(botId)} />
 								) : (
 									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-										<Markdown
-											text={msg.text}
-											images={false}
-											mentions={mentions}
-										/>
+										<Markdown text={msg.text} mentions={mentions} />
 									</div>
 								)}
 								{reply}

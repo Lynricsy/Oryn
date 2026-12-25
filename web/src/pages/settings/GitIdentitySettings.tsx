@@ -11,12 +11,8 @@ import { qk, useGitIdentity } from "../../api/queries";
 import { useAsync } from "../../components/settings/useAsync";
 import { Callout } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
-import {
-	Button,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../../components/ui/primitives";
+import { Button, ErrorText, TextInput } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { FormField, Group, GroupPanel } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { clearSent } from "../../lib/dialog-draft";
@@ -98,14 +94,15 @@ function GitIdentityForm({
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={save.busy || !dirty || !name.trim() || !email.includes("@")}
+					busy={save.busy}
+					disabled={!dirty || !name.trim() || !email.includes("@")}
 				>
 					{t("common.save")}
 				</Button>
 				{initial && (
 					<Button
 						variant="ghost"
-						disabled={clear.busy}
+						pending={clear.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({
@@ -148,8 +145,8 @@ export default function GitIdentitySettings(): ReactNode {
 	return (
 		<Group id="git-identity" title={t("gitIdentity.title")}>
 			<GroupPanel>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error} />
+				{q.isPending && <Skeleton variant="block" height={140} />}
+				<LoadError query={q} />
 				{q.data && (
 					<>
 						{/* 「当前：name <email>」须是同一个文本节点（测试与验收脚本按整句查找）；没设置时必须看到，用警示 */}
@@ -166,7 +163,7 @@ export default function GitIdentitySettings(): ReactNode {
 						<GitIdentityForm initial={id} />
 					</>
 				)}
-				<p className="border-border border-t pt-2.5 text-[12.5px] text-muted">
+				<p className="border-border border-t pt-2.5 text-xs/normal text-muted">
 					{t("gitIdentity.hint")}
 				</p>
 			</GroupPanel>

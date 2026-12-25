@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -30,10 +29,11 @@ const (
 )
 
 const (
-	smartGlobalSlots = 8                 // 托管 git 进程的全局名额
-	smartOrbSlots    = 2                 // 每台 orb 的名额
-	stdinIdle        = 120 * time.Second // 请求体多久没有新数据就关闭 git 的 stdin
-	stdinStopWait    = 5 * time.Second   // 收尾时等读请求体的协程退出的上限
+	smartGlobalSlots = 8                     // 托管 git 进程的全局名额
+	smartOrbSlots    = 2                     // 每台 orb 的名额
+	stdinIdle        = 120 * time.Second     // 请求体多久没有新数据就关闭 git 的 stdin
+	stdinStopWait    = 5 * time.Second       // 收尾时等读请求体的协程退出的上限
+	stdinStopGrace   = 50 * time.Millisecond // 收尾时先等它自己读完，再打断
 	// transferIdle 是双向都没有进展（没读到请求体、git 也没有输出）多久就终止 git：覆盖 stdinIdle 管不到的 git 内部停滞。
 	// 比 stdinIdle 长，先让 git 读到 EOF 自行退出；正常的 upload-pack / receive-pack 在 side-band 下每 5 秒有 keepalive。
 	transferIdle    = 3 * time.Minute
@@ -45,11 +45,12 @@ const (
 )
 
 // xferTimes 是托管传输的期限（Service.xfer）；零值字段取上面的缺省，测试可改小。
-type xferTimes struct{ idle, stall, total, finish time.Duration }
+type xferTimes struct{ stdin, idle, stall, total, finish time.Duration }
 
 func (t xferTimes) or() xferTimes {
 	return xferTimes{
-		idle: cmp.Or(t.idle, transferIdle), stall: cmp.Or(t.stall, writeStall),
+		stdin: cmp.Or(t.stdin, stdinIdle),
+		idle:  cmp.Or(t.idle, transferIdle), stall: cmp.Or(t.stall, writeStall),
 		total: cmp.Or(t.total, transferMax), finish: cmp.Or(t.finish, pushFinishGrace),
 	}
 }
@@ -122,12 +123,16 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 		}
 	}
 
+	xt := s.xfer.or()
+	rc := http.NewResponseController(w)
 	var body io.Reader
+	var raw *clientBody
 	if ep != EndpointInfoRefs {
+		raw = &clientBody{src: r.Body, rc: rc, idle: xt.stdin}
 		var closeBody func()
 		var status int
 		var msg string
-		if body, closeBody, status, msg = requestBody(r); status != 0 {
+		if body, closeBody, status, msg = requestBody(r, raw); status != 0 {
 			smartError(w, status, msg)
 			return
 		}
@@ -157,14 +162,13 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 	}
 	args = append(args, strings.TrimPrefix(svc, "git-"), "--stateless-rpc")
 
-	xt := s.xfer.or()
-	rc := http.NewResponseController(w)
 	// 写期限挂在连接上：处理结束时清掉，免得留给同一连接上的下一个请求（Server.WriteTimeout 为 0 时 net/http 不重置）
 	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
 	sw := &smartWriter{w: w, rc: rc, stall: xt.stall}
 	prog := newProgress()
 	lim := pipeLimits{idle: xt.idle, total: xt.total, prog: prog}
 	o := gitRun{dir: dir, env: env}
+	var pump *stdinPump
 	ctx := r.Context()
 	if ep == EndpointInfoRefs {
 		h.Set("Content-Type", "application/x-"+svc+"-advertisement")
@@ -175,7 +179,8 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 	} else {
 		h.Set("Content-Type", "application/x-"+svc+"-result")
 		_ = rc.EnableFullDuplex() // 边读请求体边写响应（receive-pack 的 side-band 进度）
-		o.stdin = startStdinPump(body, rc, stdinIdle, prog)
+		pump = startStdinPump(body, raw, prog)
+		o.stdin = pump
 		if push {
 			// 客户端断开不立即终止 receive-pack：它可能已收齐 pack、正在更新 ref；没收齐时 stdin 读到 EOF 也会自己退出
 			// 并清理锁文件。但收尾必须有界：至多再等 pushFinishGrace，过期仍按 SIGTERM → killGrace → SIGKILL 终止，
@@ -194,6 +199,9 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 		defer stop()
 	}
 	tail, err := s.gitPipe(ctx, o, sw, lim, args...)
+	if pump != nil {
+		pump.stop() // 打断读请求体会让 net/http 取消请求，所以等 git 的结果定了再做
+	}
 	if err == nil {
 		sw.deadline()
 		_ = sw.start() // 没有任何输出也要回 200（以及 info/refs 的 service 行）
@@ -224,12 +232,12 @@ func smartError(w http.ResponseWriter, status int, msg string) {
 }
 
 // requestBody 按 Content-Encoding 解出请求体；status 非 0 时是应当回给客户端的错误。
-func requestBody(r *http.Request) (body io.Reader, closeBody func(), status int, msg string) {
+func requestBody(r *http.Request, raw io.Reader) (body io.Reader, closeBody func(), status int, msg string) {
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
 	case "", "identity":
-		return r.Body, nil, 0, ""
+		return raw, nil, 0, ""
 	case "gzip", "x-gzip":
-		zr, err := gzip.NewReader(r.Body)
+		zr, err := gzip.NewReader(raw)
 		if err != nil {
 			return nil, nil, http.StatusBadRequest, "oryn: gzip 请求体无效"
 		}
@@ -352,36 +360,69 @@ func (s *smartSlots) acquire(orbID string) (release func(), ok bool) {
 	}, true
 }
 
-// stdinPump 经管道把请求体喂给 git：请求体超过 idle 没有新数据就关闭管道（git 读到 EOF 自行退出）；
+// clientBody 读请求体，每次读之前把连接的读期限设为 idle 之后。只在读的时候动读期限：请求体读完后 net/http 在同一条连接上
+// 等着发现客户端断开，那时读期限到点会被它当成断开而取消请求。解压器会先把请求体读完，所以要在最里层判断读没读完。
+type clientBody struct {
+	src  io.Reader
+	rc   *http.ResponseController
+	idle time.Duration
+
+	mu            sync.Mutex
+	reading, over bool // over：读完、出错或已被 interrupt，之后不再读
+}
+
+func (c *clientBody) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	if c.over {
+		c.mu.Unlock()
+		return 0, io.EOF
+	}
+	_ = c.rc.SetReadDeadline(time.Now().Add(c.idle))
+	c.reading = true
+	c.mu.Unlock()
+	n, err := c.src.Read(b)
+	c.mu.Lock()
+	c.reading = false
+	c.over = c.over || err != nil
+	if errors.Is(err, io.EOF) {
+		_ = c.rc.SetReadDeadline(time.Time{}) // 空请求体在处理函数开始前就已读完，刚才设的期限没人清
+	}
+	c.mu.Unlock()
+	return n, err
+}
+
+// interrupt 让正在阻塞的读返回，之后的读直接结束。返回 false 表示连接不支持读期限，打断不了。
+func (c *clientBody) interrupt() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.over = true
+	return !c.reading || c.rc.SetReadDeadline(time.Now()) == nil
+}
+
+// stdinPump 经管道把请求体喂给 git：请求体超过 body.idle 没有新数据就关闭管道（git 读到 EOF 自行退出）；
 // 连接支持读期限时同时让阻塞的读返回。git 看到的任何读错误都是 EOF（截断的输入由 git 自己报错）。
 // 每读到数据就记一次进展（prog），供 gitPipe 的双向空闲期限判断。
 type stdinPump struct {
-	pr         *io.PipeReader
-	rc         *http.ResponseController
-	prog       *progress
-	stopped    atomic.Bool
-	deadlineOK atomic.Bool
-	done       chan struct{}
+	pr   *io.PipeReader
+	body *clientBody
+	prog *progress
+	done chan struct{}
 }
 
-func startStdinPump(src io.Reader, rc *http.ResponseController, idle time.Duration, prog *progress) *stdinPump {
+// startStdinPump 从 src 读；src 最终读的是 body（可能隔着解压、限长）。
+func startStdinPump(src io.Reader, body *clientBody, prog *progress) *stdinPump {
 	pr, pw := io.Pipe()
-	p := &stdinPump{pr: pr, rc: rc, prog: prog, done: make(chan struct{})}
-	go p.run(src, pw, idle)
+	p := &stdinPump{pr: pr, body: body, prog: prog, done: make(chan struct{})}
+	go p.run(src, pw)
 	return p
 }
 
-func (p *stdinPump) run(src io.Reader, pw *io.PipeWriter, idle time.Duration) {
+func (p *stdinPump) run(src io.Reader, pw *io.PipeWriter) {
 	defer close(p.done)
 	buf := make([]byte, 32<<10)
 	for {
 		// 计时只覆盖读请求体：写管道阻塞是 git 慢，不是客户端空闲（git 内部停滞由 gitPipe 的双向期限管）
-		t := time.AfterFunc(idle, func() { _ = pw.CloseWithError(errStdinIdle) })
-		p.setDeadline(time.Now().Add(idle))
-		if p.stopped.Load() {
-			t.Stop()
-			return
-		}
+		t := time.AfterFunc(p.body.idle, func() { _ = pw.CloseWithError(errStdinIdle) })
 		n, err := src.Read(buf)
 		t.Stop()
 		if n > 0 {
@@ -397,12 +438,6 @@ func (p *stdinPump) run(src io.Reader, pw *io.PipeWriter, idle time.Duration) {
 	}
 }
 
-func (p *stdinPump) setDeadline(t time.Time) {
-	if p.rc != nil && p.rc.SetReadDeadline(t) == nil {
-		p.deadlineOK.Store(true)
-	}
-}
-
 func (p *stdinPump) Read(b []byte) (int, error) {
 	n, err := p.pr.Read(b)
 	if err != nil {
@@ -411,21 +446,23 @@ func (p *stdinPump) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Close 在 git 结束后调用：关闭管道；请求体还没读完时让阻塞的读返回，并等读协程退出（至多 stdinStopWait）。
-func (p *stdinPump) Close() error {
-	p.stopped.Store(true)
+// Close 关闭管道：git 不再等输入。读请求体的协程由 stop 收尾。
+func (p *stdinPump) Close() error { return p.pr.Close() }
+
+// stop 在 git 结束后调用：关闭管道，等读请求体的协程退出（至多 stdinStopWait）。快读完的给它 stdinStopGrace 自己走完，
+// 还阻塞着的才打断。
+func (p *stdinPump) stop() {
 	_ = p.pr.Close()
 	select {
 	case <-p.done:
-		return nil
-	default:
+		return
+	case <-time.After(stdinStopGrace):
 	}
-	if p.deadlineOK.Load() {
-		p.setDeadline(time.Now())
-		select {
-		case <-p.done:
-		case <-time.After(stdinStopWait):
-		}
+	if !p.body.interrupt() {
+		return
 	}
-	return nil
+	select {
+	case <-p.done:
+	case <-time.After(stdinStopWait):
+	}
 }

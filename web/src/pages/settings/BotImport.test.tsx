@@ -228,7 +228,7 @@ describe("设置 → Bots → 导入", () => {
 		expect(shown()).toEqual(["daily-briefing", "weekly-report"]);
 		fireEvent.change(search, { target: { value: "没有这种" } });
 		expect(shown()).toEqual([]);
-		expect(screen.getByText("没有和「没有这种」匹配的模板。")).toBeVisible();
+		expect(screen.getByText("没有匹配「没有这种」的模板")).toBeVisible();
 	});
 
 	it("模板预览（M49）展示上手说明，写明触发只是建议；只建了一个 Bot 时主按钮是「去和它说话」", async () => {
@@ -377,7 +377,7 @@ describe("设置 → Bots → 导入", () => {
 		).toBeInTheDocument();
 	});
 
-	it("密钥名单在报告里指向「密钥」", async () => {
+	it("密钥名单在报告里指向「密钥与环境变量」", async () => {
 		await previewSample();
 		fireEvent.click(screen.getByRole("button", { name: "导入 3 个 Bot" }));
 		const report = await screen.findByTestId("bot-import-report");
@@ -390,7 +390,7 @@ describe("设置 → Bots → 导入", () => {
 		).toBe("把一周的工程进展写成周报，把版本改动写成发布说明。");
 		expect(w).toHaveTextContent("NOTION_TOKEN、GITHUB_TOKEN");
 		expect(
-			within(w).getByRole("link", { name: "去「密钥」填写" }),
+			within(w).getByRole("link", { name: "去「密钥与环境变量」填写" }),
 		).toHaveAttribute("href", "/settings/secrets");
 	});
 

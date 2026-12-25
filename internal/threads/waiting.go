@@ -193,7 +193,7 @@ func (t *thread) waitingItemsLocked() []waitItem {
 	}
 	if f := t.first; f != nil && !f.written {
 		tag, _ := takeTag(f.frame)
-		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey, Text: excerpt(taskText(f.typ, f.frame))}, first: f}, tag != "", tag)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey, Text: Excerpt(taskText(f.typ, f.frame))}, first: f}, tag != "", tag)
 	}
 	for _, r := range t.sends {
 		if r.state == sendQueued {
@@ -202,7 +202,7 @@ func (t *thread) waitingItemsLocked() []waitItem {
 	}
 	for _, h := range t.swapHeld {
 		tag, _ := takeTag(h.frame)
-		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: heldSendKey(h.frame), Text: excerpt(frameText(h.frame))}, held: h}, h.originLocked() == originAuto, tag)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: heldSendKey(h.frame), Text: Excerpt(frameText(h.frame))}, held: h}, h.originLocked() == originAuto, tag)
 	}
 	return out
 }
@@ -252,8 +252,8 @@ func taskText(typ string, frame []byte) string {
 // attachmentToken 是网页在正文里给附件留的占位（web 的 lib/tokens），带着文件名。
 var attachmentToken = regexp.MustCompile(`\[(?:Attachment|Image) #\d+[^\]]*\]`)
 
-// excerpt 是正文的一行摘要，不含附件块与附件占位（打过码的图连名字也不露出）。
-func excerpt(text string) string {
+// Excerpt 是正文的一行摘要，不含附件块与附件占位（打过码的图连名字也不露出）。
+func Excerpt(text string) string {
 	text, _, _ = cutAttachmentBlock(text)
 	text = attachmentToken.ReplaceAllString(text, "")
 	r := []rune(strings.Join(strings.Fields(text), " "))
@@ -415,4 +415,10 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 		typ = it.send.cmdType
 	}
 	t.keys.finish(it.Key, returnedResponse(typ, returnStopped), true)
+	// 发起方自己会重投的（GitHub 回流）到此为止。放在最后：定时先按没有开始记一次失败，同一个键先记下已取回
+	for _, p := range ps {
+		if p != nil && !p.sent && p.origin == originAuto && p.reply != nil {
+			s.deliver(p, sendOK(p.cmdType))
+		}
+	}
 }

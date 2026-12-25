@@ -106,3 +106,42 @@ func TestComposerDraftAPI(t *testing.T) {
 	require.Equal(t, 200, code)
 	assert.Contains(t, string(body), `"conflicts":[]`)
 }
+
+// 没有送达的自动消息不混在冲突副本里：不认识 autoCopies 的旧网页看不到它，也就不会放进输入框当成主人的话发出；内容照样留着，
+// 主人取回的时候只能复制或丢弃。主人自己写的仍是冲突副本。
+func TestAutoCopiesListedApart(t *testing.T) {
+	e := newThreadsEnv(t)
+	ctx := t.Context()
+	th := ids.Thread()
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{
+		Kind: "work", ID: th, Title: "t", TitleSource: "user", State: "idle", SessionDir: "/s/" + th, CreatedAt: 1, UpdatedAt: 1,
+	}))
+	for i, device := range []string{"unsent-tcc_0-unknown-auto", "unsent-tcc_1-unknown", "recalled-tcc_2-main-auto", "recalled-tcc_3-Scout"} {
+		require.NoError(t, e.st.Q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{ThreadID: th, ID: ids.New("tcc"), Device: device, Text: device, CreatedAt: int64(i)}))
+	}
+	base := "/api/v1/threads/" + th + "/composer-draft"
+	get := func() (own, auto []string, first string) {
+		code, body := e.do("GET", base, nil)
+		require.Equal(t, 200, code, string(body))
+		var d apigen.ComposerDraft
+		require.NoError(t, json.Unmarshal(body, &d))
+		for _, c := range d.Conflicts {
+			own = append(own, c.Text)
+		}
+		for _, c := range d.AutoCopies {
+			auto = append(auto, c.Text)
+		}
+		if len(d.AutoCopies) > 0 {
+			first = d.AutoCopies[0].ID
+		}
+		return own, auto, first
+	}
+	own, auto, first := get()
+	assert.Equal(t, []string{"unsent-tcc_1-unknown", "recalled-tcc_3-Scout"}, own)
+	assert.Equal(t, []string{"unsent-tcc_0-unknown-auto", "recalled-tcc_2-main-auto"}, auto)
+
+	code, _ := e.do("DELETE", base+"/conflicts/"+first, nil)
+	require.Equal(t, 204, code)
+	_, auto, _ = get()
+	assert.Equal(t, []string{"recalled-tcc_2-main-auto"}, auto)
+}

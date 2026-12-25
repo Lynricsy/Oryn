@@ -13,7 +13,8 @@ import { useBotReach } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
 import { Badge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
-import { ErrorText, Spinner } from "../../components/ui/primitives";
+import { Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 
@@ -30,7 +31,7 @@ const SETTINGS = {
 	secrets: "/settings/secrets",
 	github: "/settings/git",
 	ssh: "/settings/ssh",
-	web: "/settings/assistant",
+	web: "/settings/bots/defaults",
 	mcp: "/settings/mcp",
 	gate: "/settings/assistant-gate",
 } as const;
@@ -124,7 +125,7 @@ function WarnLine({ children }: { children: ReactNode }): ReactNode {
 	return (
 		<p
 			data-reach-warn=""
-			className="m-0 flex items-start gap-1.5 text-[12.5px] text-warn-ink leading-normal"
+			className="m-0 flex items-start gap-1.5 text-xs text-warn-ink leading-normal"
 		>
 			<Icon name="alert" size={13} aria-hidden className="mt-0.5 shrink-0" />
 			<span>{children}</span>
@@ -153,7 +154,7 @@ function ToolGroups({ groups }: { groups: Reach["toolGroups"] }): ReactNode {
 	const { t } = useTranslation();
 	const tools = groups.reduce((n, g) => n + g.tools.length, 0);
 	return (
-		<details data-testid="reach-tools" className="group text-[12.5px]">
+		<details data-testid="reach-tools" className="group text-xs/normal">
 			<summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-fg">
 				<Icon
 					name="chevronRight"
@@ -212,15 +213,15 @@ function RuleColumn({
 	return (
 		<div
 			data-testid={testId}
-			className="glass flex min-w-0 flex-col gap-2 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex min-w-0 flex-col gap-2 rounded-lg px-4 py-3.5"
 		>
-			<h5 className="m-0 font-semibold text-[12.5px] text-fg">{title}</h5>
+			<h5 className="m-0 font-semibold text-xs text-fg">{title}</h5>
 			<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
 				{rules.map((r) => (
 					<li
 						key={r.key}
 						data-rule={r.key}
-						className="flex items-start gap-1.5 text-[12.5px] text-muted leading-normal"
+						className="flex items-start gap-1.5 text-xs text-muted leading-normal"
 					>
 						<span
 							aria-hidden
@@ -252,8 +253,12 @@ export function BotReachCard({ botId }: { botId: string }): ReactNode {
 			meta={t("botReach.readOnly")}
 			action={q.isFetching && <Spinner />}
 		>
-			{q.isPending ? <Spinner /> : r ? <ReachBody reach={r} /> : null}
-			<ErrorText error={q.error} />
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton count={5} />
+			) : r ? (
+				<ReachBody reach={r} />
+			) : null}
 		</Group>
 	);
 }
@@ -270,7 +275,7 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 	const gate = r.gate;
 	return (
 		<div data-testid="bot-reach" className="flex flex-col gap-3">
-			<p className="m-0 px-1.5 text-[12.5px] text-muted leading-normal">
+			<p className="m-0 px-1.5 text-xs text-muted leading-normal">
 				{t("botReach.hint")}
 			</p>
 

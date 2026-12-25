@@ -364,8 +364,10 @@ func (s *Service) pauseLink(ctx context.Context, threadID, repo string, repoID, 
 		return
 	}
 	if s.n != nil {
-		body := fmt.Sprintf("Too many events on %s#%d in the last hour; event delivery for this pull request is paused. Resume it from the pull request chip.", repo, number)
-		if err := s.n.PostThread(ctx, threadID, "error", "GitHub events paused: "+body); err != nil {
+		body := s.st.OwnerText(ctx,
+			fmt.Sprintf("GitHub 事件已暂停：%s#%d 最近一小时的事件太多，这个 PR 的事件先不再送来。可以点 PR 标签恢复。", repo, number),
+			fmt.Sprintf("GitHub events paused: Too many events on %s#%d in the last hour; event delivery for this pull request is paused. Resume it from the pull request chip.", repo, number))
+		if err := s.n.PostThread(ctx, threadID, "error", body); err != nil {
 			slog.Warn("github: 发送暂停通知失败", "thread", threadID, "err", err)
 		}
 	}

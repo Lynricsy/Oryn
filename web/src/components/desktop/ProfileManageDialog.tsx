@@ -18,10 +18,10 @@ import {
 	ErrorText,
 	Select,
 	type SelectOption,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { FormField } from "../ui/workbench";
 import {
 	ProfileAvatar,
@@ -109,8 +109,9 @@ export function ProfileManageDialog({
 						variant="danger"
 						icon="trash"
 						className="mr-auto"
-						disabled={!!held || busy}
-						title={held ? t("browserProfiles.deleteHeld") : undefined}
+						pending={busy}
+						disabled={!!held}
+						disabledReason={t("browserProfiles.deleteHeld")}
 						onClick={() => void remove()}
 					>
 						{t("common.delete")}
@@ -122,9 +123,9 @@ export function ProfileManageDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
+						busy={update.isPending}
 						disabled={!valid || busy}
 					>
-						{update.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -177,6 +178,7 @@ export function ProfileManageDialog({
 						/>
 					)}
 				</FormField>
+				<LoadError query={proxies} />
 				<div className="flex flex-col gap-1.5 rounded-[14px] bg-inset px-3.5 py-3">
 					<Toggle
 						checked={agent}

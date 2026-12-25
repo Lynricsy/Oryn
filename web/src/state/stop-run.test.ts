@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "../i18n";
 import { confirmStore, settleConfirm } from "../lib/confirm";
 import { OmpCommandError, realtime } from "../realtime/socket";
 import {
@@ -12,6 +13,7 @@ import {
 } from "./running-turn";
 import { stoppingStore, stopRun } from "./stop-run";
 import {
+	connectionStore,
 	getThreadStore,
 	resetThreadStores,
 	type ThreadMessage,
@@ -204,6 +206,30 @@ describe("stopRun", () => {
 		answer(undefined);
 		expect(await done).toEqual({ data: undefined });
 		expect(stoppingStore.getState()).toEqual({});
+	});
+
+	it("断线时：当场说明没有停止，不留到连上再停", async () => {
+		show(turn("A"));
+		connectionStore.setState({ status: "reconnecting" });
+		try {
+			expect(await stopRun(TID, { type: "abort" })).toBeUndefined();
+		} finally {
+			connectionStore.setState({ status: "idle" });
+		}
+		expect(cmd).not.toHaveBeenCalled();
+		expect(toast()?.text).toBe(i18n.t("stopRun.offline"));
+	});
+
+	it("停下时还有排着的：说明它们会接着执行、怎样一起停；没有排着的不说", async () => {
+		show(turn("A"));
+		cmd.mockResolvedValue(undefined);
+		await stopRun(TID, { type: "abort" });
+		expect(toast()).toBeUndefined();
+		getThreadStore(TID).setState({
+			queue: { steering: [], followUp: ["下一条"] },
+		} as never);
+		await stopRun(TID, { type: "abort" });
+		expect(toast()?.text).toBe(i18n.t("stopRun.queueContinues"));
 	});
 
 	it("换了回合：没有停，说明现在在跑哪一条，点「停止现在这条」才停它", async () => {

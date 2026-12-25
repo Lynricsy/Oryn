@@ -29,7 +29,7 @@ import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
 import { Icon } from "../ui/icons";
-import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { Button, ErrorText, IconButton } from "../ui/primitives";
 import { followThreadOrb } from "./drafts";
 import {
 	type FileArtifactImporter,
@@ -50,8 +50,8 @@ function WakeButton({ threadId }: { threadId: string }): ReactNode {
 			<Button
 				size="sm"
 				variant="ghost"
-				icon={busy ? undefined : "play"}
-				disabled={busy}
+				icon="play"
+				busy={busy}
 				onClick={async () => {
 					setBusy(true);
 					setError(null);
@@ -64,7 +64,6 @@ function WakeButton({ threadId }: { threadId: string }): ReactNode {
 					}
 				}}
 			>
-				{busy && <Spinner size={12} />}
 				{t("files.offline.wake")}
 			</Button>
 			<ErrorText error={error} />
@@ -172,7 +171,6 @@ export default function FilesPanel({
 					<IconButton
 						key={id}
 						icon={action.icon}
-						size={15}
 						label={t(action.title)}
 						onClick={() => runAction(id)}
 					/>,

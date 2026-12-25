@@ -51,6 +51,7 @@ import {
 	type SectionId,
 } from "../../lib/sections";
 import { formatCombo } from "../../lib/shortcuts";
+import { followPlacement } from "../../lib/viewport";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { StatusDot } from "../ui/data";
@@ -167,7 +168,7 @@ export function SectionTabBar({
 		accent: string | null;
 	} | null>(null);
 
-	// 胶囊矩形：侧栏层不随卡片移动，与开合无关；视口或胶囊尺寸变了重量，值没变不 set
+	// 胶囊矩形：侧栏层不随卡片移动，与开合无关；位置或尺寸变了就重量（安全区可能晚到），值没变不 set
 	useLayoutEffect(() => {
 		const el = slotRef.current;
 		if (!sink || !el) return;
@@ -189,17 +190,7 @@ export function SectionTabBar({
 					: next,
 			);
 		};
-		measure();
-		window.addEventListener("resize", measure);
-		const ro =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(measure);
-		ro?.observe(el);
-		return () => {
-			window.removeEventListener("resize", measure);
-			ro?.disconnect();
-		};
+		return followPlacement(el, measure);
 	}, [sink]);
 
 	// 深浅与强调色：跟随 <html> 的属性（主题、强调色变量）与系统明暗。强调色读不带过渡的隐藏探针，

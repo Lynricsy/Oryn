@@ -56,7 +56,7 @@ import { useRealtimeSshSync } from "../../api/ssh-queries";
 import { useRealtimeTurnTitlesSync } from "../../api/turn-titles-queries";
 import { useRealtimeWorkItemsSync } from "../../api/workitem-queries";
 import { releaseSplash } from "../../lib/boot-splash";
-import { confirmStore } from "../../lib/confirm";
+import { confirmAction, confirmStore } from "../../lib/confirm";
 import { handoffActivity, handoffThreadId } from "../../lib/handoff";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
@@ -70,9 +70,12 @@ import {
 	useIntentNavigation,
 } from "../../lib/intent";
 import {
+	commitFocusedField,
 	confirmLeave,
+	hasRegisteredUnsaved,
 	leaveNow,
 	needsLeaveConfirm,
+	useHasRegisteredUnsaved,
 } from "../../lib/leave-page";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
@@ -82,6 +85,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
 import { prepareDestination } from "../../routes/intent-data";
+import { onSignedInElsewhere } from "../../state/ask-session";
 import { useRealtimeComposerDraftSync } from "../../state/composer-sync";
 import {
 	notificationsStore,
@@ -132,8 +136,8 @@ const HOST_OPEN_TOAST = "host-open";
 
 /**
  * 页面之外请求打开站内路径（快速提问小窗里的链接、托盘、壳与浏览器的系统通知、网页推送、深链接）时用的导航函数。
- * 桌面主窗口有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
- * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。移动壳没有小窗，照旧直接跳。
+ * 有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
+ * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。
  */
 function useHostOpen(open: (path: string) => void): (path: string) => void {
 	const { t } = useTranslation();
@@ -156,7 +160,8 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 					run: () => run(path),
 				},
 			});
-		if (host.mobile || !needsLeaveConfirm()) {
+		commitFocusedField();
+		if (!needsLeaveConfirm()) {
 			go();
 			return;
 		}
@@ -528,15 +533,42 @@ function Shell(): ReactNode {
 		return off;
 	}, [me.data, openFromNotification]);
 
+	// 会话在别的标签页重新登录好了：核对身份，断在「未登录」的实时连接重新连上
+	useEffect(
+		() =>
+			onSignedInElsewhere(() => {
+				void qc.invalidateQueries({ queryKey: qk.me });
+				if (connectionStore.getState().status === "unauthorized")
+					realtime.connect();
+			}),
+		[qc],
+	);
+
+	const askingRelogin = useRef(false);
 	useEffect(() => {
 		const onUnauthorized = () => {
 			const target = intentDestination(location.key, here);
 			if (host.kind === "tauri") host.reauth(target);
-			else navigate(`/login?next=${encodeURIComponent(target)}`);
+			else if (hasRegisteredUnsaved()) {
+				// 表单的内容只在这一页里，换页就没了：留在原处，请主人在新标签页登录后回来保存
+				if (askingRelogin.current) return;
+				askingRelogin.current = true;
+				void confirmAction({
+					title: t("auth.expiredTitle"),
+					body: t("auth.expiredUnsaved"),
+					action: t("auth.reloginInTab"),
+				}).then((ok) => {
+					askingRelogin.current = false;
+					if (ok) window.open("/login", "_blank", "noopener");
+				});
+			} else
+				navigate(`/login?next=${encodeURIComponent(target)}`, {
+					state: { expired: authenticated },
+				});
 		};
 		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-	}, [navigate, location.key, here]);
+	}, [navigate, location.key, here, authenticated, t]);
 
 	// 只有明确的鉴权失效才离开当前界面（浏览器去登录页，壳重新换取 App 会话）：网络错误 / 5xx 时凭据仍然有效，
 	// 离开只会白白清掉页面状态；壳里的 reauth 还会删旧会话并计入「60 秒内 3 次」循环保护，持续出错会把用户锁在连接页
@@ -551,7 +583,8 @@ function Shell(): ReactNode {
 	// 启动画面（lib/boot-splash.ts）：身份就绪、或确定显示失败页时交接。首页 / 认证卡片在 layout effect 里先把大品牌标
 	// 接到自己的品牌标上（同一次提交里先于这里），其它页面在这里整体淡出；要跳登录页时留给登录卡片接
 	const booting = me.isPending || (authLost && tauri);
-	const redirecting = authLost && !tauri;
+	const holdsForm = useHasRegisteredUnsaved();
+	const redirecting = authLost && !tauri && !holdsForm;
 	useEffect(() => {
 		if (!booting && !redirecting) releaseSplash();
 	}, [booting, redirecting]);
@@ -568,6 +601,7 @@ function Shell(): ReactNode {
 		return (
 			<Navigate
 				to={`/login?next=${encodeURIComponent(intentDestination(location.key, here))}`}
+				state={{ expired: authenticated }}
 				replace
 			/>
 		);
@@ -580,7 +614,7 @@ function Shell(): ReactNode {
 				<ActionError step="meLoad" error={me.error} />
 				<Button
 					size="sm"
-					disabled={me.isFetching}
+					busy={me.isFetching}
 					onClick={() => void me.refetch()}
 				>
 					{t("actionError.retry")}

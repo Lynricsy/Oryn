@@ -20,7 +20,10 @@ import {
 	usePutBotRecap,
 	useRunBotRecap,
 } from "../../api/recap-queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
@@ -30,6 +33,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatUpcoming } from "../../lib/attention";
 import { botPath } from "../../lib/bots";
@@ -131,11 +135,9 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 				title={t("proactive.recap.title")}
 				action={(q.isFetching || put.isPending || run.isPending) && <Spinner />}
 			>
-				{q.data && <ErrorText error={q.error} />}
+				<LoadError query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.isLoadingError ? (
-					<ErrorText error={q.error} />
+					<Skeleton count={5} />
 				) : (
 					shown && (
 						<>
@@ -430,7 +432,7 @@ function RunRow({
 				<Button
 					size="sm"
 					icon="newspaper"
-					disabled={pending}
+					pending={pending}
 					data-testid="bot-recap-run"
 					onClick={onRun}
 				>
@@ -474,13 +476,11 @@ function RecentRuns({
 			data-testid="bot-recap-runs"
 			className="flex flex-col gap-1.5 pt-1"
 		>
-			<h4 className="m-0 px-1.5 font-semibold text-[12.5px] text-muted">
+			<h4 className="m-0 px-1.5 font-semibold text-xs text-muted">
 				{t("proactive.recap.runs")}
 			</h4>
 			{recap.runs.length === 0 ? (
-				<p className="m-0 px-1.5 text-faint text-xs">
-					{t("proactive.recap.runsEmpty")}
-				</p>
+				<EmptyPanel>{t("proactive.recap.runsEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{recap.runs.map((run) => {

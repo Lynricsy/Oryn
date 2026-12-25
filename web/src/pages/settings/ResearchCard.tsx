@@ -1,5 +1,5 @@
 /**
- * 设置 → 全局助手的「后台研究」分组（M26）：总开关、四条管线（公网话题跟进、自动挖掘、内部关联、MCP 检查）、
+ * 设置 → Bot → 主 Bot 详情里的「后台研究」分组（M26）：总开关、四条管线（公网话题跟进、自动挖掘、内部关联、MCP 检查）、
  * 研究员的模型与思考档位（空 = 与助手相同）、每日花费上限与今天已花、研究偏好（1500 字）。
  * 每次只提交改过的字段；请求进行中先显示要改成的值。上限与偏好是文本输入：上限在失焦或回车时保存，偏好点保存。
  * 重取失败时表单照旧，错误另行显示。
@@ -33,11 +33,11 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -85,9 +85,9 @@ export function ResearchCard(): ReactNode {
 			}
 		>
 			{proactive && <ProactiveDialog onClose={() => setProactive(false)} />}
-			<ErrorText error={envelope.error} />
+			<LoadError query={envelope} />
 			{envelope.isPending ? (
-				<Spinner />
+				<Skeleton count={8} />
 			) : envelope.isLoadingError ? null : (
 				<ResearchBody
 					saved={envelope.data.settings}
@@ -220,7 +220,7 @@ function ResearchBody({
 								<Button
 									size="sm"
 									variant="ghost"
-									disabled={busy}
+									pending={busy}
 									onClick={() => save({ model: null, thinkingLevel: null })}
 								>
 									{t("settings.research.modelReset")}
@@ -230,7 +230,7 @@ function ResearchBody({
 								<Button
 									size="sm"
 									aria-expanded={picking}
-									disabled={busy}
+									pending={busy}
 									onClick={() => setPicking((v) => !v)}
 								>
 									{t("settings.research.modelChange")}
@@ -339,7 +339,8 @@ function ResearchBody({
 						</span>
 						<Button
 							size="sm"
-							disabled={prefs === null || prefsOver || busy}
+							pending={busy}
+							disabled={prefs === null || prefsOver}
 							onClick={() =>
 								save({ preferences: prefsText }, () =>
 									setPrefs(clearSent<string | null>(prefsText, null)),

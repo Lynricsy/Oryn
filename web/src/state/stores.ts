@@ -69,6 +69,12 @@ export function useConnection<T>(selector: (s: ConnectionState) => T): T {
 	return useStore(connectionStore, selector);
 }
 
+/** 正在重连：这时提交的消息可以留到连上再发。 */
+export function isReconnecting(): boolean {
+	const { status } = connectionStore.getState();
+	return status === "connecting" || status === "reconnecting";
+}
+
 // ---------------------------------------------------------------- 线程索引
 
 export interface IndexState {
@@ -78,11 +84,14 @@ export interface IndexState {
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
+	/** 已删除、或订阅时服务端答复「不存在」的线程；之后又出现在索引里的以索引为准，见 `useThreadGone` */
+	gone: ReadonlySet<string>;
 	setAll(threads: Thread[], rev: number): void;
 	patch(upsert: Thread[], remove: string[], rev: number): void;
 	upsertThread(thread: Thread): void;
 	upsertOrb(orb: Orb): void;
 	removeThread(id: string): void;
+	markGone(id: string): void;
 }
 
 export const indexStore = createStore<IndexState>((set) => ({
@@ -91,6 +100,7 @@ export const indexStore = createStore<IndexState>((set) => ({
 	orbs: {},
 	rev: 0,
 	loaded: false,
+	gone: new Set(),
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
@@ -111,7 +121,13 @@ export const indexStore = createStore<IndexState>((set) => ({
 				delete threads[id];
 				threadPatch.push(id);
 			}
-			return { threads, threadPatch, rev };
+			return {
+				threads,
+				threadPatch,
+				rev,
+				// 线程只在删除时移出索引：正开着它的页面随即换成「找不到」
+				gone: remove.length > 0 ? new Set([...s.gone, ...remove]) : s.gone,
+			};
 		}),
 	upsertThread: (thread) =>
 		set((s) =>
@@ -128,8 +144,9 @@ export const indexStore = createStore<IndexState>((set) => ({
 			if (!s.threads[id]) return s;
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads, threadPatch: [id] };
+			return { threads, threadPatch: [id], gone: new Set(s.gone).add(id) };
 		}),
+	markGone: (id) => set((s) => ({ gone: new Set(s.gone).add(id) })),
 }));
 
 /** 增量推送直接用补丁；重连全量替换时也要检查从快照消失的线程。 */
@@ -142,6 +159,11 @@ export function changedThreadIds(s: IndexState, prev: IndexState) {
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {
 	return useStore(indexStore, selector);
+}
+
+/** 这个线程不存在（已删除或链接不对）。 */
+export function useThreadGone(threadId: string): boolean {
+	return useIndex((s) => !s.threads[threadId] && s.gone.has(threadId));
 }
 
 /**
@@ -542,32 +564,49 @@ export function loadEarlierEntries(threadId: string): Promise<void> {
 	return run;
 }
 
-/**
- * 活动叶落在尾窗之前（M19）：补发已追上快照，叶子是明确的非空 id，却不在已加载的条目里而窗口前还有更早的页。
- * 尾窗按最新条目的 seq 截取、不看叶子，回退到窗口外的条目后重订阅即是这样。
- */
-/** 缓存 (entries, leafEntryId) 的包含性查询，避免每次流式 liveMessage 增量扫描整条 entries 数组。 */
-const leafInEntriesCache = new WeakMap<
+/** 活动分支已加载这么多条就算有得看（工具多的回合折成一行，取得宽一些）。 */
+const BRANCH_MIN_ENTRIES = 100;
+
+/** 缓存 (entries, leafEntryId) 的查询，避免每次流式 liveMessage 增量扫描整条 entries 数组。 */
+const branchCutCache = new WeakMap<
 	readonly Entry[],
-	{ leaf: string; present: boolean }
+	{ leaf: string; cut: boolean }
 >();
 
+/** 从叶子沿 `parentId` 往上走，不到 `BRANCH_MIN_ENTRIES` 条就断在已加载范围之外（上级总排在下级之前，倒着扫一遍即可）。 */
+function branchCut(entries: readonly Entry[], leaf: string): boolean {
+	let want: string | undefined = leaf;
+	let found = 0;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i] as Entry;
+		if (entry.entryId !== want) continue;
+		want = entry.parentId;
+		if (!want || ++found >= BRANCH_MIN_ENTRIES) return false;
+	}
+	return true;
+}
+
+/**
+ * 活动分支大半落在尾窗之前（M19）：补发已追上快照，叶子是明确的非空 id，窗口前还有更早的页，而叶子或它不远处的上级
+ * 不在已加载的条目里。尾窗按最新条目的 seq 截取、不看分支：回退到很早的位置后（不论有没有再发新消息）重订阅即是这样，
+ * 窗口里装的几乎全是被放弃的分支，对话看起来是空的。
+ */
 export function leafBeforeWindow(s: ThreadStore): boolean {
 	const leaf = s.leafEntryId;
 	if (s.windowStart <= 0 || !leaf || s.lastSeq < s.snapshotLastSeq)
 		return false;
-	const cached = leafInEntriesCache.get(s.entries);
-	if (cached && cached.leaf === leaf) return !cached.present;
-	const present = s.entries.findLast((e) => e.entryId === leaf) !== undefined;
-	leafInEntriesCache.set(s.entries, { leaf, present });
-	return !present;
+	const cached = branchCutCache.get(s.entries);
+	if (cached && cached.leaf === leaf) return cached.cut;
+	const cut = branchCut(s.entries, leaf);
+	branchCutCache.set(s.entries, { leaf, cut });
+	return cut;
 }
 
 /** 正在为活动叶向前补页的线程：同一线程同时只跑一轮。 */
 const leafFills = new Map<string, Promise<void>>();
 
 /**
- * 活动叶落在尾窗之前时逐页向前补取，直到窗口包含它或到了开头。页被丢弃（期间转录重置或窗口已前移）后
+ * 活动分支落在尾窗之前时逐页向前补取，直到够看或到了开头。页被丢弃（期间转录重置或窗口已前移）后
  * 按最新状态重新判断；一页之后窗口与版本都没变就停下。
  */
 export function loadEarlierUntilLeaf(threadId: string): Promise<void> {
@@ -595,7 +634,7 @@ let optimisticQueueSeq = 0;
 
 /**
  * 往线程本地乐观队列压入一条引导 / 排队消息，记录提交时刻的权威基线以便精确去重。
- * `held`：由服务端暂存的消息及其原因（orb 搬迁 / 工作区恢复，见 `OptimisticQueuedMessage.held`）。
+ * `held`：暂存的消息及其原因（orb 搬迁 / 工作区恢复 / 断网，见 `OptimisticQueuedMessage.held`）。
  */
 export function addOptimisticQueue(
 	threadId: string,
@@ -604,6 +643,7 @@ export function addOptimisticQueue(
 	images?: ImageContent[],
 	attachments?: OptimisticAttachmentMeta[],
 	held?: HeldReason,
+	cancel?: () => void,
 ): string {
 	const id = `__opt_q_${++optimisticQueueSeq}`;
 	const store = getThreadStore(threadId);
@@ -621,6 +661,7 @@ export function addOptimisticQueue(
 		baselineCount,
 		timestamp: Date.now(),
 		...(held ? { held } : {}),
+		...(cancel ? { cancel } : {}),
 	};
 	store.getState().patchLocal({
 		optimisticQueue: [...state.optimisticQueue, item],
@@ -638,6 +679,18 @@ export function settleOptimisticQueue(threadId: string, id: string): void {
 		optimisticQueue: prev.map((o) =>
 			o.id === id ? { ...o, settled: true } : o,
 		),
+	});
+}
+
+/** 断网时留着的那条写出去了：不再是「恢复连接后发送」，也不能取消。 */
+export function releaseOptimisticQueue(threadId: string, id: string): void {
+	const store = peekThreadStore(threadId);
+	store?.getState().patchLocal({
+		optimisticQueue: store
+			.getState()
+			.optimisticQueue.map((o) =>
+				o.id === id ? { ...o, held: undefined, cancel: undefined } : o,
+			),
 	});
 }
 

@@ -122,10 +122,9 @@ export function RepoSyncStatus({ project }: { project: Project }): ReactNode {
 			{action.syncable && (
 				<IconButton
 					icon="refresh"
-					size={12}
 					box="xs"
 					label={t("projectRepo.sync")}
-					disabled={action.busy}
+					pending={action.busy}
 					onClick={action.sync}
 				/>
 			)}

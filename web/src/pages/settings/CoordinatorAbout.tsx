@@ -8,17 +8,16 @@ import { useTranslation } from "react-i18next";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
 import { useOrbs } from "../../api/queries";
 import { Badge } from "../../components/ui/data";
-import { ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
 
 /** 行尾值的样式（与关于页的信息行一致） */
-const VALUE = "break-all text-[12.5px] text-muted";
+const VALUE = "break-all text-xs/normal text-muted";
 
 export function CoordinatorAbout(): ReactNode {
 	const { t } = useTranslation();
@@ -43,9 +42,7 @@ export function CoordinatorAbout(): ReactNode {
 		<div data-testid="coordinator-about" className="contents">
 			<Group id="coordinator" title={t("coordinator.title")}>
 				{status.isPending ? (
-					<GroupPanel>
-						<Spinner />
-					</GroupPanel>
+					<Skeleton />
 				) : (
 					s && (
 						<GroupList>
@@ -63,7 +60,7 @@ export function CoordinatorAbout(): ReactNode {
 								}
 							>
 								{!s.available && s.reason && (
-									<p className="break-words text-[12.5px] text-err">
+									<p className="break-words text-xs/normal text-err">
 										{s.reason}
 									</p>
 								)}
@@ -116,7 +113,8 @@ export function CoordinatorAbout(): ReactNode {
 						</GroupList>
 					)
 				)}
-				<ErrorText error={status.error} />
+				<LoadError query={status} />
+				<LoadError query={orbs} />
 			</Group>
 		</div>
 	);

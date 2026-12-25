@@ -10,6 +10,7 @@ import { sideAskBusy } from "../state/side-ask";
 import {
 	connectionStore,
 	getThreadStore,
+	indexStore,
 	peekThreadStore,
 	resetThreadStores,
 } from "../state/stores";
@@ -546,7 +547,7 @@ describe("RealtimeClient", () => {
 		expect(await outcome).toBe("ui_resolved");
 	});
 
-	it("作答：等回执超时先用原来的键核对，不当作没送达；核对也发不出去时仍是超时", async () => {
+	it("作答：等回执超时先用原来的键核对，不当作没送达；核对时断线就等连上再问", async () => {
 		const ws = await connected(client);
 		const answers = (w: FakeWS) =>
 			w.sent.filter((m) => m.type === "ui.response");
@@ -580,11 +581,83 @@ describe("RealtimeClient", () => {
 		});
 		expect(await accepted).toBe("ok");
 
-		const unknown = submit("key-0002");
-		await vi.advanceTimersByTimeAsync(19_900);
+		const late = submit("key-0002");
+		await vi.advanceTimersByTimeAsync(20_000);
 		ws.drop();
-		await vi.advanceTimersByTimeAsync(100);
-		expect(await unknown).toBe("timeout");
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2), 5_000);
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		ws2.accept();
+		const [again, ...rest] = answers(ws2);
+		expect(rest).toEqual([]);
+		expect(again).toMatchObject({ key: "key-0002", check: true });
+		ws2.recv({
+			type: "res",
+			threadId: TID,
+			id: again?.id,
+			response: { success: true },
+		});
+		expect(await late).toBe("ok");
+	});
+
+	it("断线时提交的消息：不管断多久都等着，连上后按先后各发一次；发出前可以取消", async () => {
+		const ws = await connected(client);
+		ws.drop();
+		const outcomes: string[] = [];
+		const cancels: (() => void)[] = [];
+		const released: string[] = [];
+		for (const message of ["一", "二", "三"])
+			void client
+				.cmd(TID, { type: "prompt", message }, 5_000, false, (c) => {
+					if (c) cancels.push(c);
+					else released.push(message);
+				})
+				.then(
+					() => outcomes.push(message),
+					(e: OmpCommandError) => outcomes.push(`${message}:${e.code}`),
+				);
+		await expect(
+			client.cmd(TID, { type: "prompt", message: "没说可以等的" }),
+		).rejects.toMatchObject({ code: "disconnected" });
+		cancels[1]?.();
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2), 5_000);
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(outcomes).toEqual(["二:cancelled"]);
+
+		const ws2 = FakeWS.instances.at(-1) as FakeWS;
+		ws2.accept();
+		expect(ws2.cmds("prompt").map((m) => m.frame)).toEqual([
+			{ type: "prompt", message: "一" },
+			{ type: "prompt", message: "三" },
+		]);
+		// 写出去之后取消不了：服务端可能已经收下
+		expect(released).toEqual(["一", "三"]);
+		cancels[0]?.();
+		for (const m of ws2.cmds("prompt"))
+			ws2.recv({
+				type: "res",
+				threadId: TID,
+				id: m.id,
+				response: { success: true },
+			});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(outcomes).toEqual(["二:cancelled", "一", "三"]);
+	});
+
+	it("写出去过、隔了一天才连上：不自动重发，说明无法确认", async () => {
+		const ws = await connected(client);
+		const outcome = client.cmd(TID, { type: "prompt", message: "一" }).then(
+			() => "ok",
+			(e: OmpCommandError) => e.code,
+		);
+		ws.drop();
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2), 5_000);
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		const later = Date.now() + 25 * 3_600_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+		ws2.accept();
+		clock.mockRestore();
+		expect(await outcome).toBe("send_unconfirmed");
+		expect(ws2.cmds("prompt")).toEqual([]);
 	});
 
 	it("消息等应答超时：带原来的键核对；受理了算成功，没收到过才算没送达，核对不出来只说无法确认；其它命令不核对", async () => {
@@ -627,8 +700,8 @@ describe("RealtimeClient", () => {
 		expect(last()).not.toHaveProperty("check");
 
 		void send(prompt);
-		ws.drop();
 		await wait();
+		await vi.advanceTimersByTimeAsync(20_000);
 		expect(outcomes).toEqual([
 			"ok",
 			"send_not_received",
@@ -645,7 +718,7 @@ describe("RealtimeClient", () => {
 			(e: OmpCommandError) => e.code,
 		);
 		ws.drop();
-		client.cancelAnswers();
+		client.cancelUnsettled();
 		expect(await outcome).toBe("cancelled");
 		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2), 5_000);
 		const ws2 = FakeWS.instances[1] as FakeWS;
@@ -1263,6 +1336,28 @@ describe("RealtimeClient", () => {
 		const key = connectionStore.getState().errors[0]?.key as number;
 		client.dismissError(key);
 		expect(connectionStore.getState().errors).toEqual([]);
+	});
+
+	it("订阅不存在的线程：记下它不存在、不弹错误；索引里有的线程照常报错", async () => {
+		const ws = await connected(client);
+		const gone = (threadId: string) =>
+			ws.recv({
+				type: "error",
+				code: "not_found",
+				message: "thread not found",
+				threadId,
+			});
+		gone("T-deleted");
+		expect(indexStore.getState().gone.has("T-deleted")).toBe(true);
+		expect(connectionStore.getState().errors).toEqual([]);
+		indexStore.setState({ threads: { [TID]: {} as Thread } });
+		gone(TID);
+		expect(indexStore.getState().gone.has(TID)).toBe(false);
+		// 开着的时候在别处被删除
+		ws.recv({ type: "index.patch", upsert: [], remove: [TID], rev: 2 });
+		expect(indexStore.getState().threads[TID]).toBeUndefined();
+		expect(indexStore.getState().gone.has(TID)).toBe(true);
+		expect(connectionStore.getState().errors).toHaveLength(1);
 	});
 
 	it("sub_failed：不弹错误，按退避重订阅并以本地游标续传；补发追平后清零，退订后不再重试", async () => {

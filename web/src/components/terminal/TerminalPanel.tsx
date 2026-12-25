@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { focusKeys } from "../../lib/roving";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { RpcTerminalInfo } from "../../omp/types";
@@ -21,6 +22,7 @@ import {
 	Button,
 	EmptyState,
 	ErrorText,
+	IconButton,
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
@@ -182,6 +184,7 @@ export default function TerminalPanel({
 				<div
 					ref={tabsRef}
 					role="tablist"
+					onKeyDown={focusKeys}
 					aria-label={t("terminal.title")}
 					className="focus-inset flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
 				>
@@ -220,16 +223,13 @@ export default function TerminalPanel({
 						);
 					})}
 				</div>
-				<button
-					type="button"
-					aria-label={t("terminal.newShell")}
-					title={t("terminal.newShell")}
+				<IconButton
+					icon="plus"
+					box="sm"
+					label={t("terminal.newShell")}
 					disabled={offline}
-					className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95 disabled:opacity-40"
 					onClick={() => void terminalHub.newShell(threadId)}
-				>
-					<Icon name="plus" size={14} />
-				</button>
+				/>
 				{syncing && (
 					<span className="ml-auto pr-1 text-faint">
 						<Spinner size={12} />

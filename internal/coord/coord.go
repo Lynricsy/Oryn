@@ -213,6 +213,8 @@ type Service struct {
 	readVault VaultSource
 	// questionsChanged 广播某个对话的提问卡变了（questions.go，SetQuestionsChanged 设置）；nil = 不通知。
 	questionsChanged func(threadID string)
+	// ownerNotices 是提问卡与主动通知的去处（questions.go，SetOwnerNotices 设置）；nil = 不通知。
+	ownerNotices OwnerNotices
 	// attn 是 M48 现场聚合的变化通知（attention.go）。
 	attn attentionState
 	// titles 是主线回合标题的模型入口与在跑的生成者（turntitle.go）。
@@ -363,6 +365,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
 	s.questionTick(ctx)
+	s.restoreQuestionNotices(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
 	if s.afterStartup != nil {

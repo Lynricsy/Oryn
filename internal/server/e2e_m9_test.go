@@ -395,7 +395,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 
 	// F3 / F5：子线程的回合以 provider 错误结束（fakeomp:error）→ 回报首行是 error，正文带 provider 的错误文本。
 	// 子线程失败得很快：回报的回合可能在 prompt 返回前就已跑完，最后一条回复未必是宿主工具的结果，按条目断言
-	s.prompt(sp.ThreadID, `hosttool create_thread {"prompt":"fakeomp:error"}`)
+	s.prompt(sp.ThreadID, `hosttool create_thread {"prompt":"fakeomp:error","title":"会失败的线程"}`)
 	assert.True(t, entriesContain(t, s, sp.ThreadID, "host:create_thread:ok:"))
 	var failed string
 	s.rest("GET", "/api/v1/threads?space="+sp.ID, nil, &list, 200)

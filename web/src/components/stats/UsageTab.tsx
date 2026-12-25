@@ -16,7 +16,8 @@ import { useBreakpoint } from "../../lib/viewport";
 import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { Card } from "../ui/data";
-import { ErrorText, Spinner, tabClass } from "../ui/primitives";
+import { tabClass } from "../ui/primitives";
+import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
 import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
 	bucketLabel,
@@ -30,7 +31,12 @@ import {
 	tokensOf,
 	vizColor,
 } from "./format";
-import { type BreakdownRow, BreakdownTable, KpiGrid } from "./parts";
+import {
+	type BreakdownRow,
+	BreakdownTable,
+	KpiGrid,
+	KpiSkeleton,
+} from "./parts";
 import {
 	BYS,
 	type ByKey,
@@ -294,7 +300,7 @@ export function UsageTab({
 			columns={columns}
 			primaryLabel={t("stats.table.cost")}
 			rows={rowsOf("model", byModel.data)}
-			loading={byModel.isPending}
+			query={byModel}
 		/>,
 		<BreakdownTable
 			key="project"
@@ -303,7 +309,7 @@ export function UsageTab({
 			columns={columns}
 			primaryLabel={t("stats.table.cost")}
 			rows={rowsOf("project", byProject.data)}
-			loading={byProject.isPending}
+			query={byProject}
 		/>,
 		<BreakdownTable
 			key="space"
@@ -312,7 +318,7 @@ export function UsageTab({
 			columns={columns}
 			primaryLabel={t("stats.table.cost")}
 			rows={rowsOf("space", bySpace.data)}
-			loading={bySpace.isPending}
+			query={bySpace}
 		/>,
 		<BreakdownTable
 			key="thread"
@@ -321,7 +327,7 @@ export function UsageTab({
 			columns={columns}
 			primaryLabel={t("stats.table.cost")}
 			rows={rowsOf("thread", byThread.data)}
-			loading={byThread.isPending}
+			query={byThread}
 		/>,
 		<BreakdownTable
 			key="purpose"
@@ -330,7 +336,7 @@ export function UsageTab({
 			columns={columns}
 			primaryLabel={t("stats.table.cost")}
 			rows={rowsOf("purpose", byPurpose.data)}
-			loading={byPurpose.isPending}
+			query={byPurpose}
 		/>,
 		...(params.model
 			? []
@@ -342,20 +348,15 @@ export function UsageTab({
 						columns={[t("stats.table.errors"), t("stats.table.errorRate")]}
 						primaryLabel={t("stats.table.calls")}
 						rows={toolRows}
-						loading={tools.isPending}
+						query={tools}
 					/>,
 				]),
 	];
 	return (
 		<div className="flex flex-col gap-3">
-			<ErrorText error={main.error} />
-			{main.isPending ? (
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
-			) : (
-				<KpiGrid items={kpis} />
-			)}
+			<QueryState query={totals} skeleton={<KpiSkeleton count={8} />}>
+				{() => <KpiGrid items={kpis} />}
+			</QueryState>
 			{budget && hasBudget(budget) && <BudgetCard status={budget} />}
 			<Card
 				title={t("stats.chart.usage", {
@@ -382,22 +383,29 @@ export function UsageTab({
 							onChange={(m) => onChange({ metric: m })}
 						/>
 					</div>
-					<StackedBars
-						ariaLabel={t("stats.chart.usage", {
-							metric: t(`stats.metric.${metric}`),
-							by: t(`stats.by.${params.by}`),
-						})}
-						buckets={points.map((p) => ({
-							key: p.key,
-							label: bucketLabel(p.key, p.start, w.grain),
-						}))}
-						series={series}
-						values={values}
-						format={(v) => formatMetric(metric, v)}
-					/>
-					<Legend items={series} />
-					{!main.isPending && total && total.requests === 0 && (
-						<p className="text-faint text-xs">{t("stats.empty")}</p>
+					<LoadError query={main} />
+					{main.data ? (
+						<>
+							<StackedBars
+								ariaLabel={t("stats.chart.usage", {
+									metric: t(`stats.metric.${metric}`),
+									by: t(`stats.by.${params.by}`),
+								})}
+								buckets={points.map((p) => ({
+									key: p.key,
+									label: bucketLabel(p.key, p.start, w.grain),
+								}))}
+								series={series}
+								values={values}
+								format={(v) => formatMetric(metric, v)}
+							/>
+							<Legend items={series} />
+							{total && total.requests === 0 && (
+								<EmptyLine>{t("stats.empty")}</EmptyLine>
+							)}
+						</>
+					) : (
+						main.isPending && <Skeleton variant="block" height={240} />
 					)}
 				</div>
 			</Card>

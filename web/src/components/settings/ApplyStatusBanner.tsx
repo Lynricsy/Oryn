@@ -121,10 +121,9 @@ export function ApplyStatusBanner() {
 							<Button
 								variant="primary"
 								size="sm"
-								disabled={busy}
+								busy={busy}
 								onClick={() => void restart()}
 							>
-								{busy && <Spinner size={12} />}
 								{t("agentPages.apply.restart")}
 							</Button>
 						)

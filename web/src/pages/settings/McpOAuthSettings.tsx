@@ -40,9 +40,9 @@ import {
 	IconButton,
 	Menu,
 	Radio,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -52,6 +52,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 
 /** 授权接口、手动回调与公网回调带回来的错误码里有专门文案的；其余显示带错误码的通用文案。 */
@@ -249,9 +250,9 @@ export function ManualCallbackDialog({
 							type="submit"
 							form={formId}
 							variant="primary"
-							disabled={value === "" || finish.isPending}
+							busy={finish.isPending}
+							disabled={value === ""}
 						>
-							{finish.isPending && <Spinner size={13} />}
 							{t("mcpOAuth.manual.submit")}
 						</Button>
 					)}
@@ -272,7 +273,7 @@ export function ManualCallbackDialog({
 				}}
 			>
 				<p className="text-[13px] text-muted">{t("mcpOAuth.manual.intro")}</p>
-				<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+				<div className="flex flex-col gap-1 text-xs/normal text-muted">
 					<span>{t("mcpOAuth.manual.redirect")}</span>
 					<span
 						data-testid="mcp-oauth-manual-redirect"
@@ -347,6 +348,9 @@ function ClientDialog({
 	const [clientId, setClientId] = useState(owner?.clientId ?? "");
 	const [secret, setSecret] = useState("");
 	const [mode, setMode] = useState(server.callback.mode);
+	const draft = { clientId, secret, mode };
+	const [opened] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, opened, onClose);
 	const id = clientId.trim();
 	const modeChanged = mode !== server.callback.mode;
 	// 没有登记时必须填 Client ID；已登记时清空 = 清除登记；只改回调方式也能保存（clientId 空串对非主人登记是空操作）
@@ -361,20 +365,21 @@ function ClientDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("mcpOAuth.dialog.title")}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || put.isPending}
+						busy={put.isPending}
+						disabled={!valid}
 					>
-						{put.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -467,7 +472,7 @@ function ClientDialog({
 						hint={t("mcpOAuth.dialog.callback.manualHint")}
 					/>
 				</fieldset>
-				<div className="flex flex-col gap-1 text-[12.5px]">
+				<div className="flex flex-col gap-1 text-xs/normal">
 					<span className="text-faint">
 						{t("mcpOAuth.dialog.callback.uri")}
 					</span>
@@ -531,7 +536,7 @@ function ServerDetail({ server }: { server: McpOAuthServer }): ReactNode {
 		});
 	if (rows.length === 0 && !server.clientSecretIgnored) return null;
 	return (
-		<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+		<div className="flex flex-col gap-1 text-xs text-muted">
 			{rows.length > 0 && (
 				<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
 					{rows.map((r) => (
@@ -603,10 +608,9 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 					<Button
 						size="sm"
 						variant={server.status === "ok" ? "secondary" : "primary"}
-						disabled={authorize.isPending}
+						busy={authorize.isPending}
 						onClick={start}
 					>
-						{authorize.isPending && <Spinner size={12} />}
 						{server.status === "unauthorized"
 							? t("mcpOAuth.authorize")
 							: t("mcpOAuth.reauthorize")}
@@ -657,7 +661,7 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 			<div className="flex flex-col gap-1">
 				<ServerDetail server={server} />
 				{(opened || manual) && (
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs/normal">
 						{opened && (
 							<a
 								href={opened}
@@ -684,7 +688,7 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 					</div>
 				)}
 				{done && (
-					<p role="status" className="text-[12.5px] text-ok">
+					<p role="status" className="text-xs/normal text-ok">
 						{t("mcpOAuth.notice.authorized", { url })}
 					</p>
 				)}
@@ -720,17 +724,11 @@ export function McpOAuthGroup(): ReactNode {
 	const { t } = useTranslation();
 	const list = useMcpOAuthServers();
 	return (
-		<Group title={t("mcpOAuth.title")}>
-			{list.data && <ErrorText error={list.error} />}
+		<Group id="mcp-oauth" title={t("mcpOAuth.title")}>
+			<LoadError query={list} />
 			{list.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
-			) : list.isLoadingError ? (
-				<GroupPanel>
-					<ErrorText error={list.error} />
-				</GroupPanel>
-			) : list.data.servers.length === 0 ? (
+				<Skeleton count={2} />
+			) : list.isLoadingError ? null : list.data.servers.length === 0 ? (
 				<GroupPanel>
 					<p className="text-[13px] text-muted" data-testid="mcp-oauth-empty">
 						{t("mcpOAuth.empty")}

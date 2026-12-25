@@ -138,7 +138,6 @@ export function PaletteFrame({
 					{compact ? (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="rounded-full! bg-inset"

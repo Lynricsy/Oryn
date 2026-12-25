@@ -19,7 +19,8 @@ import { useIndex } from "../../state/stores";
 import { Badge, Callout } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, typeHasDocker } from "../ui/OrbBadges";
-import { Button, Dialog, ErrorText, Radio, Spinner } from "../ui/primitives";
+import { Button, Dialog, ErrorText, Radio } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { useOrbOf } from "./ThreadHeader";
 
 const IMPACT = [
@@ -90,6 +91,7 @@ function SwapThreads({ orb, threadId }: { orb: Orb; threadId: string }) {
 	return (
 		<Section title={`${t("orbSwap.threads")} · ${rows.length}`}>
 			<p className="mb-1.5 text-faint text-xs">{t("orbSwap.threadsHint")}</p>
+			{missing && <LoadError query={archived} />}
 			<ul
 				data-testid="swap-threads"
 				className="flex max-h-40 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-panel/60 p-1"
@@ -228,10 +230,11 @@ export function SwapOrbDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!target || blocked !== null || swap.isPending}
+						busy={swap.isPending}
+						disabled={!target || blocked !== null}
 						onClick={submit}
 					>
-						{swap.isPending ? <Spinner /> : t("orbSwap.submit")}
+						{t("orbSwap.submit")}
 					</Button>
 				</>
 			}
@@ -259,10 +262,11 @@ export function SwapOrbDialog({
 						</div>
 					</Section>
 					<Section title={t("orbSwap.target")}>
+						<LoadError query={providers} />
 						{providers.isPending ? (
-							<Spinner />
-						) : !ownChoices && others.length === 0 ? (
-							<p className="text-faint text-sm">{t("orbSwap.noTypes")}</p>
+							<Skeleton variant="rows" />
+						) : !providers.data ? null : !ownChoices && others.length === 0 ? (
+							<EmptyLine>{t("orbSwap.noTypes")}</EmptyLine>
 						) : (
 							<div
 								role="radiogroup"

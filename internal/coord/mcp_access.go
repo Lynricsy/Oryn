@@ -200,7 +200,7 @@ func (s *Service) MCPAccess(ctx context.Context, threadID, server string) (egres
 }
 
 // mcpNotForBotText 是 Bot 调用了不给它的 MCP 工具时的说明。
-const mcpNotForBotText = "Not run: the MCP tool %s/%s is not available to this Bot. The owner decides which Bots may use it in Settings → Global assistant → MCP."
+const mcpNotForBotText = "Not run: the MCP tool %s/%s is not available to this Bot. The owner decides which Bots may use it in Settings → MCP servers."
 
 // mcpBotDenied 核对对话 threadID 所属的 Bot 能不能调服务器 server 的工具 tool（守门人之前）：不能时 ok 为真并给出说明；
 // 读不到规则同样不执行。

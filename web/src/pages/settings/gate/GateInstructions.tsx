@@ -58,7 +58,7 @@ export function GateInstructions({
 	const schedules = useSchedules({}, kind === "allow");
 	const [text, setText] = useState("");
 	const [expiry, setExpiry] = useState<Expiry>("never");
-	useUnsaved(text.trim() !== "");
+	useUnsaved(text.trim() !== "", true);
 	const field = kind === "allow" ? "allowInstructions" : "blockInstructions";
 	const texts =
 		kind === "allow"
@@ -154,6 +154,7 @@ export function GateInstructions({
 
 	return (
 		<Group
+			id={`gate-${kind}`}
 			title={t(`gateSettings.${kind}.title`)}
 			meta={
 				<span className="tabular-nums">
@@ -207,8 +208,7 @@ export function GateInstructions({
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
-												disabled={busy}
+												pending={busy}
 												label={t("gateSettings.removeNamed", { text: v })}
 												onClick={() => remove(v, a)}
 											/>
@@ -274,7 +274,8 @@ export function GateInstructions({
 								size="sm"
 								variant="primary"
 								data-gate-add-button={kind}
-								disabled={busy || full || tooLong || len === 0}
+								pending={busy}
+								disabled={full || tooLong || len === 0}
 								onClick={add}
 							>
 								{t(`gateSettings.${kind}.addButton`)}

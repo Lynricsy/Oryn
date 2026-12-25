@@ -1,13 +1,14 @@
 /**
  * box 页 APPS 分组的一行（M23 步骤 7.4）：首字母色块（有预览时是悬停预览的触发器）、名字、地址、私有徽标、部署中的
  * 脉冲点、一行元信息（有 live 时是 `repo · branch · 短 sha · 部署于 <相对时间>`，没有时是「首次部署进行中」）、
- * 服务异常的红标签、行尾「新线程」（指针悬停或聚焦整行时出现，触屏常显）与行菜单。
+ * 服务异常的红标签、行尾「新线程」（指针悬停或聚焦整行时出现，触屏常显；手机上收进行菜单的第一项）与行菜单。
  * 介绍页的演示（`BoxesHeroPreview`）也用它，那时不给菜单与回调。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoxApp } from "../../api/box-queries";
 import { formatRelative } from "../../lib/format";
+import { useBreakpoint } from "../../lib/viewport";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { IconButton, Menu, type MenuItem } from "../ui/primitives";
 import { AppPreview } from "./AppPreview";
@@ -30,6 +31,21 @@ export function AppRow({
 	preview?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const inMenu = useBreakpoint() === "compact" && menu !== undefined;
+	const items: MenuItem[] | undefined =
+		inMenu && onNewThread
+			? [
+					{
+						key: "newThread",
+						label: t("boxes.apps.newThread"),
+						icon: "plus",
+						disabled: Boolean(threadDisabled),
+						title: threadDisabled,
+						onSelect: onNewThread,
+					},
+					...menu,
+				]
+			: menu;
 	const unhealthy = app.services.some(
 		(s) => s.status === "failed" || s.status === "unhealthy",
 	);
@@ -80,7 +96,7 @@ export function AppRow({
 				</div>
 			</div>
 			{unhealthy && <Badge tone="err">{t("boxes.apps.unhealthy")}</Badge>}
-			{onNewThread && (
+			{onNewThread && !inMenu && (
 				<span
 					title={threadDisabled}
 					className="pointer-coarse:opacity-100 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
@@ -94,9 +110,9 @@ export function AppRow({
 					/>
 				</span>
 			)}
-			{menu && (
+			{items && (
 				<Menu
-					items={menu}
+					items={items}
 					onOpenChange={onMenuOpenChange}
 					trigger={(p) => (
 						<IconButton

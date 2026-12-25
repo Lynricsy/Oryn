@@ -20,6 +20,7 @@ import { qk } from "../../api/queries";
 import { Badge, Card, type Tone } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import { ErrorText, Toggle } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { GitHubTriggers } from "./GitHubTriggers";
 
 type Listen = Schemas["GitHubListen"];
@@ -179,8 +180,12 @@ export function ProjectGitHubCard({
 							</p>
 						)}
 					</div>
-				) : (
+				) : gh?.bindStatus || status.data ? (
 					<UnboundText gh={gh} status={status.data} />
+				) : status.error ? (
+					<LoadError query={status} />
+				) : (
+					<Skeleton variant="text" count={1} />
 				)}
 				{gh?.bound && (
 					<>

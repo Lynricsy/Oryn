@@ -40,6 +40,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	f := &fixture{st: st, q: New(st), token: ids.Token("opv")}
+	f.q.RetryDelay = 0 // 间隔由 retry_test.go 验证
 	id := ids.New("prov")
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: id, Name: "local", TokenHash: ids.Hash(f.token), CreatedAt: time.Now().UnixMilli()}))
 	f.prov, err = st.Q.GetProvider(ctx, id)
@@ -197,7 +198,7 @@ func TestRetryUntilMaxAttempts(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", hello("a"), nil))
-	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDelete, nil)
+	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpPause, nil)
 	require.NoError(t, err)
 	for attempt := 1; attempt <= 3; attempt++ {
 		var r apigen.ProviderClaimResponse
@@ -328,7 +329,7 @@ func TestPerOrbSerialization(t *testing.T) {
 func TestCompleteFencedByClaimGen(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDelete, nil)
+	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpPause, nil)
 	require.NoError(t, err)
 	first, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
@@ -338,7 +339,6 @@ func TestCompleteFencedByClaimGen(t *testing.T) {
 	// 第一次认领租约过期 → 重排 → 第二次认领。
 	f.q.Now = func() time.Time { return time.Now().Add(f.q.ClaimLease + time.Minute) }
 	require.NoError(t, f.q.Sweep(ctx))
-	f.q.Now = time.Now
 	second, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -364,7 +364,7 @@ func TestCompleteFencedByClaimGen(t *testing.T) {
 func TestSweepStaleReadDoesNotTouchNewerClaim(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDelete, nil)
+	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpPause, nil)
 	require.NoError(t, err)
 	_, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
@@ -378,7 +378,6 @@ func TestSweepStaleReadDoesNotTouchNewerClaim(t *testing.T) {
 
 	// 与巡检竞争：该认领先被（另一轮巡检）重排，再被重新认领。
 	require.NoError(t, f.q.Sweep(ctx))
-	f.q.Now = time.Now
 	newer, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -485,7 +484,7 @@ func TestReplacedInstanceReleasesClaims(t *testing.T) {
 			return
 		}
 		require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", hello("a"), nil))
-		j, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDeleteSnapshot, map[string]any{})
+		j, err := f.q.Enqueue(ctx, f.prov.ID, "", OpPause, map[string]any{})
 		require.NoError(t, err)
 		first, code := claim("a", "k1")
 		require.Equal(t, http.StatusOK, code)

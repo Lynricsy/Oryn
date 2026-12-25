@@ -228,7 +228,7 @@ describe("一次 task 调用派出多个后台子 agent", () => {
 			},
 		}),
 	];
-	/** 折叠行画出的标记：后台、失败各几个。 */
+	/** 折叠行画出的标记：在后台跑的、失败的子 agent 各几个，失败的步数。 */
 	const marks = (a: string, b: string, c: string) => {
 		const snapshot = {
 			jobs: Object.entries({ A: a, B: b, C: c }).map(([id, status]) => ({
@@ -238,7 +238,7 @@ describe("一次 task 调用派出多个后台子 agent", () => {
 				label: id,
 			})),
 		} as unknown as JobsSnapshot;
-		const { status, failed } = callJobs(
+		const { status, running, failed } = callJobs(
 			mergeJobs(spawn, {}, snapshot, true),
 			"t",
 			details,
@@ -249,16 +249,23 @@ describe("一次 task 调用派出多个后台子 agent", () => {
 				args: {},
 				result: { content: [], details },
 				jobStatus: status,
-				jobFailed: failed,
+				jobsRunning: running,
+				jobsFailed: failed,
 			}),
 		]);
-		return [sum.background, sum.failed];
+		return [sum.background, sum.agentsFailed, sum.failed];
 	};
 
-	it("第一个先结束、别的还在跑：仍算后台；已有失败的同时标出；都结束后只剩失败", () => {
-		expect(marks("completed", "running", "running")).toEqual([1, 0]);
-		expect(marks("completed", "failed", "running")).toEqual([1, 1]);
-		expect(marks("completed", "failed", "completed")).toEqual([0, 1]);
-		expect(marks("completed", "completed", "completed")).toEqual([0, 0]);
+	it("按子 agent 计数：几个在跑、几个失败；失败的子 agent 不混进失败的步数", () => {
+		expect(marks("running", "running", "running")).toEqual([3, 0, 0]);
+		expect(marks("completed", "running", "running")).toEqual([2, 0, 0]);
+		expect(marks("completed", "failed", "running")).toEqual([1, 1, 0]);
+		expect(marks("failed", "failed", "completed")).toEqual([0, 2, 0]);
+		expect(marks("completed", "completed", "completed")).toEqual([0, 0, 0]);
+	});
+
+	it("子 agent 的任务以编号为名，不叫「task」", () => {
+		const { jobs } = mergeJobs(spawn, {}, undefined, false);
+		expect(jobs.map((j) => j.label)).toEqual(["A"]);
 	});
 });

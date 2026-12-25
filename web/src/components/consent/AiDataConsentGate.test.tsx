@@ -51,6 +51,8 @@ const WEB_TITLE = "允许助手联网？";
 
 let qc: QueryClient;
 let puts: unknown[];
+/** `PATCH settings/assistant` 的请求体。 */
+let patches: unknown[];
 
 /** failGets 是前几次 GET 回 500 的次数（模拟服务器读不到清单）。 */
 function renderWith(
@@ -59,6 +61,7 @@ function renderWith(
 ) {
 	vi.spyOn(host, "platform", "get").mockReturnValue(ios ? "ios" : null);
 	puts = [];
+	patches = [];
 	let current = state;
 	let fails = failGets;
 	const boom = () =>
@@ -66,6 +69,12 @@ function renderWith(
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: Request) => {
+			if (input.method === "PATCH") {
+				const body = await input.json();
+				patches.push(body);
+				current = { ...current, required: false };
+				return Response.json(body);
+			}
 			if (input.method === "PUT") {
 				const body = (await input.json()) as {
 					recipientIds?: string[];
@@ -248,10 +257,11 @@ describe("网页与其它客户端", () => {
 		expect(puts).toEqual([{ recipientIds: ["web:public"] }]);
 	});
 
-	it("暂不允许：关掉继续使用，不写记录", async () => {
+	it("暂不允许：不记同意，关掉助手联网，重新读到的状态不再要求询问", async () => {
 		renderWith(STATE);
 		fireEvent.click(await screen.findByRole("button", { name: "暂不允许" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(puts).toEqual([]);
+		await waitFor(() => expect(patches).toEqual([{ webAccess: false }]));
 	});
 });

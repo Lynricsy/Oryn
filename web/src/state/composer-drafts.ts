@@ -5,6 +5,7 @@
  * 另记哪些线程的输入区正挂着：异步命令应答落地时据此判断用户是否还在这个线程（重新挂载不算离开）。
  */
 
+import { type RefObject, useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
@@ -13,6 +14,9 @@ import type { AssistantFile, Attachment } from "../lib/attachments";
 import type { SyncedAttachment } from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
+import { recordDraftChange, resetDraftHistory } from "./draft-history";
+import { resetHomeChoice } from "./home-choice";
+import { resetLiveAttachments } from "./live-attachments";
 import { uiStore } from "./ui";
 
 /** 与线程 ID（T-…）分开的首页槽位，也是 composer.draft 消息中首页的标识。 */
@@ -23,8 +27,8 @@ export interface ComposerDraft {
 	/** 输入框里占位（折叠的粘贴、密钥、附件、提及）的表：显示文本 → 发送时展开成什么（`lib/composer-tokens.ts`） */
 	tokens: TokenTable;
 	/**
-	 * 附件条上可同步的条目（已上传的、助手对话里只内联的图片）：输入区挂着时随附件列表更新，重新挂载时据此放回附件条；
-	 * 远端草稿落地时由同步模块写入（经 `sync` 恢复操作交给附件列表）。上传中、出错的条目不在这里
+	 * 附件条上可同步的条目：已上传的、助手对话里只内联的图片，以及没传完、没传上的（只有名字，标 `local`）。随附件列表更新；
+	 * 远端草稿落地时由同步模块写入（经 `sync` 恢复操作交给附件列表）
 	 */
 	attachments: readonly SyncedAttachment[];
 	/** 上一次提交失败的错误（输入区的错误行）；下一次提交时清掉 */
@@ -64,9 +68,55 @@ export interface ComposerInsert {
 	text: string;
 }
 
-export interface InFlightDraft {
+/** 发出的正文在输入框开头占几个字 `end`；等待期间主人动过那一段就是 `edited`，不再认它。 */
+export interface SentSpan {
+	end: number;
+	edited?: boolean;
+}
+
+export interface InFlightDraft extends SentSpan {
 	text: string;
+	/** 发送时输入框里的原文（`text` 还含引用等） */
+	body: string;
 	keys: readonly string[];
+}
+
+/** 正文是 `text` 时，已发的那份看着还在输入区里：现在就发会把它再发一遍。 */
+export function sentStillShown(sent: InFlightDraft, text: string): boolean {
+	if (sent.body === "") return sent.text !== "" || sent.keys.length > 0;
+	return sent.end > 0 && (!sent.edited || text.startsWith(sent.body));
+}
+
+/** 正文从 `prev` 变成 `next` 时核对那一段还在不在；删光之后写的都是新的。 */
+export function followSent(sent: SentSpan, prev: string, next: string): void {
+	if (next === "") Object.assign(sent, { end: 0, edited: false });
+	else if (!next.startsWith(prev.slice(0, sent.end))) sent.edited = true;
+}
+
+/** 去掉已经发出的那一段；动过的原样返回。 */
+export function withoutSent({ end, edited }: SentSpan, text: string): string {
+	return edited || end === 0 ? text : text.slice(end).trimStart();
+}
+
+/** 只比文字认不出「全选后粘贴开头相同的内容」：改动之前看选区，碰到那一段就算动过；位置不可靠的改动一律算。 */
+export function useSentEdits(
+	ref: RefObject<HTMLTextAreaElement | null>,
+	current: () => SentSpan | null,
+): void {
+	useEffect(() => {
+		const check = (e: InputEvent) => {
+			const el = ref.current;
+			const sent = current();
+			if (!el || e.target !== el || !sent?.end) return;
+			if (
+				el.selectionStart < sent.end ||
+				/^history|Drag|Drop|Replacement/.test(e.inputType)
+			)
+				sent.edited = true;
+		};
+		document.addEventListener("beforeinput", check, true);
+		return () => document.removeEventListener("beforeinput", check, true);
+	});
 }
 
 /** 这份草稿是否就是在途的那份：正文相同，附件是在途那批的子集（附件列表在输入区内，重新挂载后会清空）。 */
@@ -124,8 +174,18 @@ function isEmptyDraft(d: ComposerDraft): boolean {
 export function patchComposerDraft(
 	threadId: string,
 	patch: Partial<ComposerDraft>,
+	rewrite = false,
+	/** 撤销与重做本身、换成别的设备的版本不记成一步 */
+	undoable = true,
 ): void {
-	const next = { ...getComposerDraft(threadId), ...patch };
+	const prev = getComposerDraft(threadId);
+	if (prev.inFlight && patch.text !== undefined) {
+		if (rewrite) prev.inFlight.edited = true;
+		followSent(prev.inFlight, prev.text, patch.text);
+	}
+	const next = { ...prev, ...patch };
+	if (undoable && (next.text !== prev.text || next.tokens !== prev.tokens))
+		recordDraftChange(threadId, prev, next);
 	// 所有字段回到初始空态时直接回收该线程槽位，避免跨线程切换长期累积空记录（WA1-10）
 	if (isEmptyDraft(next)) {
 		const cur = drafts.getState();
@@ -181,12 +241,15 @@ export function composerMounted(threadId: string): boolean {
 	return mounted.has(threadId);
 }
 
-/** 仅测试用：清空所有草稿、待加入的附件、待处理的附件恢复与挂载登记。 */
+/** 仅测试用：清空所有草稿、首页的选择、待加入的附件、待处理的附件恢复与挂载登记。 */
 export function resetComposerDrafts(): void {
 	drafts.setState({}, true);
 	pendingFiles.setState({}, true);
 	pendingRestores.setState({}, true);
 	mounted.clear();
+	resetLiveAttachments();
+	resetDraftHistory();
+	resetHomeChoice();
 }
 
 /** 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。 */
@@ -227,6 +290,8 @@ export interface RestoredAttachment {
 	image?: ImageContent;
 	/** 没有附件的图片：可能就是它的附件，放回时登记来源 */
 	near?: readonly string[];
+	/** 发出的正文里指代它的写法（如 `[Image #1]`）：放回时换成它的占位 */
+	ref?: string;
 }
 
 /**

@@ -101,8 +101,9 @@ func (s *Service) capped(ctx context.Context, set settingsRow) bool {
 	day := s.now().Format(time.DateOnly)
 	if set.CappedDay == nil || *set.CappedDay != day {
 		if s.cfg.Notifier != nil {
-			body := fmt.Sprintf("$%.2f of $%.2f spent", spent, set.DailyUsd)
-			if err := s.cfg.Notifier.PostSystem(ctx, "budget", "Background research paused for today", body, "/settings/assistant"); err != nil {
+			title := s.st.OwnerText(ctx, "今天的后台研究已暂停", "Background research paused for today")
+			body := s.st.OwnerText(ctx, fmt.Sprintf("已花 $%.2f，上限 $%.2f", spent, set.DailyUsd), fmt.Sprintf("$%.2f of $%.2f spent", spent, set.DailyUsd))
+			if err := s.cfg.Notifier.PostSystem(ctx, "budget", title, body, "/settings/assistant"); err != nil {
 				slog.Warn("research: 发送预算通知失败", "err", err)
 			}
 		}

@@ -52,14 +52,21 @@ func (t tombstoneTarget) bankID() string {
 	return t.bank
 }
 
-// tombstone 把删除失败的条目写进重试队列（已在队列里的保持原样）。用不受调用方超时影响的 context 落库。
+// tombstone 把条目写进重试队列；已在队列里的只更新原因与下次时间（cause 为 errToDelete 时保持原样）。用不受调用方超时影响的 context 落库。
 func (s *Service) tombstone(ctx context.Context, t tombstoneTarget, cause error) error {
 	msg := truncate(cause.Error(), 500)
+	ctx = context.WithoutCancel(ctx)
 	now := s.cfg.Now()
-	return s.cfg.Q.InsertMemoryTombstone(context.WithoutCancel(ctx), db.InsertMemoryTombstoneParams{
-		DocumentID: t.id, ProjectID: t.projectID, NextAttemptAt: now.Add(tombstoneBackoff(0)).Unix(),
-		LastError: &msg, CreatedAt: now.Unix(), Bank: t.bankID(),
-	})
+	next := now.Add(tombstoneBackoff(0)).Unix()
+	if errors.Is(cause, errBatchHeld) {
+		next = now.Add(batchHoldSeconds * time.Second).Unix()
+	}
+	if err := s.cfg.Q.InsertMemoryTombstone(ctx, db.InsertMemoryTombstoneParams{
+		DocumentID: t.id, ProjectID: t.projectID, NextAttemptAt: next, LastError: &msg, CreatedAt: now.Unix(), Bank: t.bankID(),
+	}); err != nil || errors.Is(cause, errToDelete) {
+		return err
+	}
+	return s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: next, LastError: &msg, DocumentID: t.id})
 }
 
 // deleteDocuments 在 bank `oryn` 里删除 document，见 deleteDocumentsIn。
@@ -68,7 +75,7 @@ func (s *Service) deleteDocuments(ctx context.Context, docs []tombstoneTarget, r
 }
 
 // deleteDocumentsIn 逐个删除 bank 里的 document：成功的删掉 memory_documents 行；失败的（含未配置、Hindsight 不可用）
-// 写进重试队列后也删掉行，由墓碑接管。删除之前先把受影响范围的 mental model 标为待刷新，标记失败时一个都不删（全部进
+// 留在重试队列里、也删掉行，由墓碑接管。动手之前先全部登记：删的途中出口就认得出它们，中途重启也会接着删。删除之前先把受影响范围的 mental model 标为待刷新，标记失败时一个都不删（全部进
 // 重试队列，重试时再标记）。refresh 为真时，有删除成功就立即对标记的模型提交全量刷新。返回删除数与进入队列数。
 func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tombstoneTarget, refresh bool) (int, int, error) {
 	if len(docs) == 0 {
@@ -84,6 +91,20 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 	if cerr == nil {
 		marks, cerr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
+	for _, d := range docs {
+		if err := s.tombstone(ctx, d, errToDelete); err != nil {
+			return 0, 0, err
+		}
+	}
+	// 先看排队的写入、再删内容：看的时候还在跑的留在重试队列里，做完后再删一次
+	var queued map[string]error
+	if cerr == nil {
+		ids := make([]string, len(docs))
+		for i, d := range docs {
+			ids[i] = d.id
+		}
+		queued, cerr = s.dropWrites(hctx, c, ids)
+	}
 	// 删除全部结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
 	deleted, pending := 0, 0
@@ -92,13 +113,18 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 		if err == nil {
 			err = c.deleteDocument(hctx, d.id)
 		}
+		if err == nil {
+			err = queued[d.id]
+		}
 		if err != nil {
-			if err := s.tombstone(ctx, d, err); err != nil {
-				return deleted, pending, err
-			}
+			err = s.tombstone(ctx, d, err)
 			pending++
 		} else {
+			err = s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), d.id)
 			deleted++
+		}
+		if err != nil {
+			return deleted, pending, err
 		}
 		if bank != BankID {
 			continue
@@ -118,6 +144,26 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 // 以及带 `project:<P>` 标签的 mental model（列不出来时按 Core 的两个固定 id 删除）。
 // 失败的进入重试队列；返回的错误只来自本地数据库，调用方记日志即可，不影响项目删除。
 func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
+	defer s.Sync()
+	return s.purgeProject(ctx, projectID)
+}
+
+// MarkProjectDeleted 在删除项目的事务里登记它的 mental model：document 有 memory_documents 的行可查，模型没有。之后哪怕还没
+// 走到 PurgeProject 就重启，也查得到这个项目还没清理完，出口不会放行它的内容。
+func (s *Service) MarkProjectDeleted(ctx context.Context, q *db.Queries, projectID string) error {
+	now, msg := s.cfg.Now(), errToDelete.Error()
+	for _, id := range ProjectModelIDs(projectID) {
+		if err := q.InsertMemoryTombstone(ctx, db.InsertMemoryTombstoneParams{
+			DocumentID: mentalModelTombstonePrefix + id, ProjectID: &projectID, NextAttemptAt: now.Add(tombstoneInterval).Unix(),
+			LastError: &msg, CreatedAt: now.Unix(), Bank: BankID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) purgeProject(ctx context.Context, projectID string) error {
 	ids, err := s.cfg.Q.ListAllMemoryDocumentIDsByProject(ctx, &projectID)
 	if err != nil {
 		return err
@@ -125,18 +171,16 @@ func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
 	c, cerr := s.admin(ctx)
 	if errors.Is(cerr, ErrNotConfigured) && len(ids) == 0 {
 		// 从未配置过记忆（或已清空设置且没有记录）：没有可清的东西
+		for _, id := range ProjectModelIDs(projectID) {
+			if err := s.cfg.Q.DeleteMemoryTombstone(ctx, mentalModelTombstonePrefix+id); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	pid := projectID
-	docs := make([]tombstoneTarget, 0, len(ids))
-	for _, id := range ids {
-		docs = append(docs, tombstoneTarget{id: id, projectID: &pid})
-	}
-	// 项目的 mental model 随后整个删除，不必提交刷新；删除前它们已被标记，网关不会再给出旧内容
-	if _, _, err := s.deleteDocuments(ctx, docs, false); err != nil {
-		return err
-	}
-	// mental model：先按标签列出，再并上 Core 的固定 id（列表失败或模型尚未被列出时兜底）
+	// mental model：按标签列出，再并上 Core 的固定 id（列表失败或模型尚未被列出时兜底）。先登记、再动 document：document
+	// 清完之后就只剩这些登记能说明项目还没清理完
 	models := ProjectModelIDs(projectID)
 	hctx, cancel := context.WithTimeout(ctx, purgeTimeout)
 	defer cancel()
@@ -150,15 +194,31 @@ func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
 		}
 	}
 	for _, id := range models {
+		if err := s.tombstone(ctx, tombstoneTarget{id: mentalModelTombstonePrefix + id, projectID: &pid}, errToDelete); err != nil {
+			return err
+		}
+	}
+	docs := make([]tombstoneTarget, 0, len(ids))
+	for _, id := range ids {
+		docs = append(docs, tombstoneTarget{id: id, projectID: &pid})
+	}
+	// 项目的 mental model 随后整个删除，不必提交刷新；删除前它们已被标记，网关不会再给出旧内容
+	if _, _, err := s.deleteDocuments(ctx, docs, false); err != nil {
+		return err
+	}
+	for _, id := range models {
 		err := cerr
 		if err == nil {
 			err = c.deleteMentalModel(hctx, id)
 		}
-		if err != nil {
+		if err != nil { // 后台重试
 			if err := s.tombstone(ctx, tombstoneTarget{id: mentalModelTombstonePrefix + id, projectID: &pid}, err); err != nil {
 				return err
 			}
 			continue
+		}
+		if err := s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), mentalModelTombstonePrefix+id); err != nil {
+			return err
 		}
 		// 模型已删除，不再需要等待刷新
 		if err := s.cfg.Q.DeleteMemoryStaleModel(context.WithoutCancel(ctx), id); err != nil {
@@ -167,6 +227,9 @@ func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
 	}
 	return nil
 }
+
+// errToDelete 是已登记、还没动手删的条目在页面上的原因。
+var errToDelete = errors.New("待删除")
 
 func containsStr(xs []string, x string) bool {
 	for _, v := range xs {
@@ -254,6 +317,10 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 	if len(docs) > 0 {
 		marks, markErr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
+	var queued map[string]error
+	if len(docs) > 0 && markErr == nil {
+		queued, markErr = s.dropWrites(hctx, c, nil)
+	}
 	// 本轮删除全部结束才释放 hold；defer 兜底
 	defer s.releaseStale(ctx, marks)
 	done, docsDeleted := 0, 0
@@ -268,6 +335,12 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 			derr = markErr
 		default:
 			derr = c.deleteDocument(hctx, t.DocumentID)
+		}
+		if derr == nil && queued[t.DocumentID] != nil {
+			if err := s.tombstone(ctx, target, queued[t.DocumentID]); err != nil {
+				return done, err
+			}
+			continue
 		}
 		if derr != nil {
 			msg := truncate(derr.Error(), 500)
@@ -309,7 +382,16 @@ func (s *Service) RunTombstones(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.sync:
+			if err := s.SyncProjects(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("按项目开关调整记忆整理失败", "err", err)
+			}
+			continue
 		case <-t.C:
+		}
+		if err := s.SyncProjects(ctx); err != nil && ctx.Err() == nil {
+			// Hindsight 停机时每分钟都会失败；没调整成时中转照样拦着
+			slog.Debug("按项目开关调整记忆整理失败", "err", err)
 		}
 		if _, err := s.RetryTombstones(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("重试删除 Hindsight 记忆失败", "err", err)

@@ -3,7 +3,7 @@
  * = 不传 provider / type，由控制面按默认落点解析）；页脚「交给 Agent」（把提示交给首屏并跳过去）与「创建」。
  * 创建失败时对话框保持打开、输入不丢，错误显示在表单下方；成功后进入 box 页。`expanded` 宽度下右侧放裁剪过的演示。
  */
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useCreateBox } from "../../api/box-queries";
@@ -19,6 +19,7 @@ import {
 	Select,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { BoxesHeroPreview, BoxesPoints } from "./BoxesHero";
 import { validBoxName } from "./box-model";
 
@@ -32,7 +33,6 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const [size, setSize] = useState("");
 	const [touched, setTouched] = useState(false);
 	const nameError = touched && name !== "" && !validBoxName(name);
-	const errId = useId();
 	// 可选规格：不是 @host、不是 runner、没有停用的 provider 的全部类型
 	const sizes = (providers.data?.providers ?? [])
 		.filter((p) => p.name !== "@host" && !p.disabledAt && p.driver !== "runner")
@@ -79,11 +79,7 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 					>
 						{t("boxes.new.handOff")}
 					</Button>
-					<Button
-						variant="primary"
-						disabled={create.isPending}
-						onClick={submit}
-					>
+					<Button variant="primary" busy={create.isPending} onClick={submit}>
 						{t("boxes.new.create")}
 					</Button>
 				</>
@@ -102,8 +98,9 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 					<p className="text-muted text-sm leading-6">{t("boxes.hero.body")}</p>
 					<BoxesPoints />
 					<Field
+						error={nameError && t("boxes.new.invalidName")}
 						label={t("boxes.new.name")}
-						hint={nameError ? undefined : t("boxes.new.nameHint")}
+						hint={t("boxes.new.nameHint")}
 					>
 						<TextInput
 							autoFocus
@@ -114,16 +111,10 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 							autoComplete="off"
 							placeholder="workbench"
 							aria-invalid={nameError || undefined}
-							aria-describedby={nameError ? errId : undefined}
 							onChange={(e) => setName(e.target.value.trim())}
 							onBlur={() => setTouched(true)}
 						/>
 					</Field>
-					{nameError && (
-						<p id={errId} className="-mt-3 text-err text-xs">
-							{t("boxes.new.invalidName")}
-						</p>
-					)}
 					<Field label={t("boxes.new.size")}>
 						<Select
 							value={size}
@@ -134,6 +125,7 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 							]}
 						/>
 					</Field>
+					<LoadError query={providers} />
 					<ErrorText error={create.error} />
 				</form>
 				{wide && (

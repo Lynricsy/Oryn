@@ -38,11 +38,16 @@ import {
 	describeError,
 	ErrorText,
 	Radio,
-	Spinner,
 	TextArea,
 	TextInput,
 	tabClass,
 } from "../../components/ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import { Group, GroupPanel } from "../../components/ui/workbench";
 import {
 	type BotChoice,
@@ -61,6 +66,7 @@ import { botPath, botSettingsPath } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useUnsaved } from "../../lib/leave-page";
+import { rovingKeys } from "../../lib/roving";
 import { describeSchedule } from "../../lib/schedule";
 
 type BotOnboardingTrigger = Schemas["BotOnboardingTrigger"];
@@ -88,7 +94,7 @@ function SectionTitle({
 	aside?: ReactNode;
 }): ReactNode {
 	return (
-		<h4 className="flex items-center gap-2 font-semibold text-[12.5px] text-muted">
+		<h4 className="flex items-center gap-2 font-semibold text-xs/normal text-muted">
 			<span>{children}</span>
 			{aside && <span className="font-normal text-faint">{aside}</span>}
 		</h4>
@@ -159,7 +165,7 @@ function TemplateCard({
 				<Glyph icon={b?.avatarIcon} />
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="font-[550] text-fg text-sm">{tpl.name}</span>
-					<span className="text-[12.5px] text-muted leading-normal">
+					<span className="text-xs text-muted leading-normal">
 						{tpl.summary}
 					</span>
 				</div>
@@ -209,7 +215,7 @@ function TemplateCard({
 				</span>
 				<Button
 					size="sm"
-					disabled={busy}
+					pending={busy}
 					aria-label={t("botImport.templates.useNamed", { name: tpl.name })}
 					onClick={() => onPick(tpl)}
 				>
@@ -231,14 +237,15 @@ function TemplateCards({
 	const { t } = useTranslation();
 	const q = useBotTemplates();
 	const [query, setQuery] = useState("");
-	if (q.isPending) return <Spinner />;
-	if (q.isError) return <ErrorText error={q.error} />;
+	if (q.isPending) return <Skeleton variant="block" height={320} />;
+	if (q.isLoadingError) return <LoadError query={q} />;
 	const searchable = q.data.length > TEMPLATE_SEARCH_MIN;
 	const groups = groupTemplates(q.data, searchable ? query : "", (c) =>
 		t(`botImport.templates.category.${c}`),
 	);
 	return (
 		<div data-testid="bot-templates" className="flex flex-col gap-4">
+			<LoadError query={q} />
 			{searchable && (
 				<TextInput
 					type="search"
@@ -256,9 +263,11 @@ function TemplateCards({
 				/>
 			)}
 			{groups.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("botImport.templates.noMatch", { query: query.trim() })}
-				</p>
+				<div className="px-1.5">
+					<EmptyLine>
+						{t("botImport.templates.noMatch", { query: query.trim() })}
+					</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => {
 				const label = t(`botImport.templates.category.${g.category}`);
@@ -269,7 +278,7 @@ function TemplateCards({
 						aria-label={label}
 						className="flex flex-col gap-2"
 					>
-						<h3 className="px-1.5 font-semibold text-[12.5px] text-muted">
+						<h3 className="px-1.5 font-semibold text-xs/normal text-muted">
 							{label}
 						</h3>
 						<ul className="grid gap-3 sm:grid-cols-2">
@@ -330,7 +339,7 @@ function JsonSource({
 		<DropArea
 			label={t("botImport.json.drop")}
 			disabled={busy}
-			className="glass flex flex-col gap-3 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-3 rounded-lg px-4 py-3.5"
 			activeClassName="ring-2 ring-[var(--ring)]"
 			onFiles={(files) => {
 				const f = files[0]?.file;
@@ -359,7 +368,7 @@ function JsonSource({
 				<Button
 					size="sm"
 					icon="upload"
-					disabled={busy}
+					pending={busy}
 					onClick={() => fileRef.current?.click()}
 				>
 					{t("botImport.json.pick")}
@@ -371,10 +380,10 @@ function JsonSource({
 					size="sm"
 					variant="primary"
 					className="ml-auto"
-					disabled={busy || !text.trim()}
+					busy={busy}
+					disabled={!text.trim()}
 					onClick={() => submit(text)}
 				>
-					{busy && <Spinner size={12} />}
 					{t("botImport.json.preview")}
 				</Button>
 			</div>
@@ -408,20 +417,21 @@ function AssistantSource({ onNext }: { onNext: () => void }): ReactNode {
 				<li>{t("botImport.assistant.step2")}</li>
 				<li>{t("botImport.assistant.step3")}</li>
 			</ol>
-			{q.isPending ? (
-				<Spinner />
-			) : q.isError ? (
-				<ErrorText error={q.error} />
-			) : (
-				<section
-					aria-label={t("botImport.assistant.promptLabel")}
-					className="contents"
-				>
-					<pre data-testid="bot-import-prompt" className={CODE}>
-						{q.data.text}
-					</pre>
-				</section>
-			)}
+			<QueryState
+				query={q}
+				skeleton={<Skeleton variant="block" height={240} />}
+			>
+				{(d) => (
+					<section
+						aria-label={t("botImport.assistant.promptLabel")}
+						className="contents"
+					>
+						<pre data-testid="bot-import-prompt" className={CODE}>
+							{d.text}
+						</pre>
+					</section>
+				)}
+			</QueryState>
 			<div className="flex flex-wrap items-center gap-2">
 				<Button
 					size="sm"
@@ -636,7 +646,7 @@ function BotPreviewCard({
 		<section
 			data-preview-bot={bot.key}
 			aria-label={bot.name}
-			className="glass flex flex-col gap-4 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-4 rounded-lg px-4 py-3.5"
 		>
 			<header className="flex items-start gap-3">
 				<Checkbox
@@ -649,7 +659,7 @@ function BotPreviewCard({
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="font-[550] text-fg text-sm">{bot.name}</span>
 					{bot.title && (
-						<span className="text-[12.5px] text-muted leading-normal">
+						<span className="text-xs text-muted leading-normal">
 							{bot.title}
 						</span>
 					)}
@@ -940,7 +950,8 @@ function PreviewStep({
 				</Button>
 				<Button
 					variant="primary"
-					disabled={count === 0 || run.isPending}
+					busy={run.isPending}
+					disabled={count === 0}
 					onClick={() =>
 						run.mutate(
 							{ package: pkg, selection: buildSelection(preview, choices) },
@@ -948,7 +959,6 @@ function PreviewStep({
 						)
 					}
 				>
-					{run.isPending && <Spinner size={12} />}
 					{count === 0
 						? t("botImport.preview.submitNone")
 						: t("botImport.preview.submit", { count })}
@@ -1010,7 +1020,7 @@ function ReportCard({ bot }: { bot: BotImportReportBot }): ReactNode {
 		<section
 			data-report-bot={bot.key}
 			aria-label={bot.name}
-			className="glass flex flex-col gap-3 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-3 rounded-lg px-4 py-3.5"
 		>
 			<header className="flex items-center gap-2">
 				<span className="min-w-0 flex-1 truncate font-[550] text-fg text-sm">
@@ -1209,9 +1219,9 @@ export function BotImportPage(): ReactNode {
 					{t("bots.backToList")}
 				</Link>
 				<div className="flex flex-col gap-0.5">
-					<h2 className="font-semibold text-base text-fg">
+					<h1 className="font-semibold text-fg text-xl">
 						{t(`botImport.title.${stage.step}`)}
-					</h2>
+					</h1>
 					{stage.step === "source" && (
 						<p className="text-muted text-sm">{t("botImport.subtitle")}</p>
 					)}
@@ -1223,6 +1233,7 @@ export function BotImportPage(): ReactNode {
 					action={
 						<div
 							role="radiogroup"
+							onKeyDown={rovingKeys}
 							aria-label={t("botImport.source.label")}
 							className="flex gap-1 rounded-full bg-inset p-0.5"
 						>

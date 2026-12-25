@@ -15,7 +15,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge, ProjectBadge } from "../../../../components/ui/data";
-import { Spinner, Toggle } from "../../../../components/ui/primitives";
+import { Toggle } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { MemoryError } from "./errors";
 
@@ -25,12 +26,11 @@ export function ToggleCard(): ReactNode {
 	const put = usePutMemoryProject();
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.projects.title")}>
+		<Group id="memory-projects" title={t("memoryPage.projects.title")}>
+			<MemoryError step="loadProjects" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="loadProjects" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={3} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.projects.empty")}</EmptyPanel>
 			) : (
 				<>

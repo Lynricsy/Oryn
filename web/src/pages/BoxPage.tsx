@@ -1,13 +1,12 @@
 /**
  * 单台 box `/boxes/:boxId`（M23 步骤 7.4）。页头：面包屑「Boxes / <名字>」、在机器上开线程的圆形主按钮、box 菜单
  * （启动 / 停止、改名、运行时段、删除）。主栏：APPS（`AppRow` + 行菜单）与活动流；侧栏（`expanded` 在右，其余排在
- * 主栏下方）：21 天用量与 About。box 不存在（`box_not_found`）时回到总览（分区记忆会记住路径，不能停在 404），
+ * 主栏下方）：21 天用量与 About。box 不存在时显示「找不到」页，
  * 其它错误原地显示并可重试。滚动区带 `data-testid="box-scroll"`。
  */
-import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
 	type Box,
 	type BoxApp,
@@ -24,7 +23,6 @@ import {
 	useUndeployBoxApp,
 	useUpdateBoxApp,
 } from "../api/box-queries";
-import { ApiError } from "../api/client";
 import { canHoverPreview } from "../components/boxes/AppPreview";
 import { AppRow } from "../components/boxes/AppRow";
 import { BoxActivityList } from "../components/boxes/BoxActivityList";
@@ -39,6 +37,7 @@ import {
 	boxStateText,
 	scheduleText,
 } from "../components/boxes/box-model";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import {
 	ChromeLead,
 	WindowControls,
@@ -54,8 +53,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import {
 	formatDateTime,
@@ -72,21 +71,8 @@ type BoxDialog =
 	| { kind: "secrets"; app: BoxApp }
 	| { kind: "log"; service: string };
 
-/** 确认后把执行位置交给首屏（机器：省略 app）。 */
-async function startThread(
-	box: Box,
-	app: string | undefined,
-	t: TFunction,
-	go: () => void,
-): Promise<void> {
-	const ok = await confirmAction({
-		title: t("boxes.confirm.thread.title", {
-			target: app ? `${box.name} · ${app}` : box.name,
-		}),
-		body: t("boxes.confirm.thread.body"),
-		action: t("boxes.confirm.thread.action"),
-	});
-	if (!ok) return;
+/** 把执行位置交给首屏（机器：省略 app）。这一步还没有建任何东西，不用确认；首屏会写明是在线上的 box 里动手。 */
+function startThread(box: Box, app: string | undefined, go: () => void): void {
 	uiStore.getState().seedHome({
 		text: "",
 		executor: { kind: "box", boxId: box.id, ...(app ? { app } : {}) },
@@ -241,9 +227,7 @@ function BoxAppItem({
 						? t("boxes.apps.firstDeploy")
 						: undefined
 			}
-			onNewThread={() =>
-				void startThread(box, app.name, t, () => navigate("/"))
-			}
+			onNewThread={() => startThread(box, app.name, () => navigate("/"))}
 		/>
 	);
 }
@@ -301,16 +285,17 @@ function BoxBody({
 					<h2 className="mb-2 px-2 font-medium font-mono text-2xs text-faint uppercase tracking-widest">
 						{t("boxes.activity.title")}
 					</h2>
-					{activity.isPending ? (
-						<Spinner />
-					) : activity.isError ? (
-						<ErrorText error={activity.error} />
-					) : (
-						<BoxActivityList items={activity.data.items} />
-					)}
+					<QueryState
+						query={activity}
+						skeleton={<Skeleton variant="rows" count={3} />}
+					>
+						{(data) => <BoxActivityList items={data.items} />}
+					</QueryState>
 				</section>
 			</div>
-			<aside className="flex min-w-0 flex-col gap-6">
+			{/* 排在主栏下方时与上面的分组标题同一条左缘 */}
+			<aside className={`flex min-w-0 flex-col gap-6 ${wide ? "" : "px-2"}`}>
+				<LoadError query={usage} />
 				{usage.data && <BoxUsageChart usage={usage.data} />}
 				<section data-testid="box-about">
 					<h2 className="mb-2 font-medium text-faint text-xs">
@@ -442,20 +427,16 @@ function BoxHeaderActions({
 	];
 	return (
 		<>
-			{/* 禁用的按钮不接指针事件：说明写在外层，悬停照样能看到 */}
-			<span title={stopped ? t("boxes.apps.startFirst") : undefined}>
-				<Button
-					variant="primary"
-					icon="plus"
-					aria-label={t("boxes.apps.machineThread")}
-					title={t("boxes.apps.machineThread")}
-					disabled={stopped}
-					className="w-8 rounded-full! px-0"
-					onClick={() =>
-						void startThread(box, undefined, t, () => navigate("/"))
-					}
-				/>
-			</span>
+			<Button
+				variant="primary"
+				icon="plus"
+				aria-label={t("boxes.apps.machineThread")}
+				title={t("boxes.apps.machineThread")}
+				disabled={stopped}
+				disabledReason={t("boxes.apps.startFirst")}
+				className="w-8 rounded-full! px-0"
+				onClick={() => startThread(box, undefined, () => navigate("/"))}
+			/>
 			<Menu
 				items={items}
 				trigger={(p) => (
@@ -480,12 +461,7 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 	const box = useBox(boxId);
 	const [dialog, setDialog] = useState<BoxDialog | null>(null);
 	const [error, setError] = useState<unknown>(null);
-	if (
-		box.isError &&
-		box.error instanceof ApiError &&
-		box.error.code === "box_not_found"
-	)
-		return <Navigate to="/boxes" replace />;
+	if (isMissing(box.error)) return <NotFoundPage kind="box" />;
 	const close = () => setDialog(null);
 	// 应用重新部署或移除时会从列表里消失：写到一半的密钥还在，用打开时的那份顶着
 	const secretsApp =
@@ -530,25 +506,26 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 				data-testid="box-scroll"
 				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
 			>
-				{box.isPending ? (
-					<div className="flex justify-center pt-[12vh]">
-						<Spinner size={20} />
-					</div>
-				) : box.isError ? (
-					<div className="flex flex-col items-start gap-2">
-						<ErrorText error={box.error} />
-						<Button size="sm" icon="refresh" onClick={() => void box.refetch()}>
-							{t("actionError.retry")}
-						</Button>
-					</div>
-				) : (
-					<BoxBody
-						box={box.data}
-						error={error}
-						onDialog={setDialog}
-						onError={setError}
-					/>
-				)}
+				<QueryState
+					query={box}
+					skeleton={
+						<div
+							className={`mx-auto grid w-full max-w-5xl gap-8 ${bp === "expanded" ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+						>
+							<Skeleton variant="rows" count={6} />
+							<Skeleton variant="block" height={240} />
+						</div>
+					}
+				>
+					{(data) => (
+						<BoxBody
+							box={data}
+							error={error}
+							onDialog={setDialog}
+							onError={setError}
+						/>
+					)}
+				</QueryState>
 			</div>
 			{box.data && dialog?.kind === "rename" && (
 				<RenameBoxDialog box={box.data} onClose={close} />

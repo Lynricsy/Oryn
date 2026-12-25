@@ -155,8 +155,7 @@ func mcpGateExec(o *orbs.Service) coord.GateExec {
 
 // notifyShares 把公开分享里新发现的密钥命中写成一条系统通知：一轮发现多个分享也只发一条。正文不含密钥名与内容。
 func (s *Server) notifyShares(ctx context.Context, n share.Notice) error {
-	lang, err := s.Store.Q.GetOwnerLanguage(ctx)
-	en := err == nil && apigen.LanguageCode(lang) == apigen.En
+	en := s.Store.OwnerEnglish(ctx)
 	var title, body string
 	switch {
 	case n.Reset && en:

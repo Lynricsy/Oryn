@@ -215,8 +215,8 @@ export interface TreeBlock extends BlockBase {
 	nodes: TreeNode[];
 	/** 展开显示的层数，更深的先收起。 */
 	collapsedDepth: number;
-	/** 超过 `TREE_MAX_NODES` 没有显示的节点数。 */
-	omitted: number;
+	/** 各层节点的总数。 */
+	total: number;
 	/** 有节点深于 `TREE_MAX_LEVELS` 层，已并到最深一层。 */
 	flattened: boolean;
 }
@@ -224,9 +224,6 @@ export type ChecklistState = "done" | "doing" | "todo";
 export interface ChecklistBlock extends BlockBase {
 	type: "checklist";
 	items: { title: string; description?: string; state: ChecklistState }[];
-	/** 全部条目里已完成的条数与总条数（含没有显示的）。 */
-	done: number;
-	total: number;
 }
 /** 不认识的块类型（契约比客户端新，或模型写错）：显示类型名与原块里的文字。 */
 export interface UnknownBlock extends BlockBase {
@@ -330,10 +327,8 @@ export const VIEW_TOOL_UI = "render_ui";
 export const VIEW_TOOL_HTML = "render_html";
 /** 容器最多嵌套的层数（C2）。 */
 export const MAX_CONTAINER_DEPTH = 3;
-/** `tree` 显示的节点数与层数上限、`checklist` 显示的条数上限（与 schema/view-tools.json 一致）。 */
-export const TREE_MAX_NODES = 200;
+/** `tree` 显示的层数上限（与 schema/view-tools.json 一致）。 */
 export const TREE_MAX_LEVELS = 8;
-export const CHECKLIST_MAX_ITEMS = 50;
 
 const TONES: readonly Tone[] = [
 	"neutral",
@@ -578,12 +573,12 @@ function jsonValue(v: unknown): unknown {
 function treeNodes(
 	raw: unknown,
 	partial: boolean,
-): Pick<TreeBlock, "nodes" | "omitted" | "flattened"> {
-	const all = arr(raw);
+): Pick<TreeBlock, "nodes" | "total" | "flattened"> {
 	const nodes: TreeNode[] = [];
+	let total = 0;
 	const ancestors: { depth: number; node: TreeNode }[] = [];
 	let flattened = false;
-	for (const it of all.slice(0, TREE_MAX_NODES)) {
+	for (const it of arr(raw)) {
 		if (!isObj(it)) continue;
 		const title = str(it.title, 200);
 		const given = num(it.depth) ?? (partial ? undefined : 0);
@@ -604,12 +599,9 @@ function treeNodes(
 		}
 		(ancestors.at(-1)?.node.children ?? nodes).push(node);
 		ancestors.push({ depth, node });
+		total++;
 	}
-	return {
-		nodes,
-		omitted: Math.max(0, all.length - TREE_MAX_NODES),
-		flattened,
-	};
+	return { nodes, total, flattened };
 }
 
 function normalizeLeaf(
@@ -634,14 +626,12 @@ function normalizeLeaf(
 			return { type: "text", path, text, muted: raw.muted === true };
 		}
 		case "badges": {
-			const items = arr(raw.items)
-				.slice(0, 20)
-				.flatMap((it) => {
-					const label = isObj(it) ? str(it.label, 200) : undefined;
-					return label && isObj(it)
-						? [{ label, tone: oneOf(it.tone, TONES) ?? "neutral" }]
-						: [];
-				});
+			const items = arr(raw.items).flatMap((it) => {
+				const label = isObj(it) ? str(it.label, 200) : undefined;
+				return label && isObj(it)
+					? [{ label, tone: oneOf(it.tone, TONES) ?? "neutral" }]
+					: [];
+			});
 			return items.length ? { type: "badges", path, items } : null;
 		}
 		case "alert": {
@@ -660,33 +650,29 @@ function normalizeLeaf(
 		case "divider":
 			return { type: "divider", path };
 		case "stats": {
-			const items = arr(raw.items)
-				.slice(0, 8)
-				.flatMap((it): StatItem[] => {
-					if (!isObj(it)) return [];
-					const label = str(it.label, 200);
-					const value = strOrNum(it.value);
-					if (!label || value === undefined) return [];
-					const item: StatItem = { label, value };
-					const delta = str(it.delta, 40);
-					if (delta) item.delta = delta;
-					const trend = oneOf(it.trend, ["up", "down", "flat"] as const);
-					if (trend) item.trend = trend;
-					const hint = str(it.hint, 120);
-					if (hint) item.hint = hint;
-					return [item];
-				});
+			const items = arr(raw.items).flatMap((it): StatItem[] => {
+				if (!isObj(it)) return [];
+				const label = str(it.label, 200);
+				const value = strOrNum(it.value);
+				if (!label || value === undefined) return [];
+				const item: StatItem = { label, value };
+				const delta = str(it.delta, 40);
+				if (delta) item.delta = delta;
+				const trend = oneOf(it.trend, ["up", "down", "flat"] as const);
+				if (trend) item.trend = trend;
+				const hint = str(it.hint, 120);
+				if (hint) item.hint = hint;
+				return [item];
+			});
 			return items.length ? { type: "stats", path, items } : null;
 		}
 		case "keyValue": {
-			const items = arr(raw.items)
-				.slice(0, 40)
-				.flatMap((it) => {
-					if (!isObj(it)) return [];
-					const label = str(it.label, 200);
-					const value = strOrNum(it.value);
-					return label && value !== undefined ? [{ label, value }] : [];
-				});
+			const items = arr(raw.items).flatMap((it) => {
+				if (!isObj(it)) return [];
+				const label = str(it.label, 200);
+				const value = strOrNum(it.value);
+				return label && value !== undefined ? [{ label, value }] : [];
+			});
 			return items.length ? { type: "keyValue", path, items } : null;
 		}
 		case "table": {
@@ -709,95 +695,83 @@ function normalizeLeaf(
 						: [];
 				});
 			if (!columns.length) return null;
-			const rows = arr(raw.rows)
-				.slice(0, 200)
-				.flatMap((r) => {
-					if (!isObj(r)) return [];
-					const row: Record<string, TableCell> = {};
-					for (const c of columns) {
-						const v = r[c.key];
-						row[c.key] =
-							typeof v === "string" ||
-							typeof v === "boolean" ||
-							(typeof v === "number" && Number.isFinite(v))
-								? v
-								: null;
-					}
-					return [row];
-				});
+			const rows = arr(raw.rows).flatMap((r) => {
+				if (!isObj(r)) return [];
+				const row: Record<string, TableCell> = {};
+				for (const c of columns) {
+					const v = r[c.key];
+					row[c.key] =
+						typeof v === "string" ||
+						typeof v === "boolean" ||
+						(typeof v === "number" && Number.isFinite(v))
+							? v
+							: null;
+				}
+				return [row];
+			});
 			const block: TableBlock = { type: "table", path, columns, rows };
 			const caption = str(raw.caption, 200);
 			if (caption) block.caption = caption;
 			return block;
 		}
 		case "list": {
-			const items = arr(raw.items)
-				.slice(0, 50)
-				.flatMap((it) => {
-					if (!isObj(it)) return [];
-					const title = str(it.title, 200);
-					if (!title) return [];
-					const item: ListBlock["items"][number] = { title };
-					const description = str(it.description, 400);
-					if (description) item.description = description;
-					const meta = str(it.meta, 80);
-					if (meta) item.meta = meta;
-					const icon = oneOf(it.icon, VIEW_ICONS);
-					if (icon) item.icon = icon;
-					const value = strOrNum(it.value);
-					if (value !== undefined && value !== "")
-						item.value = typeof value === "string" ? value.slice(0, 40) : value;
-					const url = linkUrl(it.url, HTTPS);
-					if (url) item.url = url;
-					const tone = oneOf(it.tone, TONES);
-					if (tone) item.tone = tone;
-					return [item];
-				});
+			const items = arr(raw.items).flatMap((it) => {
+				if (!isObj(it)) return [];
+				const title = str(it.title, 200);
+				if (!title) return [];
+				const item: ListBlock["items"][number] = { title };
+				const description = str(it.description, 400);
+				if (description) item.description = description;
+				const meta = str(it.meta, 80);
+				if (meta) item.meta = meta;
+				const icon = oneOf(it.icon, VIEW_ICONS);
+				if (icon) item.icon = icon;
+				const value = strOrNum(it.value);
+				if (value !== undefined && value !== "")
+					item.value = typeof value === "string" ? value.slice(0, 40) : value;
+				const url = linkUrl(it.url, HTTPS);
+				if (url) item.url = url;
+				const tone = oneOf(it.tone, TONES);
+				if (tone) item.tone = tone;
+				return [item];
+			});
 			return items.length
 				? { type: "list", path, ordered: raw.ordered === true, items }
 				: null;
 		}
 		case "timeline": {
-			const items = arr(raw.items)
-				.slice(0, 30)
-				.flatMap((it) => {
-					if (!isObj(it)) return [];
-					const title = str(it.title, 200);
-					if (!title) return [];
-					const item: TimelineBlock["items"][number] = { title };
-					const time = str(it.time, 40);
-					if (time) item.time = time;
-					const description = str(it.description, 400);
-					if (description) item.description = description;
-					const state = oneOf(it.state, [
-						"done",
-						"current",
-						"upcoming",
-					] as const);
-					if (state) item.state = state;
-					return [item];
-				});
+			const items = arr(raw.items).flatMap((it) => {
+				if (!isObj(it)) return [];
+				const title = str(it.title, 200);
+				if (!title) return [];
+				const item: TimelineBlock["items"][number] = { title };
+				const time = str(it.time, 40);
+				if (time) item.time = time;
+				const description = str(it.description, 400);
+				if (description) item.description = description;
+				const state = oneOf(it.state, ["done", "current", "upcoming"] as const);
+				if (state) item.state = state;
+				return [item];
+			});
 			return items.length ? { type: "timeline", path, items } : null;
 		}
 		case "range": {
-			const items = arr(raw.items)
-				.slice(0, 14)
-				.flatMap((it): RangeBlock["items"] => {
-					if (!isObj(it)) return [];
-					const label = str(it.label, 200);
-					const a = num(it.low);
-					const b = num(it.high);
-					if (!label || a === undefined || b === undefined) return [];
-					const item: RangeBlock["items"][number] = {
-						label,
-						low: Math.min(a, b),
-						high: Math.max(a, b),
-						tone: oneOf(it.tone, TONES) ?? "neutral",
-					};
-					const marker = num(it.marker);
-					if (marker !== undefined) item.marker = marker;
-					return [item];
-				});
+			const items = arr(raw.items).flatMap((it): RangeBlock["items"] => {
+				if (!isObj(it)) return [];
+				const label = str(it.label, 200);
+				const a = num(it.low);
+				const b = num(it.high);
+				if (!label || a === undefined || b === undefined) return [];
+				const item: RangeBlock["items"][number] = {
+					label,
+					low: Math.min(a, b),
+					high: Math.max(a, b),
+					tone: oneOf(it.tone, TONES) ?? "neutral",
+				};
+				const marker = num(it.marker);
+				if (marker !== undefined) item.marker = marker;
+				return [item];
+			});
 			if (!items.length) return null;
 			// 刻度缺省取数据（含标记点）的两端
 			const points = items.flatMap((it) =>
@@ -814,15 +788,13 @@ function normalizeLeaf(
 			return block;
 		}
 		case "sources": {
-			const items = arr(raw.items)
-				.slice(0, 8)
-				.flatMap((it) => {
-					if (!isObj(it)) return [];
-					const label = str(it.label, 200);
-					if (!label) return [];
-					const url = linkUrl(it.url, HTTPS);
-					return [url ? { label, url } : { label }];
-				});
+			const items = arr(raw.items).flatMap((it) => {
+				if (!isObj(it)) return [];
+				const label = str(it.label, 200);
+				if (!label) return [];
+				const url = linkUrl(it.url, HTTPS);
+				return [url ? { label, url } : { label }];
+			});
 			if (!items.length) return null;
 			const block: SourcesBlock = { type: "sources", path, items };
 			const asOf = str(raw.asOf, 40);
@@ -944,15 +916,7 @@ function normalizeLeaf(
 				if (description) item.description = description;
 				return [item];
 			});
-			return items.length
-				? {
-						type: "checklist",
-						path,
-						items: items.slice(0, CHECKLIST_MAX_ITEMS),
-						done: items.filter((it) => it.state === "done").length,
-						total: items.length,
-					}
-				: null;
+			return items.length ? { type: "checklist", path, items } : null;
 		}
 		case "form": {
 			const fields: FormField[] = [];

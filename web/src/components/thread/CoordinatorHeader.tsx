@@ -1,6 +1,6 @@
 /**
- * 协调对话页（Space 页、助手页）的页头：与线程页头同一块渐进模糊纱与同样的两端（侧栏开关、窗口控件），
- * 中间放调用方给的标题段，右端放调用方的动作。由 `ThreadScreen` 的 `header` 回调按布局参数渲染。
+ * 宽屏上 Space、助手、Bot 房间与子 agent 页的页头：与线程页头同一块渐进模糊纱与同样的两端（侧栏开关、窗口控件），
+ * 中间放调用方给的标题段，右端放调用方的动作。手机上这些页面用 `CompactHeader`。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";

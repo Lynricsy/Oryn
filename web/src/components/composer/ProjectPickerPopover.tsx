@@ -5,7 +5,13 @@
  * 项目按最近一次提示排序（与项目总览同一比较器：agent 干活时不换位，没有线程的按创建时间），已归档的不列。
  * 只在打开时挂载，线程索引的订阅也只在这段时间里；打开时所选项目滚进视野。
  */
-import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "../../api/client";
 import type { ProjectLink } from "../../api/project-links-queries";
@@ -20,6 +26,7 @@ import { Checkbox } from "../ui/primitives";
 const MAX_HEIGHT = 420;
 
 export function ProjectPickerPopover({
+	anchor,
 	projects,
 	projectId,
 	linkable,
@@ -29,6 +36,7 @@ export function ProjectPickerPopover({
 	onCreate,
 	onClose,
 }: {
+	anchor?: RefObject<HTMLElement | null>;
 	projects: readonly Project[];
 	projectId: string | undefined;
 	/** 所选项目可挂载的关联仓库；空数组 = 不显示这一段 */
@@ -75,6 +83,7 @@ export function ProjectPickerPopover({
 	}, []);
 	return (
 		<Popover
+			anchor={anchor}
 			onClose={onClose}
 			bare
 			maxHeight={MAX_HEIGHT}

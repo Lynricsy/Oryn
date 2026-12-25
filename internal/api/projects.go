@@ -29,7 +29,7 @@ func (s *Server) projectJSON(p db.Project, hook *db.GithubHook, wh *db.ProjectWe
 		DefaultProvider: p.DefaultProvider, DefaultOrbType: p.DefaultOrbType,
 		SetupScript: p.SetupScript, ResumeScript: p.ResumeScript, ShallowClone: p.ShallowClone,
 		Color: p.Color, Icon: p.Icon, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt,
-		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, WarmOrbs: int(p.WarmOrbs),
+		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, KeepUnpushed: p.KeepUnpushed, WarmOrbs: int(p.WarmOrbs),
 		UntrustedCredentials: untrustedCredentialsJSON(p.UntrustedCredentials), AgentAutoResume: p.AgentAutoResume,
 	}
 	if id := gitIdentityJSON(p.GitAuthorName, p.GitAuthorEmail); id != nil {
@@ -114,14 +114,11 @@ func validProjectName(name string) bool {
 
 // projectIcon 校验项目图标：nil 或空串 → nil（未设置 / 清除）；否则须是单个字形且不超过 16 字节。
 func projectIcon(v *string) (*string, error) {
-	if v == nil || strings.TrimSpace(*v) == "" {
-		return nil, nil
-	}
-	icon := strings.TrimSpace(*v)
-	if !glyph.Single(icon, glyph.MaxIconBytes) {
+	icon, ok := glyph.ParseIcon(v)
+	if !ok {
 		return nil, errInvalid("icon 须是单个字形（≤16 字节）")
 	}
-	return &icon, nil
+	return icon, nil
 }
 
 // projectDescription 校验项目描述：nil 或空白 → nil（未设置 / 清除）；否则 trim 后至多 200 个字符。
@@ -475,6 +472,11 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 				return err
 			}
 		}
+		if req.KeepUnpushed != nil {
+			if err := q.SetProjectKeepUnpushed(ctx, db.SetProjectKeepUnpushedParams{KeepUnpushed: *req.KeepUnpushed, UpdatedAt: u.UpdatedAt, ID: id}); err != nil {
+				return err
+			}
+		}
 		repoChanged = !sameOptStr(p.RepoUrl, u.RepoUrl)
 		hostedBaseChanged = p.Hosted && !sameOptStr(p.BaseBranch, u.BaseBranch)
 		unarchived = p.ArchivedAt != nil && u.ArchivedAt == nil
@@ -598,8 +600,13 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 				}
 			}
 		}
-		n, err = q.DeleteProject(ctx, id)
-		return err
+		if n, err = q.DeleteProject(ctx, id); err != nil || n == 0 {
+			return err
+		}
+		if s.Memory != nil && s.Memory.Service != nil {
+			return s.Memory.Service.MarkProjectDeleted(ctx, q, id)
+		}
+		return nil
 	})
 	if err != nil {
 		return err

@@ -271,7 +271,6 @@ export function PickNotice({
 			<IconButton
 				icon="close"
 				box="sm"
-				size={14}
 				label={t("artifacts.canvas.groups.dismiss")}
 				data-testid="canvas-pick-dismiss"
 				onClick={onClose}
@@ -354,7 +353,8 @@ function UnifyButton({
 			variant="primary"
 			icon="sparkle"
 			data-testid="canvas-pick-unify"
-			disabled={busy || !detail}
+			busy={busy}
+			disabled={!detail}
 			onClick={() => void send()}
 		>
 			{t("artifacts.canvas.groups.unify")}

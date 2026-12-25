@@ -65,6 +65,19 @@ INSERT INTO memory_projects (project_id, enabled, updated_at)
 VALUES (@project_id, @enabled, @updated_at)
 ON CONFLICT (project_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at;
 
+-- Projects whose memory may leave the server: existing (archived included) and not switched off.
+-- name: ListMemoryOpenProjects :many
+SELECT p.id FROM projects p LEFT JOIN memory_projects m ON m.project_id = p.id
+WHERE COALESCE(m.enabled, 1) <> 0 ORDER BY p.id;
+
+-- Deleted projects that still own documents or pending deletes in Hindsight.
+-- name: ListMemoryDeletedProjects :many
+SELECT CAST(project_id AS TEXT) AS project_id FROM (
+    SELECT project_id FROM memory_documents
+    UNION SELECT project_id FROM memory_tombstones WHERE bank = 'oryn'
+) WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM projects)
+ORDER BY project_id;
+
 -- ---------- candidates ----------
 
 -- name: InsertMemoryCandidate :exec
@@ -144,6 +157,11 @@ SELECT * FROM memory_tombstones WHERE bank = @bank ORDER BY created_at;
 
 -- name: RetryMemoryTombstone :exec
 UPDATE memory_tombstones SET attempts = attempts + 1, next_attempt_at = @next_attempt_at, last_error = @last_error
+WHERE document_id = @document_id;
+
+-- Not a failure: the write that would bring the document back is still queued; look again soon.
+-- name: DelayMemoryTombstone :exec
+UPDATE memory_tombstones SET next_attempt_at = @next_attempt_at, last_error = @last_error
 WHERE document_id = @document_id;
 
 -- name: DeleteMemoryTombstone :exec
