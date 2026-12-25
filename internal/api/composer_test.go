@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -131,13 +132,16 @@ func TestComposerPhrasesAPI(t *testing.T) {
 	code, _ = e.do("DELETE", "/api/v1/composer/phrases/"+a.ID, nil)
 	assert.Equal(t, 404, code)
 
-	for i := range composer.MaxPhrases - 1 {
+	// 不限字数与条数
+	long := strings.Repeat("改完先跑相关测试，再写更新日志。", 40)
+	code, body = e.do("POST", "/api/v1/composer/phrases", map[string]any{"text": long})
+	require.Equal(t, 201, code, string(body))
+	for i := range 60 {
 		code, body = e.do("POST", "/api/v1/composer/phrases", map[string]any{"text": fmt.Sprintf("常用语 %d", i)})
 		require.Equal(t, 201, code, string(body))
 	}
-	code, body = e.do("POST", "/api/v1/composer/phrases", map[string]any{"text": "多出来的"})
-	assert.Equal(t, 409, code)
-	assert.Equal(t, "phrase_limit", errCode(body))
+	_, body = e.do("GET", "/api/v1/composer/phrases", nil)
+	assert.Contains(t, string(body), long)
 }
 
 func TestComposerSuggestionsAPI(t *testing.T) {
