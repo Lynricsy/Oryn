@@ -483,6 +483,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	s.recompute(ctx, t)
 	if titled {
+		t.titlePending = false
 		notifyTitle(s.observer(), t.id)
 	}
 	if len(entries) > 0 {

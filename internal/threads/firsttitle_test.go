@@ -54,3 +54,18 @@ func TestOwnerMessageUnarchives(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got.ArchivedAt)
 }
+
+// 首页直接向助手发的第一条消息不经过普通命令：新建与认领备用对话都要顶上标题。
+func TestFirstAssistantMessageStandsInForTitle(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	out, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{Kind: KindAssistant, OrbID: orb, Prompt: "明早提醒我交周报"})
+	require.NoError(t, err)
+	assert.Equal(t, "明早提醒我交周报", out.Title)
+	out, err = f.s.ClaimSpare(f.ctx, f.readySpare(orb, fakeAgent(16)).id, CoordinatorParams{Prompt: "查一下天气"})
+	require.NoError(t, err)
+	got, err := f.s.Get(f.ctx, out.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "查一下天气", got.Title)
+	assert.Equal(t, apigen.ThreadTitleSourceAuto, got.TitleSource)
+}

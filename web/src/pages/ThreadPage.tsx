@@ -1306,7 +1306,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
-			{!hidden && <UnarchivedToast key={`back:${threadId}`} threadId={threadId} />}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />
