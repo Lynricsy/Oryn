@@ -11,6 +11,7 @@
  * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
+
 import {
 	type CSSProperties,
 	Fragment,
@@ -30,11 +31,8 @@ import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { CountPill, useNow } from "../components/layout/pane-parts";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
@@ -73,7 +71,6 @@ import { patchThread } from "../state/actions";
 import { type AppNotification, useNotifications } from "../state/notifications";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 const GROUP_OPTIONS: readonly InboxGroupBy[] = ["state", "project"];
 
@@ -132,8 +129,6 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 export function InboxPage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
 	const projects = useProjects();
@@ -331,48 +326,52 @@ export function InboxPage(): ReactNode {
 		</>
 	);
 	const stateGroups = groupBy === "state" ? groupByState(shown) : [];
-	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="tray" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 truncate font-semibold text-sm">
-					{t("inbox.title")}
-				</h1>
-				<span className="min-w-0 flex-1" />
-				{/* biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集 */}
-				<div
-					role="group"
-					aria-label={t("inbox.groupBy")}
-					className="flex shrink-0 items-center gap-0.5 rounded-full bg-inset p-0.5"
+	const groupLabel = (o: InboxGroupBy) =>
+		t(o === "state" ? "inbox.byState" : "inbox.byProject");
+	const groupControl = (
+		// biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集
+		<div
+			role="group"
+			aria-label={t("inbox.groupBy")}
+			className="flex shrink-0 items-center gap-0.5 rounded-full bg-inset p-0.5"
+		>
+			{GROUP_OPTIONS.map((o) => (
+				<button
+					key={o}
+					type="button"
+					data-group-by={o}
+					aria-pressed={groupBy === o}
+					onClick={() => pick(o)}
+					className={`${tabClass(groupBy === o)} h-6 ${groupBy === o ? "bg-panel shadow-xs" : ""}`}
 				>
-					{GROUP_OPTIONS.map((o) => (
-						<button
-							key={o}
-							type="button"
-							data-group-by={o}
-							aria-pressed={groupBy === o}
-							onClick={() => pick(o)}
-							className={`${tabClass(groupBy === o)} h-6 ${groupBy === o ? "bg-panel shadow-xs" : ""}`}
-						>
-							{t(o === "state" ? "inbox.byState" : "inbox.byProject")}
-						</button>
-					))}
-				</div>
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+					{groupLabel(o)}
+				</button>
+			))}
+		</div>
+	);
+	return (
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			<PageHeader
+				icon="tray"
+				title={t("inbox.title")}
+				actions={groupControl}
+				nav={{
+					id: "page:inbox",
+					menu: [
+						GROUP_OPTIONS.map((o) => ({
+							key: o,
+							label: groupLabel(o),
+							checked: groupBy === o,
+							onSelect: () => pick(o),
+						})),
+					],
+				}}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
+				<PageTop>{groupControl}</PageTop>
 				{live.length === 0 && bots.length === 0 && questions.length === 0 ? (
 					<>
 						<div

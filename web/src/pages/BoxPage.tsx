@@ -4,6 +4,7 @@
  * 主栏下方）：21 天用量与 About。box 不存在（`box_not_found`）时回到总览（分区记忆会记住路径，不能停在 404），
  * 其它错误原地显示并可重试。滚动区带 `data-testid="box-scroll"`。
  */
+
 import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,10 +40,7 @@ import {
 	boxStateText,
 	scheduleText,
 } from "../components/boxes/box-model";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { ServiceLogDialog } from "../components/thread/ServicesSection";
 import { CopyButton } from "../components/ui/CopyButton";
 import { KeyValue, Sheet, StatusDot } from "../components/ui/data";
@@ -64,7 +62,7 @@ import {
 	formatRelative,
 } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
+import { uiStore } from "../state/ui";
 
 type BoxDialog =
 	| { kind: "rename" }
@@ -371,8 +369,8 @@ function BoxBody({
 	);
 }
 
-/** 页头右侧：在机器上开线程的圆形主按钮与 box 菜单。 */
-function BoxHeaderActions({
+/** Box 页头：`Boxes / 名字`，右侧是在机器上开线程的圆形主按钮与 box 菜单。 */
+function BoxHeader({
 	box,
 	onDialog,
 	onError,
@@ -383,6 +381,8 @@ function BoxHeaderActions({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const openThread = () =>
+		void startThread(box, undefined, t, () => navigate("/"));
 	const start = useStartBox();
 	const stop = useStopBox();
 	const del = useDeleteBox();
@@ -441,23 +441,75 @@ function BoxHeaderActions({
 		},
 	];
 	return (
+		<PageHeader
+			icon="hardDrives"
+			title={box.name}
+			heading={<BoxHeading name={box.name} />}
+			actions={
+				<>
+					<Button
+						variant="primary"
+						icon="plus"
+						aria-label={t("boxes.apps.machineThread")}
+						title={t("boxes.apps.machineThread")}
+						disabled={stopped}
+						disabledReason={t("boxes.apps.startFirst")}
+						className="w-8 rounded-full! px-0"
+						onClick={openThread}
+					/>
+					<Menu
+						items={items}
+						trigger={(p) => (
+							<IconButton {...p} icon="more" label={t("boxes.menu.label")} />
+						)}
+					/>
+				</>
+			}
+			nav={{
+				id: `box:${box.id}`,
+				back: "/boxes",
+				meta: [{ text: boxStateText(box, t) }],
+				tools: stopped
+					? []
+					: [
+							{
+								id: "thread",
+								icon: "plus",
+								label: t("boxes.apps.machineThread"),
+								onSelect: openThread,
+							},
+						],
+				menu: [
+					[
+						{
+							key: "thread",
+							icon: "plus",
+							label: t("boxes.apps.machineThread"),
+							disabled: stopped,
+							onSelect: openThread,
+						},
+					],
+					items,
+				],
+			}}
+		/>
+	);
+}
+
+function BoxHeading({ name }: { name: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
 		<>
-			<Button
-				variant="primary"
-				icon="plus"
-				aria-label={t("boxes.apps.machineThread")}
-				title={t("boxes.apps.machineThread")}
-				disabled={stopped}
-				disabledReason={t("boxes.apps.startFirst")}
-				className="w-8 rounded-full! px-0"
-				onClick={() => void startThread(box, undefined, t, () => navigate("/"))}
-			/>
-			<Menu
-				items={items}
-				trigger={(p) => (
-					<IconButton {...p} icon="more" label={t("boxes.menu.label")} />
-				)}
-			/>
+			<Icon name="hardDrives" size={16} className="shrink-0 text-faint" />
+			<h1 className="flex min-w-0 items-center gap-2 font-semibold text-sm">
+				<Link to="/boxes" className="shrink-0 hover:underline">
+					{t("boxes.title")}
+				</Link>
+				<span aria-hidden className="text-ghost">
+					/
+				</span>
+				<span className="truncate">{name}</span>
+			</h1>
 		</>
 	);
 }
@@ -471,8 +523,7 @@ export function BoxPage(): ReactNode {
 function BoxView({ boxId }: { boxId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
+	const navigate = useNavigate();
 	const box = useBox(boxId);
 	const [dialog, setDialog] = useState<BoxDialog | null>(null);
 	const [error, setError] = useState<unknown>(null);
@@ -489,43 +540,38 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 			? (box.data?.apps.find((a) => a.name === dialog.app.name) ?? dialog.app)
 			: undefined;
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="hardDrives" size={16} className="shrink-0 text-faint" />
-				<h1 className="flex min-w-0 flex-1 items-center gap-2 font-semibold text-sm">
-					<Link to="/boxes" className="shrink-0 hover:underline">
-						{t("boxes.title")}
-					</Link>
-					<span aria-hidden className="text-ghost">
-						/
-					</span>
-					<span className="truncate">{box.data?.name ?? boxId}</span>
-				</h1>
-				{box.data && (
-					<BoxHeaderActions
-						box={box.data}
-						onDialog={setDialog}
-						onError={setError}
-					/>
-				)}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			{box.data ? (
+				<BoxHeader box={box.data} onDialog={setDialog} onError={setError} />
+			) : (
+				<PageHeader
+					icon="hardDrives"
+					title={t("boxes.title")}
+					heading={<BoxHeading name={boxId} />}
+					nav={{
+						id: `box:${boxId}`,
+						back: "/boxes",
+						menu: [
+							[
+								{
+									key: "boxes",
+									icon: "hardDrives",
+									label: t("boxes.title"),
+									onSelect: () => navigate("/boxes"),
+								},
+							],
+						],
+					}}
+				/>
+			)}
 			<div
 				data-testid="box-scroll"
 				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
 			>
+				<PageTop />
 				{box.isPending ? (
 					<div className="flex justify-center pt-[12vh]">
 						<Spinner size={20} />

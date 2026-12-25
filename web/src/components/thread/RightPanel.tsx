@@ -12,6 +12,7 @@
  * 左侧控件在标签条左端，右侧自绘按钮在标签条右侧并替掉关闭面板的 ×（× 与页头的面板开关重复；关面板仍走页头开关与快捷键）。
  * 这一行此时是拖动区（标签、按钮本身除外）。没有右侧自绘按钮的环境（macOS、浏览器、移动壳、Linux 左侧布局）仍有 ×。
  */
+import type { TFunction } from "i18next";
 import {
 	Component,
 	lazy,
@@ -31,6 +32,7 @@ import { isChunkLoadError } from "../../lib/chunk-load";
 import { host } from "../../lib/host";
 import {
 	nativeItems,
+	SF_ICON,
 	useNativeHeaderActive,
 	useNativeHeaderAvailable,
 	useNativeHeaderPart,
@@ -52,6 +54,7 @@ import {
 } from "../../state/ui";
 import { type GitStatus, getGitStatus, readChangesRoot } from "../changes/git";
 import { useWorkspaceActivity } from "../files/hooks";
+import { NativePageHeader, useNativePage } from "../layout/PageHeader";
 import {
 	ChromeLead,
 	useChromeSides,
@@ -535,6 +538,35 @@ export function ThreadTabStrip({
 	);
 }
 
+/** 视图菜单的菜单项：对话与各面板，当前视图打勾，有提醒的带点。 */
+function viewItems(
+	t: TFunction,
+	tabs: readonly ThreadTab[],
+	shown: ThreadTab,
+	dots: Partial<Record<ThreadTab, TabDot>>,
+): MenuItem[] {
+	return tabs.map((id) => {
+		const dot = dots[id];
+		return {
+			key: id,
+			icon: TAB_ICON[id],
+			checked: id === shown,
+			attrs: { "data-view": id },
+			label: (
+				<span className="inline-flex items-center gap-2">
+					{t(`rightPanel.tabs.${id}`)}
+					{dot && <Dot dot={dot} className="inline-block" />}
+				</span>
+			),
+			onSelect: () => uiStore.getState().setThreadTab(id),
+			native: {
+				label: t(`rightPanel.tabs.${id}`),
+				...(dot && { dot: dot.tone, ...(dot.pulse && { pulse: true }) }),
+			},
+		};
+	});
+}
+
 /**
  * 手机线程页的视图菜单（右上角四宫格按钮）：列出对话与各面板，当前视图打勾；任一别的视图有提醒点时按钮上也亮一个。
  * 取代 compact 下常驻的标签条，把那一行高度还给转录。`round`：转录页头的 44px 圆形玻璃钮（与侧栏开关、标题胶囊一组）；
@@ -555,32 +587,13 @@ export function ThreadViewMenu({
 }): ReactNode {
 	const { t } = useTranslation();
 	const dots = useTabDots(threadId, tabs, shown);
+	const items = viewItems(t, tabs, shown, dots);
 	const slotRef = useRef<HTMLButtonElement>(null);
 	const nativeOn = useNativeHeaderAvailable();
 	const frame = useSlotFrame(slotRef, round && nativeOn);
 	const rail = useRail() !== null && round;
 	const native = useNativeHeaderActive() && round && !rail;
 	const pending = tabs.find((id) => id !== shown && dots[id]);
-	const items: MenuItem[] = tabs.map((id) => {
-		const dot = dots[id];
-		return {
-			key: id,
-			icon: TAB_ICON[id],
-			checked: id === shown,
-			attrs: { "data-view": id },
-			label: (
-				<span className="inline-flex items-center gap-2">
-					{t(`rightPanel.tabs.${id}`)}
-					{dot && <Dot dot={dot} className="inline-block" />}
-				</span>
-			),
-			onSelect: () => uiStore.getState().setThreadTab(id),
-			native: {
-				label: t(`rightPanel.tabs.${id}`),
-				...(dot && { dot: dot.tone, ...(dot.pulse && { pulse: true }) }),
-			},
-		};
-	});
 	useNativeHeaderPart(
 		"trail",
 		frame
@@ -700,6 +713,35 @@ export const RightPanel = memo(function RightPanel({
 	else if (preview) previewOnly.current = true;
 	// 手机：不常驻标签条，用右上角视图菜单切换
 	const viewMenu = peer && bp === "compact";
+	// iOS 悬浮页头：返回、面板名与视图菜单交给它；桌面面板铺满整屏时由它自己那份登记
+	const nativePage = useNativePage() && viewMenu;
+	const [immersive, setImmersive] = useState(false);
+	// 提醒点只由视图菜单画：`useTabDots` 同一屏只能有一处调用
+	const views = viewItems(t, tabs, shown, {});
+	const nativeHeader = nativePage && (
+		<NativePageHeader
+			flow
+			bleed={false}
+			nav={{
+				id: `${threadId}:panel`,
+				title: t(`rightPanel.tabs.${shown}`),
+				glyph: (
+					<Icon
+						name={TAB_ICON[shown]}
+						size={14}
+						aria-hidden
+						className="shrink-0 text-muted"
+					/>
+				),
+				nativeIcon: { symbol: SF_ICON[TAB_ICON[shown]] ?? "circle" },
+				back: () => uiStore.getState().setThreadTab("agent"),
+				menu: [views],
+				trailing: (
+					<ThreadViewMenu threadId={threadId} tabs={tabs} shown={shown} round />
+				),
+			}}
+		/>
+	);
 	const sides = useChromeSides();
 	const chromeLeft = !!chrome?.left && sides.left !== null;
 	const chromeRight = !!chrome?.right && sides.right !== null;
@@ -709,13 +751,14 @@ export const RightPanel = memo(function RightPanel({
 			className="flex h-full w-full min-w-0 flex-col bg-panel"
 			aria-label={t("rightPanel.label")}
 		>
+			{!immersive && nativeHeader}
 			<div
 				// 承载窗口控件时（同级面板总是）标签条这一行就是窗口最上面的标题行：空白处可拖动窗口
 				data-window-drag={peer || chromeLeft || chromeRight ? "" : undefined}
 				data-chrome-row={
 					!peer && (chromeLeft || chromeRight) ? "panel" : undefined
 				}
-				className={`flex h-12 shrink-0 items-center gap-1 border-border border-b pr-2 ${peer ? "pl-2 sm:pl-3" : "pl-2.5"}`}
+				className={`${nativePage ? "hidden" : "flex"} h-12 shrink-0 items-center gap-1 border-border border-b pr-2 ${peer ? "pl-2 sm:pl-3" : "pl-2.5"}`}
 			>
 				<ChromeLead show={chromeLeft} />
 				{viewMenu ? (
@@ -842,6 +885,8 @@ export const RightPanel = memo(function RightPanel({
 								<DesktopPanel
 									threadId={threadId}
 									orbId={orbId}
+									pageHeader={nativeHeader || undefined}
+									onImmersive={setImmersive}
 									// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
 									viewMenu={
 										viewMenu && (

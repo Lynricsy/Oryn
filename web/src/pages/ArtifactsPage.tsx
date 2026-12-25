@@ -10,6 +10,7 @@
  * - 空态：没有任何 artifact 时每种类型一个「让 Agent 做一份」磁贴（把一行提示交给首屏输入框）；筛不出结果时「清除筛选」。
  * - 最近删除：卡片显示「剩 N 天」与恢复；`Esc` 返回总览。
  */
+
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
@@ -53,10 +54,7 @@ import {
 	daysLeft,
 	KEEP_DELETED_DAYS,
 } from "../components/artifacts/viewer-states";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { Callout, Sheet } from "../components/ui/data";
 import { Icon, type IconName } from "../components/ui/icons";
 import { Popover, PopoverLabel } from "../components/ui/PickerPopover";
@@ -75,7 +73,7 @@ import { isImeKeyEvent } from "../lib/ime";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
+import { uiStore } from "../state/ui";
 
 /** 从查看器返回时要恢复的位置（同一个地址才恢复；用过即清）。 */
 let returnTo: { path: string; scrollTop: number; id: string } | null = null;
@@ -114,35 +112,41 @@ export function ArtifactsPage({
 
 function TitleBar({ trash }: { trash: boolean }): ReactNode {
 	const { t } = useTranslation();
-	const bp = useBreakpoint();
 	const navigate = useNavigate();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
+	// 导入要弹系统选文件框，原生点击没有用户手势，所以只在页面的工具行里
+	if (!trash)
+		return (
+			<PageHeader
+				icon="shapes"
+				title={t("artifacts.title")}
+				nav={{
+					id: "page:artifacts",
+					menu: [
+						[
+							{
+								key: "trash",
+								icon: "trash",
+								label: t("artifacts.page.trash"),
+								onSelect: () => navigate("/artifacts/trash"),
+							},
+						],
+					],
+				}}
+			/>
+		);
 	return (
-		<header
-			data-window-drag=""
-			className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-		>
-			<ChromeLead show={chromeLeft} />
-			{sidebarToggle && (
-				<IconButton
-					icon={bp === "expanded" ? "sidebar" : "menu"}
-					label={t("nav.sidebar")}
-					data-sidebar-toggle=""
-					onClick={() => uiStore.getState().toggleSidebar()}
-				/>
-			)}
-			{trash && (
-				<IconButton
-					icon="back"
-					label={t("artifacts.page.back")}
-					onClick={() => navigate("/artifacts")}
-				/>
-			)}
-			<Icon name="shapes" size={16} className="shrink-0 text-faint" />
-			<h1 className="flex min-w-0 flex-1 items-center gap-2 font-semibold text-sm">
-				{trash ? (
-					<>
+		<PageHeader
+			icon="shapes"
+			title={t("artifacts.page.trash")}
+			heading={
+				<>
+					<IconButton
+						icon="back"
+						label={t("artifacts.page.back")}
+						onClick={() => navigate("/artifacts")}
+					/>
+					<Icon name="shapes" size={16} className="shrink-0 text-faint" />
+					<h1 className="flex min-w-0 items-center gap-2 font-semibold text-sm">
 						<Link to="/artifacts" className="shrink-0 hover:underline">
 							{t("artifacts.title")}
 						</Link>
@@ -150,13 +154,24 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 							/
 						</span>
 						<span className="truncate">{t("artifacts.page.trash")}</span>
-					</>
-				) : (
-					<span className="truncate">{t("artifacts.title")}</span>
-				)}
-			</h1>
-			<WindowControls side="right" className="-mr-1" />
-		</header>
+					</h1>
+				</>
+			}
+			nav={{
+				id: "page:artifacts-trash",
+				back: "/artifacts",
+				menu: [
+					[
+						{
+							key: "artifacts",
+							icon: "shapes",
+							label: t("artifacts.title"),
+							onSelect: () => navigate("/artifacts"),
+						},
+					],
+				],
+			}}
+		/>
 	);
 }
 
@@ -714,13 +729,17 @@ function OverviewScreen(): ReactNode {
 		);
 
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
 			<TitleBar trash={false} />
 			<div
 				ref={scrollRef}
 				data-testid="artifacts-scroll"
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:px-8 sm:pt-6"
 			>
+				<PageTop />
 				<div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5 pb-6 sm:gap-6">
 					<div
 						role="toolbar"
@@ -1051,13 +1070,17 @@ function TrashScreen(): ReactNode {
 		);
 
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
 			<TitleBar trash />
 			<div
 				ref={scrollRef}
 				data-testid="artifacts-scroll"
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:px-8 sm:pt-6"
 			>
+				<PageTop />
 				<div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-4 pb-6">
 					<Callout tone="neutral">
 						{t("artifacts.page.trashHint", { days: KEEP_DELETED_DAYS })}

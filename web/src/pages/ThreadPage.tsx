@@ -42,6 +42,7 @@ import {
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { useNativePage } from "../components/layout/PageHeader";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -104,6 +105,7 @@ import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
 import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
+import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
@@ -710,6 +712,7 @@ export function ThreadScreen({
 	const desktopShown = panelTab === "desktop";
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
+	const nativePage = useNativePage();
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
@@ -1013,18 +1016,22 @@ export function ThreadScreen({
 							})
 						) : compactHeader ? (
 							// 标题栏按线程重建：改到一半的标题、打开的定时等不带到另一个线程
-							<CompactThreadHeader
-								key={threadId}
-								threadId={threadId}
-								veil={topInset}
-								safeTop={bleedTop}
-								chromeLeft={chromeLeft && transcriptShown}
-								chromeRight={transcriptShown}
-								visible={!away}
-								viewMenu={
-									peer && onAgent && <AgentViews threadId={threadId} compact />
-								}
-							/>
+							// 切到面板标签后 iOS 原生页头由面板那份登记，这份让出
+							<NativeHeaderContext.Provider value={!(nativePage && away)}>
+								<CompactThreadHeader
+									key={threadId}
+									threadId={threadId}
+									veil={topInset}
+									safeTop={bleedTop}
+									chromeLeft={chromeLeft && transcriptShown}
+									chromeRight={transcriptShown}
+									visible={!away}
+									viewMenu={
+										peer &&
+										onAgent && <AgentViews threadId={threadId} compact />
+									}
+								/>
+							</NativeHeaderContext.Provider>
 						) : (
 							<ThreadHeader
 								key={threadId}
@@ -1219,7 +1226,11 @@ export function ThreadScreen({
 				</Sheet>
 			</div>
 			{peer && !onAgent && (
-				<Sheet inset={false} className="absolute inset-0 min-w-0 pt-safe">
+				<Sheet
+					inset={false}
+					// iOS 悬浮页头自己让出顶部安全区
+					className={`absolute inset-0 min-w-0 ${nativePage ? "" : "pt-safe"}`}
+				>
 					<RightPanel threadId={threadId} peer chrome={peerChrome} />
 				</Sheet>
 			)}

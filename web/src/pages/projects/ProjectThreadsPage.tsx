@@ -17,7 +17,7 @@ import {
 	tabClass,
 } from "../../components/ui/primitives";
 import { useDebounced } from "../../lib/use-debounced";
-import { NewThreadButton } from "./home/HeaderActions";
+import { NewThreadButton, useNewThreadTool } from "./home/HeaderActions";
 import { ProjectThreadRow } from "./home/ProjectThreadRow";
 import { ProjectGate, ProjectShell } from "./ProjectShell";
 import {
@@ -88,6 +88,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 		.filter(STATUS_FILTERS[status])
 		.filter((th) => matchesQuery(th, urlQ));
 	const loadingArchived = archivedPending && status !== "active";
+	const newThread = useNewThreadTool(project);
 
 	return (
 		<ProjectShell
@@ -95,6 +96,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 			wide
 			crumbs={[{ label: t("projectThreads.title") }]}
 			actions={<NewThreadButton project={project} />}
+			tools={newThread}
 		>
 			<div data-testid="project-threads" className="flex flex-col gap-3">
 				<div className="flex flex-wrap items-center gap-2">

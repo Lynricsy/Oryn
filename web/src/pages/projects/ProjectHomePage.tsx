@@ -14,6 +14,8 @@ import {
 	CopyLinkButton,
 	NewThreadButton,
 	SettingsButton,
+	useNewThreadTool,
+	useProjectMenu,
 } from "./home/HeaderActions";
 import { LinkedProjectsCard } from "./home/LinkedProjectsCard";
 import { ProjectIntro } from "./home/ProjectIntro";
@@ -36,10 +38,14 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 	const status = repo.data;
 	const readable = status && repoReadable(status);
 	const branch = status?.baseBranch ?? "";
+	const newThread = useNewThreadTool(project);
+	const menu = useProjectMenu(project);
 	return (
 		<ProjectShell
 			project={project}
 			wide
+			tools={newThread}
+			menu={menu}
 			actions={
 				<>
 					<CopyLinkButton project={project} />
