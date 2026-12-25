@@ -12,9 +12,12 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Document } from "yaml";
 import {
+	agentConfigKeys,
 	isModifiedError,
+	OMP_CONFIG_PATH,
 	useAgentFileActions,
 	useAgentFiles,
+	useAgentText,
 	useAgentTexts,
 	useOmpConfig,
 } from "../../../api/agent-config-queries";
@@ -52,11 +55,11 @@ import {
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -282,6 +285,7 @@ export default function SubagentsPage(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const avatars = useAgentAvatars();
 	const roleList = useRoleIdentities();
 	const files = useAgentFiles();
@@ -415,23 +419,21 @@ export default function SubagentsPage(): ReactNode {
 	return (
 		<>
 			<AgentPageHead />
+			<LoadError query={configFile} />
 			<Group
 				id="subagents-bundled"
 				title={t("agentPages.subagents.bundledTitle")}
-				action={avatars.isPending && <Spinner />}
 			>
-				{avatars.error ? (
-					<ErrorText error={avatars.error} />
-				) : (
-					bundled.length > 0 && (
-						<GroupList>
-							{bundled.map((a) =>
-								row(a.name, {
-									description: bundledDescription(a.name, a.description),
-								}),
-							)}
-						</GroupList>
-					)
+				<LoadError query={avatars} />
+				{avatars.isPending && <Skeleton count={5} />}
+				{bundled.length > 0 && (
+					<GroupList>
+						{bundled.map((a) =>
+							row(a.name, {
+								description: bundledDescription(a.name, a.description),
+							}),
+						)}
+					</GroupList>
 				)}
 				<GroupNote>{t("agentPages.subagents.bundledHint")}</GroupNote>
 			</Group>
@@ -444,10 +446,9 @@ export default function SubagentsPage(): ReactNode {
 					</Button>
 				}
 			>
-				{files.error ? (
-					<ErrorText error={files.error} />
-				) : files.data === undefined ? (
-					<Spinner />
+				<LoadError query={files} />
+				{files.data === undefined ? (
+					files.isPending && <Skeleton count={2} />
 				) : entries.length === 0 ? (
 					<EmptyPanel>{t("agentPages.subagents.empty")}</EmptyPanel>
 				) : (
@@ -538,7 +539,16 @@ export default function SubagentsPage(): ReactNode {
 				</Group>
 			)}
 			<div className="flex flex-col gap-1 empty:hidden">
-				{textError ? <ErrorText error={textError} /> : null}
+				<LoadError
+					query={{
+						error: textError,
+						isFetching: false,
+						refetch: () => {
+							for (const p of paths)
+								void qc.refetchQueries({ queryKey: agentConfigKeys.text(p) });
+						},
+					}}
+				/>
 				{avatarSave.error ? <ErrorText error={avatarSave.error} /> : null}
 				<AgentErrorText error={config.mutateError} />
 			</div>

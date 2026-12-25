@@ -6,7 +6,8 @@
 import { unzlibSync } from "fflate";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ErrorText, Spinner, TextInput } from "../../ui/primitives";
+import { ErrorText, TextInput } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
 const DEFAULT_SAMPLE =
@@ -76,8 +77,8 @@ export default function FontPreview({
 
 	if (state.status === "loading") {
 		return (
-			<div className="flex h-full items-center justify-center text-faint">
-				<Spinner />
+			<div className="p-3">
+				<Skeleton variant="block" height={320} />
 			</div>
 		);
 	}

@@ -5,7 +5,7 @@
  * 2. 健康数据（M57，HealthGroup）：单独的同意、同步状态。
  * 3. 推送通知：手机推送经 Oryn 推送网关中转的说明。
  * 4. 隐私政策链接。
- * 加载中、失败（可重试）两种占位。
+ * 加载中是占位，失败时可重试。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -25,7 +25,8 @@ import {
 	RecipientGroups,
 } from "../../components/consent/AiDataConsentGate";
 import { useAsync } from "../../components/settings/useAsync";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button, ErrorText } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
@@ -106,15 +107,8 @@ function AiSharingGroup(): ReactNode {
 	const web = data?.recipients.some((r) => r.id === WEB_RECIPIENT_ID);
 	return (
 		<Group id="ai-consent" title={t("privacy.aiTitle")}>
-			{q.isPending && <Spinner />}
-			{q.error && (
-				<div className="flex flex-wrap items-center gap-2 px-1.5">
-					<ErrorText error={q.error} />
-					<Button size="sm" icon="refresh" onClick={() => void q.refetch()}>
-						{t("privacy.retry")}
-					</Button>
-				</div>
-			)}
+			{q.isPending && <Skeleton count={4} />}
+			<LoadError query={q} />
 			{data &&
 				(data.recipients.length === 0 ? (
 					<p className="px-1.5 text-faint text-sm">{t("privacy.none")}</p>

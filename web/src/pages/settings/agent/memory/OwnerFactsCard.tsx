@@ -22,9 +22,9 @@ import { Badge } from "../../../../components/ui/data";
 import {
 	Button,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { parseTitleCard } from "../../../../lib/title";
 import { MemoryError } from "./errors";
@@ -111,16 +111,12 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 					</Button>
 				</div>
 			)}
-			{enabled && q.data && (
-				<MemoryError step="ownerLoadFacts" error={q.error} />
-			)}
+			{enabled && <MemoryError step="ownerLoadFacts" query={q} />}
 			{!enabled ? (
 				<EmptyPanel>{t("memoryPage.owner.facts.disabled")}</EmptyPanel>
 			) : q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="ownerLoadFacts" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>
 					{query
 						? t("memoryPage.browse.noHits")
@@ -140,7 +136,7 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 					offset={offset}
 					page={PAGE}
 					hasMore={q.data?.hasMore}
-					shown={items.length}
+					shown={q.data && items.length}
 					onOffset={setOffset}
 				/>
 			)}

@@ -8,11 +8,10 @@ import { useTranslation } from "react-i18next";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
 import { useOrbs } from "../../api/queries";
 import { Badge } from "../../components/ui/data";
-import { ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
@@ -43,9 +42,7 @@ export function CoordinatorAbout(): ReactNode {
 		<div data-testid="coordinator-about" className="contents">
 			<Group id="coordinator" title={t("coordinator.title")}>
 				{status.isPending ? (
-					<GroupPanel>
-						<Spinner />
-					</GroupPanel>
+					<Skeleton />
 				) : (
 					s && (
 						<GroupList>
@@ -116,7 +113,8 @@ export function CoordinatorAbout(): ReactNode {
 						</GroupList>
 					)
 				)}
-				<ErrorText error={status.error} />
+				<LoadError query={status} />
+				<LoadError query={orbs} />
 			</Group>
 		</div>
 	);

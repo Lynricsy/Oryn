@@ -25,12 +25,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../../../components/ui/data";
-import {
-	Button,
-	Dialog,
-	Select,
-	Spinner,
-} from "../../../../components/ui/primitives";
+import { Button, Dialog, Select } from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -65,11 +61,10 @@ export function OwnerSourcesCard(): ReactNode {
 				</Callout>
 			)}
 			<MemoryError step="ownerForgetSource" error={forget.error} />
+			<MemoryError step="ownerLoadSources" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadSources" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>
 					{offset === 0
 						? t("memoryPage.owner.sources.empty")
@@ -229,11 +224,10 @@ export function OwnerExclusionsCard(): ReactNode {
 	);
 	return (
 		<Group title={t("memoryPage.owner.exclusions.title")}>
+			<MemoryError step="ownerLoadExclusions" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadExclusions" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={1} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.owner.exclusions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
@@ -274,6 +268,7 @@ export function OwnerExclusionsCard(): ReactNode {
 					{t("memoryPage.owner.exclusions.excludeProject")}
 				</Button>
 			</form>
+			<LoadError query={projects} />
 			<MemoryError step="ownerSaveExclusion" error={put.error} />
 			<GroupNote>{t("memoryPage.owner.exclusions.hint")}</GroupNote>
 		</Group>

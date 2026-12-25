@@ -8,6 +8,7 @@ import {
 	isModifiedError,
 	OMP_CONFIG_PATH,
 	type OmpConfig,
+	useAgentText,
 	useOmpConfig,
 } from "../../api/agent-config-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
@@ -24,6 +25,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -58,7 +60,7 @@ function StencilStatus() {
 					meta={
 						logins.isPending ? (
 							<Spinner />
-						) : logins.error || !provider ? (
+						) : logins.isLoadingError ? undefined : !provider ? (
 							t("spotlightSettings.loadError")
 						) : provider.shadowed ? (
 							t("providerLogins.shadowed", { provider: "stencil" })
@@ -76,7 +78,9 @@ function StencilStatus() {
 							{t("settings.provider-logins")}
 						</Link>
 					}
-				/>
+				>
+					{logins.error && <LoadError query={logins} />}
+				</GroupRow>
 			</GroupList>
 		</Group>
 	);
@@ -84,34 +88,15 @@ function StencilStatus() {
 
 export function SpotlightGroups() {
 	const { t } = useTranslation();
-	const qc = useQueryClient();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const settings = useMemo(
 		() => config.doc && readSpotlight(config.doc),
 		[config.doc],
 	);
 	const [switchError, setSwitchError] = useState(false);
-	if (config.error)
-		return (
-			<Callout
-				tone="warn"
-				actions={
-					<Button
-						size="sm"
-						onClick={() =>
-							void qc.invalidateQueries({
-								queryKey: agentConfigKeys.text(OMP_CONFIG_PATH),
-							})
-						}
-					>
-						{t("privacy.retry")}
-					</Button>
-				}
-			>
-				{t("spotlightSettings.loadError")}
-			</Callout>
-		);
-	if (settings === undefined) return <Spinner />;
+	if (settings === undefined)
+		return configFile.error ? <LoadError query={configFile} /> : <Skeleton />;
 	if (!settings)
 		return (
 			<Callout
@@ -140,6 +125,7 @@ export function SpotlightGroups() {
 	};
 	return (
 		<>
+			<LoadError query={configFile} />
 			<Group
 				title={t("spotlightSettings.title")}
 				action={config.pending && <Spinner />}

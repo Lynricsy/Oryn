@@ -17,7 +17,8 @@ import { realtime } from "../../realtime/socket";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Popover } from "../ui/PickerPopover";
-import { ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { ErrorText, IconButton } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 import { ConfirmStrip } from "./reports/parts";
 
 export type ProcSort = "cpu" | "rss";
@@ -223,11 +224,7 @@ export function ProcTopPopover({
 					/>
 				)}
 				<ErrorText error={stopError} />
-				{!data && !error && (
-					<div className="flex justify-center py-6 text-faint">
-						<Spinner />
-					</div>
-				)}
+				{!data && !error && <Skeleton variant="text" count={6} />}
 				<ErrorText error={error} />
 				{data && (
 					<ul className="flex flex-col">

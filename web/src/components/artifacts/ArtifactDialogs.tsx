@@ -26,6 +26,7 @@ import {
 	Select,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { importEntries, isImportErrorCode } from "./artifacts-model";
 
 /** 标题上限（码点，与服务端 `MaxTitleRunes` 一致）。 */
@@ -311,6 +312,7 @@ export function ImportDialog({
 						]}
 					/>
 				</Field>
+				<LoadError query={projects} />
 				{reason && (
 					<p
 						role="alert"

@@ -21,6 +21,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { LoadError } from "../../../../components/ui/QueryState";
 import { useDialogDraft } from "../../../../lib/dialog-draft";
 import { changedOnly } from "../../../../lib/patch";
 import { KeyDialog } from "./KeysCard";
@@ -253,6 +254,11 @@ export function HostDialog({
 							}
 						/>
 					</Field>
+				)}
+				{authType === "key" && keys.error && (
+					<div className="sm:col-span-2">
+						<LoadError query={keys} />
+					</div>
 				)}
 				<Field
 					label={t("sshPage.hostDialog.jump")}

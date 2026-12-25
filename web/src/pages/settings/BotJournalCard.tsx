@@ -20,6 +20,7 @@ import {
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
 import { ErrorText, IconButton, Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { ItemMeta, ItemRow, Pager } from "./agent/memory/rows";
@@ -93,13 +94,12 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 			action={(q.isFetching || del.isPending) && <Spinner />}
 		>
 			<div data-testid="bot-journal" className="contents">
+				{!unavailable && <LoadError query={q} />}
 				{q.isPending ? (
-					<Spinner />
+					<Skeleton />
 				) : unavailable ? (
 					<EmptyPanel>{t("proactive.journal.unavailable")}</EmptyPanel>
-				) : q.isError ? (
-					<ErrorText error={q.error} />
-				) : items.length === 0 ? (
+				) : !q.data ? null : items.length === 0 ? (
 					<EmptyPanel>{t("proactive.journal.empty")}</EmptyPanel>
 				) : (
 					<>

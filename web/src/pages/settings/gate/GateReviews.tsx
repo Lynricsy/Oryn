@@ -16,12 +16,8 @@ import { CodeBlock } from "../../../components/markdown/Markdown";
 import { GroupNote } from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
-import {
-	Button,
-	ErrorText,
-	Select,
-	Spinner,
-} from "../../../components/ui/primitives";
+import { Button, Select } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { Group } from "../../../components/ui/workbench";
 import { formatDateTime } from "../../../lib/format";
 import { formatGateArgs } from "../../../lib/gate-card";
@@ -85,11 +81,10 @@ export function GateReviews(): ReactNode {
 				/>
 			}
 		>
-			{reviews.isError ? (
-				<ErrorText error={reviews.error} />
-			) : reviews.isPending ? (
-				<Spinner />
-			) : items.length === 0 ? (
+			<LoadError query={reviews} />
+			{reviews.isPending ? (
+				<Skeleton />
+			) : !reviews.data ? null : items.length === 0 ? (
 				<div className="glass-static rounded-lg px-4 py-3.5 text-xs/normal text-muted">
 					{t(
 						outcome === "all"

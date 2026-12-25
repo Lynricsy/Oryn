@@ -61,6 +61,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
@@ -794,9 +795,9 @@ export function SetupLogDialog({
 				</div>
 			)}
 			{log.isPending ? (
-				<Spinner />
+				<Skeleton variant="text" count={8} />
 			) : log.error ? (
-				<ErrorText error={log.error} />
+				<LoadError query={log} />
 			) : log.data ? (
 				<pre
 					ref={pre}

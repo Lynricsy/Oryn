@@ -30,6 +30,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatUpcoming } from "../../lib/attention";
 import { botPath } from "../../lib/bots";
@@ -131,11 +132,9 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 				title={t("proactive.recap.title")}
 				action={(q.isFetching || put.isPending || run.isPending) && <Spinner />}
 			>
-				{q.data && <ErrorText error={q.error} />}
+				<LoadError query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.isLoadingError ? (
-					<ErrorText error={q.error} />
+					<Skeleton count={5} />
 				) : (
 					shown && (
 						<>

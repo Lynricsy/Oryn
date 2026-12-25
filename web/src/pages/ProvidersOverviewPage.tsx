@@ -26,11 +26,10 @@ import { Icon, type IconName } from "../components/ui/icons";
 import {
 	Button,
 	EmptyState,
-	ErrorText,
 	IconButton,
-	Spinner,
 	TextInput,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import {
 	cpuShare,
 	formatBytes,
@@ -287,12 +286,17 @@ export function ProvidersOverviewPage(): ReactNode {
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
 			>
 				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
-					{overview.isPending ? (
-						<div className="flex justify-center pt-[14vh] text-muted">
-							<Spinner size={20} />
-						</div>
-					) : overview.isError ? (
-						<ErrorText error={overview.error} />
+					<LoadError query={overview} />
+					{!data ? (
+						overview.isPending && (
+							<>
+								<Skeleton
+									variant="block"
+									height={bp === "expanded" ? 220 : 420}
+								/>
+								<Skeleton count={3} />
+							</>
+						)
 					) : !summary || providers.length === 0 ? (
 						<EmptyState icon="gauge" title={t("providers.overview.emptyTitle")}>
 							<p className="max-w-md text-muted text-sm">

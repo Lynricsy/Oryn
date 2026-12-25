@@ -20,7 +20,8 @@ import { formatRelative } from "../../lib/format";
 import { useIndex } from "../../state/stores";
 import { Badge, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, describeError, Spinner } from "../ui/primitives";
+
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 type DetailThread = ArtifactDetail["threads"][number];
 type Check = NonNullable<ArtifactVersion["check"]>;
@@ -239,24 +240,11 @@ export function VersionHistory({
 	let body: ReactNode;
 	if (versions.isPending)
 		body = (
-			<div className="flex justify-center py-8 text-faint">
-				<Spinner />
+			<div className="p-3">
+				<Skeleton variant="rows" count={4} />
 			</div>
 		);
-	else if (versions.isError)
-		body = (
-			<div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted text-sm">
-				<span className="break-words">{describeError(versions.error, t)}</span>
-				<Button
-					size="sm"
-					icon="refresh"
-					onClick={() => void versions.refetch()}
-				>
-					{t("artifacts.viewer.retry")}
-				</Button>
-			</div>
-		);
-	else
+	else if (versions.data)
 		body = (
 			<ol
 				aria-label={t("artifacts.history.title")}
@@ -269,5 +257,14 @@ export function VersionHistory({
 			</ol>
 		);
 
-	return <div data-testid="version-history">{body}</div>;
+	return (
+		<div data-testid="version-history">
+			{versions.error && (
+				<div className="p-2">
+					<LoadError query={versions} />
+				</div>
+			)}
+			{body}
+		</div>
+	);
 }

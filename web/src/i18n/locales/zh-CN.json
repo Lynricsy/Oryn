@@ -145,7 +145,9 @@
 		"save": "保存",
 		"send": "发送",
 		"submit": "提交",
-		"yes": "是"
+		"yes": "是",
+		"copyFailedTitle": "没能写入剪贴板。选中下面的内容手动复制：",
+		"copyText": "要复制的内容"
 	},
 	"crash": {
 		"title": "界面出错了",
@@ -2576,7 +2578,6 @@
 		"back": "返回全部结果",
 		"empty": "没有匹配的结果",
 		"indexing": "历史消息仍在建立索引，结果可能不全",
-		"searchFailed": "对话内容搜索失败：{{error}}",
 		"archived": "已归档",
 		"forks_one": "另有 {{count}} 个 fork",
 		"forks_other": "另有 {{count}} 个 fork",
@@ -2745,12 +2746,12 @@
 		"answer_unconfirmed": "无法确认 agent 有没有收到",
 		"attachment_withheld": "消息没有发送：里面有一张图没有包含这张图的全部打码。请移除它，或在附件条上点「查看」处理后再发",
 		"withheld_changed": "没有生效：这张图又有过新的打码，请重新看过再决定",
-		"orb_unavailable": "orb 不可用",
-		"disconnected": "未连接到服务器",
-		"timeout": "请求超时",
+		"orb_unavailable": "运行环境暂时连不上，请稍后重试",
+		"disconnected": "未连接到服务器，请等连接恢复后再试",
+		"timeout": "请求超时，请稍后重试",
 		"invalid_frame": "服务端拒绝了这次应答，请求已恢复",
-		"orbd_bad_response": "orb 返回了无效的响应",
-		"orbd_timeout": "orb 响应超时",
+		"orbd_bad_response": "运行环境的答复有误，请稍后重试",
+		"orbd_timeout": "运行环境没有及时回应，请稍后重试",
 		"profile_not_found": "这个浏览器 Profile 不存在了，可能已被删除。请重新选择。",
 		"profile_in_use": "这个浏览器 Profile 正被另一个线程使用。",
 		"profile_name_taken": "已有同名的 Profile，换个名字。",
@@ -2820,7 +2821,30 @@
 		"question_withdrawn": "协调者已经撤回这个问题",
 		"question_expired": "这个问题已过期",
 		"question_closed": "对话已归档，这个问题已关闭",
-		"secrets_unreadable": "暂时读不出保存的密钥，没法检查内容，所以先停下。恢复后重试即可，填好的内容还在。原因：{{reason}}"
+		"secrets_unreadable": "暂时读不出保存的密钥，没法检查内容，所以先停下。恢复后重试即可，填好的内容还在。原因：{{reason}}",
+		"failure": {
+			"offline": "连不上服务器，请检查网络后重试",
+			"timeout": "服务器没有及时回应，请稍后重试",
+			"busy": "服务器暂时忙，请稍后重试",
+			"storageFull": "服务器的磁盘满了，内容存不进去；请先清理服务器磁盘再重试",
+			"orbCreate": "没能创建运行环境，请检查所选的环境规格还在不在、provider 是否在线",
+			"server": "服务器出错了，请稍后重试；一直这样就查看 orynd 日志",
+			"unauthorized": "登录已失效，请重新登录",
+			"forbidden": "没有权限做这件事",
+			"notFound": "内容不存在，可能已经被删除",
+			"conflict": "和现在的状态冲突，请刷新后再试",
+			"tooLarge": "内容太大，服务器没有接收",
+			"rateLimited": "请求过于频繁，请稍后再试",
+			"rejected": "服务器没有接受这次请求，请检查填写的内容",
+			"unknown": "操作没有完成，请重试"
+		},
+		"withDetail": "{{text}}（原始信息：{{detail}}）",
+		"orb_not_ready": "运行环境还没准备好，请稍后再试",
+		"orbd_unreachable": "连不上运行环境，请稍后重试",
+		"no_orb": "这条线程现在没有可用的运行环境",
+		"agent_unavailable": "agent 没有在运行，唤醒环境后再试",
+		"archived": "线程已归档，先取消归档再操作",
+		"space_not_found": "这个 Space 已不存在，可能已经被删除"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",
@@ -4831,7 +4855,6 @@
 		"revoke": "撤回同意",
 		"revokeTitle": "撤回 AI 数据共享的同意？",
 		"revokeBody": "撤回后 App 会立即再次询问，不同意就无法继续使用；助手联网的同意也一并撤回。已配置的 AI 服务在服务器和其它客户端上照常使用，要停止向某个服务发送数据，请在服务器上移除它的配置。",
-		"retry": "重试",
 		"pushTitle": "推送通知",
 		"pushBody": "手机 App 配对后会向 Oryn 推送网关（push.oryn.best）登记这台设备：网关只保存加密的设备推送令牌，只转发端到端加密的通知，看不到内容。可以在「设置 → 通知」里关闭推送。",
 		"policyTitle": "隐私政策"
@@ -6306,7 +6329,11 @@
 			"empty": "还没有密钥。",
 			"remove": "删除 {{name}}",
 			"applyHint": "改动在重启或下次部署后生效。",
-			"restartNow": "现在重启"
+			"restartNow": "现在重启",
+			"deleteTitle": "删除 {{app}} 的密钥 {{name}}？",
+			"deleteBody": "值不会再显示，删掉后找不回来。{{app}} 下次重启后就读不到它。",
+			"deleted": "已删除 {{name}}",
+			"undo": "撤销"
 		},
 		"picker": {
 			"label": "Boxes",
@@ -6331,8 +6358,6 @@
 			"hint": "这些页面可以读取项目文件或向你的模型提问。收回后，页面下次要用时会重新询问。",
 			"empty": "还没有授权过任何 artifact",
 			"emptyHint": "artifact 页面第一次要读取项目文件或向你的模型提问时，会先征求你的同意。同意过的会列在这里。",
-			"failed": "无法加载授权列表",
-			"retry": "重试",
 			"noProject": "无项目",
 			"grantedAt": "{{when}}授权",
 			"revoke": "收回",
@@ -6492,7 +6517,6 @@
 			"imported": "导入的",
 			"deletedThread": "已删除的线程",
 			"unknownThread": "线程",
-			"failed": "读不到 Artifact 列表",
 			"empty": "还没有 Artifact",
 			"emptyHint": "让 Agent 做一份文档、幻灯片、网页或画布，做好的成品会出现在这里。",
 			"seedTile": "让 Agent 做一份{{kind}}",
@@ -7970,7 +7994,6 @@
 			"shareLoad": "读取分享",
 			"pushEnable": "开启推送",
 			"pushDisable": "关闭推送",
-			"pushList": "读取已订阅的浏览器",
 			"pushRemove": "移除订阅",
 			"channelSave": "保存渠道",
 			"channelTest": "发送测试消息",
@@ -8130,7 +8153,8 @@
 				"reason": "连接失败。",
 				"hint": "点「重试」；仍失败时更换服务器。"
 			}
-		}
+		},
+		"copyFailed": "配对码没能复制，请在浏览器里手动输入上面的码。"
 	},
 	"quick": {
 		"placeholder": "问{{who}}任何事…",
@@ -11871,7 +11895,6 @@
 		"save": "保存",
 		"saveFailed": "保存失败",
 		"notFound": "找不到这个房间",
-		"loadFailed": "房间打不开",
 		"memberCount": "{{n}} 个成员",
 		"members": "成员",
 		"membersAndSettings": "成员与设置",
@@ -11960,7 +11983,6 @@
 			"restoreFailed": "恢复失败",
 			"restoreConflict": "白板刚被更新过，版本列表已刷新，请再确认要恢复哪一版。",
 			"versionsEmpty": "还没有任何版本",
-			"loadFailed": "白板打不开",
 			"blank": "（空白）",
 			"showText": "展开 v{{n}}",
 			"hideText": "收起 v{{n}}",
@@ -12231,7 +12253,6 @@
 			"space": "Space"
 		},
 		"loading": "正在取最近的对话…",
-		"retry": "重试",
 		"importing": "正在导入…",
 		"importingPercent": "正在导入 {{percent}}%",
 		"importFailed_one": "{{count}} 个文件没有导入：{{names}}",
@@ -12528,6 +12549,13 @@
 		"deleteConfirm": "删除原来的环境？",
 		"deleteBody": "里面的文件会一起删除，无法恢复。",
 		"deleteBodyMissing": "现在找不到这个环境，无法确认里面还有什么。删除后，即使之后找到也不能取回文件。"
+	},
+	"loadState": {
+		"loading": "正在加载…",
+		"failed": "没能读取这部分内容",
+		"stale": "没能刷新，下面是上次读到的内容",
+		"retry": "重试",
+		"more": "没能读取更多"
 	},
 	"keptCode": {
 		"row": "没推送的代码",
