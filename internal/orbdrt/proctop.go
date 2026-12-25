@@ -104,7 +104,8 @@ func exeName(root string, pid int) string {
 }
 
 type procStat struct {
-	ppid         int
+	ppid, sid    int
+	state        byte // R / S / D / T / Z …
 	tty          bool
 	start, ticks uint64
 	rss          int64
@@ -147,14 +148,15 @@ func parseProcStat(data []byte) (procStat, bool) {
 		return procStat{}, false
 	}
 	ppid, e1 := strconv.Atoi(string(f[1]))
+	sid, e6 := strconv.Atoi(string(f[3]))
 	user, e2 := strconv.ParseUint(string(f[11]), 10, 64)
 	system, e3 := strconv.ParseUint(string(f[12]), 10, 64)
 	start, e4 := strconv.ParseUint(string(f[19]), 10, 64)
 	pages, e5 := strconv.ParseInt(string(f[21]), 10, 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || pages < 0 {
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil || pages < 0 {
 		return procStat{}, false
 	}
-	return procStat{ppid: ppid, tty: string(f[4]) != "0",
+	return procStat{ppid: ppid, sid: sid, state: f[0][0], tty: string(f[4]) != "0",
 		start: start, ticks: user + system, rss: pages * int64(os.Getpagesize())}, true
 }
 

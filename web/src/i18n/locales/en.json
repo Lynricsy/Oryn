@@ -1955,6 +1955,10 @@
 			"disk": "disk"
 		}
 	},
+	"orbAwake": {
+		"terminal": "A program is still running in a terminal ({{names}}), so this environment won't sleep on its own. Stop it in the terminal when you no longer need it.",
+		"short": "kept awake by {{names}} in a terminal"
+	},
 	"report": {
 		"get_context_report": "Context report",
 		"get_usage": "Usage",

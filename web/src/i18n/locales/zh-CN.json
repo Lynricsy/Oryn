@@ -1955,6 +1955,10 @@
 			"disk": "磁盘"
 		}
 	},
+	"orbAwake": {
+		"terminal": "终端里还有程序在跑（{{names}}），所以环境不会自动休眠。不需要了就在终端里结束它。",
+		"short": "终端在跑 {{names}}，不休眠"
+	},
 	"report": {
 		"get_context_report": "上下文报告",
 		"get_usage": "用量",

@@ -17080,6 +17080,8 @@ export interface components {
             nestedDocker?: boolean;
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             failureReason?: string;
+            /** @description 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略 */
+            terminals?: string[];
             kept?: components["schemas"]["OrbKept"];
             stateChangedAt: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -17985,6 +17987,8 @@ export interface components {
             resize?: components["schemas"]["OrbResize"];
             /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略 */
+            terminals?: string[];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -18665,6 +18669,8 @@ export interface components {
             netTxBytes: number;
             /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报 */
+            terminals?: string[];
         };
         /**
          * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；

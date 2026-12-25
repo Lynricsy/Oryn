@@ -17504,7 +17504,10 @@ type Orb struct {
 
 	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
 	// 给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
-	Swap      *OrbSwap   `json:"swap,omitempty"`
+	Swap *OrbSwap `json:"swap,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
+	Terminals []string   `json:"terminals,omitempty"`
 	ThreadIds []ThreadID `json:"threadIds"`
 	Type      string     `json:"type"`
 }
@@ -17949,6 +17952,9 @@ type OrbMetricSample struct {
 
 	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
 	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
+	Terminals []string `json:"terminals,omitempty"`
 
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
@@ -20533,9 +20539,12 @@ type ProviderOrbSummary struct {
 
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
-	ThreadIds      []ThreadID  `json:"threadIds"`
-	ThreadTitles   []string    `json:"threadTitles"`
-	Type           string      `json:"type"`
+
+	// Terminals 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
+	Terminals    []string   `json:"terminals,omitempty"`
+	ThreadIds    []ThreadID `json:"threadIds"`
+	ThreadTitles []string   `json:"threadTitles"`
+	Type         string     `json:"type"`
 }
 
 // ProviderOverviewItem defines model for ProviderOverviewItem.

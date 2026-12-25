@@ -41,7 +41,7 @@ Oryn 以 [Oryn Core](https://github.com/Lynricsy/oryn-core)（fork 自 [`can1357
 
 ### 冻结、唤醒与停机
 
-Agent 与用户空闲达到阈值后，orb 自动冻结（暂停容器或 vCPU），打开线程或访问受管服务时自动唤醒。冻结超时后转为停机，磁盘状态完整保留。停机的 orb 唤醒要冷启动，所以打开线程时不会自动唤醒它，只有发消息或手动唤醒才会。打开了 omp 空闲压缩（`compaction.idleEnabled`）、上下文超过阈值、且空闲压缩方法需要热缓存（`compaction.idleMethodOrder` 最前面是 `handoff` 或 `remote`）的线程，orb 会等那次压缩做完再冻结：1h 提示缓存下压缩排在缓存过期前，冻结会让它错过缓存。缺省的 `spotlight`、`shake` 不需要热缓存，在下一轮对话开始时才压缩，不推迟冻结。手动冻结不等，压缩随之跳过。
+Agent 与用户空闲达到阈值后，orb 自动冻结（暂停容器或 vCPU），打开线程或访问受管服务时自动唤醒。终端里还有程序在跑时不冻结，线程的信息面板和算力页会写明是哪个程序；只是开着终端、没有程序在跑的照常冻结。冻结超时后转为停机，磁盘状态完整保留。停机的 orb 唤醒要冷启动，所以打开线程时不会自动唤醒它，只有发消息或手动唤醒才会。打开了 omp 空闲压缩（`compaction.idleEnabled`）、上下文超过阈值、且空闲压缩方法需要热缓存（`compaction.idleMethodOrder` 最前面是 `handoff` 或 `remote`）的线程，orb 会等那次压缩做完再冻结：1h 提示缓存下压缩排在缓存过期前，冻结会让它错过缓存。缺省的 `spotlight`、`shake` 不需要热缓存，在下一轮对话开始时才压缩，不推迟冻结。手动冻结不等，压缩随之跳过。
 
 停机期间文件面板仍可浏览和预览 orb 里的文件，且不会唤醒它：docker provider 从已停止的容器里读取，firecracker provider 在用户态解析 VM 磁盘（不挂载）。需要编辑时一键唤醒。
 
