@@ -3,6 +3,7 @@
  * 头部（徽标 + 名称 + 状态一行，底下一层取自条目颜色的柔光）→ 此刻最要紧的一段话 → 事实表 / 状态条 / 最近的线程 → 页脚时间。
  *
  * 数据只读侧栏已经在用的索引与查询缓存，按 id 实时订阅；条目已不存在时不渲染。没有值的事实整行不出，不写占位。
+ * 例外是用量（`usage.tsx`）：侧栏没有这份数据，卡片弹出时才向统计接口取。
  */
 import type { TFunction } from "i18next";
 import {
@@ -57,6 +58,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { ThreadStateIcon, threadStateLabel } from "../../ui/primitives";
 import { type HoverTarget, hoverTargetOf } from "./target";
+import { ThreadUsage, WeekUsage } from "./usage";
 
 type Project = Schemas["Project"];
 
@@ -500,6 +502,10 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 							</Line>
 						),
 					},
+					{
+						label: t("hoverCard.usage"),
+						value: <ThreadUsage id={id} since={thread.createdAt} />,
+					},
 					!!thread.worktree && {
 						label: t("hoverCard.branch"),
 						value: (
@@ -772,6 +778,7 @@ function ProjectCard({ id, ...surface }: CardProps): ReactNode {
 				]}
 			/>
 			<ThreadDigest title={t("hoverCard.recent")} threads={threads} />
+			<WeekUsage title={t("hoverCard.usageWeek")} project={id} />
 		</CardFrame>
 	);
 }
@@ -830,6 +837,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 				]}
 			/>
 			<ThreadDigest title={t("hoverCard.recent")} threads={threads} />
+			<WeekUsage title={t("hoverCard.usageWeek")} space={id} />
 		</CardFrame>
 	);
 }
@@ -880,6 +888,12 @@ function ScheduleCard({ id, ...surface }: CardProps): ReactNode {
 								{" · "}
 								{t("hoverCard.runCount", { count: schedule.runCount })}
 							</span>
+						),
+					},
+					!!lastRun?.threadId && {
+						label: t("hoverCard.lastUsage"),
+						value: (
+							<ThreadUsage id={lastRun.threadId} since={lastRun.startedAt} />
 						),
 					},
 					!!project && {
@@ -939,6 +953,9 @@ function BotCard({ id, ...surface }: CardProps): ReactNode {
 			)}
 			{workers.length > 0 && (
 				<ThreadDigest title={t("hoverCard.dispatched")} threads={workers} />
+			)}
+			{main && (
+				<WeekUsage title={t("hoverCard.chatUsageWeek")} thread={main.id} />
 			)}
 		</CardFrame>
 	);
