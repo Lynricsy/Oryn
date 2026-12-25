@@ -138,7 +138,8 @@ export function SpaceDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (unavailable && !created) || !name.trim()}
+						busy={busy}
+						disabled={(unavailable && !created) || !name.trim()}
 						onClick={() => void submit().catch(() => undefined)}
 					>
 						{target ? t("common.save") : t("common.create")}

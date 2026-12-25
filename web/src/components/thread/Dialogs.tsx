@@ -273,10 +273,11 @@ function SessionTreeDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!selected || busy}
+						busy={busy}
+						disabled={!selected}
 						onClick={() => void jump()}
 					>
-						{busy ? <Spinner /> : t("tree.jump")}
+						{t("tree.jump")}
 					</Button>
 				</>
 			}
@@ -411,7 +412,7 @@ export function ForkDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						onClick={async () => {
 							setBusy(true);
 							try {
@@ -428,7 +429,7 @@ export function ForkDialog({
 							}
 						}}
 					>
-						{busy ? <Spinner /> : t("fork.submit")}
+						{t("fork.submit")}
 					</Button>
 				</>
 			}
@@ -597,14 +598,10 @@ function ReportDialog({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={q.isFetching}
+						busy={q.isFetching}
 						onClick={refetch}
 					>
-						{q.isFetching ? (
-							<Spinner size={12} />
-						) : (
-							<Icon name="refresh" size={13} />
-						)}
+						<Icon name="refresh" size={13} />
 						{t("report.refresh")}
 					</Button>
 				)
@@ -1363,7 +1360,7 @@ function GoalDialog({
 											<Button
 												size="sm"
 												icon="play"
-												disabled={busy !== null}
+												pending={busy !== null}
 												onClick={() =>
 													void act("resume", {
 														type: "set_goal",
@@ -1377,7 +1374,7 @@ function GoalDialog({
 											<Button
 												size="sm"
 												icon="pause"
-												disabled={busy !== null}
+												pending={busy !== null}
 												onClick={() =>
 													void act("pause", {
 														type: "set_goal",
@@ -1391,7 +1388,7 @@ function GoalDialog({
 										<Button
 											size="sm"
 											variant="danger"
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() => {
 												setFailure(null);
 												setConfirmDrop(true);
@@ -1445,7 +1442,8 @@ function GoalDialog({
 									<Button
 										type="submit"
 										size="sm"
-										disabled={!(parsedBudget > 0) || busy !== null}
+										pending={busy !== null}
+										disabled={!(parsedBudget > 0)}
 									>
 										{t("goal.updateBudget")}
 									</Button>
@@ -1453,7 +1451,7 @@ function GoalDialog({
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() =>
 												void act("clearBudget", {
 													type: "set_goal",
@@ -1510,7 +1508,8 @@ function GoalDialog({
 								<div className="flex flex-wrap gap-2">
 									<Button
 										variant="primary"
-										disabled={!objective.trim() || busy !== null}
+										pending={busy !== null}
+										disabled={!objective.trim()}
 										onClick={() =>
 											void act("set", {
 												type: "set_goal",
@@ -1531,7 +1530,7 @@ function GoalDialog({
 									{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
 									{!replacing && (
 										<Button
-											disabled={busy !== null}
+											pending={busy !== null}
 											onClick={() =>
 												void act(
 													"guided",
@@ -1835,7 +1834,7 @@ function AttachmentsDialog({
 										size="sm"
 										variant="danger"
 										icon="trash"
-										disabled={deleting === a.id}
+										busy={deleting === a.id}
 										onClick={async () => {
 											if (
 												!(await confirmAction({
@@ -2066,7 +2065,8 @@ export function PlanProposalDialog({
 						variant="accent"
 						icon="paperPlane"
 						className="ml-auto"
-						disabled={busy || !feedback.trim()}
+						busy={busy}
+						disabled={!feedback.trim()}
 					>
 						{t("plan.sendFeedback")}
 					</Button>
@@ -2099,7 +2099,8 @@ export function PlanProposalDialog({
 						variant="accent"
 						icon="download"
 						className="ml-auto"
-						disabled={busy || !savePath.trim()}
+						busy={busy}
+						disabled={!savePath.trim()}
 					>
 						{t("plan.option.save")}
 					</Button>
@@ -2148,7 +2149,7 @@ export function PlanProposalDialog({
 						variant="ghost"
 						icon="edit"
 						className="-ml-2.5"
-						disabled={busy}
+						pending={busy}
 						onClick={() => goto("refine")}
 					>
 						{t("plan.option.refine")}
@@ -2156,7 +2157,7 @@ export function PlanProposalDialog({
 					<Button
 						variant="ghost"
 						icon="download"
-						disabled={busy}
+						pending={busy}
 						onClick={() => goto("save")}
 					>
 						{t("plan.option.save")}
@@ -2175,14 +2176,10 @@ export function PlanProposalDialog({
 						<Button
 							variant="accent"
 							className="shrink-0 max-sm:flex-1"
-							disabled={busy}
+							busy={busy}
 							onClick={() => void submit(mode)}
 						>
-							{busy ? (
-								<Spinner size={13} />
-							) : (
-								<Icon name="play" size={14} weight="fill" aria-hidden />
-							)}
+							<Icon name="play" size={14} weight="fill" aria-hidden />
 							{t(`plan.option.${mode}`)}
 						</Button>
 					</div>

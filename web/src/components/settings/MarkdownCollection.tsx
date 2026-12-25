@@ -632,10 +632,10 @@ function EntryDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (showErrors && invalid)}
+						busy={busy}
+						disabled={showErrors && invalid}
 						onClick={() => void save()}
 					>
-						{busy && <Spinner size={12} />}
 						{creating ? t("common.create") : t("common.save")}
 					</Button>
 				</>

@@ -85,9 +85,9 @@ function SecretDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
-						{save.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>

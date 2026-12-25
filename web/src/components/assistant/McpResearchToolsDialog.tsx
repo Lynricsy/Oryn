@@ -96,13 +96,8 @@ export function McpResearchToolsDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={
-							!current ||
-							tools.isPending ||
-							patch.isPending ||
-							tooMany ||
-							tooLong
-						}
+						busy={patch.isPending}
+						disabled={!current || tooMany || tooLong}
 						onClick={save}
 					>
 						{t("common.save")}

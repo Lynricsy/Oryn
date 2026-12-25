@@ -1507,6 +1507,9 @@
 		"vibe": "vibe"
 	},
 	"queue": {
+		"reorder": "调整顺序",
+		"moveUp": "上移",
+		"moveDown": "下移",
 		"lost": "你在编辑的这条排队消息已经发出、被删除或在别处改过，你的修改没有存进去。",
 		"lostToComposer": "放进输入框",
 		"lostDiscard": "不要了",

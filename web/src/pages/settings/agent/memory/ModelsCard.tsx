@@ -278,11 +278,9 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 					)}
 					<Button
 						variant="primary"
+						busy={put.isPending}
 						disabled={
-							!dirty ||
-							draft.default.model === "" ||
-							form.conflicts.length > 0 ||
-							put.isPending
+							!dirty || draft.default.model === "" || form.conflicts.length > 0
 						}
 						onClick={save}
 					>
@@ -325,7 +323,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 							<Button
 								size="sm"
 								variant="primary"
-								disabled={confirm.isPending}
+								busy={confirm.isPending}
 								onClick={() => confirm.mutate()}
 							>
 								{t("memoryPage.models.restarted")}

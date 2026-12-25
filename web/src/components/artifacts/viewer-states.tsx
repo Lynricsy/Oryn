@@ -60,7 +60,7 @@ export function ViewerDeleted({
 				<Button
 					size="sm"
 					icon="restart"
-					disabled={restoring}
+					pending={restoring}
 					onClick={onRestore}
 				>
 					{t("artifacts.viewer.restore")}

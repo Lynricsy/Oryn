@@ -438,7 +438,7 @@ function ActionsLog(): ReactNode {
 					<div>
 						<Button
 							size="sm"
-							disabled={actions.isFetching}
+							busy={actions.isFetching}
 							onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ACTIONS))}
 						>
 							{t("automation.loadMore")}

@@ -47,7 +47,7 @@ export function StatusCard(): ReactNode {
 					box="sm"
 					size={14}
 					label={t("memoryPage.status.recheck")}
-					disabled={q.isFetching}
+					busy={q.isFetching}
 					onClick={() => void q.refetch()}
 				/>
 			}

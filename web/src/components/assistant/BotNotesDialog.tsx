@@ -76,7 +76,8 @@ export function BotNotesDialog({
 					</span>
 					<Button
 						variant="primary"
-						disabled={!dirty || over || put.isPending}
+						busy={put.isPending}
+						disabled={!dirty || over}
 						onClick={() => void save(text)}
 					>
 						{t("common.save")}

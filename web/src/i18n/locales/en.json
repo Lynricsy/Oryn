@@ -1507,6 +1507,9 @@
 		"vibe": "Vibe"
 	},
 	"queue": {
+		"reorder": "Reorder",
+		"moveUp": "Move up",
+		"moveDown": "Move down",
 		"lost": "The queued message you were editing was already sent, removed or changed elsewhere. Your edit was not saved to it.",
 		"lostToComposer": "Put in the message box",
 		"lostDiscard": "Discard",

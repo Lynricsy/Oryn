@@ -587,7 +587,7 @@ export function ScheduleDialog({
 						{!notFound && (
 							<Button
 								variant="primary"
-								disabled={q.fetching}
+								busy={q.fetching}
 								onClick={() => void q.refetch()}
 							>
 								{t("schedule.retry")}
@@ -866,7 +866,7 @@ function ScheduleForm({
 						{existing && (
 							<Button
 								variant="danger"
-								disabled={del.isPending}
+								pending={del.isPending}
 								onClick={() => void remove(existing.id)}
 							>
 								{t("common.delete")}
@@ -881,7 +881,7 @@ function ScheduleForm({
 					{existing && (
 						<Button
 							icon="play"
-							disabled={runNow.isPending}
+							pending={runNow.isPending}
 							onClick={() =>
 								void runNow.mutateAsync(existing.id).catch(() => undefined)
 							}
@@ -915,12 +915,12 @@ function ScheduleForm({
 							title={t("schedule.conflict.title")}
 						>
 							<span className="mt-1.5 flex flex-wrap gap-1.5">
-								<Button size="sm" disabled={refreshing} onClick={reload}>
+								<Button size="sm" pending={refreshing} onClick={reload}>
 									{t("schedule.conflict.reload")}
 								</Button>
 								<Button
 									size="sm"
-									disabled={refreshing || saving}
+									pending={refreshing || saving}
 									onClick={overwrite}
 								>
 									{t("schedule.conflict.overwrite")}

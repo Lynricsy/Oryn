@@ -269,7 +269,7 @@ export function McpAuthorizationBody({
 					size="sm"
 					variant="primary"
 					icon="external"
-					disabled={authorize.isPending}
+					busy={authorize.isPending}
 					onClick={start}
 				>
 					{t("mcpOAuth.card.go")}
@@ -351,6 +351,7 @@ function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
 		>
 			<TextInput
 				ref={field}
+				aria-label={req.title}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
 				data-draft-kept=""
@@ -376,6 +377,7 @@ function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 		<div className="flex flex-col gap-2">
 			<TextArea
 				rows={8}
+				aria-label={req.title}
 				ref={field}
 				data-draft-kept=""
 				value={value}
@@ -680,7 +682,7 @@ export function UiRequestCard({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={sending}
+							pending={sending}
 							onClick={() =>
 								answer({
 									type: "extension_ui_response",

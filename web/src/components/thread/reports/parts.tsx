@@ -35,7 +35,7 @@ export function ReportError({
 			role="alert"
 			title={title}
 			actions={
-				<Button size="sm" icon="refresh" disabled={retrying} onClick={onRetry}>
+				<Button size="sm" icon="refresh" pending={retrying} onClick={onRetry}>
 					{t("report.retry")}
 				</Button>
 			}
@@ -165,16 +165,15 @@ export function ConfirmStrip({
 		>
 			<p className="min-w-0 flex-1 text-muted text-xs">{body}</p>
 			<div className="flex shrink-0 justify-end gap-2">
-				<Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+				<Button size="sm" variant="ghost" pending={busy} onClick={onCancel}>
 					{cancelLabel}
 				</Button>
 				<Button
 					size="sm"
 					variant={danger ? "danger" : "secondary"}
-					disabled={busy}
+					pending={busy}
 					onClick={onConfirm}
 				>
-					{busy && <Spinner size={12} />}
 					{confirmLabel}
 				</Button>
 			</div>

@@ -42,7 +42,7 @@ export function EnvFileDialog({
 						<Button
 							variant={regenerate ? "danger" : "primary"}
 							icon="key"
-							disabled={gen.isPending}
+							busy={gen.isPending}
 							onClick={() => gen.mutate()}
 						>
 							{regenerate

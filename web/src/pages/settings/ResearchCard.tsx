@@ -220,7 +220,7 @@ function ResearchBody({
 								<Button
 									size="sm"
 									variant="ghost"
-									disabled={busy}
+									pending={busy}
 									onClick={() => save({ model: null, thinkingLevel: null })}
 								>
 									{t("settings.research.modelReset")}
@@ -230,7 +230,7 @@ function ResearchBody({
 								<Button
 									size="sm"
 									aria-expanded={picking}
-									disabled={busy}
+									pending={busy}
 									onClick={() => setPicking((v) => !v)}
 								>
 									{t("settings.research.modelChange")}
@@ -339,7 +339,8 @@ function ResearchBody({
 						</span>
 						<Button
 							size="sm"
-							disabled={prefs === null || prefsOver || busy}
+							pending={busy}
+							disabled={prefs === null || prefsOver}
 							onClick={() =>
 								save({ preferences: prefsText }, () =>
 									setPrefs(clearSent<string | null>(prefsText, null)),

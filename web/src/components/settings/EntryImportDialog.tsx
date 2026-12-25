@@ -216,10 +216,10 @@ export function EntryImportDialog({
 					</Button>
 					<Button
 						variant="primary"
+						busy={busy}
 						disabled={!canImport}
 						onClick={() => void submit()}
 					>
-						{busy && <Spinner size={12} />}
 						{t("agentPages.import.submit")}
 					</Button>
 				</>
@@ -241,7 +241,8 @@ export function EntryImportDialog({
 						<Button
 							size="sm"
 							icon="folderOpen"
-							disabled={busy || reading}
+							pending={busy}
+							disabled={reading}
 							onClick={pickers.pickFolder}
 						>
 							{t("agentPages.import.pickFolder")}
@@ -249,7 +250,8 @@ export function EntryImportDialog({
 						<Button
 							size="sm"
 							icon="archive"
-							disabled={busy || reading}
+							pending={busy}
+							disabled={reading}
 							onClick={zip.pickZip}
 						>
 							{t("agentPages.import.pickZip")}
@@ -305,7 +307,7 @@ export function EntryImportDialog({
 									<ErrorText error={files.error} />
 									<Button
 										size="sm"
-										disabled={files.isFetching}
+										busy={files.isFetching}
 										onClick={() => void files.refetch()}
 									>
 										{t("agentPages.import.listRetry")}

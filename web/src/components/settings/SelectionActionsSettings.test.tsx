@@ -199,10 +199,10 @@ describe("SelectionActionsSettings", () => {
 		};
 		mount();
 		await waitFor(() => expect(rows()).toHaveLength(12));
-		expect(
-			(screen.getByRole("button", { name: "添加动作" }) as HTMLButtonElement)
-				.disabled,
-		).toBe(true);
+		expect(screen.getByRole("button", { name: "添加动作" })).toHaveAttribute(
+			"aria-disabled",
+			"true",
+		);
 		expect(screen.getByText("最多 12 个")).toBeTruthy();
 	});
 });

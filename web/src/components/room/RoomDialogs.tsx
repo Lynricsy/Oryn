@@ -192,7 +192,8 @@ export function CreateRoomDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || create.isPending}
+						busy={create.isPending}
+						disabled={!valid}
 						onClick={submit}
 					>
 						{t("rooms.create")}
@@ -282,7 +283,8 @@ export function RoomMembersDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || !changed || put.isPending}
+						busy={put.isPending}
+						disabled={!valid || !changed}
 						onClick={() =>
 							put.mutate(picked, {
 								onSuccess: close,
@@ -353,7 +355,8 @@ export function RoomRenameDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || update.isPending}
+						busy={update.isPending}
+						disabled={!valid}
 						onClick={submit}
 					>
 						{t("rooms.save")}

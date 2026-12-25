@@ -108,7 +108,7 @@ export function Option({
 			onClick={onClick}
 			disabled={disabled}
 			aria-disabled={disabled || undefined}
-			className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 ${disabled ? "opacity-50" : "hover:bg-hover"} ${selected ? "bg-hover text-fg" : "text-fg"}`}
+			className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 pointer-coarse:min-h-11 ${disabled ? "opacity-50" : "hover:bg-hover"} ${selected ? "bg-hover text-fg" : "text-fg"}`}
 		>
 			{leading && (
 				<span

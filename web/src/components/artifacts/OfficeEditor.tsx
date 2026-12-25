@@ -394,7 +394,7 @@ function LiveEditor({
 					variant="primary"
 					icon="check"
 					data-testid="office-editor-done"
-					disabled={saving}
+					busy={saving}
 					onClick={() => void finish()}
 				>
 					{saving ? t("artifacts.office.saving") : t("artifacts.office.done")}

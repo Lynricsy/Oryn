@@ -19,6 +19,8 @@
 	--active: oklch(0.91 0.01 var(--tint-h));
 	--line: oklch(0.905 0.008 var(--tint-h));
 	--line-strong: oklch(0.84 0.01 var(--tint-h));
+	/* 开关、复选框、单选框没选中时的边界：对纸面与桌面底色 ≥ 3:1（分隔线仍用上面两档） */
+	--control-line: oklch(0.62 0.012 var(--tint-h));
 	--text: oklch(0.21 0.015 var(--tint-h));
 	--text-muted: oklch(0.42 0.015 var(--tint-h));
 	--text-faint: oklch(0.49 0.012 var(--tint-h));
@@ -42,7 +44,7 @@
 	/* persistent（长时自主）思考档位的专属色：主色紫、副色青，只给档位图形与选中特效 */
 	--persist: oklch(0.55 0.2 295);
 	--persist-2: oklch(0.66 0.13 215);
-	--ring: color-mix(in oklab, var(--brand) 60%, transparent);
+	--ring: color-mix(in oklab, var(--brand) 80%, transparent);
 	--glass: color-mix(in oklab, var(--panel) 58%, transparent);
 	--glass-line: color-mix(in oklab, var(--text) 10%, transparent);
 	--glass-hi: oklch(1 0 0 / 0.5);
@@ -54,10 +56,12 @@
 	--syn-number: oklch(0.5 0.15 55);
 	--syn-title: oklch(0.47 0.14 250);
 	--syn-type: oklch(0.52 0.1 200);
-	/* accent / 成功 / 警告色作为文字落在浅底上时混入正文色，保证 4.5:1 */
+	/* 彩色文字（`text-ok` 等工具类取这组）混入正文色：落在纸面、桌面底色和同色淡底上都 ≥ 4.5:1 */
 	--accent-ink: color-mix(in oklab, var(--brand) 80%, var(--text));
-	--good-ink: color-mix(in oklab, var(--good) 82%, var(--text));
-	--caution-ink: color-mix(in oklab, var(--caution) 70%, var(--text));
+	--good-ink: color-mix(in oklab, var(--good) 78%, var(--text));
+	--caution-ink: color-mix(in oklab, var(--caution) 65%, var(--text));
+	--bad-ink: color-mix(in oklab, var(--bad) 85%, var(--text));
+	--frost-ink: color-mix(in oklab, var(--frost) 65%, var(--text));
 	/* 工具类别色：只给工具图标方块，低彩度，不表达「需要你」 */
 	--cat-read: oklch(0.53 0.13 255);
 	--cat-edit: oklch(0.56 0.12 72);
@@ -136,6 +140,7 @@
 	--active: oklch(0.29 0.015 var(--tint-h));
 	--line: oklch(0.28 0.012 var(--tint-h));
 	--line-strong: oklch(0.36 0.014 var(--tint-h));
+	--control-line: oklch(0.52 0.014 var(--tint-h));
 	--text: oklch(0.94 0.006 var(--tint-h));
 	--text-muted: oklch(0.74 0.012 var(--tint-h));
 	--text-faint: oklch(0.63 0.012 var(--tint-h));
@@ -166,6 +171,8 @@
 	--accent-ink: var(--brand);
 	--good-ink: var(--good);
 	--caution-ink: var(--caution);
+	--bad-ink: var(--bad);
+	--frost-ink: var(--frost);
 	--cat-read: oklch(0.78 0.1 255);
 	--cat-edit: oklch(0.82 0.12 80);
 	--cat-exec: oklch(0.76 0.15 152);

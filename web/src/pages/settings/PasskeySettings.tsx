@@ -113,7 +113,8 @@ function RenameDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={op.busy || !trimmed || trimmed === passkey.name}
+						busy={op.busy}
+						disabled={!trimmed || trimmed === passkey.name}
 						onClick={() => void submit()}
 					>
 						{t("common.save")}
@@ -160,10 +161,10 @@ function AddDialog({ onClose }: { onClose: () => void }) {
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={op.busy}
+						busy={op.busy}
 						onClick={() => void submit()}
 					>
-						{op.busy ? <Spinner /> : t("account.passkeys.add")}
+						{t("account.passkeys.add")}
 					</Button>
 				</>
 			}
@@ -225,7 +226,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 					<Button
 						size="sm"
 						icon="plus"
-						disabled={op.busy || list.isPending}
+						pending={op.busy || list.isPending}
 						onClick={onAdd}
 					>
 						{t("account.passkeys.add")}
@@ -286,7 +287,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 										box="sm"
 										size={14}
 										label={t("account.passkeys.rename", { name: pk.name })}
-										disabled={op.busy}
+										pending={op.busy}
 										onClick={() => setRenaming(pk)}
 									/>
 									{deletable && (
@@ -295,7 +296,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 											box="sm"
 											size={14}
 											label={t("account.passkeys.delete", { name: pk.name })}
-											disabled={op.busy}
+											pending={op.busy}
 											onClick={() => void onDelete(pk)}
 										/>
 									)}
@@ -377,9 +378,10 @@ function PasswordEnrollDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={op.busy || !form.valid}
+						busy={op.busy}
+						disabled={!form.valid}
 					>
-						{op.busy ? <Spinner /> : t("account.password.finish")}
+						{t("account.password.finish")}
 					</Button>
 				</>
 			}
@@ -444,19 +446,19 @@ function PasswordGroup({ account }: { account: Account }) {
 					trailing={
 						!canVerify ? undefined : enabled ? (
 							<div className="flex gap-2">
-								<Button size="sm" disabled={op.busy} onClick={onEnroll}>
+								<Button size="sm" pending={op.busy} onClick={onEnroll}>
 									{t("account.password.reset")}
 								</Button>
 								<Button
 									size="sm"
-									disabled={op.busy}
+									pending={op.busy}
 									onClick={() => void onDisable()}
 								>
 									{t("account.password.disable")}
 								</Button>
 							</div>
 						) : (
-							<Button size="sm" disabled={op.busy} onClick={onEnroll}>
+							<Button size="sm" pending={op.busy} onClick={onEnroll}>
 								{t("account.password.setup")}
 							</Button>
 						)
@@ -585,7 +587,7 @@ function RecoveryGroup({ account }: { account: Account }) {
 								account.canVerify ? (
 									<Button
 										size="sm"
-										disabled={op.busy}
+										pending={op.busy}
 										onClick={() => void onRegenerate()}
 									>
 										{t("account.recovery.regenerate")}

@@ -400,7 +400,7 @@ function DeviceCard() {
 								trailing={
 									<Button
 										size="sm"
-										disabled={remove.isPending}
+										pending={remove.isPending}
 										onClick={() => remove.mutate(s.id)}
 									>
 										{t("notifySettings.device.remove")}
@@ -557,7 +557,8 @@ function ChannelDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || busy}
+						busy={busy}
+						disabled={!valid}
 					>
 						{editing ? t("common.save") : t("common.create")}
 					</Button>
@@ -971,7 +972,7 @@ function ChannelRow({
 					<Reveal>
 						<Button
 							size="sm"
-							disabled={test.isPending}
+							pending={test.isPending}
 							onClick={() => void runTest()}
 						>
 							{t("notifySettings.test")}
@@ -1322,7 +1323,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => save({ model: null, thinkingLevel: null })}
 									>
 										{t("notifySettings.summary.modelReset")}
@@ -1332,7 +1333,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										aria-expanded={picking}
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => setPicking((v) => !v)}
 									>
 										{t("notifySettings.summary.modelChange")}

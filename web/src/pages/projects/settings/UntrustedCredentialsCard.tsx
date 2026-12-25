@@ -135,7 +135,8 @@ export function UntrustedCredentialsCard({
 				<div className="flex gap-2">
 					<Button
 						variant="primary"
-						disabled={draft === null || save.busy}
+						busy={save.busy}
+						disabled={draft === null}
 						onClick={() =>
 							void save.run(async () => {
 								const body = options.filter((c) => chosen.has(keyOf(c)));

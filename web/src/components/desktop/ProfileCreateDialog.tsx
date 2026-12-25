@@ -6,13 +6,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { useCreateBrowserProfile } from "../../api/queries";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, TextInput } from "../ui/primitives";
 import { FormField } from "../ui/workbench";
 import {
 	ProfileAvatar,
@@ -74,9 +68,9 @@ export function ProfileCreateDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || create.isPending}
+						busy={create.isPending}
+						disabled={!valid}
 					>
-						{create.isPending && <Spinner size={13} />}
 						{t("common.create")}
 					</Button>
 				</>

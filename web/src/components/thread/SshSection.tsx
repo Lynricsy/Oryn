@@ -123,7 +123,7 @@ function ManagedSsh({ threadId }: { threadId: string }): ReactNode {
 											icon="play"
 											size={13}
 											box="xs"
-											disabled={test.isPending && test.variables === host.id}
+											busy={test.isPending && test.variables === host.id}
 											label={t("sshPanel.test", { name: host.name })}
 											onClick={() => test.mutate(host.id)}
 										/>
@@ -239,7 +239,8 @@ function RunnerHostDialog({
 						variant="primary"
 						type="submit"
 						form="ssh-runner-form"
-						disabled={!form.name.trim() || !form.host.trim() || save.isPending}
+						busy={save.isPending}
+						disabled={!form.name.trim() || !form.host.trim()}
 					>
 						{t("common.save")}
 					</Button>
@@ -441,7 +442,7 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 												icon="play"
 												size={13}
 												box="xs"
-												disabled={test.isPending && test.variables === h}
+												busy={test.isPending && test.variables === h}
 												label={t("sshPanel.test", { name: h.name })}
 												onClick={() => test.mutate(h)}
 											/>
@@ -458,7 +459,7 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 														icon="trash"
 														size={13}
 														box="xs"
-														disabled={remove.isPending}
+														pending={remove.isPending}
 														label={t("sshPanel.runner.delete", {
 															name: h.name,
 														})}

@@ -11,7 +11,7 @@ import { deleteOrb, resumeOrb } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { FileBrowser } from "../files/FileBrowser";
-import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
+import { Button, Dialog, ErrorText } from "../ui/primitives";
 import { MissingReason } from "./EnvBanner";
 import { confirmDeleteKept, useKeptOrbs } from "./kept-orbs";
 
@@ -63,10 +63,9 @@ function KeptOrb({ orb }: { orb: Orb }) {
 				{orb.missing || looking ? (
 					<Button
 						size="sm"
-						disabled={busy}
+						busy={busy || looking}
 						onClick={() => void run(() => resumeOrb(orb.id))}
 					>
-						{busy || looking ? <Spinner size={12} /> : null}
 						{t("keptOrb.lookAgain")}
 					</Button>
 				) : (
@@ -82,7 +81,7 @@ function KeptOrb({ orb }: { orb: Orb }) {
 				<Button
 					size="sm"
 					variant="ghost"
-					disabled={busy}
+					pending={busy}
 					onClick={async () => {
 						if (await confirmDeleteKept(orb, t))
 							await run(() => deleteOrb(orb.id));

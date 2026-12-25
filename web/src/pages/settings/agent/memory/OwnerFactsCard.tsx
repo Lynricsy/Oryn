@@ -170,7 +170,7 @@ function FactRow({ fact: f }: { fact: OwnerMemoryFact }): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={set.isPending}
+							pending={set.isPending}
 							onClick={() =>
 								set.mutate({ factId: f.id, body: { state: "valid" } })
 							}
@@ -246,7 +246,7 @@ function FactRow({ fact: f }: { fact: OwnerMemoryFact }): ReactNode {
 							type="submit"
 							size="sm"
 							variant="danger"
-							disabled={set.isPending}
+							pending={set.isPending}
 						>
 							{t("memoryPage.owner.facts.invalidateConfirm")}
 						</Button>

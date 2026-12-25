@@ -229,7 +229,7 @@ function FileRow({
 				{onToArtifact && (
 					<IconButton
 						icon="fileText"
-						disabled={busy}
+						pending={busy}
 						label={t("files.actions.toArtifact")}
 						onClick={onToArtifact}
 					/>
@@ -237,13 +237,13 @@ function FileRow({
 				<IconButton
 					icon="share"
 					active={shared}
-					disabled={busy}
+					pending={busy}
 					label={t(shared ? "library.makeConversation" : "library.makeShared")}
 					onClick={onToggleShared}
 				/>
 				<IconButton
 					icon="trash"
-					disabled={busy}
+					pending={busy}
 					label={t("library.delete")}
 					className="hover:text-err"
 					onClick={onDelete}

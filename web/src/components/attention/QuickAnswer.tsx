@@ -16,7 +16,7 @@ import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
+import { Button, ErrorText } from "../ui/primitives";
 
 export interface QuickAnswerState {
 	/** 正在提交的选项 */
@@ -160,10 +160,10 @@ export function QuickAnswerBody({
 					<Button
 						key={o.i}
 						variant={o.role === "yes" ? "accent" : "secondary"}
+						busy={busy === o.i}
 						disabled={busy !== null}
 						onClick={() => void pick(o.i)}
 					>
-						{busy === o.i && <Spinner size={13} />}
 						{hotkeys && busy !== o.i && (
 							<kbd
 								aria-hidden

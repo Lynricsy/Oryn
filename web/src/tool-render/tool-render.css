@@ -1716,7 +1716,7 @@
 
 .tv-ws-label-n {
 	font-weight: 500;
-	color: var(--tv-ghost);
+	color: var(--tv-faint);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -2564,7 +2564,7 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	flex: none;
 	font-family: var(--tv-mono);
 	font-size: 11px;
-	color: var(--tv-ghost);
+	color: var(--tv-faint);
 }
 
 .tv-nb-event-text {
@@ -3108,7 +3108,7 @@ button.tv-term-row:hover {
 }
 
 .tv-dbg-bytes {
-	color: var(--tv-ghost);
+	color: var(--tv-faint);
 }
 
 .tv-dbg-ins {
@@ -3431,7 +3431,7 @@ button.tv-term-row:hover {
 	padding: 0 8px 0 12px;
 	border-right: 1px solid var(--tv-border);
 	text-align: right;
-	color: var(--tv-ghost);
+	color: var(--tv-faint);
 	font-variant-numeric: tabular-nums;
 	user-select: none;
 }
@@ -4672,7 +4672,7 @@ button.tv-term-row:hover {
 	margin-left: auto;
 	font-family: var(--tv-mono);
 	font-size: 10.5px;
-	color: var(--tv-ghost);
+	color: var(--tv-faint);
 }
 
 .tv-mem-asof {

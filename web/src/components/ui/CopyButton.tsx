@@ -22,7 +22,7 @@ export function CopyButton({
 		<button
 			type="button"
 			data-testid={testId}
-			className={`inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs transition-colors duration-150 hover:bg-hover ${done ? "text-ok" : "text-faint hover:text-fg"}`}
+			className={`tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs transition-colors duration-150 hover:bg-hover ${done ? "text-ok" : "text-faint hover:text-fg"}`}
 			onClick={() => {
 				void navigator.clipboard?.writeText(text).then(() => {
 					setDone(true);
