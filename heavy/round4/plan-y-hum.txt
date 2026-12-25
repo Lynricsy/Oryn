@@ -1,0 +1,4 @@
+m1 typeon desktop 30 human busy
+m1 typeon touch 15 human busy
+m1 typeon desktop 15 human park
+m1 typeon desktop 10 human idle

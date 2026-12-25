@@ -1,0 +1,6 @@
+m1 entry desktop 2 hook TERM
+m1 entry touch 2 hook KILL
+m1 entry desktop 2 hookn TERM
+m1 entry touch 2 hookn KILL
+m1 entry desktop 2 pat TERM
+m1 entry touch 2 pat KILL
