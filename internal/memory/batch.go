@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -14,7 +15,8 @@ import (
 // 陆续发请求，而这时按「正在跑哪些任务」已经认不出它们。所以：
 //   - 网关从此每份 document 提交一个任务（见 gateway.go 的 retain）；
 //   - 旧的多条任务从第一个请求起就拦住，长期推迟，永远走不到抽取之后的嵌入与整理；内容留着，不会丢；
-//   - 还有这样的任务时，抽取请求必须能对上某个正在跑的单份任务的原文才放行，对不上的一律推迟。不靠等待多久来判断。
+//   - 还有这样的任务、或有内容不能外发时，抽取请求必须能对上某个正在跑的单份任务、或 orynd 正在写的全局记忆的原文才放行，
+//     对不上的一律推迟。不靠等待多久来判断。
 
 const (
 	// batchHoldSeconds 是旧的多条任务每次推迟的时长。
@@ -91,16 +93,28 @@ func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, b
 			continue
 		}
 		for _, it := range op.Payload.Contents {
-			text, all := letters(it.Content), true
-			for _, p := range parts {
-				all = all && strings.Contains(text, p)
-			}
-			if all {
+			if contains(it.Content, parts) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// fromGlobal 报告抽取请求是否来自 orynd 正在写的一条全局记忆。
+func (s *Service) fromGlobal(body []byte) (found bool) {
+	parts := extracted(userText(body))
+	s.globals.Range(func(k, _ any) bool {
+		found = len(parts) > 0 && contains(*k.(*string), parts)
+		return !found
+	})
+	return found
+}
+
+// contains 报告 content 里有没有全部 parts（见 extracted）。
+func contains(content string, parts []string) bool {
+	text := letters(content)
+	return !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(text, p) })
 }
 
 // extracted 取出抽取请求里来自 document 的各段文字：这一块，以及前后相邻块的片段。格式不符时返回 nil。

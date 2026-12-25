@@ -291,3 +291,31 @@ func TestOwnerMemoryExplicit(t *testing.T) {
 	_, err = e.svc.UpdateExplicit(ctx, created.ID, "x")
 	assert.Equal(t, 404, memErr(t, err).Status)
 }
+
+// 按来源遗忘工作线程之后，它已有的、以后的副本都不会把遗忘前的对话写回助手记忆；工程记忆不受影响，别的线程照常。
+func TestForgetWorkSourceCoversForks(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	fork := func(id string) {
+		e.thread(t, id, "work", "idle", 2, time.Hour)
+		_, err := e.st.DB.Exec(`UPDATE threads SET parent_thread_id = 'src', forked_from_entry_id = 'x', image_scope = 'src' WHERE id = ?`, id)
+		require.NoError(t, err)
+		require.NoError(t, e.st.Q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: "src", Fork: id}))
+	}
+	e.thread(t, "src", "work", "idle", 2, time.Hour)
+	require.Equal(t, 1, e.scan(t))
+	fork("before")
+	_, err := e.svc.ForgetSource(ctx, "src")
+	require.NoError(t, err)
+	fork("after")
+	n := e.retainCount()
+	e.turns(t, "src", 2, 1)
+	e.touch(t, "src", time.Hour)
+	e.thread(t, "other", "work", "idle", 1, time.Hour)
+	assert.Equal(t, 1, e.scan(t))
+	assert.Equal(t, []string{"thread:other:0"}, e.docsSince(n))
+	off, err := e.st.Q.IsThreadForgotten(ctx, "src")
+	require.NoError(t, err)
+	assert.False(t, off, "工程记忆照常")
+}

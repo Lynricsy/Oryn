@@ -33,7 +33,8 @@ type admFake struct {
 
 	mu      sync.Mutex
 	key     string
-	failDel bool // DELETE 一律 500
+	failDel bool   // DELETE 一律 500
+	failDoc string // 只有这个 document 删不掉
 	// failRefresh 非 0 时 mental model 的 refresh 返回这个状态
 	failRefresh int
 	reflects    []map[string]any
@@ -201,7 +202,7 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 		id := strings.TrimPrefix(rel, "/documents/")
 		d, ok := f.docs[id]
 		switch {
-		case r.Method == http.MethodDelete && f.failDel:
+		case r.Method == http.MethodDelete && (f.failDel || f.failDoc != "" && strings.HasSuffix(r.URL.Path, "/"+f.failDoc)):
 			writeJSONTo(w, 500, map[string]string{"detail": "db down"})
 		case !ok:
 			writeJSONTo(w, 404, map[string]string{"detail": "Document not found"})

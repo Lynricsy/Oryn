@@ -2900,6 +2900,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `PUT` bank 根：丢弃请求体，直接返回 200 `{}`，不转发。
   - `POST …/memories`：
     - 项目线程：每个 item 的 `tags` 强制为 `[project:<P>]`，并把 `document_id` 和线程登记进 `memory_documents`。
+    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，与同一线程的普通排除项一起写入、一起取消，不列给页面；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
     - 不带 `tags` 的写入（Core 的 `scope:"global"`），以及无项目线程的所有写入：存进候选队列 `memory_candidates`，不转发，返回 2xx。Core 收到非 2xx 时会持续重试，所以必须返回 2xx。
   - `POST …/memories/recall`、`POST …/reflect`：项目线程强制 `tags=[project:<P>, oryn:global]`，无项目线程强制 `tags=[oryn:global]`，两者的 `tags_match` 都按附录 A 的结论设置。
   - mental model：
@@ -2940,7 +2941,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
 - 用量：`usage`
-- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`
+- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`（忘掉线程：先记标记再删，没有 document 也记）
 - 候选：`candidates`、`candidates/{candidateId}`、`candidates/{candidateId}/approve`
 - 全局记忆：`global`、`global/{documentId}`
 - mental model：`mental-models`、`mental-models/{modelId}/refresh`

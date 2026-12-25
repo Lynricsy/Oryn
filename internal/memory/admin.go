@@ -440,6 +440,7 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 
 // DeleteDocument 删除一个 document（连同派生记忆），并让它所在范围的 mental model 在全量刷新前对 orb 隐藏（R19）。
 // 归属先查 memory_documents，查不到再看 Hindsight 里的标签；两边都没有时 404。标记失败时不删除。
+// 删的是线程的会话本身时等于忘掉这个线程：先记下不再写入（见 forget.go），再删。
 func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	c, err := s.admin(ctx)
 	if err != nil {
@@ -481,6 +482,12 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 		return err
 	}
 	already := slices.ContainsFunc(tombs, func(t db.MemoryTombstone) bool { return t.DocumentID == docID })
+	var marked []string
+	if isConversation(row) {
+		if marked, err = s.forgetThread(ctx, *row.ThreadID); err != nil {
+			return err
+		}
+	}
 	if err := s.tombstone(ctx, target, errToDelete); err != nil {
 		return err
 	}
@@ -491,13 +498,17 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	s.releaseStale(ctx, marks)
 	if err != nil {
 		// 如实报失败，不在主人以为没删的时候继续删；之前就答应会删的（忘掉线程等）留着接着删
-		var terr error
 		if already {
-			terr = s.tombstone(ctx, target, err)
-		} else {
-			terr = s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), docID)
+			if terr := s.tombstone(ctx, target, err); terr != nil {
+				return terr
+			}
+			return errUpstream("还在删，会自动重试。这次删除", err)
 		}
-		if terr != nil {
+		if terr := s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), docID); terr != nil {
+			return terr
+		}
+		// 这次彻底不删了：把刚记的也撤掉，之前就有的留着
+		if terr := s.unmark(ctx, marked); terr != nil {
 			return terr
 		}
 		return errUpstream("删除记忆", err)
@@ -516,8 +527,12 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 }
 
 // ForgetThread 删除该线程写入的全部 document（memory_documents 里记到这个线程的），其它线程的不动（R19）。
-// 删除失败的进入重试队列计入 pending；受影响项目的 mental model 在全量刷新前对 orb 隐藏。
+// 删除失败的进入重试队列计入 pending；受影响项目的 mental model 在全量刷新前对 orb 隐藏。先记下线程与副本不再写入（见
+// forget.go），没有 document 的线程也记；副本已写入的不删。
 func (s *Service) ForgetThread(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
+	if _, err := s.forgetThread(ctx, threadID); err != nil {
+		return apigen.MemoryForgetResult{}, err
+	}
 	rows, err := s.cfg.Q.ListMemoryDocumentsByThread(ctx, &threadID)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
@@ -668,7 +683,9 @@ func (s *Service) writeGlobal(ctx context.Context, docID, content string, contex
 		// 改写结束（成功或失败）才释放 hold；defer 兜底
 		defer s.releaseStale(ctx, marks)
 	}
+	s.globals.Store(&content, nil)
 	rerr := c.retainGlobal(ctx, docID, content, context_)
+	s.globals.Delete(&content)
 	s.releaseStale(ctx, marks)
 	if rerr != nil {
 		return apigen.MemoryDocument{}, errUpstream("写入全局记忆", rerr)

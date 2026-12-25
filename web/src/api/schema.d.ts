@@ -8645,7 +8645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按线程遗忘：删除该线程写入的全部 document */
+        /** 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复） */
         post: operations["forgetMemoryThread"];
         delete?: never;
         options?: never;

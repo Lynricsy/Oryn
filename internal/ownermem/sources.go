@@ -42,7 +42,8 @@ func (s *Service) Sources(ctx context.Context, p apigen.ListOwnerMemorySourcesPa
 // ForgetSource 按来源遗忘：删除它写入的全部 document。之后有新内容时仍会再写入（除非设了排除），
 // 所以记下当前线程版本、块数 0，而不是删掉来源记录（否则下一轮扫描会把旧内容原样写回）。删除与记下版本都在
 // 来源的门内完成：等门的写入拿到门后看到版本已是当前的，就不会把旧内容写回。进度里另记遗忘水位（线程已分配的
-// 最大 seq 之后）：之后有新消息时只写水位之后的条目，遗忘前的原文不会随新消息整条写回。
+// 最大 seq 之后）：之后有新消息时只写水位之后的条目，遗忘前的原文不会随新消息整条写回。工作线程可以复制，副本带着遗忘前的原文、
+// 却没有这个水位，所以工作线程连同副本一起设为排除。
 func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
 	if errors.Is(err, errNoRows) {
@@ -54,6 +55,11 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	b, err := s.bank(ctx)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
+	}
+	if src.Kind == string(apigen.OwnerMemorySourceThread) {
+		if _, err := s.cfg.Memory.ExcludeThread(ctx, threadID); err != nil {
+			return apigen.MemoryForgetResult{}, err
+		}
 	}
 	_, release := s.lockSource(threadID, true)
 	defer release()

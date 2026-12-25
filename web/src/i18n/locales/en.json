@@ -3636,7 +3636,7 @@
 			"noHits": "Nothing relevant was recalled.",
 			"global": "Global",
 			"forgotten": "Deleted {{n}} documents.",
-			"forgetPending": "{{n}} more failed and were queued for retry.",
+			"forgetPending": "{{n}} more are still being deleted and will be retried; this thread is no longer recorded.",
 			"empty": "This project has no memories yet.",
 			"pageEmpty": "Nothing more on this page.",
 			"range": "{{from}}–{{to}}",
@@ -3644,8 +3644,11 @@
 			"next": "Next",
 			"thread": "Source thread",
 			"updated": "updated {{when}}",
-			"forget": "Forget thread",
-			"forgetConfirm": "Delete all of this thread's memories",
+			"forget": "Forget in memory",
+			"forgetConfirm": "Forget and stop recording",
+			"forgetTitle": "Forget this thread in memory?",
+			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
+			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Global assistant → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
 		"global": {
@@ -3918,12 +3921,12 @@
 			},
 			"sources": {
 				"title": "Sources",
-				"hint": "Assistant conversations and work threads that were written (or failed and are waiting to retry), most recent first. Forgetting a source deletes every document it wrote; new content will be written again unless it's excluded.",
+				"hint": "Assistant conversations and work threads that were written (or failed and are waiting to retry), most recent first. Forgetting a source deletes every document it wrote. New content in an assistant conversation will be written again unless it's excluded; a work thread and its forks are excluded from assistant memory, while project memory is unaffected.",
 				"forgotten": "Deleted {{n}} documents.",
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -3938,7 +3941,7 @@
 			},
 			"exclusions": {
 				"title": "Exclusions",
-				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu.",
+				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, and also stay out of project memory; removing one restores both memories and writes its whole earlier conversation again (a running agent starts writing after a restart). This applies to that thread only: remove its forks separately.",
 				"empty": "No exclusions.",
 				"project": "Project to exclude",
 				"pickProject": "Pick a project…",

@@ -31874,7 +31874,7 @@ type ServerInterface interface {
 	// GetMemoryStatus Hindsight 的连接状态、版本与记忆数（实时探测，最多 10 秒）
 	// (GET /api/v1/memory/status)
 	GetMemoryStatus(w http.ResponseWriter, r *http.Request)
-	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+	// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 	// (POST /api/v1/memory/threads/{id}/forget)
 	ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
@@ -34685,7 +34685,7 @@ func (_ Unimplemented) GetMemoryStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 // (POST /api/v1/memory/threads/{id}/forget)
 func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

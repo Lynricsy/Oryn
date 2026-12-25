@@ -205,3 +205,41 @@ func TestForkRevokesBothCopies(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{src.scope + "/" + attID("a"), fork.scope + "/" + attID("a")}, dirs)
 }
+
+// 不再进记忆的线程，复制出来的也不进：标记在建副本的同一次提交里抄好，副本再复制、来源删掉之后仍然有效。没有标记的副本照常。
+func TestForkInheritsMemoryExclusion(t *testing.T) {
+	src := newFixture(t, Config{}).scene()
+	src.upload("a", "a.png")
+	src.chat("m1", []string{"A"}, []string{attID("a")})
+	plain := src.fork("m1")
+	mark := func(target string) {
+		require.NoError(t, src.st.Q.InsertOwnerMemoryExclusion(src.ctx, db.InsertOwnerMemoryExclusionParams{Kind: "thread", TargetID: target, CreatedAt: 1}))
+	}
+	marks := func(id string) (assistant, project bool) {
+		rows, err := src.st.Q.ListOwnerMemoryExclusions(src.ctx)
+		require.NoError(t, err)
+		for _, r := range rows {
+			assistant = assistant || r.TargetID == id
+		}
+		project, err = src.st.Q.IsThreadForgotten(src.ctx, id)
+		require.NoError(t, err)
+		return assistant, project
+	}
+	mark(src.scope)
+	only := src.fork("m1")
+	a, p := marks(only.scope)
+	assert.True(t, a)
+	assert.False(t, p, "只设了不进助手记忆，副本的工程记忆照常")
+	mark("forgotten:" + src.scope)
+	fork := src.fork("m1")
+	fork.chat("m1", []string{"A"}, []string{attID("a")})
+	again := fork.fork("m1")
+	_, err := src.st.DB.Exec(`DELETE FROM threads WHERE id = ?`, src.scope)
+	require.NoError(t, err)
+	for _, id := range []string{fork.scope, again.scope} {
+		a, p = marks(id)
+		assert.True(t, a && p, id)
+	}
+	a, p = marks(plain.scope)
+	assert.False(t, a || p, "来源没有标记时复制的")
+}

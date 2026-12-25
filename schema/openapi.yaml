@@ -10155,7 +10155,7 @@ paths:
     post:
       tags: [memory]
       operationId: forgetMemoryThread
-      summary: 按线程遗忘：删除该线程写入的全部 document
+      summary: 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
       security:
         - cookieAuth: []
           csrfHeader: []

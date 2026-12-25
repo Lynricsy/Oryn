@@ -84,6 +84,8 @@ type Service struct {
 	// opsMu 保护 ops：任务 id → 它涉及的内容（见 projects.go）。
 	opsMu sync.Mutex
 	ops   map[string]opFacts
+	// globals 是正在同步写入的全局记忆的原文（*string）：它没有任务可查，出口靠这里认出它的抽取请求。
+	globals sync.Map
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}
 	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。
@@ -185,8 +187,12 @@ func (s *Service) AgentMemory(ctx context.Context, threadID string, projectID *s
 	if !on {
 		return nil, nil
 	}
+	forgotten, err := s.cfg.Q.IsThreadForgotten(ctx, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("读取线程是否已忘掉（线程 %s）：%w", threadID, err)
+	}
 	label := ProjectLabel(*projectID)
-	return &apigen.LinkCtlAgentMemory{Project: &label, AutoRetain: true}, nil
+	return &apigen.LinkCtlAgentMemory{Project: &label, AutoRetain: !forgotten}, nil
 }
 
 // Client 按当前设置构造 Hindsight 客户端；未配置时返回 ErrNotConfigured。

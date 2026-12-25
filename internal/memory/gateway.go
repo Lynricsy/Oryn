@@ -377,6 +377,14 @@ func (g *Gateway) retain(q *gwReq) {
 	if !ok {
 		return
 	}
+	if forgotten, err := g.svc.cfg.Q.IsThreadForgotten(q.r.Context(), q.caller.ThreadID); err != nil {
+		slog.Warn("记忆网关：读取线程是否已忘掉失败", "thread", q.caller.ThreadID, "err", err)
+		WriteError(q.w, http.StatusInternalServerError, "internal", "读取线程是否已忘掉失败")
+		return
+	} else if forgotten {
+		q.writeErr(errThreadForgotten)
+		return
+	}
 	var items []map[string]json.RawMessage
 	if err := json.Unmarshal(body["items"], &items); err != nil || len(items) == 0 {
 		WriteError(q.w, http.StatusBadRequest, codeInvalid, "items 必须是非空数组")

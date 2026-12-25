@@ -136,14 +136,37 @@ DELETE FROM owner_memory_chunks WHERE thread_id = @thread_id;
 -- ---------- exclusions ----------
 
 -- name: ListOwnerMemoryExclusions :many
-SELECT * FROM owner_memory_exclusions ORDER BY kind, created_at;
+SELECT * FROM owner_memory_exclusions WHERE target_id NOT LIKE 'forgotten:%' ORDER BY kind, created_at;
 
 -- name: InsertOwnerMemoryExclusion :exec
 INSERT INTO owner_memory_exclusions (kind, target_id, created_at) VALUES (@kind, @target_id, @created_at)
 ON CONFLICT (kind, target_id) DO NOTHING;
 
+-- A thread forgotten altogether has a second row, 'forgotten:<id>': the plain row only keeps it out of the assistant memory, this one
+-- out of project memory. It is written and dropped together with the plain row.
+
+-- The thread and its forks without the mark (@mark is '' or 'forgotten:'). Forks carry the conversation, so they are covered too.
+-- image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
+-- name: ListUnmarkedForks :many
+WITH RECURSIVE forks (id) AS (
+    SELECT t.id FROM threads AS t WHERE t.id = CAST(@thread_id AS TEXT) OR t.image_scope = CAST(@thread_id AS TEXT)
+    UNION
+    SELECT t.id FROM forks AS f JOIN threads AS t ON t.parent_thread_id = f.id AND t.forked_from_entry_id IS NOT NULL
+)
+SELECT f.id FROM forks AS f
+WHERE NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(@mark AS TEXT) || f.id);
+
+-- name: CopyThreadExclusion :exec
+INSERT INTO owner_memory_exclusions (kind, target_id, created_at)
+SELECT 'thread', replace(e.target_id, CAST(@source AS TEXT), CAST(@fork AS TEXT)), e.created_at FROM owner_memory_exclusions AS e
+WHERE e.kind = 'thread' AND e.target_id IN (CAST(@source AS TEXT), 'forgotten:' || CAST(@source AS TEXT))
+ON CONFLICT (kind, target_id) DO NOTHING;
+
+-- name: IsThreadForgotten :one
+SELECT EXISTS (SELECT 1 FROM owner_memory_exclusions WHERE kind = 'thread' AND target_id = 'forgotten:' || CAST(@thread_id AS TEXT));
+
 -- name: DeleteOwnerMemoryExclusion :execrows
-DELETE FROM owner_memory_exclusions WHERE kind = @kind AND target_id = @target_id;
+DELETE FROM owner_memory_exclusions WHERE kind = @kind AND target_id IN (CAST(@target_id AS TEXT), 'forgotten:' || CAST(@target_id AS TEXT));
 
 -- name: ListOwnerMemorySourcesOfProject :many
 SELECT s.thread_id FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id WHERE t.project_id = @project_id;
