@@ -1,0 +1,5 @@
+m1 keyless desktop 1 q:late-lost-cli TERM FAKE=dup
+m1 keyless desktop 1 busy:cli TERM FAKE=dup
+m1 keyless touch 1 busy:rpc KILL FAKE=lose
+m1 keyless touch 1 abort:rpc KILL FAKE=stop
+m1 keyless desktop 1 mix:open TERM FAKE=owner
