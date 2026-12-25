@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,9 +20,15 @@ func TestDesktopRecordNeedsCaption(t *testing.T) {
 	if err != nil {
 		t.Skip("没有 bun，跳过扩展实跑检查")
 	}
+	// 家目录里有 desktop.yml 才算启用了桌面。Bun 的 homedir() 不随运行时改写的 HOME 变化，须在启动前设好
+	home := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".oryn", "core"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".oryn", "core", "desktop.yml"), nil, 0o644))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bun, "testdata/desktop_record_tool.ts", "assets/oryn-orb.ts").CombinedOutput()
+	cmd := exec.CommandContext(ctx, bun, "testdata/desktop_record_tool.ts", "assets/oryn-orb.ts")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	assert.Equal(t, "OK", strings.TrimSpace(string(out)))
 }

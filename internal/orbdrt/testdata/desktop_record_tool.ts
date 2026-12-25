@@ -1,7 +1,8 @@
 // desktop_record 的真跑检查：用 bun 直接加载 oryn-orb.ts，给它一个假的 pi 和一个说 orbd.sock 协议的假 orbd。
 // 断言：stop 缺标题或说明时报错、不向 orbd 发停止请求（录制照常进行）；补齐后停止，details 原样是录像。
-// 用法：bun testdata/desktop_record_tool.ts <oryn-orb.ts 的路径>（由 deskrecord_tool_test.go 调用）。成功打印 OK，失败非零退出。
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// 用法：bun testdata/desktop_record_tool.ts <oryn-orb.ts 的路径>（由 deskrecord_tool_test.go 调用，HOME 是启用了桌面的临时家目录）。
+// 成功打印 OK，失败非零退出。
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,11 +37,7 @@ await listening.promise;
 
 process.env.ORYN_ARTIFACT_SOCK = sock;
 process.env.ORYN_THREAD_ID = "T-record";
-process.env.HOME = dir;
 delete process.env.ORYN_RUNNER;
-// 有这个文件才算启用了桌面
-mkdirSync(join(dir, ".oryn", "core"), { recursive: true });
-writeFileSync(join(dir, ".oryn", "core", "desktop.yml"), "");
 
 const zod: unknown = new Proxy(() => {}, { get: () => zod, apply: () => zod });
 type Result = { content: { text: string }[]; isError?: boolean; details?: unknown };
