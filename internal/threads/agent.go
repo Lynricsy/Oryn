@@ -1511,8 +1511,14 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.advisorTurnStartLocked()
 		t.releaseQueue = false
 		beginRunLocked(t)
+	case "tool_execution_start":
+		s.cutInSoonLocked(t)
+	case "tool_execution_end":
+		s.cutInLocked(t) // 提问答完，同一批里还有别的工具在跑
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		t.noteCutInsLocked()
+		s.cutInLocked(t)
 		bindSendsLocked(t, line)
 		s.bindQueuedLocked(ctx, t, line)
 		s.recheckQueueLocked(ctx, t, line)
@@ -1682,6 +1688,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		} else {
 			t.pruneIngestedLeafJumpsLocked()
 		}
+	case "abort":
+		// 主人停下回合后 Core 不再自己执行排着的 follow-up；本该是插话的照旧接着处理
+		if r.Success {
+			s.promoteCutInLocked(t)
+		}
 	case "plan_approval":
 		if r.Success {
 			t.live.PlanProposal = nil
@@ -1767,6 +1778,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
 		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+	} else if p != nil && p.origin == originAuto && (h.Type == "steer" || h.StreamingBehavior == "steer") && t.kind == KindWork {
+		if t.cutInReadyLocked() {
+			t.cutInBatch = t.live.batch
+		} else {
+			// 现在插话会取消 agent 正在问、或接着要问主人的问题：先排在后面，等到不会打断提问时再提到前面（cutInLocked）
+			h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
+			frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+			t.cutIns = append(t.cutIns, cutIn{text: cutInText(frame)})
+			s.cutInSoonLocked(t)
+		}
 	}
 	if p := t.pending[h.ID]; p != nil && p.send != nil {
 		p.send.behind = h.Type == "prompt" && h.StreamingBehavior == "followUp"
@@ -1796,6 +1817,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		delete(t.pending, h.ID)
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
+	}
+	if p := t.pending[h.ID]; p != nil && h.Type == "set_loop_mode" {
+		if err := s.checkLoopConditionLocked(t, frame); err != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
 	}
 	first := t.first != nil && t.first.p != nil && t.first.p == t.pending[h.ID] && !t.first.written
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {

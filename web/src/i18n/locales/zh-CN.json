@@ -656,7 +656,7 @@
 			"precise": "精确模式开场：发现遗漏时自动继续，可能产生额外费用",
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
 			"guided-goal": "引导设定目标：可以先写个想法，也可以直接让 agent 提问",
-			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数或时长（如 5、30m）限制"
+			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数、时长（如 5、30m）或条件（--until '<命令>'）限制"
 		},
 		"textOnlyStart": "/{{name}} 不支持图片或附件。请移除后再试，或改用普通消息开场。",
 		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
@@ -916,6 +916,7 @@
 		"label": "消息",
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
+		"placeholderAsk": "直接打字回答，或选上面的选项…",
 		"placeholderBusy": "引导正在进行的回合…",
 		"sendAs": "选择怎么发送",
 		"sendSteer": "引导（这一轮就看到）",
@@ -977,7 +978,7 @@
 			"vibe": "带队（vibe）模式：它只派活和检查，由几个帮手动手；带上文字则进入后发出",
 			"prewalk": "接力（prewalk）：想好方案后，换更快更省的模型动手",
 			"precise": "切换精确模式：结束前检查任务是否有遗漏，发现后自动继续，可能产生额外费用。带上任务则开启后发送。",
-			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
+			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长，或用 --while / --until '<命令>' 按命令结果停止",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
 			"guided-goal": "让 agent 在对话里先问你几个问题，再据此设定目标",
 			"pause": "暂停 / 恢复全部 agent",
@@ -1009,8 +1010,7 @@
 			"stats": "/stats 会在 orb 里启动本地仪表盘，浏览器打不开。看会话统计请用 /session。",
 			"export": "/export 会把会话导出成 orb 里的 HTML 文件，Oryn 还没有下载入口，暂时不能用。",
 			"sessionDelete": "/session delete 会删掉线程绑定的会话文件，Oryn 里不能这样删。要删除这段对话，请在线程标题栏的「更多操作」里选「删除线程」；只想从列表收起，选「归档」。",
-			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。",
-			"loopCondition": "/{{name}} 在 Oryn 里还不支持 --while / --until：Core 的 RPC 循环不会执行判定命令，循环会一直跑下去。请改用次数或时长限制，如 /loop 5 <任务>、/loop 30m <任务>。"
+			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。"
 		},
 		"result": {
 			"shake": "精简上下文：{{summary}}",
@@ -1217,10 +1217,15 @@
 		"thoughtForSeconds_other": "思考了 {{count}} 秒",
 		"thoughtForMinutes": "思考了 {{minutes}} 分 {{seconds}} 秒",
 		"copyReply": "复制",
+		"resume": "继续",
+		"resumeHint": "从停下的地方接着做",
+		"answerVersion": "第 {{index}}/{{count}} 版",
+		"answerPrev": "上一版回答",
+		"answerNext": "下一版回答",
 		"regenerate": "重新生成",
-		"regenerateHint": "重发上一条消息，当前回复保留在分支里",
+		"regenerateHint": "重发上一条消息，现在这版回答可以随时切回",
 		"regenerateRetryHint": "重试失败的这一轮",
-		"regenerated": "正在重新生成，旧回复保留在分支里",
+		"regenerated": "正在重新生成，完成后可在回复下方切回旧回答",
 		"regenerateNothing": "没有可重试的回合",
 		"regenerateEmpty": "没能取回原来的消息",
 		"regenerateAttachmentMissing": "原消息的附件「{{name}}」已取不到",
@@ -1598,6 +1603,8 @@
 	"ui": {
 		"approvalOrigin": "来源",
 		"approvalReason": "原因",
+		"declineAsk": "不回答",
+		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",
 		"askTitle": "agent 在提问",
 		"askSteps": {
 			"label": "分步回答",
@@ -2560,6 +2567,7 @@
 		"title": "命令面板",
 		"open": "搜索与命令",
 		"placeholder": "搜索线程、Artifacts、对话内容、设置与操作…",
+		"placeholderShort": "搜索",
 		"groups": {
 			"recent": "最近线程",
 			"recentArtifacts": "最近的 Artifacts",
@@ -2742,6 +2750,7 @@
 		"send_returned": "这条消息没有送达，或无法确认有没有送达。内容在输入框上方，没有自动重发",
 		"answer_undelivered": "线程的环境暂时连不上",
 		"answer_unconfirmed": "无法确认 agent 有没有收到",
+		"loop_condition_unsupported": "循环没有开始：这个线程的 Core 版本较旧，不会执行 --while / --until，循环会一直跑下去。请改用次数或时长限制（如 /loop 5 <任务>），或新建线程；线程在 runner 上时，先升级 runner。",
 		"attachment_withheld": "消息没有发送：里面有一张图没有包含这张图的全部打码。请移除它，或在附件条上点「查看」处理后再发",
 		"withheld_changed": "没有生效：这张图又有过新的打码，请重新看过再决定",
 		"orb_unavailable": "运行环境暂时连不上，请稍后重试",
@@ -6097,15 +6106,22 @@
 			"questions_other": "{{count}} 题",
 			"waiting": "等待作答",
 			"waitingLong": "等待你在对话框里作答",
+			"byMessage": "已用消息回答",
+			"byMessageNote": "你直接发了消息，agent 按那条消息继续。",
+			"cutOff": "被另一条消息打断",
+			"cutOffOnly": "另一条自动消息先到，agent 没等到你的回答就先去处理它了。",
+			"cutOffNote": "另一条自动消息先到，agent 没等到你的回答就先去处理它了。点一个答案会写进输入框，发出后 agent 就能看到。",
+			"replyDraft": "关于「{{question}}」：{{answer}}",
+			"replyOwn": "自己写",
 			"cancelled": "已取消",
-			"timedOut": "超时自动提交",
-			"timedOutEmpty": "超时未作答",
+			"timedOut": "未回答，用了预选项",
+			"timedOutEmpty": "未回答",
 			"answered": "已答 {{given}} / {{total}}",
 			"multi": "多选",
 			"recommended": "推荐",
 			"noAnswer": "未作答",
-			"timedOutNote": "超时后按表单当前值自动提交，不是用户的选择。",
-			"timedOutEmptyNote": "超时时仍有必填项为空，没有收到回答。"
+			"timedOutNote": "没有回答这个问题。下面是表单里预选的值，不是你选的。",
+			"timedOutEmptyNote": "没有回答这个问题，agent 自己决定后继续。"
 		},
 		"irc": {
 			"wait": "等待",
@@ -7187,6 +7203,7 @@
 			"copyPath": "复制路径",
 			"toArtifact": "转为 artifact",
 			"refresh": "刷新",
+			"menu": "新建、上传与刷新",
 			"more": "{{name}} 的操作"
 		},
 		"dialog": {

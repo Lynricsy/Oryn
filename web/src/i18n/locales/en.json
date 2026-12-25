@@ -656,7 +656,7 @@
 			"precise": "Starts in precise mode: the agent continues if it missed anything. Extra charges may apply.",
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
 			"guided-goal": "Guided goal: share a rough idea or let the agent ask the first question",
-			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count, a duration (e.g. 5, 30m) or a condition (--until '<command>') first to bound it"
 		},
 		"textOnlyStart": "/{{name}} doesn't accept images or attachments. Remove them or start with a regular message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
@@ -916,6 +916,7 @@
 		"label": "Message",
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
+		"placeholderAsk": "Type an answer, or pick an option above…",
 		"placeholderBusy": "Steer the running turn…",
 		"sendAs": "Choose how to send",
 		"sendSteer": "Steer (seen this turn)",
@@ -977,7 +978,7 @@
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
 			"prewalk": "Arm, restart, or cancel a one-shot model handoff",
 			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
-			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
+			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration, or stop on a command's result with --while / --until '<command>'",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
 			"pause": "Pause or resume all agents",
@@ -1009,8 +1010,7 @@
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
 			"sessionDelete": "/session delete removes the session file this thread is bound to, so Oryn doesn't allow it. To delete this conversation, open “More actions” in the thread header and choose “Delete thread”; to just hide it from the list, choose “Archive”.",
-			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts.",
-			"loopCondition": "/{{name}} doesn't support --while / --until in Oryn yet: Core's RPC loop never runs the check command, so the loop would run forever. Bound it by count or duration instead, e.g. /loop 5 <task> or /loop 30m <task>."
+			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts."
 		},
 		"result": {
 			"shake": "Shake: {{summary}}",
@@ -1217,10 +1217,15 @@
 		"thoughtForSeconds_other": "Thought for {{count}} seconds",
 		"thoughtForMinutes": "Thought for {{minutes}}m {{seconds}}s",
 		"copyReply": "Copy",
+		"resume": "Continue",
+		"resumeHint": "Pick up where it stopped",
+		"answerVersion": "Version {{index}}/{{count}}",
+		"answerPrev": "Previous answer",
+		"answerNext": "Next answer",
 		"regenerate": "Regenerate",
-		"regenerateHint": "Send the last message again; the current reply stays in a branch",
+		"regenerateHint": "Send the last message again; you can switch back to this answer at any time",
 		"regenerateRetryHint": "Retry the failed turn",
-		"regenerated": "Regenerating — the previous reply is kept in a branch",
+		"regenerated": "Regenerating. You can switch back to the old answer below the reply when it is done",
 		"regenerateNothing": "Nothing to retry",
 		"regenerateEmpty": "Couldn't recover the original message",
 		"regenerateAttachmentMissing": "attachment “{{name}}” of the original message is no longer available",
@@ -1598,6 +1603,8 @@
 	"ui": {
 		"approvalOrigin": "Origin",
 		"approvalReason": "Reason",
+		"declineAsk": "Skip question",
+		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
 		"askSteps": {
 			"label": "Step-by-step answers",
@@ -2560,6 +2567,7 @@
 		"title": "Command palette",
 		"open": "Search and commands",
 		"placeholder": "Search threads, Artifacts, conversations, settings and actions…",
+		"placeholderShort": "Search",
 		"groups": {
 			"recent": "Recent threads",
 			"recentArtifacts": "Recent Artifacts",
@@ -2742,6 +2750,7 @@
 		"answer_undelivered": "the thread's environment can't be reached right now",
 		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
+		"loop_condition_unsupported": "The loop didn't start: this thread's Core is too old to run --while / --until, so it would loop forever. Bound it by count or duration (e.g. /loop 5 <task>), or start a new thread; if the thread is on a runner, upgrade the runner first.",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
 		"orb_unavailable": "The environment can't be reached right now. Try again in a moment",
@@ -6097,15 +6106,22 @@
 			"questions_other": "{{count}} questions",
 			"waiting": "Awaiting answer",
 			"waitingLong": "Waiting for your answer in the dialog",
+			"byMessage": "Answered by message",
+			"byMessageNote": "You sent a message instead; the agent continued from it.",
+			"cutOff": "Cut off by another message",
+			"cutOffOnly": "An automatic message arrived first, so the agent went on to it before you could answer.",
+			"cutOffNote": "An automatic message arrived first, so the agent went on to it before you could answer. Pick an answer to put it in the message box, then send it.",
+			"replyDraft": "About “{{question}}”: {{answer}}",
+			"replyOwn": "Write my own",
 			"cancelled": "Cancelled",
-			"timedOut": "Auto-submitted",
-			"timedOutEmpty": "Timed out, unanswered",
+			"timedOut": "Not answered, defaults kept",
+			"timedOutEmpty": "Not answered",
 			"answered": "{{given}} of {{total}} answered",
 			"multi": "multiple",
 			"recommended": "recommended",
 			"noAnswer": "No answer",
-			"timedOutNote": "Auto-submitted with the form's current values after the timeout; not the user's choice.",
-			"timedOutEmptyNote": "Required fields were still empty at the timeout; no answer was received."
+			"timedOutNote": "The question was not answered. The values below were preselected in the form, not chosen by you.",
+			"timedOutEmptyNote": "The question was not answered; the agent decided for itself and went on."
 		},
 		"irc": {
 			"wait": "wait",
@@ -7187,6 +7203,7 @@
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
+			"menu": "New, upload and refresh",
 			"more": "Actions for {{name}}"
 		},
 		"dialog": {

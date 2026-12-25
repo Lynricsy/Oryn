@@ -46,6 +46,7 @@ import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
+import { useBreakpoint } from "../../lib/viewport";
 import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
@@ -162,6 +163,7 @@ function rank(
 
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
+	const bp = useBreakpoint();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -693,7 +695,9 @@ export function CommandPalette(): ReactNode {
 	return (
 		<PaletteFrame
 			title={t("palette.title")}
-			placeholder={t("palette.placeholder")}
+			placeholder={t(
+				bp === "compact" ? "palette.placeholderShort" : "palette.placeholder",
+			)}
 			query={q}
 			maxLength={200}
 			onQuery={(v) => {

@@ -429,6 +429,8 @@ Sec-Fetch-Site 不存在：
 |`askDialog`|同 `ask`|`askDialog: {kind:"submit", results:[{id, question, options, multi:false, selectedOptions, customInput?}]}`|
 |其它 / `plan_proposal`|不支持（引导到 Web）|—|
 
+网页在提问（`ask` 的 `form` 请求）上点「不回答」时回 `{cancelled: true, timedOut: true}`：只有 `cancelled` 会让 Core 停下整轮。agent 看到的结果由 oryn-orb.ts 改写成「主人没有选、自行决定后继续」，预选的值照样列出。主人直接发消息（`steer`）同样结束提问，那条消息就是回答。
+
 文字作答：全为数字且在 1..选项数内 = 该选项；与某选项文字相等（忽略首尾空白与大小写）= 该选项；否则接受自由文本时按自由文本，不接受时 `ErrNeedOption`。
 
 ### REST（已鉴权）
@@ -1600,7 +1602,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `CreateThreadRequest.role?`：非空时首批命令在 prompt 之前先发 `oryn_select_model{role, startup:true}`（给了 `thinkingLevel` 时放在同一帧，不单独发 `set_thinking_level`；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 只把 role 记作进入前基线，退出计划模式时切到它）；去首尾空白后超 128 字节或含控制字符 → 400。
 - `CreateThreadRequest.startMode?`：网页首页把开场命令解析为 `startMode` 加去掉命令的 `prompt`（选全局助手时不解析）。开启命令排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线。
   - `plan` / `vibe` / `precise`：在首条 prompt 之前发对应的 `set_plan_mode` / `set_vibe_mode` / `set_precise_mode`，参数为 `enabled: true`。只有 Core 应答成功且 `enabled: true` 才下发任务及附件。
-  - `goal` 发 `set_goal{objective: prompt}`；`loop` 发 `set_loop_mode{enabled:true, args: prompt}`（保留参数原文，Core 解析次数 / 时长）。两者要求非空文字。Core 的 RPC 循环不执行判定命令，前三个词里出现 `--while` / `--until` → 400 `invalid`（网页同样拦下）。
+  - `goal` 发 `set_goal{objective: prompt}`；`loop` 发 `set_loop_mode{enabled:true, args: prompt}`（保留参数原文，Core 解析次数 / 时长与 `--while` / `--until` 条件）。两者要求非空文字。低于 19.8.14 的 Core 不执行条件命令，循环会一直跑：控制面在把 `set_loop_mode` 写给 agent 之前，按 orbd 在 hello 里报告的 Core 版本核对，前三个词里有条件而版本较旧或不明时不写出，已有线程的命令应答 `code: "loop_condition_unsupported"`，开场按下面「开启被拒」处理。
   - `guided-goal` 发 `guided_goal{initial: prompt}`，`prompt` 可为空串，空时省略 `initial`。成功以 `started: true` 为准，表示访谈已受理，不是目标已经设定。
   - `goal` / `loop` / `guided-goal` 由 Core 自行启动，不再发 prompt，不接收图片或附件；重启时主会话已有消息则不重发。开启被拒时不发首条任务、清除首批命令记录（带投递标签的按 error 结算），向线程广播 `notice{level:"error", source:"oryn", code:"start_mode_refused", mode}`，网页收回「发送中」气泡、把任务放回输入框。「未送达」时开启命令连同其后的命令留到下次就绪重发。
 - 精确模式：`get_state.preciseModeEnabled` 为布尔时支持，缺失时不提供切换入口。`get_precise_mode` 查询、`set_precise_mode{enabled}` 切换，均返回 `{enabled}`。开关写入 `mode_change`，恢复时读取活动分支；纠偏复用 Core 的 `notice`，不向会话伪造用户消息。
@@ -2356,7 +2358,7 @@ firecracker:
 |prompt 正文 `/session delete`|同 `drop_session`|`managed_by_oryn`|同上|
 |`btw_branch`|复制当前路径 + 旁路问答进新文件|`managed_by_oryn`|拼接后历史重复；Oryn 的 fork 表达不了追加的问答，改用 `btw_inject` 并进当前对话|
 |`fork`、`fork_from`、`branch`|复制历史进新文件|`use_oryn_fork`|语义即分叉：`POST threads/{id}/fork`；回到旧消息原地重来用 `navigate_tree`|
-|`plan_approval`（`execute` / `save`）、`set_loop_mode`（`reset` 轮次）|本目录新空文件|透传|拼接跟随，文件之间画「新会话」分隔线|
+|`plan_approval`（`execute` / `save`）、`set_loop_mode`（`reset` 轮次；只有低于 19.8.14 的 Core，之后的版本开启时报错）|本目录新空文件|透传|拼接跟随，文件之间画「新会话」分隔线|
 |`clear_context`、`fresh`、`handoff`、`compact`、`navigate_tree`、`switch_leaf`|否（原地）|透传|—|
 |`tan`|克隆写在产物子目录|透传|按子 agent 转录处理，不切换|
 |`import_foreign_session`|写到 omp 默认会话目录|透传|不切换|
@@ -4393,7 +4395,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 #### 追加消息
 
-`threads.Service.Deliver(ctx, id, AutoMessage{Text: externalBlock(…), Steer: steer}, nil)`：以自动化身份投递，语义同定时任务（不清未读，回合全由自动化投递开启时 `[SILENT]` 安静结束，完成通知照常）。agent 空闲时开启新回合，忙时作为插话（steer）插进当前回合；`steer: false` 时改为排在当前回合之后。错误：`archived` 与 `no_orb` → 409，`queue_full` → 429，`not_found` → 404。受理回 202 后线程的 `status` 回到 `working`，客户端照常轮询。
+`threads.Service.Deliver(ctx, id, AutoMessage{Text: externalBlock(…), Steer: steer}, nil)`：以自动化身份投递，语义同定时任务（不清未读，回合全由自动化投递开启时 `[SILENT]` 安静结束，完成通知照常）。agent 空闲时开启新回合，忙时作为插话（steer）插进当前回合；`steer: false` 时改为排在当前回合之后。工作线程上的自动插话不打断 agent 的提问（`threads/cutin.go`）：只有正在执行一批没有提问的工具时才直接写成 `steer`，否则先按 `followUp` 交给 Core，等提问答完、下一批没有提问的工具开始执行时再用 `promote_queued_message` 提到前面。错误：`archived` 与 `no_orb` → 409，`queue_full` → 429，`not_found` → 404。受理回 202 后线程的 `status` 回到 `working`，客户端照常轮询。
 
 #### 不可信包裹
 
