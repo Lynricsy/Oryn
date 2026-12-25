@@ -1,8 +1,8 @@
 -- Spaces (M9): name + goal + optional project + one coordinator chat thread.
 
 -- name: CreateSpace :exec
-INSERT INTO spaces (id, name, goal, project_id, thread_id, created_at, updated_at)
-VALUES (@id, @name, @goal, @project_id, @thread_id, @created_at, @updated_at);
+INSERT INTO spaces (id, name, goal, icon, project_id, thread_id, created_at, updated_at)
+VALUES (@id, @name, @goal, @icon, @project_id, @thread_id, @created_at, @updated_at);
 
 -- name: GetSpace :one
 SELECT * FROM spaces WHERE id = @id;
@@ -33,9 +33,14 @@ ORDER BY s.name;
 
 -- Full write-back (the service reads, merges, writes).
 -- name: UpdateSpace :execrows
-UPDATE spaces SET name = @name, goal = @goal, project_id = @project_id, archived_at = @archived_at,
+UPDATE spaces SET name = @name, goal = @goal, icon = @icon, project_id = @project_id, archived_at = @archived_at,
     updated_at = @updated_at
 WHERE id = @id;
+
+-- Fill the icon only while the space has none (auto-adopted from a title card; never overrides a manual pick).
+-- name: AdoptSpaceIcon :execrows
+UPDATE spaces SET icon = @icon, updated_at = @updated_at
+WHERE id = @id AND (icon IS NULL OR icon = '');
 
 -- name: DeleteSpace :execrows
 DELETE FROM spaces WHERE id = @id;

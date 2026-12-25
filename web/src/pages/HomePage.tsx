@@ -136,7 +136,7 @@ import {
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
-import { Badge, BrandMark, Sheet } from "../components/ui/data";
+import { Badge, BrandMark, ProjectBadge, Sheet } from "../components/ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
@@ -195,6 +195,7 @@ import {
 import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
 import { showToast } from "../state/toasts";
 import {
+	type HomeSeed,
 	uiStore,
 	useSidebarShown,
 	useSidebarToggleShown,
@@ -354,10 +355,7 @@ export function HomePage(): ReactNode {
 		title: string;
 	} | null>(null);
 	// 从 Space 协调对话 `/new` 过来（种子带 space）：建出的线程加入该 Space。改发给全局助手就不带
-	const [seedSpace, setSeedSpace] = useState<{
-		id: string;
-		name: string;
-	} | null>(null);
+	const [seedSpace, setSeedSpace] = useState<HomeSeed["space"] | null>(null);
 	// 用户在 role 胶囊里选的对象；还没选时跟随首屏偏好（偏好没读到或读取失败时是 default role）
 	const [picked, setPicked] = useState<Target | null>(null);
 	const prefs = useComposerPrefs();
@@ -1282,15 +1280,14 @@ export function HomePage(): ReactNode {
 										data-testid="home-space-chip"
 										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
 									>
-										<Icon
-											name="target"
-											size={14}
-											aria-hidden
-											className="shrink-0 text-faint"
-										/>
 										<span className="shrink-0 text-faint">
 											{t("space.joinSpace")}
 										</span>
+										<ProjectBadge
+											name={seedSpace.name}
+											icon={seedSpace.icon}
+											size={14}
+										/>
 										<span className="min-w-0 truncate">{seedSpace.name}</span>
 										<IconButton
 											icon="close"
