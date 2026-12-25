@@ -7,6 +7,7 @@ import type { Thread } from "../api/client";
 import { describeError } from "../components/ui/primitives";
 import { parseTitleCard } from "../lib/title";
 import { patchThread } from "./actions";
+import { indexStore } from "./stores";
 import { showToast } from "./toasts";
 
 /** 一个线程的归档状态提示共用一个 id：归档后马上又移出，只留最后一条。 */
@@ -55,11 +56,13 @@ export async function archiveThread(
 	id: string,
 	{ shipped = false, undo = true }: { shipped?: boolean; undo?: boolean } = {},
 ): Promise<void> {
+	// 之前就标过已交付（PR 合并时自动标的）：撤销只取消归档，交付记录留着
+	const had = Boolean(indexStore.getState().threads[id]?.shippedAt);
 	const thread = await patchThread(id, {
 		archived: true,
 		...(shipped ? { shipped: true } : {}),
 	});
-	if (undo) archivedToast(t, [thread], shipped);
+	if (undo) archivedToast(t, [thread], shipped && !had);
 }
 
 /** 一次归档多个：归档成了的合成一条提示、一起撤销；没成的说明原因，线程留在原处。 */

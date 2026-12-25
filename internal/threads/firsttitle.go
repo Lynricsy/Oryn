@@ -69,7 +69,7 @@ func (s *Service) ownerMessaged(ctx context.Context, t *thread, frame []byte, at
 			slog.Warn("threads: 主人继续对话，但没能移出归档", "thread", t.id, "err", err)
 		}
 	}
-	if row.Title != "" {
+	if row.Title != "" || t.main {
 		return
 	}
 	var m struct {
@@ -77,7 +77,12 @@ func (s *Service) ownerMessaged(ctx context.Context, t *thread, frame []byte, at
 		Images  []json.RawMessage `json:"images"`
 	}
 	_ = json.Unmarshal(frame, &m)
-	title := s.standInTitle(ctx, m.Message, len(m.Images), attachments)
+	s.standIn(ctx, t, m.Message, len(m.Images), attachments)
+}
+
+// standIn 给还没有标题的线程顶上一个；已经有标题（含主人起的）时不动。
+func (s *Service) standIn(ctx context.Context, t *thread, text string, images int, attachments []string) {
+	title := s.standInTitle(ctx, text, images, attachments)
 	if title == "" {
 		return
 	}

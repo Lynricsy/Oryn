@@ -652,6 +652,8 @@ func (s *Service) processEvents(ctx context.Context) {
 
 // emit 生成一条通知：落库、为每个匹配的渠道与推送订阅排一条待投递，然后广播并唤醒投递循环。
 func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *pendingTimer) {
+	// 先于读线程：读到「不是顶替的」时，下面读出的标题一定已是正式的
+	standIn := s.titlePending(threadID)
 	th, err := s.th.Get(ctx, threadID)
 	if err != nil {
 		if !errors.Is(err, threads.ErrNotFound) {
@@ -694,7 +696,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	// 首轮新对话的自动标题（omp session_info_update）通常比 3s 去抖晚到几秒：
 	// 若此时仍无标题且处于自动命名状态，最多再等 TitleWait，标题一到即刻由 TitleUpdated 唤醒发出。
 	if key.kind == KindDone && !pt.waitedTitle && s.cfg.TitleWait > 0 &&
-		(strings.TrimSpace(th.Title) == "" || s.titlePending(threadID)) && th.TitleSource == apigen.ThreadTitleSourceAuto &&
+		(strings.TrimSpace(th.Title) == "" || standIn) && th.TitleSource == apigen.ThreadTitleSourceAuto &&
 		(th.Main == nil || !*th.Main) && th.State == apigen.ThreadStateIdle {
 		s.mu.Lock()
 		if s.threadGen[threadID] != pt.gen {

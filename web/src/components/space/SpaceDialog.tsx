@@ -118,6 +118,7 @@ export function SpaceDialog({
 				setSaved(draft);
 			return;
 		}
+		const from = location.pathname;
 		const made = await create.mutateAsync({
 			name: trimmed,
 			...(icon ? { icon } : {}),
@@ -125,7 +126,8 @@ export function SpaceDialog({
 			...(projectId ? { projectId } : {}),
 		});
 		// 等的时候去了别处：不带走，给个入口
-		if (!open.current) {
+		if (!open.current || location.pathname !== from) {
+			if (open.current) onClose();
 			showToast({
 				text: t("space.created", { name: made.name }),
 				action: {

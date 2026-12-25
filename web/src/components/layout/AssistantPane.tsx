@@ -377,9 +377,14 @@ const ArchivedConversations = memo(function ArchivedConversations({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const archived = useArchivedConversations(open);
+	const live = useIndex((s) => s.threads);
 	const list = open
 		? archived.data?.threads.filter(
-				(th) => th.kind === "assistant" && threadBotId(th) === botId,
+				(th) =>
+					th.kind === "assistant" &&
+					threadBotId(th) === botId &&
+					// 列表取回之后又移出归档的（撤销、接着聊）不再列在这里
+					(live[th.id] ?? th).archivedAt,
 			)
 		: undefined;
 	return (

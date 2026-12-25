@@ -420,9 +420,11 @@ export function ForkDialog({
 						onClick={async () => {
 							setBusy(true);
 							try {
+								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
-								// 等的时候关掉了对话框：人已经在做别的，不带走，给个入口
-								if (!open.current) {
+								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
+								if (!open.current || location.pathname !== from) {
+									if (open.current) onClose();
 									showToast({
 										text: t("fork.done"),
 										action: {
