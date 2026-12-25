@@ -29,6 +29,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // MaxSharesPerThread 是每个线程未撤销分享的上限。
@@ -278,7 +279,7 @@ func (s *Service) Create(ctx context.Context, threadID string, p CreateParams) (
 	}
 	var identity []byte
 	if mode == apigen.ShareModeSnapshot {
-		title := th.Title
+		title := threads.PublicTitle(ctx, s.st.Q, th)
 		row.UntilSeq, row.LeafEntryID, row.Title = &until, th.LeafEntryID, &title
 		// 身份在创建时固化：之后改名字、换头像、删 role 都不影响这个快照
 		id, err := s.snapshotIdentity(ctx, sc)

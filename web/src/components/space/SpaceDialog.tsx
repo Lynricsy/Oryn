@@ -17,7 +17,13 @@ import {
 } from "../../api/space-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { confirmAction } from "../../lib/confirm";
-import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import {
+	confirmDiscard,
+	sameDraft,
+	useMounted,
+	useSettle,
+} from "../../lib/dialog-draft";
+import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { BadgeIconPicker } from "../settings/BadgeIconPicker";
 import { Callout } from "../ui/data";
@@ -65,6 +71,7 @@ export function SpaceDialog({
 	const [saved, setSaved] = useState(draft);
 	const dirty = !sameDraft(draft, saved);
 	const settle = useSettle(draft, onClose);
+	const open = useMounted();
 	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
 	const [guarded, setGuarded] = useState(false);
 	if (dirty && !guarded) setGuarded(true);
@@ -111,12 +118,26 @@ export function SpaceDialog({
 				setSaved(draft);
 			return;
 		}
+		const from = location.pathname;
 		const made = await create.mutateAsync({
 			name: trimmed,
 			...(icon ? { icon } : {}),
 			...(goal.trim() ? { goal: goal.trim() } : {}),
 			...(projectId ? { projectId } : {}),
 		});
+		// 等的时候去了别处：不带走，给个入口
+		if (!open.current || location.pathname !== from) {
+			if (open.current) onClose();
+			showToast({
+				text: t("space.created", { name: made.name }),
+				action: {
+					label: t("space.openCreated"),
+					run: () => navigate(`/space/${made.id}`),
+					leaves: true,
+				},
+			});
+			return;
+		}
 		if (
 			settle(draft, () => {
 				onClose();

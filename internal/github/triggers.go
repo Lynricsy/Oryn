@@ -830,9 +830,12 @@ func (s *Service) agentRequired(ctx context.Context, trig db.GithubTrigger, ev t
 		return "", err
 	}
 	if s.n != nil {
-		body := fmt.Sprintf("GitHub trigger \"%s\" on %s#%d was skipped: it needs the Agent GitHub account, which is not connected or needs re-authorization.",
-			triggerLabel(trig.Name), ev.repo, ev.issue.Number)
-		if err := s.n.PostSystem(ctx, "error", "GitHub trigger skipped", body, githubSettingsPath); err != nil {
+		body := s.st.OwnerText(ctx,
+			fmt.Sprintf("%s#%d 上的 GitHub 触发规则「%s」已跳过：它要用 Agent 的 GitHub 账号，这个账号还没连接或需要重新授权。",
+				ev.repo, ev.issue.Number, triggerLabel(trig.Name)),
+			fmt.Sprintf("GitHub trigger \"%s\" on %s#%d was skipped: it needs the Agent GitHub account, which is not connected or needs re-authorization.",
+				triggerLabel(trig.Name), ev.repo, ev.issue.Number))
+		if err := s.n.PostSystem(ctx, "error", s.st.OwnerText(ctx, "已跳过 GitHub 触发", "GitHub trigger skipped"), body, githubSettingsPath); err != nil {
 			slog.Warn("github: 发送 Agent 账号不可用通知失败", "trigger", trig.ID, "err", err)
 		}
 	}

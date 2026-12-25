@@ -49,7 +49,7 @@ it("快照上增量重跑过 setup：两行都显示", () => {
 	);
 	const box = screen.getByTestId("env-snapshot");
 	expect(box).toHaveTextContent(i18n.t("accel.fromSnapshot"));
-	expect(box).toHaveTextContent("基线有新提交，已增量重跑 setup");
+	expect(box).toHaveTextContent("基线有新提交，已增量重跑初始化");
 });
 
 it("fork 快照或普通 orb：不显示", () => {

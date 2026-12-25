@@ -170,7 +170,8 @@
 		"stats": "Statistics",
 		"artifacts": "Artifacts",
 		"boxes": "Boxes",
-		"providersOverview": "Nodes overview"
+		"providersOverview": "Nodes overview",
+		"automations": "Automations"
 	},
 	"toasts": {
 		"region": "Action messages",
@@ -227,7 +228,6 @@
 		"theme": "Toggle theme",
 		"collapse": "Collapse sidebar",
 		"archiveAll": "Archive all",
-		"archiveAllConfirm": "Archive these {{count}} inactive threads?",
 		"archived": "Archived",
 		"empty": "Empty",
 		"inactive": "Inactive 72h",
@@ -315,8 +315,6 @@
 	},
 	"inbox": {
 		"title": "Inbox",
-		"entryLabel_one": "Inbox, {{count}} item to handle",
-		"entryLabel_other": "Inbox, {{count}} items to handle",
 		"groupBy": "Group by",
 		"byState": "By state",
 		"byProject": "By project",
@@ -352,7 +350,12 @@
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start",
 			"machine_lost": "The original environment can't be found"
-		}
+		},
+		"entryJoin": ", ",
+		"waiting_one": "{{count}} waiting",
+		"waiting_other": "{{count}} waiting",
+		"news_one": "{{count}} new",
+		"news_other": "{{count}} new"
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",
@@ -374,8 +377,8 @@
 		"sentUnsure": "Could not confirm whether your answer was delivered: {{reason}}.",
 		"entry_one": "{{count}} waiting for you",
 		"entry_other": "{{count}} waiting for you",
-		"entryLabel_one": "Inbox, {{count}} item your bots are waiting on",
-		"entryLabel_other": "Inbox, {{count}} items your bots are waiting on",
+		"entryLabel_one": "Inbox, {{count}} item waiting for you",
+		"entryLabel_other": "Inbox, {{count}} items waiting for you",
 		"botBadge": "Started by {{name}}",
 		"trigger": {
 			"issue_opened": "Waiting for a new issue in {{repo}}",
@@ -402,7 +405,8 @@
 			"skip": "Skip",
 			"gone": "This one was answered elsewhere, withdrawn or expired. Nothing you press will be sent.",
 			"next": "Next",
-			"hintGone": "Number keys and Enter are off · Esc to close"
+			"hintGone": "Number keys and Enter are off · Esc to close",
+			"open": "Quick answer"
 		}
 	},
 	"botBranch": {
@@ -632,9 +636,7 @@
 		"commentLabel": "Comment",
 		"commentPlaceholder": "A note for the bot; it replies on the item",
 		"commentHint": "Ctrl/⌘ + Enter to send",
-		"comment": "Comment",
-		"notFound": "Item #{{number}} not found",
-		"backHome": "Back home"
+		"comment": "Comment"
 	},
 	"newThread": {
 		"offline": "Not connected. This sends automatically once the connection is back.",
@@ -658,7 +660,7 @@
 			"precise": "Starts in precise mode: the agent continues if it missed anything. Extra charges may apply.",
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
 			"guided-goal": "Guided goal: share a rough idea or let the agent ask the first question",
-			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count, a duration (e.g. 5, 30m) or a condition (--until '<command>') first to bound it"
 		},
 		"textOnlyStart": "/{{name}} doesn't accept images or attachments. Remove them or start with a regular message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
@@ -918,6 +920,7 @@
 		"label": "Message",
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
+		"placeholderAsk": "Type an answer, or pick an option above…",
 		"placeholderBusy": "Steer the running turn…",
 		"sendAs": "Choose how to send",
 		"sendSteer": "Steer (seen this turn)",
@@ -942,6 +945,8 @@
 			"unsentFailed": "The agent didn't accept it",
 			"unsentArchived": "The thread was archived, so it wasn't sent",
 			"unsentForbidden": "Its sender can no longer reach this thread, so it wasn't sent",
+			"notStartedTitle": "Message that didn't start",
+			"unsentNoModel": "No model is available. Connect a model, then send it again",
 			"unsentStopped": "This thread or its machine was stopped before it went out",
 			"unsentExpired": "It had waited too long by the time Oryn restarted, so it did not run on its own. Send it again if you still want it",
 			"unsentNoOrb": "This thread's machine was deleted",
@@ -979,7 +984,7 @@
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
 			"prewalk": "Arm, restart, or cancel a one-shot model handoff",
 			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
-			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
+			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration, or stop on a command's result with --while / --until '<command>'",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
 			"pause": "Pause or resume all agents",
@@ -1011,8 +1016,7 @@
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
 			"sessionDelete": "/session delete removes the session file this thread is bound to, so Oryn doesn't allow it. To delete this conversation, open “More actions” in the thread header and choose “Delete thread”; to just hide it from the list, choose “Archive”.",
-			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts.",
-			"loopCondition": "/{{name}} doesn't support --while / --until in Oryn yet: Core's RPC loop never runs the check command, so the loop would run forever. Bound it by count or duration instead, e.g. /loop 5 <task> or /loop 30m <task>."
+			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts."
 		},
 		"result": {
 			"shake": "Shake: {{summary}}",
@@ -1219,10 +1223,15 @@
 		"thoughtForSeconds_other": "Thought for {{count}} seconds",
 		"thoughtForMinutes": "Thought for {{minutes}}m {{seconds}}s",
 		"copyReply": "Copy",
+		"resume": "Continue",
+		"resumeHint": "Pick up where it stopped",
+		"answerVersion": "Version {{index}}/{{count}}",
+		"answerPrev": "Previous answer",
+		"answerNext": "Next answer",
 		"regenerate": "Regenerate",
-		"regenerateHint": "Send the last message again; the current reply stays in a branch",
+		"regenerateHint": "Send the last message again; you can switch back to this answer at any time",
 		"regenerateRetryHint": "Retry the failed turn",
-		"regenerated": "Regenerating — the previous reply is kept in a branch",
+		"regenerated": "Regenerating. You can switch back to the old answer below the reply when it is done",
 		"regenerateNothing": "Nothing to retry",
 		"regenerateEmpty": "Couldn't recover the original message",
 		"regenerateAttachmentMissing": "attachment “{{name}}” of the original message is no longer available",
@@ -1289,6 +1298,7 @@
 		"spotlightFallback": "Spotlight failed, switched to Judge",
 		"spotlightFailures": "Spotlight ranking failed {{failed}}/{{total}} times. Rules applied to the affected output.",
 		"prompt_error": "Turn failed",
+		"noModel": "This didn't start: no model is available. Connect a model, then send it again.",
 		"extension_error": "Extension error",
 		"command_output": "Command output",
 		"rpc_frame_error": "Frame dropped (too large)",
@@ -1337,7 +1347,6 @@
 		"labelsHint": "Comma separated",
 		"moreActions": "More actions",
 		"mute": "Mute notifications",
-		"notFound": "Thread not found",
 		"orb": "Orb",
 		"orbState": "Orb state: {{state}}",
 		"orbWake": "Wake",
@@ -1442,7 +1451,8 @@
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
 		},
-		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone."
+		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone.",
+		"deleted": "Deleted “{{title}}”"
 	},
 	"color": {
 		"none": "None",
@@ -1601,6 +1611,8 @@
 	"ui": {
 		"approvalOrigin": "Origin",
 		"approvalReason": "Reason",
+		"declineAsk": "Skip question",
+		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
 		"askSteps": {
 			"label": "Step-by-step answers",
@@ -1846,7 +1858,9 @@
 		"share": "Share the current orb",
 		"shareHint": "The new thread runs on the same machine and sees the same files.",
 		"copy": "Fork the environment too",
-		"copyHint": "Snapshot the orb into a copy and run the new thread there."
+		"copyHint": "Snapshot the orb into a copy and run the new thread there.",
+		"done": "The forked thread is ready",
+		"open": "Open"
 	},
 	"orbSwap": {
 		"menu": "Change orb…",
@@ -2563,6 +2577,7 @@
 		"title": "Command palette",
 		"open": "Search and commands",
 		"placeholder": "Search threads, Artifacts, conversations, settings and actions…",
+		"placeholderShort": "Search",
 		"groups": {
 			"recent": "Recent threads",
 			"recentArtifacts": "Recent Artifacts",
@@ -2703,9 +2718,9 @@
 		"reRegisterTitle": "Register a new passkey",
 		"recover": "Recover",
 		"recoveryCode": "Recovery code",
-		"recoveryCodesHint": "Store these 10 recovery codes safely. Each works once and they won't be shown again.",
+		"recoveryCodesHint": "Use these to sign in if you lose your passkey or authenticator. The 10 codes are shown only here, once, and each works one time. Copy or download them first.",
 		"recoveryCodesTitle": "Recovery codes",
-		"savedContinue": "Saved, continue",
+		"savedContinue": "I've saved them, continue",
 		"setupHint": "Register the owner passkey for this Oryn.",
 		"setupTitle": "Set up Oryn",
 		"startPasswordSetup": "Get started",
@@ -2716,7 +2731,25 @@
 		"usePasskeyInstead": "Use a passkey instead",
 		"usePassword": "Sign in with a password",
 		"usePasswordInstead": "Use a password and authenticator instead",
-		"useRecoveryCode": "Use a recovery code"
+		"useRecoveryCode": "Use a recovery code",
+		"downloadCodes": "Download",
+		"tooMany": "Too many attempts. Try again shortly.",
+		"tooManyAfter": "Too many attempts. Try again in {{s}} seconds.",
+		"expiredTitle": "Your session expired. Sign in again.",
+		"expiredBody": "Unsent messages on the home page and in threads are still in the message box. You'll return to the same page after signing in.",
+		"expiredUnsaved": "Your unsaved changes are still on this page. Sign in from a new tab, then come back here to save them.",
+		"reloginInTab": "Open sign-in tab",
+		"backToLogin": "Go back and enter a recovery code again",
+		"notInitializedTitle": "This Oryn isn't set up yet",
+		"setupLinkWhere": "Open the setup link to get started. The orynd control plane prints it to the terminal or log when it starts; open it in a browser to choose how you sign in.",
+		"setupLinkCommand": "Can't find the link? Run this on the machine running orynd. It prints a new link and the old one stops working:",
+		"copyCommand": "Copy command",
+		"alreadyInitializedTitle": "This Oryn is already set up",
+		"alreadyInitialized": "Sign in instead. If neither your passkey nor your password works, choose “Use a recovery code” on the sign-in page.",
+		"alreadySetUpTitle": "You're signed in",
+		"codesGone": "Recovery codes are shown only once, when they're created, and can't be shown again. If you didn't save them, create a new set; the old codes stop working right away.",
+		"enter": "Open Oryn",
+		"regenerateCodes": "Create new recovery codes"
 	},
 	"errors": {
 		"agent_working": "An agent is working in this environment. Try again when it is done.",
@@ -2745,6 +2778,7 @@
 		"answer_undelivered": "the thread's environment can't be reached right now",
 		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
+		"loop_condition_unsupported": "The loop didn't start: this thread's Core is too old to run --while / --until, so it would loop forever. Bound it by count or duration (e.g. /loop 5 <task>), or start a new thread; if the thread is on a runner, upgrade the runner first.",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
 		"orb_unavailable": "The environment can't be reached right now. Try again in a moment",
@@ -2801,6 +2835,16 @@
 		"reauth_failed": "Wrong password or code. Try again with the next code; each code works once.",
 		"passkey_reauth_failed": "Passkey verification failed. Try again or use another passkey.",
 		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one.",
+		"bad_credentials": "Wrong password or code. Check the password, then try the next code from your authenticator.",
+		"bad_recovery_code": "That recovery code is wrong or already used. Check for typos or try another one.",
+		"setup_token_invalid": "This setup link no longer works. Use the latest one.",
+		"recovery_session_expired": "Your recovery code check has expired. Enter a recovery code again.",
+		"not_initialized": "This Oryn isn't set up yet. Open the setup link orynd printed when it started.",
+		"already_initialized": "This Oryn is already set up. Sign in, or use a recovery code if you can't.",
+		"passkey_login_failed": "That passkey wasn't accepted. Try another one, or sign in with your password or a recovery code.",
+		"passkey_cancelled": "The passkey check wasn't completed. Try again or use your password.",
+		"passkey_registered": "This device already has a passkey for this account.",
+		"passkey_blocked": "Passkeys don't work at this address. Open Oryn at its configured HTTPS address, or use your password.",
 		"orb_swapping": "This orb is being replaced, so nothing was changed. Try again once that finishes.",
 		"swap_unsupported": "This orb can't change size (runners, boxes, the assistant's computer, coordinator orbs, sandboxes, warm-pool orbs, or an orb without work threads).",
 		"swap_cross_provider": "This server can't move orbs to another node yet. Pick a size from the same node.",
@@ -3307,6 +3351,7 @@
 		"invalidPositiveInteger": "Enter a whole number greater than 0"
 	},
 	"compute": {
+		"copyCommand": "Copy: {{name}}",
 		"new": "New",
 		"name": "Name",
 		"token": "Token",
@@ -3325,7 +3370,11 @@
 		"online": "online",
 		"title": "Nodes",
 		"tokenOnce": "The token for node {{name}} is shown only once",
-		"tokenHint": "Put it in the node's token_file, then start the node program (the oryn-provider service).",
+		"where": "Run this on the Linux server that will run agents. Docker must already be installed there.",
+		"command": "Install and start the node",
+		"loopbackHint": "You opened Oryn at a local address: the orb_url in this command must reach Oryn from inside Docker containers. If it doesn't, change it as described in the guide.",
+		"commandHint": "The node shows as online within seconds. The first time, it also downloads an orb image of about 10 GB. This replaces any existing /etc/oryn/provider.yaml on that machine.",
+		"doc": "Installation guide",
 		"supported": "supported",
 		"unsupported": "not supported",
 		"freeze": "Freeze",
@@ -3755,7 +3804,7 @@
 			"enabledHint": "When off, background extraction, consolidation, mental models, embedding and reranking stop sending requests to model providers, and assistant memory stops too. A request already sent can't be recalled. Unfinished tasks are kept and resume within about 15 minutes of switching back on; secrets are masked before anything is sent.",
 			"url": "Hindsight address",
 			"urlHint": "Root URL of the Hindsight API. Must be https:// unless it's on this machine or a private network.",
-			"language": "Memory output language: {{language}} (fixed)",
+			"language": "Memory output language: {{language}}. It follows the interface language at the time you generate the .env, so regenerate it after switching languages.",
 			"keysAt": ".env generated {{when}}",
 			"noKeys": "No .env generated yet"
 		},
@@ -4712,6 +4761,8 @@
 			"regenerate": "Regenerate",
 			"regenerateConfirm": "Regenerate recovery codes?",
 			"regenerateBody": "All of your current recovery codes stop working immediately.",
+			"leaveTitle": "Have you saved the codes?",
+			"leaveBody": "You can't see these codes again after closing, and the old ones no longer work.",
 			"codesTitle": "New recovery codes",
 			"codesHint": "Keep these {{n}} recovery codes somewhere safe. Each works once, and they won't be shown again after you close this.",
 			"saved": "I've saved them"
@@ -4746,9 +4797,22 @@
 		"loadErrorBody": "Before first use, the app lists the AI services that receive your data and asks for your consent. Retry once the server is reachable; if it keeps failing, change servers.",
 		"retry": "Retry"
 	},
+	"setup": {
+		"title": "Before you start",
+		"machineTitle": "Connect a machine",
+		"machineBody": "Agents work on your machines: connect a server, or use your own computer.",
+		"machineAction": "Connect a machine",
+		"modelTitle": "Connect a model",
+		"modelBody": "Sign in to a provider, or add an API key.",
+		"modelAction": "Connect a model",
+		"noModel": "No model is available yet, so messages can't be sent.",
+		"needModel": "No model is available yet. Connect one, then send. Your message is still in the box.",
+		"needMachine": "No machine is connected yet. Connect one, then send. Your message is still in the box.",
+		"pickMachine": "No node can create new orbs yet. Pick a connected computer as the place to run, then send."
+	},
 	"webConsent": {
 		"title": "Let the assistant use the web?",
-		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. Not allowing only affects the assistant's web access; chats and agent tasks keep working. To stop being asked, turn off \"Let the assistant use the web\" in Settings → Bots → Shared settings.",
+		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. \"Not now\" turns web access off and you won't be asked again; chats and agent tasks keep working. To use it later, turn on \"Let the assistant use the web\" in Settings → Bots → Shared settings.",
 		"allow": "Allow web access",
 		"later": "Not now",
 		"row": "Assistant web access",
@@ -6100,15 +6164,22 @@
 			"questions_other": "{{count}} questions",
 			"waiting": "Awaiting answer",
 			"waitingLong": "Waiting for your answer in the dialog",
+			"byMessage": "Answered by message",
+			"byMessageNote": "You sent a message instead; the agent continued from it.",
+			"cutOff": "Cut off by another message",
+			"cutOffOnly": "An automatic message arrived first, so the agent went on to it before you could answer.",
+			"cutOffNote": "An automatic message arrived first, so the agent went on to it before you could answer. Pick an answer to put it in the message box, then send it.",
+			"replyDraft": "About “{{question}}”: {{answer}}",
+			"replyOwn": "Write my own",
 			"cancelled": "Cancelled",
-			"timedOut": "Auto-submitted",
-			"timedOutEmpty": "Timed out, unanswered",
+			"timedOut": "Not answered, defaults kept",
+			"timedOutEmpty": "Not answered",
 			"answered": "{{given}} of {{total}} answered",
 			"multi": "multiple",
 			"recommended": "recommended",
 			"noAnswer": "No answer",
-			"timedOutNote": "Auto-submitted with the form's current values after the timeout; not the user's choice.",
-			"timedOutEmptyNote": "Required fields were still empty at the timeout; no answer was received."
+			"timedOutNote": "The question was not answered. The values below were preselected in the form, not chosen by you.",
+			"timedOutEmptyNote": "The question was not answered; the agent decided for itself and went on."
 		},
 		"irc": {
 			"wait": "wait",
@@ -6533,7 +6604,7 @@
 			"unknownThread": "Thread",
 			"empty": "No artifacts yet",
 			"emptyHint": "Ask an agent for a document, slides, a web page or a canvas. Finished work shows up here.",
-			"seedTile": "Ask an agent: {{kind}}",
+			"seedTile": "New {{kind}}",
 			"seeds": {
 				"document": "Make a document artifact: ",
 				"slides": "Make a slides artifact: ",
@@ -7190,6 +7261,7 @@
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
+			"menu": "New, upload and refresh",
 			"more": "Actions for {{name}}"
 		},
 		"dialog": {
@@ -9095,7 +9167,24 @@
 			"everySeconds": "Every {{n}} s",
 			"once": "Once at {{time}}",
 			"onceUnset": "Once (no time set)",
-			"manual": "Manual or webhook"
+			"manual": "Manual or webhook",
+			"sep": ", ",
+			"hourlyAt": "Every hour at minute {{m}}",
+			"dailyAt": "Daily at {{time}}",
+			"dailyEveryHours": "Every {{n}} hours from midnight",
+			"weekdaysAt": "Weekdays at {{time}}",
+			"weekendsAt": "Weekends at {{time}}",
+			"weeklyAt": "Every {{days}} at {{time}}",
+			"monthlyAt": "Monthly on day {{days}} at {{time}}",
+			"day": {
+				"1": "Mon",
+				"2": "Tue",
+				"3": "Wed",
+				"4": "Thu",
+				"5": "Fri",
+				"6": "Sat",
+				"7": "Sun"
+			}
 		}
 	},
 	"space": {
@@ -9141,7 +9230,6 @@
 		"delete": "Delete Space",
 		"deleteConfirm": "Delete the Space “{{name}}”?",
 		"deleteConfirmBody": "Its chat is deleted; its threads are kept and leave the Space.",
-		"notFound": "This Space doesn't exist",
 		"tabs": "Space views",
 		"tab": {
 			"chat": "Chat",
@@ -9190,7 +9278,9 @@
 			"pickDay": "Pick a day",
 			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
 		},
-		"addThreadNoMatch": "No matching threads"
+		"addThreadNoMatch": "No matching threads",
+		"created": "Space “{{name}}” is ready",
+		"openCreated": "Open"
 	},
 	"tabBar": {
 		"label": "Main navigation",
@@ -9353,6 +9443,25 @@
 			"menu": "Actions for “{{title}}”",
 			"deleteConfirm": "Delete the follow-up “{{title}}”?",
 			"deleteConfirmBody": "The assistant stops checking it, and a topic with the same title won't be picked automatically again."
+		}
+	},
+	"notFoundPage": {
+		"kind": {
+			"thread": "Thread",
+			"space": "Space",
+			"item": "Item",
+			"room": "Room",
+			"box": "Box"
+		},
+		"thread": "This thread can't be found. It may have been deleted",
+		"space": "This space can't be found. It may have been deleted",
+		"item": "This item can't be found. It may have been deleted",
+		"room": "This room can't be found. It may have been deleted",
+		"box": "This box can't be found. It may have been deleted",
+		"back": {
+			"home": "Back home",
+			"bots": "Back to Bots",
+			"boxes": "Back to Boxes"
 		}
 	},
 	"sections": {
@@ -10395,6 +10504,7 @@
 			"calls": "Calls",
 			"errors": "Errors",
 			"errorRate": "Error rate",
+			"showAll": "Show all {{n}}",
 			"details": "Details",
 			"byModel": "By model",
 			"byProject": "By project",
@@ -10571,7 +10681,9 @@
 		"namePlaceholder": "Name, e.g. laptop",
 		"tokenOnce": "The token for runner {{name}} is shown only once",
 		"command": "Start command",
-		"commandHint": "Run it on that machine as a regular user (not root). --dir can be repeated; add --terminal to enable the terminal panel.",
+		"where": "Run this on your own computer as a regular user, not root.",
+		"install": "Install orbd first",
+		"commandHint": "Run it in the folder you want agents to work in. Repeat --dir to add folders, and add --terminal to allow the terminal panel. Closing that window takes the runner offline.",
 		"emptyHint": "No runners yet. Create one, then run the start command on your machine.",
 		"lastSeen": "Last online {{when}}",
 		"gitRepo": "Git repository; worktrees can be created",
@@ -10584,7 +10696,12 @@
 		"body": "Archiving moves the thread out of the sidebar. The transcript is kept and you can unarchive any time.",
 		"removeWorktree": "Also remove the worktree",
 		"removeWorktreeHint": "Runs git worktree remove on the runner. Git refuses if there are uncommitted changes; branch {{branch}} is kept if it isn't merged.",
-		"removeFailed": "The thread is archived, but the worktree wasn't removed:"
+		"removeFailed": "The thread is archived, but the worktree wasn't removed:",
+		"done": "Archived “{{title}}”",
+		"doneMany_one": "Archived {{count}} thread",
+		"doneMany_other": "Archived {{count}} threads",
+		"undo": "Undo",
+		"returned": "“{{title}}” is out of the archive and back in the sidebar"
 	},
 	"github": {
 		"identity": {
@@ -11328,6 +11445,13 @@
 			"password": "Account password",
 			"connect": "Connect",
 			"needCli": "Install op before connecting.",
+			"checkAddress": "This sign-in address is wrong or can't be reached",
+			"checkEmail": "1Password doesn't recognize this email",
+			"checkSecretKey": "This Secret Key is wrong. It starts with A3- and has 34 characters, not counting hyphens",
+			"checkPassword": "This account password is wrong",
+			"checkAll": "1Password didn't say which item is wrong. Check the Secret Key and account password first. Everything you entered is still here.",
+			"showKey": "Show Secret Key",
+			"hideKey": "Hide Secret Key",
 			"signinFailed": "Couldn't sign in to 1Password",
 			"opMissing": "op isn't installed on the control plane. Install it above first."
 		},
@@ -11937,7 +12061,6 @@
 		"createFailed": "Couldn't create the room",
 		"save": "Save",
 		"saveFailed": "Couldn't save",
-		"notFound": "Room not found",
 		"memberCount": "{{n}} members",
 		"members": "Members",
 		"membersAndSettings": "Members and settings",

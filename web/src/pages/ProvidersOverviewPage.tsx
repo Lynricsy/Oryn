@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useProvidersOverview } from "../api/queries";
 import { useStatsMeta } from "../api/stats-queries";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
@@ -72,9 +73,10 @@ function SummaryKpiCard({
 			className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-panel px-3.5 py-3"
 		>
 			<div className="flex items-center justify-between gap-2">
-				<span className="inline-flex min-w-0 items-center gap-1.5 truncate text-faint text-xs">
+				<span className="inline-flex min-w-0 items-center gap-1.5 text-faint text-xs">
 					<Icon name={icon} size={13} className="shrink-0" />
-					<span className="truncate">{label}</span>
+					{/* 手机一行两张：窄了就折行，不截断 */}
+					<span className="min-w-0 sm:truncate">{label}</span>
 				</span>
 				{badgeText && (
 					<span className="shrink-0 font-mono text-muted text-xs tabular-nums">
@@ -89,7 +91,7 @@ function SummaryKpiCard({
 			{volumeBar && <VolumeUsageBar {...volumeBar} />}
 			{extra}
 			{sub && (
-				<div className="truncate text-faint text-xs tabular-nums">{sub}</div>
+				<div className="text-faint text-xs tabular-nums sm:truncate">{sub}</div>
 			)}
 		</div>
 	);
@@ -192,7 +194,7 @@ export function ProvidersOverviewPage(): ReactNode {
 	const activeJobs = (summary?.jobs.queued ?? 0) + (summary?.jobs.claimed ?? 0);
 	const kpiCols =
 		bp === "compact"
-			? "grid-cols-1 sm:grid-cols-2"
+			? "grid-cols-2"
 			: bp === "medium"
 				? "grid-cols-2 lg:grid-cols-3"
 				: "grid-cols-3";
@@ -281,9 +283,9 @@ export function ProvidersOverviewPage(): ReactNode {
 
 			<div
 				data-testid="providers-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
+				<div className={`${PAGE_WIDE} flex flex-col gap-4`}>
 					<LoadError query={overview} />
 					{!data ? (
 						overview.isPending && (
@@ -303,6 +305,7 @@ export function ProvidersOverviewPage(): ReactNode {
 							<Button
 								variant="primary"
 								icon="plus"
+								className="mt-4"
 								onClick={() => navigate("/settings/compute")}
 							>
 								{t("providers.overview.emptyAction")}

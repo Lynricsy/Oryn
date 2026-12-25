@@ -4,8 +4,10 @@
  * 一句原因 + 可折叠的详情，时间按本机（主人）的时区显示。只做防御式解析：字段缺失或类型不对时置空，没有卡面
  * （旧控制面、MCP 授权卡）时返回 null，卡片退回帧的 title / message。
  */
+
 import type { TFunction } from "i18next";
 import type { ExtensionUiRequest } from "../omp/types";
+import { describeRepeat } from "./schedule";
 
 export interface ConfirmCardFact {
 	key: string;
@@ -173,7 +175,12 @@ export function describeCard(
 		line += t("assistant.card.when.once", { time: when(card.at) });
 	else if (card.repeat)
 		line += card.tz
-			? t("assistant.card.when.repeatTz", { repeat: card.repeat, tz: card.tz })
-			: t("assistant.card.when.repeat", { repeat: card.repeat });
+			? t("assistant.card.when.repeatTz", {
+					repeat: describeRepeat(card.repeat, t),
+					tz: card.tz,
+				})
+			: t("assistant.card.when.repeat", {
+					repeat: describeRepeat(card.repeat, t),
+				});
 	return line;
 }

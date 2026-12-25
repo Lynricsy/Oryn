@@ -42,7 +42,7 @@ Agent 记忆存放在一个单独部署的 [Hindsight](https://github.com/vector
   在点「我已重启」之前，该用途的中转一律返回 409。
 - 重排是可选的。管理页没配重排接口时，`.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`（Hindsight 自带，只按 RRF 分融合排序，不调用模型）；配了才走 Cohere 兼容中转。之后添加或删除重排接口时，管理页同样给出要改的行，重启 Hindsight 后点「我已重启」。
 - 「我已重启」会把所有待部署的变化（各用途的协议类型和重排模式）一起确认。
-- 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
+- 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言取生成 `.env` 时的全局语言（简体中文或英文），改了语言要重新生成；已有的记忆不翻译。
 - `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，因为中转不放行 gemini 的显式缓存。旧 `.env` 没有这一行时手动补上，再执行上面的 `up -d api`。
 - 打开开关、关闭单个项目、生成 `.env` 之后，正在运行的线程要到下一个会话（或重启之后）才生效。
 

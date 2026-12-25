@@ -33,8 +33,7 @@ export type UnavailableReason =
 	| "stats"
 	| "export"
 	| "sessionDelete"
-	| "sshManaged"
-	| "loopCondition";
+	| "sshManaged";
 
 /**
  * 有文本实现、但在 Oryn 里执行会出问题的命令，客户端先行拦下并说明原因：
@@ -167,18 +166,6 @@ export function startModePrompt(
 	if (sub === "set") return { mode, prompt: (m?.[2] ?? "").trim() };
 	if (sub && GOAL_SUBCOMMANDS[sub]) return null;
 	return { mode, prompt: parsed.args };
-}
-
-/**
- * `/loop` 参数里有没有 `--while` / `--until` 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、从不执行条件命令，
- * 带了条件的循环会无条件跑下去，所以 Oryn 拦下。Core 的条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，
- * 这里保守地看前三个词：落在任务里的同名词偶尔会被误拦，但不会放过真的条件。
- */
-export function loopHasCondition(args: string): boolean {
-	return args
-		.trim()
-		.split(/\s+/, 3)
-		.some((w) => /^--(while|until)(=|$)/i.test(w));
 }
 
 /** `/goal` 操作已有目标的子命令（`resolveGoal`）。 */
@@ -449,8 +436,6 @@ export function resolveSlash(
 					kind: "rpc",
 					frame: { type: "set_loop_mode", enabled: !ctx.loopEnabled },
 				};
-			if (loopHasCondition(args))
-				return { kind: "unavailable", name, reason: "loopCondition" };
 			return {
 				kind: "rpc",
 				frame: { type: "set_loop_mode", enabled: true, args },

@@ -55,6 +55,8 @@ type OmpApplyConfig struct {
 	// SSHState 返回一层（"" = 全局）SSH 主机的摘要（M18）；nil = 没有 SSH。它以 ssh.json 之名并进这一层的文件参与比较，
 	// 不会被下发：主机一变，这一层的 Changed 里就有 ssh.json，线程据此 reload_plugins。
 	SSHState func(projectID string) ([]byte, error)
+	// Builtins 返回已登录的内置 provider，用来得出 BuiltinsChanged；nil = 没有。
+	Builtins func() []agentcfg.BuiltinProvider
 }
 
 // OrbApply 是一台 orb 的下发结果。
@@ -74,6 +76,8 @@ type ApplyReport struct {
 	Changed []string
 	// ConfigBefore 是上一次下发的 config.yml（没有则为 nil）；ConfigAfter 是本次下发的 config.yml（没有则为 nil）。
 	ConfigBefore, ConfigAfter []byte
+	// BuiltinsChanged 为真表示登录或退出了供应商：它们只在渲染时注入，不在 Changed 里。
+	BuiltinsChanged bool
 }
 
 // ompApplier 是立即下发的状态。
@@ -82,6 +86,8 @@ type ompApplier struct {
 
 	// runMu 串行化下发：后一次一定读到更新的配置，并在前一次之后到达 orbd。
 	runMu sync.Mutex
+	// builtins 是本进程上一次全局下发时已登录的内置 provider；由 runMu 保护。
+	builtins []string
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer // 层（"" = 全局，否则项目 id）→ 防抖定时器
@@ -290,6 +296,15 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 	rep := ApplyReport{ProjectID: projectID, Changed: changedPaths(prev, digests(files)), ConfigBefore: before}
 	if b, ok := files[appliedConfigFile]; ok {
 		rep.ConfigAfter = b
+	}
+	if projectID == "" && a.cfg.Builtins != nil {
+		var keys []string
+		for _, b := range a.cfg.Builtins() {
+			keys = append(keys, b.Key)
+		}
+		slices.Sort(keys)
+		rep.BuiltinsChanged = !slices.Equal(a.builtins, keys)
+		a.builtins = keys
 	}
 	targets, err := s.applyTargets(ctx, projectID)
 	if err != nil {

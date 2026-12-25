@@ -174,7 +174,7 @@ describe("环境提示条", () => {
 	it("setup 失败：「新开线程修复」带日志尾部在新 orb 上建线程，不打扰正在工作的当前线程", async () => {
 		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined);
 		setup(orb({ lastSetup: run() }), thread({ state: "working" }));
-		expect(screen.getByText("环境 setup 失败")).toBeInTheDocument();
+		expect(screen.getByText("环境初始化失败")).toBeInTheDocument();
 		expect(screen.getByText("apt-get 退出码 100")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /新开线程修复/ }));
 		await waitFor(() => expect(screen.queryByTestId("env-banner")).toBeNull());

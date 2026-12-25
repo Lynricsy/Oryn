@@ -62,6 +62,7 @@ export const MorePane = memo(function MorePane({
 	const settingsNav = useSettingsNavInSidebar();
 	// 在设置页里点了「更多」：换回列表，直到换页
 	const [listAt, setListAt] = useState<string | null>(null);
+	const automations = pathname === "/settings/automations";
 	// 换了页就忘掉：不然从统计回到同一个设置页，目录不见了
 	useEffect(() => setListAt((at) => (at === pathname ? at : null)), [pathname]);
 	useEffect(() => {
@@ -128,15 +129,17 @@ export const MorePane = memo(function MorePane({
 							<NavLink
 								key={e.key}
 								to={
-									settingsNav && e.key === "settings"
+									settingsNav && e.key === "settings" && !automations
 										? `${pathname}${search}`
 										: e.to
 								}
+								// 自动化自己有一行，在那一页时「设置」不同时高亮
+								end={automations}
 								data-more-entry={e.key}
 								onPointerEnter={() => preloadRouteForPath(e.to)}
 								onFocus={() => preloadRouteForPath(e.to)}
 								onClick={() => {
-									if (e.key === "settings") setListAt(null);
+									if (e.to.startsWith("/settings")) setListAt(null);
 									closeOnCompact();
 								}}
 								className={LIST_LINK}

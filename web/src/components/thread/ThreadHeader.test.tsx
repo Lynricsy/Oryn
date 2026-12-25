@@ -113,7 +113,7 @@ describe("ThreadHeader orb 状态胶囊", () => {
 			state: "ready",
 			lastSetup: FAILED_SETUP as Orb["lastSetup"],
 		});
-		expect(chip).toHaveAccessibleName("orb 状态：环境 setup 失败");
+		expect(chip).toHaveAccessibleName("orb 状态：环境初始化失败");
 	});
 
 	it.each([
@@ -323,6 +323,50 @@ describe("useThreadActions 与 iOS 原生菜单", () => {
 		);
 	});
 
+	it.each([
+		["还在这一页：回到首页", false],
+		["等的时候去了别处：不带走，只说一声", true],
+	])("删除线程，%s", async (_name, left) => {
+		const id = `T-hdr-del-${left}`;
+		const client = new QueryClient();
+		let gone: ((r: Response) => void) | undefined;
+		vi.stubGlobal("fetch", async (r: Request) =>
+			r.method === "DELETE"
+				? new Promise<Response>((resolve) => {
+						gone = resolve;
+					})
+				: Response.json({}),
+		);
+		toastsStore.setState({ toasts: [] });
+		window.history.pushState(null, "", `/t/${id}`);
+		const { result } = renderHook(() => useThreadActions(id), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>
+					<MemoryRouter initialEntries={[`/t/${id}`]}>
+						{children}
+						<Where />
+					</MemoryRouter>
+				</QueryClientProvider>
+			),
+		});
+		void result.current.items.find((i) => i.key === "delete")?.onSelect?.();
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		await act(async () => settleConfirm(true));
+		await waitFor(() => expect(gone).toBeDefined());
+		if (left) window.history.pushState(null, "", "/t/other");
+		await act(async () => gone?.(new Response(null, { status: 204 })));
+		if (left) {
+			await waitFor(() =>
+				expect(toastsStore.getState().toasts.at(-1)?.text).toMatch(/^已删除/),
+			);
+			expect(screen.getByTestId("where")).toHaveTextContent(`/t/${id}`);
+		} else {
+			await waitFor(() =>
+				expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/),
+			);
+			expect(toastsStore.getState().toasts).toEqual([]);
+		}
+	});
 	it("「从记忆里忘掉」先确认后果，确认后才忘掉，没删完时如实说", async () => {
 		const id = "T-hdr-forget";
 		const posts: string[] = [];

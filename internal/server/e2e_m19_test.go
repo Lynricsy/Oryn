@@ -144,7 +144,7 @@ func TestE2EM19Confirm(t *testing.T) {
 	s.rest("GET", "/api/v1/automation/actions?thread="+target.Thread.ID, nil, &acts, 200)
 	var del *apigen.AutomationAction
 	for i, a := range acts.Actions {
-		if string(a.Action) == "api_call" && strings.HasPrefix(a.Summary, "deleteThread ") {
+		if string(a.Action) == "api_call" && strings.HasPrefix(a.Summary, "DELETE /api/v1/threads/") {
 			del = &acts.Actions[i]
 		}
 	}

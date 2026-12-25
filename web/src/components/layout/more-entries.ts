@@ -55,4 +55,12 @@ export const MORE_ENTRIES: readonly MoreEntry[] = [
 		labelKey: "nav.providersOverview",
 		to: "/providers",
 	},
+	{
+		// 自动化：全部定时与运行记录，页面在设置里
+		key: "automations",
+		group: "overview",
+		icon: "clock",
+		labelKey: "nav.automations",
+		to: "/settings/automations",
+	},
 ];
