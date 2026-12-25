@@ -1,0 +1,16 @@
+m1 keyless desktop 3 busy:cli TERM
+m1 keyless touch 3 alive:cli-down KILL
+m1 keyless desktop 3 alive:cli-up TERM
+m1 entry touch 3 cli KILL
+m1 keyless desktop 3 busy:attach TERM
+m1 keyless touch 3 alive:attach-down KILL
+m1 keyless desktop 3 alive:attach-up TERM
+m1 entry touch 3 attach KILL
+m1 keyless desktop 3 busy:rpc TERM
+m1 keyless touch 3 alive:rpc-down KILL
+m1 keyless desktop 3 alive:rpc-up TERM
+m1 entry touch 3 rpc KILL
+m1 keyless desktop 3 busy:tg TERM
+m1 keyless touch 3 alive:tg-down KILL
+m1 keyless desktop 3 alive:tg-up TERM
+m1 entry touch 3 tg KILL

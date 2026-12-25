@@ -1,0 +1,15 @@
+m1 typeon desktop 5 fixed busy enter same
+m1 typeon desktop 5 fixed idle enter same
+m1 typeon touch 3 fixed busy enter same
+m1 typeon touch 3 fixed idle enter same
+m1 typeon desktop 5 fixed park
+m1 typeon touch 3 fixed park
+m1 typeon desktop 3 fixed busy queue
+m1 typeon desktop 3 fixed busy abort
+m1 typeon desktop 3 fixed busy enter paste
+m1 typeon desktop 3 fixed busy enter retype
+m1 typeon desktop 3 fixed busy enter image
+m1 typeon desktop 3 fixed busy enter ref
+m1 typeon desktop 3 fixed busy enter type fail
+m1 typeon desktop 3 fixed busy enter type hang
+m1 typeon desktop 15 human park
