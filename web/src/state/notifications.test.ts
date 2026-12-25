@@ -104,6 +104,16 @@ describe("通知 store", () => {
 		expect(FakeNotification.created).toHaveLength(0);
 	});
 
+	it("提问卡的落点带卡片参数：正停在该 Space 页时不弹，别处照弹", () => {
+		const url = "/space/spc_1?question=oqs_1";
+		history.replaceState(null, "", "/space/spc_1");
+		s().onNotification(note({ kind: "input", url }));
+		expect(s().toasts).toEqual([]);
+		history.replaceState(null, "", "/space/spc_2");
+		s().onNotification(note({ kind: "input", url }));
+		expect(s().toasts).toHaveLength(1);
+	});
+
 	it("正停在该线程页时不弹 toast（仍计入未读）", () => {
 		history.replaceState(null, "", `/t/${TID}`);
 		s().onNotification(note());

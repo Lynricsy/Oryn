@@ -134,8 +134,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListSpaces(ctx, tc)
-	case ToolAskOwner, ToolWithdrawQuestion:
-		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+	case ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner:
+		// 提问卡与主动通知（只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
 	case ToolShareThreadFile:
 		v, err = s.toolShareThreadFile(ctx, tc)

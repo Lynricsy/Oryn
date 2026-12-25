@@ -61,6 +61,34 @@ func TestAutoTurnJoinedByOwner(t *testing.T) {
 	assert.True(t, row.Unread)
 }
 
+// 主人在提问卡上的回答由控制面代投：开启的回合、并入的自动回合都不再算全自动；别的自动消息照旧。
+func TestOwnerReplyTurnIsNotAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		msgs []AutoMessage
+		auto bool
+	}{
+		{"回答开启的回合", []AutoMessage{{Text: "answer", OwnerReply: true}}, false},
+		{"回答并入自动回合", []AutoMessage{{Text: "report"}, {Text: "answer", OwnerReply: true}}, false},
+		{"回答的回合里又来回报", []AutoMessage{{Text: "answer", OwnerReply: true}, {Text: "report", Steer: true}}, false},
+		{"只有自动消息", []AutoMessage{{Text: "report"}, {Text: "report 2", Steer: true}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th, a, o := readyThread(f)
+			for _, m := range tc.msgs {
+				_, err := f.s.Deliver(f.ctx, th.id, m, nil)
+				require.NoError(t, err)
+				f.respond(th, recvFrame(t, a), true, "")
+			}
+			f.frame(th, `{"type":"agent_end","isTerminal":true}`)
+			ev := lastState(t, o)
+			assert.Equal(t, StateIdle, ev.State)
+			assert.Equal(t, tc.auto, ev.Auto)
+		})
+	}
+}
+
 // 带投递标签的首条提示词（定时、触发规则建的线程）算自动化来源：完成通知据此判断“交给助手”。
 func TestQuietStartupTaggedPromptIsAuto(t *testing.T) {
 	f := newFixture(t, Config{})

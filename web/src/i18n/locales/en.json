@@ -8807,6 +8807,7 @@
 			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
+			"notify_owner": "Sent you a notification",
 			"answer_question": "Answered a question",
 			"dismiss_question": "Dismissed a question",
 			"repo_add": "Mounted a linked repository",
@@ -9077,6 +9078,13 @@
 		"project": "Default project",
 		"projectHint": "New threads in this Space use this project",
 		"menu": "Space actions",
+		"notify": {
+			"title": "Notifications",
+			"all": "Everything",
+			"important": "Only what matters",
+			"off": "Off",
+			"note": "What matters: replies to your messages, questions for you, failures, and results the coordinator chooses to tell you. Everything else only leaves an unread dot."
+		},
 		"archive": "Archive Space",
 		"unarchive": "Unarchive",
 		"archived": "Archived",

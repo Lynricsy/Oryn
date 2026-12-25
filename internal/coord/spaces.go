@@ -24,7 +24,7 @@ const (
 // SpaceToAPI 把 spaces 行转成 API 形态。
 func SpaceToAPI(r db.Space) apigen.Space {
 	return apigen.Space{
-		ID: r.ID, Name: r.Name, Goal: r.Goal, Icon: r.Icon, ProjectID: r.ProjectID, ThreadID: r.ThreadID,
+		ID: r.ID, Name: r.Name, Goal: r.Goal, Icon: r.Icon, ProjectID: r.ProjectID, NotifyLevel: apigen.SpaceNotifyLevel(r.NotifyLevel), ThreadID: r.ThreadID,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, ArchivedAt: r.ArchivedAt,
 	}
 }
@@ -151,7 +151,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	if err != nil {
 		return apigen.Space{}, err
 	}
-	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
+	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, NotifyLevel: cur.NotifyLevel, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
 	if p.Name != nil {
 		if next.Name, err = s.checkSpaceName(ctx, *p.Name, id); err != nil {
 			return apigen.Space{}, err
@@ -176,6 +176,12 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			}
 			next.ProjectID = p.ProjectID
 		}
+	}
+	if p.NotifyLevel != nil {
+		if !p.NotifyLevel.Valid() {
+			return apigen.Space{}, errf(CodeInvalid, "notifyLevel must be all, important or off")
+		}
+		next.NotifyLevel = string(*p.NotifyLevel)
 	}
 	archiveChange := 0 // 1 = 归档，-1 = 取消归档
 	if p.Archived != nil {

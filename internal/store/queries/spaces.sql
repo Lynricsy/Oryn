@@ -35,7 +35,8 @@ ORDER BY s.name;
 -- this write, so it is only written when set_icon is true.
 -- name: UpdateSpace :execrows
 UPDATE spaces SET name = @name, goal = @goal,
-    icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, archived_at = @archived_at,
+    icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, notify_level = @notify_level,
+    archived_at = @archived_at,
     updated_at = @updated_at
 WHERE id = @id;
 

@@ -31,6 +31,8 @@ import { indexStore } from "./stores";
  */
 function viewingThreadOf(n: AppNotification): boolean {
 	const p = location.pathname;
+	// 提问卡的落点带 `?question=<id>`
+	const landing = n.url.split("?", 1)[0];
 	if (!n.threadId) {
 		const room = roomRoute(n.url);
 		return room !== null && roomRoute(p) === room;
@@ -38,7 +40,7 @@ function viewingThreadOf(n: AppNotification): boolean {
 	if (
 		p === `/t/${n.threadId}` ||
 		p === `/assistant/${n.threadId}` ||
-		p === n.url
+		p === landing
 	)
 		return true;
 	const th = indexStore.getState().threads[n.threadId];

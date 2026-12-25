@@ -269,6 +269,8 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
+	// ownerReply 见 AutoMessage.OwnerReply。
+	ownerReply bool
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
 	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
@@ -1876,7 +1878,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	p := t.pending[h.ID]
 	if p != nil {
 		p.sent, p.on = true, t.agent
-		auto = p.origin == originAuto
+		auto = p.origin == originAuto && !p.ownerReply
 		if p.origin == originAuto && messageCommands[h.Type] {
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
 			t.autoActive = true
@@ -2247,7 +2249,12 @@ func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 // （记 agent 活动），唤醒逻辑相同。tag 是带标签投递的标签（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
 // 返回已登记的未决命令（只读查询与带附件的命令返回 nil）。用户发出的消息命令会带上尚未交给 agent 的写作块改稿
 // （见 takePendingDrafts）；命令未被受理时撤销送达标记。
-func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (_ *pendingCmd, err error) {
+func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (*pendingCmd, error) {
+	return s.commandAs(ctx, threadID, frame, reply, origin, tag, false)
+}
+
+// commandAs 同 command；ownerReply 见 AutoMessage.OwnerReply。
+func (s *Service) commandAs(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string, ownerReply bool) (_ *pendingCmd, err error) {
 	route, cmdType := RouteCommand(frame)
 	switch route {
 	case RouteInvalidFrame:
@@ -2361,7 +2368,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if !messageCommands[cmdType] || origin != originUser {
 		claim = nil
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, stop: stop}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, ownerReply: ownerReply, drafts: drafts, stop: stop}
 	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: tag}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销

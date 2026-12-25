@@ -23,7 +23,7 @@ import (
 type Message struct {
 	// Kind 为 done / input / error / budget，渠道测试为 test。
 	NotificationID, DeliveryID, Kind, ThreadID string
-	// Link 是没有线程的通知的站内路径（如 /stats/usage、/settings/automations）；有线程时为空。
+	// Link 是没有线程的通知的站内路径（如 /stats/usage、/settings/automations）；有线程时为空（落点只看 Path）。
 	Link string
 	// Path 是点击的站内落点：线程通知见 threadPath（专职 Bot 的对话落到助手页），没有线程的为 Link（空时 "/"）。
 	// 空串（测试消息、单测直接构造的消息）时 pushTag 按 ThreadID / Link 回落。

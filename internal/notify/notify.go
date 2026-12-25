@@ -145,6 +145,8 @@ type Service struct {
 	titleGen  map[string]uint64
 	// unread 是有未读通知的线程（Seen 的 O(1) 快速路径）。
 	unread map[string]bool
+	// owed 是欠着一条完成通知的线程（见 noteOwedLocked）。
+	owed map[string]bool
 	// roomBatches 是去抖中的房间通知（M46，见 rooms.go）。
 	roomBatches map[roomKey]*roomBatch
 	// emitGen 在每次 emit 预登记未读时递增；emitting 是已预登记、尚未结束的 emit 数。REST 的 MarkRead 据此判断
@@ -186,6 +188,11 @@ type pendingTimer struct {
 	plan   bool
 	// auto（done）：这段活动只由自动化投递引起；emit 时若线程是“交给助手”的运行则不发（由助手在主线里决定）
 	auto bool
+	// owed（done）：前一个回合是主人发起的，它的通知被这段自动活动取消了（只影响 Space 协调对话，见 space.go）
+	owed bool
+	// questions（questionKey）：这一批提问卡；inTurn：挂卡的回合还没结束
+	questions []string
+	inTurn    bool
 	// waitedTitle / waitingTitle（done）：首轮无标题线程是否已等待过自动标题、当前定时器是否正在等标题。
 	waitedTitle  bool
 	waitingTitle bool
@@ -214,6 +221,8 @@ const (
 	evEmit eventKind = iota
 	evResolve
 	evRead
+	// evQuestionSettled：Space 协调者的一张提问卡结掉了（requestID 是卡片 id）
+	evQuestionSettled
 	// evRoomPost：房间新写入一行（读行、过滤、并入去抖批次）；evRoomEmit：房间去抖到期，生成通知。
 	evRoomPost
 	evRoomEmit
@@ -282,6 +291,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		threadGen:   map[string]uint64{},
 		titleGen:    map[string]uint64{},
 		unread:      map[string]bool{},
+		owed:        map[string]bool{},
 		roomBatches: map[roomKey]*roomBatch{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
@@ -419,6 +429,10 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	gen := s.threadGen[ev.ThreadID]
 	tgen := s.titleGen[ev.ThreadID]
 	done, errk := timerKey{kind: KindDone}, timerKey{kind: KindError}
+	owed := s.noteOwedLocked(ev)
+	if ev.State != threads.StateWorking {
+		s.questionTurnOverLocked(ev.ThreadID)
+	}
 	switch {
 	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !s.Watching(ev.ThreadID):
 		s.cancelLocked(ev.ThreadID, errk)
@@ -427,7 +441,12 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
-		pt := &pendingTimer{auto: ev.Auto, gen: gen, titleGen: tgen}
+		if s.timers[ev.ThreadID][questionKey] != nil {
+			// 这个回合挂出的提问卡马上要通知，点开就是这个对话：不再另发一条完成
+			s.cancelLocked(ev.ThreadID, done)
+			return
+		}
+		pt := &pendingTimer{auto: ev.Auto, owed: owed, gen: gen, titleGen: tgen}
 		if ev.AdvisorWait {
 			// advisor 可能还会提出意见并唤醒 agent：等它们全部表态（AdvisorsSettled）再去抖，最多等 AdvisorWait
 			pt.waitingAdvisor = true
@@ -471,6 +490,7 @@ func (s *Service) InputResolved(threadID, requestID string) {
 func (s *Service) Seen(threadID string) {
 	s.mu.Lock()
 	s.threadGen[threadID]++
+	delete(s.owed, threadID)
 	tm := s.timers[threadID]
 	unread := s.unread[threadID]
 	if len(tm) == 0 && !unread {
@@ -614,6 +634,8 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.resolve(ctx, ev.threadID, ev.requestID)
 		case evRead:
 			s.markThreadRead(ctx, ev.threadID)
+		case evQuestionSettled:
+			s.resolveQuestion(ctx, ev.threadID, ev.requestID)
 		case evRoomPost:
 			s.roomPosted(ctx, ev.room.room, ev.seq)
 		case evRoomEmit:
@@ -651,6 +673,13 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		s.dropUnreadIfNone(ctx, threadID)
 		return
 	}
+	// Space 协调对话按主人选的档位（见 space.go）；off 时待答与出错同样只写进列表、直接记为已读
+	space := s.spaceOf(ctx, th)
+	if key.kind == KindDone && pt.doneWithheld(space.NotifyLevel) {
+		s.dropUnreadIfNone(ctx, threadID)
+		return
+	}
+	silent = silent || space.NotifyLevel == levelOff
 	// 交给助手的定时 / 触发规则运行：完成由助手在主线里决定说不说（M19 步骤 3.3）；主人亲自发过消息的回合照常通知
 	if key.kind == KindDone && pt.auto {
 		if handed, err := s.st.Q.IsThreadHandedToAssistant(ctx, threadID); err == nil && handed {
@@ -677,7 +706,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 			}
 		} else {
 			s.armLocked(threadID, key, s.cfg.TitleWait, &pendingTimer{
-				auto: pt.auto, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
+				auto: pt.auto, owed: pt.owed, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
 			})
 			s.mu.Unlock()
 			s.dropUnreadIfNone(ctx, threadID)
@@ -692,15 +721,26 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:
+		if key == questionKey {
+			ok, err := s.questionNotice(ctx, space, threadID, pt.questions, &p)
+			if err != nil {
+				slog.Warn("notify: 读取提问卡失败", "thread", threadID, "err", err)
+			}
+			if !ok {
+				s.dropUnreadIfNone(ctx, threadID)
+				return
+			}
+			break
+		}
 		p.RequestID, p.Request = new(key.request), new(string(pt.frame))
 		if !pt.plan {
 			p.Body = uiprompt.Describe(pt.frame, uiprompt.Labels{}).Title
 		} else {
 			s.supersedeStalePlan(ctx, threadID, key.request, pt.frame)
 		}
-		if silent {
-			p.ReadAt = &p.CreatedAt
-		}
+	}
+	if silent {
+		p.ReadAt = &p.CreatedAt
 	}
 	err = s.record(ctx, p)
 	if errors.Is(err, errDuplicate) {
@@ -902,7 +942,7 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 	return s.postThread(ctx, threadID, kind, body, false)
 }
 
-// postThread 同 PostThread；keep 为真时，静音或归档的线程也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
+// postThread 同 PostThread；keep 为真时，静音、归档与档位为 off 的 Space 对话也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
 func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
@@ -919,7 +959,7 @@ func (s *Service) postThread(ctx context.Context, threadID, kind, body string, k
 		return err
 	}
 	p.ThreadID, p.Title = &threadID, s.threadTitle(ctx, th)
-	if th.ArchivedAt != nil || muted(th) {
+	if th.ArchivedAt != nil || muted(th) || s.spaceOf(ctx, th).NotifyLevel == levelOff {
 		if !keep {
 			return nil
 		}

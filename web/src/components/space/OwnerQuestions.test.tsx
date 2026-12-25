@@ -65,11 +65,11 @@ function Page() {
 }
 
 /** 一个打开的页面：各有自己的查询缓存。 */
-function openPage(ui = <Page />) {
+function openPage(ui = <Page />, url = "/") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const { container } = render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter>{ui}</MemoryRouter>
+			<MemoryRouter initialEntries={[url]}>{ui}</MemoryRouter>
 		</QueryClientProvider>,
 	);
 	const card = (id: string) =>
@@ -114,6 +114,18 @@ describe("OwnerQuestions", () => {
 		for (const cb of listeners) cb();
 		await waitFor(() => expect(b.card(choice)).toBeNull());
 		await b.shown(free);
+	});
+
+	it("从通知点进来直接停在那一张，之后照常翻看；那张已经结掉时显示还在等的", async () => {
+		const a = openPage(<Page />, `/space/x?question=${free}`);
+		await a.shown(free);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		await a.shown(choice);
+		cleanup();
+		const b = openPage(<Page />, "/space/x?question=oqs_gone");
+		await b.shown(choice);
 	});
 
 	it("数字键选中选项但不提交；写到一半翻走再回来还在；看着的那张不因别的卡结掉而换走", async () => {

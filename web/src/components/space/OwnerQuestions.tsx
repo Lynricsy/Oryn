@@ -12,6 +12,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 import {
 	type OwnerQuestion,
 	useOwnerQuestions,
@@ -104,6 +105,22 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const q = questions[index];
 	const root = useRef<HTMLDivElement>(null);
 	const moved = useRef(false);
+	// 从通知点进来（`?question=<id>`）：翻到那一张并展开，随后去掉参数。清单还没读到时等它；已经结掉的不会出现
+	const [params, setParams] = useSearchParams();
+	const wanted = params.get("question");
+	const target = wanted ? questions.findIndex((x) => x.id === wanted) : -1;
+	useEffect(() => {
+		if (!wanted || target < 0) return;
+		setAt({ id: wanted, index: target });
+		setOpen(true);
+		setParams(
+			(p) => {
+				p.delete("question");
+				return p;
+			},
+			{ replace: true },
+		);
+	}, [wanted, target, setParams]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人翻页后聚焦新题的题干（数字键随即可用），卡片自己到达时不抢焦点
 	useLayoutEffect(() => {
 		if (!moved.current) return;

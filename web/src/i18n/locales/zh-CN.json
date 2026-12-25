@@ -8807,6 +8807,7 @@
 			"search_history": "搜索历史消息",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
+			"notify_owner": "主动通知你",
 			"answer_question": "回答提问",
 			"dismiss_question": "忽略提问",
 			"repo_add": "挂载关联仓库",
@@ -9077,6 +9078,13 @@
 		"project": "默认项目",
 		"projectHint": "空间里新建的线程默认用这个项目",
 		"menu": "空间操作",
+		"notify": {
+			"title": "通知",
+			"all": "全部通知",
+			"important": "只通知要紧的",
+			"off": "不通知",
+			"note": "要紧的：回复了你的消息、向你提问、出错，以及协调者主动告诉你的结果。其余只留未读点。"
+		},
 		"archive": "归档空间",
 		"unarchive": "取消归档",
 		"archived": "已归档",

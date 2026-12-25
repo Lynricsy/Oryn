@@ -6584,6 +6584,27 @@ func (e ShareScanConflictCode) Valid() bool {
 	}
 }
 
+// Defines values for SpaceNotifyLevel.
+const (
+	SpaceNotifyAll       SpaceNotifyLevel = "all"
+	SpaceNotifyImportant SpaceNotifyLevel = "important"
+	SpaceNotifyOff       SpaceNotifyLevel = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceNotifyLevel enum.
+func (e SpaceNotifyLevel) Valid() bool {
+	switch e {
+	case SpaceNotifyAll:
+		return true
+	case SpaceNotifyImportant:
+		return true
+	case SpaceNotifyOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHAuditEntryKind.
 const (
 	SSHAuditConnect   SSHAuditEntryKind = "connect"
@@ -22903,6 +22924,10 @@ type Space struct {
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
 
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel SpaceNotifyLevel `json:"notifyLevel"`
+
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
@@ -22948,6 +22973,10 @@ type SpaceNotes struct {
 	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
 }
 
+// SpaceNotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+type SpaceNotifyLevel string
+
 // SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
 type SpaceOwnerNotesInput struct {
 	// BaseRevision 这次改写所依据的 `ownerRevision`
@@ -22963,6 +22992,10 @@ type SpacePatch struct {
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
 	Icon *string `json:"icon,omitempty"`
 	Name *string `json:"name,omitempty"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel *SpaceNotifyLevel `json:"notifyLevel,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
