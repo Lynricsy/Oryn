@@ -1,8 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
+import { useShownOrb } from "../../lib/orb-status";
 import { makeOrb } from "../../mock/fixtures";
-import { useShownOrb } from "./ThreadHeader";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000e2";
 

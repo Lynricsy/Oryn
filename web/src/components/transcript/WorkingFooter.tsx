@@ -2,8 +2,9 @@
 import { type ReactNode, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { startFailed } from "../../lib/env-banner";
+import { useShownOrb } from "../../lib/orb-status";
 import { useThread } from "../../state/stores";
-import { useOrbOf, useShownOrb } from "../thread/ThreadHeader";
+import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
 import { OrbBead } from "../ui/OrbBead";
 import { Spinner } from "../ui/primitives";

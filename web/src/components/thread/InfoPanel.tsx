@@ -46,6 +46,7 @@ import {
 } from "../../lib/format";
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
+import { useShownOrb } from "../../lib/orb-status";
 import {
 	renewFailKey,
 	swapActive,
@@ -112,7 +113,7 @@ import {
 } from "./ServicesSection";
 import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
-import { useOrbOf, useShownOrb } from "./ThreadHeader";
+import { useOrbOf } from "./ThreadHeader";
 
 // 稳定的空数组，避免没有数据时分组和曲线因新引用而重算。
 const NO_PHASES: readonly TodoPhase[] = [];
