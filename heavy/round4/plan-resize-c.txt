@@ -1,0 +1,2 @@
+m1 resize desktop 1 stale FAKE=hit
+m1 resize touch 1 ok FAKE=lose

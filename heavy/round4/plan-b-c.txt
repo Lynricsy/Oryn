@@ -1,0 +1,4 @@
+m1 burst desktop 1 idle 1500 human P,P,P,P,P FAKE=hide
+m1 burst touch 1 idle 0 human P,P,P FAKE=lose
+m1 burst desktop 1 busy 0 human P,P,P FAKE=dup
+p1 burst desktop 1 idle 1500 human P,P,P,P,P FAKE=hide
