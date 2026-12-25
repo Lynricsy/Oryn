@@ -867,6 +867,7 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 				args = append(args, "--config", memOverlay)
 			}
 		}
+		args = append(args, "--config", r.toolChangesOverlayPath())
 		if r.browserRelay != nil {
 			if _, statePath, overlayPath, berr := r.browserRelay.ensureThreadFront(p.ThreadID); berr == nil {
 				args = append(args, "--config", overlayPath)

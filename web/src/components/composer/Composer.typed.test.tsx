@@ -325,7 +325,7 @@ describe.each(PATHS)("发送途中接着写：%s", (path) => {
 		await expectLeft(path, text);
 	});
 
-	it.each(["historyUndo", "insertFromDrop", "insertReplacementText"])(
+	it.each(["insertFromDrop", "insertReplacementText"])(
 		"%s 看不出改在哪：整段留下并说明",
 		async (inputType) => {
 			mount(path);

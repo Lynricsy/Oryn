@@ -64,6 +64,7 @@ import {
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useKeptOrbs } from "./kept-orbs";
+import { SessionFilesNote } from "./SessionFiles";
 import { useOrbOf } from "./ThreadHeader";
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
@@ -385,6 +386,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 										),
 									})}
 						</div>
+						<SessionFilesNote threadId={threadId} />
 						{lost && <div className="mt-1">{t("envBanner.renewHint")}</div>}
 						{banner.failed && (
 							<div className="mt-1 text-err" title={banner.failed.error}>

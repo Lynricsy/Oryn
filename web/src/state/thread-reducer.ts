@@ -214,20 +214,23 @@ export interface OptimisticQueuedMessage {
 	/** 命令已应答但尚未被权威帧消解时为真；后续权威帧、用户消息落盘或回合结束会清理它。 */
 	settled?: boolean;
 	/**
-	 * 由服务端暂存的消息及其原因：`swap` = orb 搬迁（M37）期间发出，显示「搬迁完成后发送」；`restore` = 工作区已保存
+	 * 暂存的消息及其原因。`offline` = 断网时发出、还在本页，恢复连接后按先后发出，之前可以 `cancel`。其余由服务端暂存：`swap` = orb 搬迁（M37）期间发出，显示「搬迁完成后发送」；`restore` = 工作区已保存
 	 * （M39）时发出、随即触发恢复，显示「恢复后发送」。不会出现在权威队列里，命令应答（放出并下发）后按普通乐观项清理；
 	 * 应答超时或断线时服务端仍持有它，标为 settled，等 user 条目落盘或回合结束清理。
 	 */
 	held?: HeldReason;
+	cancel?: () => void;
 }
 
-export type HeldReason = "swap" | "restore";
+export type HeldReason = "swap" | "restore" | "offline";
 
 export interface CompactionStatus {
 	kind: "auto" | "manual";
 	reason?: string;
 	action?: string;
 	mode?: string;
+	/** 自动压缩开始时的 `noticeSeq`：序号更大的提示是这次压缩期间到的。 */
+	noticeSeq?: number;
 }
 
 export interface RetryStatus {
@@ -443,6 +446,19 @@ function pushNotice(
 	return { ...s, notices, noticeSeq: n };
 }
 
+/**
+ * 压缩完成。写了压缩条目的方法由那一条说明，这里不再插提示，免得同一次压缩显示两行。
+ * Spotlight / Shake 只裁剪工具输出、不写压缩条目，要靠提示告诉主人：自动时不带 `result`，
+ * 手动时 `result` 是临时拼的，方法写在 `details.method`。
+ */
+function compactionDone(s: ThreadViewState, f: JsonRecord): ThreadViewState {
+	const result = isRecord(f.result) ? f.result : undefined;
+	const method = isRecord(result?.details) ? result.details.method : undefined;
+	return result && method !== "spotlight" && method !== "shake"
+		? s
+		: pushNotice(s, "compaction_done", "info", "", f);
+}
+
 function pushDebug(
 	s: ThreadViewState,
 	source: string,
@@ -549,6 +565,11 @@ export function toolResultIdOf(entry: Entry): string | undefined {
 	return str(m.toolCallId);
 }
 
+/** 该条目落定了主会话的哪次调用：叠加层里的工具都属于主会话，子 agent 会话里编号相同的结果不算。 */
+function mainToolResultIdOf(entry: Entry): string | undefined {
+	return entry.file.includes("/") ? undefined : toolResultIdOf(entry);
+}
+
 export function strictlyOrdered(entries: Entry[], prev = -Infinity): boolean {
 	for (const e of entries) {
 		if (e.seq <= prev) return false;
@@ -625,7 +646,7 @@ export function mergeEntries(
 				break;
 			}
 		}
-		const tid = toolResultIdOf(e);
+		const tid = mainToolResultIdOf(e);
 		if (tid) {
 			toolIds ??= new Set();
 			toolIds.add(tid);
@@ -1095,6 +1116,7 @@ export function applyFrame(
 					kind: "auto",
 					reason: str(f.reason),
 					action: str(f.action),
+					noticeSeq: s.noticeSeq,
 				},
 			};
 		case "auto_compaction_end": {
@@ -1111,15 +1133,25 @@ export function applyFrame(
 					str(f.errorMessage) ?? "",
 					f,
 				);
-			if (str(f.errorMessage))
-				return pushNotice(
-					next,
-					"compaction",
-					"error",
-					str(f.errorMessage) ?? "",
-					f,
-				);
-			return pushNotice(next, "compaction_done", "info", "", f);
+			const error = str(f.errorMessage);
+			if (error) {
+				// 换下一种方法时 Core 会先发一条同文的通知，再发这个结束帧：只留通知那一行。
+				// 只认这次压缩开始之后到的压缩通知：更早的同文通知说的是上一次，不能顶替这次的失败
+				const last = s.notices.at(-1);
+				const startedAt = s.compaction?.noticeSeq;
+				return startedAt !== undefined &&
+					s.noticeSeq > startedAt &&
+					last?.kind === "notice" &&
+					last.text === error &&
+					isRecord(last.detail) &&
+					last.detail.source === "compaction"
+					? next
+					: pushNotice(next, "compaction", "error", error, f);
+			}
+			// 没有可压的内容或前提不满足：上下文没变，不说「已压缩」
+			return f.skipped === true && !isRecord(f.result)
+				? next
+				: compactionDone(next, f);
 		}
 		case "manual_compaction_start":
 			return { ...s, compaction: { kind: "manual", mode: str(f.mode) } };
@@ -1149,7 +1181,7 @@ export function applyFrame(
 					str(f.errorMessage) ?? "",
 					f,
 				);
-			return pushNotice(next, "compaction_done", "info", "", f);
+			return compactionDone(next, f);
 		}
 		case "auto_retry_start":
 			return {
@@ -1707,7 +1739,7 @@ export function applySnapshot(
 	) {
 		const covered = new Set<string>();
 		for (const e of next.entries) {
-			const tid = toolResultIdOf(e);
+			const tid = mainToolResultIdOf(e);
 			if (tid && next.liveTools[tid]) covered.add(tid);
 			if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
 				next = { ...next, liveMessage: null };

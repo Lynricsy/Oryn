@@ -12,8 +12,6 @@ export type AssistantFile = Schemas["AssistantFile"];
 
 /** 助手文件库的单文件上限（与服务端 `library.MaxBytes` 一致，超限 413 too_large）。 */
 export const MAX_LIBRARY_FILE_BYTES = 100 * 1024 * 1024;
-/** 每条消息最多可带的附件数。 */
-export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 
 /** 已取到的单个附件上限；null = 尚未取到或取失败。 */
 let maxBytes: number | null = null;

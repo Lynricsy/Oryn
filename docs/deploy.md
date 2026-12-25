@@ -80,6 +80,13 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
 
+`data_dir/kept/` 不是缓存：它存着对话引用的较大文件（`local://`、大输出全文等，加密），环境没了之后只剩这一份。小的内容在 `oryn.db` 里，两处合起来才完整：
+
+- **备份**：`oryn.db`、`data_dir/kept/` 与 `master.key` 要是同一时刻的：停下 `orynd` 再一起复制，或给数据盘做一次包含三者的快照。运行中先在线备份数据库、再复制 `kept/` 不保证完整：其间被改写或删除的留存，文件会被清理掉，而数据库副本里还登记着。
+- **恢复**：停下 `orynd`，把同一次备份的三样一起放回再启动。运行中的清理会删掉当前数据库没有登记的文件（一小时之内写的除外，按写入时间算，所以较早的文件会马上删掉）。不要先只放回旧的数据库启动、过后再换回新的；要这样做，先把 `kept/` 另存一份。
+- **只恢复了数据库**：有的文件登记还在、内容不在。信息面板会列出哪些读不出来，打开时报 `kept_content_missing`，不会打开成别的内容；环境还在的，连上后自动重新保存。之后补回 `kept/`，页面上又能打开；已经换到新环境的，这些文件不会再自动写进环境，agent 读不到，需要时把内容贴给它。
+- **占多少磁盘**：全部留存合计至多占数据盘总容量的十分之一，磁盘剩余低于 `repos.min_free_gb`（缺省 2 GB）时也停下；放不下的在页面上写明，腾出空间后自动接着存。线程删除时一并删掉，`kept/` 里的文件随后一小时左右清理。
+
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
 访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 控制面」覆盖）：
@@ -1434,7 +1441,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
 - **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务，这一版不执行它们，记忆页「升级前扣住的批量写入」是还有多少个。内容留在 Hindsight 的 `async_operations.task_payload` 里，不会丢，也不会发出；删除或忘掉的内容如果和要留的在同一个任务里，会留在「删除待重试」里并写明还没删除。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
-- **已放弃的任务**：模型供应商连续出错（包括限流）约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
   ```bash
   curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |

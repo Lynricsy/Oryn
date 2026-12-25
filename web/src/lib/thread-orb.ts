@@ -27,15 +27,20 @@ export function threadOrb(
 }
 
 /**
- * 线程 orb 上文件的下载地址。线程没有 orb 或 orb 已删除时为 null；orb 停机时走停机预览（与文件面板一致），
- * 打开转录不会唤醒它。
+ * 线程 orb 上文件的下载地址。orb 停机时走停机预览（与文件面板一致），打开转录不会唤醒它。线程没有 orb 或 orb 已删除时，
+ * 会话附属文件（`local://` 等）读控制面留存的那一份，其它为 null。
  */
 export function threadOrbFileUrl(
 	threadId: string,
 	path: string,
 ): string | null {
 	const orb = threadOrb(threadId);
-	if (!orb) return null;
+	if (!orb) {
+		const dir = `~/.oryn/threads/${threadId}/`;
+		return path.startsWith(dir)
+			? `/api/v1/threads/${encodeURIComponent(threadId)}/session-files/content?path=${encodeURIComponent(path.slice(dir.length))}`
+			: null;
+	}
 	return orbFileSource(orb.orbId, threadId, {
 		offline: orb.offline,
 	}).downloadUrl(path);

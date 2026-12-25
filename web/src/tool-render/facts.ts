@@ -9,21 +9,22 @@
  * 派发调用（`write xd://…`、只调用了一次工具命令的 `bash`）先换成真实工具与参数，与卡片显示的一致。
  * 纯函数：同样的输入给出同样的结果，不读任何 store。
  */
+import { asyncFrameOf } from "../lib/async-jobs";
 import { diffStats } from "./parts";
 import { baseToolName } from "./registry";
 import { editOutcome, editPaths } from "./tools/edit";
-import { outcomeOf, rosterOf, taskItems } from "./tools/task";
+import { rosterCounts, rosterOf, taskItems } from "./tools/task";
 import { countLines } from "./tools/write";
 import { unwrapXdevResult, xdevCardOf } from "./tools/xdev";
 import type { ToolJobStatus, ToolResultLike } from "./types";
-import { detailsRecord, isRecord, num, str } from "./util";
+import { detailsRecord, isAbortedResult, isRecord, num, str } from "./util";
 
 /**
  * 一次调用的状态：
  * - `running`：调用还在执行（含参数仍在流式）；
  * - `background`：调用已返回、转入后台的任务还在跑；
  * - `ok` / `error`：有了结果（后台任务以失败结束也算 `error`）；
- * - `interrupted`：被 agent 崩溃打断（宿主推断，或结果带 `details.orynInterrupted`）；
+ * - `interrupted`：主人按了中断（`isAbortedResult`），或被 agent 崩溃打断（宿主推断，或结果带 `details.orynInterrupted`）；
  * - `pending`：没有结果、也不在跑（历史里悬挂的调用）。
  */
 export type ToolCallStatus =
@@ -48,8 +49,9 @@ export interface ToolCallInput {
 	interrupted?: boolean;
 	/** 转入后台的任务此刻的状态（宿主合成，见 `ToolJobMark`）。 */
 	jobStatus?: ToolJobStatus;
-	/** 这次调用派出的后台任务里已有失败的（其余可能还在跑）。 */
-	jobFailed?: boolean;
+	/** 这次调用转入后台的任务里还在跑的、已失败的个数（一次 `task` 可派出多个子 agent）。 */
+	jobsRunning?: number;
+	jobsFailed?: number;
 }
 
 /** 计数类读数；只出现这次调用有意义的项。 */
@@ -92,8 +94,8 @@ export interface ToolFacts {
 	/** 真实工具名：去掉 `computer_` 前缀，派发调用换成被调用的工具。 */
 	tool: string;
 	status: ToolCallStatus;
-	/** 还在后台跑，但其中已有任务失败：汇总时后台与失败各计一次。 */
-	partFailed?: boolean;
+	/** 还在后台跑的任务个数（`background` 时才有）。 */
+	jobsRunning?: number;
 	/** 这次调用要改的文件（取自参数，结果出来前就有；去重保序）。只读工具为空。 */
 	files: string[];
 	/**
@@ -111,8 +113,12 @@ export interface ToolFactsSummary {
 	/** 调用次数。 */
 	steps: number;
 	running: number;
+	/** 在后台跑的任务个数（按任务计，不按调用计）。 */
 	background: number;
+	/** 失败的调用次数；失败的是子 agent 时不算在这里，记在 `agentsFailed`。 */
 	failed: number;
+	/** 未成功的子 agent 个数。 */
+	agentsFailed: number;
 	interrupted: number;
 	pending: number;
 	/** 实际改动过的文件（移动只记目标路径，与本轮改动芯片同一口径），按首次改动的顺序去重。 */
@@ -138,7 +144,8 @@ export function toolCallStatus(input: ToolCallInput): ToolCallStatus {
 	const details = input.result?.details;
 	const interrupted =
 		input.interrupted === true ||
-		(isRecord(details) && details.orynInterrupted === true);
+		(isRecord(details) && details.orynInterrupted === true) ||
+		isAbortedResult(input.result);
 	if (input.running && !input.result) return "running";
 	if (input.jobStatus === "running") return "background";
 	if (interrupted) return "interrupted";
@@ -230,28 +237,31 @@ function taskCounts(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
 	partial: ToolResultLike | undefined,
+	jobsFailed: number,
 ): ToolCounts {
 	const details = detailsRecord(result ?? partial);
 	const list = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
 	const rows = rosterOf(list(details?.results), list(details?.progress));
 	if (rows.length === 0) {
 		const planned = taskItems(args).length;
-		return planned > 0 ? { agents: planned, agentsDone: 0 } : {};
+		return {
+			...(planned > 0 ? { agents: planned, agentsDone: 0 } : {}),
+			...(jobsFailed > 0 ? { agentsFailed: jobsFailed } : {}),
+		};
 	}
-	let done = 0;
-	let failed = 0;
+	const { done, failed } = rosterCounts(rows);
+	// 任务列表里失败的后台子 agent，减去名册已经记下的（后台的只在进度行里，阻塞的在结果行里）
+	const recorded = rows.filter(
+		(row) => row.kind === "progress" && row.p.status === "failed",
+	).length;
+	const late = Math.max(0, jobsFailed - recorded);
 	let tokens = 0;
-	for (const row of rows) {
-		const rec = row.kind === "result" ? row.res : row.p;
-		tokens += num(rec.tokens) ?? 0;
-		if (row.kind !== "result") continue;
-		if (outcomeOf(row.res) === "done") done++;
-		else failed++;
-	}
+	for (const row of rows)
+		tokens += num((row.kind === "result" ? row.res : row.p).tokens) ?? 0;
 	return {
 		agents: rows.length,
 		agentsDone: done,
-		agentsFailed: failed,
+		agentsFailed: failed + late,
 		...(tokens > 0 ? { tokens } : {}),
 	};
 }
@@ -273,6 +283,10 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 	const status = toolCallStatus(input);
 	// 中断的结果是宿主补的（`orynInterrupted`），不能证明文件改动了
 	const landed = status === "interrupted" ? undefined : result;
+	const background =
+		status === "background" && input.jobsRunning
+			? { jobsRunning: input.jobsRunning }
+			: undefined;
 	switch (tool) {
 		case "edit":
 		case "apply_patch":
@@ -284,24 +298,33 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 			return {
 				tool,
 				status,
+				...background,
 				files: [],
 				changed: [],
 				counts: code === null ? {} : { exitCode: code },
 			};
 		}
-		case "task":
+		case "task": {
+			// 结果停在转入后台那一刻：后台子 agent 的结局不全在名册里，另看任务列表
+			const counts = taskCounts(
+				args,
+				result,
+				unwrap(input.partialResult),
+				asyncFrameOf(result?.details)?.state === "running"
+					? (input.jobsFailed ?? 0)
+					: 0,
+			);
+			return { tool, status, ...background, files: [], changed: [], counts };
+		}
+		default:
 			return {
 				tool,
 				status,
-				...(status === "background" && input.jobFailed
-					? { partFailed: true }
-					: {}),
+				...background,
 				files: [],
 				changed: [],
-				counts: taskCounts(args, result, unwrap(input.partialResult)),
+				counts: {},
 			};
-		default:
-			return { tool, status, files: [], changed: [], counts: {} };
 	}
 }
 
@@ -314,6 +337,7 @@ export function summarizeToolFacts(
 		running: 0,
 		background: 0,
 		failed: 0,
+		agentsFailed: 0,
 		interrupted: 0,
 		pending: 0,
 		files: [],
@@ -324,11 +348,13 @@ export function summarizeToolFacts(
 	const seen = new Set<string>();
 	for (const f of facts) {
 		if (f.status === "running") sum.running++;
-		else if (f.status === "background") sum.background++;
-		else if (f.status === "error") sum.failed++;
+		else if (f.status === "background") sum.background += f.jobsRunning ?? 1;
+		else if (f.status === "error" && !f.counts.agentsFailed) sum.failed++;
 		else if (f.status === "interrupted") sum.interrupted++;
 		else if (f.status === "pending") sum.pending++;
-		if (f.partFailed) sum.failed++;
+		// 被中断的调用只记一次「中断」，里面没跑完的子 agent 不再算失败
+		if (f.status !== "interrupted")
+			sum.agentsFailed += f.counts.agentsFailed ?? 0;
 		if (f.changed.length > 0) sum.edits++;
 		for (const p of f.changes?.map((c) => c.path) ?? f.changed)
 			if (!seen.has(p)) {

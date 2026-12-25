@@ -20,6 +20,7 @@ import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon, type IconName } from "../ui/icons";
+import { CompactionNotice } from "./CompactionLine";
 import { ConfigListTable } from "./ConfigListTable";
 import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
@@ -113,6 +114,8 @@ export const MD_SIZE = "[&_.md]:text-sm! [&_.md]:leading-relaxed!";
 
 export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 	const { t } = useTranslation();
+	if (notice.kind === "compaction_done")
+		return <CompactionNotice detail={notice.detail} />;
 	// Core 的纠偏通知把次数放在英文前缀里；只识别明确的来源和格式，格式变化时仍显示原文。
 	const correction =
 		notice.kind === "notice" &&

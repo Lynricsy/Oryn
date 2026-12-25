@@ -55,6 +55,7 @@ import {
 	subagentFiles,
 	subagentLabel,
 	subagentMessages,
+	subagentName,
 } from "../../state/subagent-entries";
 import {
 	type SubagentNode,
@@ -87,6 +88,7 @@ import { ModelLogo } from "../ui/ModelLogo";
 import {
 	Button,
 	Dialog,
+	describeError,
 	EmptyState,
 	ErrorDetail,
 	ErrorText,
@@ -652,12 +654,12 @@ export function openSubagent(row: SubagentNode["row"]) {
 		);
 }
 
-/** 对话框页头的上级 / 下级入口：状态头像 + agent 名 + 标签，点开即换成它的对话框。 */
+/** 对话框页头的上级 / 下级入口：状态头像 + 名字 + 标签，点开即换成它的对话框。 */
 function SubagentLink({ node }: { node: SubagentNode }) {
 	const { t } = useTranslation();
 	const { row } = node;
 	const state = subagentVisualState(row);
-	const name = row.agent || row.id;
+	const name = subagentName(row.id);
 	return (
 		<button
 			type="button"
@@ -847,6 +849,29 @@ export function useSubagentSession(
 	};
 }
 
+/** 子 agent 的记录没能读取：说明原因，由主人点重试（不自动重发）。对话框与整页共用。 */
+export function SubagentLoadFailed({
+	msgs,
+}: {
+	msgs: { error: unknown; isFetching: boolean; refetch: () => unknown };
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<EmptyState icon="alert" title={t("subagent.loadFailed")}>
+			<p role="alert" className="mb-3 [overflow-wrap:anywhere]">
+				{describeError(msgs.error, t)}
+			</p>
+			<Button
+				icon="refresh"
+				busy={msgs.isFetching}
+				onClick={() => void msgs.refetch()}
+			>
+				{t("subagent.retry")}
+			</Button>
+		</EmptyState>
+	);
+}
+
 /**
  * 子 agent 对话框（转录里的 task 卡片、信息面板的子 agent 分组打开；侧栏打开的是整页 `SubagentPage`）。
  * agent 不可查询时控制按钮与引导输入禁用。
@@ -911,6 +936,7 @@ export function SubagentDialog({
 			}
 		return {
 			threadId,
+			subSession: true,
 			toolResults: results,
 			sessionFiles: { byTool, spotlight, main: savedFile },
 			liveTools: {},
@@ -945,7 +971,7 @@ export function SubagentDialog({
 			wide
 			divided
 			onClose={onClose}
-			title={`${agent ?? t("subagent.title")} · ${description ?? id}`}
+			title={description ?? subagentName(id)}
 			header={
 				<header className="flex min-w-0 flex-col gap-3">
 					<div className="flex min-w-0 items-start gap-3">
@@ -960,20 +986,26 @@ export function SubagentDialog({
 							}
 						/>
 						<div className="min-w-0 flex-1">
-							<h2 className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight">
-								{description ?? agent ?? t("subagent.title")}
+							<h2
+								className="line-clamp-2 text-pretty break-words font-semibold text-[17px] text-fg leading-6 tracking-tight"
+								title={description ? undefined : id}
+							>
+								{description ?? subagentName(id)}
 							</h2>
 							<div
 								data-testid="subagent-meta"
 								className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-faint text-xs"
 							>
 								{agent && <Badge>{agent}</Badge>}
-								<span
-									className="min-w-0 truncate font-mono text-muted"
-									title={id}
-								>
-									{id.slice(id.lastIndexOf(".") + 1)}
-								</span>
+								{/* 没有描述时标题已经是编号 */}
+								{description && (
+									<span
+										className="min-w-0 truncate font-mono text-muted"
+										title={id}
+									>
+										{subagentName(id)}
+									</span>
+								)}
 								{modelRole && (
 									<>
 										{dot}
@@ -1098,7 +1130,7 @@ export function SubagentDialog({
 				</div>
 			}
 		>
-			<LoadError query={msgs} />
+			{visible.length > 0 && <LoadError query={msgs} />}
 			<TranscriptContext.Provider value={ctx}>
 				{visible.length > 0 ? (
 					// inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算
@@ -1110,12 +1142,12 @@ export function SubagentDialog({
 					</div>
 				) : msgs.isLoading ? (
 					<Skeleton variant="text" count={6} />
+				) : msgs.error ? (
+					<SubagentLoadFailed msgs={msgs} />
 				) : (
-					!msgs.error && (
-						<EmptyState icon="message" title={t("subagent.empty")}>
-							{controllable ? t("subagent.emptyLive") : undefined}
-						</EmptyState>
-					)
+					<EmptyState icon="message" title={t("subagent.empty")}>
+						{controllable ? t("subagent.emptyLive") : undefined}
+					</EmptyState>
 				)}
 			</TranscriptContext.Provider>
 		</Dialog>

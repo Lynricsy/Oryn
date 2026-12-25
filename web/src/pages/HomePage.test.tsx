@@ -17,13 +17,20 @@ import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
 import { GLYPH } from "../lib/composer-glyphs";
 import { encodeSyncState } from "../lib/composer-sync-state";
-import { resetComposerDrafts } from "../state/composer-drafts";
+import {
+	getComposerDraft,
+	resetComposerDrafts,
+} from "../state/composer-drafts";
 import {
 	onComposerDraftEvent,
 	resetComposerSync,
 	type ServerComposerDraft,
 } from "../state/composer-sync";
-import { indexStore, resetThreadStores } from "../state/stores";
+import {
+	connectionStore,
+	indexStore,
+	resetThreadStores,
+} from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
 
@@ -762,7 +769,7 @@ const settle = () =>
 	});
 
 describe("首页创建请求在途时不重复发起（WP1-01）", () => {
-	it("提交后继续写的新内容不随上一条清空", async () => {
+	it("提交后接着写的带进新线程的输入框，首页不留下已发的那条", async () => {
 		const release = holdPosts();
 		remoteDraft = {
 			rev: 1,
@@ -776,12 +783,40 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 		await waitFor(() => expect(prompt()).toHaveValue("旧稿"));
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() => expect(posts).toHaveLength(1));
-		fireEvent.change(prompt(), { target: { value: "新稿" } });
+		fireEvent.change(prompt(), { target: { value: "旧稿，另外加个用例" } });
 		release();
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent("/t/T-new"),
 		);
-		expect(prompt()).toHaveValue("新稿");
+		expect(prompt()).toHaveValue("");
+		expect(getComposerDraft("T-new").text).toBe("，另外加个用例");
+	});
+
+	it("断网时按发送：连上后才新建，只建一条；取消后不发，内容还在", async () => {
+		connectionStore.setState({ status: "reconnecting" });
+		try {
+			renderHome();
+			fireEvent.change(prompt(), { target: { value: "地铁里写的" } });
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			const waiting = await screen.findByTestId("home-offline");
+			fireEvent.click(within(waiting).getByRole("button"));
+			act(() => connectionStore.setState({ status: "open" }));
+			await settle();
+			expect(posts).toHaveLength(0);
+			expect(prompt()).toHaveValue("地铁里写的");
+
+			act(() => connectionStore.setState({ status: "reconnecting" }));
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			await screen.findByTestId("home-offline");
+			act(() => connectionStore.setState({ status: "open" }));
+			await waitFor(() => expect(posts).toHaveLength(1));
+			await settle();
+			expect(posts).toHaveLength(1);
+			expect(posts[0]?.body).toMatchObject({ prompt: "地铁里写的" });
+		} finally {
+			connectionStore.setState({ status: "idle" });
+		}
 	});
 
 	it("工作线程：首个 POST /threads 在途时再按 Enter，只发一个请求", async () => {

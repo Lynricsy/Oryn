@@ -103,7 +103,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - orbd 一律视为不可信：只接受 orbd 本机 API 会返回的状态码（200、204、206、304、400、403、404、409、412、413、416、422、500、507），其余（1xx / 101、3xx、401 等）回 502 `orbd_bad_response`；1xx 中间响应不转发；JSON 响应体上限 32MiB（声明长度超限回 502 `orbd_bad_response`，未声明长度的读到上限即中止响应）。
 - 截止时间：JSON 路由一次 orbd 调用（含响应体）45s，`fs/rename` / `fs/delete` 5min；`fs/file` 的 GET 等响应头 30s，之后下载不限时；`fs/file` 的 PUT（上传）不设截止时间，由客户端取消。超时回 504 `orbd_timeout`。
 - 使用分支基线的 `git/*` 请求缺省 `base` 时，控制面以 orb 所属项目的 `baseBranch` 补上。`git/diff` 和 `git/snapshot-diff` 都接受 `context`（改动前后各保留的行数，整数 0–200，默认 3；0 只显示改动，非法值回 400）。
-- `CreateThreadRequest.attachments`（≤20 个 `att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧与引导子 agent 的 `steer_subagent` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令（以及带附件的 `steer_subagent`）按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
+- `CreateThreadRequest.attachments`（`att_…`）：建线程的事务中绑定并投递；`prompt`、`images`、`attachments` 至少其一非空。WS `cmd` 的 `prompt` / `steer` / `follow_up` / `abort_and_prompt` 帧与引导子 agent 的 `steer_subagent` 帧可带 Oryn 扩展字段 `orynAttachments: string[]`，控制面投递后从帧里删除该字段，并在 `message` 末尾追加 `<oryn-attachments>` 块。这四类消息命令（以及带附件的 `steer_subagent`）按受理顺序下发：带附件的消息受理时即占位，投递完成后才下发，其后受理的消息不越过它；其它命令（终端输入、`abort` 等）不等投递。客户端消息投递失败以失败应答结束该命令；控制面关闭打断的投递不算失败，新建线程的首条提示词留待重启后重新投递。
 - `FsEntry.etag` = `"<mtimeUnixNano>-<size>"`（含引号，直接用作 `If-Match`），仅文件；`mime` / `text` 仅 `stat` 返回。
 
 ### 限额
@@ -117,7 +117,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |压缩包目录|前 5000 项|
 |目录列表|≤5000 条|
 |diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；snapshot-diff ≤5000 个文件；commits ≤200|
-|附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
+|附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息的个数不限；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
 |bash 执行轨迹|`details.trace`（omp 的 ShellTrace，常是输出的几十倍）不下发给客户端：实时帧、`entries` 推送、快照与条目接口都剪掉，库与会话文件保留；卡片用 `details.orynPseudo`|
@@ -2930,7 +2930,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
 - **外发前的关口**（对话、嵌入、重排都经过）：
   - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
-  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。模型供应商或嵌入接口回 429 时同样这样应答（不带恢复时间的话 Hindsight 重试约 4 分钟就永久放弃任务），但有人在等的 `reflect` 与全局记忆的同步写入照旧转回原应答，嵌入不带 `X-Should-Retry: false`（召回也用它，先让客户端自己重试几次）。
   - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
   - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
@@ -5666,8 +5666,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **应答丢失**：客户端记着发出过、没等到应答的内容；服务端出现它、且写入的是本设备，就当作自己存下的，在它之上接着保存，不算冲突。
 - **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
 - **冲突**：保存被拒时主草稿已空（别的设备发出或清空了它），输入框照旧、基于新版本重存，不留冲突副本。主草稿有内容且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
-- **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
-- **发送**：消息帧带上 `orynDraft`，只摘走随消息发出的附件：标着「先不发送」的、上传失败的留在输入框，并列出哪几张没有发送。有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
+- **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片，以及没传完、没传上的文件标 `local`：重开页面或在别的设备上只看得到名字，提示重新添加（内联图片另按草稿存在本标签页的 sessionStorage，刷新后仍能发）。附件条目的 key 带页面随机前缀，跨设备不撞；附件条按草稿放在组件外（`state/live-attachments.ts`）：切线程、跨断点时上传接着走，回来还是同一批。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
+- **发送**：消息帧带上 `orynDraft`，只摘走随消息发出的附件：标着「先不发送」的留在输入框，并列出哪几张没有发送。有附件没加上、或正文里的占位找不到文件时先不发，列出是哪几个，由主人重试、重新添加或移除后再发。有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
 - **首页**：切走再回来保留输入。项目、Box 等入口传来的空文本不清稿，带文字的预填接到已有正文后面。项目、模型、执行位置、Profile 等选择不随草稿同步。
 - **不同步**：错误行、光标、引用与选中的元素。
 
@@ -6850,7 +6850,7 @@ host_activity_set({ path: string, title: string } | null)
 
 主人身份向已有线程发一条消息，agent 忙时排队。
 
-- 请求 `{message, key, attachments?, files?}`：`message` 非空、上限同 WS `prompt` 帧；`key` 匹配 `^[A-Za-z0-9_-]{8,64}$`；`attachments`（工作线程）与 `files`（助手、Bot、Space）各至多 20 个。
+- 请求 `{message, key, attachments?, files?}`：`message` 非空、上限同 WS `prompt` 帧；`key` 匹配 `^[A-Za-z0-9_-]{8,64}$`；`attachments`（工作线程）与 `files`（助手、Bot、Space）的个数不限。
 - 实现为 `CommandKeyed(id, key, {"type":"prompt", message, "streamingBehavior":"followUp", orynAttachments|orynFiles})`，受理即回 202 `{threadId, queued: true}`。同一个 `key` 重发只投递一次：首个请求还在受理中时，重发等它的同步结果，受理了才回 202；首个被拒时重发按新命令下发，回它自己的结果。所以 202 一定表示消息已受理，客户端可以据此删掉本地暂存。WS 的带 key 命令同此规则。
 - `message` 为空或只有空白、以 `/` 开头（与 omp 判定斜杠命令一致，不去前导空白；斜杠命令只在 Oryn 的输入框里执行）、`key` 不合法 → 400 `invalid_request`；线程已归档 → 409 `archived`；其余错误走 `writeThreadErr`（线程不存在 404、429 `queue_full`、工作线程带 `files` → 400 `invalid`、协调对话带 `attachments` → 400 `coordinator_restricted`）。被拒的请求不记键，重发按新请求处理。
 - 受理不随客户端断开中途放弃（命令以不可取消的上下文下发）；结果未知时用同一个 `key` 重试。
@@ -6949,7 +6949,8 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - WS `cmd` 可带 `key`（`^[A-Za-z0-9_-]{8,64}$`，Web 每条命令随机 32 位十六进制）。同一线程上重发同一个 `key`：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发（`internal/threads/keyed.go`，每线程保留最近 256 个已结束的键，超过 256 KiB 的应答不保留）。只读命令（`get_*`、终端列表 / 快照）只在在途时合并：重连后的重发不再下发、应答改投新连接；应答不保留，结束后同一个 `key` 按新命令下发。同步拒绝的命令不记键。
 - 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时 Core 没有记录：用户消息由控制面按 `thread_sends` 判断，不会写给另一个进程（见「输入框草稿跨设备同步」的重启后重发）；其余命令不去重。
 - **超时后先核对**：消息命令（含 `steer_subagent`）等应答超时后，网页带 `check: true` 用原来的 `key` 问结果，服务端立即答复、不下发：已有应答的重放它，受理了还没有应答的回成功（正文已落库，之后送达或还给主人），没有送达的回 `send_returned`，没收到过的回 `send_not_received` 且此后迟到的原件也不再下发。核对也没有结果的提示无法确认，内容留在输入框，不自动重发。
-- Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发；超时计时器照走。
+- Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发。消息与作答断线期间停表，连上重新计时；写出去过、12 小时后才连上的不再重发，提示无法确认（服务端的键只留 24 小时）。其余命令的超时计时照走。
+- **断线时提交的**：输入框的普通消息与提问的回答留在本页，连上后按提交先后各发一次，写出去之前可以取消；首页的新建等连上再发请求。停止、改动排队消息、`!` 命令等不留：当场说明没有连接，命令的原文放回输入框。
 
 ### `live.reset` 与活动快照
 
@@ -7443,3 +7444,18 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：已知密钥集合（`secrets.Known`，与公开分享同一来源：密钥库、对话密钥、SSH 密码，加上换掉或删除了的旧值，旧值显示为 `[REDACTED:retired]`）、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。
+
+## 会话附属文件的留存
+
+对话里只写着引用、内容只在 orb 磁盘上的文件：会话产物目录里除转录之外的普通文件，即 `local/`（`local://`）、大输出全文、`btw-history/`（旁问记录）、`changes.jsonl` 与 `blobs/`（改动日志及其内容）等。`url-search/`（抓来的仓库与网页）能再取一次，不存。实现在 `internal/keep`。
+
+- **何时存**：线程离开 `working` 时、收到 `btw_record` 时、orb 连上时。存不成不影响回合。
+- **orbd 接口**（hello 特性 `session-files`；runner 与协调宿主没有）：`GET /keep/files?thread=` 列出路径、大小、修改时间，带 `ETag`，没变回 304；会话还没开始回 404。`GET /keep/file?thread=&path=&from=&sum=` 给内容：`from`、`sum` 是控制面已有的长度与 SHA-256，前缀相同时只回其后的部分。应答头 `X-Oryn-Sha256`（整个文件）、`X-Oryn-Part-Sha256`（响应体）、`X-Oryn-From`、`X-Oryn-Size`，控制面收完后核对。
+- **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重存；共用之前控制面自己把正文算一遍校验值，不信 orbd 报的。追加时整份重算，已存的那段读不出来就整份重新取。orb 里删掉的，留存也删。
+- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限。全部留存合计（`kept_blobs.size` 之和）至多占数据盘总容量的十分之一（`quota`），磁盘低于 `repos.min_free_gb` 时也不再写（`disk_full`）；放不下的跳过，更小的照样存。
+- **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
+- **内容读不出来**（只恢复了数据库、`kept/` 丢了，或密文损坏）：`missing` 是个数，`missingPaths` 列出是哪些，读取回 410 `kept_content_missing`；内容整份核对过才给出。这样的文件不会被别的文件共用，写回新环境时跳过，其余照常写回，给 agent 的说明里列出它们（tar 里的 `.skipped/<线程 id>`），登记留到环境里又出现这个文件或线程删除；内容后来又读得出来的，页面能打开，但不会再自动写进环境。目标 orbd 没有 `session-files` 特性时不写 `.skipped/`（它会拒绝不认识的条目）。环境里还有的，下一轮整份重新取回。旁问记录坏了一条只跳过那一条。
+- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 先读原盘，读不到时（机器其实已经不在、供应端不在线）同样读留存。留存支持 Range。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
+- **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
+
+内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。

@@ -122,6 +122,8 @@
 		"cache": "Cache",
 		"cost": "Cost",
 		"duration": "Duration",
+		"modelTime": "Model {{d}}",
+		"modelTimeHint": "Time the model spent generating, not counting tools",
 		"speed": "Speed"
 	},
 	"common": {
@@ -614,6 +616,8 @@
 		"backHome": "Back home"
 	},
 	"newThread": {
+		"offline": "Not connected. This sends automatically once the connection is back.",
+		"offlineLeft": "Not connected yet, so the message on the home page was not sent. It is still in the message box there.",
 		"heading": "{{greeting}} — what should we work on?",
 		"headingIn": "{{greeting}} — what should we work on in {{project}}?",
 		"headingWho": "{{greeting}} — what should{{who}}work on?",
@@ -815,6 +819,8 @@
 		"stopAnyway": "Stop what is running anyway",
 		"expired": "The confirmation expired; nothing was stopped. Stop again.",
 		"unavailable": "The agent can't be reached right now; nothing was stopped. Try again later.",
+		"offline": "Not connected; nothing was stopped. Stop again once the connection is back.",
+		"queueContinues": "Stopped this turn; the queued messages run next. To stop them too, press Esc twice (they return to the message box), or remove or clear them in the queue.",
 		"noAnswer": "Disconnected or no answer; it may or may not have stopped. Check the thread's current state.",
 		"failed": "Could not stop: {{reason}}"
 	},
@@ -1020,6 +1026,7 @@
 		"contextCleared": "Context cleared",
 		"unknownEntry": "Unknown entry: {{type}}",
 		"aborted": "Aborted",
+		"abortedUnread": "Aborted before the model started answering. Messages in the conversation are kept; it reads them next turn.",
 		"advisor": {
 			"title": "Advisor",
 			"copy": "Copy advisor notes",
@@ -1096,6 +1103,8 @@
 		"branchSummary": "Branch summary",
 		"cancelled": "cancelled",
 		"compaction": "Context compacted",
+		"compactionSaved": "{{percent}}% smaller",
+		"compactionWarning": "Has a warning",
 		"error": "Error: {{message}}",
 		"modelError": {
 			"rateLimit": "the model is rate limited",
@@ -1202,6 +1211,8 @@
 			"editedFiles_other": "edited {{count}} files",
 			"failed_one": "{{count}} failed",
 			"failed_other": "{{count}} failed",
+			"agentsFailed_one": "{{count}} subagent failed",
+			"agentsFailed_other": "{{count}} subagents failed",
 			"interrupted_one": "{{count}} interrupted",
 			"interrupted_other": "{{count}} interrupted",
 			"blockers_one": "{{count}} advisor blocker",
@@ -1229,7 +1240,6 @@
 		"notify": "Notice",
 		"open_url": "Open in browser",
 		"compaction": "Compaction incomplete",
-		"compaction_done": "Context compacted",
 		"compaction_skipped": "Nothing to compact",
 		"retry_failed": "Retry failed",
 		"cache_warming_start": "Warming cache",
@@ -1306,6 +1316,7 @@
 		"snooze": "Snooze",
 		"snoozeClear": "Unsnooze",
 		"startingAgent": "Starting the agent…",
+		"modelSilent": "Waited {{elapsed}} for the model, no reply yet. Keep waiting, or stop and switch models",
 		"snoozeFor": {
 			"1h": "1 hour",
 			"3h": "3 hours",
@@ -1542,6 +1553,10 @@
 		"heading": "Queued",
 		"steering": "Steering",
 		"followUp": "Follow-up",
+		"offline": "Sends when reconnected",
+		"cancelOffline": "Don't send; return to the message box",
+		"notConnected": "Not connected; the queue was not changed. Try again once the connection is back.",
+		"failed": "The queue was not changed: {{reason}}",
 		"sending": "Sending",
 		"attachmentOnly": "{{count}} attachment(s)",
 		"imagesCount": "{{count}} image(s)"
@@ -1567,6 +1582,7 @@
 		},
 		"formTitle": "Please fill in",
 		"answerSending": "Handing your answer to the agent; not confirmed yet. If the connection dropped, this is resent automatically once it is back, never twice.",
+		"answerOffline": "Not connected. This answer is submitted automatically once the connection is back.",
 		"answerFailed": "Your answer was not delivered: {{reason}}. Everything you wrote is still here; you can retry.",
 		"answerUnsure": "Could not confirm whether your answer was delivered: {{reason}}. Everything you wrote is still here; retrying checks the earlier submission first and never submits twice.",
 		"answerRewrittenUnsure": "Could not confirm whether your last submission was delivered: {{reason}}. You have rewritten it since; use “Submit” below to send what is here now. If the earlier one was already received, this one will not be submitted.",
@@ -1575,7 +1591,7 @@
 		"answerUnsentAfterReload": "What you submitted before reloading was not confirmed. Answers are not kept after a reload; please fill it in again.",
 		"lostUnsureAfterReload": "You submitted an answer before reloading. That question has ended, and we could not confirm whether the answer was accepted.",
 		"lostUndelivered": "“{{title}}” has ended. Your answer was not delivered. You can send it to the agent as a message.",
-		"lostUnconfirmed": "“{{title}}” has ended, and we could not confirm whether your answer was delivered. If it is not in the conversation, you can send it to the agent as a message.",
+		"lostUnconfirmed": "“{{title}}” has ended, and we could not confirm whether your answer was delivered. It may have arrived without showing yet. Check the conversation and the results before sending it to the agent as a message; sending again may do it twice.",
 		"lostSend": "Send as message",
 		"lostAsMessage": "Answering your earlier question “{{title}}”:\n{{text}}",
 		"lostOk": "Got it",
@@ -1889,6 +1905,32 @@
 		"held": "Sends after the move",
 		"renewProgress": "Moving to a new environment · {{stage}}",
 		"renewFailed": "Couldn't move to a new environment: {{reason}}"
+	},
+	"sessionFiles": {
+		"row": "Files used in this chat",
+		"saving": "Saving",
+		"count_one": "{{count}} saved · {{size}}",
+		"count_other": "{{count}} saved · {{size}}",
+		"unsaved": "Not saved yet",
+		"hint": "After each turn Oryn saves local:// files, the full text of long outputs and side questions, so they still open if the environment is gone.",
+		"already_one": "The {{count}} file saved earlier ({{size}}) is not affected.",
+		"already_other": "The {{count}} files saved earlier ({{size}}) are not affected.",
+		"why": {
+			"unreachable": "The environment can't be reached. Saving continues once it is back.",
+			"outdated": "This environment's image is too old to save these files. Saving starts after you replace the environment.",
+			"disk_full": "The Oryn server is almost out of disk space. Saving continues once there is room.",
+			"quota": "Saved files have reached a tenth of the Oryn server's data disk. Saving continues once you delete threads you no longer need.",
+			"failed": "Saving failed. Retrying automatically."
+		},
+		"lostKept_one": "{{count}} file used in this chat (local:// files, full outputs, side questions) is also saved and goes back in place in the new environment.",
+		"lostKept_other": "{{count}} files used in this chat (local:// files, full outputs, side questions) are also saved and go back in place in the new environment.",
+		"lostUnsaved": "Files of this kind written in the last turn were not saved in time.",
+		"missing_one": "{{count}} unreadable",
+		"missing_other": "{{count}} unreadable",
+		"missingWhy_one": "{{count}} file was saved, but its content on the Oryn server is missing or damaged. If the environment still has it, it is saved again automatically.",
+		"missingWhy_other": "{{count}} files were saved, but their content on the Oryn server is missing or damaged. Any the environment still has are saved again automatically.",
+		"lostMissing_one": "{{count}} more saved file is missing or damaged on the server and can't be put back.",
+		"lostMissing_other": "{{count}} more saved files are missing or damaged on the server and can't be put back."
 	},
 	"configCopies": {
 		"title": "Config changed in this orb was saved",
@@ -2314,6 +2356,8 @@
 		"children": "Spawned {{n}}",
 		"empty": "No messages yet",
 		"emptyLive": "The transcript appears here once the subagent starts working.",
+		"loadFailed": "Couldn't load this subagent's transcript",
+		"retry": "Retry",
 		"unread": "Sent, not read yet",
 		"unreadFiles_one": "{{count}} attachment",
 		"unreadFiles_other": "{{count}} attachments",
@@ -2637,6 +2681,8 @@
 		"useRecoveryCode": "Use a recovery code"
 	},
 	"errors": {
+		"kept_content_missing": "This file was saved, but its content on the server is missing or damaged, so it can't be opened.",
+		"kept_not_saved": "This file wasn't saved before its environment was lost, so it can't be opened. The thread's Info panel shows why saving failed, if it did.",
 		"copy_unreadable": "This copy cannot be decrypted: the server's master key was lost or replaced.",
 		"copy_not_maskable": "Secrets in this file cannot be hidden. You can only download the original.",
 		"secrets_unavailable": "Oryn cannot read its stored secrets right now, so it cannot hide them here. Try again later.",
@@ -5076,6 +5122,7 @@
 	"toolRender": {
 		"interrupted": "Interrupted",
 		"interruptedHint": "The agent process exited unexpectedly; this call's result was lost and it may have partly run",
+		"abortedHint": "Stopped while running; it may have partly run",
 		"sandbox": {
 			"auto": "auto",
 			"network": {
@@ -5928,6 +5975,7 @@
 				"aborted_other": "{{count}} aborted"
 			},
 			"wall": "{{d}} total",
+			"details": "Task and result of {{id}}",
 			"starting": "Starting subagents…"
 		},
 		"ask": {
@@ -7374,7 +7422,10 @@
 			"badType": "{{name}} isn't a screen recording: choose an mp4, webm or mov video",
 			"tooLarge": "{{name}} is larger than {{max}}: trim the recording and try again"
 		},
-		"tooMany": "At most {{max}} attachments per message",
+		"uploadFailed": "Upload failed",
+		"retry": "Upload {{name}} again",
+		"missing": "Not sent: {{names}} could not be attached. Add it again, or remove it and send.",
+		"sendWithoutMissing": "Remove and send",
 		"tooLarge": "Exceeds the {{max}} attachment limit",
 		"preparing": "Preparing…",
 		"dropHint": "Drop files to attach",
@@ -7387,7 +7438,7 @@
 		"restoreFailed": "That wasn't saved, so this image still won't be sent: {{error}}",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
 		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
-		"onOtherDevice": "This image is only on another device (it wasn't uploaded), so it won't be sent from here",
+		"onOtherDevice": "Not fully uploaded, or only on another device. Add it again",
 		"withheld": "Not redacted, won't be sent: the same image (or an identical one) has been redacted. Remove it, redact it, or review it",
 		"withheldPartial": "Not sent for now: it may show what another redaction hides. Redact that too, then confirm",
 		"withheldUnfinished": "Not sent for now: a redaction wasn't finished. Finish it or discard it",

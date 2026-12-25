@@ -1545,6 +1545,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.hostURIRequestLocked(t, line)
 	case "host_uri_cancel":
 		cancelHostURILocked(t, line)
+	case "btw_record":
+		notifySideFiles(s.observer(), t.id)
 	case "session_info_update":
 		if title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
@@ -2496,9 +2498,6 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 // 控制面在下发前删除它（omp 永远看不到），投递完成后把附件块追加到 message 末尾。
 const orynAttachmentsKey = "orynAttachments"
 
-// maxAttachmentsPerMessage 是每条消息的附件数上限（与 internal/attachments.MaxPerMessage 一致）。
-const maxAttachmentsPerMessage = 20
-
 // messageCommands 是消息命令（都有 message 字段）：可以带附件，且按受理顺序下发（见 thread.msgOrder）。
 var messageCommands = map[string]bool{"prompt": true, "steer": true, "follow_up": true, "abort_and_prompt": true}
 
@@ -2542,11 +2541,8 @@ func takeIDList(cmdType string, frame json.RawMessage, key string) ([]string, js
 	return ids, out, nil
 }
 
-// checkIDList 校验一条消息携带的 id 列表：最多 maxAttachmentsPerMessage 个，互不相同且非空。
+// checkIDList 校验一条消息携带的 id 列表：互不相同且非空。
 func checkIDList(key string, ids []string) error {
-	if len(ids) > maxAttachmentsPerMessage {
-		return errf("invalid", fmt.Sprintf("at most %d attachments per message", maxAttachmentsPerMessage))
-	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if id == "" || seen[id] {
