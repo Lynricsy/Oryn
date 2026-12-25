@@ -1182,6 +1182,8 @@
 			"failed_other": "{{count}} 步失败",
 			"interrupted_one": "{{count}} 步中断",
 			"interrupted_other": "{{count}} 步中断",
+			"blockers_one": "顾问阻断 {{count}} 条",
+			"blockers_other": "顾问阻断 {{count}} 条",
 			"awaiting": "等你确认",
 			"background_one": "后台 {{count}} 个在跑",
 			"background_other": "后台 {{count}} 个在跑",

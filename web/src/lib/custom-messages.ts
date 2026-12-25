@@ -369,7 +369,7 @@ export function parseHandoffMessage(message: JsonRecord): string | null {
 
 export type IrcMessageKind = "incoming" | "autoreply" | "relay" | "workpool";
 
-const IRC_CUSTOM_TYPES: Readonly<Record<string, IrcMessageKind>> = {
+export const IRC_CUSTOM_TYPES: Readonly<Record<string, IrcMessageKind>> = {
 	"irc:incoming": "incoming",
 	"irc:autoreply": "autoreply",
 	"irc:relay": "relay",
