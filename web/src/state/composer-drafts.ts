@@ -84,20 +84,6 @@ export function sentStillShown(sent: InFlightDraft, text: string): boolean {
 	return sent.end > 0 && (!sent.edited || text.startsWith(sent.body));
 }
 
-/** 等 `sent` 有结论（发出或失败，在途标记清掉）。 */
-export function inFlightSettled(
-	threadId: string,
-	sent: InFlightDraft,
-): Promise<void> {
-	return new Promise((resolve) => {
-		const off = drafts.subscribe(() => {
-			if (getComposerDraft(threadId).inFlight === sent) return;
-			off();
-			resolve();
-		});
-	});
-}
-
 /** 正文从 `prev` 变成 `next` 时核对那一段还在不在；删光之后写的都是新的。 */
 export function followSent(sent: SentSpan, prev: string, next: string): void {
 	if (next === "") Object.assign(sent, { end: 0, edited: false });

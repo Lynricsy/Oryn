@@ -103,7 +103,6 @@ import {
 	enqueueComposerRestore,
 	getComposerDraft,
 	type InFlightDraft,
-	inFlightSettled,
 	isInFlightDraft,
 	patchComposerDraft,
 	sentStillShown,
@@ -131,6 +130,7 @@ import {
 import {
 	addOptimisticQueue,
 	agentQueryable,
+	connectionStore,
 	getThreadStore,
 	removeOptimisticQueue,
 	settleOptimisticQueue,
@@ -1216,27 +1216,6 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
-	const [waiting, setWaiting] = useState(false);
-	/** 已发的那份还在输入区时又按了发送：等它有结论，剩下的正好是此刻后写的那段才接着发；否则留着并说明。 */
-	const submitRest = async (mode: SendMode, prev: InFlightDraft | null) => {
-		const { text } = draftRef.current;
-		const rest = prev ? withoutSent(prev, text) : text;
-		const edited = prev?.edited;
-		recording.current = true;
-		setWaiting(true);
-		runDeferred();
-		if (prev && getComposerDraft(threadId).inFlight === prev)
-			await inFlightSettled(threadId, prev);
-		recording.current = false;
-		flushSync(() => setWaiting(false));
-		if (edited) return; // 清掉它时已经说明
-		if (ref.current && getComposerDraft(threadId).text === rest) {
-			// 上一条可能已让 agent 忙起来：此刻再按发送就是引导
-			const busyNow = isThreadBusy(getThreadStore(threadId).getState());
-			if (rest.trim() || draftRef.current.items.length > 0)
-				await submitRef.current(mode === "prompt" && busyNow ? "steer" : mode);
-		} else showToast({ text: t("composer.nextNotSent") });
-	};
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
 		ime.onBlur(); // 按了发送就不再等组字结束
@@ -1274,12 +1253,27 @@ export const Composer = memo(function Composer({
 		].join("\n");
 		const prev = getComposerDraft(threadId).inFlight;
 		const same = isInFlightDraft(prev, markerText, keys) && !prev?.edited;
-		if (
-			deferred.current.length > 0 ||
-			(prev && !same && sentStillShown(prev, sent.text))
-		)
-			return submitRest(mode, prev);
+		if (deferred.current.length > 0) {
+			// 组字中上一条已有结论：先改好输入框，剩下的正好是后写的那段就按这一下发出
+			const rest = prev ? withoutSent(prev, sent.text) : sent.text;
+			const edited = prev?.edited;
+			runDeferred();
+			flushSync(() => undefined);
+			if (!edited && draftRef.current.text === rest && rest.trim())
+				await submitRef.current(mode);
+			return;
+		}
 		if (same) return;
+		if (prev && sentStillShown(prev, sent.text)) {
+			const why =
+				mode === "abort_and_prompt"
+					? "prevSendingStop"
+					: connectionStore.getState().status === "open"
+						? "prevSending"
+						: "prevOffline";
+			showToast({ id: "prev-sending", text: t(`composer.${why}`) });
+			return;
+		}
 		forgetPutBack(threadId);
 		const parsed = parseComposerInput(sent.text);
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
@@ -1777,6 +1771,10 @@ export const Composer = memo(function Composer({
 		}
 	};
 
+	const waiting =
+		inFlight !== null &&
+		text !== inFlight.body &&
+		sentStillShown(inFlight, text);
 	// 上传未完成、密钥还在等回答时不能发送（否则附件 / 粘贴会被悄悄漏掉）；出错的文件不随消息发送
 	const canSend =
 		!disabled &&
@@ -1832,7 +1830,7 @@ export const Composer = memo(function Composer({
 			<button
 				type="button"
 				aria-label={busy ? t("composer.steer") : t("composer.send")}
-				disabled={!canSend || waiting}
+				disabled={!canSend}
 				aria-busy={waiting}
 				onClick={() => {
 					void submit(busy ? "steer" : "prompt");

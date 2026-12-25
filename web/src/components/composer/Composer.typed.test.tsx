@@ -25,7 +25,11 @@ import {
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
 import { resetComposerSync } from "../../state/composer-sync";
-import { getThreadStore, resetThreadStores } from "../../state/stores";
+import {
+	connectionStore,
+	getThreadStore,
+	resetThreadStores,
+} from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
 import { Composer } from "./Composer";
 
@@ -251,6 +255,7 @@ beforeEach(() => {
 	resetComposerDrafts();
 	resetComposerSync();
 	toastsStore.setState({ toasts: [] });
+	connectionStore.setState({ status: "open" });
 });
 afterEach(() => {
 	cleanup();
@@ -441,50 +446,40 @@ const sendBtn = () =>
 		),
 	});
 const sentTexts = () => frames().map((f) => f.message);
-const notSent = () =>
+const told = () =>
 	toastsStore
 		.getState()
-		.toasts.filter((x) => x.text === i18n.t("composer.nextNotSent")).length;
+		.toasts.filter((x) => x.text === i18n.t("composer.prevSending")).length;
 
 describe.each(PATHS)("上一条还没离开输入框又按发送：%s", (path) => {
-	it("等它有结论再只发后写的那段，等的时候按钮看得出来", async () => {
+	it("不发、当场说明，按钮看得出在等；有结论后只剩后写的，再按一次只发它", async () => {
 		mount(path);
 		await tick();
 		const release = await sendAndHold(path);
 		edit(`${SENT}再改首页`);
-		await enter();
-		expect(sendBtn()).toBeDisabled();
 		expect(sendBtn()).toHaveAttribute("aria-busy", "true");
-		await enter(); // 连按不多发
-		await release();
-		await waitFor(() => expect(sentTexts()).toEqual([SENT, "再改首页"]));
-		await waitFor(() => expect(box().value).toBe(""));
-		await waitFor(() => expect(server.text).toBe(""));
-		expect(sendBtn()).toHaveAttribute("aria-busy", "false");
-		expect(notSent() + hints()).toBe(0);
-	});
-
-	it("等的时候又接着写：没写完的不替主人发出去，留着并说明", async () => {
-		mount(path);
-		await tick();
-		const release = await sendAndHold(path);
-		edit(`${SENT}再改首页`);
 		await enter();
-		edit(`${SENT}再改首页和页脚`);
+		await act(async () => {
+			fireEvent.click(sendBtn());
+		});
+		expect(told()).toBe(1);
+		expect(box().value).toBe(`${SENT}再改首页`);
+		edit(`${SENT}再改首页和页脚`); // 等的时候照常能写
 		await release();
-		await waitFor(() => expect(notSent()).toBe(1));
+		expect(sendBtn()).toHaveAttribute("aria-busy", "false");
+		expect(hints()).toBe(0);
 		await expectLeft(path, "再改首页和页脚");
 	});
 
-	it("那段已经被改过：不自动发，留着并说明", async () => {
+	it("那段已经被改过、看着还在：不发，有结论后留着并说明", async () => {
 		mount(path);
 		await tick();
 		const release = await sendAndHold(path);
 		edit(`${SENT}再改首页`, "insertText", true); // 全选后粘贴开头相同的内容
 		await enter();
+		expect(told()).toBe(1);
 		await release();
-		await waitFor(() => expect(hints()).toBe(1));
-		await tick();
+		expect(hints()).toBe(1);
 		expect(sentTexts()).toEqual([SENT]);
 		expect(box().value).toBe(`${SENT}再改首页`);
 	});
@@ -532,35 +527,43 @@ describe.each(PATHS)("上一条还没离开输入框又按发送：%s", (path) =
 		await expectLeft(path, "再");
 	});
 
-	it("按了发送在等时切走：不丢、不重发，说明还没发", async () => {
-		const view = mount(path);
+	it("上一条没发成：一定放开，两段都在，能再发", async () => {
+		mount(path);
 		await tick();
 		const release = await sendAndHold(path);
 		edit(`${SENT}再改首页`);
 		await enter();
-		view.unmount();
+		fail = new Error("断线");
 		await release();
-		await waitFor(() => expect(notSent()).toBe(1));
+		await waitFor(() =>
+			expect(sendBtn()).toHaveAttribute("aria-busy", "false"),
+		);
+		expect(sentTexts()).toEqual([SENT]);
+		expect(box().value).toContain(SENT);
+		expect(box().value).toContain("再改首页");
+		fail = null;
+		await enter();
+		await waitFor(() => expect(sentTexts()).toHaveLength(2));
+		expect(told()).toBe(1);
+	});
+
+	it("组字中上一条没发成，点发送：不把放回来的那条一起发出去", async () => {
 		mount(path);
 		await tick();
-		await expectLeft(path, "再改首页");
+		const release = await sendAndHold(path);
+		fireEvent.compositionStart(box());
+		edit(`${SENT}再`);
+		fail = new Error("断线");
+		await release();
+		fail = null;
+		await act(async () => {
+			fireEvent.blur(box());
+			fireEvent.click(sendBtn());
+		});
+		await tick();
+		expect(sentTexts()).toEqual([SENT]);
+		expect(box().value).toContain(SENT);
 	});
-});
-
-it.each(PATHS)("上一条没发成（%s）：两段都在，不自动发第二条", async (path) => {
-	mount(path);
-	await tick();
-	const release = await sendAndHold(path);
-	edit(`${SENT}再改首页`);
-	await enter();
-	fail = new Error("断线");
-	await release();
-	await tick();
-	const texts = sentTexts();
-	expect(texts[0]).toBe(SENT);
-	expect(texts.filter((x) => x.includes(SENT))).toHaveLength(1);
-	expect(box().value).toContain(SENT);
-	expect(box().value + texts.slice(1).join("")).toContain("再改首页");
 });
 
 it("没有上一条在等：组字中点发送照旧当场发、当场清空", async () => {
@@ -589,7 +592,10 @@ it("上一条带附件：接着写的那条不把它的附件再带一遍", asyn
 	await waitFor(() => expect(frames()).toHaveLength(1));
 	edit(`${box().value}看这个`);
 	await enter();
+	expect(told()).toBe(1);
 	g.open();
+	await waitFor(() => expect(box().value).toBe("看这个"));
+	await enter();
 	await waitFor(() => expect(frames()).toHaveLength(2));
 	expect(frames()[0]?.orynAttachments).toEqual(["att-a.txt"]);
 	expect(frames()[1]?.message).toBe("看这个");
@@ -627,9 +633,72 @@ it("上一条只有分享进来的附件（正文里没有占位）：接着写�
 	await waitFor(() => expect(frames()).toHaveLength(1));
 	edit("看这个");
 	await enter();
+	expect(told()).toBe(1);
 	g.open();
+	await waitFor(() => expect(sendBtn()).toHaveAttribute("aria-busy", "false"));
+	await enter();
 	await waitFor(() => expect(frames()).toHaveLength(2));
 	expect(frames()[0]?.orynAttachments).toEqual(["att-n"]);
 	expect(frames()[1]?.message).toBe("看这个");
 	expect(frames()[1]?.orynAttachments ?? []).toEqual([]);
+});
+
+it("环境没就绪：连发三条不被拦，都在", async () => {
+	mount("没就绪");
+	await tick();
+	holdCmd = gate().wait; // agent 一直没应答
+	for (const text of ["一", "二", "三"]) {
+		edit(text);
+		await enter();
+		await waitFor(() => expect(box().value).toBe(""));
+	}
+	await waitFor(() => expect(sentTexts()).toEqual(["一", "二", "三"]));
+	expect(toastsStore.getState().toasts).toEqual([]);
+});
+
+it("空闲发送后断线：重连确认之前一直拦着并说明，之后各发一次", async () => {
+	mount("空闲");
+	await tick();
+	const release = await sendAndHold("空闲");
+	connectionStore.setState({ status: "reconnecting" });
+	edit(`${SENT}再改首页`);
+	await enter();
+	const texts = () => toastsStore.getState().toasts.map((x) => x.text);
+	expect(texts()).toEqual([i18n.t("composer.prevOffline")]);
+	connectionStore.setState({ status: "open" });
+	await enter();
+	expect(sentTexts()).toEqual([SENT]);
+	await release();
+	expect(box().value).toBe("再改首页");
+	await enter();
+	await waitFor(() => expect(sentTexts()).toEqual([SENT, "再改首页"]));
+});
+
+it("空闲发送一直核对不出结果：到时放开，说明可能已经收到，字都在", async () => {
+	mount("空闲");
+	await tick();
+	const release = await sendAndHold("空闲");
+	edit(`${SENT}再改首页`);
+	fail = new OmpCommandError("prompt", "send_unconfirmed", "timeout");
+	await release();
+	await screen.findByText(/可能已经收到/);
+	expect(sendBtn()).toHaveAttribute("aria-busy", "false");
+	expect(box().value).toBe(`${SENT}再改首页`);
+	expect(sentTexts()).toEqual([SENT]);
+});
+
+it("等上一条时按「中断并发送」：不把上一条再带一遍，说明怎么停", async () => {
+	mount("正忙");
+	await tick();
+	const release = await sendAndHold("正忙");
+	edit(`${SENT}再改首页`);
+	await act(async () => {
+		fireEvent.keyDown(box(), { key: "Enter", altKey: true });
+	});
+	expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+		i18n.t("composer.prevSendingStop"),
+	]);
+	await release();
+	expect(sentTexts()).toEqual([SENT]);
+	expect(box().value).toBe("再改首页");
 });
