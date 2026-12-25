@@ -311,6 +311,87 @@ func TestKeepRestoreConflicts(t *testing.T) {
 	})
 }
 
+// 看差异不改任何东西：冲突还在时给出原因与差异，冲突没了时说可以放回；随后放回照常执行一次。
+func TestKeepCompareChangesNothing(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	a.commit("done.txt", "committed\n")
+	a.write("a.txt", "mine\n")
+	a.write("new.txt", "new\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+
+	all := func(e *codeEnv) map[string]string {
+		s := e.state()
+		s["refs"] = e.git("for-each-ref", "--format=%(refname) %(objectname)")
+		s["reflog"] = e.git("reflog")
+		index, err := os.ReadFile(filepath.Join(e.repo, ".git", "index"))
+		require.NoError(t, err)
+		s["index"] = string(index)
+		return s
+	}
+	compare := func(e *codeEnv) apigen.KeptRestoreResult {
+		t.Helper()
+		before := all(e)
+		res := e.restore(&c, apigen.KeptRestoreModeCompare)
+		assert.Equal(t, before, all(e))
+		assert.NoFileExists(t, e.rt.keepJournalPath())
+		require.NotNil(t, res.Patch)
+		assert.Contains(t, *res.Patch, "+mine")
+		return res
+	}
+	for name, tc := range map[string]struct {
+		reason      apigen.KeptRestoreResultReason
+		block, free func(*codeEnv)
+	}{
+		"已有改动": {apigen.Dirty, func(e *codeEnv) { e.write("a.txt", "theirs\n") }, func(e *codeEnv) { e.git("checkout", "-q", "a.txt") }},
+		"会盖掉忽略的文件": {apigen.Collision, func(e *codeEnv) {
+			writeFile(t, filepath.Join(e.repo, ".git", "info", "exclude"), "new.txt\n")
+			e.write("new.txt", "setup made this\n")
+		}, func(e *codeEnv) { require.NoError(t, os.Remove(filepath.Join(e.repo, "new.txt"))) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodeEnv(t, origin)
+			b.write("b.txt", "stashed\n")
+			b.git("stash", "push", "-q", "-m", "keep me")
+			tc.block(b)
+			require.Equal(t, apigen.KeptRestoreResultStateChoose, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+
+			res := compare(b)
+			assert.Equal(t, apigen.KeptRestoreResultStateChoose, res.State)
+			assert.Equal(t, tc.reason, *res.Reason)
+			assert.False(t, *res.InPlace)
+			tc.free(b)
+			for range 2 {
+				res = compare(b)
+				assert.Equal(t, apigen.KeptRestoreResultStateReady, res.State)
+				assert.Nil(t, res.Reason)
+				assert.Len(t, res.Changes, 3)
+			}
+
+			require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+			assert.Equal(t, a.git("rev-parse", "HEAD"), b.git("rev-parse", "HEAD"))
+			got, err := os.ReadFile(filepath.Join(b.repo, "a.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "mine\n", string(got))
+			assert.Contains(t, b.git("stash", "list"), "keep me")
+		})
+	}
+	t.Run("仓库已经不在", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		require.NoError(t, os.RemoveAll(b.repo))
+		assert.Equal(t, apigen.KeptRestoreResultStateReady, b.restore(&c, apigen.KeptRestoreModeCompare).State)
+		assert.NoDirExists(t, b.repo)
+
+		b.write("a.txt", "someone else's\n")
+		res := b.restore(&c, apigen.KeptRestoreModeCompare)
+		assert.Equal(t, apigen.KeptRestoreResultStateChoose, res.State, "目录里另有文件，放回也会停下来问")
+		assert.Equal(t, apigen.Dirty, *res.Reason)
+		assert.NoDirExists(t, filepath.Join(b.repo, ".git"))
+		assert.Equal(t, apigen.KeptRestoreResultStateChoose, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+	})
+}
+
 // 空仓库、没有远端、游离 HEAD、合并到一半、读不了的文件、不是 git 仓库。
 func TestKeepReposUnusual(t *testing.T) {
 	t.Run("空仓库", func(t *testing.T) {

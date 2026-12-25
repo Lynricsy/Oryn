@@ -2072,7 +2072,7 @@ export interface paths {
         put?: never;
         /**
          * 把留存的代码放回线程现在的环境
-         * @description 换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent。
+         * @description 换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent；`compare` 只看差异，什么也不改。
          *     错误：这一份就来自现在的环境 → 409 `not_restorable`；它依赖的提交在远端已经取不到 → 409 `keep_base_missing`；
          *     环境没有就绪 → 503 `orb_unavailable`。
          */
@@ -20964,16 +20964,17 @@ export interface components {
         };
         /**
          * @description `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
-         *     `branch` 不动现在的工作区，放进新分支。
+         *     `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+         *     不动工作区、分支与 stash，不记结果，不告诉 agent。
          * @enum {string}
          */
-        KeptRestoreMode: "auto" | "in_place" | "branch";
+        KeptRestoreMode: "auto" | "in_place" | "branch" | "compare";
         KeptRestoreResult: {
             /**
-             * @description `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+             * @description `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
              * @enum {string}
              */
-            state: "restored" | "choose" | "failed";
+            state: "restored" | "choose" | "ready" | "failed";
             /** @description `failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail` */
             code?: string;
             detail?: string;

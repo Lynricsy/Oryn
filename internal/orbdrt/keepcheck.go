@@ -303,7 +303,7 @@ func (p *restorer) putSame(ctx context.Context) error {
 	return err
 }
 
-// readBefore 记下放回之前的样子，并用 ref 指着原来的提交：放回之后仍然找得到。
+// readBefore 记下放回之前的样子。
 func (p *restorer) readBefore(ctx context.Context) (err error) {
 	b := &p.before
 	if b.HeadRef, err = p.headRef(ctx); err != nil {
@@ -322,7 +322,12 @@ func (p *restorer) readBefore(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	for _, sha := range []string{b.Head, b.Branch} {
+	return nil
+}
+
+// pinBefore 用 ref 指着原来的提交：放回之后仍然找得到。
+func (p *restorer) pinBefore(ctx context.Context) error {
+	for _, sha := range []string{p.before.Head, p.before.Branch} {
 		if sha == "" {
 			continue
 		}
