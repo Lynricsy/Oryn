@@ -839,6 +839,10 @@
 		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
 	},
 	"composer": {
+		"prevSending": "Your previous message is still being confirmed. You can send this one once that finishes.",
+		"prevSendingStop": "Your previous message is still being confirmed, so this one was not sent. To interrupt, use the stop button.",
+		"prevOffline": "The connection dropped. Your previous message will be confirmed once it is back; send this one after that.",
+		"sentStillHere": "Your last message was already sent. If any of it is still in the input, delete that part before you send again.",
 		"recall": {
 			"main": "the agent",
 			"subagent": "subagent {{id}}",

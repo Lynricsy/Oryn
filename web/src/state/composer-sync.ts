@@ -194,11 +194,12 @@ function applyContent(
 	text: string,
 	tokens: TokenTable,
 	attachments: readonly SyncedAttachment[],
+	rewrite = true,
 ) {
 	// 首页在其它界面也能收到推送，未挂载时只留最新快照，避免下次逐份回放旧附件。
 	if (threadId !== HOME_COMPOSER || composerMounted(threadId))
 		enqueueComposerRestore(threadId, { kind: "sync", items: attachments });
-	patchComposerDraft(threadId, { text, tokens, attachments });
+	patchComposerDraft(threadId, { text, tokens, attachments }, rewrite);
 }
 
 function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
@@ -786,7 +787,9 @@ export function insertComposerConflict(
 		...cur.attachments,
 		...s.attachments.filter((a) => !have.has(a.key)),
 	];
-	applyContent(threadId, text, pruneTokens(text, merged.tokens), attachments);
+	const table = pruneTokens(text, merged.tokens);
+	const inSent = at < (cur.inFlight?.end ?? 0);
+	applyContent(threadId, text, table, attachments, inSent);
 	void dropConflict(threadId, c.id);
 	return at + merged.text.length;
 }

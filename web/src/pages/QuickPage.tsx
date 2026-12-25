@@ -51,8 +51,17 @@ import { quickHost } from "../lib/quick-host";
 import { formatCombo, isApplePlatform, type KeyCombo } from "../lib/shortcuts";
 import { installDrag } from "../lib/window-chrome";
 import { realtime } from "../realtime/socket";
+import {
+	enqueueComposerFiles,
+	followSent,
+	patchComposerDraft,
+	type SentSpan,
+	useSentEdits,
+	withoutSent,
+} from "../state/composer-drafts";
 import { quickStore, useQuick } from "../state/quick";
 import { connectionStore, useConnection, useIndex } from "../state/stores";
+import { showToast } from "../state/toasts";
 import { ThreadScreen } from "./ThreadPage";
 
 const LazyAttachmentStrip = lazy(() =>
@@ -416,6 +425,12 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	// 点在输入条四周的阴影边上（Windows）：当作点了窗口外面，跟失焦一样收起
 	useEffect(() => onFloatMargin(() => quickHost?.hide()), []);
 
+	// 正在新建对话的那一条，与最新的附件：等应答期间接着写的、加的带进新对话的输入框
+	const sending = useRef<SentSpan>({ end: 0 });
+	useSentEdits(inputRef, () => sending.current);
+	const items = useRef(att.items);
+	items.current = att.items;
+
 	const send = async () => {
 		const prompt = draft.trim();
 		if (busy || disabled || (!prompt && !att.hasFiles)) return;
@@ -425,6 +440,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 		}
 		setBusy(true);
 		setError(null);
+		sending.current = { end: draft.length };
 		try {
 			const model = target.kind === "assistant" ? target.model : undefined;
 			const thread = await createAssistantConversation({
@@ -436,8 +452,17 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 			});
 			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息
 			addPendingPrompt(thread.id, prompt);
+			const text = withoutSent(sending.current, quickStore.getState().draft);
+			if (text.trim()) patchComposerDraft(thread.id, { text });
+			if (sending.current.edited)
+				showToast({ text: t("composer.sentStillHere") });
+			const added = items.current.filter((i) => !att.items.includes(i));
+			enqueueComposerFiles(
+				thread.id,
+				added.flatMap((i) => i.source ?? []),
+			);
 			quickStore.getState().setDraft("");
-			att.clearSent(att.items);
+			att.clearSent(items.current);
 			quickStore.getState().start(thread.id);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
@@ -486,7 +511,10 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						placeholder={disabled ? t("quick.unavailable") : undefined}
 						style={{ lineHeight: `${LINE_PX}px` }}
 						className="block min-h-8 w-full resize-none bg-transparent px-1.5 py-[6px] text-[14px] text-fg caret-accent outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-default"
-						onChange={(e) => quickStore.getState().setDraft(e.target.value)}
+						onChange={(e) => {
+							followSent(sending.current, draft, e.target.value);
+							quickStore.getState().setDraft(e.target.value);
+						}}
 						onPaste={(e) => {
 							const files = [...e.clipboardData.files];
 							if (files.length === 0) return;
