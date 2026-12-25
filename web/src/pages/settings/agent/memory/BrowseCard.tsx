@@ -11,7 +11,6 @@ import {
 	useDeleteMemoryDocument,
 	useForgetMemoryThread,
 	useMemoryDocuments,
-	useMemoryPaused,
 	useMemoryProjects,
 	useMemorySearch,
 } from "../../../../api/memory-queries";
@@ -36,7 +35,6 @@ const PAGE = 20;
 export function BrowseCard(): ReactNode {
 	const { t } = useTranslation();
 	const projects = useMemoryProjects();
-	const paused = useMemoryPaused();
 	const items = projects.data?.items ?? [];
 	const [projectId, setProjectId] = useState<string>("");
 	const [offset, setOffset] = useState(0);
@@ -60,9 +58,6 @@ export function BrowseCard(): ReactNode {
 				<EmptyPanel>{t("memoryPage.projects.empty")}</EmptyPanel>
 			) : (
 				<>
-					{paused && (
-						<Callout tone="warn">{t("memoryPage.paused.browse")}</Callout>
-					)}
 					<div className="flex flex-wrap gap-2">
 						<Select
 							aria-label={t("memoryPage.browse.project")}
@@ -189,7 +184,6 @@ function DocumentPage({
 	const { t } = useTranslation();
 	const q = useMemoryDocuments({ projectId }, offset, PAGE);
 	const forget = useForgetMemoryThread();
-	const paused = useMemoryPaused();
 	const docs = q.data?.items ?? [];
 	if (q.isPending) return <Spinner />;
 	if (q.error) return <MemoryError step="loadDocuments" error={q.error} />;
@@ -197,11 +191,8 @@ function DocumentPage({
 		<>
 			{forget.data && (
 				<Callout tone={forget.data.pending > 0 ? "warn" : "ok"} role="status">
-					{paused
-						? t("memoryPage.paused.forgotten", { n: forget.data.pending })
-						: t("memoryPage.browse.forgotten", { n: forget.data.deleted })}
-					{!paused &&
-						forget.data.pending > 0 &&
+					{t("memoryPage.browse.forgotten", { n: forget.data.deleted })}
+					{forget.data.pending > 0 &&
 						` ${t("memoryPage.browse.forgetPending", { n: forget.data.pending })}`}
 				</Callout>
 			)}
@@ -249,11 +240,9 @@ function DocumentRow({
 	const threadId = doc.threadId;
 	return (
 		<ItemRow data-document={doc.id}>
-			{doc.preview && (
-				<p className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
-					{doc.preview}
-				</p>
-			)}
+			<p className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
+				{doc.preview}
+			</p>
 			<ItemMeta
 				actions={
 					<>

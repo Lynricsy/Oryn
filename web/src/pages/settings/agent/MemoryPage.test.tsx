@@ -14,14 +14,13 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
-import { memoryFixtures, projects } from "../../../mock/fixtures";
+import { projects } from "../../../mock/fixtures";
 import { MockServer } from "../../../mock/server";
 import MemoryPage from "./MemoryPage";
 import { BrowseCard } from "./memory/BrowseCard";
 import { CandidatesCard } from "./memory/CandidatesCard";
 import { ConnectionCard } from "./memory/ConnectionCard";
 import { EndpointsCard } from "./memory/EndpointsCard";
-import { GlobalCard } from "./memory/GlobalCard";
 import { ModelsCard } from "./memory/ModelsCard";
 import { StatusCard } from "./memory/StatusCard";
 
@@ -68,55 +67,6 @@ function mount(node: ReactNode) {
 }
 
 describe("StatusCard", () => {
-	it("这一版暂停：说明原因、开关锁住但保留原值、新增失败时文字还在", async () => {
-		localStorage.setItem(MOCK_KEY, "paused");
-		mount(
-			<>
-				<StatusCard />
-				<ConnectionCard />
-				<GlobalCard />
-			</>,
-		);
-		expect(
-			await screen.findByText(T("memoryPage.paused.title")),
-		).toBeInTheDocument();
-		const toggle = await screen.findByRole("switch", {
-			name: T("memoryPage.connection.enabled"),
-		});
-		await waitFor(() => expect(toggle).toBeDisabled());
-		expect(toggle).toBeChecked();
-		fireEvent.click(
-			await screen.findByRole("button", { name: T("memoryPage.global.add") }),
-		);
-		const box = screen.getByLabelText(T("memoryPage.global.newLabel"));
-		fireEvent.change(box, { target: { value: "主人喜欢喝茶" } });
-		fireEvent.click(screen.getByRole("button", { name: T("common.create") }));
-		expect(
-			await screen.findByText(T("memoryPage.errors.memory_paused.why"), {
-				exact: false,
-			}),
-		).toBeInTheDocument();
-		expect(box).toHaveValue("主人喜欢喝茶");
-		// 登记的删除：只说恢复后删除，不说失败、重试，也不露出控制面的中文原因
-		expect(
-			await screen.findByText(T("memoryPage.status.pendingPausedHint")),
-		).toBeInTheDocument();
-		expect(
-			screen.getByText(T("memoryPage.status.pendingPaused")),
-		).toBeInTheDocument();
-		expect(
-			screen.queryByText(T("memoryPage.status.pendingDeletes")),
-		).not.toBeInTheDocument();
-		const waiting = memoryFixtures().pendingDeletes;
-		for (const d of waiting) {
-			expect(await screen.findByText(d.documentId)).toBeInTheDocument();
-			if (d.lastError)
-				expect(
-					screen.queryByText(d.lastError, { exact: false }),
-				).not.toBeInTheDocument();
-		}
-	});
-
 	it("读不到密钥库：说明已暂停与排队的任务怎么处理", async () => {
 		localStorage.setItem(MOCK_KEY, "secrets");
 		mount(<StatusCard />);

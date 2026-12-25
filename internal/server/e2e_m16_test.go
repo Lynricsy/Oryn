@@ -41,8 +41,7 @@ type fakeHindsight struct {
 
 	mu    sync.Mutex
 	key   string
-	calls []hsCall // 不含版本与就绪检查
-	hits  int      // 收到的全部请求，不论路径与密钥
+	calls []hsCall
 	docs  map[string][]string
 }
 
@@ -57,7 +56,6 @@ func newFakeHindsight(t *testing.T) *fakeHindsight {
 func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.hits++
 	w.Header().Set("Content-Type", "application/json")
 	if r.URL.Path == "/version" {
 		_, _ = io.WriteString(w, `{"api_version":"1.3.2"}`)
@@ -67,16 +65,16 @@ func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"status":"ready"}`)
 		return
 	}
-	c := hsCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
-	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
-		_ = json.Unmarshal(raw, &c.body)
-	}
-	f.calls = append(f.calls, c)
 	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"detail":"Authentication failed: Invalid API key"}`)
 		return
 	}
+	c := hsCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
+	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
+		_ = json.Unmarshal(raw, &c.body)
+	}
+	f.calls = append(f.calls, c)
 	const bank = "/v1/default/banks/oryn"
 	rest := strings.TrimPrefix(r.URL.Path, bank)
 	switch {
@@ -115,15 +113,6 @@ func (f *fakeHindsight) setKey(k string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.key = k
-}
-
-// visits 返回上次调用以来收到的请求数，含版本与就绪检查、密钥不对的。证明「没有访问」要用它，不用 take。
-func (f *fakeHindsight) visits() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := f.hits
-	f.hits = 0
-	return n
 }
 
 // take 取走并清空已记录的调用。
@@ -222,7 +211,6 @@ const (
 )
 
 func TestE2EM16(t *testing.T) {
-	activateMemory(t)
 	dump := t.TempDir()
 	// process 驱动的 orbd 继承测试进程的环境：fakeomp 把每条线程的启动参数与环境写到 dump/<线程 id>.json
 	t.Setenv("FAKEOMP_DUMP_DIR", dump)
@@ -716,48 +704,4 @@ func (e *m16Env) raw(t *testing.T, method, path, body string, want int) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	require.Equal(t, want, resp.StatusCode, "%s %s：%s", method, path, b)
-}
-
-// activateMemory 让之后起的 orynd 启用记忆；0.4.0 的正式版本里记忆是暂停的。在 newStack 之前调用。
-func activateMemory(t *testing.T) {
-	memoryActive = true
-	t.Cleanup(func() { memoryActive = false })
-}
-
-// 正式版本里记忆是暂停的：主人保存过「启用」、`.env` 也生成过，仍然一个请求都不转发，也没有接口能打开。改动缺省值时这条失败：
-// 恢复的版本要先给所有已有线程设好分界（工程记忆与助手记忆），否则暂停期间的对话会整段补写并外发（memory/paused.go）。
-func TestMemoryPaused(t *testing.T) {
-	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	hs, up := newFakeHindsight(t), newFakeUpstream(t)
-	e := &m16Env{stack: s, hs: hs, up: up}
-	s.rest("PUT", "/api/v1/memory/settings", map[string]any{"enabled": true, "hindsightUrl": hs.srv.URL}, nil, 200)
-	var env apigen.MemoryEnvFile
-	s.rest("POST", "/api/v1/memory/env-file", nil, &env, 200)
-	s.rest("PUT", "/api/v1/memory/endpoints/embed", map[string]any{"baseUrl": up.srv.URL, "model": "m", "dimensions": 8, "apiKey": "k"}, nil, 200)
-	token := ""
-	for _, l := range strings.Split(env.Content, "\n") {
-		if v, ok := strings.CutPrefix(l, "HINDSIGHT_API_LLM_API_KEY="); ok {
-			token = v
-		}
-	}
-	require.NotEmpty(t, token)
-	for _, path := range []string{"embed/embeddings", "retain/chat/completions"} {
-		req, err := http.NewRequest("POST", s.http.URL+memory.RelayPathPrefix+path, strings.NewReader(`{"model":"x","input":["甲"],"messages":[]}`))
-		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		_ = resp.Body.Close()
-		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, path)
-	}
-	assert.Equal(t, "memory_paused", s.restErr("POST", "/api/v1/memory/global", map[string]any{"content": "甲"}, 409))
-	var st apigen.MemoryStatus
-	s.rest("GET", "/api/v1/memory/status", nil, &st, 200)
-	require.NotNil(t, st.Hold)
-	assert.Equal(t, apigen.MemoryHoldPaused, *st.Hold)
-	var set apigen.MemorySettings
-	s.rest("GET", "/api/v1/memory/settings", nil, &set, 200)
-	assert.True(t, set.Enabled, "主人保存的值不动")
-	assert.Empty(t, e.up.calls)
-	assert.Zero(t, hs.visits(), "没有访问记忆服务")
 }

@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -52,7 +51,7 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
-	b, err := s.forgetBank(ctx)
+	b, err := s.bank(ctx)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
@@ -134,13 +133,10 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 		}
 		s.record(ctx, actorOf(ctx, ByOwner), c)
 	}()
-	if !s.Enabled(ctx) && s.paused() == nil {
+	if !s.Enabled(ctx) {
 		return out, nil
 	}
-	b, err := s.forgetBank(ctx)
-	if errors.Is(err, memory.ErrNotConfigured) { // 从没配置过记忆：没有写入过，记下排除就够
-		return out, nil
-	}
+	b, err := s.bank(ctx)
 	if err != nil {
 		return out, err
 	}

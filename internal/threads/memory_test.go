@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -226,29 +224,4 @@ func TestMemoryMarkRestart(t *testing.T) {
 	want := []string{inA.id, inB.id, runnerA.id, runnerNone.id}
 	got := f.s.RestartSessions(f.ctx)
 	assert.ElementsMatch(t, want, got)
-}
-
-// 0.4.0 暂停记忆后不辨认升级前启动的 agent：控制面（重）启动后接上仍带着记忆工具的进程，不列为需重启，点「重启这些会话」
-// 一个都不停，消息照常。名单只在内存里，升级后与之后每次重启都是这个状态。
-func TestOldMemoryAgentNotListed(t *testing.T) {
-	f := newFixture(t, Config{Memory: &fakeMemory{}})
-	o := newCtlOrbs(t, f.orbs)
-	for range 3 {
-		th, a := f.thread(f.orb("ready"), StateIdle), fakeAgent(16)
-		f.s.orbs = o
-		attach(th, a, apigen.AgentStatusReady)
-		f.s.refreshState(th)
-		f.respond(th, sent(a)[0], true, `{"systemPrompt":["This agent has long-term memory."],"dumpTools":[{"name":"retain"}],"isStreaming":false,"isSettled":true}`)
-		_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "照常发出"}, nil)
-		require.NoError(t, err)
-		require.Eventually(t, func() bool { return strings.Contains(strings.Join(sent(a), ""), "照常发出") }, 3*time.Second, time.Millisecond)
-	}
-	assert.Empty(t, f.s.ApplyStatus(f.ctx).Restart)
-	assert.Empty(t, f.s.RestartSessions(f.ctx))
-	time.Sleep(50 * time.Millisecond)
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for _, c := range o.calls {
-		assert.NotEqual(t, "agent.stop", c.method)
-	}
 }
