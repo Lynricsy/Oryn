@@ -7453,7 +7453,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限。全部留存合计（`kept_blobs.size` 之和）至多占数据盘总容量的十分之一（`quota`），磁盘低于 `repos.min_free_gb` 时也不再写（`disk_full`）；放不下的跳过，更小的照样存。
 - **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
 - **内容读不出来**（只恢复了数据库、`kept/` 丢了，或密文损坏）：`missing` 是个数，`missingPaths` 列出是哪些，读取回 410 `kept_content_missing`；内容整份核对过才给出。这样的文件不会被别的文件共用，写回新环境时跳过，其余照常写回，给 agent 的说明里列出它们（tar 里的 `.skipped/<线程 id>`），登记留到环境里又出现这个文件或线程删除；内容后来又读得出来的，页面能打开，但不会再自动写进环境。目标 orbd 没有 `session-files` 特性时不写 `.skipped/`（它会拒绝不认识的条目）。环境里还有的，下一轮整份重新取回。旁问记录坏了一条只跳过那一条。
-- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 最近一轮都存好了时同样先读留存（机器可能已经不在，只是还没发现）。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
+- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 先读原盘，读不到时（机器其实已经不在、供应端不在线）同样读留存。留存支持 Range。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 
 内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。

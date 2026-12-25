@@ -1,17 +1,18 @@
 package api
 
 import (
-	"bufio"
+	"bytes"
 	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"path"
 	"regexp"
-	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -95,32 +96,30 @@ func (s *Server) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	defer body.Close()
-	writeKeptFile(w, f, body)
+	writeKeptFile(w, r, f, body)
 }
 
-// writeKeptFile 以附件写出一份留存；读不完整时断开连接，不让截断的内容像是完整的。
-func writeKeptFile(w http.ResponseWriter, f db.KeptFile, body io.Reader) {
-	br := bufio.NewReaderSize(body, sniffBytes)
-	head, err := br.Peek(sniffBytes)
-	if err != nil && !errors.Is(err, io.EOF) {
+// writeKeptFile 以附件写出一份留存，支持 Range（网页读文件开头、iOS 播放视频都要）。中途读不下去时应答长度对不上，客户端按失败处理。
+func writeKeptFile(w http.ResponseWriter, r *http.Request, f db.KeptFile, body io.ReadSeeker) {
+	head := make([]byte, sniffBytes)
+	n, err := io.ReadFull(body, head)
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		_, err = body.Seek(0, io.SeekStart)
+	}
+	if err != nil {
 		slog.Error("读取留存的会话附属文件失败", "thread", f.ThreadID, "path", f.Path, "err", err)
 		WriteError(w, http.StatusInternalServerError, "unreadable", "the saved copy cannot be read")
 		return
 	}
 	name := path.Base(f.Path)
 	h := w.Header()
-	h.Set("Content-Type", contentTypeOf(name, head))
-	h.Set("Content-Length", strconv.FormatInt(f.Size, 10))
+	h.Set("Content-Type", contentTypeOf(name, head[:n]))
 	h.Set("Content-Disposition", attachments.Disposition(name))
 	h.Set("ETag", `"`+f.Sha256[:32]+`"`)
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox")
-	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, br); err != nil {
-		slog.Warn("发送留存的会话附属文件中断", "thread", f.ThreadID, "path", f.Path, "err", err)
-		panic(http.ErrAbortHandler)
-	}
+	http.ServeContent(w, r, name, time.Time{}, body)
 }
 
 const sniffBytes = 8 << 10
@@ -135,37 +134,88 @@ func contentTypeOf(name string, head []byte) string {
 // threadDirPath 匹配 orb 上线程会话目录内的路径。
 var threadDirPath = regexp.MustCompile(`^(?:~|/[^\x00]*?)/\.oryn/threads/([A-Za-z0-9_-]+)/(.+)$`)
 
-// serveKeptFs 在 orb 的机器不见了、或停着机时，用留存回答对会话附属文件的 stat / read；不属于这种情况返回 false，由调用方照常处理。
-// 停机的 orb 机器可能已经不在、只是还没人发现，所以有留存就不去问它；没有留存、或最后一轮没存好的才问。
-func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPath string, stat bool) bool {
+// offlineOrKept 答复停机的 orb 上的 stat / read：先读原盘，读不到（机器其实已经不在、供应端不在线）再用留存。
+func (s *Server) offlineOrKept(w http.ResponseWriter, r *http.Request, orbID string, op apigen.ProviderFsRequestOp, fsPath string) bool {
+	if s.SessionFiles == nil || !threadDirPath.MatchString(fsPath) {
+		return s.serveOfflineFs(w, r, orbID, op, fsPath)
+	}
+	held := &heldError{ResponseWriter: w, header: http.Header{}}
+	if !s.serveOfflineFs(held, r, orbID, op, fsPath) {
+		return false
+	}
+	if held.status != 0 && !s.serveKeptFs(w, r, orbID, fsPath, op == apigen.Stat, false) {
+		maps.Copy(w.Header(), held.header)
+		w.WriteHeader(held.status)
+		_, _ = w.Write(held.body.Bytes())
+	}
+	return true
+}
+
+// heldError 把成功的应答直接写出，出错的先留着（status 非 0），由调用方决定要不要照发。
+type heldError struct {
+	http.ResponseWriter
+	header http.Header
+	sent   bool
+	status int
+	body   bytes.Buffer
+}
+
+func (h *heldError) Header() http.Header { return h.header }
+
+func (h *heldError) WriteHeader(status int) {
+	if h.sent || h.status != 0 {
+		return
+	}
+	if status >= 400 {
+		h.status = status
+		return
+	}
+	h.sent = true
+	maps.Copy(h.ResponseWriter.Header(), h.header)
+	h.ResponseWriter.WriteHeader(status)
+}
+
+func (h *heldError) Write(b []byte) (int, error) {
+	h.WriteHeader(http.StatusOK)
+	if h.status != 0 {
+		return h.body.Write(b)
+	}
+	return h.ResponseWriter.Write(b)
+}
+
+// Unwrap 供 http.ResponseController 找到底层连接。
+func (h *heldError) Unwrap() http.ResponseWriter { return h.ResponseWriter }
+
+// serveKeptFs 用留存回答对会话附属文件的 stat / read；没有答复时返回 false，由调用方照常处理。missing 为真时只管机器已经不见了的
+// orb，确认不在了却没有留存的，写明没有存下。
+func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPath string, stat, missing bool) bool {
 	m := threadDirPath.FindStringSubmatch(fsPath)
 	if m == nil || s.SessionFiles == nil {
 		return false
 	}
 	ctx := r.Context()
-	o, err := s.Store.Reader().GetOrb(ctx, orbID)
-	if err != nil {
-		return false
-	}
-	gone, err := orbs.Missing(ctx, s.Store.Reader(), o)
-	if err != nil || gone == nil && (o.State != orbs.StateStopped || r.Header.Get("Range") != "") {
-		return false // 留存不支持分段，停机预览支持
-	}
 	th, err := s.Store.Reader().GetThread(ctx, m[1])
 	if err != nil || th.OrbID == nil || *th.OrbID != orbID {
 		return false
 	}
-	if gone == nil {
-		if ok, err := s.SessionFiles.UpToDate(ctx, m[1]); err != nil || !ok {
+	lost := false
+	if missing {
+		o, err := s.Store.Reader().GetOrb(ctx, orbID)
+		if err != nil {
 			return false
 		}
+		gone, err := orbs.Missing(ctx, s.Store.Reader(), o)
+		if err != nil || gone == nil {
+			return false
+		}
+		lost = gone.Kind == apigen.OrbMissingKindLost
 	}
 	f, body, err := s.SessionFiles.Open(ctx, m[1], m[2])
-	if gone != nil && errors.Is(err, keep.ErrMissing) {
+	if errors.Is(err, keep.ErrMissing) {
 		writeKeptMissing(w)
 		return true
 	}
-	if gone != nil && errors.Is(err, keep.ErrNotFound) {
+	if lost && errors.Is(err, keep.ErrNotFound) {
 		writeKeptUnsaved(w)
 		return true
 	}
@@ -174,7 +224,7 @@ func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPa
 	}
 	defer body.Close()
 	if !stat {
-		writeKeptFile(w, f, body)
+		writeKeptFile(w, r, f, body)
 		return true
 	}
 	head := make([]byte, sniffBytes)

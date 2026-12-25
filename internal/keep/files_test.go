@@ -62,9 +62,15 @@ func (f *fakeOrb) put(thread, path, content string) {
 	f.mtime++
 }
 
+func (f *fakeOrb) del(thread, path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.files[thread], path)
+}
+
 func sumOf(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 
-func (f *fakeOrb) KeepCall(_ context.Context, _, path string, _ http.Header) (*http.Response, error) {
+func (f *fakeOrb) KeepCall(_ context.Context, _, path string, hd http.Header) (*http.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -83,6 +89,11 @@ func (f *fakeOrb) KeepCall(_ context.Context, _, path string, _ http.Header) (*h
 			list.Files = append(list.Files, apigen.OrbKeepFile{Path: p, Size: int64(len(c)), MtimeMs: f.mtime})
 		}
 		b, _ := json.Marshal(list)
+		all, _ := json.Marshal(files) // 按路径排好序
+		h.Set("ETag", sumOf(string(all)))
+		if hd.Get("If-None-Match") == h.Get("ETag") {
+			return &http.Response{StatusCode: 304, Header: h, Body: http.NoBody}, nil
+		}
 		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(b))}, nil
 	}
 	c := files[q.Get("path")]
@@ -230,6 +241,54 @@ func TestQuotaSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	e.size = 1 << 30
 	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
 	assert.Equal(t, big, e.read(thrA, "s/local/a-big.md"))
+
+	// 占着总量的旧文件删了，换成别的：先清掉旧的，重试就放得下
+	e.size = 2 << 20
+	e.orb.del(thrA, "s/local/a-big.md")
+	other := strings.Repeat("y", 199<<10)
+	e.orb.put(thrA, "s/local/c-other.md", other)
+	require.ErrorIs(t, e.sync(t.Context(), thrA, &job{}), errQuota)
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	assert.Equal(t, other, e.read(thrA, "s/local/c-other.md"))
+}
+
+// 多出来的文件存了一半失败，随后又都删了：清单变回上次存好的样子，也不能当成没变过。
+func TestListBackToPreviousStillCleansUp(t *testing.T) {
+	e := newEnv(t)
+	j := &job{}
+	e.orb.put(thrA, "s/local/a.md", "a")
+	require.NoError(t, e.sync(t.Context(), thrA, j))
+	e.orb.put(thrA, "s/local/b.md", "b")
+	e.orb.put(thrA, "s/local/c.md", strings.Repeat("c", 200<<10))
+	e.size = 1 << 20
+	require.ErrorIs(t, e.sync(t.Context(), thrA, j), errQuota)
+	e.orb.del(thrA, "s/local/b.md")
+	e.orb.del(thrA, "s/local/c.md")
+	require.NoError(t, e.sync(t.Context(), thrA, j))
+	st, err := e.Status(t.Context(), thrA)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Files)
+}
+
+// 从任意位置读，跨过几段也对。
+func TestOpenSeeks(t *testing.T) {
+	e := newEnv(t)
+	want := ""
+	for _, part := range []string{"one-", strings.Repeat("0123456789", 20<<10), "-three"} {
+		want += part
+		e.orb.put(thrA, "s/changes.jsonl", want)
+		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	}
+	_, r, err := e.Open(t.Context(), thrA, "s/changes.jsonl")
+	require.NoError(t, err)
+	defer r.Close()
+	for _, at := range []int64{int64(len(want)) - 3, 2, 4, 150 << 10, 0, int64(len(want))} {
+		_, err := r.Seek(at, io.SeekStart)
+		require.NoError(t, err)
+		got, err := io.ReadAll(r)
+		require.NoError(t, err)
+		assert.True(t, want[at:] == string(got), "从 %d 起", at)
+	}
 }
 
 // 写好文件、没来得及登记就被杀掉的，与换下来的旧内容，都由清理收走；在用的不动。

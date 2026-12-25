@@ -43,6 +43,8 @@ const (
 	parallel = 2
 	// batchBytes 是攒在内存里、一次提交的内容：每个文件各提交一次的话，首次留存的几百个小文件就要几百次落盘。
 	batchBytes = 8 << 20
+	// batchFiles 是一次提交的文件数：分叉出来的线程只登记、不带内容，几千个放在一个事务里会让别的写入等着。
+	batchFiles = 200
 	sweepEvery = time.Hour
 	// diskShare 是全部留存合计至多占数据盘总容量的几分之一：数据库、仓库镜像与工作区备份也在这块盘上。
 	diskShare = 10
@@ -337,6 +339,7 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	if resp.StatusCode == http.StatusNotModified {
 		return nil
 	}
+	j.etag = "" // 清单变过：全部处理完才认新的，否则变回原样时会当成都存好了
 	var list apigen.OrbKeepFileList
 	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
 		return fmt.Errorf("list session files: %w", err)
@@ -372,6 +375,7 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 		return err
 	}
 	var failed error
+	whole := true // 清单里的每一个都看过了
 	for _, f := range list.Files {
 		old, ok := have[f.Path]
 		delete(have, f.Path)
@@ -385,20 +389,20 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 		c, err := s.fetch(ctx, orbID, threadID, f, prev)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) {
-				failed = err
+				failed, whole = err, false
 				break
 			}
 			failed = errors.Join(failed, fmt.Errorf("%s: %w", f.Path, err)) // 一个文件取不回来、放不下，不耽误其它的
 			continue
 		}
 		pending = append(pending, c)
-		if size += c.blob.size; size >= batchBytes {
+		if size += c.blob.size; size >= batchBytes || len(pending) >= batchFiles {
 			if err := flush(); err != nil {
 				return err
 			}
 		}
 	}
-	if failed == nil {
+	if whole { // 有放不下的也照样清掉删了的：不清的话占着总量，永远放不下
 		for p, old := range have {
 			if old.NotRestored {
 				continue // 环境里没有它，是因为没能写回
@@ -421,6 +425,14 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 // fetch 取回一个文件里还没有存下的部分。
 func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.OrbKeepFile, old *db.KeptFile) (change, error) {
 	q := url.Values{"thread": {threadID}, "path": {f.Path}}
+	grow := f.Size
+	if old != nil && f.Size >= old.Size {
+		grow -= old.Size
+	}
+	// 请求之前就看：orbd 要先读完整个文件才应答，放不下的大文件每次重试都读一遍
+	if err := s.room(ctx, grow); err != nil {
+		return change{}, err
+	}
 	if old != nil && old.Size > 0 && f.Size >= old.Size {
 		q.Set("from", strconv.FormatInt(old.Size, 10))
 		q.Set("sum", old.Sha256)
@@ -614,7 +626,7 @@ func (s *Service) commit(ctx context.Context, list []change) error {
 }
 
 // Open 返回一份留存的文件；没有时返回 ErrNotFound。
-func (s *Service) Open(ctx context.Context, threadID, path string) (db.KeptFile, io.ReadCloser, error) {
+func (s *Service) Open(ctx context.Context, threadID, path string) (db.KeptFile, io.ReadSeekCloser, error) {
 	f, err := s.st.Reader().GetKeptFile(ctx, db.GetKeptFileParams{ThreadID: threadID, Path: path})
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, nil, ErrNotFound
@@ -696,16 +708,12 @@ func (s *Service) missing(ctx context.Context, threadID string) (map[string]bool
 	return out, nil
 }
 
-func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error) {
+func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadSeekCloser, error) {
 	parts, err := s.st.Reader().ListKeptFileParts(ctx, db.ListKeptFilePartsParams{ThreadID: f.ThreadID, Path: f.Path})
 	if err != nil {
 		return nil, err
 	}
-	pr := &partsReader{ctx: ctx, b: s.blobs}
-	for _, p := range parts {
-		pr.parts = append(pr.parts, p.ID)
-	}
-	return pr, nil
+	return &partsReader{ctx: ctx, b: s.blobs, parts: parts}, nil
 }
 
 // Each 依次给出一个线程留存的全部文件（写回新环境）。读不出来的不给 fn，记在登记上，路径放进 skipped；其余照样写回。
@@ -767,21 +775,6 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		s.mu.Unlock()
 	}
 	return out, nil
-}
-
-// UpToDate 报告线程最近一轮的附属文件是不是都存好了。
-func (s *Service) UpToDate(ctx context.Context, threadID string) (bool, error) {
-	_, err := s.st.Reader().GetKeptPending(ctx, threadID)
-	if err == nil {
-		return false, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	j := s.jobs[threadID]
-	return j == nil || !j.dirty && !j.running, nil
 }
 
 // Btw 是线程主会话留存的旁问记录：agent 不在时代替 Core 的 get_btw_history，格式与它相同。
