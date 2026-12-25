@@ -461,6 +461,7 @@ func newHarnessRun(t *testing.T, drv providerrt.Driver, setup SetupSource, mod f
 	st, err := store.Open(ctx, t.TempDir())
 	require.NoError(t, err)
 	h := &harness{t: t, st: st, q: jobs.New(st)}
+	h.q.RetryDelay = 0
 	var handler atomic.Value
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Load().(http.Handler).ServeHTTP(w, r)

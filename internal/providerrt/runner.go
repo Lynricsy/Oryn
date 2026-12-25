@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +41,7 @@ type Runner struct {
 	// AllowMultiple 声明允许多实例并存。
 	AllowMultiple bool
 
-	// Concurrency 是并发执行的任务数（默认 4）。
+	// Concurrency 是并发执行的任务数（默认按本机 CPU 数，至少 4）。快照与删除另由控制面限制同时两件，不会占满。
 	Concurrency int
 	// ClaimWait 是长轮询等待时长（默认 30s）。
 	ClaimWait time.Duration
@@ -73,7 +74,7 @@ type Runner struct {
 
 func (r *Runner) defaults() {
 	if r.Concurrency <= 0 {
-		r.Concurrency = 4
+		r.Concurrency = max(4, runtime.NumCPU())
 	}
 	if r.ClaimWait <= 0 {
 		r.ClaimWait = 30 * time.Second
@@ -92,10 +93,10 @@ func (r *Runner) defaults() {
 	}
 	if r.HTTP == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		// Provider 有 1 路心跳 + 4 路任务认领 + 4 路离线文件认领 + 回传回调并发连向同一控制面，
+		// Provider 有 1 路心跳 + 各路任务认领 + 4 路离线文件认领 + 回传回调并发连向同一控制面，
 		// 默认 MaxIdleConnsPerHost=2 会导致频繁关闭并重建 TCP/TLS 连接。
-		tr.MaxIdleConns = 64
-		tr.MaxIdleConnsPerHost = 32
+		tr.MaxIdleConnsPerHost = r.Concurrency + 28
+		tr.MaxIdleConns = 2 * tr.MaxIdleConnsPerHost
 		tr.IdleConnTimeout = 90 * time.Second
 		tr.ForceAttemptHTTP2 = true
 		r.HTTP = &http.Client{Transport: tr}

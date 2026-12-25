@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,7 @@ const (
 // 读取预算（测试替换）。停机容器只能经 `docker cp` 取 tar 流，管道不可 seek：跳过一个条目或读到某个偏移，
 // dockerd 都要把前面的内容整份读出来，所以按字节而不是按条目设限。
 var (
-	// offlineDockerIndexMaxBytes 是冷启动建索引最多读的 tar 流字节数（含被丢弃的文件内容）。读满即结束 docker cp，
+	// offlineDockerIndexMaxBytes 是冷启动建索引时一次 docker cp 最多读的 tar 流字节数（含被丢弃的文件内容）。读满即结束，
 	// 已读到的部分作为不完整（truncated）索引照常缓存，直到容器下次停机才重建，不会反复重读。
 	offlineDockerIndexMaxBytes int64 = 2 << 30
 	// offlineReadMaxSkip 是单文件 Range 读取的最大起点：起点之前的内容只能读出来丢掉，超出即 416。
@@ -108,33 +109,42 @@ func (d *Docker) offlineKey(ctx context.Context, orbID string) (string, error) {
 	return f[0] + " " + f[2] + " " + f[1], nil
 }
 
-// indexHome 用 `docker cp <orb>:OrbHome -` 的 tar 流建立索引；达到条目上限或读取字节预算时提前结束 docker 进程，
-// 索引标为不完整。
+// indexHome 用 `docker cp <orb>:<目录> -` 的 tar 流建立索引。先单独读 workspace：docker 按名字顺序给出 OrbHome，
+// .cache、.cargo 之类几 GB 的缓存排在它前面，会先把预算用完，代码反而一个文件也读不到。
 func (d *Docker) indexHome(ctx context.Context, orbID string, scanned *atomic.Int64) (*fsIndex, error) {
-	s, err := d.execStream(ctx, "cp", orbID+":"+OrbHome, "-")
-	if err != nil {
+	ix := &fsIndex{root: newDirNode()}
+	if err := d.indexDir(ctx, ix, orbID, "workspace", scanned); err != nil && !isNoSuch(err) {
 		return nil, err
 	}
-	br := &budgetReader{r: s, left: offlineDockerIndexMaxBytes}
-	ix, err := buildIndex(br, func(n int) { scanned.Store(int64(n)) })
-	if err != nil {
-		_ = s.Close()
-		if msg := strings.TrimSpace(s.stderr.String()); msg != "" {
-			return nil, fmt.Errorf("%w（docker: %s）", err, msg)
-		}
-		return nil, err
-	}
-	if ix.truncated {
-		_ = s.Close()
-		if br.left <= 0 {
-			slog.Warn("停机 orb 文件索引达到读取字节预算，索引不完整", "orb", orbID, "bytes", offlineDockerIndexMaxBytes, "entries", ix.count)
-		}
-		return ix, nil
-	}
-	if err := s.Wait(); err != nil {
+	if err := d.indexDir(ctx, ix, orbID, ".", scanned); err != nil {
 		return nil, err
 	}
 	return ix, nil
+}
+
+// indexDir 把 OrbHome 下的 base 目录加进索引；达到条目上限或读取字节预算时提前结束 docker 进程，索引标为不完整。
+func (d *Docker) indexDir(ctx context.Context, ix *fsIndex, orbID, base string, scanned *atomic.Int64) error {
+	s, err := d.execStream(ctx, "cp", orbID+":"+path.Join(OrbHome, base), "-")
+	if err != nil {
+		return err
+	}
+	br := &budgetReader{r: s, left: offlineDockerIndexMaxBytes}
+	cut, err := ix.add(br, base, func(n int) { scanned.Store(int64(n)) })
+	if err != nil {
+		_ = s.Close()
+		if msg := strings.TrimSpace(s.stderr.String()); msg != "" {
+			return fmt.Errorf("%w（docker: %s）", err, msg)
+		}
+		return err
+	}
+	if cut {
+		_ = s.Close()
+		if br.left <= 0 {
+			slog.Warn("停机 orb 文件索引达到读取字节预算，索引不完整", "orb", orbID, "dir", base, "bytes", offlineDockerIndexMaxBytes, "entries", ix.count)
+		}
+		return nil
+	}
+	return s.Wait()
 }
 
 // openOfflineFile 用 `docker cp <orb>:<real> -` 打开文件，返回 tar 流第一个条目（必须是普通文件）的头与内容读端。

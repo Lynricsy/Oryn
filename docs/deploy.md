@@ -22,7 +22,7 @@ scripts/fetch-core.sh           # 按 core/source.json 下载并校验 omp 到 b
 make image                      # 构建 orb 镜像 oryn-orb:dev
 ```
 
-GHCR 上的 `oryn-orb:<版本>` 每天重建一次，软件包全部升级到 Arch 当天的最新版本，`orbd`、`oryn` 与 Oryn Core 仍是该版本的组件；同一个标签会指向新的构建，`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。docker 驱动的 provider 每隔 `docker.pull_interval`（缺省 `1h`，`0` = 不检查）重新 `docker pull` 配置的镜像：拉到新构建后，之后新建的 orb 用新镜像，已有 orb 不受影响，provider 上的项目快照随之失效（第 10 节）；拉取成功后还会 `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/Lynricsy/Oryn`，清理被替换下来、已无容器引用的旧 orb 镜像（快照镜像有名字，不受影响）。本机构建、从没拉取过的镜像（`oryn-orb:dev`、官方 VS Code 派生镜像）没有 RepoDigests，provider 不检查。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
+GHCR 上的 `oryn-orb:<版本>` 每周一重建一次，软件包全部升级到 Arch 当天的最新版本，`orbd`、`oryn` 与 Oryn Core 仍是该版本的组件；同一个标签会指向新的构建，`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。docker 驱动的 provider 每隔 `docker.pull_interval`（缺省 `1h`，`0` = 不检查）重新 `docker pull` 配置的镜像：拉到新构建后，之后新建的 orb 用新镜像，已有 orb 不受影响，provider 上的项目快照随之失效（第 10 节）；拉取成功后还会 `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/Lynricsy/Oryn`，清理被替换下来、已无容器引用的旧 orb 镜像（快照镜像有名字，不受影响）。本机构建、从没拉取过的镜像（`oryn-orb:dev`、官方 VS Code 派生镜像）没有 RepoDigests，provider 不检查。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
 
 #### 代码编辑器：VSCodium 与官方 VS Code
 
@@ -33,7 +33,7 @@ git checkout v<版本>
 BASE=ghcr.io/lynricsy/oryn-orb:<版本> make image-vscode   # 产出 oryn-orb:<版本>-vscode；不给 BASE 时取 oryn-orb:dev
 ```
 
-派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，provider 不会自动更新它：底镜像更新后（每天重建或升级版本）要重新构建派生镜像。
+派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，provider 不会自动更新它：底镜像更新后（每周重建或升级版本）要重新构建派生镜像。
 
 orb 镜像解压后约 9.9 GB，官方 VS Code 派生镜像在此之上再加约 1.1 GB，Docker 数据盘需预留相应空间；Firecracker 根盘（第 12 节 `make fc-artifacts`）按镜像实际用量自动定大小。镜像内置 `/usr/local/share/oryn/desktop-apps.json` 应用清单与 `desktop-icons/` 图标目录；不含该清单的自定义镜像在桌面任务栏里只有内置的 Chromium。
 
@@ -214,7 +214,7 @@ orb 里带 portal 的受管服务经 `https://t-<线程短码>-p<端口>.<portal
 
 - **共用泛域名与证书**：Boxes 部署的应用地址是 `https://<app>.<portal_domain>/`，与线程 Portal（`t-<短码>-p<端口>`）、Artifact 隔离帧及发布页（`a-…` / `p-…`）共用同一个 `portal_domain` 通配 DNS 记录与 `*.<portal_domain>` 通配证书，不需要新的 DNS 记录或反代站点。与线程 Portal 不同，box 应用默认公开（设为私有后经 `/portal/auth?h=<app>` 握手换取该应用主机的 `__Host-oryn_portal` Cookie），请求不计用户交互、不唤醒停机的 box（停机时回 `503 app_unavailable`），普通响应保留应用自己的 `X-Frame-Options` 与 CSP（仅带 `?oryn-preview` 的主站悬停预览请求改写内嵌头）。未配置 `portal_domain` 时仍可使用 Boxes，但应用没有外部地址，`ORYN_DEPLOYMENT_URL` 为空串。
 - **box 的数据在哪、哪些操作会丢**：每台 box 是一台带 `box` 标记的常驻 orb，应用的 release（`~/apps/<app>/releases/`）与跨部署数据目录（`~/apps/<app>/data/`）直接存在这台 orb 的磁盘里，不挂载独立宿主卷——Docker / Sysbox 驱动下是容器可写层，Firecracker 驱动下是该 VM 的可写盘。容器或 VM 重启、手动或按时段停机再启动、重新部署与回滚都保留数据；下线应用（`undeploy`）默认保留 `~/apps/<app>/data/`，传 `--purge-data`（或 REST `purgeData=true`）才一并删除；**删除 box，或在宿主上直接 `docker rm` 容器、删除 VM 目录，会连同整台机器上的全部应用与数据永久丢失**。同一台 box 上的所有应用与线程以同一个带免密 `sudo` 的 `user` 运行，彼此无隔离，不可信的应用应放到单独的 box；已存在的 box 不会随重建 `oryn-orb` 镜像自动更新 `orbd`。
-- **Firecracker 的名额与磁盘**：Firecracker 驱动下，运行或冻结中的 box 持续占用 `firecracker.limits.max_vms` 的一个名额并计入 `limits.max_memory_mb`；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整（详见[第 12 节](#12-firecracker-providerm11b)）。
+- **Firecracker 的名额与磁盘**：Firecracker 驱动下，运行或冻结中的 box 持续计入 `firecracker.limits.max_memory_mb`（配置了 `limits.max_vms` 时也占一个名额），不会为了腾名额被停掉；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整（详见[第 12 节](#12-firecracker-providerm11b)）。
 
 ## 5. 本机 Docker provider
 
@@ -233,7 +233,7 @@ orb_url: "http://172.17.0.1:7600"    # 注入 orb 的 ORYN_URL = docker0 地址 
 driver: docker
 docker:
   image: "ghcr.io/lynricsy/oryn-orb:<版本>"   # 从源码构建时为 oryn-orb:dev；官方 VS Code 派生镜像为 oryn-orb:<版本>-vscode
-  pull_interval: 1h                           # 定时重新拉取 image（GHCR 镜像每天重建）；0 = 不检查，本机构建的镜像不检查
+  pull_interval: 1h                           # 定时重新拉取 image（GHCR 镜像每周重建）；0 = 不检查，本机构建的镜像不检查
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -448,7 +448,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 - docker 驱动给新容器加 `--security-opt seccomp=<orb-seccomp.json>`（`internal/providerrt/orb-seccomp.json`）：moby 默认配置末尾追加一条规则，放行 `clone` / `unshare` 建 user namespace，供 Chromium 自己的沙箱使用（mount、setns、clone3 仍按默认只给有 CAP_SYS_ADMIN 的进程）。`extra_run_args` 里自带 `seccomp` 选项时不追加。代价是 orb 内进程能建 user namespace，内核暴露面略增，与 Chrome 官方推荐的容器配置相同。
 - orbd 启动时探测能否建 user namespace：能则 Chromium 与代码编辑器带沙箱运行；不能（升级前建的旧容器、dispatch 驱动的机器）都退回 `--no-sandbox`（Chromium 保留警告条）。新建的 orb 才有沙箱。
 - 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。同一份策略还关掉翻译、保存密码与地址、通知与定位授权、下载另存为对话框等会挡住页面的气泡，完整清单见 [protocol.md 的「镜像策略」](protocol.md#镜像策略)。
-- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每天重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
+- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每周重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
 
 ### 桌面浏览器出口代理（M36）
 
@@ -1127,7 +1127,7 @@ driver: firecracker
 firecracker:
   disk_gb: 40                                  # 每台 VM 的可写盘（稀疏文件，按实际写入占空间）
   # uid_base: 2000000000                       # 槽位 n 的 jailer uid/gid = uid_base + n；须避开 subuid/subgid 与已有用户
-  limits: { max_vms: 8, max_memory_mb: 32768 } # 超出时 spawn 失败，原因 capacity
+  limits: { max_memory_mb: 0 }                 # 运行与冻结中的 VM 内存合计上限；0（缺省）= 宿主的物理内存，至少 32768
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -1145,6 +1145,7 @@ sudo systemctl enable --now oryn-provider-fc
 ### 行为差异
 
 - **冻结**只停 vCPU，内存仍留在宿主进程里，和 `docker pause` 一样占内存；`limits.max_memory_mb` 把冻结的 VM 也算在内。
+- **名额不够时**：要启动 VM 而超出 `limits` 时，控制面停掉这台 provider 上冻结最久的一台环境（它的主人回来时照常唤醒），腾出名额再启动；冻结中的程序随之结束，与冻结 24 小时后自动停机一样。正在搬迁或保存的环境、box 与沙箱不停。没有冻结的环境可停时，创建失败，原因 `capacity`。`limits.max_vms` 不写就不限台数，只按内存算。
 - **停机**向 guest 发关机请求，30 秒内不退出就强杀；磁盘和槽位保留，下次唤醒重新开机。
 - **项目快照**是可写盘的稀疏复制（文件系统支持时用 reflink），运行中的 VM 拍快照时先在 guest 里冻结文件系统、暂停 VM、复制、再恢复，前后不到几秒。
 - guest 里的 orbd 作为 PID 1 启动，时间、主机名、DNS 和令牌经 vsock 下发；模型与 git 的密钥仍然不进 VM。令牌只放在 guest 的 tmpfs `/run/oryn/orb-token`（`$HOME/.oryn/orb-token` 是指向它的链接），可写盘和由它复制出的快照里没有令牌；发布快照或 fork 之后，控制面还会给源 orb 换一次令牌。
@@ -1162,7 +1163,7 @@ firecracker:
 
 - **不需要额外的网络配置**：沙箱的 link 走 vsock。guest 里的 `orbd` 连 `CID 2 : 5006`，Firecracker 把连接转到 jail 里的 `v.sock_5006`，provider 再以 TCP 转发到 `orb_url` 的 host:port（TLS 与令牌仍是 orbd 与 orynd 端到端）。`none` 模式的 VM 不建 tap、guest 里没有网卡；`egress` 模式与普通 orb 一样有 tap，受上面「网络」一节的 nft 规则约束。切换网络就是把这台 VM 的 tap `up` / `down`。
 - **需重装含新 orbd 的根盘**：沙箱里跑的是根盘自带的 `orbd`。先 `make image && make fc-artifacts`，再按上面「产物」一节用 `install` 把新的 `rootfs.ext4` 换上去——**换成新文件，不能原地覆盖**（运行中 VM 的基础盘是它的硬链接）。换根盘后旧的项目快照全部失效（既有行为）。根盘没更新时创建沙箱会失败，原因 `orbd in the provider image has no sandbox mode; rebuild the orb image`。
-- 沙箱 VM 与普通 orb 共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额时创建回 `capacity`。规格取 `firecracker.types`。
+- 沙箱 VM 与普通 orb 共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额又没有冻结的环境可停时，创建回 `capacity`。规格取 `firecracker.types`。
 - provider 重启后为仍在运行的沙箱 VM 重建 vsock 中继，沙箱里的 `orbd` 随之自动重连。
 
 开发环境的 `dev/provider-fc.yaml` 已带 `sandbox: { enabled: true }`。
