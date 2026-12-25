@@ -639,6 +639,11 @@ describe("narration 思考块按正文呈现", () => {
 			["推理签名", block(signature("thinking"))],
 			["前缀相同的别种类型", block(signature("narration_v2"))],
 			["截断的签名", block(signature("narration").slice(0, 20))],
+			// 前 32 个字符解出 24 字节，类型字段声明 12 字节，只剩 `narration` 这 9 字节
+			[
+				"恰好截成 narration 的别种类型",
+				block(signature("narration_v2").slice(0, 32)),
+			],
 			["OpenAI 的 JSON 签名", block('{"type":"reasoning","id":"narration"}')],
 			["没有签名", block(undefined)],
 			["进度更新", block(signature("narration"), { progressUpdate: true })],

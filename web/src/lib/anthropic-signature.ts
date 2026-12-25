@@ -9,8 +9,15 @@ const ENVELOPE_FIELD = 2;
 const HEADER_FIELD = 1;
 const KIND_FIELD = 8;
 
-/** 取第一个指定的长度前缀字段；内容可能因只解码了开头而不完整。读不懂时返回 undefined。 */
-function readField(bytes: string, field: number): string | undefined {
+/**
+ * 取第一个指定的长度前缀字段；读不懂，或内容不足声明的长度时返回 undefined。
+ * `clipped` 允许内容不完整：只解码了签名开头，信封总会被截断。
+ */
+function readField(
+	bytes: string,
+	field: number,
+	clipped = false,
+): string | undefined {
 	let pos = 0;
 	const varint = (): number => {
 		let value = 0;
@@ -35,9 +42,12 @@ function readField(bytes: string, field: number): string | undefined {
 			case 2: {
 				const length = varint();
 				if (Number.isNaN(length)) return undefined;
+				const end = pos + length;
 				if (Math.floor(tag / 8) === field)
-					return bytes.slice(pos, pos + length);
-				pos += length;
+					return clipped || end <= bytes.length
+						? bytes.slice(pos, end)
+						: undefined;
+				pos = end;
 				break;
 			}
 			case 5:
@@ -59,7 +69,7 @@ export function isNarrationSignature(signature: unknown): boolean {
 	} catch {
 		return false;
 	}
-	const envelope = readField(bytes, ENVELOPE_FIELD);
+	const envelope = readField(bytes, ENVELOPE_FIELD, true);
 	const header = envelope && readField(envelope, HEADER_FIELD);
 	return !!header && readField(header, KIND_FIELD) === "narration";
 }
