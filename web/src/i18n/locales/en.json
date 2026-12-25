@@ -1112,6 +1112,9 @@
 			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
 		},
 		"excluded": "excluded from context",
+		"ranCommand": "Command run by hand",
+		"ranPython": "Python run by hand",
+		"outputTruncated": "Output truncated",
 		"movedCwd": "cwd reset",
 		"movedCwdHint": "Command changed working directory; the next command starts in the original directory",
 		"errexitHint": "Command ended with set -e enabled; the next command starts with it off",
@@ -1122,6 +1125,7 @@
 		"jumpToEnd": "Jump to latest",
 		"loadEarlier": "Load earlier messages",
 		"loadingEarlier": "Loading earlier messages…",
+		"loadEarlierFailed": "Couldn't load earlier messages. Retry",
 		"fileMention": {
 			"tooLarge": "Too large; its contents weren't sent to the agent",
 			"binary": "Binary file; its contents weren't sent to the agent"
@@ -7663,6 +7667,8 @@
 			"warnPct": "Warning line",
 			"warnHint": "Warn once spending reaches this share of a limit; 0 = alert only when exceeded.",
 			"warnPctField": "Warning line (%)",
+			"warnInvalid": "Enter a whole number from 0 to 99.",
+			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
 			"warnZero": "0–99; 0 = alert only when exceeded",
 			"timezone": "Time zone",
 			"timezoneHint": "Days and months are split in this time zone.",

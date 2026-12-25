@@ -272,7 +272,7 @@ function ShortcutRow({ spec }: { spec: ShortcutSpec }) {
 					{spec.value ? (
 						<Kbd>{spec.value}</Kbd>
 					) : (
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs/normal text-muted">
 							{t("desktop.shortcutOff")}
 						</span>
 					)}
@@ -290,7 +290,7 @@ function ShortcutRow({ spec }: { spec: ShortcutSpec }) {
 			}
 		>
 			{spec.error && (
-				<p role="alert" className="text-[12.5px] text-err">
+				<p role="alert" className="text-xs/normal text-err">
 					{t("desktop.shortcutError", { error: spec.error })}
 				</p>
 			)}
@@ -499,7 +499,7 @@ export default function DesktopSettings(): ReactNode {
 						title={t("desktop.tokenStore")}
 						meta={t("desktop.tokenStoreHint")}
 						trailing={
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								{t(`desktop.tokenStoreKind.${info.tokenStore}`)}
 							</span>
 						}

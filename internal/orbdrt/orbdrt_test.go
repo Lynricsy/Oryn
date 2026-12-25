@@ -635,6 +635,19 @@ func TestFsOps(t *testing.T) {
 	err = cp.call(t, "fs.copyTree", apigen.LinkCtlFsCopyTreeParams{From: "/etc", To: "~/etc"}, nil)
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, link.CodeInvalidParams, ce.Code)
+	// fork 出来的会话移走时换上新的会话 id，别的内容不动
+	const oldID, newID = "01a2ac36-1302-71f4-9e02-a6e50de09090", "01a2ac2e-1937-74f6-a5d1-97568933afde"
+	content := func(id string) string {
+		return `{"type":"title","v":1,"title":"` + oldID + `"}` + "\n" + `{"type":"session","version":3,"id":"` + id + `","cwd":"/w"}` + "\n" +
+			`{"type":"message","id":"a1","message":{"role":"user","content":"` + oldID + `"}}` + "\n"
+	}
+	forked := filepath.Join(src, "F.jsonl")
+	require.NoError(t, os.WriteFile(forked, []byte(content(oldID)), 0o644))
+	require.NoError(t, cp.call(t, "fs.move", apigen.LinkCtlFsMoveParams{From: forked, To: "~/.oryn/threads/T-f/F.jsonl", SessionID: new(newID)}, &ok))
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(src), "T-f", "F.jsonl"))
+	require.NoError(t, err)
+	assert.Equal(t, content(newID), string(b))
+
 	err = cp.call(t, "fs.move", apigen.LinkCtlFsMoveParams{From: "~/.oryn", To: "~/../escape"}, nil)
 	require.ErrorAs(t, err, &ce)
 	require.NoError(t, os.Symlink("/etc", filepath.Join(rt.home, "etc-link")))

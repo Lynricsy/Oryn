@@ -265,6 +265,14 @@ type Service struct {
 	// linkUps 是各 orb 最近一条发布的 link 的代（linkGen）；无 link 巡检据此发现两轮之间连上又断开过（见 unlinked.go）。
 	// orb 删除时清掉。
 	linkUps map[string]uint64
+	// linkDown 是各 orb 上一条 link 断开的时刻（连上时清掉）；startedAt 是本进程能接受 link 的时刻（Run 开始时记），本进程里还没连上过的 orb 从它起算。
+	linkDown  map[string]time.Time
+	startedAt time.Time
+	// linkGrace 见 defaultLinkGrace；revives 是排定的检查（见 reviveSoon）；prepRevived 是准备途中掉线、已自动重来过一次的 orb，
+	// 就绪或失败时清掉。
+	linkGrace   time.Duration
+	revives     map[string]*time.Timer
+	prepRevived map[string]bool
 	// draining 是已退役、还在等在途出站请求结束的 link（见 retireLink；按需创建）：Kick 一并关闭它们。
 	draining map[*orbLink]struct{}
 	timers   map[string]*time.Timer
@@ -391,6 +399,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		userTouched: map[string]*userTouch{},
 		poolKick:    make(chan struct{}, 1), poolBackoff: map[string]time.Time{},
 		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]unlinked{},
+		linkDown: map[string]time.Time{}, startedAt: time.Now(), linkGrace: defaultLinkGrace, revives: map[string]*time.Timer{}, prepRevived: map[string]bool{},
 		runnerOffline: map[string]*runnerTimer{}, runnerWithheld: map[string]string{},
 	}
 	s.reqs[string(apigen.MethodProjectScriptsGet)] = s.onProjectScriptsGet
@@ -839,9 +848,14 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 		t.Stop()
 		delete(s.timers, orbID)
 	}
-	if state == StateDeleted {
+	switch state {
+	case StateReady, StateFailed:
+		delete(s.prepRevived, orbID)
+	case StateDeleted:
 		delete(s.timerSeq, orbID)
 		delete(s.linkUps, orbID)
+		delete(s.linkDown, orbID)
+		delete(s.prepRevived, orbID)
 	}
 	if state != StateConnecting {
 		return
@@ -1261,7 +1275,7 @@ func (s *Service) enqueueSpawn(ctx context.Context, orbID, state string) (bool, 
 }
 
 // Wake 唤醒 orb：frozen / stopped / failed → waking 并（同一事务）入队 spawn；正在冻结 / 停机时在其完成后再唤醒；
-// 已在运行或正在启动时无操作。
+// 正在启动时无操作；ready 却断了线的，过了 linkGrace 仍没连上就重新拉起（见 reviveSoon）。
 func (s *Service) Wake(ctx context.Context, orbID string) error { return s.wake(ctx, orbID, nil) }
 
 // WakeIf 同 Wake，但在改状态的那个事务里先问 check，它返回错误就不唤醒并原样返回；q 是那个事务的查询。正在冻结 / 停机时不登记延迟
@@ -1338,6 +1352,10 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func(t *txn) err
 		return s.Wake(ctx, orbID)
 	case StateDeleting, StateDeleted:
 		return fmt.Errorf("%w: orb %s 已删除", ErrInvalidState, orbID)
+	case StateReady:
+		if !s.Connected(orbID) {
+			s.reviveSoon(orbID)
+		}
 	}
 	return nil
 }
@@ -1975,6 +1993,9 @@ func (s *Service) wakeDeferred(ctx context.Context, orbID string) {
 
 // Run 恢复中间状态并运行空闲评估，直到 ctx 结束。任务队列的租约巡检（jobs.Queue.Run）由调用方另行运行。
 func (s *Service) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.startedAt = s.now() // 构造之后可能还要十几秒才开始监听，不算在断线时长里
+	s.mu.Unlock()
 	s.recover(ctx)
 	t := time.NewTicker(s.cfg.EvalInterval)
 	defer t.Stop()
@@ -2014,6 +2035,14 @@ func (s *Service) recover(ctx context.Context) {
 		} else if orb.State == StateFailed {
 			err = s.retryDelete(ctx, orb)
 		} else {
+			switch orb.State {
+			case StateReady:
+				if s.inUse(ctx, orb.ID) {
+					s.reviveSoon(orb.ID)
+				}
+			case StateConnecting, StateSettingUp, StateResuming:
+				s.reviveSoon(orb.ID)
+			}
 			err = s.reconcile(ctx, orb, "control plane restarted")
 		}
 		if err != nil {
@@ -2365,6 +2394,9 @@ func (s *Service) Close() {
 		t.stop()
 	}
 	s.runnerOffline = map[string]*runnerTimer{}
+	for _, t := range s.revives {
+		t.Stop()
+	}
 	s.mu.Unlock()
 	for _, l := range links {
 		_ = l.sess.Close()

@@ -23,7 +23,7 @@ import {
 import type * as ImagesLib from "../../lib/images";
 import { ImageBudgetError, type PreparedImage } from "../../lib/images";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
-import { syncedAttachments } from "./attachments-core";
+import { missingAttachments, syncedAttachments } from "./attachments-core";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 
 const { upload, del, uploadLib, delLib, prepare, limit } = vi.hoisted(() => ({
@@ -409,6 +409,23 @@ describe("跨设备同步（sync 对齐）", () => {
 			}),
 		);
 		expect(result.current.items).toBe(before);
+	});
+
+	it("只在另一台设备上的内联图片留着、不拦发送；没传完的文件要拦", () => {
+		const { result } = renderHook(() => useAttachments({ library: true }));
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: [
+					{ key: "k1", name: "图.png", size: 1, inline: true, local: true },
+					{ key: "k2", name: "没传完.pdf", size: 1, local: true },
+				],
+			}),
+		);
+		expect(missingAttachments(result.current.items, "", [])).toEqual({
+			keys: ["k2"],
+			names: ["没传完.pdf"],
+		});
 	});
 
 	it("同步来的图片还在准备时，别的设备移除了它：一起摘掉，不会随下一条发出", async () => {

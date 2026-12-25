@@ -403,7 +403,10 @@ test("存了很多条长常用语：首页与线程的输入框不被撑出屏�
 		await expect(send(page)).toBeInViewport({ ratio: 1 });
 		const strip = await chips.boundingBox();
 		expect((strip?.x ?? 0) + (strip?.width ?? 0)).toBeLessThanOrEqual(width);
-		await last.scrollIntoViewIfNeeded();
-		await expect(last).toBeInViewport();
+		// 进线程后候选会再取一次，按钮可能换新
+		await expect(async () => {
+			await last.scrollIntoViewIfNeeded();
+			await expect(last).toBeInViewport({ timeout: 1000 });
+		}).toPass();
 	}
 });

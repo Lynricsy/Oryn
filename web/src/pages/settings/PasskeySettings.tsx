@@ -318,7 +318,7 @@ function PasskeyGroup({ account }: { account: Account }) {
 									href={`${window.location.origin}/settings/account`}
 									target="_blank"
 									rel="noreferrer"
-									className="text-[12.5px] text-accent-ink underline underline-offset-3"
+									className="text-xs/normal text-accent-ink underline underline-offset-3"
 								>
 									{t("account.passkeys.openInBrowser")}
 								</a>

@@ -65,6 +65,7 @@ import {
 	shortPath,
 	threadHue,
 	useOrbOf,
+	useShownOrb,
 	useThreadActions,
 	useThreadProject,
 	useThreadSpace,
@@ -105,7 +106,7 @@ export function CompactThreadHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	const navigate = useNavigate();
 	// box 线程（M23）：拿到 box 之后环境写成 `<box> · <app 或 机器>`；之前保持 orb 的文案与图标
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
@@ -576,7 +577,7 @@ export function CompactThreadHeader({
 					{error ? (
 						<span
 							role="alert"
-							className="max-w-full truncate text-[11.5px] text-err leading-4"
+							className="max-w-full truncate text-xs text-err leading-4"
 						>
 							{error}
 						</span>
@@ -585,7 +586,7 @@ export function CompactThreadHeader({
 							// 段间的「·」由 ::before 画（第一段之外），各段自己决定能不能被挤窄
 							<span
 								data-testid="title-meta"
-								className="flex max-w-full items-center gap-1.5 overflow-hidden text-[11.5px] text-muted leading-4 [&>*+*]:before:mr-0.5 [&>*+*]:before:text-ghost [&>*+*]:before:content-['·']"
+								className="flex max-w-full items-center gap-1.5 overflow-hidden text-xs text-muted leading-4 [&>*+*]:before:mr-0.5 [&>*+*]:before:text-ghost [&>*+*]:before:content-['·']"
 							>
 								{meta}
 							</span>
@@ -712,7 +713,7 @@ export function TitleMenu({
 								data-menu-key={item.key}
 								disabled={item.disabled}
 								onClick={() => choose(item)}
-								className="flex flex-col items-center gap-1 rounded-[14px] px-1 pt-2 pb-1.5 text-[11.5px] text-fg transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40"
+								className="flex flex-col items-center gap-1 rounded-[14px] px-1 pt-2 pb-1.5 text-xs text-fg transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40"
 							>
 								{item.icon && <Icon name={item.icon} size={18} />}
 								<span className="max-w-full truncate">{item.label}</span>

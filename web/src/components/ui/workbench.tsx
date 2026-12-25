@@ -1,7 +1,7 @@
 /**
  * 工作台原生（D）控件：分组列表与行、L2 表单字段。输入框、下拉、开关、按钮等基础件在 primitives.tsx。
  *
- * - 分组：标题在外（12.5/600 次要灰），行在内（22px 圆角的悬浮毛玻璃面板 `.glass`，行间一条贯穿整行的发丝线）。
+ * - 分组：标题在外（12.5/600 次要灰），行在内（18px 圆角的悬浮面板 `.glass-static`，行间一条贯穿整行的发丝线）。
  * - 行：28px 中性图标方块 + 标题 / 说明 + 行尾；`Reveal` 包住的动作平时不占位，悬停或 Tab 进这一行时出现，
  *   `StatusCell` 是定宽状态列，所以出现的动作与状态文字长短无关，后面的 ⋯ 和开关也不动。
  * - 字段标题（L2）：标题 13/550，说明并到标题行右侧，只标「可选」；说明与「可选」经 aria-describedby 读给读屏。
@@ -10,6 +10,7 @@ import { type ReactNode, useId } from "react";
 import type { SettingsRowId } from "../../lib/settings-index";
 import { StatusDot, type Tone } from "./data";
 import { Icon, type IconName } from "./icons";
+import { FieldError } from "./primitives";
 
 // ---------------------------------------------------------------- 分组与行
 
@@ -39,7 +40,7 @@ export function Group({
 			<header className="flex min-h-[22px] items-center gap-2.5 px-1.5">
 				<h3
 					id={id}
-					className="min-w-0 flex-1 truncate font-semibold text-[12.5px] text-muted"
+					className="min-w-0 flex-1 truncate font-semibold text-xs text-muted"
 				>
 					{title}
 				</h3>
@@ -54,7 +55,7 @@ export function Group({
 /** 分组面板：一列 `GroupRow`。 */
 export function GroupList({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<ul className="glass-static divide-y divide-border overflow-hidden rounded-[22px]">
+		<ul className="glass-static divide-y divide-border overflow-hidden rounded-lg">
 			{children}
 		</ul>
 	);
@@ -63,7 +64,7 @@ export function GroupList({ children }: { children: ReactNode }): ReactNode {
 /** 分组面板里放非列表内容（表单、预览、说明块）：与 `GroupList` 同一块毛玻璃，四周 16px 内边距。 */
 export function GroupPanel({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<div className="glass-static flex flex-col gap-3 rounded-[22px] px-4 py-3.5">
+		<div className="glass-static flex flex-col gap-3 rounded-lg px-4 py-3.5">
 			{children}
 		</div>
 	);
@@ -118,7 +119,7 @@ export function GroupRow({
 						{title}
 					</div>
 					{meta && (
-						<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted leading-normal">
+						<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted leading-normal">
 							{meta}
 						</div>
 					)}
@@ -161,7 +162,7 @@ export function StatusText({
 }): ReactNode {
 	return (
 		<span
-			className={`inline-flex min-w-0 items-center gap-1.5 text-[12.5px] ${tone === "err" ? "text-err" : "text-muted"}`}
+			className={`inline-flex min-w-0 items-center gap-1.5 text-xs/normal ${tone === "err" ? "text-err" : "text-muted"}`}
 		>
 			<StatusDot tone={tone} />
 			<span className="truncate">{children}</span>
@@ -176,6 +177,7 @@ export interface FieldControlProps {
 	id: string;
 	"aria-labelledby": string;
 	"aria-describedby"?: string;
+	"aria-invalid"?: true;
 }
 
 /**
@@ -186,12 +188,15 @@ export function FormField({
 	label,
 	optional,
 	aside,
+	error,
 	children,
 }: {
 	label: ReactNode;
 	/** 「可选」标记的文案；必填字段不传 */
 	optional?: string;
 	aside?: string;
+	/** 这一项填错的原因：显示在控件正下方，控件同时变红边 */
+	error?: ReactNode;
 	children: (control: FieldControlProps) => ReactNode;
 }): ReactNode {
 	const base = useId();
@@ -199,9 +204,11 @@ export function FormField({
 	const labelId = `${base}-l`;
 	const optId = `${base}-o`;
 	const asideId = `${base}-a`;
+	const errorId = `${base}-e`;
 	const described =
-		[optional && optId, aside && asideId].filter(Boolean).join(" ") ||
-		undefined;
+		[optional && optId, aside && asideId, error && errorId]
+			.filter(Boolean)
+			.join(" ") || undefined;
 	return (
 		<div className="flex flex-col gap-[7px]">
 			<div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -229,7 +236,9 @@ export function FormField({
 				id,
 				"aria-labelledby": labelId,
 				"aria-describedby": described,
+				"aria-invalid": error ? true : undefined,
 			})}
+			{error && <FieldError id={errorId}>{error}</FieldError>}
 		</div>
 	);
 }

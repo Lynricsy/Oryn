@@ -258,7 +258,7 @@ export function SecretPasteDialog({
 					</label>
 				)}
 				<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-					<legend className="mb-1.5 font-medium text-[13.5px] text-fg">
+					<legend className="mb-1.5 font-medium text-sm/normal text-fg">
 						{t("composerPaste.secret.scope")}
 					</legend>
 					{(["thread", "global", "project"] as const).map((s) => {
@@ -278,7 +278,7 @@ export function SecretPasteDialog({
 									onChange={() => setScope(s)}
 								/>
 								<span className="min-w-0 flex-1">
-									<span className="text-[13.5px] text-fg">
+									<span className="text-sm/normal text-fg">
 										{t(`composerPaste.secret.scopes.${s}`)}
 									</span>
 									<span className="mt-0.5 block text-muted text-xs leading-relaxed">

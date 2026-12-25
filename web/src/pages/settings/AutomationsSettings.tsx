@@ -302,7 +302,7 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 			}
 		>
 			{a.summary && (
-				<p className="min-w-0 break-words text-[12.5px] text-muted">
+				<p className="min-w-0 break-words text-xs/normal text-muted">
 					{a.summary}
 				</p>
 			)}

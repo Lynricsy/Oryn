@@ -659,6 +659,7 @@ function NewFileDialog({
 					</FormField>
 				)}
 				<Field
+					error={touched && error}
 					label={t(
 						asDir ? "agentPages.code.dirName" : "agentPages.code.fileName",
 					)}
@@ -675,7 +676,6 @@ function NewFileDialog({
 						onChange={(e) => setName(e.target.value)}
 					/>
 				</Field>
-				{touched && error && <p className="text-err text-xs">{error}</p>}
 			</form>
 		</Dialog>
 	);

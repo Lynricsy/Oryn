@@ -130,7 +130,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 				className="contents"
 				aria-label={t("gateSettings.mode.title")}
 			>
-				<ul className="glass divide-y divide-border overflow-hidden rounded-[22px]">
+				<ul className="glass-static divide-y divide-border overflow-hidden rounded-lg">
 					{MODES.map((m) => (
 						<li key={m}>
 							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
@@ -153,7 +153,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 											</span>
 										)}
 									</span>
-									<span className="text-[12.5px] text-muted leading-normal">
+									<span className="text-xs text-muted leading-normal">
 										{t(`gateSettings.mode.${m}Hint`)}
 									</span>
 								</span>

@@ -3,10 +3,13 @@
  * 选项的主文字紧跟 hint 文字、同在一个按钮里（项目选项的无障碍名 = 项目名 + 仓库地址，验收脚本按此匹配）。
  * `leading` 只能放无文字的图标，一律 aria-hidden；`trailing` 放徽标组。
  */
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { isImeKeyEvent } from "../../lib/ime";
+import { moveFocus } from "../../lib/roving";
 import { Floating } from "./Floating";
 import { Icon } from "./icons";
+
+const OPTIONS = "[data-option]";
 
 export function Popover({
 	children,
@@ -17,6 +20,7 @@ export function Popover({
 	className = "w-80",
 	bare,
 	maxHeight,
+	anchor,
 }: {
 	children: ReactNode;
 	onClose: () => void;
@@ -32,6 +36,8 @@ export function Popover({
 	bare?: boolean;
 	/** 最大高度上限（px），原样转给 `Floating` */
 	maxHeight?: number;
+	/** 贴着哪个按钮打开；缺省取 DOM 父元素。给了时，点这个按钮由它自己开合 */
+	anchor?: RefObject<HTMLElement | null>;
 }): ReactNode {
 	const ref = useRef<HTMLDivElement>(null);
 	// 打开它的元素（首次渲染时的焦点 = 胶囊）；Escape 关闭后焦点回到这里，不掉到 body
@@ -40,7 +46,9 @@ export function Popover({
 		openerRef.current = document.activeElement;
 	useEffect(() => {
 		const onDown = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+			const at = e.target as Node;
+			if (ref.current?.contains(at) || anchor?.current?.contains(at)) return;
+			onClose();
 		};
 		// 捕获阶段拦下 Escape：只关这个弹层，不再传给外层（对话框在 window 上监听 Escape，否则会被一起关掉）
 		const onKey = (e: KeyboardEvent) => {
@@ -56,10 +64,34 @@ export function Popover({
 			document.removeEventListener("mousedown", onDown);
 			document.removeEventListener("keydown", onKey, true);
 		};
-	}, [onClose]);
+	}, [onClose, anchor]);
+	// 打开时焦点到选中项（没有就第一项）；里面自己有搜索框抢了焦点的不动。选完关闭后焦点还给打开它的元素
+	useEffect(() => {
+		const root = ref.current;
+		if (root && !root.contains(document.activeElement))
+			(
+				root.querySelector<HTMLElement>(
+					`${OPTIONS}[aria-pressed="true"]:not(:disabled)`,
+				) ?? root.querySelector<HTMLElement>(`${OPTIONS}:not(:disabled)`)
+			)?.focus();
+		return () => {
+			const opener = openerRef.current;
+			if (
+				document.activeElement === document.body &&
+				opener instanceof HTMLElement &&
+				opener.isConnected
+			)
+				opener.focus({ preventScroll: true });
+		};
+	}, []);
 	return (
 		<Floating
 			ref={ref}
+			anchor={anchor}
+			onKeyDown={(e) => {
+				if ((e.target as Element).matches(OPTIONS))
+					moveFocus(e, e.currentTarget, OPTIONS, true);
+			}}
 			side={side}
 			align={align}
 			gap={side === "top" ? 8 : 4}
@@ -105,10 +137,12 @@ export function Option({
 	return (
 		<button
 			type="button"
+			data-option=""
+			aria-pressed={selected}
 			onClick={onClick}
 			disabled={disabled}
 			aria-disabled={disabled || undefined}
-			className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 pointer-coarse:min-h-11 ${disabled ? "opacity-50" : "hover:bg-hover"} ${selected ? "bg-hover text-fg" : "text-fg"}`}
+			className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 pointer-coarse:min-h-11 ${disabled ? "opacity-50" : "hover:bg-hover"} ${selected ? "bg-hover text-fg" : "text-fg"}`}
 		>
 			{leading && (
 				<span
@@ -132,7 +166,12 @@ export function Option({
 			</span>
 			{/* 勾跟在文字后、行尾图标前：占的是文字区的余量，行尾的徽标、logo 不被挤开 */}
 			{selected && (
-				<Icon name="check" size={13} className="shrink-0 text-muted" />
+				<Icon
+					name="check"
+					size={13}
+					weight="bold"
+					className="shrink-0 text-fg"
+				/>
 			)}
 			{trailing && (
 				<span className="flex shrink-0 items-center gap-1">{trailing}</span>

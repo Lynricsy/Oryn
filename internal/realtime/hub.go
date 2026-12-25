@@ -43,14 +43,16 @@ type Revocations interface {
 // 默认参数。
 const (
 	// MaxPendingBytes 是单连接积压字节上限：新消息到达时已排队 / 暂存而未写出的字节超过它即断开，让其重连补拉。
-	// 只看此前的积压，不看新消息本身的大小：单条再大的消息也不会让空闲连接被判为慢消费者。
+	// 积压里最大的那一条不算：单条再大的消息（几十 MB 的应答）正在送的时候，后面跟来的小消息不会把连接断开。
 	MaxPendingBytes = 8 << 20
 	// TermLagBytes 是终端输出的软上限：单连接待发超过它时丢弃 terminal_output 并发 term.lagged。
 	TermLagBytes = 1 << 20
 	// MaxMessageBytes 是客户端单条消息上限（带内联图片的 prompt）。
 	MaxMessageBytes = 16 << 20
-	writeTimeout    = 30 * time.Second
-	entriesBatch    = 200
+	// 写出一条消息的时限：writeTimeout 加上按 writeRate（字节/秒）送完它要的时间，慢网也收得完大应答。
+	writeTimeout = 30 * time.Second
+	writeRate    = 128 << 10
+	entriesBatch = 200
 	// minTail / maxTail 是 sub.tail 的夹取范围（M19）。
 	minTail = 50
 	maxTail = 2000
@@ -125,6 +127,8 @@ type conn struct {
 	// pending 是已排队与暂存（补发期间的 sub.buf、index 发出前的 indexBuf）消息的总字节数，统一受 MaxPending 约束；
 	// 快照与补发批次（replay）不计入。
 	pending int
+	// bulk 是 pending 里最大一条的字节数（它写出或退回后归零，由之后的消息重新记）。
+	bulk int
 	// replay 是已排队、尚未写出的快照与补发批次的字节数，供补发流控（waitReplay）。
 	replay int
 	// 仅在有补发等待者时创建；写出或关闭时广播给同一连接上的所有订阅。
@@ -320,15 +324,16 @@ func (c *conn) wakeReplayLocked() {
 }
 
 // admit 把 n 字节计入待发预算；此前的积压已超过上限即断开并返回 false。
-// 只看已有积压、不看 n：一条超过上限的消息本身不说明客户端消费慢（如带大图的 prompt 帧）。
+// 不看 n，也不算积压里最大的那一条：一条超过上限的消息本身不说明客户端消费慢（如带大图的 prompt 帧、很长的子 agent 对话）。
 func (c *conn) admit(n int) bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return false
 	}
-	over := c.pending > c.h.MaxPending
+	over := c.pending-c.bulk > c.h.MaxPending
 	c.pending += n
+	c.bulk = max(c.bulk, n)
 	c.mu.Unlock()
 	if over {
 		slog.Info("realtime: 慢消费者，断开", "conn", c.id)
@@ -388,13 +393,19 @@ func (c *conn) wakeWriter() {
 
 // discard 退回已暂存但不再发送的消息的预算。
 func (c *conn) discard(bs [][]byte) {
-	n := 0
-	for _, b := range bs {
-		n += len(b)
-	}
 	c.mu.Lock()
-	c.pending -= n
+	for _, b := range bs {
+		c.settleLocked(len(b))
+	}
 	c.mu.Unlock()
+}
+
+// settleLocked 从待发预算里减去写出或退回的一条 n 字节的消息。调用方持有 c.mu。
+func (c *conn) settleLocked(n int) {
+	c.pending -= n
+	if n == c.bulk {
+		c.bulk = 0
+	}
 }
 
 func (c *conn) writeLoop() {
@@ -409,7 +420,7 @@ func (c *conn) writeLoop() {
 			return
 		}
 		for _, m := range q {
-			wctx, cancel := context.WithTimeout(c.ctx, writeTimeout)
+			wctx, cancel := context.WithTimeout(c.ctx, writeTimeout+time.Duration(len(m.b)/writeRate)*time.Second)
 			err := c.ws.Write(wctx, websocket.MessageText, m.b)
 			cancel()
 			if err != nil {
@@ -420,7 +431,7 @@ func (c *conn) writeLoop() {
 			if m.replay {
 				c.replay -= len(m.b)
 			} else {
-				c.pending -= len(m.b)
+				c.settleLocked(len(m.b))
 			}
 			if m.replay || c.public {
 				c.wakeReplayLocked()

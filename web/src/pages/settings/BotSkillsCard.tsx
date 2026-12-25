@@ -161,7 +161,7 @@ function SkillDialog({
 				<Spinner />
 			) : (
 				<div data-testid="bot-skill-view" className="flex flex-col gap-3">
-					<div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[12.5px] text-muted">
+					<div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-xs/normal text-muted">
 						<Select
 							size="sm"
 							className="w-auto min-w-56"

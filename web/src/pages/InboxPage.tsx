@@ -955,7 +955,7 @@ function Preview({
 		return (
 			<span
 				data-inbox-preview=""
-				className="mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 font-mono text-[11.5px] text-err leading-5"
+				className="mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 font-mono text-xs text-err leading-5"
 			>
 				{text}
 			</span>

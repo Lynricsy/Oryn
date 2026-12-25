@@ -536,7 +536,7 @@ function AuditGroup(): ReactNode {
 	return (
 		<Group id="access-token-audit" title={t("accessTokens.audit.title")}>
 			<GroupPanel>
-				<p className="text-[12.5px] text-muted">
+				<p className="text-xs/normal text-muted">
 					{t("accessTokens.audit.intro")}
 				</p>
 				<Select
@@ -658,7 +658,7 @@ function BrowserOnly(): ReactNode {
 							href="/settings/access-tokens"
 							target="_blank"
 							rel="noopener noreferrer"
-							className="text-[12.5px] text-accent-ink underline underline-offset-3"
+							className="text-xs/normal text-accent-ink underline underline-offset-3"
 						>
 							{t("accessTokens.openInBrowser")}
 						</a>

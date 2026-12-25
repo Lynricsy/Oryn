@@ -96,7 +96,7 @@ func (s *Service) probeStartLocked(t *thread) {
 // agentUpLocked 记下 agent 已就绪，下发排队的命令。调用方持有 t.mu。
 func (s *Service) agentUpLocked(ctx context.Context, t *thread) {
 	s.setAgentStatusLocked(t, apigen.AgentStatusReady)
-	t.procReady = true
+	t.procReady, t.wasBusy = true, false
 	s.clearFailedLocked(t)
 	s.onReadyLocked(ctx, t)
 }

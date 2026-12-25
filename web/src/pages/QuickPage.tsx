@@ -337,7 +337,7 @@ function QuickAuthLost(): ReactNode {
 			className="float-surface flex items-center gap-3 px-4 py-3"
 		>
 			<Icon name="alert" size={16} className="shrink-0 text-warn" />
-			<span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">
+			<span className="min-w-0 flex-1 truncate text-sm text-muted">
 				{t("quick.authLost")}
 			</span>
 			<Button size="sm" onClick={() => quickHost?.openMain("/", true)}>
@@ -678,7 +678,7 @@ function QuickHeader({
 				<i />
 			</div>
 			<div className="veil-host flex h-12 items-center gap-1 pr-3 pl-5">
-				<span className="min-w-0 flex-1 truncate font-medium text-[13.5px] text-fg">
+				<span className="min-w-0 flex-1 truncate font-medium text-sm text-fg">
 					{title}
 				</span>
 				<button
