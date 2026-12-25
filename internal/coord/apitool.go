@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -847,7 +848,7 @@ func (s *Service) apiObjectName(ctx context.Context, kind, id string) string {
 	switch kind {
 	case "threads":
 		if t, err := s.st.Q.GetThread(ctx, id); err == nil {
-			return t.Title
+			return store.DisplayTitle(t.Title)
 		}
 	case "projects":
 		if p, err := s.st.Q.GetProject(ctx, id); err == nil {

@@ -157,11 +157,6 @@ DELETE FROM kept_repos WHERE id IN (
                WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));
 
 -- The latest message a person or another agent sent to a thread's main session.
--- name: FirstUserMessage :one
-SELECT payload FROM entries
-WHERE thread_id = @thread_id AND type = 'message' AND instr(file, '/') = 0 AND json_extract(payload, '$.message.role') = 'user'
-ORDER BY seq LIMIT 1;
-
 -- name: LastUserMessage :one
 SELECT seq, ts, payload FROM entries
 WHERE thread_id = @thread_id AND type = 'message' AND stale = 0 AND instr(file, '/') = 0 AND json_extract(payload, '$.message.role') = 'user'

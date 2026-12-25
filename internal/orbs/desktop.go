@@ -14,6 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -436,7 +437,7 @@ func HolderView(ctx context.Context, q *db.Queries, orbID string, since int64) (
 	rep, err := q.GetOrbRepresentativeThread(ctx, orbID)
 	switch {
 	case err == nil:
-		h.ThreadID, h.ThreadTitle = &rep.ID, &rep.Title
+		h.ThreadID, h.ThreadTitle = &rep.ID, new(store.DisplayTitle(rep.Title))
 	case !errors.Is(err, sql.ErrNoRows):
 		return apigen.BrowserProfileHolder{}, err
 	}

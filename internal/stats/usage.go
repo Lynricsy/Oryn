@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -386,7 +387,7 @@ func threadTitles(ctx context.Context, q *db.Queries, ids []string) (map[string]
 	}
 	out := make(map[string]string, len(rows))
 	for _, t := range rows {
-		out[t.ID] = t.Title
+		out[t.ID] = store.DisplayTitle(t.Title)
 	}
 	return out, nil
 }

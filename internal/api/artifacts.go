@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/artifacts/render"
 	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // ArtifactsDeps 是 M14 Artifacts 的依赖（计划步骤 1.3、2.1）。
@@ -182,7 +183,7 @@ func (s *Server) artifactThreads(ctx context.Context, svc *artifacts.Service, a 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, apigen.ArtifactThreadRef{ThreadID: t.ID, Title: t.Title, Archived: t.ArchivedAt != nil})
+		out = append(out, apigen.ArtifactThreadRef{ThreadID: t.ID, Title: store.DisplayTitle(t.Title), Archived: t.ArchivedAt != nil})
 	}
 	return out, nil
 }

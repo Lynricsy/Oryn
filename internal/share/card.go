@@ -72,7 +72,7 @@ func (s *Service) cardInfo(ctx context.Context, sh db.ThreadShare) (cardInfo, er
 	if err != nil {
 		return cardInfo{}, err
 	}
-	title := threads.PublicTitle(ctx, s.st.Q, th)
+	title := threads.PublicTitle(th)
 	if sh.Mode == string(apigen.ShareModeSnapshot) && sh.Title != nil {
 		title = *sh.Title
 	}
