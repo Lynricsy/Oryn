@@ -7453,7 +7453,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限。全部留存合计（`kept_blobs.size` 之和）至多占数据盘总容量的十分之一（`quota`），磁盘低于 `repos.min_free_gb` 时也不再写（`disk_full`）；放不下的跳过，更小的照样存。
 - **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
 - **内容读不出来**（只恢复了数据库、`kept/` 丢了，或密文损坏）：`missing` 是个数，`missingPaths` 列出是哪些，读取回 410 `kept_content_missing`；内容整份核对过才给出。这样的文件不会被别的文件共用，写回新环境时跳过，其余照常写回，给 agent 的说明里列出它们（tar 里的 `.skipped/<线程 id>`），登记留到环境里又出现这个文件或线程删除；内容后来又读得出来的，页面能打开，但不会再自动写进环境。目标 orbd 没有 `session-files` 特性时不写 `.skipped/`（它会拒绝不认识的条目）。环境里还有的，下一轮整份重新取回。旁问记录坏了一条只跳过那一条。
-- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 最近一轮都存好了时同样先读留存（机器可能已经不在，只是还没发现）。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
+- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 先读原盘，读不到时（机器其实已经不在、供应端不在线）同样读留存。留存支持 Range。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 
 内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。
@@ -7466,7 +7466,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **何时存**：线程离开 `working` 时、orb 连上时，每台 orb 同时只跑一次。存不成不影响回合。
 - **orbd 接口**（hello 特性 `keep-repos`；runner 与协调宿主没有）：`GET /keep/repos` 列出每个仓库没推送的内容与它的标识 `tag`；`POST /keep/repos/pack` 按 `want` / `have` 给一个 git pack，`have` 不在仓库里时回 409 `keep_have_missing`，控制面把上一份标成 `gone`、从头另存一份；`want` 为空时只确认 `have` 还在；`GET /keep/repos/lfs` 给 LFS 文件的本体；`POST /keep/repos/restore` 放回。
 - **不碰用户的东西**：不推到远端，不改分支、暂存区、stash 与工作区，不跑钩子。工作区的样子用另一份暂存区写成快照提交，由 `refs/oryn/keep/snapshot` 保住。
-- **只写变了的**：`tag` 没变就什么也不取、不写。有变化时只取上一份之后的对象；增量累计超过完整的一份（且超过 1 MiB）时重存一份完整的，旧的删掉。全部推送之后删掉整份。
+- **只写变了的**：`tag` 没变就什么也不取、不写。有变化时只取上一份之后的对象；增量累计超过完整的一份（且超过 1 MiB）时重存一份完整的，旧的删掉。打包应答头 `X-Oryn-Size` 是大约多大，放不下的（`quota`、`disk_full`，与附属文件合计）不收。环境里换下来的快照对象记在 git 目录的 `oryn-keep-stale`，满一小时且攒够 64 MiB 时删掉 git 也认为没人用的。全部推送之后删掉整份。
 - **怎么存**：表 `kept_repos`、`kept_repo_packs`，内容与附属文件同放在 `kept_blobs`，同样用主密钥加密；提交说明、文件名也加密。每个仓库只留最近一轮的样子，`turn` 写明是哪条用户消息之后的。pack 自带校验和，传到一半断掉的不会当成完整的；全部收好后在一个事务里换上。
 - **不存的**：`.gitignore` 忽略的、没有权限读的，列在 `skipped` 里（至多 200 条，另给总数）；工作目录不是 git 仓库时只留一条说明（`problem: not_git`）。含密钥的文件照存，内容是加密的。合并、变基等做到一半的，文件和提交都存，操作本身的进度不存。
 - **放回**：「在新环境继续」时，在 agent 启动之前逐个仓库用 `auto` 放回，结果写进给 agent 的说明，也记在留存上（`result`）。没有冲突才放回原位；远端有新提交、新环境里已有改动、会盖掉没有跟踪的文件时什么也不改，回 `choose` 与两边的差异，由主人选 `in_place`（仅当不会丢内容）或 `branch`。放不回去的不拦着换环境。

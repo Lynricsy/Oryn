@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
@@ -434,10 +435,13 @@ func (r *Runtime) keepSnapshot(ctx context.Context, top, gitDir, head string) (s
 	if snap, err = commit(tree, "oryn keep snapshot", head, staged); err != nil {
 		return "", nil, err
 	}
-	if cur, err := r.revParse(ctx, top, keepSnapshotRef); err != nil || cur == snap {
+	cur, err := r.revParse(ctx, top, keepSnapshotRef)
+	if err != nil || cur == snap {
 		return snap, unreadable, err
 	}
-	_, err = r.gitLong(ctx, top, nil, nil, "update-ref", "--no-deref", keepSnapshotRef, snap)
+	if _, err = r.gitLong(ctx, top, nil, nil, "update-ref", "--no-deref", keepSnapshotRef, snap); err == nil {
+		r.keepReplaced(ctx, top, gitDir, cur, snap, time.Now())
+	}
 	return snap, unreadable, err
 }
 
@@ -880,6 +884,10 @@ func (r *Runtime) handleKeepPack(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	in := strings.Join(body.Want, "\n") + "\n" + negate(body.Have) + negate(remotes)
+	// 先报大小：放不下的，控制面不必收到一半再扔掉
+	if res, err := r.gitLong(ctx, top, nil, []byte(in), "rev-list", "--objects", "--disk-usage", "--stdin"); err == nil {
+		w.Header().Set(headerKeepSize, strings.TrimSpace(string(res.out)))
+	}
 	cmd := r.gitLongCmd(ctx, top, nil, "pack-objects", "--revs", "--stdout", "--quiet", "--delta-base-offset")
 	cmd.Stdin = strings.NewReader(in)
 	var stderr tailBuffer

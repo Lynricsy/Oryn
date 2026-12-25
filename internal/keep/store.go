@@ -249,27 +249,31 @@ func (b *blobs) sweep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// partsReader 依次读出几块。
+// partsReader 依次读出几块。密文只能从头解，Seek 之后跳过整块，再在块里读到位置。
 type partsReader struct {
 	ctx   context.Context
 	b     *blobs
-	parts []string
+	parts []db.ListKeptFilePartsRow
+	next  int   // cur 之后的那一块
+	pos   int64 // 下一次读的位置
 	cur   io.ReadCloser
 }
 
 func (p *partsReader) Read(buf []byte) (int, error) {
 	for {
 		if p.cur == nil {
-			if len(p.parts) == 0 {
+			if p.next >= len(p.parts) {
 				return 0, io.EOF
 			}
-			c, err := p.b.open(p.ctx, p.parts[0])
+			c, err := p.b.open(p.ctx, p.parts[p.next].ID)
 			if err != nil {
 				return 0, fmt.Errorf("open kept part: %w", err)
 			}
-			p.cur, p.parts = c, p.parts[1:]
+			p.cur = c
+			p.next++
 		}
 		n, err := p.cur.Read(buf)
+		p.pos += int64(n)
 		if errors.Is(err, io.EOF) {
 			_ = p.cur.Close()
 			p.cur, err = nil, nil
@@ -278,6 +282,41 @@ func (p *partsReader) Read(buf []byte) (int, error) {
 			return n, err
 		}
 	}
+}
+
+func (p *partsReader) Seek(off int64, whence int) (int64, error) {
+	var size int64
+	for _, q := range p.parts {
+		size += q.Size
+	}
+	switch whence {
+	case io.SeekCurrent:
+		off += p.pos
+	case io.SeekEnd:
+		off += size
+	}
+	if off < 0 {
+		return 0, errors.New("keep: seek before start")
+	}
+	if off == p.pos {
+		return off, nil
+	}
+	if p.cur != nil {
+		_ = p.cur.Close()
+		p.cur = nil
+	}
+	p.next, p.pos = 0, 0
+	for p.next < len(p.parts) && off-p.pos >= p.parts[p.next].Size {
+		p.pos += p.parts[p.next].Size
+		p.next++
+	}
+	if skip := off - p.pos; skip > 0 && p.next < len(p.parts) {
+		if _, err := io.CopyN(io.Discard, p, skip); err != nil {
+			return 0, err
+		}
+	}
+	p.pos = off
+	return off, nil
 }
 
 func (p *partsReader) Close() error {

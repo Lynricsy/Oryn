@@ -381,6 +381,11 @@ func (s *Service) fetchPack(ctx context.Context, orbID, path string, want, have 
 		return blob{}, err
 	}
 	defer resp.Body.Close()
+	if n, err := strconv.ParseInt(resp.Header.Get(orbs.KeepSizeHeader), 10, 64); err == nil {
+		if err := s.room(ctx, n, 0); err != nil {
+			return blob{}, err
+		}
+	}
 	pr := &packReader{r: resp.Body, sum: sha1.New()} //nolint:gosec
 	if len(slices.Concat(want, have)[0]) == sha256.Size*2 {
 		pr.sum = sha256.New()
