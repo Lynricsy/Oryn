@@ -70,9 +70,9 @@ type Config struct {
 	WakeOnFocus bool
 	// AgentStartTimeout 是 agent.start 的应答超时（默认 60s）。
 	AgentStartTimeout time.Duration
-	// CallTimeout 是内部 omp 命令（fork_from 等）的超时（默认 2 分钟，含唤醒时间）；也是带附件的命令等待 agent 就绪的上限。
+	// CallTimeout 是内部 omp 命令（fork_from 等）的超时（默认 2 分钟，含唤醒时间）。
 	CallTimeout time.Duration
-	// ProvisionTimeout 是新建线程的首条提示词（带附件）等待 orb 与 agent 就绪的上限（默认 30 分钟）。
+	// ProvisionTimeout 是带附件的消息等待 orb 与 agent 就绪的上限（默认 30 分钟）。
 	ProvisionTimeout time.Duration
 	// PortalURLTemplate 返回线程的 portal 地址模板（短码已代入、保留 `{port}`）；返回空串或为 nil 时
 	// Thread.portalUrlTemplate 省略（未配置 portal_domain）。

@@ -2629,7 +2629,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 		return err
 	}
 	trackSendLocked(t, p, send)
-	if err := s.startDeliveryLocked(t, frame, ids, p, false, false, s.cfg.CallTimeout); err != nil {
+	if err := s.startDeliveryLocked(t, frame, ids, p, false, false, s.cfg.ProvisionTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
