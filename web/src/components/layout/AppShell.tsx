@@ -70,6 +70,7 @@ import {
 	useIntentNavigation,
 } from "../../lib/intent";
 import {
+	commitFocusedField,
 	confirmLeave,
 	leaveNow,
 	needsLeaveConfirm,
@@ -132,8 +133,8 @@ const HOST_OPEN_TOAST = "host-open";
 
 /**
  * 页面之外请求打开站内路径（快速提问小窗里的链接、托盘、壳与浏览器的系统通知、网页推送、深链接）时用的导航函数。
- * 桌面主窗口有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
- * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。移动壳没有小窗，照旧直接跳。
+ * 有未保存的内容或开着模态对话框时先确认；没去成就留在原页，给一条可再次打开的提示。
+ * 壳只给路径、不说来源，新旧壳都经这里，不需要改协议。
  */
 function useHostOpen(open: (path: string) => void): (path: string) => void {
 	const { t } = useTranslation();
@@ -156,7 +157,8 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 					run: () => run(path),
 				},
 			});
-		if (host.mobile || !needsLeaveConfirm()) {
+		commitFocusedField();
+		if (!needsLeaveConfirm()) {
 			go();
 			return;
 		}

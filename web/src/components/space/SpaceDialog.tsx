@@ -1,7 +1,7 @@
 /**
  * 新建 / 编辑 Space：名称、图标、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
  * 服务端 409 `coordinator_unavailable` 显示其 `message`，`space_name_taken` 标在名称框上。新建成功后跳到 Space 页。
- * 改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭与点遮罩，确认放弃才关（「取消」直接放弃）；编辑始终写回打开时的那个 Space。
+ * 改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭、点遮罩与「取消」，确认放弃才关；编辑始终写回打开时的那个 Space。
  * 保存途中又改过就不关，改过的仍算没保存；新建的已经建好时，接着改的是它。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -135,7 +135,7 @@ export function SpaceDialog({
 			title={space ? t("space.edit") : t("space.new")}
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						busy={busy}
