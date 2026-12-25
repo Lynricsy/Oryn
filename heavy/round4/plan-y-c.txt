@@ -1,0 +1,2 @@
+m1 typeon desktop 1 fixed idle FAKE=wipe
+m1 typeon desktop 1 fixed busy =>通过 FAKE=late

@@ -1,0 +1,14 @@
+m1 keyless desktop 5 mix:open TERM
+m1 keyless touch 5 mix:open KILL
+m1 keyless desktop 5 mix:closed TERM
+m1 keyless touch 5 mix:closed KILL
+m1 keyless desktop 5 mix:muted TERM
+m1 keyless touch 5 mix:muted KILL
+m1 keyless desktop 5 mix:archived TERM
+m1 keyless touch 5 mix:archived KILL
+m1 keyless desktop 5 mix:twice TERM
+m1 keyless touch 5 mix:twice KILL
+m1 keyless desktop 5 mix:oldweb TERM
+m1 keyless touch 5 mix:oldweb KILL
+m1 keyless desktop 5 same TERM
+m1 keyless touch 5 same KILL
