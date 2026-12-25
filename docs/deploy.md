@@ -1417,9 +1417,11 @@ docker compose -f deploy/hindsight/compose.yaml up -d
    HINDSIGHT_API_LLM_SEND_BANK_AS_USER: "true"
    HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER: "true"
    ```
-   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发。
-4. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
-5. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
+   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发；有项目关着、或有删除还没做完时，助手记忆的写入会一直推迟。
+4. 自己改过记忆服务 `.env` 或 compose 的，先确认全部请求都经 orynd 中转（遮密钥与开关都在中转上，直连供应商的拦不住）：`deploy/hindsight/check-relay.sh`，需要 docker compose 与 jq，不启动也不连接任何服务。有一项不是「经中转」或「本机」就先不要启动 api；「经中转」后面的主机名要自己核对是不是你的 orynd。
+5. 在 0.3.4 上忘掉过的线程，趁 api 还停着，在线程菜单里点「从记忆里忘掉」再忘一次：0.3.4 没有留下记录，不再忘一次的话，之后再聊会把旧对话写回来。
+6. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
+7. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
    ```bash
    K=$(sed -n 's/^HINDSIGHT_API_TENANT_API_KEY=//p' .env)
    curl -fsS -H "Authorization: Bearer $K" 'http://127.0.0.1:8888/v1/default/banks/oryn/operations?status=pending&exclude_parents=true&limit=1' | jq .total

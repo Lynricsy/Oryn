@@ -146,11 +146,11 @@ func (f *admFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path) // 先计数再验密钥：带错密钥也是一次访问
 	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
 		writeJSONTo(w, http.StatusUnauthorized, map[string]string{"detail": "Authentication failed: Invalid API key"})
 		return
 	}
-	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	var body map[string]any
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&body)
