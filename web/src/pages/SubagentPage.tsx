@@ -57,7 +57,6 @@ import {
 import { Transcript } from "../components/transcript/Transcript";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import { Badge, Sheet, TitleGlyph } from "../components/ui/data";
-import { ROUND_GLASS } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { ModelLogo } from "../components/ui/ModelLogo";
 import {
@@ -655,17 +654,16 @@ function SubagentHeader({
 							: []),
 					],
 				})}
-				trailing={
-					<Link
-						to={threadPath}
-						data-testid="subagent-thread"
-						aria-label={t("subagent.backToThread")}
-						title={threadTitle}
-						className={ROUND_GLASS}
-					>
-						<Icon name="reply" size={19} />
-					</Link>
-				}
+				tools={[
+					{
+						id: "thread",
+						icon: "reply",
+						label: t("subagent.backToThread"),
+						title: threadTitle,
+						to: threadPath,
+						attrs: { "data-testid": "subagent-thread" },
+					},
+				]}
 			/>
 		);
 	return (
