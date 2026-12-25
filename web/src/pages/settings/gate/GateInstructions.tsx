@@ -208,7 +208,7 @@ export function GateInstructions({
 												icon="trash"
 												box="sm"
 												size={14}
-												disabled={busy}
+												pending={busy}
 												label={t("gateSettings.removeNamed", { text: v })}
 												onClick={() => remove(v, a)}
 											/>
@@ -274,7 +274,8 @@ export function GateInstructions({
 								size="sm"
 								variant="primary"
 								data-gate-add-button={kind}
-								disabled={busy || full || tooLong || len === 0}
+								busy={busy}
+								disabled={full || tooLong || len === 0}
 								onClick={add}
 							>
 								{t(`gateSettings.${kind}.addButton`)}

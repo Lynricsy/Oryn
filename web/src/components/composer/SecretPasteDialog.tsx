@@ -174,7 +174,7 @@ export function SecretPasteDialog({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							busy={busy}
 							data-testid="secret-paste-raw"
 							onClick={() => finish({ kind: "raw" })}
 						>

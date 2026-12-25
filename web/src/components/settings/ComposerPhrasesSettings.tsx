@@ -124,7 +124,7 @@ function LearningGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="danger"
-							disabled={clear.isPending}
+							busy={clear.isPending}
 							onClick={() => void onClear()}
 						>
 							{t("composerSettings.clearAction")}
@@ -197,7 +197,7 @@ function PhrasesGroup(): ReactNode {
 						size="sm"
 						icon="plus"
 						disabled={full || !q.data}
-						title={
+						disabledReason={
 							full
 								? t("composerSettings.errors.limit", { max: MAX_PHRASES })
 								: undefined
@@ -254,14 +254,16 @@ function PhrasesGroup(): ReactNode {
 											icon="chevronUp"
 											box="sm"
 											label={t("composerSettings.moveUp")}
-											disabled={pending || i === 0}
+											pending={pending}
+											disabled={i === 0}
 											onClick={() => moveTo(p.id, i - 1)}
 										/>
 										<IconButton
 											icon="chevronDown"
 											box="sm"
 											label={t("composerSettings.moveDown")}
-											disabled={pending || i === phrases.length - 1}
+											pending={pending}
+											disabled={i === phrases.length - 1}
 											onClick={() => moveTo(p.id, i + 1)}
 										/>
 									</Reveal>
@@ -362,9 +364,9 @@ function PhraseDialog({
 						type="submit"
 						form="composer-phrase-form"
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
-						{save.isPending && <Spinner size={12} />}
 						{t("common.save")}
 					</Button>
 				</>

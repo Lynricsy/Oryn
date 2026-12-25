@@ -117,14 +117,10 @@ export function GateReviews(): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={reviews.isFetchingNextPage}
+						busy={reviews.isFetchingNextPage}
 						onClick={() => void reviews.fetchNextPage()}
 					>
-						{reviews.isFetchingNextPage ? (
-							<Spinner />
-						) : (
-							t("gateSettings.reviews.more")
-						)}
+						{t("gateSettings.reviews.more")}
 					</Button>
 				</div>
 			)}

@@ -150,13 +150,13 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						<ErrorText error={decide.error} />
 					</div>
 				)}
-				<Button disabled={busy} onClick={() => void submit("decline")}>
+				<Button pending={busy} onClick={() => void submit("decline")}>
 					{pick("decline")}
 					{t("orbResize.decline")}
 				</Button>
 				<Button
 					variant="accent"
-					disabled={busy}
+					pending={busy}
 					onClick={() => void submit("approve")}
 				>
 					{pick("approve")}
@@ -331,10 +331,9 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 				<Button
 					size="sm"
 					className="-my-1 shrink-0"
-					disabled={restore.isPending}
+					busy={restore.isPending}
 					onClick={() => void submit()}
 				>
-					{restore.isPending && <Spinner size={12} />}
 					{t("orbResize.restore")}
 				</Button>
 			)}

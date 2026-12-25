@@ -209,7 +209,7 @@ function WallpaperRow() {
 						<Button
 							size="sm"
 							icon="upload"
-							disabled={busy}
+							pending={busy}
 							onClick={() => fileRef.current?.click()}
 						>
 							{t("appearance.wallpaperReplace")}
@@ -218,7 +218,7 @@ function WallpaperRow() {
 							size="sm"
 							variant="ghost"
 							icon="trash"
-							disabled={busy}
+							pending={busy}
 							onClick={() => {
 								themeStore.getState().removeCustomWallpaper();
 								setImage(null);

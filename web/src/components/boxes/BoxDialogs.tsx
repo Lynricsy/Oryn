@@ -55,7 +55,8 @@ export function RenameBoxDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || update.isPending}
+						busy={update.isPending}
+						disabled={!valid}
 						onClick={submit}
 					>
 						{t("common.save")}
@@ -120,7 +121,7 @@ export function ScheduleDialog({
 						<Button
 							variant="ghost"
 							className="mr-auto"
-							disabled={update.isPending}
+							pending={update.isPending}
 							onClick={() =>
 								update.mutate(
 									{ id: box.id, patch: { clearSchedule: true } },
@@ -134,7 +135,8 @@ export function ScheduleDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || update.isPending}
+						pending={update.isPending}
+						disabled={!valid}
 						onClick={() =>
 							update.mutate(
 								{ id: box.id, patch: { schedule: { on, off, tz } } },
@@ -229,7 +231,8 @@ export function SecretsDialog({
 						{t("boxes.secrets.applyHint")}
 					</span>
 					<Button
-						disabled={!app.live || restart.isPending}
+						busy={restart.isPending}
+						disabled={!app.live}
 						onClick={() => restart.mutate({ box: box.id, app: app.name })}
 					>
 						{t("boxes.secrets.restartNow")}
@@ -264,7 +267,7 @@ export function SecretsDialog({
 									icon="trash"
 									box="sm"
 									label={t("boxes.secrets.remove", { name: s.name })}
-									disabled={del.isPending}
+									pending={del.isPending}
 									onClick={() =>
 										del.mutate({ box: box.id, app: app.name, name: s.name })
 									}
@@ -307,7 +310,8 @@ export function SecretsDialog({
 							variant="primary"
 							size="sm"
 							className="ml-auto"
-							disabled={!nameOk || put.isPending}
+							busy={put.isPending}
+							disabled={!nameOk}
 						>
 							{t("boxes.secrets.add")}
 						</Button>

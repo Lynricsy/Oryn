@@ -127,7 +127,7 @@ function ArchivedNotice({ project }: { project: Project }): ReactNode {
 				actions={
 					<Button
 						size="sm"
-						disabled={unarchive.busy}
+						busy={unarchive.busy}
 						onClick={() =>
 							void unarchive.run(async () => {
 								await unwrap(

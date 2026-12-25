@@ -276,7 +276,8 @@ export function McpAccessDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!saved || put.isPending || tooMany}
+						busy={put.isPending}
+						disabled={!saved || tooMany}
 						onClick={save}
 					>
 						{t("common.save")}

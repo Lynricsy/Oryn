@@ -318,7 +318,8 @@ function ProactiveBody({
 						</span>
 						<Button
 							size="sm"
-							disabled={prefs === null || prefsOver || busy}
+							busy={busy}
+							disabled={prefs === null || prefsOver}
 							onClick={() =>
 								patch.mutate(
 									{ preferences: prefsText },
@@ -364,7 +365,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 						<Button
 							variant="primary"
 							icon="undo"
-							disabled={patch.isPending}
+							busy={patch.isPending}
 							onClick={() =>
 								patch.mutate(
 									{ preferences: chosen.text },
@@ -372,7 +373,6 @@ function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 								)
 							}
 						>
-							{patch.isPending && <Spinner size={12} />}
 							{t("settings.proactive.restore")}
 						</Button>
 					)}

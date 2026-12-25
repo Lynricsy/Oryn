@@ -122,7 +122,8 @@ export function ContentEditor({
 				<Button
 					variant="primary"
 					size="sm"
-					disabled={!content || busy}
+					busy={busy}
+					disabled={!content}
 					onClick={() => onSave(content)}
 				>
 					{saveLabel}

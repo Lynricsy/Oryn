@@ -98,14 +98,15 @@ function GitIdentityForm({
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={save.busy || !dirty || !name.trim() || !email.includes("@")}
+					busy={save.busy}
+					disabled={!dirty || !name.trim() || !email.includes("@")}
 				>
 					{t("common.save")}
 				</Button>
 				{initial && (
 					<Button
 						variant="ghost"
-						disabled={clear.busy}
+						busy={clear.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({

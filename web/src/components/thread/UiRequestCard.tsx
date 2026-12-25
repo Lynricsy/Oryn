@@ -269,7 +269,7 @@ export function McpAuthorizationBody({
 					size="sm"
 					variant="primary"
 					icon="external"
-					disabled={authorize.isPending}
+					busy={authorize.isPending}
 					onClick={start}
 				>
 					{t("mcpOAuth.card.go")}
@@ -680,7 +680,7 @@ export function UiRequestCard({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={sending}
+							busy={sending}
 							onClick={() =>
 								answer({
 									type: "extension_ui_response",

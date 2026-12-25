@@ -161,7 +161,7 @@ function JobItem({
 						size="sm"
 						variant="ghost"
 						icon="stop"
-						disabled={stopping}
+						busy={stopping}
 						onClick={() => setConfirming(true)}
 					>
 						{t("report.jobs.stop")}

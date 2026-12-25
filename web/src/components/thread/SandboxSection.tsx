@@ -168,7 +168,7 @@ function SandboxRow({
 							label={t("infoPanel.sandboxes.destroyLabel", {
 								id: sb.id,
 							})}
-							disabled={pending}
+							busy={pending}
 							onClick={() => onDestroy(sb)}
 						/>
 					) : undefined

@@ -183,7 +183,8 @@ function BoardDialog({
 				<Button onClick={() => void cancelEdit()}>{t("common.cancel")}</Button>
 				<Button
 					variant="primary"
-					disabled={over > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={over > 0}
 					onClick={save}
 				>
 					{t("rooms.save")}

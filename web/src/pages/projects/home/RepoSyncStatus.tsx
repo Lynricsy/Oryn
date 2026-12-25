@@ -125,7 +125,7 @@ export function RepoSyncStatus({ project }: { project: Project }): ReactNode {
 					size={12}
 					box="xs"
 					label={t("projectRepo.sync")}
-					disabled={action.busy}
+					busy={action.busy}
 					onClick={action.sync}
 				/>
 			)}

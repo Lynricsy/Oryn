@@ -210,7 +210,7 @@ export function ShareDialog({
 						<Button
 							variant="primary"
 							icon="link"
-							disabled={create.isPending}
+							busy={create.isPending}
 							onClick={() => void submit().catch(() => {})}
 						>
 							{scan ? t("share.reveal.confirm") : t("share.dialog.create")}

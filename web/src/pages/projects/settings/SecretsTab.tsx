@@ -214,7 +214,8 @@ function AddCard({ projectId }: { projectId: string }): ReactNode {
 					<Button
 						type="submit"
 						variant="primary"
-						disabled={save.busy || !draftReady(draft)}
+						busy={save.busy}
+						disabled={!draftReady(draft)}
 					>
 						{t("common.save")}
 					</Button>
@@ -265,7 +266,8 @@ function EditDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={save.busy || !draftReady(draft)}
+						busy={save.busy}
+						disabled={!draftReady(draft)}
 					>
 						{t("common.save")}
 					</Button>
@@ -344,7 +346,8 @@ function BulkDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy || items.length === 0}
+						busy={busy}
+						disabled={items.length === 0}
 						onClick={() => void run()}
 					>
 						{progress

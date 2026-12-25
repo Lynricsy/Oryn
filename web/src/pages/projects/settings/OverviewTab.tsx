@@ -81,7 +81,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							<Button
 								size="sm"
 								icon="archive"
-								disabled={archive.busy}
+								pending={archive.busy}
 								onClick={() => setArchived(false)}
 							>
 								{t("projectShell.unarchive")}
@@ -99,7 +99,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							<Button
 								size="sm"
 								icon="archive"
-								disabled={archive.busy}
+								pending={archive.busy}
 								onClick={async () => {
 									if (
 										await confirmAction({
@@ -126,7 +126,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							size="sm"
 							variant="danger"
 							icon="trash"
-							disabled={del.busy}
+							busy={del.busy}
 							onClick={async () => {
 								if (
 									!(await confirmAction({
@@ -186,7 +186,7 @@ function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 						<Button
 							size="sm"
 							icon="refresh"
-							disabled={action.busy}
+							busy={action.busy}
 							onClick={action.sync}
 						>
 							{t("projectRepo.sync")}

@@ -267,10 +267,10 @@ function RuntimeGroup({ status }: { status: AntigravityStatus }): ReactNode {
 							<Button
 								size="sm"
 								variant={binary.path ? "secondary" : "primary"}
-								disabled={running || install.isPending}
+								busy={running || install.isPending}
+								disabled={running}
 								onClick={() => install.mutate()}
 							>
-								{(running || install.isPending) && <Spinner size={12} />}
 								{binary.path
 									? t("antigravity.runtime.update")
 									: t("antigravity.runtime.install")}
@@ -395,9 +395,9 @@ function LoginDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!loginId || !trimmed || finish.isPending}
+						busy={finish.isPending}
+						disabled={!loginId || !trimmed}
 					>
-						{finish.isPending && <Spinner size={13} />}
 						{t("antigravity.login.submit")}
 					</Button>
 				</>
@@ -452,7 +452,7 @@ function LoginDialog({
 								size="sm"
 								variant="secondary"
 								className="self-start"
-								disabled={cancel.isPending}
+								busy={cancel.isPending}
 								onClick={restart}
 							>
 								{t("antigravity.login.restart")}
@@ -509,7 +509,7 @@ function AccountGroup({ status }: { status: AntigravityStatus }): ReactNode {
 								<Button
 									size="sm"
 									variant="secondary"
-									disabled={signOut.isPending}
+									busy={signOut.isPending}
 									onClick={async () => {
 										if (
 											await confirmAction({
@@ -522,7 +522,6 @@ function AccountGroup({ status }: { status: AntigravityStatus }): ReactNode {
 											signOut.mutate();
 									}}
 								>
-									{signOut.isPending && <Spinner size={12} />}
 									{t("antigravity.account.signOut")}
 								</Button>
 							)}
@@ -557,7 +556,8 @@ function QuotaGroup({ status }: { status: AntigravityStatus }): ReactNode {
 					icon="refresh"
 					box="sm"
 					label={t("antigravity.quota.refresh")}
-					disabled={!signedIn || refresh.isPending}
+					busy={refresh.isPending}
+					disabled={!signedIn}
 					onClick={() => refresh.mutate()}
 				/>
 			}
@@ -784,10 +784,10 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={!valid || put.isPending}
+							busy={put.isPending}
+							disabled={!valid}
 							onClick={() => put.mutate({ cloakRules: draft })}
 						>
-							{put.isPending && <Spinner size={12} />}
 							{t("common.save")}
 						</Button>
 						<Button size="sm" variant="ghost" onClick={() => setDraft(saved)}>

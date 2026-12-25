@@ -112,7 +112,8 @@ export function AvatarEditor({
 					size="sm"
 					variant="ghost"
 					icon="refresh"
-					disabled={!isSet || busy}
+					pending={busy}
+					disabled={!isSet}
 					onClick={() => void onChange({})}
 				>
 					{resetLabel}
@@ -143,7 +144,7 @@ export function AvatarEditor({
 						onChange={(e) => setCustom(e.target.value)}
 					/>
 				</Field>
-				<Button type="submit" disabled={busy || !isSingleGlyph(custom)}>
+				<Button type="submit" pending={busy} disabled={!isSingleGlyph(custom)}>
 					{t("appearance.avatarUse")}
 				</Button>
 			</form>

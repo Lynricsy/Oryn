@@ -11,7 +11,7 @@ import { qk } from "../api/queries";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { useCoarsePointer } from "../lib/viewport";
 import { Badge, Callout, Card, KeyValue } from "./ui/data";
-import { Button, ErrorText, Spinner, TextInput } from "./ui/primitives";
+import { Button, ErrorText, TextInput } from "./ui/primitives";
 
 /** 统一配对码格式：去空白、大写、补上中间的连字符（ABCD-EFGH）。 */
 export function normalizePairCode(raw: string): string {
@@ -107,9 +107,10 @@ export function PairApproval({
 				/>
 				<Button
 					type="submit"
-					disabled={busy || normalizePairCode(code).length !== 9}
+					busy={busy && !pairing}
+					disabled={normalizePairCode(code).length !== 9}
 				>
-					{busy && !pairing ? <Spinner /> : t("pair.lookup")}
+					{t("pair.lookup")}
 				</Button>
 			</form>
 			{pairing && (
@@ -176,10 +177,10 @@ export function PairApproval({
 					<div className="mt-3 flex gap-2">
 						<Button
 							variant="primary"
-							disabled={busy}
+							busy={busy}
 							onClick={() => void approve()}
 						>
-							{busy ? <Spinner /> : t("pair.approve")}
+							{t("pair.approve")}
 						</Button>
 						<Button onClick={() => setPairing(null)}>
 							{t("common.cancel")}

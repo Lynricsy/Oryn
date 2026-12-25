@@ -57,7 +57,7 @@ export default function TurnReview({
 								<Button
 									size="sm"
 									icon="refresh"
-									disabled={refreshing}
+									busy={refreshing}
 									onClick={snapshot.refresh}
 								>
 									{t("runReview.compare.refresh")}

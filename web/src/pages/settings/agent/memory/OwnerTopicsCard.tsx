@@ -38,7 +38,7 @@ export function OwnerTopicsCard(): ReactNode {
 				<Button
 					size="sm"
 					icon="sparkle"
-					disabled={curate.isPending}
+					busy={curate.isPending}
 					onClick={() => curate.mutate()}
 				>
 					{t("memoryPage.owner.topics.curate")}
@@ -135,7 +135,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 							size="sm"
 							variant="ghost"
 							icon="refresh"
-							disabled={refresh.isPending}
+							busy={refresh.isPending}
 							onClick={() => refresh.mutate(tp.id)}
 						>
 							{t("memoryPage.owner.topics.refresh")}

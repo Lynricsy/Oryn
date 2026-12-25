@@ -200,9 +200,9 @@ function CreateDialog({
 							type="submit"
 							form={formId}
 							variant="primary"
-							disabled={op.busy || !valid}
+							busy={op.busy}
+							disabled={!valid}
 						>
-							{op.busy && <Spinner size={13} />}
 							{t("common.create")}
 						</Button>
 					</>
@@ -412,12 +412,7 @@ function TokenRow({
 				<>
 					{status === "active" && (
 						<Reveal>
-							<Button
-								size="sm"
-								variant="danger"
-								disabled={busy}
-								onClick={onRevoke}
-							>
+							<Button size="sm" variant="danger" busy={busy} onClick={onRevoke}>
 								{t("common.revoke")}
 							</Button>
 						</Reveal>
@@ -629,10 +624,9 @@ function AuditGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={audit.isFetchingNextPage}
+							busy={audit.isFetchingNextPage}
 							onClick={() => void audit.fetchNextPage()}
 						>
-							{audit.isFetchingNextPage && <Spinner size={12} />}
 							{t("accessTokens.audit.more")}
 						</Button>
 					</div>

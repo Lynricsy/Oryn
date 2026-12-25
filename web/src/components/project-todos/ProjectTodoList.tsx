@@ -149,7 +149,7 @@ export function ProjectTodoList({
 									box="sm"
 									size={14}
 									label={t("projectTodos.handOff")}
-									disabled={dispatch.starting === todo.id}
+									busy={dispatch.starting === todo.id}
 									onClick={() => dispatch.prefill(todo)}
 								/>
 							}

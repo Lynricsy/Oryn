@@ -150,7 +150,7 @@ function ExplicitRow({ item: e }: { item: OwnerMemoryExplicit }): ReactNode {
 								<Button
 									size="sm"
 									variant="ghost"
-									disabled={busy}
+									pending={busy}
 									onClick={() => setEditing(true)}
 								>
 									{t("common.edit")}
@@ -168,7 +168,7 @@ function ExplicitRow({ item: e }: { item: OwnerMemoryExplicit }): ReactNode {
 										<Button
 											size="sm"
 											variant="primary"
-											disabled={busy}
+											pending={busy}
 											onClick={() => approve.mutate({ explicitId: e.id })}
 										>
 											{t("memoryPage.owner.explicit.approve")}

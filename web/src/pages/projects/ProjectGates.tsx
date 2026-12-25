@@ -177,7 +177,8 @@ export function ProjectGatesCard({
 				<div className="flex gap-2">
 					<Button
 						variant="primary"
-						disabled={!form.dirty || form.conflicts.length > 0 || save.busy}
+						busy={save.busy}
+						disabled={!form.dirty || form.conflicts.length > 0}
 						onClick={() =>
 							void save.run(async () => {
 								await saveProject(project, form, gatesOf, (gates) => ({

@@ -183,7 +183,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy}
+											pending={busy}
 											onClick={() => save("model", { model: null })}
 										>
 											{t("assistantSettings.modelReset")}
@@ -193,7 +193,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											aria-expanded={pickingModel}
-											disabled={busy}
+											pending={busy}
 											onClick={() => setPickingModel((v) => !v)}
 										>
 											{t("assistantSettings.modelChange")}
@@ -233,7 +233,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy}
+											pending={busy}
 											onClick={() => save("model", { thinkingLevel: null })}
 										>
 											{t("assistantSettings.modelReset")}
@@ -249,7 +249,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 												<Button
 													size="sm"
 													data-testid="assistant-thinking"
-													disabled={busy}
+													busy={busy}
 													aria-label={t("model.thinkingButton", {
 														level: thinkingLabel(thinking),
 													})}
@@ -313,7 +313,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={busy}
+										pending={busy}
 										onClick={() =>
 											save("prompt", { systemPrompt: null }, () =>
 												setPromptDraft(null),
@@ -326,7 +326,8 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 								<Button
 									size="sm"
 									variant="primary"
-									disabled={!promptDirty || promptOver || busy}
+									pending={busy}
+									disabled={!promptDirty || promptOver}
 									onClick={() =>
 										save(
 											"prompt",

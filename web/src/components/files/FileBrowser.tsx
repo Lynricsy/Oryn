@@ -862,7 +862,8 @@ export function FileBrowser({
 						</Button>
 						<Button
 							variant="primary"
-							disabled={busy || dialogErr !== null}
+							pending={busy}
+							disabled={dialogErr !== null}
 							onClick={() => void submitName()}
 						>
 							{dialog?.kind === "rename"
@@ -910,7 +911,7 @@ export function FileBrowser({
 						</Button>
 						<Button
 							variant="danger"
-							disabled={busy}
+							pending={busy}
 							onClick={() => confirmDelete && void doDelete(confirmDelete)}
 						>
 							{t("common.delete")}

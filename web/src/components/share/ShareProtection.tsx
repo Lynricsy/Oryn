@@ -93,7 +93,7 @@ function Choice({
 					actions={
 						<Button
 							size="sm"
-							disabled={remask.isPending}
+							busy={remask.isPending}
 							onClick={() => remask.mutate()}
 						>
 							{t("share.reveal.remask")}
@@ -115,7 +115,7 @@ function Choice({
 					!found && (
 						<Button
 							size="sm"
-							disabled={reveal.isPending}
+							pending={reveal.isPending}
 							onClick={() => reveal.mutate(undefined)}
 						>
 							{t("share.reveal.review")}
@@ -151,7 +151,7 @@ function Choice({
 						<Button
 							size="sm"
 							variant="danger"
-							disabled={reveal.isPending}
+							pending={reveal.isPending}
 							onClick={() => reveal.mutate(found.ackToken)}
 						>
 							{t("share.reveal.confirm")}

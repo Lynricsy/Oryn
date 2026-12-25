@@ -259,7 +259,7 @@ function OrbCover({
 				<Button
 					variant="accent"
 					icon="play"
-					disabled={busy}
+					busy={busy}
 					onClick={async () => {
 						setBusy(true);
 						setError(null);
@@ -835,7 +835,7 @@ function DesktopView({
 						variant="primary"
 						icon="cursor"
 						data-testid="desktop-take"
-						disabled={ctlMut.isPending}
+						busy={ctlMut.isPending}
 						onClick={takeOver}
 					>
 						{t("deskPanel.control.take")}
@@ -859,7 +859,7 @@ function DesktopView({
 					<Button
 						size="sm"
 						data-testid="desktop-release"
-						disabled={ctlMut.isPending}
+						busy={ctlMut.isPending}
 						onClick={() => ctlMut.mutate("release")}
 					>
 						{t("deskPanel.control.release")}
@@ -895,7 +895,7 @@ function DesktopView({
 						size="sm"
 						variant="ghost"
 						data-testid="desktop-release"
-						disabled={ctlMut.isPending}
+						busy={ctlMut.isPending}
 						onClick={() => ctlMut.mutate("release")}
 					>
 						{t("deskPanel.control.release")}
@@ -964,7 +964,7 @@ function DesktopView({
 				actions={
 					<Button
 						size="sm"
-						disabled={choice.pending}
+						busy={choice.pending}
 						onClick={async () => {
 							if (
 								await confirmAction({
@@ -995,7 +995,7 @@ function DesktopView({
 					<Button
 						size="sm"
 						icon="refresh"
-						disabled={choice.pending}
+						busy={choice.pending}
 						onClick={() =>
 							void choice.apply(
 								profile.id,
@@ -1267,7 +1267,7 @@ function DesktopView({
 							icon="cursor"
 							data-testid="desktop-take"
 							className="ml-0.5"
-							disabled={ctlMut.isPending}
+							pending={ctlMut.isPending}
 							onClick={takeOver}
 						>
 							{t("deskPanel.control.take")}
@@ -1278,7 +1278,7 @@ function DesktopView({
 							icon="check"
 							data-testid="desktop-release"
 							className="ml-0.5"
-							disabled={ctlMut.isPending}
+							pending={ctlMut.isPending}
 							onClick={() => ctlMut.mutate("release")}
 						>
 							{t("deskPanel.control.release")}

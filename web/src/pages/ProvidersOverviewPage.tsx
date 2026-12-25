@@ -262,7 +262,7 @@ export function ProvidersOverviewPage(): ReactNode {
 					icon="refresh"
 					box="sm"
 					size={14}
-					disabled={overview.isFetching}
+					busy={overview.isFetching}
 					label={t("providers.overview.refresh")}
 					onClick={() => void overview.refetch()}
 				/>

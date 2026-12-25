@@ -226,7 +226,8 @@ function BudgetDialog({
 						type="submit"
 						form="budget-form"
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
 						{t("common.save")}
 					</Button>

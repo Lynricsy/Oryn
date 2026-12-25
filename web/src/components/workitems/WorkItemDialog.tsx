@@ -696,11 +696,8 @@ function ItemBody({
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={
-								!edit.form.title.trim() ||
-								update.isPending ||
-								conflicts.length > 0
-							}
+							pending={update.isPending}
+							disabled={!edit.form.title.trim() || conflicts.length > 0}
 							onClick={saveEdit}
 						>
 							{t("common.save")}
@@ -737,7 +734,8 @@ function ItemBody({
 							size="sm"
 							data-move={to}
 							variant={form?.to === to && !form.force ? "primary" : "secondary"}
-							disabled={update.isPending || stale}
+							pending={update.isPending}
+							disabled={stale}
 							onClick={() => move(to)}
 						>
 							{t(`workItems.move.${moveKey(item.status, to)}`)}
@@ -836,7 +834,8 @@ function ItemBody({
 								variant={
 									form.force || form.to === "canceled" ? "danger" : "primary"
 								}
-								disabled={!form.text.trim() || update.isPending}
+								pending={update.isPending}
+								disabled={!form.text.trim()}
 							>
 								{form.force
 									? t("workItems.forceSubmit")
@@ -905,7 +904,8 @@ function ItemBody({
 							size="sm"
 							variant="primary"
 							icon="send"
-							disabled={!text.trim() || comment.isPending}
+							busy={comment.isPending}
+							disabled={!text.trim()}
 							onClick={sendComment}
 						>
 							{t("workItems.comment")}

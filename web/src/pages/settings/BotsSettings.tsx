@@ -159,7 +159,7 @@ function BotRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => onToggleArchive(bot, name)}
 						>
 							{t("bots.unarchive")}
@@ -171,7 +171,7 @@ function BotRow({
 								box="sm"
 								size={14}
 								label={t("bots.archiveNamed", { name })}
-								disabled={busy}
+								pending={busy}
 								onClick={() => onToggleArchive(bot, name)}
 							/>
 						)
@@ -261,8 +261,12 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
-					<Button variant="primary" disabled={!ready} onClick={submit}>
-						{busy && <Spinner size={12} />}
+					<Button
+						variant="primary"
+						busy={busy}
+						disabled={!ready}
+						onClick={submit}
+					>
 						{created ? t("common.save") : t("bots.create")}
 					</Button>
 				</>
@@ -531,7 +535,8 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							<Button
 								size="sm"
 								variant="primary"
-								disabled={!dirty || over || put.isPending}
+								busy={put.isPending}
+								disabled={!dirty || over}
 								onClick={() =>
 									put.mutate(text, {
 										onSuccess: () =>
@@ -806,7 +811,7 @@ function BotProfileCard({
 							actions={
 								<Button
 									size="sm"
-									disabled={mut.isPending}
+									busy={mut.isPending}
 									onClick={() =>
 										pick({ profileId: conflict.profileId, mode: "readonly" })
 									}
@@ -916,7 +921,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 								<Button
 									size="sm"
 									variant={archived ? "secondary" : "ghost"}
-									disabled={archive.pending}
+									busy={archive.pending}
 									onClick={() =>
 										void archive.toggle(bot, name).catch(() => undefined)
 									}

@@ -238,7 +238,7 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 						size="sm"
 						variant="danger"
 						icon="trash"
-						disabled={clear.busy}
+						busy={clear.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({

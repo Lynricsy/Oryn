@@ -201,7 +201,7 @@ export function DemoControl({
 					size="sm"
 					icon="stop"
 					data-testid="demo-stop"
-					disabled={rec.busy}
+					busy={rec.busy}
 					onClick={rec.stop}
 				>
 					{t("assistantComputer.demo.stop")}
@@ -223,7 +223,7 @@ export function DemoControl({
 			icon="videoCamera"
 			data-testid="demo-start"
 			label={t("assistantComputer.demo.start")}
-			disabled={rec.busy}
+			busy={rec.busy}
 			onClick={() => void rec.start()}
 		/>
 	) : (
@@ -231,7 +231,7 @@ export function DemoControl({
 			size="sm"
 			icon="videoCamera"
 			data-testid="demo-start"
-			disabled={rec.busy}
+			busy={rec.busy}
 			onClick={() => void rec.start()}
 		>
 			{t("assistantComputer.demo.start")}

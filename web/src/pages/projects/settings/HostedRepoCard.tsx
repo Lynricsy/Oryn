@@ -117,9 +117,8 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 				<Button
 					size="sm"
 					variant="primary"
-					disabled={
-						!url.trim() || !dirty || form.conflicts.length > 0 || save.busy
-					}
+					busy={save.busy}
+					disabled={!url.trim() || !dirty || form.conflicts.length > 0}
 					onClick={() =>
 						void save.run(async () => {
 							const next = await unwrap(
@@ -156,7 +155,7 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 						size="sm"
 						variant="ghost"
 						icon="trash"
-						disabled={remove.busy}
+						busy={remove.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({
@@ -245,7 +244,8 @@ function CreateHosted({ project }: { project: Project }): ReactNode {
 				<Button
 					size="sm"
 					icon="hostedRepo"
-					disabled={archived || create.busy}
+					busy={create.busy}
+					disabled={archived}
 					onClick={async () => {
 						if (
 							!(await confirmAction({

@@ -500,7 +500,7 @@ const RoomsGroup = memo(function RoomsGroup({
 						size={13}
 						label={t("rooms.new")}
 						disabled={!enough}
-						title={enough ? t("rooms.new") : t("rooms.tooFewBots")}
+						disabledReason={t("rooms.tooFewBots")}
 						onClick={() => openShellDialog({ kind: "newRoom" })}
 					/>
 				}

@@ -434,11 +434,11 @@ function SendBar({
 				/>
 				<Button
 					variant="primary"
-					icon={busy ? undefined : "send"}
+					icon="send"
+					busy={busy}
 					disabled={disabled}
 					onClick={() => void send()}
 				>
-					{busy ? <Spinner size={12} /> : null}
 					{t("artifacts.comments.send")}
 				</Button>
 			</div>
@@ -555,7 +555,7 @@ function ThreadCard({
 					size="sm"
 					variant="ghost"
 					icon={isResolved ? "restart" : "check"}
-					disabled={resolve.isPending}
+					busy={resolve.isPending}
 					onClick={() =>
 						resolve.mutate({
 							id: artifactId,

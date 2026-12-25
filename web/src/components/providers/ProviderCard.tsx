@@ -546,7 +546,7 @@ function OrbRow({
 						icon="pause"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.freeze")}
 						onClick={() => onAction(orb, "freeze")}
 					/>
@@ -556,7 +556,7 @@ function OrbRow({
 						icon="stop"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.stop")}
 						onClick={() => onAction(orb, "stop")}
 					/>
@@ -566,7 +566,7 @@ function OrbRow({
 						icon="play"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.resume")}
 						onClick={() => onAction(orb, "resume")}
 					/>
@@ -576,7 +576,7 @@ function OrbRow({
 						icon="trash"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.delete")}
 						onClick={() => onAction(orb, "delete")}
 					/>

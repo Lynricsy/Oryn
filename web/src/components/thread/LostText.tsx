@@ -57,7 +57,7 @@ export function LostText({
 				{onSend && (
 					<Button
 						size="sm"
-						disabled={sending}
+						busy={sending}
 						onClick={() => {
 							setSending(true);
 							void onSend().finally(() => setSending(false));

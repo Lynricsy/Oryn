@@ -338,10 +338,10 @@ function ManagedSettings({
 				action={
 					<Button
 						size="sm"
+						busy={q.isFetching || refresh.isPending}
 						disabled={working || q.isPending}
 						onClick={() => refresh.mutate()}
 					>
-						{(q.isFetching || refresh.isPending) && <Spinner size={12} />}
 						{t("providerLogins.refresh")}
 					</Button>
 				}

@@ -86,7 +86,7 @@ function ChatSecretRow({
 		<IconButton
 			icon="trash"
 			box="sm"
-			disabled={busy}
+			busy={busy}
 			label={t("chatSecrets.deleteLabel", { id: s.id })}
 			onClick={onDelete}
 		/>
