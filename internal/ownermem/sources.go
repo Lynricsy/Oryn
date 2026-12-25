@@ -178,7 +178,8 @@ func (s *Service) forgetChange(ctx context.Context, threadID string, out apigen.
 }
 
 // DeleteExclusion 取消排除；之后有新内容时重新写入。forgotten 写明取消哪一种（真为「忘掉」），只删那一种，已经没有也算成功，重复一遍不会
-// 多删。没写明的是旧网页：它分不出两种，也没有确认框，所以有「忘掉」时一律请主人刷新，不替他猜。
+// 多删。没写明的是旧网页：它分不出两种，也没有确认框，所以有「忘掉」时一律请主人刷新，不替他猜；它只认已有的错误码，
+// not_found 在它那里显示「刷新页面后再试」。
 func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryExclusionKind, id string, forgotten *bool) error {
 	if strings.HasPrefix(id, memory.ForgottenMark) {
 		return errNotFound("没有这个排除项")
@@ -187,7 +188,7 @@ func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryEx
 		if gone, err := s.cfg.Q.IsThreadForgotten(ctx, id); err != nil {
 			return err
 		} else if gone {
-			return &Error{Status: http.StatusConflict, Code: "exclusion_type_required", Message: "这条线程已从记忆里忘掉，请刷新页面再取消"}
+			return &Error{Status: http.StatusConflict, Code: "not_found", Message: "这条线程已从记忆里忘掉：请刷新页面再取消，或用 forgotten 写明取消哪一种"}
 		}
 	}
 	target := id

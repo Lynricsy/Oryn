@@ -219,7 +219,7 @@ func TestOwnerMemoryForgottenExclusionAPI(t *testing.T) {
 	}
 	r := e.do("DELETE", root+"/thread/T-a", c, nil)
 	assert.Equal(t, 409, r.status)
-	assert.Equal(t, "exclusion_type_required", r.code(t))
+	assert.Equal(t, "not_found", r.code(t), "0.3.4 的网页对这个码显示「刷新页面后再试」")
 	assert.Equal(t, []item{plain, gone}, list())
 	assert.Equal(t, 204, del("T-a?forgotten=true"))
 	assert.Equal(t, 204, del("T-a?forgotten=true"), "应答丢了重试")

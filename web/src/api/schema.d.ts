@@ -9173,7 +9173,7 @@ export interface paths {
         post?: never;
         /**
          * 取消排除（之后有新内容时重新写入）
-         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `exclusion_type_required`，否则取消「不进助手记忆」，没有返回 404。
+         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `not_found`，请刷新页面，否则取消「不进助手记忆」，没有返回 404。
          */
         delete: operations["deleteOwnerMemoryExclusion"];
         options?: never;
