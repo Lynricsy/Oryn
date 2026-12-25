@@ -16,6 +16,7 @@
  *   为 false 时，本页一直用网页页头，行为与以前完全相同。改 `NATIVE_HEADER` 并升级服务器即可全量回退，不需要发版。
  */
 import {
+	createContext,
 	type RefObject,
 	useEffect,
 	useLayoutEffect,
@@ -812,6 +813,12 @@ export function useNativeHeaderMenu(): NativeMenuKind | null {
 		() => null,
 	);
 }
+
+/**
+ * 这一份页头是否交给原生页头：窄屏里两个视图各挂一份页头时（Bot 主线的聊天与「现场」、Space 的聊天与「线程」），
+ * 只让当前看得见的那份登记，切换时原生页头原地不动。
+ */
+export const NativeHeaderContext = createContext(true);
 
 /** 每次渲染后把这一份交给控制器（内容没变时控制器不会重发）；卸载或 `on` 变假时撤掉。`on` 为假时什么也不做。 */
 export function useNativeHeaderPart<K extends keyof HeaderParts>(
