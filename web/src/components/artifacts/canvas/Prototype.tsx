@@ -9,6 +9,7 @@
  * - 落选方案的画框（`archivedPages`，M34 C6）不可达：不做起始帧、不进切帧下拉；帧内 `<Link>` 跳到落选帧时立即跳回当前帧，
  *   与指向不存在的帧一样停在原处。
  */
+
 import {
 	type ReactNode,
 	useCallback,
@@ -26,6 +27,7 @@ import {
 	DEVICES,
 	type Device,
 } from "../../../lib/artifacts/canvas-doc";
+import { ChromeLead, ChromeTail } from "../../layout/WindowControls";
 import { IconButton, Select } from "../../ui/primitives";
 import type { FrameLink } from "../frame-link";
 import { ARTIFACT_SANDBOX } from "../PageFrame";
@@ -332,8 +334,12 @@ export function Prototype({
 			data-testid="canvas-prototype"
 			className="fixed inset-0 z-50 flex flex-col bg-inset text-fg outline-none"
 		>
-			<header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-border border-b bg-panel px-2.5 py-1.5">
-				<div className="flex min-w-0 items-center gap-1.5">
+			<header
+				data-window-drag=""
+				className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-border border-b bg-panel px-2.5 py-1.5"
+			>
+				<ChromeLead show />
+				<div className="mr-auto flex min-w-0 items-center gap-1.5">
 					<IconButton
 						icon="close"
 						box="sm"
@@ -389,6 +395,7 @@ export function Prototype({
 						/>
 					)}
 				</div>
+				<ChromeTail />
 			</header>
 			<div
 				ref={stageRef}

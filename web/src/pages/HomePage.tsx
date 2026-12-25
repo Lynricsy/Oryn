@@ -128,8 +128,8 @@ import {
 } from "../components/desktop/profile-status";
 import {
 	ChromeLead,
+	ChromeTail,
 	useChromeSides,
-	WindowControls,
 } from "../components/layout/WindowControls";
 import {
 	type DirChoice,
@@ -1459,7 +1459,7 @@ export function HomePage(): ReactNode {
 						)
 					)}
 					<span className="min-w-0 flex-1" />
-					<WindowControls side="right" />
+					<ChromeTail />
 				</header>
 			)}
 			{/* relative：托盘地平线（点阵与两侧的线）横向以这里为包含块铺满；isolate：它们的 z-index -1 只压在这层内容之下 */}

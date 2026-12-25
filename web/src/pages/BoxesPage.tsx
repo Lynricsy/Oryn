@@ -15,10 +15,7 @@ import {
 	lastDeployedApp,
 } from "../components/boxes/box-model";
 import { NewBoxDialog } from "../components/boxes/NewBoxDialog";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { Callout, ListRow, Sheet, StatusDot } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button, IconButton } from "../components/ui/primitives";
@@ -145,7 +142,7 @@ export function BoxesPage(): ReactNode {
 						{t("boxes.new.open")}
 					</Button>
 				)}
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			<div
 				data-testid="boxes-scroll"

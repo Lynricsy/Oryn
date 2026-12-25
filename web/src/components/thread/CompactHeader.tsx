@@ -39,7 +39,7 @@ import { glyphTile } from "../../lib/nerd-mask";
 import { usePresence } from "../../lib/presence";
 import { moveFocus } from "../../lib/roving";
 import { uiStore, useUi } from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { firstGrapheme, nameHue } from "../ui/data";
 import {
 	GLASS_PILL,
@@ -428,7 +428,7 @@ export function CompactHeader({
 				</div>
 			)}
 			{trailing}
-			{chromeRight && <WindowControls side="right" className="ml-1" />}
+			{chromeRight && <ChromeTail />}
 			{children}
 		</header>
 	);

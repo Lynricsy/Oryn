@@ -15,10 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useSettingsNavInSidebar } from "../components/layout/MorePane";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { Sheet } from "../components/ui/data";
 import { IconButton } from "../components/ui/primitives";
 import { Skeleton } from "../components/ui/QueryState";
@@ -137,7 +134,7 @@ export function SettingsPage({
 					)
 				)}
 				<span className="min-w-0 flex-1" />
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			<div className="flex min-h-0 flex-1">
 				{!compact && !navInSidebar && (

@@ -39,10 +39,7 @@ import {
 	boxStateText,
 	scheduleText,
 } from "../components/boxes/box-model";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { ServiceLogDialog } from "../components/thread/ServicesSection";
 import { CopyButton } from "../components/ui/CopyButton";
 import { KeyValue, Sheet, StatusDot } from "../components/ui/data";
@@ -520,7 +517,7 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 						onError={setError}
 					/>
 				)}
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			<div
 				data-testid="box-scroll"

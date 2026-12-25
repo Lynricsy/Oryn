@@ -15,7 +15,7 @@ import {
 	usePageChromeLeft,
 	useSidebarToggleShown,
 } from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
 import {
@@ -95,7 +95,7 @@ export function StatsTitleBar({
 			</span>
 			{tabs}
 			<span className="min-w-0 flex-1" />
-			<WindowControls side="right" className="-mr-1" />
+			<ChromeTail />
 		</header>
 	);
 }

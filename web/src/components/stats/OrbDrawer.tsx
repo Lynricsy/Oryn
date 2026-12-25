@@ -3,6 +3,7 @@
  * + 最近 setup 记录。compact 全屏，其余是右侧整高面板；Esc / 关闭按钮 / 点遮罩关闭，打开时焦点进抽屉，关闭后还原。
  * 采样为空且窗口起点早于采样保留期时说明「采样已过保留期」。
  */
+
 import {
 	type ReactNode,
 	useCallback,
@@ -28,6 +29,7 @@ import { focusablesIn, isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { LineChart } from "../charts/LineChart";
 import { TimelineStrip } from "../charts/TimelineStrip";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Badge, Card } from "../ui/data";
 import { IconButton } from "../ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../ui/QueryState";
@@ -152,7 +154,11 @@ export function OrbDrawer({
 				data-testid="orb-drawer"
 				className={`relative flex flex-col bg-panel pt-safe pr-safe outline-none ${compact ? "h-full w-full pl-safe" : "h-full w-[min(34rem,100vw)] border-border border-l shadow-xl"}`}
 			>
-				<div className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-4">
+				<div
+					data-window-drag=""
+					className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-4"
+				>
+					<ChromeLead show />
 					<h2
 						className="min-w-0 flex-1 truncate font-semibold text-sm"
 						title={orbId}
@@ -164,6 +170,7 @@ export function OrbDrawer({
 						label={t("common.close")}
 						onClick={onClose}
 					/>
+					<ChromeTail />
 				</div>
 				<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-safe">
 					<Card title={t("stats.orbs.drawer.timeline")}>

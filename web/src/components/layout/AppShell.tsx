@@ -18,7 +18,7 @@
  * 由落点选择页（`IntakePicker`）处理，启动后与回到前台时把落点同步给壳；旧壳（bridge < 15）已上传好的分享仍交给首屏输入框、
  * 随即 `shareAck`；Viewport Segments 双段（折叠屏半开）时侧栏走悬浮抽屉。
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
- * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
+ * 桌面 App 无系统标题栏：没有页头的状态（整页与主区的加载中、加载失败、找不到）贴顶放一条可拖动的标题行（`ChromeBar`、`ShellChromeBar`）。
  */
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
@@ -122,7 +122,7 @@ import {
 	useSection,
 	useSectionTracker,
 } from "./useSection";
-import { ChromeBar, FullscreenLights } from "./WindowControls";
+import { ChromeBar, ShellChromeBar } from "./WindowControls";
 
 /** 手机抽屉进出场时长，与列侧栏的收起动画一致 */
 const DRAWER_MS = 260;
@@ -604,6 +604,7 @@ function Shell(): ReactNode {
 		<main
 			className={`flex h-full min-w-0 flex-1 flex-col ${mainSafe} ${expandedFrame ? "" : "bg-panel"}`}
 		>
+			<ShellChromeBar />
 			<Suspense
 				fallback={
 					<div className="grid flex-1 place-items-center text-muted">
@@ -700,8 +701,6 @@ function Shell(): ReactNode {
 			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />
-			{/* macOS 全屏：左上角自绘红绿灯，指针移上去才出现（不在全屏 / 不在桌面壳里时为空） */}
-			<FullscreenLights />
 			{/* iPhone Duo 竖栏：页头按钮与分区底栏竖排在系统给的一侧（各档同一个位置，不进 SinkLayout 的卡片与侧栏层） */}
 			{rail && <Rail />}
 		</>

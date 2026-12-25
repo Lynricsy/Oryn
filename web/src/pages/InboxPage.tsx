@@ -34,10 +34,7 @@ import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
 import { CountPill, useNow } from "../components/layout/pane-parts";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
@@ -375,7 +372,7 @@ export function InboxPage(): ReactNode {
 						</button>
 					))}
 				</div>
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
 				{(attention.error || questionList.error) && (

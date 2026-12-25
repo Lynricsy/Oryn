@@ -1,9 +1,10 @@
 /**
  * 自绘标题栏的窗口控件（无系统标题栏的桌面 App，布局与状态见 `lib/window-chrome.ts`）。
- * 放在哪：侧栏展开时，macOS 原生红绿灯与侧栏品牌行合为一行（`SidebarBrandRow`），Linux 左侧布局的自绘按钮在侧栏顶部
- * 单独一行（`SidebarChromeRow`）；侧栏没占左上角时左侧控件归最左侧页面表面的页头（`ChromeLead`）。右侧自绘按钮归最右侧
- * 表面的顶部（右面板展开时在面板标签条右侧、替掉面板的 ×，否则是线程页头 / 首页、设置页头的右端），没有页头的整页卡片
- * （登录、配对、连接页、加载中）用贴顶的 `ChromeBar`。
+ * 按钮只有一组，由 `WindowControls` 固定在窗口左上或右上角，挂在路由与错误边界之外、盖在弹窗之上：任何页面、加载中、
+ * 出错、整屏浮层里都在，切页面与开合面板时不动。页面只负责让出位置：最左侧表面的页头放 `ChromeLead`，最右侧表面的页头放
+ * `ChromeTail`（右面板展开时是面板标签条），都自己量要让多宽，用不着时不占地方。没有页头的状态（加载中、读取失败、找不到）由外壳
+ * 自动补一条标题行（`ShellChromeBar`），页面不用管；登录这类外壳之外的整页自己放 `ChromeBar`。
+ * 侧栏展开时左上角归侧栏：macOS 原生红绿灯与品牌行合为一行（`SidebarBrandRow`），左侧自绘按钮下面留单独一行（`SidebarChromeRow`）。
  * 按钮是低调的圆角 ghost：悬停出底色，关闭悬停变 err 色；窗口失焦时整组变淡；全屏时隐藏。
  * macOS 全屏时壳藏起原生红绿灯（`chrome.fullscreenLights`），页面在原位置自绘一组（`FullscreenLights`），指针移到左上角才出现；
  * 页头仍按红绿灯让位，侧栏品牌区平时左移占住那块、红绿灯出现时让回。
@@ -18,14 +19,17 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { OVER_MODAL } from "../../lib/modal";
+import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import {
 	useWindowChrome,
 	type WindowAction,
 	type WindowButton,
 	type WindowChromeView,
 } from "../../lib/window-chrome";
-import { useUi } from "../../state/ui";
+import { useSidebarShown, useUi } from "../../state/ui";
 import { BrandMark } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 
@@ -60,24 +64,69 @@ const ACTION = {
 	close: "close",
 } as const satisfies Record<WindowButton, WindowAction>;
 
-/** 一组自绘按钮；不归这一侧（或全屏、不在桌面壳里）时不渲染。 */
-export function WindowControls({
-	side,
-	className = "",
-}: {
-	side: ChromeSide;
-	className?: string;
-}): ReactNode {
+/** 自绘按钮的边长与间距（px）。 */
+const BUTTON = 32;
+const BUTTON_GAP = 2;
+/** 让位宽度在按钮组之外再留的空隙（px）。 */
+const CLEAR = 6;
+
+/**
+ * 自绘按钮此刻的位置：离窗口侧边与上缘多远。三栏纸面离窗口边 8px（expanded）、或左上角是同样留边的停靠侧栏时，
+ * 随它们一起内缩，竖直中线对齐 48px 页头；窄窗口页头贴边，跟着贴边。
+ */
+function useControlsAt(): { side: ChromeSide; x: number; y: number } | null {
+	const { left, right } = useChromeSides();
+	const bp = useBreakpoint();
+	const segments = useViewportSegments();
+	const framed = bp === "expanded" && segments === null;
+	const docked = useSidebarShown(left === "custom" && bp === "medium");
+	if (left === "custom")
+		return framed || docked
+			? { side: "left", x: 18, y: 16 }
+			: { side: "left", x: 8, y: 8 };
+	if (right === "custom")
+		return framed
+			? { side: "right", x: 16, y: 16 }
+			: { side: "right", x: 8, y: 8 };
+	return null;
+}
+
+/** 控件从窗口侧边量起一共占多宽、从上缘量起占多高；这一侧没有控件时为 null。 */
+function useCorner(side: ChromeSide): { edge: number; top: number } | null {
+	const v = useWindowChrome();
+	const sides = useChromeSides();
+	const at = useControlsAt();
+	if (!v) return null;
+	if (side === "left" && sides.left === "native")
+		return { edge: v.chrome.inset.left, top: v.chrome.inset.top };
+	if (at?.side !== side) return null;
+	const n = v.chrome.buttons.length;
+	return {
+		edge: at.x + n * BUTTON + (n - 1) * BUTTON_GAP + CLEAR,
+		top: at.y + BUTTON,
+	};
+}
+
+/**
+ * 整个窗口唯一的一组自绘按钮（macOS 全屏时是自绘红绿灯）；全屏、原生控件与不在桌面壳里时为空。
+ * 挂在 body 下并带 `OVER_MODAL`：弹窗开着时背后整页 `inert`，窗口仍要能最小化、关闭。
+ */
+export function WindowControls(): ReactNode {
 	const { t } = useTranslation();
 	const v = useWindowChrome();
-	if (!v || v.flags.fullscreen || v.chrome.controls !== `custom-${side}`)
-		return null;
+	const at = useControlsAt();
+	if (!v) return null;
+	if (v.flags.fullscreen) return <FullscreenLights />;
+	if (!at) return null;
 	const { maximized, focused } = v.flags;
-	return (
+	return createPortal(
 		<div
-			data-window-controls={side}
+			id="window-controls"
+			{...{ [OVER_MODAL]: "" }}
+			data-window-controls={at.side}
 			data-focused={focused ? "" : undefined}
-			className={`flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ${focused ? "" : "opacity-50 hover:opacity-100"} ${className}`}
+			className={`fixed z-[55] flex items-center gap-0.5 transition-opacity duration-150 ${focused ? "" : "opacity-50 hover:opacity-100"}`}
+			style={{ top: at.y, [at.side]: at.x }}
 		>
 			{v.chrome.buttons.map((b) => {
 				const label =
@@ -110,7 +159,8 @@ export function WindowControls({
 					</button>
 				);
 			})}
-		</div>
+		</div>,
+		document.body,
 	);
 }
 
@@ -167,16 +217,24 @@ const LAYOUT_TRANSITION =
 /** 一次布局过渡开始后逐帧跟多久（ms）：侧栏 / 面板开合是 260ms，留足余量；transitionend 时会再算一次。 */
 const FOLLOW_MS = 600;
 
-/** 按页头（`el` 的父元素）此刻的布局位置写让位宽度；页头不在顶部标题行里时不让位。 */
-function placeLead(el: HTMLElement, inset: { left: number; top: number }) {
+/** 按页头（`el` 的父元素）此刻的布局位置写让位宽度；页头不在顶部标题行里、或离控件那一角够远时不让位。 */
+function placeGap(
+	el: HTMLElement,
+	side: ChromeSide,
+	corner: { edge: number; top: number },
+) {
 	const host = el.parentElement;
 	if (!host) return;
-	const pad = Number.parseFloat(getComputedStyle(host).paddingLeft) || 0;
+	const css = getComputedStyle(host);
 	const [x, y] = layoutPos(host);
+	const start = x + host.clientLeft;
+	const free =
+		side === "left"
+			? start + (Number.parseFloat(css.paddingLeft) || 0)
+			: window.innerWidth -
+				(start + host.clientWidth - (Number.parseFloat(css.paddingRight) || 0));
 	const width =
-		y < inset.top
-			? Math.max(0, Math.round(inset.left - (x + host.clientLeft + pad)))
-			: 0;
+		y < corner.top ? Math.max(0, Math.round(corner.edge - free)) : 0;
 	const px = `${width}px`;
 	const display = width > 0 ? "" : "none";
 	if (el.style.width !== px) el.style.width = px;
@@ -184,24 +242,32 @@ function placeLead(el: HTMLElement, inset: { left: number; top: number }) {
 }
 
 /**
- * 红绿灯让位：宽度 = inset.left − 所在页头内容区左缘在窗口里的横坐标；不需要让位时（页头在红绿灯右边，或不在顶部标题行里）
+ * 给控件让位：宽度 = 控件占到的位置 − 所在页头内容区那一侧离窗口边的距离；不需要让位时（页头离那一角够远，或不在顶部标题行里）
  * 不显示，也不占页头的 gap。侧栏 / 面板开合时页头跟着卡片滑动，过渡期间逐帧重算并直接写到元素上（不经 React 重渲染）：
- * 页头内容始终停在红绿灯右侧，不会先滑到红绿灯底下、过渡结束时再跳过去。量的是页头（父元素），不是让位块自己——它隐藏时量不到位置。
+ * 页头内容始终停在控件旁边，不会先滑到控件底下、过渡结束时再跳过去。量的是页头（父元素），不是让位块自己——它隐藏时量不到位置。
  * 过渡事件不是唯一触发：减少动效时过渡时长为 0，一个过渡事件都没有，所以 `layout`（侧栏 / 面板状态与 `show`）每次提交后
  * 也在 layout effect 里同步重算一次，绘制前就落位。
  */
-function useLightsLead(
+function useGapWidth(
 	ref: { current: HTMLElement | null },
-	inset: { left: number; top: number },
-	active: boolean,
-	layout: string,
+	side: ChromeSide,
+	corner: { edge: number; top: number } | null,
+	show: boolean,
 ): void {
-	const { left, top } = inset;
+	const active = corner !== null;
+	const edge = corner?.edge ?? 0;
+	const top = corner?.top ?? 0;
+	// 会挪动页头的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最靠边的表面
+	const layout = useUi((s) =>
+		active
+			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${s.botSideOpen}|${show}`
+			: "",
+	);
 	// 过渡跟随：transitionrun 起逐帧重算，resize / transitionend / transitioncancel 各算一次
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!active || !el) return;
-		const apply = () => placeLead(el, { left, top });
+		const apply = () => placeGap(el, side, { edge, top });
 		let raf = 0;
 		let until = 0;
 		const tick = () => {
@@ -242,49 +308,61 @@ function useLightsLead(
 			for (const type of events)
 				document.removeEventListener(type, follow, true);
 		};
-	}, [ref, left, top, active]);
+	}, [ref, side, edge, top, active]);
 	// 每次布局状态提交后同步落位（含挂载）：没有过渡（减少动效）时这是唯一的触发
 	// biome-ignore lint/correctness/useExhaustiveDependencies: layout 变化 = 页头可能已挪位，需要重新量
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (active && el) placeLead(el, { left, top });
-	}, [ref, left, top, active, layout]);
+		if (active && el) placeGap(el, side, { edge, top });
+	}, [ref, side, edge, top, active, layout]);
 }
 
 /**
- * 页头最左端：原生红绿灯 → 让出到 `inset.left` 的空白（按页头在窗口里的横坐标算，见 `useLightsLead`），页头总是挂着它，
- * 用不着时自己隐藏——侧栏开合途中页头从红绿灯底下滑过时也能一路让开；左侧自绘 → `show`（页头此刻是最左侧表面）时放按钮组。
- * 页头本身是拖动区，这块空白也能拖。
+ * 页头最左端给左上角控件留的空白（宽度见 `useGapWidth`）。原生红绿灯时总是挂着，用不着时自己隐藏——侧栏开合途中页头从
+ * 红绿灯底下滑过时也能一路让开；左侧自绘按钮在 `show`（页头此刻是最左侧表面）时才放。页头本身是拖动区，这块空白也能拖。
  */
 export function ChromeLead({ show }: { show: boolean }): ReactNode {
-	const v = useWindowChrome();
-	const ref = useRef<HTMLSpanElement>(null);
-	// 全屏时壳藏起原生红绿灯、页面在原位置自绘（指针移上去才出现），页头照样让位，红绿灯不会盖住页头的按钮
-	const native =
-		!!v &&
-		v.chrome.controls === "native-left" &&
-		(!v.flags.fullscreen || v.chrome.fullscreenLights);
-	// 会挪动页头横坐标的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最左侧表面
-	const layout = useUi((s) =>
-		native
-			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${show}`
-			: "",
-	);
-	useLightsLead(ref, v?.chrome.inset ?? { left: 0, top: 0 }, native, layout);
-	if (!v) return null;
-	if (native)
-		return (
-			<span
-				ref={ref}
-				aria-hidden
-				data-chrome-lead="native"
-				className="shrink-0"
-			/>
-		);
-	return show ? <WindowControls side="left" className="mr-1" /> : null;
+	useLayoutEffect(() => {
+		setHeaders(headers + 1);
+		return () => setHeaders(headers - 1);
+	}, []);
+	return <LeadGap show={show} />;
 }
 
-/** 侧栏顶部的标题行：只给左侧自绘按钮（Linux 左侧布局，三个 32px 按钮与品牌行排不进 256px 宽的一行），整行可拖动。 */
+// 此刻挂着的页头数（每个页头左端都有一个 ChromeLead）：为 0 时外壳补标题行
+let headers = 0;
+const headerSubs = new Set<() => void>();
+function setHeaders(n: number) {
+	headers = n;
+	for (const cb of [...headerSubs]) cb();
+}
+function subscribeHeaders(cb: () => void): () => void {
+	headerSubs.add(cb);
+	return () => headerSubs.delete(cb);
+}
+
+function LeadGap({ show }: { show: boolean }): ReactNode {
+	const ref = useRef<HTMLSpanElement>(null);
+	const { left } = useChromeSides();
+	const corner = useCorner("left");
+	const on = left === "native" || (left === "custom" && show);
+	useGapWidth(ref, "left", on ? corner : null, show);
+	return on ? (
+		<span ref={ref} aria-hidden data-chrome-lead={left} className="shrink-0" />
+	) : null;
+}
+
+/** 页头最右端给右上角自绘按钮留的空白：最右侧表面的页头放一个，控件不在右边时为空。 */
+export function ChromeTail(): ReactNode {
+	const ref = useRef<HTMLSpanElement>(null);
+	const corner = useCorner("right");
+	useGapWidth(ref, "right", corner, true);
+	return corner ? (
+		<span ref={ref} aria-hidden data-chrome-tail="" className="shrink-0" />
+	) : null;
+}
+
+/** 侧栏顶部的标题行：只给左侧自绘按钮让位（Linux 左侧布局，三个 32px 按钮与品牌行排不进 256px 宽的一行），整行可拖动。 */
 export function SidebarChromeRow(): ReactNode {
 	const { left } = useChromeSides();
 	if (left !== "custom") return null;
@@ -292,10 +370,9 @@ export function SidebarChromeRow(): ReactNode {
 		<div
 			data-window-drag=""
 			data-chrome-row="sidebar"
-			className="flex h-12 shrink-0 items-center pl-2.5"
-		>
-			<WindowControls side="left" />
-		</div>
+			data-chrome-lead="custom"
+			className="h-12 shrink-0"
+		/>
 	);
 }
 
@@ -435,20 +512,36 @@ function useWordmarkFits(
 	return fits;
 }
 
-/** 没有页头的整页卡片（登录 / 配对 / 连接页、加载中）：贴顶一条透明标题行，整条可拖动，两端放自绘按钮；全屏时只剩自绘红绿灯。 */
+/** 主区顶边的标题行：页面自己没有页头时才出现，否则为空（见 `ChromeLead`）。放在 `<main>` 最前面，不占高度。 */
+export function ShellChromeBar(): ReactNode {
+	const bare = useSyncExternalStore(
+		subscribeHeaders,
+		() => headers === 0,
+		() => false,
+	);
+	return bare ? (
+		<div className="relative z-20 h-0 shrink-0">
+			<ChromeBar />
+		</div>
+	) : null;
+}
+
+/**
+ * 没有页头的整页（登录 / 配对 / 连接页、加载中）：贴着所在表面的顶边一条透明标题行，整条可拖动，给控件留出位置。
+ * 父元素要是定位元素。
+ */
 export function ChromeBar(): ReactNode {
 	const v = useWindowChrome();
-	if (!v || v.chrome.controls === "none") return null;
-	if (v.flags.fullscreen) return <FullscreenLights />;
+	if (!v || v.flags.fullscreen) return null;
 	return (
 		<div
 			data-window-drag=""
 			data-chrome-row="bar"
 			className="absolute inset-x-0 top-0 z-10 flex h-12 items-center px-2"
 		>
-			<WindowControls side="left" />
+			<LeadGap show />
 			<span className="min-w-0 flex-1" />
-			<WindowControls side="right" />
+			<ChromeTail />
 		</div>
 	);
 }

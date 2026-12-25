@@ -9,10 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { api, type Project, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../../components/layout/WindowControls";
 import { useAsync } from "../../components/settings/useAsync";
 import { Callout, ProjectBadge, Sheet } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -190,7 +187,7 @@ export function ProjectShell({
 				<Breadcrumb project={project} crumbs={crumbs} />
 				<span className="min-w-0 flex-1" />
 				{actions}
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			<div
 				className={`min-h-0 flex-1 p-3 pb-safe sm:p-5 ${fill ? "overflow-hidden" : "overflow-y-auto"}`}

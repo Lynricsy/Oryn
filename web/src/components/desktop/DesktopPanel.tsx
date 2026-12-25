@@ -44,6 +44,7 @@
  * 里那一项的桌面镜像，控制状态、浏览器、Profile、应用与窗口都只作用于这块屏，请求带 `screen`。非 main 屏不等 `displayReady`
  * 就连接（连接会唤醒 park 的屏），没就绪时舞台显示「正在启动这块屏」，绝不显示别的屏；换屏即重建会话。
  */
+
 import type { TFunction } from "i18next";
 import {
 	type ReactNode,
@@ -78,6 +79,7 @@ import {
 import { useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout, StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -1227,8 +1229,10 @@ function DesktopView({
 				<div
 					role="toolbar"
 					aria-label={t("deskPanel.toolbar")}
+					data-window-drag=""
 					className="flex h-12 shrink-0 items-center gap-1 border-border border-b px-1.5"
 				>
+					<ChromeLead show />
 					<IconButton
 						data-testid="desktop-back"
 						icon="back"
@@ -1296,6 +1300,7 @@ function DesktopView({
 						onClick={() => setSheet("more")}
 					/>
 					{viewMenu}
+					<ChromeTail />
 				</div>
 				{notes}
 				<div className="relative min-h-0 flex-1">

@@ -36,7 +36,7 @@ import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
-import { WindowControls } from "../layout/WindowControls";
+import { ChromeTail } from "../layout/WindowControls";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { revealInProcess } from "../transcript/process-view";
 import type { RevealTarget } from "../transcript/reveal";
@@ -176,7 +176,7 @@ function SideHeader({
 					<IconButton icon="more" label={t("botSide.more")} {...p} />
 				)}
 			/>
-			{column && <WindowControls side="right" className="-mr-1" />}
+			{column && <ChromeTail />}
 		</div>
 	);
 }

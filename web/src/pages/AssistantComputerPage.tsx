@@ -40,10 +40,7 @@ import {
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import {
 	InfoBlock,
 	InfoTag,
@@ -734,7 +731,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 						/>
 					</div>
 				)}
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 			{bp === "compact" && tabs && (
 				<div className="flex shrink-0 border-border border-b px-3 py-1.5">

@@ -9,6 +9,7 @@
  * - 复制图片到剪贴板（PNG）、下载原图；
  * - 严格安全边界：仅经 `<img>` 渲染，不导航不新开文档窗口；完整接入 `pushModal` 栈、Tab 焦点圈定与 Esc 关闭。
  */
+
 import {
 	type HTMLAttributeReferrerPolicy,
 	type MouseEvent,
@@ -32,6 +33,7 @@ import {
 import { isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { motionAllowed } from "../../lib/motion";
 import { showToast } from "../../state/toasts";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./primitives";
 
@@ -620,11 +622,13 @@ export function ImageLightbox({
 			>
 				{/* 顶部浮层：计数器、文件名/尺寸、复制/下载/关闭 */}
 				<header
-					className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-200 sm:px-5 ${
+					data-window-drag=""
+					className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-200 sm:px-5 ${
 						hudVisible ? "opacity-100" : "opacity-0"
 					}`}
 				>
-					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-[#12151c]/75 px-3 py-1.5 text-white shadow-lg backdrop-blur-md">
+					<ChromeLead show />
+					<div className="pointer-events-auto mr-auto flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-[#12151c]/75 px-3 py-1.5 text-white shadow-lg backdrop-blur-md">
 						{count > 1 && (
 							<span className="shrink-0 rounded-md bg-white/12 px-1.5 py-0.5 font-mono font-medium text-white/90 text-xs tabular-nums">
 								{t("image.lightbox.counter", {
@@ -672,6 +676,7 @@ export function ImageLightbox({
 						<span aria-hidden className="mx-0.5 h-4 w-px bg-white/15" />
 						<DockBtn icon="close" label={t("common.close")} onClick={onClose} />
 					</div>
+					<ChromeTail />
 				</header>
 
 				{/* 中央可交互画布舞台 */}

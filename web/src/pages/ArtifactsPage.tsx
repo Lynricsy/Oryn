@@ -53,10 +53,7 @@ import {
 	daysLeft,
 	KEEP_DELETED_DAYS,
 } from "../components/artifacts/viewer-states";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { Callout, Sheet } from "../components/ui/data";
 import { Icon, type IconName } from "../components/ui/icons";
 import { Popover, PopoverLabel } from "../components/ui/PickerPopover";
@@ -156,7 +153,7 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 					<span className="truncate">{t("artifacts.title")}</span>
 				)}
 			</h1>
-			<WindowControls side="right" className="-mr-1" />
+			<ChromeTail />
 		</header>
 	);
 }

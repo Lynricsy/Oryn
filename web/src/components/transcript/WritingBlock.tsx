@@ -6,6 +6,7 @@
  * - 用户改稿存在 orynd（`threads/{id}/drafts`），显示时优先于 agent 原稿；下一条用户消息由 orynd 附给 agent。
  * 本文件不 import Tiptap（只有类型），编辑器的代码只在真的出现可编辑写作块时下载。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
 import {
@@ -37,6 +38,7 @@ import { isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { openShareSheet } from "../../lib/share-sheet";
 import { flushDraftSaves, resetDraft } from "../../state/draft-saves";
 import { showToast } from "../../state/toasts";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Markdown } from "../markdown/Markdown";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -492,7 +494,8 @@ function FullscreenLayer({
 				data-testid="writing-block-full"
 				className="wb-full"
 			>
-				<div className="wb-full-head">
+				<div data-window-drag="" className="wb-full-head">
+					<ChromeLead show />
 					<div className="wb-title min-w-0 flex-1">{title}</div>
 					<IconButton
 						icon={copied ? "check" : "copy"}
@@ -509,6 +512,7 @@ function FullscreenLayer({
 						size={15}
 						onClick={onClose}
 					/>
+					<ChromeTail />
 				</div>
 				<div className="wb-full-scroll">
 					<div className="wb wb-full-card">{children}</div>

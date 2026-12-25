@@ -8,10 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useProvidersOverview } from "../api/queries";
 import { useStatsMeta } from "../api/stats-queries";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import {
 	OrbDistributionBar,
 	ProviderCard,
@@ -278,7 +275,7 @@ export function ProvidersOverviewPage(): ReactNode {
 						{t("providers.overview.manage")}
 					</Button>
 				)}
-				<WindowControls side="right" className="-mr-1" />
+				<ChromeTail />
 			</header>
 
 			<div

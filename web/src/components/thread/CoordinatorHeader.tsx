@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
 import { uiStore, useUi } from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { IconButton } from "../ui/primitives";
 
 export function CoordinatorHeader({
@@ -53,7 +53,7 @@ export function CoordinatorHeader({
 			)}
 			<div className="flex min-w-0 flex-1 items-center gap-1.5">{title}</div>
 			{actions}
-			{layout.chromeRight && <WindowControls side="right" className="ml-1" />}
+			{layout.chromeRight && <ChromeTail />}
 		</header>
 	);
 }

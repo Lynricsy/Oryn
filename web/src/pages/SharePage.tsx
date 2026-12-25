@@ -18,6 +18,11 @@ import { useParams } from "react-router";
 import type { Entry } from "../api/client";
 import { identityKeys } from "../api/identity-queries";
 import { qk } from "../api/queries";
+import {
+	ChromeBar,
+	ChromeLead,
+	ChromeTail,
+} from "../components/layout/WindowControls";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import {
 	TranscriptContext,
@@ -231,6 +236,7 @@ function Gone(): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<Frame>
+			<ChromeBar />
 			<div className="flex flex-1 items-center justify-center">
 				<EmptyState icon="link" title={t("share.page.gone")}>
 					{t("share.page.goneHint")}
@@ -255,12 +261,16 @@ function ShareHeader({
 	const card = parseTitleCard(title);
 	const text = card.text || t("thread.untitled");
 	return (
-		<header className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4">
+		<header
+			data-window-drag=""
+			className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4"
+		>
 			<div aria-hidden className="veil" style={{ height: HEADER_VEIL }}>
 				<i />
 				<i />
 				<i />
 			</div>
+			<ChromeLead show />
 			<BrandMark size={18} />
 			{card.icon && <TitleGlyph icon={card.icon} size={18} />}
 			<h1
@@ -300,6 +310,7 @@ function ShareHeader({
 				<Icon name="fileText" size={13} aria-hidden />
 				{t("share.page.markdown")}
 			</a>
+			<ChromeTail />
 		</header>
 	);
 }
@@ -705,6 +716,7 @@ export function SharePage(): ReactNode {
 	if (q.error && !share)
 		return (
 			<Frame>
+				<ChromeBar />
 				<div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
 					<ActionError step="shareLoad" error={q.error} />
 					<Button size="sm" onClick={() => void q.refetch()}>
@@ -716,6 +728,7 @@ export function SharePage(): ReactNode {
 	if (!share)
 		return (
 			<Frame>
+				<ChromeBar />
 				<TranscriptSkeleton />
 			</Frame>
 		);

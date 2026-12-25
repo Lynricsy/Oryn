@@ -44,7 +44,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
 import { PrChip, prRepoLabel } from "../github/PrChip";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -898,7 +898,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					/>
 				</>
 			)}
-			{chromeRight && <WindowControls side="right" className="ml-1" />}
+			{chromeRight && <ChromeTail />}
 			{archiveDialog}
 		</header>
 	);
