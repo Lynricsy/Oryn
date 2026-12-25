@@ -6,7 +6,7 @@
  */
 import {
 	type ConfirmationOutcome,
-	parseOrynMessage,
+	parseAutoMessage,
 } from "../../lib/oryn-message";
 import { POST_RECAP_TOOL } from "../../lib/recap";
 import type { JsonRecord } from "../../state/message-builder";
@@ -248,8 +248,7 @@ function itemEvents(
 	tools: MainlineTools | undefined,
 ): MainlineEvent[] {
 	if (it.kind === "message" && it.message.role === "user") {
-		const text = autoText(it);
-		const msg = text === null ? null : parseOrynMessage(text);
+		const msg = parseAutoMessage(it.message, textOfContent(it.message.content));
 		const h = msg?.header;
 		if (h?.kind === "report")
 			return [
@@ -343,17 +342,12 @@ export function activityEvents(
 	return out;
 }
 
-/** 自动消息的正文；不是自动消息（含别的 agent 经 irc 发来的消息）时为 null。 */
-function autoText(it: TranscriptItem): string | null {
-	if (it.kind !== "message" || it.message.role !== "user") return null;
-	if (isRecord(it.message.parentIrc)) return null;
-	const text = textOfContent(it.message.content);
-	return parseOrynMessage(text) ? text : null;
-}
-
-/** 是否自动消息：控制面代发、不是主人亲手输入的 user 消息（转录里铺满正文列、不放用户头像）。 */
+/** 是否自动消息：不是主人说的 user 消息（转录里是铺满正文列的卡片、不放用户头像）。 */
 export function isAutoMessage(it: TranscriptItem): boolean {
-	return autoText(it) !== null;
+	return (
+		it.kind === "message" &&
+		parseAutoMessage(it.message, textOfContent(it.message.content)) !== null
+	);
 }
 
 /** 助手消息里第一个 `stay_silent` 调用的理由；没有调用时为 undefined。 */

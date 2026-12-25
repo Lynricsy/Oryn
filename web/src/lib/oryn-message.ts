@@ -29,6 +29,14 @@
  *   [Oryn daily recap <runId> · automatic] <windowStart>–<windowEnd> (<tz>)   每日回顾的素材（M54，`internal/recap`），
  *   时间窗是 RFC3339，正文是不带 thread 属性的包裹（素材 JSON）
  *   [Oryn daily recap paused · automatic] <一句英文说明>   连续 5 次送达都没被看，回顾自动暂停（M54）
+ *   [Oryn gate · automatic] The owner approved|denied <target> (<id>)… / The confirmation card for <target> (<id>)…   守门人（`gate.go`）
+ *   [Oryn gate stop · automatic] / [Oryn self-check · automatic] / [Oryn recovery · automatic] / [Oryn watchdog · automatic] <说明>
+ *   [Oryn room <name> (<shortId>) · <触发者> — messages from the room, not typed to you by the owner]   房间投递（M46）
+ *   [Oryn API message via access token <id>]   外部集成经访问令牌发来（`internal/api/external_threads.go`），正文是包裹里的 JSON 字符串
+ *   [Oryn release sentinel on <repo> v<version> — started automatically, …]、
+ *   [Oryn completion reminder <n>/<max> for <repo>#<n> — sent automatically, …]   GitHub 任务（`internal/github`）
+ *   [Oryn research task · <pipeline>]   研究员的任务；[Oryn 设计便签] <说明>   画布便签（`internal/artifacts/notes.go`）
+ *   [Oryn] <说明>   环境通知（资源提醒、桌面接管、浏览器审批、换配置、放回代码）：没有机器格式，只认 `NOTICES` 里的固定句式
  *   <untrusted-thread-content thread="<threadId>">
  *   {"title":"…","outcome":"completed|aborted|error|unknown|needs_input","reply":"…","error":"…","question":"…"}
  *   </untrusted-thread-content>
@@ -37,11 +45,15 @@
  * 标题由 agent 控制，不进首行（M9 审查 M1 / M3）：assistant / thread 两种来源的名称恒为空串、报告首行没有标题，
  * 显示时按线程 id 取索引里的当前标题。旧转录兼容：报告首行带 `"<title>"`、包裹里是纯文本回复
  * （其中的 `</untrusted-thread-content` 被转义成 `<\/untrusted-thread-content`），两种都能解析。
- * coord 的 `quote` 把名称里的 `"` 换成 `'`，所以名称里不会出现 `"`。认不出的首行返回 `kind: "unknown"`，
- * 调用方退回原文显示；报告的包裹解析失败时 `report` 为空，正文按原文显示，不吞内容。
+ * coord 的 `quote` 把名称里的 `"` 换成 `'`，所以名称里不会出现 `"`。来源认得、格式认不出的首行返回 `kind: "unknown"`，
+ * 用通用的系统消息卡显示原文；报告的包裹解析失败时 `report` 为空，正文按原文显示，不吞内容。
+ * 控制面代发的消息在 Core 里与主人的消息没有区别，只能看文字；别的 agent 写的有 `parentIrc` / `attribution` / `synthetic`
+ * 标记，见 `parseAutoMessage`。
  */
 import type { TFunction } from "i18next";
 import type { Thread } from "../api/client";
+import type { JsonRecord } from "../state/message-builder";
+import { isRecord } from "../tool-render/util";
 import { formatInZone } from "./recap";
 import { parseTitleCard } from "./title";
 
@@ -101,7 +113,65 @@ export type OrynHeader =
 	| { kind: "recap"; runId: string; start: number; end: number; tz: string }
 	/** 每日回顾连续没被看、已自动暂停（M54） */
 	| { kind: "recapPaused" }
+	/** 守门人卡的结果（M42）：`target` 是要做的动作，`error` 只在 `failed` 时有 */
+	| { kind: "gate"; target: string; outcome: GateOutcome; error?: string }
+	/** 守门人在一回合里拦下太多动作，中止了回合 */
+	| { kind: "gateStop" }
+	/** 给 Bot 的承诺 / 收尾核查 */
+	| { kind: "selfCheck" }
+	/** 控制面重启打断了协调对话的工具调用 */
+	| { kind: "recovery" }
+	/** 协调对话长时间没有进展，被中止 */
+	| { kind: "watchdog" }
+	/** Bot 房间里的新消息（M46）：`trigger` 是唤醒它的发言者 */
+	| { kind: "room"; name: string; trigger: string }
+	/** 外部集成经访问令牌发来的消息 */
+	| { kind: "api" }
+	/** 发布检查没过（GitHub） */
+	| { kind: "release"; repo: string; version: string }
+	/** GitHub 任务还没收尾的提醒 */
+	| {
+			kind: "reminder";
+			repo: string;
+			number: number;
+			nth: number;
+			max: number;
+	  }
+	/** 派给研究员的任务 */
+	| { kind: "researchTask"; pipeline: string }
+	/** 主人在设计画布上留的便签、评论或选定的方案：`title` 是设计稿标题，`did` 是做了什么 */
+	| { kind: "notes"; title?: string; did?: string }
+	/** `[Oryn] ` 开头的环境通知 */
+	| { kind: "notice"; topic: NoticeTopic }
+	/** 别的 agent 经 irc 发来的话 */
+	| { kind: "agent"; name: string }
+	/** 派出子 agent 的任务，或 agent 写的别的消息 */
+	| { kind: "task" }
+	/** omp 自动注入的消息（自动继续等） */
+	| { kind: "injected" }
+	/** 看得出是系统消息、格式认不出 */
 	| { kind: "unknown" };
+
+export type GateOutcome =
+	| "approved"
+	| "failed"
+	| "denied"
+	| "expired"
+	| "unshown";
+
+/** 环境通知的事由。 */
+export type NoticeTopic =
+	| "pressure"
+	| "deskTaken"
+	| "deskReleased"
+	| "deskAutoReleased"
+	| "relayApproved"
+	| "relayDenied"
+	| "resizeDone"
+	| "resizeSwapping"
+	| "resizeDeclined"
+	| "resizeFailed"
+	| "codeRestored";
 
 /** 确认卡的结局；`authorized` 是 MCP 授权卡在主人授权完成后自行收起。 */
 export type ConfirmationOutcome =
@@ -216,6 +286,73 @@ const ITEM_RE =
 const RECAP_PAUSED_RE = /^\[Oryn daily recap paused · automatic\]/;
 const RECAP_RE =
 	/^\[Oryn daily recap (\S+) · automatic\] (\S+?)\s*[–—]\s*(\S+) \(([^()]*)\)$/;
+const GATE_RE =
+	/^\[Oryn gate · automatic\] The (?:owner (approved|denied)|confirmation card for) (.+?) \(([^()\s]+)\)(.*)$/;
+const GATE_FAILED_RE = /^ but it failed: ([a-z_]+)\./;
+const SYSTEM_RE =
+	/^\[Oryn (gate stop|self-check|recovery|watchdog) · automatic\] /;
+const SYSTEM_KIND = {
+	"gate stop": "gateStop",
+	"self-check": "selfCheck",
+	recovery: "recovery",
+	watchdog: "watchdog",
+} as const;
+const ROOM_RE =
+	/^\[Oryn room (.+) \(([^()\s]+)\) · (.+) — messages from the room, not typed to you by the owner\]$/;
+const API_RE = /^\[Oryn API message via access token \S+\]$/;
+const RELEASE_RE =
+	/^\[Oryn release sentinel on (\S+) v(\S+) — started automatically, not typed by the owner\]$/;
+const REMINDER_RE =
+	/^\[Oryn completion reminder (\d+)\/(\d+) for ([\w.-]*\/?[\w.-]*)#(\d+) — sent automatically, not typed by the owner\]$/;
+const RESEARCH_TASK_RE = /^\[Oryn research task · ([a-z]+)\]$/;
+const NOTES_HEAD = "[Oryn 设计便签]";
+const NOTES_RE =
+	/^\[Oryn 设计便签\] 用户在设计稿 \S+?（(.*)）上(.+?)。调用 design_notes /;
+
+/**
+ * 系统写得出来的首行：格式细节对不上时仍按系统消息显示（`unknown`）。只写 `[Oryn` 开头不算，主人自己也可能这样打字。
+ */
+const KNOWN_HEAD_RE =
+	/^\[Oryn (?:scheduled run |message from |thread report|GitHub (?:event|trigger) |question oqs_)|^\[Oryn [^\]]+(?: · automatic\]|not typed (?:to you )?by the owner\]| · started by owner\])/;
+
+const NOTICE_HEAD = "[Oryn] ";
+/** 环境通知的固定句式，原文在 `internal/orbdrt`、`internal/browserrelay`、`internal/threads/resize.go`、`internal/keep/code.go`。 */
+const NOTICES: readonly (readonly [NoticeTopic, RegExp])[] = [
+	[
+		"pressure",
+		/^这台 orb 的资源持续紧张：[\s\S]*这是自动提醒，继续手头的工作，不需要回复。$/,
+	],
+	[
+		"deskTaken",
+		/^用户接管了桌面（Desktop 面板）。在用户交还之前不要操作桌面：/,
+	],
+	[
+		"deskReleased",
+		/^用户交还了桌面控制，可以继续操作桌面。用户可能改动过页面，/,
+	],
+	[
+		"deskAutoReleased",
+		/^用户的桌面接管因长时间无操作或观看者全部断开而自动结束，/,
+	],
+	[
+		"relayApproved",
+		/^用户已在 Chrome 扩展中批准你的本机浏览器操作请求（[\s\S]*）。现在可以重试该操作。$/,
+	],
+	[
+		"relayDenied",
+		/^用户在 Chrome 扩展中拒绝了你的本机浏览器操作请求（[\s\S]*）。请不要重复同一请求，/,
+	],
+	["resizeDone", /^主人同意了，这台 orb 已换成 \S+，进程没有重启。/],
+	["resizeDone", /^主人同意了换成 \S+，已在换环境之前的 orb 上生效。/],
+	["resizeSwapping", /^主人同意把这台 orb 换成 \S+。这需要换一台机器：/],
+	["resizeDeclined", /^主人没有同意把这台 orb 换成 \S+。继续使用现在的配置：/],
+	["resizeFailed", /^主人同意了换成 \S+，但没有换成，配置没有变：/],
+	["resizeFailed", /^环境已经更换，主人对换成 \S+ 的批准没有生效，/],
+	[
+		"codeRestored",
+		/^The user put code that was not pushed back into this environment\.\n- /,
+	],
+];
 
 /** 确认卡结果首行的结局段 → 结局。 */
 function confirmationOutcome(text: string): ConfirmationOutcome {
@@ -339,6 +476,50 @@ export function parseOrynHeader(line: string): OrynHeader {
 				end,
 				tz: rc[4] ?? "",
 			};
+	}
+	const gt2 = GATE_RE.exec(line);
+	if (gt2) {
+		const tail = gt2[4] ?? "";
+		const failed = GATE_FAILED_RE.exec(tail);
+		return {
+			kind: "gate",
+			target: gt2[2] ?? "",
+			outcome:
+				gt2[1] === "denied"
+					? "denied"
+					: gt2[1] === "approved"
+						? failed
+							? "failed"
+							: "approved"
+						: tail.startsWith(" expired")
+							? "expired"
+							: "unshown",
+			...(failed ? { error: failed[1] ?? "" } : {}),
+		};
+	}
+	const sy = SYSTEM_RE.exec(line);
+	if (sy) return { kind: SYSTEM_KIND[sy[1] as keyof typeof SYSTEM_KIND] };
+	const rm = ROOM_RE.exec(line);
+	if (rm) return { kind: "room", name: rm[1] ?? "", trigger: rm[3] ?? "" };
+	if (API_RE.test(line)) return { kind: "api" };
+	const rl = RELEASE_RE.exec(line);
+	if (rl) return { kind: "release", repo: rl[1] ?? "", version: rl[2] ?? "" };
+	const rd = REMINDER_RE.exec(line);
+	if (rd)
+		return {
+			kind: "reminder",
+			nth: Number(rd[1]),
+			max: Number(rd[2]),
+			repo: rd[3] ?? "",
+			number: Number(rd[4]),
+		};
+	const rt = RESEARCH_TASK_RE.exec(line);
+	if (rt) return { kind: "researchTask", pipeline: rt[1] ?? "" };
+	if (line.startsWith(NOTES_HEAD)) {
+		const n = NOTES_RE.exec(line);
+		return n
+			? { kind: "notes", title: n[1] ?? "", did: n[2] ?? "" }
+			: { kind: "notes" };
 	}
 	return { kind: "unknown" };
 }
@@ -498,13 +679,55 @@ function questionBody(rest: string): OrynQuestion | null {
 	}
 }
 
-/** 以 `[Oryn ` 开头的消息拆成首行与正文；不是这种消息时返回 null。 */
+/** 外部集成的消息：包裹里是一个 JSON 字符串，其后是给 agent 的引导语；认不出时返回 null（按原文显示）。 */
+function unwrapApi(rest: string): string | null {
+	const open = "<untrusted-api-content>\n";
+	const end = rest.lastIndexOf("\n</untrusted-api-content>");
+	if (!rest.startsWith(open) || end < open.length) return null;
+	try {
+		const v: unknown = JSON.parse(rest.slice(open.length, end));
+		return typeof v === "string" ? v : null;
+	} catch {
+		return null;
+	}
+}
+
+/** 说明写在首行 `]` 之后的几种：把它并回正文，不丢内容。 */
+const INLINE_BODY: Partial<Record<OrynHeader["kind"], true>> = {
+	gate: true,
+	gateStop: true,
+	selfCheck: true,
+	recovery: true,
+	watchdog: true,
+	notes: true,
+	recapPaused: true,
+	unknown: true,
+};
+
+/**
+ * 控制面代发的消息（只看文字）拆成首行与正文；不是时返回 null。首行须是系统写得出来的格式，环境通知（`[Oryn] …`）
+ * 须是固定句式：主人自己以 `[Oryn` 开头打的字不算。
+ */
 export function parseOrynMessage(text: string): OrynMessage | null {
-	if (!text.startsWith("[Oryn ")) return null;
+	if (!text.startsWith("[Oryn")) return null;
+	if (text.startsWith(NOTICE_HEAD)) {
+		const body = text.slice(NOTICE_HEAD.length).trim();
+		const topic = NOTICES.find(([, re]) => re.test(body))?.[0];
+		return topic
+			? { line: NOTICE_HEAD.trim(), header: { kind: "notice", topic }, body }
+			: null;
+	}
 	const nl = text.indexOf("\n");
 	const line = (nl < 0 ? text : text.slice(0, nl)).trim();
 	const rest = nl < 0 ? "" : text.slice(nl + 1);
 	const header = parseOrynHeader(line);
+	if (header.kind === "unknown" && !KNOWN_HEAD_RE.test(line)) return null;
+	if (INLINE_BODY[header.kind]) {
+		const inline = line.slice(line.indexOf("]") + 1).trim();
+		return { line, header, body: `${inline}\n${rest}`.trim() };
+	}
+	if (header.kind === "api")
+		return { line, header, body: unwrapApi(rest) ?? rest.trim() };
 	if (header.kind === "report") {
 		const report = unwrapReport(header.threadId, rest);
 		if (report) return { line, header, body: "", report };
@@ -533,6 +756,33 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 		}
 	}
 	return { line, header, body: rest.replace(/^\n+/, "") };
+}
+
+/**
+ * 一条 user 消息不是主人说的：拆成来源与正文；主人说的返回 null。`text` 是还原后的正文。
+ * 先看消息自带的标记（子 agent 收到的 `parentIrc`、omp 写的 `synthetic` / `attribution: "agent"`），控制面代发的没有标记，
+ * 看文字。
+ */
+export function parseAutoMessage(
+	message: JsonRecord,
+	text: string,
+): OrynMessage | null {
+	if (message.role !== "user") return null;
+	if (isRecord(message.parentIrc)) {
+		const { from, body } = message.parentIrc;
+		return {
+			line: "",
+			header: { kind: "agent", name: String(from ?? "") },
+			body: String(body ?? text),
+		};
+	}
+	const oryn = parseOrynMessage(text);
+	if (oryn) return oryn;
+	if (message.synthetic === true)
+		return { line: "", header: { kind: "injected" }, body: text };
+	if (message.attribution === "agent")
+		return { line: "", header: { kind: "task" }, body: text };
+	return null;
 }
 
 /** 自动消息的语气：转录里的事件卡据此给来源图标方块与描边上色，坏消息一眼可见。 */
@@ -572,11 +822,102 @@ export function orynTone(msg: OrynMessage): OrynTone {
 			)
 				? "err"
 				: "neutral";
+		case "gate":
+			if (h.outcome === "failed") return "err";
+			if (h.outcome === "approved") return "ok";
+			return h.outcome === "denied" ? "neutral" : "warn";
+		case "notice":
+			if (h.topic === "resizeFailed") return "warn";
+			return h.topic === "resizeDone" || h.topic === "relayApproved"
+				? "ok"
+				: "neutral";
+		case "release":
+			return "err";
 		case "resume":
 		case "recapPaused":
+		case "gateStop":
+		case "watchdog":
 			return "warn";
 		default:
 			return "neutral";
+	}
+}
+
+/** 例行的几种：没有要主人看的内容，默认收成一行。 */
+const ROUTINE: Partial<Record<OrynHeader["kind"], true>> = {
+	confirmation: true,
+	question: true,
+	gate: true,
+	notice: true,
+	notes: true,
+	recap: true,
+	recovery: true,
+	reminder: true,
+	selfCheck: true,
+};
+
+/** 自动消息的卡片默认是否展开：例行的收起，但出错或需要留意的仍展开。 */
+export function orynOpen(msg: OrynMessage): boolean {
+	const tone = orynTone(msg);
+	return tone === "err" || tone === "warn" || !ROUTINE[msg.header.kind];
+}
+
+/** 一段正文里第一行有字的内容，去掉 Markdown 记号；开头就是标签或代码块（给 agent 读的数据）时为空。 */
+function firstLine(body: string): string {
+	const line = body.split("\n").find((l) => l.trim() !== "") ?? "";
+	if (/^\s*(?:<|```)/.test(line)) return "";
+	return line
+		.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/, "")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/(\*\*|__|~~|`)/g, "")
+		.trim()
+		.slice(0, 200);
+}
+
+/** 收起后跟在来源后面的一句话摘要；来源标签已经说清楚的返回空串。线程报告的由调用方按索引里的标题写。 */
+export function orynSummary(msg: OrynMessage): string {
+	const h = msg.header;
+	switch (h.kind) {
+		case "question":
+			return firstLine(msg.question?.question ?? "");
+		case "automation":
+			return msg.automation?.map((it) => it.name).join("、") ?? "";
+		case "research":
+			return msg.research?.map((it) => it.title).join("、") ?? "";
+		case "notes":
+			return [h.title, h.did].filter(Boolean).join(" · ");
+		case "notice":
+			switch (h.topic) {
+				case "pressure":
+					return msg.body.slice(msg.body.indexOf("：") + 1, 200);
+				case "relayApproved":
+				case "relayDenied":
+					return /（([\s\S]*)）/.exec(msg.body)?.[1] ?? "";
+				case "codeRestored":
+					return firstLine(msg.body.slice(msg.body.indexOf("\n") + 1));
+				case "deskTaken":
+				case "deskReleased":
+				case "deskAutoReleased":
+					return "";
+				default:
+					return firstLine(msg.body);
+			}
+		// 正文是写给 agent 的指示，来源标签已经说明了是什么事
+		case "confirmation":
+		case "gate":
+		case "gateStop":
+		case "selfCheck":
+		case "recovery":
+		case "watchdog":
+		case "recap":
+		case "recapPaused":
+		case "reminder":
+		case "resume":
+			return "";
+		case "room":
+			return h.trigger;
+		default:
+			return firstLine(msg.body);
 	}
 }
 
@@ -696,7 +1037,37 @@ export function describeOrynHeader(
 			});
 		case "recapPaused":
 			return t("oryn.recapPaused");
+		case "gate":
+			return t(`oryn.gate.${h.outcome}`, {
+				what: h.target,
+				error: h.error ?? "",
+			});
+		case "gateStop":
+		case "selfCheck":
+		case "recovery":
+		case "watchdog":
+		case "api":
+		case "task":
+		case "injected":
+		case "notes":
+			return t(`oryn.${h.kind}`);
+		case "room":
+			return t("oryn.room", { name: h.name });
+		case "release":
+			return t("oryn.release", { repo: h.repo, version: h.version });
+		case "reminder":
+			return t("oryn.reminder", { ...h });
+		case "researchTask":
+			return t("oryn.researchTask", {
+				pipeline: t(`oryn.pipeline.${h.pipeline}`, {
+					defaultValue: h.pipeline,
+				}),
+			});
+		case "notice":
+			return t(`oryn.notice.${h.topic}`);
+		case "agent":
+			return h.name ? t("oryn.agent", { name: h.name }) : t("oryn.task");
 		default:
-			return msg.line;
+			return t("oryn.system");
 	}
 }

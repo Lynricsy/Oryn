@@ -49,12 +49,17 @@ import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
 import {
 	describeOrynHeader,
+	type NoticeTopic,
 	type OrynAutomationItem,
 	type OrynHeader,
+	type OrynMessage,
+	type OrynQuestion,
 	type OrynResearchFinding,
 	type OrynTone,
+	orynOpen,
+	orynSummary,
 	orynTone,
-	parseOrynMessage,
+	parseAutoMessage,
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
@@ -112,9 +117,9 @@ import {
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentElapsed } from "./AgentElapsed";
+import { AutoCard } from "./AutoCard";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { CompactionCard } from "./CompactionLine";
-import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import {
 	BubbleModeContext,
@@ -129,7 +134,6 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { isMediaWork } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { QuestionLine } from "./QuestionLine";
 import { type ModelRetry, modelErrorKind } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
@@ -595,21 +599,52 @@ function MessageMenu({
 }
 
 /** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，崩溃后的自动续跑用重启箭头，从巡视建议开始的用灯泡，其余（agent 发来的消息）用机器人。 */
-const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
+const NOTICE_ICON: Record<NoticeTopic, IconName> = {
+	pressure: "gauge",
+	deskTaken: "monitor",
+	deskReleased: "monitor",
+	deskAutoReleased: "monitor",
+	relayApproved: "browser",
+	relayDenied: "browser",
+	resizeDone: "cpu",
+	resizeSwapping: "cpu",
+	resizeDeclined: "cpu",
+	resizeFailed: "cpu",
+	codeRestored: "code",
+};
+
+/** 按来源的图标；确认、提问、环境通知另按结局或事由选，见 `autoIcon`。 */
+const ORYN_ICON: Record<
+	Exclude<
+		OrynHeader["kind"],
+		"confirmation" | "question" | "gate" | "notice" | "message"
+	>,
+	IconName
+> = {
 	schedule: "clock",
 	report: "list",
-	message: "robot",
 	github: "github",
-	confirmation: "checkCircle",
 	automation: "bell",
 	research: "search",
 	resume: "restart",
 	suggestion: "lightbulb",
-	question: "question",
 	item: "target",
 	recap: "newspaper",
 	recapPaused: "pause",
-	unknown: "robot",
+	gateStop: "shield",
+	selfCheck: "checkSquare",
+	recovery: "restart",
+	watchdog: "timer",
+	room: "chats",
+	api: "globe",
+	release: "tag",
+	reminder: "github",
+	researchTask: "search",
+	notes: "note",
+	agent: "chats",
+	task: "robot",
+	injected: "bolt",
+	unknown: "bell",
 };
 
 /** 运行结果的结局 → 徽标色调；认不出的按中性。 */
@@ -871,21 +906,14 @@ function UserMessage({
 	const { text: withDrafts, attachments } = parseAttachmentBlock(source.text);
 	// orynd 追加的改稿块（用户改过的写作块全文，给 agent 读）不按原文显示，渲染成芯片
 	const { text, drafts: draftEdits } = parseDraftEditsBlock(withDrafts);
-	const irc = isRecord(message.parentIrc) ? message.parentIrc : null;
-	const synthetic = message.synthetic === true;
 	const steer = message.steering === true || message.liveSteered === true;
-	const body = irc ? String(irc.body ?? text) : text;
+	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
-	const receipt = irc || synthetic ? null : parseViewReceipt(text);
-	const shown = receipt?.display ?? body;
-	const oryn = irc || receipt ? null : parseOrynMessage(body);
-	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
-	const sender = useOrynSender(oryn?.header);
-	const label = oryn
-		? describeOrynHeader(oryn, t, i18n.language, () => sender.name)
-		: "";
-	// 用户自己写的消息才能「回到这里编辑」：agent / 定时等发来的消息、IRC 转述、合成消息、视图回执不算
-	const rewindable = !oryn && !irc && !synthetic && !receipt;
+	const receipt = auto ? null : parseViewReceipt(text);
+	const shown =
+		receipt?.display ?? (auto?.header.kind === "agent" ? auto.body : text);
+	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
+	const rewindable = !auto && !receipt;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -925,78 +953,30 @@ function UserMessage({
 			)}
 		</>
 	) : undefined;
-	// 确认卡结果：紧凑的系统行（不论是否以 steer 送达），右键菜单照常可复制原文
-	if (oryn?.header.kind === "confirmation")
-		return (
-			<div ref={ctxRef} className="group/msg flex flex-col">
-				<ConfirmationLine msg={oryn} />
-			</div>
-		);
-	if (oryn?.header.kind === "question")
-		return (
-			<div ref={ctxRef} className="group/msg flex flex-col">
-				<QuestionLine msg={oryn} />
-			</div>
-		);
-	if (oryn)
+	if (auto)
 		return (
 			<div
 				ref={ctxRef}
 				className="group/msg flex flex-col items-start gap-1"
 				data-ask-scope="user"
 			>
-				<AutoMessageCard
-					icon={
-						oryn.header.kind === "message" && oryn.header.from === "thread"
-							? "chats"
-							: ORYN_ICON[oryn.header.kind]
-					}
-					botId={sender.botId}
-					glyph={sender.glyph}
-					href={sender.href}
-					label={label}
-					tone={orynTone(oryn)}
+				<AutoMessage
+					msg={auto}
+					id={at !== undefined ? `at:${at}` : entryId}
 					dim={live}
-					flags={
-						<>
-							{synthetic && (
-								<Badge icon="bolt">{t("transcript.synthetic")}</Badge>
-							)}
-							{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
-							{reaction && <ReactionBadge emoji={reaction} />}
-						</>
+					trailing={reaction && <ReactionBadge emoji={reaction} />}
+					extra={
+						attachments.length > 0 ||
+						draftEdits.length > 0 ||
+						hasImage(message.content) ? (
+							<>
+								<Images content={message.content} attachments={attachments} />
+								<DraftEditChips drafts={draftEdits} />
+								<AttachmentChips attachments={attachments} />
+							</>
+						) : null
 					}
-				>
-					{oryn.report && oryn.header.kind === "report" && (
-						<ThreadReport
-							threadId={oryn.report.threadId}
-							title={oryn.report.title ?? oryn.header.title}
-							state={oryn.header.state}
-							content={oryn.report.content}
-							error={oryn.report.error}
-						/>
-					)}
-					{oryn.automation && <AutomationResults items={oryn.automation} />}
-					{oryn.research && <ResearchFindings items={oryn.research} />}
-					{oryn.body && (
-						<Foldable
-							lines={oryn.body.split("\n").length}
-							testId="oryn-body"
-							toggleClassName="-ml-1.5 pt-1"
-						>
-							<div className={`text-fg ${MD_SIZE}`}>
-								{/* GitHub 的评论用内嵌 HTML 贴图、折叠；其余来源的尖括号是文字 */}
-								<Markdown
-									text={oryn.body}
-									html={oryn.header.kind === "github"}
-								/>
-							</div>
-						</Foldable>
-					)}
-					<Images content={message.content} attachments={attachments} />
-					<DraftEditChips drafts={draftEdits} />
-					<AttachmentChips attachments={attachments} />
-				</AutoMessageCard>
+				/>
 				{menu}
 			</div>
 		);
@@ -1007,21 +987,14 @@ function UserMessage({
 			className="group/msg flex flex-col items-end gap-1"
 			data-ask-scope="user"
 		>
-			{(irc || synthetic || steer || receipt) && (
+			{(steer || receipt) && (
 				<div className="flex max-w-full flex-wrap justify-end gap-1">
 					{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
-					{irc && (
-						<Badge icon="chats">
-							{t("transcript.ircFrom", { from: String(irc.from ?? "") })}
-						</Badge>
-					)}
-					{synthetic && <Badge icon="bolt">{t("transcript.synthetic")}</Badge>}
 					{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
 				</div>
 			)}
-			{!irc && <span className="sr-only">{t("transcript.you")}</span>}
-			{/* 别的 agent 经 irc 发来的消息不是「你」说的，不放用户头像 */}
-			<UserBubble avatar={turnStart && !irc} dim={live} aside={aside}>
+			<span className="sr-only">{t("transcript.you")}</span>
+			<UserBubble avatar={turnStart} dim={live} aside={aside}>
 				{quoted ? (
 					<>
 						<blockquote
@@ -1051,128 +1024,152 @@ function UserMessage({
 	);
 }
 
-/** 事件卡的语气 → 图标方块、外框与页眉分隔线的颜色；好消息只给图标方块上色，不让描边喧宾夺主。 */
-const AUTO_TONE: Record<
-	OrynTone,
-	{ chip: string; card: string; rule: string }
-> = {
-	neutral: {
-		chip: "border-border bg-panel text-muted",
-		card: "border-border",
-		rule: "border-border",
-	},
-	ok: {
-		chip: "border-ok/25 bg-ok/12 text-ok",
-		card: "border-border",
-		rule: "border-border",
-	},
-	warn: {
-		chip: "border-warn/30 bg-warn/15 text-warn-ink",
-		card: "border-warn/40",
-		rule: "border-warn/25",
-	},
-	err: {
-		chip: "border-err/25 bg-err/10 text-err",
-		card: "border-err/35",
-		rule: "border-err/20",
-	},
+function hasImage(content: unknown): boolean {
+	return (
+		Array.isArray(content) &&
+		content.some((b) => isRecord(b) && b.type === "image")
+	);
+}
+
+/** 确认与提问的结果按结局换图标，其余按来源。 */
+const OUTCOME_ICON: Record<OrynTone, IconName> = {
+	ok: "checkCircle",
+	err: "xCircle",
+	warn: "timer",
+	neutral: "xCircle",
 };
 
+function autoIcon(msg: OrynMessage): IconName {
+	const h = msg.header;
+	switch (h.kind) {
+		case "confirmation":
+		case "question":
+		case "gate":
+			return OUTCOME_ICON[orynTone(msg)];
+		case "message":
+			return h.from === "thread" ? "chats" : "robot";
+		case "notice":
+			return NOTICE_ICON[h.topic];
+		default:
+			return ORYN_ICON[h.kind];
+	}
+}
+
 /**
- * 控制面代发的自动消息（GitHub 事件、定时运行、线程报告等）：不是主人说的话，不用靠右的用户气泡与头像，
- * 而是铺满正文列的事件卡。页眉是来源图标方块 + 来源标签，右侧是引导 / 系统注入徽标与「自动投递」；
- * 需要留意的结果（CI 失败、线程出错……，见 `orynTone`）给图标方块与描边上色。
+ * 不是主人说的消息（GitHub 事件、定时运行、线程报告、环境通知、子 agent 的任务等）：不用靠右的用户气泡与头像，
+ * 一律是 `AutoCard`。需要留意的结果（CI 失败、线程出错……，见 `orynTone`）上色；例行的默认收起（`orynOpen`）。
  * 正文按 Markdown 排（GitHub 评审、定时任务的提示词本来就是 Markdown，链接可点），字号与内联提示同档，过长折叠。
  * agent 发来的消息：头像是发起方（Bot 头像，或线程标题卡的图标），头像与来源标签合成一个链接，点开发起方的线程 / Bot 对话。
  */
-function AutoMessageCard({
-	icon,
-	botId,
-	glyph,
-	href,
-	label,
-	tone,
+function AutoMessage({
+	msg,
+	id,
 	dim,
-	flags,
-	children,
+	trailing,
+	extra,
 }: {
-	icon: IconName;
-	/** 发起方是 Bot 时用它的头像代替来源图标 */
-	botId?: string;
-	/** 发起方线程标题卡的图标：没有 Bot 头像时用它代替来源图标 */
-	glyph?: string;
-	/** 发起方的站内地址：有时头像与来源标签可点 */
-	href?: string;
-	label: string;
-	tone: OrynTone;
+	msg: OrynMessage;
+	id?: string;
 	dim: boolean;
-	flags: ReactNode;
-	children: ReactNode;
+	trailing?: ReactNode;
+	/** 正文之后的图片与附件；没有时为 null */
+	extra: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
-	const style = AUTO_TONE[tone];
-	const avatar = botId ? (
-		<span aria-hidden className="inline-flex shrink-0">
-			<AssistantAvatar botId={botId} size={24} shape="circle" />
-		</span>
-	) : glyph ? (
-		<span
-			aria-hidden
-			data-testid="oryn-source-glyph"
-			className="inline-flex shrink-0"
-		>
-			<TitleGlyph icon={glyph} size={24} />
-		</span>
-	) : (
-		<span
-			aria-hidden
-			data-testid="oryn-source-icon"
-			className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
-		>
-			<Icon name={icon} size={13} />
-		</span>
+	const { t, i18n } = useTranslation();
+	const h = msg.header;
+	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
+	const sender = useOrynSender(h);
+	const label = describeOrynHeader(msg, t, i18n.language, () => sender.name);
+	const body = msg.body.trim();
+	const report = msg.report;
+	const reportThread = useIndex((s) =>
+		report ? s.threads[report.threadId] : undefined,
 	);
-	const source = (
-		<span
-			title={label}
-			className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg"
-		>
-			{label}
-		</span>
-	);
+	let summary = orynSummary(msg);
+	if (report && h.kind === "report")
+		summary = [
+			(reportThread && parseTitleCard(reportThread.title).text) ||
+				report.title ||
+				h.title,
+			t(`threadState.${h.state}`, { defaultValue: h.state }),
+		]
+			.filter(Boolean)
+			.join(" · ");
+	const filled =
+		report || msg.automation || msg.research || msg.question || body || extra;
 	return (
-		<section
-			data-testid="oryn-message"
-			data-tone={tone}
-			aria-label={label}
-			className={`@container w-full min-w-0 overflow-hidden rounded-xl border bg-panel/60 ${style.card} ${dim ? "opacity-80" : ""}`}
+		<AutoCard
+			id={id}
+			kind={h.kind}
+			icon={autoIcon(msg)}
+			avatar={
+				sender.botId ? (
+					<AssistantAvatar botId={sender.botId} size={24} shape="circle" />
+				) : sender.glyph ? (
+					<span data-testid="oryn-source-glyph" className="inline-flex">
+						<TitleGlyph icon={sender.glyph} size={24} />
+					</span>
+				) : undefined
+			}
+			href={sender.href}
+			label={label}
+			summary={summary}
+			tone={orynTone(msg)}
+			defaultOpen={orynOpen(msg)}
+			dim={dim}
+			trailing={trailing}
 		>
-			<header
-				className={`flex h-10 min-w-0 items-center gap-2.5 border-b bg-inset/40 pr-3 pl-2.5 ${style.rule}`}
-			>
-				{href ? (
-					<Link
-						to={href}
-						data-testid="oryn-source-link"
-						className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 pl-1 transition-colors duration-150 hover:bg-fg/5 hover:[&>span:last-child]:underline focus-visible:outline-2 focus-visible:outline-accent"
-					>
-						{avatar}
-						{source}
-					</Link>
-				) : (
-					<>
-						{avatar}
-						{source}
-					</>
-				)}
-				{flags}
-				{/* 窄卡片让位给来源标签：标签被截断比少一句「自动投递」更糟 */}
-				<span className="shrink-0 text-2xs text-faint @max-sm:hidden">
-					{t("transcript.automated")}
+			{filled ? (
+				<>
+					{report && h.kind === "report" && (
+						<ThreadReport
+							threadId={report.threadId}
+							title={report.title ?? h.title}
+							state={h.state}
+							content={report.content}
+							error={report.error}
+						/>
+					)}
+					{msg.automation && <AutomationResults items={msg.automation} />}
+					{msg.research && <ResearchFindings items={msg.research} />}
+					{msg.question && <QuestionResult q={msg.question} />}
+					{body && (
+						<Foldable
+							lines={body.split("\n").length}
+							testId="oryn-body"
+							toggleClassName="-ml-1.5 pt-1"
+						>
+							{h.kind === "question" ? (
+								<div className="whitespace-pre-wrap break-words text-muted text-xs">
+									{body}
+								</div>
+							) : (
+								<div className={`text-fg ${MD_SIZE}`}>
+									{/* GitHub 的评论用内嵌 HTML 贴图、折叠；其余来源的尖括号是文字 */}
+									<Markdown text={body} html={h.kind === "github"} />
+								</div>
+							)}
+						</Foldable>
+					)}
+					{extra}
+				</>
+			) : null}
+		</AutoCard>
+	);
+}
+
+/** 提问卡的原问题与主人的回答；问题与选项由协调者写，与提问卡一样只按纯文本显示。 */
+function QuestionResult({ q }: { q: OrynQuestion }): ReactNode {
+	return (
+		<div className="flex min-w-0 flex-col gap-1 whitespace-pre-wrap break-words text-muted text-xs">
+			<span>{q.question}</span>
+			{q.selected.map((label) => (
+				<span key={label} className="font-medium text-fg">
+					{label}
 				</span>
-			</header>
-			<div className="flex min-w-0 flex-col gap-2 px-3.5 py-3">{children}</div>
-		</section>
+			))}
+			{q.text && <span className="font-medium text-fg">{q.text}</span>}
+		</div>
 	);
 }
 

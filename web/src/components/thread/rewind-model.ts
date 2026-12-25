@@ -10,7 +10,7 @@
 import type { Entry } from "../../api/client";
 import { parseAttachmentBlock } from "../../lib/attachments";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
-import { parseOrynMessage } from "../../lib/oryn-message";
+import { parseAutoMessage } from "../../lib/oryn-message";
 import { parseViewReceipt } from "../../lib/view/answer";
 import type { JsonRecord } from "../../state/message-builder";
 import { branchPath, groupMainFiles } from "../../state/transcript";
@@ -146,14 +146,15 @@ function oneLine(text: string, limit = 80): string {
 	return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 }
 
-/** 主人自己写的消息：IRC 转述、合成消息、自动消息（`[Oryn `）与视图回执（M33）都不算，不能「回到这里编辑」。 */
+/** 主人自己写的消息：自动消息（`parseAutoMessage`）与视图回执（M33）都不算，不能「回到这里编辑」。 */
 function isRealUserMessage(msg: JsonRecord): boolean {
 	if (msg.role !== "user") return false;
-	if (msg.synthetic === true || isRecord(msg.parentIrc)) return false;
 	const { text } = parseDraftEditsBlock(
 		parseAttachmentBlock(plainTextOfContent(msg.content)).text,
 	);
-	return parseOrynMessage(text) === null && parseViewReceipt(text) === null;
+	return (
+		parseAutoMessage(msg, text) === null && parseViewReceipt(text) === null
+	);
 }
 
 /** 当前（最后一个）主会话文件的全部条目。 */
