@@ -1,0 +1,12 @@
+m1 typeedit desktop 5 busy slashq
+m1 typeedit touch 5 busy slashq
+m1 typeedit desktop 5 idle slashp
+m1 typeedit touch 5 idle slashp
+m1 typeedit desktop 5 busy slashfail
+m1 typeedit touch 5 busy slashfail
+m1 typeedit desktop 5 busy abortsame
+m1 typeedit touch 5 busy abortsame
+m1 typeedit desktop 5 busy imeblock
+m1 typeedit touch 5 busy imeblock
+m1 typeedit desktop 2 idle again
+m1 typeedit touch 2 idle again

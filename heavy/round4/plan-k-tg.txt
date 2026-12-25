@@ -1,0 +1,2 @@
+m1 keyless desktop 5 stopx:refused-tg TERM
+m1 keyless touch 5 stopx:refused-tg KILL

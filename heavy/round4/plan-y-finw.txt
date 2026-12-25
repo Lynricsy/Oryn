@@ -1,0 +1,4 @@
+m1 typeedit touch 5 busy imeblock
+m1 typeedit touch 5 idle imeblock
+m1 typeedit touch 2 busy imetap
+m1 typeedit touch 2 idle again
