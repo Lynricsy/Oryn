@@ -309,6 +309,8 @@ func TestExtractionMustNameItsWrite(t *testing.T) {
 	write(map[string]any{"content": "预算 123", "metadata": nil})
 	assert.Equal(t, held, send(extractHead, "预算 123"), "任务没有会话编号")
 	assert.Equal(t, held, send(extractFrom("omp", ""), "预算 123"), "任务没有会话编号")
+	write(map[string]any{"content": "预算 123", "metadata": map[string]any{"session_id": ""}})
+	assert.Equal(t, held, send(extractFrom("omp", "session_id: "), "预算 123"), "会话编号是空的")
 	write(map[string]any{"content": "预算 123", "context": "说明第一行\n第二行"})
 	assert.Equal(t, ok, send(extractFrom("说明第一行\n第二行", "session_id: S"), "预算 123"), "主动记的，上下文有几行")
 }
