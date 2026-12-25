@@ -79,6 +79,8 @@ export interface TokenDraft {
 export interface TokenHost {
 	get(): TokenDraft;
 	set(next: TokenDraft): void;
+	/** 放大编辑层开合时输入框换了一个节点，原生监听要跟着换 */
+	expanded?: boolean;
 	inputRef: RefObject<HTMLTextAreaElement | null>;
 	/** 程序改了光标位置（菜单、灰字等依赖它的状态跟着更新）。 */
 	onCaret?: (caret: number) => void;
@@ -271,7 +273,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			window.removeEventListener("pointercancel", onPointerUp);
 			document.removeEventListener("selectionchange", snap);
 		};
-	}, []);
+	}, [host.expanded]);
 
 	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
 	const focusPrompt = () =>

@@ -15,6 +15,7 @@ import type { SyncedAttachment } from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
 import { recordDraftChange, resetDraftHistory } from "./draft-history";
+import { resetHomeChoice } from "./home-choice";
 import { resetLiveAttachments } from "./live-attachments";
 import { uiStore } from "./ui";
 
@@ -240,7 +241,7 @@ export function composerMounted(threadId: string): boolean {
 	return mounted.has(threadId);
 }
 
-/** 仅测试用：清空所有草稿、待加入的附件、待处理的附件恢复与挂载登记。 */
+/** 仅测试用：清空所有草稿、首页的选择、待加入的附件、待处理的附件恢复与挂载登记。 */
 export function resetComposerDrafts(): void {
 	drafts.setState({}, true);
 	pendingFiles.setState({}, true);
@@ -248,6 +249,7 @@ export function resetComposerDrafts(): void {
 	mounted.clear();
 	resetLiveAttachments();
 	resetDraftHistory();
+	resetHomeChoice();
 }
 
 /** 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。 */

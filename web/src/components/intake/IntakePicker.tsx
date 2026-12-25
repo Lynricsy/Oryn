@@ -101,7 +101,7 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 			if (choice.kind === "new") {
 				uiStore.getState().seedHome({
 					text,
-					...(choice.projectId ? { projectId: choice.projectId } : {}),
+					projectId: choice.projectId || null,
 					attachments: got.attachments,
 				});
 				if (generation === intentGeneration()) navigate("/");
