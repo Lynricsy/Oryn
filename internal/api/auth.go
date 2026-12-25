@@ -13,6 +13,38 @@ import (
 	"github.com/Lynricsy/Oryn/internal/auth"
 )
 
+// GetAuthState 返回登录页与初始化页要知道的状态（免鉴权）。找回初始化链接的命令只在还没有所有者时给出。
+func (s *Server) GetAuthState(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Auth.Service.SignInState(r.Context(), r)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := apigen.AuthState{Initialized: st.Initialized, Session: apigen.AuthStateSessionNone}
+	switch {
+	case st.Recovery:
+		out.Session = apigen.AuthStateSessionRecovery
+	case st.Web:
+		out.Session = apigen.AuthStateSessionWeb
+	}
+	if !st.Initialized && s.SetupCommand != "" {
+		out.SetupCommand = &s.SetupCommand
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// setupLanguage 取出初始化请求里的页面语言；没带为空，不认识的写出 400 并返回 false。
+func setupLanguage(w http.ResponseWriter, r *http.Request, v *apigen.LanguageCode) (string, bool) {
+	if v == nil {
+		return "", true
+	}
+	if !v.Valid() {
+		writeErr(w, r, errInvalid("language 须为 zh-CN 或 en"))
+		return "", false
+	}
+	return string(*v), true
+}
+
 // AuthSetupBegin 开始注册 Passkey（初始化令牌或恢复会话）。
 func (s *Server) AuthSetupBegin(w http.ResponseWriter, r *http.Request) {
 	if !s.rateLimit(w, r, auth.LimitSetup) {
@@ -29,7 +61,11 @@ func (s *Server) AuthSetupBegin(w http.ResponseWriter, r *http.Request) {
 	if req.Name != nil {
 		name = *req.Name
 	}
-	c, err := s.Auth.Service.BeginSetup(r.Context(), r, token, name)
+	lang, ok := setupLanguage(w, r, req.Language)
+	if !ok {
+		return
+	}
+	c, err := s.Auth.Service.BeginSetup(r.Context(), r, token, name, lang)
 	if err != nil {
 		writeErr(w, r, err)
 		return

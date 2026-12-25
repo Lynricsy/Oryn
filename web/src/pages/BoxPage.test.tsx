@@ -267,6 +267,28 @@ describe("box 页", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
+	it("手机上开线程在行菜单里带着字，不再是一个单独的加号", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		uiStore.setState({ homeSeed: null });
+		mount();
+		const r = await row("bug-tracker");
+		const name = i18n.t("boxes.apps.newThread");
+		expect(within(r).queryByRole("button", { name })).toBeNull();
+		fireEvent.click(
+			within(r).getByRole("button", {
+				name: i18n.t("boxes.apps.menu", { app: "bug-tracker" }),
+			}),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name }));
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
+	});
+
 	it("两个服务的 app：日志是子菜单，打开的是 <app>--<svc>", async () => {
 		mount();
 		const r = await row("bug-tracker");

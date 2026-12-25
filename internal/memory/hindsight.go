@@ -19,9 +19,10 @@ const maxHindsightBody = 8 << 20
 
 // bankMission 是 orynd 创建 bank `oryn` 时写入的 reflect mission。orb 发来的建 bank 请求一律丢弃 body，
 // 共享 bank 的 mission 只由这里决定。
+// 末尾接上输出语言（与 `.env` 里的一致）。
 const bankMission = "这是 Oryn 的共享记忆库，记录主人在各个软件项目中的约定、决策、偏好与踩坑经验。" +
 	"带 `project:<项目>` 标签的记忆只属于该项目；带 `oryn:global` 标签的是主人批准过的全局记忆，适用于所有项目。" +
-	"回答与提炼一律使用简体中文，保留代码、命令、路径与专有名词的原文。"
+	"回答与提炼一律使用%s，保留代码、命令、路径与专有名词的原文。"
 
 // Hindsight 是 orynd 访问 Hindsight API 的客户端：根地址与 API key 来自记忆设置，请求一律带 Bearer。
 // 只包含 orynd 自己用到的端点；网关转发用 NewRequest / Do。
@@ -187,10 +188,10 @@ func (h *Hindsight) Tasks(ctx context.Context, bank string) (pending, failed *in
 	return pending, failed
 }
 
-// EnsureBank 创建（或更新）bank 并写入 Oryn 的中文 mission。Hindsight 的 PUT 是 upsert，重复调用无副作用。
-func (h *Hindsight) EnsureBank(ctx context.Context, bank string) error {
+// EnsureBank 创建（或更新）bank 并写入 Oryn 的 mission，提炼用 lang 指定的语言。Hindsight 的 PUT 是 upsert，重复调用无副作用。
+func (h *Hindsight) EnsureBank(ctx context.Context, bank string, lang OutputLanguage) error {
 	return h.plain().call(ctx, http.MethodPut, "/v1/default/banks/"+url.PathEscape(bank),
-		map[string]string{"reflect_mission": bankMission}, nil)
+		map[string]string{"reflect_mission": fmt.Sprintf(bankMission, lang.Label)}, nil)
 }
 
 // truncate 按字节截断（保持 UTF-8 完整）。

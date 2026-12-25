@@ -18,7 +18,7 @@ import {
 	useLocation,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../../api/client";
+import { type Thread, UNAUTHORIZED_EVENT } from "../../api/client";
 import { qk, useMe } from "../../api/queries";
 import i18n from "../../i18n";
 import { confirmAction, confirmStore, settleConfirm } from "../../lib/confirm";
@@ -31,6 +31,7 @@ import {
 	type ShareIntake,
 } from "../../lib/host";
 import { useIntentKey, useIntentNavigation } from "../../lib/intent";
+import { useUnsaved } from "../../lib/leave-page";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { notificationsStore } from "../../state/notifications";
@@ -41,6 +42,7 @@ import { SIDEBAR_COLLAPSED_KEY, uiStore } from "../../state/ui";
 import { answerConfirm } from "../../test/confirm";
 import { ModelPicker } from "../model-picker/ModelPicker";
 import { ThreadHeader } from "../thread/ThreadHeader";
+import { ConfirmHost } from "../ui/ConfirmHost";
 import { AppShell, HostIntents } from "./AppShell";
 
 vi.mock("../../realtime/socket", () => ({
@@ -296,7 +298,16 @@ function Reopen() {
 
 /** 登录页的查询串（看 `next` 带了什么）。 */
 function LoginWhere() {
-	return <p data-testid="login">{useLocation().search}</p>;
+	const { search, state } = useLocation();
+	return (
+		<p data-testid="login">{`${search} expired=${state?.expired === true}`}</p>
+	);
+}
+
+/** 有没保存的改动的整页表单 */
+function UnsavedForm() {
+	useUnsaved(true);
+	return <input aria-label="form" defaultValue="typed" />;
 }
 
 describe("桌面壳里（M6）", () => {
@@ -829,8 +840,84 @@ describe("浏览器里去登录页（M52 PWA 分享）", () => {
 			</QueryClientProvider>,
 		);
 		expect(await screen.findByTestId("login")).toHaveTextContent(
-			`?next=${encodeURIComponent("/intake?pwa=abcdefgh")}`,
+			`?next=${encodeURIComponent("/intake?pwa=abcdefgh")} expired=false`,
 		);
+	});
+
+	it("用着用着 401：登录页知道是过期，不是第一次打开", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({})),
+		);
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+		});
+		qc.setQueryData(qk.me, {
+			displayName: "Ada",
+			createdAt: 1,
+			auth: { kind: "web" },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<MemoryRouter initialEntries={["/t/T-1"]}>
+					<Routes>
+						<Route path="/login" element={<LoginWhere />} />
+						<Route element={<AppShell />}>
+							<Route path="*" element={null} />
+						</Route>
+					</Routes>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		act(() => {
+			window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+		});
+		expect(await screen.findByTestId("login")).toHaveTextContent(
+			`?next=${encodeURIComponent("/t/T-1")} expired=true`,
+		);
+	});
+
+	it("过期时这一页有没保存的表单：留在原处，请主人在新标签页登录，不把内容丢掉", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({})),
+		);
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+		});
+		qc.setQueryData(qk.me, {
+			displayName: "Ada",
+			createdAt: 1,
+			auth: { kind: "web" },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<MemoryRouter initialEntries={["/settings/git"]}>
+					<Routes>
+						<Route path="/login" element={<LoginWhere />} />
+						<Route element={<AppShell />}>
+							<Route path="*" element={<UnsavedForm />} />
+						</Route>
+					</Routes>
+				</MemoryRouter>
+				<ConfirmHost />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByLabelText("form")).toBeInTheDocument();
+		act(() => {
+			window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+			connectionStore.setState({ status: "unauthorized" });
+		});
+		fireEvent.click(
+			await screen.findByRole("button", { name: i18n.t("auth.reloginInTab") }),
+		);
+		await waitFor(() =>
+			expect(open).toHaveBeenCalledWith("/login", "_blank", "noopener"),
+		);
+		expect(screen.queryByTestId("login")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("form")).toHaveValue("typed");
+		act(() => connectionStore.setState({ status: "idle" }));
 	});
 });
 

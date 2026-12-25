@@ -114,6 +114,11 @@ export class MockPasskeys {
 			}
 			return null;
 		}
+		if (p === "auth/state")
+			return json({
+				initialized: true,
+				session: "web",
+			} satisfies Schemas["AuthState"]);
 		if (p === "auth/recovery-codes") {
 			if (m === "GET")
 				return json(this.recovery satisfies Schemas["RecoveryCodeStatus"]);

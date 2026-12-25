@@ -34,6 +34,8 @@ type Deps struct {
 	Portal func(http.Handler) http.Handler
 	// FrameSrc 是 SPA CSP 的 frame-src 源（portal 泛域名；未启用为空）。
 	FrameSrc string
+	// SetupCommand 是在这台机器上重新打印初始化链接的命令（cmd/orynd 按自己的启动方式给出）；还没有所有者时登录页显示它。
+	SetupCommand string
 	// RunnerDist 是分发给桌面 App 本机 Agent 的 orbd（nil = 没有，列表为空、下载 404）。
 	RunnerDist runnerdist.Source
 }
@@ -52,6 +54,7 @@ type Server struct {
 // /api/v1/public/ 前缀是公开分享的匿名只读接口（以 slug 为能力令牌）。
 var publicPaths = map[string]bool{
 	"/healthz":                           true,
+	"/api/v1/auth/state":                 true,
 	"/api/v1/auth/setup/begin":           true,
 	"/api/v1/auth/setup/finish":          true,
 	"/api/v1/auth/login/begin":           true,
