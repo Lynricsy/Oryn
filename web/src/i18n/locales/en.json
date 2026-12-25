@@ -1107,6 +1107,9 @@
 			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
 		},
 		"excluded": "excluded from context",
+		"ranCommand": "Command you ran",
+		"ranPython": "Python you ran",
+		"outputTruncated": "Output truncated",
 		"movedCwd": "cwd reset",
 		"movedCwdHint": "Command changed working directory; the next command starts in the original directory",
 		"errexitHint": "Command ended with set -e enabled; the next command starts with it off",
@@ -1117,6 +1120,7 @@
 		"jumpToEnd": "Jump to latest",
 		"loadEarlier": "Load earlier messages",
 		"loadingEarlier": "Loading earlier messages…",
+		"loadEarlierFailed": "Couldn't load earlier messages. Retry",
 		"fileMention": {
 			"tooLarge": "Too large; its contents weren't sent to the agent",
 			"binary": "Binary file; its contents weren't sent to the agent"

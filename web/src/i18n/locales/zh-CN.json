@@ -1107,6 +1107,9 @@
 			"recovered_other": "{{reason}} {{count}} 次，已自动恢复"
 		},
 		"excluded": "不进上下文",
+		"ranCommand": "你运行的命令",
+		"ranPython": "你运行的 Python",
+		"outputTruncated": "输出已截断",
 		"movedCwd": "目录已重置",
 		"movedCwdHint": "命令改变了工作目录；下一条命令将回到原工作目录执行",
 		"errexitHint": "命令结束时开启了 set -e；下一条命令将默认关闭它",
@@ -1117,6 +1120,7 @@
 		"jumpToEnd": "回到底部",
 		"loadEarlier": "加载更早的消息",
 		"loadingEarlier": "正在加载更早的消息…",
+		"loadEarlierFailed": "更早的消息没加载出来，点此重试",
 		"fileMention": {
 			"tooLarge": "文件太大，内容没有发给 agent",
 			"binary": "二进制文件，内容没有发给 agent"

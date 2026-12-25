@@ -82,6 +82,12 @@ import {
 	partitionViewInFlight,
 	useViewInFlight,
 } from "../../state/view-inflight";
+import {
+	CodeBlock,
+	CommandLine,
+	Output,
+	ResultImages,
+} from "../../tool-render/parts";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import type { ToolResultLike, ViewHost } from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
@@ -91,6 +97,7 @@ import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { regenerateTurn } from "../thread/rewind";
 import { ChatImage } from "../ui/ChatImage";
+import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
@@ -2258,22 +2265,25 @@ function RecoveredErrors({ errors }: { errors: readonly string[] }): ReactNode {
 	);
 }
 
+/** 主人自己运行的命令（`!`、`$` 开头）：与 agent 的命令卡片同样的形状，命令全文、输出、画出的图都在，默认展开。 */
 function ExecutionMessage({ message }: { message: JsonRecord }) {
 	const { t } = useTranslation();
 	const isBash = message.role === "bashExecution";
 	const code = String((isBash ? message.command : message.code) ?? "");
+	const output = String(message.output ?? "");
 	const exit =
 		typeof message.exitCode === "number" ? message.exitCode : undefined;
+	const failed = exit !== undefined && exit !== 0;
 	return (
-		<div className="overflow-hidden rounded-lg border border-border bg-inset text-xs">
-			<div className="flex min-w-0 items-center gap-2 border-border border-b px-3 py-1.5">
+		<div className="tv-card">
+			<div className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-1.5">
 				<Icon
 					name={isBash ? "terminal" : "code"}
 					size={13}
 					className="shrink-0 text-faint"
 				/>
-				<span className="min-w-0 flex-1 truncate font-mono text-fg">
-					{isBash ? code : code.split("\n")[0]}
+				<span className="font-sans text-muted">
+					{t(isBash ? "transcript.ranCommand" : "transcript.ranPython")}
 				</span>
 				{message.excludeFromContext === true && (
 					<Badge>{t("transcript.excluded")}</Badge>
@@ -2292,12 +2302,47 @@ function ExecutionMessage({ message }: { message: JsonRecord }) {
 					<Badge tone="warn">{t("transcript.cancelled")}</Badge>
 				)}
 				{exit !== undefined && (
-					<Badge tone={exit === 0 ? "ok" : "err"}>{`exit ${exit}`}</Badge>
+					<Badge tone={failed ? "err" : "ok"}>{`exit ${exit}`}</Badge>
 				)}
+				{message.truncated === true && (
+					<Badge tone="warn">{t("transcript.outputTruncated")}</Badge>
+				)}
+				<span className="ml-auto flex shrink-0 gap-1 font-sans">
+					<CopyButton text={code} ariaLabel={t("contextMenu.copyCommand")} />
+					{output && (
+						<CopyButton text={output} label={t("contextMenu.copyOutput")} />
+					)}
+				</span>
 			</div>
-			<pre className="max-h-72 overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-fg">
-				{String(message.output ?? "")}
-			</pre>
+			<div className="tv-body">
+				<section className="tv-sec tv-sec--in">
+					<div className="tv-sec-body">
+						{isBash ? (
+							<CommandLine command={code} />
+						) : (
+							<CodeBlock code={code} lang="python" maxLines={40} />
+						)}
+					</div>
+				</section>
+				<section className="tv-sec tv-sec--out">
+					<div className="tv-sec-body">
+						{output && (
+							<Output
+								text={output}
+								maxLines={failed ? 12 : 20}
+								error={failed}
+							/>
+						)}
+						<ResultImages
+							result={{
+								content: Array.isArray(message.images)
+									? (message.images as ToolResultLike["content"])
+									: [],
+							}}
+						/>
+					</div>
+				</section>
+			</div>
 		</div>
 	);
 }
@@ -2439,7 +2484,7 @@ function SummaryCard({
 				/>
 			</button>
 			{open && (
-				<div className="flex flex-col gap-2 border-border border-t px-3 py-2">
+				<div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto border-border border-t px-3 py-2">
 					{warning && (
 						<Callout tone="warn" icon="alert">
 							{warning}
@@ -2472,7 +2517,8 @@ export function CompactionCard({ entry }: { entry: JsonRecord }) {
 			label={t("transcript.compaction")}
 			extra={`${before} → ${after}`}
 			warning={warning}
-			summary={String(entry.shortSummary ?? entry.summary ?? "")}
+			// 展开看压缩后真正留下的全文；短摘要可能只是一句「Imported …」
+			summary={String(entry.summary || entry.shortSummary || "")}
 		/>
 	);
 }

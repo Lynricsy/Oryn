@@ -1467,13 +1467,13 @@ describe("贴底跟随", () => {
 		const later = base.map((it) =>
 			it.kind === "message" ? msg(it.seq + 10, it.message) : it,
 		);
-		const load = { resolve: () => {} };
-		const onLoadEarlier = vi.fn(
-			() =>
-				new Promise<void>((r) => {
-					load.resolve = r;
-				}),
-		);
+		const load = { resolve: () => {}, reject: () => {} };
+		const onLoadEarlier = vi.fn(() => {
+			const { promise, resolve, reject } = Promise.withResolvers<void>();
+			load.resolve = resolve;
+			load.reject = () => reject(new Error("database is locked"));
+			return promise;
+		});
 		let model: { height: number; top: number } | undefined;
 		const tree = (
 			list: TranscriptItem[],
@@ -1507,6 +1507,21 @@ describe("贴底跟随", () => {
 		const merge = () => r.rerender(tree([...base, ...later], 0, 2800));
 		return { el, m: model, load, onLoadEarlier, merge };
 	}
+
+	it("更早的消息加载失败：按钮写明并可重试，继续往上翻不自动重发", async () => {
+		const { el, m, load, onLoadEarlier } = mountEarlier();
+		fireEvent.click(screen.getByRole("button", { name: "加载更早的消息" }));
+		await act(async () => load.reject());
+		const retry = screen.getByRole("button", {
+			name: "更早的消息没加载出来，点此重试",
+		});
+		fireEvent.wheel(el, { deltaY: -50 });
+		m.top = 0;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+		fireEvent.click(retry);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+	});
 
 	it("加载更早的消息（M19）：按钮触发回调，条目从上方并入后距底距离不变", async () => {
 		const { el, m, load, onLoadEarlier, merge } = mountEarlier();

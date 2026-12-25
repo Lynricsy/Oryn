@@ -1521,6 +1521,7 @@ export const Transcript = memo(function Transcript({
 		if (
 			movedUp &&
 			top < el.clientHeight &&
+			!earlierFailedRef.current &&
 			(now < intentUntil.current || dragging.current)
 		)
 			loadEarlierRef.current();
@@ -1640,6 +1641,11 @@ export const Transcript = memo(function Transcript({
 
 	// 向前翻页（顶部按钮、往上翻到顶附近、定位早于窗口的条目）：退出跟随，条目并入后阅读位置不动（见下）
 	const [loadingEarlier, setLoadingEarlier] = useState(false);
+	// 上一次没加载出来：按钮写明并可重试；滚动不再自动重发，免得服务端出错时一直请求
+	const [failedAt, setFailedAt] = useState<number>();
+	const earlierFailed = failedAt === windowStart;
+	const earlierFailedRef = useRef(false);
+	earlierFailedRef.current = earlierFailed;
 	// 在途时不再发（定位早于窗口的条目时，重试会反复要求翻页）
 	const earlierBusy = useRef(false);
 	const loadEarlier = useCallback(() => {
@@ -1647,13 +1653,14 @@ export const Transcript = memo(function Transcript({
 		earlierBusy.current = true;
 		stick.current = false;
 		setLoadingEarlier(true);
+		setFailedAt(undefined);
 		onLoadEarlier()
-			.catch(() => {})
+			.catch(() => setFailedAt(windowStart))
 			.finally(() => {
 				earlierBusy.current = false;
 				setLoadingEarlier(false);
 			});
-	}, [onLoadEarlier, hasEarlier]);
+	}, [onLoadEarlier, hasEarlier, windowStart]);
 	loadEarlierRef.current = loadEarlier;
 	// 更早的条目并入（窗口起点前移；不论谁翻的页：这里、原位 Rewind、活动叶补页）且没在贴底跟随时，保持距底距离，
 	// 内容从上方长出。距底距离在渲染时读（DOM 还是并入前的），本次提交的布局 effect 写回 scrollTop
@@ -2128,7 +2135,9 @@ export const Transcript = memo(function Transcript({
 								>
 									{loadingEarlier || fillingEarlier
 										? t("transcript.loadingEarlier")
-										: t("transcript.loadEarlier")}
+										: earlierFailed
+											? t("transcript.loadEarlierFailed")
+											: t("transcript.loadEarlier")}
 								</button>
 							</div>
 						)}
