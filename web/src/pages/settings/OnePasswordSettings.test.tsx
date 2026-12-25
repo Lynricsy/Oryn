@@ -9,6 +9,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
+import { hasRegisteredUnsaved } from "../../lib/leave-page";
 import { MockServer } from "../../mock/server";
 import { SettingsPage } from "../SettingsPage";
 
@@ -48,8 +49,8 @@ function mount() {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter initialEntries={["/settings/passwords"]}>
-				<SettingsPage section="passwords" />
+			<MemoryRouter initialEntries={["/settings/web-logins"]}>
+				<SettingsPage section="web-logins" />
 				<ConfirmHost />
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -82,20 +83,19 @@ function fillForm(password: string) {
 	return form;
 }
 
-describe("设置 → 密码", () => {
+describe("设置 → 网站登录 → 1Password", () => {
 	it("没有 op 时不能连接；安装期间按钮不可用并提示进行中，装好后显示版本且不再提供安装", async () => {
 		mount();
-		const cli = within(
-			await screen.findByRole("region", { name: "1Password CLI" }),
-		);
-		expect(screen.getByRole("button", { name: "连接" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "连接" })).toBeDisabled();
+		const cli = within(screen.getByRole("region", { name: "1Password" }));
 		const install = cli.getByRole("button", { name: "安装 2.43.0" });
 		fireEvent.click(install);
 		await waitFor(() => expect(install).toHaveAttribute("aria-busy", "true"));
 		expect(cli.getByText(/几十秒/)).toBeVisible();
 		expect(await cli.findByText("/var/lib/oryn/onepassword/op")).toBeVisible();
 		expect(cli.getByText("由 Oryn 安装")).toBeVisible();
-		expect(cli.queryByRole("button")).toBeNull();
+		expect(cli.queryByRole("button", { name: /安装|更新/ })).toBeNull();
+		expect(cli.getByRole("button", { name: "连接" })).toBeEnabled();
 		expect(sent).toEqual([
 			{
 				method: "POST",
@@ -130,7 +130,7 @@ describe("设置 → 密码", () => {
 	it("提交表单后清空密码类字段，连接成功显示账号、可用状态与登录项数", async () => {
 		withCli();
 		mount();
-		await screen.findByRole("button", { name: "连接" });
+		fireEvent.click(await screen.findByRole("button", { name: "连接" }));
 		fillForm("correct horse");
 		expect(screen.getByLabelText("Secret Key")).toHaveValue("");
 		expect(screen.getByLabelText("主密码")).toHaveValue("");
@@ -153,10 +153,24 @@ describe("设置 → 密码", () => {
 		expect(screen.queryByLabelText("主密码")).toBeNull();
 	});
 
+	it("填到一半算没保存，取消后收起表单、不再算", async () => {
+		withCli();
+		mount();
+		fireEvent.click(await screen.findByRole("button", { name: "连接" }));
+		expect(hasRegisteredUnsaved()).toBe(false);
+		fireEvent.change(screen.getByLabelText("邮箱"), {
+			target: { value: "me@example.com" },
+		});
+		expect(hasRegisteredUnsaved()).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		expect(hasRegisteredUnsaved()).toBe(false);
+		expect(screen.queryByLabelText("邮箱")).toBeNull();
+	});
+
 	it("登录失败时展示 op 的报错，表单保留但密码类字段已清空", async () => {
 		withCli();
 		mount();
-		await screen.findByRole("button", { name: "连接" });
+		fireEvent.click(await screen.findByRole("button", { name: "连接" }));
 		const form = fillForm("wrong");
 		const alert = await form.findByRole("alert");
 		expect(alert).toHaveTextContent("登录 1Password 失败");
@@ -166,7 +180,7 @@ describe("设置 → 密码", () => {
 		expect(server.onePassword.status.account).toBeUndefined();
 	});
 
-	it("已连接时确认后才断开，断开后回到连接表单", async () => {
+	it("已连接时确认后才断开，断开后回到未连接的一行", async () => {
 		withCli();
 		server.onePassword.status.account = {
 			address: "my.1password.com",
@@ -182,8 +196,8 @@ describe("设置 → 密码", () => {
 		const confirm = within(await screen.findByRole("dialog"));
 		expect(sent).toEqual([]);
 		fireEvent.click(confirm.getByRole("button", { name: "断开" }));
-		expect(await screen.findByLabelText("主密码")).toBeVisible();
-		expect(screen.getByText("未连接")).toBeVisible();
+		expect(await screen.findByText("未连接")).toBeVisible();
+		expect(screen.getByRole("button", { name: "连接" })).toBeEnabled();
 		expect(sent).toEqual([
 			{ method: "DELETE", path: "/api/v1/passwords/onepassword", body: null },
 		]);

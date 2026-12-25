@@ -78,7 +78,7 @@ describe("BotReachCard", () => {
 				"/settings/secrets",
 				"/settings/git",
 				"/settings/ssh",
-				"/settings/assistant",
+				"/settings/bots/defaults",
 				"/settings/assistant-gate",
 			]),
 		);

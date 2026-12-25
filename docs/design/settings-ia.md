@@ -1,5 +1,29 @@
 # 设置页信息架构重排
 
+第 0 节是现在的结构；第 1 节起是 2026-11 第一次重排的记录，分组、名称和导航位置以第 0 节为准。
+
+## 0. 现在的结构（2026-12-25，主人已确认）
+
+6 组 29 页（浏览器里没有「桌面应用」，28 页）。按「用户来做什么」分组：
+
+| 组 | 分区（路由 id） |
+|---|---|
+| 个人 | 账户与设备 `account`、外观 `appearance`、输入与快捷键 `input`、通知 `notifications`、桌面应用 `desktop` |
+| 模型与花费 | 供应商登录 `provider-logins`、模型与角色 `agent-models`、花费提醒 `spending` |
+| 助手与 Bot | Bot `bots`、守门人 `assistant-gate`、助手记忆 `assistant-memory`、自动化 `automations` |
+| 工作 Agent | 技能与指令 `agent-instructions`、子 agent `agent-subagents`、MCP 服务器 `mcp`、工具与行为 `agent-extensions`、项目记忆 `agent-memory`、配置文件 `agent-config` |
+| 连接与凭据 | Git 与 GitHub `git`、网站登录 `web-logins`、密钥与环境变量 `secrets`、SSH 主机 `ssh`、访问令牌 `access-tokens`、支付 `payments` |
+| 系统 | 运行节点 `compute`、回收与存储 `server`、分享与公开 `sharing`、隐私与数据 `privacy`、关于 `about` |
+
+规则：
+
+1. 一组最多 6 页。加新分区前先说明为什么不能放进已有分区；实验功能不占一页。
+2. 一个设置只有一个家，别处只放链接。
+3. 设置与记录、或两类互不相干的内容分成页内标签，标签写进地址（`SETTINGS_TABS`）。现有三处：`input?tab=shortcuts`、`bots/defaults`、`assistant-gate?tab=log`。
+4. 目录在常驻侧栏里（`MorePane` 停在 `/settings` 下时换成 `SettingsNav`），顶上的「更多」换回统计、Artifacts、Boxes、Provider 总览的列表；侧栏收起时目录在内容左边；手机上 `/settings` 就是目录。
+5. 旧地址都要能到。整个分区改名或合并写进 `LEGACY_SECTIONS`；某一行换了分区或标签，只改 `lib/settings-index.ts` 里那一行的 `page` / `at`，带锚点的旧链接由 `movedRowPath` 转过去。
+6. 后端的通知仍发 `/settings/assistant`，不要改：已安装的手机 App 靠这个地址认全局助手的头像，由网页转到新位置。
+
 状态：主人已确认（2026-11-27）——按第 2 节分组；设置页自带导航；D 一次性替换全站共享组件；第 4 节前端项除「推送网关状态」外全做；需后端的 Passkey、控制面运维参数、免打扰、开机自启本轮只出接口设计，备份与导出暂不做。
 原始盘点：`.oil-ui/control-language/audit/settings-audit-{inventory,backend,scattered}.md`（本地，不入库）。
 
@@ -13,7 +37,7 @@
 6. **两套组件。** 只有通知页用 D 的 `workbench.tsx`，其余是 `Card/ListRow/Toggle`；开关、行高、标题、分组间距都不一致。`LeadIcon` 重复 4 份，设置行（标签 + 说明 + 开关）各页自拼。
 7. **「身份」一词撞车。** 设备、Git 身份、GitHub 身份、身份与头像四处都在说身份。
 
-## 2. 目标结构
+## 2. 目标结构（已被第 0 节取代）
 
 原则：按「这项设置影响谁」分组——**我和这台设备 / 助手与 Agent / 工作区资源 / 分享与关于**；一个设置只有一个家；一页讲一件事。
 
@@ -43,7 +67,7 @@
 
 27 个分区 → 20 个；控制面随后端上线后为 21 个。旧路由全部重定向到新位置（推送、文档、命令面板里可能存着旧链接）。
 
-## 3. 导航
+## 3. 导航（位置已改，见第 0 节）
 
 - **桌面宽度：** 设置页自带左侧分组导航（约 200px）+ 右侧内容（688px 纸面），顶部一个设置内搜索，能命中页内的具体一行（索引在 `lib/settings-index.ts`，跳到 `/settings/<分区>#<行 id>`）。侧栏「更多」只保留概览类页面和一个「设置」入口。
 - **手机：** `/settings` 是分组列表首页（D 的分组列表样式），点进分区后页头有返回；不再依赖抽屉。

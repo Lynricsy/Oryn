@@ -1,16 +1,19 @@
 /**
- * 设置 → 密钥：全局密钥的名称列表（值只写不读）。
+ * 设置 → 密钥与环境变量：全局密钥的名称列表（值只写不读）。
  * 分组右上「写入」打开对话框：名称、注入方式（proxy 经控制面代理注入，不进 orb / env 作为环境变量注入 agent）、值、
  * proxy 模式下允许注入的主机。行 = 名称与方式 · 允许的主机、更新时间 · ⋯（更新值 = 同名重写；删除，先确认）。
  * 其后是对话密钥（`@s:`，见 `ChatSecretsGroup`）：与这里的环境 / 出站密钥是两套。
+ * 最后列出各项目自己的密钥在哪里设。
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { api, type Schemas, unwrap } from "../../api/client";
-import { qk, useSecrets } from "../../api/queries";
+import { qk, useProjects, useSecrets } from "../../api/queries";
+import { GroupNote } from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
-import { Badge } from "../../components/ui/data";
+import { Badge, ProjectBadge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
 	Button,
@@ -32,6 +35,7 @@ import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { ChatSecretsGroup } from "./ChatSecretsGroup";
+import { LINK_BUTTON } from "./link-button";
 
 type Secret = Schemas["SecretMeta"];
 type Mode = "proxy" | "env";
@@ -319,6 +323,38 @@ export default function SecretsSettings(): ReactNode {
 				)}
 			</Group>
 			<ChatSecretsGroup />
+			<ProjectSecretsGroup />
 		</>
+	);
+}
+
+/** 只给一个项目用的密钥在各自的项目设置里，这里列出入口。 */
+function ProjectSecretsGroup(): ReactNode {
+	const { t } = useTranslation();
+	const projects = useProjects().data?.projects;
+	if (!projects?.length) return null;
+	return (
+		<Group title={t("secrets.projects")}>
+			<GroupList>
+				{projects.map((p) => (
+					<GroupRow
+						key={p.id}
+						leading={<ProjectBadge name={p.name} icon={p.icon} size={28} />}
+						title={<span className="truncate">{p.name}</span>}
+						trailing={
+							<Link
+								to={`/projects/${p.id}/settings/secrets`}
+								aria-label={t("secrets.projectOpenNamed", { name: p.name })}
+								className={LINK_BUTTON}
+							>
+								{t("secrets.projectOpen")}
+								<Icon name="chevronRight" size={13} aria-hidden />
+							</Link>
+						}
+					/>
+				))}
+			</GroupList>
+			<GroupNote>{t("secrets.projectsHint")}</GroupNote>
+		</Group>
 	);
 }
