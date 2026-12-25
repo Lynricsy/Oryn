@@ -1851,6 +1851,7 @@ export function HomePage(): ReactNode {
 												prompt={prompt}
 												onPick={(p) => {
 													patchHomeChoice({ runner: p, box: null });
+													setError(null);
 												}}
 											/>
 											<BoxOptions
