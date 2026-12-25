@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useOwnerMemorySettings } from "../../../../api/owner-memory-queries";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
-import { Spinner } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -30,12 +30,10 @@ export default function OwnerMemorySection(): ReactNode {
 		// 各组仍是设置页内容区的直接子项（display: contents），沿用外壳的分组间距
 		<div data-testid="owner-memory-section" className="contents">
 			<Group title={t("memoryPage.owner.title")}>
-				{q.data && <MemoryError step="ownerLoadSettings" error={q.error} />}
+				<MemoryError step="ownerLoadSettings" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.isLoadingError ? (
-					<MemoryError step="ownerLoadSettings" error={q.error} />
-				) : data ? (
+					<Skeleton count={3} />
+				) : q.isLoadingError ? null : data ? (
 					<OwnerSettingsCard settings={data} />
 				) : (
 					<GroupList>

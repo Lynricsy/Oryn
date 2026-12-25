@@ -29,7 +29,8 @@ import { useBreakpoint } from "../../lib/viewport";
 import { LineChart } from "../charts/LineChart";
 import { TimelineStrip } from "../charts/TimelineStrip";
 import { Badge, Card } from "../ui/data";
-import { ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { IconButton } from "../ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../ui/QueryState";
 
 export function OrbDrawer({
 	orbId,
@@ -81,6 +82,7 @@ export function OrbDrawer({
 	}, []);
 	const samples = metrics.data?.samples ?? [];
 	const expired =
+		metrics.data !== undefined &&
 		samples.length === 0 &&
 		samplesRetentionMs > 0 &&
 		from < Date.now() - samplesRetentionMs;
@@ -165,22 +167,36 @@ export function OrbDrawer({
 				</div>
 				<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-safe">
 					<Card title={t("stats.orbs.drawer.timeline")}>
-						<ErrorText error={timeline.error} />
-						{timeline.isPending ? (
-							<Spinner />
-						) : (
-							<TimelineStrip
-								ariaLabel={t("stats.orbs.drawer.timeline")}
-								from={timeline.data?.from ?? from}
-								to={timeline.data?.to ?? Math.min(to, Date.now())}
-								segments={timeline.data?.segments ?? []}
-							/>
-						)}
+						<QueryState
+							query={timeline}
+							skeleton={<Skeleton variant="block" height={48} />}
+						>
+							{(data) => (
+								<TimelineStrip
+									ariaLabel={t("stats.orbs.drawer.timeline")}
+									from={data.from}
+									to={data.to}
+									segments={data.segments}
+								/>
+							)}
+						</QueryState>
 					</Card>
+					<LoadError query={metrics} />
 					{expired ? (
 						<p className="text-faint text-xs">
 							{t("stats.orbs.drawer.expired")}
 						</p>
+					) : metrics.data === undefined ? (
+						!metrics.error && (
+							<>
+								<Card title={t("stats.orbs.drawer.cpu")}>
+									<Skeleton variant="block" height={compact ? 140 : 160} />
+								</Card>
+								<Card title={t("stats.orbs.drawer.memory")}>
+									<Skeleton variant="block" height={compact ? 140 : 160} />
+								</Card>
+							</>
+						)
 					) : (
 						<>
 							<Card title={t("stats.orbs.drawer.cpu")}>
@@ -203,7 +219,7 @@ export function OrbDrawer({
 									formatY={formatMemoryMB}
 								/>
 							</Card>
-							{!metrics.isPending && samples.length === 0 && (
+							{samples.length === 0 && (
 								<p className="text-faint text-xs">
 									{t("stats.orbs.drawer.noSamples")}
 								</p>
@@ -211,7 +227,8 @@ export function OrbDrawer({
 						</>
 					)}
 					<Card title={t("stats.orbs.drawer.setupRuns")}>
-						<ErrorText error={runs.error} />
+						<LoadError query={runs} />
+						{runs.isPending && <Skeleton variant="text" count={3} />}
 						{runs.data && runs.data.runs.length === 0 && (
 							<p className="text-faint text-xs">
 								{t("stats.orbs.drawer.noRuns")}

@@ -693,6 +693,29 @@ describe("BrowseCard", () => {
 		).toBeInTheDocument();
 	});
 
+	it("项目列表读取失败：说明是哪一步、不说「没有项目」，重试后照常列出", async () => {
+		const real = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", async (input: Request) =>
+			down && new URL(input.url).pathname === "/api/v1/memory/projects"
+				? Response.json({ code: "internal", message: "boom" }, { status: 500 })
+				: real(input),
+		);
+		mount(<BrowseCard />);
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent(T("memoryPage.steps.loadProjects"));
+		expect(screen.queryByText(T("memoryPage.projects.empty"))).toBeNull();
+		down = false;
+		fireEvent.click(
+			within(alert).getByRole("button", { name: T("loadState.retry") }),
+		);
+		expect(
+			await screen.findByRole("combobox", {
+				name: T("memoryPage.browse.project"),
+			}),
+		).toBeInTheDocument();
+	});
+
 	it("搜索走召回接口并标出全局记忆", async () => {
 		mount(<BrowseCard />);
 		const box = await screen.findByRole("textbox", {

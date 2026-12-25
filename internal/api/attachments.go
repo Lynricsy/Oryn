@@ -48,8 +48,7 @@ func writeAttachErr(w http.ResponseWriter, err error) {
 		WriteError(w, status, ae.Code, ae.Message)
 		return
 	}
-	slog.Error("api: 附件请求失败", "err", err)
-	WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+	writeInternalErr(w, "附件请求失败", err)
 }
 
 func (s *Server) attachmentsSvc(w http.ResponseWriter) (*attachments.Service, bool) {

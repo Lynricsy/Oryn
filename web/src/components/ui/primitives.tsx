@@ -1,6 +1,6 @@
 /** 通用界面元件：按钮、快捷键胶囊、对话框、菜单、表单控件（含复选框/单选）、迷你曲线、状态图标、标签页样式。 */
 
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 import {
 	type ButtonHTMLAttributes,
 	type ComponentProps,
@@ -20,6 +20,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
+import { diagnoseFailure, type Failure } from "../../lib/action-error";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsLongEdit } from "../../lib/leave-page";
@@ -1440,6 +1441,12 @@ const FRIENDLY_CODES = [
 	// 打过码的原图，主人还没恢复（T28）
 	"attachment_withheld",
 	"orb_unavailable",
+	"orb_not_ready",
+	"orbd_unreachable",
+	"no_orb",
+	"agent_unavailable",
+	"archived",
+	"space_not_found",
 	"disconnected",
 	"timeout",
 	"invalid_frame",
@@ -1558,10 +1565,10 @@ function friendlyCode(error: unknown): FriendlyCode | null {
 const MANAGED_RE = /^(.+?) is managed by Oryn\b/;
 
 /**
- * 错误的用户可读文案：已知错误码走 i18n（429 带上 Retry-After 秒数），其余用原始消息。
+ * 有专门文案的错误码在这里给出一句话；没有的返回 null。
  * managed_by_oryn 点名被拦的命令并保留服务端原文（同一错误码覆盖 /move、/session delete、switch_session 等，笼统一句说不清）。
  */
-export function describeError(error: unknown, t: TFunction): string {
+function friendlyText(error: unknown, t: TFunction): string | null {
 	const code = friendlyCode(error);
 	if (
 		code === "rate_limited" &&
@@ -1579,18 +1586,73 @@ export function describeError(error: unknown, t: TFunction): string {
 	}
 	if (code === "secrets_unreadable" && error instanceof Error)
 		return t("errors.secrets_unreadable", { reason: error.message });
-	if (code) return t(`errors.${code}`);
-	return error instanceof Error ? error.message : String(error);
+	return code ? t(`errors.${code}`) : null;
 }
 
+/**
+ * 把错误说成「出了什么事、能怎么办」的一句话，用界面当前的语言；原始报错另给 `detail`，由界面收在「详细信息」里。
+ * 依次取：有专门文案的错误码；归得出类的失败（断网、超时、服务器忙……）；本来就用界面语言写好的说明；都不是时说操作没有完成。
+ */
+export function explainError(
+	error: unknown,
+	t: TFunction,
+): { text: string; detail?: string } {
+	const friendly = friendlyText(error, t);
+	if (friendly) return { text: friendly };
+	const { failure, detail, readable } = diagnoseFailure(error, i18n.language);
+	if (readable) return { text: detail };
+	return { text: t(`errors.failure.${failure}`), detail: detail || undefined };
+}
+
+/** 归类后仍说不清具体原因的失败：没有「详细信息」可放时要带上原文。 */
+const VAGUE: ReadonlySet<Failure> = new Set([
+	"unknown",
+	"rejected",
+	"conflict",
+	"orbCreate",
+]);
+
+/**
+ * 错误的一句话文案，给提示条、句子里的「原因」等放不下「详细信息」的地方；说不清原因时把原始报错附在括号里，不丢掉。
+ * 能放一整行时用 `ErrorText`，读取失败用 `LoadError`。
+ */
+export function describeError(error: unknown, t: TFunction): string {
+	const { text, detail } = explainError(error, t);
+	return detail && VAGUE.has(diagnoseFailure(error, i18n.language).failure)
+		? t("errors.withDetail", { text, detail })
+		: text;
+}
+
+/** 收起的原始报错，点「详细信息」展开。 */
+export function ErrorDetail({ children }: { children: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<details className="mt-0.5 text-faint text-xs">
+			<summary className="w-fit cursor-pointer select-none hover:text-muted">
+				{t("actionError.detail")}
+			</summary>
+			<code className="mt-0.5 block max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-mono">
+				{children}
+			</code>
+		</details>
+	);
+}
+
+/** 操作失败：原因与下一步，原始报错收在「详细信息」里。读取失败用 `LoadError`（带重试）。 */
 export function ErrorText({ error }: { error: unknown }) {
 	const { t } = useTranslation();
 	if (!error) return null;
-	const msg = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	return (
-		<p role="alert" className="flex items-start gap-1.5 text-err text-sm">
+		<div
+			role="alert"
+			className="flex min-w-0 items-start gap-1.5 text-err text-sm"
+		>
 			<Icon name="alert" size={13} className="mt-[3px] shrink-0" />
-			<span>{msg}</span>
-		</p>
+			<div className="min-w-0 flex-1">
+				<p className="break-words">{text}</p>
+				{detail && <ErrorDetail>{detail}</ErrorDetail>}
+			</div>
+		</div>
 	);
 }

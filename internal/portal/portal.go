@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
@@ -502,7 +503,11 @@ func (s *Service) unavailable(w http.ResponseWriter, nav bool, e *auth.Error) {
 
 func (s *Service) internal(w http.ResponseWriter, nav bool, msg string, err error) {
 	slog.Error("portal: "+msg, "err", err)
-	s.fail(w, nav, http.StatusInternalServerError, "internal", msg)
+	status, code, text := fault.Public(err)
+	if code == fault.CodeInternal {
+		text = msg
+	}
+	s.fail(w, nav, status, code, text)
 }
 
 // authURL 是握手步骤 A 的目标：主域名 `/portal/auth?t=&p=&next=`；box app 是 `/portal/auth?h=<app>&next=`。

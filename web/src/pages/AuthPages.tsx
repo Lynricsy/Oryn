@@ -14,7 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { api, type Schemas, unwrap } from "../api/client";
+import { ApiError, api, type Schemas, unwrap } from "../api/client";
 import { qk, useMe } from "../api/queries";
 import { AuthCard } from "../components/AuthCard";
 import { PairApproval } from "../components/PairApproval";
@@ -30,9 +30,9 @@ import {
 	Button,
 	ErrorText,
 	Field,
-	Spinner,
 	TextInput,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { host } from "../lib/host";
 import { openInAppUrl } from "../lib/open-in-app";
 import { unwrapOptions } from "../lib/webauthn";
@@ -466,10 +466,17 @@ export function PairPage(): ReactNode {
 	if (me.isPending) {
 		return (
 			<AuthCard title={t("pair.title")} blink>
-				<Spinner />
+				<Skeleton variant="block" height={120} />
 			</AuthCard>
 		);
 	}
+	// 只有 401 才是没登录；断网、服务出错时给重试，不让人去重新登录
+	if (me.isError && !(me.error instanceof ApiError && me.error.status === 401))
+		return (
+			<AuthCard title={t("pair.title")} blink>
+				<LoadError query={me} />
+			</AuthCard>
+		);
 	if (me.isError) {
 		return (
 			<AuthCard title={t("pair.title")} blink>

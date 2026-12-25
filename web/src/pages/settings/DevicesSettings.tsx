@@ -14,8 +14,9 @@ import { PairApproval } from "../../components/PairApproval";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button, ErrorText } from "../../components/ui/primitives";
 import { QrCode } from "../../components/ui/QrCode";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -88,10 +89,8 @@ function DeviceList() {
 	return (
 		<Group id="devices" title={t("devices.title")}>
 			{devices.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
-			) : list.length === 0 && !devices.error ? (
+				<Skeleton />
+			) : devices.data && list.length === 0 ? (
 				<GroupPanel>
 					<p className="text-faint text-sm">{t("devices.empty")}</p>
 				</GroupPanel>
@@ -148,7 +147,8 @@ function DeviceList() {
 					</GroupList>
 				)
 			)}
-			<ErrorText error={devices.error ?? revoke.error} />
+			<LoadError query={devices} />
+			<ErrorText error={revoke.error} />
 		</Group>
 	);
 }
@@ -202,13 +202,17 @@ function PairGroup() {
 					title={t("devices.browserRelay.title")}
 					meta={t("devices.browserRelay.hint")}
 					trailing={
-						<StatusText tone={online > 0 ? "ok" : "neutral"}>
-							{online > 0
-								? t("devices.browserRelay.onlineCount", { count: online })
-								: t("devices.browserRelay.noneOnline")}
-						</StatusText>
+						relayClients.data && (
+							<StatusText tone={online > 0 ? "ok" : "neutral"}>
+								{online > 0
+									? t("devices.browserRelay.onlineCount", { count: online })
+									: t("devices.browserRelay.noneOnline")}
+							</StatusText>
+						)
 					}
-				/>
+				>
+					{relayClients.error ? <LoadError query={relayClients} /> : null}
+				</GroupRow>
 			</GroupList>
 		</Group>
 	);

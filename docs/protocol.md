@@ -19,6 +19,7 @@
 - 时间：UTC 毫秒整数（`TimestampMs`）。错误体：`Error{code, message}`，每个操作以 `default` 响应描述。
 - 鉴权：Cookie `__Host-oryn_session`（变更类请求另需 `X-Oryn-CSRF: 1`，规格中为 `cookieAuth + csrfHeader` 组合）或 `Authorization: Bearer odt_…`；访问令牌 `Bearer oat_…`（M38，规格中为 `accessTokenBearer`）只能调用 tag `external` 的四个对外线程接口，其余接口一律 403 `token_forbidden`（见「M38：访问令牌与对外线程 API」）；provider 用 `opv_…`，orb 用 `oot_…`，runner 用 `ort_…`（M11b，只用于 `/orb/v1/link` 与 `/orb/v1/whoami`）。
 - 鉴权失败分两种：凭据确实无效、已吊销或已过期 → 401 `unauthorized`；暂时读不到凭据记录（数据库出错）→ 503 `temporarily_unavailable`，带 `Retry-After`，请求同样不放行。两者不能混用：App 与托管 runner 收到 401 会当作已吊销，删除配对、停掉 agent；收到 503 只退避重试。`/git/`、portal 主机的设备令牌、`/orb/v1/link`、`/orb/v1/whoami` 与记忆中转令牌遵守同一规则
+- 没有归类的内部错误不带原文（原文只进日志）：数据库暂时忙 → 503 `temporarily_unavailable`，带 `Retry-After`，可以重试；控制面数据盘写满 → 507 `server_disk_full`，清理之前重试没有用；其余 → 500 `internal`
 - 路径参数中的 `/` 编码为 `%2F`：`/api/v1/agent-config/files/{path}`、`/api/v1/projects/{id}/agent-config/files/{path}`、`/api/v1/secrets/{name}`、`/api/v1/projects/{id}/secrets/{name}`（chi 按 RawPath 路由，生成代码自动解码，见 `internal/apigen/apigen_test.go`）。
 - omp RPC 命令与帧对控制面不透明：`OmpFrame`（任意对象），权威类型在 agent 仓库。
 
