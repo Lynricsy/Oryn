@@ -17,7 +17,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
-import { ApiError } from "../api/client";
 import {
 	markRoomRead,
 	ROOM_MIN_MEMBERS,
@@ -27,6 +26,7 @@ import {
 	useRoom,
 	useRoomMessages,
 } from "../api/room-queries";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import { useBotNames } from "../components/room/members";
 import { RoomComposer } from "../components/room/RoomComposer";
 import { RoomDockNotice, RoomHeader } from "../components/room/RoomHeader";
@@ -38,7 +38,6 @@ import {
 	HEADER_VEIL,
 } from "../components/thread/ThreadHeader";
 import { Sheet } from "../components/ui/data";
-import { EmptyState } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
@@ -60,7 +59,6 @@ function TimelineSkeleton({ insetTop }: { insetTop: number }): ReactNode {
 
 export function RoomPage(): ReactNode {
 	const { roomId = "" } = useParams();
-	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
 	const chromeLeft = usePageChromeLeft();
@@ -69,15 +67,17 @@ export function RoomPage(): ReactNode {
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
 	const bleedTop = expanded ? 0 : safeTop;
 	const rootRef = useRef<HTMLDivElement>(null);
+	const room = useRoom(roomId);
+	const missing = !room.data && isMissing(room.error);
 	// 页头自己让出顶部安全区：外壳的那一份撤掉，免得让两遍（同线程页）
 	useLayoutEffect(() => {
 		const main = rootRef.current?.closest("main");
-		if (!main || expanded) return;
+		if (!main || expanded || missing) return;
 		main.dataset.safeBleed = "";
 		return () => {
 			delete main.dataset.safeBleed;
 		};
-	}, [expanded]);
+	}, [expanded, missing]);
 	const layout: ScreenHeaderLayout = {
 		sidebarToggle: !expanded,
 		veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL,
@@ -85,12 +85,11 @@ export function RoomPage(): ReactNode {
 		chromeLeft,
 		chromeRight: true,
 	};
-	const room = useRoom(roomId);
 	// 房间消息与 WS 观看与房间详情并行发起，避免直达房间 URL 时先等 room 返回再拉 messages 的串行瀑布
 	const msgs = useRoomMessages(roomId);
 	useEffect(() => (roomId ? realtime.watchRoom(roomId) : undefined), [roomId]);
 	const data = room.data;
-	const missing = room.error instanceof ApiError && room.error.status === 404;
+	if (missing) return <NotFoundPage kind="room" />;
 	return (
 		<div
 			ref={rootRef}
@@ -132,11 +131,7 @@ export function RoomPage(): ReactNode {
 							<TimelineSkeleton insetTop={HEADER_VEIL + bleedTop} />
 						) : (
 							<div className="flex flex-1 items-center justify-center p-6">
-								{missing ? (
-									<EmptyState icon="room" title={t("rooms.notFound")} />
-								) : (
-									<LoadError query={room} />
-								)}
+								<LoadError query={room} />
 							</div>
 						)}
 					</>

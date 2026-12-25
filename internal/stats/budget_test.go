@@ -112,7 +112,7 @@ func TestBudgetWarnThenOver(t *testing.T) {
 	e.s.EvaluateBudget(e.ctx)
 	require.Len(t, e.n.calls, 1)
 	c := e.n.calls[0]
-	assert.Equal(t, postCall{"budget", "Daily budget warning", "$0.85 of $1.00 spent, past the 80% warning threshold (2026-11-14, UTC).", "/stats/usage"}, c)
+	assert.Equal(t, postCall{"budget", "今日预算快用完了", "已花 $0.85，预算 $1.00，超过了 80% 的提醒线（2026-11-14，UTC）。", "/stats/usage"}, c)
 
 	e.spend(0.2)
 	st, err := e.s.Budget(e.ctx)
@@ -121,15 +121,15 @@ func TestBudgetWarnThenOver(t *testing.T) {
 	for range 3 {
 		e.s.EvaluateBudget(e.ctx)
 	}
-	assert.Equal(t, []string{"Daily budget warning", "Daily budget exceeded"}, e.titles(), "重复评估不重发")
-	assert.Equal(t, "$1.05 of $1.00 spent (2026-11-14, UTC).", e.n.calls[1].body)
+	assert.Equal(t, []string{"今日预算快用完了", "今日预算已超出"}, e.titles(), "重复评估不重发")
+	assert.Equal(t, "已花 $1.05，预算 $1.00（2026-11-14，UTC）。", e.n.calls[1].body)
 	assert.Equal(t, []string{"day 2026-11-14 over", "day 2026-11-14 warn"}, e.ledger())
 
 	// 换日：新周期首次评估就已超限 → 只发 exceeded，warn / over 两行都落账本
 	e.now = e.now.Add(24 * time.Hour)
 	e.spend(2)
 	e.s.EvaluateBudget(e.ctx)
-	assert.Equal(t, []string{"Daily budget warning", "Daily budget exceeded", "Daily budget exceeded"}, e.titles())
+	assert.Equal(t, []string{"今日预算快用完了", "今日预算已超出", "今日预算已超出"}, e.titles())
 	assert.Equal(t, []string{"day 2026-11-14 over", "day 2026-11-14 warn", "day 2026-11-15 over", "day 2026-11-15 warn"}, e.ledger())
 }
 
@@ -146,14 +146,14 @@ func TestBudgetLedgerOutlivesShortEventRetention(t *testing.T) {
 		e.s.Sweep(e.ctx)
 		e.s.EvaluateBudget(e.ctx)
 	}
-	assert.Equal(t, []string{"Monthly budget exceeded"}, e.titles(), "同一个月不重发")
+	assert.Equal(t, []string{"本月预算已超出"}, e.titles(), "同一个月不重发")
 	assert.Equal(t, []string{"month 2026-11 over", "month 2026-11 warn"}, e.ledger())
 
 	e.now = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	e.spend(2)
 	e.s.Sweep(e.ctx)
 	e.s.EvaluateBudget(e.ctx)
-	assert.Equal(t, []string{"Monthly budget exceeded", "Monthly budget exceeded"}, e.titles(), "新的月份照常告警")
+	assert.Equal(t, []string{"本月预算已超出", "本月预算已超出"}, e.titles(), "新的月份照常告警")
 }
 
 func TestBudgetVariants(t *testing.T) {
@@ -162,7 +162,7 @@ func TestBudgetVariants(t *testing.T) {
 		e.set(apigen.Budget{DailyUsd: new(1.0), WarnPct: 0, Timezone: "UTC", Enabled: true})
 		e.spend(5)
 		e.s.EvaluateBudget(e.ctx)
-		assert.Equal(t, []string{"Daily budget exceeded"}, e.titles())
+		assert.Equal(t, []string{"今日预算已超出"}, e.titles())
 		assert.Equal(t, []string{"day 2026-11-14 over"}, e.ledger())
 	})
 	t.Run("日与月同时首次越线：两条", func(t *testing.T) {
@@ -170,8 +170,8 @@ func TestBudgetVariants(t *testing.T) {
 		e.set(apigen.Budget{DailyUsd: new(1.0), MonthlyUsd: new(2.0), WarnPct: 50, Timezone: "UTC", Enabled: true})
 		e.spend(1.2)
 		e.s.EvaluateBudget(e.ctx)
-		assert.Equal(t, []string{"Daily budget exceeded", "Monthly budget warning"}, e.titles())
-		assert.Contains(t, e.n.calls[1].body, "(2026-11, UTC)")
+		assert.Equal(t, []string{"今日预算已超出", "本月预算快用完了"}, e.titles())
+		assert.Contains(t, e.n.calls[1].body, "（2026-11，UTC）")
 	})
 	t.Run("通知失败：账本保留，不重试", func(t *testing.T) {
 		e := newBudgetEnv(t, true)
@@ -217,4 +217,13 @@ func TestSetBudgetInvalid(t *testing.T) {
 	}
 	_, err := e.st.Q.GetBudget(e.ctx)
 	assert.Error(t, err, "非法输入不落库")
+}
+
+// 界面语言是英文时，标题与正文都用英文。
+func TestBudgetTextEnglish(t *testing.T) {
+	p := budgetPeriod{name: "month", key: "2026-11", limit: new(2.0)}
+	b := apigen.Budget{WarnPct: 50, Timezone: "UTC"}
+	title, body := budgetText(p, apigen.BudgetLevelWarn, 1.2, b, true)
+	assert.Equal(t, "Monthly budget warning", title)
+	assert.Equal(t, "$1.20 of $2.00 spent, past the 50% warning threshold (2026-11, UTC).", body)
 }

@@ -185,12 +185,13 @@ function seed(): State {
 			kind: "input",
 			threadId: "T-0193a1b2-0000-7000-8000-00000000a004",
 			title: "🐳 DOCKER: Docker provider 冻结后 orbd 重连",
-			body: "允许执行 `docker exec orb-… pkill -HUP -x orbd`？",
+			body: "允许执行 docker exec orb-… pkill -HUP -x orbd？",
 			url: "/t/T-0193a1b2-0000-7000-8000-00000000a004",
 			createdAt: NOW - 2 * MIN,
 			quickAnswer: {
 				question:
 					"允许执行 `docker exec orb-7f3c pkill -HUP -x orbd`？\n让冻结后恢复的容器里的 orbd 重新连上控制面。",
+				markdown: true,
 				options: [
 					{ i: 0, label: "允许" },
 					{ i: 1, label: "拒绝" },
@@ -249,12 +250,12 @@ function seed(): State {
 			kind: "input",
 			threadId: M9_IDS.assistant,
 			title: "全局助手",
-			body: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?`,
+			body: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？`,
 			url: `/assistant/${M9_IDS.assistant}`,
 			createdAt: NOW - 20 * MIN,
 			readAt: NOW - 19 * MIN,
 			quickAnswer: {
-				question: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?\ndeleteThread — DELETE /api/v1/threads/${M9_IDS.run3}`,
+				question: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？\nDELETE /api/v1/threads/${M9_IDS.run3}`,
 				options: [
 					{ i: 0, label: "Yes", role: "yes" },
 					{ i: 1, label: "No", role: "no" },
@@ -263,11 +264,11 @@ function seed(): State {
 			deliveries: [],
 		},
 		{
-			// 预算告警（M10）：系统通知，没有线程；标题与正文是服务端的英文固定短语
+			// 预算告警（M10）：系统通知，没有线程；标题与正文是服务端按界面语言写的
 			id: "ntf_01JD0000000000000000000005",
 			kind: "budget",
-			title: "Daily budget warning",
-			body: "$8.16 of $10.00 spent, past the 80% warning threshold (2026-11-15, Asia/Shanghai).",
+			title: "今日预算快用完了",
+			body: "已花 $8.16，预算 $10.00，超过了 80% 的提醒线（2026-11-15，Asia/Shanghai）。",
 			url: "/stats/usage",
 			createdAt: NOW - 40 * MIN,
 			deliveries: [

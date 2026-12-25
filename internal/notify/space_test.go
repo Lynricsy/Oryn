@@ -288,6 +288,18 @@ func TestQuestionNotificationSurvivesRestart(t *testing.T) {
 	assert.Equal(t, "还没通知", notes[1].Body)
 }
 
+// 提问卡里的 Markdown：通知与推送只显示纯文本。
+func TestQuestionNoticePlainText(t *testing.T) {
+	f := newFixture(t)
+	id := f.spaceChat("")
+	f.ask(id, "oqs_1", "**发不发** `0.5.0`？见 [说明](https://x.dev/n)")
+	f.turn(id, true)
+	f.advance(10 * time.Second)
+	notes := f.out.Notes()
+	require.Len(t, notes, 1)
+	assert.Equal(t, "发不发 0.5.0？见 说明", notes[0].Body)
+}
+
 // 定时投递失败等直接生成的出错通知：off 时也写进列表、不推送。
 func TestPostErrorWhenOff(t *testing.T) {
 	f := newFixture(t)

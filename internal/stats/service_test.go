@@ -373,7 +373,7 @@ func TestStuckOrbDoesNotDelayBudget(t *testing.T) {
 	f.usage("W2", commitTestNow.UnixMilli()-1, "m", 2)
 	select {
 	case title := <-n.ch:
-		assert.Equal(t, "Daily budget exceeded", title)
+		assert.Equal(t, "今日预算已超出", title)
 	case <-time.After(10 * time.Second):
 		t.Fatal("预算评估被卡住的采样推迟")
 	}

@@ -106,7 +106,11 @@ func (s *Service) RequestResize(ctx context.Context, orbID, threadID, typ, reaso
 	slog.Info("threads: agent 申请换配置", "resize", id, "orb", o.ID, "thread", threadID, "from", o.Type, "to", typ)
 	s.publishOrbs(ctx, o.ID)
 	if fn := s.resizeNotify; fn != nil {
-		s.go_(func(ctx context.Context) { fn(ctx, threadID, "申请把 orb 从 "+o.Type+" 换成 "+typ+"："+reason) })
+		s.go_(func(ctx context.Context) {
+			fn(ctx, threadID, s.st.OwnerText(ctx,
+				"申请把 orb 从 "+o.Type+" 换成 "+typ+"："+reason,
+				"Requests changing the orb from "+o.Type+" to "+typ+": "+reason))
+		})
 	}
 	return s.resizeByID(ctx, id)
 }

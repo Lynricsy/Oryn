@@ -31,6 +31,8 @@ type Prompt struct {
 	Options   []string // 可点选项的显示文字；空 = 只能文字作答
 	FreeText  bool     // 接受任意文字
 	Supported bool     // false：无法用文本作答，应引导到 Web
+	// Markdown 为真时问题是 agent 用 Markdown 写的提问（ask），可以按排版显示或去掉符号；为假时（工具审批的命令等）必须逐字显示。
+	Markdown bool
 }
 
 // Labels 是 confirm 的两个选项文字（按渠道语言）；为空时取 `Yes` / `No`。
@@ -165,7 +167,7 @@ func parse(frame json.RawMessage, l Labels) plan {
 			shown = slices.Clone(labels)
 			shown[*rec] += RecommendedMark
 		}
-		pl.prompt = Prompt{Title: oneLine(q.Question), Options: shown, FreeText: true, Supported: true}
+		pl.prompt = Prompt{Title: oneLine(q.Question), Options: shown, FreeText: true, Supported: true, Markdown: true}
 		pl.answer = func(opt int, text string) any {
 			selected := []string{}
 			custom := ""
@@ -635,6 +637,8 @@ type Choice struct {
 	Text    string
 	Options []string
 	Confirm bool
+	// Markdown 同 Prompt.Markdown。
+	Markdown bool
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -670,7 +674,7 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	default:
 		return Choice{}, false
 	}
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm}, true
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
 }
 
 // trimLines 去掉每行行尾空白与首尾空行，保留行内与行首缩进（命令、路径等参数原样）。

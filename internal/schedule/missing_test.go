@@ -32,7 +32,7 @@ func TestLostEnvironmentHoldsSchedule(t *testing.T) {
 	assert.Empty(t, f.th.Delivers())
 	posts := f.n.Posts()
 	require.Len(t, posts, 1)
-	assert.Contains(t, posts[0].body, "cannot be found")
+	assert.Contains(t, posts[0].body, "找不到它所在线程的环境")
 	sc := f.sched(s.ID)
 	assert.True(t, sc.Enabled)
 	assert.Zero(t, sc.Failures)
