@@ -75,6 +75,31 @@ func TestTailerReportsAssistantEmbeds(t *testing.T) {
 	}
 }
 
+// 停止录屏的结果同样上报快照：agent 不必在正文里贴视频，控制面也有一份。
+func TestTailerReportsRecording(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	mp4 := []byte("fake recording")
+	video := filepath.Join(t.TempDir(), "20261225-101500.mp4")
+	require.NoError(t, os.WriteFile(video, mp4, 0o644))
+
+	dir := filepath.Join(rt.home, ".oryn", "threads", thread1)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	lines := []string{
+		`{"type":"session","id":"s"}`,
+		fmt.Sprintf(`{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","toolName":"desktop_record","content":[],"details":{"path":%q},"isError":false}}`, video),
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "S.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+	require.NoError(t, rt.reg.add(thread1, dir))
+	rt.thread(thread1, dir)
+	require.Eventually(t, func() bool { return len(cp.mainLines(thread1)) == 2 }, 10*time.Second, 10*time.Millisecond)
+
+	cp.mu.Lock()
+	got := append([]apigen.LinkCtlEntryEmbed(nil), cp.files[thread1]["S.jsonl"].embeds...)
+	cp.mu.Unlock()
+	assert.Equal(t, []apigen.LinkCtlEntryEmbed{{Line: 1, Target: video, Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4"}}, got)
+}
+
 // snapTailer 造一个不连控制面的 tailer：线程 agent 的工作目录为 cwd（空串 = 本进程还没启动过 agent）。
 func snapTailer(t *testing.T, cwd string) *tailer {
 	t.Helper()

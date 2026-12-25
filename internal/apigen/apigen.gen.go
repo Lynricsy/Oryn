@@ -13165,7 +13165,7 @@ type DraftKind string
 
 // Entry 会话 JSONL 的一行（已复制入库）
 type Entry struct {
-	// Embeds 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+	// Embeds 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略
 	Embeds []EntryEmbed `json:"embeds,omitempty"`
 
 	// EntryID 行内 `id`；无 id 的行为合成 id `__title__` / `__session__`
@@ -13186,7 +13186,7 @@ type Entry struct {
 	Type string       `json:"type"`
 }
 
-// EntryEmbed 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+// EntryEmbed 助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
 // Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
 type EntryEmbed struct {
 	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
@@ -14994,7 +14994,7 @@ type LinkCtlDesktopStateParams struct {
 type LinkCtlEntriesAppendParams struct {
 	BaseOffset int64 `json:"baseOffset"`
 
-	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
 	// `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
 	Embeds    []LinkCtlEntryEmbed `json:"embeds,omitempty"`
 	EndOffset int64               `json:"endOffset"`

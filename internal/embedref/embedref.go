@@ -145,6 +145,62 @@ func MessageTargets(line []byte) []string {
 	return messageTargets(line, "![", Targets)
 }
 
+// recordTool 是线程内的录屏工具；它停止录制的结果以 `details.path` 给出录像文件。
+const recordTool = "desktop_record"
+
+// SnapshotTargets 返回一行会话里要做快照的本地目标：助手正文的图片语法（MessageTargets），以及录屏结果里的录像路径。
+func SnapshotTargets(line []byte) []string {
+	if ts := MessageTargets(line); ts != nil {
+		return ts
+	}
+	return recordingTargets(line)
+}
+
+// recordingTargets 取成功的录屏结果里的录像路径：直接调用时在 details 里，经 `write xd://…` 派发时在 details.xdev.inner，
+// 经 bash 工具命令调用时在 details.toolCommands[].inner（Web 的解包见 tool-render/tools/xdev.ts）。
+func recordingTargets(line []byte) []string {
+	if !bytes.Contains(line, []byte(`"`+recordTool+`"`)) || !bytes.Contains(line, []byte(`"toolResult"`)) {
+		return nil
+	}
+	type recording struct {
+		Path string `json:"path"`
+	}
+	type dispatch struct {
+		Tool  string    `json:"tool"`
+		Inner recording `json:"inner"`
+	}
+	var m struct {
+		Type    string `json:"type"`
+		Message struct {
+			Role     string `json:"role"`
+			ToolName string `json:"toolName"`
+			IsError  bool   `json:"isError"`
+			Details  struct {
+				recording
+				Xdev         dispatch   `json:"xdev"`
+				ToolCommands []dispatch `json:"toolCommands"`
+			} `json:"details"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message.Role != "toolResult" || m.Message.IsError {
+		return nil
+	}
+	d := m.Message.Details
+	if m.Message.ToolName == recordTool {
+		if d.Path == "" {
+			return nil
+		}
+		return []string{d.Path}
+	}
+	var out []string
+	for _, c := range append(d.ToolCommands, d.Xdev) {
+		if c.Tool == recordTool && c.Inner.Path != "" {
+			out = append(out, c.Inner.Path)
+		}
+	}
+	return out
+}
+
 // MessageLinkTargets 同 MessageTargets，另外收集普通链接的目标。
 func MessageLinkTargets(line []byte) []string {
 	return messageTargets(line, "](", LinkTargets)
