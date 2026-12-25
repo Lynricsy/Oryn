@@ -319,3 +319,87 @@ func TestForgetWorkSourceCoversForks(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, off, "工程记忆照常")
 }
+
+// 忘掉的线程也不进助手记忆，已写入的随之清掉；它与「不进助手记忆」各是各的：先设后者、再忘掉、再取消忘掉，助手记忆仍然不记，
+// 工程记忆恢复；反过来取消后者，忘掉仍然有效。
+func TestForgottenAndExcludedAreSeparate(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	marked := func(id string) bool {
+		ok, err := e.st.Q.IsThreadForgotten(ctx, id)
+		require.NoError(t, err)
+		return ok
+	}
+	for _, id := range []string{"both", "gone", "back"} {
+		e.thread(t, id, "work", "idle", 1, time.Hour)
+	}
+	require.Equal(t, 3, e.scan(t))
+	_, err := e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "both")
+	require.NoError(t, err)
+	for _, id := range []string{"both", "gone", "back"} {
+		_, err := e.mem.ForgetThread(ctx, id)
+		require.NoError(t, err)
+	}
+	n := e.retainCount()
+	again := func() []string {
+		for _, id := range []string{"both", "gone", "back"} {
+			e.turns(t, id, 1+e.retainCount(), 1)
+			e.touch(t, id, time.Hour)
+		}
+		from := e.retainCount()
+		e.scan(t)
+		return e.docsSince(from)
+	}
+	assert.Empty(t, again(), "忘掉的不进助手记忆")
+	assert.Equal(t, n, e.retainCount())
+	src, err := e.svc.Sources(ctx, apigen.ListOwnerMemorySourcesParams{})
+	require.NoError(t, err)
+	assert.Empty(t, src.Items, "已写入的随之清掉")
+	list, err := e.svc.Exclusions(ctx)
+	require.NoError(t, err)
+	require.Len(t, list.Items, 4)
+	for _, x := range list.Items {
+		assert.NotNil(t, x.Name, x.TargetID)
+	}
+
+	for _, id := range []string{"forgotten:both", "forgotten:back"} {
+		require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, id))
+	}
+	assert.False(t, marked("both"), "工程记忆恢复")
+	assert.Equal(t, []string{"thread:back:0"}, again(), "单独设过的仍不进助手记忆")
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "both"))
+	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "gone")
+	require.NoError(t, err)
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "gone"))
+	assert.True(t, marked("gone"), "取消不进助手记忆，忘掉仍有效")
+	docs := again()
+	assert.Contains(t, docs, "thread:both:0")
+	assert.NotContains(t, docs, "thread:gone:0")
+}
+
+// 扫描已经列出、还没轮到写就被忘掉的线程，轮到时不再写进助手记忆。
+func TestForgottenWhileQueued(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	ids := []string{"a", "b"}
+	for _, id := range ids {
+		e.thread(t, id, "work", "idle", 1, time.Hour)
+	}
+	first := ""
+	e.svc.SetAfterDueCheck(func(cur string) {
+		if first != "" {
+			return
+		}
+		first = cur
+		for _, id := range ids {
+			if id != cur {
+				_, err := e.mem.ForgetThread(ctx, id)
+				assert.NoError(t, err)
+			}
+		}
+	})
+	e.scan(t)
+	assert.Equal(t, []string{"thread:" + first + ":0"}, e.docsSince(0))
+}

@@ -2900,7 +2900,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `PUT` bank 根：丢弃请求体，直接返回 200 `{}`，不转发。
   - `POST …/memories`：
     - 项目线程：每个 item 的 `tags` 强制为 `[project:<P>]`，并把 `document_id` 和线程登记进 `memory_documents`。
-    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，与同一线程的普通排除项一起写入、一起取消，不列给页面；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
+    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，助手记忆也认；它与同一线程不带前缀的那行（只不进助手记忆）各设各的、各取消各的，都列在 `owner-memory/exclusions`；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
     - 不带 `tags` 的写入（Core 的 `scope:"global"`），以及无项目线程的所有写入：存进候选队列 `memory_candidates`，不转发，返回 2xx。Core 收到非 2xx 时会持续重试，所以必须返回 2xx。
   - `POST …/memories/recall`、`POST …/reflect`：项目线程强制 `tags=[project:<P>, oryn:global]`，无项目线程强制 `tags=[oryn:global]`，两者的 `tags_match` 都按附录 A 的结论设置。
   - mental model：

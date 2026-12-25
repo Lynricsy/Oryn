@@ -43,7 +43,7 @@ func forgotten(t *testing.T, st *store.Store, id string) bool {
 	return ok
 }
 
-// excluded 是不进助手记忆的线程（页面上的排除项）。
+// excluded 是页面上的排除项。
 func excluded(t *testing.T, st *store.Store) (out []string) {
 	t.Helper()
 	rows, err := st.Q.ListOwnerMemoryExclusions(context.Background())
@@ -112,12 +112,12 @@ func TestForgottenThreadIsNotRecorded(t *testing.T) {
 		require.NotNil(t, m)
 		assert.Equal(t, auto, m.AutoRetain, id)
 	}
-	assert.ElementsMatch(t, []string{"A", "B", "C"}, excluded(t, g.st), "也不进助手记忆")
+	assert.ElementsMatch(t, []string{"forgotten:A", "forgotten:B", "forgotten:C"}, excluded(t, g.st))
 
 	deleteThread(t, g.st, "A")
 	deleteThread(t, g.st, "B")
 	want("C", http.StatusUnprocessableEntity, 0, "来源都删掉之后")
-	include(t, g.st, "C")
+	include(t, g.st, "forgotten:C")
 	want("C", http.StatusOK, 1, "取消之后恢复")
 	assert.True(t, forgotten(t, g.st, "A"), "取消只对那一条有效")
 

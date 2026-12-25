@@ -298,7 +298,11 @@ function ExclusionRow({
 			}
 			meta={
 				<>
-					<span>{t(`memoryPage.owner.exclusions.kind.${e.kind}`)}</span>
+					<span>
+						{t(
+							`memoryPage.owner.exclusions.kind.${e.targetId.startsWith("forgotten:") ? "forgotten" : e.kind}`,
+						)}
+					</span>
 					<span aria-hidden className="text-faint">
 						·
 					</span>

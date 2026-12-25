@@ -185,3 +185,34 @@ func TestOwnerMemoryChangesAPI(t *testing.T) {
 	assert.Equal(t, 404, e.do("PUT", "/api/v1/owner-memory/topics/owner-topic-a/pin", c, map[string]any{"versionId": "omv_x"}).status)
 	assert.Equal(t, 204, e.do("PUT", "/api/v1/owner-memory/topics/owner-topic-a/pin", c, map[string]any{"versionId": nil}).status)
 }
+
+// 忘掉的标记与「不进助手记忆」在排除项里各占一条，经接口各取消各的（冒号按页面的写法转义）；设排除的接口不接受带前缀的 id。
+func TestOwnerMemoryForgottenExclusionAPI(t *testing.T) {
+	e, _ := m49MemoryEnv(t)
+	c := h2DeviceToken(t, e)
+	ctx := context.Background()
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{
+		ID: "T-a", Title: "甲", TitleSource: "auto", State: "idle", StateChangedAt: 1, SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "work",
+	}))
+	const root = "/api/v1/owner-memory/exclusions"
+	ids := func() []string {
+		t.Helper()
+		var out struct {
+			Items []struct {
+				TargetID string `json:"targetId"`
+			} `json:"items"`
+		}
+		e.do("GET", root, c, nil).json(t, &out)
+		got := []string{}
+		for _, x := range out.Items {
+			got = append(got, x.TargetID)
+		}
+		return got
+	}
+	assert.Equal(t, 404, e.do("PUT", root+"/thread/forgotten%3AT-a", c, nil).status)
+	require.Equal(t, 200, e.do("PUT", root+"/thread/T-a", c, nil).status)
+	require.NoError(t, e.st.Q.InsertOwnerMemoryExclusion(ctx, db.InsertOwnerMemoryExclusionParams{Kind: "thread", TargetID: "forgotten:T-a", CreatedAt: 2}))
+	assert.ElementsMatch(t, []string{"T-a", "forgotten:T-a"}, ids())
+	require.Equal(t, 204, e.do("DELETE", root+"/thread/forgotten%3AT-a", c, nil).status)
+	assert.Equal(t, []string{"T-a"}, ids())
+}

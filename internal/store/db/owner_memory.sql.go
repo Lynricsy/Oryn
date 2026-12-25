@@ -42,7 +42,7 @@ func (q *Queries) CountOwnerMemoryBackfillDone(ctx context.Context, since *int64
 const countOwnerMemoryBackfillThreads = `-- name: CountOwnerMemoryBackfillThreads :one
 SELECT COUNT(*) FROM threads t
 WHERE t.last_message_at IS NOT NULL AND t.last_message_at >= ?1 AND t.hidden = 0
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 `
 
@@ -102,7 +102,7 @@ func (q *Queries) DeleteOwnerMemoryChunks(ctx context.Context, threadID string) 
 }
 
 const deleteOwnerMemoryExclusion = `-- name: DeleteOwnerMemoryExclusion :execrows
-DELETE FROM owner_memory_exclusions WHERE kind = ?1 AND target_id IN (CAST(?2 AS TEXT), 'forgotten:' || CAST(?2 AS TEXT))
+DELETE FROM owner_memory_exclusions WHERE kind = ?1 AND target_id = ?2
 `
 
 type DeleteOwnerMemoryExclusionParams struct {
@@ -377,7 +377,7 @@ WHERE t.last_message_at IS NOT NULL AND t.last_message_at >= ?1 AND t.hidden = 0
     AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= ?2)
     AND (t.archived_at IS NOT NULL OR t.shipped_at IS NOT NULL
         OR (t.state = 'idle' AND t.last_message_at <= ?3))
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at
 LIMIT ?4
@@ -449,7 +449,7 @@ func (q *Queries) ListDueOwnerMemoryThreads(ctx context.Context, arg ListDueOwne
 
 const listExcludedOwnerMemorySources = `-- name: ListExcludedOwnerMemorySources :many
 SELECT s.thread_id FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id
-WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 LIMIT ?1
 `
@@ -662,7 +662,7 @@ func (q *Queries) ListOwnerMemoryEntryPayloads(ctx context.Context, arg ListOwne
 
 const listOwnerMemoryExclusions = `-- name: ListOwnerMemoryExclusions :many
 
-SELECT kind, target_id, created_at FROM owner_memory_exclusions WHERE target_id NOT LIKE 'forgotten:%' ORDER BY kind, created_at
+SELECT kind, target_id, created_at FROM owner_memory_exclusions ORDER BY kind, created_at
 `
 
 // ---------- exclusions ----------
@@ -732,7 +732,7 @@ SELECT t.id, t.kind, t.title, t.state, t.project_id, p.name AS project_name, t.a
 FROM threads t LEFT JOIN projects p ON p.id = t.project_id
 WHERE t.kind IN ('assistant','work') AND t.main = 0 AND t.hidden = 0 AND t.last_message_at IS NOT NULL
     AND t.last_message_at >= ?1
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at DESC
 LIMIT ?2
@@ -947,8 +947,8 @@ type ListUnmarkedForksParams struct {
 	ThreadID string `json:"threadId"`
 }
 
-// A thread forgotten altogether has a second row, 'forgotten:<id>': the plain row only keeps it out of the assistant memory, this one
-// out of project memory. It is written and dropped together with the plain row.
+// A forgotten thread has a row of its own, 'forgotten:<id>': it keeps the thread out of both project and assistant memory, while the plain
+// row only keeps it out of assistant memory. Either one is set and removed without touching the other.
 // The thread and its forks without the mark (@mark is ” or 'forgotten:'). Forks carry the conversation, so they are covered too.
 // image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
 func (q *Queries) ListUnmarkedForks(ctx context.Context, arg ListUnmarkedForksParams) ([]string, error) {

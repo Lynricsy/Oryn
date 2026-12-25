@@ -3941,13 +3941,14 @@
 			},
 			"exclusions": {
 				"title": "Exclusions",
-				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, and also stay out of project memory; removing one restores both memories and writes its whole earlier conversation again (a running agent starts writing after a restart). This applies to that thread only: remove its forks separately.",
+				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, marked “Forgotten in memory”, and stay out of both memories; removing one restores both and writes its whole earlier conversation again (a running agent starts writing after a restart). If the same thread was also excluded from assistant memory, that is listed and removed separately. This applies to that thread only: remove its forks separately.",
 				"empty": "No exclusions.",
 				"project": "Project to exclude",
 				"pickProject": "Pick a project…",
 				"excludeProject": "Exclude project",
 				"kind": {
 					"thread": "Conversation",
+					"forgotten": "Forgotten in memory",
 					"project": "Project"
 				},
 				"remove": "Remove exclusion"

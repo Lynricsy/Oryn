@@ -5,8 +5,10 @@ package ownermem
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -93,7 +95,7 @@ func (s *Service) Exclusions(ctx context.Context) (apigen.OwnerMemoryExclusionLi
 	out := apigen.OwnerMemoryExclusionList{Items: make([]apigen.OwnerMemoryExclusion, 0, len(rows))}
 	for _, r := range rows {
 		e := apigen.OwnerMemoryExclusion{Kind: apigen.OwnerMemoryExclusionKind(r.Kind), TargetID: r.TargetID, CreatedAt: r.CreatedAt}
-		if name, err := s.targetName(ctx, r.Kind, r.TargetID); err == nil {
+		if name, err := s.targetName(ctx, r.Kind, strings.TrimPrefix(r.TargetID, memory.ForgottenMark)); err == nil {
 			e.Name = &name
 		}
 		out.Items = append(out.Items, e)
