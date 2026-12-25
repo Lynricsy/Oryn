@@ -170,7 +170,7 @@
 		"stats": "Statistics",
 		"artifacts": "Artifacts",
 		"boxes": "Boxes",
-		"providersOverview": "Providers Overview"
+		"providersOverview": "Nodes overview"
 	},
 	"toasts": {
 		"region": "Action messages",
@@ -674,7 +674,8 @@
 		"gone": {
 			"project": "Project",
 			"notice": "Your last choice is no longer available, so it is back to the default: {{names}}"
-		}
+		},
+		"boxLive": "The thread works directly on the live app and its data. Changes take effect right away."
 	},
 	"roleCapsule": {
 		"label": "Talk to: {{name}}",
@@ -918,6 +919,10 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderBusy": "Steer the running turn…",
+		"sendAs": "Choose how to send",
+		"sendSteer": "Steer (seen this turn)",
+		"sendQueue": "Queue (sent after this turn)",
+		"sendInterrupt": "Interrupt and handle this now",
 		"send": "Send",
 		"steer": "Steer",
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
@@ -1325,7 +1330,7 @@
 		"costUsage": "Cost & usage",
 		"debug": "Debug panel",
 		"delete": "Delete thread",
-		"deleteConfirm": "Delete this thread?",
+		"deleteConfirm": "Delete thread “{{title}}”?",
 		"deleteConfirmBody": "Its transcript and the environment only it uses are deleted too.",
 		"fork": "Fork",
 		"labels": "Labels",
@@ -1356,6 +1361,10 @@
 		"untitled": "Untitled thread",
 		"working": "Working…",
 		"archiveShipped": "Archive as shipped",
+		"archiveShippedHint": "Done",
+		"archiveShippedTitle": "The work is done: archives the thread and counts it as shipped in your stats. Use Archive to just tidy the sidebar",
+		"menuShare": "Share",
+		"menuOther": "Other",
 		"schedule": "Schedule…",
 		"scheduleNext": "Schedule: next {{when}}",
 		"schedulePaused": "Schedule paused",
@@ -1854,13 +1863,13 @@
 			"swapping": "This orb is already changing size"
 		},
 		"title": "Change orb",
-		"intro": "Move the whole orb to another size. Within the same provider, Oryn snapshots it, creates an orb of the new size from the snapshot, and keeps the disk as it is. You can also move to another provider.",
-		"introCross": "Moving to another provider: Oryn exports the workspace, creates an orb on the target provider, imports it and verifies the sessions, then switches the threads over.",
-		"crossProvider": "Other provider",
+		"intro": "Move the whole orb to another size. Within the same node, Oryn snapshots it, creates an orb of the new size from the snapshot, and keeps the disk as it is. You can also move to another node.",
+		"introCross": "Moving to another node: Oryn exports the workspace, creates an orb on the target node, imports it and verifies the sessions, then switches the threads over.",
+		"crossProvider": "Other node",
 		"current": "Current size",
 		"target": "Change to",
 		"currentBadge": "Current",
-		"noTypes": "This provider has no other sizes",
+		"noTypes": "This node has no other sizes",
 		"threads": "Threads that move with it",
 		"threadsHint": "Every thread on this orb moves together, including archived ones and forks that share the orb.",
 		"archived": "Archived",
@@ -1874,7 +1883,7 @@
 			"processes": "Once the snapshot starts, anything that desktop apps, terminals or services still running write is not carried to the new orb, so let them finish or stop them first. Saves in the Files panel wait and go to the new orb; if that takes too long you are told nothing was saved, and your edits stay in the editor.",
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
-		"lostTitle": "What doesn't move to another provider",
+		"lostTitle": "What doesn't move to another node",
 		"lostHint": "Your home directory (repositories, worktrees, .env files and databases included) and the system software you installed come along. If something can't be saved, nothing is switched and the threads stay on this orb.",
 		"lost": {
 			"caches": "Build and download caches; they are regenerated when needed.",
@@ -1894,7 +1903,7 @@
 		},
 		"progress": "Changing to {{type}} · {{stage}}",
 		"rollbackProgress": "Rolling back · {{stage}}",
-		"transferProgress": "Moving to {{type}} on another provider · {{stage}}",
+		"transferProgress": "Moving to {{type}} on another node · {{stage}}",
 		"restoreProgress": "Restoring the workspace · {{stage}}",
 		"cancel": "Cancel",
 		"failed": "Change failed: {{reason}}",
@@ -1904,8 +1913,8 @@
 			"quiesce_timeout": "turns didn't finish in time",
 			"snapshot_failed": "the snapshot failed",
 			"incomplete": "some content can't be saved completely; the threads stay on this orb",
-			"renew_outdated": "the environment image is too old to write the conversation back; update the image on the provider first",
-			"orbd_outdated": "this orb or the target provider's image is too old to save and restore everything; the threads stay on this orb",
+			"renew_outdated": "the environment image is too old to write the conversation back; update the image on the node first",
+			"orbd_outdated": "this orb or the target node's image is too old to save and restore everything; the threads stay on this orb",
 			"export_failed": "exporting the workspace failed",
 			"create_failed": "the new orb couldn't be created",
 			"import_failed": "importing the workspace failed",
@@ -1917,7 +1926,7 @@
 			"host_disk_full": "the machine that runs the orb does not have enough free disk space for the workspace",
 			"host_inodes_full": "the orb's disk does not have enough free inodes for this many files",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
-			"no_provider": "the target provider was disabled or removed",
+			"no_provider": "the target node was disabled or removed",
 			"unknown": "unknown reason",
 			"found": "the previous environment came back, so the thread stayed there"
 		},
@@ -2112,8 +2121,8 @@
 			"creditUnavailable": "Unavailable ({{reason}})",
 			"creditExpires": "expires {{when}}",
 			"redeemOne": "Use one",
-			"confirmTitle": "Confirm using a reset",
-			"confirmBody": "This spends 1 saved reset of “{{label}}” to refresh its used-up limit window. It can't be undone.",
+			"confirmTitle": "Use 1 saved reset for “{{label}}”?",
+			"confirmBody": "Its used-up limit window is refreshed right away. A used reset can't be returned.",
 			"confirmRedeem": "Use reset",
 			"redeemFailed": "Couldn't use the reset: {{reason}}",
 			"redeem": {
@@ -2142,8 +2151,8 @@
 			"runningFor": "running for {{d}}",
 			"ranFor": "ran for {{d}}",
 			"stop": "Stop",
-			"confirmTitle": "Confirm stopping the job",
-			"confirmBody": "The job won't continue. Output it already produced is kept.",
+			"confirmTitle": "Stop the background job “{{name}}”?",
+			"confirmBody": "“{{name}}” won't continue once stopped. Output it already produced is kept.",
 			"keep": "Keep running",
 			"confirmStop": "Stop job",
 			"stopFailed": "Couldn't stop the job: {{reason}}",
@@ -2465,7 +2474,7 @@
 		"usedNoBudget": "{{used}} tokens used · no budget",
 		"timeUsed": "{{d}} elapsed",
 		"keep": "Keep",
-		"dropConfirmTitle": "Confirm dropping the goal",
+		"dropConfirmTitle": "Drop the current goal?",
 		"dropConfirmBody": "The agent stops working toward this goal. This can't be undone.",
 		"dropConfirm": "Drop goal",
 		"budgetTitle": "Budget",
@@ -2584,7 +2593,7 @@
 			"stats": "Open stats",
 			"artifacts": "Open Artifacts",
 			"boxes": "Open Boxes",
-			"providersOverview": "Open Providers Overview",
+			"providersOverview": "Open nodes overview",
 			"settings": "Open settings",
 			"theme": "Switch appearance"
 		}
@@ -2795,7 +2804,7 @@
 		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one.",
 		"orb_swapping": "This orb is being replaced, so nothing was changed. Try again once that finishes.",
 		"swap_unsupported": "This orb can't change size (runners, boxes, the assistant's computer, coordinator orbs, sandboxes, warm-pool orbs, or an orb without work threads).",
-		"swap_cross_provider": "This server can't move orbs to another provider yet. Pick a size from the same provider.",
+		"swap_cross_provider": "This server can't move orbs to another node yet. Pick a size from the same node.",
 		"swap_same_type": "The orb is already this size.",
 		"swap_fork_pending": "A fork with environment from this orb hasn't finished yet. Try again once it's done.",
 		"swap_not_cancellable": "The snapshot has started, so the swap can't be cancelled anymore.",
@@ -2820,7 +2829,7 @@
 			"timeout": "The server took too long to respond. Try again in a moment",
 			"busy": "The server is busy right now. Try again in a moment",
 			"storageFull": "The server's disk is full, so nothing can be saved. Free up space on the server, then try again",
-			"orbCreate": "Couldn't create the environment. Check that the chosen size still exists and its provider is online",
+			"orbCreate": "Couldn't create the environment. Check that the chosen size still exists and its node is online",
 			"server": "The server ran into an error. Try again in a moment; if it keeps happening, check the orynd log",
 			"unauthorized": "Your session has expired. Sign in again",
 			"forbidden": "You don't have permission to do this",
@@ -2901,8 +2910,8 @@
 			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions phrases habits learning clear 快捷键 常用语",
 			"notifications": "push channels telegram webhook ntfy bark 通知",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
-			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google",
-			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
+			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google add model apikey",
+			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色 default model",
 			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"automations": "schedules cron timers automation 定时",
@@ -2913,18 +2922,18 @@
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
 			"git": "git identity committer email github oauth repositories webhook",
-			"secrets": "secrets environment variables proxy env 密钥",
+			"secrets": "secrets environment variables proxy env 密钥 project secrets",
 			"ssh": "ssh hosts keys audit",
 			"access-tokens": "access tokens api token pat personal access token scopes revoke external integration audit 访问令牌 外部集成",
 			"payments": "Alipay AI Pay Link Stripe wallet payments pay 支付宝 钱包 付款",
-			"compute": "providers runners nodes tokens orb types compute 算力",
-			"server": "idle freeze stop reclaim retention disk snapshot mirror limit 控制面",
+			"compute": "providers runners nodes tokens orb types compute 算力 machine",
+			"server": "idle freeze stop reclaim retention disk snapshot mirror limit 控制面 delete clean up disk",
 			"sharing": "public share links artifacts auto publish consent 分享 Artifacts",
 			"privacy": "privacy data consent third party AI revoke push gateway policy 隐私",
-			"about": "version coordinator about 版本",
+			"about": "version coordinator about 版本 update version",
 			"assistant-memory": "memory assistant memory about me facts sources exclusions forget topics 助手记忆 记忆",
-			"web-logins": "browser profiles logins proxy egress 浏览器 代理 password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录",
-			"spending": "budget spend cost limit alert timezone 预算 花费"
+			"web-logins": "browser profiles logins proxy egress 浏览器 代理 password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录 website login sign in",
+			"spending": "budget spend cost limit alert timezone 预算 花费 cost"
 		},
 		"search": "Search settings",
 		"noMatch": "No matching settings",
@@ -3041,7 +3050,8 @@
 		},
 		"scope": {
 			"appearance": "Only on this device, except language",
-			"mcp": "Shared by threads and bots"
+			"mcp": "Shared by threads and bots",
+			"botDefaults": "Applies to every bot"
 		},
 		"tabs": {
 			"input": "Input",
@@ -3169,8 +3179,9 @@
 			"hint": "Load the Oryn / OMP Browser Relay extension in Chrome, switch to Oryn Cloud mode, and pair with this server. Unshared existing tabs stay hidden from the cloud; creating new tabs and sensitive actions require your confirmation in the extension popup by default.",
 			"onlineCount": "{{count}} extension(s) online",
 			"noneOnline": "No extension online",
-			"pairRisk": "Once approved, this Chrome extension can connect to Oryn and let bound threads drive tabs you explicitly share or approve. You can revoke it anytime under Settings → Devices."
-		}
+			"pairRisk": "Once approved, this Chrome extension can connect to Oryn and let bound threads drive tabs you explicitly share or approve. You can revoke it anytime under Settings → Account & devices."
+		},
+		"revokeConfirmBody": "It's signed out right away and has to be paired again to be used. Threads running on this device itself are disconnected, with their transcripts kept. Other threads aren't affected."
 	},
 	"browserRelay": {
 		"chipLabel": "Local Chrome",
@@ -3209,27 +3220,27 @@
 			},
 			"samplesMs": {
 				"title": "Resource samples",
-				"hint": "0 = keep forever, minimum 1 day"
+				"hint": "At least 1 day"
 			},
 			"eventsMs": {
 				"title": "Environment events and budget alerts",
-				"hint": "0 = keep forever, minimum 1 day"
+				"hint": "At least 1 day"
 			},
 			"usageMs": {
 				"title": "Usage and turn records",
-				"hint": "0 = keep forever, minimum 1 day"
+				"hint": "At least 1 day"
 			},
 			"maxMirrorGb": {
 				"title": "Repository mirror limit",
-				"hint": "0 = default 5 GB"
+				"hint": "Size limit for a single repository mirror; a larger mirror is deleted"
 			},
 			"minFreeGb": {
 				"title": "Keep disk free",
-				"hint": "0 = default 2 GB"
+				"hint": "Below this much free space, Oryn stops cloning, fetching and accepting pushes"
 			},
 			"maxLfsCacheGb": {
 				"title": "LFS cache limit",
-				"hint": "0 = default 2 GB"
+				"hint": "Git LFS cache for all projects together; the least recently used files go first"
 			},
 			"maxTotalGb": {
 				"title": "Total snapshot limit",
@@ -3237,23 +3248,23 @@
 			},
 			"maxSnapshotGb": {
 				"title": "Single snapshot limit",
-				"hint": "0 = automatic (at most 10 GB and the total limit)"
+				"hint": "Automatic = up to 10 GB and within the total limit"
 			},
 			"reclaimAfterMs": {
 				"title": "Release environment after inactivity",
-				"hint": "A stopped orb inactive this long has its workspace saved and is released; sending a message restores it. 0 = never reclaim"
+				"hint": "A stopped orb idle this long is released after its workspace is saved; sending a message restores it"
 			},
 			"reclaimNoticeMs": {
 				"title": "Notice before release",
-				"hint": "Show a banner in the thread this long before release. 0 = no notice; must be shorter than the release time"
+				"hint": "Show a notice in the thread this long before release; must be shorter than the release time"
 			},
 			"archiveRetentionMs": {
 				"title": "Workspace backups",
-				"hint": "How long backups are kept after release. 0 = follow the threads (kept until every thread using it is deleted)"
+				"hint": "How long backups are kept after release; with the thread = until all its threads are deleted"
 			},
 			"archiveMaxTotalGb": {
 				"title": "Total backup limit",
-				"hint": "0 = unlimited. Once reached, environments are no longer released and the orb is kept"
+				"hint": "At the limit, environments are no longer released and the original orbs are kept"
 			}
 		},
 		"units": {
@@ -3281,7 +3292,20 @@
 		"shortenTitle": "Shorten retention for “{{name}}”?",
 		"shortenBody": "Records older than the new retention period are permanently deleted at the next hourly cleanup.",
 		"shortenArchiveBody": "Workspace backups older than the new retention period are permanently deleted, and their threads can no longer restore the workspace.",
-		"shorten": "Shorten"
+		"shorten": "Shorten",
+		"zero": {
+			"forever": "Keep forever",
+			"auto": "Automatic",
+			"never": "Never release",
+			"silent": "No notice",
+			"thread": "With the thread",
+			"unlimited": "No limit"
+		},
+		"custom": "Custom",
+		"modeLabel": "{{name}}: mode",
+		"isDefault": "default",
+		"invalidPositive": "Enter a number greater than 0",
+		"invalidPositiveInteger": "Enter a whole number greater than 0"
 	},
 	"compute": {
 		"new": "New",
@@ -3293,16 +3317,16 @@
 		"more": "More actions for {{name}}"
 	},
 	"providers": {
-		"create": "New provider",
+		"create": "New node",
 		"default": "default",
-		"deleteConfirm": "Delete provider {{name}}?",
-		"empty": "No providers yet.",
+		"deleteConfirm": "Delete node {{name}}?",
+		"empty": "No nodes yet.",
 		"namePlaceholder": "Name, e.g. local",
 		"offline": "offline",
 		"online": "online",
-		"title": "Providers",
-		"tokenOnce": "The token for provider {{name}} is shown only once",
-		"tokenHint": "Put it in the provider's token_file, then start the provider process.",
+		"title": "Nodes",
+		"tokenOnce": "The token for node {{name}} is shown only once",
+		"tokenHint": "Put it in the node's token_file, then start the node program (the oryn-provider service).",
 		"supported": "supported",
 		"unsupported": "not supported",
 		"freeze": "Freeze",
@@ -3311,19 +3335,19 @@
 		"disabled": "disabled",
 		"openOverview": "Open overview",
 		"overview": {
-			"title": "Providers Overview",
-			"manage": "Manage providers",
+			"title": "Nodes Overview",
+			"manage": "Manage nodes",
 			"refresh": "Refresh",
 			"updatedAt": "Updated {{time}}",
-			"emptyTitle": "No providers connected yet",
-			"emptyBody": "Providers host and schedule your Orbs. Create a provider and start its daemon to monitor node health, Orb counts, memory, and storage here.",
-			"emptyAction": "Configure providers",
+			"emptyTitle": "No nodes connected yet",
+			"emptyBody": "Nodes host and schedule your Orbs. Create a node and start its daemon to monitor node health, Orb counts, memory, and storage here.",
+			"emptyAction": "Configure nodes",
 			"filterAll": "All",
 			"filterOnline": "Online",
 			"filterOffline": "Offline",
 			"filterDisabled": "Disabled",
-			"searchPlaceholder": "Filter by provider, driver, host, Orb, or thread…",
-			"noMatch": "No providers match the current filter.",
+			"searchPlaceholder": "Filter by node, driver, host, Orb, or thread…",
+			"noMatch": "No nodes match the current filter.",
 			"kpi": {
 				"nodes": "Nodes online",
 				"nodesSub": "{{offline}} offline · {{disabled}} disabled",
@@ -3349,7 +3373,7 @@
 				"multiInstance": "Multi-instance",
 				"uptime": "Up {{duration}}",
 				"leaseValid": "Lease valid · {{when}}",
-				"hostMetricsMissing": "Host telemetry unavailable (update provider to report)",
+				"hostMetricsMissing": "Host telemetry unavailable (update the node program to report)",
 				"cpu": "CPU",
 				"memory": "Memory",
 				"storage": "Storage",
@@ -3398,7 +3422,7 @@
 			},
 			"orbs": {
 				"section": "Orbs ({{count}})",
-				"empty": "No active Orbs on this provider.",
+				"empty": "No active Orbs on this node.",
 				"emptyFilter": "No Orbs in this state.",
 				"all": "All",
 				"untitled": "Unattached",
@@ -3413,23 +3437,25 @@
 				"stop": "Stop",
 				"resume": "Resume",
 				"delete": "Delete Orb",
-				"deleteConfirm": "Delete Orb {{id}}? Unsaved container state will be removed.",
+				"deleteConfirm": "Delete the environment of “{{name}}” ({{id}})?",
 				"noSample": "No recent sample",
-				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)"
+				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)",
+				"deleteConfirmBody": "Files and container state in it that haven't been saved are deleted and can't be recovered. Threads that use it and their transcripts are kept."
 			}
-		}
+		},
+		"deleteConfirmBody": "Its token stops working right away and project snapshots built on it are discarded. If environments or jobs still use it, it is only disabled, not deleted."
 	},
 	"projects": {
 		"baseBranch": "Base branch",
 		"defaultOrbType": "Default orb type",
-		"defaultProvider": "Default provider",
+		"defaultProvider": "Default node",
 		"deleteConfirm": "Delete project {{name}}?",
 		"description": "Description",
 		"descriptionHint": "One line shown on the projects overview and project home (up to 200 characters).",
 		"empty": "No projects yet.",
 		"gitAuthorEmail": "Commit author email (override)",
 		"gitAuthorName": "Commit author name (override)",
-		"gitHint": "Identity for git commits in this project's orbs; leave empty to use the global Git identity (Settings → Git identity). Fill in both or neither.",
+		"gitHint": "Identity for git commits in this project's orbs; leave empty to use the global Git identity (Settings → Git & GitHub). Fill in both or neither.",
 		"gitPairError": "Fill in both the git author name and email, or leave both empty.",
 		"inherit": "Inherit default",
 		"name": "Name",
@@ -3466,10 +3492,10 @@
 		"modeProxy": "proxy: injected by the control plane (never enters the orb)",
 		"name": "Name",
 		"nameHint": "e.g. git/github.com/token",
-		"put": "Store a secret",
+		"put": "Add secret",
 		"title": "Secrets",
 		"value": "Value",
-		"add": "Store",
+		"add": "Add",
 		"optional": "Optional",
 		"more": "More actions for {{name}}",
 		"update": "Update value",
@@ -3478,7 +3504,8 @@
 		"projects": "Project secrets",
 		"projectOpen": "Open",
 		"projectOpenNamed": "Open secrets for {{name}}",
-		"projectsHint": "They only apply to that project's threads and override global ones with the same name."
+		"projectsHint": "They only apply to that project's threads and override global ones with the same name.",
+		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected."
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
@@ -3506,7 +3533,7 @@
 		"extracted": "Extracted into the secret store: {{names}}",
 		"hint": "omp's text config (config.yml, models.yml, AGENTS.md, skills/ …). Literal API keys in models.yml are moved into the secret store on save.",
 		"pushHint": "Import from your machine with `oryn config push`.",
-		"scopeConfigYml": "config.yml is the exception: it is pushed to the global assistant too.",
+		"scopeConfigYml": "config.yml and models.yml are exceptions: they are pushed to the assistant and bots too. Bots can also use the HTTP / SSE servers in the global mcp.json (not local-process ones); choose who can under Settings → MCP servers.",
 		"title": "Agent config"
 	},
 	"memoryPage": {
@@ -3841,7 +3868,7 @@
 			"updated": "updated {{when}}",
 			"forget": "Forget in memory",
 			"forgetConfirm": "Forget and stop recording",
-			"forgetTitle": "Forget this thread in memory?",
+			"forgetTitle": "Forget thread “{{title}}” in memory?",
 			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
 			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
@@ -3910,9 +3937,9 @@
 		},
 		"owner": {
 			"title": "Assistant memory",
-			"scope": "The global assistant's long-term memory about you (bank oryn-owner): your identity, preferences and recent work, distilled from assistant conversations and work threads and appended to the system prompt when an assistant conversation starts. Stored separately from Agent memory (Settings › Project memory).",
+			"scope": "The global assistant's long-term memory about you (bank oryn-owner): your identity, preferences and recent work, distilled from assistant conversations and work threads and appended to the system prompt when an assistant conversation starts. Stored separately from Agent memory (Settings → Project memory).",
 			"unavailableTitle": "Set up Agent memory first",
-			"unavailable": "Assistant memory builds on Agent memory (Hindsight): enable and configure its connection in Settings › Project memory first (Hindsight URL, .env and master switch), then these settings appear.",
+			"unavailable": "Assistant memory builds on Agent memory (Hindsight): enable and configure its connection in Settings → Project memory first (Hindsight URL, .env and master switch), then these settings appear.",
 			"settings": {
 				"title": "Settings",
 				"enabled": "Turn on assistant memory",
@@ -4147,7 +4174,7 @@
 					"project": "Project"
 				},
 				"remove": "Remove exclusion",
-				"restoreTitle": "Restore this forgotten thread?",
+				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
 				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately."
 			},
 			"explicit": {
@@ -4363,7 +4390,7 @@
 			"required": "Required.",
 			"modified": "The file was changed elsewhere. The latest version is loaded; try again.",
 			"editConflict": "The file changed elsewhere after you opened it, so it can't be saved as is. Your edits are kept; load the latest version and redo them.",
-			"configInvalid": "config.yml isn't valid YAML ({{reason}}). Fix it under Advanced first."
+			"configInvalid": "config.yml isn't valid YAML ({{reason}}). Fix it under Settings → Config files first."
 		},
 		"fields": {
 			"description": "Description",
@@ -4649,7 +4676,7 @@
 			"rename": "Rename “{{name}}”",
 			"renameTitle": "Rename passkey",
 			"delete": "Delete “{{name}}”",
-			"deleteConfirm": "Delete “{{name}}”?",
+			"deleteConfirm": "Delete passkey “{{name}}”?",
 			"deleteBody": "Other browsers signed in with it are signed out immediately.",
 			"verifyTitle": "Verify it's you",
 			"verifyBody": "This needs a quick passkey check first. It stays valid for 5 minutes.",
@@ -4738,7 +4765,7 @@
 		"revokeTitle": "Withdraw consent for health data?",
 		"revokeBody": "The health data on your server is deleted immediately and Bots can no longer read it. What is already in conversations and memory is not deleted. Data in the Health app is not affected.",
 		"sync": "Sync from iPhone",
-		"openOnPhone": "Open Oryn on your iPhone and turn on sync in Settings > Privacy & data",
+		"openOnPhone": "Open Oryn on your iPhone and turn on sync in Settings → Privacy & data",
 		"neverSynced": "Not synced yet",
 		"synced": "Synced {{when}}. Data available: {{metrics}}",
 		"syncedEmpty": "Synced {{when}}, no readable data. You can check Oryn's read access in the Health app",
@@ -4951,9 +4978,9 @@
 			"rescuing": "The container is damaged. Its files are being copied to a new one.",
 			"rescue_no_space": "The container is damaged and there isn't enough disk space to copy its files. The original is untouched; copying continues once space is freed.",
 			"state_unreadable": "The host's record of this environment can't be read.",
-			"interrupted": "The provider was interrupted while starting the environment.",
-			"provider_outdated": "Provider {{detail}} is too old: it would create an empty environment when it can't find this one, so it wasn't asked to start it. Update the provider first.",
-			"provider_offline": "Provider {{detail}} is offline.",
+			"interrupted": "The node was interrupted while starting the environment.",
+			"provider_outdated": "Node {{detail}} is too old: it would create an empty environment when it can't find this one, so it wasn't asked to start it. Update the node first.",
+			"provider_offline": "Node {{detail}} is offline.",
 			"missing": "Confirmed: neither the container nor its files are on the host.",
 			"missing_files_unknown": "The host has no container for this environment. Leftover files weren't checked because Oryn can't read Docker's data directory.",
 			"dead_empty": "The container is damaged and its files have already been deleted.",
@@ -5004,7 +5031,7 @@
 			"threads_changed": "the backup's threads changed during the restore",
 			"rebind_failed": "switching the threads failed",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
-			"no_provider": "the provider was disabled or removed and no default provider is available; the backup is kept, so set a default provider and try again",
+			"no_provider": "the node was disabled or removed and no default node is available; the backup is kept, so set a default node and try again",
 			"unknown": "unknown reason"
 		},
 		"blocked": {
@@ -5030,9 +5057,9 @@
 			"disk_full": "Free up space on Oryn's data disk. It retries automatically",
 			"host_disk_full": "Free up disk space on the machine: either the one running the environment or the one running the check sandbox. It retries automatically",
 			"host_inodes_full": "Too many small files on the machine: either the one running the environment or the one running the check sandbox. It retries automatically after cleanup",
-			"no_sandbox": "Backups are checked in a sandbox first. Check that sandboxes are on, an online provider supports them, and the limit isn't reached",
+			"no_sandbox": "Backups are checked in a sandbox first. Check that sandboxes are on, an online node supports them, and the limit isn't reached",
 			"incomplete": "Open the thread and check the info panel for the files involved",
-			"image_outdated": "Update the environment image on the provider that runs the check sandbox. It retries automatically",
+			"image_outdated": "Update the environment image on the node that runs the check sandbox. It retries automatically",
 			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
 			"unknown": "The environment was not removed. It retries automatically"
 		},
@@ -5043,7 +5070,7 @@
 			"host_inodes_full": "not enough free inodes on the orb's disk for this many files; the orb was kept",
 			"no_sandbox": "no sandbox was available to verify the backup",
 			"incomplete": "some content can't be saved",
-			"image_outdated": "the provider's orb image is too old to restore new backups; update the image",
+			"image_outdated": "the node's orb image is too old to restore new backups; update the image",
 			"export_failed": "exporting the workspace failed",
 			"export_interrupted": "the control plane restarted during the export",
 			"verify_failed": "the restore check didn't reproduce the same content",
@@ -5460,6 +5487,7 @@
 		"shellView": {
 			"label": "Command view",
 			"pseudo": "Pseudo",
+			"writes": "This line writes files",
 			"raw": "Raw"
 		},
 		"lens": {
@@ -6236,7 +6264,7 @@
 			"schedule": "Schedule",
 			"size": "Size",
 			"sizeValue": "{{type}} · {{cpus}} · {{memory}}",
-			"provider": "Provider",
+			"provider": "Node",
 			"created": "Created",
 			"alwaysOn": "Always on",
 			"footnote": "Files and data stay on the machine between deploys and restarts."
@@ -6293,11 +6321,6 @@
 				"title": "Make {{app}} public?",
 				"body": "Anyone with the URL can open it.",
 				"action": "Make public"
-			},
-			"thread": {
-				"title": "Start a thread on {{target}}?",
-				"body": "The thread works on the live app and its data.",
-				"action": "Start thread"
 			}
 		},
 		"rename": {
@@ -6339,7 +6362,7 @@
 		"consent": {
 			"filesTitle": "Allow “{{title}}” to read files in {{project}}?",
 			"filesTitleNoProject": "Allow “{{title}}” to read project files?",
-			"filesBody": "The page can read any file in this project, but can’t change them. Once allowed, the page stops loading any outside resources. You can revoke this any time in Settings › Artifacts.",
+			"filesBody": "The page can read any file in this project, but can’t change them. Once allowed, the page stops loading any outside resources. You can revoke this any time in Settings → Sharing.",
 			"sampleTitle": "Allow “{{title}}” to ask your model questions?",
 			"sampleBody": "Each question is answered in a one-off session with no tools: it can’t read or change files or run commands. It uses your own model quota, with at most two questions at a time.",
 			"deny": "Don’t allow",
@@ -7144,8 +7167,8 @@
 			"banner": "The orb is stopped: browsing read-only without waking it.",
 			"wake": "Wake to edit",
 			"indexing": "Reading the stopped orb's file index…",
-			"unsupported": "This orb's provider can't preview a stopped orb. Wake it to browse files.",
-			"providerUnavailable": "The provider is offline, so the stopped orb can't be read right now."
+			"unsupported": "This orb's node can't preview a stopped orb. Wake it to browse files.",
+			"providerUnavailable": "The node is offline, so the stopped orb can't be read right now."
 		},
 		"outdated": "This orb was created by an older version and has no file panel. Start a new thread to use it.",
 		"retry": "Retry",
@@ -7179,9 +7202,10 @@
 			"nameRequired": "Enter a name",
 			"noSlash": "Names can't contain /",
 			"invalidName": "Names can't contain empty, . or .. segments",
-			"deleteTitle": "Delete",
-			"deleteBody": "Delete {{path}}? This can't be undone.",
-			"deleteDirBody": "Delete the folder {{path}} and everything in it? This can't be undone."
+			"deleteTitle": "Delete the file “{{name}}”?",
+			"deleteBody": "{{path}} is deleted and can't be recovered.",
+			"deleteDirBody": "{{path}} and everything in it are deleted and can't be recovered.",
+			"deleteDirTitle": "Delete the folder “{{name}}”?"
 		},
 		"viewer": {
 			"back": "Back to list",
@@ -7621,7 +7645,7 @@
 		"stopTask": "Stop background task",
 		"viewTasks": "View background tasks",
 		"confirmService": "Stop the service “{{name}}”? All of its processes will end.",
-		"confirmTask": "Stop this background task? All of its processes will end.",
+		"confirmTask": "Stop the background task that “{{name}}” belongs to? All of its processes will end.",
 		"empty": "No processes to show.",
 		"unnamed": "Unknown process",
 		"hint": "100% CPU is one full core. Refreshes every 2 seconds while open."
@@ -7805,29 +7829,30 @@
 			"title": "Budget",
 			"viewUsage": "View usage",
 			"enabled": "Budget alerts",
-			"enabledHint": "Crossing the warning line or a limit sends a budget event: notification center, push, and channels with “Budget alert” checked under Notifications.",
+			"enabledHint": "Reminds you when spending passes the warning line or a reminder amount: notification center, push, and channels with “Budget alert” checked under Notifications. It does not stop running threads or block new messages.",
 			"limit": {
-				"day": "Daily limit",
-				"month": "Monthly limit",
-				"dayUsd": "Daily limit (USD)",
-				"monthUsd": "Monthly limit (USD)"
+				"day": "Daily reminder",
+				"month": "Monthly reminder",
+				"dayUsd": "Daily reminder (USD)",
+				"monthUsd": "Monthly reminder (USD)"
 			},
 			"spent": {
 				"day": "{{spent}} spent today",
 				"month": "{{spent}} spent this month"
 			},
 			"warnPct": "Warning line",
-			"warnHint": "Warn once spending reaches this share of a limit; 0 = alert only when exceeded.",
+			"warnHint": "Remind once early when spending reaches this share of the amount; 0 = only when it is passed.",
 			"warnPctField": "Warning line (%)",
 			"warnInvalid": "Enter a whole number from 0 to 99.",
 			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
-			"warnZero": "0–99; 0 = alert only when exceeded",
+			"warnZero": "0–99; 0 = only when passed",
 			"timezone": "Time zone",
 			"timezoneHint": "Days and months are split in this time zone.",
 			"timezoneField": "IANA name, e.g. Asia/Shanghai",
 			"optional": "Optional",
 			"dialogTitle": "Edit budget",
-			"invalid": "Leave an amount empty for no limit; otherwise it must be at least 0.01."
+			"invalid": "Leave an amount empty for no limit; otherwise it must be at least 0.01.",
+			"off": "Reminders are off"
 		},
 		"target": {
 			"telegram": "Telegram",
@@ -7928,7 +7953,7 @@
 			"url_credentials": "Credentials in URL"
 		},
 		"header": {
-			"action": "Share…",
+			"action": "Public link…",
 			"badge": "Public",
 			"badgeTitle": "{{n}} public links — click to manage"
 		},
@@ -8073,8 +8098,8 @@
 		"fileStore": "No system keyring found; the token is stored in a file only you can read.",
 		"version": "Oryn Desktop {{version}}",
 		"versionMobile": "Oryn {{version}}",
-		"introMobile": "Enter your Oryn server address, or scan the QR code under Settings → Devices on your computer. After connecting, sign in with a browser and approve this phone.",
-		"pairingMobile": "Sign in to Oryn in your phone's browser and enter this code, or enter it under Settings → Devices on a computer that's already signed in.",
+		"introMobile": "Enter your Oryn server address, or scan the QR code under Settings → Account & devices on your computer. After connecting, sign in with a browser and approve this phone.",
+		"pairingMobile": "Sign in to Oryn in your phone's browser and enter this code, or enter it under Settings → Account & devices on a computer that's already signed in.",
 		"copyAndOpen": "Copy code and open browser",
 		"scan": "Scan",
 		"scanDenied": "Camera access is off, so the code can't be scanned.",
@@ -8402,9 +8427,10 @@
 			"save": "Save now",
 			"manage": "Manage profiles…",
 			"new": "New profile…",
-			"switchTitle": "Switch browser profile?",
+			"switchTitle": "Switch to profile “{{name}}”?",
 			"switchConfirm": "The current browser will be closed. An exclusively used profile is saved first.",
-			"switchAction": "Switch"
+			"switchAction": "Switch",
+			"switchNoneTitle": "Stop using profile “{{name}}”?"
 		},
 		"card": {
 			"manage": "Manage",
@@ -8466,7 +8492,7 @@
 			"readonlyHint": "This is the last saved version; sign-in changes made here won’t be saved.",
 			"takenOverHint": "Sign-in state here was saved before the takeover; later changes won’t be saved. Take it back to write again.",
 			"writeBack": "Write back…",
-			"writeBackConfirm": "Use this profile exclusively?",
+			"writeBackConfirm": "Use profile “{{name}}” exclusively?",
 			"writeBackConfirmBody": "The browser here closes and loads the latest saved version. If another thread holds it, you can take it over.",
 			"writeBackAction": "Write back",
 			"errorTitle": "Profile “{{name}}” failed to load",
@@ -8682,7 +8708,7 @@
 					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
 					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
 					"deleteOwnerMemoryExclusion": "forgotten=true undoes “forget in memory”: the whole earlier conversation is written to memory again and sent to the model providers used for memory. forgotten=false only restores assistant memory.",
-					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
+					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different node the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
 					"renewOrb": "Creates a new environment for the threads of an environment that cannot be found: the conversation is written back and the repository cloned again, but unpushed commits, uncommitted changes and other files stay behind. The old environment is kept until you delete it.",
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
 					"updateBrowserProfile": "Changing “Let agents use it” or the proxy needs your confirmation.",
@@ -8832,6 +8858,7 @@
 			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
+			"notify_owner": "Sent you a notification",
 			"answer_question": "Answered a question",
 			"dismiss_question": "Dismissed a question",
 			"repo_add": "Mounted a linked repository",
@@ -8930,7 +8957,7 @@
 		"placeholders": "Placeholders:",
 		"enabled": "Enabled",
 		"runNow": "Run now",
-		"deleteConfirm": "Delete this schedule?",
+		"deleteConfirm": "Delete schedule “{{name}}”?",
 		"deleteConfirmBody": "Threads it already created are kept.",
 		"runs": "Recent runs",
 		"noRuns": "No runs yet.",
@@ -8960,19 +8987,19 @@
 			"lastCalledAt": "Last called {{when}}",
 			"neverCalled": "Never called yet",
 			"rotate": "New URL",
-			"rotateConfirm": "Generate a new URL?",
+			"rotateConfirm": "Generate a new webhook URL for “{{name}}”?",
 			"rotateConfirmBody": "The old URL stops working immediately; callers must switch to the new one.",
 			"setSecret": "Set signing secret",
 			"changeSecret": "Change signing secret",
 			"removeSecret": "Remove signature",
-			"removeSecretConfirm": "Remove the signing secret?",
+			"removeSecretConfirm": "Remove the signing secret of “{{name}}”?",
 			"removeSecretConfirmBody": "Signatures will no longer be checked; anyone with the URL can trigger this schedule.",
 			"removeSecretAction": "Remove",
 			"secretLabel": "Signing secret",
 			"secretHint": "Up to 256 characters; not shown again after saving.",
 			"secretSave": "Save secret",
 			"disable": "Turn off",
-			"disableConfirm": "Turn off this webhook?",
+			"disableConfirm": "Turn off the webhook of “{{name}}”?",
 			"disableConfirmBody": "The URL stops working immediately; turning it on again generates a new URL.",
 			"urlTitle": "Shown only once",
 			"urlHint": "This is the full URL. It can't be shown again after you close this; if you lose it, generate a new one.",
@@ -9102,6 +9129,13 @@
 		"project": "Default project",
 		"projectHint": "New threads in this Space use this project",
 		"menu": "Space actions",
+		"notify": {
+			"title": "Notifications",
+			"all": "Everything",
+			"important": "Only what matters",
+			"off": "Off",
+			"note": "What matters: replies to your messages, questions for you, failures, and results the coordinator chooses to tell you. Everything else only leaves an unread dot."
+		},
 		"archive": "Archive Space",
 		"unarchive": "Unarchive",
 		"archived": "Archived",
@@ -9156,7 +9190,8 @@
 			"open": "{{n}} open",
 			"pickDay": "Pick a day",
 			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
-		}
+		},
+		"addThreadNoMatch": "No matching threads"
 	},
 	"tabBar": {
 		"label": "Main navigation",
@@ -9332,7 +9367,7 @@
 		"workersMore_one": "Show {{count}} more",
 		"workersMore_other": "Show {{count}} more",
 		"delete": "Delete conversation",
-		"deleteConfirm": "Delete this conversation?",
+		"deleteConfirm": "Delete conversation “{{title}}”?",
 		"deleteConfirmBody": "Its transcript is deleted too and can't be recovered."
 	},
 	"projectsPane": {
@@ -9518,7 +9553,7 @@
 			"archived": "Archived",
 			"shipped": "Shipped"
 		},
-		"noMatch": "No threads match.",
+		"noMatch": "No matching threads",
 		"clear": "Clear filters"
 	},
 	"projectTodos": {
@@ -9564,7 +9599,7 @@
 		"clearDone": "Clear completed",
 		"clearDoneConfirm_one": "Clear {{count}} completed todo?",
 		"clearDoneConfirm_other": "Clear {{count}} completed todos?",
-		"clearDoneBody": "This cannot be undone.",
+		"clearDoneBody": "This cannot be undone. Open todos are not affected.",
 		"fromTodo": "From todo",
 		"detach": "Don't link this todo"
 	},
@@ -9703,6 +9738,16 @@
 				"mcp": "MCP servers",
 				"memory": "Memory"
 			}
+		},
+		"keywords": {
+			"overview": "basics icon repository delete",
+			"environment": "setup script warm snapshot",
+			"agent": "config memory crash recovery",
+			"github": "triggers gates",
+			"linked": "mount",
+			"schedules": "cron",
+			"ssh": "hosts",
+			"secrets": "env variables tokens"
 		}
 	},
 	"projectSecrets": {
@@ -9725,7 +9770,7 @@
 		"editLabel": "Edit {{name}}",
 		"editTitle": "Edit {{name}}",
 		"deleteLabel": "Delete {{name}}",
-		"deleteConfirm": "Delete {{name}}?",
+		"deleteConfirm": "Delete project secret {{name}}?",
 		"deleteBody": "This project's orbs won't get this value from their next start; a global secret with the same name, if any, applies again.",
 		"empty": "No project variables or tokens yet",
 		"emptyBody": "Add one, or paste a .env file with Bulk add.",
@@ -9826,7 +9871,6 @@
 		"archive": "Archive",
 		"archiveNamed": "Archive “{{name}}”",
 		"unarchive": "Unarchive",
-		"archiveConfirm": "Archive bot “{{name}}”?",
 		"archiveConfirmBody": "Its main conversation is archived and its schedules are paused; unarchiving restores both. Its other conversations are left as they are.",
 		"open": "Details",
 		"openNamed": "Details for “{{name}}”",
@@ -9851,7 +9895,9 @@
 		"handedTo": "Handed to “{{name}}”",
 		"primaryOnly": "Primary bot only",
 		"primaryOnlyHint": "It looks for new information on its own. The switch, daily cap and preferences are on the primary bot's page.",
-		"primaryOnlyOpen": "Open primary bot"
+		"primaryOnlyOpen": "Open primary bot",
+		"archivedToast": "Archived “{{name}}”. Its schedules are paused",
+		"undo": "Undo"
 	},
 	"botImport": {
 		"fromTemplate": "From template",
@@ -9878,7 +9924,7 @@
 			"use": "Review",
 			"useNamed": "Review template “{{name}}”",
 			"search": "Search templates (name, purpose, skill, category)",
-			"noMatch": "No templates match “{{query}}”.",
+			"noMatch": "No templates match “{{query}}”",
 			"category": {
 				"coding": "Coding & review",
 				"triage": "Triage & debugging",
@@ -10040,11 +10086,11 @@
 		},
 		"choiceHint": {
 			"shared": "Shares the assistant's computer with other bots.",
-			"own": "A separate orb that never waits for other bots; provider and type follow the shared bot settings.",
+			"own": "A separate orb that never waits for other bots; node and type follow the shared bot settings.",
 			"none": "Its conversations have no computer tools."
 		},
-		"ownConfirm": "Give it its own computer?",
-		"ownConfirmBody": "If it already has its own computer, that one is used; otherwise a new orb is created with the assistant's provider and type, which uses resources.",
+		"ownConfirm": "Give “{{name}}” its own computer?",
+		"ownConfirmBody": "If it already has its own computer, that one is used; otherwise a new orb is created with the assistant's node and type, which uses resources.",
 		"ownConfirmAction": "Give it one",
 		"open": "Open",
 		"status": {
@@ -10397,11 +10443,11 @@
 			"day": "Today",
 			"month": "This month",
 			"spent": "{{spent}} / {{limit}}",
-			"noLimit": "No limit",
-			"disabled": "Alerts off",
+			"noLimit": "No reminder set",
+			"disabled": "Reminders are off",
 			"level": {
 				"none": "",
-				"warn": "Near limit",
+				"warn": "Close to the reminder",
 				"over": "Over limit"
 			}
 		}
@@ -10443,7 +10489,7 @@
 			"quota": "Over the space quota",
 			"manual": "Cleared manually",
 			"project_deleted": "Project deleted",
-			"provider_removed": "Provider removed"
+			"provider_removed": "Node removed"
 		},
 		"clear": "Clear snapshots",
 		"clearConfirm": "Clear all ready snapshots of {{name}}?",
@@ -10451,7 +10497,7 @@
 		"pool": {
 			"title": "Warm orbs",
 			"none": "No warm orbs right now.",
-			"pending": "No warm orb yet: one may be starting, or the project doesn't qualify right now (no new thread in 72 hours, provider offline, global limit reached, or within 1 hour of a failed setup).",
+			"pending": "No warm orb yet: one may be starting, or the project doesn't qualify right now (no new thread in 72 hours, node offline, global limit reached, or within 1 hour of a failed setup).",
 			"warming": "Warming: booting and running setup",
 			"idle": "Ready to claim: the next new thread uses it",
 			"claimed": "Claimed by a thread, refreshing",
@@ -10561,7 +10607,11 @@
 			"copyHint": "Open it in a browser signed in to the target GitHub account. Valid for 10 minutes.",
 			"scopes": "Granted:",
 			"scopesMissing": "Missing scopes",
-			"missingHint": "The authorization is missing these scopes and some actions will fail. Reconnect to grant them:"
+			"missingHint": "The authorization is missing these scopes and some actions will fail. Reconnect to grant them:",
+			"disconnectBody": {
+				"user": "Oryn first removes the webhooks it created on repositories, then clears the saved authorization. Your GitHub account and repositories are not affected.",
+				"agent": "Oryn clears the saved authorization. Fully automated threads switch to My account; “Anyone” triggers and external PR reviews don't, so their events are ignored and you are notified."
+			}
 		},
 		"automation": {
 			"title": "Account for automation",
@@ -10629,7 +10679,7 @@
 			},
 			"label": "Label",
 			"announce": "Reply on the issue with the thread link",
-			"agentMissing": "The agent account isn't connected. Connect it under Settings › GitHub to trigger on @ mentions.",
+			"agentMissing": "The agent account isn't connected. Connect it under Settings → Git & GitHub to trigger on @ mentions.",
 			"preset": "Apply a preset",
 			"presetNone": "None",
 			"presets": {
@@ -11034,7 +11084,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "Model & thinking",
-		"modelHint": "Default model and thinking effort for new assistant conversations and the main conversation; leave empty to follow system defaults. Changes switch the main conversation too; other existing conversations are unchanged.",
+		"modelHint": "Default model and thinking effort for every bot's new conversations and main conversation; leave empty to follow system defaults. Changes switch each bot's main conversation too; other existing conversations are unchanged.",
 		"model": "Model",
 		"modelDefault": "Follow default",
 		"modelChange": "Change",
@@ -11043,7 +11093,7 @@
 		"thinkingDefault": "Follow default",
 		"thinkingUnsupported": "This model does not support adjusting thinking effort.",
 		"promptTitle": "Custom instructions",
-		"promptHint": "Appended to the global assistant's system prompt without overriding built-in tools or safety rules (does not affect Space coordinators). Applies immediately to new conversations and once existing assistant conversations are idle.",
+		"promptHint": "Custom instructions added to every bot's system prompt, the primary bot and dedicated bots alike (built-in tools, safety rules and Space coordinators are unaffected). New conversations use it right away; running ones pick it up when idle.",
 		"promptPlaceholder": "e.g. Always reply concisely; lead with the conclusion before details.",
 		"promptClear": "Clear",
 		"promptTooLong": "Exceeds the {{limit}}-character limit. Shorten it before saving.",
@@ -11054,9 +11104,9 @@
 		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "Servers come from the global mcp.json in Settings › Config files. Turning off a server disables it for all bots and background research without affecting regular threads. Use Access to choose whether regular threads can use the server and which bots can use each tool. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
+		"mcpHint": "Servers come from the global mcp.json in Settings → Config files. Turning off a server disables it for all bots and background research without affecting regular threads. Use Access to choose whether regular threads can use the server and which bots can use each tool. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
 		"mcpEntry": "MCP servers",
-		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings › MCP servers.",
+		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings → MCP servers.",
 		"mcpEntryLink": "Open",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
 		"mcpToggle": "Bots and background research use {{name}}",
@@ -11109,8 +11159,8 @@
 			"invalid_url": "Invalid URL"
 		},
 		"computerTitle": "Assistant's computer",
-		"computerHint": "The provider and type used to create the assistant's computer; leave empty for the defaults. Only the next creation is affected: reset the existing computer on the “Assistant's computer” page to switch.",
-		"computerProvider": "Provider",
+		"computerHint": "The node and type used to create the assistant's computer; leave empty for the defaults. Only the next creation is affected: reset the existing computer on the “Assistant's computer” page to switch.",
+		"computerProvider": "Node",
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
 	},
@@ -11583,7 +11633,8 @@
 			"overview": "Overview",
 			"desktop": "Desktop",
 			"files": "Files"
-		}
+		},
+		"resetTitleOwn": "Reset the computer of “{{name}}”?"
 	},
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
@@ -11742,10 +11793,11 @@
 		"prompt": "Prompt",
 		"promptHint": "Write it as an instruction about the selection, e.g. \"Find the flaws in this passage\".",
 		"empty": "No custom actions yet",
-		"deleteConfirm": "Delete this action?",
+		"deleteConfirm": "Delete the action “{{name}}”?",
 		"moveUp": "Move up",
 		"moveDown": "Move down",
-		"more": "More actions"
+		"more": "More actions",
+		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected."
 	},
 	"view": {
 		"html": {
@@ -11897,10 +11949,6 @@
 		"membersHint": "Removed members are no longer woken up; what they said stays. You can add them back any time.",
 		"archive": "Archive room",
 		"unarchive": "Unarchive",
-		"archiveConfirm": "Archive room “{{name}}”?",
-		"archiveConfirmBody": "You won't be able to post or change members, and ongoing discussion won't wake anyone. The member Bots aren't affected, and you can unarchive any time.",
-		"unarchiveConfirm": "Unarchive room “{{name}}”?",
-		"unarchiveConfirmBody": "You can post again; earlier messages are all still there.",
 		"archivedBadge": "Archived",
 		"thinking": "{{name}} is thinking",
 		"thinkingShort": "Thinking",
@@ -11979,7 +12027,9 @@
 			"showText": "Show v{{n}}",
 			"hideText": "Hide v{{n}}",
 			"archived": "This room is archived; the whiteboard is read-only."
-		}
+		},
+		"archivedToast": "Archived the room “{{name}}”. Members won't be woken up",
+		"undo": "Undo"
 	},
 	"proactive": {
 		"activity": {
@@ -12224,7 +12274,7 @@
 		"shareCopy": "Share a copy…",
 		"png": "PNG image",
 		"shareLink": "Share link",
-		"shareLinkAction": "Share link…",
+		"shareLinkAction": "Send to another app…",
 		"failed": "Sharing failed"
 	},
 	"intake": {
@@ -12307,6 +12357,7 @@
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",
+		"recorded": "Changes recorded in this conversation",
 		"summary_one": "{{files}} files · {{count}} edit",
 		"summary_other": "{{files}} files · {{count}} edits",
 		"back": "Back to changes",
@@ -12330,6 +12381,7 @@
 		},
 		"noDiff": {
 			"create": "New file, no diff recorded",
+			"empty": "Created an empty file",
 			"overwrite": "Overwritten, no diff recorded",
 			"delete": "This file was deleted",
 			"move": "File moved, no diff recorded",
@@ -12347,7 +12399,7 @@
 			"refresh": "Refresh",
 			"reason": {
 				"missing": "this turn has no snapshot (never taken, already cleaned up, or not a git repository)",
-				"incomplete": "the snapshot at the end of this turn is not finished yet; refresh later",
+				"incomplete": "the snapshot at the end of this turn is not finished yet; it will show up here once ready",
 				"timeout": "taking the workspace snapshot timed out",
 				"too_many_files": "too many files changed, so no snapshot was kept",
 				"misaligned": "the start or end of this turn was missed, so the two snapshots do not line up",

@@ -174,6 +174,20 @@ function SpaceHeader({
 		label: t("space.edit"),
 		onSelect: onEdit,
 	};
+	// 协调对话的通知档位：立即生效，只有主人能改
+	const notifyItem: MenuItem = {
+		key: "notify",
+		icon: "bell",
+		label: t("space.notify.title"),
+		hint: t(`space.notify.${space.notifyLevel}`),
+		note: t("space.notify.note"),
+		children: (["all", "important", "off"] as const).map((level) => ({
+			key: level,
+			label: t(`space.notify.${level}`),
+			checked: space.notifyLevel === level,
+			onSelect: () => update.mutate({ notifyLevel: level }),
+		})),
+	};
 	const archiveItem: MenuItem = {
 		key: "archive",
 		icon: "archive",
@@ -273,7 +287,7 @@ function SpaceHeader({
 						onSelect: onEdit,
 					},
 				]}
-				groups={[[deleteItem]]}
+				groups={[[notifyItem], [deleteItem]]}
 				native={({ dark }) => ({
 					icon: badgeSeg(space, spaceMask, dark).icon,
 					meta: [
@@ -333,7 +347,7 @@ function SpaceHeader({
 						/>
 					)}
 					<Menu
-						items={[editItem, archiveItem, deleteItem]}
+						items={[editItem, notifyItem, archiveItem, deleteItem]}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}

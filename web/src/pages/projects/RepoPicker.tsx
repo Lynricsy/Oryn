@@ -9,7 +9,7 @@ import { useGitHubRepos, useGitHubStatus } from "../../api/github-queries";
 import { Badge } from "../../components/ui/data";
 import { Option, Popover } from "../../components/ui/PickerPopover";
 import { Button, Spinner, TextInput } from "../../components/ui/primitives";
-import { LoadError } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError } from "../../components/ui/QueryState";
 
 export type GitHubRepo = Schemas["GitHubRepo"];
 
@@ -55,9 +55,9 @@ function RepoList({
 				<LoadError query={repos} />
 			</div>
 			{repos.isSuccess && list.length === 0 && (
-				<p className="px-2 pb-2 text-faint text-xs">
-					{t("github.repoPicker.empty")}
-				</p>
+				<div className="px-2">
+					<EmptyLine>{t("github.repoPicker.empty")}</EmptyLine>
+				</div>
 			)}
 			{list.map((r) => (
 				<Option

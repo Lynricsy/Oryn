@@ -168,6 +168,7 @@ func TestSecretHandoffRefused(t *testing.T) {
 				{ToolAskOwner, map[string]any{"question": text}},
 				{ToolAskOwner, map[string]any{"question": "x", "options": []map[string]any{{"label": text}, {"label": "b"}}}},
 				{ToolWithdrawQuestion, map[string]any{"questionId": "oqs_x", "reason": text}},
+				{ToolNotifyOwner, map[string]any{"text": text}},
 			}...)
 		}
 		if who == "assistant" {

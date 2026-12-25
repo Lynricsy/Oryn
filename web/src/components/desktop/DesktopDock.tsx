@@ -451,7 +451,6 @@ export function DesktopDock({
 									role="menuitem"
 									icon="close"
 									box="sm"
-									size={13}
 									label={t("deskPanel.dock.closeWindow", { title: label })}
 									onClick={() => {
 										closeMenu(true);

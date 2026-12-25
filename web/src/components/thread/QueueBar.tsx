@@ -690,7 +690,6 @@ function Item({
 					{lane === "followUp" && (
 						<IconButton
 							icon="bolt"
-							size={13}
 							box="xs"
 							label={t("queue.promote")}
 							onClick={() =>
@@ -703,7 +702,6 @@ function Item({
 					)}
 					<IconButton
 						icon="edit"
-						size={13}
 						box="xs"
 						label={t("queue.edit")}
 						onClick={() => {
@@ -719,7 +717,6 @@ function Item({
 					/>
 					<IconButton
 						icon="close"
-						size={13}
 						box="xs"
 						label={t("queue.remove")}
 						onClick={() =>

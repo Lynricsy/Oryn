@@ -849,7 +849,6 @@ function InboxRow({
 						{thread.unread && (
 							<IconButton
 								icon="check"
-								size={14}
 								box="xs"
 								label={t("inbox.markRead")}
 								onClick={() => void patchThread(thread.id, { unread: false })}
@@ -857,7 +856,6 @@ function InboxRow({
 						)}
 						<IconButton
 							icon="archive"
-							size={14}
 							box="xs"
 							label={t("thread.archive")}
 							onClick={() => onArchive(thread)}

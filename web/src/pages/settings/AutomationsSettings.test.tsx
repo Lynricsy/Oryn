@@ -452,7 +452,7 @@ describe("项目设置里的定时任务", () => {
 			within(row).getByRole("button", { name: "「lint」的操作" }),
 		);
 		fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
-		expect((await answerConfirm(true)).title).toBe("删除这个定时？");
+		expect((await answerConfirm(true)).title).toBe("删除定时「lint」？");
 		await waitFor(() => expect(rowNames(box)).toHaveLength(2));
 	});
 });

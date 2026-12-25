@@ -1235,7 +1235,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |---|---|---|---|
 |`GET /api/v1/spaces?archived=`|`listSpaces`|—|`SpaceList`（按名称；缺省不含已归档）|
 |`POST /api/v1/spaces`|`createSpace`|`SpaceCreate`|`201 Space`；协调宿主不可用 → 409 `coordinator_unavailable`|
-|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`|`Space` / `204`|
+|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」）|`Space` / `204`|
 |`GET /api/v1/spaces/{id}/progress?days=&tz=`|`getSpaceProgress`|`days` 1–90（默认 30）、`tz` IANA（默认 UTC）|`SpaceProgress`|
 |`POST /api/v1/assistant/conversations`|`createAssistantConversation`|可省略；`CreateAssistantConversationRequest{prompt?, files?(≤20 个 afl_), images?, model?, thinkingLevel?}`（M13）|`201 ThreadEnvelope`；不可用 → 409 `coordinator_unavailable`；`files` 不存在 → 404 `not_found`，属于别的对话且未共享 → 400 `invalid`|
 |`GET /api/v1/coordinator`|`getCoordinator`|—|`CoordinatorStatus`|
@@ -7062,6 +7062,22 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
+
+## Space 协调对话的通知
+
+协调者常被线程回报、定时与别的 agent 的消息唤起，每个回合都通知会不停打扰主人。`spaces.notify_level`（`0185_space_notify_level.sql`，已有的 Space 取缺省值）决定推送什么：
+
+|情况|`all`|`important`（缺省）|`off`|
+|---|---|---|---|
+|主人发起的回合结束|推送|推送|不通知|
+|只有自动消息的回合结束|推送|不通知|不通知|
+|提问卡、其它待答请求、出错、`notify_owner`|推送|推送|只写进通知列表（写入时已读）|
+
+- 档位在发出通知时现读，改了立即生效。只能经 `PATCH spaces/{id} {notifyLevel}` 修改，协调者没有能改它的工具。侧栏未读点不受影响。
+- **主人发起**：回合里有主人本人的消息（含并进自动回合的插话与排队消息），主人点的继续与重试，或主人在提问卡上的回答与忽略（`threads.AutoMessage.OwnerReply`）；认不出来源时也算。主人的回合刚结束、去抖还没到点，线程回报就开启了下一个回合时，这条通知推迟到后一个回合结束，不会丢；期间主人看过对话则不再补。
+- **提问卡**：挂卡后等回合结束再去抖 2 秒发出，至多等 1 分钟；期间挂出的几张合成一条（`kind = input`，没有 `request`；`Notification.questionIds` 是包含的卡，库里 `request_id` 存成以 `,` 相连）。该回合不再另发完成通知。所含的卡全部结掉（作答、忽略、撤回、过期、归档）后标为已解决，向已送达的 Web Push 与 Android 推送发撤回，还没发出的不再发；APNs 与 Safari 不能静默撤回，iPhone 上已显示的要等 App 清掉。有人在看时暂缓，规则同其它待答请求。还没发出就重启的，启动时补发。
+- **落点**：`url` 与推送仍是 `/t/<threadId>`（设备按它算标签与清除）。站内点开时 Web 加 `?question=<questionIds>`；系统通知只带线程地址，Web 跳到 Space 页时补 `?question=latest`，取最近一条未解决的提问通知。对话页翻到其中第一张还没答的卡。
+- **`notify_owner{text}`**（只给 Space 协调者）：一句话，至多 200 字，立即发一条 `done` 通知；每 30 分钟至多 3 条、每天 12 条，超出 → `rate_limited`。返回 `status`：`sent`、`owner_is_watching`（主人正看着这个对话，没有发）、`notifications_off`（只写进列表）。
 
 ## 线程静音
 

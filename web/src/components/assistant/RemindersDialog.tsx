@@ -9,7 +9,7 @@ import { type Schedule, useSchedules } from "../../api/schedule-queries";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { ScheduleRow } from "../schedule/ScheduleRow";
 import { Button, Dialog } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { GroupList } from "../ui/workbench";
 
 export function RemindersDialog({
@@ -44,9 +44,7 @@ export function RemindersDialog({
 					{schedules.isPending && <Skeleton count={2} />}
 					<LoadError query={schedules} />
 					{schedules.data && list.length === 0 && (
-						<p className="text-faint text-sm">
-							{t("mainline.reminders.empty")}
-						</p>
+						<EmptyLine>{t("mainline.reminders.empty")}</EmptyLine>
 					)}
 					{list.length > 0 && (
 						<GroupList>

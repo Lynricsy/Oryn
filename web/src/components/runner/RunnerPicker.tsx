@@ -32,6 +32,7 @@ import { Badge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { PopoverLabel } from "../ui/PickerPopover";
 import { ErrorText, Spinner } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 
 export type RunnerDir = Schemas["RunnerDir"];
 export type RunnerMode = "current" | "worktree";
@@ -400,9 +401,9 @@ function RunnerRow({
 			{open && (
 				<div className="pl-[22px]">
 					{runner.dirs.length === 0 && !anyDir && (
-						<p className="px-2 py-1.5 text-faint text-xs">
-							{t("runner.noDirs")}
-						</p>
+						<div className="px-2">
+							<EmptyLine>{t("runner.noDirs")}</EmptyLine>
+						</div>
 					)}
 					<DirList
 						runnerId={runner.id}

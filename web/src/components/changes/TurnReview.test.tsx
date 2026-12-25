@@ -36,7 +36,11 @@ import { TurnFoldSlotContext } from "../transcript/TurnFoldLine";
 import type { GitSnapshotReason } from "./git";
 import { runChangesSlot } from "./RunChangesChip";
 import TurnReview from "./TurnReview";
-import { turnReviewOf, useTurnReviewMenu } from "./turn-snapshot";
+import {
+	SNAPSHOT_POLL_MS,
+	turnReviewOf,
+	useTurnReviewMenu,
+} from "./turn-snapshot";
 
 const t = (k: string, o: Record<string, unknown> = {}) =>
 	i18n.t(k as "common.save", o);
@@ -413,20 +417,57 @@ describe("快照不可用", () => {
 });
 
 describe("改动芯片打开的回看", () => {
-	it("默认看工具改动记录，打开开关后换成快照对比，再关掉换回来", async () => {
+	it("能用完整对比时直接显示（含 bash 改动），关掉开关换成工具改动记录，再打开换回来", async () => {
 		mount(editTurn());
 		seedReviewSnapshot(ORB, "U2", 1);
 		fireEvent.click(
 			document.querySelector("[data-run-changes]") as HTMLElement,
 		);
-		expect(document.querySelector('[data-run-file="a.ts"]')).not.toBeNull();
-		expect(await toggle()).not.toBeChecked();
-		fireEvent.click(await toggle());
 		await screen.findByRole("button", { name: /build\.txt/ });
+		expect(await toggle()).toBeChecked();
 		expect(document.querySelector("[data-run-file]")).toBeNull();
 		expect(screen.getByText(t("runReview.compare.note"))).toBeInTheDocument();
 		fireEvent.click(await toggle());
 		expect(document.querySelector('[data-run-file="a.ts"]')).not.toBeNull();
+		fireEvent.click(await toggle());
+		await screen.findByRole("button", { name: /build\.txt/ });
+	});
+
+	it("刚跑完、结束快照还没拍好：先看工具改动记录，好了自己换上，不用点刷新", async () => {
+		mount(editTurn());
+		override = () => reply({ available: false, reason: "incomplete" });
+		fireEvent.click(
+			document.querySelector("[data-run-changes]") as HTMLElement,
+		);
+		await waitFor(async () => expect(await toggle()).toBeDisabled());
+		expect(document.querySelector('[data-run-file="a.ts"]')).not.toBeNull();
+		seedReviewSnapshot(ORB, "U2", 1);
+		override = null;
+		expect(
+			await screen.findByRole(
+				"button",
+				{ name: /build\.txt/ },
+				{ timeout: SNAPSHOT_POLL_MS + 1500 },
+			),
+		).toBeInTheDocument();
+	});
+
+	it("永远等不到的快照（没有起始那份）：问够次数就停", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mount(editTurn());
+			override = () => reply({ available: false, reason: "incomplete" });
+			fireEvent.click(
+				document.querySelector("[data-run-changes]") as HTMLElement,
+			);
+			await act(() => vi.advanceTimersByTimeAsync(SNAPSHOT_POLL_MS * 60));
+			const asked = snapshotUrls().length;
+			expect(asked).toBeGreaterThan(5);
+			await act(() => vi.advanceTimersByTimeAsync(SNAPSHOT_POLL_MS * 20));
+			expect(snapshotUrls()).toHaveLength(asked);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

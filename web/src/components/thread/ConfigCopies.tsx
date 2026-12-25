@@ -27,7 +27,7 @@ import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
@@ -196,7 +196,6 @@ export function ConfigCopiesBanner({
 				</div>
 				<IconButton
 					icon="close"
-					size={14}
 					box="sm"
 					className="-mt-1 -mr-1.5"
 					label={t("common.dismiss")}
@@ -282,7 +281,7 @@ function ConfigCopiesDialog({
 					</Callout>
 				)}
 				{list?.copies.length === 0 && list.unsaved.length === 0 && (
-					<p className="m-0 text-faint text-sm">{t("configCopies.empty")}</p>
+					<EmptyLine>{t("configCopies.empty")}</EmptyLine>
 				)}
 				<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
 					{list?.copies.map((copy) => (

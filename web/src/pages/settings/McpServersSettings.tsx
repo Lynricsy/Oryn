@@ -23,13 +23,15 @@ import { useResearchSettings } from "../../api/research-queries";
 import { botLabel } from "../../components/assistant/bot-name";
 import { McpAccessDialog } from "../../components/assistant/McpAccessDialog";
 import { McpResearchToolsDialog } from "../../components/assistant/McpResearchToolsDialog";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Button, ErrorText, Toggle } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
@@ -210,7 +212,7 @@ function GlobalServersGroup(): ReactNode {
 			return { disabledMcpServers: on ? rest : [...rest, name] };
 		});
 	return (
-		<Group title={t("mcpServers.globalTitle")}>
+		<Group id="mcp-servers" title={t("mcpServers.globalTitle")}>
 			<LoadError query={servers} />
 			<LoadError query={settings} />
 			<LoadError query={research} />
@@ -219,11 +221,7 @@ function GlobalServersGroup(): ReactNode {
 				settings.isPending ? (
 				<Skeleton />
 			) : servers.data.servers.length === 0 ? (
-				<GroupPanel>
-					<p className="text-[13px] text-muted">
-						{t("assistantSettings.mcpEmpty")}
-					</p>
-				</GroupPanel>
+				<EmptyPanel>{t("assistantSettings.mcpEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{servers.data.servers.map((s) => (

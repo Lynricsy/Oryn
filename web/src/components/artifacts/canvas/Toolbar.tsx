@@ -386,7 +386,6 @@ export function Toolbar({
 							key={b.tool}
 							icon={b.icon}
 							box="sm"
-							size={15}
 							active={tool === b.tool}
 							data-testid={`canvas-tool-${b.tool}`}
 							label={t("artifacts.canvas.toolKey", {
@@ -403,7 +402,6 @@ export function Toolbar({
 						<IconButton
 							icon="stack"
 							box="sm"
-							size={15}
 							active={layers.open}
 							data-testid="canvas-layers-toggle"
 							label={t("artifacts.canvas.layers.toggle")}
@@ -418,7 +416,6 @@ export function Toolbar({
 							<IconButton
 								icon="link"
 								box="sm"
-								size={15}
 								active={flowLinks.open}
 								data-testid="canvas-flow-links-toggle"
 								label={t("artifacts.design.prototype.flowLinksToggle")}
@@ -429,7 +426,6 @@ export function Toolbar({
 							<IconButton
 								icon="play"
 								box="sm"
-								size={15}
 								data-testid="canvas-prototype-open"
 								label={t("artifacts.design.prototype.open")}
 								onClick={onPrototype}
@@ -441,7 +437,6 @@ export function Toolbar({
 				<IconButton
 					icon="zoomOut"
 					box="sm"
-					size={15}
 					label={t("artifacts.canvas.zoomOut")}
 					onClick={() => onZoom("out")}
 				/>
@@ -468,7 +463,6 @@ export function Toolbar({
 				<IconButton
 					icon="zoomIn"
 					box="sm"
-					size={15}
 					label={t("artifacts.canvas.zoomIn")}
 					onClick={() => onZoom("in")}
 				/>

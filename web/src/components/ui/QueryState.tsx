@@ -2,7 +2,7 @@
  * 读取数据时的三种状态，全站同一种写法：
  * - 加载中：`Skeleton`，按内容的大致形状先占好位置，出来时页面不往下跳；
  * - 失败：`LoadError`，原因 + 下一步 + 「重试」，原始报错收在「详细信息」里；
- * - 空白：`EmptyState`（整页、整栏）或 `EmptyPanel`（设置分组），只在确实读到了空结果时出现。
+ * - 空白：`EmptyState`（整页、整栏）、`EmptyPanel`（设置分组）或 `EmptyLine`（一行放得下的小处），只在确实读到了空结果时出现。
  *
  * 一个查询对应一块内容时用 `QueryState` 一次处理完；内容要一直留在页面上（如添加表单）时单独放 `LoadError`。
  */
@@ -140,6 +140,21 @@ export function LoadError({
 			<p className="break-words text-muted">{text}</p>
 			{detail && <ErrorDetail>{detail}</ErrorDetail>}
 		</Callout>
+	);
+}
+
+/** 放不下整块空白说明的地方（弹窗里的小节、菜单、侧栏小组、右栏）：一行淡字，与旁边的内容左对齐。 */
+export function EmptyLine({
+	children,
+	testId,
+}: {
+	children: ReactNode;
+	testId?: string;
+}): ReactNode {
+	return (
+		<p data-testid={testId} className="py-1 text-faint text-xs">
+			{children}
+		</p>
 	);
 }
 

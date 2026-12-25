@@ -52,7 +52,7 @@ export function OwnerSourcesCard(): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.owner.sources.title")}>
+		<Group id="owner-sources" title={t("memoryPage.owner.sources.title")}>
 			{result && (
 				<Callout tone={result.pending > 0 ? "warn" : "ok"} role="status">
 					{t("memoryPage.owner.sources.forgotten", { n: result.deleted })}
@@ -223,7 +223,7 @@ export function OwnerExclusionsCard(): ReactNode {
 		(p) => !p.archivedAt && !excluded.has(p.id),
 	);
 	return (
-		<Group title={t("memoryPage.owner.exclusions.title")}>
+		<Group id="owner-exclusions" title={t("memoryPage.owner.exclusions.title")}>
 			<MemoryError step="ownerLoadExclusions" query={q} />
 			{q.isPending ? (
 				<Skeleton count={1} />
@@ -283,11 +283,15 @@ function ExclusionRow({
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
 	const kind = e.forgotten ? "forgotten" : e.kind;
+	const name =
+		e.kind === "thread" && e.name !== undefined
+			? parseTitleCard(e.name).text || t("thread.untitled")
+			: (e.name ?? e.targetId);
 	const remove = async (): Promise<void> => {
 		const ok =
 			!e.forgotten ||
 			(await confirmAction({
-				title: t("memoryPage.owner.exclusions.restoreTitle"),
+				title: t("memoryPage.owner.exclusions.restoreTitle", { name }),
 				body: t("memoryPage.owner.exclusions.restoreBody"),
 				action: t("memoryPage.owner.exclusions.remove"),
 			}));
@@ -298,10 +302,6 @@ function ExclusionRow({
 				forgotten: e.forgotten,
 			});
 	};
-	const name =
-		e.kind === "thread" && e.name
-			? parseTitleCard(e.name).text || t("thread.untitled")
-			: (e.name ?? e.targetId);
 	return (
 		<GroupRow
 			title={

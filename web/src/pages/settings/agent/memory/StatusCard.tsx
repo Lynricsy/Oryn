@@ -41,12 +41,12 @@ export function StatusCard(): ReactNode {
 	const q = useMemoryStatus();
 	return (
 		<Group
+			id="memory-status"
 			title={t("memoryPage.status.title")}
 			action={
 				<IconButton
 					icon="refresh"
 					box="sm"
-					size={14}
 					label={t("memoryPage.status.recheck")}
 					busy={q.isFetching}
 					onClick={() => void q.refetch()}

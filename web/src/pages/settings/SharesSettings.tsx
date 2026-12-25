@@ -14,6 +14,7 @@ import {
 	useRevokeShare,
 	useShareOverview,
 } from "../../api/share-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ShareProtection } from "../../components/share/ShareProtection";
 import { ShareModeBadge } from "../../components/share/share-url";
 import { CopyButton } from "../../components/ui/CopyButton";
@@ -222,30 +223,28 @@ export default function SharesSettings(): ReactNode {
 	const files = q.data?.files ?? [];
 	if (!q.data)
 		return (
-			<Group title={t("share.settings.threads")}>
+			<Group id="shared-threads" title={t("share.settings.threads")}>
 				{q.isPending && <Skeleton count={2} />}
 				<LoadError query={q} />
 			</Group>
 		);
 	if (shares.length === 0 && files.length === 0)
 		return (
-			<Group title={t("share.settings.public")}>
+			<Group id="shared-threads" title={t("share.settings.public")}>
 				<LoadError query={q} />
-				<p className="px-1.5 text-faint text-sm">
+				<EmptyPanel>
 					{t("share.settings.empty")}
 					{" · "}
 					{t("share.settings.emptyHint")}
-				</p>
+				</EmptyPanel>
 			</Group>
 		);
 	return (
 		<>
-			<Group title={t("share.settings.threads")}>
+			<Group id="shared-threads" title={t("share.settings.threads")}>
 				<LoadError query={q} />
 				{shares.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noThreads")}
-					</p>
+					<EmptyPanel>{t("share.settings.noThreads")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{shares.map((s) => (
@@ -254,11 +253,9 @@ export default function SharesSettings(): ReactNode {
 					</GroupList>
 				)}
 			</Group>
-			<Group title={t("share.settings.files")}>
+			<Group id="shared-files" title={t("share.settings.files")}>
 				{files.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noFiles")}
-					</p>
+					<EmptyPanel>{t("share.settings.noFiles")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{files.map((f) => (

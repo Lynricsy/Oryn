@@ -43,7 +43,7 @@ import type { RevealTarget } from "../transcript/reveal";
 import { StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, Menu, type MenuItem } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useOpenWorkItem } from "../workitems/item-link";
 import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { WorkItemsSection } from "../workitems/WorkItemsSection";
@@ -391,12 +391,9 @@ export function BotSide({
 				onJump={jump}
 			/>
 			{empty && (
-				<p
-					data-testid="bot-side-empty"
-					className="m-0 px-2 py-6 text-center text-faint text-xs"
-				>
-					{t("botSide.empty")}
-				</p>
+				<div className="px-2">
+					<EmptyLine testId="bot-side-empty">{t("botSide.empty")}</EmptyLine>
+				</div>
 			)}
 		</div>
 	);

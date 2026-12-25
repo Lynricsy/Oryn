@@ -161,6 +161,17 @@ export function diagnoseFailure(
 	return { failure, detail, readable };
 }
 
+/** 是不是「没有连上服务器」：连接恢复后就不再成立。 */
+export function isConnectionError(error: unknown): boolean {
+	return (
+		(typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			error.code === "disconnected") ||
+		diagnoseFailure(error, "").failure === "offline"
+	);
+}
+
 const HTTP_RE = /^HTTP (\d{3})\b/;
 
 export function diagnoseDeliveryError(

@@ -13,7 +13,7 @@ import {
 import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
 import { Button, Select } from "../../../../components/ui/primitives";
-import { Skeleton } from "../../../../components/ui/QueryState";
+import { EmptyLine, Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
 import { MemoryError } from "./errors";
@@ -29,7 +29,7 @@ export function MentalModelsCard(): ReactNode {
 	const q = useMemoryMentalModels(scope === GLOBAL ? undefined : scope);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.mental.title")}>
+		<Group id="memory-mental" title={t("memoryPage.mental.title")}>
 			<Select
 				aria-label={t("memoryPage.mental.scope")}
 				value={scope}
@@ -89,7 +89,7 @@ function ModelRow({ model: m }: { model: MemoryMentalModel }): ReactNode {
 					{m.content}
 				</p>
 			) : (
-				<p className="text-muted text-sm">{t("memoryPage.mental.noContent")}</p>
+				<EmptyLine>{t("memoryPage.mental.noContent")}</EmptyLine>
 			)}
 			<ItemMeta
 				actions={

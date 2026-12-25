@@ -246,7 +246,7 @@ describe("删除", () => {
 			await screen.findByRole("button", { name: "删除「YubiKey」" }),
 		);
 		const del = await answerConfirm(true);
-		expect(del.title).toBe("删除「YubiKey」？");
+		expect(del.title).toBe("删除 Passkey「YubiKey」？");
 		expect(del.danger).toBe(true);
 		const verify = await answerConfirm(true);
 		expect(verify.title).toBe("验证身份");

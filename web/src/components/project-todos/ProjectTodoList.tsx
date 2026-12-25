@@ -48,7 +48,7 @@ import {
 	type MenuItem,
 	ThreadStateIcon,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { TodoSpaceEditsDialog } from "./TodoSpaceEdits";
 import { useTodoDispatch } from "./use-todo-dispatch";
 
@@ -133,7 +133,7 @@ export function ProjectTodoList({
 				</div>
 			)}
 			{todos.length === 0 && readOnly && (
-				<p className="text-faint text-sm">{t("projectTodos.empty")}</p>
+				<EmptyLine>{t("projectTodos.empty")}</EmptyLine>
 			)}
 			{open.length > 0 && (
 				<ul className={`flex flex-col gap-px ${BLEED[variant]}`}>
@@ -157,9 +157,8 @@ export function ProjectTodoList({
 							}}
 							actions={
 								<IconButton
-									icon="paperPlane"
+									icon="sparkle"
 									box="sm"
-									size={14}
 									label={t("projectTodos.handOff")}
 									busy={dispatch.starting === todo.id}
 									onClick={() => dispatch.prefill(todo)}
@@ -307,7 +306,6 @@ export function ProjectTodoList({
 										<IconButton
 											icon="close"
 											box="xs"
-											size={12}
 											label={t("common.delete")}
 											className={HOVER_ONLY}
 											onClick={() => remove.mutate(todo.id)}
@@ -453,7 +451,6 @@ function OpenRow({
 							<IconButton
 								icon="more"
 								box="sm"
-								size={14}
 								label={t("projectTodos.more")}
 								{...p}
 							/>

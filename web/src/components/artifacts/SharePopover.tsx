@@ -175,7 +175,6 @@ function UrlRow({
 				<IconButton
 					icon="systemShare"
 					box="sm"
-					size={14}
 					label={t("shareSheet.shareLink")}
 					data-testid="share-system"
 					onClick={(e) =>
@@ -769,7 +768,6 @@ export function ShareControl({
 					<IconButton
 						icon={published ? "globe" : "share"}
 						box="sm"
-						size={15}
 						label={label}
 						data-testid="artifact-share"
 						aria-expanded={open}

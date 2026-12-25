@@ -1,6 +1,6 @@
 /**
  * 设置 → 回收与存储：控制面的运维参数（空闲回收、数据保留、磁盘上限、工作区回收），改动压在 orynd.yaml 之上，重启后仍在。
- * - 显示的都是生效值；数字框失焦或回车提交，每次只发改动的那一个字段。值没变、输入不合法都不发请求。
+ * - 显示的都是生效值，页面上没有裸的 0（见 `NumberSpec.zero`）；数字框失焦或回车提交，每次只发改动的那一个字段。值没变、输入不合法都不发请求。
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
  * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
@@ -24,6 +24,7 @@ import type { IconName } from "../../components/ui/icons";
 import {
 	Button,
 	ErrorText,
+	Select,
 	Spinner,
 	TextInput,
 	Toggle,
@@ -71,6 +72,18 @@ interface NumberSpec {
 	icon: IconName;
 	get: (s: OpsSettings) => number;
 	patch: (v: number | null) => OpsSettingsPatch;
+	/**
+	 * 接口里 0 的含义：数字是「用这个默认值」，界面直接显示它；文案键是一种单独的选择（永久、不限……），
+	 * 用下拉选，不让主人填 0。没有的是普通数字。
+	 */
+	zero?:
+		| number
+		| "forever"
+		| "auto"
+		| "never"
+		| "silent"
+		| "thread"
+		| "unlimited";
 	/** 设了就是保留期：变短前二次确认，值是确认框正文的文案键 */
 	shortenBody?:
 		| "serverSettings.shortenBody"
@@ -107,6 +120,7 @@ const IDLE: readonly NumberSpec[] = [
 const RETENTION: readonly NumberSpec[] = [
 	{
 		name: "samplesMs",
+		zero: "forever",
 		key: "stats.retention.samples",
 		unit: "days",
 		icon: "chart",
@@ -116,6 +130,7 @@ const RETENTION: readonly NumberSpec[] = [
 	},
 	{
 		name: "eventsMs",
+		zero: "forever",
 		key: "stats.retention.events",
 		unit: "days",
 		icon: "history",
@@ -125,6 +140,7 @@ const RETENTION: readonly NumberSpec[] = [
 	},
 	{
 		name: "usageMs",
+		zero: "forever",
 		key: "stats.retention.usage",
 		unit: "days",
 		icon: "coin",
@@ -137,6 +153,7 @@ const RETENTION: readonly NumberSpec[] = [
 const DISK: readonly NumberSpec[] = [
 	{
 		name: "maxMirrorGb",
+		zero: 5,
 		key: "repos.max_mirror_gb",
 		unit: "gb",
 		icon: "hostedRepo",
@@ -145,6 +162,7 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "minFreeGb",
+		zero: 2,
 		key: "repos.min_free_gb",
 		unit: "gb",
 		icon: "hardDrives",
@@ -153,6 +171,7 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "maxLfsCacheGb",
+		zero: 2,
 		key: "repos.max_lfs_cache_gb",
 		unit: "gb",
 		icon: "database",
@@ -169,6 +188,7 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "maxSnapshotGb",
+		zero: "auto",
 		key: "snapshots.max_snapshot_gb",
 		unit: "gb",
 		icon: "snapshot",
@@ -177,10 +197,11 @@ const DISK: readonly NumberSpec[] = [
 	},
 ];
 
-/** 工作区回收（M39）：四项取 0 都表示不做对应的回收或限制。 */
+/** 工作区回收（M39）。 */
 const WORKSPACE: readonly NumberSpec[] = [
 	{
 		name: "reclaimAfterMs",
+		zero: "never",
 		key: "workspace.reclaim_after",
 		unit: "days",
 		icon: "hourglass",
@@ -189,6 +210,7 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "reclaimNoticeMs",
+		zero: "silent",
 		key: "workspace.reclaim_notice",
 		unit: "hours",
 		icon: "bell",
@@ -197,6 +219,7 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "archiveRetentionMs",
+		zero: "thread",
 		key: "workspace.archive_retention",
 		unit: "days",
 		icon: "archive",
@@ -206,6 +229,7 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "archiveMaxTotalGb",
+		zero: "unlimited",
 		key: "workspace.archive_max_total_gb",
 		unit: "gb",
 		icon: "package",
@@ -219,6 +243,13 @@ const WAKE_KEY = "idle.wake_on_focus";
 /** 原始值 → 按单位显示的数（时长可以是小数，如 90 秒显示 1.5 分钟）。 */
 function shown(raw: number, unit: Unit): string {
 	return String(Math.round((raw / UNIT_SIZE[unit]) * 1000) / 1000);
+}
+
+/** 输入框里的数：0 表示默认值的显示默认值，表示一种选择的留空。 */
+function fieldText(raw: number, { zero, unit }: NumberSpec): string {
+	if (raw === 0 && typeof zero === "string") return "";
+	if (raw === 0 && zero !== undefined) return String(zero);
+	return shown(raw, unit);
 }
 
 /** 保留期 a 是否比 b 短；0 = 永久。 */
@@ -243,7 +274,15 @@ function NumberRow({
 	const title = t(`serverSettings.fields.${spec.name}.title`);
 	const unitLabel = t(`serverSettings.units.${spec.unit}`);
 	const current = spec.get(state.effective);
-	const display = shown(current, spec.unit);
+	const display = fieldText(current, spec);
+	const choice = typeof spec.zero === "string" ? spec.zero : null;
+	/** 选了「自定义」、还没填数 */
+	const [filling, setFilling] = useState(false);
+	const custom = choice === null || current !== 0 || filling;
+	const say = (raw: number) =>
+		raw === 0 && choice
+			? t(`serverSettings.zero.${choice}`)
+			: `${fieldText(raw, spec)} ${unitLabel}`;
 	const [text, setText] = useState(display);
 	const [base, setBase] = useState(display);
 	const [invalid, setInvalid] = useState(false);
@@ -252,6 +291,7 @@ function NumberRow({
 		setBase(display);
 		setText(display);
 		setInvalid(false);
+		setFilling(false);
 	}
 	const overridden = state.overridden.includes(spec.key);
 	// 回车提交后弹出确认会让输入框失焦，失焦又会提交一次；提交未结束前忽略后来的
@@ -261,6 +301,7 @@ function NumberRow({
 		if (busy || submitting.current) return;
 		if (text === display) {
 			setInvalid(false);
+			setFilling(false);
 			return;
 		}
 		const v = Number(text);
@@ -268,6 +309,8 @@ function NumberRow({
 			text.trim() === "" ||
 			!Number.isFinite(v) ||
 			v < 0 ||
+			// 特殊含义走下拉、默认值走「恢复」，不靠填 0
+			(v === 0 && spec.zero !== undefined) ||
 			(spec.unit === "gb" && !Number.isInteger(v))
 		) {
 			setInvalid(true);
@@ -277,11 +320,15 @@ function NumberRow({
 		const next = Math.round(v * UNIT_SIZE[spec.unit]);
 		if (next === current) {
 			setText(display);
+			setFilling(false);
 			return;
 		}
 		submitting.current = true;
 		try {
-			if (!(await onSubmit(spec, next))) setText(display);
+			if (!(await onSubmit(spec, next))) {
+				setText(display);
+				setFilling(false);
+			}
 		} finally {
 			submitting.current = false;
 		}
@@ -294,11 +341,14 @@ function NumberRow({
 			meta={
 				<>
 					<span>{t(`serverSettings.fields.${spec.name}.hint`)}</span>
+					{current === 0 && typeof spec.zero === "number" && (
+						<span>· {t("serverSettings.isDefault")}</span>
+					)}
 					{overridden && (
 						<span>
 							·{" "}
 							{t("serverSettings.fromYaml", {
-								value: `${shown(spec.get(state.yaml), spec.unit)} ${unitLabel}`,
+								value: say(spec.get(state.yaml)),
 							})}
 						</span>
 					)}
@@ -317,34 +367,66 @@ function NumberRow({
 							{t("serverSettings.restore")}
 						</Button>
 					)}
-					<TextInput
-						type="number"
-						inputMode="decimal"
-						min={0}
-						step="any"
-						className="w-24"
-						aria-label={title}
-						aria-invalid={invalid || undefined}
-						disabled={busy}
-						value={text}
-						onChange={(e) => setText(e.target.value)}
-						onBlur={() => void commit()}
-						onKeyDown={(e) => {
-							if (e.key !== "Enter") return;
-							// 阻止后续的 keypress：否则确认框弹出后焦点落在「取消」上，这次回车会把它点掉
-							e.preventDefault();
-							void commit();
-						}}
-					/>
-					<span className="w-9 text-muted text-xs">{unitLabel}</span>
+					{choice && (
+						<Select<"zero" | "custom">
+							size="sm"
+							className="w-28"
+							aria-label={t("serverSettings.modeLabel", { name: title })}
+							disabled={busy}
+							value={custom ? "custom" : "zero"}
+							options={[
+								{ value: "zero", label: t(`serverSettings.zero.${choice}`) },
+								{ value: "custom", label: t("serverSettings.custom") },
+							]}
+							onChange={(v) => {
+								if (v === "custom") setFilling(true);
+								else if (current === 0) {
+									setFilling(false);
+									setText(display);
+									setInvalid(false);
+								} else void onSubmit(spec, 0);
+							}}
+						/>
+					)}
+					{custom && (
+						<>
+							<TextInput
+								type="number"
+								inputMode="decimal"
+								min={0}
+								step="any"
+								className="w-24"
+								aria-label={title}
+								aria-invalid={invalid || undefined}
+								disabled={busy}
+								autoFocus={filling}
+								value={text}
+								onChange={(e) => setText(e.target.value)}
+								onBlur={() => void commit()}
+								onKeyDown={(e) => {
+									if (e.key !== "Enter") return;
+									// 阻止后续的 keypress：否则确认框弹出后焦点落在「取消」上，这次回车会把它点掉
+									e.preventDefault();
+									void commit();
+								}}
+							/>
+							<span className="w-9 text-muted text-xs">{unitLabel}</span>
+						</>
+					)}
 				</>
 			}
 		>
 			{invalid && (
 				<p role="alert" className="text-err text-xs">
-					{spec.unit === "gb"
-						? t("serverSettings.invalidInteger")
-						: t("serverSettings.invalidNumber")}
+					{t(
+						spec.zero !== undefined
+							? spec.unit === "gb"
+								? "serverSettings.invalidPositiveInteger"
+								: "serverSettings.invalidPositive"
+							: spec.unit === "gb"
+								? "serverSettings.invalidInteger"
+								: "serverSettings.invalidNumber",
+					)}
 				</p>
 			)}
 		</GroupRow>

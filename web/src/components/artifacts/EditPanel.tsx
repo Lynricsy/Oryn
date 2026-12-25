@@ -197,7 +197,6 @@ export function EditPanel({
 				<IconButton
 					icon="close"
 					box="sm"
-					size={14}
 					label={t("artifacts.edit.close")}
 					onClick={onClose}
 				/>

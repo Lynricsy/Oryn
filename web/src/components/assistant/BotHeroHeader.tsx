@@ -378,6 +378,8 @@ export function BotHeroHeader({
 						<button
 							type="button"
 							data-testid="bot-hero"
+							// 比别的页头高（到 88px），通知横幅再往下让（NotificationToasts）
+							data-tall-header=""
 							aria-label={t("botHero.menu", { name })}
 							className="flex flex-col items-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
 							{...p}

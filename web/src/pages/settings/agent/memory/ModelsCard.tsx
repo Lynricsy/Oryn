@@ -139,7 +139,10 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 	return (
 		<>
 			<GroupPanel>
-				<div data-draft-kept="" className="grid gap-3 sm:grid-cols-2">
+				<div
+					data-draft-kept=""
+					className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+				>
 					{MEMORY_PURPOSES.map((purpose) => {
 						const choice = models.items.find((i) => i.purpose === purpose);
 						const { model: value, thinking } = draft[purpose];

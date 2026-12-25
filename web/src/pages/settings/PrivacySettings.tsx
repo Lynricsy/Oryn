@@ -24,6 +24,7 @@ import {
 	PrivacyPolicyLink,
 	RecipientGroups,
 } from "../../components/consent/AiDataConsentGate";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { useAsync } from "../../components/settings/useAsync";
 import { Button, ErrorText } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
@@ -111,7 +112,7 @@ function AiSharingGroup(): ReactNode {
 			<LoadError query={q} />
 			{data &&
 				(data.recipients.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">{t("privacy.none")}</p>
+					<EmptyPanel>{t("privacy.none")}</EmptyPanel>
 				) : (
 					<>
 						<p className="px-1.5 text-muted text-sm">{t("aiConsent.intro")}</p>

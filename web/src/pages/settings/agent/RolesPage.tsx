@@ -358,7 +358,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="chevronUp"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.moveUp", { name: label })}
 									disabled={!ready || index === 0}
 									onClick={() => move(role, (cur) => cur.indexOf(role) - 1)}
@@ -366,7 +365,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="chevronDown"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.moveDown", { name: label })}
 									disabled={!ready || index === cycle.length - 1}
 									onClick={() => move(role, (cur) => cur.indexOf(role) + 1)}
@@ -374,7 +372,6 @@ export default function RolesPage(): ReactNode {
 								<IconButton
 									icon="minusCircle"
 									box="sm"
-									size={14}
 									label={t("agentPages.roles.removeFromCycle", {
 										name: label,
 									})}
@@ -392,7 +389,6 @@ export default function RolesPage(): ReactNode {
 							<IconButton
 								icon="plus"
 								box="sm"
-								size={14}
 								label={t("agentPages.roles.addToCycle", { name: label })}
 								disabled={!ready}
 								onClick={() =>

@@ -170,7 +170,7 @@
 		"stats": "统计",
 		"artifacts": "Artifacts",
 		"boxes": "Boxes",
-		"providersOverview": "Provider 总览"
+		"providersOverview": "节点总览"
 	},
 	"toasts": {
 		"region": "操作提示",
@@ -674,7 +674,8 @@
 		"gone": {
 			"project": "项目",
 			"notice": "上次选的已经用不了，改回默认了：{{names}}"
-		}
+		},
+		"boxLive": "线程直接操作线上的应用和它的数据，改动马上生效。"
 	},
 	"roleCapsule": {
 		"label": "对象：{{name}}",
@@ -918,6 +919,10 @@
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
 		"placeholderBusy": "引导正在进行的回合…",
+		"sendAs": "选择怎么发送",
+		"sendSteer": "引导（这一轮就看到）",
+		"sendQueue": "排队（这轮结束后再发）",
+		"sendInterrupt": "中断并马上处理这条",
 		"send": "发送",
 		"steer": "引导",
 		"coordinatorUnavailable": "协调对话里不能用「{{name}}」",
@@ -1325,7 +1330,7 @@
 		"costUsage": "成本与用量",
 		"debug": "调试面板",
 		"delete": "删除线程",
-		"deleteConfirm": "删除这个线程？",
+		"deleteConfirm": "删除线程「{{title}}」？",
 		"deleteConfirmBody": "转录和它独占的环境会一并删除。",
 		"fork": "分叉",
 		"labels": "标签",
@@ -1356,6 +1361,10 @@
 		"untitled": "未命名线程",
 		"working": "工作中…",
 		"archiveShipped": "归档为已交付",
+		"archiveShippedHint": "做完了",
+		"archiveShippedTitle": "事情做完了：归档，并在统计里计为已交付。只想从侧栏收起来就用「归档」",
+		"menuShare": "分享",
+		"menuOther": "其他",
 		"schedule": "定时…",
 		"scheduleNext": "定时：下次 {{when}}",
 		"schedulePaused": "定时已暂停",
@@ -1854,13 +1863,13 @@
 			"swapping": "这台 orb 正在更换规格"
 		},
 		"title": "更换 Orb",
-		"intro": "把整台 orb 换成另一种规格：同一 provider 内先拍快照，再按新规格建出 orb，磁盘原样带过去；也可以换到其它 provider。",
-		"introCross": "换到其它 provider：先导出工作区，在目标 provider 上建出新 orb 并导入、验证会话，再切换线程。",
-		"crossProvider": "跨 provider",
+		"intro": "把整台 orb 换成另一种规格：同一节点内先拍快照，再按新规格建出 orb，磁盘原样带过去；也可以换到其它节点。",
+		"introCross": "换到其它节点：先导出工作区，在目标节点上建出新 orb 并导入、验证会话，再切换线程。",
+		"crossProvider": "换到其它节点",
 		"current": "当前规格",
 		"target": "换成",
 		"currentBadge": "当前",
-		"noTypes": "这个 provider 没有其它规格可换",
+		"noTypes": "这个节点没有其它规格可换",
 		"threads": "一起搬的线程",
 		"threadsHint": "这台 orb 上的全部线程一起换，包括已归档的和共用这台 orb 的 fork。",
 		"archived": "已归档",
@@ -1874,7 +1883,7 @@
 			"browser": "桌面浏览器会关闭，在新 orb 上重新打开（Profile 先保存）。",
 			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
 		},
-		"lostTitle": "换到其它 provider 会丢的东西",
+		"lostTitle": "换到其它节点会丢的东西",
 		"lostHint": "家目录（含各仓库、工作树、.env 与数据库）和你装的系统软件都会带过去。有内容保存不了时不会切换，线程留在原 orb。",
 		"lost": {
 			"caches": "构建缓存与下载缓存，需要时重新生成。",
@@ -1894,7 +1903,7 @@
 		},
 		"progress": "正在换成 {{type}} · {{stage}}",
 		"rollbackProgress": "正在回滚 · {{stage}}",
-		"transferProgress": "正在跨 provider 换成 {{type}} · {{stage}}",
+		"transferProgress": "正在跨节点换成 {{type}} · {{stage}}",
 		"restoreProgress": "正在恢复工作区 · {{stage}}",
 		"cancel": "取消",
 		"failed": "更换失败：{{reason}}",
@@ -1904,8 +1913,8 @@
 			"quiesce_timeout": "等回合结束超时",
 			"snapshot_failed": "拍快照失败",
 			"incomplete": "有内容不能完整保存，线程仍在原 orb",
-			"renew_outdated": "环境镜像太旧，写不回对话；先升级 provider 上的环境镜像",
-			"orbd_outdated": "原 orb 或目标 provider 的镜像太旧，不能完整保存和恢复；线程仍在原 orb",
+			"renew_outdated": "环境镜像太旧，写不回对话；先升级节点上的环境镜像",
+			"orbd_outdated": "原 orb 或目标节点的镜像太旧，不能完整保存和恢复；线程仍在原 orb",
 			"export_failed": "导出工作区失败",
 			"create_failed": "新 orb 没能建起来",
 			"import_failed": "导入工作区失败",
@@ -1917,7 +1926,7 @@
 			"host_disk_full": "运行环境的机器磁盘空间不足，放不下工作区",
 			"host_inodes_full": "运行环境的磁盘 inode 用尽，建不了这么多文件",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
-			"no_provider": "目标 provider 已停用或删除",
+			"no_provider": "目标节点已停用或删除",
 			"unknown": "未知原因",
 			"found": "原来的环境恰好回来了，线程留在那里"
 		},
@@ -2112,9 +2121,9 @@
 			"creditUnavailable": "暂不可用（{{reason}}）",
 			"creditExpires": "{{when}} 到期",
 			"redeemOne": "使用一次",
-			"confirmTitle": "确认使用重置额度",
-			"confirmBody": "将花掉「{{label}}」的 1 个重置额度，刷新它被用满的限额窗口。花掉后不能退回。",
-			"confirmRedeem": "确认使用",
+			"confirmTitle": "为「{{label}}」使用 1 个重置额度？",
+			"confirmBody": "会立刻刷新它被用满的限额窗口。用掉的额度不能退回。",
+			"confirmRedeem": "使用额度",
 			"redeemFailed": "使用重置额度失败：{{reason}}",
 			"redeem": {
 				"reset": "已为「{{label}}」重置限额，覆盖的限额窗口已刷新。",
@@ -2142,8 +2151,8 @@
 			"runningFor": "已运行 {{d}}",
 			"ranFor": "运行了 {{d}}",
 			"stop": "停止",
-			"confirmTitle": "确认停止后台任务",
-			"confirmBody": "停止后任务不会再继续，已产生的输出保留。",
+			"confirmTitle": "停止后台任务「{{name}}」？",
+			"confirmBody": "「{{name}}」停止后不会再继续，已产生的输出保留。",
 			"keep": "保留",
 			"confirmStop": "停止任务",
 			"stopFailed": "停止任务失败：{{reason}}",
@@ -2465,7 +2474,7 @@
 		"usedNoBudget": "已用 {{used}} token · 不限预算",
 		"timeUsed": "用时 {{d}}",
 		"keep": "保留",
-		"dropConfirmTitle": "确认放弃目标",
+		"dropConfirmTitle": "放弃当前目标？",
 		"dropConfirmBody": "放弃后 agent 不再围绕这个目标工作，无法撤销。",
 		"dropConfirm": "放弃目标",
 		"budgetTitle": "预算",
@@ -2584,7 +2593,7 @@
 			"stats": "打开统计",
 			"artifacts": "打开 Artifacts",
 			"boxes": "打开 Boxes",
-			"providersOverview": "打开 Provider 总览",
+			"providersOverview": "打开节点总览",
 			"settings": "打开设置",
 			"theme": "切换外观"
 		}
@@ -2795,7 +2804,7 @@
 		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它",
 		"orb_swapping": "这台 orb 正在更换，这次操作没有执行；等更换结束后再试",
 		"swap_unsupported": "这台 orb 不能更换规格（runner、box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
-		"swap_cross_provider": "这台服务器暂不支持换到其它 provider，请选同一个 provider 的规格",
+		"swap_cross_provider": "这台服务器暂不支持换到其它节点，请选同一个节点的规格",
 		"swap_same_type": "已经是这个规格了",
 		"swap_fork_pending": "这台 orb 上有还没完成的连环境 fork，等它完成后再换",
 		"swap_not_cancellable": "已经开始拍快照，不能再取消",
@@ -2820,7 +2829,7 @@
 			"timeout": "服务器没有及时回应，请稍后重试",
 			"busy": "服务器暂时忙，请稍后重试",
 			"storageFull": "服务器的磁盘满了，内容存不进去；请先清理服务器磁盘再重试",
-			"orbCreate": "没能创建运行环境，请检查所选的环境规格还在不在、provider 是否在线",
+			"orbCreate": "没能创建运行环境，请检查所选的环境规格还在不在、节点是否在线",
 			"server": "服务器出错了，请稍后重试；一直这样就查看 orynd 日志",
 			"unauthorized": "登录已失效，请重新登录",
 			"forbidden": "没有权限做这件事",
@@ -2901,30 +2910,30 @@
 			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 常用语 习惯 学习 清空 composer shortcut enter phrases habits",
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark push",
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
-			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API Key 凭据 授权 配额 Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google",
-			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
+			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API Key 凭据 授权 配额 Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google 添加模型 接入模型 apikey 订阅",
+			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking 默认模型 换模型",
 			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"automations": "定时 计划 schedule cron 自动化",
-			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
-			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
+			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command skills",
+			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent 子代理",
 			"mcp": "MCP 服务器 使用范围 Bot 普通线程 研究可用工具 OAuth 授权 令牌 客户端 Client ID Client Secret mcp.json token authorize access",
 			"agent-extensions": "扩展 工具 hook 插件 extension tool 崩溃 自动续跑 恢复 crash resume 扩展与工具 Stencil omp pass spotlight.experiment 实验 工具输出 裁剪 评分 排序 模型 whiskers holdout scoreFree thinking timeoutMs",
 			"agent-memory": "记忆 Hindsight 嵌入 重排 导出 memory",
 			"agent-config": "配置文件 config.yml models.yml mcp.json 高级 advanced",
 			"git": "Git 身份 提交者 邮箱 GitHub OAuth 仓库 webhook",
-			"secrets": "密钥 环境变量 代理 secret env",
+			"secrets": "密钥 环境变量 代理 secret env 项目密钥",
 			"ssh": "SSH 主机 钥匙 审计 host key",
 			"access-tokens": "访问令牌 API 令牌 PAT token 作用域 吊销 外部集成 审计",
 			"payments": "支付宝 Alipay AI 付 Link Stripe 钱包 wallet 付款 pay",
-			"compute": "Provider Runner 节点 令牌 orb 类型 算力",
-			"server": "空闲 冻结 停机 回收 保留期 磁盘 快照 镜像 上限 控制面",
+			"compute": "Provider Runner 节点 令牌 orb 类型 算力 机器 服务器 供应节点",
+			"server": "空闲 冻结 停机 回收 保留期 磁盘 快照 镜像 上限 控制面 删除 清理 磁盘",
 			"sharing": "公开 分享 链接 Artifacts 自动发布 授权 share publish",
 			"privacy": "隐私 数据 同意 第三方 AI 撤回 推送网关 隐私政策 privacy consent",
-			"about": "版本 协调宿主 关于 version",
+			"about": "版本 协调宿主 关于 version 更新 版本",
 			"assistant-memory": "记忆 助手记忆 关于我 事实 来源 排除项 忘掉 主题 整理 memory remember forget",
-			"web-logins": "浏览器 Profile 登录态 代理 出口 browser proxy 密码 1Password op 代填 自动填写 登录 账号 Secret Key 主密码 两步验证 TOTP password login autofill",
-			"spending": "预算 花费 费用 上限 告警 时区 通知与预算 budget cost spend limit alert"
+			"web-logins": "浏览器 Profile 登录态 代理 出口 browser proxy 密码 1Password op 代填 自动填写 登录 账号 Secret Key 主密码 两步验证 TOTP password login autofill 登录网站 登录态",
+			"spending": "预算 花费 费用 上限 告警 时区 通知与预算 budget cost spend limit alert 成本 费用 花费 提醒"
 		},
 		"search": "搜索设置",
 		"noMatch": "没有匹配的设置",
@@ -3041,7 +3050,8 @@
 		},
 		"scope": {
 			"appearance": "除语言外，只存在这台设备",
-			"mcp": "工作线程和 Bot 共用"
+			"mcp": "工作线程和 Bot 共用",
+			"botDefaults": "对所有 Bot 生效"
 		},
 		"tabs": {
 			"input": "输入",
@@ -3169,8 +3179,9 @@
 			"hint": "在 Chrome 加载 Oryn / OMP Browser Relay 扩展并切到「Oryn 云端模式」，输入当前服务器地址后按配对码完成授权。未点选共享的现有标签页不会暴露给云端，新建标签页与高危操作默认需在扩展弹窗中确认。",
 			"onlineCount": "当前在线 {{count}} 个扩展",
 			"noneOnline": "暂无在线扩展",
-			"pairRisk": "批准后该 Chrome 扩展可连入控制面，并在你主动点选共享标签页或确认授权后允许指定线程的 agent 操作对应标签页。可随时在「设置 → 设备」吊销。"
-		}
+			"pairRisk": "批准后该 Chrome 扩展可连入控制面，并在你主动点选共享标签页或确认授权后允许指定线程的 agent 操作对应标签页。可随时在「设置 → 账户与设备」吊销。"
+		},
+		"revokeConfirmBody": "它会立即退出登录，要再用得重新配对。开在这台设备本机上的线程会断开，对话记录保留；其它线程不受影响。"
 	},
 	"browserRelay": {
 		"chipLabel": "本机 Chrome",
@@ -3209,27 +3220,27 @@
 			},
 			"samplesMs": {
 				"title": "资源采样",
-				"hint": "0 = 永久保留，最短 1 天"
+				"hint": "最短 1 天"
 			},
 			"eventsMs": {
 				"title": "环境事件与预算告警记录",
-				"hint": "0 = 永久保留，最短 1 天"
+				"hint": "最短 1 天"
 			},
 			"usageMs": {
 				"title": "用量与回合记录",
-				"hint": "0 = 永久保留，最短 1 天"
+				"hint": "最短 1 天"
 			},
 			"maxMirrorGb": {
-				"title": "仓库镜像上限",
-				"hint": "0 = 默认 5 GB"
+				"title": "单个仓库镜像上限",
+				"hint": "单个仓库镜像的大小上限，超出就删掉这份镜像"
 			},
 			"minFreeGb": {
 				"title": "磁盘至少留空",
-				"hint": "0 = 默认 2 GB"
+				"hint": "数据盘剩余低于这个数时，不再克隆、拉取或接受推送"
 			},
 			"maxLfsCacheGb": {
 				"title": "LFS 缓存上限",
-				"hint": "0 = 默认 2 GB"
+				"hint": "所有项目的 Git LFS 缓存合计，超出时先删最久没用的"
 			},
 			"maxTotalGb": {
 				"title": "快照总量上限",
@@ -3237,23 +3248,23 @@
 			},
 			"maxSnapshotGb": {
 				"title": "单个快照上限",
-				"hint": "0 = 自动（不超过 10 GB 和总量上限）"
+				"hint": "自动 = 不超过 10 GB 和总量上限"
 			},
 			"reclaimAfterMs": {
 				"title": "无活动多久后释放环境",
-				"hint": "停机的 orb 无活动满这么久，保存工作区后释放，发消息即恢复；0 = 永不回收"
+				"hint": "停机的 orb 无活动满这么久，保存工作区后释放，发消息即恢复"
 			},
 			"reclaimNoticeMs": {
 				"title": "到期前提示",
-				"hint": "释放前这么久在线程里显示提示条；0 = 不提示，须短于释放时长"
+				"hint": "释放前这么久在线程里显示提示条，须短于释放时长"
 			},
 			"archiveRetentionMs": {
 				"title": "工作区备份",
-				"hint": "释放后备份保留多久；0 = 跟随线程（线程全部删除后才删）"
+				"hint": "释放后备份保留多久；跟随线程 = 线程全部删除后才删"
 			},
 			"archiveMaxTotalGb": {
 				"title": "备份总量上限",
-				"hint": "0 = 不限；达到上限后不再释放环境，保留原 orb"
+				"hint": "达到上限后不再释放环境，保留原 orb"
 			}
 		},
 		"units": {
@@ -3281,7 +3292,20 @@
 		"shortenTitle": "缩短「{{name}}」的保留期？",
 		"shortenBody": "超出新保留期的旧记录会在下一次清理（每小时一次）时永久删除。",
 		"shortenArchiveBody": "超出新保留期的工作区备份会被永久删除，对应线程无法再恢复工作区。",
-		"shorten": "缩短"
+		"shorten": "缩短",
+		"zero": {
+			"forever": "永久保留",
+			"auto": "自动",
+			"never": "不释放",
+			"silent": "不提示",
+			"thread": "跟随线程",
+			"unlimited": "不限"
+		},
+		"custom": "自定义",
+		"modeLabel": "{{name}}：方式",
+		"isDefault": "默认值",
+		"invalidPositive": "请输入大于 0 的数字",
+		"invalidPositiveInteger": "请输入大于 0 的整数"
 	},
 	"compute": {
 		"new": "新建",
@@ -3293,16 +3317,16 @@
 		"more": "{{name}} 的更多操作"
 	},
 	"providers": {
-		"create": "新建 provider",
+		"create": "新建节点",
 		"default": "默认",
-		"deleteConfirm": "删除 provider {{name}}？",
-		"empty": "还没有 provider。",
+		"deleteConfirm": "删除节点 {{name}}？",
+		"empty": "还没有节点。",
 		"namePlaceholder": "名称，如 local",
 		"offline": "离线",
 		"online": "在线",
-		"title": "Provider",
-		"tokenOnce": "provider {{name}} 的令牌只显示这一次",
-		"tokenHint": "写入 provider 的 token_file，再启动 provider 进程。",
+		"title": "节点",
+		"tokenOnce": "节点 {{name}} 的令牌只显示这一次",
+		"tokenHint": "写入这台节点的 token_file，再启动节点程序（oryn-provider 服务）。",
 		"supported": "支持",
 		"unsupported": "不支持",
 		"freeze": "冻结",
@@ -3311,19 +3335,19 @@
 		"disabled": "已停用",
 		"openOverview": "查看总览",
 		"overview": {
-			"title": "Provider 总览",
-			"manage": "管理 Provider",
+			"title": "节点总览",
+			"manage": "管理节点",
 			"refresh": "刷新",
 			"updatedAt": "更新于 {{time}}",
-			"emptyTitle": "还没有接入 Provider",
-			"emptyBody": "Provider 负责托管与调度 Orb 算力节点。先创建一个 Provider 并启动其进程，即可在这里实时监控节点状态、Orb 分布、内存与存储占用。",
-			"emptyAction": "前往配置 Provider",
+			"emptyTitle": "还没有接入节点",
+			"emptyBody": "节点就是跑 orb 的机器。先新建一个节点并启动它的程序，就能在这里看到状态、orb 分布、内存与存储占用。",
+			"emptyAction": "去配置节点",
 			"filterAll": "全部",
 			"filterOnline": "在线",
 			"filterOffline": "离线",
 			"filterDisabled": "已停用",
 			"searchPlaceholder": "搜索节点名、驱动、主机名、Orb 或线程…",
-			"noMatch": "没有符合当前筛选条件的 Provider。",
+			"noMatch": "没有符合当前筛选条件的节点。",
 			"kpi": {
 				"nodes": "节点在线",
 				"nodesSub": "离线 {{offline}} · 停用 {{disabled}}",
@@ -3349,7 +3373,7 @@
 				"multiInstance": "多实例",
 				"uptime": "运行 {{duration}}",
 				"leaseValid": "租约有效 · {{when}}",
-				"hostMetricsMissing": "等待宿主机指标上报（需较新版 provider）",
+				"hostMetricsMissing": "等待宿主机指标上报（需要较新版本的节点程序）",
 				"cpu": "CPU",
 				"memory": "内存",
 				"storage": "存储",
@@ -3413,23 +3437,25 @@
 				"stop": "停机",
 				"resume": "唤醒",
 				"delete": "删除 Orb",
-				"deleteConfirm": "确认删除 Orb {{id}}？未保存的容器状态将被移除。",
+				"deleteConfirm": "删除「{{name}}」的环境 {{id}}？",
 				"noSample": "暂无实时采样",
-				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）"
+				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）",
+				"deleteConfirmBody": "里面没有保存的文件和容器状态会一起删除，不能恢复。用它的线程和对话记录保留。"
 			}
-		}
+		},
+		"deleteConfirmBody": "它的令牌立即失效，在它上面建的项目快照作废。还有环境或任务用着它时只会停用，不会删除。"
 	},
 	"projects": {
 		"baseBranch": "基线分支",
 		"defaultOrbType": "默认 orb 类型",
-		"defaultProvider": "默认 provider",
+		"defaultProvider": "默认节点",
 		"deleteConfirm": "删除项目 {{name}}？",
 		"description": "描述",
 		"descriptionHint": "一行说明，显示在项目总览和项目主页上（最多 200 字）。",
 		"empty": "还没有项目。",
 		"gitAuthorEmail": "提交者邮箱（覆盖）",
 		"gitAuthorName": "提交者名字（覆盖）",
-		"gitHint": "本项目 orb 内 git 提交使用的身份；留空则使用全局 Git 身份（设置 → Git 身份）。两项须同时填写。",
+		"gitHint": "本项目 orb 内 git 提交使用的身份；留空则使用全局 Git 身份（设置 → Git 与 GitHub）。两项须同时填写。",
 		"gitPairError": "git 提交者名字与邮箱须同时填写或同时留空。",
 		"inherit": "继承全局默认",
 		"name": "名称",
@@ -3466,10 +3492,10 @@
 		"modeProxy": "proxy：经控制面代理注入（不进 orb）",
 		"name": "名称",
 		"nameHint": "如 git/github.com/token",
-		"put": "写入密钥",
+		"put": "添加密钥",
 		"title": "密钥",
 		"value": "值",
-		"add": "写入",
+		"add": "添加",
 		"optional": "可选",
 		"more": "{{name}} 的更多操作",
 		"update": "更新值",
@@ -3478,7 +3504,8 @@
 		"projects": "各项目自己的密钥",
 		"projectOpen": "打开",
 		"projectOpenNamed": "打开「{{name}}」的密钥",
-		"projectsHint": "只在那个项目的线程里生效，同名时覆盖全局的。"
+		"projectsHint": "只在那个项目的线程里生效，同名时覆盖全局的。",
+		"deleteConfirmBody": "值不会再显示，删掉后找不回来，之后新开的环境也用不到它。项目自己的同名密钥不受影响。"
 	},
 	"chatSecrets": {
 		"title": "对话密钥（@s:）",
@@ -3506,7 +3533,7 @@
 		"extracted": "已抽取进密钥库：{{names}}",
 		"hint": "omp 的文本配置（config.yml、models.yml、AGENTS.md、skills/ …）。models.yml 里的明文 API key 保存时自动抽进密钥库。",
 		"pushHint": "用 oryn config push 从本机导入。",
-		"scopeConfigYml": "config.yml 例外：它也下发给全局助手。",
+		"scopeConfigYml": "config.yml 和 models.yml 例外：它们也下发给助手和 Bot；全局 mcp.json 里的 HTTP / SSE 服务器 Bot 也能用（本地进程型的不行），谁能用在「设置 → MCP 服务器」里定。",
 		"title": "agent 配置"
 	},
 	"memoryPage": {
@@ -3841,7 +3868,7 @@
 			"updated": "{{when}}更新",
 			"forget": "从记忆里忘掉",
 			"forgetConfirm": "确认忘掉，以后不再记",
-			"forgetTitle": "从记忆里忘掉这条线程？",
+			"forgetTitle": "从记忆里忘掉线程「{{title}}」？",
 			"forgetBody": "它写进项目记忆的内容全部删除，进过助手记忆的也一起忘掉（几分钟内；助手记忆关着时，等打开后再清）。以后聊的，两种记忆都不再写入，召回不受影响。对话本身不删。\nagent 主动记的内容也不再保存，但它仍可能说已记住；线程里随后会提示被拒收。\n现有的和以后复制的副本也不再写入；副本已经写进项目记忆的内容不删，要删就在副本里也忘一次。\n忘掉那一刻后台正在处理的内容，可能还会再发给模型供应商，少数会写回来。\n要恢复，到「设置 → 助手记忆 → 排除项」取消。取消只恢复这一条，整段旧对话会重新写进来。",
 			"forgetNote": "删除线程的会话记录等于忘掉这条线程；agent 单独记下的单条，只删那一条。忘掉之后这条线程和它的副本不再写入两种记忆，要恢复，到「设置 → 助手记忆 → 排除项」取消。",
 			"deleteConfirm": "确认删除"
@@ -3910,9 +3937,9 @@
 		},
 		"owner": {
 			"title": "助手记忆",
-			"scope": "全局助手关于主人的长期记忆（bank oryn-owner）：从助手对话与工作线程里提炼主人的身份、偏好与近况，助手对话启动时附加到系统提示词。与 Agent 记忆（设置 › 项目记忆）分开存放。",
+			"scope": "全局助手关于主人的长期记忆（bank oryn-owner）：从助手对话与工作线程里提炼主人的身份、偏好与近况，助手对话启动时附加到系统提示词。与 Agent 记忆（设置 → 项目记忆）分开存放。",
 			"unavailableTitle": "需要先配置 Agent 记忆",
-			"unavailable": "助手记忆依赖 Agent 记忆（Hindsight）：先在「设置 › 项目记忆」里启用并配置好连接（Hindsight 地址、.env 与总开关），这里的设置才会出现。",
+			"unavailable": "助手记忆依赖 Agent 记忆（Hindsight）：先在「设置 → 项目记忆」里启用并配置好连接（Hindsight 地址、.env 与总开关），这里的设置才会出现。",
 			"settings": {
 				"title": "设置",
 				"enabled": "开启助手记忆",
@@ -4147,7 +4174,7 @@
 					"project": "项目"
 				},
 				"remove": "取消排除",
-				"restoreTitle": "恢复这条已忘掉的线程？",
+				"restoreTitle": "恢复已忘掉的线程「{{name}}」？",
 				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。"
 			},
 			"explicit": {
@@ -4363,7 +4390,7 @@
 			"required": "必填。",
 			"modified": "文件已在别处修改，已载入最新内容，请重新操作。",
 			"editConflict": "打开后文件已在别处修改，不能直接保存。你的改动还在；载入最新内容后再改。",
-			"configInvalid": "config.yml 不是合法的 YAML（{{reason}}），先在「高级」里修好。"
+			"configInvalid": "config.yml 不是合法的 YAML（{{reason}}），先在「设置 → 配置文件」里修好。"
 		},
 		"fields": {
 			"description": "描述",
@@ -4649,7 +4676,7 @@
 			"rename": "给「{{name}}」改名",
 			"renameTitle": "给 Passkey 改名",
 			"delete": "删除「{{name}}」",
-			"deleteConfirm": "删除「{{name}}」？",
+			"deleteConfirm": "删除 Passkey「{{name}}」？",
 			"deleteBody": "用它登录的其它浏览器会立即退出。",
 			"verifyTitle": "验证身份",
 			"verifyBody": "这项操作需要先用 Passkey 验证一次，5 分钟内有效。",
@@ -5004,7 +5031,7 @@
 			"threads_changed": "恢复期间备份关联的线程有了变化",
 			"rebind_failed": "切换线程失败",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
-			"no_provider": "原来的 provider 已停用或删除，也没有可用的默认 provider；备份仍在，设好默认 provider 后重试即可",
+			"no_provider": "原来的节点已停用或删除，也没有可用的默认节点；备份仍在，设好默认节点后重试即可",
 			"unknown": "未知原因"
 		},
 		"blocked": {
@@ -5043,7 +5070,7 @@
 			"host_inodes_full": "运行环境的磁盘 inode 不够，建不了这么多文件，保留原 orb",
 			"no_sandbox": "没有可用的沙箱做删盘前验收",
 			"incomplete": "有内容保存不了",
-			"image_outdated": "provider 的 orb 镜像太旧，不能恢复新格式的备份；请更新镜像",
+			"image_outdated": "节点的 orb 镜像太旧，不能恢复新格式的备份；请更新镜像",
 			"export_failed": "导出工作区失败",
 			"export_interrupted": "导出时控制面重启",
 			"verify_failed": "验收时没能恢复出一样的内容",
@@ -5460,6 +5487,7 @@
 		"shellView": {
 			"label": "命令视图",
 			"pseudo": "伪代码",
+			"writes": "这一行会写文件",
 			"raw": "原始"
 		},
 		"lens": {
@@ -6236,7 +6264,7 @@
 			"schedule": "时段",
 			"size": "规格",
 			"sizeValue": "{{type}} · {{cpus}} · {{memory}}",
-			"provider": "Provider",
+			"provider": "节点",
 			"created": "创建于",
 			"alwaysOn": "一直运行",
 			"footnote": "文件与数据在部署和重启之间保留在这台机器上。"
@@ -6293,11 +6321,6 @@
 				"title": "公开 {{app}}？",
 				"body": "任何拿到地址的人都能打开它。",
 				"action": "设为公开"
-			},
-			"thread": {
-				"title": "在 {{target}} 上开线程？",
-				"body": "线程直接操作线上的应用和它的数据。",
-				"action": "开线程"
 			}
 		},
 		"rename": {
@@ -6339,7 +6362,7 @@
 		"consent": {
 			"filesTitle": "允许“{{title}}”读取 {{project}} 里的文件？",
 			"filesTitleNoProject": "允许“{{title}}”读取项目里的文件？",
-			"filesBody": "页面能读取这个项目里的任何文件，但不能修改。开启后这个页面不再加载任何外部资源。随时可以在 设置 › Artifacts 里收回。",
+			"filesBody": "页面能读取这个项目里的任何文件，但不能修改。开启后这个页面不再加载任何外部资源。随时可以在 「设置 → 分享与公开」 里收回。",
 			"sampleTitle": "允许“{{title}}”向你的模型提问？",
 			"sampleBody": "每个问题都在一个没有任何工具的一次性会话里回答：不能读取或修改文件，也不能运行命令。用的是你自己的模型额度，同时最多两个问题。",
 			"deny": "不允许",
@@ -7144,8 +7167,8 @@
 			"banner": "orb 已停机：只读浏览，不会唤醒。",
 			"wake": "唤醒以编辑",
 			"indexing": "正在读取停机 orb 的文件索引…",
-			"unsupported": "这台 orb 的 provider 不支持停机预览；唤醒后可浏览文件。",
-			"providerUnavailable": "provider 不在线，暂时无法读取停机的 orb。"
+			"unsupported": "这台 orb 的节点不支持停机预览；唤醒后可浏览文件。",
+			"providerUnavailable": "节点不在线，暂时无法读取停机的 orb。"
 		},
 		"outdated": "这台 orb 创建于旧版本，不支持文件面板；新建线程即可。",
 		"retry": "重试",
@@ -7179,9 +7202,10 @@
 			"nameRequired": "请输入名称",
 			"noSlash": "名称不能包含 /",
 			"invalidName": "名称不能包含空段、. 或 ..",
-			"deleteTitle": "删除",
-			"deleteBody": "删除 {{path}}？此操作不可撤销。",
-			"deleteDirBody": "删除文件夹 {{path}} 及其全部内容？此操作不可撤销。"
+			"deleteTitle": "删除文件「{{name}}」？",
+			"deleteBody": "{{path}} 会被删除，不能恢复。",
+			"deleteDirBody": "{{path}} 和里面的全部内容会一起删除，不能恢复。",
+			"deleteDirTitle": "删除文件夹「{{name}}」？"
 		},
 		"viewer": {
 			"back": "返回列表",
@@ -7228,7 +7252,7 @@
 				"rowHint": "点行号选择整行",
 				"total": "共 {{n}} 行",
 				"matches": "{{shown}} / {{total}} 行",
-				"noMatches": "没有符合条件的行",
+				"noMatches": "没有匹配的行",
 				"selectedRows": "已选 {{n}} 行",
 				"selectedCells": "已选 {{rows}} 行 × {{cols}} 列",
 				"copySelection": "复制选区",
@@ -7255,7 +7279,7 @@
 				"matches": "{{shown}} / {{total}} 条记录",
 				"scanning": "正在检查 {{percent}}%",
 				"empty": "没有记录",
-				"noMatches": "没有符合条件的记录",
+				"noMatches": "没有匹配的记录",
 				"invalid": "{{n}} 行无法解析",
 				"invalidSkipped": "{{n}} 行无法解析，未参与筛选",
 				"onlyInvalid": "只看无法解析的行",
@@ -7621,7 +7645,7 @@
 		"stopTask": "停止后台任务",
 		"viewTasks": "查看后台任务",
 		"confirmService": "停止服务「{{name}}」？它的全部进程都会结束。",
-		"confirmTask": "停止这个后台任务？它的全部进程都会结束。",
+		"confirmTask": "停止「{{name}}」所属的后台任务？它的全部进程都会结束。",
 		"empty": "没有可显示的进程。",
 		"unnamed": "未知进程",
 		"hint": "CPU 以单核占满为 100%。打开时每 2 秒刷新。"
@@ -7805,29 +7829,30 @@
 			"title": "预算",
 			"viewUsage": "查看用量",
 			"enabled": "预算告警",
-			"enabledHint": "超过预警线或上限时发一条预算事件：通知中心、推送，以及在「通知」里勾选了「预算告警」的渠道。",
+			"enabledHint": "超过预警线或提醒线时提醒你：通知中心、推送，以及在「通知」里勾选了「预算告警」的渠道。只提醒，不会停止正在运行的线程，也不会拦住新消息。",
 			"limit": {
-				"day": "日上限",
-				"month": "月上限",
-				"dayUsd": "日上限（美元）",
-				"monthUsd": "月上限（美元）"
+				"day": "每日提醒线",
+				"month": "每月提醒线",
+				"dayUsd": "每日提醒线（美元）",
+				"monthUsd": "每月提醒线（美元）"
 			},
 			"spent": {
 				"day": "今日已用 {{spent}}",
 				"month": "本月已用 {{spent}}"
 			},
 			"warnPct": "预警线",
-			"warnHint": "用量达到上限的这个比例时先提醒一次；0 = 只在超出时告警。",
+			"warnHint": "花费达到提醒线的这个比例时先提醒一次；0 = 只在超出时提醒。",
 			"warnPctField": "预警线（%）",
 			"warnInvalid": "填 0 到 99 的整数。",
 			"timezoneInvalid": "不认识这个时区名，应当像 Asia/Shanghai。",
-			"warnZero": "0–99；0 = 只在超出时告警",
+			"warnZero": "0–99；0 = 只在超出时提醒",
 			"timezone": "时区",
 			"timezoneHint": "按这个时区切分自然日和自然月。",
 			"timezoneField": "IANA 时区名，如 Asia/Shanghai",
 			"optional": "可选",
 			"dialogTitle": "编辑预算",
-			"invalid": "金额留空表示不设，填写时至少 0.01。"
+			"invalid": "金额留空表示不设，填写时至少 0.01。",
+			"off": "提醒已关闭"
 		},
 		"target": {
 			"telegram": "Telegram",
@@ -7928,7 +7953,7 @@
 			"url_credentials": "URL 内嵌凭据"
 		},
 		"header": {
-			"action": "分享…",
+			"action": "公开链接…",
 			"badge": "已公开",
 			"badgeTitle": "{{n}} 个公开链接，点击管理"
 		},
@@ -8073,8 +8098,8 @@
 		"fileStore": "未找到系统凭据库，令牌以仅本人可读的文件保存。",
 		"version": "Oryn Desktop {{version}}",
 		"versionMobile": "Oryn {{version}}",
-		"introMobile": "输入 Oryn 服务器地址，或扫描电脑上「设置 → 设备」里的二维码。连接后用浏览器登录并批准这台手机。",
-		"pairingMobile": "在手机浏览器登录 Oryn 后输入此码；或到已登录的电脑「设置 → 设备」输入。",
+		"introMobile": "输入 Oryn 服务器地址，或扫描电脑上「设置 → 账户与设备」里的二维码。连接后用浏览器登录并批准这台手机。",
+		"pairingMobile": "在手机浏览器登录 Oryn 后输入此码；或到已登录的电脑「设置 → 账户与设备」输入。",
 		"copyAndOpen": "复制配对码并打开浏览器",
 		"scan": "扫码",
 		"scanDenied": "没有相机权限，无法扫码。",
@@ -8402,9 +8427,10 @@
 			"save": "立即保存",
 			"manage": "管理 Profile…",
 			"new": "新建 Profile…",
-			"switchTitle": "切换浏览器 Profile？",
+			"switchTitle": "切换到 Profile「{{name}}」？",
 			"switchConfirm": "当前浏览器会被关闭；独占使用的 Profile 会先保存。",
-			"switchAction": "切换"
+			"switchAction": "切换",
+			"switchNoneTitle": "不再使用 Profile「{{name}}」？"
 		},
 		"card": {
 			"manage": "管理",
@@ -8466,7 +8492,7 @@
 			"readonlyHint": "用的是最近一次保存的版本，这里的登录态改动不会保存。",
 			"takenOverHint": "接管前已保存过这里的登录态；之后这里的改动不会保存。要写回，可以再接管回来。",
 			"writeBack": "写回…",
-			"writeBackConfirm": "改为独占使用这个 Profile？",
+			"writeBackConfirm": "改为独占使用 Profile「{{name}}」？",
 			"writeBackConfirmBody": "这里的浏览器会被关闭，并装载这个 Profile 最新保存的版本。被别的线程占用时可以接管。",
 			"writeBackAction": "写回",
 			"errorTitle": "Profile「{{name}}」没能装载",
@@ -8519,8 +8545,8 @@
 		"proxyNone": "直连",
 		"proxy": {
 			"title": "出口代理",
-			"add": "新增",
-			"newTitle": "新增出口代理",
+			"add": "添加",
+			"newTitle": "添加出口代理",
 			"editTitle": "编辑出口代理",
 			"name": "名字",
 			"namePlaceholder": "例如：家里宽带",
@@ -8682,7 +8708,7 @@
 					"updateProject": "改 GitHub 门禁、不可信线程的凭据边界或崩溃后自动续跑要你确认。",
 					"deleteProject": "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
 					"deleteOwnerMemoryExclusion": "forgotten=true 是取消「从记忆里忘掉」：整段旧对话会重新写进记忆，并发给记忆用的模型供应商。forgotten=false 只恢复助手记忆。",
-					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换 provider 时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
+					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换节点时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
 					"renewOrb": "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
 					"rollbackOrbSwap": "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
 					"updateBrowserProfile": "改「允许 Agent 选用」或代理要你确认。",
@@ -8832,6 +8858,7 @@
 			"search_history": "搜索历史消息",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
+			"notify_owner": "主动通知你",
 			"answer_question": "回答提问",
 			"dismiss_question": "忽略提问",
 			"repo_add": "挂载关联仓库",
@@ -8930,7 +8957,7 @@
 		"placeholders": "可用占位符：",
 		"enabled": "启用",
 		"runNow": "立即运行",
-		"deleteConfirm": "删除这个定时？",
+		"deleteConfirm": "删除定时「{{name}}」？",
 		"deleteConfirmBody": "已经建出的线程保留。",
 		"runs": "最近运行",
 		"noRuns": "还没有运行过。",
@@ -8960,19 +8987,19 @@
 			"lastCalledAt": "上次调用 {{when}}",
 			"neverCalled": "还没有被调用过",
 			"rotate": "换新地址",
-			"rotateConfirm": "换一个新地址？",
+			"rotateConfirm": "给「{{name}}」换一个新的 Webhook 地址？",
 			"rotateConfirmBody": "旧地址立即失效，调用方须改用新地址。",
 			"setSecret": "设置签名密钥",
 			"changeSecret": "更换签名密钥",
 			"removeSecret": "去掉签名",
-			"removeSecretConfirm": "去掉签名密钥？",
+			"removeSecretConfirm": "去掉「{{name}}」的签名密钥？",
 			"removeSecretConfirmBody": "之后不再校验签名，拿到地址的人都能触发这个定时。",
 			"removeSecretAction": "去掉",
 			"secretLabel": "签名密钥",
 			"secretHint": "至多 256 个字符；保存后不再显示。",
 			"secretSave": "保存密钥",
 			"disable": "关闭",
-			"disableConfirm": "关闭这个 Webhook？",
+			"disableConfirm": "关闭「{{name}}」的 Webhook？",
 			"disableConfirmBody": "地址立即失效；再次开启会生成新地址。",
 			"urlTitle": "只显示这一次",
 			"urlHint": "这是完整的调用地址，关闭后无法再次查看，丢失只能换新。",
@@ -9102,6 +9129,13 @@
 		"project": "默认项目",
 		"projectHint": "空间里新建的线程默认用这个项目",
 		"menu": "空间操作",
+		"notify": {
+			"title": "通知",
+			"all": "全部通知",
+			"important": "只通知要紧的",
+			"off": "不通知",
+			"note": "要紧的：回复了你的消息、向你提问、出错，以及协调者主动告诉你的结果。其余只留未读点。"
+		},
 		"archive": "归档空间",
 		"unarchive": "取消归档",
 		"archived": "已归档",
@@ -9156,7 +9190,8 @@
 			"open": "未结束 {{n}}",
 			"pickDay": "选择日期",
 			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
-		}
+		},
+		"addThreadNoMatch": "没有匹配的线程"
 	},
 	"tabBar": {
 		"label": "主导航",
@@ -9332,7 +9367,7 @@
 		"workersMore_one": "再显示 {{count}} 个",
 		"workersMore_other": "再显示 {{count}} 个",
 		"delete": "删除对话",
-		"deleteConfirm": "删除这个对话？",
+		"deleteConfirm": "删除对话「{{title}}」？",
 		"deleteConfirmBody": "对话记录会一并删除，无法恢复。"
 	},
 	"projectsPane": {
@@ -9518,7 +9553,7 @@
 			"archived": "已归档",
 			"shipped": "已交付"
 		},
-		"noMatch": "没有符合条件的线程。",
+		"noMatch": "没有匹配的线程",
 		"clear": "清除筛选"
 	},
 	"projectTodos": {
@@ -9564,7 +9599,7 @@
 		"clearDone": "清除已完成",
 		"clearDoneConfirm_one": "清除 {{count}} 条已完成的待办？",
 		"clearDoneConfirm_other": "清除 {{count}} 条已完成的待办？",
-		"clearDoneBody": "清除后不能恢复。",
+		"clearDoneBody": "清除后不能恢复，未完成的待办不受影响。",
 		"fromTodo": "来自待办",
 		"detach": "不关联这条待办"
 	},
@@ -9703,6 +9738,16 @@
 				"mcp": "MCP 服务器",
 				"memory": "记忆"
 			}
+		},
+		"keywords": {
+			"overview": "基本信息 图标 仓库 删除 project",
+			"environment": "环境 setup 脚本 预热 快照 初始化",
+			"agent": "配置文件 记忆 崩溃恢复 config",
+			"github": "触发 门禁 triggers gates",
+			"linked": "关联 挂载 linked",
+			"schedules": "定时 cron schedule",
+			"ssh": "主机 hosts",
+			"secrets": "密钥 环境变量 项目密钥 secrets env"
 		}
 	},
 	"projectSecrets": {
@@ -9725,7 +9770,7 @@
 		"editLabel": "编辑 {{name}}",
 		"editTitle": "编辑 {{name}}",
 		"deleteLabel": "删除 {{name}}",
-		"deleteConfirm": "删除 {{name}}？",
+		"deleteConfirm": "删除项目密钥 {{name}}？",
 		"deleteBody": "本项目的 orb 下次启动时不再有这个值；同名的全局密钥（如有）会重新生效。",
 		"empty": "还没有项目级的变量或令牌",
 		"emptyBody": "添加一项，或用「批量添加」粘贴 .env 内容。",
@@ -9826,7 +9871,6 @@
 		"archive": "归档",
 		"archiveNamed": "归档「{{name}}」",
 		"unarchive": "取消归档",
-		"archiveConfirm": "归档 Bot「{{name}}」？",
 		"archiveConfirmBody": "归档后它的主线随之归档、它的定时暂停；取消归档即恢复。它的手动对话不受影响。",
 		"open": "详情",
 		"openNamed": "「{{name}}」的详情",
@@ -9851,7 +9895,9 @@
 		"handedTo": "交给「{{name}}」",
 		"primaryOnly": "只有主 Bot 做的",
 		"primaryOnlyHint": "你没问的时候，它自己去看新信息。开关、花费上限和偏好在主 Bot 的详情里。",
-		"primaryOnlyOpen": "去主 Bot 设置"
+		"primaryOnlyOpen": "去主 Bot 设置",
+		"archivedToast": "已归档「{{name}}」，它的定时已暂停",
+		"undo": "撤销"
 	},
 	"botImport": {
 		"fromTemplate": "从模板创建",
@@ -9878,7 +9924,7 @@
 			"use": "预览",
 			"useNamed": "预览模板「{{name}}」",
 			"search": "搜索模板（名字、用途、技能、分类）",
-			"noMatch": "没有和「{{query}}」匹配的模板。",
+			"noMatch": "没有匹配「{{query}}」的模板",
 			"category": {
 				"coding": "写代码与评审",
 				"triage": "分诊与排查",
@@ -10040,11 +10086,11 @@
 		},
 		"choiceHint": {
 			"shared": "和其它 Bot 共用助手的那台电脑。",
-			"own": "单独一台 orb，不和别的 Bot 排队；provider 与类型沿用助手设置。",
+			"own": "单独一台 orb，不和别的 Bot 排队；节点与类型沿用助手设置。",
 			"none": "它的对话里没有电脑工具。"
 		},
-		"ownConfirm": "给它一台自己的电脑？",
-		"ownConfirmBody": "已有它自己的电脑就接着用；没有就按助手设置的 provider 与类型新建一台 orb，会占用资源。",
+		"ownConfirm": "给「{{name}}」一台自己的电脑？",
+		"ownConfirmBody": "已有它自己的电脑就接着用；没有就按助手设置的节点与类型新建一台 orb，会占用资源。",
 		"ownConfirmAction": "给它一台",
 		"open": "打开",
 		"status": {
@@ -10397,11 +10443,11 @@
 			"day": "今日",
 			"month": "本月",
 			"spent": "{{spent}} / {{limit}}",
-			"noLimit": "未设上限",
-			"disabled": "告警已停用",
+			"noLimit": "未设提醒线",
+			"disabled": "提醒已关闭",
 			"level": {
 				"none": "",
-				"warn": "接近上限",
+				"warn": "接近提醒线",
 				"over": "已超出"
 			}
 		}
@@ -10443,7 +10489,7 @@
 			"quota": "超出空间配额",
 			"manual": "手动清除",
 			"project_deleted": "项目已删除",
-			"provider_removed": "provider 已移除"
+			"provider_removed": "节点已移除"
 		},
 		"clear": "清除快照",
 		"clearConfirm": "清除 {{name}} 的全部可用快照？",
@@ -10451,7 +10497,7 @@
 		"pool": {
 			"title": "预热 orb",
 			"none": "当前没有预热中的 orb。",
-			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、provider 离线、全局已满、上次 setup 失败后 1 小时内）。",
+			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、节点离线、全局已满、上次 setup 失败后 1 小时内）。",
 			"warming": "预热中：正在启动并跑 setup",
 			"idle": "待认领：新线程会直接用它",
 			"claimed": "已被线程认领，正在刷新",
@@ -10561,7 +10607,11 @@
 			"copyHint": "在登录了目标 GitHub 账号的浏览器里打开，10 分钟内有效",
 			"scopes": "已授予：",
 			"scopesMissing": "缺少权限",
-			"missingHint": "授权缺少以下 scope，部分操作会失败，请重新连接："
+			"missingHint": "授权缺少以下 scope，部分操作会失败，请重新连接：",
+			"disconnectBody": {
+				"user": "Oryn 会先删掉它在各仓库建的 webhook，再清除保存的授权。GitHub 上的账号和仓库不受影响。",
+				"agent": "Oryn 会清除保存的授权。全自动线程改用「我的账号」；「任何人」触发规则和外部 PR 评审不会改用，之后的事件会被忽略并通知你。"
+			}
 		},
 		"automation": {
 			"title": "自动化使用的账号",
@@ -11034,7 +11084,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "模型与思考档位",
-		"modelHint": "全局助手新对话与主线默认使用的模型和思考档位，留空跟随系统默认。修改后主线会同步切换，已有的其他对话不受影响。",
+		"modelHint": "所有 Bot 的新对话与主线默认使用的模型和思考档位，留空跟随系统默认。修改后各 Bot 的主线会同步切换，已有的其他对话不受影响。",
 		"model": "模型",
 		"modelDefault": "跟随默认",
 		"modelChange": "更改",
@@ -11043,7 +11093,7 @@
 		"thinkingDefault": "跟随默认",
 		"thinkingUnsupported": "当前模型不支持调节思考档位。",
 		"promptTitle": "自定义提示词",
-		"promptHint": "附加到全局助手系统提示词中的自定义指令（不影响内置工具与安全规则，也不影响 Space 协调者）。保存后新对话立即生效，运行中的助手对话将在空闲后自动应用。",
+		"promptHint": "附加到每个 Bot 系统提示词里的自定义指令，主 Bot 和专职 Bot 都会收到（不影响内置工具与安全规则，也不影响 Space 协调者）。保存后新对话立即生效，运行中的对话将在空闲后自动应用。",
 		"promptPlaceholder": "例如：始终使用简体中文回复；先给结论再展开细节；汇报进展时尽量简洁。",
 		"promptClear": "清空",
 		"promptTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
@@ -11054,9 +11104,9 @@
 		"turnTitlesHint": "每个回合结束后用 smol 模型给右栏时间线写一个标题与一句结果（每个 Bot 每天至多 200 次）。关掉后不再生成，已有的标题保留，没有标题的回合显示从对话里摘出的文字。",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
-		"mcpHint": "服务器来自「设置 › 配置文件」中的全局 mcp.json。关闭行尾开关后，所有 Bot 和后台研究都无法使用这台服务器，普通线程不受影响。在「使用范围」里可以设置是否允许普通线程使用，以及哪些 Bot 能用哪些工具。Oryn 负责注入鉴权头与 OAuth 令牌，不把它们送进助手沙箱。Bot 只支持 HTTP 与 SSE 服务器。",
+		"mcpHint": "服务器来自「设置 → 配置文件」中的全局 mcp.json。关闭行尾开关后，所有 Bot 和后台研究都无法使用这台服务器，普通线程不受影响。在「使用范围」里可以设置是否允许普通线程使用，以及哪些 Bot 能用哪些工具。Oryn 负责注入鉴权头与 OAuth 令牌，不把它们送进助手沙箱。Bot 只支持 HTTP 与 SSE 服务器。",
 		"mcpEntry": "MCP 服务器",
-		"mcpEntryMeta": "Bots 的开关、使用范围（普通线程、Bot、工具）、OAuth 授权与研究可用工具，都在「设置 › MCP 服务器」。",
+		"mcpEntryMeta": "Bots 的开关、使用范围（普通线程、Bot、工具）、OAuth 授权与研究可用工具，都在「设置 → MCP 服务器」。",
 		"mcpEntryLink": "去设置",
 		"mcpEmpty": "全局 mcp.json 里没有 MCP 服务器。",
 		"mcpToggle": "Bots 与后台研究使用 {{name}}",
@@ -11109,8 +11159,8 @@
 			"invalid_url": "地址无效"
 		},
 		"computerTitle": "助手的电脑",
-		"computerHint": "创建助手的电脑时用的 provider 与类型，留空走默认。只影响下一次创建：已有的电脑要在「助手的电脑」页重置后才会换。",
-		"computerProvider": "Provider",
+		"computerHint": "创建助手的电脑时用的节点与类型，留空走默认。只影响下一次创建：已有的电脑要在「助手的电脑」页重置后才会换。",
+		"computerProvider": "节点",
 		"computerOrbType": "类型",
 		"computerDefault": "默认"
 	},
@@ -11583,7 +11633,8 @@
 			"overview": "概览",
 			"desktop": "桌面",
 			"files": "文件"
-		}
+		},
+		"resetTitleOwn": "重置「{{name}}」的电脑？"
 	},
 	"markdownTable": {
 		"copyCsv": "复制为 CSV",
@@ -11742,10 +11793,11 @@
 		"prompt": "提示词",
 		"promptHint": "写成对选中内容的指令，例如「找出这段话里的漏洞」。",
 		"empty": "还没有自定义动作",
-		"deleteConfirm": "删除这个动作？",
+		"deleteConfirm": "删除动作「{{name}}」？",
 		"moveUp": "上移",
 		"moveDown": "下移",
-		"more": "更多操作"
+		"more": "更多操作",
+		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。"
 	},
 	"view": {
 		"html": {
@@ -11897,10 +11949,6 @@
 		"membersHint": "移出的成员不再被叫醒，它在房间里说过的话保留；随时可以再加回来。",
 		"archive": "归档房间",
 		"unarchive": "取消归档",
-		"archiveConfirm": "归档房间「{{name}}」？",
-		"archiveConfirmBody": "归档后不能再发言或调整成员，进行中的讨论不再叫醒任何成员；成员 Bot 本身不受影响，随时可以取消归档。",
-		"unarchiveConfirm": "取消归档房间「{{name}}」？",
-		"unarchiveConfirmBody": "恢复后可以继续发言；之前的消息都还在。",
 		"archivedBadge": "已归档",
 		"thinking": "{{name}}正在思考",
 		"thinkingShort": "思考中",
@@ -11979,7 +12027,9 @@
 			"showText": "展开 v{{n}}",
 			"hideText": "收起 v{{n}}",
 			"archived": "房间已归档，白板只读。"
-		}
+		},
+		"archivedToast": "已归档房间「{{name}}」，不再叫醒成员",
+		"undo": "撤销"
 	},
 	"proactive": {
 		"activity": {
@@ -12224,7 +12274,7 @@
 		"shareCopy": "分享副本…",
 		"png": "PNG 图片",
 		"shareLink": "分享链接",
-		"shareLinkAction": "分享链接…",
+		"shareLinkAction": "发送到其他 App…",
 		"failed": "分享失败"
 	},
 	"intake": {
@@ -12307,6 +12357,7 @@
 		"open": "回看本轮改动",
 		"title": "本轮改动",
 		"titleAt": "本轮改动 · {{time}}",
+		"recorded": "对话里记录到的改动",
 		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
 		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
 		"back": "返回改动列表",
@@ -12330,6 +12381,7 @@
 		},
 		"noDiff": {
 			"create": "新建文件，没有 diff 记录",
+			"empty": "新建了空文件",
 			"overwrite": "覆盖写入，没有 diff 记录",
 			"delete": "删除了这个文件",
 			"move": "移动了这个文件，没有 diff 记录",
@@ -12347,7 +12399,7 @@
 			"refresh": "刷新",
 			"reason": {
 				"missing": "这一轮没有快照（没有拍摄、已被清理，或目录不是 git 仓库）",
-				"incomplete": "这一轮的结束快照还没有完成，可以稍后刷新",
+				"incomplete": "这一轮的结束快照还没有完成，好了会自动显示",
 				"timeout": "拍摄工作区快照超时",
 				"too_many_files": "改动的文件太多，没有保留快照",
 				"misaligned": "错过了这一轮的开始或结束，首尾对不上",

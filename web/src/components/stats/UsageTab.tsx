@@ -17,7 +17,7 @@ import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { Card } from "../ui/data";
 import { tabClass } from "../ui/primitives";
-import { LoadError, QueryState, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
 import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
 	bucketLabel,
@@ -401,7 +401,7 @@ export function UsageTab({
 							/>
 							<Legend items={series} />
 							{total && total.requests === 0 && (
-								<p className="text-faint text-xs">{t("stats.empty")}</p>
+								<EmptyLine>{t("stats.empty")}</EmptyLine>
 							)}
 						</>
 					) : (

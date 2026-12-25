@@ -107,7 +107,6 @@ export function BotSkillsCard({ botId }: { botId: string }): ReactNode {
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												label={t("botSkills.deleteNamed", { name: s.name })}
 												onClick={() => setDeleting(s.name)}
 											/>

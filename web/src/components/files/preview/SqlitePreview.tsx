@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../../api/client";
 import type { SqliteReader } from "../../../lib/file-source";
 import { Icon } from "../../ui/icons";
-import { Button, IconButton } from "../../ui/primitives";
+import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { LoadError, Skeleton } from "../../ui/QueryState";
 import { DataGrid, MAX_GRID_COLS } from "./DataGrid";
 import { PreviewNote } from "./PreviewNote";
@@ -158,9 +158,7 @@ function TableView({
 						<Skeleton variant="block" height={240} />
 					</div>
 				) : rows.rows.length === 0 ? (
-					<p className="p-3 text-faint text-sm">
-						{t("files.preview.sqlite.noRows")}
-					</p>
+					<EmptyState icon="table" title={t("files.preview.sqlite.noRows")} />
 				) : (
 					<DataGrid
 						// 换页回到左上角
@@ -223,9 +221,7 @@ export default function SqlitePreview({
 	const active = picked !== null && names.includes(picked) ? picked : names[0];
 	if (active === undefined)
 		return (
-			<p className="p-3 text-faint text-sm">
-				{t("files.preview.sqlite.noTables")}
-			</p>
+			<EmptyState icon="database" title={t("files.preview.sqlite.noTables")} />
 		);
 	return (
 		<div className="@container h-full">

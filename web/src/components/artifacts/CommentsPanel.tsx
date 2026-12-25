@@ -45,7 +45,7 @@ import {
 	Select,
 	Toggle,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { anchorLabel, orderThreads } from "./anchors";
 import {
 	COMMENT_FIELD,
@@ -195,9 +195,9 @@ export function CommentsPanel({
 		>
 			{topBar}
 			{open.length === 0 && (
-				<p className="px-1 py-2 text-center text-muted text-sm">
-					{t("artifacts.comments.allResolved")}
-				</p>
+				<div className="px-1">
+					<EmptyLine>{t("artifacts.comments.allResolved")}</EmptyLine>
+				</div>
 			)}
 			<ol
 				aria-label={t("artifacts.comments.open")}

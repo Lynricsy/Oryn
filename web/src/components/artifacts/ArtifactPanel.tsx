@@ -117,7 +117,6 @@ export default function ArtifactPanel({
 						<IconButton
 							icon={max ? "minimize" : "maximize"}
 							box="sm"
-							size={14}
 							label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
 							active={max}
 							onClick={togglePanelMax}
@@ -126,7 +125,6 @@ export default function ArtifactPanel({
 						<IconButton
 							icon="maximize"
 							box="sm"
-							size={14}
 							label={t("artifacts.panel.expand")}
 							onClick={openPage}
 						/>

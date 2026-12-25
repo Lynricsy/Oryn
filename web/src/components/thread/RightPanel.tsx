@@ -687,7 +687,7 @@ export const RightPanel = memo(function RightPanel({
 		return r?.dialog ? undefined : r;
 	});
 	useEffect(() => {
-		if (settled && !tabs.includes(tab)) uiStore.getState().setPanelTab("info");
+		if (settled && !tabs.includes(tab)) uiStore.getState().dropPanelTab();
 	}, [tab, tabs, settled]);
 	const canMax = !peer && bp === "expanded" && !segments;
 	const preview = useUi((s) =>
@@ -769,7 +769,6 @@ export const RightPanel = memo(function RightPanel({
 				{canMax && shown !== "info" && shown !== "artifacts" && (
 					<IconButton
 						icon={max ? "minimize" : "maximize"}
-						size={14}
 						label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
 						active={max}
 						onClick={() => uiStore.getState().togglePanelMax()}
@@ -778,7 +777,6 @@ export const RightPanel = memo(function RightPanel({
 				{onClose && !peer && !chromeRight && (
 					<IconButton
 						icon="close"
-						size={14}
 						label={t("common.close")}
 						onClick={onClose}
 					/>

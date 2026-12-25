@@ -25,7 +25,8 @@ import { useImeComposition } from "../../lib/ime";
 import { useKeptDraft, useKeptSend } from "../../state/kept-drafts";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
-import { describeError } from "../ui/primitives";
+import { describeError, IconButton } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { MemberAvatar } from "./members";
 import { mentionName, mentionToken, snippet } from "./room-model";
 
@@ -216,15 +217,12 @@ export function RoomComposer({
 								{snippet(replyTo.text, 120)}
 							</span>
 						</p>
-						<button
-							type="button"
-							aria-label={t("rooms.cancelReply")}
-							title={t("rooms.cancelReply")}
-							className="inline-grid h-6 w-6 shrink-0 place-items-center rounded-md text-faint transition-colors hover:bg-hover hover:text-fg"
+						<IconButton
+							icon="close"
+							box="xs"
+							label={t("rooms.cancelReply")}
 							onClick={onCancelReply}
-						>
-							<Icon name="close" size={12} />
-						</button>
+						/>
 					</div>
 				</div>
 			)}
@@ -291,8 +289,8 @@ export function RoomComposer({
 						className="min-h-0 flex-1 overflow-y-auto scroll-py-1 p-1"
 					>
 						{entries.length === 0 && (
-							<div className="flex h-8 items-center px-2 text-faint text-sm">
-								{t("rooms.mention.empty")}
+							<div className="px-2">
+								<EmptyLine>{t("rooms.mention.empty")}</EmptyLine>
 							</div>
 						)}
 						{entries.map((e, i) => {

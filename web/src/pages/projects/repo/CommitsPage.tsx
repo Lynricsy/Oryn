@@ -85,9 +85,7 @@ function CommitList({
 		<Card className={className}>
 			{!q.isFetchNextPageError && <LoadError query={q} />}
 			{commits.length === 0 ? (
-				<p className="py-1 text-faint text-sm">
-					{t("projectRepo.commits.none")}
-				</p>
+				<EmptyState icon="commit" title={t("projectRepo.commits.none")} />
 			) : (
 				<ul data-testid="repo-commit-list" className="-mx-2">
 					{commits.map((c) => (
