@@ -149,7 +149,11 @@ describe("PullDetailDialog", () => {
 			expect(el.getAttribute("aria-label") ?? el.textContent).not.toMatch(
 				/重跑|重新运行|合并|rerun|re-run|merge/i,
 			);
-		expect(dialog.querySelector("img")).toBeNull();
+		// 评审意见里的图直接显示，不带来源地址
+		expect(dialog.querySelector("img")).toHaveAttribute(
+			"referrerpolicy",
+			"no-referrer",
+		);
 		expect(requests.every((r) => r.startsWith("GET "))).toBe(true);
 	});
 

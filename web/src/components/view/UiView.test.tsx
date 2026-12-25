@@ -446,7 +446,7 @@ describe("UiView 块渲染", () => {
 		expect(screen.getByText("后面照常")).toBeInTheDocument();
 	});
 
-	it("Markdown 正文不加载图片、不渲染内嵌 HTML", () => {
+	it("Markdown 正文显示图片，内嵌 HTML 按文字显示", () => {
 		const { container } = renderView({
 			blocks: [
 				{
@@ -455,12 +455,12 @@ describe("UiView 块渲染", () => {
 				},
 			],
 		});
-		expect(container.querySelector("img")).toBeNull();
-		expect(container.querySelector("b")).toBeNull();
-		expect(screen.getByRole("link", { name: "图" })).toHaveAttribute(
-			"href",
+		expect(container.querySelector("img")).toHaveAttribute(
+			"src",
 			"https://example.com/a.png",
 		);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.textContent).toContain("<b>粗</b>");
 	});
 
 	it("标签页：点另一页显示该页内容，其它页隐藏但保持挂载", () => {

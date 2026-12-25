@@ -26,12 +26,14 @@ import {
 	type ToolFactsSummary,
 	toolFacts,
 } from "../../tool-render/facts";
-import { useLiveNow } from "../../tool-render/parts";
+import { PictureStrip, useLiveNow } from "../../tool-render/parts";
+import { resultImagesOf } from "../../tool-render/util";
 import { useThreadJobs } from "../thread/jobs-hooks";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { useTranscriptContext } from "./context";
 import { toolResultLike } from "./MessageView";
+import { isMediaWork } from "./media-work";
 import type { TurnFold } from "./turn-fold";
 
 /** 插槽拿到的这一轮数据。 */
@@ -193,9 +195,21 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 		parts.push(
 			t("transcript.turnFold.editedFiles", { count: summary.files.length }),
 		);
+	// 回合结束后，收进过程的截图、读到的图在折叠行下排一行小图；成果卡片自己留在对话里，不重复
+	const images = useMemo(
+		() =>
+			fold.live
+				? []
+				: inputs.flatMap((c) =>
+						isMediaWork(c.name, c.args, c.result)
+							? []
+							: resultImagesOf(c.result),
+					),
+		[fold.live, inputs],
+	);
 	const text = parts.join(" · ");
 	const extra = slot?.({ fold, facts, summary });
-	return (
+	const line = (
 		<div
 			className="flex min-w-0 items-center gap-1.5"
 			data-turn-fold={fold.live ? "live" : "done"}
@@ -252,5 +266,14 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 			</button>
 			{extra}
 		</div>
+	);
+	if (images.length === 0) return line;
+	return (
+		<>
+			{line}
+			<div className="mt-1 mb-1.5" data-testid="fold-images">
+				<PictureStrip images={images} thumbs />
+			</div>
+		</>
 	);
 }

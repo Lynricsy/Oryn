@@ -45,7 +45,7 @@ import {
 	formatDuration,
 	formatTokens,
 } from "../../lib/format";
-import { imageSrc, rasterMime } from "../../lib/image-src";
+import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
 import {
 	describeOrynHeader,
@@ -59,6 +59,7 @@ import {
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
+import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
@@ -85,8 +86,11 @@ import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import type { ToolResultLike, ViewHost } from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
+import { EMPTY_ATOMS } from "../embeds/atoms";
+import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { regenerateTurn } from "../thread/rewind";
+import { ChatImage } from "../ui/ChatImage";
 import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
@@ -114,9 +118,11 @@ import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
-import { escapeAngles, MD_SIZE } from "./NoticeLine";
+import { isMediaWork } from "./media-work";
+import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { QuestionLine } from "./QuestionLine";
+import { type ModelRetry, modelErrorKind } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
@@ -238,65 +244,51 @@ function Images({
 		? content.filter((b) => isRecord(b) && b.type === "image").length
 		: 0;
 	const originOf = (i: number) => chatImageOrigin(attachments, total, i);
-	if (!Array.isArray(content)) return null;
-	const imgs = content.filter(
+	const imgs = (Array.isArray(content) ? content : []).filter(
 		(b): b is { type: "image"; data: string; mimeType: string } =>
 			isRecord(b) &&
 			b.type === "image" &&
 			typeof b.data === "string" &&
 			typeof b.mimeType === "string",
 	);
+	const refs = imgs.map((img) => imageRefOf(img, assets.blob));
+	const sources = useImageSources(refs);
 	if (imgs.length === 0) return null;
-	const resolved = imgs.map((img, i) => ({
-		img,
-		src: imageSrc(img.data, img.mimeType, assets.blob),
-		n: i + 1,
-	}));
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByRaw = new Map<number, number>();
-	resolved.forEach((item, i) => {
-		if (!item.src) return;
+	sources.forEach((src, i) => {
+		if (!src) return;
 		galleryIndexByRaw.set(i, gallery.length);
 		gallery.push({
-			src: item.src,
-			alt: t("image.alt", { n: item.n }),
+			src,
+			alt: t("image.alt", { n: i + 1 }),
 			origin: originOf(i),
 		});
 	});
 	return (
 		<div ref={ctxRef} className="mt-2 flex flex-wrap gap-2">
-			{resolved.map(({ img, src, n }, i) => {
-				if (!src)
-					return (
-						<span
-							// biome-ignore lint/suspicious/noArrayIndexKey: 图片块无稳定 id
-							key={i}
-							className="rounded-md border border-border px-2 py-1 text-faint text-xs"
-						>
-							{t("image.unsupported", { type: img.mimeType })}
-						</span>
-					);
-				const gIdx = galleryIndexByRaw.get(i) ?? 0;
-				return (
-					<button
+			{imgs.map((img, i) =>
+				refs[i] ? (
+					<ChatImage
 						// biome-ignore lint/suspicious/noArrayIndexKey: 图片块无稳定 id
 						key={i}
-						type="button"
-						className="cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2"
-						data-ctx-touch=""
-						onClick={() => setViewingIndex(gIdx)}
-						aria-label={t("image.open", { n })}
+						src={sources[i]}
+						alt={t("image.alt", { n: i + 1 })}
+						data-image={i}
+						className="max-h-64 max-w-full rounded-md border border-border"
+						onOpen={() => setViewingIndex(galleryIndexByRaw.get(i) ?? 0)}
+						openLabel={t("image.open", { n: i + 1 })}
+					/>
+				) : (
+					<span
+						// biome-ignore lint/suspicious/noArrayIndexKey: 图片块无稳定 id
+						key={i}
+						className="rounded-md border border-border px-2 py-1 text-faint text-xs"
 					>
-						<img
-							src={src}
-							alt=""
-							data-image={i}
-							className="max-h-64 max-w-full rounded-md border border-border"
-							loading="lazy"
-						/>
-					</button>
-				);
-			})}
+						{t("image.unsupported", { type: img.mimeType })}
+					</span>
+				),
+			)}
 			{viewingIndex !== null && gallery.length > 0 && (
 				<ImageViewer
 					images={gallery}
@@ -309,9 +301,9 @@ function Images({
 }
 
 /**
- * 用户消息附件块解析出的附件芯片：
- * - 安全栅格图片且有可访问地址时显示小预览缩略图，鼠标点击打开灯箱预览（同条消息多图支持画廊切换）；
- * - 其余附件显示文件类型图标，有下载地址时点击下载，否则是不可点的芯片。
+ * 用户消息附件块解析出的附件芯片（线程附件与助手文件库里的文件同样处理）：
+ * - 图片有可访问地址时显示小预览缩略图，鼠标点击打开灯箱预览（同条消息多图支持画廊切换）；
+ * - 其余附件与缩略图取不到的显示文件类型图标，有下载地址时点击下载，否则是不可点的芯片。
  */
 export function AttachmentChips({
 	attachments,
@@ -321,22 +313,29 @@ export function AttachmentChips({
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+	const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+	const urlOf = (a: MessageAttachment, inline?: boolean) =>
+		a.id
+			? assets.attachment(a.id, inline)
+			: a.fileId
+				? assets.library(a.fileId, inline)
+				: null;
+	const sources = useImageSources(
+		attachments.map((a) => {
+			const svg = isSvg(a.mime);
+			const url = svg || rasterMime(a.mime) ? urlOf(a, !svg) : null;
+			return url === null ? null : svg ? { svgUrl: url } : { src: url };
+		}),
+	);
 	if (attachments.length === 0) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByPath = new Map<string, number>();
-	for (const a of attachments) {
-		const inlineUrl =
-			a.id && rasterMime(a.mime) ? assets.attachment(a.id, true) : null;
-		if (inlineUrl) {
-			galleryIndexByPath.set(a.path, gallery.length);
-			gallery.push({
-				src: inlineUrl,
-				alt: a.name,
-				caption: a.name,
-				filename: a.name,
-			});
-		}
-	}
+	attachments.forEach((a, i) => {
+		const src = sources[i];
+		if (!src || broken.has(a.path)) return;
+		galleryIndexByPath.set(a.path, gallery.length);
+		gallery.push({ src, alt: a.name, caption: a.name, filename: a.name });
+	});
 	return (
 		<>
 			<ul
@@ -359,6 +358,9 @@ export function AttachmentChips({
 										src={previewImg.src}
 										alt={a.name}
 										loading="lazy"
+										onError={() =>
+											setBroken((prev) => new Set(prev).add(a.path))
+										}
 										className="h-6 w-6 shrink-0 rounded-[4px] border border-border/70 bg-inset object-cover"
 									/>
 									<span className="max-w-56 truncate">{a.name}</span>
@@ -378,7 +380,7 @@ export function AttachmentChips({
 							</span>
 						</>
 					);
-					const url = a.id ? assets.attachment(a.id) : null;
+					const url = urlOf(a);
 					return (
 						<li key={a.path}>
 							{url ? (
@@ -967,8 +969,11 @@ function UserMessage({
 							toggleClassName="-ml-1.5 pt-1"
 						>
 							<div className={`text-fg ${MD_SIZE}`}>
-								{/* 正文可能含第三方原文（GitHub 评审 / 评论）：不加载图片，免得打开线程就向外站发请求 */}
-								<Markdown text={escapeAngles(oryn.body)} images={false} />
+								{/* GitHub 的评论用内嵌 HTML 贴图、折叠；其余来源的尖括号是文字 */}
+								<Markdown
+									text={oryn.body}
+									html={oryn.header.kind === "github"}
+								/>
 							</div>
 						</Foldable>
 					)}
@@ -1218,7 +1223,6 @@ const ThinkingBlock = memo(function ThinkingBlock({
 	// 展开体收起时先缩回再卸载（留白用 padding，高度过渡才包含上下留白）
 	const body = useExpand<HTMLDivElement>(open);
 	const shownText = useSmoothText(text, streaming);
-	const escapedThinking = useMemo(() => escapeAngles(shownText), [shownText]);
 	const [clipped, setClipped] = useState(false);
 	const clippedRef = useRef(false);
 	clippedRef.current = clipped;
@@ -1271,12 +1275,8 @@ const ThinkingBlock = memo(function ThinkingBlock({
 					className={`break-words pt-0.5 pb-1.5 pl-[22px] text-muted [&_.md]:text-xs! [&_.md]:leading-relaxed! ${auto ? "scroll-smooth overflow-hidden motion-reduce:scroll-auto" : ""} ${clipped ? "[mask-image:linear-gradient(to_bottom,transparent,black_2rem)]" : ""} ${streaming ? "think-caret" : ""}`}
 					style={auto ? { maxHeight: THINK_TAIL_H } : undefined}
 				>
-					{/* 思考由模型写成 Markdown（OpenAI 的推理摘要以 **小标题** 分段）；不加载外部图片，尖括号按字面显示 */}
-					<Markdown
-						text={escapedThinking}
-						streaming={streaming}
-						images={false}
-					/>
+					{/* 思考由模型写成 Markdown（OpenAI 的推理摘要以 **小标题** 分段） */}
+					<Markdown text={shownText} streaming={streaming} />
 				</div>
 			)}
 		</div>
@@ -1296,7 +1296,6 @@ const ProgressUpdate = memo(function ProgressUpdate({
 }) {
 	const { t } = useTranslation();
 	const shown = useSmoothText(text, streaming);
-	const escaped = useMemo(() => escapeAngles(shown), [shown]);
 	return (
 		<div
 			className="flex min-w-0 items-start gap-2 text-[12.5px] text-muted"
@@ -1309,7 +1308,7 @@ const ProgressUpdate = memo(function ProgressUpdate({
 			/>
 			<span className="sr-only">{t("transcript.progressUpdate")}</span>
 			<div className="min-w-0 flex-1 break-words py-0.5 [&_.md]:text-[12.5px]! [&_.md]:leading-relaxed!">
-				<Markdown text={escaped} streaming={streaming} images={false} />
+				<Markdown text={shown} streaming={streaming} />
 			</div>
 		</div>
 	);
@@ -1584,7 +1583,11 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		defaultOpen: active || expand.expanded,
+		// 生成的图片与录屏是成果，回合结束后也直接显示
+		defaultOpen:
+			active ||
+			expand.expanded ||
+			isMediaWork(toolName, toolArgs, mergedResult),
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -2004,6 +2007,7 @@ function AssistantMessage({
 	thinkingClock,
 	reacts,
 	latest,
+	retry,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2015,6 +2019,7 @@ function AssistantMessage({
 	latest?: LatestTurn;
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
+	retry?: ModelRetry;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -2161,18 +2166,85 @@ function AssistantMessage({
 			{(stop === "error" ||
 				(stop === "aborted" && !isSilentAbortMessage(message))) && (
 				<div style={blocks.length > 0 ? { marginTop: GAP_FLOW } : undefined}>
-					<Callout
-						tone={stop === "error" ? "err" : "neutral"}
-						icon={stop === "error" ? "alert" : "stop"}
-					>
-						{stop === "aborted"
-							? t("transcript.aborted")
-							: t("transcript.error", { message: error ?? "" })}
-					</Callout>
+					{stop === "aborted" ? (
+						<Callout tone="neutral" icon="stop">
+							{t("transcript.aborted")}
+						</Callout>
+					) : retry?.recovered ? (
+						<RecoveredErrors errors={retry.errors} />
+					) : (
+						<ModelError
+							message={error ?? ""}
+							attempts={retry?.errors.length ?? 1}
+						/>
+					)}
 				</div>
 			)}
 			{!live && turn && (
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
+			)}
+		</div>
+	);
+}
+
+/** 没恢复的模型错误：认得出原因时先用一句话说明，原文跟在下面。 */
+function ModelError({
+	message,
+	attempts,
+}: {
+	message: string;
+	/** 连续失败的次数（自动重试） */
+	attempts: number;
+}): ReactNode {
+	const { t } = useTranslation();
+	const kind = modelErrorKind(message);
+	return (
+		<Callout tone="err" icon="alert">
+			{kind
+				? t("transcript.error", {
+						message: t(`transcript.modelError.${kind}`),
+					})
+				: t("transcript.error", { message })}
+			{attempts > 1 && t("transcript.modelError.attempts", { count: attempts })}
+			{kind && (
+				<div className="mt-0.5 break-words text-muted text-xs">{message}</div>
+			)}
+		</Callout>
+	);
+}
+
+/** 自动重试后已经恢复的模型错误：一行淡色说明，点开看原文。 */
+function RecoveredErrors({ errors }: { errors: readonly string[] }): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const kind = modelErrorKind(errors.at(-1) ?? "") ?? "other";
+	return (
+		<div data-testid="recovered-errors">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((v) => !v)}
+				className="flex min-h-7 max-w-full items-center gap-2 rounded-md text-left text-[12.5px] text-faint hover:text-fg"
+			>
+				<Icon name="restart" size={14} className="shrink-0" />
+				<span>
+					{t("transcript.modelError.recovered", {
+						reason: t(`transcript.modelError.${kind}`),
+						count: errors.length,
+					})}
+				</span>
+				<Icon
+					name="chevronRight"
+					size={12}
+					className={`shrink-0 text-ghost transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+				/>
+			</button>
+			{open && (
+				<ul className="mt-1 ml-[22px] flex flex-col gap-1 break-words text-muted text-xs">
+					{[...new Set(errors)].map((e) => (
+						<li key={e}>{e}</li>
+					))}
+				</ul>
 			)}
 		</div>
 	);
@@ -2239,7 +2311,7 @@ function CustomMessage({ message }: { message: JsonRecord }) {
 				<div className="mb-1.5">
 					<Badge icon="message">{label}</Badge>
 				</div>
-				<Markdown text={escapeAngles(text)} />
+				<Markdown text={text} />
 				<Images content={message.content} />
 			</div>
 		);
@@ -2263,10 +2335,62 @@ function CustomMessage({ message }: { message: JsonRecord }) {
 			</button>
 			{open && (
 				<div className="border-border border-t border-dashed px-3 py-2">
-					<Markdown text={escapeAngles(text)} />
+					<Markdown text={text} />
 					<Images content={message.content} />
 				</div>
 			)}
+		</div>
+	);
+}
+
+/** 主人用 `@` 引用的文件：点开在文件面板打开；图片直接显示；没读给 agent 的写明原因。 */
+function FileMentions({ files }: { files: unknown }): ReactNode {
+	const { t } = useTranslation();
+	const ctx = useTranscriptContext();
+	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
+	const env = useMemo(
+		() => ({
+			threadId: ctx.threadId,
+			cwd,
+			readOnly: ctx.readOnly === true,
+			snapshots: [],
+			atoms: EMPTY_ATOMS,
+		}),
+		[ctx.threadId, ctx.readOnly, cwd],
+	);
+	const list = Array.isArray(files) ? files.filter(isRecord) : [];
+	return (
+		<div>
+			<ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+				{list.map((f, i) => {
+					const path = String(f.path ?? "");
+					const skipped =
+						f.skippedReason === "tooLarge"
+							? t("transcript.fileMention.tooLarge")
+							: f.skippedReason === "binary"
+								? t("transcript.fileMention.binary")
+								: null;
+					return (
+						<li
+							// biome-ignore lint/suspicious/noArrayIndexKey: 文件列表无稳定 id
+							key={i}
+							className="min-w-0 break-all"
+						>
+							<FileRef
+								env={env}
+								path={path}
+								text={path}
+								solo={false}
+								live={false}
+							/>
+							{skipped && (
+								<span className="ml-1.5 text-faint text-xs">{skipped}</span>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+			<Images content={list.map((f) => f.image)} />
 		</div>
 	);
 }
@@ -2313,7 +2437,7 @@ function SummaryCard({
 							{warning}
 						</Callout>
 					)}
-					<Markdown text={escapeAngles(summary)} />
+					<Markdown text={summary} />
 				</div>
 			)}
 		</section>
@@ -2367,6 +2491,7 @@ export function MessageView({
 	reaction,
 	reacts,
 	latest,
+	retry,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2385,6 +2510,8 @@ export function MessageView({
 	reaction?: string;
 	/** 助手消息：开头的 Emoji 是回应，不进正文。 */
 	reacts?: boolean;
+	/** 助手消息：挂在它上面的连续失败与是否已恢复（见 `retry-errors.ts`）。 */
+	retry?: ModelRetry;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2409,6 +2536,7 @@ export function MessageView({
 					thinkingClock={thinkingClock}
 					reacts={reacts}
 					latest={latest}
+					retry={retry}
 				/>
 			);
 		case "bashExecution":
@@ -2445,27 +2573,8 @@ export function MessageView({
 			return <BranchSummaryCard entry={message} />;
 		case "compactionSummary":
 			return <CompactionCard entry={message} />;
-		case "fileMention": {
-			const files = Array.isArray(message.files) ? message.files : [];
-			return (
-				<div className="flex flex-wrap gap-1.5">
-					{files.map((f, i) => {
-						const path = isRecord(f) ? String(f.path ?? "") : "";
-						return (
-							<span
-								// biome-ignore lint/suspicious/noArrayIndexKey: 文件列表无稳定 id
-								key={i}
-								className={`${CHIP} text-muted`}
-								title={path}
-							>
-								<FileTypeIcon name={path} size={14} />
-								<span className="max-w-72 truncate">{path}</span>
-							</span>
-						);
-					})}
-				</div>
-			);
-		}
+		case "fileMention":
+			return <FileMentions files={message.files} />;
 		case "developer":
 			// 其它 developer 消息是发给模型的控制指令，不显示（见 `isHiddenMessage`）
 			return isGuidedGoalKickoff(message) ? (

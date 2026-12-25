@@ -1095,6 +1095,17 @@
 		"cancelled": "cancelled",
 		"compaction": "Context compacted",
 		"error": "Error: {{message}}",
+		"modelError": {
+			"rateLimit": "the model is rate limited",
+			"auth": "invalid key or no permission",
+			"network": "the connection to the model dropped",
+			"server": "the model service failed",
+			"other": "the model request failed",
+			"attempts_one": " ({{count}} failure in a row)",
+			"attempts_other": " ({{count}} failures in a row)",
+			"recovered_one": "Recovered automatically: {{reason}} ({{count}} time)",
+			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
+		},
 		"excluded": "excluded from context",
 		"movedCwd": "cwd reset",
 		"movedCwdHint": "Command changed working directory; the next command starts in the original directory",
@@ -1105,6 +1116,11 @@
 		"ircFrom": "From {{from}}",
 		"jumpToEnd": "Jump to latest",
 		"loadEarlier": "Load earlier messages",
+		"loadingEarlier": "Loading earlier messages…",
+		"fileMention": {
+			"tooLarge": "Too large; its contents weren't sent to the agent",
+			"binary": "Binary file; its contents weren't sent to the agent"
+		},
 		"quoteReply": "Quote reply",
 		"quoteDismiss": "Dismiss quote reply",
 		"label": "Label",
@@ -4860,6 +4876,11 @@
 	"image": {
 		"viewer": "Image",
 		"unsupported": "Unsupported image type: {{type}}",
+		"loading": "Loading image",
+		"failed": "The image didn't load",
+		"failedNamed": "The image didn't load: {{name}}",
+		"retry": "Retry",
+		"openOriginal": "Open original",
 		"open": "Open image {{n}}",
 		"alt": "Image {{n}}",
 		"lightbox": {

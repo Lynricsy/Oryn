@@ -105,18 +105,21 @@ import {
 	ToolCard,
 	type TurnUsage,
 	TypingDots,
+	toolResultLike,
 	UserBubble,
 } from "./MessageView";
 import { isAutoMessage, type MainlineTools } from "./mainline";
+import { isMediaWork } from "./media-work";
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
-import { escapeAngles, MD_SIZE, NoticeLine } from "./NoticeLine";
+import { MD_SIZE, NoticeLine } from "./NoticeLine";
 import {
 	removePendingPrompts,
 	usePendingPrompts,
 	waitingPendingPrompts,
 } from "./pending-prompt";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
+import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
@@ -244,7 +247,7 @@ function MetaLine({
 				<div
 					className={`mt-1.5 border-border border-l-2 pl-3 text-muted ${MD_SIZE}`}
 				>
-					<Markdown text={escapeAngles(detail)} />
+					<Markdown text={detail} />
 				</div>
 			)}
 		</div>
@@ -286,6 +289,15 @@ const NO_ROWS: readonly BubbleRow[] = [];
 /** 不折叠（主线气泡、Rewind 预览）。 */
 const NO_FOLDS: readonly TurnFold[] = [];
 
+/** 主线气泡自己有失败行，不合并。 */
+const NO_RETRIES: RetryView = {
+	lines: new Map(),
+	merged: new Set(),
+	recovered: new Set(),
+};
+
+const MERGED_ERROR: JsonRecord = { role: "assistant", content: [] };
+
 const EMPTY_LIVE_TOOLS: Record<
 	string,
 	import("../../state/thread-reducer").LiveTool
@@ -296,12 +308,15 @@ function ItemView({
 	turn,
 	turnStart,
 	latest,
+	retry,
 }: {
 	item: BubbleRow;
 	turn?: TurnUsage;
 	turnStart: boolean;
 	/** 线程里最新的已结束回合（只给它的脚注行）。 */
 	latest?: LatestTurn;
+	/** 挂在这一行的连续失败（见 `retry-errors.ts`）。 */
+	retry?: ModelRetry;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (item.kind) {
@@ -336,6 +351,7 @@ function ItemView({
 					reaction={item.reaction}
 					reacts={item.reacts}
 					latest={latest}
+					retry={retry}
 				/>
 			);
 		case "tool":
@@ -875,6 +891,7 @@ export const Transcript = memo(function Transcript({
 	trayTop: trayTopOverride,
 	windowStart = 0,
 	onLoadEarlier,
+	fillingEarlier = false,
 	mainline = false,
 	rewind,
 	onHiddenReveal,
@@ -903,6 +920,8 @@ export const Transcript = memo(function Transcript({
 	windowStart?: number;
 	/** 加载更早的一页；条目并入后保持阅读位置不动。 */
 	onLoadEarlier?: () => Promise<void>;
+	/** 线程页正在自动往前补页（活动分支在窗口之前）。 */
+	fillingEarlier?: boolean;
 	/** 主线对话：按消息气泡显示（`bubble-rows.ts`），只有发给主人的消息出行。 */
 	mainline?: boolean;
 	/** 原位 Rewind 模式状态：框选当前目标、弱化后续条目、支持单击选中与自动滚动定位。 */
@@ -1042,12 +1061,32 @@ export const Transcript = memo(function Transcript({
 	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
 	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
 	const openTurn = turnOpen ? turns.openStart : undefined;
+	const retries = useMemo(
+		() => (mainline ? NO_RETRIES : retryErrors(rows, turns.starts)),
+		[mainline, rows, turns.starts],
+	);
 	const folds = useMemo(
 		() =>
 			mainline || rewinding
 				? NO_FOLDS
-				: foldTurns(rows, turns.starts, openTurn, rowKeyOf),
-		[mainline, rewinding, rows, turns.starts, openTurn],
+				: foldTurns(rows, turns.starts, openTurn, rowKeyOf, {
+						isWork: (call) =>
+							isMediaWork(
+								call.name,
+								call.args,
+								toolResultLike(toolResults.get(call.id)),
+							),
+						recovered: retries.recovered,
+					}),
+		[
+			mainline,
+			rewinding,
+			rows,
+			turns.starts,
+			openTurn,
+			toolResults,
+			retries.recovered,
+		],
 	);
 	const foldsRef = useRef(folds);
 	foldsRef.current = folds;
@@ -1111,17 +1150,22 @@ export const Transcript = memo(function Transcript({
 		const at = new Map<number, TurnFold>();
 		const hidden = new Set(turns.hidden);
 		let shown: BubbleRow[] | null = null;
+		const show = (i: number, message: JsonRecord) => {
+			const row = rows[i];
+			if (row?.kind !== "message") return;
+			shown ??= [...rows];
+			shown[i] = { ...row, message };
+		};
 		for (const fold of folds) {
 			at.set(fold.start, fold);
 			if (openFolds.has(fold.key)) continue;
 			for (const i of fold.hidden) hidden.add(i);
-			for (const [i, message] of fold.trimmed) {
-				const row = rows[i];
-				if (row?.kind !== "message") continue;
-				shown ??= [...rows];
-				shown[i] = { ...row, message };
-			}
+			for (const [i, message] of fold.trimmed) show(i, message);
 		}
+		// 并进别的行的失败不画；回合首行还要承载回合头，只清空内容
+		for (const i of retries.merged)
+			if (turns.starts.has(i)) show(i, MERGED_ERROR);
+			else hidden.add(i);
 		if (!shown && hidden.size === turns.hidden.size)
 			return { at, rows, hidden: turns.hidden, gaps };
 		const view = shown ?? rows;
@@ -1131,7 +1175,7 @@ export const Transcript = memo(function Transcript({
 			hidden,
 			gaps: rowGaps(view, turns.footers, hidden),
 		};
-	}, [folds, openFolds, rows, turns, gaps]);
+	}, [folds, openFolds, rows, turns, gaps, retries.merged]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
@@ -1977,6 +2021,7 @@ export const Transcript = memo(function Transcript({
 										turns.starts.has(v.index) || turns.userStarts.has(v.index)
 									}
 									latest={latest?.index === v.index ? latest : undefined}
+									retry={retries.lines.get(v.index)}
 								/>
 							)
 						) : (
@@ -2033,6 +2078,7 @@ export const Transcript = memo(function Transcript({
 		openFolds,
 		toggleFold,
 		latest,
+		retries.lines,
 		runs,
 		pendingPrompts,
 		liveStart,
@@ -2075,11 +2121,13 @@ export const Transcript = memo(function Transcript({
 							>
 								<button
 									type="button"
-									disabled={loadingEarlier}
+									disabled={loadingEarlier || fillingEarlier}
 									onClick={loadEarlier}
 									className="glass rounded-full px-3 py-1 text-muted text-sm hover:text-fg disabled:opacity-60"
 								>
-									{t("transcript.loadEarlier")}
+									{loadingEarlier || fillingEarlier
+										? t("transcript.loadingEarlier")
+										: t("transcript.loadEarlier")}
 								</button>
 							</div>
 						)}

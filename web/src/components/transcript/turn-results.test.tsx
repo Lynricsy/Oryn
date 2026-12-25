@@ -1,0 +1,239 @@
+/** 回合结束后主人看到的东西：成果直接可见、恢复了的失败不再报红、发出去的文件点得开。 */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { qk } from "../../api/queries";
+import type { JsonRecord } from "../../state/message-builder";
+import type { TranscriptItem } from "../../state/transcript";
+import { TranscriptContext, type TranscriptContextValue } from "./context";
+import { AttachmentChips } from "./MessageView";
+import { Transcript } from "./Transcript";
+
+afterEach(() => vi.restoreAllMocks());
+
+const PNG = "iVBORw0KGgo=";
+const row = (seq: number, message: JsonRecord): TranscriptItem => ({
+	kind: "message",
+	key: `e${seq}`,
+	seq,
+	entryId: `E${seq}`,
+	message,
+	live: false,
+});
+const user = row(1, {
+	role: "user",
+	timestamp: 0,
+	content: [{ type: "text", text: "画一张图" }],
+});
+const agent = (seq: number, content: unknown[], extra: JsonRecord = {}) =>
+	row(seq, { role: "assistant", timestamp: seq, content, ...extra });
+const text = (t: string) => [{ type: "text", text: t }];
+const call = (id: string, name: string, args: JsonRecord = {}) => ({
+	type: "toolCall",
+	id,
+	name,
+	arguments: args,
+});
+const result = (
+	details: JsonRecord,
+	images = 0,
+	isError = false,
+): JsonRecord => ({
+	role: "toolResult",
+	content: [
+		{ type: "text", text: "ok" },
+		...Array.from({ length: images }, () => ({
+			type: "image",
+			data: PNG,
+			mimeType: "image/png",
+		})),
+	],
+	details,
+	isError,
+});
+
+function mount(
+	items: TranscriptItem[],
+	results: Record<string, JsonRecord> = {},
+) {
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
+	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	for (const key of [qk.agentIdentity, qk.userIdentity, qk.gitIdentity])
+		client.setQueryData(key, {});
+	const ctx: TranscriptContextValue = {
+		threadId: "T-results",
+		toolResults: new Map(Object.entries(results)),
+		liveTools: {},
+		subagents: {},
+		openSubagent: () => {},
+		forkFrom: () => {},
+		rewindTo: () => {},
+		labelEntry: () => {},
+	};
+	return render(
+		<QueryClientProvider client={client}>
+			<TranscriptContext.Provider value={ctx}>
+				<Transcript items={items} />
+			</TranscriptContext.Provider>
+		</QueryClientProvider>,
+	).container;
+}
+
+describe("回合结束后的图与录屏", () => {
+	it("生成的图与录屏不用点就看得到，过程里的截图在折叠行下排成小图", () => {
+		const box = mount(
+			[
+				user,
+				agent(2, [
+					call("shot", "browser", { action: "run" }),
+					call("img", "generate_image", { subject: "猫" }),
+					call("start", "desktop_record", { action: "start" }),
+					call("stop", "desktop_record", { action: "stop" }),
+				]),
+				agent(3, text("画好了"), { stopReason: "stop" }),
+			],
+			{
+				shot: result({}, 2),
+				img: result({}, 1),
+				start: result({}),
+				stop: result({ path: "/home/user/a.mp4", bytes: 9, durationMs: 9 }),
+			},
+		);
+		const card = (id: string) =>
+			box.querySelector(`[data-tool-call-id="${id}"]`);
+		expect(card("img")?.querySelector("img.tv-img")).not.toBeNull();
+		expect(
+			card("stop")?.querySelector('[aria-expanded="true"]'),
+		).not.toBeNull();
+		expect(card("start")).toBeNull();
+		expect(card("shot")).toBeNull();
+		expect(
+			screen.getByTestId("fold-images").querySelectorAll("img"),
+		).toHaveLength(2);
+	});
+
+	it("经 bash 工具命令生成的图同样；失败的生成不展开", () => {
+		const command = 'generate_image --subject "猫"';
+		const details = (exitCode: number) => ({
+			toolCommands: [
+				{
+					tool: "generate_image",
+					mode: "execute",
+					exitCode,
+					args: { subject: "猫" },
+					inner: {},
+				},
+			],
+		});
+		const items = [
+			user,
+			agent(2, [call("img", "bash", { command })]),
+			agent(3, text("画好了"), { stopReason: "stop" }),
+		];
+		const good = mount(items, { img: result(details(0), 1) });
+		expect(
+			good.querySelector('[data-tool-call-id="img"] img.tv-img'),
+		).not.toBeNull();
+		const bad = mount(items, { img: result(details(1), 0, true) });
+		expect(bad.querySelector('[data-tool-call-id="img"]')).toBeNull();
+	});
+});
+
+describe("自动重试", () => {
+	const failed = (seq: number) =>
+		agent(seq, [], {
+			stopReason: "error",
+			errorMessage: "429 Too Many Requests",
+		});
+
+	it("恢复后没有红色报错，只有一行说明，点开看原文", () => {
+		const box = mount([
+			user,
+			failed(2),
+			failed(3),
+			failed(4),
+			agent(5, text("重试成功后的回答"), { stopReason: "stop" }),
+		]);
+		expect(screen.queryByText(/出错/)).toBeNull();
+		const line = screen.getByRole("button", {
+			name: "模型限流 3 次，已自动恢复",
+		});
+		expect(box.textContent).not.toContain("Too Many Requests");
+		fireEvent.click(line);
+		expect(box.textContent).toContain("429 Too Many Requests");
+	});
+
+	it("一直失败时只有一条报错，写明原因、次数与原文", () => {
+		const box = mount([user, failed(2), failed(3)]);
+		expect(screen.getAllByText(/出错：模型限流/)).toHaveLength(1);
+		expect(box.textContent).toContain("已连续失败 2 次");
+		expect(box.textContent).toContain("429 Too Many Requests");
+	});
+});
+
+describe("引用的文件与发给助手的附件", () => {
+	it("引用的文件能点开；图片直接显示；没读给 agent 的写明原因", () => {
+		const box = mount([
+			row(1, {
+				role: "fileMention",
+				files: [
+					{ path: "/repo/src/a.ts", content: "x" },
+					{ path: "/repo/big.log", content: "", skippedReason: "tooLarge" },
+					{
+						path: "/repo/b.png",
+						content: "",
+						image: { type: "image", data: PNG, mimeType: "image/png" },
+					},
+				],
+			}),
+		]);
+		expect(
+			screen.getByRole("button", { name: /src\/a\.ts/ }),
+		).toBeInTheDocument();
+		expect(box.textContent).toContain("文件太大，内容没有发给 agent");
+		expect(box.querySelectorAll("img")).toHaveLength(1);
+	});
+
+	it("文件库里的图片有缩略图、点开进看图器，别的文件能下载；取不到缩略图时仍能下载", () => {
+		const id = (c: string) => `afl_${c.repeat(26)}`;
+		const { container } = render(
+			<AttachmentChips
+				attachments={[
+					{
+						id: null,
+						fileId: id("A"),
+						name: "库里的图.png",
+						path: "/files/a/库里的图.png",
+						mime: "image/png",
+						size: 9,
+					},
+					{
+						id: null,
+						fileId: id("B"),
+						name: "报告.pdf",
+						path: "/files/b/报告.pdf",
+						mime: "application/pdf",
+						size: 9,
+					},
+				]}
+			/>,
+		);
+		const thumb = container.querySelector("img") as HTMLImageElement;
+		expect(thumb).toHaveAttribute(
+			"src",
+			`/api/v1/assistant/files/${id("A")}/content?inline=true`,
+		);
+		expect(screen.getByRole("link")).toHaveAttribute(
+			"href",
+			`/api/v1/assistant/files/${id("B")}/content`,
+		);
+		fireEvent.error(thumb);
+		expect(container.querySelector("img")).toBeNull();
+		expect(screen.getAllByRole("link")).toHaveLength(2);
+	});
+});

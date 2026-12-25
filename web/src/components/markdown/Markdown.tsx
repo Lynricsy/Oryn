@@ -7,7 +7,9 @@
  * `relativeTo`（M24，仓库 README 等）：相对地址的链接改成站内路由（react-router Link，不新开窗口），相对图片改成可加载的地址。
  * `document`（仓库文件、README 等文档）：按 GitHub 渲染文件的方式——单个换行不断行（不用 remark-breaks）、内嵌 HTML
  * 经 rehype-raw 解析后同样过 rehype-sanitize（GitHub 的白名单：`<div align>`、`<img width>`、`<details>` 等），样式见 `.md-doc`。
- * 外链图片不带 Referer。
+ * `html`（GitHub 的评论与 PR 正文、抓取的网页、notebook）：同样解析内嵌 HTML（贴图就是 `<img>`），其余按对话的样子排。
+ * 其它正文里的尖括号是文字：`<T>`、`<div>`、`<路径>` 按字面显示（`lib/markdown/literal-tags.ts`）。
+ * 外链图片直接加载，不带 Referer。
  */
 
 import {
@@ -51,6 +53,8 @@ import {
 	stripPendingTokenSuffix,
 } from "../../lib/embed-target";
 import { splitFrontmatter } from "../../lib/frontmatter";
+import { remarkLiteralTags } from "../../lib/markdown/literal-tags";
+import { remarkPriceDollars } from "../../lib/markdown/price-dollars";
 import { remarkOrynBlocks } from "../../lib/markdown/syntax";
 import { remarkHeadingIds } from "../../lib/markdown/tidy";
 import {
@@ -59,6 +63,7 @@ import {
 	OPENER_RE,
 } from "../../lib/markdown/vocabulary";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
+import { ChatImage } from "../ui/ChatImage";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { parseItemHref, WorkItemLink } from "../workitems/item-link";
@@ -87,17 +92,26 @@ const BLOB_RE = /blob:sha256:([0-9a-f]{64})/g;
 const loadMermaid: MermaidLoader = () =>
 	import("mermaid").then((m) => m.default);
 
+/** 清洗白名单另放行内联图片的 `data:`；具体类型由 `chatUrlTransform` 收窄到 `data:image/…`。 */
+const chatSchema = {
+	...markdownSchema,
+	protocols: {
+		...defaultSchema.protocols,
+		src: [...(defaultSchema.protocols?.src ?? []), "data"],
+	},
+};
+
 /**
  * 有内嵌与引用能力（`MarkdownProps.embeds`，M51）时的清洗白名单：href 只额外放行固定的 scheme 集合
  * （`oryn issue pr session git mcp ssh file`），src 只额外放行 `file`（本地路径是相对地址，本来就放行）；
  * `javascript:` 等照旧剥掉。另放行 remark 插件（`embeds.ts`）写的标记属性。
  */
 const embedSchema = {
-	...markdownSchema,
+	...chatSchema,
 	protocols: {
-		...defaultSchema.protocols,
+		...chatSchema.protocols,
 		href: [...(defaultSchema.protocols?.href ?? []), ...EMBED_HREF_SCHEMES],
-		src: [...(defaultSchema.protocols?.src ?? []), "file"],
+		src: [...chatSchema.protocols.src, "file"],
 	},
 	attributes: {
 		...markdownSchema.attributes,
@@ -131,12 +145,18 @@ const embedSchema = {
 
 const HREF_SCHEMES = new Set<string>(EMBED_HREF_SCHEMES);
 
+/** 内联图片：只放行图片类型的 `data:`（只会进 `<img>`，其中的 SVG 不执行脚本）；`data:text/html` 等照旧剥掉。 */
+const DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i;
+
+const chatUrlTransform: UrlTransform = (url, key) =>
+	key === "src" && DATA_IMAGE_RE.test(url) ? url : defaultUrlTransform(url);
+
 /** 与 `embedSchema` 同一集合的 urlTransform（react-markdown 缺省只放行 http(s)、mailto 等）。 */
-const embedUrlTransform: UrlTransform = (url, key) => {
+const embedUrlTransform: UrlTransform = (url, key, node) => {
 	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1]?.toLowerCase();
 	if (scheme && (key === "src" ? scheme === "file" : HREF_SCHEMES.has(scheme)))
 		return url;
-	return defaultUrlTransform(url);
+	return chatUrlTransform(url, key, node);
 };
 
 interface MathPlugins {
@@ -153,7 +173,10 @@ function loadMath(): Promise<MathPlugins> {
 		import("rehype-katex"),
 		import("katex/dist/katex.min.css"),
 	]).then(([rm, rk]) => {
-		mathPlugins = { remark: [rm.default], rehype: [rk.default] };
+		mathPlugins = {
+			remark: [rm.default, remarkPriceDollars],
+			rehype: [rk.default],
+		};
 		return mathPlugins;
 	});
 	return mathPromise;
@@ -174,7 +197,7 @@ function useMath(needed: boolean): MathPlugins | null {
 	return needed ? plugins : null;
 }
 
-// 只有文档会解析内嵌 HTML。聊天不下载 parse5；加载期间仍走清洗链，不直接插入 HTML。
+// 只有文档与本来就带 HTML 的正文（`html`）会解析内嵌 HTML。聊天不下载 parse5；加载期间仍走清洗链，不直接插入 HTML。
 type RawPlugin = typeof rawHtml;
 let rawPlugin: RawPlugin | undefined;
 function useDocumentHtml(enabled: boolean): RawPlugin | undefined {
@@ -292,10 +315,7 @@ export const CodeBlock = memo(function CodeBlock({
 	);
 });
 
-const MarkdownRenderContext = createContext({
-	streaming: false,
-	images: true,
-});
+const StreamingContext = createContext(false);
 
 function MdPre({ children }: ComponentProps<"pre">): ReactNode {
 	return <>{children}</>;
@@ -306,7 +326,7 @@ function MdCode({
 	children,
 	...rest
 }: ComponentProps<"code"> & { node?: unknown }): ReactNode {
-	const { streaming, images } = useContext(MarkdownRenderContext);
+	const streaming = useContext(StreamingContext);
 	const text = String(children ?? "").replace(/\n$/, "");
 	const m = /language-([\w+#-]+)/.exec(className ?? "");
 	const lang = m?.[1];
@@ -319,9 +339,7 @@ function MdCode({
 			</code>
 		);
 	}
-	// 禁图模式不交给 mermaid：它渲染时会加载节点里写的图片地址（`img:`），等于自动向外站发请求
-	if (lang === "mermaid" && !streaming && images)
-		return <MermaidBlock code={text} />;
+	if (lang === "mermaid" && !streaming) return <MermaidBlock code={text} />;
 	return (
 		<CodeBlock
 			code={text}
@@ -335,10 +353,8 @@ function MdCode({
 function MdImageSwitch(
 	props: ComponentProps<"img"> & { node?: unknown },
 ): ReactNode {
-	const { images } = useContext(MarkdownRenderContext);
 	const embeds = useContext(EmbedContext);
 	const live = useContext(ChunkLiveContext);
-	if (!images) return <MdImageLink {...props} />;
 	const target = attr(props, "data-target");
 	if (embeds && target !== undefined) {
 		const out = embeds.image({
@@ -738,32 +754,7 @@ function MdImage({
 		);
 	}
 	// rest 只剩清洗白名单里的属性（内嵌 HTML 的 width / height / align / title）
-	return (
-		<img
-			{...rest}
-			src={resolved ?? raw}
-			alt={alt ?? ""}
-			loading="lazy"
-			referrerPolicy="no-referrer"
-		/>
-	);
-}
-
-/**
- * 不加载图片时的 `![alt](src)`：渲染成指向原图的链接（文字取 alt，没有就是地址）。
- * 用于第三方写的正文（GitHub 评审 / 评论回流）：打开线程不能自动向正文指定的站点发请求。
- */
-function MdImageLink({
-	src,
-	alt,
-}: ComponentProps<"img"> & { node?: unknown }): ReactNode {
-	const href = typeof src === "string" ? src : undefined;
-	if (!href) return alt ?? null;
-	return (
-		<a href={href} target="_blank" rel="noopener noreferrer">
-			{alt || href}
-		</a>
-	);
+	return <ChatImage {...rest} src={resolved ?? raw ?? null} alt={alt ?? ""} />;
 }
 
 export interface MarkdownProps {
@@ -774,16 +765,13 @@ export interface MarkdownProps {
 	relativeTo?: RelativeUrls;
 	/** 按文档渲染（仓库文件、README）：允许清洗后的内嵌 HTML，单个换行不断行 */
 	document?: boolean;
-	/**
-	 * 为 false 时正文不触发任何外部图片请求（第三方写的正文用）：`![alt](src)` 显示成指向原图的链接，
-	 * mermaid 围栏按普通代码块显示（mermaid 渲染时会加载节点里的图片）
-	 */
-	images?: boolean;
+	/** 正文本来就带内嵌 HTML（GitHub 评论与 PR 正文、网页、notebook）：解析后清洗；不给时尖括号按字面显示 */
+	html?: boolean;
 	/** 正文里整词出现的这些名字换成芯片（链接、代码里的不换）；流式中不要给，免得每个增量都重扫 */
 	mentions?: MarkdownMentions;
 	/**
 	 * 内嵌与引用（M51，只给助手正文）：本地媒体内嵌、文件 / 控制面对象 / Core 地址的药丸与卡片、`$$IMG1$$` 回指令牌。
-	 * 要求引用稳定（memo）；`images={false}` 时整个能力不启用（不发任何请求）。
+	 * 要求引用稳定（memo）。
 	 */
 	embeds?: MarkdownEmbeds;
 }
@@ -793,11 +781,10 @@ export const Markdown = memo(function Markdown({
 	streaming = false,
 	relativeTo,
 	document = false,
-	images = true,
+	html = document,
 	mentions,
-	embeds: embedsProp,
+	embeds,
 }: MarkdownProps): ReactNode {
-	const embeds = images ? (embedsProp ?? null) : null;
 	const assets = useAssetUrls();
 	const root = useRef<HTMLDivElement | null>(null);
 	// 正文里的链接、图片、行内代码各有自己的菜单组
@@ -811,7 +798,7 @@ export const Markdown = memo(function Markdown({
 	// 点击正文里非链接包裹的图片时，在内置灯箱中以整篇画廊打开（排除 [![badge](...)](...) 徽章链接）
 	useEffect(() => {
 		const el = root.current;
-		if (!el || !images) return;
+		if (!el) return;
 		const onClick = (e: MouseEvent) => {
 			if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
 				return;
@@ -839,7 +826,7 @@ export const Markdown = memo(function Markdown({
 		};
 		el.addEventListener("click", onClick);
 		return () => el.removeEventListener("click", onClick);
-	}, [images]);
+	}, []);
 	const doc = useMemo(() => splitFrontmatter(text), [text]);
 	const source = useMemo(() => {
 		const raw = doc ? doc.body : text;
@@ -862,7 +849,7 @@ export const Markdown = memo(function Markdown({
 		),
 	);
 	const mentionNames = mentions?.names;
-	const hasEmbeds = embeds !== null;
+	const hasEmbeds = embeds !== undefined;
 	const remarkPlugins = useMemo<PluggableList>(() => {
 		// CJK 友好：`她**「瓦沙嘉」**，` 这类定界符紧挨中文与全角标点时，CommonMark 原规则不认作强调
 		const list: PluggableList = [
@@ -872,27 +859,27 @@ export const Markdown = memo(function Markdown({
 			remarkOrynBlocks,
 			// 文档（README、文件预览）标题带锚点，同 GitHub；聊天正文不需要
 			...(document ? [remarkHeadingIds] : [remarkBreaks]),
+			...(html ? [] : [remarkLiteralTags]),
 			...(math?.remark ?? []),
 		];
 		if (hasEmbeds) list.push(remarkRefs, remarkEmbeds);
 		if (mentionNames && mentionNames.length > 0)
 			list.push([remarkMentions, { names: mentionNames }]);
 		return list;
-	}, [document, math, mentionNames, hasEmbeds]);
+	}, [document, html, math, mentionNames, hasEmbeds]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
-	const rehypeRaw = useDocumentHtml(document && source.includes("<"));
+	const rehypeRaw = useDocumentHtml(html && source.includes("<"));
 	const rehypePlugins = useMemo<PluggableList>(
 		() => [
 			...(rehypeRaw ? [rehypeRaw] : []),
-			[rehypeSanitize, hasEmbeds ? embedSchema : markdownSchema],
+			[rehypeSanitize, hasEmbeds ? embedSchema : chatSchema],
 			...(math?.rehype ?? []),
 		],
 		[rehypeRaw, math, hasEmbeds],
 	);
-	const renderCtx = useMemo(() => ({ streaming, images }), [streaming, images]);
 	const chunks = useMemo(
-		() => (document ? [source] : splitMarkdownBlocks(source)),
-		[document, source],
+		() => (html ? [source] : splitMarkdownBlocks(source)),
+		[html, source],
 	);
 	const setRootRef = useCallback(
 		(el: HTMLDivElement | null) => {
@@ -909,8 +896,8 @@ export const Markdown = memo(function Markdown({
 					{doc && <FrontmatterFields fields={doc.fields} />}
 					<RelativeUrlContext.Provider value={relativeTo ?? null}>
 						<MentionContext.Provider value={mentions ?? null}>
-							<MarkdownRenderContext.Provider value={renderCtx}>
-								<EmbedContext.Provider value={embeds}>
+							<StreamingContext.Provider value={streaming}>
+								<EmbedContext.Provider value={embeds ?? null}>
 									{chunks.map((chunk, idx) => (
 										<MemoMarkdownChunk
 											// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
@@ -918,12 +905,14 @@ export const Markdown = memo(function Markdown({
 											source={chunk}
 											remarkPlugins={remarkPlugins}
 											rehypePlugins={rehypePlugins}
-											urlTransform={hasEmbeds ? embedUrlTransform : undefined}
+											urlTransform={
+												hasEmbeds ? embedUrlTransform : chatUrlTransform
+											}
 											live={streaming && idx === chunks.length - 1}
 										/>
 									))}
 								</EmbedContext.Provider>
-							</MarkdownRenderContext.Provider>
+							</StreamingContext.Provider>
 						</MentionContext.Provider>
 					</RelativeUrlContext.Provider>
 					{lightbox && (

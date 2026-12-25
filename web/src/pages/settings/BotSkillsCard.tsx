@@ -19,7 +19,6 @@ import {
 	EmptyPanel,
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
-import { escapeAngles } from "../../components/transcript/NoticeLine";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -190,7 +189,7 @@ function SkillDialog({
 						<p className="text-muted text-sm">{t("botSkills.tombstone")}</p>
 					) : (
 						<div className="rounded-[14px] bg-inset px-3.5 py-2.5">
-							<Markdown text={escapeAngles(d.content)} images={false} />
+							<Markdown text={d.content} />
 						</div>
 					)}
 				</div>

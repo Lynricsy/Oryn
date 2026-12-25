@@ -1,9 +1,10 @@
 /**
- * 整轮折叠（T01）：已结束的回合把过程（思考、工具卡、中途说明）收成回合头下的一行，只留最后的答复；
+ * 整轮折叠（T01）：已结束的回合把过程（思考、工具卡、中途说明）收成回合头下的一行，只留说完的答复；
  * 进行中的回合只展开最近几行，更早的过程收进同一行。纯函数：只看显示行，不读 store。
  *
  * 不随折叠收起的内容：用户消息与回合外的行（提示、分隔、自定义消息……本来就不是 agent 行）、视图（render_ui /
- * render_html）、提问表单（ask）、生成的图片（generate_image 与助手消息里的图片块）、出错 / 中止提示、回合用量脚注。
+ * render_html）、提问表单（ask）、生成的图片与录屏（generate_image、`media-work.ts` 与助手消息里的图片块）、没恢复的出错 /
+ * 中止提示、回合用量脚注。后台任务结束会在同一回合里再唤醒 agent，所以一个回合可以有几段说完的答复，每段都留着。
  * 失败、待确认、后台任务的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
@@ -66,10 +67,26 @@ export interface TurnFold {
 	endedAt?: number;
 }
 
-function keepBlock(b: unknown): boolean {
-	if (!isRecord(b)) return false;
-	if (b.type === "image") return true;
-	return b.type === "toolCall" && keepTool(String(b.name));
+/** 说完的一段：不是为了调用工具而停下。被断开、截断或中止的正文也是主人正在读的答复。 */
+const ANSWER_STOPS: Readonly<Record<string, true>> = {
+	stop: true,
+	length: true,
+	error: true,
+	aborted: true,
+};
+
+function isAnswer(message: JsonRecord): boolean {
+	return (
+		Object.hasOwn(ANSWER_STOPS, String(message.stopReason)) && hasText(message)
+	);
+}
+
+/** 折叠时要另外看结果才知道的事（由 Transcript 给出）。 */
+export interface FoldHints {
+	/** 这次调用的结果是成果（见 `media-work.ts`）：卡片不收 */
+	isWork?(call: FoldCall): boolean;
+	/** 已自动恢复的失败（见 `retry-errors.ts`）：提示算过程，随折叠收起 */
+	recovered?: ReadonlySet<number>;
 }
 
 function hasText(message: JsonRecord): boolean {
@@ -85,15 +102,39 @@ function hasText(message: JsonRecord): boolean {
 	);
 }
 
-/** 收起时的消息：只留保留块；结果对同一消息对象稳定（行的 memo 不被打破）。 */
+/** 收起时的消息：只留保留块；结果对同一消息对象稳定（行的 memo 不被打破），保留的块变多或失败恢复了才换。 */
 const trimCache = new WeakMap<JsonRecord, JsonRecord>();
-function trimMessage(message: JsonRecord): JsonRecord {
+function trimMessage(
+	message: JsonRecord,
+	recovered: boolean,
+	keepCall: (call: FoldCall) => boolean,
+): JsonRecord {
+	const content = (
+		Array.isArray(message.content) ? message.content : []
+	).filter(
+		(b) =>
+			isRecord(b) &&
+			(b.type === "image" || (b.type === "toolCall" && keepCall(callOf(b)))),
+	);
+	const stopReason = recovered ? undefined : message.stopReason;
 	const hit = trimCache.get(message);
-	if (hit) return hit;
-	const content = Array.isArray(message.content) ? message.content : [];
-	const out = { ...message, content: content.filter(keepBlock) };
+	if (
+		hit &&
+		hit.stopReason === stopReason &&
+		(hit.content as unknown[]).length === content.length
+	)
+		return hit;
+	const out = { ...message, content, stopReason };
 	trimCache.set(message, out);
 	return out;
+}
+
+function callOf(b: JsonRecord): FoldCall {
+	return {
+		id: typeof b.id === "string" ? b.id : "",
+		name: typeof b.name === "string" ? b.name : "tool",
+		args: b.arguments,
+	};
 }
 
 function stamp(v: unknown): number | undefined {
@@ -118,7 +159,10 @@ export function foldTurns(
 	starts: ReadonlySet<number>,
 	liveStart: number | undefined,
 	rowKey: (row: BubbleRow) => string,
+	{ isWork, recovered }: FoldHints = {},
 ): TurnFold[] {
+	const keepCall = (call: FoldCall) =>
+		keepTool(call.name) || isWork?.(call) === true;
 	const order = [...starts].sort((a, b) => a - b);
 	const folds: TurnFold[] = [];
 	order.forEach((start, k) => {
@@ -134,35 +178,44 @@ export function foldTurns(
 			else if (row.kind === "message" && Array.isArray(row.message.content))
 				for (const b of row.message.content)
 					if (isRecord(b) && b.type === "toolCall" && typeof b.id === "string")
-						calls.push({
-							id: b.id,
-							name: typeof b.name === "string" ? b.name : "tool",
-							args: b.arguments,
-						});
+						calls.push(callOf(b));
 		}
 		if (calls.length === 0) return;
 		const live = start === liveStart;
 		const last = agent[agent.length - 1] as number;
 		const tail = rows[last];
-		// 进行中：最近几行保持展开；已结束：最后一条带正文的助手消息是答复，保持原样
-		const folded = live
-			? agent.slice(0, Math.max(0, agent.length - LIVE_TAIL_ROWS))
-			: tail?.kind === "message" && hasText(tail.message)
-				? agent.slice(0, -1)
-				: agent;
+		// 进行中：最近几行保持展开；已结束：最后一条带正文的助手消息是答复。说完的答复不论在哪都保持原样
+		const folded = (
+			live
+				? agent.slice(0, Math.max(0, agent.length - LIVE_TAIL_ROWS))
+				: tail?.kind === "message" && hasText(tail.message)
+					? agent.slice(0, -1)
+					: agent
+		).filter((i) => {
+			const row = rows[i];
+			return row?.kind !== "message" || !isAnswer(row.message);
+		});
 		if (folded.length === 0) return;
 		const hidden: number[] = [];
 		const trimmed = new Map<number, JsonRecord>();
 		for (const i of folded) {
 			const row = rows[i];
 			if (row?.kind === "tool") {
-				if (!keepTool(row.toolName) && i !== start) hidden.push(i);
+				if (
+					!keepCall({ id: row.toolCallId, name: row.toolName }) &&
+					i !== start
+				)
+					hidden.push(i);
 				continue;
 			}
 			if (row?.kind !== "message") continue;
-			const message = trimMessage(row.message);
-			const stop = row.message.stopReason;
-			// 回合首行要承载折叠行；末行带用量脚注；出错 / 中止的提示不收
+			const message = trimMessage(
+				row.message,
+				recovered?.has(i) === true,
+				keepCall,
+			);
+			const stop = message.stopReason;
+			// 回合首行要承载折叠行；末行带用量脚注；没恢复的出错 / 中止的提示不收
 			const shell =
 				i === start || i === last || stop === "error" || stop === "aborted";
 			if (shell || (message.content as unknown[]).length > 0)

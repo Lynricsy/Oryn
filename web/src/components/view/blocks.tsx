@@ -104,7 +104,7 @@ export function HeadingView({ block }: { block: HeadingBlock }): ReactNode {
 	return <h5 className={cls}>{block.text}</h5>;
 }
 
-/** Markdown 正文：不加载图片（显示成链接），不渲染内嵌 HTML。 */
+/** Markdown 正文：图片照常显示，不渲染内嵌 HTML（尖括号按字面显示）。 */
 export function TextView({
 	block,
 	streaming,
@@ -114,7 +114,7 @@ export function TextView({
 }): ReactNode {
 	return (
 		<div className={`view-md ${block.muted ? "text-muted" : "text-fg"}`}>
-			<Markdown text={block.text} streaming={streaming} images={false} />
+			<Markdown text={block.text} streaming={streaming} />
 		</div>
 	);
 }

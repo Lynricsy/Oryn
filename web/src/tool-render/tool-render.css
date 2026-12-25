@@ -2217,12 +2217,30 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 }
 
 .tv-img {
-	max-height: 180px;
+	max-height: 320px;
 	max-width: 100%;
 	border-radius: var(--r-sm, 6px);
 	border: 1px solid var(--tv-border);
 	cursor: zoom-in;
 	background: var(--tv-inset);
+}
+
+/* 整轮折叠行下的小图：一行，多了横向滚动 */
+.tv-imgs--thumbs {
+	flex-wrap: nowrap;
+	overflow-x: auto;
+}
+
+.tv-imgs--thumbs > * {
+	flex: none;
+}
+
+.tv-imgs--thumbs .tv-img {
+	height: 64px;
+	min-width: 48px;
+	max-width: 160px;
+	object-fit: cover;
+	object-position: top;
 }
 
 /* ---- markdown-ish prose (plain text bodies) ---- */
@@ -2243,6 +2261,13 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	padding: 0;
 	border-radius: 0;
 	background: none;
+}
+
+/* 展开的长输出在内部滚动：收起按钮留在视口里，不把后面的对话推到几十屏之外 */
+.tv-out[data-expanded] > .tv-pre,
+.tv-mdblock-clip[data-expanded] {
+	max-height: 60vh;
+	overflow-y: auto;
 }
 
 /* diff 的增删底色铺到井的左右边缘；横向滚动时每行至少和最长行一样宽，底色不会断在半截 */
@@ -5641,7 +5666,6 @@ button.tv-term-row:hover {
 }
 
 .tv-br-view .tv-img {
-	max-height: 320px;
 	border: 0;
 	border-radius: var(--r-xs, 4px);
 }
@@ -5820,11 +5844,6 @@ button.tv-term-row:hover {
 
 .tv-gi-gallery .tv-imgs {
 	gap: 8px;
-}
-
-.tv-gi-gallery .tv-img {
-	max-height: 320px;
-	border-radius: var(--r-sm, 6px);
 }
 
 .tv-gi-note,
