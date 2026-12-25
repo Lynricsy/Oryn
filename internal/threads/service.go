@@ -518,6 +518,13 @@ type thread struct {
 	// unsynced 为真表示运行 / 静止标志可能与 agent 实际状态不符（控制面重启时线程正忙、agent 流丢帧、agent 退出后待重启）：
 	// 直到下一次 get_state 应答恢复 working / settled 之前，线程不算静止（不得冻结）。
 	unsynced bool
+	// began 为真表示 live.working 对应的回合真的开始了（见到 agent_start），而不只是消息刚写给 agent：没开始的由发送那一边处理，
+	// 不当作被打断的回合续跑。
+	began bool
+	// wasBusy 为真表示控制面重启前线程正忙，还没见到它的 agent 进程是原来那个（ready）还是重新起的（见 turnCutLocked）。
+	wasBusy bool
+	// resettle 为真表示 settled 是被一条没有开始回合的 prompt 清掉的：下一次 get_state 说静止就恢复（见 resettleLocked）。
+	resettle bool
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
@@ -893,11 +900,11 @@ func newThread(row db.Thread) *thread {
 		// 重启前回合正在进行：agent_start 已在重启前送达、不会重放。先按库里的状态保持 working，
 		// 重连后的 get_state（isStreaming / isSettled）给出权威值（CP10）。
 		t.live.SetWorking(true)
-		t.settled, t.unsynced = false, true
+		t.settled, t.unsynced, t.wasBusy = false, true, true
 		loseSourceLocked(t)
 	case StateAwaitingInput:
 		// 待答 UI 由 orbd 在新 agent 流上重放；在 get_state 之前同样不算静止
-		t.settled, t.unsynced = false, true
+		t.settled, t.unsynced, t.wasBusy = false, true, true
 		loseSourceLocked(t)
 	}
 	if op := parseForkOp(row.ForkOp); op != nil {
@@ -1484,6 +1491,10 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			// 查库之后线程换了 orb：旧 orb 的事件与它无关；反过来，新 orb 的由 rebound 接着启动
 			t.mu.Unlock()
 			continue
+		}
+		if (state == orbStateStopped || state == orbStateFailed || state == orbStateDeleted) && !orbs.IsRunner(o) {
+			// runner 离线也记作 stopped，但它的进程还在跑，重连后接着用
+			s.endLostProcLocked(t, state)
 		}
 		if orbGoingDown(state) && state != orbStateFailed && state != orbStateDeleted {
 			s.recheckResumedLocked(ctx, t)

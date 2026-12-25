@@ -8,7 +8,7 @@
  * 归档旁有「归档为已交付」（Space 进度图的 Shipped）。
  */
 import type { TFunction } from "i18next";
-import { memo, type ReactNode, useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useBoxOfOrb } from "../../api/box-queries";
@@ -34,6 +34,7 @@ import {
 } from "../../lib/thread-color";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard, withTitleCard } from "../../lib/title";
+import { useRenderAt } from "../../lib/use-render-at";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
 import { openShellDialog } from "../../state/shell-dialog";
@@ -69,6 +70,24 @@ export function useOrbOf(threadId: string): Orb | undefined {
 	return fromIndex ?? fromThread;
 }
 
+/** 与环境的连接断开多久之后不再显示「就绪」：短于它的抖动自己会好，不闪一下。 */
+const LINK_LOST_MS = 5_000;
+
+/**
+ * 显示状态用的 orb：记作就绪、连接却断着的（`linkDownAt`）显示成「连接中」——它可能正在重连，也可能机器已经没了、正等着
+ * 重新拉起，此刻都用不了。只用于显示，操作与查询仍看 `useOrbOf`。
+ */
+export function useShownOrb(orb: Orb | undefined): Orb | undefined {
+	const at = orb?.state === "ready" ? orb.linkDownAt : undefined;
+	const lostAt = at === undefined ? undefined : at + LINK_LOST_MS;
+	useRenderAt(lostAt);
+	const lost = lostAt !== undefined && lostAt <= Date.now();
+	return useMemo(
+		() => (orb && lost ? { ...orb, state: "connecting" } : orb),
+		[orb, lost],
+	);
+}
+
 /**
  * orb 的状态文案：orb 本身就绪、但最近一次 setup / resume 失败时报环境失败（`failed`），与托盘里的提示条一致；
  * 其它状态（冻结、停机、唤醒、恢复、失败等）照实呈现生命周期，历史失败不覆盖。
@@ -96,8 +115,10 @@ export function orbStatus(
 }
 
 /** orb 状态胶囊：状态珠 + 状态文字（页头窄时只留状态珠）；点击打开信息面板。环境失败时是错误色圆点 + 文案。 */
-function OrbChip({ orb, working }: { orb: Orb; working: boolean }): ReactNode {
+function OrbChip(props: { orb: Orb; working: boolean }): ReactNode {
 	const { t } = useTranslation();
+	const orb = useShownOrb(props.orb) ?? props.orb;
+	const { working } = props;
 	const { failed: failedRun, label: state } = orbStatus(orb, t);
 	return (
 		<button
