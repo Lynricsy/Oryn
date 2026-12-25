@@ -119,6 +119,18 @@ describe("桌面壳的下载状态", () => {
 		});
 	});
 
+	it("引擎断线后从头重下：进度回退，速度重新起算而不是负数", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		progress(0, 2 * MB, 4, 8 * MB);
+		progress(0, 0, 1, 8 * MB);
+		expect(toasts()[0]?.progress?.detail).toBe("0% · 0 B / 8.0 MB");
+		progress(MB, MB, 1, 8 * MB);
+		expect(toasts()[0]?.progress?.detail).toBe(
+			"12% · 1.0 MB / 8.0 MB · 2.0 MB/s",
+		);
+	});
+
 	it("服务器没给总大小：只有已下载大小与速度，不编百分比", () => {
 		off = installDownloadNotice(window);
 		shell({ id: 1, state: "started", name: "big.zip" });

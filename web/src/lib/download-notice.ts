@@ -87,6 +87,8 @@ export function installDownloadNotice(win: Window): () => void {
 			d.url = null;
 		}
 		const at = performance.now();
+		// 引擎断线后从头重下：速度重新起算
+		if (received < (d.samples.at(-1)?.received ?? 0)) d.samples = [];
 		d.samples.push({ at, received });
 		// 留一个窗口外的样本作起点
 		while (d.samples[1] && at - d.samples[1].at >= SPEED_WINDOW_MS)
