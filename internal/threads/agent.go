@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
@@ -485,6 +486,9 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	params.Memory = mem
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
+	if s.turnCutLocked(ctx, t) {
+		params.Interrupted = new(true)
+	}
 	if prof != nil {
 		t.startVariant, t.startVariantSet = prof.Variant, true
 		profile := apigen.AgentProfileCoordinator
@@ -805,12 +809,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	}
 	switch p.Status {
 	case "starting":
-		if t.procReady {
-			// 旧进程就绪过却没报 exited 就换了新进程（orbd 硬重启：SIGKILL 不经监督器，新 orbd 也不补报旧进程的终态）：
-			// 旧进程的应答与 prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
-			s.endProcLocked(t, "agent_exited")
-			t.unsynced = true
-		}
+		s.procReplacedLocked(ctx, t)
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
 	case "ready":
@@ -900,7 +899,7 @@ func initFailure(tail *string) string {
 // 忘掉它的进程代（rxProc）：新进程的 ready 可能先于它的 agent 流到达（ctl 与 agent 流是两条通道），下一条流的
 // 进程代不同时不能再当作「旧进程没报 exited 就换了代」结算一次。调用方持有 t.mu。
 func (s *Service) endProcLocked(t *thread, reason string) {
-	t.procReady = false
+	t.procReady, t.wasBusy = false, false
 	t.rxProc = ""
 	s.orphanSentLocked(context.Background(), t)
 	s.failPendingLocked(t, agentExitedReason, false)
@@ -1299,10 +1298,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		t.rxSeq.Store(0)
 	}
 	if t.rxProc != "" && t.rxProc != h.Proc && t.procReady {
-		// 旧进程就绪过却没报 exited 就换了进程代（同 onAgentStatus 的 starting 分支）：旧进程的应答与
-		// prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
-		s.endProcLocked(t, "agent_exited")
-		t.unsynced = true
+		s.procReplacedLocked(ctx, t) // 新流先于 starting 到达
 		if t.agentStatus == apigen.AgentStatusReady {
 			s.setAgentStatusLocked(t, apigen.AgentStatusStarting) // 那是旧进程的就绪
 		}
@@ -1463,6 +1459,7 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 }
 
 func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []byte) {
+	line = transcript.WithoutTrace(line)
 	env, err := omprpc.ParseEnvelope(line)
 	if err != nil {
 		return
@@ -1506,7 +1503,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
 	case "agent_start":
-		t.settled = false
+		t.settled, t.resettle, t.began = false, false, true
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
 		t.advisorTurnStartLocked()
@@ -1700,11 +1697,13 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			s.abandonTurnLocked(t)
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 			answerInputLocked(t, env.ID, false)
+			s.resettleLocked(t, env)
 		}
 	case "resume":
 		if !r.Success {
 			t.live.working = false
 			s.abandonTurnLocked(t)
+			s.resettleLocked(t, env)
 		}
 	case "oryn_cancel_job":
 		// 取消在 Core 里同步生效（任务立即不再计入 hasPendingAsyncWork）。随后的 session_settled 通常会复位 pendingAsync；
@@ -1897,8 +1896,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	case "prompt", "abort_and_prompt", "resume":
 		s.beginTurnLocked(t, frame, first)
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
-		t.live.working = true
-		t.settled = false
+		if !t.live.working {
+			t.live.working, t.began = true, false
+		}
+		t.settled, t.resettle = false, false
 		t.quiet = false
 	}
 }
@@ -2031,10 +2032,13 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		if t.unsynced {
 			// 重新同步（重启 / gap / agent 重启）后的第一份快照：以它恢复 working 与 settled（CP10）
-			if rs.IsStreaming != nil {
+			// 查询之后已经写出了新的 prompt（崩溃续跑、排队的消息）：它马上开始回合，不在中途闪成空闲
+			flying := t.promptInFlightLocked()
+			if rs.IsStreaming != nil && (*rs.IsStreaming || !flying) {
 				t.live.SetWorking(*rs.IsStreaming)
+				t.began = *rs.IsStreaming
 			}
-			if rs.IsSettled != nil {
+			if rs.IsSettled != nil && !(*rs.IsSettled && flying) {
 				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
 					s.dropSentLocked(context.Background(), t)
 				}
@@ -2047,9 +2051,37 @@ func (s *Service) refreshStateLocked(t *thread) {
 				// 断连期间回合已结束、帧已丢：仍在跟踪的投递得不到 prompt_result（规则 7）
 				s.endAllTurnsLocked(t, TurnUnknown, "")
 			}
+		} else if t.resettle && rs.IsSettled != nil && *rs.IsSettled {
+			t.settled, t.resettle = true, false
+			s.dropSentLocked(context.Background(), t)
+			defer s.reloadPluginsLocked(t)
 		}
 		s.syncModelLocked(t, data)
 	}})
+}
+
+// resettleLocked 在 prompt / resume 没有开始回合（被拒，或是 /context 这类本地命令）时调用：下发时清了 settled，而 Core 对它们不发
+// session_settled，不恢复的话 orb 永不冻结。是否静止问 Core（可能还有后台任务在跑）；还有别的消息在途时由它们的结局决定，进程已退出的
+// 由下一个进程的 get_state 决定。调用方持有 t.mu。
+func (s *Service) resettleLocked(t *thread, env omprpc.Envelope) {
+	if t.settled || t.unsynced || undelivered(env) {
+		return
+	}
+	if t.promptInFlightLocked() {
+		return
+	}
+	t.resettle = true
+	s.refreshStateLocked(t)
+}
+
+// promptInFlightLocked 报告有没有已写给 agent、还没应答的消息命令。调用方持有 t.mu。
+func (t *thread) promptInFlightLocked() bool {
+	for _, p := range t.pending {
+		if p.sent && (messageCommands[p.cmdType] || p.cmdType == "resume") {
+			return true
+		}
+	}
+	return false
 }
 
 // stateRefreshPendingLocked 报告是否有内部刷新 state 的 get_state 在途：期间缓存的 state 已过时（例如 todo 工具刚改了清单），
@@ -2627,7 +2659,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 		return err
 	}
 	trackSendLocked(t, p, send)
-	if err := s.startDeliveryLocked(t, frame, ids, p, false, false, s.cfg.CallTimeout); err != nil {
+	if err := s.startDeliveryLocked(t, frame, ids, p, false, false, s.cfg.ProvisionTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -3059,7 +3091,10 @@ func (s *Service) wake(threadID, orbID string) {
 		s.abortReclaim(ctx, orbID) // M39：维护期间的唤醒取消回收（命令入口已同步取消过一次，这里兜住其余入口）
 		if s.orbState(orbID) == orbStateReady {
 			s.startAgent(ctx, threadID)
-			return
+			if _, up := s.orbs.Ctl(orbID); up {
+				return
+			}
+			// 断了线：可能连不回来了，让 orbs 过一会儿重新拉起
 		}
 		if err := s.orbs.Wake(ctx, orbID); errors.Is(err, orbs.ErrRunnerOffline) {
 			// runner 离线：命令留在队列里，runner 重新接入（→ ready）时由 orb 事件触发启动并按序下发
@@ -3126,7 +3161,9 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	s.touchUser(orbID)
 	if s.orbState(orbID) == orbStateReady {
 		s.scheduleStart(threadID)
-		return nil
+		if _, up := s.orbs.Ctl(orbID); up {
+			return nil
+		}
 	}
 	if err := s.orbs.Wake(ctx, orbID); errors.Is(err, orbs.ErrRunnerOffline) {
 		return errf(CodeRunnerOffline, "runner is offline; messages will be delivered when it reconnects")

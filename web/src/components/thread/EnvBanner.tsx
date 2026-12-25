@@ -36,6 +36,7 @@ import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
 } from "../../lib/setup-diagnosis";
+import { useRenderAt } from "../../lib/use-render-at";
 import { restoreFailLabel } from "../../lib/workspace-archive";
 import {
 	createThread,
@@ -64,18 +65,6 @@ import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useKeptOrbs } from "./kept-orbs";
 import { useOrbOf } from "./ThreadHeader";
-
-/** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
-function useRenderAt(at: number | undefined) {
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (at === undefined) return;
-		const delay = at - Date.now();
-		if (delay <= 0 || delay > 2 ** 31 - 1) return;
-		const id = setTimeout(() => tick((n) => n + 1), delay);
-		return () => clearTimeout(id);
-	}, [at]);
-}
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
 function useProjectOf(threadId: string) {

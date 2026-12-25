@@ -65,6 +65,7 @@ import {
 	shortPath,
 	threadHue,
 	useOrbOf,
+	useShownOrb,
 	useThreadActions,
 	useThreadProject,
 	useThreadSpace,
@@ -105,7 +106,7 @@ export function CompactThreadHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	const navigate = useNavigate();
 	// box 线程（M23）：拿到 box 之后环境写成 `<box> · <app 或 机器>`；之前保持 orb 的文案与图标
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
