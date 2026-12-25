@@ -36,6 +36,7 @@ import {
 	GroupList,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { confirmAction } from "../../../../lib/confirm";
 import { formatRelative } from "../../../../lib/format";
 import { parseTitleCard } from "../../../../lib/title";
 import { MemoryError } from "./errors";
@@ -281,6 +282,15 @@ function ExclusionRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
+	const kind = e.targetId.startsWith("forgotten:") ? "forgotten" : e.kind;
+	const remove = async (): Promise<void> => {
+		const ok = await confirmAction({
+			title: t(`memoryPage.owner.exclusions.removeTitle.${kind}`),
+			body: t(`memoryPage.owner.exclusions.removeBody.${kind}`),
+			action: t("memoryPage.owner.exclusions.remove"),
+		});
+		if (ok) del.mutate({ kind: e.kind, targetId: e.targetId });
+	};
 	const name =
 		e.kind === "thread" && e.name
 			? parseTitleCard(e.name).text || t("thread.untitled")
@@ -298,11 +308,7 @@ function ExclusionRow({
 			}
 			meta={
 				<>
-					<span>
-						{t(
-							`memoryPage.owner.exclusions.kind.${e.targetId.startsWith("forgotten:") ? "forgotten" : e.kind}`,
-						)}
-					</span>
+					<span>{t(`memoryPage.owner.exclusions.kind.${kind}`)}</span>
 					<span aria-hidden className="text-faint">
 						·
 					</span>
@@ -314,7 +320,7 @@ function ExclusionRow({
 					size="sm"
 					variant="ghost"
 					disabled={del.isPending}
-					onClick={() => del.mutate({ kind: e.kind, targetId: e.targetId })}
+					onClick={() => void remove()}
 				>
 					{t("memoryPage.owner.exclusions.remove")}
 				</Button>

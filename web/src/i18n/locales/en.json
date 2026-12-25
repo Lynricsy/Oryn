@@ -3647,7 +3647,7 @@
 			"forget": "Forget in memory",
 			"forgetConfirm": "Forget and stop recording",
 			"forgetTitle": "Forget this thread in memory?",
-			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
+			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
 			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Global assistant → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
@@ -3947,11 +3947,21 @@
 				"pickProject": "Pick a project…",
 				"excludeProject": "Exclude project",
 				"kind": {
-					"thread": "Conversation",
+					"thread": "Not in assistant memory",
 					"forgotten": "Forgotten in memory",
 					"project": "Project"
 				},
-				"remove": "Remove exclusion"
+				"remove": "Remove exclusion",
+				"removeTitle": {
+					"thread": "Remove “Not in assistant memory”?",
+					"forgotten": "Remove “Forgotten in memory”?",
+					"project": "Remove this project's exclusion?"
+				},
+				"removeBody": {
+					"thread": "Restores assistant memory only: it's written again when there is new content. If this thread is also listed as “Forgotten in memory”, neither memory is written.",
+					"forgotten": "Restores project memory: the whole earlier conversation is written again (a running agent starts writing after a restart). Assistant memory is restored too, unless this thread is also listed as “Not in assistant memory”. This applies to this thread only: remove its forks separately.",
+					"project": "Restores assistant memory only: this project's threads are written again when there is new content."
+				}
 			},
 			"explicit": {
 				"title": "Explicit memories",

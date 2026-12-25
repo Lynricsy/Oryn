@@ -233,6 +233,11 @@ export class MockOwnerMemory {
 			targetId: M9_IDS.spaceIdle,
 			createdAt: NOW - 3 * DAY,
 		},
+		{
+			kind: "thread",
+			targetId: `forgotten:${M9_IDS.spaceIdle}`,
+			createdAt: NOW - 2 * DAY,
+		},
 	];
 	private readonly explicit: Explicit[] = [
 		{
@@ -617,7 +622,7 @@ export class MockOwnerMemory {
 					const name =
 						e.kind === "project"
 							? this.deps.projectName(e.targetId)
-							: this.deps.thread(e.targetId)?.title;
+							: this.deps.thread(e.targetId.replace(/^forgotten:/, ""))?.title;
 					return { ...e, ...(name ? { name } : {}) };
 				}),
 			});

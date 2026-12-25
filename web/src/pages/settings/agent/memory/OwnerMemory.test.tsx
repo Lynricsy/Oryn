@@ -14,13 +14,14 @@ import {
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfirmHost } from "../../../../components/ui/ConfirmHost";
 import i18n from "../../../../i18n";
 import { MAIN_THREAD } from "../../../../mock/fixtures";
 import { MockServer } from "../../../../mock/server";
 import { OwnerExplicitCard } from "./OwnerExplicitCard";
 import { OwnerFactsCard } from "./OwnerFactsCard";
 import { OwnerMemorySection } from "./OwnerMemorySection";
-import { OwnerSourcesCard } from "./OwnerSourcesCard";
+import { OwnerExclusionsCard, OwnerSourcesCard } from "./OwnerSourcesCard";
 
 const T = (k: string, o?: Record<string, unknown>): string =>
 	String(i18n.t(k as "common.copy", { ...o }));
@@ -425,5 +426,54 @@ describe("OwnerExplicitCard", () => {
 		expect(
 			screen.queryByText(T("memoryPage.owner.explicit.pending")),
 		).toBeNull();
+	});
+});
+
+describe("OwnerExclusionsCard", () => {
+	it("「忘掉」与「不进助手记忆」各列一条；取消前写明恢复哪一种，只取消那一条", async () => {
+		const { container } = mount(
+			<>
+				<OwnerExclusionsCard />
+				<ConfirmHost />
+			</>,
+		);
+		const rows = () => [
+			...container.querySelectorAll<HTMLElement>("[data-exclusion]"),
+		];
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		const buttons = screen.getAllByRole("button", {
+			name: T("memoryPage.owner.exclusions.remove"),
+		});
+		const at = rows().findIndex((r) =>
+			r.dataset.exclusion?.startsWith("thread:forgotten:"),
+		);
+		expect(rows()[at]?.textContent).toBe(rows()[1 - at]?.textContent);
+		for (const kind of ["thread", "forgotten"])
+			expect(
+				screen.getByText(T(`memoryPage.owner.exclusions.kind.${kind}`)),
+			).toBeInTheDocument();
+
+		fireEvent.click(buttons[at] as HTMLElement);
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent(
+			T("memoryPage.owner.exclusions.removeBody.forgotten"),
+		);
+		expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+		fireEvent.click(
+			within(dialog).getByRole("button", {
+				name: T("memoryPage.owner.exclusions.remove"),
+			}),
+		);
+		await waitFor(() => expect(rows()).toHaveLength(1));
+		expect(rows()[0]?.dataset.exclusion).not.toContain("forgotten:");
+		expect(
+			requests
+				.filter((r) => r.method === "DELETE")
+				.map((r) => decodeURIComponent(r.path)),
+		).toEqual([
+			expect.stringMatching(
+				/^\/api\/v1\/owner-memory\/exclusions\/thread\/forgotten:/,
+			),
+		]);
 	});
 });
