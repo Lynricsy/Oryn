@@ -332,7 +332,7 @@ function RuntimeGroup({ status }: { status: AntigravityStatus }): ReactNode {
 							<StatusText tone={yesNo(sandbox.restrictConnect)}>
 								{t("antigravity.sandbox.restrictConnect")}
 							</StatusText>
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								Landlock ABI {sandbox.landlockAbi}
 							</span>
 						</div>
@@ -853,7 +853,7 @@ function OptionsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 				<RuleEditor saved={s.cloakRules} />
 			</GroupPanel>
 			{s.builtinRules.length > 0 && (
-				<details className="glass-static rounded-[22px] px-4 py-3">
+				<details className="glass-static rounded-lg px-4 py-3">
 					<summary className="cursor-pointer font-[550] text-[13px] text-fg">
 						{t("antigravity.rules.builtin", { n: s.builtinRules.length })}
 					</summary>

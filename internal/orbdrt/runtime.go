@@ -1367,7 +1367,7 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.fsMove(reqCtx, p.From, p.To)
+		return r.fsMove(reqCtx, p)
 	case string(apigen.MethodSwapProbe):
 		if r.runner != nil {
 			return nil, ctlErr(CodeNotSupported, "swap.probe is not available on a runner")

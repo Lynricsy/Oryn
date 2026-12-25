@@ -90,7 +90,7 @@ export function BudgetGroup(): ReactNode {
 				<>
 					<Link
 						to="/stats/usage"
-						className="text-[12.5px] text-accent-ink underline-offset-2 hover:underline"
+						className="text-xs/normal text-accent-ink underline-offset-2 hover:underline"
 					>
 						{t("notifySettings.budget.viewUsage")}
 					</Link>
@@ -158,6 +158,16 @@ export function BudgetGroup(): ReactNode {
 	);
 }
 
+/** 浏览器认得的 IANA 时区名。 */
+function isTimeZone(name: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en", { timeZone: name });
+		return name !== "";
+	} catch {
+		return false;
+	}
+}
+
 /** 编辑上限、预警线与时区；告警开关留在行尾，这里原样带上。 */
 function BudgetDialog({
 	budget: b,
@@ -189,14 +199,9 @@ function BudgetDialog({
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
 	const w = Number(warn);
-	const valid =
-		d !== null &&
-		m !== null &&
-		warn.trim() !== "" &&
-		Number.isInteger(w) &&
-		w >= 0 &&
-		w <= 99 &&
-		tz.trim() !== "";
+	const warnOk = warn.trim() !== "" && Number.isInteger(w) && w >= 0 && w <= 99;
+	const tzOk = isTimeZone(tz.trim());
+	const valid = d !== null && m !== null && warnOk && tzOk;
 	const submit = () => {
 		if (!valid || save.isPending) return;
 		save.mutate(
@@ -246,6 +251,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.limit.dayUsd")}
 						optional={t("notifySettings.budget.optional")}
+						error={d === null && t("notifySettings.budget.invalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -260,6 +266,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.limit.monthUsd")}
 						optional={t("notifySettings.budget.optional")}
+						error={m === null && t("notifySettings.budget.invalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -274,6 +281,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.warnPctField")}
 						aside={t("notifySettings.budget.warnZero")}
+						error={!warnOk && t("notifySettings.budget.warnInvalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -287,6 +295,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.timezone")}
 						aside={t("notifySettings.budget.timezoneField")}
+						error={!tzOk && t("notifySettings.budget.timezoneInvalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -297,11 +306,6 @@ function BudgetDialog({
 						)}
 					</FormField>
 				</div>
-				{(d === null || m === null) && (
-					<p className="text-err text-xs">
-						{t("notifySettings.budget.invalid")}
-					</p>
-				)}
 				<ErrorText error={save.error} />
 			</form>
 		</Dialog>

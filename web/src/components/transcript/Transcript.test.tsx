@@ -590,6 +590,68 @@ describe("narration 思考块按正文呈现", () => {
 			"构建还在跑，我等它结束。\n\n构建通过。",
 		);
 	});
+
+	describe("Core 没带标记时按签名识别", () => {
+		/** 仿真实签名的明文头：外层 `{1: 4, 2: 信封}`，信封 `{1: 头, 2: 密文}`，头的字段 8 是块类型。 */
+		const signature = (kind: string) => {
+			const varint = (n: number) => [(n & 0x7f) | 0x80, n >> 7];
+			const header = [0x08, 0x24, 0x18, 0x02, 0x38, 0x01, 0x42, kind.length];
+			for (const c of kind) header.push(c.charCodeAt(0));
+			const envelope = [0x0a, header.length, ...header, 0x12, ...varint(9000)];
+			for (let i = 0; i < 9000; i++) envelope.push(0xab);
+			return btoa(
+				String.fromCharCode(
+					0x08,
+					0x04,
+					0x12,
+					...varint(envelope.length),
+					...envelope,
+				),
+			);
+		};
+		const block = (thinkingSignature: unknown, extra = {}) => ({
+			type: "thinking",
+			thinking: "已渲染 4653 帧。",
+			thinkingSignature,
+			...extra,
+		});
+
+		it("签名写明 narration 的块渲染为正文，并算进复制文本", () => {
+			const content = [
+				{
+					type: "thinking",
+					thinking: "先看进度",
+					thinkingSignature: signature("thinking"),
+				},
+				block(signature("narration")),
+			];
+			render(
+				<TranscriptContext.Provider value={ctx}>
+					<MessageView message={{ role: "assistant", content }} live={false} />
+				</TranscriptContext.Provider>,
+			);
+			expect(screen.getAllByRole("button", { name: /思考/ })).toHaveLength(1);
+			expect(screen.getByText("已渲染 4653 帧。")).toBeTruthy();
+			expect(textOfContent(content)).toBe("已渲染 4653 帧。");
+		});
+
+		it.each([
+			["推理签名", block(signature("thinking"))],
+			["前缀相同的别种类型", block(signature("narration_v2"))],
+			["截断的签名", block(signature("narration").slice(0, 20))],
+			// 前 32 个字符解出 24 字节，类型字段声明 12 字节，只剩 `narration` 这 9 字节
+			[
+				"恰好截成 narration 的别种类型",
+				block(signature("narration_v2").slice(0, 32)),
+			],
+			["OpenAI 的 JSON 签名", block('{"type":"reasoning","id":"narration"}')],
+			["没有签名", block(undefined)],
+			["进度更新", block(signature("narration"), { progressUpdate: true })],
+			["短标题", block(signature("narration"), { titles: true })],
+		])("%s 不当作正文", (_name, b) => {
+			expect(textOfContent([b])).toBe("");
+		});
+	});
 });
 
 describe("MessageView 回合脚注与消息菜单", () => {
@@ -1467,11 +1529,12 @@ describe("贴底跟随", () => {
 		const later = base.map((it) =>
 			it.kind === "message" ? msg(it.seq + 10, it.message) : it,
 		);
-		const load = { resolve: () => {} };
+		const load = { resolve: () => {}, reject: () => {} };
 		const onLoadEarlier = vi.fn(
 			() =>
-				new Promise<void>((r) => {
+				new Promise<void>((r, fail) => {
 					load.resolve = r;
+					load.reject = () => fail(new Error("database is locked"));
 				}),
 		);
 		let model: { height: number; top: number } | undefined;
@@ -1507,6 +1570,23 @@ describe("贴底跟随", () => {
 		const merge = () => r.rerender(tree([...base, ...later], 0, 2800));
 		return { el, m: model, load, onLoadEarlier, merge };
 	}
+
+	it("更早的消息加载失败：按钮写明并可重试，继续往上翻不自动重发", async () => {
+		const { el, m, load, onLoadEarlier } = mountEarlier();
+		fireEvent.click(screen.getByRole("button", { name: "加载更早的消息" }));
+		await act(async () => load.reject());
+		const retry = screen.getByRole("button", {
+			name: "更早的消息没加载出来，点此重试",
+		});
+		m.top = 600;
+		fireEvent.scroll(el);
+		fireEvent.wheel(el, { deltaY: -50 });
+		m.top = 0;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+		fireEvent.click(retry);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+	});
 
 	it("加载更早的消息（M19）：按钮触发回调，条目从上方并入后距底距离不变", async () => {
 		const { el, m, load, onLoadEarlier, merge } = mountEarlier();

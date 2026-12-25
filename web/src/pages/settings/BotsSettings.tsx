@@ -506,7 +506,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 		>
 			<GroupPanel>
 				<div data-testid="bot-notes" className="flex flex-col gap-2">
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{t("mainline.notes.hint")}
 					</p>
 					{notes.isPending ? (
@@ -641,7 +641,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 				>
 					<ul
 						data-testid="bot-computer"
-						className="glass divide-y divide-border overflow-hidden rounded-[22px]"
+						className="glass-static divide-y divide-border overflow-hidden rounded-lg"
 					>
 						{COMPUTER_CHOICES.map((c) => (
 							<li key={c}>
@@ -660,7 +660,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 										<span className="font-[550] text-fg text-sm">
 											{t(`botComputer.choice.${c}`)}
 										</span>
-										<span className="text-[12.5px] text-muted leading-normal">
+										<span className="text-xs text-muted leading-normal">
 											{t(`botComputer.choiceHint.${c}`)}
 										</span>
 									</span>
@@ -794,7 +794,7 @@ function BotProfileCard({
 										}
 									/>
 									<span>{t(`botComputer.profile.mode.${m}`)}</span>
-									<span className="text-[12.5px] text-muted">
+									<span className="text-xs/normal text-muted">
 										{t(`botComputer.profile.modeHint.${m}`)}
 									</span>
 								</label>
@@ -827,13 +827,13 @@ function BotProfileCard({
 					) : (
 						<ErrorText error={mut.error} />
 					)}
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{t("botComputer.profile.leaseNote")}
 					</p>
 					{computer.shared && (
 						<p
 							data-testid="bot-screen-isolation"
-							className="text-[12.5px] text-muted leading-normal"
+							className="text-xs text-muted leading-normal"
 						>
 							{t("botComputer.profile.notIsolation")}
 						</p>

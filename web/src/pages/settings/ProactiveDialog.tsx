@@ -182,7 +182,7 @@ function ProactiveBody({
 											<Icon name={icon} size={15} />
 										</span>
 										<div className="flex min-w-0 flex-col gap-0.5">
-											<span className="font-semibold text-[13.5px] text-fg leading-5">
+											<span className="font-semibold text-sm text-fg leading-5">
 												{name}
 											</span>
 											<span className="text-muted text-xs leading-normal">

@@ -115,7 +115,7 @@ function ProfileRow({
 			}
 		>
 			{profile.saveError && (
-				<p className="text-[12.5px] text-warn-ink">
+				<p className="text-xs/normal text-warn-ink">
 					{t("browserProfiles.saveFailed", {
 						reason: t(`browserProfiles.saveError.${profile.saveError}`),
 					})}

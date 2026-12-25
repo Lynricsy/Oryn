@@ -112,7 +112,7 @@ import {
 } from "./ServicesSection";
 import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
-import { useOrbOf } from "./ThreadHeader";
+import { useOrbOf, useShownOrb } from "./ThreadHeader";
 
 // 稳定的空数组，避免没有数据时分组和曲线因新引用而重算。
 const NO_PHASES: readonly TodoPhase[] = [];
@@ -853,7 +853,7 @@ function WorkspaceSection({
 
 function OrbSection({ threadId }: { threadId: string }) {
 	const { t, i18n } = useTranslation();
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	const workspace = useThread(threadId, (s) => s.thread?.workspace);
 	const working = useThread(threadId, (s) => s.thread?.state === "working");
 	const running = useThread(threadId, (s) => s.running);

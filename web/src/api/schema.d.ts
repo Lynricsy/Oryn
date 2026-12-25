@@ -17987,6 +17987,11 @@ export interface components {
             resize?: components["schemas"]["OrbResize"];
             /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /**
+             * @description `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+             *     orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+             */
+            linkDownAt?: components["schemas"]["TimestampMs"];
             /** @description 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略 */
             terminals?: string[];
             /**
@@ -22974,6 +22979,11 @@ export interface components {
              *     view-tools.json；省略或为假时清掉该变量。只有普通工作线程接受（协调宿主不设）。
              */
             viewTools?: boolean;
+            /**
+             * @description 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+             *     补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+             */
+            interrupted?: boolean;
         };
         LinkCtlAgentStartResult: {
             pid: number;
@@ -23143,6 +23153,11 @@ export interface components {
         LinkCtlFsMoveParams: {
             from: string;
             to: string;
+            /**
+             * @description 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+             *     与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+             */
+            sessionId?: string;
         };
         /** @description `fs.copyTree` / `fs.move` / `shutdown` / `portal.configure` 的结果 */
         LinkCtlOkResult: {

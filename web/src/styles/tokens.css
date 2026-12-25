@@ -286,6 +286,9 @@
 	--sh-field:
 		inset 0 0 0 1px var(--field-edge),
 		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k)));
+	--sh-field-bad:
+		inset 0 0 0 1px var(--bad),
+		0 1px 2px oklch(var(--shadow-color) / calc(0.05 * var(--shadow-k)));
 	--sh-field-focus:
 		inset 0 0 0 1px var(--field-edge-focus),
 		0 2px 4px oklch(var(--shadow-color) / calc(0.06 * var(--shadow-k))),

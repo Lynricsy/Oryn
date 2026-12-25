@@ -167,7 +167,7 @@ export default function GitIdentitySettings(): ReactNode {
 						<GitIdentityForm initial={id} />
 					</>
 				)}
-				<p className="border-border border-t pt-2.5 text-[12.5px] text-muted">
+				<p className="border-border border-t pt-2.5 text-xs/normal text-muted">
 					{t("gitIdentity.hint")}
 				</p>
 			</GroupPanel>

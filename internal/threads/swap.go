@@ -642,7 +642,7 @@ func (s *Service) SwapOrb(ctx context.Context, r SwapRequest) (OrbSwap, error) {
 }
 
 // RollbackSwap 把 orbID（一次保留期内热换的目标）上的线程搬回保留的旧 orb：新建 kind = rollback 的搬迁，
-// quiesce → create_orb（唤醒旧 orb）→ probe（在旧盘上，旧盘会话短于控制面游标即失败）→ rebind。
+// quiesce → create_orb（唤醒旧 orb）→ probe（换来之后有过新消息即失败）→ rebind。
 // 换来的 orb 随后立即回收（retain_until = 完成时刻）。
 func (s *Service) RollbackSwap(ctx context.Context, orbID, by string) (OrbSwap, error) {
 	by, err := normRequestedBy(by)
@@ -1146,7 +1146,7 @@ func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) e
 }
 
 // swapProbe 对目标 orb 发 swap.probe：每个线程的会话目录、工作目录与控制面游标；任何线程不通过即失败。
-// 回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘的会话短于游标，探测失败（不允许转录与盘上会话分叉）。
+// 回滚时目标是旧盘：换来之后在新 orb 上有过新消息的不能回去（旧盘上没有它们）。
 func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 	to := deref(op.ToOrbID)
 	if err := s.waitSwapTarget(ctx, op, to); err != nil {
@@ -1156,6 +1156,14 @@ func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 	if err != nil {
 		return err
 	}
+	var movedAt int64
+	if op.Kind == SwapKindRollback {
+		orig, err := s.st.Q.GetRetainedSwapOpByTarget(ctx, deref(op.FromOrbID))
+		if err != nil {
+			return err
+		}
+		movedAt = deref(orig.FinishedAt)
+	}
 	var list []apigen.LinkCtlSwapProbeThread
 	for _, id := range tids {
 		row, err := s.st.Q.GetThread(ctx, id)
@@ -1164,6 +1172,15 @@ func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 		}
 		if err != nil {
 			return err
+		}
+		if op.Kind == SwapKindRollback {
+			talked, err := s.st.Q.HasMessagesSince(ctx, db.HasMessagesSinceParams{ThreadID: id, Since: movedAt})
+			if err != nil {
+				return err
+			}
+			if talked {
+				return swapFail(SwapFailProbe, "%s has new messages since the move", id)
+			}
 		}
 		cs, err := s.swapCursors(ctx, op.Kind, id)
 		if err != nil {

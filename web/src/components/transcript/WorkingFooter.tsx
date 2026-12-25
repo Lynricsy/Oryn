@@ -3,7 +3,7 @@ import { type ReactNode, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { startFailed } from "../../lib/env-banner";
 import { useThread } from "../../state/stores";
-import { useOrbOf } from "../thread/ThreadHeader";
+import { useOrbOf, useShownOrb } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
 import { OrbBead } from "../ui/OrbBead";
 import { Spinner } from "../ui/primitives";
@@ -21,7 +21,7 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	const failed = useThread(threadId, (s) => startFailed(s.thread));
 	const activity = useThread(threadId, (s) => s.thread?.activity);
 	const agentStatus = useThread(threadId, (s) => s.agentStatus);
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	// 转录已在末尾画了回合头 + 三点占位（回合开始、agent 尚无输出）：不再重复画「工作中」
 	const awaiting = useContext(AwaitingReplyContext);
 	if (state === "provisioning") {

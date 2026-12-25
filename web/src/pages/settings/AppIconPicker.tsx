@@ -5,10 +5,10 @@
  */
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { radioKeys } from "../../components/settings/radioKeys";
 import { ErrorText, Spinner } from "../../components/ui/primitives";
 import { GroupRow } from "../../components/ui/workbench";
 import { type AppIconState, host } from "../../lib/host";
+import { rovingKeys } from "../../lib/roving";
 import { APP_ICON_PALETTE } from "./app-icon-palette.gen";
 
 /** 页面认识的图标 id（默认 + 生成的可替换图标）；壳带了页面不认识的就不显示。 */
@@ -121,7 +121,7 @@ export function AppIconPicker() {
 				<div
 					role="radiogroup"
 					aria-label={t("appearance.appIcon")}
-					onKeyDown={radioKeys}
+					onKeyDown={rovingKeys}
 					className="flex flex-wrap gap-x-4 gap-y-3"
 				>
 					{options.map((id) => {
