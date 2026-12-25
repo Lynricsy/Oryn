@@ -122,7 +122,7 @@ import {
 	useSection,
 	useSectionTracker,
 } from "./useSection";
-import { ChromeBar, ShellChromeBar } from "./WindowControls";
+import { ChromeBar, ShellChromeBar, useChromeSides } from "./WindowControls";
 
 /** 手机抽屉进出场时长，与列侧栏的收起动画一致 */
 const DRAWER_MS = 260;
@@ -368,13 +368,19 @@ function useHandoff() {
 /**
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
- * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」。
+ * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」；桌面 App 的窄窗口里排在标题行下面，
+ * 不盖住窗口按钮。
  */
 function BottomDock(): ReactNode {
+	const { left, right } = useChromeSides();
+	const top =
+		left || right
+			? "max-sm:in-data-modal-open:top-14"
+			: "max-sm:in-data-modal-open:top-3";
 	return (
 		<ToastLayer
 			id="toast-layer-actions"
-			className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe max-sm:in-data-modal-open:top-3 max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0"
+			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0`}
 		>
 			<ServerErrors />
 			<Toasts />

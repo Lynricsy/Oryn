@@ -754,8 +754,8 @@ export const RightPanel = memo(function RightPanel({
 			{!immersive && nativeHeader}
 			{!nativePage && (
 				<div
-					// 承载窗口控件时（同级面板总是）标签条这一行就是窗口最上面的标题行：空白处可拖动窗口
-					data-window-drag={peer || chromeLeft || chromeRight ? "" : undefined}
+					// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
+					data-window-drag={peer || sides.left || sides.right ? "" : undefined}
 					data-chrome-row={
 						!peer && (chromeLeft || chromeRight) ? "panel" : undefined
 					}

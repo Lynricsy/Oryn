@@ -33,7 +33,7 @@ import {
 import { isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { motionAllowed } from "../../lib/motion";
 import { showToast } from "../../state/toasts";
-import { ChromeLead, ChromeTail } from "../layout/WindowControls";
+import { ChromeBar, ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon, type IconName } from "./icons";
 import { Spinner } from "./primitives";
 
@@ -620,6 +620,8 @@ export function ImageLightbox({
 				className={`relative flex h-full w-full flex-col overflow-hidden outline-none transition-colors duration-200 ${backdropClass}`}
 				style={{ opacity: dismissOpacity }}
 			>
+				{/* 顶部浮层本身不接指针（点空白处关闭）：桌面 App 里拖动窗口靠垫在它下面的这一条 */}
+				<ChromeBar />
 				{/* 顶部浮层：计数器、文件名/尺寸、复制/下载/关闭 */}
 				<header
 					data-window-drag=""
