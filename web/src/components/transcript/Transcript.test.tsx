@@ -1468,12 +1468,13 @@ describe("贴底跟随", () => {
 			it.kind === "message" ? msg(it.seq + 10, it.message) : it,
 		);
 		const load = { resolve: () => {}, reject: () => {} };
-		const onLoadEarlier = vi.fn(() => {
-			const { promise, resolve, reject } = Promise.withResolvers<void>();
-			load.resolve = resolve;
-			load.reject = () => reject(new Error("database is locked"));
-			return promise;
-		});
+		const onLoadEarlier = vi.fn(
+			() =>
+				new Promise<void>((r, fail) => {
+					load.resolve = r;
+					load.reject = () => fail(new Error("database is locked"));
+				}),
+		);
 		let model: { height: number; top: number } | undefined;
 		const tree = (
 			list: TranscriptItem[],
