@@ -76,6 +76,7 @@ import {
 	PANE_SCROLL,
 	PaneLinks,
 	PaneLinksContext,
+	PaneLoadError,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
@@ -660,6 +661,7 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={archived} />
 			{open &&
 				archived.data?.threads.map((th) => (
 					<ThreadRow key={th.id} thread={th} now={now} />
@@ -1118,7 +1120,8 @@ const ThreadList = memo(function ThreadList({
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
-	const spaces = useSpaces().data?.spaces;
+	const spacesQuery = useSpaces();
+	const spaces = spacesQuery.data?.spaces;
 	const spaceIds = useMemo(() => new Set(spaces?.map((s) => s.id)), [spaces]);
 	const promptOrder = useMemo(createPromptOrder, []);
 	const groups = useMemo(
@@ -1186,6 +1189,8 @@ const ThreadList = memo(function ThreadList({
 					stackNames={stackNames}
 					now={now}
 				/>
+				<PaneLoadError query={spacesQuery} />
+				<PaneLoadError query={projects} />
 				{empty && (
 					<p className="px-3 py-4 text-faint text-sm">
 						{t("sidebar.noThreads")}

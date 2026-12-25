@@ -15,7 +15,12 @@ import {
 	type Schemas,
 	unwrap,
 } from "../../api/client";
-import { qk, useLiveOrbs, useProjectSnapshots } from "../../api/queries";
+import {
+	qk,
+	useLiveOrbs,
+	useOrbs,
+	useProjectSnapshots,
+} from "../../api/queries";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Card, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
@@ -28,6 +33,7 @@ import {
 	Spinner,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDuration, formatRelative } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
@@ -207,6 +213,7 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const orbs = useLiveOrbs();
+	const orbList = useOrbs();
 	const pool = orbs.filter(
 		(o) =>
 			o.projectId === project.id &&
@@ -267,7 +274,8 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 			}
 		>
 			<div className="flex flex-col gap-3" data-testid="project-accel">
-				<ErrorText error={clear.error ?? snaps.error} />
+				<ErrorText error={clear.error} />
+				<LoadError query={snaps} />
 				<section className="flex flex-col gap-1.5">
 					<h4 className="font-medium text-2xs text-faint">
 						{t("accel.snapshots")}
@@ -275,8 +283,8 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 					{!project.snapshots && (
 						<p className="text-muted text-xs">{t("accel.snapshotsOff")}</p>
 					)}
-					{snaps.isPending ? (
-						<Spinner />
+					{!snaps.data ? (
+						snaps.isPending && <Skeleton variant="text" count={3} />
 					) : list.length === 0 ? (
 						project.snapshots && (
 							<p data-testid="snapshots-empty" className="text-faint text-xs">
@@ -300,7 +308,10 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 					<h4 className="font-medium text-2xs text-faint">
 						{t("accel.pool.title")}
 					</h4>
-					{pool.length === 0 ? (
+					{/* 读取失败由同一页上方的环境卡说明并重试（同一个查询） */}
+					{pool.length === 0 && !orbList.data ? (
+						orbList.isPending && <Skeleton variant="text" count={1} />
+					) : pool.length === 0 ? (
 						<p data-testid="pool-empty" className="text-faint text-xs">
 							{t(
 								project.warmOrbs > 0 ? "accel.pool.pending" : "accel.pool.none",

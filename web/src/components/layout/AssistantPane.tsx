@@ -91,6 +91,7 @@ import {
 	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
+	PaneLoadError,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
@@ -389,6 +390,7 @@ const ArchivedConversations = memo(function ArchivedConversations({
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={archived} />
 			{list?.map((th) => (
 				<ConversationRow key={th.id} thread={th} now={now} archive={archive} />
 			))}
@@ -464,6 +466,7 @@ function ArchivedRooms({ now }: { now: number }): ReactNode {
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={rooms} />
 			{list?.map((r) => (
 				<RoomRow key={r.id} room={r} now={now} />
 			))}
@@ -484,7 +487,8 @@ const RoomsGroup = memo(function RoomsGroup({
 }): ReactNode {
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
-	const rooms = useRooms(false, enabled).data?.rooms ?? [];
+	const query = useRooms(false, enabled);
+	const rooms = query.data?.rooms ?? [];
 	const enough = (bots?.length ?? 0) >= 2;
 	if (!enough && rooms.length === 0) return null;
 	return (
@@ -508,7 +512,8 @@ const RoomsGroup = memo(function RoomsGroup({
 				{rooms.map((r) => (
 					<RoomRow key={r.id} room={r} now={now} />
 				))}
-				{rooms.length === 0 && (
+				<PaneLoadError query={query} />
+				{query.data && rooms.length === 0 && (
 					<p className="px-3 py-1 text-faint text-xs">{t("rooms.listEmpty")}</p>
 				)}
 				<ArchivedRooms now={now} />

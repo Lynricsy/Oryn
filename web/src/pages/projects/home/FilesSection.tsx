@@ -15,7 +15,7 @@ import {
 import { useNow } from "../../../components/layout/pane-parts";
 import { Avatar } from "../../../components/ui/data";
 import { Icon, type IconName } from "../../../components/ui/icons";
-import { ErrorText, Spinner } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { formatCount, formatRelative } from "../../../lib/format";
 import { githubAvatarUrl } from "../../../lib/github-avatar";
 import { emojify } from "../../../lib/gitmoji";
@@ -201,15 +201,18 @@ export function FilesSection({
 					)
 				}
 			>
-				{tree.isPending ? (
-					<div className="flex justify-center py-4 text-faint">
-						<Spinner />
-					</div>
-				) : tree.isError ? (
+				{tree.error ? (
 					<div className="px-4 py-3">
-						<ErrorText error={tree.error} />
+						<LoadError query={tree} />
 					</div>
 				) : (
+					tree.isPending && (
+						<div className="px-4">
+							<Skeleton variant="rows" count={6} />
+						</div>
+					)
+				)}
+				{tree.data && (
 					<RepoEntryList
 						projectId={projectId}
 						refName={refName}

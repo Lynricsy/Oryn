@@ -27,6 +27,7 @@ import { isImeKeyEvent } from "../../lib/ime";
 import { type LocalAgent, useLocalAgent } from "../../lib/local-agent";
 import { normalizeRunnerPath, runnerBaseName } from "../../lib/runner-path";
 import { useIndex } from "../../state/stores";
+import { PaneLoadError } from "../layout/pane-parts";
 import { Badge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { PopoverLabel } from "../ui/PickerPopover";
@@ -570,7 +571,8 @@ export function RunnerOptions({
 	onPick: (pick: RunnerPick) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const all = useRunners().data?.runners ?? [];
+	const query = useRunners();
+	const all = query.data?.runners ?? [];
 	const agent = useLocalAgent();
 	const deviceId = useMe().data?.auth.deviceId;
 	// 展开的 runner：默认是已选中的那台；再点一次收起
@@ -593,6 +595,7 @@ export function RunnerOptions({
 					onPick={onPick}
 				/>
 			)}
+			<PaneLoadError query={query} />
 			{runners.length > 0 && <PopoverLabel>{t("runner.group")}</PopoverLabel>}
 			{runners.map((r) => (
 				<RunnerRow

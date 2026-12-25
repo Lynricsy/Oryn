@@ -196,7 +196,7 @@ describe("ArtifactMenu", () => {
 			expect(toastsStore.getState().toasts[0]?.tone).toBe("err"),
 		);
 		const toast = toastsStore.getState().toasts[0];
-		expect(toast?.text).toContain("磁盘满了");
+		expect(toast?.text).toContain(i18n.t("errors.failure.server"));
 		fail = false;
 		act(() => toast?.action?.run());
 		await waitFor(() => expect(downloads).toEqual(["本周习惯打卡.html"]));

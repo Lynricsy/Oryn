@@ -10,6 +10,7 @@ import type { Project, Schemas } from "../../../api/client";
 import { useOrbs } from "../../../api/queries";
 import { Badge, Card, type Tone } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
+import { LoadError } from "../../../components/ui/QueryState";
 import { parseTitleCard } from "../../../lib/title";
 import { useIndex } from "../../../state/stores";
 import { orbActivity } from "../project-orbs";
@@ -29,7 +30,8 @@ const SERVICE_TONE: Record<Schemas["OrbServiceStatus"], Tone> = {
 export function ServicesCard({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const threads = useIndex((s) => s.threads);
-	const orbs = useOrbs().data?.orbs ?? [];
+	const q = useOrbs();
+	const orbs = q.data?.orbs ?? [];
 	const rows = orbs
 		.filter((o) => o.projectId === project.id && !o.deletedAt && !o.coordinator)
 		.sort((a, b) => orbActivity(b) - orbActivity(a))
@@ -41,10 +43,12 @@ export function ServicesCard({ project }: { project: Project }): ReactNode {
 				threadId: s.threadId ?? o.threadIds[0],
 			})),
 		);
-	if (rows.length === 0) return null;
+	// 没读到时不能当成「没有服务」把整张卡藏掉
+	if (rows.length === 0 && !(q.error && !q.data)) return null;
 	return (
 		<div data-testid="project-services">
 			<Card title={t("projectsPage.services")} icon="globe">
+				<LoadError query={q} />
 				<ul className="-mx-2 flex flex-col">
 					{rows.map(({ key, service, threadId }) => {
 						const thread = threadId ? threads[threadId] : undefined;

@@ -29,6 +29,7 @@ import {
 	Menu,
 	Spinner,
 } from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -330,8 +331,8 @@ export function HostsCard({
 						))}
 					</div>
 				)}
-				{hosts.isPending && <Spinner size={12} />}
-				<ErrorText error={hosts.error} />
+				{hosts.isPending && <Skeleton count={2} />}
+				<LoadError query={hosts} />
 				{hosts.isSuccess && mine.length === 0 && (
 					<p className="px-1.5 text-faint text-sm">
 						{t("sshPage.hosts.empty")}

@@ -16,7 +16,8 @@ import { formatBytes, formatDateTime } from "../../../lib/format";
 import { textScaleFactor } from "../../../state/theme";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { Icon } from "../../ui/icons";
-import { ErrorText, Spinner } from "../../ui/primitives";
+import { ErrorText } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
 const ROW_PX = 28;
@@ -99,8 +100,8 @@ export default function ArchivePreview({
 
 	if (state.status === "loading") {
 		return (
-			<div className="flex h-full items-center justify-center text-faint">
-				<Spinner />
+			<div className="p-3">
+				<Skeleton variant="rows" count={5} />
 			</div>
 		);
 	}

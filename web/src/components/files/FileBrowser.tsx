@@ -47,6 +47,7 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
 import { type DirState, type FileAction, FileTree } from "./FileTree";
 import { FileViewer } from "./FileViewer";
@@ -490,7 +491,14 @@ export function FileBrowser({
 				return;
 			}
 			case "copyPath":
-				if (entry) void navigator.clipboard?.writeText(entry.path);
+				if (entry)
+					void copyToClipboard(entry.path).then((ok) =>
+						showToast(
+							ok
+								? { text: t("common.copied") }
+								: { text: t("contextMenu.copyFailed"), tone: "err" },
+						),
+					);
 				return;
 			case "publish":
 				if (!entry || !publisher) return;
@@ -682,6 +690,7 @@ export function FileBrowser({
 					setExpanded((x) => ({ ...x, [e.path]: open }));
 					if (open) void loadDir(e.path);
 				}}
+				onRetry={(dir) => void loadDir(dir)}
 				onOpen={(e) => select(e.path)}
 				onAction={onAction}
 				onDropFiles={(dir, dt) => {
@@ -729,10 +738,14 @@ export function FileBrowser({
 
 	let body: ReactNode;
 	if (!sourceRoots) {
-		body = (
+		body = wait ? (
 			<div className="flex items-center gap-2 p-3 text-muted text-sm">
 				<Spinner />
-				{wait && waitText}
+				{waitText}
+			</div>
+		) : (
+			<div className="p-3">
+				<Skeleton variant="text" count={6} />
 			</div>
 		);
 	} else if (!root) {
@@ -742,10 +755,9 @@ export function FileBrowser({
 		) : (
 			(renderError?.(e, retryRoots) ?? (
 				<div className="p-3">
-					<ErrorText error={e} />
-					<Button size="sm" className="mt-2" onClick={retryRoots}>
-						{t("files.retry")}
-					</Button>
+					<LoadError
+						query={{ error: e, isFetching: false, refetch: retryRoots }}
+					/>
 				</div>
 			))
 		);
@@ -789,7 +801,13 @@ export function FileBrowser({
 						) : (
 							<Fragment key={f.source.id}>
 								{renderError?.(f.error, retryRoots) ?? (
-									<ErrorText error={f.error} />
+									<LoadError
+										query={{
+											error: f.error,
+											isFetching: false,
+											refetch: retryRoots,
+										}}
+									/>
 								)}
 							</Fragment>
 						),

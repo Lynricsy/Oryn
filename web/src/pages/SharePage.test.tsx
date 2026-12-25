@@ -91,7 +91,7 @@ afterEach(() => {
 });
 
 describe("SharePage", () => {
-	it("加载中显示转圈", () => {
+	it("加载中显示占位", () => {
 		stubFetch(() => new Promise<Response>(() => {}));
 		renderAt(SLUG);
 		expect(screen.getByRole("status")).toBeInTheDocument();

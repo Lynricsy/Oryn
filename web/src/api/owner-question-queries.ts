@@ -29,23 +29,23 @@ export type OwnerQuestion = Schemas["OwnerQuestion"];
 const KEY = ["owner-questions"] as const;
 const NONE: readonly OwnerQuestion[] = [];
 
-/** 全部待答的提问，先问的在前。 */
-export function useOwnerQuestions(): readonly OwnerQuestion[] {
-	const q = useQuery({
-		queryKey: KEY,
-		staleTime: 30_000,
-		queryFn: () => unwrap(api.GET("/api/v1/owner-questions")),
-	});
-	return q.data?.questions ?? NONE;
-}
-
-/** 清单取到过没有；没取到时不能断定某张卡已经结掉。 */
-export function useOwnerQuestionsLoaded(): boolean {
+/** 清单查询本身：要显示加载中、读取失败与重试的地方用。 */
+export function useOwnerQuestionsQuery() {
 	return useQuery({
 		queryKey: KEY,
 		staleTime: 30_000,
 		queryFn: () => unwrap(api.GET("/api/v1/owner-questions")),
-	}).isSuccess;
+	});
+}
+
+/** 全部待答的提问，先问的在前。 */
+export function useOwnerQuestions(): readonly OwnerQuestion[] {
+	return useOwnerQuestionsQuery().data?.questions ?? NONE;
+}
+
+/** 清单取到过没有；没取到时不能断定某张卡已经结掉。 */
+export function useOwnerQuestionsLoaded(): boolean {
+	return useOwnerQuestionsQuery().isSuccess;
 }
 
 const SETTLE = ["settle-owner-question"] as const;

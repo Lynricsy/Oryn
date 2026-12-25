@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { repoKeys, repoRetry, useRepoTree } from "../../../api/repo-queries";
 import { Markdown } from "../../../components/markdown/Markdown";
 import { Icon } from "../../../components/ui/icons";
-import { ErrorText, Spinner } from "../../../components/ui/primitives";
+import { QueryState, Skeleton } from "../../../components/ui/QueryState";
 import { projectRepoSource } from "../../../lib/file-source";
 import { repoRelativeUrls } from "../repo/paths";
 
@@ -65,32 +65,27 @@ export function ReadmeCard({
 				</h3>
 			</header>
 			<div className="px-4 py-5 sm:px-8 sm:py-6">
-				{text.isPending ? (
-					<div className="flex justify-center py-3 text-faint">
-						<Spinner />
-					</div>
-				) : text.isError ? (
-					<ErrorText error={text.error} />
-				) : (
-					<div className="flex flex-col gap-2">
-						{MARKDOWN_RE.test(readme.name) ? (
-							<Markdown
-								text={text.data.text}
-								relativeTo={relativeTo}
-								document
-							/>
-						) : (
-							<pre className="whitespace-pre-wrap break-words font-mono text-xs">
-								{text.data.text}
-							</pre>
-						)}
-						{text.data.truncated && (
-							<p className="text-faint text-xs">
-								{t("projectRepo.readme.truncated")}
-							</p>
-						)}
-					</div>
-				)}
+				<QueryState
+					query={text}
+					skeleton={<Skeleton variant="text" count={10} />}
+				>
+					{(data) => (
+						<div className="flex flex-col gap-2">
+							{MARKDOWN_RE.test(readme.name) ? (
+								<Markdown text={data.text} relativeTo={relativeTo} document />
+							) : (
+								<pre className="whitespace-pre-wrap break-words font-mono text-xs">
+									{data.text}
+								</pre>
+							)}
+							{data.truncated && (
+								<p className="text-faint text-xs">
+									{t("projectRepo.readme.truncated")}
+								</p>
+							)}
+						</div>
+					)}
+				</QueryState>
 			</div>
 		</section>
 	);

@@ -21,12 +21,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
+import { copyToClipboard } from "../../lib/clipboard";
 import { formatDateTime } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
 import type { RpcBtwHistoryRecord } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { getThreadStore, useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { isRecord } from "../../tool-render/util";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -37,6 +39,7 @@ import {
 	Spinner,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import {
 	BtwTopicDetail,
 	copyableAnswer,
@@ -249,6 +252,7 @@ export function BtwDialog({
 			records={records}
 			selectedId={newMode ? undefined : selected?.id}
 			newActive={newMode}
+			loaded={history.isSuccess}
 			onNew={startNew}
 			onPick={(id) => {
 				select(id);
@@ -317,8 +321,8 @@ export function BtwDialog({
 	);
 
 	const spinner = (
-		<div className="flex flex-1 items-center justify-center text-faint">
-			<Spinner size={16} />
+		<div className="min-w-0 flex-1 px-5 pt-5 sm:px-7">
+			<Skeleton variant="text" count={5} />
 		</div>
 	);
 
@@ -421,7 +425,7 @@ export function BtwDialog({
 		>
 			{(history.error || historyNotices.length > 0) && (
 				<div className="mb-3 flex flex-col gap-2">
-					<ErrorText error={history.error} />
+					<LoadError query={history} />
 					{historyNotices.map((n) => (
 						<Callout
 							key={n.key}
@@ -448,6 +452,7 @@ function TopicList({
 	records,
 	selectedId,
 	newActive,
+	loaded,
 	onNew,
 	onPick,
 	onMove,
@@ -455,6 +460,8 @@ function TopicList({
 	records: readonly RpcBtwHistoryRecord[];
 	selectedId: string | undefined;
 	newActive: boolean;
+	/** 历史读到了：没读到时不说「还没有」 */
+	loaded: boolean;
 	onNew: () => void;
 	onPick: (id: string) => void;
 	onMove: (id: string) => void;
@@ -515,7 +522,8 @@ function TopicList({
 			</div>
 			{records.length === 0 ? (
 				// 没有话题时只剩新话题输入（历史还在读时 newActive 为假，不先写空态）
-				newActive && (
+				newActive &&
+				loaded && (
 					<p className="px-5 py-3 text-faint text-xs">{t("btw.empty")}</p>
 				)
 			) : (
@@ -667,7 +675,11 @@ function CopyAnswer({ text }: { text: string | undefined }) {
 			disabled={text === undefined}
 			onClick={() => {
 				if (text === undefined) return;
-				void navigator.clipboard?.writeText(text).then(() => {
+				void copyToClipboard(text).then((ok) => {
+					if (!ok) {
+						showToast({ text: t("contextMenu.copyFailed"), tone: "err" });
+						return;
+					}
 					setDone(true);
 					setTimeout(() => setDone(false), 1200);
 				});

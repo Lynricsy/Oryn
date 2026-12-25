@@ -14,7 +14,6 @@ export type ActionStep =
 	| "shareLoad"
 	| "pushEnable"
 	| "pushDisable"
-	| "pushList"
 	| "pushRemove"
 	| "channelSave"
 	| "channelTest"
@@ -82,6 +81,84 @@ export function diagnoseRequestError(error: unknown): Diagnosis<RequestReason> {
 		return { reason: "pushService", detail };
 	if (detail === "push not supported") return { reason: "unsupported", detail };
 	return { reason: "unknown", detail };
+}
+
+/** 归得出类的失败；`unknown` 是说不清的，界面上连同原始报错一起给。 */
+export type Failure =
+	| "offline"
+	| "timeout"
+	| "busy"
+	| "storageFull"
+	| "orbCreate"
+	| "server"
+	| "unauthorized"
+	| "forbidden"
+	| "notFound"
+	| "conflict"
+	| "tooLarge"
+	| "rateLimited"
+	| "rejected"
+	| "unknown";
+
+const CODE_FAILURE: Record<string, Failure> = {
+	temporarily_unavailable: "busy",
+	server_disk_full: "storageFull",
+	orb_create_failed: "orbCreate",
+};
+
+const STATUS_FAILURE: Record<number, Failure> = {
+	401: "unauthorized",
+	403: "forbidden",
+	404: "notFound",
+	408: "timeout",
+	409: "conflict",
+	410: "notFound",
+	412: "conflict",
+	413: "tooLarge",
+	429: "rateLimited",
+	504: "timeout",
+};
+
+/** `fetch` 没连上时各浏览器的原文；代码缺陷抛的 TypeError 不算断网。 */
+const NETWORK_RE =
+	/failed to fetch|fetch failed|networkerror|network ?error|load failed|connection was lost|internet connection/i;
+
+const CJK_RE = /[\u3400-\u9fff]/;
+
+/**
+ * 没有专门文案的错误：归类并留下原始报错。`readable`：原文本来就是用界面语言写给人看的说明（服务端的校验提示、
+ * 界面自己抛的错误），直接显示它比归类后的笼统说法更有用；服务端 5xx 的英文原文不算。
+ */
+export function diagnoseFailure(
+	error: unknown,
+	language: string,
+): { failure: Failure; detail: string; readable: boolean } {
+	const e = (typeof error === "object" && error) || {};
+	const name = "name" in e ? String(e.name) : "";
+	const detail = "message" in e ? String(e.message) : String(error ?? "");
+	if (error instanceof TypeError && NETWORK_RE.test(detail))
+		return { failure: "offline", detail, readable: false };
+	if (name === "TimeoutError")
+		return { failure: "timeout", detail, readable: false };
+	const code = "code" in e ? String(e.code) : "";
+	const known = CODE_FAILURE[code];
+	if (known) return { failure: known, detail, readable: false };
+	const status = error instanceof ApiError ? error.status : 0;
+	const readable =
+		code !== "internal" &&
+		detail !== "" &&
+		detail !== code &&
+		(language.startsWith("zh")
+			? CJK_RE.test(detail)
+			: status < 500 && !CJK_RE.test(detail));
+	const failure =
+		STATUS_FAILURE[status] ??
+		(status >= 500 || code === "internal"
+			? "server"
+			: status >= 400
+				? "rejected"
+				: "unknown");
+	return { failure, detail, readable };
 }
 
 const HTTP_RE = /^HTTP (\d{3})\b/;

@@ -22,7 +22,8 @@ import {
 } from "../../state/composer-drafts";
 import { uiStore, useUi } from "../../state/ui";
 import { Icon } from "../ui/icons";
-import { EmptyState, IconButton, Menu, Spinner } from "../ui/primitives";
+import { EmptyState, IconButton, Menu } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { ArtifactViewer } from "./ArtifactViewer";
 
 const togglePanelMax = () => uiStore.getState().togglePanelMax();
@@ -50,10 +51,14 @@ export default function ArtifactPanel({
 	);
 
 	if (!currentId) {
-		if (list.isPending)
+		if (!list.data)
 			return (
-				<div className="flex h-full items-center justify-center text-faint">
-					<Spinner />
+				<div className="p-3">
+					{list.error ? (
+						<LoadError query={list} />
+					) : (
+						<Skeleton variant="block" height={320} />
+					)}
 				</div>
 			);
 		return <EmptyState icon="shapes" title={t("artifacts.panel.empty")} />;
