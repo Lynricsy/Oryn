@@ -20,6 +20,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { api, unwrap } from "../../api/client";
 import { formatDateTime } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
 import type { RpcBtwHistoryRecord } from "../../omp/types";
@@ -109,7 +110,18 @@ export function BtwDialog({
 		queryKey: ["rpc", threadId, "btw-history"],
 		retry: false,
 		queryFn: async () => {
-			const data = await realtime.cmd(threadId, { type: "get_btw_history" });
+			const data = await realtime
+				.cmd(threadId, { type: "get_btw_history" })
+				.catch(async (err) => {
+					// agent 不在（例如环境没了）：读控制面留存的那份，没有就照原因报错
+					const kept = await unwrap(
+						api.GET("/api/v1/threads/{id}/session-files/btw", {
+							params: { path: { id: threadId } },
+						}),
+					).catch(() => null);
+					if (!kept?.records.length) throw err;
+					return { records: kept.records as unknown as RpcBtwHistoryRecord[] };
+				});
 			getThreadStore(threadId)
 				.getState()
 				.apply(
