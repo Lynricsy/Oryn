@@ -22,6 +22,7 @@ import {
 	Select,
 	Spinner,
 } from "../../../components/ui/primitives";
+import { Group } from "../../../components/ui/workbench";
 import { formatDateTime } from "../../../lib/format";
 import { formatGateArgs } from "../../../lib/gate-card";
 import { localizeGateReason } from "../../../lib/gate-reason";
@@ -63,17 +64,10 @@ export function GateReviews(): ReactNode {
 	const reviews = useGateReviews(outcome === "all" ? undefined : outcome);
 	const items = reviews.data?.pages.flatMap((p) => p.items) ?? [];
 	return (
-		<section
-			aria-labelledby="gate-reviews-title"
-			className="flex flex-col gap-1.5"
-		>
-			<header className="flex min-h-[22px] flex-wrap items-center gap-2.5 px-1.5">
-				<h3
-					id="gate-reviews-title"
-					className="min-w-0 flex-1 truncate font-semibold text-xs text-muted"
-				>
-					{t("gateSettings.reviews.title")}
-				</h3>
+		<Group
+			id="gate-reviews"
+			title={t("gateSettings.reviews.title")}
+			action={
 				<Select<GateOutcome | "all">
 					size="sm"
 					className="w-36"
@@ -89,7 +83,8 @@ export function GateReviews(): ReactNode {
 					]}
 					onChange={setOutcome}
 				/>
-			</header>
+			}
+		>
 			{reviews.isError ? (
 				<ErrorText error={reviews.error} />
 			) : reviews.isPending ? (
@@ -125,7 +120,7 @@ export function GateReviews(): ReactNode {
 				</div>
 			)}
 			<GroupNote>{t("gateSettings.reviews.hint")}</GroupNote>
-		</section>
+		</Group>
 	);
 }
 

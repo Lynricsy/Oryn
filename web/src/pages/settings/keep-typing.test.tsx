@@ -27,6 +27,7 @@ import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import GitIdentitySettings from "./GitIdentitySettings";
 import { BotIdentityCard } from "./IdentitySettings";
+import { ResearchCard } from "./ResearchCard";
 
 const T = i18n.t;
 
@@ -114,7 +115,7 @@ it.each<[string, readonly [string, string, ReactNode], string]>([
 	],
 	[
 		"后台研究偏好",
-		setting(<AssistantSettings />),
+		setting(<ResearchCard />),
 		'[data-testid="research-card"] textarea',
 	],
 	["守门人限额", setting(<GateSettings />), "[data-gate-limit]"],

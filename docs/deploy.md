@@ -76,7 +76,7 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 三个数值写 0 都按缺省值处理，负数启动时报错。
 
-`idle` 的四项、`repos` 的三个上限，以及 `stats.retention.*`、`snapshots.max_total_gb` / `max_snapshot_gb`、`workspace` 的四项（工作区回收，取 `0` 表示不做对应的回收或限制），都可以在「设置 → 控制面」里覆盖，覆盖优先于本文件；在那里点「恢复」删除覆盖后回落到本文件的值。覆盖存在 `oryn.db` 里，改完不用重启。
+`idle` 的四项、`repos` 的三个上限，以及 `stats.retention.*`、`snapshots.max_total_gb` / `max_snapshot_gb`、`workspace` 的四项（工作区回收，取 `0` 表示不做对应的回收或限制），都可以在「设置 → 回收与存储」里覆盖，覆盖优先于本文件；在那里点「恢复」删除覆盖后回落到本文件的值。覆盖存在 `oryn.db` 里，改完不用重启。
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
 
@@ -89,7 +89,7 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
-访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 控制面」覆盖）：
+访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 回收与存储」覆盖）：
 
 ```yaml
 access_tokens:
@@ -600,9 +600,9 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 ### 模型密钥绑定
 
-`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级（没写 `baseUrl`，也不在内置表里时）；它若已绑定上游主机（`hosts` 非空），就不允许降级。降级的密钥在「设置 → 密钥」里标出「会直接放进 orb」，并说明填 `baseUrl` 有没有用：带搜索的服务（`tavily`、`brave`、`perplexity`、`zai` 等）搜索地址固定在 omp 里，填了反而搜不了；`amazon-bedrock`、`google-vertex` 等要在 orb 里签名或换令牌。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
+`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级（没写 `baseUrl`，也不在内置表里时）；它若已绑定上游主机（`hosts` 非空），就不允许降级。降级的密钥在「设置 → 密钥与环境变量」里标出「会直接放进 orb」，并说明填 `baseUrl` 有没有用：带搜索的服务（`tavily`、`brave`、`perplexity`、`zai` 等）搜索地址固定在 omp 里，填了反而搜不了；`amazon-bedrock`、`google-vertex` 等要在 orb 里签名或换令牌。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
 
-**升级到 0.4.0：`typesafe` 的密钥不再进 orb**。升级后新启动的 orb 直接走出站代理。已有的 orb 要到下次停机或冻结后唤醒才换上新配置；在那之前启动的 agent 和后台进程，环境变量里仍有旧密钥，直到它们退出。要立刻清掉，把这些 orb 停机再唤醒。agent 可能已经读到或写进过文件，所以升级后请在 [TypeSafe 控制台](https://console.typesafe.ai/) 换一把密钥，再到「设置 → 密钥」更新。TypeSafe 不可用时，自动思考档退回默认档，回合照常完成；omp 最多等它 4 秒。
+**升级到 0.4.0：`typesafe` 的密钥不再进 orb**。升级后新启动的 orb 直接走出站代理。已有的 orb 要到下次停机或冻结后唤醒才换上新配置；在那之前启动的 agent 和后台进程，环境变量里仍有旧密钥，直到它们退出。要立刻清掉，把这些 orb 停机再唤醒。agent 可能已经读到或写进过文件，所以升级后请在 [TypeSafe 控制台](https://console.typesafe.ai/) 换一把密钥，再到「设置 → 密钥与环境变量」更新。TypeSafe 不可用时，自动思考档退回默认档，回合照常完成；omp 最多等它 4 秒。
 
 **Fireworks Nexus**：在 `models.yml` 的 `providers` 下写 `fireworks-nexus`，只需 `apiKey`，不用写 `baseUrl`。密钥请在 Nexus 设置里手动创建（`fw_…`）；`omp` 或 Nexus CLI 浏览器登录得到的密钥 7 天过期且不能续期，不适合后台任务，「供应商登录」因此不含 Nexus。可用模型由套餐决定：Pro 与 Team 只有自动路由 `auto`，Enterprise 另可直接选开源模型。
 
@@ -724,7 +724,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 **`coordinator.web_allow_hosts`**：公网判定的例外清单，元素是小写的 `host` 或 `host:port`，与请求里的主机名比较。命中的目标不做公网判定，用来放行主人明确想让助手访问的内网服务（如内网 wiki）。它只对域名有意义（字面 IP 不经代理，见上）。只在 orynd 启动时读取，改动后重启 orynd。清单里的服务对助手完全可达：网页内容里的注入指令同样能让助手去读它们，只放你愿意让助手读到的地址。
 
-**联网总开关**：「设置 → 全局助手 → 联网」（`PUT /api/v1/settings/assistant` 的 `webAccess`，缺省开）。关闭后出站代理对一切 CONNECT 与代理形式的请求回 403 `web access is turned off`，`web_search` 与读网页随之失败，系统提示词也会告诉助手联网已关。保存后 orynd 立刻刷新协调宿主的出站策略，并让所有未归档的助手对话在静止后用新配置重启 agent。总开关不管 MCP，MCP 服务器在同一页面逐个开关。
+**联网总开关**：「设置 → Bot → 通用设置 → 联网」（`PUT /api/v1/settings/assistant` 的 `webAccess`，缺省开）。关闭后出站代理对一切 CONNECT 与代理形式的请求回 403 `web access is turned off`，`web_search` 与读网页随之失败，系统提示词也会告诉助手联网已关。保存后 orynd 立刻刷新协调宿主的出站策略，并让所有未归档的助手对话在静止后用新配置重启 agent。总开关不管 MCP，MCP 服务器在同一页面逐个开关。
 
 **MCP 路由**：助手用的 MCP 服务器来自全局 omp 配置里的 `mcp.json`（「设置 → Agent」或 `oryn config push`），orynd 解析它：
 
@@ -752,7 +752,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 ### 后台研究（M26）
 
-「设置 → 全局助手 → 后台研究」的总开关缺省关闭。打开后，orynd 的研究服务按节奏驱动协调宿主里两个隐藏的研究员对话（不进对话列表、搜索、主人记忆与通知，不能归档或删除）。它们与全局助手在同一个协调宿主里，但启动参数不同（`agent.start` 的 `variant`）。研究员的 agent 只在一次研究运行期间存在，运行结束就停掉，下一次运行拉起新进程，上一次的上下文不会带进来。三条管线的节奏与 REST 见 [`protocol.md`「M26」](protocol.md#m26全局助手的后台研究)。
+「设置 → Bot → 主 Bot 的详情 → 后台研究」的总开关缺省关闭。打开后，orynd 的研究服务按节奏驱动协调宿主里两个隐藏的研究员对话（不进对话列表、搜索、主人记忆与通知，不能归档或删除）。它们与全局助手在同一个协调宿主里，但启动参数不同（`agent.start` 的 `variant`）。研究员的 agent 只在一次研究运行期间存在，运行结束就停掉，下一次运行拉起新进程，上一次的上下文不会带进来。三条管线的节奏与 REST 见 [`protocol.md`「M26」](protocol.md#m26全局助手的后台研究)。
 
 **公网研究员**（`research_web`）手里没有私有数据：
 
@@ -790,7 +790,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 ### 助手的电脑（M19）
 
-助手的电脑是一台普通 orb，不在协调宿主里：provider 与类型取「设置 → 全局助手」里的选择，留空按默认解析；全库至多一台（库里 `orbs.computer = 1`），不进预热池、不参与项目快照，线程不能挂上去（`orb_is_computer`）。它的网络、出站策略与密钥下发和无项目的普通 orb 相同，第 7 节「网络隔离」同样适用。orbd 在里面惰性拉起一个 `omp --mode rpc --no-session` 当工具执行器，不调模型（只有 `find` 会用 judge 模型角色）。执行器连续 30 分钟没有调用就退出，下次调用再拉起；orb 本身照常空闲冻结，助手调用前由 orynd 唤醒，等待就绪最多 90 秒。`/assistant/computer` 页面的「重置」删除这台 orb，里面的文件随之丢失，下次用到时重建。
+助手的电脑是一台普通 orb，不在协调宿主里：provider 与类型取「设置 → Bot → 通用设置」里的选择，留空按默认解析；全库至多一台（库里 `orbs.computer = 1`），不进预热池、不参与项目快照，线程不能挂上去（`orb_is_computer`）。它的网络、出站策略与密钥下发和无项目的普通 orb 相同，第 7 节「网络隔离」同样适用。orbd 在里面惰性拉起一个 `omp --mode rpc --no-session` 当工具执行器，不调模型（只有 `find` 会用 judge 模型角色）。执行器连续 30 分钟没有调用就退出，下次调用再拉起；orb 本身照常空闲冻结，助手调用前由 orynd 唤醒，等待就绪最多 90 秒。`/assistant/computer` 页面的「重置」删除这台 orb，里面的文件随之丢失，下次用到时重建。
 
 `computer_*` 调用不写审计（同 artifact 工具：操作只落在助手自己的电脑上）。但电脑里能执行任意命令、能联网，助手读到的不可信内容可以经它产生外部副作用；不希望这样时，在网络隔离上收紧这台 orb，或不要让助手用电脑处理不可信内容。
 
@@ -921,7 +921,7 @@ swap: { retain_old: "24h", quiesce_timeout: "2h", probe_timeout: "5m" }
 | `quiesce_timeout` | `2h` | ≥ 0 | 等这台 orb 上全部线程的当前回合结束的上限，超时放弃、线程留在原 orb。`0` = 不限（主人随时可以取消） |
 | `probe_timeout` | `5m` | > 0 | 新 orb 就绪后验证每个线程的会话都能续上的总时限，超时视为验证失败 |
 
-校验失败时 orynd 拒绝启动，错误以 `swap.` 开头。这一段不进「设置 → 控制面」的覆盖层，改动后重启 orynd。
+校验失败时 orynd 拒绝启动，错误以 `swap.` 开头。这一段不进「设置 → 回收与存储」的覆盖层，改动后重启 orynd。
 
 - **磁盘**：保留期内新旧两台 orb 各占一份完整磁盘，热换用的快照随新 orb 存活到它删除（Firecracker 的快照盘同样如此）。按每台 orb 的盘大小乘以「同时在保留期内的热换数」预留空间；空间紧时把 `retain_old` 调短或设为 `0`（放弃回滚）。
 - **规格**：新 orb 的 CPU 与内存取目标类型；磁盘大小不是类型属性，热换不扩缩盘（Firecracker 从快照建盘是快照盘的稀疏复制，大小等于来源盘）。runc 与 sysbox 类型之间可以互换；sysbox 换成 runc 后内层 Docker 的数据留在 `/var/lib/docker` 里，但不再有 dockerd。
@@ -954,7 +954,7 @@ workspace: { reclaim_after: "168h", reclaim_notice: "72h", archive_retention: "0
 | `archive_retention` | `0s` | ≥ 0 | 删盘后备份保留多久，到期删除，对应线程只读、不能再恢复。`0` = 跟随线程：引用它的线程全部删除后才删。改动后已有备份按「释放时刻 + 新保留期」重算 |
 | `archive_max_total_gb` | `200` | 整数，≥ 0 | 全部备份（导出中、验收中、已就绪）加密后的合计上限，按 2³⁰ 字节为 1 GB。达到上限时不回收、保留原 orb；跨 provider 热换的导出同样受限（`quota_exceeded`）。`0` = 不限 |
 
-校验失败时 orynd 拒绝启动，错误以 `workspace.` 开头。四项都可以在「设置 → 控制面」覆盖，不用重启，下一轮对账（每 60 秒）生效；同一组下方的「备份用量」行（`GET /api/v1/workspace-archives/usage`）显示已用 / 上限、份数、等待回收的 orb 数与最近至多 10 条失败。
+校验失败时 orynd 拒绝启动，错误以 `workspace.` 开头。四项都可以在「设置 → 回收与存储」覆盖，不用重启，下一轮对账（每 60 秒）生效；同一组下方的「备份用量」行（`GET /api/v1/workspace-archives/usage`）显示已用 / 上限、份数、等待回收的 orb 数与最近至多 10 条失败。
 
 - **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限、数据盘余量与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `disk_full` / `host_disk_full` / `no_sandbox`）；再维护唤醒这台 orb（只连上，不跑 resume、不起服务与 agent；至多等 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 再检查一遍原 orb 有没有变化 → 在一个事务里复核期间没人用过并删盘。有任何用户内容没能保存（`incomplete`）或任何一步失败，都保留 orb、让它重新停机，这台 orb 24 小时内不再试（按归档记录算，重启后仍然有效）。原因、路径与占用大小显示在线程的信息面板，保留下来的 orb 不会被自动删除。
 - **删盘前验收需要沙箱后端**：验收在一台 `purpose = restore_check` 的沙箱里进行：把备份整个读一遍，逐个文件核对内容的 sha256，目录、文件名、链接、属主与权限真正建出来再读回，全部一致才删盘。所以必须 `sandbox.enabled: true`（默认），且至少一个在线 provider 在 `provider.yaml` 里开启了沙箱（docker 见第 5 节、Firecracker 见第 12 节的「Agent 沙箱（M30）」）；provider 默认不提供沙箱，**不配置就永远不回收**，用量行一直显示「没有可用的沙箱做删盘前验收」。验收沙箱零凭据、`network = none`，计入 `sandbox.max_total`、不计 `max_per_orb`，硬寿命取 `min(sandbox.max_lifetime, 2h)`，用完即销毁（`destroy_reason = restore_check_done`）；它是控制面内部资源，orb 里的 agent 与主人都看不到（`oryn sandbox ls` 不列出，`oryn sandbox rm` 回「不存在」），所以回收进行时全局在用的沙箱数可能比列表多一台，`max_total` 设得太紧会让 agent 建沙箱偶尔撞上 `quota_total`。
@@ -1433,7 +1433,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **只关某个项目**：该项目排队的写入与心智模型刷新推迟，已存内容不再整理，重新打开后约 15 分钟内陆续继续；其他项目照常，但整理改由 orynd 每分钟提交一次，会晚一两分钟，偶尔与关闭项目的任务同时在跑时推迟 5–15 分钟，那一刻的召回也可能失败一次（对话照常，只是这一回合没带上记忆）。做法是把 Hindsight 里 bank `oryn` 的 `enable_auto_consolidation` 设为 false，对开着的项目与全局记忆提交限定标签的整理；全部重新打开后恢复。orynd 每分钟核对一次，不要手动改。设置没改成或读不到任务状态时，宁可一起推迟，也不放行关闭项目的内容。关闭期间聊过的线程，重新打开后再有新消息时会连同那段对话一起写入。归档不改变开关；删除项目会清掉它排队、已放弃的写入，正在跑的等停下后再清。
 - **写到一半时关闭**：一份很长的内容会切成多块抽取。关掉项目或总开关之后，已经在途的那几个请求收不回来，之后这份内容的抽取、嵌入、整理、刷新都不再发出。
 - **删除与忘掉**：排队的写入一起清掉，已写进去的半截也删掉。但那一刻后台正在处理的内容可能还会发给模型供应商一次，少数会写回来（助手记忆的写入、正在跑的整理与心智模型刷新、正好在提交的写入）；要稳妥，先等相关线程都没有回合在跑，或先关总开关、等一会儿再删，删完再打开。
-- **忘掉线程**：线程菜单的「从记忆里忘掉」，或记忆页「浏览」里来源线程旁的同名按钮；删除线程的会话记录（document id 不以 `omp-retain-` 开头的那条）效果一样。没有记忆、记忆停着或关着时也能先忘掉。忘掉之后它与它的副本不再写入工程记忆与助手记忆，召回照常；副本已写进工程记忆的内容不删。要恢复，在「设置 → 全局助手 → 助手记忆 → 排除项」取消并确认，只对那一条有效，整段旧对话会重新写进来并发给模型供应商；同一条线程单独设过「不进助手记忆」的另列一条，各自取消。升级前就开着的旧网页取消不了「忘掉」，会提示刷新。
+- **忘掉线程**：线程菜单的「从记忆里忘掉」，或记忆页「浏览」里来源线程旁的同名按钮；删除线程的会话记录（document id 不以 `omp-retain-` 开头的那条）效果一样。没有记忆、记忆停着或关着时也能先忘掉。忘掉之后它与它的副本不再写入工程记忆与助手记忆，召回照常；副本已写进工程记忆的内容不删。要恢复，在「设置 → 助手记忆 → 排除项」取消并确认，只对那一条有效，整段旧对话会重新写进来并发给模型供应商；同一条线程单独设过「不进助手记忆」的另列一条，各自取消。升级前就开着的旧网页取消不了「忘掉」，会提示刷新。
   - 只设「不进助手记忆」的，工程记忆不受影响；助手记忆里「按来源遗忘」一条工作线程，会把它与副本设为「不进助手记忆」。
   - agent 正在运行时，忘掉之后它主动记的内容会被拒收：工具当时回的是「queued」，它可能说已记住，随后线程里会出现一条「moved to … quarantine」提示。被拒的内容在环境里留 30 天，取消忘掉之后也不会补发。
   - **0.3.4 上忘掉过的线程没有记录**，升级后再聊会把旧对话写回来：请在线程菜单里再忘一次。
@@ -1590,7 +1590,7 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_DECIDE_MODEL
 
 ### 配置
 
-`orynd.yaml` 的 `antigravity` 段（全部可省；不进「设置 → 控制面」，改完重启 orynd）：
+`orynd.yaml` 的 `antigravity` 段（全部可省；不进「设置 → 回收与存储」，改完重启 orynd）：
 
 ```yaml
 antigravity:
@@ -1782,7 +1782,7 @@ Bots 可以用两个后端替主人付款：支付宝 AI 钱包（在支付宝�
 
 ### 配置
 
-`orynd.yaml` 的 `alipay` 与 `link` 段（都可以不写；不进「设置 → 控制面」，改完重启 orynd）：
+`orynd.yaml` 的 `alipay` 与 `link` 段（都可以不写；不进「设置 → 回收与存储」，改完重启 orynd）：
 
 ```yaml
 alipay:
@@ -1829,7 +1829,7 @@ link:
 
 ## 19. 1Password 代填登录
 
-线程里的 Agent 可以把主人 1Password 里的登录项代填进 orb 桌面浏览器，行为见 [features.md「1Password 代填登录」](features.md#1password-代填登录)。在「设置 → 密码」里安装 `op`、连接账号即可，不用重启 orynd。
+线程里的 Agent 可以把主人 1Password 里的登录项代填进 orb 桌面浏览器，行为见 [features.md「1Password 代填登录」](features.md#1password-代填登录)。在「设置 → 网站登录」里安装 `op`、连接账号即可，不用重启 orynd。
 
 - **`op` CLI**：设置页的「安装」从 1Password 官方下载 Oryn 固定版本（当前 2.43.0，linux/amd64 与 linux/arm64），核对 sha256 后放进 `<data_dir>/onepassword/bin/op`。其它平台或不想由 Oryn 安装时，自己把 `op` 装进 orynd 的 PATH（systemd 单元的 `PATH` 里，例如 `/usr/local/bin/op`）。控制面要能访问 `cache.agilebits.com`（安装）与账号的登录地址（如 `my.1password.com`）。
 - **账号**：填登录地址、邮箱、Secret Key 与主密码，控制面登录一次成功才保存；Secret Key 与主密码用数据目录里的主密钥加密存在数据库里。开启了两步验证的 1Password 账号无法无人值守登录。

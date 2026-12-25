@@ -210,10 +210,10 @@ export function losesOnUnload(): boolean {
 	);
 }
 
-/** 登记了「有没保存的改动」的表单；值为 true 的是开合记在查询参数里的弹窗，换掉查询参数也会丢。 */
+/** 登记了「有没保存的改动」的表单；值为 true 的跟着查询参数走（开合记在里面的弹窗、标签里的表单），换掉查询参数也会丢。 */
 const registered = createStore<ReadonlyMap<symbol, boolean>>(() => new Map());
 
-/** 整页表单登记自己有没保存的改动；卸载时注销。`inAddress`：弹窗的开合记在查询参数里。 */
+/** 整页表单登记自己有没保存的改动；卸载时注销。`inAddress`：换掉查询参数也会卸载（弹窗的开合、所在的标签记在里面）。 */
 export function useUnsaved(dirty: boolean, inAddress = false): void {
 	useLayoutEffect(() => {
 		if (!dirty) return;
@@ -235,7 +235,7 @@ export function hasRegisteredUnsaved(): boolean {
 const inAddress = (s: ReadonlyMap<symbol, boolean>) =>
 	[...s.values()].some(Boolean);
 
-/** 没保存的改动里有开合记在查询参数里的弹窗。 */
+/** 没保存的改动里有换掉查询参数就会丢的。 */
 export function hasUnsavedInAddress(): boolean {
 	return inAddress(registered.getState());
 }

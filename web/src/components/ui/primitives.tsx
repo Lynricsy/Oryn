@@ -1164,7 +1164,7 @@ export function Toggle({
 			/>
 			<span
 				aria-hidden
-				className="relative h-5 w-9 shrink-0 rounded-full bg-control transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-ink peer-checked:after:translate-x-4 peer-checked:after:bg-ink-fg peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
+				className="relative h-5 w-9 shrink-0 rounded-full bg-control transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-[var(--switch-on,var(--ink))] peer-checked:after:translate-x-4 peer-checked:after:bg-[var(--switch-on-fg,var(--ink-fg))] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
 			/>
 			<span className={hideLabel ? "sr-only" : ""}>{label}</span>
 		</label>

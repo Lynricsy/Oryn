@@ -1,5 +1,5 @@
 /**
- * 设置 → 密钥：名称列表（方式、允许的主机）；「写入」对话框（env 名称校验、proxy 才有主机）；⋯ → 更新值（名称只读）与删除（先确认）。
+ * 设置 → 密钥与环境变量：名称列表（方式、允许的主机）；「写入」对话框（env 名称校验、proxy 才有主机）；⋯ → 更新值（名称只读）与删除（先确认）。
  * 走 mock 后端，记录写请求。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -55,7 +55,7 @@ function mount() {
 	);
 }
 
-describe("设置 → 密钥", () => {
+describe("设置 → 密钥与环境变量", () => {
 	it("列出名称、方式与允许的主机", async () => {
 		mount();
 		const row = (await screen.findByText("git/github.com/token")).closest(

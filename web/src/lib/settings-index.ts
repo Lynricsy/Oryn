@@ -1,5 +1,5 @@
 /**
- * 设置行索引：设置搜索按这张表命中页内的某一行（或某一组），跳到 `/settings/<page>#<id>`。
+ * 设置行索引：设置搜索按这张表命中页内的某一行（或某一组），跳到 `settingsRowPath`。行换了页，旧链接里的锚点也按它找到新位置。
  * `id` 同时是那一行的 DOM id（workbench 的 `GroupRow` / `Group` 的 `id`，类型取自这里，写错编译不过）；
  * 名称取界面文案 `labelKey`，`keywords` 是不翻译的中英文叫法，空格分隔。只收固定存在的行，逐条数据不进表。
  */
@@ -8,6 +8,8 @@ import type { SettingsSection } from "../pages/settings/registry";
 interface RowSpec {
 	id: string;
 	page: SettingsSection;
+	/** 行在分区的某个标签或子页里：接在 `/settings/<page>` 后面的地址 */
+	at?: string;
 	labelKey: string;
 	keywords: string;
 }
@@ -138,6 +140,7 @@ export const SETTINGS_ROWS = [
 	{
 		id: "shortcuts",
 		page: "input",
+		at: "?tab=shortcuts",
 		labelKey: "inputSettings.shortcuts.title",
 		keywords: "快捷键 键盘 按键 shortcuts keyboard hotkey",
 	},
@@ -179,7 +182,7 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "budget",
-		page: "notifications",
+		page: "spending",
 		labelKey: "notifySettings.budget.title",
 		keywords: "预算 花费 费用 上限 告警 时区 budget cost limit alert",
 	},
@@ -227,37 +230,43 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "assistant-model",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.modelTitle",
 		keywords: "模型 思考档位 model thinking",
 	},
 	{
 		id: "assistant-prompt",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.promptTitle",
 		keywords: "系统提示词 自定义 system prompt",
 	},
 	{
 		id: "turn-titles",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.turnTitles",
 		keywords: "时间线 标题 主线 timeline titles",
 	},
 	{
 		id: "web-access",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.webAccess",
 		keywords: "联网 搜索 网页 web access internet",
 	},
 	{
 		id: "assistant-computer",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.computerTitle",
 		keywords: "电脑 orb provider 类型 computer",
 	},
 	{
 		id: "research",
-		page: "assistant",
+		page: "bots",
+		at: "/bot_primary",
 		labelKey: "settings.research.title",
 		keywords: "后台研究 研究员 花费 偏好 research",
 	},
@@ -266,6 +275,20 @@ export const SETTINGS_ROWS = [
 		page: "assistant-gate",
 		labelKey: "gateSettings.mode.title",
 		keywords: "模式 审查 放行 确认 mode review allow",
+	},
+	{
+		id: "gate-stats",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.stats.title",
+		keywords: "统计 最近 7 天 拦下 stats week",
+	},
+	{
+		id: "gate-reviews",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.reviews.title",
+		keywords: "审查记录 历史 日志 review log history",
 	},
 	{
 		id: "gate-limits",
@@ -299,13 +322,13 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "op-cli",
-		page: "passwords",
+		page: "web-logins",
 		labelKey: "onePassword.cli.title",
 		keywords: "op 命令行 安装 cli install",
 	},
 	{
 		id: "op-account",
-		page: "passwords",
+		page: "web-logins",
 		labelKey: "onePassword.account.title",
 		keywords: "账号 登录 主密码 account sign in",
 	},
@@ -347,13 +370,13 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "spotlight-enabled",
-		page: "spotlight",
+		page: "agent-extensions",
 		labelKey: "spotlightSettings.enabled",
 		keywords: "实验 启用 开关 enable experiment",
 	},
 	{
 		id: "spotlight-options",
-		page: "spotlight",
+		page: "agent-extensions",
 		labelKey: "spotlightSettings.options",
 		keywords: "参数 阈值 options holdout timeout",
 	},
@@ -551,7 +574,7 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "browser-proxies",
-		page: "browser-profiles",
+		page: "web-logins",
 		labelKey: "browserProfiles.proxy.title",
 		keywords: "代理 出口 socks proxy egress",
 	},
@@ -611,3 +634,39 @@ export type SettingsRowId = SettingsRow["id"];
 export function isSettingsRow(id: string): id is SettingsRowId {
 	return SETTINGS_ROWS.some((r) => r.id === id);
 }
+
+/** 行所在的地址，带锚点。 */
+export function settingsRowPath(row: SettingsRow): string {
+	const at = "at" in row ? row.at : "";
+	return `/settings/${row.page}${at}#${row.id}`;
+}
+
+/**
+ * 地址里的锚点是某一行、但那一行不在这个地址上（换过分区，或在另一个标签里）时，返回它现在的地址；
+ * 其余查询参数照带（OAuth 回调的 `?connected=` 等）。
+ */
+export function movedRowPath({
+	pathname,
+	search,
+	hash,
+}: {
+	pathname: string;
+	search: string;
+	hash: string;
+}): string | null {
+	const row = SETTINGS_ROWS.find((r) => `#${r.id}` === hash);
+	if (!row) return null;
+	const to = new URL(settingsRowPath(row), "http://x");
+	const params = new URLSearchParams(search);
+	const tab = to.searchParams.get("tab");
+	if (to.pathname === pathname && tab === params.get("tab")) return null;
+	params.delete("tab");
+	if (tab) params.set("tab", tab);
+	const query = params.toString();
+	return `${to.pathname}${query && `?${query}`}${hash}`;
+}
+
+/** 后台研究的设置：主 Bot 详情里的那一组。 */
+export const RESEARCH_PATH = settingsRowPath(
+	SETTINGS_ROWS.find((r) => r.id === "research") as SettingsRow,
+);

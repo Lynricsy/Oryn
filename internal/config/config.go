@@ -608,7 +608,7 @@ func (a AccessTokens) validate() []error {
 }
 
 // Workspace 是工作区回收与备份归档（M39）：停机久了的 orb 把工作区存成归档后删盘，发消息时再恢复。
-// 四个键都可在设置 → 控制面覆盖（见 internal/opsconf）；取值 0 表示不做对应的回收或限制。
+// 四个键都可在设置 → 回收与存储覆盖（见 internal/opsconf）；取值 0 表示不做对应的回收或限制。
 type Workspace struct {
 	// ReclaimAfter 是 orb 无活动多久后回收（保存工作区并删除 orb）；0 = 永不回收。
 	ReclaimAfter Duration `yaml:"reclaim_after"`
