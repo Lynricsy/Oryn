@@ -56,11 +56,6 @@ export function kindIcon(kind: string): { icon: IconName; className: string } {
 	return KIND_ICON[kind as keyof typeof KIND_ICON] ?? KIND_ICON.error;
 }
 
-/** 计数胶囊上限：超过显示「99+」。 */
-function badgeText(n: number): string {
-	return n > 99 ? "99+" : String(n);
-}
-
 function Row({
 	n,
 	onOpen,
@@ -224,12 +219,11 @@ export function NotificationBell(): ReactNode {
 				onClick={() => setOpen((v) => !v)}
 			/>
 			{unread > 0 && (
+				// 只标有没有新通知：等你的件数只写在收件箱入口
 				<span
 					aria-hidden
-					className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-semibold text-2xs text-accent-fg tabular-nums leading-none"
-				>
-					{badgeText(unread)}
-				</span>
+					className="pointer-events-none absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-accent"
+				/>
 			)}
 			{open &&
 				(compact ? (

@@ -21,6 +21,7 @@ import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
 import { parseTitleCard } from "../../lib/title";
 import { deleteThread, patchThread } from "../../state/actions";
+import { archiveThread } from "../../state/archive";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
@@ -163,7 +164,7 @@ export function threadRowGroups(
 						: thread.worktree
 							? () =>
 									dialogStore.setState({ dialog: { kind: "archive", thread } })
-							: run(() => patchThread(id, { archived: true })),
+							: run(() => archiveThread(t, id)),
 				},
 			],
 		},

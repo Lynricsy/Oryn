@@ -95,16 +95,15 @@ function mount(path = "/") {
 }
 
 describe("NotificationBell", () => {
-	it("未读计数胶囊；无未读时不显示", async () => {
+	it("有未读时名字里带条数、标红点但不写数字；全部已读后去掉", async () => {
 		mount();
 		expect(
 			screen.getByRole("button", { name: "通知（2 条未读）" }),
 		).toBeInTheDocument();
-		expect(screen.getByText("2")).toBeInTheDocument();
+		expect(screen.queryByText("2")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "通知（2 条未读）" }));
 		fireEvent.click(screen.getByRole("button", { name: "全部已读" }));
 		expect(screen.getByRole("button", { name: "通知" })).toBeInTheDocument();
-		expect(screen.queryByText("2")).toBeNull();
 		await vi.waitFor(() => expect(posts).toEqual([{}]));
 	});
 

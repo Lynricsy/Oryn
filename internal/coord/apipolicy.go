@@ -495,7 +495,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyAgentConfigBatch")
 	set("settings", opDeny, deny(denyBinary("write a whole entry with applyAgentConfigBatch")), "importAgentConfig")
 	set("settings", opDeny, deny(denyClient), "getMe")
-	set("settings", opDeny, deny(denyHuman), "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
+	set("settings", opDeny, deny(denyHuman), "getAuthState", "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
 		"authLogout", "createAppSession", "devicePairStart", "getDevicePairing", "devicePairApprove", "devicePairPoll", "patchOpsSettings",
 		"listPasskeys", "addPasskeyBegin", "addPasskeyFinish", "renamePasskey", "deletePasskey", "reauthBegin", "reauthFinish",
 		"getRecoveryCodeStatus", "regenerateRecoveryCodes", "authPasswordSetupBegin", "authPasswordSetupFinish", "authPasswordLogin",

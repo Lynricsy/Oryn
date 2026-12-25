@@ -228,7 +228,6 @@
 		"theme": "切换明暗",
 		"collapse": "收起侧边栏",
 		"archiveAll": "全部归档",
-		"archiveAllConfirm": "归档这 {{count}} 个不活跃线程？",
 		"archived": "已归档",
 		"empty": "空",
 		"inactive": "72 小时未活动",
@@ -316,8 +315,6 @@
 	},
 	"inbox": {
 		"title": "收件箱",
-		"entryLabel_one": "收件箱，{{count}} 项待处理",
-		"entryLabel_other": "收件箱，{{count}} 项待处理",
 		"groupBy": "分组方式",
 		"byState": "按状态",
 		"byProject": "按项目",
@@ -353,7 +350,12 @@
 			"agent_start_timeout": "agent 启动超时",
 			"agent_start_failed": "agent 没能启动",
 			"machine_lost": "原来的环境已经找不到"
-		}
+		},
+		"entryJoin": "，",
+		"waiting_one": "{{count}} 件等你",
+		"waiting_other": "{{count}} 件等你",
+		"news_one": "{{count}} 个新结果",
+		"news_other": "{{count}} 个新结果"
 	},
 	"attention": {
 		"botSection": "Bot 等你的",
@@ -375,8 +377,8 @@
 		"sentUnsure": "没能确认回答有没有送达：{{reason}}。",
 		"entry_one": "{{count}} 件等你",
 		"entry_other": "{{count}} 件等你",
-		"entryLabel_one": "收件箱，Bot 有 {{count}} 件等你",
-		"entryLabel_other": "收件箱，Bot 有 {{count}} 件等你",
+		"entryLabel_one": "收件箱，{{count}} 件等你",
+		"entryLabel_other": "收件箱，{{count}} 件等你",
 		"botBadge": "由 {{name}} 派出",
 		"trigger": {
 			"issue_opened": "等 {{repo}} 有新 issue",
@@ -403,7 +405,8 @@
 			"skip": "跳过",
 			"gone": "这条已在别处作答、撤回或过期，按键和点击都不会再提交。",
 			"next": "下一条",
-			"hintGone": "数字键与回车已停用 · Esc 关闭"
+			"hintGone": "数字键与回车已停用 · Esc 关闭",
+			"open": "快速作答"
 		}
 	},
 	"botBranch": {
@@ -1445,7 +1448,8 @@
 				"moreReviews_other": "另有 {{count}} 条未解决的意见未列出。"
 			}
 		},
-		"deleteConfirmBodyMissing": "转录和它独占的环境会一并删除。现在找不到这个环境，无法确认里面还有什么；删除后不能取回。"
+		"deleteConfirmBodyMissing": "转录和它独占的环境会一并删除。现在找不到这个环境，无法确认里面还有什么；删除后不能取回。",
+		"deleted": "已删除「{{title}}」"
 	},
 	"color": {
 		"none": "无",
@@ -1851,7 +1855,9 @@
 		"share": "共用当前 orb",
 		"shareHint": "新线程在同一台机器上运行，文件改动互相可见。",
 		"copy": "连环境一起分叉",
-		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。"
+		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。",
+		"done": "分叉出的新线程已建好",
+		"open": "打开"
 	},
 	"orbSwap": {
 		"menu": "更换 orb…",
@@ -2709,9 +2715,9 @@
 		"reRegisterTitle": "重新注册 Passkey",
 		"recover": "用恢复码登录",
 		"recoveryCode": "恢复码",
-		"recoveryCodesHint": "请妥善保存这 10 个恢复码。每个只能用一次，之后不会再显示。",
+		"recoveryCodesHint": "丢了 Passkey 或验证器时，靠它们登录。这 10 个码只在这里显示一次，每个只能用一次，请先复制或下载保存好。",
 		"recoveryCodesTitle": "恢复码",
-		"savedContinue": "已保存，继续",
+		"savedContinue": "已经保存好，继续",
 		"setupHint": "为这台 Oryn 注册所有者 Passkey。",
 		"setupTitle": "初始化 Oryn",
 		"startPasswordSetup": "开始设置",
@@ -2722,7 +2728,25 @@
 		"usePasskeyInstead": "改用 Passkey",
 		"usePassword": "用密码登录",
 		"usePasswordInstead": "改用密码 + 验证器",
-		"useRecoveryCode": "改用恢复码"
+		"useRecoveryCode": "改用恢复码",
+		"downloadCodes": "下载",
+		"tooMany": "尝试太多次了，请稍后再试",
+		"tooManyAfter": "尝试太多次了，请 {{s}} 秒后再试",
+		"expiredTitle": "登录已过期，请重新登录",
+		"expiredBody": "首页和线程输入框里没发出的内容还在，登录后会回到刚才的页面。",
+		"expiredUnsaved": "这一页没保存的改动还在。请在新标签页登录，再回到这里保存。",
+		"reloginInTab": "在新标签页登录",
+		"backToLogin": "回到登录页，重新输入恢复码",
+		"notInitializedTitle": "这台 Oryn 还没有初始化",
+		"setupLinkWhere": "第一次使用要打开初始化链接。控制面 orynd 启动时会把它印在终端或日志里，用浏览器打开就能设置登录方式。",
+		"setupLinkCommand": "找不到链接，就在运行 orynd 的那台机器上执行下面的命令，它会打印一个新链接，旧的随即失效：",
+		"copyCommand": "复制命令",
+		"alreadyInitializedTitle": "这台 Oryn 已经初始化过",
+		"alreadyInitialized": "请直接登录。Passkey 和密码都用不了时，在登录页选「改用恢复码」。",
+		"alreadySetUpTitle": "已经登录",
+		"codesGone": "恢复码只在生成时显示一次，现在不能再看。如果刚才没有保存，可以重新生成一组，旧的会立即作废。",
+		"enter": "进入 Oryn",
+		"regenerateCodes": "重新生成一组恢复码"
 	},
 	"errors": {
 		"agent_working": "这个环境里有 agent 正在干活，等它停下再放回。",
@@ -2808,6 +2832,16 @@
 		"reauth_failed": "密码或验证码错误，请重新输入（验证码只能用一次，等下一个）",
 		"passkey_reauth_failed": "Passkey 验证没通过，请重试或换一把 Passkey",
 		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它",
+		"bad_credentials": "密码或验证码不对。请检查密码，并等验证器显示下一个验证码再试",
+		"bad_recovery_code": "这个恢复码不对，或者已经用过。请检查有没有抄错，或换一个",
+		"setup_token_invalid": "这个初始化链接已经失效，请用最新的链接",
+		"recovery_session_expired": "恢复码的验证已经过期，请重新输入恢复码",
+		"not_initialized": "这台 Oryn 还没有初始化，请打开 orynd 启动时打印的初始化链接",
+		"already_initialized": "这台 Oryn 已经初始化过，请直接登录；登录方式都用不了时用恢复码",
+		"passkey_login_failed": "这把 Passkey 没通过验证。请换一把，或改用密码、恢复码登录",
+		"passkey_cancelled": "没有完成 Passkey 验证。可以再试一次，或改用密码",
+		"passkey_registered": "这台设备上已经有这个账号的 Passkey",
+		"passkey_blocked": "这个网址用不了 Passkey。请用配置里的正式地址（HTTPS）打开，或改用密码",
 		"orb_swapping": "这台 orb 正在更换，这次操作没有执行；等更换结束后再试",
 		"swap_unsupported": "这台 orb 不能更换规格（runner、Box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
 		"swap_cross_provider": "这台服务器暂不支持换到其它节点，请选同一个节点的规格",
@@ -3762,7 +3796,7 @@
 			"enabledHint": "关闭后，后台的抽取、整理、心智模型、嵌入与重排都不再向模型供应商发请求，助手记忆也一起停。已经发出的那一次收不回来。没做完的任务留着不丢，重新打开后约 15 分钟内继续；发出前会先遮掉密钥。",
 			"url": "Hindsight 地址",
 			"urlHint": "Hindsight API 的根地址。不在本机或内网时必须用 https://。",
-			"language": "记忆输出语言：{{language}}（固定）",
+			"language": "记忆输出语言：{{language}}。生成 .env 时取当时的界面语言，改了界面语言要重新生成才会换。",
 			"keysAt": "已生成 .env（{{when}}）",
 			"noKeys": "还没有生成 .env"
 		},
@@ -4719,6 +4753,8 @@
 			"regenerate": "重新生成",
 			"regenerateConfirm": "重新生成恢复码？",
 			"regenerateBody": "现有的恢复码会立即全部失效。",
+			"leaveTitle": "恢复码保存好了吗？",
+			"leaveBody": "关闭后不能再看到这组恢复码，旧的也已经作废。",
 			"codesTitle": "新的恢复码",
 			"codesHint": "请妥善保存这 {{n}} 个恢复码。每个只能用一次，关闭后不会再显示。",
 			"saved": "我已保存"
@@ -9221,7 +9257,9 @@
 			"pickDay": "选择日期",
 			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
 		},
-		"addThreadNoMatch": "没有匹配的线程"
+		"addThreadNoMatch": "没有匹配的线程",
+		"created": "Space「{{name}}」已建好",
+		"openCreated": "打开"
 	},
 	"tabBar": {
 		"label": "主导航",
@@ -10635,7 +10673,12 @@
 		"body": "归档后线程从侧栏移走，转录保留，随时可以取消归档。",
 		"removeWorktree": "同时移除 worktree",
 		"removeWorktreeHint": "在 runner 上执行 git worktree remove；有未提交的改动时 git 会拒绝，分支 {{branch}} 未合并时保留。",
-		"removeFailed": "线程已归档，但 worktree 没有移除："
+		"removeFailed": "线程已归档，但 worktree 没有移除：",
+		"done": "已归档「{{title}}」",
+		"doneMany_one": "已归档 {{count}} 个线程",
+		"doneMany_other": "已归档 {{count}} 个线程",
+		"undo": "撤销",
+		"returned": "「{{title}}」已移出归档，回到侧栏"
 	},
 	"github": {
 		"identity": {

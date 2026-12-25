@@ -247,6 +247,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	title := cleanTitle(p.Title)
+	standIn := title == ""
+	if standIn {
+		title, p.TitleProvisional = s.standInTitle(ctx, p.Prompt, len(p.Images), p.Attachments), true
+	}
 	if p.LinkedProjects != nil && p.LinkedNames != nil {
 		return apigen.Thread{}, errf("invalid", "linked projects and linked names are mutually exclusive")
 	}
@@ -518,6 +522,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	// 不变式：wake / scheduleStart（首条提示词因此可能开始执行）只在上面的事务提交之后发生，InitTx 写入的行此时
 	// 必已可读——出站代理按线程任务现查的门禁（review_only 等）没有「线程已在跑、任务还没写」的窗口
+	if standIn && title != "" {
+		if t, err := s.get(ctx, id); err == nil {
+			t.mu.Lock()
+			t.titlePending = true
+			t.mu.Unlock()
+		}
+	}
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {

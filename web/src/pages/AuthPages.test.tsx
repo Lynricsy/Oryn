@@ -1,10 +1,26 @@
-import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
+import {
+	browserSupportsWebAuthn,
+	startAuthentication,
+} from "@simplewebauthn/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type { ParseKeys } from "i18next";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import {
+	type Location,
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Schemas, UNAUTHORIZED_EVENT } from "../api/client";
 import i18n from "../i18n";
 import {
 	fullPage,
@@ -19,6 +35,10 @@ vi.mock("@simplewebauthn/browser", () => ({
 	startAuthentication: vi.fn(async () => ({ id: "assertion" })),
 	startRegistration: vi.fn(async () => ({ id: "attestation" })),
 }));
+
+function AuthRoutes() {
+	return useLocation().pathname === "/setup" ? <SetupPage /> : <LoginPage />;
+}
 
 describe("初始化令牌走 URL 片段（L3）", () => {
 	afterEach(() => window.history.replaceState(null, "", "/"));
@@ -122,13 +142,11 @@ describe("密码 + 验证器", () => {
 		window.history.replaceState(null, "", "/");
 	});
 
-	function mount(entry: string, page: ReactNode) {
-		render(
-			<QueryClientProvider
-				client={
-					new QueryClient({ defaultOptions: { queries: { retry: false } } })
-				}
-			>
+	let qc: QueryClient;
+	function mount(entry: string | Partial<Location>, page: ReactNode) {
+		qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		return render(
+			<QueryClientProvider client={qc}>
 				<MemoryRouter initialEntries={[entry]}>
 					<Routes>
 						<Route path="/login" element={page} />
@@ -190,9 +208,12 @@ describe("密码 + 验证器", () => {
 		vi.mocked(browserSupportsWebAuthn).mockReturnValue(false);
 		replies["/api/v1/auth/password/login"] = () =>
 			Response.json(
-				{ code: "unauthorized", message: "密码或验证码不对" },
+				{ code: "bad_credentials", message: "密码或验证码错误" },
 				{ status: 401 },
 			);
+		// 没通过不等于已有的会话失效：广播出去会清掉别的标签页的草稿
+		const lost = vi.fn();
+		window.addEventListener(UNAUTHORIZED_EVENT, lost);
 		mount("/login", <LoginPage />);
 		expect(
 			screen.queryByRole("button", { name: t("auth.loginWithPasskey") }),
@@ -202,9 +223,200 @@ describe("密码 + 验证器", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: t("auth.loginWithPassword") }),
 		);
-		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			t("errors.bad_credentials"),
+		);
+		window.removeEventListener(UNAUTHORIZED_EVENT, lost);
+		expect(lost).not.toHaveBeenCalled();
 		expect(screen.getByLabelText(t("auth.totpCode"))).toHaveValue("");
 		expect(screen.queryByText("home")).not.toBeInTheDocument();
+	});
+
+	it("恢复码不对、试太多次、取消 Passkey：各说各的，不说登录已失效", async () => {
+		mount("/login", <LoginPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: t("auth.useRecoveryCode") }),
+		);
+		typeInto(t("auth.recoveryCode"), "aaaa-bbbb");
+		const submit = screen.getByRole("button", { name: t("auth.recover") });
+		replies["/api/v1/auth/recovery"] = () =>
+			Response.json(
+				{ code: "bad_recovery_code", message: "恢复码无效或已使用" },
+				{ status: 401 },
+			);
+		fireEvent.click(submit);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			t("errors.bad_recovery_code"),
+		);
+		// 抄错一位时改一位就行，不用重输
+		expect(screen.getByLabelText(t("auth.recoveryCode"))).toHaveValue(
+			"aaaa-bbbb",
+		);
+
+		replies["/api/v1/auth/recovery"] = () =>
+			Response.json(
+				{ code: "rate_limited", message: "请求过于频繁" },
+				{ status: 429, headers: { "Retry-After": "12" } },
+			);
+		fireEvent.click(submit);
+		await waitFor(() =>
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				i18n.t("auth.tooManyAfter", { s: 12 }),
+			),
+		);
+
+		replies["/api/v1/auth/login/begin"] = () =>
+			Response.json({ ceremonyId: "c", options: {} });
+		vi.mocked(startAuthentication).mockRejectedValueOnce(
+			Object.assign(new Error("See: https://www.w3.org/TR/webauthn-2/"), {
+				name: "NotAllowedError",
+			}),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: t("auth.loginWithPasskey") }),
+		);
+		await waitFor(() =>
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				t("errors.passkey_cancelled"),
+			),
+		);
+	});
+
+	const authState = (s: Schemas["AuthState"]) => {
+		replies["/api/v1/auth/state"] = () => Response.json(s);
+	};
+
+	it("还没初始化：登录页与没带链接的初始化页都说明去哪里拿链接，并给出命令", async () => {
+		const setupCommand = "sudo -u oryn orynd --config /etc/x.yaml setup-token";
+		authState({ initialized: false, session: "none", setupCommand });
+		for (const [entry, page] of [
+			["/login", <LoginPage key="l" />],
+			["/setup", <SetupPage key="s" />],
+		] as const) {
+			const { unmount } = mount(entry, page);
+			expect(await screen.findByText(setupCommand)).toBeInTheDocument();
+			expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+			unmount();
+		}
+	});
+
+	it("用着用着过期：说明内容还在；第一次打开不说。另一个标签页登录后回到原来的页面", async () => {
+		authState({ initialized: true, session: "none" });
+		const first = mount("/login?next=/t/T-1", <LoginPage />);
+		expect(screen.queryByText(t("auth.expiredBody"))).not.toBeInTheDocument();
+		first.unmount();
+
+		const signedOut = vi.fn(() =>
+			Response.json({ initialized: true, session: "none" }),
+		);
+		replies["/api/v1/auth/state"] = signedOut;
+		mount(
+			{
+				pathname: "/login",
+				search: "?next=/t/T-1",
+				state: { expired: true },
+			},
+			<LoginPage />,
+		);
+		expect(screen.getByText(t("auth.expiredBody"))).toBeInTheDocument();
+		// 状态已经读到并用上：此后才在别处登录
+		await waitFor(() => expect(signedOut).toHaveBeenCalled());
+		await screen.findByText(t("auth.expiredBody"));
+		await waitFor(() =>
+			expect(qc.getQueryData(["auth", "state"])).toMatchObject({
+				session: "none",
+			}),
+		);
+		// 过期那次留下的 401：带着它回去会立刻又被送回登录页
+		qc.setQueryData(["me"], { displayName: "旧的" });
+		authState({ initialized: true, session: "web" });
+		window.dispatchEvent(
+			new StorageEvent("storage", {
+				key: "oryn.askSession.current",
+				newValue: "tag-2",
+			}),
+		);
+		expect(await screen.findByText("thread")).toBeInTheDocument();
+		expect(qc.getQueryData(["me"])).toBeUndefined();
+	});
+
+	it("恢复码通过后直接到重新设置登录方式，不说已经初始化过；状态没能重读也一样", async () => {
+		authState({ initialized: true, session: "none" });
+		replies["/api/v1/auth/recovery"] = () => {
+			replies["/api/v1/auth/state"] = () =>
+				Response.json({ code: "internal", message: "x" }, { status: 500 });
+			return Response.json({ remainingCodes: 9 });
+		};
+		mount("/login", <AuthRoutes />);
+		await waitFor(() =>
+			expect(qc.getQueryData(["auth", "state"])).toBeDefined(),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: t("auth.useRecoveryCode") }),
+		);
+		fireEvent.change(screen.getByRole("textbox"), {
+			target: { value: "aaaa-bbbb-cccc-dddd" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: t("auth.recover") }));
+		expect(
+			await screen.findByRole("button", { name: t("auth.usePasswordInstead") }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(t("auth.alreadyInitialized")),
+		).not.toBeInTheDocument();
+	});
+
+	it("一打开就带着有效会话的登录页不自动跳走", async () => {
+		const reply = vi.fn(() =>
+			Response.json({ initialized: true, session: "web" }),
+		);
+		replies["/api/v1/auth/state"] = reply;
+		mount("/login?next=/t/T-1", <LoginPage />);
+		await waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+		// 再问一次，等到第二次返回时第一次的结果必定已经处理过
+		act(() => {
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: "oryn.askSession.current",
+					newValue: "tag-2",
+				}),
+			);
+		});
+		await waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
+		await act(async () => {});
+		expect(screen.queryByText("thread")).not.toBeInTheDocument();
+	});
+
+	it("恢复码页刷新之后：说明不能再看，重新生成一组并显示，离开前登记为没保存的内容", async () => {
+		authState({ initialized: true, session: "web" });
+		replies["/api/v1/me"] = () =>
+			Response.json({
+				displayName: "owner",
+				createdAt: 0,
+				auth: { kind: "web" },
+				passwordEnabled: true,
+				passkeyCount: 0,
+			});
+		replies["/api/v1/auth/passkeys"] = () =>
+			Response.json({ items: [], reauthValidUntil: Date.now() + 60_000 });
+		replies["/api/v1/auth/recovery-codes"] = () =>
+			Response.json({ recoveryCodes: ["NEW-A", "NEW-B"] });
+		mount("/setup", <SetupPage />);
+		expect(await screen.findByText(t("auth.codesGone"))).toBeInTheDocument();
+		const again = screen.getByRole("button", {
+			name: t("auth.regenerateCodes"),
+		});
+		await waitFor(() => expect(again).toBeEnabled());
+		fireEvent.click(again);
+		expect(await screen.findByText("NEW-A")).toBeInTheDocument();
+		const asksBeforeUnload = () =>
+			!window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+		expect(asksBeforeUnload()).toBe(true);
+		fireEvent.click(
+			screen.getByRole("button", { name: t("auth.savedContinue") }),
+		);
+		expect(await screen.findByText("home")).toBeInTheDocument();
+		expect(asksBeforeUnload()).toBe(false);
 	});
 
 	it("初始化：改用密码 → 带令牌 begin → 扫码、两次密码一致、验证码 → finish 后展示恢复码", async () => {
@@ -227,7 +439,7 @@ describe("密码 + 验证器", () => {
 		expect(calls).toEqual([
 			{
 				path: "/api/v1/auth/password/setup/begin",
-				body: { token: "ost_secret" },
+				body: { token: "ost_secret", language: "zh-CN" },
 			},
 		]);
 
@@ -256,6 +468,7 @@ describe("密码 + 验证器", () => {
 
 	it("恢复流程且不支持 WebAuthn：直接是密码路径，begin 不带令牌，完成后回首页", async () => {
 		vi.mocked(browserSupportsWebAuthn).mockReturnValue(false);
+		authState({ initialized: true, session: "recovery" });
 		replies["/api/v1/auth/password/setup/begin"] = () =>
 			Response.json(ENROLLMENT);
 		replies["/api/v1/auth/password/setup/finish"] = () =>
@@ -264,7 +477,7 @@ describe("密码 + 验证器", () => {
 			});
 		mount("/setup", <SetupPage />);
 		expect(
-			screen.getByRole("heading", { name: t("auth.rePasswordTitle") }),
+			await screen.findByRole("heading", { name: t("auth.rePasswordTitle") }),
 		).toBeInTheDocument();
 		expect(
 			screen.queryByRole("button", { name: t("auth.usePasskeyInstead") }),

@@ -266,6 +266,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	t.mu.Lock()
 	s.recompute(ctx, t)
 	t.mu.Unlock()
+	if first && !p.Main {
+		s.standIn(ctx, t, p.Prompt, len(p.Images), nil)
+	}
 	out, err := s.Get(ctx, id)
 	if err != nil {
 		return apigen.Thread{}, err
@@ -409,6 +412,9 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	s.publish(ctx, id)
 	needWake := len(raw) > 0 && !t.agentReady()
 	t.mu.Unlock()
+	if first {
+		s.standIn(ctx, t, p.Prompt, len(p.Images), nil)
+	}
 	if needWake {
 		// 就绪检查之后 agent 退出了：首批命令已排队，照新建对话那样唤醒
 		s.wake(id, orbID)

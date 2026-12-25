@@ -109,6 +109,7 @@ import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -117,6 +118,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -346,6 +348,24 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function UnarchivedToast({ threadId }: { threadId: string }): null {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+	return null;
+}
 
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
@@ -1285,6 +1305,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />
