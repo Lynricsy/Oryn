@@ -119,6 +119,7 @@ interface PendingCmd {
 	timeoutMs: number;
 	/** 断线时提交、一次都没有写出去的：连上后按先后发出，之前可以撤回 */
 	unsent: boolean;
+	onHeld?: OnHeld;
 	/** 提交的时刻 */
 	at: number;
 	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
@@ -142,8 +143,11 @@ const NOT_CONNECTED = "not connected";
 /** 写出去过、断线超过这么久才连上的不再自动重发：服务端的去重记录只留 24 小时（`sendKeep`），之后再发可能执行两遍。 */
 const RESEND_WITHIN_MS = 12 * 3_600_000;
 
-/** 没有连接时留着这条，连上后自动发出；`cancel` 在写出去之前撤回它（以 `cancelled` 失败）。 */
-export type OnHeld = (cancel: () => void) => void;
+/**
+ * 没有连接时留着这条，连上后自动发出；`cancel` 在写出去之前撤回它（以 `cancelled` 失败）。写出去时再调一次，不带 `cancel`：
+ * 之后撤不回来了。
+ */
+export type OnHeld = (cancel: (() => void) | undefined) => void;
 
 /** 当时没有连接，这一次根本没有写出去；不说明用同一个键的上一次。 */
 export function neverSent(e: unknown): boolean {
@@ -1185,6 +1189,7 @@ export class RealtimeClient {
 					continue;
 				}
 				this.send({ ...p.msg, id });
+				if (p.unsent) p.onHeld?.(undefined);
 				p.unsent = false;
 				p.timer ??= this.expire(id, p);
 			}
@@ -1612,6 +1617,7 @@ export class RealtimeClient {
 				timer: undefined,
 				timeoutMs,
 				unsent: !sent,
+				onHeld,
 				at: Date.now(),
 				msg,
 				once,

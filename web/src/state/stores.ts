@@ -649,6 +649,18 @@ export function settleOptimisticQueue(threadId: string, id: string): void {
 	});
 }
 
+/** 断网时留着的那条写出去了：不再是「恢复连接后发送」，也不能取消。 */
+export function releaseOptimisticQueue(threadId: string, id: string): void {
+	const store = peekThreadStore(threadId);
+	store?.getState().patchLocal({
+		optimisticQueue: store
+			.getState()
+			.optimisticQueue.map((o) =>
+				o.id === id ? { ...o, held: undefined, cancel: undefined } : o,
+			),
+	});
+}
+
 /** 发送失败或兜底清理：移除指定的本地乐观排队项。 */
 export function removeOptimisticQueue(threadId: string, id: string): void {
 	const store = peekThreadStore(threadId);
