@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import i18n from "../../i18n";
 import { useBackGuard } from "../../lib/back-guard";
 import { confirmStore } from "../../lib/confirm";
+import { SIDEBAR_MARK } from "../../lib/intent";
 import { leaveThen, useUnsaved } from "../../lib/leave-page";
 import { answerConfirm } from "../../test/confirm";
 import { LeaveGuard } from "./LeaveGuard";
@@ -52,7 +53,7 @@ function Panel() {
 	useBackGuard(open, () => setOpen(false));
 	return (
 		<button type="button" onClick={() => setOpen(true)}>
-			打开面板
+			{open ? "面板开着" : "打开面板"}
 		</button>
 	);
 }
@@ -148,5 +149,22 @@ describe("LeaveGuard", () => {
 		act(() => window.history.back());
 		await settle();
 		expect(where()).toBe("/form");
+	});
+
+	it("手机侧栏收起的同时打开面板：侧栏自己退的那一步不算按了返回", async () => {
+		act(() => void go("/panel"));
+		window.history.pushState(
+			{ ...window.history.state, [SIDEBAR_MARK]: true },
+			"",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
+		act(() => window.history.back());
+		await settle();
+		expect(screen.getByText("面板开着")).toBeInTheDocument();
+		// 之后真的按返回：关掉面板，留在本页
+		act(() => window.history.back());
+		expect(await screen.findByText("打开面板")).toBeInTheDocument();
+		await settle();
+		expect(where()).toBe("/panel");
 	});
 });

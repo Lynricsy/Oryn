@@ -24,6 +24,11 @@ function push(id: number) {
 	);
 }
 
+/** 栈顶是手机侧栏打开时压的那条。 */
+function sidebarOnTop(): boolean {
+	return Boolean(window.history.state?.[SIDEBAR_MARK]);
+}
+
 /** 各标记此刻有几个守卫在用：同一页上先后拦下的共用一条。 */
 const holders = new Map<number, number>();
 
@@ -59,11 +64,22 @@ export function useBackGuard(
 	useEffect(() => {
 		if (!active) return;
 		setLeaving(false);
-		const top = topMark();
-		const id = top ?? Math.random();
-		if (top === null) push(id);
-		hold(id, 1);
+		let id: number | null = null;
+		const arm = () => {
+			const top = topMark();
+			id = top ?? Math.random();
+			if (top === null) push(id);
+			hold(id, 1);
+		};
+		// 手机侧栏的标记还在栈顶（从侧栏里打开的，侧栏正在收起）：它马上要自己退一步，等退完再压，
+		// 否则那一步会被当成用户按了返回
+		if (!sidebarOnTop()) arm();
 		const onPop = () => {
+			if (sidebarOnTop()) return;
+			if (id === null) {
+				arm();
+				return;
+			}
 			if (topMark() !== null || leaving) return;
 			push(id);
 			onBackRef.current();
@@ -105,8 +121,7 @@ export function useSkipStaleMark(): void {
 		const onPop = () => {
 			setTimeout(() => {
 				const id = topMark();
-				if (id === null || holders.has(id) || leaving) return;
-				if (window.history.state?.[SIDEBAR_MARK]) return;
+				if (id === null || holders.has(id) || leaving || sidebarOnTop()) return;
 				window.history.back();
 			});
 		};
