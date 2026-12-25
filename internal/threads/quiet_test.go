@@ -61,6 +61,39 @@ func TestAutoTurnJoinedByOwner(t *testing.T) {
 	assert.True(t, row.Unread)
 }
 
+// 主人让 Space 协调者继续或重试上一个自动回合：这个回合算主人发起，之后并入的线程回报也不改变它。工作线程不变。
+func TestOwnerResumeIsNotAuto(t *testing.T) {
+	for _, tc := range []struct {
+		kind, cmd string
+		auto      bool
+	}{{KindSpace, "resume", false}, {KindSpace, "retry", false}, {KindWork, "resume", true}} {
+		t.Run(tc.kind+"/"+tc.cmd, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th, a, o := readyThread(f)
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "report"}, nil)
+			require.NoError(t, err)
+			f.respond(th, recvFrame(t, a), true, "")
+			f.frame(th, `{"type":"agent_end","isTerminal":true}`)
+			f.frame(th, `{"type":"session_settled"}`)
+			require.True(t, lastState(t, o).Auto)
+			th.mu.Lock()
+			th.kind = tc.kind
+			th.mu.Unlock()
+
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"`+tc.cmd+`"}`), noReply))
+			f.respond(th, recvFrame(t, a), true, "")
+			f.frame(th, `{"type":"agent_start"}`)
+			_, err = f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "report 2", Steer: true}, nil)
+			require.NoError(t, err)
+			f.respond(th, recvFrame(t, a), true, "")
+			f.frame(th, `{"type":"agent_end","isTerminal":true}`)
+			ev := lastState(t, o)
+			assert.Equal(t, StateIdle, ev.State)
+			assert.Equal(t, tc.auto, ev.Auto)
+		})
+	}
+}
+
 // 主人在提问卡上的回答由控制面代投：开启的回合、并入的自动回合都不再算全自动；别的自动消息照旧。
 func TestOwnerReplyTurnIsNotAuto(t *testing.T) {
 	for _, tc := range []struct {

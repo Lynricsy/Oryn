@@ -20601,6 +20601,8 @@ export interface components {
             body: string;
             /** @description 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`） */
             url: string;
+            /** @description 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条） */
+            questionIds?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             readAt?: components["schemas"]["TimestampMs"];
             /** @description 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失 */

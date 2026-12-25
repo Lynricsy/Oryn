@@ -18,6 +18,7 @@ import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
+	notificationHref,
 	notificationsStore,
 	notificationText,
 	readTargetOf,
@@ -139,7 +140,7 @@ function Body({ onDone, heading }: { onDone: () => void; heading: boolean }) {
 	const items = useNotifications((s) => s.items);
 	const open = (n: AppNotification) => {
 		onDone();
-		navigate(n.url);
+		navigate(notificationHref(n));
 		if (!n.readAt)
 			void notificationsStore
 				.getState()

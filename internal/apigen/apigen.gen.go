@@ -17405,6 +17405,9 @@ type Notification struct {
 	// Kind `done` 回合完成、`input` 等待作答、`error` 出错、`budget` 预算告警（不属于任何线程）；也是渠道 `events` 的元素
 	Kind NotificationKind `json:"kind"`
 
+	// QuestionIds 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
+	QuestionIds []string `json:"questionIds,omitempty"`
+
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
 	// 请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。

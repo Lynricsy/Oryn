@@ -151,7 +151,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	if err != nil {
 		return apigen.Space{}, err
 	}
-	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, NotifyLevel: cur.NotifyLevel, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
+	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
 	if p.Name != nil {
 		if next.Name, err = s.checkSpaceName(ctx, *p.Name, id); err != nil {
 			return apigen.Space{}, err
@@ -181,7 +181,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		if !p.NotifyLevel.Valid() {
 			return apigen.Space{}, errf(CodeInvalid, "notifyLevel must be all, important or off")
 		}
-		next.NotifyLevel = string(*p.NotifyLevel)
+		next.NotifyLevel = (*string)(p.NotifyLevel)
 	}
 	archiveChange := 0 // 1 = 归档，-1 = 取消归档
 	if p.Archived != nil {

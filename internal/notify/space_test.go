@@ -177,7 +177,8 @@ func TestQuestionNotificationLifecycle(t *testing.T) {
 	assert.Equal(t, apigen.NotificationKindInput, n.Kind)
 	assert.Equal(t, "Alpha", n.Title)
 	assert.Equal(t, "1. 发不发？\n2. 发到 哪个频道？", n.Body)
-	assert.Equal(t, "/space/spc_"+id+"?question=oqs_1", n.URL)
+	assert.Equal(t, "/t/"+id, n.URL, "推送标签与清除都按线程地址算")
+	assert.Equal(t, []string{"oqs_1", "oqs_2"}, n.QuestionIds)
 
 	f.settle1(id, "oqs_1")
 	assert.Empty(t, f.out.Resolved(), "还有一张没答")
@@ -191,6 +192,45 @@ func TestQuestionNotificationLifecycle(t *testing.T) {
 	f.turn(id, true)
 	f.advance(2 * time.Second)
 	assert.Len(t, f.pushed(), 2)
+}
+
+// 已经送到设备上的提问推送，答完后撤回；还没送出（渠道暂时失败、等着重试）的不再发。
+func TestQuestionPushWithdrawn(t *testing.T) {
+	f := newFixture(t)
+	rec := newPushRecorder(t)
+	c := f.webpushClient(rec.srv.URL + "/push/1")
+	id := f.spaceChat("")
+	f.ask(id, "oqs_1", "发不发？")
+	f.turn(id, true)
+	f.advance(2 * time.Second)
+	require.Equal(t, 1, f.deliverDue())
+	_, p := rec.next(t, c)
+	assert.Equal(t, "发不发？", p["body"])
+	f.settle1(id, "oqs_1")
+	_, p = rec.next(t, c)
+	assert.Equal(t, "withdraw", p["kind"])
+
+	f.ask(id, "oqs_2", "还发吗？")
+	f.turn(id, true)
+	f.advance(2 * time.Second)
+	f.settle1(id, "oqs_2")
+	f.deliverDue()
+	assert.Empty(t, rec.reqs, "答完之后不再推送")
+	assert.Zero(t, f.deliverDue(), "不留在待投递里")
+}
+
+// 主人一直看着、没答的旧卡，不吞掉下一个回合的完成通知。
+func TestOldQuestionDoesNotSwallowNextTurn(t *testing.T) {
+	f := newFixture(t)
+	id := f.spaceChat("")
+	f.s.cfg.Presence.Focus("c", id)
+	f.ask(id, "oqs_1", "发不发？")
+	f.turn(id, true)
+	f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: threads.StateIdle, State: threads.StateWorking})
+	f.s.cfg.Presence.Focus("c", "")
+	f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: threads.StateWorking, State: threads.StateIdle})
+	f.advance(time.Minute)
+	assert.ElementsMatch(t, []string{KindInput, KindDone}, f.pushed())
 }
 
 // 回合很长：不等它结束，到上限就发；这之后主人发起的回合结束照常通知。
@@ -246,6 +286,15 @@ func TestQuestionNotificationSurvivesRestart(t *testing.T) {
 	notes := f.out.Notes()
 	require.Len(t, notes, 2)
 	assert.Equal(t, "还没通知", notes[1].Body)
+}
+
+// 定时投递失败等直接生成的出错通知：off 时也写进列表、不推送。
+func TestPostErrorWhenOff(t *testing.T) {
+	f := newFixture(t)
+	id := f.spaceChat("off")
+	require.NoError(t, f.s.Post(f.ctx, id, "", "定时投递失败"))
+	require.Len(t, f.notifications(), 1)
+	assert.Empty(t, f.pushed())
 }
 
 func TestSpaceNoticeStatus(t *testing.T) {

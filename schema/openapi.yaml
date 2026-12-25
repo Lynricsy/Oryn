@@ -26333,6 +26333,10 @@ components:
         url:
           type: string
           description: 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`）
+        questionIds:
+          type: array
+          items: { type: string }
+          description: 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         readAt: { $ref: '#/components/schemas/TimestampMs' }
         resolvedAt:

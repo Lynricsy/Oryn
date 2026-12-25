@@ -242,7 +242,7 @@ func (q *Queries) ListSpaces(ctx context.Context, includeArchived bool) ([]Space
 
 const updateSpace = `-- name: UpdateSpace :execrows
 UPDATE spaces SET name = ?1, goal = ?2,
-    icon = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE icon END, project_id = ?5, notify_level = ?6,
+    icon = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE icon END, project_id = ?5, notify_level = COALESCE(?6, notify_level),
     archived_at = ?7,
     updated_at = ?8
 WHERE id = ?9
@@ -254,14 +254,14 @@ type UpdateSpaceParams struct {
 	SetIcon     bool    `json:"setIcon"`
 	Icon        *string `json:"icon"`
 	ProjectID   *string `json:"projectId"`
-	NotifyLevel string  `json:"notifyLevel"`
+	NotifyLevel *string `json:"notifyLevel"`
 	ArchivedAt  *int64  `json:"archivedAt"`
 	UpdatedAt   int64   `json:"updatedAt"`
 	ID          string  `json:"id"`
 }
 
-// Full write-back (the service reads, merges, writes), except the icon: AdoptSpaceIcon may fill it between that read and
-// this write, so it is only written when set_icon is true.
+// Full write-back (the service reads, merges, writes), except the icon and the notification level: AdoptSpaceIcon may fill
+// the icon between that read and this write, so it is only written when set_icon is true; a NULL notify_level keeps the row's.
 func (q *Queries) UpdateSpace(ctx context.Context, arg UpdateSpaceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateSpace,
 		arg.Name,

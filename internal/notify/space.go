@@ -28,6 +28,17 @@ const (
 // questionTurnWait 是提问卡通知等回合结束的上限：同一回合里接连挂出的卡合成一条，回合很长时也不让主人一直等。
 const questionTurnWait = time.Minute
 
+// questionIDPrefix 是提问卡 id 的前缀（coord 以 ids.New("oqs") 生成）。
+const questionIDPrefix = "oqs_"
+
+// questionIDs 返回提问卡通知包含的卡 id（request_id 以「,」相连）；其它通知为 nil。
+func questionIDs(n db.Notification) []string {
+	if n.Kind != KindInput || n.RequestID == nil || !strings.HasPrefix(*n.RequestID, questionIDPrefix) {
+		return nil
+	}
+	return strings.Split(*n.RequestID, ",")
+}
+
 // questionKey 是一个对话里还没发出的提问卡通知（一批卡共用一个定时器）。
 var questionKey = timerKey{kind: KindInput, request: "questions"}
 
@@ -81,21 +92,23 @@ func (s *Service) QuestionSettled(threadID, questionID string) {
 	signal(s.wake)
 }
 
-// questionTurnOverLocked 在回合结束时把等着的提问卡通知改为普通去抖。调用方持有 s.mu。
-func (s *Service) questionTurnOverLocked(threadID string) {
+// questionTurnOverLocked 在回合结束时把等着的提问卡通知改为普通去抖，返回这个回合是否有刚挂出、还没通知的卡。
+// 调用方持有 s.mu。
+func (s *Service) questionTurnOverLocked(threadID string) bool {
 	old := s.timers[threadID][questionKey]
 	if old == nil || !old.inTurn {
-		return
+		return false
 	}
 	next := *old
 	next.inTurn = false
 	now := s.cfg.Now()
 	s.scheduleInputLocked(threadID, questionKey, &next, now, s.cfg.Presence.Watch(threadID, now, s.cfg.PresenceIdle))
+	return true
 }
 
-// questionNotice 填好一批提问卡的通知：request_id 是各卡 id 以「,」相连，落点是第一张卡。已结掉或已经通知过的（orynd 重启后
-// 重新登记）不算；一张都不剩时返回 false。
-func (s *Service) questionNotice(ctx context.Context, sp db.Space, threadID string, questions []string, p *db.InsertNotificationParams) (bool, error) {
+// questionNotice 填好一批提问卡的通知：request_id 是各卡 id 以「,」相连。已结掉或已经通知过的（orynd 重启后重新登记）不算；
+// 一张都不剩时返回 false。
+func (s *Service) questionNotice(ctx context.Context, threadID string, questions []string, p *db.InsertNotificationParams) (bool, error) {
 	rows, err := s.st.Q.ListPendingOwnerQuestions(ctx, threadID)
 	if err != nil {
 		return false, err
@@ -117,7 +130,6 @@ func (s *Service) questionNotice(ctx context.Context, sp db.Space, threadID stri
 		return false, nil
 	}
 	p.RequestID = new(strings.Join(ids, ","))
-	p.Link = new("/space/" + sp.ID + "?question=" + ids[0])
 	p.Body = texts[0]
 	if len(texts) > 1 {
 		// 每个问题一行，都露出开头

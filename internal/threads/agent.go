@@ -1895,6 +1895,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			t.autoOnly, t.segMsgs = auto, true
 		}
 		t.quiet = false
+	} else if t.kind == KindSpace && p != nil && p.origin == originUser && (h.Type == "resume" || h.Type == "retry") {
+		// 主人让协调者继续或重试：不沿用上一段活动的来源（工作线程不改，见 onAgentEndLocked 的沉默判定）
+		t.autoOnly, t.segMsgs = false, true
 	}
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":

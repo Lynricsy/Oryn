@@ -430,9 +430,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	tgen := s.titleGen[ev.ThreadID]
 	done, errk := timerKey{kind: KindDone}, timerKey{kind: KindError}
 	owed := s.noteOwedLocked(ev)
-	if ev.State != threads.StateWorking {
-		s.questionTurnOverLocked(ev.ThreadID)
-	}
+	asked := ev.State != threads.StateWorking && s.questionTurnOverLocked(ev.ThreadID)
 	switch {
 	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !s.Watching(ev.ThreadID):
 		s.cancelLocked(ev.ThreadID, errk)
@@ -441,7 +439,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
-		if s.timers[ev.ThreadID][questionKey] != nil {
+		if asked {
 			// 这个回合挂出的提问卡马上要通知，点开就是这个对话：不再另发一条完成
 			s.cancelLocked(ev.ThreadID, done)
 			return
@@ -722,7 +720,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		p.Body = pt.reason
 	case KindInput:
 		if key == questionKey {
-			ok, err := s.questionNotice(ctx, space, threadID, pt.questions, &p)
+			ok, err := s.questionNotice(ctx, threadID, pt.questions, &p)
 			if err != nil {
 				slog.Warn("notify: 读取提问卡失败", "thread", threadID, "err", err)
 			}
@@ -942,7 +940,8 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 	return s.postThread(ctx, threadID, kind, body, false)
 }
 
-// postThread 同 PostThread；keep 为真时，静音、归档与档位为 off 的 Space 对话也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
+// postThread 同 PostThread；keep 为真时，静音与归档的线程也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
+// 档位为 off 的 Space 对话同样记为已读；其中出错与待答总是写进列表。
 func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
@@ -959,8 +958,9 @@ func (s *Service) postThread(ctx context.Context, threadID, kind, body string, k
 		return err
 	}
 	p.ThreadID, p.Title = &threadID, s.threadTitle(ctx, th)
-	if th.ArchivedAt != nil || muted(th) || s.spaceOf(ctx, th).NotifyLevel == levelOff {
-		if !keep {
+	hushed := th.ArchivedAt != nil || muted(th)
+	if hushed || s.spaceOf(ctx, th).NotifyLevel == levelOff {
+		if !keep && (hushed || kind == KindDone) {
 			return nil
 		}
 		p.CreatedAt = s.now()
@@ -1169,6 +1169,7 @@ func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names ma
 		ThreadID: n.ThreadID, ReadAt: n.ReadAt, ResolvedAt: n.ResolvedAt, Deliveries: make([]apigen.NotificationDelivery, 0, len(dels)),
 		QuickAnswer: QuickAnswer(n), Avatar: avatar, URL: url,
 	}
+	out.QuestionIds = questionIDs(n)
 	for _, d := range dels {
 		at := d.CreatedAt
 		switch {

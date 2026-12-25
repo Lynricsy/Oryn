@@ -72,9 +72,9 @@ func isAssistantPath(link string) bool {
 		link == "/assistant" || strings.HasPrefix(link, "/assistant/")
 }
 
-// path 返回通知的站内落点（见 notificationPath），线程行与头像共用一份缓存。线程通知里只有提问卡带 link（指到那张卡）。
+// path 返回通知的站内落点（见 notificationPath），线程行与头像共用一份缓存。
 func (r *avatarResolver) path(ctx context.Context, threadID, link *string) string {
-	if threadID != nil && *threadID != "" && (link == nil || *link == "") {
+	if threadID != nil && *threadID != "" {
 		return threadPath(r.thread(ctx, *threadID), *threadID)
 	}
 	return linkPath(link)

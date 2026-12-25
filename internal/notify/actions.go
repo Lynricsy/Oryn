@@ -164,8 +164,8 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	}
 }
 
-// withdraw 向已收到某条带按钮推送的订阅发撤回消息（请求已作答 / 取消）。尽力而为、不重试：撤回没送到时，
-// 设备上过期的按钮作答会得到 409，提示「已在别处作答」。没带按钮的推送不撤回（Web Push 的静默推送有配额）。
+// withdraw 向已收到某条带按钮推送或提问卡推送的订阅发撤回消息（请求已作答 / 取消）。尽力而为、不重试：撤回没送到时，
+// 设备上过期的按钮作答会得到 409，提示「已在别处作答」。其余没带按钮的推送不撤回（Web Push 的静默推送有配额）。
 func (s *Service) withdraw(ctx context.Context, notificationID string) {
 	n, err := s.st.Q.GetNotification(ctx, notificationID)
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *Service) withdraw(ctx context.Context, notificationID string) {
 	}
 	m := s.message(ctx, n, db.NotificationDelivery{})
 	m.Resolved = false // 按发送时的样子判断那条推送是否带了按钮
-	if _, _, ok := pushActions(m); !ok {
+	if _, _, ok := pushActions(m); !ok && !m.Question {
 		return
 	}
 	dels, err := s.st.Q.ListDeliveriesByNotifications(ctx, []string{notificationID})
@@ -199,10 +199,10 @@ func (s *Service) withdraw(ctx context.Context, notificationID string) {
 	}
 }
 
-// withdrawIfResolved 在一条带按钮的推送刚送出后复查请求：发送期间已作答 / 取消（resolve 那时投递还没记成 sent，
+// withdrawIfResolved 在一条带按钮或提问卡的推送刚送出后复查请求：发送期间已作答 / 取消（resolve 那时投递还没记成 sent，
 // 不会撤回它）则补发撤回。
 func (s *Service) withdrawIfResolved(ctx context.Context, sender Sender, m Message) {
-	if _, _, ok := pushActions(m); !ok {
+	if _, _, ok := pushActions(m); !ok && !m.Question {
 		return
 	}
 	n, err := s.st.Q.GetNotification(ctx, m.NotificationID)

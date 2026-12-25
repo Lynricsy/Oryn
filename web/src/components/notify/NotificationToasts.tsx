@@ -10,6 +10,7 @@ import { useIntentNavigation } from "../../lib/intent";
 import { leaveThen } from "../../lib/leave-page";
 import {
 	type AppNotification,
+	notificationHref,
 	notificationsStore,
 	notificationText,
 	readTargetOf,
@@ -39,7 +40,7 @@ function Toast({ n }: { n: AppNotification }) {
 				onClick={() =>
 					leaveThen(t, () => {
 						store.dismissToast(n.id);
-						navigate(n.url);
+						navigate(notificationHref(n));
 						void store.markRead(readTargetOf(n)).catch(() => {});
 					})
 				}
