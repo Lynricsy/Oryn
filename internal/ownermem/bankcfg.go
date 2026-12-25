@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -36,8 +37,8 @@ const retainMissionBody = `这个记忆库只记录"关于主人"的信息，服
 - 时间敏感的状态（"打算""正在""已完成"）要带上发生的日期。
 - 不记录账号、邮箱、密钥、令牌，以及凭据所在的文件位置。`
 
-// reflectMission 是主题整理、主题刷新与 reflect 的口径。
-const reflectMission = `你在为主人的全局助手整理"关于主人"的背景资料。只依据记忆库里的事实；助手或 agent 提出而主人未接受的方案不算主人的事实。新的状态覆盖旧的状态（"计划做 X"之后若有"X 已完成"，只写已完成并带日期）。用简体中文。
+// reflectMission 是主题整理、主题刷新与 reflect 的口径；`%s` 是输出语言（memory.OutputLanguage.Label）。
+const reflectMission = `你在为主人的全局助手整理"关于主人"的背景资料。只依据记忆库里的事实；助手或 agent 提出而主人未接受的方案不算主人的事实。新的状态覆盖旧的状态（"计划做 X"之后若有"X 已完成"，只写已完成并带日期）。用%s。
 归属：只有主人本人的属性（身份、所在地、时区、设备、偏好）才能写成"主人……"；属于某个项目、任务、服务、agent 的设置必须写明它属于谁，不能写成主人的个人属性。
 完成状态：只有出现明确完成的事实（"已通过""已发布""已完成"）才能写"已完成"。"准备""计划""打算""正在"类事实如果之后没有完成的事实，要写成"（截至 YYYY-MM-DD）准备中 / 后续未知"；一件事的某个阶段完成不代表后续阶段也完成。
 场景：主人在某个具体场景里做的决定只在那个场景成立，写进画像或其他主题时必须带上场景，不能泛化成一般习惯或全局偏好。`
@@ -55,10 +56,10 @@ func retainMission(names []string) string {
 }
 
 // bankConfig 是 bank 应有的配置及其哈希：Hindsight 自带重排关闭（orynd 用判断模型重排，计划 D8）。
-func bankConfig(names []string) (map[string]any, string) {
+func bankConfig(names []string, lang string) (map[string]any, string) {
 	cfg := map[string]any{
 		"retain_mission":      retainMission(names),
-		"reflect_mission":     reflectMission,
+		"reflect_mission":     fmt.Sprintf(reflectMission, lang),
 		"enable_observations": true,
 		"enable_reranking":    false,
 	}
@@ -78,17 +79,17 @@ const (
 )
 
 // sourceQuery 是主题的 source_query：范围说明 + 三条约束 + 格式要求。
-func sourceQuery(name, scope string) string {
-	return "关于主题「" + name + "」（" + scope + "），主人的当前状态是什么？\n" + reflectMission + "\n" + topicFormat
+func sourceQuery(name, scope, lang string) string {
+	return "关于主题「" + name + "」（" + scope + "），主人的当前状态是什么？\n" + fmt.Sprintf(reflectMission, lang) + "\n" + topicFormat
 }
 
 // topicSpec 是创建主题 mental model 的请求体。刷新由 orynd 触发（R9），关闭 Hindsight 的整理后自动刷新。
 // exclude_mental_models：reflect 不读任何 mental model（含本主题旧内容），只从事实与 observation 整理。
 // 否则 reflect 会反复 search_mental_models、照抄自己的旧内容：首次生成时事实还不全写出的占位内容会一直延续，
 // 别的主题的内容也会串进来（真实数据验收时观察到：主人画像 9 次只搜 mental model，全部写成「待确认」）。
-func topicSpec(id, name, scope string) map[string]any {
+func topicSpec(id, name, scope, lang string) map[string]any {
 	return map[string]any{
-		"id": id, "name": name, "source_query": sourceQuery(name, scope), "max_tokens": topicMaxTokens,
+		"id": id, "name": name, "source_query": sourceQuery(name, scope, lang), "max_tokens": topicMaxTokens,
 		"trigger": map[string]any{"mode": "delta", "refresh_after_consolidation": false, "exclude_mental_models": true},
 	}
 }

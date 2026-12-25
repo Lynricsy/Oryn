@@ -2724,7 +2724,7 @@
 		"tooMany": "尝试太多次了，请稍后再试",
 		"tooManyAfter": "尝试太多次了，请 {{s}} 秒后再试",
 		"expiredTitle": "登录已过期，请重新登录",
-		"expiredBody": "输入框里没发出的内容还在，登录后会回到刚才的页面。",
+		"expiredBody": "首页和线程输入框里没发出的内容还在，登录后会回到刚才的页面。",
 		"expiredUnsaved": "这一页没保存的改动还在。请在新标签页登录，再回到这里保存。",
 		"reloginInTab": "在新标签页登录",
 		"backToLogin": "回到登录页，重新输入恢复码",

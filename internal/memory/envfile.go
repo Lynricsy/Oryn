@@ -47,6 +47,8 @@ type OutputLanguage struct {
 	Env string
 	// Label 是设置页显示的名字，也写进 bank 的 mission。
 	Label string
+	// recorded 为真表示它记在生成过的 `.env` 里；没记的旧 `.env` 固定是简体中文，bank 的 mission 也一样。
+	recorded bool
 }
 
 func outputLanguageOf(locale string) OutputLanguage {
@@ -65,6 +67,15 @@ func (s *Service) ownerLanguage(ctx context.Context) (OutputLanguage, error) {
 	return outputLanguageOf(v), nil
 }
 
+// Language 是记忆此刻生效的输出语言，主人记忆与 Bot 私有记忆的口径用它。
+func (s *Service) Language(ctx context.Context) (OutputLanguage, error) {
+	st, err := s.loadSettings(ctx)
+	if err != nil {
+		return OutputLanguage{}, err
+	}
+	return s.outputLanguage(ctx, st)
+}
+
 // outputLanguage 是此刻生效的输出语言：生成过 `.env` 的以它里面的为准（没记语言的旧 `.env` 固定写简体中文），
 // 否则是下次生成时会用的全局语言。
 func (s *Service) outputLanguage(ctx context.Context, st db.MemorySetting) (OutputLanguage, error) {
@@ -73,7 +84,9 @@ func (s *Service) outputLanguage(ctx context.Context, st db.MemorySetting) (Outp
 		return OutputLanguage{}, err
 	}
 	if generated {
-		return outputLanguageOf(dep[deployedLanguageKey]), nil
+		lang := outputLanguageOf(dep[deployedLanguageKey])
+		lang.recorded = dep[deployedLanguageKey] != ""
+		return lang, nil
 	}
 	return s.ownerLanguage(ctx)
 }
