@@ -233,6 +233,7 @@ func (s *Service) resetLiveLocked(t *thread) {
 		ids = append(ids, PlanRequestID)
 	}
 	t.live.ProcessEnded()
+	t.cutIns = nil // 排队区随进程消失
 	if s.syncSubagentsLocked(t) {
 		s.publish(s.ctx, t.id)
 	}

@@ -48,6 +48,7 @@ func (g *stopFixture) stoppable() {
 // steer 是协调者插一句话并被 agent 读到。
 func (g *stopFixture) steer(ts int) {
 	g.t.Helper()
+	runTool(g.fixture, g.th)
 	_, err := g.s.Deliver(g.ctx, g.th.id, AutoMessage{Text: "steer", Steer: true}, nil)
 	require.NoError(g.t, err)
 	f := g.next(`"message":"steer"`)

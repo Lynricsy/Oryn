@@ -51,6 +51,7 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
+import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -1112,19 +1113,30 @@ export function AskFormBody({
 						{t("ui.submitShortcut", { key: shortcutKey })}
 					</span>
 				</div>
-				<Button
-					size="sm"
-					variant="ghost"
-					onClick={() =>
-						answer({
-							type: "extension_ui_response",
-							id: req.id,
-							cancelled: true,
-						})
-					}
-				>
-					{t("common.cancel")}
-				</Button>
+				{req.declinable ? (
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() =>
+							answer({
+								type: "extension_ui_response",
+								id: req.id,
+								cancelled: true,
+							})
+						}
+					>
+						{t("common.cancel")}
+					</Button>
+				) : (
+					<Button
+						size="sm"
+						variant="ghost"
+						title={t("ui.declineAskHint")}
+						onClick={() => void declineAsk(threadId, req.id)}
+					>
+						{t("ui.declineAsk")}
+					</Button>
+				)}
 				<Button type="submit" size="sm" variant="accent" icon="check">
 					{t("common.submit")}
 				</Button>

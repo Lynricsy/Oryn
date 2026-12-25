@@ -369,10 +369,15 @@ func (s *Service) releaseQueueLocked(t *thread) {
 	if len(q.Steering) > 0 {
 		return
 	}
+	s.promoteLocked(t, q.FollowUp[0].Text)
+}
+
+// promoteLocked 把 Core 排队区里正文为 text 的 follow-up 提升为插话。调用方持有 t.mu。
+func (s *Service) promoteLocked(t *thread, text string) {
 	const promote = "promote_queued_message"
-	frame, _ := json.Marshal(map[string]string{"type": promote, "message": q.FollowUp[0].Text})
+	frame, _ := json.Marshal(map[string]string{"type": promote, "message": text})
 	if err := s.enqueueLocked(t, frame, &pendingCmd{cmdType: promote, origin: originAuto}); err != nil {
-		slog.Warn("threads: 中止后放行排队的消息失败", "thread", t.id, "err", err)
+		slog.Warn("threads: 提升排队的消息失败", "thread", t.id, "err", err)
 	}
 }
 
