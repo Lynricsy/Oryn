@@ -42,6 +42,7 @@ export function OwnerExplicitCard(): ReactNode {
 	const pending = items.filter((e) => e.status === "pending").length;
 	return (
 		<Group
+			id="owner-explicit"
 			title={t("memoryPage.owner.explicit.title")}
 			meta={
 				pending > 0

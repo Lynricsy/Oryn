@@ -506,7 +506,7 @@ function computeCreated(id: string, group: string, name: string) {
 }
 computeCreated(
 	"settings.compute.provider-created",
-	"Provider",
+	"节点",
 	"gpu-box-shanghai-02",
 );
 computeCreated("settings.compute.runner-created", "Runner", "workstation-lab");

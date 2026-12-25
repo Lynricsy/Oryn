@@ -172,7 +172,7 @@ function Schedules(): ReactNode {
 						icon="plus"
 						onClick={() => setEditing({ kind: "new" })}
 					>
-						{t("common.create")}
+						{t("agentPages.new")}
 					</Button>
 				}
 				schedules={projectRuns}

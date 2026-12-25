@@ -34,7 +34,7 @@ function review(calls: [string, ToolCallInput][]) {
 }
 
 describe("RunReview", () => {
-	it("新建文件的 write 没有 diff：写明没有 diff 记录，「打开当前文件」按工作目录补全路径打开", () => {
+	it("新建文件的 write 没有 diff：按写入的全文显示新增内容，「打开当前文件」按工作目录补全路径打开", () => {
 		vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
 		const openFile = vi.spyOn(uiStore.getState(), "openFile");
 		render(
@@ -45,7 +45,7 @@ describe("RunReview", () => {
 						"w1",
 						{
 							name: "write",
-							args: { path: "docs/NOTES.md", content: "# x\n" },
+							args: { path: "docs/NOTES.md", content: "# x\n第二行\n" },
 							result: ok({}),
 						},
 					],
@@ -58,11 +58,9 @@ describe("RunReview", () => {
 			screen.getByText("只含已记录的编辑；bash 等命令改动的文件不在其中"),
 		).toBeInTheDocument();
 		expect(screen.getByText("完整对比")).toBeInTheDocument();
-		expect(screen.getByText("新建文件，没有 diff 记录")).toBeInTheDocument();
-		const [, inCallout] = screen.getAllByRole("button", {
-			name: "打开当前文件",
-		});
-		fireEvent.click(inCallout as HTMLElement);
+		// jsdom 里虚拟列表不出行（内容见 run-changes 的 newFileDiff 用例），这里认说明没了、diff 区在
+		expect(screen.queryByText("新建文件，没有 diff 记录")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "打开当前文件" }));
 		expect(openFile).toHaveBeenCalledWith("T1", "/repo/docs/NOTES.md");
 	});
 

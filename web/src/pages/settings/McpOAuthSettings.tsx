@@ -724,7 +724,7 @@ export function McpOAuthGroup(): ReactNode {
 	const { t } = useTranslation();
 	const list = useMcpOAuthServers();
 	return (
-		<Group title={t("mcpOAuth.title")}>
+		<Group id="mcp-oauth" title={t("mcpOAuth.title")}>
 			<LoadError query={list} />
 			{list.isPending ? (
 				<Skeleton count={2} />

@@ -91,7 +91,7 @@ async function switchAndSave(...picks: string[]) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
-	const prov = await screen.findByRole("combobox", { name: /默认 provider/ });
+	const prov = await screen.findByRole("combobox", { name: /默认节点/ });
 	// 等 provider 列表到达：规格下拉显示出当前规格
 	await waitFor(() =>
 		expect(

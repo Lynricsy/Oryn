@@ -17,7 +17,7 @@ import {
 	parsePath,
 	useLocation,
 } from "react-router";
-import { useBackGuard } from "../../lib/back-guard";
+import { useBackGuard, useSkipStaleMark } from "../../lib/back-guard";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import {
 	confirmLeave,
@@ -32,6 +32,7 @@ export function LeaveGuard({ children }: { children: ReactNode }): ReactNode {
 	const { t } = useTranslation();
 	const { pathname, search } = useLocation();
 	const context = useContext(NavigationContext);
+	useSkipStaleMark();
 	const live = useRef({ t, pathname, search });
 	live.current = { t, pathname, search };
 	const ask = () =>

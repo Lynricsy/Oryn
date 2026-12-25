@@ -7,7 +7,7 @@
  *   `isError: true`）里已落地的文件照常计入并带 `rejected`；整次失败、中断、仍在跑、悬挂的调用没有 `changes`，自然不算。
  * - 数据全部来自已存的转录：之后 agent 再改同一文件，这一轮的记录不变；orb 停机时也能看。
  * - 只含工具记录的编辑（edit / apply_patch / write）；bash 等命令改的文件不在其中，也不报净增删行数
- *   （新建文件的 write 没有 diff，同一文件多次改动的 diff 不能相加）。
+ *   （同一文件多次改动的 diff 不能相加）。新建文件的 write 没有 diff，另带写入的全文（`content`）。
  *
  * `toolPatchModel` 把 Core 的带行号 diff（`+57|…`、`-57|…`、` 55|…`）映射成 `PatchView` / `patchSelection` 用的
  * 原始补丁行与新旧行号（与 `components/changes/FileDiff.tsx` 的 `patchLines` 同一套数据），供精确引用（T03）；
@@ -36,6 +36,8 @@ export interface RunChange {
 	rejected?: string;
 	/** 工具记录的 diff；没有时为 null（如新建文件的 write）。 */
 	diff: string | null;
+	/** 新建文件的 write 写入的全文（见 `ToolFileChange.content`）。 */
+	content?: string;
 	firstChangedLine: number | null;
 }
 
@@ -97,6 +99,7 @@ export function collectRunChanges(
 				...(c.from ? { from: displayPath(c.from, cwd) } : {}),
 				...(c.rejected ? { rejected: c.rejected } : {}),
 				diff: c.diff,
+				...(c.content !== undefined ? { content: c.content } : {}),
 				firstChangedLine: c.firstChangedLine,
 			});
 			edits++;
@@ -104,6 +107,15 @@ export function collectRunChanges(
 		}
 	});
 	return { files, edits, sig: sig.join("\n") };
+}
+
+/** 新建文件的全文写成全是新增行的带行号 diff（同 Core 的格式）；末尾换行不另算一行。 */
+export function newFileDiff(content: string): string {
+	return content
+		.replace(/\r?\n$/, "")
+		.split(/\r?\n/)
+		.map((line, i) => `+${i + 1}|${line}`)
+		.join("\n");
 }
 
 /** Core 带行号 diff 的一行：前缀、行号（删除 / 上下文行为旧行号，新增行为新行号）、内容。 */
