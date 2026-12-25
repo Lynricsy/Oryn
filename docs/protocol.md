@@ -5470,7 +5470,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 ### 存储（`0109_m47.sql`）
 
 - `composer_phrases`：常用语，账号级。
-  - `id`（`phr_<ULID>`）、`text`（1–120 字符）、`key`（归一化键，唯一，非空）、`position`（≥0，越小越靠前）、`created_at`、`updated_at`。
+  - `id`（`phr_<ULID>`）、`text`（不限长，`0182_phrase_length.sql` 起）、`key`（归一化键，唯一，非空）、`position`（≥0，越小越靠前）、`created_at`、`updated_at`。
   - `position` 不设唯一：重排在一个事务里逐条改写，避免中途冲突。索引 `(position, id)`。
 - `composer_habits`：习惯，主键 `(scope, key)`。
   - `scope` 的 CHECK：`owner`，或 GLOB `bot:?*` / `project:?*`。
@@ -5498,8 +5498,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 **常用语**：
 
-- 去首尾空白后 1–120 字符，除换行外不含控制字符，键不能为空（不能只有标点）。
-- 至多 50 条（`MaxPhrases`）。新增排在最后（`MAX(position) + 1`）；改文字不动位置；删除不重排其余的（只看相对先后）。
+- 去首尾空白后不为空，除换行外不含控制字符，键不能为空（不能只有标点）。
+- 不限条数。新增排在最后（`MAX(position) + 1`）；改文字不动位置；删除不重排其余的（只看相对先后）。
 - 重排：`ids` 必须恰好是全部常用语的 id，不缺、不多、不重复。
 
 **学习口径**（只学主人亲手打的短句）：
@@ -5586,8 +5586,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`DELETE /api/v1/composer/habits`|`clearComposerHabits`|清空学习记录 → 204|
 
 - 错误：
-  - 常用语为空、超过 120 字符、含控制字符、只有标点；重排的 `ids` 不对；`threadId` 缺失；`shown` 超过 24 条或单条超过 2000 字节；`accepted` 为空或超过 2000 字节 → 400 `invalid_request`。
-  - 已有 50 条 → 409 `phrase_limit`；与别的常用语同键 → 409 `phrase_exists`。
+  - 常用语为空、含控制字符、只有标点；重排的 `ids` 不对；`threadId` 缺失；`shown` 超过 24 条或单条超过 2000 字节；`accepted` 为空或超过 2000 字节 → 400 `invalid_request`。
+  - 与别的常用语同键 → 409 `phrase_exists`。
   - 常用语不存在、线程不存在 → 404 `not_found`。
 
 **WS**：`composer.changed {}`（`WsServerComposerChanged`，只有 `type`）发给全部私有连接。触发：常用语增删改与重排、设置写入、清空学习记录。学习、展示、反馈与删除项目都不发。Web 收到它、以及每次 WS（重新）连上时，让 `["composer"]` 前缀下的查询（设置、常用语、全部候选）一起失效（`useRealtimeComposerSync`，应用壳里调用一次）。
@@ -5601,11 +5601,11 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   2. 本地前缀补全：草稿去首尾空白后至少 2 个字符（`LOCAL_MIN_CHARS`），从「常用语 + 习惯」（常用语在前，按键去重）里取第一条比草稿长、以草稿开头的（不分大小写；大小写变换改变长度时只认原样前缀）。不要求 agent 空闲，回合进行中也能补全引导消息。
 
   空草稿只给 Core 候选，不用习惯补位：习惯按 scope 跨线程汇总，空草稿时补出的整句与当前线程无关。习惯只出现在小条与本地前缀补全里。
-- **小条**：只在草稿为空、输入框可用、不在发送途中时显示，至多 4 条（`STRIP_MAX`），其中习惯至多 2 条（`STRIP_HABITS`）。常用语在前，习惯占几个位子常用语就少几个；跟 Core 候选与当前灰字按键去重，常用语与习惯之间也去重（常用语优先）。单行，放不下时横滑；键盘是一个 Tab 位，←/→、Home/End 移动，Enter / 空格填入，Esc 回输入框。点选把草稿换成这一条、光标放到末尾，不进 Core 的轮换。首页托盘只有常用语小条（同样至多 4 条），不登记展示、不反馈。
-- **`shown`**：一次展示是灰字加小条（按键去重）。只在展示里有习惯、候选带 `scope`（线程有分组）且学习开着时登记；同一组（按键排序后的签名）稳定显示 800 ms（`SHOWN_DELAY_MS`）才登记，同一组不重复登记。
+- **小条**：只在草稿为空、输入框可用、不在发送途中时显示，全部常用语在前，再加至多 2 条习惯（`STRIP_HABITS`）；跟 Core 候选与当前灰字按键去重，常用语与习惯之间也去重（常用语优先）。单行，放不下时横滑（滚轮也能滚）；键盘是一个 Tab 位，←/→、Home/End 移动，Enter / 空格填入，Esc 回输入框。点选把草稿换成这一条、光标放到末尾，不进 Core 的轮换。首页托盘只有常用语小条，不登记展示、不反馈。
+- **`shown`**：一次展示是灰字加小条里的习惯（按键去重；常用语不计数，不上报）。只在展示里有习惯、候选带 `scope`（线程有分组）且学习开着时登记；同一组（按键排序后的签名）稳定显示 800 ms（`SHOWN_DELAY_MS`）才登记，同一组不重复登记。
 - **`feedback`**：Tab / → 接受灰字、点灰字、点小条时，带当时的展示上报（条件是有 `scope` 且学习开着）；随后清掉已登记的签名，之后再展示同一组照常登记。`shown` 与 `feedback` 都是尽力上报，失败不提示。
 - **失效**：回合结束（agent 从忙变空闲）时重拉本线程的候选，这一轮的消息已增量学进习惯；写常用语、设置与清空学习记录成功后直接写回缓存并让全部候选失效；`composer.changed` 与重连见上。
-- **设置**：「设置 → 输入与快捷键」的「常用语与习惯」组：「显示常用语」「从我发的消息里学习」两个开关（乐观写入，失败回滚）、「清空学习记录」（应用内确认后调用）、常用语列表（新增与编辑在对话框里填，⋯ 菜单编辑 / 删除，上移 / 下移或拖动重排；409 `phrase_exists` / `phrase_limit` 给本地文案）。
+- **设置**：「设置 → 输入与快捷键」的「常用语与习惯」组：「显示常用语」「从我发的消息里学习」两个开关（乐观写入，失败回滚）、「清空学习记录」（应用内确认后调用）、常用语列表（新增与编辑在对话框里填，⋯ 菜单编辑 / 删除，上移 / 下移或拖动重排；409 `phrase_exists` 给本地文案）。
 - **不启用**：群聊房间（有自己的输入框）与公开分享页。
 
 **习惯不进模型**：
@@ -5985,7 +5985,6 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 |码|HTTP|含义|
 |---|---|---|
-|`phrase_limit`|409|常用语已有 50 条|
 |`phrase_exists`|409|与已有的常用语同键（NFKC、忽略大小写、空白与首尾标点）|
 |`composer_unavailable`|501|常用语服务未装配|
 |`conflict`|409|新用途：尚未初始化所有者时写输入设置|

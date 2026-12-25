@@ -2,8 +2,8 @@
  * 设置 → 输入与快捷键 → 常用语与习惯（M47）：
  * 1. 「显示常用语」「从我发的消息里学习」两个开关（`PUT composer/settings`，乐观写入）与「清空学习记录」（应用内确认后
  *    `DELETE composer/habits`）。说明里写明习惯不进模型、只记主人亲手发的短句、90 天没再出现自动删除。
- * 2. 常用语列表：新增 / 改写在对话框里填（≤ 120 字，计数提示；关闭规则见 `lib/dialog-draft.ts`），⋯ 里编辑 / 删除；行尾上移 / 下移（键盘与读屏），整行可拖
- *    动重排（鼠标捷径）。上限 50 条；重复（409 `phrase_exists`）与已满（409 `phrase_limit`）给本地文案。
+ * 2. 常用语列表：新增 / 改写在对话框里填（关闭规则见 `lib/dialog-draft.ts`），⋯ 里编辑 / 删除；行尾上移 / 下移（键盘与读屏），整行可拖
+ *    动重排（鼠标捷径）。重复（409 `phrase_exists`）给本地文案。
  * 查询随 WS `composer.changed` 失效（`useRealtimeComposerSync`），别的设备改了这里跟着变。
  */
 import type { TFunction } from "i18next";
@@ -13,8 +13,6 @@ import { ApiError } from "../../api/client";
 import {
 	type ComposerPhrase,
 	DEFAULT_COMPOSER_SETTINGS,
-	MAX_PHRASE_CHARS,
-	MAX_PHRASES,
 	useClearComposerHabits,
 	useComposerPhrases,
 	useComposerSettings,
@@ -137,12 +135,10 @@ function LearningGroup(): ReactNode {
 	);
 }
 
-/** 常用语写入失败的文案：重复与已满用本地文案（服务端原文只有中文）。 */
+/** 常用语写入失败的文案：重复用本地文案（服务端原文只有中文）。 */
 function phraseError(e: unknown, t: TFunction): string | null {
 	if (e instanceof ApiError && e.code === "phrase_exists")
 		return t("composerSettings.errors.exists");
-	if (e instanceof ApiError && e.code === "phrase_limit")
-		return t("composerSettings.errors.limit", { max: MAX_PHRASES });
 	return null;
 }
 
@@ -158,7 +154,6 @@ function PhrasesGroup(): ReactNode {
 	const del = useDeleteComposerPhrase();
 	const reorder = useReorderComposerPhrases();
 	const phrases = q.data ?? [];
-	const full = phrases.length >= MAX_PHRASES;
 	const pending = del.isPending || reorder.isPending;
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [dragging, setDragging] = useState<string | null>(null);
@@ -186,22 +181,14 @@ function PhrasesGroup(): ReactNode {
 	return (
 		<Group
 			title={t("composerSettings.phraseList")}
-			meta={t("composerSettings.count", {
-				n: phrases.length,
-				max: MAX_PHRASES,
-			})}
+			meta={phrases.length > 0 ? phrases.length : undefined}
 			action={
 				<>
 					{pending && <Spinner />}
 					<Button
 						size="sm"
 						icon="plus"
-						disabled={full || !q.data}
-						disabledReason={
-							full
-								? t("composerSettings.errors.limit", { max: MAX_PHRASES })
-								: undefined
-						}
+						disabled={!q.data}
 						onClick={() => setDraft({ text: "" })}
 					>
 						{t("composerSettings.add")}
@@ -301,10 +288,7 @@ function PhrasesGroup(): ReactNode {
 				</GroupList>
 			)}
 			<p className="px-1.5 text-faint text-xs">
-				{t("composerSettings.phraseListHint", {
-					max: MAX_PHRASES,
-					chars: MAX_PHRASE_CHARS,
-				})}
+				{t("composerSettings.phraseListHint")}
 			</p>
 			<ErrorText error={del.error ?? reorder.error} />
 			{draft && <PhraseDialog initial={draft} onClose={() => setDraft(null)} />}
@@ -326,8 +310,7 @@ function PhraseDialog({
 	const [text, setText] = useState(initial.text);
 	const [saved, setSaved] = useState(initial.text);
 	const { dirty, leave, settle } = useDialogDraft(text, saved, onClose);
-	const chars = [...text.trim()].length;
-	const valid = chars > 0 && chars <= MAX_PHRASE_CHARS;
+	const valid = text.trim() !== "";
 	const submit = (e: FormEvent) => {
 		e.preventDefault();
 		if (!valid || save.isPending) return;
@@ -377,13 +360,7 @@ function PhraseDialog({
 				className="flex flex-col gap-3"
 				onSubmit={submit}
 			>
-				<FormField
-					label={t("composerSettings.phraseText")}
-					aside={t("composerSettings.charCount", {
-						n: chars,
-						max: MAX_PHRASE_CHARS,
-					})}
-				>
+				<FormField label={t("composerSettings.phraseText")}>
 					{(fp) => (
 						<TextArea
 							{...fp}
@@ -391,7 +368,6 @@ function PhraseDialog({
 							mono={false}
 							rows={3}
 							value={text}
-							aria-invalid={chars > MAX_PHRASE_CHARS || undefined}
 							onChange={(e) => setText(e.target.value)}
 							onKeyDown={(e) => {
 								// Enter 保存，Shift+Enter 换行（常用语多是一句话）
@@ -407,13 +383,6 @@ function PhraseDialog({
 						/>
 					)}
 				</FormField>
-				{chars > MAX_PHRASE_CHARS && (
-					<p role="alert" className="text-err text-sm">
-						{t("composerSettings.errors.tooLong", {
-							max: MAX_PHRASE_CHARS,
-						})}
-					</p>
-				)}
 				{saveError && (
 					<p role="alert" className="text-err text-sm">
 						{saveError}

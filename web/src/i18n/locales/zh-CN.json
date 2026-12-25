@@ -11467,21 +11467,17 @@
 		"clearConfirmBody": "所有 Bot 和项目里学到的习惯都会删除，无法恢复；常用语和对话记录不受影响。",
 		"clearAction": "清空",
 		"phraseList": "常用语",
-		"count": "{{n}} / {{max}}",
 		"add": "添加常用语",
 		"editTitle": "编辑常用语",
 		"phraseText": "内容",
-		"charCount": "{{n}} / {{max}} 字",
 		"empty": "还没有常用语",
-		"phraseListHint": "账号级，所有设备与 Bot 共用；最多 {{max}} 条，每条不超过 {{chars}} 字。拖动或用上移 / 下移调整顺序，排在前面的先显示。",
+		"phraseListHint": "账号级，所有设备与 Bot 共用；拖动或用上移 / 下移调整顺序，排在前面的先显示。",
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
 		"deleteConfirm": "删除常用语「{{text}}」？",
 		"errors": {
-			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。",
-			"limit": "常用语最多 {{max}} 条，先删掉一些再添加。",
-			"tooLong": "最多 {{max}} 字。"
+			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。"
 		}
 	},
 	"spotlightSettings": {
@@ -11564,7 +11560,6 @@
 		"prompt": "提示词",
 		"promptHint": "写成对选中内容的指令，例如「找出这段话里的漏洞」。",
 		"empty": "还没有自定义动作",
-		"limit": "最多 12 个",
 		"deleteConfirm": "删除这个动作？",
 		"moveUp": "上移",
 		"moveDown": "下移",

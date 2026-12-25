@@ -12530,7 +12530,7 @@ type ComposerPhrase struct {
 
 // ComposerPhraseInput defines model for ComposerPhraseInput.
 type ComposerPhraseInput struct {
-	// Text 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点
+	// Text 去首尾空白后不能为空；去重忽略大小写、空白与首尾标点
 	Text string `json:"text"`
 }
 

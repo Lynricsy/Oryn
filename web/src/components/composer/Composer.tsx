@@ -646,22 +646,40 @@ export const Composer = memo(function Composer({
 		setCaret(sel.start);
 	}, [expanded]);
 
-	// 文本或幽灵字变化后按内容高度自适应：单行增长且未缩小时避免先写 height="auto" 触发多余的强制同步布局
-	const prevAutoSizeRef = useRef({ len: 0, ghostLen: 0, hasHint: false, h: 0 });
+	// 开合右栏、旋转屏幕改变宽度后重新量高
+	const [boxWidth, setBoxWidth] = useState(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换放大层时输入框换了一个
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => setBoxWidth(el.clientWidth));
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [expanded]);
+
+	// 文本或幽灵字变化后按内容高度自适应：只是在后面接着写时避免先写 height="auto" 触发多余的强制同步布局
+	const prevAutoSizeRef = useRef({
+		text: "",
+		ghostLen: 0,
+		hasHint: false,
+		width: 0,
+		h: 0,
+	});
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
 		if (expanded) {
 			// 放大编辑层里输入框铺满面板（CSS 定高）；收起后新输入框从头量一次
 			el.style.height = "";
-			prevAutoSizeRef.current = { len: 0, ghostLen: 0, hasHint: false, h: 0 };
+			prevAutoSizeRef.current.h = 0;
 			return;
 		}
 		const prev = prevAutoSizeRef.current;
 		const ghostLen = ghost?.suffix?.length ?? 0;
 		const hasHint = Boolean(argHint);
 		const shrunk =
-			text.length < prev.len ||
+			!text.startsWith(prev.text) ||
+			boxWidth !== prev.width ||
 			ghostLen < prev.ghostLen ||
 			(prev.hasHint && !hasHint) ||
 			text === "";
@@ -676,12 +694,13 @@ export const Composer = memo(function Composer({
 			el.style.height = `${target}px`;
 		}
 		prevAutoSizeRef.current = {
-			len: text.length,
+			text,
 			ghostLen,
 			hasHint,
+			width: boxWidth,
 			h: target,
 		};
-	}, [text, ghost?.suffix, argHint, expanded]);
+	}, [text, ghost?.suffix, argHint, expanded, boxWidth]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项
 	useEffect(() => {

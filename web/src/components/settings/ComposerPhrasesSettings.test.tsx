@@ -128,7 +128,7 @@ describe("设置：常用语与习惯", () => {
 		});
 	});
 
-	it("新增常用语：字数提示、超长不能保存、重复给本地文案，成功后排在最后", async () => {
+	it("新增常用语：长的也能存、重复给本地文案，成功后排在最后", async () => {
 		mount();
 		expect(await rows()).toEqual(["继续", "先跑一下测试", "总结一下改了什么"]);
 		fireEvent.click(
@@ -139,19 +139,9 @@ describe("设置：常用语与习惯", () => {
 		const save = within(dialog).getByRole("button", {
 			name: t("common.save"),
 		});
-		fireEvent.change(input, { target: { value: "长".repeat(121) } });
-		expect(save).toBeDisabled();
-		expect(
-			within(dialog).getByText(
-				t("composerSettings.errors.tooLong", { max: 120 }),
-			),
-		).toBeInTheDocument();
+		fireEvent.change(input, { target: { value: "长".repeat(500) } });
+		expect(save).toBeEnabled();
 		fireEvent.change(input, { target: { value: "「继续」" } });
-		expect(
-			within(dialog).getByText(
-				t("composerSettings.charCount", { n: 4, max: 120 }),
-			),
-		).toBeInTheDocument();
 		fireEvent.click(save);
 		expect(
 			await within(dialog).findByText(t("composerSettings.errors.exists")),

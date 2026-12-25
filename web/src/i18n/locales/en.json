@@ -11467,21 +11467,17 @@
 		"clearConfirmBody": "Habits learned for every Bot and project are deleted and cannot be restored. Saved phrases and conversations are not affected.",
 		"clearAction": "Clear",
 		"phraseList": "Saved phrases",
-		"count": "{{n}} / {{max}}",
 		"add": "Add phrase",
 		"editTitle": "Edit phrase",
 		"phraseText": "Text",
-		"charCount": "{{n}} / {{max}} characters",
 		"empty": "No saved phrases yet",
-		"phraseListHint": "Shared across your devices and Bots. Up to {{max}} phrases, {{chars}} characters each. Drag or use move up / down to reorder; earlier ones show first.",
+		"phraseListHint": "Shared across your devices and Bots. Drag or use move up / down to reorder; earlier ones show first.",
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
 		"deleteConfirm": "Delete the phrase “{{text}}”?",
 		"errors": {
-			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored).",
-			"limit": "You can save up to {{max}} phrases. Delete some first.",
-			"tooLong": "Up to {{max}} characters."
+			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored)."
 		}
 	},
 	"spotlightSettings": {
@@ -11564,7 +11560,6 @@
 		"prompt": "Prompt",
 		"promptHint": "Write it as an instruction about the selection, e.g. \"Find the flaws in this passage\".",
 		"empty": "No custom actions yet",
-		"limit": "Up to 12 actions",
 		"deleteConfirm": "Delete this action?",
 		"moveUp": "Move up",
 		"moveDown": "Move down",

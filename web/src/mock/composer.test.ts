@@ -49,7 +49,7 @@ type List = Schemas["ComposerPhraseList"];
 type Sugg = Schemas["ComposerSuggestions"];
 
 describe("MockComposer", () => {
-	it("常用语：新增排最后、重复与过长被拒、改写保留位置、重排要求全部 id、删除；每次改动推 composer.changed", async () => {
+	it("常用语：新增排最后、重复被拒、改写保留位置、重排要求全部 id、删除；每次改动推 composer.changed", async () => {
 		const before = (await call<List>("GET", "composer/phrases")).body.phrases;
 		const add = await call<Schemas["ComposerPhrase"]>(
 			"POST",
@@ -67,13 +67,6 @@ describe("MockComposer", () => {
 				})
 			).body.code,
 		).toBe("phrase_exists");
-		expect(
-			(
-				await call<Json>("POST", "composer/phrases", {
-					text: "长".repeat(121),
-				})
-			).status,
-		).toBe(400);
 		const edited = await call<Schemas["ComposerPhrase"]>(
 			"PATCH",
 			`composer/phrases/${add.body.id}`,
@@ -94,16 +87,6 @@ describe("MockComposer", () => {
 			(await call("DELETE", `composer/phrases/${add.body.id}`)).status,
 		).toBe(404);
 		expect(sent.filter((m) => m.type === "composer.changed")).toHaveLength(4);
-	});
-
-	it("满 50 条 → 409 phrase_limit", async () => {
-		const have = (await call<List>("GET", "composer/phrases")).body.phrases
-			.length;
-		for (let i = have; i < 50; i++)
-			await call("POST", "composer/phrases", { text: `短句 ${i}` });
-		const res = await call<Json>("POST", "composer/phrases", { text: "再来" });
-		expect(res.status).toBe(409);
-		expect(res.body.code).toBe("phrase_limit");
 	});
 
 	it("候选：首页只给常用语；工作线程按项目分组；不学的线程没有 scope；未知线程 404；开关关着时对应部分为空", async () => {

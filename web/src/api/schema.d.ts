@@ -4216,7 +4216,7 @@ export interface paths {
         put?: never;
         /**
          * 新增一条常用语（排在最后）
-         * @description 文字去首尾空白后 1–120 个字符、不能只有标点，否则 400 `invalid_request`；已有 50 条 → 409 `phrase_limit`；
+         * @description 文字去首尾空白后不能为空、不能只有标点，否则 400 `invalid_request`；
          *     与已有的重复（NFKC、忽略大小写、折叠空白、去首尾引号与标点后相同）→ 409 `phrase_exists`。成功后广播 `composer.changed`。
          */
         post: operations["createComposerPhrase"];
@@ -13426,7 +13426,7 @@ export interface components {
             phrases: components["schemas"]["ComposerPhrase"][];
         };
         ComposerPhraseInput: {
-            /** @description 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点 */
+            /** @description 去首尾空白后不能为空；去重忽略大小写、空白与首尾标点 */
             text: string;
         };
         ComposerPhraseOrder: {

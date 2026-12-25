@@ -467,7 +467,10 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			text: body,
 			wrapped: false,
 		});
-		insertRaw(anchor, added.token.display, added.tokens);
+		// 图标会压住紧挨着的字，隔开一个空格；前面是引号、括号等的不隔，免得改了代码的意思
+		const before = hostRef.current.get().text.slice(0, resolveAnchor(anchor)[0]);
+		const gap = /[\p{L}\p{N}]$/u.test(before) ? " " : "";
+		insertRaw(anchor, gap + added.token.display, added.tokens);
 		// 发送方式在输入框上方的面板里问（缺省折叠，已经生效；不挡输入也不挡发送）
 		setPasteOpen(n);
 	};

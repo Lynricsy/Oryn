@@ -4,7 +4,7 @@
  *
  * - 灰字：Core 候选优先（原样，去掉助手口吻的）；草稿非空、Core 没有匹配时从「常用语 + 习惯」里按前缀做本地补全。
  *   空草稿不用习惯补位：灰字只给 Core（看得到当前线程）的预测，习惯只出现在小条上。
- * - 小条：常用语（主人置顶）+ 最多 2 个习惯，跟 Core 候选与当前灰字去重，总数不超过 4。
+ * - 小条：常用语（主人置顶）+ 最多 2 个习惯，跟 Core 候选与当前灰字去重。
  * - 去重口径与控制面 `composer.Key` 相同：NFKC、小写、空白折叠成一个空格、去掉首尾引号与标点。
  * - 助手口吻前缀与控制面 `composer.IsAssistantOffer` 同一张表（`let me know` 例外）。
  */
@@ -93,8 +93,7 @@ function dedupe(texts: Iterable<string>, exclude: Set<string>): string[] {
 	return out;
 }
 
-/** 小条的总数上限与其中习惯的上限。 */
-export const STRIP_MAX = 4;
+/** 小条里习惯的上限。 */
 export const STRIP_HABITS = 2;
 
 export interface StripItem {
@@ -103,8 +102,7 @@ export interface StripItem {
 }
 
 /**
- * 小条：常用语在前（主人置顶）、习惯在后。习惯留出至多 2 个位子，其余给常用语，总数 ≤ 4；跟 `exclude`（Core 候选、
- * 当前灰字）按归一化键去重。
+ * 小条：常用语全部在前（主人置顶）、习惯至多 2 个在后；跟 `exclude`（Core 候选、当前灰字）按归一化键去重。
  */
 export function stripItems(input: {
 	phrases: readonly string[];
@@ -116,11 +114,8 @@ export function stripItems(input: {
 	// 习惯与常用语也互相去重（常用语优先）
 	for (const p of phrases) seen.add(composerKey(p));
 	const habits = dedupe(input.habits, seen).slice(0, STRIP_HABITS);
-	const phraseRoom = STRIP_MAX - habits.length;
 	return [
-		...phrases
-			.slice(0, phraseRoom)
-			.map((text) => ({ text, kind: "phrase" as const })),
+		...phrases.map((text) => ({ text, kind: "phrase" as const })),
 		...habits.map((text) => ({ text, kind: "habit" as const })),
 	];
 }
@@ -186,13 +181,16 @@ export function composerGhost(input: ComposerGhostInput): ComposerGhostView {
 	};
 }
 
-/** 一次展示的全部候选（灰字在前，再是小条），按归一化键去重；供 `shown` / `feedback` 上报。 */
+/** 一次展示的候选（灰字在前，再是小条里的习惯；常用语不计数，不报），按归一化键去重；供 `shown` / `feedback` 上报。 */
 export function shownSet(
 	ghost: string | null,
 	strip: readonly StripItem[],
 ): string[] {
 	return dedupe(
-		[...(ghost === null ? [] : [ghost]), ...strip.map((s) => s.text)],
+		[
+			...(ghost === null ? [] : [ghost]),
+			...strip.flatMap((s) => (s.kind === "habit" ? [s.text] : [])),
+		],
 		new Set(),
 	);
 }
