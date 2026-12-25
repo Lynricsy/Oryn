@@ -79,4 +79,6 @@ DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key;
 SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT @limit;
 
 -- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_id = @thread_id AND created_at < @before AND frame IS NULL AND state <> 'held';
+-- Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Only rows without a body are deleted.
+DELETE FROM thread_sends WHERE thread_id = @thread_id AND frame IS NULL AND state <> 'held'
+  AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(@telegram_before AS INTEGER) ELSE CAST(@before AS INTEGER) END;

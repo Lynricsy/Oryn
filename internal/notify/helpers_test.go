@@ -147,6 +147,7 @@ type fakeThreads struct {
 	mu       sync.Mutex
 	ui       []uiCall
 	cmds     []uiCall
+	keys     []string // 与 cmds 对应的幂等键
 	uiErr    error
 	cmdReply json.RawMessage
 	// getHook 非空时在 Get 读库之前调用（测试用它在 emit 预登记未读之后、落库之前暂停）。
@@ -170,9 +171,10 @@ func (f *fakeThreads) Get(ctx context.Context, id string) (apigen.Thread, error)
 	return threads.ThreadToAPI(row, nil), nil
 }
 
-func (f *fakeThreads) Command(_ context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error {
+func (f *fakeThreads) TelegramCommand(_ context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
 	f.mu.Lock()
 	f.cmds = append(f.cmds, uiCall{threadID, append(json.RawMessage(nil), frame...)})
+	f.keys = append(f.keys, key)
 	resp := f.cmdReply
 	f.mu.Unlock()
 	if resp == nil {
