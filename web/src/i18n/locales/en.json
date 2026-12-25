@@ -1182,6 +1182,8 @@
 			"failed_other": "{{count}} failed",
 			"interrupted_one": "{{count}} interrupted",
 			"interrupted_other": "{{count}} interrupted",
+			"blockers_one": "{{count}} advisor blocker",
+			"blockers_other": "{{count}} advisor blockers",
 			"awaiting": "Needs you",
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
