@@ -76,3 +76,33 @@ func TestMutedThreadSkipsSummary(t *testing.T) {
 	defer m.mu.Unlock()
 	assert.Empty(t, m.timeouts)
 }
+
+// 没有送达的消息：静音（主人设的，或 Space、Bot 派出时缺省的，同一列）与归档的线程也写进通知列表，已读、不推送；没静音的照常推送。
+// 别的通知在这些线程上照旧不留。
+func TestLostMessageKeptWhenMuted(t *testing.T) {
+	for _, tc := range []struct{ name, set string }{{"没静音", ""}, {"静音", "muted = 1"}, {"归档", "archived_at = 5"}, {"静音又归档", "muted = 1, archived_at = 5"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := newTestBot(t)
+			f.linked(b)
+			id := f.thread("t")
+			quiet := tc.set != ""
+			if quiet {
+				_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET `+tc.set+` WHERE id = ?`, id)
+				require.NoError(t, err)
+				require.NoError(t, f.s.PostThread(f.ctx, id, KindError, "别的出错"))
+				require.Empty(t, f.notifications())
+			}
+			f.s.SendOutcomes(f.ctx, false, []threads.SendOutcome{{ThreadID: id, Key: "snd-1", Auto: true}, {ThreadID: id, Key: "snd-2", Auto: true}, {ThreadID: id, Key: "nokey_a"}})
+			ns := f.notifications()
+			require.Len(t, ns, 1, "合并成一条")
+			assert.Equal(t, id, *ns[0].ThreadID)
+			assert.Contains(t, ns[0].Body, "自动发来的 2 条")
+			assert.Equal(t, quiet, ns[0].ReadAt != nil)
+			assert.Len(t, f.deliveries(ns[0].ID), map[bool]int{true: 0, false: 1}[quiet])
+			unread, err := f.st.Q.CountUnreadNotifications(f.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, !quiet, unread == 1)
+		})
+	}
+}

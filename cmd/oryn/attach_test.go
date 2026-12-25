@@ -875,3 +875,94 @@ func TestAttachUIResolvedErrorKeepsAttached(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Contains(t, r.errb.String(), "该请求已被其它客户端作答或已撤回")
 }
+
+// 回答提问没有回执：没送到、断线，都要说清楚，attach 不退出。
+func TestAttachAnswerNotConfirmed(t *testing.T) {
+	ask := func(pending bool) map[string]any {
+		ui := []any{}
+		if pending {
+			ui = append(ui, map[string]any{"type": "extension_ui_request", "id": "q1", "method": "select", "title": "Go?", "options": []any{"yes", "no"}})
+		}
+		return snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{"status": "ready", "subagents": []any{}, "live": []any{}, "pendingUi": ui}})
+	}
+	for name, tc := range map[string]struct {
+		lost, still bool // 应答之前断线；重连后提问还在
+		want        string
+	}{
+		"没送到":        {want: "这次回答没有送到，请重新回答"},
+		"断线，提问还在":    {lost: true, still: true, want: "断线前的回答没有送到，请重新回答"},
+		"断线，提问已经不在了": {lost: true, want: "无法确认断线前的回答有没有送到，提问已经不在了，请看对话"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := newFakeWS(t)
+			r := startAttach(t, ws, attachOpts{tail: 0}, true)
+			c := ws.accept()
+			c.expectSub()
+			c.send(ask(true))
+			r.out.waitFor(t, "[ask] Go?")
+			r.line(t, "1")
+			require.Equal(t, "ui.response", c.next()["type"])
+			if tc.lost {
+				c.close()
+				c = ws.accept()
+				c.expectSub()
+				c.send(ask(tc.still))
+			} else {
+				c.send(map[string]any{"type": "error", "code": "agent_unavailable", "message": "agent is not running", "threadId": attachThread})
+			}
+			r.errb.waitFor(t, tc.want)
+			if !tc.lost || tc.still {
+				r.line(t, "2")
+				assert.Equal(t, map[string]any{"type": "extension_ui_response", "id": "q1", "value": "no"}, c.next()["frame"], "还能重新回答")
+				c.send(map[string]any{"type": "ui.resolved", "threadId": attachThread, "requestId": "q1"}) // 送达：提问撤下，之后断线不再提
+			}
+			c.close()
+			c = ws.accept()
+			c.expectSub()
+			c.send(ask(false))
+			r.line(t, "next")
+			assert.Equal(t, "prompt", c.next()["frame"].(map[string]any)["type"])
+			assert.Equal(t, 1, strings.Count(r.errb.String(), "回答有没有送到")+strings.Count(r.errb.String(), "回答没有送到"), r.errb.String())
+			r.line(t, "/quit")
+			_, err := r.wait(t)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// 消息发出去、没等到应答就断线：说明可能执行也可能没有，不自动重发；应答过的不提。
+func TestUnconfirmedMessage(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 0}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("idle", 0, nil))
+	r.line(t, "one")
+	c.send(map[string]any{"type": "res", "id": c.next()["id"], "success": true})
+	r.line(t, "two")
+	c.next()
+	c.close()
+	r.errb.waitFor(t, "上一条没有确认（1 条）")
+	c = ws.accept()
+	c.expectSub()
+	c.send(snapshot("idle", 0, nil))
+	r.line(t, "/quit")
+	_, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Empty(t, c.recv, "没有自动重发")
+
+	// 一次性的命令（thread send / rpc）：失败退出，写明怎样核对
+	done := make(chan error, 1)
+	go func() {
+		_, err := wsCommand(context.Background(), &apiClient{base: ws.srv.URL, token: "odt_test", http: ws.srv.Client()}, attachThread, map[string]any{"type": "prompt", "message": "hi"})
+		done <- err
+	}()
+	c = ws.accept()
+	c.next()
+	c.close()
+	err = <-done
+	var u *unconfirmedError
+	require.ErrorAs(t, err, &u)
+	assert.Contains(t, err.Error(), "oryn thread attach "+attachThread)
+	assert.Contains(t, err.Error(), "没有自动重发")
+}

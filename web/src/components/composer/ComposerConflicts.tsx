@@ -35,28 +35,35 @@ function preview(c: ComposerConflict): string {
 function returnedNote(
 	device: string,
 	t: TFunction,
-): { title: string; hint: string } | undefined {
+): { title: string; hint: string; automatic?: boolean } | undefined {
 	const [, kind, why = ""] =
 		/^(recalled|unsent)-tcc_[0-9A-Z]+-(.+)$/.exec(device) ?? [];
+	const automatic =
+		(kind === "unsent" || why === "main-auto") && why.endsWith("-auto");
 	if (kind === "recalled")
 		return {
+			automatic,
 			title: t("composer.sync.returnedTitle"),
-			hint:
-				why === "main"
+			hint: automatic
+				? t("composer.sync.unsentAuto", {
+						why: t("composer.sync.returnedHint"),
+					})
+				: why === "main"
 					? t("composer.sync.returnedHint")
 					: t("composer.sync.returnedHintSubagent", { id: why }),
 		};
 	if (kind !== "unsent") return undefined;
-	const [reason = "", auto] = why.split("-");
+	const [reason = ""] = why.split("-");
 	const known = reason in UNSENT ? (reason as keyof typeof UNSENT) : "failed";
 	return {
+		automatic,
 		title: t(
-			known === "unknown"
+			known === "unknown" || known === "unsure"
 				? "composer.sync.unsentTitleUnknown"
 				: "composer.sync.unsentTitle",
 		),
-		hint: auto
-			? `${t("composer.sync.unsentAuto")}${t(UNSENT[known])}`
+		hint: automatic
+			? t("composer.sync.unsentAuto", { why: t(UNSENT[known]) })
 			: t(UNSENT[known]),
 	};
 }
@@ -69,6 +76,8 @@ const UNSENT = {
 	stopped: "composer.sync.unsentStopped",
 	expired: "composer.sync.unsentExpired",
 	noorb: "composer.sync.unsentNoOrb",
+	unsure: "composer.sync.unsentUnsure",
+	aborting: "composer.sync.unsentAborting",
 } as const;
 
 const ACTION =
@@ -150,27 +159,32 @@ export function ComposerConflicts({
 									{t("common.copy")}
 								</button>
 							)}
-							<button
-								type="button"
-								className={ACTION}
-								onClick={() => {
-									const el = inputRef.current;
-									const caret = el ? el.selectionStart : 0;
-									focusAt(insertComposerConflict(threadId, c, caret));
-								}}
-							>
-								{t("composer.sync.insert")}
-							</button>
-							<button
-								type="button"
-								className={ACTION}
-								onClick={() => {
-									replaceWithComposerConflict(threadId, c);
-									focusAt(c.text.length);
-								}}
-							>
-								{t("composer.sync.replace")}
-							</button>
+							{/* 自动发来的不放进输入框：放进去就会作为主人的话发出 */}
+							{!returned?.automatic && (
+								<>
+									<button
+										type="button"
+										className={ACTION}
+										onClick={() => {
+											const el = inputRef.current;
+											const caret = el ? el.selectionStart : 0;
+											focusAt(insertComposerConflict(threadId, c, caret));
+										}}
+									>
+										{t("composer.sync.insert")}
+									</button>
+									<button
+										type="button"
+										className={ACTION}
+										onClick={() => {
+											replaceWithComposerConflict(threadId, c);
+											focusAt(c.text.length);
+										}}
+									>
+										{t("composer.sync.replace")}
+									</button>
+								</>
+							)}
 							<button
 								type="button"
 								className={ACTION}
