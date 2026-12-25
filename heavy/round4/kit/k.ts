@@ -76,7 +76,8 @@ let seq = 0;
 /** 以线程身份执行 artifact 操作（真实 oryn 命令行） */
 export function art(t: Th, op: string, params: unknown): any {
 	mkdirSync("/tmp/rv/calls", { recursive: true }); const f = `/tmp/rv/calls/${process.pid}-${++seq}.json`; writeFileSync(f, JSON.stringify(params)); const h = orbHome(t.orbId);
-	const r = Bun.spawnSync(["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${h}`, "ORYN_ORB=1", `ORYN_THREAD_ID=${t.id}`, "/tmp/rv/bin/oryn", "artifact", "call", op, "--params-file", f, "--json"], { cwd: h });
+	const run = () => Bun.spawnSync(["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${h}`, "ORYN_ORB=1", `ORYN_THREAD_ID=${t.id}`, "/tmp/rv/bin/oryn", "artifact", "call", op, "--params-file", f, "--json"], { cwd: h });
+	let r = run(); for (let i = 0; i < 40 && r.exitCode !== 0 && /orbd is not connected/.test(`${r.stderr}`); i++) { Bun.sleepSync(1000); r = run(); } // 连着重启控制面后，环境要隔十来秒才连回来
 	if (r.exitCode !== 0) throw new Error(`${op}: ${r.stderr}${r.stdout}`); const j = JSON.parse(r.stdout.toString()); try { return JSON.parse(j.text); } catch { return j.text; }
 }
 
