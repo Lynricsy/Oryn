@@ -102,7 +102,7 @@ jobs:
           set -euo pipefail
           app=$(find web/src-tauri/gen/apple/build -type d -name 'Oryn.app' | head -1)
           if [[ -z "$app" ]]; then echo "::error::没有找到 Oryn.app"; exit 1; fi
-          bash web/src-tauri/ci/ios-readme-shots.sh "$app" web/dist-readme readme-ios-shots
+          bash web/src-tauri/ci/ios-topbar-shots.sh "$app" web/dist-readme readme-ios-shots
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
