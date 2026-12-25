@@ -943,6 +943,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
+			"prewalk": "Arm, restart, or cancel a one-shot model handoff",
 			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
 			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
@@ -1528,8 +1529,10 @@
 		"exitPrecise": "Turn off precise mode before starting plan, vibe or goal mode.",
 		"preciseConflict": "Exit plan or vibe mode, or end the current goal first. Paused goals also block precise mode.",
 		"prewalk": "Prewalk",
+		"prewalkHint": "Prewalk",
 		"retrying": "Retry {{attempt}}/{{max}}",
-		"vibe": "Vibe"
+		"vibe": "Vibe",
+		"vibeHint": "Vibe"
 	},
 	"queue": {
 		"reorder": "Reorder",
