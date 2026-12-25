@@ -119,7 +119,7 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 	if err != nil {
 		return err
 	}
-	if off, err := s.st.Reader().KeepingCodeOff(ctx, &orbID); err != nil || off {
+	if off, err := s.st.Reader().KeepingCodeOff(ctx, orbID); err != nil || off {
 		return err
 	}
 	resp, err := s.o.KeepRepos(ctx, orbID, http.MethodGet, "/keep/repos", nil)
@@ -146,6 +146,7 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 	}
 	changed := false
 	var failed error
+	whole := true // 清单里的每一个都看过了
 	for _, k := range list.Repos {
 		old, ok := have[k.Path]
 		if back, was := gone[k.Path+"\x00"+k.Tag]; !ok && was { // 只是一时没看到
@@ -171,6 +172,10 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 			var prev *db.KeptRepo
 			if ok {
 				prev = &old
+				if m, merr := s.repoMeta(old); merr == nil && k.Problem != nil && m.Repo.Problem == nil {
+					err = errRepoReplaced // .git 被删掉，只剩文件：之前存下的提交不能换成一条「不是仓库」
+					break
+				}
 			}
 			err = s.keepRepo(ctx, orbID, k, prev)
 			if errors.Is(err, errRepoChanged) {
@@ -190,13 +195,13 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) {
-				failed = err
+				failed, whole = err, false
 				break
 			}
 			failed = errors.Join(failed, fmt.Errorf("%s: %w", k.Path, err))
 		}
 	}
-	if failed == nil {
+	if whole {
 		for _, r := range have { // 环境里没有这个仓库了：可能是误删的，留着由主人决定
 			if err := s.setGone(ctx, r); err != nil {
 				return err
@@ -226,7 +231,7 @@ func (s *Service) sameRepo(ctx context.Context, orbID, path string, old db.KeptR
 	if len(tips) == 0 {
 		return nil
 	}
-	b, err := s.fetchPack(ctx, orbID, path, []string{}, tips)
+	b, err := s.fetchPack(ctx, orbID, path, []string{}, tips, nil)
 	s.blobs.drop(b)
 	return replaced(err)
 }
@@ -249,14 +254,14 @@ type newPack struct {
 func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRepo, old *db.KeptRepo) (err error) {
 	id := ids.New(repoPrefix)
 	var packs []db.ListKeptRepoPacksRow
-	var tips []string
+	var tips, bases []string // 上一份的终点，与它（连同之前各份增量）依赖的远端提交
 	if old != nil {
 		id = old.ID
 		if packs, err = s.st.Reader().ListKeptRepoPacks(ctx, id); err != nil {
 			return err
 		}
 		if prev, err := s.repoMeta(*old); err == nil {
-			tips = keptTips(prev.Repo)
+			tips, bases = keptTips(prev.Repo), prev.Bases
 		}
 		if gone, err := s.packsGone(packs); err != nil {
 			return err
@@ -300,10 +305,13 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 	if len(want) > 0 {
 		var b blob
 		if !full {
-			b, err = s.fetchPack(ctx, orbID, k.Path, want, tips)
+			b, err = s.fetchPack(ctx, orbID, k.Path, want, tips, bases)
 			err = replaced(err)
-		} else {
-			b, err = s.fetchPack(ctx, orbID, k.Path, want, nil)
+			var oe *orbs.OrbdError
+			full = errors.As(err, &oe) && oe.Code == "keep_bases_gone"
+		}
+		if full {
+			b, err = s.fetchPack(ctx, orbID, k.Path, want, nil, nil)
 		}
 		if err != nil {
 			return err
@@ -324,7 +332,15 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		}
 		added = append(added, newPack{oid: &l.Oid, blob: b})
 	}
-	raw, err := json.Marshal(keptMeta{Repo: k, Turn: s.lastTurn(ctx, orbID)})
+	if full {
+		bases = nil
+	}
+	for _, b := range k.Bases {
+		if !slices.Contains(bases, b) {
+			bases = append(bases, b)
+		}
+	}
+	raw, err := json.Marshal(keptMeta{Repo: k, Turn: s.lastTurn(ctx, orbID), Bases: bases})
 	if err != nil {
 		return err
 	}
@@ -333,7 +349,7 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		return err
 	}
 	return s.st.Tx(ctx, func(q *db.Queries) error {
-		if off, err := q.KeepingCodeOff(ctx, &orbID); err != nil {
+		if off, err := q.KeepingCodeOff(ctx, orbID); err != nil {
 			return err
 		} else if off {
 			return errKeepingOff
@@ -368,11 +384,11 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 }
 
 // fetchPack 取回 want 里 have 没有的对象；没有新对象时返回空的 blob。
-func (s *Service) fetchPack(ctx context.Context, orbID, path string, want, have []string) (blob, error) {
+func (s *Service) fetchPack(ctx context.Context, orbID, path string, want, have, bases []string) (blob, error) {
 	if have == nil {
 		have = []string{}
 	}
-	body, err := json.Marshal(apigen.OrbKeepPackRequest{Path: path, Want: want, Have: have})
+	body, err := json.Marshal(apigen.OrbKeepPackRequest{Path: path, Want: want, Have: have, Bases: bases})
 	if err != nil {
 		return blob{}, err
 	}
@@ -457,6 +473,8 @@ func (s *Service) fetchLfs(ctx context.Context, orbID, path string, l apigen.Kep
 type keptMeta struct {
 	Repo apigen.OrbKeepRepo `json:"repo"`
 	Turn *apigen.KeptTurn   `json:"turn,omitempty"`
+	// Bases 是现有各份 pack 依赖的、存的时候远端有的提交。
+	Bases []string `json:"bases,omitempty"`
 }
 
 // lastTurn 是这台 orb 上最近的一条用户消息；读不到时不影响留存。

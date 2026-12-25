@@ -18336,6 +18336,9 @@ type OrbKeepFileList struct {
 
 // OrbKeepPackRequest defines model for OrbKeepPackRequest.
 type OrbKeepPackRequest struct {
+	// Bases 已经存下的各份依赖的、当时远端有的提交；远端分支合并后删掉、现在远端不再有的，回 409 `keep_bases_gone`，要重存完整的一份
+	Bases []string `json:"bases,omitempty"`
+
 	// Have 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在
 	Have []string `json:"have"`
 	Path string   `json:"path"`

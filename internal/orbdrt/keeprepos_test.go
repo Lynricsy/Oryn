@@ -1012,3 +1012,35 @@ func snapshotDir(t *testing.T, root string) map[string]string {
 	}))
 	return out
 }
+
+// 基于远端分支的提交存过之后，那个分支合并、删除、本地也清掉了：增量会缺提交，要求重存完整的一份，完整的一份能单独放回。
+func TestKeepPackAfterRemoteBranchDeleted(t *testing.T) {
+	origin := keepOrigin(t)
+	e := newCodeEnv(t, origin)
+	e.git("checkout", "-q", "-b", "feature")
+	base := e.commit("a.txt", "pushed\n")
+	e.git("push", "-q", "-u", "origin", "feature")
+	e.commit("a.txt", "local\n")
+	var c keptCopy
+	e.keep(&c, "workspace/repo")
+	assert.Equal(t, []string{base}, c.repo.Bases)
+
+	gitIn(t, e.rt.home, origin, "branch", "-D", "feature")
+	e.git("fetch", "-q", "--prune")
+	e.write("a.txt", "more\n")
+	k := e.list()["workspace/repo"]
+	req, _ := json.Marshal(apigen.OrbKeepPackRequest{Path: "workspace/repo", Want: keepWant(k), Have: keepWant(c.repo), Bases: c.repo.Bases})
+	code, b := e.call("POST", "/keep/repos/pack", req)
+	require.Equal(t, http.StatusConflict, code)
+	assert.Contains(t, string(b), "keep_bases_gone")
+
+	var whole keptCopy
+	e.keep(&whole, "workspace/repo")
+	fresh := newCodeEnv(t, origin)
+	res := fresh.restore(&whole, apigen.KeptRestoreModeAuto)
+	require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State, "%+v", res)
+	assert.Equal(t, e.git("log", "--format=%H", "-3"), fresh.git("log", "--format=%H", "-3"))
+	got, err := os.ReadFile(filepath.Join(fresh.repo, "a.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "more\n", string(got))
+}

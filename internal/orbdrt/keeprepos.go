@@ -855,7 +855,7 @@ func (r *Runtime) handleKeepPack(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, badRequest("invalid body: %v", err))
 		return
 	}
-	for _, s := range append(slices.Clone(body.Want), body.Have...) {
+	for _, s := range slices.Concat(body.Want, body.Have, body.Bases) {
 		if !shaRE.MatchString(s) {
 			writeErr(w, badRequest("invalid object id"))
 			return
@@ -882,6 +882,13 @@ func (r *Runtime) handleKeepPack(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if len(body.Bases) > 0 {
+		in := []byte(strings.Join(body.Bases, "\n") + "\n" + negate(remotes))
+		if res, err := r.gitLong(ctx, top, nil, in, "rev-list", "--count", "--stdin"); err != nil || strings.TrimSpace(string(res.out)) != "0" {
+			writeErr(w, errf(http.StatusConflict, "keep_bases_gone", "the remote no longer has the commits the previous copy builds on"))
+			return
+		}
 	}
 	in := strings.Join(body.Want, "\n") + "\n" + negate(body.Have) + negate(remotes)
 	// 先报大小：放不下的，控制面不必收到一半再扔掉

@@ -31,6 +31,8 @@ type fakeCode struct {
 	half, big bool
 	// cloned 让仓库变成重新克隆的：之前存下的提交都不在。
 	cloned bool
+	// based 让上一份依赖的远端提交在远端不再有。
+	based bool
 
 	restored map[string][]string // 放回请求：路径 -> 收到的条目
 	answer   map[string]apigen.KeptRestoreResult
@@ -53,6 +55,9 @@ func (f *fakeOrb) KeepRepos(_ context.Context, _, _, path string, body io.Reader
 		}
 		if c.cloned && len(req.Have) > 0 {
 			return nil, &orbs.OrbdError{Status: 409, Code: "keep_have_missing"}
+		}
+		if c.based && len(req.Bases) > 0 {
+			return nil, &orbs.OrbdError{Status: 409, Code: "keep_bases_gone"}
 		}
 		if len(req.Want) == 0 { // 只是确认提交还在
 			sum := sha1.Sum([]byte("PACK----head")) //nolint:gosec
@@ -141,6 +146,40 @@ func TestCodeIncremental(t *testing.T) {
 	assert.Zero(t, e.count(`SELECT (SELECT COUNT(*) FROM kept_repos) + (SELECT COUNT(*) FROM kept_blobs)`))
 }
 
+// 远端分支合并后删掉了，上一份依赖的提交在远端找不到：重存完整的一份，否则放回时缺提交。
+func TestCodeBasesGoneSavesWhole(t *testing.T) {
+	e := newEnv(t)
+	on := func(tag, snap, base string) apigen.OrbKeepRepo {
+		r := repo("work", tag, snap)
+		r.Bases = []string{base}
+		return r
+	}
+	require.NoError(t, e.syncRepos(on("1", "aaa", "feature")))
+	require.NoError(t, e.syncRepos(on("2", "bbb", "main")))
+	assert.Equal(t, []string{"feature"}, e.orb.code.packs[1].Bases)
+	e.orb.code.based = true
+	require.NoError(t, e.syncRepos(on("3", "ccc", "main")))
+	require.Len(t, e.orb.code.packs, 3)
+	assert.Empty(t, e.orb.code.packs[2].Have)
+	assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repo_packs`))
+	e.orb.code.based = false
+	require.NoError(t, e.syncRepos(on("4", "ddd", "main")))
+	assert.Equal(t, []string{"main"}, e.orb.code.packs[3].Bases, "重存之后只依赖新的")
+}
+
+// .git 被删掉、文件还在：之前存下的提交另外留着，不换成一条「不是仓库」。
+func TestCodeGitRemovedKeepsCommits(t *testing.T) {
+	e := newEnv(t)
+	require.NoError(t, e.syncRepos(repo("work", "1", "aaa")))
+	plain := repo("work", "2", "")
+	plain.Snapshot, plain.Problem = nil, new(apigen.OrbKeepRepoProblemNotGit)
+	require.NoError(t, e.syncRepos(plain))
+	assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repos WHERE tag = '1' AND gone_at IS NOT NULL`))
+	assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repo_packs`))
+	require.NoError(t, e.syncRepos(plain))
+	assert.Equal(t, 2, e.count(`SELECT COUNT(*) FROM kept_repos`))
+}
+
 // 传到一半断开：上一份原样留着，下次从上一份接着取。
 func TestCodeHalfPackKeepsPrevious(t *testing.T) {
 	e := newEnv(t)
@@ -181,6 +220,9 @@ func TestCodeTurnedOff(t *testing.T) {
 	require.NoError(t, e.syncRepos(repo("work", "2", "bbb")))
 	require.NoError(t, e.syncRepos(repo("work", "3", "ccc")))
 	assert.Len(t, e.orb.code.packs, 2, "关闭之后不再向 orb 取")
+	e.exec(`UPDATE threads SET project_id = NULL`) // 换环境途中，线程还没改绑到新的 orb
+	require.NoError(t, e.syncRepos(repo("work", "3", "ccc")))
+	assert.Len(t, e.orb.code.packs, 2)
 	assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repos WHERE tag = '1'`))
 	assert.Len(t, e.onDisk(), 1)
 

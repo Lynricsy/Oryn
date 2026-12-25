@@ -129,9 +129,12 @@ DELETE FROM kept_code_pending WHERE orb_id = @orb_id;
 -- name: GetKeptCodePending :one
 SELECT * FROM kept_code_pending WHERE orb_id = @orb_id;
 
--- Whether a project with a thread on this orb turned keeping off.
+-- Whether the orb's project, or one with a thread on this orb, turned keeping off. An orb that is about to take over
+-- threads has none of its own yet.
 -- name: KeepingCodeOff :one
-SELECT EXISTS (SELECT 1 FROM threads AS t JOIN projects AS p ON p.id = t.project_id WHERE t.orb_id = @orb_id AND p.keep_unpushed = 0) AS off;
+SELECT EXISTS (SELECT 1 FROM projects AS p WHERE p.keep_unpushed = 0 AND (
+    p.id = (SELECT o.project_id FROM orbs AS o WHERE o.id = @orb_id)
+    OR p.id IN (SELECT t.project_id FROM threads AS t WHERE t.orb_id = @orb_id))) AS off;
 
 -- name: SetProjectKeepUnpushed :exec
 UPDATE projects SET keep_unpushed = @keep_unpushed, updated_at = @updated_at WHERE id = @id;

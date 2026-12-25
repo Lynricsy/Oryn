@@ -237,11 +237,14 @@ func (q *Queries) InsertKeptBlob(ctx context.Context, arg InsertKeptBlobParams) 
 }
 
 const keepingCodeOff = `-- name: KeepingCodeOff :one
-SELECT EXISTS (SELECT 1 FROM threads AS t JOIN projects AS p ON p.id = t.project_id WHERE t.orb_id = ?1 AND p.keep_unpushed = 0) AS off
+SELECT EXISTS (SELECT 1 FROM projects AS p WHERE p.keep_unpushed = 0 AND (
+    p.id = (SELECT o.project_id FROM orbs AS o WHERE o.id = ?1)
+    OR p.id IN (SELECT t.project_id FROM threads AS t WHERE t.orb_id = ?1))) AS off
 `
 
-// Whether a project with a thread on this orb turned keeping off.
-func (q *Queries) KeepingCodeOff(ctx context.Context, orbID *string) (bool, error) {
+// Whether the orb's project, or one with a thread on this orb, turned keeping off. An orb that is about to take over
+// threads has none of its own yet.
+func (q *Queries) KeepingCodeOff(ctx context.Context, orbID string) (bool, error) {
 	row := q.db.QueryRowContext(ctx, keepingCodeOff, orbID)
 	var off bool
 	err := row.Scan(&off)
