@@ -74,6 +74,11 @@ func TestTaggedOutcomes(t *testing.T) {
 			ev.ThreadID, ev.Tag = th, f.th.Delivers()[0].tag
 			f.s.TurnEnded(ev)
 			f.process()
+			if ev.Status == threads.TurnUnknown { // 先从会话记录里找，一直没有才记
+				assert.Equal(t, runRunning, f.runs(s.ID)[0].Status)
+				require.Equal(t, 1, f.timers.Fire(recoverSettleTimeout))
+				f.process()
+			}
 			r := f.runs(s.ID)[0]
 			assert.Equal(t, c.status, r.Status)
 			if c.err == "" {

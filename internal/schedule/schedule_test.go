@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,7 +122,8 @@ type fakeTurn struct {
 }
 
 type fakeThreads struct {
-	st *store.Store
+	behind atomic.Bool
+	st     *store.Store
 	// now 给投递写入假转录的时间戳（nil = 0）。
 	now func() time.Time
 
@@ -143,8 +145,13 @@ type fakeThreads struct {
 	recovers []recoverCall
 }
 
+// EntriesCurrent 报告假转录追平了没有。
+func (f *fakeThreads) EntriesCurrent(context.Context, string) (bool, error) {
+	return !f.behind.Load(), nil
+}
+
 // RecoveredOutcomeMatch 按 threads 的规则在假转录上找锚点：ts >= since、match(正文) 为真的第一条用户消息。
-func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
+func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID, _ string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	turns := f.transcript[threadID]
