@@ -1,0 +1,16 @@
+m1 keyless desktop 5 abort:web TERM
+m1 keyless touch 5 abort:web KILL
+m1 keyless desktop 5 abort:rpc TERM
+m1 keyless touch 5 abort:rpc KILL
+m1 keyless desktop 5 subq:web TERM
+m1 keyless touch 5 subq:web KILL
+m1 keyless desktop 5 subq:rpc TERM
+m1 keyless touch 5 subq:rpc KILL
+m1 keyless desktop 5 suba:web TERM
+m1 keyless touch 5 suba:web KILL
+m1 keyless desktop 5 suba:rpc TERM
+m1 keyless touch 5 suba:rpc KILL
+m1 keyless desktop 5 subr:web TERM
+m1 keyless touch 5 subr:web KILL
+m1 keyless desktop 5 subr:rpc TERM
+m1 keyless touch 5 subr:rpc KILL
