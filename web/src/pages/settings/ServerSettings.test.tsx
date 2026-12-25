@@ -226,9 +226,11 @@ describe("设置 → 控制面", () => {
 		const group = screen.getByRole("region", { name: "工作区回收" });
 		expect(group).toHaveTextContent("2 份备份 · 1 台环境等待释放");
 		const failures = within(group).getByTestId("archive-failures");
-		expect(failures).toHaveTextContent("最近失败：验收时没能恢复出一样的内容");
 		expect(failures).toHaveTextContent(
-			"最近失败：有内容保存不了 · /home/user/workspace/data/pg/PG_VERSION · 3.4 GB",
+			"orb-01jd39fail00000000000000001 · 没能释放：验收时没能恢复出一样的内容",
+		);
+		expect(failures).toHaveTextContent(
+			"没能释放：有内容保存不了 · /home/user/workspace/data/pg/PG_VERSION · 3.4 GB打开线程，在信息面板里看是哪些文件",
 		);
 		expect(
 			within(failures).getByRole("link", { name: "整理导出脚本" }),

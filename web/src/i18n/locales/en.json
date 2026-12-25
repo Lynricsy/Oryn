@@ -2676,7 +2676,6 @@
 		"app_limit": "This box already runs 16 apps. Undeploy one first.",
 		"deploy_in_progress": "A deploy is in progress. Wait for it to finish, or cancel it first.",
 		"box_changes": "The box has uncommitted changes in this app. Commit and push them from a thread on the box, or redeploy with --discard-box-changes.",
-		"release_too_large": "The release is larger than 512 MiB. Ship build output with source: false and artifacts instead.",
 		"app_unavailable": "This app isn't available right now. Try again in a few seconds.",
 		"reauth_required": "Verify it's you first. The check lasts 5 minutes.",
 		"last_passkey": "This is your last passkey, so it can't be deleted.",
@@ -3083,6 +3082,7 @@
 			"meta_other": "{{count}} backups · {{reclaimable}} environments waiting to be released",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "no limit",
+			"notReleased": "Not released: {{reason}}",
 			"failure": "Recent failure: {{reason}}"
 		},
 		"on": "on",
@@ -3182,7 +3182,7 @@
 				"limitMaxMem": "Cap {{mem}}",
 				"limitMaxVms": "VM slots {{used}} / {{max}}",
 				"orbDisk": "Orb writable disk",
-				"orbDiskPending": "Update provider to report",
+				"orbDiskPending": "Not measured yet",
 				"diskAvailable": "Available",
 				"hostDiskPending": "Host disk pending",
 				"hostVolLegend": "Host vol {{used}} / {{total}}",
@@ -3229,8 +3229,7 @@
 				"delete": "Delete Orb",
 				"deleteConfirm": "Delete Orb {{id}}? Unsaved container state will be removed.",
 				"noSample": "No recent sample",
-				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)",
-				"fsUsed": "Filesystem used (statfs)"
+				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)"
 			}
 		}
 	},
@@ -4836,6 +4835,17 @@
 				"profile_unsaved": "the browser profile has unsaved changes",
 				"unknown": "can't be saved"
 			}
+		},
+		"failureFix": {
+			"quota_exceeded": "Raise the total backup limit above, or leave it: the environment is kept",
+			"disk_full": "Free up space on Oryn's data disk. It retries automatically",
+			"host_disk_full": "Free up disk space on the machine that runs the environment. It retries automatically",
+			"host_inodes_full": "Delete some small files on the machine that runs the environment. It retries automatically",
+			"no_sandbox": "Turn on sandboxes in a provider's config. It retries automatically",
+			"incomplete": "Open the thread and check the info panel for the files involved",
+			"image_outdated": "Update the environment image on this provider. It retries automatically",
+			"orbd_outdated": "The environment is too old to save and is kept. Delete it on the providers page if you no longer need it",
+			"unknown": "The environment still works and is kept. It retries automatically"
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",

@@ -189,6 +189,12 @@ func migrate(ctx context.Context, conn *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("初始化迁移: %w", err)
 	}
+	// 退回旧版程序时，库可能已由新版升级过：旧程序不认识新的结构，照常打开会读错、写坏数据
+	if have, known, err := p.GetVersions(ctx); err != nil {
+		return fmt.Errorf("读取数据库版本: %w", err)
+	} else if have > known {
+		return fmt.Errorf("数据库已由更新的版本升级到 %d，这个程序只认识到 %d：请换回新版程序，或先恢复升级前的备份（docs/deploy.md「升级与回退」）", have, known)
+	}
 	results, err := p.Up(ctx)
 	if err != nil {
 		return fmt.Errorf("执行迁移: %w", err)

@@ -1256,7 +1256,6 @@ const FRIENDLY_CODES = [
 	"app_limit",
 	"deploy_in_progress",
 	"box_changes",
-	"release_too_large",
 	"app_unavailable",
 	// Passkey 与密码登录管理（设置→账户）
 	"reauth_required",

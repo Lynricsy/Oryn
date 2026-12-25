@@ -104,11 +104,18 @@ type Queue struct {
 
 	// fs 是停机 orb 的只读文件中继（纯内存，与任务表无关）。
 	fs *FSRelay
+
+	// stopping 在 StopWaiting 之后结束。
+	stopping context.Context
+	stop     context.CancelFunc
 }
 
 // New 创建队列。回调用 SetHooks 设置（orbs 服务构造时注册）。
 func New(st *store.Store) *Queue {
+	stopping, stop := context.WithCancel(context.Background())
 	return &Queue{
+		stopping:    stopping,
+		stop:        stop,
 		st:          st,
 		Now:         time.Now,
 		ClaimLease:  DefaultClaimLease,
@@ -119,6 +126,9 @@ func New(st *store.Store) *Queue {
 		fs:          NewFSRelay(),
 	}
 }
+
+// StopWaiting 让正在等任务的长轮询立刻以「没有任务」返回：控制面停机要等请求处理完，不必陪着它们等满 30 秒。
+func (q *Queue) StopWaiting() { q.stop() }
 
 // SetHooks 设置回调。
 func (q *Queue) SetHooks(h Hooks) {
@@ -293,6 +303,8 @@ func (q *Queue) Claim(ctx context.Context, providerID, key string, wait time.Dur
 		select {
 		case <-ch:
 		case <-timer.C:
+			return db.Job{}, false, nil
+		case <-q.stopping.Done():
 			return db.Job{}, false, nil
 		case <-ctx.Done():
 			return db.Job{}, false, ctx.Err()

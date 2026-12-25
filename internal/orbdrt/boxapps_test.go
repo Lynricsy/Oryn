@@ -294,13 +294,14 @@ func TestBoxUpload(t *testing.T) {
 	assert.Equal(t, "size_mismatch", e.h.errCode(resp, b, http.StatusBadRequest))
 	noIncoming("字节数不符")
 
-	e.b.maxArchive = 64
+	e.b.diskFree = func(string) (int64, bool) { return boxDiskReserve + int64(len(data)) - 1, true }
 	resp, b = e.uploadRaw(id, data, len(data), sha256Hex(data))
-	assert.Equal(t, "too_large", e.h.errCode(resp, b, http.StatusRequestEntityTooLarge))
+	assert.Equal(t, "no_space", e.h.errCode(resp, b, http.StatusInsufficientStorage))
+	noIncoming("放不下")
+	e.b.diskFree = diskFreeBytes
 	resp, b = e.h.do(http.MethodPut, "/box/incoming/"+id, url.Values{"size": {"10"}, "sha256": {sha256Hex(data)}}, io.MultiReader(bytes.NewReader(data)), nil)
-	assert.Equal(t, "too_large", e.h.errCode(resp, b, http.StatusRequestEntityTooLarge))
-	noIncoming("超限")
-	e.b.maxArchive = maxBoxArchiveBytes
+	assert.Equal(t, "size_mismatch", e.h.errCode(resp, b, http.StatusBadRequest))
+	noIncoming("比声明的长")
 
 	resp, b = e.uploadRaw("bxr_bad", data, len(data), sha256Hex(data))
 	assert.Equal(t, "invalid_request", e.h.errCode(resp, b, http.StatusBadRequest))
@@ -883,7 +884,7 @@ func TestBoxActivateValidation(t *testing.T) {
 // ---- 解包 ----
 
 func TestBoxArchiveEntries(t *testing.T) {
-	b := &boxManager{maxEntries: 100, maxUnpacked: 1 << 20}
+	b := &boxManager{diskFree: diskFreeBytes}
 	extract := func(ents ...boxTarEntry) (string, error) {
 		dir := t.TempDir()
 		return dir, b.extract(context.Background(), bytes.NewReader(boxTarGz(t, ents...)), dir)
@@ -937,12 +938,11 @@ func TestBoxArchiveEntries(t *testing.T) {
 	err = b.extract(context.Background(), strings.NewReader("not gzip"), t.TempDir())
 	assert.Equal(t, "bad_archive", code(err))
 
-	b.maxEntries = 2
-	_, err = extract(boxTarEntry{name: "a"}, boxTarEntry{name: "b"}, boxTarEntry{name: "c"})
-	assert.Equal(t, "too_large", code(err))
-	b.maxEntries, b.maxUnpacked = 100, 4
-	_, err = extract(boxTarEntry{name: "a", body: "12345"})
-	assert.Equal(t, "too_large", code(err))
+	b.diskFree = func(string) (int64, bool) { return boxDiskReserve + 7, true }
+	_, err = extract(boxTarEntry{name: "a", body: "1234"}, boxTarEntry{name: "b", body: "123"})
+	require.NoError(t, err)
+	_, err = extract(boxTarEntry{name: "a", body: "1234"}, boxTarEntry{name: "b", body: "1234"})
+	assert.Equal(t, "no_space", code(err), "放不下的说清是磁盘不够")
 }
 
 // ---- exec ----

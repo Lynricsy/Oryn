@@ -2676,7 +2676,6 @@
 		"app_limit": "这台 box 上已经有 16 个应用，先下线一个",
 		"deploy_in_progress": "有部署正在进行，等它结束或先取消它",
 		"box_changes": "box 上这个应用有未提交的改动：在 box 上的线程里提交并推送，或用 --discard-box-changes 重新部署",
-		"release_too_large": "release 超过 512 MiB，改用 source: false 加 artifacts 只发构建产物",
 		"app_unavailable": "这个应用暂时不可用，过几秒再试",
 		"reauth_required": "需要先验证身份，5 分钟内有效",
 		"last_passkey": "这是最后一把 Passkey，不能删除",
@@ -3083,6 +3082,7 @@
 			"meta_other": "{{count}} 份备份 · {{reclaimable}} 台环境等待释放",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "不限",
+			"notReleased": "没能释放：{{reason}}",
 			"failure": "最近失败：{{reason}}"
 		},
 		"on": "开启",
@@ -3182,7 +3182,7 @@
 				"limitMaxMem": "上限 {{mem}}",
 				"limitMaxVms": "VM 槽位 {{used}} / {{max}}",
 				"orbDisk": "Orb 可写层/盘",
-				"orbDiskPending": "待升级 provider 上报",
+				"orbDiskPending": "还没有量到",
 				"diskAvailable": "可用空间",
 				"hostDiskPending": "待宿主机上报",
 				"hostVolLegend": "宿主机卷 {{used}} / {{total}}",
@@ -3229,8 +3229,7 @@
 				"delete": "删除 Orb",
 				"deleteConfirm": "确认删除 Orb {{id}}？未保存的容器状态将被移除。",
 				"noSample": "暂无实时采样",
-				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）",
-				"fsUsed": "文件系统已用（statfs）"
+				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）"
 			}
 		}
 	},
@@ -4836,6 +4835,17 @@
 				"profile_unsaved": "浏览器 Profile 有改动没保存",
 				"unknown": "不能保存"
 			}
+		},
+		"failureFix": {
+			"quota_exceeded": "在上面调高备份总量上限，或者不管它，环境会一直保留",
+			"disk_full": "给 Oryn 的数据盘腾出空间，之后会自动重试",
+			"host_disk_full": "给运行环境的那台机器腾出磁盘空间，之后会自动重试",
+			"host_inodes_full": "给运行环境的那台机器删掉一些小文件，之后会自动重试",
+			"no_sandbox": "在一台供应端的配置里打开沙箱，之后会自动重试",
+			"incomplete": "打开线程，在信息面板里看是哪些文件",
+			"image_outdated": "更新这台供应端的环境镜像，之后会自动重试",
+			"orbd_outdated": "环境太旧，会一直保留。不要了可以在算力页删除",
+			"unknown": "不影响使用，环境会一直保留；之后会自动重试"
 		},
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",

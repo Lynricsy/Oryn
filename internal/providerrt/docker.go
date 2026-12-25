@@ -65,6 +65,8 @@ type Docker struct {
 	orbDiskLastErr string
 	// sysboxRoot 覆盖 sysbox 数据目录（测试用；空 = defaultSysboxDataRoot）。
 	sysboxRoot string
+	// ctrBin 覆盖 containerd 的命令行 ctr（测试用；空 = 按 PATH 查找）。
+	ctrBin string
 	// snapOps 是按快照 id 的在途快照流程，commitSem（容量 1，随 snapOps 惰性创建）串行全部 commit（见 snapshot）。
 	snapMu    sync.Mutex
 	snapOps   map[string]*dockerSnapshotOp
