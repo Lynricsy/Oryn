@@ -103,7 +103,7 @@ describe("设置 → Bot → 通用设置", () => {
 		mount();
 		const group = await screen.findByRole("region", { name: "助手的电脑" });
 		const providerSel = within(group).getByRole("combobox", {
-			name: "Provider",
+			name: "节点",
 		});
 		await waitFor(() => expect(providerSel).toBeEnabled());
 		await choose(providerSel, "local");

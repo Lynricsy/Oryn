@@ -28,7 +28,7 @@ export function MentalModelsCard(): ReactNode {
 	const q = useMemoryMentalModels(scope === GLOBAL ? undefined : scope);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.mental.title")}>
+		<Group id="memory-mental" title={t("memoryPage.mental.title")}>
 			<Select
 				aria-label={t("memoryPage.mental.scope")}
 				value={scope}

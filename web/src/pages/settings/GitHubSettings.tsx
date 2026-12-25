@@ -779,10 +779,12 @@ function AuditGroup(): ReactNode {
 	const [repo, setRepo] = useState("");
 	const audit = useGitHubAudit(repo ? { repo } : {});
 	const entries = audit.data?.pages.flatMap((p) => p.entries) ?? [];
-	const th = "px-1 py-1 font-medium";
-	const td = "px-1 py-1.5 align-top";
 	return (
-		<Group title={t("github.audit.title")} meta={t("github.audit.intro")}>
+		<Group
+			id="github-audit"
+			title={t("github.audit.title")}
+			meta={t("github.audit.intro")}
+		>
 			<GroupPanel>
 				<form
 					className="flex flex-wrap items-center gap-2"
@@ -827,56 +829,44 @@ function AuditGroup(): ReactNode {
 					<p className="text-faint text-xs">{t("github.audit.empty")}</p>
 				)}
 				{entries.length > 0 && (
-					<div className="-mx-1 overflow-x-auto">
-						<table data-testid="github-audit" className="w-full text-xs">
-							<thead>
-								<tr className="text-left text-faint">
-									<th className={th}>{t("github.audit.col.time")}</th>
-									<th className={th}>{t("github.audit.col.thread")}</th>
-									<th className={th}>{t("github.audit.col.slot")}</th>
-									<th className={th}>{t("github.audit.col.method")}</th>
-									<th className={th}>{t("github.audit.col.op")}</th>
-									<th className={th}>{t("github.audit.col.repo")}</th>
-									<th className={`${th} text-right`}>
-										{t("github.audit.col.status")}
-									</th>
-									<th className={th}>{t("github.audit.col.gate")}</th>
-								</tr>
-							</thead>
-							<tbody>
-								{entries.map((e) => (
-									<tr
-										key={e.id}
-										data-testid="github-audit-row"
-										className="border-border border-t text-muted"
+					<ul
+						data-testid="github-audit"
+						className="divide-y divide-border border-border border-t text-xs/normal"
+					>
+						{entries.map((e) => (
+							<li
+								key={e.id}
+								data-testid="github-audit-row"
+								className="flex flex-col gap-0.5 py-2 text-muted"
+							>
+								<div className="flex min-w-0 items-baseline gap-2 font-mono text-fg">
+									<span className="shrink-0">{e.method}</span>
+									<span className="min-w-0 flex-1 truncate" title={e.op}>
+										{e.op}
+									</span>
+									<span
+										className={`shrink-0 tabular-nums ${e.status >= 400 ? "text-err" : "text-muted"}`}
 									>
-										<td className={`${td} whitespace-nowrap tabular-nums`}>
-											{formatDateTime(e.at)}
-										</td>
-										<td className={td}>
-											{e.threadId && <AuditThread id={e.threadId} />}
-										</td>
-										<td className={`${td} whitespace-nowrap`}>
-											{t(`github.identity.${e.slot}`)}
-										</td>
-										<td className={`${td} font-mono text-fg`}>{e.method}</td>
-										<td className={`${td} break-all font-mono text-fg`}>
-											{e.op}
-										</td>
-										<td className={`${td} whitespace-nowrap font-mono`}>
-											{e.repo}
-										</td>
-										<td
-											className={`${td} text-right font-mono tabular-nums ${e.status >= 400 ? "text-err" : ""}`}
-										>
-											{e.status}
-										</td>
-										<td className={td}>{e.gate}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
+										{e.status}
+									</span>
+								</div>
+								<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+									<time
+										dateTime={new Date(e.at).toISOString()}
+										className="tabular-nums"
+									>
+										{formatDateTime(e.at)}
+									</time>
+									{e.repo && (
+										<span className="min-w-0 truncate font-mono">{e.repo}</span>
+									)}
+									{e.threadId && <AuditThread id={e.threadId} />}
+									<span>{t(`github.identity.${e.slot}`)}</span>
+									{e.gate && <span>{e.gate}</span>}
+								</div>
+							</li>
+						))}
+					</ul>
 				)}
 				{audit.hasNextPage && (
 					<div>

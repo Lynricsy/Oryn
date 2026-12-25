@@ -40,6 +40,7 @@ export function StatusCard(): ReactNode {
 	const q = useMemoryStatus();
 	return (
 		<Group
+			id="memory-status"
 			title={t("memoryPage.status.title")}
 			action={
 				<IconButton

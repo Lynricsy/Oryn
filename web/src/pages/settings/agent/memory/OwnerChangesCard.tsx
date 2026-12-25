@@ -75,6 +75,7 @@ export function OwnerChangesCard(): ReactNode {
 	const groups = groupChanges(items);
 	return (
 		<Group
+			id="owner-changes"
 			title={t("memoryPage.owner.changes.title")}
 			action={(q.isFetching || undo.isPending || pin.isPending) && <Spinner />}
 		>

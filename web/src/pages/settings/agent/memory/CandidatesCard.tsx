@@ -31,6 +31,7 @@ export function CandidatesCard(): ReactNode {
 	const items = q.data?.items ?? [];
 	return (
 		<Group
+			id="memory-candidates"
 			title={t("memoryPage.candidates.title")}
 			meta={q.data ? items.length : undefined}
 		>

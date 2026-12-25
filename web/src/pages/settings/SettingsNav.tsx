@@ -7,12 +7,13 @@
 import {
 	type ComponentType,
 	Fragment,
+	type KeyboardEvent,
 	type ReactNode,
 	useMemo,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useNavigate } from "react-router";
 import { useGitHubStatus } from "../../api/github-queries";
 import { useNotificationChannels } from "../../api/notify-queries";
 import { useBrowserProfiles } from "../../api/queries";
@@ -20,9 +21,11 @@ import { Icon } from "../../components/ui/icons";
 import { TextInput } from "../../components/ui/primitives";
 import { Group, GroupList } from "../../components/ui/workbench";
 import { host } from "../../lib/host";
+import { isImeKeyEvent } from "../../lib/ime";
 import {
 	SETTINGS_ROWS,
 	type SettingsRow,
+	searchTerms,
 	settingsRowPath,
 } from "../../lib/settings-index";
 import { useTheme } from "../../state/theme";
@@ -65,6 +68,8 @@ interface Match {
 	entry: SettingsEntry;
 	/** 命中的设置行；没有搜索词时为空 */
 	rows: readonly SettingsRow[];
+	/** 搜索时回车打开的地址：分区名命中就开分区，否则开命中的第一行 */
+	to: string;
 }
 
 /** 按搜索词过滤可见分区与其中的设置行；空词返回全部分区。 */
@@ -72,21 +77,44 @@ function useFiltered(query: string): readonly Match[] {
 	const { t } = useTranslation();
 	return useMemo(() => {
 		const all = visibleEntries(host.desktop !== null);
-		const q = query.trim().toLocaleLowerCase();
-		if (!q) return all.map((entry) => ({ entry, rows: [] }));
-		const hit = (text: string) => text.toLocaleLowerCase().includes(q);
-		return all
-			.map((entry) => ({
+		const terms = searchTerms(query);
+		if (terms.length === 0)
+			return all.map((entry) => ({
 				entry,
-				rows: SETTINGS_ROWS.filter(
-					(r) => r.page === entry.id && hit(`${t(r.labelKey)} ${r.keywords}`),
-				),
-			}))
-			.filter(
-				({ entry: { id }, rows }) =>
-					rows.length > 0 ||
-					hit(`${t(`settings.${id}`)} ${t(`settings.keywords.${id}`)} ${id}`),
-			);
+				rows: [],
+				to: `/settings/${entry.id}`,
+			}));
+		return all.flatMap((entry) => {
+			const { id } = entry;
+			const name = t(`settings.${id}`);
+			const has = (text: string) => {
+				const low = text.toLocaleLowerCase();
+				return (term: string) => low.includes(term);
+			};
+			const rows = SETTINGS_ROWS.filter((r) => {
+				const label = t(r.labelKey);
+				// 与分区同名的行就是分区本身，不重复列
+				if (r.page !== id || label === name) return false;
+				const own = `${label} ${r.keywords}`;
+				return terms.some(has(own)) && terms.every(has(`${own} ${name}`));
+			});
+			const [first] = rows;
+			if (
+				!first &&
+				!terms.every(has(`${name} ${t(`settings.keywords.${id}`)} ${id}`))
+			)
+				return [];
+			return [
+				{
+					entry,
+					rows,
+					to:
+						first && !terms.every(has(name))
+							? settingsRowPath(first)
+							: `/settings/${id}`,
+				},
+			];
+		});
 	}, [query, t]);
 }
 
@@ -98,6 +126,21 @@ export function SettingsNav({
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
 	const matches = useFiltered(query);
+	const navigate = useNavigate();
+	const clear = () => setQuery("");
+	/** 上下键在搜索框与结果之间移动 */
+	const onArrow = (e: KeyboardEvent<HTMLElement>) => {
+		if (!query || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+		if (isImeKeyEvent(e.nativeEvent)) return;
+		const stops = [
+			...e.currentTarget.querySelectorAll<HTMLElement>("input, a[href]"),
+		];
+		const at = stops.indexOf(document.activeElement as HTMLElement);
+		const next = stops[at + (e.key === "ArrowDown" ? 1 : -1)];
+		if (at < 0 || !next) return;
+		e.preventDefault();
+		next.focus();
+	};
 	const groups = SETTINGS_GROUPS.map((g) => ({
 		g,
 		items: matches.filter((m) => m.entry.group === g),
@@ -105,6 +148,7 @@ export function SettingsNav({
 	return (
 		<nav
 			aria-label={t("nav.settings")}
+			onKeyDown={onArrow}
 			className={`flex flex-col ${variant === "rail" ? "gap-4" : "gap-[30px]"}`}
 		>
 			<TextInput
@@ -116,7 +160,17 @@ export function SettingsNav({
 				onKeyDown={(e) => {
 					if (e.key === "Escape" && query) {
 						e.stopPropagation();
-						setQuery("");
+						clear();
+					}
+					const [first] = matches;
+					if (
+						e.key === "Enter" &&
+						query.trim() &&
+						first &&
+						!isImeKeyEvent(e.nativeEvent)
+					) {
+						clear();
+						navigate(first.to);
 					}
 				}}
 			/>
@@ -133,6 +187,7 @@ export function SettingsNav({
 							<Fragment key={e.id}>
 								<NavLink
 									to={`/settings/${e.id}`}
+									onClick={clear}
 									data-settings-entry={e.id}
 									className={({ isActive }) =>
 										`settings-nav-row flex h-[34px] items-center gap-2.5 rounded-md px-2 text-fg text-sm/normal transition-colors duration-150 ${isActive ? "font-semibold" : "hover:bg-[var(--sb-hover)]"}`
@@ -147,6 +202,7 @@ export function SettingsNav({
 									<Link
 										key={r.id}
 										to={settingsRowPath(r)}
+										onClick={clear}
 										data-settings-hit-link={r.id}
 										className="flex min-h-7 items-center rounded-[9px] py-1 pr-2 pl-10 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 									>
@@ -167,6 +223,7 @@ export function SettingsNav({
 								<li key={e.id}>
 									<NavLink
 										to={`/settings/${e.id}`}
+										onClick={clear}
 										data-settings-entry={e.id}
 										className="flex min-h-12 items-center gap-3 py-2 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
 									>
@@ -189,6 +246,7 @@ export function SettingsNav({
 										<Link
 											key={r.id}
 											to={settingsRowPath(r)}
+											onClick={clear}
 											data-settings-hit-link={r.id}
 											className="flex min-h-11 items-center py-2 pr-3 pl-14 text-muted text-sm transition-colors duration-150 hover:bg-raised hover:text-fg"
 										>

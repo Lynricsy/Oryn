@@ -45,6 +45,7 @@ export function UsageCard(): ReactNode {
 	const items = q.data?.items ?? [];
 	return (
 		<Group
+			id="memory-usage"
 			title={t("memoryPage.usage.title")}
 			action={
 				<div role="tablist" onKeyDown={focusKeys} className="flex gap-0.5">

@@ -117,7 +117,7 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 
 	return (
 		<>
-			<Group title={t("gateSettings.tools.title")}>
+			<Group id="gate-tools" title={t("gateSettings.tools.title")}>
 				{tools.isError ? (
 					<ErrorText error={tools.error} />
 				) : !tools.data ? (
@@ -171,7 +171,7 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 				<GroupNote>{t("gateSettings.tools.hint")}</GroupNote>
 				{editor.areaError("tools")}
 			</Group>
-			<Group title={t("gateSettings.oryn.title")}>
+			<Group id="gate-oryn" title={t("gateSettings.oryn.title")}>
 				<GroupList>
 					{GATE_ORYN_OPS.map((op) => (
 						<GroupRow

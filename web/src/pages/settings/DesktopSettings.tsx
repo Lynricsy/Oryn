@@ -358,7 +358,7 @@ export default function DesktopSettings(): ReactNode {
 
 	return (
 		<>
-			<Group title={t("desktop.groups.update")}>
+			<Group id="desktop-update" title={t("desktop.groups.update")}>
 				<GroupList>
 					<UpdateRow info={info} onChanged={refresh} />
 					<GroupRow
@@ -378,7 +378,7 @@ export default function DesktopSettings(): ReactNode {
 					/>
 				</GroupList>
 			</Group>
-			<Group title={t("desktop.groups.window")}>
+			<Group id="desktop-window" title={t("desktop.groups.window")}>
 				<GroupList>
 					{info.settings.autostart !== undefined && (
 						<>

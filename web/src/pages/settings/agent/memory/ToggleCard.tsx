@@ -25,7 +25,7 @@ export function ToggleCard(): ReactNode {
 	const put = usePutMemoryProject();
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.projects.title")}>
+		<Group id="memory-projects" title={t("memoryPage.projects.title")}>
 			{q.isPending ? (
 				<Spinner />
 			) : q.error ? (

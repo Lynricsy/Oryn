@@ -214,7 +214,7 @@ function GlobalServersGroup(): ReactNode {
 			return { disabledMcpServers: on ? rest : [...rest, name] };
 		});
 	return (
-		<Group title={t("mcpServers.globalTitle")}>
+		<Group id="mcp-servers" title={t("mcpServers.globalTitle")}>
 			{servers.data && settings.data && (
 				<ErrorText error={servers.error ?? settings.error} />
 			)}

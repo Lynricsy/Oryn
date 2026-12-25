@@ -421,9 +421,13 @@ export default function OnePasswordSettings(): ReactNode {
 					<GroupNote>{t("onePassword.note")}</GroupNote>
 				</Group>
 			)}
-			<Callout tone="warn" title={t("onePassword.risk.title")}>
-				{t("onePassword.risk.body")}
-			</Callout>
+			{account ? (
+				<GroupNote>{t("onePassword.risk.body")}</GroupNote>
+			) : (
+				<Callout tone="warn" title={t("onePassword.risk.title")}>
+					{t("onePassword.risk.body")}
+				</Callout>
+			)}
 		</>
 	);
 }

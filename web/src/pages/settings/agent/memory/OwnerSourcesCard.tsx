@@ -56,7 +56,7 @@ export function OwnerSourcesCard(): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.owner.sources.title")}>
+		<Group id="owner-sources" title={t("memoryPage.owner.sources.title")}>
 			{result && (
 				<Callout tone={result.pending > 0 ? "warn" : "ok"} role="status">
 					{t("memoryPage.owner.sources.forgotten", { n: result.deleted })}
@@ -228,7 +228,7 @@ export function OwnerExclusionsCard(): ReactNode {
 		(p) => !p.archivedAt && !excluded.has(p.id),
 	);
 	return (
-		<Group title={t("memoryPage.owner.exclusions.title")}>
+		<Group id="owner-exclusions" title={t("memoryPage.owner.exclusions.title")}>
 			{q.isPending ? (
 				<Spinner />
 			) : q.error ? (

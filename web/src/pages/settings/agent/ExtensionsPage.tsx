@@ -40,7 +40,7 @@ import {
 	EntryImportDialog,
 	type ImportKind,
 } from "../../../components/settings/EntryImportDialog";
-import { Badge, Callout } from "../../../components/ui/data";
+import { Badge } from "../../../components/ui/data";
 import type { IconName } from "../../../components/ui/icons";
 import {
 	Button,
@@ -383,12 +383,10 @@ export default function ExtensionsPage() {
 			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
-			<Callout tone="warn" icon="restart">
-				{t("agentPages.code.restart")}
-			</Callout>
 			{sections.map((s) => (
 				<Group
 					key={s.id}
+					id={`code-${s.id}`}
 					title={t(`agentPages.code.${s.id}.title`)}
 					action={
 						<div className="flex items-center gap-1.5">

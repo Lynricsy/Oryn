@@ -49,7 +49,7 @@ export function BrowseCard(): ReactNode {
 	}, [projectId, items]);
 
 	return (
-		<Group title={t("memoryPage.browse.title")}>
+		<Group id="memory-browse" title={t("memoryPage.browse.title")}>
 			{projects.data && (
 				<MemoryError step="loadProjects" error={projects.error} />
 			)}
