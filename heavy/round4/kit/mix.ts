@@ -9,5 +9,5 @@ export const ranOrder = async (tid: string, m: string[]) => { const flat = (awai
 /** 同一发送方内的先后对不对；返回乱掉的说明 */
 export const sameSender = (order: number[], pageOnly = false) => (pageOnly ? [["主人", [0, 1, 2, 3, 4]]] : [["主人", OWNER], ["协调者", COORD]] as const).flatMap(([who, ks]) => { const got = order.filter((k) => (ks as readonly number[]).includes(k)); return got.some((k, i) => i && k < got[i - 1]!) ? [`${who}发的几条先后乱了：${got.map((k) => k + 1).join("→")}`] : []; });
 /** 对话里显示的先后（只认气泡里的原文，不认回复里提到的） */
-export const shownOrder = async (p: Page, m: string[], v = "RUN") => { const t = await main(p), q = await p.getByTestId("queue-bar").innerText().catch(() => ""), b = (await bar(p).allInnerTexts()).join("\n"); const s = t.replace(q, "").replace(b, ""); return m.map((x, k) => [k, s.indexOf(`${v}-${x}`)] as const).filter((x) => x[1] >= 0).sort((a, c) => a[1] - c[1]).map((x) => x[0]); };
+export const shownOrder = async (p: Page, m: string[], v = "RUN") => { const t = await main(p), q = await p.getByTestId("queue-bar").innerText().catch(() => ""), b = (await bar(p).allInnerTexts()).join("\n"); const s = t.replace(q, "").replace(b, ""); return m.map((x, k) => [k, s.search(new RegExp(`${v}-${x}`))] as const).filter((x) => x[1] >= 0).sort((a, c) => a[1] - c[1]).map((x) => x[0]); };
 export const say = (o: number[]) => o.map((k) => k + 1).join("→");

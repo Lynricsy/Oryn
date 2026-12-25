@@ -1,0 +1,24 @@
+m1 typeon desktop 5 fixed busy enter type
+m1 typeon desktop 5 fixed park enter type
+m1 typeon desktop 5 fixed idle enter type
+m1 typeon desktop 5 fixed busy queue type
+m1 typeon desktop 5 fixed busy abort type
+m1 typeon desktop 5 fixed busy enter paste
+m1 typeon desktop 5 fixed busy enter retype
+m1 typeon desktop 5 fixed busy enter image
+m1 typeon desktop 5 fixed busy enter ref
+m1 typeon desktop 5 fixed busy enter same
+m1 typeon desktop 5 fixed idle enter same
+m1 typeon desktop 5 fixed busy enter type fail
+m1 typeon touch 5 fixed busy enter type
+m1 typeon touch 5 fixed park enter type
+m1 typeon touch 5 fixed idle enter type
+m1 typeon touch 5 fixed busy queue type
+m1 typeon touch 5 fixed busy abort type
+m1 typeon touch 5 fixed busy enter paste
+m1 typeon touch 5 fixed busy enter retype
+m1 typeon touch 5 fixed busy enter image
+m1 typeon touch 5 fixed busy enter ref
+m1 typeon touch 5 fixed busy enter same
+m1 typeon touch 5 fixed idle enter same
+m1 typeon touch 5 fixed busy enter type fail
