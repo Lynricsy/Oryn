@@ -15,7 +15,8 @@ import {
 import { qk } from "../../../api/queries";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
-import { ErrorText, Select, Spinner } from "../../../components/ui/primitives";
+import { Button, ErrorText, Select } from "../../../components/ui/primitives";
+import { Skeleton } from "../../../components/ui/QueryState";
 import { MemoryError } from "../../settings/agent/memory/errors";
 import { MemoryProjectRow } from "../../settings/agent/memory/ToggleCard";
 import { ProjectAgentConfigCard } from "../ProjectAgentConfig";
@@ -82,11 +83,22 @@ function MemoryCard({ project }: { project: Project }): ReactNode {
 	const mine = q.data?.items.find((m) => m.projectId === project.id);
 	return (
 		<Card title={t("projectSettings.memory.title")} icon="brain">
-			{q.data && <MemoryError step="loadProjects" error={q.error} />}
-			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadProjects" error={q.error} />
+			{/* 记忆服务的错误码各有专门的原因与建议，留用 MemoryError，另给重试 */}
+			{q.error && (
+				<div className="flex flex-col items-start gap-2">
+					<MemoryError step="loadProjects" error={q.error} />
+					<Button
+						size="sm"
+						icon="refresh"
+						busy={q.isFetching}
+						onClick={() => void q.refetch()}
+					>
+						{t("loadState.retry")}
+					</Button>
+				</div>
+			)}
+			{!q.data ? (
+				q.isPending && <Skeleton variant="block" height={64} />
 			) : !mine ? (
 				<p className="text-faint text-sm">
 					{t("projectSettings.memory.archived")}

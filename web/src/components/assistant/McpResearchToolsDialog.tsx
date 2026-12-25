@@ -23,9 +23,9 @@ import {
 	describeError,
 	ErrorText,
 	Field,
-	Spinner,
 	TextArea,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 export function McpResearchToolsDialog({
 	server,
@@ -107,8 +107,9 @@ export function McpResearchToolsDialog({
 		>
 			<div data-testid="mcp-research-tools" className="flex flex-col gap-3">
 				<Callout tone="warn">{t("settings.research.mcpTools.note")}</Callout>
+				<LoadError query={envelope} />
 				{tools.isPending || envelope.isPending ? (
-					<Spinner size={14} />
+					<Skeleton variant="rows" />
 				) : envelope.isLoadingError ? null : manualMode ? (
 					<>
 						<p className="text-muted text-xs">
@@ -118,6 +119,16 @@ export function McpResearchToolsDialog({
 										error: describeError(tools.error, t),
 									})}
 						</p>
+						{!sse && (
+							<Button
+								size="sm"
+								icon="refresh"
+								className="self-start"
+								onClick={() => void tools.refetch()}
+							>
+								{t("loadState.retry")}
+							</Button>
+						)}
 						<Field label={t("settings.research.mcpTools.manualLabel")}>
 							<TextArea
 								rows={6}
@@ -188,7 +199,7 @@ export function McpResearchToolsDialog({
 						})}
 					</p>
 				)}
-				<ErrorText error={envelope.error ?? patch.error} />
+				<ErrorText error={patch.error} />
 			</div>
 		</Dialog>
 	);

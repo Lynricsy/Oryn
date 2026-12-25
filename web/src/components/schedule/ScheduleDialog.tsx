@@ -91,12 +91,12 @@ import {
 	ErrorText,
 	Field,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { ScheduleWebhookSection, WebhookPayload } from "./ScheduleWebhook";
 
 export type ScheduleTarget =
@@ -480,16 +480,19 @@ function GateHostField({
 	);
 	if (list.length === 0)
 		return (
-			<Field
-				label={t("schedule.gate.host")}
-				hint={t("schedule.gate.hostManual")}
-			>
-				<TextInput
-					className="font-mono"
-					value={value}
-					onChange={(e) => onChange(e.target.value)}
-				/>
-			</Field>
+			<div className="flex flex-col gap-2">
+				<Field
+					label={t("schedule.gate.host")}
+					hint={t("schedule.gate.hostManual")}
+				>
+					<TextInput
+						className="font-mono"
+						value={value}
+						onChange={(e) => onChange(e.target.value)}
+					/>
+				</Field>
+				<LoadError query={hosts} />
+			</div>
 		);
 	return (
 		<Field label={t("schedule.gate.host")}>
@@ -567,9 +570,7 @@ export function ScheduleDialog({
 				title={t("schedule.title")}
 				unsaved={false}
 			>
-				<div className="flex justify-center py-6 text-muted">
-					<Spinner />
-				</div>
+				<Skeleton variant="block" height={360} />
 			</Dialog>
 		);
 	if (q?.failed) {
@@ -998,6 +999,9 @@ function ScheduleForm({
 						</Field>
 					)}
 				</div>
+				{newThread && <LoadError query={projects} />}
+				{newThread && <LoadError query={providers} />}
+				{newThread && spaceId && <LoadError query={spaces} />}
 				<div
 					role="radiogroup"
 					onKeyDown={rovingKeys}
@@ -1118,7 +1122,7 @@ function ScheduleForm({
 							</span>
 						</div>
 						{preview === null ? (
-							<Spinner size={12} />
+							<Skeleton variant="text" count={5} />
 						) : "error" in preview ? (
 							<ErrorText error={preview.error} />
 						) : preview.next.length === 0 ? (
@@ -1348,13 +1352,14 @@ function ScheduleForm({
 						<h3 className="font-medium text-muted text-xs">
 							{t("schedule.runs")}
 						</h3>
+						<LoadError query={runs} />
 						{runs.isPending ? (
-							<Spinner size={12} />
-						) : (runs.data?.runs ?? []).length === 0 ? (
+							<Skeleton variant="rows" count={2} />
+						) : !runs.data ? null : runs.data.runs.length === 0 ? (
 							<p className="text-faint text-xs">{t("schedule.noRuns")}</p>
 						) : (
 							<ul data-testid="schedule-runs" className="flex flex-col">
-								{(runs.data?.runs ?? []).slice(0, 20).map((r) => (
+								{runs.data.runs.slice(0, 20).map((r) => (
 									<RunRow key={r.id} run={r} newThread={newThread} />
 								))}
 							</ul>

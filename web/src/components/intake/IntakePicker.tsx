@@ -26,6 +26,7 @@ import { TitleGlyph } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText, Select, Spinner } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 
 type Choice = { kind: "new"; projectId: string } | IntakeTarget;
 
@@ -312,14 +313,7 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 						{t("intake.loading")}
 					</p>
 				)}
-				{targets.isError && (
-					<div className="flex items-center gap-2">
-						<ErrorText error={targets.error} />
-						<Button size="sm" onClick={() => void targets.refetch()}>
-							{t("intake.retry")}
-						</Button>
-					</div>
-				)}
+				<LoadError query={targets} />
 			</div>
 		</Dialog>
 	);

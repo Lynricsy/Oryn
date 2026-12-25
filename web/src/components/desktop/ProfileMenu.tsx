@@ -295,6 +295,19 @@ export function ProfileMenu({
 	const [dialog, setDialog] = useState<"create" | "manage" | null>(null);
 	const list = profiles.data?.profiles ?? [];
 	const listed = current ? list.find((p) => p.id === current.id) : undefined;
+	// 菜单里放不下整块的失败提示：没读到清单时占一行，点它重新读取
+	const retryItem = (query: typeof profiles | typeof proxies): MenuItem[] =>
+		query.error && !query.data
+			? [
+					{
+						key: "retry",
+						label: t("loadState.failed"),
+						hint: t("loadState.retry"),
+						icon: "refresh",
+						onSelect: () => void query.refetch(),
+					},
+				]
+			: [];
 	// 切换出口：不关浏览器、不确认；已选中的再选不发请求
 	const pickEgress = (body: Schemas["OrbDesktopProxyPut"]) => {
 		if (
@@ -382,6 +395,7 @@ export function ProfileMenu({
 							onSelect: () => pickEgress({ choice: "proxy", proxyId: px.id }),
 						}),
 					),
+					...retryItem(proxies),
 					{
 						key: "manageProxies",
 						label: t("deskPanel.egress.manage"),
@@ -392,6 +406,7 @@ export function ProfileMenu({
 			}
 		: null;
 	const items: MenuItem[] = [
+		...retryItem(profiles),
 		...list.map((p): MenuItem => {
 			const other = p.holder && p.holder.orbId !== orbId ? p.holder : null;
 			return {

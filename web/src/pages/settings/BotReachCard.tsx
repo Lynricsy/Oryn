@@ -13,7 +13,8 @@ import { useBotReach } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
 import { Badge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
-import { ErrorText, Spinner } from "../../components/ui/primitives";
+import { Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 
@@ -252,8 +253,12 @@ export function BotReachCard({ botId }: { botId: string }): ReactNode {
 			meta={t("botReach.readOnly")}
 			action={q.isFetching && <Spinner />}
 		>
-			{q.isPending ? <Spinner /> : r ? <ReachBody reach={r} /> : null}
-			<ErrorText error={q.error} />
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton count={5} />
+			) : r ? (
+				<ReachBody reach={r} />
+			) : null}
 		</Group>
 	);
 }

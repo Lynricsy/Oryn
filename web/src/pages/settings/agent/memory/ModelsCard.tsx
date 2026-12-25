@@ -28,7 +28,8 @@ import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import { Badge, Callout } from "../../../../components/ui/data";
 import { Icon } from "../../../../components/ui/icons";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -73,12 +74,10 @@ export function ModelsCard(): ReactNode {
 	const q = useMemoryModels();
 	return (
 		<Group id="memory-models" title={t("memoryPage.models.title")}>
-			{q.data && <MemoryError step="loadModels" error={q.error} />}
+			<MemoryError step="loadModels" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadModels" error={q.error} />
-			) : (
+				<Skeleton variant="block" height={280} />
+			) : q.isLoadingError ? null : (
 				<ModelsForm models={q.data} />
 			)}
 		</Group>

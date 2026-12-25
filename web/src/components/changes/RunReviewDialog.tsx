@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { contentTabs } from "../../lib/orb-features";
 import { uiStore, useUi } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
-import { Dialog, Spinner } from "../ui/primitives";
+import { Dialog } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 
 const TurnReview = lazy(() => import("./TurnReview"));
 
@@ -50,8 +51,8 @@ export function RunReviewDialog({
 			<div className="h-[min(70dvh,40rem)] overflow-hidden rounded-lg border border-border">
 				<Suspense
 					fallback={
-						<div className="flex h-full items-center justify-center">
-							<Spinner />
+						<div className="p-3">
+							<Skeleton variant="rows" count={5} />
 						</div>
 					}
 				>

@@ -34,11 +34,11 @@ import {
 	Field,
 	Menu,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 /** 标题与问题的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_MAX = 80;
@@ -411,9 +411,9 @@ export function FollowUpsDialog({
 						}}
 					/>
 				</section>
-				{topics.isPending && <Spinner size={14} />}
-				<ErrorText error={topics.error} />
-				{!topics.isPending && list.length === 0 && (
+				{topics.isPending && <Skeleton variant="rows" />}
+				<LoadError query={topics} />
+				{topics.data && list.length === 0 && (
 					<p className="text-faint text-sm">{t("mainline.followUps.empty")}</p>
 				)}
 				{list.length > 0 && (

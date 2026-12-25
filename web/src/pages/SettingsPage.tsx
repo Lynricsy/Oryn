@@ -19,7 +19,8 @@ import {
 } from "../components/layout/WindowControls";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
-import { IconButton, Spinner } from "../components/ui/primitives";
+import { IconButton } from "../components/ui/primitives";
+import { Skeleton } from "../components/ui/QueryState";
 import { host } from "../lib/host";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
@@ -146,7 +147,7 @@ export function SettingsPage({
 						ref={contentRef}
 						className="mx-auto flex max-w-3xl flex-col gap-[30px]"
 					>
-						<Suspense fallback={<Spinner size={18} />}>
+						<Suspense fallback={<Skeleton count={4} />}>
 							{View ? <View /> : <SettingsNav variant="index" />}
 						</Suspense>
 					</div>

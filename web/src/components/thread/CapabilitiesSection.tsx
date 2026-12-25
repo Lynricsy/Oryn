@@ -10,7 +10,8 @@ import type { ResponseData } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { agentQueryable, useThread } from "../../state/stores";
 import { Badge, Callout, ListRow, StatusDot, type Tone } from "../ui/data";
-import { ErrorText, IconButton } from "../ui/primitives";
+import { IconButton } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 
 type CapabilityCommand =
@@ -247,7 +248,18 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 				</Group>
 			)}
 			{/* 部分命令失败（如旧 Core 不认）时其余小节照常显示；全空时才给出错误 */}
-			{empty && <ErrorText error={error} />}
+			{empty && (
+				<LoadError
+					query={{
+						error,
+						isFetching: queries.some((q) => q.isFetching),
+						refetch: () =>
+							Promise.all(
+								queries.filter((q) => q.error).map((q) => q.refetch()),
+							),
+					}}
+				/>
+			)}
 			{settled && empty && !error && (
 				<p className="text-faint text-xs">{t("capabilities.empty")}</p>
 			)}

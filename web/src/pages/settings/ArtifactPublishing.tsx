@@ -17,6 +17,7 @@ import {
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
 import { ErrorText, Spinner, Toggle } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -133,7 +134,7 @@ export function ArtifactPublishing(): ReactNode {
 					trailing={
 						prefs.isPending ? (
 							<Spinner />
-						) : prefs.isError ? undefined : (
+						) : !prefs.data ? undefined : (
 							<Toggle
 								hideLabel
 								disabled={setPrefs.isPending}
@@ -150,15 +151,18 @@ export function ArtifactPublishing(): ReactNode {
 					}
 				>
 					{prefs.error || setPrefs.error ? (
-						<ErrorText error={prefs.error ?? setPrefs.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={prefs} />
+							<ErrorText error={setPrefs.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 				{list.data?.map((item) => (
 					<PublicationRow key={item.publication.id} item={item} />
 				))}
 			</GroupList>
-			{list.isPending && <Spinner />}
-			<ErrorText error={list.error} />
+			{list.isPending && <Skeleton count={2} />}
+			<LoadError query={list} />
 			{list.data?.length === 0 && (
 				<p className="px-1.5 text-faint text-sm">
 					{t("artifacts.share.settings.empty")}

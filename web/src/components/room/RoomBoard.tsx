@@ -26,13 +26,8 @@ import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
 import { MD_SIZE } from "../transcript/NoticeLine";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	describeError,
-	Spinner,
-	TextArea,
-} from "../ui/primitives";
+import { Button, Dialog, describeError, TextArea } from "../ui/primitives";
+import { LoadError, type ReadQuery, Skeleton } from "../ui/QueryState";
 
 /** 页头的白板入口：写过时带 `v{n}`。 */
 export function RoomBoardButton({
@@ -208,20 +203,14 @@ function BoardDialog({
 	let body: ReactNode;
 	if (!latest) {
 		body = board.isPending ? (
-			<div className="flex justify-center py-8 text-muted">
-				<Spinner size={18} />
-			</div>
+			<Skeleton variant="text" count={5} />
 		) : (
-			<p role="alert" className="py-4 text-err text-sm">
-				{t("rooms.board.loadFailed")} · {describeError(board.error, t)}
-			</p>
+			<LoadError query={board} />
 		);
 	} else if (mode === "history") {
 		body = (
 			<BoardHistory
-				items={versions.data?.items}
-				pending={versions.isPending}
-				error={versions.error}
+				query={versions}
 				current={latest.version}
 				archived={archived}
 				authorOf={authorOf}
@@ -405,9 +394,7 @@ function BoardMeta({
 }
 
 function BoardHistory({
-	items,
-	pending,
-	error,
+	query,
 	current,
 	archived,
 	authorOf,
@@ -415,9 +402,7 @@ function BoardHistory({
 	restoreError,
 	onRestore,
 }: {
-	items: RoomBoard[] | undefined;
-	pending: boolean;
-	error: unknown;
+	query: ReadQuery<{ items: RoomBoard[] }>;
 	current: number;
 	archived: boolean;
 	authorOf: (b: RoomBoard) => string;
@@ -434,18 +419,16 @@ function BoardHistory({
 			if (!next.delete(v)) next.add(v);
 			return next;
 		});
+	const items = query.data?.items;
 	if (!items)
-		return pending ? (
-			<div className="flex justify-center py-8 text-muted">
-				<Spinner size={18} />
-			</div>
+		return query.error ? (
+			<LoadError query={query} />
 		) : (
-			<p role="alert" className="py-4 text-err text-sm">
-				{t("rooms.board.loadFailed")} · {describeError(error, t)}
-			</p>
+			<Skeleton variant="rows" />
 		);
 	return (
 		<div className="flex flex-col gap-2">
+			<LoadError query={query} />
 			{restoreError !== null && (
 				<p role="alert" className="text-err text-xs">
 					{isBoardConflict(restoreError)

@@ -93,11 +93,11 @@ import {
 	Field,
 	Radio,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
@@ -313,8 +313,9 @@ function SessionTreeDialog({
 					onChange={(e) => setInstructions(e.target.value)}
 				/>
 			)}
-			<ErrorText error={error ?? tree.error} />
-			{tree.isPending && <Spinner />}
+			<ErrorText error={error} />
+			<LoadError query={tree} />
+			{tree.isPending && <Skeleton variant="text" count={8} />}
 			<ul className="flex flex-col gap-px">
 				{visible.map(({ node, depth }) => (
 					<li key={node.entryId}>
@@ -1096,7 +1097,7 @@ export function SubagentDialog({
 				</div>
 			}
 		>
-			<ErrorText error={msgs.error} />
+			<LoadError query={msgs} />
 			<TranscriptContext.Provider value={ctx}>
 				{visible.length > 0 ? (
 					// inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算
@@ -1107,9 +1108,7 @@ export function SubagentDialog({
 						))}
 					</div>
 				) : msgs.isLoading ? (
-					<div className="flex justify-center py-12">
-						<Spinner />
-					</div>
+					<Skeleton variant="text" count={6} />
 				) : (
 					!msgs.error && (
 						<EmptyState icon="message" title={t("subagent.empty")}>
@@ -1285,7 +1284,7 @@ function GoalDialog({
 				/>
 			) : (
 				<div className="flex flex-col gap-5">
-					<ErrorText error={goal.error} />
+					<LoadError query={goal} />
 					{/* 没有目标时不单列「当前目标 / 当前没有目标」：下面的设定表单本身就说明了空态 */}
 					{hasGoal && g ? (
 						<ReportSection title={t("goal.current")}>
@@ -1737,8 +1736,11 @@ function AttachmentsDialog({
 	return (
 		<>
 			<Dialog open wide onClose={onClose} title={t("attachments.title")}>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error ?? error} />
+				{q.isPending && <Skeleton variant="rows" />}
+				<LoadError query={q} />
+				{/* 撤回公开链接要用发布记录：只在有已公开的附件时说明没读到 */}
+				{list.some((a) => a.publicUrl) && <LoadError query={overview} />}
+				<ErrorText error={error} />
 				{q.isSuccess && list.length === 0 && (
 					<EmptyState icon="attach" title={t("attachments.empty")}>
 						{t("attachments.hint")}

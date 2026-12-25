@@ -22,6 +22,7 @@ import {
 import { useAsync } from "../../components/settings/useAsync";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { REDUCE_PREFS } from "../../lib/motion";
 import { rovingKeys } from "../../lib/roving";
@@ -448,7 +449,10 @@ function LanguageGroup() {
 					}
 				>
 					{q.error || save.error ? (
-						<ErrorText error={q.error ?? save.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={q} />
+							<ErrorText error={save.error} />
+						</div>
 					) : null}
 				</GroupRow>
 			</GroupList>

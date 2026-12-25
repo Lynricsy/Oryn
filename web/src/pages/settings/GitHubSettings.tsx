@@ -39,9 +39,9 @@ import {
 	IconButton,
 	Menu,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -732,8 +732,8 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 				)
 			}
 		>
-			{hooks.isPending && <Spinner size={12} />}
-			<ErrorText error={hooks.error} />
+			{hooks.isPending && <Skeleton count={2} />}
+			<LoadError query={hooks} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((h) => (
@@ -816,8 +816,8 @@ function AuditGroup(): ReactNode {
 						</Button>
 					)}
 				</form>
-				{audit.isPending && <Spinner size={12} />}
-				<ErrorText error={audit.error} />
+				{audit.isPending && <Skeleton variant="block" />}
+				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
 					<p className="text-faint text-xs">{t("github.audit.empty")}</p>
 				)}
@@ -897,11 +897,14 @@ export default function GitHubSettings(): ReactNode {
 	return (
 		<>
 			{data ? (
-				<OAuthAppGroup status={data} />
+				<>
+					<LoadError query={status} />
+					<OAuthAppGroup status={data} />
+				</>
 			) : (
 				<Group id="github-oauth" title={t("github.oauth.title")}>
-					{status.isPending && <Spinner />}
-					<ErrorText error={status.error} />
+					{status.isPending && <Skeleton count={1} />}
+					<LoadError query={status} />
 				</Group>
 			)}
 			{data?.oauthApp && (

@@ -64,9 +64,9 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 	tabClass,
 } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "./CompactThreadHeader";
 import { InfoPanel } from "./InfoPanel";
 import { useOrbOf } from "./ThreadHeader";
@@ -803,8 +803,8 @@ export const RightPanel = memo(function RightPanel({
 					<PanelBoundary key={`${threadId}:${shown}`}>
 						<Suspense
 							fallback={
-								<div className="flex h-full items-center justify-center text-faint">
-									<Spinner />
+								<div className="p-3">
+									<Skeleton variant="rows" count={5} />
 								</div>
 							}
 						>

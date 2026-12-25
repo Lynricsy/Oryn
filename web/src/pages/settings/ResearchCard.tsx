@@ -33,11 +33,11 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -85,9 +85,9 @@ export function ResearchCard(): ReactNode {
 			}
 		>
 			{proactive && <ProactiveDialog onClose={() => setProactive(false)} />}
-			<ErrorText error={envelope.error} />
+			<LoadError query={envelope} />
 			{envelope.isPending ? (
-				<Spinner />
+				<Skeleton count={8} />
 			) : envelope.isLoadingError ? null : (
 				<ResearchBody
 					saved={envelope.data.settings}

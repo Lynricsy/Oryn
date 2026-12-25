@@ -67,6 +67,11 @@ import {
 	TextInput,
 } from "../../components/ui/primitives";
 import {
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
+import {
 	FormField,
 	Group,
 	GroupList,
@@ -421,22 +426,20 @@ function BotList(): ReactNode {
 				}
 			>
 				<div data-testid="bot-list" className="contents">
-					{q.isError ? (
-						<ErrorText error={q.error} />
-					) : q.isPending ? (
-						<Spinner />
-					) : (
-						<GroupList>
-							{active.map((b) => (
-								<BotRow
-									key={b.id}
-									bot={b}
-									busy={archive.pending}
-									onToggleArchive={toggle}
-								/>
-							))}
-						</GroupList>
-					)}
+					<QueryState query={q}>
+						{() => (
+							<GroupList>
+								{active.map((b) => (
+									<BotRow
+										key={b.id}
+										bot={b}
+										busy={archive.pending}
+										onToggleArchive={toggle}
+									/>
+								))}
+							</GroupList>
+						)}
+					</QueryState>
 				</div>
 				<ErrorText error={archive.error} />
 				<GroupNote>{t("bots.hint")}</GroupNote>
@@ -509,8 +512,9 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 					<p className="text-xs text-muted leading-normal">
 						{t("mainline.notes.hint")}
 					</p>
+					<LoadError query={notes} />
 					{notes.isPending ? (
-						<Spinner />
+						<Skeleton variant="block" height={140} />
 					) : notes.isLoadingError ? null : (
 						<TextArea
 							mono={false}
@@ -527,16 +531,18 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							{over ? t("mainline.notes.tooLong", { limit: NOTES_LIMIT }) : ""}
 						</span>
 						<span className="ml-auto flex shrink-0 items-center gap-2">
-							<span
-								className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
-							>
-								{count} / {NOTES_LIMIT}
-							</span>
+							{notes.data && (
+								<span
+									className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
+								>
+									{count} / {NOTES_LIMIT}
+								</span>
+							)}
 							<Button
 								size="sm"
 								variant="primary"
 								busy={put.isPending}
-								disabled={!dirty || over}
+								disabled={!dirty || over || !notes.data}
 								onClick={() =>
 									put.mutate(text, {
 										onSuccess: () =>
@@ -548,7 +554,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							</Button>
 						</span>
 					</div>
-					<ErrorText error={notes.error ?? put.error} />
+					<ErrorText error={put.error} />
 				</div>
 			</GroupPanel>
 		</Group>
@@ -631,8 +637,9 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 			title={t("botComputer.title")}
 			action={(computer.isFetching || put.isPending) && <Spinner />}
 		>
+			<LoadError query={computer} />
 			{computer.isPending ? (
-				<Spinner />
+				<Skeleton count={4} />
 			) : (
 				<fieldset
 					disabled={put.isPending || !data}
@@ -688,7 +695,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 				</GroupList>
 			)}
 			{data?.note && <Callout tone="neutral">{data.note}</Callout>}
-			<ErrorText error={computer.error ?? put.error} />
+			<ErrorText error={put.error} />
 			<GroupNote>{t("botComputer.hint")}</GroupNote>
 			{data && current !== "none" && !put.isPending && (
 				<BotProfileCard botId={botId} computer={data} />
@@ -759,7 +766,7 @@ function BotProfileCard({
 							aria-label={t("botComputer.profile.title")}
 							value={shown?.profileId ?? ""}
 							options={options}
-							disabled={mut.isPending || profiles.isPending}
+							disabled={mut.isPending || !profiles.data}
 							onChange={(id) =>
 								pick(
 									id
@@ -772,6 +779,7 @@ function BotProfileCard({
 				}
 			>
 				<div className="flex flex-col gap-2">
+					<LoadError query={profiles} />
 					{shown && (
 						<fieldset
 							data-testid="bot-profile-mode"
@@ -881,7 +889,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 						</Link>
 					)}
 				</div>
-				<ErrorText error={q.error} />
+				<LoadError query={q} />
 			</div>
 			{!q.isLoadingError && (
 				<>

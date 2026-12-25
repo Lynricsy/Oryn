@@ -18,10 +18,10 @@ import {
 	Button,
 	Dialog,
 	ErrorText,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -100,8 +100,8 @@ export function BudgetGroup(): ReactNode {
 				</>
 			}
 		>
-			{budget.isPending && <Spinner />}
-			<ErrorText error={budget.error} />
+			{budget.isPending && <Skeleton count={5} />}
+			<LoadError query={budget} />
 			{s && (
 				<GroupList>
 					<GroupRow

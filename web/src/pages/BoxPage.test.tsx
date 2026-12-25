@@ -214,7 +214,8 @@ describe("box 页", () => {
 		reply = () =>
 			Response.json({ code: "internal", message: "boom" }, { status: 500 });
 		mount();
-		expect(await screen.findByText("boom")).toBeVisible();
+		expect(await screen.findByText(/服务器出错了/)).toBeVisible();
+		expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes/box_1");
 	});
 

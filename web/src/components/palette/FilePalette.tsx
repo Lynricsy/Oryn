@@ -39,7 +39,7 @@ import { hasSidePanel, uiStore, useUi } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
-import { describeError, Spinner } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette } from "./palette-state";
 
@@ -223,8 +223,7 @@ export function FilePalette({ threadId }: { threadId: string }): ReactNode {
 		note = t("quickOpen.notReady", {
 			state: t(`orbState.${orb?.state ?? "deleted"}`),
 		});
-	else if (error) note = describeError(error, t);
-	else if (!pending && rows.length === 0) note = t("quickOpen.empty");
+	else if (!error && !pending && rows.length === 0) note = t("quickOpen.empty");
 
 	return (
 		<PaletteFrame
@@ -252,15 +251,18 @@ export function FilePalette({ threadId }: { threadId: string }): ReactNode {
 				</p>
 			)}
 			{pending && rows.length === 0 && (
-				<div className="flex justify-center py-6 text-faint">
-					<Spinner />
+				<div className="px-2.5">
+					<Skeleton variant="rows" count={4} />
+				</div>
+			)}
+			{error && (
+				<div className="flex flex-col gap-2 px-2.5 py-1.5">
+					<LoadError query={core} />
+					<LoadError query={roots} />
 				</div>
 			)}
 			{note && (
-				<p
-					role="status"
-					className={`px-2.5 py-6 text-center text-sm ${error ? "text-err" : "text-faint"}`}
-				>
+				<p role="status" className="px-2.5 py-6 text-center text-faint text-sm">
 					{note}
 				</p>
 			)}

@@ -29,9 +29,9 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -371,8 +371,8 @@ function ProvidersGroup(): ReactNode {
 				</>
 			}
 		>
-			{providers.isPending && <Spinner />}
-			<ErrorText error={providers.error} />
+			{providers.isPending && <Skeleton count={2} />}
+			<LoadError query={providers} />
 			{providers.isSuccess && list.length === 0 && (
 				<p className="px-1.5 text-faint text-sm">{t("providers.empty")}</p>
 			)}
@@ -517,8 +517,8 @@ function RunnersGroup(): ReactNode {
 				</Button>
 			}
 		>
-			{runners.isPending && <Spinner />}
-			<ErrorText error={runners.error} />
+			{runners.isPending && <Skeleton count={2} />}
+			<LoadError query={runners} />
 			{runners.isSuccess && list.length === 0 && (
 				<p className="px-1.5 text-faint text-sm">{t("runner.emptyHint")}</p>
 			)}

@@ -150,11 +150,18 @@ describe("ProjectGate", () => {
 		);
 	});
 
-	it("列表读取失败：项目不存在的一屏带错误", async () => {
+	it("列表读取失败：说没读到并能重试，不说项目不存在", async () => {
 		listStatus = 500;
 		mount("/projects/prj_old");
-		expect(await screen.findByTestId("project-not-found")).toBeInTheDocument();
-		expect(screen.getByRole("alert")).toBeInTheDocument();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"没能读取这部分内容",
+		);
+		expect(screen.queryByTestId("project-not-found")).not.toBeInTheDocument();
+		listStatus = 200;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await waitFor(() =>
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+		);
 	});
 });
 

@@ -28,6 +28,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
@@ -403,58 +404,61 @@ function ArchiveUsageRow(): ReactNode {
 				)
 			}
 		>
-			{usage.error ? (
-				<ErrorText error={usage.error} />
-			) : (
-				u &&
-				u.lastFailures.length > 0 && (
-					<ul data-testid="archive-failures" className="flex flex-col gap-1.5">
-						{u.lastFailures.map((f) => (
-							<li
-								key={`${f.orbId}:${f.at}`}
-								title={f.error ?? f.errorCode}
-								className="flex min-w-0 items-start gap-1.5 text-muted text-xs"
-							>
-								<span
-									aria-hidden
-									className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
-								/>
-								<span className="min-w-0 flex-1 break-words">
-									{f.threadId ? (
-										<Link
-											to={`/t/${f.threadId}`}
-											className="text-fg hover:underline"
-										>
-											{f.threadTitle || t("orbSwap.untitled")}
-										</Link>
-									) : (
-										<code className="break-all">{f.orbId}</code>
-									)}
-									{" · "}
-									{t(
-										f.purpose === "reclaim"
-											? "serverSettings.usage.notReleased"
-											: "serverSettings.usage.failure",
-										{ reason: t(archiveFailLabel(f.errorCode)) },
-									)}
-									{f.issues?.[0] && ` · ${f.issues[0].path}`}
-									{f.bytes !== undefined && ` · ${formatBytes(f.bytes)}`}
-									{f.purpose === "reclaim" && (
-										<span className="block text-faint">
-											{t(archiveFixLabel(f.errorCode))}
-										</span>
-									)}
-								</span>
-								<span
-									className="shrink-0 text-faint tabular-nums"
-									title={formatDateTime(f.at)}
+			{(usage.error || (u && u.lastFailures.length > 0)) && (
+				<div className="flex flex-col gap-2">
+					<LoadError query={usage} />
+					{u && u.lastFailures.length > 0 && (
+						<ul
+							data-testid="archive-failures"
+							className="flex flex-col gap-1.5"
+						>
+							{u.lastFailures.map((f) => (
+								<li
+									key={`${f.orbId}:${f.at}`}
+									title={f.error ?? f.errorCode}
+									className="flex min-w-0 items-start gap-1.5 text-muted text-xs"
 								>
-									{formatRelative(f.at)}
-								</span>
-							</li>
-						))}
-					</ul>
-				)
+									<span
+										aria-hidden
+										className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
+									/>
+									<span className="min-w-0 flex-1 break-words">
+										{f.threadId ? (
+											<Link
+												to={`/t/${f.threadId}`}
+												className="text-fg hover:underline"
+											>
+												{f.threadTitle || t("orbSwap.untitled")}
+											</Link>
+										) : (
+											<code className="break-all">{f.orbId}</code>
+										)}
+										{" · "}
+										{t(
+											f.purpose === "reclaim"
+												? "serverSettings.usage.notReleased"
+												: "serverSettings.usage.failure",
+											{ reason: t(archiveFailLabel(f.errorCode)) },
+										)}
+										{f.issues?.[0] && ` · ${f.issues[0].path}`}
+										{f.bytes !== undefined && ` · ${formatBytes(f.bytes)}`}
+										{f.purpose === "reclaim" && (
+											<span className="block text-faint">
+												{t(archiveFixLabel(f.errorCode))}
+											</span>
+										)}
+									</span>
+									<span
+										className="shrink-0 text-faint tabular-nums"
+										title={formatDateTime(f.at)}
+									>
+										{formatRelative(f.at)}
+									</span>
+								</li>
+							))}
+						</ul>
+					)}
+				</div>
 			)}
 		</GroupRow>
 	);
@@ -467,8 +471,8 @@ export default function ServerSettings(): ReactNode {
 	const op = useAsync();
 	const [errAt, setErrAt] = useState<GroupId | null>(null);
 
-	if (ops.isPending) return <Spinner />;
-	if (!ops.data) return <ErrorText error={ops.error} />;
+	if (ops.isPending) return <Skeleton count={6} />;
+	if (!ops.data) return <LoadError query={ops} />;
 	const state = ops.data;
 
 	const send = (group: GroupId, patch: OpsSettingsPatch) => {
@@ -517,6 +521,7 @@ export default function ServerSettings(): ReactNode {
 
 	return (
 		<>
+			<LoadError query={ops} />
 			<Group id="idle-reclaim" title={t("serverSettings.groups.idle")}>
 				<GroupList>
 					{rows("idle", IDLE)}

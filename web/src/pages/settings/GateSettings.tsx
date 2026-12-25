@@ -39,10 +39,14 @@ import {
 	ErrorText,
 	Radio,
 	Sparkline,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../../components/ui/primitives";
+import {
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -77,8 +81,8 @@ export default function GateSettings(): ReactNode {
 	const gate = useGate();
 	return (
 		<>
-			<ErrorText error={gate.error} />
-			{gate.isPending && <Spinner />}
+			<LoadError query={gate} />
+			{gate.isPending && <Skeleton />}
 			{gate.data && <GateGroups data={gate.data} />}
 		</>
 	);
@@ -188,52 +192,53 @@ function StatsGroup(): ReactNode {
 	const stats = useGateStats();
 	return (
 		<Group title={t("gateSettings.stats.title")} meta={stats.data?.timezone}>
-			{stats.isError ? (
-				<ErrorText error={stats.error} />
-			) : !stats.data ? (
-				<Spinner />
-			) : (
-				<GroupPanel>
-					<dl
-						data-testid="gate-stats"
-						className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
-					>
-						{STAT_KEYS.map((k) => {
-							const v = stats.data.totals[k];
-							return (
-								<div key={k} className="flex min-w-0 flex-col gap-0.5">
-									<dt className="truncate text-muted text-xs">
-										{t(`gateSettings.stats.${k}`)}
-									</dt>
-									<dd
-										data-gate-stat={k}
-										className="m-0 font-semibold text-fg text-lg tabular-nums"
-									>
-										{k === "avgLatencyMs"
-											? v > 0
-												? t("gateSettings.stats.seconds", {
-														s: (v / 1000).toFixed(1),
-													})
-												: "–"
-											: formatCount(v)}
-									</dd>
-									{k === "calls" && stats.data.days.length > 1 && (
-										<Sparkline
-											className="text-muted"
-											values={stats.data.days.map((d) => d.counts.calls)}
-											label={t("gateSettings.stats.callsByDay", {
-												values: stats.data.days
-													.map((d) => `${d.date} ${d.counts.calls}`)
-													.join(", "),
-											})}
-										/>
-									)}
-								</div>
-							);
-						})}
-					</dl>
-				</GroupPanel>
-			)}
+			<QueryState
+				query={stats}
+				skeleton={<Skeleton variant="block" height={132} />}
+			>
+				{(d) => (
+					<GroupPanel>
+						<dl
+							data-testid="gate-stats"
+							className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
+						>
+							{STAT_KEYS.map((k) => {
+								const v = d.totals[k];
+								return (
+									<div key={k} className="flex min-w-0 flex-col gap-0.5">
+										<dt className="truncate text-muted text-xs">
+											{t(`gateSettings.stats.${k}`)}
+										</dt>
+										<dd
+											data-gate-stat={k}
+											className="m-0 font-semibold text-fg text-lg tabular-nums"
+										>
+											{k === "avgLatencyMs"
+												? v > 0
+													? t("gateSettings.stats.seconds", {
+															s: (v / 1000).toFixed(1),
+														})
+													: "–"
+												: formatCount(v)}
+										</dd>
+										{k === "calls" && d.days.length > 1 && (
+											<Sparkline
+												className="text-muted"
+												values={d.days.map((day) => day.counts.calls)}
+												label={t("gateSettings.stats.callsByDay", {
+													values: d.days
+														.map((day) => `${day.date} ${day.counts.calls}`)
+														.join(", "),
+												})}
+											/>
+										)}
+									</div>
+								);
+							})}
+						</dl>
+					</GroupPanel>
+				)}
+			</QueryState>
 			<GroupNote>{t("gateSettings.stats.hint")}</GroupNote>
 		</Group>
 	);

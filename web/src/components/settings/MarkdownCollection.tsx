@@ -12,10 +12,12 @@
  * - `dir-skill` 是多文件条目：行上显示文件数，可打开文件管理（附属文件的编辑、新建、上传、删除），
  *   分组另有「导入」（文件夹或 zip，整目录一次写入；同名时可整体替换）。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type AgentFile,
+	agentConfigKeys,
 	isModifiedError,
 	useAgentFileActions,
 	useAgentFiles,
@@ -34,14 +36,13 @@ import { Icon, type IconName } from "../ui/icons";
 import {
 	Button,
 	Dialog,
-	ErrorText,
 	Field,
 	IconButton,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
 import {
 	AgentErrorText,
@@ -203,6 +204,7 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 	} = props;
 	const nameFromFile = props.nameFromFile ?? stripExt;
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const files = useAgentFiles();
 	const config = useOmpConfig();
 	const entries = useMemo(
@@ -280,11 +282,10 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 				</div>
 			}
 		>
-			{files.error ? (
-				<ErrorText error={files.error} />
-			) : files.data === undefined ? (
-				<Spinner />
-			) : entries.length === 0 ? (
+			<LoadError query={files} />
+			{files.isPending ? (
+				<Skeleton />
+			) : files.data === undefined ? null : entries.length === 0 ? (
 				<EmptyPanel>{emptyText}</EmptyPanel>
 			) : (
 				<GroupList>
@@ -381,7 +382,18 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 			)}
 			{hint && <GroupNote>{hint}</GroupNote>}
 			<div className="flex flex-col gap-1 empty:hidden">
-				{textError ? <ErrorText error={textError} /> : null}
+				<LoadError
+					query={{
+						error: textError,
+						isFetching: false,
+						refetch: () =>
+							Promise.all(
+								paths.map((path) =>
+									qc.refetchQueries({ queryKey: agentConfigKeys.text(path) }),
+								),
+							),
+					}}
+				/>
 				<AgentErrorText error={config.mutateError} />
 			</div>
 			{editing && (

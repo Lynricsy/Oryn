@@ -28,7 +28,7 @@ import {
 	useBotComputerAction,
 } from "../api/bot-queries";
 import type { Orb, OrbState } from "../api/client";
-import { useLiveOrbs, useOrbMetrics } from "../api/queries";
+import { useLiveOrbs, useOrbMetrics, useOrbs } from "../api/queries";
 import { useOrbTimeline } from "../api/stats-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { TimelineStrip } from "../components/charts/TimelineStrip";
@@ -65,6 +65,7 @@ import {
 	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
 import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
@@ -393,21 +394,25 @@ function ComputerOverview({
 							)}
 						</div>
 					</InfoBlock>
-					{state !== "deleted" && <OrbMetricTiles samples={samples} />}
+					<LoadError query={metrics} />
+					{state !== "deleted" && !(metrics.error && !metrics.data) && (
+						<OrbMetricTiles samples={samples} />
+					)}
 					<InfoBlock icon="clock" title={t("assistantComputer.timeline")}>
 						<div className="mt-3">
-							{timeline.isPending ? (
-								<Spinner />
-							) : timeline.isError ? (
-								<ErrorText error={timeline.error} />
-							) : (
-								<TimelineStrip
-									ariaLabel={t("assistantComputer.timeline")}
-									from={timeline.data.from}
-									to={timeline.data.to}
-									segments={timeline.data.segments}
-								/>
-							)}
+							<QueryState
+								query={timeline}
+								skeleton={<Skeleton variant="block" height={48} />}
+							>
+								{(data) => (
+									<TimelineStrip
+										ariaLabel={t("assistantComputer.timeline")}
+										from={data.from}
+										to={data.to}
+										segments={data.segments}
+									/>
+								)}
+							</QueryState>
 						</div>
 					</InfoBlock>
 				</div>
@@ -455,6 +460,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const status = useBotComputer(botId);
 	const action = useBotComputerAction(botId);
 	const orbs = useLiveOrbs();
+	const orbList = useOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
 	const [params, setParams] = useSearchParams();
 	const [confirmReset, setConfirmReset] = useState(false);
@@ -515,16 +521,20 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	});
 
 	let body: ReactNode;
-	if (status.isPending)
+	if (!computer)
 		body = (
-			<div className="flex justify-center pt-[12vh]">
-				<Spinner size={20} />
-			</div>
-		);
-	else if (status.isError)
-		body = (
-			<div className="px-3 pt-4 sm:px-6 sm:pt-6">
-				<ErrorText error={status.error} />
+			<div className="px-3 py-4 sm:px-6 sm:py-6">
+				{status.error ? (
+					<LoadError query={status} />
+				) : (
+					<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+						<div className="flex min-w-0 flex-col gap-3">
+							<Skeleton variant="block" height={120} />
+							<Skeleton variant="block" height={150} />
+						</div>
+						<Skeleton variant="block" height={280} />
+					</div>
+				)}
 			</div>
 		);
 	else if (binding === "none")
@@ -617,6 +627,10 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 							/>
 						</div>
 					</>
+				) : orbList.error ? (
+					<div className="px-3 pt-4 sm:px-6 sm:pt-6">
+						<LoadError query={orbList} />
+					</div>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<Spinner />
@@ -727,6 +741,11 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 					{tabs}
 				</div>
 			)}
+			{computer && status.error ? (
+				<div className="shrink-0 border-border border-b px-4 py-2">
+					<LoadError query={status} />
+				</div>
+			) : null}
 			{orbId && action.error ? (
 				<div className="shrink-0 border-border border-b px-4 py-2">
 					<ErrorText error={action.error} />

@@ -62,7 +62,11 @@ function useThemeVersion(): number {
 
 function Skeleton({ height }: { height: number }): ReactNode {
 	return (
-		<div aria-hidden className="w-full rounded-sm bg-fg/5" style={{ height }} />
+		<div
+			aria-hidden
+			className="skeleton w-full rounded-sm"
+			style={{ height }}
+		/>
 	);
 }
 
@@ -142,7 +146,7 @@ export const ChartView = memo(function ChartView({
 						{state === "loading" && (
 							<div
 								aria-hidden
-								className="absolute inset-0 rounded-sm bg-fg/5"
+								className="skeleton absolute inset-0 rounded-sm"
 							/>
 						)}
 						<canvas ref={canvasRef} role="img" aria-label={label} />

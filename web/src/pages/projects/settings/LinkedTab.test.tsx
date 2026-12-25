@@ -207,7 +207,7 @@ describe("关联项目说明：存成之前离开都先问", () => {
 		fail = true;
 		fireEvent.change(note, { target: { value: text } });
 		fireEvent.blur(note);
-		await screen.findByText(/写入失败/);
+		await screen.findByText(/服务器出错了/);
 		expect(losesOnUnload()).toBe(true);
 		fireEvent.click(screen.getByText("去别处"));
 		await answerConfirm(false);

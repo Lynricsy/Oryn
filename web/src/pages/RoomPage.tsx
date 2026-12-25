@@ -6,7 +6,7 @@
  * - 入口处与拉到底时推进已读（`POST rooms/{id}/read`）。
  * - 归档的房间禁用输入；活跃成员不足 2 个时托盘里提示「成员不足，消息不会叫醒任何 Bot」。
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
 	useCallback,
@@ -23,6 +23,7 @@ import {
 	ROOM_MIN_MEMBERS,
 	type Room,
 	type RoomMessage,
+	roomKeys,
 	useRoom,
 	useRoomMessages,
 } from "../api/room-queries";
@@ -33,16 +34,25 @@ import { RoomTimeline } from "../components/room/RoomTimeline";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { Sheet } from "../components/ui/data";
-import {
-	describeError,
-	EmptyState,
-	Spinner,
-} from "../components/ui/primitives";
+import { EmptyState } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { usePageChromeLeft } from "../state/ui";
 import { DC_SHEET_RIGHT, type ScreenHeaderLayout } from "./ThreadPage";
+
+/** 时间线还没读到时的占位：让出页头，按几条消息的大小铺开。 */
+function TimelineSkeleton({ insetTop }: { insetTop: number }): ReactNode {
+	return (
+		<div
+			className="mx-auto w-full max-w-[var(--conv-max-w)] flex-1 px-4"
+			style={{ paddingTop: insetTop + 16 }}
+		>
+			<Skeleton variant="rows" count={5} />
+		</div>
+	);
+}
 
 export function RoomPage(): ReactNode {
 	const { roomId = "" } = useParams();
@@ -89,18 +99,17 @@ export function RoomPage(): ReactNode {
 						<div className="absolute inset-x-0 top-0 z-30">
 							<CoordinatorHeader layout={layout} title={null} />
 						</div>
-						<div className="flex flex-1 items-center justify-center text-muted">
-							{room.isPending ? (
-								<Spinner size={18} />
-							) : (
-								<EmptyState
-									icon="room"
-									title={missing ? t("rooms.notFound") : t("rooms.loadFailed")}
-								>
-									{missing ? undefined : describeError(room.error, t)}
-								</EmptyState>
-							)}
-						</div>
+						{room.isPending ? (
+							<TimelineSkeleton insetTop={HEADER_VEIL + bleedTop} />
+						) : (
+							<div className="flex flex-1 items-center justify-center p-6">
+								{missing ? (
+									<EmptyState icon="room" title={t("rooms.notFound")} />
+								) : (
+									<LoadError query={room} />
+								)}
+							</div>
+						)}
 					</>
 				)}
 			</Sheet>
@@ -128,6 +137,19 @@ function RoomBody({
 	const intentKey = useIntentKey();
 	const nameOf = useBotNames();
 	const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
+	const fetching = useIsFetching({ queryKey: roomKeys.messages(room.id) }) > 0;
+	const loadError = (
+		<LoadError
+			query={{
+				// 已经有消息时（取更早的一页或刷新失败）内容照常留着
+				data: msgs.messages.length > 0 ? msgs.messages : undefined,
+				error: msgs.error,
+				isFetching: fetching,
+				refetch: () =>
+					qc.refetchQueries({ queryKey: roomKeys.messages(room.id) }),
+			}}
+		/>
+	);
 	const archived = room.archivedAt !== undefined;
 	const activeCount = room.members.filter((m) => m.active).length;
 
@@ -166,14 +188,10 @@ function RoomBody({
 				className={`flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""}`}
 			>
 				{msgs.isPending ? (
-					<div className="flex flex-1 items-center justify-center text-muted">
-						<Spinner size={18} />
-					</div>
-				) : msgs.error ? (
-					<div className="flex flex-1 items-center justify-center">
-						<EmptyState icon="room" title={t("rooms.loadFailed")}>
-							{describeError(msgs.error, t)}
-						</EmptyState>
+					<TimelineSkeleton insetTop={insetTop} />
+				) : msgs.error && msgs.messages.length === 0 ? (
+					<div className="flex flex-1 items-center justify-center p-6">
+						{loadError}
 					</div>
 				) : (
 					<RoomTimeline
@@ -207,6 +225,11 @@ function RoomBody({
 				className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 			>
 				<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
+					{msgs.messages.length > 0 && (
+						<div className="pointer-events-auto mb-2 empty:hidden">
+							{loadError}
+						</div>
+					)}
 					<div
 						ref={trayRef}
 						data-testid="room-dock"

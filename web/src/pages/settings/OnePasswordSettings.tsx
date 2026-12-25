@@ -16,12 +16,8 @@ import {
 } from "../../api/onepassword-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
-import {
-	Button,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../../components/ui/primitives";
+import { Button, ErrorText, TextInput } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -356,21 +352,17 @@ function AccountRows({
 
 export default function OnePasswordSettings(): ReactNode {
 	const { t } = useTranslation();
-	const { data, error } = useOnePassword();
+	const q = useOnePassword();
 	const [changing, setChanging] = useState(false);
-	if (!data)
-		return (
-			<GroupPanel>
-				{error ? <ErrorText error={error} /> : <Spinner />}
-			</GroupPanel>
-		);
-	const { cli, account } = data;
+	if (!q.data)
+		return q.error ? <LoadError query={q} /> : <Skeleton count={4} />;
+	const { cli, account } = q.data;
 	return (
 		<div className="flex flex-col gap-6">
 			<p className="px-1.5 text-[13px] text-muted leading-normal">
 				{t("onePassword.intro")}
 			</p>
-			<ErrorText error={error} />
+			<LoadError query={q} />
 			<CliGroup cli={cli} />
 			<Group
 				id="op-account"

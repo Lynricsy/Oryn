@@ -26,6 +26,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 
 type OrbService = Schemas["OrbService"];
@@ -107,7 +108,7 @@ export function ServiceLogDialog({
 				/>
 			</div>
 			{log.isPending ? (
-				<Spinner />
+				<Skeleton variant="text" count={8} />
 			) : log.data ? (
 				<pre
 					ref={pre}
@@ -123,14 +124,14 @@ export function ServiceLogDialog({
 					{log.data}
 				</pre>
 			) : log.error ? (
-				<ErrorText error={log.error} />
+				<LoadError query={log} />
 			) : (
 				<p className="text-faint text-sm">{t("services.logEmpty")}</p>
 			)}
 			{/* 有旧日志时后台轮询失败（orb 冻结等）只补一行提示，不清掉已有内容 */}
 			{log.data && log.error && (
 				<div className="mt-2">
-					<ErrorText error={log.error} />
+					<LoadError query={log} />
 				</div>
 			)}
 		</Dialog>

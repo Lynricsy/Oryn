@@ -19,9 +19,9 @@ import {
 	IconButton,
 	Menu,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -295,8 +295,8 @@ export default function SecretsSettings(): ReactNode {
 					</Button>
 				}
 			>
-				{secrets.isPending && <Spinner />}
-				<ErrorText error={secrets.error} />
+				{secrets.isPending && <Skeleton />}
+				<LoadError query={secrets} />
 				{secrets.isSuccess && list.length === 0 && (
 					<p className="px-1.5 text-faint text-sm">{t("secrets.empty")}</p>
 				)}

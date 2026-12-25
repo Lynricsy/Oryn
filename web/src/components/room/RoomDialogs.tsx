@@ -30,6 +30,7 @@ import {
 	describeError,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { useBotNames } from "./members";
 import { autoRoomName } from "./room-model";
 
@@ -41,7 +42,8 @@ export function BotPicker({
 	onChange: (next: string[]) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bots = useBots().data?.bots;
+	const loadedBots = useBots();
+	const bots = loadedBots.data?.bots;
 	const nameOf = useBotNames();
 	const [query, setQuery] = useState("");
 	const rowId = useId();
@@ -76,7 +78,8 @@ export function BotPicker({
 				aria-label={t("rooms.search")}
 				onChange={(e) => setQuery(e.target.value)}
 			/>
-			<ul className="flex max-h-64 flex-col overflow-y-auto rounded-md border border-border p-1">
+			<LoadError query={loadedBots} />
+			<ul className="flex max-h-64 flex-col overflow-y-auto rounded-md border border-border p-1 empty:hidden">
 				{list.map((b) => {
 					const on = selected.includes(b.id);
 					const disabled = full && !on;
@@ -106,7 +109,7 @@ export function BotPicker({
 						</li>
 					);
 				})}
-				{list.length === 0 && (
+				{bots && list.length === 0 && (
 					<li className="px-2 py-2 text-faint text-sm">{t("rooms.noMatch")}</li>
 				)}
 			</ul>

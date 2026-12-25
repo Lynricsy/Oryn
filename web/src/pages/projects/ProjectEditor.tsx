@@ -26,6 +26,7 @@ import {
 	Toggle,
 	tabClass,
 } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import type { SetupRun } from "../../lib/env-banner";
 import { type Edits, useFieldEdits } from "../../lib/field-edits";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
@@ -407,6 +408,12 @@ function EnvironmentFields({
 					]}
 				/>
 			</Field>
+			{(providers.error || profiles.error) && (
+				<div className="flex flex-col gap-2 sm:col-span-2">
+					<LoadError query={providers} />
+					<LoadError query={profiles} />
+				</div>
+			)}
 			<div className="flex items-end">
 				<Toggle
 					checked={f.shallowClone}
