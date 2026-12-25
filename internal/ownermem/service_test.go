@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // fakeHS 记录对 bank `oryn-owner` 的请求。
@@ -29,6 +30,7 @@ type fakeHS struct {
 	puts           int
 	patches        []map[string]any
 	models         []map[string]any
+	queries        []string           // PATCH 主题时写的 source_query
 	retains        [][]map[string]any // 每次 retain 请求的 items
 	projectRetains int                // 工程记忆收到的写入
 	projectDeletes int                // 工程记忆收到的删除，一律失败
@@ -116,6 +118,9 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == root+"/mental-models":
 		f.models = append(f.models, body)
 		_, _ = w.Write([]byte(`{"operation_id":"op"}`))
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, root+"/mental-models/"):
+		f.queries = append(f.queries, body["source_query"].(string))
+		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodPost && r.URL.Path == root+"/memories":
 		f.retainCalls++
 		if f.failRetain || (f.failRetainFrom > 0 && f.retainCalls >= f.failRetainFrom) {
@@ -333,6 +338,18 @@ func TestBankConfig(t *testing.T) {
 	assert.Contains(t, e.hs.patches[1]["retain_mission"], "Ling、小狐")
 	assert.NotContains(t, e.hs.patches[1]["retain_mission"], "酒狐")
 	assert.Len(t, e.hs.models, 1, "种子主题只建一次")
+
+	// 换了输出语言：bank 与已有主题的口径一起换
+	require.NoError(t, e.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err = e.st.Q.SetOwnerLanguage(ctx, "en")
+	require.NoError(t, err)
+	_, err = e.mem.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	_, err = e.svc.Status(ctx)
+	require.NoError(t, err)
+	require.Len(t, e.hs.patches, 3)
+	assert.Contains(t, e.hs.patches[2]["reflect_mission"], "用English")
+	assert.Contains(t, e.hs.queries[len(e.hs.queries)-1], "用English")
 }
 
 // TestStatus:状态带 bank 统计与 Hindsight 记录的用量；连不上时 state 为 error，本地计数照常。

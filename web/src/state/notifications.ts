@@ -78,6 +78,13 @@ export function notificationTag(
 	return n.kind === "budget" ? "oryn-budget" : "oryn-automations";
 }
 
+/** 点开后去的地址：提问卡的通知带上它包含的卡，对话页据此翻到还没答的那张。 */
+export function notificationHref(
+	n: Pick<AppNotification, "url" | "questionIds">,
+): string {
+	return n.questionIds ? `${n.url}?question=${n.questionIds.join(",")}` : n.url;
+}
+
 /** 标题与正文；正文为空时用该 kind 的缺省文案（按界面语言；不认识的 kind 为空串）。 */
 export function notificationText(
 	n: Pick<AppNotification, "kind" | "title" | "body">,
@@ -150,8 +157,8 @@ function showSystemNotification(n: AppNotification) {
 	});
 	sys.onclick = () => {
 		window.focus();
-		if (navigateTo) navigateTo(n.url);
-		else location.assign(n.url);
+		if (navigateTo) navigateTo(notificationHref(n));
+		else location.assign(notificationHref(n));
 		sys.close();
 	};
 }
@@ -286,6 +293,8 @@ export const notificationsStore = createStore<NotificationsState>(
 							? { ...n, ...patch, quickAnswer: undefined }
 							: n,
 					),
+					// 提问卡已经答完或撤回：还没消失的提示一并收掉
+					toasts: get().toasts.filter((n) => !(n.questionIds && hit.has(n.id))),
 				});
 			},
 			onRead: (target) => {

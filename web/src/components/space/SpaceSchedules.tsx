@@ -10,7 +10,7 @@ import type { Space } from "../../api/space-queries";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { editTarget, ScheduleRow } from "../schedule/ScheduleRow";
 import { Button } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { GroupList } from "../ui/workbench";
 
 export function SpaceSchedules({ space }: { space: Space }): ReactNode {
@@ -30,7 +30,7 @@ export function SpaceSchedules({ space }: { space: Space }): ReactNode {
 			{schedules.isPending && <Skeleton count={1} />}
 			<LoadError query={schedules} />
 			{schedules.data && list.length === 0 && (
-				<p className="text-faint text-xs">{t("space.noSchedules")}</p>
+				<EmptyLine>{t("space.noSchedules")}</EmptyLine>
 			)}
 			{list.length > 0 && (
 				<GroupList>

@@ -43,6 +43,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -109,6 +110,7 @@ import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -117,6 +119,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -133,6 +136,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
@@ -292,6 +296,8 @@ export function ThreadPage(): ReactNode {
 			: undefined;
 	});
 	const { pathname } = useLocation();
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
@@ -300,25 +306,40 @@ export function ThreadPage(): ReactNode {
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
-function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+function ChatRedirect({
+	pathname,
+	fallbackSearch = "",
+}: {
+	pathname: string;
+	fallbackSearch?: string;
+}): ReactNode {
 	const { search, hash, state } = useLocation();
 	const intentKey = useIntentKey();
 	return (
 		<Navigate
-			to={{ pathname, search, hash }}
+			to={{ pathname, search: search || fallbackSearch, hash }}
 			state={intentKey ? state : undefined}
 			replace
 		/>
 	);
 }
 
-/** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
+/**
+ * Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。系统通知只带线程地址（同一线程只留最新
+ * 一条），由 `latest` 翻到最近一条提问通知里的卡。
+ */
 function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaceOf = useIndex((s) => s.threads[threadId]?.spaceId);
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
+	if (id)
+		return (
+			<ChatRedirect
+				pathname={`/space/${id}`}
+				fallbackSearch="?question=latest"
+			/>
+		);
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return <ThreadScreen threadId={threadId} variant="thread" />;
@@ -328,6 +349,24 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function UnarchivedToast({ threadId }: { threadId: string }): null {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+	return null;
+}
 
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
@@ -490,7 +529,6 @@ export function ThreadScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
 	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
@@ -933,11 +971,7 @@ export function ThreadScreen({
 								{(!snapshotReceived || awaitingReplay) &&
 								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
-										{known || conn !== "open" ? (
-											<Spinner size={18} />
-										) : (
-											t("thread.notFound")
-										)}
+										<Spinner size={18} />
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
@@ -1227,6 +1261,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />

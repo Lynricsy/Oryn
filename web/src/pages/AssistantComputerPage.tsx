@@ -40,6 +40,7 @@ import {
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
@@ -57,7 +58,6 @@ import { OrbBead } from "../components/ui/OrbBead";
 import { OrbEmblem } from "../components/ui/OrbEmblem";
 import {
 	Button,
-	Dialog,
 	EmptyState,
 	ErrorText,
 	IconButton,
@@ -68,6 +68,7 @@ import {
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
+import { confirmAction } from "../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
 import { orbFileSource } from "../lib/file-source";
 import {
@@ -123,50 +124,6 @@ function withOwnScreen(
 ): readonly OrbScreen[] {
 	if (screens.some((s) => s.id === own)) return screens;
 	return [...screens, { id: own, state: "parked" }];
-}
-
-function ResetDialog({
-	own,
-	busy,
-	onClose,
-	onConfirm,
-}: {
-	/** 独立电脑：重置后马上新建一台；共享电脑：下次用到时重建，用共享电脑的 Bot 都受影响 */
-	own: boolean;
-	busy: boolean;
-	onClose: () => void;
-	onConfirm: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<Dialog
-			open
-			title={t("assistantComputer.resetTitle")}
-			onClose={busy ? () => {} : onClose}
-			footer={
-				<>
-					<Button onClick={onClose} disabled={busy}>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						variant="danger"
-						icon="trash"
-						pending={busy}
-						data-testid="computer-reset-confirm"
-						onClick={onConfirm}
-					>
-						{t("assistantComputer.reset")}
-					</Button>
-				</>
-			}
-		>
-			<p className="text-muted text-sm">
-				{own
-					? t("assistantComputer.resetBodyOwn")
-					: t("assistantComputer.resetBody")}
-			</p>
-		</Dialog>
-	);
 }
 
 /** 分段页签（`bg-inset` 槽 + `bg-panel` 滑块，同 `tabClass` 的约定）。 */
@@ -352,9 +309,11 @@ function ComputerOverview({
 		<div
 			role="tabpanel"
 			data-testid="computer-overview"
-			className="min-h-0 flex-1 overflow-y-auto px-3 py-4 pb-safe sm:px-6 sm:py-6"
+			className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 		>
-			<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+			<div
+				className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+			>
 				<div className="flex min-w-0 flex-col gap-3">
 					<InfoBlock className="pb-4">
 						<div className="flex items-center gap-3">
@@ -463,7 +422,6 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const orbList = useOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
 	const [params, setParams] = useSearchParams();
-	const [confirmReset, setConfirmReset] = useState(false);
 	const computer = status.data;
 	const orbId = computer?.orbId;
 	const orb: Orb | undefined = orbId
@@ -494,6 +452,23 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	// 实时 orb 的状态更新（WS 推送）先于状态接口的轮询
 	const state = orb?.state ?? computer?.state;
 	const pending = action.isPending ? action.variables : undefined;
+	const reset = async () => {
+		// 独立电脑重置后马上新建一台；共享电脑下次用到时重建，用它的 Bot 都受影响
+		const own = binding === "own";
+		if (
+			await confirmAction({
+				title: own
+					? t("assistantComputer.resetTitleOwn", { name })
+					: t("assistantComputer.resetTitle"),
+				body: own
+					? t("assistantComputer.resetBodyOwn")
+					: t("assistantComputer.resetBody"),
+				action: t("assistantComputer.reset"),
+				danger: true,
+			})
+		)
+			action.mutate("reset");
+	};
 	// 可以唤醒：冻结、停机、失败；就绪时才能暂停
 	const canWake =
 		state === "frozen" || state === "stopped" || state === "failed";
@@ -523,11 +498,13 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	let body: ReactNode;
 	if (!computer)
 		body = (
-			<div className="px-3 py-4 sm:px-6 sm:py-6">
+			<div className={PAGE_PAD}>
 				{status.error ? (
 					<LoadError query={status} />
 				) : (
-					<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+					<div
+						className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+					>
 						<div className="flex min-w-0 flex-col gap-3">
 							<Skeleton variant="block" height={120} />
 							<Skeleton variant="block" height={150} />
@@ -717,11 +694,11 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 								},
 								{
 									key: "reset",
-									icon: "refresh",
+									icon: "rotateCcw",
 									danger: true,
 									disabled: pending !== undefined,
 									label: t("assistantComputer.reset"),
-									onSelect: () => setConfirmReset(true),
+									onSelect: () => void reset(),
 								},
 							]}
 							trigger={(p) => (
@@ -753,18 +730,6 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			) : null}
 			{orbId && <DemoResultBar rec={demo} botName={name} />}
 			<div className="flex min-h-0 flex-1 flex-col">{body}</div>
-			{confirmReset && (
-				<ResetDialog
-					own={binding === "own"}
-					busy={pending === "reset"}
-					onClose={() => setConfirmReset(false)}
-					onConfirm={() =>
-						action.mutate("reset", {
-							onSettled: () => setConfirmReset(false),
-						})
-					}
-				/>
-			)}
 		</Sheet>
 	);
 }

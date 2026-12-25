@@ -30,6 +30,7 @@ import {
 	isTopModal,
 	modalHosts,
 	OVER_MODAL,
+	onToastClose,
 	overlayRoot,
 	pushModal,
 	trapTab,
@@ -274,12 +275,14 @@ export function Button({
 }
 
 const BOX = { xs: "h-6 w-6", sm: "h-7 w-7", md: "h-8 w-8" } as const;
+/** 图标随外框定大小，同一种按钮处处一样大 */
+const GLYPH = { xs: 14, sm: 15, md: 16 } as const;
 
 export interface IconButtonProps extends ActionProps {
 	icon: IconName;
 	label: string;
 	active?: boolean;
-	/** 图标尺寸（px） */
+	/** 图标尺寸（px）；缺省随外框走，一般不用给 */
 	size?: number;
 	/** 按钮外框：md=32px（默认）、sm=28px、xs=24px。className 里的 h-/w- 不能覆盖它，需改尺寸时用这个 */
 	box?: "xs" | "sm" | "md";
@@ -289,8 +292,8 @@ export function IconButton({
 	icon,
 	label,
 	active,
-	size = 16,
 	box = "md",
+	size = GLYPH[box],
 	className = "",
 	...rest
 }: IconButtonProps) {
@@ -345,6 +348,7 @@ export function Dialog({
 	size,
 	wrapTitle,
 	header,
+	actions,
 	divided,
 	bodyTestId,
 	unsaved,
@@ -361,6 +365,8 @@ export function Dialog({
 	wrapTitle?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
+	/** 标题行右侧、关闭钮之前的操作 */
+	actions?: ReactNode;
 	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
@@ -419,7 +425,8 @@ export function Dialog({
 			const first =
 				(bodyRef.current && focusablesIn(bodyRef.current)[0]) ??
 				focusablesIn(panel)[0];
-			(first ?? panel).focus();
+			// 第一个可聚焦元素可能在长正文下方，不跟着滚过去
+			(first ?? panel).focus({ preventScroll: true });
 		}
 		const onKey = (e: KeyboardEvent) => {
 			if (!isTopModal(host)) return;
@@ -479,10 +486,10 @@ export function Dialog({
 							{title}
 						</h2>
 					)}
+					{actions}
 					{onClose && (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="-mt-0.5 rounded-full! bg-inset"
@@ -648,7 +655,11 @@ export function Menu({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node))
+			if (
+				ref.current &&
+				!ref.current.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
 				setOpen(false);
 		};
 		// 捕获阶段拦下 Escape：只关菜单，不再传给外层（对话框在 window 冒泡阶段监听 Escape，否则会被一起关掉）
@@ -934,7 +945,11 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+			if (
+				!wrapRef.current?.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
+				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
 		return () => document.removeEventListener("mousedown", onDown);
@@ -1530,6 +1545,18 @@ const FRIENDLY_CODES = [
 	"reauth_failed",
 	"passkey_reauth_failed",
 	"passkey_cloned",
+	// 登录、初始化与恢复没通过（`unauthorized` 只说已有的会话失效）
+	"bad_credentials",
+	"bad_recovery_code",
+	"setup_token_invalid",
+	"recovery_session_expired",
+	"not_initialized",
+	"already_initialized",
+	"passkey_login_failed",
+	// 浏览器拒绝了 Passkey（`lib/webauthn.ts`）
+	"passkey_cancelled",
+	"passkey_registered",
+	"passkey_blocked",
 	// orb 热换（M37）
 	"orb_swapping",
 	"swap_unsupported",
@@ -1556,6 +1583,8 @@ const FRIENDLY_CODES = [
 	"question_withdrawn",
 	"question_expired",
 	"question_closed",
+	// 旧 Core 不执行 /loop 的条件
+	"loop_condition_unsupported",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

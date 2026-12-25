@@ -56,7 +56,7 @@ import { Icon } from "../ui/icons";
 import { ModelCatalogFooter } from "../ui/ModelCatalogFooter";
 import { ModelLogo } from "../ui/ModelLogo";
 import { ErrorText, Kbd, Spinner } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { LevelGlyph } from "../ui/ThinkingDial";
 
 /** 列表顶部「对象」区的一项：role、全局助手、跟随默认等，由调用方组装。 */
@@ -663,7 +663,11 @@ export function ModelPicker({
 					)}
 				</section>
 			))}
-			{empty && <p className="px-2 py-3 text-muted text-sm">{empty}</p>}
+			{empty && (
+				<div className="px-2">
+					<EmptyLine>{empty}</EmptyLine>
+				</div>
+			)}
 		</div>
 	);
 

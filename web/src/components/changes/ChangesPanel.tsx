@@ -868,7 +868,6 @@ function ChangesView({
 	const seenButton = (f: GitFileChange) => (
 		<IconButton
 			box="xs"
-			size={13}
 			icon={isSeen(f) ? "check" : "eye"}
 			label={t("review.seenFile", { path: f.path })}
 			title={
@@ -1243,7 +1242,6 @@ function ChangesView({
 						{seenButton(selectedFile)}
 						<IconButton
 							box="xs"
-							size={13}
 							icon="arrowDown"
 							label={t("review.next")}
 							disabled={seenCount === files.length}

@@ -18,6 +18,7 @@ import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
+	notificationHref,
 	notificationsStore,
 	notificationText,
 	readTargetOf,
@@ -53,11 +54,6 @@ export const KIND_ICON: Record<
 /** 取 kind 的图标；服务端新增了本页不认识的 kind（升级后没刷新）时回落到出错的图标，不让渲染崩掉。 */
 export function kindIcon(kind: string): { icon: IconName; className: string } {
 	return KIND_ICON[kind as keyof typeof KIND_ICON] ?? KIND_ICON.error;
-}
-
-/** 计数胶囊上限：超过显示「99+」。 */
-function badgeText(n: number): string {
-	return n > 99 ? "99+" : String(n);
 }
 
 function Row({
@@ -139,7 +135,7 @@ function Body({ onDone, heading }: { onDone: () => void; heading: boolean }) {
 	const items = useNotifications((s) => s.items);
 	const open = (n: AppNotification) => {
 		onDone();
-		navigate(n.url);
+		navigate(notificationHref(n));
 		if (!n.readAt)
 			void notificationsStore
 				.getState()
@@ -223,12 +219,11 @@ export function NotificationBell(): ReactNode {
 				onClick={() => setOpen((v) => !v)}
 			/>
 			{unread > 0 && (
+				// 只标有没有新通知：等你的件数只写在收件箱入口
 				<span
 					aria-hidden
-					className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-semibold text-2xs text-accent-fg tabular-nums leading-none"
-				>
-					{badgeText(unread)}
-				</span>
+					className="pointer-events-none absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-accent"
+				/>
 			)}
 			{open &&
 				(compact ? (

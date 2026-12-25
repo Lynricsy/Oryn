@@ -12,6 +12,7 @@ import { ProfileAvatar } from "../../components/desktop/ProfileAvatar";
 import { ProfileCreateDialog } from "../../components/desktop/ProfileCreateDialog";
 import { ProfileManageDialog } from "../../components/desktop/ProfileManageDialog";
 import { holderTitle } from "../../components/desktop/profile-status";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
 import { Button } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
@@ -155,14 +156,11 @@ export default function BrowserProfilesSettings(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			{profiles.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.emptyTitle")}</EmptyPanel>
+			)}
 			{profiles.isSuccess && (
 				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.emptyTitle")}
-							{" · "}
-						</span>
-					)}
 					{t("browserProfiles.emptyHint")}
 				</p>
 			)}

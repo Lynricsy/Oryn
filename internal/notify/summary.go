@@ -100,6 +100,9 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 			// 静音线程不发完成通知，不必花一次模型调用
 			return
 		}
+		if pt.doneWithheld(s.spaceOf(ctx, th).NotifyLevel) {
+			return
+		}
 		title = s.threadTitle(ctx, th)
 	}
 	source := s.lastAssistantText(ctx, threadID)

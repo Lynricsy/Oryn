@@ -11,6 +11,7 @@ import { useBrowserRelayClients } from "../../api/browser-relay-queries";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useDevices, useMe } from "../../api/queries";
 import { PairApproval } from "../../components/PairApproval";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
@@ -20,7 +21,6 @@ import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	Reveal,
 	StatusText,
@@ -72,6 +72,7 @@ function DeviceList() {
 		if (
 			!(await confirmAction({
 				title: t("devices.revokeConfirm", { name: d.name }),
+				body: t("devices.revokeConfirmBody"),
 				action: t("common.revoke"),
 				danger: true,
 			}))
@@ -91,9 +92,7 @@ function DeviceList() {
 			{devices.isPending ? (
 				<Skeleton />
 			) : devices.data && list.length === 0 ? (
-				<GroupPanel>
-					<p className="text-faint text-sm">{t("devices.empty")}</p>
-				</GroupPanel>
+				<EmptyPanel>{t("devices.empty")}</EmptyPanel>
 			) : (
 				list.length > 0 && (
 					<GroupList>

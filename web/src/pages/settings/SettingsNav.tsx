@@ -19,6 +19,7 @@ import { useNotificationChannels } from "../../api/notify-queries";
 import { useBrowserProfiles } from "../../api/queries";
 import { Icon } from "../../components/ui/icons";
 import { TextInput } from "../../components/ui/primitives";
+import { EmptyLine } from "../../components/ui/QueryState";
 import { Group, GroupList } from "../../components/ui/workbench";
 import { host } from "../../lib/host";
 import { isImeKeyEvent } from "../../lib/ime";
@@ -180,7 +181,9 @@ export function SettingsNav({
 				}}
 			/>
 			{groups.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("settings.noMatch")}</p>
+				<div className="px-1.5">
+					<EmptyLine>{t("settings.noMatch")}</EmptyLine>
+				</div>
 			)}
 			{groups.map(({ g, items }) =>
 				variant === "rail" ? (

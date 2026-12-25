@@ -10,6 +10,7 @@ import { useOrbs } from "../../../api/queries";
 import { Badge, Card, Stat } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import {
+	EmptyLine,
 	QueryState,
 	type ReadQuery,
 	Skeleton,
@@ -39,9 +40,9 @@ function EnvironmentCard({
 				skeleton={<Skeleton variant="text" count={2} />}
 				isEmpty={() => !run}
 				empty={
-					<p data-testid="project-env-empty" className="text-faint text-sm">
+					<EmptyLine testId="project-env-empty">
 						{t("projectsPage.noSetupRun")}
-					</p>
+					</EmptyLine>
 				}
 			>
 				{() =>

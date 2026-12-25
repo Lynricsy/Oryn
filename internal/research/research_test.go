@@ -318,7 +318,7 @@ func TestEngineBudgetCap(t *testing.T) {
 	f.s.step(f.ctx)
 	f.s.step(f.ctx)
 	assert.Zero(t, f.host.deliveries())
-	assert.Equal(t, []string{"budget: Background research paused for today"}, f.note.posts, "每天至多一条")
+	assert.Equal(t, []string{"budget: 今天的后台研究已暂停"}, f.note.posts, "每天至多一条")
 	env, err := f.s.Settings(f.ctx)
 	require.NoError(t, err)
 	assert.True(t, env.Capped)
@@ -372,7 +372,7 @@ func TestBudgetCountsBothResearchers(t *testing.T) {
 	assert.True(t, env.Capped)
 	f.s.step(f.ctx)
 	assert.Zero(t, f.host.deliveries(), "达到上限不再发起")
-	assert.Equal(t, []string{"budget: Background research paused for today"}, f.note.posts)
+	assert.Equal(t, []string{"budget: 今天的后台研究已暂停"}, f.note.posts)
 
 	f.enable(func(in *apigen.ResearchSettings) { in.DailyUsd = 1.6 })
 	env, err = f.s.Settings(f.ctx)

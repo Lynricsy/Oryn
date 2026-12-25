@@ -830,6 +830,27 @@ func (e AttentionWaitingKind) Valid() bool {
 	}
 }
 
+// Defines values for AuthStateSession.
+const (
+	AuthStateSessionNone     AuthStateSession = "none"
+	AuthStateSessionRecovery AuthStateSession = "recovery"
+	AuthStateSessionWeb      AuthStateSession = "web"
+)
+
+// Valid indicates whether the value is a known member of the AuthStateSession enum.
+func (e AuthStateSession) Valid() bool {
+	switch e {
+	case AuthStateSessionNone:
+		return true
+	case AuthStateSessionRecovery:
+		return true
+	case AuthStateSessionWeb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AutomationActionAction.
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
@@ -6584,6 +6605,27 @@ func (e ShareScanConflictCode) Valid() bool {
 	}
 }
 
+// Defines values for SpaceNotifyLevel.
+const (
+	SpaceNotifyAll       SpaceNotifyLevel = "all"
+	SpaceNotifyImportant SpaceNotifyLevel = "important"
+	SpaceNotifyOff       SpaceNotifyLevel = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceNotifyLevel enum.
+func (e SpaceNotifyLevel) Valid() bool {
+	switch e {
+	case SpaceNotifyAll:
+		return true
+	case SpaceNotifyImportant:
+		return true
+	case SpaceNotifyOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHAuditEntryKind.
 const (
 	SSHAuditConnect   SSHAuditEntryKind = "connect"
@@ -10938,6 +10980,9 @@ type AuthRecoveryResponse struct {
 
 // AuthSetupBeginRequest defines model for AuthSetupBeginRequest.
 type AuthSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Name Passkey 显示名
 	Name *string `json:"name,omitempty"`
 
@@ -10960,6 +11005,21 @@ type AuthSetupFinishResponse struct {
 	// RecoveryCodes 首次初始化时返回 10 个恢复码（仅此一次）；恢复流程重新注册时为空
 	RecoveryCodes []string `json:"recoveryCodes,omitempty"`
 }
+
+// AuthState defines model for AuthState.
+type AuthState struct {
+	// Initialized 已经有所有者
+	Initialized bool `json:"initialized"`
+
+	// Session 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+	Session AuthStateSession `json:"session"`
+
+	// SetupCommand 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
+	SetupCommand *string `json:"setupCommand,omitempty"`
+}
+
+// AuthStateSession 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+type AuthStateSession string
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
@@ -13013,7 +13073,7 @@ type CreateThreadRequest struct {
 	// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 	// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 	// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-	// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+	// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 	// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 	// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
@@ -13031,7 +13091,7 @@ type CreateThreadRequest struct {
 // `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 // 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 // `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 // `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 // 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 type CreateThreadRequestStartMode string
@@ -17252,7 +17312,7 @@ type MemorySettings struct {
 	// KeysGeneratedAt 最近一次生成 .env 的时间（Unix 秒）
 	KeysGeneratedAt *int64 `json:"keysGeneratedAt,omitempty"`
 
-	// OutputLanguage 记忆的输出语言（固定为简体中文，只读）
+	// OutputLanguage 记忆的输出语言（只读）：取生成 `.env` 时的全局语言
 	OutputLanguage string `json:"outputLanguage"`
 }
 
@@ -17383,6 +17443,9 @@ type Notification struct {
 
 	// Kind `done` 回合完成、`input` 等待作答、`error` 出错、`budget` 预算告警（不属于任何线程）；也是渠道 `events` 的元素
 	Kind NotificationKind `json:"kind"`
+
+	// QuestionIds 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
+	QuestionIds []string `json:"questionIds,omitempty"`
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
@@ -17560,7 +17623,9 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	Options []NotificationQuickOption `json:"options"`
+	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+	Markdown *bool                     `json:"markdown,omitempty"`
+	Options  []NotificationQuickOption `json:"options"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`
@@ -19608,6 +19673,9 @@ type PasswordEnrollFinishRequest struct {
 
 // PasswordSetupBeginRequest defines model for PasswordSetupBeginRequest.
 type PasswordSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Token `ost_…` 初始化令牌；恢复流程中省略
 	Token *string `json:"token,omitempty"`
 }
@@ -22903,6 +22971,10 @@ type Space struct {
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
 
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel SpaceNotifyLevel `json:"notifyLevel"`
+
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
@@ -22948,6 +23020,10 @@ type SpaceNotes struct {
 	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
 }
 
+// SpaceNotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+type SpaceNotifyLevel string
+
 // SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
 type SpaceOwnerNotesInput struct {
 	// BaseRevision 这次改写所依据的 `ownerRevision`
@@ -22963,6 +23039,10 @@ type SpacePatch struct {
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
 	Icon *string `json:"icon,omitempty"`
 	Name *string `json:"name,omitempty"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel *SpaceNotifyLevel `json:"notifyLevel,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
@@ -31998,6 +32078,9 @@ type ServerInterface interface {
 	// AuthSetupFinish 完成注册 Passkey
 	// (POST /api/v1/auth/setup/finish)
 	AuthSetupFinish(w http.ResponseWriter, r *http.Request)
+	// GetAuthState 登录页与初始化页要知道的状态
+	// (GET /api/v1/auth/state)
+	GetAuthState(w http.ResponseWriter, r *http.Request)
 	// ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 	// (GET /api/v1/automation/actions)
 	ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams)
@@ -34356,6 +34439,12 @@ func (_ Unimplemented) AuthSetupBegin(w http.ResponseWriter, r *http.Request) {
 // AuthSetupFinish 完成注册 Passkey
 // (POST /api/v1/auth/setup/finish)
 func (_ Unimplemented) AuthSetupFinish(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAuthState 登录页与初始化页要知道的状态
+// (GET /api/v1/auth/state)
+func (_ Unimplemented) GetAuthState(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40828,6 +40917,20 @@ func (siw *ServerInterfaceWrapper) AuthSetupFinish(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AuthSetupFinish(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAuthState operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthState(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthState(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -57210,6 +57313,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/healthz", wrapper.GetHealthz)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/auth/state", wrapper.GetAuthState)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/auth/setup/begin", wrapper.AuthSetupBegin)

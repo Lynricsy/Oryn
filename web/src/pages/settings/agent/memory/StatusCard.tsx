@@ -47,7 +47,6 @@ export function StatusCard(): ReactNode {
 				<IconButton
 					icon="refresh"
 					box="sm"
-					size={14}
 					label={t("memoryPage.status.recheck")}
 					busy={q.isFetching}
 					onClick={() => void q.refetch()}

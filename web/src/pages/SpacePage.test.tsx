@@ -174,6 +174,38 @@ describe("SpacePage", () => {
 		]);
 	});
 
+	it.each([1280, 390])(
+		"更多菜单里选通知档位，立即保存（%i 宽）",
+		async (width) => {
+			mount(width);
+			const open = async () => {
+				fireEvent.click(
+					width === 390
+						? await screen.findByTestId("space-title")
+						: await screen.findByRole("button", { name: "空间操作" }),
+				);
+				fireEvent.click(await screen.findByRole("menuitem", { name: /^通知/ }));
+			};
+			await open();
+			expect(
+				await screen.findByRole("menuitemradio", { name: "只通知要紧的" }),
+			).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByRole("menuitemradio", { name: "不通知" }));
+			await waitFor(() =>
+				expect(
+					server.automation.spaces.find((s) => s.id === M9_IDS.space)
+						?.notifyLevel,
+				).toBe("off"),
+			);
+			await waitFor(async () => {
+				if (!screen.queryByRole("menuitemradio")) await open();
+				expect(
+					screen.getByRole("menuitemradio", { name: "不通知" }),
+				).toHaveAttribute("aria-checked", "true");
+			});
+		},
+	);
+
 	it("线程三段随索引实时变化", async () => {
 		mount(1280);
 		await screen.findByTestId("space-threads");
@@ -340,6 +372,7 @@ describe("SpacePage", () => {
 				id: B,
 				name: "另一个空间",
 				goal: "另一个目标",
+				notifyLevel: "important",
 				threadId: M9_IDS.spaceIdle,
 				createdAt: 1,
 				updatedAt: 1,
@@ -539,8 +572,12 @@ describe("SpacePage", () => {
 		});
 	});
 
-	it("找不到 Space：空状态", async () => {
+	it("找不到 Space：带顶栏的「找不到」页，能回首页", async () => {
 		mount(1280, "spc_01JD0000000000000000NOPE00");
-		expect(await screen.findByText("找不到这个空间")).toBeVisible();
+		expect(
+			await screen.findByText("找不到这个空间，可能已经删除"),
+		).toBeVisible();
+		expect(screen.getByRole("heading", { name: "空间" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "回首页" })).toBeVisible();
 	});
 });

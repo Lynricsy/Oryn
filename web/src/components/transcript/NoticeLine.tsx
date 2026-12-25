@@ -132,6 +132,10 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 		/^Spotlight ranking is off: (.*?) Tool output is cut by the unranked fallback rules/s.exec(
 			notice.text,
 		);
+	// Core 开始之前就拒绝了：它的说明是给命令行用的（/login、环境变量），在这里照做没有用
+	const noModel =
+		notice.kind === "prompt_error" &&
+		/^No (model selected|API key found)/.test(notice.text);
 	const label = correction
 		? t("notice.precise", { progress: correction[1] })
 		: spotlight
@@ -159,7 +163,9 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 			? t("notice.spotlightMissing")
 			: denied
 				? t("notice.spotlightDenied", { reason: denied[1] })
-				: notice.text;
+				: noModel
+					? t("notice.noModel")
+					: notice.text;
 	const text = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 	const format = noticeBodyFormat(text);
 	// `/mcp list`、`/ssh list` 的固定格式行：渲染成表格

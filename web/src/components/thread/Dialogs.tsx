@@ -66,6 +66,7 @@ import {
 	subagentVisualState,
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
@@ -94,13 +95,14 @@ import {
 	ErrorText,
 	explainError,
 	Field,
+	IconButton,
 	Radio,
 	Select,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
@@ -367,17 +369,15 @@ function SessionTreeDialog({
 									</Button>
 								</form>
 							) : (
-								<button
-									type="button"
-									className="grid h-6 w-6 shrink-0 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-									aria-label={t("tree.editLabel")}
+								<IconButton
+									icon="edit"
+									box="xs"
+									label={t("tree.editLabel")}
 									onClick={() => {
 										setSelected(node.entryId);
 										setLabelDraft(node.label ?? "");
 									}}
-								>
-									<Icon name="edit" size={13} />
-								</button>
+								/>
 							)}
 						</div>
 					</li>
@@ -420,9 +420,21 @@ export function ForkDialog({
 						onClick={async () => {
 							setBusy(true);
 							try {
+								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
-								// 等的时候关掉了对话框：人已经在做别的，不带走
-								if (!open.current) return;
+								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
+								if (!open.current || location.pathname !== from) {
+									if (open.current) onClose();
+									showToast({
+										text: t("fork.done"),
+										action: {
+											label: t("fork.open"),
+											run: () => navigate(`/t/${thread.id}`),
+											leaves: true,
+										},
+									});
+									return;
+								}
 								onClose();
 								closeOnCompact();
 								navigate(`/t/${thread.id}`);
@@ -1089,7 +1101,7 @@ export function SubagentDialog({
 								icon="send"
 								aria-label={t("common.send")}
 								title={t("common.send")}
-								className="w-8 shrink-0 px-0"
+								className="w-8 shrink-0 px-0!"
 								disabled={!controllable || !steer.trim()}
 							/>
 						</form>
@@ -1933,9 +1945,7 @@ function DebugDialog({
 	return (
 		<Dialog open wide onClose={onClose} title={t("debug.title")}>
 			<p className="mb-2 text-muted text-xs">{t("debug.hint")}</p>
-			{debug.length === 0 && (
-				<p className="text-faint text-sm">{t("debug.empty")}</p>
-			)}
+			{debug.length === 0 && <EmptyLine>{t("debug.empty")}</EmptyLine>}
 			<div className="flex flex-col gap-2">
 				{[...debug].reverse().map((d) => (
 					<section

@@ -1,5 +1,5 @@
 /**
- * box 页（M23）：私有徽标；停止走确认；`box_not_found` 回总览、其它错误原地显示不跳转；没有预览的 app 不挂预览触发；
+ * box 页（M23）：私有徽标；停止走确认；已删除时显示「找不到」页、其它错误原地显示不跳转；没有预览的 app 不挂预览触发；
  * 没有 live 的 app 行不写 commit、不能开线程；两个服务的 app「日志」是子菜单，打开的是 `<app>--<svc>` 的日志。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box, BoxApp } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import i18n from "../i18n";
+import { uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
 import { BoxPage } from "./BoxPage";
 
@@ -198,13 +199,18 @@ describe("box 页", () => {
 		expect(requests.some((r) => r.path.endsWith("/stop"))).toBe(false);
 	});
 
-	it("box_not_found 回到总览", async () => {
+	it("Box 已删除：原地说明，点按钮回总览", async () => {
 		reply = () =>
 			Response.json(
 				{ code: "box_not_found", message: "gone" },
 				{ status: 404 },
 			);
 		mount();
+		expect(
+			await screen.findByText("找不到这个 Box，可能已经删除"),
+		).toBeVisible();
+		expect(screen.getByTestId("where")).toHaveTextContent("/boxes/box_1");
+		fireEvent.click(screen.getByRole("button", { name: "回 Boxes" }));
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent(/^\/boxes$/),
 		);
@@ -246,6 +252,46 @@ describe("box 页", () => {
 		expect(items).toEqual([i18n.t("boxes.apps.cancelDeploy")]);
 		// 有 live 的行写出短 sha
 		expect(await row("bug-tracker")).toHaveTextContent("c0ffee1");
+	});
+
+	it("在应用上开线程：不弹确认，直接带着这个应用回到首屏", async () => {
+		uiStore.setState({ homeSeed: null });
+		mount();
+		fireEvent.click(
+			within(await row("bug-tracker")).getByRole("button", {
+				name: i18n.t("boxes.apps.newThread"),
+			}),
+		);
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("手机上开线程在行菜单里带着字，不再是一个单独的加号", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		uiStore.setState({ homeSeed: null });
+		mount();
+		const r = await row("bug-tracker");
+		const name = i18n.t("boxes.apps.newThread");
+		expect(within(r).queryByRole("button", { name })).toBeNull();
+		fireEvent.click(
+			within(r).getByRole("button", {
+				name: i18n.t("boxes.apps.menu", { app: "bug-tracker" }),
+			}),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name }));
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
 	});
 
 	it("两个服务的 app：日志是子菜单，打开的是 <app>--<svc>", async () => {

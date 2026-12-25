@@ -5,7 +5,7 @@ import {
 	groupByProject,
 	groupByState,
 	INBOX_GROUP_KEY,
-	inboxBadgeCount,
+	inboxCounts,
 	inboxItems,
 	inboxStateOf,
 	loadInboxGroupBy,
@@ -129,9 +129,9 @@ describe("收件箱分类", () => {
 		]);
 	});
 
-	it("角标 = 等你处理 + 已完成未读 + 出错（不含运行中与被排除的）+ Bot 卡", () => {
+	it("等你的与新结果各算各的：一件事只在一边，运行中与被排除的不算", () => {
 		expect(
-			inboxBadgeCount(
+			inboxCounts(
 				[
 					th("a", { state: "awaiting_input" }),
 					th("b", { unread: true }),
@@ -144,10 +144,10 @@ describe("收件箱分类", () => {
 				NOW,
 				0,
 			),
-		).toBe(3);
-		expect(
-			inboxBadgeCount([th("a", { state: "awaiting_input" })], NOW, 2),
-		).toBe(3);
+		).toEqual({ you: 1, news: 2 });
+		expect(inboxCounts([th("a", { state: "awaiting_input" })], NOW, 2)).toEqual(
+			{ you: 3, news: 0 },
+		);
 	});
 
 	it("分组方式存 localStorage，非法值回落按状态", () => {

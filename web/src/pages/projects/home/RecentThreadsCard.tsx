@@ -8,7 +8,11 @@ import { Link } from "react-router";
 import type { Project } from "../../../api/client";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Card } from "../../../components/ui/data";
-import { LoadError, Skeleton } from "../../../components/ui/QueryState";
+import {
+	EmptyLine,
+	LoadError,
+	Skeleton,
+} from "../../../components/ui/QueryState";
 import { useProjectThreads } from "../project-threads";
 import { NewThreadButton } from "./HeaderActions";
 import { ProjectThreadRow } from "./ProjectThreadRow";
@@ -60,7 +64,7 @@ export function RecentThreadsCard({
 					)
 				) : (
 					<div className="flex flex-col items-start gap-2 py-1">
-						<p className="text-faint text-sm">{t("projectHome.noThreads")}</p>
+						<EmptyLine>{t("projectHome.noThreads")}</EmptyLine>
 						<NewThreadButton project={project} labeled />
 					</div>
 				)}

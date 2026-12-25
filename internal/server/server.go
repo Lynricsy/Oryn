@@ -517,7 +517,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M13：agent-config 写入后防抖下发到运行中的 orb，再按变化让会话 reload_plugins 或标为需重启
 	if err := s.Orbs.EnableOmpApply(orbs.OmpApplyConfig{
 		Home: s.Home, Projects: s.ProjectHomes, Dir: filepath.Join(cfg.DataDir, "omp-home-applied"),
-		SSHState: s.SSH.LayerState,
+		SSHState: s.SSH.LayerState, Builtins: s.modelBuiltins,
 	}); err != nil {
 		return err
 	}
@@ -677,6 +677,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
+	s.Coord.SetOwnerNotices(s.Notify)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {

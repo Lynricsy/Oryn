@@ -43,6 +43,8 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { useModelGate } from "../../api/setup-needs";
+import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import {
@@ -172,6 +174,7 @@ import {
 } from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
+import { NoModelBar } from "../SetupNeeds";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
 import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
 import { useThreadProject } from "../thread/ThreadHeader";
@@ -287,6 +290,10 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	/** agent 正在提问：直接打字就是回答（插话会结束提问，见 docs/protocol.md） */
+	const asking = useThread(threadId, (s) =>
+		s.pendingUi.some((r) => r.method === "form"),
+	);
 	const stopping = useStopping(threadId);
 	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
 	const continuesSoon = useContinuesSoon(threadId) && !busy;
@@ -314,6 +321,18 @@ export const Composer = memo(function Composer({
 	const setText = (next: string) => rewrite({ text: next });
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
+	// 连接恢复后，「没有连上」的红字随之去掉
+	useEffect(() => {
+		const clear = () => {
+			if (isConnectionError(getComposerDraft(threadId).error))
+				patchComposerDraft(threadId, { error: null });
+		};
+		// 离开这条线程期间恢复的
+		if (connectionStore.getState().status === "open") clear();
+		return connectionStore.subscribe((now, before) => {
+			if (now.status === "open" && before.status !== "open") clear();
+		});
+	}, [threadId]);
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
 	const artifactSelection = useComposerDraft(
 		threadId,
@@ -470,6 +489,7 @@ export const Composer = memo(function Composer({
 	const ghostHintId = useId();
 	// 常用语与习惯（M47）：「显示常用语」「学习」关着时服务端给空列表
 	const qc = useQueryClient();
+	const modelGate = useModelGate();
 	const suggestions = useComposerSuggestions(threadId, !disabled).data;
 	const learning = useComposerSettings().data?.learning ?? true;
 	const phrases = suggestions?.phrases ?? NO_TEXTS;
@@ -794,6 +814,7 @@ export const Composer = memo(function Composer({
 
 	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
 	const removeAttachment = (key: string) => {
+		if (error) setError(null);
 		tok.dropAttachmentTokens([key]);
 		discardAttachment(key);
 	};
@@ -1239,6 +1260,8 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
+	/** 这次提交刚重新核对过模型清单，不再核对。 */
+	const modelChecked = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
@@ -1411,6 +1434,38 @@ export const Composer = memo(function Composer({
 		) {
 			if (asText.kind !== "empty" || att.hasFiles) setBlocked(mode);
 			return;
+		}
+		// 一个模型都没有：不发送，内容留在输入框（斜杠命令、bash 等不一定用模型，照常交出去）
+		if (
+			!modelChecked.current &&
+			!modelGate.known() &&
+			(asText.kind === "text" ||
+				asText.kind === "queue" ||
+				(asText.kind === "empty" && att.hasFiles))
+		) {
+			recording.current = true;
+			const lacks = await modelGate.stillLacks();
+			recording.current = false;
+			if (lacks) {
+				setError(new Error(t("setup.needModel")));
+				return;
+			}
+			flushSync(() => undefined);
+			// 核对期间改过内容：留给主人自己再按一次，不替他把后写的发出去
+			const now = draftRef.current;
+			if (
+				now.text !== sent.text ||
+				now.items !== sent.items ||
+				now.quote !== sent.quote ||
+				now.artifactSelection !== sent.artifactSelection
+			)
+				return;
+			modelChecked.current = true;
+			try {
+				return await submitRef.current(mode);
+			} finally {
+				modelChecked.current = false;
+			}
 		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
 		if (
@@ -2011,11 +2066,17 @@ export const Composer = memo(function Composer({
 					ghost && text === ""
 						? ""
 						: busy
-							? t("composer.placeholderBusy")
+							? t(
+									asking
+										? "composer.placeholderAsk"
+										: "composer.placeholderBusy",
+								)
 							: t("composer.placeholder")
 				}
 				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
 				onChange={(e) => {
+					// 红字说的是改之前的内容，改了就不再成立
+					if (error) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(e.target.value, (e.nativeEvent as InputEvent).isComposing);
 					setCaret(e.target.selectionStart);
@@ -2100,6 +2161,7 @@ export const Composer = memo(function Composer({
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
 			<WaitingBar threadId={threadId} />
+			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip

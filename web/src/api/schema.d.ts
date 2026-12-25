@@ -21,6 +21,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 登录页与初始化页要知道的状态
+         * @description 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+         */
+        get: operations["getAuthState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup/begin": {
         parameters: {
             query?: never;
@@ -11565,11 +11585,24 @@ export interface components {
          * @enum {string}
          */
         ProviderDriver: "docker" | "dispatch" | "process" | "firecracker" | "runner";
+        AuthState: {
+            /** @description 已经有所有者 */
+            initialized: boolean;
+            /**
+             * @description 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+             * @enum {string}
+             */
+            session: "none" | "web" | "recovery";
+            /** @description 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出 */
+            setupCommand?: string;
+        };
         AuthSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
             /** @description Passkey 显示名 */
             name?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         WebAuthnCeremony: {
             /** @description 本次仪式的服务端会话句柄，finish 时回传 */
@@ -11678,6 +11711,8 @@ export interface components {
         PasswordSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         TotpEnrollment: {
             /** @description 本次登记的句柄（5 分钟有效），finish 时回传 */
@@ -14299,7 +14334,7 @@ export interface components {
              * @description 最近一次生成 .env 的时间（Unix 秒）
              */
             keysGeneratedAt?: number;
-            /** @description 记忆的输出语言（固定为简体中文，只读） */
+            /** @description 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 */
             outputLanguage: string;
         };
         MemorySettingsUpdate: {
@@ -17455,7 +17490,7 @@ export interface components {
              *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
              *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
              *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
              *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
              *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}
@@ -18906,12 +18941,19 @@ export interface components {
             icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
+            notifyLevel: components["schemas"]["SpaceNotifyLevel"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+         *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+         * @enum {string}
+         */
+        SpaceNotifyLevel: "all" | "important" | "off";
         SpaceCreate: {
             name: string;
             goal?: string;
@@ -18927,6 +18969,7 @@ export interface components {
             icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
+            notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
             archived?: boolean;
         };
         SpaceList: {
@@ -20593,6 +20636,8 @@ export interface components {
             body: string;
             /** @description 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`） */
             url: string;
+            /** @description 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条） */
+            questionIds?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             readAt?: components["schemas"]["TimestampMs"];
             /** @description 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失 */
@@ -20666,6 +20711,8 @@ export interface components {
         NotificationQuickAnswer: {
             /** @description 完整问题（保留多行；confirm 附上说明） */
             question: string;
+            /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
+            markdown?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -24149,6 +24196,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
                 };
             };
             default: components["responses"]["Error"];

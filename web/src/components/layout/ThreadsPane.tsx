@@ -25,25 +25,18 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useMatch } from "react-router";
-import { useAttention } from "../../api/attention-queries";
 import type { Schemas, Thread, ThreadState } from "../../api/client";
 import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
-import { botCards } from "../../lib/attention";
 import { workThreadPath } from "../../lib/bots";
-import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
-import {
-	activityOf,
-	inboxBadgeCount,
-	promptedAt,
-	waitingInputOf,
-} from "../../lib/inbox";
+import { activityOf, promptedAt, waitingInputOf } from "../../lib/inbox";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
+import { threadFailureText } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { realtime } from "../../realtime/socket";
@@ -52,20 +45,21 @@ import {
 	preloadSubagentPage,
 	preloadThreadPage,
 } from "../../routes/preload";
-import { patchThread } from "../../state/actions";
+import { archiveThreads } from "../../state/archive";
 import { useNotifications } from "../../state/notifications";
 import { openShellDialog } from "../../state/shell-dialog";
-import { TAIL_ENTRIES } from "../../state/stores";
+import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
 import { threadRowGroups } from "../thread/thread-row-menu";
-
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
+import { useInboxCounts } from "./inbox-counts";
 import {
 	CardGlyph,
 	CountPill,
@@ -386,6 +380,8 @@ export const ThreadRow = memo(function ThreadRow({
 	const title = card.text || t("thread.untitled");
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
+	const failure =
+		thread.state === "error" ? threadFailureText(t, thread.error) : "";
 	const waiting = thread.state === "awaiting_input";
 	// 在等你回答什么：这次等待的未解决 input 通知（与收件箱行同源；通知 store 只有最近 50 条，取不到只显示已等多久）
 	const input = useNotifications((s) =>
@@ -489,6 +485,15 @@ export const ThreadRow = memo(function ThreadRow({
 						data-activity={activity}
 						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
 					/>
+				)}
+				{failure && (
+					<span
+						data-failure=""
+						title={thread.error?.reason || failure}
+						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
+					>
+						{failure}
+					</span>
 				)}
 				{waiting && (
 					<span
@@ -653,6 +658,11 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const archived = useArchivedThreads(open);
+	const live = useIndex((s) => s.threads);
+	// 列表取回之后又移出归档的（撤销、接着聊）不再列在这里
+	const rows = archived.data?.threads.filter(
+		(th) => (live[th.id] ?? th).archivedAt,
+	);
 	return (
 		<Group
 			fold
@@ -663,11 +673,11 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 		>
 			<PaneLoadError query={archived} />
 			{open &&
-				archived.data?.threads.map((th) => (
-					<ThreadRow key={th.id} thread={th} now={now} />
-				))}
-			{archived.data?.threads.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				rows?.map((th) => <ThreadRow key={th.id} thread={th} now={now} />)}
+			{rows?.length === 0 && (
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -873,7 +883,6 @@ function SpacesGroup({
 				<IconButton
 					icon="plus"
 					box="xs"
-					size={13}
 					label={t("space.new")}
 					onClick={() => openShellDialog({ kind: "newSpace" })}
 				/>
@@ -1037,35 +1046,42 @@ const SpaceRow = memo(function SpaceRow({
 });
 
 /**
- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：角标 = 等你处理 + 已完成未读 + 出错的线程数 + 「Bot 等你的」卡数（M48）；
- * 计数是中性信息，用描边计数签，不用强调色。
+ * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：侧栏里唯一写数字的待办，分「等你的」与「新结果」（已完成未读、出错），
+ * 一件事只算在一边（见 `useInboxCounts`）。
  */
-function InboxEntry({
-	threads,
-	now,
-}: {
-	threads: Thread[];
-	now: number;
-}): ReactNode {
+function InboxEntry(): ReactNode {
 	const { t } = useTranslation();
-	const attention = useAttention();
-	const cards =
-		botCards(attention.data?.waiting ?? []).length + useOwnerQuestions().length;
-	const count = useMemo(
-		() => inboxBadgeCount(threads, now, cards),
-		[threads, now, cards],
-	);
+	const { you, news } = useInboxCounts();
 	return (
 		<NavLink
 			to="/inbox"
 			data-testid="inbox-entry"
-			aria-label={count ? t("inbox.entryLabel", { count }) : undefined}
+			aria-label={
+				you + news > 0
+					? [
+							t("inbox.title"),
+							you > 0 && t("inbox.waiting", { count: you }),
+							news > 0 && t("inbox.news", { count: news }),
+						]
+							.filter(Boolean)
+							.join(t("inbox.entryJoin"))
+					: undefined
+			}
 			onClick={closeOnCompact}
 			className={NAV_ROW}
 		>
 			<Icon name="tray" size={14} aria-hidden className="shrink-0 text-muted" />
 			<span className="min-w-0 flex-1 truncate">{t("inbox.title")}</span>
-			{count > 0 && <CountPill n={count} />}
+			{you > 0 && (
+				<span className="shrink-0 font-medium text-2xs text-accent-ink tabular-nums">
+					{t("inbox.waiting", { count: you })}
+				</span>
+			)}
+			{news > 0 && (
+				<span className="shrink-0 font-normal text-2xs text-muted tabular-nums">
+					{t("inbox.news", { count: news })}
+				</span>
+			)}
 		</NavLink>
 	);
 }
@@ -1164,7 +1180,7 @@ const ThreadList = memo(function ThreadList({
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
-				<InboxEntry threads={threadValues} now={now} />
+				<InboxEntry />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
 				{groups.needsYou.length > 0 && (
@@ -1192,9 +1208,9 @@ const ThreadList = memo(function ThreadList({
 				<PaneLoadError query={spacesQuery} />
 				<PaneLoadError query={projects} />
 				{empty && (
-					<p className="px-3 py-4 text-faint text-sm">
-						{t("sidebar.noThreads")}
-					</p>
+					<div className="px-3">
+						<EmptyLine>{t("sidebar.noThreads")}</EmptyLine>
+					</div>
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>
@@ -1242,19 +1258,12 @@ const ThreadList = memo(function ThreadList({
 								<button
 									type="button"
 									className="shrink-0 rounded-sm px-1.5 py-0.5 text-2xs text-faint hover:bg-[var(--sb-hover)] hover:text-fg"
-									onClick={async () => {
-										if (
-											!(await confirmAction({
-												title: t("sidebar.archiveAllConfirm", {
-													count: groups.inactive.length,
-												}),
-												action: t("common.archive"),
-											}))
+									onClick={() =>
+										void archiveThreads(
+											t,
+											groups.inactive.map((th) => th.id),
 										)
-											return;
-										for (const th of groups.inactive)
-											void patchThread(th.id, { archived: true });
-									}}
+									}
 								>
 									{t("sidebar.archiveAll")}
 								</button>

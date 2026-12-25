@@ -4,6 +4,7 @@
  * expanded 三栏不变；折叠屏双段视口左段转录、右段面板常驻；compact 下输入坞托盘底角与屏幕圆角同心，往上翻历史时收成胶囊。
  * 转录、输入坞各节、页头与面板内容换成桩，只看页面自己的布局；标签条与视图菜单用真的。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -52,6 +53,7 @@ import {
 	TAIL_ENTRIES,
 	type ThreadMessage,
 } from "../state/stores";
+import { toastsStore } from "../state/toasts";
 import { activeBranch } from "../state/transcript";
 import { uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
@@ -346,6 +348,20 @@ describe("线程动作", () => {
 			runAction("archive");
 		});
 		expect(screen.getByTestId("archive-dialog")).toHaveTextContent("/work/tp");
+	});
+
+	it("看着已归档的线程时它被移出归档：提示一句；本来没归档的不提示", () => {
+		toastsStore.setState({ toasts: [] });
+		const store = getThreadStore(ID);
+		store.setState({ thread: { ...thread, archivedAt: 2 } });
+		renderPage(700);
+		expect(toastsStore.getState().toasts).toEqual([]);
+		act(() => store.setState({ thread }));
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+			expect.stringContaining("已移出归档"),
+		]);
+		act(() => store.setState({ thread: { ...thread, title: "改名" } }));
+		expect(toastsStore.getState().toasts).toHaveLength(1);
 	});
 
 	it.each(["只读", "协调"] as const)("%s对话不接受工作线程动作", (kind) => {

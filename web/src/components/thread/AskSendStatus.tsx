@@ -82,7 +82,9 @@ export function AskSendStatus({
 							<Button
 								size="sm"
 								icon="refresh"
-								onClick={() => void sendAskAnswer(threadId, send.response)}
+								onClick={() =>
+									void sendAskAnswer(threadId, send.response, send.declined)
+								}
 							>
 								{t("actionError.retry")}
 							</Button>

@@ -40,11 +40,13 @@ import {
 	queryTerms,
 	type TextRange,
 } from "../../lib/palette-match";
+import { plainSnippet } from "../../lib/plain-snippet";
 import { SETTINGS_ROWS, settingsRowPath } from "../../lib/settings-index";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
+import { useBreakpoint } from "../../lib/viewport";
 import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
@@ -55,7 +57,7 @@ import { revealWhenReady } from "../transcript/reveal";
 import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette, paletteStore } from "./palette-state";
 
@@ -161,6 +163,7 @@ function rank(
 
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
+	const bp = useBreakpoint();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -470,6 +473,7 @@ export function CommandPalette(): ReactNode {
 				if (h.archived) tags.push(t("palette.archived"));
 				if (h.copies > 1)
 					tags.push(t("palette.forks", { count: h.copies - 1 }));
+				const snippet = plainSnippet(h.snippet, h.highlights);
 				return {
 					kind: "item",
 					key: `content:${h.threadId}:${h.entryId}`,
@@ -481,8 +485,8 @@ export function CommandPalette(): ReactNode {
 						/>
 					),
 					label: title,
-					detail: h.snippet,
-					detailRanges: h.highlights,
+					detail: snippet.text,
+					detailRanges: snippet.ranges,
 					multiline: true,
 					tags,
 					meta: h.ts > 0 ? formatRelative(h.ts) : undefined,
@@ -691,7 +695,9 @@ export function CommandPalette(): ReactNode {
 	return (
 		<PaletteFrame
 			title={t("palette.title")}
-			placeholder={t("palette.placeholder")}
+			placeholder={t(
+				bp === "compact" ? "palette.placeholderShort" : "palette.placeholder",
+			)}
 			query={q}
 			maxLength={200}
 			onQuery={(v) => {
@@ -725,9 +731,9 @@ export function CommandPalette(): ReactNode {
 				</div>
 			)}
 			{groups.length === 0 && !listsFailed && (
-				<p className="px-2.5 py-6 text-center text-faint text-sm">
-					{t("palette.empty")}
-				</p>
+				<div className="px-2.5">
+					<EmptyLine>{t("palette.empty")}</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => (
 				// biome-ignore lint/a11y/useSemanticElements: listbox 里的选项分组（WAI-ARIA group），不是表单的 fieldset

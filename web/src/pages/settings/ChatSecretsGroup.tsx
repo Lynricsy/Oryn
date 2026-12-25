@@ -12,6 +12,7 @@ import {
 	deleteChatSecret,
 	useChatSecrets,
 } from "../../api/chat-secret-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Card, ListRow } from "../../components/ui/data";
@@ -111,7 +112,7 @@ export function ChatSecretsGroup(): ReactNode {
 			<LoadError query={query} />
 			<ErrorText error={error} />
 			{secrets?.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("chatSecrets.empty")}</p>
+				<EmptyPanel>{t("chatSecrets.empty")}</EmptyPanel>
 			)}
 			{secrets && secrets.length > 0 && (
 				<GroupList>

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { parseDelimited } from "../../../lib/csv";
 import { extOf } from "../../../lib/preview-kind";
 import { formatRowsQuote } from "../../../lib/table-view";
+import { EmptyState } from "../../ui/primitives";
 import TablePreview from "./TablePreview";
 
 /** 表格视图最多显示的行数（CSV 与电子表格共用）。 */
@@ -51,13 +52,14 @@ export default function CsvPreview({
 	);
 	if (table.rows.length === 0)
 		return (
-			<p className="p-3 text-faint text-sm">
-				{t(
+			<EmptyState
+				icon="table"
+				title={t(
 					table.truncated
 						? "files.preview.table.noCompleteRow"
 						: "files.preview.table.empty",
 				)}
-			</p>
+			/>
 		);
 	return (
 		<TablePreview

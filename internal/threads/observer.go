@@ -75,7 +75,7 @@ type StateEvent struct {
 	// Quiet 为真表示离开 working 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或这是主线（M41：只经 tell_owner 说话）。
 	// 不置未读、不发完成通知（State == error 时恒假）。
 	Quiet bool
-	// Auto 为真表示这段活动里下发的消息全是自动化投递（没有主人亲自发的消息）。
+	// Auto 为真表示这段活动里下发的消息全是自动化投递（没有主人亲自发的消息，也没有主人在提问卡上的回答）。
 	Auto bool
 	// CardsOnly 为真表示 State == awaiting_input 只因控制面确认卡（cfm_：M19 确认卡、M42 守门人卡）：它们不阻塞 agent，
 	// agent 已不在回合里。由 working 转入这样的 awaiting_input 与转入 idle 一样是回合结束（见 Settled）。
@@ -233,6 +233,7 @@ func (s *Service) resetLiveLocked(t *thread) {
 		ids = append(ids, PlanRequestID)
 	}
 	t.live.ProcessEnded()
+	t.cutIns = nil // 排队区随进程消失
 	if s.syncSubagentsLocked(t) {
 		s.publish(s.ctx, t.id)
 	}

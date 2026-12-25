@@ -22,7 +22,10 @@ import {
 	useRefreshAntigravityQuota,
 	useSignOutAntigravity,
 } from "../../api/antigravity-queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Callout, Meter, type Tone } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
@@ -36,7 +39,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -648,11 +651,7 @@ function ModelsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 			}
 		>
 			{status.models.length === 0 ? (
-				<GroupPanel>
-					<p className="text-[13px] text-muted">
-						{t("antigravity.models.empty")}
-					</p>
-				</GroupPanel>
+				<EmptyPanel>{t("antigravity.models.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{status.models.map((m) => (
@@ -725,7 +724,7 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 			data-draft-kept=""
 		>
 			{draft.length === 0 && (
-				<p className="text-[13px] text-muted">{t("antigravity.rules.none")}</p>
+				<EmptyLine>{t("antigravity.rules.none")}</EmptyLine>
 			)}
 			{draft.map((r, i) => (
 				<div

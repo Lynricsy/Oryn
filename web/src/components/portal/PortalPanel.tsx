@@ -146,7 +146,6 @@ function PortalView({
 				<IconButton
 					icon="back"
 					box="sm"
-					size={15}
 					label={t("portal.back")}
 					disabled={hist.index === 0}
 					onClick={() => moveTo({ ...hist, index: hist.index - 1 })}
@@ -154,7 +153,6 @@ function PortalView({
 				<IconButton
 					icon="forward"
 					box="sm"
-					size={15}
 					label={t("portal.forward")}
 					disabled={hist.index >= hist.stops.length - 1}
 					onClick={() => moveTo({ ...hist, index: hist.index + 1 })}
@@ -162,7 +160,6 @@ function PortalView({
 				<IconButton
 					icon="refresh"
 					box="sm"
-					size={15}
 					label={t("portal.reload")}
 					onClick={() => setNonce((n) => n + 1)}
 				/>
@@ -229,7 +226,6 @@ function PortalView({
 							<IconButton
 								icon="link"
 								box="sm"
-								size={15}
 								label={t("portal.links")}
 								{...p}
 							/>
@@ -245,7 +241,6 @@ function PortalView({
 				<IconButton
 					icon="external"
 					box="sm"
-					size={15}
 					label={t("portal.openNew")}
 					onClick={() =>
 						window.open(

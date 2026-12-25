@@ -80,8 +80,10 @@ func TestConfigAppliedRunnerProjectLayer(t *testing.T) {
 	ra, rb := f.threadIn(runner, "prj_a"), f.threadIn(runner, "prj_b")
 	orbA := f.orbIn("prj_a")
 	oa := f.threadIn(orbA, "prj_a")
+	leaf := "e1" // 都已经有过对话
 	for _, th := range []*thread{ra, rb, oa} {
 		attach(th, fakeAgent(8), apigen.AgentStatusReady)
+		th.leaf = &leaf
 	}
 
 	f.s.ConfigApplied(f.ctx, orbs.ApplyReport{ProjectID: "prj_a", Orbs: []orbs.OrbApply{{OrbID: orbA, OK: true}}, Changed: []string{"ssh.json"}})

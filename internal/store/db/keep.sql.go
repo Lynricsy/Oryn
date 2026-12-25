@@ -140,6 +140,20 @@ func (q *Queries) FindKeptFile(ctx context.Context, arg FindKeptFileParams) (Kep
 	return i, err
 }
 
+const firstUserMessage = `-- name: FirstUserMessage :one
+SELECT payload FROM entries
+WHERE thread_id = ?1 AND type = 'message' AND instr(file, '/') = 0 AND json_extract(payload, '$.message.role') = 'user'
+ORDER BY seq LIMIT 1
+`
+
+// The latest message a person or another agent sent to a thread's main session.
+func (q *Queries) FirstUserMessage(ctx context.Context, threadID string) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, firstUserMessage, threadID)
+	var payload []byte
+	err := row.Scan(&payload)
+	return payload, err
+}
+
 const getKeptBlob = `-- name: GetKeptBlob :one
 SELECT id, size, sealed FROM kept_blobs WHERE id = ?1
 `
@@ -263,7 +277,6 @@ type LastUserMessageRow struct {
 	Payload []byte `json:"payload"`
 }
 
-// The latest message a person or another agent sent to a thread's main session.
 func (q *Queries) LastUserMessage(ctx context.Context, threadID string) (LastUserMessageRow, error) {
 	row := q.db.QueryRowContext(ctx, lastUserMessage, threadID)
 	var i LastUserMessageRow

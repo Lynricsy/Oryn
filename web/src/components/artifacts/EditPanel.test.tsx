@@ -116,7 +116,7 @@ describe("EditPanel", () => {
 		);
 		rerender(<EditPanel {...props} block="deleted" />);
 		expect(screen.getByTestId("edit-blocked").textContent).toBe(
-			"恢复这个 artifact 后才能编辑",
+			"恢复这个 Artifact 后才能编辑",
 		);
 		rerender(
 			<EditPanel {...props} block={null} selection={sel({ src: null })} />,

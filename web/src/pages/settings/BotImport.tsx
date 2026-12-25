@@ -43,6 +43,7 @@ import {
 	tabClass,
 } from "../../components/ui/primitives";
 import {
+	EmptyLine,
 	LoadError,
 	QueryState,
 	Skeleton,
@@ -262,9 +263,11 @@ function TemplateCards({
 				/>
 			)}
 			{groups.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("botImport.templates.noMatch", { query: query.trim() })}
-				</p>
+				<div className="px-1.5">
+					<EmptyLine>
+						{t("botImport.templates.noMatch", { query: query.trim() })}
+					</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => {
 				const label = t(`botImport.templates.category.${g.category}`);

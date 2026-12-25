@@ -26,7 +26,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 
 type OrbService = Schemas["OrbService"];
@@ -101,7 +101,6 @@ export function ServiceLogDialog({
 				<IconButton
 					icon="refresh"
 					box="xs"
-					size={13}
 					label={t("services.logRefresh")}
 					busy={log.isFetching}
 					onClick={() => void log.refetch()}
@@ -126,7 +125,7 @@ export function ServiceLogDialog({
 			) : log.error ? (
 				<LoadError query={log} />
 			) : (
-				<p className="text-faint text-sm">{t("services.logEmpty")}</p>
+				<EmptyLine>{t("services.logEmpty")}</EmptyLine>
 			)}
 			{/* 有旧日志时后台轮询失败（orb 冻结等）只补一行提示，不清掉已有内容 */}
 			{log.data && log.error && (
@@ -188,7 +187,6 @@ function ServiceRow({
 						<IconButton
 							icon="stop"
 							box="xs"
-							size={12}
 							label={t("services.stop", { name: s.name })}
 							disabled={off}
 							onClick={() => onAction("stop")}
@@ -197,7 +195,6 @@ function ServiceRow({
 						<IconButton
 							icon="play"
 							box="xs"
-							size={13}
 							label={t("services.start", { name: s.name })}
 							disabled={off}
 							onClick={() => onAction("start")}
@@ -206,7 +203,6 @@ function ServiceRow({
 					<IconButton
 						icon="restart"
 						box="xs"
-						size={13}
 						label={t("services.restart", { name: s.name })}
 						disabled={off}
 						onClick={() => onAction("restart")}
@@ -214,7 +210,6 @@ function ServiceRow({
 					<IconButton
 						icon="fileText"
 						box="xs"
-						size={13}
 						label={t("services.log", { name: s.name })}
 						disabled={!ready}
 						onClick={onLog}
@@ -223,7 +218,6 @@ function ServiceRow({
 						<IconButton
 							icon="globe"
 							box="xs"
-							size={13}
 							label={t("services.open", { name: s.name })}
 							onClick={() => {
 								const ui = uiStore.getState();

@@ -8,7 +8,11 @@ import { Link } from "react-router";
 import { useProjects } from "../../../../api/queries";
 import { useSshAudit, useSshHosts } from "../../../../api/ssh-queries";
 import { Button, Select } from "../../../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
+import {
+	EmptyLine,
+	LoadError,
+	Skeleton,
+} from "../../../../components/ui/QueryState";
 import { Group, GroupPanel } from "../../../../components/ui/workbench";
 import { formatDateTime, formatDuration } from "../../../../lib/format";
 
@@ -46,7 +50,7 @@ export function AuditCard(): ReactNode {
 				{audit.isPending && <Skeleton variant="text" count={5} />}
 				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
-					<p className="text-faint text-xs">{t("sshPage.audit.empty")}</p>
+					<EmptyLine>{t("sshPage.audit.empty")}</EmptyLine>
 				)}
 				{entries.length > 0 && (
 					<div className="-mx-1 overflow-x-auto">

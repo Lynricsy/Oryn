@@ -357,6 +357,8 @@ export function useThreadActions(threadId: string): {
 	};
 	const { archive, dialog: archiveDialog } = useArchiveThread();
 	const forgetMemory = useForgetMemoryThread();
+	const title =
+		parseTitleCard(thread?.title ?? "").text || t("thread.untitled");
 	const items: MenuItem[] = [
 		{
 			key: "pin",
@@ -438,7 +440,7 @@ export function useThreadActions(threadId: string): {
 		},
 		{
 			key: "color",
-			icon: "target",
+			icon: "palette",
 			label: t("thread.color"),
 			children: [
 				...THREAD_COLORS.map((c) => ({
@@ -546,12 +548,12 @@ export function useThreadActions(threadId: string): {
 		},
 		{
 			key: "forgetMemory",
-			icon: "memory",
+			icon: "brain",
 			label: t("memoryPage.browse.forget"),
 			onSelect: async () => {
 				if (
 					!(await confirmAction({
-						title: t("memoryPage.browse.forgetTitle"),
+						title: t("memoryPage.browse.forgetTitle", { title }),
 						body: t("memoryPage.browse.forgetBody"),
 						action: t("memoryPage.browse.forget"),
 						danger: true,
@@ -577,7 +579,7 @@ export function useThreadActions(threadId: string): {
 			onSelect: async () => {
 				if (
 					!(await confirmAction({
-						title: t("thread.deleteConfirm"),
+						title: t("thread.deleteConfirm", { title }),
 						body: t(
 							threadOrbNow(threadId)?.missing
 								? "thread.deleteConfirmBodyMissing"
@@ -589,8 +591,11 @@ export function useThreadActions(threadId: string): {
 				)
 					return;
 				act(async () => {
+					const from = location.pathname;
 					await deleteThread(threadId);
-					navigate(threadHomePath(thread));
+					// 等的时候去了别处：不带走，只说一声
+					if (location.pathname === from) navigate(threadHomePath(thread));
+					else showToast({ text: t("thread.deleted", { title }) });
 				})();
 			},
 		},
@@ -934,14 +939,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					<Menu
 						items={menu}
 						trigger={(p) => (
-							<button
-								type="button"
-								aria-label={t("thread.moreActions")}
-								className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-								{...p}
-							>
-								<Icon name="more" size={16} />
-							</button>
+							<IconButton icon="more" label={t("thread.moreActions")} {...p} />
 						)}
 					/>
 				</>

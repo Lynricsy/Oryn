@@ -198,7 +198,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now orynd
 journalctl -u orynd | grep 'setup#token='
 ```
 
-首次启动没有所有者时，日志里打印 `https://oryn.example.com/setup#token=ost_…`（令牌在 URL 片段里，不会进入反代访问日志）。浏览器打开它注册 Passkey，或者改用「密码 + 验证器」（密码加 Google Authenticator、1Password 等 App 上的 6 位 TOTP 验证码，两者缺一不可），并妥善保存显示一次的 10 个恢复码。链接丢失时运行 `sudo -u oryn orynd --config /etc/oryn/orynd.yaml setup-token` 重新生成。之后可在「设置 → 账户」里重新生成恢复码、管理 Passkey（新增、改名、删除）、设置 / 重设 / 关闭密码登录；这些操作之前要先验证一次（Passkey，或密码 + 验证码），Passkey 要在浏览器里操作（桌面端和移动端的内嵌页面用不了 Passkey，可以用密码 + 验证码）。Passkey 与密码登录至少保留一种：没有密码登录时不能删最后一把 Passkey，没有 Passkey 时不能关闭密码登录。密码登录相关端点不做限流。
+首次启动没有所有者时，日志里打印 `https://oryn.example.com/setup#token=ost_…`（令牌在 URL 片段里，不会进入反代访问日志）。浏览器打开它注册 Passkey，或者改用「密码 + 验证器」（密码加 Google Authenticator、1Password 等 App 上的 6 位 TOTP 验证码，两者缺一不可），并妥善保存显示一次的 10 个恢复码。链接丢失时运行 `sudo -u oryn orynd --config /etc/oryn/orynd.yaml setup-token` 重新生成；还没初始化时登录页也会显示这条命令（按 orynd 实际的启动方式拼好）。之后可在「设置 → 账户」里重新生成恢复码、管理 Passkey（新增、改名、删除）、设置 / 重设 / 关闭密码登录；这些操作之前要先验证一次（Passkey，或密码 + 验证码），Passkey 要在浏览器里操作（桌面端和移动端的内嵌页面用不了 Passkey，可以用密码 + 验证码）。Passkey 与密码登录至少保留一种：没有密码登录时不能删最后一把 Passkey，没有 Passkey 时不能关闭密码登录。密码登录相关端点不做限流。
 
 桌面 App（Windows / macOS / Linux）连接的就是这个 `public_url`，安装、配对与发版见 [desktop.md](desktop.md)。App 要求服务器走 HTTPS：会话 Cookie 带 `Secure`，Linux 上的 WebKitGTK 连 `http://localhost` 也不接受，本机试用时用 `dev/tlsproxy` 在 orynd 前面加一层 TLS。
 
@@ -1261,7 +1261,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 
 全自动线程的身份按以下规则决定（Q6）：
 
-- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「GitHub trigger skipped」）。
+- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它，否则回退到我的账号，并在首条提示词末尾追加一行 `[Oryn: the Agent GitHub account is unavailable, so this automated thread uses the owner's GitHub account instead.]`。设置为 `user` 时一律用我的账号。
 - **定时的入站 Webhook（M31）**：Webhook 触发的运行同样只用 Agent 账号。Agent 账号不可用时这次运行失败（`error = github_agent_required`），不回退到我的账号；同一定时按时与手动触发的运行仍按上一条的规则。
 - 断开 Agent 账号**不会**把设置改回 `user`，Agent 账号未连接时也可以选 `agent`。`mention` 规则只能在 Agent 账号已连接时创建（否则 409 `github_agent_required`）。
@@ -1423,7 +1423,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **从旧版 `.env` 迁移**：旧版按模型协议写各用途的 `*_LLM_PROVIDER`（anthropic / gemini），还可能有 `GOOGLE_GEMINI_BASE_URL`。升级后管理页会提示「需要重启 Hindsight」并给出要替换的几行（统一改成 openai），旧的 `GOOGLE_GEMINI_BASE_URL` 删掉。改完执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`，再点「我已重启」。在此之前，gemini 协议的用途请求会返回 409；anthropic 协议的用途照常可用。
 - 重排是可选的：管理页没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`（Hindsight 自带，只按 RRF 分融合排序，不调用模型），配了才走 Cohere 兼容中转；cohere 的三行总是写出，rrf 下被忽略。之后添加或删除重排接口时，管理页同样给出要改的那一行（切到 cohere 时连同三行 cohere 配置），重启 Hindsight 后点「我已重启」。
 - 「我已重启」会把所有待部署的变化（旧版用途改成 openai、重排模式）一起确认。所以两者同时待部署时，模型卡和接口卡给出的是同一份完整片段，按其中任何一份改完 `.env` 再确认都可以。
-- 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言固定为简体中文。
+- 中文检索依赖 pgroonga（`HINDSIGHT_API_TEXT_SEARCH_EXTENSION=pgroonga`）。输出语言取生成 `.env` 时的全局语言（简体中文或英文），改了语言要重新生成；已有的记忆不翻译。
 - `.env` 固定写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`。中转按请求换真实模型，显式缓存对象无法跨请求复用，开着只会让每次调用先建缓存失败、再退回普通调用；上游的隐式缓存不受影响（生产实测 retain、consolidation、reflect 的部分调用仍有 `cached_tokens`）。旧 `.env` 没有这一行时手动补上，再执行 `docker compose -f deploy/hindsight/compose.yaml up -d api`。
 - `.env` 固定写 `HINDSIGHT_API_REFLECT_LLM_TIMEOUT=120`。Hindsight 默认给 reflect 的单次 LLM 调用只有 30s，主人记忆的主题整理带四五万 token 上下文，收尾调用常超过 30s，重试四次后被 300s 的整体时限截断，整理以 `Reflect operation timed out` 失败。旧 `.env` 没有这一行时同样手动补上并重启 `api`。
 - `.env` 固定写 `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS=384000`（记忆所用 DeepSeek V4.1 Flash 的最大输出）。不写时 Hindsight 给 reflect 循环每一轮的输出只留 1024 token，推理模型的思考也算在里面，约一成调用在写出工具调用之前就被截断（`OutputTooLongError`），心智模型随之暂停自动刷新。1.2.1 会把这个值再压回 1024，所以 Hindsight 至少要 1.2.2。这只是 Hindsight 发出的请求上限：Core 网关转发时取它、所选模型的 `maxTokens` 与协议上限三者的最小值（OpenAI 兼容路由默认 64000，只有 KDL 设了 `clamp-output-to-model-max` 的模型才放到模型上限），所以经 OpenCode Go 调 DeepSeek V4.1 Flash 时实际上限预计是 64000；换成上限更小的模型也不会被拒绝。旧 `.env` 没有这一行时手动补上并重启 `api`；因此暂停的心智模型要在重启后手动刷新一次（`POST /v1/default/banks/<bank>/mental-models/<id>/refresh`）才会恢复自动刷新。

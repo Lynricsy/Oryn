@@ -89,6 +89,8 @@ type Service struct {
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}
 	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。
+	// missionLang 是本进程最近一次写进 bank `oryn` 的 mission 的语言（见 probe）。
+	missionLang  atomic.Value
 	noBatches    atomic.Bool
 	batches      atomic.Int64
 	consolidated string
@@ -257,7 +259,11 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 	}
 	pctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
-	state, count, probeErr := s.probe(pctx, h, &out)
+	lang, err := s.outputLanguage(ctx, st)
+	if err != nil {
+		return apigen.MemoryStatus{}, err
+	}
+	state, count, probeErr := s.probe(pctx, h, lang, &out)
 	out.State = state
 	if probeErr != nil {
 		msg := probeErr.Error()
@@ -284,7 +290,7 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 }
 
 // probe 依次探测版本、就绪与 bank 统计，返回状态与记忆数；失败时返回给人看的原因。
-func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemoryStatus) (apigen.MemoryStatusState, int64, error) {
+func (s *Service) probe(ctx context.Context, h *Hindsight, lang OutputLanguage, out *apigen.MemoryStatus) (apigen.MemoryStatusState, int64, error) {
 	fail := func(err error, what string) (apigen.MemoryStatusState, int64, error) {
 		switch code := statusOf(err); {
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
@@ -304,10 +310,12 @@ func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemorySta
 		return fail(err, "就绪检查")
 	}
 	stats, err := h.BankStats(ctx, BankID)
-	if statusOf(err) == http.StatusNotFound {
-		if err := h.EnsureBank(ctx, BankID); err != nil {
-			return fail(err, "创建 bank "+BankID)
+	// `.env` 换过输出语言的，已有 bank 的 mission 跟着换（每个进程写一次，重复写无副作用）
+	if err == nil && lang.recorded && s.missionLang.Load() != lang.Locale || statusOf(err) == http.StatusNotFound {
+		if err := h.EnsureBank(ctx, BankID, lang); err != nil {
+			return fail(err, "写入 bank "+BankID)
 		}
+		s.missionLang.Store(lang.Locale)
 		stats, err = h.BankStats(ctx, BankID)
 	}
 	if err != nil {

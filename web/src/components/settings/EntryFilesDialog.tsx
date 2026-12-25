@@ -405,7 +405,6 @@ function FileRow({
 			<IconButton
 				icon="trash"
 				box="xs"
-				size={13}
 				label={
 					isMain
 						? t("agentPages.files.mainLocked")

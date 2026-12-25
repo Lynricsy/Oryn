@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/ogcard"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 公开分享页的预览卡片（M52 S5.1，docs/protocol.md「公开分享页的预览」）：`/s/<slug>` 的 HTML 带 Open Graph meta，
@@ -71,7 +72,7 @@ func (s *Service) cardInfo(ctx context.Context, sh db.ThreadShare) (cardInfo, er
 	if err != nil {
 		return cardInfo{}, err
 	}
-	title := th.Title
+	title := threads.PublicTitle(ctx, s.st.Q, th)
 	if sh.Mode == string(apigen.ShareModeSnapshot) && sh.Title != nil {
 		title = *sh.Title
 	}
