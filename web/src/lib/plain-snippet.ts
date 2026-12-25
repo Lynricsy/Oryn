@@ -32,8 +32,11 @@ export function plainSnippet(
 		);
 	for (const m of outside(LINK)) {
 		const end = m.index + m[0].length;
+		const target = end - (m[3]?.length ?? 0);
+		// 命中的就是链接地址：整个链接照原样，看得出为什么搜到
+		if (ranges.some((r) => r.start < end && r.end > target + 2)) continue;
 		drop(m.index, m.index + (m[1]?.length ?? 0));
-		drop(end - (m[3]?.length ?? 0), end);
+		drop(target, end);
 	}
 	for (const m of outside(EMPHASIS)) {
 		const end = m.index + m[0].length;

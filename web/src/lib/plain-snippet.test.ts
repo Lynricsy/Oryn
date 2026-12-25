@@ -18,6 +18,13 @@ describe("plainSnippet", () => {
 		expect(plainSnippet(md).text).toBe(want);
 	});
 
+	it("命中的是链接地址时保留地址", () => {
+		const md = "见 [说明](https://x.dev/v123) 与 [别的](https://x.dev/a)";
+		const r = plainSnippet(md, [at(md, "v123")]);
+		expect(r.text).toBe("见 [说明](https://x.dev/v123) 与 别的");
+		expect(r.ranges.map((x) => r.text.slice(x.start, x.end))).toEqual(["v123"]);
+	});
+
 	it("高亮仍落在同一个词上", () => {
 		const md = "先看 [断线重连](https://x.dev/重连)，再改 `重连` 的 **退避**";
 		const r = plainSnippet(md, [at(md, "断线重连"), at(md, "退避")]);

@@ -732,7 +732,7 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 		targetLabel += " · " + label
 		title = "Allow the assistant to run " + op + " on " + label + "?"
 	}
-	// 中文正文不写内部操作名与英文说明：标题已是操作的中文名，说明的译文在卡面上
+	// 中文正文不写内部操作名：标题已是操作的中文名
 	en := s.st.OwnerEnglish(ctx)
 	lines := []string{rt.Method + " " + req.path}
 	if en {
@@ -741,8 +741,11 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 	if req.redacted != "" && req.redacted != "{}" {
 		lines = append(lines, req.redacted)
 	}
-	if pol.Note != "" && en {
-		lines = append(lines, pol.Note)
+	if note := pol.Note; note != "" {
+		if !en {
+			note = cmp.Or(policyNoteZH[op], note)
+		}
+		lines = append(lines, note)
 	}
 	return confirmReq{
 		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: targetLabel, Title: title,

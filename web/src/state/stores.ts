@@ -84,7 +84,7 @@ export interface IndexState {
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
-	/** 服务端答复「不存在」的线程（订阅时）；之后又出现在索引里的以索引为准，见 `useThreadGone` */
+	/** 已删除、或订阅时服务端答复「不存在」的线程；之后又出现在索引里的以索引为准，见 `useThreadGone` */
 	gone: ReadonlySet<string>;
 	setAll(threads: Thread[], rev: number): void;
 	patch(upsert: Thread[], remove: string[], rev: number): void;
@@ -121,7 +121,13 @@ export const indexStore = createStore<IndexState>((set) => ({
 				delete threads[id];
 				threadPatch.push(id);
 			}
-			return { threads, threadPatch, rev };
+			return {
+				threads,
+				threadPatch,
+				rev,
+				// 线程只在删除时移出索引：正开着它的页面随即换成「找不到」
+				gone: remove.length > 0 ? new Set([...s.gone, ...remove]) : s.gone,
+			};
 		}),
 	upsertThread: (thread) =>
 		set((s) =>
@@ -138,7 +144,7 @@ export const indexStore = createStore<IndexState>((set) => ({
 			if (!s.threads[id]) return s;
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads, threadPatch: [id] };
+			return { threads, threadPatch: [id], gone: new Set(s.gone).add(id) };
 		}),
 	markGone: (id) => set((s) => ({ gone: new Set(s.gone).add(id) })),
 }));

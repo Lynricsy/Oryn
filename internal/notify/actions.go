@@ -70,8 +70,10 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 	if !ok || utf8Len(c.Text) > maxPushBody {
 		return nil, "", false
 	}
-	if c.Markdown && !strings.Contains(c.Text, "```") { // 代码块转纯文本会丢行，按钮旁的问题必须完整
-		return choiceActions(c), Plain(c.Text), true
+	if c.Markdown {
+		if text, whole := plainWhole(c.Text); whole { // 按钮旁的问题必须完整：会丢内容时用原文
+			return choiceActions(c), text, true
+		}
 	}
 	return choiceActions(c), c.Text, true
 }

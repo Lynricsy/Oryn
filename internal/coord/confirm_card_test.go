@@ -98,6 +98,10 @@ func TestConfirmCardZhStrings(t *testing.T) {
 	}
 	for op, pol := range apiPolicy {
 		note := pol.Note
+		if note != "" {
+			notes := zh["assistant"].(map[string]any)["card"].(map[string]any)["value"].(map[string]any)["note"].(map[string]any)
+			assert.Equal(t, notes[op], policyNoteZH[op], op)
+		}
 		if pol.ConfirmWhen != nil {
 			note = cmp.Or(pol.ConfirmNote, note)
 		} else if pol.Class != opConfirm {

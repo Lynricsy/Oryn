@@ -62,7 +62,7 @@ func TestConfirm(t *testing.T) {
 func TestInputEditor(t *testing.T) {
 	ans := answerer(t)
 	f := raw(`{"type":"extension_ui_request","id":"i1","method":"input","title":"Branch name","placeholder":"main"}`)
-	assert.Equal(t, Prompt{Title: "Branch name", FreeText: true, Supported: true, Markdown: true}, Describe(f, Labels{}))
+	assert.Equal(t, Prompt{Title: "Branch name", FreeText: true, Supported: true}, Describe(f, Labels{}))
 	assert.JSONEq(t, `{"type":"extension_ui_response","id":"i1","value":"feat/x"}`, ans(AnswerText(f, "feat/x")))
 	_, err := AnswerOption(f, 0)
 	assert.ErrorIs(t, err, ErrNeedOption)

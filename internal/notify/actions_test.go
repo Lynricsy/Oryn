@@ -54,6 +54,8 @@ func TestPushPayloadActions(t *testing.T) {
 		{"单字段单选表单", Message{Body: "表单", Request: frame(map[string]any{"method": "form", "sections": []any{map[string]any{"blocks": []any{map[string]any{"kind": "field", "field": map[string]any{"kind": "choice", "name": "x", "options": []any{map[string]any{"value": "a", "label": []any{map[string]any{"text": "A"}}}, map[string]any{"value": "b", "label": []any{map[string]any{"text": "B"}}}}}}}}}})}, nil, "表单"},
 		{"提问里的排版符号去掉", Message{Request: frame(map[string]any{"method": "ask", "questions": []any{map[string]any{"id": "q", "question": "把 `main` **直接**合并？见 [PR](https://x.dev/1)", "options": []any{map[string]any{"label": "是"}, map[string]any{"label": "否"}}}}})},
 			[]act{{"i": 0.0, "label": "是"}, {"i": 1.0, "label": "否"}}, "把 main 直接合并？见 PR"},
+		{"提问带代码块时用原文", Message{Request: frame(map[string]any{"method": "ask", "questions": []any{map[string]any{"id": "q", "question": "执行？\n~~~\ngit fetch\ngit reset --hard\n~~~", "options": []any{map[string]any{"label": "是"}, map[string]any{"label": "否"}}}}})},
+			[]act{{"i": 0.0, "label": "是"}, {"i": 1.0, "label": "否"}}, "执行？\n~~~\ngit fetch\ngit reset --hard\n~~~"},
 		{"审批的命令原样", Message{Request: frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: rm **/`a`*", "options": []string{"Approve", "Deny"}})},
 			[]act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, "Allow tool: bash\nCommand: rm **/`a`*"},
 		{"计划审批", Message{Body: "", Request: json.RawMessage(`{"type":"plan_proposal","title":"计划"}`)}, nil, ""},

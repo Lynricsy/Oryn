@@ -1353,7 +1353,10 @@ describe("RealtimeClient", () => {
 		indexStore.setState({ threads: { [TID]: {} as Thread } });
 		gone(TID);
 		expect(indexStore.getState().gone.has(TID)).toBe(false);
-		indexStore.setState({ threads: {} });
+		// 开着的时候在别处被删除
+		ws.recv({ type: "index.patch", upsert: [], remove: [TID], rev: 2 });
+		expect(indexStore.getState().threads[TID]).toBeUndefined();
+		expect(indexStore.getState().gone.has(TID)).toBe(true);
 		expect(connectionStore.getState().errors).toHaveLength(1);
 	});
 
