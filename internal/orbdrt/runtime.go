@@ -620,7 +620,8 @@ func New(cfg Config) (_ *Runtime, err error) {
 		files := map[string][]byte{
 			runnerExtensionPath(home): orbExtension, runnerLibrarySkillPath(home): runnerLibrarySkill,
 			filepath.Join(design, "SKILL.md"): runnerDesignSkill, filepath.Join(design, "NOTICE.md"): designNotice,
-			runnerViewToolsPath(home): schema.ViewTools,
+			runnerViewToolsPath(home):          schema.ViewTools,
+			runnerToolChangesOverlayPath(home): []byte(toolChangesOverlay),
 		}
 		maps.Copy(files, officeSkillFiles(runnerOfficeSkillDir(home), runnerOfficeSkill))
 		for path, data := range files {
