@@ -28,6 +28,8 @@ type orbLink struct {
 	gen   uint64
 	// pressure 是 orbd 上报的持续紧张的资源（s.mu 保护），随 link 消失。
 	pressure []apigen.OrbPressureKind
+	// terminals 是 orbd 上报的终端里正在运行的程序（s.mu 保护），随 link 消失。
+	terminals []string
 	sess     *link.Session
 	ctl      *link.Ctl
 	// helloCh 在收到 hello 后关闭。
@@ -477,6 +479,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 			slog.Warn("写入 orb 采样失败", "orb", l.orbID, "err", err)
 		}
 		s.setPressure(ctx, l, m.Pressure)
+		s.setTerminals(ctx, l, m.Terminals)
 	case string(apigen.MethodSetupLog):
 		s.onSetupLog(l.orbID, params)
 	case string(apigen.MethodSetupResult):

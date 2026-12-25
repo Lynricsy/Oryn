@@ -159,6 +159,8 @@ type Orbs interface {
 	Resize(ctx context.Context, orbID, typ string) error
 	// Pressure 返回 orb 现在持续紧张的资源。
 	Pressure(orbID string) []apigen.OrbPressureKind
+	// Terminals 返回 orb 的终端里正在运行的程序（有它们时 orb 不休眠）。
+	Terminals(orbID string) []string
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
 	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。

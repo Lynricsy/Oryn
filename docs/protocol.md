@@ -65,7 +65,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`term.watch`|`WsClientTermWatch{threadId, on}`|C→S。须先 `sub`（否则 `error{code:"not_subscribed"}`）。`terminal_output` 只发给开启的连接，线上仍是普通 `frame` 消息；`terminal_opened / exit / closed` 照常广播|
 |`term.lagged`|`WsServerTermLagged{threadId}`|S→C。本连接待发超过 1MiB 时丢弃 `terminal_output`、关闭该连接的 `term.watch` 并发送（不断开连接）；或收到 orbd 的 `terminal.gap` 时发给全部开启者（不改开关）。客户端以 `terminal_list` + `terminal_snapshot` 重同步后重新 `term.watch{on:true}`|
 |`term.resized`|`WsServerTermResized{threadId, terminalId, cols, rows}`|S→C。某连接的 `terminal_resize` 入队后发给该线程全部订阅者（含发起方）；omp 自身不为 resize 发帧|
-|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（开着 dev server 的 orb 仍能冻结）|
+|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（保活只看终端里有没有程序在跑，见「终端里的程序与休眠」）|
 
 终端恢复的权威是 omp：`terminal_snapshot` 先 flush，此前发出的 `terminal_output` 的 `seq` 都 ≤ 快照 `seq` 且已含在 `data` 中；`seq` = 累计输出字符数；回滚 256K 字符。客户端规则：`start = seq − data.length`；`seq ≤ lastSeq` 丢弃；`start = lastSeq` 全写；`start < lastSeq` 写 `data[lastSeq−start:]`；`start > lastSeq` 视为缺口并重同步。
 
@@ -7321,6 +7321,12 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
   - `disk`：全部任务都在等磁盘的时间 ≥ 30%。
 - 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
 - `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
+
+### 终端里的程序与休眠（`metrics.sample.terminals`、`Orb.terminals`）
+
+- orbd 随每次采样（15 秒）上报各线程的终端里正在运行的程序：进程有控制终端，且会话首进程是该线程 omp 的后代。前台、后台（`&`）与 agent 用终端工具起的命令都算；shell 本身、按 Ctrl-Z 停住的、已退出的，以及 agent 打开后停着的 SSH 会话不算。只报可执行文件名，不带参数，至多 5 个。
+- 控制面收到非空的上报就记一次 agent 活动（`last_agent_activity_at`），空闲评估因此不会冻结这台 orb；程序结束后重新计时。线程全部归档时照常立即冻结。
+- `Orb.terminals` 与算力页环境行的 `terminals` 取自当前 link 最近一次上报，断线即清空，不落库；有变化时推送 orb。旧 orbd 不上报，那些环境照旧休眠。
 
 ### 申请与批准（表 `orb_resizes`）
 

@@ -453,6 +453,18 @@ function OrbRow({
 								<span className="truncate">{orb.projectName}</span>
 							</>
 						)}
+						{isRunning && !!orb.terminals?.length && (
+							<>
+								<span aria-hidden>·</span>
+								<span
+									title={t("orbAwake.terminal", {
+										names: orb.terminals.join(", "),
+									})}
+								>
+									{t("orbAwake.short", { names: orb.terminals.join(", ") })}
+								</span>
+							</>
+						)}
 						{orb.failureReason && (
 							<>
 								<span aria-hidden>·</span>

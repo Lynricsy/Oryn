@@ -21584,6 +21584,10 @@ components:
         nestedDocker: { type: boolean }
         snapshotKind: { $ref: '#/components/schemas/OrbSnapshotKind' }
         failureReason: { type: string }
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
         kept: { $ref: '#/components/schemas/OrbKept' }
         stateChangedAt: { $ref: '#/components/schemas/TimestampMs' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
@@ -22783,6 +22787,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OrbPressureKind' }
           description: 现在持续紧张的资源；没有或 orb 不在运行时省略
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
         swap:
           allOf:
             - $ref: '#/components/schemas/OrbSwap'
@@ -23762,6 +23770,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OrbPressureKind' }
           description: 持续紧张的资源；没有时省略。旧 orbd 不上报
+        terminals:
+          type: array
+          items: { type: string }
+          description: 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
     OrbPressureKind:
       type: string
       enum: [cpu, memory, tmp, disk]
