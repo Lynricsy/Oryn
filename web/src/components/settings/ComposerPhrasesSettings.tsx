@@ -378,6 +378,10 @@ function PhraseDialog({
 				onSubmit={submit}
 			>
 				<FormField
+					error={
+						chars > MAX_PHRASE_CHARS &&
+						t("composerSettings.errors.tooLong", { max: MAX_PHRASE_CHARS })
+					}
 					label={t("composerSettings.phraseText")}
 					aside={t("composerSettings.charCount", {
 						n: chars,
@@ -391,7 +395,6 @@ function PhraseDialog({
 							mono={false}
 							rows={3}
 							value={text}
-							aria-invalid={chars > MAX_PHRASE_CHARS || undefined}
 							onChange={(e) => setText(e.target.value)}
 							onKeyDown={(e) => {
 								// Enter 保存，Shift+Enter 换行（常用语多是一句话）
@@ -407,13 +410,6 @@ function PhraseDialog({
 						/>
 					)}
 				</FormField>
-				{chars > MAX_PHRASE_CHARS && (
-					<p role="alert" className="text-err text-sm">
-						{t("composerSettings.errors.tooLong", {
-							max: MAX_PHRASE_CHARS,
-						})}
-					</p>
-				)}
 				{saveError && (
 					<p role="alert" className="text-err text-sm">
 						{saveError}

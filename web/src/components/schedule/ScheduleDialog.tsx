@@ -61,6 +61,7 @@ import { confirmAction } from "../../lib/confirm";
 import { useSettle } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 import { modelSelector } from "../../lib/model-picker";
+import { rovingKeys } from "../../lib/roving";
 import {
 	browserZone,
 	CRON_PRESETS,
@@ -951,6 +952,7 @@ function ScheduleForm({
 				>
 					<div className="flex min-w-0 flex-col gap-1">
 						<Field
+							error={nameTaken && t("schedule.nameTaken")}
 							label={named ? t("schedule.name") : t("schedule.nameOptional")}
 							hint={
 								nameTaken
@@ -969,11 +971,6 @@ function ScheduleForm({
 								onChange={(e) => set("name", e.target.value)}
 							/>
 						</Field>
-						{nameTaken && (
-							<p role="alert" className="text-err text-xs">
-								{t("schedule.nameTaken")}
-							</p>
-						)}
 					</div>
 					{newThread && (
 						<Field label={t("schedule.project")}>
@@ -1003,6 +1000,7 @@ function ScheduleForm({
 				</div>
 				<div
 					role="radiogroup"
+					onKeyDown={rovingKeys}
 					aria-label={t("schedule.kindLabel")}
 					className="flex gap-1 self-start rounded-full bg-inset p-0.5"
 				>
@@ -1182,6 +1180,7 @@ function ScheduleForm({
 								<div className="flex flex-col gap-1">
 									<div
 										role="radiogroup"
+										onKeyDown={rovingKeys}
 										aria-label={t("schedule.gate.whereLabel")}
 										className="flex gap-1 self-start rounded-full bg-inset p-0.5"
 									>

@@ -33,6 +33,7 @@ import {
 	trapTab,
 } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
+import { moveFocus } from "../../lib/roving";
 import { useCoarsePointer } from "../../lib/viewport";
 import {
 	type WorkRepos,
@@ -564,10 +565,7 @@ export function MenuSection({
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: 菜单里的分组是 ARIA 菜单组（group 内放 menuitem），不是表单的 fieldset
 		<div role="group" aria-labelledby={id}>
-			<div
-				id={id}
-				className="px-2 pt-2 pb-0.5 font-semibold text-2xs text-faint tracking-[0.04em]"
-			>
+			<div id={id} className="px-2 pt-2 pb-1 font-medium text-2xs text-faint">
 				{label}
 			</div>
 			{children}
@@ -599,11 +597,14 @@ function focusMenuTrigger(root: HTMLElement | null) {
 		?.focus({ preventScroll: true });
 }
 
+const MENU_ITEMS = '[role^="menuitem"]';
+
 /**
  * 下拉菜单（支持一级子菜单）；`side="top"` 时向上展开（贴近输入坞的消息菜单）。
  * `header`：顶层菜单项之上的一块内容（如 Profile 菜单的头部卡片），只在顶层显示；其中的按钮或链接被点击后菜单关闭、
  * 焦点回到触发钮（同选中菜单项）。`footer`：菜单项之下的一段说明（不可点，只在顶层显示）。
  * `className` 加在根元素上（默认是块级的 relative 容器）。
+ * 键盘：↑ ↓ Home End 在菜单项间移动，→ 进子菜单，← 返回；用键盘打开时焦点直接落到第一项，用鼠标打开时按 ↓ 进入。
  */
 export function Menu({
 	trigger,
@@ -661,10 +662,53 @@ export function Menu({
 			window.removeEventListener("keydown", onKey, true);
 		};
 	}, [open, setOpen]);
+	const enter = () =>
+		ref.current
+			?.querySelector<HTMLElement>(`${MENU_ITEMS}:not(:disabled)`)
+			?.focus();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时跑一次
+	useEffect(() => {
+		if (!open) return;
+		// 用键盘从触发钮打开（焦点环看得见）；从输入框旁边点开时焦点还在输入框里，不能抢
+		const at = document.activeElement;
+		if (ref.current?.contains(at) && at?.matches(":focus-visible")) enter();
+	}, [open]);
+	const shownSub = useRef(sub);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在进出子菜单时跑
+	useEffect(() => {
+		// 进出子菜单时原来的那行已卸载，焦点掉到 body
+		if (
+			open &&
+			shownSub.current !== sub &&
+			document.activeElement === document.body
+		)
+			enter();
+		shownSub.current = sub;
+	}, [sub]);
+	const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (!open || isImeKeyEvent(e.nativeEvent)) return;
+		const at = e.target as HTMLElement;
+		if (at.matches("input, textarea")) return;
+		const key = at.closest<HTMLElement>("[data-menu-key]")?.dataset.menuKey;
+		if (
+			e.key === "ArrowRight" &&
+			!sub &&
+			items.find((i) => i.key === key)?.children
+		)
+			setSub(key ?? null);
+		else if (e.key === "ArrowLeft" && sub) setSub(null);
+		else {
+			moveFocus(e, e.currentTarget, MENU_ITEMS, true);
+			return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	};
 	const list = sub ? (items.find((i) => i.key === sub)?.children ?? []) : items;
 	const subNote = sub ? items.find((i) => i.key === sub)?.note : undefined;
 	return (
-		<div ref={ref} className={`relative ${className}`}>
+		// biome-ignore lint/a11y/noStaticElementInteractions: 只接住触发钮与菜单项冒上来的方向键
+		<div ref={ref} className={`relative ${className}`} onKeyDown={onMenuKey}>
 			{trigger({
 				onClick: () => {
 					setOpen((v) => !v);
@@ -699,7 +743,7 @@ export function Menu({
 					{sub && (
 						<button
 							type="button"
-							className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-faint text-xs hover:bg-hover pointer-coarse:min-h-11"
+							className="focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-faint text-xs hover:bg-hover pointer-coarse:min-h-11"
 							onClick={() => setSub(null)}
 						>
 							<Icon name="back" size={13} />
@@ -713,13 +757,14 @@ export function Menu({
 								<button
 									key={item.key}
 									type="button"
+									data-menu-key={item.key}
 									{...item.attrs}
 									{...(item.checked === undefined
 										? { role: "menuitem" }
 										: { role: "menuitemradio", "aria-checked": item.checked })}
 									disabled={item.disabled}
 									title={item.title}
-									className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
+									className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
 									onClick={() => {
 										if (item.children) {
 											setSub(item.key);
@@ -734,7 +779,7 @@ export function Menu({
 										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
 										<span
 											aria-hidden
-											className="inline-flex w-[14px] shrink-0 justify-center text-muted"
+											className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
 										>
 											{item.leading}
 										</span>
@@ -743,7 +788,7 @@ export function Menu({
 											<Icon
 												name={item.icon}
 												size={14}
-												className="shrink-0 text-muted"
+												className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
 											/>
 										)
 									)}
@@ -754,7 +799,7 @@ export function Menu({
 											name="check"
 											size={13}
 											weight="bold"
-											className="shrink-0 text-accent-ink"
+											className="shrink-0 text-fg"
 										/>
 									)}
 									{item.hint && (
@@ -783,10 +828,11 @@ export function Menu({
 /**
  * 输入框（D）：圆角 12、半透明底 + 细外缘；聚焦「提亮浮起」——底色变实、外缘加深、上浮 1px，不加主题色，
  * 只有光标是主题色（令牌 `--field*`、`--sh-field*`，见 index.css）。强制色模式下补系统高亮轮廓。
+ * 宽度缺省占满（`.field-w`），调用方给了 `w-*` 就按给的；`aria-invalid` 时外缘变红。
  * 下拉的触发钮没有光标可认，键盘聚焦时另用全局焦点环，所以不带 `outline-none`。
  */
 const FIELD_BOX =
-	"w-full rounded-md bg-[var(--field)] px-3 text-[13.5px] text-fg shadow-[var(--sh-field)] transition-[background-color,box-shadow,translate] duration-150 focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0";
+	"field-w rounded-md bg-[var(--field)] px-3 text-sm text-fg shadow-[var(--sh-field)] transition-[background-color,box-shadow,translate] duration-150 focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 aria-invalid:shadow-[var(--sh-field-bad)]";
 export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
 
 export function TextInput(
@@ -1023,7 +1069,7 @@ export function Select<T extends string>({
 							onMouseMove={() => setActive(i)}
 							onMouseDown={(e) => e.preventDefault()}
 							onClick={() => choose(i)}
-							className={`flex h-[30px] w-full cursor-default items-center gap-2 rounded-sm px-2.5 text-left text-[13.5px] ${o.disabled ? "text-faint" : "text-fg"} ${i === active ? "bg-hover" : ""}`}
+							className={`flex h-[30px] w-full cursor-default items-center gap-2 rounded-sm px-2.5 text-left text-sm ${o.disabled ? "text-faint" : "text-fg"} ${i === active ? "bg-hover" : ""}`}
 						>
 							<span className="min-w-0 flex-1 truncate">{o.label}</span>
 							{o.hint && <span className="text-muted text-xs">{o.hint}</span>}
@@ -1041,14 +1087,37 @@ export function Select<T extends string>({
 	);
 }
 
+/** 字段填错的原因：固定在控件正下方（`Field`、`FormField` 的 `error`）。 */
+export function FieldError({
+	id,
+	children,
+}: {
+	id?: string;
+	children: ReactNode;
+}): ReactNode {
+	return (
+		<span
+			id={id}
+			role="alert"
+			className="flex items-start gap-1 text-err text-xs"
+		>
+			<Icon name="alert" size={12} aria-hidden className="mt-0.5 shrink-0" />
+			<span className="min-w-0 break-words">{children}</span>
+		</span>
+	);
+}
+
 /** 字段（L2）：标题 13/550 正文色，说明在控件下方（12、faint）。整块是 label，点标题即聚焦控件。 */
 export function Field({
 	label,
 	hint,
+	error,
 	children,
 }: {
 	label: ReactNode;
 	hint?: ReactNode;
+	/** 这一项填错的原因：显示在控件下方、占说明的位置；控件自己给 `aria-invalid` 变红边 */
+	error?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
@@ -1056,7 +1125,11 @@ export function Field({
 		<label className="flex flex-col gap-[7px]">
 			<span className="font-[550] text-[13px] text-fg">{label}</span>
 			{children}
-			{hint && <span className="text-faint text-xs">{hint}</span>}
+			{error ? (
+				<FieldError>{error}</FieldError>
+			) : (
+				hint && <span className="text-faint text-xs">{hint}</span>
+			)}
 		</label>
 	);
 }

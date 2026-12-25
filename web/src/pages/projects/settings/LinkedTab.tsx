@@ -169,7 +169,7 @@ function LinkRow({
 					aria-label={t("projectLinks.mountNameFor", {
 						name: l.linkedProjectName,
 					})}
-					className="w-44! font-mono"
+					className="w-44 font-mono"
 					maxLength={40}
 					autoComplete="off"
 					spellCheck={false}

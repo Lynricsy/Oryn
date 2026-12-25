@@ -97,7 +97,7 @@ export function PastePrompt({
 				{preview}
 			</pre>
 			<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-				<legend className="mb-1.5 font-medium text-[13.5px] text-fg">
+				<legend className="mb-1.5 font-medium text-sm/normal text-fg">
 					{t("composerPaste.card.sendAs")}
 				</legend>
 				{choices.map((c) => (
@@ -109,7 +109,7 @@ export function PastePrompt({
 						className={`${PROMPT_OPTION} ${c === current ? PROMPT_OPTION_ON : PROMPT_OPTION_IDLE}`}
 						onClick={() => onChoose(c)}
 					>
-						<span className="text-[13.5px] text-fg">
+						<span className="text-sm/normal text-fg">
 							{t(`composerPaste.card.${c}`)}
 						</span>
 						<span className="mt-0.5 block text-muted text-xs leading-relaxed">

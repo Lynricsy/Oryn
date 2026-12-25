@@ -7650,6 +7650,8 @@
 			"warnPct": "Warning line",
 			"warnHint": "Warn once spending reaches this share of a limit; 0 = alert only when exceeded.",
 			"warnPctField": "Warning line (%)",
+			"warnInvalid": "Enter a whole number from 0 to 99.",
+			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
 			"warnZero": "0–99; 0 = alert only when exceeded",
 			"timezone": "Time zone",
 			"timezoneHint": "Days and months are split in this time zone.",

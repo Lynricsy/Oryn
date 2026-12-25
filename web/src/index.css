@@ -530,6 +530,10 @@ main.pt-safe[data-safe-bleed] {
 			inset: 0;
 		}
 	}
+	/* 输入框缺省占满一行；放在 components 层，调用方的 `w-*` 才压得过 */
+	.field-w {
+		width: 100%;
+	}
 	/* 按钮忙碌：150ms 后才由文字 / 图标换成转圈，很快就完成的操作不闪一下 */
 	.busy-out {
 		animation: busy-out 1ms 150ms forwards;
@@ -1487,6 +1491,7 @@ main.pt-safe[data-safe-bleed] {
 		outline-offset: 2px;
 	}
 	/* overflow 容器里的按钮：焦点环向内画，避免被裁掉 */
+	.focus-inset-ring:focus-visible,
 	.focus-inset :focus-visible {
 		outline-offset: -2px;
 	}

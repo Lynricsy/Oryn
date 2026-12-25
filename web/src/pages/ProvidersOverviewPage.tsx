@@ -40,6 +40,7 @@ import {
 	formatRelative,
 	withUnlimitedCount,
 } from "../lib/format";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
@@ -519,6 +520,7 @@ export function ProvidersOverviewPage(): ReactNode {
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div
 									role="tablist"
+									onKeyDown={focusKeys}
 									aria-label={t("providers.overview.title")}
 									className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-0.5"
 								>

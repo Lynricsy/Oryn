@@ -257,7 +257,7 @@ function RecentSuggestions({
 			data-testid="bot-patrol-recent"
 			className="flex flex-col gap-1.5 pt-1"
 		>
-			<h4 className="m-0 px-1.5 font-semibold text-[12.5px] text-muted">
+			<h4 className="m-0 px-1.5 font-semibold text-xs text-muted">
 				{t("proactive.patrol.recent")}
 			</h4>
 			{items.length === 0 ? (

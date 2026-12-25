@@ -491,7 +491,7 @@ export function FileTree({
 							data-git={mark}
 							aria-label={t(`review.git.${mark}`)}
 							title={t(`review.git.${mark}`)}
-							className={`inline-grid h-4 w-4 shrink-0 place-items-center rounded font-mono font-semibold text-[10px] ${STATUS_TONE[MARK_STATUS[mark]]}`}
+							className={`inline-grid h-4 w-4 shrink-0 place-items-center rounded font-mono font-semibold text-2xs ${STATUS_TONE[MARK_STATUS[mark]]}`}
 						>
 							{STATUS_LETTER[MARK_STATUS[mark]]}
 						</span>

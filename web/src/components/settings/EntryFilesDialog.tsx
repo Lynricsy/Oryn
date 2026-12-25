@@ -391,7 +391,7 @@ function FileRow({
 			<button
 				type="button"
 				aria-current={selected ? "true" : undefined}
-				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[12.5px]"
+				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-xs/normal"
 				onClick={onSelect}
 			>
 				<span className="min-w-0 truncate font-mono text-fg">{rel}</span>
