@@ -50,6 +50,28 @@ const upd = (ev: Record<string, unknown>): OmpFrame => ({
 	assistantMessageEvent: ev,
 });
 
+describe("叠加层里的工具由主会话的结果落定", () => {
+	it("子 agent 会话里编号相同的结果不清掉主会话在跑的工具", () => {
+		const running = frames(initialThreadState(TID), [
+			{ type: "agent_start" },
+			{
+				type: "tool_execution_start",
+				toolCallId: "call_0",
+				toolName: "task",
+				args: {},
+			},
+		]);
+		const landed = msgEntry("r", { role: "toolResult", toolCallId: "call_0" });
+		const sub = { ...landed, file: "s/Kid.jsonl" };
+		expect(
+			applyEntries(running, { entries: [sub] }).liveTools.call_0,
+		).toBeDefined();
+		expect(
+			applyEntries(running, { entries: [landed] }).liveTools.call_0,
+		).toBeUndefined();
+	});
+});
+
 describe("帧 reducer：流式消息", () => {
 	it("delta 投影重建思考、文本与工具调用参数", () => {
 		const s = frames(initialThreadState(TID), [

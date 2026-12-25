@@ -237,6 +237,11 @@ export interface ToolRenderer {
 	 * 渲染 null 时整段不出现。
 	 */
 	Result?: ComponentType<ToolRenderProps>;
+	/**
+	 * 一次调用做了几件事、各有成败时（`task` 的子 agent）整体算什么：`part` 是有成有败，头部按警告显示，不算成功也不算
+	 * 失败；`failed` 是一件都没成。null 时照结果自己的成败。
+	 */
+	outcome?(props: ToolRenderProps): "part" | "failed" | null;
 	/** 为真时渲染器自己展示 partial，ToolView 不再输出文本尾巴。 */
 	livePartial?: boolean;
 	/** 直出：有它时不出卡片外壳（头部 / 展开体）、不随批次开合，直接渲染它（视图）。 */

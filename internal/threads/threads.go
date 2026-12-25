@@ -225,9 +225,6 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		if s.attach == nil {
 			return apigen.Thread{}, errf("invalid", "attachments are not supported")
 		}
-		if len(p.Attachments) > maxAttachmentsPerMessage {
-			return apigen.Thread{}, errf("invalid", fmt.Sprintf("at most %d attachments per message", maxAttachmentsPerMessage))
-		}
 		// 预检在建 orb 之前：附件不存在或属于别的线程时不白建 orb
 		if err := s.attach.Check(ctx, p.Attachments); err != nil {
 			return apigen.Thread{}, asThreadErr(err)

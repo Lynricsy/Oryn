@@ -69,6 +69,7 @@ import {
 	useIndex,
 	useThread,
 } from "../../state/stores";
+import { subagentName } from "../../state/subagent-entries";
 import {
 	type SubagentNode,
 	subagentVisualState,
@@ -1367,13 +1368,23 @@ function SubagentBranch({
 							title={agentStateLabel(t, state, row.archiveReason) ?? row.agent}
 						/>
 					}
-					title={<span className="truncate font-medium">{row.agent}</span>}
+					title={
+						<span
+							className="truncate font-medium"
+							title={row.agent ? `${row.agent} · ${row.id}` : row.id}
+						>
+							{subagentName(row.id)}
+						</span>
+					}
 					meta={
-						(row.description || now) && (
+						(row.description || row.agent || now) && (
 							// 头像要保持在行的中线上（引导线接在那里），所以当前动作放进 meta 而不是 detail
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-								{row.description && (
-									<span className="min-w-0 truncate">{row.description}</span>
+								{/* 派工时没给描述才写类型名 */}
+								{(row.description || row.agent) && (
+									<span className="min-w-0 truncate">
+										{row.description || row.agent}
+									</span>
 								)}
 								<SubagentNow activity={now} />
 							</span>

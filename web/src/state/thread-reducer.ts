@@ -214,14 +214,15 @@ export interface OptimisticQueuedMessage {
 	/** 命令已应答但尚未被权威帧消解时为真；后续权威帧、用户消息落盘或回合结束会清理它。 */
 	settled?: boolean;
 	/**
-	 * 由服务端暂存的消息及其原因：`swap` = orb 搬迁（M37）期间发出，显示「搬迁完成后发送」；`restore` = 工作区已保存
+	 * 暂存的消息及其原因。`offline` = 断网时发出、还在本页，恢复连接后按先后发出，之前可以 `cancel`。其余由服务端暂存：`swap` = orb 搬迁（M37）期间发出，显示「搬迁完成后发送」；`restore` = 工作区已保存
 	 * （M39）时发出、随即触发恢复，显示「恢复后发送」。不会出现在权威队列里，命令应答（放出并下发）后按普通乐观项清理；
 	 * 应答超时或断线时服务端仍持有它，标为 settled，等 user 条目落盘或回合结束清理。
 	 */
 	held?: HeldReason;
+	cancel?: () => void;
 }
 
-export type HeldReason = "swap" | "restore";
+export type HeldReason = "swap" | "restore" | "offline";
 
 export interface CompactionStatus {
 	kind: "auto" | "manual";
@@ -549,6 +550,11 @@ export function toolResultIdOf(entry: Entry): string | undefined {
 	return str(m.toolCallId);
 }
 
+/** 该条目落定了主会话的哪次调用：叠加层里的工具都属于主会话，子 agent 会话里编号相同的结果不算。 */
+function mainToolResultIdOf(entry: Entry): string | undefined {
+	return entry.file.includes("/") ? undefined : toolResultIdOf(entry);
+}
+
 export function strictlyOrdered(entries: Entry[], prev = -Infinity): boolean {
 	for (const e of entries) {
 		if (e.seq <= prev) return false;
@@ -625,7 +631,7 @@ export function mergeEntries(
 				break;
 			}
 		}
-		const tid = toolResultIdOf(e);
+		const tid = mainToolResultIdOf(e);
 		if (tid) {
 			toolIds ??= new Set();
 			toolIds.add(tid);
@@ -1707,7 +1713,7 @@ export function applySnapshot(
 	) {
 		const covered = new Set<string>();
 		for (const e of next.entries) {
-			const tid = toolResultIdOf(e);
+			const tid = mainToolResultIdOf(e);
 			if (tid && next.liveTools[tid]) covered.add(tid);
 			if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
 				next = { ...next, liveMessage: null };

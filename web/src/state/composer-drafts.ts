@@ -14,6 +14,8 @@ import type { AssistantFile, Attachment } from "../lib/attachments";
 import type { SyncedAttachment } from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
+import { recordDraftChange, resetDraftHistory } from "./draft-history";
+import { resetLiveAttachments } from "./live-attachments";
 import { uiStore } from "./ui";
 
 /** 与线程 ID（T-…）分开的首页槽位，也是 composer.draft 消息中首页的标识。 */
@@ -24,8 +26,8 @@ export interface ComposerDraft {
 	/** 输入框里占位（折叠的粘贴、密钥、附件、提及）的表：显示文本 → 发送时展开成什么（`lib/composer-tokens.ts`） */
 	tokens: TokenTable;
 	/**
-	 * 附件条上可同步的条目（已上传的、助手对话里只内联的图片）：输入区挂着时随附件列表更新，重新挂载时据此放回附件条；
-	 * 远端草稿落地时由同步模块写入（经 `sync` 恢复操作交给附件列表）。上传中、出错的条目不在这里
+	 * 附件条上可同步的条目：已上传的、助手对话里只内联的图片，以及没传完、没传上的（只有名字，标 `local`）。随附件列表更新；
+	 * 远端草稿落地时由同步模块写入（经 `sync` 恢复操作交给附件列表）
 	 */
 	attachments: readonly SyncedAttachment[];
 	/** 上一次提交失败的错误（输入区的错误行）；下一次提交时清掉 */
@@ -172,6 +174,8 @@ export function patchComposerDraft(
 	threadId: string,
 	patch: Partial<ComposerDraft>,
 	rewrite = false,
+	/** 撤销与重做本身、换成别的设备的版本不记成一步 */
+	undoable = true,
 ): void {
 	const prev = getComposerDraft(threadId);
 	if (prev.inFlight && patch.text !== undefined) {
@@ -179,6 +183,8 @@ export function patchComposerDraft(
 		followSent(prev.inFlight, prev.text, patch.text);
 	}
 	const next = { ...prev, ...patch };
+	if (undoable && (next.text !== prev.text || next.tokens !== prev.tokens))
+		recordDraftChange(threadId, prev, next);
 	// 所有字段回到初始空态时直接回收该线程槽位，避免跨线程切换长期累积空记录（WA1-10）
 	if (isEmptyDraft(next)) {
 		const cur = drafts.getState();
@@ -240,6 +246,8 @@ export function resetComposerDrafts(): void {
 	pendingFiles.setState({}, true);
 	pendingRestores.setState({}, true);
 	mounted.clear();
+	resetLiveAttachments();
+	resetDraftHistory();
 }
 
 /** 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。 */
@@ -280,6 +288,8 @@ export interface RestoredAttachment {
 	image?: ImageContent;
 	/** 没有附件的图片：可能就是它的附件，放回时登记来源 */
 	near?: readonly string[];
+	/** 发出的正文里指代它的写法（如 `[Image #1]`）：放回时换成它的占位 */
+	ref?: string;
 }
 
 /**

@@ -250,6 +250,7 @@ describe("表单提问", () => {
 			T,
 			expect.objectContaining({ data: { note: LONG, v: "B" } }),
 			expect.any(String),
+			expect.any(Function),
 		);
 		expect(stored()).not.toContain(LONG);
 	});

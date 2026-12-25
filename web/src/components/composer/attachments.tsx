@@ -7,5 +7,6 @@ export {
 	AttachButton,
 	type AttachmentItem,
 	attachmentThumbSrc,
+	missingAttachments,
 	useAttachments,
 } from "./attachments-core";

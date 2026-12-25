@@ -25,6 +25,7 @@ import { useMe } from "../api/queries";
 import { createAssistantConversation } from "../api/space-queries";
 import {
 	AttachButton,
+	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments-core";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
@@ -438,6 +439,15 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 			setError(t("attachments.waitUpload"));
 			return;
 		}
+		const missing = missingAttachments(att.items, "", []).names;
+		if (missing.length > 0) {
+			setError(
+				t("attachments.missing", {
+					names: missing.join(t("attachments.nameSep")),
+				}),
+			);
+			return;
+		}
 		setBusy(true);
 		setError(null);
 		sending.current = { end: draft.length };
@@ -492,6 +502,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 					<LazyAttachmentStrip
 						items={att.items}
 						onRemove={(key) => att.remove(key)}
+						onRetry={att.retry}
 					/>
 				</Suspense>
 			)}

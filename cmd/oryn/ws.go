@@ -91,7 +91,7 @@ type unconfirmedError struct {
 
 func (e *unconfirmedError) Error() string {
 	return fmt.Sprintf("没有确认送达（%v）：可能已经执行，也可能没有，没有自动重发。重发之前请先核对：\n"+
-		"  oryn thread attach %s    看它在不在对话里\n"+
+		"  oryn thread attach %s    看它在不在对话里、有没有执行结果；暂时看不到，不等于没有送到\n"+
 		"  没有送达的消息会放在网页里这条线程的输入框上方", e.err, e.threadID)
 }
 

@@ -24,6 +24,7 @@ import { useAgentFace } from "../api/identity-queries";
 import {
 	AttachButton,
 	AttachmentStrip,
+	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments";
 import {
@@ -32,6 +33,7 @@ import {
 	WindowControls,
 } from "../components/layout/WindowControls";
 import {
+	SubagentLoadFailed,
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
@@ -77,7 +79,7 @@ import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import type { ImageContent, OmpCommand } from "../omp/types";
 import { realtime } from "../realtime/socket";
 import { steerSubagentFrame } from "../state/actions";
-import { useKeptDraft } from "../state/kept-drafts";
+import { useKeptDraft, useKeptSend } from "../state/kept-drafts";
 import {
 	TAIL_ENTRIES,
 	useConnection,
@@ -86,6 +88,7 @@ import {
 } from "../state/stores";
 import {
 	remoteSubagentEntries,
+	subagentName,
 	subagentSessionEntries,
 } from "../state/subagent-entries";
 import {
@@ -229,6 +232,7 @@ function SubagentScreen({
 	const ctx = useMemo(
 		(): TranscriptContextValue => ({
 			threadId,
+			subSession: true,
 			toolResults: model.toolResults,
 			interruptedTools: model.interruptedTools,
 			sessionFiles,
@@ -334,9 +338,13 @@ function SubagentScreen({
 								className="flex flex-1 items-center justify-center px-6"
 								style={{ paddingBottom: dockH }}
 							>
-								<EmptyState icon="message" title={t("subagent.empty")}>
-									{session.controllable ? t("subagent.emptyLive") : undefined}
-								</EmptyState>
+								{session.msgs.error ? (
+									<SubagentLoadFailed msgs={session.msgs} />
+								) : (
+									<EmptyState icon="message" title={t("subagent.empty")}>
+										{session.controllable ? t("subagent.emptyLive") : undefined}
+									</EmptyState>
+								)}
 							</div>
 						)}
 					</div>
@@ -511,7 +519,7 @@ function SubagentHeader({
 	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
 	const threadTitle = useIndex((s) => s.threads[threadId]?.title) ?? "";
 	const threadPath = useWorkThreadPath(threadId);
-	const title = description ?? agent ?? t("subagent.title");
+	const title = description ?? subagentName(id);
 	const items: MenuItem[] = [
 		{
 			key: "cancel",
@@ -543,7 +551,7 @@ function SubagentHeader({
 			label: t("subagent.children", { n: subagents.length }),
 			children: subagents.map(({ row }) => {
 				const rowState = subagentVisualState(row);
-				const name = row.agent || row.id;
+				const name = subagentName(row.id);
 				return {
 					key: row.key,
 					leading: (
@@ -609,7 +617,7 @@ function SubagentHeader({
 							title={t("subagent.parent")}
 							className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
 						>
-							{parent.row.agent || parent.row.id}
+							{subagentName(parent.row.id)}
 						</Link>
 						<span aria-hidden className="hidden text-ghost @xl/header:inline">
 							/
@@ -632,7 +640,7 @@ function SubagentHeader({
 				>
 					{title}
 				</h1>
-				{agent && description && (
+				{agent && (
 					<span className="hidden shrink-0 @md/header:inline-flex">
 						<Badge>{agent}</Badge>
 					</span>
@@ -692,11 +700,13 @@ function SubagentComposer({
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [text, setText] = useKeptDraft(`steer:${threadId}:${subagentId}`, "");
+	const draftKey = `steer:${threadId}:${subagentId}`;
+	const [text, setText] = useKeptDraft(draftKey, "");
 	const att = useAttachments({ threadId });
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const escAt = useRef<number | null>(null);
 	const ime = useImeComposition();
+	const [sending, sendDraft] = useKeptSend(draftKey, ref, ime.isComposing);
 	// 按内容长高，至多 40% 视口（同线程输入区）
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变化时重新量高
 	useLayoutEffect(() => {
@@ -705,36 +715,28 @@ function SubagentComposer({
 		el.style.height = "auto";
 		el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
 	}, [text]);
-	// 等回执期间不再发送（ref 挡住同一帧里的连按，state 驱动按钮禁用）
-	const inflight = useRef(false);
-	const [sending, setSending] = useState(false);
 	const message = text.trim();
+	const missing = missingAttachments(att.items, "", []).names;
 	// 上传未完成时不能发送（否则附件会被悄悄漏掉）；只有附件、没有文字时也能发送
 	const canSend =
 		controllable &&
 		!sending &&
 		!att.uploading &&
+		missing.length === 0 &&
 		(message !== "" || att.hasFiles);
 	const send = () => {
-		if (!canSend || inflight.current) return;
-		inflight.current = true;
-		setSending(true);
-		const sent = text;
-		const sentKeys = att.items
-			.filter((i) => i.status === "done")
-			.map((i) => i.key);
-		void onSteer({
-			message,
-			images: att.contents,
-			attachmentIds: att.attachmentIds,
-			attachmentBytes: att.attachmentBytes,
-		}).then((ok) => {
-			inflight.current = false;
-			setSending(false);
-			if (!ok) return;
-			// 只清掉发出的那一版：等回执期间接着输入的草稿、新加的附件保留；发出的附件已绑定到消息，不删除上传
-			setText((cur) => (cur === sent ? "" : cur));
-			att.detach(sentKeys);
+		if (!canSend) return;
+		const sentKeys = att.items.map((i) => i.key);
+		void sendDraft(async () => {
+			const ok = await onSteer({
+				message,
+				images: att.contents,
+				attachmentIds: att.attachmentIds,
+				attachmentBytes: att.attachmentBytes,
+			});
+			// 发出的附件已绑定到消息，不删除上传；等回执期间新加的留着
+			if (ok) att.detach(sentKeys);
+			return ok;
 		});
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -785,7 +787,11 @@ function SubagentComposer({
 				onCompositionEnd={ime.onCompositionEnd}
 				onBlur={ime.onBlur}
 			/>
-			<AttachmentStrip items={att.items} onRemove={att.remove} />
+			<AttachmentStrip
+				items={att.items}
+				onRemove={att.remove}
+				onRetry={att.retry}
+			/>
 			{/* 工具行：附件 + 分隔、所用模型与 role（只读）、停止 + 发送；发送始终在最右 */}
 			<div className="flex items-start gap-0.5 px-3 pb-2">
 				{controllable && (
@@ -842,9 +848,13 @@ function SubagentComposer({
 					<Icon name="send" size={16} weight="bold" />
 				</button>
 			</div>
-			{(error != null || att.error) && (
+			{(error != null || missing.length > 0) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error != null ? describeError(error, t) : att.error}
+					{error != null
+						? describeError(error, t)
+						: t("attachments.missing", {
+								names: missing.join(t("attachments.nameSep")),
+							})}
 				</p>
 			)}
 		</div>

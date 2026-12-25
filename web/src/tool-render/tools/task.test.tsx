@@ -229,8 +229,7 @@ describe("task 卡片的进度", () => {
 			/>,
 		);
 		const meta = container.querySelector(".tv-meta");
-		expect(meta).toHaveTextContent("1/2");
-		expect(meta?.querySelector(".tv-meta-err")).not.toBeNull();
+		expect(meta).toHaveTextContent("1 个完成1 个失败");
 		const ids = [...container.querySelectorAll("[data-agent-id]")].map((el) =>
 			el.getAttribute("data-agent-id"),
 		);
@@ -280,6 +279,120 @@ describe("task 卡片的进度", () => {
 		expect(container.querySelector('[data-agent-id="B"]')).toHaveTextContent(
 			"读取 hub.go",
 		);
+	});
+});
+
+describe("task 卡片：没开始的与被中断的", () => {
+	const args = {
+		tasks: [
+			{ name: "A", task: "查日志" },
+			{ name: "B", task: "改配置" },
+			{ name: "C", task: "写说明" },
+		],
+	};
+
+	it("名册只有先开始的几个时，还没开始的仍列出名字与任务，不重复", () => {
+		const { container } = render(
+			<ToolView
+				name="task"
+				args={args}
+				running
+				partialResult={{
+					content: [],
+					details: {
+						progress: [{ index: 0, id: "A", status: "running" }],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const queued = [...container.querySelectorAll(".tv-dispatch-item")].map(
+			(el) => el.textContent,
+		);
+		expect(queued).toHaveLength(2);
+		expect(queued[0]).toContain("改配置");
+		expect(queued[1]).toContain("写说明");
+		expect(container.querySelectorAll("[data-agent-id]")).toHaveLength(1);
+	});
+
+	it("主人中断的派工：写「已中断」，不写失败", () => {
+		const { container } = render(
+			<ToolView
+				name="task"
+				args={{ tasks: args.tasks.slice(0, 1) }}
+				result={{
+					content: [],
+					details: {
+						results: [{ index: 0, id: "A", exitCode: 1, aborted: true }],
+						orynStopped: true,
+					},
+				}}
+			/>,
+		);
+		expect(container.querySelector(".tv-head")).toHaveTextContent("已中断");
+		expect(container.querySelector(".tv-head")).not.toHaveTextContent("失败");
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+	});
+});
+
+describe("task 卡片：有成有败、全部失败、数量很多", () => {
+	const batch = (codes: number[], extra?: { isError?: boolean }) => (
+		<ToolView
+			name="task"
+			args={{
+				tasks: codes.map((_, i) => ({
+					name: `W${i}`,
+					agent: "task",
+					task: `第 ${i} 项任务`,
+				})),
+			}}
+			result={{
+				content: [{ type: "text", text: "done" }],
+				details: {
+					results: codes.map((exitCode, index) => ({
+						index,
+						id: `W${index}`,
+						agent: "task",
+						exitCode,
+						output: `产出 ${index}`,
+					})),
+				},
+				...extra,
+			}}
+			defaultOpen
+		/>
+	);
+	const statusOf = (el: HTMLElement) =>
+		[...(el.querySelector(".tv-head > .tv-status")?.classList ?? [])].filter(
+			(c) => c.startsWith("tv-status--"),
+		);
+
+	it("卡头状态：全部成功、部分失败、全部失败各不相同，部分失败写明各几个", () => {
+		const ok = render(batch([0, 0, 0]));
+		expect(statusOf(ok.container)).toEqual(["tv-status--ok"]);
+		// Core 有一个失败就把整次结果标成出错
+		const part = render(batch([0, 0, 1], { isError: true }));
+		expect(statusOf(part.container)).toEqual(["tv-status--part"]);
+		expect(part.container.querySelector(".tv-card--error")).toBeNull();
+		expect(part.container.querySelector(".tv-meta")).toHaveTextContent(
+			"2 个完成1 个失败",
+		);
+		const bad = render(batch([1, 1, 1]));
+		expect(statusOf(bad.container)).toEqual(["tv-status--err"]);
+		expect(bad.container.querySelector(".tv-meta")).toHaveTextContent(
+			/^3 个失败$/,
+		);
+	});
+
+	it("30 个子 agent：每个只列一行，点开才显示任务与结果", () => {
+		const { container } = render(batch(Array.from({ length: 30 }, () => 0)));
+		expect(container.querySelectorAll("[data-agent-id]")).toHaveLength(30);
+		expect(container.querySelector(".tv-dispatch-item")).toBeNull();
+		const row = container.querySelector('[data-agent-id="W7"]') as HTMLElement;
+		expect(row).toHaveTextContent("第 7 项任务");
+		expect(row).not.toHaveTextContent("产出 7");
+		fireEvent.click(row.querySelector("[aria-expanded]") as HTMLElement);
+		expect(row).toHaveTextContent("产出 7");
 	});
 });
 

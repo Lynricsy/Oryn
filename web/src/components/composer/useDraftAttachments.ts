@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { encodeSyncState } from "../../lib/composer-sync-state";
+import { keepInlineImages } from "../../lib/inline-image-cache";
 import {
 	type ComposerRestoreOp,
 	getComposerDraft,
@@ -8,7 +9,10 @@ import {
 	takeComposerRestores,
 	useComposerPendingRestores,
 } from "../../state/composer-drafts";
-import { ensureComposerSync } from "../../state/composer-sync";
+import {
+	ensureComposerSync,
+	referencedElsewhere,
+} from "../../state/composer-sync";
 import { showToast } from "../../state/toasts";
 import {
 	confirmAttachment,
@@ -53,7 +57,9 @@ export function useDraftAttachments(
 				next.length === cur.length &&
 				next.every((a, i) => a.image === cur[i]?.image) &&
 				encodeSyncState([], next) === encodeSyncState([], cur);
-			if (!same) patchComposerDraft(draftId, { attachments: next });
+			if (same) return;
+			keepInlineImages(draftId, next, (k) => referencedElsewhere(draftId, k));
+			patchComposerDraft(draftId, { attachments: next });
 		},
 	});
 	const { items } = att;
@@ -93,8 +99,11 @@ export function useDraftSync(
 	const pending = useComposerPendingRestores(draftId);
 	useEffect(() => {
 		ensureComposerSync(draftId);
-		const items = getComposerDraft(draftId).attachments;
-		if (items.length > 0) applyRestore({ kind: "sync", items });
+		// 没挂着的时候草稿可能换过：附件条对齐到现在这份
+		applyRestore({
+			kind: "sync",
+			items: getComposerDraft(draftId).attachments,
+		});
 	}, [draftId, applyRestore]);
 	useEffect(() => {
 		if (pending.length === 0) return;

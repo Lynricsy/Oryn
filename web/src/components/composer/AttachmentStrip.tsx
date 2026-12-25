@@ -218,13 +218,19 @@ function ReviewDialog({
 
 export function AttachmentStrip({
 	items,
+	kept = false,
 	onRemove,
+	onRetry,
 	onAnnotate,
 	review,
 	extra,
 }: {
 	items: AttachmentItem[];
+	/** 附件条按草稿留在组件外（线程、首页）：换页后接着上传，不用先确认 */
+	kept?: boolean;
 	onRemove: (key: string) => void;
+	/** 没传上的再传一次 */
+	onRetry: (key: string) => void;
 	/** 图片附件的「标注」（T28）：标注副本替换这个附件；不给则不显示入口 */
 	onAnnotate?: (key: string) => void;
 	/** 不可发送的图片：主人看过之后补遮、放弃没画完的打码或确认发送 */
@@ -257,7 +263,8 @@ export function AttachmentStrip({
 		<>
 			<ul
 				data-testid="attachment-strip"
-				className="flex flex-wrap gap-2 px-3 pt-3"
+				// 附件很多时在这里滚动，不把输入框顶出屏幕
+				className="flex max-h-[30dvh] flex-wrap gap-2 overflow-y-auto px-3 pt-3"
 			>
 				{items.map((it) => {
 					const busy = it.status === "preparing" || it.status === "uploading";
@@ -268,8 +275,7 @@ export function AttachmentStrip({
 						<li
 							key={it.key}
 							data-status={it.status}
-							// 还没传完的附件不进草稿，换页就丢
-							data-unsaved={busy ? "" : undefined}
+							data-unsaved={busy && !kept ? "" : undefined}
 							className={`attachment-chip-in relative flex ${it.withheld ? "max-w-80" : "max-w-60"} items-center gap-2 rounded-lg border bg-panel py-1 pr-2.5 pl-1 text-xs shadow-xs ${
 								it.status === "error"
 									? "border-err/50"
@@ -279,7 +285,7 @@ export function AttachmentStrip({
 											? "border-accent/40"
 											: "border-border"
 							}`}
-							title={it.error ?? it.name}
+							title={it.errorDetail ?? it.error ?? it.name}
 						>
 							{thumb ? (
 								<button
@@ -289,7 +295,9 @@ export function AttachmentStrip({
 									}}
 									aria-label={`${it.name} — ${t("image.lightbox.fullscreen")}`}
 									title={
-										it.error ?? `${it.name} · ${t("image.lightbox.fullscreen")}`
+										it.errorDetail ??
+										it.error ??
+										`${it.name} · ${t("image.lightbox.fullscreen")}`
 									}
 									className="flex min-w-0 flex-1 cursor-zoom-in items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2"
 								>
@@ -337,6 +345,16 @@ export function AttachmentStrip({
 										<AttachmentStatus it={it} />
 									</span>
 								</>
+							)}
+							{it.status === "error" && it.source && (
+								<Button
+									size="sm"
+									className="shrink-0"
+									aria-label={t("attachments.retry", { name: it.name })}
+									onClick={() => onRetry(it.key)}
+								>
+									{t("actionError.retry")}
+								</Button>
 							)}
 							{it.withheld && review && (
 								<Button
