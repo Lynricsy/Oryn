@@ -511,7 +511,7 @@ function Settled({
 		return result?.isError ? (
 			<Note tone="err">{text}</Note>
 		) : (
-			<MarkdownBlock text={text} images={false} />
+			<MarkdownBlock text={text} />
 		);
 	}
 	const usage: string[] = [];
@@ -567,7 +567,7 @@ function Settled({
 			)}
 			{view.answer && (
 				<div className="tv-ws-answer">
-					<MarkdownBlock text={view.answer} images={false} />
+					<MarkdownBlock text={view.answer} />
 				</div>
 			)}
 			{empty && !view.error && !result?.isError && (

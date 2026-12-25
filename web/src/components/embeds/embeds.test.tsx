@@ -126,6 +126,7 @@ describe("EmbedMedia", () => {
 				value={{
 					blob: (sha) => `/pub/${sha}`,
 					attachment: () => null,
+					library: () => null,
 					favicon: () => null,
 				}}
 			>

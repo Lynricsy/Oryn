@@ -82,7 +82,7 @@ function RichOutput({
 	const html = str("text/html");
 	if (html) return <InertFrame html={html} title={title} autoHeight />;
 	const md = str("text/markdown");
-	if (md) return <Markdown text={md} />;
+	if (md) return <Markdown text={md} html />;
 	const latex = str("text/latex");
 	if (latex) return <Markdown text={latex} />;
 	const json = data["application/json"];
@@ -129,7 +129,7 @@ function CellBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const src = joined(cell.source);
-	if (cell.cell_type === "markdown") return <Markdown text={src} />;
+	if (cell.cell_type === "markdown") return <Markdown text={src} html />;
 	if (cell.cell_type === "raw")
 		return <pre className={`${TEXT_BLOCK} bg-inset`}>{src}</pre>;
 	return (

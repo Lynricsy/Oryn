@@ -41,7 +41,7 @@ import { useAskDraft } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
-import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
+import { noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
@@ -499,7 +499,7 @@ export function TitleDetail({ head, text }: { head: string; text: string }) {
 		<div className="mb-2.5">
 			{noticeBodyFormat(text) === "markdown" ? (
 				<div className="text-fg [&_.md]:text-sm! [&_.md]:leading-relaxed!">
-					<Markdown text={escapeAngles(text)} />
+					<Markdown text={text} />
 				</div>
 			) : (
 				pre(text)
