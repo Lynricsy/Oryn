@@ -2370,6 +2370,7 @@
 		"steer": "Steer this subagent…",
 		"hierarchy": "Spawn hierarchy",
 		"parent": "Spawned by",
+		"backToThread": "Back to its thread",
 		"children": "Spawned {{n}}",
 		"empty": "No messages yet",
 		"emptyLive": "The transcript appears here once the subagent starts working.",

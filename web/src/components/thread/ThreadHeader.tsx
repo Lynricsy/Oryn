@@ -284,6 +284,31 @@ export function useThreadProject(projectId: string | null | undefined) {
 		: undefined;
 }
 
+/**
+ * 宽页头面包屑里的项目段（线程页与 Space 页共用）：整段显示或整段隐藏，页头够宽时带项目名，中等宽度只留徽标，
+ * 再窄连徽标一起隐藏。
+ */
+export function ProjectSegment({
+	project,
+}: {
+	project: { name: string; icon?: string };
+}): ReactNode {
+	return (
+		<span
+			className="hidden shrink-0 items-center gap-2 text-sm @md/header:inline-flex"
+			title={project.name}
+		>
+			<ProjectBadge name={project.name} icon={project.icon} />
+			<span className="hidden max-w-40 truncate text-muted @lg/header:inline">
+				{project.name}
+			</span>
+			<span aria-hidden className="text-ghost">
+				/
+			</span>
+		</span>
+	);
+}
+
 /** 线程所属的 Space（Space 聊天里派出的线程）。 */
 export function useThreadSpace(spaceId: string | null | undefined) {
 	const spaces = useSpaces();
@@ -691,21 +716,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					</span>
 				</Link>
 			)}
-			{project && (
-				// 项目段整段显示或整段隐藏：页头够宽（D 稿）带项目名，中等宽度只留徽标，再窄连徽标一起隐藏
-				<span
-					className="hidden shrink-0 items-center gap-2 text-sm @md/header:inline-flex"
-					title={project.name}
-				>
-					<ProjectBadge name={project.name} icon={project.icon} />
-					<span className="hidden max-w-40 truncate text-muted @lg/header:inline">
-						{project.name}
-					</span>
-					<span aria-hidden className="text-ghost">
-						/
-					</span>
-				</span>
-			)}
+			{project && <ProjectSegment project={project} />}
 			{/* 面包屑只有 项目 / 标题卡 / 标题；没有标题图标时线程色是一根短竖条 */}
 			{!card.icon && hue !== undefined && editing === null && (
 				<span

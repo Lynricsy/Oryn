@@ -20,6 +20,20 @@ async function side(page: Page, info: TestInfo) {
 	await settle(page);
 }
 
+/** Space 操作菜单：宽页头点「空间操作」，手机点标题胶囊。 */
+async function openMenu(page: Page, info: TestInfo) {
+	if (isMobile(info)) {
+		await page
+			.getByTestId("space-title")
+			.filter({ visible: true })
+			.first()
+			.click();
+		return page.getByTestId("title-menu");
+	}
+	await page.getByRole("button", { name: "空间操作" }).click();
+	return lastOverlay(page);
+}
+
 surface({ id: "space.page", path: SPACE, ready: READY });
 surface({
 	id: "space.side",
@@ -34,20 +48,17 @@ surface({
 	id: "space.menu",
 	path: SPACE,
 	ready: READY,
-	open: async (page) => {
-		await page.getByRole("button", { name: "空间操作" }).click();
-		return lastOverlay(page);
-	},
+	open: openMenu,
 });
 surface({
 	id: "space.edit-dialog",
 	path: SPACE,
 	ready: READY,
-	open: async (page) => {
-		await page.getByRole("button", { name: "空间操作" }).click();
+	open: async (page, info) => {
+		const menu = await openMenu(page, info);
 		// 基线手机上这份菜单一直在挪动（Playwright 判为 not stable，强制点也落空），直接派发 click；after 上菜单进顶层后稳定
-		await lastOverlay(page)
-			.getByText("编辑空间", { exact: true })
+		await menu
+			.getByText(isMobile(info) ? "编辑" : "编辑空间", { exact: true })
 			.dispatchEvent("click");
 		return page.getByRole("dialog");
 	},

@@ -2370,6 +2370,7 @@
 		"steer": "引导这个子 agent…",
 		"hierarchy": "派发层级",
 		"parent": "上级",
+		"backToThread": "回到所属线程",
 		"children": "下级 {{n}} 个",
 		"empty": "还没有消息",
 		"emptyLive": "子 agent 开始工作后，转录会出现在这里。",

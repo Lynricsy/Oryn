@@ -30,8 +30,12 @@ import { useBotNames } from "../components/room/members";
 import { RoomComposer } from "../components/room/RoomComposer";
 import { RoomDockNotice, RoomHeader } from "../components/room/RoomHeader";
 import { RoomTimeline } from "../components/room/RoomTimeline";
+import { CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
-import { HEADER_VEIL } from "../components/thread/ThreadHeader";
+import {
+	COMPACT_HEADER_VEIL,
+	HEADER_VEIL,
+} from "../components/thread/ThreadHeader";
 import { Sheet } from "../components/ui/data";
 import {
 	describeError,
@@ -56,7 +60,7 @@ export function RoomPage(): ReactNode {
 	const bleedTop = expanded ? 0 : safeTop;
 	const layout: ScreenHeaderLayout = {
 		sidebarToggle: !expanded,
-		veil: HEADER_VEIL,
+		veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL,
 		safeTop: bleedTop,
 		chromeLeft,
 		chromeRight: true,
@@ -81,13 +85,25 @@ export function RoomPage(): ReactNode {
 						msgs={msgs}
 						layout={layout}
 						compact={compact}
-						insetTop={HEADER_VEIL + bleedTop}
+						insetTop={layout.veil + bleedTop}
 						expanded={expanded}
 					/>
 				) : (
 					<>
 						<div className="absolute inset-x-0 top-0 z-30">
-							<CoordinatorHeader layout={layout} title={null} />
+							{compact ? (
+								<CompactHeader
+									id={roomId}
+									testId="room-header"
+									titleTestId="room-title"
+									veil={layout.veil}
+									safeTop={layout.safeTop}
+									chromeLeft={layout.chromeLeft}
+									chromeRight={layout.chromeRight}
+								/>
+							) : (
+								<CoordinatorHeader layout={layout} title={null} />
+							)}
 						</div>
 						<div className="flex flex-1 items-center justify-center text-muted">
 							{room.isPending ? (
