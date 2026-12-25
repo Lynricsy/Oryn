@@ -138,6 +138,15 @@ pub fn downloaded(lang: Lang, name: &str) -> String {
     }
 }
 
+#[cfg(desktop)]
+/// 下载失败的系统通知标题。
+pub fn download_failed(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::ZhCn => format!("{name} 下载失败"),
+        Lang::En => format!("Couldn't download {name}"),
+    }
+}
+
 /// 分享进来、正在上传时的原生 toast。
 #[cfg_attr(not(mobile), allow(dead_code))]
 pub fn share_importing(lang: Lang) -> &'static str {
