@@ -121,6 +121,10 @@ type Attachments interface {
 type Service struct {
 	// resizeNotify 通知主人有新的换配置申请（SetResizeNotify）。
 	resizeNotify func(ctx context.Context, threadID, body string)
+	// sendOutcomes 告诉不看网页的发送方消息的结局（SetSendOutcomes）；outcomes 是等着合成一次的，由 outcomeMu 保护。
+	sendOutcomes func(ctx context.Context, en bool, batch []SendOutcome)
+	outcomeMu    sync.Mutex
+	outcomes     []SendOutcome
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
 	resizing sync.Map
 	// restoring 是本进程正在恢复原配置的 orb（id → struct{}），热换要等它。
@@ -565,6 +569,8 @@ type thread struct {
 	ingestedLeafJumps []ingestedLeafJump
 	// deliveries 是在途的附件投递数（命令在投递完成后才入队）：>0 时线程算 working、不静止。
 	deliveries int
+	// steered 是 agent 已收下、子 agent 还没结束的插话（见 judgeSteeredLocked）。
+	steered []*outSend
 	// msgOrder 是已受理、尚未入队的消息命令（prompt / steer / follow_up / abort_and_prompt），按受理顺序排列：
 	// 带附件的消息受理时即占位，投递完成后才可下发；其后的消息排在它后面，不得越过。非消息命令不经过这里。
 	msgOrder []*msgSlot

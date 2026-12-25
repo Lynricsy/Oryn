@@ -5,7 +5,6 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useMemoryPaused } from "../../../../api/memory-queries";
 import { useOwnerMemorySettings } from "../../../../api/owner-memory-queries";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { Spinner } from "../../../../components/ui/primitives";
@@ -26,7 +25,6 @@ import { OwnerTopicsCard } from "./OwnerTopicsCard";
 export function OwnerMemorySection(): ReactNode {
 	const { t } = useTranslation();
 	const q = useOwnerMemorySettings();
-	const paused = useMemoryPaused();
 	const data = q.data?.available ? q.data : undefined;
 	return (
 		// 各组仍是设置页内容区的直接子项（display: contents），沿用外壳的分组间距
@@ -43,16 +41,8 @@ export function OwnerMemorySection(): ReactNode {
 					<GroupList>
 						<GroupRow
 							icon="memory"
-							title={t(
-								paused
-									? "memoryPage.paused.title"
-									: "memoryPage.owner.unavailableTitle",
-							)}
-							meta={t(
-								paused
-									? "memoryPage.paused.owner"
-									: "memoryPage.owner.unavailable",
-							)}
+							title={t("memoryPage.owner.unavailableTitle")}
+							meta={t("memoryPage.owner.unavailable")}
 						/>
 					</GroupList>
 				)}

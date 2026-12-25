@@ -325,7 +325,7 @@ export function CompactThreadHeader({
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
 			...pick(["link", "systemShare", "openInApp"]),
 		],
-		pick(["debug", "delete"]),
+		pick(["debug", "forgetMemory", "delete"]),
 	];
 
 	// 状态行：线程的状态再多也只挤在胶囊第二行，按 Space / 项目 / 运行环境 / 定时 / 公开 的顺序

@@ -148,8 +148,6 @@ func (s *Service) addExplicit(ctx context.Context, content string, quote, thread
 			return apigen.OwnerMemoryExplicit{}, err
 		}
 		status = explicitActive
-	} else if err := s.paused(); err != nil {
-		return apigen.OwnerMemoryExplicit{}, err
 	} else if !s.Enabled(ctx) {
 		return apigen.OwnerMemoryExplicit{}, errUnavailable
 	}
@@ -241,7 +239,7 @@ func (s *Service) DeleteExplicit(ctx context.Context, id string) error {
 		return err
 	}
 	if r.Status == explicitActive {
-		b, err := s.forgetBank(ctx)
+		b, err := s.bank(ctx)
 		if err != nil {
 			return err
 		}

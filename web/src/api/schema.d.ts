@@ -8645,7 +8645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按线程遗忘：删除该线程写入的全部 document */
+        /** 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复） */
         post: operations["forgetMemoryThread"];
         delete?: never;
         options?: never;
@@ -9171,7 +9171,10 @@ export interface paths {
         /** 设为不进助手记忆（已写入的随之遗忘） */
         put: operations["putOwnerMemoryExclusion"];
         post?: never;
-        /** 取消排除（之后有新内容时重新写入） */
+        /**
+         * 取消排除（之后有新内容时重新写入）
+         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `not_found`，请刷新页面，否则取消「不进助手记忆」，没有返回 404。
+         */
         delete: operations["deleteOwnerMemoryExclusion"];
         options?: never;
         head?: never;
@@ -14168,11 +14171,10 @@ export interface components {
             embedLocked: boolean;
             /**
              * @description 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-             *     （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
-             *     会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+             *     （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
              * @enum {string}
              */
-            hold?: "disabled" | "secrets" | "paused";
+            hold?: "disabled" | "secrets";
             /**
              * Format: int64
              * @description bank `oryn` 里排队的后台任务数（含暂停期间推迟的）
@@ -14621,6 +14623,8 @@ export interface components {
         OwnerMemoryExclusion: {
             kind: components["schemas"]["OwnerMemoryExclusionKind"];
             targetId: string;
+            /** @description 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条 */
+            forgotten: boolean;
             /** @description 对话标题或项目名 */
             name?: string;
             /** Format: int64 */
@@ -17551,8 +17555,10 @@ export interface components {
             sentRev?: number;
             /** @description 发出它的设备 */
             sentDevice?: string;
-            /** @description 冲突副本，按时间升序 */
+            /** @description 冲突副本，按时间升序；不含 `autoCopies` */
             conflicts: components["schemas"]["ComposerConflict"][];
+            /** @description 没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本）， 不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿 */
+            autoCopies?: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
@@ -37122,7 +37128,10 @@ export interface operations {
     };
     deleteOwnerMemoryExclusion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」 */
+                forgotten?: boolean;
+            };
             header?: never;
             path: {
                 kind: components["schemas"]["OwnerMemoryExclusionKind"];

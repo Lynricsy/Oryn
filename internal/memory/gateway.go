@@ -118,11 +118,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, codeForbidden, "记忆请求缺少可信的调用方身份")
 		return
 	}
-	if g.svc.Paused() != nil {
-		// 503：Core 把没送到的内容留在环境里，每次中断只提示一次、退避重试；4xx 会让它每写一次就提示一次
-		WriteError(w, http.StatusServiceUnavailable, ErrPaused.Code, ErrPaused.Message)
-		return
-	}
 	h, ok := g.client(r.Context(), c)
 	if !ok {
 		WriteError(w, http.StatusServiceUnavailable, codeDisabled, "记忆未启用")
@@ -380,6 +375,14 @@ var errForeignDocument = errors.New("document 属于其他项目")
 func (g *Gateway) retain(q *gwReq) {
 	body, ok := q.readBody()
 	if !ok {
+		return
+	}
+	if forgotten, err := g.svc.cfg.Q.IsThreadForgotten(q.r.Context(), q.caller.ThreadID); err != nil {
+		slog.Warn("记忆网关：读取线程是否已忘掉失败", "thread", q.caller.ThreadID, "err", err)
+		WriteError(q.w, http.StatusInternalServerError, "internal", "读取线程是否已忘掉失败")
+		return
+	} else if forgotten {
+		q.writeErr(errThreadForgotten)
 		return
 	}
 	var items []map[string]json.RawMessage

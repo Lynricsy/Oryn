@@ -54,7 +54,7 @@ func (f *gwFake) serve(w http.ResponseWriter, r *http.Request) {
 	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &c.body)
 	}
-	f.calls = append(f.calls, c)
+	f.calls = append(f.calls, c) // 先计数再验密钥：带错密钥也是一次访问
 	if f.key == "" || auth != "Bearer "+f.key {
 		http.Error(w, `{"detail":"Authentication failed: Invalid API key"}`, http.StatusUnauthorized)
 		return

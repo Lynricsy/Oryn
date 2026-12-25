@@ -2900,6 +2900,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `PUT` bank 根：丢弃请求体，直接返回 200 `{}`，不转发。
   - `POST …/memories`：
     - 项目线程：每个 item 的 `tags` 强制为 `[project:<P>]`，并把 `document_id` 和线程登记进 `memory_documents`。
+    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，助手记忆也认；它与同一线程不带前缀的那行（只不进助手记忆）各设各的、各取消各的。`owner-memory/exclusions` 里各列一条，用 `forgotten` 区分；取消时带 `?forgotten=true|false` 写明是哪一种，只删那一种，已经没有也返回 204。没写明的（旧网页）遇到已忘掉的线程返回 409 `not_found`（旧网页对这个码显示「刷新页面后再试」）。全局助手取消排除项必须带 `forgotten`，并要主人确认，确认卡上写明是哪一种。忘掉之后 agent 主动记的内容不保存，但工具已经回了「queued」，它仍可能说已记住；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
     - 不带 `tags` 的写入（Core 的 `scope:"global"`），以及无项目线程的所有写入：存进候选队列 `memory_candidates`，不转发，返回 2xx。Core 收到非 2xx 时会持续重试，所以必须返回 2xx。
   - `POST …/memories/recall`、`POST …/reflect`：项目线程强制 `tags=[project:<P>, oryn:global]`，无项目线程强制 `tags=[oryn:global]`，两者的 `tags_match` 都按附录 A 的结论设置。
   - mental model：
@@ -2931,10 +2932,6 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
-### 0.4.0 暂停
-
-`memory.Config.Active` 缺省为假，记忆整个暂停（`internal/memory/paused.go`），正式版本没有打开的入口。中转返回带 `Retry-After: 600` 的 429；记忆网关返回 503 `memory_paused`；会改动记忆的 REST 接口返回 409 `memory_paused`，删除类接口只登记进 `memory_tombstones`；`status.hold` 为 `paused`，`settings.enabled` 仍是主人保存的值；`agent.start` 不带 `memory`。升级前就在跑的 agent 会话里还有记忆工具：请求一律得到 503，Core 只把内容留在本地队列。控制面不辨认、不标记它们（分不清新旧时会停错 agent），`apply-status` 不因此列出任何会话；核对办法见 `docs/deploy.md`。恢复的版本要先给所有已有线程设好分界，见 `docs/deploy.md`。
-
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：
@@ -2944,7 +2941,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
 - 用量：`usage`
-- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`
+- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`（忘掉线程：先记标记再删，没有 document 也记）
 - 候选：`candidates`、`candidates/{candidateId}`、`candidates/{candidateId}/approve`
 - 全局记忆：`global`、`global/{documentId}`
 - mental model：`mental-models`、`mental-models/{modelId}/refresh`
@@ -5627,18 +5624,24 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`GET /api/v1/composer/home-draft`|`getHomeComposerDraft`|所有者在首页创建线程时共用一份草稿，独立于各线程|
 |`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
-|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
+|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本、自动发来又没送达的消息（`autoCopies`，只能复制或丢弃）与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device, replaces?}` → `{saved, conflictId?, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey}`|`dismissWithheldRecall`|主人看过一条撤回结果 → 204；没有，或还在撤回 → 404 `recall_not_found`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
 
-- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
+- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除，自动发来的（`autoCopies`）除外：agent 没有收到，清空草稿就没了。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
 - **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited, kept?}`（发出的是哪一版草稿、发出前有没有未保存的改动、草稿里没有随这条发出的附件，编码同 `state`）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1；`state` 换成 `kept`），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
 - **受理即落库**（`internal/threads/outbox.go`）：消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`）与自动投递（`Deliver`）受理时，正文、附件 id、来源和幂等键写进 `thread_sends`，与草稿认领同一事务。`state`：`queued`（没写给 agent）→ `written`（写出之前记下写给哪个进程 `proc`、当时的会话位置 `anchor` 与正文哈希 `sha`）→ `accepted`（agent 答收下，可能还在它的队列里）→ `done`（会话里出现了这条消息）。到了 `done`、`returned`（还给主人）、`recalled`（由打码撤回接管）就删掉正文，键再留一天。新线程的第一条消息仍走 `threads.startup_frames`。
 - **重启后续投**：控制面启动时加载还有正文的线程，需要时唤醒 orb，不用等网页打开。`queued` 照原来的顺序下发；`written` 且还是同一个 agent 进程 → 用同一个键再写一次，Core 按键去重（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条时这样做）；`written` / `accepted` 而进程已经换了 → 按 `anchor` 之后的顺序和 `sha` 在会话里一一对应，找到的算送达，找不到的**不自动再发**。每次写出都重新判定附件能不能发。原来要打断或插进的回合可能已经结束，续投一律改成 `prompt` + `streamingBehavior`。
+- **按发送先后**：Core 先交插话、再交排在后面的。主人的 `steer`（或 `streamingBehavior: "steer"`）写出时，前面还有主人发的、被系统排到当前回合后面、agent 没读到的 `prompt`，就改成 `prompt` + `followUp` 跟着排；都读到了才恢复插话。前面是主人自己选的 `follow_up`、或自动投递的时不改。
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
 - **还给主人**：无法确认、没有送达、线程已归档、发起方已无权联系这个线程的，正文与可以发送的附件存成一份冲突副本（`device` 为 `unsent-<id>-<原因>`，自动投递的原因带 `-auto` 后缀；不受 20 份的上限约束），并发一条提示。带标签的自动投递（协调者派发、定时）不放副本，按失败结算给发起方。
+- **不带键的消息**：命令行（`oryn thread send`、`attach`、`rpc`）发来的消息命令没有键，由控制面补一个（`nokey_` 前缀），照样落库。发送方等不到应答就已经报错，多半会重发，所以控制面重启前没写给 agent 的（含更换环境期间暂持的）**不续投**，直接还给主人（`unsure`），每个线程合成一条 `error` 通知（线程静音或归档时只写进通知列表，直接记为已读，不推送；确定因停止而没有送到的不发，写出后停止、agent 随后没了的分不清，照发）。Telegram 发来的用 `tg_<机器人与聊天的摘要>_<update_id>`：同一条更新再送来时认得出，所以照常续投；重启后有了结局（进了对话，或已还给主人）再回到原来的聊天里说明。这两种前缀由控制面保留，客户端传来的一律拒绝（`invalid`）。结清后键保留 24 小时，Telegram 的 48 小时。
+- **不再写的，先问收没收到**：写出过、没有应答，而控制面重启后（或断线重连后）还是同一个 agent 进程时，网页的普通消息与 Telegram 的用同一个键再写一次。重启前受理的 `nokey_` 消息，以及任何来源的 `abort_and_prompt`、`steer_subagent` 不再写，改用这条消息的键发一次 `get_queue`：Core 按键去重，应答的 `command` 是原来那条命令，说明收到过，按它当时的应答继续（不还给主人，执行一次）；是 `get_queue`，说明没收到过，而且键已被这次查询占住，迟到的原命令也不会再执行，还给主人（`unsure` / `aborting` / `subagent`）。Core 可能已经忘了这个键时（写出超过 10 分钟，或其后又写出 256 条）看应答里的排队区，没有它就按 `unknown` 还。一条消息同时至多一个查询在途：写缓冲满了没写进去、或应答是失败的，5 秒后再问；流没断而 orbd 声明丢了帧的，立即重问一次；不设总时限。主人停止之后不再问，对照会话记录。
+- **只对当时那个对象有意义的**：`abort_and_prompt`（要停的回合）、`steer_subagent`（收件的子 agent）没写给 agent 就重启，或确定没有送到进程就退出的，不续投，还给主人（`aborting`；子 agent 的 `device` 为 `recalled-<id>-<子 agent>`）：不停任何回合，也不交给同名的另一个子 agent。
+- **子 agent 收下、没读到**：应答过的插话留到子 agent 结束或收下它的进程没了。进程没了时对照它自己的会话文件，没有读到的提示主人是哪个子 agent、几条，到它的页面取回；不重发。
+- **自动消息的副本**：不是主人写的（来源记在 `thread_sends.origin`）在草稿里单列为 `autoCopies`，不进 `conflicts`：只能复制或丢弃，不能放进输入框，否则会作为主人的话发出，绕过对自动消息的限制。不认识这个字段的旧网页看不到它，内容仍留着，刷新后可以复制。
 - **停止时作废的**：Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功。控制面据此认出来：写出它之后又写过中止，而它既没进排队区也没进会话，就把正文与附件还给主人（`stopped`）。斜杠命令与模板展开后对不上，写出后没有开始过回合、也没有认不出的输入的，按无法确认还给主人（`unknown`），不自动重发。
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
 - **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。

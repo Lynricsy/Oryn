@@ -66,8 +66,6 @@ type Config struct {
 	Gateway func(ctx context.Context, path string, body []byte) (GatewayReply, error)
 	// Secrets 是脱敏用的已知密钥集合（见 scrub.go）；nil 时只按格式认（测试）。
 	Secrets KnownSecrets
-	// Active 为假时记忆整个暂停（见 paused.go）。只有测试设为真。
-	Active bool
 }
 
 // Service 是记忆服务。
@@ -86,6 +84,8 @@ type Service struct {
 	// opsMu 保护 ops：任务 id → 它涉及的内容（见 projects.go）。
 	opsMu sync.Mutex
 	ops   map[string]opFacts
+	// globals 是正在同步写入的全局记忆：一次性记号 → 上下文。它没有任务可查，出口靠记号认出它的抽取请求。
+	globals sync.Map
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}
 	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。
@@ -125,17 +125,8 @@ func (e *Error) Error() string { return e.Message }
 // ErrNotConfigured 表示还没有填 Hindsight 地址或没有生成 `.env`。
 var ErrNotConfigured = &Error{Status: http.StatusConflict, Code: "memory_not_configured", Message: "尚未配置 Hindsight 地址或尚未生成 .env"}
 
-// loadSettings 读生效的设置：记忆暂停时「启用」一律为假。存回设置或给主人看原值时用 storedSettings。
+// loadSettings 读设置行；没有行时返回零值（未配置、开关关闭）。
 func (s *Service) loadSettings(ctx context.Context) (db.MemorySetting, error) {
-	st, err := s.storedSettings(ctx)
-	if s.Paused() != nil {
-		st.Enabled = 0
-	}
-	return st, err
-}
-
-// storedSettings 读主人保存的设置行；没有行时返回零值（未配置、开关关闭）。
-func (s *Service) storedSettings(ctx context.Context) (db.MemorySetting, error) {
 	st, err := s.cfg.Q.GetMemorySettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.MemorySetting{ID: 1, DeployedFamilies: "{}"}, nil
@@ -196,8 +187,12 @@ func (s *Service) AgentMemory(ctx context.Context, threadID string, projectID *s
 	if !on {
 		return nil, nil
 	}
+	forgotten, err := s.cfg.Q.IsThreadForgotten(ctx, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("读取线程是否已忘掉（线程 %s）：%w", threadID, err)
+	}
 	label := ProjectLabel(*projectID)
-	return &apigen.LinkCtlAgentMemory{Project: &label, AutoRetain: true}, nil
+	return &apigen.LinkCtlAgentMemory{Project: &label, AutoRetain: !forgotten}, nil
 }
 
 // Client 按当前设置构造 Hindsight 客户端；未配置时返回 ErrNotConfigured。
@@ -219,7 +214,6 @@ func (s *Service) clientFor(st db.MemorySetting) (*Hindsight, error) {
 	}
 	h := NewHindsight(*st.HindsightUrl, string(key), s.cfg.HTTP)
 	h.scrub = s.scrubJSON
-	h.paused = s.Paused() != nil
 	return h, nil
 }
 
@@ -246,14 +240,6 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 		return apigen.MemoryStatus{}, err
 	}
 	out.PendingDeletes, out.Candidates = len(tombs)+len(stale), len(cands)
-	if s.Paused() != nil { // 没配置过的安装也说明；助手记忆等着删的一并计入
-		hold := apigen.MemoryHoldPaused
-		all, err := s.cfg.Q.ListAllMemoryTombstones(ctx)
-		if err != nil {
-			return apigen.MemoryStatus{}, err
-		}
-		out.Hold, out.PendingDeletes = &hold, len(all)+len(stale)
-	}
 	switch {
 	case st.HindsightUrl == nil || *st.HindsightUrl == "":
 		out.State = apigen.MemoryStateUnconfigured
@@ -264,10 +250,6 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 	}
 	if hold := s.hold(ctx); hold != "" {
 		out.Hold = &hold
-	}
-	if s.Paused() != nil {
-		out.State = apigen.MemoryStateDisabled
-		return out, nil
 	}
 	h, err := s.clientFor(st)
 	if err != nil {

@@ -19,8 +19,14 @@ import type * as SpaceQueries from "../api/space-queries";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { pushModal } from "../lib/modal";
 import type { QuickShowEvent } from "../lib/quick-host";
+import {
+	getComposerDraft,
+	resetComposerDrafts,
+	takeComposerFiles,
+} from "../state/composer-drafts";
 import { quickStore } from "../state/quick";
 import { connectionStore } from "../state/stores";
+import { toastsStore } from "../state/toasts";
 import { queryWrapper } from "../test/query";
 import { QuickApp } from "./QuickPage";
 
@@ -155,6 +161,56 @@ describe("快速提问小窗", () => {
 		expect(h.create).toHaveBeenCalledWith({ prompt: "明天的会几点？" });
 		expect(h.quickHost.layout).toHaveBeenCalledWith("chat", 0);
 		expect(quickStore.getState().draft).toBe("");
+	});
+
+	it.each([
+		["在末尾接着打", ["会几点？还有地点"], "还有地点", 0],
+		["重打一模一样的", ["会", "", "会几点？"], "会几点？", 0],
+		["改了中间", ["会议几点？"], "会议几点？", 1],
+	])(
+		"新建对话途中%s：带进新对话的输入框",
+		async (_name, edits, left, hints) => {
+			toastsStore.setState({ toasts: [] });
+			let created: (v: unknown) => void = () => undefined;
+			h.create.mockReturnValue(
+				new Promise((r) => {
+					created = r;
+				}),
+			);
+			mount();
+			fireEvent.change(quickInput(), { target: { value: "会几点？" } });
+			fireEvent.keyDown(quickInput(), { key: "Enter" });
+			for (const value of edits)
+				fireEvent.change(quickInput(), { target: { value } });
+			await act(async () => created({ id: "T-new", title: "" }));
+			await screen.findByTestId("thread-screen");
+			expect(h.create.mock.calls).toEqual([[{ prompt: "会几点？" }]]);
+			expect(getComposerDraft("T-new").text).toBe(left);
+			expect(quickStore.getState().draft).toBe("");
+			expect(toastsStore.getState().toasts).toHaveLength(hints);
+			resetComposerDrafts();
+		},
+	);
+
+	it("新建对话途中加的附件：原消息不带它，进新对话的附件条", async () => {
+		let created: (v: unknown) => void = () => undefined;
+		h.create.mockReturnValue(
+			new Promise((r) => {
+				created = r;
+			}),
+		);
+		mount();
+		fireEvent.change(quickInput(), { target: { value: "会几点？" } });
+		fireEvent.keyDown(quickInput(), { key: "Enter" });
+		fireEvent.change(screen.getByTestId("attach-file-input"), {
+			target: { files: [new File(["x"], "b.txt")] },
+		});
+		await screen.findByText("b.txt");
+		await act(async () => created({ id: "T-new", title: "" }));
+		await screen.findByTestId("thread-screen");
+		expect(h.create.mock.calls).toEqual([[{ prompt: "会几点？" }]]);
+		expect(takeComposerFiles("T-new").map((f) => f.name)).toEqual(["b.txt"]);
+		resetComposerDrafts();
 	});
 
 	it("系统选文件时只锁定一次，取消后即使没有窗口焦点事件也恢复失焦收起", () => {

@@ -226,12 +226,19 @@ export class MockOwnerMemory {
 	private readonly exclusions: {
 		kind: ExclusionKind;
 		targetId: string;
+		forgotten?: boolean;
 		createdAt: number;
 	}[] = [
 		{
 			kind: "thread",
 			targetId: M9_IDS.spaceIdle,
 			createdAt: NOW - 3 * DAY,
+		},
+		{
+			kind: "thread",
+			targetId: M9_IDS.spaceIdle,
+			forgotten: true,
+			createdAt: NOW - 2 * DAY,
 		},
 	];
 	private readonly explicit: Explicit[] = [
@@ -618,17 +625,26 @@ export class MockOwnerMemory {
 						e.kind === "project"
 							? this.deps.projectName(e.targetId)
 							: this.deps.thread(e.targetId)?.title;
-					return { ...e, ...(name ? { name } : {}) };
+					return {
+						...e,
+						forgotten: e.forgotten === true,
+						...(name ? { name } : {}),
+					};
 				}),
 			});
 		const exclusion = /^exclusions\/([^/]+)\/([^/]+)$/.exec(sub);
 		if (exclusion && (m === "PUT" || m === "DELETE")) {
 			const kind = exclusion[1];
 			const targetId = decodeURIComponent(exclusion[2] ?? "");
+			const forgotten =
+				m === "DELETE" && url.searchParams.get("forgotten") === "true";
 			if (kind !== "thread" && kind !== "project")
 				return error(400, "invalid_request", "kind 只能是 thread 或 project");
 			const i = this.exclusions.findIndex(
-				(e) => e.kind === kind && e.targetId === targetId,
+				(e) =>
+					e.kind === kind &&
+					e.targetId === targetId &&
+					(e.forgotten === true) === forgotten,
 			);
 			if (m === "DELETE") {
 				if (i >= 0) this.exclusions.splice(i, 1);

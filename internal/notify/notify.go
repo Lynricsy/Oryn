@@ -39,7 +39,7 @@ import (
 // Threads 是通知服务需要的线程能力（threads.Service 实现）。
 type Threads interface {
 	Get(ctx context.Context, id string) (apigen.Thread, error)
-	Command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error
+	TelegramCommand(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error
 	UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error
 }
 
@@ -899,6 +899,11 @@ func (s *Service) Post(ctx context.Context, threadID, title, body string) error 
 // done 的正文按 Markdown 转成纯文本摘要（主线消息原文经它推送）；input / error 原样保留。
 // 线程不存在、已归档或静音则不发。M14 的 GitHub 事件（PR 合并、回流暂停、CI 仍失败）经它送达。
 func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) error {
+	return s.postThread(ctx, threadID, kind, body, false)
+}
+
+// postThread 同 PostThread；keep 为真时，静音或归档的线程也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
+func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
 	}
@@ -913,10 +918,15 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 		}
 		return err
 	}
-	if th.ArchivedAt != nil || muted(th) {
-		return nil
-	}
 	p.ThreadID, p.Title = &threadID, s.threadTitle(ctx, th)
+	if th.ArchivedAt != nil || muted(th) {
+		if !keep {
+			return nil
+		}
+		p.CreatedAt = s.now()
+		p.ReadAt = &p.CreatedAt
+		return s.record(ctx, p)
+	}
 	// 与 processEvents 相同：先登记未读，此后到达的 Seen 会在本通知落库之后把它标为已读
 	s.mu.Lock()
 	s.unread[threadID] = true

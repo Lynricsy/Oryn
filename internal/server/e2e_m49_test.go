@@ -63,7 +63,6 @@ type m49Env struct {
 }
 
 func TestE2EM49(t *testing.T) {
-	activateMemory(t)
 	clk := useSchedClock(t)
 	s, coordDir := newM9Stack(t)
 	e := &m49Env{stack: s, clk: clk, hs: newM49Hindsight(t)}

@@ -10,6 +10,23 @@ import (
 	"strings"
 )
 
+const copyThreadExclusion = `-- name: CopyThreadExclusion :exec
+INSERT INTO owner_memory_exclusions (kind, target_id, created_at)
+SELECT 'thread', replace(e.target_id, CAST(?1 AS TEXT), CAST(?2 AS TEXT)), e.created_at FROM owner_memory_exclusions AS e
+WHERE e.kind = 'thread' AND e.target_id IN (CAST(?1 AS TEXT), 'forgotten:' || CAST(?1 AS TEXT))
+ON CONFLICT (kind, target_id) DO NOTHING
+`
+
+type CopyThreadExclusionParams struct {
+	Source string `json:"source"`
+	Fork   string `json:"fork"`
+}
+
+func (q *Queries) CopyThreadExclusion(ctx context.Context, arg CopyThreadExclusionParams) error {
+	_, err := q.db.ExecContext(ctx, copyThreadExclusion, arg.Source, arg.Fork)
+	return err
+}
+
 const countOwnerMemoryBackfillDone = `-- name: CountOwnerMemoryBackfillDone :one
 SELECT COUNT(*) FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id
 WHERE t.last_message_at >= ?1 AND s.retained_at IS NOT NULL
@@ -25,7 +42,7 @@ func (q *Queries) CountOwnerMemoryBackfillDone(ctx context.Context, since *int64
 const countOwnerMemoryBackfillThreads = `-- name: CountOwnerMemoryBackfillThreads :one
 SELECT COUNT(*) FROM threads t
 WHERE t.last_message_at IS NOT NULL AND t.last_message_at >= ?1 AND t.hidden = 0
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 `
 
@@ -326,6 +343,17 @@ func (q *Queries) InsertOwnerMemoryExplicit(ctx context.Context, arg InsertOwner
 	return err
 }
 
+const isThreadForgotten = `-- name: IsThreadForgotten :one
+SELECT EXISTS (SELECT 1 FROM owner_memory_exclusions WHERE kind = 'thread' AND target_id = 'forgotten:' || CAST(?1 AS TEXT))
+`
+
+func (q *Queries) IsThreadForgotten(ctx context.Context, threadID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isThreadForgotten, threadID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const latestOwnerMemoryRetain = `-- name: LatestOwnerMemoryRetain :one
 SELECT CAST(COALESCE(MAX(retained_at), 0) AS INTEGER) FROM owner_memory_sources
 `
@@ -349,7 +377,7 @@ WHERE t.last_message_at IS NOT NULL AND t.last_message_at >= ?1 AND t.hidden = 0
     AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= ?2)
     AND (t.archived_at IS NOT NULL OR t.shipped_at IS NOT NULL
         OR (t.state = 'idle' AND t.last_message_at <= ?3))
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at
 LIMIT ?4
@@ -421,7 +449,7 @@ func (q *Queries) ListDueOwnerMemoryThreads(ctx context.Context, arg ListDueOwne
 
 const listExcludedOwnerMemorySources = `-- name: ListExcludedOwnerMemorySources :many
 SELECT s.thread_id FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id
-WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 LIMIT ?1
 `
@@ -704,7 +732,7 @@ SELECT t.id, t.kind, t.title, t.state, t.project_id, p.name AS project_name, t.a
 FROM threads t LEFT JOIN projects p ON p.id = t.project_id
 WHERE t.kind IN ('assistant','work') AND t.main = 0 AND t.hidden = 0 AND t.last_message_at IS NOT NULL
     AND t.last_message_at >= ?1
-    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at DESC
 LIMIT ?2
@@ -893,6 +921,49 @@ func (q *Queries) ListOwnerMemoryTopics(ctx context.Context) ([]OwnerMemoryTopic
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnmarkedForks = `-- name: ListUnmarkedForks :many
+
+WITH RECURSIVE forks (id) AS (
+    SELECT t.id FROM threads AS t WHERE t.id = CAST(?2 AS TEXT) OR t.image_scope = CAST(?2 AS TEXT)
+    UNION
+    SELECT t.id FROM forks AS f JOIN threads AS t ON t.parent_thread_id = f.id AND t.forked_from_entry_id IS NOT NULL
+)
+SELECT f.id FROM forks AS f
+WHERE NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(?1 AS TEXT) || f.id)
+`
+
+type ListUnmarkedForksParams struct {
+	Mark     string `json:"mark"`
+	ThreadID string `json:"threadId"`
+}
+
+// A forgotten thread has a row of its own, 'forgotten:<id>': it keeps the thread out of both project and assistant memory, while the plain
+// row only keeps it out of assistant memory. Either one is set and removed without touching the other.
+// The thread and its forks without the mark (@mark is ” or 'forgotten:'). Forks carry the conversation, so they are covered too.
+// image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
+func (q *Queries) ListUnmarkedForks(ctx context.Context, arg ListUnmarkedForksParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnmarkedForks, arg.Mark, arg.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

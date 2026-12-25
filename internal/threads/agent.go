@@ -1347,6 +1347,9 @@ read:
 			}
 			if m.Lost {
 				s.onFramesLost(ctx, t)
+				if started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
+					s.reaskSends(t)
+				}
 			}
 			t.rxSeq.Store(m.Seq - 1)
 			started = true
@@ -1749,6 +1752,14 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// 受理时线程空闲，写出时前面可能已有别的消息开始了回合（准备期间连发、两端同时发）：排在它后面。忙不忙由 Core 收到时判断，
 		// 没写忙时怎么办的会被它拒收
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
+		h.StreamingBehavior = "followUp"
+	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && t.queuedBehind() {
+		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反
+		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
+		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+	}
+	if p := t.pending[h.ID]; p != nil && p.send != nil {
+		p.send.behind = h.Type == "prompt" && h.StreamingBehavior == "followUp"
 	}
 	if p := t.pending[h.ID]; p != nil && p.stop != nil {
 		if t.holdStopLocked(p, frame) {

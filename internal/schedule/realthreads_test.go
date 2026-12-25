@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -218,3 +221,87 @@ func TestRealThreadsRecoveredPromptErrors(t *testing.T) {
 type nopOrbsT struct{}
 
 func (nopOrbsT) DeleteUnused(context.Context, string, string) (bool, error) { return false, nil }
+
+// 换环境途中到点的定时消息被主人取回：这次运行只记一次失败，换完、重启后都不再执行。
+func TestRealThreadsHeldRunTakenBack(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(dir, "data"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	o, err := threadstest.NewOrbs(st, realFakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=1")
+	require.NoError(t, err)
+	t.Cleanup(o.Close)
+	p := &poker{poke: make(chan struct{}, 1), asks: make(chan string, 8)}
+	var ts *threads.Service
+	var cur *Service
+	start := func() func() {
+		ts = threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, o)
+		cur = New(Config{Changed: func(string) { p.signal() }}, st, ts, nopOrbsT{}, nil)
+		ts.AddObserver(p)
+		ts.AddObserver(cur)
+		return pump(cur)
+	}
+	stop := start()
+	defer func() { stop(); ts.Close() }()
+	thr, err := ts.Create(ctx, threads.CreateParams{Prompt: "setup"})
+	require.NoError(t, err)
+	idle := func() bool {
+		g, err := ts.Get(ctx, thr.ID)
+		return err == nil && g.State == threads.StateIdle
+	}
+	p.waitUntil(t, "首个回合结束", idle)
+	row, err := st.Q.GetThread(ctx, thr.ID)
+	require.NoError(t, err)
+	op, snap := ids.New("swp"), ids.Snapshot()
+	require.NoError(t, st.Q.CreateSwapOp(ctx, db.CreateSwapOpParams{ID: op, Kind: "snapshot", Stage: "quiesce", FromOrbID: row.OrbID,
+		SnapshotID: &snap, TargetProvider: "p", TargetType: "large", RequestedBy: "owner", Now: 1}))
+	sc, err := cur.PutForThread(ctx, thr.ID, Input{Name: "nightly", Kind: KindEvery, Every: "1h", Prompt: "check the build"}, "user")
+	require.NoError(t, err)
+	run, err := cur.RunNow(ctx, sc.ID)
+	require.NoError(t, err)
+
+	var keys []string
+	require.NoError(t, ts.Subscribe(ctx, thr.ID, func(s threads.Snapshot) {
+		for _, m := range s.Agent.Waiting {
+			keys = append(keys, m.Key)
+		}
+	}))
+	require.Len(t, keys, 1)
+	res, err := ts.ReturnWaiting(ctx, thr.ID, keys)
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.EqualValues(t, "returned", res[0].Status)
+	failures := func() int64 {
+		row, err := st.Q.GetSchedule(ctx, sc.ID)
+		require.NoError(t, err)
+		return row.Failures
+	}
+	// 失败次数在运行终态之后才写，那一步没有事件：直接查库
+	require.Eventually(t, func() bool {
+		r, err := st.Q.GetScheduleRun(ctx, run.ID)
+		return err == nil && r.Status == runFailed && failures() == 1
+	}, 20*time.Second, 20*time.Millisecond, "运行记为失败")
+
+	_, err = st.Q.FinishSwapOp(ctx, db.FinishSwapOpParams{ID: op, FromStage: "quiesce", Stage: "cancelled", Now: 2})
+	require.NoError(t, err)
+	stop()
+	ts.Close()
+	o.Rebind()
+	require.NoError(t, o.Relink(*row.OrbID))
+	stop = start()
+	cur.recover(ctx)
+	ts.ResumeSends()
+	require.NoError(t, ts.Command(ctx, thr.ID, json.RawMessage(`{"type":"prompt","message":"after the restart"}`), nil))
+	count := func(text string) (n int) {
+		for _, c := range o.Commands(thr.ID) {
+			if strings.Contains(c, text) {
+				n++
+			}
+		}
+		return n
+	}
+	p.waitUntil(t, "后面的一条送到", func() bool { return count("after the restart") == 1 && idle() })
+	assert.Zero(t, count("check the build"))
+	assert.EqualValues(t, 1, failures(), "只记一次失败")
+}

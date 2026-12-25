@@ -10155,7 +10155,7 @@ paths:
     post:
       tags: [memory]
       operationId: forgetMemoryThread
-      summary: 按线程遗忘：删除该线程写入的全部 document
+      summary: 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -10667,6 +10667,14 @@ paths:
       tags: [owner-memory]
       operationId: deleteOwnerMemoryExclusion
       summary: 取消排除（之后有新内容时重新写入）
+      description: >-
+        只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409
+        `not_found`，请刷新页面，否则取消「不进助手记忆」，没有返回 404。
+      parameters:
+        - name: forgotten
+          in: query
+          description: 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」
+          schema: { type: boolean }
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -17845,10 +17853,9 @@ components:
           type: string
           description: |
             记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-            （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
-            会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
-          enum: [disabled, secrets, paused]
-          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets, MemoryHoldPaused]
+            （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+          enum: [disabled, secrets]
+          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets]
         pendingTasks: { type: integer, format: int64, description: bank `oryn` 里排队的后台任务数（含暂停期间推迟的） }
         failedTasks: { type: integer, format: int64, description: bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         heldBatches: { type: integer, format: int64, description: 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略 }
@@ -18342,10 +18349,11 @@ components:
       x-enum-varnames: [OwnerMemoryExclusionThread, OwnerMemoryExclusionProject]
     OwnerMemoryExclusion:
       type: object
-      required: [kind, targetId, createdAt]
+      required: [kind, targetId, forgotten, createdAt]
       properties:
         kind: { $ref: '#/components/schemas/OwnerMemoryExclusionKind' }
         targetId: { type: string }
+        forgotten: { type: boolean, description: '真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条' }
         name: { type: string, description: 对话标题或项目名 }
         createdAt: { type: integer, format: int64 }
     OwnerMemoryExclusionList:
@@ -22142,7 +22150,13 @@ components:
         sentDevice: { type: string, description: 发出它的设备 }
         conflicts:
           type: array
-          description: 冲突副本，按时间升序
+          description: 冲突副本，按时间升序；不含 `autoCopies`
+          items: { $ref: '#/components/schemas/ComposerConflict' }
+        autoCopies:
+          type: array
+          description: >-
+            没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本），
+            不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿
           items: { $ref: '#/components/schemas/ComposerConflict' }
         withheld: { $ref: '#/components/schemas/WithheldAttachments' }
     ComposerDraftSaveResult:
