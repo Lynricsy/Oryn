@@ -332,9 +332,7 @@ test("一次加 30 个附件：都收下，输入框还在屏幕里", async ({ p
 	expect((await strip(page).boundingBox())?.height).toBeLessThan(height * 0.4);
 });
 
-test("多行换成更长的单段后输入框缩回去；变窄后重新量高", async ({
-	page,
-}) => {
+test("多行换成更长的单段后输入框缩回去；变窄后重新量高", async ({ page }) => {
 	await open(page, `/t/${T1}`);
 	await box(page).waitFor();
 	const height = async () => (await box(page).boundingBox())?.height ?? 0;
@@ -359,7 +357,7 @@ test("附件名不被移除按钮挡住；折叠的粘贴与前面的字隔开",
 		const card = strip(page).locator("li", { hasText: name });
 		const text = await card.getByText(name, { exact: true }).boundingBox();
 		const close = await card
-			.getByRole("button", { name: `移除 ${name}` })
+			.getByRole("button", { name: new RegExp(`^移除.*${name}`) })
 			.boundingBox();
 		expect((text?.x ?? 0) + (text?.width ?? 0)).toBeLessThanOrEqual(
 			close?.x ?? 0,
