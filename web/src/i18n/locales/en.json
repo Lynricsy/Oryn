@@ -3083,7 +3083,7 @@
 			"meta_other": "{{count}} backups · {{reclaimable}} environments waiting to be released",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "no limit",
-			"notReleased": "Not released: {{reason}}",
+			"notReleased": "Not released that time: {{reason}}",
 			"failure": "Recent failure: {{reason}}"
 		},
 		"on": "on",
@@ -4838,15 +4838,15 @@
 			}
 		},
 		"failureFix": {
-			"quota_exceeded": "Raise the total backup limit above, or leave it: the environment is kept",
+			"quota_exceeded": "Raise the total backup limit above, or leave it. It retries automatically once there is room",
 			"disk_full": "Free up space on Oryn's data disk. It retries automatically",
-			"host_disk_full": "Free up disk space on the machine that runs the environment. It retries automatically",
-			"host_inodes_full": "Delete some small files on the machine that runs the environment. It retries automatically",
-			"no_sandbox": "Turn on sandboxes in a provider's config. It retries automatically",
+			"host_disk_full": "Free up disk space on the machine: either the one running the environment or the one running the check sandbox. It retries automatically",
+			"host_inodes_full": "Too many small files on the machine: either the one running the environment or the one running the check sandbox. It retries automatically after cleanup",
+			"no_sandbox": "Backups are checked in a sandbox first. Check that sandboxes are on, an online provider supports them, and the limit isn't reached",
 			"incomplete": "Open the thread and check the info panel for the files involved",
-			"image_outdated": "Update the environment image on this provider. It retries automatically",
-			"orbd_outdated": "The environment is too old to save and is kept. Delete it on the providers page if you no longer need it",
-			"unknown": "The environment still works and is kept. It retries automatically"
+			"image_outdated": "Update the environment image on the provider that runs the check sandbox. It retries automatically",
+			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
+			"unknown": "The environment was not removed. It retries automatically"
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",

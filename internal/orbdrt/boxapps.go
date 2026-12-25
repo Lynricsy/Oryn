@@ -379,6 +379,8 @@ func (b *boxManager) activate(ctx context.Context, app string, req apigen.OrbBox
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
+		_ = f.Close()
+		_ = os.Remove(archive) // 重新部署会再传一份；留着只会让本就不够的磁盘更紧
 		b.removeEmptyApp(app, prev)
 		return boxFailResult(asBoxFail(err), "")
 	}
@@ -828,10 +830,15 @@ func (b *boxManager) extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header
 		if hdr.Size < 0 {
 			return boxFailf("bad_archive", "entry %q: negative size", hdr.Name)
 		}
-		if hdr.Size > *left {
+		// 每个文件按 4 KiB 的块取整，另算一块给目录项与元数据：依赖目录里大量小文件占的盘远不止内容的字节数
+		cost := hdr.Size
+		if cost < math.MaxInt64-8191 {
+			cost = (cost + 8191) &^ 4095
+		}
+		if cost > *left {
 			return boxFailf("no_space", "not enough disk space on the box to unpack the release (%d MiB are kept free)", boxDiskReserve>>20)
 		}
-		*left -= hdr.Size
+		*left -= cost
 		if err := mkParent(); err != nil {
 			return err
 		}

@@ -3083,7 +3083,7 @@
 			"meta_other": "{{count}} 份备份 · {{reclaimable}} 台环境等待释放",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "不限",
-			"notReleased": "没能释放：{{reason}}",
+			"notReleased": "那次没能释放：{{reason}}",
 			"failure": "最近失败：{{reason}}"
 		},
 		"on": "开启",
@@ -4838,15 +4838,15 @@
 			}
 		},
 		"failureFix": {
-			"quota_exceeded": "在上面调高备份总量上限，或者不管它，环境会一直保留",
+			"quota_exceeded": "调高上面的备份总量上限，或者不管它。条件满足后会自动重试",
 			"disk_full": "给 Oryn 的数据盘腾出空间，之后会自动重试",
-			"host_disk_full": "给运行环境的那台机器腾出磁盘空间，之后会自动重试",
-			"host_inodes_full": "给运行环境的那台机器删掉一些小文件，之后会自动重试",
-			"no_sandbox": "在一台供应端的配置里打开沙箱，之后会自动重试",
+			"host_disk_full": "给机器腾出磁盘空间：可能是环境所在的那台，也可能是做验收沙箱的那台。之后会自动重试",
+			"host_inodes_full": "机器上的小文件太多：可能是环境所在的那台，也可能是做验收沙箱的那台。清理后会自动重试",
+			"no_sandbox": "保存前要在沙箱里验收一遍。检查沙箱是否开着、有没有在线的供应端支持它、名额是否用满",
 			"incomplete": "打开线程，在信息面板里看是哪些文件",
-			"image_outdated": "更新这台供应端的环境镜像，之后会自动重试",
-			"orbd_outdated": "环境太旧，会一直保留。不要了可以在算力页删除",
-			"unknown": "不影响使用，环境会一直保留；之后会自动重试"
+			"image_outdated": "更新做验收沙箱的那台供应端的环境镜像，之后会自动重试",
+			"orbd_outdated": "环境太旧，没能完整保存，内容原样留着。之后会自动重试",
+			"unknown": "没有删除环境，内容原样留着。之后会自动重试"
 		},
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",

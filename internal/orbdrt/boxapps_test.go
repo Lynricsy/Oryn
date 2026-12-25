@@ -938,10 +938,10 @@ func TestBoxArchiveEntries(t *testing.T) {
 	err = b.extract(context.Background(), strings.NewReader("not gzip"), t.TempDir())
 	assert.Equal(t, "bad_archive", code(err))
 
-	b.diskFree = func(string) (int64, bool) { return boxDiskReserve + 7, true }
+	b.diskFree = func(string) (int64, bool) { return boxDiskReserve + 16<<10, true } // 每个小文件占两块
 	_, err = extract(boxTarEntry{name: "a", body: "1234"}, boxTarEntry{name: "b", body: "123"})
 	require.NoError(t, err)
-	_, err = extract(boxTarEntry{name: "a", body: "1234"}, boxTarEntry{name: "b", body: "1234"})
+	_, err = extract(boxTarEntry{name: "a", body: "1234"}, boxTarEntry{name: "b", body: "123"}, boxTarEntry{name: "c", body: "1"})
 	assert.Equal(t, "no_space", code(err), "放不下的说清是磁盘不够")
 }
 

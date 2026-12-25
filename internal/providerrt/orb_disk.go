@@ -144,6 +144,7 @@ func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, err
 				if upper, err = d.containerdUpper(ctx, c.ID); err != nil {
 					return 0, nil, fmt.Errorf("容器 %s 的存储驱动 %q 不提供可写层目录: %w", c.ID, c.GraphDriver.Name, err)
 				}
+				d.storeOrbDisk(c.ID, orbDiskEntry{upper: upper}) // 本轮没测完也不用再问一次
 			}
 		}
 		t := orbDiskTask{c: c, name: strings.TrimPrefix(c.Name, "/"), upper: upper,
