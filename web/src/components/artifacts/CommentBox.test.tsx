@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactCommentAnchor } from "../../api/artifact-queries";
+import i18n from "../../i18n";
 import { settleConfirm } from "../../lib/confirm";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { queryWrapper } from "../../test/query";
