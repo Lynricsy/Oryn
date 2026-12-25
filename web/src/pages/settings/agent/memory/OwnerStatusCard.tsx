@@ -42,6 +42,7 @@ export function OwnerStatusCard(): ReactNode {
 	const [briefOpen, setBriefOpen] = useState(false);
 	return (
 		<Group
+			id="owner-status"
 			title={t("memoryPage.owner.status.title")}
 			action={
 				<span className="flex items-center gap-1">

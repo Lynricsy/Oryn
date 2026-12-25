@@ -31,9 +31,11 @@ const status: BudgetStatus = {
 };
 
 let puts: Budget[];
+let current: BudgetStatus;
 
 beforeEach(() => {
 	puts = [];
+	current = status;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (req: Request) => {
@@ -42,9 +44,9 @@ beforeEach(() => {
 			if (req.method === "PUT") {
 				const body = (await req.json()) as Budget;
 				puts.push(body);
-				return Response.json({ ...status, budget: body });
+				return Response.json({ ...current, budget: body });
 			}
-			return Response.json(status);
+			return Response.json(current);
 		}),
 	);
 });
@@ -76,13 +78,15 @@ describe("预算分组", () => {
 	it("各行显示当前值与本期已用；「查看用量」链到统计页", async () => {
 		mount();
 		await screen.findByText("今日已用 $8.50");
-		expect(row("日上限")).toHaveTextContent("$10.00");
-		expect(row("日上限")).toHaveTextContent("接近上限");
-		expect(row("月上限")).toHaveTextContent("未设上限");
-		expect(row("月上限")).toHaveTextContent("本月已用 $42.00");
+		expect(row("每日提醒线")).toHaveTextContent("$10.00");
+		expect(row("每日提醒线")).toHaveTextContent("接近提醒线");
+		expect(row("每月提醒线")).toHaveTextContent("未设提醒线");
+		expect(row("每月提醒线")).toHaveTextContent("本月已用 $42.00");
 		expect(row("预警线")).toHaveTextContent("80%");
 		expect(row("时区")).toHaveTextContent("Asia/Shanghai");
-		expect(within(row("预算告警")).getByText(/预算事件/)).toBeInTheDocument();
+		expect(
+			within(row("预算告警")).getByText(/只提醒，不会停止正在运行的线程/),
+		).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "查看用量" })).toHaveAttribute(
 			"href",
 			"/stats/usage",
@@ -106,10 +110,10 @@ describe("预算分组", () => {
 		await screen.findByText("今日已用 $8.50");
 		fireEvent.click(within(group()).getByRole("button", { name: "编辑" }));
 		const dialog = await screen.findByRole("dialog", { name: "编辑预算" });
-		fireEvent.change(within(dialog).getByLabelText("日上限（美元）"), {
+		fireEvent.change(within(dialog).getByLabelText("每日提醒线（美元）"), {
 			target: { value: "" },
 		});
-		fireEvent.change(within(dialog).getByLabelText("月上限（美元）"), {
+		fireEvent.change(within(dialog).getByLabelText("每月提醒线（美元）"), {
 			target: { value: "150" },
 		});
 		fireEvent.change(within(dialog).getByLabelText("预警线（%）"), {
@@ -128,20 +132,52 @@ describe("预算分组", () => {
 		]);
 	});
 
+	it("提醒关着时写明已关闭；第一次填金额顺带打开提醒", async () => {
+		const { dailyUsd: _, ...none } = status.budget;
+		current = { ...status, budget: { ...none, enabled: false } };
+		mount();
+		await screen.findByText("今日已用 $8.50");
+		expect(screen.queryByText("提醒已关闭")).toBeNull();
+		fireEvent.click(within(group()).getByRole("button", { name: "编辑" }));
+		const dialog = await screen.findByRole("dialog", { name: "编辑预算" });
+		fireEvent.change(within(dialog).getByLabelText("每日提醒线（美元）"), {
+			target: { value: "5" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(puts).toMatchObject([{ dailyUsd: 5, enabled: true }]),
+		);
+	});
+
+	it("关掉过提醒、已有金额：改金额不替主人打开", async () => {
+		current = { ...status, budget: { ...status.budget, enabled: false } };
+		mount();
+		expect(await screen.findByText("提醒已关闭")).toBeInTheDocument();
+		fireEvent.click(within(group()).getByRole("button", { name: "编辑" }));
+		const dialog = await screen.findByRole("dialog", { name: "编辑预算" });
+		fireEvent.change(within(dialog).getByLabelText("每日提醒线（美元）"), {
+			target: { value: "20" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(puts).toMatchObject([{ dailyUsd: 20, enabled: false }]),
+		);
+	});
+
 	it("金额小于 0.01 或预警线超出 0–99 时不能保存", async () => {
 		mount();
 		await screen.findByText("今日已用 $8.50");
 		fireEvent.click(within(group()).getByRole("button", { name: "编辑" }));
 		const dialog = await screen.findByRole("dialog", { name: "编辑预算" });
 		const save = within(dialog).getByRole("button", { name: "保存" });
-		fireEvent.change(within(dialog).getByLabelText("月上限（美元）"), {
+		fireEvent.change(within(dialog).getByLabelText("每月提醒线（美元）"), {
 			target: { value: "0.001" },
 		});
 		expect(save).toBeDisabled();
 		expect(
 			within(dialog).getByText("金额留空表示不设，填写时至少 0.01。"),
 		).toBeInTheDocument();
-		fireEvent.change(within(dialog).getByLabelText("月上限（美元）"), {
+		fireEvent.change(within(dialog).getByLabelText("每月提醒线（美元）"), {
 			target: { value: "" },
 		});
 		expect(save).toBeEnabled();

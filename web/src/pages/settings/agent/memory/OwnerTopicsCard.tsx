@@ -34,6 +34,7 @@ export function OwnerTopicsCard(): ReactNode {
 	const items = q.data?.items ?? [];
 	return (
 		<Group
+			id="owner-topics"
 			title={t("memoryPage.owner.topics.title")}
 			action={
 				<Button
