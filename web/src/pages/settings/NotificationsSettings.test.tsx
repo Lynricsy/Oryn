@@ -614,8 +614,6 @@ describe("最近通知", () => {
 	});
 });
 
-describe("预算", () => {});
-
 describe("纯函数", () => {
 	it("buildConfig：全空 → undefined；headers 解析", () => {
 		expect(buildConfig("ntfy", { topic: " ", token: "" })).toBeUndefined();
