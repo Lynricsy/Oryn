@@ -115,6 +115,26 @@ func procOf(t *testing.T, s *stack, orbID, bin string) int {
 	return pids[0]
 }
 
+// waitStopped 等进程的每个线程都停住。发出 SIGSTOP 不等于已经停住：正阻塞在读标准输入的线程这时还能把刚写来的内容读走，
+// 之后就看不到积压了。
+func waitStopped(t *testing.T, pid int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		stats, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
+		for _, f := range stats {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return false
+			}
+			// 程序名在括号里，可能含空格；状态是最后一个右括号之后的第一个字段
+			if st := string(b[strings.LastIndexByte(string(b), ')')+1:]); !strings.HasPrefix(st, " T") {
+				return false
+			}
+		}
+		return len(stats) > 0
+	}, 20*time.Second, time.Millisecond, "进程没有停住")
+}
+
 // unread 是进程标准输入里还没读走的字节数。
 func unread(t *testing.T, pid int) int {
 	t.Helper()
@@ -135,7 +155,7 @@ func TestFullStackLateStream(t *testing.T) {
 		t.Run(cell, func(t *testing.T) {
 			s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 			t.Setenv("FAKEOMP_USER_FRAMES", "1")
-			if cell == "输出途中" || cell == "停止未应答" {
+			if cell == "输出途中" {
 				t.Setenv("FAKEOMP_DELAY_MS", "150") // 输出要跨过放行的那一刻
 			}
 			var created struct {
@@ -149,6 +169,7 @@ func TestFullStackLateStream(t *testing.T) {
 				require.NoError(t, syscall.Kill(pid, sig))
 				if sig == syscall.SIGSTOP {
 					t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+					waitStopped(t, pid)
 				}
 				return pid
 			}
@@ -237,8 +258,9 @@ func TestFullStackLateStream(t *testing.T) {
 				l.release()
 				reopened = l.reopened()
 			case "停止未应答":
-				post(1, " "+strings.TrimSpace(strings.Repeat("0123456789 ", 60)))
-				page.waitDeltas(5)
+				// 要停的那条提问后一直等作答，不停就不会自己结束：后面不论多慢，在跑的都是它
+				post(1, " please ask me")
+				page.waitFrame("extension_ui_request")
 				post(3, "")
 				require.Eventually(t, func() bool { return !strings.Contains(sends(), "queued") }, 10*time.Second, 5*time.Millisecond)
 				var st struct {
@@ -248,7 +270,11 @@ func TestFullStackLateStream(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(askAgent(t, s, th.ID, `{"type":"get_state"}`), &st))
 				stopTurn = st.Data.Turn
-				require.NotEmpty(t, stopTurn)
+				running, err := s.srv.Threads.RunningTurn(context.Background(), th.ID)
+				require.NoError(t, err)
+				require.NotNil(t, running)
+				require.Equal(t, stopTurn, running.ID)
+				require.True(t, strings.HasPrefix(running.Text, "ls-0 "), "在跑的不是要停的那条：%s", running.Text)
 				pid := signal(agent, syscall.SIGSTOP)
 				page.ws.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "stop", "frame": map[string]any{"type": "abort", "orynTurn": stopTurn}})
 				require.Eventually(t, func() bool { return unread(t, pid) > 0 }, 20*time.Second, 5*time.Millisecond, "停止没有写到 agent")
@@ -356,6 +382,11 @@ func (p *pageView) waitDeltas(n int) {
 	p.t.Helper()
 	from := p.deltas
 	p.ws.until(30*time.Second, func(m wsMsg) bool { p.take(m); return p.deltas >= from+n })
+}
+
+func (p *pageView) waitFrame(typ string) {
+	p.t.Helper()
+	p.ws.until(30*time.Second, func(m wsMsg) bool { p.take(m); return m.frameType() == typ })
 }
 
 // settle 收完已经推来的消息。
