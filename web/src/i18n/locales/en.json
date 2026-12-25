@@ -170,7 +170,8 @@
 		"stats": "Statistics",
 		"artifacts": "Artifacts",
 		"boxes": "Boxes",
-		"providersOverview": "Nodes overview"
+		"providersOverview": "Nodes overview",
+		"automations": "Automations"
 	},
 	"toasts": {
 		"region": "Action messages",
@@ -2420,6 +2421,7 @@
 		"notReadRedacted": "It carries an image that was redacted later. The unredacted version will not be put back.",
 		"steerRestore": "Put back",
 		"steerDiscard": "Discard",
+		"readonly": "Read-only — you can't send messages here",
 		"steerRestored": "Put above the message box of the main conversation"
 	},
 	"btw": {
@@ -6605,7 +6607,7 @@
 			"unknownThread": "Thread",
 			"empty": "No artifacts yet",
 			"emptyHint": "Ask an agent for a document, slides, a web page or a canvas. Finished work shows up here.",
-			"seedTile": "Ask an agent: {{kind}}",
+			"seedTile": "New {{kind}}",
 			"seeds": {
 				"document": "Make a document artifact: ",
 				"slides": "Make a slides artifact: ",
@@ -9169,7 +9171,24 @@
 			"everySeconds": "Every {{n}} s",
 			"once": "Once at {{time}}",
 			"onceUnset": "Once (no time set)",
-			"manual": "Manual or webhook"
+			"manual": "Manual or webhook",
+			"sep": ", ",
+			"hourlyAt": "Every hour at minute {{m}}",
+			"dailyAt": "Daily at {{time}}",
+			"dailyEveryHours": "Every {{n}} hours from midnight",
+			"weekdaysAt": "Weekdays at {{time}}",
+			"weekendsAt": "Weekends at {{time}}",
+			"weeklyAt": "Every {{days}} at {{time}}",
+			"monthlyAt": "Monthly on day {{days}} at {{time}}",
+			"day": {
+				"1": "Mon",
+				"2": "Tue",
+				"3": "Wed",
+				"4": "Thu",
+				"5": "Fri",
+				"6": "Sat",
+				"7": "Sun"
+			}
 		}
 	},
 	"space": {
@@ -10514,6 +10533,7 @@
 			"calls": "Calls",
 			"errors": "Errors",
 			"errorRate": "Error rate",
+			"showAll": "Show all {{n}}",
 			"details": "Details",
 			"byModel": "By model",
 			"byProject": "By project",

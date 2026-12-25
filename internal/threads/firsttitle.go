@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -32,30 +33,33 @@ func textStandIn(text string) string {
 	return ""
 }
 
-// firstMessage 返回线程里第一条用户消息的正文；还没有时为空。
-func firstMessage(ctx context.Context, q *db.Queries, threadID string) string {
-	raw, err := q.FirstUserMessage(ctx, threadID)
-	if err != nil {
-		return ""
-	}
-	var e struct {
-		Message json.RawMessage `json:"message"`
-	}
-	_ = json.Unmarshal([]byte(raw), &e)
-	_, text := messageText(e.Message)
-	return text
-}
-
-// PublicTitle 是公开分享里用的标题：顶替的标题就是第一条消息的原文，不放进链接预览与卡片，按没有标题处理。
-func PublicTitle(ctx context.Context, q *db.Queries, th db.Thread) string {
-	if th.Title != "" && th.TitleSource == string(apigen.ThreadTitleSourceAuto) && th.Title == textStandIn(firstMessage(ctx, q, th.ID)) {
+// PublicTitle 是公开分享里用的标题。顶替的标题是第一条消息的原文或附件名，不放进链接预览与卡片，按没有标题处理。
+func PublicTitle(th db.Thread) string {
+	if strings.HasSuffix(th.Title, store.StandInMark) {
 		return ""
 	}
 	return th.Title
 }
 
-// standInTitle 从一条消息取顶替标题：正文开头；没有正文时用附件名或「图片」。都没有时为空。
+// PublicTitle 读线程此刻的公开标题（实时分享用）；读不到时按没有标题处理。
+func (s *Service) PublicTitle(ctx context.Context, threadID string) string {
+	row, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		return ""
+	}
+	return PublicTitle(row)
+}
+
+// standInTitle 从一条消息取要写进库的顶替标题（带 store.StandInMark）：正文开头；没有正文时用附件名或「图片」。都没有时为空。
 func (s *Service) standInTitle(ctx context.Context, text string, images int, attachments []string) string {
+	title := s.standInText(ctx, text, images, attachments)
+	if title == "" {
+		return ""
+	}
+	return title + store.StandInMark
+}
+
+func (s *Service) standInText(ctx context.Context, text string, images int, attachments []string) string {
 	if title := textStandIn(text); title != "" {
 		return title
 	}
@@ -107,10 +111,6 @@ func (s *Service) ownerMessaged(ctx context.Context, t *thread, frame []byte, at
 		Images  []json.RawMessage `json:"images"`
 	}
 	_ = json.Unmarshal(frame, &m)
-	// 以前就没有标题的线程取它的第一条消息，不取这一条：PublicTitle 按第一条认
-	if first := firstMessage(ctx, s.st.Q, t.id); textStandIn(first) != "" {
-		m.Message = first
-	}
 	s.standIn(ctx, t, m.Message, len(m.Images), attachments)
 }
 

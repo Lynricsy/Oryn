@@ -53,7 +53,7 @@ it("线程用量：四类 token 相加，为 0 的项略去；没有记录写「
 		wrapper: queryWrapper(),
 	});
 	expect(screen.getByText("—")).toBeInTheDocument();
-	expect(await screen.findByText("48k tokens · 3 个回合")).toBeInTheDocument();
+	expect(await screen.findByText("48k token · 3 个回合")).toBeInTheDocument();
 	unmount();
 
 	serve(stat(), []);
@@ -77,7 +77,7 @@ it("近 7 天：只统计该范围；有成本按成本画柱，没有定价时�
 	});
 	// 取数期间已占好 7 天的位置
 	expect(heights()).toHaveLength(7);
-	expect(await screen.findByText("$6.00 · 300 tokens")).toBeInTheDocument();
+	expect(await screen.findByText("$6.00 · 300 token")).toBeInTheDocument();
 	expect(heights()).toEqual(["100%", "50%"]);
 	const [q] = queries;
 	expect(q?.get("space")).toBe("s1");

@@ -13,6 +13,7 @@ import {
 	useSearchParams,
 } from "react-router";
 import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
@@ -137,9 +138,9 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 			<StatsTitleBar tab={tab} params={params} />
 			<div
 				data-testid="stats-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-3">
+				<div className={`${PAGE_WIDE} flex flex-col gap-3`}>
 					<StatsToolbar
 						params={params}
 						filterKeys={TAB_FILTERS[tab]}

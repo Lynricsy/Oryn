@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/redact"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -412,4 +413,40 @@ func frameType(f json.RawMessage) string {
 	}
 	_ = json.Unmarshal(f, &v)
 	return v.Type
+}
+
+// 实时分享的快照与状态帧同样不带顶替标题（首条消息原文）；主人改名后才显示名字。
+func TestPublicStreamHidesStandInTitle(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const id = "T-standin"
+	e.seedThread(id, 1)
+	_, err := e.st.DB.Exec(`UPDATE threads SET title = ? WHERE id = ?`, "我的住址是某某路"+store.StandInMark, id)
+	require.NoError(t, err)
+	p, _, err := dialPublic(t, e.pubServer(), "share=shr_1&thread="+id)
+	require.NoError(t, err)
+	snap := p.next(func(m msg) bool { return m.Type == "share.snapshot" })
+	assert.Contains(t, string(snap.raw), `"title":"Untitled"`)
+
+	th, err := e.svc.Get(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "我的住址是某某路", th.Title)
+	th.State = apigen.ThreadStateWorking
+	e.hub.IndexUpsert(th)
+	st := p.next(func(m msg) bool { return m.Type == "share.state" })
+	assert.Contains(t, string(st.raw), `"title":"Untitled"`)
+
+	// 改名对话框里原样保存不算改名
+	same, name := "我的住址是某某路", "收件地址"
+	_, err = e.svc.Patch(ctx, id, apigen.ThreadPatch{Title: &same})
+	require.NoError(t, err)
+	assert.Empty(t, e.svc.PublicTitle(ctx, id))
+	_, err = e.svc.Patch(ctx, id, apigen.ThreadPatch{Title: &name})
+	require.NoError(t, err)
+	p.next(func(m msg) bool {
+		return m.Type == "share.state" && strings.Contains(string(m.raw), `"title":"收件地址"`)
+	})
+	for _, m := range p.all {
+		assert.NotContains(t, string(m.raw), "某某路")
+	}
 }

@@ -170,7 +170,8 @@
 		"stats": "统计",
 		"artifacts": "Artifacts",
 		"boxes": "Boxes",
-		"providersOverview": "节点总览"
+		"providersOverview": "节点总览",
+		"automations": "自动化"
 	},
 	"toasts": {
 		"region": "操作提示",
@@ -297,7 +298,7 @@
 		"lastUsage": "上次用量",
 		"usageWeek": "近 7 天用量",
 		"chatUsageWeek": "对话近 7 天用量",
-		"tokens": "{{tokens}} tokens",
+		"tokens": "{{tokens}} token",
 		"turns_one": "{{count}} 个回合",
 		"turns_other": "{{count}} 个回合",
 		"noUsage": "暂无",
@@ -1052,7 +1053,7 @@
 			"paused": "已暂停全部 agent",
 			"resumed": "已恢复全部 agent",
 			"resumedAfter": "已恢复全部 agent（暂停了 {{duration}}）",
-			"goalBudgetSet": "目标预算已设为 {{n}} tokens",
+			"goalBudgetSet": "目标预算已设为 {{n}} token",
 			"goalBudgetCleared": "已取消目标预算",
 			"model": "已切换到 {{model}}",
 			"noSubagents": "还没有子 agent。agent 派出子任务后，会出现在右栏的「子 agent」卡里。"
@@ -1480,7 +1481,7 @@
 		"resend": "重写 {{tokens}}",
 		"resendUpTo": "最多重写 {{tokens}}",
 		"reads": "读缓存 {{read}} · 新发 {{fresh}}",
-		"tokens": "{{tokens}} tokens",
+		"tokens": "{{tokens}} token",
 		"remaining": "剩余 · 存活 {{ttl}} · {{time}} 到期",
 		"persistentNote": "提供方不会让这份缓存过期。",
 		"refreshingNote": "存活期已到，续期请求还在途；结果出来前不算失效。",
@@ -1864,12 +1865,12 @@
 		"open": "打开"
 	},
 	"orbSwap": {
-		"menu": "更换 Orb…",
-		"change": "{{type}}：更换 Orb…",
+		"menu": "更换 orb…",
+		"change": "{{type}}：更换 orb…",
 		"blocked": {
 			"noOrb": "这个线程没有 orb",
 			"runner": "runner 不能更换规格",
-			"box": "box 的规格在 Boxes 页管理",
+			"box": "Box 的规格在 Boxes 页管理",
 			"computer": "助手的电脑不能更换规格",
 			"sandbox": "沙箱不能更换规格",
 			"coordinator": "协调 orb 不能更换规格",
@@ -1877,7 +1878,7 @@
 			"deleted": "orb 已删除或还没建好",
 			"swapping": "这台 orb 正在更换规格"
 		},
-		"title": "更换 Orb",
+		"title": "更换 orb",
 		"intro": "把整台 orb 换成另一种规格：同一节点内先拍快照，再按新规格建出 orb，磁盘原样带过去；也可以换到其它节点。",
 		"introCross": "换到其它节点：先导出工作区，在目标节点上建出新 orb 并导入、验证会话，再切换线程。",
 		"crossProvider": "换到其它节点",
@@ -2202,7 +2203,7 @@
 			"messagesValue": "共 {{total}} 条（用户 {{user}} · 助手 {{assistant}}）",
 			"toolCalls": "工具",
 			"toolCallsValue": "调用 {{calls}} 次 · 结果 {{results}} 条",
-			"tokens": "Token",
+			"tokens": "token",
 			"total": "合计",
 			"reasoning": "推理",
 			"context": "当前上下文",
@@ -2420,6 +2421,7 @@
 		"notReadRedacted": "里面有图片之后打了码，没有遮住的那份不会放回。",
 		"steerRestore": "放回输入框",
 		"steerDiscard": "丢弃",
+		"readonly": "只能查看，不能发送",
 		"steerRestored": "已放到主对话的输入框上方"
 	},
 	"btw": {
@@ -2812,23 +2814,23 @@
 		"dir_not_served": "目录不可用：不是这台机器上的绝对路径，或不在 runner 允许的范围内",
 		"thread_required": "runner 的文件与改动请求需要指明线程",
 		"omfg_in_progress": "这个线程里已有一个 /omfg 在进行，先完成或取消它再试",
-		"box_not_found": "这台 box 已经不存在",
-		"app_not_found": "这台 box 上没有这个应用",
+		"box_not_found": "这台 Box 已经不存在",
+		"app_not_found": "这台 Box 上没有这个应用",
 		"release_not_found": "没有更早的 release 可以回滚",
 		"deploy_not_found": "这个应用没有进行中的部署",
-		"box_exists": "已经有同名的 box，换一个名字",
-		"box_limit": "已经有 16 台 box，先删掉一台再新建",
-		"box_stopped": "这台 box 已停止，先在 Boxes 页启动它",
+		"box_exists": "已经有同名的 Box，换一个名字",
+		"box_limit": "已经有 16 台 Box，先删掉一台再新建",
+		"box_stopped": "这台 Box 已停止，先在 Boxes 页启动它",
 		"orb_lost": "这个环境的机器已经不在：到线程页重新查找",
-		"box_not_ready": "box 还没准备好，等它运行起来再试",
-		"box_unsupported": "这台 box 的 orbd 版本太旧，不支持 box，重新创建这台 box 即可更新",
-		"orb_is_box": "这台 orb 是一台 box，请在 Boxes 页管理它",
-		"app_exists_elsewhere": "另一台 box 上已经有同名的应用",
+		"box_not_ready": "Box 还没准备好，等它运行起来再试",
+		"box_unsupported": "这台 Box 的 orbd 版本太旧，不支持 Box，重新创建这台 Box 即可更新",
+		"orb_is_box": "这台 orb 是一台 Box，请在 Boxes 页管理它",
+		"app_exists_elsewhere": "另一台 Box 上已经有同名的应用",
 		"app_repo_mismatch": "这个应用是从另一个仓库或目录部署的；要换过来，部署时加 --move",
 		"app_not_deployed": "这个应用还没有可用的 release，等首次部署完成再试",
-		"app_limit": "这台 box 上已经有 16 个应用，先下线一个",
+		"app_limit": "这台 Box 上已经有 16 个应用，先下线一个",
 		"deploy_in_progress": "有部署正在进行，等它结束或先取消它",
-		"box_changes": "box 上这个应用有未提交的改动：在 box 上的线程里提交并推送，或用 --discard-box-changes 重新部署",
+		"box_changes": "Box 上这个应用有未提交的改动：在 Box 上的线程里提交并推送，或用 --discard-box-changes 重新部署",
 		"app_unavailable": "这个应用暂时不可用，过几秒再试",
 		"reauth_required": "需要先验证身份，5 分钟内有效",
 		"last_passkey": "这是最后一把 Passkey，不能删除",
@@ -2847,7 +2849,7 @@
 		"passkey_registered": "这台设备上已经有这个账号的 Passkey",
 		"passkey_blocked": "这个网址用不了 Passkey。请用配置里的正式地址（HTTPS）打开，或改用密码",
 		"orb_swapping": "这台 orb 正在更换，这次操作没有执行；等更换结束后再试",
-		"swap_unsupported": "这台 orb 不能更换规格（runner、box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
+		"swap_unsupported": "这台 orb 不能更换规格（runner、Box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
 		"swap_cross_provider": "这台服务器暂不支持换到其它节点，请选同一个节点的规格",
 		"swap_same_type": "已经是这个规格了",
 		"swap_fork_pending": "这台 orb 上有还没完成的连环境 fork，等它完成后再换",
@@ -3395,21 +3397,21 @@
 			"filterOnline": "在线",
 			"filterOffline": "离线",
 			"filterDisabled": "已停用",
-			"searchPlaceholder": "搜索节点名、驱动、主机名、Orb 或线程…",
+			"searchPlaceholder": "搜索节点名、驱动、主机名、orb 或线程…",
 			"noMatch": "没有符合当前筛选条件的节点。",
 			"kpi": {
 				"nodes": "节点在线",
 				"nodesSub": "离线 {{offline}} · 停用 {{disabled}}",
-				"orbs": "运行中 / 总 Orb",
+				"orbs": "运行中 / 总 orb",
 				"orbsSub": "冻结 {{frozen}} · 停机 {{stopped}} · 异常 {{failed}}",
-				"memory": "Orb 内存占用",
+				"memory": "orb 内存占用",
 				"memoryHostSub": "宿主机 {{used}} / {{total}} · 运行配额 {{alloc}}",
 				"memoryOrbSub": "运行配额 {{run}} · 总配额 {{total}}",
-				"storage": "Orb 可写盘 / 存储",
+				"storage": "orb 可写盘 / 存储",
 				"storageDetailSub": "快照 {{snap}}（{{count}}）· 宿主机卷 {{used}} / {{total}}",
 				"storageSnapOnlySub": "快照 {{snap}}（{{count}}）· 宿主机卷 {{used}} / {{total}}",
 				"storageSnapNoHostSub": "快照缓存（{{count}} 个就绪）· 宿主机卷待上报",
-				"cpu": "Orb CPU 占用",
+				"cpu": "orb CPU 占用",
 				"cpuSub": "配额 {{run}} / {{total}} 核 · 宿主机共 {{host}} 核",
 				"cpuSubNoHost": "运行配额 {{run}} 核 / 总配额 {{total}} 核",
 				"jobs": "任务队列与快照",
@@ -3430,17 +3432,17 @@
 				"hostTotal": "宿主机总计",
 				"hostCpuValue": "{{pct}} · {{cores}} 核",
 				"loadAvg": "负载 {{l1}} / {{l5}} / {{l15}}",
-				"orbLive": "Orb 实时",
-				"orbShare": "Orb {{pct}}",
+				"orbLive": "orb 实时",
+				"orbShare": "orb {{pct}}",
 				"hostVolShare": "卷 {{pct}}",
-				"barOrb": "Orb {{value}}",
+				"barOrb": "orb {{value}}",
 				"barOther": "其他 {{value}}",
 				"allocated": "配额",
 				"runTotal": "运行 {{run}} / 总 {{total}}",
 				"withUnlimited": "{{text}} · {{n}} 台不限",
 				"limitMaxMem": "上限 {{mem}}",
 				"limitMaxVms": "VM 槽位 {{used}} / {{max}}",
-				"orbDisk": "Orb 可写层/盘",
+				"orbDisk": "orb 可写层/盘",
 				"orbDiskPending": "还没有量到",
 				"diskAvailable": "可用空间",
 				"hostDiskPending": "待宿主机上报",
@@ -3453,7 +3455,7 @@
 				"jobsQueue": "排队 {{queued}} · 执行 {{claimed}}",
 				"jobs24h": "24h {{ok}} 成功 / {{fail}} 失败",
 				"orbTypes": "可用规格",
-				"orbBreakdown": "Orb 状态分布",
+				"orbBreakdown": "orb 状态分布",
 				"deletedHistory": "历史已删 {{count}}",
 				"warmPool": "预热池 {{count}}",
 				"boxes": "Box {{count}}",
@@ -3470,9 +3472,9 @@
 				"deleting": "删除中"
 			},
 			"orbs": {
-				"section": "Orb 明细（{{count}}）",
-				"empty": "该节点当前没有活跃的 Orb。",
-				"emptyFilter": "当前状态下没有 Orb。",
+				"section": "orb 明细（{{count}}）",
+				"empty": "该节点当前没有活跃的 orb。",
+				"emptyFilter": "当前状态下没有 orb。",
 				"all": "全部",
 				"untitled": "未绑定线程",
 				"boxBadge": "Box",
@@ -3485,10 +3487,10 @@
 				"freeze": "冻结",
 				"stop": "停机",
 				"resume": "唤醒",
-				"delete": "删除 Orb",
+				"delete": "删除 orb",
 				"deleteConfirm": "删除「{{name}}」的环境 {{id}}？",
 				"noSample": "暂无实时采样",
-				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）",
+				"exclusiveDisk": "orb 可写层/盘大小（逻辑或含 CoW 共享块）",
 				"deleteConfirmBody": "里面没有保存的文件和容器状态会一起删除，不能恢复。用它的线程和对话记录保留。"
 			}
 		},
@@ -3511,9 +3513,9 @@
 		"new": "新建项目",
 		"noRepo": "无仓库",
 		"repoUrl": "仓库地址",
-		"resumeScript": "resume 脚本",
+		"resumeScript": "唤醒脚本",
 		"setupHint": "首次创建 orb 时在仓库目录执行。",
-		"setupScript": "setup 脚本",
+		"setupScript": "初始化脚本",
 		"shallowClone": "浅克隆",
 		"icon": "项目图标",
 		"iconAuto": "自动",
@@ -3569,7 +3571,7 @@
 	},
 	"gitIdentity": {
 		"title": "提交者",
-		"hint": "orb 内 git 提交默认使用的 user.name / user.email；项目设置里可单独覆盖。修改在下次 setup 或 orb 唤醒时写入，已在运行的 orb 不会立即变化。",
+		"hint": "orb 内 git 提交默认使用的 user.name / user.email；项目设置里可单独覆盖。修改在下次初始化或 orb 唤醒时写入，已在运行的 orb 不会立即变化。",
 		"name": "名字",
 		"email": "邮箱",
 		"notSet": "尚未设置：agent 提交时 git 会提示缺少身份。",
@@ -3830,7 +3832,7 @@
 		},
 		"models": {
 			"title": "模型",
-			"hint": "Hindsight 的模型请求经 orynd 中转（Core 网关），使用 Oryn 已配置的 provider 密钥；思考档位在模型选择器的检视栏里选。换模型或档位立即生效，不用重启 Hindsight。",
+			"hint": "Hindsight 的模型请求经 orynd 中转（Core 网关），使用 Oryn 已配置的 供应商密钥；思考档位在模型选择器的检视栏里选。换模型或档位立即生效，不用重启 Hindsight。",
 			"needsRestartBadge": "待重启",
 			"pick": "选择模型",
 			"followNamed": "跟随默认（{{name}}）",
@@ -4962,10 +4964,10 @@
 		"viewLog": "查看日志",
 		"logTitle": "{{phase}} 日志",
 		"logEmpty": "日志为空。",
-		"setupFailed": "环境 setup 失败",
-		"resumeFailed": "环境 resume 失败",
+		"setupFailed": "环境初始化失败",
+		"resumeFailed": "环境唤醒失败",
 		"slow": "环境配置耗时 {{min}} 分钟",
-		"slowHint": "setup 越快，新 orb 就绪越快。",
+		"slowHint": "初始化越快，新 orb 就绪越快。",
 		"missing": "这个项目还没有环境配置",
 		"missingHint": "新 orb 不会自动安装依赖；可以新开一个线程，让 agent 在后台调查仓库并写出 .oryn/setup。",
 		"orbFailed": "orb 启动失败",
@@ -4983,10 +4985,10 @@
 		"ok": "成功",
 		"failed": "失败",
 		"skipped": "已跳过（已配置过）",
-		"none": "还没有 setup / resume 记录。",
+		"none": "还没有初始化 / 唤醒记录。",
 		"phase": {
-			"setup": "setup",
-			"resume": "resume"
+			"setup": "初始化",
+			"resume": "唤醒"
 		},
 		"trigger": {
 			"auto": "自动",
@@ -4995,7 +4997,7 @@
 		"repoScript": "仓库内脚本：{{value}}",
 		"repoScriptYes": "有",
 		"repoScriptNo": "无",
-		"repoScriptUnknown": "未知（尚无 setup 记录）",
+		"repoScriptUnknown": "未知（尚无初始化记录）",
 		"diag": {
 			"projectScript": "项目设置里的 {{phase}} 脚本",
 			"repoScript": "「{{path}}」",
@@ -5063,7 +5065,7 @@
 		"restoringHint": "新 orb 就绪并导入工作区后，暂存的消息会自动发送。",
 		"restoreFailed": "工作区恢复失败",
 		"restoreFailedHint": "备份仍在，可以重试，或再发一条消息重试。",
-		"renewHint": "在新环境继续：重新克隆仓库、运行 setup，对话会带过去。原来的环境不会删除。",
+		"renewHint": "在新环境继续：重新克隆仓库、运行初始化，对话会带过去。原来的环境不会删除。",
 		"renew": "在新环境继续",
 		"renewFailed": "上次没能换到新环境：{{reason}}。线程和消息都没有动，可以再试。",
 		"renewing": "正在换到新环境 · {{stage}}",
@@ -6206,11 +6208,11 @@
 				"complete": "已完成",
 				"dropped": "已放弃"
 			},
-			"budget": "预算 {{n}} tokens",
+			"budget": "预算 {{n}} token",
 			"none": "当前没有目标",
 			"elapsed": "用时 {{d}}",
 			"usage": "token 预算用量",
-			"tokens": "tokens",
+			"tokens": "token",
 			"left": "剩余 {{n}}",
 			"noBudget": "未设预算"
 		},
@@ -6259,9 +6261,9 @@
 		"hero": {
 			"eyebrow": "BOXES",
 			"title": "你的应用跑在这里。\nAgent 也在。",
-			"body": "一台常驻机器，放任何你想一直开着的东西：随手做的内部工具，或者对外的站点。同一台 box 上的应用共用这台机器。",
+			"body": "一台常驻机器，放任何你想一直开着的东西：随手做的内部工具，或者对外的站点。同一台 Box 上的应用共用这台机器。",
 			"point1": "在线程里、让全局助手，或用 `oryn boxes` 创建和更新",
-			"point2": "线程可以直接开在 box 上，操作线上的应用和数据",
+			"point2": "线程可以直接开在 Box 上，操作线上的应用和数据",
 			"point3": "每个应用都有自己的访问地址",
 			"docs": "阅读文档"
 		},
@@ -6283,7 +6285,7 @@
 			"recent": "最近活动",
 			"apps_one": "{{count}} 个应用",
 			"apps_other": "{{count}} 个应用",
-			"noActivity": "你的 box 上还没有发生什么。"
+			"noActivity": "你的 Box 上还没有发生什么。"
 		},
 		"noUrl": "还没有配置 portal_domain，应用没有访问地址。",
 		"openBox": "打开这台 Box",
@@ -6359,7 +6361,7 @@
 			"public": "公开",
 			"private": "私有",
 			"thread": "开了线程 {{title}}",
-			"created": "创建了这台 box",
+			"created": "创建了这台 Box",
 			"started": "已启动",
 			"stopped": "已停止",
 			"renamed": "由 {{from}} 改名为 {{to}}",
@@ -6375,7 +6377,7 @@
 		"confirm": {
 			"delete": {
 				"title": "删除 {{name}}？",
-				"body": "这台 box 上的全部应用和数据都会删除，无法恢复。",
+				"body": "这台 Box 上的全部应用和数据都会删除，无法恢复。",
 				"action": "删除 Box"
 			},
 			"stop": {
@@ -6442,8 +6444,8 @@
 		"settings": {
 			"granted": "已授权的 Artifacts",
 			"hint": "这些页面可以读取项目文件或向你的模型提问。收回后，页面下次要用时会重新询问。",
-			"empty": "还没有授权过任何 artifact",
-			"emptyHint": "artifact 页面第一次要读取项目文件或向你的模型提问时，会先征求你的同意。同意过的会列在这里。",
+			"empty": "还没有授权过任何 Artifact",
+			"emptyHint": "Artifact 页面第一次要读取项目文件或向你的模型提问时，会先征求你的同意。同意过的会列在这里。",
 			"noProject": "无项目",
 			"grantedAt": "{{when}}授权",
 			"revoke": "收回",
@@ -6480,15 +6482,15 @@
 			"versionHeld": "有新版本，先不换页面：你的修改还没保存。保存或放弃后显示最新版本。",
 			"blocked": "此页面试图打开 {{host}}",
 			"openFailed": "无法在浏览器中打开：{{reason}}",
-			"loading": "正在加载 artifact",
+			"loading": "正在加载 Artifact",
 			"notFound": "它已不在 Oryn 中",
-			"notFoundHint": "这个 artifact 已被永久删除，或者链接有误。",
-			"deleted": "这个 artifact 已被删除",
+			"notFoundHint": "这个 Artifact 已被永久删除，或者链接有误。",
+			"deleted": "这个 Artifact 已被删除",
 			"deletedDays_one": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"deletedDays_other": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"restore": "恢复",
 			"stale": "没能刷新，显示的是之前的内容：{{reason}}",
-			"failed": "暂时无法显示这个 artifact",
+			"failed": "暂时无法显示这个 Artifact",
 			"retry": "重试"
 		},
 		"office": {
@@ -6507,9 +6509,9 @@
 			"saveUnconfirmed": "保存未确认，已关闭编辑器；引擎会在退出时保存。"
 		},
 		"panel": {
-			"switch": "切换 artifact",
+			"switch": "切换 Artifact",
 			"expand": "放大查看",
-			"empty": "这个线程还没有 artifact"
+			"empty": "这个线程还没有 Artifact"
 		},
 		"card": {
 			"meta": "{{kind}} · v{{version}} · {{when}}",
@@ -6550,24 +6552,24 @@
 			"imported": "已导入 · v{{version}}",
 			"undeleted": "已从最近删除恢复",
 			"names": {
-				"create_artifact": "创建 artifact",
-				"read_artifact": "读取 artifact",
-				"update_artifact": "更新 artifact",
-				"list_artifacts": "列出 artifact",
-				"delete_artifact": "删除 artifact",
+				"create_artifact": "创建 Artifact",
+				"read_artifact": "读取 Artifact",
+				"update_artifact": "更新 Artifact",
+				"list_artifacts": "列出 Artifact",
+				"delete_artifact": "删除 Artifact",
 				"list_artifact_versions": "查看版本",
 				"restore_artifact_version": "恢复版本",
-				"read_artifact_guide": "阅读 artifact 教程",
+				"read_artifact_guide": "阅读 Artifact 教程",
 				"read_artifact_comments": "读取评论",
 				"reply_artifact_comment": "回复评论",
 				"resolve_artifact_comment": "解决评论",
 				"screenshot_artifact": "截图",
 				"read_artifact_data": "读取页面数据",
 				"write_artifact_data": "写入页面数据",
-				"export_artifact": "导出 artifact",
-				"import_artifact": "导入 artifact",
+				"export_artifact": "导出 Artifact",
+				"import_artifact": "导入 Artifact",
 				"list_deleted_artifacts": "查看最近删除",
-				"restore_artifact": "恢复 artifact",
+				"restore_artifact": "恢复 Artifact",
 				"pull_artifact": "取回文件"
 			}
 		},
@@ -6605,7 +6607,7 @@
 			"unknownThread": "线程",
 			"empty": "还没有 Artifact",
 			"emptyHint": "让 Agent 做一份文档、幻灯片、网页或画布，做好的成品会出现在这里。",
-			"seedTile": "让 Agent 做一份{{kind}}",
+			"seedTile": "做{{kind}}",
 			"seeds": {
 				"document": "做一份文档 artifact：",
 				"slides": "做一份幻灯片 artifact：",
@@ -6617,8 +6619,8 @@
 			"clearFilters": "清除筛选",
 			"trash": "最近删除",
 			"trashLink": "最近删除 {{n}}",
-			"trashHint": "删除的 artifact 会在这里保留 {{days}} 天，之后被永久移除。",
-			"trashEmpty": "最近没有删除过 artifact",
+			"trashHint": "删除的 Artifact 会在这里保留 {{days}} 天，之后被永久移除。",
+			"trashEmpty": "最近没有删除过 Artifact",
 			"daysLeft_one": "剩 {{count}} 天",
 			"daysLeft_other": "剩 {{count}} 天",
 			"back": "返回 Artifacts"
@@ -6639,7 +6641,7 @@
 			"purge": "永久删除…"
 		},
 		"dialogs": {
-			"renameTitle": "重命名 artifact",
+			"renameTitle": "重命名 Artifact",
 			"renameLabel": "标题",
 			"renameSave": "保存",
 			"renameTooLong": "标题最多 {{max}} 个字，现在是 {{n}} 个。",
@@ -6663,7 +6665,7 @@
 			"button": "导入",
 			"file": "HTML 或 Office 文件",
 			"folder": "带 index.html 的文件夹",
-			"title": "导入 artifact",
+			"title": "导入 Artifact",
 			"summary": "“{{name}}”，共 {{n}} 个文件",
 			"project": "导入到",
 			"submit": "导入",
@@ -6671,7 +6673,7 @@
 			"done": "已导入“{{title}}”",
 			"errors": {
 				"too_large": "文件太大：单个文件不能超过 20 MiB（Office 文件不能超过 256 MiB），全部文件合计不能超过 64 MiB。",
-				"too_many": "文件太多：一个 artifact 最多 256 个文件。",
+				"too_many": "文件太多：一个 Artifact 最多 256 个文件。",
 				"no_index": "文件夹里没有 index.html 或 canvas.json，不知道从哪一页打开。",
 				"bad_canvas": "canvas.json 的格式不对，或者它引用的画框文件不在文件夹里。",
 				"bad_name": "有的文件名不能用（含有 \\ : * ? \" < > | 等字符、以点或空格结尾，或有只差大小写的同名文件）。",
@@ -6693,9 +6695,9 @@
 			"rawZip": "原始文件（.zip）",
 			"mockup": "导出样机…",
 			"project": "导出工程（.zip）",
-			"deploy": "部署到 box",
+			"deploy": "部署到 Box",
 			"deployPrompt": "请按 oryn-design 技能第 7 节，将设计画布“{{title}}”（{{id}}）部署到 box：先执行 `oryn design eject {{id}} --to {{dir}}` 导出独立工程并初始化提交，再使用 `oryn boxes deploy` 完成部署，完成后把访问地址发给我。",
-			"deploySent": "已通知作者线程将“{{title}}”部署到 box",
+			"deploySent": "已通知作者线程将“{{title}}”部署到 Box",
 			"deployFailed": "无法发起部署“{{title}}”：{{reason}}",
 			"original": "下载原件（.{{ext}}）",
 			"needsEngine": "需要 Office 引擎"
@@ -6746,7 +6748,7 @@
 			"buttonShared": "已分享",
 			"menu": "分享…",
 			"title": "分享“{{title}}”",
-			"intro": "将此 artifact 发布为链接，并选择谁能打开。",
+			"intro": "将此 Artifact 发布为链接，并选择谁能打开。",
 			"accessLabel": "谁能打开",
 			"access": {
 				"private": "私有",
@@ -6782,7 +6784,7 @@
 			"open": "打开",
 			"openFailed": "无法打开发布页：{{reason}}",
 			"unpublish": "取消发布…",
-			"unpublishBody": "拿到链接的人将无法再打开它。这个 artifact 仍会保留在这里。",
+			"unpublishBody": "拿到链接的人将无法再打开它。这个 Artifact 仍会保留在这里。",
 			"unpublishConfirm": "取消发布",
 			"unpublished": "已取消发布“{{title}}”",
 			"badge": {
@@ -6794,9 +6796,9 @@
 			"visitorsHint": "在看分享链接，只读",
 			"settings": {
 				"autoTitle": "Artifacts 自动发布",
-				"autoPublish": "把新建的 artifact 以私有方式发布，并跟着最新版本更新",
+				"autoPublish": "把新建的 Artifact 以私有方式发布，并跟着最新版本更新",
 				"title": "已发布的 Artifacts",
-				"empty": "还没有发布的 artifact。在 artifact 的「分享」里发布。",
+				"empty": "还没有发布的 Artifact。在 Artifact 的「分享」里发布。",
 				"unpublishTitle": "取消发布「{{title}}」？",
 				"unpublishBody": "公开链接与访问码立即失效，访客再打开会看到已下线。"
 			}
@@ -6839,7 +6841,7 @@
 			"title": "编辑元素",
 			"close": "关闭编辑",
 			"oldVersion": "只有最新版本能编辑",
-			"deleted": "恢复这个 artifact 后才能编辑",
+			"deleted": "恢复这个 Artifact 后才能编辑",
 			"scripted": "这个元素由页面的脚本生成，只能评论",
 			"designSource": "这是设计画布的源码元素，请在对话里让 Agent 修改",
 			"text": "文字",
@@ -6892,7 +6894,7 @@
 		"comments": {
 			"boxClosed": "评论框已收起",
 			"failedOther": "评论没有发出：{{reason}}",
-			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
+			"failedClosed": "评论没有发出：{{reason}}。回到这个 Artifact 可以重发。",
 			"resend": "重发",
 			"copyBody": "复制评论内容",
 			"title": "评论",
@@ -7247,10 +7249,10 @@
 		"emptyDir": "空目录",
 		"listTruncated": "目录超过 {{n}} 项，仅显示前 {{n}} 项。",
 		"unsaved": "有未保存的改动",
-		"toArtifactDone": "已转为 artifact“{{title}}”",
-		"toArtifactFailed": "无法转为 artifact：{{reason}}",
-		"toArtifactTooLarge": "文件超过 {{max}}，不能转为 artifact。",
-		"toArtifactUnavailable": "这个文件不能下载，无法转为 artifact。",
+		"toArtifactDone": "已转为 Artifact“{{title}}”",
+		"toArtifactFailed": "无法转为 Artifact：{{reason}}",
+		"toArtifactTooLarge": "文件超过 {{max}}，不能转为 Artifact。",
+		"toArtifactUnavailable": "这个文件不能下载，无法转为 Artifact。",
 		"actions": {
 			"newFile": "新建文件",
 			"newFolder": "新建文件夹",
@@ -7260,7 +7262,7 @@
 			"download": "下载",
 			"share": "分享…",
 			"copyPath": "复制路径",
-			"toArtifact": "转为 artifact",
+			"toArtifact": "转为 Artifact",
 			"refresh": "刷新",
 			"menu": "新建、上传与刷新",
 			"more": "{{name}} 的操作"
@@ -7750,7 +7752,7 @@
 		"errorFix": {
 			"file": "在 .oryn/services.yaml 里给它换一个端口（或删掉 port 行让 orbd 自动分配），再重启它。",
 			"dynamic": "用 oryn orb service start {{name}} 重新启动它，换一个 --port（或不带 --port 让 orbd 自动分配）。",
-			"app": "box 应用的服务共用 box 给这个应用分配的端口。重新部署这个应用，或下线占着这个端口的东西。"
+			"app": "Box 应用的服务共用 Box 给这个应用分配的端口。重新部署这个应用，或下线占着这个端口的东西。"
 		},
 		"errorHint": "详情见日志。"
 	},
@@ -8912,14 +8914,14 @@
 			"revoke_share": "撤销分享",
 			"share_portal": "公开 Portal 预览",
 			"unshare_portal": "取消 Portal 公开",
-			"publish_artifact": "发布 artifact",
-			"unpublish_artifact": "取消发布 artifact",
-			"create_box": "新建 box",
-			"start_box": "启动 box",
-			"stop_box": "停止 box",
-			"set_box_schedule": "修改 box 运行时段",
+			"publish_artifact": "发布 Artifact",
+			"unpublish_artifact": "取消发布 Artifact",
+			"create_box": "新建 Box",
+			"start_box": "启动 Box",
+			"stop_box": "停止 Box",
+			"set_box_schedule": "修改 Box 运行时段",
 			"set_box_app_visibility": "修改应用公开性",
-			"delete_box": "删除 box",
+			"delete_box": "删除 Box",
 			"api_call": "接口操作",
 			"follow_topic": "登记跟进话题",
 			"add_todo": "添加项目待办",
@@ -9169,7 +9171,24 @@
 			"everySeconds": "每 {{n}} 秒",
 			"once": "{{time}} 运行一次",
 			"onceUnset": "一次（未设时间）",
-			"manual": "手动 / Webhook 触发"
+			"manual": "手动 / Webhook 触发",
+			"sep": "、",
+			"hourlyAt": "每小时第 {{m}} 分",
+			"dailyAt": "每天 {{time}}",
+			"dailyEveryHours": "每天 0 点起每 {{n}} 小时",
+			"weekdaysAt": "工作日 {{time}}",
+			"weekendsAt": "周末 {{time}}",
+			"weeklyAt": "每周{{days}} {{time}}",
+			"monthlyAt": "每月 {{days}} 日 {{time}}",
+			"day": {
+				"1": "一",
+				"2": "二",
+				"3": "三",
+				"4": "四",
+				"5": "五",
+				"6": "六",
+				"7": "日"
+			}
 		}
 	},
 	"space": {
@@ -9846,7 +9865,7 @@
 		},
 		"untrusted": {
 			"title": "外部触发线程可用的凭据",
-			"intro": "访问令牌与 Webhook 建的线程（以及它们派生的子线程）由外部输入驱动，默认拿不到你的任何凭据，只能用模型、Agent 账号的 GitHub 与本项目的托管仓库。勾选的条目会注入这些线程的 orb，线程内容可能被外部读到，请只勾必需的。出站代理立即按新设置执行，环境变量与 Git 主机在 orb 下次 setup / 唤醒时生效。",
+			"intro": "访问令牌与 Webhook 建的线程（以及它们派生的子线程）由外部输入驱动，默认拿不到你的任何凭据，只能用模型、Agent 账号的 GitHub 与本项目的托管仓库。勾选的条目会注入这些线程的 orb，线程内容可能被外部读到，请只勾必需的。出站代理立即按新设置执行，环境变量与 Git 主机在 orb 下次初始化 / 唤醒时生效。",
 			"memory": "主人的记忆",
 			"kinds": {
 				"env": "全局环境变量密钥",
@@ -9869,7 +9888,7 @@
 		}
 	},
 	"projectSecrets": {
-		"intro": "这里的值只注入本项目的 orb（setup 脚本、agent、受管服务），与全局密钥同名时以这里为准；不会下发给 Runner 线程。改动在 orb 下次启动时生效，并使项目快照失效，新 orb 会重新跑 setup。",
+		"intro": "这里的值只注入本项目的 orb（初始化脚本、agent、受管服务），与全局密钥同名时以这里为准；不会下发给 Runner 线程。改动在 orb 下次启动时生效，并使项目快照失效，新 orb 会重新跑初始化。",
 		"addTitle": "添加",
 		"listTitle": "本项目的变量与令牌",
 		"kind": "类型",
@@ -10412,7 +10431,7 @@
 		"title": "统计",
 		"tabs": {
 			"usage": "用量",
-			"orbs": "Orb",
+			"orbs": "orb",
 			"output": "产出"
 		},
 		"range": {
@@ -10455,7 +10474,7 @@
 		"metric": {
 			"label": "指标",
 			"cost": "成本",
-			"tokens": "tokens",
+			"tokens": "token",
 			"requests": "请求"
 		},
 		"chart": {
@@ -10481,7 +10500,7 @@
 		"kpi": {
 			"cost": "成本",
 			"costDelta": "较上一周期 {{pct}}",
-			"tokens": "tokens",
+			"tokens": "token",
 			"tokensDetail": "输入 {{input}} · 输出 {{output}} · 缓存读 {{read}} · 缓存写 {{write}}",
 			"cacheHit": "缓存命中率",
 			"requests": "请求",
@@ -10494,8 +10513,8 @@
 			"frozenShare": "冻结占比",
 			"orbs": "orb 数",
 			"spawns": "启动 / 唤醒 / 失败",
-			"setup": "setup 中位耗时",
-			"slowSetups": "慢 setup {{n}} 次",
+			"setup": "初始化中位耗时",
+			"slowSetups": "慢初始化 {{n}} 次",
 			"snapshot": "由快照启动",
 			"created": "新建",
 			"shipped": "已交付",
@@ -10507,10 +10526,10 @@
 		"table": {
 			"name": "名称",
 			"requests": "请求",
-			"tokens": "tokens",
+			"tokens": "token",
 			"cost": "成本",
 			"ttft": "TTFT",
-			"tps": "tokens/s",
+			"tps": "token/s",
 			"calls": "调用",
 			"errors": "错误",
 			"errorRate": "错误率",
@@ -10520,7 +10539,8 @@
 			"bySpace": "按空间",
 			"byThread": "按线程",
 			"byPurpose": "按用途",
-			"byTool": "按工具"
+			"byTool": "按工具",
+			"showAll": "显示全部 {{n}} 项"
 		},
 		"costNote": "成本是 omp 按模型标价的估算，含子 agent；fork 拷贝来的历史只计在源线程，不重复计算。",
 		"orbs": {
@@ -10534,7 +10554,7 @@
 			"barLabel": "运行 {{running}}，冻结 {{frozen}}，停机 {{stopped}}",
 			"state": {
 				"running": "运行",
-				"setup": "setup",
+				"setup": "初始化",
 				"frozen": "冻结",
 				"failed": "失败",
 				"stopped": "停机"
@@ -10544,13 +10564,13 @@
 				"cpu": "CPU",
 				"memory": "内存",
 				"memUsed": "已用内存",
-				"setupRuns": "最近的 setup / resume",
-				"noRuns": "没有 setup 记录",
+				"setupRuns": "最近的初始化 / 唤醒",
+				"noRuns": "没有初始化记录",
 				"noSamples": "这段时间没有资源采样",
 				"expired": "采样已过保留期：更早的 CPU / 内存采样已被清理。",
 				"phase": {
-					"setup": "setup",
-					"resume": "resume"
+					"setup": "初始化",
+					"resume": "唤醒"
 				}
 			}
 		},
@@ -10573,14 +10593,14 @@
 	"accel": {
 		"cardTitle": "快照与预热",
 		"snapshotsToggle": "项目快照",
-		"snapshotsHint": "把跑完 setup 的 orb 存成快照，之后的新 orb 直接从快照启动、跳过 setup（仍会跑 resume 并更新到基线最新提交）。快照由后台构建 orb 跟着基线提前做好；控制面关闭了预构建时，改由本项目 orb 第一次 setup 成功后建立。同一血统最长复用 72 小时。",
+		"snapshotsHint": "把跑完初始化的 orb 存成快照，之后的新 orb 直接从快照启动、跳过初始化（仍会跑唤醒脚本并更新到基线最新提交）。快照由后台构建 orb 跟着基线提前做好；控制面关闭了预构建时，改由本项目 orb 第一次初始化成功后建立。同一血统最长复用 72 小时。",
 		"warmOrbs": "预热 orb",
-		"warmHint": "提前开好、跑完 setup 的 orb，新线程直接认领，省去启动等待。全局最多同时预热的台数由控制面的 pool.max_total 决定（默认 2 台），超出时排队补位。每台预热 orb 都会常驻占用内存。",
+		"warmHint": "提前开好、跑完初始化的 orb，新线程直接认领，省去启动等待。全局最多同时预热的台数由控制面的 pool.max_total 决定（默认 2 台），超出时排队补位。每台预热 orb 都会常驻占用内存。",
 		"warmDec": "减少预热 orb",
 		"warmInc": "增加预热 orb",
 		"snapshots": "项目快照",
-		"snapshotsOff": "这个项目已关闭项目快照：新 orb 每次都从基础镜像跑 setup。",
-		"snapshotsEmpty": "还没有快照。项目近期有新线程时，后台会在基线上自动建立（控制面关闭了预构建时，由本项目 orb 第一次 setup 成功后建立）。",
+		"snapshotsOff": "这个项目已关闭项目快照：新 orb 每次都从基础镜像跑初始化。",
+		"snapshotsEmpty": "还没有快照。项目近期有新线程时，后台会在基线上自动建立（控制面关闭了预构建时，由本项目 orb 第一次初始化成功后建立）。",
 		"col": {
 			"type": "类型",
 			"state": "状态",
@@ -10598,7 +10618,7 @@
 		},
 		"reason": {
 			"config_changed": "项目配置已变",
-			"setup_changed": "setup 文件已变或基线回退",
+			"setup_changed": "初始化文件已变或基线回退",
 			"expired": "超过 72 小时",
 			"image_missing": "镜像丢失",
 			"refresh_failed": "刷新失败",
@@ -10611,19 +10631,19 @@
 		},
 		"clear": "清除快照",
 		"clearConfirm": "清除 {{name}} 的全部可用快照？",
-		"clearConfirmBody": "下一台新 orb 会从基础镜像重新跑 setup，快照镜像随后被回收。",
+		"clearConfirmBody": "下一台新 orb 会从基础镜像重新跑初始化，快照镜像随后被回收。",
 		"pool": {
 			"title": "预热 orb",
 			"none": "当前没有预热中的 orb。",
-			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、节点离线、全局已满、上次 setup 失败后 1 小时内）。",
-			"warming": "预热中：正在启动并跑 setup",
+			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、节点离线、全局已满、上次初始化失败后 1 小时内）。",
+			"warming": "预热中：正在启动并跑初始化",
 			"idle": "待认领：新线程会直接用它",
 			"claimed": "已被线程认领，正在刷新",
-			"prebuild": "预构建：后台构建 orb，正在为项目快照跑 setup，不能被线程认领"
+			"prebuild": "预构建：后台构建 orb，正在为项目快照跑初始化，不能被线程认领"
 		},
 		"prebuild": {
 			"title": "预构建",
-			"hint": "项目基线前进后，控制面用不绑定线程的构建 orb 在后台提前做好快照：兼容的新提交在旧快照上增量构建，setup 相关文件变了则从基础镜像重建。",
+			"hint": "项目基线前进后，控制面用不绑定线程的构建 orb 在后台提前做好快照：兼容的新提交在旧快照上增量构建，初始化相关文件变了则从基础镜像重建。",
 			"badge": "预构建",
 			"state": {
 				"idle": "空闲",
@@ -10650,7 +10670,7 @@
 		"dockerHint": "orb 内可用 Docker（嵌套 Docker，由 Oryn 托管 dockerd）",
 		"fromSnapshot": "来自项目快照",
 		"fromSnapshotCommit": "来自项目快照 · 提交 {{commit}}",
-		"refreshed": "基线有新提交，已增量重跑 setup"
+		"refreshed": "基线有新提交，已增量重跑初始化"
 	},
 	"runner": {
 		"label": "runner",
@@ -11095,7 +11115,7 @@
 			"hint": "助手经 oryn 工具做的对外操作也过守门人。这里没有预览，跟随模式时按模式审查。",
 			"ops": {
 				"publishArtifact": "发布 Artifact",
-				"updateBoxApp": "修改 box 应用",
+				"updateBoxApp": "修改 Box 应用",
 				"testNotificationChannel": "测试通知渠道",
 				"triageGitHubIssue": "分拣 GitHub issue",
 				"replayGitHubDelivery": "重放 GitHub 推送",

@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -326,7 +327,7 @@ func (s *Service) artifactCaller(ctx context.Context, threadID string) (artifact
 	if err != nil {
 		return artifacts.Caller{}, err
 	}
-	label := t.Title
+	label := store.DisplayTitle(t.Title)
 	if label == "" {
 		label = t.ID
 	}

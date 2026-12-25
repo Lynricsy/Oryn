@@ -82,7 +82,7 @@ describe("SessionReport", () => {
 		expect(await screen.findByText("019a1b2c-3d4e")).toBeTruthy();
 		for (const title of [
 			"会话",
-			"Token",
+			"token",
 			"成本",
 			"整段历史",
 			"实际路由的模型",
