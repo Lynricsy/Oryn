@@ -108,7 +108,7 @@ func (q *Queries) DeleteProject(ctx context.Context, id string) (int64, error) {
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume FROM projects WHERE id = ?1
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume, keep_unpushed FROM projects WHERE id = ?1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
@@ -145,12 +145,13 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 		&i.Hosted,
 		&i.UntrustedCredentials,
 		&i.AgentAutoResume,
+		&i.KeepUnpushed,
 	)
 	return i, err
 }
 
 const getProjectByName = `-- name: GetProjectByName :one
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume FROM projects WHERE name = ?1
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume, keep_unpushed FROM projects WHERE name = ?1
 `
 
 func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, error) {
@@ -187,12 +188,13 @@ func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, e
 		&i.Hosted,
 		&i.UntrustedCredentials,
 		&i.AgentAutoResume,
+		&i.KeepUnpushed,
 	)
 	return i, err
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume FROM projects
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume, keep_unpushed FROM projects
 WHERE (CAST(?1 AS BOOLEAN) IS NULL OR (archived_at IS NOT NULL) = CAST(?1 AS BOOLEAN))
 ORDER BY name
 `
@@ -237,6 +239,7 @@ func (q *Queries) ListProjects(ctx context.Context, archived *bool) ([]Project, 
 			&i.Hosted,
 			&i.UntrustedCredentials,
 			&i.AgentAutoResume,
+			&i.KeepUnpushed,
 		); err != nil {
 			return nil, err
 		}

@@ -45,6 +45,7 @@ type fakeOrb struct {
 	cut, swap bool
 	sent      int
 	event     func(orbs.Event)
+	code      fakeCode
 	// lie 是路径 -> 谎报的整份校验值；onFile 在每次取文件时调用。
 	lie    map[string]string
 	onFile func(path string)
@@ -203,7 +204,7 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 	e := newEnv(t)
 	first, second := strings.Repeat("first ", 40<<10), strings.Repeat("second ", 40<<10)
 	e.orb.put(thrA, "s/local/a.md", first)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	kept := e.onDisk()
 	require.Len(t, kept, 1)
 	e.orb.put(thrA, "s/local/a.md", second)
@@ -213,12 +214,12 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 		"磁盘满": func(on bool) { e.free = map[bool]int64{true: 1 << 30, false: 1 << 40}[on] },
 	} {
 		set(true)
-		require.Error(t, e.sync(t.Context(), thrA, &job{}), name)
+		require.Error(t, e.syncFiles(t.Context(), thrA), name)
 		set(false)
 		assert.Equal(t, first, e.read(thrA, "s/local/a.md"), name)
 		assert.Equal(t, kept, e.onDisk(), name)
 	}
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.Equal(t, second, e.read(thrA, "s/local/a.md"))
 }
 
@@ -229,9 +230,8 @@ func TestQuotaSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	big := strings.Repeat("x", 200<<10)
 	e.orb.put(thrA, "s/local/a-big.md", big)
 	e.orb.put(thrA, "s/local/b-small.md", "small")
-	err := e.sync(t.Context(), thrA, &job{})
-	require.ErrorIs(t, err, errQuota)
-	assert.False(t, e.finish(t.Context(), thrA, &job{}, err))
+	require.ErrorIs(t, e.syncFiles(t.Context(), thrA), errQuota)
+	assert.False(t, e.files.once(t.Context(), thrA, &job{}))
 	st, err := e.Status(t.Context(), thrA)
 	require.NoError(t, err)
 	assert.EqualValues(t, "quota", *st.Pending)
@@ -239,7 +239,7 @@ func TestQuotaSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	_, _, err = e.Open(t.Context(), thrA, "s/local/a-big.md")
 	require.ErrorIs(t, err, ErrNotFound)
 	e.size = 1 << 30
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.Equal(t, big, e.read(thrA, "s/local/a-big.md"))
 
 	// 占着总量的旧文件删了，换成别的：先清掉旧的，重试就放得下
@@ -247,24 +247,23 @@ func TestQuotaSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	e.orb.del(thrA, "s/local/a-big.md")
 	other := strings.Repeat("y", 199<<10)
 	e.orb.put(thrA, "s/local/c-other.md", other)
-	require.ErrorIs(t, e.sync(t.Context(), thrA, &job{}), errQuota)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.ErrorIs(t, e.syncFiles(t.Context(), thrA), errQuota)
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.Equal(t, other, e.read(thrA, "s/local/c-other.md"))
 }
 
 // 多出来的文件存了一半失败，随后又都删了：清单变回上次存好的样子，也不能当成没变过。
 func TestListBackToPreviousStillCleansUp(t *testing.T) {
 	e := newEnv(t)
-	j := &job{}
 	e.orb.put(thrA, "s/local/a.md", "a")
-	require.NoError(t, e.sync(t.Context(), thrA, j))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.orb.put(thrA, "s/local/b.md", "b")
 	e.orb.put(thrA, "s/local/c.md", strings.Repeat("c", 200<<10))
 	e.size = 1 << 20
-	require.ErrorIs(t, e.sync(t.Context(), thrA, j), errQuota)
+	require.ErrorIs(t, e.syncFiles(t.Context(), thrA), errQuota)
 	e.orb.del(thrA, "s/local/b.md")
 	e.orb.del(thrA, "s/local/c.md")
-	require.NoError(t, e.sync(t.Context(), thrA, j))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	st, err := e.Status(t.Context(), thrA)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Files)
@@ -277,7 +276,7 @@ func TestOpenSeeks(t *testing.T) {
 	for _, part := range []string{"one-", strings.Repeat("0123456789", 20<<10), "-three"} {
 		want += part
 		e.orb.put(thrA, "s/changes.jsonl", want)
-		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		require.NoError(t, e.syncFiles(t.Context(), thrA))
 	}
 	_, r, err := e.Open(t.Context(), thrA, "s/changes.jsonl")
 	require.NoError(t, err)
@@ -295,10 +294,10 @@ func TestOpenSeeks(t *testing.T) {
 func TestSweepRemovesUnregistered(t *testing.T) {
 	e := newEnv(t)
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("old ", 40<<10))
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("new ", 40<<10))
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
-	_, err := e.blobs.put(strings.NewReader(strings.Repeat("x", inlineMax+1)))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	_, err := e.blobs.put(t.Context(), strings.NewReader(strings.Repeat("x", inlineMax+1)))
 	e.blobs.held.Clear() // 进程在登记之前没了
 	require.NoError(t, err)
 	require.Len(t, e.onDisk(), 3)
@@ -314,9 +313,9 @@ func TestSameContentIsShared(t *testing.T) {
 	e := newEnv(t)
 	body := strings.Repeat("plan ", 100)
 	e.orb.put(thrA, "s1/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.orb.put(thrB, "s2/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.Equal(t, 1, e.count("SELECT COUNT(*) FROM kept_blobs"))
 	e.exec("DELETE FROM threads WHERE id = ?", thrA)
 	assert.Equal(t, body, e.read(thrB, "s2/local/a.md"))
@@ -346,7 +345,7 @@ func TestPendingUntilSaved(t *testing.T) {
 				e.orb.mu.Lock()
 				e.orb.err = c.err
 				e.orb.mu.Unlock()
-				e.Mark(thrA)
+				e.files.mark(thrA)
 				time.Sleep(2 * time.Second)
 				synctest.Wait()
 				got, err := e.Status(ctx, thrA)
@@ -386,12 +385,12 @@ func TestSharedSourceChangesInSameRound(t *testing.T) {
 				e := newEnv(t)
 				e.orb.put(thrA, "a", one)
 				e.orb.put(thrA, "b", two)
-				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				require.NoError(t, e.syncFiles(t.Context(), thrA))
 				e.orb.files[thrA] = map[string]string{}
 				for p, c := range next {
 					e.orb.put(thrA, p, c)
 				}
-				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				require.NoError(t, e.syncFiles(t.Context(), thrA))
 				rows, err := e.st.Reader().ListKeptFiles(t.Context(), thrA)
 				require.NoError(t, err)
 				require.Len(t, rows, len(next))
@@ -410,17 +409,17 @@ func TestSharedSourceChangesInSameRound(t *testing.T) {
 func TestSharedSourceChangesBeforeCommit(t *testing.T) {
 	e := newEnv(t)
 	e.orb.put(thrA, "a", "same")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	f := apigen.OrbKeepFile{Path: "b", Size: 4, MtimeMs: 1}
 	e.orb.put(thrB, "b", "same")
 	c, err := e.fetch(t.Context(), "orb-1", thrB, f, nil)
 	require.NoError(t, err)
 	require.NotNil(t, c.from)
 	e.orb.put(thrA, "a", "else")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	require.Error(t, e.commit(t.Context(), []change{c}))
 	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_files WHERE thread_id = 'T-b'"))
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.Equal(t, "same", e.read(thrB, "b"))
 }
 
@@ -430,7 +429,7 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	big := strings.Repeat("big ", 40<<10)
 	e.orb.put(thrA, "big", big)
 	e.orb.put(thrA, "small", "small")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	for _, f := range e.onDisk() {
 		require.NoError(t, os.Remove(filepath.Join(e.dir, DirName, f)))
 	}
@@ -447,10 +446,11 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	assert.Equal(t, []string{"big"}, skipped)
 
 	e.orb.put(thrB, "copy", big)
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.True(t, big == e.read(thrB, "copy"))
 
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	clear(e.tags) // 换过数据目录，控制面重启过
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.True(t, big == e.read(thrA, "big"))
 	st, err = e.Status(t.Context(), thrA)
 	require.NoError(t, err)
@@ -498,23 +498,23 @@ func TestLyingChecksum(t *testing.T) {
 	t.Run("整份", func(t *testing.T) {
 		e := newEnv(t)
 		e.orb.put(thrA, "a", secret)
-		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		require.NoError(t, e.syncFiles(t.Context(), thrA))
 		e.orb.put(thrB, "b", fake)
 		e.orb.lie = map[string]string{"b": sumOf(secret)}
-		require.Error(t, e.sync(t.Context(), thrB, &job{}))
+		require.Error(t, e.syncFiles(t.Context(), thrB))
 		assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_files WHERE thread_id = '"+thrB+"'"))
 	})
 	t.Run("追加", func(t *testing.T) {
 		e := newEnv(t)
 		half := len(fake) / 2
 		e.orb.put(thrB, "b", fake[:half])
-		require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+		require.NoError(t, e.syncFiles(t.Context(), thrB))
 		e.orb.put(thrB, "b", fake)
 		e.orb.lie = map[string]string{"b": sumOf(secret)}
-		require.Error(t, e.sync(t.Context(), thrB, &job{}))
+		require.Error(t, e.syncFiles(t.Context(), thrB))
 		assert.Equal(t, fake[:half], e.read(thrB, "b"), "上一份不变")
 		e.orb.put(thrA, "a", secret)
-		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		require.NoError(t, e.syncFiles(t.Context(), thrA))
 		assert.Equal(t, secret, e.read(thrA, "a"))
 	})
 }
@@ -527,7 +527,7 @@ func TestDamagedCopy(t *testing.T) {
 			body := strings.Repeat("bad ", n)
 			e.orb.put(thrA, "s/local/bad.md", body)
 			e.orb.put(thrA, "s/local/good.md", "good")
-			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			require.NoError(t, e.syncFiles(t.Context(), thrA))
 			e.damage(thrA, "s/local/bad.md")
 
 			_, _, err := e.Open(t.Context(), thrA, "s/local/bad.md")
@@ -544,16 +544,16 @@ func TestDamagedCopy(t *testing.T) {
 
 			// 别的线程有同样内容：不共用坏的这份
 			e.orb.put(thrB, "copy", body)
-			require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+			require.NoError(t, e.syncFiles(t.Context(), thrB))
 			assert.True(t, body == e.read(thrB, "copy"))
 
 			// 新环境里没有它：登记留着，页面照样列出
 			e.orb.files[thrA] = map[string]string{"s/local/good.md": "good"}
-			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			require.NoError(t, e.syncFiles(t.Context(), thrA))
 			assert.Equal(t, []string{"s/local/bad.md"}, list())
 
 			e.orb.put(thrA, "s/local/bad.md", body)
-			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			require.NoError(t, e.syncFiles(t.Context(), thrA))
 			assert.Empty(t, list())
 			assert.True(t, body == e.read(thrA, "s/local/bad.md"))
 		})
@@ -564,10 +564,10 @@ func TestDamagedCopy(t *testing.T) {
 func TestAppendToDamagedCopy(t *testing.T) {
 	e := newEnv(t)
 	e.orb.put(thrA, "log", "first ")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.damage(thrA, "log")
 	e.orb.put(thrA, "log", "first second")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.Equal(t, "first second", e.read(thrA, "log"))
 }
 
@@ -582,10 +582,10 @@ func TestLongFirstSync(t *testing.T) {
 		assert.Equal(t, n, e.count("SELECT COUNT(*) FROM kept_files"), "前一个大文件已经登记")
 		n++
 	}
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	require.Equal(t, 2, n)
 
-	b, err := e.blobs.put(strings.NewReader(strings.Repeat("y", 200<<10)))
+	b, err := e.blobs.put(t.Context(), strings.NewReader(strings.Repeat("y", 200<<10)))
 	require.NoError(t, err)
 	old := time.Now().Add(-2 * orphanAge)
 	require.NoError(t, os.Chtimes(e.blobs.path(b.id), old, old))
@@ -602,7 +602,7 @@ func TestBtwSkipsBrokenRecord(t *testing.T) {
 	for id, body := range map[string]string{"1": `{"id":"1","status":"complete"}`, "2": `{"id":"2","status":"complete"}`, "3": `{"id":"3","sta`} {
 		e.orb.put(thrA, "s/btw-history/entry-"+id+".json", body)
 	}
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.damage(thrA, "s/btw-history/entry-1.json")
 	recs, err := e.Btw(t.Context(), thrA)
 	require.NoError(t, err)
@@ -618,13 +618,13 @@ func TestRecoveredCopyIsNotDeleted(t *testing.T) {
 	e := newEnv(t)
 	body := strings.Repeat("big ", 40<<10)
 	e.orb.put(thrA, "s/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	dir := filepath.Join(e.dir, DirName)
 	require.NoError(t, os.Rename(dir, dir+".bak"))
 	_, skipped := e.each(thrA)
 	require.Equal(t, []string{"s/local/a.md"}, skipped)
 	e.orb.files[thrA] = map[string]string{"s/local/b.md": "new env"}
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	require.NoError(t, os.RemoveAll(dir))
 	require.NoError(t, os.Rename(dir+".bak", dir))
 	for range 2 {
@@ -632,12 +632,12 @@ func TestRecoveredCopyIsNotDeleted(t *testing.T) {
 		st, err := e.Status(t.Context(), thrA)
 		require.NoError(t, err)
 		assert.Empty(t, st.MissingPaths, "读得出来就不再列")
-		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		require.NoError(t, e.syncFiles(t.Context(), thrA))
 	}
 	e.orb.put(thrA, "s/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	delete(e.orb.files[thrA], "s/local/a.md")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	_, _, err := e.Open(t.Context(), thrA, "s/local/a.md")
 	require.ErrorIs(t, err, ErrNotFound)
 }
