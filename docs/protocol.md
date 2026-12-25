@@ -7470,6 +7470,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **怎么存**：表 `kept_repos`、`kept_repo_packs`，内容与附属文件同放在 `kept_blobs`，同样用主密钥加密；提交说明、文件名也加密。每个仓库只留最近一轮的样子，`turn` 写明是哪条用户消息之后的。pack 自带校验和，传到一半断掉的不会当成完整的；全部收好后在一个事务里换上。
 - **不存的**：`.gitignore` 忽略的、没有权限读的，列在 `skipped` 里（至多 200 条，另给总数）；工作目录不是 git 仓库时只留一条说明（`problem: not_git`）。含密钥的文件照存，内容是加密的。合并、变基等做到一半的，文件和提交都存，操作本身的进度不存。
 - **放回**：「在新环境继续」时，在 agent 启动之前逐个仓库用 `auto` 放回，结果写进给 agent 的说明，也记在留存上（`result`）。没有冲突才放回原位；新环境里已有的、没暂存的改动与留存一模一样（多半是 setup 又生成的）不算冲突。远端有新提交、新环境里已有别的改动、会盖掉没有跟踪的文件时什么也不改，回 `choose` 与两边的差异，由主人选 `in_place`（仅当不会丢内容）或 `branch`。放不回去的不拦着换环境。
+- **看差异**：`compare` 做同样的判断但不放回：冲突还在回 `choose`，没有了回 `ready`，都附差异。只往仓库里加 git 对象（依赖的提交不在本地时照常从远端取），不动工作区、暂存区、分支、stash 与任何 ref，不续做中断的放回；控制面不记 `result`，不告诉 agent。
 - **不覆盖**：放回之前核对 `git status`、标了 assume-unchanged / skip-worktree 的文件、挡在位置上或上级路径上的被忽略的文件、进行到一半的合并与变基，任何一项有就回 `choose`、什么也不改。分支用旧值核对后才挪，另一个工作树正用着的不挪。原来的 HEAD 与分支提交记在 `refs/oryn/kept/<id>/before/<提交>`。写的途中文件被改了，git 会拒绝写，回 409 `keep_files_changed`，那些改动原样留着。
 - **不越出仓库**：删文件、删锁之前逐级确认不经过符号链接；目标路径上有链接，或 git 目录里的 `index`、`config`、`packed-refs`、`shallow`、`FETCH_HEAD`、`modules/`、`refs/`、`logs/` 有链接时（git 会顺着写），回 409 `keep_path_blocked`，不在链接那头写；续做之前也重新检查。
 - **agent 在干活时不放**：环境里任何一个线程不是 `idle` 或 `error` 时回 409 `agent_working`。

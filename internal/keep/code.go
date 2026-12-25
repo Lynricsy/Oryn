@@ -718,6 +718,10 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID 
 		res, err = s.result(r)
 		return res, false, err
 	}
+	if mode == apigen.KeptRestoreModeCompare { // 只看差异：不记结果，也没有要告诉 agent 的
+		res, err = s.sendRestore(ctx, r, k.Repo, orbID, mode)
+		return res, false, err
+	}
 	res, err = s.sendRestore(ctx, r, k.Repo, orbID, mode)
 	if err != nil && ctx.Err() != nil {
 		return res, false, err

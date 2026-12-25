@@ -12483,6 +12483,7 @@
 		"back": "Put back {{what}}.",
 		"backTurn": "Put back {{what}}, as of the turn “{{turn}}”.",
 		"notYet": "Not put back yet.",
+		"ready": "Ready to put back: nothing in the new environment conflicts any more. Nothing has been changed yet; choose Put back to do it.",
 		"reason": {
 			"dirty": "The new environment already has changes, so nothing was touched.",
 			"remote_ahead": "The remote has new commits, so the current code was left as is.",
