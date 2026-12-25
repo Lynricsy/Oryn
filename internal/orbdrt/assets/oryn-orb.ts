@@ -72,7 +72,7 @@ const DESKTOP_GUIDE = `桌面与浏览器：这台 orb 有一块 X11 桌面（DI
 - 遇到登录页时先用 browser_login list 查主人 1Password 里有没有这个网站的登录项：有匹配就 browser_login fill（带 id）填入用户名与密码，再自己点登录按钮并确认结果；多步登录页先填用户名、提交后在密码页再 fill 一次；要两步验证码时用 browser_login otp。浏览器开着多个页面时传 url 指定登录页。没有匹配、主人没连 1Password 或填写失败时，才用 desktop_ask_user 请主人登录。不要读取、复制或截屏密码框里的值（不要读它的 value，填好密码后不要截图），填过的值也不要写进回复、文件或日志。
 - browser_login 帮不上的登录、验证码、二次验证、支付确认，以及其它只能由真人在桌面上完成的步骤，用 desktop_ask_user 工具请用户在 Desktop 面板里操作：先把页面停在需要用户操作的位置，工具会等到用户点「完成」或「跳过」才返回。绝不要在聊天里索要密码、验证码或其它凭据，也不要替用户输入它们。
 - 桌面有控制状态（idle / agent / user / ask）：你工作时用户只能观看，用户可以随时接管。用户接管期间 browser 命令会被挂起、最多 45 秒后报错，你会收到「[Oryn] 用户接管了桌面」的消息；此时不要操作桌面（computer 工具不会被拦截，同样不要用），等收到交还消息再继续，交还后先确认页面状态。
-- 改了界面、需要让用户看到实际效果时，先 desktop_record start，在桌面上演示一遍，再 desktop_record stop，视频会直接显示在对话里；录制最长 10 分钟，到时自动停止。录到的是桌面上实际显示的画面（前台窗口与前台标签），不是 browser 工具的截图：browser 工具新开的标签会自动到前台，但改用已有标签、或用户切过标签后，要演示的页面可能在后台，开录前先确认（start 的结果给出前台窗口标题），不对就用 tab.run(({ page }) => page.bringToFront()) 切到前台。用户接管桌面、你调用 desktop_ask_user 或本回合结束时，录制会先自动结束（避免把用户的输入录进去），用户接管或等待用户操作期间也不能开始录制。
+- 改了界面、需要让用户看到实际效果时，先 desktop_record start，在桌面上演示一遍，再 desktop_record stop 并写好标题与说明，它们会和视频拼成一张卡片放进你的回复里；录制最长 10 分钟，到时自动停止。录到的是桌面上实际显示的画面（前台窗口与前台标签），不是 browser 工具的截图：browser 工具新开的标签会自动到前台，但改用已有标签、或用户切过标签后，要演示的页面可能在后台，开录前先确认（start 的结果给出前台窗口标题），不对就用 tab.run(({ page }) => page.bringToFront()) 切到前台。用户接管桌面、你调用 desktop_ask_user 或本回合结束时，录制会先自动结束（避免把用户的输入录进去），用户接管或等待用户操作期间也不能开始录制。
 - 浏览器 Profile（主人保存的登录态）：oryn profile ls 列出你能选的，oryn profile use <名称> 换用，oryn profile none 不用 Profile。只能选主人允许 Agent 选用的 Profile；被别的 orb 占用时只能加 --readonly 以只读副本使用（改动不保存），不能接管，需要独占时请主人在 Oryn 里接管；全自动线程只能用 none；主人正在操作桌面时会被拒绝。命令会关掉浏览器、换好 Profile 再启动，等浏览器就绪才返回（可能要几分钟）。
 - 查看状态：oryn orb desktop status。其中 proxy 行是桌面浏览器当前的出口（direct 直连，或主人配置的代理）；出口出错（proxy 行带 error，或网页报代理连接失败）时请主人检查代理设置，不要尝试绕过（不要改用别的浏览器、别的代理或直连）。`;
 
@@ -155,8 +155,9 @@ function desktopEnabled(): boolean {
 }
 
 // ---- 录屏（M25）：desktop_record 经 ORYN_ARTIFACT_SOCK（orb 上就是 orbd.sock）发 desktop.record.start / stop ----
-// stop 的 details 原样是 orbd 返回的 DesktopRecording（internal/orbsock），Web 的 desktop_record 卡片据 details.path
-// 内嵌播放视频；start 不带 details。每台 orb 同时最多一个录制，最长 10 分钟（internal/orbdrt/deskrecord.go）。
+// stop 的 details 原样是 orbd 返回的 DesktopRecording（internal/orbsock）。Web 用 stop 的参数 title、summary 与录像拼成一张
+// 视频卡片放在回复里；tailer 按 details.path 把录像快照到控制面（internal/embedref 的 SnapshotTargets）。
+// start 不带 details。每台 orb 同时最多一个录制，最长 10 分钟（internal/orbdrt/deskrecord.go）。
 
 interface DesktopRecording {
 	path: string;
@@ -186,7 +187,7 @@ function formatRecording(r: DesktopRecording): string {
 	const mib = (r.bytes / (1024 * 1024)).toFixed(1);
 	const lines = [
 		`录制已结束：${r.path}（时长 ${formatDuration(r.durationMs)}，${r.width}×${r.height}，${mib} MiB）。`,
-		"视频已经在对话里展示给用户，不需要再上传、转发或贴链接；回复里简要说明视频演示了什么即可。",
+		"视频卡片（播放器、你写的标题与说明）已经放进你的回复里，不需要再上传、转发或贴链接，回复正文也不用重复说明里写过的内容。",
 	];
 	if (r.stoppedBy === "limit") {
 		lines.push("注意：录制达到 10 分钟上限后已自动停止，之后的操作没有录进去；需要的话重新 start 录剩下的部分。");
@@ -216,14 +217,24 @@ function registerDesktopRecord(pi: ExtensionAPI) {
 			name: "desktop_record",
 			label: "录制桌面",
 			description:
-				"录制这台 orb 的桌面（用户在 Desktop 面板里看到的画面）为视频。action: start 开始录制；在桌面上演示完后 action: stop 结束，视频会直接显示在对话里给用户播放。" +
+				"录制这台 orb 的桌面（用户在 Desktop 面板里看到的画面）为视频。action: start 开始录制；在桌面上演示完后 action: stop 结束，同时填写 title 与 summary：它们和视频会自动拼成一张卡片放进你的回复里。对话被分享时，视频也能在分享页播放。" +
 				"同一时间只能有一个录制，最长 10 分钟，到时自动停止（之后 stop 仍会取回这段视频）。用户接管桌面、调用 desktop_ask_user 或回合结束时录制会先自动结束，stop 仍能取回已录的部分；用户接管或等待用户操作期间不能开始录制。",
 			parameters: z.object({
 				action: z.enum(["start", "stop"]).describe("start 开始录制；stop 结束录制并把视频展示给用户"),
+				title: z.string().optional().describe("stop 必填：视频卡片的标题，一句短语说清演示了什么，如「登录页深色模式切换」；start 不填"),
+				summary: z
+					.string()
+					.optional()
+					.describe("stop 必填：视频卡片的说明，一到三句话写清视频里依次能看到什么、结果如何，纯文本；start 不填"),
 			}),
 			loadMode: "essential",
 			approval: "read",
 			async execute(_toolCallId, params, signal) {
+				// 先于停止检查：缺了就让模型补上再调，录制照常进行，不会取走录像却没有标题
+				if (params.action === "stop" && !(params.title?.trim() && params.summary?.trim())) {
+					const message = "stop 要同时填写 title 与 summary（显示在视频卡片上）。录制状态没有改变，补上后重新调用 desktop_record stop。";
+					return { content: [{ type: "text", text: message }], isError: true, details: { tool: name, error: { code: "invalid", message } } };
+				}
 				const method = params.action === "start" ? "desktop.record.start" : "desktop.record.stop";
 				try {
 					const reply = await artifactSockCall(sock, { method }, signal);
@@ -239,7 +250,7 @@ function registerDesktopRecord(pi: ExtensionAPI) {
 							? `桌面前台窗口是「${activeWindow}」，录到的就是它；不是要演示的页面时，先把那个页面切到前台（浏览器标签用 tab.run(({ page }) => page.bringToFront())）再演示。`
 							: "桌面上现在没有前台窗口，录到的可能只是空桌面；先把要演示的窗口或页面打开到前台再演示。";
 						return textResult(
-							`已开始录制桌面，视频写到 ${path}。${front}演示完成后调 desktop_record stop；录制最长 10 分钟，到时自动停止。`,
+							`已开始录制桌面，视频写到 ${path}。${front}演示完成后调 desktop_record stop（带 title 与 summary）；录制最长 10 分钟，到时自动停止。`,
 						);
 					}
 					const rec = reply.result as unknown as DesktopRecording;
