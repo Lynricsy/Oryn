@@ -16,7 +16,7 @@ var texts = map[string]map[string]string{
 	"linked":            {"zh-CN": "已绑定 Oryn 通知。", "en": "Linked to Oryn notifications."},
 	"notLinked":         {"zh-CN": "绑定码无效或已过期，请在 Oryn 设置页重新生成。", "en": "Invalid or expired link code. Generate a new one in Oryn settings."},
 	"sent":              {"zh-CN": "已发送。", "en": "Sent."},
-	"notSent":           {"zh-CN": "没有确认送到，也没有自动重发。内容在这个线程的输入框上方，请先看看对话再决定要不要重发。", "en": "Not confirmed as delivered, and not sent again. The text is above the thread's message box; check the conversation before sending it again."},
+	"notSent":           {"zh-CN": "没有确认送到，也没有自动重发。对话里暂时看不到，不等于没有送到：重发之前先看看对话和执行结果，免得做两遍。内容在这个线程的输入框上方。", "en": "Not confirmed as delivered, and not sent again. The text is above the thread's message box; it may have arrived without showing yet, so check the conversation and the results before sending it again."},
 	"answered":          {"zh-CN": "已作答。", "en": "Answered."},
 	"answeredElsewhere": {"zh-CN": "已在别处作答。", "en": "Already answered elsewhere."},
 	"failed":            {"zh-CN": "失败", "en": "Failed"},

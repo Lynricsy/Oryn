@@ -82,7 +82,7 @@ import {
 } from "../../lib/slash";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import type { OmpCommand, SessionState } from "../../omp/types";
-import { OmpCommandError, realtime } from "../../realtime/socket";
+import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
 import {
 	commandTimeout,
 	describeSlashResult,
@@ -114,6 +114,7 @@ import {
 	withoutSent,
 } from "../../state/composer-drafts";
 import {
+	type ComposerDraftClaim,
 	claimComposerSend,
 	endComposerSend,
 	refreshComposer,
@@ -121,8 +122,10 @@ import {
 	settleComposerSync,
 	unsureImages,
 } from "../../state/composer-sync";
+import { clearDraftHistory } from "../../state/draft-history";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
 import {
+	hasQueuedMessages,
 	stopRun,
 	useAutoContinuing,
 	useContinuesSoon,
@@ -133,6 +136,7 @@ import {
 	agentQueryable,
 	connectionStore,
 	getThreadStore,
+	isReconnecting,
 	removeOptimisticQueue,
 	settleOptimisticQueue,
 	useIndex,
@@ -178,6 +182,7 @@ import {
 	attachmentRefs,
 	fileContentUrl,
 	isSendable,
+	missingAttachments,
 	newAttachmentKey,
 	syncedAttachments,
 } from "./attachments-core";
@@ -188,6 +193,7 @@ import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { type AnnotateOrigin, ImageAnnotator } from "./ImageAnnotator";
 import { useMentionMenu } from "./MentionMenu";
+import { MissingAttachments } from "./MissingAttachments";
 import {
 	cancelPendingCompaction,
 	usePendingCompaction,
@@ -207,6 +213,7 @@ import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
+import { useDraftUndo } from "./useDraftUndo";
 import { WaitingBar } from "./WaitingBar";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
@@ -215,15 +222,18 @@ const NO_TEXTS: readonly string[] = [];
 /** 发送的先后，见 `putBack`。 */
 let sendOrder = 0;
 
-function hasQueuedMessages(threadId: string): boolean {
-	const ts = getThreadStore(threadId).getState();
+/** 命令确定没有执行：没写出去，或 agent 收到之前就被拒。执行途中才失败、断开的不算，放回去再发会做两遍。 */
+function notExecuted(e: unknown): boolean {
 	return (
-		(ts.queue?.steering.length ?? 0) +
-			(ts.queue?.followUp.length ?? 0) +
-			(ts.queueItems?.steering.length ?? 0) +
-			(ts.queueItems?.followUp.length ?? 0) +
-			ts.optimisticQueue.filter((o) => !o.held).length >
-		0
+		neverSent(e) ||
+		(e instanceof OmpCommandError &&
+			[
+				"orb_unavailable",
+				"agent_unavailable",
+				"queue_full",
+				"forbidden",
+				"invalid_frame",
+			].includes(e.code))
 	);
 }
 
@@ -305,6 +315,8 @@ export const Composer = memo(function Composer({
 	const [keptFor, setKeptFor] = useState<string | null>(null);
 	/** 上一条消息没有带走的附件（条目 key） */
 	const [left, setLeft] = useState<readonly string[]>([]);
+	/** 因为有附件没加上而停下的那次发送 */
+	const [blocked, setBlocked] = useState<SendMode | null>(null);
 	const escAt = useRef<number | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -395,6 +407,15 @@ export const Composer = memo(function Composer({
 			for (const k of keys) discardAttachment(k);
 		},
 	});
+	useDraftUndo(threadId, ref, {
+		restore: att.restore,
+		remove: (key) => discardAttachment(key),
+		onCaret: setCaret,
+	});
+	const missing = useMemo(
+		() => missingAttachments(att.items, text, tokens),
+		[att.items, text, tokens],
+	);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
 	const cards = useMemo(
 		() => cardTokens(tokensInText(text, tokens)),
@@ -717,6 +738,7 @@ export const Composer = memo(function Composer({
 		rest = { text: "", tokens: EMPTY_TOKENS },
 	) => {
 		patchComposerDraft(threadId, rest);
+		clearDraftHistory(threadId);
 		detachSent(sent);
 		setMenuDismissed(false);
 		if (!withRefs) return;
@@ -798,8 +820,8 @@ export const Composer = memo(function Composer({
 
 	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
 	const removeAttachment = (key: string) => {
-		discardAttachment(key);
 		tok.dropAttachmentTokens([key]);
+		discardAttachment(key);
 	};
 
 	/**
@@ -982,6 +1004,8 @@ export const Composer = memo(function Composer({
 					: x,
 			),
 		});
+		// 原图不能随撤销回来
+		clearDraftHistory(threadId);
 	};
 
 	/** 打开 / 收起放大编辑层：记下当前选区，换挂载点后还原。 */
@@ -1022,14 +1046,31 @@ export const Composer = memo(function Composer({
 				text: rest,
 				tokens: pruneTokens(rest, tokens),
 			});
+			clearDraftHistory(threadId);
 			setMenuDismissed(false);
 		});
 
-	/** `!` 与 `$`：不带附件，执行前就清掉命令文本。 */
-	const clearCommand = (sent: typeof draftRef.current) => {
+	/** `!` 与 `$`：不带附件，执行前就清掉命令文本；没有执行到的放回来。 */
+	const runCommand = async (
+		sent: typeof draftRef.current,
+		order: number,
+		frame: OmpCommand,
+	) => {
 		clearTextIfUnchanged(sent);
 		if (sent.items.length > 0)
 			setKeptFor(sent.text.trim().split(/\s/)[0] ?? "");
+		setBashRunning(true);
+		try {
+			await realtime.cmd(threadId, frame, 3_600_000);
+		} catch (e) {
+			if (notExecuted(e)) {
+				setKeptFor(null);
+				afterIme(() => restoreDraft(sent, order));
+			}
+			throw e;
+		} finally {
+			setBashRunning(false);
+		}
 	};
 
 	const notifyResult = (frame: OmpCommand, data: unknown) => {
@@ -1298,6 +1339,9 @@ export const Composer = memo(function Composer({
 				? { kind: "text" as const, text: sent.text.trim() }
 				: parsed;
 		setError(null);
+		setBlocked(null);
+		// 连接断了：普通消息先留在本页，恢复后按先后发出，之前可以取消（见 `sendQueued`）
+		const offline = isReconnecting();
 		// orb 搬迁（M37）期间消息类命令由服务端暂存、搬完才下发：放进排队条标「搬迁完成后发送」；引导（steer）照常直达 agent
 		const swapping = swapActive(threadOrbNow(threadId)?.swap);
 		// 工作区已保存（M39）：消息由服务端暂存并触发恢复，恢复后下发，排队条标「恢复后发送」；没有在跑的 agent 可引导，
@@ -1330,12 +1374,13 @@ export const Composer = memo(function Composer({
 		) => {
 			// 在 reset 清空附件之前定下时限
 			const timeout = sendTimeout(
-				held === "restore"
+				held === "restore" || restoring
 					? RESTORE_HOLD_TIMEOUT_MS
 					: held
 						? SWAP_HOLD_TIMEOUT_MS
 						: undefined,
 			);
+			let cancel = () => {};
 			const optAttachments = sent.items
 				.filter((i) => isSendable(i) && (i.attachment || i.libraryFile))
 				.map((i) => ({
@@ -1351,10 +1396,21 @@ export const Composer = memo(function Composer({
 				att.contents,
 				optAttachments,
 				held,
+				held === "offline" ? () => cancel() : undefined,
 			);
 			takeSent(sent, marker);
 			try {
-				await realtime.cmd(threadId, frame, timeout);
+				await realtime.cmd(
+					threadId,
+					frame,
+					timeout,
+					false,
+					held === "offline"
+						? (c) => {
+								cancel = c;
+							}
+						: undefined,
+				);
 				settleOptimisticQueue(threadId, optId);
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
@@ -1368,6 +1424,19 @@ export const Composer = memo(function Composer({
 		setLeft([]);
 		if (att.uploading && parsed.kind !== "bash" && parsed.kind !== "eval") {
 			setError(new Error(t("attachments.waitUpload")));
+			return;
+		}
+		const takesAttachments = () => {
+			if (asText.kind !== "slash") return true;
+			const action = resolveSlashText(threadId, asText.text);
+			return !action || carriesAttachments(action);
+		};
+		if (
+			missing.names.length > 0 &&
+			["empty", "text", "queue", "slash"].includes(asText.kind) &&
+			takesAttachments()
+		) {
+			if (asText.kind !== "empty" || att.hasFiles) setBlocked(mode);
 			return;
 		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
@@ -1389,36 +1458,25 @@ export const Composer = memo(function Composer({
 		};
 		patchComposerDraft(threadId, { inFlight: marker });
 		/** 发出普通消息时认领这一版草稿（跨设备同步）：帧上带 `orynDraft`；结束后在 finally 里恢复同步。 */
-		let claimed = false;
+		let claim: ComposerDraftClaim | undefined;
 		const withClaim = <F extends OmpCommand>(frame: F): F => {
-			const claim = claimComposerSend(threadId, {
+			claim = claimComposerSend(threadId, {
 				text: sent.text,
 				tokens: sent.tokens,
 				attachments: syncedAttachments(sent.items),
 				kept: syncedAttachments(sent.items.filter((i) => !isSendable(i))),
 			});
-			claimed = true;
 			return claim ? { ...frame, orynDraft: claim } : frame;
 		};
 		try {
 			if (parsed.kind === "empty") {
-				if (!att.hasFiles) {
-					if (
-						mode === "steer" &&
-						!sent.quote &&
-						!sent.artifactSelection &&
-						hasQueuedMessages(threadId)
-					) {
-						await stopRun(threadId, { type: "abort_and_deliver_queue" });
-					}
-					return;
-				}
+				if (!att.hasFiles) return;
 				// 主人改为直接打字：挂起等待作答的视图调用先以「改用文字回复」结束，消息随后送达（C5）
 				dismissViewAwaits(threadId);
 				if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
-				// 有在途的草稿保存才等它落地（认领基于它写入后的版本）；否则发送保持同步
+				// 有在途的草稿保存才等它落地（认领基于它写入后的版本）；否则发送保持同步。断线时不等：它可能一直没有结果
 				const saving = settleComposerSave(threadId);
-				if (saving) await saving;
+				if (saving && !offline) await saving;
 				const outText = outgoing("", sent);
 				const frame = withClaim(
 					promptFrame(
@@ -1429,11 +1487,14 @@ export const Composer = memo(function Composer({
 						att.fileIds,
 					),
 				);
-				const held: HeldReason | undefined = restoring
-					? "restore"
-					: swapping && mode !== "steer"
-						? "swap"
-						: undefined;
+				const held: HeldReason | undefined =
+					offline && sendMode !== "abort_and_prompt"
+						? "offline"
+						: restoring
+							? "restore"
+							: swapping && mode !== "steer"
+								? "swap"
+								: undefined;
 				if (sendMode === "steer" || sendMode === "follow_up" || held) {
 					await sendQueued(
 						sendMode === "steer" ? "steering" : "followUp",
@@ -1459,41 +1520,29 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "bash") {
 				const command = expandBare(asText.command);
-				clearCommand(sent);
-				setBashRunning(true);
-				try {
-					await realtime.cmd(
-						threadId,
-						asText.excludeFromContext
-							? { type: "bash", command, excludeFromContext: true }
-							: { type: "bash", command },
-						3_600_000,
-					);
-				} finally {
-					setBashRunning(false);
-				}
+				await runCommand(
+					sent,
+					order,
+					asText.excludeFromContext
+						? { type: "bash", command, excludeFromContext: true }
+						: { type: "bash", command },
+				);
 				return;
 			}
 			if (asText.kind === "eval") {
 				const code = expandBare(asText.code);
-				clearCommand(sent);
-				setBashRunning(true);
-				try {
-					await realtime.cmd(
-						threadId,
-						asText.excludeFromContext
-							? {
-									type: "eval",
-									language: "python",
-									code,
-									excludeFromContext: true,
-								}
-							: { type: "eval", language: "python", code },
-						3_600_000,
-					);
-				} finally {
-					setBashRunning(false);
-				}
+				await runCommand(
+					sent,
+					order,
+					asText.excludeFromContext
+						? {
+								type: "eval",
+								language: "python",
+								code,
+								excluded: true,
+							}
+						: { type: "eval", language: "python", code },
+				);
 				return;
 			}
 			if (asText.kind === "btw") {
@@ -1534,7 +1583,7 @@ export const Composer = memo(function Composer({
 					: sent.text.trim(),
 			);
 			const saving = settleComposerSave(threadId);
-			if (saving) await saving;
+			if (saving && !offline) await saving;
 			const outText = outgoing(body, sent);
 			const frame = withClaim(
 				promptFrame(
@@ -1545,11 +1594,14 @@ export const Composer = memo(function Composer({
 					att.fileIds,
 				),
 			);
-			const held: HeldReason | undefined = restoring
-				? "restore"
-				: swapping && effectiveMode !== "steer"
-					? "swap"
-					: undefined;
+			const held: HeldReason | undefined =
+				offline && effectiveMode !== "abort_and_prompt"
+					? "offline"
+					: restoring
+						? "restore"
+						: swapping && effectiveMode !== "steer"
+							? "swap"
+							: undefined;
 			if (effectiveMode === "steer" || effectiveMode === "follow_up" || held) {
 				await sendQueued(
 					effectiveMode === "steer" ? "steering" : "followUp",
@@ -1597,11 +1649,12 @@ export const Composer = memo(function Composer({
 					e.code === "send_returned")
 			)
 				refreshComposer(threadId);
+			// 主人自己取消、取回的不算出错
 			if (
 				!(
 					e instanceof OmpCommandError &&
-					e.code === "send_returned" &&
-					isReturning(threadId)
+					(e.code === "cancelled" ||
+						(e.code === "send_returned" && isReturning(threadId)))
 				)
 			)
 				setError(e);
@@ -1609,13 +1662,22 @@ export const Composer = memo(function Composer({
 			afterIme(() => {
 				if (getComposerDraft(threadId).inFlight === marker)
 					patchComposerDraft(threadId, { inFlight: null });
-				if (claimed) endComposerSend(threadId);
+				if (claim) endComposerSend(threadId, claim);
 			});
 		}
 	};
 
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
+
+	/** 去掉没加上的附件与找不到文件的占位，其余照发。 */
+	const sendWithoutMissing = (mode: SendMode) => {
+		tok.dropAttachmentTokens(missing.keys);
+		for (const key of missing.keys) discardAttachment(key);
+		clearDraftHistory(threadId);
+		flushSync(() => undefined);
+		void submitRef.current(mode);
+	};
 
 	const pick = (entry: MenuEntry) => {
 		setText(entry.insert);
@@ -1811,7 +1873,12 @@ export const Composer = memo(function Composer({
 			onClick={() =>
 				void realtime
 					.cmd(threadId, { type: "abort_bash" })
-					.catch(() => undefined)
+					.catch((e: unknown) =>
+						showToast({
+							tone: "err",
+							text: t("stopRun.failed", { reason: describeError(e, t) }),
+						}),
+					)
 			}
 		>
 			<Spinner size={11} />
@@ -2035,7 +2102,9 @@ export const Composer = memo(function Composer({
 			)}
 			<AttachmentStrip
 				items={att.items}
+				kept
 				onRemove={removeAttachment}
+				onRetry={att.retry}
 				onAnnotate={openAnnotator}
 				review={att.review}
 				extra={
@@ -2157,10 +2226,16 @@ export const Composer = memo(function Composer({
 					{sendKeys}
 				</div>
 			)}
-			{(error || att.error) && (
+			{error !== null && error !== undefined && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error ? describeError(error, t) : att.error}
+					{describeError(error, t)}
 				</p>
+			)}
+			{blocked && missing.names.length > 0 && (
+				<MissingAttachments
+					names={missing.names}
+					onSend={() => sendWithoutMissing(blocked)}
+				/>
 			)}
 			{prefixAsText && (
 				<p

@@ -342,7 +342,8 @@ describe("composer-sync", () => {
 		await settle();
 
 		const sent = { text: "明天开会", tokens: [], attachments: [], kept: [] };
-		expect(claimComposerSend(T, sent)).toEqual({
+		const claim = claimComposerSend(T, sent);
+		expect(claim).toEqual({
 			rev: 1,
 			device: composerDeviceId(),
 			edited: false,
@@ -368,7 +369,7 @@ describe("composer-sync", () => {
 		expect(getComposerDraft(T).text).toBe("明天开会");
 
 		// 失败：输入区放回原文（应答前没清空），结束发送后保存；控制面允许发出设备基于发出的版本接着保存
-		endComposerSend(T);
+		if (claim) endComposerSend(T, claim);
 		await settle();
 		expect(server.s.puts).toEqual([
 			{ baseRev: 1, text: "明天开会", keepalive: false },
@@ -382,7 +383,7 @@ describe("composer-sync", () => {
 		server.s.row.text = "第一条";
 		ensureComposerSync(T);
 		await settle();
-		claimComposerSend(T, {
+		const claim = claimComposerSend(T, {
 			text: "第一条",
 			tokens: [],
 			attachments: [],
@@ -390,7 +391,7 @@ describe("composer-sync", () => {
 		});
 		server.s.row = { ...server.s.row, rev: 2, text: "" };
 		patchComposerDraft(T, { text: "" });
-		endComposerSend(T);
+		if (claim) endComposerSend(T, claim);
 		onComposerDraftEvent({
 			type: "composer.draft",
 			threadId: T,

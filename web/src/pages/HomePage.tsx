@@ -53,6 +53,7 @@ import {
 	AttachButton,
 	type AttachmentItem,
 	attachmentRefs,
+	missingAttachments,
 	syncedAttachments,
 } from "../components/composer/attachments-core";
 import { ComposerConflicts } from "../components/composer/ComposerConflicts";
@@ -84,6 +85,7 @@ import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { HomeHeading } from "../components/composer/HomeHeading";
 import { useMentionMenu } from "../components/composer/MentionMenu";
+import { MissingAttachments } from "../components/composer/MissingAttachments";
 import { PillButton, type PillText } from "../components/composer/PillButton";
 import { ProjectPickerPopover } from "../components/composer/ProjectPickerPopover";
 import {
@@ -109,6 +111,7 @@ import {
 	TokenHighlight,
 } from "../components/composer/TokenHighlight";
 import { useComposerTokens } from "../components/composer/useComposerTokens";
+import { useDraftUndo } from "../components/composer/useDraftUndo";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
@@ -142,6 +145,7 @@ import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
 import { Option, Popover, PopoverLabel } from "../components/ui/PickerPopover";
 import {
+	Button,
 	describeError,
 	IconButton,
 	Spinner,
@@ -191,8 +195,11 @@ import {
 	HOME_COMPOSER,
 	patchComposerDraft,
 	useComposerDraft,
+	useSentEdits,
 } from "../state/composer-drafts";
 import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
+import { clearDraftHistory } from "../state/draft-history";
+import { isReconnecting, useConnection } from "../state/stores";
 import { showToast } from "../state/toasts";
 import {
 	type HomeSeed,
@@ -406,6 +413,12 @@ export function HomePage(): ReactNode {
 	});
 	useEffect(() => claimComposer(HOME_COMPOSER), []);
 	useDraftSync(HOME_COMPOSER, att.applyRestore);
+	const missing = useMemo(
+		() => missingAttachments(att.items, prompt, tokens),
+		[att.items, prompt, tokens],
+	);
+	/** 因为有附件没加上而停下了一次发送 */
+	const [blocked, setBlocked] = useState(false);
 	const fileDrop = useFileDrop({
 		enabled: true,
 		onFiles: (files) => void att.addFiles(files),
@@ -428,6 +441,12 @@ export function HomePage(): ReactNode {
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
 	const [caret, setCaret] = useState(0);
+	useSentEdits(ref, () => getComposerDraft(HOME_COMPOSER).inFlight);
+	useDraftUndo(HOME_COMPOSER, ref, {
+		restore: att.restore,
+		remove: att.remove,
+		onCaret: setCaret,
+	});
 	const tok = useComposerTokens({
 		get: () => getComposerDraft(HOME_COMPOSER),
 		set: ({ text, tokens }) =>
@@ -770,6 +789,23 @@ export function HomePage(): ReactNode {
 		}
 	};
 
+	// 断网时按了发送：等连上再发，那时按输入框里的内容发，之前可以取消。请求还没有发出去，不会新建两条
+	const online = useConnection((s) => s.status === "open");
+	const [waitingOnline, setWaitingOnline] = useState(false);
+	useEffect(() => {
+		if (!waitingOnline || !online) return;
+		setWaitingOnline(false);
+		void submitRef.current();
+	}, [waitingOnline, online]);
+	const waitingRef = useRef(waitingOnline);
+	waitingRef.current = waitingOnline;
+	useEffect(
+		() => () => {
+			if (waitingRef.current) showToast({ text: t("newThread.offlineLeft") });
+		},
+		[t],
+	);
+
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
 	const submit = async (): Promise<unknown> => {
 		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
@@ -794,7 +830,13 @@ export function HomePage(): ReactNode {
 			flushSync(() => undefined);
 			return submitRef.current();
 		}
+		if (isReconnecting()) {
+			setError(null);
+			if (guided || prompt.trim() || att.hasFiles) setWaitingOnline(true);
+			return;
+		}
 		return exclusive(async () => {
+			setBlocked(false);
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
 			const text = expandTokens(
 				started ? started.prompt : prompt.trim(),
@@ -816,6 +858,10 @@ export function HomePage(): ReactNode {
 			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
+				return false;
+			}
+			if (missing.names.length > 0) {
+				setBlocked(true);
 				return false;
 			}
 			// 其余斜杠命令：Oryn 不让用的报原因；客户端接管的（/compact、/model…）都作用于已有会话，开线程之后再用；
@@ -900,8 +946,30 @@ export function HomePage(): ReactNode {
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
 
+	/** 去掉没加上的附件与找不到文件的占位，其余照发。 */
+	const sendWithoutMissing = () => {
+		tok.dropAttachmentTokens(missing.keys);
+		for (const key of missing.keys) att.remove(key);
+		clearDraftHistory(HOME_COMPOSER);
+		flushSync(() => undefined);
+		void submitRef.current();
+	};
+
+	/** 等新建的结果时接着写的，带进新线程的输入框；还有附件在传的留在首页，传完仍能发。 */
+	const carryOver = (threadId: string, left: readonly AttachmentItem[]) => {
+		const { text, tokens, attachments } = getComposerDraft(HOME_COMPOSER);
+		const stay = new Set(left.map((i) => i.key));
+		const added = attachments.filter((a) => !stay.has(a.key));
+		if (!text.trim() && added.length === 0) return;
+		if (added.some((a) => !a.attachment && !a.libraryFile && !a.image)) return;
+		patchComposerDraft(threadId, { text, tokens, attachments: added });
+		att.detach(added.map((a) => a.key));
+		patchComposerDraft(HOME_COMPOSER, { text: "", tokens: [] });
+		clearDraftHistory(HOME_COMPOSER);
+	};
+
 	/** 用这一版首页草稿新建；没有随它发出的附件留在首页，并说明是哪几张。 */
-	const createFromDraft = async <T,>(
+	const createFromDraft = async <T extends { id: string }>(
 		{ key, left }: HomeDraft,
 		create: Parameters<typeof createFromHomeDraft<T>>[1],
 	): Promise<T> => {
@@ -910,6 +978,7 @@ export function HomePage(): ReactNode {
 			create,
 			syncedAttachments(left),
 		);
+		carryOver(made.id, left);
 		if (left.length > 0)
 			showToast({
 				text: t("attachments.notSentHome", {
@@ -1218,10 +1287,12 @@ export function HomePage(): ReactNode {
 									>
 										<LazyAttachmentStrip
 											items={att.items}
+											kept
 											onRemove={(key) => {
-												att.remove(key);
 												tok.dropAttachmentTokens([key]);
+												att.remove(key);
 											}}
+											onRetry={att.retry}
 											review={att.review}
 											extra={
 												cards.length > 0 ? (
@@ -1649,14 +1720,34 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
-					{(error || att.error) && (
+					{error && (
 						<p
 							role="alert"
 							className="mt-2 flex items-center justify-center gap-1.5 text-err text-sm"
 						>
 							<Icon name="alert" size={13} className="shrink-0" />
-							{error ?? att.error}
+							{error}
 						</p>
+					)}
+					{blocked && missing.names.length > 0 && (
+						<div className="mt-2">
+							<MissingAttachments
+								names={missing.names}
+								onSend={sendWithoutMissing}
+							/>
+						</div>
+					)}
+					{waitingOnline && (
+						<div
+							role="status"
+							data-testid="home-offline"
+							className="mt-2 flex items-center justify-center gap-2 text-muted text-sm"
+						>
+							{t("newThread.offline")}
+							<Button size="sm" onClick={() => setWaitingOnline(false)}>
+								{t("common.cancel")}
+							</Button>
+						</div>
 					)}
 				</div>
 			</div>

@@ -43,19 +43,22 @@ import {
 	enqueueComposerRestore,
 	getComposerDraft,
 	HOME_COMPOSER,
+	type InFlightDraft,
 	patchComposerDraft,
 	subscribeComposerContent,
+	withoutSent,
 } from "./composer-drafts";
 import {
 	holdPageLock,
 	type JournalContent,
-	type JournalEntry,
+	type JournalSend,
 	orphanEntries,
 	removeEntry,
 	reopenJournalPage,
 	watchOrphans,
 	writeJournal,
 } from "./composer-journal";
+import { clearDraftHistory } from "./draft-history";
 import { showToast } from "./toasts";
 import {
 	applyWithheld,
@@ -94,8 +97,11 @@ interface Rec {
 	/** 一次都没取到草稿时，等着再取 */
 	reloadTimer: ReturnType<typeof setTimeout> | null;
 	inflight: Promise<void> | null;
-	/** 正在发送的那份内容的键：发送途中输入框仍是它时不保存。 */
-	sending: string | null;
+	/**
+	 * 正在发送、还没有结果的，按发出先后：输入框仍是其中某一份（`key`）时不保存。`entry` 记进底稿，首页取到草稿之前
+	 * 发出的没有。
+	 */
+	sending: readonly { key: string; entry?: JournalSend }[];
 	loading: Promise<void> | null;
 	/** 取过一次了（不论取没取到）：可以放回底稿 */
 	fetched: boolean;
@@ -109,8 +115,6 @@ interface Rec {
 	conflict: string | null;
 	/** 上一次认领的版本 */
 	sentRev: number | null;
-	/** 正在随消息发出的那份；`sending` 是它的键 */
-	claimed: JournalEntry["sending"];
 }
 
 const recs = new Map<string, Rec>();
@@ -159,16 +163,21 @@ function record(threadId: string): boolean {
 	if (!r) return true;
 	const { text, state } = localContent(threadId);
 	const key = contentKey(text, state);
-	const saved = isSaved(r, key) || key === r.sending;
-	if (saved && !r.claimed) return writeJournal(threadId, null);
+	const saved = isSaved(r, key) || isSending(r, key);
+	const sending = r.sending.flatMap((s) => s.entry ?? []);
+	if (saved && sending.length === 0) return writeJournal(threadId, null);
 	return writeJournal(threadId, {
 		rev: r.rev,
 		text: saved ? "" : text,
 		state: saved ? "" : state,
 		tried: r.tried,
 		conflict: r.conflict ?? undefined,
-		sending: r.claimed,
+		sending,
 	});
+}
+
+function isSending(r: Rec, key: string): boolean {
+	return r.sending.some((s) => s.key === key);
 }
 
 function remoteKey(d: ServerComposerDraft): string {
@@ -199,7 +208,8 @@ function applyContent(
 	// 首页在其它界面也能收到推送，未挂载时只留最新快照，避免下次逐份回放旧附件。
 	if (threadId !== HOME_COMPOSER || composerMounted(threadId))
 		enqueueComposerRestore(threadId, { kind: "sync", items: attachments });
-	patchComposerDraft(threadId, { text, tokens, attachments }, rewrite);
+	patchComposerDraft(threadId, { text, tokens, attachments }, rewrite, false);
+	clearDraftHistory(threadId);
 }
 
 function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
@@ -221,7 +231,7 @@ function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 /** 按服务端最近一份草稿对齐本机（见文件头）；本机有未保存的改动时安排保存。 */
 function reconcile(threadId: string) {
 	const r = recs.get(threadId);
-	if (!r || r.disabled || (threadId === HOME_COMPOSER && r.sending !== null))
+	if (!r || r.disabled || (threadId === HOME_COMPOSER && r.sending.length > 0))
 		return;
 	const d = r.remote;
 	const local = localKey(threadId);
@@ -303,7 +313,7 @@ function save(threadId: string, keepalive = false): Promise<void> {
 		if (r.disabled || r.rev === null) return;
 		const { text, state } = localContent(threadId);
 		const key = contentKey(text, state);
-		if (isSaved(r, key) || (r.sending !== null && key === r.sending)) return;
+		if (isSaved(r, key) || isSending(r, key)) return;
 		const body = {
 			baseRev: r.rev,
 			text,
@@ -384,12 +394,13 @@ function restoreEntries(threadId: string, r: Rec) {
 	const d = r.remote;
 	for (const { key: entryKey, entry } of orphanEntries(threadId)) {
 		const { tokens, attachments } = decodeSyncState(entry.state);
-		if (!d && (entry.sending || attachments.length > 0)) continue;
+		const sending = entry.sending ?? [];
+		if (!d && (sending.length > 0 || attachments.length > 0)) continue;
 		const key = contentKey(entry.text, entry.state);
 		const spare: JournalContent[] = [];
 		// 正在发送时留下的空内容只表示「没有别的」；平时的空内容是主人清空了，要照样生效
 		if (
-			!(entry.sending && key === EMPTY_CONTENT_KEY) &&
+			!(sending.length > 0 && key === EMPTY_CONTENT_KEY) &&
 			!(d && key === remoteKey(d)) &&
 			(key !== localKey(threadId) || isSaved(r, key))
 		) {
@@ -408,13 +419,13 @@ function restoreEntries(threadId: string, r: Rec) {
 				applyContent(threadId, entry.text, tokens, attachments);
 			} else if (key !== EMPTY_CONTENT_KEY) spare.push(entry);
 		}
-		const sent = entry.sending;
-		const delivered =
-			sent &&
-			!sent.again &&
-			d?.sentRev === sent.rev &&
-			d.sentDevice === composerDeviceId();
-		if (sent && !delivered) spare.push(sent);
+		for (const sent of sending) {
+			const delivered =
+				!sent.again &&
+				d?.sentRev === sent.rev &&
+				d.sentDevice === composerDeviceId();
+			if (!delivered) spare.push(sent);
+		}
 		if (spare.length > 0) void keepSpare(threadId, r, spare, entryKey);
 		else if (record(threadId)) removeEntry(entryKey);
 	}
@@ -560,14 +571,13 @@ export function ensureComposerSync(threadId: string): void {
 		timer: null,
 		reloadTimer: null,
 		inflight: null,
-		sending: null,
+		sending: [],
 		loading: null,
 		fetched: false,
 		reload: false,
 		disabled: false,
 		tried: [],
 		conflict: null,
-		claimed: undefined,
 		sentRev: null,
 	});
 	record(threadId);
@@ -660,25 +670,32 @@ export function claimComposerSend(
 		edited: !isSaved(r, key),
 		...(left ? { kept: left } : {}),
 	};
-	r.sending = key;
-	r.claimed = {
+	const entry = {
 		rev: r.rev,
 		text: sent.text,
 		state,
 		again: r.sentRev === r.rev,
 	};
+	claims.set(claim, entry);
+	r.sending = [...r.sending, { key, entry }];
 	r.sentRev = r.rev;
 	r.baseKey = EMPTY_CONTENT_KEY;
 	record(threadId);
 	return claim;
 }
 
-/** 发送结束（成功、失败或被拒为重复）：恢复常规对账。 */
-export function endComposerSend(threadId: string): void {
+/** 认领 → 它在底稿里的那份。 */
+const claims = new WeakMap<ComposerDraftClaim, JournalSend>();
+
+/** `claim` 那次发送结束（成功、失败或被拒为重复）：恢复常规对账。 */
+export function endComposerSend(
+	threadId: string,
+	claim: ComposerDraftClaim,
+): void {
 	const r = recs.get(threadId);
 	if (!r) return;
-	r.sending = null;
-	r.claimed = undefined;
+	const entry = claims.get(claim);
+	r.sending = r.sending.filter((s) => s.entry !== entry);
 	reconcile(threadId);
 	record(threadId);
 }
@@ -689,8 +706,8 @@ export function homeDraftKey(): string {
 }
 
 /**
- * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才清空发出的那份，留下没有随它发出的附件 `kept`；
- * 失败时沿用原基准，等待期间有新输入则保留并继续同步。
+ * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才去掉发出的那份，留下没有随它发出的附件 `kept` 与等待期间接着写的
+ * （同线程输入框，见 `composer-drafts.ts` 的 `withoutSent`）；失败时沿用原基准，等待期间有新输入则保留并继续同步。
  */
 export async function createFromHomeDraft<T>(
 	key: string,
@@ -702,7 +719,7 @@ export async function createFromHomeDraft<T>(
 	if (r.rev === null && r.loading) await r.loading;
 	const saving = settleComposerSave(HOME_COMPOSER);
 	if (saving) await saving;
-	if (r.sending !== null || homeDraftKey() !== key) {
+	if (r.sending.length > 0 || homeDraftKey() !== key) {
 		reconcile(HOME_COMPOSER);
 		throw new Error(i18n.t("composer.sync.changed"));
 	}
@@ -716,8 +733,22 @@ export async function createFromHomeDraft<T>(
 					...(left ? { kept: left } : {}),
 				}
 			: undefined;
-	r.sending = key;
-	if (claim) r.claimed = { rev: claim.rev, ...localContent(HOME_COMPOSER) };
+	r.sending = [
+		{
+			key,
+			...(claim
+				? { entry: { rev: claim.rev, ...localContent(HOME_COMPOSER) } }
+				: {}),
+		},
+	];
+	const start = getComposerDraft(HOME_COMPOSER);
+	const marker: InFlightDraft = {
+		text: start.text,
+		body: start.text,
+		keys: start.attachments.map((a) => a.key),
+		end: start.text.length,
+	};
+	patchComposerDraft(HOME_COMPOSER, { inFlight: marker });
 	record(HOME_COMPOSER);
 	let sent = false;
 	try {
@@ -730,10 +761,25 @@ export async function createFromHomeDraft<T>(
 	} finally {
 		if (sent) {
 			r.baseKey = EMPTY_CONTENT_KEY;
-			if (homeDraftKey() === key) applyContent(HOME_COMPOSER, "", [], kept);
+			const now = getComposerDraft(HOME_COMPOSER);
+			if (now.inFlight === marker) {
+				const text = withoutSent(marker, now.text);
+				const { edited } = marker;
+				applyContent(
+					HOME_COMPOSER,
+					text,
+					pruneTokens(text, now.tokens),
+					now.attachments.filter(
+						(a) =>
+							!marker.keys.includes(a.key) || kept.some((k) => k.key === a.key),
+					),
+				);
+				if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
+			}
 		}
-		r.sending = null;
-		r.claimed = undefined;
+		if (getComposerDraft(HOME_COMPOSER).inFlight === marker)
+			patchComposerDraft(HOME_COMPOSER, { inFlight: null });
+		r.sending = [];
 		reconcile(HOME_COMPOSER);
 		record(HOME_COMPOSER);
 	}

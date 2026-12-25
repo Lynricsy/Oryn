@@ -1210,7 +1210,7 @@ describe("中文输入法（IME）回车确认英文不误发送", () => {
 	});
 });
 
-describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_deliver_queue）", () => {
+describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 	beforeEach(() => {
 		cmd.mockReset();
 		resetThreadStores();
@@ -1273,25 +1273,19 @@ describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_de
 		expect(box().value).toBe(".");
 	});
 
-	it("忙时且有排队消息时，空输入框按 Enter 发 abort_and_deliver_queue；无排队时不发", async () => {
+	it("忙时有排队消息，空输入框多按一次 Enter：什么也不发，不打断正在做的事", async () => {
 		cmd.mockResolvedValue({ aborted: true });
-		getThreadStore(A).setState({ running: true, turn: RUNNING_TURN });
-		wrap(<Composer threadId={A} />);
-		await act(async () => {
-			enter();
-		});
-		expect(framesOf("abort_and_deliver_queue")).toHaveLength(0);
-
 		getThreadStore(A).setState({
 			running: true,
+			turn: RUNNING_TURN,
 			queue: { steering: ["next step"], followUp: [], liveSteered: 0 },
 		});
+		wrap(<Composer threadId={A} />);
+		cmd.mockClear();
 		await act(async () => {
 			enter();
 		});
-		expect(framesOf("abort_and_deliver_queue")).toEqual([
-			{ type: "abort_and_deliver_queue", orynTurn: "t1" },
-		]);
+		expect(cmd).not.toHaveBeenCalled();
 	});
 });
 
@@ -1542,7 +1536,7 @@ describe("omp TUI 输入快捷对齐：? /btw、->/=> 队列简写、$/$$ Python
 		expect(framesOf("follow_up")).toMatchObject([{ message: "空闲也能排队" }]);
 	});
 
-	it("$ / $$ 发 Python eval 命令（$$ 带 excludeFromContext）；协调对话按原文发 prompt", async () => {
+	it("$ / $$ 发 Python eval 命令（$$ 带 excluded）；协调对话按原文发 prompt", async () => {
 		cmd.mockResolvedValue({});
 		const view = wrap(<Composer threadId={A} />);
 		type("$ print(42)");
@@ -1563,7 +1557,7 @@ describe("omp TUI 输入快捷对齐：? /btw、->/=> 队列简写、$/$$ Python
 				type: "eval",
 				language: "python",
 				code: "1 + 1",
-				excludeFromContext: true,
+				excluded: true,
 			},
 		]);
 		view.unmount();

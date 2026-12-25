@@ -18,6 +18,8 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
+import { ApiError } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import {
 	type AssistantFile,
@@ -27,13 +29,17 @@ import {
 	deleteAssistantFile,
 	deleteAttachment,
 	loadAttachmentLimits,
-	MAX_ATTACHMENTS_PER_MESSAGE,
 	MAX_LIBRARY_FILE_BYTES,
 	uploadAssistantFile,
 	uploadAttachment,
 } from "../../lib/attachments";
 import { imageSum } from "../../lib/chat-image-origin";
 import type { SyncedAttachment } from "../../lib/composer-sync-state";
+import {
+	type TokenTable,
+	tokenLabel,
+	tokensInText,
+} from "../../lib/composer-tokens";
 import { formatBytes } from "../../lib/format";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
@@ -42,6 +48,7 @@ import {
 	type PreparedImage,
 	prepareImage,
 } from "../../lib/images";
+import { keptInlineImage } from "../../lib/inline-image-cache";
 import { LEARN_DEMO_ACCEPT } from "../../lib/learn-from-demo";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { ImageContent } from "../../omp/types";
@@ -49,6 +56,10 @@ import type {
 	ComposerRestoreOp,
 	RestoredAttachment,
 } from "../../state/composer-drafts";
+import {
+	liveAttachments,
+	newLiveAttachments,
+} from "../../state/live-attachments";
 import {
 	fileOrigin,
 	recordDerivation,
@@ -71,6 +82,8 @@ export interface AttachmentItem {
 	progress: number;
 	/** 单个文件的错误（超限、上传失败）；该文件不会随消息发送。 */
 	error?: string;
+	/** 出错的具体原因，悬停时看得到 */
+	errorDetail?: string;
 	attachment?: Attachment;
 	/** 已传进助手文件库的文件（`library` 模式）。 */
 	libraryFile?: AssistantFile;
@@ -80,13 +93,13 @@ export interface AttachmentItem {
 	previewUrl?: string;
 	/** 图片未能放进内联预算：只作为文件附件。 */
 	fileOnly?: boolean;
-	/** 本机选的原始文件：上传去向改变时据此重传；系统分享进来的已上传条目没有。 */
+	/** 本机选的原始文件：重试、撤销移除、上传去向改变时据此重传；系统分享进来的、重传也没用的没有。 */
 	source?: File;
 	/** 回退带回的条目（`ComposerRestoreOp` 的批次标记）：附件属于旧消息，移除时不删除上传。 */
 	restoredTag?: string;
 	/** 同步来的条目在来源设备上是否随消息内联（与本机压缩成败无关，同步时原样传回，不来回翻转）。 */
 	syncInline?: boolean;
-	/** 只在另一台设备上的条目（那边只内联、没上传）：显示为错误条目，不随消息发送。 */
+	/** 文件不在这个页面里的条目（没传完就刷新了，或在另一台设备上加的）：显示为错误条目，不随消息发送。 */
 	remoteOnly?: boolean;
 	/**
 	 * 从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）：上传不是本页做的，可能属于已发出的消息或另一份草稿，
@@ -110,8 +123,30 @@ export function isSendable(it: AttachmentItem): boolean {
 }
 
 /**
- * 附件条里可跨设备同步的条目：已上传的（线程附件、助手文件库文件）与只在本机内联的图片（标 `local`）。
- * 上传中、出错的本机条目不同步；`image` 只留在本机内存（`encodeSyncState` 不编码它）。
+ * 发不出去的附件：没加上的条目，以及正文里找不到文件的占位（`keys` 一并移除即可发送）。没遮全的图片另有说明，不算。
+ */
+export function missingAttachments(
+	items: readonly AttachmentItem[],
+	text: string,
+	tokens: TokenTable,
+): { keys: string[]; names: string[] } {
+	const failed = items.filter((i) => i.status === "error");
+	const have = new Set(items.map((i) => i.key));
+	const lost = tokensInText(text, tokens).flatMap((x) =>
+		(x.kind === "image" || x.kind === "file") && !have.has(x.key) ? [x] : [],
+	);
+	return {
+		keys: [...failed, ...lost].map((x) => x.key),
+		names: [
+			...failed.map((i) => i.name),
+			...lost.map((x) => tokenLabel(x.display)),
+		],
+	};
+}
+
+/**
+ * 附件条里随草稿同步的条目：已上传的（线程附件、助手文件库文件）、只在本机内联的图片，以及没传完、没传上的（后两种标 `local`，
+ * 重开页面、换设备后只看得到名字）。`image` 只留在本机（`encodeSyncState` 不编码它）。
  */
 export function syncedAttachments(
 	items: readonly AttachmentItem[],
@@ -141,6 +176,8 @@ export function syncedAttachments(
 		}
 		if (it.status === "done" && it.image)
 			out.push({ ...base, inline: true, local: true, image: it.image });
+		else if (it.source && it.status !== "done")
+			out.push({ ...base, local: true });
 	}
 	return out;
 }
@@ -152,6 +189,9 @@ function isLocalRasterImage(file: File): boolean {
 	if (file.type) return rasterMime(file.type) !== null;
 	return RASTER_IMAGE_EXT.test(file.name);
 }
+
+const isImageFile = (file: File) =>
+	file.type.startsWith("image/") || RASTER_IMAGE_EXT.test(file.name);
 
 /** 解析附件条目的小预览图地址：内联副本 → 本地临时 URL → 已上传的栅格图附件内联地址。 */
 export function attachmentThumbSrc(it: AttachmentItem): string | undefined {
@@ -233,6 +273,8 @@ export interface AddedAttachment {
 	key: string;
 	name: string;
 	image: boolean;
+	/** 正文里已有的、指代它的写法：占位换到那里 */
+	ref?: string;
 }
 
 /**
@@ -276,12 +318,11 @@ export function useAttachments({
 	onItemsChange?: (items: readonly AttachmentItem[]) => void;
 } = {}) {
 	const { t } = useTranslation();
-	const [items, setItems] = useState<AttachmentItem[]>([]);
-	const [error, setError] = useState<string | null>(null);
-	// 同步可读的当前列表：所有修改都经 commit 基于它计算并同时写回 state，连续加入与并发上传回调不会互相覆盖
-	const itemsRef = useRef<AttachmentItem[]>([]);
-	const aborts = useRef(new Map<string, AbortController>());
-	const disposed = useRef(false);
+	const [own] = useState(() => newLiveAttachments(library));
+	const live = withheldScope ? liveAttachments(withheldScope, library) : own;
+	// 所有修改都经 commit 基于同步可读的列表计算，连续加入与并发上传回调不会互相覆盖
+	const items = useStore(live.items);
+	const { aborts } = live;
 	// 最新的回调（不进各个 useCallback 的依赖）
 	const onAddRef = useRef(onAdd);
 	onAddRef.current = onAdd;
@@ -289,24 +330,22 @@ export function useAttachments({
 	onItemsChangeRef.current = onItemsChange;
 
 	useEffect(() => {
-		disposed.current = false;
-		const map = aborts.current;
+		own.disposed = false;
 		return () => {
-			disposed.current = true;
-			for (const c of map.values()) c.abort();
-			map.clear();
-			for (const it of itemsRef.current) revokePreview(it);
+			own.disposed = true;
+			for (const c of own.aborts.values()) c.abort();
+			own.aborts.clear();
+			for (const it of own.items.getState()) revokePreview(it);
 		};
-	}, []);
+	}, [own]);
 
 	const commit = useCallback(
 		(fn: (prev: AttachmentItem[]) => AttachmentItem[]) => {
-			const next = fn(itemsRef.current);
-			itemsRef.current = next;
-			setItems(next);
+			const next = fn(live.items.getState());
+			live.items.setState(next, true);
 			onItemsChangeRef.current?.(next);
 		},
-		[],
+		[live],
 	);
 
 	const update = useCallback(
@@ -322,9 +361,6 @@ export function useAttachments({
 		[commit],
 	);
 
-	// 当前的上传去向：上传开始时读取；换去向（下面的 effect）后按新去向重传
-	const libraryRef = useRef(library);
-
 	// 预取附件上限：加入文件时同步读取，不让条目等一次请求才显现
 	useEffect(() => {
 		loadAttachmentLimits();
@@ -333,13 +369,14 @@ export function useAttachments({
 	/** 按当前去向上传一个条目；助手文件库模式下有内联副本的图片只随 `images` 发送，不上传。 */
 	const upload = useCallback(
 		(key: string, file: File, inline: boolean) => {
-			const lib = libraryRef.current;
+			// 当前的上传去向：上传开始时读取；换去向（下面的 effect）后按新去向重传
+			const lib = live.library;
 			if (lib && inline) {
 				update(key, { status: "done", progress: 1, error: undefined });
 				return;
 			}
 			const ctl = new AbortController();
-			aborts.current.set(key, ctl);
+			aborts.set(key, ctl);
 			update(key, { status: "uploading", progress: 0, error: undefined });
 			const opts = {
 				threadId,
@@ -357,7 +394,7 @@ export function useAttachments({
 			done
 				.then((patch) => {
 					if (ctl.signal.aborted) return;
-					const cur = itemsRef.current.find((i) => i.key === key);
+					const cur = live.items.getState().find((i) => i.key === key);
 					const uploadedImg =
 						(patch.attachment && rasterMime(patch.attachment.mime) !== null) ||
 						(patch.libraryFile && rasterMime(patch.libraryFile.mime) !== null);
@@ -375,13 +412,22 @@ export function useAttachments({
 				})
 				.catch((e: unknown) => {
 					if (ctl.signal.aborted) return;
-					update(key, { status: "error", error: describeError(e, t) });
+					const detail = describeError(e, t);
+					// 太大的重试也没用：说明原因，不给重试
+					if (e instanceof ApiError && e.status === 413)
+						update(key, { status: "error", error: detail, source: undefined });
+					else
+						update(key, {
+							status: "error",
+							error: t("attachments.uploadFailed"),
+							errorDetail: detail,
+						});
 				})
 				.finally(() => {
-					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+					if (aborts.get(key) === ctl) aborts.delete(key);
 				});
 		},
-		[threadId, withheldScope, t, update],
+		[threadId, withheldScope, t, update, live, aborts],
 	);
 
 	/**
@@ -391,7 +437,7 @@ export function useAttachments({
 	const prepareAndUpload = useCallback(
 		async (key: string, file: File, isImage: boolean, ctl: AbortController) => {
 			if (ctl.signal.aborted) {
-				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+				if (aborts.get(key) === ctl) aborts.delete(key);
 				return;
 			}
 			const origin = registeredKey(file) ? undefined : fileOrigin(file);
@@ -400,7 +446,7 @@ export function useAttachments({
 					await recordDerivation(threadId, { key, name: file.name }, origin);
 				} catch (e) {
 					if (ctl.signal.aborted) return;
-					aborts.current.delete(key);
+					aborts.delete(key);
 					update(key, { status: "error", error: describeError(e, t) });
 					return;
 				}
@@ -408,7 +454,8 @@ export function useAttachments({
 			let hasInline = false;
 			if (isImage) {
 				const { remaining } = checkBudget(
-					itemsRef.current
+					live.items
+						.getState()
 						.filter((i) => i.key !== key)
 						.map((i) => i.image?.inlineBytes ?? 0),
 					0,
@@ -420,11 +467,11 @@ export function useAttachments({
 					// 预算用完或解码失败：只作为文件附件
 				}
 				// 预处理期间 composer 已卸载或条目被移除：不再上传
-				if (ctl.signal.aborted || disposed.current) {
-					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+				if (ctl.signal.aborted || live.disposed) {
+					if (aborts.get(key) === ctl) aborts.delete(key);
 					return;
 				}
-				const current = itemsRef.current.find((i) => i.key === key);
+				const current = live.items.getState().find((i) => i.key === key);
 				if (prepared) {
 					revokePreview(current);
 					hasInline = true;
@@ -436,15 +483,72 @@ export function useAttachments({
 			}
 			upload(key, file, hasInline);
 		},
-		[threadId, t, update, upload],
+		[threadId, t, update, upload, live, aborts],
+	);
+
+	/** 用原文件从头再传：条目回到刚加入时的样子（`key` 不变，占位照旧指向它）。 */
+	const restart = useCallback(
+		(it: AttachmentItem, file: File): AttachmentItem => {
+			const isImage = isImageFile(file);
+			const ctl = new AbortController();
+			aborts.get(it.key)?.abort();
+			aborts.set(it.key, ctl);
+			queueMicrotask(() => void prepareAndUpload(it.key, file, isImage, ctl));
+			return {
+				key: it.key,
+				name: it.name,
+				size: it.size,
+				status: isImage ? "preparing" : "uploading",
+				progress: 0,
+				previewUrl: isLocalRasterImage(file) ? makePreviewUrl(file) : undefined,
+				source: file,
+				untraced: it.untraced,
+			};
+		},
+		[aborts, prepareAndUpload],
+	);
+
+	/** 没传上的再传一次。 */
+	const retry = useCallback(
+		(key: string) => {
+			commit((prev) =>
+				prev.map((i) => {
+					if (i.key !== key || i.status !== "error" || !i.source) return i;
+					revokePreview(i);
+					return restart(i, i.source);
+				}),
+			);
+		},
+		[commit, restart],
+	);
+
+	/** 撤销移除：上传已删的用原文件重传，上传还在的原样放回。两样都没有的放不回来，返回它们的 key。 */
+	const restore = useCallback(
+		(list: readonly AttachmentItem[]): string[] => {
+			const lost: string[] = [];
+			const back = list.flatMap((i): AttachmentItem[] => {
+				const kept =
+					i.status === "done" &&
+					(i.borrowed ||
+						i.restoredTag !== undefined ||
+						(!i.attachment && !i.libraryFile));
+				if (kept || (i.status === "error" && !i.source)) return [i];
+				if (i.source) return [restart(i, i.source)];
+				lost.push(i.key);
+				return [];
+			});
+			if (back.length > 0) commit((prev) => [...prev, ...back]);
+			return lost;
+		},
+		[commit, restart],
 	);
 
 	// 去向改变（首屏换对象）：本机选的文件取消在途上传、删掉旧上传、按新去向重传；
 	// 别处已上传好的条目（系统分享、回退带回）去不了新去向：线程附件切到助手、库文件切到普通线程时标为错误，切回来恢复
 	useEffect(() => {
-		if (libraryRef.current === library) return;
-		libraryRef.current = library;
-		for (const it of itemsRef.current) {
+		if (live.library === library) return;
+		live.library = library;
+		for (const it of live.items.getState()) {
 			if (it.status === "preparing") continue;
 			if (!it.source) {
 				const blocked = library ? !!it.attachment : !!it.libraryFile;
@@ -462,19 +566,18 @@ export function useAttachments({
 					update(it.key, { status: "done", error: undefined });
 				continue;
 			}
-			aborts.current.get(it.key)?.abort();
-			aborts.current.delete(it.key);
+			aborts.get(it.key)?.abort();
+			aborts.delete(it.key);
 			discard(it);
 			update(it.key, { attachment: undefined, libraryFile: undefined });
 			upload(it.key, it.source, !!it.image);
 		}
-	}, [library, t, update, upload]);
+	}, [library, t, update, upload, live, aborts]);
 
 	const addFiles = useCallback(
 		async (files: Iterable<File>) => {
-			setError(null);
 			// 当前去向的单文件上限；附件上限尚未取到（null）时不预检，交给服务端校验
-			const maxBytes = libraryRef.current
+			const maxBytes = live.library
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
 			const queued: Array<{
@@ -485,15 +588,8 @@ export function useAttachments({
 			}> = [];
 			// 先同步把本批合规条目全部推入列表：拖入/选图后 0ms 立即显现卡片与处理/上传动画
 			for (const file of files) {
-				if (disposed.current) return;
+				if (live.disposed) return;
 				const key = registeredKey(file) ?? nextKey();
-				const live = itemsRef.current.filter((i) => i.status !== "error");
-				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-					setError(
-						t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
-					);
-					break;
-				}
 				if (maxBytes !== null && file.size > maxBytes) {
 					push({
 						key,
@@ -507,11 +603,10 @@ export function useAttachments({
 					});
 					continue;
 				}
-				const isImage =
-					file.type.startsWith("image/") || RASTER_IMAGE_EXT.test(file.name);
+				const isImage = isImageFile(file);
 				const canLocalThumb = isLocalRasterImage(file);
 				const ctl = new AbortController();
-				aborts.current.set(key, ctl);
+				aborts.set(key, ctl);
 				push({
 					key,
 					name: file.name,
@@ -531,11 +626,11 @@ export function useAttachments({
 				})),
 			);
 			for (const q of queued) {
-				if (disposed.current) return;
+				if (live.disposed) return;
 				await prepareAndUpload(q.key, q.file, q.isImage, q.ctl);
 			}
 		},
-		[push, t, prepareAndUpload],
+		[push, t, prepareAndUpload, live, aborts],
 	);
 
 	/**
@@ -553,14 +648,13 @@ export function useAttachments({
 			{ keepUpload, untraced }: { keepUpload: boolean; untraced?: boolean },
 		): { refused?: string; appended?: true } => {
 			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
-			if (disposed.current) return { refused: t("imageAnnotator.gone") };
-			const old = itemsRef.current.find((i) => i.key === oldKey);
-			const maxBytes = libraryRef.current
+			if (live.disposed) return { refused: t("imageAnnotator.gone") };
+			const old = live.items.getState().find((i) => i.key === oldKey);
+			const maxBytes = live.library
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
-			setError(null);
-			aborts.current.get(oldKey)?.abort();
-			aborts.current.delete(oldKey);
+			aborts.get(oldKey)?.abort();
+			aborts.delete(oldKey);
 			revokePreview(old);
 			if (old && !keepUpload) discard(old);
 			if (maxBytes !== null && file.size > maxBytes) {
@@ -577,7 +671,7 @@ export function useAttachments({
 				return { refused: error };
 			}
 			const ctl = new AbortController();
-			aborts.current.set(newKey, ctl);
+			aborts.set(newKey, ctl);
 			const copy: AttachmentItem = {
 				key: newKey,
 				name: file.name,
@@ -596,7 +690,7 @@ export function useAttachments({
 			void prepareAndUpload(newKey, file, true, ctl);
 			return old ? {} : { appended: true };
 		},
-		[commit, t, prepareAndUpload],
+		[commit, t, prepareAndUpload, live, aborts],
 	);
 
 	/**
@@ -607,7 +701,7 @@ export function useAttachments({
 	const traceInline = useCallback(
 		async (key: string, r: RestoredAttachment & { image: ImageContent }) => {
 			const ctl = new AbortController();
-			aborts.current.set(key, ctl);
+			aborts.set(key, ctl);
 			let patch: Partial<AttachmentItem> = { status: "done" };
 			try {
 				const image = await imageSum(
@@ -621,25 +715,17 @@ export function useAttachments({
 			} catch (e) {
 				patch = { status: "error", error: describeError(e, t) };
 			}
-			if (aborts.current.get(key) === ctl) aborts.current.delete(key);
-			if (!ctl.signal.aborted && !disposed.current) update(key, patch);
+			if (aborts.get(key) === ctl) aborts.delete(key);
+			if (!ctl.signal.aborted && !live.disposed) update(key, patch);
 		},
-		[threadId, t, update],
+		[threadId, t, update, live, aborts],
 	);
 
 	const pushReady = useCallback(
 		(list: readonly RestoredAttachment[], tag: string | undefined) => {
-			setError(null);
 			const added: AddedAttachment[] = [];
 			for (const r of list) {
-				const live = itemsRef.current.filter((i) => i.status !== "error");
-				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-					setError(
-						t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
-					);
-					break;
-				}
-				const lib = libraryRef.current;
+				const lib = live.library;
 				const blocked = lib
 					? r.attachment !== undefined
 					: r.libraryFile !== undefined;
@@ -651,6 +737,7 @@ export function useAttachments({
 						key,
 						name: r.name,
 						image: r.image !== undefined || fileImage,
+						ref: r.ref,
 					});
 				const { image } = r;
 				const trace = !!threadId && !!image && !r.attachment && !r.libraryFile;
@@ -692,7 +779,7 @@ export function useAttachments({
 			}
 			return added;
 		},
-		[push, t, threadId, traceInline],
+		[push, t, threadId, traceInline, live],
 	);
 
 	/**
@@ -727,15 +814,15 @@ export function useAttachments({
 	const prepareSynced = useCallback(
 		(key: string, s: SyncedAttachment) => {
 			const ctl = new AbortController();
-			aborts.current.set(key, ctl);
+			aborts.set(key, ctl);
 			const url = s.attachment
 				? attachmentContentUrl(s.attachment.id, true)
 				: s.libraryFile
 					? assistantFileContentUrl(s.libraryFile.id, true)
 					: undefined;
 			const done = (patch: Partial<AttachmentItem>) => {
-				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
-				if (ctl.signal.aborted || disposed.current) return;
+				if (aborts.get(key) === ctl) aborts.delete(key);
+				if (ctl.signal.aborted || live.disposed) return;
 				update(key, { status: "done", progress: 1, ...patch });
 			};
 			if (!url) {
@@ -749,7 +836,8 @@ export function useAttachments({
 				})
 				.then((blob) => {
 					const { remaining } = checkBudget(
-						itemsRef.current
+						live.items
+							.getState()
 							.filter((i) => i.key !== key)
 							.map((i) => i.image?.inlineBytes ?? 0),
 						0,
@@ -759,7 +847,7 @@ export function useAttachments({
 				.then((image) => done({ image }))
 				.catch(() => done({ fileOnly: true }));
 		},
-		[update],
+		[update, live, aborts],
 	);
 
 	/** 一项同步来的附件 → 附件条目（同一设备重新挂载时直接带回内联副本）。返回条目与是否要在本机重做内联副本。 */
@@ -775,9 +863,14 @@ export function useAttachments({
 				...(s.restoredTag !== undefined ? { restoredTag: s.restoredTag } : {}),
 			};
 			if (s.local) {
-				return s.image
+				const image =
+					s.image ??
+					(s.inline && withheldScope
+						? keptInlineImage(withheldScope, s.key)
+						: undefined);
+				return image
 					? {
-							item: { ...base, status: "done", image: s.image },
+							item: { ...base, status: "done", image },
 							prepare: false,
 						}
 					: {
@@ -790,7 +883,7 @@ export function useAttachments({
 							prepare: false,
 						};
 			}
-			const lib = libraryRef.current;
+			const lib = live.library;
 			const blocked = lib ? !!s.attachment : !!s.libraryFile;
 			const file = s.attachment ?? s.libraryFile;
 			const raster = file ? rasterMime(file.mime) !== null : false;
@@ -818,7 +911,7 @@ export function useAttachments({
 			}
 			return { item, prepare: false };
 		},
-		[t],
+		[t, live, withheldScope],
 	);
 
 	/**
@@ -830,16 +923,21 @@ export function useAttachments({
 	const applyRestore = useCallback(
 		(op: ComposerRestoreOp) => {
 			if (op.kind === "sync") {
-				// 目标顺序在前（发送时附件编号按条目顺序），本机上传中、出错的条目接在后面；已同步过但不在目标里的摘出
-				const prev = itemsRef.current;
+				// 目标顺序在前（发送时附件编号按条目顺序），本机上传中、出错的条目接在后面；已同步过但不在目标里的摘出。
+				// 只有名字的条目在别处传完了，换成传好的
+				const prev = live.items.getState();
 				const byKey = new Map(prev.map((i) => [i.key, i]));
 				const want = new Set(op.items.map((s) => s.key));
-				const synced = new Set(syncedAttachments(prev).map((s) => s.key));
+				const synced = new Set(
+					syncedAttachments(
+						prev.filter((i) => i.remoteOnly || i.status === "done"),
+					).map((s) => s.key),
+				);
 				const next: AttachmentItem[] = [];
 				const prepare: [string, SyncedAttachment][] = [];
 				for (const s of op.items) {
 					const cur = byKey.get(s.key);
-					if (cur) {
+					if (cur && (s.local || !cur.remoteOnly)) {
 						next.push(cur);
 						continue;
 					}
@@ -850,8 +948,8 @@ export function useAttachments({
 				for (const i of prev) {
 					if (want.has(i.key)) continue;
 					if (synced.has(i.key)) {
-						aborts.current.get(i.key)?.abort();
-						aborts.current.delete(i.key);
+						aborts.get(i.key)?.abort();
+						aborts.delete(i.key);
 						revokePreview(i);
 					} else next.push(i);
 				}
@@ -881,19 +979,19 @@ export function useAttachments({
 			}
 			onAddRef.current?.(pushReady(op.items, op.tag));
 		},
-		[commit, pushReady, fromSynced, prepareSynced],
+		[commit, pushReady, fromSynced, prepareSynced, live, aborts],
 	);
 
 	const remove = useCallback(
 		(key: string) => {
-			const item = itemsRef.current.find((i) => i.key === key);
-			aborts.current.get(key)?.abort();
-			aborts.current.delete(key);
+			const item = live.items.getState().find((i) => i.key === key);
+			aborts.get(key)?.abort();
+			aborts.delete(key);
 			commit((prev) => prev.filter((i) => i.key !== key));
 			revokePreview(item);
 			if (item) discard(item);
 		},
-		[commit],
+		[commit, live, aborts],
 	);
 
 	/** 只把条目摘出草稿、不删除上传：它们已随（或正随）消息发出，历史消息仍引用；中止对应在途句柄（WC1-08）。 */
@@ -901,21 +999,20 @@ export function useAttachments({
 		(keys: readonly string[]) => {
 			if (keys.length === 0) return;
 			for (const k of keys) {
-				aborts.current.get(k)?.abort();
-				aborts.current.delete(k);
+				aborts.get(k)?.abort();
+				aborts.delete(k);
 			}
-			for (const it of itemsRef.current)
+			for (const it of live.items.getState())
 				if (keys.includes(it.key)) revokePreview(it);
 			commit((prev) => prev.filter((i) => !keys.includes(i.key)));
 		},
-		[commit],
+		[commit, live, aborts],
 	);
 
 	/** 发送成功后摘走随消息发出的（`sent` 是发送那一刻的条目）；没有发出的留着。 */
 	const clearSent = useCallback(
 		(sent: readonly AttachmentItem[]) => {
 			detach(sent.filter(isSendable).map((i) => i.key));
-			setError(null);
 		},
 		[detach],
 	);
@@ -969,10 +1066,11 @@ export function useAttachments({
 		/** 至少有一个能随消息发出的条目（只有附件、没有文字时也能发送） */
 		hasFiles: sendable.length > 0,
 		uploading,
-		error,
 		addFiles,
 		addUploaded,
 		applyRestore,
+		retry,
+		restore,
 		remove,
 		replace,
 		detach,

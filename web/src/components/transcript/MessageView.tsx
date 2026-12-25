@@ -2166,7 +2166,11 @@ function AssistantMessage({
 						icon={stop === "error" ? "alert" : "stop"}
 					>
 						{stop === "aborted"
-							? t("transcript.aborted")
+							? t(
+									blocks.length > 0
+										? "transcript.aborted"
+										: "transcript.abortedUnread",
+								)
 							: t("transcript.error", { message: error ?? "" })}
 					</Callout>
 				</div>

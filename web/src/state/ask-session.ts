@@ -3,6 +3,7 @@
  */
 
 import { UNAUTHORIZED_EVENT } from "../api/client";
+import { clearInlineImages } from "../lib/inline-image-cache";
 import { clearAskDrafts } from "./ask-drafts";
 import { clearAskSends } from "./ask-send";
 import { setJournalSession } from "./composer-journal";
@@ -17,6 +18,7 @@ export function clearAskState(): void {
 	clearAskDrafts();
 	clearAskSends();
 	clearKeptDrafts();
+	clearInlineImages();
 	setJournalSession(null);
 }
 
