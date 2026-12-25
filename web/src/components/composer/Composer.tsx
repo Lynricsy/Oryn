@@ -42,6 +42,7 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { useModelGate } from "../../api/setup-needs";
 import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
@@ -172,6 +173,7 @@ import {
 } from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
+import { NoModelBar } from "../SetupNeeds";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
 import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
 import { useThreadProject } from "../thread/ThreadHeader";
@@ -475,6 +477,7 @@ export const Composer = memo(function Composer({
 	const ghostHintId = useId();
 	// 常用语与习惯（M47）：「显示常用语」「学习」关着时服务端给空列表
 	const qc = useQueryClient();
+	const modelGate = useModelGate();
 	const suggestions = useComposerSuggestions(threadId, !disabled).data;
 	const learning = useComposerSettings().data?.learning ?? true;
 	const phrases = suggestions?.phrases ?? NO_TEXTS;
@@ -1418,6 +1421,23 @@ export const Composer = memo(function Composer({
 			if (asText.kind !== "empty" || att.hasFiles) setBlocked(mode);
 			return;
 		}
+		// 一个模型都没有：不发送，内容留在输入框（斜杠命令、bash 等不一定用模型，照常交出去）
+		if (
+			!modelGate.known() &&
+			(asText.kind === "text" ||
+				asText.kind === "queue" ||
+				(asText.kind === "empty" && att.hasFiles))
+		) {
+			recording.current = true;
+			const lacks = await modelGate.stillLacks();
+			recording.current = false;
+			if (lacks) {
+				setError(new Error(t("setup.needModel")));
+				return;
+			}
+			flushSync(() => undefined);
+			return submitRef.current(mode);
+		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
 		if (
 			!att.hasFiles &&
@@ -2117,6 +2137,7 @@ export const Composer = memo(function Composer({
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
 			<WaitingBar threadId={threadId} />
+			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip

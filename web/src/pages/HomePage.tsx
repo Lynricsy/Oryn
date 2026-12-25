@@ -47,6 +47,11 @@ import {
 	useRunners,
 	useSlashCommands,
 } from "../api/queries";
+import {
+	hasOrbProvider,
+	useModelGate,
+	useNeedsMachine,
+} from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
@@ -62,6 +67,7 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
 // 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
@@ -342,6 +348,8 @@ export function HomePage(): ReactNode {
 		nativeLead,
 	);
 	const providers = useProviders();
+	const needsMachine = useNeedsMachine();
+	const modelGate = useModelGate();
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
 	const prompt = useComposerDraft(HOME_COMPOSER, (d) => d.text);
@@ -1003,8 +1011,19 @@ export function HomePage(): ReactNode {
 				key: homeDraftKey(),
 				left: att.items.filter((i) => i.withheld),
 			};
+			if (!modelGate.known() && (await modelGate.stillLacks())) {
+				setError(t("setup.needModel"));
+				return false;
+			}
 			if (target.kind === "assistant") {
 				await sendAssistant(text, target, draft);
+				return false;
+			}
+			const nodes = providers.data?.providers;
+			if (!boxPick && !runnerPick && nodes && !hasOrbProvider(nodes)) {
+				// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
+				if (!needsMachine) setPill("executor");
+				setError(t(needsMachine ? "setup.needMachine" : "setup.pickMachine"));
 				return false;
 			}
 			if (boxPick) {
@@ -1921,6 +1940,7 @@ export function HomePage(): ReactNode {
 							{error}
 						</p>
 					)}
+					<SetupGuide />
 					{blocked && missing.names.length > 0 && (
 						<div className="mt-2">
 							<MissingAttachments

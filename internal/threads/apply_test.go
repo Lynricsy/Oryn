@@ -30,6 +30,8 @@ func applyFixture(t *testing.T) (*fixture, *thread, *agentConn) {
 	th := f.thread(f.orb("ready"), StateIdle)
 	a := fakeAgent(16)
 	attach(th, a, apigen.AgentStatusReady)
+	leaf := "e1"
+	th.leaf = &leaf // 已经有过对话
 	return f, th, a
 }
 
@@ -226,11 +228,29 @@ func TestRestartSessions(t *testing.T) {
 	assert.Equal(t, th.sessionDir, p.InitFrames[0]["sessionDir"], "带着原会话拉起")
 }
 
+// 第一次配好模型：还没有过对话的会话直接换进程，不列进「需重启」；有消息正在开始的不打断，照旧列出。
+func TestConfigAppliedRestartsUnusedSession(t *testing.T) {
+	f, th, _ := applyFixture(t)
+	th.leaf = nil
+	o := newCtlOrbs(t, f.orbs)
+	f.s.orbs = o
+	busy := f.thread(f.orb("ready"), StateIdle)
+	attach(busy, fakeAgent(16), apigen.AgentStatusReady)
+	busy.settled = false
+
+	f.s.ConfigApplied(f.ctx, report(th.orbID, []string{"models.yml"}, "", ""))
+	require.Equal(t, "agent.stop", o.nextCall(t).method)
+	assert.Empty(t, restartReasons(f, th.id))
+	f.s.ConfigApplied(f.ctx, report(busy.orbID, []string{"models.yml"}, "", ""))
+	assert.Equal(t, []string{"models.yml"}, restartReasons(f, busy.id))
+}
+
 // 项目层只作用于该项目 orb 上的工作线程；协调对话只看 config.yml / models.yml。
 func TestConfigAppliedScope(t *testing.T) {
 	f, th, _ := applyFixture(t)
 	coord := f.coordThread(th.orbID, KindAssistant, StateIdle)
 	attach(coord, fakeAgent(16), apigen.AgentStatusReady)
+	coord.leaf = th.leaf
 
 	f.s.ConfigApplied(f.ctx, report(th.orbID, []string{"hooks/pre/x.ts", "models.yml"}, "", ""))
 	assert.Equal(t, []string{"hooks/pre/x.ts", "models.yml"}, restartReasons(f, th.id))

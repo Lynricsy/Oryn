@@ -218,3 +218,29 @@ it("输入框下的红字：改了内容就去掉；没有连上的那条在连�
 	mount();
 	expect(getComposerDraft(A).error).toBeNull();
 });
+
+it("没有可用的模型：消息留在输入框、说明原因；接好模型后再按一次就发出，斜杠命令不受影响", async () => {
+	let models: unknown[] = [{ selector: "local/tiny", kind: "tiny" }];
+	vi.stubGlobal("fetch", async (input: Request) =>
+		new URL(input.url).pathname === "/api/v1/models/catalog"
+			? Response.json({ models, fetchedAt: 0, stale: false })
+			: Response.json({ code: "not_found", message: "" }, { status: 404 }),
+	);
+	connectionStore.setState({ status: "open" });
+	mount();
+	const bar = await screen.findByTestId("composer-no-model");
+	expect(bar.querySelector("a")).toHaveAttribute(
+		"href",
+		"/settings/provider-logins",
+	);
+	const box = screen.getByRole("textbox");
+	fireEvent.change(box, { target: { value: "修个 bug" } });
+	fireEvent.keyDown(box, { key: "Enter" });
+	await screen.findByText(i18n.t("setup.needModel"));
+	expect(getComposerDraft(A).text).toBe("修个 bug");
+	expect(cmd).not.toHaveBeenCalledWith("prompt");
+	models = [{ selector: "a/b", id: "b", provider: "a", kind: "chat" }];
+	fireEvent.keyDown(box, { key: "Enter" });
+	await waitFor(() => expect(cmd).toHaveBeenCalledWith("prompt"));
+	vi.unstubAllGlobals();
+});

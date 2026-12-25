@@ -101,6 +101,8 @@ type outSend struct {
 	// 已收进排队区或回合（见 voidedSend）；adrift 为真表示写过停止、它的应答或结局又丢了，要对照会话记录下结论。
 	cmdID                     string
 	stopped, admitted, adrift bool
+	// dropped 为真表示 Core 把它的文字交还了编辑器、我们又没写过停止：它没有执行，原因等它的 prompt_result 说。
+	dropped bool
 	// replayed 为真表示它是控制面重启前写出过的首条消息，等着随首批命令重放（trackFirstLocked）：这里先不管它。
 	replayed bool
 	// restored 为真表示它是控制面重启前受理的，发送方还没有得到过答复（见 deliveredLocked）。
@@ -303,8 +305,10 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 // 确认处理。应答之后才丢掉的，Core 另用 set_editor_text 报原文（takeBackDroppedLocked）。调用方持有 t.mu。
 func (t *thread) voidedSend(r *outSend) returnReason {
 	switch {
-	case !r.stopped || r.queueID != "" || r.proc != t.rxProc || !r.openIn(t):
+	case !r.stopped && !r.dropped || r.queueID != "" || r.proc != t.rxProc || !r.openIn(t):
 		return ""
+	case r.dropped:
+		return returnStopped
 	case !strings.HasPrefix(r.text, "/"):
 		return returnStopped
 	case !r.admitted:
@@ -313,7 +317,19 @@ func (t *thread) voidedSend(r *outSend) returnReason {
 	return ""
 }
 
-// voidPromptLocked 处理 prompt_result：aborted 的可能是被中止作废了，作废的还给主人；别的结局说明它执行过。调用方持有 t.mu。
+// startError 返回 Core 开始执行之前就拒绝了的原因（没有模型、没有凭据等）；执行过的为空。
+func (f *promptResultFrame) startError() returnReason {
+	switch {
+	case f.Status != "error" || f.AgentInvoked == nil || *f.AgentInvoked:
+		return ""
+	case f.Error != nil && (strings.HasPrefix(f.Error.Message, "No model selected") || strings.HasPrefix(f.Error.Message, "No API key found")):
+		return returnNoModel
+	}
+	return returnFailed
+}
+
+// voidPromptLocked 处理 prompt_result：aborted 的可能是被中止作废了，没能开始的同样没有执行，都还给主人；别的结局说明它执行过。
+// 调用方持有 t.mu。
 func (s *Service) voidPromptLocked(t *thread, line []byte) {
 	if len(t.sends) == 0 {
 		return
@@ -324,7 +340,9 @@ func (s *Service) voidPromptLocked(t *thread, line []byte) {
 	}
 	for _, r := range t.sends {
 		if r.cmdID == f.ID {
-			if f.Status != "aborted" {
+			if why := f.startError(); why != "" {
+				s.giveBackLocked(t, r, why)
+			} else if f.Status != "aborted" {
 				r.admitted = true
 			} else if why := t.voidedSend(r); why != "" {
 				s.giveBackLocked(t, r, why)
@@ -371,7 +389,8 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 }
 
 // takeBackDroppedLocked 处理作废的另一种信号：Core 用 set_editor_text 把文字交还给开着的编辑器，图片与关着的页面都收不到。
-// line 是这样一帧且对得上一条消息时还给主人并返回真，帧不再转发。
+// line 是这样一帧且对得上一条消息时还给主人并返回真，帧不再转发。没有写过停止的 prompt 是没能开始，随后的 prompt_result 带原因，
+// 到那时再还。
 // 调用方持有 t.mu。
 func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 	var f struct {
@@ -384,7 +403,11 @@ func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 	sha := textSha(strings.TrimSpace(f.Text))
 	for _, r := range t.sends {
 		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha {
-			s.giveBackLocked(t, r, returnStopped)
+			if !r.stopped && (r.cmdType == "prompt" || r.cmdType == "abort_and_prompt") {
+				r.dropped = true
+			} else {
+				s.giveBackLocked(t, r, returnStopped)
+			}
 			return true
 		}
 	}
@@ -1360,6 +1383,7 @@ const (
 	returnUnsure    returnReason = "unsure"    // 重启前没有向发送方确认过：它多半已经报错，可能会重发
 	returnAborting  returnReason = "aborting"  // 要先停下的那个回合可能已经换了
 	returnSubagent  returnReason = "subagent"  // 收件的子 agent 可能已经结束或换了一个
+	returnNoModel   returnReason = "nomodel"   // 没有可用的模型，没能开始
 )
 
 // lostTargets 是只对当时那个对象有意义的命令，与没送到时不再送的原因：abort_and_prompt 要停的回合、steer_subagent 要给的子 agent
@@ -1374,6 +1398,7 @@ func lostTarget(frame []byte) returnReason {
 var returnError = map[returnReason]string{
 	returnUnknown:   "the agent stopped before confirming this message; it may or may not have been read and was not sent again",
 	returnFailed:    "this message was not delivered",
+	returnNoModel:   "this message did not start: no model is available; set one up in Settings > Model providers",
 	returnArchived:  "this message was not delivered: the thread is archived",
 	returnForbidden: "this message was not delivered: its sender can no longer reach this thread",
 	returnStopped:   "this message was not delivered: the thread or its machine was stopped first",
@@ -1390,6 +1415,8 @@ var unsentNotes = map[returnReason][2]string{
 	returnUnknown: {"有一条消息无法确认有没有送达：agent 可能已经收到，但会话里没有它。没有自动重发，免得执行两次。" + unsentTail,
 		"One message may or may not have been read: the agent may have received it, but it is not in the conversation. It was not sent again, so it cannot run twice." + unsentTailEn},
 	returnFailed: {"有一条消息没有送达。" + unsentTail, "One message was not delivered." + unsentTailEn},
+	returnNoModel: {"有一条消息没能开始：没有可用的模型。先在设置里接入模型，再重新发送。" + unsentTail,
+		"One message could not start: no model is available. Set one up in Settings, then send it again." + unsentTailEn},
 	returnArchived: {"这个线程已归档，有一条排队的消息没有发送。" + unsentTail,
 		"This thread is archived, so one queued message was not sent." + unsentTailEn},
 	returnForbidden: {"有一条排队的消息没有发送：发起方已不能联系这个线程。" + unsentTail,

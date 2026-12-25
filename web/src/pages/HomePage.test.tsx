@@ -69,7 +69,17 @@ let postGate: Promise<void> = Promise.resolve();
 let failNextPost = false;
 let remoteDraft: ServerComposerDraft | undefined;
 /** `GET providers` / `GET projects` 的响应。 */
-let providerList: Record<string, unknown> = { providers: [] };
+let providerList: Record<string, unknown> = {};
+/** 有一个能新建环境的节点、没有机型：执行位置不显示具体落点。 */
+const ONE_PROVIDER = {
+	providers: [
+		{ id: "prov_1", name: "local", online: true, orbTypes: [], createdAt: 1 },
+	],
+};
+/** `GET runners`；null = 接口 404。 */
+let runnerList: unknown[] | null = null;
+/** 为 true 时模型目录里没有对话模型。 */
+let noModels = false;
 let projectList: unknown[] = [];
 const IDENTITY_ROLES = [
 	{ role: "smol", inCycle: true },
@@ -167,6 +177,14 @@ const fetchMock = vi.fn(
 				roles: identityRoles,
 				defaultThinkingLevel: "high",
 			});
+		if (url.pathname === "/api/v1/runners" && runnerList)
+			return Response.json({ runners: runnerList });
+		if (url.pathname === "/api/v1/models/catalog" && noModels)
+			return Response.json({
+				models: [{ ...chat("local", "tiny", "Tiny"), kind: "tiny" }],
+				fetchedAt: 0,
+				stale: false,
+			});
 		if (url.pathname === "/api/v1/models/catalog")
 			return Response.json({
 				models: [
@@ -214,7 +232,9 @@ beforeEach(() => {
 	postGate = Promise.resolve();
 	failNextPost = false;
 	identityRoles = IDENTITY_ROLES;
-	providerList = { providers: [] };
+	providerList = ONE_PROVIDER;
+	runnerList = null;
+	noModels = false;
 	projectList = [];
 	vi.stubGlobal("fetch", fetchMock);
 });
@@ -1351,5 +1371,58 @@ describe("首页输入框的占位与密钥", () => {
 		fireEvent.click(screen.getByTestId("attach-menu"));
 		fireEvent.click(screen.getByTestId("attach-insert-secret"));
 		expect(await screen.findByTestId("secret-dialog-value")).toBeTruthy();
+	});
+});
+
+describe("首次使用", () => {
+	const guide = () => screen.queryByRole("region", { name: "开始使用还差" });
+	const threads = () => posts.filter((p) => p.path === "/api/v1/threads");
+	const type = (text: string) => {
+		fireEvent.change(prompt(), { target: { value: text } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+	};
+
+	it("缺什么说什么；没有模型时不发送、内容留着；在别处接好后直接能发", async () => {
+		providerList = { providers: [] };
+		runnerList = [];
+		noModels = true;
+		renderHome();
+		await waitFor(() => expect(guide()).toHaveTextContent("接一台机器"));
+		expect(guide()).toHaveTextContent("接一个模型");
+		type("修个 bug");
+		await screen.findByText(i18n.t("setup.needModel"));
+		noModels = false;
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await screen.findByText(i18n.t("setup.needMachine"));
+		await waitFor(() => expect(guide()).not.toHaveTextContent("接一个模型"));
+		expect(prompt()).toHaveValue("修个 bug");
+		expect(threads()).toHaveLength(0);
+	});
+
+	it("只接了自己的电脑：不再提示接机器；没选它就发送时打开执行位置", async () => {
+		providerList = { providers: [] };
+		runnerList = [
+			{
+				id: "prov_r",
+				name: "laptop",
+				online: true,
+				dirs: [],
+				features: [],
+				createdAt: 1,
+			},
+		];
+		renderHome();
+		await act(async () => {});
+		type("修个 bug");
+		await screen.findByText(i18n.t("setup.pickMachine"));
+		expect(guide()).toBeNull();
+		expect(threads()).toHaveLength(0);
+	});
+
+	it("都接好了：没有指引，照常发送", async () => {
+		renderHome();
+		type("修个 bug");
+		await waitFor(() => expect(threads()).toHaveLength(1));
+		expect(guide()).toBeNull();
 	});
 });

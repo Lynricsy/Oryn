@@ -929,11 +929,42 @@ func TestDroppedByCoreGivenBack(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "1", "method": "set_editor_text", "text": text, "prepend": true})
 		return f.s.takeBackDroppedLocked(th, b)
 	}
+	f.abort(th)
 	assert.False(t, editor("扩展写的"))
 	assert.True(t, editor("被丢掉"))
 	f.waitCopies(th.id, "被丢掉")
 	assert.Equal(t, sendReturned, f.sendState(th.id, "drop-key-1"))
 	assert.False(t, editor("被丢掉"), "只还一份")
+}
+
+// 没有可用的模型：Core 先答成功、把文字交还编辑器，再以同一个 id 答失败并发 prompt_result，不发 agent_start（真实 Core 抓到的次序）。
+// 线程停在出错，正文带着原因还给主人，之后还能接着发、冻结环境。
+func TestNoModelStopsThread(t *testing.T) {
+	const why = `No model selected.\n\nUse /login, set an API key environment variable, or create /x/agent.db`
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "nomodel-key-1", promptText("第一条"), noReply)
+	id := idOf(t, sent(a)[0])
+	for _, frame := range []string{
+		`{"type":"response","id":"` + id + `","command":"prompt","success":true}`,
+		`{"type":"extension_ui_request","id":"u","method":"set_editor_text","text":"第一条","prepend":true}`,
+		`{"type":"response","id":"` + id + `","command":"prompt","success":false,"error":"` + why + `"}`,
+		`{"type":"prompt_result","id":"` + id + `","agentInvoked":false,"status":"error","sessionSettled":true,"error":{"message":"` + why + `","retryable":false}}`,
+	} {
+		f.s.onFrame(f.ctx, th, th.orbID, []byte(frame))
+	}
+	f.waitCopies(th.id, "第一条")
+	assert.Equal(t, sendReturned, f.sendState(th.id, "nomodel-key-1"))
+	copies, err := f.st.Q.ListThreadComposerConflicts(f.ctx, th.id)
+	require.NoError(t, err)
+	require.Len(t, copies, 1)
+	assert.Contains(t, copies[0].Device, "-nomodel")
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	assert.Equal(t, StateError, th.state)
+	assert.True(t, th.live.Quiescent())
+	assert.True(t, th.resettle, "向 Core 核对静止，环境才能冻结")
 }
 
 // 模板展开后对不上，只看它自己的信号：应答之前写过停止、又没有别的证明的，按无法确认还给主人。期间别的消息排了队、开了回合，

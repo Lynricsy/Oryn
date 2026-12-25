@@ -365,6 +365,11 @@ func (t *thread) agentAlive() bool {
 
 // applyConfigEffectLocked 把分类结果作用到线程。调用方持有 t.mu。
 func (s *Service) applyConfigEffectLocked(t *thread, e configEffect) {
+	// 还没有过对话、眼下也没在做事的（预先拉起的助手对话、没模型时没能开始的线程）：直接换一个进程，不用主人来重启
+	if len(e.restart) > 0 && t.leaf == nil && t.settled && !t.unsynced && len(t.queue) == 0 && len(t.pending) == 0 && t.live.Quiescent() &&
+		s.refreshLocked(t, "omp 配置已更新，会话还没有用过") {
+		return
+	}
 	for _, r := range e.restart {
 		if !slices.Contains(t.restartReasons, r) {
 			t.restartReasons = append(t.restartReasons, r)
