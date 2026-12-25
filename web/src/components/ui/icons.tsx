@@ -440,7 +440,7 @@ const ICONS = {
 	gavel: Gavel,
 	swap: ArrowsLeftRight,
 	shield: ShieldCheck,
-	/** 密码代填（设置 → 密码） */
+	/** 密码代填（设置 → 网站登录） */
 	password: Password,
 	gatekeeper: ShieldChevron,
 	cart: ShoppingCart,

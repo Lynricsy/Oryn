@@ -27,6 +27,7 @@ import MemoryPage from "./agent/MemoryPage";
 import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import { ProactiveDialog } from "./ProactiveDialog";
+import { ResearchCard } from "./ResearchCard";
 
 const T = i18n.t;
 const BOT = M44_IDS.researcher;
@@ -248,7 +249,7 @@ describe("重取失败时表单还在", () => {
 		],
 		[
 			"后台研究偏好",
-			() => mount(<AssistantSettings />),
+			() => mount(<ResearchCard />),
 			'[data-testid="research-card"] textarea',
 			/\/research\/settings$/,
 		],
@@ -331,24 +332,18 @@ describe("重取失败时表单还在", () => {
 		expect(box).toBeInTheDocument();
 		expect(box).toHaveValue("改到一半");
 	});
-
-	it("助手设置晚于研究设置到达：写到一半的研究偏好还在", async () => {
-		down = /\/settings\/assistant$/;
-		const { qc } = mount(<AssistantSettings />);
-		const selector = '[data-testid="research-card"] textarea';
-		fireEvent.change(await find(selector), { target: { value: "先写偏好" } });
-		down = null;
-		await act(() => qc.invalidateQueries());
-		await find('[data-testid="assistant-prompt-card"] textarea');
-		expect(document.querySelector(selector)).toHaveValue("先写偏好");
-	});
 });
 
 describe("旧页面的保存不带回别处改过的内容", () => {
 	const patch = (path: string, body: unknown) => elsewhere("PATCH", path, body);
 
 	it("拨联网开关：别处刚存的提示词与研究偏好还在", async () => {
-		mount(<AssistantSettings />);
+		mount(
+			<>
+				<AssistantSettings />
+				<ResearchCard />
+			</>,
+		);
 		const web = await screen.findByRole("switch", {
 			name: T("assistantSettings.webAccess"),
 		});

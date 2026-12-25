@@ -1,5 +1,5 @@
 /**
- * 设置 → 扩展与工具：列出 omp-home 下 `extensions/`、`hooks/pre|post/`、`tools/` 的条目（每类一组），
+ * 设置 → 工具与行为：列出 omp-home 下 `extensions/`、`hooks/pre|post/`、`tools/` 的条目（每类一组），
  * 提供源码编辑（行内对话框；「配置文件」的文件浏览器没有按路径直达的入口）、新建、删除与启停。这些改动要重启会话才生效。
  * 目录式条目（扩展子目录、工具子目录）打开文件管理：逐个编辑、新建、上传、删除其中的文件；
  * 扩展与工具另可整目录导入（文件夹或 zip），也可新建以 index.ts 为入口的目录。
@@ -67,6 +67,7 @@ import {
 	toggleDisabled,
 	toolKey,
 } from "../../../lib/omp-config";
+import { SpotlightGroups } from "../SpotlightSettings";
 
 /** 一行：一个可启停的条目（或不会被加载、没有键的目录）。 */
 export interface CodeEntry {
@@ -430,6 +431,7 @@ export default function ExtensionsPage() {
 			))}
 			{textError ? <ErrorText error={textError} /> : null}
 			<AgentErrorText error={config.mutateError} />
+			<SpotlightGroups />
 			{editing &&
 				(editing.location.endsWith("/") ? (
 					<EntryFilesDialog

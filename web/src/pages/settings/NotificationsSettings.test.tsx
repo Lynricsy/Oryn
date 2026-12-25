@@ -614,22 +614,7 @@ describe("最近通知", () => {
 	});
 });
 
-describe("预算", () => {
-	it("预算分组在通知摘要之后、最近通知之前，告警开关在这里（编辑见 BudgetSettings.test）", async () => {
-		mount();
-		const budget = await screen.findByRole("region", { name: "预算" });
-		const titles = screen
-			.getAllByRole("region")
-			.map((r) => r.getAttribute("aria-labelledby"))
-			.map((id) => (id ? document.getElementById(id)?.textContent : ""));
-		expect(titles.indexOf("通知摘要")).toBe(titles.indexOf("渠道") + 1);
-		expect(titles.indexOf("预算")).toBe(titles.indexOf("通知摘要") + 1);
-		expect(titles.indexOf("最近通知")).toBe(titles.indexOf("预算") + 1);
-		expect(
-			await within(budget).findByRole("switch", { name: "预算告警" }),
-		).toBeChecked();
-	});
-});
+describe("预算", () => {});
 
 describe("纯函数", () => {
 	it("buildConfig：全空 → undefined；headers 解析", () => {

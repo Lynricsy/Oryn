@@ -178,7 +178,7 @@ type Server struct {
 	// Stats 是 M10 的统计后台（提交采样、保留期、预算）与 meta / 预算接口。
 	Stats *stats.Service
 	Work  *workstate.Service
-	// Ops 是控制面运维参数的覆盖层（设置→控制面）：Config 是纯 YAML，Ops.Current() 才是叠上覆盖后的生效值。
+	// Ops 是控制面运维参数的覆盖层（设置 → 回收与存储）：Config 是纯 YAML，Ops.Current() 才是叠上覆盖后的生效值。
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service

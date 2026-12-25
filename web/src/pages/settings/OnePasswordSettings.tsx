@@ -1,7 +1,7 @@
 /**
- * 设置 → 密码：1Password 代填登录。
+ * 设置 → 网站登录 → 1Password 代填登录。
  * - `op` CLI：路径、版本、来源（Oryn 安装 / PATH）；平台有固定版本安装包时可安装或更新（同步请求，装完才应答）。
- * - 账号：未连接时是连接表单；已连接时显示地址、邮箱、是否可用、登录项数与最近检查时间，可更换（同一表单）或断开。
+ * - 账号：未连接时只有一行，点「连接」才展开表单；已连接时显示地址、邮箱、是否可用、登录项数与最近检查时间，可更换（同一表单）或断开。
  * Secret Key 与主密码只在提交那一刻进请求体：提交后立即清空输入框，请求结束就释放 mutation 里的变量。
  */
 import { type ReactNode, useId, useState } from "react";
@@ -36,7 +36,7 @@ import { useUnsaved } from "../../lib/leave-page";
 
 const DEFAULT_ADDRESS = "my.1password.com";
 
-function CliGroup({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
+function CliRow({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 	const { t } = useTranslation();
 	const install = useInstallOnePasswordCli();
 	const version = cli.pinnedVersion ?? "";
@@ -47,61 +47,55 @@ function CliGroup({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 			? t("onePassword.cli.update", { version })
 			: t("onePassword.cli.install", { version });
 	return (
-		<Group id="op-cli" title={t("onePassword.cli.title")}>
-			<GroupList>
-				<GroupRow
-					icon="terminal"
-					title={
-						<>
-							op
-							{cli.version && (
-								<span className="break-all font-mono font-normal text-[13px] text-muted">
-									{cli.version}
-								</span>
-							)}
-						</>
-					}
-					meta={
-						cli.path ? (
-							<>
-								<span className="break-all font-mono">{cli.path}</span>
-								<span>
-									{cli.managed
-										? t("onePassword.cli.managed")
-										: t("onePassword.cli.fromPath")}
-								</span>
-							</>
-						) : (
-							t("onePassword.cli.missing")
-						)
-					}
-					trailing={
-						cli.installable &&
-						!current && (
-							<Button
-								size="sm"
-								variant={cli.path ? "secondary" : "primary"}
-								busy={install.isPending}
-								onClick={() => install.mutate()}
-							>
-								{label}
-							</Button>
-						)
-					}
-				>
-					{install.isPending ? (
-						<p role="status" className="text-muted text-xs">
-							{t("onePassword.cli.installing")}
-						</p>
-					) : (
-						<ErrorText error={install.error} />
+		<GroupRow
+			id="op-cli"
+			icon="terminal"
+			title={
+				<>
+					op
+					{cli.version && (
+						<span className="break-all font-mono font-normal text-[13px] text-muted">
+							{cli.version}
+						</span>
 					)}
-				</GroupRow>
-			</GroupList>
-			{!cli.path && !cli.installable && (
-				<Callout tone="warn">{t("onePassword.cli.manual")}</Callout>
+				</>
+			}
+			meta={
+				cli.path ? (
+					<>
+						<span className="break-all font-mono">{cli.path}</span>
+						<span>
+							{cli.managed
+								? t("onePassword.cli.managed")
+								: t("onePassword.cli.fromPath")}
+						</span>
+					</>
+				) : (
+					t("onePassword.cli.missing")
+				)
+			}
+			trailing={
+				cli.installable &&
+				!current && (
+					<Button
+						size="sm"
+						variant={cli.path ? "secondary" : "primary"}
+						busy={install.isPending}
+						onClick={() => install.mutate()}
+					>
+						{label}
+					</Button>
+				)
+			}
+		>
+			{install.isPending ? (
+				<p role="status" className="text-muted text-xs">
+					{t("onePassword.cli.installing")}
+				</p>
+			) : (
+				<ErrorText error={install.error} />
 			)}
-		</Group>
+		</GroupRow>
 	);
 }
 
@@ -136,8 +130,8 @@ function AccountForm({
 }: {
 	account?: OnePasswordStatus["account"];
 	cliReady: boolean;
-	onCancel?: () => void;
-	onDone?: () => void;
+	onCancel: () => void;
+	onDone: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const formId = useId();
@@ -174,7 +168,7 @@ function AccountForm({
 					setSecretKey("");
 					setPassword("");
 					put.mutate(body, {
-						onSuccess: () => onDone?.(),
+						onSuccess: onDone,
 						// 失败原因留在本地状态里，清掉 mutation 里带凭据的 variables
 						onSettled: (_data, err) => {
 							setError(err);
@@ -249,11 +243,9 @@ function AccountForm({
 				)}
 				<SignInError error={error} />
 				<div className="flex flex-wrap justify-end gap-2">
-					{onCancel && (
-						<Button variant="ghost" disabled={put.isPending} onClick={onCancel}>
-							{t("common.cancel")}
-						</Button>
-					)}
+					<Button variant="ghost" disabled={put.isPending} onClick={onCancel}>
+						{t("common.cancel")}
+					</Button>
 					<Button
 						type="submit"
 						form={formId}
@@ -357,49 +349,81 @@ function AccountRows({
 export default function OnePasswordSettings(): ReactNode {
 	const { t } = useTranslation();
 	const { data, error } = useOnePassword();
-	const [changing, setChanging] = useState(false);
+	// 正在填连接表单：第一次连接，或更换已连的账号
+	const [editing, setEditing] = useState(false);
 	if (!data)
 		return (
-			<GroupPanel>
-				{error ? <ErrorText error={error} /> : <Spinner />}
-			</GroupPanel>
+			<Group title={t("onePassword.title")}>
+				<GroupPanel>
+					{error ? <ErrorText error={error} /> : <Spinner />}
+				</GroupPanel>
+			</Group>
 		);
 	const { cli, account } = data;
 	return (
-		<div className="flex flex-col gap-6">
-			<p className="px-1.5 text-[13px] text-muted leading-normal">
-				{t("onePassword.intro")}
-			</p>
-			<ErrorText error={error} />
-			<CliGroup cli={cli} />
-			<Group
-				id="op-account"
-				title={t("onePassword.account.title")}
-				meta={
-					<Badge tone={account?.signedIn ? "ok" : "neutral"}>
-						{account
-							? t("onePassword.account.connected")
-							: t("onePassword.account.notConnected")}
-					</Badge>
-				}
-			>
-				{account && !changing ? (
-					<AccountRows account={account} onChange={() => setChanging(true)} />
-				) : (
-					<AccountForm
-						// 更换账号时从当前地址与邮箱起填
-						key={account ? "change" : "connect"}
-						account={account}
-						cliReady={!!cli.path}
-						onCancel={account ? () => setChanging(false) : undefined}
-						onDone={() => setChanging(false)}
-					/>
+		<>
+			<Group title={t("onePassword.title")}>
+				<GroupList>
+					<CliRow cli={cli} />
+					{!account && !editing && (
+						<GroupRow
+							id="op-account"
+							icon="user"
+							title={t("onePassword.account.title")}
+							meta={cli.path ? undefined : t("onePassword.form.needCli")}
+							trailing={
+								<>
+									<StatusText tone="neutral">
+										{t("onePassword.account.notConnected")}
+									</StatusText>
+									<Button
+										size="sm"
+										disabled={!cli.path}
+										onClick={() => setEditing(true)}
+									>
+										{t("onePassword.form.connect")}
+									</Button>
+								</>
+							}
+						/>
+					)}
+				</GroupList>
+				{!cli.path && !cli.installable && (
+					<Callout tone="warn">{t("onePassword.cli.manual")}</Callout>
 				)}
-				<GroupNote>{t("onePassword.note")}</GroupNote>
+				<ErrorText error={error} />
+				<GroupNote>{t("onePassword.intro")}</GroupNote>
 			</Group>
+			{(account || editing) && (
+				<Group
+					id="op-account"
+					title={t("onePassword.account.title")}
+					meta={
+						<Badge tone={account?.signedIn ? "ok" : "neutral"}>
+							{account
+								? t("onePassword.account.connected")
+								: t("onePassword.account.notConnected")}
+						</Badge>
+					}
+				>
+					{account && !editing ? (
+						<AccountRows account={account} onChange={() => setEditing(true)} />
+					) : (
+						<AccountForm
+							// 更换账号时从当前地址与邮箱起填
+							key={account ? "change" : "connect"}
+							account={account}
+							cliReady={!!cli.path}
+							onCancel={() => setEditing(false)}
+							onDone={() => setEditing(false)}
+						/>
+					)}
+					<GroupNote>{t("onePassword.note")}</GroupNote>
+				</Group>
+			)}
 			<Callout tone="warn" title={t("onePassword.risk.title")}>
 				{t("onePassword.risk.body")}
 			</Callout>
-		</div>
+		</>
 	);
 }

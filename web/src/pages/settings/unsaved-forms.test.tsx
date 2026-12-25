@@ -29,7 +29,7 @@ import { BotImportPage } from "./BotImport";
 import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import GitIdentitySettings from "./GitIdentitySettings";
-import OnePasswordSettings from "./OnePasswordSettings";
+import { ResearchCard } from "./ResearchCard";
 
 const PROJECT = "prj_01JCZ0000000000000000ORYN";
 let uninstall: () => void;
@@ -88,7 +88,7 @@ it.each<[string, readonly [string, string, ReactNode], string]>([
 	],
 	[
 		"后台研究偏好",
-		setting(<AssistantSettings />),
+		setting(<ResearchCard />),
 		'[data-testid="research-card"] textarea',
 	],
 	["守门人限额", setting(<GateSettings />), "[data-gate-limit]"],
@@ -103,11 +103,6 @@ it.each<[string, readonly [string, string, ReactNode], string]>([
 		"[data-endpoint=embed] input:not([type=checkbox])",
 	],
 	["记忆重排端点", setting(<MemoryPage />), "[data-endpoint=rerank] input"],
-	[
-		"1Password 账号",
-		setting(<OnePasswordSettings />),
-		"form input[type=email]",
-	],
 	["项目门禁", project("github"), "textarea"],
 	[
 		"托管仓库 Webhook",

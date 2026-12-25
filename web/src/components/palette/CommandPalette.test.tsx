@@ -449,14 +449,14 @@ describe("CommandPalette", () => {
 		expect(where()).toBe("/artifacts");
 	});
 
-	it("设置组按分区名与关键词匹配：「预算」命中「通知与预算」，选中打开新分区地址", () => {
+	it("设置组按分区名与关键词匹配：「预算」命中「花费提醒」，选中打开新分区地址", () => {
 		mount();
 		type("预算");
 		const group = screen.getByRole("group", { name: "设置" });
 		const rows = group.querySelectorAll("[role=option]");
-		expect([...rows].map((r) => r.textContent)).toEqual(["通知与预算"]);
+		expect([...rows].map((r) => r.textContent)).toEqual(["花费提醒"]);
 		fireEvent.click(rows[0] as HTMLElement);
-		expect(where()).toBe("/settings/notifications");
+		expect(where()).toBe("/settings/spending");
 		expect(paletteStore.getState().open).toBe(false);
 	});
 

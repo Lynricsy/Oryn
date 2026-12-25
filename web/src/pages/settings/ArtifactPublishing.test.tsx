@@ -1,5 +1,5 @@
 /**
- * 设置 → 分享与 Artifacts 的「已发布的 Artifacts」分组（M14 8.4）：首行自动发布开关发 `PUT /settings/artifacts`；
+ * 设置 → 分享与公开 的「已发布的 Artifacts」分组（M14 8.4）：首行自动发布开关发 `PUT /settings/artifacts`；
  * 每个已发布的 artifact 一行：标题、访问级别、版本、访客数，复制链接（有访问码时两行），⋯ → 取消发布（先确认）；
  * 空、加载失败两种占位。
  */

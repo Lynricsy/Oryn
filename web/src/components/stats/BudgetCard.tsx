@@ -1,6 +1,6 @@
 /**
  * 预算卡（M10 计划 5.3 + 修订 R4.3）：设了上限时显示当日、当月两条量表（`warn` 警告色、`over` 错误色），
- * 每条带 `data-budget-period` 与 `data-level`。统计页只看预算：改预算在「设置 → 通知与预算」
+ * 每条带 `data-budget-period` 与 `data-level`。统计页只看预算：改预算在「设置 → 花费提醒」
  * （pages/settings/BudgetSettings.tsx），卡片与页头的「预算…」都是链过去的 `BudgetSettingsLink`。
  * 没设上限时卡片不出现，入口只有页头导出旁的「预算…」。
  */
@@ -79,7 +79,7 @@ function PeriodRow({
 	);
 }
 
-/** 链到预算设置（设置 → 通知与预算），外观同小号按钮。 */
+/** 链到预算设置（设置 → 花费提醒），外观同小号按钮。 */
 export function BudgetSettingsLink({
 	children,
 	variant = "secondary",
@@ -89,7 +89,7 @@ export function BudgetSettingsLink({
 }): ReactNode {
 	return (
 		<Link
-			to="/settings/notifications"
+			to="/settings/spending"
 			className={`inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-xs transition-colors duration-150 ${variant === "secondary" ? "border border-border bg-panel text-fg shadow-xs hover:bg-hover" : "text-muted hover:bg-hover hover:text-fg"}`}
 		>
 			{variant === "secondary" && <Icon name="coin" size={13} />}

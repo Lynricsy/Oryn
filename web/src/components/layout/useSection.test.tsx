@@ -253,14 +253,17 @@ describe("Ctrl/⌘+/ 与 Ctrl/⌘+K", () => {
 		expect(document.activeElement).toBe(field);
 	});
 
-	it("侧栏的搜索入口不只在线程分区：在设置分区点它同样打开命令面板", async () => {
+	it("侧栏的搜索入口不只在线程分区：在「更多」分区点它同样打开命令面板；设置目录自带搜索，不再叠一个", async () => {
 		mount("/settings");
+		await settle();
+		expect(screen.queryByRole("button", { name: "搜索与命令" })).toBeNull();
+		act(() => go("/stats"));
 		await settle();
 		fireEvent.click(screen.getByRole("button", { name: "搜索与命令" }));
 		expect(
 			await screen.findByRole("combobox", {}, { timeout: 5000 }),
 		).toBeInTheDocument();
-		expect(where()).toBe("/settings");
+		expect(where()).toBe("/stats");
 	});
 });
 

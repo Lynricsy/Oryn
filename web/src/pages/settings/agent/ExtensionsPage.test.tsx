@@ -229,7 +229,9 @@ describe("ExtensionsPage", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "继续" }));
 		const editor = await screen.findByLabelText("editor:tools/deploy/index.ts");
 		fireEvent.change(editor, { target: { value: "export default {};\n" } });
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(
+			within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }),
+		);
 		await waitFor(() =>
 			expect(home.puts).toEqual([
 				{ path: "tools/deploy/index.ts", body: "export default {};\n" },
@@ -285,7 +287,9 @@ describe("ExtensionsPage", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "继续" }));
 		const editor = await screen.findByLabelText("editor:hooks/post/edit.ts");
 		fireEvent.change(editor, { target: { value: "// hook\n" } });
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(
+			within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }),
+		);
 		await waitFor(() =>
 			expect(home.puts).toEqual([
 				{ path: "hooks/post/edit.ts", body: "// hook\n" },

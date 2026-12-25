@@ -1,4 +1,4 @@
-/** 设置 → 通知与预算 → 预算：行里的当前值、告警开关立即保存、编辑对话框整体 PUT、无效金额不能保存。 */
+/** 设置 → 花费提醒：行里的当前值、告警开关立即保存、编辑对话框整体 PUT、无效金额不能保存。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	fireEvent,
@@ -10,7 +10,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Budget, BudgetStatus } from "../../api/stats-queries";
-import { BudgetGroup } from "./BudgetSettings";
+import BudgetSettings from "./BudgetSettings";
 
 const status: BudgetStatus = {
 	budget: {
@@ -60,7 +60,7 @@ function mount() {
 	render(
 		<MemoryRouter>
 			<QueryClientProvider client={client}>
-				<BudgetGroup />
+				<BudgetSettings />
 			</QueryClientProvider>
 		</MemoryRouter>,
 	);

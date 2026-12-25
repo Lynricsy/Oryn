@@ -30,7 +30,7 @@ const SETTINGS = {
 	secrets: "/settings/secrets",
 	github: "/settings/git",
 	ssh: "/settings/ssh",
-	web: "/settings/assistant",
+	web: "/settings/bots/defaults",
 	mcp: "/settings/mcp",
 	gate: "/settings/assistant-gate",
 } as const;
