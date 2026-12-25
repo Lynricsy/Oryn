@@ -21,6 +21,10 @@ export OMP_NO_WEBP=1 PI_NATIVES_DIR=/tmp/rv/natives-$V
 [ -f $T/ctl/tee ] && { bun $K/tee.ts $T/ctl/stdin-\$\$ | $OB/omp "\$@"; exit \$?; }
 # hold.ts 用：ctl/shim 存在时经 valve.ts 转发，可以按住状态应答
 [ -f $T/ctl/shim ] && exec $(command -v bun) $K/valve.ts $T/ctl $OB/omp "\$@"
+# 进程驱动里每台环境的家目录路径不同（真实容器都是 /home/user/workspace），换环境后会话记的旧目录对不上，Core 会拒绝打开；换成等长的新路径
+d=; w=; p=; for a in "\$@"; do [ "\$p" = --session-dir ] && d=\$a; [ "\$p" = --cwd ] && w=\$a; p=\$a; done
+o=\$(printf %s "\$w" | grep -oE 'orbs/orb-[0-9a-z]+/')
+[ -n "\$o" ] && for s in "\$d"/*.jsonl; do [ -f "\$s" ] && ! head -3 "\$s" | grep -qF "\$o" && sed -i -E "s#orbs/orb-[0-9a-z]+/home#\${o}home#g" "\$s"; done
 exec $OB/omp "\$@"
 A
 chmod +x $T/bin/agent
@@ -35,6 +39,7 @@ orb_defaults: { provider: "local", type: "" }
 coordinator: { model: "fakec/fake-model", omp_path: "$B/omp", dir: "$T/coord", egress_port: $((PORT+301)), verify_omp: false }
 artifacts: { render: { chromium: "/usr/bin/chromium", dir: "$T/render" } }
 Y
+[ -f /tmp/rv/ghfake ] && [ $MODE != oldcp ] && echo 'github: { api_url: "http://127.0.0.1:7630", web_url: "http://127.0.0.1:7630" }' >> $T/orynd.yaml # 仓库自带的假 GitHub，账号是合成的
 printf 'url: "http://localhost:%s"\ntoken_file: "%s/provider.token"\norb_url: "http://localhost:%s"\ndriver: process\n' $PORT $T $((PORT+500)) > $T/provider.yaml
 CLEAN="env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=$T/home LANG=C.UTF-8 OMP_NO_WEBP=1"
 if [ -f $T/orynd.pid ] && kill -0 $(cat $T/orynd.pid) 2>/dev/null; then echo "已经在跑，先 down.sh $N"; exit 1; fi
