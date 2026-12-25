@@ -1,0 +1,8 @@
+m1 stopkey desktop 5 cli btn
+m1 stopkey touch 5 cli btn
+m1 stopkey desktop 5 cli esc
+m1 stopkey desktop 5 page btn
+m1 stopkey touch 5 page btn
+m1 stopkey desktop 5 page esc
+m1 stopkey desktop 5 rpc btn
+m1 stopkey desktop 5 rpc esc
