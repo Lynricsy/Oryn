@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -79,14 +80,18 @@ func (s *Service) checkWatch(ctx context.Context, c toolCtx, scheduleID string) 
 	return watchInfo{}, errf(CodeWatchNotReady, "schedule %s is not linked to an open item of yours; pass item to set_schedule (or item_update addLinks) so the watch has a baseline the owner can see", scheduleID)
 }
 
-// basisRef 是一条主动消息的依据。
+// basisRef 是一条消息的来源或依据；Title 是网页标题，只有 url 带。
 type basisRef struct {
-	Kind string `json:"kind"`
-	Ref  string `json:"ref"`
+	Kind  string `json:"kind"`
+	Ref   string `json:"ref"`
+	Title string `json:"title,omitempty"`
 }
 
-// basisMax 是一条消息至多带几条依据。
-const basisMax = 6
+// basisMax 是一条消息至多带几条依据（与一条研究发现的来源上限相同）；basisTitleMax 是网页标题的字符上限，超出截断。
+const (
+	basisMax      = 10
+	basisTitleMax = 200
+)
 
 var (
 	basisItemRe     = regexp.MustCompile(`^#?\d{1,9}$`)
@@ -95,7 +100,7 @@ var (
 	basisURLRe      = regexp.MustCompile(`^https?://\S+$`)
 )
 
-// cleanBasis 校验并规范化 tell_owner 的 basis（至多 6 条）。只校验格式，不查库。
+// cleanBasis 校验并规范化 tell_owner 的 basis（至多 basisMax 条），同一引用只留第一条。只校验格式，不查库。
 func cleanBasis(in []basisRef) ([]basisRef, error) {
 	if len(in) > basisMax {
 		return nil, errf(CodeInvalid, "basis has %d entries; the limit is %d", len(in), basisMax)
@@ -123,7 +128,14 @@ func cleanBasis(in []basisRef) ([]basisRef, error) {
 		if !ok {
 			return nil, errf(CodeInvalid, "basis[%d].ref %q is not a valid %s reference", i, truncRunes(ref, 100), b.Kind)
 		}
-		out = append(out, basisRef{Kind: b.Kind, Ref: ref})
+		if slices.ContainsFunc(out, func(x basisRef) bool { return x.Kind == b.Kind && x.Ref == ref }) {
+			continue
+		}
+		c := basisRef{Kind: b.Kind, Ref: ref}
+		if b.Kind == "url" {
+			c.Title = truncRunes(strings.Join(strings.Fields(b.Title), " "), basisTitleMax)
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }

@@ -52,9 +52,10 @@ func tellOwnerDef() apigen.OmpFrame {
 		"scheduleId": str("The enabled schedule (sch_…) on this conversation that does the watching."),
 	}, "description": "Required when the message says you are watching something or will tell the owner when it changes: the schedule that will wake you, linked to the item it belongs to."}
 	basis := obj{"type": "array", "maxItems": basisMax, "items": obj{"type": "object", "additionalProperties": false, "required": []string{"kind", "ref"}, "properties": obj{
-		"kind": enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
-		"ref":  str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
-	}}, "description": "What this message rests on, when the owner did not ask for it."}
+		"kind":  enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
+		"ref":   str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
+		"title": str("For a url: the page's title. The owner sees it in the source list."),
+	}}, "description": "What this message rests on: the web pages its facts come from, and the threads, items or schedules it is about. The owner opens them from the message's menu (Message source), so do not list them in text."}
 	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),

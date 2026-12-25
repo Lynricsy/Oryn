@@ -94,16 +94,21 @@ func jsonInt(n int64) string {
 	return string(b)
 }
 
-// M55：basis 规范化（#12 → 12）；超过 6 条、非法 kind、非 http(s) 的 url → invalid_request，不落库。
+// M55：basis 规范化（#12 → 12，网页标题压成一行并截断，同一引用只留第一条）；超过 10 条、非法 kind、非 http(s) 的 url →
+// invalid_request，不落库。
 func TestTellOwnerBasis(t *testing.T) {
 	d := newDeliveryEnv(t)
 	r := d.tell(`{"text":"有冲突","basis":[{"kind":"thread","ref":"T-abc"},{"kind":"item","ref":"#12"},{"kind":"schedule","ref":"sch_01ABC"},`+
-		`{"kind":"finding","ref":"rsr_01XYZ"},{"kind":"url","ref":"https://example.com/a"}]}`, false, "")
+		`{"kind":"finding","ref":"rsr_01XYZ"},{"kind":"url","ref":"https://example.com/a","title":" 海盘兽\n 打法 "},`+
+		`{"kind":"url","ref":"https://example.com/a","title":"重复"},{"kind":"url","ref":"https://example.com/b","title":"`+strings.Repeat("长", basisTitleMax+50)+`"}]}`, false, "")
 	require.False(t, r.IsError, r.Text)
-	assert.Equal(t, []basisRef{{"thread", "T-abc"}, {"item", "12"}, {"schedule", "sch_01ABC"}, {"finding", "rsr_01XYZ"}, {"url", "https://example.com/a"}},
-		r.Details.(map[string]any)["basis"])
-	seven := `{"text":"x","basis":[` + strings.TrimSuffix(strings.Repeat(`{"kind":"item","ref":"1"},`, 7), ",") + `]}`
-	for _, args := range []string{seven, `{"text":"x","basis":[{"kind":"pr","ref":"a/b#1"}]}`, `{"text":"x","basis":[{"kind":"url","ref":"ftp://example.com"}]}`} {
+	got := r.Details.(map[string]any)["basis"].([]basisRef)
+	require.Len(t, got, 6)
+	assert.Equal(t, []basisRef{{Kind: "thread", Ref: "T-abc"}, {Kind: "item", Ref: "12"}, {Kind: "schedule", Ref: "sch_01ABC"},
+		{Kind: "finding", Ref: "rsr_01XYZ"}, {Kind: "url", Ref: "https://example.com/a", Title: "海盘兽 打法"}}, got[:5])
+	assert.Equal(t, strings.Repeat("长", basisTitleMax), got[5].Title)
+	tooMany := `{"text":"x","basis":[` + strings.TrimSuffix(strings.Repeat(`{"kind":"item","ref":"1"},`, basisMax+1), ",") + `]}`
+	for _, args := range []string{tooMany, `{"text":"x","basis":[{"kind":"pr","ref":"a/b#1"}]}`, `{"text":"x","basis":[{"kind":"url","ref":"ftp://example.com"}]}`} {
 		errText(t, d.tell(args, false, ""), CodeInvalid)
 	}
 	rows, err := d.st.Q.ListMainMessagesSince(d.ctx, db.ListMainMessagesSinceParams{ThreadID: d.main.ID})
