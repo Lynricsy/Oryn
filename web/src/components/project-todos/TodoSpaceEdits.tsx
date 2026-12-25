@@ -9,7 +9,8 @@ import {
 	useProjectTodoSpaceEdits,
 } from "../../api/project-todos-queries";
 import { formatDateTime } from "../../lib/format";
-import { Dialog, ErrorText, Spinner } from "../ui/primitives";
+import { Dialog } from "../ui/primitives";
+import { QueryState, Skeleton } from "../ui/QueryState";
 
 export function TodoSpaceEditsDialog({
 	projectId,
@@ -29,19 +30,23 @@ export function TodoSpaceEditsDialog({
 				<p className="m-0 text-muted text-xs leading-normal">
 					{t("projectTodos.spaceEdits.hint")}
 				</p>
-				{q.isPending ? (
-					<Spinner />
-				) : q.isError ? (
-					<ErrorText error={q.error} />
-				) : (
-					<ul className="m-0 flex list-none flex-col gap-4 p-0">
-						{edits.map((e) => (
-							<li key={`${e.at}-${e.action}`} className="flex flex-col gap-1.5">
-								<EditRow edit={e} />
-							</li>
-						))}
-					</ul>
-				)}
+				<QueryState
+					query={q}
+					skeleton={<Skeleton variant="block" height={160} />}
+				>
+					{() => (
+						<ul className="m-0 flex list-none flex-col gap-4 p-0">
+							{edits.map((e) => (
+								<li
+									key={`${e.at}-${e.action}`}
+									className="flex flex-col gap-1.5"
+								>
+									<EditRow edit={e} />
+								</li>
+							))}
+						</ul>
+					)}
+				</QueryState>
 			</div>
 		</Dialog>
 	);

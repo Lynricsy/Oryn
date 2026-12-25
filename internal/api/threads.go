@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -107,8 +106,7 @@ func writeThreadErr(w http.ResponseWriter, err error) {
 		WriteError(w, status, te.Code, te.Message)
 		return
 	}
-	slog.Error("api: 线程请求失败", "err", err)
-	WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+	writeInternalErr(w, "线程请求失败", err)
 }
 
 func (s *Server) threadsSvc(w http.ResponseWriter) (*threads.Service, bool) {

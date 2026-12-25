@@ -31,6 +31,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatUpcoming } from "../../lib/attention";
 import { formatRelative } from "../../lib/format";
@@ -64,11 +65,9 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 				)
 			}
 		>
-			{q.data && <ErrorText error={q.error} />}
+			<LoadError query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<ErrorText error={q.error} />
+				<Skeleton count={4} />
 			) : (
 				p && (
 					<div data-testid="bot-patrol" className="contents">

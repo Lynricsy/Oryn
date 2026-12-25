@@ -48,8 +48,8 @@ import {
 	ErrorText,
 	IconButton,
 	type MenuItem,
-	Spinner,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import {
 	DIFF_SPLIT_MIN_WIDTH,
 	DiffSplitToggle,
@@ -520,6 +520,7 @@ export function FileDiff({
 		context: number;
 	} | null>(null);
 	const [error, setError] = useState<unknown>(null);
+	const [attempt, setAttempt] = useState(0);
 	const lastReq = useRef<{ key: string; n: number } | null>(null);
 	const current = loaded?.key === key ? loaded : null;
 	const shown = useRef(current);
@@ -543,7 +544,7 @@ export function FileDiff({
 	if (ctx.key !== key) setCtx({ key, n: needed });
 	const context = Math.max(ctx.key === key ? ctx.n : 0, needed);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: key 涵盖 target、file 与 source；refresh.n 触发重新拉取
+	// biome-ignore lint/correctness/useExhaustiveDependencies: key 涵盖 target、file 与 source；refresh.n 与 attempt 触发重新拉取
 	useEffect(() => {
 		const last = lastReq.current;
 		const refreshed = last?.key !== key || last.n !== refresh.n;
@@ -590,7 +591,7 @@ export function FileDiff({
 			cancelled = true;
 			ctl.abort();
 		};
-	}, [key, refresh.n, context]);
+	}, [key, refresh.n, context, attempt]);
 
 	const diff = current?.diff ?? null;
 	const diffContext = current?.context ?? context;
@@ -776,6 +777,10 @@ export function FileDiff({
 				<PatchView
 					diff={diff}
 					error={error}
+					onRetry={() => {
+						lastReq.current = null;
+						setAttempt((n) => n + 1);
+					}}
 					scrollRef={scrollRef}
 					marks={marks}
 					scrollTo={scrollTo}
@@ -846,6 +851,7 @@ export interface PatchExpand {
 export function PatchView({
 	diff,
 	error,
+	onRetry,
 	scrollRef,
 	marks,
 	scrollTo,
@@ -855,6 +861,8 @@ export function PatchView({
 }: {
 	diff: GitFileDiff | null;
 	error: unknown;
+	/** 重新读取；不给时只显示原因 */
+	onRetry?(): void;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	/** 加标记的行下标（有待改评论的行） */
 	marks?: ReadonlySet<RowMark>;
@@ -868,11 +876,16 @@ export function PatchView({
 	expand?: PatchExpand;
 }): ReactNode {
 	const { t } = useTranslation();
-	if (error) return <ErrorText error={error} />;
+	if (error)
+		return onRetry ? (
+			<LoadError query={{ error, isFetching: false, refetch: onRetry }} />
+		) : (
+			<ErrorText error={error} />
+		);
 	if (!diff)
 		return (
 			<div className="p-2">
-				<Spinner />
+				<Skeleton variant="text" count={8} />
 			</div>
 		);
 	if (diff.kind === "binary")

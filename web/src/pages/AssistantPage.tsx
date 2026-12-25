@@ -53,8 +53,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
@@ -159,14 +159,10 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 						<Callout tone="err" role="alert" title={t("bots.mainFailed")}>
 							{describeError(failed, t)}
 						</Callout>
-					) : status.isError ? (
-						<Callout tone="err" role="alert">
-							{describeError(status.error, t)}
-						</Callout>
+					) : status.error ? (
+						<LoadError query={status} />
 					) : (
-						<div className="flex justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						<Skeleton variant="rows" count={4} />
 					)}
 				</div>
 			</div>

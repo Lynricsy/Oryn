@@ -145,7 +145,9 @@
 		"save": "Save",
 		"send": "Send",
 		"submit": "Submit",
-		"yes": "Yes"
+		"yes": "Yes",
+		"copyFailedTitle": "Couldn't write to the clipboard. Select the text below and copy it yourself:",
+		"copyText": "Text to copy"
 	},
 	"crash": {
 		"title": "Something went wrong",
@@ -2568,7 +2570,6 @@
 		"back": "Back to all results",
 		"empty": "No matches",
 		"indexing": "Older messages are still being indexed; results may be incomplete",
-		"searchFailed": "Conversation search failed: {{error}}",
 		"archived": "Archived",
 		"forks_one": "{{count}} more fork",
 		"forks_other": "{{count}} more forks",
@@ -2737,12 +2738,12 @@
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
-		"orb_unavailable": "The orb is unavailable",
-		"disconnected": "Not connected to the server",
-		"timeout": "Request timed out",
+		"orb_unavailable": "The environment can't be reached right now. Try again in a moment",
+		"disconnected": "Not connected to the server. Try again once the connection is back",
+		"timeout": "The request timed out. Try again in a moment",
 		"invalid_frame": "The server rejected that response — the request has been restored",
-		"orbd_bad_response": "The orb returned an invalid response",
-		"orbd_timeout": "The orb didn't respond in time",
+		"orbd_bad_response": "The environment sent an invalid response. Try again in a moment",
+		"orbd_timeout": "The environment took too long to respond. Try again in a moment",
 		"profile_not_found": "This browser profile no longer exists — it may have been deleted. Pick another one.",
 		"profile_in_use": "This browser profile is being used by another thread.",
 		"profile_name_taken": "A profile with this name already exists. Choose another name.",
@@ -2812,7 +2813,30 @@
 		"question_withdrawn": "The coordinator withdrew this question",
 		"question_expired": "This question has expired",
 		"question_closed": "This question was closed when its conversation was archived",
-		"secrets_unreadable": "Your saved secrets can't be read right now, so the content can't be checked and nothing was published. Try again once it's fixed; what you entered is kept. Reason: {{reason}}"
+		"secrets_unreadable": "Your saved secrets can't be read right now, so the content can't be checked and nothing was published. Try again once it's fixed; what you entered is kept. Reason: {{reason}}",
+		"failure": {
+			"offline": "Can't reach the server. Check your connection and try again",
+			"timeout": "The server took too long to respond. Try again in a moment",
+			"busy": "The server is busy right now. Try again in a moment",
+			"storageFull": "The server's disk is full, so nothing can be saved. Free up space on the server, then try again",
+			"orbCreate": "Couldn't create the environment. Check that the chosen size still exists and its provider is online",
+			"server": "The server ran into an error. Try again in a moment; if it keeps happening, check the orynd log",
+			"unauthorized": "Your session has expired. Sign in again",
+			"forbidden": "You don't have permission to do this",
+			"notFound": "This no longer exists. It may have been deleted",
+			"conflict": "This conflicts with the current state. Refresh and try again",
+			"tooLarge": "This is too large for the server to accept",
+			"rateLimited": "Too many requests. Try again in a moment",
+			"rejected": "The server didn't accept this request. Check what you entered",
+			"unknown": "That didn't go through. Try again"
+		},
+		"withDetail": "{{text}} (details: {{detail}})",
+		"orb_not_ready": "The environment isn't ready yet. Try again in a moment",
+		"orbd_unreachable": "Can't reach the environment. Try again in a moment",
+		"no_orb": "This thread has no environment available right now",
+		"agent_unavailable": "The agent isn't running. Wake the environment, then try again",
+		"archived": "This thread is archived. Unarchive it first",
+		"space_not_found": "This Space no longer exists. It may have been deleted"
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -4823,7 +4847,6 @@
 		"revoke": "Revoke consent",
 		"revokeTitle": "Revoke consent to AI data sharing?",
 		"revokeBody": "The app asks again right away and can't be used without consent; consent to assistant web access is revoked too. AI services you configured keep working on your server and in other clients. To stop sending data to a service, remove it from your server's configuration.",
-		"retry": "Retry",
 		"pushTitle": "Push notifications",
 		"pushBody": "After pairing, the mobile app registers this device with Oryn's push gateway (push.oryn.best). The gateway stores only an encrypted device push token and relays end-to-end encrypted notifications it cannot read. You can turn push off in Settings → Notifications.",
 		"policyTitle": "Privacy policy"
@@ -6297,7 +6320,11 @@
 			"empty": "No secrets yet.",
 			"remove": "Remove {{name}}",
 			"applyHint": "Changes apply after a restart or the next deploy.",
-			"restartNow": "Restart now"
+			"restartNow": "Restart now",
+			"deleteTitle": "Delete the secret {{name}} from {{app}}?",
+			"deleteBody": "The value is hidden, so it can't be recovered once deleted. {{app}} stops seeing it after its next restart.",
+			"deleted": "Deleted {{name}}",
+			"undo": "Undo"
 		},
 		"picker": {
 			"label": "Boxes",
@@ -6322,8 +6349,6 @@
 			"hint": "These pages can read project files or ask your model questions. After you revoke, the page asks again the next time it needs it.",
 			"empty": "No artifact has been authorized yet",
 			"emptyHint": "The first time an artifact page wants to read project files or ask your model a question, it asks for your permission. Pages you allow are listed here.",
-			"failed": "Couldn’t load the authorizations",
-			"retry": "Retry",
 			"noProject": "No project",
 			"grantedAt": "Allowed {{when}}",
 			"revoke": "Revoke",
@@ -6483,7 +6508,6 @@
 			"imported": "Imported",
 			"deletedThread": "Deleted threads",
 			"unknownThread": "Thread",
-			"failed": "Couldn't load artifacts",
 			"empty": "No artifacts yet",
 			"emptyHint": "Ask an agent for a document, slides, a web page or a canvas. Finished work shows up here.",
 			"seedTile": "Ask an agent: {{kind}}",
@@ -7961,7 +7985,6 @@
 			"shareLoad": "load this share",
 			"pushEnable": "turn on push",
 			"pushDisable": "turn off push",
-			"pushList": "load subscribed browsers",
 			"pushRemove": "remove the subscription",
 			"channelSave": "save the channel",
 			"channelTest": "send the test message",
@@ -8121,7 +8144,8 @@
 				"reason": "Connection failed.",
 				"hint": "Click Retry; if it keeps failing, change server."
 			}
-		}
+		},
+		"copyFailed": "Couldn't copy the pairing code. Type the code above into the browser."
 	},
 	"quick": {
 		"placeholder": "Ask{{who}}anything…",
@@ -11862,7 +11886,6 @@
 		"save": "Save",
 		"saveFailed": "Couldn't save",
 		"notFound": "Room not found",
-		"loadFailed": "Couldn't open the room",
 		"memberCount": "{{n}} members",
 		"members": "Members",
 		"membersAndSettings": "Members and settings",
@@ -11951,7 +11974,6 @@
 			"restoreFailed": "Couldn't restore",
 			"restoreConflict": "The whiteboard just changed and the list was refreshed. Check which version to restore.",
 			"versionsEmpty": "No versions yet",
-			"loadFailed": "Couldn't load the whiteboard",
 			"blank": "(blank)",
 			"showText": "Show v{{n}}",
 			"hideText": "Hide v{{n}}",
@@ -12222,7 +12244,6 @@
 			"space": "Space"
 		},
 		"loading": "Loading recent conversations…",
-		"retry": "Retry",
 		"importing": "Importing…",
 		"importingPercent": "Importing {{percent}}%",
 		"importFailed_one": "{{count}} file was not imported: {{names}}",
@@ -12517,6 +12538,13 @@
 		"deleteConfirm": "Delete the previous environment?",
 		"deleteBody": "Its files are deleted with it and cannot be recovered.",
 		"deleteBodyMissing": "This environment can't be found right now, so there is no way to tell what it still holds. Once deleted, its files can't be recovered even if it turns up later."
+	},
+	"loadState": {
+		"loading": "Loading…",
+		"failed": "Couldn't load this",
+		"stale": "Couldn't refresh. Showing what was loaded last",
+		"retry": "Retry",
+		"more": "Couldn't load more"
 	},
 	"keptCode": {
 		"row": "Unpushed code",

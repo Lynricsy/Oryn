@@ -19,6 +19,7 @@ import {
 	GroupIcon,
 	LIST_ROW,
 	PANE_SCROLL,
+	PaneLoadError,
 	useActiveThreads,
 	useNow,
 } from "./pane-parts";
@@ -75,6 +76,7 @@ export const ProjectsPane = memo(function ProjectsPane({
 						}}
 					/>
 				</div>
+				<PaneLoadError query={projects} />
 				{list.map((p) => {
 					const a = activity.get(p.id);
 					return (

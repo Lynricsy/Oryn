@@ -142,10 +142,32 @@ describe("收件箱页", () => {
 		expect(localStorage.getItem("oryn.inbox.groupBy")).toBe("project");
 	});
 
-	it("索引变化实时反映；没有条目时是空状态", () => {
+	it("等你处理的清单没读到：不说「没有」，说没读到并能重试", async () => {
+		const ok = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", (req: Request) =>
+			down && req.url.includes("/api/v1/assistant/attention")
+				? Promise.resolve(
+						Response.json({ code: "internal", message: "x" }, { status: 500 }),
+					)
+				: ok(req),
+		);
+		indexStore.getState().setAll([], 1);
+		mount();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"没能读取这部分内容",
+		);
+		expect(screen.queryByTestId("inbox-empty")).toBeNull();
+		down = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("索引变化实时反映；没有条目时是空状态", async () => {
 		indexStore.getState().setAll([th("quiet")], 1);
 		mount();
-		expect(screen.getByTestId("inbox-empty")).toHaveTextContent(
+		expect(await screen.findByTestId("inbox-empty")).toHaveTextContent(
 			"没有需要你处理的",
 		);
 		act(() =>

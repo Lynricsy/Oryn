@@ -10,7 +10,11 @@
  */
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useOmpConfig } from "../../api/agent-config-queries";
+import {
+	OMP_CONFIG_PATH,
+	useAgentText,
+	useOmpConfig,
+} from "../../api/agent-config-queries";
 import { ApplyStatusBanner } from "../../components/settings/ApplyStatusBanner";
 import { AgentErrorText } from "../../components/settings/agent-config-ui";
 import ComposerPhrasesSettings from "../../components/settings/ComposerPhrasesSettings";
@@ -19,13 +23,13 @@ import { Callout } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
 	Button,
-	ErrorText,
 	IconButton,
 	Kbd,
 	Select,
 	Spinner,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import {
 	ACTIONS,
@@ -72,6 +76,7 @@ function ComposerGroup(): ReactNode {
 	const send = useSendKey();
 	const mac = isApplePlatform();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const settings = useMemo(
 		() => composerPredictionSettings(config.doc),
 		[config.doc],
@@ -155,7 +160,7 @@ function ComposerGroup(): ReactNode {
 					})}
 				</Callout>
 			)}
-			<ErrorText error={config.error} />
+			<LoadError query={configFile} />
 			<AgentErrorText error={config.mutateError} />
 			<ApplyStatusBanner />
 		</Group>

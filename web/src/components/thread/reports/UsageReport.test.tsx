@@ -207,7 +207,7 @@ describe("UsageReport", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "使用一次" }));
 		fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
 		expect((await screen.findByRole("alert")).textContent).toBe(
-			"使用重置额度失败：network down",
+			"使用重置额度失败：操作没有完成，请重试（原始信息：network down）",
 		);
 	});
 });
