@@ -471,7 +471,12 @@ function markAskEnded(
 		if (result?.toolName !== "ask" || result.isError !== true) continue;
 		const details = isRecord(result.details) ? result.details : {};
 		if (details.orynAskEnded !== undefined) continue;
-		const by = parseOrynMessage(userText(message)) ? "message" : "owner";
+		const text = userText(message);
+		// 「[Oryn] …」是系统通知（换配置、浏览器授权等），没有来源头行
+		const by =
+			text.startsWith("[Oryn] ") || parseOrynMessage(text)
+				? "message"
+				: "owner";
 		results.set(id, { ...result, details: { ...details, orynAskEnded: by } });
 	}
 }

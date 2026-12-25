@@ -54,4 +54,15 @@ func TestRealOmpAutoSteerWaitsForAsk(t *testing.T) {
 	close(r.llm.gate(second))
 	r.idle()
 	assert.Equal(t, 1, seen(second), "只交给模型一次")
+
+	// 回合停下时还排着的插话照旧接着处理，不会一直等到主人下次发话
+	third := r.owner()
+	r.running(third)
+	fourth := r.auto(true)
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, r.srv.Threads.Abort(context.Background(), r.id))
+	r.running(fourth)
+	close(r.llm.gate(fourth))
+	r.idle()
+	assert.Equal(t, 1, seen(fourth))
 }

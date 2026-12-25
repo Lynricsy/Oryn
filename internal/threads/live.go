@@ -36,6 +36,7 @@ const askTool = "ask"
 type toolSlot struct {
 	seq    int // 首次出现的顺序，快照按此排序
 	name   string
+	at     time.Time // 开始执行的时刻
 	start  json.RawMessage
 	update json.RawMessage
 	stream json.RawMessage
@@ -96,7 +97,9 @@ type Live struct {
 	doneTools map[string]struct{}
 	doneOrder []string
 	// asks 是最近一条 assistant 消息里还没答完的提问（ask 调用的 id）：从消息写完起算，不等它开始执行（见 CutInSafe）。
-	asks      map[string]struct{}
+	asks map[string]struct{}
+	// batch 是写完的 assistant 消息数：每条消息的工具调用是一批。
+	batch     int
 	subagents map[string]*subSlot // 子 agent id → 最新帧
 	// roster 是尚未结束的子 agent（侧栏的 Thread.subagents，见 subagents.go）。与 subagents 不同，父 task 调用的结果
 	// 入库时不清：后台派发的调用立即返回，子 agent 却还在跑；终态的 lifecycle 帧才移出。
@@ -287,7 +290,7 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 			if _, done := l.doneTools[h.ToolCallID]; done {
 				break
 			}
-			t = &toolSlot{seq: l.seq, name: h.ToolName}
+			t = &toolSlot{seq: l.seq, name: h.ToolName, at: time.Now()}
 			l.tools[h.ToolCallID] = t
 		}
 		switch h.Type {
@@ -457,6 +460,7 @@ func (l *Live) noteAsks(frame json.RawMessage) {
 		return
 	}
 	l.asks = nil
+	l.batch++
 	for _, c := range f.Message.Content {
 		if c.Type == "toolCall" && c.Name == askTool {
 			if l.asks == nil {
@@ -467,15 +471,19 @@ func (l *Live) noteAsks(frame json.RawMessage) {
 	}
 }
 
+// cutInSettle 是一个工具跑了多久才算「还会再跑一会儿」。插话写到 Core 要时间，转眼就结束的工具赶不上：等插话到了，模型
+// 已经在写下一条回复，那条回复提问就会被取消。
+const cutInSettle = 300 * time.Millisecond
+
 // CutInSafe 报告自动消息现在插话会不会打断 agent 的提问。Core 收到插话时，正在问的、以及这条插话被读到之前才问出的
-// 提问都会被取消；插话只在一批工具调用结束时才被读到。所以只有这一批正在执行、且里面没有没答完的提问时才安全：
-// 模型还在写回复时，下一步可能就是提问。
-func (l *Live) CutInSafe() bool {
+// 提问都会被取消；插话只在一批工具调用结束时才被读到。所以只有这一批里没有没答完的提问、又有工具已经跑了一会儿时才
+// 安全：模型还在写回复时，下一步可能就是提问。
+func (l *Live) CutInSafe(now time.Time) bool {
 	if len(l.asks) > 0 {
 		return false
 	}
 	for _, t := range l.tools {
-		if t.end == nil && t.name != askTool {
+		if t.end == nil && t.name != askTool && now.Sub(t.at) >= cutInSettle {
 			return true
 		}
 	}

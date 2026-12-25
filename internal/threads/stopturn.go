@@ -108,7 +108,6 @@ func (t *thread) stopOfLocked(status string) Stopper {
 func resetSegmentLocked(t *thread) {
 	t.autoActive, t.segMsgs = false, false
 	t.turnKey, t.stops, t.releaseQueue = 0, nil, false
-	t.cutIns = nil
 }
 
 // noteTurnKeyLocked 记下工作线程当前回合的标识：最近一条 user / custom 输入的时间戳（每条输入各不相同）。oryn-orb.ts 的

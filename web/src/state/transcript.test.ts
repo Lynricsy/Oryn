@@ -1199,6 +1199,9 @@ describe("被消息结束的提问", () => {
 
 	it("按紧跟着的消息分清是主人回答的，还是别的线程发来的", () => {
 		expect(ended("用甲方案")).toEqual({ orynAskEnded: "owner" });
+		expect(ended("[Oryn] 环境配置已更换。")).toEqual({
+			orynAskEnded: "message",
+		});
 		expect(
 			ended(
 				'[Oryn message from thread "接口" (T-1) — sent by an agent, not typed by the owner]\n改名了',

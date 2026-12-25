@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,9 +14,20 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
-// runTool 让 agent 正在执行一个普通工具：这时的自动插话不会打断提问，直接写成 steer。
+// runTool 让 agent 正在执行一个已经跑了一会儿的普通工具：这时的自动插话不会打断提问，直接写成 steer。
 func runTool(f *fixture, th *thread) {
 	f.frame(th, `{"type":"tool_execution_start","toolCallId":"run_1","toolName":"bash","args":{}}`)
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	th.live.batch++
+	th.live.ageTools()
+}
+
+// ageTools 让正在执行的工具都已经跑了一会儿。
+func (l *Live) ageTools() {
+	for _, t := range l.tools {
+		t.at = t.at.Add(-cutInSettle)
+	}
 }
 
 // calls 让 agent 写完一条带这些工具调用（"id:名字"）的回复。
@@ -58,13 +70,55 @@ func TestAutoSteerNeverInterruptsAsk(t *testing.T) {
 		assert.Empty(t, sentLike(a, promote), "提问挂着时不插话")
 		f.tool(th, "end", "a1:ask")
 		assert.Empty(t, sentLike(a, promote), "模型在写下一条回复，可能又是提问")
-		f.calls(th, "b1:bash")
-		f.tool(th, "start", "b1:bash")
-		got := sentLike(a, promote)
+		f.calls(th, "b1:read")
+		f.tool(th, "start", "b1:read")
+		f.tool(th, "end", "b1:read")
+		f.calls(th, "b2:bash")
+		f.tool(th, "start", "b2:bash")
+		assert.Empty(t, sentLike(a, promote), "转眼就结束的工具赶不上，刚开始的不知道跑多久")
+		var got []string
+		require.Eventually(t, func() bool { got = append(got, sentLike(a, promote)...); return len(got) > 0 }, 5*time.Second, 10*time.Millisecond)
+		assert.Contains(t, got[0], "换个方向")
+	})
+	t.Run("控制面重启后续投的形式", func(t *testing.T) {
+		f, th, a := setup(t)
+		_, err := f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"换个方向","streamingBehavior":"steer"}`), nil, originAuto, "")
+		require.NoError(t, err)
+		assert.Len(t, sentLike(a, `"streamingBehavior":"followUp"`), 1)
+	})
+	t.Run("一批只给一条", func(t *testing.T) {
+		f, th, a := setup(t)
+		deliverTagged(t, f, th, a, steer)
+		deliverTagged(t, f, th, a, AutoMessage{Text: "再加一条", Steer: true})
+		f.frame(th, `{"type":"queue_update","steering":[],"followUp":[{"id":"q1","text":"换个方向"},{"id":"q2","text":"再加一条"}]}`)
+		run := func(call string) []string {
+			f.calls(th, call)
+			f.tool(th, "start", call)
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			th.live.ageTools()
+			f.s.cutInLocked(th)
+			f.s.cutInLocked(th)
+			return sentLike(a, promote)
+		}
+		got := run("b1:bash")
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0], "换个方向")
-		f.tool(th, "start", "b2:read")
-		assert.Empty(t, sentLike(a, promote), "只提一次")
+		f.tool(th, "end", "b1:bash")
+		f.frame(th, `{"type":"queue_update","steering":[],"followUp":[{"id":"q2","text":"再加一条"}]}`)
+		got = run("b2:bash")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "再加一条")
+	})
+	t.Run("主人停下回合，排着的照旧接着处理", func(t *testing.T) {
+		f, th, a := setup(t)
+		deliverTagged(t, f, th, a, steer)
+		f.frame(th, queued)
+		require.NoError(t, f.s.Abort(f.ctx, th.id))
+		stop := sentLike(a, `"type":"abort"`)
+		require.Len(t, stop, 1)
+		f.respond(th, stop[0], true, "")
+		assert.Len(t, sentLike(a, promote), 1)
 	})
 	t.Run("同一批里先跑别的工具", func(t *testing.T) {
 		f, th, a := setup(t)
@@ -76,8 +130,7 @@ func TestAutoSteerNeverInterruptsAsk(t *testing.T) {
 	})
 	t.Run("只在跑别的工具", func(t *testing.T) {
 		f, th, a := setup(t)
-		f.calls(th, "b1:bash")
-		f.tool(th, "start", "b1:bash")
+		runTool(f, th)
 		assert.Contains(t, deliverTagged(t, f, th, a, steer), `"type":"steer"`)
 	})
 	t.Run("主人自己的插话照常打断", func(t *testing.T) {
