@@ -926,7 +926,10 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node) && !onToastClose(e.target))
+			if (
+				!wrapRef.current?.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
 				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);

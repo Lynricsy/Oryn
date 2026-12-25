@@ -18,14 +18,7 @@ export function ToastLayer({
 	children: ReactNode;
 }): ReactNode {
 	return createPortal(
-		// biome-ignore lint/a11y/noStaticElementInteractions: 只拦下事件，不是可操作的元素
-		<div
-			id={id}
-			{...{ [OVER_MODAL]: "" }}
-			className={className}
-			// 点提示不算点菜单外面：开着的菜单、下拉不跟着关（它们在 document 上听按下）
-			onMouseDown={(e) => e.stopPropagation()}
-		>
+		<div id={id} {...{ [OVER_MODAL]: "" }} className={className}>
 			{children}
 		</div>,
 		document.body,

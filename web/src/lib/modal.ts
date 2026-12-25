@@ -16,7 +16,9 @@ export const OVER_MODAL = "data-over-modal";
 export const TOAST_CLOSE = "data-toast-close";
 
 export function onToastClose(target: EventTarget | null): boolean {
-	return target instanceof Element && target.closest(`[${TOAST_CLOSE}]`) !== null;
+	return (
+		target instanceof Element && target.closest(`[${TOAST_CLOSE}]`) !== null
+	);
 }
 /** 由本模块设上 `aria-owns` 的模态 */
 let owner: Element | null = null;
