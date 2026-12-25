@@ -1,0 +1,40 @@
+m1 typeon desktop 5 fixed busy enter same
+m1 typeon desktop 5 fixed idle enter same
+m1 typeon touch 3 fixed busy enter same
+m1 typeon touch 3 fixed idle enter same
+m1 typeon desktop 5 fixed park
+m1 typeon touch 3 fixed park
+m1 typeon desktop 3 fixed busy queue
+m1 typeon desktop 3 fixed busy abort
+m1 typeon desktop 3 fixed busy enter paste
+m1 typeon desktop 3 fixed busy enter retype
+m1 typeon desktop 3 fixed busy enter image
+m1 typeon desktop 3 fixed busy enter ref
+m1 typeon desktop 3 fixed busy enter type fail
+m1 typeon desktop 3 fixed busy enter type hang
+m1 typeon desktop 15 human park
+m1 typeon desktop 10 fixed busy
+m1 typeon touch 5 fixed busy
+m1 typeon desktop 5 fixed park
+m1 typeon touch 3 fixed park
+m1 typeon desktop 3 fixed idle
+m1 typeon desktop 3 fixed busy queue
+m1 typeon desktop 3 fixed busy abort
+m1 typeon desktop 3 fixed busy enter paste
+m1 typeon desktop 3 fixed busy enter retype
+m1 typeon desktop 3 fixed busy enter image
+m1 typeon desktop 3 fixed busy enter ref
+m1 typeon desktop 3 fixed busy enter type fail
+m1 typeon desktop 3 fixed busy enter type hang
+m1 typemore desktop 5 quick 1000
+m1 typemore desktop 5 idle 300
+m1 typemore desktop 5 idle 1500
+m1 typemore touch 3 idle 300
+m1 typemore touch 3 idle 1500
+m1 typemore desktop 20 idle human
+m1 typemore desktop 5 ime 1500 idle
+m1 typemore desktop 5 ime 0 busy
+m1 typeon desktop 30 human busy
+m1 typeon touch 15 human busy
+m1 typeon desktop 15 human park
+m1 typeon desktop 10 human idle
