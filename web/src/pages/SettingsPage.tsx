@@ -144,7 +144,11 @@ export function SettingsPage({
 						<SettingsNav variant="rail" />
 					</div>
 				)}
-				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-safe sm:px-6">
+				{/* 换页、换标签从头看起：key 换了滚动位置跟着归零 */}
+				<div
+					key={location.pathname + tab}
+					className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-safe sm:px-6"
+				>
 					<div
 						ref={contentRef}
 						className="mx-auto flex max-w-3xl flex-col gap-7 pb-10"

@@ -2891,6 +2891,7 @@
 		"search": "搜索设置",
 		"noMatch": "没有匹配的设置",
 		"back": "返回设置",
+		"backToMore": "返回「更多」",
 		"research": {
 			"menu": "后台研究的更多操作",
 			"title": "后台研究",
@@ -3558,12 +3559,12 @@
 				"next": "在「连接」卡里打开总开关后重试。"
 			},
 			"owner_memory_disabled": {
-				"why": "助手记忆是关闭的，或上面的工程记忆不可用。",
+				"why": "助手记忆是关闭的，或项目记忆不可用。",
 				"next": "在「助手记忆 › 设置」里打开开关后重试。"
 			},
 			"memory_upstream": {
 				"why": "Hindsight 没有正常响应。",
-				"next": "在上面的「状态」卡确认 Hindsight 正常后重试；一直失败请查看 docker compose logs hindsight。"
+				"next": "在「设置 → 项目记忆」的「状态」卡确认 Hindsight 正常后重试；一直失败请查看 docker compose logs hindsight。"
 			},
 			"not_pending": {
 				"why": "这条记忆已经生效，不需要再批准。",
@@ -3912,7 +3913,7 @@
 			"state": {
 				"unavailable": {
 					"label": "不可用",
-					"action": "上面的工程记忆未启用或未配置，助手记忆不运行。"
+					"action": "项目记忆未启用或未配置，助手记忆不运行。"
 				},
 				"disabled": {
 					"label": "已关闭",
@@ -3924,7 +3925,7 @@
 				},
 				"error": {
 					"label": "出错",
-					"action": "读不到 bank oryn-owner：先在上面的「状态」卡确认 Hindsight 正常，再点右上角重新检查。"
+					"action": "读不到 bank oryn-owner：先在「设置 → 项目记忆」的「状态」卡确认 Hindsight 正常，再点右上角重新检查。"
 				}
 			},
 			"status": {
@@ -7766,7 +7767,7 @@
 			"title": "预算",
 			"viewUsage": "查看用量",
 			"enabled": "预算告警",
-			"enabledHint": "超过预警线或上限时发一条预算事件：通知中心、推送，以及上面勾选了「预算告警」的渠道。",
+			"enabledHint": "超过预警线或上限时发一条预算事件：通知中心、推送，以及在「通知」里勾选了「预算告警」的渠道。",
 			"limit": {
 				"day": "日上限",
 				"month": "月上限",

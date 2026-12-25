@@ -2891,6 +2891,7 @@
 		"search": "Search settings",
 		"noMatch": "No matching settings",
 		"back": "Back to settings",
+		"backToMore": "Back to More",
 		"research": {
 			"menu": "More research actions",
 			"title": "Background research",
@@ -3558,12 +3559,12 @@
 				"next": "Turn it on in the Connection card and retry."
 			},
 			"owner_memory_disabled": {
-				"why": "Assistant memory is off, or the engineering memory above isn't available.",
+				"why": "Assistant memory is off, or project memory isn't available.",
 				"next": "Turn it on under Assistant memory › Settings and retry."
 			},
 			"memory_upstream": {
 				"why": "Hindsight didn't respond normally.",
-				"next": "Check that Hindsight is healthy in the Status card above and retry; if it keeps failing, check docker compose logs hindsight."
+				"next": "Check that Hindsight is healthy in the Status card under Settings → Project memory and retry; if it keeps failing, check docker compose logs hindsight."
 			},
 			"not_pending": {
 				"why": "This memory is already active and doesn't need approval.",
@@ -3912,7 +3913,7 @@
 			"state": {
 				"unavailable": {
 					"label": "Unavailable",
-					"action": "The engineering memory above isn't enabled or configured, so assistant memory isn't running."
+					"action": "Project memory isn't enabled or configured, so assistant memory isn't running."
 				},
 				"disabled": {
 					"label": "Off",
@@ -3924,7 +3925,7 @@
 				},
 				"error": {
 					"label": "Error",
-					"action": "Couldn't read bank oryn-owner: check Hindsight in the Status card above, then recheck here."
+					"action": "Couldn't read bank oryn-owner: check Hindsight in the Status card under Settings → Project memory, then recheck here."
 				}
 			},
 			"status": {
@@ -7766,7 +7767,7 @@
 			"title": "Budget",
 			"viewUsage": "View usage",
 			"enabled": "Budget alerts",
-			"enabledHint": "Crossing the warning line or a limit sends a budget event: notification center, push, and channels with “Budget alert” checked above.",
+			"enabledHint": "Crossing the warning line or a limit sends a budget event: notification center, push, and channels with “Budget alert” checked under Notifications.",
 			"limit": {
 				"day": "Daily limit",
 				"month": "Monthly limit",

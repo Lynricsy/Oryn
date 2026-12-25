@@ -90,6 +90,7 @@ export const MorePane = memo(function MorePane({
 				{connection}
 				<button
 					type="button"
+					aria-label={t("settings.backToMore")}
 					onClick={() => setListAt(pathname)}
 					className="tap mb-1.5 inline-flex h-7 items-center gap-1 rounded-sm pr-2 pl-1 text-muted text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 				>

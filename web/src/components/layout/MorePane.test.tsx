@@ -104,7 +104,7 @@ describe("MorePane", () => {
 			screen.getByRole("link", { name: "密钥与环境变量", current: "page" });
 		expect(current()).toBeInTheDocument();
 
-		fireEvent.click(screen.getByRole("button", { name: "更多" }));
+		fireEvent.click(screen.getByRole("button", { name: "返回「更多」" }));
 		const entry = (key: string) =>
 			entryLinks().find((a) => a.dataset.moreEntry === key) as HTMLElement;
 		expect(entry("settings")).toHaveAttribute("aria-current", "page");
@@ -112,7 +112,7 @@ describe("MorePane", () => {
 		expect(current()).toBeInTheDocument();
 		expect(screen.getByTestId("where")).toHaveTextContent("/settings/secrets");
 
-		fireEvent.click(screen.getByRole("button", { name: "更多" }));
+		fireEvent.click(screen.getByRole("button", { name: "返回「更多」" }));
 		fireEvent.click(entry("boxes"));
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes");
 		expect(entry("boxes")).toHaveAttribute("aria-current", "page");
