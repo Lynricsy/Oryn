@@ -53,9 +53,6 @@ var (
 	errQuota    = errors.New("keep: kept content reached its share of the data disk")
 )
 
-// noRoom 报告 err 说明这一份放不下：更小的也许还放得下，不必就此停下。
-func noRoom(err error) bool { return errors.Is(err, errDiskFull) || errors.Is(err, errQuota) }
-
 // Orbs 是 orb 本机 API 的调用口（*orbs.Service 实现）。
 type Orbs interface {
 	KeepCall(ctx context.Context, orbID, path string, header http.Header) (*http.Response, error)
