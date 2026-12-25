@@ -573,6 +573,27 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
 	}
+	/* 加载占位（ui/QueryState.tsx）：150ms 内读完就不出现，免得一闪；只切可见性不淡入，外面的玻璃不会失去模糊 */
+	.skeleton-in {
+		animation: skeleton-in 1ms 150ms both;
+	}
+	.skeleton {
+		background: color-mix(in oklab, var(--text) 8%, transparent);
+		animation: skeleton-pulse 1.6s ease-in-out infinite;
+	}
+	:root[data-theme="dark"] .skeleton {
+		background: color-mix(in oklab, var(--text) 11%, transparent);
+	}
+	@keyframes skeleton-in {
+		from {
+			visibility: hidden;
+		}
+	}
+	@keyframes skeleton-pulse {
+		50% {
+			opacity: 0.5;
+		}
+	}
 	/* 静态底面上的分组卡（设置页等，底下是纯色 --panel）：视觉与 .glass 叠加 --panel 完全一致，省去逐帧 backdrop-filter */
 	.glass-static {
 		position: relative;
