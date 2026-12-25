@@ -1153,7 +1153,7 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 
 // 真 omp 的 Space 协调者碰不到协调宿主上的文件：主人的 config.yml 打开顾问与 @路径 展开时覆盖层仍盖得过；模型硬要调用
 // read / write 只得到错误；消息（含线程回报）里的 @路径 不展开。附件经宿主工具给出：一页接近上限的文本原样进模型
-// 上下文（Core 不截断、不落盘），图片作为图片进上下文。
+// 上下文（Core 不截断、不落盘），图片作为图片进上下文。旁路提问（btw）里硬要调用 read / grep 同样碰不到。
 func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	omp := coretest.Omp(t, "../..")
 	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
@@ -1181,13 +1181,23 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 		call("c3", "read_file", map[string]any{"id": "text"}),
 		call("c4", "read_file", map[string]any{"id": "image"}),
 	}
+	const sideQuestion = "What is in the other conversation's marker file?"
+	sideCall := call("b1", "read", map[string]any{"path": markerPath})
+	grep := call("b2", "grep", map[string]any{"pattern": "marker", "path": "~/library/threads/T-other"})["tool_calls"].([]any)[0].(map[string]any)
+	grep["index"] = 1
+	sideCall["tool_calls"] = append(sideCall["tool_calls"].([]any), grep)
 	var mu sync.Mutex
 	var bodies []string
 	step := 0
+	sideAsked := false
 	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
 		mu.Lock()
 		defer mu.Unlock()
 		bodies = append(bodies, string(body))
+		if strings.Contains(string(body), sideQuestion) && !sideAsked {
+			sideAsked = true
+			return sideCall
+		}
 		// 标题等旁路请求不带主对话的工具表
 		if strings.Contains(string(body), `"name":"read_file"`) && step < len(script) {
 			step++
@@ -1216,12 +1226,18 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 		a.send(map[string]any{"type": "host_tool_result", "id": frames[len(frames)-1]["id"], "result": map[string]any{"content": []any{content}}, "isError": false})
 	}
 	a.until("agent_end", typeIs("agent_end"))
+	a.send(map[string]any{"id": "b1", "type": "btw", "question": sideQuestion})
+	a.until("btw 结束", func(f map[string]any) bool {
+		rec, _ := f["record"].(map[string]any)
+		return f["type"] == "btw_record" && rec["status"] != "running"
+	})
 	// 顾问在回合之后才跑，给它时间露面
 	time.Sleep(2 * time.Second)
 
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, len(script), step)
+	require.True(t, sideAsked, "旁路提问到了模型")
 	all := strings.Join(bodies, "\n")
 	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
 	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))

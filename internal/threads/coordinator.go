@@ -809,17 +809,24 @@ var coordinatorCommands = map[string]bool{
 	"compact": true, "cancel_pending_cold_compaction": true, "clear_context": true, "retry": true, "set_session_name": true,
 }
 
+// spaceCommands 是只有 Space 协调者另外放行的旁路提问。Core 的旁路提问自带读文件的工具，靠会话限定的工具名单收掉
+// （Oryn Core #21，见 docs/plan-m56.md「协调宿主上的文件」）；全局助手与研究员没有核对过，不放行。
+// btw_aside 会让模型自己把话送进主对话，也不放行。
+var spaceCommands = map[string]bool{
+	"btw": true, "btw_cancel": true, "btw_inject": true, "btw_steer": true,
+}
+
 // coordinatorDeniedQueries 是协调线程不放行的只读查询（会读宿主上的 git / ssh 状态）。
 var coordinatorDeniedQueries = map[string]bool{
 	"get_git_changes": true, "get_git_diff": true, "get_git_status": true, "get_ssh_hosts": true,
 }
 
-// coordinatorAllowed 报告协调线程是否接受客户端的 cmd。
-func coordinatorAllowed(cmdType string) bool {
+// coordinatorAllowed 报告 kind 这种协调线程是否接受客户端的 cmd。
+func coordinatorAllowed(kind, cmdType string) bool {
 	if strings.HasPrefix(cmdType, "get_") {
 		return !coordinatorDeniedQueries[cmdType]
 	}
-	return coordinatorCommands[cmdType]
+	return coordinatorCommands[cmdType] || kind == KindSpace && spaceCommands[cmdType]
 }
 
 // ensureCoordOrb 让没有 orb 的协调线程（协调 orb 被删除后）挂到协调 orb 上：转录保留，模型上下文从新会话开始。
