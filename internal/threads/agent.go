@@ -1795,6 +1795,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
+	if p := t.pending[h.ID]; p != nil && h.Type == "set_loop_mode" {
+		if err := s.checkLoopConditionLocked(t, frame); err != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
+	}
 	first := t.first != nil && t.first.p != nil && t.first.p == t.pending[h.ID] && !t.first.written
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
 		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
