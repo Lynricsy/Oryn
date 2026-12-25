@@ -96,6 +96,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	tree: "point.3.connected.trianglepath.dotted",
 	device: "laptopcomputer.and.iphone",
 	box: "cube",
+	search: "magnifyingglass",
 	info: "info.circle",
 	pause: "pause",
 	play: "play",

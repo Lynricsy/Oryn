@@ -120,6 +120,7 @@ import {
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { findRevealHit, registerRevealer } from "./reveal";
+import { RowRevealedContext } from "./reveal-open";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
@@ -2022,15 +2023,23 @@ export const Transcript = memo(function Transcript({
 						{item ? (
 							// 模型 / 思考级别切换行、收起的过程行：保留虚拟行（行号不变），不画内容
 							foldView.hidden.has(v.index) ? null : (
-								<ItemView
-									item={foldView.rows[v.index] ?? item}
-									turn={turn}
-									turnStart={
-										turns.starts.has(v.index) || turns.userStarts.has(v.index)
+								<RowRevealedContext.Provider
+									value={
+										revealed !== null &&
+										!revealed.toolCallId &&
+										item.key === revealed.key
 									}
-									latest={latest?.index === v.index ? latest : undefined}
-									retry={retries.lines.get(v.index)}
-								/>
+								>
+									<ItemView
+										item={foldView.rows[v.index] ?? item}
+										turn={turn}
+										turnStart={
+											turns.starts.has(v.index) || turns.userStarts.has(v.index)
+										}
+										latest={latest?.index === v.index ? latest : undefined}
+										retry={retries.lines.get(v.index)}
+									/>
+								</RowRevealedContext.Provider>
 							)
 						) : (
 							<>

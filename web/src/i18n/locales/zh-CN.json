@@ -2547,7 +2547,19 @@
 		"warningCount_one": "{{count}} 条警告",
 		"warningCount_other": "{{count}} 条警告"
 	},
+	"findBar": {
+		"placeholder": "在对话中查找",
+		"count": "第 {{index}} 条，共 {{count}} 条",
+		"none": "没找到",
+		"scope": "查的是消息正文，不含思考过程和工具的输入输出。",
+		"indexing": "旧消息还在建索引，结果可能不全。",
+		"missed": "没能跳到这条消息。",
+		"prev": "上一条",
+		"next": "下一条",
+		"close": "关闭查找"
+	},
 	"actions": {
+		"findInThread": "在对话中查找",
 		"threads": "切换到线程分区",
 		"bots": "切换到 Bots 分区",
 		"projects": "切换到项目分区",

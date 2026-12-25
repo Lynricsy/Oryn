@@ -175,7 +175,10 @@ describe("应用级快捷键（AppShell）", () => {
 });
 
 describe("线程页快捷键（RoleTrack.useRoleActions、ThreadFileCommands）", () => {
-	const thread = ACTIONS.filter((s) => s.scope === "thread");
+	// 「在对话中查找」由线程页自己登记，见 ThreadPage.scroll.test.tsx
+	const thread = ACTIONS.filter(
+		(s) => s.scope === "thread" && s.id !== "findInThread",
+	);
 
 	it.each(
 		thread.flatMap((s) =>
@@ -279,6 +282,30 @@ describe("动作注册和本机改键", () => {
 		expect(effectiveCombos(palette, loadKeymap())).toEqual([custom]);
 		resetKeymap();
 		expect(effectiveCombos(palette, loadKeymap())).toEqual(palette.combos);
+	});
+
+	it("Ctrl+F：焦点在终端的搜索框里归终端搜索，别处归在对话中查找；两边默认键相同不算冲突", () => {
+		const calls: string[] = [];
+		renderHook(() =>
+			useRegisterActions({
+				findInThread: () => calls.push("thread"),
+				terminalSearch: () => calls.push("terminal"),
+			}),
+		);
+		const bar = document.createElement("div");
+		bar.dataset.terminalScope = "";
+		const input = bar.appendChild(document.createElement("input"));
+		document.body.append(bar);
+		const f = { key: "f", code: "KeyF", ctrlKey: true };
+		fireEvent.keyDown(input, f);
+		fireEvent.keyDown(window, f);
+		bar.remove();
+		expect(calls).toEqual(["terminal", "thread"]);
+
+		const terminal = actionById("terminalSearch");
+		setBinding(terminal, [custom]);
+		expect(setBinding(terminal, undefined)).toBeUndefined();
+		expect(setBinding(next, terminal.combos)?.scope).toBeDefined();
 	});
 
 	it("助手接受德式 Shift+7 的斜线和美式 Slash，分区仍按物理数字键触发", () => {

@@ -23,6 +23,7 @@ import {
 import { Icon } from "../ui/icons";
 import { COPY_LAYER, TokenPill } from "../ui/TokenPill";
 import { Foldable } from "./Foldable";
+import { useRevealOpen } from "./reveal-open";
 import { TokenEnvContext } from "./token-env";
 
 /** 用户气泡正文排版：保留原文的空白与换行。 */
@@ -117,6 +118,7 @@ function AttCard({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	useRevealOpen(() => setOpen(true));
 	const lines = body.split("\n").length;
 	return (
 		<div
