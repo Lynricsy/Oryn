@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -195,6 +196,14 @@ func loopHasCondition(args string) bool {
 	return false
 }
 
+// orbCreateErr 是建不成环境的错误。数据库忙、磁盘满不是这次请求的问题，原样上抛（接口回 503 / 507），不说成请求有误。
+func orbCreateErr(prefix string, err error) error {
+	if _, code, _ := fault.Public(err); code != fault.CodeInternal {
+		return err
+	}
+	return errf("orb_create_failed", prefix+err.Error())
+}
+
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
 func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, error) {
 	if p.StartMode != StartModeGuidedGoal && strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
@@ -366,7 +375,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		if !claimed {
 			o, err := s.orbs.Create(ctx, req)
 			if err != nil {
-				return apigen.Thread{}, errf("orb_create_failed", err.Error())
+				return apigen.Thread{}, orbCreateErr("", err)
 			}
 			orb = o
 		}
@@ -377,7 +386,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 				if derr := s.orbs.Delete(context.WithoutCancel(ctx), orb.ID); derr != nil {
 					slog.Warn("threads: 删除挂载关联仓库失败后的 orb 失败", "orb", orb.ID, "err", derr)
 				}
-				return apigen.Thread{}, errf("orb_create_failed", "mount linked repositories: "+err.Error())
+				return apigen.Thread{}, orbCreateErr("mount linked repositories: ", err)
 			}
 		}
 	}
