@@ -66,7 +66,18 @@ beforeEach(() => {
 		vi.fn(async (input: RequestInfo | URL) => {
 			const req = input as Request;
 			const path = new URL(req.url).pathname;
-			if (path === "/api/v1/providers") return Response.json({ providers: [] });
+			if (path === "/api/v1/providers")
+				return Response.json({
+					providers: [
+						{
+							id: "prov_1",
+							name: "local",
+							online: true,
+							orbTypes: [],
+							createdAt: 1,
+						},
+					],
+				});
 			if (path === "/api/v1/projects")
 				return Response.json({
 					projects: [
