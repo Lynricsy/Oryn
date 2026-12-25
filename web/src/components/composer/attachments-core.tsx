@@ -123,14 +123,17 @@ export function isSendable(it: AttachmentItem): boolean {
 }
 
 /**
- * 发不出去的附件：没加上的条目，以及正文里找不到文件的占位（`keys` 一并移除即可发送）。没遮全的图片另有说明，不算。
+ * 发不出去的附件：没加上的条目，以及正文里找不到文件的占位（`keys` 一并移除即可发送）。没遮全的图片、只在另一台设备上的
+ * 内联图片（助手对话）留在输入框并另有说明，不算：在这里移除会连那台设备上的一起去掉。
  */
 export function missingAttachments(
 	items: readonly AttachmentItem[],
 	text: string,
 	tokens: TokenTable,
 ): { keys: string[]; names: string[] } {
-	const failed = items.filter((i) => i.status === "error");
+	const failed = items.filter(
+		(i) => i.status === "error" && !(i.remoteOnly && i.syncInline),
+	);
 	const have = new Set(items.map((i) => i.key));
 	const lost = tokensInText(text, tokens).flatMap((x) =>
 		(x.kind === "image" || x.kind === "file") && !have.has(x.key) ? [x] : [],
