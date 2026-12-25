@@ -277,10 +277,11 @@ func TestRealThreadsHeldRunTakenBack(t *testing.T) {
 		require.NoError(t, err)
 		return row.Failures
 	}
-	p.waitUntil(t, "运行记为失败", func() bool {
+	// 失败次数在运行终态之后才写，那一步没有事件：直接查库
+	require.Eventually(t, func() bool {
 		r, err := st.Q.GetScheduleRun(ctx, run.ID)
 		return err == nil && r.Status == runFailed && failures() == 1
-	})
+	}, 20*time.Second, 20*time.Millisecond, "运行记为失败")
 
 	_, err = st.Q.FinishSwapOp(ctx, db.FinishSwapOpParams{ID: op, FromStage: "quiesce", Stage: "cancelled", Now: 2})
 	require.NoError(t, err)
