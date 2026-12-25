@@ -1,5 +1,5 @@
 /** 输入框上方没有送达的消息：自动发来的只能复制或丢弃，不能放进输入框；主人自己写的照旧。 */
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
@@ -63,4 +63,49 @@ describe("ComposerConflicts", () => {
 			expect(cards[1]).not.toHaveTextContent("复制后由你发出");
 		},
 	);
+
+	it("自动消息多于一条时折起来：主人自己的照旧直接列出，展开后逐条能复制、丢弃，只丢弃点的那一条", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({
+					rev: 1,
+					text: "",
+					state: "",
+					updatedAt: 1,
+					conflicts: [copy("unsent-tcc_4-unsure", 4)],
+					autoCopies: [
+						copy("unsent-tcc_1-unknown-auto", 1),
+						copy("unsent-tcc_2-failed-auto", 2),
+						copy("unsent-tcc_3-unknown-auto", 3),
+					],
+					withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+				}),
+			),
+		);
+		render(<ComposerConflicts threadId={T} inputRef={createRef()} />);
+		await act(async () => ensureComposerSync(T));
+		const toggle = await screen.findByRole("button", {
+			name: /3 条自动消息没有确认送达/,
+		});
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByText("unsent-tcc_4-unsure")).toBeInTheDocument();
+		expect(screen.queryByText("unsent-tcc_1-unknown-auto")).toBeNull();
+
+		fireEvent.click(toggle);
+		const group = screen.getByRole("region", { name: /3 条自动消息/ });
+		const cards = within(group).getAllByRole("region");
+		expect(cards).toHaveLength(3);
+		const card = screen
+			.getByText("unsent-tcc_2-failed-auto")
+			.closest("section") as HTMLElement;
+		expect(within(card).getByRole("button", { name: "复制" })).toBeVisible();
+		expect(within(card).queryByRole("button", { name: "插入" })).toBeNull();
+		await act(async () => {
+			fireEvent.click(within(card).getByRole("button", { name: "丢弃" }));
+		});
+		expect(screen.queryByText("unsent-tcc_2-failed-auto")).toBeNull();
+		expect(screen.getByText("unsent-tcc_1-unknown-auto")).toBeInTheDocument();
+		expect(screen.getByText("unsent-tcc_4-unsure")).toBeInTheDocument();
+	});
 });
