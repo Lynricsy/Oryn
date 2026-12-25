@@ -338,6 +338,8 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 
 ### 升级 orb 镜像（orbd）
 
+**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**：先换供应端和环境镜像，再换控制面；次序与本节不同，以那份为准。
+
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
 
 **1. 升级**
