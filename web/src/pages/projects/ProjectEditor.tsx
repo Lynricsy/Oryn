@@ -31,10 +31,12 @@ import type { SetupRun } from "../../lib/env-banner";
 import { type Edits, useFieldEdits } from "../../lib/field-edits";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { SnapshotsToggle, WarmOrbsStepper } from "./ProjectAccel";
+import { KeepUnpushedToggle } from "./ProjectKeptCode";
 import { RepoPicker } from "./RepoPicker";
 import { saveProject } from "./save-project";
 
-export type ProjectForm = Schemas["ProjectCreate"];
+export type ProjectForm = Schemas["ProjectCreate"] &
+	Pick<Schemas["ProjectPatch"], "keepUnpushed">;
 
 /** 表单分组：新建页、设置「概览」、设置「环境」。 */
 export type ProjectSection = "create" | "overview" | "environment";
@@ -61,6 +63,7 @@ export function formOf(p: Project): ProjectForm {
 		gitAuthorEmail: p.gitAuthorEmail,
 		defaultBrowserProfileId: p.defaultBrowserProfileId,
 		snapshots: p.snapshots,
+		keepUnpushed: p.keepUnpushed,
 		warmOrbs: p.warmOrbs,
 		hosted: p.hosted,
 	};
@@ -109,6 +112,7 @@ function sectionBody(
 		resumeScript: f.resumeScript ?? "",
 		shallowClone: f.shallowClone,
 		snapshots: f.snapshots ?? true,
+		keepUnpushed: f.keepUnpushed ?? true,
 		warmOrbs: f.warmOrbs ?? 0,
 	};
 }
@@ -145,6 +149,7 @@ const FIELD_LABEL: Partial<Record<keyof ProjectForm, ParseKeys>> = {
 	resumeScript: "projects.resumeScript",
 	shallowClone: "projects.shallowClone",
 	snapshots: "accel.snapshotsToggle",
+	keepUnpushed: "keptCode.toggle",
 	warmOrbs: "accel.warmOrbs",
 };
 
@@ -340,10 +345,12 @@ function GitIdentityFields({
 
 /** 「环境」：默认 provider / orb 类型 / 浏览器 Profile、浅克隆、快照与预热、脚本。 */
 function EnvironmentFields({
+	projectId,
 	f,
 	set,
 	lastSetup,
 }: {
+	projectId?: string;
 	f: ProjectForm;
 	set: SetField;
 	lastSetup?: SetupRun;
@@ -421,6 +428,15 @@ function EnvironmentFields({
 					label={t("projects.shallowClone")}
 				/>
 			</div>
+			{projectId && (
+				<div className="sm:col-span-2">
+					<KeepUnpushedToggle
+						projectId={projectId}
+						checked={f.keepUnpushed ?? true}
+						onChange={(v) => set("keepUnpushed", v)}
+					/>
+				</div>
+			)}
 			<div className="sm:col-span-2">
 				<SnapshotsToggle
 					checked={f.snapshots ?? true}
@@ -540,7 +556,12 @@ export function ProjectEditor({
 				className="contents"
 			>
 				{section === "environment" ? (
-					<EnvironmentFields f={f} set={set} lastSetup={lastSetup} />
+					<EnvironmentFields
+						projectId={project?.id}
+						f={f}
+						set={set}
+						lastSetup={lastSetup}
+					/>
 				) : (
 					<GeneralFields
 						f={f}

@@ -2309,7 +2309,9 @@ function ExecutionMessage({ message }: { message: JsonRecord }) {
 					<Badge tone="warn">{t("transcript.cancelled")}</Badge>
 				)}
 				{exit !== undefined && (
-					<Badge tone={failed ? "err" : "ok"}>{`exit ${exit}`}</Badge>
+					<Badge tone={failed ? "err" : "ok"}>
+						{t("toolRender.meta.exit", { code: exit })}
+					</Badge>
 				)}
 				{message.truncated === true && (
 					<Badge tone="warn">{t("transcript.outputTruncated")}</Badge>

@@ -88,7 +88,7 @@ describe("FilePalette", () => {
 				return Response.json(ROOTS);
 			return (
 				(await handleOrbFetch(req)) ??
-				Response.json({ artifacts: [], copies: [], unsaved: [] })
+				Response.json({ artifacts: [], copies: [], unsaved: [], repos: [] })
 			);
 		});
 		uiStore.setState({

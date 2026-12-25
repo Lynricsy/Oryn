@@ -7459,3 +7459,26 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 
 内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。
+
+## 没推送的代码的留存
+
+工作区里没推送的提交、stash、本地标签、暂存区与没提交的改动（含未跟踪文件），每轮结束后在控制面存一份，环境没了也能放回新环境。实现在 `internal/keep/code.go`（控制面）与 `internal/orbdrt/keeprepos.go`、`keeprestore.go`（orbd）。
+
+- **开关**：`Project.keepUnpushed`，缺省开。同一台 orb 上只要有一个线程的项目关了就不存；取到一半时关掉的那一份也不登记。已有的保留到主人删除（`GET/DELETE /api/v1/projects/{id}/kept-code`）。没有项目的线程照存。
+- **何时存**：线程离开 `working` 时、orb 连上时，每台 orb 同时只跑一次。存不成不影响回合。
+- **orbd 接口**（hello 特性 `keep-repos`；runner 与协调宿主没有）：`GET /keep/repos` 列出每个仓库没推送的内容与它的标识 `tag`；`POST /keep/repos/pack` 按 `want` / `have` 给一个 git pack，`have` 不在仓库里时回 409 `keep_have_missing`，控制面把上一份标成 `gone`、从头另存一份；`want` 为空时只确认 `have` 还在；`GET /keep/repos/lfs` 给 LFS 文件的本体；`POST /keep/repos/restore` 放回。
+- **不碰用户的东西**：不推到远端，不改分支、暂存区、stash 与工作区，不跑钩子。工作区的样子用另一份暂存区写成快照提交，由 `refs/oryn/keep/snapshot` 保住。
+- **只写变了的**：`tag` 没变就什么也不取、不写。有变化时只取上一份之后的对象；增量累计超过完整的一份（且超过 1 MiB）时重存一份完整的，旧的删掉。打包应答头 `X-Oryn-Size` 是大约多大，放不下的（`quota`、`disk_full`，与附属文件合计）不收。环境里换下来的快照对象记在 git 目录的 `oryn-keep-stale`，满一小时且攒够 64 MiB 时删掉 git 也认为没人用的。全部推送之后删掉整份。
+- **怎么存**：表 `kept_repos`、`kept_repo_packs`，内容与附属文件同放在 `kept_blobs`，同样用主密钥加密；提交说明、文件名也加密。每个仓库只留最近一轮的样子，`turn` 写明是哪条用户消息之后的。pack 自带校验和，传到一半断掉的不会当成完整的；全部收好后在一个事务里换上。
+- **不存的**：`.gitignore` 忽略的、没有权限读的，列在 `skipped` 里（至多 200 条，另给总数）；工作目录不是 git 仓库时只留一条说明（`problem: not_git`）。含密钥的文件照存，内容是加密的。合并、变基等做到一半的，文件和提交都存，操作本身的进度不存。
+- **放回**：「在新环境继续」时，在 agent 启动之前逐个仓库用 `auto` 放回，结果写进给 agent 的说明，也记在留存上（`result`）。没有冲突才放回原位；新环境里已有的、没暂存的改动与留存一模一样（多半是 setup 又生成的）不算冲突。远端有新提交、新环境里已有别的改动、会盖掉没有跟踪的文件时什么也不改，回 `choose` 与两边的差异，由主人选 `in_place`（仅当不会丢内容）或 `branch`。放不回去的不拦着换环境。
+- **不覆盖**：放回之前核对 `git status`、标了 assume-unchanged / skip-worktree 的文件、挡在位置上或上级路径上的被忽略的文件、进行到一半的合并与变基，任何一项有就回 `choose`、什么也不改。分支用旧值核对后才挪，另一个工作树正用着的不挪。原来的 HEAD 与分支提交记在 `refs/oryn/kept/<id>/before/<提交>`。写的途中文件被改了，git 会拒绝写，回 409 `keep_files_changed`，那些改动原样留着。
+- **不越出仓库**：删文件、删锁之前逐级确认不经过符号链接；目标路径上有链接，或 git 目录里的 `index`、`config`、`packed-refs`、`shallow`、`FETCH_HEAD`、`modules/`、`refs/`、`logs/` 有链接时（git 会顺着写），回 409 `keep_path_blocked`，不在链接那头写；续做之前也重新检查。
+- **agent 在干活时不放**：环境里任何一个线程不是 `idle` 或 `error` 时回 409 `agent_working`。
+- **放到一半中断**：动工作区之前先写日志 `~/.oryn/orbd/keep-restore.json`；orbd 再启动时，在 agent 之前接着做完。接着做之前逐项核对 HEAD、分支、暂存区与每个文件是不是只有放回之前或留存的内容，有别的改动就放弃续做、什么也不动，之后再试按平常的放回处理。控制面没收到应答就记为失败，再请求一次按同一结果作答，不重复放。
+- **仓库打不开**（HEAD 或引用损坏、对象缺失、没有权限）：清单里回 `problem: failed`，上一份原样留着，页面写明「还没存好」。
+- **仓库不见了**：不删留存，标成 `gone: true` 由主人处理，可以放回现在的环境；换环境时不自动放回。同一路径后来又有了仓库时另存一份。删掉后重新克隆的（之前存下的提交不在仓库里，`POST /keep/repos/pack` 带 `have` 问得出来）同样处理，不当成已经推送。
+- **不一致**：登记还在、内容不在或损坏的回 `missing: true`，放回报 410 `kept_content_missing`；原环境还在时，下一轮重新存完整的一份。
+- **何时删**：放回之后随旧环境删除；旧环境被删而代码还没放回的保留。`DELETE /api/v1/threads/{id}/kept-code/{keptId}` 随时可删一份。
+
+这几个接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。

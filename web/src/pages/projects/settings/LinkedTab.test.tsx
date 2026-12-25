@@ -25,6 +25,7 @@ const CORE_REPO: Project = {
 	name: "oryn-core",
 	repoUrl: "https://github.com/x/oryn-core.git",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],
