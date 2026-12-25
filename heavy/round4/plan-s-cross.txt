@@ -1,0 +1,8 @@
+m1 burst desktop 10 park 0 cross P,P
+m1 burst desktop 10 park 0 cross P,P,P
+m1 burst desktop 10 new 0 cross P,P
+m1 burst desktop 10 new 0 cross P,P,P
+m1 burst touch 5 park 0 cross P,P
+m1 burst touch 5 park 0 cross P,P,P
+m1 burst touch 5 new 0 cross P,P
+m1 burst touch 5 new 0 cross P,P,P
