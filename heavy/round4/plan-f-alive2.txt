@@ -1,0 +1,16 @@
+m1 keyless desktop 5 alive:page-down TERM
+m1 keyless touch 5 alive:page-down KILL
+m1 keyless desktop 5 alive:page-up TERM
+m1 keyless touch 5 alive:page-up KILL
+m1 keyless desktop 5 alive:share-down TERM
+m1 keyless touch 5 alive:share-down KILL
+m1 keyless desktop 5 alive:share-up TERM
+m1 keyless touch 5 alive:share-up KILL
+m1 keyless desktop 5 alive:abort-down TERM
+m1 keyless touch 5 alive:abort-down KILL
+m1 keyless desktop 5 alive:abort-up TERM
+m1 keyless touch 5 alive:abort-up KILL
+m1 keyless desktop 5 alive:sub-down TERM
+m1 keyless touch 5 alive:sub-down KILL
+m1 keyless desktop 5 alive:sub-up TERM
+m1 keyless touch 5 alive:sub-up KILL
