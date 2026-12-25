@@ -41,7 +41,7 @@ func TestRKForget(t *testing.T) {
 			if c == "忘掉时还有一轮没写，不再聊，agent 退出" {
 				o.say(old + " 第四句：备用钥匙在绿色抽屉里。") // 没满 3 轮，还没有写
 				time.Sleep(3 * time.Second)
-				require.Equal(t, "0", docs("第四句"), "没碰到：第四轮已经写过了")
+				require.Equal(t, "0", docs(old+" 第四句"), "没碰到：第四轮已经写过了")
 			}
 			doc := r.one("SELECT document_id FROM memory_documents WHERE thread_id = '" + thread + "'")
 			forgot := c != "对照：不忘掉"
