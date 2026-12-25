@@ -38,6 +38,7 @@ import {
 	ChromeLead,
 	WindowControls,
 } from "../components/layout/WindowControls";
+import { Markdown } from "../components/markdown/Markdown";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
@@ -249,7 +250,7 @@ export function InboxPage(): ReactNode {
 			{botCardSection()}
 		</>
 	);
-	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按纯文本显示
+	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按排版显示，其中的链接单独能点
 	const questionSection = () =>
 		questions.length > 0 && (only === null || only === "you") ? (
 			<InboxSection
@@ -267,17 +268,20 @@ export function InboxPage(): ReactNode {
 				<ul className={PANEL}>
 					{questions.map((q) => (
 						<li key={q.id}>
-							<Link
-								to={`/space/${q.spaceId}`}
-								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
-							>
-								<span className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
-									{q.question}
-								</span>
-								<span className="truncate text-faint text-xs">
-									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name}
-								</span>
-							</Link>
+							{/* 整行打开 Space：链接铺满整行，问题里的链接浮在它上面 */}
+							<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
+								<div className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10">
+									{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
+									<Markdown text={q.question.replaceAll("![", "[")} />
+								</div>
+								<Link
+									to={`/space/${q.spaceId}`}
+									className="truncate text-faint text-xs after:absolute after:inset-0"
+								>
+									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name ??
+										t("space.questions.section")}
+								</Link>
+							</div>
 						</li>
 					))}
 				</ul>

@@ -58,6 +58,9 @@ func plainSummary(md string, maxRunes int) string {
 	return b.String()
 }
 
+// Plain 把 agent 写的 Markdown 提问转成纯文本，不截断。
+func Plain(md string) string { return strings.Join(plainLines(md), "\n") }
+
 // plainOneLine 同 plainSummary，但各行以空格连成一行（适合「发言人：内容」这类单行摘要）。
 func plainOneLine(md string, maxRunes int) string {
 	if maxRunes <= 0 {

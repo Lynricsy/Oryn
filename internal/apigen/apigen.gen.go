@@ -17584,7 +17584,9 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	Options []NotificationQuickOption `json:"options"`
+	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+	Markdown *bool                     `json:"markdown,omitempty"`
+	Options  []NotificationQuickOption `json:"options"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`

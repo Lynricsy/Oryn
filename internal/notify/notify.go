@@ -732,7 +732,11 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		}
 		p.RequestID, p.Request = new(key.request), new(string(pt.frame))
 		if !pt.plan {
-			p.Body = uiprompt.Describe(pt.frame, uiprompt.Labels{}).Title
+			d := uiprompt.Describe(pt.frame, uiprompt.Labels{})
+			p.Body = d.Title
+			if d.Markdown {
+				p.Body = Plain(d.Title)
+			}
 		} else {
 			s.supersedeStalePlan(ctx, threadID, key.request, pt.frame)
 		}
