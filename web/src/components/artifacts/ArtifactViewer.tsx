@@ -52,7 +52,7 @@ import type { ArtifactSelectionRef } from "../../lib/artifacts/prompt";
 import { typedAnchorKind, typedEntry } from "../../lib/artifacts/typed-anchor";
 import { formatRelative } from "../../lib/format";
 import { leaveThen } from "../../lib/leave-page";
-import { rovingKeys } from "../../lib/roving";
+import { focusKeys } from "../../lib/roving";
 import { useBreakpoint } from "../../lib/viewport";
 import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
@@ -946,7 +946,7 @@ export function ArtifactViewer({
 			{showSide && compact && (
 				<div
 					role="tablist"
-					onKeyDown={rovingKeys}
+					onKeyDown={focusKeys}
 					aria-label={t("artifacts.history.segments")}
 					className="flex shrink-0 items-center gap-0.5 border-border border-b px-2 py-1"
 				>
@@ -1119,7 +1119,7 @@ export function ArtifactViewer({
 							{commentsTab && !compact ? (
 								<div
 									role="tablist"
-									onKeyDown={rovingKeys}
+									onKeyDown={focusKeys}
 									aria-label={t("artifacts.comments.sideTabs")}
 									className="flex min-w-0 flex-1 items-center gap-0.5"
 								>

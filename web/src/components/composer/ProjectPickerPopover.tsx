@@ -5,7 +5,13 @@
  * 项目按最近一次提示排序（与项目总览同一比较器：agent 干活时不换位，没有线程的按创建时间），已归档的不列。
  * 只在打开时挂载，线程索引的订阅也只在这段时间里；打开时所选项目滚进视野。
  */
-import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "../../api/client";
 import type { ProjectLink } from "../../api/project-links-queries";

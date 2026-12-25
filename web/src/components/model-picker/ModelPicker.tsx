@@ -49,7 +49,7 @@ import {
 	useModelPrefs,
 } from "../../lib/model-prefs";
 import type { ModelRef } from "../../lib/model-roles";
-import { rovingKeys } from "../../lib/roving";
+import { focusKeys } from "../../lib/roving";
 import { formatCombo, isApplePlatform } from "../../lib/shortcuts";
 import { useBreakpoint } from "../../lib/viewport";
 import { Icon } from "../ui/icons";
@@ -692,7 +692,7 @@ export function ModelPicker({
 		thinking && current && levelChoice ? (
 			<div
 				role="radiogroup"
-				onKeyDown={rovingKeys}
+				onKeyDown={focusKeys}
 				aria-label={t("model.thinking")}
 				title={levelChoice.known ? undefined : t("modelPicker.levelsUnknown")}
 				className={

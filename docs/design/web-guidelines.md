@@ -91,7 +91,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 字段说明（`FormField` 的 `aside`）放不下时换到标题下一行写全，不截断。
 - 字段填错的原因传给 `Field` / `FormField` 的 `error`：显示在控件正下方，`FormField` 同时让控件变红边。不要写在表单末尾，也不要只把保存按钮置灰。
 - 输入框缺省占满一行；只填几位数字的给 `w-20` / `w-24`，不用再加 `!`。
-- 方向键共用 `lib/roving.ts`：`Menu`、`Popover` + `Option` 已自带；标签页和按钮外观的单选组在容器上写 `onKeyDown={rovingKeys}`。
+- 方向键共用 `lib/roving.ts`：`Menu`、`Popover` + `Option` 已自带；标签页与点了就生效的单选组在容器上写 `onKeyDown={focusKeys}`（只移焦点，回车才切换）；只改外观或表单草稿的单选组写 `rovingKeys`（移到哪选到哪）。
 - 菜单与弹层的选中勾用正文色粗体，不用强调色；危险项的图标跟文字同为红色。
 - 设置里的分组面板用 `GroupList` / `GroupPanel`，单句空状态用 `EmptyPanel`，不要手写 `glass rounded-[22px]`。
 

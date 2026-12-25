@@ -3,7 +3,7 @@ import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Option, Popover } from "../components/ui/PickerPopover";
 import { Menu } from "../components/ui/primitives";
-import { rovingKeys } from "./roving";
+import { focusKeys } from "./roving";
 
 const press = (key: string) =>
 	fireEvent.keyDown(document.activeElement ?? document.body, { key });
@@ -40,7 +40,7 @@ function Demo() {
 function Tabs() {
 	const [at, setAt] = useState(0);
 	return (
-		<div role="tablist" onKeyDown={rovingKeys}>
+		<div role="tablist" onKeyDown={focusKeys}>
 			{["甲", "乙"].map((n, i) => (
 				<button
 					key={n}
@@ -105,14 +105,15 @@ describe("方向键", () => {
 		expect(opener).toHaveFocus();
 	});
 
-	it("标签页：移动到哪个就选中哪个，标签里的输入框不受影响", () => {
+	it("标签页：方向键只移动焦点、不切换；组合键与标签里的输入框不受影响", () => {
 		render(<Tabs />);
 		screen.getByRole("tab", { name: "甲" }).focus();
 		press("ArrowRight");
-		expect(screen.getByRole("tab", { name: "乙" })).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
+		const second = screen.getByRole("tab", { name: "乙" });
+		expect(second).toHaveFocus();
+		expect(second).toHaveAttribute("aria-selected", "false");
+		fireEvent.keyDown(second, { key: "ArrowLeft", altKey: true });
+		expect(second).toHaveFocus();
 		screen.getByRole("textbox").focus();
 		press("ArrowLeft");
 		expect(screen.getByRole("textbox")).toHaveFocus();

@@ -16,7 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { rovingKeys } from "../../lib/roving";
+import { focusKeys } from "../../lib/roving";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 
 const SHOW_MS = 4000;
@@ -167,7 +167,7 @@ export function RoleRail({
 				<div
 					ref={listRef}
 					role="radiogroup"
-					onKeyDown={rovingKeys}
+					onKeyDown={focusKeys}
 					aria-label={t("roles.track")}
 					className="focus-inset relative flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 				>

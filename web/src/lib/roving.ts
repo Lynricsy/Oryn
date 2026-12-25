@@ -18,6 +18,8 @@ export function moveFocus(
 	selector: string,
 	vertical = false,
 ): HTMLElement | null {
+	// Alt+← 是浏览器后退，Ctrl / ⌘ 组合是全局快捷键
+	if (e.altKey || e.ctrlKey || e.metaKey) return null;
 	const step = vertical && /Left|Right/.test(e.key) ? undefined : STEP[e.key];
 	if (step === undefined && e.key !== "Home" && e.key !== "End") return null;
 	const list = [...root.querySelectorAll<HTMLElement>(selector)].filter(
@@ -42,9 +44,18 @@ export function moveFocus(
 	return list[next] ?? null;
 }
 
-/** 标签页（`role=tab`）与按钮外观的单选组（`role=radio`）的 `onKeyDown`：移动到哪项就选中哪项。 */
+const GROUP_ITEMS = '[role="radio"], [role="tab"]';
+
+/**
+ * 标签页（`role=tab`）与选中即生效的单选组的 `onKeyDown`：只移动焦点，回车或空格才切换。
+ * 经过终端、文件这类标签会真的打开它们，经过思考级别会换掉正在用的模型，所以不跟着焦点走。
+ */
+export function focusKeys(e: KeyboardEvent<HTMLElement>): HTMLElement | null {
+	if (!(e.target as Element).matches(GROUP_ITEMS)) return null;
+	return moveFocus(e, e.currentTarget, GROUP_ITEMS);
+}
+
+/** 只改外观或表单草稿的单选组（`role=radio`）的 `onKeyDown`：移动到哪项就选中哪项。 */
 export function rovingKeys(e: KeyboardEvent<HTMLElement>): void {
-	const items = '[role="radio"], [role="tab"]';
-	if (!(e.target as Element).matches(items)) return;
-	moveFocus(e, e.currentTarget, items)?.click();
+	focusKeys(e)?.click();
 }

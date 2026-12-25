@@ -229,11 +229,11 @@ function GlyphPanel({
 	}, [featured, tab, catalog, query, t]);
 
 	const scroller = useRef<HTMLDivElement>(null);
-	const row = ROW * textScaleFactor();
+	const rowPx = ROW * textScaleFactor();
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement: () => scroller.current,
-		estimateSize: () => row,
+		estimateSize: () => rowPx,
 		overscan: 6,
 	});
 	// 换页或改搜索词：回到顶部
@@ -330,7 +330,7 @@ function GlyphPanel({
 										key={row.key}
 										className="absolute top-0 left-0 w-full"
 										style={{
-											height: row,
+											height: rowPx,
 											transform: `translateY(${v.start}px)`,
 										}}
 									>

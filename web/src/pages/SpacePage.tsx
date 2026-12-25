@@ -42,7 +42,7 @@ import {
 } from "../components/ui/primitives";
 import { confirmAction } from "../lib/confirm";
 import { intentGeneration, useIntentKey } from "../lib/intent";
-import { rovingKeys } from "../lib/roving";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { usePageChromeLeft } from "../state/ui";
@@ -87,7 +87,7 @@ function SpaceTabs({
 	return (
 		<div
 			role="tablist"
-			onKeyDown={rovingKeys}
+			onKeyDown={focusKeys}
 			aria-label={t("space.tabs")}
 			data-testid="space-tabs"
 			className="flex items-center gap-1"

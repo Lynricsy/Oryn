@@ -603,9 +603,12 @@ export function HomePage(): ReactNode {
 			if (modalHosts().length > 0) return;
 			// 全局助手：执行位置、项目、Profile 胶囊不在，它们的快捷键也不响应（Ctrl+B 照旧留给侧栏开关）
 			if (p !== "role" && assistantRef.current) return;
-			// Ctrl+B 只在输入框里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
-			if (p === "profile" && (!inEditable(e.target) || !showProfileRef.current))
-				return;
+			// Ctrl+B 只在输入框或弹层选项里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
+			const at = e.target;
+			const here =
+				inEditable(at) ||
+				(at instanceof Element && at.matches("[data-option]"));
+			if (p === "profile" && !(here && showProfileRef.current)) return;
 			e.preventDefault();
 			setPill((cur) => (cur === p ? null : p));
 		};

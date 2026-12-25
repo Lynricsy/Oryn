@@ -70,8 +70,9 @@ export function Popover({
 		const root = ref.current;
 		if (root && !root.contains(document.activeElement))
 			(
-				root.querySelector<HTMLElement>(`${OPTIONS}[aria-pressed="true"]`) ??
-				root.querySelector<HTMLElement>(`${OPTIONS}:not(:disabled)`)
+				root.querySelector<HTMLElement>(
+					`${OPTIONS}[aria-pressed="true"]:not(:disabled)`,
+				) ?? root.querySelector<HTMLElement>(`${OPTIONS}:not(:disabled)`)
 			)?.focus();
 		return () => {
 			const opener = openerRef.current;
