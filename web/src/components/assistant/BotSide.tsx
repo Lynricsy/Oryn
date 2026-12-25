@@ -36,7 +36,7 @@ import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
-import { WindowControls } from "../layout/WindowControls";
+import { useChromeSides, WindowControls } from "../layout/WindowControls";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { revealInProcess } from "../transcript/process-view";
 import type { RevealTarget } from "../transcript/reveal";
@@ -126,14 +126,17 @@ function SideHeader({
 	running,
 	column,
 	menu,
+	onClose,
 }: {
 	botId: string;
 	waiting: number;
 	running: number;
 	column: boolean;
 	menu: MenuItem[];
+	onClose?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const chromeRight = useChromeSides().right !== null;
 	return (
 		<div
 			data-window-drag={column ? "" : undefined}
@@ -176,6 +179,15 @@ function SideHeader({
 					<IconButton icon="more" label={t("botSide.more")} {...p} />
 				)}
 			/>
+			{/* 有右侧自绘窗口按钮时不放关闭（同线程页右栏），从页头的「现场」钮收起 */}
+			{onClose && !chromeRight && (
+				<IconButton
+					icon="close"
+					size={14}
+					label={t("common.close")}
+					onClick={onClose}
+				/>
+			)}
 			{column && <WindowControls side="right" className="-mr-1" />}
 		</div>
 	);
@@ -194,6 +206,7 @@ export function BotSide({
 	threadId,
 	column = false,
 	onShowChat,
+	onClose,
 }: {
 	botId: string;
 	/** 这个 Bot 的主线（「新建提醒」的目标、时间线的来源） */
@@ -201,6 +214,8 @@ export function BotSide({
 	column?: boolean;
 	/** 时间线跳到主线之前先把聊天露出来（窄屏「现场」标签切回「聊天」） */
 	onShowChat?: () => void;
+	/** 收起这一列；双段视口常驻，不给 */
+	onClose?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
@@ -389,6 +404,7 @@ export function BotSide({
 			running={running}
 			column={column}
 			menu={menu}
+			onClose={onClose}
 		/>
 	);
 	return (
