@@ -635,9 +635,7 @@
 		"commentLabel": "评论",
 		"commentPlaceholder": "写给 Bot 的话，它会在事项上回复",
 		"commentHint": "Ctrl/⌘ + Enter 发出",
-		"comment": "评论",
-		"notFound": "找不到事项 #{{number}}",
-		"backHome": "回首页"
+		"comment": "评论"
 	},
 	"newThread": {
 		"offline": "没有连接，恢复后会自动发送。",
@@ -946,6 +944,8 @@
 			"unsentFailed": "agent 没有收下它",
 			"unsentArchived": "线程归档了，它没有发送",
 			"unsentForbidden": "发起方已不能联系这个线程，它没有发送",
+			"notStartedTitle": "没能开始的消息",
+			"unsentNoModel": "没有可用的模型。先接入模型，再重新发送",
 			"unsentStopped": "它送出之前，线程或它的机器被停下了",
 			"unsentExpired": "Oryn 重启前它已经等了太久，没有自动执行。还需要的话，请重新发送",
 			"unsentNoOrb": "线程的机器已经删除",
@@ -1297,6 +1297,7 @@
 		"spotlightFallback": "Spotlight 失败，已改用 Judge",
 		"spotlightFailures": "Spotlight 排名失败 {{failed}}/{{total}} 次，相应内容按规则筛选",
 		"prompt_error": "本轮出错",
+		"noModel": "没有可用的模型，这条没有开始。先接入模型，再重新发送。",
 		"extension_error": "扩展出错",
 		"command_output": "命令输出",
 		"rpc_frame_error": "帧过大被丢弃",
@@ -1345,7 +1346,6 @@
 		"labelsHint": "用逗号分隔",
 		"moreActions": "更多操作",
 		"mute": "关闭通知",
-		"notFound": "找不到这个线程",
 		"orb": "orb",
 		"orbState": "orb 状态：{{state}}",
 		"orbWake": "唤醒",
@@ -3350,6 +3350,7 @@
 		"invalidPositiveInteger": "请输入大于 0 的整数"
 	},
 	"compute": {
+		"copyCommand": "复制「{{name}}」",
 		"new": "新建",
 		"name": "名字",
 		"token": "令牌",
@@ -3368,7 +3369,11 @@
 		"online": "在线",
 		"title": "节点",
 		"tokenOnce": "节点 {{name}} 的令牌只显示这一次",
-		"tokenHint": "写入这台节点的 token_file，再启动节点程序（oryn-provider 服务）。",
+		"where": "在要跑 agent 的 Linux 服务器上执行，那台机器要先装好 Docker。",
+		"command": "安装并启动节点",
+		"loopbackHint": "现在是用本机地址打开的：命令里的 orb_url 要能从 Docker 容器访问到控制面，不对的话按安装文档改。",
+		"commandHint": "执行后节点会在几秒内显示在线；第一次还要下载约 10 GB 的环境镜像。会替换这台机器上已有的 /etc/oryn/provider.yaml。",
+		"doc": "查看安装文档",
 		"supported": "支持",
 		"unsupported": "不支持",
 		"freeze": "冻结",
@@ -4791,9 +4796,22 @@
 		"loadErrorBody": "首次使用前，App 要先列出会收到你数据的 AI 服务并征得你的同意。服务器能连上后请重试；一直失败可以更换服务器。",
 		"retry": "重试"
 	},
+	"setup": {
+		"title": "开始使用还差",
+		"machineTitle": "接一台机器",
+		"machineBody": "agent 在你的机器上干活：接一台服务器，或直接用你的电脑。",
+		"machineAction": "去接机器",
+		"modelTitle": "接一个模型",
+		"modelBody": "登录一个供应商账号，或填 API Key。",
+		"modelAction": "去接模型",
+		"noModel": "还没有可用的模型，消息发不出去。",
+		"needModel": "还没有可用的模型，先接入一个再发送。内容还在输入框里。",
+		"needMachine": "还没有可用的机器，先接入一台再发送。内容还在输入框里。",
+		"pickMachine": "还没有能新建环境的节点。请在执行位置里选一台已接入的电脑再发送。"
+	},
 	"webConsent": {
 		"title": "允许助手联网？",
-		"intro": "全局助手的联网开着。允许后，你的 Oryn 服务器会把搜索词和要打开的网址发给公网网站。不允许只影响助手联网，对话和 agent 任务照常；不想再被询问，可以在「设置 → Bot → 通用设置」关掉「允许助手联网」。",
+		"intro": "全局助手的联网开着。允许后，你的 Oryn 服务器会把搜索词和要打开的网址发给公网网站。选「暂不允许」会关掉助手联网，以后不再询问，对话和 agent 任务照常；想用时在「设置 → Bot → 通用设置」打开「允许助手联网」。",
 		"allow": "允许联网",
 		"later": "暂不允许",
 		"row": "助手联网",
@@ -9194,7 +9212,6 @@
 		"delete": "删除空间",
 		"deleteConfirm": "删除空间「{{name}}」？",
 		"deleteConfirmBody": "聊天一并删除，其中的工作线程保留并移出空间。",
-		"notFound": "找不到这个空间",
 		"tabs": "空间视图",
 		"tab": {
 			"chat": "聊天",
@@ -9408,6 +9425,25 @@
 			"menu": "「{{title}}」的操作",
 			"deleteConfirm": "删除跟进「{{title}}」？",
 			"deleteConfirmBody": "助手不再检查它；同名的话题以后也不会再被自动挖出。"
+		}
+	},
+	"notFoundPage": {
+		"kind": {
+			"thread": "线程",
+			"space": "空间",
+			"item": "事项",
+			"room": "房间",
+			"box": "Box"
+		},
+		"thread": "找不到这个线程，可能已经删除",
+		"space": "找不到这个空间，可能已经删除",
+		"item": "找不到这个事项，可能已经删除",
+		"room": "找不到这个房间，可能已经删除",
+		"box": "找不到这个 Box，可能已经删除",
+		"back": {
+			"home": "回首页",
+			"bots": "回 Bots",
+			"boxes": "回 Boxes"
 		}
 	},
 	"sections": {
@@ -10626,7 +10662,9 @@
 		"namePlaceholder": "名字，如 laptop",
 		"tokenOnce": "runner {{name}} 的令牌只显示这一次",
 		"command": "启动命令",
-		"commandHint": "在那台机器上以普通用户运行（不要用 root）；--dir 可重复，加 --terminal 开放终端面板。",
+		"where": "在你自己的电脑上以普通用户执行（不要用 root）。",
+		"install": "先安装 orbd",
+		"commandHint": "在要让 agent 工作的文件夹里运行，agent 就在那个文件夹里干活；要加别的文件夹就重复写 --dir，加 --terminal 开放终端面板。关掉这个窗口就会离线。",
 		"emptyHint": "还没有 runner。新建一个，按提示在自己的机器上运行启动命令。",
 		"lastSeen": "最近在线 {{when}}",
 		"gitRepo": "git 仓库，可新建 worktree",
@@ -11388,6 +11426,13 @@
 			"password": "主密码",
 			"connect": "连接",
 			"needCli": "先安装 op 才能连接。",
+			"checkAddress": "登录地址不对，或者连不上它",
+			"checkEmail": "1Password 不认识这个邮箱",
+			"checkSecretKey": "Secret Key 不对。它以 A3- 开头，不算连字符共 34 位",
+			"checkPassword": "主密码不对",
+			"checkAll": "1Password 没有说是哪一项填错。请先核对 Secret Key 和主密码，填过的都还在。",
+			"showKey": "显示 Secret Key",
+			"hideKey": "隐藏 Secret Key",
 			"signinFailed": "登录 1Password 失败",
 			"opMissing": "控制面找不到 op，请先在上面安装。"
 		},
@@ -11997,7 +12042,6 @@
 		"createFailed": "建不了房间",
 		"save": "保存",
 		"saveFailed": "保存失败",
-		"notFound": "找不到这个房间",
 		"memberCount": "{{n}} 个成员",
 		"members": "成员",
 		"membersAndSettings": "成员与设置",

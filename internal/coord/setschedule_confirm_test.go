@@ -114,7 +114,7 @@ func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
 	assert.Equal(t, "look at the backup", card["params"])
 	assert.EqualValues(t, at, card["at"])
 	assert.EqualValues(t, at, card["deadline"])
-	assert.Contains(t, f["message"], "Approve before "+time.UnixMilli(at).UTC().Format(time.RFC3339))
+	assert.Contains(t, f["message"], "请在 "+time.UnixMilli(at).UTC().Format(time.RFC3339)+" 之前批准")
 
 	ce.c.expireDueConfirmations(ce.ctx)
 	assert.Equal(t, confirmPending, ce.state(first), "截止前不过期")

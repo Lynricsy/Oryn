@@ -295,7 +295,7 @@ func (s *Service) toolItemUpdate(ctx context.Context, c toolCtx, actor workitems
 			return s.requestConfirm(ctx, c, confirmReq{
 				Action: actionUpdateItem, Target: it.ID, TargetLabel: fmt.Sprintf("#%d %s", it.Number, it.Title),
 				Title:   fmt.Sprintf("Let the bot %s: #%d %q?", why, it.Number, truncRunes(it.Title, 80)),
-				Summary: itemConfirmSummary(it, a), Args: itemConfirmArgs{BotID: actor.BotID, Args: a}, Card: itemCard(it, a, why),
+				Summary: itemConfirmSummary(it, a, s.st.OwnerEnglish(ctx)), Args: itemConfirmArgs{BotID: actor.BotID, Args: a}, Card: itemCard(it, a, why),
 			})
 		}
 	}
@@ -360,22 +360,41 @@ func itemUpdateSummary(it db.WorkItem, a itemArgs) string {
 }
 
 // itemConfirmSummary 是确认卡正文：事项、要做的改动与理由。
-func itemConfirmSummary(it db.WorkItem, a itemArgs) string {
+func itemConfirmSummary(it db.WorkItem, a itemArgs, en bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Item #%d %q (created by %s) is %s.", it.Number, it.Title, it.CreatedBy, it.Status)
-	if a.Status != "" {
-		fmt.Fprintf(&b, "\nNew status: %s", a.Status)
+	zh := func(status string) string { return cmp.Or(itemStatusZH[status], status) }
+	if en {
+		fmt.Fprintf(&b, "Item #%d %q (created by %s) is %s.", it.Number, it.Title, it.CreatedBy, it.Status)
+	} else {
+		fmt.Fprintf(&b, "事项 #%d「%s」现在是「%s」。", it.Number, it.Title, zh(it.Status))
 	}
-	if a.Force {
+	if a.Status != "" && en {
+		fmt.Fprintf(&b, "\nNew status: %s", a.Status)
+	} else if a.Status != "" {
+		fmt.Fprintf(&b, "\n改成：%s", zh(a.Status))
+	}
+	if a.Force && en {
 		b.WriteString(" (force: closing although linked work is still open)")
+	} else if a.Force {
+		b.WriteString("（强制：还有没收尾的关联工作）")
+	}
+	reason, comment := "\n理由：", "\n留言："
+	if en {
+		reason, comment = "\nReason: ", "\nComment: "
 	}
 	if r := strings.TrimSpace(a.Reason); r != "" {
-		fmt.Fprintf(&b, "\nReason: %s", r)
+		b.WriteString(reason + r)
 	}
 	if c := strings.TrimSpace(a.Comment); c != "" {
-		fmt.Fprintf(&b, "\nComment: %s", c)
+		b.WriteString(comment + c)
 	}
 	return b.String()
+}
+
+// itemStatusZH 是事项状态的中文名（语言包 workItems.status）。
+var itemStatusZH = map[string]string{
+	workitems.StatusPlanned: "计划中", workitems.StatusWorking: "在做", workitems.StatusWaiting: "等待中",
+	workitems.StatusDone: "已完成", workitems.StatusCanceled: "已取消",
 }
 
 // itemCard 是改事项确认卡的卡面：事项、状态从哪到哪、谁建的、Bot 写的理由与留言；why 是 itemNeedsOwner 的那句话，

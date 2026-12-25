@@ -2,7 +2,7 @@
  * 设置 → 网站登录 → 1Password 代填登录。
  * - `op` CLI：路径、版本、来源（Oryn 安装 / PATH）；平台有固定版本安装包时可安装或更新（同步请求，装完才应答）。
  * - 账号：未连接时只有一行，点「连接」才展开表单；已连接时显示地址、邮箱、是否可用、登录项数与最近检查时间，可更换（同一表单）或断开。
- * Secret Key 与主密码只在提交那一刻进请求体：提交后立即清空输入框，请求结束就释放 mutation 里的变量。
+ * Secret Key 与主密码只在组件状态和请求体里：失败时留在输入框里好改，连上或离开这页就没了；请求结束就释放 mutation 里的变量。
  */
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,12 @@ import {
 } from "../../api/onepassword-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
-import { Button, ErrorText, TextInput } from "../../components/ui/primitives";
+import {
+	Button,
+	ErrorText,
+	IconButton,
+	TextInput,
+} from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
@@ -31,6 +36,27 @@ import { formatDateTime } from "../../lib/format";
 import { useUnsaved } from "../../lib/leave-page";
 
 const DEFAULT_ADDRESS = "my.1password.com";
+
+/** Secret Key 形如 `A3-XXXXXX-XXXXXX-XXXXX-XXXXX-XXXXX-XXXXX`：去掉连字符共 34 位。 */
+function looksLikeSecretKey(v: string): boolean {
+	return /^A\d[A-Z0-9]{32}$/i.test(v.replace(/[\s-]/g, ""));
+}
+
+type Suspect = "address" | "email" | "secretKey" | "password";
+
+/** 登录失败时能认出的那一项：先看 `op` 的报错提到谁，再看 Secret Key 的样子对不对；认不出为 null。 */
+function suspectOf(error: Error | null, secretKey: string): Suspect | null {
+	if (!(error instanceof ApiError) || error.code !== "signin_failed")
+		return null;
+	if (/secret key/i.test(error.message)) return "secretKey";
+	if (/no such host|sign-?in address|dial tcp/i.test(error.message))
+		return "address";
+	if (/\bemail\b/i.test(error.message)) return "email";
+	if (!looksLikeSecretKey(secretKey)) return "secretKey";
+	if (/password/i.test(error.message.replace(/1password/gi, "")))
+		return "password";
+	return null;
+}
 
 function CliRow({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 	const { t } = useTranslation();
@@ -96,7 +122,14 @@ function CliRow({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 }
 
 /** 连接失败：`op` 的登录报错原样给出（控制面已去掉凭据），找不到 `op` 指向上面的安装。 */
-function SignInError({ error }: { error: Error | null }): ReactNode {
+function SignInError({
+	error,
+	vague,
+}: {
+	error: Error | null;
+	/** 认不出是哪一项填错 */
+	vague: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	if (!error) return null;
 	if (error instanceof ApiError && error.code === "signin_failed")
@@ -106,6 +139,7 @@ function SignInError({ error }: { error: Error | null }): ReactNode {
 				role="alert"
 				title={t("onePassword.form.signinFailed")}
 			>
+				{vague && <p>{t("onePassword.form.checkAll")}</p>}
 				<span className="break-words">{error.message}</span>
 			</Callout>
 		);
@@ -136,7 +170,13 @@ function AccountForm({
 	const [email, setEmail] = useState(account?.email ?? "");
 	const [secretKey, setSecretKey] = useState("");
 	const [password, setPassword] = useState("");
+	const [showKey, setShowKey] = useState(false);
 	const [error, setError] = useState<Error | null>(null);
+	const [suspect, setSuspect] = useState<Suspect | null>(null);
+	const edit = (item: Suspect, set: (v: string) => void) => (v: string) => {
+		set(v);
+		if (suspect === item) setSuspect(null);
+	};
 	useUnsaved(
 		address !== (account?.address ?? DEFAULT_ADDRESS) ||
 			email !== (account?.email ?? "") ||
@@ -161,20 +201,23 @@ function AccountForm({
 					e.preventDefault();
 					if (!valid || disabled) return;
 					setError(null);
-					setSecretKey("");
-					setPassword("");
+					setSuspect(null);
 					put.mutate(body, {
 						onSuccess: onDone,
 						// 失败原因留在本地状态里，清掉 mutation 里带凭据的 variables
 						onSettled: (_data, err) => {
 							setError(err);
+							setSuspect(suspectOf(err, body.secretKey));
 							put.reset();
 						},
 					});
 				}}
 			>
 				<div className="grid gap-4 sm:grid-cols-2">
-					<FormField label={t("onePassword.form.address")}>
+					<FormField
+						label={t("onePassword.form.address")}
+						error={suspect === "address" && t("onePassword.form.checkAddress")}
+					>
 						{(p) => (
 							<TextInput
 								{...p}
@@ -184,11 +227,14 @@ function AccountForm({
 								required
 								disabled={disabled}
 								value={address}
-								onChange={(e) => setAddress(e.target.value)}
+								onChange={(e) => edit("address", setAddress)(e.target.value)}
 							/>
 						)}
 					</FormField>
-					<FormField label={t("onePassword.form.email")}>
+					<FormField
+						label={t("onePassword.form.email")}
+						error={suspect === "email" && t("onePassword.form.checkEmail")}
+					>
 						{(p) => (
 							<TextInput
 								{...p}
@@ -199,27 +245,55 @@ function AccountForm({
 								required
 								disabled={disabled}
 								value={email}
-								onChange={(e) => setEmail(e.target.value)}
+								onChange={(e) => edit("email", setEmail)(e.target.value)}
 							/>
 						)}
 					</FormField>
-					<FormField label={t("onePassword.form.secretKey")}>
+					<FormField
+						label={t("onePassword.form.secretKey")}
+						error={
+							suspect === "secretKey" && t("onePassword.form.checkSecretKey")
+						}
+					>
 						{(p) => (
-							<TextInput
-								{...p}
-								name="secretKey"
-								type="password"
-								autoComplete="off"
-								spellCheck={false}
-								required
-								disabled={disabled}
-								placeholder="A3-"
-								value={secretKey}
-								onChange={(e) => setSecretKey(e.target.value)}
-							/>
+							<span className="relative flex items-center">
+								<TextInput
+									{...p}
+									name="secretKey"
+									type={showKey ? "text" : "password"}
+									autoComplete="off"
+									spellCheck={false}
+									required
+									disabled={disabled}
+									placeholder="A3-"
+									className="w-full pr-10"
+									value={secretKey}
+									onChange={(e) =>
+										edit("secretKey", setSecretKey)(e.target.value)
+									}
+								/>
+								<IconButton
+									icon="eye"
+									active={showKey}
+									box="sm"
+									size={14}
+									label={t(
+										showKey
+											? "onePassword.form.hideKey"
+											: "onePassword.form.showKey",
+									)}
+									className="absolute right-1"
+									onClick={() => setShowKey((s) => !s)}
+								/>
+							</span>
 						)}
 					</FormField>
-					<FormField label={t("onePassword.form.password")}>
+					<FormField
+						label={t("onePassword.form.password")}
+						error={
+							suspect === "password" && t("onePassword.form.checkPassword")
+						}
+					>
 						{(p) => (
 							<TextInput
 								{...p}
@@ -229,7 +303,7 @@ function AccountForm({
 								required
 								disabled={disabled}
 								value={password}
-								onChange={(e) => setPassword(e.target.value)}
+								onChange={(e) => edit("password", setPassword)(e.target.value)}
 							/>
 						)}
 					</FormField>
@@ -237,7 +311,7 @@ function AccountForm({
 				{!cliReady && (
 					<p className="text-muted text-xs">{t("onePassword.form.needCli")}</p>
 				)}
-				<SignInError error={error} />
+				<SignInError error={error} vague={suspect === null} />
 				<div className="flex flex-wrap justify-end gap-2">
 					<Button variant="ghost" disabled={put.isPending} onClick={onCancel}>
 						{t("common.cancel")}
