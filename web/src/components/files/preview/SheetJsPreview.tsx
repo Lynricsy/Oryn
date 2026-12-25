@@ -15,7 +15,8 @@ import {
 	sortKeyOf,
 	toTsv,
 } from "../../../lib/table-view";
-import { ErrorText, Spinner, tabClass } from "../../ui/primitives";
+import { ErrorText, tabClass } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import { MAX_TABLE_ROWS } from "./CsvPreview";
 import { MAX_GRID_COLS } from "./DataGrid";
 import TablePreview from "./TablePreview";
@@ -169,7 +170,7 @@ export default function SheetJsPreview({
 	if (!sheets)
 		return (
 			<div className="p-3">
-				<Spinner />
+				<Skeleton variant="block" height={320} />
 			</div>
 		);
 	const sheet = sheets[active];

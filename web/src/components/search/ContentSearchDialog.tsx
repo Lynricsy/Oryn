@@ -42,6 +42,7 @@ import { shortRef } from "../files/FileOriginBar";
 import { closeOnCompact } from "../layout/pane-parts";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Dialog, describeError, ErrorText } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { SearchFields } from "./SearchFields";
 import { SearchResults } from "./SearchResults";
 import { SearchStatus } from "./SearchStatus";
@@ -236,6 +237,8 @@ export default function ContentSearchDialog({
 			e instanceof ApiError ? ERRORS[e.code as keyof typeof ERRORS] : undefined;
 		return key ? t(key) : describeError(e, t);
 	};
+	// 读不到项目仓库的状态，就不知道缺省基线
+	const repoFailed = fromCommit && !ref && repo.isError;
 	let message: string | null = null;
 	let failed = false;
 	if (!fromCommit && !ready)
@@ -243,11 +246,8 @@ export default function ContentSearchDialog({
 			state: t(`orbState.${orb?.state ?? "deleted"}`),
 		});
 	else if (form.q.trim() === "") message = t("contentSearch.hint");
-	else if (fromCommit && !ref && !repo.isPending) {
-		failed = repo.isError;
-		message = repo.isError
-			? errorText(repo.error)
-			: t("contentSearch.needCommit");
+	else if (fromCommit && !ref && !repo.isPending && !repoFailed) {
+		message = t("contentSearch.needCommit");
 	} else if (settled && run.status === "error") {
 		failed = true;
 		message = errorText(run.error);
@@ -287,6 +287,8 @@ export default function ContentSearchDialog({
 					truncated={result?.truncated === true}
 				/>
 				<ErrorText error={openError} />
+				{ready && <LoadError query={roots} />}
+				{repoFailed && <LoadError query={repo} />}
 				<div
 					ref={listRef}
 					id={listId}

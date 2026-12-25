@@ -14,6 +14,7 @@ import { qk, useSecrets } from "../../../api/queries";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
 import { Button, Checkbox, ErrorText } from "../../../components/ui/primitives";
+import { LoadError } from "../../../components/ui/QueryState";
 import { useUnsaved } from "../../../lib/leave-page";
 
 type Credential = Schemas["UntrustedCredential"];
@@ -76,9 +77,12 @@ export function UntrustedCredentialsCard({
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const save = useAsync();
-	const secrets = useSecrets().data?.secrets ?? [];
-	const projectSecrets = useProjectSecrets(project.id).data?.secrets ?? [];
-	const mcp = useAssistantMcpServers().data?.servers ?? [];
+	const secretList = useSecrets();
+	const projectSecretList = useProjectSecrets(project.id);
+	const mcpList = useAssistantMcpServers();
+	const secrets = secretList.data?.secrets ?? [];
+	const projectSecrets = projectSecretList.data?.secrets ?? [];
+	const mcp = mcpList.data?.servers ?? [];
 	const saved = project.untrustedCredentials;
 	// null = 没改过
 	const [draft, setDraft] = useState<Set<string> | null>(null);
@@ -104,6 +108,9 @@ export function UntrustedCredentialsCard({
 				<p className="text-faint text-xs">
 					{t("projectSettings.untrusted.intro")}
 				</p>
+				<LoadError query={secretList} />
+				<LoadError query={projectSecretList} />
+				<LoadError query={mcpList} />
 				{UNTRUSTED_KINDS.map((kind) => {
 					const items = options.filter((c) => c.kind === kind);
 					if (items.length === 0) return null;

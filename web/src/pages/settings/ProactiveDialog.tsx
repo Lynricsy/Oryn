@@ -30,9 +30,9 @@ import {
 	Button,
 	Dialog,
 	ErrorText,
-	Spinner,
 	TextArea,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { withEdit } from "../../lib/patch";
@@ -95,9 +95,9 @@ export function ProactiveDialog({
 			onClose={leave}
 			title={t("settings.proactive.title")}
 		>
-			<ErrorText error={envelope.error} />
+			<LoadError query={envelope} />
 			{envelope.isPending ? (
-				<Spinner />
+				<Skeleton variant="block" height={420} />
 			) : envelope.isLoadingError ? null : (
 				<ProactiveBody
 					envelope={envelope.data}
@@ -386,11 +386,10 @@ function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 				<p className="m-0 text-muted text-xs leading-normal">
 					{t("settings.proactive.historyHint")}
 				</p>
+				<LoadError query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.isLoadingError ? (
-					<ErrorText error={q.error} />
-				) : items.length === 0 ? (
+					<Skeleton variant="rows" count={4} />
+				) : q.isLoadingError ? null : items.length === 0 ? (
 					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
 						{t("settings.proactive.historyEmpty")}
 					</p>

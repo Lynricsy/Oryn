@@ -43,13 +43,12 @@ import { Icon } from "../ui/icons";
 import {
 	Checkbox,
 	describeError,
-	ErrorText,
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 	ThreadStateIcon,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { TodoSpaceEditsDialog } from "./TodoSpaceEdits";
 import { useTodoDispatch } from "./use-todo-dispatch";
 
@@ -91,8 +90,17 @@ export function ProjectTodoList({
 	const dispatch = useTodoDispatch(projectId);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [showDone, setShowDone] = useState(false);
-	if (query.isPending) return <Spinner />;
-	if (query.isLoadingError) return <ErrorText error={query.error} />;
+	const inset = variant === "panel" ? PAD.panel : "";
+	if (!query.data)
+		return (
+			<div className={inset}>
+				{query.isPending ? (
+					<Skeleton variant="text" count={4} />
+				) : (
+					<LoadError query={query} />
+				)}
+			</div>
+		);
 	const todos = query.data.todos;
 	const open = todos.filter((x) => !isTodoDone(x));
 	const done = todos.filter(isTodoDone);
@@ -119,7 +127,11 @@ export function ProjectTodoList({
 	const pad = PAD[variant];
 	return (
 		<div data-testid="project-todo-list" className="flex flex-col">
-			<ErrorText error={query.error} />
+			{query.error && (
+				<div className={`mb-2 ${inset}`}>
+					<LoadError query={query} />
+				</div>
+			)}
 			{todos.length === 0 && readOnly && (
 				<p className="text-faint text-sm">{t("projectTodos.empty")}</p>
 			)}

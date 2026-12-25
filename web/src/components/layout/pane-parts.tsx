@@ -25,6 +25,8 @@ import { useSharedClock } from "../../lib/clock";
 import { indexStore } from "../../state/stores";
 import { sidebarCovers, uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
+import { describeError } from "../ui/primitives";
+import type { ReadQuery } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
 
 /** 侧栏里的导航行（Space、助手对话）：与线程行同高同底色。 */
@@ -66,6 +68,34 @@ export function UnreadDot(): ReactNode {
 			className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
 			aria-label={t("sidebar.unread")}
 		/>
+	);
+}
+
+/** 侧栏、弹层等窄处的读取失败：一行小字加「重试」（放不下 `LoadError` 的整块提示）；已有上次的内容时不出现。 */
+export function PaneLoadError({
+	query,
+}: {
+	query: ReadQuery<unknown>;
+}): ReactNode {
+	const { t } = useTranslation();
+	if (!query.error || query.data !== undefined) return null;
+	return (
+		<div
+			role="alert"
+			title={describeError(query.error, t)}
+			className="flex items-start gap-2 px-3 py-1 text-err text-xs"
+		>
+			<span className="min-w-0 flex-1 break-words">
+				{t("loadState.failed")}
+			</span>
+			<button
+				type="button"
+				className="shrink-0 font-medium text-fg hover:underline"
+				onClick={() => void query.refetch()}
+			>
+				{t("loadState.retry")}
+			</button>
+		</div>
 	);
 }
 

@@ -124,13 +124,9 @@ describe("ArtifactsSection", () => {
 
 	it("加载失败：显示失败占位，重试后恢复", async () => {
 		const r = renderWith(500);
-		expect(
-			await screen.findByText(T("artifacts.settings.failed")),
-		).toBeInTheDocument();
+		expect(await screen.findByText(T("loadState.failed"))).toBeInTheDocument();
 		r.heal([LOOSE]);
-		fireEvent.click(
-			screen.getByRole("button", { name: T("artifacts.settings.retry") }),
-		);
+		fireEvent.click(screen.getByRole("button", { name: T("loadState.retry") }));
 		expect(
 			await screen.findByRole("link", { name: "问答" }),
 		).toBeInTheDocument();

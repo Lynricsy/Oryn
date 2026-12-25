@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -279,7 +280,12 @@ describe("CommandPalette", () => {
 			});
 			return searched;
 		}
-		const failed = () => screen.findByText(/对话内容搜索失败/);
+		const failed = async () => {
+			const group = await screen.findByRole("group", { name: "对话内容" });
+			const alert = await within(group).findByRole("alert");
+			expect(alert).toHaveTextContent("没能读取这部分内容");
+			return within(alert).getByRole("button", { name: "重试" });
+		};
 
 		it("首次查询即失败、没有本地匹配：显示错误，不显示「没有匹配的结果」", async () => {
 			const searched = stubSearch503();

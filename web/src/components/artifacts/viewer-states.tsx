@@ -4,7 +4,8 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, describeError, EmptyState, Spinner } from "../ui/primitives";
+import { Button, describeError, EmptyState } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 
 /** 「最近删除」保留的天数（与服务端 `KeepDeleted` 一致）。 */
 export const KEEP_DELETED_DAYS = 30;
@@ -23,11 +24,13 @@ export function ViewerLoading(): ReactNode {
 	return (
 		<div
 			data-testid="artifact-viewer-loading"
-			role="status"
-			aria-label={t("artifacts.viewer.loading")}
-			className="flex h-full items-center justify-center text-faint"
+			className="h-full overflow-hidden p-3"
 		>
-			<Spinner size={18} />
+			<Skeleton
+				variant="block"
+				height={420}
+				label={t("artifacts.viewer.loading")}
+			/>
 		</div>
 	);
 }

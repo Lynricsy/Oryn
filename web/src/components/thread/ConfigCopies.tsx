@@ -26,13 +26,8 @@ import { PatchView } from "../changes/FileDiff";
 import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
@@ -267,7 +262,7 @@ function ConfigCopiesDialog({
 		>
 			<div className="flex min-w-0 flex-col gap-3" data-testid="config-copies">
 				<p className="m-0 text-muted text-sm">{t("configCopies.intro")}</p>
-				<ErrorText error={query.error} />
+				<LoadError query={query} />
 				{list && list.unsaved.length > 0 && (
 					<Callout tone="warn" title={t("configCopies.unsavedTitle")}>
 						<ul className="m-0 list-none p-0">
@@ -409,8 +404,8 @@ function CopyDetail({
 	const busy = download.isPending || remove.isPending;
 	return (
 		<div className="flex min-w-0 flex-col gap-2 border-border border-t px-3 py-2.5">
-			{query.isPending && <Spinner size={14} />}
-			<ErrorText error={query.error} />
+			{query.isPending && <Skeleton variant="text" count={4} />}
+			<LoadError query={query} />
 			{data?.unavailable && (
 				<p className="m-0 text-muted text-xs">
 					{t(

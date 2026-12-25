@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/clientip"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/runnerdist"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/version"
@@ -153,6 +154,16 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"code":"internal","message":"failed to encode response"}` + "\n"))
 	}
+}
+
+// writeInternalErr 写出没有归类的内部错误：数据库忙回可重试的 503，磁盘满回 507，其余 500；原文只进日志。
+func writeInternalErr(w http.ResponseWriter, what string, err error) {
+	slog.Error("api: "+what, "err", err)
+	status, code, msg := fault.Public(err)
+	if code == fault.CodeBusy {
+		w.Header().Set("Retry-After", "1")
+	}
+	WriteError(w, status, code, msg)
 }
 
 // WriteError 写出 {code, message} 错误体。

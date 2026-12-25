@@ -31,6 +31,7 @@ import {
 	TextInput,
 } from "../components/ui/primitives";
 import { holdSplash } from "../lib/boot-splash";
+import { copyToClipboard } from "../lib/clipboard";
 import { applyDeviceGeometry } from "../lib/device-corners";
 import { watchChrome } from "../lib/host-chrome";
 import { scannedServer } from "../lib/pair-qr";
@@ -176,6 +177,8 @@ export function Launcher(): ReactNode {
 	const [state, setState] = useState<LauncherState | null>(null);
 	const [url, setUrl] = useState("");
 	const [busy, setBusy] = useState(false);
+	/** 配对码没写进剪贴板：浏览器照常打开，本页说明要手动输入 */
+	const [copyFailed, setCopyFailed] = useState(false);
 	/** IPC 本身失败（不是壳给出的业务错误）。 */
 	const [failure, setFailure] = useState<unknown>(null);
 	/** 在错误页点了「更换服务器…」，等本页确认。 */
@@ -282,12 +285,8 @@ export function Launcher(): ReactNode {
 
 	/** 移动端：先把配对码放进剪贴板（手机浏览器里粘贴），再打开浏览器。 */
 	const copyAndOpen = async (code: string) => {
-		try {
-			await navigator.clipboard.writeText(code);
-		} catch (e) {
-			// 剪贴板不可用时仍打开浏览器：配对码就在本页上，可手动输入
-			console.warn("[launcher] clipboard failed", e);
-		}
+		// 剪贴板不可用时仍打开浏览器：配对码就在本页上，说明没复制上、要手动输入
+		setCopyFailed(!(await copyToClipboard(code)));
 		await run("launcher_open_browser");
 	};
 
@@ -506,6 +505,11 @@ export function Launcher(): ReactNode {
 					</span>
 					<CopyButton text={state.code} label={t("common.copy")} />
 				</div>
+				{copyFailed && (
+					<p role="alert" className="mb-4 text-warn text-xs">
+						{t("launcher.copyFailed")}
+					</p>
+				)}
 				<div className="flex flex-wrap gap-2">
 					{mobile ? (
 						<Button

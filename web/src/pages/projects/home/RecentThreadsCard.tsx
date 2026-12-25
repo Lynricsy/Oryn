@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import type { Project } from "../../../api/client";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Card } from "../../../components/ui/data";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { useProjectThreads } from "../project-threads";
 import { NewThreadButton } from "./HeaderActions";
 import { ProjectThreadRow } from "./ProjectThreadRow";
@@ -21,7 +22,8 @@ export function RecentThreadsCard({
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
-	const recent = useProjectThreads(project.id).threads.slice(0, RECENT);
+	const { threads, archivedQueries } = useProjectThreads(project.id);
+	const recent = threads.slice(0, RECENT);
 	return (
 		<div data-testid="project-recent" className="min-w-0">
 			<Card
@@ -37,6 +39,10 @@ export function RecentThreadsCard({
 					</Link>
 				}
 			>
+				{archivedQueries.map((q, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 固定的两个查询，顺序不变
+					<LoadError key={i} query={q} />
+				))}
 				{recent.length > 0 ? (
 					<ul className="-mx-2">
 						{recent.map((th) => (
@@ -48,6 +54,10 @@ export function RecentThreadsCard({
 							/>
 						))}
 					</ul>
+				) : archivedQueries.some((q) => q.data === undefined) ? (
+					archivedQueries.some((q) => q.data === undefined && !q.error) && (
+						<Skeleton variant="rows" count={3} />
+					)
 				) : (
 					<div className="flex flex-col items-start gap-2 py-1">
 						<p className="text-faint text-sm">{t("projectHome.noThreads")}</p>

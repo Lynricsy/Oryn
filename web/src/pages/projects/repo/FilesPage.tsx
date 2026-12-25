@@ -11,11 +11,8 @@ import type { Project } from "../../../api/client";
 import { LFS_PREVIEW_MAX_BYTES, useRepoTree } from "../../../api/repo-queries";
 import { FileViewer } from "../../../components/files/FileViewer";
 import { Badge, Card } from "../../../components/ui/data";
-import {
-	EmptyState,
-	ErrorText,
-	Spinner,
-} from "../../../components/ui/primitives";
+import { EmptyState } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { downloadUrl } from "../../../lib/artifacts/download";
 import {
 	baseName,
@@ -115,13 +112,7 @@ function FilesBody({
 		[project.id, refName, path],
 	);
 	let body: ReactNode;
-	if (tree.isPending)
-		body = (
-			<div className="flex justify-center p-6 text-muted">
-				<Spinner size={18} />
-			</div>
-		);
-	else if (tree.isError) body = <ErrorText error={tree.error} />;
+	if (!tree.data) body = tree.isPending && <Skeleton count={8} />;
 	else if (tree.data.self.type === "dir")
 		body = (
 			<RepoBox>
@@ -199,6 +190,7 @@ function FilesBody({
 				/>
 			</div>
 			<PathNav project={project} path={path} refName={refName} />
+			<LoadError query={tree} />
 			{body}
 		</div>
 	);

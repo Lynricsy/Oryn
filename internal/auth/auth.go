@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -410,7 +411,11 @@ func (s *Service) Logout(ctx context.Context, p Principal) error {
 func writeErr(w http.ResponseWriter, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
-		e = newErr(http.StatusInternalServerError, "internal", err.Error())
+		slog.Error("auth: 请求失败", "err", err)
+		e = newErr(fault.Public(err))
+		if e.Code == fault.CodeBusy {
+			e.RetryAfter = 1
+		}
 	}
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
