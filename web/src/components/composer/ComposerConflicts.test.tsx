@@ -1,6 +1,7 @@
 /** 输入框上方没有送达的消息：自动发来的只能复制或丢弃，不能放进输入框；主人自己写的照旧。 */
 import { act, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import {
@@ -63,4 +64,33 @@ describe("ComposerConflicts", () => {
 			expect(cards[1]).not.toHaveTextContent("复制后由你发出");
 		},
 	);
+
+	it("没有模型、没能开始的消息：说明原因并给出接入模型的入口", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({
+					rev: 1,
+					text: "",
+					state: "",
+					updatedAt: 1,
+					conflicts: [copy("unsent-tcc_2-nomodel", 2)],
+					withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+				}),
+			),
+		);
+		render(
+			<MemoryRouter>
+				<ComposerConflicts threadId={T} inputRef={createRef()} />
+			</MemoryRouter>,
+		);
+		await act(async () => ensureComposerSync(T));
+		const card = await screen.findByRole("region");
+		expect(card).toHaveTextContent("没能开始的消息");
+		expect(card).toHaveTextContent("没有可用的模型");
+		expect(within(card).getByRole("link")).toHaveAttribute(
+			"href",
+			"/settings/provider-logins",
+		);
+	});
 });

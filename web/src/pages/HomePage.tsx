@@ -47,6 +47,7 @@ import {
 	useRunners,
 	useSlashCommands,
 } from "../api/queries";
+import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
@@ -62,6 +63,7 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
 // 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
@@ -341,6 +343,8 @@ export function HomePage(): ReactNode {
 		nativeLead,
 	);
 	const providers = useProviders();
+	const ownMachines = useRunners(false);
+	const modelGate = useModelGate();
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
 	const prompt = useComposerDraft(HOME_COMPOSER, (d) => d.text);
@@ -997,9 +1001,33 @@ export function HomePage(): ReactNode {
 				key: homeDraftKey(),
 				left: att.items.filter((i) => i.withheld),
 			};
+			if (!modelGate.known() && (await modelGate.stillLacks())) {
+				setError(t("setup.needModel"));
+				return false;
+			}
 			if (target.kind === "assistant") {
 				await sendAssistant(text, target, draft);
 				return false;
+			}
+			if (
+				!boxPick &&
+				!runnerPick &&
+				providers.data &&
+				!hasOrbProvider(providers.data.providers)
+			) {
+				// 可能刚在别处接好：重新读一次再下结论，这次没读到就不拦
+				const [nodes, machines] = await Promise.all([
+					providers.refetch(),
+					ownMachines.refetch(),
+				]);
+				if (nodes.isSuccess && !hasOrbProvider(nodes.data.providers)) {
+					// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
+					const none =
+						machines.data !== undefined && !hasRunner(machines.data.runners);
+					if (!none) setPill("executor");
+					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
+					return false;
+				}
 			}
 			if (boxPick) {
 				// box 列表还在加载时等它；选中的 box / app 现在不能开线程就不发请求，打开执行位置弹层说明
@@ -1826,6 +1854,7 @@ export function HomePage(): ReactNode {
 												prompt={prompt}
 												onPick={(p) => {
 													patchHomeChoice({ runner: p, box: null });
+													setError(null);
 												}}
 											/>
 											<BoxOptions
@@ -1915,6 +1944,7 @@ export function HomePage(): ReactNode {
 							{error}
 						</p>
 					)}
+					<SetupGuide />
 					{blocked && missing.names.length > 0 && (
 						<div className="mt-2">
 							<MissingAttachments
