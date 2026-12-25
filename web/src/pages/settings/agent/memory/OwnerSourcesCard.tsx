@@ -237,7 +237,10 @@ export function OwnerExclusionsCard(): ReactNode {
 			) : (
 				<GroupList>
 					{items.map((e) => (
-						<ExclusionRow key={`${e.kind}:${e.targetId}`} exclusion={e} />
+						<ExclusionRow
+							key={`${e.kind}:${e.targetId}:${e.forgotten}`}
+							exclusion={e}
+						/>
 					))}
 				</GroupList>
 			)}
@@ -282,14 +285,21 @@ function ExclusionRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
-	const kind = e.targetId.startsWith("forgotten:") ? "forgotten" : e.kind;
+	const kind = e.forgotten ? "forgotten" : e.kind;
 	const remove = async (): Promise<void> => {
-		const ok = await confirmAction({
-			title: t(`memoryPage.owner.exclusions.removeTitle.${kind}`),
-			body: t(`memoryPage.owner.exclusions.removeBody.${kind}`),
-			action: t("memoryPage.owner.exclusions.remove"),
-		});
-		if (ok) del.mutate({ kind: e.kind, targetId: e.targetId });
+		const ok =
+			!e.forgotten ||
+			(await confirmAction({
+				title: t("memoryPage.owner.exclusions.restoreTitle"),
+				body: t("memoryPage.owner.exclusions.restoreBody"),
+				action: t("memoryPage.owner.exclusions.remove"),
+			}));
+		if (ok)
+			del.mutate({
+				kind: e.kind,
+				targetId: e.targetId,
+				forgotten: e.forgotten,
+			});
 	};
 	const name =
 		e.kind === "thread" && e.name
@@ -301,7 +311,7 @@ function ExclusionRow({
 				<span
 					className="truncate"
 					title={e.targetId}
-					data-exclusion={`${e.kind}:${e.targetId}`}
+					data-exclusion={`${kind}:${e.targetId}`}
 				>
 					{name}
 				</span>

@@ -18723,7 +18723,10 @@ type OwnerMemoryDecideUpdate struct {
 
 // OwnerMemoryExclusion defines model for OwnerMemoryExclusion.
 type OwnerMemoryExclusion struct {
-	CreatedAt int64                    `json:"createdAt"`
+	CreatedAt int64 `json:"createdAt"`
+
+	// Forgotten 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条
+	Forgotten bool                     `json:"forgotten"`
 	Kind      OwnerMemoryExclusionKind `json:"kind"`
 
 	// Name 对话标题或项目名
@@ -26304,6 +26307,12 @@ type ListOwnerMemoryChangesParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// DeleteOwnerMemoryExclusionParams defines parameters for DeleteOwnerMemoryExclusion.
+type DeleteOwnerMemoryExclusionParams struct {
+	// Forgotten 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」
+	Forgotten *bool `form:"forgotten,omitempty" json:"forgotten,omitempty"`
+}
+
 // ListOwnerMemoryFactsParams defines parameters for ListOwnerMemoryFacts.
 type ListOwnerMemoryFactsParams struct {
 	// Q 给出时按召回排序（不分页），否则按时间倒序列出
@@ -32095,7 +32104,7 @@ type ServerInterface interface {
 	ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.Request)
 	// DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 	// (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
+	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams)
 	// PutOwnerMemoryExclusion 设为不进助手记忆（已写入的随之遗忘）
 	// (PUT /api/v1/owner-memory/exclusions/{kind}/{targetId})
 	PutOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
@@ -35125,7 +35134,7 @@ func (_ Unimplemented) ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.
 
 // DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 // (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string) {
+func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -47537,8 +47546,24 @@ func (siw *ServerInterfaceWrapper) DeleteOwnerMemoryExclusion(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteOwnerMemoryExclusionParams
+
+	// ------------- Optional query parameter "forgotten" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "forgotten", r.URL.Query(), &params.Forgotten, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "forgotten"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "forgotten", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID)
+		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

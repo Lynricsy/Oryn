@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -212,31 +213,52 @@ func TestDeleteConversationForgetsThread(t *testing.T) {
 // 同时来的、对不上的请求仍然推迟。
 func TestGlobalWriteBesideOldBatch(t *testing.T) {
 	ctx := context.Background()
+	const long = "预算 123 万 🦊；上线日期 1.23，\n\n第二段：所有项目都用 pnpm，不用 \"npm\"。"
 	for _, status := range []string{"failed", "cancelled", "pending", "processing"} {
 		e, f := newProjectEnv(t)
 		f.set(retainOp("old", "prj_on", status, "a", "b"))
-		send := func(text string) int {
-			return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "user": "oryn",
-				"messages": []any{map[string]any{"role": "user", "content": extractHead + text}}}).Code
+		// send 按 Hindsight 的模板发一次抽取（fact_extraction.py `_build_user_message`）；write 是写入带的编号
+		send := func(text, context, write string, more ...any) int {
+			meta := ""
+			if write != "" {
+				meta = "\nMetadata:\n  oryn_write: " + write
+			}
+			msgs := append([]any{map[string]any{"role": "system", "content": "x"}, map[string]any{"role": "user", "content": "Extract facts from the following chunk." +
+				"\n\nChunk: 1 of 1\nEvent Date: Unknown\nContext: " + context + meta + "\n\nContent:\n" + text}}, more...)
+			return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "user": "oryn", "messages": msgs}).Code
 		}
-		stray := 0
-		f.onWrite = func(content string) int {
-			stray = send("关闭项目的后半段")
-			return send(content)
+		writes := 0
+		f.onWrite = func(item map[string]any) int {
+			writes++
+			text, id := item["content"].(string), item["metadata"].(map[string]any)["oryn_write"].(string)
+			// 关着的项目剩下的那半恰好这时发：与正在写的只差标点、是其中一段、没有字、一字不差只是上下文不同、编号是别的，都不放行
+			for _, stray := range []string{"预算 1.23", "算12", "🦊🔥", "", "关闭项目的后半段", text} {
+				assert.Equal(t, http.StatusTooManyRequests, send(stray, "关着的项目", ""), "%s：%q", status, stray)
+				assert.Equal(t, http.StatusTooManyRequests, send(stray, "none", uuid.NewString()), "%s：%q", status, stray)
+			}
+			// 拆成两半、格式不对时带着上一次的回答重问，都是这次写入
+			half := len([]rune(text)) / 2
+			assert.Equal(t, http.StatusOK, send(string([]rune(text)[:half]), "none", id))
+			assert.Equal(t, http.StatusOK, send(string([]rune(text)[half:]), "none", id))
+			assert.Equal(t, http.StatusOK, send(text, "none", id, map[string]any{"role": "assistant", "content": "{"}, map[string]any{"role": "user", "content": "Return valid json only."}))
+			return send(text, "none", id)
 		}
-		check := func(err error, what string) {
-			t.Helper()
-			assert.NoError(t, err, "%s：%s", status, what)
-			assert.Equal(t, http.StatusTooManyRequests, stray, status)
-		}
-		doc, err := e.svc.CreateGlobal(ctx, "主人喜欢简短的回答")
-		check(err, "新增")
-		_, err = e.svc.UpdateGlobal(ctx, doc.ID, "主人喜欢详细的回答")
-		check(err, "改写")
-		require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "mcd_1", Content: "所有项目都用 pnpm", CreatedAt: 1}))
+		doc, err := e.svc.CreateGlobal(ctx, long)
+		require.NoError(t, err, status)
+		_, err = e.svc.UpdateGlobal(ctx, doc.ID, "预算 123")
+		require.NoError(t, err, status)
+		require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "mcd_1", Content: "🦊🔥", CreatedAt: 1}))
 		_, err = e.svc.ApproveCandidate(ctx, "mcd_1", nil)
-		check(err, "批准")
-		assert.Equal(t, http.StatusTooManyRequests, send("主人喜欢简短的回答"), "写完之后不再认")
+		require.NoError(t, err, status)
+		assert.Equal(t, 3, writes)
+		id := ""
+		f.onWrite = func(item map[string]any) int {
+			id = item["metadata"].(map[string]any)["oryn_write"].(string)
+			return http.StatusTooManyRequests
+		}
+		_, err = e.svc.CreateGlobal(ctx, "写不进")
+		require.Error(t, err, "被拦时如实报失败")
+		assert.Equal(t, http.StatusTooManyRequests, send("写不进", "none", id), "结束之后不再认")
 	}
 }
 

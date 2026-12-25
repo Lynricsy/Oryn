@@ -84,7 +84,7 @@ type Service struct {
 	// opsMu 保护 ops：任务 id → 它涉及的内容（见 projects.go）。
 	opsMu sync.Mutex
 	ops   map[string]opFacts
-	// globals 是正在同步写入的全局记忆的原文（*string）：它没有任务可查，出口靠这里认出它的抽取请求。
+	// globals 是正在同步写入的全局记忆的编号（string）：它没有任务可查，出口靠这里认出它的抽取请求。
 	globals sync.Map
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}

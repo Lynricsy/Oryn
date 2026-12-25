@@ -31,6 +31,7 @@ type fakeHS struct {
 	models         []map[string]any
 	retains        [][]map[string]any // 每次 retain 请求的 items
 	projectRetains int                // 工程记忆收到的写入
+	projectDeletes int                // 工程记忆收到的删除，一律失败
 	retainSync     []bool             // 每次 retain 请求是否同步（async=false）
 	deletes        []string           // 删除的 document id
 	down           bool
@@ -199,6 +200,11 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/default/banks/"+memory.BankID+"/memories":
 		f.projectRetains++
 		_, _ = w.Write([]byte(`{"operation_id":"op"}`))
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/"):
+		_, _ = w.Write([]byte(`{"items":[],"operations":[],"total":0}`))
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/documents/"):
+		f.projectDeletes++
+		http.Error(w, `{"detail":"boom"}`, http.StatusInternalServerError)
 	default:
 		http.NotFound(w, r)
 	}

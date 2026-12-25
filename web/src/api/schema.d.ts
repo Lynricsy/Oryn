@@ -9171,7 +9171,10 @@ export interface paths {
         /** 设为不进助手记忆（已写入的随之遗忘） */
         put: operations["putOwnerMemoryExclusion"];
         post?: never;
-        /** 取消排除（之后有新内容时重新写入） */
+        /**
+         * 取消排除（之后有新内容时重新写入）
+         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `exclusion_type_required`，否则取消「不进助手记忆」，没有返回 404。
+         */
         delete: operations["deleteOwnerMemoryExclusion"];
         options?: never;
         head?: never;
@@ -14620,6 +14623,8 @@ export interface components {
         OwnerMemoryExclusion: {
             kind: components["schemas"]["OwnerMemoryExclusionKind"];
             targetId: string;
+            /** @description 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条 */
+            forgotten: boolean;
             /** @description 对话标题或项目名 */
             name?: string;
             /** Format: int64 */
@@ -37121,7 +37126,10 @@ export interface operations {
     };
     deleteOwnerMemoryExclusion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」 */
+                forgotten?: boolean;
+            };
             header?: never;
             path: {
                 kind: components["schemas"]["OwnerMemoryExclusionKind"];

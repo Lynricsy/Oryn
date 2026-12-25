@@ -228,8 +228,8 @@ func TestOwnerMemoryExclusions(t *testing.T) {
 	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "missing")
 	assert.Equal(t, 404, memErr(t, err).Status)
 
-	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a"))
-	assert.Equal(t, 404, memErr(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a")).Status)
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil))
+	assert.Equal(t, 404, memErr(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil)).Status)
 	assert.Equal(t, 1, e.scan(t), "取消排除后重新写入")
 }
 
@@ -341,9 +341,6 @@ func TestForgottenLeavesAssistantMemory(t *testing.T) {
 	require.Contains(t, e.brief(t, "now"), "title-gone")
 	_, err := e.mem.ForgetThread(ctx, "gone")
 	require.NoError(t, err)
-	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "gone")
-	require.NoError(t, err)
-	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "gone"))
 
 	e.turns(t, "gone", 1, 1)
 	e.touch(t, "gone", 40*time.Minute)
@@ -384,22 +381,35 @@ func TestForgottenAndExcludedAreSeparate(t *testing.T) {
 		_, err := e.mem.ForgetThread(ctx, id)
 		require.NoError(t, err)
 	}
-	undoExclude := func(t *testing.T, e *env, id string) { require.NoError(t, e.svc.DeleteExclusion(ctx, thread, id)) }
+	undoExclude := func(t *testing.T, e *env, id string) {
+		require.NoError(t, e.svc.DeleteExclusion(ctx, thread, id, new(false)))
+	}
 	undoForget := func(t *testing.T, e *env, id string) {
-		require.NoError(t, e.svc.DeleteExclusion(ctx, thread, "forgotten:"+id))
+		require.NoError(t, e.svc.DeleteExclusion(ctx, thread, id, new(true)))
+	}
+	// 旧网页不写明取消哪一种：成功、请主人刷新（409）、没有这一条（404）
+	oldPage := func(want int) step {
+		return func(t *testing.T, e *env, id string) {
+			err := e.svc.DeleteExclusion(ctx, thread, id, nil)
+			if want == http.StatusNoContent {
+				require.NoError(t, err)
+				return
+			}
+			require.Equal(t, want, memErr(t, err).Status)
+		}
 	}
 	// 副本照建线程时的做法抄标记，之后只动副本
 	copied := func(t *testing.T, e *env, id string) {
 		require.NoError(t, e.st.Q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: "src", Fork: id}))
 	}
 	onSource := func(s step) step { return func(t *testing.T, e *env, _ string) { s(t, e, "src") } }
-	// 删会话那条，记忆服务连不上：这次彻底没删
+	// 删会话那条，Hindsight 报错：这次彻底没删
 	failDelete := func(t *testing.T, e *env, id string) {
 		require.NoError(t, e.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: "sess-" + id, ThreadID: &id, Now: 1}))
-		down := func(v bool) { e.hs.mu.Lock(); e.hs.down = v; e.hs.mu.Unlock() }
-		down(true)
 		require.Error(t, e.mem.DeleteDocument(ctx, "sess-"+id))
-		down(false)
+		e.hs.mu.Lock()
+		defer e.hs.mu.Unlock()
+		require.Equal(t, 1, e.hs.projectDeletes)
 	}
 	for _, c := range []struct {
 		name               string
@@ -415,6 +425,12 @@ func TestForgottenAndExcludedAreSeparate(t *testing.T) {
 		{"先忘后设，取消忘掉", []step{forget, exclude, undoForget}, true, false},
 		{"先忘后设，取消不进助手记忆", []step{forget, exclude, undoExclude}, false, false},
 		{"两个都取消", []step{exclude, forget, undoForget, undoExclude}, true, true},
+		{"取消忘掉连发两遍", []step{exclude, forget, undoForget, undoForget}, true, false},
+		{"取消不进助手记忆连发两遍", []step{exclude, forget, undoExclude, undoExclude}, false, false},
+		{"取消忘掉后又单独设，应答丢了再重试", []step{forget, undoForget, exclude, undoForget}, true, false},
+		{"旧网页，两种都有", []step{exclude, forget, oldPage(409), oldPage(409)}, false, false},
+		{"旧网页，只有忘掉", []step{forget, oldPage(409), oldPage(409)}, false, false},
+		{"旧网页，只有不进助手记忆", []step{exclude, oldPage(204), oldPage(404)}, true, true},
 		{"副本只抄到不进助手记忆", []step{onSource(exclude), copied}, true, false},
 		{"副本只抄到不进助手记忆，取消", []step{onSource(exclude), copied, undoExclude}, true, true},
 		{"副本只抄到忘掉", []step{onSource(forget), copied}, false, false},

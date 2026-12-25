@@ -29,7 +29,7 @@ const T = (k: string, o?: Record<string, unknown>): string =>
 const MOCK_KEY = "oryn.mock.owner-memory";
 
 let server: MockServer;
-let requests: { method: string; path: string; body: string }[];
+let requests: { method: string; path: string; query: string; body: string }[];
 
 beforeEach(() => {
 	server = new MockServer();
@@ -39,6 +39,7 @@ beforeEach(() => {
 		requests.push({
 			method: input.method,
 			path: u.pathname,
+			query: u.search,
 			body: input.method === "GET" ? "" : await input.clone().text(),
 		});
 		return (
@@ -430,50 +431,34 @@ describe("OwnerExplicitCard", () => {
 });
 
 describe("OwnerExclusionsCard", () => {
-	it("「忘掉」与「不进助手记忆」各列一条；取消前写明恢复哪一种，只取消那一条", async () => {
+	it("两种各列一条、各自取消；取消「忘掉」先确认并写明后果，另一种不用确认", async () => {
 		const { container } = mount(
 			<>
 				<OwnerExclusionsCard />
 				<ConfirmHost />
 			</>,
 		);
-		const rows = () => [
-			...container.querySelectorAll<HTMLElement>("[data-exclusion]"),
-		];
-		await waitFor(() => expect(rows()).toHaveLength(2));
-		const buttons = screen.getAllByRole("button", {
-			name: T("memoryPage.owner.exclusions.remove"),
-		});
-		const at = rows().findIndex((r) =>
-			r.dataset.exclusion?.startsWith("thread:forgotten:"),
-		);
-		expect(rows()[at]?.textContent).toBe(rows()[1 - at]?.textContent);
+		const kinds = () =>
+			[...container.querySelectorAll<HTMLElement>("[data-exclusion]")].map(
+				(r) => r.dataset.exclusion?.split(":")[0],
+			);
+		const remove = T("memoryPage.owner.exclusions.remove");
+		const deletes = () =>
+			requests.filter((r) => r.method === "DELETE").map((r) => r.query);
+		await waitFor(() => expect(kinds()).toEqual(["thread", "forgotten"]));
 		for (const kind of ["thread", "forgotten"])
-			expect(
-				screen.getByText(T(`memoryPage.owner.exclusions.kind.${kind}`)),
-			).toBeInTheDocument();
+			screen.getByText(T(`memoryPage.owner.exclusions.kind.${kind}`));
 
-		fireEvent.click(buttons[at] as HTMLElement);
-		const dialog = await screen.findByRole("dialog");
-		expect(dialog).toHaveTextContent(
-			T("memoryPage.owner.exclusions.removeBody.forgotten"),
-		);
-		expect(requests.some((r) => r.method === "DELETE")).toBe(false);
 		fireEvent.click(
-			within(dialog).getByRole("button", {
-				name: T("memoryPage.owner.exclusions.remove"),
-			}),
+			screen.getAllByRole("button", { name: remove })[1] as HTMLElement,
 		);
-		await waitFor(() => expect(rows()).toHaveLength(1));
-		expect(rows()[0]?.dataset.exclusion).not.toContain("forgotten:");
-		expect(
-			requests
-				.filter((r) => r.method === "DELETE")
-				.map((r) => decodeURIComponent(r.path)),
-		).toEqual([
-			expect.stringMatching(
-				/^\/api\/v1\/owner-memory\/exclusions\/thread\/forgotten:/,
-			),
-		]);
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent(/整段旧对话会重新写进来/);
+		expect(deletes()).toEqual([]);
+		fireEvent.click(within(dialog).getByRole("button", { name: remove }));
+		await waitFor(() => expect(kinds()).toEqual(["thread"]));
+		fireEvent.click(await screen.findByRole("button", { name: remove }));
+		await waitFor(() => expect(kinds()).toEqual([]));
+		expect(deletes()).toEqual(["?forgotten=true", "?forgotten=false"]);
 	});
 });

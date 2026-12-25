@@ -216,11 +216,8 @@ func TestForkInheritsMemoryExclusion(t *testing.T) {
 		require.NoError(t, src.st.Q.InsertOwnerMemoryExclusion(src.ctx, db.InsertOwnerMemoryExclusionParams{Kind: "thread", TargetID: target, CreatedAt: 1}))
 	}
 	marks := func(id string) (assistant, project bool) {
-		rows, err := src.st.Q.ListOwnerMemoryExclusions(src.ctx)
+		err := src.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM owner_memory_exclusions WHERE target_id = ?)`, id).Scan(&assistant)
 		require.NoError(t, err)
-		for _, r := range rows {
-			assistant = assistant || r.TargetID == id
-		}
 		project, err = src.st.Q.IsThreadForgotten(src.ctx, id)
 		require.NoError(t, err)
 		return assistant, project

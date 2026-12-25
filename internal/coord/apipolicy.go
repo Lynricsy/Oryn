@@ -445,10 +445,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("owner-memory", opRead, none, "getOwnerMemorySettings", "getOwnerMemoryStatus", "listOwnerMemoryTopics", "getOwnerMemoryBrief",
 		"listOwnerMemoryFacts", "listOwnerMemorySources", "listOwnerMemoryExclusions", "listOwnerMemoryExplicit",
 		"listOwnerMemoryChanges", "listOwnerMemoryTopicVersions")
-	set("owner-memory", opWrite, none, "refreshOwnerMemoryTopic", "curateOwnerMemoryTopics", "setOwnerMemoryFactState", "deleteOwnerMemoryExclusion")
-	// M49：撤销整理改动与固定主题旧版会改注入内容，口径同 forgetOwnerMemorySource
+	set("owner-memory", opWrite, none, "refreshOwnerMemoryTopic", "curateOwnerMemoryTopics", "setOwnerMemoryFactState")
+	// M49：撤销整理改动与固定主题旧版会改注入内容，口径同 forgetOwnerMemorySource。取消「忘掉」会把整段旧对话重新写进记忆并外发，也要主人确认
 	set("owner-memory", opConfirm, none, "putOwnerMemorySettings", "putOwnerMemoryDecideEndpoint", "deleteOwnerMemoryDecideEndpoint",
-		"forgetOwnerMemorySource", "putOwnerMemoryExclusion", "deleteOwnerMemoryExplicit", "undoOwnerMemoryChange", "pinOwnerMemoryTopicVersion")
+		"forgetOwnerMemorySource", "putOwnerMemoryExclusion", "deleteOwnerMemoryExclusion", "deleteOwnerMemoryExplicit", "undoOwnerMemoryChange", "pinOwnerMemoryTopicVersion")
 	set("owner-memory", opDeny, deny(denyNative("remember")), "createOwnerMemoryExplicit")
 	set("owner-memory", opDeny, deny(denyHuman), "updateOwnerMemoryExplicit", "approveOwnerMemoryExplicit")
 

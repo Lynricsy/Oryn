@@ -283,20 +283,22 @@ export function usePutOwnerMemoryExclusion() {
 	});
 }
 
-/** 取消排除：之后有新内容时重新写入。 */
+/** 取消排除：之后有新内容时重新写入。`forgotten` 写明取消的是「忘掉」还是「不进助手记忆」，只取消那一种。 */
 export function useDeleteOwnerMemoryExclusion() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({
 			kind,
 			targetId,
+			forgotten,
 		}: {
 			kind: OwnerMemoryExclusionKind;
 			targetId: string;
+			forgotten: boolean;
 		}) => {
 			await unwrap(
 				api.DELETE("/api/v1/owner-memory/exclusions/{kind}/{targetId}", {
-					params: { path: { kind, targetId } },
+					params: { path: { kind, targetId }, query: { forgotten } },
 				}),
 			);
 		},

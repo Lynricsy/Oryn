@@ -30,14 +30,14 @@ type opsFake struct {
 	// onDelete 在删 document 时调用。
 	onDelete func()
 	// onWrite 处理同步写入，返回应答的状态码。
-	onWrite func(content string) int
+	onWrite func(item map[string]any) int
 }
 
 func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if strings.HasSuffix(r.URL.Path, "/memories") {
-		w.WriteHeader(f.onWrite(body["items"].([]any)[0].(map[string]any)["content"].(string)))
+		w.WriteHeader(f.onWrite(body["items"].([]any)[0].(map[string]any)))
 		_, _ = w.Write([]byte("{}"))
 		return
 	}

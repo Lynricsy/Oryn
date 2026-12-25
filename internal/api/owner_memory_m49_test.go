@@ -186,7 +186,7 @@ func TestOwnerMemoryChangesAPI(t *testing.T) {
 	assert.Equal(t, 204, e.do("PUT", "/api/v1/owner-memory/topics/owner-topic-a/pin", c, map[string]any{"versionId": nil}).status)
 }
 
-// 忘掉的标记与「不进助手记忆」在排除项里各占一条，经接口各取消各的（冒号按页面的写法转义）；设排除的接口不接受带前缀的 id。
+// 忘掉的标记与「不进助手记忆」在排除项里各列一条，取消时写明是哪一种；没写明的（旧网页）遇到忘掉的要求刷新，带前缀的编号一律不认。
 func TestOwnerMemoryForgottenExclusionAPI(t *testing.T) {
 	e, _ := m49MemoryEnv(t)
 	c := h2DeviceToken(t, e)
@@ -195,24 +195,35 @@ func TestOwnerMemoryForgottenExclusionAPI(t *testing.T) {
 		ID: "T-a", Title: "甲", TitleSource: "auto", State: "idle", StateChangedAt: 1, SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "work",
 	}))
 	const root = "/api/v1/owner-memory/exclusions"
-	ids := func() []string {
+	type item struct {
+		TargetID  string `json:"targetId"`
+		Name      string `json:"name"`
+		Forgotten bool   `json:"forgotten"`
+	}
+	list := func() []item {
 		t.Helper()
 		var out struct {
-			Items []struct {
-				TargetID string `json:"targetId"`
-			} `json:"items"`
+			Items []item `json:"items"`
 		}
 		e.do("GET", root, c, nil).json(t, &out)
-		got := []string{}
-		for _, x := range out.Items {
-			got = append(got, x.TargetID)
-		}
-		return got
+		return out.Items
 	}
+	del := func(target string) int { return e.do("DELETE", root+"/thread/"+target, c, nil).status }
+	plain, gone := item{"T-a", "甲", false}, item{"T-a", "甲", true}
 	assert.Equal(t, 404, e.do("PUT", root+"/thread/forgotten%3AT-a", c, nil).status)
 	require.Equal(t, 200, e.do("PUT", root+"/thread/T-a", c, nil).status)
-	require.NoError(t, e.st.Q.InsertOwnerMemoryExclusion(ctx, db.InsertOwnerMemoryExclusionParams{Kind: "thread", TargetID: "forgotten:T-a", CreatedAt: 2}))
-	assert.ElementsMatch(t, []string{"T-a", "forgotten:T-a"}, ids())
-	require.Equal(t, 204, e.do("DELETE", root+"/thread/forgotten%3AT-a", c, nil).status)
-	assert.Equal(t, []string{"T-a"}, ids())
+	require.NoError(t, e.st.Q.InsertOwnerMemoryExclusion(ctx, db.InsertOwnerMemoryExclusionParams{Kind: "thread", TargetID: "forgotten:T-a", CreatedAt: 9e15}))
+	assert.Equal(t, []item{plain, gone}, list())
+	for _, target := range []string{"forgotten%3AT-a", "forgotten%3AT-a?forgotten=false", "forgotten%3AT-a?forgotten=true"} {
+		assert.Equal(t, 404, del(target), target)
+	}
+	r := e.do("DELETE", root+"/thread/T-a", c, nil)
+	assert.Equal(t, 409, r.status)
+	assert.Equal(t, "exclusion_type_required", r.code(t))
+	assert.Equal(t, []item{plain, gone}, list())
+	assert.Equal(t, 204, del("T-a?forgotten=true"))
+	assert.Equal(t, 204, del("T-a?forgotten=true"), "应答丢了重试")
+	assert.Equal(t, []item{plain}, list())
+	assert.Equal(t, 204, del("T-a?forgotten=false"))
+	assert.Empty(t, list())
 }

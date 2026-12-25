@@ -5,6 +5,7 @@ package ownermem
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -94,8 +95,9 @@ func (s *Service) Exclusions(ctx context.Context) (apigen.OwnerMemoryExclusionLi
 	}
 	out := apigen.OwnerMemoryExclusionList{Items: make([]apigen.OwnerMemoryExclusion, 0, len(rows))}
 	for _, r := range rows {
-		e := apigen.OwnerMemoryExclusion{Kind: apigen.OwnerMemoryExclusionKind(r.Kind), TargetID: r.TargetID, CreatedAt: r.CreatedAt}
-		if name, err := s.targetName(ctx, r.Kind, strings.TrimPrefix(r.TargetID, memory.ForgottenMark)); err == nil {
+		id, forgotten := strings.CutPrefix(r.TargetID, memory.ForgottenMark)
+		e := apigen.OwnerMemoryExclusion{Kind: apigen.OwnerMemoryExclusionKind(r.Kind), TargetID: id, Forgotten: forgotten, CreatedAt: r.CreatedAt}
+		if name, err := s.targetName(ctx, r.Kind, id); err == nil {
 			e.Name = &name
 		}
 		out.Items = append(out.Items, e)
@@ -175,14 +177,26 @@ func (s *Service) forgetChange(ctx context.Context, threadID string, out apigen.
 	return c
 }
 
-// DeleteExclusion 取消排除；之后有新内容时重新写入。
-func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryExclusionKind, id string) error {
-	n, err := s.cfg.Q.DeleteOwnerMemoryExclusion(ctx, db.DeleteOwnerMemoryExclusionParams{Kind: string(kind), TargetID: id})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+// DeleteExclusion 取消排除；之后有新内容时重新写入。forgotten 写明取消哪一种（真为「忘掉」），只删那一种，已经没有也算成功，重复一遍不会
+// 多删。没写明的是旧网页：它分不出两种，也没有确认框，所以有「忘掉」时一律请主人刷新，不替他猜。
+func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryExclusionKind, id string, forgotten *bool) error {
+	if strings.HasPrefix(id, memory.ForgottenMark) {
 		return errNotFound("没有这个排除项")
 	}
-	return nil
+	if forgotten == nil && kind == apigen.OwnerMemoryExclusionThread {
+		if gone, err := s.cfg.Q.IsThreadForgotten(ctx, id); err != nil {
+			return err
+		} else if gone {
+			return &Error{Status: http.StatusConflict, Code: "exclusion_type_required", Message: "这条线程已从记忆里忘掉，请刷新页面再取消"}
+		}
+	}
+	target := id
+	if forgotten != nil && *forgotten {
+		target = memory.ForgottenMark + id
+	}
+	n, err := s.cfg.Q.DeleteOwnerMemoryExclusion(ctx, db.DeleteOwnerMemoryExclusionParams{Kind: string(kind), TargetID: target})
+	if err == nil && n == 0 && forgotten == nil {
+		return errNotFound("没有这个排除项")
+	}
+	return err
 }

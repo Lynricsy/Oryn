@@ -3941,7 +3941,7 @@
 			},
 			"exclusions": {
 				"title": "Exclusions",
-				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, marked “Forgotten in memory”, and stay out of both memories; removing one restores both and writes its whole earlier conversation again (a running agent starts writing after a restart). If the same thread was also excluded from assistant memory, that is listed and removed separately. This applies to that thread only: remove its forks separately.",
+				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, marked “Forgotten in memory”, and stay out of both memories; removing one restores both and writes its whole earlier conversation again (a running agent starts writing after a restart). If the same thread is also excluded from assistant memory on its own, that is listed and removed separately. This applies to that thread only: remove its forks separately.",
 				"empty": "No exclusions.",
 				"project": "Project to exclude",
 				"pickProject": "Pick a project…",
@@ -3952,16 +3952,8 @@
 					"project": "Project"
 				},
 				"remove": "Remove exclusion",
-				"removeTitle": {
-					"thread": "Remove “Not in assistant memory”?",
-					"forgotten": "Remove “Forgotten in memory”?",
-					"project": "Remove this project's exclusion?"
-				},
-				"removeBody": {
-					"thread": "Restores assistant memory only: it's written again when there is new content. If this thread is also listed as “Forgotten in memory”, neither memory is written.",
-					"forgotten": "Restores project memory: the whole earlier conversation is written again (a running agent starts writing after a restart). Assistant memory is restored too, unless this thread is also listed as “Not in assistant memory”. This applies to this thread only: remove its forks separately.",
-					"project": "Restores assistant memory only: this project's threads are written again when there is new content."
-				}
+				"restoreTitle": "Restore this forgotten thread?",
+				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately."
 			},
 			"explicit": {
 				"title": "Explicit memories",
