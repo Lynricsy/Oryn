@@ -839,6 +839,7 @@
 		"failed": "没有确认取回（{{error}}）；还列在输入框上方的会继续发送"
 	},
 	"composer": {
+		"sentStillHere": "上一条已经发出。输入框里还有它的内容的话，请先删掉那部分再发。",
 		"recall": {
 			"main": "agent",
 			"subagent": "子 agent {{id}}",

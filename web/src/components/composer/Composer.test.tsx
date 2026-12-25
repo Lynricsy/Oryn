@@ -1300,6 +1300,7 @@ describe("忙时「中断并发送」只中断看到的那个回合", () => {
 		cmd.mockReset();
 		resetThreadStores();
 		resetComposerDrafts();
+		toastsStore.setState({ toasts: [] });
 		getThreadStore(A).setState({
 			agentStatus: "ready",
 			running: true,

@@ -22,6 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -60,6 +61,7 @@ import {
 import {
 	EMPTY_TOKENS,
 	expandTokens,
+	pruneTokens,
 	tokensInText,
 } from "../../lib/composer-tokens";
 import { useImeComposition } from "../../lib/ime";
@@ -106,6 +108,8 @@ import {
 	takeComposerFiles,
 	useComposerDraft,
 	useComposerPendingFiles,
+	useSentEdits,
+	withoutSent,
 } from "../../state/composer-drafts";
 import {
 	claimComposerSend,
@@ -702,8 +706,12 @@ export const Composer = memo(function Composer({
 	 * 清空输入区，`sent` 是发出的那份草稿：没有随消息发出的附件留着；`withRefs` 时一并清掉随它发出的引用与选中的元素——
 	 * 等待期间换了一段引用或另选了元素的，新的留着。
 	 */
-	const reset = (sent: typeof draftRef.current, withRefs = true) => {
-		patchComposerDraft(threadId, { text: "", tokens: EMPTY_TOKENS });
+	const reset = (
+		sent: typeof draftRef.current,
+		withRefs = true,
+		rest = { text: "", tokens: EMPTY_TOKENS },
+	) => {
+		patchComposerDraft(threadId, rest);
 		detachSent(sent);
 		setMenuDismissed(false);
 		if (!withRefs) return;
@@ -733,6 +741,40 @@ export const Composer = memo(function Composer({
 			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
 		}
 	};
+
+	// 组字途中改输入框的值会打断输入法：这些改动等组字结束（或失焦、卸载）再做，次序不变
+	const deferred = useRef<(() => void)[]>([]);
+	const runDeferred = useCallback(() => {
+		for (const f of deferred.current.splice(0)) f();
+	}, []);
+	useEffect(() => runDeferred, [runDeferred]);
+	useSentEdits(ref, () => getComposerDraft(threadId).inFlight);
+	const afterIme = (f: () => void) => {
+		if (ime.isComposing() || deferred.current.length > 0)
+			deferred.current.push(f);
+		else f();
+	};
+
+	/** 消息已发出：只去掉它那一段，等待期间新写的、新加的附件与引用留着；认不出那一段时全部留下并说明。 */
+	const takeSent = (sent: typeof draftRef.current, marker: InFlightDraft) =>
+		afterIme(() => {
+			const now = getComposerDraft(threadId);
+			const mine = now.inFlight === marker;
+			const { edited } = marker; // 下面自己去掉那一段也是一次改动
+			const text = mine ? withoutSent(marker, now.text) : now.text;
+			const clear = () =>
+				reset(sent, true, { text, tokens: pruneTokens(text, now.tokens) });
+			const el = ref.current;
+			if (text && el && text !== now.text) {
+				const caret = text.length - now.text.length + el.selectionStart;
+				flushSync(clear);
+				el.setSelectionRange(Math.max(0, caret), Math.max(0, caret));
+			} else clear();
+			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
+			if (!mine) return;
+			patchComposerDraft(threadId, { inFlight: null });
+			if (edited) showToast({ text: t("composer.sentStillHere") });
+		});
 
 	/** 在途命令带着的附件可能已交付：移除只摘出草稿、不删除上传。 */
 	const discardAttachment = (key: string) => {
@@ -1166,7 +1208,7 @@ export const Composer = memo(function Composer({
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
-		if (annotating || recording.current) return;
+		if (annotating || recording.current || deferred.current.length > 0) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
 		const saving = settleWithheld(threadId);
 		if (saving) {
@@ -1269,9 +1311,7 @@ export const Composer = memo(function Composer({
 				optAttachments,
 				held,
 			);
-			reset(sent);
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
+			takeSent(sent, marker);
 			try {
 				await realtime.cmd(threadId, frame, timeout);
 				settleOptimisticQueue(threadId, optId);
@@ -1279,7 +1319,7 @@ export const Composer = memo(function Composer({
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
 			} catch (e) {
 				removeOptimisticQueue(threadId, optId);
-				if (!keptElsewhere(e)) restoreDraft(sent, order);
+				if (!keptElsewhere(e)) afterIme(() => restoreDraft(sent, order));
 				throw e;
 			}
 		};
@@ -1300,7 +1340,11 @@ export const Composer = memo(function Composer({
 			setError(new Error(t("attachments.withheldOnly")));
 			return;
 		}
-		const marker: InFlightDraft = { text: markerText, keys };
+		const marker: InFlightDraft = {
+			text: markerText,
+			keys,
+			end: sent.text.length,
+		};
 		patchComposerDraft(threadId, { inFlight: marker });
 		/** 发出普通消息时认领这一版草稿（跨设备同步）：帧上带 `orynDraft`；结束后在 finally 里恢复同步。 */
 		let claimed = false;
@@ -1357,7 +1401,7 @@ export const Composer = memo(function Composer({
 					);
 					return;
 				}
-				if (await deliver(frame, sendTimeout())) resetIfUnchanged(sent, true);
+				if (await deliver(frame, sendTimeout())) takeSent(sent, marker);
 				return;
 			}
 			if (
@@ -1484,26 +1528,24 @@ export const Composer = memo(function Composer({
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
 			if (bubble === undefined) {
-				if (await deliver(frame, timeout)) resetIfUnchanged(sent, true);
+				if (await deliver(frame, timeout)) takeSent(sent, marker);
 				return;
 			}
-			reset(sent);
-			// 草稿已离开输入区：在途标记不再拦重复提交（再输入同样的文字是新的一条）
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
+			// 草稿离开输入区后，在途标记不再拦重复提交（再输入同样的文字是新的一条）
+			takeSent(sent, marker);
 			try {
 				if (!(await deliver(frame, timeout))) {
 					removePendingPrompts(threadId, [bubble]);
-					restoreDraft(sent, order);
+					afterIme(() => restoreDraft(sent, order));
 				}
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
-				if (!keptElsewhere(e)) restoreDraft(sent, order);
+				if (!keptElsewhere(e)) afterIme(() => restoreDraft(sent, order));
 				throw e;
 			}
 		} catch (e) {
 			// 输入区里还是它时清空（等待期间的新输入留着）
-			if (keptElsewhere(e)) resetIfUnchanged(sent, true);
+			if (keptElsewhere(e)) takeSent(sent, marker);
 			// 别的设备打过码、本机还没收到：取回记录，附件条上标出是哪张
 			// （无法确认送达的那条可能就是因为打码撤回过）
 			if (
@@ -1522,9 +1564,11 @@ export const Composer = memo(function Composer({
 			)
 				setError(e);
 		} finally {
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
-			if (claimed) endComposerSend(threadId);
+			afterIme(() => {
+				if (getComposerDraft(threadId).inFlight === marker)
+					patchComposerDraft(threadId, { inFlight: null });
+				if (claimed) endComposerSend(threadId);
+			});
 		}
 	};
 
@@ -1845,8 +1889,14 @@ export const Composer = memo(function Composer({
 				onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
 				onKeyDown={onKeyDown}
 				onCompositionStart={ime.onCompositionStart}
-				onCompositionEnd={ime.onCompositionEnd}
-				onBlur={ime.onBlur}
+				onCompositionEnd={() => {
+					ime.onCompositionEnd();
+					setTimeout(runDeferred);
+				}}
+				onBlur={() => {
+					ime.onBlur();
+					setTimeout(runDeferred);
+				}}
 				onScroll={(e) => {
 					if (ghostRef.current)
 						ghostRef.current.scrollTop = e.currentTarget.scrollTop;
