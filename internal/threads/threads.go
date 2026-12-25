@@ -1316,6 +1316,9 @@ func cleanTitle(s string) string {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
+		if r == '\u2060' { // 只由顶替标题使用（store.StandInMark）
+			return -1
+		}
 		return r
 	}, s)
 	return truncText(strings.Join(strings.Fields(s), " "), maxTitleRunes)

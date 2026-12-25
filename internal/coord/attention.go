@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/notify"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/patrol"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/uiprompt"
@@ -317,7 +318,7 @@ func (a *attentionBuild) asks(carded, deskIDs map[string]bool) ([]apigen.Attenti
 			p := uiprompt.Describe(f, uiprompt.Labels{})
 			w := apigen.AttentionWaiting{
 				Kind: apigen.AttentionAsk, BotID: row.BotID, ThreadID: row.ID, RequestID: &rid, Request: ompFrame(f),
-				Title: cmp.Or(p.Title, row.Title), Summary: p.Body, CreatedAt: row.StateChangedAt,
+				Title: cmp.Or(p.Title, store.DisplayTitle(row.Title)), Summary: p.Body, CreatedAt: row.StateChangedAt,
 			}
 			if err := a.withNote(&w, rid); err != nil {
 				return nil, err
@@ -333,7 +334,7 @@ func (a *attentionBuild) asks(carded, deskIDs map[string]bool) ([]apigen.Attenti
 		if seen[row.ID] || carded[row.ID] || len(a.mem[row.ID]) > 0 {
 			continue
 		}
-		w := apigen.AttentionWaiting{Kind: apigen.AttentionAsk, BotID: row.BotID, ThreadID: row.ID, Title: row.Title, CreatedAt: row.StateChangedAt}
+		w := apigen.AttentionWaiting{Kind: apigen.AttentionAsk, BotID: row.BotID, ThreadID: row.ID, Title: store.DisplayTitle(row.Title), CreatedAt: row.StateChangedAt}
 		if err := a.withNote(&w, ""); err != nil {
 			return nil, err
 		}
@@ -433,7 +434,7 @@ func (a *attentionBuild) workers(waiting *[]apigen.AttentionWaiting) (map[string
 		}
 		state := apigen.ThreadState(r.State)
 		w := apigen.AttentionWaiting{
-			Kind: apigen.AttentionWorker, BotID: r.BotID, ThreadID: r.ID, State: &state, Title: r.Title, CreatedAt: r.StateChangedAt,
+			Kind: apigen.AttentionWorker, BotID: r.BotID, ThreadID: r.ID, State: &state, Title: store.DisplayTitle(r.Title), CreatedAt: r.StateChangedAt,
 		}
 		if r.State == threads.StateAwaitingInput {
 			n, err := a.note(r.ID, "")

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -110,7 +111,7 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	if err != nil {
 		return asCtlErr(err)
 	}
-	body := reportBody{Title: c.Title, Outcome: outcomeMessage, Reply: message, LinkedItems: s.linkedItems(ctx, c.ID)}
+	body := reportBody{Title: store.DisplayTitle(c.Title), Outcome: outcomeMessage, Reply: message, LinkedItems: s.linkedItems(ctx, c.ID)}
 	text := reportText(c.ID, "", c.State, body.redacted(red))
 	if _, err := s.autoDeliverFn(ctx, to.ID, threads.AutoMessage{Text: text, Steer: steer}, nil); err != nil {
 		return asCtlErr(err)

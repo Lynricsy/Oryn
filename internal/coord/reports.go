@@ -14,6 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/redact"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -427,7 +428,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 				slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
 			}
 		}
-		body.Title = t.Title
+		body.Title = store.DisplayTitle(t.Title)
 		body = body.redacted(red)
 	}
 	if utf8.RuneCountInString(body.Reply) > maxReportRunes {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
@@ -53,7 +54,7 @@ func workspaceArchiveUsage(u wsarchive.Usage) apigen.WorkspaceArchiveUsage {
 			v.Error = &f.Error
 		}
 		if f.ThreadID != "" {
-			v.ThreadID, v.ThreadTitle = &f.ThreadID, &f.ThreadTitle
+			v.ThreadID, v.ThreadTitle = &f.ThreadID, new(store.DisplayTitle(f.ThreadTitle))
 		}
 		if r := f.Report; r != nil {
 			v.Issues, v.IssueCount, v.Bytes = r.Issues, &r.IssueCount, &r.Bytes

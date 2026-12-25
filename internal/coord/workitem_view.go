@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -48,7 +49,7 @@ func (s *Service) itemLinkView(ctx context.Context, links []db.WorkItemLink) ([]
 			case err != nil:
 				return nil, err
 			default:
-				v.State, v.Title = threadLinkState(t), new(t.Title)
+				v.State, v.Title = threadLinkState(t), new(store.DisplayTitle(t.Title))
 				pulls, err := s.st.Q.ListWorkItemThreadPulls(ctx, t.ID)
 				if err != nil {
 					return nil, err
