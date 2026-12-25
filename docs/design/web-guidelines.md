@@ -87,6 +87,10 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 工具卡**头部显示意图**（调用的 `i`），收起、展开都一样，展开体里不再另写一行意图；没有意图才显示参数摘要（`Summary`）。所以必须一直看得见的状态（等待输入、截断、退出码、目标状态）放进渲染器的 `Meta` 读数，不只写在 `Summary` 里；完整参数由输入段给出。
 - 展开体分成输入、输出两段（`ToolRenderer.Input` / `Result`），**不写「输入」「输出」标题**，只靠底色与分隔线区分：输入留在纸面上，输出是下方一层内嵌井。输入段只放模型给的参数，输出段放结果、diff、图片、错误与运行中的进度。某段渲染为空时整段隐藏，不写占位文字。
 - **当前一批工具调用默认展开**：线程工作中时，最后一条带工具调用的助手消息里的调用（并行调用同属一批）展开；模型开始下一批调用、或回合结束（等待用户输入）时自动收起（`components/transcript/active-tools.ts`）。用户手动开合过的卡片以用户为准。
+- **回合结束后不收起的内容**（`turn-fold.ts`）：每段说完的答复（后台任务结束会在同一回合里再唤醒 agent，所以可能有几段）、生成的图片与录屏（卡片保持展开）、视图与提问表单。过程里的截图和读到的图在折叠行下排一行小图。
+- **自动重试**（`retry-errors.ts`）：恢复了的失败不用红色，连续几次并成一行淡色说明，点开看原文；没恢复的连续失败只留最后一条。
+- **对话正文里的尖括号是文字**（`lib/markdown/literal-tags.ts`）：`<T>`、`<div>` 按字面显示，只认 `kbd` / `mark` / `sub` / `sup` / `br`。本来就带 HTML 的正文（GitHub 评论、网页、README）给 `Markdown` 传 `html` 或 `document`，解析后照常清洗。图片一律直接显示（`ChatImage`，不带来源地址，加载失败时写明）。
+- **失败的输出先给结尾**：`Output` 在 `error` 时收起态显示开头 3 行与最后几行；展开后限高、在内部滚动，收起按钮留在视口里。
 - 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），命令用 `CommandLine`（bash），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
 - bash 卡片的输入段默认显示 omp 的 **Pseudo 视图**（Python 风格、带执行状态与变量值），可切回原始命令。数据是 omp 原生 `ShellVisualization` 渲染的 `details.orynPseudo`：运行中由 Oryn Core 在转发 `tool_execution_update` 时补上（随执行轨迹每次变化更新，正在执行的行行首标 `›`、其余行弱化），最终结果由 orb 扩展（`oryn-orb.ts`）在 `tool_result` 里写入。Runner（用户自己的 omp）只有最终结果有；旧会话或 omp 关了 `display.shellVisualization` 时只有原始命令。
 - 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。
