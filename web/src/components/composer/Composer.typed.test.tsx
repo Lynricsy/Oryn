@@ -702,3 +702,66 @@ it("等上一条时按「中断并发送」：不把上一条再带一遍，说�
 	expect(sentTexts()).toEqual([SENT]);
 	expect(box().value).toBe("再改首页");
 });
+
+it("带正文的命令（/queue）等应答时接着写：完成后只去掉命令，再按只发后写的", async () => {
+	mount("空闲");
+	await tick();
+	const release = await sendAndHold("空闲", "/queue 之后看看");
+	expect(sentTexts()).toEqual(["之后看看"]);
+	edit("/queue 之后看看再改首页");
+	await enter();
+	expect(told()).toBe(1);
+	await release();
+	await waitFor(() => expect(box().value).toBe("再改首页"));
+	await enter();
+	await waitFor(() => expect(sentTexts()).toEqual(["之后看看", "再改首页"]));
+	expect(hints()).toBe(0);
+});
+
+it("带正文的命令没发成：命令和后写的都完整留着", async () => {
+	mount("空闲");
+	await tick();
+	const release = await sendAndHold("空闲", "/queue 之后看看");
+	edit("/queue 之后看看再改首页");
+	fail = new Error("断线");
+	await release();
+	await waitFor(() => expect(sendBtn()).toHaveAttribute("aria-busy", "false"));
+	expect(box().value).toBe("/queue 之后看看再改首页");
+});
+
+it("组字没断时点发送被拦：应答到了也不动正在拼的字，拼完点一次就发", async () => {
+	mount("空闲");
+	await tick();
+	const release = await sendAndHold("空闲");
+	fireEvent.compositionStart(box());
+	edit(`${SENT}zai`);
+	await act(async () => {
+		fireEvent.click(sendBtn()); // 苹果上点按钮不结束组字
+	});
+	expect(told()).toBe(1);
+	await release();
+	expect(box().value).toBe(`${SENT}zai`);
+	edit(`${SENT}再`);
+	fireEvent.compositionEnd(box());
+	await act(async () => {
+		fireEvent.click(sendBtn());
+	});
+	await waitFor(() => expect(sentTexts()).toEqual([SENT, "再"]));
+});
+
+it("草稿还没存好、原文没动就按「中断并发送」：有说明，只发一次；连按发送不提示", async () => {
+	mount("正忙");
+	await tick();
+	const release = await sendAndHold("正忙");
+	await enter();
+	expect(toastsStore.getState().toasts).toEqual([]);
+	await act(async () => {
+		fireEvent.keyDown(box(), { key: "Enter", altKey: true });
+	});
+	expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+		i18n.t("composer.prevSendingStop"),
+	]);
+	await release();
+	expect(sentTexts()).toEqual([SENT]);
+	expect(box().value).toBe("");
+});

@@ -739,6 +739,7 @@ export const Composer = memo(function Composer({
 		if (now.text === sent.text && draftRef.current.items === sent.items)
 			reset(sent, withRefs);
 		else {
+			clearTextIfUnchanged(sent);
 			detachSent(sent);
 			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
 		}
@@ -1008,12 +1009,18 @@ export const Composer = memo(function Composer({
 			});
 	};
 
-	/** 命令没有带走附件：只清掉命令文本，附件留在输入区。 */
-	const clearTextIfUnchanged = (sent: typeof draftRef.current) => {
-		if (getComposerDraft(threadId).text !== sent.text) return;
-		setText("");
-		setMenuDismissed(false);
-	};
+	/** 命令没有带走附件：只清掉命令文本，附件和后写的留在输入区。 */
+	const clearTextIfUnchanged = (sent: typeof draftRef.current) =>
+		afterIme(() => {
+			const { text, tokens, inFlight: mine } = getComposerDraft(threadId);
+			const rest = mine?.body === sent.text ? withoutSent(mine, text) : text;
+			if (rest === text) return;
+			patchComposerDraft(threadId, {
+				text: rest,
+				tokens: pruneTokens(rest, tokens),
+			});
+			setMenuDismissed(false);
+		});
 
 	/** `!` 与 `$`：不带附件，执行前就清掉命令文本。 */
 	const clearCommand = (sent: typeof draftRef.current) => {
@@ -1218,7 +1225,6 @@ export const Composer = memo(function Composer({
 	const recording = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
-		ime.onBlur(); // 按了发送就不再等组字结束
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
 		const saving = settleWithheld(threadId);
 		if (saving) {
@@ -1263,7 +1269,7 @@ export const Composer = memo(function Composer({
 				await submitRef.current(mode);
 			return;
 		}
-		if (same) return;
+		if (same && mode !== "abort_and_prompt") return;
 		if (prev && sentStillShown(prev, sent.text)) {
 			const why =
 				mode === "abort_and_prompt"
@@ -1274,6 +1280,7 @@ export const Composer = memo(function Composer({
 			showToast({ id: "prev-sending", text: t(`composer.${why}`) });
 			return;
 		}
+		ime.onBlur(); // 真要发了，就不再等组字结束
 		forgetPutBack(threadId);
 		const parsed = parseComposerInput(sent.text);
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
