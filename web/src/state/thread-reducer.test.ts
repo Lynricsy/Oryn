@@ -769,24 +769,51 @@ describe("帧覆盖面", () => {
 		expect(s.notices.map((n) => n.kind)).toEqual(kinds);
 	});
 
-	it("Core 先发通知再发同文的压缩失败：只留一行", () => {
+	describe("压缩失败与通知同文", () => {
 		const text =
 			"snapcompact could not fit; trying the next preferred compaction method.";
-		const s = frames(initialThreadState(TID), [
+		const start = {
+			type: "auto_compaction_start",
+			reason: "threshold",
+			action: "snapcompact",
+		};
+		const noticeFrom = (source: string) => ({
+			type: "notice",
+			level: "warning",
+			message: text,
+			source,
+		});
+		const end = {
+			type: "auto_compaction_end",
+			action: "snapcompact",
+			aborted: false,
+			errorMessage: text,
+		};
+		it.each([
 			{
-				type: "notice",
-				level: "warning",
-				message: text,
-				source: "compaction",
+				when: "这次压缩期间的压缩通知：只留通知",
+				list: [start, noticeFrom("compaction"), end],
+				kinds: ["notice"],
 			},
 			{
-				type: "auto_compaction_end",
-				action: "snapcompact",
-				aborted: false,
-				errorMessage: text,
+				when: "压缩开始前的旧通知不顶替这次失败",
+				list: [noticeFrom("compaction"), start, end],
+				kinds: ["notice", "compaction"],
 			},
-		]);
-		expect(s.notices.map((n) => n.kind)).toEqual(["notice"]);
+			{
+				when: "上一次失败留下的通知不顶替下一次",
+				list: [start, noticeFrom("compaction"), end, start, end],
+				kinds: ["notice", "compaction"],
+			},
+			{
+				when: "别的来源的同文通知不顶替",
+				list: [start, noticeFrom("oryn"), end],
+				kinds: ["notice", "compaction"],
+			},
+		])("$when", ({ list, kinds }) => {
+			const s = frames(initialThreadState(TID), list);
+			expect(s.notices.map((n) => n.kind)).toEqual(kinds);
+		});
 	});
 
 	it("工具挂载变动提示（xdev / toolCommands）不进转录，其它 notice 照常", () => {

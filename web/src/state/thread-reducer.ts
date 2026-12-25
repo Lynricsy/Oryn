@@ -228,6 +228,8 @@ export interface CompactionStatus {
 	reason?: string;
 	action?: string;
 	mode?: string;
+	/** 自动压缩开始时的 `noticeSeq`：序号更大的提示是这次压缩期间到的。 */
+	noticeSeq?: number;
 }
 
 export interface RetryStatus {
@@ -1108,6 +1110,7 @@ export function applyFrame(
 					kind: "auto",
 					reason: str(f.reason),
 					action: str(f.action),
+					noticeSeq: s.noticeSeq,
 				},
 			};
 		case "auto_compaction_end": {
@@ -1126,9 +1129,16 @@ export function applyFrame(
 				);
 			const error = str(f.errorMessage);
 			if (error) {
-				// 换下一种方法时 Core 会先发一条同文的通知，再发这个结束帧：只留通知那一行
+				// 换下一种方法时 Core 会先发一条同文的通知，再发这个结束帧：只留通知那一行。
+				// 只认这次压缩开始之后到的压缩通知：更早的同文通知说的是上一次，不能顶替这次的失败
 				const last = s.notices.at(-1);
-				return last?.kind === "notice" && last.text === error
+				const startedAt = s.compaction?.noticeSeq;
+				return startedAt !== undefined &&
+					s.noticeSeq > startedAt &&
+					last?.kind === "notice" &&
+					last.text === error &&
+					isRecord(last.detail) &&
+					last.detail.source === "compaction"
 					? next
 					: pushNotice(next, "compaction", "error", error, f);
 			}
