@@ -1012,12 +1012,16 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
+	/*
+	 * 底色：页头文字（含第二行标签）底下接近不透明，只在下沿 26px 淡出；反色的图片（浅色主题里的深色图、深色主题里的浅色图）
+	 * 滚到下面时灰字与图标仍看得清，平时纸面上的内容本来就和底色相近，观感不变。
+	 */
 	.veil::after {
 		content: "";
 		background: linear-gradient(
 			to bottom,
-			color-mix(in oklab, var(--panel) 62%, transparent),
-			color-mix(in oklab, var(--panel) 34%, transparent) 60%,
+			color-mix(in oklab, var(--panel) 90%, transparent),
+			color-mix(in oklab, var(--panel) 84%, transparent) calc(100% - 26px),
 			transparent
 		);
 	}
@@ -1026,7 +1030,7 @@ main.pt-safe[data-safe-bleed] {
 		border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 	}
 	/*
-	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px，着色也淡。手机线程页只盖安全区再 12px 渐隐
+	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px。手机线程页只盖安全区再 12px 渐隐
 	 * （玻璃胶囊下面的对话保持清楚）；协调对话的平铺页头仍盖住页头一行，免得标题压在清楚的文字上。
 	 */
 	.veil[data-band] > i:nth-child(1) {
@@ -1037,23 +1041,6 @@ main.pt-safe[data-safe-bleed] {
 	}
 	.veil[data-band] > i:nth-child(3) {
 		--b: 0.75px;
-	}
-	.veil[data-band]::after {
-		background: linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--panel) 45%, transparent),
-			color-mix(in oklab, var(--panel) 20%, transparent) 60%,
-			transparent
-		);
-	}
-	/* 深色下浅色图片会从纱里透出来，淡着色托不住灰字与图标：页头文字（含第二行标签）底下几乎不透明，只在下沿淡出 */
-	:root[data-theme="dark"] .veil::after {
-		background: linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--panel) 92%, transparent),
-			color-mix(in oklab, var(--panel) 86%, transparent) calc(100% - 26px),
-			transparent
-		);
 	}
 	/* 无模糊或要求减少透明度：纱撤掉，页头回到不透明纸面 + 一条细线 */
 	@supports not (
