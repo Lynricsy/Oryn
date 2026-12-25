@@ -25,6 +25,7 @@ import { formatDateTime, formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
 import { MD_SIZE } from "../transcript/NoticeLine";
+import { GLASS_PILL_BTN } from "../ui/glass";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, describeError, TextArea } from "../ui/primitives";
 import { LoadError, type ReadQuery, Skeleton } from "../ui/QueryState";
@@ -50,15 +51,18 @@ export function RoomBoardButton({
 			}
 			className={
 				compact
-					? "glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-muted text-xs"
+					? GLASS_PILL_BTN
 					: "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
 			}
 			onClick={onOpen}
 		>
-			<Icon name="fileText" size={15} aria-hidden />
+			<Icon name="fileText" size={compact ? 20 : 15} aria-hidden />
 			{!compact && <span>{t("rooms.board.open")}</span>}
 			{n > 0 && (
-				<span aria-hidden className="text-faint tabular-nums">
+				<span
+					aria-hidden
+					className={`text-faint tabular-nums ${compact ? "absolute top-1 right-1.5 text-2xs leading-none" : ""}`}
+				>
 					{t("rooms.board.version", { n })}
 				</span>
 			)}

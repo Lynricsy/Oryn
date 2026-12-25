@@ -542,7 +542,7 @@ func TestPhrases(t *testing.T) {
 
 	_, err = e.s.CreatePhrase(e.ctx, "「先跑测试再提交。」")
 	assert.ErrorIs(t, err, ErrDuplicate, "归一化键相同")
-	for _, bad := range []string{"", "   ", "!!!", strings.Repeat("长", MaxTextRunes+1), "a\x00b"} {
+	for _, bad := range []string{"", "   ", "!!!", "a\x00b"} {
 		_, err = e.s.CreatePhrase(e.ctx, bad)
 		assert.IsType(t, &InvalidError{}, err, "%q", bad)
 	}
@@ -571,14 +571,6 @@ func TestPhrases(t *testing.T) {
 
 	require.NoError(t, e.s.DeletePhrase(e.ctx, p2.ID))
 	assert.ErrorIs(t, e.s.DeletePhrase(e.ctx, p2.ID), ErrNotFound)
-
-	// 上限
-	for i := range MaxPhrases - 1 {
-		_, err = e.s.CreatePhrase(e.ctx, fmt.Sprintf("常用语 %d", i))
-		require.NoError(t, err)
-	}
-	_, err = e.s.CreatePhrase(e.ctx, "第 51 条")
-	assert.ErrorIs(t, err, ErrTooMany)
 }
 
 func TestSettingsDefaultsAndNoOwner(t *testing.T) {

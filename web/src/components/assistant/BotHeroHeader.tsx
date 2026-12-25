@@ -22,6 +22,7 @@ import type { NativeSeg, NativeTool } from "../../lib/host";
 import { intentGeneration, useIntentKey } from "../../lib/intent";
 import {
 	findMenuItem,
+	NativeHeaderContext,
 	nativeHeader,
 	nativeItems,
 	useHeaderCover,
@@ -39,7 +40,12 @@ import { useModelName, useThinkingOptions } from "../composer/ComposerMeta";
 import { ThreadModelPicker } from "../composer/ThreadModelPicker";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { runTrayCommand } from "../thread/ModeBar";
-import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
+import {
+	GLASS_PILL,
+	GLASS_PILL_BTN,
+	ROUND_GLASS,
+	ROUND_GLASS_HIDDEN,
+} from "../ui/glass";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -70,16 +76,6 @@ export const HeroSideContext = createContext<HeroSide | null>(null);
  */
 export const HeroPickerContext = createContext(true);
 
-/**
- * 这一份页头是否交给原生页头（iOS）：窄屏聊天与「现场」各挂一份页头，只让当前看得见的那份登记，
- * 切标签时原生页头原地不动（两份的位置与内容相同，只是「现场」钮的开合不同）。
- */
-export const HeroNativeContext = createContext(true);
-
-/** 右胶囊里的图标钮：52 宽、40 高，两枚之间留出呼吸感（同 iOS 系统工具栏的玻璃胶囊）。 */
-const PILL_BTN =
-	"relative inline-grid h-10 w-[52px] place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover";
-
 /** 头像框（头像 + 3px 内边距）外，光弧每边再多出的距离。 */
 const ARC_GAP = 5;
 
@@ -109,7 +105,7 @@ export function BotHeroHeader({
 	const hostsPicker = useContext(HeroPickerContext);
 	// 原生页头：只有本份在显示、壳收名字胶囊与工具胶囊时才登记（lib/native-header.ts）
 	const heroAvailable = useNativeHeroAvailable();
-	const heroOn = useContext(HeroNativeContext) && heroAvailable;
+	const heroOn = useContext(NativeHeaderContext) && heroAvailable;
 	const native = useNativeHeaderActive() && heroOn;
 	const headerRef = useRef<HTMLElement>(null);
 	const probeRef = useRef<HTMLSpanElement>(null);
@@ -350,7 +346,7 @@ export function BotHeroHeader({
 				</span>
 			)}
 			<div
-				className="absolute left-2 flex items-center gap-1.5 sm:left-3"
+				className="absolute left-3 flex items-center gap-1.5"
 				style={{ top: safeTop + 8 }}
 			>
 				<ChromeLead show={layout.chromeLeft} />
@@ -366,7 +362,7 @@ export function BotHeroHeader({
 						tabIndex={native ? -1 : undefined}
 						onClick={() => uiStore.getState().toggleSidebar()}
 					>
-						<Icon name={layout.sidebarToggle ? "menu" : "sidebar"} size={18} />
+						<Icon name="sidebar" size={19} />
 					</button>
 				)}
 			</div>
@@ -461,14 +457,14 @@ export function BotHeroHeader({
 				</div>
 			)}
 			<div
-				className="absolute right-2 flex items-center sm:right-3"
+				className="absolute right-3 flex items-center"
 				style={{ top: safeTop + 8 }}
 			>
 				<div
 					ref={toolsRef}
 					data-native-slot={heroOn ? "tools" : undefined}
 					aria-hidden={native || undefined}
-					className={`${native ? "opacity-0" : "glass"} flex h-11 items-center rounded-full px-1`}
+					className={`${native ? "opacity-0" : "glass"} ${GLASS_PILL}`}
 				>
 					{side && (
 						<button
@@ -478,7 +474,7 @@ export function BotHeroHeader({
 							aria-describedby={showWaiting ? waitingId : undefined}
 							aria-pressed={side.open}
 							tabIndex={native ? -1 : undefined}
-							className={`${PILL_BTN} ${side.open ? "bg-hover" : ""}`}
+							className={`${GLASS_PILL_BTN} ${side.open ? "bg-hover" : ""}`}
 							onClick={() => side.toggle()}
 						>
 							<Icon name="compass" size={20} />
@@ -500,7 +496,7 @@ export function BotHeroHeader({
 						type="button"
 						aria-label={t("library.title")}
 						tabIndex={native ? -1 : undefined}
-						className={PILL_BTN}
+						className={GLASS_PILL_BTN}
 						onClick={() => setLibraryFor(threadId)}
 					>
 						<Icon name="folder" size={20} />

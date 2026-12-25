@@ -112,6 +112,12 @@ export function useCommandMenu(
 			(scope === "new_thread" &&
 				(START_MODES as readonly string[]).includes(c)));
 
+	/** `/prewalk` 由 Core 执行，说明用界面里的叫法。 */
+	const describe = (c: RpcAvailableSlashCommand) =>
+		c.name === "prewalk" && c.source === "builtin"
+			? t("slash.desc.prewalk")
+			: c.description;
+
 	if (!inArgs) {
 		const seen = new Set<string>();
 		const entries: MenuEntry[] = [];
@@ -139,7 +145,7 @@ export function useCommandMenu(
 				label: `/${c.name}`,
 				icon: commandIcon(c.name, c.source),
 				hint: c.input?.hint,
-				description: c.description,
+				description: describe(c),
 				badge: c.source,
 				submit: !takesArgs,
 			});
@@ -198,7 +204,7 @@ export function useCommandMenu(
 			hint,
 			description: client
 				? t(`slash.desc.${name as ClientCommand}`)
-				: serverCmd?.description,
+				: serverCmd && describe(serverCmd),
 		},
 		inlineHint: inlineArgHint(argPrefix, hint, serverCmd?.subcommands),
 	};

@@ -57,6 +57,7 @@ import {
 	useChromeSides,
 	WindowControls,
 } from "../layout/WindowControls";
+import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
 import { Icon, type IconName } from "../ui/icons";
 import {
 	Button,
@@ -67,7 +68,6 @@ import {
 	tabClass,
 } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
-import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "./CompactThreadHeader";
 import { InfoPanel } from "./InfoPanel";
 import { useOrbOf } from "./ThreadHeader";
 

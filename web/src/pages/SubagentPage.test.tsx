@@ -208,6 +208,31 @@ describe("SubagentPage", () => {
 		});
 	});
 
+	it("手机页头：第二行是所属线程，圆钮回到它；标题菜单里能停止、复活、终止", async () => {
+		const width = window.innerWidth;
+		window.innerWidth = 390;
+		try {
+			indexStore.getState().setAll([{ id: T, title: "修重连" } as Thread], 1);
+			setup({ agentStatus: "ready", entries: ENTRIES });
+			const title = await screen.findByTestId("subagent-title");
+			expect(title).toHaveTextContent("修重连");
+			expect(
+				screen.getByRole("link", { name: "回到所属线程" }),
+			).toHaveAttribute("href", `/t/${T}`);
+			fireEvent.click(title);
+			const menu = screen.getByTestId("title-menu");
+			fireEvent.click(within(menu).getByRole("menuitem", { name: "复活" }));
+			await waitFor(() =>
+				expect(cmd.mock.calls.map((c) => c[1])).toContainEqual({
+					type: "revive_subagent",
+					agentId: "0-Scout",
+				}),
+			);
+		} finally {
+			window.innerWidth = width;
+		}
+	});
+
 	it("记录读取失败：说明没能读取并给重试，不说「还没有消息」；重试成功后显示内容", async () => {
 		let fail = true;
 		cmd.mockImplementation(async (_t: string, f: { type: string }) => {

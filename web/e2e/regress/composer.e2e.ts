@@ -331,3 +331,82 @@ test("一次加 30 个附件：都收下，输入框还在屏幕里", async ({ p
 	const height = page.viewportSize()?.height ?? 0;
 	expect((await strip(page).boundingBox())?.height).toBeLessThan(height * 0.4);
 });
+
+test("多行换成更长的单段后输入框缩回去；变窄后重新量高", async ({ page }) => {
+	await open(page, `/t/${T1}`);
+	await box(page).waitFor();
+	const height = async () => (await box(page).boundingBox())?.height ?? 0;
+	const fits = () =>
+		box(page).evaluate((el) => el.scrollHeight <= el.clientHeight);
+	await box(page).fill(Array.from({ length: 12 }, (_, i) => `${i}`).join("\n"));
+	const tall = await height();
+	await box(page).fill("把这一段换成更长的单段文字，看看高度。".repeat(3));
+	await expect.poll(height).toBeLessThan(tall / 2);
+	const before = await height();
+	await page.setViewportSize({ width: 340, height: 844 });
+	await expect.poll(fits).toBe(true);
+	expect(await height()).toBeGreaterThanOrEqual(before);
+});
+
+test("附件名不被移除按钮挡住；折叠的粘贴与前面的字隔开", async ({ page }) => {
+	await open(page, `/t/${T1}`);
+	await box(page).waitFor();
+	await attach(page, ["f1.txt", "a.md"]);
+	await expect(strip(page).locator("[data-status=done]")).toHaveCount(2);
+	for (const name of ["f1.txt", "a.md"]) {
+		const card = strip(page).locator("li", { hasText: name });
+		const text = await card.getByText(name, { exact: true }).boundingBox();
+		const close = await card
+			.getByRole("button", { name: new RegExp(`^移除.*${name}`) })
+			.boundingBox();
+		expect((text?.x ?? 0) + (text?.width ?? 0)).toBeLessThanOrEqual(
+			close?.x ?? 0,
+		);
+	}
+	await box(page).fill("前文");
+	await box(page).evaluate((el) => {
+		const data = new DataTransfer();
+		data.setData("text/plain", "行\n".repeat(15));
+		el.dispatchEvent(
+			new ClipboardEvent("paste", {
+				clipboardData: data,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	await expect(box(page)).toHaveValue(/^前文 \S/);
+});
+
+test("存了很多条长常用语：首页与线程的输入框不被撑出屏幕，小条里都能找到", async ({
+	page,
+}) => {
+	await open(page, "/");
+	const prompt = page.getByRole("textbox", { name: "提示词" });
+	await prompt.waitFor();
+	await page.evaluate(async () => {
+		for (let i = 1; i <= 15; i++)
+			await fetch("/api/v1/composer/phrases", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					text: `第 ${i} 条：${"改完先跑相关测试，再写更新日志。".repeat(20)}`,
+				}),
+			});
+	});
+	const chips = page.getByTestId("composer-suggestions");
+	const last = chips.getByRole("button", { name: /第 15 条/ });
+	const width = page.viewportSize()?.width ?? 0;
+	for (const path of ["/", `/t/${T1}`]) {
+		await goTo(page, path);
+		await expect(last).toHaveCount(1);
+		await expect(send(page)).toBeInViewport({ ratio: 1 });
+		const strip = await chips.boundingBox();
+		expect((strip?.x ?? 0) + (strip?.width ?? 0)).toBeLessThanOrEqual(width);
+		// 进线程后候选会再取一次，按钮可能换新
+		await expect(async () => {
+			await last.scrollIntoViewIfNeeded();
+			await expect(last).toBeInViewport({ timeout: 1000 });
+		}).toPass();
+	}
+});

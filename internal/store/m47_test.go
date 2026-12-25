@@ -88,7 +88,7 @@ func TestM47MigrationReplay(t *testing.T) {
 	m47Phrase(ctx, t, s.Q, "phr_1", "收到", 1)
 }
 
-// TestM47Checks 覆盖列上的 CHECK 与约束：常用语长度（按字符计）与 key 唯一、position 非负；习惯与 pending 的 scope 形状、
+// TestM47Checks 覆盖列上的 CHECK 与约束：常用语非空与 key 唯一、position 非负；习惯与 pending 的 scope 形状、
 // 计数非负、长度；pending 只收 JSON 数组；bot_imports 引用 bots、generation 从 1 起、digests 是 JSON；owner 开关只取 0 / 1。
 func TestM47Checks(t *testing.T) {
 	ctx := context.Background()
@@ -103,8 +103,7 @@ func TestM47Checks(t *testing.T) {
 		_, err := q.InsertComposerPhrase(ctx, db.InsertComposerPhraseParams{ID: id, Text: text, Key: key, Now: 1})
 		return err
 	}
-	require.NoError(t, ins("phr_1", strings.Repeat("好", 120), "a"), "120 字以内")
-	assert.Error(t, ins("phr_2", strings.Repeat("好", 121), "b"), "至多 120 字")
+	require.NoError(t, ins("phr_1", strings.Repeat("好", 2000), "a"), "不限长")
 	assert.Error(t, ins("phr_2", "", "b"), "不能为空")
 	assert.Error(t, ins("phr_2", "x", ""), "key 不能为空")
 	assert.Error(t, ins("phr_2", "A", "a"), "key 唯一")
@@ -186,9 +185,6 @@ func TestM47Phrases(t *testing.T) {
 	assert.EqualValues(t, 2, m47Phrase(ctx, t, q, "phr_c", "继续", 12).Position)
 	assert.Equal(t, []string{"phr_a", "phr_b", "phr_c"}, m47PhraseIDs(ctx, t, q))
 
-	n, err := q.CountComposerPhrases(ctx)
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, n)
 	dup, err := q.GetComposerPhraseByKey(ctx, "thanks")
 	require.NoError(t, err)
 	assert.Equal(t, "phr_b", dup.ID)
