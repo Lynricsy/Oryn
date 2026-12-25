@@ -5866,7 +5866,7 @@
 			"replacements_other": "替换 {{count}} 处",
 			"passed": "{{count}} passed",
 			"failed": "{{count}} failed",
-			"exit": "exit {{code}}"
+			"exit": "退出码 {{code}}"
 		},
 		"task": {
 			"more_one": "+{{count}} 个",
@@ -11600,13 +11600,22 @@
 		},
 		"state": {
 			"loading": "正在生成视图",
-			"failed": "视图没有显示：这次调用没有成功",
+			"failed": "视图没有显示：这次调用没有成功，点开看原因和内容",
 			"awaiting": "agent 正在等你在这个视图里操作",
 			"offline": "连接已断开，作答没有发出"
 		},
 		"block": {
 			"chart": "图表",
-			"chartFailed": "图表没能加载，刷新页面后重试",
+			"chartFailed": "图表组件没有下载到",
+			"chartEmpty": "没有可显示的数据",
+			"chartLabel": "类别",
+			"more": {
+				"rows": "共 {{total}} 行",
+				"rowsPartial": "共 {{total}} 行，先显示前 {{shown}} 行",
+				"items": "共 {{total}} 条",
+				"itemsPartial": "共 {{total}} 条，先显示前 {{shown}} 条",
+				"showAll": "全部显示"
+			},
 			"svg": "插图",
 			"svgInvalid": "这段 SVG 无法安全显示",
 			"unknown": "不支持的组件：{{type}}",
@@ -11621,15 +11630,13 @@
 				"upcoming": "接下来"
 			},
 			"tree": {
-				"omitted": "只显示前 {{max}} 个节点，还有 {{rest}} 个没有显示",
 				"flattened": "层级最多显示 {{max}} 层，更深的节点并到第 {{max}} 层"
 			},
 			"checklist": {
 				"progress": "已完成 {{done}} / {{total}}",
 				"done": "已完成",
 				"doing": "进行中",
-				"todo": "未完成",
-				"omitted": "只显示前 {{max}} 条，还有 {{rest}} 条没有显示"
+				"todo": "未完成"
 			},
 			"range": "{{label}}：{{low}} 到 {{high}}",
 			"sources": "来源",

@@ -11600,13 +11600,22 @@
 		},
 		"state": {
 			"loading": "Building the view",
-			"failed": "The view wasn't shown: this call didn't succeed",
+			"failed": "The view wasn't shown: this call didn't succeed. Expand for the reason and content",
 			"awaiting": "The agent is waiting for your input in this view",
 			"offline": "Disconnected — your answer wasn't sent"
 		},
 		"block": {
 			"chart": "Chart",
-			"chartFailed": "The chart couldn't load. Reload the page to retry.",
+			"chartFailed": "The chart component couldn't be downloaded",
+			"chartEmpty": "No data to show",
+			"chartLabel": "Category",
+			"more": {
+				"rows": "{{total}} rows",
+				"rowsPartial": "{{total}} rows, showing the first {{shown}}",
+				"items": "{{total}} items",
+				"itemsPartial": "{{total}} items, showing the first {{shown}}",
+				"showAll": "Show all"
+			},
 			"svg": "Illustration",
 			"svgInvalid": "This SVG can't be shown safely",
 			"unknown": "Unsupported component: {{type}}",
@@ -11621,15 +11630,13 @@
 				"upcoming": "Upcoming"
 			},
 			"tree": {
-				"omitted": "Showing the first {{max}} nodes; {{rest}} more not shown",
 				"flattened": "Up to {{max}} levels are shown; deeper nodes appear at level {{max}}"
 			},
 			"checklist": {
 				"progress": "{{done}} of {{total}} done",
 				"done": "Done",
 				"doing": "In progress",
-				"todo": "Not done",
-				"omitted": "Showing the first {{max}} items; {{rest}} more not shown"
+				"todo": "Not done"
 			},
 			"range": "{{label}}: {{low}} to {{high}}",
 			"sources": "Sources",

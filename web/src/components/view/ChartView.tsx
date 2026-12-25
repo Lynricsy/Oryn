@@ -1,4 +1,7 @@
-/** 视图的 `chart` 块：Chart.js 懒加载（独立分块），主题切换后按新令牌重画，卸载时销毁。 */
+/**
+ * 视图的 `chart` 块：Chart.js 懒加载（独立分块），主题切换后按新令牌重画，卸载时销毁。
+ * 画不出来时分开说：分块没下载到给「重试」；模型给的 `options` 有错就去掉它再画，仍画不出改用数据表格；没有数字写明没有数据。
+ */
 import type { Chart, ChartConfiguration } from "chart.js";
 import {
 	memo,
@@ -13,7 +16,14 @@ import { cssColor } from "../../lib/css-color";
 import { motionAllowed } from "../../lib/motion";
 import { THEME_EVENT } from "../../lib/theme-event";
 import type { ChartBlock } from "../../lib/view/spec";
-import { buildChartConfig, type ChartTheme } from "./chart-config";
+import { Button } from "../ui/primitives";
+import { TableView } from "./blocks";
+import {
+	buildChartConfig,
+	type ChartTheme,
+	chartTable,
+	hasChartData,
+} from "./chart-config";
 
 let chartModule: Promise<typeof Chart> | null = null;
 
@@ -75,7 +85,12 @@ export const ChartView = memo(function ChartView({
 }): ReactNode {
 	const { t } = useTranslation();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
-	const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+	// offline：Chart.js 没下载到；table：画不出来，改用表格
+	const [state, setState] = useState<"loading" | "ready" | "offline" | "table">(
+		"loading",
+	);
+	const [attempt, setAttempt] = useState(0);
+	const drawable = useMemo(() => hasChartData(block), [block]);
 	const themeVersion = useThemeVersion();
 	// 规格每次渲染都会重新归一化成新对象：按内容判断要不要重画
 	const configKey = useMemo(
@@ -85,14 +100,14 @@ export const ChartView = memo(function ChartView({
 	const blockRef = useRef(block);
 	blockRef.current = block;
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: configKey 与 themeVersion 是重画的触发条件，块本身经 ref 读取
+	// biome-ignore lint/correctness/useExhaustiveDependencies: configKey、themeVersion 与 attempt 是重画的触发条件，块本身经 ref 读取
 	useEffect(() => {
-		if (streaming) return;
+		if (streaming || !drawable) return;
 		let alive = true;
 		let chart: Chart | null = null;
 		setState("loading");
-		loadChartJs()
-			.then((ChartJs) => {
+		loadChartJs().then(
+			(ChartJs) => {
 				const canvas = canvasRef.current;
 				if (!alive || !canvas) return;
 				const theme = readTheme();
@@ -100,25 +115,44 @@ export const ChartView = memo(function ChartView({
 				ChartJs.defaults.borderColor = theme.grid;
 				ChartJs.defaults.font.family = theme.font;
 				ChartJs.defaults.font.size = 11;
-				const config = buildChartConfig(
-					blockRef.current,
-					theme,
-					motionAllowed(),
-				);
-				// 配置来自模型：结构由 Chart.js 自己解释，这里只保证是普通对象
-				chart = new ChartJs(canvas, config as unknown as ChartConfiguration);
-				setState("ready");
-			})
-			.catch(() => {
-				if (alive) setState("error");
-			});
+				const { options, ...plain } = blockRef.current;
+				for (const spec of options ? [{ ...plain, options }, plain] : [plain]) {
+					const config = buildChartConfig(spec, theme, motionAllowed());
+					try {
+						// 配置来自模型：结构由 Chart.js 自己解释，这里只保证是普通对象
+						chart = new ChartJs(
+							canvas,
+							config as unknown as ChartConfiguration,
+						);
+						setState("ready");
+						return;
+					} catch {
+						// 构造到一半抛错的图表仍占着画布，不销毁就不能再画
+						ChartJs.getChart(canvas)?.destroy();
+					}
+				}
+				setState("table");
+			},
+			() => {
+				if (alive) setState("offline");
+			},
+		);
 		return () => {
 			alive = false;
 			chart?.destroy();
 		};
-	}, [configKey, themeVersion, streaming]);
+	}, [configKey, themeVersion, streaming, drawable, attempt]);
 
 	const label = block.title ?? t("view.block.chart");
+	if (!streaming && drawable && state === "table")
+		return (
+			<TableView
+				block={{
+					...chartTable(block, t("view.block.chartLabel")),
+					caption: block.title,
+				}}
+			/>
+		);
 	// 图表收进托盘：托盘留内边距，画布高度仍是 block.height
 	return (
 		<figure className="m-0 flex min-w-0 flex-col gap-1.5">
@@ -130,13 +164,20 @@ export const ChartView = memo(function ChartView({
 			<div className="view-tray px-3.5 py-3">
 				{streaming ? (
 					<Skeleton height={block.height} />
-				) : state === "error" ? (
-					<p
-						className="m-0 flex items-center justify-center text-faint text-xs"
+				) : !drawable ? (
+					<p className="m-0 py-3 text-center text-muted text-xs">
+						{t("view.block.chartEmpty")}
+					</p>
+				) : state === "offline" ? (
+					<div
+						className="flex flex-col items-center justify-center gap-2 text-muted text-xs"
 						style={{ height: block.height }}
 					>
 						{t("view.block.chartFailed")}
-					</p>
+						<Button icon="refresh" onClick={() => setAttempt((n) => n + 1)}>
+							{t("view.html.retry")}
+						</Button>
+					</div>
 				) : (
 					<div className="relative w-full" style={{ height: block.height }}>
 						{state === "loading" && (
