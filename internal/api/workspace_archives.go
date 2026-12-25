@@ -30,7 +30,7 @@ func (s *Server) GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request
 	}
 	u, err := svc.Usage(r.Context())
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "读取工作区归档用量失败", err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, workspaceArchiveUsage(u))

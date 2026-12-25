@@ -14,7 +14,8 @@ import {
 } from "../../api/share-queries";
 import { formatRelative } from "../../lib/format";
 import { Badge, Callout } from "../ui/data";
-import { Button, ErrorText, Spinner } from "../ui/primitives";
+import { Button, ErrorText } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { ScanFindings } from "./ScanFindings";
 
 function Item({
@@ -220,8 +221,8 @@ export function ShareProtection({
 			)}
 			{open && (
 				<>
-					{report.isPending && <Spinner />}
-					<ErrorText error={report.error} />
+					{report.isPending && <Skeleton variant="text" />}
+					<LoadError query={report} />
 					{report.data && report.data.items.length > 0 && (
 						<ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
 							{report.data.items.map((it, i) => (

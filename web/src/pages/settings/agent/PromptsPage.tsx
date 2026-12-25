@@ -8,7 +8,12 @@
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAgentFiles, useOmpConfig } from "../../../api/agent-config-queries";
+import {
+	OMP_CONFIG_PATH,
+	useAgentFiles,
+	useAgentText,
+	useOmpConfig,
+} from "../../../api/agent-config-queries";
 import {
 	AgentErrorText,
 	ConfirmDeleteDialog,
@@ -16,13 +21,8 @@ import {
 	TextFileDialog,
 } from "../../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../../components/ui/data";
-import {
-	Button,
-	ErrorText,
-	IconButton,
-	Spinner,
-	Toggle,
-} from "../../../components/ui/primitives";
+import { Button, IconButton, Toggle } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -58,6 +58,7 @@ export default function PromptsPage() {
 	const { t } = useTranslation();
 	const files = useAgentFiles();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const [editing, setEditing] = useState<PromptFile | null>(null);
 	const [deleting, setDeleting] = useState<PromptFile | null>(null);
 	const sizes = new Map((files.data ?? []).map((f) => [f.path, f.size]));
@@ -70,10 +71,10 @@ export default function PromptsPage() {
 	return (
 		<Group id="prompt-files" title={t("agentPages.context.title")}>
 			{sizes.has("SYSTEM.md") && systemWarning}
-			{files.error ? (
-				<ErrorText error={files.error} />
-			) : files.data === undefined ? (
-				<Spinner />
+			<LoadError query={files} />
+			<LoadError query={configFile} />
+			{files.data === undefined ? (
+				files.isPending && <Skeleton count={FILES.length} />
 			) : (
 				<GroupList>
 					{FILES.map((f) => {

@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type RunReviewSel, uiStore } from "../../state/ui";
 import { Callout } from "../ui/data";
-import { Button, Spinner, Toggle } from "../ui/primitives";
+import { Button, Toggle } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 import RunReview from "./RunReview";
 import { SnapshotReview } from "./SnapshotReview";
 import { useTurnSnapshot } from "./turn-snapshot";
@@ -82,7 +83,7 @@ export default function TurnReview({
 									<SnapshotReview turn={review.turn} snapshot={snapshot} />
 								) : (
 									<div className="p-3">
-										<Spinner />
+										<Skeleton variant="rows" count={4} />
 									</div>
 								),
 						}

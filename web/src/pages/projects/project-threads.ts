@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useArchivedThreads } from "../../api/queries";
+import type { ReadQuery } from "../../components/ui/QueryState";
 import { promptedAt } from "../../lib/inbox";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
@@ -40,8 +41,8 @@ export function mergeProjectThreads(
  */
 export function useProjectThreads(projectId: string): {
 	threads: Thread[];
-	archivedPending: boolean;
-	archivedError: unknown;
+	/** 两份归档列表的查询：任何一份没读到时，`threads` 都不全，不能断定「没有」 */
+	archivedQueries: readonly ReadQuery<unknown>[];
 } {
 	const index = useIndex((s) => s.threads);
 	const archived = useArchivedThreads(true, projectId);
@@ -68,8 +69,7 @@ export function useProjectThreads(projectId: string): {
 	);
 	return {
 		threads,
-		archivedPending: archived.isPending || linked.isPending,
-		archivedError: archived.error ?? linked.error,
+		archivedQueries: [archived, linked],
 	};
 }
 

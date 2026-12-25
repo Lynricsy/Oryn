@@ -18,8 +18,8 @@ import {
 	Button,
 	EmptyState,
 	ErrorText,
-	Spinner,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { formatRelative } from "../../../lib/format";
 import { emojify } from "../../../lib/gitmoji";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
@@ -95,13 +95,7 @@ function RefList({
 	const q = useRepoRefs(projectId, kind);
 	// 只有第一页都没取到才整块换成错误；加载更多失败时列表保留，错误显示在按钮下面
 	if (!q.data)
-		return q.isError ? (
-			<ErrorText error={q.error} />
-		) : (
-			<div className="flex justify-center p-6 text-muted">
-				<Spinner size={18} />
-			</div>
-		);
+		return q.isError ? <LoadError query={q} /> : <Skeleton count={6} />;
 	const refs = q.data.pages.flatMap((p) => p.refs);
 	if (refs.length === 0)
 		return (
@@ -114,6 +108,7 @@ function RefList({
 		);
 	return (
 		<Card>
+			{!q.isFetchNextPageError && <LoadError query={q} />}
 			<ul data-testid="repo-ref-list" className="-mx-2">
 				{refs.map((r) => (
 					<RefRow key={r.name} projectId={projectId} r={r} now={now} />

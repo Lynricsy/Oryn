@@ -34,10 +34,10 @@ import {
 	ErrorText,
 	IconButton,
 	Radio,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { botLabel } from "./bot-name";
 
 /** 工具规则条数上限（同服务端）。 */
@@ -289,9 +289,9 @@ export function McpAccessDialog({
 				<p className="text-muted text-xs">
 					{t("assistantSettings.mcpAccess.note")}
 				</p>
-				<ErrorText error={access.error} />
+				<LoadError query={access} />
 				{access.isPending ? (
-					<Spinner size={14} />
+					<Skeleton variant="block" height={220} />
 				) : access.isLoadingError ? null : (
 					<>
 						<section className="flex flex-col gap-1.5">
@@ -349,9 +349,9 @@ export function McpAccessDialog({
 									/>
 									{curMode === "some" &&
 										(botList.isPending ? (
-											<Spinner size={14} />
+											<Skeleton variant="rows" count={2} />
 										) : botList.isLoadingError ? (
-											<ErrorText error={botList.error} />
+											<LoadError query={botList} />
 										) : (
 											<>
 												<BotChecks
@@ -392,7 +392,7 @@ export function McpAccessDialog({
 												{t("assistantSettings.mcpAccess.toolsHint")}
 											</p>
 											{tools.isPending ? (
-												<Spinner size={14} />
+												<Skeleton variant="rows" />
 											) : (
 												<>
 													{manualMode && (
@@ -403,6 +403,16 @@ export function McpAccessDialog({
 																		error: describeError(tools.error, t),
 																	})}
 														</p>
+													)}
+													{manualMode && !sse && (
+														<Button
+															size="sm"
+															icon="refresh"
+															className="self-start"
+															onClick={() => void tools.refetch()}
+														>
+															{t("loadState.retry")}
+														</Button>
 													)}
 													{!manualMode &&
 														listed.length === 0 &&

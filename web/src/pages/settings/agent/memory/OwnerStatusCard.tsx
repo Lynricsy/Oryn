@@ -12,11 +12,8 @@ import {
 	useOwnerMemoryStatus,
 } from "../../../../api/owner-memory-queries";
 import type { Tone } from "../../../../components/ui/data";
-import {
-	Button,
-	IconButton,
-	Spinner,
-} from "../../../../components/ui/primitives";
+import { Button, IconButton } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -62,11 +59,10 @@ export function OwnerStatusCard(): ReactNode {
 				</span>
 			}
 		>
+			<MemoryError step="ownerLoadStatus" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadStatus" error={q.error} />
-			) : (
+				<Skeleton count={10} />
+			) : q.isLoadingError ? null : (
 				<StatusBody status={q.data} />
 			)}
 			<OwnerBriefDialog open={briefOpen} onClose={() => setBriefOpen(false)} />

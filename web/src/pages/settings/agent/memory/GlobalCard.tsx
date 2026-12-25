@@ -16,11 +16,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
-import {
-	Button,
-	Spinner,
-	TextArea,
-} from "../../../../components/ui/primitives";
+import { Button, TextArea } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -55,12 +52,10 @@ export function GlobalCard(): ReactNode {
 			}
 		>
 			{adding && <NewGlobal onDone={() => setAdding(false)} />}
-			{q.data && <MemoryError step="loadDocuments" error={q.error} />}
+			<MemoryError step="loadDocuments" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadDocuments" error={q.error} />
-			) : docs.length === 0 ? (
+				<Skeleton count={3} />
+			) : q.isLoadingError ? null : docs.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.global.empty")}</EmptyPanel>
 			) : (
 				<GroupList>

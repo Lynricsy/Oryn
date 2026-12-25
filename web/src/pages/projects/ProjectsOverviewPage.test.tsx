@@ -51,6 +51,26 @@ describe("ProjectsOverviewPage", () => {
 		expect(where()).toHaveTextContent("/projects/new");
 	});
 
+	it("列表没读到：不说「还没有项目」，重试后列出", async () => {
+		const ok = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", (req: Request) =>
+			down && new URL(req.url).pathname === "/api/v1/projects"
+				? Promise.resolve(
+						Response.json({ code: "internal", message: "x" }, { status: 500 }),
+					)
+				: ok(req),
+		);
+		mount("/projects");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"没能读取这部分内容",
+		);
+		expect(screen.queryByTestId("projects-empty")).toBeNull();
+		down = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findAllByTestId("project-row")).toHaveLength(2);
+	});
+
 	it("按最近一次提示排序：线程更新的项目在前；行上有描述 · 仓库、线程数与活跃时间", async () => {
 		kit.projects = [{ ...ORYN, description: "控制面" }, CORE];
 		indexStore

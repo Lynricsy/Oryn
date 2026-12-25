@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
@@ -1031,13 +1032,18 @@ func deref(p *string) string {
 	return *p
 }
 
-// errParts 取错误的码与文案（不是 *Error 时码为 internal）。
+// errParts 取错误的码与文案（不是 *Error 时按 fault 归类）。
 func errParts(err error) (string, string) {
 	var be *Error
 	if errors.As(err, &be) {
 		return be.Code, be.Message
 	}
-	return "internal", err.Error()
+	// 数据库的报错对用户没有意义，换成能照着做的说明；其余原因（如发布包读不出来）原样给出
+	// （传输超时说的是 box 不是数据库，不归进来）
+	if _, code, msg := fault.Public(err); code != fault.CodeInternal && !errors.Is(err, context.DeadlineExceeded) {
+		return code, msg
+	}
+	return fault.CodeInternal, err.Error()
 }
 
 // codeOf 是错误的码（不是 *Error 时为空串）。

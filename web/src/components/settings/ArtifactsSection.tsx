@@ -15,7 +15,8 @@ import { useProjects } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { Badge } from "../ui/data";
-import { Button, ErrorText, IconButton, Menu, Spinner } from "../ui/primitives";
+import { ErrorText, IconButton, Menu } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { Group, GroupList, GroupRow } from "../ui/workbench";
 
 /** `project`：项目名；artifact 不属于任何项目时为 `null`，项目名还没取到时为 `undefined`（不显示）。 */
@@ -106,18 +107,8 @@ export function ArtifactsSection(): ReactNode {
 		: null;
 	return (
 		<Group id="artifact-grants" title={t("artifacts.settings.granted")}>
-			{q.isPending && <Spinner />}
-			{q.error && (
-				<div className="flex flex-wrap items-center gap-2 px-1.5">
-					<span className="text-err text-sm">
-						{t("artifacts.settings.failed")}
-					</span>
-					<ErrorText error={q.error} />
-					<Button size="sm" icon="refresh" onClick={() => void q.refetch()}>
-						{t("artifacts.settings.retry")}
-					</Button>
-				</div>
-			)}
+			{q.isPending && <Skeleton count={2} />}
+			<LoadError query={q} />
 			{q.data && q.data.length > 0 && (
 				<GroupList>
 					{q.data.map((c) => (

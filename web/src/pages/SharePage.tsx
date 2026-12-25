@@ -38,6 +38,7 @@ import {
 } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button, EmptyState, Spinner } from "../components/ui/primitives";
+import { Skeleton } from "../components/ui/QueryState";
 import { AssetUrlContext, type AssetUrls } from "../lib/asset-urls";
 import { parseAttachmentBlock } from "../lib/attachments";
 import { releaseSplash } from "../lib/boot-splash";
@@ -191,6 +192,18 @@ function LiveState({ state }: { state: string }): ReactNode {
 		);
 	return (
 		<StatusDot tone={state === "error" ? "err" : "neutral"} label={label} />
+	);
+}
+
+/** 对话还没读到时的占位：让出页头，几段文字。 */
+function TranscriptSkeleton(): ReactNode {
+	return (
+		<div
+			className="mx-auto w-full max-w-[var(--conv-max-w)] flex-1 px-4"
+			style={{ paddingTop: HEADER_VEIL + 16 }}
+		>
+			<Skeleton variant="text" count={8} />
+		</div>
 	);
 }
 
@@ -634,9 +647,7 @@ function ShareView({
 									footer={footer}
 								/>
 							) : (
-								<div className="flex flex-1 items-center justify-center text-muted">
-									<Spinner size={18} />
-								</div>
+								<TranscriptSkeleton />
 							)}
 						</div>
 					</TranscriptContext.Provider>
@@ -705,9 +716,7 @@ export function SharePage(): ReactNode {
 	if (!share)
 		return (
 			<Frame>
-				<div className="flex flex-1 items-center justify-center text-muted">
-					<Spinner size={18} />
-				</div>
+				<TranscriptSkeleton />
 			</Frame>
 		);
 	return <ShareView slug={slug} share={share} />;

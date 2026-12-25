@@ -25,6 +25,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
 
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -131,12 +132,10 @@ export default function SelectionActionsSettings(): ReactNode {
 				</>
 			}
 		>
-			{q.data && <ErrorText error={q.error} />}
-			{q.isLoadingError ? (
-				<ErrorText error={q.error} />
-			) : !q.data ? (
-				<Spinner />
-			) : actions.length === 0 ? (
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton />
+			) : !q.data ? null : actions.length === 0 ? (
 				<p className="px-1.5 text-faint text-sm">
 					{t("selectionActions.empty")}
 				</p>

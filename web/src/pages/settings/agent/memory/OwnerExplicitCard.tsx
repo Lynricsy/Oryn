@@ -20,7 +20,8 @@ import {
 } from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { Badge } from "../../../../components/ui/data";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -56,12 +57,10 @@ export function OwnerExplicitCard(): ReactNode {
 			}
 		>
 			{adding && <NewExplicit onDone={() => setAdding(false)} />}
-			{q.data && <MemoryError step="ownerLoadExplicit" error={q.error} />}
+			<MemoryError step="ownerLoadExplicit" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="ownerLoadExplicit" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={2} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.owner.explicit.empty")}</EmptyPanel>
 			) : (
 				<GroupList>

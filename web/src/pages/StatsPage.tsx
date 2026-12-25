@@ -16,6 +16,7 @@ import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
 import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
+import { KpiSkeleton } from "../components/stats/parts";
 import {
 	type ExportLinks,
 	StatsTitleBar,
@@ -35,7 +36,7 @@ import {
 } from "../components/stats/statsParams";
 import { UsageTab } from "../components/stats/UsageTab";
 import { Callout, Sheet } from "../components/ui/data";
-import { Spinner } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useBreakpoint } from "../lib/viewport";
 import { notificationsStore, useNotifications } from "../state/notifications";
 
@@ -123,7 +124,8 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const budget = useBudget(tab === "usage");
 	useReadBudgetNotifications(tab === "usage");
 	// `all` 范围的起点依赖 meta.earliestTs：meta 尚未返回时先不以 30 天兜底窗发一轮会被丢弃的查询（省去 9 个双发请求）
-	const waitingAllRange = params.range === "all" && meta.isPending;
+	// 没读到 meta 时同样不查：兜底窗只有 30 天，会被当成「全部」
+	const waitingAllRange = params.range === "all" && !meta.data;
 	const w = statsWindow(params, Date.now(), meta.data?.earliestTs);
 	const onChange = (patch: Partial<StatsParams>) => {
 		const search = statsSearch({ ...params, ...patch });
@@ -159,12 +161,17 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							})}
 						</Callout>
 					)}
+					<LoadError query={meta} />
 					{waitingAllRange ? (
-						<div className="flex min-h-40 items-center justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						meta.isPending && (
+							<>
+								<KpiSkeleton count={tab === "usage" ? 8 : 6} />
+								<Skeleton variant="block" height={300} />
+							</>
+						)
 					) : (
 						<>
+							{tab === "usage" && <LoadError query={budget} />}
 							{tab === "usage" && (
 								<UsageTab
 									params={params}
