@@ -465,7 +465,15 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 					},
 					!!space && {
 						label: t("hoverCard.space"),
-						value: <Line mark={<LineIcon name="target" />}>{space.name}</Line>,
+						value: (
+							<Line
+								mark={
+									<ProjectBadge name={space.name} icon={space.icon} size={14} />
+								}
+							>
+								{space.name}
+							</Line>
+						),
 					},
 					!!thread.originBotId && {
 						label: t("hoverCard.origin"),
@@ -784,11 +792,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 		<CardFrame
 			{...surface}
 			hue={nameHue(space.name)}
-			mark={
-				<MarkTile>
-					<Icon name="target" size={18} aria-hidden />
-				</MarkTile>
-			}
+			mark={<ProjectBadge name={space.name} icon={space.icon} size={32} />}
 			title={space.name}
 			meta={
 				<>

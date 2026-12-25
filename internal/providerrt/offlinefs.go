@@ -246,7 +246,7 @@ func newDirNode() *fsNode {
 	return &fsNode{typ: apigen.FsEntryTypeDir, mode: 0o755, children: map[string]*fsNode{}}
 }
 
-// tarRel 把 `docker cp <orb>:/home/user -` 的条目名（以源目录基名开头，如 `user/a/b`）转为相对 OrbHome 的路径；
+// tarRel 把 `docker cp <orb>:<目录> -` 的条目名（以源目录基名开头，如 `user/a/b`）转为相对该目录的路径；
 // 根条目返回 "."；非法名（`..` 逃逸）返回 ok=false。
 func tarRel(name string) (string, bool) {
 	name = strings.Trim(strings.TrimPrefix(name, "./"), "/")
@@ -267,26 +267,37 @@ func tarRel(name string) (string, bool) {
 // isOrynRel 判断相对 OrbHome 的路径是否落在 .oryn 子树里。
 func isOrynRel(rel string) bool { return rel == ".oryn" || strings.HasPrefix(rel, ".oryn/") }
 
-// buildIndex 读取 tar 流（只读头部、丢弃内容）建立索引；scanned 每处理一个条目回调一次（进度）。
-// 条目数达到 offlineIndexMaxEntries、或 r 报告读取预算用尽（errOfflineBudget）时停止读取并标记 truncated
-// （调用方负责结束产生 tar 流的进程）。
+// buildIndex 用 OrbHome 的 tar 流建立索引，见 add。
 func buildIndex(r io.Reader, scanned func(n int)) (*fsIndex, error) {
 	ix := &fsIndex{root: newDirNode()}
+	if _, err := ix.add(r, ".", scanned); err != nil {
+		return nil, err
+	}
+	return ix, nil
+}
+
+// add 读取 OrbHome 下 base 目录的 tar 流（只读头部、丢弃内容）加进索引；scanned 每处理一个条目回调一次（进度）。
+// 条目数达到 offlineIndexMaxEntries、或 r 报告读取预算用尽（errOfflineBudget）时停止读取、标记 truncated 并返回 cut = true
+// （调用方负责结束产生 tar 流的进程）。
+func (ix *fsIndex) add(r io.Reader, base string, scanned func(n int)) (cut bool, err error) {
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return ix, nil
+			return false, nil
 		}
 		if errors.Is(err, errOfflineBudget) {
 			ix.truncated = true
-			return ix, nil
+			return true, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取 tar 流: %w", err)
+			return false, fmt.Errorf("读取 tar 流: %w", err)
 		}
 		rel, ok := tarRel(hdr.Name)
-		if !ok || isOrynRel(rel) {
+		if !ok {
+			continue
+		}
+		if rel = path.Join(base, rel); isOrynRel(rel) {
 			continue
 		}
 		n := &fsNode{size: hdr.Size, mode: int(hdr.Mode & 0o777), mtime: hdr.ModTime}
@@ -299,7 +310,7 @@ func buildIndex(r io.Reader, scanned func(n int)) (*fsIndex, error) {
 			// 硬链接按普通文件处理；大小取被链接的条目（tar 里硬链接条目本身不带内容）。
 			n.typ = apigen.FsEntryTypeFile
 			if lrel, ok := tarRel(hdr.Linkname); ok {
-				if ln, _ := ix.lookup(path.Join(OrbHome, lrel)); ln != nil && ln.typ == apigen.FsEntryTypeFile {
+				if ln, _ := ix.lookup(path.Join(OrbHome, base, lrel)); ln != nil && ln.typ == apigen.FsEntryTypeFile {
 					n.size = ln.size
 				}
 			}
@@ -310,7 +321,7 @@ func buildIndex(r io.Reader, scanned func(n int)) (*fsIndex, error) {
 		}
 		if !ix.put(rel, n) {
 			ix.truncated = true
-			return ix, nil
+			return true, nil
 		}
 		if scanned != nil {
 			scanned(ix.count)
@@ -402,6 +413,14 @@ func notFound(p string) *fsErr {
 	return fsErrf(http.StatusNotFound, "not_found", "%s: no such file or directory", p)
 }
 
+// absent 是索引里没有 p 时的错误：索引不完整时说不准它存不存在，不能说「没有这个文件」，像是代码丢了。
+func (ix *fsIndex) absent(p string) *fsErr {
+	if ix.truncated {
+		return fsErrf(http.StatusConflict, "offline_incomplete", "%s: not covered by the partial index of this stopped orb", p)
+	}
+	return notFound(p)
+}
+
 // eval 在索引里逐段解析 abs（已 Clean 的绝对路径）的符号链接（链接目标按容器内路径解释，最多 offlineMaxHops 跳），
 // 返回真实路径与条目。经过 OrbHome 之外（上级目录除外）→ outside_home；经过 .oryn → protected_path。
 func (ix *fsIndex) eval(abs string) (string, *fsNode, error) {
@@ -427,7 +446,7 @@ func (ix *fsIndex) eval(abs string) (string, *fsNode, error) {
 			return "", nil, outsideHome(abs)
 		}
 		if n == nil {
-			return "", nil, notFound(abs)
+			return "", nil, ix.absent(abs)
 		}
 		if n.typ == apigen.FsEntryTypeSymlink {
 			if hops++; hops > offlineMaxHops {
@@ -503,7 +522,7 @@ func (ix *fsIndex) lstat(abs string) (n *fsNode, real string, err error) {
 		return nil, "", outsideHome(abs)
 	}
 	if n == nil {
-		return nil, "", notFound(abs)
+		return nil, "", ix.absent(abs)
 	}
 	if n.typ != apigen.FsEntryTypeSymlink {
 		return n, lpath, nil

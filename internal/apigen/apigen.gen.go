@@ -17504,7 +17504,10 @@ type Orb struct {
 
 	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
 	// 给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
-	Swap      *OrbSwap   `json:"swap,omitempty"`
+	Swap *OrbSwap `json:"swap,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
+	Terminals []string   `json:"terminals,omitempty"`
 	ThreadIds []ThreadID `json:"threadIds"`
 	Type      string     `json:"type"`
 }
@@ -17949,6 +17952,9 @@ type OrbMetricSample struct {
 
 	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
 	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
+	Terminals []string `json:"terminals,omitempty"`
 
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
@@ -20533,9 +20539,12 @@ type ProviderOrbSummary struct {
 
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
-	ThreadIds      []ThreadID  `json:"threadIds"`
-	ThreadTitles   []string    `json:"threadTitles"`
-	Type           string      `json:"type"`
+
+	// Terminals 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
+	Terminals    []string   `json:"terminals,omitempty"`
+	ThreadIds    []ThreadID `json:"threadIds"`
+	ThreadTitles []string   `json:"threadTitles"`
+	Type         string     `json:"type"`
 }
 
 // ProviderOverviewItem defines model for ProviderOverviewItem.
@@ -22343,6 +22352,9 @@ type Space struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 	Goal      string      `json:"goal"`
 
+	// Icon 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
+	Icon *string `json:"icon,omitempty"`
+
 	// ID `spc_<ulid>`（M9）
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
@@ -22360,6 +22372,9 @@ type Space struct {
 // SpaceCreate defines model for SpaceCreate.
 type SpaceCreate struct {
 	Goal *string `json:"goal,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串等同省略
+	Icon *string `json:"icon,omitempty"`
 	Name string  `json:"name"`
 
 	// ProjectID `prj_<ulid>`
@@ -22400,7 +22415,10 @@ type SpaceOwnerNotesInput struct {
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
 	Goal     *string `json:"goal,omitempty"`
-	Name     *string `json:"name,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
+	Icon *string `json:"icon,omitempty"`
+	Name *string `json:"name,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
@@ -25913,7 +25931,8 @@ type DeleteOrbFsParams struct {
 type ReadOrbFileParams struct {
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -25959,7 +25978,8 @@ type ListOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -25992,7 +26012,8 @@ type GetOrbFsRootsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26108,7 +26129,8 @@ type StatOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 

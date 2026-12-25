@@ -71,7 +71,7 @@ Provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https
 | `docker.types.<名称>.nested_docker` | 布尔 | `false` | `nested_docker` 为 true 时该类型的 orb 内由 orbd 监督 dockerd；要求 `runtime` 为 sysbox-runc。 约束：要求 `runtime` 为 `sysbox-runc`；不支持特权模式。 |
 | `docker.default_type` | 字符串 | `medium` | 未指定类型时使用的规格名称。 约束：`driver: docker` 时须是 `types` 里的名称。 |
 | `docker.pids_limit` | 整数 | `4096` | `pids_limit` 是所有类型的 `docker run --pids-limit`（审查修复）；缺省 4096，0 = 不限。 约束：不能为负（`0` = 不限）。 |
-| `docker.pull_interval` | 时长 | `1h` | Provider 定时重新 `docker pull` `docker.image` 的间隔（启动时先拉一次）。GHCR 的 `oryn-orb:<版本>` 每天重建，标签指向新构建后，之后新建的环境就用新镜像，已有环境不受影响，项目快照随基础镜像变化失效重建；每次拉取成功后清理被替换下来、已无容器引用的旧环境镜像。本机构建、从没拉取过的镜像（如 `make image` 的 `oryn-orb:dev`、官方 VS Code 派生镜像）不检查。只对 `driver: docker` 生效。 约束：不能为负（`0` = 不检查）。 |
+| `docker.pull_interval` | 时长 | `1h` | Provider 定时重新 `docker pull` `docker.image` 的间隔（启动时先拉一次）。GHCR 的 `oryn-orb:<版本>` 每周重建，标签指向新构建后，之后新建的环境就用新镜像，已有环境不受影响，项目快照随基础镜像变化失效重建；每次拉取成功后清理被替换下来、已无容器引用的旧环境镜像。本机构建、从没拉取过的镜像（如 `make image` 的 `oryn-orb:dev`、官方 VS Code 派生镜像）不检查。只对 `driver: docker` 生效。 约束：不能为负（`0` = 不检查）。 |
 | `docker.sandbox.enabled` | 布尔 | `false` | 是否让这个 Docker Provider 提供 Agent 沙箱（`backend: docker`）。为 `false` 时 `network`、`dns`、`socket_dir` 不校验。开启前要重建镜像（`make image`）。 |
 | `docker.sandbox.network` | 字符串 | 空 | `network` 是 egress 模式接入的 docker 网络（由 deploy/docker/oryn-sbx-net.sh 建立）；`enabled` 时必填。 约束：`enabled` 时必填；Provider 预检与启动时要求 `docker network inspect <network>` 成功。 |
 | `docker.sandbox.dns` | 字符串列表 | `[]` | `dns` 是 egress 模式的 --dns，每项须是 IP。 约束：每项须是 IP。 |
@@ -97,8 +97,8 @@ Provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https
 | `firecracker.network.cidr` | 字符串 | `172.31.0.0/16` | guest 网络的网段。每台 VM 一个 /30（槽位 n：宿主侧 = 基址 + 4n + 1，guest = 基址 + 4n + 2），网段的最后一个 /24 留给 `host_addr`。 约束：须是 IPv4 /16 网段。 |
 | `firecracker.network.host_addr` | 字符串 | `172.31.255.1` | 宿主上 dummy 接口 `oryn-fc` 的地址，orynd 在它上面给 guest 提供 link。缺省值与 `deploy/firecracker/oryn-fc-net.sh` 建立的地址相同。 约束：须是网段最后一个 /24 内的 IPv4 地址。 |
 | `firecracker.network.dns` | 字符串列表 | `["1.1.1.1", "1.0.0.1"]` | 下发给 guest 的 DNS 服务器。 约束：至少一个，每项须是 IP。 |
-| `firecracker.limits.max_vms` | 整数 | `8` | VM 数上限，启动 VM 前核对，超出时创建失败，原因 `capacity`。运行或冻结中的 box 与 Agent 沙箱的 VM 也占名额。 约束：1 至 16320。 |
-| `firecracker.limits.max_memory_mb` | 整数 | `32768` | 全部 VM 的内存合计上限（MiB），冻结的 VM 也算在内；超出时创建失败，原因 `capacity`。 约束：至少为 1。 |
+| `firecracker.limits.max_vms` | 整数 | `0` | VM 数上限，`0` = 不限台数、只按内存算；启动 VM 前核对，超出时先停掉冻结最久的环境腾出名额（它的主人回来时照常唤醒），没有可停的才创建失败，原因 `capacity`。运行或冻结中的 box 与 Agent 沙箱的 VM 也占名额。 约束：0 至 16320。 |
+| `firecracker.limits.max_memory_mb` | 整数 | `0` | 全部 VM 的内存合计上限（MiB），`0` = 宿主的物理内存（至少 32768），冻结的 VM 也算在内；超出时同上。 约束：不小于 0。 |
 | `firecracker.types` | 对象 | `small` / `medium` / `large` | microVM 规格表，键是类型名称。不写时取默认三档（与 Docker 驱动的默认规格同名同量）；写了就整表替换默认值，不与默认合并。 |
 | `firecracker.types.<名称>.cpus` | 整数 | — | 该类型的 vCPU 数，写小数会报错。默认规格：`small` 为 2，`medium` 为 4，`large` 为 8。 约束：至少为 1，只能是整数。 |
 | `firecracker.types.<名称>.memory` | 字符串 | — | 该类型的内存。默认规格：`small` 为 `4g`，`medium` 为 `8g`，`large` 为 `16g`。 约束：须为正整数并带单位 `m`、`g` 或 `t`（不区分大小写），如 `4g`、`512m`。 |

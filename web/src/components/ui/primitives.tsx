@@ -1207,6 +1207,7 @@ const FRIENDLY_CODES = [
 	"orbd_bad_response",
 	"orbd_timeout",
 	"orbd_outdated",
+	"offline_incomplete",
 	// 浏览器 Profile（M8）
 	"profile_not_found",
 	"copy_unreadable",
@@ -1256,7 +1257,6 @@ const FRIENDLY_CODES = [
 	"app_limit",
 	"deploy_in_progress",
 	"box_changes",
-	"release_too_large",
 	"app_unavailable",
 	// Passkey 与密码登录管理（设置→账户）
 	"reauth_required",

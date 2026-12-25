@@ -1198,6 +1198,8 @@
 			"failed_other": "{{count}} failed",
 			"interrupted_one": "{{count}} interrupted",
 			"interrupted_other": "{{count}} interrupted",
+			"blockers_one": "{{count}} advisor blocker",
+			"blockers_other": "{{count}} advisor blockers",
 			"awaiting": "Needs you",
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
@@ -1969,6 +1971,10 @@
 			"disk": "disk"
 		}
 	},
+	"orbAwake": {
+		"terminal": "A program is still running in a terminal ({{names}}), so this environment won't sleep on its own. Stop it in the terminal when you no longer need it.",
+		"short": "kept awake by {{names}} in a terminal"
+	},
 	"report": {
 		"get_context_report": "Context report",
 		"get_usage": "Usage",
@@ -2665,6 +2671,7 @@
 		"proxy_limit": "You’ve reached the limit of 50 egress proxies. Delete one you no longer use first.",
 		"proxy_in_use": "This egress proxy is still in use and can’t be deleted.",
 		"orbd_outdated": "This orb runs an older image that lacks this feature. Start a new thread to get an orb with the current image.",
+		"offline_incomplete": "The environment is stopped and has too many files to read them all, so this one wasn't reached. That doesn't mean it is gone: wake the environment to see every file.",
 		"schedule_busy": "The previous run hasn't finished yet; try again later",
 		"thread_archived": "Archived threads can't have a schedule",
 		"space_thread": "This is a Space's chat; it's removed when the Space is deleted",
@@ -2692,7 +2699,6 @@
 		"app_limit": "This box already runs 16 apps. Undeploy one first.",
 		"deploy_in_progress": "A deploy is in progress. Wait for it to finish, or cancel it first.",
 		"box_changes": "The box has uncommitted changes in this app. Commit and push them from a thread on the box, or redeploy with --discard-box-changes.",
-		"release_too_large": "The release is larger than 512 MiB. Ship build output with source: false and artifacts instead.",
 		"app_unavailable": "This app isn't available right now. Try again in a few seconds.",
 		"reauth_required": "Verify it's you first. The check lasts 5 minutes.",
 		"last_passkey": "This is your last passkey, so it can't be deleted.",
@@ -3099,6 +3105,7 @@
 			"meta_other": "{{count}} backups · {{reclaimable}} environments waiting to be released",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "no limit",
+			"notReleased": "Not released that time: {{reason}}",
 			"failure": "Recent failure: {{reason}}"
 		},
 		"on": "on",
@@ -3198,7 +3205,7 @@
 				"limitMaxMem": "Cap {{mem}}",
 				"limitMaxVms": "VM slots {{used}} / {{max}}",
 				"orbDisk": "Orb writable disk",
-				"orbDiskPending": "Update provider to report",
+				"orbDiskPending": "Not measured yet",
 				"diskAvailable": "Available",
 				"hostDiskPending": "Host disk pending",
 				"hostVolLegend": "Host vol {{used}} / {{total}}",
@@ -3245,8 +3252,7 @@
 				"delete": "Delete Orb",
 				"deleteConfirm": "Delete Orb {{id}}? Unsaved container state will be removed.",
 				"noSample": "No recent sample",
-				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)",
-				"fsUsed": "Filesystem used (statfs)"
+				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)"
 			}
 		}
 	},
@@ -4852,6 +4858,17 @@
 				"profile_unsaved": "the browser profile has unsaved changes",
 				"unknown": "can't be saved"
 			}
+		},
+		"failureFix": {
+			"quota_exceeded": "Raise the total backup limit above, or leave it. It retries automatically once there is room",
+			"disk_full": "Free up space on Oryn's data disk. It retries automatically",
+			"host_disk_full": "Free up disk space on the machine: either the one running the environment or the one running the check sandbox. It retries automatically",
+			"host_inodes_full": "Too many small files on the machine: either the one running the environment or the one running the check sandbox. It retries automatically after cleanup",
+			"no_sandbox": "Backups are checked in a sandbox first. Check that sandboxes are on, an online provider supports them, and the limit isn't reached",
+			"incomplete": "Open the thread and check the info panel for the files involved",
+			"image_outdated": "Update the environment image on the provider that runs the check sandbox. It retries automatically",
+			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
+			"unknown": "The environment was not removed. It retries automatically"
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
@@ -8902,6 +8919,7 @@
 		"discardBody": "Your changes haven't been saved. They will be lost if you discard them.",
 		"discard": "Discard changes",
 		"name": "Name",
+		"icon": "Space icon",
 		"nameHint": "For example “Ship 2.0”",
 		"nameTaken": "A Space with that name already exists",
 		"goal": "Goal",

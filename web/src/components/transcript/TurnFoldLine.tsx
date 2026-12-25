@@ -1,7 +1,7 @@
 /**
  * 整轮折叠行（T01）：回合头下一行「已工作 6 分钟 · 18 步 · 编辑了 4 个文件」，点按展开 / 收起整轮过程。
  * 读数来自 `tool-render/facts.ts`：步数是工具调用次数，改动文件不止一个时才写文件数；失败、中断、待确认、
- * 后台任务在跑的标记总在行上（收起时也看得到）。进行中的回合时长每秒走动。
+ * 后台任务在跑、顾问阻断的标记总在行上（收起时也看得到）。进行中的回合时长每秒走动。
  *
  * 插槽（U4 本轮改动回看等）：在 `TurnFoldSlotContext` 里给一个渲染函数，折叠行在读数之后、展开按钮之外调用它，
  * 传入这一轮的折叠方案、逐次调用的事实与汇总。插槽内容不在按钮里，可以放可交互的芯片。
@@ -242,6 +242,11 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 							{t("transcript.turnFold.interrupted", {
 								count: summary.interrupted,
 							})}
+						</Badge>
+					)}
+					{fold.blockers > 0 && (
+						<Badge tone="err" icon="octagonAlert">
+							{t("transcript.turnFold.blockers", { count: fold.blockers })}
 						</Badge>
 					)}
 					{awaiting && (

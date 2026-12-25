@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -245,6 +246,8 @@ type Service struct {
 	now     func() time.Time
 	// cancelReclaim 取消 orb 正在进行的闲置回收（SetReclaimCanceler；nil = 不回收）。
 	cancelReclaim func(ctx context.Context, orbID string)
+	// roomMu 让腾名额（makeRoom）一次只判断一个：几个 spawn 同时没有名额时只停一台。
+	roomMu sync.Mutex
 	// gates 是各 orb 的写入口（writegate.go）；没有在途写入、也没有关上的不占条目。
 	gateMu sync.Mutex
 	gates  map[string]*writeGate
@@ -395,7 +398,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 	// M15：orb 内 GitHub 工具与 github_prepare 的通过上报（runner 的 link 不放行，见 runnerRequests）
 	s.reqs[string(apigen.MethodGithubCall)] = s.onGithubCall
 	s.reqs[string(apigen.MethodGithubPrepareReport)] = s.onGithubPrepareReport
-	q.SetHooks(jobs.Hooks{OnClaimed: s.onJobClaimed, OnFinished: s.onJobFinished, OnPutOff: s.onJobPutOff})
+	q.SetHooks(jobs.Hooks{OnClaimed: s.onJobClaimed, OnFinished: s.onJobFinished, OnPutOff: s.onJobPutOff, MakeRoom: s.makeRoom})
 	return s
 }
 
@@ -1649,9 +1652,9 @@ func (s *Service) Snapshot(ctx context.Context, orbID, snapID string) error {
 	if IsSandbox(orb) {
 		return fmt.Errorf("%w: orb %s 是沙箱，不能拍快照", ErrInvalidState, orbID)
 	}
-	if _, err := s.snapshotAs(ctx, orb, snapID); err != nil {
-		if errors.Is(err, errTokenRotate) {
-			// 快照已在 provider 上、却带着仍有效的令牌：不交给调用方，入队删除
+	if job, err := s.snapshotAs(ctx, orb, snapID); err != nil {
+		if errors.Is(err, errTokenRotate) || job.State == jobs.StateFailed {
+			// 快照可能已在 provider 上，却没人会用：带着仍有效的令牌，或任务失败后 docker commit 仍在后台做完。入队删除
 			if _, derr := s.jobs.Enqueue(context.WithoutCancel(ctx), orb.ProviderID, orb.ID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snapID}); derr != nil {
 				slog.Warn("入队快照删除失败", "snapshot", snapID, "err", derr)
 			}
@@ -1867,6 +1870,9 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 			}
 			if ok {
 				s.shutdownThenPauseStop(orbID, s.cfg.ConnectTimeout/2)
+			} else if strings.HasPrefix(derefStr(job.Error), jobs.CapacityPrefix) {
+				// 冻结的机器早已不在运行（宿主重启过），重新启动又没有名额：不用解冻，直接停机
+				s.shutdownThenPauseStop(orbID, 0)
 			} else {
 				ch, err := s.transitionTx(ctx, orbID, StateStopping, StateFailed, detail, transitionOpts{lost: lostReason(job)})
 				if err != nil {
@@ -2005,6 +2011,8 @@ func (s *Service) recover(ctx context.Context) {
 			if orb.State == StateReady || orb.State == StateConnecting {
 				_, _, err = s.transition(ctx, orb.ID, orb.State, StateStopped, map[string]any{"reason": "control plane restarted"})
 			}
+		} else if orb.State == StateFailed {
+			err = s.retryDelete(ctx, orb)
 		} else {
 			err = s.reconcile(ctx, orb, "control plane restarted")
 		}

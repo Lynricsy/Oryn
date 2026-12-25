@@ -15,7 +15,7 @@ import (
 
 // 就地调整 orb 的 CPU 与内存（provider 任务 resize）。申请、批准与何时恢复由 internal/threads 决定，这里只管执行与规格落库。
 
-// EventPressure 表示 orb 持续紧张的资源有变化（From == To == 当前状态）。
+// EventPressure 表示 orb 持续紧张的资源或终端里在跑的程序有变化（From == To == 当前状态）。
 const EventPressure = "pressure"
 
 // EventConfigKept 表示 orb 里改过的配置有了新的留底，或没能留底的文件有变化（From == To == 当前状态）。
@@ -137,6 +137,34 @@ func (s *Service) Pressure(orbID string) []apigen.OrbPressureKind {
 		return l.pressure
 	}
 	return nil
+}
+
+// Terminals 返回 orb 的终端里正在运行的程序；没有 link 时为空。
+func (s *Service) Terminals(orbID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.links[orbID]; l != nil {
+		return l.terminals
+	}
+	return nil
+}
+
+// setTerminals 记下终端里正在运行的程序，有变化时推送 orb。有程序在跑就记一次 agent 活动：人离开之后空闲评估也不会让 orb
+// 休眠，程序结束后重新计时。
+func (s *Service) setTerminals(ctx context.Context, l *orbLink, names []string) {
+	if len(names) > 0 {
+		s.TouchAgent(ctx, l.orbID)
+	}
+	s.mu.Lock()
+	changed := !slices.Equal(l.terminals, names)
+	l.terminals = names
+	s.mu.Unlock()
+	if !changed {
+		return
+	}
+	if orb, err := s.Get(ctx, l.orbID); err == nil {
+		s.emitInfo(ctx, EventPressure, orb)
+	}
 }
 
 // setPressure 记下 link 上报的压力，有变化时推送 orb。

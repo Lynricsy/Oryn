@@ -103,7 +103,7 @@ import {
 import { JobsSection } from "./JobsSection";
 import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
-import { PressureNotice, ResizeNotice } from "./OrbResize";
+import { PressureNotice, ResizeNotice, TerminalAwakeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
 import {
 	faultyServices,
@@ -958,6 +958,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
 				<KeptOrbs threadId={threadId} />
 				<PressureNotice orb={orb} />
+				<TerminalAwakeNotice orb={orb} />
 				<ResizeNotice key={orb.resize?.id} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && (
