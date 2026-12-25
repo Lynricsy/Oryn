@@ -1100,6 +1100,17 @@
 		"cancelled": "已取消",
 		"compaction": "上下文已压缩",
 		"error": "出错：{{message}}",
+		"modelError": {
+			"rateLimit": "模型限流",
+			"auth": "密钥无效或没有权限",
+			"network": "与模型的连接中断",
+			"server": "模型服务出错",
+			"other": "模型请求失败",
+			"attempts_one": "（已连续失败 {{count}} 次）",
+			"attempts_other": "（已连续失败 {{count}} 次）",
+			"recovered_one": "{{reason}} {{count}} 次，已自动恢复",
+			"recovered_other": "{{reason}} {{count}} 次，已自动恢复"
+		},
 		"excluded": "不进上下文",
 		"movedCwd": "目录已重置",
 		"movedCwdHint": "命令改变了工作目录；下一条命令将回到原工作目录执行",
@@ -1110,6 +1121,11 @@
 		"ircFrom": "来自 {{from}}",
 		"jumpToEnd": "回到底部",
 		"loadEarlier": "加载更早的消息",
+		"loadingEarlier": "正在加载更早的消息…",
+		"fileMention": {
+			"tooLarge": "文件太大，内容没有发给 agent",
+			"binary": "二进制文件，内容没有发给 agent"
+		},
 		"quoteReply": "引用回复",
 		"quoteDismiss": "关闭引用回复",
 		"label": "加标签",
@@ -4890,6 +4906,11 @@
 	"image": {
 		"viewer": "图片",
 		"unsupported": "不支持的图片类型：{{type}}",
+		"loading": "正在加载图片",
+		"failed": "图片没有加载出来",
+		"failedNamed": "图片没有加载出来：{{name}}",
+		"retry": "重试",
+		"openOriginal": "打开原图",
 		"open": "打开图片 {{n}}",
 		"alt": "图片 {{n}}",
 		"lightbox": {

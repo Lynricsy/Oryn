@@ -1,7 +1,7 @@
 /**
  * 不改语法、只整理结构的 mdast 变换（与富块同在 `remarkOrynBlocks` 里，对话、文档查看器与 Word 导出一致）：
- * - 行内 `<kbd>…</kbd>`、`<mark>…</mark>`：两端的 HTML 标签节点之间的内容包成一个节点（聊天不解析 HTML，
- *   否则这两个常用标签会被整段丢掉）。只认这两个标签、不带属性；没有配对的照旧是 HTML。
+ * - 行内 `<kbd>`、`<mark>`、`<sub>`、`<sup>`：两端的 HTML 标签节点之间的内容包成一个节点（聊天不解析 HTML，
+ *   否则这几个常用标签会失效）。只认这几个标签、不带属性；没有配对的照旧是 HTML。
  * - 表格的数字列：没写对齐、表体非空格子全是数（可带千分位、百分号、常见单位）的列右对齐。
  * - 代码块的 info string 语言之后的部分（` ```diff src/foo.ts ` 的 `src/foo.ts`）写成 `<code data-meta>`：
  *   hast 的 `data.meta` 不是属性，rehype-raw 重建树时会丢掉。
@@ -10,9 +10,11 @@ import type { Data, Parent, PhrasingContent, Table } from "mdast";
 import { toString as mdText } from "mdast-util-to-string";
 import type { Node } from "unist";
 
+type InlineTagName = "kbd" | "mark" | "sub" | "sup";
+
 export interface OrynInline extends Node {
 	type: "orynInline";
-	tag: "kbd" | "mark";
+	tag: InlineTagName;
 	children: PhrasingContent[];
 	data?: Data;
 }
@@ -26,7 +28,7 @@ declare module "mdast" {
 	}
 }
 
-const OPEN_RE = /^<(kbd|mark)>$/i;
+const OPEN_RE = /^<(kbd|mark|sub|sup)>$/i;
 
 /** 插件只碰这几个字段（mdast 节点的子集）。 */
 interface MdNode {
@@ -46,7 +48,9 @@ function wrapInline(node: MdNode): void {
 		const c = kids[i] as MdNode;
 		const tag =
 			c.type === "html"
-				? OPEN_RE.exec(c.value ?? "")?.[1]?.toLowerCase()
+				? (OPEN_RE.exec(c.value ?? "")?.[1]?.toLowerCase() as
+						| InlineTagName
+						| undefined)
 				: undefined;
 		const close = tag
 			? kids.findIndex(
@@ -62,7 +66,7 @@ function wrapInline(node: MdNode): void {
 		}
 		const wrapped: OrynInline = {
 			type: "orynInline",
-			tag: tag === "kbd" ? "kbd" : "mark",
+			tag,
 			children: kids.slice(i + 1, close) as PhrasingContent[],
 			data: { hName: tag },
 		};

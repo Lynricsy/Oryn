@@ -26,7 +26,7 @@ import {
 } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
-import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
+import { noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Menu, type MenuItem, Spinner } from "../ui/primitives";
@@ -417,7 +417,7 @@ function Widgets({
 						data-widget={key}
 						className="max-h-48 overflow-y-auto px-3 py-1.5 text-muted [&_.md]:text-xs! [&_.md]:leading-5!"
 					>
-						<Markdown text={escapeAngles(text)} />
+						<Markdown text={text} />
 					</div>
 				) : (
 					<pre

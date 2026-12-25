@@ -3,7 +3,7 @@
  * 未解决的评审意见。「让当前线程分析」把 PR 链接和这些内容放进输入框，不自动发送。
  * CI 结果按提交分组：不属于头提交的标「已过时」，只列名字，不给日志、链接或任何操作；没有重跑与合并。
  * 分析前重新查一次，头提交变了就停下来让用户看新内容，旧提交的失败不会被拿去指挥新提交。
- * 检查名、日志、评审意见是外部不可信内容：日志按纯文本显示，意见用清洗过的 Markdown 且不加载图片。
+ * 检查名、日志、评审意见是外部不可信内容：日志按纯文本显示，意见用清洗过的 Markdown（含 GitHub 的内嵌 HTML）。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -496,7 +496,7 @@ function Reviews({
 							<LinkOut href={r.url} label={t("thread.pr.detail.openReview")} />
 						</div>
 						<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-							<Markdown text={r.body} images={false} />
+							<Markdown text={r.body} html />
 						</div>
 					</li>
 				))}

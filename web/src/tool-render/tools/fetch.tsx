@@ -264,7 +264,7 @@ function Result({ args, result }: ToolRenderProps): ReactNode {
 				)
 			) : lang === "markdown" ? (
 				<div className="tv-fetch-doc">
-					<MarkdownBlock text={body} maxHeight={320} images={false} />
+					<MarkdownBlock text={body} maxHeight={320} html />
 				</div>
 			) : (
 				<Output

@@ -1451,6 +1451,9 @@ export function redactionScenarios(): Scenario[] {
 					.locator('[class*="group/msg"]')
 					.filter({ hasText: "several" })
 					.first();
+				// 假 agent 把附件说明原样复述，回复比一屏长：先像主人那样往上翻，转录才不再跟到底部
+				await a.page.getByTestId("transcript").hover();
+				await a.page.mouse.wheel(0, -200);
 				await row.scrollIntoViewIfNeeded();
 				if (!a.touch) await row.hover();
 				await row.getByRole("button", { name: "消息操作" }).first().click();
