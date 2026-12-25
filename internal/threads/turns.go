@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
@@ -269,7 +270,7 @@ type promptResultFrame struct {
 
 // onPromptResultLocked 处理 prompt_result（规则 5）：按 id 找回合（没有 id 时取最早一项），有标签则发终态。
 // 调用方持有 t.mu。
-func (s *Service) onPromptResultLocked(t *thread, line []byte) {
+func (s *Service) onPromptResultLocked(t *thread, line []byte, notStarted bool) {
 	if len(t.turns) == 0 {
 		return
 	}
@@ -304,10 +305,30 @@ func (s *Service) onPromptResultLocked(t *thread, line []byte) {
 	if ev.Status == TurnError && ev.Error == "" {
 		ev.Error = defaultProviderError
 	}
-	if y := t.lastYield; y != nil {
+	if notStarted {
+		ev.HasText = true // 没有执行：没有正文，上一个回合的不是它的
+	} else if y := t.lastYield; y != nil {
 		ev.Text, ev.HasText, ev.Quiet = y.text, true, y.quiet
 	}
 	s.endTurn(t.id, ev)
+}
+
+// removeTagLocked 结算一条排队时被移走的投递。Core 之后仍会按别的回合的结局给它发 prompt_result，不能算它的。调用方持有 t.mu。
+func (s *Service) removeTagLocked(t *thread, tag string) {
+	if tag == "" {
+		return
+	}
+	i := slices.IndexFunc(t.turns, func(ref turnRef) bool { return ref.tag == tag })
+	j := slices.Index(t.steers, tag)
+	switch {
+	case i >= 0:
+		t.turns[i].tag = ""
+	case j >= 0:
+		t.steers = slices.Delete(t.steers, j, j+1)
+	default:
+		return
+	}
+	s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: queueRemovedError, HasText: true})
 }
 
 // promptStatus 把 prompt_result.status 映射到 TurnEvent.Status（未知取值 → unknown）。
