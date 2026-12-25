@@ -102,6 +102,63 @@ func TestKeyedDeliveryUnsure(t *testing.T) {
 	f2.arrived(th.id, SendYes)
 }
 
+// Core 先受理、开始之前才因为没有模型失败：确定没有执行。用同一个 Key 再投时 Core 还记得上一次的键，得换一个才会执行；
+// 失败的结局也不带上一个回合的正文。
+func TestKeyedDeliveryNotStartedThenResent(t *testing.T) {
+	f, th := startingThread(t)
+	o := &recObserver{}
+	f.s.AddObserver(o)
+	a := onProc(th, "bootA.1", f.s)
+	th.mu.Lock()
+	th.lastYield = &yieldInfo{status: TurnCompleted, text: "上一个回合"}
+	th.mu.Unlock()
+	send := func() (frame string) {
+		t.Helper()
+		_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: keyedText, Tag: "rep_00000001", Key: "rep_00000001", Peer: "T-1"}, nil)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			got := sentOf(a, "rep_1")
+			if len(got) > 0 {
+				frame = got[0]
+			}
+			return frame != ""
+		}, 5*time.Second, 5*time.Millisecond)
+		assert.NotContains(t, frame, orynAttemptKey)
+		return frame
+	}
+	first := send()
+	f.respond(th, first, true, "")
+	f.frame(th, `{"type":"prompt_result","id":"`+idOf(t, first)+`","status":"error","agentInvoked":false,"error":{"message":"No model selected."}}`)
+	f.arrived(th.id, SendNo)
+	require.Len(t, o.turnEvents(), 1)
+	assert.Equal(t, TurnError, o.turnEvents()[0].Status)
+	assert.Empty(t, o.turnEvents()[0].Text)
+	assert.True(t, o.turnEvents()[0].HasText, "不去会话记录里找正文")
+
+	assert.NotEqual(t, frameKey([]byte(first)), frameKey([]byte(send())))
+	f.arrived(th.id, SendPending)
+}
+
+// 主人把排着的派发移走：当场按没有执行结算；Core 之后按别的回合给它的结局不算。
+func TestQueueRemoveEndsTag(t *testing.T) {
+	f, th := startingThread(t)
+	o := &recObserver{}
+	f.s.AddObserver(o)
+	a := onProc(th, "bootA.1", f.s)
+	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "one", Tag: "rep_1"})
+	f.respond(th, cmd, true, "")
+	f.frame(th, `{"type":"queue_update","steering":[],"followUp":[{"id":"q1","text":"one"}]}`)
+	f.frame(th, `{"type":"queue_update","steering":[{"id":"q1","text":"one"}],"followUp":[]}`)
+	assert.Empty(t, o.turnEvents(), "提到前面不是移走")
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"queue_remove","queueId":"q1"}`), nil))
+	f.frame(th, `{"type":"queue_update","steering":[],"followUp":[]}`)
+	f.respond(th, sentOf(a, "queue_remove")[0], true, "")
+	f.frame(th, `{"type":"prompt_result","id":"`+idOf(t, cmd)+`","status":"completed","agentInvoked":true}`)
+	require.Len(t, o.turnEvents(), 1)
+	assert.Equal(t, queueRemovedError, o.turnEvents()[0].Error)
+	assert.Empty(t, o.turnEvents()[0].Text)
+}
+
 // 控制面退出时没写出去的投递留着续投：既不算没执行（发起方会再投一次），也不算不确定（会去告诉协调者）。
 func TestKeyedDeliveryKeptOnShutdown(t *testing.T) {
 	f, th := startingThread(t)

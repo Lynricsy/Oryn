@@ -786,6 +786,11 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	}
 	var p *pendingCmd
 	dispatch := func(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) (err error) {
+		if m.Key != "" {
+			if frame, err = setFrameKeys(frame, map[string]any{orynAttemptKey: newSendKey()}); err != nil {
+				return err
+			}
+		}
 		p, err = s.command(ctx, threadID, frame, reply, originAuto, autoInfo{tag: m.Tag, peer: m.Peer, ownerReply: m.OwnerReply})
 		return err
 	}

@@ -628,6 +628,7 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange, data []byte) 
 		}
 		s.closeSendLocked(t, r, sendDone)
 		s.failTaggedInput(t.id, r.inputKey(), r.sha, queueRemovedError)
+		s.removeTagLocked(t, r.tag)
 	}
 	// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
 	if c.Type != "queue_edit" && len(hit) > 0 {

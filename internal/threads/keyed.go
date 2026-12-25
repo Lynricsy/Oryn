@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -11,9 +12,10 @@ import (
 )
 
 const (
-	orynKeyField   = "orynKey" // 随命令帧下发给 Core，Core 据此去重（oryn-command-dedupe.ts）
-	keyedCap       = 256       // 每线程保留的已结束键数
-	keyedRespLimit = 256 << 10 // 超过这个大小的应答不保留
+	orynKeyField   = "orynKey"     // 随命令帧下发给 Core，Core 据此去重（oryn-command-dedupe.ts）
+	orynAttemptKey = "orynAttempt" // 只在库里的帧上：这一次投递的键（见 attemptKey），写给 Core 前换掉 orynKey
+	keyedCap       = 256           // 每线程保留的已结束键数
+	keyedRespLimit = 256 << 10     // 超过这个大小的应答不保留
 )
 
 // keyPattern 是幂等键的格式（与 schema WsClientCmd.key 一致）。
@@ -301,6 +303,19 @@ func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame 
 			return err
 		}
 	}
+}
+
+// attemptKey 取出帧写给 Core 时用的去重键，没有时为空。同一个 Key 确定没有执行后会再投一次（AutoMessage.Key），而 Core 可能已经应答过上一次
+// （先受理、开始之前才失败），键不换的话它只重放那次的应答；同一次投递断线后重写仍用原来的。
+func attemptKey(frame []byte) string {
+	if !bytes.Contains(frame, []byte(`"`+orynAttemptKey+`"`)) {
+		return ""
+	}
+	var f struct {
+		Key string `json:"orynAttempt"`
+	}
+	_ = json.Unmarshal(frame, &f)
+	return f.Key
 }
 
 // frameKey 取出控制面写进帧的 orynKey；没有时为空。
