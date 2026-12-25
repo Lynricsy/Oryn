@@ -11,11 +11,11 @@ import { createStore } from "zustand/vanilla";
 import i18n from "../i18n";
 import { confirmAction } from "../lib/confirm";
 import type { CommandOf, OmpCommandType, ResponseData } from "../omp/types";
-import { neverSent, type OmpCommandError, realtime } from "../realtime/socket";
+import { type OmpCommandError, realtime } from "../realtime/socket";
 import { isRecord } from "../tool-render/util";
 import { isThreadBusy } from "./actions";
 import { type RunningTurn, stopTarget } from "./running-turn";
-import { getThreadStore, useThread } from "./stores";
+import { getThreadStore, isReconnecting, useThread } from "./stores";
 import { showToast } from "./toasts";
 
 type StopType = Extract<
@@ -212,10 +212,7 @@ async function stopTurn<T extends StopCommand>(
 					break;
 				case "disconnected":
 				case "timeout":
-					tell(
-						threadId,
-						i18n.t(neverSent(e) ? "stopRun.offline" : "stopRun.noAnswer"),
-					);
+					tell(threadId, i18n.t("stopRun.noAnswer"));
 					break;
 				default:
 					tell(threadId, i18n.t("stopRun.failed", { reason: message }));
@@ -240,6 +237,11 @@ export async function stopRun<T extends StopCommand>(
 	frame: T,
 	timeoutMs?: number,
 ): Promise<Stopped<T> | undefined> {
+	// 不留到连上再停：那时在跑的可能已经是下一条
+	if (isReconnecting()) {
+		tell(threadId, i18n.t("stopRun.offline"));
+		return undefined;
+	}
 	const view = turnView(threadId);
 	let target = stopTarget(view, Date.now());
 	const seen = told.get(threadId);
