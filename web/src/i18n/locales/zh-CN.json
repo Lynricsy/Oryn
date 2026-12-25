@@ -647,7 +647,7 @@
 		"placeholder": "描述任务… 可粘贴或拖入图片",
 		"startMode": {
 			"plan": "计划模式开场：agent 先写计划、经你批准再动手",
-			"vibe": "vibe 模式开场：只读工具 + 直接驱动工作会话",
+			"vibe": "带队（vibe）模式开场：它只派活和检查，由几个帮手动手",
 			"precise": "精确模式开场：发现遗漏时自动继续，可能产生额外费用",
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
 			"guided-goal": "引导设定目标：可以先写个想法，也可以直接让 agent 提问",
@@ -960,7 +960,8 @@
 			"btw": "旁路提问：不打断主线，也不进主线上下文",
 			"tan": "派一个克隆会话在后台做旁支工作，进度见 /jobs",
 			"omfg": "吐槽 agent 的错误做法，生成一条防止再犯的规则",
-			"vibe": "vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出",
+			"vibe": "带队（vibe）模式：它只派活和检查，由几个帮手动手；带上文字则进入后发出",
+			"prewalk": "接力（prewalk）：想好方案后，换更快更省的模型动手",
 			"precise": "切换精确模式：结束前检查任务是否有遗漏，发现后自动继续，可能产生额外费用。带上任务则开启后发送。",
 			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
@@ -1174,8 +1175,8 @@
 				"planResumed": "计划模式已继续",
 				"precise": "进入精确模式",
 				"preciseExited": "已退出精确模式",
-				"vibe": "进入 vibe 模式",
-				"vibeExited": "已退出 vibe 模式"
+				"vibe": "进入带队（vibe）模式",
+				"vibeExited": "已退出带队（vibe）模式"
 			},
 			"title": "标题：{{title}}",
 			"ttsr": "注入规则：{{rules}}"
@@ -1547,11 +1548,13 @@
 		"precise": "精确",
 		"preciseHint": "精确模式：发现遗漏时自动继续，可能产生额外费用",
 		"preciseFailed": "未能确认精确模式已切换。请检查当前模式后重试。",
-		"exitPrecise": "请先退出精确模式，再开启计划、vibe 或目标模式。",
-		"preciseConflict": "请先退出计划或 vibe 模式，或结束当前目标。暂停目标仍会阻止开启精确模式。",
-		"prewalk": "prewalk",
+		"exitPrecise": "请先退出精确模式，再开启计划、带队（vibe）或目标模式。",
+		"preciseConflict": "请先退出计划或带队（vibe）模式，或结束当前目标。暂停目标仍会阻止开启精确模式。",
+		"prewalk": "接力（prewalk）",
+		"prewalkHint": "接力（prewalk）：想好方案后，换更快更省的模型动手",
 		"retrying": "重试 {{attempt}}/{{max}}",
-		"vibe": "vibe"
+		"vibe": "带队（vibe）",
+		"vibeHint": "带队（vibe）：它只派活和检查，由几个帮手动手"
 	},
 	"queue": {
 		"reorder": "调整顺序",
@@ -4472,8 +4475,8 @@
 			"blockingHint": "派出后等它完成再继续，不在后台运行。",
 			"advisor": "顾问",
 			"advisorHint": "运行时请顾问模型把关。",
-			"prewalk": "预走",
-			"prewalkHint": "先用强模型规划，到第一次修改时交给更快的模型继续。",
+			"prewalk": "接力（prewalk）",
+			"prewalkHint": "想好方案后，换更快更省的模型动手。",
 			"targetOff": "不启用",
 			"targetDefault": "启用（默认模型）",
 			"targetCustom": "启用（指定模型）",
@@ -11552,21 +11555,17 @@
 		"clearConfirmBody": "所有 Bot 和项目里学到的习惯都会删除，无法恢复；常用语和对话记录不受影响。",
 		"clearAction": "清空",
 		"phraseList": "常用语",
-		"count": "{{n}} / {{max}}",
 		"add": "添加常用语",
 		"editTitle": "编辑常用语",
 		"phraseText": "内容",
-		"charCount": "{{n}} / {{max}} 字",
 		"empty": "还没有常用语",
-		"phraseListHint": "账号级，所有设备与 Bot 共用；最多 {{max}} 条，每条不超过 {{chars}} 字。拖动或用上移 / 下移调整顺序，排在前面的先显示。",
+		"phraseListHint": "账号级，所有设备与 Bot 共用；拖动或用上移 / 下移调整顺序，排在前面的先显示。",
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
-		"deleteConfirm": "删除常用语「{{text}}」？",
+		"deleteConfirm": "删除这条常用语？",
 		"errors": {
-			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。",
-			"limit": "常用语最多 {{max}} 条，先删掉一些再添加。",
-			"tooLong": "最多 {{max}} 字。"
+			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。"
 		}
 	},
 	"spotlightSettings": {
@@ -11649,7 +11648,6 @@
 		"prompt": "提示词",
 		"promptHint": "写成对选中内容的指令，例如「找出这段话里的漏洞」。",
 		"empty": "还没有自定义动作",
-		"limit": "最多 12 个",
 		"deleteConfirm": "删除这个动作？",
 		"moveUp": "上移",
 		"moveDown": "下移",

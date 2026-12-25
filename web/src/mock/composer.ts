@@ -2,7 +2,7 @@
  * mock 的输入框常用语与习惯（M47，与控制面同形）：`GET / PUT composer/settings`、`GET / POST composer/phrases`、
  * `PATCH / DELETE composer/phrases/{id}`、`PUT composer/phrases/order`、`GET composer/suggestions?threadId=`、
  * `POST composer/shown | feedback`、`DELETE composer/habits`。
- * - 常用语：账号级，≤ 50 条、每条 1–120 字；按归一化键（`composerKey`，同服务端）去重 → 409 `phrase_exists`，已满 → 409 `phrase_limit`。
+ * - 常用语：账号级，不限条数与字数；按归一化键（`composerKey`，同服务端）去重 → 409 `phrase_exists`。
  * - 习惯分组同服务端：助手对话按 Bot（没有 `botId` 的是主 Bot）、工作线程按项目（没有项目为 `owner`）、Space 为 `owner`，
  *   其它种类不学也不给习惯（不带 `scope`）。主人发消息时经 `learn` 增量学习（同口径的简化过滤）。
  * - 排序只按 `count × (0.35 + 0.5^(Δt / 21 天))` + 接受 × 1.5 − min(忽略, 4) × 0.6，被忽略 ≥ 4 次且从没接受的淘汰；
@@ -18,7 +18,6 @@ type Json = Record<string, unknown>;
 type Phrase = Schemas["ComposerPhrase"];
 type Settings = Schemas["ComposerSettings"];
 
-const MAX_PHRASES = 50;
 const MAX_CHARS = 120;
 const MAX_SUGGESTIONS = 20;
 const MIN_HABIT_COUNT = 3;
@@ -211,13 +210,6 @@ export class MockComposer {
 	private cleanText(raw: unknown): string | Response {
 		const text = typeof raw === "string" ? raw.trim() : "";
 		if (!text) return fail(400, "invalid_request", "常用语不能为空");
-		const n = [...text].length;
-		if (n > MAX_CHARS)
-			return fail(
-				400,
-				"invalid_request",
-				`常用语最长 ${MAX_CHARS} 个字符（现为 ${n}）`,
-			);
 		if (!composerKey(text))
 			return fail(400, "invalid_request", "常用语不能只有标点");
 		return text;
@@ -253,8 +245,6 @@ export class MockComposer {
 			if (m !== "POST") return null;
 			const text = this.cleanText((await body()).text);
 			if (text instanceof Response) return text;
-			if (this.phrases.length >= MAX_PHRASES)
-				return fail(409, "phrase_limit", `常用语最多 ${MAX_PHRASES} 条`);
 			if (this.duplicate(text))
 				return fail(409, "phrase_exists", "已有相同的常用语");
 			const now = this.now();
