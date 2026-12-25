@@ -15,6 +15,7 @@ import {
 	useDeleteAssistantFile,
 	useSetAssistantFileScope,
 } from "../../api/library-queries";
+import { downloadUrl } from "../../lib/artifacts/download";
 import {
 	isLegacyOfficeName,
 	officeTypeOfName,
@@ -56,13 +57,6 @@ function libraryFileSource(file: AssistantFile): FileSource {
 		mime: file.mime,
 		url: assistantFileContentUrl(file.id),
 	});
-}
-
-function download(file: AssistantFile) {
-	const a = document.createElement("a");
-	a.href = assistantFileContentUrl(file.id);
-	a.download = file.name;
-	a.click();
 }
 
 /** 取回文件交给系统分享面板（M52）；失败时 toast 提示。 */
@@ -216,7 +210,9 @@ function FileRow({
 				<IconButton
 					icon="download"
 					label={t("library.download")}
-					onClick={() => download(file)}
+					onClick={() =>
+						downloadUrl(assistantFileContentUrl(file.id), file.name)
+					}
 				/>
 				{file.size <= SHARE_MAX_BYTES && (
 					<IconButton
@@ -270,7 +266,9 @@ function Preview({
 				path={file.name}
 				readOnly
 				onBack={onBack}
-				onDownload={() => download(file)}
+				onDownload={() =>
+					downloadUrl(assistantFileContentUrl(file.id), file.name)
+				}
 				onToArtifact={onToArtifact}
 			/>
 		</div>
