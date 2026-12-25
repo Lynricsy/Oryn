@@ -686,9 +686,9 @@ func TestFailuresAutoPauseAndNotify(t *testing.T) {
 	assert.Equal(t, "failures", *sc.PausedReason)
 	assert.EqualValues(t, 3, sc.Failures)
 	assert.Equal(t, []post{
-		{th, "", `Scheduled run "nightly" could not be delivered: queue_full: queue is full`},
-		{th, "", `Scheduled run "nightly" could not be delivered: rejected`},
-		{th, "", `Schedule "nightly" was paused after 3 consecutive failures`},
+		{th, "", `定时「nightly」这次没送达：queue_full: queue is full`},
+		{th, "", `定时「nightly」这次没送达：rejected`},
+		{th, "", `定时「nightly」连续失败 3 次，已暂停`},
 	}, f.n.Posts())
 
 	f.advanceTick(time.Hour)
@@ -1115,9 +1115,9 @@ func TestNewThreadCreateFailures(t *testing.T) {
 	ps := f.n.Posts()
 	require.Len(t, ps, 4)
 	for _, p := range ps[:3] {
-		assert.Equal(t, post{"", `Schedule "bad"`, `Scheduled run could not start a thread: invalid: provider "nope" not found`}, p)
+		assert.Equal(t, post{"", `定时「bad」`, `定时运行没能开出线程：invalid: provider "nope" not found`}, p)
 	}
-	assert.Equal(t, post{"", `Schedule "bad"`, `Schedule "bad" was paused after 3 consecutive failures`}, ps[3])
+	assert.Equal(t, post{"", `定时「bad」`, `定时「bad」连续失败 3 次，已暂停`}, ps[3])
 }
 
 func TestNewThreadOverlap(t *testing.T) {
