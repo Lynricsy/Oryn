@@ -17,15 +17,16 @@ go_run() { # 名字 用例正则
 	mkdir -p "$O/$1"; JIA_STATE=$O/$1/state go test -count=1 -v -timeout 40m -run "$2" ./$S >"$O/$1/log" 2>&1
 	local c=$?; grep -aE 'JRESULT|没碰到|缺陷|作废|^\s*--- |panic:|Error:' "$O/$1/log" | cut -c1-900; return $c
 }
-if [[ $cell == ui ]]; then
-	cp "$here/zz_jia_ui_test.go.txt" $S/zz_jia_ui_test.go; cp "$here/jia-ui.ts" web/scripts/
+if [[ $cell == ui || $cell == card ]]; then
+	cp "$here/zz_jia_${cell}_test.go.txt" $S/zz_jia_${cell}_test.go; cp "$here/jia-$cell.ts" web/scripts/
+	declare -A U=([ui]=TestJiaUi [card]=TestJiaCard)
 	mkdir -p "$O/ui"; export JIA_UI=$O/ui/manifest.json JIA_STATE=$O/ui/state
-	go test -count=1 -v -timeout 40m -run '^TestJiaUi$' ./$S >"$O/ui/log" 2>&1 & srv=$!
+	go test -count=1 -v -timeout 40m -run "^${U[$cell]}\$" ./$S >"$O/ui/log" 2>&1 & srv=$!
 	for _ in $(seq 900); do [[ -f $JIA_UI ]] && break; kill -0 $srv 2>/dev/null || break; sleep 1; done
-	if [[ -f $JIA_UI ]]; then (cd web && timeout 700 bun scripts/jia-ui.ts "$JIA_UI" "$O/ui") || bad=1; else echo "作废：页面服务没起来"; bad=1; fi
+	if [[ -f $JIA_UI ]]; then (cd web && timeout 700 bun scripts/jia-$cell.ts "$JIA_UI" "$O/ui") || bad=1; else echo "作废：页面服务没起来"; bad=1; fi
 	rm -f "$JIA_UI" # 里面有会话令牌
-	wait $srv || { echo "== 页面服务端核对不通过"; bad=1; }; grep -aE '没碰到|缺陷|作废|^\s*--- |panic:|Error:' "$O/ui/log" | cut -c1-500
-	((bad)) && echo "== ui 不通过" || echo "== ui 通过"
+	wait $srv || { echo "== 页面服务端核对不通过"; bad=1; }; grep -aE 'JRESULT|没碰到|缺陷|作废|^\s*--- |panic:|Error:' "$O/ui/log" | cut -c1-500
+	((bad)) && echo "== $cell 不通过" || echo "== $cell 通过"
 	exit $bad
 fi
 if [[ $kind == 正 ]]; then

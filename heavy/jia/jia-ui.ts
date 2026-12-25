@@ -53,8 +53,19 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	};
 	const menu = async (id: string) => {
 		await d.goto(`/t/${id}`);
-		await press(p.getByRole("button", { name: L.thread.moreActions, exact: true }).first());
-		await press(p.getByText(B.forget, { exact: true }).last());
+		if (options.hasTouch) {
+			await p.getByTestId("thread-title").tap();
+			const box = p.getByTestId("title-menu");
+			await box.waitFor();
+			await p.waitForTimeout(400);
+			await p.screenshot({ path: `${out}/${label}-标题菜单.png` });
+			const text = await box.innerText();
+			if (!text.includes(B.forget)) throw new Error(`手机标题菜单里没有「${B.forget}」：${text.replace(/\s+/g, " ").slice(0, 260)}`);
+			await box.getByText(B.forget, { exact: true }).tap();
+		} else {
+			await press(p.getByRole("button", { name: L.thread.moreActions, exact: true }).first());
+			await press(p.getByText(B.forget, { exact: true }).last());
+		}
 		await dialog(B.forgetTitle, B.forgetBody);
 	};
 	await cell("线程菜单忘掉，先取消", async () => {
@@ -87,10 +98,14 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 		const both = p.locator(`[data-exclusion="forgotten:${s.Both}"]`), own = p.locator(`[data-exclusion="thread:${s.Both}"]`);
 		await both.waitFor();
 		await own.waitFor();
-		if (!(await both.innerText()).includes(X.kind.forgotten) || !(await own.innerText()).includes(X.kind.thread)) throw new Error("两种没有分开写明");
+		// 属性在名字上，整行是含「取消排除」按钮的最近一层
+		const line = (x: typeof both) => x.locator(`xpath=ancestor::*[.//button][1]`);
+		if (!(await line(both).innerText()).includes(X.kind.forgotten) || !(await line(own).innerText()).includes(X.kind.thread)) throw new Error("两种没有分开写明");
+		await both.scrollIntoViewIfNeeded();
+		await p.screenshot({ path: `${out}/${label}-排除项.png` });
 		const text = await p.locator("body").innerText();
 		if (!text.includes(X.hint)) throw new Error("没有说明");
-		await press(both.getByRole("button").last());
+		await press(line(both).getByRole("button").last());
 		await dialog(X.restoreTitle, X.restoreBody);
 		await press(p.getByTestId("confirm-ok"));
 		await both.waitFor({ state: "detached" });

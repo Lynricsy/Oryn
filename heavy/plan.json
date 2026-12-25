@@ -1,3 +1,5 @@
 {"ref":"1eb90da90363c1e1b58b6140097d0eb079307750","shards":[
 {"name":"j-ui","run":"bash $HEAVY/jia/jia-run.sh ui","rounds":1,"web":true,"minutes":60},
-{"name":"j-split2","run":"bash $HEAVY/jia/jia-run.sh split both","rounds":1,"minutes":60}]}
+{"name":"j-card","run":"bash $HEAVY/jia/jia-run.sh card","rounds":1,"web":true,"minutes":60},
+{"name":"rk-secret","run":"bash $HEAVY/memtest/rk-run.sh secret; a=$?; bash $HEAVY/memtest/rk-run.sh mutants && exit $a","rounds":5,"minutes":60},
+{"name":"j-owner","run":"bash $HEAVY/jia/jia-run.sh owner","rounds":2,"minutes":60}]}
