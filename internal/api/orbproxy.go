@@ -225,7 +225,7 @@ func (s *Server) threadWorkdir(w http.ResponseWriter, r *http.Request, orbID, th
 		return "", false
 	}
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "读取线程的工作目录失败", err)
 		return "", false
 	}
 	if t.Cwd == nil {
@@ -331,7 +331,7 @@ func serveOrbProxy(w http.ResponseWriter, r *http.Request, rt http.RoundTripper,
 				WriteError(w, http.StatusGatewayTimeout, "orbd_timeout", errOrbTimeout.Error())
 			default:
 				slog.Debug("orb 代理失败", "orb", orbID, "path", upstream, "err", err)
-				WriteError(w, http.StatusBadGateway, "orbd_unreachable", "无法连接 orbd: "+err.Error())
+				WriteError(w, http.StatusBadGateway, "orbd_unreachable", "无法连接 orbd")
 			}
 		},
 		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
