@@ -1,0 +1,3 @@
+m1 typeedit desktop 1 busy type FAKE=wipe
+m1 typeedit desktop 1 idle again FAKE=resend
+m1 typeedit desktop 1 idle type FAKE=resend

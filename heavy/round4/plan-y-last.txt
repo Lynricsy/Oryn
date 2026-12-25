@@ -1,0 +1,6 @@
+m1 typeedit desktop 5 busy swaplong
+m1 typeedit desktop 5 idle swaplong
+m1 typeedit desktop 5 busy escsame
+m1 typeedit touch 5 busy swaplong
+m1 typeedit touch 5 idle swaplong
+m1 typeedit touch 5 busy escsame

@@ -1,0 +1,14 @@
+m1 typeon desktop 30 human busy
+m1 typeon touch 15 human busy
+m1 typeon desktop 15 human park
+m1 typeon touch 10 human park
+m1 typeon desktop 10 human idle
+m1 typemore desktop 5 quick 1000
+m1 typemore desktop 5 idle 300
+m1 typemore desktop 5 idle 1500
+m1 typemore touch 5 quick 1000
+m1 typemore touch 5 idle 300
+m1 typemore touch 5 idle 1500
+m1 typemore desktop 20 idle human
+m1 typemore desktop 5 ime 1500 idle
+m1 typemore desktop 5 ime 0 busy

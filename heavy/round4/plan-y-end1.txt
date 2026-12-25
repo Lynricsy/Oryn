@@ -1,0 +1,16 @@
+m1 typeedit desktop 5 busy swapsame
+m1 typeedit touch 5 busy swapsame
+m1 typeedit desktop 5 busy insfront
+m1 typeedit touch 5 busy insfront
+m1 typeedit desktop 5 busy devsame
+m1 typeedit touch 5 busy devsame
+m1 typeedit desktop 5 idle slashswap
+m1 typeedit touch 5 idle slashswap
+m1 typeedit desktop 5 idle slashsame
+m1 typeedit touch 5 idle slashsame
+m1 typeedit desktop 2 idle offline
+m1 typeedit touch 2 idle offline
+m1 typeedit desktop 2 busy type
+m1 typeedit touch 2 busy type
+m1 typeedit desktop 2 park type
+m1 typeedit touch 2 park type

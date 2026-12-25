@@ -1,0 +1,10 @@
+m1 typeedit desktop 1 idle again
+m1 typeedit desktop 1 idle againack
+m1 typeedit desktop 1 idle offline
+m1 typeedit desktop 1 park rate 0
+m1 typeedit desktop 1 park rate 300
+m1 typeedit desktop 2 idle offline
+m1 typeedit touch 1 idle again
+m1 typeedit touch 1 park rate 0
+m1 typeedit desktop 2 idle swaplong
+m1 typeedit desktop 2 busy swaplong
