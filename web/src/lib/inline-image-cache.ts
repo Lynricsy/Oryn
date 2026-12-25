@@ -7,15 +7,28 @@ import type { PreparedImage } from "./images";
 
 const PREFIX = "oryn.inlineImages:";
 
+type Kept = [key: string, image: PreparedImage][];
+
+const kept = (draftId: string) =>
+	JSON.parse(sessionStorage.getItem(PREFIX + draftId) ?? "[]") as Kept;
+
+/** `referenced`：不在输入框里、仍可能放回来的（正在发送、冲突副本），数据留着。 */
 export function keepInlineImages(
 	draftId: string,
 	attachments: readonly SyncedAttachment[],
+	referenced: (key: string) => boolean,
 ): void {
-	const images = attachments.flatMap((a) =>
+	const current: Kept = attachments.flatMap((a) =>
 		a.local && a.image ? [[a.key, a.image]] : [],
 	);
 	const key = PREFIX + draftId;
 	try {
+		const images = [
+			...current,
+			...kept(draftId).filter(
+				([k]) => referenced(k) && !current.some(([c]) => c === k),
+			),
+		];
 		sessionStorage.removeItem(key);
 		if (images.length > 0) sessionStorage.setItem(key, JSON.stringify(images));
 	} catch {
@@ -28,10 +41,7 @@ export function keptInlineImage(
 	itemKey: string,
 ): PreparedImage | undefined {
 	try {
-		const images = JSON.parse(
-			sessionStorage.getItem(PREFIX + draftId) ?? "[]",
-		) as [string, PreparedImage][];
-		return images.find(([key]) => key === itemKey)?.[1];
+		return kept(draftId).find(([key]) => key === itemKey)?.[1];
 	} catch {
 		return undefined;
 	}

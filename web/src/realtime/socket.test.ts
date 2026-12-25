@@ -603,11 +603,13 @@ describe("RealtimeClient", () => {
 		ws.drop();
 		const outcomes: string[] = [];
 		const cancels: (() => void)[] = [];
+		const released: string[] = [];
 		for (const message of ["一", "二", "三"])
 			void client
-				.cmd(TID, { type: "prompt", message }, 5_000, false, (c) =>
-					cancels.push(c),
-				)
+				.cmd(TID, { type: "prompt", message }, 5_000, false, (c) => {
+					if (c) cancels.push(c);
+					else released.push(message);
+				})
 				.then(
 					() => outcomes.push(message),
 					(e: OmpCommandError) => outcomes.push(`${message}:${e.code}`),
@@ -627,6 +629,7 @@ describe("RealtimeClient", () => {
 			{ type: "prompt", message: "三" },
 		]);
 		// 写出去之后取消不了：服务端可能已经收下
+		expect(released).toEqual(["一", "三"]);
 		cancels[0]?.();
 		for (const m of ws2.cmds("prompt"))
 			ws2.recv({

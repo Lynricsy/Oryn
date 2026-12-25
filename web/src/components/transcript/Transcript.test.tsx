@@ -704,7 +704,7 @@ describe("MessageView 回合脚注与消息菜单", () => {
 		expect(screen.getAllByRole("button", { name: "消息操作" })).toHaveLength(2);
 	});
 
-	it("GitHub 回流正文里的图片不加载，显示成指向原图的链接", () => {
+	it("GitHub 回流正文里的图片直接显示，不带来源地址", () => {
 		const m: JsonRecord = {
 			role: "user",
 			content: [
@@ -721,10 +721,9 @@ describe("MessageView 回合脚注与消息菜单", () => {
 			{ wrapper: queryWrapper() },
 		);
 		const card = screen.getByTestId("oryn-message");
-		expect(container.querySelector("img")).toBeNull();
-		expect(
-			screen.getByRole("link", { name: "tracker" }).getAttribute("href"),
-		).toBe("https://evil.example/p.png");
+		const img = container.querySelector("img");
+		expect(img).toHaveAttribute("src", "https://evil.example/p.png");
+		expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
 		// 自动消息不放用户头像，也不说是「你」
 		expect(card.textContent).toContain("GitHub 事件 · acme/widgets#12");
 		expect(screen.queryByText("你")).toBeNull();
@@ -1520,12 +1519,8 @@ describe("贴底跟随", () => {
 		fireEvent.click(btn);
 		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
 		expect(
-			(
-				screen.getByRole("button", {
-					name: "加载更早的消息",
-				}) as HTMLButtonElement
-			).disabled,
-		).toBe(true);
+			screen.getByRole("button", { name: "正在加载更早的消息…" }),
+		).toBeDisabled();
 		// 距底距离（2000 - 600）保持
 		merge();
 		expect(m.top).toBe(1400);

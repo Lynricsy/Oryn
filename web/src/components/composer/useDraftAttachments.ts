@@ -9,7 +9,10 @@ import {
 	takeComposerRestores,
 	useComposerPendingRestores,
 } from "../../state/composer-drafts";
-import { ensureComposerSync } from "../../state/composer-sync";
+import {
+	ensureComposerSync,
+	referencedElsewhere,
+} from "../../state/composer-sync";
 import { showToast } from "../../state/toasts";
 import {
 	confirmAttachment,
@@ -55,7 +58,7 @@ export function useDraftAttachments(
 				next.every((a, i) => a.image === cur[i]?.image) &&
 				encodeSyncState([], next) === encodeSyncState([], cur);
 			if (same) return;
-			keepInlineImages(draftId, next);
+			keepInlineImages(draftId, next, (k) => referencedElsewhere(draftId, k));
 			patchComposerDraft(draftId, { attachments: next });
 		},
 	});

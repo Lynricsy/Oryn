@@ -68,25 +68,6 @@ export function noticeBodyFormat(text: string): NoticeBodyFormat {
 	return "markdown";
 }
 
-/**
- * 命令输出里的 `<id>`、`<path>` 是用法占位符，不是 HTML：Markdown 不渲染原始 HTML，会把它们整个吞掉
- * （「/jobs kill <id>」显示成「/jobs kill 」）。围栏与行内代码以外的 `<` 转义成字面量。
- */
-export function escapeAngles(text: string): string {
-	const lines = text.split("\n");
-	const prose = proseLines(lines);
-	return lines
-		.map((line, i) =>
-			prose[i]
-				? line
-						.split(/(`+[^`]*`+)/)
-						.map((seg, j) => (j % 2 ? seg : seg.replaceAll("<", "\\<")))
-						.join("")
-				: line,
-		)
-		.join("\n");
-}
-
 /** Core `/handoff --local` 输出的首行（`saveLocalHandoff`）：`Local handoff: <交接稿在 orb 上的绝对路径>`。 */
 const LOCAL_HANDOFF_RE = /^Local handoff: (\/.*\S)\s*$/;
 
@@ -207,7 +188,7 @@ export function NoticeLine({ notice }: { notice: Notice }): ReactNode {
 				</span>
 				{inline && text ? (
 					<div className="min-w-0 flex-1 py-0.5 text-fg [&_.md]:text-xs! [&_.md]:leading-5!">
-						<Markdown text={escapeAngles(text)} />
+						<Markdown text={text} />
 					</div>
 				) : (
 					<span className="flex-1" />
@@ -301,7 +282,7 @@ function NoticeBody({
 				</pre>
 			) : (
 				<div className={`px-3.5 py-2.5 text-fg ${MD_SIZE}`}>
-					<Markdown text={escapeAngles(text)} />
+					<Markdown text={text} />
 				</div>
 			)}
 		</Foldable>

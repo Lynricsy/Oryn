@@ -27,7 +27,6 @@ import { setJournalSession } from "./composer-journal";
 import {
 	type ComposerConflict,
 	claimComposerSend,
-	endComposerSend,
 	ensureComposerSync,
 	insertComposerConflict,
 	onComposerDraftEvent,
@@ -342,7 +341,7 @@ describe("composer-sync", () => {
 		await settle();
 
 		const sent = { text: "明天开会", tokens: [], attachments: [], kept: [] };
-		const claim = claimComposerSend(T, sent);
+		const { claim, end } = claimComposerSend(T, sent);
 		expect(claim).toEqual({
 			rev: 1,
 			device: composerDeviceId(),
@@ -369,7 +368,7 @@ describe("composer-sync", () => {
 		expect(getComposerDraft(T).text).toBe("明天开会");
 
 		// 失败：输入区放回原文（应答前没清空），结束发送后保存；控制面允许发出设备基于发出的版本接着保存
-		if (claim) endComposerSend(T, claim);
+		end();
 		await settle();
 		expect(server.s.puts).toEqual([
 			{ baseRev: 1, text: "明天开会", keepalive: false },
@@ -383,7 +382,7 @@ describe("composer-sync", () => {
 		server.s.row.text = "第一条";
 		ensureComposerSync(T);
 		await settle();
-		const claim = claimComposerSend(T, {
+		const { end } = claimComposerSend(T, {
 			text: "第一条",
 			tokens: [],
 			attachments: [],
@@ -391,7 +390,7 @@ describe("composer-sync", () => {
 		});
 		server.s.row = { ...server.s.row, rev: 2, text: "" };
 		patchComposerDraft(T, { text: "" });
-		if (claim) endComposerSend(T, claim);
+		end();
 		onComposerDraftEvent({
 			type: "composer.draft",
 			threadId: T,
@@ -586,6 +585,27 @@ describe("composer-sync", () => {
 			getComposerDraft(T).text,
 			...server.s.conflicts.map((c) => c.text),
 		]).toContain("没送到的消息");
+	});
+
+	it("断网时第一次打开就发送、随后刷新：没有版本可认领，照样找得回来", async () => {
+		server.s.down = true;
+		ensureComposerSync(T);
+		await settle();
+		patchComposerDraft(T, { text: "隧道里写的" });
+		const { claim } = claimComposerSend(T, {
+			text: "隧道里写的",
+			tokens: [],
+			attachments: [],
+			kept: [],
+		});
+		expect(claim).toBeUndefined();
+		patchComposerDraft(T, { text: "" });
+		await reopen();
+		await settle();
+		expect([
+			getComposerDraft(T).text,
+			...server.s.conflicts.map((c) => c.text),
+		]).toContain("隧道里写的");
 	});
 
 	it("底稿只属于这次登录：退出后不留、也不再写，换了会话不放回；离开前照样先问", async () => {

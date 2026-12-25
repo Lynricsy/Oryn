@@ -643,9 +643,16 @@ export function settleComposerSave(
 	return r.inflight ?? undefined;
 }
 
+export interface ComposerClaim {
+	/** 随消息帧发出的 `orynDraft`；还没同步过时没有 */
+	claim?: ComposerDraftClaim;
+	/** 那次发送结束（成功、失败或被拒为重复）：恢复常规对账。 */
+	end(): void;
+}
+
 /**
- * 发送时认领：返回随消息帧发出的 `orynDraft`（还没同步过时返回 undefined，不认领）。`sent` 是发出的那份草稿
- * （正文、占位表、可同步的附件），`kept` 是其中没有随消息发出的附件，服务端认领时留下它们。之后基准记为空，直到 `endComposerSend`：
+ * 发送时认领草稿的这一版。还没同步过的（断网时第一次打开）认领不了，照样记进本机底稿，刷新后找得回来。`sent` 是发出的那份草稿
+ * （正文、占位表、可同步的附件），`kept` 是其中没有随消息发出的附件，服务端认领时留下它们。之后基准记为空，直到 `end`：
  * 留在输入框的 `kept` 仍算没有确认的内容，主草稿已被别的设备改过时存成冲突副本，不会被换掉。
  */
 export function claimComposerSend(
@@ -656,48 +663,60 @@ export function claimComposerSend(
 		attachments: readonly SyncedAttachment[];
 		kept: readonly SyncedAttachment[];
 	},
-): ComposerDraftClaim | undefined {
+): ComposerClaim {
 	const r = recs.get(threadId);
-	if (!r || r.disabled || r.rev === null) return undefined;
+	if (!r || r.disabled) return { end() {} };
 	clearTimeout(r.timer ?? undefined);
 	r.timer = null;
 	const state = encodeSyncState(sent.tokens, sent.attachments);
 	const key = contentKey(sent.text, state);
 	const left = encodeSyncState([], sent.kept);
-	const claim = {
-		rev: r.rev,
-		device: composerDeviceId(),
-		edited: !isSaved(r, key),
-		...(left ? { kept: left } : {}),
+	const claim =
+		r.rev === null
+			? undefined
+			: {
+					rev: r.rev,
+					device: composerDeviceId(),
+					edited: !isSaved(r, key),
+					...(left ? { kept: left } : {}),
+				};
+	const sending = {
+		key,
+		entry: {
+			// 没有版本的不会被当成已经送达
+			rev: r.rev ?? -1,
+			text: sent.text,
+			state,
+			again: r.sentRev === r.rev,
+		},
 	};
-	const entry = {
-		rev: r.rev,
-		text: sent.text,
-		state,
-		again: r.sentRev === r.rev,
-	};
-	claims.set(claim, entry);
-	r.sending = [...r.sending, { key, entry }];
-	r.sentRev = r.rev;
-	r.baseKey = EMPTY_CONTENT_KEY;
+	r.sending = [...r.sending, sending];
+	if (claim) {
+		r.sentRev = claim.rev;
+		r.baseKey = EMPTY_CONTENT_KEY;
+	}
 	record(threadId);
-	return claim;
+	return {
+		claim,
+		end() {
+			const now = recs.get(threadId);
+			if (!now) return;
+			now.sending = now.sending.filter((s) => s !== sending);
+			reconcile(threadId);
+			record(threadId);
+		},
+	};
 }
 
-/** 认领 → 它在底稿里的那份。 */
-const claims = new WeakMap<ComposerDraftClaim, JournalSend>();
-
-/** `claim` 那次发送结束（成功、失败或被拒为重复）：恢复常规对账。 */
-export function endComposerSend(
-	threadId: string,
-	claim: ComposerDraftClaim,
-): void {
+/** 这个附件还在没有结果的发送或冲突副本里：输入框里没有了，之后仍可能放回来。 */
+export function referencedElsewhere(threadId: string, key: string): boolean {
 	const r = recs.get(threadId);
-	if (!r) return;
-	const entry = claims.get(claim);
-	r.sending = r.sending.filter((s) => s.entry !== entry);
-	reconcile(threadId);
-	record(threadId);
+	return (
+		r !== undefined &&
+		[...r.sending.map((s) => s.entry), ...(r.remote?.conflicts ?? [])].some(
+			(x) => x?.state.includes(key),
+		)
+	);
 }
 
 /** 创建和重试都绑定点击时的内容，避免把随后收到的另一版当成已发送。 */

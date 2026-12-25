@@ -402,6 +402,20 @@ describe("撤销与重做", () => {
 		expect(box().value).toBe("");
 	});
 
+	it("带正文的命令发出后全换成别的：撤销不把命令带回来", async () => {
+		wrap();
+		await tick();
+		type("/queue 修登录");
+		await enter();
+		await tick();
+		box().setSelectionRange(0, box().value.length);
+		fireEvent.change(box(), { target: { value: "改首页" } });
+		await act(async () => messages()[0]?.settle());
+		expect(box().value).toBe("改首页");
+		await key("z");
+		expect(box().value).toBe("改首页");
+	});
+
 	it("已经发出的不会被撤销带回来", async () => {
 		wrap();
 		await tick();

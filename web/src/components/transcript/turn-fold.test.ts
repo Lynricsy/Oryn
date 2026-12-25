@@ -3,6 +3,7 @@ import type { JsonRecord } from "../../state/message-builder";
 import type { TranscriptItem } from "../../state/transcript";
 import type { BubbleRow } from "./bubble-rows";
 import {
+	type FoldHints,
 	foldTurns as foldTurnsWith,
 	LIVE_TAIL_ROWS,
 	latestTurnOf,
@@ -49,8 +50,12 @@ const foldTurns = (
 	starts: ReadonlySet<number>,
 	liveStart?: number,
 	answered: readonly string[] = [],
+	hints: Partial<FoldHints> = {},
 ) =>
-	foldTurnsWith(rows, starts, liveStart, keyOf, (id) => answered.includes(id));
+	foldTurnsWith(rows, starts, liveStart, keyOf, {
+		hasResult: (id) => answered.includes(id),
+		...hints,
+	});
 
 /** Core 注入会话的消息（落盘条目）。 */
 const custom = (
@@ -293,6 +298,85 @@ describe("foldTurns", () => {
 			[1, 100],
 			[4, 4000],
 		]);
+	});
+});
+
+describe("foldTurns：说完的答复与成果", () => {
+	const text = (t: string) => [{ type: "text", text: t }];
+	const report = agent(3, text("整篇报告"), { stopReason: "stop" });
+	const job = custom(4, "async-result");
+	const shownRows = (fold: ReturnType<typeof foldTurns>[number] | undefined) =>
+		[0, 1, 2, 3, 4, 5, 6].filter(
+			(i) => !fold?.hidden.includes(i) && !fold?.trimmed.has(i),
+		);
+
+	it("后台任务结束又回了一句，前面写好的报告仍保持原样", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			report,
+			job,
+			agent(5, text("构建也完成了。"), { stopReason: "stop" }),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1]);
+		expect(shownRows(fold)).toContain(2);
+	});
+
+	it("进行中的回合同样：任务结束后接着干活，报告不被收走", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			report,
+			job,
+			...Array.from({ length: LIVE_TAIL_ROWS + 1 }, (_, i) =>
+				agent(5 + i, [call(`b${i}`)], { stopReason: "toolUse" }),
+			),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows), 1);
+		expect(fold?.hidden).toEqual([3, 4]);
+		expect(shownRows(fold)).toContain(2);
+	});
+
+	it("中途说明仍随过程收起", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			agent(3, [...text("接着看测试"), call("b")], { stopReason: "toolUse" }),
+			agent(4, text("好了"), { stopReason: "stop" }),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toEqual([2]);
+	});
+
+	it("成果卡片留着；结果到了之后才认得出的，换一份裁过的消息", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a"), call("rec", "desktop_record")]),
+			agent(3, text("录好了"), { stopReason: "stop" }),
+		];
+		const at = (works: string[]) =>
+			foldTurns(rows, startsOf(rows), undefined, [], {
+				isWork: (c) => works.includes(c.id),
+			})[0]?.trimmed.get(1)?.content;
+		expect(at([])).toEqual([]);
+		expect(at(["rec"])).toMatchObject([{ id: "rec" }]);
+	});
+
+	it("已自动恢复的失败算过程，没恢复的留着提示", () => {
+		const failed = agent(3, [], { stopReason: "error", errorMessage: "429" });
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			failed,
+			agent(4, text("好了"), { stopReason: "stop" }),
+		];
+		const fold = (recovered: number[]) =>
+			foldTurns(rows, startsOf(rows), undefined, [], {
+				recovered: new Set(recovered),
+			})[0];
+		expect(fold([])?.trimmed.get(2)?.stopReason).toBe("error");
+		expect(fold([2])?.hidden).toEqual([2]);
 	});
 });
 

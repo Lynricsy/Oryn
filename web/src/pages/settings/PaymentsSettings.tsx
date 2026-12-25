@@ -161,7 +161,7 @@ function WalletResult({
 	const { t } = useTranslation();
 	const content = (
 		<div className="flex min-w-0 flex-col gap-2 break-words">
-			<Markdown text={result.text} images={false} />
+			<Markdown text={result.text} />
 			{result.images.map(({ mime, data }) => (
 				<img
 					key={data}

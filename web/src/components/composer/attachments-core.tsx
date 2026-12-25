@@ -930,7 +930,9 @@ export function useAttachments({
 				const want = new Set(op.items.map((s) => s.key));
 				const synced = new Set(
 					syncedAttachments(
-						prev.filter((i) => i.remoteOnly || i.status === "done"),
+						prev.filter(
+							(i) => i.remoteOnly || i.borrowed || i.status === "done",
+						),
 					).map((s) => s.key),
 				);
 				const next: AttachmentItem[] = [];

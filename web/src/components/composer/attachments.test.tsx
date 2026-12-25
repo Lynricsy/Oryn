@@ -411,6 +411,31 @@ describe("跨设备同步（sync 对齐）", () => {
 		expect(result.current.items).toBe(before);
 	});
 
+	it("同步来的图片还在准备时，别的设备移除了它：一起摘掉，不会随下一条发出", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() => new Promise(() => undefined)),
+		);
+		const { result } = renderHook(() => useAttachments({ threadId: "T" }));
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: [
+					{
+						key: "att-b-1",
+						name: "p.png",
+						size: 3,
+						attachment: photo,
+						inline: true,
+					},
+				],
+			}),
+		);
+		expect(result.current.items[0]?.status).toBe("preparing");
+		act(() => result.current.applyRestore({ kind: "sync", items: [] }));
+		expect(result.current.items).toEqual([]);
+	});
+
 	it("回退带回的旧消息附件经草稿同步（重新挂载或另一台设备）后移除：只摘出，不删除上传；别处同步来的上传同样不删", () => {
 		const first = renderHook(() =>
 			useAttachments({ threadId: "T", onAdd: () => undefined }),

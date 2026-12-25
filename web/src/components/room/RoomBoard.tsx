@@ -361,7 +361,7 @@ function BoardDialog({
 function BoardText({ text }: { text: string }): ReactNode {
 	return (
 		<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-			<Markdown text={text} images={false} />
+			<Markdown text={text} />
 		</div>
 	);
 }

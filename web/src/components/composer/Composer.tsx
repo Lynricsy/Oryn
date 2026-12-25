@@ -114,9 +114,8 @@ import {
 	withoutSent,
 } from "../../state/composer-drafts";
 import {
-	type ComposerDraftClaim,
+	type ComposerClaim,
 	claimComposerSend,
-	endComposerSend,
 	refreshComposer,
 	settleComposerSave,
 	settleComposerSync,
@@ -137,6 +136,7 @@ import {
 	connectionStore,
 	getThreadStore,
 	isReconnecting,
+	releaseOptimisticQueue,
 	removeOptimisticQueue,
 	settleOptimisticQueue,
 	useIndex,
@@ -843,6 +843,12 @@ export const Composer = memo(function Composer({
 		discardAttachment(key);
 	};
 
+	/** 打码途中移除原图：不能随撤销回来。 */
+	const removeOriginal = (key: string) => {
+		removeAttachment(key);
+		clearDraftHistory(threadId);
+	};
+
 	/**
 	 * 附件条上的「标注」：打开标注对话框（原图已上传与否决定对话框里的说明）。这张图已有一份包含全部打码的副本时，默认在那份上
 	 * 继续：从原图或别的分支重新打码会漏掉已经遮过的地方，画完还要主人确认。`original`：主人要用点的这一份。
@@ -1058,6 +1064,7 @@ export const Composer = memo(function Composer({
 	/** 命令没有带走附件：只清掉命令文本，附件和后写的留在输入区。 */
 	const clearTextIfUnchanged = (sent: typeof draftRef.current) =>
 		afterIme(() => {
+			clearDraftHistory(threadId);
 			const { text, tokens, inFlight: mine } = getComposerDraft(threadId);
 			const rest = mine?.body === sent.text ? withoutSent(mine, text) : text;
 			if (rest === text) return;
@@ -1426,7 +1433,8 @@ export const Composer = memo(function Composer({
 					false,
 					held === "offline"
 						? (c) => {
-								cancel = c;
+								if (c) cancel = c;
+								else releaseOptimisticQueue(threadId, optId);
 							}
 						: undefined,
 				);
@@ -1477,15 +1485,15 @@ export const Composer = memo(function Composer({
 		};
 		patchComposerDraft(threadId, { inFlight: marker });
 		/** 发出普通消息时认领这一版草稿（跨设备同步）：帧上带 `orynDraft`；结束后在 finally 里恢复同步。 */
-		let claim: ComposerDraftClaim | undefined;
+		let claimed: ComposerClaim | undefined;
 		const withClaim = <F extends OmpCommand>(frame: F): F => {
-			claim = claimComposerSend(threadId, {
+			claimed = claimComposerSend(threadId, {
 				text: sent.text,
 				tokens: sent.tokens,
 				attachments: syncedAttachments(sent.items),
 				kept: syncedAttachments(sent.items.filter((i) => !isSendable(i))),
 			});
-			return claim ? { ...frame, orynDraft: claim } : frame;
+			return claimed.claim ? { ...frame, orynDraft: claimed.claim } : frame;
 		};
 		try {
 			if (parsed.kind === "empty") {
@@ -1681,7 +1689,7 @@ export const Composer = memo(function Composer({
 			afterIme(() => {
 				if (getComposerDraft(threadId).inFlight === marker)
 					patchComposerDraft(threadId, { inFlight: null });
-				if (claim) endComposerSend(threadId, claim);
+				claimed?.end();
 			});
 		}
 	};
@@ -2203,7 +2211,7 @@ export const Composer = memo(function Composer({
 							: undefined
 					}
 					onCancel={() => {
-						if (annotating.refused) removeAttachment(annotating.key);
+						if (annotating.refused) removeOriginal(annotating.key);
 						closeAnnotator();
 					}}
 					onDone={finishAnnotation}
@@ -2213,7 +2221,7 @@ export const Composer = memo(function Composer({
 							? undefined
 							: {
 									onRemove: () => {
-										removeAttachment(annotating.key);
+										removeOriginal(annotating.key);
 										closeAnnotator();
 									},
 									onKeep: () => {
