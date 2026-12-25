@@ -1,5 +1,5 @@
 /**
- * 对话密钥（`@s:`）列表：全局设置 → 密钥里列全局的（`ChatSecretsGroup`），项目设置 → 密钥里列本项目的（`ChatSecretsCard`）。
+ * 对话密钥（`@s:`）列表：全局设置 → 密钥与环境变量里列全局的（`ChatSecretsGroup`），项目设置 → 密钥里列本项目的（`ChatSecretsCard`）。
  * 行 = id（等宽）+ 种类标签 · 长度、更新时间 · 删除（先确认）。值从不返回，也不能在这里新建：
  * 密钥在输入框粘贴时起名保存，之后在 `@` 菜单的 Secrets 里引用。
  */
@@ -100,7 +100,7 @@ function ChatSecretRow({
 	);
 }
 
-/** 全局设置 → 密钥：全局作用域的对话密钥。 */
+/** 全局设置 → 密钥与环境变量：全局作用域的对话密钥。 */
 export function ChatSecretsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const { query, secrets, remove, busy, error } = useScopedChatSecrets();

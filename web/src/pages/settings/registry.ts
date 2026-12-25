@@ -1,143 +1,159 @@
 /**
- * 设置分区注册表：路由、设置页内导航、手机分组首页、命令面板共用这一份。顺序即显示顺序。
- * 分组按「这项设置影响谁」：个人（我和这台设备）/ 助手与 Agent / 工作区资源 / 其它。见 docs/design/settings-ia.md。
+ * 设置分区注册表：路由、导航、手机分组首页、命令面板共用这一份。顺序即显示顺序。
+ * 按「用户来做什么」分 6 组，一组最多 6 页；同组共用一个颜色。分组规则与旧地址见 docs/design/settings-ia.md。
  */
+import type { ParseKeys } from "i18next";
 import type { IconName } from "../../components/ui/icons";
 
-export type SettingsGroup = "personal" | "agent" | "workspace" | "other";
-
-export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
-	"personal",
-	"agent",
-	"workspace",
-	"other",
-];
-
-export const SETTINGS_SECTIONS = [
-	"account",
-	"access-tokens",
-	"appearance",
-	"input",
-	"notifications",
-	"desktop",
-	"assistant",
-	"bots",
-	"assistant-gate",
-	"payments",
-	"passwords",
-	"agent-models",
-	"provider-logins",
-	"spotlight",
-	"agent-subagents",
-	"agent-instructions",
-	"agent-extensions",
-	"mcp",
-	"agent-memory",
-	"agent-config",
-	"automations",
-	"compute",
-	"server",
-	"secrets",
-	"ssh",
-	"git",
-	"browser-profiles",
-	"sharing",
-	"privacy",
-	"about",
-] as const;
-
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-
-export interface SettingsEntry {
-	id: SettingsSection;
-	group: SettingsGroup;
+interface EntrySpec {
+	id: string;
 	icon: IconName;
 	/** 只在桌面 App 里出现 */
 	desktopOnly?: boolean;
 }
 
-const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
-	account: "personal",
-	"access-tokens": "personal",
-	appearance: "personal",
-	input: "personal",
-	notifications: "personal",
-	desktop: "personal",
-	assistant: "agent",
-	bots: "agent",
-	"assistant-gate": "agent",
-	payments: "agent",
-	passwords: "agent",
-	"agent-models": "agent",
-	"provider-logins": "agent",
-	spotlight: "agent",
-	"agent-subagents": "agent",
-	"agent-instructions": "agent",
-	"agent-extensions": "agent",
-	mcp: "agent",
-	"agent-memory": "agent",
-	"agent-config": "agent",
-	automations: "workspace",
-	compute: "workspace",
-	server: "workspace",
-	secrets: "workspace",
-	ssh: "workspace",
-	git: "workspace",
-	"browser-profiles": "workspace",
-	sharing: "other",
-	privacy: "other",
-	about: "other",
-};
+interface GroupSpec {
+	id: string;
+	/** 图标底色，取 tokens.css 里已有的颜色 */
+	hue: string;
+	entries: readonly EntrySpec[];
+}
 
-const ICON_OF: Record<SettingsSection, IconName> = {
-	account: "user",
-	"access-tokens": "lock",
-	appearance: "palette",
-	input: "keyboard",
-	notifications: "bell",
-	desktop: "monitor",
-	assistant: "globe",
-	bots: "robot",
-	"assistant-gate": "gatekeeper",
-	payments: "coin",
-	passwords: "password",
-	"agent-models": "repeat",
-	"provider-logins": "key",
-	spotlight: "target",
-	"agent-subagents": "tree",
-	"agent-instructions": "fileText",
-	"agent-extensions": "plugs",
-	mcp: "lock",
-	"agent-memory": "brain",
-	"agent-config": "file",
-	automations: "clock",
-	compute: "box",
-	server: "sliders",
-	secrets: "key",
-	ssh: "terminal",
-	git: "github",
-	"browser-profiles": "browser",
-	sharing: "share",
-	privacy: "shield",
-	about: "info",
-};
+const TREE = [
+	{
+		id: "personal",
+		hue: "var(--info)",
+		entries: [
+			{ id: "account", icon: "user" },
+			{ id: "appearance", icon: "palette" },
+			{ id: "input", icon: "keyboard" },
+			{ id: "notifications", icon: "bell" },
+			{ id: "desktop", icon: "monitor", desktopOnly: true },
+		],
+	},
+	{
+		id: "models",
+		hue: "var(--violet)",
+		entries: [
+			{ id: "provider-logins", icon: "cpu" },
+			{ id: "agent-models", icon: "repeat" },
+			{ id: "spending", icon: "gauge" },
+		],
+	},
+	{
+		id: "bots",
+		hue: "var(--teal)",
+		entries: [
+			{ id: "bots", icon: "robot" },
+			{ id: "assistant-gate", icon: "gatekeeper" },
+			{ id: "assistant-memory", icon: "brain" },
+			{ id: "automations", icon: "clock" },
+		],
+	},
+	{
+		id: "agent",
+		// 图表橙压深一档：白色图标压在上面才看得清
+		hue: "color-mix(in oklab, var(--viz-5) 84%, black)",
+		entries: [
+			{ id: "agent-instructions", icon: "fileText" },
+			{ id: "agent-subagents", icon: "tree" },
+			{ id: "mcp", icon: "plugs" },
+			{ id: "agent-extensions", icon: "wrench" },
+			{ id: "agent-memory", icon: "archive" },
+			{ id: "agent-config", icon: "file" },
+		],
+	},
+	{
+		id: "connections",
+		hue: "var(--good)",
+		entries: [
+			{ id: "git", icon: "github" },
+			{ id: "web-logins", icon: "browser" },
+			{ id: "secrets", icon: "key" },
+			{ id: "ssh", icon: "terminal" },
+			{ id: "access-tokens", icon: "lock" },
+			{ id: "payments", icon: "coin" },
+		],
+	},
+	{
+		id: "system",
+		hue: "var(--text-muted)",
+		entries: [
+			{ id: "compute", icon: "box" },
+			{ id: "server", icon: "sliders" },
+			{ id: "sharing", icon: "share" },
+			{ id: "privacy", icon: "shield" },
+			{ id: "about", icon: "info" },
+		],
+	},
+] as const satisfies readonly GroupSpec[];
 
-export const SETTINGS_ENTRIES: readonly SettingsEntry[] = SETTINGS_SECTIONS.map(
-	(id) => ({
-		id,
-		group: GROUP_OF[id],
-		icon: ICON_OF[id],
-		...(id === "desktop" ? { desktopOnly: true } : {}),
-	}),
+export type SettingsGroup = (typeof TREE)[number]["id"];
+export type SettingsSection = (typeof TREE)[number]["entries"][number]["id"];
+
+export interface SettingsEntry extends EntrySpec {
+	id: SettingsSection;
+	group: SettingsGroup;
+	hue: string;
+}
+
+export const SETTINGS_GROUPS: readonly SettingsGroup[] = TREE.map((g) => g.id);
+
+export const SETTINGS_ENTRIES: readonly SettingsEntry[] = TREE.flatMap((g) =>
+	g.entries.map((e) => ({ ...e, group: g.id, hue: g.hue })),
 );
+
+export const SETTINGS_SECTIONS: readonly SettingsSection[] =
+	SETTINGS_ENTRIES.map((e) => e.id);
 
 /** 当前宿主下可见的分区（浏览器与移动壳里没有「桌面应用」）。 */
 export function visibleEntries(desktop: boolean): readonly SettingsEntry[] {
 	return SETTINGS_ENTRIES.filter((e) => !e.desktopOnly || desktop);
 }
 
-/** 重排前的分区 id → 新位置；旧链接（推送、文档、书签）经路由重定向过来。 */
-export const LEGACY_SECTIONS: Readonly<Record<string, SettingsSection>> = {
+export function settingsEntry(id: SettingsSection): SettingsEntry {
+	return SETTINGS_ENTRIES.find((e) => e.id === id) as SettingsEntry;
+}
+
+export interface SettingsTab {
+	/** 接在 `/settings/<分区>` 后面的地址；第一个标签为空 */
+	at: string;
+	labelKey: ParseKeys;
+}
+
+/** 分成几个标签的分区。标签写进地址，能分享、能后退。 */
+export const SETTINGS_TABS: Partial<
+	Record<SettingsSection, readonly SettingsTab[]>
+> = {
+	input: [
+		{ at: "", labelKey: "settings.tabs.input" },
+		{ at: "?tab=shortcuts", labelKey: "settings.tabs.shortcuts" },
+	],
+	bots: [
+		{ at: "", labelKey: "settings.tabs.allBots" },
+		{ at: "/defaults", labelKey: "settings.tabs.botDefaults" },
+	],
+	"assistant-gate": [
+		{ at: "", labelKey: "settings.tabs.gateSettings" },
+		{ at: "?tab=log", labelKey: "settings.tabs.gateLog" },
+	],
+};
+
+/** 地址现在停在哪个标签（`SettingsTab.at`）；没有标签的分区总是空。 */
+export function settingsTabAt(
+	section: SettingsSection,
+	{ pathname, search }: { pathname: string; search: string },
+): string {
+	const here = `${pathname}?tab=${new URLSearchParams(search).get("tab")}`;
+	return (
+		SETTINGS_TABS[section]?.find(
+			({ at }) => at && here.startsWith(`/settings/${section}${at}`),
+		)?.at ?? ""
+	);
+}
+
+/** 以前的分区地址 → 现在的地址（`/settings/` 之后的部分）；推送、文档、书签里的旧链接经路由重定向过来。 */
+export const LEGACY_SECTIONS: Readonly<Record<string, string>> = {
 	devices: "account",
 	identity: "account",
 	"agent-composer": "input",
@@ -153,4 +169,10 @@ export const LEGACY_SECTIONS: Readonly<Record<string, SettingsSection>> = {
 	github: "git",
 	shares: "sharing",
 	artifacts: "sharing",
+	// 后端的后台研究通知仍发 /settings/assistant：已安装的手机 App 靠它认头像，不能换
+	assistant: "bots/defaults",
+	spotlight: "agent-extensions#spotlight-enabled",
+	passwords: "web-logins#op-account",
+	"browser-profiles": "web-logins",
+	antigravity: "provider-logins?provider=antigravity",
 };

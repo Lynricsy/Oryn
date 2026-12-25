@@ -39,6 +39,7 @@ import {
 } from "../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { describeEvery } from "../../lib/schedule";
+import { RESEARCH_PATH } from "../../lib/settings-index";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
@@ -342,12 +343,14 @@ function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
 			icon={JOB_ICON[j.kind]}
 			title={
 				<span data-job={j.id} className="flex min-w-0 items-center gap-1.5">
-					{/* 链到开关所在的设置页：巡视与回顾在所属 Bot 的详情里，其余在全局助手页 */}
+					{/* 链到开关所在的设置页：巡视与回顾在所属 Bot 的详情里，记忆整理在助手记忆，其余是主 Bot 的后台研究 */}
 					<Link
 						to={
 							(j.kind === "patrol" || j.kind === "recap") && j.botId
 								? `/settings/bots/${encodeURIComponent(j.botId)}`
-								: "/settings/assistant"
+								: j.kind === "memory_retain" || j.kind === "memory_curate"
+									? "/settings/assistant-memory"
+									: RESEARCH_PATH
 						}
 						className="truncate text-fg hover:underline"
 					>

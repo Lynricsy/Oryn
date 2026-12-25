@@ -24,6 +24,7 @@ import {
 } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
+import { RESEARCH_PATH } from "../../lib/settings-index";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
@@ -374,7 +375,7 @@ export function FollowUpsDialog({
 						tone="warn"
 						actions={
 							<Link
-								to="/settings/assistant"
+								to={RESEARCH_PATH}
 								// 有没保存的内容时留给 `LeaveGuard` 问，同意了换页，对话框随页面卸载
 								onClick={dirty ? undefined : onClose}
 								className="font-medium text-accent-ink hover:underline"

@@ -3029,6 +3029,97 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
+/*
+ * 设置页：灰一档的底托住悬浮的分组卡片（深色主题的卡片自己抬亮，底仍用纸面）；页内开关打开时用主题色，开没开一眼能看出。
+ */
+.settings-body {
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
+}
+/* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
+:root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {
+	background: color-mix(in oklab, var(--bg) 72%, var(--panel));
+}
+@layer components {
+	/* 分组颜色的图标块：浅色实底白图标，深色同色淡底 */
+	.hue-tile {
+		color: white;
+		background: linear-gradient(
+			color-mix(in oklab, var(--hue) 84%, white),
+			var(--hue)
+		);
+	}
+	:root[data-theme="dark"] .hue-tile {
+		color: color-mix(in oklab, var(--hue) 84%, white);
+		background: color-mix(in oklab, var(--hue) 26%, var(--panel));
+	}
+	.settings-nav-row[aria-current="page"] {
+		background: var(--panel);
+		box-shadow: var(--sh-xs);
+	}
+	:root[data-theme="dark"] .settings-nav-row[aria-current="page"] {
+		background: var(--sb-sel);
+		box-shadow: none;
+	}
+	/* 明暗选择的小窗：颜色是画出来的样子，不随当前主题变 */
+	.mode-thumb {
+		position: relative;
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--line);
+	}
+	.mode-thumb > span {
+		--win: oklch(0.99 0.003 220);
+		--line-c: oklch(0.88 0.008 220);
+		position: absolute;
+		inset: 0;
+		display: flex;
+		gap: 6%;
+		padding: 7% 7% 0;
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.95 0.008 220));
+	}
+	.mode-thumb > [data-tone="dark"] {
+		--win: oklch(0.24 0.012 220);
+		--line-c: oklch(0.4 0.015 220);
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.16 0.012 220));
+	}
+	/* 跟随系统：深色那张盖住右半边 */
+	.mode-thumb > [data-tone] + [data-tone] {
+		clip-path: inset(0 0 0 50%);
+	}
+	.mode-thumb i {
+		width: 24%;
+		border-radius: 5px 5px 0 0;
+		background: color-mix(in oklab, var(--win) 62%, transparent);
+	}
+	.mode-thumb b {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 9%;
+		padding: 7%;
+		border-radius: 6px 6px 0 0;
+		background: var(--win);
+	}
+	.mode-thumb u {
+		width: 74%;
+		height: 9%;
+		border-radius: 9px;
+		background: var(--line-c);
+	}
+	.mode-thumb u + u {
+		width: 52%;
+	}
+	.mode-thumb s {
+		height: 20%;
+		margin-top: auto;
+		border-radius: 5px;
+		background: color-mix(in oklab, var(--brand) 60%, var(--win));
+	}
+}
+
 /* 设置搜索跳到的那一行（pages/settings/useRowAnchor.ts 挂 data-settings-hit，1.8s 后撤掉） */
 [data-settings-row] {
 	scroll-margin-top: 12px;

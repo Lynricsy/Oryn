@@ -1,5 +1,5 @@
 /**
- * 设置 → 输入与快捷键（个人）：
+ * 设置 → 输入与快捷键（个人），「输入」「快捷键」两个标签，前四项在「输入」：
  * 1. 新对话：默认对象（`NewThreadTargetCard`，在 IdentitySettings）。
  * 2. 输入框：发送键（本机偏好，`lib/composer` 的 `setSendKey`）；下一条消息预测两个开关（omp `config.yml`：
  *    `composer.predictions` 总开关，`composer.predictionAlternatives` 只在总开关打开时可改；关闭即删除该键，
@@ -57,14 +57,14 @@ import {
 } from "../../lib/shortcuts";
 import { NewThreadTargetCard } from "./IdentitySettings";
 
-export default function InputSettings(): ReactNode {
+export default function InputSettings({ tab }: { tab?: string }): ReactNode {
+	if (tab === "?tab=shortcuts") return <ShortcutsGroup />;
 	return (
 		<>
 			<NewThreadTargetCard />
 			<ComposerGroup />
 			<ComposerPhrasesSettings />
 			<SelectionActionsSettings />
-			<ShortcutsGroup />
 		</>
 	);
 }

@@ -665,7 +665,11 @@
 		"profileTitle": "Browser profile",
 		"profileNone": "No profile",
 		"profileInUse": "In use",
-		"profileLabel": "Browser profile: {{name}}"
+		"profileLabel": "Browser profile: {{name}}",
+		"gone": {
+			"project": "Project",
+			"notice": "Your last choice is no longer available, so it is back to the default: {{names}}"
+		}
 	},
 	"roleCapsule": {
 		"label": "Talk to: {{name}}",
@@ -2849,76 +2853,77 @@
 	},
 	"settings": {
 		"account": "Account & devices",
-		"access-tokens": "Access tokens",
 		"appearance": "Appearance",
 		"input": "Input & shortcuts",
-		"notifications": "Notifications & budget",
+		"notifications": "Notifications",
 		"desktop": "Desktop app",
-		"assistant": "Assistant",
+		"provider-logins": "Provider logins",
+		"agent-models": "Models & roles",
+		"spending": "Spending alerts",
 		"bots": "Bots",
 		"assistant-gate": "Gate",
-		"payments": "Payments",
-		"passwords": "Passwords",
-		"agent-models": "Models & roles",
-		"provider-logins": "Provider sign-ins",
-		"spotlight": "Spotlight",
-		"agent-subagents": "Subagents",
-		"agent-instructions": "Skills & instructions",
-		"agent-extensions": "Extensions & tools",
-		"mcp": "MCP servers",
-		"agent-memory": "Memory",
-		"agent-config": "Config files",
+		"assistant-memory": "Assistant memory",
 		"automations": "Automations",
-		"compute": "Compute",
-		"server": "Control plane",
-		"secrets": "Secrets",
-		"ssh": "SSH hosts",
+		"agent-instructions": "Skills & instructions",
+		"agent-subagents": "Subagents",
+		"mcp": "MCP servers",
+		"agent-extensions": "Tools & behavior",
+		"agent-memory": "Project memory",
+		"agent-config": "Config files",
 		"git": "Git & GitHub",
-		"browser-profiles": "Browser profiles",
-		"sharing": "Sharing & Artifacts",
+		"web-logins": "Website logins",
+		"secrets": "Secrets & variables",
+		"ssh": "SSH hosts",
+		"access-tokens": "Access tokens",
+		"payments": "Payments",
+		"compute": "Compute nodes",
+		"server": "Reclaim & storage",
+		"sharing": "Sharing",
 		"privacy": "Privacy & data",
 		"about": "About",
 		"groups": {
 			"personal": "Personal",
-			"agent": "Assistant & agents",
-			"workspace": "Workspace",
-			"other": "Other"
+			"models": "Models & spending",
+			"bots": "Assistant & bots",
+			"agent": "Work agents",
+			"connections": "Connections & credentials",
+			"system": "System"
 		},
 		"keywords": {
 			"account": "avatar devices pairing qr code revoke log out change server account 头像 设备 passkey recovery codes",
-			"access-tokens": "access tokens api token pat personal access token scopes revoke external integration audit 访问令牌 外部集成",
 			"appearance": "theme dark light accent color wallpaper icon language layout sidebar 主题 语言",
 			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions phrases habits learning clear 快捷键 常用语",
-			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
+			"notifications": "push channels telegram webhook ntfy bark 通知",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
-			"assistant": "assistant identity avatar model thinking system prompt web mcp research computer memory 助手",
-			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职",
-			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
-			"payments": "Alipay AI Pay Link Stripe wallet payments pay 支付宝 钱包 付款",
-			"passwords": "password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录",
-			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google",
-			"spotlight": "stencil omp pass spotlight.experiment experiment tools output shaping trimming ranking model whiskers holdout scoreFree thinking timeoutMs",
-			"agent-subagents": "subagents task model override 子 agent",
+			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
+			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
+			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
+			"automations": "schedules cron timers automation 定时",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
-			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展",
+			"agent-subagents": "subagents task model override 子 agent",
 			"mcp": "MCP servers access bots threads research tools OAuth authorize authorization token client Client ID Client Secret mcp.json 授权 使用范围",
+			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展 stencil omp pass spotlight.experiment experiment tools output shaping trimming ranking model whiskers holdout scoreFree thinking timeoutMs",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
-			"automations": "schedules cron timers automation 定时",
-			"compute": "providers runners nodes tokens orb types compute",
-			"server": "idle freeze stop reclaim retention disk snapshot mirror limit",
+			"git": "git identity committer email github oauth repositories webhook",
 			"secrets": "secrets environment variables proxy env 密钥",
 			"ssh": "ssh hosts keys audit",
-			"git": "git identity committer email github oauth repositories webhook",
-			"browser-profiles": "browser profiles logins proxy egress 浏览器 代理",
-			"sharing": "public share links artifacts auto publish consent 分享",
+			"access-tokens": "access tokens api token pat personal access token scopes revoke external integration audit 访问令牌 外部集成",
+			"payments": "Alipay AI Pay Link Stripe wallet payments pay 支付宝 钱包 付款",
+			"compute": "providers runners nodes tokens orb types compute 算力",
+			"server": "idle freeze stop reclaim retention disk snapshot mirror limit 控制面",
+			"sharing": "public share links artifacts auto publish consent 分享 Artifacts",
 			"privacy": "privacy data consent third party AI revoke push gateway policy 隐私",
-			"about": "version coordinator about 版本"
+			"about": "version coordinator about 版本",
+			"assistant-memory": "memory assistant memory about me facts sources exclusions forget topics 助手记忆 记忆",
+			"web-logins": "browser profiles logins proxy egress 浏览器 代理 password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录",
+			"spending": "budget spend cost limit alert timezone 预算 花费"
 		},
 		"search": "Search settings",
 		"noMatch": "No matching settings",
 		"back": "Back to settings",
+		"backToMore": "Back to More",
 		"research": {
 			"menu": "More research actions",
 			"title": "Background research",
@@ -2993,6 +2998,58 @@
 				"owner": "Rewritten by you",
 				"bot": "Rewritten by the bot"
 			}
+		},
+		"groupHint": {
+			"agent": "Used by work threads"
+		},
+		"desc": {
+			"account": "How you sign in, paired devices and the current server.",
+			"appearance": "Colors, wallpaper, text size, motion and interface language.",
+			"input": "Sending messages, saved phrases and keyboard shortcuts.",
+			"notifications": "Which devices and channels get your alerts.",
+			"desktop": "Launch at login, updates and the quick question window.",
+			"provider-logins": "Sign in to model subscriptions; see accounts and remaining quota.",
+			"agent-models": "The default model, and which model each role uses.",
+			"spending": "When to alert you about spending.",
+			"bots": "Your primary and dedicated bots, and the settings they share.",
+			"assistant-gate": "Checks what bots send or change outside Oryn before it happens.",
+			"assistant-memory": "What the global assistant remembers about you.",
+			"automations": "Schedules, background jobs and the action log.",
+			"agent-instructions": "Instructions, skills, commands and rules agents read before working.",
+			"agent-subagents": "The helpers an agent can send out, and the model each one uses.",
+			"mcp": "Connected external tools: who can use them and how they are authorized.",
+			"agent-extensions": "Views, crash recovery, extensions, hooks, custom tools and experiments.",
+			"agent-memory": "Project knowledge threads keep across sessions.",
+			"agent-config": "Edit omp's config files directly.",
+			"git": "Who commits are attributed to, and which GitHub accounts are used.",
+			"web-logins": "Let agents open websites with your accounts. Two ways, and you can use both.",
+			"secrets": "Secrets for every project. Set project-only ones in that project.",
+			"ssh": "Servers agents can reach, and the keys they use.",
+			"access-tokens": "Let other programs call Oryn.",
+			"payments": "Wallets bots can pay with.",
+			"compute": "The machines that run your threads' environments.",
+			"server": "How long idle environments and data are kept, and how much disk they use.",
+			"sharing": "Threads, files and pages you have made public.",
+			"privacy": "Which data leaves your server.",
+			"about": "Server and app versions."
+		},
+		"scope": {
+			"appearance": "Only on this device, except language",
+			"mcp": "Shared by threads and bots"
+		},
+		"tabs": {
+			"input": "Input",
+			"shortcuts": "Shortcuts",
+			"allBots": "All bots",
+			"botDefaults": "Shared settings",
+			"gateSettings": "Settings",
+			"gateLog": "Log"
+		},
+		"values": {
+			"channels_one": "{{count}} channel",
+			"channels_other": "{{count}} channels",
+			"profiles_one": "{{count}} profile",
+			"profiles_other": "{{count}} profiles"
 		}
 	},
 	"accessTokens": {
@@ -3411,7 +3468,11 @@
 		"more": "More actions for {{name}}",
 		"update": "Update value",
 		"updateTitle": "Update secret {{name}}",
-		"unreadable": "Can't be read. Enter it again or delete it."
+		"unreadable": "Can't be read. Enter it again or delete it.",
+		"projects": "Project secrets",
+		"projectOpen": "Open",
+		"projectOpenNamed": "Open secrets for {{name}}",
+		"projectsHint": "They only apply to that project's threads and override global ones with the same name."
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
@@ -3530,12 +3591,12 @@
 				"next": "Turn it on in the Connection card and retry."
 			},
 			"owner_memory_disabled": {
-				"why": "Assistant memory is off, or the engineering memory above isn't available.",
+				"why": "Assistant memory is off, or project memory isn't available.",
 				"next": "Turn it on under Assistant memory › Settings and retry."
 			},
 			"memory_upstream": {
 				"why": "Hindsight didn't respond normally.",
-				"next": "Check that Hindsight is healthy in the Status card above and retry; if it keeps failing, check docker compose logs hindsight."
+				"next": "Check that Hindsight is healthy in the Status card under Settings → Project memory and retry; if it keeps failing, check docker compose logs hindsight."
 			},
 			"not_pending": {
 				"why": "This memory is already active and doesn't need approval.",
@@ -3775,8 +3836,8 @@
 			"forget": "Forget in memory",
 			"forgetConfirm": "Forget and stop recording",
 			"forgetTitle": "Forget this thread in memory?",
-			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
-			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Global assistant → Assistant memory → Exclusions.",
+			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
+			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
 		"global": {
@@ -3843,9 +3904,9 @@
 		},
 		"owner": {
 			"title": "Assistant memory",
-			"scope": "The global assistant's long-term memory about you (bank oryn-owner): your identity, preferences and recent work, distilled from assistant conversations and work threads and appended to the system prompt when an assistant conversation starts. Stored separately from Agent memory (Settings › Memory).",
+			"scope": "The global assistant's long-term memory about you (bank oryn-owner): your identity, preferences and recent work, distilled from assistant conversations and work threads and appended to the system prompt when an assistant conversation starts. Stored separately from Agent memory (Settings › Project memory).",
 			"unavailableTitle": "Set up Agent memory first",
-			"unavailable": "Assistant memory builds on Agent memory (Hindsight): enable and configure its connection in Settings › Memory first (Hindsight URL, .env and master switch), then these settings appear.",
+			"unavailable": "Assistant memory builds on Agent memory (Hindsight): enable and configure its connection in Settings › Project memory first (Hindsight URL, .env and master switch), then these settings appear.",
 			"settings": {
 				"title": "Settings",
 				"enabled": "Turn on assistant memory",
@@ -3884,7 +3945,7 @@
 			"state": {
 				"unavailable": {
 					"label": "Unavailable",
-					"action": "The engineering memory above isn't enabled or configured, so assistant memory isn't running."
+					"action": "Project memory isn't enabled or configured, so assistant memory isn't running."
 				},
 				"disabled": {
 					"label": "Off",
@@ -3896,7 +3957,7 @@
 				},
 				"error": {
 					"label": "Error",
-					"action": "Couldn't read bank oryn-owner: check Hindsight in the Status card above, then recheck here."
+					"action": "Couldn't read bank oryn-owner: check Hindsight in the Status card under Settings → Project memory, then recheck here."
 				}
 			},
 			"status": {
@@ -4655,7 +4716,7 @@
 	},
 	"webConsent": {
 		"title": "Let the assistant use the web?",
-		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. Not allowing only affects the assistant's web access; chats and agent tasks keep working. To stop being asked, turn off \"Let the assistant use the web\" in Settings → Assistant.",
+		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. Not allowing only affects the assistant's web access; chats and agent tasks keep working. To stop being asked, turn off \"Let the assistant use the web\" in Settings → Bots → Shared settings.",
 		"allow": "Allow web access",
 		"later": "Not now",
 		"row": "Assistant web access",
@@ -7738,7 +7799,7 @@
 			"title": "Budget",
 			"viewUsage": "View usage",
 			"enabled": "Budget alerts",
-			"enabledHint": "Crossing the warning line or a limit sends a budget event: notification center, push, and channels with “Budget alert” checked above.",
+			"enabledHint": "Crossing the warning line or a limit sends a budget event: notification center, push, and channels with “Budget alert” checked under Notifications.",
 			"limit": {
 				"day": "Daily limit",
 				"month": "Monthly limit",
@@ -9780,10 +9841,10 @@
 		"archiveTitle": "Archive",
 		"activeState": "Active",
 		"archivedState": "Archived",
-		"entryTitle": "Identity, skills & notes",
-		"entryHint": "Name, title, avatar, responsibilities, persona, skills and main-conversation notes are edited under Bots.",
-		"entryOpen": "Edit in Bots",
-		"handedTo": "Handed to “{{name}}”"
+		"handedTo": "Handed to “{{name}}”",
+		"primaryOnly": "Primary bot only",
+		"primaryOnlyHint": "It looks for new information on its own. The switch, daily cap and preferences are on the primary bot's page.",
+		"primaryOnlyOpen": "Open primary bot"
 	},
 	"botImport": {
 		"fromTemplate": "From template",
@@ -9900,7 +9961,7 @@
 			"memoryHint": "Written to this bot's private memory (work log). Off by default.",
 			"memoryPrimary": "The primary bot has no private memory, so memory can't be imported.",
 			"secrets": "Secrets to fill in again",
-			"secretsHint": "The package carries names only, never values. Fill them in under Settings → Secrets after importing.",
+			"secretsHint": "The package carries names only, never values. Fill them in under Settings → Secrets & variables after importing.",
 			"back": "Choose another source",
 			"submit_one": "Import {{count}} bot",
 			"submit_other": "Import {{count}} bots",
@@ -9972,7 +10033,7 @@
 		},
 		"choiceHint": {
 			"shared": "Shares the assistant's computer with other bots.",
-			"own": "A separate orb that never waits for other bots; provider and type follow the assistant settings.",
+			"own": "A separate orb that never waits for other bots; provider and type follow the shared bot settings.",
 			"none": "Its conversations have no computer tools."
 		},
 		"ownConfirm": "Give it its own computer?",
@@ -10139,7 +10200,7 @@
 			"persona": "The persona sets its voice only and never relaxes the rules",
 			"untrusted_content": "Instructions inside web pages, search results and MCP results are not followed",
 			"owner_limits": "Does not sign in, pair devices or answer confirmations for you",
-			"custom_prompt": "The custom instructions you wrote in the assistant settings",
+			"custom_prompt": "The custom instructions you wrote in the shared bot settings",
 			"computer_actions": "Commands, browser and file actions on its computer do not go through the action gate"
 		}
 	},
@@ -10805,7 +10866,7 @@
 			"untrustedHint": "When on, this server's read-only annotations and read-style tool names no longer skip review.",
 			"untrustedLabel": "Don't trust annotations from {{name}}",
 			"serverError": "Couldn't list tools",
-			"serverOff": "Turned off in Assistant settings",
+			"serverOff": "Turned off in MCP servers",
 			"serverOffHint": "Turned-off servers aren't listed and the assistant can't use them.",
 			"noTools": "This server has no tools",
 			"overrideLabel": "Override for {{name}}",
@@ -11191,6 +11252,7 @@
 		}
 	},
 	"onePassword": {
+		"title": "1Password",
 		"intro": "With 1Password connected, agents can use browser_login to fill usernames, passwords and two-factor codes on sign-in pages in the desktop browser. The model never sees the password. Oryn only fills when the page URL matches a URL saved in the login item, without asking you.",
 		"note": "The sign-in address, email, Secret Key and account password are stored encrypted on the control plane, and Oryn signs in again when the session expires. Oryn can read every login item in this account. 1Password accounts with two-factor authentication can't sign in unattended.",
 		"cli": {
@@ -11593,7 +11655,7 @@
 		}
 	},
 	"spotlightSettings": {
-		"title": "Tool output",
+		"title": "Experiment: Spotlight",
 		"enabled": "Enable Spotlight experiment",
 		"description": "Trim tool output by relevance, rank find results and record what was kept or cut in the session. This switch leaves context compaction unchanged.",
 		"restart": "Restart omp in existing sessions to apply experiment settings.",
@@ -11607,7 +11669,7 @@
 		"connected": "Signed in. Ranking access is checked when you use it.",
 		"disconnected": "Signed out. Rules can still trim output.",
 		"custom": "Custom spotlight.url detected. Review the recipient in configuration files and remove the custom URL before enabling the experiment here.",
-		"options": "Experiment settings",
+		"options": "Spotlight settings",
 		"tools": "Tools",
 		"toolsHint": "Separate tool names with commas, e.g. read, grep. Use * for all tools or [] to skip trimming all tool output.",
 		"toolsError": "Enter tool names, * on its own or [].",
@@ -11621,7 +11683,8 @@
 		"timeoutMs": "Timeout (ms)",
 		"timeoutError": "Enter an integer from 1 to 2147483647.",
 		"reset": "Restore defaults",
-		"saved": "Experiment settings saved."
+		"saved": "Experiment settings saved.",
+		"scopeExcept": "Spotlight, the last group, is the exception."
 	},
 	"inputSettings": {
 		"composer": "Composer",
@@ -12511,6 +12574,7 @@
 		"back": "Put back {{what}}.",
 		"backTurn": "Put back {{what}}, as of the turn “{{turn}}”.",
 		"notYet": "Not put back yet.",
+		"ready": "Ready to put back: nothing in the new environment conflicts any more. Nothing has been changed yet; choose Put back to do it.",
 		"reason": {
 			"dirty": "The new environment already has changes, so nothing was touched.",
 			"remote_ahead": "The remote has new commits, so the current code was left as is.",

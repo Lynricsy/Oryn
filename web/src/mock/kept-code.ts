@@ -1,7 +1,7 @@
 /**
  * 没推送的代码的留存（`GET threads/{id}/kept-code` 等）。
  * `localStorage["oryn.mock.keptCode"]`：缺省只有现在环境的一份；`back` 换过环境、全部放回；`choose` 有一个仓库要选；
- * `failed` 有一个没放回；`base` 依赖的提交取不到；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
+ * `cleared` 同 `choose`，但冲突后来没了；`failed` 有一个没放回；`base` 依赖的提交取不到；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
  */
 import type { Schemas } from "../api/client";
 
@@ -109,7 +109,7 @@ export class MockKeptCode {
 				},
 			],
 		};
-		const repos = by[scene ?? ""];
+		const repos = by[scene === "cleared" ? "choose" : (scene ?? "")];
 		this.data = {
 			enabled: true,
 			repos: repos ?? [{ ...main, current: true }],
@@ -160,8 +160,18 @@ export class MockKeptCode {
 		const { mode } = (await body()) as {
 			mode: Schemas["KeptRestoreMode"];
 		};
-		if (mode === "auto" && item.result?.state === "choose")
-			return Response.json({ ...item.result, patch: PATCH });
+		if (item.result?.state === "choose") {
+			const cleared = localStorage.getItem("oryn.mock.keptCode") === "cleared";
+			if (mode === "compare" && cleared)
+				return Response.json({
+					state: "ready",
+					changes: item.repo.changes,
+					changeCount: 2,
+					patch: PATCH,
+				} satisfies Schemas["KeptRestoreResult"]);
+			if (mode === "compare" || (mode === "auto" && !cleared))
+				return Response.json({ ...item.result, patch: PATCH });
+		}
 		const result: Schemas["KeptRestoreResult"] = {
 			state: "restored",
 			branch: mode === "branch" ? "restored/feat/login" : "feat/login",

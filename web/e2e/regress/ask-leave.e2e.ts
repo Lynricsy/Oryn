@@ -234,10 +234,13 @@ test("Bot 备忘：改过后点链接、后退先确认；取消后内容还在�
 	page,
 }) => {
 	await page.goto("/settings/bots");
-	const bot = page.locator('a[href^="/settings/bots/"]').first();
+	const bot = page
+		.getByTestId("bot-list")
+		.locator('a[href^="/settings/bots/"]')
+		.first();
 	await bot.click();
 	const notes = page.getByTestId("bot-notes").getByRole("textbox");
-	const back = page.locator('a[href="/settings/bots"]').first();
+	const back = page.getByRole("link", { name: "全部 Bot" });
 	const dialog = page.getByRole("dialog", { name: "离开当前页面？" });
 	await notes.waitFor();
 	await back.click();

@@ -1,5 +1,5 @@
 /**
- * 设置 → 控制面：四组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
+ * 设置 → 回收与存储：四组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -61,7 +61,7 @@ async function commit(name: string, value: string) {
 	return el;
 }
 
-describe("设置 → 控制面", () => {
+describe("设置 → 回收与存储", () => {
 	it("四个分组与生效值", async () => {
 		mount();
 		expect(await input("Agent 空闲时长")).toHaveValue(5);

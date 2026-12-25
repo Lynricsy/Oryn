@@ -404,6 +404,30 @@ func TestCodeRepoGone(t *testing.T) {
 	assert.Equal(t, []string{"pack/0=zzz"}, e.orb.code.restored["work"], "不见了的不自动放回")
 }
 
+// 只看差异：留存上的记录不变，没有要告诉 agent 的；随后放回照常记下并告诉一次。
+func TestCodeCompareRecordsNothing(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	require.NoError(t, e.syncRepos(repo("work", "1", "aaa")))
+	th := e.moveTo("orb-2")
+	e.exec(`UPDATE kept_repos SET gone_at = 1, orb_id = 'orb-2'`)
+	var id string
+	require.NoError(t, e.st.DB.QueryRowContext(ctx, `SELECT id FROM kept_repos`).Scan(&id))
+	for _, state := range []apigen.KeptRestoreResultState{apigen.KeptRestoreResultStateChoose, apigen.KeptRestoreResultStateReady} {
+		e.orb.code.answer = map[string]apigen.KeptRestoreResult{"work": {State: state}}
+		res, note, err := e.RestoreCode(ctx, th, id, apigen.KeptRestoreModeCompare)
+		require.NoError(t, err)
+		assert.Equal(t, state, res.State)
+		assert.Empty(t, note)
+		assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repos WHERE result IS NULL AND restored_to IS NULL`))
+	}
+	e.orb.code.answer = nil
+	_, note, err := e.RestoreCode(ctx, th, id, apigen.KeptRestoreModeAuto)
+	require.NoError(t, err)
+	assert.NotEmpty(t, note)
+	assert.Equal(t, 1, e.count(`SELECT COUNT(*) FROM kept_repos WHERE restored_to = 'orb-2'`))
+}
+
 // 环境里有 agent 在干活（或在等回答、还没准备好）时不放回。
 func TestCodeRestoreWaitsForIdle(t *testing.T) {
 	e := newEnv(t)

@@ -75,7 +75,7 @@ var reachRules = []reachRule{
 	{key: apigen.ReachUntrustedContent, global: true},
 	// 不能自己登录、配对设备、建令牌、替主人答确认卡。依据：internal/coord/profile.go assistantLimits。
 	{key: apigen.ReachOwnerLimits, global: true},
-	// 主人的自定义指令（设置 → 全局助手）。依据：internal/coord/profile.go assistantCustomPromptHeader、internal/coord/settings.go。
+	// 主人的自定义指令（设置 → Bot → 通用设置）。依据：internal/coord/profile.go assistantCustomPromptHeader、internal/coord/settings.go。
 	{key: apigen.ReachCustomPrompt, global: true, when: func(f reachFacts) bool { return f.customPrompt }},
 	// 电脑上的命令、浏览器与文件操作不过守门人（守门人只管 mcp / oryn 两个面），只受提示词约束。依据：internal/gate/gate.go Surface。
 	{key: apigen.ReachComputerActions, when: func(f reachFacts) bool { return !f.noComputer }},

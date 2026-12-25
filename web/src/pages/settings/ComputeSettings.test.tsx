@@ -1,5 +1,5 @@
 /**
- * 设置 → 算力：Provider 与 Runner 两组同构——行尾在线状态与 ⋯（删除），「新建」对话框创建后原地一次性显示令牌。
+ * 设置 → 运行节点：Provider 与 Runner 两组同构——行尾在线状态与 ⋯（删除），「新建」对话框创建后原地一次性显示令牌。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -51,7 +51,7 @@ function mount() {
 
 const group = (name: string) => screen.getByRole("region", { name });
 
-describe("设置 → 算力", () => {
+describe("设置 → 运行节点", () => {
 	it("Provider 与 Runner 各一组：行带在线状态，Provider 组可进总览", async () => {
 		mount();
 		const providers = group("Provider");

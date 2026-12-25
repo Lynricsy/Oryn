@@ -121,7 +121,8 @@ export function hasUnseenChanges(sig: ChangesSig | undefined): boolean {
  */
 export interface HomeSeed {
 	text: string;
-	projectId?: string;
+	/** `null` = 明确选了「不选项目」；省略 = 沿用首页此刻的选择 */
+	projectId?: string | null;
 	executor?: Schemas["ThreadExecutorBox"];
 	/** 从项目待办派发：建线程时带上，服务端把待办挂到新线程；只在同时给了 `projectId` 时有意义 */
 	todoId?: string;

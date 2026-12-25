@@ -1,5 +1,5 @@
 /**
- * 设置 → 守门人（M42）：助手对外动作的审查与确认。各组按页面顺序：
+ * 设置 → 守门人（M42）：助手对外动作的审查与确认。近 7 天的统计与最近审查记录在「记录」标签，其余在「设置」标签：
  * 1. 模式：自动（缺省）/ 每次问我 / 全部放行，单选即保存。
  * 2. 近 7 天：外部调用、免审、进审查、拦下、出卡、底线卡、限额卡、平均审查延迟；外部调用带按天的迷你曲线。
  * 3. 工具（`GateToolsGroup`）：按 MCP 服务器分组的判定预览与覆盖、「不信任注解」开关，以及过守门人的 oryn 操作。
@@ -76,14 +76,23 @@ const LIMITS = [
 ] as const satisfies readonly (keyof GateDefaults)[];
 type LimitKey = (typeof LIMITS)[number];
 
-export default function GateSettings(): ReactNode {
+export default function GateSettings({ tab }: { tab?: string }): ReactNode {
 	useRealtimeGateSync();
 	const gate = useGate();
 	return (
 		<>
 			<LoadError query={gate} />
-			{gate.isPending && <Skeleton />}
-			{gate.data && <GateGroups data={gate.data} />}
+			{tab === "?tab=log" ? (
+				<>
+					<StatsGroup />
+					<GateReviews />
+				</>
+			) : (
+				<>
+					{gate.isPending && <Skeleton />}
+					{gate.data && <GateGroups data={gate.data} />}
+				</>
+			)}
 		</>
 	);
 }
@@ -112,14 +121,12 @@ function GateGroups({ data }: { data: GateData }): ReactNode {
 	return (
 		<>
 			<ModeGroup editor={editor} />
-			<StatsGroup />
 			<GateToolsGroup editor={editor} />
 			<LimitsGroup editor={editor} />
 			<AboutGroup editor={editor} />
 			<GateInstructions editor={editor} kind="allow" />
 			<GateInstructions editor={editor} kind="block" />
 			<ModelGroup data={data} />
-			<GateReviews />
 		</>
 	);
 }
@@ -191,7 +198,11 @@ function StatsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const stats = useGateStats();
 	return (
-		<Group title={t("gateSettings.stats.title")} meta={stats.data?.timezone}>
+		<Group
+			id="gate-stats"
+			title={t("gateSettings.stats.title")}
+			meta={stats.data?.timezone}
+		>
 			<QueryState
 				query={stats}
 				skeleton={<Skeleton variant="block" height={132} />}
@@ -264,7 +275,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 		(k) => !limitValid(value(k), GATE_LIMIT_MAX[k]),
 	);
 	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
-	useUnsaved(dirty || (busy && draft !== null));
+	// 换到「记录」标签会卸载表单，所以跟着查询参数算
+	useUnsaved(dirty || (busy && draft !== null), true);
 	return (
 		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
 			<GroupPanel>
@@ -397,7 +409,10 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const idDirty = idList.join("\n") !== current.identities.join("\n");
 	const envDirty = envText.trim() !== current.environment;
 	const dirty = idDirty || envDirty;
-	useUnsaved(dirty || (busy && (identities !== null || environment !== null)));
+	useUnsaved(
+		dirty || (busy && (identities !== null || environment !== null)),
+		true,
+	);
 	const idServerError =
 		fieldError?.field === "identities"
 			? t("gateSettings.fieldError", {

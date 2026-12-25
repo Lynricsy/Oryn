@@ -1,5 +1,6 @@
 /**
- * 设置 → Bots（M44，「助手与 Agent」组）：主 Bot（即全局助手）与专职 Bot。
+ * 设置 → Bot（M44）：主 Bot（即全局助手）与专职 Bot。
+ * - 通用设置（`/settings/bots/defaults`）：对所有 Bot 生效的模型、提示词、联网与电脑（`AssistantSettings`）。
  * - 列表（`/settings/bots`）：未归档的 Bot（主 Bot 在前、标「主」），名字、头衔，行尾是详情与归档；已归档的折叠在下面，展开可取消归档。
  *   「新建 Bot」打开对话框（名字必填，头衔、工作内容、persona、头像可选），建好后直接进它的主线（M49，那里是第一次对话的空状态）；
  *   未归档的专职 Bot 超过 20 个时服务端照样新建，响应里的 `warning` 用轻提示显示。
@@ -8,7 +9,8 @@
  *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）、电脑（`BotComputerCard`：绑定共享 / 自己的 / 不用，
  *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`；
  *   用电脑时再给它的屏借用一个浏览器 Profile（M45，`PUT | DELETE bots/{id}/computer/profile`，独占或只读））与归档状态。
- * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
+ * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，通用设置里只放指向主 Bot 详情的入口。
+ * 主 Bot 的详情里另有后台研究（`ResearchCard`，M26）：它只由主 Bot 做。
  * M47：列表页头与「新建 Bot」对话框里有「从模板创建」与「导入」，进 `/settings/bots/import`（`BotImport.tsx`）；
  *   详情里有「导出」（`BotExportCard`，下载 `<名字>.oryn-bot.json`）。
  * M48：电脑卡之后是「能碰到什么」（`BotReachCard`，只读）。
@@ -91,6 +93,7 @@ import { formatRelative } from "../../lib/format";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { useDropSavedDraft } from "../../state/kept-drafts";
 import { showToast } from "../../state/toasts";
+import AssistantSettings from "./AssistantSettings";
 import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
 import { BotImportPage } from "./BotImport";
@@ -100,10 +103,8 @@ import { BotReachCard } from "./BotReachCard";
 import { BotRecapCard } from "./BotRecapCard";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
-
-/** 行尾的「打开」：链接，外观同幽灵小按钮。 */
-export const LINK_BUTTON =
-	"inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg";
+import { LINK_BUTTON } from "./link-button";
+import { ResearchCard } from "./ResearchCard";
 
 /** 归档 / 取消归档：归档前确认并说明后果。返回是否已提交。 */
 function useArchiveToggle() {
@@ -873,11 +874,11 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 				<div className="flex flex-wrap items-center gap-3">
 					<AssistantAvatar botId={botId} size={40} shape="circle" />
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<h2 className="flex min-w-0 items-center gap-2 font-semibold text-base text-fg">
+						<h1 className="flex min-w-0 items-center gap-2 font-semibold text-xl text-fg">
 							<span className="truncate">{name}</span>
 							{bot?.isPrimary && <Badge>{t("bots.primary")}</Badge>}
 							{archived && <Badge tone="warn">{t("bots.archivedBadge")}</Badge>}
-						</h2>
+						</h1>
 						{bot?.title && (
 							<p className="truncate text-muted text-sm">{bot.title}</p>
 						)}
@@ -906,6 +907,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
 					<BotPatrolCard key={`patrol-${botId}`} botId={botId} />
 					<BotRecapCard key={`recap-${botId}`} botId={botId} />
+					{botId === PRIMARY_BOT_ID && <ResearchCard />}
 					<BotAdvisorCard key={`advisor-${botId}`} botId={botId} />
 					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
@@ -946,37 +948,11 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 	);
 }
 
-/** 设置 → Bots：`/settings/bots/import` 是导入页；没有 `:botId` 是列表，有则是该 Bot 的详情。 */
-export default function BotsSettings(): ReactNode {
+/** 设置 → Bot：`/settings/bots/import` 是导入页，`defaults` 是通用设置；没有 `:botId` 是列表，有则是该 Bot 的详情。 */
+export default function BotsSettings({ tab }: { tab?: string }): ReactNode {
 	const { botId } = useParams();
 	const importing = useMatch("/settings/bots/import");
 	if (importing) return <BotImportPage />;
+	if (tab === "/defaults") return <AssistantSettings />;
 	return botId ? <BotDetail botId={botId} /> : <BotList />;
-}
-
-/** 「全局助手」页里的入口：主 Bot 的身份、技能与备忘都在 Bots 里编辑（一个设置只有一个家）。 */
-export function BotsEntryCard(): ReactNode {
-	const { t } = useTranslation();
-	const name = useBotName(PRIMARY_BOT_ID);
-	return (
-		<Group title={t("bots.entryTitle")}>
-			<GroupList>
-				<GroupRow
-					leading={<AssistantAvatar size={28} shape="circle" />}
-					title={<span className="truncate">{name}</span>}
-					meta={<span>{t("bots.entryHint")}</span>}
-					trailing={
-						<Link
-							to={botSettingsPath(PRIMARY_BOT_ID)}
-							data-testid="bots-entry"
-							className={LINK_BUTTON}
-						>
-							{t("bots.entryOpen")}
-							<Icon name="chevronRight" size={13} aria-hidden />
-						</Link>
-					}
-				/>
-			</GroupList>
-		</Group>
-	);
 }
