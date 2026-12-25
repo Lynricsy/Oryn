@@ -72,7 +72,6 @@ const KNOWN_CODES = [
 	"family_mismatch",
 	"export_not_ready",
 	"memory_disabled",
-	"memory_paused",
 	"owner_memory_disabled",
 	"memory_upstream",
 	"not_pending",

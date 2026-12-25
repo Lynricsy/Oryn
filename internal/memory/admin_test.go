@@ -33,7 +33,8 @@ type admFake struct {
 
 	mu      sync.Mutex
 	key     string
-	failDel bool // DELETE 一律 500
+	failDel bool   // DELETE 一律 500
+	failDoc string // 只有这个 document 删不掉
 	// failRefresh 非 0 时 mental model 的 refresh 返回这个状态
 	failRefresh int
 	reflects    []map[string]any
@@ -145,7 +146,7 @@ func (f *admFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path) // 先计数再验密钥：带错密钥也是一次访问
 	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
 		writeJSONTo(w, http.StatusUnauthorized, map[string]string{"detail": "Authentication failed: Invalid API key"})
 		return
@@ -201,7 +202,7 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 		id := strings.TrimPrefix(rel, "/documents/")
 		d, ok := f.docs[id]
 		switch {
-		case r.Method == http.MethodDelete && f.failDel:
+		case r.Method == http.MethodDelete && (f.failDel || f.failDoc != "" && strings.HasSuffix(r.URL.Path, "/"+f.failDoc)):
 			writeJSONTo(w, 500, map[string]string{"detail": "db down"})
 		case !ok:
 			writeJSONTo(w, 404, map[string]string{"detail": "Document not found"})
@@ -348,7 +349,7 @@ func newAdmEnv(t *testing.T, mod func(*memory.Config)) *admEnv {
 	box, err := secrets.New(bytes.Repeat([]byte{9}, 32))
 	require.NoError(t, err)
 	e := &admEnv{st: st, now: time.Unix(1_800_000_000, 0)}
-	e.cfg = memory.Config{Active: true, Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return e.now }}
+	e.cfg = memory.Config{Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return e.now }}
 	if mod != nil {
 		mod(&e.cfg)
 	}

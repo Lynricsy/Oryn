@@ -25,14 +25,16 @@ import (
 type fakeHS struct {
 	srv *httptest.Server
 
-	mu         sync.Mutex
-	puts       int
-	patches    []map[string]any
-	models     []map[string]any
-	retains    [][]map[string]any // 每次 retain 请求的 items
-	retainSync []bool             // 每次 retain 请求是否同步（async=false）
-	deletes    []string           // 删除的 document id
-	down       bool
+	mu             sync.Mutex
+	puts           int
+	patches        []map[string]any
+	models         []map[string]any
+	retains        [][]map[string]any // 每次 retain 请求的 items
+	projectRetains int                // 工程记忆收到的写入
+	projectDeletes int                // 工程记忆收到的删除，一律失败
+	retainSync     []bool             // 每次 retain 请求是否同步（async=false）
+	deletes        []string           // 删除的 document id
+	down           bool
 	// retainCalls 计全部 retain 请求（含失败的）；failRetainFrom > 0 时第 failRetainFrom 次（从 1 计）及之后的请求失败
 	retainCalls    int
 	failRetainFrom int
@@ -195,6 +197,14 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		bk := `{"time":"t","statuses":{},"total":2,"tokens":{"input":100,"output":10,"cached":0,"total":110}}`
 		_, _ = w.Write([]byte(`{"buckets":[` + strings.TrimSuffix(strings.Repeat(bk+",", n), ",") + `]}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/default/banks/"+memory.BankID+"/memories":
+		f.projectRetains++
+		_, _ = w.Write([]byte(`{"operation_id":"op"}`))
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/"):
+		_, _ = w.Write([]byte(`{"items":[],"operations":[],"total":0}`))
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/default/banks/"+memory.BankID+"/documents/"):
+		f.projectDeletes++
+		http.Error(w, `{"detail":"boom"}`, http.StatusInternalServerError)
 	default:
 		http.NotFound(w, r)
 	}
@@ -219,7 +229,7 @@ func newEnv(t *testing.T, m16 bool, mods ...func(*ownermem.Config)) *env {
 	require.NoError(t, err)
 	e := &env{st: st, hs: newFakeHS(t), now: time.UnixMilli(1_800_000_000_000)}
 	now := func() time.Time { return e.now }
-	e.mem = memory.New(memory.Config{Active: true, Q: st.Q, Box: box, PublicURL: "https://oryn.test/", Now: now})
+	e.mem = memory.New(memory.Config{Q: st.Q, Box: box, PublicURL: "https://oryn.test/", Now: now})
 	cfg := ownermem.Config{Q: st.Q, Box: box, Memory: e.mem, Now: now}
 	for _, m := range mods {
 		m(&cfg)

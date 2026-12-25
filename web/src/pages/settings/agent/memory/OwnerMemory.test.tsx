@@ -14,13 +14,14 @@ import {
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfirmHost } from "../../../../components/ui/ConfirmHost";
 import i18n from "../../../../i18n";
 import { MAIN_THREAD } from "../../../../mock/fixtures";
 import { MockServer } from "../../../../mock/server";
 import { OwnerExplicitCard } from "./OwnerExplicitCard";
 import { OwnerFactsCard } from "./OwnerFactsCard";
 import { OwnerMemorySection } from "./OwnerMemorySection";
-import { OwnerSourcesCard } from "./OwnerSourcesCard";
+import { OwnerExclusionsCard, OwnerSourcesCard } from "./OwnerSourcesCard";
 
 const T = (k: string, o?: Record<string, unknown>): string =>
 	String(i18n.t(k as "common.copy", { ...o }));
@@ -28,7 +29,7 @@ const T = (k: string, o?: Record<string, unknown>): string =>
 const MOCK_KEY = "oryn.mock.owner-memory";
 
 let server: MockServer;
-let requests: { method: string; path: string; body: string }[];
+let requests: { method: string; path: string; query: string; body: string }[];
 
 beforeEach(() => {
 	server = new MockServer();
@@ -38,6 +39,7 @@ beforeEach(() => {
 		requests.push({
 			method: input.method,
 			path: u.pathname,
+			query: u.search,
 			body: input.method === "GET" ? "" : await input.clone().text(),
 		});
 		return (
@@ -425,5 +427,38 @@ describe("OwnerExplicitCard", () => {
 		expect(
 			screen.queryByText(T("memoryPage.owner.explicit.pending")),
 		).toBeNull();
+	});
+});
+
+describe("OwnerExclusionsCard", () => {
+	it("两种各列一条、各自取消；取消「忘掉」先确认并写明后果，另一种不用确认", async () => {
+		const { container } = mount(
+			<>
+				<OwnerExclusionsCard />
+				<ConfirmHost />
+			</>,
+		);
+		const kinds = () =>
+			[...container.querySelectorAll<HTMLElement>("[data-exclusion]")].map(
+				(r) => r.dataset.exclusion?.split(":")[0],
+			);
+		const remove = T("memoryPage.owner.exclusions.remove");
+		const deletes = () =>
+			requests.filter((r) => r.method === "DELETE").map((r) => r.query);
+		await waitFor(() => expect(kinds()).toEqual(["thread", "forgotten"]));
+		for (const kind of ["thread", "forgotten"])
+			screen.getByText(T(`memoryPage.owner.exclusions.kind.${kind}`));
+
+		fireEvent.click(
+			screen.getAllByRole("button", { name: remove })[1] as HTMLElement,
+		);
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent(/整段旧对话会重新写进来/);
+		expect(deletes()).toEqual([]);
+		fireEvent.click(within(dialog).getByRole("button", { name: remove }));
+		await waitFor(() => expect(kinds()).toEqual(["thread"]));
+		fireEvent.click(await screen.findByRole("button", { name: remove }));
+		await waitFor(() => expect(kinds()).toEqual([]));
+		expect(deletes()).toEqual(["?forgotten=true", "?forgotten=false"]);
 	});
 });

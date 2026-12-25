@@ -255,12 +255,12 @@ func (s *Server) PutOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request,
 }
 
 // DeleteOwnerMemoryExclusion 对应 `DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId}`。
-func (s *Server) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind apigen.OwnerMemoryExclusionKind, targetID string) {
+func (s *Server) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind apigen.OwnerMemoryExclusionKind, targetID string, params apigen.DeleteOwnerMemoryExclusionParams) {
 	svc, ok := s.ownerMemorySvc(w)
 	if !ok {
 		return
 	}
-	if err := svc.DeleteExclusion(r.Context(), kind, targetID); err != nil {
+	if err := svc.DeleteExclusion(r.Context(), kind, targetID, params.Forgotten); err != nil {
 		writeOwnerMemoryErr(w, r, err)
 		return
 	}

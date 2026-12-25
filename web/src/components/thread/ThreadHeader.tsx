@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
+import { useForgetMemoryThread } from "../../api/memory-queries";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { threadHomePath } from "../../lib/bots";
@@ -37,6 +38,7 @@ import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
 import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex, useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
@@ -352,6 +354,7 @@ export function useThreadActions(threadId: string): {
 		);
 	};
 	const { archive, dialog: archiveDialog } = useArchiveThread();
+	const forgetMemory = useForgetMemoryThread();
 	const items: MenuItem[] = [
 		{
 			key: "pin",
@@ -536,6 +539,31 @@ export function useThreadActions(threadId: string): {
 			icon: "bug",
 			label: t("thread.debug"),
 			onSelect: () => uiStore.getState().open({ kind: "debug" }),
+		},
+		{
+			key: "forgetMemory",
+			icon: "memory",
+			label: t("memoryPage.browse.forget"),
+			onSelect: async () => {
+				if (
+					!(await confirmAction({
+						title: t("memoryPage.browse.forgetTitle"),
+						body: t("memoryPage.browse.forgetBody"),
+						action: t("memoryPage.browse.forget"),
+						danger: true,
+					}))
+				)
+					return;
+				act(async () => {
+					const { deleted, pending } = await forgetMemory.mutateAsync(threadId);
+					const done = t("memoryPage.browse.forgotten", { n: deleted });
+					showToast({
+						text: pending
+							? `${done} ${t("memoryPage.browse.forgetPending", { n: pending })}`
+							: done,
+					});
+				})();
+			},
 		},
 		{
 			key: "delete",

@@ -648,6 +648,11 @@ func (s *Service) insertThread(ctx context.Context, row db.CreateThreadParams, l
 		if err := q.CreateThread(ctx, row); err != nil {
 			return err
 		}
+		if row.ForkedFromEntryID != nil && row.ParentThreadID != nil { // 副本带着同一段对话：来源不再进记忆的，副本也不进
+			if err := q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: *row.ParentThreadID, Fork: row.ID}); err != nil {
+				return err
+			}
+		}
 		if extra != nil {
 			if err := extra(q); err != nil {
 				return err

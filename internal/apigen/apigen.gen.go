@@ -3860,7 +3860,6 @@ func (e MemoryPurpose) Valid() bool {
 // Defines values for MemoryStatusHold.
 const (
 	MemoryHoldDisabled MemoryStatusHold = "disabled"
-	MemoryHoldPaused   MemoryStatusHold = "paused"
 	MemoryHoldSecrets  MemoryStatusHold = "secrets"
 )
 
@@ -3868,8 +3867,6 @@ const (
 func (e MemoryStatusHold) Valid() bool {
 	switch e {
 	case MemoryHoldDisabled:
-		return true
-	case MemoryHoldPaused:
 		return true
 	case MemoryHoldSecrets:
 		return true
@@ -16875,8 +16872,7 @@ type MemoryStatus struct {
 	HeldBatches *int64 `json:"heldBatches,omitempty"`
 
 	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-	// （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
-	// 会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
 	Hold *MemoryStatusHold `json:"hold,omitempty"`
 
 	// MemoryCount bank `oryn` 的记忆数
@@ -16904,8 +16900,7 @@ type MemoryStatus struct {
 }
 
 // MemoryStatusHold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-// （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
-// 会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
 type MemoryStatusHold string
 
 // MemoryStatusState `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、
@@ -18731,7 +18726,10 @@ type OwnerMemoryDecideUpdate struct {
 
 // OwnerMemoryExclusion defines model for OwnerMemoryExclusion.
 type OwnerMemoryExclusion struct {
-	CreatedAt int64                    `json:"createdAt"`
+	CreatedAt int64 `json:"createdAt"`
+
+	// Forgotten 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条
+	Forgotten bool                     `json:"forgotten"`
 	Kind      OwnerMemoryExclusionKind `json:"kind"`
 
 	// Name 对话标题或项目名
@@ -26312,6 +26310,12 @@ type ListOwnerMemoryChangesParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// DeleteOwnerMemoryExclusionParams defines parameters for DeleteOwnerMemoryExclusion.
+type DeleteOwnerMemoryExclusionParams struct {
+	// Forgotten 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」
+	Forgotten *bool `form:"forgotten,omitempty" json:"forgotten,omitempty"`
+}
+
 // ListOwnerMemoryFactsParams defines parameters for ListOwnerMemoryFacts.
 type ListOwnerMemoryFactsParams struct {
 	// Q 给出时按召回排序（不分页），否则按时间倒序列出
@@ -31882,7 +31886,7 @@ type ServerInterface interface {
 	// GetMemoryStatus Hindsight 的连接状态、版本与记忆数（实时探测，最多 10 秒）
 	// (GET /api/v1/memory/status)
 	GetMemoryStatus(w http.ResponseWriter, r *http.Request)
-	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+	// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 	// (POST /api/v1/memory/threads/{id}/forget)
 	ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
@@ -32103,7 +32107,7 @@ type ServerInterface interface {
 	ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.Request)
 	// DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 	// (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
+	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams)
 	// PutOwnerMemoryExclusion 设为不进助手记忆（已写入的随之遗忘）
 	// (PUT /api/v1/owner-memory/exclusions/{kind}/{targetId})
 	PutOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
@@ -34693,7 +34697,7 @@ func (_ Unimplemented) GetMemoryStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 // (POST /api/v1/memory/threads/{id}/forget)
 func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -35133,7 +35137,7 @@ func (_ Unimplemented) ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.
 
 // DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 // (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string) {
+func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -47545,8 +47549,24 @@ func (siw *ServerInterfaceWrapper) DeleteOwnerMemoryExclusion(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteOwnerMemoryExclusionParams
+
+	// ------------- Optional query parameter "forgotten" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "forgotten", r.URL.Query(), &params.Forgotten, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "forgotten"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "forgotten", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID)
+		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

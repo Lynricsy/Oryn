@@ -1,6 +1,6 @@
 /**
  * 「浏览」分组（R19）：选项目，按更新时间倒序分页列出 document；关键词召回搜索（含全局记忆）；
- * 删除单个 document，或按线程遗忘（删除该线程写入的全部 document）。破坏性操作两步确认。
+ * 删除单个 document，或忘掉来源线程（删除它写入的全部 document，以后不再写入）。破坏性操作两步确认。
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,11 +11,13 @@ import {
 	useDeleteMemoryDocument,
 	useForgetMemoryThread,
 	useMemoryDocuments,
-	useMemoryPaused,
 	useMemoryProjects,
 	useMemorySearch,
 } from "../../../../api/memory-queries";
-import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { Badge, Callout } from "../../../../components/ui/data";
 import {
@@ -36,7 +38,6 @@ const PAGE = 20;
 export function BrowseCard(): ReactNode {
 	const { t } = useTranslation();
 	const projects = useMemoryProjects();
-	const paused = useMemoryPaused();
 	const items = projects.data?.items ?? [];
 	const [projectId, setProjectId] = useState<string>("");
 	const [offset, setOffset] = useState(0);
@@ -60,9 +61,6 @@ export function BrowseCard(): ReactNode {
 				<EmptyPanel>{t("memoryPage.projects.empty")}</EmptyPanel>
 			) : (
 				<>
-					{paused && (
-						<Callout tone="warn">{t("memoryPage.paused.browse")}</Callout>
-					)}
 					<div className="flex flex-wrap gap-2">
 						<Select
 							aria-label={t("memoryPage.browse.project")}
@@ -115,6 +113,7 @@ export function BrowseCard(): ReactNode {
 					) : null}
 				</>
 			)}
+			<GroupNote>{t("memoryPage.browse.forgetNote")}</GroupNote>
 		</Group>
 	);
 }
@@ -189,7 +188,6 @@ function DocumentPage({
 	const { t } = useTranslation();
 	const q = useMemoryDocuments({ projectId }, offset, PAGE);
 	const forget = useForgetMemoryThread();
-	const paused = useMemoryPaused();
 	const docs = q.data?.items ?? [];
 	if (q.isPending) return <Spinner />;
 	if (q.error) return <MemoryError step="loadDocuments" error={q.error} />;
@@ -197,11 +195,8 @@ function DocumentPage({
 		<>
 			{forget.data && (
 				<Callout tone={forget.data.pending > 0 ? "warn" : "ok"} role="status">
-					{paused
-						? t("memoryPage.paused.forgotten", { n: forget.data.pending })
-						: t("memoryPage.browse.forgotten", { n: forget.data.deleted })}
-					{!paused &&
-						forget.data.pending > 0 &&
+					{t("memoryPage.browse.forgotten", { n: forget.data.deleted })}
+					{forget.data.pending > 0 &&
 						` ${t("memoryPage.browse.forgetPending", { n: forget.data.pending })}`}
 				</Callout>
 			)}
@@ -249,11 +244,9 @@ function DocumentRow({
 	const threadId = doc.threadId;
 	return (
 		<ItemRow data-document={doc.id}>
-			{doc.preview && (
-				<p className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
-					{doc.preview}
-				</p>
-			)}
+			<p className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
+				{doc.preview}
+			</p>
 			<ItemMeta
 				actions={
 					<>

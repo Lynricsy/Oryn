@@ -2900,6 +2900,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `PUT` bank 根：丢弃请求体，直接返回 200 `{}`，不转发。
   - `POST …/memories`：
     - 项目线程：每个 item 的 `tags` 强制为 `[project:<P>]`，并把 `document_id` 和线程登记进 `memory_documents`。
+    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，助手记忆也认；它与同一线程不带前缀的那行（只不进助手记忆）各设各的、各取消各的。`owner-memory/exclusions` 里各列一条，用 `forgotten` 区分；取消时带 `?forgotten=true|false` 写明是哪一种，只删那一种，已经没有也返回 204。没写明的（旧网页）遇到已忘掉的线程返回 409 `not_found`（旧网页对这个码显示「刷新页面后再试」）。全局助手取消排除项必须带 `forgotten`，并要主人确认，确认卡上写明是哪一种。忘掉之后 agent 主动记的内容不保存，但工具已经回了「queued」，它仍可能说已记住；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
     - 不带 `tags` 的写入（Core 的 `scope:"global"`），以及无项目线程的所有写入：存进候选队列 `memory_candidates`，不转发，返回 2xx。Core 收到非 2xx 时会持续重试，所以必须返回 2xx。
   - `POST …/memories/recall`、`POST …/reflect`：项目线程强制 `tags=[project:<P>, oryn:global]`，无项目线程强制 `tags=[oryn:global]`，两者的 `tags_match` 都按附录 A 的结论设置。
   - mental model：
@@ -2931,10 +2932,6 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
-### 0.4.0 暂停
-
-`memory.Config.Active` 缺省为假，记忆整个暂停（`internal/memory/paused.go`），正式版本没有打开的入口。中转返回带 `Retry-After: 600` 的 429；记忆网关返回 503 `memory_paused`；会改动记忆的 REST 接口返回 409 `memory_paused`，删除类接口只登记进 `memory_tombstones`；`status.hold` 为 `paused`，`settings.enabled` 仍是主人保存的值；`agent.start` 不带 `memory`。升级前就在跑的 agent 会话里还有记忆工具：请求一律得到 503，Core 只把内容留在本地队列。控制面不辨认、不标记它们（分不清新旧时会停错 agent），`apply-status` 不因此列出任何会话；核对办法见 `docs/deploy.md`。恢复的版本要先给所有已有线程设好分界，见 `docs/deploy.md`。
-
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：
@@ -2944,7 +2941,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
 - 用量：`usage`
-- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`
+- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`（忘掉线程：先记标记再删，没有 document 也记）
 - 候选：`candidates`、`candidates/{candidateId}`、`candidates/{candidateId}/approve`
 - 全局记忆：`global`、`global/{documentId}`
 - mental model：`mental-models`、`mental-models/{modelId}/refresh`
