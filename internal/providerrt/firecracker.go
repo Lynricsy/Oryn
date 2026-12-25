@@ -613,6 +613,10 @@ func (d *FirecrackerDriver) checkCapacity(vm vmMeta) error {
 		}
 	}
 	l := d.limits()
+	if l.MaxMemoryMB > 0 && vm.MemMB > l.MaxMemoryMB {
+		// 不带 capacity 前缀：停掉别的 VM 也没有用
+		return fmt.Errorf("firecracker: 这个类型要 %d MiB 内存，超过 limits.max_memory_mb %d，这台机器开不了", vm.MemMB, l.MaxMemoryMB)
+	}
 	if l.MaxVMs > 0 && n > l.MaxVMs {
 		return fmt.Errorf("capacity: 运行中的 VM 将达 %d 台，超过 limits.max_vms %d", n, l.MaxVMs)
 	}

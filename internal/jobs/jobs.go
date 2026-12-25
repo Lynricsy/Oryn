@@ -344,7 +344,7 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 		}
 		errPtr = &msg
 	}
-	full := !res.OK && job.Op == OpSpawn && strings.HasPrefix(res.Error, capacityPrefix)
+	full := !res.OK && job.Op == OpSpawn && strings.HasPrefix(res.Error, CapacityPrefix)
 	later := !res.OK && (isDelete(job) || strings.HasPrefix(res.Error, UnavailablePrefix))
 	if h := q.getHooks().MakeRoom; full && h != nil {
 		later = h(ctx, job)
@@ -420,8 +420,8 @@ const (
 	LostPrefix        = string(apigen.OrbLost) + ": "
 )
 
-// capacityPrefix 是 Firecracker 驱动没有名额启动 VM 时错误文本的开头。
-const capacityPrefix = "capacity: "
+// CapacityPrefix 是 Firecracker 驱动没有名额启动 VM 时错误文本的开头。
+const CapacityPrefix = "capacity: "
 
 func isDelete(job db.Job) bool { return job.Op == OpDelete || job.Op == OpDeleteSnapshot }
 

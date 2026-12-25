@@ -63,6 +63,40 @@ func TestSpawnStopsLongestFrozenWhenFull(t *testing.T) {
 	assert.Equal(t, StateFrozen, b.state(moving.ID))
 }
 
+// 只为真有人在等的启动停别人：预热池补位、预先构建、已经在删除的都不停。
+func TestMakeRoomOnlyForOrbsSomeoneWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	b := newBare(t, nil)
+	frozen := b.orb(StateFrozen, 1)
+	for _, c := range []struct{ state, pool string }{{StateSpawning, PoolWarming}, {StateSpawning, PoolPrebuild}, {StateDeleting, ""}} {
+		o := b.orb(c.state, 2)
+		if c.pool != "" {
+			_, err := b.st.DB.Exec(`UPDATE orbs SET pool_state = ? WHERE id = ?`, c.pool, o.ID)
+			require.NoError(t, err)
+		}
+		assert.False(t, b.svc.makeRoom(ctx, db.Job{ProviderID: b.provID, OrbID: &o.ID}))
+		assert.Equal(t, StateFrozen, b.state(frozen.ID))
+	}
+}
+
+// 宿主重启之后，冻结的机器早已不在运行：停机前的解冻要重新启动它，没有名额时直接停机，不等自己腾名额，也不标成失败。
+func TestStoppingAFrozenOrbDoesNotNeedRoom(t *testing.T) {
+	ctx := context.Background()
+	b := newBare(t, nil)
+	b.q.SetHooks(jobs.Hooks{OnFinished: b.svc.onJobFinished, MakeRoom: b.svc.makeRoom})
+	o := b.orb(StateFrozen, 1)
+	require.NoError(t, b.svc.Pause(ctx, o.ID, PauseStop))
+	j, ok, err := b.q.Claim(ctx, b.provID, "", 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, jobs.OpSpawn, j.Op)
+	require.NoError(t, b.q.Complete(ctx, b.provID, j.ID, j.ClaimGen, jobs.Result{Error: "capacity: 运行中的 VM 将达 9 台，超过 limits.max_vms 8"}))
+	require.Eventually(t, func() bool { j, ok, err = b.q.Claim(ctx, b.provID, "", 0); return err == nil && ok }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, jobs.OpPause, j.Op)
+	require.NoError(t, b.q.Complete(ctx, b.provID, j.ID, j.ClaimGen, jobs.Result{OK: true}))
+	assert.Equal(t, StateStopped, b.state(o.ID))
+}
+
 // 早先的版本删除失败三次就放弃：控制面启动时接着删。只认删除失败的；别的失败、之后又用起来的、还有线程的都不动。
 func TestStartupRetriesAbandonedDeletes(t *testing.T) {
 	ctx := context.Background()

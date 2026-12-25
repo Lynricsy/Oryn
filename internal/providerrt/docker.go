@@ -242,7 +242,7 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 	}
 	res, err := d.exec1(ctx, j, out)
 	switch j.Op {
-	case "spawn", "pause", "delete", "snapshot", "delete_snapshot":
+	case "spawn", "pause", "delete", "delete_snapshot":
 		err = d.checkEngine(ctx, err)
 	}
 	return res, err

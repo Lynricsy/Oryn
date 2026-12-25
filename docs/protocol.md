@@ -7341,9 +7341,9 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### provider 任务的先后与重试
 
 - **先后**：同一台 orb 的任务按入队顺序逐个执行。不同 orb 之间 `spawn` 最先，删除最后；`snapshot`、`delete`、`delete_snapshot` 在一台 provider 上合计同时最多两件，新建和唤醒不用等它们做完。provider 同时执行的任务数是宿主的 CPU 数（至少 4）。
-- **重试**：一次失败之后隔 2 秒、再隔 8 秒重试，第三次失败才算失败。`orb_unavailable:`（暂时查不到机器、Docker 没有应答）不计次数，一直等到恢复。
+- **重试**：一次失败之后隔 2 秒、再隔 8 秒重试，第三次失败才算失败。`orb_unavailable:`（暂时查不到机器、Docker 没有应答）不计次数，一直等到恢复；快照不这样等（热换期间线程不能发消息），照常三次。
 - **删除不放弃**：`delete` 与 `delete_snapshot` 失败后一直重试，间隔逐渐拉长到 10 分钟；orb 期间停在 `deleting`。早先的版本三次失败就放弃、机器留在宿主上：控制面启动时，最近一次变化是 `deleting → failed` 且已没有线程的 orb 会接着删。
-- **名额不够**（Firecracker，错误以 `capacity:` 开头）：控制面停掉这台 provider 上冻结最久的 orb，任务等它停好再试；已有 orb 正在停机时先等它。没有冻结的可停时任务直接失败。
+- **名额不够**（Firecracker，错误以 `capacity:` 开头）：控制面停掉这台 provider 上冻结最久的 orb，任务等它停好再试；已有 orb 正在停机时先等它。没有冻结的可停时任务直接失败；预热池补位与预先构建不为自己停掉别的 orb。
 
 ### provider 任务 `resize`
 

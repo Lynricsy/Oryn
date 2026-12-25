@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -245,6 +246,8 @@ type Service struct {
 	now     func() time.Time
 	// cancelReclaim 取消 orb 正在进行的闲置回收（SetReclaimCanceler；nil = 不回收）。
 	cancelReclaim func(ctx context.Context, orbID string)
+	// roomMu 让腾名额（makeRoom）一次只判断一个：几个 spawn 同时没有名额时只停一台。
+	roomMu sync.Mutex
 	// gates 是各 orb 的写入口（writegate.go）；没有在途写入、也没有关上的不占条目。
 	gateMu sync.Mutex
 	gates  map[string]*writeGate
@@ -1867,6 +1870,9 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 			}
 			if ok {
 				s.shutdownThenPauseStop(orbID, s.cfg.ConnectTimeout/2)
+			} else if strings.HasPrefix(derefStr(job.Error), jobs.CapacityPrefix) {
+				// 冻结的机器早已不在运行（宿主重启过），重新启动又没有名额：不用解冻，直接停机
+				s.shutdownThenPauseStop(orbID, 0)
 			} else {
 				ch, err := s.transitionTx(ctx, orbID, StateStopping, StateFailed, detail, transitionOpts{lost: lostReason(job)})
 				if err != nil {
