@@ -229,7 +229,7 @@ function WallpaperRow() {
 					role="radiogroup"
 					aria-label={t("appearance.wallpaper")}
 					onKeyDown={rovingKeys}
-					className="grid grid-cols-4 gap-2 sm:grid-cols-[repeat(4,6rem)] sm:gap-3"
+					className="grid grid-cols-[repeat(4,minmax(0,6rem))] gap-2 sm:gap-3"
 				>
 					{WALLPAPERS.map((w) => {
 						const label = t(`appearance.wallpapers.${w}`);

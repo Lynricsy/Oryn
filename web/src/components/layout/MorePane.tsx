@@ -56,6 +56,8 @@ export const MorePane = memo(function MorePane({
 	const settingsNav = useSettingsNavInSidebar();
 	// 在设置页里点了「更多」：换回列表，直到换页
 	const [listAt, setListAt] = useState<string | null>(null);
+	// 换了页就忘掉：不然从统计回到同一个设置页，目录不见了
+	useEffect(() => setListAt((at) => (at === pathname ? at : null)), [pathname]);
 	useEffect(() => {
 		if (!active) return;
 		const box = scrollRef.current;

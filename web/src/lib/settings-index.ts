@@ -277,6 +277,20 @@ export const SETTINGS_ROWS = [
 		keywords: "模式 审查 放行 确认 mode review allow",
 	},
 	{
+		id: "gate-stats",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.stats.title",
+		keywords: "统计 最近 7 天 拦下 stats week",
+	},
+	{
+		id: "gate-reviews",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.reviews.title",
+		keywords: "审查记录 历史 日志 review log history",
+	},
+	{
 		id: "gate-limits",
 		page: "assistant-gate",
 		labelKey: "gateSettings.limits.title",

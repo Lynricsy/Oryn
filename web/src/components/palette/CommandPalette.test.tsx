@@ -85,8 +85,8 @@ const ARTIFACTS: Schemas["Artifact"][] = [
 
 function Where() {
 	useAppActions();
-	const loc = useLocation();
-	return <p data-testid="where">{loc.pathname}</p>;
+	const { pathname, search, hash } = useLocation();
+	return <span data-testid="where">{pathname + search + hash}</span>;
 }
 
 function mount() {
@@ -454,10 +454,27 @@ describe("CommandPalette", () => {
 		type("预算");
 		const group = screen.getByRole("group", { name: "设置" });
 		const rows = group.querySelectorAll("[role=option]");
-		expect([...rows].map((r) => r.textContent)).toEqual(["花费提醒"]);
-		fireEvent.click(rows[0] as HTMLElement);
+		expect([...rows].map((r) => r.textContent)).toEqual([
+			"预算花费提醒",
+			"花费提醒",
+		]);
+		fireEvent.click(rows[1] as HTMLElement);
 		expect(where()).toBe("/settings/spending");
 		expect(paletteStore.getState().open).toBe(false);
+	});
+
+	it.each([
+		["系统提示词", "/settings/bots/defaults#assistant-prompt"],
+		["后台研究", "/settings/bots/bot_primary#research"],
+		["快捷键", "/settings/input?tab=shortcuts#shortcuts"],
+		["审查记录", "/settings/assistant-gate?tab=log#gate-reviews"],
+		["通知", "/settings/notifications"],
+	])("设置组：搜「%s」第一条就是那一项", (query, to) => {
+		mount();
+		type(query);
+		const group = screen.getByRole("group", { name: "设置" });
+		fireEvent.click(group.querySelector("[role=option]") as HTMLElement);
+		expect(where()).toBe(to);
 	});
 
 	it("设置组：「桌面应用」只在桌面壳里出现", () => {

@@ -149,7 +149,7 @@ describe("ExtensionsPage", () => {
 			screen.getByText("扩展、hook 与自定义工具在会话重启后才生效。"),
 		).toBeInTheDocument();
 		expect(
-			screen.getByText("保存后下发到 orb，不作用于全局助手。"),
+			screen.getByText(/保存后下发到 orb，不作用于全局助手。/),
 		).toBeInTheDocument();
 		const notify = await screen.findByRole("switch", { name: "启用 notify" });
 		await waitFor(() => expect(notify).toBeEnabled());

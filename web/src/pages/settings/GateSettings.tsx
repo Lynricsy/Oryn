@@ -194,7 +194,11 @@ function StatsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const stats = useGateStats();
 	return (
-		<Group title={t("gateSettings.stats.title")} meta={stats.data?.timezone}>
+		<Group
+			id="gate-stats"
+			title={t("gateSettings.stats.title")}
+			meta={stats.data?.timezone}
+		>
 			{stats.isError ? (
 				<ErrorText error={stats.error} />
 			) : !stats.data ? (
@@ -266,7 +270,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 		(k) => !limitValid(value(k), GATE_LIMIT_MAX[k]),
 	);
 	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
-	useUnsaved(dirty || (busy && draft !== null));
+	// 换到「记录」标签会卸载表单，所以跟着查询参数算
+	useUnsaved(dirty || (busy && draft !== null), true);
 	return (
 		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
 			<GroupPanel>
@@ -399,7 +404,10 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const idDirty = idList.join("\n") !== current.identities.join("\n");
 	const envDirty = envText.trim() !== current.environment;
 	const dirty = idDirty || envDirty;
-	useUnsaved(dirty || (busy && (identities !== null || environment !== null)));
+	useUnsaved(
+		dirty || (busy && (identities !== null || environment !== null)),
+		true,
+	);
 	const idServerError =
 		fieldError?.field === "identities"
 			? t("gateSettings.fieldError", {

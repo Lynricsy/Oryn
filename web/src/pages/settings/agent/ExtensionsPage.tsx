@@ -380,7 +380,7 @@ export default function ExtensionsPage() {
 
 	return (
 		<>
-			<AgentPageHead />
+			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
 			<Callout tone="warn" icon="restart">

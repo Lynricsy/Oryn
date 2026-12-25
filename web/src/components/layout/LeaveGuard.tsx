@@ -1,7 +1,7 @@
 /**
  * 整页表单（没有弹窗挡着，如 Bot 身份卡）有没保存的内容时，离开前先确认：侧栏与页内链接、按钮里的 `navigate()`
  * 都经路由的 navigator，在这里拦下；后退 / 返回手势用 `useBackGuard`。表单用 `useUnsaved` 登记，没有登记就一概不拦。
- * 已经问过的跳转（`leaveThen`、壳的跳转）不再问第二遍。只改查询参数的不算离开，除非没保存的是开合记在查询参数里的弹窗。
+ * 已经问过的跳转（`leaveThen`、壳的跳转）不再问第二遍。只改查询参数的不算离开，除非没保存的内容跟着查询参数走（弹窗、标签里的表单）。
  */
 import {
 	type ReactNode,
@@ -68,7 +68,7 @@ export function LeaveGuard({ children }: { children: ReactNode }): ReactNode {
 		};
 	}, [context]);
 
-	// 改过就在这一页（开合记在查询参数里的弹窗：这个地址）上一直拦着后退：改回原样时不撤标记，否则接着再改会和
+	// 改过就在这一页（跟着查询参数走的：这个地址）上一直拦着后退：改回原样时不撤标记，否则接着再改会和
 	// 异步的 history.back() 抢先后
 	const dirty = useHasRegisteredUnsaved();
 	const inAddress = useHasUnsavedInAddress();

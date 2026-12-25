@@ -3006,7 +3006,7 @@
 			"about": "Server and app versions."
 		},
 		"scope": {
-			"appearance": "Only on this device",
+			"appearance": "Only on this device, except language",
 			"mcp": "Shared by threads and bots"
 		},
 		"tabs": {
@@ -3808,7 +3808,7 @@
 			"forget": "Forget in memory",
 			"forgetConfirm": "Forget and stop recording",
 			"forgetTitle": "Forget this thread in memory?",
-			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
+			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
 			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
@@ -11655,7 +11655,8 @@
 		"timeoutMs": "Timeout (ms)",
 		"timeoutError": "Enter an integer from 1 to 2147483647.",
 		"reset": "Restore defaults",
-		"saved": "Experiment settings saved."
+		"saved": "Experiment settings saved.",
+		"scopeExcept": "Spotlight, the last group, is the exception."
 	},
 	"inputSettings": {
 		"composer": "Composer",

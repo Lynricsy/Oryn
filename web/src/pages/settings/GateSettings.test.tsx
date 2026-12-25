@@ -10,11 +10,13 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter, useSearchParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GateSettingsPatch as Body } from "../../api/gate-queries";
 import { gateKeys } from "../../api/gate-queries";
+import { LeaveGuard } from "../../components/layout/LeaveGuard";
 import { MockServer } from "../../mock/server";
+import { answerConfirm } from "../../test/confirm";
 import GateSettings from "./GateSettings";
 
 let server: MockServer;
@@ -75,6 +77,17 @@ const toolRow = (name: string, server = "github") =>
 async function choose(combo: HTMLElement, option: string | RegExp) {
 	fireEvent.click(combo);
 	fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+/** 按地址换标签的守门人页。 */
+function TabbedGate() {
+	const tab = useSearchParams()[0].get("tab");
+	return (
+		<>
+			<Link to="?tab=log">记录</Link>
+			<GateSettings tab={tab ? `?tab=${tab}` : ""} />
+		</>
+	);
 }
 
 describe("设置 → 守门人", () => {
@@ -358,5 +371,26 @@ describe("设置 → 守门人", () => {
 				environment: "只在工作日处理邮件。",
 			}),
 		);
+	});
+
+	it("写到一半点「记录」先问：留下时原文还在", async () => {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<MemoryRouter initialEntries={["/settings/assistant-gate"]}>
+					<LeaveGuard>
+						<TabbedGate />
+					</LeaveGuard>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		await screen.findByText("list_issues");
+		const env = () => el('[data-gate-field="environment"]');
+		fireEvent.change(env(), { target: { value: "写到一半" } });
+		fireEvent.click(screen.getByRole("link", { name: "记录" }));
+		await answerConfirm(false);
+		expect(env()).toHaveValue("写到一半");
+		fireEvent.click(screen.getByRole("link", { name: "记录" }));
+		await answerConfirm(true);
+		expect(await screen.findByTestId("gate-stats")).toBeInTheDocument();
 	});
 });

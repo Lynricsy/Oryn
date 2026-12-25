@@ -4,7 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import en from "../../i18n/locales/en.json";
 import zhCN from "../../i18n/locales/zh-CN.json";
@@ -15,7 +15,12 @@ import { MorePane } from "./MorePane";
 import { MORE_ENTRIES } from "./more-entries";
 
 function Where() {
-	return <span data-testid="where">{useLocation().pathname}</span>;
+	return (
+		<>
+			<span data-testid="where">{useLocation().pathname}</span>
+			<Link to="/settings/secrets">页面里的链接</Link>
+		</>
+	);
 }
 
 function mount(path = "/stats") {
@@ -117,6 +122,10 @@ describe("MorePane", () => {
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes");
 		expect(entry("boxes")).toHaveAttribute("aria-current", "page");
 		expect(entry("settings")).not.toHaveAttribute("aria-current");
+
+		// 从别的页回到同一个设置页，还是目录
+		fireEvent.click(screen.getByRole("link", { name: "页面里的链接" }));
+		expect(current()).toBeInTheDocument();
 	});
 
 	it("手机的侧栏里没有设置目录：目录在设置页自己那边", () => {
