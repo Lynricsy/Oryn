@@ -146,13 +146,13 @@ function ChangeGroup({
 			<p className="m-0 flex flex-wrap items-baseline gap-x-2 font-[550] text-fg text-sm">
 				<span>{t(`memoryPage.owner.changes.by.${head.by}`)}</span>
 				<span
-					className="font-normal text-[12.5px] text-muted tabular-nums"
+					className="font-normal text-xs/normal text-muted tabular-nums"
 					title={formatDateTime(head.at)}
 				>
 					{formatRelative(head.at)}
 				</span>
 				{changes.length > 1 && (
-					<span className="font-normal text-[12.5px] text-faint">
+					<span className="font-normal text-xs/normal text-faint">
 						{t("memoryPage.owner.changes.count", { count: changes.length })}
 					</span>
 				)}
@@ -199,7 +199,7 @@ function ChangeLine({
 	return (
 		<li
 			data-change={c.id}
-			className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]"
+			className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs/normal"
 		>
 			<Icon
 				name={KIND_ICON[c.kind]}

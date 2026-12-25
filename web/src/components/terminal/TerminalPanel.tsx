@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { rovingKeys } from "../../lib/roving";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { RpcTerminalInfo } from "../../omp/types";
@@ -182,6 +183,7 @@ export default function TerminalPanel({
 				<div
 					ref={tabsRef}
 					role="tablist"
+					onKeyDown={rovingKeys}
 					aria-label={t("terminal.title")}
 					className="focus-inset flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
 				>

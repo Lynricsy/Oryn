@@ -77,6 +77,7 @@ import {
 	formatRelative,
 	formatUptime,
 } from "../lib/format";
+import { rovingKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { showToast } from "../state/toasts";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
@@ -181,6 +182,7 @@ function ComputerTabs({
 	return (
 		<div
 			role="tablist"
+			onKeyDown={rovingKeys}
 			aria-label={t("assistantComputer.title")}
 			className={`flex shrink-0 gap-0.5 rounded-full bg-inset p-0.5 ${className}`}
 		>

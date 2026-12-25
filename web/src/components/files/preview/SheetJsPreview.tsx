@@ -8,6 +8,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CellObject, read, set_cptable, utils } from "xlsx";
 import * as cptable from "xlsx/dist/cpexcel.full.mjs";
+import { rovingKeys } from "../../../lib/roving";
 import {
 	formatRowsQuote,
 	type SortKey,
@@ -191,6 +192,7 @@ export default function SheetJsPreview({
 			{sheets.length > 1 && (
 				<div
 					role="tablist"
+					onKeyDown={rovingKeys}
 					aria-label={t("files.preview.table.sheets")}
 					className="flex shrink-0 gap-0.5 overflow-x-auto border-border border-t px-2 py-1"
 				>

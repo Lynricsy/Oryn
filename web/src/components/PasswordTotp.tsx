@@ -104,7 +104,7 @@ export function PasswordEnrollFields({
 				/>
 				<div className="flex min-w-40 flex-1 flex-col items-start gap-1.5">
 					<span className="text-muted text-xs">{t("auth.totpManual")}</span>
-					<code className="break-all font-mono text-[12.5px] text-fg">
+					<code className="break-all font-mono text-xs/normal text-fg">
 						{enrollment.secret}
 					</code>
 					<CopyButton text={enrollment.secret} label={t("common.copy")} />

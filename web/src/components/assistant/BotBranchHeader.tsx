@@ -362,7 +362,7 @@ export function BotBranchHeader({
 					{error ? (
 						<span
 							role="alert"
-							className="max-w-full truncate text-[11.5px] text-err leading-4"
+							className="max-w-full truncate text-xs text-err leading-4"
 						>
 							{error}
 						</span>

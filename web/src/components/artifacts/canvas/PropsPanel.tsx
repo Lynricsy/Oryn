@@ -22,6 +22,7 @@ import {
 	TEXT_SIZE,
 } from "../../../lib/artifacts/canvas-doc";
 import { isImeKeyEvent } from "../../../lib/ime";
+import { rovingKeys } from "../../../lib/roving";
 import type { IconName } from "../../ui/icons";
 import {
 	Field,
@@ -145,6 +146,7 @@ export function PropsPanel({
 		>
 			<div
 				role="tablist"
+				onKeyDown={rovingKeys}
 				aria-label={t("artifacts.canvas.props.title")}
 				className="flex h-10 shrink-0 items-center gap-1 border-border border-b px-2"
 			>

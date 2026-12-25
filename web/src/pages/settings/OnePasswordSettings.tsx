@@ -316,7 +316,7 @@ function AccountRows({
 						})
 					}
 					trailing={
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs/normal text-muted">
 							{account.loginCount === undefined
 								? t("onePassword.account.unknown")
 								: t("onePassword.account.count", {

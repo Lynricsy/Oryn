@@ -272,7 +272,7 @@ export function ManualCallbackDialog({
 				}}
 			>
 				<p className="text-[13px] text-muted">{t("mcpOAuth.manual.intro")}</p>
-				<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+				<div className="flex flex-col gap-1 text-xs/normal text-muted">
 					<span>{t("mcpOAuth.manual.redirect")}</span>
 					<span
 						data-testid="mcp-oauth-manual-redirect"
@@ -467,7 +467,7 @@ function ClientDialog({
 						hint={t("mcpOAuth.dialog.callback.manualHint")}
 					/>
 				</fieldset>
-				<div className="flex flex-col gap-1 text-[12.5px]">
+				<div className="flex flex-col gap-1 text-xs/normal">
 					<span className="text-faint">
 						{t("mcpOAuth.dialog.callback.uri")}
 					</span>
@@ -531,7 +531,7 @@ function ServerDetail({ server }: { server: McpOAuthServer }): ReactNode {
 		});
 	if (rows.length === 0 && !server.clientSecretIgnored) return null;
 	return (
-		<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+		<div className="flex flex-col gap-1 text-xs text-muted">
 			{rows.length > 0 && (
 				<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
 					{rows.map((r) => (
@@ -656,7 +656,7 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 			<div className="flex flex-col gap-1">
 				<ServerDetail server={server} />
 				{(opened || manual) && (
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs/normal">
 						{opened && (
 							<a
 								href={opened}
@@ -683,7 +683,7 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 					</div>
 				)}
 				{done && (
-					<p role="status" className="text-[12.5px] text-ok">
+					<p role="status" className="text-xs/normal text-ok">
 						{t("mcpOAuth.notice.authorized", { url })}
 					</p>
 				)}

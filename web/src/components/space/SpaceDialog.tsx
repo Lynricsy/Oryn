@@ -156,8 +156,9 @@ export function SpaceDialog({
 					</Callout>
 				)}
 				<Field
+					error={nameTaken && t("space.nameTaken")}
 					label={t("space.name")}
-					hint={nameTaken ? undefined : t("space.nameHint")}
+					hint={t("space.nameHint")}
 				>
 					<TextInput
 						autoFocus
@@ -167,11 +168,6 @@ export function SpaceDialog({
 						onChange={(e) => setName(e.target.value)}
 					/>
 				</Field>
-				{nameTaken && (
-					<p role="alert" className="-mt-2 text-err text-xs">
-						{t("space.nameTaken")}
-					</p>
-				)}
 				<Field label={t("space.goal")} hint={t("space.goalHint")}>
 					<TextArea
 						rows={3}

@@ -20,6 +20,7 @@ import { Checkbox } from "../ui/primitives";
 const MAX_HEIGHT = 420;
 
 export function ProjectPickerPopover({
+	anchor,
 	projects,
 	projectId,
 	linkable,
@@ -29,6 +30,7 @@ export function ProjectPickerPopover({
 	onCreate,
 	onClose,
 }: {
+	anchor?: RefObject<HTMLElement | null>;
 	projects: readonly Project[];
 	projectId: string | undefined;
 	/** 所选项目可挂载的关联仓库；空数组 = 不显示这一段 */
@@ -75,6 +77,7 @@ export function ProjectPickerPopover({
 	}, []);
 	return (
 		<Popover
+			anchor={anchor}
 			onClose={onClose}
 			bare
 			maxHeight={MAX_HEIGHT}

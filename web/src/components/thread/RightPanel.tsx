@@ -38,6 +38,7 @@ import {
 } from "../../lib/native-header";
 import { contentTabs } from "../../lib/orb-features";
 import { useRail, useRailActions } from "../../lib/rail";
+import { rovingKeys } from "../../lib/roving";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { useThread } from "../../state/stores";
 import { useTerminals } from "../../state/terminals";
@@ -499,6 +500,7 @@ export function ThreadTabStrip({
 		<div
 			ref={listRef}
 			role="tablist"
+			onKeyDown={rovingKeys}
 			aria-label={t("rightPanel.label")}
 			data-testid="thread-tabs"
 			className="focus-inset relative -m-1 flex min-w-0 flex-1 scroll-px-1 items-center gap-px overflow-x-auto p-1 [scrollbar-width:none]"

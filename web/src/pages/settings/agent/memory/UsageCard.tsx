@@ -16,6 +16,7 @@ import {
 	GroupRow,
 } from "../../../../components/ui/workbench";
 import { formatTokens } from "../../../../lib/format";
+import { rovingKeys } from "../../../../lib/roving";
 import { MemoryError } from "./errors";
 
 type Window = "day" | "week";
@@ -46,7 +47,7 @@ export function UsageCard(): ReactNode {
 		<Group
 			title={t("memoryPage.usage.title")}
 			action={
-				<div role="tablist" className="flex gap-0.5">
+				<div role="tablist" onKeyDown={rovingKeys} className="flex gap-0.5">
 					{(["day", "week"] as const).map((w) => (
 						<button
 							key={w}
@@ -81,7 +82,7 @@ export function UsageCard(): ReactNode {
 										: i.purpose
 								}
 								trailing={
-									<span className="flex flex-wrap justify-end gap-x-3 text-[12.5px] text-muted tabular-nums">
+									<span className="flex flex-wrap justify-end gap-x-3 text-xs/normal text-muted tabular-nums">
 										<span>
 											{t("memoryPage.usage.calls")} {c.calls}
 										</span>

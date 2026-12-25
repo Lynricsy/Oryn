@@ -804,6 +804,7 @@ function AgentDialog({
 				) : (
 					<>
 						<Field
+							error={showErrors && nameError}
 							label={t("agentPages.name")}
 							hint={creating ? t("agentPages.nameHint") : undefined}
 						>
@@ -817,9 +818,6 @@ function AgentDialog({
 								onChange={(e) => setName(e.target.value)}
 							/>
 						</Field>
-						{showErrors && nameError && (
-							<p className="-mt-2 text-err text-xs">{nameError}</p>
-						)}
 						<Field
 							label={t("agentPages.fields.description")}
 							hint={t("agentPages.subagents.descriptionHint")}

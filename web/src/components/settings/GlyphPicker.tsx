@@ -22,6 +22,7 @@ import {
 import { isImeKeyEvent } from "../../lib/ime";
 import { isNerdGlyph } from "../../lib/title";
 import { useBreakpoint } from "../../lib/viewport";
+import { textScaleFactor } from "../../state/theme";
 import { Popover } from "../ui/PickerPopover";
 import { TextInput, tabClass } from "../ui/primitives";
 
@@ -228,10 +229,11 @@ function GlyphPanel({
 	}, [featured, tab, catalog, query, t]);
 
 	const scroller = useRef<HTMLDivElement>(null);
+	const row = ROW * textScaleFactor();
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement: () => scroller.current,
-		estimateSize: () => ROW,
+		estimateSize: () => row,
 		overscan: 6,
 	});
 	// 换页或改搜索词：回到顶部
@@ -328,7 +330,7 @@ function GlyphPanel({
 										key={row.key}
 										className="absolute top-0 left-0 w-full"
 										style={{
-											height: ROW,
+											height: row,
 											transform: `translateY(${v.start}px)`,
 										}}
 									>

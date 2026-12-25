@@ -7612,6 +7612,8 @@
 			"warnPct": "预警线",
 			"warnHint": "用量达到上限的这个比例时先提醒一次；0 = 只在超出时告警。",
 			"warnPctField": "预警线（%）",
+			"warnInvalid": "填 0 到 99 的整数。",
+			"timezoneInvalid": "不认识这个时区名，应当像 Asia/Shanghai。",
 			"warnZero": "0–99；0 = 只在超出时告警",
 			"timezone": "时区",
 			"timezoneHint": "按这个时区切分自然日和自然月。",
