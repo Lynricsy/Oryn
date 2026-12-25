@@ -107,7 +107,22 @@ export function NativePageHeader({
 						{s.text}
 					</span>
 				))}
-				groups={nav.menu}
+				groups={
+					// 左钮成了返回的页面：侧栏从标题菜单打开
+					typeof back === "string"
+						? [
+								...(nav.menu ?? []),
+								[
+									{
+										key: "sidebar",
+										icon: "sidebar",
+										label: t("nav.sidebar"),
+										onSelect: () => uiStore.getState().toggleSidebar(),
+									},
+								],
+							]
+						: nav.menu
+				}
 				tools={nav.tools}
 				trailing={nav.trailing}
 				native={({ dark }) => ({
@@ -129,18 +144,20 @@ export function NativePageHeader({
 	);
 }
 
-/** 滚动区的第一个孩子：悬浮页头盖在内容上时让出它的高度；`children`（标签页、分段）只在这时显示，其它宿主它们在页头里。 */
-export function PageTop({ children }: { children?: ReactNode }): ReactNode {
+/** 悬浮页头盖住滚动区顶部的高度（px）；其它宿主为 0。滚动区里有锚点跳转的给它作 `scrollPaddingTop`。 */
+export function usePageTopInset(): number {
 	const native = useNativePage();
 	const safeTop = useSafeTop();
-	if (!native) return null;
+	return native ? (safeTop || 8) + ROW : 0;
+}
+
+/** 滚动区的第一个孩子：悬浮页头盖在内容上时让出它的高度；`children`（标签页、分段）只在这时显示，其它宿主它们在页头里。 */
+export function PageTop({ children }: { children?: ReactNode }): ReactNode {
+	const inset = usePageTopInset();
+	if (inset === 0) return null;
 	return (
 		<>
-			<div
-				aria-hidden
-				className="shrink-0"
-				style={{ height: (safeTop || 8) + ROW }}
-			/>
+			<div aria-hidden className="shrink-0" style={{ height: inset }} />
 			{children && <div className="mb-3 flex justify-center">{children}</div>}
 		</>
 	);

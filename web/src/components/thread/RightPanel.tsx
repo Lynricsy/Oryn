@@ -752,82 +752,86 @@ export const RightPanel = memo(function RightPanel({
 			aria-label={t("rightPanel.label")}
 		>
 			{!immersive && nativeHeader}
-			<div
-				// 承载窗口控件时（同级面板总是）标签条这一行就是窗口最上面的标题行：空白处可拖动窗口
-				data-window-drag={peer || chromeLeft || chromeRight ? "" : undefined}
-				data-chrome-row={
-					!peer && (chromeLeft || chromeRight) ? "panel" : undefined
-				}
-				className={`${nativePage ? "hidden" : "flex"} h-12 shrink-0 items-center gap-1 border-border border-b pr-2 ${peer ? "pl-2 sm:pl-3" : "pl-2.5"}`}
-			>
-				<ChromeLead show={chromeLeft} />
-				{viewMenu ? (
-					<>
-						<IconButton
-							icon="back"
-							label={t("rightPanel.backToAgent")}
-							onClick={() => uiStore.getState().setThreadTab("agent")}
-						/>
-						<h2
-							data-testid="peer-panel-title"
-							className="flex min-w-0 flex-1 items-center gap-2 px-1 font-semibold text-sm"
-						>
-							<Icon
-								name={TAB_ICON[shown]}
-								size={15}
-								aria-hidden
-								className="shrink-0 text-muted"
-							/>
-							<span className="truncate">{t(`rightPanel.tabs.${shown}`)}</span>
-						</h2>
-						<ThreadViewMenu threadId={threadId} tabs={tabs} shown={shown} />
-					</>
-				) : (
-					<>
-						{peer && (
+			{!nativePage && (
+				<div
+					// 承载窗口控件时（同级面板总是）标签条这一行就是窗口最上面的标题行：空白处可拖动窗口
+					data-window-drag={peer || chromeLeft || chromeRight ? "" : undefined}
+					data-chrome-row={
+						!peer && (chromeLeft || chromeRight) ? "panel" : undefined
+					}
+					className={`flex h-12 shrink-0 items-center gap-1 border-border border-b pr-2 ${peer ? "pl-2 sm:pl-3" : "pl-2.5"}`}
+				>
+					<ChromeLead show={chromeLeft} />
+					{viewMenu ? (
+						<>
 							<IconButton
-								icon="menu"
-								label={t("nav.sidebar")}
-								data-sidebar-toggle=""
-								onClick={() => uiStore.getState().toggleSidebar()}
+								icon="back"
+								label={t("rightPanel.backToAgent")}
+								onClick={() => uiStore.getState().setThreadTab("agent")}
 							/>
-						)}
-						<ThreadTabStrip
-							threadId={threadId}
-							tabs={tabs}
-							shown={shown}
-							onSelect={(id) =>
-								peer
-									? uiStore.getState().setThreadTab(id)
-									: id !== "agent" && uiStore.getState().setPanelTab(id)
-							}
-							// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
-							// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
-							reserve={
-								canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
-							}
+							<h2
+								data-testid="peer-panel-title"
+								className="flex min-w-0 flex-1 items-center gap-2 px-1 font-semibold text-sm"
+							>
+								<Icon
+									name={TAB_ICON[shown]}
+									size={15}
+									aria-hidden
+									className="shrink-0 text-muted"
+								/>
+								<span className="truncate">
+									{t(`rightPanel.tabs.${shown}`)}
+								</span>
+							</h2>
+							<ThreadViewMenu threadId={threadId} tabs={tabs} shown={shown} />
+						</>
+					) : (
+						<>
+							{peer && (
+								<IconButton
+									icon="menu"
+									label={t("nav.sidebar")}
+									data-sidebar-toggle=""
+									onClick={() => uiStore.getState().toggleSidebar()}
+								/>
+							)}
+							<ThreadTabStrip
+								threadId={threadId}
+								tabs={tabs}
+								shown={shown}
+								onSelect={(id) =>
+									peer
+										? uiStore.getState().setThreadTab(id)
+										: id !== "agent" && uiStore.getState().setPanelTab(id)
+								}
+								// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
+								// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
+								reserve={
+									canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
+								}
+							/>
+						</>
+					)}
+					{canMax && shown !== "info" && shown !== "artifacts" && (
+						<IconButton
+							icon={max ? "minimize" : "maximize"}
+							size={14}
+							label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
+							active={max}
+							onClick={() => uiStore.getState().togglePanelMax()}
 						/>
-					</>
-				)}
-				{canMax && shown !== "info" && shown !== "artifacts" && (
-					<IconButton
-						icon={max ? "minimize" : "maximize"}
-						size={14}
-						label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
-						active={max}
-						onClick={() => uiStore.getState().togglePanelMax()}
-					/>
-				)}
-				{onClose && !peer && !chromeRight && (
-					<IconButton
-						icon="close"
-						size={14}
-						label={t("common.close")}
-						onClick={onClose}
-					/>
-				)}
-				{chromeRight && <WindowControls side="right" className="ml-1" />}
-			</div>
+					)}
+					{onClose && !peer && !chromeRight && (
+						<IconButton
+							icon="close"
+							size={14}
+							label={t("common.close")}
+							onClick={onClose}
+						/>
+					)}
+					{chromeRight && <WindowControls side="right" className="ml-1" />}
+				</div>
+			)}
 			<div className="relative min-h-0 flex-1">
 				{preview && orbId && (
 					<div className="absolute inset-0 z-20 bg-panel">

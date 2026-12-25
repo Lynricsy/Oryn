@@ -19,6 +19,7 @@ import {
 	NativePageHeader,
 	PageTop,
 	useNativePage,
+	usePageTopInset,
 } from "../components/layout/PageHeader";
 import {
 	ChromeLead,
@@ -97,6 +98,7 @@ export function SettingsPage({
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
 	const nativePage = useNativePage();
+	const topInset = usePageTopInset();
 	const visible = visibleEntries(host.desktop !== null);
 	const sidebarToggle = useSidebarToggleShown();
 	const contentRef = useRef<HTMLDivElement>(null);
@@ -200,6 +202,7 @@ export function SettingsPage({
 				<div
 					key={location.pathname + tab}
 					className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-safe sm:px-6"
+					style={{ scrollPaddingTop: topInset || undefined }}
 				>
 					<PageTop />
 					<div
