@@ -1954,7 +1954,7 @@ snapshots:
 1. **`quiesce`**：暂持输入立即生效（见「暂持输入」）。每 2s 调一次 `TryQuiesce(from)`（与冻结、停机同一判定：全部线程 settled、无排队、无在途命令与投递），静止时在闸门内把阶段推进到下一步。来源已冻结 / 停机时直接推进、不唤醒。超过 `swap.quiesce_timeout`（0 = 不限）→ `quiesce_timeout`。只在回合边界等待：控制面拦不住 orb 内 omp 的单次工具调用。
 2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`，按 `(orb, id)` 幂等，重启后加入原任务。Docker sysbox 的运行中容器会被停机、提交、再启动；Firecracker 运行中先 fsfreeze。快照后照常轮换令牌。
 3. **`create_orb`**：`orbs.Create{SnapshotOf: from, SnapshotID, Type: target_type, 来源的项目、GitHub 身份与全自动标记, SwapOp: op.id}`，不带 Profile。`insertOrb` 在建 orb 的同一事务里写 `swap_ops.to_orb_id`（0 行即不建 orb），重启后沿用它，不建第二台；`FindUnboundSnapshotOrb` 只是没有 `to_orb_id` 的旧行的回退。等目标 `ready` 且 link 接入；目标盘上有 `setup.done`，只跑 resume；登记表的 `orbId` 不符，目标不会报上任何线程。回滚在这一步唤醒保留的旧 orb。
-4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘会话短于游标，探测失败。
+4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后（那次搬迁的 `finished_at` 起）转录里有过新消息的，旧盘上没有它们，按 `probe_failed` 拒绝；没有的话两边只差 omp 自己的启停记录，游标一律按 0 下发（只核对会话文件在、打开的是同一份），改绑后由旧 orb 的 orbd 从旧盘重新同步。
 5. **`rebind`**：先对来源上每个线程（有 link 时）发 `agent.stop`。然后经 `ProfileHandOver`（`desktop.Service.HandOver`）在一个事务里：
    - 来源当前确实持有某 Profile 的独占租约时，先关闭式保存，再释放、由目标取得；租约已被别的 orb 接管或无人持有时只复制绑定。目标以原模式（独占 / 只读）写绑定，来源的绑定清为「不用」；`orb_desktops.proxy_override`（含临时直连 `''`）原样复制到目标。
    - `ListThreadsByOrb(from)` 必须是 `swap_op_threads` 的子集，否则回滚事务、`threads_changed`；`RebindThreadsCAS(from, to)`（`UPDATE threads SET orb_id = to WHERE orb_id = from`）的行数必须相等。

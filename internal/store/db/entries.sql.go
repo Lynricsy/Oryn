@@ -159,6 +159,23 @@ func (q *Queries) GetThreadEntryCursor(ctx context.Context, id string) (GetThrea
 	return i, err
 }
 
+const hasMessagesSince = `-- name: HasMessagesSince :one
+SELECT EXISTS (SELECT 1 FROM entries WHERE thread_id = ?1 AND type IN ('message', 'custom_message') AND ts >= CAST(?2 AS INTEGER))
+`
+
+type HasMessagesSinceParams struct {
+	ThreadID string `json:"threadId"`
+	Since    int64  `json:"since"`
+}
+
+// Whether the conversation went on at or after @since (unix ms): omp's own bookkeeping entries do not count.
+func (q *Queries) HasMessagesSince(ctx context.Context, arg HasMessagesSinceParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasMessagesSince, arg.ThreadID, arg.Since)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listEntriesAfter = `-- name: ListEntriesAfter :many
 SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `
