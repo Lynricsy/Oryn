@@ -18,7 +18,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
-import { ApiError } from "../api/client";
 import { useProjects } from "../api/queries";
 import {
 	type Space,
@@ -27,6 +26,7 @@ import {
 	useSpaceProgress,
 	useUpdateSpace,
 } from "../api/space-queries";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
 import { SpaceProgress } from "../components/space/SpaceProgress";
@@ -43,7 +43,6 @@ import { Badge, ProjectBadge, Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import {
 	describeError,
-	EmptyState,
 	IconButton,
 	Menu,
 	type MenuItem,
@@ -382,7 +381,6 @@ function SpaceView({
 	spaceId: string;
 	onEdit: (space: Space) => void;
 }): ReactNode {
-	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
@@ -427,19 +425,13 @@ function SpaceView({
 					</div>
 				</Sheet>
 			);
-		// 只有 404 才说「不存在」；其余是没读到，给重试
-		const missing =
-			space.error instanceof ApiError && space.error.status === 404;
+		if (isMissing(space.error)) return <NotFoundPage kind="space" />;
 		return (
 			<Sheet
 				inset={expanded}
 				className="flex h-full min-w-0 flex-1 items-center justify-center p-6"
 			>
-				{missing ? (
-					<EmptyState icon="target" title={t("space.notFound")} />
-				) : (
-					<LoadError query={space} />
-				)}
+				<LoadError query={space} />
 			</Sheet>
 		);
 	}

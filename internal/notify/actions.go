@@ -70,6 +70,11 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 	if !ok || utf8Len(c.Text) > maxPushBody {
 		return nil, "", false
 	}
+	if c.Markdown {
+		if text, whole := plainWhole(c.Text); whole { // 按钮旁的问题必须完整：会丢内容时用原文
+			return choiceActions(c), text, true
+		}
+	}
 	return choiceActions(c), c.Text, true
 }
 
@@ -106,7 +111,11 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 			opts[i].Role = new(apigen.NotificationQuickOptionRole(a.Role))
 		}
 	}
-	return &apigen.NotificationQuickAnswer{Question: c.Text, Options: opts}
+	q := &apigen.NotificationQuickAnswer{Question: c.Text, Options: opts}
+	if c.Markdown {
+		q.Markdown = new(true)
+	}
+	return q
 }
 
 // withdrawPayload 是撤回消息 `{"v":1,"kind":"withdraw","id","tag"}`：设备只在 tag 上仍显示着同一 id 的通知时撤掉它，

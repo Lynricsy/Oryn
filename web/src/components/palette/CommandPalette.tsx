@@ -40,6 +40,7 @@ import {
 	queryTerms,
 	type TextRange,
 } from "../../lib/palette-match";
+import { plainSnippet } from "../../lib/plain-snippet";
 import { SETTINGS_ROWS, settingsRowPath } from "../../lib/settings-index";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
@@ -472,6 +473,7 @@ export function CommandPalette(): ReactNode {
 				if (h.archived) tags.push(t("palette.archived"));
 				if (h.copies > 1)
 					tags.push(t("palette.forks", { count: h.copies - 1 }));
+				const snippet = plainSnippet(h.snippet, h.highlights);
 				return {
 					kind: "item",
 					key: `content:${h.threadId}:${h.entryId}`,
@@ -483,8 +485,8 @@ export function CommandPalette(): ReactNode {
 						/>
 					),
 					label: title,
-					detail: h.snippet,
-					detailRanges: h.highlights,
+					detail: snippet.text,
+					detailRanges: snippet.ranges,
 					multiline: true,
 					tags,
 					meta: h.ts > 0 ? formatRelative(h.ts) : undefined,

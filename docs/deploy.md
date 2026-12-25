@@ -1261,7 +1261,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 
 全自动线程的身份按以下规则决定（Q6）：
 
-- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「GitHub trigger skipped」）。
+- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它，否则回退到我的账号，并在首条提示词末尾追加一行 `[Oryn: the Agent GitHub account is unavailable, so this automated thread uses the owner's GitHub account instead.]`。设置为 `user` 时一律用我的账号。
 - **定时的入站 Webhook（M31）**：Webhook 触发的运行同样只用 Agent 账号。Agent 账号不可用时这次运行失败（`error = github_agent_required`），不回退到我的账号；同一定时按时与手动触发的运行仍按上一条的规则。
 - 断开 Agent 账号**不会**把设置改回 `user`，Agent 账号未连接时也可以选 `agent`。`mention` 规则只能在 Agent 账号已连接时创建（否则 409 `github_agent_required`）。

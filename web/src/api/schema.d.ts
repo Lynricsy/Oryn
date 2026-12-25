@@ -20676,6 +20676,8 @@ export interface components {
         NotificationQuickAnswer: {
             /** @description 完整问题（保留多行；confirm 附上说明） */
             question: string;
+            /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
+            markdown?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
