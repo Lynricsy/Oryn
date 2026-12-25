@@ -1,6 +1,7 @@
 /**
- * 停止正在运行的回合：停止按钮、Esc Esc、命令面板、忙时的「中断并发送」与空回车都经这里。
+ * 停止正在运行的回合：停止按钮、Esc Esc、命令面板、忙时的「中断并发送」都经这里。
  *
+ * - 停止只停当前这一轮，排着的接着执行；停下后告诉用户，以及怎样连它们一起停（Esc Esc 取回、逐条删除、清空）。
  * - 命令带上用户看到的那个回合（`stopTarget`），已经换了回合就什么也不停，告诉用户现在在跑哪一条，由他再停一次。
  * - 还不知道在跑的是哪一条（刚打开、刚重连）时不停，也不记下这次点击；取到状态后告诉用户。
  * - agent 不能核对（升级前建的环境，仍是旧 Core）时先问，用户确认后换一张票强制停止：只在当前连接发一次，断线不补发。
@@ -14,15 +15,12 @@ import { type OmpCommandError, realtime } from "../realtime/socket";
 import { isRecord } from "../tool-render/util";
 import { isThreadBusy } from "./actions";
 import { type RunningTurn, stopTarget } from "./running-turn";
-import { getThreadStore, useThread } from "./stores";
+import { getThreadStore, isReconnecting, useThread } from "./stores";
 import { showToast } from "./toasts";
 
 type StopType = Extract<
 	OmpCommandType,
-	| "abort"
-	| "abort_and_prompt"
-	| "abort_and_restore_queue"
-	| "abort_and_deliver_queue"
+	"abort" | "abort_and_prompt" | "abort_and_restore_queue"
 >;
 export type StopCommand = CommandOf<StopType>;
 /** 停成了：`data` 是应答（`abort` 没有内容）。 */
@@ -32,6 +30,19 @@ export interface Stopped<T extends StopCommand> {
 
 /** 正在停止的回合：线程 id → 回合 id。界面据此显示「正在停止」，回合换了就不再算。 */
 export const stoppingStore = createStore<Record<string, string>>(() => ({}));
+
+/** 有引导或排队的消息在 agent 那里等着；还没交给它的（搬迁、恢复、断网）不算。 */
+export function hasQueuedMessages(threadId: string): boolean {
+	const ts = getThreadStore(threadId).getState();
+	return (
+		(ts.queue?.steering.length ?? 0) +
+			(ts.queue?.followUp.length ?? 0) +
+			(ts.queueItems?.steering.length ?? 0) +
+			(ts.queueItems?.followUp.length ?? 0) +
+			ts.optimisticQueue.filter((o) => !o.held).length >
+		0
+	);
+}
 
 /** 没有回合在跑，但目标或循环的下一轮即将自动开始。 */
 export function useContinuesSoon(threadId: string): boolean {
@@ -162,10 +173,16 @@ async function stopTurn<T extends StopCommand>(
 		)
 			return undefined;
 		const { id } = turn;
+		const queued = frame.type === "abort" && hasQueuedMessages(threadId);
 		stoppingStore.setState({ [threadId]: id });
 		try {
 			const stopped = await send(threadId, frame, turn, timeoutMs);
-			tellCancelled(threadId, stopped.data);
+			if (queued)
+				showToast({
+					id: toastId(threadId),
+					text: i18n.t("stopRun.queueContinues"),
+				});
+			else tellCancelled(threadId, stopped.data);
 			return stopped;
 		} catch (e) {
 			const { code, message } = e as OmpCommandError;
@@ -220,6 +237,11 @@ export async function stopRun<T extends StopCommand>(
 	frame: T,
 	timeoutMs?: number,
 ): Promise<Stopped<T> | undefined> {
+	// 不留到连上再停：那时在跑的可能已经是下一条
+	if (isReconnecting()) {
+		tell(threadId, i18n.t("stopRun.offline"));
+		return undefined;
+	}
 	const view = turnView(threadId);
 	let target = stopTarget(view, Date.now());
 	const seen = told.get(threadId);

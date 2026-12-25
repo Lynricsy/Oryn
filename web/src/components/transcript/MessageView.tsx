@@ -2183,7 +2183,11 @@ function AssistantMessage({
 				<div style={blocks.length > 0 ? { marginTop: GAP_FLOW } : undefined}>
 					{stop === "aborted" ? (
 						<Callout tone="neutral" icon="stop">
-							{t("transcript.aborted")}
+							{t(
+								blocks.length > 0
+									? "transcript.aborted"
+									: "transcript.abortedUnread",
+							)}
 						</Callout>
 					) : retry?.recovered ? (
 						<RecoveredErrors errors={retry.errors} />

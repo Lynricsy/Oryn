@@ -4,7 +4,7 @@
  *   ↑ / ↓ 循环、Enter（无 Shift）或 Tab 选中、Esc 只关菜单（文本再变化后重新允许打开）；输入法组字中的按键一律不处理。
  *   选中后把 `@查询` 换成 `@去空格的名字 `（服务端认去空格全名）。菜单走 `Floating`，贴着托盘向上展开。
  * - 回复某帖：托盘第一节是引用条（作者 + 摘要 + 移除钮），发送时带 `replyToSeq`（回复某成员的帖即点名它）。
- * - Enter 发送、Shift+Enter 换行；发送成功才清空。归档的房间禁用。
+ * - Enter 发送、Shift+Enter 换行；发送成功才去掉发出的那段，等待期间接着写的留着。归档的房间禁用。
  */
 
 import {
@@ -22,7 +22,7 @@ import {
 	usePostRoomMessage,
 } from "../../api/room-queries";
 import { useImeComposition } from "../../lib/ime";
-import { useKeptDraft } from "../../state/kept-drafts";
+import { useKeptDraft, useKeptSend } from "../../state/kept-drafts";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
 import { describeError } from "../ui/primitives";
@@ -57,7 +57,9 @@ export function RoomComposer({
 	const post = usePostRoomMessage(room.id);
 	const ime = useImeComposition();
 	const ref = useRef<HTMLTextAreaElement>(null);
-	const [text, setText] = useKeptDraft(`room:${room.id}`, "");
+	const draftKey = `room:${room.id}`;
+	const [text, setText] = useKeptDraft(draftKey, "");
+	const [sending, sendDraft] = useKeptSend(draftKey, ref, ime.isComposing);
 	const [caret, setCaret] = useState(0);
 	// Esc 关掉时记下当时的文本；文本一变就重新允许打开（渲染期派生）
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
@@ -137,22 +139,22 @@ export function RoomComposer({
 	};
 	const send = () => {
 		const body = text.trim();
-		if (!body || disabled || post.isPending) return;
-		const sent = text;
-		post.mutate(
-			{
-				text: body,
-				...(replyTo ? { replyToSeq: replyTo.seq } : {}),
-			},
-			{
-				onSuccess: () => {
-					// 等待期间又输入了新内容就保留
-					setText((cur) => (cur === sent ? "" : cur));
-					setCaret(0);
-					onCancelReply();
-				},
-			},
-		);
+		if (!body || disabled || sending) return;
+		void sendDraft(() =>
+			post
+				.mutateAsync({
+					text: body,
+					...(replyTo ? { replyToSeq: replyTo.seq } : {}),
+				})
+				.then(
+					() => {
+						onCancelReply();
+						return true;
+					},
+					// 原因由 `post.error` 显示
+					() => false,
+				),
+		).then(() => setCaret(ref.current?.selectionStart ?? 0));
 	};
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -193,7 +195,7 @@ export function RoomComposer({
 		}
 	};
 
-	const canSend = !disabled && text.trim().length > 0 && !post.isPending;
+	const canSend = !disabled && text.trim().length > 0 && !sending;
 	const listId = `room-mention-${room.id}`;
 	return (
 		<div data-testid="room-composer">

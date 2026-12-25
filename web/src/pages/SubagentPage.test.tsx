@@ -232,7 +232,7 @@ describe("SubagentPage", () => {
 		await vi.waitFor(() => expect(box).toHaveValue(""));
 	});
 
-	it("回执未到：连按 Enter 只发一次；期间改了草稿，回执成功后不清掉新草稿", async () => {
+	it("回执未到：连按 Enter 只发一次；期间接着写的留下，发出的那段去掉，再发不会把前一条又发一次", async () => {
 		setup({ agentStatus: "ready", entries: ENTRIES });
 		// web 的 lib 目标没有 Promise.withResolvers
 		let resolveAck: (v: unknown) => void = () => undefined;
@@ -258,7 +258,7 @@ describe("SubagentPage", () => {
 			resolveAck({});
 			await ack;
 		});
-		expect(box).toHaveValue("先看 hub.go，再看 socket.ts");
+		expect(box).toHaveValue("，再看 socket.ts");
 		expect(steers()).toHaveLength(1);
 		expect(
 			screen.getByRole("button", { name: i18n.t("common.send") }),
