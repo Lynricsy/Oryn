@@ -2,11 +2,14 @@ package orbs
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -54,4 +57,21 @@ func TestRunningTerminalProgramsKeepTheOrbAwake(t *testing.T) {
 	clock = clock.Add(6 * time.Minute)
 	b.svc.EvaluateIdle(ctx)
 	assert.Equal(t, StateFreezing, b.state(busy.ID))
+}
+
+// orbd 随采样上报的程序送到这台 orb 上，断线后清空。
+func TestTerminalProgramsArriveWithSamples(t *testing.T) {
+	drv := newFakeDriver()
+	h := newHarness(t, drv, nil, nil)
+	o, err := h.svc.Create(context.Background(), CreateParams{})
+	require.NoError(t, err)
+	h.waitState(o.ID, StateReady, 10*time.Second)
+	fake := drv.orbd(o.ID)
+	fake.mu.Lock()
+	ctl := fake.ctl
+	fake.mu.Unlock()
+	require.NoError(t, ctl.Notify("metrics.sample", apigen.OrbMetricSample{TS: time.Now().UnixMilli(), MemLimitMB: 1, Terminals: []string{"make"}}))
+	require.Eventually(t, func() bool { return slices.Equal(h.svc.Terminals(o.ID), []string{"make"}) }, 5*time.Second, 10*time.Millisecond)
+	fake.disconnect()
+	require.Eventually(t, func() bool { return h.svc.Terminals(o.ID) == nil }, 5*time.Second, 10*time.Millisecond)
 }

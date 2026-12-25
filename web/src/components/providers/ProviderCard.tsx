@@ -453,7 +453,7 @@ function OrbRow({
 								<span className="truncate">{orb.projectName}</span>
 							</>
 						)}
-						{isRunning && !!orb.terminals?.length && (
+						{isRunning && !isBox && !!orb.terminals?.length && (
 							<>
 								<span aria-hidden>·</span>
 								<span

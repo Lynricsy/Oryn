@@ -345,7 +345,8 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 /** 终端里还有程序在跑：说明这台 orb 为什么一直不休眠。 */
 export function TerminalAwakeNotice({ orb }: { orb: Orb }): ReactNode {
 	const { t, i18n } = useTranslation();
-	if (orb.state !== "ready" || !orb.terminals?.length) return null;
+	// Box 本来就不因空闲休眠
+	if (orb.state !== "ready" || orb.box || !orb.terminals?.length) return null;
 	return (
 		<div
 			role="status"
