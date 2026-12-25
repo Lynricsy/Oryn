@@ -888,10 +888,10 @@ export function ThreadScreen({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [threadId, away, composerDisabled, running, dialog, plan, firstUi]);
 
-	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话服务端拒绝 btw，所以没有。
+	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话里服务端只放行 Space 的，全局助手没有。
 	// 转录、文件等子区域各自认领选区；落在别处的选区只给最基本的上下文
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		askThreadId: coordinator ? null : threadId,
+		askThreadId: coordinator && !spaceReply ? null : threadId,
 		selection: (sel, req) => ({
 			threadId: req.askThreadId,
 			text: sel.text,

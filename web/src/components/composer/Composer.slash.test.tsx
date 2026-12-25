@@ -689,6 +689,31 @@ describe("Composer 斜杠命令", () => {
 		expect(await screen.findByText("alpha-token")).toBeInTheDocument();
 	});
 
+	it("Space 协调对话：? 发起旁路提问，不进主对话；/btw 在命令菜单里，全局助手的没有", async () => {
+		reply();
+		const assistant = mount({ coordinator: true });
+		fireEvent.change(box(), { target: { value: "/bt" } });
+		expect(screen.queryByText("/btw")).toBeNull();
+		assistant.unmount();
+		resetComposerDrafts();
+
+		mount({ coordinator: true, space: SPACE });
+		fireEvent.change(box(), { target: { value: "/bt" } });
+		expect(await screen.findByText("/btw")).toBeInTheDocument();
+		fireEvent.change(box(), { target: { value: "?为什么派给它" } });
+		expect(screen.queryByTestId("composer-prefix-as-text")).toBeNull();
+		fireEvent.change(box(), { target: { value: "" } });
+		await send("?为什么派给它");
+		expect(cmd.mock.calls.map(([, frame]) => frame)).toContainEqual({
+			type: "btw",
+			question: "为什么派给它",
+		});
+		expect(cmd.mock.calls.some(([, frame]) => frame.type === "prompt")).toBe(
+			false,
+		);
+		expect(uiStore.getState().dialog).toEqual({ kind: "btw" });
+	});
+
 	it("协调对话里 ? / ! / $ 开头：输入时写明会按普通消息发送；工作线程不提示", () => {
 		const hint = () => screen.queryByTestId("composer-prefix-as-text");
 		const view = mount({ coordinator: true });
