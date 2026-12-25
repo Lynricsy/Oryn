@@ -64,11 +64,50 @@ export const PANEL_WIDTH_KEY = "oryn.panel.width";
 export const PANEL_MIN_WIDTH = 360;
 const PANEL_DEFAULT_WIDTH = 420;
 
-/** 面板宽度夹到 [PANEL_MIN_WIDTH, 视口 70%]（视口过窄时下限优先）。 */
-export function clampPanelWidth(width: number, viewport: number): number {
-	const max = Math.max(PANEL_MIN_WIDTH, Math.floor(viewport * 0.7));
-	if (!Number.isFinite(width)) return Math.min(PANEL_DEFAULT_WIDTH, max);
-	return Math.round(Math.min(max, Math.max(PANEL_MIN_WIDTH, width)));
+/** Space 右列：开合（"1" / "0"）与列宽，和线程页的右栏分开记；没动过时没有值。 */
+export const SPACE_SIDE_OPEN_KEY = "oryn.spaceSide.open";
+export const SPACE_SIDE_WIDTH_KEY = "oryn.spaceSide.width";
+/** 右列里没有标签条，只要放得下线程卡片就行，下限比线程页的面板小。 */
+export const SPACE_SIDE_MIN_WIDTH = 280;
+const SPACE_SIDE_DEFAULT_WIDTH = 320;
+/** Bot 主线「现场」列的开合（"1" / "0"）；没动过时没有值，按窗口宽度决定。 */
+export const BOT_SIDE_OPEN_KEY = "oryn.botSide.open";
+
+/** 面板宽度夹到 [min, 视口 70%]（视口过窄时下限优先）。 */
+export function clampPanelWidth(
+	width: number,
+	viewport: number,
+	min = PANEL_MIN_WIDTH,
+	fallback = PANEL_DEFAULT_WIDTH,
+): number {
+	const max = Math.max(min, Math.floor(viewport * 0.7));
+	if (!Number.isFinite(width)) return Math.min(fallback, max);
+	return Math.round(Math.min(max, Math.max(min, width)));
+}
+
+const clampSpaceSide = (width: number) =>
+	clampPanelWidth(
+		width,
+		viewportWidth(),
+		SPACE_SIDE_MIN_WIDTH,
+		SPACE_SIDE_DEFAULT_WIDTH,
+	);
+
+const defaultBotSideOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
+
+/** 同步读取，首帧就按上次的开合与列宽渲染。 */
+export function loadSideColumns(): {
+	spaceSideOpen: boolean;
+	spaceSideWidth: number;
+	botSideOpen: boolean;
+} {
+	const bot = readKey(BOT_SIDE_OPEN_KEY);
+	const width = readKey(SPACE_SIDE_WIDTH_KEY);
+	return {
+		spaceSideOpen: readKey(SPACE_SIDE_OPEN_KEY) !== "0",
+		spaceSideWidth: clampSpaceSide(width ? Number(width) : Number.NaN),
+		botSideOpen: bot === null ? defaultBotSideOpen() : bot === "1",
+	};
 }
 
 function viewportWidth(): number {
@@ -203,9 +242,14 @@ export interface UiState {
 	/** expanded 布局下侧边栏收起（存 localStorage）。 */
 	sidebarCollapsed: boolean;
 	panelOpen: boolean;
-	/** Bot 主线 expanded 布局右侧的「现场」列展开（不持久化，初值同 `panelOpen`）；窄屏标签与双段视口不看它。 */
+	/** Bot 主线 expanded 布局右侧的「现场」列展开（存 localStorage）；窄屏标签与双段视口不看它。 */
 	botSideOpen: boolean;
 	setBotSide(open: boolean): void;
+	/** Space 页 expanded 布局的右列（进度、笔记、定时、线程）展开与列宽（存 localStorage）；窄屏标签不看它。 */
+	spaceSideOpen: boolean;
+	setSpaceSide(open: boolean): void;
+	spaceSideWidth: number;
+	setSpaceSideWidth(width: number, persist?: boolean): void;
 	/** 正在「查看过程」的主线（原始转录代替消息气泡）；null 时看聊天（不持久化）。 */
 	processFor: string | null;
 	setProcess(threadId: string | null): void;
@@ -385,8 +429,20 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	sidebarOpen: false,
 	sidebarCollapsed: loadSidebarCollapsed(),
 	panelOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
-	botSideOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
-	setBotSide: (botSideOpen) => set({ botSideOpen }),
+	...loadSideColumns(),
+	setBotSide: (botSideOpen) => {
+		writeKey(BOT_SIDE_OPEN_KEY, botSideOpen ? "1" : "0");
+		set({ botSideOpen });
+	},
+	setSpaceSide: (spaceSideOpen) => {
+		writeKey(SPACE_SIDE_OPEN_KEY, spaceSideOpen ? "1" : "0");
+		set({ spaceSideOpen });
+	},
+	setSpaceSideWidth: (width, persist = true) => {
+		const spaceSideWidth = clampSpaceSide(width);
+		if (persist) writeKey(SPACE_SIDE_WIDTH_KEY, String(spaceSideWidth));
+		set({ spaceSideWidth });
+	},
 	processFor: null,
 	setProcess: (processFor) => set({ processFor }),
 	panelTab: "info",
@@ -643,9 +699,13 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			PANEL_WIDTH_KEY,
 			COLLAPSED_CARDS_KEY,
 			DESKTOP_SCALE_KEY,
+			SPACE_SIDE_OPEN_KEY,
+			SPACE_SIDE_WIDTH_KEY,
+			BOT_SIDE_OPEN_KEY,
 		])
 			writeKey(key, null);
 		set({
+			...loadSideColumns(),
 			sidebarCollapsed: false,
 			panelWidth: clampPanelWidth(PANEL_DEFAULT_WIDTH, viewportWidth()),
 			collapsedCards: {},
