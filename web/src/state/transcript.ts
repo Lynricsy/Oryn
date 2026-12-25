@@ -671,6 +671,8 @@ export function buildTranscriptHistory(
 	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
 	for (const e of s.entries) {
+		// 子 agent 会话里的调用编号可能与主会话相同（模型服务每次都从 `call_0` 编起）：只认主会话的结果
+		if (!isMainFile(e.file)) continue;
 		const id = toolResultIdOf(e);
 		if (id || e.type === "custom") spotlight = indexSpotlight(spotlight, e, id);
 		// 调用返回后才结束的后台任务：卡片用它的最后一帧收尾（条目在调用结果之后落盘）
@@ -687,10 +689,8 @@ export function buildTranscriptHistory(
 			const answer = resultAnswerOf(e.payload.message);
 			if (answer) addAnswer(seen, id, answer, e.seq);
 		}
-		if (isMainFile(e.file)) {
-			mainEntryIds.add(e.entryId);
-			mainFile = e.file;
-		}
+		mainEntryIds.add(e.entryId);
+		mainFile = e.file;
 	}
 	const viewAnswers: ViewAnswers = new Map();
 	for (const [id, blocks] of seen) {

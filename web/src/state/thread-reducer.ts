@@ -549,6 +549,11 @@ export function toolResultIdOf(entry: Entry): string | undefined {
 	return str(m.toolCallId);
 }
 
+/** 该条目落定了主会话的哪次调用：叠加层里的工具都属于主会话，子 agent 会话里编号相同的结果不算。 */
+function mainToolResultIdOf(entry: Entry): string | undefined {
+	return entry.file.includes("/") ? undefined : toolResultIdOf(entry);
+}
+
 export function strictlyOrdered(entries: Entry[], prev = -Infinity): boolean {
 	for (const e of entries) {
 		if (e.seq <= prev) return false;
@@ -625,7 +630,7 @@ export function mergeEntries(
 				break;
 			}
 		}
-		const tid = toolResultIdOf(e);
+		const tid = mainToolResultIdOf(e);
 		if (tid) {
 			toolIds ??= new Set();
 			toolIds.add(tid);
@@ -1707,7 +1712,7 @@ export function applySnapshot(
 	) {
 		const covered = new Set<string>();
 		for (const e of next.entries) {
-			const tid = toolResultIdOf(e);
+			const tid = mainToolResultIdOf(e);
 			if (tid && next.liveTools[tid]) covered.add(tid);
 			if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
 				next = { ...next, liveMessage: null };

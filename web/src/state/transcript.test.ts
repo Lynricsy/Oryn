@@ -137,6 +137,30 @@ it("后台 task 调用：job_result 条目里的最后一帧替换派发快照�
 	});
 });
 
+it.each(["主会话先到", "子 agent 先到"])(
+	"主会话与子 agent 会话的调用编号相同（%s）：卡片只用主会话的结果",
+	(order) => {
+		const result = (text: string) => ({
+			message: {
+				role: "toolResult",
+				toolCallId: "call_0",
+				content: [{ type: "text", text }],
+			},
+		});
+		const main = (): Entry => entry("s.jsonl", "message", result("主"));
+		const sub = (): Entry => entry("s/Kid.jsonl", "message", result("子"));
+		const { toolResults, sessionFiles } = buildTranscriptHistory({
+			entries: order === "主会话先到" ? [main(), sub()] : [sub(), main()],
+			leafEntryId: undefined,
+			notices: [],
+		});
+		expect(toolResults.get("call_0")).toMatchObject({
+			content: [{ type: "text", text: "主" }],
+		});
+		expect(sessionFiles.byTool.get("call_0")).toBe("s.jsonl");
+	},
+);
+
 it("Spotlight 统计按调用关联到结果条目，不产生额外消息，找回对照文本使用结果序号", () => {
 	const entries = chain("a.jsonl", [
 		[
