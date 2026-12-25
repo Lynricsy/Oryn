@@ -17,8 +17,8 @@ import (
 // standInRunes 是顶替标题的长度上限。
 const standInRunes = 30
 
-// standInTitle 从一条消息取顶替标题：正文第一个非空行的开头；没有正文时用附件名或「图片」。都没有时为空。
-func (s *Service) standInTitle(ctx context.Context, text string, images int, attachments []string) string {
+// textStandIn 取正文第一个非空行的开头；没有正文时为空。
+func textStandIn(text string) string {
 	for line := range strings.Lines(text) {
 		// 自动消息的来源头行不是内容
 		if line = cleanTitle(line); line == "" || strings.HasPrefix(line, "[Oryn ") {
@@ -28,6 +28,36 @@ func (s *Service) standInTitle(ctx context.Context, text string, images int, att
 			return strings.TrimSpace(truncText(line, standInRunes)) + "…"
 		}
 		return line
+	}
+	return ""
+}
+
+// firstMessage 返回线程里第一条用户消息的正文；还没有时为空。
+func firstMessage(ctx context.Context, q *db.Queries, threadID string) string {
+	raw, err := q.FirstUserMessage(ctx, threadID)
+	if err != nil {
+		return ""
+	}
+	var e struct {
+		Message json.RawMessage `json:"message"`
+	}
+	_ = json.Unmarshal([]byte(raw), &e)
+	_, text := messageText(e.Message)
+	return text
+}
+
+// PublicTitle 是公开分享里用的标题：顶替的标题就是第一条消息的原文，不放进链接预览与卡片，按没有标题处理。
+func PublicTitle(ctx context.Context, q *db.Queries, th db.Thread) string {
+	if th.Title != "" && th.TitleSource == string(apigen.ThreadTitleSourceAuto) && th.Title == textStandIn(firstMessage(ctx, q, th.ID)) {
+		return ""
+	}
+	return th.Title
+}
+
+// standInTitle 从一条消息取顶替标题：正文开头；没有正文时用附件名或「图片」。都没有时为空。
+func (s *Service) standInTitle(ctx context.Context, text string, images int, attachments []string) string {
+	if title := textStandIn(text); title != "" {
+		return title
 	}
 	if len(attachments) > 0 {
 		if a, err := s.st.Q.GetAttachment(ctx, attachments[0]); err == nil && !strings.HasPrefix(a.Mime, "image/") {
@@ -77,6 +107,10 @@ func (s *Service) ownerMessaged(ctx context.Context, t *thread, frame []byte, at
 		Images  []json.RawMessage `json:"images"`
 	}
 	_ = json.Unmarshal(frame, &m)
+	// 以前就没有标题的线程取它的第一条消息，不取这一条：PublicTitle 按第一条认
+	if first := firstMessage(ctx, s.st.Q, t.id); textStandIn(first) != "" {
+		m.Message = first
+	}
 	s.standIn(ctx, t, m.Message, len(m.Images), attachments)
 }
 

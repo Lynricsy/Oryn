@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 没有标题的线程先用第一条消息的开头顶上，omp 的标题到了照常取代；主人起的名字不动。
@@ -68,4 +69,19 @@ func TestFirstAssistantMessageStandsInForTitle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "查一下天气", got.Title)
 	assert.Equal(t, apigen.ThreadTitleSourceAuto, got.TitleSource)
+}
+
+// 顶替的标题就是第一条消息的原文：公开分享不带它；正式标题与主人起的照常显示。
+func TestPublicTitleOmitsFirstMessage(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	_, err := f.st.DB.ExecContext(f.ctx, `INSERT INTO entries (thread_id, seq, file, entry_id, type, payload, ts) VALUES (?, 1, 'main.jsonl', 'e1', 'message', '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"我的住址是某某路"}]}}', 1)`, th.id)
+	require.NoError(t, err)
+	for _, c := range []struct{ title, source, want string }{
+		{"我的住址是某某路", "auto", ""},
+		{"整理收件地址", "auto", "整理收件地址"},
+		{"我的住址是某某路", "user", "我的住址是某某路"},
+	} {
+		assert.Equal(t, c.want, PublicTitle(f.ctx, f.st.Q, db.Thread{ID: th.id, Title: c.title, TitleSource: c.source}))
+	}
 }
