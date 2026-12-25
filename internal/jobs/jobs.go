@@ -46,6 +46,8 @@ const (
 	DefaultClaimLease = 6 * time.Minute
 	// DefaultMaxAttempts 是单个任务的最大尝试次数。
 	DefaultMaxAttempts = 3
+	// DefaultRetryDelay 是第一次失败之后隔多久再试，之后每次是上一次的 4 倍：马上连试三次，供应端几秒的抖动就会把次数用完。
+	DefaultRetryDelay = 2 * time.Second
 	// MaxOutputBytes 是保存的任务输出尾部上限。
 	MaxOutputBytes = 64 << 10
 	// MaxClaimWait 是单次长轮询的最长等待。
@@ -72,6 +74,8 @@ type Hooks struct {
 	OnClaimed func(ctx context.Context, job db.Job)
 	// OnPutOff 在暂时查不到机器、任务放回去稍后再试时调用。
 	OnPutOff func(ctx context.Context, job db.Job)
+	// MakeRoom 在 provider 没有名额启动 orb 时调用：腾出名额（或已经在腾）时返回 true，任务稍后再试；返回 false 时任务失败。
+	MakeRoom func(ctx context.Context, job db.Job) bool
 	// OnFinished 在任务进入终态（succeeded / failed）后调用一次。
 	OnFinished func(ctx context.Context, job db.Job, ok bool)
 }
@@ -84,8 +88,9 @@ type Queue struct {
 	Now func() time.Time
 	// ClaimLease 是认领租约时长。
 	ClaimLease time.Duration
-	// MaxAttempts 是最大尝试次数。
+	// MaxAttempts 是最大尝试次数；RetryDelay 见 DefaultRetryDelay。
 	MaxAttempts int
+	RetryDelay  time.Duration
 	// Retention 是终态任务的保留时长（Prune）。
 	Retention time.Duration
 
@@ -113,6 +118,7 @@ func New(st *store.Store) *Queue {
 		Now:         time.Now,
 		ClaimLease:  DefaultClaimLease,
 		MaxAttempts: DefaultMaxAttempts,
+		RetryDelay:  DefaultRetryDelay,
 		Retention:   DefaultRetention,
 		signals:     map[string]chan struct{}{},
 		waiters:     map[string][]chan db.Job{},
@@ -310,7 +316,8 @@ type Result struct {
 	Data *apigen.JobResult
 }
 
-// Complete 记录 provider 对第 claimGen 次认领上报的结果：成功即终态；失败且未达上限则重排，否则终态 failed。
+// Complete 记录 provider 对第 claimGen 次认领上报的结果：成功即终态；失败且未达上限则隔一会儿重排，否则终态 failed。
+// 删除 orb 与快照的任务没有上限：放弃了就再没有人清理，一直占着机器的磁盘。
 // 任务已不处于该次认领（租约过期被重排 / 已被巡检判失败 / 已被更新的认领取代）时返回 ErrNotClaimed。
 func (q *Queue) Complete(ctx context.Context, providerID, jobID string, claimGen int64, res Result) error {
 	job, err := q.st.Q.GetJob(ctx, jobID)
@@ -337,24 +344,31 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 		}
 		errPtr = &msg
 	}
-	if !res.OK && strings.HasPrefix(res.Error, UnavailablePrefix) {
+	full := !res.OK && job.Op == OpSpawn && strings.HasPrefix(res.Error, capacityPrefix)
+	later := !res.OK && (isDelete(job) || strings.HasPrefix(res.Error, UnavailablePrefix))
+	if h := q.getHooks().MakeRoom; full && h != nil {
+		later = h(ctx, job)
+	}
+	if later {
 		if later, err := q.retryLater(ctx, job, out, res.Error); later || err != nil {
 			return err
 		}
 	}
 	lost := strings.HasPrefix(res.Error, LostPrefix)
-	// resize_ 开头的是 provider 看过现状后的明确拒绝，什么都没变：马上重试只会得到同样的答案，还反复打扰 orb 里的程序
-	refused := job.Op == OpResize && strings.HasPrefix(res.Error, "resize_")
+	// resize_ 开头的是 provider 看过现状后的明确拒绝，什么都没变：重试只会得到同样的答案，还反复打扰 orb 里的程序。名额不够同理
+	refused := full || job.Op == OpResize && strings.HasPrefix(res.Error, "resize_")
 	if !res.OK && !refused && !lost && int(job.Attempt) < q.MaxAttempts {
-		n, err := q.st.Q.RequeueFailedJob(ctx, db.RequeueFailedJobParams{Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen})
+		wait := q.RetryDelay << (2 * max(job.Attempt-1, 0))
+		at := q.nowMs() + wait.Milliseconds()
+		n, err := q.st.Q.RequeueFailedJob(ctx, db.RequeueFailedJobParams{NotBefore: &at, Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
 			return ErrNotClaimed
 		}
-		slog.Warn("任务失败，重排", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "attempt", job.Attempt, "err", deref(errPtr))
-		q.Signal(job.ProviderID)
+		slog.Warn("任务失败，重排", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "attempt", job.Attempt, "wait", wait, "err", deref(errPtr))
+		q.signalAfter(job.ProviderID, wait)
 		return nil
 	}
 	state := StateSucceeded
@@ -406,6 +420,16 @@ const (
 	LostPrefix        = string(apigen.OrbLost) + ": "
 )
 
+// capacityPrefix 是 Firecracker 驱动没有名额启动 VM 时错误文本的开头。
+const capacityPrefix = "capacity: "
+
+func isDelete(job db.Job) bool { return job.Op == OpDelete || job.Op == OpDeleteSnapshot }
+
+// signalAfter 在 wait 之后（任务到了可以再认领的时间）唤醒该 provider 的长轮询。
+func (q *Queue) signalAfter(providerID string, wait time.Duration) {
+	time.AfterFunc(wait, func() { q.Signal(providerID) })
+}
+
 // ReportsMissing 报告 provider 找不到机器时会不会报告出来。不会的旧版本找不到就新建一台空的，不能把就绪过的 orb 的 spawn 交给它。
 // dispatch 由用户的脚本决定，新建了空机器由 orbd 的 freshHome 认出来；其余驱动不经外部 provider。
 func ReportsMissing(p db.Provider) bool {
@@ -418,16 +442,17 @@ func ReportsMissing(p db.Provider) bool {
 	return json.Unmarshal([]byte(p.Capabilities), &caps) == nil && caps.MustExist != nil && *caps.MustExist
 }
 
-// 暂时查不到机器时，隔多久再试：等得越久隔得越长，恢复之后最多再等 retryMax。
+// 暂时做不了时，隔多久再试：等得越久隔得越长，恢复之后最多再等 retryMax；没人在等的删除最多 retryDeleteMax。
 const (
-	retryMin = 2 * time.Second
-	retryMax = time.Minute
+	retryMin       = 2 * time.Second
+	retryMax       = time.Minute
+	retryDeleteMax = 10 * time.Minute
 )
 
 // retryLater 把任务放回队列，过一会儿再认领，不算一次失败。主人已经要删除这台 orb 时不再等（返回 false）：找不到就按失败结束，
 // 让排在后面的删除轮到。
 func (q *Queue) retryLater(ctx context.Context, job db.Job, output, msg string) (bool, error) {
-	if job.OrbID != nil && job.Op != OpDelete {
+	if job.OrbID != nil && !isDelete(job) {
 		orb, err := q.st.Q.GetOrb(ctx, *job.OrbID)
 		if err != nil {
 			return false, err
@@ -436,7 +461,11 @@ func (q *Queue) retryLater(ctx context.Context, job db.Job, output, msg string) 
 			return false, nil
 		}
 	}
-	wait := min(max(q.Now().Sub(time.UnixMilli(job.CreatedAt))/4, retryMin), retryMax)
+	limit := retryMax
+	if isDelete(job) {
+		limit = retryDeleteMax
+	}
+	wait := min(max(q.Now().Sub(time.UnixMilli(job.CreatedAt))/4, retryMin), limit)
 	at := q.nowMs() + wait.Milliseconds()
 	n, err := q.st.Q.RetryJobLater(ctx, db.RetryJobLaterParams{NotBefore: &at, Output: output, Error: &msg, ID: job.ID, ClaimGen: job.ClaimGen})
 	if err != nil {
@@ -445,8 +474,8 @@ func (q *Queue) retryLater(ctx context.Context, job db.Job, output, msg string) 
 	if n == 0 {
 		return false, ErrNotClaimed
 	}
-	slog.Warn("暂时查不到机器，稍后再试", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "wait", wait, "err", msg)
-	time.AfterFunc(wait, func() { q.Signal(job.ProviderID) })
+	slog.Warn("任务暂时做不了，稍后再试", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "wait", wait, "err", msg)
+	q.signalAfter(job.ProviderID, wait)
 	if h := q.getHooks().OnPutOff; h != nil {
 		h(ctx, job)
 	}

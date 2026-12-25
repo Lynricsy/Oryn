@@ -212,7 +212,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		err := execErr(d, ctx, Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "injected commit failure")
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x", stateInspect}, fd.log(t))
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x", stateInspect, "version --format {{.Server.Version}}"}, fd.log(t))
 	})
 
 	t.Run("sysbox snapshot restarts the container when stop fails, without committing", func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		fd.write(t, "runtime", "sysbox-runc")
 		fd.write(t, "fail.stop", "")
 		require.Error(t, execErr(d, context.Background(), Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16)))
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x", stateInspect}, fd.log(t))
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x", stateInspect, "version --format {{.Server.Version}}"}, fd.log(t))
 	})
 
 	t.Run("sysbox snapshot keeps going after the job context is cancelled", func(t *testing.T) {

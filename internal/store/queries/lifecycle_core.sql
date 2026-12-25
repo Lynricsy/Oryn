@@ -12,14 +12,17 @@ WHERE id = @id AND disabled_at IS NULL
 UPDATE jobs SET params = @params WHERE id = @id;
 
 -- Requeues one specific claim after a failed attempt (fenced by claim_gen).
+-- lease_until of a queued job is the earliest time it may be claimed again.
 -- name: RequeueFailedJob :execrows
-UPDATE jobs SET state = 'queued', claimed_at = NULL, lease_until = NULL, output = @output, error = @error
+UPDATE jobs SET state = 'queued', claimed_at = NULL, lease_until = @not_before, output = @output, error = @error
 WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
 
--- Puts one claim back without counting it as a failure: the machine cannot be found for now, not a fault of the job.
--- lease_until of a queued job is the earliest time it may be claimed again.
+-- Puts one claim back without counting it as a failure: it cannot be done for now, not a fault of the job.
+-- delete_snapshot carries an orb only to run after that orb's snapshot job. It has had its turn now, so it lets go of
+-- the orb: jobs of one orb run in order, and a deletion that keeps failing must not hold up the orb itself.
 -- name: RetryJobLater :execrows
-UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = @not_before, output = @output, error = @error
+UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = @not_before, output = @output, error = @error,
+    orb_id = CASE WHEN op = 'delete_snapshot' THEN NULL ELSE orb_id END
 WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
 
 -- name: RetryOrbJobsNow :execrows
@@ -52,6 +55,8 @@ SELECT * FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id;
 -- claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
 -- Skips jobs that are waiting for a later try (RetryJobLater). A provider that does not understand mustExist would
 -- replace a missing machine with an empty one, so it is not given spawn jobs of orbs that have been ready before.
+-- Someone is waiting for a spawn, so spawns go first and deletions last. Snapshots and deletions keep the disk busy for
+-- minutes: at most two run at a time, which leaves the provider's other workers (it has at least four) to spawn and pause.
 -- name: ClaimNextJobSerial :one
 UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen + 1,
     claimed_at = @claimed_at, lease_until = @lease_until, claim_key = @claim_key
@@ -65,7 +70,11 @@ WHERE id = (
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
-    ORDER BY j.created_at, j.id LIMIT 1
+      AND (j.op NOT IN ('snapshot', 'delete', 'delete_snapshot')
+           OR (SELECT COUNT(*) FROM jobs s WHERE s.provider_id = j.provider_id AND s.state = 'claimed'
+               AND s.op IN ('snapshot', 'delete', 'delete_snapshot')) < 2)
+    ORDER BY CASE j.op WHEN 'spawn' THEN 0 WHEN 'delete' THEN 2 WHEN 'delete_snapshot' THEN 2 ELSE 1 END,
+             j.created_at, j.id LIMIT 1
 )
 RETURNING *;
 

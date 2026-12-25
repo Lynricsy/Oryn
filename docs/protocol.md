@@ -225,13 +225,13 @@ orb 停机（`stopped`）时，文件面板只读浏览文件，不唤醒 orb。
   - 10s 无人认领回 503 `provider_unavailable`；认领后 60s 未回应回 504 `orbd_timeout`。
   - `roots` 的工作目录候选依次为线程 `cwd`、`/home/user/workspace/repo`、`/home/user/workspace`，取第一个存在的目录，都不存在时为 `$HOME`。
 - **provider 侧的共同规则**（docker 与 firecracker 驱动）：
-  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`。
+  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`；此时索引里没有的路径回 409 `offline_incomplete`（没读到，不代表不存在）。
   - 建索引期间所有操作回 503 `offline_indexing`（`Retry-After: 2`，message 带已扫描条数）。
   - `$HOME/.oryn` 不进索引，直接访问回 403 `protected_path`。符号链接在索引内解析，越出 `$HOME` 回 403 `outside_home`。
   - `read` 支持单区间 Range。`stat` 读前 8KiB 判定 `text`。
 - **docker provider**：
   - 只服务 `exited` / `created` 的容器，否则回 409 `orb_not_stopped`。缓存键是容器 `Id` + `State.FinishedAt`。
-  - 以 `docker cp <orb>:/home/user -` 读一遍 tar 头建立索引，内容丢弃。实测 950MB / 2.9 万个文件约 9s。
+  - 以 `docker cp` 的 tar 流建立索引，内容丢弃：先读 `/home/user/workspace`，再读整个 `/home/user`，每次至多读 2 GiB（docker 按名字顺序给出文件，先读代码才不会被 `.cache` 之类的大目录用完预算）。实测 950MB / 2.9 万个文件约 9s。
   - `read` 对单个文件再执行一次 `docker cp`。
 - **firecracker provider**：
   - firecracker 进程仍在（运行或冻结）时回 409 `orb_not_stopped`。缓存键是基础盘 id + 可写盘 `disk.ext4` 的大小与修改时间 + 磁盘代数。
@@ -2310,12 +2310,12 @@ firecracker:
   disk_gb: 40
   uid_base: 200000
   network: { cidr: "172.31.0.0/16", host_addr: "172.31.255.1", dns: ["1.1.1.1", "1.0.0.1"] }
-  limits: { max_vms: 8, max_memory_mb: 32768 }
+  limits: { max_vms: 0, max_memory_mb: 0 }   # 0 = 不限台数 / 宿主物理内存（至少 32768）
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
 
-只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 1 与槽位数（16320）之间、`limits.max_memory_mb ≥ 1`；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
+只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 0（不限台数）与槽位数（16320）之间、`limits.max_memory_mb ≥ 0`（0 = 宿主物理内存，至少 32768）；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
 
 ### fcguest（Firecracker 宿主 ↔ guest，`internal/fcguest`）
 
@@ -7337,6 +7337,13 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **只作用于线程现在所在的 orb**：批准、拒绝与恢复都先确认申请的线程还在这台上，批准与它的状态变化在同一个事务里（转为热换时就是登记 `swap_ops` 的那个事务）。线程已换到别的 orb 时回 409 `resize_orb_replaced`，申请记为 `cancelled`；主人点的是批准时，告诉线程批准没有生效。
 - **与更换环境互斥**：热换受理之后，新的批准与恢复（含自动恢复）都被拒绝或推迟。受理之前已经批准、还没有结果的，以及正在恢复的，热换停在 `quiesce` 等它有结果，再拍快照；控制面重启后照旧。等待以受理后 16 分钟为限，到时热换以 `quiesce_timeout` 失败，线程留在原来的 orb。先生效再换走的调整不随线程过来：回执写明以新环境为准，申请最后记为 `cancelled`（`appliedAt` 有值）。
 - 只有 provider 明确报告失败才记 `failed`。结果没写进库、等待超时或控制面重启时，申请留在 `applying`、不通知线程，由每分钟的检查重做（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+
+### provider 任务的先后与重试
+
+- **先后**：同一台 orb 的任务按入队顺序逐个执行。不同 orb 之间 `spawn` 最先，删除最后；`snapshot`、`delete`、`delete_snapshot` 在一台 provider 上合计同时最多两件，新建和唤醒不用等它们做完。provider 同时执行的任务数是宿主的 CPU 数（至少 4）。
+- **重试**：一次失败之后隔 2 秒、再隔 8 秒重试，第三次失败才算失败。`orb_unavailable:`（暂时查不到机器、Docker 没有应答）不计次数，一直等到恢复。
+- **删除不放弃**：`delete` 与 `delete_snapshot` 失败后一直重试，间隔逐渐拉长到 10 分钟；orb 期间停在 `deleting`。早先的版本三次失败就放弃、机器留在宿主上：控制面启动时，最近一次变化是 `deleting → failed` 且已没有线程的 orb 会接着删。
+- **名额不够**（Firecracker，错误以 `capacity:` 开头）：控制面停掉这台 provider 上冻结最久的 orb，任务等它停好再试；已有 orb 正在停机时先等它。没有冻结的可停时任务直接失败。
 
 ### provider 任务 `resize`
 
