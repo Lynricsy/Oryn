@@ -74,14 +74,14 @@ function Toast({ n }: { n: AppNotification }) {
 export function NotificationToasts(): ReactNode {
 	const { t } = useTranslation();
 	const toasts = useNotifications((s) => s.toasts);
-	// 手机上放到页头（48px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
+	// 手机上放到页头（48px，Bot 的头像页头 88px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
 	const compact = useBreakpoint() === "compact";
 	return (
 		<ToastLayer id="toast-layer-notify">
 			{toasts.length > 0 && (
 				<section
 					aria-label={t("notify.toastRegion")}
-					className={`pointer-events-none fixed ${compact ? "top-14 [--toast-gap:100vmax]" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
+					className={`pointer-events-none fixed ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
 				>
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />
