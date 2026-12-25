@@ -1035,7 +1035,7 @@ func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
 		}
 		return len(got) == 2
 	}, 10*time.Second, 5*time.Millisecond)
-	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/followUp"}, got, "插话不能抢在前面那条之前")
 	assert.Empty(t, f2.copies(th.id))
 }
 

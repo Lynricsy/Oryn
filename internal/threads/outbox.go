@@ -90,6 +90,8 @@ type outSend struct {
 	tag           string
 	// queueID 是它在 Core 排队区里的 id（见 bindSendsLocked）。
 	queueID string
+	// behind 为真表示它写给 Core 时排在当前回合后面（followUp），之后以 Core 推送的排队区为准。
+	behind bool
 	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
 	resumed bool
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
@@ -475,18 +477,28 @@ func bindSendsLocked(t *thread, frame []byte) {
 	if json.Unmarshal(frame, &q) != nil {
 		return
 	}
-	for _, e := range slices.Concat(q.Steering, q.FollowUp) {
-		if slices.ContainsFunc(t.sends, func(r *outSend) bool { return r.queueID == e.ID && r.proc == t.rxProc }) {
+	for i, e := range slices.Concat(q.Steering, q.FollowUp) {
+		behind := i >= len(q.Steering)
+		if j := slices.IndexFunc(t.sends, func(r *outSend) bool { return r.queueID == e.ID && r.proc == t.rxProc }); j >= 0 {
+			t.sends[j].behind = behind
 			continue
 		}
 		sha := textSha(strings.TrimSpace(e.Text))
 		for _, r := range t.sends {
 			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha {
-				r.queueID = e.ID
+				r.queueID, r.behind = e.ID, behind
 				break
 			}
 		}
 	}
+}
+
+// queuedBehind 报告有没有主人发的、被系统排到当前回合后面、agent 还没读到的消息：自动投递的、主人自己选排队的（follow_up）不算；Core 应答过、又不在排队区里的
+// 已经开始执行。调用方持有 t.mu。
+func (t *thread) queuedBehind() bool {
+	return slices.ContainsFunc(t.sends, func(r *outSend) bool {
+		return r.behind && r.origin == originUser && r.proc == t.rxProc && r.cmdType != "follow_up" && (r.state == sendWritten || r.queueID != "")
+	})
 }
 
 // queueChange 是主人对 Core 排队区的一次改动（queue_remove / queue_edit / queue_clear / abort_and_restore_queue）。

@@ -164,10 +164,25 @@ func TestHeldEventTakenBack(t *testing.T) {
 				e.restart()
 				e.flushDue()
 				assert.Equal(t, tc.want, e.ran())
-				assert.Zero(t, e.owed())
+				// 销账在 agent 应答之后：应答没处理完就重启会再投一次（已知，与 0.3.4 相同），这里等到销账再重启
+				require.Eventually(t, func() bool { return e.owed() == 0 }, 10*time.Second, 10*time.Millisecond)
 			}
 		})
 	}
+}
+
+// 已知问题（ptd_01MANJ81ZKWX2T9SPQN4TAFWH9，0.3.4 就有）：暂持期间控制面重启过、没有取回的，换完执行 2 次：暂持的那份恢复了，
+// 没销账的回流行又投一份。修好后改成 1。
+func TestHeldEventRestartRunsTwice(t *testing.T) {
+	e := newHeldEnv(t)
+	e.deliver("issue_comment", issueCommentEvent(heldPull, true, "alice", "Please rebase."))
+	e.flushDue()
+	e.restart()
+	e.flushDue()
+	_, err := e.ts.CancelSwap(e.ctx, e.orb)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return e.owed() == 0 }, 20*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 2, e.ran())
 }
 
 // 取回时回流行没记成、控制面也没退出：下一轮又投一次。还没换完的重新出现在等待条里，不管它换完执行一次，再取回就不执行；
