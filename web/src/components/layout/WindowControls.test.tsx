@@ -1,6 +1,7 @@
 /**
- * 自绘标题栏的窗口控件：各 `controls` 取值下按钮在哪一侧、有没有（标题行、页头两端、整页贴顶条），
+ * 自绘标题栏的窗口控件：各 `controls` 取值下唯一的一组按钮在哪一侧、页头两端与侧栏标题行有没有让位，
  * 最大化 / 还原图标切换、全屏隐藏、失焦变淡，以及浏览器里完全不渲染（页头与侧栏不多任何东西）。
+ * 每个页面都有按钮与标题行见 `App.chrome.test.tsx`。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -27,7 +28,7 @@ import { ThreadHeader } from "../thread/ThreadHeader";
 import {
 	ChromeBar,
 	ChromeLead,
-	FullscreenLights,
+	ChromeTail,
 	SidebarBrandRow,
 	SidebarChromeRow,
 	WindowControls,
@@ -99,42 +100,55 @@ function Shell() {
 			<SidebarChromeRow />
 			<header>
 				<ChromeLead show />
+				<ChromeTail />
 			</header>
-			<ChromeBar />
+			<WindowControls />
 		</>
 	);
 }
 
 describe("各 controls 取值", () => {
-	it("custom-right：右侧三个按钮（最小化 / 最大化 / 关闭），左侧与侧栏标题行都没有", () => {
+	it("custom-right：右侧一组三个按钮（最小化 / 最大化 / 关闭），页头右端让位，左侧与侧栏标题行都没有", () => {
 		install("custom-right");
+		// jsdom 不做布局：页头按铺满窗口算
+		const wide = vi
+			.spyOn(HTMLElement.prototype, "clientWidth", "get")
+			.mockReturnValue(window.innerWidth);
 		render(<Shell />);
+		expect(document.querySelectorAll("[data-window-controls]")).toHaveLength(1);
+		// 1024 宽是三栏布局：离边 16 + 三个 32 + 两个间距 2 + 空隙 6
+		expect(document.querySelector("header [data-chrome-tail]")).toHaveStyle({
+			width: "122px",
+		});
+		wide.mockRestore();
 		expect(order("right")).toEqual(["minimize", "maximize", "close"]);
 		expect(group("left")).toBeNull();
 		expect(document.querySelector("[data-chrome-row=sidebar]")).toBeNull();
 		expect(document.querySelector("[data-chrome-lead]")).toBeNull();
+		cleanup();
 		// 贴顶条整条可拖动
+		render(<ChromeBar />);
 		expect(document.querySelector("[data-chrome-row=bar]")).toHaveAttribute(
 			"data-window-drag",
 			"",
 		);
 	});
 
-	it("custom-left：按 GTK 给的顺序排在左侧（侧栏标题行、页头左端、贴顶条），右侧没有", () => {
+	it("custom-left：按 GTK 给的顺序在左侧排一组，侧栏标题行与页头左端让位，右侧没有", () => {
 		install("custom-left", ["close", "minimize", "maximize"]);
 		render(<Shell />);
-		const groups = document.querySelectorAll("[data-window-controls=left]");
-		expect(groups).toHaveLength(3);
-		for (const g of groups)
-			expect(
-				Array.from(g.querySelectorAll("[data-window-control]"), (b) =>
-					b.getAttribute("data-window-control"),
-				),
-			).toEqual(["close", "minimize", "maximize"]);
-		expect(group("right")).toBeNull();
-		const row = document.querySelector("[data-chrome-row=sidebar]");
-		expect(row).toHaveAttribute("data-window-drag", "");
-		expect(row?.querySelector("[data-window-controls=left]")).not.toBeNull();
+		expect(document.querySelectorAll("[data-window-controls]")).toHaveLength(1);
+		expect(order("left")).toEqual(["close", "minimize", "maximize"]);
+		expect(document.querySelector("[data-chrome-tail]")).toBeNull();
+		expect(
+			document.querySelector("header [data-chrome-lead=custom]"),
+		).toHaveStyle({
+			width: "124px",
+		});
+		expect(document.querySelector("[data-chrome-row=sidebar]")).toHaveAttribute(
+			"data-window-drag",
+			"",
+		);
 	});
 
 	it("native-left（macOS）：不画按钮、侧栏不另起标题行（红绿灯与品牌行同一行），页头左端让出红绿灯的宽度", () => {
@@ -211,7 +225,7 @@ describe("各 controls 取值", () => {
 describe("窗口状态", () => {
 	it("最大化后图标与名称切到「还原」，点击仍发 toggleMaximize；其它按钮各发各的动作", () => {
 		const { wc, set } = install("custom-right");
-		render(<WindowControls side="right" />);
+		render(<WindowControls />);
 		const max = screen.getByRole("button", { name: "最大化" });
 		fireEvent.click(max);
 		expect(wc.act).toHaveBeenLastCalledWith("toggleMaximize");
@@ -249,7 +263,7 @@ describe("窗口状态", () => {
 
 	it("窗口失焦时整组变淡，聚焦后恢复", () => {
 		const { set } = install("custom-right");
-		render(<WindowControls side="right" />);
+		render(<WindowControls />);
 		expect(group("right")).toHaveAttribute("data-focused");
 		set({ focused: false });
 		expect(group("right")).not.toHaveAttribute("data-focused");
@@ -280,32 +294,36 @@ describe("线程页头", () => {
 		return document.querySelector("header") as HTMLElement;
 	}
 
-	it("custom-right：按钮排在页头最右（「更多操作」之后），页头整条可拖动", () => {
+	const tail = (header: HTMLElement) =>
+		header.querySelector("[data-chrome-tail]");
+
+	it("custom-right：页头最右（「更多操作」之后）给按钮让位，页头整条可拖动", () => {
 		install("custom-right");
 		const header = renderHeader({ chromeLeft: true, chromeRight: true });
 		expect(header).toHaveAttribute("data-window-drag", "");
-		expect(header.lastElementChild).toBe(group("right"));
-		expect(group("left")).toBeNull();
+		expect(tail(header)).not.toBeNull();
+		expect(header.lastElementChild).toBe(tail(header));
 	});
 
-	it("custom-left：按钮排在页头最左（侧栏开关之前）", () => {
+	it("custom-left：页头最左（侧栏开关之前）给按钮让位", () => {
 		install("custom-left", ["close", "minimize", "maximize"]);
 		const header = renderHeader({ chromeLeft: true, chromeRight: true });
 		const first = Array.from(header.children).find(
 			(c) => !c.classList.contains("veil"),
 		);
-		expect(first).toBe(group("left"));
-		expect(group("right")).toBeNull();
+		expect(first).toHaveAttribute("data-chrome-lead", "custom");
+		expect(tail(header)).toBeNull();
 	});
 
-	it("右面板展开时页头不承载按钮（chromeRight=false）；浏览器里页头与以前相同", () => {
+	it("右面板展开时页头不让位（chromeRight=false）；浏览器里页头与以前相同", () => {
 		install("custom-right");
-		renderHeader({ chromeLeft: true, chromeRight: false });
-		expect(group("right")).toBeNull();
+		expect(
+			tail(renderHeader({ chromeLeft: true, chromeRight: false })),
+		).toBeNull();
 		cleanup();
 		act(() => setWindowChrome(null));
 		const header = renderHeader({ chromeLeft: true, chromeRight: true });
-		expect(header.querySelector("[data-window-controls]")).toBeNull();
+		expect(tail(header)).toBeNull();
 		expect(header.querySelector("[data-chrome-lead]")).toBeNull();
 	});
 });
@@ -437,7 +455,7 @@ describe("侧栏品牌行", () => {
 					<header>
 						<ChromeLead show />
 					</header>
-					<FullscreenLights />
+					<WindowControls />
 				</>,
 			);
 			const spot = document.querySelector(

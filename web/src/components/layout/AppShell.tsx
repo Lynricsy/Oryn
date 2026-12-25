@@ -264,7 +264,8 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	return (
 		<Suspense
 			fallback={
-				<div className="flex h-dvh items-center justify-center text-muted">
+				<div className="relative flex h-dvh items-center justify-center text-muted">
+					<ChromeBar />
 					<Spinner size={20} />
 				</div>
 			}

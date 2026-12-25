@@ -60,7 +60,7 @@ import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
 import { usePageChromeLeft } from "../../state/ui";
 import { NativePageHeader, useNativePage } from "../layout/PageHeader";
-import { ChromeLead } from "../layout/WindowControls";
+import { ChromeBar, ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon } from "../ui/icons";
 import { Button, describeError, IconButton, tabClass } from "../ui/primitives";
 import { ArtifactMenu } from "./ArtifactMenu";
@@ -932,6 +932,7 @@ export function ArtifactViewer({
 					</>
 				)}
 				{actions}
+				{variant === "page" && <ChromeTail />}
 			</div>
 			{(blocked !== null || openError !== null) && (
 				<div
@@ -1086,6 +1087,7 @@ export function ArtifactViewer({
 						}
 					>
 						{body}
+						{presenting && typed && live && <ChromeBar />}
 						{draft && (
 							<CommentBox
 								key={draft.id}

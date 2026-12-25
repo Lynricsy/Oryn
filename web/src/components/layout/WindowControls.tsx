@@ -260,7 +260,7 @@ function useGapWidth(
 	// 会挪动页头的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最靠边的表面
 	const layout = useUi((s) =>
 		active
-			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${s.botSideOpen}|${show}`
+			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${s.botSideOpen}|${s.spaceSideOpen}|${s.spaceSideWidth}|${show}`
 			: "",
 	);
 	// 过渡跟随：transitionrun 起逐帧重算，resize / transitionend / transitioncancel 各算一次
@@ -512,6 +512,14 @@ function useWordmarkFits(
 	return fits;
 }
 
+/** 占一行的空标题行：整屏内容从顶边铺起、没有页头又不能被盖住时（演示模式）放在最上面。 */
+export function ChromeStrip(): ReactNode {
+	const v = useWindowChrome();
+	return v && !v.flags.fullscreen ? (
+		<div data-window-drag="" className="h-12 shrink-0" />
+	) : null;
+}
+
 /** 主区顶边的标题行：页面自己没有页头时才出现，否则为空（见 `ChromeLead`）。放在 `<main>` 最前面，不占高度。 */
 export function ShellChromeBar(): ReactNode {
 	const bare = useSyncExternalStore(
@@ -588,7 +596,7 @@ function useFullscreenLights(): WindowChromeView | null {
  * 离开 300ms 后淡出。关闭 = 原生关闭；最小化在全屏里不可用（与系统一致，置灰）；绿灯退出全屏。
  * 热区下面只有页头的让位空白或侧栏品牌区（都不可交互），不会挡住按钮。
  */
-export function FullscreenLights(): ReactNode {
+function FullscreenLights(): ReactNode {
 	const { t } = useTranslation();
 	const v = useFullscreenLights();
 	const shown = useLightsShown();
