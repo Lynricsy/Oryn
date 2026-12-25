@@ -375,6 +375,31 @@ describe("SubagentPage", () => {
 		expect(del).not.toHaveBeenCalled();
 	});
 
+	it("运行中：正在用的工具写在正文末尾，输入框下面的状态行只有状态与用时；输入框上面没有别的行", async () => {
+		setup({
+			agentStatus: "ready",
+			entries: ENTRIES,
+			subagents: {
+				"0-Scout": {
+					key: "0-Scout",
+					index: 0,
+					id: "0-Scout",
+					status: "started",
+					startedAt: Date.now() - 65_000,
+					progress: { currentTool: "grep", currentToolIntent: "找重连入口" },
+				},
+			},
+		});
+		const working = await screen.findByTestId("subagent-working");
+		expect(working).toHaveTextContent("找重连入口");
+		const tray = screen.getByTestId("dock-tray");
+		expect(tray).not.toContainElement(working);
+		expect(tray).not.toHaveTextContent("找重连入口");
+		const footer = within(tray).getByTestId("composer-footer");
+		expect(footer).toHaveTextContent(i18n.t("subagent.state.running"));
+		expect(footer).toHaveTextContent(/1:0\d|1\s*(m|分)/);
+	});
+
 	it("agent 不可查询：只读，输入坞禁用并说明原因，不发任何命令", async () => {
 		setup({ agentStatus: "none", entries: ENTRIES });
 		expect(await screen.findByText("子 agent 的回答")).toBeInTheDocument();

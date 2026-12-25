@@ -11,7 +11,8 @@ import type { JsonRecord } from "../../state/message-builder";
 import { showToast } from "../../state/toasts";
 import { textOfContent } from "../transcript/MessageView";
 import { Icon } from "../ui/icons";
-import { describeError } from "../ui/primitives";
+import { describeError, IconButton } from "../ui/primitives";
+import { QueueCard, QueueSection } from "./QueueCard";
 
 export type SubagentSteer = Schemas["SubagentSteer"];
 
@@ -45,9 +46,6 @@ export function unreadSteers(
 	});
 }
 
-const ACTION =
-	"inline-flex min-h-6 items-center rounded-md px-1.5 font-medium text-muted text-xs hover:bg-hover hover:text-fg disabled:opacity-50 max-md:min-h-9 max-md:px-2.5";
-
 export function SubagentSteers({
 	threadId,
 	id,
@@ -60,6 +58,7 @@ export function SubagentSteers({
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const [closing, setClosing] = useState<string | null>(null);
+	const [open, setOpen] = useState(true);
 	const queryKey = subagentSteersKey(threadId, id);
 	const steers = useQuery({
 		queryKey,
@@ -99,67 +98,83 @@ export function SubagentSteers({
 	};
 	if (!ctx || unread.length === 0) return null;
 	const ended = ctx.phase === "ended";
+	const heading = t(ended ? "subagent.notRead" : "queue.heading");
 	return (
-		<ul
-			data-testid="subagent-steers"
-			aria-label={t(ended ? "subagent.notRead" : "subagent.unread")}
-			className="flex max-h-40 flex-col gap-1.5 overflow-y-auto px-5 py-2 text-xs"
+		<QueueSection
+			testId="subagent-steers"
+			heading={heading}
+			count={unread.length}
+			accent={!ended}
+			open={open}
+			onToggle={() => setOpen((v) => !v)}
 		>
-			{unread.map((s) => {
-				const { text, attachments } = parseAttachmentBlock(s.message);
-				const files = Math.max(attachments.length, s.images);
-				// 命令与模板展开之后才进转录，对不上原文：只能说没有找到
-				const label = !ended
-					? t("subagent.unread")
-					: text.startsWith("/")
-						? t("subagent.notFound")
-						: t("subagent.notRead");
-				return (
-					<li key={s.key} className="min-w-0">
-						<div className="flex min-w-0 items-center gap-2">
-							<span className="shrink-0 text-muted">{label}</span>
-							<span className="min-w-0 flex-1 truncate text-fg" title={text}>
-								{text}
+			<ul
+				aria-label={heading}
+				className="flex max-h-40 flex-col gap-1 overflow-y-auto"
+			>
+				{unread.map((s) => {
+					const { text, attachments } = parseAttachmentBlock(s.message);
+					const files = Math.max(attachments.length, s.images);
+					// 命令与模板展开之后才进转录，对不上原文：只能说没有找到
+					const label = !ended
+						? t("subagent.unread")
+						: text.startsWith("/")
+							? t("subagent.notFound")
+							: t("subagent.notRead");
+					return (
+						<QueueCard key={s.key} steer={!ended}>
+							<div className="flex min-w-0 flex-1 flex-col gap-1">
+								{text && (
+									<span
+										className="min-w-0 truncate text-fg leading-4"
+										title={text}
+									>
+										{text}
+									</span>
+								)}
+								{files > 0 && (
+									<span className="inline-flex w-fit items-center gap-1 rounded-md border border-border/80 bg-panel/85 px-1.5 py-0.5 text-2xs text-fg tabular-nums">
+										<Icon name="attach" size={11} aria-hidden />
+										{t("subagent.unreadFiles", { count: files })}
+									</span>
+								)}
+								{s.redacted && (
+									<p className="text-2xs text-warn-ink">
+										{t(
+											ended
+												? "subagent.notReadRedacted"
+												: "subagent.unreadRedacted",
+										)}
+									</p>
+								)}
+							</div>
+							<span className="mt-0.5 shrink-0 pr-1 text-2xs text-faint">
+								{label}
 							</span>
-							{files > 0 && (
-								<span className="inline-flex shrink-0 items-center gap-1 text-muted tabular-nums">
-									<Icon name="attach" size={12} aria-hidden />
-									{t("subagent.unreadFiles", { count: files })}
-								</span>
-							)}
 							{ended && (
-								<span className="flex shrink-0 items-center gap-0.5">
-									<button
-										type="button"
-										className={ACTION}
+								<div className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
+									<IconButton
+										icon="reply"
+										size={13}
+										box="xs"
+										label={t("subagent.steerRestore")}
 										disabled={closing !== null}
 										onClick={() => void close(s.key, true)}
-									>
-										{t("subagent.steerRestore")}
-									</button>
-									<button
-										type="button"
-										className={ACTION}
+									/>
+									<IconButton
+										icon="close"
+										size={13}
+										box="xs"
+										label={t("subagent.steerDiscard")}
 										disabled={closing !== null}
 										onClick={() => void close(s.key, false)}
-									>
-										{t("subagent.steerDiscard")}
-									</button>
-								</span>
+									/>
+								</div>
 							)}
-						</div>
-						{s.redacted && (
-							<p className="mt-0.5 text-warn">
-								{t(
-									ended
-										? "subagent.notReadRedacted"
-										: "subagent.unreadRedacted",
-								)}
-							</p>
-						)}
-					</li>
-				);
-			})}
-		</ul>
+						</QueueCard>
+					);
+				})}
+			</ul>
+		</QueueSection>
 	);
 }
