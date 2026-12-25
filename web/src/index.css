@@ -1046,6 +1046,15 @@ main.pt-safe[data-safe-bleed] {
 			transparent
 		);
 	}
+	/* 深色下浅色图片会从纱里透出来，淡着色托不住灰字与图标：页头文字（含第二行标签）底下几乎不透明，只在下沿淡出 */
+	:root[data-theme="dark"] .veil::after {
+		background: linear-gradient(
+			to bottom,
+			color-mix(in oklab, var(--panel) 92%, transparent),
+			color-mix(in oklab, var(--panel) 86%, transparent) calc(100% - 26px),
+			transparent
+		);
+	}
 	/* 无模糊或要求减少透明度：纱撤掉，页头回到不透明纸面 + 一条细线 */
 	@supports not (
 			(backdrop-filter: blur(1px)) or
