@@ -113,6 +113,7 @@ import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentElapsed } from "./AgentElapsed";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
+import { CompactionCard } from "./CompactionLine";
 import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import {
@@ -2453,14 +2454,10 @@ function SummaryCard({
 	icon,
 	label,
 	summary,
-	extra,
-	warning,
 }: {
 	icon: IconName;
 	label: string;
 	summary: string;
-	extra?: string;
-	warning?: string;
 }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -2473,10 +2470,6 @@ function SummaryCard({
 			>
 				<Icon name={icon} size={13} className="shrink-0 text-faint" />
 				<span className="truncate font-medium">{label}</span>
-				{extra && <Badge>{extra}</Badge>}
-				{warning && (
-					<Icon name="alert" size={13} className="shrink-0 text-warn-ink" />
-				)}
 				<span className="flex-1" />
 				<Icon
 					name="chevronRight"
@@ -2486,41 +2479,10 @@ function SummaryCard({
 			</button>
 			{open && (
 				<div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto border-border border-t px-3 py-2">
-					{warning && (
-						<Callout tone="warn" icon="alert">
-							{warning}
-						</Callout>
-					)}
 					<Markdown text={summary} />
 				</div>
 			)}
 		</section>
-	);
-}
-
-export function CompactionCard({ entry }: { entry: JsonRecord }) {
-	const { t } = useTranslation();
-	const before =
-		typeof entry.tokensBefore === "number"
-			? formatTokens(entry.tokensBefore)
-			: "?";
-	const after =
-		typeof entry.tokensAfter === "number"
-			? formatTokens(entry.tokensAfter)
-			: "?";
-	const warning =
-		typeof entry.warning === "string" && entry.warning.trim()
-			? entry.warning.trim()
-			: undefined;
-	return (
-		<SummaryCard
-			icon="minimize"
-			label={t("transcript.compaction")}
-			extra={`${before} → ${after}`}
-			warning={warning}
-			// 展开看压缩后真正留下的全文；短摘要可能只是一句「Imported …」
-			summary={String(entry.summary || entry.shortSummary || "")}
-		/>
 	);
 }
 

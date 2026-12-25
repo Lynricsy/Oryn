@@ -173,6 +173,27 @@ describe("foldTurns", () => {
 		expect(foldTurns(short, startsOf(short), 1)).toEqual([]);
 	});
 
+	it("过程里不写条目的压缩（Spotlight / Shake）与压缩记录一样收起，没压成的提示留着", () => {
+		const note = (key: string, kind: "compaction" | "compaction_done") =>
+			({
+				kind: "notice",
+				key,
+				seq: 2.1,
+				notice: { key, afterSeq: 2, kind, level: "info", text: "", ts: 0 },
+			}) satisfies BubbleRow;
+		const rows: BubbleRow[] = [
+			user(1),
+			agent(2, [call("a")]),
+			note("n1", "compaction_done"),
+			note("n2", "compaction"),
+			agent(3, [call("b")]),
+			answer(4),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toContain(2);
+		expect(fold?.hidden).not.toContain(3);
+	});
+
 	it("插在过程里的后台通知、压缩记录、顾问与标题行随折叠收起，阻断的条数留给折叠行", () => {
 		const rows: BubbleRow[] = [
 			user(1),

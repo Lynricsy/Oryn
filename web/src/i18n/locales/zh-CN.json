@@ -1094,6 +1094,8 @@
 		"branchSummary": "分支摘要",
 		"cancelled": "已取消",
 		"compaction": "上下文已压缩",
+		"compactionSaved": "省 {{percent}}%",
+		"compactionWarning": "有提醒",
 		"error": "出错：{{message}}",
 		"modelError": {
 			"rateLimit": "模型限流",
@@ -1227,7 +1229,6 @@
 		"notify": "通知",
 		"open_url": "请在浏览器中打开",
 		"compaction": "压缩未完成",
-		"compaction_done": "上下文已压缩",
 		"compaction_skipped": "无需压缩",
 		"retry_failed": "重试失败",
 		"cache_warming_start": "预热缓存",

@@ -443,6 +443,19 @@ function pushNotice(
 	return { ...s, notices, noticeSeq: n };
 }
 
+/**
+ * 压缩完成。写了压缩条目的方法由那一条说明，这里不再插提示，免得同一次压缩显示两行。
+ * Spotlight / Shake 只裁剪工具输出、不写压缩条目，要靠提示告诉主人：自动时不带 `result`，
+ * 手动时 `result` 是临时拼的，方法写在 `details.method`。
+ */
+function compactionDone(s: ThreadViewState, f: JsonRecord): ThreadViewState {
+	const result = isRecord(f.result) ? f.result : undefined;
+	const method = isRecord(result?.details) ? result.details.method : undefined;
+	return result && method !== "spotlight" && method !== "shake"
+		? s
+		: pushNotice(s, "compaction_done", "info", "", f);
+}
+
 function pushDebug(
 	s: ThreadViewState,
 	source: string,
@@ -1111,15 +1124,18 @@ export function applyFrame(
 					str(f.errorMessage) ?? "",
 					f,
 				);
-			if (str(f.errorMessage))
-				return pushNotice(
-					next,
-					"compaction",
-					"error",
-					str(f.errorMessage) ?? "",
-					f,
-				);
-			return pushNotice(next, "compaction_done", "info", "", f);
+			const error = str(f.errorMessage);
+			if (error) {
+				// 换下一种方法时 Core 会先发一条同文的通知，再发这个结束帧：只留通知那一行
+				const last = s.notices.at(-1);
+				return last?.kind === "notice" && last.text === error
+					? next
+					: pushNotice(next, "compaction", "error", error, f);
+			}
+			// 没有可压的内容或前提不满足：上下文没变，不说「已压缩」
+			return f.skipped === true && !isRecord(f.result)
+				? next
+				: compactionDone(next, f);
 		}
 		case "manual_compaction_start":
 			return { ...s, compaction: { kind: "manual", mode: str(f.mode) } };
@@ -1149,7 +1165,7 @@ export function applyFrame(
 					str(f.errorMessage) ?? "",
 					f,
 				);
-			return pushNotice(next, "compaction_done", "info", "", f);
+			return compactionDone(next, f);
 		}
 		case "auto_retry_start":
 			return {
