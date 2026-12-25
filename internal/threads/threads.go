@@ -1766,7 +1766,9 @@ func (s *Service) forkShare(ctx context.Context, src *thread, child db.CreateThr
 	base := product
 	child.OrbID = &orbID
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	moveErr := ctl.Call(cctx, "fs.move", apigen.LinkCtlFsMoveParams{From: res.SessionPath, To: child.SessionDir + "/" + base}, nil)
+	// 换上新的会话 id：源 agent 还占着原来那个（见 LinkCtlFsMoveParams.sessionId）
+	sessionID := strings.TrimPrefix(child.ID, "T-")
+	moveErr := ctl.Call(cctx, "fs.move", apigen.LinkCtlFsMoveParams{From: res.SessionPath, To: child.SessionDir + "/" + base, SessionID: &sessionID}, nil)
 	cancel()
 	if moveErr != nil {
 		slog.Warn("threads: fork share 移动会话文件失败，改用目录副本", "thread", src.id, "err", moveErr)
