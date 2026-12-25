@@ -1,0 +1,8 @@
+m1 typeedit desktop 3 busy type
+m1 typeedit desktop 3 park type
+m1 typeedit desktop 3 idle offline
+m1 typeedit desktop 3 busy slashq
+m1 typeedit touch 3 busy type
+m1 typeedit touch 3 park type
+m1 typeedit touch 3 idle offline
+m1 typeedit touch 3 busy slashq

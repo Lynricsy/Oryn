@@ -1,0 +1,28 @@
+m1 typeedit desktop 2 idle offline
+m1 typeedit desktop 2 busy type
+m1 typeedit desktop 2 idle type
+m1 typeedit desktop 2 park type
+m1 typeedit desktop 2 busy pasteplus
+m1 typeedit desktop 2 busy pastesame
+m1 typeedit desktop 2 idle again
+m1 typeedit desktop 2 busy again
+m1 typeedit desktop 2 park rate 0
+m1 typeedit touch 2 idle offline
+m1 typeedit touch 2 busy type
+m1 typeedit touch 2 idle type
+m1 typeedit touch 2 park type
+m1 typeedit touch 2 busy pasteplus
+m1 typeedit touch 2 busy pastesame
+m1 typeedit touch 2 idle again
+m1 typeedit touch 2 busy again
+m1 typeedit touch 2 park rate 0
+m1 typeon desktop 2 fixed busy enter paste
+m1 typeon desktop 2 fixed busy enter ref
+m1 typeon desktop 2 fixed busy enter image
+m1 typeon desktop 2 fixed idle enter same
+m1 typeon touch 2 fixed busy enter paste
+m1 typeon touch 2 fixed busy enter ref
+m1 typeon touch 2 fixed busy enter image
+m1 typeon touch 2 fixed idle enter same
+m1 typemore desktop 2 quick 1000
+m1 typemore touch 2 quick 1000
