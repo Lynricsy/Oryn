@@ -20,7 +20,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
-import { diagnoseFailure } from "../../lib/action-error";
+import { diagnoseFailure, type Failure } from "../../lib/action-error";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsLongEdit } from "../../lib/leave-page";
@@ -1597,13 +1597,21 @@ export function explainError(
 	return { text: t(`errors.failure.${failure}`), detail: detail || undefined };
 }
 
+/** 归类后仍说不清具体原因的失败：没有「详细信息」可放时要带上原文。 */
+const VAGUE: ReadonlySet<Failure> = new Set([
+	"unknown",
+	"rejected",
+	"conflict",
+	"orbCreate",
+]);
+
 /**
  * 错误的一句话文案，给提示条、句子里的「原因」等放不下「详细信息」的地方；说不清原因时把原始报错附在括号里，不丢掉。
  * 能放一整行时用 `ErrorText`，读取失败用 `LoadError`。
  */
 export function describeError(error: unknown, t: TFunction): string {
 	const { text, detail } = explainError(error, t);
-	return detail && diagnoseFailure(error, i18n.language).failure === "unknown"
+	return detail && VAGUE.has(diagnoseFailure(error, i18n.language).failure)
 		? t("errors.withDetail", { text, detail })
 		: text;
 }

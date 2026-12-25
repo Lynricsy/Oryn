@@ -17,7 +17,7 @@ import {
 import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
-import { showToast } from "../../state/toasts";
+import { dismissToast, showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
 import {
 	Button,
@@ -205,7 +205,10 @@ export function SecretsDialog({
 	const [saved, setSaved] = useState(draft);
 	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 	const nameOk = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name);
-	const add = () =>
+	const undoId = (n: string) => `box-secret:${box.id}:${app.name}:${n}`;
+	const add = () => {
+		// 同名重新写入后，先前那次删除不能再撤销（会盖掉新值）
+		dismissToast(undoId(name));
 		put.mutate(
 			{ box: box.id, app: app.name, name, value, secret: !plain },
 			{
@@ -221,6 +224,7 @@ export function SecretsDialog({
 				},
 			},
 		);
+	};
 	/** 隐藏的值删掉就找不回来，先确认；明文的值还在页面上，直接删、留一个撤销 */
 	const remove = async (s: BoxSecret) => {
 		const at = { box: box.id, app: app.name, name: s.name };
@@ -236,21 +240,24 @@ export function SecretsDialog({
 				del.mutate(at);
 			return;
 		}
-		del.mutate(at, {
-			onSuccess: () =>
-				showToast({
-					text: t("boxes.secrets.deleted", at),
-					action: {
-						label: t("boxes.secrets.undo"),
-						// 点撤销时对话框可能已经关了，失败要自己说
-						run: () =>
-							void put
-								.mutateAsync({ ...at, value: s.value ?? "", secret: false })
-								.catch((e: unknown) =>
-									showToast({ tone: "err", text: describeError(e, t) }),
-								),
-					},
-				}),
+		// 对话框可能随手就关了：等结果、给撤销都不靠组件还在
+		try {
+			await del.mutateAsync(at);
+		} catch {
+			return; // 失败显示在对话框里
+		}
+		showToast({
+			id: undoId(s.name),
+			text: t("boxes.secrets.deleted", at),
+			action: {
+				label: t("boxes.secrets.undo"),
+				run: () =>
+					void put
+						.mutateAsync({ ...at, value: s.value ?? "", secret: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
 		});
 	};
 	const secrets = list.data?.secrets;

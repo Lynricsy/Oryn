@@ -680,7 +680,10 @@ export function CommandPalette(): ReactNode {
 					</div>
 					{g.key === "content" && contentFailed && (
 						<div className="px-2.5 py-1.5">
-							<LoadError query={content} />
+							<LoadError
+								query={content}
+								onRetry={() => inputRef.current?.focus()}
+							/>
 						</div>
 					)}
 					{g.rows.map((row) => {

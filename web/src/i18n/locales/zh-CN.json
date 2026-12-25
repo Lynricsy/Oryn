@@ -2741,7 +2741,7 @@
 			"timeout": "服务器没有及时回应，请稍后重试",
 			"busy": "服务器暂时忙，请稍后重试",
 			"storageFull": "服务器的磁盘满了，内容存不进去；请先清理服务器磁盘再重试",
-			"orbCreate": "没能创建运行环境，请稍后重试",
+			"orbCreate": "没能创建运行环境，请检查所选的环境规格还在不在、provider 是否在线",
 			"server": "服务器出错了，请稍后重试；一直这样就查看 orynd 日志",
 			"unauthorized": "登录已失效，请重新登录",
 			"forbidden": "没有权限做这件事",
@@ -2756,7 +2756,7 @@
 		"orb_not_ready": "运行环境还没准备好，请稍后再试",
 		"orbd_unreachable": "连不上运行环境，请稍后重试",
 		"no_orb": "这条线程现在没有可用的运行环境",
-		"agent_unavailable": "agent 没有在运行，请稍后重试",
+		"agent_unavailable": "agent 没有在运行，唤醒环境后再试",
 		"archived": "线程已归档，先取消归档再操作",
 		"space_not_found": "这个 Space 已不存在，可能已经被删除"
 	},
@@ -12398,6 +12398,7 @@
 		"loading": "正在加载…",
 		"failed": "没能读取这部分内容",
 		"stale": "没能刷新，下面是上次读到的内容",
-		"retry": "重试"
+		"retry": "重试",
+		"more": "没能读取更多"
 	}
 }

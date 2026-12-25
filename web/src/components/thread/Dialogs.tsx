@@ -87,9 +87,10 @@ import { ModelLogo } from "../ui/ModelLogo";
 import {
 	Button,
 	Dialog,
-	describeError,
 	EmptyState,
+	ErrorDetail,
 	ErrorText,
+	explainError,
 	Field,
 	Radio,
 	Select,
@@ -1161,7 +1162,7 @@ function GoalFailure({
 	error: unknown;
 }): ReactNode {
 	const { t } = useTranslation();
-	const raw = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	const reason =
 		error instanceof Error
 			? GOAL_CORE_REASONS[error.message.trim()]
@@ -1173,12 +1174,13 @@ function GoalFailure({
 					<span className="block break-words">
 						{t(`goal.coreReason.${reason}`)} {t("goal.refreshed")}
 					</span>
-					<span className="mt-0.5 block break-words font-mono opacity-80">
-						{raw}
-					</span>
+					<ErrorDetail>{(error as Error).message}</ErrorDetail>
 				</>
 			) : (
-				<span className="break-words">{raw}</span>
+				<>
+					<span className="block break-words">{text}</span>
+					{detail && <ErrorDetail>{detail}</ErrorDetail>}
+				</>
 			)}
 		</Callout>
 	);

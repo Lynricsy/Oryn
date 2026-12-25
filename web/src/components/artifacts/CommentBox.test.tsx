@@ -144,7 +144,7 @@ describe("提交在途", () => {
 		await sent[0]?.answer(false);
 		const list = screen.getByTestId("comments-unsent");
 		expect(list).toHaveTextContent("写了很长的评论");
-		expect(list).toHaveTextContent("服务端出错");
+		expect(list).toHaveTextContent(i18n.t("errors.failure.server"));
 		const resend = within(list).getByRole("button", { name: "重发" });
 		fireEvent.click(resend);
 		await waitFor(() => expect(sent).toHaveLength(2));
@@ -165,7 +165,9 @@ describe("提交在途", () => {
 		show(null);
 		await sent[0]?.answer(false);
 		const toast = toastsStore.getState().toasts[0];
-		expect(toast?.text).toContain("评论没有发出：服务端出错");
+		expect(toast?.text).toContain(
+			`评论没有发出：${i18n.t("errors.failure.server")}`,
+		);
 		expect(toast?.action?.label).toBe("复制评论内容");
 		render(<UnsentComments artifactId="A-1" />, { wrapper: queryWrapper() });
 		expect(screen.getByTestId("comments-unsent")).toHaveTextContent(

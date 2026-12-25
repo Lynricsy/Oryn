@@ -2,6 +2,7 @@
 import {
 	QueryClient,
 	QueryClientProvider,
+	useInfiniteQuery,
 	useQuery,
 } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -9,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/client";
 import i18n from "../../i18n";
 import { retryQuery } from "../../lib/query-retry";
-import { QueryState } from "./QueryState";
+import { LoadError, QueryState } from "./QueryState";
 
 const t = i18n.t.bind(i18n);
 
@@ -39,6 +40,24 @@ function mount(read: () => Promise<string[]>) {
 		<QueryClientProvider client={qc}>
 			<List read={read} />
 		</QueryClientProvider>,
+	);
+}
+
+function Pages({ read }: { read: (page: number) => Promise<string> }) {
+	const q = useInfiniteQuery({
+		queryKey: ["pages"],
+		queryFn: ({ pageParam }) => read(pageParam),
+		initialPageParam: 1,
+		getNextPageParam: (_, all) => (all.length < 2 ? all.length + 1 : null),
+	});
+	return (
+		<>
+			<LoadError query={q} />
+			<p>{q.data?.pages.join("、")}</p>
+			<button type="button" onClick={() => void q.fetchNextPage()}>
+				更多
+			</button>
+		</>
 	);
 }
 
@@ -86,6 +105,30 @@ describe("QueryState", () => {
 		);
 		expect(screen.getByText("甲")).toBeVisible();
 	});
+});
+
+it("再往后一页没读到：重试读的是那一页，已有的内容不动", async () => {
+	let fail = true;
+	const pages: number[] = [];
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(
+		<QueryClientProvider client={qc}>
+			<Pages
+				read={async (page) => {
+					pages.push(page);
+					if (page === 2 && fail) throw locked();
+					return `第${page}页`;
+				}}
+			/>
+		</QueryClientProvider>,
+	);
+	await screen.findByText("第1页");
+	fireEvent.click(screen.getByRole("button", { name: "更多" }));
+	await screen.findByText(t("loadState.more"));
+	fail = false;
+	fireEvent.click(screen.getByRole("button", { name: t("loadState.retry") }));
+	expect(await screen.findByText("第1页、第2页")).toBeVisible();
+	expect(pages).toEqual([1, 2, 2]);
 });
 
 describe("retryQuery", () => {

@@ -308,7 +308,7 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 					<h4 className="font-medium text-2xs text-faint">
 						{t("accel.pool.title")}
 					</h4>
-					<LoadError query={orbList} />
+					{/* 读取失败由同一页上方的环境卡说明并重试（同一个查询） */}
 					{pool.length === 0 && !orbList.data ? (
 						orbList.isPending && <Skeleton variant="text" count={1} />
 					) : pool.length === 0 ? (

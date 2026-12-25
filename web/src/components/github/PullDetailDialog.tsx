@@ -127,8 +127,9 @@ export function PullDetailDialog({
 		setNotice(null);
 		setFailure(null);
 		try {
-			const fresh = (await refetch({ throwOnError: true })).data;
-			if (!fresh) return;
+			// 重新查询失败由上方的 LoadError 说明
+			const { data: fresh, isError } = await refetch();
+			if (!fresh || isError) return;
 			if (fresh.headSha !== shown.headSha) {
 				setNotice(t("thread.pr.detail.headChanged"));
 				return;
@@ -215,8 +216,7 @@ export function PullDetailDialog({
 					</span>
 				</div>
 				<LoadError query={detail} />
-				{/* 分析前的重新查询失败时两者是同一个错误，只显示一次 */}
-				{failure !== error && <ErrorText error={failure} />}
+				<ErrorText error={failure} />
 				{notice && (
 					<p role="status" className="text-sm text-warn">
 						{notice}

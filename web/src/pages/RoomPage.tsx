@@ -145,6 +145,8 @@ function RoomBody({
 				data: msgs.messages.length > 0 ? msgs.messages : undefined,
 				error: msgs.error,
 				isFetching: fetching,
+				isFetchNextPageError: msgs.olderFailed,
+				fetchNextPage: msgs.fetchOlder,
 				refetch: () =>
 					qc.refetchQueries({ queryKey: roomKeys.messages(room.id) }),
 			}}

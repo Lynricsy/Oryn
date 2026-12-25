@@ -17,6 +17,9 @@ export interface ReadQuery<T> {
 	error: unknown;
 	isFetching: boolean;
 	refetch(): unknown;
+	/** 分页查询：失败的是「再往后一页」时，重试读的就是那一页（`refetch` 只重读已有的页） */
+	isFetchNextPageError?: boolean;
+	fetchNextPage?(): unknown;
 }
 
 const WIDTHS = ["w-2/5", "w-1/2", "w-1/3", "w-3/5"];
@@ -98,24 +101,37 @@ export function Skeleton({
  */
 export function LoadError({
 	query,
+	onRetry,
 }: {
 	query: Omit<ReadQuery<unknown>, "data"> & { data?: unknown };
+	/** 点了「重试」之后（按钮随即消失，焦点要自己安排的地方用） */
+	onRetry?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	if (!query.error) return null;
 	const { text, detail } = explainError(query.error, t);
 	const stale = query.data !== undefined;
+	const more = query.isFetchNextPageError && query.fetchNextPage;
 	return (
 		<Callout
 			tone={stale ? "warn" : "err"}
 			role="alert"
-			title={t(stale ? "loadState.stale" : "loadState.failed")}
+			title={t(
+				more
+					? "loadState.more"
+					: stale
+						? "loadState.stale"
+						: "loadState.failed",
+			)}
 			actions={
 				<Button
 					size="sm"
 					icon="refresh"
 					busy={query.isFetching}
-					onClick={() => void query.refetch()}
+					onClick={() => {
+						void (more ? query.fetchNextPage?.() : query.refetch());
+						onRetry?.();
+					}}
 				>
 					{t("loadState.retry")}
 				</Button>

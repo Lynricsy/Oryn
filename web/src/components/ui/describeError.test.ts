@@ -87,7 +87,10 @@ describe("describeError", () => {
 			text: t(`errors.failure.${failure}`),
 			detail: error.message,
 		});
-		expect(describeError(error, t)).toBe(t(`errors.failure.${failure}`));
+		// 说不清具体原因的，一句话里带上原文；其余的原文没有用处
+		expect(describeError(error, t).includes(error.message)).toBe(
+			["orbCreate", "rejected"].includes(failure),
+		);
 	});
 
 	it("服务端用界面语言写好的说明照原样显示", async () => {

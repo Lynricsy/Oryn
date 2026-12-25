@@ -2741,7 +2741,7 @@
 			"timeout": "The server took too long to respond. Try again in a moment",
 			"busy": "The server is busy right now. Try again in a moment",
 			"storageFull": "The server's disk is full, so nothing can be saved. Free up space on the server, then try again",
-			"orbCreate": "Couldn't create the environment. Try again in a moment",
+			"orbCreate": "Couldn't create the environment. Check that the chosen size still exists and its provider is online",
 			"server": "The server ran into an error. Try again in a moment; if it keeps happening, check the orynd log",
 			"unauthorized": "Your session has expired. Sign in again",
 			"forbidden": "You don't have permission to do this",
@@ -2756,7 +2756,7 @@
 		"orb_not_ready": "The environment isn't ready yet. Try again in a moment",
 		"orbd_unreachable": "Can't reach the environment. Try again in a moment",
 		"no_orb": "This thread has no environment available right now",
-		"agent_unavailable": "The agent isn't running. Try again in a moment",
+		"agent_unavailable": "The agent isn't running. Wake the environment, then try again",
 		"archived": "This thread is archived. Unarchive it first",
 		"space_not_found": "This Space no longer exists. It may have been deleted"
 	},
@@ -12398,6 +12398,7 @@
 		"loading": "Loading…",
 		"failed": "Couldn't load this",
 		"stale": "Couldn't refresh. Showing what was loaded last",
-		"retry": "Retry"
+		"retry": "Retry",
+		"more": "Couldn't load more"
 	}
 }

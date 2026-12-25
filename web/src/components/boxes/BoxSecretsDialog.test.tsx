@@ -111,6 +111,21 @@ it("删除明文变量不确认，撤销后按原值写回", async () => {
 	);
 });
 
+it("删除后又写入同名的新值：先前的撤销不再出现，不会盖掉新值", async () => {
+	mount();
+	await remove("MODE");
+	await screen.findByRole("button", { name: t("boxes.secrets.undo") });
+	fireEvent.change(
+		screen.getByRole("textbox", { name: t("boxes.secrets.name") }),
+		{ target: { value: "MODE" } },
+	);
+	fireEvent.click(screen.getByRole("button", { name: t("boxes.secrets.add") }));
+	await waitFor(() => expect(calls.at(-1)?.method).toBe("PUT"));
+	expect(
+		screen.queryByRole("button", { name: t("boxes.secrets.undo") }),
+	).toBeNull();
+});
+
 it("读取失败时给重试，不说还没有密钥", async () => {
 	down = true;
 	mount();

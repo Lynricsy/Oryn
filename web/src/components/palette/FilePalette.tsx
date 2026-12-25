@@ -257,8 +257,8 @@ export function FilePalette({ threadId }: { threadId: string }): ReactNode {
 			)}
 			{error && (
 				<div className="flex flex-col gap-2 px-2.5 py-1.5">
-					<LoadError query={core} />
-					<LoadError query={roots} />
+					<LoadError query={core} onRetry={() => inputRef.current?.focus()} />
+					<LoadError query={roots} onRetry={() => inputRef.current?.focus()} />
 				</div>
 			)}
 			{note && (
