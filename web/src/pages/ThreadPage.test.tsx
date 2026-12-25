@@ -225,7 +225,11 @@ const tabIds = () =>
 		screen.getByTestId("thread-tabs").querySelectorAll("[data-panel-tab]"),
 	).map((b) => b.getAttribute("data-panel-tab"));
 
-beforeEach(() => {
+beforeEach(async () => {
+	// 上一条用例停在面板里时，撤掉返回标记是异步的：等它落定，不带进这一条
+	await waitFor(() =>
+		expect(window.history.state?.orynBackGuard).toBeUndefined(),
+	);
 	getThreadStore(ID)
 		.getState()
 		.patchLocal({ thread: { id: ID } as Thread, snapshotReceived: true });
@@ -432,6 +436,19 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(pane()).toHaveAttribute("inert");
 	});
 
+	it("手机上在面板里按返回：先回到对话，不离开线程", async () => {
+		renderPage(390);
+		act(() => uiStore.getState().openPanel("files"));
+		expect(pane()).toHaveAttribute("inert");
+		act(() => window.history.back());
+		await waitFor(() => expect(uiStore.getState().threadTab).toBe("agent"));
+		expect(pane()).not.toHaveAttribute("inert");
+		// 拦截用的历史标记也撤掉了：再按就是真的离开
+		await waitFor(() =>
+			expect(window.history.state?.orynBackGuard).toBeUndefined(),
+		);
+	});
+
 	it("进入线程回到 agent 标签", () => {
 		uiStore.setState({ threadTab: "files", panelTab: "files" });
 		renderPage(390);
@@ -462,9 +479,8 @@ describe("ThreadPage 窄屏同级标签", () => {
 			uiStore.setState({ threadTab: "files", panelTab: "files" });
 		});
 		rerender(tree("section"));
-		await act(async () => {
-			await Promise.resolve();
-		});
+		// 等可能被误弹的返回标记真正触发 popstate
+		await act(() => new Promise((r) => setTimeout(r, 50)));
 		expect(uiStore.getState().dialog).toEqual({ kind: "tree" });
 		expect(uiStore.getState().threadTab).toBe("files");
 		act(() => navigateTo(`/t/${OTHER}`));

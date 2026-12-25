@@ -907,6 +907,10 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderBusy": "Steer the running turn…",
+		"sendAs": "Choose how to send",
+		"sendSteer": "Steer (seen this turn)",
+		"sendQueue": "Queue (sent after this turn)",
+		"sendInterrupt": "Interrupt and handle this now",
 		"send": "Send",
 		"steer": "Steer",
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
@@ -1345,6 +1349,10 @@
 		"untitled": "Untitled thread",
 		"working": "Working…",
 		"archiveShipped": "Archive as shipped",
+		"archiveShippedHint": "Done",
+		"archiveShippedTitle": "The work is done: archives the thread and counts it as shipped in your stats. Use Archive to just tidy the sidebar",
+		"menuShare": "Share",
+		"menuOther": "Other",
 		"schedule": "Schedule…",
 		"scheduleNext": "Schedule: next {{when}}",
 		"schedulePaused": "Schedule paused",
@@ -5370,6 +5378,7 @@
 		"shellView": {
 			"label": "Command view",
 			"pseudo": "Pseudo",
+			"writes": "This line writes files",
 			"raw": "Raw"
 		},
 		"lens": {
@@ -7837,7 +7846,7 @@
 			"url_credentials": "Credentials in URL"
 		},
 		"header": {
-			"action": "Share…",
+			"action": "Public link…",
 			"badge": "Public",
 			"badgeTitle": "{{n}} public links — click to manage"
 		},
@@ -12132,7 +12141,7 @@
 		"shareCopy": "Share a copy…",
 		"png": "PNG image",
 		"shareLink": "Share link",
-		"shareLinkAction": "Share link…",
+		"shareLinkAction": "Send to another app…",
 		"failed": "Sharing failed"
 	},
 	"intake": {
@@ -12216,6 +12225,7 @@
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",
+		"recorded": "Changes recorded in this conversation",
 		"summary_one": "{{files}} files · {{count}} edit",
 		"summary_other": "{{files}} files · {{count}} edits",
 		"back": "Back to changes",
@@ -12239,6 +12249,7 @@
 		},
 		"noDiff": {
 			"create": "New file, no diff recorded",
+			"empty": "Created an empty file",
 			"overwrite": "Overwritten, no diff recorded",
 			"delete": "This file was deleted",
 			"move": "File moved, no diff recorded",
@@ -12256,7 +12267,7 @@
 			"refresh": "Refresh",
 			"reason": {
 				"missing": "this turn has no snapshot (never taken, already cleaned up, or not a git repository)",
-				"incomplete": "the snapshot at the end of this turn is not finished yet; refresh later",
+				"incomplete": "the snapshot at the end of this turn is not finished yet; it will show up here once ready",
 				"timeout": "taking the workspace snapshot timed out",
 				"too_many_files": "too many files changed, so no snapshot was kept",
 				"misaligned": "the start or end of this turn was missed, so the two snapshots do not line up",

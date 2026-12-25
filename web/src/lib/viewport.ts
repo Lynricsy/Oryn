@@ -23,10 +23,10 @@ export function breakpointFor(width: number): Breakpoint {
 }
 
 /**
- * 右栏（线程页面板、Bot 主线「现场」）默认展开的最小视口宽（px）。expanded 只保证侧栏 + 聊天两栏放得下：
- * 侧栏（256–288）+ 右栏（320–420）+ 间距后聊天要留 ≥480 才可用，所以 840–1199（三折叠屏中折叠、小窗口）默认收起右栏。
+ * 右栏（线程页面板、Bot 主线「现场」）默认展开的最小视口宽（px）：侧栏、420 的右栏与间距之外，对话还要留出约 640，
+ * 不够时先保证对话。线程页右栏被用户开合过之后按用户的选择（`state/ui` 的 `PANEL_OPEN_KEY`），不再看宽度。
  */
-export const RIGHT_COLUMN_AUTO_OPEN = 1200;
+export const RIGHT_COLUMN_AUTO_OPEN = 1380;
 
 // React 会在提交 DOM 后再次核对外部快照。此时读 innerWidth / 计算样式会强制布局；
 // 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。

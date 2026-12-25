@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, type Entry, type Orb } from "../../api/client";
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { contentTabs } from "../../lib/orb-features";
-import { collectRunChanges } from "../../lib/run-changes";
+import { collectRunChanges, type RunChanges } from "../../lib/run-changes";
 import { reviewRepoLabel } from "../../state/review-drafts";
 import {
 	getThreadStore,
@@ -23,7 +23,7 @@ import {
 	useThread,
 } from "../../state/stores";
 import { activeBranch } from "../../state/transcript";
-import { uiStore } from "../../state/ui";
+import { type RunReviewSel, uiStore } from "../../state/ui";
 import { toolFacts } from "../../tool-render/facts";
 import { isRecord } from "../../tool-render/util";
 import { sessionCwdBefore } from "../embeds/atoms";
@@ -170,14 +170,12 @@ function runningTail(s: {
 	return last && roleOf(last) === "assistant" ? last.entryId : undefined;
 }
 
-/** 打开某一轮的回看并直接看完整对比；工具改动记录一并算好，快照不可用时作降级视图。 */
-function openTurnCompare(
-	threadId: string,
-	{ entryId, messages, toolResults }: TurnMenuTurn,
-	dialog: boolean,
-): void {
-	const { entries, thread } = getThreadStore(threadId).getState();
-	const cwd = sessionCwdBefore(entries, undefined) ?? thread?.cwd;
+/** 这些助手消息里的工具调用记录到的改动。 */
+function recordedRun(
+	messages: TurnMenuTurn["messages"],
+	toolResults: TurnMenuTurn["toolResults"],
+	cwd: string | undefined,
+): RunChanges {
 	const calls = messages.flatMap((m) =>
 		Array.isArray(m.content)
 			? m.content.filter(
@@ -193,7 +191,45 @@ function openTurnCompare(
 			result: toolResultLike(toolResults.get(c.id)),
 		}),
 	);
-	const run = collectRunChanges(calls, facts, cwd);
+	return collectRunChanges(calls, facts, cwd);
+}
+
+/**
+ * 整条对话（活动分支上已加载的部分）里工具记录到的改动：工作目录不是 git 仓库、没有改动列表可看时用。
+ * 条目不变时结果不变。
+ */
+export function useRecordedChanges(threadId: string): RunReviewSel {
+	const entries = useThread(threadId, (s) => s.entries);
+	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const threadCwd = useThread(threadId, (s) => s.thread?.cwd);
+	return useMemo(() => {
+		const cwd = sessionCwdBefore(entries, undefined) ?? threadCwd;
+		const messages: TurnMenuTurn["messages"][number][] = [];
+		const results = new Map<string, unknown>();
+		for (const e of activeBranch(entries, leaf).flat()) {
+			const m = e.type === "message" ? e.payload.message : undefined;
+			if (!isRecord(m)) continue;
+			if (m.role === "assistant") messages.push(m as (typeof messages)[number]);
+			else if (m.role === "toolResult" && typeof m.toolCallId === "string")
+				results.set(m.toolCallId, m);
+		}
+		return {
+			key: "recorded",
+			cwd,
+			run: recordedRun(messages, results as TurnMenuTurn["toolResults"], cwd),
+		};
+	}, [entries, leaf, threadCwd]);
+}
+
+/** 打开某一轮的回看并直接看完整对比；工具改动记录一并算好，快照不可用时作降级视图。 */
+function openTurnCompare(
+	threadId: string,
+	{ entryId, messages, toolResults }: TurnMenuTurn,
+	dialog: boolean,
+): void {
+	const { entries, thread } = getThreadStore(threadId).getState();
+	const cwd = sessionCwdBefore(entries, undefined) ?? thread?.cwd;
+	const run = recordedRun(messages, toolResults, cwd);
 	withTurn(
 		threadId,
 		(e) => e.entryId === entryId,
@@ -297,6 +333,9 @@ function reasonText(reason: Unavailable, t: TFunction): string {
 	return t(`runReview.compare.reason.${reason}`);
 }
 
+/** 等结束快照拍完的询问间隔。 */
+export const SNAPSHOT_POLL_MS = 3000;
+
 export function useTurnSnapshot(
 	threadId: string,
 	turn: string | undefined,
@@ -329,6 +368,10 @@ export function useTurnSnapshot(
 				),
 			enabled,
 			retry: false,
+			// 结束快照还没拍完（刚跑完或仍在跑）：开着回看时自己接着问；标签页在后台时不问
+			refetchInterval: (q: {
+				state: { data?: { reason?: GitSnapshotReason } };
+			}) => (q.state.data?.reason === "incomplete" ? SNAPSHOT_POLL_MS : false),
 			// 收拍后的快照不再变；不可用的每次打开都重新问
 			staleTime: (q: { state: { data?: { available: boolean } } }) =>
 				q.state.data?.available ? Number.POSITIVE_INFINITY : 0,

@@ -949,8 +949,12 @@ export function EnvRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
 	const { expanded, onToggle } = useExpandedKey("env:expanded");
 	const runs = [orb.lastSetup, orb.lastResume];
+	// 没配过脚本的那次什么也没做，不写「setup 3ms」让人以为自己配过
 	const tags = runs
-		.filter((r): r is SetupRun => Boolean(r))
+		.filter(
+			(r): r is SetupRun =>
+				r !== undefined && (!r.ok || r.hasRepoScript || r.hasProjectScript),
+		)
 		.map((run) => ({ key: run.id, node: <RunTag run={run} /> }));
 	return (
 		<InfoRow

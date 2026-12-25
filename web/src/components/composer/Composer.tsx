@@ -48,6 +48,7 @@ import {
 	composerKeyAction,
 	type ParsedInput,
 	parseComposerInput,
+	useSendKey,
 } from "../../lib/composer";
 import {
 	composerGhost,
@@ -75,12 +76,14 @@ import {
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
+import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import {
 	carriesAttachments,
 	coordinatorAllows,
 	matchModelSelector,
 	type SlashAction,
 } from "../../lib/slash";
+import { useCoarsePointer } from "../../lib/viewport";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import type { OmpCommand, SessionState } from "../../omp/types";
 import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
@@ -176,7 +179,7 @@ import {
 	removePendingPrompts,
 } from "../transcript/pending-prompt";
 import { Icon } from "../ui/icons";
-import { describeError, IconButton, Spinner } from "../ui/primitives";
+import { describeError, IconButton, Menu, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	annotateSource,
@@ -319,6 +322,8 @@ export const Composer = memo(function Composer({
 	/** 因为有附件没加上而停下的那次发送 */
 	const [blocked, setBlocked] = useState<SendMode | null>(null);
 	const escAt = useRef<number | null>(null);
+	const sendKey = useSendKey();
+	const coarse = useCoarsePointer();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
@@ -1927,6 +1932,17 @@ export const Composer = memo(function Composer({
 			{t("composer.abortBash")}
 		</button>
 	);
+	// 忙碌时发送钮是「引导」；另两种方式也放在旁边的菜单里，不必记按键
+	const sendAs = [
+		{ mode: "steer", label: t("composer.sendSteer") },
+		{ mode: "follow_up", label: t("composer.sendQueue") },
+		{ mode: "abort_and_prompt", label: t("composer.sendInterrupt") },
+	] as const;
+	const sendCombo = (mode: SendMode) => {
+		const combo = composerShortcuts(sendKey).find((s) => s.action === mode)
+			?.combos[0];
+		return combo && formatCombo(combo);
+	};
 	const sendKeys = (
 		<>
 			{stoppable && !canReturn && (
@@ -1964,6 +1980,34 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				)}
 			</button>
+			{busy && (text.trim() !== "" || att.hasFiles) && (
+				<Menu
+					side="top"
+					className="flex shrink-0"
+					items={sendAs.map(({ mode, label }) => ({
+						key: mode,
+						label,
+						hint: coarse ? undefined : sendCombo(mode),
+						disabled: !canSend,
+						onSelect: () => {
+							void submit(mode);
+							if (expanded) toggleExpanded(false);
+							else if (!coarse) ref.current?.focus({ preventScroll: true });
+						},
+					}))}
+					trigger={(p) => (
+						<button
+							type="button"
+							aria-label={t("composer.sendAs")}
+							title={t("composer.sendAs")}
+							className="inline-flex h-8 w-6 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg pointer-coarse:w-9"
+							{...p}
+						>
+							<Icon name="chevronDown" size={13} />
+						</button>
+					)}
+				/>
+			)}
 		</>
 	);
 	const expandKey = (

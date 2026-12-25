@@ -47,19 +47,24 @@ export type DialogState =
 	| { kind: "export" }
 	| { kind: "setupLog"; orbId: string; run: Schemas["OrbSetupRun"] };
 
-export type PanelTab =
-	| "info"
-	| "changes"
-	| "files"
-	| "terminal"
-	| "artifacts"
-	| "portal"
-	| "desktop";
+const PANEL_TABS = [
+	"info",
+	"changes",
+	"files",
+	"terminal",
+	"artifacts",
+	"portal",
+	"desktop",
+] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** 窄屏线程页（compact / medium、非双段）的同级标签：对话（转录）与面板各标签并列。 */
 export type ThreadTab = "agent" | PanelTab;
 
 export const PANEL_WIDTH_KEY = "oryn.panel.width";
+/** 三栏布局里用户开合右栏的选择（"1" / "0"）与停留的标签；没动过时没有值，按窗口宽度决定。 */
+export const PANEL_OPEN_KEY = "oryn.panel.open";
+export const PANEL_TAB_KEY = "oryn.panel.tab";
 /** 下限保证四个标签与关闭 / 最大化按钮在一行里放得下（第五个 Portal 标签出现且放不下时，未选中的标签只显示图标）。 */
 export const PANEL_MIN_WIDTH = 360;
 const PANEL_DEFAULT_WIDTH = 420;
@@ -172,6 +177,18 @@ function writeKey(key: string, value: string | null) {
 	} catch {
 		// 隐私模式下静默
 	}
+}
+
+const defaultPanelOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
+
+/** 右栏的开合与标签：用户动过的按上次的来，否则按窗口宽度、停在「信息」。 */
+export function loadPanel(): { panelOpen: boolean; panelTab: PanelTab } {
+	const open = readKey(PANEL_OPEN_KEY);
+	const tab = readKey(PANEL_TAB_KEY);
+	return {
+		panelOpen: open === null ? defaultPanelOpen() : open === "1",
+		panelTab: PANEL_TABS.find((x) => x === tab) ?? "info",
+	};
 }
 
 /** 同步读取 Desktop 偏好；非法值回落默认（可控制、缩放取默认 `fit`）。 */
@@ -319,7 +336,7 @@ export interface UiState {
 	desktopScale: DesktopScale | null;
 	setDesktopScale(scale: DesktopScale | null): void;
 	/**
-	 * 「重置界面布局」：本机布局偏好恢复默认并立刻生效——侧栏展开、面板宽度回默认、信息卡片全部展开、
+	 * 「重置界面布局」：本机布局偏好恢复默认并立刻生效——侧栏展开、右栏的开合与宽度回默认、信息卡片全部展开、
 	 * Desktop 缩放回默认 `fit`。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
 	 */
 	resetLayout(): void;
@@ -383,12 +400,11 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	dialog: null,
 	sidebarOpen: false,
 	sidebarCollapsed: loadSidebarCollapsed(),
-	panelOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
-	botSideOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
+	...loadPanel(),
+	botSideOpen: defaultPanelOpen(),
 	setBotSide: (botSideOpen) => set({ botSideOpen }),
 	processFor: null,
 	setProcess: (processFor) => set({ processFor }),
-	panelTab: "info",
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,
@@ -645,13 +661,27 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		])
 			writeKey(key, null);
 		set({
+			panelOpen: defaultPanelOpen(),
+			panelTab: "info",
 			sidebarCollapsed: false,
 			panelWidth: clampPanelWidth(PANEL_DEFAULT_WIDTH, viewportWidth()),
 			collapsedCards: {},
 			desktopScale: null,
 		});
+		// 恢复默认本身不算用户的选择（下面的订阅刚把它记了下来）
+		writeKey(PANEL_OPEN_KEY, null);
+		writeKey(PANEL_TAB_KEY, null);
 	},
 }));
+
+// 只记三栏布局里的开合与标签：手机、平板的同级标签每次进线程都从对话开始
+uiStore.subscribe((s, prev) => {
+	const opened = s.panelOpen !== prev.panelOpen;
+	const switched = s.panelTab !== prev.panelTab;
+	if ((!opened && !switched) || threadLayout() !== "expanded") return;
+	if (opened) writeKey(PANEL_OPEN_KEY, s.panelOpen ? "1" : "0");
+	if (switched) writeKey(PANEL_TAB_KEY, s.panelTab);
+});
 
 /**
  * 实际生效的缩放：有偏好用偏好，否则一律 `fit`。

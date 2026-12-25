@@ -98,6 +98,7 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
+import { useBackGuard } from "../lib/back-guard";
 import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
@@ -445,6 +446,12 @@ export function ThreadScreen({
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
+	useBackGuard(
+		peer && !onAgent && !hidden,
+		() => uiStore.getState().setThreadTab("agent"),
+		threadId,
+	);
 	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
 	const showPanelColumn = useUi(
 		(s) =>

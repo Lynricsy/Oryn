@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { baseToolName, resolveToolRenderer } from "./registry";
 import { ToolView } from "./ToolView";
@@ -729,6 +729,36 @@ describe("bash 的 Pseudo 视图（details.orynPseudo）", () => {
 		expect(rows[1]?.querySelector(".hljs-title")).toHaveTextContent("ls");
 		expect(rows[2]).toHaveClass("tv-pseudo-row--skipped");
 		expect(container.querySelector(".tv-cmd")).toBeNull();
+	});
+
+	it("会写文件的行用内置图标标出，不依赖系统字体里的 ✎", () => {
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "echo a > x" }}
+				result={{
+					content: [],
+					details: {
+						orynPseudo: {
+							v: 1,
+							rows: [
+								{
+									depth: 0,
+									effects: ["✎"],
+									segments: [{ text: "write(x)", style: "fn" }],
+								},
+							],
+						},
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const row = screen.getByTestId("bash-pseudo");
+		expect(row).not.toHaveTextContent("✎");
+		expect(
+			within(row).getByRole("img", { name: "这一行会写文件" }),
+		).toBeInTheDocument();
 	});
 
 	it("切到「原始」显示完整命令行，再切回 pseudo", () => {

@@ -289,16 +289,58 @@ describe("右栏默认展开", () => {
 		window.innerWidth = width;
 	});
 
-	it("expanded 但不够宽（三折叠中折叠约 866）：面板与现场列默认收起；≥1200 默认展开", async () => {
+	it("expanded 但不够宽（三折叠中折叠约 866）：面板与现场列默认收起；对话留得出 640 时默认展开", async () => {
 		window.innerWidth = 866;
 		// 初值在模块加载时按视口宽算：静态导入只能拿到 jsdom 默认宽的那份 store，这里按宽度重新加载模块
 		const narrow = (await import("./ui")).uiStore.getState();
 		expect(narrow.panelOpen).toBe(false);
 		expect(narrow.botSideOpen).toBe(false);
 		vi.resetModules();
-		window.innerWidth = 1200;
+		window.innerWidth = 1366;
+		expect((await import("./ui")).uiStore.getState().panelOpen).toBe(false);
+		vi.resetModules();
+		window.innerWidth = 1440;
 		const wide = (await import("./ui")).uiStore.getState();
 		expect(wide.panelOpen).toBe(true);
 		expect(wide.botSideOpen).toBe(true);
+	});
+
+	it("关掉右栏、换过标签后刷新都保持；重置布局后回到默认", async () => {
+		localStorage.clear();
+		const load = async () => {
+			vi.resetModules();
+			return (await import("./ui")).uiStore;
+		};
+		window.innerWidth = 1440;
+		(await load()).getState().openPanel("files");
+		expect((await load()).getState()).toMatchObject({
+			panelOpen: true,
+			panelTab: "files",
+		});
+		(await load()).getState().setPanel(false);
+		const closed = await load();
+		expect(closed.getState()).toMatchObject({
+			panelOpen: false,
+			panelTab: "files",
+		});
+		closed.getState().resetLayout();
+		expect((await load()).getState()).toMatchObject({
+			panelOpen: true,
+			panelTab: "info",
+		});
+	});
+
+	it("手机上切标签不改桌面布局记住的选择", async () => {
+		localStorage.clear();
+		window.innerWidth = 390;
+		const ui = (await import("./ui")).uiStore.getState();
+		ui.setThreadTab("files");
+		ui.setPanel(true);
+		vi.resetModules();
+		window.innerWidth = 1280;
+		expect((await import("./ui")).uiStore.getState()).toMatchObject({
+			panelOpen: false,
+			panelTab: "info",
+		});
 	});
 });

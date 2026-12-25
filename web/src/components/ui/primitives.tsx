@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import {
 	type ButtonHTMLAttributes,
 	type ComponentProps,
+	Fragment,
 	type InputHTMLAttributes,
 	memo,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -527,6 +528,8 @@ export interface MenuItem {
 	title?: string;
 	/** 有 `children` 时：展开子菜单后排在最上面的一块说明（不可点，如消息来源的投递状态）。 */
 	note?: ReactNode;
+	/** 与上一项之间画一条分隔线（顶层分组） */
+	divider?: boolean;
 	/** 子菜单里的分组标题：连续同名的项归为一组，组前显示这行小标题（读屏读作组名）。 */
 	section?: string;
 	/** iOS 原生页头菜单用的补充（lib/native-header.ts）：label 不是字符串时必须给 native.label */
@@ -724,6 +727,8 @@ export function Menu({
 					align={align === "right" ? "end" : "start"}
 					className="w-max min-w-52 max-w-72"
 					bodyClassName="p-1"
+					// 有多高的地方就放多高：项目多的菜单不必在一小格里滚动
+					maxHeight={640}
 				>
 					{header && !sub && (
 						// 冒泡阶段收尾：头部按钮自己的 onClick（如打开对话框）先执行，再关菜单、把焦点还给触发钮
@@ -754,65 +759,74 @@ export function Menu({
 					{menuSections(list, (i) => i.section).map((seg) => (
 						<MenuSection key={seg.rows[0]?.row.key} label={seg.section}>
 							{seg.rows.map(({ row: item }) => (
-								<button
-									key={item.key}
-									type="button"
-									data-menu-key={item.key}
-									{...item.attrs}
-									{...(item.checked === undefined
-										? { role: "menuitem" }
-										: { role: "menuitemradio", "aria-checked": item.checked })}
-									disabled={item.disabled}
-									title={item.title}
-									className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
-									onClick={() => {
-										if (item.children) {
-											setSub(item.key);
-											return;
-										}
-										setOpen(false);
-										focusMenuTrigger(ref.current);
-										item.onSelect?.();
-									}}
-								>
-									{item.leading ? (
-										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-										<span
-											aria-hidden
-											className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
-										>
-											{item.leading}
+								<Fragment key={item.key}>
+									{item.divider && (
+										<hr className="mx-2 my-1 border-border/70 border-t" />
+									)}
+									<button
+										type="button"
+										data-menu-key={item.key}
+										{...item.attrs}
+										{...(item.checked === undefined
+											? { role: "menuitem" }
+											: {
+													role: "menuitemradio",
+													"aria-checked": item.checked,
+												})}
+										disabled={item.disabled}
+										title={item.title}
+										className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
+										onClick={() => {
+											if (item.children) {
+												setSub(item.key);
+												return;
+											}
+											setOpen(false);
+											focusMenuTrigger(ref.current);
+											item.onSelect?.();
+										}}
+									>
+										{item.leading ? (
+											// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+											<span
+												aria-hidden
+												className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+											>
+												{item.leading}
+											</span>
+										) : (
+											item.icon && (
+												<Icon
+													name={item.icon}
+													size={14}
+													className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+												/>
+											)
+										)}
+										<span className="min-w-0 flex-1 truncate">
+											{item.label}
 										</span>
-									) : (
-										item.icon && (
+										{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
+										{item.checked && (
 											<Icon
-												name={item.icon}
-												size={14}
-												className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+												name="check"
+												size={13}
+												weight="bold"
+												className="shrink-0 text-fg"
 											/>
-										)
-									)}
-									<span className="min-w-0 flex-1 truncate">{item.label}</span>
-									{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
-									{item.checked && (
-										<Icon
-											name="check"
-											size={13}
-											weight="bold"
-											className="shrink-0 text-fg"
-										/>
-									)}
-									{item.hint && (
-										<span className="text-faint text-xs">{item.hint}</span>
-									)}
-									{item.children && (
-										<Icon
-											name="chevronRight"
-											size={13}
-											className="text-faint"
-										/>
-									)}
-								</button>
+										)}
+										{item.hint && (
+											<span className="text-faint text-xs">{item.hint}</span>
+										)}
+										{item.children && (
+											<Icon
+												name="chevronRight"
+												size={13}
+												className="text-faint"
+											/>
+										)}
+									</button>
+								</Fragment>
 							))}
 						</MenuSection>
 					))}

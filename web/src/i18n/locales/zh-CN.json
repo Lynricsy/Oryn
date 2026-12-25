@@ -907,6 +907,10 @@
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
 		"placeholderBusy": "引导正在进行的回合…",
+		"sendAs": "选择怎么发送",
+		"sendSteer": "引导（这一轮就看到）",
+		"sendQueue": "排队（这轮结束后再发）",
+		"sendInterrupt": "中断并马上处理这条",
 		"send": "发送",
 		"steer": "引导",
 		"coordinatorUnavailable": "协调对话里不能用「{{name}}」",
@@ -1345,6 +1349,10 @@
 		"untitled": "未命名线程",
 		"working": "工作中…",
 		"archiveShipped": "归档为已交付",
+		"archiveShippedHint": "做完了",
+		"archiveShippedTitle": "事情做完了：归档，并在统计里计为已交付。只想从侧栏收起来就用「归档」",
+		"menuShare": "分享",
+		"menuOther": "其他",
 		"schedule": "定时…",
 		"scheduleNext": "定时：下次 {{when}}",
 		"schedulePaused": "定时已暂停",
@@ -5370,6 +5378,7 @@
 		"shellView": {
 			"label": "命令视图",
 			"pseudo": "伪代码",
+			"writes": "这一行会写文件",
 			"raw": "原始"
 		},
 		"lens": {
@@ -7837,7 +7846,7 @@
 			"url_credentials": "URL 内嵌凭据"
 		},
 		"header": {
-			"action": "分享…",
+			"action": "公开链接…",
 			"badge": "已公开",
 			"badgeTitle": "{{n}} 个公开链接，点击管理"
 		},
@@ -12132,7 +12141,7 @@
 		"shareCopy": "分享副本…",
 		"png": "PNG 图片",
 		"shareLink": "分享链接",
-		"shareLinkAction": "分享链接…",
+		"shareLinkAction": "发送到其他 App…",
 		"failed": "分享失败"
 	},
 	"intake": {
@@ -12216,6 +12225,7 @@
 		"open": "回看本轮改动",
 		"title": "本轮改动",
 		"titleAt": "本轮改动 · {{time}}",
+		"recorded": "对话里记录到的改动",
 		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
 		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
 		"back": "返回改动列表",
@@ -12239,6 +12249,7 @@
 		},
 		"noDiff": {
 			"create": "新建文件，没有 diff 记录",
+			"empty": "新建了空文件",
 			"overwrite": "覆盖写入，没有 diff 记录",
 			"delete": "删除了这个文件",
 			"move": "移动了这个文件，没有 diff 记录",
@@ -12256,7 +12267,7 @@
 			"refresh": "刷新",
 			"reason": {
 				"missing": "这一轮没有快照（没有拍摄、已被清理，或目录不是 git 仓库）",
-				"incomplete": "这一轮的结束快照还没有完成，可以稍后刷新",
+				"incomplete": "这一轮的结束快照还没有完成，好了会自动显示",
 				"timeout": "拍摄工作区快照超时",
 				"too_many_files": "改动的文件太多，没有保留快照",
 				"misaligned": "错过了这一轮的开始或结束，首尾对不上",
