@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -732,12 +733,20 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 		targetLabel += " · " + label
 		title = "Allow the assistant to run " + op + " on " + label + "?"
 	}
-	lines := []string{op + " — " + rt.Method + " " + req.path}
+	// 中文正文不写内部操作名：标题已是操作的中文名
+	en := s.st.OwnerEnglish(ctx)
+	lines := []string{rt.Method + " " + req.path}
+	if en {
+		lines[0] = op + " — " + lines[0]
+	}
 	if req.redacted != "" && req.redacted != "{}" {
 		lines = append(lines, req.redacted)
 	}
-	if pol.Note != "" {
-		lines = append(lines, pol.Note)
+	if note := pol.Note; note != "" {
+		if !en {
+			note = cmp.Or(policyNoteZH[op], note)
+		}
+		lines = append(lines, note)
 	}
 	return confirmReq{
 		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: targetLabel, Title: title,
@@ -839,7 +848,7 @@ func (s *Service) apiObjectName(ctx context.Context, kind, id string) string {
 	switch kind {
 	case "threads":
 		if t, err := s.st.Q.GetThread(ctx, id); err == nil {
-			return t.Title
+			return store.DisplayTitle(t.Title)
 		}
 	case "projects":
 		if p, err := s.st.Q.GetProject(ctx, id); err == nil {

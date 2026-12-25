@@ -127,13 +127,11 @@ describe("设置 → 网站登录 → 1Password", () => {
 		expect(screen.queryByRole("button", { name: /安装|更新/ })).toBeNull();
 	});
 
-	it("提交表单后清空密码类字段，连接成功显示账号、可用状态与登录项数", async () => {
+	it("连接成功后收起表单，显示账号、可用状态与登录项数", async () => {
 		withCli();
 		mount();
 		fireEvent.click(await screen.findByRole("button", { name: "连接" }));
 		fillForm("correct horse");
-		expect(screen.getByLabelText("Secret Key")).toHaveValue("");
-		expect(screen.getByLabelText("主密码")).toHaveValue("");
 		expect(await screen.findByText("me@example.com")).toBeVisible();
 		expect(sent).toEqual([
 			{
@@ -167,17 +165,32 @@ describe("设置 → 网站登录 → 1Password", () => {
 		expect(screen.queryByLabelText("邮箱")).toBeNull();
 	});
 
-	it("登录失败时展示 op 的报错，表单保留但密码类字段已清空", async () => {
+	it("登录失败：填过的都还在，指出不像样的 Secret Key；改好后只剩说不清是哪一项，换对密码就连上", async () => {
 		withCli();
 		mount();
 		fireEvent.click(await screen.findByRole("button", { name: "连接" }));
 		const form = fillForm("wrong");
-		const alert = await form.findByRole("alert");
-		expect(alert).toHaveTextContent("登录 1Password 失败");
-		expect(alert).toHaveTextContent("Couldn't sign in");
+		expect(await form.findByText("登录 1Password 失败")).toBeVisible();
+		expect(form.getByText(/Couldn't sign in/)).toBeVisible();
+		const key = form.getByLabelText("Secret Key");
 		expect(form.getByLabelText("邮箱")).toHaveValue("me@example.com");
-		expect(form.getByLabelText("主密码")).toHaveValue("");
+		expect(form.getByLabelText("主密码")).toHaveValue("wrong");
+		expect(key).toHaveValue("A3-ABCDEF");
+		expect(key).toHaveAttribute("aria-invalid", "true");
 		expect(server.onePassword.status.account).toBeUndefined();
+
+		fireEvent.change(key, {
+			target: { value: "A3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A" },
+		});
+		expect(key).not.toHaveAttribute("aria-invalid");
+		fireEvent.click(form.getByRole("button", { name: "连接" }));
+		expect(await form.findByText(/没有说是哪一项填错/)).toBeVisible();
+		expect(key).not.toHaveAttribute("aria-invalid");
+		fireEvent.change(form.getByLabelText("主密码"), {
+			target: { value: "correct horse" },
+		});
+		fireEvent.click(form.getByRole("button", { name: "连接" }));
+		expect(await screen.findByText("me@example.com")).toBeVisible();
 	});
 
 	it("已连接时确认后才断开，断开后回到未连接的一行", async () => {

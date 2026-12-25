@@ -18,6 +18,7 @@
  * 跨设备同步（`state/composer-sync.ts`）：正文、占位表与已上传的附件随草稿同步；消息帧带上 `orynDraft` 认领发出的那一版，
  * 同一版在另一台设备已发出时不再发送、草稿清空；别的设备的不同草稿显示在输入框上方（`ComposerConflicts`），由主人放置。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
@@ -42,6 +43,7 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { useModelGate } from "../../api/setup-needs";
 import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
@@ -172,6 +174,7 @@ import {
 } from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
+import { NoModelBar } from "../SetupNeeds";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
 import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
 import { useThreadProject } from "../thread/ThreadHeader";
@@ -194,6 +197,13 @@ import {
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ComposerConflicts } from "./ComposerConflicts";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
+import {
+	ComposerFooter,
+	ComposerToolRow,
+	composerInputClass,
+	INPUT_PAD,
+	SendKey,
+} from "./ComposerParts";
 import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { type AnnotateOrigin, ImageAnnotator } from "./ImageAnnotator";
@@ -479,6 +489,7 @@ export const Composer = memo(function Composer({
 	const ghostHintId = useId();
 	// 常用语与习惯（M47）：「显示常用语」「学习」关着时服务端给空列表
 	const qc = useQueryClient();
+	const modelGate = useModelGate();
 	const suggestions = useComposerSuggestions(threadId, !disabled).data;
 	const learning = useComposerSettings().data?.learning ?? true;
 	const phrases = suggestions?.phrases ?? NO_TEXTS;
@@ -1249,6 +1260,8 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
+	/** 这次提交刚重新核对过模型清单，不再核对。 */
+	const modelChecked = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
@@ -1421,6 +1434,38 @@ export const Composer = memo(function Composer({
 		) {
 			if (asText.kind !== "empty" || att.hasFiles) setBlocked(mode);
 			return;
+		}
+		// 一个模型都没有：不发送，内容留在输入框（斜杠命令、bash 等不一定用模型，照常交出去）
+		if (
+			!modelChecked.current &&
+			!modelGate.known() &&
+			(asText.kind === "text" ||
+				asText.kind === "queue" ||
+				(asText.kind === "empty" && att.hasFiles))
+		) {
+			recording.current = true;
+			const lacks = await modelGate.stillLacks();
+			recording.current = false;
+			if (lacks) {
+				setError(new Error(t("setup.needModel")));
+				return;
+			}
+			flushSync(() => undefined);
+			// 核对期间改过内容：留给主人自己再按一次，不替他把后写的发出去
+			const now = draftRef.current;
+			if (
+				now.text !== sent.text ||
+				now.items !== sent.items ||
+				now.quote !== sent.quote ||
+				now.artifactSelection !== sent.artifactSelection
+			)
+				return;
+			modelChecked.current = true;
+			try {
+				return await submitRef.current(mode);
+			} finally {
+				modelChecked.current = false;
+			}
 		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
 		if (
@@ -1849,7 +1894,7 @@ export const Composer = memo(function Composer({
 		(text.trim() !== "" || att.hasFiles);
 	// 普通线程：输入框在上、工具行在下，文字离边 20px（32px 大圆角下不贴弧线），与首页托盘同一套内边距。
 	// 主线只剩附件与发送：附件、输入框、发送排成一行，输入框随内容长高时两侧按键贴底
-	const inputPad = mainline ? "px-1.5 py-1.5" : "px-5 pt-4 pb-1.5";
+	const inputPad = mainline ? "px-1.5 py-1.5" : INPUT_PAD;
 	const attach = canAttach && (
 		<AttachButton
 			onFiles={(files) => void att.addFiles(files)}
@@ -1913,24 +1958,15 @@ export const Composer = memo(function Composer({
 					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}
-			<button
-				type="button"
-				aria-label={busy ? t("composer.steer") : t("composer.send")}
+			<SendKey
+				label={busy ? t("composer.steer") : t("composer.send")}
 				disabled={!canSend}
-				aria-busy={waiting}
+				waiting={waiting}
 				onClick={() => {
 					void submit(busy ? "steer" : "prompt");
 					if (expanded) toggleExpanded(false);
 				}}
-				// 空态只降不透明度，仍是强调色实心方块（D 稿）
-				className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
-			>
-				{waiting ? (
-					<Spinner size={14} />
-				) : (
-					<Icon name="send" size={16} weight="bold" />
-				)}
-			</button>
+			/>
 			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
 			{busy && (
 				<Menu
@@ -2037,7 +2073,7 @@ export const Composer = memo(function Composer({
 								)
 							: t("composer.placeholder")
 				}
-				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
+				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
 				onChange={(e) => {
 					// 红字说的是改之前的内容，改了就不再成立
 					if (error) setError(null);
@@ -2125,6 +2161,7 @@ export const Composer = memo(function Composer({
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
 			<WaitingBar threadId={threadId} />
+			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip
@@ -2240,35 +2277,17 @@ export const Composer = memo(function Composer({
 					onRedactedChange={onRedactedChange}
 				/>
 			)}
-			{/*
-			 * 工具行：附件 + 分隔、可换行的选项（模式、模型）、停止 + 发送。停止与发送始终在第一行最右；
-			 * ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才在容器里折到下一行。
-			 */}
+			{/* ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才折到下一行 */}
 			{!mainline && (
-				<div className="flex items-start gap-0.5 px-3 pb-2">
-					{attach && (
-						<div className="flex h-8 shrink-0 items-center">
-							{attach}
-							<span
-								aria-hidden
-								className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
-							/>
-						</div>
-					)}
-					<div
-						className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
-					>
-						{!coordinator && <ModeStrip threadId={threadId} />}
-						{bashStop}
-						{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
-						    主线的模型选择器在页头（同一时间只能有一处承载它） */}
-						<span className="contents max-sm:[&>button]:max-w-32">
-							<ModelChip threadId={threadId} />
-						</span>
-					</div>
-					<div className="flex h-8 shrink-0 items-center">{expandKey}</div>
-					{sendKeys}
-				</div>
+				<ComposerToolRow attach={attach} expand={expandKey} keys={sendKeys}>
+					{!coordinator && <ModeStrip threadId={threadId} />}
+					{bashStop}
+					{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
+					    主线的模型选择器在页头（同一时间只能有一处承载它） */}
+					<span className="contents max-sm:[&>button]:max-w-32">
+						<ModelChip threadId={threadId} />
+					</span>
+				</ComposerToolRow>
 			)}
 			{error !== null && error !== undefined && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
@@ -2313,10 +2332,7 @@ export const Composer = memo(function Composer({
 			)}
 			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
 			{(!mainline || predicted.cycle) && (
-				<div
-					data-testid="composer-footer"
-					className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
-				>
+				<ComposerFooter>
 					{!mainline && (
 						<ContextReadout threadId={threadId} drafting={text !== ""} />
 					)}
@@ -2340,7 +2356,7 @@ export const Composer = memo(function Composer({
 						</span>
 					)}
 					{!mainline && <SessionReadout threadId={threadId} />}
-				</div>
+				</ComposerFooter>
 			)}
 		</div>
 	);

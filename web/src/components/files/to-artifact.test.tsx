@@ -19,7 +19,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe("转为 artifact", () => {
+describe("转为 Artifact", () => {
 	it("超过 256 MiB 不下载，直接报错", async () => {
 		const fetch = vi.fn();
 		vi.stubGlobal("fetch", fetch);

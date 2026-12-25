@@ -1981,6 +1981,15 @@ export class RealtimeClient {
 					this.retrySub(msg.threadId);
 					return;
 				}
+				// 打开了不存在的线程：页面自己说明，不另弹错误
+				if (
+					msg.code === "not_found" &&
+					msg.threadId &&
+					!indexStore.getState().threads[msg.threadId]
+				) {
+					indexStore.getState().markGone(msg.threadId);
+					return;
+				}
 				this.pushError(msg.code, msg.message, msg.threadId);
 				// ui.response 被拒（对话框已被乐观关闭）：重订阅取回权威的待答请求
 				if (msg.code === "invalid_frame" && msg.threadId)

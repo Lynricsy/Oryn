@@ -21,6 +21,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 登录页与初始化页要知道的状态
+         * @description 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+         */
+        get: operations["getAuthState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup/begin": {
         parameters: {
             query?: never;
@@ -11565,11 +11585,24 @@ export interface components {
          * @enum {string}
          */
         ProviderDriver: "docker" | "dispatch" | "process" | "firecracker" | "runner";
+        AuthState: {
+            /** @description 已经有所有者 */
+            initialized: boolean;
+            /**
+             * @description 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+             * @enum {string}
+             */
+            session: "none" | "web" | "recovery";
+            /** @description 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出 */
+            setupCommand?: string;
+        };
         AuthSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
             /** @description Passkey 显示名 */
             name?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         WebAuthnCeremony: {
             /** @description 本次仪式的服务端会话句柄，finish 时回传 */
@@ -11678,6 +11711,8 @@ export interface components {
         PasswordSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         TotpEnrollment: {
             /** @description 本次登记的句柄（5 分钟有效），finish 时回传 */
@@ -14299,7 +14334,7 @@ export interface components {
              * @description 最近一次生成 .env 的时间（Unix 秒）
              */
             keysGeneratedAt?: number;
-            /** @description 记忆的输出语言（固定为简体中文，只读） */
+            /** @description 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 */
             outputLanguage: string;
         };
         MemorySettingsUpdate: {
@@ -20676,6 +20711,8 @@ export interface components {
         NotificationQuickAnswer: {
             /** @description 完整问题（保留多行；confirm 附上说明） */
             question: string;
+            /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
+            markdown?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -24159,6 +24196,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
                 };
             };
             default: components["responses"]["Error"];

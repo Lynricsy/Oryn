@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/proactive"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -716,7 +717,7 @@ func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) 
 			it.Error = *r.Error
 		}
 		if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
-			it.Title = t.Title
+			it.Title = store.DisplayTitle(t.Title)
 			if it.Reply == "" {
 				// 回合结束时没拿到回复文本（没看到 agent_end）：按转录补本回合的回复。只取收件时刻之前最后一条 user 消息
 				// 之后的文本，不借同一线程更早回合（或合并等待期间新回合）的回复；本回合没有文本就留空

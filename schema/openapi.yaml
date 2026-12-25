@@ -121,6 +121,20 @@ paths:
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- auth
+  /api/v1/auth/state:
+    get:
+      tags: [auth]
+      operationId: getAuthState
+      summary: 登录页与初始化页要知道的状态
+      description: 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+      security: [{}]
+      responses:
+        '200':
+          description: 状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthState' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/setup/begin:
     post:
       tags: [auth]
@@ -14101,6 +14115,19 @@ components:
       x-enum-varnames: [Docker, Dispatch, Process, Firecracker, ProviderDriverRunner]
 
     # ============================================================ 认证
+    AuthState:
+      type: object
+      required: [initialized, session]
+      properties:
+        initialized: { type: boolean, description: 已经有所有者 }
+        session:
+          type: string
+          enum: [none, web, recovery]
+          x-enum-varnames: [AuthStateSessionNone, AuthStateSessionWeb, AuthStateSessionRecovery]
+          description: 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+        setupCommand:
+          type: string
+          description: 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
     AuthSetupBeginRequest:
       type: object
       properties:
@@ -14110,6 +14137,9 @@ components:
         name:
           type: string
           description: Passkey 显示名
+        language:
+          allOf: [{ $ref: '#/components/schemas/LanguageCode' }]
+          description: 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
     WebAuthnCeremony:
       type: object
       required: [ceremonyId, options]
@@ -14258,6 +14288,9 @@ components:
         token:
           type: string
           description: '`ost_…` 初始化令牌；恢复流程中省略'
+        language:
+          allOf: [{ $ref: '#/components/schemas/LanguageCode' }]
+          description: 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
     TotpEnrollment:
       type: object
       required: [enrollmentId, secret, otpauthUri]
@@ -17977,7 +18010,7 @@ components:
         hindsightUrl: { type: string, description: Hindsight API 根地址；省略 = 未配置 }
         keysGenerated: { type: boolean, description: 是否已生成过 .env（Hindsight API key 与中转令牌） }
         keysGeneratedAt: { type: integer, format: int64, description: 最近一次生成 .env 的时间（Unix 秒） }
-        outputLanguage: { type: string, description: 记忆的输出语言（固定为简体中文，只读） }
+        outputLanguage: { type: string, description: 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 }
     MemorySettingsUpdate:
       type: object
       required: [enabled]
@@ -26435,6 +26468,9 @@ components:
         question:
           type: string
           description: 完整问题（保留多行；confirm 附上说明）
+        markdown:
+          type: boolean
+          description: 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
         options:
           type: array
           minItems: 2

@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -247,6 +248,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	title := cleanTitle(p.Title)
+	standIn := title == ""
+	if standIn {
+		title, p.TitleProvisional = s.standInTitle(ctx, p.Prompt, len(p.Images), p.Attachments), true
+	}
 	if p.LinkedProjects != nil && p.LinkedNames != nil {
 		return apigen.Thread{}, errf("invalid", "linked projects and linked names are mutually exclusive")
 	}
@@ -518,6 +523,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	// 不变式：wake / scheduleStart（首条提示词因此可能开始执行）只在上面的事务提交之后发生，InitTx 写入的行此时
 	// 必已可读——出站代理按线程任务现查的门禁（review_only 等）没有「线程已在跑、任务还没写」的窗口
+	if standIn && title != "" {
+		if t, err := s.get(ctx, id); err == nil {
+			t.mu.Lock()
+			t.titlePending = true
+			t.mu.Unlock()
+		}
+	}
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {
@@ -964,7 +976,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	renamed := ""
 	if p.Title != nil {
 		// 清洗后为空视为没给（C9.4）
-		if title := cleanTitle(*p.Title); title != "" && title != row.Title {
+		if title := cleanTitle(*p.Title); title != "" && title != store.DisplayTitle(row.Title) {
 			m.Title, m.TitleSource = title, "user"
 			renamed = title
 		}
@@ -1304,6 +1316,9 @@ func cleanTitle(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
+		}
+		if r == '\u2060' { // 只由顶替标题使用（store.StandInMark）
+			return -1
 		}
 		return r
 	}, s)

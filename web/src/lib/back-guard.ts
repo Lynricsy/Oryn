@@ -38,6 +38,21 @@ function hold(id: number, by: 1 | -1) {
 	else holders.delete(id);
 }
 
+/** 守卫正在弹掉自己的标记，历史还没退完：这时栈顶的标记不是残留，{@link useSkipStaleMark} 不能再退一步。 */
+let popping = false;
+
+function popMark() {
+	popping = true;
+	window.addEventListener(
+		"popstate",
+		() => {
+			popping = false;
+		},
+		{ once: true, capture: true },
+	);
+	window.history.back();
+}
+
 /** 同意离开之后等历史记录退完的上限；前面没有页面可退时，过后恢复拦截。 */
 const LEAVE_MS = 1000;
 /** 主人已同意离开、正在退历史：期间的后退谁都不拦。又开始拦新内容时作废。 */
@@ -92,7 +107,7 @@ export function useBackGuard(
 			hold(held, -1);
 			// 同一次提交里换了一个实例接着拦（跨断点重新挂载）时标记留给它，不弹
 			queueMicrotask(() => {
-				if (topMark() === held && !holders.has(held)) window.history.back();
+				if (topMark() === held && !holders.has(held)) popMark();
 			});
 		};
 	}, [active, place]);
@@ -123,7 +138,8 @@ export function useSkipStaleMark(): void {
 		const onPop = () => {
 			setTimeout(() => {
 				const id = topMark();
-				if (id === null || holders.has(id) || leaving || sidebarOnTop()) return;
+				if (id === null || holders.has(id) || leaving || popping) return;
+				if (sidebarOnTop()) return;
 				window.history.back();
 			});
 		};

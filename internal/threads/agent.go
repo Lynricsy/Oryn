@@ -1557,6 +1557,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		notifySideFiles(s.observer(), t.id)
 	case "session_info_update":
 		if title != "" {
+			t.titlePending = false
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
@@ -1573,9 +1574,12 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
-		s.voidPromptLocked(t, line)
+		notStarted := s.voidPromptLocked(t, line)
 		s.onPromptResultLocked(t, line)
 		finishInputLocked(t, line)
+		if notStarted {
+			s.notStartedLocked(t, env)
+		}
 	}
 	s.out().Frame(t.id, frame)
 	if eff.UIResolved != "" {
@@ -1630,6 +1634,18 @@ func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 			slog.Warn("threads: 写入 Space 图标失败", "thread", threadID, "space", *row.SpaceID, "err", err)
 		}
 	}
+}
+
+// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
+// session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的不动。调用方持有 t.mu。
+func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
+	if t.began && t.live.working {
+		return
+	}
+	t.live.working = false
+	s.abandonTurnLocked(t)
+	dropInputLocked(t, env.ID)
+	s.resettleLocked(t, env)
 }
 
 // onResponse 把应答交给发起方，并处理少数会改变线程状态的应答。
@@ -2354,6 +2370,12 @@ func (s *Service) commandAs(ctx context.Context, threadID string, frame json.Raw
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
+		written := frame // 主人写的原文：改稿块、附件块还没追加
+		defer func() {
+			if err == nil {
+				s.ownerMessaged(context.WithoutCancel(ctx), t, written, ids)
+			}
+		}()
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息
 		block, marks, derr := s.takePendingDrafts(ctx, threadID)
 		if derr != nil {

@@ -7040,6 +7040,9 @@ export class MockServer {
 					);
 				this.respond(socket, threadId, id, type, { agentInvoked: true });
 				this.composer.learn(threadId, String(frame.message ?? ""));
+				// 同 orynd：主人接着聊，已归档的线程移出归档
+				const at = this.threads.get(threadId);
+				if (at?.archivedAt) this.upsertThread({ ...at, archivedAt: undefined });
 				// 主人在 Bot 主线上发出消息：结束它的首轮（M49）
 				this.bots.endFirstRun(threadId);
 				await this.runPendingCompaction(threadId);

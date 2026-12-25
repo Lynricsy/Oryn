@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -44,7 +45,7 @@ func (s *Service) explicitView(ctx context.Context, r db.OwnerMemoryExplicit) ap
 	}
 	if r.SourceThreadID != nil {
 		if t, err := s.cfg.Q.GetThread(ctx, *r.SourceThreadID); err == nil {
-			out.SourceThreadTitle = &t.Title
+			out.SourceThreadTitle = new(store.DisplayTitle(t.Title))
 		}
 	}
 	return out

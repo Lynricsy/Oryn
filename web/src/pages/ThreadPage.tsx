@@ -33,7 +33,7 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
-import { DockPill, useDockCollapse } from "../components/composer/DockPill";
+import { DockPill } from "../components/composer/DockPill";
 import {
 	dockArrived,
 	takeArrival,
@@ -41,7 +41,9 @@ import {
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
+import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -108,6 +110,7 @@ import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -116,6 +119,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -132,6 +136,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
@@ -291,6 +296,8 @@ export function ThreadPage(): ReactNode {
 			: undefined;
 	});
 	const { pathname } = useLocation();
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
@@ -342,6 +349,24 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function UnarchivedToast({ threadId }: { threadId: string }): null {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+	return null;
+}
 
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
@@ -504,7 +529,6 @@ export function ThreadScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
 	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
@@ -765,71 +789,35 @@ export function ThreadScreen({
 		[chromeLeft],
 	);
 
-	// 输入坞高度（含软键盘内边距）→ 转录底部留白，最后一条消息不被玻璃托盘遮住。
-	// 收成胶囊时不改留白（改了会让内容高度跳动、把阅读位置推到底部又触发展开），只另记胶囊那一档的高度给「回到底部」定位
-	const dockRef = useRef<HTMLDivElement>(null);
-	const trayRef = useRef<HTMLDivElement>(null);
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const pillRowRef = useRef<HTMLSpanElement>(null);
-	const [dockH, setDockH] = useState(0);
-	const [miniH, setMiniH] = useState(0);
-	const measureDock = useCallback(() => {
-		const el = dockRef.current;
-		const tray = trayRef.current;
-		if (!el || tray?.hasAttribute("data-morphing")) return;
-		if (tray?.dataset.dock === "mini") setMiniH(el.offsetHeight);
-		else setDockH(el.offsetHeight);
-	}, []);
-	useLayoutEffect(() => {
-		const el = dockRef.current;
-		if (!el) return;
-		measureDock();
-		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(measureDock);
-		ro.observe(el, { box: "border-box" });
-		return () => ro.disconnect();
-	}, [measureDock]);
-
-	// 手机：往上翻历史时输入坞收成一条胶囊（DockPill），往下翻回来、回到底部或点胶囊时展开
+	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
-	const [miniWanted, setMini] = useState(false);
-	const mini = collapsible && miniWanted && !rewind.active;
-	const [draft, setDraft] = useState(false);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换线程或离开手机宽度时回到展开
-	useEffect(() => {
-		setMini(false);
-	}, [threadId, collapsible]);
-	const onReadDirection = useCallback((dir: "back" | "forward") => {
-		if (dir === "forward") {
-			setMini(false);
-			return;
-		}
-		const dock = dockRef.current;
-		setDraft(Boolean(dock?.querySelector("textarea")?.value.trim()));
-		// 收起前交出焦点：软键盘随之收起，收进胶囊的输入框不留着焦点
-		const focused = document.activeElement;
-		if (focused instanceof HTMLElement && dock?.contains(focused))
-			focused.blur();
-		setMini(true);
-	}, []);
+	const {
+		dockRef,
+		trayRef,
+		bodyRef,
+		pillRef,
+		dockH,
+		miniH,
+		mini,
+		setMini,
+		draft,
+		onReadDirection,
+		onExpand,
+	} = useCollapsingDock({
+		resetKey: threadId,
+		collapsible,
+		hold: rewind.active,
+	});
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
 		if (editorText) setMini(false);
-	}, [editorText]);
+	}, [editorText, setMini]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
 		if (quote) setMini(false);
-	}, [quote]);
-	useDockCollapse({
-		mini,
-		trayRef,
-		bodyRef,
-		measureRef: pillRowRef,
-		onSettle: measureDock,
-	});
-
+	}, [quote, setMini]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -843,7 +831,7 @@ export function ThreadScreen({
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
 		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
-	}, [morph]);
+	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）
 	const wasRewinding = useRef(false);
@@ -858,7 +846,7 @@ export function ThreadScreen({
 					?.focus({ preventScroll: true }),
 			);
 		}
-	}, [rewind.active]);
+	}, [rewind.active, dockRef]);
 
 	// 全局双击 Esc（焦点在转录区 / 页面空白处，且空闲、输入区草稿为空、无对话框或弹层）：
 	// 同样进入原位 Rewind，框选最后一个可 rewind 对象（输入框聚焦时的双击 Esc 由 Composer 自己处理）
@@ -983,11 +971,7 @@ export function ThreadScreen({
 								{(!snapshotReceived || awaitingReplay) &&
 								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
-										{known || conn !== "open" ? (
-											<Spinner size={18} />
-										) : (
-											t("thread.notFound")
-										)}
+										<Spinner size={18} />
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
@@ -1224,20 +1208,11 @@ export function ThreadScreen({
 									<DockPill
 										threadId={threadId}
 										bodyRef={bodyRef}
-										measureRef={pillRowRef}
+										measureRef={pillRef}
 										draft={draft}
 										plain={mainline}
 										shown={mini}
-										onExpand={(e) => {
-											setMini(false);
-											// 键盘激活（detail 为 0）：焦点交给输入框，不留在要变成 inert 的胶囊上（等托盘内容解除 inert 后）；触屏不弹软键盘
-											if (e.detail === 0)
-												requestAnimationFrame(() =>
-													dockRef.current
-														?.querySelector("textarea")
-														?.focus({ preventScroll: true }),
-												);
-										}}
+										onExpand={onExpand}
 									/>
 								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
@@ -1286,6 +1261,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />

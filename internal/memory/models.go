@@ -207,7 +207,16 @@ func (s *Service) ConfirmDeployed(ctx context.Context, catalog []CatalogModel) (
 	if err != nil {
 		return apigen.MemoryModels{}, err
 	}
-	deployed, err := deployedJSON(rerank)
+	// 输出语言只随重新生成 `.env` 改变，这里照旧记着
+	st, err := s.loadSettings(ctx)
+	if err != nil {
+		return apigen.MemoryModels{}, err
+	}
+	lang, err := s.outputLanguage(ctx, st)
+	if err != nil {
+		return apigen.MemoryModels{}, err
+	}
+	deployed, err := deployedJSON(rerank, lang)
 	if err != nil {
 		return apigen.MemoryModels{}, err
 	}

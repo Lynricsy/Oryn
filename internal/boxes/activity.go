@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -77,7 +78,7 @@ func (s *Service) Activity(ctx context.Context, ref string, limit int) ([]apigen
 			}
 			v := apigen.BoxActivity{
 				ID: "t:" + t.ID, BoxID: b.ID, BoxName: b.Name, TS: t.CreatedAt, Kind: apigen.BoxActivityThread,
-				Actor: apigen.BoxActorOwner, ThreadID: new(t.ID), Title: new(t.Title),
+				Actor: apigen.BoxActorOwner, ThreadID: new(t.ID), Title: new(store.DisplayTitle(t.Title)),
 			}
 			if app := appOfCwd(t.Cwd); app != "" {
 				v.App = &app

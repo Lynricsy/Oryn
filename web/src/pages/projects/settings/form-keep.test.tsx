@@ -16,8 +16,8 @@ import { hasRegisteredUnsaved } from "../../../lib/leave-page";
 import { kit, mount, ORYN, resetKit } from "../projects-test-kit";
 
 const page = (tab: string) => `/projects/${ORYN.id}/settings/${tab}`;
-const setup = () => screen.findByLabelText<HTMLTextAreaElement>(/^setup 脚本/);
-const resume = () => screen.getByLabelText<HTMLTextAreaElement>(/^resume 脚本/);
+const setup = () => screen.findByLabelText<HTMLTextAreaElement>(/^初始化脚本/);
+const resume = () => screen.getByLabelText<HTMLTextAreaElement>(/^唤醒脚本/);
 const save = () =>
 	screen.getAllByRole("button", { name: "保存" })[0] as HTMLElement;
 const type = (el: HTMLElement, value: string) =>

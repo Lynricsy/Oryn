@@ -2,6 +2,7 @@
  * 全局助手的对话列表（M9.6）：助手页与「助手」分区侧栏共用。主线对话（M19）不在列表里，单独取。
  * 多 Bot（M44）：列表与主线都按 Bot 取（`threadBotId`，没有 `botId` 的旧助手对话归主 Bot）。
  */
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	useCallback,
@@ -10,9 +11,11 @@ import {
 	useMemo,
 	useRef,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { api, type Schemas, type Thread, unwrap } from "../api/client";
 import { patchThread } from "../state/actions";
+import { archivedToast } from "../state/archive";
 import { indexStore, useIndex } from "../state/stores";
 import { botPath, threadBotId } from "./bots";
 import { activityOf } from "./inbox";
@@ -100,6 +103,7 @@ export function useArchiveAssistantConversation(): (
 	useLayoutEffect(() => {
 		here.current = { pathname, navigate };
 	}, [pathname, navigate]);
+	const { t } = useTranslation();
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -116,11 +120,14 @@ export function useArchiveAssistantConversation(): (
 					: old,
 			);
 			void qc.invalidateQueries({ queryKey: archivedAssistantKey });
+			archivedToast(t, [thread], false, () =>
+				qc.invalidateQueries({ queryKey: archivedAssistantKey }),
+			);
 			if (alive.current && here.current.pathname === `/assistant/${threadId}`) {
 				const known = indexStore.getState().threads[threadId] ?? thread;
 				here.current.navigate(botPath(threadBotId(known)), { replace: true });
 			}
 		},
-		[qc],
+		[qc, t],
 	);
 }

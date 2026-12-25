@@ -830,6 +830,27 @@ func (e AttentionWaitingKind) Valid() bool {
 	}
 }
 
+// Defines values for AuthStateSession.
+const (
+	AuthStateSessionNone     AuthStateSession = "none"
+	AuthStateSessionRecovery AuthStateSession = "recovery"
+	AuthStateSessionWeb      AuthStateSession = "web"
+)
+
+// Valid indicates whether the value is a known member of the AuthStateSession enum.
+func (e AuthStateSession) Valid() bool {
+	switch e {
+	case AuthStateSessionNone:
+		return true
+	case AuthStateSessionRecovery:
+		return true
+	case AuthStateSessionWeb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AutomationActionAction.
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
@@ -10959,6 +10980,9 @@ type AuthRecoveryResponse struct {
 
 // AuthSetupBeginRequest defines model for AuthSetupBeginRequest.
 type AuthSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Name Passkey 显示名
 	Name *string `json:"name,omitempty"`
 
@@ -10981,6 +11005,21 @@ type AuthSetupFinishResponse struct {
 	// RecoveryCodes 首次初始化时返回 10 个恢复码（仅此一次）；恢复流程重新注册时为空
 	RecoveryCodes []string `json:"recoveryCodes,omitempty"`
 }
+
+// AuthState defines model for AuthState.
+type AuthState struct {
+	// Initialized 已经有所有者
+	Initialized bool `json:"initialized"`
+
+	// Session 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+	Session AuthStateSession `json:"session"`
+
+	// SetupCommand 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
+	SetupCommand *string `json:"setupCommand,omitempty"`
+}
+
+// AuthStateSession 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+type AuthStateSession string
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
@@ -17273,7 +17312,7 @@ type MemorySettings struct {
 	// KeysGeneratedAt 最近一次生成 .env 的时间（Unix 秒）
 	KeysGeneratedAt *int64 `json:"keysGeneratedAt,omitempty"`
 
-	// OutputLanguage 记忆的输出语言（固定为简体中文，只读）
+	// OutputLanguage 记忆的输出语言（只读）：取生成 `.env` 时的全局语言
 	OutputLanguage string `json:"outputLanguage"`
 }
 
@@ -17584,7 +17623,9 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	Options []NotificationQuickOption `json:"options"`
+	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+	Markdown *bool                     `json:"markdown,omitempty"`
+	Options  []NotificationQuickOption `json:"options"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`
@@ -19632,6 +19673,9 @@ type PasswordEnrollFinishRequest struct {
 
 // PasswordSetupBeginRequest defines model for PasswordSetupBeginRequest.
 type PasswordSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Token `ost_…` 初始化令牌；恢复流程中省略
 	Token *string `json:"token,omitempty"`
 }
@@ -32034,6 +32078,9 @@ type ServerInterface interface {
 	// AuthSetupFinish 完成注册 Passkey
 	// (POST /api/v1/auth/setup/finish)
 	AuthSetupFinish(w http.ResponseWriter, r *http.Request)
+	// GetAuthState 登录页与初始化页要知道的状态
+	// (GET /api/v1/auth/state)
+	GetAuthState(w http.ResponseWriter, r *http.Request)
 	// ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 	// (GET /api/v1/automation/actions)
 	ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams)
@@ -34392,6 +34439,12 @@ func (_ Unimplemented) AuthSetupBegin(w http.ResponseWriter, r *http.Request) {
 // AuthSetupFinish 完成注册 Passkey
 // (POST /api/v1/auth/setup/finish)
 func (_ Unimplemented) AuthSetupFinish(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAuthState 登录页与初始化页要知道的状态
+// (GET /api/v1/auth/state)
+func (_ Unimplemented) GetAuthState(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40864,6 +40917,20 @@ func (siw *ServerInterfaceWrapper) AuthSetupFinish(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AuthSetupFinish(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAuthState operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthState(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthState(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -57246,6 +57313,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/healthz", wrapper.GetHealthz)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/auth/state", wrapper.GetAuthState)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/auth/setup/begin", wrapper.AuthSetupBegin)

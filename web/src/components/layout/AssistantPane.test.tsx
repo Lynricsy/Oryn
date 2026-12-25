@@ -255,15 +255,25 @@ describe("AssistantPane", () => {
 			summary: "",
 			createdAt: 1,
 		});
-		waiting = [w("W-1"), w("W-2")];
+		waiting = [w("W-1"), { ...w("W-2"), kind: "confirm" }];
+		// 派出的线程按线程算一次，不再按 Bot 的等待项重复算
+		indexStore.getState().upsertThread({
+			...(Object.values(indexStore.getState().threads)[0] as Thread),
+			id: "W-1",
+			kind: undefined,
+			state: "awaiting_input",
+			archivedAt: undefined,
+			snoozedUntil: undefined,
+		});
 		const { unmount } = mount();
 		const entry = await screen.findByTestId("attention-entry");
 		expect(entry).toHaveAttribute("href", "/inbox");
-		expect(entry).toHaveTextContent("2 件等你");
+		await waitFor(() => expect(entry).toHaveTextContent("2 件等你"));
 		// 在滚动区之外（同线程分区的收件箱入口）
 		expect(pane().contains(entry)).toBe(false);
 		unmount();
 		waiting = [];
+		indexStore.getState().setAll([], 1);
 		mount();
 		await waitFor(() => expect(newButton()).toBeEnabled());
 		expect(screen.queryByTestId("attention-entry")).toBeNull();

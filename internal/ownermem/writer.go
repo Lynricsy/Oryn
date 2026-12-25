@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -559,7 +560,7 @@ func postRetain(ctx context.Context, b *memory.Bank, items []retainItem, async b
 // threadMeta 取块头与标签用的线程信息（项目名、PR）。
 func (s *Service) threadMeta(ctx context.Context, t db.Thread) (ThreadMeta, error) {
 	meta := ThreadMeta{
-		ID: t.ID, Kind: t.Kind, Title: t.Title, State: t.State,
+		ID: t.ID, Kind: t.Kind, Title: store.DisplayTitle(t.Title), State: t.State,
 		Archived: t.ArchivedAt != nil, Shipped: t.ShippedAt != nil,
 	}
 	if t.ProjectID != nil {

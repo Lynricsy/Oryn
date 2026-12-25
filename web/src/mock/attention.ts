@@ -148,8 +148,8 @@ export class MockAttention {
 			id: M48_ATTENTION_IDS.confirm,
 			method: "confirm",
 			// 与控制面同形：删线程经 api_call deleteThread 出卡，操作名取 OpenAPI 的中文 summary
-			title: `Allow the assistant to run deleteThread on 旧的发布检查清单 (${M9_IDS.run3})?`,
-			message: `deleteThread — DELETE /api/v1/threads/${M9_IDS.run3}`,
+			title: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？`,
+			message: `DELETE /api/v1/threads/${M9_IDS.run3}`,
 			oryn: {
 				action: "api_call",
 				targetLabel: `删除线程 · 旧的发布检查清单 (${M9_IDS.run3})`,
@@ -193,9 +193,9 @@ export class MockAttention {
 			type: "extension_ui_request",
 			id: M48_ATTENTION_IDS.configCard,
 			method: "confirm",
-			title: "Allow the assistant to run putAgentConfigFile on mcp.json?",
+			title: "允许 Bot 修改 Agent 配置文件 mcp.json？",
 			message:
-				'putAgentConfigFile — PUT /api/v1/agent-config/files/mcp.json\n{"body":"<196 bytes>","path":"mcp.json"}',
+				'PUT /api/v1/agent-config/files/mcp.json\n{"body":"<196 bytes>","path":"mcp.json"}',
 			oryn: {
 				action: "api_call",
 				targetLabel: "写入文件 · mcp.json",

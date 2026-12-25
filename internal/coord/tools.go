@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/stats"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -720,7 +721,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
 	if !c.inSpace() {
 		// 线程已经建好，Space 协调者的结果不能因为脱敏取不到密钥而报错，所以不回显标题与项目名
-		res["title"], res["project"] = t.Title, projectName
+		res["title"], res["project"] = store.DisplayTitle(t.Title), projectName
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
@@ -1334,10 +1335,6 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		return nil, err
 	}
 	name := label(sc.Name)
-	what := fmt.Sprintf("the schedule %q (%s)", name, sc.ID)
-	if sc.Name == "" {
-		what = "the schedule " + sc.ID
-	}
 	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
 	switch {
 	case sc.At != nil:
@@ -1348,10 +1345,14 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		card.Repeat = *sc.Every
 	}
 	card.TZ = sc.Timezone
+	summary := fmt.Sprintf("助手想删除定时「%s」（%s）。", name, sc.ID)
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to delete the schedule %q (%s).", name, sc.ID)
+	}
 	r := confirmReq{
 		Action: string(apigen.ActionDeleteSchedule), Target: sc.ID, TargetLabel: name,
 		Title:         fmt.Sprintf("Delete schedule %q (%s)?", name, sc.ID),
-		Summary:       "The assistant wants to delete " + what + ".",
+		Summary:       summary,
 		AuditSchedule: sc.ID, Args: deleteScheduleArgs{ScheduleID: sc.ID}, Card: card,
 	}
 	if sc.ThreadID != nil {
@@ -1371,6 +1372,9 @@ func (s *Service) confirmDeleteSchedule(ctx context.Context, _ db.AssistantConfi
 	}
 	return "", s.sched.Delete(ctx, a.ScheduleID)
 }
+
+// scheduleModeZH 是定时运行方式的中文说法（语言包 assistant.card.value.mode）。
+var scheduleModeZH = map[string]string{schedule.ModeThread: "在这个对话里运行", schedule.ModeNewThread: "每次新开线程运行"}
 
 // setScheduleConfirmArgs 是非主人回合 set_schedule{action: set} 的确认执行参数：原参数与发起的对话。
 type setScheduleConfirmArgs struct {
@@ -1402,8 +1406,12 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	if a.At != nil {
 		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
 	}
-	summary := fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
-		verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	summary := fmt.Sprintf("助手想在不是你发起的回合里%s定时「%s」（%s，%s）。\n\n提示词：\n%s",
+		map[string]string{"create": "新建", "change": "修改"}[verb], name, spec, scheduleModeZH[in.Mode], truncRunes(a.Prompt, 1200))
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
+			verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	}
 	card := &confirmCard{
 		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
 		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),
