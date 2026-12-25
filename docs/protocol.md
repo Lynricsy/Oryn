@@ -118,7 +118,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
-|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
+|bash 执行轨迹|`details.trace`（omp 的 ShellTrace，常是输出的几十倍）不下发给客户端：实时帧、`entries` 推送、快照与条目接口都剪掉，库与会话文件保留；卡片用 `details.orynPseudo`|
+|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；不看新消息本身大小，也不算积压里最大的那一条（正在送一份很大的应答时，后面的小消息不会断开连接）。单条写出的时限是 30 秒加按 128 KiB/s 送完它的时间。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
 |orbd 终端背压阈值|帧缓冲 ≥8MiB 丢弃 `terminal_output`，回落到 ≤1MiB 时发 `terminal.gap`|
 
 ### 错误码

@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
@@ -1463,6 +1464,7 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 }
 
 func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []byte) {
+	line = transcript.WithoutTrace(line)
 	env, err := omprpc.ParseEnvelope(line)
 	if err != nil {
 		return

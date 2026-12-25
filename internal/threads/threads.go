@@ -1494,7 +1494,7 @@ func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64
 	out := make([]Entry, len(rows))
 	for i := range rows {
 		e := &rows[i]
-		out[i] = Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
+		out[i] = Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: transcript.WithoutTrace(e.Payload)}
 	}
 	if err := s.withEmbeds(ctx, rq, id, out); err != nil {
 		return nil, err
