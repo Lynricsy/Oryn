@@ -144,13 +144,17 @@ SELECT r.id, CAST(COALESCE((SELECT SUM(b.size) FROM kept_repo_packs AS k JOIN ke
 FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = @project_id;
 
 -- Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
--- even when the old environment is deleted first.
+-- even when the old environment is deleted first. An environment that was lost and left behind is not deleted with its
+-- threads, but its copies go with them.
 -- name: SweepKeptRepos :exec
 DELETE FROM kept_repos WHERE id IN (
     SELECT r.id FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id
-    WHERE o.state = 'deleted' AND (r.restored_to IS NOT NULL OR NOT EXISTS (
-        SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
-        WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));
+    WHERE (o.state = 'deleted' AND r.restored_to IS NOT NULL)
+       OR ((o.state = 'deleted' OR EXISTS (SELECT 1 FROM swap_ops AS w WHERE w.from_orb_id = r.orb_id AND w.kind = 'renew' AND w.stage = 'done'))
+           AND NOT EXISTS (SELECT 1 FROM threads AS u WHERE u.orb_id = r.orb_id AND o.state <> 'deleted')
+           AND NOT EXISTS (
+               SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
+               WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));
 
 -- The latest message a person or another agent sent to a thread's main session.
 -- name: LastUserMessage :one

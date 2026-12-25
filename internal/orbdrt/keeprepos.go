@@ -867,15 +867,24 @@ func (r *Runtime) handleKeepPack(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// 上一份快照不是这一份的祖先，git 只按提交排除时会把没变的文件（未跟踪的大文件等）重新打包一遍：连它的树一起排除
+	var trees []string
 	if len(body.Have) > 0 {
-		out, _, err := r.gitOK(ctx, top, []byte(strings.Join(body.Have, "\n")+"\n"), 1<<20, "cat-file", "--batch-check")
+		out, _, err := r.gitOK(ctx, top, []byte(strings.Join(body.Have, "\n")+"\n"+strings.Join(body.Have, "^{tree}\n")+"^{tree}\n"), 1<<20,
+			"cat-file", "--batch-check")
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		if bytes.Contains(out, []byte(" missing")) {
-			writeErr(w, errf(http.StatusConflict, "keep_have_missing", "the previous copy is no longer in this repository"))
-			return
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		for i, l := range lines {
+			switch f := strings.Fields(l); {
+			case i < len(body.Have) && strings.HasSuffix(l, " missing"):
+				writeErr(w, errf(http.StatusConflict, "keep_have_missing", "the previous copy is no longer in this repository"))
+				return
+			case i >= len(body.Have) && len(f) == 3 && f[1] == "tree":
+				trees = append(trees, f[0])
+			}
 		}
 	}
 	remotes, err := r.remoteTips(ctx, top)
@@ -890,7 +899,7 @@ func (r *Runtime) handleKeepPack(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	in := strings.Join(body.Want, "\n") + "\n" + negate(body.Have) + negate(remotes)
+	in := strings.Join(body.Want, "\n") + "\n" + negate(body.Have) + negate(trees) + negate(remotes)
 	// 先报大小：放不下的，控制面不必收到一半再扔掉
 	if res, err := r.gitLong(ctx, top, nil, []byte(in), "rev-list", "--objects", "--disk-usage", "--stdin"); err == nil {
 		w.Header().Set(headerKeepSize, strings.TrimSpace(string(res.out)))

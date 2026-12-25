@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 // 没有忽略的大文件每轮都变：换下来的快照对象过后清掉，环境的磁盘不会一直涨；提交过的、现在的、用户自己留下的都还在。
@@ -52,4 +54,24 @@ func TestKeepSnapshotObjectsDoNotPileUp(t *testing.T) {
 	assert.True(t, has(mine))
 	assert.NotContains(t, e.git("fsck", "--connectivity-only"), "missing")
 	assert.False(t, strings.Contains(e.git("status", "--porcelain"), "oryn"))
+}
+
+// 没跟踪的大文件存过一次之后，改别的文件只多出改动的那点；几份接起来仍能原样放回。
+func TestKeepPackSkipsUnchangedUntracked(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	big := make([]byte, 1<<20)
+	_, _ = rand.Read(big)
+	a.write("new/blob.bin", string(big))
+	a.commit("done.txt", "committed\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	for _, s := range []string{"one\n", "two\n"} {
+		a.write("a.txt", s)
+		a.keep(&c, "workspace/repo")
+		assert.Less(t, len(c.packs[len(c.packs)-1]), 10<<10)
+	}
+	b := newCodeEnv(t, origin)
+	require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+	assert.Equal(t, a.state(), b.state())
 }

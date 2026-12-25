@@ -295,6 +295,30 @@ func TestCodeCarry(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotRestorable)
 }
 
+// 环境丢了、换到了新环境：线程还在时旧环境的留存不清；线程删掉后跟着清掉，丢失的旧环境那一行一直不是 deleted 也一样。
+func TestCodeSweptWithThread(t *testing.T) {
+	for _, state := range []string{"failed", "deleted"} {
+		t.Run(state, func(t *testing.T) {
+			e := newEnv(t)
+			require.NoError(t, e.st.Q.CreateOrb(t.Context(), db.CreateOrbParams{ID: "orb-2", TokenHash: "h2", Type: "small", State: "ready", CreatedAt: 1, ProviderID: "local"}))
+			require.NoError(t, e.syncRepos(repo("work", "1", "aaa")))
+			sweep := func() int {
+				require.NoError(t, e.sweepCode(t.Context()))
+				return e.count(`SELECT COUNT(*) FROM kept_repos`)
+			}
+			assert.Equal(t, 1, sweep(), "环境还在用")
+			e.exec(`INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, target_provider, target_type, requested_by, created_at, updated_at, finished_at)
+				VALUES ('swp-1', 'renew', 'done', 'orb-1', 'orb-2', 'local', 'small', 'owner', 1, 1, 1)`)
+			e.exec(`INSERT INTO swap_op_threads (op_id, thread_id) VALUES ('swp-1', '` + thrA + `')`)
+			e.exec(`UPDATE threads SET orb_id = NULL`)
+			e.exec(`UPDATE orbs SET state = '` + state + `' WHERE id = 'orb-1'`)
+			assert.Equal(t, 1, sweep(), "线程还在，没放回的留着")
+			e.exec(`DELETE FROM threads WHERE id = '` + thrA + `'`)
+			assert.Zero(t, sweep())
+		})
+	}
+}
+
 // 只恢复了数据库：内容文件不在，放回时如实报缺失，不发半份给 orb；原环境还在的下一轮重新存完整的一份。
 func TestCodeContentMissing(t *testing.T) {
 	e := newEnv(t)
