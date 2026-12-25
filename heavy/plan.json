@@ -1,3 +1,41 @@
-{"ref":"1eb90da90363c1e1b58b6140097d0eb079307750","shards":[
-{"name":"j-ui","run":"bash $HEAVY/jia/jia-run.sh ui","rounds":1,"web":true,"minutes":60},
-{"name":"j-split2","run":"bash $HEAVY/jia/jia-run.sh split both","rounds":1,"minutes":60}]}
+{
+  "ref": "1eb90da90363c1e1b58b6140097d0eb079307750",
+  "shards": [
+    {
+      "name": "j-forget",
+      "run": "bash $HEAVY/jia/jia-run.sh forget both",
+      "rounds": 1,
+      "minutes": 60
+    },
+    {
+      "name": "j-exit",
+      "run": "bash $HEAVY/jia/jia-run.sh exit both",
+      "rounds": 1,
+      "minutes": 60
+    },
+    {
+      "name": "j-forks",
+      "run": "bash $HEAVY/jia/jia-run.sh forks both",
+      "rounds": 1,
+      "minutes": 60
+    },
+    {
+      "name": "j-marks",
+      "run": "bash $HEAVY/jia/jia-run.sh marks both",
+      "rounds": 1,
+      "minutes": 60
+    },
+    {
+      "name": "j-global",
+      "run": "bash $HEAVY/jia/jia-run.sh global both",
+      "rounds": 1,
+      "minutes": 60
+    },
+    {
+      "name": "j-split",
+      "run": "bash $HEAVY/jia/jia-run.sh split both",
+      "rounds": 1,
+      "minutes": 60
+    }
+  ]
+}

@@ -77,6 +77,10 @@ func jOpen(t *testing.T, opts ...func(*config.Orynd)) *jEnv {
 	e := &jEnv{t: t, out: out, cmds: map[string]string{}, results: map[string]string{}}
 	jiaLLM = e.llm
 	t.Cleanup(func() { jiaLLM = nil })
+	// 记忆服务要从公开地址连回中转：台子缺省的公开地址没有端口
+	opts = append([]func(*config.Orynd){func(c *config.Orynd) {
+		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
+	}}, opts...)
 	e.stack = newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}, opts...)
 	t.Setenv("ORYN_AGENT_BIN", omp)
 
