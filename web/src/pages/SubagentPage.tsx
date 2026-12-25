@@ -32,6 +32,7 @@ import {
 	WindowControls,
 } from "../components/layout/WindowControls";
 import {
+	SubagentLoadFailed,
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
@@ -86,6 +87,7 @@ import {
 } from "../state/stores";
 import {
 	remoteSubagentEntries,
+	subagentName,
 	subagentSessionEntries,
 } from "../state/subagent-entries";
 import {
@@ -334,9 +336,13 @@ function SubagentScreen({
 								className="flex flex-1 items-center justify-center px-6"
 								style={{ paddingBottom: dockH }}
 							>
-								<EmptyState icon="message" title={t("subagent.empty")}>
-									{session.controllable ? t("subagent.emptyLive") : undefined}
-								</EmptyState>
+								{session.msgs.error ? (
+									<SubagentLoadFailed msgs={session.msgs} />
+								) : (
+									<EmptyState icon="message" title={t("subagent.empty")}>
+										{session.controllable ? t("subagent.emptyLive") : undefined}
+									</EmptyState>
+								)}
 							</div>
 						)}
 					</div>
@@ -511,7 +517,7 @@ function SubagentHeader({
 	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
 	const threadTitle = useIndex((s) => s.threads[threadId]?.title) ?? "";
 	const threadPath = useWorkThreadPath(threadId);
-	const title = description ?? agent ?? t("subagent.title");
+	const title = description ?? subagentName(id);
 	const items: MenuItem[] = [
 		{
 			key: "cancel",
@@ -543,7 +549,7 @@ function SubagentHeader({
 			label: t("subagent.children", { n: subagents.length }),
 			children: subagents.map(({ row }) => {
 				const rowState = subagentVisualState(row);
-				const name = row.agent || row.id;
+				const name = subagentName(row.id);
 				return {
 					key: row.key,
 					leading: (
@@ -609,7 +615,7 @@ function SubagentHeader({
 							title={t("subagent.parent")}
 							className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
 						>
-							{parent.row.agent || parent.row.id}
+							{subagentName(parent.row.id)}
 						</Link>
 						<span aria-hidden className="hidden text-ghost @xl/header:inline">
 							/
@@ -632,7 +638,7 @@ function SubagentHeader({
 				>
 					{title}
 				</h1>
-				{agent && description && (
+				{agent && (
 					<span className="hidden shrink-0 @md/header:inline-flex">
 						<Badge>{agent}</Badge>
 					</span>

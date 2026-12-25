@@ -122,6 +122,8 @@
 		"cache": "缓存",
 		"cost": "成本",
 		"duration": "耗时",
+		"modelTime": "模型用时 {{d}}",
+		"modelTimeHint": "模型生成回答用的时间，不含工具运行",
 		"speed": "速度"
 	},
 	"common": {
@@ -1200,6 +1202,8 @@
 			"editedFiles_other": "编辑了 {{count}} 个文件",
 			"failed_one": "{{count}} 步失败",
 			"failed_other": "{{count}} 步失败",
+			"agentsFailed_one": "{{count}} 个子 agent 失败",
+			"agentsFailed_other": "{{count}} 个子 agent 失败",
 			"interrupted_one": "{{count}} 步中断",
 			"interrupted_other": "{{count}} 步中断",
 			"blockers_one": "顾问阻断 {{count}} 条",
@@ -2312,6 +2316,8 @@
 		"children": "下级 {{n}} 个",
 		"empty": "还没有消息",
 		"emptyLive": "子 agent 开始工作后，转录会出现在这里。",
+		"loadFailed": "没能读取这个子 agent 的记录",
+		"retry": "重试",
 		"unread": "已发出，还没读到",
 		"unreadFiles_one": "{{count}} 个附件",
 		"unreadFiles_other": "{{count}} 个附件",
@@ -5053,6 +5059,7 @@
 	"toolRender": {
 		"interrupted": "已中断",
 		"interruptedHint": "agent 进程意外退出，这次调用的结果丢失，它可能已部分执行",
+		"abortedHint": "运行到一半被停下，可能已部分执行",
 		"sandbox": {
 			"auto": "自动",
 			"network": {
@@ -5905,6 +5912,7 @@
 				"aborted_other": "{{count}} 个中止"
 			},
 			"wall": "共 {{d}}",
+			"details": "{{id}} 的任务与结果",
 			"starting": "正在启动子 agent…"
 		},
 		"ask": {

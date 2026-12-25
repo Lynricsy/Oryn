@@ -208,6 +208,32 @@ describe("SubagentPage", () => {
 		});
 	});
 
+	it("记录读取失败：说明没能读取并给重试，不说「还没有消息」；重试成功后显示内容", async () => {
+		let fail = true;
+		cmd.mockImplementation(async (_t: string, f: { type: string }) => {
+			if (f.type !== "get_subagent_messages") return {};
+			if (fail) throw new Error("read transcript: i/o timeout");
+			return {
+				sessionFile: "x.jsonl",
+				nextByte: 1,
+				messages: [
+					{
+						role: "assistant",
+						content: [{ type: "text", text: "取到了" }],
+					},
+				],
+			};
+		});
+		setup({ agentStatus: "ready", entries: ENTRIES.slice(0, 1) });
+		expect(
+			await screen.findByText("没能读取这个子 agent 的记录"),
+		).toBeInTheDocument();
+		expect(screen.queryByText("还没有消息")).toBeNull();
+		fail = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByText("取到了")).toBeInTheDocument();
+	});
+
 	it("只显示该子 agent 会话的转录，页头是它的标题；Enter 发引导并清空输入", async () => {
 		setup({ agentStatus: "ready", entries: ENTRIES });
 		expect(await screen.findByText("子 agent 的回答")).toBeInTheDocument();
