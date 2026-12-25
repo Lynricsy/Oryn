@@ -1107,8 +1107,8 @@
 			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
 		},
 		"excluded": "excluded from context",
-		"ranCommand": "Command you ran",
-		"ranPython": "Python you ran",
+		"ranCommand": "Command run by hand",
+		"ranPython": "Python run by hand",
 		"outputTruncated": "Output truncated",
 		"movedCwd": "cwd reset",
 		"movedCwdHint": "Command changed working directory; the next command starts in the original directory",

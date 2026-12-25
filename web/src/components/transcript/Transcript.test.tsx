@@ -1516,6 +1516,8 @@ describe("贴底跟随", () => {
 		const retry = screen.getByRole("button", {
 			name: "更早的消息没加载出来，点此重试",
 		});
+		m.top = 600;
+		fireEvent.scroll(el);
 		fireEvent.wheel(el, { deltaY: -50 });
 		m.top = 0;
 		fireEvent.scroll(el);

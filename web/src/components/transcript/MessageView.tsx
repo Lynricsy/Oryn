@@ -2314,7 +2314,8 @@ function ExecutionMessage({ message }: { message: JsonRecord }) {
 					)}
 				</span>
 			</div>
-			<div className="tv-body">
+			{/* 长脚本与一整行的长输出按换行数折不住：在框内滚动，不把后面的对话推远 */}
+			<div className="tv-body [&_:is(.tv-cmd,.tv-pre)]:max-h-[60vh] [&_:is(.tv-cmd,.tv-pre)]:overflow-y-auto">
 				<section className="tv-sec tv-sec--in">
 					<div className="tv-sec-body">
 						{isBash ? (
