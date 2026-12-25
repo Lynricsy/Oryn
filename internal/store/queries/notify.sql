@@ -115,6 +115,11 @@ RETURNING id;
 SELECT * FROM notifications
 WHERE thread_id = CAST(@thread_id AS TEXT) AND request_id = CAST(@request_id AS TEXT) AND resolved_at IS NULL;
 
+-- Notifications of a Space question card. One notification may cover several cards: request_id is their ids joined by ",".
+-- name: ListQuestionNotifications :many
+SELECT CAST(request_id AS TEXT) AS request_id, resolved_at FROM notifications
+WHERE thread_id = CAST(@thread_id AS TEXT) AND kind = 'input' AND instr(request_id, CAST(@question_id AS TEXT)) > 0;
+
 -- name: DeleteNotificationsBefore :execrows
 DELETE FROM notifications WHERE created_at < @before;
 

@@ -24010,7 +24010,7 @@ components:
           minimum: 1
     Space:
       type: object
-      required: [id, name, goal, threadId, createdAt, updatedAt]
+      required: [id, name, goal, notifyLevel, threadId, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
@@ -24022,6 +24022,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/ProjectId'
           description: 新线程的默认项目；省略 = 无项目
+        notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
         threadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
@@ -24029,6 +24030,13 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+    SpaceNotifyLevel:
+      type: string
+      enum: [all, important, off]
+      x-enum-varnames: [SpaceNotifyAll, SpaceNotifyImportant, SpaceNotifyOff]
+      description: |
+        协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+        主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
     SpaceCreate:
       type: object
       required: [name]
@@ -24053,6 +24061,7 @@ components:
         projectId:
           type: string
           description: '`prj_…`；空串 = 改为无项目'
+        notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
         archived: { type: boolean }
     SpaceList:
       type: object
@@ -26324,6 +26333,10 @@ components:
         url:
           type: string
           description: 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`）
+        questionIds:
+          type: array
+          items: { type: string }
+          description: 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         readAt: { $ref: '#/components/schemas/TimestampMs' }
         resolvedAt:

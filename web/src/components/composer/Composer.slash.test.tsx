@@ -51,6 +51,7 @@ const SPACE: Schemas["Space"] = {
 	name: "登录改造",
 	goal: "",
 	projectId: PROJECT,
+	notifyLevel: "important",
 	threadId: A,
 	createdAt: 1,
 	updatedAt: 1,
