@@ -422,9 +422,7 @@ export function Callout({
 			/>
 			<div className="min-w-0 flex-1">
 				{title && <div className="font-medium">{title}</div>}
-				{children && (
-					<div className={title ? "mt-0.5 opacity-90" : ""}>{children}</div>
-				)}
+				{children && <div className={title ? "mt-0.5" : ""}>{children}</div>}
 			</div>
 			{actions && (
 				<div className="flex shrink-0 items-center gap-1">{actions}</div>

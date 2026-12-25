@@ -74,7 +74,7 @@ export function Tile({ icon }: { icon: IconName }): ReactNode {
 	return (
 		<span
 			aria-hidden
-			className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-inset text-muted"
+			className="grid h-7 w-7 shrink-0 place-items-center rounded-sm bg-inset text-muted"
 		>
 			<Icon name={icon} size={15} />
 		</span>
@@ -179,7 +179,7 @@ export interface FieldControlProps {
 }
 
 /**
- * 字段（L2）：标题 13/550 正文色；说明并到标题行右侧（12、faint、超长省略），只标「可选」不标「必填」。
+ * 字段（L2）：标题 13/550 正文色；说明并到标题行右侧（12、faint），放不下时换到标题下一行写全，只标「可选」不标「必填」。
  * 控件以 render prop 给出，拿到 id 与描述关联。
  */
 export function FormField({
@@ -204,7 +204,7 @@ export function FormField({
 		undefined;
 	return (
 		<div className="flex flex-col gap-[7px]">
-			<div className="flex min-w-0 items-baseline justify-between gap-3">
+			<div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
 				<span className="flex min-w-0 items-baseline gap-1.5">
 					<label
 						id={labelId}
@@ -220,11 +220,7 @@ export function FormField({
 					)}
 				</span>
 				{aside && (
-					<span
-						id={asideId}
-						title={aside}
-						className="min-w-0 max-w-[62%] truncate text-faint text-xs"
-					>
+					<span id={asideId} className="min-w-0 text-pretty text-faint text-xs">
 						{aside}
 					</span>
 				)}
