@@ -1,0 +1,6 @@
+m1 burst touch 10 idle 1500 human P,P,P,P,P
+m1 burst desktop 10 idle 300 human P,P,P
+m1 burst desktop 10 idle 0 human P,I,P
+m1 burst desktop 10 busy 0 human P,P,P
+m1 burst desktop 10 idle 1500 fast P,P,P
+m1 burst desktop 10 park 0 fast P,P,P
