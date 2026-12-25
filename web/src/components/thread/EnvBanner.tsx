@@ -211,7 +211,7 @@ const ICON_TONE = {
 } as const;
 
 /** 托盘里的一节：无边框无圆角，带色调底（作为托盘第一节时随托盘圆角）。 */
-function BannerShell({
+export function BannerShell({
 	tone,
 	icon,
 	title,
@@ -228,7 +228,7 @@ function BannerShell({
 	detail?: ReactNode;
 	actions?: ReactNode;
 	onDismiss?: () => void;
-	kind: EnvBannerData["kind"];
+	kind: EnvBannerData["kind"] | "subagent-readonly";
 	/** 说明最多 4 行；不可省略的（告诉用户哪些还在、哪些没了）不截断 */
 	clamp?: boolean;
 }) {

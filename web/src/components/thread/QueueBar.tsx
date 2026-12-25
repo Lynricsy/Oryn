@@ -7,6 +7,7 @@
  * - 编辑中的文字按线程和消息留着（`state/queue-edits.ts`），切走再回来接着写；那条消息已发出或已删除时说明情况，
  *   文字可以放回输入框或复制。
  */
+
 import { type ReactNode, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
@@ -50,7 +51,6 @@ import { showToast } from "../../state/toasts";
 import { useOrynSender } from "../transcript/oryn-sender";
 import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
-import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -63,6 +63,7 @@ import {
 } from "../ui/primitives";
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
+import { QueueCard, QueueSection } from "./QueueCard";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -425,7 +426,9 @@ function Item({
 			toLane: lane,
 		});
 	return (
-		<li
+		<QueueCard
+			steer={isSteer}
+			dim={item.pending === true}
 			draggable={item.editable}
 			data-queue-lane={lane}
 			data-queue-pending={item.pending ? "true" : undefined}
@@ -451,53 +454,40 @@ function Item({
 						toLane: lane,
 					});
 			}}
-			className={`flex items-start gap-1.5 rounded-lg border py-1.5 pr-1.5 pl-2.5 text-xs transition-colors duration-150 ${
-				isSteer
-					? "border-accent/25 bg-accent-soft/55"
-					: "border-border bg-panel/70"
-			} ${item.pending ? "opacity-80" : ""}`}
+			lead={
+				item.editable && (
+					// 拖动排序在触屏和键盘上用不了：点开它可以上移、下移
+					<Menu
+						align="left"
+						trigger={(p) => (
+							<button
+								type="button"
+								{...p}
+								aria-label={t("queue.reorder")}
+								title={t("queue.reorder")}
+								className="tap mt-0.5 cursor-grab select-none rounded-xs text-faint hover:text-fg active:cursor-grabbing"
+							>
+								⋮⋮
+							</button>
+						)}
+						items={[
+							{
+								key: "up",
+								label: t("queue.moveUp"),
+								disabled: index === 0,
+								onSelect: () => moveTo(index - 1),
+							},
+							{
+								key: "down",
+								label: t("queue.moveDown"),
+								disabled: last,
+								onSelect: () => moveTo(index + 1),
+							},
+						]}
+					/>
+				)
+			}
 		>
-			{item.editable && (
-				// 拖动排序在触屏和键盘上用不了：点开它可以上移、下移
-				<Menu
-					align="left"
-					trigger={(p) => (
-						<button
-							type="button"
-							{...p}
-							aria-label={t("queue.reorder")}
-							title={t("queue.reorder")}
-							className="tap mt-0.5 cursor-grab select-none rounded-xs text-faint hover:text-fg active:cursor-grabbing"
-						>
-							⋮⋮
-						</button>
-					)}
-					items={[
-						{
-							key: "up",
-							label: t("queue.moveUp"),
-							disabled: index === 0,
-							onSelect: () => moveTo(index - 1),
-						},
-						{
-							key: "down",
-							label: t("queue.moveDown"),
-							disabled: last,
-							onSelect: () => moveTo(index + 1),
-						},
-					]}
-				/>
-			)}
-			<span
-				className={`mt-0.5 inline-flex shrink-0 items-center ${isSteer ? "text-accent-ink" : "text-faint"}`}
-				aria-hidden="true"
-			>
-				<Icon
-					name={isSteer ? "bolt" : "clock"}
-					size={12}
-					weight={isSteer ? "fill" : "regular"}
-				/>
-			</span>
 			{editing !== null ? (
 				<form
 					className="flex min-w-0 flex-1 flex-col gap-1"
@@ -738,7 +728,7 @@ function Item({
 					/>
 				</div>
 			)}
-		</li>
+		</QueueCard>
 	);
 }
 
@@ -837,23 +827,16 @@ function QueueList({
 	];
 	return (
 		<TokenEnvContext.Provider value={tokenEnv}>
-			<div data-testid="queue-bar" className="px-3.5 py-2.5">
-				{lostEdits}
-				<div className="flex items-center gap-2 text-muted text-xs">
-					<button
-						type="button"
-						className="-ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 font-medium transition-colors duration-150 hover:bg-hover hover:text-fg"
-						onClick={() => setOpen((v) => !v)}
-						aria-expanded={open}
-					>
-						<Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-						{t("queue.heading")}
-						<Badge tone={steering.length > 0 ? "accent" : "neutral"}>
-							{total}
-						</Badge>
-					</button>
-					<div className="flex-1" />
-					{hasAuthoritative && (
+			<QueueSection
+				testId="queue-bar"
+				heading={t("queue.heading")}
+				count={total}
+				accent={steering.length > 0}
+				open={open}
+				onToggle={() => setOpen((v) => !v)}
+				before={lostEdits}
+				action={
+					hasAuthoritative && (
 						<Button
 							size="sm"
 							variant="ghost"
@@ -861,37 +844,34 @@ function QueueList({
 						>
 							{t("queue.clear")}
 						</Button>
-					)}
-				</div>
-				{open && (
-					<div className="mt-2 flex flex-col gap-2">
-						{lanes.map(({ lane, list }) =>
-							list.length === 0 ? null : (
-								<div key={lane}>
-									<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
-										<span>{t(`queue.${lane}`)}</span>
-										<span className="tabular-nums">{list.length}</span>
-									</div>
-									<ul className="flex flex-col gap-1">
-										{list.map((item, i) => (
-											<Item
-												key={item.id}
-												threadId={threadId}
-												onView={onView}
-												item={item}
-												lane={lane}
-												index={i}
-												last={!list[i + 1] || list[i + 1]?.pending === true}
-												edit={editOf.get(item)}
-											/>
-										))}
-									</ul>
-								</div>
-							),
-						)}
-					</div>
+					)
+				}
+			>
+				{lanes.map(({ lane, list }) =>
+					list.length === 0 ? null : (
+						<div key={lane}>
+							<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
+								<span>{t(`queue.${lane}`)}</span>
+								<span className="tabular-nums">{list.length}</span>
+							</div>
+							<ul className="flex flex-col gap-1">
+								{list.map((item, i) => (
+									<Item
+										key={item.id}
+										threadId={threadId}
+										onView={onView}
+										item={item}
+										lane={lane}
+										index={i}
+										last={!list[i + 1] || list[i + 1]?.pending === true}
+										edit={editOf.get(item)}
+									/>
+								))}
+							</ul>
+						</div>
+					),
 				)}
-			</div>
+			</QueueSection>
 		</TokenEnvContext.Provider>
 	);
 }

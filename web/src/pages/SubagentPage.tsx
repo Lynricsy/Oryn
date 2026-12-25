@@ -16,7 +16,6 @@ import {
 	useLayoutEffect,
 	useMemo,
 	useRef,
-	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -27,6 +26,20 @@ import {
 	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments";
+import { ModelFace } from "../components/composer/ComposerMeta";
+import {
+	ComposerFooter,
+	ComposerToolRow,
+	composerInputClass,
+	SendKey,
+} from "../components/composer/ComposerParts";
+import { DockPillShell } from "../components/composer/DockPill";
+import { ExpandedEditor } from "../components/composer/ExpandedEditor";
+import { useCollapsingDock } from "../components/composer/useCollapsingDock";
+import {
+	useExpandedInput,
+	useGrowingInput,
+} from "../components/composer/useGrowingInput";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
@@ -35,6 +48,7 @@ import {
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
+import { BannerShell } from "../components/thread/EnvBanner";
 import { SubagentSteers } from "../components/thread/SubagentSteers";
 import {
 	COMPACT_HEADER_VEIL,
@@ -49,7 +63,8 @@ import {
 	type TranscriptContextValue,
 	type TurnIdentities,
 } from "../components/transcript/context";
-import { SubagentModelContext } from "../components/transcript/SubagentModelContext";
+import { TypingDots } from "../components/transcript/MessageView";
+import { SubagentContextRing } from "../components/transcript/SubagentModelContext";
 import {
 	SubagentNow,
 	SubagentTime,
@@ -58,7 +73,6 @@ import { Transcript } from "../components/transcript/Transcript";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import { Badge, Sheet, TitleGlyph } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
-import { ModelLogo } from "../components/ui/ModelLogo";
 import {
 	describeError,
 	EmptyState,
@@ -93,6 +107,7 @@ import {
 	subagentSessionEntries,
 } from "../state/subagent-entries";
 import {
+	type SubagentActivity,
 	type SubagentArchiveReason,
 	type SubagentNode,
 	type SubagentProgress,
@@ -275,19 +290,12 @@ function SubagentScreen({
 		};
 	}, [bleed]);
 
-	// 输入坞高度（含软键盘内边距）→ 转录底部留白
-	const dockRef = useRef<HTMLDivElement>(null);
-	const [dockH, setDockH] = useState(0);
-	useLayoutEffect(() => {
-		const el = dockRef.current;
-		if (!el) return;
-		const measure = () => setDockH(el.offsetHeight);
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(measure);
-		ro.observe(el, { box: "border-box" });
-		return () => ro.disconnect();
-	}, []);
+	// 与线程页同一套输入坞：高度换成转录底部留白，手机上往上翻历史时收成胶囊
+	const dock = useCollapsingDock({
+		resetKey: `${threadId}/${id}`,
+		collapsible: compact,
+	});
+	const { dockH } = dock;
 
 	const running = session.state === "running" || session.state === "pending";
 	const steer = useCallback(
@@ -315,6 +323,15 @@ function SubagentScreen({
 	const loading =
 		((!snapshotReceived || awaitingReplay) && entries.length === 0) ||
 		(items.length === 0 && session.msgs.isLoading);
+	const activity =
+		session.state === "running" ? session.progress?.activity : undefined;
+	const working = useMemo(
+		() =>
+			session.state === "running" ? (
+				<SubagentWorking activity={activity} />
+			) : undefined,
+		[session.state, activity],
+	);
 
 	return (
 		<div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
@@ -337,12 +354,15 @@ function SubagentScreen({
 						) : items.length > 0 ? (
 							<Transcript
 								items={items}
+								footer={working}
 								insetTop={veil + bleedTop}
 								insetBottom={dockH + 16}
+								onReadDirection={compact ? dock.onReadDirection : undefined}
+								trayTop={dock.mini && dock.miniH > 0 ? dock.miniH : undefined}
 							/>
 						) : (
 							<div
-								className="flex flex-1 items-center justify-center px-6"
+								className="flex flex-1 flex-col items-center justify-center px-6"
 								style={{ paddingBottom: dockH }}
 							>
 								{session.msgs.error ? (
@@ -352,6 +372,7 @@ function SubagentScreen({
 										{session.controllable ? t("subagent.emptyLive") : undefined}
 									</EmptyState>
 								)}
+								{working}
 							</div>
 						)}
 					</div>
@@ -394,39 +415,43 @@ function SubagentScreen({
 					</div>
 				)}
 				<div
-					ref={dockRef}
+					ref={dock.dockRef}
 					// 同线程页：外层透明只管定位，托盘本身是玻璃；底部取安全区与「软键盘 + 12px」的大者
 					className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 				>
 					<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
 						<div
+							ref={dock.trayRef}
 							data-testid="dock-tray"
-							className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${bp === "compact" ? DC_DOCK_BOTTOM : ""}`}
+							data-dock={compact ? (dock.mini ? "mini" : "open") : undefined}
+							className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${compact ? DC_DOCK_BOTTOM : ""}`}
 						>
-							<div className="dock-body divide-y divide-[var(--glass-line)]">
+							<div
+								ref={dock.bodyRef}
+								inert={dock.mini}
+								className="dock-body divide-y divide-[var(--glass-line)]"
+							>
 								{readonlyNote && (
-									<p
-										role="status"
-										className="flex items-center gap-1.5 px-5 py-2 text-muted text-xs"
-									>
-										<Icon
-											name="info"
-											size={13}
-											aria-hidden
-											className="shrink-0"
-										/>
-										{readonlyNote}
-									</p>
+									<BannerShell
+										kind="subagent-readonly"
+										tone="info"
+										icon={
+											<Icon
+												name="info"
+												size={16}
+												weight="fill"
+												aria-hidden
+												className="mt-0.5 shrink-0 text-accent"
+											/>
+										}
+										title={t("subagent.readonly")}
+										detail={readonlyNote}
+									/>
 								)}
 								<SubagentSteers
 									threadId={threadId}
 									id={id}
 									steers={session.steers}
-								/>
-								<SubagentStrip
-									state={session.state}
-									progress={session.progress}
-									timing={session.timing}
 								/>
 								<SubagentComposer
 									subagentId={id}
@@ -438,8 +463,38 @@ function SubagentScreen({
 									error={session.error}
 									onSteer={steer}
 									onCancel={cancel}
+									footer={
+										<SubagentStatus
+											state={session.state}
+											progress={session.progress}
+											timing={session.timing}
+										/>
+									}
 								/>
 							</div>
+							{compact && (
+								<DockPillShell
+									bodyRef={dock.bodyRef}
+									measureRef={dock.pillRef}
+									draft={dock.draft}
+									shown={dock.mini}
+									onExpand={dock.onExpand}
+									busy={running}
+								>
+									{session.model && (
+										<span className="inline-flex min-w-[13px] items-center gap-1.5 font-medium text-fg">
+											<SubagentModel model={session.model} />
+										</span>
+									)}
+									{session.progress?.contextTokens &&
+										session.progress.resolvedModel && (
+											<SubagentContextRing
+												tokens={session.progress.contextTokens}
+												model={session.progress.resolvedModel}
+											/>
+										)}
+								</DockPillShell>
+							)}
 						</div>
 					</div>
 				</div>
@@ -449,8 +504,41 @@ function SubagentScreen({
 	);
 }
 
-/** 输入坞顶上的一行：运行中是当前工具、已用时长与上下文占用，结束后是状态与最终用时；都没有时不占行。 */
-function SubagentStrip({
+/** 转录末尾的工作状态，与线程页同一处同一种：跃动的三点 + 正在用的工具与意图。 */
+function SubagentWorking({
+	activity,
+}: {
+	activity?: SubagentActivity;
+}): ReactNode {
+	return (
+		<div
+			data-testid="subagent-working"
+			className="flex min-w-0 max-w-[min(100%,var(--conv-max-w))] items-center gap-2.5 py-3"
+		>
+			<TypingDots />
+			{activity && (
+				<span className="min-w-0 truncate text-faint text-xs">
+					<SubagentNow activity={activity} />
+				</span>
+			)}
+		</div>
+	);
+}
+
+/** 只读的模型：logo + 短名，与线程输入框的模型胶囊同一种写法。 */
+function SubagentModel({ model }: { model: string }): ReactNode {
+	const name = model.split("/").pop() ?? model;
+	return (
+		<ModelFace
+			model={model}
+			name={name}
+			short={shortModelName(name, modelBrand(model))}
+		/>
+	);
+}
+
+/** 输入框下面状态行的读数，位置同线程页：左边上下文圆环，右边状态与用时（运行中状态在页头，这里只走时间）。 */
+function SubagentStatus({
 	state,
 	progress,
 	timing,
@@ -461,32 +549,34 @@ function SubagentStrip({
 }): ReactNode {
 	const { t } = useTranslation();
 	const live = state === "running";
-	const activity = live ? progress?.activity : undefined;
 	const timed = live
 		? timing?.startedAt !== undefined
 		: Boolean(timing?.durationMs);
-	if (state === "pending" || state === "archived" || (!activity && !timed))
-		return null;
 	return (
-		<div
-			data-testid="subagent-strip"
-			className="flex min-w-0 items-center gap-3 px-5 py-2 text-muted text-xs"
-		>
-			<span className="min-w-0 flex-1 truncate">
-				{activity ? (
-					<SubagentNow activity={activity} />
-				) : (
-					agentStateLabel(t, state)
+		<>
+			<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
+				{progress?.contextTokens && progress.resolvedModel && (
+					<SubagentContextRing
+						tokens={progress.contextTokens}
+						model={progress.resolvedModel}
+					/>
 				)}
 			</span>
-			<SubagentTime running={live} timing={timing} />
-			{live && progress?.contextTokens && progress.resolvedModel && (
-				<SubagentModelContext
-					tokens={progress.contextTokens}
-					model={progress.resolvedModel}
-				/>
-			)}
-		</div>
+			<span className="flex-1" />
+			<span
+				data-testid="subagent-status"
+				className="inline-flex shrink-0 items-center gap-3 font-medium text-muted"
+			>
+				{/* 存档的原因已经在提示条里 */}
+				{state !== "archived" && <span>{agentStateLabel(t, state)}</span>}
+				{timed && (
+					<span className="inline-flex items-center gap-1">
+						<Icon name="clock" size={12} aria-hidden />
+						<SubagentTime running={live} timing={timing} />
+					</span>
+				)}
+			</span>
+		</>
 	);
 }
 
@@ -737,7 +827,7 @@ interface SteerInput {
 }
 
 /**
- * 输入坞的输入区：与线程输入区同一套排版（输入框在上、附件条、工具行在下），只保留子 agent 支持的部分——
+ * 输入坞的输入区：由线程输入区的同一批部件拼成（`ComposerParts`、`ModelFace`、`ExpandedEditor`），只保留子 agent 支持的部分——
  * 文字引导（发送键偏好同线程输入区）、附件（选文件 / 粘贴；图片内联、其余文件上传到线程附件）、运行中的停止、
  * 所用模型与 role 的只读显示。不可控制（agent 不可查询 / 较早会话的存档）时禁用。
  */
@@ -751,7 +841,10 @@ function SubagentComposer({
 	error,
 	onSteer,
 	onCancel,
+	footer,
 }: {
+	/** 状态行的内容 */
+	footer: ReactNode;
 	threadId: string;
 	subagentId: string;
 	controllable: boolean;
@@ -770,14 +863,8 @@ function SubagentComposer({
 	const escAt = useRef<number | null>(null);
 	const ime = useImeComposition();
 	const [sending, sendDraft] = useKeptSend(draftKey, ref, ime.isComposing);
-	// 按内容长高，至多 40% 视口（同线程输入区）
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变化时重新量高
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		el.style.height = "auto";
-		el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
-	}, [text]);
+	const [expanded, toggleExpanded] = useExpandedInput(ref, noop);
+	useGrowingInput(ref, text, expanded);
 	const message = text.trim();
 	const missing = missingAttachments(att.items, "", []).names;
 	// 上传未完成时不能发送（否则附件会被悄悄漏掉）；只有附件、没有文字时也能发送
@@ -789,6 +876,8 @@ function SubagentComposer({
 		(message !== "" || att.hasFiles);
 	const send = () => {
 		if (!canSend) return;
+		// 从放大编辑层发出：发出后回到输入坞
+		if (expanded) toggleExpanded(false);
 		const sentKeys = att.items.map((i) => i.key);
 		void sendDraft(async () => {
 			const ok = await onSteer({
@@ -804,6 +893,11 @@ function SubagentComposer({
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
+		if (expanded && e.key === "Escape") {
+			e.preventDefault();
+			toggleExpanded(false);
+			return;
+		}
 		// 子 agent 在跑或停着都只能引导：按「忙」的键位，发送类动作一律是引导，双击 Esc 停止
 		const decision = composerKeyAction(
 			e.nativeEvent,
@@ -827,99 +921,108 @@ function SubagentComposer({
 				send();
 		}
 	};
+	const input = (
+		<textarea
+			ref={ref}
+			rows={1}
+			data-draft-kept=""
+			value={text}
+			disabled={!controllable}
+			aria-label={t("subagent.steer")}
+			placeholder={t("subagent.steer")}
+			className={`${composerInputClass(expanded)} disabled:cursor-not-allowed`}
+			onChange={(e) => setText(e.target.value)}
+			onKeyDown={onKeyDown}
+			onPaste={(e) => {
+				const files = [...e.clipboardData.files];
+				if (files.length === 0) return;
+				e.preventDefault();
+				void att.addFiles(files);
+			}}
+			onCompositionStart={ime.onCompositionStart}
+			onCompositionEnd={ime.onCompositionEnd}
+			onBlur={ime.onBlur}
+		/>
+	);
+	const keys = (
+		<>
+			{running && controllable && (
+				<IconButton
+					icon="stop"
+					label={t("subagent.cancel")}
+					onClick={onCancel}
+				/>
+			)}
+			<SendKey label={t("common.send")} disabled={!canSend} onClick={send} />
+		</>
+	);
+	const strip = (
+		<AttachmentStrip
+			items={att.items}
+			onRemove={att.remove}
+			onRetry={att.retry}
+		/>
+	);
+	const problem = (error != null || missing.length > 0) && (
+		<p role="alert" className="px-5 pb-2 text-err text-xs">
+			{error != null
+				? describeError(error, t)
+				: t("attachments.missing", {
+						names: missing.join(t("attachments.nameSep")),
+					})}
+		</p>
+	);
 	return (
 		<div className="relative">
-			<textarea
-				ref={ref}
-				rows={1}
-				data-draft-kept=""
-				value={text}
-				disabled={!controllable}
-				aria-label={t("subagent.steer")}
-				placeholder={t("subagent.steer")}
-				className="relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none disabled:cursor-not-allowed"
-				onChange={(e) => setText(e.target.value)}
-				onKeyDown={onKeyDown}
-				onPaste={(e) => {
-					const files = [...e.clipboardData.files];
-					if (files.length === 0) return;
-					e.preventDefault();
-					void att.addFiles(files);
-				}}
-				onCompositionStart={ime.onCompositionStart}
-				onCompositionEnd={ime.onCompositionEnd}
-				onBlur={ime.onBlur}
-			/>
-			<AttachmentStrip
-				items={att.items}
-				onRemove={att.remove}
-				onRetry={att.retry}
-			/>
-			{/* 工具行：附件 + 分隔、所用模型与 role（只读）、停止 + 发送；发送始终在最右 */}
-			<div className="flex items-start gap-0.5 px-3 pb-2">
-				{controllable && (
-					<div className="flex h-8 shrink-0 items-center">
-						<AttachButton onFiles={(files) => void att.addFiles(files)} />
-						<span
-							aria-hidden
-							className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
-						/>
-					</div>
-				)}
-				<div
-					className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${controllable ? "" : "pl-2"}`}
-				>
-					{model && (
-						<span
-							data-testid="subagent-model"
-							className="inline-flex h-[30px] min-w-0 max-w-36 shrink items-center gap-1.5 rounded-md px-2 text-fg text-xs sm:max-w-56"
-							title={t("subagent.model", { model })}
-						>
-							<ModelLogo model={model} size={14} className="shrink-0" />
-							<span className="min-w-0 truncate font-medium">
-								{shortModelName(
-									model.split("/").pop() ?? model,
-									modelBrand(model),
-								)}
-							</span>
-						</span>
-					)}
-					{modelRole && (
-						<span
-							className="min-w-0 truncate px-1 text-faint text-xs"
-							title={t("subagent.modelRole")}
-						>
-							{modelRole}
-						</span>
-					)}
-				</div>
-				{running && controllable && (
-					<IconButton
-						icon="stop"
-						label={t("subagent.cancel")}
-						onClick={onCancel}
-					/>
-				)}
-				<button
-					type="button"
-					aria-label={t("common.send")}
-					title={t("common.send")}
-					disabled={!canSend}
-					onClick={send}
-					className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
-				>
-					<Icon name="send" size={16} weight="bold" />
-				</button>
-			</div>
-			{(error != null || missing.length > 0) && (
-				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error != null
-						? describeError(error, t)
-						: t("attachments.missing", {
-								names: missing.join(t("attachments.nameSep")),
-							})}
-				</p>
+			{expanded ? (
+				// 放大时输入坞被盖住：附件条与错误一起搬进编辑层
+				<ExpandedEditor onCollapse={() => toggleExpanded(false)} footer={keys}>
+					{strip}
+					{input}
+					{problem}
+				</ExpandedEditor>
+			) : (
+				<>
+					{strip}
+					{input}
+				</>
 			)}
+			<ComposerToolRow
+				attach={
+					controllable && (
+						<AttachButton onFiles={(files) => void att.addFiles(files)} />
+					)
+				}
+				expand={
+					<IconButton
+						icon="maximize"
+						label={t("composerExpand.open")}
+						disabled={!controllable}
+						onClick={() => toggleExpanded(true)}
+					/>
+				}
+				keys={keys}
+			>
+				{model && (
+					<span
+						data-testid="subagent-model"
+						className="inline-flex h-[30px] min-w-0 max-w-36 shrink items-center gap-1.5 rounded-md px-2 text-fg text-xs sm:max-w-56"
+						title={t("subagent.model", { model })}
+					>
+						<SubagentModel model={model} />
+					</span>
+				)}
+				{modelRole && (
+					<span
+						className="min-w-0 truncate px-1 text-faint text-xs"
+						title={t("subagent.modelRole")}
+					>
+						{modelRole}
+					</span>
+				)}
+			</ComposerToolRow>
+			{!expanded && problem}
+			<ComposerFooter>{footer}</ComposerFooter>
 		</div>
 	);
 }
