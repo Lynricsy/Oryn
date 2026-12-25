@@ -67,7 +67,10 @@ function isTitleRow(row: BubbleRow): boolean {
 /** 不是 agent 行、但属于过程的行：夹在过程中间时随折叠收起。 */
 function isProcessRow(row: BubbleRow): boolean {
 	if (row.kind === "compaction") return true;
-	if (row.kind === "notice") return row.notice.kind === "irc_message";
+	if (row.kind === "notice")
+		return (
+			row.notice.kind === "irc_message" || row.notice.kind === "compaction_done"
+		);
 	if (row.kind === "meta")
 		return (
 			isTitleRow(row) ||

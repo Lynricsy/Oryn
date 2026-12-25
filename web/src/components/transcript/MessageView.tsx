@@ -113,6 +113,7 @@ import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentElapsed } from "./AgentElapsed";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
+import { CompactionCard } from "./CompactionLine";
 import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import {
@@ -1405,7 +1406,7 @@ export const ToolCard = memo(function ToolCard({
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
 	const liveFromStore = useThread(ctx.threadId, (s) =>
-		ctx.readOnly ? undefined : s.liveTools[toolCallId],
+		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
 	// 当前一批调用默认展开，模型开始下一批或回合结束时收起（见 active-tools.ts）；Rewind 模式 Ctrl+O 可批量展开
 	const active = useToolCallActive(toolCallId);
@@ -1611,16 +1612,17 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card = asyncFrameOf(result?.details) ? (
-		<BackgroundToolView
-			threadId={ctx.threadId}
-			toolCallId={toolCallId}
-			openable={!ctx.readOnly}
-			view={cardView}
-		/>
-	) : (
-		<ToolView {...cardView} />
-	);
+	const card =
+		!ctx.subSession && asyncFrameOf(result?.details) ? (
+			<BackgroundToolView
+				threadId={ctx.threadId}
+				toolCallId={toolCallId}
+				openable={!ctx.readOnly}
+				view={cardView}
+			/>
+		) : (
+			<ToolView {...cardView} />
+		);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;
@@ -1782,8 +1784,9 @@ function TurnMeta({
 				)}
 				{turn.duration !== null && (
 					<span className={`${META_CHIP} @max-sm:hidden`}>
-						<Stat icon="timer" label={t("stat.duration")}>
-							{formatDuration(turn.duration)}
+						{/* 只是模型生成的时间；整轮用了多久（含工具）看回合顶上的「已工作」 */}
+						<Stat icon="timer" label={t("stat.modelTimeHint")}>
+							{t("stat.modelTime", { d: formatDuration(turn.duration) })}
 						</Stat>
 					</span>
 				)}
@@ -2183,7 +2186,11 @@ function AssistantMessage({
 				<div style={blocks.length > 0 ? { marginTop: GAP_FLOW } : undefined}>
 					{stop === "aborted" ? (
 						<Callout tone="neutral" icon="stop">
-							{t("transcript.aborted")}
+							{t(
+								blocks.length > 0
+									? "transcript.aborted"
+									: "transcript.abortedUnread",
+							)}
 						</Callout>
 					) : retry?.recovered ? (
 						<RecoveredErrors errors={retry.errors} />
@@ -2453,14 +2460,10 @@ function SummaryCard({
 	icon,
 	label,
 	summary,
-	extra,
-	warning,
 }: {
 	icon: IconName;
 	label: string;
 	summary: string;
-	extra?: string;
-	warning?: string;
 }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -2473,10 +2476,6 @@ function SummaryCard({
 			>
 				<Icon name={icon} size={13} className="shrink-0 text-faint" />
 				<span className="truncate font-medium">{label}</span>
-				{extra && <Badge>{extra}</Badge>}
-				{warning && (
-					<Icon name="alert" size={13} className="shrink-0 text-warn-ink" />
-				)}
 				<span className="flex-1" />
 				<Icon
 					name="chevronRight"
@@ -2486,41 +2485,10 @@ function SummaryCard({
 			</button>
 			{open && (
 				<div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto border-border border-t px-3 py-2">
-					{warning && (
-						<Callout tone="warn" icon="alert">
-							{warning}
-						</Callout>
-					)}
 					<Markdown text={summary} />
 				</div>
 			)}
 		</section>
-	);
-}
-
-export function CompactionCard({ entry }: { entry: JsonRecord }) {
-	const { t } = useTranslation();
-	const before =
-		typeof entry.tokensBefore === "number"
-			? formatTokens(entry.tokensBefore)
-			: "?";
-	const after =
-		typeof entry.tokensAfter === "number"
-			? formatTokens(entry.tokensAfter)
-			: "?";
-	const warning =
-		typeof entry.warning === "string" && entry.warning.trim()
-			? entry.warning.trim()
-			: undefined;
-	return (
-		<SummaryCard
-			icon="minimize"
-			label={t("transcript.compaction")}
-			extra={`${before} → ${after}`}
-			warning={warning}
-			// 展开看压缩后真正留下的全文；短摘要可能只是一句「Imported …」
-			summary={String(entry.summary || entry.shortSummary || "")}
-		/>
 	);
 }
 

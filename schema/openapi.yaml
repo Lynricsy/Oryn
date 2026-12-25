@@ -14581,12 +14581,10 @@ components:
           description: 幂等键（iOS 分享扩展用分享 id）；同一线程上重发同一个 key 只投递一次
         attachments:
           type: array
-          maxItems: 20
           description: 消息附件（工作线程；`POST /api/v1/attachments` 上传的未绑定附件）
           items: { $ref: '#/components/schemas/AttachmentId' }
         files:
           type: array
-          maxItems: 20
           description: 助手文件库的文件（全局助手、Bot、Space 的对话）
           items: { $ref: '#/components/schemas/AssistantFileId' }
     ThreadMessageAccepted:

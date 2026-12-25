@@ -37,6 +37,7 @@ import {
 	connectionStore,
 	getThreadStore,
 	indexStore,
+	isReconnecting,
 	peekThreadStore,
 	pinThreadStore,
 	type ThreadMessage,
@@ -113,7 +114,14 @@ interface PendingCmd {
 	command: string;
 	resolve(data: unknown): void;
 	reject(err: Error): void;
-	timer: Timer;
+	/** 没有 = 断线期间停表，连上发出时重新计时（消息与作答） */
+	timer: Timer | undefined;
+	timeoutMs: number;
+	/** 断线时提交、一次都没有写出去的：连上后按先后发出，之前可以撤回 */
+	unsent: boolean;
+	onHeld?: OnHeld;
+	/** 提交的时刻 */
+	at: number;
 	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
 	msg:
 		| KeyedMsg
@@ -123,7 +131,23 @@ interface PendingCmd {
 	once: boolean;
 }
 
+/** 能按键核对结果的：消息与作答，重连后用同一个键再发不会执行两次。 */
+function checkable({ msg }: PendingCmd): boolean {
+	return (
+		msg.type === "ui.response" ||
+		(msg.type === "cmd" && MESSAGE_COMMANDS.has((msg.frame as OmpCommand).type))
+	);
+}
+
 const NOT_CONNECTED = "not connected";
+/** 写出去过、断线超过这么久才连上的不再自动重发：服务端的去重记录只留 24 小时（`sendKeep`），之后再发可能执行两遍。 */
+const RESEND_WITHIN_MS = 12 * 3_600_000;
+
+/**
+ * 没有连接时留着这条，连上后自动发出；`cancel` 在写出去之前撤回它（以 `cancelled` 失败）。写出去时再调一次，不带 `cancel`：
+ * 之后撤不回来了。
+ */
+export type OnHeld = (cancel: (() => void) | undefined) => void;
 
 /** 当时没有连接，这一次根本没有写出去；不说明用同一个键的上一次。 */
 export function neverSent(e: unknown): boolean {
@@ -1020,7 +1044,7 @@ export class RealtimeClient {
 	}
 
 	/** 连接作废时的统一清理：停 ping、放开连接引用、丢掉待执行的副作用。在途命令留到重连后用同一个幂等键重发
-	 * （超时计时器照走）；只有用户主动关闭时立即拒绝。 */
+	 * （消息与作答停表，结果由重连后的那次给出；其余命令的计时照走）；只有用户主动关闭时立即拒绝。 */
 	private teardown(ws: WebSocket, reason: string) {
 		if (this.ws === ws) {
 			this.ws = null;
@@ -1042,7 +1066,12 @@ export class RealtimeClient {
 		this.connectTimer = undefined;
 		this.awaitingPong = false;
 		for (const [id, p] of this.pending) {
-			if (!this.closedByUser && !p.once) continue;
+			if (!this.closedByUser && !p.once) {
+				if (!checkable(p)) continue;
+				clearTimeout(p.timer);
+				p.timer = undefined;
+				continue;
+			}
 			clearTimeout(p.timer);
 			this.pending.delete(id);
 			p.reject(new OmpCommandError(p.command, "disconnected", reason));
@@ -1150,8 +1179,20 @@ export class RealtimeClient {
 			this.sendFocus(true);
 			for (const [threadId] of this.subs) this.sendSub(threadId);
 			// 断线前没等到应答的命令：用同一个 id 与幂等键重发，服务端挂接在途的或重放已结束的应答
-			if (this.openCount > 1)
-				for (const [id, p] of this.pending) this.send({ ...p.msg, id });
+			for (const [id, p] of this.pending) {
+				if (this.openCount === 1 && !p.unsent) continue;
+				if (checkable(p) && !p.unsent && Date.now() - p.at > RESEND_WITHIN_MS) {
+					this.pending.delete(id);
+					p.reject(
+						new OmpCommandError(p.command, "send_unconfirmed", "offline"),
+					);
+					continue;
+				}
+				this.send({ ...p.msg, id });
+				if (p.unsent) p.onHeld?.(undefined);
+				p.unsent = false;
+				p.timer ??= this.expire(id, p);
+			}
 			for (const threadId of this.watching)
 				if (this.subs.has(threadId))
 					this.send({ type: "term.watch", threadId, on: true });
@@ -1486,21 +1527,25 @@ export class RealtimeClient {
 	/**
 	 * 发送 omp 命令；成功返回应答 `data`，失败抛 OmpCommandError。断线后没等到应答的命令在重连后补发；`once` 的不补发，
 	 * 断线即失败。消息等应答超时后先核对：受理了就算成功，核对不出结果的抛 `send_unconfirmed`。
+	 * `onHeld`：没有连接时不失败，留到连上再发（只对消息有效）。
 	 */
 	cmd<T extends OmpCommand>(
 		threadId: string,
 		frame: T,
 		timeoutMs = DEFAULT_TIMEOUT_MS,
 		once = false,
+		onHeld?: OnHeld,
 	): Promise<ResponseData<T["type"]>> {
 		const msg = { type: "cmd", threadId, key: commandKey(), frame } as const;
 		// 应答 data 的形状由 omp 的命令表决定，按命令类型信任之
 		if (MESSAGE_COMMANDS.has(frame.type) && !once)
-			return this.requestChecked(frame.type, msg, timeoutMs).catch((e) => {
-				throw e instanceof OmpCommandError && e.code === "timeout"
-					? new OmpCommandError(frame.type, "send_unconfirmed", e.message)
-					: e;
-			}) as Promise<ResponseData<T["type"]>>;
+			return this.requestChecked(frame.type, msg, timeoutMs, onHeld).catch(
+				(e) => {
+					throw e instanceof OmpCommandError && e.code === "timeout"
+						? new OmpCommandError(frame.type, "send_unconfirmed", e.message)
+						: e;
+				},
+			) as Promise<ResponseData<T["type"]>>;
 		return this.request(frame.type, msg, timeoutMs, once) as Promise<
 			ResponseData<T["type"]>
 		>;
@@ -1516,24 +1561,37 @@ export class RealtimeClient {
 		) as Promise<string>;
 	}
 
-	/** 同 `request`，但超时不等于没送达：再用同一个键核对第一次的结果（不会下发）。仍是 `timeout` 就是核对不出结果。 */
+	/**
+	 * 同 `request`，但超时不等于没送达：再用同一个键核对第一次的结果（不会下发），这时正好断线就等连上再问。
+	 * 仍是 `timeout` 就是核对不出结果。
+	 */
 	private async requestChecked(
 		command: string,
 		msg: KeyedMsg,
 		timeoutMs: number,
+		onHeld?: OnHeld,
 	): Promise<unknown> {
 		try {
-			return await this.request(command, msg, timeoutMs);
+			return await this.request(command, msg, timeoutMs, false, onHeld);
 		} catch (e) {
 			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
 			return this.request(
 				command,
 				{ ...msg, check: true },
 				ANSWER_TIMEOUT_MS,
+				false,
+				() => {},
 			).catch((checked) => {
 				throw neverSent(checked) ? e : checked;
 			});
 		}
+	}
+
+	private expire(id: string, p: PendingCmd): Timer {
+		return setTimeout(() => {
+			this.pending.delete(id);
+			p.reject(new OmpCommandError(p.command, "timeout", "command timed out"));
+		}, p.timeoutMs);
 	}
 
 	/** 发出并等回执；断线后留到重连再发（见 `onopen`），`once` 的断线即失败；超时或主动关闭也算失败。 */
@@ -1542,19 +1600,35 @@ export class RealtimeClient {
 		msg: PendingCmd["msg"],
 		timeoutMs: number,
 		once = false,
+		onHeld?: OnHeld,
 	): Promise<unknown> {
 		const id = `c${++this.seq}`;
 		// 不用 Promise.withResolvers：macOS 13 / 旧 iPadOS 的 WebView 不支持
 		return new Promise((resolve, reject) => {
-			if (!this.send({ ...msg, id })) {
+			const sent = this.send({ ...msg, id });
+			if (!sent && !(onHeld && isReconnecting())) {
 				reject(new OmpCommandError(command, "disconnected", NOT_CONNECTED));
 				return;
 			}
-			const timer = setTimeout(() => {
-				this.pending.delete(id);
-				reject(new OmpCommandError(command, "timeout", "command timed out"));
-			}, timeoutMs);
-			this.pending.set(id, { command, resolve, reject, timer, msg, once });
+			const p: PendingCmd = {
+				command,
+				resolve,
+				reject,
+				timer: undefined,
+				timeoutMs,
+				unsent: !sent,
+				onHeld,
+				at: Date.now(),
+				msg,
+				once,
+			};
+			if (sent) p.timer = this.expire(id, p);
+			this.pending.set(id, p);
+			if (sent) return;
+			onHeld?.(() => {
+				if (!p.unsent || !this.pending.delete(id)) return;
+				reject(new OmpCommandError(command, "cancelled", "cancelled"));
+			});
 		});
 	}
 
@@ -1567,13 +1641,19 @@ export class RealtimeClient {
 	 * 作答并等服务端收下。迟迟没有回执时探测连接：已断而没发现的会重连，并用同一个 `key` 重发，不会重复提交。
 	 * 失败抛 OmpCommandError：请求已被别的作答答掉为 `ui_resolved`；`timeout` 是核对不出结果。
 	 */
-	async answerUi(threadId: string, frame: object, key: string): Promise<void> {
+	async answerUi(
+		threadId: string,
+		frame: object,
+		key: string,
+		onHeld?: OnHeld,
+	): Promise<void> {
 		const probe = setTimeout(() => this.probeNow(), ANSWER_PROBE_MS);
 		try {
 			await this.requestChecked(
 				"extension_ui_response",
 				{ type: "ui.response", threadId, frame, key },
 				ANSWER_TIMEOUT_MS,
+				onHeld,
 			);
 		} finally {
 			clearTimeout(probe);
@@ -1597,10 +1677,10 @@ export class RealtimeClient {
 		}
 	}
 
-	/** 作废还没等到回执的作答，重新连上后不再补发。 */
-	cancelAnswers(): void {
+	/** 会话结束：作废还没等到回执的作答与还没发出的消息，重新连上后不再补发。 */
+	cancelUnsettled(): void {
 		for (const [id, p] of this.pending) {
-			if (p.msg.type !== "ui.response") continue;
+			if (p.msg.type !== "ui.response" && !p.unsent) continue;
 			clearTimeout(p.timer);
 			this.pending.delete(id);
 			p.reject(new OmpCommandError(p.command, "cancelled", "session ended"));

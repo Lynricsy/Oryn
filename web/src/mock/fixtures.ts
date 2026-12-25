@@ -6548,6 +6548,7 @@ export function buildToolZooTranscript(): Entry[] {
 				firstKeptEntryId: out[0]?.entryId,
 				tokensBefore: 142_000,
 				tokensAfter: 31_500,
+				method: "remote",
 			});
 		}
 	});

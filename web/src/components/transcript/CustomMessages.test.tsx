@@ -9,8 +9,9 @@ import type * as Actions from "../../state/actions";
 import { sendGeneratedPrompt } from "../../state/actions";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore } from "../../state/stores";
+import { CompactionCard } from "./CompactionLine";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
-import { CompactionCard, MessageView } from "./MessageView";
+import { MessageView } from "./MessageView";
 import { layoutTurns } from "./Transcript";
 
 vi.mock("../../state/actions", async (importOriginal) => ({
@@ -279,6 +280,18 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 		);
 		expect(screen.getByText("部分旧工具输出被截断")).toBeTruthy();
 		expect(screen.getByText(/<placeholder>/)).toBeTruthy();
+	});
+
+	it("压缩分隔线写明压到多少、省了多少；没有摘要时不可展开，缺读数时不画问号", () => {
+		const { container, rerender } = renderInTranscript(
+			<CompactionCard
+				entry={{ tokensBefore: 120000, tokensAfter: 18000, method: "remote" }}
+			/>,
+		);
+		expect(container.textContent).toMatch(/120.*→ 18.*85%/);
+		expect(screen.queryByRole("button")).toBeNull();
+		rerender(<CompactionCard entry={{ tokensBefore: 120000 }} />);
+		expect(container.textContent).not.toMatch(/[?→%]/);
 	});
 
 	it("layoutTurns 将 skill-prompt 视作回合边界", () => {

@@ -69,6 +69,12 @@ export function useConnection<T>(selector: (s: ConnectionState) => T): T {
 	return useStore(connectionStore, selector);
 }
 
+/** 正在重连：这时提交的消息可以留到连上再发。 */
+export function isReconnecting(): boolean {
+	const { status } = connectionStore.getState();
+	return status === "connecting" || status === "reconnecting";
+}
+
 // ---------------------------------------------------------------- 线程索引
 
 export interface IndexState {
@@ -612,7 +618,7 @@ let optimisticQueueSeq = 0;
 
 /**
  * 往线程本地乐观队列压入一条引导 / 排队消息，记录提交时刻的权威基线以便精确去重。
- * `held`：由服务端暂存的消息及其原因（orb 搬迁 / 工作区恢复，见 `OptimisticQueuedMessage.held`）。
+ * `held`：暂存的消息及其原因（orb 搬迁 / 工作区恢复 / 断网，见 `OptimisticQueuedMessage.held`）。
  */
 export function addOptimisticQueue(
 	threadId: string,
@@ -621,6 +627,7 @@ export function addOptimisticQueue(
 	images?: ImageContent[],
 	attachments?: OptimisticAttachmentMeta[],
 	held?: HeldReason,
+	cancel?: () => void,
 ): string {
 	const id = `__opt_q_${++optimisticQueueSeq}`;
 	const store = getThreadStore(threadId);
@@ -638,6 +645,7 @@ export function addOptimisticQueue(
 		baselineCount,
 		timestamp: Date.now(),
 		...(held ? { held } : {}),
+		...(cancel ? { cancel } : {}),
 	};
 	store.getState().patchLocal({
 		optimisticQueue: [...state.optimisticQueue, item],
@@ -655,6 +663,18 @@ export function settleOptimisticQueue(threadId: string, id: string): void {
 		optimisticQueue: prev.map((o) =>
 			o.id === id ? { ...o, settled: true } : o,
 		),
+	});
+}
+
+/** 断网时留着的那条写出去了：不再是「恢复连接后发送」，也不能取消。 */
+export function releaseOptimisticQueue(threadId: string, id: string): void {
+	const store = peekThreadStore(threadId);
+	store?.getState().patchLocal({
+		optimisticQueue: store
+			.getState()
+			.optimisticQueue.map((o) =>
+				o.id === id ? { ...o, held: undefined, cancel: undefined } : o,
+			),
 	});
 }
 

@@ -35,6 +35,8 @@ export interface AskSend {
 	req?: ExtensionUiRequest;
 	/** 没有 = 还在等服务端确认 */
 	error?: unknown;
+	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
+	cancel?: () => void;
 }
 
 const store = createStore<Readonly<Record<string, AskSend>>>(() => ({}));
@@ -80,7 +82,7 @@ export function failedAskSends(
 /** 会话结束时调用：在途的也作废，不留到重新连上之后以下一个会话的身份补发。 */
 export function clearAskSends(): void {
 	store.setState({}, true);
-	realtime.cancelAnswers();
+	realtime.cancelUnsettled();
 }
 
 export async function sendAskAnswer(
@@ -117,11 +119,19 @@ export async function sendAskAnswer(
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
 	try {
-		await realtime.answerUi(threadId, response, key);
+		await realtime.answerUi(threadId, response, key, (cancel) =>
+			store.setState({ [id]: { key, response, req, cancel } }),
+		);
 		if (ended()) return;
 		if (!timedOut) settleAskDraft(threadId, response.id, key);
 	} catch (e) {
 		if (ended()) return;
+		// 主人取消了：没有交上去，写的内容还在
+		if (e instanceof OmpCommandError && e.code === "cancelled") {
+			if (!again) markAskSent(threadId, response.id, undefined);
+			settle(prev?.error);
+			return;
+		}
 		if (answerFailure(e) !== "resolved") {
 			// 重试没有发出去：上一次有没有送达仍然不知道
 			const error = unsure && neverSent(e) ? prev.error : e;

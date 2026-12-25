@@ -966,6 +966,25 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 		expect(screen.getByTestId("tool-interrupted").textContent).toBe("已中断");
 	});
 
+	it("主人按中断停下的命令（Core 返回 [aborted] 出错结果）显示「已中断」，不打红叉", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{ command: "sleep 600" }}
+				result={{
+					content: [{ type: "text", text: "[aborted]" }],
+					details: {},
+					isError: true,
+				}}
+			/>,
+		);
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(container.querySelector(".tv-card--error")).toBeNull();
+		expect(
+			container.querySelector("[data-testid=tool-interrupted]"),
+		).toHaveAttribute("title", "运行到一半被停下，可能已部分执行");
+	});
+
 	it("宿主推断的中断（没有结果）同样显示；普通失败不显示", () => {
 		const { container } = render(
 			<ToolView name="bash" args={{ command: "sleep 600" }} interrupted />,
