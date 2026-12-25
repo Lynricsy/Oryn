@@ -632,9 +632,7 @@
 		"commentLabel": "评论",
 		"commentPlaceholder": "写给 Bot 的话，它会在事项上回复",
 		"commentHint": "Ctrl/⌘ + Enter 发出",
-		"comment": "评论",
-		"notFound": "找不到事项 #{{number}}",
-		"backHome": "回首页"
+		"comment": "评论"
 	},
 	"newThread": {
 		"offline": "没有连接，恢复后会自动发送。",
@@ -1337,7 +1335,6 @@
 		"labelsHint": "用逗号分隔",
 		"moreActions": "更多操作",
 		"mute": "关闭通知",
-		"notFound": "找不到这个线程",
 		"orb": "orb",
 		"orbState": "orb 状态：{{state}}",
 		"orbWake": "唤醒",
@@ -9141,7 +9138,6 @@
 		"delete": "删除空间",
 		"deleteConfirm": "删除空间「{{name}}」？",
 		"deleteConfirmBody": "聊天一并删除，其中的工作线程保留并移出空间。",
-		"notFound": "找不到这个空间",
 		"tabs": "空间视图",
 		"tab": {
 			"chat": "聊天",
@@ -9353,6 +9349,25 @@
 			"menu": "「{{title}}」的操作",
 			"deleteConfirm": "删除跟进「{{title}}」？",
 			"deleteConfirmBody": "助手不再检查它；同名的话题以后也不会再被自动挖出。"
+		}
+	},
+	"notFoundPage": {
+		"kind": {
+			"thread": "线程",
+			"space": "空间",
+			"item": "事项",
+			"room": "房间",
+			"box": "Box"
+		},
+		"thread": "找不到这个线程，可能已经删除",
+		"space": "找不到这个空间，可能已经删除",
+		"item": "找不到这个事项，可能已经删除",
+		"room": "找不到这个房间，可能已经删除",
+		"box": "找不到这个 Box，可能已经删除",
+		"back": {
+			"home": "回首页",
+			"bots": "回 Bots",
+			"boxes": "回 Boxes"
 		}
 	},
 	"sections": {
@@ -11937,7 +11952,6 @@
 		"createFailed": "建不了房间",
 		"save": "保存",
 		"saveFailed": "保存失败",
-		"notFound": "找不到这个房间",
 		"memberCount": "{{n}} 个成员",
 		"members": "成员",
 		"membersAndSettings": "成员与设置",

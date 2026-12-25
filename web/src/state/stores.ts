@@ -84,11 +84,14 @@ export interface IndexState {
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
+	/** 服务端答复「不存在」的线程（订阅时）；之后又出现在索引里的以索引为准，见 `useThreadGone` */
+	gone: ReadonlySet<string>;
 	setAll(threads: Thread[], rev: number): void;
 	patch(upsert: Thread[], remove: string[], rev: number): void;
 	upsertThread(thread: Thread): void;
 	upsertOrb(orb: Orb): void;
 	removeThread(id: string): void;
+	markGone(id: string): void;
 }
 
 export const indexStore = createStore<IndexState>((set) => ({
@@ -97,6 +100,7 @@ export const indexStore = createStore<IndexState>((set) => ({
 	orbs: {},
 	rev: 0,
 	loaded: false,
+	gone: new Set(),
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
@@ -136,6 +140,7 @@ export const indexStore = createStore<IndexState>((set) => ({
 			delete threads[id];
 			return { threads, threadPatch: [id] };
 		}),
+	markGone: (id) => set((s) => ({ gone: new Set(s.gone).add(id) })),
 }));
 
 /** 增量推送直接用补丁；重连全量替换时也要检查从快照消失的线程。 */
@@ -148,6 +153,11 @@ export function changedThreadIds(s: IndexState, prev: IndexState) {
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {
 	return useStore(indexStore, selector);
+}
+
+/** 这个线程不存在（已删除或链接不对）。 */
+export function useThreadGone(threadId: string): boolean {
+	return useIndex((s) => !s.threads[threadId] && s.gone.has(threadId));
 }
 
 /**

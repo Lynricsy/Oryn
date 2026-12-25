@@ -632,9 +632,7 @@
 		"commentLabel": "Comment",
 		"commentPlaceholder": "A note for the bot; it replies on the item",
 		"commentHint": "Ctrl/⌘ + Enter to send",
-		"comment": "Comment",
-		"notFound": "Item #{{number}} not found",
-		"backHome": "Back home"
+		"comment": "Comment"
 	},
 	"newThread": {
 		"offline": "Not connected. This sends automatically once the connection is back.",
@@ -1337,7 +1335,6 @@
 		"labelsHint": "Comma separated",
 		"moreActions": "More actions",
 		"mute": "Mute notifications",
-		"notFound": "Thread not found",
 		"orb": "Orb",
 		"orbState": "Orb state: {{state}}",
 		"orbWake": "Wake",
@@ -9141,7 +9138,6 @@
 		"delete": "Delete Space",
 		"deleteConfirm": "Delete the Space “{{name}}”?",
 		"deleteConfirmBody": "Its chat is deleted; its threads are kept and leave the Space.",
-		"notFound": "This Space doesn't exist",
 		"tabs": "Space views",
 		"tab": {
 			"chat": "Chat",
@@ -9353,6 +9349,25 @@
 			"menu": "Actions for “{{title}}”",
 			"deleteConfirm": "Delete the follow-up “{{title}}”?",
 			"deleteConfirmBody": "The assistant stops checking it, and a topic with the same title won't be picked automatically again."
+		}
+	},
+	"notFoundPage": {
+		"kind": {
+			"thread": "Thread",
+			"space": "Space",
+			"item": "Item",
+			"room": "Room",
+			"box": "Box"
+		},
+		"thread": "This thread can't be found. It may have been deleted",
+		"space": "This space can't be found. It may have been deleted",
+		"item": "This item can't be found. It may have been deleted",
+		"room": "This room can't be found. It may have been deleted",
+		"box": "This box can't be found. It may have been deleted",
+		"back": {
+			"home": "Back home",
+			"bots": "Back to Bots",
+			"boxes": "Back to Boxes"
 		}
 	},
 	"sections": {
@@ -11937,7 +11952,6 @@
 		"createFailed": "Couldn't create the room",
 		"save": "Save",
 		"saveFailed": "Couldn't save",
-		"notFound": "Room not found",
 		"memberCount": "{{n}} members",
 		"members": "Members",
 		"membersAndSettings": "Members and settings",

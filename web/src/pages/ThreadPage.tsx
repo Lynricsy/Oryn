@@ -42,6 +42,7 @@ import {
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -132,6 +133,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
@@ -291,6 +293,8 @@ export function ThreadPage(): ReactNode {
 			: undefined;
 	});
 	const { pathname } = useLocation();
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
@@ -504,7 +508,6 @@ export function ThreadScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
 	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
@@ -983,11 +986,7 @@ export function ThreadScreen({
 								{(!snapshotReceived || awaitingReplay) &&
 								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
-										{known || conn !== "open" ? (
-											<Spinner size={18} />
-										) : (
-											t("thread.notFound")
-										)}
+										<Spinner size={18} />
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>

@@ -1,12 +1,12 @@
 /**
  * 单台 box `/boxes/:boxId`（M23 步骤 7.4）。页头：面包屑「Boxes / <名字>」、在机器上开线程的圆形主按钮、box 菜单
  * （启动 / 停止、改名、运行时段、删除）。主栏：APPS（`AppRow` + 行菜单）与活动流；侧栏（`expanded` 在右，其余排在
- * 主栏下方）：21 天用量与 About。box 不存在（`box_not_found`）时回到总览（分区记忆会记住路径，不能停在 404），
+ * 主栏下方）：21 天用量与 About。box 不存在时显示「找不到」页，
  * 其它错误原地显示并可重试。滚动区带 `data-testid="box-scroll"`。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
 	type Box,
 	type BoxApp,
@@ -23,7 +23,6 @@ import {
 	useUndeployBoxApp,
 	useUpdateBoxApp,
 } from "../api/box-queries";
-import { ApiError } from "../api/client";
 import { canHoverPreview } from "../components/boxes/AppPreview";
 import { AppRow } from "../components/boxes/AppRow";
 import { BoxActivityList } from "../components/boxes/BoxActivityList";
@@ -38,6 +37,7 @@ import {
 	boxStateText,
 	scheduleText,
 } from "../components/boxes/box-model";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import {
 	ChromeLead,
 	WindowControls,
@@ -460,12 +460,7 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 	const box = useBox(boxId);
 	const [dialog, setDialog] = useState<BoxDialog | null>(null);
 	const [error, setError] = useState<unknown>(null);
-	if (
-		box.isError &&
-		box.error instanceof ApiError &&
-		box.error.code === "box_not_found"
-	)
-		return <Navigate to="/boxes" replace />;
+	if (isMissing(box.error)) return <NotFoundPage kind="box" />;
 	const close = () => setDialog(null);
 	// 应用重新部署或移除时会从列表里消失：写到一半的密钥还在，用打开时的那份顶着
 	const secretsApp =

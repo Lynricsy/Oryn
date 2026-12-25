@@ -27,6 +27,7 @@ import {
 	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
@@ -86,6 +87,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import {
 	remoteSubagentEntries,
@@ -132,6 +134,8 @@ export function SubagentPage(): ReactNode {
 	const { threadId = "", subagentId = "" } = useParams();
 	const [search] = useSearchParams();
 	const file = search.get("file") ?? undefined;
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	return (
 		<SubagentScreen
 			// 换一个子 agent 就换一份虚拟列表、输入草稿与测高
@@ -160,7 +164,6 @@ function SubagentScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
 	const threadPath = useWorkThreadPath(threadId);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
 	const awaitingReplay = useThread(threadId, (s) => s.awaitingReplay);
@@ -328,11 +331,7 @@ function SubagentScreen({
 					>
 						{loading ? (
 							<div className="flex flex-1 items-center justify-center text-muted">
-								{known || conn !== "open" ? (
-									<Spinner size={18} />
-								) : (
-									t("thread.notFound")
-								)}
+								<Spinner size={18} />
 							</div>
 						) : items.length > 0 ? (
 							<Transcript
