@@ -43,7 +43,7 @@ import type {
 	ToolRenderProps,
 	ToolResultLike,
 } from "./types";
-import { isRecord, replaceTabs, stripAnsi } from "./util";
+import { isAbortedResult, isRecord, replaceTabs, stripAnsi } from "./util";
 import "./tool-render.css";
 
 /** 工具图标：键是 `registry.ts` 的注册名，同一渲染器的别名共用图标；未列出的名字用 wrench。 */
@@ -380,23 +380,29 @@ function ToolCardChrome({
 	);
 
 	const job = props.job;
-	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）也是 isError：按「已中断」显示，不当普通失败
+	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）、主人按中断停下的调用也是 isError：按「已中断」显示，不当普通失败
 	const resultDetails = props.result?.details;
-	const interrupted =
+	const crashed =
 		props.interrupted === true ||
 		(isRecord(resultDetails) && resultDetails.orynInterrupted === true);
-	const isError = props.result?.isError === true && !interrupted;
+	const interrupted = crashed || isAbortedResult(props.result);
+	const outcome = interrupted ? null : renderer.outcome?.(renderProps);
+	const isError =
+		outcome === "failed" ||
+		(props.result?.isError === true && !interrupted && outcome !== "part");
 	// 调用已返回、任务还在后台跑：头部仍是「运行中」
 	const status =
 		props.running || job?.status === "running"
 			? "run"
 			: interrupted
 				? "int"
-				: isError || job?.status === "failed"
-					? "err"
-					: props.result
-						? "ok"
-						: "pending";
+				: outcome === "part"
+					? "part"
+					: isError || job?.status === "failed"
+						? "err"
+						: props.result
+							? "ok"
+							: "pending";
 	// 先截取尾部窗口再剥离 ANSI，避免对几十 KB 的实时流式输出整串跑正则后才丢弃头部
 	const partial = useMemo(() => {
 		if (
@@ -494,7 +500,8 @@ function ToolCardChrome({
 						<renderer.Meta {...renderProps} />
 					</span>
 				)}
-				{job && (
+				{/* 有成有败时读数已写明各几个，不再加一个笼统的「后台失败」 */}
+				{job && status !== "part" && (
 					<span
 						className={`tv-job tv-job--${job.status}`}
 						title={t("toolRender.job.title", { id: job.id })}
@@ -507,7 +514,9 @@ function ToolCardChrome({
 					<span
 						className="tv-badge tv-badge--warn"
 						data-testid="tool-interrupted"
-						title={t("toolRender.interruptedHint")}
+						title={t(
+							crashed ? "toolRender.interruptedHint" : "toolRender.abortedHint",
+						)}
 					>
 						{t("toolRender.interrupted")}
 					</span>
@@ -533,9 +542,11 @@ function ToolCardChrome({
 									? "checkCircle"
 									: status === "err"
 										? "xCircle"
-										: status === "int"
-											? "minusCircle"
-											: "circle"
+										: status === "part"
+											? "alert"
+											: status === "int"
+												? "minusCircle"
+												: "circle"
 							}
 							size={14}
 						/>

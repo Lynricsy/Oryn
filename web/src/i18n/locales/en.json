@@ -122,6 +122,8 @@
 		"cache": "Cache",
 		"cost": "Cost",
 		"duration": "Duration",
+		"modelTime": "Model {{d}}",
+		"modelTimeHint": "Time the model spent generating, not counting tools",
 		"speed": "Speed"
 	},
 	"common": {
@@ -1205,6 +1207,8 @@
 			"editedFiles_other": "edited {{count}} files",
 			"failed_one": "{{count}} failed",
 			"failed_other": "{{count}} failed",
+			"agentsFailed_one": "{{count}} subagent failed",
+			"agentsFailed_other": "{{count}} subagents failed",
 			"interrupted_one": "{{count}} interrupted",
 			"interrupted_other": "{{count}} interrupted",
 			"blockers_one": "{{count}} advisor blocker",
@@ -2323,6 +2327,8 @@
 		"children": "Spawned {{n}}",
 		"empty": "No messages yet",
 		"emptyLive": "The transcript appears here once the subagent starts working.",
+		"loadFailed": "Couldn't load this subagent's transcript",
+		"retry": "Retry",
 		"unread": "Sent, not read yet",
 		"unreadFiles_one": "{{count}} attachment",
 		"unreadFiles_other": "{{count}} attachments",
@@ -5064,6 +5070,7 @@
 	"toolRender": {
 		"interrupted": "Interrupted",
 		"interruptedHint": "The agent process exited unexpectedly; this call's result was lost and it may have partly run",
+		"abortedHint": "Stopped while running; it may have partly run",
 		"sandbox": {
 			"auto": "auto",
 			"network": {
@@ -5916,6 +5923,7 @@
 				"aborted_other": "{{count}} aborted"
 			},
 			"wall": "{{d}} total",
+			"details": "Task and result of {{id}}",
 			"starting": "Starting subagents…"
 		},
 		"ask": {
