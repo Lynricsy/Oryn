@@ -360,6 +360,22 @@ describe("占位是一个整体", () => {
 		expect([box().selectionStart, box().selectionEnd]).toEqual([0, end]);
 	});
 
+	it("放大编辑和收起之后，光标仍不会停在占位中间", async () => {
+		const { start } = await withToken();
+		const toggle = (name: string) =>
+			fireEvent.click(screen.getByRole("button", { name }));
+		for (const key of [
+			"composerExpand.open",
+			"composerExpand.collapse",
+		] as const) {
+			toggle(i18n.t(key));
+			box().focus();
+			box().setSelectionRange(start + 1, start + 1);
+			fireEvent(document, new Event("selectionchange"));
+			expect(box().selectionStart).toBe(start);
+		}
+	});
+
 	it("可取消的 beforeinput 按词删除碰到占位时整块删（不发 Backspace keydown 的删除走这里）", async () => {
 		const { start, end } = await withToken();
 		box().setSelectionRange(end, end);
