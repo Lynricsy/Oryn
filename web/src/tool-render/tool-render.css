@@ -166,7 +166,8 @@
 	color: var(--tv-ghost);
 }
 
-.tv-status--int {
+.tv-status--int,
+.tv-status--part {
 	color: var(--tv-warn);
 }
 
@@ -274,6 +275,13 @@
 
 .tv-meta-warn {
 	color: var(--tv-warn);
+}
+
+/* 手机上放不下进度格又写明各几个：有失败时只留文字 */
+@media (max-width: 480px) {
+	.tv-meta:has(> .tv-meta-err) > .tv-cells-bar {
+		display: none;
+	}
 }
 
 .tv-chev {
@@ -3738,6 +3746,13 @@ button.tv-term-row:hover {
 	color: var(--tv-muted);
 }
 
+.tv-dispatch-body {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
 .tv-dispatch-space {
 	display: flex;
 	gap: 8px;
@@ -3794,8 +3809,54 @@ button.tv-term-row:hover {
 	flex: none;
 }
 
-.tv-subagent-desc {
+/* 名字之后的整块是开合按钮：描述（或当前动作）、状态标、用时、箭头 */
+.tv-subagent-toggle {
+	display: flex;
+	align-items: center;
 	flex: 1 1 160px;
+	gap: 8px;
+	min-width: 0;
+	min-height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-xs, 4px);
+	background: none;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.tv-subagent-toggle:focus-visible {
+	outline: 2px solid var(--tv-ring);
+	outline-offset: 1px;
+}
+
+.tv-subagent-time {
+	flex: none;
+	font-size: 11.5px;
+	color: var(--tv-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.tv-subagent-time:empty {
+	display: none;
+}
+
+.tv-subagent-chev {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	color: var(--tv-ghost);
+	transition: rotate 150ms var(--ease, ease);
+}
+
+.tv-subagent-toggle[aria-expanded="true"] > .tv-subagent-chev {
+	rotate: 90deg;
+}
+
+.tv-subagent-desc {
+	flex: 1;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -3819,18 +3880,9 @@ button.tv-term-row:hover {
 	font-variant-numeric: tabular-nums;
 }
 
-/* 统计读数在名字下方单独一行（宽窄都不换位）；状态标靠右 */
+/* 统计读数在名字下方单独一行（宽窄都不换位） */
 .tv-subagent-stats {
 	margin-top: -4px;
-}
-
-.tv-subagent-head > .tv-badge {
-	margin-left: auto;
-	flex: none;
-}
-
-.tv-subagent-head > .tv-badge + .tv-badge {
-	margin-left: 0;
 }
 
 /* 时长此刻未知（组件渲染为空）时整项让位，不留孤零零的间隔点 */

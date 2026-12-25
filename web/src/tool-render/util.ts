@@ -229,6 +229,30 @@ export function resultFiles(result: ToolResultLike | undefined): string[] {
 	return files;
 }
 
+/**
+ * 出错的结果其实是调用被停下（主人按了中断、插话打断了这一批）：不是命令自己失败。Core 有标记的按标记认
+ * （`__interrupted`、合成结果的 `source`），直接抛错的没有标记，按它写的正文认（`ToolAbortError` 的默认文案、
+ * `[aborted]` / `[cancelled]` 标记、还没开始就停下）。
+ */
+export function isAbortedResult(result: ToolResultLike | undefined): boolean {
+	if (result?.isError !== true) return false;
+	const d = result.details;
+	if (
+		isRecord(d) &&
+		(d.__interrupted === true ||
+			d.source === "assistant_stop_aborted" ||
+			d.source === "interrupt_skipped")
+	)
+		return true;
+	const text = resultTextOf(result).trim();
+	return (
+		text.endsWith("[aborted]") ||
+		text.startsWith("[cancelled]") ||
+		text === "Operation aborted" ||
+		text.startsWith("Tool was not executed because the run was aborted")
+	);
+}
+
 /** Joined text blocks of a tool result ("" when absent). */
 export function resultTextOf(result: ToolResultLike | undefined): string {
 	if (!result) return "";

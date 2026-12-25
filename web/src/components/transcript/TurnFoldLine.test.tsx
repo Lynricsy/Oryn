@@ -60,6 +60,7 @@ function turn(files: string[]) {
 			role: "assistant",
 			timestamp: 300_000,
 			completedAt: 360_000,
+			duration: 56,
 			content: [{ type: "text", text: "改好了" }],
 		}),
 	];
@@ -167,6 +168,12 @@ describe("整轮折叠行", () => {
 		));
 		const chip = screen.getByRole("button", { name: "回看 2" });
 		expect(foldButton().contains(chip)).toBe(false);
+	});
+
+	it("回合下方的时间写明是模型用时，不与上方的「已工作」混同", () => {
+		mount(["a.ts"]);
+		expect(foldButton().textContent).toContain("已工作");
+		expect(screen.getByText("模型用时 56ms")).toBeInTheDocument();
 	});
 
 	it("最新回复下常显「复制 / 重新生成」", () => {

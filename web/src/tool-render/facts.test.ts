@@ -204,6 +204,35 @@ describe("toolFacts", () => {
 		expect(toolFacts({ name: "computer_bash", args: {} }).tool).toBe("bash");
 	});
 
+	it("被中断停下的调用算中断，不算失败；中断之前自己失败的仍算失败", () => {
+		const status = (text: string, details?: unknown) =>
+			toolFacts({
+				name: "bash",
+				args: { command: "sleep 60" },
+				result: {
+					content: [{ type: "text", text }],
+					details,
+					isError: true,
+				},
+			}).status;
+		expect(status("[aborted]")).toBe("interrupted");
+		expect(status("第一行\n\n[aborted]")).toBe("interrupted");
+		expect(status("Operation aborted")).toBe("interrupted");
+		expect(
+			status("Tool execution was aborted: Interrupted by user", {
+				__synthetic: true,
+				source: "assistant_stop_aborted",
+			}),
+		).toBe("interrupted");
+		expect(status("make: *** [all] Error 2")).toBe("error");
+		expect(
+			status("not executed", {
+				__synthetic: true,
+				source: "assistant_stop_error",
+			}),
+		).toBe("error");
+	});
+
 	it("task：按名册数完成与未成功的子 agent，累计 token；还没有进度时按派工数", () => {
 		const f = toolFacts({
 			name: "task",
@@ -282,6 +311,7 @@ describe("summarizeToolFacts", () => {
 			running: 1,
 			background: 1,
 			failed: 1,
+			agentsFailed: 0,
 			interrupted: 1,
 			pending: 0,
 			files: ["a.ts", "b.ts", "d.ts"],

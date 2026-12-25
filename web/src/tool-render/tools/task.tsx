@@ -1,15 +1,17 @@
 /**
- * `task` — spawn subagents. 头部读数是「完成数 / 总数」进度格；展开体的输入段是派工单（共享上下文 + 每个子 agent
- * 的任务），输出段是子 agent 名册：运行中每行给阶段、完成百分比与当前动作，结束后给统计与可展开的结果预览。
+ * `task` — spawn subagents. 头部读数是进度格与「完成数 / 总数」，有失败时写明几个完成、几个失败；展开体的输出段是
+ * 子 agent 名册，一个子 agent 一行（状态、名字、当前动作或任务、用时），点开看任务说明、统计与结果。名册出来之前
+ * （参数在流式、刚启动），输入段先列派工单；之后输入段只留共享上下文，不把每个子 agent 列两遍。
  * 形状见 oryn-core `tui/src/tools/task.ts`（`TaskToolDetails`、`AgentProgress`、`SingleResult`）。
  */
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentStateLabel } from "../../components/transcript/AgentAvatar";
 import {
 	AgentStatusAvatar,
 	type AgentVisualState,
 } from "../../components/ui/AgentStatusAvatar";
+import { Icon } from "../../components/ui/icons";
 import { agentDefaultGlyph } from "../../lib/avatar-defaults";
 import { formatDuration, formatTokens } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
@@ -257,9 +259,33 @@ function rowTone(row: RosterRow): CellTone {
 	);
 }
 
+/** 名册里完成、未成功（失败 / 中止 / 合并失败）与还没结束的子 agent 各几个。 */
+export function rosterCounts(rows: readonly RosterRow[]): {
+	done: number;
+	failed: number;
+	active: number;
+} {
+	const counts = { done: 0, failed: 0, active: 0 };
+	for (const row of rows) {
+		const tone = rowTone(row);
+		if (tone === "ok") counts.done++;
+		else if (tone === "idle" || tone === "accent") counts.active++;
+		else counts.failed++;
+	}
+	return counts;
+}
+
+/** 整次派工的结局：有成有败是 `part`，一个都没成是 `failed`；全部成功、还没结束或没有名册时不判断。 */
+function outcome(props: ToolRenderProps): "part" | "failed" | null {
+	const { results, progress } = taskDetails(props);
+	const { done, failed, active } = rosterCounts(rosterOf(results, progress));
+	if (active > 0 || failed === 0) return null;
+	return done > 0 ? "part" : "failed";
+}
+
 /**
- * 右侧读数：每个子 agent 一格（完成绿、运行中强调色、排队空格、失败红）+ 完成数 / 总数；全部结束后再给总用时。
- * 运行中还没有进度帧时按参数里的任务数全记排队。
+ * 右侧读数：每个子 agent 一格（完成绿、运行中强调色、排队空格、失败红）+ 完成数 / 总数；有失败时改写成
+ * 「几个完成 · 几个失败」。全部结束后再给总用时。运行中还没有进度帧时按参数里的任务数全记排队。
  */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
@@ -275,31 +301,29 @@ function Meta(props: ToolRenderProps): ReactNode {
 	}
 	const total = tones.length;
 	if (total === 0) return null;
-	const done = tones.filter((tone) => tone === "ok").length;
-	const bad = tones.some((tone) => tone === "err");
+	const { done, failed, active } = rosterCounts(rows);
 	// 还有排队或运行中的子 agent（后台项）就不算结束
-	const finished =
-		rows.length > 0 &&
-		tones.every((tone) => tone !== "idle" && tone !== "accent");
+	const finished = rows.length > 0 && active === 0;
 	return (
 		<>
 			<ProgressCells
 				tones={tones}
 				label={t("toolRender.task.progress", { done, total })}
 			/>
-			<span
-				className={
-					finished
-						? bad
-							? "tv-meta-err"
-							: done === total
-								? "tv-meta-ok"
-								: "tv-meta-warn"
-						: undefined
-				}
-			>
-				{done}/{total}
-			</span>
+			{failed > 0 ? (
+				<>
+					{done > 0 && (
+						<span>{t("toolRender.task.sum.done", { count: done })}</span>
+					)}
+					<span className="tv-meta-err">
+						{t("toolRender.task.sum.failed", { count: failed })}
+					</span>
+				</>
+			) : (
+				<span className={finished ? "tv-meta-ok" : undefined}>
+					{done}/{total}
+				</span>
+			)}
 			{finished && totalMs != null && totalMs > 0 && (
 				<span>{formatDuration(totalMs)}</span>
 			)}
@@ -322,26 +346,49 @@ function Stats({ items }: { items: ReactNode[] }): ReactNode {
 	);
 }
 
-/** 名册的一行：头像 + id（可钻入子会话）+ 描述 + 状态标 + 统计；其下是该 agent 的详情。 */
+/** 至多这么多个子 agent 时名册各行默认展开；再多就先只列状态，免得要滚好几屏才看得全。 */
+const OPEN_ROWS = 3;
+
+/** 名册行共用的部分：派工时给它的任务，以及默认是否展开。 */
+interface RowBase {
+	task?: TaskItemView;
+	defaultOpen: boolean;
+	host?: ToolRenderHost;
+}
+
+/**
+ * 名册的一行：头像 + id（可钻入子会话）+ 描述 + 状态标 + 用时，点描述展开任务说明、统计与详情。
+ * `now` 是运行中的当前动作：收起时代替描述，一眼看到它在做什么。
+ */
 function SubagentRow({
 	id,
 	agent,
 	state,
 	description,
+	now,
 	status,
+	time,
 	stats,
+	task,
+	defaultOpen,
 	host,
 	children,
-}: {
+}: RowBase & {
 	id: string;
 	agent: string | null;
 	state: AgentVisualState;
 	description: string | null;
+	now?: string | null;
 	status: ReactNode;
+	/** 用时：收起时在行尾，展开后并进统计。 */
+	time: ReactNode;
 	stats: ReactNode[];
-	host?: ToolRenderHost;
 	children?: ReactNode;
 }): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(defaultOpen);
+	const label = description ?? (task ? taskBrief(task) : null);
+	const text = open ? label : (now ?? label);
 	const link = (
 		<AgentLink id={id} host={host}>
 			{taskIdLabel(id)}
@@ -359,13 +406,41 @@ function SubagentRow({
 						link
 					)}
 				</span>
-				{description && (
-					<span className="tv-subagent-desc">{normalizeWs(description)}</span>
-				)}
-				{status}
+				<button
+					type="button"
+					className="tv-subagent-toggle"
+					aria-expanded={open}
+					aria-label={
+						text
+							? undefined
+							: t("toolRender.task.details", { id: taskIdLabel(id) })
+					}
+					title={label ? normalizeWs(label) : undefined}
+					onClick={() => setOpen(!open)}
+				>
+					<span className="tv-subagent-desc">
+						{text ? normalizeWs(text) : null}
+					</span>
+					{status}
+					{!open && time && <span className="tv-subagent-time">{time}</span>}
+					<span className="tv-subagent-chev" aria-hidden="true">
+						<Icon name="chevronRight" size={11} />
+					</span>
+				</button>
 			</div>
-			<Stats items={stats} />
-			{children}
+			{open && (
+				<>
+					<Stats
+						items={[
+							time,
+							...stats,
+							task?.isolated && t("toolRender.task.isolated"),
+						]}
+					/>
+					{task && <TaskBody task={task} />}
+					{children}
+				</>
+			)}
 		</div>
 	);
 }
@@ -392,10 +467,9 @@ function AgentOutput({
 /** Final snapshot for one agent: status row, output preview, error/abort notes, isolation artifacts. */
 function AgentResult({
 	res,
-	host,
-}: {
+	...row
+}: RowBase & {
 	res: Record<string, unknown>;
-	host?: ToolRenderHost;
 }): ReactNode {
 	const { t } = useTranslation();
 	const outcome = outcomeOf(res);
@@ -443,15 +517,15 @@ function AgentResult({
 					)}
 				</>
 			}
+			time={durationMs != null ? formatDuration(durationMs) : null}
 			stats={[
-				durationMs != null && formatDuration(durationMs),
 				tokens
 					? t("toolRender.task.tokens", { n: formatTokens(tokens) })
 					: null,
 				requests ? t("toolRender.task.requests", { count: requests }) : null,
 				model && <ModelName model={model} />,
 			]}
-			host={host}
+			{...row}
 		>
 			{warning && <Note tone="warn">{warning}</Note>}
 			{aborted && abortReason && <Note tone="err">{abortReason}</Note>}
@@ -492,13 +566,13 @@ function AgentResult({
 function AgentProgressRow({
 	p,
 	toolCallId,
-	host,
-}: {
+	...row
+}: RowBase & {
 	p: Record<string, unknown>;
 	toolCallId?: string;
-	host?: ToolRenderHost;
 }): ReactNode {
 	const { t } = useTranslation();
+	const { host } = row;
 	const status = str(p.status) ?? "running";
 	const state = PROGRESS_VISUAL[status] ?? "running";
 	const id = str(p.id) ?? "agent";
@@ -525,17 +599,20 @@ function AgentProgressRow({
 			agent={str(p.agent)}
 			state={state}
 			description={str(p.description)}
+			now={live ? (activity?.intent ?? stage ?? activity?.tool) : null}
 			status={
 				state === "pending" || state === "failed" || state === "aborted" ? (
 					<Badge tone={state === "pending" ? undefined : "err"}>{label}</Badge>
 				) : null
 			}
-			stats={[
+			time={
 				live
 					? Elapsed && <Elapsed id={id} toolCallId={toolCallId} />
 					: durationMs
 						? formatDuration(durationMs)
-						: null,
+						: null
+			}
+			stats={[
 				live && Context && contextTokens && model && (
 					<Context tokens={contextTokens} model={model} />
 				),
@@ -545,7 +622,7 @@ function AgentProgressRow({
 					: null,
 				model && <ModelName model={model} />,
 			]}
-			host={host}
+			{...row}
 		>
 			{live && (stage || percent !== null) && (
 				<div className="tv-subagent-stage">
@@ -610,11 +687,47 @@ function Labeled({
 	);
 }
 
-/** 输入：派工单。共享上下文在最上，每个子 agent 一张（序号、头像与名字、agent 类型、隔离、任务正文、解空间）。 */
-function Input({ args, host }: ToolRenderProps): ReactNode {
+/** 一个子 agent 的任务正文（或分步）与解空间。 */
+function TaskBody({ task }: { task: TaskItemView }): ReactNode {
+	const { t } = useTranslation();
+	if (!task.task && task.steps.length === 0 && !task.solutionSpace) return null;
+	return (
+		<div className="tv-dispatch-body">
+			{task.task && <MarkdownBlock text={task.task} maxHeight={110} />}
+			{task.steps.map((step, n) => (
+				<Labeled
+					key={n}
+					label={t("toolRender.task.step", {
+						n: n + 1,
+						total: task.steps.length,
+					})}
+				>
+					<MarkdownBlock text={step} maxHeight={90} />
+				</Labeled>
+			))}
+			{task.solutionSpace && (
+				<div className="tv-dispatch-space">
+					<span className="tv-dispatch-label">
+						{t("toolRender.task.solutionSpace")}
+					</span>
+					<span>{task.solutionSpace}</span>
+				</div>
+			)}
+		</div>
+	);
+}
+
+/**
+ * 输入：共享上下文在最上；还没有名册时，下面每个子 agent 一张派工单（序号、头像与名字、agent 类型、隔离、任务）。
+ * 有名册后任务说明在名册各行里，这里不再重复。
+ */
+function Input(props: ToolRenderProps): ReactNode {
+	const { args, host } = props;
 	const { t } = useTranslation();
 	const context = str(args.context)?.trim();
-	const tasks = taskItems(args);
+	const { results, progress } = taskDetails(props);
+	const listed = results.length > 0 || progress.length > 0;
+	const tasks = listed ? [] : taskItems(args);
 	if (!context && tasks.length === 0) return null;
 	return (
 		<div className="tv-dispatch">
@@ -656,26 +769,7 @@ function Input({ args, host }: ToolRenderProps): ReactNode {
 							</Badge>
 						)}
 					</div>
-					{task.task && <MarkdownBlock text={task.task} maxHeight={110} />}
-					{task.steps.map((step, n) => (
-						<Labeled
-							key={n}
-							label={t("toolRender.task.step", {
-								n: n + 1,
-								total: task.steps.length,
-							})}
-						>
-							<MarkdownBlock text={step} maxHeight={90} />
-						</Labeled>
-					))}
-					{task.solutionSpace && (
-						<div className="tv-dispatch-space">
-							<span className="tv-dispatch-label">
-								{t("toolRender.task.solutionSpace")}
-							</span>
-							<span>{task.solutionSpace}</span>
-						</div>
-					)}
+					<TaskBody task={task} />
 				</div>
 			))}
 		</div>
@@ -749,28 +843,32 @@ function Result(props: ToolRenderProps): ReactNode {
 	// 按派工顺序（index）排：与输入段的派工单一一对应，子 agent 结束时行不跳位
 	const rows = rosterOf(results, progress);
 	if (rows.length > 0) {
+		const tasks = taskItems(props.args);
+		const defaultOpen = rows.length <= OPEN_ROWS;
 		return (
 			<>
 				{results.length > 0 && result?.isError && (
 					<ResultText result={result} maxLines={4} />
 				)}
 				<div className="tv-subagents">
-					{rows.map((row, i) =>
-						row.kind === "result" ? (
-							<AgentResult
-								key={str(row.res.id) ?? i}
-								res={row.res}
-								host={host}
-							/>
+					{rows.map((row, i) => {
+						const rec = row.kind === "result" ? row.res : row.p;
+						const base = {
+							task: tasks[num(rec.index) ?? i],
+							defaultOpen,
+							host,
+						};
+						return row.kind === "result" ? (
+							<AgentResult key={str(rec.id) ?? i} res={rec} {...base} />
 						) : (
 							<AgentProgressRow
-								key={str(row.p.id) ?? i}
-								p={row.p}
+								key={str(rec.id) ?? i}
+								p={rec}
 								toolCallId={props.toolCallId}
-								host={host}
+								{...base}
 							/>
-						),
-					)}
+						);
+					})}
 				</div>
 				<Footer results={results} totalMs={totalMs} />
 			</>
@@ -789,5 +887,6 @@ export const taskRenderer: ToolRenderer = {
 	Meta,
 	Input,
 	Result,
+	outcome,
 	livePartial: true,
 };

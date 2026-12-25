@@ -1782,8 +1782,9 @@ function TurnMeta({
 				)}
 				{turn.duration !== null && (
 					<span className={`${META_CHIP} @max-sm:hidden`}>
-						<Stat icon="timer" label={t("stat.duration")}>
-							{formatDuration(turn.duration)}
+						{/* 只是模型生成的时间；整轮用了多久（含工具）看回合顶上的「已工作」 */}
+						<Stat icon="timer" label={t("stat.modelTimeHint")}>
+							{t("stat.modelTime", { d: formatDuration(turn.duration) })}
 						</Stat>
 					</span>
 				)}
