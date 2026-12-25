@@ -1,0 +1,6 @@
+p1 typeon desktop 10 fixed busy
+p1 typeon touch 5 fixed busy
+p1 typeon desktop 5 fixed park
+p1 typeon desktop 3 fixed idle
+p1 typeon desktop 3 fixed busy enter same
+p1 typeon desktop 3 fixed idle enter same
