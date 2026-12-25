@@ -18,6 +18,9 @@ if grep -qE '^[op]1 |^u upgrade' "$PLAN"; then
   curl -sfL --retry 3 -o /tmp/old.tgz https://github.com/Lynricsy/Oryn/releases/download/v0.3.4/oryn-server_0.3.4_linux-x64.tar.gz && curl -sfL --retry 3 https://github.com/Lynricsy/Oryn/releases/download/v0.3.4/oryn-server_0.3.4_SHA256SUMS | grep 'linux-x64.tar.gz' | sed 's# .*#  /tmp/old.tgz#' | sha256sum -c || exit 1
   mkdir -p /tmp/rv/old /tmp/rv/bin-old; tar -xzf /tmp/old.tgz -C /tmp/rv/old; for b in orbd omp oryn orynd; do cp "$(find /tmp/rv/old -type f -name $b | head -1)" /tmp/rv/bin-old/; done; /tmp/rv/bin-old/orbd version; /tmp/rv/bin-old/omp --version
 fi
+if grep -qE 'entry .* (pat|hookn|hook) ' "$PLAN"; then go build -o /tmp/rv/bin/fakegithub ./cmd/fakegithub || exit 1; touch /tmp/rv/ghfake; setsid /tmp/rv/bin/fakegithub -listen 127.0.0.1:7630 >/tmp/rv/logs/ghfake.log 2>&1 < /dev/null & fi
+# 旧网页连新服务端：用旧候选的提交构建一份网页
+if grep -q 'mix:oldweb' "$PLAN" && [ ! -f /tmp/rv/oldweb/index.html ]; then OLDREF=3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96; git cat-file -e $OLDREF 2>/dev/null || git fetch -q --depth 1 origin $OLDREF; rm -rf /tmp/oldsrc; git worktree add -qf --detach /tmp/oldsrc $OLDREF && (cd /tmp/oldsrc/web && bun install --frozen-lockfile && bun run build) >/tmp/oldweb.log 2>&1 && cp -r /tmp/oldsrc/web/dist /tmp/rv/oldweb || { echo "旧网页没构建成"; tail -20 /tmp/oldweb.log; }; fi
 setsid bash /tmp/rv/kit/daemons.sh >/tmp/rv/logs/daemons.log 2>&1 < /dev/null & sleep 3
 cd /tmp/rv/kit; UP=""; fail=0; short=0
 while read -r rv s v n rest <&7; do case "$rv" in ''|\#*) continue;; esac
