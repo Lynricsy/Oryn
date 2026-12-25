@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -365,9 +365,10 @@ describe("CoordinatorStopLine：Space 协调者中止本回合", () => {
 
 	it("公开分享里没有 Space 名与原因时仍写明是协调者中止的", () => {
 		renderInTranscript(<MessageView message={stop()} live={false} />);
-		expect(screen.getByTestId("coordinator-stop").textContent).toBe(
-			"Space 协调者中止了本回合",
-		);
+		const card = screen.getByTestId("coordinator-stop");
+		expect(card).toHaveAccessibleName("Space 协调者中止了本回合");
+		// 没有原因就没有可展开的内容
+		expect(within(card).queryByRole("button")).toBeNull();
 	});
 });
 

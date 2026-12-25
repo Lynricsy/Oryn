@@ -163,10 +163,11 @@ describe("parseOrynMessage：报告的包裹", () => {
 	it("不是 `[Oryn ` 开头 → null；只有首行时正文为空", () => {
 		expect(parseOrynMessage("普通消息")).toBeNull();
 		expect(parseOrynMessage("[oryn x]")).toBeNull();
-		expect(parseOrynMessage("[Oryn something new]")).toMatchObject({
-			line: "[Oryn something new]",
-			body: "",
-		});
+		// 主人自己也可能这样打字；带系统固定标记的才算，认不出种类时按通用的系统消息显示
+		expect(parseOrynMessage("[Oryn something new]")).toBeNull();
+		expect(
+			parseOrynMessage("[Oryn something new · automatic] hello"),
+		).toMatchObject({ header: { kind: "unknown" }, body: "hello" });
 	});
 });
 
@@ -204,7 +205,7 @@ describe("describeOrynHeader：本地化", () => {
 				t,
 				"zh-CN",
 			),
-		).toBe("线程报告 · 自动");
+		).toBe("线程报告");
 		const fromSpace = describeOrynHeader(
 			msg(
 				`[Oryn message from Space "发布 M9" (${ID}) — sent by an agent, not typed by the owner]`,
@@ -243,9 +244,11 @@ describe("describeOrynHeader：本地化", () => {
 	});
 
 	it("认不出时原样显示首行", () => {
-		expect(describeOrynHeader(msg("[Oryn something new]"), t, "zh-CN")).toBe(
-			"[Oryn something new]",
+		const line = "[Oryn something new · automatic]";
+		expect(describeOrynHeader(msg(line), t, "zh-CN")).toBe(
+			describeOrynHeader({ line, header: { kind: "unknown" } }, t, "zh-CN"),
 		);
+		expect(describeOrynHeader(msg(line), t, "zh-CN")).not.toBe("");
 	});
 
 	it("英文", async () => {
@@ -264,7 +267,7 @@ describe("describeOrynHeader：本地化", () => {
 					t,
 					"en",
 				),
-			).toBe("Thread report · automatic");
+			).toBe("Thread report");
 		} finally {
 			await i18n.changeLanguage("zh-CN");
 		}

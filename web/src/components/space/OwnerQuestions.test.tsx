@@ -16,14 +16,14 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import i18n from "../../i18n";
-import { parseOrynMessage } from "../../lib/oryn-message";
 import { M9_IDS, ownerQuestions } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { InboxPage } from "../../pages/InboxPage";
 import { clearAskDrafts } from "../../state/ask-drafts";
 import { notificationsStore } from "../../state/notifications";
 import { toastsStore } from "../../state/toasts";
-import { QuestionLine } from "../transcript/QuestionLine";
+import { TranscriptContext } from "../transcript/context";
+import { MessageView } from "../transcript/MessageView";
 import { OwnerQuestions } from "./OwnerQuestions";
 
 const [choice, free] = ownerQuestions.map((q) => q.id) as [string, string];
@@ -299,11 +299,36 @@ describe("OwnerQuestions", () => {
 		).toBeTruthy();
 		expect(page.container.querySelector("a, img")).toBeNull();
 
-		const msg = parseOrynMessage(
-			`[Oryn question ${free} · automatic] answered by the owner\nnote\n${JSON.stringify({ question: "![x](https://e.com/a.png)", selected: ["[a](https://e.com)"], text: "<img src=x>" })}`,
+		const text = `[Oryn question ${free} · automatic] answered by the owner\nnote\n${JSON.stringify({ question: "![x](https://e.com/a.png)", selected: ["[a](https://e.com)"], text: "<img src=x>" })}`;
+		const { container } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<MemoryRouter>
+					<TranscriptContext.Provider
+						value={{
+							threadId: "T-questions",
+							toolResults: new Map(),
+							liveTools: {},
+							subagents: {},
+							openSubagent: () => {},
+							forkFrom: () => {},
+							rewindTo: () => {},
+							labelEntry: () => {},
+						}}
+					>
+						<MessageView
+							message={{ role: "user", content: [{ type: "text", text }] }}
+							live={false}
+						/>
+					</TranscriptContext.Provider>
+				</MemoryRouter>
+			</QueryClientProvider>,
 		);
-		if (!msg) throw new Error("没有认出提问结果");
-		const { container } = render(<QuestionLine msg={msg} />);
+		// 结果默认收成一行，点开看原问题与回答
+		fireEvent.click(
+			within(screen.getByTestId("oryn-message")).getByRole("button", {
+				expanded: false,
+			}),
+		);
 		expect(container.querySelector("a, img")).toBeNull();
 		for (const s of [
 			"![x](https://e.com/a.png)",

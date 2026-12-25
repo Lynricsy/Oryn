@@ -43,6 +43,7 @@ import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
+import { AutoCard } from "./AutoCard";
 import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
 import { MD_SIZE } from "./NoticeLine";
@@ -527,13 +528,17 @@ function IrcAgent({
 }
 
 /**
- * agent 间 IRC 协作消息：头部是「发送方 › 接收方」两枚等宽名签 + 种类 / 进度 / 广播 / 工作池徽标 + 回复引用，
- * 悬停出现复制；正文按 Markdown 渲染，过长折叠。落盘的 `irc:*` 自定义消息与 `irc_message` 实时提示共用这张卡片。
+ * agent 间 IRC 协作消息：与其它自动消息同一种卡片（`AutoCard`），来源处是「发送方 › 接收方」两枚等宽名签 + 种类 / 进度 /
+ * 广播 / 工作池徽标，右侧是回复引用与悬停出现的复制；正文按 Markdown 渲染，过长折叠。
+ * 落盘的 `irc:*` 自定义消息与 `irc_message` 实时提示共用。
  */
 export function IrcMessageCard({
 	parsed,
+	id,
 }: {
 	parsed: ParsedIrcMessage;
+	/** 记住手动开合用的键 */
+	id?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = t("transcript.irc.title");
@@ -542,92 +547,95 @@ export function IrcMessageCard({
 	const toAll = parsed.broadcast && !parsed.to;
 
 	return (
-		<section
-			data-testid="irc-message-card"
-			data-irc-kind={parsed.kind}
-			aria-label={route ? `${title} · ${route}` : title}
-			className="group/irc min-w-0 overflow-hidden rounded-lg border border-border bg-panel/60"
-		>
-			<header className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-border/70 border-b bg-inset/40 py-1.5 pr-1.5 pl-2.5">
-				<span
-					aria-hidden
-					className="mr-0.5 inline-grid size-[22px] shrink-0 place-items-center rounded-sm bg-inset text-muted"
-				>
-					<Icon name={parsed.broadcast ? "broadcast" : "chats"} size={13} />
-				</span>
-				{parsed.from || parsed.to || toAll ? (
-					<span className="flex min-w-0 items-center gap-1">
-						{parsed.from && <IrcAgent name={parsed.from} side="from" />}
-						{parsed.from && (parsed.to || toAll) && (
-							<Icon
-								name="chevronRight"
-								size={11}
-								weight="bold"
-								aria-hidden
-								className="shrink-0 text-faint"
-							/>
+		<div data-irc-kind={parsed.kind} className="group/irc min-w-0">
+			<AutoCard
+				id={id}
+				testId="irc-message-card"
+				kind="irc"
+				icon={parsed.broadcast ? "broadcast" : "chats"}
+				label={route ? `${title} · ${route}` : title}
+				source={
+					<span className="flex min-w-0 flex-wrap items-center gap-1">
+						{parsed.from || parsed.to || toAll ? (
+							<>
+								{parsed.from && <IrcAgent name={parsed.from} side="from" />}
+								{parsed.from && (parsed.to || toAll) && (
+									<Icon
+										name="chevronRight"
+										size={11}
+										weight="bold"
+										aria-hidden
+										className="shrink-0 text-faint"
+									/>
+								)}
+								{parsed.to && <IrcAgent name={parsed.to} side="to" />}
+							</>
+						) : (
+							<span className="font-medium text-[13px] text-fg">{title}</span>
 						)}
-						{parsed.to && <IrcAgent name={parsed.to} side="to" />}
-						{toAll && (
+						<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
+						{parsed.broadcast && (
 							<Badge tone="accent" icon="broadcast">
 								{t("transcript.irc.broadcast")}
 							</Badge>
 						)}
+						{parsed.progress && (
+							<Badge tone="frost" icon="hourglass">
+								{t("transcript.irc.progress")}
+							</Badge>
+						)}
+						{parsed.pool && (
+							<Badge icon="stack" title={parsed.mode}>
+								{parsed.pool}
+							</Badge>
+						)}
 					</span>
-				) : (
-					<span className="font-medium text-[12.5px] text-fg">{title}</span>
-				)}
-				<span className="flex min-w-0 flex-wrap items-center gap-1">
-					<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
-					{parsed.broadcast && !toAll && (
-						<Badge tone="accent" icon="broadcast">
-							{t("transcript.irc.broadcast")}
-						</Badge>
-					)}
-					{parsed.progress && (
-						<Badge tone="frost" icon="hourglass">
-							{t("transcript.irc.progress")}
-						</Badge>
-					)}
-					{parsed.pool && (
-						<Badge icon="stack" title={parsed.mode}>
-							{parsed.pool}
-						</Badge>
-					)}
-				</span>
-				<span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
-					{parsed.replyTo && (
-						<span
-							title={t("transcript.irc.replyTo", { id: parsed.replyTo })}
-							className="inline-flex max-w-40 items-center gap-0.5 font-mono text-2xs text-faint"
-						>
-							<Icon name="undo" size={11} aria-hidden className="shrink-0" />
-							<span className="truncate">{`#${parsed.replyTo}`}</span>
-						</span>
-					)}
-					{parsed.body && (
-						<span className="opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/irc:opacity-100 pointer-coarse:opacity-100">
-							<CopyButton
-								text={parsed.body}
-								ariaLabel={t("transcript.irc.copy")}
-								testId="irc-copy"
-							/>
-						</span>
-					)}
-				</span>
-			</header>
-			{parsed.body && (
-				<Foldable
-					lines={parsed.body.split("\n").length}
-					testId="irc-body"
-					toggleClassName="px-2 pb-1.5"
-				>
-					<div className={`px-3.5 py-2.5 text-fg ${MD_SIZE}`}>
-						<Markdown text={parsed.body} />
-					</div>
-				</Foldable>
-			)}
-		</section>
+				}
+				summary={parsed.body?.trim().split("\n")[0]}
+				defaultOpen
+				trailing={
+					(parsed.replyTo || parsed.body) && (
+						<>
+							{parsed.replyTo && (
+								<span
+									title={t("transcript.irc.replyTo", { id: parsed.replyTo })}
+									className="inline-flex max-w-40 items-center gap-0.5 font-mono text-2xs text-faint"
+								>
+									<Icon
+										name="undo"
+										size={11}
+										aria-hidden
+										className="shrink-0"
+									/>
+									<span className="truncate">{`#${parsed.replyTo}`}</span>
+								</span>
+							)}
+							{parsed.body && (
+								<span className="opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/irc:opacity-100 pointer-coarse:opacity-100">
+									<CopyButton
+										text={parsed.body}
+										ariaLabel={t("transcript.irc.copy")}
+										testId="irc-copy"
+									/>
+								</span>
+							)}
+						</>
+					)
+				}
+			>
+				{parsed.body ? (
+					<Foldable
+						lines={parsed.body.split("\n").length}
+						testId="irc-body"
+						toggleClassName="-ml-1.5 pt-1"
+					>
+						<div className={`text-fg ${MD_SIZE}`}>
+							<Markdown text={parsed.body} />
+						</div>
+					</Foldable>
+				) : null}
+			</AutoCard>
+		</div>
 	);
 }
 
@@ -701,7 +709,7 @@ function CrashContinue({
 	const [error, setError] = useState<unknown>(null);
 	if (!trailing || busy || sent) return null;
 	return (
-		<div className="mt-1.5 ml-[26px] flex min-w-0 flex-wrap items-center gap-2">
+		<div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
 			<Button
 				size="sm"
 				icon="play"
@@ -735,8 +743,8 @@ function CrashContinue({
 }
 
 /**
- * agent 进程在回合中途意外退出：警示色的系统提示行（同 NoticeLine 的 warning），被中断的工具名、可展开的
- * stderr 尾部；提示是分支末尾且线程不在工作时给「继续」（分享页没有）。
+ * agent 进程在回合中途意外退出：警示色的自动消息卡，正文是被中断的工具名与可展开的 stderr 尾部；
+ * 提示是分支末尾且线程不在工作时，卡片下面给「继续」（收起时也在；分享页没有）。
  */
 export function AgentCrashCard({
 	parsed,
@@ -754,133 +762,129 @@ export function AgentCrashCard({
 			: t("transcript.agentCrash.title", { code: parsed.exitCode });
 	const tools = parsed.interruptedTools.filter((it) => it.toolName);
 	return (
-		<section
-			data-testid="agent-crash-card"
-			aria-label={title}
-			className="min-w-0 py-0.5"
-		>
-			<div className="flex min-h-6 min-w-0 items-start gap-2 text-xs">
-				<span
-					aria-hidden
-					className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-warn/15 text-warn-ink"
-				>
-					<Icon name="alert" size={11} weight="bold" />
-				</span>
-				<span className="min-w-0 flex-1 font-medium text-warn-ink leading-6">
-					{title}
-				</span>
-				{parsed.stderrTail && (
-					<button
-						type="button"
-						aria-expanded={stderrOpen}
-						onClick={() => setStderrOpen((v) => !v)}
-						className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
-					>
-						<span>{t("transcript.agentCrash.stderr")}</span>
-						<Icon
-							name="chevronRight"
-							size={11}
-							aria-hidden
-							className={`text-faint transition-transform duration-150 ${stderrOpen ? "rotate-90" : ""}`}
-						/>
-					</button>
-				)}
-			</div>
-			{tools.length > 0 && (
-				<div
-					data-testid="agent-crash-tools"
-					className="ml-[26px] flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted"
-				>
-					<span>{t("transcript.agentCrash.tools")}</span>
-					{tools.map((it) => (
-						<code
-							key={it.toolCallId}
-							className="rounded-sm bg-inset px-1.5 font-mono text-fg"
-						>
-							{it.toolName}
-						</code>
-					))}
-				</div>
-			)}
-			{stderrOpen && parsed.stderrTail && (
-				<Foldable
-					lines={parsed.stderrTail.split("\n").length}
-					testId="agent-crash-stderr"
-					className="focus-inset mt-1 ml-[26px] overflow-hidden rounded-md border border-warn/40 bg-inset"
-				>
-					<pre className="m-0 overflow-x-auto whitespace-pre px-3 py-2.5 font-mono text-fg text-xs leading-relaxed">
-						{parsed.stderrTail}
-					</pre>
-				</Foldable>
-			)}
+		<div className="min-w-0">
+			<AutoCard
+				id={entryId}
+				testId="agent-crash-card"
+				kind="crash"
+				icon="alert"
+				tone="warn"
+				label={title}
+				summary={tools.map((it) => it.toolName).join(" · ")}
+				defaultOpen
+			>
+				{tools.length > 0 || parsed.stderrTail ? (
+					<>
+						{tools.length > 0 && (
+							<div
+								data-testid="agent-crash-tools"
+								className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted text-xs"
+							>
+								<span>{t("transcript.agentCrash.tools")}</span>
+								{tools.map((it) => (
+									<code
+										key={it.toolCallId}
+										className="rounded-sm bg-inset px-1.5 font-mono text-fg"
+									>
+										{it.toolName}
+									</code>
+								))}
+							</div>
+						)}
+						{parsed.stderrTail && (
+							<button
+								type="button"
+								aria-expanded={stderrOpen}
+								onClick={() => setStderrOpen((v) => !v)}
+								className="-ml-1.5 inline-flex h-6 shrink-0 items-center gap-1 self-start rounded-sm px-1.5 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg pointer-coarse:h-11"
+							>
+								<span>{t("transcript.agentCrash.stderr")}</span>
+								<Icon
+									name="chevronRight"
+									size={11}
+									aria-hidden
+									className={`text-faint transition-transform duration-150 ${stderrOpen ? "rotate-90" : ""}`}
+								/>
+							</button>
+						)}
+						{stderrOpen && parsed.stderrTail && (
+							<Foldable
+								lines={parsed.stderrTail.split("\n").length}
+								testId="agent-crash-stderr"
+								className="focus-inset overflow-hidden rounded-md border border-warn/40 bg-inset"
+							>
+								<pre className="m-0 overflow-x-auto whitespace-pre px-3 py-2.5 font-mono text-fg text-xs leading-relaxed">
+									{parsed.stderrTail}
+								</pre>
+							</Foldable>
+						)}
+					</>
+				) : null}
+			</AutoCard>
 			{ctx && !ctx.readOnly && entryId && (
 				<CrashContinue threadId={ctx.threadId} entryId={entryId} />
 			)}
-		</section>
+		</div>
 	);
 }
 
 // ─── CoordinatorStopLine ──────────────────────────────────────────────────────
 
-/** Space 协调者中止了本回合：一行系统记录加原因。原因出自 agent，只按纯文本显示。 */
+/** Space 协调者中止了本回合，带原因。原因出自 agent，只按纯文本显示。 */
 export function CoordinatorStopLine({
 	parsed,
+	entryId,
 }: {
 	parsed: ParsedCoordinatorStop;
+	entryId?: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const title = parsed.space
-		? t("transcript.coordinatorStop.title", { space: parsed.space })
-		: t("transcript.coordinatorStop.titleUnknown");
 	return (
-		<section
-			data-testid="coordinator-stop"
-			aria-label={title}
-			className="flex min-w-0 items-start gap-2 py-0.5 text-xs"
+		<AutoCard
+			id={entryId}
+			testId="coordinator-stop"
+			kind="stop"
+			icon="stop"
+			tone="warn"
+			label={
+				parsed.space
+					? t("transcript.coordinatorStop.title", { space: parsed.space })
+					: t("transcript.coordinatorStop.titleUnknown")
+			}
+			summary={parsed.reason}
+			defaultOpen
 		>
-			<span
-				aria-hidden
-				className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-warn/15 text-warn-ink"
-			>
-				<Icon name="stop" size={11} weight="bold" />
-			</span>
-			<div className="min-w-0 flex-1 leading-6">
-				<div className="font-medium text-warn-ink">{title}</div>
-				{parsed.reason && (
-					<div className="break-words text-muted">
-						{t("transcript.coordinatorStop.reason", { reason: parsed.reason })}
-					</div>
-				)}
-			</div>
-		</section>
+			{parsed.reason ? (
+				<div className="break-words text-muted text-xs">
+					{t("transcript.coordinatorStop.reason", { reason: parsed.reason })}
+				</div>
+			) : null}
+		</AutoCard>
 	);
 }
 
 // ─── EnvironmentRenewedLine ───────────────────────────────────────────────────
 
 /** 换到了新环境：从这里往后，以前的文件不一定还在。 */
-export function EnvironmentRenewedLine(): ReactNode {
+export function EnvironmentRenewedLine({
+	entryId,
+}: {
+	entryId?: string;
+}): ReactNode {
 	const { t } = useTranslation();
-	const title = t("transcript.environmentRenewed.title");
+	const body = t("transcript.environmentRenewed.body");
 	return (
-		<section
-			data-testid="environment-renewed"
-			aria-label={title}
-			className="flex min-w-0 items-start gap-2 py-0.5 text-xs"
+		<AutoCard
+			id={entryId}
+			testId="environment-renewed"
+			kind="notice"
+			icon="box"
+			label={t("transcript.environmentRenewed.title")}
+			summary={body}
+			defaultOpen
 		>
-			<span
-				aria-hidden
-				className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-accent/12 text-accent-ink"
-			>
-				<Icon name="box" size={11} weight="bold" />
-			</span>
-			<div className="min-w-0 flex-1 leading-6">
-				<div className="font-medium">{title}</div>
-				<div className="break-words text-muted">
-					{t("transcript.environmentRenewed.body")}
-				</div>
-			</div>
-		</section>
+			<div className="break-words text-muted text-xs">{body}</div>
+		</AutoCard>
 	);
 }
 
@@ -899,10 +903,10 @@ export function renderKnownCustomMessage(
 	if (crash) return <AgentCrashCard parsed={crash} entryId={entryId} />;
 
 	const stop = parseCoordinatorStop(message);
-	if (stop) return <CoordinatorStopLine parsed={stop} />;
+	if (stop) return <CoordinatorStopLine parsed={stop} entryId={entryId} />;
 
 	if (message.customType === ENVIRONMENT_RENEWED_MESSAGE_TYPE)
-		return <EnvironmentRenewedLine />;
+		return <EnvironmentRenewedLine entryId={entryId} />;
 
 	const advisor = parseAdvisorMessage(message);
 	if (advisor) return <AdvisorCard parsed={advisor} />;
@@ -914,7 +918,7 @@ export function renderKnownCustomMessage(
 	if (skill) return <SkillPromptCard parsed={skill} images={images} />;
 
 	const irc = parseIrcCustomMessage(message);
-	if (irc) return <IrcMessageCard parsed={irc} />;
+	if (irc) return <IrcMessageCard parsed={irc} id={entryId} />;
 
 	const tan = parseTanDispatch(message);
 	if (tan) return <TanDispatchRow parsed={tan} />;
