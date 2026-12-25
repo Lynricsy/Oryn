@@ -270,7 +270,10 @@ export function InboxPage(): ReactNode {
 						<li key={q.id}>
 							{/* 整行打开 Space：链接铺满整行，问题里的链接浮在它上面 */}
 							<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
-								<div className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10">
+								<div
+									id={`question-${q.id}`}
+									className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
+								>
 									{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
 									<Markdown
 										text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")}
@@ -278,6 +281,8 @@ export function InboxPage(): ReactNode {
 								</div>
 								<Link
 									to={`/space/${q.spaceId}`}
+									aria-labelledby={`question-${q.id} question-space-${q.id}`}
+									id={`question-space-${q.id}`}
 									className="truncate text-faint text-xs after:absolute after:inset-0"
 								>
 									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name ??
