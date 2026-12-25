@@ -12423,6 +12423,7 @@
 			"unreachable": "The environment can't be reached right now. Saving continues when it reconnects.",
 			"outdated": "This environment's image is too old to save unpushed code. Saving starts after you replace the environment.",
 			"disk_full": "The Oryn server is almost out of disk space. Saving continues once there is room.",
+			"quota": "Saved content has reached a tenth of the Oryn server's data disk. Saving continues once you delete threads or saved code you no longer need.",
 			"failed": "Saving failed and is being retried."
 		},
 		"view": "View",
