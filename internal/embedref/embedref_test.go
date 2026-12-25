@@ -144,6 +144,8 @@ func TestSnapshotTargetsOfRecordings(t *testing.T) {
 		{"failed stop", result("desktop_record", "true", rec), nil},
 		{"xdev dispatch", result("write", "false", `{"xdev":{"tool":"desktop_record","inner":`+rec+`}}`), []string{"/home/user/recordings/a.mp4"}},
 		{"bash tool command", result("bash", "false", `{"toolCommands":[{"tool":"read","inner":{"path":"/etc/b.mp4"}},{"tool":"desktop_record","inner":`+rec+`}]}`), []string{"/home/user/recordings/a.mp4"}},
+		{"recording inside a failed script", result("bash", "true", `{"toolCommands":[{"tool":"grep","exitCode":0,"inner":{"path":["a","b"]}},{"tool":"desktop_record","exitCode":0,"inner":`+rec+`}]}`), []string{"/home/user/recordings/a.mp4"}},
+		{"failed stop inside a script", result("bash", "false", `{"toolCommands":[{"tool":"desktop_record","exitCode":1,"inner":`+rec+`}]}`), nil},
 		{"other tool with a path", result("read", "false", `{"path":"/x/a.mp4","note":"desktop_record"}`), nil},
 		{"assistant text", `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"![a](a.png)"}]}}`, []string{"a.png"}},
 	}

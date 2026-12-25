@@ -1601,7 +1601,14 @@ export const ToolCard = memo(function ToolCard({
 		[toolName, toolArgs, mergedResult],
 	);
 	// 录好的录屏是回复的一部分：直接放录像卡片，不套工具卡
-	if (work?.kind === "recording") return <work.Result {...work} host={host} />;
+	const recordings =
+		work?.kind === "recording"
+			? work.recordings.map(({ Result, ...props }, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 结果定稿后脚本里的命令不增减、不换位
+					<Result key={i} {...props} host={host} />
+				))
+			: null;
+	if (work?.kind === "recording" && !work.script) return recordings;
 	const cardView: ToolViewProps = {
 		rootRef: setRootRef,
 		name: toolName,
@@ -1617,7 +1624,7 @@ export const ToolCard = memo(function ToolCard({
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
 		// 生成的图片是成果，回合结束后也直接显示
-		defaultOpen: active || expand.expanded || work !== null,
+		defaultOpen: active || expand.expanded || work?.kind === "image",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -1626,7 +1633,7 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card =
+	const toolCard =
 		!ctx.subSession && asyncFrameOf(result?.details) ? (
 			<BackgroundToolView
 				threadId={ctx.threadId}
@@ -1637,6 +1644,15 @@ export const ToolCard = memo(function ToolCard({
 		) : (
 			<ToolView {...cardView} />
 		);
+	// 脚本里录的屏：脚本仍是收起的工具卡，录像卡片跟在后面
+	const card = recordings ? (
+		<>
+			{toolCard}
+			{recordings}
+		</>
+	) : (
+		toolCard
+	);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;

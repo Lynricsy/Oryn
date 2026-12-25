@@ -33,7 +33,7 @@ import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { useTranscriptContext } from "./context";
 import { toolResultLike } from "./MessageView";
-import { isMediaWork } from "./media-work";
+import { mediaWorkOf } from "./media-work";
 import type { TurnFold } from "./turn-fold";
 
 /** 插槽拿到的这一轮数据。 */
@@ -210,7 +210,7 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 			fold.live
 				? []
 				: inputs.flatMap((c) =>
-						isMediaWork(c.name, c.args, c.result)
+						mediaWorkOf(c.name, c.args, c.result)?.kind === "image"
 							? []
 							: resultImagesOf(c.result),
 					),

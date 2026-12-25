@@ -157,7 +157,8 @@ func SnapshotTargets(line []byte) []string {
 }
 
 // recordingTargets 取成功的录屏结果里的录像路径：直接调用时在 details 里，经 `write xd://…` 派发时在 details.xdev.inner，
-// 经 bash 工具命令调用时在 details.toolCommands[].inner（Web 的解包见 tool-render/tools/xdev.ts）。
+// 经 bash 工具命令调用时在 details.toolCommands[].inner。脚本里的命令各看自己的退出码，与脚本整体成败无关
+// （Web 的同一判断在 components/transcript/media-work.ts）。
 func recordingTargets(line []byte) []string {
 	if !bytes.Contains(line, []byte(`"`+recordTool+`"`)) || !bytes.Contains(line, []byte(`"toolResult"`)) {
 		return nil
@@ -166,8 +167,10 @@ func recordingTargets(line []byte) []string {
 		Path string `json:"path"`
 	}
 	type dispatch struct {
-		Tool  string    `json:"tool"`
-		Inner recording `json:"inner"`
+		Tool     string `json:"tool"`
+		ExitCode int    `json:"exitCode"`
+		// 别的工具的 details 形状各异，只解析录屏的
+		Inner json.RawMessage `json:"inner"`
 	}
 	var m struct {
 		Type    string `json:"type"`
@@ -182,20 +185,22 @@ func recordingTargets(line []byte) []string {
 			} `json:"details"`
 		} `json:"message"`
 	}
-	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message.Role != "toolResult" || m.Message.IsError {
+	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message.Role != "toolResult" {
 		return nil
 	}
 	d := m.Message.Details
-	if m.Message.ToolName == recordTool {
-		if d.Path == "" {
-			return nil
+	calls := d.ToolCommands
+	if !m.Message.IsError {
+		if m.Message.ToolName == recordTool && d.Path != "" {
+			return []string{d.Path}
 		}
-		return []string{d.Path}
+		calls = append(calls, d.Xdev)
 	}
 	var out []string
-	for _, c := range append(d.ToolCommands, d.Xdev) {
-		if c.Tool == recordTool && c.Inner.Path != "" {
-			out = append(out, c.Inner.Path)
+	for _, c := range calls {
+		var rec recording
+		if c.Tool == recordTool && c.ExitCode == 0 && json.Unmarshal(c.Inner, &rec) == nil && rec.Path != "" {
+			out = append(out, rec.Path)
 		}
 	}
 	return out
