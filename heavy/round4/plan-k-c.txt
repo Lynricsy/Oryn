@@ -1,0 +1,2 @@
+m1 stopkey desktop 1 cli btn FAKE=dup
+m1 stopkey desktop 1 cli esc FAKE=lose
