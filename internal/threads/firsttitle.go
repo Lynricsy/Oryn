@@ -41,6 +41,15 @@ func PublicTitle(th db.Thread) string {
 	return th.Title
 }
 
+// PublicTitle 读线程此刻的公开标题（实时分享用）；读不到时按没有标题处理。
+func (s *Service) PublicTitle(ctx context.Context, threadID string) string {
+	row, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		return ""
+	}
+	return PublicTitle(row)
+}
+
 // standInTitle 从一条消息取要写进库的顶替标题（带 store.StandInMark）：正文开头；没有正文时用附件名或「图片」。都没有时为空。
 func (s *Service) standInTitle(ctx context.Context, text string, images int, attachments []string) string {
 	title := s.standInText(ctx, text, images, attachments)
