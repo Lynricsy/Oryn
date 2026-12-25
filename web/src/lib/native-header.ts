@@ -145,6 +145,19 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	tray: "tray",
 	gauge: "speedometer",
 	laptop: "laptopcomputer",
+	user: "person",
+	palette: "paintpalette",
+	keyboard: "keyboard",
+	browser: "macwindow",
+	coin: "dollarsign.circle",
+	robot: "face.smiling",
+	gatekeeper: "hand.raised",
+	plugs: "powerplug",
+	sliders: "slider.horizontal.3",
+	github: "chevron.left.forwardslash.chevron.right",
+	lock: "lock",
+	shield: "shield",
+	wrench: "wrench.and.screwdriver",
 };
 
 /** 侧栏钮与视图钮的 SF Symbol。 */
