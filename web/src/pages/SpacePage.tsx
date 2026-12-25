@@ -30,8 +30,8 @@ import {
 	useUpdateSpace,
 } from "../api/space-queries";
 import {
-	useChromeSides,
 	ChromeTail,
+	useChromeSides,
 } from "../components/layout/WindowControls";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";

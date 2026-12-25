@@ -16,12 +16,20 @@ import {
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useSettingsNavInSidebar } from "../components/layout/MorePane";
+import {
+	NativePageHeader,
+	PageTop,
+	useNativePage,
+	usePageTopInset,
+} from "../components/layout/PageHeader";
 import { revealCurrentRow } from "../components/layout/pane-parts";
 import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
 import { Sheet } from "../components/ui/data";
+import { Icon } from "../components/ui/icons";
 import { IconButton } from "../components/ui/primitives";
 import { Skeleton } from "../components/ui/QueryState";
 import { host } from "../lib/host";
+import { SF_ICON } from "../lib/native-header";
 import { movedRowPath } from "../lib/settings-index";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
@@ -31,9 +39,12 @@ import AppearanceSettings from "./settings/AppearanceSettings";
 import DesktopSettings from "./settings/DesktopSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
 import {
+	SETTINGS_GROUPS,
 	SETTINGS_SECTIONS,
 	type SettingsSection,
+	settingsEntry,
 	settingsTabAt,
+	visibleEntries,
 } from "./settings/registry";
 import { SettingsHead } from "./settings/SettingsHead";
 import { SettingsNav } from "./settings/SettingsNav";
@@ -86,6 +97,9 @@ export function SettingsPage({
 	const navInSidebar = useSettingsNavInSidebar();
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
+	const nativePage = useNativePage();
+	const topInset = usePageTopInset();
+	const visible = visibleEntries(host.desktop !== null);
 	const sidebarToggle = useSidebarToggleShown();
 	const contentRef = useRef<HTMLDivElement>(null);
 	useRowAnchor(contentRef);
@@ -119,40 +133,77 @@ export function SettingsPage({
 	// 单个 Bot 的详情与导入页有自己的标题和返回
 	const ownHead =
 		section === "bots" && location.pathname !== `/settings/bots${tab}`;
+	const icon = section ? settingsEntry(section).icon : "settings";
 	return (
 		<Sheet
 			inset={bp === "expanded"}
-			className="settings-body flex h-full min-h-0 flex-col"
+			className="settings-body relative flex h-full min-h-0 flex-col"
 		>
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{compact && section ? (
-					<>
-						<IconButton
-							icon="back"
-							label={t(ownHead ? "bots.backToList" : "settings.back")}
-							onClick={() => navigate(ownHead ? "/settings/bots" : "/settings")}
-						/>
-						<span aria-hidden className="truncate font-semibold text-sm">
-							{t("nav.settings")}
-						</span>
-					</>
-				) : (
-					sidebarToggle && (
-						<IconButton
-							icon={bp === "expanded" ? "sidebar" : "menu"}
-							label={t("nav.sidebar")}
-							data-sidebar-toggle=""
-							onClick={() => uiStore.getState().toggleSidebar()}
-						/>
-					)
-				)}
-				<span className="min-w-0 flex-1" />
-				<ChromeTail />
-			</header>
+			{nativePage ? (
+				<NativePageHeader
+					nav={{
+						id: `settings:${section ?? "index"}`,
+						title:
+							section && !ownHead
+								? t(`settings.${section}`)
+								: t("nav.settings"),
+						glyph: (
+							<Icon name={icon} aria-hidden className="shrink-0 text-muted" />
+						),
+						nativeIcon: { symbol: SF_ICON[icon] ?? "gearshape" },
+						back: ownHead ? "/settings/bots" : section && "/settings",
+						// 分组目录：不回设置首页也能换到别的分区
+						menu: [
+							SETTINGS_GROUPS.map((g) => ({
+								key: g,
+								icon: visible.find((e) => e.group === g)?.icon,
+								label: t(`settings.groups.${g}`),
+								children: visible
+									.filter((e) => e.group === g)
+									.map((e) => ({
+										key: e.id,
+										icon: e.icon,
+										label: t(`settings.${e.id}`),
+										checked: e.id === section,
+										onSelect: () => navigate(`/settings/${e.id}`),
+									})),
+							})),
+						],
+					}}
+				/>
+			) : (
+				<header
+					data-window-drag=""
+					className="flex h-12 shrink-0 items-center gap-2 px-3"
+				>
+					<ChromeLead show={chromeLeft} />
+					{compact && section ? (
+						<>
+							<IconButton
+								icon="back"
+								label={t(ownHead ? "bots.backToList" : "settings.back")}
+								onClick={() =>
+									navigate(ownHead ? "/settings/bots" : "/settings")
+								}
+							/>
+							<span aria-hidden className="truncate font-semibold text-sm">
+								{t("nav.settings")}
+							</span>
+						</>
+					) : (
+						sidebarToggle && (
+							<IconButton
+								icon={bp === "expanded" ? "sidebar" : "menu"}
+								label={t("nav.sidebar")}
+								data-sidebar-toggle=""
+								onClick={() => uiStore.getState().toggleSidebar()}
+							/>
+						)
+					)}
+					<span className="min-w-0 flex-1" />
+					<ChromeTail />
+				</header>
+			)}
 			<div className="flex min-h-0 flex-1">
 				{!compact && !navInSidebar && (
 					<div
@@ -166,19 +217,21 @@ export function SettingsPage({
 				<div
 					key={location.pathname + tab}
 					className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-safe sm:px-6"
+					style={{ scrollPaddingTop: topInset || undefined }}
 				>
+					<PageTop />
 					<div
 						ref={contentRef}
 						className="mx-auto flex max-w-3xl flex-col gap-7 pb-10"
 					>
-						{/* 每屏恰好一个 h1，都在内容里 */}
-						{!section && (
+						{/* 每屏恰好一个 h1：平时都在内容里，iOS 悬浮页头里已有标题时内容不再重复 */}
+						{!section && !nativePage && (
 							<h1 className="px-1.5 font-semibold text-2xl">
 								{t("nav.settings")}
 							</h1>
 						)}
 						{section && !ownHead && (
-							<SettingsHead section={section} tab={tab} />
+							<SettingsHead section={section} tab={tab} titled={!nativePage} />
 						)}
 						<Suspense fallback={<Skeleton count={4} />}>
 							{View ? <View tab={tab} /> : <SettingsNav variant="index" />}

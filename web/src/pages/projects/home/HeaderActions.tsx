@@ -2,12 +2,18 @@
  * 项目页头的动作按钮（M24）：复制项目链接、复制克隆命令、项目设置（纯图标）与新建线程（图标加文字）。
  * 每个组件都只接收 `project`。复制成功时图标换成 ✓，1.2 秒后复原；失败时弹错误提示并附上原文。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { type NavigateFunction, useNavigate } from "react-router";
 import type { Project } from "../../../api/client";
+import type { HeaderTool } from "../../../components/thread/CompactHeader";
 import type { IconName } from "../../../components/ui/icons";
-import { Button, IconButton } from "../../../components/ui/primitives";
+import {
+	Button,
+	IconButton,
+	type MenuItem,
+} from "../../../components/ui/primitives";
 import { copyToClipboard } from "../../../lib/clipboard";
 import { shellArg } from "../../../lib/shell-quote";
 import { showToast } from "../../../state/toasts";
@@ -48,6 +54,82 @@ export function CopyIconButton({
 	);
 }
 
+const projectLink = (project: Project) =>
+	`${location.origin}/projects/${project.id}`;
+
+/** 克隆命令与它的说明；没有仓库的项目为 null。 */
+function cloneCommand(
+	project: Project,
+	t: TFunction,
+): { label: string; text: string } | null {
+	if (project.hosted)
+		return {
+			label: t("projectShell.copyOrynClone"),
+			text: `oryn clone ${shellArg(project.name)}`,
+		};
+	if (!project.repoUrl) return null;
+	return {
+		label: t("projectShell.copyClone"),
+		text: `git clone ${project.repoUrl}`,
+	};
+}
+
+/** 把项目交给首屏后跳到 `/`。 */
+function startThread(project: Project, navigate: NavigateFunction): void {
+	uiStore.getState().seedHome({ text: "", projectId: project.id });
+	navigate("/");
+}
+
+/** iOS 悬浮页头的「新建线程」钮；已归档的项目没有。 */
+export function useNewThreadTool(project: Project): HeaderTool[] {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	if (project.archivedAt) return [];
+	return [
+		{
+			id: "new-thread",
+			icon: "plus",
+			label: t("sidebar.newThread"),
+			onSelect: () => startThread(project, navigate),
+		},
+	];
+}
+
+/** iOS 悬浮页头的标题菜单：项目主页页头里的复制与设置。 */
+export function useProjectMenu(project: Project): MenuItem[] {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const copy = (
+		key: string,
+		icon: IconName,
+		label: string,
+		text: string,
+	): MenuItem => ({
+		key,
+		icon,
+		label,
+		native: { copy: text },
+		onSelect: async () => {
+			if (!(await copyToClipboard(text)))
+				showToast({
+					text: t("projectShell.copyFailed", { text }),
+					tone: "err",
+				});
+		},
+	});
+	const clone = cloneCommand(project, t);
+	return [
+		copy("link", "link", t("projectShell.copyLink"), projectLink(project)),
+		...(clone ? [copy("clone", "clone", clone.label, clone.text)] : []),
+		{
+			key: "settings",
+			icon: "settings",
+			label: t("projectShell.settings"),
+			onSelect: () => navigate(`/projects/${project.id}/settings`),
+		},
+	];
+}
+
 /** 复制项目主页的完整链接。 */
 export function CopyLinkButton({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
@@ -55,7 +137,7 @@ export function CopyLinkButton({ project }: { project: Project }): ReactNode {
 		<CopyIconButton
 			icon="link"
 			label={t("projectShell.copyLink")}
-			text={`${location.origin}/projects/${project.id}`}
+			text={projectLink(project)}
 		/>
 	);
 }
@@ -66,22 +148,8 @@ export function CopyLinkButton({ project }: { project: Project }): ReactNode {
  */
 export function CloneButton({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
-	if (project.hosted)
-		return (
-			<CopyIconButton
-				icon="clone"
-				label={t("projectShell.copyOrynClone")}
-				text={`oryn clone ${shellArg(project.name)}`}
-			/>
-		);
-	if (!project.repoUrl) return null;
-	return (
-		<CopyIconButton
-			icon="clone"
-			label={t("projectShell.copyClone")}
-			text={`git clone ${project.repoUrl}`}
-		/>
-	);
+	const clone = cloneCommand(project, t);
+	return clone && <CopyIconButton icon="clone" {...clone} />;
 }
 
 /** 进项目设置：宽屏落到「概览」分组，窄屏是分组列表。 */
@@ -117,10 +185,7 @@ export function NewThreadButton({
 			size="sm"
 			icon="plus"
 			aria-label={t("sidebar.newThread")}
-			onClick={() => {
-				uiStore.getState().seedHome({ text: "", projectId: project.id });
-				navigate("/");
-			}}
+			onClick={() => startThread(project, navigate)}
 		>
 			<span className={labeled ? undefined : "hidden sm:inline"}>
 				{t("sidebar.newThread")}

@@ -3,12 +3,13 @@
  * 展示全集群节点在线状态、运行中/总 Orb 分布、宿主机与 Orb 内存/存储/CPU 占用、快照缓存与任务队列健康度，
  * 并可逐节点展开查看下属 Orb 实时采样、钻取历史曲线（OrbDrawer）及执行快捷运维操作。
  */
+
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useProvidersOverview } from "../api/queries";
 import { useStatsMeta } from "../api/stats-queries";
-import { ChromeLead, ChromeTail } from "../components/layout/WindowControls";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import {
 	OrbDistributionBar,
 	ProviderCard,
@@ -38,7 +39,6 @@ import {
 } from "../lib/format";
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type NodeFilter = "all" | "online" | "offline" | "disabled";
 
@@ -96,8 +96,6 @@ export function ProvidersOverviewPage(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 
 	const overview = useProvidersOverview();
 	const [nodeFilter, setNodeFilter] = useState<NodeFilter>("all");
@@ -224,62 +222,79 @@ export function ProvidersOverviewPage(): ReactNode {
 		return { drawerFrom: to - 24 * 3600_000, drawerTo: to };
 	}, [inspectingId]);
 
+	const updatedAt =
+		data?.generatedAt &&
+		t("providers.overview.updatedAt", {
+			time: formatRelative(data.generatedAt),
+		});
+	const refresh = () => void overview.refetch();
+	const manage = () => navigate("/settings/compute");
+
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="gauge" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 flex-1 truncate font-semibold text-sm">
-					{t("providers.overview.title")}
-				</h1>
-				{data?.generatedAt && (
-					<span className="hidden text-faint text-xs tabular-nums sm:inline">
-						{t("providers.overview.updatedAt", {
-							time: formatRelative(data.generatedAt),
-						})}
-					</span>
-				)}
-				<IconButton
-					icon="refresh"
-					box="sm"
-					busy={overview.isFetching}
-					label={t("providers.overview.refresh")}
-					onClick={() => void overview.refetch()}
-				/>
-				{bp === "compact" ? (
-					<IconButton
-						icon="settings"
-						box="sm"
-						label={t("providers.overview.manage")}
-						onClick={() => navigate("/settings/compute")}
-					/>
-				) : (
-					<Button
-						size="sm"
-						icon="settings"
-						onClick={() => navigate("/settings/compute")}
-					>
-						{t("providers.overview.manage")}
-					</Button>
-				)}
-				<ChromeTail />
-			</header>
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			<PageHeader
+				icon="gauge"
+				title={t("providers.overview.title")}
+				actions={
+					<>
+						{updatedAt && (
+							<span className="hidden text-faint text-xs tabular-nums sm:inline">
+								{updatedAt}
+							</span>
+						)}
+						<IconButton
+							icon="refresh"
+							box="sm"
+							busy={overview.isFetching}
+							label={t("providers.overview.refresh")}
+							onClick={refresh}
+						/>
+						{bp === "compact" ? (
+							<IconButton
+								icon="settings"
+								box="sm"
+								label={t("providers.overview.manage")}
+								onClick={manage}
+							/>
+						) : (
+							<Button size="sm" icon="settings" onClick={manage}>
+								{t("providers.overview.manage")}
+							</Button>
+						)}
+					</>
+				}
+				nav={{
+					id: "page:providers",
+					meta: updatedAt ? [{ text: updatedAt }] : [],
+					tools: [
+						{
+							id: "refresh",
+							icon: "refresh",
+							label: t("providers.overview.refresh"),
+							onSelect: refresh,
+						},
+					],
+					menu: [
+						[
+							{
+								key: "manage",
+								icon: "settings",
+								label: t("providers.overview.manage"),
+								onSelect: manage,
+							},
+						],
+					],
+				}}
+			/>
 
 			<div
 				data-testid="providers-scroll"
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
 			>
+				<PageTop />
 				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
 					<LoadError query={overview} />
 					{!data ? (

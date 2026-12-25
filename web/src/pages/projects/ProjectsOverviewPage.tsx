@@ -16,6 +16,7 @@ import {
 	EmptyState,
 	IconButton,
 	Menu,
+	type MenuItem,
 	Sparkline,
 } from "../../components/ui/primitives";
 import {
@@ -181,9 +182,26 @@ export function ProjectsOverviewPage(): ReactNode {
 		() => (archived.data?.projects ?? []).toSorted(byPrompted(activity)),
 		[archived.data?.projects, activity],
 	);
+	const menu: MenuItem[] = [
+		{
+			key: "archived",
+			label: t("projectsOverview.showArchived"),
+			checked: showArchived,
+			onSelect: toggleArchived,
+		},
+	];
 	return (
 		<ProjectShell
 			wide
+			menu={menu}
+			tools={[
+				{
+					id: "new",
+					icon: "plus",
+					label: t("projects.new"),
+					onSelect: () => navigate("/projects/new"),
+				},
+			]}
 			actions={
 				<>
 					<Menu
@@ -196,14 +214,7 @@ export function ProjectsOverviewPage(): ReactNode {
 								{...p}
 							/>
 						)}
-						items={[
-							{
-								key: "archived",
-								label: t("projectsOverview.showArchived"),
-								checked: showArchived,
-								onSelect: toggleArchived,
-							},
-						]}
+						items={menu}
 					/>
 					<Button
 						variant="primary"
