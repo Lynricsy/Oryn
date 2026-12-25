@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -40,10 +41,8 @@ import (
 
 const (
 	boxStateVersion = 1
-	// maxBoxArchiveBytes / maxBoxUnpackedBytes / maxBoxEntries 是 release 压缩包与解包后的上限。
-	maxBoxArchiveBytes  = 512 << 20
-	maxBoxUnpackedBytes = 4 << 30
-	maxBoxEntries       = 500000
+	// boxDiskReserve：release 的大小没有固定上限，只要放得下——收包与解包之后，box 的磁盘至少还空着这么多。
+	boxDiskReserve = 1 << 30
 	// maxBoxJSONBody 是带 env 的请求体（activate、restart）上限：1 MiB 的密钥经 JSON 转义最坏约 6 倍。
 	maxBoxJSONBody = 8 << 20
 	// boxIncomingTTL：上传了却没等到激活的包，过这么久在下一次上传时删除。
@@ -128,11 +127,9 @@ func boxFailf(code, format string, args ...any) *boxFail {
 type boxManager struct {
 	r    *Runtime
 	path string
-	// 上限与轮询间隔（测试可调小）。
-	maxArchive  int64
-	maxUnpacked int64
-	maxEntries  int
-	readyPoll   time.Duration
+	// 磁盘可用空间与轮询间隔（测试可替换）。
+	diskFree  func(path string) (int64, bool)
+	readyPoll time.Duration
 	// hookExtract 仅供测试：activate 在解包之前调用（此时 activating 已经发布）。
 	hookExtract func(app, release string)
 	// hookTrial 仅供测试：switchApp 换过去之后、等就绪之前调用（不持有监督器的锁）。
@@ -150,14 +147,12 @@ type boxManager struct {
 // 此刻还没有进程在跑，服务由 resume 结尾的 Ensure 统一拉起），再 publish。
 func newBoxManager(r *Runtime) *boxManager {
 	b := &boxManager{
-		r:           r,
-		path:        filepath.Join(r.home, ".oryn", "box", "apps.json"),
-		maxArchive:  maxBoxArchiveBytes,
-		maxUnpacked: maxBoxUnpackedBytes,
-		maxEntries:  maxBoxEntries,
-		readyPoll:   250 * time.Millisecond,
-		apps:        map[string]*boxApp{},
-		activating:  map[string]string{},
+		r:          r,
+		path:       filepath.Join(r.home, ".oryn", "box", "apps.json"),
+		diskFree:   diskFreeBytes,
+		readyPoll:  250 * time.Millisecond,
+		apps:       map[string]*boxApp{},
+		activating: map[string]string{},
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -384,6 +379,8 @@ func (b *boxManager) activate(ctx context.Context, app string, req apigen.OrbBox
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
+		_ = f.Close()
+		_ = os.Remove(archive) // 重新部署会再传一份；留着只会让本就不够的磁盘更紧
 		b.removeEmptyApp(app, prev)
 		return boxFailResult(asBoxFail(err), "")
 	}
@@ -772,10 +769,11 @@ func (b *boxManager) extract(ctx context.Context, r io.Reader, dir string) error
 		return boxFailf("bad_archive", "not a gzip archive: %v", err)
 	}
 	tr := tar.NewReader(gz)
-	var (
-		entries int
-		total   int64
-	)
+	// 按解包开始时的可用空间算；中途被别的程序写满时由写盘的错误报 no_space
+	var left int64 = math.MaxInt64
+	if free, ok := b.diskFree(dir); ok {
+		left = free - boxDiskReserve
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -790,10 +788,6 @@ func (b *boxManager) extract(ctx context.Context, r io.Reader, dir string) error
 		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		entries++
-		if entries > b.maxEntries {
-			return boxFailf("too_large", "archive has more than %d entries", b.maxEntries)
-		}
 		name, ok := archiveName(hdr.Name)
 		if !ok {
 			return boxFailf("bad_archive", "entry %q: invalid path", hdr.Name)
@@ -801,7 +795,7 @@ func (b *boxManager) extract(ctx context.Context, r io.Reader, dir string) error
 		if name == "" {
 			continue // `.` 本身
 		}
-		if err := b.extractEntry(root, tr, hdr, name, &total); err != nil {
+		if err := b.extractEntry(root, tr, hdr, name, &left); err != nil {
 			return err
 		}
 	}
@@ -812,7 +806,7 @@ func (b *boxManager) extract(ctx context.Context, r io.Reader, dir string) error
 	return nil
 }
 
-func (b *boxManager) extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64) error {
+func (b *boxManager) extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, left *int64) error {
 	rootErr := func(err error) error {
 		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 			return err
@@ -836,10 +830,15 @@ func (b *boxManager) extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header
 		if hdr.Size < 0 {
 			return boxFailf("bad_archive", "entry %q: negative size", hdr.Name)
 		}
-		*total += hdr.Size
-		if *total > b.maxUnpacked {
-			return boxFailf("too_large", "archive unpacks to more than %d bytes", b.maxUnpacked)
+		// 每个文件按 4 KiB 的块取整，另算一块给目录项与元数据：依赖目录里大量小文件占的盘远不止内容的字节数
+		cost := hdr.Size
+		if cost < math.MaxInt64-8191 {
+			cost = (cost + 8191) &^ 4095
 		}
+		if cost > *left {
+			return boxFailf("no_space", "not enough disk space on the box to unpack the release (%d MiB are kept free)", boxDiskReserve>>20)
+		}
+		*left -= cost
 		if err := mkParent(); err != nil {
 			return err
 		}
@@ -1016,13 +1015,13 @@ func (r *Runtime) handleBoxIncoming(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, badRequest("invalid sha256 %q", want))
 		return
 	}
-	if size > b.maxArchive || req.ContentLength > b.maxArchive {
-		writeErr(w, errf(http.StatusRequestEntityTooLarge, "too_large", "release archive exceeds %d bytes", b.maxArchive))
+	b.sweepIncoming()
+	if err := b.checkRoom(r.home, size); err != nil {
+		writeErr(w, errf(http.StatusInsufficientStorage, err.code, "%s", err.msg))
 		return
 	}
-	b.sweepIncoming()
 	h := sha256.New()
-	tmp, err := r.receiveFile(http.MaxBytesReader(w, req.Body, b.maxArchive), "box-", h)
+	tmp, err := r.receiveFile(io.LimitReader(req.Body, size+1), "box-", h) // 多出的 1 字节用来认出比声明的长
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1050,6 +1049,14 @@ func (r *Runtime) handleBoxIncoming(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkRoom 确认 dir 所在的磁盘再写 need 字节之后仍有 boxDiskReserve 可用；取不到可用空间时放行。
+func (b *boxManager) checkRoom(dir string, need int64) *boxFail {
+	if free, ok := b.diskFree(dir); ok && free-need < boxDiskReserve {
+		return boxFailf("no_space", "not enough disk space on the box: %d MiB to write, %d MiB free, %d MiB kept free", need>>20, free>>20, boxDiskReserve>>20)
+	}
+	return nil
 }
 
 // sweepIncoming 删掉 incoming/ 里修改时间超过 boxIncomingTTL 的遗留包。
