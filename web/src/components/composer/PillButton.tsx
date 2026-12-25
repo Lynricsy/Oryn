@@ -14,9 +14,10 @@ export interface PillText {
 }
 
 /**
- * 底部选项按钮。`pill`：图标 + 名字，放不下时文字截断；`circle`：窄屏上 orb（以及浏览器 profile）只留一个
- * 32px 小圆圈，名字靠 aria-label 与悬停提示，把横向空间让给项目名。
+ * 底部选项按钮。`pill`：图标 + 名字，放不下时文字截断；`short`：窄屏的胶囊，图标 + 截短的名字，不缩窄、不带徽标
+ * （一行放不下时由外层横向滚动）；`circle`：只留一个 32px 小圆圈，名字靠 aria-label 与悬停提示。
  */
+export type PillShape = "pill" | "short" | "circle";
 export function PillButton({
 	ref,
 	icon,
@@ -25,7 +26,6 @@ export function PillButton({
 	onClick,
 	active,
 	shape = "pill",
-	grow = false,
 }: {
 	ref?: Ref<HTMLButtonElement>;
 	/** 图标名，或现成的装饰节点（如头像） */
@@ -35,9 +35,7 @@ export function PillButton({
 	shortcut?: string;
 	onClick: () => void;
 	active: boolean;
-	shape?: "pill" | "circle";
-	/** 不设 240px 上限，有多少剩余宽度用多少（窄屏的项目名） */
-	grow?: boolean;
+	shape?: PillShape;
 }) {
 	const circle = shape === "circle";
 	return (
@@ -48,7 +46,7 @@ export function PillButton({
 			aria-expanded={active}
 			aria-label={text.label}
 			title={shortcut ? `${text.label} (${shortcut})` : text.label}
-			className={`inline-flex h-8 items-center rounded-full border text-xs shadow-xs transition-colors duration-150 ${circle ? "w-8 shrink-0 justify-center" : `min-w-0 shrink gap-1.5 px-3 ${grow ? "max-w-none" : "max-w-60"}`} ${text.warn ? "border-warn/40 bg-panel/70 text-warn-ink hover:bg-hover" : active ? "border-border-strong bg-hover text-fg" : "border-border bg-panel/70 text-muted hover:bg-hover hover:text-fg"}`}
+			className={`inline-flex h-8 items-center rounded-full border text-xs shadow-xs transition-colors duration-150 ${circle ? "w-8 shrink-0 justify-center" : shape === "short" ? "max-w-32 shrink-0 gap-1.5 px-2.5" : "min-w-0 max-w-60 shrink gap-1.5 px-3"} ${text.warn ? "border-warn/40 bg-panel/70 text-warn-ink hover:bg-hover" : active ? "border-border-strong bg-hover text-fg" : "border-border bg-panel/70 text-muted hover:bg-hover hover:text-fg"}`}
 		>
 			<span className="inline-flex shrink-0">
 				{text.warn ? (
@@ -60,7 +58,7 @@ export function PillButton({
 				)}
 			</span>
 			{!circle && <span className="min-w-0 truncate">{text.main}</span>}
-			{!circle && text.badge && (
+			{shape === "pill" && text.badge && (
 				<span className="inline-flex shrink-0">
 					<Badge>{text.badge}</Badge>
 				</span>
