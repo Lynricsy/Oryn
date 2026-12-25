@@ -13,7 +13,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useGitHubStatus } from "../../api/github-queries";
 import { useNotificationChannels } from "../../api/notify-queries";
 import { useBrowserProfiles } from "../../api/queries";
@@ -127,7 +127,13 @@ export function SettingsNav({
 	const [query, setQuery] = useState("");
 	const matches = useFiltered(query);
 	const navigate = useNavigate();
-	const clear = () => setQuery("");
+	// 真的换了地方才清空：离开确认里点了取消、另开标签页都留着
+	const { key } = useLocation();
+	const [searchedAt, setSearchedAt] = useState(key);
+	if (searchedAt !== key) {
+		setSearchedAt(key);
+		setQuery("");
+	}
 	/** 上下键在搜索框与结果之间移动 */
 	const onArrow = (e: KeyboardEvent<HTMLElement>) => {
 		if (!query || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -160,7 +166,7 @@ export function SettingsNav({
 				onKeyDown={(e) => {
 					if (e.key === "Escape" && query) {
 						e.stopPropagation();
-						clear();
+						setQuery("");
 					}
 					const [first] = matches;
 					if (
@@ -169,7 +175,6 @@ export function SettingsNav({
 						first &&
 						!isImeKeyEvent(e.nativeEvent)
 					) {
-						clear();
 						navigate(first.to);
 					}
 				}}
@@ -187,7 +192,6 @@ export function SettingsNav({
 							<Fragment key={e.id}>
 								<NavLink
 									to={`/settings/${e.id}`}
-									onClick={clear}
 									data-settings-entry={e.id}
 									className={({ isActive }) =>
 										`settings-nav-row flex h-[34px] items-center gap-2.5 rounded-md px-2 text-fg text-sm/normal transition-colors duration-150 ${isActive ? "font-semibold" : "hover:bg-[var(--sb-hover)]"}`
@@ -202,7 +206,6 @@ export function SettingsNav({
 									<Link
 										key={r.id}
 										to={settingsRowPath(r)}
-										onClick={clear}
 										data-settings-hit-link={r.id}
 										className="flex min-h-7 items-center rounded-[9px] py-1 pr-2 pl-10 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 									>
@@ -223,7 +226,6 @@ export function SettingsNav({
 								<li key={e.id}>
 									<NavLink
 										to={`/settings/${e.id}`}
-										onClick={clear}
 										data-settings-entry={e.id}
 										className="flex min-h-12 items-center gap-3 py-2 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
 									>
@@ -246,7 +248,6 @@ export function SettingsNav({
 										<Link
 											key={r.id}
 											to={settingsRowPath(r)}
-											onClick={clear}
 											data-settings-hit-link={r.id}
 											className="flex min-h-11 items-center py-2 pr-3 pl-14 text-muted text-sm transition-colors duration-150 hover:bg-raised hover:text-fg"
 										>

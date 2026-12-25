@@ -204,6 +204,24 @@ describe("设置 → 回收与存储", () => {
 		expect(patches).toEqual([]);
 	});
 
+	it("数字框里填 0 不会悄悄变成「不释放」；改选回原来的方式时错误一起消失", async () => {
+		mount();
+		await commit("无活动多久后释放环境", "0");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"请输入大于 0 的数字",
+		);
+		await commit("无活动多久后释放环境", "7");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await pick("工作区备份", "自定义");
+		await commit("工作区备份", "-1");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		await pick("工作区备份", "跟随线程");
+		expect(screen.queryByRole("alert")).toBeNull();
+		await pick("工作区备份", "自定义");
+		expect(await input("工作区备份")).toHaveValue(null);
+		expect(patches).toEqual([]);
+	});
+
 	it("备份保留期从「跟随线程」改成定期：先确认", async () => {
 		mount();
 		await input("到期前提示");
@@ -235,7 +253,7 @@ describe("设置 → 回收与存储", () => {
 		expect(patches).toEqual([{ workspace: { reclaimNoticeMs: 604800000 } }]);
 	});
 
-	it("工作区回收下方的备份用量：已用 / 上限、份数、最近失败；上限改成 0 后显示不限", async () => {
+	it("工作区回收下方的备份用量：已用 / 上限、份数、最近失败；上限改成不限后跟着变", async () => {
 		mount();
 		const usage = await screen.findByTestId("archive-usage");
 		// mock：两份备份 1.2 GB + 3.4 GB，上限 200 GB
@@ -253,7 +271,7 @@ describe("设置 → 回收与存储", () => {
 		expect(
 			within(failures).getByRole("link", { name: "整理导出脚本" }),
 		).toHaveAttribute("href", `/t/${M39_IDS.blockedThread}`);
-		await commit("备份总量上限", "0");
+		await pick("备份总量上限", "不限");
 		await waitFor(() =>
 			expect(screen.getByTestId("archive-usage")).toHaveTextContent(
 				"4.6 GB / 不限",

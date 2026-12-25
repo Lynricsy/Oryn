@@ -3263,7 +3263,9 @@
 		},
 		"custom": "Custom",
 		"modeLabel": "{{name}}: mode",
-		"isDefault": "default"
+		"isDefault": "default",
+		"invalidPositive": "Enter a number greater than 0",
+		"invalidPositiveInteger": "Enter a whole number greater than 0"
 	},
 	"compute": {
 		"new": "New",
@@ -3488,7 +3490,7 @@
 		"extracted": "Extracted into the secret store: {{names}}",
 		"hint": "omp's text config (config.yml, models.yml, AGENTS.md, skills/ …). Literal API keys in models.yml are moved into the secret store on save.",
 		"pushHint": "Import from your machine with `oryn config push`.",
-		"scopeConfigYml": "config.yml and models.yml are exceptions: they are pushed to the assistant and bots too. Bots can also use servers in the global mcp.json; choose who can under Settings → MCP servers.",
+		"scopeConfigYml": "config.yml and models.yml are exceptions: they are pushed to the assistant and bots too. Bots can also use the HTTP / SSE servers in the global mcp.json (not local-process ones); choose who can under Settings → MCP servers.",
 		"title": "Agent config"
 	},
 	"memoryPage": {

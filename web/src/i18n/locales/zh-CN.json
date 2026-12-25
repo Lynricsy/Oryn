@@ -3263,7 +3263,9 @@
 		},
 		"custom": "自定义",
 		"modeLabel": "{{name}}：方式",
-		"isDefault": "默认值"
+		"isDefault": "默认值",
+		"invalidPositive": "请输入大于 0 的数字",
+		"invalidPositiveInteger": "请输入大于 0 的整数"
 	},
 	"compute": {
 		"new": "新建",
@@ -3488,7 +3490,7 @@
 		"extracted": "已抽取进密钥库：{{names}}",
 		"hint": "omp 的文本配置（config.yml、models.yml、AGENTS.md、skills/ …）。models.yml 里的明文 API key 保存时自动抽进密钥库。",
 		"pushHint": "用 oryn config push 从本机导入。",
-		"scopeConfigYml": "config.yml 和 models.yml 例外：它们也下发给助手和 Bot；全局 mcp.json 里的服务器 Bot 也能用，谁能用在「设置 → MCP 服务器」里定。",
+		"scopeConfigYml": "config.yml 和 models.yml 例外：它们也下发给助手和 Bot；全局 mcp.json 里的 HTTP / SSE 服务器 Bot 也能用（本地进程型的不行），谁能用在「设置 → MCP 服务器」里定。",
 		"title": "agent 配置"
 	},
 	"memoryPage": {

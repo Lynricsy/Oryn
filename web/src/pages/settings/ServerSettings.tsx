@@ -308,6 +308,8 @@ function NumberRow({
 			text.trim() === "" ||
 			!Number.isFinite(v) ||
 			v < 0 ||
+			// 特殊含义走下拉、默认值走「恢复」，不靠填 0
+			(v === 0 && spec.zero !== undefined) ||
 			(spec.unit === "gb" && !Number.isInteger(v))
 		) {
 			setInvalid(true);
@@ -377,8 +379,11 @@ function NumberRow({
 							]}
 							onChange={(v) => {
 								if (v === "custom") setFilling(true);
-								else if (current === 0) setFilling(false);
-								else void onSubmit(spec, 0);
+								else if (current === 0) {
+									setFilling(false);
+									setText(display);
+									setInvalid(false);
+								} else void onSubmit(spec, 0);
 							}}
 						/>
 					)}
@@ -412,9 +417,15 @@ function NumberRow({
 		>
 			{invalid && (
 				<p role="alert" className="text-err text-xs">
-					{spec.unit === "gb"
-						? t("serverSettings.invalidInteger")
-						: t("serverSettings.invalidNumber")}
+					{t(
+						spec.zero !== undefined
+							? spec.unit === "gb"
+								? "serverSettings.invalidPositiveInteger"
+								: "serverSettings.invalidPositive"
+							: spec.unit === "gb"
+								? "serverSettings.invalidInteger"
+								: "serverSettings.invalidNumber",
+					)}
 				</p>
 			)}
 		</GroupRow>
