@@ -1,5 +1,5 @@
 /** 视图的直出渲染器（M33，docs/plan-m33.md 的 C3 / C10）：不出卡片外壳、规格来源优先级、各状态下的可用性。 */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ViewAnswer } from "../../lib/view/answer";
 import { ToolView, type ToolViewProps } from "../ToolView";
@@ -46,7 +46,7 @@ describe("render_ui 直出", () => {
 		expect(screen.getByRole("button", { name: "好" })).toBeEnabled();
 	});
 
-	it("参数没通过校验（isError 且没有 details.view）：只留一行提示", () => {
+	it("参数没通过校验（isError 且没有 details.view）：一行提示，点开看原因与 agent 给的内容", () => {
 		show({
 			result: {
 				content: [{ type: "text", text: "Validation failed for tool" }],
@@ -54,8 +54,12 @@ describe("render_ui 直出", () => {
 			},
 			host: { view: host() },
 		});
-		expect(screen.getByTestId("view-failed")).toBeInTheDocument();
+		const failed = screen.getByTestId("view-failed");
 		expect(screen.queryByRole("button", { name: "好" })).toBeNull();
+		expect(failed).not.toHaveTextContent("Validation failed");
+		fireEvent.click(screen.getByRole("button", { expanded: false }));
+		expect(failed).toHaveTextContent("Validation failed for tool");
+		expect(failed).toHaveTextContent("选一个");
 	});
 
 	it("参数流式中、或开始执行但没有挂起请求时，控件禁用", () => {

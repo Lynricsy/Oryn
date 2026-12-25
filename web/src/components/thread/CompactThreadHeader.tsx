@@ -13,6 +13,7 @@
  * 原生显示稳了（`useNativeHeaderActive`）网页三件换成透明（仍可命中：遮挡探测靠它们）；原生页头跟着下沉卡片走，开合途中不换回来。
  * 网页遮罩盖住页头、切到面板标签（`visible` 为假）时原生让位，网页三件当帧回来。网页标题菜单原样保留，让位期间点到的就是它。
  */
+
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -42,6 +43,7 @@ import {
 	useSlotFrame,
 } from "../../lib/native-header";
 import { glyphTile, useNerdMask } from "../../lib/nerd-mask";
+import { orbStatus, useShownOrb } from "../../lib/orb-status";
 import { usePresence } from "../../lib/presence";
 import { parseTitleCard } from "../../lib/title";
 import { useThread } from "../../state/stores";
@@ -61,11 +63,9 @@ import {
 	githubTaskText,
 	githubTaskUrl,
 	hueVar,
-	orbStatus,
 	shortPath,
 	threadHue,
 	useOrbOf,
-	useShownOrb,
 	useThreadActions,
 	useThreadProject,
 	useThreadSpace,

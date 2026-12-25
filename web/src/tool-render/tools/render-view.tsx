@@ -2,14 +2,15 @@
  * 视图（M33）的两个直出渲染器：`render_ui`（声明式块）与 `render_html`（沙箱帧）。不套工具卡外壳、不随批次开合。
  *
  * 显示与可用性按 docs/plan-m33.md 的 C3 / C10：
- * - 结果 `isError` 且没有 `details.view`（参数没通过校验、会话中断补的合成结果）→ 只留一行安静的提示；
+ * - 结果 `isError` 且没有 `details.view`（参数没通过校验、会话中断补的合成结果）→ 一行安静的提示，点开看原因与参数；
  * - 规格来源：结果的 `details.view.spec` → `tool_execution_start` 的已修复参数 → toolCall 块里的参数（流式中残缺）；
  * - 可作答：宿主给了 `submit`（只读页不给）、toolCallId 能放进回执、参数不在流式，且调用已结束或正挂起等待作答；
  *   参数流完、尚未开始执行，或执行中但没有挂起的带标记请求时，控件禁用。
  * 渲染器与宿主无关：作答、挂起状态、帧都经 `host.view` 注入。
  */
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Icon } from "../../components/ui/icons";
 import { HtmlView } from "../../components/view/HtmlView";
 import { VIEW_SHELL, VIEW_TITLE } from "../../components/view/shell";
 import { UiView } from "../../components/view/UiView";
@@ -20,8 +21,9 @@ import {
 	type ViewAnswer,
 } from "../../lib/view/answer";
 import { normalizeHtmlSpec, normalizeUiSpec } from "../../lib/view/spec";
+import { Output, ResultText } from "../parts";
 import type { ToolInlineProps, ToolRenderer, ToolRenderProps } from "../types";
-import { detailsRecord, isRecord, resultTextOf, str } from "../util";
+import { detailsRecord, isRecord, str } from "../util";
 
 const NO_ANSWERS: ReadonlyMap<string, ViewAnswer> = new Map();
 
@@ -69,19 +71,43 @@ function viewCall(p: ToolInlineProps): ViewCall {
 	};
 }
 
-/** 视图没有生成（参数没通过校验等）：一行安静的提示，悬停看原因。 */
+/** 视图没有生成（参数没通过校验等）：一行安静的提示，点开看原因与 agent 给的内容。 */
 export function ViewFailed({ p }: { p: ToolInlineProps }): ReactNode {
 	const { t } = useTranslation();
-	const reason = resultTextOf(p.result).trim();
+	const [open, setOpen] = useState(false);
+	const args = p.liveArgs ?? p.args;
 	return (
 		<div
 			ref={p.rootRef}
 			data-testid="view-failed"
 			data-view-call={p.toolCallId}
-			className="text-faint text-xs"
-			title={reason ? reason.slice(0, 600) : undefined}
+			className="flex min-w-0 flex-col items-start gap-1.5 text-muted text-xs"
 		>
-			{t("view.state.failed")}
+			<button
+				type="button"
+				aria-expanded={open}
+				className="inline-flex items-center gap-1.5 rounded-xs py-1 text-left hover:text-fg"
+				onClick={() => setOpen(!open)}
+			>
+				<Icon
+					name="chevronRight"
+					size={11}
+					aria-hidden
+					className={`shrink-0 text-faint transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+				/>
+				{t("view.state.failed")}
+			</button>
+			{open && (
+				<div className="flex w-full min-w-0 flex-col gap-1.5">
+					{p.result && <ResultText result={p.result} maxLines={12} />}
+					<Output
+						text={JSON.stringify(args, null, 2)}
+						lang="json"
+						variant="code"
+						maxLines={12}
+					/>
+				</div>
+			)}
 		</div>
 	);
 }

@@ -40,7 +40,7 @@ describe("terminal 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("exit 0");
+		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("退出码 0");
 		expect(q(container, ".tv-term-title")).toHaveTextContent("web-1 部署");
 		expect(q(container, ".tv-term-bar")).toHaveTextContent("ssh web-1");
 		expect(q(container, ".tv-term-bar")).toHaveTextContent("会话");

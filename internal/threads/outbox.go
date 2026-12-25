@@ -159,7 +159,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 	if m.key == "" {
 		return
 	}
-	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true, subagent: frameSubagent(m.frame)}
+	p.send = &outSend{threadID: t.id, key: m.key, text: Excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true, subagent: frameSubagent(m.frame)}
 	t.sends = append(t.sends, p.send)
 }
 
@@ -618,7 +618,7 @@ func (s *Service) reviveSendLocked(ctx context.Context, t *thread, rec, key stri
 	if key == "" {
 		key = rec
 	}
-	r := &outSend{threadID: t.id, key: key, text: excerpt(frameText(frame)), cmdType: "prompt", state: sendQueued, origin: p.origin}
+	r := &outSend{threadID: t.id, key: key, text: Excerpt(frameText(frame)), cmdType: "prompt", state: sendQueued, origin: p.origin}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.ReviveThreadSend(ctx, db.ReviveThreadSendParams{ThreadID: t.id, Key: key, Frame: frame, Origin: int64(p.origin), Source: int64(p.source), CreatedAt: s.now()}); err != nil {
 			return err
@@ -665,7 +665,7 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	}
 	for _, m := range rows {
 		typ, _, _ := frameHeader(m.Frame)
-		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
+		r := &outSend{threadID: t.id, key: m.Key, text: Excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
 			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame)}
 		if r.subagent != "" && m.State == sendAccepted {

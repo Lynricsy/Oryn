@@ -64,13 +64,13 @@
 |---|---|
 | `heading` | `text`，`level?: 1 \| 2 \| 3`（默认 2） |
 | `text` | `text`（1–4000，**Markdown**；不加载图片、不渲染内嵌 HTML），`muted?` |
-| `badges` | `items[1–20]{label, tone?}` |
+| `badges` | `items[≥1]{label, tone?}` |
 | `alert` | `tone?`，`title?`，`text`（1–2000） |
 | `divider` | — |
-| `stats` | `items[1–8]{label, value: string \| number, delta?(≤40), trend?: up \| down \| flat, hint?(≤120)}` |
-| `keyValue` | `items[1–40]{label, value: string \| number}` |
-| `table` | `caption?`，`columns[1–12]{key(1–64), label, align?: left \| right \| center}`，`rows[≤200]`：以列 `key` 为键的对象，单元格 `string \| number \| boolean \| null` |
-| `list` | `ordered?`，`items[1–50]{title, description?(≤400), meta?(≤80)}` |
+| `stats` | `items[≥1]{label, value: string \| number, delta?(≤40), trend?: up \| down \| flat, hint?(≤120)}` |
+| `keyValue` | `items[≥1]{label, value: string \| number}` |
+| `table` | `caption?`，`columns[1–12]{key(1–64), label, align?: left \| right \| center}`，`rows[]`：以列 `key` 为键的对象，单元格 `string \| number \| boolean \| null` |
+| `list` | `ordered?`，`items[≥1]{title, description?(≤400), meta?(≤80)}` |
 | `progress` | `label?`，`value`，`max?`（>0，默认 100），`tone?` |
 | `image` | `src`（`https://` 或 `data:image/`），`alt`，`caption?` |
 | `chart` | `chartType: bar \| line \| pie \| doughnut \| radar \| polarArea \| scatter \| bubble`，`title?`，`data{labels?, datasets[1–12]{label?, data[], …}}`（标准 Chart.js，其余键透传），`options?`（标准 Chart.js），`height?`（160–560，默认 280） |
@@ -78,14 +78,15 @@
 | `code` | `language?(≤40)`，`code`（1–20 000） |
 | `diff` | `patch`（1–50 000，`git diff` 输出的 unified diff；缺 `diff --git` 行时前端补上） |
 | `json` | `value`（任意 JSON 值），`collapsedDepth?`（0–10，默认 2：展开显示的层数，更深的先收起） |
-| `tree` | `nodes[1–200]{title, depth(0–7), icon?, meta?(≤80), tone?}`：按显示顺序平铺，`depth` 0 是根，子节点紧跟父节点、`depth` 加 1（平铺是因为契约不允许递归）；`collapsedDepth?`（0–7，默认 2，同 `json`）。超出上限的调用由 Core 按 schema 拒绝；前端仍收到时只显示前 200 个、更深的并到第 8 层，并写明 |
-| `checklist` | `items[1–50]{title, description?(≤400), state: done \| doing \| todo}`：只读，不能勾选、不回传；上方显示完成数 |
+| `tree` | `nodes[≥1]{title, depth(0–7), icon?, meta?(≤80), tone?}`：按显示顺序平铺，`depth` 0 是根，子节点紧跟父节点、`depth` 加 1（平铺是因为契约不允许递归）；`collapsedDepth?`（0–7，默认 2，同 `json`）。深于 7 的调用由 Core 按 schema 拒绝；前端仍收到时并到第 8 层，并写明 |
+| `checklist` | `items[≥1]{title, description?(≤400), state: done \| doing \| todo}`：只读，不能勾选、不回传；上方显示完成数 |
 | `form` | `title?`，`description?(≤600)`，`columns?: 1 \| 2 \| 3`，`fields[1–30]`，`submitLabel?(≤40)` |
 | `actions` | `buttons[1–6]{label, prompt(1–2000), variant?: primary \| secondary}` |
 | `card` | `title?`，`description?(≤600)`，`blocks[1–20]` |
 | `columns` | `weights?`：2–4 个 1–6 的数，`columns[2–4]{blocks[1–20]}` |
 | `tabs` | `tabs[2–6]{label, blocks[1–20]}` |
 
+- 数据条数（`table` 的行、`tree` 的节点、各块的 `items`）不设上限：契约里写了上限时，多一条整个视图都会被拒。前端先画前 100 条，下方写明总数与「全部显示」（`components/view/more.tsx`）。
 - `form.fields[]`：`name`（`^[A-Za-z][\w-]{0,63}$`，表单内唯一）、`label`、`kind`（`text | textarea | number | email | url | date | time | select | multiselect | radio | checkbox | switch | slider`）、`placeholder?`、`description?(≤400)`、`required?`、`defaultValue?: string | number | boolean | string[]`、`span?: "full"`、`options?[1–50]{label, value(1–200)}`（`select / multiselect / radio` 需要）、`min?`、`max?`、`step?(>0)`。表单只校验必填与数值范围，语义由 agent 复核。
 - 容器（`card / columns / tabs`）最多嵌套 3 层。schema 用 `$defs` + `$ref` **按层展开、不递归**：`leaf`（23 种非容器块）、`block1 = leaf ∪ 容器(leaf)`、`block2 = leaf ∪ 容器(block1)`、顶层 `block = leaf ∪ 容器(block2)`。联合用 `anyOf`，以 `type` 的 `const` 判别。
 - 前端遇到不认识的 `type` 时降级成 `unknown` 块：淡色写「不支持的组件：<type>」，下面是原块里全部字符串字段拼成的摘要（最多 2000 字）。参数还在流式中时先不降级（`type` 可能只到了一半）。已知块缺必填字段仍然跳过。

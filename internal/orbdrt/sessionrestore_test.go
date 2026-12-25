@@ -77,7 +77,7 @@ func TestRestoreSessions(t *testing.T) {
 	assert.Equal(t, "custom_message", note.Type)
 	assert.Equal(t, renewedCustomType, note.CustomType)
 	assert.True(t, note.Display)
-	assert.Contains(t, note.Content, "were not pushed")
+	assert.Contains(t, note.Content, codeLostText)
 	assert.Contains(t, note.Content, "local:// files and the full text of long tool outputs are gone")
 	assert.NoDirExists(t, filepath.Join(s.rt.tmpDir(), "session-restore"))
 
@@ -101,6 +101,6 @@ func TestRestoreSessions(t *testing.T) {
 	got, err = os.ReadFile(filepath.Join(threads, "T-1", "2026_a.jsonl"))
 	require.NoError(t, err)
 	assert.Contains(t, string(got), "are back at the same addresses")
-	assert.NotContains(t, string(got), "are gone")
+	assert.NotContains(t, string(got), "tool outputs are gone")
 	assert.Contains(t, string(got), "2026_a/local/lost.md", "写明哪一个没放回来")
 }

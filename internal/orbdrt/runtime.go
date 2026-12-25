@@ -806,6 +806,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	ctx = r.ctx
 	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
 	r.sweepSyncBundles(true)
+	// 上次放回没推送的代码时被杀：在 agent 起来之前做完
+	if err := r.finishKeepRestore(ctx, true); err != nil {
+		r.log.Warn("could not finish putting back kept code; it is retried on the next restore", "err", err)
+	}
 	for id, dir := range r.reg.list() {
 		if r.cfg.Keeper {
 			break // 会话由原来的 orbd 复制，这里只保存
@@ -1182,7 +1186,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// workspace-archive-2：完整保存与恢复，本机 API 的 /workspace/*（wsfull.go）。只含工作区的旧特性 workspace-archive 不再声明：
 	// 旧控制面据此不回收这台 orb，而不是把新格式当旧格式用。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, "linked-repos"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, featureKeepRepos, "linked-repos"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}

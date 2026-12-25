@@ -1240,6 +1240,32 @@ paths:
         '304':
           description: 与 `If-None-Match` 相同，未改变
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/kept-code:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectKeptCode
+      summary: 项目里没推送代码的留存用量
+      responses:
+        '200':
+          description: 用量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptCodeUsage' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectKeptCode
+      summary: 删除项目里全部没推送代码的留存
+      description: 开着 `Project.keepUnpushed` 时，之后的每轮结束仍会重新存。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/snapshots:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -2405,6 +2431,70 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/KeptBtwHistory' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadKeptCode
+      summary: 没推送的代码的留存
+      description: |
+        每轮结束后控制面存一份各仓库里没推送的提交、stash、暂存与未提交的改动（含未跟踪文件，不含 .gitignore 忽略的），加密，
+        只保留最近一轮的样子，全部推送之后删掉。环境丢失、换到新环境之后，来自原环境的几份一并列出。
+      responses:
+        '200':
+          description: 留存
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptCode' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code/{keptId}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/KeptIdPath' }
+    delete:
+      tags: [threads]
+      operationId: deleteThreadKeptCode
+      summary: 删除一份没推送代码的留存
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code/{keptId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/KeptIdPath' }
+    post:
+      tags: [threads]
+      operationId: restoreThreadKeptCode
+      summary: 把留存的代码放回线程现在的环境
+      description: |
+        换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent。
+        错误：这一份就来自现在的环境 → 409 `not_restorable`；它依赖的提交在远端已经取不到 → 409 `keep_base_missing`；
+        环境没有就绪 → 503 `orb_unavailable`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: '#/components/schemas/KeptRestoreMode' }
+      responses:
+        '200':
+          description: 放回的结果，或需要选择
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptRestoreResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/config-copies:
     parameters:
@@ -13280,6 +13370,11 @@ components:
       required: true
       x-go-type-name: ConfigCopyIDPath
       schema: { type: string }
+    KeptIdPath:
+      name: keptId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^kpr_[0-9A-Z]{26}$' }
     ThreadIdPath:
       name: id
       in: path
@@ -14504,7 +14599,7 @@ components:
     # ============================================================ 项目
     Project:
       type: object
-      required: [id, name, shallowClone, snapshots, warmOrbs, untrustedCredentials, createdAt, updatedAt]
+      required: [id, name, shallowClone, keepUnpushed, snapshots, warmOrbs, untrustedCredentials, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/ProjectId' }
         name: { type: string }
@@ -14535,6 +14630,9 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+        keepUnpushed:
+          type: boolean
+          description: 每轮结束后保存没推送的代码（缺省 true）
         snapshots:
           type: boolean
           description: 是否为本项目建立并使用项目快照（M11a；缺省 true）
@@ -14705,6 +14803,9 @@ components:
           type: string
           description: '默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found`'
         archived: { type: boolean }
+        keepUnpushed:
+          type: boolean
+          description: 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除
         snapshots:
           type: boolean
           description: 项目快照开关（M11a）
@@ -26616,6 +26717,126 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
+    KeptCommit:
+      type: object
+      required: [sha, subject]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+    KeptChange:
+      type: object
+      required: [path, status]
+      properties:
+        path: { type: string }
+        status: { type: string, enum: [added, modified, deleted] }
+        both: { type: boolean, description: 新环境里的版本也改过这个文件 }
+    KeptSkip:
+      type: object
+      required: [path, reason]
+      properties:
+        path: { type: string, description: 以 `/` 结尾的是整个目录 }
+        reason:
+          type: string
+          enum: [ignored, unreadable, lfs_missing]
+          description: '`ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针'
+    KeptRef:
+      type: object
+      required: [kind, name, sha]
+      properties:
+        kind: { type: string, enum: [branch, tag, stash, worktree] }
+        name: { type: string, description: 分支或标签的短名、stash 的说明、另一个工作树的目录名 }
+        sha: { type: string }
+    KeptLfs:
+      type: object
+      required: [oid, size]
+      properties:
+        oid: { type: string }
+        size: { type: integer, format: int64 }
+    OrbKeepRepo:
+      type: object
+      description: orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+      required: [path, tag, clean, commits, commitCount, changes, changeCount, skipped, skippedCount, refs, bases, lfs]
+      properties:
+        path: { type: string, description: 相对家目录 }
+        tag: { type: string, description: 这份内容的标识，没变化时相同 }
+        clean: { type: boolean, description: 没有需要存的内容 }
+        problem:
+          type: string
+          enum: [not_git, failed]
+          description: '`not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`'
+        detail: { type: string }
+        operation:
+          type: string
+          enum: [merge, rebase, cherry_pick, revert, am, bisect]
+          description: 进行到一半的操作。文件和提交都存，操作本身的进度不存
+        head: { type: string, description: 还没有提交时省略 }
+        branch: { type: string, description: 游离 HEAD 时省略 }
+        snapshot: { type: string, description: 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区 }
+        commits: { type: array, items: { $ref: '#/components/schemas/KeptCommit' }, description: 没推送的提交，新的在前，至多 50 条 }
+        commitCount: { type: integer }
+        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 没提交的改动，至多 200 条 }
+        changeCount: { type: integer }
+        skipped: { type: array, items: { $ref: '#/components/schemas/KeptSkip' }, description: 没有存的文件，至多 200 条 }
+        skippedCount: { type: integer }
+        refs: { type: array, items: { $ref: '#/components/schemas/KeptRef' } }
+        bases: { type: array, items: { type: string }, description: 远端已有、这份内容依赖的提交 }
+        remote: { type: string, description: origin 的地址，不含凭据 }
+        submodule: { type: boolean }
+        lfs: { type: array, items: { $ref: '#/components/schemas/KeptLfs' } }
+    OrbKeepRepoList:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/OrbKeepRepo' } }
+    OrbKeepPackRequest:
+      type: object
+      required: [path, want, have]
+      properties:
+        path: { type: string }
+        want: { type: array, items: { type: string } }
+        have: { type: array, items: { type: string }, description: 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在 }
+        bases:
+          type: array
+          items: { type: string }
+          description: 已经存下的各份依赖的、当时远端有的提交；远端分支合并后删掉、现在远端不再有的，回 409 `keep_bases_gone`，要重存完整的一份
+    OrbKeepRestoreMeta:
+      type: object
+      description: 'orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>`'
+      required: [id, mode, repo]
+      properties:
+        id: { type: string }
+        mode: { $ref: '#/components/schemas/KeptRestoreMode' }
+        repo: { $ref: '#/components/schemas/OrbKeepRepo' }
+    KeptRestoreMode:
+      type: string
+      enum: [auto, in_place, branch]
+      description: |
+        `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+        `branch` 不动现在的工作区，放进新分支。
+    KeptRestoreResult:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [restored, choose, failed]
+          description: '`choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）'
+        code: { type: string, description: '`failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail`' }
+        detail: { type: string }
+        branch: { type: string, description: 放回之后所在的分支，或新建的分支 }
+        created: { type: array, items: { type: string }, description: 因为同名分支有别的内容而另建的分支 }
+        reason:
+          type: string
+          enum: [dirty, remote_ahead, diverged, collision]
+          description: |
+            `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+            `collision` 会盖掉没有跟踪的文件
+        inPlace: { type: boolean, description: 可以选 `in_place`：不会丢掉新环境里的内容 }
+        theirs: { type: array, items: { $ref: '#/components/schemas/KeptCommit' }, description: 新环境的分支上多出来的提交 }
+        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条 }
+        changeCount: { type: integer }
+        dirty: { type: array, items: { type: string }, description: 新环境里已有改动的文件 }
+        patch: { type: string, description: 存下的内容相对共同起点的差异；太大时省略 }
     OrbKeepFile:
       type: object
       required: [path, size, mtimeMs]
@@ -28829,6 +29050,43 @@ components:
             最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
             `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
             `failed` 其它原因，自动重试。
+    KeptCode:
+      type: object
+      required: [enabled, repos]
+      properties:
+        enabled: { type: boolean, description: '项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除' }
+        repos: { type: array, items: { $ref: '#/components/schemas/KeptCodeRepo' } }
+        pending:
+          type: string
+          enum: [saving, unreachable, outdated, disk_full, quota, failed]
+          description: 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+    KeptCodeRepo:
+      type: object
+      required: [id, current, savedAt, bytes, repo]
+      properties:
+        id: { type: string }
+        current: { type: boolean, description: 来自线程现在的环境；false 是换到新环境时留下的，可以放回 }
+        savedAt: { $ref: '#/components/schemas/TimestampMs' }
+        bytes: { type: integer, format: int64 }
+        missing: { type: boolean, description: 登记还在、内容不在了或损坏，放不回去；没有时省略 }
+        gone: { type: boolean, description: 原来的仓库已不在环境里（被删掉或重新克隆过），这一份留到主人删除，也可以放回现在的环境；没有时省略 }
+        turn: { $ref: '#/components/schemas/KeptTurn' }
+        repo: { $ref: '#/components/schemas/OrbKeepRepo' }
+        result: { $ref: '#/components/schemas/KeptRestoreResult' }
+    KeptTurn:
+      type: object
+      description: 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+      required: [threadId, seq, text]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        seq: { type: integer, format: int64 }
+        text: { type: string, description: 正文的一行摘要，至多 120 字 }
+    KeptCodeUsage:
+      type: object
+      required: [repos, bytes]
+      properties:
+        repos: { type: integer }
+        bytes: { type: integer, format: int64 }
     KeptBtwHistory:
       type: object
       required: [records]

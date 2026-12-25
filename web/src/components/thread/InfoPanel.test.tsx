@@ -518,6 +518,7 @@ describe("InfoPanel 项目待办", () => {
 							id: "prj_a",
 							name: "oryn",
 							shallowClone: false,
+							keepUnpushed: true,
 							snapshots: true,
 							warmOrbs: 0,
 							createdAt: 1,

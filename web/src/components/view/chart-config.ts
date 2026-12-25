@@ -1,8 +1,9 @@
 /**
- * 视图 `chart` 块交给 Chart.js 的配置：没有给颜色的数据集按 `--viz-1…8` 上色，基础选项被模型的 `options` 覆盖。
+ * 视图 `chart` 块交给 Chart.js 的配置：没有给颜色的数据集按 `--viz-1…8` 上色（第 9 类起用它们的深浅变体），
+ * 基础选项被模型的 `options` 覆盖。
  * 纯函数，不碰 DOM（主题色由调用方读好传入）。
  */
-import type { ChartBlock, ChartType } from "../../lib/view/spec";
+import type { ChartBlock, ChartType, TableBlock } from "../../lib/view/spec";
 
 /** 当前主题下的图表配色（都是 `#rrggbb`）。 */
 export interface ChartTheme {
@@ -59,6 +60,78 @@ function merge(
 	return out;
 }
 
+/** 两个 `#rrggbb` 按 `t` 混合。 */
+function mixHex(from: string, to: string, t: number): string {
+	const at = (hex: string, i: number) =>
+		Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+	return `#${[0, 1, 2]
+		.map((i) =>
+			Math.round(at(from, i) * (1 - t) + at(to, i) * t)
+				.toString(16)
+				.padStart(2, "0"),
+		)
+		.join("")}`;
+}
+
+/**
+ * 第 `i` 类的颜色：色板用完一轮后，下一轮压深、再下一轮提亮，图例里仍各不相同。
+ * 先压深：提亮的紫、粉会撞上色板自带的浅紫，明暗两套里都是压深分得最开。
+ */
+function seriesColor(theme: ChartTheme, i: number): string {
+	const base = theme.palette[i % theme.palette.length] ?? theme.text;
+	const round = Math.floor(i / theme.palette.length);
+	if (round === 0) return base;
+	const t = Math.min(0.8, 0.4 + 0.2 * Math.floor((round - 1) / 2));
+	return mixHex(base, round % 2 === 1 ? "#000000" : "#ffffff", t);
+}
+
+/** 一个数据点里的数：直接的数（或数字字符串）、`[低, 高]`、`{x, y, r}`。 */
+function hasNumber(v: unknown): boolean {
+	if (typeof v === "number") return Number.isFinite(v);
+	if (typeof v === "string") return v.trim() !== "" && Number.isFinite(+v);
+	if (Array.isArray(v)) return v.some(hasNumber);
+	return isPlainObject(v) && Object.values(v).some(hasNumber);
+}
+
+/** 有没有可以画的数；没有时画出来只是一副空坐标轴。 */
+export function hasChartData(block: Pick<ChartBlock, "data">): boolean {
+	return block.data.datasets.some((ds) => hasNumber(ds.data));
+}
+
+/** 图画不出来时改用的表格：一行一个类别，一列一组数据。 */
+export function chartTable(
+	block: Pick<ChartBlock, "path" | "data">,
+	labelHead: string,
+): TableBlock {
+	const { labels, datasets } = block.data;
+	const series = datasets.map((ds) => (Array.isArray(ds.data) ? ds.data : []));
+	const length = Math.max(labels?.length ?? 0, ...series.map((s) => s.length));
+	const cell = (v: unknown) =>
+		v === undefined || v === null
+			? null
+			: typeof v === "string" || typeof v === "number"
+				? v
+				: isPlainObject(v)
+					? Object.values(v).join(", ")
+					: String(v);
+	return {
+		type: "table",
+		path: block.path,
+		columns: [
+			{ key: "label", label: labelHead, align: "left" },
+			...datasets.map((ds, i) => ({
+				key: `s${i}`,
+				label: typeof ds.label === "string" ? ds.label : `${i + 1}`,
+				align: "right" as const,
+			})),
+		],
+		rows: Array.from({ length }, (_, row) => ({
+			label: labels?.[row] ?? row + 1,
+			...Object.fromEntries(series.map((s, i) => [`s${i}`, cell(s[row])])),
+		})),
+	};
+}
+
 function colorDataset(
 	ds: Record<string, unknown>,
 	index: number,
@@ -68,14 +141,10 @@ function colorDataset(
 	// 模型给了任一种颜色就完全照它的
 	if (ds.backgroundColor !== undefined || ds.borderColor !== undefined)
 		return ds;
-	const palette = theme.palette;
 	const type = typeof ds.type === "string" ? ds.type : chartType;
 	if (PER_POINT[type]) {
 		const n = Array.isArray(ds.data) ? ds.data.length : 0;
-		const colors = Array.from(
-			{ length: n },
-			(_, i) => palette[i % palette.length],
-		);
+		const colors = Array.from({ length: n }, (_, i) => seriesColor(theme, i));
 		return {
 			...ds,
 			backgroundColor:
@@ -84,13 +153,17 @@ function colorDataset(
 			borderWidth: 2,
 		};
 	}
-	const color = palette[index % palette.length];
+	const color = seriesColor(theme, index);
 	if (OUTLINED[type])
 		return {
 			...ds,
 			borderColor: color,
 			backgroundColor: `${color}33`,
 			pointBackgroundColor: color,
+			// 折线细，深浅变体不好认：第二轮起再改成虚线
+			...(index >= theme.palette.length && ds.borderDash === undefined
+				? { borderDash: [5, 4] }
+				: {}),
 		};
 	return { ...ds, backgroundColor: color, borderColor: color };
 }

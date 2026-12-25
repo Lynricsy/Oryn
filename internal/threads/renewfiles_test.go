@@ -28,6 +28,8 @@ func (f savedFiles) Each(_ context.Context, _ string, fn func(string, int64, tim
 	return f.skipped, nil
 }
 
+func (savedFiles) CarryCode(context.Context, string, string) (string, error) { return "", nil }
+
 // 列会话文件之后才建的转录也会被当成附属文件存下一份：写回时以入库的为准，同一路径不写两遍；没能写回的另外列出。
 func TestWriteSessionsKeepsTranscripts(t *testing.T) {
 	f := newFixture(t, Config{})
@@ -37,7 +39,7 @@ func TestWriteSessionsKeepsTranscripts(t *testing.T) {
 	f.s.SetSessionFiles(savedFiles{files: map[string]string{"a/sub.jsonl": "stale", "a/local/n.md": "note"}, skipped: []string{"a/local/x.md"}})
 	for _, listSkipped := range []bool{true, false} { // 较早的 orbd 遇到不认识的条目会拒绝整个写回
 		var out bytes.Buffer
-		require.NoError(t, f.s.writeSessions(f.ctx, &out, []string{th.id}, listSkipped))
+		require.NoError(t, f.s.writeSessions(f.ctx, &out, []string{th.id}, listSkipped, ""))
 		want := map[string]string{
 			th.id + "/a/sub.jsonl":  "{\"id\":\"e1\"}\n",
 			th.id + "/a/local/n.md": "note",
