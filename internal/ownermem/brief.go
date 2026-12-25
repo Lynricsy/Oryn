@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -281,7 +282,7 @@ func (s *Service) recentBlock(ctx context.Context, exclude string, now time.Time
 		if r.LastMessageAt != nil {
 			day = time.UnixMilli(*r.LastMessageAt).Format("2006-01-02")
 		}
-		title := strings.TrimSpace(s.redact(ctx)(r.Title))
+		title := strings.TrimSpace(s.redact(ctx)(store.DisplayTitle(r.Title)))
 		if title == "" {
 			title = "（无标题）"
 		}

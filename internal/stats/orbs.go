@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -299,7 +300,7 @@ func orbTitles(ctx context.Context, q *db.Queries, orbIDs []string) (map[string]
 			continue
 		}
 		if _, exists := out[*t.OrbID]; !exists {
-			out[*t.OrbID] = t.Title
+			out[*t.OrbID] = store.DisplayTitle(t.Title)
 		}
 	}
 	return out, nil

@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -975,7 +976,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	renamed := ""
 	if p.Title != nil {
 		// 清洗后为空视为没给（C9.4）
-		if title := cleanTitle(*p.Title); title != "" && title != row.Title {
+		if title := cleanTitle(*p.Title); title != "" && title != store.DisplayTitle(row.Title) {
 			m.Title, m.TitleSource = title, "user"
 			renamed = title
 		}
@@ -1315,6 +1316,9 @@ func cleanTitle(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
+		}
+		if r == '\u2060' { // 只由顶替标题使用（store.StandInMark）
+			return -1
 		}
 		return r
 	}, s)

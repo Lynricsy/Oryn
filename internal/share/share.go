@@ -214,7 +214,7 @@ func (s *Service) shareAPI(ctx context.Context, sh db.ThreadShare, th *db.Thread
 		out.Findings = int(sh.Findings)
 	}
 	if th != nil {
-		out.ThreadTitle = th.Title
+		out.ThreadTitle = store.DisplayTitle(th.Title)
 	}
 	return out, nil
 }
@@ -279,7 +279,7 @@ func (s *Service) Create(ctx context.Context, threadID string, p CreateParams) (
 	}
 	var identity []byte
 	if mode == apigen.ShareModeSnapshot {
-		title := threads.PublicTitle(ctx, s.st.Q, th)
+		title := threads.PublicTitle(th)
 		row.UntilSeq, row.LeafEntryID, row.Title = &until, th.LeafEntryID, &title
 		// 身份在创建时固化：之后改名字、换头像、删 role 都不影响这个快照
 		id, err := s.snapshotIdentity(ctx, sc)

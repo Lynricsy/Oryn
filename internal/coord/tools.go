@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/stats"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -720,7 +721,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
 	if !c.inSpace() {
 		// 线程已经建好，Space 协调者的结果不能因为脱敏取不到密钥而报错，所以不回显标题与项目名
-		res["title"], res["project"] = t.Title, projectName
+		res["title"], res["project"] = store.DisplayTitle(t.Title), projectName
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 const (
@@ -158,7 +159,7 @@ func (r *provResolver) thread(ctx context.Context, id string) apigen.OwnerMemory
 	tid := id
 	p := apigen.OwnerMemoryProvenance{ThreadID: &tid}
 	if t, err := r.s.cfg.Q.GetThread(ctx, id); err == nil {
-		kind, title := t.Kind, t.Title
+		kind, title := t.Kind, store.DisplayTitle(t.Title)
 		p.ThreadKind, p.ThreadTitle = &kind, &title
 	}
 	r.threads[id] = p
