@@ -124,8 +124,12 @@ struct InFlight {
 }
 
 impl InFlight {
-    /// 登记一次下载，返回它的编号。
-    fn start(&mut self, url: url::Url, path: PathBuf) -> u64 {
+    /// 登记一次下载，返回它的编号。已登记过同一地址、同一落盘位置时是引擎在重试，返回 `None`：
+    /// WebView2 断线后会从头再下几次，每次都报开始，却不报上一次结束。
+    fn start(&mut self, url: url::Url, path: PathBuf) -> Option<u64> {
+        if self.items.iter().any(|i| i.url == url && i.path == path) {
+            return None;
+        }
         self.seq += 1;
         self.items.push(Item {
             id: self.seq,
@@ -134,7 +138,7 @@ impl InFlight {
             received: 0,
             total: (!cfg!(target_os = "macos")).then_some(0),
         });
-        self.seq
+        Some(self.seq)
     }
 
     /// 同一 URL 有几份在下时先按路径认，认不出取最早的；没登记过返回 `None`。
@@ -247,7 +251,7 @@ mod wiring {
 
         #[cfg(target_os = "windows")]
         fn hook(self, wv: PlatformWebview) {
-            use std::cell::Cell;
+            use std::cell::{Cell, RefCell};
             use webview2_com::Microsoft::Web::WebView2::Win32::{
                 ICoreWebView2DownloadOperation, ICoreWebView2_4,
             };
@@ -271,12 +275,26 @@ mod wiring {
             let listen = || unsafe {
                 let core: ICoreWebView2_4 = wv.controller().CoreWebView2()?.cast()?;
                 let mut token = Default::default();
+                // 断线重试时引擎每次换一个新的下载对象；上一个对象这时被释放的话，新对象的进度与结束事件（wry 的也是）
+                // 就都收不到了（Windows 实测）。所以都留着引用，到下一次全新的下载开始、且没有别的在进行时再一起放掉
+                let held = RefCell::new(Vec::new());
+                let last_seq = Cell::new(0);
                 core.add_DownloadStarting(
                     &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                         let Some(args) = args else { return Ok(()) };
                         let downloads = self.clone();
                         let id = Cell::new(None);
-                        args.DownloadOperation()?.add_BytesReceivedChanged(
+                        let op = args.DownloadOperation()?;
+                        // wry 的回调在前，这一次已登记：编号没涨就是重试，只有一个在进行就是它自己
+                        let (seq, count) = {
+                            let in_flight = downloads.lock();
+                            (in_flight.seq, in_flight.items.len())
+                        };
+                        if last_seq.replace(seq) != seq && count <= 1 {
+                            held.borrow_mut().clear();
+                        }
+                        held.borrow_mut().push(op.clone());
+                        op.add_BytesReceivedChanged(
                             &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
                                 let Some(op) = op else { return Ok(()) };
                                 if id.get().is_none() {
@@ -363,8 +381,10 @@ mod wiring {
                         }
                         let name = super::suggested_name(destination, &url);
                         let id = downloads.lock().start(url.clone(), destination.clone());
-                        report(&webview, id, "started", &name, &url);
-                        downloads.tick(webview);
+                        if let Some(id) = id {
+                            report(&webview, id, "started", &name, &url);
+                            downloads.tick(webview);
+                        }
                     }
                     DownloadEvent::Finished { url, path, success } => {
                         let started = downloads.lock().finish(&url, path.as_deref());
@@ -518,9 +538,11 @@ mod tests {
         let other = url::Url::parse("https://a.example/files/2/content").unwrap();
         let path = |n: &str| Path::new("/dl").join(n);
         let mut f = InFlight::default();
-        let a = f.start(url.clone(), path("a.zip"));
-        let b = f.start(url.clone(), path("a (1).zip"));
-        let c = f.start(url.clone(), path("a (2).zip"));
+        let a = f.start(url.clone(), path("a.zip")).unwrap();
+        let b = f.start(url.clone(), path("a (1).zip")).unwrap();
+        let c = f.start(url.clone(), path("a (2).zip")).unwrap();
+        // 引擎断线重试：还是原来那次，不多出一条
+        assert_eq!(f.start(url.clone(), path("a.zip")), None);
         // 后开始的先下完：按路径认出来
         assert_eq!(
             f.finish(&url, Some(&path("a (1).zip"))),
