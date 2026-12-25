@@ -289,7 +289,7 @@ const NO_ROWS: readonly BubbleRow[] = [];
 /** 不折叠（主线气泡、Rewind 预览）。 */
 const NO_FOLDS: readonly TurnFold[] = [];
 
-/** 主线气泡自己有失败行，不合并。 */
+/** 主线气泡自己有失败行；Rewind 里每条失败都是可以选中的目标：都不合并。 */
 const NO_RETRIES: RetryView = {
 	lines: new Map(),
 	merged: new Set(),
@@ -1062,8 +1062,9 @@ export const Transcript = memo(function Transcript({
 	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
 	const openTurn = turnOpen ? turns.openStart : undefined;
 	const retries = useMemo(
-		() => (mainline ? NO_RETRIES : retryErrors(rows, turns.starts)),
-		[mainline, rows, turns.starts],
+		() =>
+			mainline || rewinding ? NO_RETRIES : retryErrors(rows, turns.starts),
+		[mainline, rewinding, rows, turns.starts],
 	);
 	const folds = useMemo(
 		() =>

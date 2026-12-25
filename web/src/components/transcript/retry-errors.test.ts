@@ -30,6 +30,16 @@ describe("retryErrors", () => {
 		);
 	});
 
+	it("以 narration 思考块返回的正文同样算恢复", () => {
+		const said = row(2, {
+			content: [{ type: "thinking", thinking: "好了", narration: true }],
+			stopReason: "stop",
+		});
+		expect(
+			retryErrors([failed(1), said], new Set([0])).lines.get(0)?.recovered,
+		).toBe(true);
+	});
+
 	it("最后仍失败：只留最后一条，标明没恢复", () => {
 		const view = retryErrors([failed(1), failed(2)], new Set([0]));
 		expect([...view.lines]).toEqual([

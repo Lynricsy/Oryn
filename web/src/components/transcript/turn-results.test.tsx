@@ -1,6 +1,6 @@
 /** 回合结束后主人看到的东西：成果直接可见、恢复了的失败不再报红、发出去的文件点得开。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../../api/queries";
 import type { JsonRecord } from "../../state/message-builder";
@@ -197,6 +197,33 @@ describe("引用的文件与发给助手的附件", () => {
 		).toBeInTheDocument();
 		expect(box.textContent).toContain("文件太大，内容没有发给 agent");
 		expect(box.querySelectorAll("img")).toHaveLength(1);
+	});
+
+	it("上传的 SVG（类型被认成文本）取回清洗后显示缩略图", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script><circle r="4"/></svg>',
+			),
+		);
+		const { container } = render(
+			<AttachmentChips
+				attachments={[
+					{
+						id: `att_${"A".repeat(26)}`,
+						name: "logo.svg",
+						path: "/files/logo.svg",
+						mime: "text/plain",
+						size: 9,
+					},
+				]}
+			/>,
+		);
+		await waitFor(() =>
+			expect(container.querySelector("img")?.src).toMatch(
+				/^data:image\/svg\+xml.*circle/,
+			),
+		);
+		expect(container.querySelector("img")?.src).not.toContain("script");
 	});
 
 	it("文件库里的图片有缩略图、点开进看图器，别的文件能下载；取不到缩略图时仍能下载", () => {

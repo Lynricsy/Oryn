@@ -322,7 +322,8 @@ export function AttachmentChips({
 				: null;
 	const sources = useImageSources(
 		attachments.map((a) => {
-			const svg = isSvg(a.mime);
+			// 上传时按内容认类型，SVG 常被认成文本：再看扩展名
+			const svg = isSvg(a.mime) || /\.svg$/i.test(a.name);
 			const url = svg || rasterMime(a.mime) ? urlOf(a, !svg) : null;
 			return url === null ? null : svg ? { svgUrl: url } : { src: url };
 		}),
@@ -334,7 +335,14 @@ export function AttachmentChips({
 		const src = sources[i];
 		if (!src || broken.has(a.path)) return;
 		galleryIndexByPath.set(a.path, gallery.length);
-		gallery.push({ src, alt: a.name, caption: a.name, filename: a.name });
+		gallery.push({
+			src,
+			alt: a.name,
+			caption: a.name,
+			filename: a.name,
+			// SVG 显示的是 data: 地址，认不出是哪个附件：明确给出（标注副本据此登记来源）
+			origin: { id: a.id ?? a.fileId },
+		});
 	});
 	return (
 		<>

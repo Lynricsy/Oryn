@@ -7,6 +7,7 @@
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
 import type { BubbleRow } from "./bubble-rows";
+import { isProse } from "./thinking-presentation";
 
 /** 一段连续失败，挂在显示它的那条消息上。 */
 export interface ModelRetry {
@@ -57,12 +58,8 @@ function hasOutput(message: JsonRecord): boolean {
 		Array.isArray(message.content) &&
 		message.content.some(
 			(b) =>
-				isRecord(b) &&
-				(b.type === "toolCall" ||
-					b.type === "image" ||
-					(b.type === "text" &&
-						typeof b.text === "string" &&
-						b.text.trim() !== "")),
+				isProse(b) ||
+				(isRecord(b) && (b.type === "toolCall" || b.type === "image")),
 		)
 	);
 }

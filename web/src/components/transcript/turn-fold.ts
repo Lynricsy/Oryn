@@ -14,6 +14,7 @@ import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
 import type { BubbleRow } from "./bubble-rows";
 import { isAutoMessage } from "./mainline";
+import { isProse } from "./thinking-presentation";
 
 /** 进行中的回合保持展开的最近 agent 行数（当前这条消息与上一批工具调用）。 */
 export const LIVE_TAIL_ROWS = 2;
@@ -90,16 +91,7 @@ export interface FoldHints {
 }
 
 function hasText(message: JsonRecord): boolean {
-	return (
-		Array.isArray(message.content) &&
-		message.content.some(
-			(b) =>
-				isRecord(b) &&
-				b.type === "text" &&
-				typeof b.text === "string" &&
-				b.text.trim() !== "",
-		)
-	);
+	return Array.isArray(message.content) && message.content.some(isProse);
 }
 
 /** 收起时的消息：只留保留块；结果对同一消息对象稳定（行的 memo 不被打破），保留的块变多或失败恢复了才换。 */

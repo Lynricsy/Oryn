@@ -19,6 +19,18 @@ export function isNarration(block: unknown): boolean {
 	);
 }
 
+/** 有字的正文块（含按正文显示的 narration）。 */
+export function isProse(block: unknown): boolean {
+	if (!isRecord(block)) return false;
+	const text =
+		block.type === "text"
+			? block.text
+			: isNarration(block)
+				? block.thinking
+				: undefined;
+	return typeof text === "string" && text.trim() !== "";
+}
+
 /** 进度更新块；也带 narration 时仍按进度更新。 */
 export function isProgressUpdate(block: unknown): boolean {
 	return (
