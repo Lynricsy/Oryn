@@ -895,11 +895,8 @@ function SpacesGroup({
 	);
 }
 
-/** 空间下线程的缩进：线程行的状态图标与空间行的对齐（空间行左侧留 1.75rem 给展开箭头）。 */
-const SPACE_DEPTH = 1.25;
-
 /**
- * 一个空间：空间行加它的线程，默认展开。收起时，藏起来的线程（含子孙与定时运行）里需要你的状态上卷到空间行的图标。
+ * 一个空间：空间行加它的线程，版式同项目分组（线程行不缩进，展开时与下一个空间之间留间隔），默认展开。收起时，藏起来的线程（含子孙与定时运行）里需要你的状态上卷到空间行的图标。
  * 线程所属项目不是空间的项目（或空间没有项目）时在行尾标出项目。
  */
 function SpaceItem({
@@ -938,7 +935,10 @@ function SpaceItem({
 			state = rolled;
 	}
 	return (
-		<div data-space={space.id}>
+		<div
+			data-space={space.id}
+			className={section && open ? "pb-2 last:pb-0" : undefined}
+		>
 			<SpaceRow
 				space={space}
 				state={state}
@@ -954,7 +954,6 @@ function SpaceItem({
 					byId={byId}
 					stackNames={stackNames}
 					childMap={childMap}
-					depth={SPACE_DEPTH}
 					now={now}
 					projectOf={(th) =>
 						th.projectId && th.projectId !== space.projectId
@@ -967,7 +966,11 @@ function SpaceItem({
 	);
 }
 
-/** 空间行：展开箭头 + 状态 + Space 名 + 聊天未读点 + 未归档线程数。点行进 Space 页，只有箭头控制展开。 */
+/**
+ * 空间行：图标 + Space 名 + 展开箭头 + 聊天未读点 + 提问数 + 状态 + 未归档线程数，与项目分组的标题行（`Group`）对齐。
+ * 点行进 Space 页（链接的点击区铺满整行），只有箭头控制展开；展开时箭头悬停才显现，触屏没有悬停，一直显示。
+ * 空闲是常态，不画状态图标。
+ */
 const SpaceRow = memo(function SpaceRow({
 	space,
 	state,
@@ -989,14 +992,28 @@ const SpaceRow = memo(function SpaceRow({
 	const { t } = useTranslation();
 	const { anchor, isActive } = usePaneLink(`/space/${space.id}`);
 	return (
-		<div className="relative">
+		<div
+			{...hoverCard("space", space.id)}
+			className={`group/space relative flex h-8 items-center gap-2 rounded-lg pr-2 pl-2.5 font-semibold text-xs transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] text-fg" : `${unread ? "text-fg" : "text-muted"} hover:bg-[var(--sb-hover)] hover:text-fg`}`}
+		>
+			<a
+				href={anchor.href}
+				aria-current={anchor["aria-current"]}
+				onClick={anchor.onClick}
+				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
+				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
+				className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg after:absolute after:inset-0"
+			>
+				<ProjectBadge name={space.name} icon={space.icon} />
+				<span className="min-w-0 flex-1 truncate">{space.name}</span>
+			</a>
 			{open !== undefined && (
 				<button
 					type="button"
 					aria-expanded={open}
 					aria-label={t("sidebar.spaceThreads", { name: space.name })}
 					onClick={() => uiStore.getState().toggleSpace(space.id)}
-					className="absolute top-0 left-0 grid h-8 w-7 place-items-center rounded-lg text-faint transition-colors duration-150 hover:text-fg"
+					className={`-mx-1.5 relative z-[1] grid h-8 w-6 shrink-0 place-items-center rounded-lg text-ghost transition-[color,opacity] duration-150 hover:text-fg ${open ? "pointer-fine:opacity-0 focus-visible:opacity-100 group-focus-within/space:opacity-100 group-hover/space:opacity-100" : ""}`}
 				>
 					<Icon
 						name={open ? "chevronDown" : "chevronRight"}
@@ -1005,30 +1022,14 @@ const SpaceRow = memo(function SpaceRow({
 					/>
 				</button>
 			)}
-			<a
-				href={anchor.href}
-				aria-current={anchor["aria-current"]}
-				onClick={anchor.onClick}
-				{...hoverCard("space", space.id)}
-				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
-				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
-				className={NAV_ROW({ isActive })}
-				style={{ paddingLeft: `${0.5 + SPACE_DEPTH}rem` }}
-			>
-				<ThreadStateIcon state={state} size={14} />
-				<span
-					className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
-				>
-					{space.name}
-				</span>
-				{unread && <UnreadDot />}
-				{asking > 0 && (
-					<Badge tone="accent">
-						{t("space.questions.badge", { count: asking })}
-					</Badge>
-				)}
-				<CountPill n={count} />
-			</a>
+			{unread && <UnreadDot />}
+			{asking > 0 && (
+				<Badge tone="accent">
+					{t("space.questions.badge", { count: asking })}
+				</Badge>
+			)}
+			{state !== "idle" && <ThreadStateIcon state={state} size={14} />}
+			<CountPill n={count} />
 		</div>
 	);
 });

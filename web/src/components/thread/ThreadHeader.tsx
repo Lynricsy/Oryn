@@ -705,7 +705,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					className="hidden shrink-0 items-center gap-2 text-sm @xl/header:inline-flex"
 					title={space.name}
 				>
-					<Icon name="target" size={14} aria-hidden className="text-faint" />
+					<ProjectBadge name={space.name} icon={space.icon} />
 					<span className="max-w-32 truncate text-muted hover:text-fg">
 						{space.name}
 					</span>

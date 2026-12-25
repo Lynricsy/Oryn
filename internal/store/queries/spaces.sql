@@ -1,8 +1,8 @@
 -- Spaces (M9): name + goal + optional project + one coordinator chat thread.
 
 -- name: CreateSpace :exec
-INSERT INTO spaces (id, name, goal, project_id, thread_id, created_at, updated_at)
-VALUES (@id, @name, @goal, @project_id, @thread_id, @created_at, @updated_at);
+INSERT INTO spaces (id, name, goal, icon, project_id, thread_id, created_at, updated_at)
+VALUES (@id, @name, @goal, @icon, @project_id, @thread_id, @created_at, @updated_at);
 
 -- name: GetSpace :one
 SELECT * FROM spaces WHERE id = @id;
@@ -31,11 +31,18 @@ JOIN threads t ON t.id = s.thread_id
 LEFT JOIN projects p ON p.id = s.project_id
 ORDER BY s.name;
 
--- Full write-back (the service reads, merges, writes).
+-- Full write-back (the service reads, merges, writes), except the icon: AdoptSpaceIcon may fill it between that read and
+-- this write, so it is only written when set_icon is true.
 -- name: UpdateSpace :execrows
-UPDATE spaces SET name = @name, goal = @goal, project_id = @project_id, archived_at = @archived_at,
+UPDATE spaces SET name = @name, goal = @goal,
+    icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, archived_at = @archived_at,
     updated_at = @updated_at
 WHERE id = @id;
+
+-- Fill the icon only while the space has none (auto-adopted from a title card; never overrides a manual pick).
+-- name: AdoptSpaceIcon :execrows
+UPDATE spaces SET icon = @icon, updated_at = @updated_at
+WHERE id = @id AND (icon IS NULL OR icon = '');
 
 -- name: DeleteSpace :execrows
 DELETE FROM spaces WHERE id = @id;

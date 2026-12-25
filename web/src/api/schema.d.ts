@@ -18728,6 +18728,8 @@ export interface components {
             id: components["schemas"]["SpaceId"];
             name: string;
             goal: string;
+            /** @description 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次 */
+            icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             /** @description 它的协调聊天线程（`kind = space`） */
@@ -18739,12 +18741,16 @@ export interface components {
         SpaceCreate: {
             name: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串等同省略 */
+            icon?: string;
             projectId?: components["schemas"]["ProjectId"];
         };
         /** @description 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启 */
         SpacePatch: {
             name?: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入） */
+            icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             archived?: boolean;

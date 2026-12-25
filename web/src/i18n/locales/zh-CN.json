@@ -8884,6 +8884,7 @@
 		"discardBody": "改动还没有保存，放弃后会丢失。",
 		"discard": "放弃修改",
 		"name": "名称",
+		"icon": "空间图标",
 		"nameHint": "比如「发布 2.0」",
 		"nameTaken": "已有同名的空间",
 		"goal": "目标",

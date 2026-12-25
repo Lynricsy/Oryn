@@ -651,6 +651,7 @@ export class MockAutomation {
 					id,
 					name,
 					goal: b.goal ?? "",
+					...(b.icon ? { icon: b.icon } : {}),
 					...(b.projectId ? { projectId: b.projectId } : {}),
 					threadId: chat.id,
 					createdAt: now,
@@ -712,6 +713,7 @@ export class MockAutomation {
 				const next: Space = { ...cur, updatedAt: Date.now() };
 				if (typeof b.name === "string") next.name = b.name.trim();
 				if (typeof b.goal === "string") next.goal = b.goal;
+				if (b.icon !== undefined) next.icon = b.icon || undefined;
 				if (b.projectId !== undefined) {
 					if (b.projectId) next.projectId = b.projectId;
 					else delete next.projectId;

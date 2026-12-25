@@ -522,7 +522,7 @@ export function ProjectMark({
 	);
 }
 
-/** 项目徽标：圆角方块，有图标字形（Nerd/emoji）用图标，否则用名字首字。 */
+/** 项目与空间的徽标：圆角方块，有图标字形（Nerd/emoji）用图标，否则用名字首字。 */
 export function ProjectBadge({
 	name,
 	icon,

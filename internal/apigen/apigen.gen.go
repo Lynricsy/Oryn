@@ -22343,6 +22343,9 @@ type Space struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 	Goal      string      `json:"goal"`
 
+	// Icon 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
+	Icon *string `json:"icon,omitempty"`
+
 	// ID `spc_<ulid>`（M9）
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
@@ -22360,6 +22363,9 @@ type Space struct {
 // SpaceCreate defines model for SpaceCreate.
 type SpaceCreate struct {
 	Goal *string `json:"goal,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串等同省略
+	Icon *string `json:"icon,omitempty"`
 	Name string  `json:"name"`
 
 	// ProjectID `prj_<ulid>`
@@ -22400,7 +22406,10 @@ type SpaceOwnerNotesInput struct {
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
 	Goal     *string `json:"goal,omitempty"`
-	Name     *string `json:"name,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
+	Icon *string `json:"icon,omitempty"`
+	Name *string `json:"name,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`

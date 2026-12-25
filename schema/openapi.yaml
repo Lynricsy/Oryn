@@ -23844,6 +23844,9 @@ components:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          description: 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
         projectId:
           allOf:
             - $ref: '#/components/schemas/ProjectId'
@@ -23861,6 +23864,10 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          maxLength: 16
+          description: 单个字形（一个字素，≤16 字节）；空串等同省略
         projectId: { $ref: '#/components/schemas/ProjectId' }
     SpacePatch:
       type: object
@@ -23868,6 +23875,10 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         goal: { type: string, maxLength: 2000 }
+        icon:
+          type: string
+          maxLength: 16
+          description: 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
         projectId:
           type: string
           description: '`prj_…`；空串 = 改为无项目'
