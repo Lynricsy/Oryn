@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useIntentNavigation } from "../../lib/intent";
 import { leaveThen } from "../../lib/leave-page";
+import { TOAST_CLOSE } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
@@ -62,6 +63,8 @@ function Toast({ n }: { n: AppNotification }) {
 				icon="close"
 				box="xs"
 				label={t("common.close")}
+				{...{ [TOAST_CLOSE]: "" }}
+				onMouseDown={(e) => e.preventDefault()}
 				onClick={() => store.dismissToast(n.id)}
 			/>
 		</div>

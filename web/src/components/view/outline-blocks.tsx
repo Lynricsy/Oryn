@@ -2,21 +2,20 @@
  * 声明式视图里的结构块：`tree`（可折叠的层级树）与 `checklist`（只读的进度清单）。
  * 文字一律按纯文本显示；两者都不回传操作，折叠状态只在本地。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	CHECKLIST_MAX_ITEMS,
 	type ChecklistBlock,
 	type ChecklistState,
 	TREE_MAX_LEVELS,
-	TREE_MAX_NODES,
 	type TreeBlock,
 	type TreeNode,
 } from "../../lib/view/spec";
 import { Icon } from "../ui/icons";
-import { TonePill } from "./blocks";
+import { TonePill, WithNote } from "./blocks";
+import { useFirstItems } from "./more";
 
-/** 超出上限时写在块底部的说明。 */
+/** 写在块底部的说明。 */
 function LimitNote({ children }: { children: ReactNode }): ReactNode {
 	return (
 		<p className="m-0 flex items-start gap-1.5 px-3.5 py-1.5 text-muted text-xs leading-[1.125rem]">
@@ -135,9 +134,31 @@ function TreeRows({
 	));
 }
 
+/** 按显示顺序取前 `budget.left` 个节点，保持层级。 */
+function firstNodes(
+	nodes: readonly TreeNode[],
+	budget: { left: number },
+): TreeNode[] {
+	const out: TreeNode[] = [];
+	for (const node of nodes) {
+		if (budget.left <= 0) break;
+		budget.left--;
+		out.push({ ...node, children: firstNodes(node.children, budget) });
+	}
+	return out;
+}
+
 export function TreeView({ block }: { block: TreeBlock }): ReactNode {
 	const { t } = useTranslation();
-	return (
+	const { limit, note } = useFirstItems(block.total, "items");
+	const nodes = useMemo(
+		() =>
+			limit < block.total
+				? firstNodes(block.nodes, { left: limit })
+				: block.nodes,
+		[block, limit],
+	);
+	const tree = (
 		<div className="view-tray min-w-0 py-1.5">
 			{/*
 			 * 标题与尾部文字有最小宽度，窄栏里层级深到放不下时在树里横向滚动，不撑破外面的版面。
@@ -147,20 +168,8 @@ export function TreeView({ block }: { block: TreeBlock }): ReactNode {
 				key={block.collapsedDepth}
 				className="m-0 list-none overflow-x-auto px-1.5 py-0"
 			>
-				<TreeRows
-					nodes={block.nodes}
-					level={0}
-					openLevels={block.collapsedDepth}
-				/>
+				<TreeRows nodes={nodes} level={0} openLevels={block.collapsedDepth} />
 			</ul>
-			{block.omitted > 0 && (
-				<LimitNote>
-					{t("view.block.tree.omitted", {
-						max: TREE_MAX_NODES,
-						rest: block.omitted,
-					})}
-				</LimitNote>
-			)}
 			{block.flattened && (
 				<LimitNote>
 					{t("view.block.tree.flattened", { max: TREE_MAX_LEVELS })}
@@ -168,6 +177,7 @@ export function TreeView({ block }: { block: TreeBlock }): ReactNode {
 			)}
 		</div>
 	);
+	return <WithNote note={note}>{tree}</WithNote>;
 }
 
 /** 条目的状态标记：带勾实心圆、半填的圈、空心圈。画成圆而不是方框，不像能点的复选框。 */
@@ -197,17 +207,17 @@ const CHECKLIST_TITLE: Record<ChecklistState, string> = {
 
 export function ChecklistView({ block }: { block: ChecklistBlock }): ReactNode {
 	const { t } = useTranslation();
-	const rest = block.total - block.items.length;
-	return (
+	const { limit, note } = useFirstItems(block.items.length, "items");
+	const list = (
 		<div className="view-tray view-rows min-w-0">
 			<p className="m-0 px-3.5 py-2 text-faint text-xs tabular-nums leading-[1.125rem]">
 				{t("view.block.checklist.progress", {
-					done: block.done,
-					total: block.total,
+					done: block.items.filter((it) => it.state === "done").length,
+					total: block.items.length,
 				})}
 			</p>
 			<ul className="m-0 flex list-none flex-col px-0 py-1">
-				{block.items.map((it, i) => (
+				{block.items.slice(0, limit).map((it, i) => (
 					<li
 						// biome-ignore lint/suspicious/noArrayIndexKey: 条目可能重名，顺序即身份
 						key={i}
@@ -242,14 +252,7 @@ export function ChecklistView({ block }: { block: ChecklistBlock }): ReactNode {
 					</li>
 				))}
 			</ul>
-			{rest > 0 && (
-				<LimitNote>
-					{t("view.block.checklist.omitted", {
-						max: CHECKLIST_MAX_ITEMS,
-						rest,
-					})}
-				</LimitNote>
-			)}
 		</div>
 	);
+	return <WithNote note={note}>{list}</WithNote>;
 }

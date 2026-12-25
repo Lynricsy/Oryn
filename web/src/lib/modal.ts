@@ -12,11 +12,11 @@ const inerted = new Set<Element>();
 /** 盖在模态之上、始终可操作的层的标记。 */
 export const OVER_MODAL = "data-over-modal";
 
-/** 点在提示（通知横幅、撤销提示）上：不算点菜单、浮层的外面，它们不因此关上。 */
-export function onToast(target: EventTarget | null): boolean {
-	return (
-		target instanceof Element && target.closest(`[${OVER_MODAL}]`) !== null
-	);
+/** 提示上的 × 带这个属性：只关掉提示，不算点菜单、浮层的外面，也不拿走它们的焦点。 */
+export const TOAST_CLOSE = "data-toast-close";
+
+export function onToastClose(target: EventTarget | null): boolean {
+	return target instanceof Element && target.closest(`[${TOAST_CLOSE}]`) !== null;
 }
 /** 由本模块设上 `aria-owns` 的模态 */
 let owner: Element | null = null;

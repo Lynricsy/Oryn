@@ -284,7 +284,7 @@ function ExclusionRow({
 	const del = useDeleteOwnerMemoryExclusion();
 	const kind = e.forgotten ? "forgotten" : e.kind;
 	const name =
-		e.kind === "thread" && e.name
+		e.kind === "thread" && e.name !== undefined
 			? parseTitleCard(e.name).text || t("thread.untitled")
 			: (e.name ?? e.targetId);
 	const remove = async (): Promise<void> => {

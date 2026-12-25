@@ -29,7 +29,7 @@ import {
 	isTopModal,
 	modalHosts,
 	OVER_MODAL,
-	onToast,
+	onToastClose,
 	overlayRoot,
 	pushModal,
 	trapTab,
@@ -650,7 +650,7 @@ export function Menu({
 			if (
 				ref.current &&
 				!ref.current.contains(e.target as Node) &&
-				!onToast(e.target)
+				!onToastClose(e.target)
 			)
 				setOpen(false);
 		};
@@ -926,7 +926,7 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node) && !onToast(e.target))
+			if (!wrapRef.current?.contains(e.target as Node) && !onToastClose(e.target))
 				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
@@ -1465,6 +1465,9 @@ const FRIENDLY_CODES = [
 	"profile_not_found",
 	"copy_unreadable",
 	"kept_content_missing",
+	"agent_working",
+	"keep_files_changed",
+	"keep_path_blocked",
 	"kept_not_saved",
 	"copy_not_maskable",
 	"secrets_unavailable",

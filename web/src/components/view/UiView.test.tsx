@@ -12,15 +12,19 @@ import { type FormBlock, normalizeUiSpec } from "../../lib/view/spec";
 import { UiView, type UiViewProps } from "./UiView";
 
 const chartMock = vi.hoisted(() => ({
-	configs: [] as unknown[],
+	configs: [] as { options?: { bad?: boolean } }[],
 	destroyed: 0,
+	/** 带 `options.bad` 的配置画不出来；`always` 时一律画不出来。 */
+	always: false,
 }));
 
 vi.mock("chart.js/auto", () => ({
 	default: class {
 		static defaults = { font: {} };
-		constructor(_canvas: unknown, config: unknown) {
+		static getChart = () => undefined;
+		constructor(_canvas: unknown, config: { options?: { bad?: boolean } }) {
 			chartMock.configs.push(config);
+			if (chartMock.always || config.options?.bad) throw new Error("bad");
 		}
 		destroy() {
 			chartMock.destroyed++;
@@ -346,7 +350,7 @@ describe("UiView 块渲染", () => {
 		expect(screen.queryByText("net")).toBeNull();
 	});
 
-	it("tree：超出节点数与层数上限时写明", () => {
+	it("tree：先画一部分并写明总数，点「全部显示」后画全；超出层数上限时写明", () => {
 		renderView({
 			blocks: [
 				{
@@ -364,9 +368,10 @@ describe("UiView 块渲染", () => {
 				},
 			],
 		});
-		expect(
-			screen.getByText("只显示前 200 个节点，还有 5 个没有显示"),
-		).toBeInTheDocument();
+		expect(screen.queryByText("r194")).toBeNull();
+		expect(screen.getByText("共 205 条，先显示前 100 条")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "全部显示" }));
+		expect(screen.getByText("r194")).toBeInTheDocument();
 		expect(
 			screen.getByText("层级最多显示 8 层，更深的节点并到第 8 层"),
 		).toBeInTheDocument();
@@ -400,21 +405,38 @@ describe("UiView 块渲染", () => {
 		expect(onAnswer).not.toHaveBeenCalled();
 	});
 
-	it("checklist：超出上限时写明没有显示的条数", () => {
+	it("300 行的表格：显示前 100 行与总行数，点「全部显示」后 300 行都在", () => {
+		renderView({
+			blocks: [
+				{
+					type: "table",
+					columns: [{ key: "n", label: "编号" }],
+					rows: Array.from({ length: 300 }, (_, i) => ({ n: `R${i}` })),
+				},
+			],
+		});
+		expect(screen.getByText("R99")).toBeInTheDocument();
+		expect(screen.queryByText("R100")).toBeNull();
+		expect(screen.getByText("共 300 行，先显示前 100 行")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "全部显示" }));
+		expect(screen.getByText("R299")).toBeInTheDocument();
+		expect(screen.getByText("共 300 行")).toBeInTheDocument();
+	});
+
+	it("checklist：完成数按全部条目算，不只算显示出来的", () => {
 		renderView({
 			blocks: [
 				{
 					type: "checklist",
-					items: Array.from({ length: 52 }, (_, i) => ({
+					items: Array.from({ length: 120 }, (_, i) => ({
 						title: `t${i}`,
-						state: "todo",
+						state: i < 110 ? "done" : "todo",
 					})),
 				},
 			],
 		});
-		expect(
-			screen.getByText("只显示前 50 条，还有 2 条没有显示"),
-		).toBeInTheDocument();
+		expect(screen.getByText("已完成 110 / 120")).toBeInTheDocument();
+		expect(screen.queryByText("t119")).toBeNull();
 	});
 
 	it("tree 与 checklist 的文字按纯文本显示，不解析 HTML 与 Markdown", () => {
@@ -482,6 +504,53 @@ describe("UiView 块渲染", () => {
 		expect(container.querySelector("canvas")).toBeNull();
 		expect(container.querySelector("svg rect")).toBeNull();
 		expect(chartMock.configs).toHaveLength(before);
+	});
+
+	describe("图表画不出来时", () => {
+		const chart = (data: unknown, options?: unknown) => ({
+			blocks: [{ type: "chart", chartType: "bar", data, options }],
+		});
+		const DATA = {
+			labels: ["一月", "二月"],
+			datasets: [{ label: "收入", data: [12, 34] }],
+		};
+		afterEach(() => {
+			chartMock.always = false;
+		});
+
+		it("模型给的选项有错：去掉选项照样画出图", async () => {
+			chartMock.configs = [];
+			renderView(chart(DATA, { bad: true }));
+			await waitFor(() => expect(chartMock.configs).toHaveLength(2));
+			expect(chartMock.configs[1]?.options?.bad).toBeUndefined();
+			expect(screen.getByRole("img", { name: "图表" })).toBeInTheDocument();
+			expect(screen.queryByRole("table")).toBeNull();
+		});
+
+		it("去掉选项重画时留着字段映射", async () => {
+			chartMock.configs = [];
+			const parsing = { xAxisKey: "date", yAxisKey: "value" };
+			renderView(
+				chart(
+					{ datasets: [{ data: [{ date: "2026-01-01", value: 3 }] }] },
+					{ bad: true, parsing },
+				),
+			);
+			await waitFor(() => expect(chartMock.configs).toHaveLength(2));
+			expect(chartMock.configs[1]?.options).toMatchObject({ parsing });
+		});
+
+		it("去掉选项仍画不出：改用数据表格", async () => {
+			chartMock.always = true;
+			renderView(chart(DATA));
+			const table = await screen.findByRole("table");
+			expect(table).toHaveTextContent("类别收入一月12二月34");
+		});
+
+		it("没有数字可画：写明没有数据，不画空坐标轴", () => {
+			renderView(chart({ labels: [], datasets: [{ data: ["甲", null] }] }));
+			expect(screen.getByText("没有可显示的数据")).toBeInTheDocument();
+		});
 	});
 
 	it("卸载时销毁图表", async () => {

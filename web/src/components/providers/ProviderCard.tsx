@@ -23,7 +23,7 @@ import {
 	formatUptime,
 	withUnlimitedCount,
 } from "../../lib/format";
-import { useIndex } from "../../state/stores";
+import { indexStore, useIndex } from "../../state/stores";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
@@ -865,6 +865,12 @@ export function ProviderCard({
 			}
 			const ok = await confirmAction({
 				title: t("providers.overview.orbs.deleteConfirm", {
+					name:
+						orb.threadTitles[0] ||
+						indexStore.getState().threads[orb.kept?.threadIds[0] ?? ""]
+							?.title ||
+						orb.projectName ||
+						t("providers.overview.orbs.untitled"),
 					id: shortId(orb.id),
 				}),
 				body: t(

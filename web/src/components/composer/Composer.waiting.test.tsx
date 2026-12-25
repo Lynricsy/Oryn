@@ -211,4 +211,10 @@ it("输入框下的红字：改了内容就去掉；没有连上的那条在连�
 	fail(new Error("附件太多"));
 	reconnect();
 	expect(getComposerDraft(A).error).not.toBeNull();
+
+	// 离开这条线程期间恢复的，回来时也去掉
+	cleanup();
+	patchComposerDraft(A, { error: new TypeError("Failed to fetch") });
+	mount();
+	expect(getComposerDraft(A).error).toBeNull();
 });

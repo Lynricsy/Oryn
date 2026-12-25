@@ -1733,7 +1733,7 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
-					{boxPick && (
+					{boxPick && !assistantTarget && (
 						<p className="mt-2 text-center text-muted text-sm">
 							{t("newThread.boxLive")}
 						</p>

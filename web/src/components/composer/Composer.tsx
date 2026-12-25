@@ -303,15 +303,17 @@ export const Composer = memo(function Composer({
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
 	// 连接恢复后，「没有连上」的红字随之去掉
-	useEffect(
-		() =>
-			connectionStore.subscribe((now, before) => {
-				if (now.status !== "open" || before.status === "open") return;
-				if (isConnectionError(getComposerDraft(threadId).error))
-					patchComposerDraft(threadId, { error: null });
-			}),
-		[threadId],
-	);
+	useEffect(() => {
+		const clear = () => {
+			if (isConnectionError(getComposerDraft(threadId).error))
+				patchComposerDraft(threadId, { error: null });
+		};
+		// 离开这条线程期间恢复的
+		if (connectionStore.getState().status === "open") clear();
+		return connectionStore.subscribe((now, before) => {
+			if (now.status === "open" && before.status !== "open") clear();
+		});
+	}, [threadId]);
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
 	const artifactSelection = useComposerDraft(
 		threadId,

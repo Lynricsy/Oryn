@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { leaveThen } from "../../lib/leave-page";
+import { TOAST_CLOSE } from "../../lib/modal";
 import { dismissToast, type Toast, useToasts } from "../../state/toasts";
 import { Icon } from "./icons";
 import { Button, IconButton, Spinner } from "./primitives";
@@ -51,6 +52,8 @@ function ToastRow({ toast }: { toast: Toast }): ReactNode {
 				icon="close"
 				box="xs"
 				label={t("common.close")}
+				{...{ [TOAST_CLOSE]: "" }}
+				onMouseDown={(e) => e.preventDefault()}
 				onClick={() => dismissToast(toast.id)}
 			/>
 		</div>

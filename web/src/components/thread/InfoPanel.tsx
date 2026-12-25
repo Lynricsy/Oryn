@@ -46,6 +46,7 @@ import {
 } from "../../lib/format";
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
+import { useShownOrb } from "../../lib/orb-status";
 import {
 	renewFailKey,
 	swapActive,
@@ -103,6 +104,7 @@ import {
 	Spec,
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
+import { KeptCodeRow } from "./KeptCode";
 import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
 import { PressureNotice, ResizeNotice, TerminalAwakeNotice } from "./OrbResize";
@@ -115,7 +117,7 @@ import {
 import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
-import { useOrbOf, useShownOrb } from "./ThreadHeader";
+import { useOrbOf } from "./ThreadHeader";
 
 // 稳定的空数组，避免没有数据时分组和曲线因新引用而重算。
 const NO_PHASES: readonly TodoPhase[] = [];
@@ -960,6 +962,7 @@ function OrbRows({ threadId }: { threadId: string }) {
 		<>
 			<ServicesRow threadId={threadId} orb={orb} />
 			{orb.kind !== "runner" && <EnvRow orb={orb} />}
+			{orb.kind !== "runner" && <KeptCodeRow threadId={threadId} />}
 			{orb.kind !== "runner" && <SessionFilesRow threadId={threadId} />}
 			<ConfigCopiesRow threadId={threadId} />
 			<DesktopProfileRow orb={orb} />
