@@ -28,6 +28,7 @@ import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { indexStore } from "../state/stores";
+import { loadSideColumns, uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
 import { pickOption } from "../test/select";
 import { SpacePage } from "./SpacePage";
@@ -40,13 +41,20 @@ vi.mock("./ThreadPage", async (orig) => ({
 		variant,
 		header,
 		subheader,
+		edgeRight,
 	}: {
+		edgeRight?: boolean;
 		threadId: string;
 		variant: string;
 		header?: (l: ThreadPageModule.ScreenHeaderLayout) => ReactNode;
 		subheader?: ReactNode;
 	}) => (
-		<div data-testid="screen" data-thread={threadId} data-variant={variant}>
+		<div
+			data-testid="screen"
+			data-thread={threadId}
+			data-variant={variant}
+			data-edge-right={edgeRight}
+		>
 			{header?.({
 				sidebarToggle: false,
 				veil: 64,
@@ -82,6 +90,8 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 	window.innerWidth = initialWidth;
+	localStorage.clear();
+	uiStore.setState(loadSideColumns());
 	indexStore.getState().setAll([], 0);
 });
 
@@ -172,6 +182,43 @@ describe("SpacePage", () => {
 			"space-schedules",
 			"space-threads",
 		]);
+	});
+
+	it("expanded：页头开关收起右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
+		const threadPanel = uiStore.getState().panelOpen;
+		const { unmount } = mount(1280);
+		const chat = await screen.findByTestId("screen");
+		const toggle = within(chat).getByRole("button", { name: "信息面板" });
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "搜索线程" }), {
+			target: { value: "写到一半" },
+		});
+
+		fireEvent.click(toggle);
+		const side = screen.getByTestId("space-side");
+		await waitFor(() => expect(side).not.toBeVisible());
+		expect(chat).toHaveAttribute("data-edge-right", "true");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(uiStore.getState().panelOpen).toBe(threadPanel);
+
+		fireEvent.click(toggle);
+		expect(side).toBeVisible();
+		expect(chat).toHaveAttribute("data-edge-right", "false");
+		expect(screen.getByRole("textbox", { name: "搜索线程" })).toHaveValue(
+			"写到一半",
+		);
+
+		// 右列自己的关闭钮；重新载入后仍收着
+		fireEvent.click(
+			within(side).getAllByRole("button", { name: "关闭" })[0] as HTMLElement,
+		);
+		await waitFor(() => expect(side).not.toBeVisible());
+		unmount();
+		uiStore.setState(loadSideColumns());
+		mount(1280);
+		await screen.findByTestId("screen");
+		expect(screen.queryByTestId("space-side")).toBeNull();
 	});
 
 	it("线程三段随索引实时变化", async () => {

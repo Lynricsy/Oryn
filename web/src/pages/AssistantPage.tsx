@@ -445,6 +445,11 @@ function MainlineLayout({
 										threadId={threadId}
 										column={!tabbed}
 										onShowChat={tabbed ? () => setTab("chat") : undefined}
+										onClose={
+											tabbed || segments
+												? undefined
+												: () => uiStore.getState().setBotSide(false)
+										}
 									/>
 								</div>
 							</div>

@@ -1,6 +1,7 @@
 /**
  * Space 页（M9）：Space = 名称 + 目标 + 默认项目 + 一个协调聊天。
- * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列 320px（进度图 → 笔记 → 定时 → 线程）。
+ * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列（进度图 → 笔记 → 定时 → 线程），与线程页右栏同一套开关、关闭钮与拖宽，
+ *   开合和列宽记在 `uiStore.spaceSide*`，与线程页分开。
  * medium：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
  * compact：同两个视图，由页头右边的圆钮切换（线程页的视图菜单也在那里）。
  * 页头：项目、Space 名、可点开编辑的目标、菜单（编辑 / 归档 / 删除）；手机是同线程页的三件玻璃（`CompactHeader`），
@@ -9,6 +10,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	type CSSProperties,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
@@ -27,6 +29,10 @@ import {
 	useSpaceProgress,
 	useUpdateSpace,
 } from "../api/space-queries";
+import {
+	useChromeSides,
+	ChromeTail,
+} from "../components/layout/WindowControls";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
 import { SpaceProgress } from "../components/space/SpaceProgress";
@@ -57,12 +63,21 @@ import {
 	useNativeHeaderAvailable,
 } from "../lib/native-header";
 import { useNerdMask } from "../lib/nerd-mask";
+import { usePresence } from "../lib/presence";
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import { usePageChromeLeft } from "../state/ui";
+import {
+	SPACE_SIDE_MIN_WIDTH,
+	uiStore,
+	usePageChromeLeft,
+	useUi,
+} from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
+	PANEL_ANIM_MS,
+	PANEL_W,
+	PanelResizer,
 	type ScreenHeaderLayout,
 	TAB_ROW,
 	ThreadScreen,
@@ -129,10 +144,13 @@ function SpaceHeader({
 	space,
 	layout,
 	view,
+	sideOpen,
 	onEdit,
 }: {
 	space: Space;
 	layout: ScreenHeaderLayout;
+	/** 宽屏右列的开合；不给就没有开关（右列此时是标签） */
+	sideOpen?: boolean;
 	/** 手机：当前视图与切换（页头右边的圆钮）；宽屏不给 */
 	view?: { tab: SpaceTab; onTab: (tab: SpaceTab) => void };
 	onEdit: () => void;
@@ -292,7 +310,7 @@ function SpaceHeader({
 						data-testid="space-goal"
 						onClick={onEdit}
 						title={goal}
-						className="hidden min-w-0 shrink truncate rounded-md px-1.5 py-0.5 text-left text-muted text-xs hover:bg-hover hover:text-fg @lg/header:inline"
+						className="hidden min-w-0 shrink-[999] truncate rounded-md px-1.5 py-0.5 text-left text-muted text-xs hover:bg-hover hover:text-fg @lg/header:inline"
 					>
 						{goal}
 					</button>
@@ -305,6 +323,15 @@ function SpaceHeader({
 							{describeError(error, t)}
 						</span>
 					) : null}
+					{sideOpen !== undefined && (
+						<IconButton
+							icon="panel"
+							label={t("nav.infoPanel")}
+							active={sideOpen}
+							aria-expanded={sideOpen}
+							onClick={() => uiStore.getState().setSpaceSide(!sideOpen)}
+						/>
+					)}
 					<Menu
 						items={[editItem, archiveItem, deleteItem]}
 						trigger={(p) => (
@@ -374,6 +401,10 @@ function SpaceView({
 	const compact = bp === "compact";
 	const safeTop = useSafeTop();
 	const chromeLeft = usePageChromeLeft();
+	const chromeRight = useChromeSides().right !== null;
+	const sideOpen = useUi((x) => x.spaceSideOpen);
+	const sideWidth = useUi((x) => x.spaceSideWidth);
+	const side = usePresence(expanded && sideOpen, PANEL_ANIM_MS);
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
 	const intentKey = useIntentKey();
@@ -385,7 +416,8 @@ function SpaceView({
 	}, [intentKey]);
 	// 「线程」一侧首次露出后保持挂载，收起只用 hidden：换布局时里面写到一半的内容不丢
 	const [sideMounted, setSideMounted] = useState(false);
-	if (!sideMounted && (expanded || tab !== "chat")) setSideMounted(true);
+	if (!sideMounted && (expanded ? sideOpen : tab !== "chat"))
+		setSideMounted(true);
 	const s = space.data;
 	const header = useMemo(
 		() =>
@@ -395,11 +427,12 @@ function SpaceView({
 							space={s}
 							layout={layout}
 							view={compact ? { tab, onTab: setTab } : undefined}
+							sideOpen={expanded ? sideOpen : undefined}
 							onEdit={() => onEdit(s)}
 						/>
 					)
 				: undefined,
-		[s, onEdit, compact, tab],
+		[s, onEdit, compact, tab, expanded, sideOpen],
 	);
 	if (!s || !header) {
 		if (space.isPending)
@@ -431,12 +464,12 @@ function SpaceView({
 	}
 	const tabs = <SpaceTabs tab={tab} onTab={setTab} />;
 	const away = !expanded && tab !== "chat";
-	const sideShown = expanded || away;
+	const sideShown = expanded ? side.mounted : away;
 	// 宽屏并排与窄屏标签共用一棵树：旋转屏幕、调整窗口宽度时，输入框（光标、上传中的附件）与写到一半的回答不重建
 	return (
 		<div
 			data-testid="space-page"
-			className="relative flex h-full min-w-0 flex-1"
+			className={`relative flex h-full min-w-0 flex-1 ${expanded ? "@container" : ""}`}
 		>
 			{/*
 			 * 切到「线程」时聊天不用 display:none（会让 react-virtual 把在屏行测成 0、回来时阅读位置漂移，
@@ -455,7 +488,7 @@ function SpaceView({
 						header={header}
 						headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
 						subheader={bp === "medium" ? tabs : undefined}
-						edgeRight={expanded ? false : undefined}
+						edgeRight={expanded ? !sideOpen : undefined}
 						hidden={away}
 					/>
 				</NativeHeaderContext.Provider>
@@ -463,13 +496,59 @@ function SpaceView({
 			{(sideShown || sideMounted) && (
 				<aside
 					data-testid={expanded ? "space-side" : undefined}
+					aria-label={expanded ? t("nav.infoPanel") : undefined}
 					hidden={!sideShown}
-					className={`h-full ${expanded ? "ml-2 w-80 shrink-0" : "min-w-0 flex-1"}`}
+					inert={expanded && !sideOpen}
+					// 与线程页的面板列同一套开合与列宽；收起后只是 hidden，写到一半的内容不丢
+					className={`h-full min-w-0 ${
+						!expanded
+							? "flex-1"
+							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
+					}`}
+					style={
+						expanded
+							? ({
+									"--pw": `${sideWidth}px`,
+									"--pw-eff": PANEL_W,
+								} as CSSProperties)
+							: undefined
+					}
 				>
+					{expanded && side.shown && (
+						<PanelResizer
+							width={sideWidth}
+							min={SPACE_SIDE_MIN_WIDTH}
+							onWidth={uiStore.getState().setSpaceSideWidth}
+						/>
+					)}
 					<Sheet
 						inset={expanded}
-						className={`h-full ${expanded ? `overflow-y-auto p-4 ${DC_SHEET_RIGHT}` : "flex min-w-0 flex-col"}`}
+						className={`flex h-full min-w-0 flex-col ${
+							expanded
+								? `w-[var(--pw-eff)] transition-opacity duration-[260ms] ease-out ${side.shown ? "opacity-100" : "opacity-0"} ${DC_SHEET_RIGHT}`
+								: ""
+						}`}
 					>
+						{expanded && (
+							<div
+								data-window-drag={chromeRight ? "" : undefined}
+								className="flex h-12 shrink-0 items-center gap-1 pr-2 pl-4"
+							>
+								<h2 className="min-w-0 flex-1 truncate font-semibold text-sm">
+									{t("nav.infoPanel")}
+								</h2>
+								{chromeRight ? (
+									<ChromeTail />
+								) : (
+									<IconButton
+										icon="close"
+										size={14}
+										label={t("common.close")}
+										onClick={() => uiStore.getState().setSpaceSide(false)}
+									/>
+								)}
+							</div>
+						)}
 						{!expanded && (
 							<div
 								className="relative z-10 shrink-0"
@@ -493,11 +572,7 @@ function SpaceView({
 						)}
 						<div
 							data-testid={expanded ? undefined : "space-side"}
-							className={
-								expanded
-									? undefined
-									: "min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-safe sm:px-5"
-							}
+							className={`min-h-0 flex-1 overflow-y-auto ${expanded ? "px-4 pt-1 pb-4" : "px-3 pt-2 pb-safe sm:px-5"}`}
 						>
 							<div className={expanded ? undefined : "mx-auto max-w-2xl pb-6"}>
 								<SpaceSide space={s} />
