@@ -1248,6 +1248,8 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
+	/** 这次提交刚重新核对过模型清单，不再核对。 */
+	const modelChecked = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
@@ -1423,6 +1425,7 @@ export const Composer = memo(function Composer({
 		}
 		// 一个模型都没有：不发送，内容留在输入框（斜杠命令、bash 等不一定用模型，照常交出去）
 		if (
+			!modelChecked.current &&
 			!modelGate.known() &&
 			(asText.kind === "text" ||
 				asText.kind === "queue" ||
@@ -1436,7 +1439,21 @@ export const Composer = memo(function Composer({
 				return;
 			}
 			flushSync(() => undefined);
-			return submitRef.current(mode);
+			// 核对期间改过内容：留给主人自己再按一次，不替他把后写的发出去
+			const now = draftRef.current;
+			if (
+				now.text !== sent.text ||
+				now.items !== sent.items ||
+				now.quote !== sent.quote ||
+				now.artifactSelection !== sent.artifactSelection
+			)
+				return;
+			modelChecked.current = true;
+			try {
+				return await submitRef.current(mode);
+			} finally {
+				modelChecked.current = false;
+			}
 		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
 		if (

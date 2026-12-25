@@ -20,7 +20,9 @@ export function hasOrbProvider(providers: readonly Provider[]): boolean {
 }
 
 function lacksModel(catalog: ModelCatalog | undefined): boolean {
-	return catalog !== undefined && chatModels(catalog).length === 0;
+	return (
+		catalog !== undefined && !catalog.stale && chatModels(catalog).length === 0
+	);
 }
 
 /** 还没有接入任何机器（节点与 runner 都没有）。 */
@@ -37,18 +39,15 @@ export function useNeedsModel(): boolean {
 }
 
 async function recheck(qc: QueryClient): Promise<boolean> {
-	const cached = () => qc.getQueryData<ModelCatalog>(modelCatalogKeys.all);
-	if (!lacksModel(cached())) return false;
-	// 可能刚在别的标签页或设备上接好
-	await qc
+	if (!lacksModel(qc.getQueryData<ModelCatalog>(modelCatalogKeys.all)))
+		return false;
+	// 可能刚在别的标签页或设备上接好；这次没读到就不拦，由发送后的结果说明
+	return qc
 		.fetchQuery({ ...modelCatalogQuery(), staleTime: 0 })
-		.catch(() => undefined);
-	return lacksModel(cached());
+		.then(lacksModel, () => false);
 }
 
-/**
- * 发送前核对：`known` 同步报告手上的清单里有没有模型，`stillLacks` 在它说没有时重新读一次再下结论。
- */
+/** 发送前核对有没有模型：`known` 同步看手上的清单，`stillLacks` 在它说没有时重新读一次再下结论。 */
 export function useModelGate(): {
 	known: () => boolean;
 	stillLacks: () => Promise<boolean>;

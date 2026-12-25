@@ -3359,6 +3359,7 @@
 		"tokenOnce": "The token for node {{name}} is shown only once",
 		"where": "Run this on the Linux server that will run agents. Docker must already be installed there.",
 		"command": "Install and start the node",
+		"loopbackHint": "You opened Oryn at a local address: the orb_url in this command must reach Oryn from inside Docker containers. If it doesn't, change it as described in the guide.",
 		"commandHint": "The node shows as online within seconds. The first time, it also downloads an orb image of about 10 GB. This replaces any existing /etc/oryn/provider.yaml on that machine.",
 		"doc": "Installation guide",
 		"supported": "supported",

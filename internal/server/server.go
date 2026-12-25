@@ -517,7 +517,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M13：agent-config 写入后防抖下发到运行中的 orb，再按变化让会话 reload_plugins 或标为需重启
 	if err := s.Orbs.EnableOmpApply(orbs.OmpApplyConfig{
 		Home: s.Home, Projects: s.ProjectHomes, Dir: filepath.Join(cfg.DataDir, "omp-home-applied"),
-		SSHState: s.SSH.LayerState,
+		SSHState: s.SSH.LayerState, Builtins: s.modelBuiltins,
 	}); err != nil {
 		return err
 	}

@@ -13,6 +13,11 @@ export function releaseVersion(version: string | undefined): string | null {
 	return /^v?(\d+\.\d+\.\d+)$/.exec(version ?? "")?.[1] ?? null;
 }
 
+/** 用本机地址打开的控制面：节点上的容器连不到它，要另给 docker 网桥上的地址（docs/deploy.md 第 5 节）。 */
+export function isLoopback(origin: string): boolean {
+	return /^(localhost|127\..*|\[::1\])$/.test(new URL(origin).hostname);
+}
+
 const LINUX_ARCH = "$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')";
 
 /** 在一台 Linux 服务器上接入 Docker 节点。 */
@@ -34,6 +39,9 @@ export function providerCommand(
 		"sudo tee /etc/oryn/provider.yaml > /dev/null <<'EOF'",
 		`url: "${origin}"`,
 		'token_file: "/etc/oryn/provider.token"',
+		...(isLoopback(origin)
+			? [`orb_url: "http://172.17.0.1:${new URL(origin).port || "7600"}"`]
+			: []),
 		"driver: docker",
 		"docker:",
 		`  image: "${release ? `ghcr.io/lynricsy/oryn-orb:${release}` : "oryn-orb:dev"}"`,

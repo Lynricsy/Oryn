@@ -3359,6 +3359,7 @@
 		"tokenOnce": "节点 {{name}} 的令牌只显示这一次",
 		"where": "在要跑 agent 的 Linux 服务器上执行，那台机器要先装好 Docker。",
 		"command": "安装并启动节点",
+		"loopbackHint": "现在是用本机地址打开的：命令里的 orb_url 要能从 Docker 容器访问到控制面，不对的话按安装文档改。",
 		"commandHint": "执行后节点会在几秒内显示在线；第一次还要下载约 10 GB 的环境镜像。会替换这台机器上已有的 /etc/oryn/provider.yaml。",
 		"doc": "查看安装文档",
 		"supported": "支持",

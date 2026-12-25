@@ -47,11 +47,7 @@ import {
 	useRunners,
 	useSlashCommands,
 } from "../api/queries";
-import {
-	hasOrbProvider,
-	useModelGate,
-	useNeedsMachine,
-} from "../api/setup-needs";
+import { hasOrbProvider, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
@@ -348,7 +344,7 @@ export function HomePage(): ReactNode {
 		nativeLead,
 	);
 	const providers = useProviders();
-	const needsMachine = useNeedsMachine();
+	const ownMachines = useRunners(false);
 	const modelGate = useModelGate();
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
@@ -1019,12 +1015,24 @@ export function HomePage(): ReactNode {
 				await sendAssistant(text, target, draft);
 				return false;
 			}
-			const nodes = providers.data?.providers;
-			if (!boxPick && !runnerPick && nodes && !hasOrbProvider(nodes)) {
-				// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
-				if (!needsMachine) setPill("executor");
-				setError(t(needsMachine ? "setup.needMachine" : "setup.pickMachine"));
-				return false;
+			if (
+				!boxPick &&
+				!runnerPick &&
+				providers.data &&
+				!hasOrbProvider(providers.data.providers)
+			) {
+				// 可能刚在别处接好：重新读一次再下结论，这次没读到就不拦
+				const [nodes, machines] = await Promise.all([
+					providers.refetch(),
+					ownMachines.refetch(),
+				]);
+				if (nodes.isSuccess && !hasOrbProvider(nodes.data.providers)) {
+					// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
+					const none = machines.data?.runners.length === 0;
+					if (!none) setPill("executor");
+					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
+					return false;
+				}
 			}
 			if (boxPick) {
 				// box 列表还在加载时等它；选中的 box / app 现在不能开线程就不发请求，打开执行位置弹层说明

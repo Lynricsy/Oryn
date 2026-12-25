@@ -49,6 +49,7 @@ import {
 	formatRelative,
 } from "../../lib/format";
 import {
+	isLoopback,
 	PROVIDER_DOC,
 	providerCommand,
 	releaseVersion,
@@ -366,6 +367,8 @@ function ProvidersGroup(): ReactNode {
 			note: (
 				<>
 					{t("providers.commandHint")}{" "}
+					{isLoopback(window.location.origin) &&
+						`${t("providers.loopbackHint")} `}
 					<a
 						href={PROVIDER_DOC}
 						target="_blank"

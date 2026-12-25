@@ -329,27 +329,33 @@ func (f *promptResultFrame) startError() returnReason {
 }
 
 // voidPromptLocked 处理 prompt_result：aborted 的可能是被中止作废了，没能开始的同样没有执行，都还给主人；别的结局说明它执行过。
-// 调用方持有 t.mu。
-func (s *Service) voidPromptLocked(t *thread, line []byte) {
-	if len(t.sends) == 0 {
-		return
-	}
+// 返回它是不是没能开始。调用方持有 t.mu。
+func (s *Service) voidPromptLocked(t *thread, line []byte) bool {
 	var f promptResultFrame
-	if json.Unmarshal(line, &f) != nil || f.ID == "" {
-		return
+	if json.Unmarshal(line, &f) != nil {
+		return false
+	}
+	why := f.startError()
+	if f.ID == "" {
+		return why != ""
 	}
 	for _, r := range t.sends {
-		if r.cmdID == f.ID {
-			if why := f.startError(); why != "" {
-				s.giveBackLocked(t, r, why)
-			} else if f.Status != "aborted" {
-				r.admitted = true
-			} else if why := t.voidedSend(r); why != "" {
-				s.giveBackLocked(t, r, why)
-			}
-			return
+		if r.cmdID != f.ID {
+			continue
 		}
+		if why == "" && r.dropped && f.Status == "error" {
+			why = returnFailed // 到了花费上限：没有执行，agentInvoked 却是 true
+		}
+		if why != "" {
+			s.giveBackLocked(t, r, why)
+		} else if f.Status != "aborted" {
+			r.admitted = true
+		} else if why := t.voidedSend(r); why != "" {
+			s.giveBackLocked(t, r, why)
+		}
+		break
 	}
+	return why != ""
 }
 
 // leaveSendLocked 报告是否该把一条还没写出的消息原样留在库里、不下结论也不应答：控制面正在退出，写出前的步骤（读密钥、附件）是

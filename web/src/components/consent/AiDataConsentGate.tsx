@@ -17,6 +17,7 @@ import {
 	type AiDataPurpose,
 	type AiDataRecipient,
 	agreeWebAccess,
+	aiDataConsentKey,
 	earlierConsentAt,
 	inIosApp,
 	saveIosConsent,
@@ -137,6 +138,14 @@ function WebAccessDialog({ data }: { data: AiDataConsent }): ReactNode {
 		settings.mutate(
 			{ webAccess: false },
 			{
+				// 当场记下不用再问：以后重新打开联网时，状态变回「要问」才会再弹
+				onSuccess: () => {
+					qc.setQueryData<AiDataConsent>(
+						aiDataConsentKey,
+						(old) => old && { ...old, required: false },
+					);
+					void qc.invalidateQueries({ queryKey: aiDataConsentKey });
+				},
 				onError: (e) => showToast({ tone: "err", text: describeError(e, t) }),
 			},
 		);

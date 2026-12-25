@@ -1567,10 +1567,12 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
-		s.voidPromptLocked(t, line)
+		notStarted := s.voidPromptLocked(t, line)
 		s.onPromptResultLocked(t, line)
 		finishInputLocked(t, line)
-		s.notStartedLocked(t, line, env)
+		if notStarted {
+			s.notStartedLocked(t, env)
+		}
 	}
 	s.out().Frame(t.id, frame)
 	if eff.UIResolved != "" {
@@ -1627,16 +1629,15 @@ func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 	}
 }
 
-// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据）：Core 不发 agent_start，也就没有 agent_end 与
+// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
 // session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的不动。调用方持有 t.mu。
-func (s *Service) notStartedLocked(t *thread, line []byte, env omprpc.Envelope) {
-	var f promptResultFrame
-	if json.Unmarshal(line, &f) != nil || f.startError() == "" || t.began && t.live.working {
+func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
+	if t.began && t.live.working {
 		return
 	}
 	t.live.working = false
 	s.abandonTurnLocked(t)
-	dropInputLocked(t, f.ID)
+	dropInputLocked(t, env.ID)
 	s.resettleLocked(t, env)
 }
 

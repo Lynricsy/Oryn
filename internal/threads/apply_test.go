@@ -243,6 +243,14 @@ func TestConfigAppliedRestartsUnusedSession(t *testing.T) {
 	assert.Empty(t, restartReasons(f, th.id))
 	f.s.ConfigApplied(f.ctx, report(busy.orbID, []string{"models.yml"}, "", ""))
 	assert.Equal(t, []string{"models.yml"}, restartReasons(f, busy.id))
+
+	// 登录供应商不改配置文件，同样要换进程才有模型
+	fresh := f.thread(f.orb("ready"), StateIdle)
+	attach(fresh, fakeAgent(16), apigen.AgentStatusReady)
+	f.s.ConfigApplied(f.ctx, orbs.ApplyReport{BuiltinsChanged: true})
+	c := o.nextCall(t)
+	assert.Equal(t, "agent.stop", c.method)
+	assert.Contains(t, string(c.params), fresh.id)
 }
 
 // 项目层只作用于该项目 orb 上的工作线程；协调对话只看 config.yml / models.yml。
