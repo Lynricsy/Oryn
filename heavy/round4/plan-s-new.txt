@@ -1,0 +1,7 @@
+m1 burst desktop 10 park 0 human P,P,P,P,P
+m1 burst desktop 10 new 0 human P,P,P,P,P
+m1 burst desktop 10 idle 1500 over P,P,P,P,P
+m1 burst touch 5 park 0 human P,P,P,P,P
+m1 burst touch 5 new 0 human P,P,P,P,P
+m1 burst desktop 5 idle 0 human P,I,P
+m1 burst desktop 5 idle 0 human I,P
