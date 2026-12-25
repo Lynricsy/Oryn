@@ -1,12 +1,26 @@
 {
-  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+  "ref": "db610cbcf0fbc5eb5fa9b80bf1bab2f1efa929fa",
   "shards": [
     {
-      "name": "r4-entry",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-entry-c.txt; mkdir -p $HEAVY_ROUND_DIR/run; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/run NO463=1 bash $HEAVY/round4/ci.sh plan-entry.txt",
+      "name": "f-stopq",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-stopq.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 90
+      "minutes": 110
+    },
+    {
+      "name": "f-target",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-target.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
+    },
+    {
+      "name": "f-mix",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-mix.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
     }
   ]
 }
