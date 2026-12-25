@@ -1,0 +1,14 @@
+m1 keyless desktop 5 stopx:refused-tg TERM
+m1 keyless touch 5 stopx:refused-tg KILL
+m1 keyless desktop 5 stopx:clear-tg TERM
+m1 keyless touch 5 stopx:clear-tg KILL
+m1 keyless desktop 5 stopx:left-tg TERM
+m1 keyless touch 5 stopx:left-tg KILL
+m1 keyless desktop 5 stopx:coord-thread TERM
+m1 keyless touch 5 stopx:coord-thread KILL
+m1 keyless desktop 5 stopw:cli TERM
+m1 keyless touch 5 stopw:rpc KILL
+m1 keyless desktop 5 stope:cli TERM
+m1 keyless desktop 5 stope:tg TERM
+m1 keyless desktop 3 stopw:attach TERM
+m1 keyless touch 3 stopw:attach KILL
