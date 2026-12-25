@@ -611,6 +611,8 @@ type thread struct {
 	inputs      []turnInput
 	turnTag     string
 	groupInputs int
+	// titlePending 为真表示标题是用第一条消息顶上的，omp 的还没到（firsttitle.go）。
+	titlePending bool
 	// segMsgs 为真表示自上次 session_settled（或 agent 退出）以来已下发过消息命令；autoOnly 据此判断“静止后的第一条”。
 	segMsgs bool
 	// autoOnly 为真表示这段活动里下发的消息全是自动化投递（静止后的第一条取其来源，其后逐条取与）；quiet 为真表示

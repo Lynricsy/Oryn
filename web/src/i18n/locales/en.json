@@ -227,7 +227,6 @@
 		"theme": "Toggle theme",
 		"collapse": "Collapse sidebar",
 		"archiveAll": "Archive all",
-		"archiveAllConfirm": "Archive these {{count}} inactive threads?",
 		"archived": "Archived",
 		"empty": "Empty",
 		"inactive": "Inactive 72h",
@@ -315,8 +314,6 @@
 	},
 	"inbox": {
 		"title": "Inbox",
-		"entryLabel_one": "Inbox, {{count}} item to handle",
-		"entryLabel_other": "Inbox, {{count}} items to handle",
 		"groupBy": "Group by",
 		"byState": "By state",
 		"byProject": "By project",
@@ -352,7 +349,12 @@
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start",
 			"machine_lost": "The original environment can't be found"
-		}
+		},
+		"entryJoin": ", ",
+		"waiting_one": "{{count}} waiting",
+		"waiting_other": "{{count}} waiting",
+		"news_one": "{{count}} new",
+		"news_other": "{{count}} new"
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",
@@ -374,8 +376,8 @@
 		"sentUnsure": "Could not confirm whether your answer was delivered: {{reason}}.",
 		"entry_one": "{{count}} waiting for you",
 		"entry_other": "{{count}} waiting for you",
-		"entryLabel_one": "Inbox, {{count}} item your bots are waiting on",
-		"entryLabel_other": "Inbox, {{count}} items your bots are waiting on",
+		"entryLabel_one": "Inbox, {{count}} item waiting for you",
+		"entryLabel_other": "Inbox, {{count}} items waiting for you",
 		"botBadge": "Started by {{name}}",
 		"trigger": {
 			"issue_opened": "Waiting for a new issue in {{repo}}",
@@ -402,7 +404,8 @@
 			"skip": "Skip",
 			"gone": "This one was answered elsewhere, withdrawn or expired. Nothing you press will be sent.",
 			"next": "Next",
-			"hintGone": "Number keys and Enter are off · Esc to close"
+			"hintGone": "Number keys and Enter are off · Esc to close",
+			"open": "Quick answer"
 		}
 	},
 	"botBranch": {
@@ -1447,7 +1450,8 @@
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
 		},
-		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone."
+		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone.",
+		"deleted": "Deleted “{{title}}”"
 	},
 	"color": {
 		"none": "None",
@@ -1853,7 +1857,9 @@
 		"share": "Share the current orb",
 		"shareHint": "The new thread runs on the same machine and sees the same files.",
 		"copy": "Fork the environment too",
-		"copyHint": "Snapshot the orb into a copy and run the new thread there."
+		"copyHint": "Snapshot the orb into a copy and run the new thread there.",
+		"done": "The forked thread is ready",
+		"open": "Open"
 	},
 	"orbSwap": {
 		"menu": "Change orb…",
@@ -9237,7 +9243,9 @@
 			"pickDay": "Pick a day",
 			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
 		},
-		"addThreadNoMatch": "No matching threads"
+		"addThreadNoMatch": "No matching threads",
+		"created": "Space “{{name}}” is ready",
+		"openCreated": "Open"
 	},
 	"tabBar": {
 		"label": "Main navigation",
@@ -10631,7 +10639,12 @@
 		"body": "Archiving moves the thread out of the sidebar. The transcript is kept and you can unarchive any time.",
 		"removeWorktree": "Also remove the worktree",
 		"removeWorktreeHint": "Runs git worktree remove on the runner. Git refuses if there are uncommitted changes; branch {{branch}} is kept if it isn't merged.",
-		"removeFailed": "The thread is archived, but the worktree wasn't removed:"
+		"removeFailed": "The thread is archived, but the worktree wasn't removed:",
+		"done": "Archived “{{title}}”",
+		"doneMany_one": "Archived {{count}} thread",
+		"doneMany_other": "Archived {{count}} threads",
+		"undo": "Undo",
+		"returned": "“{{title}}” is out of the archive and back in the sidebar"
 	},
 	"github": {
 		"identity": {

@@ -227,7 +227,6 @@
 		"theme": "切换明暗",
 		"collapse": "收起侧边栏",
 		"archiveAll": "全部归档",
-		"archiveAllConfirm": "归档这 {{count}} 个不活跃线程？",
 		"archived": "已归档",
 		"empty": "空",
 		"inactive": "72 小时未活动",
@@ -315,8 +314,6 @@
 	},
 	"inbox": {
 		"title": "收件箱",
-		"entryLabel_one": "收件箱，{{count}} 项待处理",
-		"entryLabel_other": "收件箱，{{count}} 项待处理",
 		"groupBy": "分组方式",
 		"byState": "按状态",
 		"byProject": "按项目",
@@ -352,7 +349,12 @@
 			"agent_start_timeout": "agent 启动超时",
 			"agent_start_failed": "agent 没能启动",
 			"machine_lost": "原来的环境已经找不到"
-		}
+		},
+		"entryJoin": "，",
+		"waiting_one": "{{count}} 件等你",
+		"waiting_other": "{{count}} 件等你",
+		"news_one": "{{count}} 个新结果",
+		"news_other": "{{count}} 个新结果"
 	},
 	"attention": {
 		"botSection": "Bot 等你的",
@@ -374,8 +376,8 @@
 		"sentUnsure": "没能确认回答有没有送达：{{reason}}。",
 		"entry_one": "{{count}} 件等你",
 		"entry_other": "{{count}} 件等你",
-		"entryLabel_one": "收件箱，Bot 有 {{count}} 件等你",
-		"entryLabel_other": "收件箱，Bot 有 {{count}} 件等你",
+		"entryLabel_one": "收件箱，{{count}} 件等你",
+		"entryLabel_other": "收件箱，{{count}} 件等你",
 		"botBadge": "由 {{name}} 派出",
 		"trigger": {
 			"issue_opened": "等 {{repo}} 有新 issue",
@@ -402,7 +404,8 @@
 			"skip": "跳过",
 			"gone": "这条已在别处作答、撤回或过期，按键和点击都不会再提交。",
 			"next": "下一条",
-			"hintGone": "数字键与回车已停用 · Esc 关闭"
+			"hintGone": "数字键与回车已停用 · Esc 关闭",
+			"open": "快速作答"
 		}
 	},
 	"botBranch": {
@@ -1447,7 +1450,8 @@
 				"moreReviews_other": "另有 {{count}} 条未解决的意见未列出。"
 			}
 		},
-		"deleteConfirmBodyMissing": "转录和它独占的环境会一并删除。现在找不到这个环境，无法确认里面还有什么；删除后不能取回。"
+		"deleteConfirmBodyMissing": "转录和它独占的环境会一并删除。现在找不到这个环境，无法确认里面还有什么；删除后不能取回。",
+		"deleted": "已删除「{{title}}」"
 	},
 	"color": {
 		"none": "无",
@@ -1853,7 +1857,9 @@
 		"share": "共用当前 orb",
 		"shareHint": "新线程在同一台机器上运行，文件改动互相可见。",
 		"copy": "连环境一起分叉",
-		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。"
+		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。",
+		"done": "分叉出的新线程已建好",
+		"open": "打开"
 	},
 	"orbSwap": {
 		"menu": "更换 Orb…",
@@ -9237,7 +9243,9 @@
 			"pickDay": "选择日期",
 			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
 		},
-		"addThreadNoMatch": "没有匹配的线程"
+		"addThreadNoMatch": "没有匹配的线程",
+		"created": "Space「{{name}}」已建好",
+		"openCreated": "打开"
 	},
 	"tabBar": {
 		"label": "主导航",
@@ -10631,7 +10639,12 @@
 		"body": "归档后线程从侧栏移走，转录保留，随时可以取消归档。",
 		"removeWorktree": "同时移除 worktree",
 		"removeWorktreeHint": "在 runner 上执行 git worktree remove；有未提交的改动时 git 会拒绝，分支 {{branch}} 未合并时保留。",
-		"removeFailed": "线程已归档，但 worktree 没有移除："
+		"removeFailed": "线程已归档，但 worktree 没有移除：",
+		"done": "已归档「{{title}}」",
+		"doneMany_one": "已归档 {{count}} 个线程",
+		"doneMany_other": "已归档 {{count}} 个线程",
+		"undo": "撤销",
+		"returned": "「{{title}}」已移出归档，回到侧栏"
 	},
 	"github": {
 		"identity": {
