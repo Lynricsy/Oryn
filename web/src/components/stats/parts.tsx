@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useBreakpoint } from "../../lib/viewport";
 import { Card, Meter } from "../ui/data";
 import { ModelLogo } from "../ui/ModelLogo";
-import { IconButton } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
 import {
 	EmptyLine,
 	LoadError,
@@ -79,6 +79,29 @@ export interface BreakdownRow {
 	onSelect?: () => void;
 }
 
+/** 长表先显示这么多行，两列并排时不把另一列撑出大片空白。 */
+export const TOP = 10;
+
+export function ShowAll({
+	count,
+	onClick,
+}: {
+	count: number;
+	onClick: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<Button
+			size="sm"
+			variant="ghost"
+			className="mt-1 self-start"
+			onClick={onClick}
+		>
+			{t("stats.table.showAll", { n: count })}
+		</Button>
+	);
+}
+
 /** 其余列只在表格自身够宽（≥ 38rem，容器查询）时铺开；更窄（手机、宽屏两列并排）时收进行尾展开的详情。 */
 const WIDE = "hidden @[38rem]:block";
 const NARROW = "@[38rem]:hidden";
@@ -105,6 +128,7 @@ export function BreakdownTable({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState<string | null>(null);
+	const [all, setAll] = useState(false);
 	return (
 		<Card title={title} className="min-w-0">
 			<div
@@ -114,7 +138,7 @@ export function BreakdownTable({
 				<div className="flex items-center gap-3 border-border border-b px-2 pb-1.5 text-faint text-xs">
 					<span className="min-w-0 flex-1">{t("stats.table.name")}</span>
 					{columns.map((c) => (
-						<span key={c} className={`w-16 shrink-0 text-right ${WIDE}`}>
+						<span key={c} className={`w-20 shrink-0 text-right ${WIDE}`}>
 							{c}
 						</span>
 					))}
@@ -129,7 +153,7 @@ export function BreakdownTable({
 								<EmptyLine>{t("stats.empty")}</EmptyLine>
 							</div>
 						)}
-				{rows.map((r) => {
+				{(all ? rows : rows.slice(0, TOP)).map((r) => {
 					const body = (
 						<>
 							{r.model ? (
@@ -149,7 +173,7 @@ export function BreakdownTable({
 							{columns.map((c, i) => (
 								<span
 									key={c}
-									className={`w-16 shrink-0 text-right text-muted tabular-nums ${WIDE}`}
+									className={`w-20 shrink-0 text-right text-muted tabular-nums ${WIDE}`}
 								>
 									{r.cells[i]}
 								</span>
@@ -214,6 +238,9 @@ export function BreakdownTable({
 						</div>
 					);
 				})}
+				{!all && rows.length > TOP && (
+					<ShowAll count={rows.length} onClick={() => setAll(true)} />
+				)}
 			</div>
 		</Card>
 	);
