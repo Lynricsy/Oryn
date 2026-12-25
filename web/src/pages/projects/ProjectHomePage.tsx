@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import type { Project } from "../../api/client";
 import { useRepoStatus } from "../../api/repo-queries";
-import { ErrorText } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { FilesSection } from "./home/FilesSection";
 import {
 	CloneButton,
@@ -82,7 +82,7 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 				{status && !readable && (
 					<RepoUnavailable project={project} status={status} />
 				)}
-				{!status && <ErrorText error={repo.error} />}
+				<LoadError query={repo} />
 				<ServicesCard project={project} />
 			</div>
 		</ProjectShell>

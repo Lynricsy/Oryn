@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -43,8 +42,7 @@ func (s *Server) SearchMessages(w http.ResponseWriter, r *http.Request, params a
 			WriteError(w, http.StatusServiceUnavailable, "search_timeout", "搜索超时，请换更具体的词或稍后重试")
 			return
 		}
-		slog.Error("api: 搜索失败", "err", err)
-		WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+		writeInternalErr(w, "搜索失败", err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)

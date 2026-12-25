@@ -25,8 +25,8 @@ import {
 	Button,
 	ErrorText,
 	type MenuItem,
-	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useNerdMask } from "../../lib/nerd-mask";
 import { useBreakpoint } from "../../lib/viewport";
 import { useProject } from "./useProject";
@@ -251,9 +251,14 @@ export function ProjectGate({
 	if (found.status === "loading")
 		return (
 			<ProjectShell>
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
+				<Skeleton variant="block" height={96} />
+				<Skeleton count={4} />
+			</ProjectShell>
+		);
+	if (found.status === "failed")
+		return (
+			<ProjectShell>
+				<LoadError query={found.query} />
 			</ProjectShell>
 		);
 	if (found.status === "missing")
@@ -263,7 +268,6 @@ export function ProjectGate({
 					data-testid="project-not-found"
 					className="flex flex-col items-center gap-2 p-8 text-center"
 				>
-					<ErrorText error={found.error} />
 					<p className="text-muted text-sm">{t("projectsPage.notFound")}</p>
 					<Link to="/projects" className="text-accent-ink text-sm underline">
 						{t("projects.title")}

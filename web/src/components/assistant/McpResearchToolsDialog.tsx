@@ -23,9 +23,9 @@ import {
 	describeError,
 	ErrorText,
 	Field,
-	Spinner,
 	TextArea,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 export function McpResearchToolsDialog({
 	server,
@@ -47,8 +47,9 @@ export function McpResearchToolsDialog({
 	const listed = tools.data?.tools ?? [];
 	const unlisted = saved.filter((n) => !listed.some((x) => x.name === n));
 	// 已列出过的，重取失败仍按勾选：换成手动输入会丢掉勾选
-	const manualMode = tools.isLoadingError;
 	const manualText = manual ?? saved.join("\n");
+	// 手填到一半重试成功：手填的还没保存，留在手填里，不换成勾选丢掉它
+	const manualMode = tools.isLoadingError || manualText !== saved.join("\n");
 	// 手动输入：每行一个工具名，去掉首尾空白、空行与重复
 	const names = manualMode
 		? [
@@ -107,17 +108,30 @@ export function McpResearchToolsDialog({
 		>
 			<div data-testid="mcp-research-tools" className="flex flex-col gap-3">
 				<Callout tone="warn">{t("settings.research.mcpTools.note")}</Callout>
+				<LoadError query={envelope} />
 				{tools.isPending || envelope.isPending ? (
-					<Spinner size={14} />
+					<Skeleton variant="rows" />
 				) : envelope.isLoadingError ? null : manualMode ? (
 					<>
-						<p className="text-muted text-xs">
-							{sse
-								? t("settings.research.mcpTools.sse")
-								: t("settings.research.mcpTools.failed", {
-										error: describeError(tools.error, t),
-									})}
-						</p>
+						{tools.error && (
+							<p className="text-muted text-xs">
+								{sse
+									? t("settings.research.mcpTools.sse")
+									: t("settings.research.mcpTools.failed", {
+											error: describeError(tools.error, t),
+										})}
+							</p>
+						)}
+						{tools.error && !sse && (
+							<Button
+								size="sm"
+								icon="refresh"
+								className="self-start"
+								onClick={() => void tools.refetch()}
+							>
+								{t("loadState.retry")}
+							</Button>
+						)}
 						<Field label={t("settings.research.mcpTools.manualLabel")}>
 							<TextArea
 								rows={6}
@@ -188,7 +202,7 @@ export function McpResearchToolsDialog({
 						})}
 					</p>
 				)}
-				<ErrorText error={envelope.error ?? patch.error} />
+				<ErrorText error={patch.error} />
 			</div>
 		</Dialog>
 	);

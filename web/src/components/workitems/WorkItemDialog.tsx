@@ -46,10 +46,10 @@ import {
 	Dialog,
 	ErrorText,
 	Field,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { QueryState, Skeleton } from "../ui/QueryState";
 import { TITLE_LIMIT } from "./WorkItemCreateDialog";
 import { prNumber, prSummary, STATUS_TONE, staleDays } from "./work-item-view";
 
@@ -511,6 +511,7 @@ function ItemBody({
 	};
 	const submitForm = () => {
 		if (!form?.text.trim()) return;
+		const sent = form.text;
 		const v = form.text.trim();
 		patch(
 			{
@@ -518,7 +519,11 @@ function ItemBody({
 				...(form.to === "waiting" ? { note: v } : { reason: v }),
 				...(form.force ? { force: true } : {}),
 			},
-			() => setForm(null),
+			// 等应答时又接着写的留着，此后与刚存下的比
+			() =>
+				setForm((now) =>
+					now && now.text !== sent ? { ...now, from: sent } : null,
+				),
 		);
 	};
 	const refresh = () => {
@@ -866,20 +871,21 @@ function ItemBody({
 				)}
 			</Section>
 			<Section title={t("workItems.history")}>
-				{events.isPending ? (
-					<Spinner size={12} />
-				) : events.isError ? (
-					<ErrorText error={events.error} />
-				) : (
-					<ul
-						data-testid="work-item-events"
-						className="m-0 flex list-none flex-col p-0"
-					>
-						{events.data.events.map((e) => (
-							<EventRow key={e.id} e={e} botId={item.botId} now={now} />
-						))}
-					</ul>
-				)}
+				<QueryState
+					query={events}
+					skeleton={<Skeleton variant="text" count={3} />}
+				>
+					{(data) => (
+						<ul
+							data-testid="work-item-events"
+							className="m-0 flex list-none flex-col p-0"
+						>
+							{data.events.map((e) => (
+								<EventRow key={e.id} e={e} botId={item.botId} now={now} />
+							))}
+						</ul>
+					)}
+				</QueryState>
 				<div className="flex flex-col gap-2 pt-2">
 					<TextArea
 						mono={false}
@@ -935,15 +941,18 @@ export function WorkItemDialog({
 	const { leave } = useDialogDraft(dirty, false, onClose, true);
 	return (
 		<Dialog open wide wrapTitle unsaved={dirty} onClose={leave} title={title}>
-			{item.data ? (
-				<ItemBody item={item.data} onDirty={setDirty} />
-			) : item.isError ? (
-				<ErrorText error={item.error} />
-			) : (
-				<div className="flex justify-center py-6 text-muted">
-					<Spinner size={16} />
-				</div>
-			)}
+			<QueryState
+				query={item}
+				skeleton={
+					<div className="flex flex-col gap-5">
+						<Skeleton variant="text" count={2} />
+						<Skeleton variant="block" height={96} />
+						<Skeleton variant="text" count={4} />
+					</div>
+				}
+			>
+				{(data) => <ItemBody item={data} onDirty={setDirty} />}
+			</QueryState>
 		</Dialog>
 	);
 }

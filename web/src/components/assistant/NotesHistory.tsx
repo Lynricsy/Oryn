@@ -16,7 +16,8 @@ import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
-import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
+import { Button, Dialog, ErrorText } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 interface NotesDraft {
 	/** 调用方手里没保存的草稿；null = 没有 */
@@ -115,11 +116,10 @@ function NotesHistoryDialog({
 				<p className="m-0 text-muted text-xs leading-normal">
 					{t("proactive.notesHistory.hint")}
 				</p>
+				<LoadError query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.isError ? (
-					<ErrorText error={q.error} />
-				) : items.length === 0 ? (
+					<Skeleton variant="rows" />
+				) : !q.data ? null : items.length === 0 ? (
 					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
 						{t("proactive.notesHistory.empty")}
 					</p>

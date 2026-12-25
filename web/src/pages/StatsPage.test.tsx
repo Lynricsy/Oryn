@@ -112,6 +112,37 @@ function queries(path: string): Record<string, string>[] {
 
 const w30 = () => statsWindow({ range: "30d" }, Date.now());
 
+describe("StatsPage 读取失败", () => {
+	const fail = () =>
+		Response.json({ code: "internal", message: "x" }, { status: 500 });
+
+	it("用量没读到：指标、主图与各表都说没读到，不说「没有数据」", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/stats/usage" ? fail() : undefined;
+		mount("/stats/usage");
+		// 指标、主图、五张分组表
+		await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(7));
+		expect(screen.queryByText("这段时间没有数据")).toBeNull();
+		expect(screen.queryByTestId("kpi-cost")).toBeNull();
+		override = () => undefined;
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "重试" })[0] as HTMLElement,
+		);
+		expect(await screen.findByTestId("kpi-cost")).toBeInTheDocument();
+	});
+
+	it("「全部」范围的起点没读到：不拿 30 天的数当全部", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/stats/meta" ? fail() : undefined;
+		mount("/stats/output?range=all");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(queries("stats/output")).toHaveLength(0);
+		override = () => undefined;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("kpi-created")).toBeInTheDocument();
+	});
+});
+
 describe("StatsPage 用量", () => {
 	it("发出的请求：主图（by + series + limit 8）、本期与上一周期总计、五张分组表与工具表", async () => {
 		mount("/stats/usage");

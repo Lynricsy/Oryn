@@ -52,8 +52,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import {
 	formatDateTime,
@@ -299,16 +299,16 @@ function BoxBody({
 					<h2 className="mb-2 px-2 font-medium font-mono text-2xs text-faint uppercase tracking-widest">
 						{t("boxes.activity.title")}
 					</h2>
-					{activity.isPending ? (
-						<Spinner />
-					) : activity.isError ? (
-						<ErrorText error={activity.error} />
-					) : (
-						<BoxActivityList items={activity.data.items} />
-					)}
+					<QueryState
+						query={activity}
+						skeleton={<Skeleton variant="rows" count={3} />}
+					>
+						{(data) => <BoxActivityList items={data.items} />}
+					</QueryState>
 				</section>
 			</div>
 			<aside className="flex min-w-0 flex-col gap-6">
+				<LoadError query={usage} />
 				{usage.data && <BoxUsageChart usage={usage.data} />}
 				<section data-testid="box-about">
 					<h2 className="mb-2 font-medium text-faint text-xs">
@@ -572,25 +572,26 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
 			>
 				<PageTop />
-				{box.isPending ? (
-					<div className="flex justify-center pt-[12vh]">
-						<Spinner size={20} />
-					</div>
-				) : box.isError ? (
-					<div className="flex flex-col items-start gap-2">
-						<ErrorText error={box.error} />
-						<Button size="sm" icon="refresh" onClick={() => void box.refetch()}>
-							{t("actionError.retry")}
-						</Button>
-					</div>
-				) : (
-					<BoxBody
-						box={box.data}
-						error={error}
-						onDialog={setDialog}
-						onError={setError}
-					/>
-				)}
+				<QueryState
+					query={box}
+					skeleton={
+						<div
+							className={`mx-auto grid w-full max-w-5xl gap-8 ${bp === "expanded" ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+						>
+							<Skeleton variant="rows" count={6} />
+							<Skeleton variant="block" height={240} />
+						</div>
+					}
+				>
+					{(data) => (
+						<BoxBody
+							box={data}
+							error={error}
+							onDialog={setDialog}
+							onError={setError}
+						/>
+					)}
+				</QueryState>
 			</div>
 			{box.data && dialog?.kind === "rename" && (
 				<RenameBoxDialog box={box.data} onClose={close} />

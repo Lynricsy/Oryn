@@ -10,6 +10,7 @@ import {
 	diagnoseRequestError,
 } from "../../lib/action-error";
 import { Icon } from "./icons";
+import { ErrorDetail } from "./primitives";
 
 function Failure({
 	step,
@@ -43,14 +44,7 @@ function Failure({
 					})}
 				</p>
 				<p className="text-muted text-xs">{hint}</p>
-				{detail && detail !== reason && (
-					<details className="text-faint text-xs">
-						<summary className="cursor-pointer select-none hover:text-muted">
-							{t("actionError.detail")}
-						</summary>
-						<code className="mt-0.5 block break-all font-mono">{detail}</code>
-					</details>
-				)}
+				{detail && detail !== reason && <ErrorDetail>{detail}</ErrorDetail>}
 			</div>
 		</div>
 	);

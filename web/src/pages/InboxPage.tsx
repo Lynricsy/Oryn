@@ -24,7 +24,10 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
-import { useOwnerQuestions } from "../api/owner-question-queries";
+import {
+	useOwnerQuestions,
+	useOwnerQuestionsQuery,
+} from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
 import { useSpaces } from "../api/space-queries";
 import { useBotName } from "../components/assistant/bot-name";
@@ -45,6 +48,7 @@ import {
 	ThreadStateIcon,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { botCards } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
@@ -139,6 +143,7 @@ export function InboxPage(): ReactNode {
 		[attention.data],
 	);
 	const questions = useOwnerQuestions();
+	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const { ahead, events } = useMemo(() => {
 		const list = upcoming ?? [];
@@ -372,16 +377,33 @@ export function InboxPage(): ReactNode {
 			/>
 			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
 				<PageTop>{groupControl}</PageTop>
+				{(attention.error || questionList.error) && (
+					<div className="mx-auto mb-6 flex max-w-3xl flex-col gap-2">
+						<LoadError query={attention} />
+						<LoadError query={questionList} />
+					</div>
+				)}
 				{live.length === 0 && bots.length === 0 && questions.length === 0 ? (
 					<>
-						<div
-							data-testid="inbox-empty"
-							className={(upcoming?.length ?? 0) > 0 ? "pt-[6vh]" : "pt-[12vh]"}
-						>
-							<EmptyState icon="tray" title={t("inbox.empty")}>
-								{t("inbox.emptyHint")}
-							</EmptyState>
-						</div>
+						{/* 两份清单都读到了才能说「空」 */}
+						{attention.data && questionList.data ? (
+							<div
+								data-testid="inbox-empty"
+								className={
+									(upcoming?.length ?? 0) > 0 ? "pt-[6vh]" : "pt-[12vh]"
+								}
+							>
+								<EmptyState icon="tray" title={t("inbox.empty")}>
+									{t("inbox.emptyHint")}
+								</EmptyState>
+							</div>
+						) : (
+							(attention.isPending || questionList.isPending) && (
+								<div className="mx-auto max-w-3xl">
+									<Skeleton count={3} />
+								</div>
+							)
+						)}
 						{(upcoming?.length ?? 0) > 0 && (
 							<div className="mx-auto mt-10 flex max-w-3xl flex-col gap-6 pb-10">
 								{upcomingSections()}
@@ -396,6 +418,7 @@ export function InboxPage(): ReactNode {
 							onFilter={setFilter}
 							motion={intro ? { className: "inbox-intro" } : { className: "" }}
 							intro={intro}
+							complete={!!attention.data && !!questionList.data}
 						/>
 						{groupBy === "state" ? (
 							<>
@@ -534,6 +557,7 @@ function InboxSummary({
 	onFilter,
 	motion,
 	intro,
+	complete,
 }: {
 	counts: Record<InboxState, number>;
 	only: InboxState | null;
@@ -541,6 +565,8 @@ function InboxSummary({
 	motion: Motion;
 	/** 首次进入：数字不弹（之后换值时轻弹一下，交代「少了一项」） */
 	intro: boolean;
+	/** 等你处理的几份清单都读到了；没有时不说「都处理完了」 */
+	complete: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const pending = counts.you + counts.ready + counts.stopped;
@@ -568,9 +594,11 @@ function InboxSummary({
 					</span>
 				</p>
 			) : (
-				<p className="font-semibold text-2xl tracking-tight">
-					{t("inbox.allClear")}
-				</p>
+				complete && (
+					<p className="font-semibold text-2xl tracking-tight">
+						{t("inbox.allClear")}
+					</p>
+				)
 			)}
 			{/* biome-ignore lint/a11y/useSemanticElements: 筛选胶囊（aria-pressed），不是表单字段集 */}
 			<div

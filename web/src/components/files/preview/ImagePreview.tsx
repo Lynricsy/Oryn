@@ -10,6 +10,7 @@ import type { BlobViewer } from "../../../lib/preview-kind";
 import { imageMime } from "../../../lib/preview-kind";
 import { ImageViewer } from "../../ui/ImageViewer";
 import { ErrorText, IconButton, Spinner } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
 type Decoder = Extract<BlobViewer, "image" | "heic" | "tiff" | "psd">;
@@ -171,10 +172,14 @@ export default function ImagePreview({
 			</div>
 		);
 	if (!decoded)
-		return (
+		return decoder === "image" ? (
+			<div className="p-3">
+				<Skeleton variant="block" height={320} />
+			</div>
+		) : (
 			<div className="flex items-center gap-2 p-3 text-faint text-xs">
 				<Spinner />
-				{decoder !== "image" && t("files.preview.image.decoding")}
+				{t("files.preview.image.decoding")}
 			</div>
 		);
 	return (

@@ -39,9 +39,9 @@ import {
 	IconButton,
 	Menu,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -52,6 +52,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
 import { useIndex } from "../../state/stores";
@@ -156,17 +157,21 @@ function OAuthAppDialog({
 	const [clientId, setClientId] = useState(app?.clientId ?? "");
 	const [secret, setSecret] = useState("");
 	const [webhookBase, setWebhookBase] = useState(status.webhookBase);
+	const draft = { clientId, secret, webhookBase };
+	const [opened] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, opened, onClose);
 	const callback = status.callbackUrl;
 	// 首次保存必须有 Secret；之后留空 = 沿用已存的值
 	const valid = clientId.trim() !== "" && (!!app || secret.trim() !== "");
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			title={t(app ? "github.oauth.editTitle" : "github.oauth.setupTitle")}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
@@ -732,8 +737,8 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 				)
 			}
 		>
-			{hooks.isPending && <Spinner size={12} />}
-			<ErrorText error={hooks.error} />
+			{hooks.isPending && <Skeleton count={2} />}
+			<LoadError query={hooks} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((h) => (
@@ -816,8 +821,8 @@ function AuditGroup(): ReactNode {
 						</Button>
 					)}
 				</form>
-				{audit.isPending && <Spinner size={12} />}
-				<ErrorText error={audit.error} />
+				{audit.isPending && <Skeleton variant="block" />}
+				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
 					<p className="text-faint text-xs">{t("github.audit.empty")}</p>
 				)}
@@ -897,11 +902,14 @@ export default function GitHubSettings(): ReactNode {
 	return (
 		<>
 			{data ? (
-				<OAuthAppGroup status={data} />
+				<>
+					<LoadError query={status} />
+					<OAuthAppGroup status={data} />
+				</>
 			) : (
 				<Group id="github-oauth" title={t("github.oauth.title")}>
-					{status.isPending && <Spinner />}
-					<ErrorText error={status.error} />
+					{status.isPending && <Skeleton count={1} />}
+					<LoadError query={status} />
 				</Group>
 			)}
 			{data?.oauthApp && (

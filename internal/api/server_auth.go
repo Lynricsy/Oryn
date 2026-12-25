@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -81,8 +80,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, agentcfg.ErrModified):
 		WriteError(w, http.StatusPreconditionFailed, "modified", err.Error())
 	default:
-		slog.Error("处理请求失败", "method", r.Method, "path", r.URL.Path, "err", err)
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, r.Method+" "+r.URL.Path+" 失败", err)
 	}
 }
 

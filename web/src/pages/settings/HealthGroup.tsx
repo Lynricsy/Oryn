@@ -11,12 +11,8 @@ import {
 	useHealthSettings,
 } from "../../api/health-queries";
 import { useAsync } from "../../components/settings/useAsync";
-import {
-	Button,
-	ErrorText,
-	Spinner,
-	Toggle,
-} from "../../components/ui/primitives";
+import { Button, ErrorText, Toggle } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
@@ -59,16 +55,9 @@ export function HealthGroup(): ReactNode {
 	const code = DEVICE_ERRORS.find((c) => String(sync.error).includes(c));
 	return (
 		<Group id="health-data" title={t("healthData.title")}>
-			{q.isPending && <Spinner />}
-			{q.error && (
-				<div className="flex flex-wrap items-center gap-2 px-1.5">
-					<ErrorText error={q.error} />
-					<Button size="sm" icon="refresh" onClick={() => void q.refetch()}>
-						{t("privacy.retry")}
-					</Button>
-				</div>
-			)}
 			<p className="px-1.5 text-muted text-sm">{t("healthData.terms")}</p>
+			<LoadError query={q} />
+			{q.isPending && <Skeleton count={1} />}
 			{data && (
 				<GroupList>
 					<GroupRow

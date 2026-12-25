@@ -43,9 +43,9 @@ import {
 	describeError,
 	EmptyState,
 	Select,
-	Spinner,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { anchorLabel, orderThreads } from "./anchors";
 import {
 	COMMENT_FIELD,
@@ -167,21 +167,14 @@ export function CommentsPanel({
 	);
 	if (comments.isPending)
 		return (
-			<div className="flex justify-center py-8 text-faint">
-				<Spinner />
+			<div className="p-2">
+				<Skeleton variant="rows" />
 			</div>
 		);
 	if (comments.isLoadingError)
 		return (
-			<div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted text-sm">
-				<span className="break-words">{describeError(comments.error, t)}</span>
-				<Button
-					size="sm"
-					icon="refresh"
-					onClick={() => void comments.refetch()}
-				>
-					{t("artifacts.viewer.retry")}
-				</Button>
+			<div className="p-2">
+				<LoadError query={comments} />
 			</div>
 		);
 

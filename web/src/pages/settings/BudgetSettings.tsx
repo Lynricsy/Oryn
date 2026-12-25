@@ -18,16 +18,17 @@ import {
 	Button,
 	Dialog,
 	ErrorText,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
 	GroupList,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
 
@@ -100,8 +101,8 @@ export default function BudgetSettings(): ReactNode {
 				</>
 			}
 		>
-			{budget.isPending && <Spinner />}
-			<ErrorText error={budget.error} />
+			{budget.isPending && <Skeleton count={5} />}
+			<LoadError query={budget} />
 			{s && (
 				<GroupList>
 					<GroupRow
@@ -195,6 +196,9 @@ function BudgetDialog({
 		warnPct: b?.warnPct,
 		timezone: b?.timezone,
 	});
+	const draft = { daily, monthly, warn, tz };
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
@@ -221,10 +225,11 @@ function BudgetDialog({
 		<Dialog
 			open
 			title={t("notifySettings.budget.dialogTitle")}
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

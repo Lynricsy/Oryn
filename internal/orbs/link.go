@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/runnerpath"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -683,6 +684,11 @@ func (s *Service) runPhase(l *orbLink) {
 		plan, err = s.setup.Plan(ctx, orb)
 		if err != nil {
 			slog.Warn("生成 setup 参数失败", "orb", l.orbID, "err", err)
+			if store.Busy(err) {
+				// 数据库暂时忙不算环境坏了：退回 connecting，由周期对账重来
+				_, _ = s.settle(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "database busy during " + phase})
+				return
+			}
 			fail(err.Error())
 			return
 		}
