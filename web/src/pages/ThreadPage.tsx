@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
-import type { Schemas } from "../api/client";
+import type { Schemas, Thread } from "../api/client";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -108,6 +108,7 @@ import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -116,6 +117,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -343,6 +345,23 @@ let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
 
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function useUnarchivedToast(thread: Thread | null | undefined) {
+	const { t } = useTranslation();
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const threadId = thread?.id ?? "";
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+}
+
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
 	threadId,
@@ -361,6 +380,7 @@ const ThreadCommands = memo(function ThreadCommands({
 		Boolean(s.leafEntryId ?? s.thread?.leafEntryId ?? s.entries.length),
 	);
 	const { archive, dialog } = useArchiveThread();
+	useUnarchivedToast(thread);
 	const failed = (e: unknown) =>
 		showToast({ text: describeError(e, t), tone: "err" });
 	// 已保存工作区能发消息触发恢复，但换模型、中止和分叉都需要实际的 orb。

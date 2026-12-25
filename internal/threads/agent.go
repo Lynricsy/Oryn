@@ -1551,6 +1551,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		notifySideFiles(s.observer(), t.id)
 	case "session_info_update":
 		if title != "" {
+			t.titlePending = false
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
@@ -2323,6 +2324,12 @@ func (s *Service) commandAs(ctx context.Context, threadID string, frame json.Raw
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
+		written := frame // 主人写的原文：改稿块、附件块还没追加
+		defer func() {
+			if err == nil {
+				s.ownerMessaged(context.WithoutCancel(ctx), t, written, ids)
+			}
+		}()
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息
 		block, marks, derr := s.takePendingDrafts(ctx, threadID)
 		if derr != nil {
