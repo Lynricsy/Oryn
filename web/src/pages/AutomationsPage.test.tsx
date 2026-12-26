@@ -1,5 +1,5 @@
 /**
- * 设置 → 自动化（M9）的两张卡片与 `?schedule=` / `?project=` 直达，系统后台作业组（M55），
+ * 自动化页：卡片的分组、状态与动作，`?schedule=` / `?project=` / `?view=` 直达，系统后台作业（M55）与操作记录，
  * 以及项目设置里展开的「定时任务」的增删与启停。
  * 走 mock 后端（夹具同截图）。
  */
@@ -19,12 +19,13 @@ import {
 	M9_IDS,
 	projects,
 	systemJobs,
-} from "../../mock/fixtures";
-import { MockServer } from "../../mock/server";
-import { indexStore } from "../../state/stores";
-import { answerConfirm } from "../../test/confirm";
-import AutomationsSettings from "./AutomationsSettings";
-import { ProjectSchedules } from "./ProjectSchedules";
+} from "../mock/fixtures";
+import { MockServer } from "../mock/server";
+import { indexStore } from "../state/stores";
+import { toastsStore } from "../state/toasts";
+import { answerConfirm } from "../test/confirm";
+import { AutomationsPage } from "./AutomationsPage";
+import { ProjectSchedules } from "./settings/ProjectSchedules";
 
 let server: MockServer;
 let requests: string[];
@@ -61,7 +62,7 @@ function Nav() {
 	return null;
 }
 
-function mount(node: React.ReactNode, path = "/settings/automations") {
+function mount(node: React.ReactNode, path = "/automations") {
 	const qc = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -81,63 +82,142 @@ const rowNames = (section: HTMLElement) =>
 const rowOf = (section: HTMLElement, selector: string) =>
 	section.querySelector(selector)?.closest("li") as HTMLElement;
 
-describe("设置 → 自动化：定时任务", () => {
-	it("分「项目定时」「线程内定时」两段；agent 建的带徽标，线程内定时用线程标题", async () => {
-		mount(<AutomationsSettings />);
-		const projectSec = screen.getByTestId("automation-project-schedules");
-		await waitFor(() =>
-			expect(rowNames(projectSec)).toEqual([
-				M9_IDS.projectSchedule,
-				M9_IDS.spaceSchedule,
-				M9_IDS.failingSchedule,
-				M9_IDS.webhookSchedule,
-			]),
+const card = (id: string) =>
+	document.querySelector(`article[data-schedule="${id}"]`) as HTMLElement;
+
+describe("自动化：定时", () => {
+	it("失败的单列在前，其余先是正在跑的，再按下次时间", async () => {
+		mount(<AutomationsPage />);
+		const urgent = await screen.findByTestId("automation-urgent");
+		expect(new Set(rowNames(urgent))).toEqual(
+			new Set([M9_IDS.failingSchedule, M9_IDS.webhookSchedule]),
 		);
-		const threadSec = screen.getByTestId("automation-thread-schedules");
-		// 主线上的提醒（M19）同样是线程内定时
-		expect(rowNames(threadSec)).toEqual([
-			M9_IDS.threadSchedule,
+		expect(rowNames(screen.getByTestId("automation-fine"))).toEqual([
+			M9_IDS.projectSchedule,
 			M9_IDS.mainReminder,
+			M9_IDS.threadSchedule,
+			M9_IDS.spaceSchedule,
 		]);
-		expect(threadSec).toHaveTextContent("每天早上同步上游并跑测试");
-		const patrol = rowOf(
-			projectSec,
-			`[data-schedule="${M9_IDS.spaceSchedule}"]`,
+		expect(card(M9_IDS.projectSchedule)).toHaveTextContent("运行中 3 分");
+		// 没名字的线程内定时用线程标题
+		expect(card(M9_IDS.threadSchedule)).toHaveTextContent(
+			"每天早上同步上游并跑测试",
 		);
-		expect(patrol).toHaveTextContent("由 agent 创建");
-		expect(patrol).toHaveTextContent("工作日 9:00");
-		const failing = rowOf(
-			projectSec,
-			`[data-schedule="${M9_IDS.failingSchedule}"]`,
-		);
-		expect(failing).toHaveTextContent("失败");
-		expect(within(failing).getByRole("switch")).not.toBeChecked();
+		expect(card(M9_IDS.threadSchedule)).toHaveTextContent("完成，6 分");
+		expect(card(M9_IDS.mainReminder)).toHaveTextContent("还没跑过");
 	});
 
-	it("助手自行设定的提醒（M55）只在操作菜单里说明，行上不加徽标", async () => {
+	it("来源各写各的：项目、Space、Bot", async () => {
+		mount(<AutomationsPage />);
+		await screen.findByTestId("automation-fine");
+		const from = (id: string) =>
+			within(card(id)).getByTestId("schedule-source");
+		await waitFor(() =>
+			expect(from(M9_IDS.projectSchedule)).toHaveTextContent(
+				projects[0]?.name as string,
+			),
+		);
+		await waitFor(() =>
+			expect(from(M9_IDS.spaceSchedule)).toHaveTextContent("发布 M9"),
+		);
+		// 主线上的提醒属于那个 Bot，不写主线对话的标题
+		await waitFor(() =>
+			expect(from(M9_IDS.mainReminder)).toHaveTextContent("全局助手"),
+		);
+	});
+
+	it("连续失败被停掉的写明已停、开关关着；原因是一句人话，原文收在提示里", async () => {
+		mount(<AutomationsPage />);
+		await screen.findByTestId("automation-urgent");
+		const stopped = card(M9_IDS.failingSchedule);
+		expect(stopped).toHaveTextContent("失败 3 次，已停");
+		expect(within(stopped).getByRole("switch")).not.toBeChecked();
+		expect(stopped).toHaveTextContent("create thread");
+		const hook = card(M9_IDS.webhookSchedule);
+		expect(hook).toHaveTextContent("连续失败 2 次");
+		expect(hook).toHaveTextContent("GitHub Agent 账号没连上");
+		expect(hook).not.toHaveTextContent("github_agent_required");
+	});
+
+	it("「再跑一次」立即触发；「记录」打开它的对话框，不触发", async () => {
+		mount(<AutomationsPage />);
+		await screen.findByTestId("automation-urgent");
+		const run = `POST /api/v1/schedules/${M9_IDS.webhookSchedule}/run`;
+		const hook = () => within(card(M9_IDS.webhookSchedule));
+		fireEvent.click(hook().getByRole("button", { name: "记录" }));
+		const dialog = await screen.findByRole("dialog", { name: "编辑定时" });
+		expect(await within(dialog).findByTestId("schedule-runs")).toBeVisible();
+		expect(requests).not.toContain(run);
+		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		fireEvent.click(hook().getByRole("button", { name: "再跑一次" }));
+		await waitFor(() => expect(requests).toContain(run));
+	});
+
+	it("启停失败时弹出原因，开关还在原位", async () => {
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+			req.url.endsWith("/pause")
+				? Response.json(
+						{ error: { code: "unavailable", message: "boom" } },
+						{ status: 503 },
+					)
+				: handle(req),
+		);
+		mount(<AutomationsPage />);
+		await screen.findByTestId("automation-fine");
+		const toggle = () =>
+			within(card(M9_IDS.projectSchedule)).getByRole("switch");
+		fireEvent.click(toggle());
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)).toMatchObject({
+				tone: "err",
+			}),
+		);
+		expect(toggle()).toBeChecked();
+	});
+
+	it("谁建的、助手自行设定（M55）写在菜单里，不占卡片", async () => {
 		const own = server.automation.schedules.find(
 			(s) => s.id === M9_IDS.mainReminder,
 		);
 		if (!own) throw new Error("夹具缺主线提醒");
 		own.selfInitiated = true;
-		mount(<AutomationsSettings />);
-		const threadSec = await screen.findByTestId("automation-thread-schedules");
-		const row = await waitFor(() =>
-			rowOf(threadSec, `[data-schedule="${M9_IDS.mainReminder}"]`),
-		);
-		expect(row).not.toHaveTextContent("助手自行设定");
-		fireEvent.click(
-			within(row).getAllByRole("button", { name: /的操作$/ })[0] as HTMLElement,
-		);
+		mount(<AutomationsPage />);
+		await screen.findByTestId("automation-fine");
+		const openMenu = (id: string) =>
+			fireEvent.click(
+				within(card(id)).getByRole("button", { name: /的操作$/ }),
+			);
+		expect(card(M9_IDS.mainReminder)).not.toHaveTextContent("助手自行设定");
+		openMenu(M9_IDS.mainReminder);
 		expect(
 			await screen.findByRole("menuitem", { name: "助手自行设定" }),
 		).toBeDisabled();
+		openMenu(M9_IDS.mainReminder);
+		openMenu(M9_IDS.spaceSchedule);
+		expect(
+			await screen.findByRole("menuitem", { name: "由 agent 创建" }),
+		).toBeDisabled();
+	});
+
+	it("一条都没有时给「新建」", async () => {
+		server.automation.schedules.length = 0;
+		mount(<AutomationsPage />);
+		expect(await screen.findByText("还没有定时")).toBeVisible();
+		expect(screen.queryByTestId("automation-next")).toBeNull();
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "新建" }).at(-1) as HTMLElement,
+		);
+		expect(
+			await screen.findByRole("dialog", { name: /新建定时/ }),
+		).toBeVisible();
 	});
 
 	it("?schedule=<id> 直接打开该定时的对话框", async () => {
 		mount(
-			<AutomationsSettings />,
-			`/settings/automations?schedule=${M9_IDS.projectSchedule}`,
+			<AutomationsPage />,
+			`/automations?schedule=${M9_IDS.projectSchedule}`,
 		);
 		const dialog = await screen.findByRole("dialog", { name: "编辑定时" });
 		await waitFor(() =>
@@ -156,11 +236,11 @@ describe("设置 → 自动化：定时任务", () => {
 				});
 			return handle(req);
 		});
-		const at = (id: string) => `/settings/automations?schedule=${id}`;
+		const at = (id: string) => `/automations?schedule=${id}`;
 		mount(
 			<>
 				<Nav />
-				<AutomationsSettings />
+				<AutomationsPage />
 			</>,
 			at(M9_IDS.failingSchedule),
 		);
@@ -194,34 +274,46 @@ describe("设置 → 自动化：定时任务", () => {
 		);
 	});
 
-	it("?project=<id> 只列该项目的项目定时，不显示线程内定时", async () => {
+	it("?project=<id> 只看该项目每次新建线程的定时，能一键看回全部", async () => {
 		const core = projects[1];
-		mount(<AutomationsSettings />, `/settings/automations?project=${core?.id}`);
-		const projectSec = screen.getByTestId("automation-project-schedules");
-		await waitFor(() =>
-			expect(rowNames(projectSec)).toEqual([
-				M9_IDS.failingSchedule,
-				M9_IDS.webhookSchedule,
-			]),
+		mount(<AutomationsPage />, `/automations?project=${core?.id}`);
+		await screen.findByTestId("automation-urgent");
+		expect(new Set(rowNames(document.body))).toEqual(
+			new Set([M9_IDS.failingSchedule, M9_IDS.webhookSchedule]),
 		);
-		// M31：只由手动或 Webhook 触发的定时不显示「已暂停」，带 Webhook 标记
-		const triage = rowOf(
-			projectSec,
-			`[data-schedule="${M9_IDS.webhookSchedule}"]`,
+		expect(await screen.findByText(`只看「${core?.name}」`)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "看全部项目" }));
+		await waitFor(() => expect(rowNames(document.body)).toHaveLength(6));
+	});
+
+	it("多到要找时才有搜索，按名字、项目、提示词找", async () => {
+		const base = server.automation.schedules.find(
+			(s) => s.id === M9_IDS.projectSchedule,
 		);
-		expect(triage).toHaveTextContent("手动 / Webhook 触发");
-		expect(
-			within(triage).getByTestId("schedule-webhook-summary"),
-		).toHaveTextContent("Webhook");
-		expect(triage).not.toHaveTextContent("已暂停");
-		expect(screen.queryByTestId("automation-thread-schedules")).toBeNull();
-		expect(await screen.findByText(`只看项目「${core?.name}」`)).toBeVisible();
+		if (!base) throw new Error("夹具缺项目定时");
+		const { unmount } = mount(<AutomationsPage />);
+		await screen.findByTestId("automation-fine");
+		expect(screen.queryByRole("searchbox")).toBeNull();
+		unmount();
+		for (let i = 0; i < 4; i++)
+			server.automation.schedules.push({
+				...base,
+				id: `sch_01JD0000000000000000000M0${i}`,
+				name: `备份 ${i}`,
+				prompt: i === 2 ? "把快照拷到 nas" : "备份",
+			});
+		mount(<AutomationsPage />);
+		const box = await screen.findByRole("searchbox");
+		fireEvent.change(box, { target: { value: "nas" } });
+		expect(rowNames(document.body)).toEqual(["sch_01JD0000000000000000000M02"]);
+		fireEvent.change(box, { target: { value: "没有这个" } });
+		expect(screen.getByText("没找到「没有这个」")).toBeVisible();
 	});
 });
 
-describe("设置 → 自动化：操作记录", () => {
+describe("自动化：操作记录", () => {
 	it("每行 = 时间、发起方、动作、目标线程；自动回合带「自动」，失败带错误码", async () => {
-		mount(<AutomationsSettings />);
+		mount(<AutomationsPage />, "/automations?view=system");
 		const list = screen.getByTestId("automation-actions");
 		await waitFor(() =>
 			expect(list.querySelectorAll("[data-action]")).toHaveLength(5),
@@ -258,7 +350,7 @@ describe("设置 → 自动化：操作记录", () => {
 				...base,
 				id: `cac_01JD00000000000000MORE${String(i).padStart(2, "0")}`,
 			});
-		mount(<AutomationsSettings />);
+		mount(<AutomationsPage />, "/automations?view=system");
 		const more = await screen.findByRole("button", { name: "加载更多" });
 		expect(
 			screen
@@ -285,7 +377,7 @@ describe("设置 → 自动化：操作记录", () => {
 				...base,
 				id: `cac_01JD0000000000000MORE${String(i).padStart(3, "0")}`,
 			});
-		mount(<AutomationsSettings />);
+		mount(<AutomationsPage />, "/automations?view=system");
 		const log = screen.getByTestId("automation-actions");
 		for (const n of [50, 100, 150]) {
 			await waitFor(() =>
@@ -309,9 +401,9 @@ describe("设置 → 自动化：操作记录", () => {
 	});
 });
 
-describe("设置 → 自动化：系统后台作业（M55）", () => {
-	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到主 Bot 的后台研究", async () => {
-		mount(<AutomationsSettings />);
+describe("自动化：系统后台作业（M55）", () => {
+	it("每种作业一行：没启用的给「去启用」，失败显示状态与原因，巡视链到所属 Bot，研究链到主 Bot 的后台研究", async () => {
+		mount(<AutomationsPage />, "/automations?view=system");
 		const sec = screen.getByTestId("automation-jobs");
 		await waitFor(() =>
 			expect(sec.querySelectorAll("[data-job]")).toHaveLength(
@@ -328,10 +420,13 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 			"title",
 			"gmail: 401 unauthorized",
 		);
-		expect(failed).not.toHaveTextContent("未启用");
+		expect(failed).not.toHaveTextContent("去启用");
 
 		const off = row("research.mine");
-		expect(off).toHaveTextContent("未启用");
+		expect(within(off).getByRole("link", { name: "去启用" })).toHaveAttribute(
+			"href",
+			"/settings/bots/bot_primary#research",
+		);
 		expect(off).toHaveTextContent("从未运行");
 
 		// 间隔与定时行同一套短语（不是 2h 0m 这样的时长写法），整一天写「每天」
@@ -351,7 +446,7 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 	});
 });
 
-describe("设置 → 自动化：读取失败", () => {
+describe("自动化：读取失败", () => {
 	it("三项读取都回 503：不显示「还没有」，给重试；服务器恢复后点重试显示内容", async () => {
 		const failing = [
 			"/api/v1/schedules",
@@ -368,34 +463,38 @@ describe("设置 → 自动化：读取失败", () => {
 					)
 				: handle(req),
 		);
-		mount(<AutomationsSettings />);
+		const retry = async (box: HTMLElement, row: string) => {
+			fireEvent.click(within(box).getByRole("button", { name: "重试" }));
+			await waitFor(() =>
+				expect(box.querySelectorAll(row).length).toBeGreaterThan(0),
+			);
+			expect(within(box).queryByRole("button", { name: "重试" })).toBeNull();
+		};
+		mount(<AutomationsPage />);
+		const page = screen.getByTestId("automations-scroll");
+		await within(page).findByRole("button", { name: "重试" });
+		expect(screen.queryByText(/还没有/)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /^系统/ }));
 		const sections = [
-			["automation-project-schedules", "[data-schedule]"],
 			["automation-jobs", "[data-job]"],
 			["automation-actions", "[data-action]"],
 		] as const;
 		for (const [id] of sections)
-			expect(
-				await within(screen.getByTestId(id)).findByRole("button", {
-					name: "重试",
-				}),
-			).toBeVisible();
+			await within(screen.getByTestId(id)).findByRole("button", {
+				name: "重试",
+			});
 		expect(screen.queryByText(/还没有/)).toBeNull();
-		// 线程内定时来自同一次读取，没读到就不出现
-		expect(screen.queryByTestId("automation-thread-schedules")).toBeNull();
 
 		down = false;
-		for (const [id, row] of sections) {
-			const section = screen.getByTestId(id);
-			fireEvent.click(within(section).getByRole("button", { name: "重试" }));
-			await waitFor(() =>
-				expect(section.querySelectorAll(row).length).toBeGreaterThan(0),
-			);
+		for (const [id, row] of sections) await retry(screen.getByTestId(id), row);
+		fireEvent.click(screen.getByRole("button", { name: /^全部/ }));
+		await waitFor(() =>
 			expect(
-				within(section).queryByRole("button", { name: "重试" }),
-			).toBeNull();
-		}
-		expect(screen.getByTestId("automation-thread-schedules")).toBeVisible();
+				rowNames(page).length > 0 ||
+					within(page).queryByRole("button", { name: "重试" }),
+			).toBeTruthy(),
+		);
+		if (rowNames(page).length === 0) await retry(page, "[data-schedule]");
 	});
 });
 

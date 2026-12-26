@@ -1529,6 +1529,79 @@ main.pt-safe[data-safe-bleed] {
 		color: oklch(0.87 0.1 var(--h));
 	}
 	/* 线程色（用户给线程挑的颜色）：竖条 / 圆点，色相由 --h 给出，与强调色的圆点区分开 */
+	/* 自动化卡片的状态标签：一张卡一个，颜色加图标加文字 */
+	.run-tag {
+		--c: var(--text-muted);
+		--mix: 14%;
+		color: var(--k, var(--text-muted));
+		background: color-mix(in oklab, var(--c) var(--mix), var(--panel));
+	}
+	:root[data-theme="dark"] .run-tag {
+		--mix: 22%;
+	}
+	.run-tag[data-state="ok"] {
+		--c: var(--good);
+		--k: var(--good-ink);
+	}
+	.run-tag[data-state="failed"] {
+		--c: var(--bad);
+		--k: var(--bad-ink);
+	}
+	.run-tag[data-state="skipped"] {
+		--c: var(--caution);
+		--k: var(--caution-ink);
+	}
+	.run-tag:is([data-state="running"], [data-state="queued"]) {
+		--c: var(--info);
+		--k: color-mix(in oklab, var(--info) 82%, var(--text));
+	}
+	.run-tag[data-state="queued"] {
+		background: none;
+		box-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--info) 55%, var(--panel));
+	}
+	.run-tag[data-state="need"] {
+		--k: var(--brand-fg);
+		background: var(--brand);
+	}
+	.run-tag[data-state="never"] {
+		background: none;
+		outline: 1px dashed var(--control-line);
+		outline-offset: -1px;
+	}
+	/* 运行记录的柱子：成功的高低是用时，失败的整根红，站在卡底 */
+	.run-bar {
+		height: 3px;
+		border-radius: 2.5px 2.5px 0 0;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 10%, transparent);
+	}
+	.run-bar[data-status] {
+		height: var(--v);
+		background: var(--text-ghost);
+	}
+	.run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--good) 62%, var(--panel));
+	}
+	.run-bar[data-status="failed"] {
+		background: var(--bad);
+	}
+	.run-bar:is(
+		[data-status="running"],
+		[data-status="needs_input"],
+		[data-status="pending"]
+	) {
+		background: var(--info);
+	}
+	.run-bar[data-status="running"] {
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	[data-off] > .run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--text) 20%, var(--panel));
+	}
+	.run-bar[data-at] {
+		filter: brightness(0.88);
+	}
 	.thread-mark {
 		background: oklch(0.64 0.15 var(--h));
 	}

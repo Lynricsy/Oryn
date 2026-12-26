@@ -66,7 +66,6 @@ const VIEWS: Record<SettingsSection, ComponentType<{ tab: string }>> = {
 	"assistant-memory": lazy(
 		() => import("./settings/agent/memory/OwnerMemorySection"),
 	),
-	automations: lazy(() => import("./settings/AutomationsSettings")),
 	"agent-instructions": lazy(() => import("./settings/agent/InstructionsPage")),
 	"agent-subagents": lazy(() => import("./settings/agent/SubagentsPage")),
 	mcp: lazy(() => import("./settings/McpServersSettings")),

@@ -72,6 +72,7 @@ import {
 	SCHEDULE_PLACEHOLDERS,
 	splitEvery,
 } from "../../lib/schedule";
+import { knownReason } from "../../lib/schedule-state";
 import { parseTitleCard } from "../../lib/title";
 import { useModelCaps } from "../../state/model-caps";
 import { useIndex } from "../../state/stores";
@@ -453,7 +454,13 @@ function RunRow({
 			) : failure ? (
 				<span className="text-err">{t(failure)}</span>
 			) : (
-				run.error && <span className="break-words text-err">{run.error}</span>
+				run.error && (
+					<span
+						className={`break-words ${run.status === "skipped" ? "text-faint" : "text-err"}`}
+					>
+						{knownReason(run.error, t) ?? run.error}
+					</span>
+				)
 			)}
 			{run.payload && <WebhookPayload payload={run.payload} />}
 		</li>
@@ -531,10 +538,13 @@ function GateHostField({
 export function ScheduleDialog({
 	scheduleId,
 	target,
+	atRuns = false,
 	onClose,
 }: {
 	scheduleId?: string;
 	target: ScheduleTarget;
+	/** 打开就停在「最近运行」 */
+	atRuns?: boolean;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -622,6 +632,7 @@ export function ScheduleDialog({
 			main={main}
 			existing={existing}
 			refreshing={q?.fetching ?? false}
+			atRuns={atRuns}
 			onClose={onClose}
 		/>
 	);
@@ -632,6 +643,7 @@ function ScheduleForm({
 	main,
 	existing: loaded,
 	refreshing,
+	atRuns,
 	onClose,
 }: {
 	target: ScheduleTarget;
@@ -641,6 +653,7 @@ function ScheduleForm({
 	existing: Schedule | undefined;
 	/** 定义查询正在重新读取 */
 	refreshing: boolean;
+	atRuns: boolean;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -710,6 +723,16 @@ function ScheduleForm({
 	const del = useDeleteSchedule();
 	const runNow = useRunSchedule();
 	const runs = useScheduleRuns(existing?.id, (existing?.openRuns ?? 0) > 0);
+	const runsRef = useRef<HTMLElement>(null);
+	const landed = useRef(!atRuns);
+	useEffect(() => {
+		const el = runsRef.current;
+		const box = el?.closest(".overflow-y-auto");
+		if (landed.current || !runs.data || !el || !box) return;
+		landed.current = true;
+		box.scrollTop +=
+			el.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+	}, [runs.data]);
 	const saving = create.isPending || putOne.isPending || putThread.isPending;
 	const saveError = create.error ?? putOne.error ?? putThread.error;
 	const nameTaken =
@@ -1359,7 +1382,7 @@ function ScheduleForm({
 				{!nameTaken && !conflictError && <ErrorText error={saveError} />}
 				<ErrorText error={runNow.error ?? del.error} />
 				{existing && (
-					<section className="flex flex-col gap-1">
+					<section ref={runsRef} className="flex flex-col gap-1">
 						<h3 className="font-medium text-muted text-xs">
 							{t("schedule.runs")}
 						</h3>

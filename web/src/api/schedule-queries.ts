@@ -91,7 +91,7 @@ export function useThreadSchedule(threadId: string, enabled = true) {
 	});
 }
 
-/** 最近 20 次运行；有未结束的运行时 5 秒轮询一次。 */
+/** 最近 24 次运行（自动化页的卡片画 24 根柱子）；有未结束的运行时 5 秒轮询一次。 */
 export function useScheduleRuns(id: string | undefined, poll = false) {
 	return useQuery({
 		queryKey: scheduleKeys.runs(id ?? ""),
@@ -100,7 +100,7 @@ export function useScheduleRuns(id: string | undefined, poll = false) {
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/schedules/{id}/runs", {
-					params: { path: { id: id ?? "" }, query: { limit: 20 } },
+					params: { path: { id: id ?? "" }, query: { limit: 24 } },
 				}),
 			),
 	});
