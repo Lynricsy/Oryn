@@ -1598,6 +1598,15 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |切到别的分支，活动模型没跟着变|—|该分支上旧记录的 `model` 与回合模型不等 → 第 4 步否决|
 |config.yml 里改了 role 的模型 / 删了 role|—|不影响已有记录（记录存的是 role id 与当时的模型）；role 的头像被清掉后该回合回落|
 
+**线程列表里的 role**：`Thread` 带三个可省略的字段，列表、单条读取和索引推送都有，客户端不必打开对话就能显示是谁在做。
+
+|字段|含义|
+|---|---|
+|`agentRole`|派这条线程时指定的 agent 名（如 `reviewer`），创建后不变，fork 继承|
+|`modelRole` / `modelRoleAlias`|活动分支末端仍生效的来源记录里的 `role` / `alias`；没有记录、已失效、`manual` 时省略|
+
+`modelRole` 只按上面的轨迹取，不做第 4 步的模型否决，也不表示重试回退；它与会话条目、叶子在同一事务里更新：来源记录、`model_change`、切换分支，以及改写了父链的条目都会重算。显示时先用 `agentRole`（agent 头像或默认字形），再用 `modelRole` / `modelRoleAlias`（按第 5 步选脸），都没有就用默认 Agent 身份。升级前的线程由 orynd 启动后在后台从新到旧分批补上（游标 `stats_state.model_role_cursor`，中断后续作，补完删除）：没补到的先省略这两个字段，没归档的补完即推 `index.patch`，归档的下次读取时带上。
+
 **旧 Core**（升级前建的 orb，容器里的 omp 不认识新命令）：切换照常生效（经 `set_model` 回退路径）；会话里没有来源记录 → 所有回合回落显示。不做任何补偿性的匹配。输入区角色轨道的「当前格」在没有任何来源记录的线程上维持现状（本机记忆 + 现有逻辑），它不是身份显示。
 
 **只有启动元数据的会话文件**：不是最后一个主会话文件、且其分支上只有 `session / title / model_change / thinking_level_change / service_tier_change / reset_boundary / model_usage / session_init / credential_pin / label / 来源记录` 的文件不渲染、也不出「新会话」分隔线；它的条目照常参与轨迹。转录里尚无实质对话内容时的 `reset_boundary` 不渲染，连续重复的 `reset_boundary` 只保留一条。

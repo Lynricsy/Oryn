@@ -18235,6 +18235,12 @@ export interface components {
             botId?: components["schemas"]["BotId"];
             /** @description M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略 */
             originBotId?: components["schemas"]["BotId"];
+            /** @description 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略 */
+            agentRole?: string;
+            /** @description 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推 */
+            modelRole?: string;
+            /** @description `modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略 */
+            modelRoleAlias?: string;
             /** @description Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略 */
             readonly botOnly?: boolean;
             /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
