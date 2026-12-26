@@ -54,23 +54,23 @@ describe("BudgetCard", () => {
 		expect(fill(month).className).toMatch(/bg-err/);
 	});
 
-	it("只看不改：没有编辑按钮，「到设置里修改」链到设置 → 花费提醒；告警停用时带徽标", () => {
+	it("只看不改：没有编辑按钮，「修改」链到设置 → 花费提醒；停用时写明", () => {
 		wrap(
 			<BudgetCard
 				status={{ ...status, budget: { ...status.budget, enabled: false } }}
 			/>,
 		);
 		expect(screen.queryByRole("button")).toBeNull();
-		expect(screen.getByRole("link", { name: "到设置里修改" })).toHaveAttribute(
+		expect(screen.getByRole("link", { name: "修改" })).toHaveAttribute(
 			"href",
 			"/settings/spending",
 		);
-		expect(screen.getByText("提醒已关闭")).toBeInTheDocument();
+		expect(screen.getByText("已关闭")).toBeInTheDocument();
 	});
 
-	it("BudgetSettingsLink（页头「预算…」）也是链到设置的链接", () => {
-		wrap(<BudgetSettingsLink>预算…</BudgetSettingsLink>);
-		expect(screen.getByRole("link", { name: "预算…" })).toHaveAttribute(
+	it("BudgetSettingsLink（页头「花费提醒」）也是链到设置的链接", () => {
+		wrap(<BudgetSettingsLink>花费提醒</BudgetSettingsLink>);
+		expect(screen.getByRole("link", { name: "花费提醒" })).toHaveAttribute(
 			"href",
 			"/settings/spending",
 		);

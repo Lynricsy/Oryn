@@ -1,6 +1,6 @@
 /**
  * 统计页的 URL ↔ 状态（M10 计划 5.3）。查询串：`range`（默认 30d）、`from` / `to`（custom 的本地日期 YYYY-MM-DD，含首尾）、
- * `by`（默认 model）、`metric`（默认 cost）、`project`、`space`、`model`、`thread`。缺省值不写进 URL。
+ * `by`（默认 model）、`metric`（默认 cost）、`provider`、`project`、`space`、`model`、`thread`。缺省值不写进 URL。
  * 窗口按浏览器本地时区换算：`from` = 本地零点，`to` = 本地次日零点；粒度按天数自动选。
  */
 import type { Schemas } from "../../api/client";
@@ -13,6 +13,7 @@ export type RangeKey =
 	| "7d"
 	| "30d"
 	| "90d"
+	| "365d"
 	| "month"
 	| "all"
 	| "custom";
@@ -21,20 +22,33 @@ export const RANGES: readonly RangeKey[] = [
 	"7d",
 	"30d",
 	"90d",
+	"365d",
 	"month",
 	"all",
 	"custom",
 ];
 
-export type ByKey = "model" | "project" | "space" | "purpose";
-export const BYS: readonly ByKey[] = ["model", "project", "space", "purpose"];
+export type ByKey = "model" | "provider" | "project" | "space" | "purpose";
+export const BYS: readonly ByKey[] = [
+	"model",
+	"provider",
+	"project",
+	"space",
+	"purpose",
+];
 
 export type MetricKey = "cost" | "tokens" | "requests";
 export const METRICS: readonly MetricKey[] = ["cost", "tokens", "requests"];
 
 export type Grain = Schemas["StatsGrain"];
 
-export const FILTER_KEYS = ["project", "space", "model", "thread"] as const;
+export const FILTER_KEYS = [
+	"provider",
+	"project",
+	"space",
+	"model",
+	"thread",
+] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 
 export interface StatsParams {
@@ -45,6 +59,7 @@ export interface StatsParams {
 	to?: string;
 	by: ByKey;
 	metric: MetricKey;
+	provider?: string;
 	project?: string;
 	space?: string;
 	model?: string;
@@ -185,6 +200,9 @@ export function statsWindow(
 		case "90d":
 			from = addDays(today, -89);
 			break;
+		case "365d":
+			from = addDays(today, -364);
+			break;
 		case "month":
 			from = new Date(today.getFullYear(), today.getMonth(), 1);
 			break;
@@ -235,15 +253,83 @@ export function daysWindow(
 	};
 }
 
-/** 等长的前一段（「较上一周期」）。 */
-export function previousWindow(w: Pick<StatsWindow, "from" | "to">): {
+/** 拿来比的前一段。`kind` 决定界面怎么称呼它。 */
+export interface Comparison {
 	from: number;
 	to: number;
-} {
-	return { from: w.from - (w.to - w.from), to: w.from };
+	kind: "yesterday" | "dayBefore" | "days" | "month";
 }
 
-/** 统计接口的筛选参数：`project` / `space` / `model` / `thread`（未设的省略）。 */
+/**
+ * 与所选范围相比的前一段。范围含今天时只比到同一时刻（今天没过完，不能拿去比完整的一天）；「本月」比上个月同期，
+ * 上个月没有这一天时比到月底。前一段的开头早于最早的记录时返回 `"short"`（比出来会偏大）；「全部」没有前一段，返回 null。
+ * 日期按日历移动，跨夏令时仍落在本地同一时刻。
+ */
+export function comparisonOf(
+	range: RangeKey,
+	w: Pick<StatsWindow, "from" | "to" | "days">,
+	now: number,
+	earliestTs: number | undefined,
+): Comparison | "short" | null {
+	if (range === "all") return null;
+	const start = new Date(w.from);
+	const open = w.to > now;
+	const end = new Date(open ? now : w.to);
+	let from: Date;
+	let to: Date;
+	if (range === "month") {
+		from = new Date(start.getFullYear(), start.getMonth() - 1, 1);
+		to = new Date(end);
+		to.setMonth(end.getMonth() - 1);
+		if (to > start) to = start;
+	} else {
+		from = addDays(start, -w.days);
+		to = new Date(end);
+		to.setDate(end.getDate() - w.days);
+	}
+	if (
+		earliestTs === undefined ||
+		from.getTime() < addDays(new Date(earliestTs), 0).getTime()
+	)
+		return "short";
+	return {
+		from: from.getTime(),
+		to: to.getTime(),
+		kind:
+			range === "month"
+				? "month"
+				: w.days > 1
+					? "days"
+					: open
+						? "yesterday"
+						: "dayBefore",
+	};
+}
+
+/** 活动图的窗口：到今天为止的 `weeks` 个整周（周一起），最后一周到今天。 */
+export function weeksWindow(
+	weeks: number,
+	now: number,
+): { from: number; to: number } {
+	const today = addDays(new Date(now), 0);
+	return {
+		from: addDays(
+			today,
+			-((today.getDay() + 6) % 7) - (weeks - 1) * 7,
+		).getTime(),
+		to: addDays(today, 1).getTime(),
+	};
+}
+
+/** 本地某时刻所在的那一天（YYYY-MM-DD 的首尾相同），给「看这天」用。 */
+export function dayRange(
+	ts: number,
+): Pick<StatsParams, "range" | "from" | "to"> {
+	const day = localDate(ts);
+	return { range: "custom", from: day, to: day };
+}
+
+/** 统计接口的筛选参数（未设的省略）。 */
 export function filterQuery(
 	p: Pick<StatsParams, FilterKey>,
 ): Partial<Record<FilterKey, string>> {

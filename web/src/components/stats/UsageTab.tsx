@@ -1,28 +1,22 @@
 /**
- * 用量标签（M10 计划 5.3）：指标行、预算卡、主图（系列 = `by` 选的维度，纵轴 = `metric`）、明细表
- * （按模型 / 项目 / 空间 / 线程 / 用途 / 工具），页脚一行成本口径。点项目 / 空间 / 模型 / 线程的行把它设为筛选。
+ * 用量标签：四个数、主图与明细、为什么变多、运行情况、线程、活动与按小时。整页按 `metric` 选的指标看，主图与明细按 `by` 分组；
+ * 点明细、线程、变化里的一行就只看它（写进 URL，浏览器后退能回来），点一根柱子就只看那段时间。
+ * 每一块各取各的数：一处读不到只影响那一块。
  */
-import type { ReactNode } from "react";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type BudgetStatus,
-	type UsageQuery,
-	type UsageStat,
-	useToolStats,
+	statsKeys,
 	useUsageStats,
 } from "../../api/stats-queries";
-import { formatCost, formatDuration, formatTokens } from "../../lib/format";
-import { useBreakpoint } from "../../lib/viewport";
-import { Legend } from "../charts/Legend";
-import { StackedBars } from "../charts/StackedBars";
-import { Card } from "../ui/data";
-import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
-import { Segmented } from "../ui/Segmented";
+import { useSharedClock } from "../../lib/clock";
+import { useIndex } from "../../state/stores";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
-	bucketLabel,
-	formatMetric,
-	formatRatio,
 	type GroupDim,
 	groupName,
 	metricOf,
@@ -30,369 +24,437 @@ import {
 	OTHER_KEY,
 	shortModelLabels,
 	tokensOf,
-	vizColor,
 } from "./format";
+import { useStatsSize } from "./size";
 import {
-	type BreakdownRow,
-	BreakdownTable,
-	KpiGrid,
-	KpiSkeleton,
-} from "./parts";
-import {
-	BYS,
-	type ByKey,
+	comparisonOf,
+	dayRange,
+	daysWindow,
+	type FilterKey,
 	filterQuery,
-	METRICS,
-	type MetricKey,
-	previousWindow,
+	localDate,
 	type StatsParams,
 	type StatsWindow,
+	weeksWindow,
 } from "./statsParams";
+import { Breakdown } from "./usage/Breakdown";
+import { Changes } from "./usage/Changes";
+import { useSeriesColors } from "./usage/colors";
+import { Figures } from "./usage/Figures";
+import { MainChart } from "./usage/MainChart";
+import { Performance } from "./usage/Performance";
+import { Activity, Hours } from "./usage/Rhythm";
+import { nameGroups, rankGroups, seriesValues, TOP } from "./usage/series";
+import { ThreadHead, Threads } from "./usage/Threads";
 
-/** 主图的系列数：前 8 + 「其他」。 */
-const SERIES_LIMIT = 8;
-/** 明细表的行数。 */
-const TABLE_LIMIT = 20;
+const MINUTE = 60_000;
+/** 整年的活动图十分钟重取一次 */
+const YEAR_POLL_MS = 10 * MINUTE;
+/** 组内最多取这么多项，其余由服务端合成「其他」 */
+const LIMIT = 50;
+const KEEP = { keep: true };
 
-/** 明细行的其余列：请求、tokens、TTFT、tokens/s。 */
-function usageCells(g: UsageStat): string[] {
-	return [
-		formatTokens(g.requests),
-		formatTokens(tokensOf(g)),
-		g.avgTtftMs !== undefined ? formatDuration(g.avgTtftMs) : "—",
-		g.tokensPerSecond !== undefined
-			? String(Math.round(g.tokensPerSecond))
-			: "—",
-	];
+const NONE: readonly string[] = [];
+
+/** 窄屏图例用的模型短名。同名的模型（两家供应商）短名也相同，靠旁边的供应商名区分。 */
+function shortNames(names: readonly string[]): [string, string][] {
+	const unique = [...new Set(names)];
+	return shortModelLabels(unique).map((s, i) => [unique[i] ?? s, s]);
 }
 
 export function UsageTab({
 	params,
 	window: w,
 	onChange,
+	onDrill,
 	budget,
+	earliestTs,
 }: {
 	params: StatsParams;
 	window: StatsWindow;
 	onChange: (patch: Partial<StatsParams>) => void;
+	/** 从图表、表格里点进去：同 `onChange`，另外回到页首 */
+	onDrill: (patch: Partial<StatsParams>) => void;
 	budget: BudgetStatus | undefined;
+	/** 最早的用量记录（`StatsMeta.earliestTs`） */
+	earliestTs: number | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bp = useBreakpoint();
-	const scope = { from: w.from, to: w.to, tz: w.tz, ...filterQuery(params) };
-	const main = useUsageStats({
-		...scope,
-		groupBy: params.by,
-		series: w.grain,
-		limit: SERIES_LIMIT,
-	});
-	// 指标行另取 groupBy=total：按模型 / 用途分组时工具调用与回合不归属到组（为 0），主图的 total 不能直接用
-	const totals = useUsageStats({ ...scope, groupBy: "total" });
-	const prevWin = previousWindow(w);
-	const prev = useUsageStats(
-		{ ...scope, ...prevWin, groupBy: "total" },
-		params.range !== "all",
+	const size = useStatsSize();
+	const qc = useQueryClient();
+	const { by } = params;
+	const now = Math.floor(useSharedClock(MINUTE) / MINUTE) * MINUTE;
+	const filters = filterQuery(params);
+	const scope = { from: w.from, to: w.to, tz: w.tz, ...filters };
+	const single = w.days === 1;
+	const live = w.from <= now && now < w.to;
+
+	const cmp = comparisonOf(params.range, w, now, earliestTs);
+	const compare =
+		cmp && cmp !== "short"
+			? { compareFrom: cmp.from, compareTo: cmp.to }
+			: undefined;
+	const prevLabel =
+		cmp && cmp !== "short"
+			? t(`stats.prev.${cmp.kind}`, { n: w.days })
+			: undefined;
+	const vs = prevLabel
+		? t("stats.vs", { name: prevLabel })
+		: cmp === "short"
+			? t("stats.short")
+			: "";
+
+	const totalQ = useUsageStats(
+		{ ...scope, ...compare, groupBy: "total", series: w.grain },
+		true,
+		KEEP,
 	);
-	const table = (groupBy: UsageQuery["groupBy"]) => ({
-		...scope,
-		groupBy,
-		limit: TABLE_LIMIT,
-	});
-	const byModel = useUsageStats(table("model"));
-	const byProject = useUsageStats(table("project"));
-	const bySpace = useUsageStats(table("space"));
-	const byThread = useUsageStats(table("thread"));
-	const byPurpose = useUsageStats(table("purpose"));
-	const { model: _model, ...toolScope } = scope;
-	const tools = useToolStats(
-		{ ...toolScope, limit: TABLE_LIMIT },
-		!params.model,
+	const modelQ = useUsageStats(
+		{ ...scope, groupBy: "model", series: w.grain, limit: LIMIT },
+		true,
+		KEEP,
+	);
+	const otherQ = useUsageStats(
+		{ ...scope, groupBy: by, series: w.grain, limit: LIMIT },
+		by !== "model",
+		KEEP,
+	);
+	const mainQ = by === "model" ? modelQ : otherQ;
+	const threadQ = useUsageStats(
+		{
+			...scope,
+			...compare,
+			groupBy: "thread",
+			series: w.grain,
+			limit: LIMIT,
+			models: true,
+		},
+		true,
+		KEEP,
+	);
+	// 一天的分布看不出规律：只看一天时换成截至那天的 30 天
+	const hourWin = single ? daysWindow(30, w.from) : w;
+	const hourQ = useUsageStats(
+		{ ...scope, from: hourWin.from, to: hourWin.to, groupBy: "hourOfDay" },
+		true,
+		{ keep: true, pollMs: YEAR_POLL_MS },
+	);
+	const year = weeksWindow(size === "s" ? 18 : 53, now);
+	const yearQ = useUsageStats(
+		{ ...scope, from: year.from, to: year.to, groupBy: "day" },
+		true,
+		{ keep: true, pollMs: YEAR_POLL_MS },
 	);
 
-	const total = totals.data?.total;
-	const groups = main.data?.groups ?? [];
-	const series = groups.map((g, i) => {
-		const { name, title } = groupName(params.by, g, t);
-		return {
-			key: g.key,
-			label: name,
-			title,
-			color: vizColor(i, g.key),
-			model: modelOf(params.by, g.key),
-		};
-	});
-	// 窄屏图例放不下完整的模型名
-	const short =
-		params.by === "model" && bp !== "expanded"
-			? shortModelLabels(series.map((s) => s.key))
-			: undefined;
-	const legend = short
-		? series.map((s, i) => (s.model ? { ...s, label: short[i] ?? s.label } : s))
-		: series;
-	const points = main.data?.series ?? [];
-	const metric = params.metric;
-	const values = points.map((p) =>
-		series.map((s) => {
-			const g = p.groups.find((x) => x.key === s.key);
-			return g ? metricOf(metric, g) : 0;
-		}),
+	// 单看一天时缺省就带上前一天的同一小时
+	const [comparing, setComparing] = useState<boolean | null>(null);
+	const compared = Boolean(compare) && (comparing ?? single);
+	const span = w.to - w.from;
+	const marksQ = useUsageStats(
+		{
+			...scope,
+			from: compare?.compareFrom ?? w.from,
+			// 当天的前一段只到同一时刻；短横线要画满一整天，所以按整段取
+			to: compare ? compare.compareFrom + span : w.to,
+			groupBy: w.grain,
+		},
+		compared,
+		KEEP,
 	);
-	const prevCost = prev.data?.total.costUsd;
-	const delta =
-		total && prevCost !== undefined && prevCost > 0
-			? ((total.costUsd - prevCost) / prevCost) * 100
-			: undefined;
-	const kpis = total
-		? [
-				{
-					name: "cost",
-					label: t("stats.kpi.cost"),
-					value: formatCost(total.costUsd),
-					sub:
-						delta !== undefined
-							? t("stats.kpi.costDelta", {
-									pct: `${delta >= 0 ? "+" : "−"}${Math.abs(Math.round(delta))}%`,
-								})
-							: undefined,
-				},
-				{
-					name: "tokens",
-					label: t("stats.kpi.tokens"),
-					value: formatTokens(tokensOf(total)),
-					sub: t("stats.kpi.tokensDetail", {
-						input: formatTokens(total.inputTokens),
-						output: formatTokens(total.outputTokens),
-						read: formatTokens(total.cacheReadTokens),
-						write: formatTokens(total.cacheWriteTokens),
-					}),
-				},
-				{
-					name: "cache",
-					label: t("stats.kpi.cacheHit"),
-					value: formatRatio(
-						total.cacheReadTokens,
-						total.inputTokens + total.cacheReadTokens + total.cacheWriteTokens,
-					),
-				},
-				{
-					name: "requests",
-					label: t("stats.kpi.requests"),
-					value: formatTokens(total.requests),
-					sub: t("stats.kpi.errorRate", {
-						pct: formatRatio(total.requestErrors, total.requests),
-					}),
-				},
-				{
-					name: "turns",
-					label: t("stats.kpi.turns"),
-					value: formatTokens(total.turns),
-				},
-				{
-					name: "tools",
-					label: t("stats.kpi.tools"),
-					value: formatTokens(total.toolCalls),
-					sub: t("stats.kpi.errorRate", {
-						pct: formatRatio(total.toolErrors, total.toolCalls),
-					}),
-				},
-				{
-					name: "ttft",
-					label: t("stats.kpi.ttft"),
-					value:
-						total.avgTtftMs !== undefined
-							? formatDuration(total.avgTtftMs)
-							: "—",
-				},
-				{
-					name: "tps",
-					label: t("stats.kpi.tps"),
-					value:
-						total.tokensPerSecond !== undefined
-							? `${Math.round(total.tokensPerSecond)}/s`
-							: "—",
-				},
-			]
-		: [];
 
-	const filterOf: Partial<Record<GroupDim, keyof StatsParams>> = {
-		model: "model",
-		project: "project",
-		space: "space",
-		thread: "thread",
+	const [hot, setHot] = useState<string | null>(null);
+	const total = totalQ.data;
+	// 用的全是没有标价的模型时按花费看只有一片 $0，改按 token 看
+	const noPrice =
+		total !== undefined &&
+		total.total.costUsd === 0 &&
+		tokensOf(total.total) > 0 &&
+		!total.previous?.total.costUsd;
+	const metric = noPrice && params.metric === "cost" ? "tokens" : params.metric;
+	const main = mainQ.data;
+	const groups = main ? rankGroups(main, metric) : [];
+	const names = nameGroups(by, groups, t);
+	const top = groups
+		.slice(0, TOP)
+		.filter((g) => g.key !== OTHER_KEY && metricOf(metric, g) > 0)
+		.map((g) => g.key);
+	const colorOf = useSeriesColors(by, main ? top : NONE);
+	const hasRest = groups.some(
+		(g) => !top.includes(g.key) && metricOf(metric, g) > 0,
+	);
+	const short = new Map(
+		by === "model" && size === "s"
+			? shortNames(top.map((k) => names.get(k)?.name ?? k))
+			: [],
+	);
+	const series = [
+		...top.map((key) => ({
+			key,
+			label:
+				short.get(names.get(key)?.name ?? "") ?? names.get(key)?.name ?? key,
+			color: colorOf(key),
+			model: modelOf(by, key),
+		})),
+		...(hasRest
+			? [{ key: OTHER_KEY, label: t("stats.other"), color: "--viz-other" }]
+			: []),
+	];
+	const values = main ? seriesValues(main, metric, top, hasRest) : [];
+	const points = total?.series ?? [];
+	const elapsed = points.filter((p) => p.start <= now).length;
+	// 最早的记录之前没有数据，不算进平均
+	const counted = Math.max(
+		1,
+		points
+			.slice(0, elapsed)
+			.filter((_, i) => (points[i + 1]?.start ?? w.to) > (earliestTs ?? 0))
+			.length,
+	);
+	const dimmed = mainQ.isPlaceholderData || totalQ.isPlaceholderData;
+
+	const open = (dim: FilterKey, key: string) => {
+		const id = key || "none";
+		if (params[dim] === id) return onDrill({ [dim]: undefined });
+		const next: StatsParams["by"] =
+			by !== dim
+				? by
+				: dim === "model" || dim === "provider"
+					? "project"
+					: "model";
+		onDrill({ [dim]: id, by: next });
 	};
-	const rowsOf = (
-		dim: GroupDim,
-		data: { groups: UsageStat[]; total: UsageStat } | undefined,
-	): BreakdownRow[] => {
-		const sum = data?.total.costUsd ?? 0;
-		return (data?.groups ?? []).map((g) => {
-			const { name, title } = groupName(dim, g, t);
-			const key = filterOf[dim];
-			const selectable =
-				key !== undefined &&
-				g.key !== OTHER_KEY &&
-				!(dim === "thread" && g.key === "") &&
-				!(dim === "model" && g.key === "");
-			const value = g.key === "" ? "none" : g.key;
-			return {
-				key: g.key,
-				name,
-				title,
-				model: modelOf(dim, g.key),
-				primary: formatCost(g.costUsd),
-				share: sum > 0 ? g.costUsd / sum : 0,
-				cells: usageCells(g),
-				onSelect:
-					selectable && key ? () => onChange({ [key]: value }) : undefined,
-			};
+	const openDim = (dim: GroupDim, key: string) => {
+		if (dim !== "purpose") open(dim, key);
+	};
+	const openBucket = (i: number) => {
+		const from = points[i]?.start;
+		if (from === undefined) return;
+		if (w.grain === "day") return onDrill(dayRange(from));
+		onDrill({
+			range: "custom",
+			from: localDate(from),
+			to: localDate((points[i + 1]?.start ?? w.to) - 1),
 		});
 	};
-	const columns = [
-		t("stats.table.requests"),
-		t("stats.table.tokens"),
-		t("stats.table.ttft"),
-		t("stats.table.tps"),
-	];
-	const toolRows: BreakdownRow[] = (tools.data?.tools ?? []).map((x) => ({
-		key: x.tool,
-		name: x.tool === OTHER_KEY ? t("stats.other") : x.tool,
-		primary: formatTokens(x.calls),
-		share:
-			tools.data && tools.data.total.calls > 0
-				? x.calls / tools.data.total.calls
-				: 0,
-		cells: [formatTokens(x.errors), formatRatio(x.errors, x.calls)],
-	}));
-	const tables: ReactNode[] = [
-		<BreakdownTable
-			key="model"
-			testId="table-model"
-			title={t("stats.table.byModel")}
-			columns={columns}
-			primaryLabel={t("stats.table.cost")}
-			rows={rowsOf("model", byModel.data)}
-			query={byModel}
-		/>,
-		<BreakdownTable
-			key="project"
-			testId="table-project"
-			title={t("stats.table.byProject")}
-			columns={columns}
-			primaryLabel={t("stats.table.cost")}
-			rows={rowsOf("project", byProject.data)}
-			query={byProject}
-		/>,
-		<BreakdownTable
-			key="space"
-			testId="table-space"
-			title={t("stats.table.bySpace")}
-			columns={columns}
-			primaryLabel={t("stats.table.cost")}
-			rows={rowsOf("space", bySpace.data)}
-			query={bySpace}
-		/>,
-		<BreakdownTable
-			key="thread"
-			testId="table-thread"
-			title={t("stats.table.byThread")}
-			columns={columns}
-			primaryLabel={t("stats.table.cost")}
-			rows={rowsOf("thread", byThread.data)}
-			query={byThread}
-		/>,
-		<BreakdownTable
-			key="purpose"
-			testId="table-purpose"
-			title={t("stats.table.byPurpose")}
-			columns={columns}
-			primaryLabel={t("stats.table.cost")}
-			rows={rowsOf("purpose", byPurpose.data)}
-			query={byPurpose}
-		/>,
-		...(params.model
-			? []
-			: [
-					<BreakdownTable
-						key="tools"
-						testId="table-tools"
-						title={t("stats.table.byTool")}
-						columns={[t("stats.table.errors"), t("stats.table.errorRate")]}
-						primaryLabel={t("stats.table.calls")}
-						rows={toolRows}
-						query={tools}
-					/>,
-				]),
-	];
+
+	const threadId = params.thread;
+	const indexed = useIndex((s) => (threadId ? s.threads[threadId] : undefined));
+	const threadTitle = threadId
+		? indexed?.title ||
+			groupName("thread", threadQ.data?.groups[0] ?? { key: threadId }, t).name
+		: "";
+	const peakThread = (i: number): string | undefined => {
+		if (threadId) return undefined;
+		const p = threadQ.data?.series?.[i];
+		if (!p) return undefined;
+		const best = p.groups
+			.filter((g) => g.key !== OTHER_KEY && g.key !== "")
+			.sort((a, b) => metricOf(metric, b) - metricOf(metric, a))[0];
+		return best && metricOf(metric, best) > 0.4 * metricOf(metric, p.total)
+			? threadQ.data?.groups.find((g) => g.key === best.key)?.label
+			: undefined;
+	};
+	const dims = (["thread", "model", "project"] as const).filter(
+		(d) => !params[d],
+	);
+	const changesShown = compare !== undefined && dims.length > 0;
+	const unused = total !== undefined && total.total.requests === 0;
+	const key = `${by}:${metric}:${w.from}:${w.to}:${JSON.stringify(filters)}`;
+
 	return (
 		<div className="flex flex-col gap-3">
-			<QueryState query={totals} skeleton={<KpiSkeleton count={8} />}>
-				{() => <KpiGrid items={kpis} />}
-			</QueryState>
-			{budget && hasBudget(budget) && <BudgetCard status={budget} />}
-			<Card
-				title={t("stats.chart.usage", {
-					metric: t(`stats.metric.${metric}`),
-					by: t(`stats.by.${params.by}`),
-				})}
-			>
-				<div className="flex flex-col gap-2">
-					<div className="flex flex-wrap items-center gap-2">
-						<Segmented<ByKey>
-							label={t("stats.by.label")}
-							value={params.by}
-							options={BYS}
-							attr="data-by"
-							text={(v) => t(`stats.by.${v}`)}
-							onChange={(by) => onChange({ by })}
-						/>
-						<Segmented<MetricKey>
-							label={t("stats.metric.label")}
-							value={metric}
-							options={METRICS}
-							attr="data-metric"
-							text={(v) => t(`stats.metric.${v}`)}
-							onChange={(m) => onChange({ metric: m })}
-						/>
-					</div>
-					<LoadError query={main} />
-					{main.data ? (
-						<>
-							<StackedBars
-								ariaLabel={t("stats.chart.usage", {
-									metric: t(`stats.metric.${metric}`),
-									by: t(`stats.by.${params.by}`),
-								})}
-								buckets={points.map((p) => ({
-									key: p.key,
-									label: bucketLabel(p.key, p.start, w.grain),
-								}))}
-								series={series}
-								values={values}
-								format={(v) => formatMetric(metric, v)}
-							/>
-							<Legend items={legend} />
-							{total && total.requests === 0 && (
-								<EmptyLine>{t("stats.empty")}</EmptyLine>
-							)}
-						</>
-					) : (
-						main.isPending && <Skeleton variant="block" height={240} />
-					)}
-				</div>
-			</Card>
-			{/* 宽屏两列各自往下排：短表下面紧接着下一张，不被旁边的长表撑出空白 */}
-			{bp === "expanded" ? (
-				<div className="grid grid-cols-2 items-start gap-3">
-					{[0, 1].map((col) => (
-						<div key={col} className="flex min-w-0 flex-col gap-3">
-							{tables.filter((_, i) => i % 2 === col)}
-						</div>
-					))}
+			{threadId && <ThreadHead id={threadId} title={threadTitle} />}
+			{/* 连总数都读不到时只报这一条，重试把每一块都重新读一遍 */}
+			<LoadError
+				query={totalQ}
+				onRetry={() => void qc.refetchQueries({ queryKey: statsKeys.all })}
+			/>
+			{total ? (
+				<div
+					className={`transition-opacity duration-150 ${totalQ.isPlaceholderData ? "opacity-60" : ""}`}
+				>
+					<Figures
+						total={total}
+						models={modelQ.data}
+						noPrice={noPrice}
+						metric={metric}
+						grain={w.grain}
+						elapsed={elapsed}
+						counted={counted}
+						vs={vs}
+						live={live}
+						onMetric={(m) => onChange({ metric: m })}
+					/>
 				</div>
 			) : (
-				tables
+				totalQ.isPending && <FiguresSkeleton />
 			)}
-			<p className="text-faint text-xs">{t("stats.costNote")}</p>
+			{budget && hasBudget(budget) && <BudgetCard status={budget} />}
+			{unused ? (
+				<div className="rounded-2xl bg-[var(--stats-card)] px-4 py-10 text-center">
+					<EmptyLine testId="stats-empty">
+						{t(
+							earliestTs === undefined
+								? "stats.noUsage.title"
+								: "stats.noUsage.period",
+						)}
+					</EmptyLine>
+				</div>
+			) : !total && totalQ.error ? null : (
+				<>
+					<LoadError query={mainQ} />
+					<div className="grid gap-3 @4xl:grid-cols-3">
+						{total && main ? (
+							<>
+								<div className="flex min-w-0 @4xl:col-span-2 *:flex-1">
+									<MainChart
+										total={total}
+										values={values}
+										series={series}
+										names={names}
+										metric={metric}
+										grain={w.grain}
+										to={w.to}
+										now={now}
+										elapsed={Math.max(1, elapsed)}
+										counted={counted}
+										compareLabel={prevLabel}
+										markLabel={
+											cmp && cmp !== "short" && cmp.kind === "yesterday"
+												? t("stats.prev.yesterdayAll")
+												: prevLabel
+										}
+										compared={compared}
+										onCompare={setComparing}
+										marks={
+											marksQ.data
+												? points.map((_, i) => {
+														const g = marksQ.data?.groups[i];
+														return g ? metricOf(metric, g) : 0;
+													})
+												: undefined
+										}
+										peakThread={peakThread}
+										hot={hot}
+										onHot={setHot}
+										onOpen={w.grain === "hour" ? undefined : openBucket}
+										animationKey={key}
+										dimmed={dimmed}
+									/>
+								</div>
+								<Breakdown
+									key={by}
+									by={by}
+									metric={metric}
+									groups={groups}
+									names={names}
+									colorOf={colorOf}
+									hot={hot}
+									onHot={setHot}
+									onBy={(next) => onChange({ by: next })}
+									onOpen={by === "purpose" ? undefined : (k) => open(by, k)}
+									dimmed={dimmed}
+								/>
+							</>
+						) : (
+							(mainQ.isPending || totalQ.isPending) && (
+								<>
+									<div className="@4xl:col-span-2">
+										<Skeleton variant="block" height={400} />
+									</div>
+									<Skeleton variant="block" height={400} />
+								</>
+							)
+						)}
+					</div>
+					<div className="grid gap-3 @4xl:grid-cols-3">
+						{changesShown && (
+							<Changes
+								className="@4xl:col-span-2"
+								scope={scope}
+								compare={compare}
+								metric={metric}
+								dims={dims}
+								prevLabel={prevLabel ?? ""}
+								currentLabel={
+									params.range === "today" || params.range === "month"
+										? t(`stats.range.${params.range}`)
+										: params.range === "custom"
+											? t("stats.changes.current")
+											: t("stats.changes.last", { n: w.days })
+								}
+								onOpen={openDim}
+							/>
+						)}
+						{total && (
+							<Performance
+								className={changesShown ? "" : "@4xl:col-span-3"}
+								total={total}
+								elapsed={elapsed}
+								scope={scope}
+								wide={!changesShown}
+							/>
+						)}
+					</div>
+					{!threadId && (
+						<>
+							<LoadError query={threadQ} />
+							{threadQ.data ? (
+								<Threads
+									data={threadQ.data}
+									metric={metric}
+									elapsed={elapsed}
+									vsLabel={compare ? vs : undefined}
+									onOpen={(k) => open("thread", k)}
+									dimmed={threadQ.isPlaceholderData}
+								/>
+							) : (
+								threadQ.isPending && <Skeleton variant="block" height={320} />
+							)}
+						</>
+					)}
+					<LoadError query={yearQ} />
+					<LoadError query={hourQ} />
+					<div className="grid gap-3 @4xl:grid-cols-3">
+						{yearQ.data ? (
+							<Activity
+								className="@4xl:col-span-2"
+								data={yearQ.data}
+								metric={metric}
+								firstDay={daysWindow(1, earliestTs ?? now).from}
+								from={w.from}
+								to={w.to}
+								onOpen={(d) => onDrill(dayRange(d))}
+							/>
+						) : (
+							yearQ.isPending && (
+								<div className="@4xl:col-span-2">
+									<Skeleton variant="block" height={210} />
+								</div>
+							)
+						)}
+						{hourQ.data ? (
+							<Hours
+								data={hourQ.data}
+								metric={metric}
+								sub={single ? t("stats.hours.last30") : undefined}
+							/>
+						) : (
+							hourQ.isPending && <Skeleton variant="block" height={210} />
+						)}
+					</div>
+				</>
+			)}
+		</div>
+	);
+}
+
+export function FiguresSkeleton(): ReactNode {
+	return (
+		<div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
+			{[0, 1, 2, 3].map((i) => (
+				<Skeleton key={i} variant="block" height={150} />
+			))}
 		</div>
 	);
 }

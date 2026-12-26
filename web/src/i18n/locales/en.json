@@ -10577,12 +10577,13 @@
 		"range": {
 			"label": "Range",
 			"today": "Today",
-			"7d": "7 days",
-			"30d": "30 days",
-			"90d": "90 days",
+			"7d": "7d",
+			"30d": "30d",
+			"90d": "90d",
 			"month": "This month",
-			"all": "All time",
-			"custom": "Custom…"
+			"all": "All",
+			"custom": "Custom…",
+			"365d": "1y"
 		},
 		"custom": {
 			"title": "Custom range",
@@ -10595,7 +10596,8 @@
 			"space": "Space",
 			"model": "Model",
 			"thread": "Thread",
-			"clear": "Clear filter “{{name}}”"
+			"clear": "Clear filter “{{name}}”",
+			"provider": "Provider"
 		},
 		"export": {
 			"button": "Export",
@@ -10609,7 +10611,8 @@
 			"model": "Model",
 			"project": "Project",
 			"space": "Space",
-			"purpose": "Purpose"
+			"purpose": "Purpose",
+			"provider": "Provider"
 		},
 		"metric": {
 			"label": "Metric",
@@ -10619,7 +10622,6 @@
 		},
 		"chart": {
 			"total": "Total",
-			"usage": "{{metric}} by {{by}}",
 			"orbs": "Running and frozen time",
 			"output": "Shipped and archived",
 			"start": "Start",
@@ -10635,20 +10637,10 @@
 			"project": "(no project)",
 			"space": "(no space)",
 			"thread": "Deleted thread",
-			"purpose": "Conversation turns"
+			"purpose": "Conversation turns",
+			"provider": "(unknown provider)"
 		},
 		"kpi": {
-			"cost": "Cost",
-			"costDelta": "{{pct}} vs previous period",
-			"tokens": "Tokens",
-			"tokensDetail": "In {{input}} · out {{output}} · cache read {{read}} · cache write {{write}}",
-			"cacheHit": "Cache hit rate",
-			"requests": "Requests",
-			"errorRate": "{{pct}} errors",
-			"turns": "Turns",
-			"tools": "Tool calls",
-			"ttft": "Avg. time to first token",
-			"tps": "Output speed",
 			"running": "Running time",
 			"frozenShare": "Frozen share",
 			"orbs": "Orbs",
@@ -10665,24 +10657,11 @@
 		},
 		"table": {
 			"name": "Name",
-			"requests": "Requests",
-			"tokens": "Tokens",
-			"cost": "Cost",
-			"ttft": "TTFT",
-			"tps": "Tokens/s",
-			"calls": "Calls",
-			"errors": "Errors",
-			"errorRate": "Error rate",
 			"showAll": "Show all {{n}}",
 			"details": "Details",
-			"byModel": "By model",
 			"byProject": "By project",
-			"bySpace": "By space",
-			"byThread": "By thread",
-			"byPurpose": "By purpose",
-			"byTool": "By tool"
+			"bySpace": "By space"
 		},
-		"costNote": "Cost is omp's estimate from list prices and includes subagents; history copied by a fork counts only toward the source thread.",
 		"orbs": {
 			"byType": "By type",
 			"list": "Orbs",
@@ -10715,9 +10694,9 @@
 			}
 		},
 		"budget": {
-			"title": "Budget",
-			"open": "Budget…",
-			"manage": "Change in Settings",
+			"title": "Spending reminder",
+			"open": "Spending reminder",
+			"manage": "Edit",
 			"day": "Today",
 			"month": "This month",
 			"spent": "{{spent}} / {{limit}}",
@@ -10728,6 +10707,155 @@
 				"warn": "Close to the reminder",
 				"over": "Over limit"
 			}
+		},
+		"tile": {
+			"today": "today",
+			"last30": "{{v}} in 30 days",
+			"running": "running",
+			"runtime": "{{v}} today",
+			"shipped": "shipped today",
+			"shipped30": "{{n}} in 30 days"
+		},
+		"metricTitle": {
+			"cost": "Cost",
+			"tokens": "Tokens",
+			"requests": "Requests"
+		},
+		"perBucket": {
+			"hour": "{{metric}} by hour",
+			"day": "{{metric}} by day",
+			"week": "{{metric}} by week",
+			"month": "{{metric}} by month"
+		},
+		"perUnit": {
+			"hour": "{{v}} an hour",
+			"day": "{{v}} a day",
+			"week": "{{v}} a week",
+			"month": "{{v}} a month"
+		},
+		"average": {
+			"hour": "Average {{v}} an hour",
+			"day": "Average {{v}} a day",
+			"week": "Average {{v}} a week",
+			"month": "Average {{v}} a month"
+		},
+		"prev": {
+			"yesterday": "yesterday at this time",
+			"dayBefore": "the day before",
+			"days": "prior {{n}}d",
+			"month": "last month to date",
+			"yesterdayAll": "yesterday"
+		},
+		"vs": "vs {{name}}",
+		"short": "Not enough history",
+		"fig": {
+			"cost": "Est. cost",
+			"tokens": "Tokens",
+			"requests": "Requests",
+			"cache": "Cache hit rate",
+			"perRequest": "{{v}} per request",
+			"tokensPer": "{{v}} tokens each",
+			"unpriced": "{{v}} tokens unpriced",
+			"saved": "Saved about {{v}}",
+			"read": "Read",
+			"write": "Write",
+			"input": "In",
+			"output": "Out",
+			"costHint": "Estimated from list prices, subagents included. Subscription usage is priced the same way, so this is not a bill.",
+			"unpricedHint": "No list price, not counted: {{names}}",
+			"hintLabel": "How cost is estimated",
+			"times": "{{v}}"
+		},
+		"main": {
+			"compare": "Compare with {{name}}",
+			"table": "Table",
+			"peak": "Peak {{when}} · {{v}}",
+			"openDay": "Open day",
+			"openSpan": "Open",
+			"time": "Time",
+			"total": "Total",
+			"now": "Now",
+			"today": "Today"
+		},
+		"detail": {
+			"title": "Breakdown",
+			"rest": "{{n}} others",
+			"all": "Show all {{n}}",
+			"less": "Show less",
+			"share": "Share",
+			"noPrice": "No price",
+			"count": "{{n}} items"
+		},
+		"changes": {
+			"title": "Changes",
+			"up": "Why it went up",
+			"down": "Why it went down",
+			"more": "{{v}} more than {{name}}",
+			"less": "{{v}} less than {{name}}",
+			"restUp": "{{n}} others up",
+			"restDown": "{{n}} others down",
+			"allUp": "{{n}} up",
+			"allDown": "{{n}} down",
+			"current": "This period",
+			"same": "Same as {{name}}",
+			"last": "Last {{n}} days"
+		},
+		"ops": {
+			"title": "Performance",
+			"view": "View",
+			"sum": "Speed and errors",
+			"tool": "By tool",
+			"ttft": "Time to first token",
+			"tps": "Output speed",
+			"tpsUnit": "tokens/s",
+			"requestErrors": "Failed requests",
+			"toolErrors": "Failed tool calls",
+			"before": "was {{v}}",
+			"turns": "{{n}} turns",
+			"tools": "{{n}} tool calls",
+			"perTurn": "{{v}} per turn",
+			"toolName": "Tool",
+			"calls": "Calls",
+			"failed": "Failed"
+		},
+		"activity": {
+			"title": "Activity",
+			"days": "Active days",
+			"ofDays": "{{n}} of {{total}}",
+			"average": "Average active day",
+			"streak": "Current streak",
+			"longest": "Longest streak",
+			"top": "Highest day",
+			"n": "{{n}} days",
+			"none": "No usage"
+		},
+		"hours": {
+			"title": "By hour",
+			"last30": "30 days",
+			"busiest": "Busiest at {{h}}:00",
+			"band": "{{a}}:00–{{b}}:00 is {{p}}",
+			"slot": "{{a}}:00–{{b}}:00"
+		},
+		"threads": {
+			"title": "Threads",
+			"n": "{{n}}",
+			"trend": "Trend",
+			"models": "Models",
+			"new": "New",
+			"all": "Show all {{n}}",
+			"open": "Open thread",
+			"rest": "Other threads"
+		},
+		"noUsage": {
+			"title": "No usage yet",
+			"period": "No usage in this period"
+		},
+		"allOf": {
+			"provider": "Provider",
+			"project": "Project",
+			"space": "Space",
+			"any": "All",
+			"filter": "Filter"
 		}
 	},
 	"accel": {
