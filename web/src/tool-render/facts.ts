@@ -23,6 +23,7 @@ import {
 	isAbortedResult,
 	isRecord,
 	num,
+	splitPathSel,
 	str,
 } from "./util";
 
@@ -117,6 +118,16 @@ export interface ToolFacts {
 	counts: ToolCounts;
 	/** 逐文件的改动，按结果里的顺序；只有 edit / write 确认改动了文件时才有。 */
 	changes?: ToolFileChange[];
+	/** 转入后台、还不知道结局的命令（任务被取消，或分享页这类看不到任务状态的地方）：`ok` 只说明启动了。 */
+	unsettled?: true;
+	/** 应用了暂存的改动（`resolve`）：写过文件，但结果没有逐文件记录，不进 `changed`。 */
+	applied?: true;
+	/** agent 给这次调用写的意图（参数 `i`）；旧记录没有。 */
+	intent?: string;
+	/** 命令原文（bash）。 */
+	command?: string;
+	/** 读的文件（read，去掉行号选择器；网址与内部地址不算）。 */
+	read?: string;
 }
 
 /** 一组调用（如一个回合）的汇总。 */
@@ -278,6 +289,13 @@ function taskCounts(
 
 /** 一次调用的结构化事实。 */
 export function toolFacts(input: ToolCallInput): ToolFacts {
+	const facts = factsOf(input);
+	const raw = isRecord(input.args) ? input.args[INTENT_FIELD] : undefined;
+	const intent = typeof raw === "string" ? raw.trim() : "";
+	return intent ? { ...facts, intent } : facts;
+}
+
+function factsOf(input: ToolCallInput): ToolFacts {
 	const outer = argsRecord(input.args);
 	const xdev = xdevCardOf({
 		name: input.name,
@@ -307,17 +325,47 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 			};
 		case "write":
 			return { tool, status, ...writeFacts(args, landed) };
-		case "bash": {
-			const code = num(detailsRecord(result)?.exitCode);
+		case "read": {
+			const { path } = splitPathSel(str(args.path) ?? "");
 			return {
 				tool,
 				status,
+				files: [],
+				changed: [],
+				counts: {},
+				...(path && !path.includes("://") ? { read: path } : {}),
+			};
+		}
+		case "bash": {
+			const code = num(detailsRecord(result)?.exitCode);
+			const command = str(args.command);
+			const frame = asyncFrameOf(result?.details);
+			return {
+				tool,
+				status,
+				...(command ? { command } : {}),
+				...(frame &&
+				frame.state !== "completed" &&
+				input.jobStatus !== "completed"
+					? { unsettled: true }
+					: {}),
 				...background,
 				files: [],
 				changed: [],
 				counts: code === null ? {} : { exitCode: code },
 			};
 		}
+		case "resolve":
+			return {
+				tool,
+				status,
+				files: [],
+				changed: [],
+				counts: {},
+				...(status === "ok" && detailsRecord(result)?.action === "apply"
+					? { applied: true }
+					: {}),
+			};
 		case "task": {
 			// 结果停在转入后台那一刻：后台子 agent 的结局不全在名册里，另看任务列表
 			const counts = taskCounts(

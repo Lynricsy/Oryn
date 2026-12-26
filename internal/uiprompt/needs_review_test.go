@@ -71,3 +71,19 @@ func TestChoiceGrants(t *testing.T) {
 		grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"发邮件","options":["Approve once","每周报告都可以发","Deny"],"oryn":{"action":"gate_review"}}`))
 	assert.Empty(t, grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"选哪个？","options":["Approve all","B"]}`))
 }
+
+// 看不全的确认卡只收拒绝：各种写法的「否」都认，「是」不认。
+func TestIncompleteConfirm(t *testing.T) {
+	for _, card := range []string{`{"kind":"write_skill","params":"x","paramsTruncated":true}`, `{"kind":"config_put","diff":{"omitted":true}}`} {
+		frame := json.RawMessage(`{"type":"extension_ui_request","id":"1","method":"confirm","title":"保存技能？","oryn":{"card":` + card + `}}`)
+		for _, no := range []string{"1", "否", "不", "取消", "n", "No"} {
+			got, err := AnswerText(frame, no)
+			assert.NoError(t, err, no)
+			assert.Contains(t, string(got), `"confirmed":false`, no)
+		}
+		for _, yes := range []string{"2", "是", "好", "y", "Yes"} {
+			_, err := AnswerText(frame, yes)
+			assert.ErrorIs(t, err, ErrNeedOption, yes)
+		}
+	}
+}

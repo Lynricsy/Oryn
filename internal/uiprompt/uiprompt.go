@@ -968,6 +968,9 @@ func AnswerText(frame json.RawMessage, text string) (json.RawMessage, error) {
 			return respond(pl.req.ID, pl.answer(1, ""))
 		}
 	}
+	if pl.req.Method == "confirm" && containsFold(confirmNo, text) {
+		return respond(pl.req.ID, confirmAnswer{false}) // 只留拒绝的确认卡
+	}
 	if !pl.prompt.FreeText {
 		return nil, ErrNeedOption
 	}
