@@ -29,9 +29,24 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 		const el = card.current;
 		const tray = el?.closest<HTMLElement>(".glass-dock");
 		if (!el || !tray) return;
+		// 内容缩回来时托盘可能还顶着限高、大小不变：连里面各节一起看
+		let seen: Element[] = [];
 		const measure = () => {
 			// 每次现找：卡片可能先于转录挂载
 			const view = transcriptOf(tray);
+			const body = tray.querySelector<HTMLElement>(":scope > .dock-body");
+			const parts = [tray, ...(body?.children ?? [])];
+			if (parts.length !== seen.length || parts.some((x, i) => x !== seen[i])) {
+				ro?.disconnect();
+				for (const x of parts) ro?.observe(x);
+				seen = parts;
+			}
+			// 查找条打开时转录顶上多留一条
+			if (view) mo.observe(view, { attributeFilter: ["style"] });
+			if (body) mo.observe(body, { childList: true });
+			// 收成胶囊或正在变形：托盘不是展开的大小，等它展开完再量
+			if (tray.dataset.dock === "mini" || tray.hasAttribute("data-morphing"))
+				return;
 			const top =
 				(view?.getBoundingClientRect().top ?? 0) +
 				(view
@@ -45,37 +60,39 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			tray.toggleAttribute("data-tight", room < TIGHT_REM * rem);
 			const cards = [...tray.querySelectorAll<HTMLElement>(CARD)];
 			const taken = cards.reduce((sum, x) => sum + x.offsetHeight, 0);
-			const body = tray.querySelector<HTMLElement>(":scope > .dock-body");
 			// 整块滚时藏起来的部分
 			const hidden = body ? body.scrollHeight - body.offsetHeight : 0;
 			const rest = tray.offsetHeight + hidden - taken;
 			const each = (room - rest) / Math.max(1, cards.length);
-			const cramped = each < CARD_REM * rem;
+			// 回退时重答的卡不在 `.dock-body` 里，没有能整块滚的外层
+			const cramped = body !== null && each < CARD_REM * rem;
 			tray.toggleAttribute("data-cramped", cramped);
-			tray.toggleAttribute("data-flat", room < CARD_REM * rem);
+			tray.toggleAttribute("data-flat", cramped && room < CARD_REM * rem);
 			tray.style.setProperty("--dock-view", `${Math.floor(room)}px`);
 			el.style.setProperty(
 				"--dock-room",
 				`${Math.floor(cramped ? room : each)}px`,
 			);
 		};
-		measure();
 		// 等排好版再量：键盘让位（`--kb-inset`）在同一事件里写，观察回调里直接改高度会绕回自己
 		let frame = 0;
 		const later = () => {
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(measure);
 		};
-		window.addEventListener("resize", later);
-		window.visualViewport?.addEventListener("resize", later);
 		const ro =
 			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
-		ro?.observe(tray);
+		const mo = new MutationObserver(later);
+		mo.observe(tray, { attributeFilter: ["data-dock", "data-morphing"] });
+		measure();
+		window.addEventListener("resize", later);
+		window.visualViewport?.addEventListener("resize", later);
 		return () => {
 			cancelAnimationFrame(frame);
 			window.removeEventListener("resize", later);
 			window.visualViewport?.removeEventListener("resize", later);
 			ro?.disconnect();
+			mo.disconnect();
 			// 还有别的卡时由它接着管
 			if (tray.querySelectorAll(CARD).length > 1) return;
 			tray.removeAttribute("data-tight");

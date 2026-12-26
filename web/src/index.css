@@ -431,7 +431,10 @@ body {
 		--dock-room,
 		calc(100dvh - var(--kb-inset) - var(--safe-top) - 15rem)
 	);
-	max-height: max(6rem, min(var(--dock-cap, 58dvh), var(--dock-left)));
+	max-height: max(
+		var(--dock-min, 10rem),
+		min(var(--dock-cap, 58dvh), var(--dock-left))
+	);
 }
 /* 输入区随软键盘上移 */
 @utility pb-keyboard {
@@ -3081,6 +3084,9 @@ main.pt-safe[data-safe-bleed] {
 .glass-dock[data-tight] {
 	--dock-cap: 100dvh;
 }
+[data-dock-card] {
+	--dock-min: 6rem;
+}
 .glass-dock[data-tight] [data-composer-aside] {
 	display: none;
 }
@@ -3094,7 +3100,12 @@ main.pt-safe[data-safe-bleed] {
 .glass-dock[data-cramped] [data-card-scroll] {
 	overscroll-behavior: auto;
 }
-.glass-dock[data-flat] [data-dock-card] {
+/* 往上弹的菜单伸在托盘外面，开着时不能裁 */
+.glass-dock[data-cramped] > .dock-body:has([data-dock-menu]) {
+	max-height: none;
+	overflow: visible;
+}
+.glass-dock[data-flat] :is([data-dock-card], [data-dock-panel]) {
 	max-height: none;
 }
 .glass-dock[data-flat] [data-card-scroll] {

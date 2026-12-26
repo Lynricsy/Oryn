@@ -330,3 +330,40 @@ test("收件箱：指针停在长选项上，整页照常往下滚", async ({ pa
 		true,
 	);
 });
+
+test("地方很小时：命令菜单不被裁；写长的草稿清掉后卡片放回来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定");
+	await page.setViewportSize({ width: 1280, height: 440 });
+	await seed(page, WORK, ask([{ id: "q1", ...EIGHT }]));
+	await page.goto(`/t/${WORK}`);
+	const tray = page.getByTestId("dock-tray");
+	const submit = tray
+		.getByRole("dialog")
+		.getByRole("button", { name: "提交", exact: true });
+	await expect.poll(() => reachable(submit)).toBe("");
+	const input = tray.locator("textarea").last();
+	await input.fill(Array.from({ length: 12 }, () => "一行").join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await input.fill("");
+	await expect(tray).not.toHaveAttribute("data-cramped", "");
+	await expect.poll(() => reachable(submit)).toBe("");
+
+	await page.setViewportSize({ width: 1280, height: 330 });
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await input.fill("/");
+	const option = tray
+		.locator("[data-dock-menu]")
+		.getByRole("option", { name: "/queue" });
+	await expect
+		.poll(() =>
+			option.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				const at = document.elementFromPoint(r.x + r.width / 2, r.y + 4);
+				return r.bottom <= innerHeight && el.contains(at);
+			}),
+		)
+		.toBe(true);
+});
