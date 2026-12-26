@@ -58,7 +58,7 @@ export function installDownloadNotice(win: Window): () => void {
 	const canDownload =
 		shell?.kind !== "tauri" ||
 		shell.platform !== "ios" ||
-		shell.bridge >= IOS_DOWNLOAD_BRIDGE;
+		(shell.bridge ?? 0) >= IOS_DOWNLOAD_BRIDGE;
 	const active = new Map<number, Download>();
 
 	const onClick = (ev: MouseEvent) => {
