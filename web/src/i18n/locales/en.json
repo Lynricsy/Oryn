@@ -3835,8 +3835,8 @@
 			"holdSecrets": "Memory is paused",
 			"holdSecretsHint": "The secret store can't be read, so content can't be checked for secrets. Nothing is sent out, stored or recalled until it can. Unfinished tasks are kept and resume within about 15 minutes of recovery. The orynd log has the reason: usually a secret that can't be decrypted and needs to be re-entered or deleted.",
 			"pendingTasks": "Queued background tasks",
-			"heldBatches": "Batch writes held since the upgrade",
-			"heldBatchesHint": "Each task holds several documents. This version neither sends nor deletes them; a later version will resubmit them.",
+			"heldBatches": "Batch writes left by an old version",
+			"heldBatchesHint": "Their content will not be written to memory. Oryn is removing them; this row disappears when that is done.",
 			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
 			"failedTasks": "Abandoned background tasks",
 			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",
@@ -9326,8 +9326,9 @@
 			"threads": "Threads"
 		},
 		"needYou": "Needs you",
-		"active": "In progress",
-		"done": "Finished (last 7 days)",
+		"running": "Running",
+		"stopped": "Stopped",
+		"archivedRecent": "Archived (last 7 days)",
 		"noThreads": "No threads yet. Ask the coordinator to start, or add existing threads.",
 		"threadMenu": "Thread actions",
 		"removeThread": "Remove from Space",
@@ -9361,12 +9362,12 @@
 		},
 		"progress": {
 			"title": "Last 30 days",
-			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} open",
+			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
 			"shipped": "{{n}} shipped",
 			"archived": "{{n}} archived",
-			"open": "{{n}} open",
+			"open": "{{n}} not archived",
 			"pickDay": "Pick a day",
-			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
+			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived"
 		},
 		"addThreadNoMatch": "No matching threads",
 		"created": "Space “{{name}}” is ready",
@@ -12592,6 +12593,8 @@
 			"tooMany": "too many files",
 			"uploadFailed": "upload failed"
 		},
+		"maybeSent": "This share may have arrived and just isn't showing yet. Check above the message box, the conversation and the results first; sending it again now could run it twice.",
+		"alreadySent": "This share already arrived, so it wasn't put in the message box again. Look in the conversation or above the message box.",
 		"lostTitle": "This share didn't arrive",
 		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
 	},

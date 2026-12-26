@@ -4,7 +4,7 @@ How the Oryn apps, the Oryn server software and the official push gateway handle
 
 在线版（带截图）：https://docs.oryn.best/privacy/en/
 
-Effective date: November 27, 2026
+Effective date: December 27, 2026
 
 中文版：[隐私政策](skill://oryn-docs/privacy/index.md)
 
@@ -46,8 +46,17 @@ The following are enabled by the server owner on the server, and data is sent di
 - **GitHub**: once the GitHub integration is connected, the server accesses repositories as you authorize it. GitHub is not used to sign in to Oryn.
 - **Notification channels**: Telegram, ntfy, Bark, webhooks and similar channels receive notification titles and summaries.
 - **MCP servers**: when the agent calls an MCP tool, the call arguments and related content are sent to the MCP server you configured.
+- **Alipay**: used only once Alipay's official program is installed, either under Settings → Payments (the package comes from npm) or by installing it yourself and adding it to the configuration. It runs on your server. Opening the wallet sends the agent name "Oryn" or the activation code Alipay gave you; binding it sends the 6-digit authorization code from Alipay. Paying sends the merchant's payment link or order string, a one-line payment description (service, amount, payee) and the ID of the conversation. Checking a payment sends the order number, query number or payment link. Oryn does not pass it the conversation history. The program starts Alipay's security component, PayGuard, on your server; it keeps running after you turn payments off and has to be stopped by hand. What it processes is described by Alipay.
+- **Link (Stripe)**: used only once Link's official program is installed, either under Settings → Payments (the package comes from npm) or by installing it yourself and adding it to the configuration, or when you run it yourself and add it as an MCP server. When Oryn runs it, the sign-in status is checked after installation and each time the server starts; signing in sends the client name "Oryn" and repeatedly checks whether you have approved. When a bot pays, the merchant, amount and item description are sent to Link, you approve the payment in the Link app, and a one-time virtual card is retrieved with the ID of the payment request. The card number and security code are not given to the model, only a placeholder; the card brand, last four digits, expiry date and billing name and address go to the AI provider along with the conversation. At checkout, the card and billing details are entered on the merchant's page and go to that merchant.
+- **1Password**: used only after you install or connect it under Settings → Website logins. Installing downloads `op`, 1Password's official program, from 1Password to your server; connecting an account uses it to sign in and read the list of login items. The sign-in address and email are stored on your server, the Secret Key and master password are stored encrypted, and all of them are handed to `op` to sign in. When the agent reaches a login page, the server reads login items from 1Password and gives the agent the website address and the ID, title and username of each matching item; these go to the AI provider along with the conversation. Passwords and one-time codes are filled into the web page, not written into the conversation, and go to that website when signing in.
+
+Screenshots and recordings taken after a payment or login page is filled in may show what is on the page.
 
 The desktop app's automatic updates download update metadata and packages from GitHub Releases, so GitHub receives those requests.
+
+## Public sharing
+
+When you create a public link for a conversation, file or artifact, anyone who has the link can see its content without signing in. Sharing a conversation also makes public the attachments, images and desktop recordings within the shared range. This content is served directly by your server, without passing through us. You can revoke a link on your server at any time, but content that others have already viewed or downloaded cannot be recalled.
 
 ## Push notifications
 

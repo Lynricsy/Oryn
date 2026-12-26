@@ -136,6 +136,9 @@ func TestSwapAPI(t *testing.T) {
 	e := newSwapAPIEnv(t)
 	a, x := e.thread("")
 
+	// 占着一次写入：搬迁停在等待静止，应答里一定是第一个阶段
+	_, writeDone, err := e.o.BeginThreadWrite(e.ctx, x, a)
+	require.NoError(t, err)
 	code, body := e.do("POST", "/api/v1/orbs/"+x+"/swap", map[string]any{"type": "large"})
 	require.Equal(t, 202, code, string(body))
 	var sw apigen.OrbSwap
@@ -155,6 +158,7 @@ func TestSwapAPI(t *testing.T) {
 	op, err := e.st.Q.GetSwapOp(e.ctx, sw.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "owner", op.RequestedBy)
+	writeDone()
 
 	// 完成：来源不再带 swap，目标带 rollback 与改绑后的线程
 	require.Eventually(t, func() bool {

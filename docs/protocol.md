@@ -6748,7 +6748,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。工作线程的媒体快照不带文件名（也不为此唤醒环境），与分享页、已删除的文件一样按解码后的写法显示。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6858,6 +6858,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
     rejected: { name: string, reason: string }[],
     target?: { threadId: string },   // Android 直达、iOS 建议行、扩展里已选好的落点
     note?: string,                   // 仅 extension：扩展里已选落点但没发出时写下的话
+    maybeSentAt?: number,            // 仅 extension：投递过、没等到结果，开始投递的时刻（Unix 毫秒）
 } }
 
 // 命令（页面 → 壳）
@@ -6943,11 +6944,12 @@ host_activity_set({ path: string, title: string } | null)
 | 组内偏好 | `server`、`lang`、`targets`（`IntakeTargets` 的 JSON 与取回时间） |
 | 待处理分享 | `<组容器>/intake/<id>/manifest.json` 与同目录文件 |
 
-`manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}]}`。
+`manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}], maybeSentAt?}`。`maybeSentAt`（Unix 毫秒）在投递（`postThreadMessage` / `POST threads`）之前写入，确定没受理时去掉；随 `share` 事件原样交给页面。
 
 - 选已有落点且写了话：上传到落点的池 → `postThreadMessage`（`key` = 分享 id）→ 关闭。结果未知时用同一 `key` 重试一次。
 - 选「新线程」且写了话：上传到附件池 → `POST /api/v1/threads`（`executor: {kind: "new_orb"}`，可带 `projectId`）→ 关闭。结果未知时不重发。
 - 没写话、上传失败、合计超过 50 MiB 或结果未知：写进组容器成为待处理分享，主 App 下次打开时以 `source = extension` 下发并预填。待处理分享保留 7 天。
+- 结果未知（带 `maybeSentAt`）：扩展提示可能已经收到、重发可能会执行两遍。页面收到后，有落点线程的先用分享 id 核对（WS `cmd` 带 `check: true`，不下发）：已经收到的不再预填；核对不出结果的、以及新线程（没有键可查），预填时同样说明。
 - 没配对或 401：只提示先打开 Oryn 完成连接。
 - 消息正文 = 主人写的话；分享里带文字或网址时另起一段附在后面。
 

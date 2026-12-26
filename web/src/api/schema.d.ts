@@ -14500,7 +14500,7 @@ export interface components {
             failedTasks?: number;
             /**
              * Format: int64
-             * @description 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+             * @description 旧版本留下、一个任务里有多份内容的写入任务数：不会执行，后台自动清掉；没有或还没数过时省略
              */
             heldBatches?: number;
             /** Format: int64 */

@@ -115,58 +115,58 @@ func TestRealStopMidway(t *testing.T) {
 	}
 }
 
-// 升级前留下的多条任务：一份都不发，不牵连别的项目；删掉其中一份时其余的完整留着，全都删掉时任务一起清掉。
-func TestRealOldBatchHeld(t *testing.T) {
+// 升级前留下的多条任务：一份都不发，不牵连别的项目；停下之后整个清掉，等着它的删除接着做完，别的任务与写成的记忆不动。
+func TestRealOldBatchDropped(t *testing.T) {
 	e := newBatchEnv(t)
 	r, ctx := e.rig, context.Background()
 	on := e.project(t, "prj_on")
 	items := []any{}
 	for _, d := range []string{"A", "B", "C"} {
-		items = append(items, map[string]any{"document_id": "old" + d, "tags": []string{memory.ProjectTag("prj_on")}, "content": "BATCH" + d + "X 只有一句话"})
+		items = append(items, map[string]any{"document_id": "old" + d, "tags": []string{memory.ProjectTag("prj_on")}, "content": "BATCH" + d + "X 只有一句话", "metadata": map[string]any{"session_id": "old" + d}})
 		_, err := e.st.DB.Exec(`INSERT INTO memory_documents (document_id, project_id, thread_id, created_at, updated_at) VALUES (?, 'prj_on', 'T-prj_on', 1, 1)`, "old"+d)
 		require.NoError(t, err)
 	}
 	r.call(e.key, http.MethodPost, "/v1/default/banks/oryn/memories", map[string]any{"async": true, "items": items, "document_tags": []string{memory.ProjectTag("prj_on")}})
 	write(t, on, "prj_on", "new1", long("OPENX"))
-	for range 4 {
-		time.Sleep(2 * time.Second)
-		e.sync(t)
-	}
-	// 与它同时在跑的可能被推迟一次
-	for range 3 {
+	t.Cleanup(func() { t.Log(r.table()) })
+	require.Eventually(t, func() bool {
+		// 与它同时在跑的可能被推迟一次
 		r.sql("update async_operations set next_retry_at=now() where status='pending' and next_retry_at < now() + interval '1 day'")
-		time.Sleep(3 * time.Second)
-		e.sync(t)
-	}
-	got := r.take()
-	t.Log(kinds(got), r.table())
-	assert.Empty(t, leaked(got, "BATCH"), "旧的多条任务不外发")
-	assert.Equal(t, "new1", r.sql("select string_agg(id, ',') from documents"), "开着的项目照常写完")
-	assert.Equal(t, "1", r.sql("select count(*) from async_operations where status='pending' and next_retry_at > now() + interval '300 days'"), r.table())
-	st, err := e.svc.Status(ctx)
-	require.NoError(t, err)
-	require.NotNil(t, st.HeldBatches)
-	assert.EqualValues(t, 1, *st.HeldBatches)
-
+		return r.sql("select count(*) from async_operations where status='pending' and next_retry_at > now() + interval '300 days'") == "1" &&
+			r.sql("select string_agg(id, ',') from documents") == "new1" && r.ops("oryn", "processing") == "0"
+	}, 30*time.Second, 2*time.Second)
+	r.sql("insert into async_operations (operation_id, bank_id, operation_type, status, task_payload) select gen_random_uuid(), bank_id, operation_type, 'failed', " +
+		"jsonb_set(task_payload, '{contents}', jsonb_build_array(jsonb_set(task_payload->'contents'->0, '{document_id}', '\"single\"'))) from async_operations where task_payload::text like '%BATCH%' limit 1")
 	left := func() string {
-		return r.sql("select string_agg(c->>'document_id' || ':' || length(c->>'content'), ',') from async_operations, jsonb_array_elements(task_payload->'contents') c where task_payload::text like '%BATCH%'")
+		return r.sql("select string_agg(c->>'document_id', ',' order by c->>'document_id') from async_operations, jsonb_array_elements(task_payload->'contents') c where task_payload::text like '%BATCH%'")
 	}
-	before := left()
+	require.Equal(t, "oldA,oldB,oldC,single", left())
 	require.NoError(t, e.svc.DeleteDocument(ctx, "oldA"))
-	assert.Equal(t, before, left(), "要留的完整留着")
 	pending, err := e.svc.ListPendingDeletes(ctx)
 	require.NoError(t, err)
 	require.Len(t, pending.Items, 1)
-	assert.Contains(t, *pending.Items[0].LastError, "也还没删除", "如实说明")
-	_, err = e.svc.ForgetThread(ctx, "T-prj_on")
-	require.NoError(t, err)
-	assert.Empty(t, left(), "全都要删时整个清掉")
+	assert.Contains(t, *pending.Items[0].LastError, "旧版本留下的任务", "如实说明")
+	units := r.sql("select count(*) from memory_units")
+
+	e.sync(t)
+	assert.Equal(t, "single", left(), "只清掉多条的，普通的失败任务留着")
 	_, err = e.svc.RetryTombstones(ctx)
 	require.NoError(t, err)
 	pending, err = e.svc.ListPendingDeletes(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, pending.Items)
-	assert.Empty(t, leaked(r.take(), "BATCH"))
+	assert.Empty(t, pending.Items, "推迟着的删除接着做完")
+	e.sync(t)
+	st, err := e.svc.Status(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, st.HeldBatches, "页面不再显示")
+	t.Log(r.table())
+	assert.EqualValues(t, 0, *st.PendingTasks)
+	assert.EqualValues(t, 1, *st.FailedTasks)
+	assert.Equal(t, units, r.sql("select count(*) from memory_units"), "写成的记忆不动")
+
+	write(t, on, "prj_on", "new2", "NEWX 清掉之后照常写入")
+	require.Eventually(t, func() bool { return r.sql("select count(*) from documents where id='new2'") == "1" }, 30*time.Second, time.Second)
+	assert.Empty(t, leaked(r.take(), "BATCH"), "旧的多条任务不外发")
 }
 
 // 一批写入中途失败、控制面重启后整批重发：不漏、不多排任务、不为同一内容多请求；旧版晚到也不会盖掉新版。

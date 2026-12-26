@@ -2173,7 +2173,7 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
-		if (m === "GET" && /^\/api\/v1\/threads\/[^/]+\/session-files$/.test(p))
+		if (m === "GET" && /^threads\/[^/]+\/session-files$/.test(p))
 			return json(mockSessionFiles());
 		const keptCode = await this.keptCode.handle(m, p, body);
 		if (keptCode) return keptCode;
@@ -4891,6 +4891,9 @@ export class MockServer {
 	}
 
 	/** 这批附件里不可发送的，点名给出错误；没有时返回 null。 */
+	/** 收到过的 cmd 幂等键，供 `check: true` 核对 */
+	private readonly commandKeys = new Set<string>();
+
 	private withheldError(ids: unknown): Schemas["AttachmentRefsError"] | null {
 		const hit = Array.isArray(ids)
 			? ids.filter((id) => this.withheld.has(id))
@@ -6100,6 +6103,29 @@ export class MockServer {
 				return;
 			}
 			case "cmd": {
+				const key = typeof msg.key === "string" ? msg.key : "";
+				if (msg.check) {
+					// 只核对这个键收到过没有，不下发
+					socket.deliver(
+						this.commandKeys.has(key)
+							? {
+									type: "res",
+									threadId,
+									id: msg.id,
+									response: { type: "response", success: true },
+								}
+							: {
+									type: "error",
+									code: "send_not_received",
+									message:
+										"this message was never received; it can be sent again",
+									threadId,
+									id: msg.id,
+								},
+					);
+					return;
+				}
+				this.commandKeys.add(key);
 				const t = this.threads.get(threadId);
 				const frame = msg.frame as Json;
 				const withheld = this.withheldError(frame?.orynAttachments);
@@ -6610,6 +6636,8 @@ export class MockServer {
 					sent: false,
 					reason: "mock",
 				});
+			case "btw_steer":
+				return this.respond(socket, threadId, id, type, { sent: true });
 			// 角色模型（Ctrl+P 轮换、模型对话框的角色列表）：照主人的真实配置，default 用 @ 引用 Cyrene，writer 是裸 id（无 selected）
 			case "get_settings":
 				return this.respond(socket, threadId, id, type, {

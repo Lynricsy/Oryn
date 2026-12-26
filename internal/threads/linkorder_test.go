@@ -3,6 +3,7 @@ package threads
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -247,6 +248,40 @@ func TestStreamFromPreviousOrb(t *testing.T) {
 	o.send(1)
 	o.read(9, 1)
 	assert.Equal(t, []string{"m1", "m2"}, o.wrote)
+}
+
+// 旧环境重连的流过了归属检查、正等上一条流停下时，线程换到了新环境：它不能接手，新环境的流照常接上。
+func TestStreamFromPreviousOrbWhileOldStops(t *testing.T) {
+	o := newLinkOrder(t)
+	o.up(1)
+	l := newAgentLink(o.f, o.orb)
+	l.gen = 1
+	st, in, _ := l.open(o.th, "b.1", 0)
+	require.Equal(t, agentlink.TypeHello, agentlink.ControlType([]byte(nextLine(t, in))))
+	writeLine(t, st, string(agentlink.EncodeStart(1, false)))
+
+	// 占着命令日志的锁：读循环处理下面这条确认时停住，第二条流就一直等它。同一条 link 上先写的确认先到
+	o.th.tx.mu.Lock()
+	release := sync.OnceFunc(o.th.tx.mu.Unlock)
+	t.Cleanup(release)
+	writeLine(t, st, string(agentlink.EncodeAck(0)))
+	_, _, ended := l.open(o.th, "b.1", 0)
+	for range in { // 读到流尾：第二条流已过归属检查，关掉了上一条
+	}
+
+	next := o.f.orb("ready")
+	o.th.mu.Lock()
+	o.th.orbID, o.orb = next, next
+	o.th.mu.Unlock()
+	require.NoError(t, o.f.st.Q.SetThreadOrb(o.f.ctx, db.SetThreadOrbParams{OrbID: &next, UpdatedAt: 2, ID: o.th.id}))
+	release()
+	waitEnded(t, ended)
+
+	o.streamProc(9, "n.1", false)
+	o.status(9, "ready")
+	o.send(1)
+	o.read(9, 1)
+	assert.Equal(t, []string{"m1"}, o.wrote)
 }
 
 // 流换了进程、旧进程没报退出：旧进程的就绪不算数，等新进程报了就绪才写给它。

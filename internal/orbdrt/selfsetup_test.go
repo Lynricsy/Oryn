@@ -249,6 +249,9 @@ func TestSocketRerun(t *testing.T) {
 	assert.Equal(t, orbsock.CodeBusy, sockErrCode(err))
 	require.NoError(t, os.WriteFile(gate, nil, 0o644))
 	waitResult(t, cp, 0, apigen.SetupPhaseResume)
+	// 结果先发出、占用后放开：等到能占上再放掉，手动重跑才不会撞上还没放开的那一刻。
+	require.NoError(t, rt.acquireSetup(t.Context()))
+	rt.releaseSetup()
 
 	// setup 重跑：忽略 setup.done，再执行一次。
 	from := cp.notifCount()

@@ -88,7 +88,7 @@ func (s *Service) MountLinked(ctx context.Context, orbID string, mounts []Linked
 	s.mu.Unlock()
 	s.emitLinked(ctx, orbID)
 	go func() {
-		if err := s.SyncLinked(context.WithoutCancel(ctx), orbID); err != nil {
+		if err := s.syncLinked(context.WithoutCancel(ctx), orbID, true); err != nil {
 			slog.Warn("同步关联仓库失败", "orb", orbID, "err", err)
 		}
 	}()
@@ -104,8 +104,19 @@ func (s *Service) CopyLinked(ctx context.Context, fromOrb, toOrb string) error {
 // SyncLinked 让 ready 的 orb 按当前挂载清单克隆关联仓库（ctl linked.apply）并回写各挂载的状态；同一台 orb 串行。
 // orb 不是 ready 或没有活的 link 时什么也不做（留给下一次 runPhase）；orbd 不支持时把 pending 的挂载置为 failed。
 func (s *Service) SyncLinked(ctx context.Context, orbID string) error {
+	return s.syncLinked(ctx, orbID, false)
+}
+
+// syncLinked 同 SyncLinked；skipReady 为真时，轮到它时挂载已经全部就绪（runPhase 先带上了）就不再重做一次。
+func (s *Service) syncLinked(ctx context.Context, orbID string, skipReady bool) error {
 	unlock := s.lockLinked(orbID)
 	defer unlock()
+	if skipReady {
+		rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+		if err == nil && !slices.ContainsFunc(rows, func(r db.ListOrbReposRow) bool { return r.State != string(apigen.LinkedRepoReady) }) {
+			return nil
+		}
+	}
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
 		return err

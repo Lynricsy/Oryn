@@ -3835,8 +3835,8 @@
 			"holdSecrets": "记忆已暂停收发",
 			"holdSecretsHint": "读不到密钥库，没法检查内容里有没有密钥，所以先不向外发，也不写入和召回。没做完的任务留着，密钥库恢复后约 15 分钟内自动继续。原因见 orynd 日志：常见的是有密钥解不开，需要重新填写或删除。",
 			"pendingTasks": "排队的后台任务",
-			"heldBatches": "升级前扣住的批量写入",
-			"heldBatchesHint": "一个任务里有多份内容。这一版不会发送，也不会删除；等后续版本重新提交。",
+			"heldBatches": "旧版本留下的批量写入",
+			"heldBatchesHint": "里面的内容不会写进记忆。Oryn 正在自动清掉，清完这一行就消失。",
 			"pendingTasksHeld": "已暂停，不会外发；恢复后先遮掉密钥再继续。",
 			"failedTasks": "已放弃的后台任务",
 			"failedTasksHint": "多次出错后停下的任务：不会自动重试，也不会删除。手动重试的方法见部署文档。",
@@ -9326,8 +9326,9 @@
 			"threads": "线程"
 		},
 		"needYou": "需要你",
-		"active": "进行中",
-		"done": "已结束（近 7 天）",
+		"running": "运行中",
+		"stopped": "已停下",
+		"archivedRecent": "已归档（近 7 天）",
 		"noThreads": "还没有线程。在聊天里让协调者开始工作，或把已有线程加进来。",
 		"threadMenu": "线程操作",
 		"removeThread": "移出空间",
@@ -9361,12 +9362,12 @@
 		},
 		"progress": {
 			"title": "近 30 天",
-			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}",
+			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}",
 			"shipped": "交付 {{n}}",
 			"archived": "归档 {{n}}",
-			"open": "未结束 {{n}}",
+			"open": "未归档 {{n}}",
 			"pickDay": "选择日期",
-			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
+			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}"
 		},
 		"addThreadNoMatch": "没有匹配的线程",
 		"created": "Space「{{name}}」已建好",
@@ -12592,6 +12593,8 @@
 			"tooMany": "超过文件个数上限",
 			"uploadFailed": "上传失败"
 		},
+		"maybeSent": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。",
+		"alreadySent": "这次分享之前已经收到，没有再放进输入框。请看对话或输入框上方。",
 		"lostTitle": "这次分享没有送到",
 		"lostBody": "Oryn 没接住这次分享（刚装好或后台被系统回收）。请回到原来的 App 再分享一次。"
 	},

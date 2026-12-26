@@ -81,17 +81,29 @@ func TestCommandKeyedPassiveJoinsInFlight(t *testing.T) {
 	}
 }
 
-// 客户端自带的 orynKey 一律删除，换成控制面自己补的（只有控制面能写它）。
+// 客户端自带的 orynKey 一律删除，换成控制面自己补的（只有控制面能写它）；带保留前缀的也一样。放在嵌套字段里的不起作用，
+// 照常补键。
 func TestCommandKeyedStripsClientField(t *testing.T) {
-	f := newFixture(t, Config{})
-	th := f.thread(f.orb("ready"), StateIdle)
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
-	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "", json.RawMessage(`{"type":"prompt","message":"hi","orynKey":"forged00"}`), func(json.RawMessage) {}))
-	prompts := framesOfType(t, sent(a), "prompt")
-	require.Len(t, prompts, 1)
-	assert.NotContains(t, prompts[0], "forged00")
-	assert.Contains(t, prompts[0], `"`+orynKeyField+`":"`+keylessPrefix)
+	for name, field := range map[string]string{
+		"普通键":    `"orynKey":"forged00"`,
+		"补键的前缀":  `"orynKey":"` + keylessPrefix + `forged00"`,
+		"电报的前缀":  `"orynKey":"` + TelegramKeyPrefix + `forged00"`,
+		"放在嵌套字段": `"meta":{"orynKey":"forged00"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := fakeAgent(16)
+			attach(th, a, apigen.AgentStatusReady)
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "", json.RawMessage(`{"type":"prompt","message":"hi",`+field+`}`), func(json.RawMessage) {}))
+			prompts := framesOfType(t, sent(a), "prompt")
+			require.Len(t, prompts, 1)
+			var got struct{ OrynKey string }
+			require.NoError(t, json.Unmarshal([]byte(prompts[0]), &got))
+			assert.True(t, strings.HasPrefix(got.OrynKey, keylessPrefix), prompts[0])
+			assert.NotContains(t, got.OrynKey, "forged00")
+		})
+	}
 }
 
 // 同步拒绝的命令不记住 key：同一个 key 的下一条命令照常下发。
