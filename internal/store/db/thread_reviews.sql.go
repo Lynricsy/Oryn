@@ -14,7 +14,7 @@ const getThreadReview = `-- name: GetThreadReview :one
 SELECT thread_id, enabled, role, role_alias, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at FROM thread_reviews WHERE thread_id = ?1
 `
 
-// Checking a thread's work with another model once it is done (0194).
+// Checking a thread's work with another model once it is done.
 func (q *Queries) GetThreadReview(ctx context.Context, threadID string) (ThreadReview, error) {
 	row := q.db.QueryRowContext(ctx, getThreadReview, threadID)
 	var i ThreadReview

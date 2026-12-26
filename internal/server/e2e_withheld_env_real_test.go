@@ -68,7 +68,7 @@ func TestE2EWithheldCopyFollowsEnvironmentRealOmp(t *testing.T) {
 					if !before {
 						stop()
 					}
-					r.reclaim()
+					r.reclaim(r.id)
 					require.NoError(t, r.srv.Store.Q.DeleteCopiesOfDeletedOrbs(context.Background()), "每小时的清理")
 					r.rest("POST", "/api/v1/threads/"+r.id+"/workspace/restore", nil, nil, http.StatusAccepted)
 					r.orb = ""
@@ -97,13 +97,13 @@ func TestE2EWithheldCopyFollowsEnvironmentRealOmp(t *testing.T) {
 }
 
 // reclaim 把停着的环境保存下来并删掉，如同闲置到期。
-func (r *steerRig) reclaim() {
+func (r *stack) reclaim(id string) {
 	r.t.Helper()
 	r.srv.WorkspaceArchives.SetWorkspace(config.Workspace{ReclaimAfter: config.Duration(time.Millisecond)})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go r.srv.WorkspaceArchives.Run(ctx)
-	r.waitThread(r.id, 120*time.Second, func(v threadView) bool { return v.OrbID == "" })
+	r.waitThread(id, 120*time.Second, func(v threadView) bool { return v.OrbID == "" })
 	r.srv.WorkspaceArchives.SetWorkspace(config.Workspace{})
 }
 

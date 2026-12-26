@@ -1,0 +1,23 @@
+/*
+ * 角色的深浅色：颜色变量写成 `var(--ch-light,浅) var(--ch-dark,深)`，没生效的那个是空值，把自己那一半消掉。
+ * 任何带 data-theme 的容器都能单独切换（选头像时在浅色页面里看深色效果）。
+ */
+:root,
+[data-theme="light"] {
+	--ch-light: initial;
+	--ch-dark: ;
+	--ch-edge: #1c3a44;
+	--ch-edge-o: 0.5;
+}
+[data-theme="dark"] {
+	--ch-light: ;
+	--ch-dark: initial;
+	--ch-edge: #e6f1f3;
+	--ch-edge-o: 0.34;
+}
+.ch-edge {
+	fill: var(--ch-edge);
+	stroke: var(--ch-edge);
+	stroke-linejoin: round;
+	opacity: var(--ch-edge-o);
+}
