@@ -9187,7 +9187,11 @@
 			"runner_offline": "Computer offline",
 			"thread_archived": "Thread archived"
 		},
-		"delivered": "Delivered"
+		"delivered": "Delivered",
+		"actionVerb": {
+			"pause": "Paused",
+			"resume": "Resumed"
+		}
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",

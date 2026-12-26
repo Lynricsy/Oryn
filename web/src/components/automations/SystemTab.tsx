@@ -15,7 +15,6 @@ import {
 	useAutomationActions,
 	useSystemJobs,
 } from "../../api/automation-queries";
-import { useArchivedThreads } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { describeEvery, describeRepeat } from "../../lib/schedule";
@@ -35,22 +34,20 @@ const PAGE = 50;
 /** `GET automation/actions` 的 limit 上限（服务端对 >200 回 400）。 */
 const MAX_ACTIONS = 200;
 
-/** 线程的标题：开着的从索引取，归档的从归档列表取；都没有（删掉了，或不是工作线程）为 undefined。 */
+/** 线程的标题：索引含归档线程，读到后仍没有就是删掉了，退回编号；没读到时先不显示，免得闪一下编号。 */
 function useThreadName(id: string | undefined): string | undefined {
 	const { t } = useTranslation();
-	const live = useIndex((s) => (id ? s.threads[id]?.title : undefined));
-	const archived = useArchivedThreads(id !== undefined && live === undefined);
-	const raw = live ?? archived.data?.threads.find((x) => x.id === id)?.title;
-	return raw === undefined
-		? undefined
-		: parseTitleCard(raw).text || t("thread.untitled");
+	const title = useIndex((s) => (id ? s.threads[id]?.title : undefined));
+	const loaded = useIndex((s) => s.loaded);
+	if (title === undefined) return loaded ? id : "…";
+	return parseTitleCard(title).text || t("thread.untitled");
 }
 
 /** 一条操作记录的发起方：Space 名 / 助手对话标题 / 线程标题，带链接。 */
 function Actor({ a }: { a: AutomationAction }): ReactNode {
 	const { t } = useTranslation();
 	const spaces = useSpaces();
-	const title = useThreadName(a.actorThreadId) ?? a.actorThreadId;
+	const title = useThreadName(a.actorThreadId);
 	if (a.actorKind === "space") {
 		const space = spaces.data?.spaces?.find(
 			(s) => s.threadId === a.actorThreadId,
@@ -100,7 +97,7 @@ function Target({ id }: { id: string }): ReactNode {
 			to={`/t/${id}`}
 			className="min-w-0 truncate text-accent-ink hover:underline"
 		>
-			{title ?? id}
+			{title}
 		</Link>
 	);
 }
@@ -132,19 +129,45 @@ const ERRORS = new Map(
 	).map((c) => [c as string, `automation.actionError.${c}` as const]),
 );
 
-/** 摘要里机器写的那两种换成人话，其余（消息、提示词）原样。 */
+/** 协调者与 orb 内 agent 记的定时：`[pause|resume|delete · ]<名字> · <kind> <规则> · <模式>`（`scheduleSummary`）。 */
+const SCHEDULE_SUMMARY =
+	/^(?:(pause|resume|delete) · )?(.*) · (cron|every|once|manual) (.*) · (?:new_thread|thread)$/s;
+
+function scheduleSummary(summary: string, t: TFunction): string {
+	// 定时没找到、没建成时只记了动作
+	if (summary === "set" || summary === "delete") return "";
+	if (summary === "pause" || summary === "resume")
+		return t(`automation.actionVerb.${summary}`);
+	const m = SCHEDULE_SUMMARY.exec(summary);
+	if (!m) return summary;
+	const [, verb, name, kind, rule = ""] = m;
+	const at = Date.parse(rule);
+	return [
+		verb === "pause" || verb === "resume"
+			? t(`automation.actionVerb.${verb}`)
+			: "",
+		name === "untitled" ? "" : name,
+		kind === "manual"
+			? t("schedule.describe.manual")
+			: kind === "once"
+				? Number.isNaN(at)
+					? t("schedule.describe.onceUnset")
+					: t("schedule.describe.once", { time: formatDateTime(at) })
+				: describeRepeat(rule, t),
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+/** 服务端按固定格式写的摘要换成人话，其余（消息、提示词）原样。 */
 function actionSummary(a: AutomationAction, t: TFunction): string {
 	if (a.action === "archive_thread") {
-		if (a.summary === "shipped") return t("automation.delivered");
+		if (a.summary === "outcome: shipped") return t("automation.delivered");
 		// 普通归档，动作名已经说了
-		if (a.summary === "archived") return "";
+		if (a.summary === "outcome: archived") return "";
 	}
-	// `<名字> · cron|every <规则> · <模式>`
-	const [, name, rule] =
-		/^(.*) · (?:cron|every) (.+) · (?:new_thread|thread)$/s.exec(a.summary) ??
-		[];
-	return a.action === "set_schedule" && rule
-		? [name, describeRepeat(rule, t)].filter(Boolean).join(" · ")
+	return a.action === "set_schedule" || a.action === "delete_schedule"
+		? scheduleSummary(a.summary, t)
 		: a.summary;
 }
 
