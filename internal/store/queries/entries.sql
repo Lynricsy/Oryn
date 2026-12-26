@@ -117,6 +117,12 @@ WHERE m.thread_id = CAST(@thread_id AS TEXT) AND m.type = 'message' AND m.stale 
   AND (CAST(@whole AS INTEGER) = 1 OR EXISTS (SELECT 1 FROM branch AS b WHERE b.file = m.file AND b.entry_id = m.entry_id))
   AND instr(CAST(m.payload AS TEXT), 'oryn-attachments') > 0;
 
+-- Messages that carried writing-block edits to the agent, on any branch.
+-- name: ListDraftEditMessages :many
+SELECT seq, payload FROM entries
+WHERE thread_id = @thread_id AND type = 'message' AND stale = 0
+  AND instr(CAST(payload AS TEXT), 'oryn-draft-edits') > 0 ORDER BY seq;
+
 -- Writing the sessions of a thread back into a new environment (threads/renew.go): one row per file with the size it has when
 -- every row is written as its payload plus a newline.
 -- name: ListSessionFiles :many

@@ -1599,7 +1599,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		}
 	}
 	if eff.UIRequested != "" {
-		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame})
+		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame, Ask: t.live.fromAsk(frame)})
 		s.flushAnswersLocked(t)
 	}
 	if eff.PlanProposed {
@@ -1738,6 +1738,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			if !t.consumeIngestedLeafJumpLocked(leaf, p.revBefore) && !eqPtr(leaf, p.leafBefore) {
 				s.switchLeafLocked(ctx, t, leaf, true)
 			}
+			s.draftsFollowLeafLocked(ctx, t)
 		} else {
 			t.pruneIngestedLeafJumpsLocked()
 		}

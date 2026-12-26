@@ -49,6 +49,7 @@ import {
 } from "../api/queries";
 import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
+import { HomeWaiting } from "../components/attention/HomeWaiting";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
 import {
@@ -64,6 +65,7 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { useInboxCounts } from "../components/layout/inbox-counts";
 import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
@@ -308,6 +310,7 @@ export function HomePage(): ReactNode {
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
+	const { you } = useInboxCounts();
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
@@ -1490,12 +1493,25 @@ export function HomePage(): ReactNode {
 						</button>
 					) : (
 						sidebarToggle && (
-							<IconButton
-								icon={bp === "expanded" ? "sidebar" : "menu"}
-								label={t("nav.sidebar")}
-								data-sidebar-toggle=""
-								onClick={() => uiStore.getState().toggleSidebar()}
-							/>
+							<span className="relative inline-flex">
+								<IconButton
+									icon={bp === "expanded" ? "sidebar" : "menu"}
+									label={
+										compact && you > 0
+											? t("attention.home.menu", { count: you })
+											: t("nav.sidebar")
+									}
+									data-sidebar-toggle=""
+									onClick={() => uiStore.getState().toggleSidebar()}
+								/>
+								{compact && you > 0 && (
+									<span
+										aria-hidden
+										data-menu-dot=""
+										className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-[var(--panel)]"
+									/>
+								)}
+							</span>
 						)
 					)}
 					<span className="min-w-0 flex-1" />
@@ -1967,6 +1983,7 @@ export function HomePage(): ReactNode {
 						</p>
 					)}
 					<SetupGuide />
+					{compact && <HomeWaiting />}
 					{blocked && missing.names.length > 0 && (
 						<div className="mt-2">
 							<MissingAttachments

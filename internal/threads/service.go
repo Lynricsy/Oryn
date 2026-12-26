@@ -666,6 +666,8 @@ type thread struct {
 	// 最近签发、还没用掉的强制停止票。
 	turn     activeTurn
 	turnCore bool
+	// draftsWait 为真表示切到的叶子还没入库，改稿的送达标记等它入库后再核对（见 draftsFollowLeafLocked）。
+	draftsWait bool
 	// queueSeen 是最近一次 queue_update 里排着的消息（id → 哪一路），queueRev 是收到过几次，queueLeft 是有改动在途时离开的（见 outbox.go）。
 	queueSeen map[string]string
 	queueRev  int

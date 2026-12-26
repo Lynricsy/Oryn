@@ -182,13 +182,13 @@ function requestOf(e: WaitingEntry): string | undefined {
  * 一张卡的身份：同一线程换了一个待答请求（通知 id 变了：几个请求并存时答掉一个、新一轮的提问）算新卡；没有请求 id 时
  * 按等待起点，再次进入等待算新卡。
  */
-function cardId(e: WaitingEntry): string {
+export function cardId(e: WaitingEntry): string {
 	const req = requestOf(e);
 	return req ? `${e.key}#${req}` : `${e.key}@${e.since}`;
 }
 
 /** 可一触作答时的通知与问题；复杂审批、守门人与没有快答的线程为 null（只给「去处理」）。 */
-function quickOf(
+export function quickOf(
 	e: WaitingEntry,
 ): { id: string; quick: AttentionQuickAnswer } | null {
 	const c = e.card;
@@ -553,7 +553,7 @@ export function QuickAnswerOverlay({
 	);
 }
 
-function titleOf(e: WaitingEntry, t: TFunction): string {
+export function titleOf(e: WaitingEntry, t: TFunction): string {
 	return e.card
 		? e.card.title
 		: parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");

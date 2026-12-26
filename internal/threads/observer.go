@@ -98,6 +98,8 @@ type InputEvent struct {
 	// Frame 是 extension_ui_request 或 plan_proposal 帧。
 	Frame json.RawMessage
 	Plan  bool
+	// Ask 为真时请求来自正在执行的 ask 工具（表单与调用参数逐字一致），不是扩展或审批弹出的对话框。
+	Ask bool
 }
 
 // PlanRequestID 是计划提案在 Observer 回调里的请求 id。
