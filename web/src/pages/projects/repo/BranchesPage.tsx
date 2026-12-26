@@ -372,7 +372,7 @@ function BranchRow({
 								behind: b.behind,
 							})}
 						>
-							+{b.ahead} / −{b.behind}
+							↑{b.ahead} ↓{b.behind}
 						</span>
 					)
 				)}
@@ -584,6 +584,18 @@ function Branches({ project }: { project: Project }): ReactNode {
 							setSp(v === "all" ? {} : { show: v }, { replace: true })
 						}
 					/>
+				)}
+				{q.data?.pulls === "pending" && (
+					<Badge icon="circleHalf">{t("projectRepo.pull.fetching")}</Badge>
+				)}
+				{q.data?.pulls === "stored" && (
+					<Badge
+						tone="warn"
+						icon="alert"
+						title={t("projectRepo.pull.staleHint")}
+					>
+						{t("projectRepo.pull.stale")}
+					</Badge>
 				)}
 				{list.length > FIND_FROM && (
 					<RepoFind

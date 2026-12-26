@@ -1253,8 +1253,8 @@ paths:
       operationId: listProjectRepoBranches
       summary: 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
       description: |
-        默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；问不到时退回 Oryn 收到过的
-        （`pulls: stored`）。
+        默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+        没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
       responses:
         '200':
           description: 分支
@@ -15598,9 +15598,9 @@ components:
         truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
     ProjectRepoPullSource:
       type: string
-      enum: [live, stored, none]
-      x-enum-varnames: [RepoPullLive, RepoPullStored, RepoPullNone]
-      description: '`live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub'
+      enum: [live, pending, stored, none]
+      x-enum-varnames: [RepoPullLive, RepoPullPending, RepoPullStored, RepoPullNone]
+      description: '`live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub'
     ProjectRepoBranch:
       type: object
       required: [name, default, commit]
@@ -15608,8 +15608,8 @@ components:
         name: { type: string }
         default: { type: boolean, description: 基线分支 }
         commit: { $ref: '#/components/schemas/ProjectRepoCommit' }
-        ahead: { type: integer, description: 比基线分支多几个提交；历史太长没算时省略 }
-        behind: { type: integer, description: 比基线分支少几个提交；历史太长没算时省略 }
+        ahead: { type: integer, description: 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 }
+        behind: { type: integer, description: 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 }
         pull: { $ref: '#/components/schemas/ProjectRepoPull' }
     ProjectRepoPull:
       type: object

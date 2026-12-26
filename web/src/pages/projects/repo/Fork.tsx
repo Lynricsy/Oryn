@@ -48,7 +48,7 @@ export function Fork({
 				y={BOTTOM + 4}
 				className="fill-faint text-[11.5px] tabular-nums"
 			>
-				{behind > 0 ? `${name} +${behind}` : name}
+				{behind > 0 ? `${name} ↓${behind}` : name}
 			</text>
 			{ahead > 0 && (
 				<>
@@ -74,7 +74,7 @@ export function Fork({
 						y={TOP + 4}
 						className="fill-accent-ink font-semibold text-xs tabular-nums"
 					>
-						+{ahead}
+						↑{ahead}
 					</text>
 				</>
 			)}

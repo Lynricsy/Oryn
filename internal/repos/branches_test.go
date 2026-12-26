@@ -34,6 +34,7 @@ func TestBranches(t *testing.T) {
 	}
 	gitCmd(t, bare, "branch", "-f", "work", tip)
 	gitCmd(t, bare, "branch", "-f", "feat", sha["f2"])
+	gitCmd(t, bare, "branch", "-f", "assets", strings.TrimSpace(gitCmd(t, bare, "commit-tree", tip+"^{tree}", "-m", "另起一段历史")))
 	pid := e.project(t, "https://github.com/acme/widgets")
 	thread := e.thread(t, pid)
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
@@ -61,6 +62,9 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, "main", out.Branches[0].Name)
 	assert.Equal(t, sha["M2"], out.BaseCommit)
 	assert.Equal(t, "feat: 加上 c", *out.Branches[0].Commit.Title)
+	assert.Nil(t, by["assets"].Ahead, "没有共同历史：不写多几个少几个")
+	assert.Nil(t, by["assets"].Behind)
+	delete(by, "assets")
 	for name, b := range by { // 与 git 自己数的一致
 		want := strings.Fields(gitCmd(t, bare, "rev-list", "--left-right", "--count", "main..."+name))
 		assert.Equal(t, want, []string{fmt.Sprint(*b.Behind), fmt.Sprint(*b.Ahead)}, name)
@@ -78,8 +82,14 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, apigen.RepoPullOpen, by["work"].Pull.State)
 	require.Eventually(t, func() bool { _, by := get(); return by["work"].Pull.State == apigen.RepoPullMerged }, 5*time.Second, 20*time.Millisecond)
 
-	// 从没查到过时用库里存的，同一分支取编号最大的
+	// 之后问不到：仍用查到过的，并标明不是最新
 	fail.Store(true)
+	e.clock.Advance(pullsTTL + time.Second)
+	require.Eventually(t, func() bool { out, _ = get(); return out.Pulls == apigen.RepoPullStored }, 5*time.Second, 20*time.Millisecond)
+	_, by = get()
+	assert.Equal(t, apigen.RepoPullMerged, by["work"].Pull.State)
+
+	// 从没查到过时用库里存的，同一分支取编号最大的
 	e.svc.pullsMu.Lock()
 	clear(e.svc.pullsCache)
 	e.svc.pullsMu.Unlock()
@@ -88,4 +98,25 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, "feat: 存着的", by["work"].Pull.Title)
 	assert.Equal(t, apigen.RepoChecksSuccess, by["work"].Pull.Checks.State)
 	assert.Nil(t, by["work"].Pull.Checks.Passed)
+}
+
+// GitHub 答得慢：先回库里的，不让页面干等；答完再通知。
+func TestBranchesSlowGitHub(t *testing.T) {
+	answer := make(chan struct{})
+	e := newTestEnv(t, nil, nil, fakeGitHub{branches: func() (map[string]apigen.ProjectRepoPull, error) {
+		<-answer
+		return map[string]apigen.ProjectRepoPull{}, nil
+	}})
+	historyRepo(t, e.fake.BarePath("acme/widgets"))
+	pid := e.project(t, "https://github.com/acme/widgets")
+	e.settle(t, pid)
+	out, err := e.svc.Branches(context.Background(), pid)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RepoPullPending, out.Pulls)
+	assert.NotEmpty(t, out.Branches)
+	close(answer)
+	require.Eventually(t, func() bool {
+		out, err := e.svc.Branches(context.Background(), pid)
+		return err == nil && out.Pulls == apigen.RepoPullLive
+	}, 5*time.Second, 20*time.Millisecond)
 }

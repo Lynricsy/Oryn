@@ -9810,7 +9810,8 @@
 				"push": "由该线程推送",
 				"sampled": "线程里出现过该提交",
 				"pull": "经 PR 合并"
-			}
+			},
+			"noFiles": "没有改动文件"
 		},
 		"refs": {
 			"default": "默认",
@@ -9893,7 +9894,7 @@
 			"noMatch": "没有找到",
 			"merged": "已在 {{base}} 里",
 			"unmerged": "还没并入",
-			"diverged": "比 {{base}} 多 {{ahead}} 个提交，少 {{behind}} 个",
+			"diverged": "比 {{base}} 多 {{ahead}} 个、少 {{behind}} 个提交",
 			"thread": "打开线程 {{title}}",
 			"openPull": "在 GitHub 打开",
 			"allCommits_one": "全部 {{count}} 个提交",
@@ -9911,7 +9912,10 @@
 			"noChecks": "没有检查",
 			"failure": "检查没过",
 			"pending": "检查中",
-			"success": "检查通过"
+			"success": "检查通过",
+			"fetching": "正在取 GitHub 状态",
+			"stale": "没取到最新状态",
+			"staleHint": "GitHub 暂时问不到，PR 和检查是之前收到的"
 		}
 	},
 	"projectsOverview": {
