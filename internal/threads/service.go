@@ -208,6 +208,10 @@ type Service struct {
 	blobBudget *byteBudget
 	// activity 是 working 线程的当前活动（最近一次工具调用的意图，见 activity.go）；只在内存中，不落库。
 	activity map[string]string
+	// checkedBy 是正在查某条线程的隐藏对话（被查的线程 id → 它），见 review.go。
+	checkedBy map[string]string
+	// reviewAnswered 收主人对审查提问的应答（见 hostui.go）。
+	reviewAnswered func(ctx context.Context, threadID string, resp json.RawMessage)
 	// subagents 是各线程尚未结束的子 agent（Thread.subagents，见 subagents.go）；只在内存中，不落库。
 	subagents map[string][]rosterEntry
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
@@ -322,6 +326,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		userTouch:   map[string]time.Time{},
 		blobs:       map[string]*blobFetch{},
 		activity:    map[string]string{},
+		checkedBy:   map[string]string{},
 		subagents:   map[string][]rosterEntry{},
 		agentFail:   map[string]string{},
 		agentCrash:  map[string]*apigen.ThreadError{},

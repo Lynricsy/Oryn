@@ -445,7 +445,7 @@ func (s *Service) memoryCaller(ctx context.Context, orbID, threadID string) (mem
 	if err != nil {
 		return memory.Caller{}, fmt.Errorf("读取 orb %s：%w", orbID, err)
 	}
-	if orb.DeletedAt != nil || orb.Coordinator {
+	if orb.DeletedAt != nil || orb.Coordinator || orb.CheckOnly {
 		return memory.Caller{}, egress.ErrForeignThread
 	}
 	c := memory.Caller{OrbID: orbID, ThreadID: threadID, Runner: IsRunner(orb), ProjectID: orb.ProjectID}
@@ -475,6 +475,14 @@ func (r egressResolver) ThreadGates() (egress.ThreadGates, error) {
 // （出站代理按最严处理）。
 func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadGates, error) {
 	var tg egress.ThreadGates
+	orb, err := s.st.Reader().GetOrb(ctx, orbID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return tg, fmt.Errorf("读取 orb %s：%w", orbID, err)
+	}
+	if orb.CheckOnly {
+		tg.ReadOnly = true
+		return tg, nil
+	}
 	tid, err := s.workThread(ctx, orbID)
 	if err != nil || tid == "" {
 		return tg, err

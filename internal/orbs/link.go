@@ -43,6 +43,8 @@ type orbLink struct {
 	runner bool
 	// sandbox 为真时这是 agent 沙箱的 link（M30）：默认拒绝一切控制面能力，只收 hello 与限速的 metrics.sample。
 	sandbox bool
+	// check 为真时这是「换人查」的检查环境：控制面能力只放行 checkRequests / checkStreams。
+	check bool
 	// lastSample 是沙箱 link 上次接受 metrics.sample 的时间（只在 ctl 读循环里读写）。
 	lastSample time.Time
 	// rejected 为真时发布后的复核没有通过（令牌已吊销 / orb 已删除等）：在关闭 published 之前写入，
@@ -293,7 +295,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	// ctl 端点先完整构造、link 先发布并通过复核，之后才处理其消息：任何人从 links 里拿到的都是 ctl 已就绪的 link，
 	// hello 等回调也不会在发布与复核之前运行。
 	published := make(chan struct{})
-	l := &orbLink{orbID: orb.ID, sess: sess, helloCh: make(chan struct{}), prepared: make(chan struct{}), runner: IsRunner(orb), sandbox: IsSandbox(orb), tokenGen: orb.TokenGen,
+	l := &orbLink{orbID: orb.ID, sess: sess, helloCh: make(chan struct{}), prepared: make(chan struct{}), runner: IsRunner(orb), sandbox: IsSandbox(orb), check: orb.CheckOnly, tokenGen: orb.TokenGen,
 		drain: newLinkDrain()}
 	l.streamCtx, l.cancelStreams = context.WithCancel(context.Background())
 	defer l.cancelStreams()
@@ -315,6 +317,10 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 				// runner 不可信：只放行它正常流程会发的请求（控制面的密钥不去 runner）
 				slog.Warn("runner 发来不允许的 ctl 请求", "orb", orb.ID, "method", method)
 				return nil, &link.CtlError{Code: CodeRunnerUnsupported, Message: method + " is not available to a runner"}
+			}
+			if l.check && !checkRequests[method] {
+				slog.Warn("检查环境发来不允许的 ctl 请求", "orb", orb.ID, "method", method)
+				return nil, &link.CtlError{Code: CodeCheckReadOnly, Message: method + " is not available while checking someone else's work"}
 			}
 			s.hmu.RLock()
 			fn := s.reqs[method]
@@ -414,6 +420,11 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 			_ = st.Close()
 			_ = sess.Close()
 		default:
+			if l.check && !checkStreams[st.Header.T] {
+				slog.Warn("检查环境发起不允许的流，关闭", "orb", orb.ID, "t", st.Header.T)
+				_ = st.Close()
+				continue
+			}
 			s.hmu.RLock()
 			fn := s.streams[st.Header.T]
 			s.hmu.RUnlock()

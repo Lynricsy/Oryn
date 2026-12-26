@@ -54,6 +54,7 @@ const defaultBranchTTL = 10 * time.Minute
 
 // ThreadGates 是 orb 线程任务的限制（thread_issues.review_only，与建立任务的触发规则的 comment_only_reviews / impl_auth）。
 type ThreadGates struct {
+	ReadOnly           bool // 「换人查」的检查环境：拒绝一切 git 推送与 GitHub 写操作
 	ReviewOnly         bool // 外部 PR 评审线程是只读工作区：拒绝推送、创建 PR、合并与改 ref 的 API（R21）
 	CommentOnlyReviews bool // review 只放行 COMMENT 与没有 event 的待提交 review（R21）
 	ImplAuth           bool // 创建 PR 须 ImplAuthorized（R16）
@@ -106,6 +107,7 @@ func (NoGateLookup) ReleaseThread() bool           { return false }
 
 // 拒绝原因（给 agent 看，代理回 `oryn: <原因>`）。
 const (
+	denyCheckOnly  = "检查环境只读，不能推送，也不能在 GitHub 上写任何内容"
 	denyReviewOnly = "外部 PR 评审线程是只读工作区，不能推送、创建 PR、合并或修改 ref"
 	denyUnparsed   = "门禁开启时不放行无法解析的 GitHub 写请求（请求体超过 1 MiB、带压缩编码，或参数无法静态求值）"
 	denyRefUnknown = "推送门禁开启时不放行无法确定新 SHA 的改 ref 操作（contents、merges、update-branch、createCommitOnBranch 等）；请在本地提交，运行 github_prepare 后 git push"
@@ -136,7 +138,7 @@ func (g *gateRun) active() bool {
 		}
 	}
 	tg := g.threadGates()
-	return tg.ReviewOnly || tg.CommentOnlyReviews || tg.ImplAuth
+	return tg.ReadOnly || tg.ReviewOnly || tg.CommentOnlyReviews || tg.ImplAuth
 }
 
 func gateOn(c *GateConfig) bool { return c != nil && (c.Push || c.PR) }
@@ -184,6 +186,9 @@ func (h *Handler) threadGates() ThreadGates {
 func (g *gateRun) check(w GitHubWrite, op *GitHubOp) (verdict string, denied bool) {
 	if g.gh == nil {
 		return "", false
+	}
+	if g.threadGates().ReadOnly {
+		return denyCheckOnly, true
 	}
 	if w.Method == MethodPush {
 		return g.push(w)

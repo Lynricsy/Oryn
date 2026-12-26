@@ -532,7 +532,9 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			}
 			params.Tools = &tools
 		}
-		if viewTools {
+		if t.hidden { // 隐藏的工作线程只有换人查的检查对话
+			params.Bare = new(true)
+		} else if viewTools {
 			params.ViewTools = &viewTools
 		}
 	}

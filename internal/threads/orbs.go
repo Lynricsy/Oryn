@@ -101,6 +101,8 @@ type OrbCreate struct {
 	SwapOp string
 	// Untrusted 对应 orbs.CreateParams.Untrusted（M38：不可信线程的新 orb；快照派生由 orbs 按来源 orb 再置一次）。
 	Untrusted bool
+	// CheckOnly 对应 orbs.CreateParams.CheckOnly；线程服务自己不建这种环境。
+	CheckOnly bool
 	// EgressOverride 对应 orbs.CreateParams.EgressOverride（M39 恢复：原样还原来源 orb 的桌面出口覆盖）。
 	EgressOverride *string
 }

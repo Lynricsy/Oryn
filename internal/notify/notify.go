@@ -139,6 +139,8 @@ type Service struct {
 	// timers 是线程 → 待通知项（按 kind / 请求区分），含有人在看时暂缓的待答项。
 	timers map[string]map[timerKey]*pendingTimer
 	// threadGen 在线程发生 Seen 或 StateChanged 时递增，避免等待自动标题重排期覆盖并发到达的取消；
+	// reviewing 报告线程做完是不是还要接着查（见 review.go）；nil = 没有。
+	reviewing func(threadID string) bool
 	// titleGen 在线程自动标题写入库后递增，避免 emit 读库与 TitleUpdated 之间的窗口丢失唤醒。
 	threadGen map[string]uint64
 	titleGen  map[string]uint64
@@ -447,6 +449,10 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 		if asked {
 			// 这个回合挂出的提问卡马上要通知，点开就是这个对话：不再另发一条完成
 			s.cancelLocked(ev.ThreadID, done)
+			return
+		}
+		if s.reviewing != nil && s.reviewing(ev.ThreadID) {
+			s.cancelLocked(ev.ThreadID, done) // 接着换人查：查过了再说（ReviewDone）
 			return
 		}
 		pt := &pendingTimer{auto: ev.Auto, owed: owed, quiet: ev.Quiet, gen: gen, titleGen: tgen}
