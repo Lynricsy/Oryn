@@ -1013,6 +1013,14 @@ pub async fn launcher_state(app: AppHandle, d: State<'_, Arc<Desktop>>) -> Res<L
     if !d.launcher_ready.swap(true, Ordering::SeqCst) {
         eventlog::log("launcher.ready", json!({}));
         if d.smoke {
+            #[cfg(target_os = "macos")]
+            if let Some(w) = app.get_webview_window(MAIN) {
+                if crate::download::waits_for_safe_browsing(&w).await {
+                    eprintln!("oryn-desktop: smoke failed: downloads would wait for Safe Browsing");
+                    app.exit(1);
+                    return Ok(info);
+                }
+            }
             eprintln!("oryn-desktop: smoke ok");
             app.exit(0);
         }

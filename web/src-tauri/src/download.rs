@@ -190,6 +190,8 @@ impl InFlight {
 
 #[cfg(target_os = "ios")]
 pub use wiring::ios_dir;
+#[cfg(target_os = "macos")]
+pub use wiring::waits_for_safe_browsing;
 pub use wiring::Downloads;
 
 mod wiring {
@@ -202,6 +204,11 @@ mod wiring {
     #[cfg(desktop)]
     use tauri::{webview::PlatformWebview, WebviewWindow};
     use tauri::{AppHandle, Manager, Webview};
+    #[cfg(target_os = "macos")]
+    use {
+        objc2::{msg_send, rc::Retained, runtime::AnyObject},
+        tokio::sync::oneshot,
+    };
 
     use crate::{eventlog, host, webview::event_script};
     #[cfg(desktop)]
@@ -270,12 +277,36 @@ mod wiring {
     #[derive(Clone, Default)]
     pub struct Downloads(Arc<Mutex<super::InFlight>>);
 
+    #[cfg(target_os = "macos")]
+    fn preferences(wv: &PlatformWebview) -> Retained<AnyObject> {
+        // SAFETY: 只在 with_webview 的主线程回调里调用，给的是仍存活的 WKWebView；两个属性都不会是空
+        unsafe {
+            let webview = &*wv.inner().cast::<AnyObject>();
+            let config: Retained<AnyObject> = msg_send![webview, configuration];
+            msg_send![&*config, preferences]
+        }
+    }
+
+    /// 这个窗口的下载还会不会等系统的 Safe Browsing 服务（见 macOS 的 `hook`）；冒烟启动据此判失败，防止那一行被误删。
+    #[cfg(target_os = "macos")]
+    pub async fn waits_for_safe_browsing(window: &WebviewWindow) -> bool {
+        let (reply, answer) = oneshot::channel();
+        let _ = window.with_webview(move |wv| {
+            let prefs = preferences(&wv);
+            // SAFETY: 同 `preferences`
+            let on: bool = unsafe { msg_send![&*prefs, isFraudulentWebsiteWarningEnabled] };
+            let _ = reply.send(on);
+        });
+        answer.await.unwrap_or(true)
+    }
+
     impl Downloads {
         fn lock(&self) -> MutexGuard<'_, super::InFlight> {
             self.0.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
-        /// 听引擎的已收字节（wry 的下载回调不给）。iOS 与 macOS 一样看文件大小，不用听。
+        /// 听引擎的已收字节（wry 的下载回调不给）；macOS 看文件大小、不用听，但要在这里关掉下载前的系统检查。
+        /// iOS 同样看文件大小，那项检查由插件关（OrynMobilePlugin.swift）。
         #[cfg(desktop)]
         pub fn watch(&self, window: &WebviewWindow) {
             let downloads = self.clone();
@@ -396,8 +427,16 @@ mod wiring {
 
         /// wry 自己占着 WKDownload 的委托，拿不到它的进度；WebKit 直接写到落盘位置，
         /// 推送时看文件长到多大（见 [`Downloads::tick`]）。
+        ///
+        /// 这里只关掉系统的「欺诈网站警告」：开着时 WebKit 每次下载都先等系统的 Safe Browsing 服务答复，而且没有超时
+        /// （WebKit 314651@main 起）；那个服务卡住几分钟，点了下载就几分钟没动静。
+        /// 代价：portal 里的应用自己再嵌的外站（服务器的 CSP frame-src 管不到）也没有这项警告。
         #[cfg(target_os = "macos")]
-        fn hook(self, _: PlatformWebview) {}
+        fn hook(self, wv: PlatformWebview) {
+            let prefs = preferences(&wv);
+            // SAFETY: with_webview 在主线程回调；WKPreferences 的公开属性（macOS 10.15 起），偏好对象与 WebView 共用
+            let _: () = unsafe { msg_send![&*prefs, setFraudulentWebsiteWarningEnabled: false] };
+        }
 
         /// 有下载在进行时每 [`TICK`] 推一次进度，都结束后线程退出。
         fn tick(&self, webview: Webview) {
