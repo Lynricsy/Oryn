@@ -20,8 +20,12 @@ const (
 	GroupProject = "project"
 	GroupSpace   = "space"
 	GroupPurpose = "purpose"
-	GroupType    = "type"
-	GroupOrb     = "orb"
+	// GroupProvider 是模型的供应商（`<provider>/<model>` 的前半）。
+	GroupProvider = "provider"
+	// GroupHourOfDay 把窗口里各天叠在一起，按本地钟点分 24 组（键 00–23，稠密）；不能再给 Series。
+	GroupHourOfDay = "hourOfDay"
+	GroupType      = "type"
+	GroupOrb       = "orb"
 )
 
 // UsageQuery 是一次用量查询。GroupBy 必填；Series 为空或时间粒度（GroupBy 本身是时间粒度时不得再给）；
@@ -30,8 +34,10 @@ type UsageQuery struct {
 	GroupBy, Series string
 	From, To        int64
 	Loc             *time.Location
-	Filter          Filter
-	Limit           int
+	// CompareFrom / CompareTo 同时给出时，另算这一段里相同分组的用量（UsageStats.Previous）；不能与时间分组同用。
+	CompareFrom, CompareTo *int64
+	Filter                 Filter
+	Limit                  int
 }
 
 // uacc 是一个分组的累加量（和 + 计数，折叠精确）。
@@ -88,6 +94,11 @@ func (a *uacc) addRow(r db.StatsUsageAggRow) {
 	})
 }
 
+// tokens 是四类 token 之和。
+func (a *uacc) tokens() int64 {
+	return satAdd(satAdd(a.in, a.out), satAdd(a.cacheR, a.cacheW))
+}
+
 func (a *uacc) zero() bool {
 	return a.requests == 0 && a.toolCalls == 0 && a.turns == 0 && a.cost == 0 &&
 		a.in == 0 && a.out == 0 && a.cacheR == 0 && a.cacheW == 0
@@ -121,43 +132,16 @@ type cell struct {
 
 func isUsageGroup(g string) bool {
 	switch g {
-	case GroupTotal, GroupModel, GroupThread, GroupProject, GroupSpace, GroupPurpose:
+	case GroupTotal, GroupModel, GroupThread, GroupProject, GroupSpace, GroupPurpose, GroupProvider, GroupHourOfDay:
 		return true
 	}
 	return IsGrain(g)
 }
 
-// Usage 聚合 [From, To) 的用量、工具调用与回合。时间粒度的 groups / series 稠密；非时间分组按成本降序
-// （并列按键）取前 Limit 个，其余折叠成 OtherKey；total 在折叠前求和。Model 筛选生效或按 model / purpose 分组时
-// 工具与回合为 0（它们不归属到模型）。
-func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats, error) {
-	if !isUsageGroup(uq.GroupBy) {
-		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "groupBy %q 无效", uq.GroupBy)
-	}
-	if uq.Series != "" && (!IsGrain(uq.Series) || IsGrain(uq.GroupBy)) {
-		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "series 须是时间粒度，且 groupBy 为时间粒度时不得再给")
-	}
-	if uq.From >= uq.To {
-		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "from 必须早于 to")
-	}
-	limit, err := checkLimit(uq.Limit)
-	if err != nil {
-		return apigen.UsageStats{}, err
-	}
-	loc := uq.Loc
-	if loc == nil {
-		loc = time.UTC
-	}
-	grain, dim := uq.Series, uq.GroupBy
-	if IsGrain(uq.GroupBy) {
-		grain, dim = uq.GroupBy, ""
-	}
-	tp, err := newTimePlan(loc, uq.From, uq.To, grain)
-	if err != nil {
-		return apigen.UsageStats{}, err
-	}
-	f := uq.Filter.norm()
-	withTools := f.Model == nil && dim != GroupModel && dim != GroupPurpose
+// usageCells 按切分 tp 聚合用量、工具调用与回合，返回「桶 × 分组键」的累加量。
+func usageCells(ctx context.Context, q *db.Queries, tp timePlan, dim string, filter Filter) (map[cell]*uacc, error) {
+	f := filter.norm()
+	withTools := f.Model == nil && f.Provider == nil && dim != GroupModel && dim != GroupProvider && dim != GroupPurpose
 	sd := sqlDim(dim)
 
 	cells := map[cell]*uacc{}
@@ -174,14 +158,14 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		for _, pt := range tp.parts(seg) {
 			err := eachUsageAgg(ctx, q, db.StatsUsageAggParams{
 				ByBucket: tp.bucketed, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: sd,
-				Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model,
+				Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model, Provider: f.Provider,
 			}, pt, func(r db.StatsUsageAggRow) {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
 					get(cell{i, usageKey(dim, r.Key)}).addRow(r)
 				}
 			})
 			if err != nil {
-				return apigen.UsageStats{}, err
+				return nil, err
 			}
 			if !withTools {
 				continue
@@ -191,7 +175,7 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 				Thread: f.Thread, Project: f.Project, Space: f.Space,
 			}, pt)
 			if err != nil {
-				return apigen.UsageStats{}, err
+				return nil, err
 			}
 			for _, r := range tools {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
@@ -205,7 +189,7 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 				Thread: f.Thread, Project: f.Project, Space: f.Space,
 			}, pt)
 			if err != nil {
-				return apigen.UsageStats{}, err
+				return nil, err
 			}
 			for _, r := range turns {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
@@ -214,6 +198,49 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 				}
 			}
 		}
+	}
+	return cells, nil
+}
+
+// Usage 聚合 [From, To) 的用量、工具调用与回合。时间粒度的 groups / series 稠密；非时间分组按成本降序
+// （并列按键）取前 Limit 个，其余折叠成 OtherKey；total 在折叠前求和。按模型 / 供应商筛选或按 model / provider / purpose 分组时
+// 工具与回合为 0（它们不归属到模型）。
+func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats, error) {
+	if !isUsageGroup(uq.GroupBy) {
+		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "groupBy %q 无效", uq.GroupBy)
+	}
+	timed := IsGrain(uq.GroupBy) || uq.GroupBy == GroupHourOfDay
+	if uq.Series != "" && (!IsGrain(uq.Series) || timed) {
+		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "series 须是时间粒度，且 groupBy 为时间粒度时不得再给")
+	}
+	if uq.From >= uq.To {
+		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "from 必须早于 to")
+	}
+	compare := uq.CompareFrom != nil || uq.CompareTo != nil
+	if compare && (uq.CompareFrom == nil || uq.CompareTo == nil || *uq.CompareFrom >= *uq.CompareTo || timed) {
+		return apigen.UsageStats{}, errorf(CodeInvalidRequest, "compareFrom 与 compareTo 须同时给出、前者较早，且 groupBy 不是时间分组")
+	}
+	limit, err := checkLimit(uq.Limit)
+	if err != nil {
+		return apigen.UsageStats{}, err
+	}
+	loc := uq.Loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	grain, dim := uq.Series, uq.GroupBy
+	if timed {
+		grain, dim = uq.GroupBy, ""
+	}
+	var tp timePlan
+	if grain == GroupHourOfDay {
+		tp = hourOfDayPlan(loc, uq.From, uq.To)
+	} else if tp, err = newTimePlan(loc, uq.From, uq.To, grain); err != nil {
+		return apigen.UsageStats{}, err
+	}
+	cells, err := usageCells(ctx, q, tp, dim, uq.Filter)
+	if err != nil {
+		return apigen.UsageStats{}, err
 	}
 
 	out := apigen.UsageStats{
@@ -234,7 +261,9 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 				a = &uacc{}
 			}
 			s := a.stat(b.Key)
-			s.Start = new(b.Start)
+			if grain != GroupHourOfDay {
+				s.Start = new(b.Start)
+			}
 			out.Groups = append(out.Groups, s)
 		}
 		return out, nil
@@ -307,6 +336,20 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	if dim == GroupTotal && len(out.Groups) == 0 {
 		out.Groups = append(out.Groups, out.Total)
 	}
+	if dim == GroupModel {
+		var n int64
+		for _, g := range ranked {
+			if g.total.cost == 0 {
+				n = satAdd(n, g.total.tokens())
+			}
+		}
+		out.UnpricedTokens = &n
+	}
+	if compare {
+		if out.Previous, err = previousUsage(ctx, q, uq, dim, kept, len(ranked) > len(kept), stat); err != nil {
+			return apigen.UsageStats{}, err
+		}
+	}
 	if !tp.bucketed {
 		return out, nil
 	}
@@ -345,6 +388,53 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 			a = &uacc{}
 		}
 		out.Series[i].Total = a.stat(GroupTotal)
+	}
+	return out, nil
+}
+
+// previousUsage 算比较段里与 kept 相同的分组（次序也相同，没有用量的为全零）。folded 或有不在 kept 里的分组时末尾补一项
+// OtherKey，所以各组之和总等于合计。
+func previousUsage(ctx context.Context, q *db.Queries, uq UsageQuery, dim string, kept []string, folded bool, stat func(*uacc, string) apigen.UsageStat) (*apigen.UsagePrevious, error) {
+	sums, err := usageSums(ctx, q, *uq.CompareFrom, *uq.CompareTo, dim, uq.Filter)
+	if err != nil {
+		return nil, err
+	}
+	out := &apigen.UsagePrevious{From: *uq.CompareFrom, To: *uq.CompareTo, Groups: make([]apigen.UsageStat, 0, len(kept)+1)}
+	var total, other uacc
+	for _, a := range sums {
+		total.add(a)
+	}
+	for _, key := range kept {
+		a := sums[key]
+		if a == nil {
+			a = &uacc{}
+		}
+		out.Groups = append(out.Groups, stat(a, key))
+		delete(sums, key)
+	}
+	for _, a := range sums {
+		other.add(a)
+	}
+	if folded || len(sums) > 0 {
+		out.Groups = append(out.Groups, stat(&other, OtherKey))
+	}
+	out.Total = total.stat(GroupTotal)
+	return out, nil
+}
+
+// usageSums 按 dim 聚合 [from, to)，不分时间桶。
+func usageSums(ctx context.Context, q *db.Queries, from, to int64, dim string, f Filter) (map[string]*uacc, error) {
+	tp, err := newTimePlan(time.UTC, from, to, "")
+	if err != nil {
+		return nil, err
+	}
+	cells, err := usageCells(ctx, q, tp, dim, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*uacc, len(cells))
+	for c, a := range cells {
+		out[c.key] = a
 	}
 	return out, nil
 }

@@ -110,8 +110,9 @@ type usageReport struct {
 		Label  string
 		Status *string
 		Window struct {
-			Label    *string
-			ResetsAt *int64
+			Label      *string
+			ResetsAt   *int64
+			DurationMs *int64
 		}
 		Amount struct {
 			Used, Remaining, Limit, UsedFraction, RemainingFraction *float64
@@ -135,7 +136,7 @@ func (report *usageReport) quota() *apigen.ProviderLoginQuota {
 				fraction = new(1 - *a.RemainingFraction)
 			}
 		}
-		q.Limits = append(q.Limits, apigen.ProviderLoginLimit{Label: l.Label, Status: l.Status, Window: l.Window.Label, ResetsAt: l.Window.ResetsAt, UsedFraction: fraction, Used: a.Used, Limit: a.Limit, Remaining: a.Remaining, Unit: a.Unit})
+		q.Limits = append(q.Limits, apigen.ProviderLoginLimit{Label: l.Label, Status: l.Status, Window: l.Window.Label, WindowMs: l.Window.DurationMs, ResetsAt: l.Window.ResetsAt, UsedFraction: fraction, Used: a.Used, Limit: a.Limit, Remaining: a.Remaining, Unit: a.Unit})
 	}
 	return q
 }

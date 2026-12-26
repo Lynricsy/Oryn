@@ -48,13 +48,14 @@ func ceilQuarter(t int64) int64 {
 
 // SQL 的分组键编号（queries/stats.sql 里 Stats*Agg / Stats*AggQ 的 dim 参数）：每条查询只按「桶 + 一个键」分组。
 const (
-	dimNone    int64 = 0 // 不分组（键为空串）
-	dimThread  int64 = 1 // 线程 id（已删线程为空串）
-	dimProject int64 = 2 // 项目 id（活线程取当前值，已删线程取快照；无为空串）
-	dimSpace   int64 = 3 // Space id（同上）
-	dimModel   int64 = 4 // <provider>/<model>（仅用量）
-	dimPurpose int64 = 5 // 用途（仅用量）
-	dimTool    int64 = 6 // 工具名（仅工具调用）
+	dimNone     int64 = 0 // 不分组（键为空串）
+	dimThread   int64 = 1 // 线程 id（已删线程为空串）
+	dimProject  int64 = 2 // 项目 id（活线程取当前值，已删线程取快照；无为空串）
+	dimSpace    int64 = 3 // Space id（同上）
+	dimModel    int64 = 4 // <provider>/<model>（仅用量）
+	dimPurpose  int64 = 5 // 用途（仅用量）
+	dimProvider int64 = 7 // 供应商（仅用量）
+	dimTool     int64 = 6 // 工具名（仅工具调用）
 )
 
 // sqlDim 把用量 / 产出的分组维度换成 SQL 的 dim；时间粒度与 total 不分键。
@@ -70,6 +71,8 @@ func sqlDim(group string) int64 {
 		return dimModel
 	case GroupPurpose:
 		return dimPurpose
+	case GroupProvider:
+		return dimProvider
 	}
 	return dimNone
 }
@@ -89,7 +92,7 @@ func eachUsageAgg(ctx context.Context, q *db.Queries, p db.StatsUsageAggParams, 
 	}
 	rows, err := q.StatsUsageAggQ(ctx, db.StatsUsageAggQParams{
 		ByBucket: p.ByBucket, OffsetMs: p.OffsetMs, BucketMs: p.BucketMs, Dim: p.Dim,
-		FromQ: pt.From / quarterMs, ToQ: pt.To / quarterMs, Thread: p.Thread, Project: p.Project, Space: p.Space, Model: p.Model,
+		FromQ: pt.From / quarterMs, ToQ: pt.To / quarterMs, Thread: p.Thread, Project: p.Project, Space: p.Space, Model: p.Model, Provider: p.Provider,
 	})
 	if err != nil {
 		return err

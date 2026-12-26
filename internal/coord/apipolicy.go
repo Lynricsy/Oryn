@@ -550,7 +550,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"clearComposerHabits")
 
 	// insights
-	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
+	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "getUsageChanges", "exportUsageRecords", "getToolStats",
 		"getOrbStats", "getOutputStats", "getBudget", "getCoordinator", "listAutomationActions", "listSystemJobs")
 	set("insights", opWrite, none, "putBudget")
 

@@ -357,6 +357,7 @@ interface Scope {
 	space?: string;
 	thread?: string;
 	model?: string;
+	provider?: string;
 }
 
 function scopeOf(url: URL): Scope {
@@ -376,6 +377,7 @@ function scopeOf(url: URL): Scope {
 		space: v("space"),
 		thread: v("thread"),
 		model: v("model"),
+		provider: v("provider"),
 	};
 }
 
@@ -395,11 +397,23 @@ function inScope(
 		(s.thread === undefined || f.thread === s.thread) &&
 		(s.project === undefined || f.project === s.project) &&
 		(s.space === undefined || f.space === s.space) &&
-		(s.model === undefined || f.model === undefined || f.model === s.model)
+		(s.model === undefined || f.model === undefined || f.model === s.model) &&
+		(s.provider === undefined ||
+			f.model === undefined ||
+			providerOf(f.model) === s.provider)
 	);
 }
 
-type Dim = "total" | "model" | "thread" | "project" | "space" | "purpose";
+type Dim =
+	| "total"
+	| "model"
+	| "provider"
+	| "thread"
+	| "project"
+	| "space"
+	| "purpose";
+
+const providerOf = (model: string) => model.split("/", 1)[0] ?? "";
 
 function dimKey(
 	dim: Dim,
@@ -413,6 +427,7 @@ function dimKey(
 ): string {
 	if (dim === "total") return "total";
 	if (dim === "model") return f.model ?? "";
+	if (dim === "provider") return providerOf(f.model ?? "");
 	if (dim === "purpose") return f.purpose ?? "";
 	return f[dim];
 }
@@ -452,7 +467,13 @@ function usageGroups(
 	for (const f of F.usage) if (inScope(f, s)) addFact(get(dimKey(dim, f)), f);
 	const out = new Map<string, UsageStat>();
 	for (const [k, a] of accs) out.set(k, finish(a));
-	if (s.model === undefined && dim !== "model" && dim !== "purpose") {
+	if (
+		s.model === undefined &&
+		s.provider === undefined &&
+		dim !== "model" &&
+		dim !== "provider" &&
+		dim !== "purpose"
+	) {
 		const at = (k: string) => {
 			const x = out.get(k) ?? emptyStat(k);
 			out.set(k, x);
@@ -535,6 +556,17 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		});
 		return { ...base, total: totalOf(groups), groups };
 	}
+	if (groupBy === "hourOfDay") {
+		const groups = Array.from({ length: 24 }, (_, h) => emptyStat(pad(h)));
+		for (const f of facts(deps).usage) {
+			const g = groups[new Date(f.ts).getHours()];
+			if (!g || !inScope(f, s)) continue;
+			const a = acc(g.key);
+			addFact(a, f);
+			merge(g, a.s);
+		}
+		return { ...base, total: totalOf(groups), groups };
+	}
 	const dim = groupBy as Dim;
 	const all = [...usageGroups(deps, dim, s).values()];
 	const label = labeler(deps, dim);
@@ -549,6 +581,32 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		total: { ...totalOf(all), key: "total" },
 		groups,
 	};
+	if (dim === "model")
+		out.unpricedTokens = all
+			.filter((g) => g.costUsd === 0)
+			.reduce((n, g) => n + tokensOf(g), 0);
+	const cmpFrom = q.get("compareFrom");
+	const cmpTo = q.get("compareTo");
+	if (cmpFrom !== null && cmpTo !== null) {
+		const past = usageGroups(deps, dim, {
+			...s,
+			from: Number(cmpFrom),
+			to: Number(cmpTo),
+		});
+		const other = emptyStat(OTHER);
+		for (const [k, g] of past) if (!keys.has(k)) merge(other, g);
+		out.previous = {
+			from: Number(cmpFrom),
+			to: Number(cmpTo),
+			total: totalOf(past.values()),
+			groups: [
+				...groups
+					.filter((g) => g.key !== OTHER)
+					.map((g) => withLabel(past.get(g.key) ?? emptyStat(g.key))),
+				...(keys.has(OTHER) || other.requests > 0 ? [other] : []),
+			],
+		};
+	}
 	if (series && GRAINS.includes(series)) {
 		out.series = grid(s.from, s.to, series as Grain).map((b) => {
 			const sub = {
@@ -575,6 +633,59 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		});
 	}
 	return out;
+}
+
+const tokensOf = (g: UsageStat) =>
+	g.inputTokens + g.outputTokens + g.cacheReadTokens + g.cacheWriteTokens;
+
+function usageChanges(deps: StatsDeps, url: URL): Json {
+	const q = url.searchParams;
+	const by = (q.get("by") ?? "thread") as Dim;
+	const metric = q.get("metric") ?? "cost";
+	const limit = Number(q.get("limit") ?? 6);
+	const of = (g: UsageStat | undefined) =>
+		!g
+			? 0
+			: metric === "tokens"
+				? tokensOf(g)
+				: metric === "requests"
+					? g.requests
+					: g.costUsd;
+	const s = scopeOf(url);
+	const now = usageGroups(deps, by, s);
+	const past = usageGroups(deps, by, {
+		...s,
+		from: Number(q.get("compareFrom")),
+		to: Number(q.get("compareTo")),
+	});
+	const label = labeler(deps, by);
+	const all = [...new Set([...now.keys(), ...past.keys()])]
+		.map((key) => ({
+			key,
+			label: label(key),
+			current: of(now.get(key)),
+			previous: of(past.get(key)),
+		}))
+		.sort(
+			(a, b) =>
+				Math.abs(b.current - b.previous) - Math.abs(a.current - a.previous),
+		);
+	const up = all.filter((c) => c.current > c.previous);
+	const down = all.filter((c) => c.current < c.previous);
+	const rest = (xs: typeof all) => ({
+		count: Math.max(0, xs.length - limit),
+		delta: xs.slice(limit).reduce((n, c) => n + c.current - c.previous, 0),
+	});
+	return {
+		by,
+		metric,
+		current: all.reduce((n, c) => n + c.current, 0),
+		previous: all.reduce((n, c) => n + c.previous, 0),
+		up: up.slice(0, limit),
+		down: down.slice(0, limit),
+		otherUp: rest(up),
+		otherDown: rest(down),
+	};
 }
 
 function bucketEnd(start: number, grain: Grain): number {
@@ -1151,6 +1262,7 @@ export async function handleStatsFetch(
 			retention: { samplesMs: 720 * HOUR, eventsMs: 8760 * HOUR, usageMs: 0 },
 		});
 	if (sub === "usage") return respond("usage", usageStats(deps, url), url);
+	if (sub === "usage/changes") return json(usageChanges(deps, url));
 	if (sub === "usage/records") return recordsCsv(deps, url);
 	if (sub === "tools") return respond("tools", toolStats(deps, url), url);
 	if (sub === "orbs") return respond("orbs", orbStats(deps, url), url);
