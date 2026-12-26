@@ -131,6 +131,11 @@ func (t *AnswerTracker) assistant(e Entry, stop, text string) {
 	t.rested, t.advised, t.failed = true, false, stop == "error"
 }
 
+// IsAnswer 报告一条消息是不是说完的答复：assistant、有正文、不是为了调用工具而停下。
+func IsAnswer(m Message) bool {
+	return m.Role == "assistant" && answerStop(m.StopReason) && strings.TrimSpace(m.Text) != ""
+}
+
 // answerStop：不是为了调用工具而停下的都算说完，被断开、截断或中止的正文也是读者看到的答复。
 func answerStop(stop string) bool {
 	switch stop {
