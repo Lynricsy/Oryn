@@ -642,7 +642,13 @@ function asidesOnBranch(
 	const rows = s.asideRows ?? [];
 	if (rows.length === 0) return rows;
 	const shown = new Set(branches.flatMap((b) => b.map((e) => e.seq)));
-	const main = s.entries.filter((e) => isMainFile(e.file) && e.parentId);
+	// 写在活动分支之外的记账条目（带 `activeLeafId`）与文件头不说明旁问在哪条分支上
+	const main = s.entries.filter(
+		(e) =>
+			isMainFile(e.file) &&
+			!(e.entryId in SYNTHETIC_IDS) &&
+			!(isRecord(e.payload) && "activeLeafId" in e.payload),
+	);
 	return rows.filter((a) => {
 		if (a.afterSeq < (s.windowStart ?? 0)) return false;
 		const anchor = main.findLast((e) => e.seq <= a.afterSeq);

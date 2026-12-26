@@ -1278,6 +1278,8 @@ export const Composer = memo(function Composer({
 	};
 
 	const busySend = useBusySend();
+	/** 普通文字；命令、`.` 继续、`->` 排队有自己的执行方式，不按选的方式发 */
+	const plainText = ["empty", "text"].includes(parseComposerInput(text).kind);
 	/** 这一条能不能旁问：带附件、引用了密钥、是命令、在回答提问时都按引导发（控制面也这样核对）。 */
 	const asideFits =
 		!coordinator &&
@@ -1286,10 +1288,10 @@ export const Composer = memo(function Composer({
 		!artifactSelection &&
 		!text.includes("@s:") &&
 		!tokensInText(text, tokens).some((x) => x.kind === "secret") &&
-		["empty", "text"].includes(parseComposerInput(text).kind);
+		plainText;
 	/** 忙碌时按发送键、点发送钮实际怎样发 */
 	const busyMode: BusySend =
-		coordinator || asking || (busySend === "aside" && !asideFits)
+		coordinator || asking || !plainText || (busySend === "aside" && !asideFits)
 			? "steer"
 			: busySend;
 
@@ -1973,9 +1975,7 @@ export const Composer = memo(function Composer({
 	// 命令、`->` 排队、继续等有自己的执行方式，不按这里选的发；没写内容时也没有可选的
 	const busyLabel = t(BUSY_LABEL[busyMode]);
 	const canPickSend =
-		canSend &&
-		(att.hasFiles || text.trim() !== "") &&
-		["empty", "text"].includes(parseComposerInput(text).kind);
+		canSend && (att.hasFiles || text.trim() !== "") && plainText;
 	const sendAs = [
 		...(coordinator
 			? []

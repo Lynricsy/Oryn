@@ -1240,4 +1240,21 @@ it("旁问排在发出时的位置；所在的那段被回退掉就不显示", (
 		"message",
 		"message",
 	]);
+	// 发出之前刚好写进一条分支外的记账条目：不影响
+	const usage = entry(
+		"main.jsonl",
+		"model_usage",
+		{ activeLeafId: gone.entryId },
+		kept[0]?.entryId,
+	);
+	const late = (asideRows: { id: string; afterSeq: number }[], leaf: string) =>
+		buildTranscriptHistory({
+			entries: [...kept, gone, usage],
+			leafEntryId: leaf,
+			notices: [],
+			asideRows,
+		}).items.filter((it) => it.kind === "aside").length;
+	expect(late([{ id: "asd_3", afterSeq: usage.seq }], gone.entryId)).toBe(1);
+	// 回退到第一条消息之前：锚在第一条上的一起收起
+	expect(late([{ id: "asd_1", afterSeq: kept[0]?.seq ?? 0 }], "")).toBe(0);
 });

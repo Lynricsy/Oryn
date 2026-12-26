@@ -1275,6 +1275,11 @@ describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 			expect(framesOf("follow_up")).toMatchObject([{ message: "再跑测试" }]);
 			expect(localStorage.getItem(BUSY_SEND_STORAGE)).toBe("follow_up");
 
+			// 单独的 `.` 仍是继续，不按选的方式排队
+			await sendNow(".");
+			expect(framesOf("resume")).toHaveLength(1);
+			expect(framesOf("follow_up")).toHaveLength(1);
+
 			choose(i18n.t("composer.sendSteer"));
 			await sendNow("改用 B");
 			expect(framesOf("steer")[1]).toMatchObject({ message: "改用 B" });
