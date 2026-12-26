@@ -36,7 +36,7 @@ function setup() {
 	const qc = new QueryClient();
 	const x = [
 		repoKeys.status("prj_x"),
-		repoKeys.commits("prj_x", "main"),
+		repoKeys.commits("prj_x", { ref: "main" }),
 		repoKeys.tree("prj_x", undefined, "", true),
 	];
 	const y = [repoKeys.status("prj_y"), repoKeys.refs("prj_y", "branch")];
