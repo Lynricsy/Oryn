@@ -7,10 +7,14 @@
  * - 独立可滚动内容区 + 固定底栏（进度读数、快捷键提交、清晰主次按钮）。
  */
 import {
+	createContext,
 	Fragment,
 	type ReactNode,
+	useCallback,
+	useContext,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -40,6 +44,12 @@ import {
 	splitOptionLabel,
 	validateAskForm,
 } from "../../lib/ask-form";
+import {
+	askFormMessage,
+	hasPlainPassword,
+	insertSecretRef,
+	isSecretRef,
+} from "../../lib/ask-secret";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
@@ -55,9 +65,57 @@ import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, Select, TextArea, TextInput } from "../ui/primitives";
+import {
+	Button,
+	IconButton,
+	Select,
+	TextArea,
+	TextInput,
+} from "../ui/primitives";
+import { AskSecretPanel } from "./AskSecretPanel";
 
-type Answer = (response: ExtensionUiResponse) => void;
+type Answer = (response: ExtensionUiResponse, message?: string) => void;
+
+/** 打开「插入密钥」：选好的引用写进这一题输入框的选区。没有提供时（表单不是 agent 的提问）不给按钮。 */
+const InsertSecretContext = createContext<
+	((name: string, input: TextControl, opener: HTMLElement) => void) | null
+>(null);
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
+
+/** 输入框旁的「插入密钥」；`inputId` 是那个输入框。 */
+function InsertSecretButton({
+	name,
+	inputId,
+	className,
+}: {
+	name: string;
+	inputId: string;
+	className?: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const open = useContext(InsertSecretContext);
+	if (!open) return null;
+	return (
+		<IconButton
+			icon="key"
+			box="sm"
+			size={14}
+			label={t("ui.insertSecret")}
+			className={className}
+			// 焦点留在输入框里，才知道光标在哪
+			onMouseDown={(e) => e.preventDefault()}
+			onClick={(e) => {
+				e.stopPropagation();
+				const input = document.getElementById(inputId);
+				if (
+					input instanceof HTMLInputElement ||
+					input instanceof HTMLTextAreaElement
+				)
+					open(name, input, e.currentTarget);
+			}}
+		/>
+	);
+}
 
 /**
  * 同一 orb / 线程同时在途的 fs/roots 请求合并为一个（一份表单里的多张相对路径图片同时加载）；
@@ -486,6 +544,7 @@ function ChoiceFieldView({
 	const { t } = useTranslation();
 	const groupId = useId();
 	const otherInputRef = useRef<HTMLInputElement>(null);
+	const otherId = useId();
 
 	// `<select>` 单选：使用项目统一的 Select 控件；分组（optgroup）展平，组名作选项的 hint
 	if (field.select && !field.multi) {
@@ -631,6 +690,7 @@ function ChoiceFieldView({
 						<ChoiceIndicator multi={field.multi} checked={otherChecked} />
 						<input
 							ref={otherInputRef}
+							id={otherId}
 							type="text"
 							aria-label={`${richNodesToPlainText(field.label) || field.name} - ${t("ui.otherAnswer")}`}
 							placeholder={t("ui.otherAnswer")}
@@ -669,6 +729,11 @@ function ChoiceFieldView({
 								<Icon name="close" size={11} />
 							</button>
 						)}
+						<InsertSecretButton
+							name={field.name}
+							inputId={otherId}
+							className="-my-1 -mr-1.5 shrink-0"
+						/>
 					</div>
 				)}
 			</div>
@@ -695,6 +760,9 @@ function TextFieldView({
 	onChange: (next: AskFieldValue) => void;
 }): ReactNode {
 	const inputId = useId();
+	const canInsert =
+		useContext(InsertSecretContext) !== null &&
+		(field.multiline || ["", "text", "password"].includes(field.type));
 	const rangeHint =
 		field.type === "number" &&
 		(field.min !== undefined || field.max !== undefined)
@@ -718,38 +786,48 @@ function TextFieldView({
 					/>
 				</label>
 			)}
-			{field.multiline ? (
-				<TextArea
-					id={inputId}
-					name={field.name}
-					mono={false}
-					rows={field.rows}
-					value={value.text}
-					placeholder={field.placeholder}
-					minLength={field.minLength}
-					maxLength={field.maxLength}
-					aria-invalid={error ? true : undefined}
-					className={`rounded-lg bg-panel/80 px-3 py-2 text-sm leading-relaxed ${error ? "border-err!" : ""}`}
-					onChange={(e) => onChange({ ...value, text: e.target.value })}
-				/>
-			) : (
-				<TextInput
-					id={inputId}
-					name={field.name}
-					type={field.type || "text"}
-					value={value.text}
-					placeholder={field.placeholder}
-					min={field.min}
-					max={field.max}
-					step={field.step}
-					minLength={field.minLength}
-					maxLength={field.maxLength}
-					pattern={field.pattern}
-					aria-invalid={error ? true : undefined}
-					className={`rounded-lg bg-panel/80 px-3 py-2 text-sm/normal ${field.type === "number" ? "tabular-nums" : ""} ${error ? "border-err!" : ""}`}
-					onChange={(e) => onChange({ ...value, text: e.target.value })}
-				/>
-			)}
+			<div className="relative">
+				{field.multiline ? (
+					<TextArea
+						id={inputId}
+						name={field.name}
+						mono={false}
+						rows={field.rows}
+						value={value.text}
+						placeholder={field.placeholder}
+						minLength={field.minLength}
+						maxLength={field.maxLength}
+						aria-invalid={error ? true : undefined}
+						className={`rounded-lg bg-panel/80 px-3 py-2 text-sm leading-relaxed ${canInsert ? "pr-10" : ""} ${error ? "border-err!" : ""}`}
+						onChange={(e) => onChange({ ...value, text: e.target.value })}
+					/>
+				) : (
+					<TextInput
+						id={inputId}
+						name={field.name}
+						// 密码框里插入的是引用，不是密码：照常显示，看得出填了哪个
+						type={isSecretRef(value.text) ? "text" : field.type || "text"}
+						value={value.text}
+						placeholder={field.placeholder}
+						min={field.min}
+						max={field.max}
+						step={field.step}
+						minLength={field.minLength}
+						maxLength={field.maxLength}
+						pattern={field.pattern}
+						aria-invalid={error ? true : undefined}
+						className={`rounded-lg bg-panel/80 px-3 py-2 text-sm/normal ${canInsert ? "pr-10" : ""} ${field.type === "number" ? "tabular-nums" : ""} ${error ? "border-err!" : ""}`}
+						onChange={(e) => onChange({ ...value, text: e.target.value })}
+					/>
+				)}
+				{canInsert && (
+					<InsertSecretButton
+						name={field.name}
+						inputId={inputId}
+						className={`absolute right-1 ${field.multiline ? "top-1" : "top-1/2 -translate-y-1/2"}`}
+					/>
+				)}
+			</div>
 			<FieldErrorLine error={error} />
 		</div>
 	);
@@ -1003,144 +1081,235 @@ export function AskFormBody({
 		if (field) write(draftFieldOf(doc, field, index), next);
 	};
 
+	// 正在跑的回合里 agent 的提问（`ask`）才会被主人的消息结束；扩展自己的表单（`declinable`）、回退后重答旧提问
+	// （没有回合在跑，消息要排到重答之后）都不行
+	const running = useThread(threadId, (s) => s.running);
+	const secretsAllowed = running && !req.declinable;
+	const message = secretsAllowed ? askFormMessage(doc, values, t) : undefined;
+	const exposed = message !== undefined && hasPlainPassword(doc, values);
 	const submitForm = () => {
+		if (exposed) return;
 		const formData = buildAskFormData(doc, values);
 		answer(
 			"html" in req
 				? { type: "extension_ui_response", id: req.id, data: formData }
 				: { type: "extension_ui_response", id: req.id, formData },
+			message,
 		);
 	};
 
+	const projectId = useThread(threadId, (s) => s.thread?.projectId);
+	const [inserting, setInserting] = useState<{
+		name: string;
+		input: TextControl;
+		opener: HTMLElement;
+		start: number;
+		end: number;
+	} | null>(null);
+	/** 面板关掉、表单重新显示后把焦点放回去 */
+	const refocus = useRef<(() => void) | null>(null);
+	const openInsert = useCallback(
+		(name: string, input: TextControl, opener: HTMLElement) => {
+			const all = input.value.length;
+			// 密码框里不能混着明文，整段换掉；没点进过的输入框选区在开头，插在末尾
+			const [start, end] =
+				input.type === "password"
+					? [0, all]
+					: document.activeElement === input || input.selectionEnd
+						? [input.selectionStart ?? all, input.selectionEnd ?? all]
+						: [all, all];
+			setInserting({ name, input, opener, start, end });
+		},
+		[],
+	);
+	useLayoutEffect(() => {
+		if (inserting) return;
+		refocus.current?.();
+		refocus.current = null;
+	}, [inserting]);
+	const finishInsert = (id: string | null) => {
+		if (!inserting) return;
+		const { name, input, opener, start, end } = inserting;
+		if (id === null) {
+			// 不回到输入框：「其他回答…」一聚焦就会被选上
+			refocus.current = () => opener.focus({ preventScroll: true });
+		} else {
+			const value = values[name] ?? { text: "", selected: [] };
+			const next = insertSecretRef(value.text, start, end, id);
+			const field = doc.fields.find((f) => f.name === name);
+			handleFieldChange(name, {
+				...value,
+				text: next.text,
+				...(field?.kind === "choice" && !field.multi
+					? { otherActive: true }
+					: {}),
+			});
+			refocus.current = () => {
+				input.focus({ preventScroll: true });
+				input.setSelectionRange(next.caret, next.caret);
+			};
+		}
+		setInserting(null);
+	};
+
 	return (
-		<form
-			ref={formRef}
-			noValidate
-			data-testid="ask-form"
-			data-ask-source={doc.source}
-			data-draft-kept=""
-			className="flex min-h-0 flex-1 flex-col"
-			onKeyDown={(e) => {
-				if (isImeKeyEvent(e.nativeEvent)) return;
-				if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+		<InsertSecretContext value={secretsAllowed ? openInsert : null}>
+			{inserting && (
+				<AskSecretPanel
+					threadId={threadId}
+					projectId={projectId ?? undefined}
+					prefill={
+						inserting.input.type === "password"
+							? inserting.input.value
+							: undefined
+					}
+					onDone={finishInsert}
+				/>
+			)}
+			<form
+				ref={formRef}
+				noValidate
+				data-testid="ask-form"
+				data-ask-source={doc.source}
+				data-draft-kept=""
+				hidden={inserting !== null}
+				className={inserting ? undefined : "flex min-h-0 flex-1 flex-col"}
+				onKeyDown={(e) => {
+					if (isImeKeyEvent(e.nativeEvent)) return;
+					if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+						e.preventDefault();
+						submitForm();
+					}
+				}}
+				onSubmit={(e) => {
 					e.preventDefault();
 					submitForm();
-				}
-			}}
-			onSubmit={(e) => {
-				e.preventDefault();
-				submitForm();
-			}}
-		>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4">
-				<div className="flex flex-col gap-4">
-					{doc.sections.map((sec, si) => {
-						// 若分节有标题且恰好包裹一个无自有标签的字段，把分节标题直接作为该题题干并配编号，避免双标题
-						const fieldBlocks = sec.blocks.filter(
-							(b): b is Extract<AskFormBlock, { kind: "field" }> =>
-								b.kind === "field",
-						);
-						const firstField = fieldBlocks[0]?.field ?? null;
-						const singleField =
-							sec.title.length > 0 &&
-							fieldBlocks.length === 1 &&
-							firstField &&
-							firstField.label.length === 0
-								? firstField
-								: null;
-						const singleIndex = singleField
-							? (fieldIndexMap.get(singleField.name) ?? 1)
-							: 0;
-						const multiChoice =
-							singleField?.kind === "choice" &&
-							singleField.multi &&
-							!singleField.standalone;
+				}}
+			>
+				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4">
+					<div className="flex flex-col gap-4">
+						{doc.sections.map((sec, si) => {
+							// 若分节有标题且恰好包裹一个无自有标签的字段，把分节标题直接作为该题题干并配编号，避免双标题
+							const fieldBlocks = sec.blocks.filter(
+								(b): b is Extract<AskFormBlock, { kind: "field" }> =>
+									b.kind === "field",
+							);
+							const firstField = fieldBlocks[0]?.field ?? null;
+							const singleField =
+								sec.title.length > 0 &&
+								fieldBlocks.length === 1 &&
+								firstField &&
+								firstField.label.length === 0
+									? firstField
+									: null;
+							const singleIndex = singleField
+								? (fieldIndexMap.get(singleField.name) ?? 1)
+								: 0;
+							const multiChoice =
+								singleField?.kind === "choice" &&
+								singleField.multi &&
+								!singleField.standalone;
 
-						return (
-							<section
-								// biome-ignore lint/suspicious/noArrayIndexKey: 表单分节无 id
-								key={si}
-								className={
-									si > 0 && sec.title.length > 0
-										? "flex flex-col gap-2.5 border-border/60 border-t pt-3.5"
-										: "flex flex-col gap-2.5"
-								}
-							>
-								{sec.title.length > 0 &&
-									(singleField ? (
-										<QuestionHeader
-											index={singleIndex}
+							return (
+								<section
+									// biome-ignore lint/suspicious/noArrayIndexKey: 表单分节无 id
+									key={si}
+									className={
+										si > 0 && sec.title.length > 0
+											? "flex flex-col gap-2.5 border-border/60 border-t pt-3.5"
+											: "flex flex-col gap-2.5"
+									}
+								>
+									{sec.title.length > 0 &&
+										(singleField ? (
+											<QuestionHeader
+												index={singleIndex}
+												showIndex={showIndex}
+												label={sec.title}
+												required={singleField.required}
+												multi={multiChoice}
+											/>
+										) : (
+											<h4 className="font-semibold text-sm text-fg leading-snug">
+												<RichContent nodes={sec.title} />
+											</h4>
+										))}
+									{sec.blocks.map((block, bi) => (
+										<FormBlockView
+											// biome-ignore lint/suspicious/noArrayIndexKey: 块无稳定 id
+											key={`${si}-${bi}`}
+											threadId={threadId}
+											block={block}
+											fieldIndexMap={fieldIndexMap}
 											showIndex={showIndex}
-											label={sec.title}
-											required={singleField.required}
-											multi={multiChoice}
+											sectionTitleFieldName={singleField?.name ?? null}
+											values={values}
+											errors={errors}
+											onFieldChange={handleFieldChange}
 										/>
-									) : (
-										<h4 className="font-semibold text-sm text-fg leading-snug">
-											<RichContent nodes={sec.title} />
-										</h4>
 									))}
-								{sec.blocks.map((block, bi) => (
-									<FormBlockView
-										// biome-ignore lint/suspicious/noArrayIndexKey: 块无稳定 id
-										key={`${si}-${bi}`}
-										threadId={threadId}
-										block={block}
-										fieldIndexMap={fieldIndexMap}
-										showIndex={showIndex}
-										sectionTitleFieldName={singleField?.name ?? null}
-										values={values}
-										errors={errors}
-										onFieldChange={handleFieldChange}
-									/>
-								))}
-							</section>
-						);
-					})}
-				</div>
-			</div>
-			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
-				<div className="flex min-w-0 flex-1 items-center gap-2.5 text-faint text-xs">
-					{totalFields > 1 && (
-						<span className="tabular-nums">
-							{t("ui.formProgress", {
-								answered: answeredCount,
-								total: totalFields,
-							})}
-						</span>
+								</section>
+							);
+						})}
+					</div>
+					{message !== undefined && (
+						<p
+							role={exposed ? "alert" : undefined}
+							className={`mt-3 text-xs ${exposed ? "text-err" : "text-muted"}`}
+						>
+							{t(exposed ? "ui.secretPlainPassword" : "ui.secretAnswerNote")}
+						</p>
 					)}
-					<span className="hidden text-2xs sm:inline">
-						{t("ui.submitShortcut", { key: shortcutKey })}
-					</span>
 				</div>
-				{req.declinable ? (
+				<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
+					<div className="flex min-w-0 flex-1 items-center gap-2.5 text-faint text-xs">
+						{totalFields > 1 && (
+							<span className="tabular-nums">
+								{t("ui.formProgress", {
+									answered: answeredCount,
+									total: totalFields,
+								})}
+							</span>
+						)}
+						<span className="hidden text-2xs sm:inline">
+							{t("ui.submitShortcut", { key: shortcutKey })}
+						</span>
+					</div>
+					{req.declinable ? (
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() =>
+								answer({
+									type: "extension_ui_response",
+									id: req.id,
+									cancelled: true,
+								})
+							}
+						>
+							{t("common.cancel")}
+						</Button>
+					) : (
+						<Button
+							size="sm"
+							variant="ghost"
+							title={t("ui.declineAskHint")}
+							onClick={() => void declineAsk(threadId, req.id)}
+						>
+							{t("ui.declineAsk")}
+						</Button>
+					)}
 					<Button
+						type="submit"
 						size="sm"
-						variant="ghost"
-						onClick={() =>
-							answer({
-								type: "extension_ui_response",
-								id: req.id,
-								cancelled: true,
-							})
-						}
+						variant="accent"
+						icon="check"
+						disabled={exposed}
 					>
-						{t("common.cancel")}
+						{t("common.submit")}
 					</Button>
-				) : (
-					<Button
-						size="sm"
-						variant="ghost"
-						title={t("ui.declineAskHint")}
-						onClick={() => void declineAsk(threadId, req.id)}
-					>
-						{t("ui.declineAsk")}
-					</Button>
-				)}
-				<Button type="submit" size="sm" variant="accent" icon="check">
-					{t("common.submit")}
-				</Button>
-			</div>
-		</form>
+				</div>
+			</form>
+		</InsertSecretContext>
 	);
 }

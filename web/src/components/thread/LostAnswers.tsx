@@ -41,13 +41,16 @@ function UndeliveredAnswer({
 	const { t } = useTranslation();
 	const { response, req } = send;
 	const title = draft?.title || (req ? requestHeading(req, t).head : "");
-	const text = draft
-		? answeredText(draft)
-		: "value" in response
-			? response.value
-			: "confirmed" in response
-				? t(response.confirmed ? "common.yes" : "common.no")
-				: "";
+	// 带密钥引用的回答本来就是一条消息：原样再发，里面没有明文（见 `lib/ask-secret.ts`）
+	const text = send.message
+		? send.message
+		: draft
+			? answeredText(draft)
+			: "value" in response
+				? response.value
+				: "confirmed" in response
+					? t(response.confirmed ? "common.yes" : "common.no")
+					: "";
 	const secret = draft?.answers.some((a) => a.secret) ?? false;
 	const done = () => {
 		dropAskDraft(threadId, reqId);
@@ -63,14 +66,16 @@ function UndeliveredAnswer({
 				{ title },
 			)}
 			text={text}
-			masked={draft ? answeredText(draft, { masked: true }) : text}
+			masked={
+				draft && !send.message ? answeredText(draft, { masked: true }) : text
+			}
 			onSend={
-				text && !secret
+				text && (send.message || !secret)
 					? async () => {
 							try {
 								await sendGeneratedPrompt(
 									threadId,
-									t("ui.lostAsMessage", { title, text }),
+									send.message ?? t("ui.lostAsMessage", { title, text }),
 								);
 								done();
 							} catch (e) {

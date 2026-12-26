@@ -53,7 +53,8 @@ import { GateReviewBody } from "./GateReviewCard";
 import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
 
-export type Answer = (response: ExtensionUiResponse) => void;
+/** `message`：回答里带了密钥引用，改作为这条消息发出（`lib/ask-secret.ts`） */
+export type Answer = (response: ExtensionUiResponse, message?: string) => void;
 
 function useCountdown(
 	timeoutMs: number | undefined,
@@ -562,7 +563,10 @@ export function UiRequestCard({
 	queued: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const answer: Answer = (response) => void sendAskAnswer(threadId, response);
+	const answer: Answer = (response, message) =>
+		void (message === undefined
+			? sendAskAnswer(threadId, response)
+			: sendAskAnswer(threadId, response, { message }));
 	const send = useAskSend(threadId, req.id);
 	const sending = send !== undefined && send.error === undefined;
 	const timeout =

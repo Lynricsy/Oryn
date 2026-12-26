@@ -7,6 +7,8 @@
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { describeError } from "../components/ui/primitives";
+import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiResponse } from "../omp/types";
 import {
 	commandKey,
@@ -16,6 +18,7 @@ import {
 } from "../realtime/socket";
 import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 import { getThreadStore } from "./stores";
+import { showToast } from "./toasts";
 
 /** 作答被拒的结论：`resolved` 已由别的作答答掉；`undelivered` 确定没有送达；其余（核对不出结果、断线、提问已结束）无法确认。 */
 export function answerFailure(
@@ -23,6 +26,15 @@ export function answerFailure(
 ): "resolved" | "undelivered" | "unsure" {
 	const code = error instanceof OmpCommandError ? error.code : undefined;
 	if (code === "ui_resolved") return "resolved";
+	// 作为消息发的回答：除了没等到回执，明确报错的都没有交给 agent；同一个键只会重放那次的错误，重试要换新键
+	if (
+		error instanceof OmpCommandError &&
+		error.command !== "extension_ui_response" &&
+		code !== "timeout" &&
+		code !== "send_unconfirmed" &&
+		code !== "disconnected"
+	)
+		return "undelivered";
 	return code === "answer_undelivered" || neverSent(error)
 		? "undelivered"
 		: "unsure";
@@ -35,6 +47,8 @@ export interface AskSend {
 	req?: ExtensionUiRequest;
 	/** 没有 = 还在等服务端确认 */
 	error?: unknown;
+	/** 带密钥引用的回答：不走作答帧，改发这条消息（它会结束提问） */
+	message?: string;
 	/** 主人点的「不回答」（见 {@link declineAsk}） */
 	declined?: boolean;
 	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
@@ -100,14 +114,14 @@ export function declineAsk(threadId: string, reqId: string): Promise<void> {
 			cancelled: true,
 			timedOut: true,
 		},
-		true,
+		{ declined: true },
 	);
 }
 
 export async function sendAskAnswer(
 	threadId: string,
 	response: ExtensionUiResponse,
-	declined?: boolean,
+	{ declined, message }: Pick<AskSend, "declined" | "message"> = {},
 ): Promise<void> {
 	const id = idOf(threadId, response.id);
 	const prev = store.getState()[id];
@@ -130,18 +144,20 @@ export async function sendAskAnswer(
 		store.setState(
 			error === undefined
 				? rest
-				: { ...rest, [id]: { key, response, req, declined, error } },
+				: { ...rest, [id]: { key, response, req, declined, message, error } },
 			true,
 		);
 	};
-	store.setState({ [id]: { key, response, req, declined } });
+	store.setState({ [id]: { key, response, req, declined, message } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
 	try {
-		await realtime.answerUi(threadId, response, key, (cancel) =>
-			store.setState({ [id]: { key, response, req, declined, cancel } }),
-		);
+		if (message === undefined)
+			await realtime.answerUi(threadId, response, key, (cancel) =>
+				store.setState({ [id]: { key, response, req, declined, cancel } }),
+			);
+		else await realtime.answerByMessage(threadId, message, key);
 		if (ended()) return;
 		if (!timedOut) settleAskDraft(threadId, response.id, key);
 	} catch (e) {
@@ -152,14 +168,18 @@ export async function sendAskAnswer(
 			settle(prev?.error);
 			return;
 		}
-		if (answerFailure(e) !== "resolved") {
+		if (e instanceof OmpCommandError && e.code === "send_returned") {
+			// 服务端已把这条消息放到输入框上方，由主人在那里决定；这里不再留一份
+			settleAskDraft(threadId, response.id, key);
+			showToast({ text: describeError(e, i18n.t), tone: "err" });
+		} else if (answerFailure(e) !== "resolved") {
 			// 重试没有发出去：上一次有没有送达仍然不知道
 			const error = unsure && neverSent(e) ? prev.error : e;
 			settle(timedOut ? undefined : error);
 			return;
 		}
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
-		if (!again) markAskSent(threadId, response.id, undefined);
+		else if (!again) markAskSent(threadId, response.id, undefined);
 	}
 	getThreadStore(threadId)
 		.getState()
