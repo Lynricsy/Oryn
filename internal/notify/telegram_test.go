@@ -171,6 +171,8 @@ func TestTelegramNeedsThread(t *testing.T) {
 	}{
 		{"桌面登录", "needDesktop", frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})},
 		{"显式标记", "needDesktop", frame(map[string]any{"method": "select", "source": "desktop_ask", "title": "请操作", "options": []string{"完成", "跳过"}})},
+		{"只有文件名的编辑审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: edit\nFile: a.ts", "options": []string{"完成", "Deny"}})},
+		{"八行短命令的审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8", "options": []string{"完成", "Deny"}})},
 		{"高风险审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash", "options": []string{"完成", "Deny"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

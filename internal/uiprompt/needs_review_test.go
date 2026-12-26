@@ -2,6 +2,7 @@ package uiprompt
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,12 @@ func TestNeedsReview(t *testing.T) {
 		"Allow tool: bash\nCommand: echo […616ch elided…]":                                         true,
 		"Allow tool: bash\nCommand: git push":                                                      false,
 		"Allow tool: bash\nReason: Prompt required by bash pattern: git push *\nCommand: git push": false,
+		"Allow tool: edit\nFile: a.ts":                                                             true,
+		"Allow tool: apply_patch\nFile: a.ts":                                                      true,
+		"Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7":                                           false,
+		"Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8":                                        true,
+		"Allow tool: bash\nCommand: " + strings.Repeat("长", 701):                                   true,
+		"Allow tool: mcp__a_b\nOrigin: MCP server tool\nArguments:\n{\n\"a\": 1\n}":                false,
 		"发布到线上？\nReason: Critical pattern detected\n":                                              false,
 	} {
 		assert.Equal(t, want, NeedsReview(Choice{Text: text}), text)

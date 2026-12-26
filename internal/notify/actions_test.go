@@ -30,6 +30,8 @@ func TestPushPayloadActions(t *testing.T) {
 	approval := "Allow tool: bash\nReason: writes outside cwd\nCommand: rm -rf /tmp/x"
 	risky := "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash"
 	long := "Allow tool: bash\nCommand: " + strings.Repeat("x", 300)
+	edit := "Allow tool: edit\nFile: a.ts"
+	lines := "Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8"
 	type act = map[string]any
 	cases := []struct {
 		name string
@@ -49,6 +51,8 @@ func TestPushPayloadActions(t *testing.T) {
 		{"一个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a"}})}, nil, "摘要"},
 		{"选项过长", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", strings.Repeat("长", 25)}})}, nil, "摘要"},
 		{"命中危险规则的审批：不给按钮", Message{Body: risky, Request: frame(map[string]any{"method": "select", "title": risky, "options": []string{"Approve", "Deny"}})}, nil, risky},
+		{"编辑审批只有文件名：不给按钮", Message{Body: edit, Request: frame(map[string]any{"method": "select", "title": edit, "options": []string{"Approve", "Deny"}})}, nil, edit},
+		{"八行短命令要看全文：不给按钮", Message{Body: lines, Request: frame(map[string]any{"method": "select", "title": lines, "options": []string{"Approve", "Deny"}})}, nil, lines},
 		{"问题会被截断：不给按钮", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, nil, truncate(long, maxPushBody)},
 		{"文字输入", Message{Body: "名字？", Request: frame(map[string]any{"method": "input", "title": "名字？"})}, nil, "名字？"},
 		{"密钥输入", Message{Body: "Token", Request: frame(map[string]any{"method": "input", "title": "Token", "secret": true})}, nil, "Token"},
