@@ -3765,3 +3765,108 @@ section[data-settings-row] {
 ::highlight(find-current) {
 	background-color: color-mix(in oklab, var(--warn) 62%, transparent);
 }
+
+/* 换人查的流程连线：做过的实线，正在走的往前流，没到的虚线，退回的换色 */
+@keyframes review-flow {
+	to {
+		background-position: 12px 0;
+	}
+}
+.seg {
+	height: 2px;
+	border-radius: 2px;
+	background: var(--line-strong);
+}
+.seg-done {
+	background: color-mix(in oklab, var(--text) 30%, transparent);
+}
+.seg-ghost {
+	background: repeating-linear-gradient(
+		90deg,
+		var(--line-strong) 0 4px,
+		transparent 4px 8px
+	);
+}
+.seg-live {
+	background: repeating-linear-gradient(
+		90deg,
+		color-mix(in oklab, var(--text) 58%, transparent) 0 6px,
+		transparent 6px 12px
+	);
+	animation: review-flow 0.8s linear infinite;
+}
+.seg-back {
+	background: repeating-linear-gradient(
+		90deg,
+		var(--caution) 0 5px,
+		transparent 5px 9px
+	);
+}
+.flow-bed {
+	background-image: radial-gradient(
+		color-mix(in oklab, var(--text) 12%, transparent) 0.7px,
+		transparent 0.8px
+	);
+	background-position: 7px 7px;
+	background-size: 14px 14px;
+}
+/* 左侧栏的审查行：交接时有一点光沿引导线走一次，之后静止 */
+.review-line::after {
+	content: "";
+	position: absolute;
+	left: -1.5px;
+	width: 1.5px;
+	height: 10px;
+	border-radius: 2px;
+	background: var(--text);
+	opacity: 0;
+}
+@keyframes review-pass {
+	0% {
+		top: 0;
+		opacity: 0;
+	}
+	25% {
+		opacity: 0.8;
+	}
+	100% {
+		top: calc(100% - 10px);
+		opacity: 0;
+	}
+}
+.review-down::after {
+	animation: review-pass 0.7s var(--ease) both;
+}
+.review-up::after {
+	background: var(--caution);
+	animation: review-pass 0.7s var(--ease) reverse both;
+}
+.review-fold {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition:
+		grid-template-rows 0.22s var(--ease),
+		opacity 0.18s;
+}
+.review-shut {
+	grid-template-rows: 0fr;
+	opacity: 0;
+}
+.review-shut > div {
+	overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+	.seg-live,
+	.review-line::after {
+		animation: none;
+	}
+	.review-fold {
+		transition: none;
+	}
+}
+:root[data-motion="reduce"] :is(.seg-live, .review-line::after) {
+	animation: none;
+}
+:root[data-motion="reduce"] .review-fold {
+	transition: none;
+}
