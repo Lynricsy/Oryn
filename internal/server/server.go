@@ -28,6 +28,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/sample"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/boxes"
@@ -41,6 +42,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/coordhost"
 	"github.com/Lynricsy/Oryn/internal/desktop"
 	"github.com/Lynricsy/Oryn/internal/diskwatch"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/favicon"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/geoip"
@@ -359,10 +361,11 @@ func (s *Server) init(ctx context.Context) error {
 		s.Orbs.SetProviderHandler(s.ProviderLogins.Handler)
 		s.ProviderLogins.Restore()
 	}
+	s.Orbs.SetBuiltinBilling(s.builtinBilling)
 	// 线程服务须在 orb 服务接受 link / 发出事件之前构造：它在构造时注册 entries.* / agent.* 处理器
 	s.Threads = threads.New(threads.Config{
 		DataDir: cfg.DataDir, WakeOnFocus: live.Idle.WakeOnFocus, PortalURLTemplate: threadPortalTemplate, Memory: lazyMemory{s},
-		Projects: s.ProjectHomes,
+		Projects: s.ProjectHomes, Billing: s.Orbs.ModelBilling,
 		BoxThreadsChanged: func() {
 			if s.Boxes != nil {
 				s.Boxes.Touch()
@@ -951,6 +954,12 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("统计事实行回填失败", "err", err)
 		}
 	}()
+	// 升级前的线程在后台补上模型 role（可中断，下次启动从游标续作；补完后不再运行）
+	go func() {
+		if err := s.Threads.BackfillModelRoles(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("旧线程的模型 role 回填失败", "err", err)
+		}
+	}()
 	// 对话内容索引版本不符时在后台回填（可中断，下次启动从游标续作）；期间新条目照常由触发器入索引
 	go func() {
 		if err := search.Backfill(runCtx, s.Store); err != nil && runCtx.Err() == nil {
@@ -1132,6 +1141,17 @@ func (s *Server) Close() {
 		s.closers[i]()
 	}
 	s.closers = nil
+}
+
+// builtinBilling 是内置网关 key 此刻的计费方式。
+func (s *Server) builtinBilling(key string) billing.Mode {
+	switch {
+	case key == egress.BuiltinAntigravity:
+		return s.Antigravity.Billing()
+	case s.ProviderLogins != nil:
+		return s.ProviderLogins.Billing(key)
+	}
+	return billing.Unknown
 }
 
 // modelBuiltins 汇总控制面已启用的网关，不含实际凭据。

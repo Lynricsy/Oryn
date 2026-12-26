@@ -95,6 +95,7 @@ func (s *Service) accounts(ctx context.Context, rt *runtime) (apigen.ProviderLog
 		}
 	}
 	s.publish(active)
+	s.plansFor(list)
 	return list, nil
 }
 

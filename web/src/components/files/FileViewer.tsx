@@ -250,6 +250,7 @@ export function FileViewer({
 	readOnly = false,
 	relativeTo,
 	fitContent = false,
+	extraTab,
 	jumpTo,
 }: {
 	source: FileSource;
@@ -271,6 +272,13 @@ export function FileViewer({
 	 * 网页等需要定高的视图放进 70dvh 的盒子。缺省 false：填满父元素给的高度，内部滚动。
 	 */
 	fitContent?: boolean;
+	/** 「预览 / 源码」旁边多出的一个标签（仓库文件页的「历史」）；`active` 时正文换成 `body` */
+	extraTab?: {
+		label: string;
+		active: boolean;
+		onSelect(active: boolean): void;
+		body: ReactNode;
+	};
 }): ReactNode {
 	const { t } = useTranslation();
 	const rootEl = useRef<HTMLDivElement | null>(null);
@@ -503,6 +511,42 @@ export function FileViewer({
 			node
 		);
 
+	const pickView = (source: boolean) => () => {
+		setViewChoice({ key, source, jump: jumpTo?.n });
+		extraTab?.onSelect(false);
+	};
+	const onFile = !extraTab?.active;
+	// 只有一种看法的文件只在有 extraTab 时才列出它，用来从 extraTab 切回来
+	const views = [
+		...(text && !text.render
+			? []
+			: [
+					{
+						label: t("files.viewer.preview"),
+						on: onFile && !(text && showSource),
+						pick: pickView(false),
+					},
+				]),
+		...(text
+			? [
+					{
+						label: t("files.viewer.source"),
+						on: onFile && (!text.render || showSource),
+						pick: pickView(true),
+					},
+				]
+			: []),
+		...(extraTab
+			? [
+					{
+						label: extraTab.label,
+						on: extraTab.active,
+						pick: () => extraTab.onSelect(true),
+					},
+				]
+			: []),
+	];
+
 	// 预览或源码要显示的文本；整份文件还没读到时为 null
 	let previewText: string | null = null;
 	let previewError: unknown = null;
@@ -583,7 +627,8 @@ export function FileViewer({
 					className="flex min-w-0 flex-1 items-center font-mono text-xs"
 					title={path}
 				>
-					{dirPart && (
+					{/* fitContent 的页面自己有路径导航，这里只写文件名 */}
+					{dirPart && !fitContent && (
 						<span className="min-w-0 truncate text-faint">{dirPart}</span>
 					)}
 					<span className="min-w-0 max-w-full shrink-0 truncate font-medium text-fg">
@@ -609,28 +654,19 @@ export function FileViewer({
 						<Badge>{formatBytes(entry.size)}</Badge>
 					</span>
 				)}
-				{text?.render && (
+				{(text?.render || extraTab) && (
 					<div className="flex shrink-0 items-center gap-0.5">
-						<button
-							type="button"
-							aria-pressed={!showSource}
-							className={`${tabClass(!showSource)} ${!showSource ? "bg-hover" : ""}`}
-							onClick={() =>
-								setViewChoice({ key, source: false, jump: jumpTo?.n })
-							}
-						>
-							{t("files.viewer.preview")}
-						</button>
-						<button
-							type="button"
-							aria-pressed={showSource}
-							className={`${tabClass(showSource)} ${showSource ? "bg-hover" : ""}`}
-							onClick={() =>
-								setViewChoice({ key, source: true, jump: jumpTo?.n })
-							}
-						>
-							{t("files.viewer.source")}
-						</button>
+						{views.map((v) => (
+							<button
+								key={v.label}
+								type="button"
+								aria-pressed={v.on}
+								className={`${tabClass(v.on)} ${v.on ? "bg-hover" : ""}`}
+								onClick={v.pick}
+							>
+								{v.label}
+							</button>
+						))}
 					</div>
 				)}
 				{draft && !readOnly && (
@@ -680,7 +716,9 @@ export function FileViewer({
 				</div>
 			) : null}
 			<div className={fitContent ? "" : "min-h-0 flex-1 overflow-hidden"}>
-				{loadError ? (
+				{extraTab?.active ? (
+					extraTab.body
+				) : loadError ? (
 					<div className="p-3">
 						<LoadError
 							query={{
