@@ -658,7 +658,7 @@ export function sshHostFileSource(hostId: string): FileSource {
 type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
 /** 仓库条目 → 文件浏览器条目：子模块按 `other` 显示；mtime 取最后提交时间（未知为 0）；etag 是对象 sha。 */
-function repoFileEntry(e: RepoTreeEntry): FileEntry {
+export function repoFileEntry(e: RepoTreeEntry): FileEntry {
 	return {
 		path: e.path,
 		name: e.name,
