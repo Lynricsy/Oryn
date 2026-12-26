@@ -83,8 +83,9 @@ describe("QueueBar：引导与排队消息展示", () => {
 		});
 
 		/** 仿 Core 的排队区：删除、排到末尾、移动。 */
-		function queue(followUp: Item[], fail = false) {
+		function queue(followUp: Item[], fail?: string) {
 			let list = followUp;
+			let seq = 0;
 			const sent: Record<string, unknown>[] = [];
 			const cmd = vi.spyOn(realtime, "cmd").mockImplementation((async (
 				_id: string,
@@ -96,10 +97,14 @@ describe("QueueBar：引导与排队消息展示", () => {
 						list = list.filter((i) => i.id !== frame.queueId);
 						return { removed: true };
 					case "follow_up":
-						if (fail) throw new OmpCommandError("follow_up", "failed", "boom");
+						if (fail) throw new OmpCommandError("follow_up", fail, "boom");
 						list = [
 							...list,
-							item("new", `${frame.message}${block}`, { images: frame.images }),
+							item(
+								`new${++seq}`,
+								`${frame.message}${frame.orynAttachments ? block : ""}`,
+								{ images: frame.images },
+							),
 						];
 						return undefined;
 					case "queue_move": {
@@ -117,7 +122,14 @@ describe("QueueBar：引导与排队消息展示", () => {
 				.getState()
 				.patchLocal({ queueItems: { steering: [], followUp } });
 			render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
-			return { sent, texts: () => list.map((i) => i.text), cmd };
+			return {
+				sent,
+				texts: () => list.map((i) => i.text),
+				push: (i: Item) => {
+					list = [...list, i];
+				},
+				cmd,
+			};
 		}
 		const removeNth = (n: number) =>
 			act(async () => {
@@ -125,9 +137,9 @@ describe("QueueBar：引导与排队消息展示", () => {
 					screen.getAllByRole("button", { name: "删除" })[n] as HTMLElement,
 				);
 			});
-		const undo = () =>
+		const undo = (n = -1) =>
 			act(async () => {
-				toastsStore.getState().toasts.at(-1)?.action?.run();
+				toastsStore.getState().toasts.at(n)?.action?.run();
 				await new Promise((r) => setTimeout(r, 0));
 			});
 
@@ -152,8 +164,47 @@ describe("QueueBar：引导与排队消息展示", () => {
 			q.cmd.mockRestore();
 		});
 
+		it("带着写作块改稿的消息：改稿跟着重新排队", async () => {
+			const edited =
+				'改好了\n\n<oryn-draft-edits>\nThe user edited\n<draft type="email">新正文</draft>\n</oryn-draft-edits>';
+			const q = queue([item("f1", `${edited}${block}`)]);
+			await removeNth(0);
+			await undo();
+			expect(q.texts()).toEqual([`${edited}${block}`]);
+			q.cmd.mockRestore();
+		});
+
+		it("连删两条再逐条撤销：都回到原来的位置", async () => {
+			const q = queue([item("f1", "甲"), item("f2", "乙"), item("f3", "丙")]);
+			await removeNth(1);
+			await removeNth(0);
+			expect(q.texts()).toEqual(["丙"]);
+			await undo(1);
+			await undo(0);
+			expect(q.texts()).toEqual(["甲", "乙", "丙"]);
+			q.cmd.mockRestore();
+		});
+
+		it("撤销途中别的消息先排进来：只挪撤销的那条", async () => {
+			const q = queue([item("f1", "甲"), item("f2", "乙")]);
+			await removeNth(0);
+			q.push(item("f9", "丁"));
+			await undo();
+			expect(q.texts()).toEqual(["甲", "乙", "丁"]);
+			q.cmd.mockRestore();
+		});
+
+		it("控制面已把内容放在输入框上方：不再往输入框放一份", async () => {
+			const q = queue([item("f1", "跑测试乙")], "send_returned");
+			const before = getComposerDraft(TID).insert;
+			await removeNth(0);
+			await undo();
+			expect(getComposerDraft(TID).insert).toBe(before);
+			q.cmd.mockRestore();
+		});
+
 		it("没能重新排队：文字放回输入框，不丢", async () => {
-			const q = queue([item("f1", "跑测试")], true);
+			const q = queue([item("f1", "跑测试")], "failed");
 			await removeNth(0);
 			await undo();
 			expect(getComposerDraft(TID).insert?.text).toBe("跑测试");

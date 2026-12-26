@@ -31,7 +31,7 @@ import type {
 	RpcGetQueueResult,
 	RpcQueuedMessage,
 } from "../../omp/types";
-import { neverSent, realtime } from "../../realtime/socket";
+import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
 import { isThreadBusy, promptFrame } from "../../state/actions";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import {
@@ -55,6 +55,7 @@ import type {
 	QueueLane,
 } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
+import { isReturning } from "../../state/waiting";
 import { useOrynSender } from "../transcript/oryn-sender";
 import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
@@ -71,11 +72,7 @@ import {
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 import { QueueCard, QueueSection } from "./QueueCard";
-import {
-	addRestoredAttachments,
-	draftFromLeafSwitch,
-	splitRestoredDrafts,
-} from "./rewind";
+import { addRestoredAttachments, splitRestoredDrafts } from "./rewind";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -150,9 +147,30 @@ async function removeQueued(
 	});
 }
 
+/** 撤销后重新排队的消息换了 id：`<线程>:<旧 id>` → 新 id。连删几条再逐条撤销时，靠它认出已经回来的那几条。 */
+const requeued = new Map<string, string>();
+
+function currentQueueId(threadId: string, id: string): string {
+	let cur = id;
+	for (;;) {
+		const next = requeued.get(`${threadId}:${cur}`);
+		if (!next) return cur;
+		cur = next;
+	}
+}
+
+/** 同一条排队消息的内容标识：正文加附件 id。 */
+function queueContent(item: RpcQueuedMessage): string {
+	const { text, attachments } = parseAttachmentBlock(item.text);
+	return JSON.stringify([
+		text.trim(),
+		attachments.map((a) => a.fileId ?? a.id),
+	]);
+}
+
 /**
- * 撤销删除：按原样重新排队（正文、内联图片、附件 id），再挪回原来排在它前面的那几条（`ahead`）之后。那一轮已经结束时照
- * 平常发送；没发成时放回输入框，不丢内容。
+ * 撤销删除：按原样重新排队（正文、写作块改稿、内联图片、附件 id），再挪回原来排在它前面的那几条（`ahead`）之后。那一轮
+ * 已经结束时照平常发送；没发成时放回输入框，不丢内容。
  */
 async function requeue(
 	threadId: string,
@@ -160,8 +178,8 @@ async function requeue(
 	lane: QueueLane,
 	ahead: readonly string[],
 ) {
-	const { attachments } = parseAttachmentBlock(item.text);
-	const { text } = draftFromLeafSwitch({ editorText: item.text }, []);
+	// 改稿块留在正文里：控制面在首次发送时已把改稿记为交给 agent，不会再附一次
+	const { text, attachments } = parseAttachmentBlock(item.text);
 	const state = getThreadStore(threadId).getState();
 	const known = new Set(state.queueItems?.[lane].map((i) => i.id));
 	const busy = isThreadBusy(state);
@@ -177,7 +195,11 @@ async function requeue(
 			),
 		);
 	} catch (e) {
-		showToast({ tone: "err", text: describeError(e, i18n.t) });
+		const returned = e instanceof OmpCommandError && e.code === "send_returned";
+		if (!returned || !isReturning(threadId))
+			showToast({ tone: "err", text: describeError(e, i18n.t) });
+		// 控制面已把这条放在输入框上方，不再放一份
+		if (returned) return;
 		const { texts, items } = await splitRestoredDrafts(threadId, [
 			{ editorText: item.text, editorImages: item.images },
 		]);
@@ -187,12 +209,20 @@ async function requeue(
 	}
 	if (!busy) return;
 	const list = (await refreshQueue(threadId).catch(() => null))?.[lane] ?? [];
-	const at = list.findIndex((i) => !known.has(i.id));
-	const to = list.filter((i) => ahead.includes(i.id)).length;
+	// 等待期间别的消息也可能刚排进来：按内容认出这一条，认不出就不挪
+	const content = queueContent(item);
+	const at = list.findLastIndex(
+		(i) => !known.has(i.id) && queueContent(i) === content,
+	);
+	const back = list[at];
+	if (!back) return;
+	requeued.set(`${threadId}:${item.id}`, back.id);
+	const before = new Set(ahead.map((id) => currentQueueId(threadId, id)));
+	const to = list.filter((i) => before.has(i.id)).length;
 	if (at > to)
 		await run(threadId, {
 			type: "queue_move",
-			queueId: list[at]?.id ?? "",
+			queueId: back.id,
 			toIndex: to,
 			toLane: lane,
 		});
