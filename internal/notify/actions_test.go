@@ -246,6 +246,7 @@ func TestQuickAnswerAPI(t *testing.T) {
 	f.inputNotification(id, "r2", frame(map[string]any{"method": "confirm", "title": "Overwrite?", "message": "a.md exists"}))
 	f.inputNotification(id, "r3", frame(map[string]any{"method": "input", "title": "名字？"}))
 	r4 := f.inputNotification(id, "r4", uiFrame("r4"))
+	f.inputNotification(id, "r5", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf /", "options": []string{"Approve", "Deny"}}))
 	require.Empty(t, f.out.Resolved())
 	f.s.InputResolved(id, "r4")
 	f.flush()
@@ -257,9 +258,11 @@ func TestQuickAnswerAPI(t *testing.T) {
 	for _, n := range list.Notifications {
 		got[n.Body] = n.QuickAnswer
 	}
-	require.Len(t, got, 4)
+	require.Len(t, got, 5)
 	for body, q := range got {
 		switch {
+		case strings.Contains(body, "Critical pattern"):
+			assert.Nil(t, q, "高风险要打开对话处理")
 		case strings.HasPrefix(body, "Allow tool"):
 			require.NotNil(t, q)
 			assert.Equal(t, long, q.Question)
