@@ -84,7 +84,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
-import { AskKeyHint } from "./AskBody";
+import { AskTypedNote, ButtonKey } from "./AskBody";
 import { AskSecretPanel } from "./AskSecretPanel";
 
 type Answer = (response: ExtensionUiResponse, message?: string) => void;
@@ -1141,7 +1141,7 @@ export function AskFormBody({
 	};
 
 	// 键盘作答（`state/ask-keys.ts`）：一次管一题。焦点进到哪一题就是哪一题，回车换到下一题；都过了一遍之后停在
-	// 「再按回车提交」，再按一次才提交。只有一题时回车直接提交
+	// 再按一次回车才提交。只有一题时回车直接提交
 	const [at, setAt] = useState(0);
 	const current = doc.fields[at];
 	const digitField =
@@ -1494,17 +1494,7 @@ export function AskFormBody({
 									})}
 								</span>
 							)}
-							<AskKeyHint typed={typed}>
-								{digitField
-									? t(
-											totalFields > 1
-												? "ui.askSteps.hint"
-												: "ui.askKeys.submit",
-										)
-									: at > 0 && !current
-										? t("ui.askKeys.review")
-										: t("ui.submitShortcut", { key: shortcutKey })}
-							</AskKeyHint>
+							<AskTypedNote typed={typed} />
 						</div>
 						{req.declinable ? (
 							<Button
@@ -1538,6 +1528,12 @@ export function AskFormBody({
 							disabled={exposed}
 						>
 							{t("common.submit")}
+							<ButtonKey>
+								{/* 还要接着答下一题时，回车不是提交 */}
+								{(totalFields === 1 ? digitField : at > 0 && !current)
+									? "↵"
+									: shortcutKey}
+							</ButtonKey>
 						</Button>
 					</div>
 				</form>

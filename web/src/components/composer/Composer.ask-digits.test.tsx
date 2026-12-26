@@ -147,7 +147,7 @@ it("空输入框里按数字选中、不打字；光标留在输入框，回车�
 	mount({ method: "form", html: SINGLE });
 	expect(input()).toHaveAttribute(
 		"placeholder",
-		i18n.t("composer.placeholderAskDigits"),
+		i18n.t("composer.placeholderAsk"),
 	);
 	press("2");
 	expect(option("Postgres")).toBeChecked();
@@ -173,7 +173,7 @@ it("「10 分钟」一个字都不丢，选择也撤回", () => {
 	type("10 分钟");
 	expect(input()).toHaveValue("10 分钟");
 	expect(option("Postgres")).toBeChecked();
-	expect(screen.getByText(i18n.t("ui.askKeys.typed"))).toBeInTheDocument();
+	expect(screen.getByText(i18n.t("ui.askTyped"))).toBeInTheDocument();
 	press("2");
 	expect(input()).toHaveValue("10 分钟2");
 });
@@ -266,7 +266,10 @@ it("多题多选：回车逐题往下，最后再按一次才提交；多选再�
 	later(3000);
 	press("Enter");
 	expect(sent()).toEqual([]);
-	expect(screen.getByText(i18n.t("ui.askKeys.review"))).toBeInTheDocument();
+	// 都答过一遍，提交按钮上标的才换成回车
+	expect(screen.getByRole("button", { name: "提交" })).toHaveTextContent(
+		"提交↵",
+	);
 	press("Enter");
 	expect(sent()).toEqual([
 		expect.objectContaining({ data: { cap: "keep", where: ["side"] } }),
