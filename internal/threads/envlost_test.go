@@ -98,6 +98,99 @@ func TestBothRestartedResumesOnlyOpenTurn(t *testing.T) {
 	}
 }
 
+// 控制面重启时协调对话正回答到一半：它的 agent 随之重启，起来后续跑一次。答完的、由 coord 自己重来的不续跑；已有主人的消息或恢复提示在等
+// 的由它们接着做，别的自动消息不算。
+func TestCoordinatorRestartResumesOpenTurn(t *testing.T) {
+	reply := func(stop string) string {
+		return `{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","stopReason":"` + stop + `","content":[{"type":"text","text":"半句"}],"timestamp":2}}`
+	}
+	auto := func(tag string) func(*fixture, *thread) {
+		return func(f *fixture, th *thread) {
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "通知", Tag: tag}, nil)
+			require.NoError(f.t, err)
+		}
+	}
+	for _, c := range []struct {
+		name, last, tag string
+		waiting         func(*fixture, *thread)
+		resumed         bool
+	}{
+		{name: "强杀，还没开口", resumed: true},
+		{name: "正常退出，回答被中止", last: reply("aborted"), resumed: true},
+		{name: "已经答完", last: reply("stop")},
+		{name: "别的投递开的", tag: "itm_1", resumed: true},
+		{name: "coord 自己重来的", tag: "own_1"},
+		{name: "主人又发了一条", waiting: func(f *fixture, th *thread) { f.sendKeyed(th.id, "owner-key", promptText("接着说"), noReply) }},
+		{name: "恢复提示在等", waiting: auto(RecoveryTagPrefix + "1")},
+		{name: "别的自动消息在等", waiting: auto("itm_2"), resumed: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.coordThread(f.orb("ready"), KindAssistant, StateWorking)
+			lines := []string{msgLine("u1", "", "user", 1)}
+			if c.last != "" {
+				lines = append(lines, c.last)
+			}
+			f.appendLines(th, th.orbID, "s.jsonl", 0, lines...)
+			if c.tag != "" {
+				require.NoError(t, f.st.Q.InsertTaggedInput(f.ctx, db.InsertTaggedInputParams{ThreadID: th.id, Tag: c.tag, Sha: textSha("x"), WrittenAt: 1}))
+			}
+			require.NoError(t, f.st.Q.SetThreadState(f.ctx, db.SetThreadStateParams{State: StateWorking, StateChangedAt: 1, ID: th.id}))
+			f = f.restart()
+			f.s.SetCoordinator(newFakeCoord())
+			th, err := f.s.get(f.ctx, th.id)
+			require.NoError(t, err)
+			f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventState, From: "resuming", To: "ready", Seq: 9})
+			if c.waiting != nil {
+				c.waiting(f, th)
+			}
+			a := fakeAgent(64)
+			f.restartAgent(th, a)
+			want := 0
+			if c.resumed {
+				want = 1
+			}
+			assert.Len(t, sentOf(a, "[Oryn auto-resume"), want)
+		})
+	}
+}
+
+// 工具在跑时只有控制面重启：agent 还是原来那个，开始帧不会再来。补一帧，之后的输出才收得进来；结果入库后收掉。已有结果的不补。
+func TestControlPlaneRestartReopensRunningTool(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateWorking)
+	call := `{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}},{"type":"toolCall","id":"t2","name":"bash","arguments":{"command":"sleep 60"}}],"timestamp":2}}`
+	result := func(entry, parent, id string) string {
+		return `{"type":"message","id":"` + entry + `","parentId":"` + parent + `","message":{"role":"toolResult","toolCallId":"` + id + `","toolName":"bash","content":[{"type":"text","text":"ok"}],"timestamp":3}}`
+	}
+	_, next := f.appendLines(th, th.orbID, "s.jsonl", 0, msgLine("u1", "", "user", 1), call, result("r1", "a1", "t1"))
+	require.NoError(t, f.st.Q.SetThreadState(f.ctx, db.SetThreadStateParams{State: StateWorking, StateChangedAt: 1, ID: th.id}))
+	f = f.restart()
+	th, err := f.s.get(f.ctx, th.id)
+	require.NoError(t, err)
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp})
+	a := fakeAgent(64)
+	attach(th, a, apigen.AgentStatusStarting)
+	f.agentStatus(th, "ready")
+	f.respond(th, frameOf(sent(a), `"get_state"`), true, `{"isStreaming":true,"isSettled":false}`)
+	f.frame(th, `{"type":"tool_execution_update","toolCallId":"t2","toolName":"bash","partialResult":{"content":[{"type":"text","text":"跑着"}]}}`)
+	frames := func() []string {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		var out []string
+		for _, b := range th.live.LiveFrames() {
+			out = append(out, string(b))
+		}
+		return out
+	}
+	got := frames()
+	require.Len(t, got, 2)
+	assert.JSONEq(t, `{"type":"tool_execution_start","toolCallId":"t2","toolName":"bash","args":{"command":"sleep 60"}}`, got[0])
+	assert.Contains(t, got[1], "跑着")
+	f.appendLines(th, th.orbID, "s.jsonl", next, result("r2", "r1", "t2"))
+	assert.Empty(t, frames())
+}
+
 // 环境被强行停掉或删掉、没有 exited：结算恰好一次，线程不再显示运行中，迟到的 exited 不再结算。
 func TestOrbGoneSettlesOnce(t *testing.T) {
 	for _, state := range []string{orbStateStopped, orbStateDeleted} {

@@ -2,10 +2,13 @@ package threads
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -124,7 +127,8 @@ func (s *Service) onAgentCrashedLocked(t *thread, p apigen.LinkCtlAgentStatusPar
 	}
 	stderr := derefStr(p.StderrTail)
 	left := p.RestartsLeft != nil && *p.RestartsLeft > 0
-	if autoResume && left && t.kind == KindWork && !t.crashResumed {
+	// 协调对话只接着做被控制面重启打断的一轮：它的 agent 随控制面一起重启
+	if autoResume && left && (t.kind == KindWork || !t.procReady) && !t.crashResumed {
 		return crashErrorReason, &crashResume{exitCode: exitCode, stderr: stderr, tags: takeTurnTagsLocked(t), source: interruptedSourceLocked(t)}
 	}
 	s.settleCrashTagsLocked(t, takeTurnTagsLocked(t))
@@ -133,15 +137,55 @@ func (s *Service) onAgentCrashedLocked(t *thread, p apigen.LinkCtlAgentStatusPar
 }
 
 // turnCutLocked 在新进程从头启动时报告有没有一轮被环境突然没了打断（旧进程没报 exited）。控制面自己也重启过时只剩库里的状态，
-// 而 working 也可能只是带附件的消息在等环境，再以转录核对。只管工作线程：协调对话随控制面重启，另有恢复。调用方持有 t.mu。
+// 而 working 也可能只是带附件的消息在等环境，再以转录核对。协调对话的 agent 随控制面一起重启，只有这一种；研究员对话由研究运行自己收尾。
+// 调用方持有 t.mu。
 func (s *Service) turnCutLocked(ctx context.Context, t *thread) bool {
-	if t.kind != KindWork {
+	if t.procReady {
+		return t.kind == KindWork && t.live.working && t.began
+	}
+	if !t.wasBusy {
 		return false
 	}
-	if t.procReady {
-		return t.live.working && t.began
+	if t.kind == KindWork {
+		return s.turnOpen(ctx, t.id)
 	}
-	return t.wasBusy && s.turnOpen(ctx, t.id)
+	if t.research != "" || t.hidden {
+		return false
+	}
+	in, cut := s.cutTurn(ctx, t.id)
+	return cut && (s.coord == nil || s.coord.ResumesTurn(in.Tag))
+}
+
+// CutTurn 报告一条协调对话在控制面重启时有没有一轮做到一半，以及开启它的投递（没有标签的为零值）。
+func (s *Service) CutTurn(ctx context.Context, threadID string) (in db.TaggedInput, cut bool) {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return in, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.procReady || !t.wasBusy {
+		return in, false
+	}
+	return s.cutTurn(ctx, threadID)
+}
+
+func (s *Service) cutTurn(ctx context.Context, threadID string) (in db.TaggedInput, cut bool) {
+	open, input := s.lastTurn(ctx, threadID, true)
+	if !open {
+		return in, false
+	}
+	for _, sha := range input {
+		in, err := s.st.Q.GetTaggedInputBySha(ctx, db.GetTaggedInputByShaParams{ThreadID: threadID, Sha: sha})
+		if err == nil {
+			return in, true
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("threads: 查被打断的一轮由哪次投递开启失败", "thread", threadID, "err", err)
+			return db.TaggedInput{}, false
+		}
+	}
+	return db.TaggedInput{}, true
 }
 
 // procReplacedLocked 在新进程起来时（starting，或它的 agent 流先到）结算没报过 exited 的旧进程：orbd 硬重启时 SIGKILL 不经监督器，
@@ -164,32 +208,59 @@ func (s *Service) procReplacedLocked(ctx context.Context, t *thread) {
 // turnOpen 报告活动分支上的最后一轮在转录里有没有结束：最后一条消息不是结束回合的 assistant 消息（stopReason 为 toolUse 或空的不算；
 // stopDetails 为 pause_turn 的只是进度说明，Core 会接着请求模型）。
 func (s *Service) turnOpen(ctx context.Context, threadID string) bool {
-	rq := s.st.Reader()
-	row, err := rq.GetThread(ctx, threadID)
-	if err != nil {
+	open, _ := s.lastTurn(ctx, threadID, false)
+	return open
+}
+
+// lastTurn 同 turnOpen。coord 为真时（协调对话）另返回最后一条 user 消息正文的摘要，且中止的回答也算没结束：Core 随控制面正常退出时
+// 会先中止在跑的回答再写进会话。
+func (s *Service) lastTurn(ctx context.Context, threadID string, coord bool) (open bool, input []string) {
+	fail := func(err error) (bool, []string) {
 		slog.Warn("threads: 核对最后一轮是否结束失败", "thread", threadID, "err", err)
-		return false
+		return false, nil
+	}
+	rq := s.st.Reader()
+	seqs, err := s.branchMessages(ctx, threadID)
+	if err != nil {
+		return fail(err)
+	}
+	for i := len(seqs) - 1; i >= 0; i-- {
+		e, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs[i : i+1]})
+		if err != nil || len(e) == 0 {
+			return fail(err)
+		}
+		if i == len(seqs)-1 {
+			var p struct {
+				Message assistantHead `json:"message"`
+			}
+			if err := json.Unmarshal(e[0].Payload, &p); err != nil {
+				return fail(err)
+			}
+			m := p.Message
+			open = m.Role != "assistant" || m.StopReason == "" || m.StopReason == "toolUse" || m.StopDetails.Type == "pause_turn" ||
+				coord && m.StopReason == "aborted"
+			if !open || !coord {
+				return open, nil
+			}
+		}
+		if input = userTextShas(e[0].Payload); input != nil {
+			break
+		}
+	}
+	return open, input
+}
+
+// branchMessages 是活动分支上全部消息条目的 seq，按先后排列。
+func (s *Service) branchMessages(ctx context.Context, threadID string) ([]int64, error) {
+	row, err := s.st.Reader().GetThread(ctx, threadID)
+	if err != nil {
+		return nil, err
 	}
 	links, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
 	if err != nil {
-		slog.Warn("threads: 核对最后一轮是否结束失败", "thread", threadID, "err", err)
-		return false
+		return nil, err
 	}
-	seqs := transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
-	if len(seqs) == 0 {
-		return false
-	}
-	last, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs[len(seqs)-1:]})
-	if err != nil || len(last) == 0 {
-		return false
-	}
-	var p struct {
-		Message assistantHead `json:"message"`
-	}
-	if json.Unmarshal(last[0].Payload, &p) != nil {
-		return false
-	}
-	return p.Message.Role != "assistant" || p.Message.StopReason == "" || p.Message.StopReason == "toolUse" || p.Message.StopDetails.Type == "pause_turn"
+	return transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" }), nil
 }
 
 // endLostProcLocked 在 orb 停机、失败或删除后补上没报来的退出：机器被强行停掉时 orbd 来不及报 exited。已报过的没有东西可结算。
@@ -205,6 +276,9 @@ func (s *Service) endLostProcLocked(t *thread, orbState string) {
 	}
 	if !t.procReady && !t.unsynced && t.crashResume == nil {
 		return
+	}
+	if t.kind != KindWork && !t.procReady && t.wasBusy {
+		return // 协调宿主随控制面一起停过：被打断的一轮等它重新起来再接着做（turnCutLocked）
 	}
 	s.setAgentStatusLocked(t, apigen.AgentStatusExited)
 	s.endProcLocked(t, "agent_exited")
@@ -238,6 +312,52 @@ func (s *Service) resumeCrashLocked(t *thread, ownerFirst bool) {
 	if err := s.enqueueLocked(t, frame, p); err != nil {
 		s.failTagged(t.id, p, crashErrorReason)
 		s.markCrashedLocked(t, r.exitCode, r.stderr)
+	}
+}
+
+// resumeCoveredLocked 报告排着的消息是不是已经会让 agent 接着做，不必再续跑。协调对话常有别的自动消息在等，那些不算，否则被打断的
+// 一轮就停在半路。调用方持有 t.mu。
+func (t *thread) resumeCoveredLocked() bool {
+	if t.kind == KindWork {
+		return queuedMessage(t.queue) || len(t.msgOrder) > 0
+	}
+	covers := func(p *pendingCmd) bool {
+		return p != nil && messageCommands[p.cmdType] && (p.origin == originUser || p.ownerReply || strings.HasPrefix(p.tag, RecoveryTagPrefix))
+	}
+	return slices.ContainsFunc(t.queue, func(f []byte) bool {
+		_, id, ok := frameHeader(f)
+		return ok && covers(t.pending[id])
+	}) || slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool { return sl.p == nil || covers(sl.p) })
+}
+
+// reopenToolsLocked 在控制面重启后重新连上还在跑的 agent 时，给会话里还没有结果的工具调用补一帧开始：真正的开始帧随旧进程丢了，
+// 没有它页面和 Live 都不收之后的输出。不带时刻，页面就不显示时长；结果入库时照常收掉。调用方持有 t.mu。
+func (s *Service) reopenToolsLocked(t *thread) {
+	seqs, err := s.branchMessages(s.ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取在跑的工具调用失败", "thread", t.id, "err", err)
+		return
+	}
+	done := map[string]bool{}
+	for _, seq := range slices.Backward(seqs) {
+		e, err := s.st.Reader().ListEntriesBySeqs(s.ctx, db.ListEntriesBySeqsParams{ThreadID: t.id, Seqs: []int64{seq}})
+		if err != nil || len(e) == 0 {
+			return
+		}
+		m, ok := transcript.ParseMessage(transcript.Entry{Type: e[0].Type, Payload: e[0].Payload})
+		if ok && m.Role == "toolResult" {
+			done[m.ToolCallID] = true
+			continue
+		}
+		for _, c := range m.ToolCalls {
+			if done[c.ID] || t.live.tools[c.ID] != nil {
+				continue
+			}
+			frame, _ := json.Marshal(map[string]any{"type": "tool_execution_start", "toolCallId": c.ID, "toolName": c.Name, "args": c.Args})
+			t.live.applyFrame(frame, decodeLiveFrame(frame))
+			s.out().Frame(t.id, frame)
+		}
+		return
 	}
 }
 

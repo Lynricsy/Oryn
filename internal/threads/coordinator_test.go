@@ -164,6 +164,8 @@ type fakeCoord struct {
 
 func (*fakeCoord) MayResume(context.Context, string, string, string) bool { return true }
 
+func (*fakeCoord) ResumesTurn(tag string) bool { return !strings.HasPrefix(tag, "own_") }
+
 type uiAnswer struct {
 	threadID, id string
 	frame        json.RawMessage

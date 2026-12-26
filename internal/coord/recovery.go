@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // 下次重启再提示（至少一次）。
 
 // recoveryTagPrefix 是恢复提示的投递标签前缀。
-const recoveryTagPrefix = "rcv_"
+const recoveryTagPrefix = threads.RecoveryTagPrefix
 
 const recoverySummaryMax = 160 // 每项参数摘要在提示里的字符上限
 
@@ -166,4 +167,38 @@ func (s *Service) recoveryText(ctx context.Context, threadID string, rows []db.H
 	}
 	b.WriteString("\nTell the owner only what affects them.")
 	return b.String()
+}
+
+// ResumesTurn 实现 threads.Coordinator：受限的一段要换成受限的 agent（requeueCutInbox），房间回合按失败处理后重派（resumeRooms）。
+func (s *Service) ResumesTurn(tag string) bool {
+	return !strings.HasPrefix(tag, inboxTagPrefix) && !strings.HasPrefix(tag, roomTagPrefix)
+}
+
+// requeueCutInbox 在启动时把被重启打断的受限一段读到的收件放回待投，由受限的 agent 从头做一遍；已经告诉过主人的不重来。
+func (s *Service) requeueCutInbox(ctx context.Context) {
+	mains, err := s.st.Q.ListMainThreads(ctx)
+	if err != nil {
+		slog.Warn("coord: 列出主线失败，被打断的受限一段不重来", "err", err)
+		return
+	}
+	for _, main := range mains {
+		botID := mainBotID(main)
+		in, cut := s.th.CutTurn(ctx, main.ID)
+		if !cut || !strings.HasPrefix(in.Tag, inboxTagPrefix) {
+			continue
+		}
+		done, err := s.st.Q.ListHostToolIntentNamesSince(ctx, db.ListHostToolIntentNamesSinceParams{ThreadID: main.ID, Since: in.WrittenAt})
+		if err != nil || slices.Contains(done, ToolTellOwner) {
+			continue
+		}
+		n, err := s.st.Q.RequeueRestrictedInbox(ctx, db.RequeueRestrictedInboxParams{Since: &in.WrittenAt, BotID: botID})
+		if err != nil {
+			slog.Warn("coord: 放回被重启打断的受限收件失败", "bot", botID, "err", err)
+			continue
+		}
+		if n > 0 {
+			slog.Info("coord: 受限的一段被重启打断，重新投递", "bot", botID, "rows", n)
+			s.armInbox(botID)
+		}
+	}
 }

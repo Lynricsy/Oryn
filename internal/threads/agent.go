@@ -1065,7 +1065,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	// M13 6.3：先补发挂起的 reload_plugins（例如冻结期间改了配置），再下发待同步的模型/档位与排队命令
 	s.reloadPluginsLocked(t)
 	s.flushModelSyncLocked(t)
-	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
+	ownerFirst := t.resumeCoveredLocked()
 	q := t.queue
 	t.queue = nil
 	t.rewriting = true
@@ -2132,6 +2132,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 				}
 			}
 			t.unsynced = false
+			if rs.IsStreaming != nil && *rs.IsStreaming {
+				s.reopenToolsLocked(t)
+			}
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发
 			defer s.reloadPluginsLocked(t)
 			if rs.IsStreaming != nil && !*rs.IsStreaming && rs.IsSettled != nil && *rs.IsSettled {
