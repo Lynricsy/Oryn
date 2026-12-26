@@ -140,6 +140,7 @@ beforeEach(() => {
 	);
 	seq = 0;
 	getThreadStore(T).setState({
+		thread: undefined,
 		orb: {
 			id: ORB,
 			state: "ready",
@@ -239,6 +240,47 @@ it("一起撤几轮：只看真改动了这个文件的轮次有没有编辑记�
 	expect(await box("edited.ts")).not.toBeChecked();
 });
 
+it("同一次编辑里关联仓库的同名文件改成了、主仓库的没改成：主仓库那个不算 agent 编辑过", async () => {
+	mixed = true;
+	const linked = "/home/user/workspace/linked/core/edited.ts";
+	act(() =>
+		getThreadStore(T).setState((s) => ({
+			thread: { id: T, cwd: ROOT } as unknown as Thread,
+			entries: s.entries.map((e) =>
+				e.entryId === "a2"
+					? message("a2", "u2", {
+							role: "assistant",
+							content: [
+								{
+									type: "toolCall",
+									id: "c1",
+									name: "apply_patch",
+									arguments: {
+										input: `*** Begin Patch\n*** Update File: edited.ts\n*** Update File: ${linked}\n*** End Patch`,
+									},
+								},
+							],
+						})
+					: e.entryId === "r2"
+						? message("r2", "a2", {
+								role: "toolResult",
+								toolCallId: "c1",
+								content: text("ok"),
+								details: {
+									perFileResults: [
+										{ path: `${ROOT}/edited.ts`, isError: true },
+										{ path: linked, diff: "-1|a\n+1|x" },
+									],
+								},
+							})
+						: e,
+			),
+		})),
+	);
+	open();
+	expect(await box("edited.ts")).not.toBeChecked();
+});
+
 it("几个路径绑成一项时全部写出来", async () => {
 	const swap = item("a/one");
 	swap.file = {
@@ -264,8 +306,10 @@ it("过期之后重取失败：不拿旧清单继续", async () => {
 });
 
 it("写入期间不能改勾选、不能取消", async () => {
-	const { promise, resolve } = Promise.withResolvers<void>();
-	hold = promise;
+	let resolve = () => {};
+	hold = new Promise((r) => {
+		resolve = r;
+	});
 	open();
 	fireEvent.click(await submit(2));
 	expect(await box("edited.ts")).toBeDisabled();

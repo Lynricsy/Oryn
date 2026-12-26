@@ -180,13 +180,11 @@ export function recordedRun(
 	return collectRunChanges(calls, facts, cwd);
 }
 
-/**
- * 各次工具调用与它们的结果。`raw`：路径照结果里写的给，不换成参数里的写法（那是给人看的，几个仓库有同名文件时会认错）。
- */
+/** 各次工具调用与它们的结果；`rawPaths` 见 `ToolCallInput`。 */
 function recordedCalls(
 	messages: TurnMenuTurn["messages"],
 	toolResults: TurnMenuTurn["toolResults"],
-	raw = false,
+	rawPaths = false,
 ) {
 	const calls = messages.flatMap((m) =>
 		Array.isArray(m.content)
@@ -199,8 +197,9 @@ function recordedCalls(
 	const facts = calls.map((c) =>
 		toolFacts({
 			name: typeof c.name === "string" ? c.name : "tool",
-			args: raw && c.name === "edit" ? {} : c.arguments,
+			args: c.arguments,
 			result: toolResultLike(toolResults.get(c.id)),
+			rawPaths,
 		}),
 	);
 	return { calls, facts };

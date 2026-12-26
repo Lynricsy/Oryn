@@ -595,7 +595,16 @@ export function UndoneNotices({
 function RecordFiles({ rec }: { rec: TurnUndoRecord }): ReactNode {
 	const { t } = useTranslation();
 	const files = rec.repos.flatMap((r) =>
-		r.files.map((f) => (r.mount ? `${r.mount}: ${f.path}` : f.path)),
+		r.files.map((f) => {
+			// 改名写成「旧 → 新」；几个路径绑在一起的全部写出来
+			const name =
+				f.paths.length > (f.oldPath ? 2 : 1)
+					? f.paths.join(" + ")
+					: f.oldPath
+						? `${f.oldPath} → ${f.path}`
+						: f.path;
+			return r.mount ? `${r.mount}: ${name}` : name;
+		}),
 	);
 	const turns = new Set(
 		rec.repos.flatMap((r) => r.files.flatMap((f) => f.turns)),
