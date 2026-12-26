@@ -216,7 +216,8 @@ func TestCIFailureTransitionSurvivesDetailError(t *testing.T) {
 	e.fake.SetRollup(shaA, "FAILURE")
 	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"}}, nil)
 	e.failCheckRuns(shaA, 502)
-	require.Error(t, e.s.doRollup(e.ctx, 42, 12, false), "取失败明细 502")
+	_, err := e.s.doRollup(e.ctx, 42, 12, false)
+	require.Error(t, err, "取失败明细 502")
 	assert.Equal(t, "failure", deref(e.pull(12).Checks), "界面照常显示失败")
 	assert.Zero(t, e.outboxCount())
 

@@ -6987,6 +6987,12 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - WS `live.reset{threadId, processEnded}`（匿名连接的 `WsPublicLiveReset` 不带该字段）：`processEnded` 为真表示 agent 进程已结束（退出、换代、所在 orb 删除、线程换到别的 orb），为假表示同一进程丢帧（`lost`）。
 - 子 agent 与后台任务的权威来源仍是 Core 的 `get_subagents` / `get_jobs`。Web 在 `live.reset`、每份 `thread.snapshot`、agent 转为就绪、orb 恢复时重取（`ThreadViewState.activityRev`）；进程确定不在（agent 已退出、线程没有 orb 或 orb 停机 / 失败 / 删除，`stores.ts` 的 `agentGone`），或应答取于最近一次 `processEnded` 之前（`procEndedAt`），这两份应答作废，转录里仍记为运行中的后台任务显示为已结束。
 
+### 帧上的时刻 `orynAt`
+
+- 控制面给页面要据此走表的帧在顶层加 `orynAt`（毫秒，收到该帧的时刻）：`tool_execution_start`、待答的 `extension_ui_request`、带 `thinking_start` / `thinking_end` 的 `message_update`。实时推送与快照重放（`agent.live`、`agent.pendingUi`）是同一个值，刷新、重连、换设备看到的起点一致；匿名连接同样带着。
+- 断线丢帧或控制面重启后，到第一份 `get_state` 应答之前补来的帧不带：收到的时刻不是它发生的时刻。Web 这时用对话里那次调用的时刻，说不准的不显示时长，提问不倒数也不代答。
+- Web 用 `lib/server-clock.ts` 的 `elapsedSince` 算过了多久，不直接拿本机的「现在」去减。
+
 ### 条目提交帧
 
 - Core（`oryn-v19.4.3-8` 起，`modes/rpc/oryn-entry-commit.ts`）在消息的条目写进主会话文件后发 `{"type":"oryn_entry_committed","messageId","entryId"}`：每条发过 `message_end` 的消息至多一次，先于该回合 `agent_end`；没写进文件的消息（被拒绝的回合、空的错误回合、一轮上下文注入、新会话没有持久输出、写盘失败未恢复）没有。新会话首条 user 的提交帧随首个持久输出一起补报。不受 `set_event_filter` 影响；匿名连接放行（只带两个 id）。

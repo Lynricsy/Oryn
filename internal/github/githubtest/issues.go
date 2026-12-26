@@ -744,8 +744,8 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		rollup = map[string]any{"state": st}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
-		"headRefOid": pr.HeadSHA,
-		"commits":    map[string]any{"nodes": []map[string]any{{"commit": map[string]any{"statusCheckRollup": rollup}}}},
+		"state": pullStateGQL(pr), "isDraft": pr.Draft, "updatedAt": pr.UpdatedAt.UTC().Format(time.RFC3339), "headRefOid": pr.HeadSHA,
+		"commits": map[string]any{"nodes": []map[string]any{{"commit": map[string]any{"statusCheckRollup": rollup}}}},
 	}}}})
 }
 
@@ -964,14 +964,19 @@ func reviewState(event string) string {
 	return "PENDING"
 }
 
-func (s *Server) pullGQL(r *http.Request, rp *Repo, pr *Pull) map[string]any {
-	state := "OPEN"
+// pullStateGQL 是 PR 在 GraphQL 里的 state。
+func pullStateGQL(pr *Pull) string {
 	switch {
 	case !pr.MergedAt.IsZero():
-		state = "MERGED"
+		return "MERGED"
 	case pr.State == "closed":
-		state = "CLOSED"
+		return "CLOSED"
 	}
+	return "OPEN"
+}
+
+func (s *Server) pullGQL(r *http.Request, rp *Repo, pr *Pull) map[string]any {
+	state := pullStateGQL(pr)
 	return map[string]any{
 		"id": PullNodeID(rp.ID, pr.Number), "number": pr.Number, "state": state, "merged": !pr.MergedAt.IsZero(),
 		"url": fmt.Sprintf("%s/%s/pull/%d", s.baseURL(r), rp.FullName, pr.Number),
