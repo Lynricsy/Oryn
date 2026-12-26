@@ -809,6 +809,27 @@ func (q *Queries) MarkAssistantInboxDelivered(ctx context.Context, arg MarkAssis
 	return err
 }
 
+const requeueRestrictedInbox = `-- name: RequeueRestrictedInbox :execrows
+UPDATE assistant_inbox SET delivered_at = NULL
+WHERE restricted = 1 AND assistant_inbox.delivered_at >= ?1
+  AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(?2 AS TEXT)
+  AND (kind <> 'recap' OR EXISTS (SELECT 1 FROM bot_recap_runs AS r WHERE r.id = assistant_inbox.source_id AND r.status = 'queued'))
+`
+
+type RequeueRestrictedInboxParams struct {
+	Since *int64 `json:"since"`
+	BotID string `json:"botId"`
+}
+
+// The limited turn that read them was cut off by a restart: hand them over again. A recap that was already posted stays.
+func (q *Queries) RequeueRestrictedInbox(ctx context.Context, arg RequeueRestrictedInboxParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueRestrictedInbox, arg.Since, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setAssistantComputerTools = `-- name: SetAssistantComputerTools :exec
 INSERT INTO assistant_settings (id, computer_tools, computer_tools_version, updated_at)
 VALUES (1, ?1, ?2, ?3)

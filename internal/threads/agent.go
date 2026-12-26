@@ -351,7 +351,7 @@ type responseHead struct {
 // 协调线程（prof 非 nil）只有 open_session、set_event_filter、set_host_tools 与可选的思考级别：不开 ask 对话框、
 // 子 agent 订阅与终端。主线（M19）与研究员对话（M26）在 open_session 之后无条件先 clear_context：orbd 崩溃自重启会
 // 原样复用这份 initFrames，若按首次启动时的空库状态省略它，进程跑完一轮后崩溃自重启就会把旧上下文带进新进程。
-// 每次启动都是新的一段，模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
+// 每次启动都是新的一段（接着做被重启打断的一轮时除外，见 startAgent），模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
 // 研究员的每次运行互不相干。
 func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame {
 	// 线程常驻的模型与思考级别随 open_session 一起交给 Core：会话处于计划模式（续接的计划会话，或 plan.defaultOnStartup
@@ -487,12 +487,17 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	viewTools := prof == nil && s.ownerGenerativeUI(ctx)
 	t.mu.Lock()
 	params := apigen.LinkCtlAgentStartParams{ThreadID: t.id, SessionDir: t.sessionDir, Env: map[string]string{}, InitFrames: initFrames(t, prof, terminal)}
+	cut := s.turnCutLocked(ctx, t)
+	if cut && t.main {
+		// 接着做被重启打断的一轮：要看得到那一段的内容
+		params.InitFrames = slices.DeleteFunc(params.InitFrames, func(f apigen.OmpFrame) bool { return f["type"] == "clear_context" })
+	}
 	// runner 线程（M11b）：agent 在线程的工作目录里启动
 	params.Cwd = t.cwd
 	params.Memory = mem
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
-	if s.turnCutLocked(ctx, t) {
+	if cut {
 		params.Interrupted = new(true)
 	}
 	if prof != nil {
@@ -802,7 +807,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		return
 	}
 	// 回合中途崩溃时要读续跑设置（读库），在拿线程锁之前读
-	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
+	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.AgentAutoResume(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// 两条 link 的通知各自处理，旧 link 上最后几条可能排在新 link 的后面：新 link 连上时 orbd 已重报当前状态，旧的作废
@@ -1066,7 +1071,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	// M13 6.3：先补发挂起的 reload_plugins（例如冻结期间改了配置），再下发待同步的模型/档位与排队命令
 	s.reloadPluginsLocked(t)
 	s.flushModelSyncLocked(t)
-	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
+	ownerFirst := t.resumeCoveredLocked()
 	q := t.queue
 	t.queue = nil
 	t.rewriting = true
@@ -1952,7 +1957,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	frame = withoutImageRefs(frame)
 	if key := attemptKey(frame); key != "" {
-		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil, orynKeptKey: nil})
+		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
+	}
+	if keptOf(frame) != (keptCopy{}) {
+		frame = mustSetKeys(frame, map[string]any{orynKeptKey: nil})
 	}
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
@@ -2159,6 +2167,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 				}
 			}
 			t.unsynced = false
+			if rs.IsStreaming != nil && *rs.IsStreaming {
+				s.reopenToolsLocked(t)
+			}
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发
 			defer s.reloadPluginsLocked(t)
 			if rs.IsStreaming != nil && !*rs.IsStreaming && rs.IsSettled != nil && *rs.IsSettled {
