@@ -6,6 +6,7 @@ import type { RoleFace } from "../../lib/turn-role";
 import type { ViewAnswer } from "../../lib/view/answer";
 import type { JsonRecord } from "../../state/message-builder";
 import type { LiveTool, SubagentLive } from "../../state/thread-reducer";
+import type { TranscriptModel } from "../../state/transcript";
 import type { MenuItem } from "../ui/primitives";
 
 /** 回合头的身份来源（M9.6 §7.3）。 */
@@ -20,6 +21,8 @@ export interface TurnIdentities {
 export interface TranscriptContextValue {
 	threadId: string;
 	toolResults: Map<string, JsonRecord>;
+	/** 工具结果带的文件快照（`TranscriptModel.toolEmbeds`）。 */
+	toolEmbeds?: TranscriptModel["toolEmbeds"];
 	/** 仅只读页或测试兜底提供；在线线程由 ToolCard 经 useThread 按 toolCallId 原子订阅，避免工具流式更新穿透上下文。 */
 	liveTools?: Record<string, LiveTool>;
 	/** 被 agent 崩溃打断的工具调用（`TranscriptModel.interruptedTools`）：没有结果、也不在跑的卡片显示「已中断」。不给时不推断。 */

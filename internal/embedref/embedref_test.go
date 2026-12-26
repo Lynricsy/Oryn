@@ -129,6 +129,35 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestSnapshotTargetsOfRecordings(t *testing.T) {
+	result := func(tool, isError, details string) string {
+		return `{"type":"message","message":{"role":"toolResult","toolName":"` + tool + `","isError":` + isError + `,"details":` + details + `}}`
+	}
+	const rec = `{"path":"/home/user/recordings/a.mp4","bytes":9}`
+	tests := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{"stop", result("desktop_record", "false", rec), []string{"/home/user/recordings/a.mp4"}},
+		{"start has no path", result("desktop_record", "false", `{}`), nil},
+		{"failed stop", result("desktop_record", "true", rec), nil},
+		{"xdev dispatch", result("write", "false", `{"xdev":{"tool":"desktop_record","inner":`+rec+`}}`), []string{"/home/user/recordings/a.mp4"}},
+		{"bash tool command", result("bash", "false", `{"toolCommands":[{"tool":"read","inner":{"path":"/etc/b.mp4"}},{"tool":"desktop_record","inner":`+rec+`}]}`), []string{"/home/user/recordings/a.mp4"}},
+		{"recording inside a failed script", result("bash", "true", `{"toolCommands":[{"tool":"grep","exitCode":0,"inner":{"path":["a","b"]}},{"tool":"desktop_record","exitCode":0,"inner":`+rec+`}]}`), []string{"/home/user/recordings/a.mp4"}},
+		{"failed stop inside a script", result("bash", "false", `{"toolCommands":[{"tool":"desktop_record","exitCode":1,"inner":`+rec+`}]}`), nil},
+		{"other tool with a path", result("read", "false", `{"path":"/x/a.mp4","note":"desktop_record"}`), nil},
+		{"assistant text", `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"![a](a.png)"}]}}`, []string{"a.png"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SnapshotTargets([]byte(tc.line)); !slices.Equal(got, tc.want) {
+				t.Errorf("SnapshotTargets(%s) = %q, want %q", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMessageTargets(t *testing.T) {
 	tests := []struct {
 		name string

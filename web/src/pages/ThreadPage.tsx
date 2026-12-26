@@ -730,6 +730,7 @@ export function ThreadScreen({
 		() => ({
 			threadId,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			interruptedTools: model.interruptedTools,
 			sessionFiles: model.sessionFiles,
 			openSubagent: (id) => uiStore.getState().open({ kind: "subagent", id }),
@@ -750,6 +751,7 @@ export function ThreadScreen({
 		[
 			threadId,
 			model.toolResults,
+			model.toolEmbeds,
 			model.interruptedTools,
 			model.sessionFiles,
 			coordinator,
