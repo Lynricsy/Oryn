@@ -3119,6 +3119,103 @@ main.pt-safe[data-safe-bleed] {
 	--switch-on: var(--brand);
 	--switch-on-fg: var(--brand-fg);
 }
+@layer components {
+	/* 开关（ui/primitives 的 Toggle）：前面是 .peer 原生复选框。轨道 42×22，滑块 22×16，按住时滑块伸长 4px */
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 42px;
+		height: 22px;
+		border-radius: 999px;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 9%, var(--panel));
+		box-shadow: inset 0 0 0 1px var(--control-line);
+		transition:
+			background-color 0.15s,
+			box-shadow 0.15s;
+	}
+	.switch::after {
+		content: "";
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 22px;
+		height: 16px;
+		border-radius: inherit;
+		corner-shape: round;
+		background: var(--switch-thumb);
+		box-shadow:
+			var(--sh-xs),
+			0 0 0 0.5px var(--line-strong);
+		transition:
+			translate 0.2s cubic-bezier(0.3, 0.9, 0.3, 1),
+			width 0.15s,
+			background-color 0.15s;
+	}
+	.peer:checked ~ .switch {
+		background: var(--switch-on, var(--ink));
+		box-shadow: none;
+	}
+	.peer:checked ~ .switch::after {
+		translate: 14px 0;
+		background: var(--switch-on-fg, var(--ink-fg));
+		box-shadow: none;
+	}
+	@media (hover: hover) {
+		label:hover > .peer:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(in oklab, var(--text) 15%, var(--panel));
+		}
+		label:hover > .peer:checked:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(
+				in oklab,
+				var(--switch-on, var(--ink)) 86%,
+				var(--panel)
+			);
+		}
+	}
+	label:active > .peer:not(:disabled, [aria-disabled]) ~ .switch::after {
+		width: 26px;
+	}
+	label:active
+		> .peer:checked:not(:disabled, [aria-disabled])
+		~ .switch::after {
+		translate: 10px 0;
+	}
+	.peer:focus-visible ~ .switch {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	.peer:disabled ~ .switch {
+		opacity: 0.45;
+	}
+	/* 切换中：滑块里转圈，150ms 后才出现，很快就存好的不闪 */
+	.switch[data-busy]::before {
+		content: "";
+		position: absolute;
+		z-index: 1;
+		top: 6px;
+		left: 9px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		corner-shape: round;
+		border: 1.5px solid var(--text-faint);
+		border-top-color: transparent;
+		animation:
+			spin 0.8s linear infinite,
+			busy-out 1ms 150ms reverse backwards;
+	}
+	.peer:checked ~ .switch[data-busy]::before {
+		translate: 14px 0;
+		border-color: var(--switch-on, var(--ink));
+		border-top-color: transparent;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.switch::after {
+			transition: none;
+		}
+	}
+}
 /* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
 :root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {
 	background: color-mix(in oklab, var(--bg) 72%, var(--panel));
