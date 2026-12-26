@@ -167,9 +167,12 @@ export function SinkLayout({
 	const openRef = useRef(open);
 	openRef.current = open;
 	// 历史标记：打开时压入；关闭时若标记仍在栈顶（没有因导航被盖住）就弹掉
+	/** 侧栏关着时，上次后退 / 前进停在哪一页（React Router 写进历史状态的 `idx`）；之后压过标记就作废 */
+	const landed = useRef<unknown>(null);
 	useEffect(() => {
 		if (!sink) return;
 		if (open) {
+			landed.current = null;
 			if (!marked())
 				window.history.pushState(
 					{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
@@ -187,8 +190,12 @@ export function SinkLayout({
 				if (!marked()) uiStore.getState().setSidebar(false);
 				return;
 			}
-			// 关闭状态落到标记上（打开时在侧栏里导航留下的）：再退一步跳过它
-			if (marked()) window.history.back();
+			// 关闭状态落到标记上（打开时在侧栏里导航留下的）：顺着原来的方向再走一步跳过它。标记的 idx 与它下面那一页相同，
+			// 刚才就停在那一页说明是前进
+			const idx: unknown = window.history.state?.idx ?? null;
+			if (!marked()) landed.current = idx;
+			else if (idx !== null && landed.current === idx) window.history.forward();
+			else window.history.back();
 		};
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
