@@ -379,7 +379,7 @@ describe("该不该交付", () => {
 		const { unmount } = mount(o);
 		await waitFor(() => expect(asked).toBe(true));
 		await waitFor(() => expect(client.isFetching()).toBe(0));
-		// 查询结果隔一拍才通知组件
+		// 查询结果隔一拍才通知组件，先等它过去，免得把旧画面当成结果
 		await act(() => new Promise<void>((r) => setTimeout(r, 20)));
 		await waitFor(() =>
 			expect(
@@ -394,6 +394,18 @@ describe("该不该交付", () => {
 		await offered("pushed", false);
 		await offered("to_push", true);
 		await offered("to_push", false, { bound: false });
+	});
+
+	it("这一轮之后取消挂载的仓库不列，也不算在总数里", async () => {
+		seedLinkedRepo(ORB, "oryn-core");
+		mount();
+		await open();
+		expect(
+			document.querySelector('[data-ship-file="src/session.ts"]'),
+		).toBeNull();
+		expect(document.querySelector("[data-ship-panel]")).toHaveTextContent(
+			t("turnShip.picked", { count: 4, total: 4 }),
+		);
 	});
 
 	it("没连 GitHub：说明只能提交，消息里也不要求推送", async () => {

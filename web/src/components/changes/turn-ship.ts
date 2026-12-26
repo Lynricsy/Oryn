@@ -329,7 +329,10 @@ export function shipFailed(state: ShipState | null): boolean {
 	);
 }
 
-/** 不用再交付的路径，键见 `fileKey`：直推的要进基线，连了 GitHub 的推送过就算，没连的提交过就算。 */
+/**
+ * 不用再交付的路径，键见 `fileKey`：直推的要进基线，连了 GitHub 的推送过就算，没连的提交过就算。
+ * 这一轮之后取消挂载的仓库交付不了，也不列。
+ */
 export function shippedPaths(
 	ship: GitTurnShip | undefined,
 	targets: readonly ShipTarget[],
@@ -339,6 +342,7 @@ export function shippedPaths(
 		const kind = targets.find((x) => x.mount === r.mount)?.kind;
 		for (const { path, state } of r.files)
 			if (
+				kind === undefined ||
 				state === "landed" ||
 				(kind === "github" && state === "pushed") ||
 				(kind === "none" && state !== "to_commit")
