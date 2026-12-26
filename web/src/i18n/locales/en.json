@@ -1670,6 +1670,7 @@
 				"command": "{{who}} wants to run a command",
 				"code": "{{who}} wants to run code",
 				"edit": "{{who}} wants to edit {{name}}",
+				"editUnknown": "{{who}} wants to edit files",
 				"edits_one": "{{who}} wants to edit {{count}} file",
 				"edits_other": "{{who}} wants to edit {{count}} files",
 				"read": "{{who}} wants to read {{name}}",

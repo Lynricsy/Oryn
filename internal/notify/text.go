@@ -13,6 +13,7 @@ var texts = map[string]map[string]string{
 	"answerHint":        {"zh-CN": "点按钮，或回复选项编号 / 文字作答。", "en": "Tap a button, or reply with an option number or text."},
 	"needWeb":           {"zh-CN": "这个请求需要在 Oryn 网页里作答。", "en": "Answer this request in the Oryn web app."},
 	"needDesktop":       {"zh-CN": "请在电脑上打开线程，完成桌面操作。", "en": "Open the thread on your computer to complete the desktop action."},
+	"needReview":        {"zh-CN": "这条审批要打开对话看过再决定。", "en": "Open the thread to review this approval before deciding."},
 	"linked":            {"zh-CN": "已绑定 Oryn 通知。", "en": "Linked to Oryn notifications."},
 	"notLinked":         {"zh-CN": "绑定码无效或已过期，请在 Oryn 设置页重新生成。", "en": "Invalid or expired link code. Generate a new one in Oryn settings."},
 	"sent":              {"zh-CN": "已发送。", "en": "Sent."},

@@ -96,6 +96,18 @@ describe("看不看得全", () => {
 		expect(parse(cut, bash(`rm -rf ~; ${long}`)).truncated).toBe(true);
 	});
 
+	it("Core 没认出改哪个文件：看得到改动才能批，而且不算轻", () => {
+		const title = "Allow tool: edit\nFile: (unknown)";
+		const args = { input: "[a.ts]\nPUT 1.=1:\n+x" };
+		expect(parse(title, { name: "edit", args })).toMatchObject({
+			level: "unknown",
+			paths: [],
+			truncated: false,
+			edit: args,
+		});
+		expect(parse(title).truncated).toBe(true);
+	});
+
 	it("提示里多出来的行不会因为换成全文而丢掉", () => {
 		expect(
 			parse("Allow tool: bash\nCommand: ls\nSafety check: pending", bash("ls")),

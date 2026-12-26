@@ -1670,6 +1670,7 @@
 				"command": "{{who}} 想运行一条命令",
 				"code": "{{who}} 想运行一段代码",
 				"edit": "{{who}} 想改 {{name}}",
+				"editUnknown": "{{who}} 想改文件",
 				"edits_one": "{{who}} 想改 {{count}} 个文件",
 				"edits_other": "{{who}} 想改 {{count}} 个文件",
 				"read": "{{who}} 想读 {{name}}",

@@ -171,6 +171,9 @@ export function parseToolApproval(
 	} else if (tool === "edit" || tool === "apply_patch") {
 		const lines = detail.split("\n");
 		paths = lines.flatMap((l) => (l.startsWith("File: ") ? [l.slice(6)] : []));
+		// Core 自己也没认出要改哪些文件：只有看得到改动内容才让批
+		const unnamed = paths.length === 1 && paths[0] === "(unknown)";
+		if (unnamed) paths = [];
 		if (lines.every((l) => l.startsWith("File: "))) detail = "";
 		// 改之前被别处换过参数的，对话里的就不是要批准的那一份
 		const text = args && JSON.stringify(args);
@@ -179,6 +182,7 @@ export function parseToolApproval(
 			paths.every((p) => text.includes(JSON.stringify(p).slice(1, -1)))
 		)
 			edit = args;
+		if (unnamed && !edit) complete = false;
 	} else if (READ_TOOLS.has(tool)) {
 		const path = /^Path: (.+)$/m.exec(detail)?.[1];
 		if (path) paths = [path];

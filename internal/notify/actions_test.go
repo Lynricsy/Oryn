@@ -28,6 +28,7 @@ func frame(v map[string]any) json.RawMessage {
 // 推送载荷只给能一触作答、且正文完整说明了问题的 input 带按钮。
 func TestPushPayloadActions(t *testing.T) {
 	approval := "Allow tool: bash\nReason: writes outside cwd\nCommand: rm -rf /tmp/x"
+	risky := "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash"
 	long := "Allow tool: bash\nCommand: " + strings.Repeat("x", 300)
 	type act = map[string]any
 	cases := []struct {
@@ -47,6 +48,7 @@ func TestPushPayloadActions(t *testing.T) {
 		{"四个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", "b", "c", "d"}})}, nil, "摘要"},
 		{"一个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a"}})}, nil, "摘要"},
 		{"选项过长", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", strings.Repeat("长", 25)}})}, nil, "摘要"},
+		{"命中危险规则的审批：不给按钮", Message{Body: risky, Request: frame(map[string]any{"method": "select", "title": risky, "options": []string{"Approve", "Deny"}})}, nil, risky},
 		{"问题会被截断：不给按钮", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, nil, truncate(long, maxPushBody)},
 		{"文字输入", Message{Body: "名字？", Request: frame(map[string]any{"method": "input", "title": "名字？"})}, nil, "名字？"},
 		{"密钥输入", Message{Body: "Token", Request: frame(map[string]any{"method": "input", "title": "Token", "secret": true})}, nil, "Token"},

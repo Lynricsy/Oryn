@@ -109,7 +109,9 @@ export function approvalTitle(
 		case "edit":
 			return a.paths.length === 1 && first
 				? t("ui.approval.title.edit", { who, name: baseName(first) })
-				: t("ui.approval.title.edits", { who, count: a.paths.length });
+				: a.paths.length === 0
+					? t("ui.approval.title.editUnknown", { who })
+					: t("ui.approval.title.edits", { who, count: a.paths.length });
 		case "read":
 			return a.tool === "read" && first
 				? t("ui.approval.title.read", { who, name: baseName(first) })

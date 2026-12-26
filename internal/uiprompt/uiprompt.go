@@ -665,6 +665,20 @@ func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
 	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
 }
 
+// Core 工具审批里不能一点就批的几种（格式同 oryn-core 的 buildApprovalPrompt，Web 的 lib/tool-approval.ts 按同样的规则标高风险）。
+var (
+	riskyReason   = regexp.MustCompile(`^Allow tool: [^\n]*\n(?:Origin: [^\n]*\n)?Reason: (?:Critical pattern detected\n|Restricted folder: )`)
+	riskyClause   = regexp.MustCompile(`(?m)^ {2}\? .*\(critical pattern\)$`)
+	promptElision = regexp.MustCompile(`\[…\d+ch elided…\]`)
+)
+
+// NeedsReview 报告工具审批是否要打开对话看过再决定：命中危险命令规则、要动受限目录，或提示被 Core 截断、看不全。
+// 对话里的审批卡对前两种点两次才批准，对最后一种要取到全文；通知按钮与收件箱的一触作答都做不到，所以不给。
+func NeedsReview(c Choice) bool {
+	return strings.HasPrefix(c.Text, "Allow tool: ") &&
+		(riskyReason.MatchString(c.Text) || riskyClause.MatchString(c.Text) || promptElision.MatchString(c.Text))
+}
+
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
 // ask / askDialog，以及 agent 用 HTML 表单提的单个单选题（见 formChoice）；文字输入、密钥、多选、多题、其余表单与
 // plan_proposal 一律为 false。
