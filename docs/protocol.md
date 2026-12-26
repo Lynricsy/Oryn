@@ -3131,7 +3131,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 写 `@s:<id>` 等于主人授权 agent 使用这把密钥，所以只有主人写的才算。控制面拼进消息的其他文字先把 `@s:` 写成 `@ s:`（`secrets.InertMentions`，网页同名处理是 `inert`）：
 
 - 随主人消息附上的改稿（`<oryn-draft-edits>`）整份失效，不分辨哪几个字是主人改的；主人在同一条消息正文里写的照常生效。
-- 自动消息（线程间消息、回报、收件、便签、GitHub 回流等，`threads.AutoMessage`）缺省整条失效。例外是带着主人的字的三种：提问卡的答复（`OwnerReply`）、房间投递里主人发的那几行、最后由主人保存的定时提示词（后两种置 `OwnerRefs`，其余部分由发起方先处理）。
+- 自动消息（线程间消息、回报、收件、便签、GitHub 回流等，`threads.AutoMessage`）缺省整条失效。例外是带着主人的字的四种：提问卡的答复（`OwnerReply`）、房间投递里主人发的那几行、最后由主人保存的定时提示词、事项通知里主人的评论与刚新建的事项（后三种置 `OwnerRefs`，其余部分由发起方先处理）。
 - agent 建线程（`thread.create`、`create_thread`）的首条提示词失效；GitHub 触发规则里主人写的提示词照常生效，议题、评论与发布数据失效。
 
 ### 不可信线程
