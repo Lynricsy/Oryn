@@ -320,8 +320,10 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	for i := range u.plan.items {
 		it := &u.plan.items[i]
 		it.Saved = slices.ContainsFunc(it.File.Paths, func(p string) bool { return savedPath(saved, p) })
+		last := it.File.Turns[len(it.File.Turns)-1]
+		it.End = &steps[slices.IndexFunc(steps, func(s undoStep) bool { return s.turn == last })].to
 	}
-	u.view.Items, u.view.Now, u.view.Target, u.view.End = u.plan.items, &tree, &target, &steps[0].to
+	u.view.Items, u.view.Now, u.view.Target = u.plan.items, &tree, &target
 	return u, nil
 }
 
@@ -423,8 +425,14 @@ func (r *Runtime) handleTurnUndo(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// errTurnRunning：控制面看过没有线程在跑之后，又有一轮赶在写入之前开始了。起拍要等撤回写完，所以拿着锁看到的就算数。
+var errTurnRunning = errf(http.StatusConflict, "agent_working", "an agent just started working in this environment; try again when it is done")
+
 func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.TurnUndoRequest) (res apigen.TurnUndoRecord, err error) {
 	defer r.lockUndo()()
+	if r.turns.running() {
+		return res, errTurnRunning
+	}
 	ctx, cancel := context.WithTimeout(ctx, undoTimeout)
 	defer cancel()
 	st, err := r.readUndoState()
@@ -524,6 +532,9 @@ func (r *Runtime) handleTurnUndoRestore(w http.ResponseWriter, req *http.Request
 func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) (res apigen.TurnUndoRestoreResult, err error) {
 	res.Kept = []apigen.TurnUndoSelection{}
 	defer r.lockUndo()()
+	if r.turns.running() {
+		return res, errTurnRunning
+	}
 	ctx, cancel := context.WithTimeout(ctx, undoTimeout)
 	defer cancel()
 	st, err := r.readUndoState()
@@ -557,7 +568,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 			b := undoRestoredFiles{Mount: repo.Mount, Top: repo.Top}
 			for _, f := range repo.Files {
 				if !slices.ContainsFunc(kept, func(k undoneFile) bool { return k.Path == f.Path }) {
-					b.Paths = append(b.Paths, f.Path)
+					b.Files = append(b.Files, f.TurnUndoFile)
 				}
 			}
 			back = append(back, b)

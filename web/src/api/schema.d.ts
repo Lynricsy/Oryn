@@ -20632,6 +20632,8 @@ export interface components {
             merged: boolean;
             /** @description 主人在这几轮进行时经 Oryn 存过它 */
             saved: boolean;
+            /** @description 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 */
+            end?: string;
         };
         TurnUndoMissingTurn: {
             turn: string;
@@ -20647,8 +20649,6 @@ export interface components {
             /** @description 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 */
             mixed: boolean;
             items: components["schemas"]["TurnUndoItem"][];
-            /** @description 最新那一轮结束时的树 */
-            end?: string;
             /** @description 工作区现在的树 */
             now?: string;
             /** @description 全部撤回后的树 */

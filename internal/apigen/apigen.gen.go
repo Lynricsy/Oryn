@@ -24537,6 +24537,8 @@ type TurnUndoInterrupted struct {
 
 // TurnUndoItem defines model for TurnUndoItem.
 type TurnUndoItem struct {
+	// End 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么
+	End  *string      `json:"end,omitempty"`
 	File TurnUndoFile `json:"file"`
 
 	// Merged 文件后来在别处也改过，那些会保留
@@ -24605,8 +24607,6 @@ type TurnUndoRecordRepo struct {
 
 // TurnUndoRepo defines model for TurnUndoRepo.
 type TurnUndoRepo struct {
-	// End 最新那一轮结束时的树
-	End   *string        `json:"end,omitempty"`
 	Items []TurnUndoItem `json:"items"`
 
 	// Mixed 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑

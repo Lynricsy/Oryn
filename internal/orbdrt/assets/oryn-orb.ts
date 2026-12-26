@@ -3632,6 +3632,7 @@ async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAg
 	const turns: { id: string; text: string }[] = [];
 	const told: string[] = [];
 	for (let e = sm.getLeafEntry(); e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
+		if (e.type === "reset_boundary") break; // `/clear` 之前的 agent 已经不记得了
 		if (e.type === "custom_message" && e.customType === UNDO_NOTICE_TYPE) {
 			const ids = (e.details as { told?: unknown } | undefined)?.told;
 			if (Array.isArray(ids)) told.push(...ids.filter((id) => typeof id === "string"));
