@@ -33,6 +33,7 @@ func readScript(path string) ([]string, error) {
 //	{"entry": {<消息>}}   把消息作为 message 条目追加到会话文件（缺 timestamp 时填当前毫秒）
 //	{"ask": {<请求字段>}}  发出 extension_ui_request（自动分配 id）并等待 extension_ui_response
 //	{"sleep": <毫秒>}     暂停
+//	{"waitFile": "<路径>"} 等该文件出现（测试建出文件放行）
 //
 // 行内占位符在解析前替换：{{prompt}}（JSON 字符串转义后的提示词，不含引号）、
 // {{promptId}}、{{now}}（当前 Unix 毫秒）、{{answer}}（最近一次 ask 的应答值）。
@@ -51,10 +52,11 @@ func (t *turn) runScript(p promptReq, lines []string) {
 		)
 		line := r.Replace(raw)
 		var step struct {
-			Emit  map[string]any `json:"emit"`
-			Entry map[string]any `json:"entry"`
-			Ask   map[string]any `json:"ask"`
-			Sleep *int           `json:"sleep"`
+			Emit     map[string]any `json:"emit"`
+			Entry    map[string]any `json:"entry"`
+			Ask      map[string]any `json:"ask"`
+			Sleep    *int           `json:"sleep"`
+			WaitFile string         `json:"waitFile"`
 		}
 		if err := json.Unmarshal([]byte(line), &step); err != nil {
 			t.s.emit(map[string]any{"type": "notice", "level": "error", "message": "fakeomp: bad script line: " + err.Error()})
@@ -78,6 +80,11 @@ func (t *turn) runScript(p promptReq, lines []string) {
 			answer = v
 		case step.Sleep != nil:
 			if !t.sleep(time.Duration(*step.Sleep) * time.Millisecond) {
+				t.finish("aborted")
+				return
+			}
+		case step.WaitFile != "":
+			if waitFile(t.ctx, step.WaitFile) != nil {
 				t.finish("aborted")
 				return
 			}
