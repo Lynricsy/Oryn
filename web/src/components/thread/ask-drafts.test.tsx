@@ -363,7 +363,7 @@ it("忽略没送达之后才写的：「重试」会再忽略一次，不再给"
 it("提问超时：写的内容留着可取回", async () => {
 	vi.useFakeTimers();
 	try {
-		setPending(T, [request("editor", { timeout: 1000 })]);
+		setPending(T, [request("editor", { timeout: 1000, orynAt: Date.now() })]);
 		show(T);
 		type(LONG);
 		await act(() => vi.advanceTimersByTimeAsync(1600));
@@ -557,6 +557,83 @@ describe("提问随环境一起没了、回答没有送达", () => {
 			message: "回答刚才的提问「用哪个库？」：\n乙",
 		});
 		expect(screen.queryByTestId("ask-undelivered")).toBeNull();
+	});
+
+	it("作为消息发送：agent 写在标题、选项、题干、预填里的密钥引用不生效，主人写的照常生效", async () => {
+		const cmd = sent();
+		vi.mocked(realtime.answerUi).mockRejectedValue(
+			failed("answer_undelivered"),
+		);
+		const resend = async (req: object, answer: () => void) => {
+			setPending(T, [
+				{ type: "extension_ui_request", ...req } as ExtensionUiRequest,
+			]);
+			const view = show(T);
+			await act(async () => answer());
+			setPending(T, []);
+			await act(async () =>
+				fireEvent.click(screen.getByRole("button", { name: "作为消息发送" })),
+			);
+			view.unmount();
+			return cmd.mock.calls.at(-1)?.[1];
+		};
+		// 只点了选项
+		expect(
+			await resend(
+				{
+					id: "sel-ref",
+					method: "select",
+					title: "用 @s:agent-title？",
+					options: ["用 @s:agent-option", "不用"],
+				},
+				() =>
+					fireEvent.click(
+						screen.getByRole("button", { name: "用 @s:agent-option" }),
+					),
+			),
+		).toMatchObject({
+			message: "回答刚才的提问「用 @ s:agent-title？」：\n用 @ s:agent-option",
+		});
+		// 预填的改过几个字，又自己写了一个引用
+		expect(
+			await resend(
+				{
+					id: "edit-ref",
+					method: "editor",
+					title: "怎么做？",
+					prefill: "照 @s:agent-prefill 来",
+				},
+				() => {
+					type("照 @s:agent-prefill 来，用 @s:mine");
+					submit();
+				},
+			),
+		).toMatchObject({
+			message:
+				"回答刚才的提问「怎么做？」：\n照 @ s:agent-prefill 来，用 @s:mine",
+		});
+		// 表单：每题的题干与选中的选项
+		expect(
+			await resend(
+				{
+					id: "form-ref",
+					method: "form",
+					html: `<form><fieldset><legend>部署 @s:agent-legend</legend><label><input type="radio" name="env" value="用 @s:agent-value"> 用密钥部署</label><label><input type="radio" name="env" value="b"> 不用</label></fieldset><label>备注 <input type="text" name="note"></label></form>`,
+				},
+				() => {
+					fireEvent.click(screen.getByRole("radio", { name: /用密钥部署/ }));
+					fireEvent.change(screen.getByRole("textbox", { name: /备注/ }), {
+						target: { value: "快点" },
+					});
+					fireEvent.click(screen.getByRole("button", { name: "提交" }));
+				},
+			),
+		).toSatisfy((frame: { message: string }) => {
+			expect(frame.message).toContain("agent-value");
+			expect(frame.message).toContain("快点");
+			expect(frame.message).not.toContain("@s:");
+			return true;
+		});
 	});
 
 	it("写了字的提问：内容留着；无法确认的如实说明；发送失败时不丢", async () => {

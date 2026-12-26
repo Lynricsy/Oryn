@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,24 @@ func openDeskOn(t *testing.T, cp *fakeCP, screen string) (*link.Stream, apigen.L
 	return st, rep
 }
 
+// dbusPid 按监听地址在 /proc 里找这块屏的 dbus-daemon。
+func dbusPid(t *testing.T, d *desktop) int {
+	t.Helper()
+	files, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	require.NoError(t, err)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil || !slices.Contains(strings.Split(string(b), "\x00"), "--address=unix:path="+d.busPath()) {
+			continue
+		}
+		pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f)))
+		require.NoError(t, err)
+		return pid
+	}
+	require.Fail(t, "找不到 dbus-daemon", d.busPath())
+	return 0
+}
+
 // 显示号从 :2 起取第一个空闲的：跳过 tmpDir 里已有 X 锁或 X socket 的号，以及别的屏占着的号；park 后号还回去。
 // 每块屏的 Xvnc、RFB socket、dbus 都在自己的目录里；hello 带 desktop-screens，desktop.state 带 screens[]。
 func TestScreensDisplayAllocation(t *testing.T) {
@@ -123,6 +142,11 @@ func TestScreensDisplayAllocation(t *testing.T) {
 	fi, err = os.Stat(bus)
 	require.NoError(t, err, "每块屏一个 session dbus")
 	assert.Equal(t, os.ModeSocket, fi.Mode().Type())
+	// 密钥环由总线拉起、继承它的环境：各屏目录不同（同写一个文件会丢条目），main 用默认目录。
+	const keyringDir = "ORYN_KEYRING_DATA_HOME"
+	assert.Equal(t, e.home(".oryn", "desktop", "screens", "a", "share"), procEnv(t, dbusPid(t, a))[keyringDir])
+	assert.Equal(t, e.home(".oryn", "desktop", "screens", "b", "share"), procEnv(t, dbusPid(t, b))[keyringDir])
+	assert.NotContains(t, procEnv(t, dbusPid(t, e.rt.desk)), keyringDir)
 	assert.Equal(t, ":1", e.rt.desk.disp())
 	assert.True(t, e.rt.desk.isDisplayReady())
 

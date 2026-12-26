@@ -5747,7 +5747,15 @@ export class MockServer {
 		this.attention?.observe(msg);
 	}
 
-	private frame(threadId: string, frame: Json) {
+	private frame(threadId: string, raw: Json) {
+		// 同 orynd：要走表的帧带上发生的时刻
+		const ev = (raw.assistantMessageEvent as Json | undefined)?.type;
+		const timed =
+			raw.type === "tool_execution_start" ||
+			raw.type === "extension_ui_request" ||
+			ev === "thinking_start" ||
+			ev === "thinking_end";
+		const frame = timed ? { ...raw, orynAt: Date.now() } : raw;
 		this.broadcast({ type: "frame", threadId, frame }, threadId);
 		// 同 orynd：working 时最近一次工具调用的意图即线程活动，变化时推 index.patch
 		const activity = frameActivity(frame);

@@ -1974,7 +1974,7 @@
 		"already_other": "The {{count}} files saved earlier ({{size}}) are not affected.",
 		"why": {
 			"unreachable": "The environment can't be reached. Saving continues once it is back.",
-			"outdated": "This environment's image is too old to save these files. Saving starts after you replace the environment.",
+			"outdated": "This environment's image is too old to save these files. To start saving, move it to another node, start a new thread, or, once it is reclaimed for being idle, send a message or choose “Restore now”.",
 			"disk_full": "The Oryn server is almost out of disk space. Saving continues once there is room.",
 			"quota": "Saved files have reached a tenth of the Oryn server's data disk. Saving continues once you delete threads you no longer need.",
 			"failed": "Saving failed. Retrying automatically."
@@ -9503,6 +9503,7 @@
 			"fromSchedule": "Triggered by reminder “{{name}}”",
 			"fromResearch": "Triggered by background research",
 			"watchGroup": "Watching",
+			"sourcesGroup": "Sources",
 			"basisGroup": "Based on",
 			"until": "until {{when}}"
 		},
@@ -12889,7 +12890,7 @@
 		"offHint": "“Keep unpushed code” is off for this project, so nothing new is saved. Existing copies stay until you delete them.",
 		"why": {
 			"unreachable": "The environment can't be reached right now. Saving continues when it reconnects.",
-			"outdated": "This environment's image is too old to save unpushed code. Saving starts after you replace the environment.",
+			"outdated": "This environment's image is too old to save unpushed code. To start saving, move it to another node, start a new thread, or, once it is reclaimed for being idle, send a message or choose “Restore now”.",
 			"disk_full": "The Oryn server is almost out of disk space. Saving continues once there is room.",
 			"quota": "Saved content has reached a tenth of the Oryn server's data disk. Saving continues once you delete threads or saved code you no longer need.",
 			"failed": "Saving failed and is being retried."

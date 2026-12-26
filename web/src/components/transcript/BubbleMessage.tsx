@@ -25,6 +25,8 @@ import { parseTitleCard } from "../../lib/title";
 import { patchComposerDraft } from "../../state/composer-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
+import { SiteMark } from "../../tool-render/parts";
+import { crumbsOf, hostOf } from "../../tool-render/util";
 import { dayLabel } from "../assistant/timeline";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -120,7 +122,7 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 		if (b.kind === "schedule")
 			return scheduleNames.get(b.ref) || t("mainline.live.unnamed");
 		if (b.kind === "item") return `#${b.ref}`;
-		if (b.kind === "url") return urlHost(b.ref);
+		if (b.kind === "url") return b.title || hostOf(b.ref) || b.ref;
 		return b.ref;
 	});
 	const note = sourceNote(row.say, t);
@@ -131,6 +133,11 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 			icon: "info",
 			label: t("mainline.say.menu"),
 			note: note ?? undefined,
+			hint: (
+				<SiteStack
+					urls={basis.flatMap((b) => (b.kind === "url" ? [b.ref] : []))}
+				/>
+			),
 			children: source,
 		});
 	if (row.at !== undefined)
@@ -145,22 +152,61 @@ function useBubbleMenu(row: BubbleSay): MenuItem[] {
 
 const NO_BASIS: SayMeta["basis"] = [];
 
-/** 依据的图标：线程、事项、定时、网址各一种，认不出的不带图标。 */
+/** 「消息来源」行尾：前三个不同站点的图标叠在一起，后面是网页来源数；没有网页来源时什么都不画。 */
+function SiteStack({ urls }: { urls: readonly string[] }): ReactNode {
+	if (urls.length === 0) return null;
+	const sites = new Map<string, string>();
+	for (const url of urls) {
+		const host = hostOf(url);
+		if (!sites.has(host)) sites.set(host, url);
+	}
+	return (
+		<span className="flex items-center gap-1.5 tabular-nums">
+			<span className="src-site src-stack" aria-hidden="true">
+				{[...sites].slice(0, 3).map(([host, url]) => (
+					<SiteMark key={host} url={url} label={host} />
+				))}
+			</span>
+			{urls.length}
+		</span>
+	);
+}
+
+/** 一条网页来源：站点图标，标题（至多两行），域名；没有标题的旧消息以域名为题、路径作副行。 */
+function SourceRow({ url, title }: { url: string; title?: string }): ReactNode {
+	const host = hostOf(url) || url;
+	const sub = title ? host : crumbsOf(url);
+	return (
+		<span className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5">
+			<span className="src-site src-tile">
+				<SiteMark url={url} label={host} />
+			</span>
+			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="line-clamp-2 font-medium text-fg text-sm leading-snug [overflow-wrap:anywhere]">
+					{title || host}
+				</span>
+				{sub && (
+					<span className="truncate text-muted text-xs leading-tight">
+						{sub}
+					</span>
+				)}
+			</span>
+			<Icon
+				name="arrowUpRight"
+				size={13}
+				aria-hidden
+				className="shrink-0 text-ghost"
+			/>
+		</span>
+	);
+}
+
+/** 依据的图标：线程、事项、定时各一种，认不出的不带图标。 */
 const BASIS_ICON: Partial<Record<string, IconName>> = {
 	thread: "chats",
 	item: "target",
 	schedule: "clock",
-	url: "globe",
 };
-
-/** 网址只显示主机名（去掉 www.）；解析不了的原样。 */
-function urlHost(raw: string): string {
-	try {
-		return new URL(raw).hostname.replace(/^www\./, "");
-	} catch {
-		return raw;
-	}
-}
 
 /**
  * 「消息来源」子菜单顶部的抬头（M55）：主动 / 紧急主动与是否推送两枚小标签、没推送的原因、由什么触发。
@@ -221,9 +267,9 @@ function sourceNote(say: SayMeta | undefined, t: TFunction): ReactNode {
 }
 
 /**
- * 「消息来源」子菜单里可点的行（M55）：「盯守」一组（核验过的盯守，点了去它的定时）与「依据」一组
- * （线程、事项、定时、网址，点了就去；网址行尾带 ↗）。说明部分在抬头（`sourceNote`）里。
- * `labels` 与 `say.basis` 一一对应：线程是标题、定时是名字、网址是主机名。
+ * 「消息来源」子菜单里可点的行（M55）：「来源」一组（网页，`SourceRow`，点了在新窗口打开）、「盯守」一组（核验过的
+ * 盯守，点了去它的定时）与「依据」一组（线程、事项、定时，点了就去）。说明部分在抬头（`sourceNote`）里。
+ * `labels` 与 `say.basis` 一一对应：线程是标题、定时是名字、网址是网页标题或主机名。
  */
 function sourceItems(
 	say: SayMeta | undefined,
@@ -233,6 +279,17 @@ function sourceItems(
 ): MenuItem[] {
 	if (!say) return [];
 	const out: MenuItem[] = [];
+	for (const [i, b] of say.basis.entries())
+		if (b.kind === "url")
+			out.push({
+				key: `basis:url:${b.ref}`,
+				section: t("mainline.say.sourcesGroup"),
+				label: labels[i] ?? b.ref,
+				card: <SourceRow url={b.ref} title={b.title} />,
+				// 完整地址放进悬停提示
+				title: b.ref,
+				onSelect: () => void window.open(b.ref, "_blank", "noreferrer"),
+			});
 	const scheduleLink = (id: string) => () =>
 		navigate(`/settings/automations?schedule=${encodeURIComponent(id)}`);
 	if (say.watch) {
@@ -259,6 +316,7 @@ function sourceItems(
 	}
 	const basisGroup = t("mainline.say.basisGroup");
 	for (const [i, b] of say.basis.entries()) {
+		if (b.kind === "url") continue;
 		const key = `basis:${b.kind}:${b.ref}`;
 		const base = {
 			key,
@@ -281,22 +339,6 @@ function sourceItems(
 				break;
 			case "schedule":
 				out.push({ ...base, onSelect: scheduleLink(b.ref) });
-				break;
-			case "url":
-				out.push({
-					...base,
-					// 主机名之外的完整地址放进悬停提示；行尾 ↗ 表示在新窗口打开
-					title: b.ref,
-					hint: (
-						<Icon
-							name="arrowUpRight"
-							size={13}
-							aria-hidden
-							className="text-ghost"
-						/>
-					),
-					onSelect: () => void window.open(b.ref, "_blank", "noreferrer"),
-				});
 				break;
 			default:
 				out.push({ ...base, disabled: true });
