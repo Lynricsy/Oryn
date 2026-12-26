@@ -44,8 +44,11 @@ describe("设置页的滚动位置", () => {
 		scrollTo(300);
 		await go(-1);
 		expect(scroller().scrollTop).toBe(420);
-		// 从目录再点进同一页：从头看起
+		// 从目录再点进同一页：从头看起；没滚动就后退、前进，也不冒出上一次访问的位置
 		await go("/settings/secrets");
+		expect(scroller().scrollTop).toBe(0);
+		await go(-1);
+		await go(1);
 		expect(scroller().scrollTop).toBe(0);
 		// 页面上的返回键是一次新的导航
 		await go("/settings");

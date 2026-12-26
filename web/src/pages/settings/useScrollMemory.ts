@@ -7,8 +7,9 @@ import { useLocation, useNavigationType } from "react-router";
 
 const WAIT_MS = 10_000;
 
-/** 各页离开时的位置，只在内存里 */
-const tops = new Map<string, number>();
+/** 每条历史记录、每一页最近一次离开时的位置，只在内存里 */
+const byEntry = new Map<string, number>();
+const byPlace = new Map<string, number>();
 /** 正在看的页与它之前的一页：区分返回上一级与点进新的一页 */
 let current = "";
 let previous = "";
@@ -19,9 +20,9 @@ export function useScrollMemory(
 	/** 页的身份（路径加标签），与滚动容器的 key 一致 */
 	place: string,
 ): void {
-	const { hash } = useLocation();
+	const { hash, key } = useLocation();
 	const action = useNavigationType();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在换页时恢复；锚点在同一页里变化由 useRowAnchor 处理
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在换了历史记录时恢复
 	useLayoutEffect(() => {
 		const el = scroller.current;
 		const box = content.current;
@@ -30,9 +31,18 @@ export function useScrollMemory(
 			previous = current;
 			current = place;
 		}
-		const back = action === "POP" || previous.startsWith(`${place}/`);
+		const saved =
+			action === "POP"
+				? byEntry.get(key)
+				: previous.startsWith(`${place}/`)
+					? byPlace.get(place)
+					: undefined;
 		// 地址带锚点时滚到那一行（useRowAnchor）
-		const want = back && !hash ? (tops.get(place) ?? 0) : 0;
+		const want = hash ? 0 : (saved ?? 0);
+		const save = (top: number) => {
+			byEntry.set(key, top);
+			byPlace.set(place, top);
+		};
 		const abort = new AbortController();
 		const { signal } = abort;
 		let waiting = false;
@@ -51,13 +61,14 @@ export function useScrollMemory(
 			grown?.observe(box);
 			restore();
 		}
+		if (!waiting) save(el.scrollTop);
 		const timer = window.setTimeout(stop, WAIT_MS);
 		for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
 			window.addEventListener(type, stop, { passive: true, signal });
 		el.addEventListener(
 			"scroll",
 			() => {
-				if (!waiting) tops.set(place, el.scrollTop);
+				if (!waiting) save(el.scrollTop);
 			},
 			{ passive: true, signal },
 		);
@@ -66,5 +77,5 @@ export function useScrollMemory(
 			window.clearTimeout(timer);
 			grown?.disconnect();
 		};
-	}, [place]);
+	}, [place, key]);
 }

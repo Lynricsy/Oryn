@@ -135,6 +135,33 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(text).toContain("Operation 2 makes no change");
 	});
 
+	it("多文件里有的操作全被拒：头部只算落地的文件，各文件的原因都显示", () => {
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{ input: "[b.ts]\nPUT 1.=1:\n+x\n[c.ts]\nPUT 1.=1:\n+y" }}
+				result={{
+					...ok("partly", {
+						rejected: "b.ts: …\n\nc.ts: …",
+						perFileResults: [
+							{ path: "/w/b.ts", op: "update", diff: "+1|x" },
+							{
+								path: "/w/c.ts",
+								op: "update",
+								diff: "",
+								rejected: "op 1 is stale",
+							},
+						],
+					}),
+					isError: true,
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1");
+		expect(container.textContent).toContain("op 1 is stale");
+	});
+
 	it("移动文件：头条是原路径，后面写移动到哪", () => {
 		const { container } = render(
 			<ToolView

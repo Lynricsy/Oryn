@@ -144,6 +144,11 @@ function fileEntry(d: Record<string, unknown>): FileEntry {
 	};
 }
 
+/** 这个文件有没有改动落地：操作全被拒的文件在 Core 里仍有一条 `op: "update"`、diff 为空的结局。 */
+export function landed(e: FileEntry): boolean {
+	return !!e.diff || e.move !== null || e.op === "create" || e.op === "delete";
+}
+
 /** 本次调用涉及的文件：补丁段头（hashline / apply_patch）→ path 参数 → edits[].path，去重保序。 */
 export function editPaths(args: Record<string, unknown>): string[] {
 	const input = str(args.input) ?? str(args._input);
@@ -227,6 +232,8 @@ function Meta({ args, result }: ToolRenderProps): ReactNode {
 	const entries = editOutcome(args, result);
 	let added = 0;
 	let removed = 0;
+	// 操作全被拒的文件没有改动，不算进文件数
+	const files = entries.filter((e) => !e.rejected || landed(e)).length;
 	for (const e of entries) {
 		if (!e.diff || e.isError) continue;
 		const s = diffStats(e.diff);
@@ -236,9 +243,7 @@ function Meta({ args, result }: ToolRenderProps): ReactNode {
 	return (
 		<>
 			<MetaDiff added={added} removed={removed} />
-			{entries.length > 1 && (
-				<span>{t("toolRender.meta.files", { count: entries.length })}</span>
-			)}
+			{files > 1 && <span>{t("toolRender.meta.files", { count: files })}</span>}
 		</>
 	);
 }

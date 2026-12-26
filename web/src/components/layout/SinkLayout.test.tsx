@@ -256,6 +256,14 @@ describe("开关", () => {
 		window.history.forward();
 		await settle();
 		expect(location.pathname).toBe("/t/b");
+
+		// 只是打开又收起侧栏：之后再前进没有地方可跳，不能停在标记上
+		act(() => uiStore.getState().setSidebar(true));
+		act(() => uiStore.getState().setSidebar(false));
+		await settle();
+		window.history.forward();
+		await settle();
+		expect(window.history.state).toEqual({ idx: 1 });
 		window.history.replaceState(null, "", "/");
 	});
 

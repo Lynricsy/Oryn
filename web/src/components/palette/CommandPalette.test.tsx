@@ -90,7 +90,7 @@ function Where() {
 	return <span data-testid="where">{pathname + search + hash}</span>;
 }
 
-function mount() {
+function mount(at = "/start") {
 	const qc = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: Infinity } },
 	});
@@ -101,7 +101,7 @@ function mount() {
 	act(() => openPalette());
 	return render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter initialEntries={["/start"]}>
+			<MemoryRouter initialEntries={[at]}>
 				<Routes>
 					<Route path="*" element={<Where />} />
 				</Routes>
@@ -227,6 +227,23 @@ describe("CommandPalette", () => {
 			entryId: "e1",
 			seq: 7,
 		});
+	});
+
+	it.each([
+		["/assistant/b/bot_primary", "/assistant/b/bot_primary"],
+		["/assistant/T-old", "/assistant/T-old"],
+	])("停在主 Bot 主线的 %s 上：命中不换到另一个地址", async (here, want) => {
+		act(() =>
+			indexStore
+				.getState()
+				.setAll([th("T-old", "", { kind: "assistant", main: true })], 2),
+		);
+		mount(here);
+		type("网关");
+		await screen.findByText("另有 2 个 fork");
+		const group = screen.getByRole("group", { name: "对话内容" });
+		fireEvent.click(group.querySelectorAll("[role=option]")[0] as HTMLElement);
+		expect(where()).toBe(want);
 	});
 
 	describe("换了关键词，旧词的内容命中不能再执行（审查 WU1-04）", () => {
