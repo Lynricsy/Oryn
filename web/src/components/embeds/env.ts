@@ -8,7 +8,9 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, type Schemas } from "../../api/client";
-import { resolveLocalPath } from "../../lib/embed-target";
+import { useAssistantFiles } from "../../api/library-queries";
+import { FILE_ID_RE } from "../../lib/attachments";
+import { fileNameOf, resolveLocalPath } from "../../lib/embed-target";
 import { orbFileSource } from "../../lib/file-source";
 import { threadOrb, threadOrbFileUrl } from "../../lib/thread-orb";
 import type { AtomTable } from "./atoms";
@@ -58,6 +60,23 @@ export interface LocalFile {
 }
 
 /**
+ * 文件库文件在 `paths` 里的真实写法：链接对得上两个名字时（`a%20b` 可能是 `a b`，也可能名字里就有 `%20`），按 id 查文件库里
+ * 登记的名字。只有一种写法、不是文件库的、只读页、文件已删除时为 undefined。
+ */
+function useLibraryPath(
+	env: EmbedEnv,
+	paths: readonly string[],
+): string | undefined {
+	const raw = paths.length > 1 ? paths.at(-1) : undefined;
+	const id = raw?.startsWith("~/library/")
+		? FILE_ID_RE.exec(raw)?.[1]
+		: undefined;
+	const files = useAssistantFiles(undefined, !!id && !env.readOnly);
+	const name = id && files.data?.find((f) => f.id === id)?.name;
+	return name ? paths.find((p) => fileNameOf(p) === name) : undefined;
+}
+
+/**
  * 本地文件的路径与活读地址。`paths` 是目标可能指的路径（`localPaths`）：不止一个时逐个 stat，取第一个存在的，都不存在时用第一个；
  * 问到之前 `path` 是第一个、`url` 为 null。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
  */
@@ -66,6 +85,7 @@ export function useLocalFile(
 	paths: readonly string[],
 	enabled: boolean,
 ): LocalFile {
+	const library = useLibraryPath(env, paths);
 	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
 	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
 	const needRoot = orb !== null && direct === null;
@@ -113,10 +133,11 @@ export function useLocalFile(
 		staleTime: 30_000,
 	});
 	const settling = probing && found.isPending;
-	const path = found.data ?? candidates[0] ?? null;
+	const path = library ?? found.data ?? candidates[0] ?? null;
 	return {
 		path,
-		written: paths[path === null ? 0 : candidates.indexOf(path)] ?? "",
+		written:
+			library ?? paths[path === null ? 0 : candidates.indexOf(path)] ?? "",
 		url: orb && path && !settling ? threadOrbFileUrl(env.threadId, path) : null,
 		pending: (needRoot && root.isPending) || settling,
 	};

@@ -312,6 +312,83 @@ describe("EmbedMedia", () => {
 		indexStore.setState({ threads: {} });
 	});
 
+	it("文件库里的文件显示登记的名字：名字里就有 %20 的照样显示，链接编码过的显示空格", async () => {
+		const a = `afl_${"A".repeat(26)}`;
+		const b = `afl_${"B".repeat(26)}`;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({
+					files: [
+						{ id: a, name: "raw%20name.mp4" },
+						{ id: b, name: "raw name.mp4" },
+					],
+				}),
+			),
+		);
+		for (const [id, name] of [
+			[a, "raw%20name.mp4"],
+			[b, "raw name.mp4"],
+		] as const) {
+			const target = `~/library/shared/${id}/raw%20name.mp4`;
+			const snap = { target, sha256: SHA, size: 30, mime: "video/mp4" };
+			// 有快照（Bot 主线、Space 对话）与没有快照（房间、白板）
+			for (const e of [
+				env({ libraryOnly: true, snapshots: [snap] }),
+				env({ libraryOnly: true, libraryUrl: () => "/file" }),
+			]) {
+				const { container, unmount } = render(
+					wrap(
+						<Markdown
+							embeds={markdownEmbeds(e)}
+							text={`![](${target})\n\n见 [](${target})`}
+						/>,
+					),
+				);
+				await waitFor(() =>
+					expect(
+						container.querySelector(".md-embed-caption")?.textContent,
+					).toBe(name),
+				);
+				const pill = container.querySelector("a[download]");
+				expect(pill?.textContent).toContain(name);
+				expect(pill).toHaveAttribute("download", name);
+				unmount();
+			}
+		}
+	});
+
+	it("工作线程里有快照的媒体：没写说明时按实际存在的文件显示名字", async () => {
+		orbFiles = ["/home/user/repo/c%20d.mp4"];
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(
+						env({
+							snapshots: [
+								{
+									target: "c%20d.mp4",
+									sha256: SHA,
+									size: 3,
+									mime: "video/mp4",
+								},
+							],
+						}),
+					)}
+					text={"![](c%20d.mp4)"}
+				/>,
+			),
+		);
+		await waitFor(() =>
+			expect(container.querySelector(".md-embed-caption")?.textContent).toBe(
+				"c%20d.mp4",
+			),
+		);
+		expect(container.querySelector("video")?.getAttribute("src")).toBe(
+			`/api/v1/blobs/${SHA}`,
+		);
+	});
+
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
 		const { container } = render(
 			wrap(
