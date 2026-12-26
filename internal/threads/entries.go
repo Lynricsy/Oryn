@@ -223,7 +223,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		seq    int64
 		// user：主会话文件里新写入、落在活动分支上的 role = user 条目（交给 MessageObserver）
 		user bool
-		// embeds：推送前要查出该条目登记的快照（带了 embeds 的助手消息，或重发的助手消息——库里可能有首次的快照）
+		// embeds：推送前要查出该条目登记的快照（带了 embeds 的消息，或重发的可带快照的消息——库里可能有首次的快照）
 		embeds bool
 	}
 	main := isMainFile(p.File)
@@ -237,7 +237,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var lastMsg, lastPrompt *int64
 	var rev int64
 	// 先在写事务外解析 JSON 与扫描 blob 引用，缩短 SQLite 写锁持有时间。
-	// embeds（M51）先校验、按行分组，只有解析成功的助手消息行可以带；lineEmbeds 与 parsed 按下标对齐（没有任何快照时为 nil）。
+	// embeds（M51）先校验、按行分组，只有解析成功的助手消息与工具结果（录屏）行可以带；lineEmbeds 与 parsed 按下标对齐（没有任何快照时为 nil）。
 	byLine := embedsByLine(p.Embeds, len(p.Lines))
 	parsed := make([]ParsedEntry, 0, len(p.Lines))
 	var lineEmbeds [][]apigen.EntryEmbed
@@ -250,12 +250,15 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		parsed = append(parsed, pe)
 		es := byLine[i]
 		switch {
-		case pe.Assistant && libraryMediaOnly(t.kind, t.research):
-			es = s.replyEmbeds(ctx, t.id, pe.Payload) // 不采信上报的
+		case libraryMediaOnly(t.kind, t.research): // 不采信上报的
+			es = nil
+			if pe.Assistant {
+				es = s.replyEmbeds(ctx, t.id, pe.Payload)
+			}
 		case main && t.main && pe.Assistant && s.lib != nil && strings.Contains(line, "~/library/"):
 			es = s.speechEmbeds(ctx, t.id, pe.Payload, es)
 		}
-		if len(es) > 0 && pe.Assistant {
+		if len(es) > 0 && pe.canEmbed() {
 			if lineEmbeds == nil {
 				lineEmbeds = make([][]apigen.EntryEmbed, len(p.Lines))
 			}
@@ -345,7 +348,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			out = append(out, ingested{parsed: pe, seq: seq,
 				user:   main && isNew && !moved && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
-				embeds: pe.Assistant && (len(embeds) > 0 || !isNew || moved)})
+				embeds: pe.canEmbed() && (len(embeds) > 0 || !isNew || moved)})
 			if !main {
 				continue
 			}

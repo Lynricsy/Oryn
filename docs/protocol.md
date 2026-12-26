@@ -1008,6 +1008,7 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 
 ### 桌面无障碍与 resume 脚本
 
+- **密钥环**：镜像预装 `gnome-keyring`，`/usr/local/share/dbus-1/services/` 覆盖它的三个 D-Bus 激活文件，改经 `/usr/local/lib/oryn/keyring-daemon.sh` 启动；程序首次访问 `org.freedesktop.secrets` 时由 session dbus 拉起，随总线一起结束，orbd 不监管。脚本在目录里没有任何密钥环时放一个空密码的 `login.keyring`（0600，明文），已有的不动。main 屏的目录是 `~/.local/share/keyrings`；非 main 屏的 `dbus-daemon` 带 `ORYN_KEYRING_DATA_HOME=~/.oryn/desktop/screens/<id>/share`，因为多个守护进程同时写一个文件会丢条目。两处都在工作区归档的范围内。旧镜像没有密钥环，这个变量不起作用。Electron 按桌面环境名选后端，认不出 Openbox，所以应用清单里的代码编辑器带 `--password-store=gnome-libsecret`；非 main 屏启动它时 orbd 另加 `--user-data-dir=~/.oryn/desktop/screens/<id>/vscode`，密文与加密它的密钥环同屏。
 - **无障碍总线**：显示栈启动时，orbd 建 `$HOME/.oryn/desktop/run`（权限 0700）并拉起 `dbus-daemon --session --address=unix:path=$HOME/.oryn/desktop/run/bus`（至多等 5s；缺少 `dbus-daemon` 或中途退出只记警告，不阻塞或重启 Xvnc）。`baseEnv` 在桌面启用时注入 `DBUS_SESSION_BUS_ADDRESS`、`XDG_RUNTIME_DIR`、`GTK_A11Y=atspi`、`ACCESSIBILITY_ENABLED=1`（agent、受管服务、桌面应用与 `computer` 执行器共用）。M45 起非 `main` 屏各有一条 session dbus（`~/.oryn/desktop/screens/<id>/run/bus`），这块屏的应用与执行器用它，见「M45」。
 - **桌面 `resume` 脚本**：openbox 就绪并通过窗口管理器探针闸门后显示代数 `displayGen` 加 1。当显示已就绪、工作区已就绪（本进程 `runSetupLocked` 返回过）且 `displayGen > resumedGen` 时，按顺序查找 `<workdir>/.oryn/desktop/resume`、`$HOME/.oryn/desktop/resume` 中第一个存在且可执行的脚本，在独立进程组里执行一次（工作目录分别为 `workdir` 或 `$HOME`），输出追加到 `$HOME/.cache/oryn/logs/desktop/resume.log`，orbd 最多等 60s、超时不杀进程。冻结唤醒不增加 `displayGen`，不重复执行；带 `deferResume=true` 的 `setup.run`（拍项目快照前）不通知工作区就绪，留给随后的 `resume.run` 触发。
 
@@ -1023,7 +1024,7 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 - **参数与保留**：每台 orb 同时最多一个录制；ffmpeg `x11grab` 录 `:1`（15 fps，`libx264 -preset veryfast -crf 28 -pix_fmt yuv420p -movflags +faststart`，宽高取开始时的根窗口偶数尺寸，缺省 1280×800），单次上限 10 分钟（`stoppedBy="limit"`），`$HOME/recordings/` 只保留最新 20 个录制文件；停止时往 stdin 写 `q` 等待至多 10s 收尾，超时对进程组 `SIGKILL` 并置 `truncated=true`。显示失效或 ffmpeg 异常退出记 `stoppedBy="error"`。M45 起录制器按屏：每块屏同时最多一个，本机路由带 `?screen=`，非 `main` 屏的文件在 `$HOME/recordings/<屏幕 id>/`，各保留 20 个，见「M45」。
 - **人工输入前停录**：录制进行中若控制状态进入 `user`、`ask` 或从 `agent` 变回 `idle`，orbd 先在锁外以 `stoppedBy="control"` 结束录制并等 ffmpeg 退出，再按原顺序上报新控制状态，保证网页放开人工输入前录制已停；`user` 与 `ask` 状态下拒绝 `start`（`control_user`）。唯一的例外是 M47 的演示录制：主人在控制面的演示入口主动开始，只在主人持有这块屏时录，接管不结束它，见「M47」的「演示模式」。
 - **错误码**（本机路由 HTTP 409，sock 同名 `code`）：`already_recording`（已在录制）、`not_recording`（未在录制且无待取走结果）、`not_ready`（显示未就绪）、`control_user`（控制状态为 `user` 或 `ask`）；其它内部错误本机路由回 500 `failed`、sock 回 `internal`。
-- **工具调用链**：线程内扩展工具 `desktop_record {action: start|stop}` 经 `ORYN_ARTIFACT_SOCK`（`orbd.sock`，已加入允许列表）调用，网页卡片以 `orbFileSource` 的 `fs/file` 地址流式播放（`preload="none"`）；全局助手宿主工具 `computer_record {action: start|stop}` 由控制面经 `fs` 流调本机路由，停止后若 `bytes ≤ transferMax` 则经 `GET /fs/file` 存入文件库（`Source: assistant`），工具 `details` 为 `{recording, libraryFileId?}`。
+- **工具调用链**：线程内扩展工具 `desktop_record {action: start|stop, title?, summary?}`（stop 必须带 `title` 与 `summary`，缺了报错且不停止录制）经 `ORYN_ARTIFACT_SOCK`（`orbd.sock`，已加入允许列表）调用，网页把标题、说明与录像拼成一张录像卡片直接放在回复里（不套工具卡），播放控制面上的快照（`Entry.embeds`，见 M51「快照」）；没有快照时（旧录像、超过 100 MiB）以 `orbFileSource` 的 `fs/file` 地址流式播放（`preload="none"`）；全局助手宿主工具 `computer_record {action: start|stop}` 由控制面经 `fs` 流调本机路由，停止后若 `bytes ≤ transferMax` 则经 `GET /fs/file` 存入文件库（`Source: assistant`），工具 `details` 为 `{recording, libraryFileId?}`。
 
 ## M36：桌面浏览器出口代理与 Profile 管理
 
@@ -1170,7 +1171,7 @@ http 站点也经 CONNECT 隧道（目标端口 80）。不允许 CONNECT 到 44
 
 `desktop.profile.use` 按顺序检查：
 
-1. 调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`。
+1. 调用方线程须属于本 orb、`kind = work`、未归档（正在跑的一轮除外，见 `thread.create`）→ 否则 `forbidden`。
 2. 桌面控制状态为 `user` 或 `ask` → `control_user`（不在主人操作时关掉浏览器）。
 3. `name` 非空时按名字找 Profile：找不到，或 `agentSelectable = false` → `profile_not_allowed`，两种情况是同一个错误，不泄露是否存在。
 4. 全自动入口建立的 orb（`orbs.automation = 1`：GitHub 触发、项目定时、Webhook）选非空的 `name` → `automation_orb`，只允许 `none`。主人仍可在界面上给这类 orb 选 Profile。
@@ -1282,7 +1283,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |---|---|---|
 |`agent.start` 协调档|`LinkCtlAgentStartParams.profile = coordinator`、`systemPrompt`|**只有协调宿主接受**：普通 orbd 收到非空 `profile` → `invalid_params`；协调宿主要求 `profile = coordinator` 且 `systemPrompt` 含换行，`env` 必须为空。协调宿主把 `systemPrompt` 原子写到 `<home>/.oryn/coordinator/prompts/<threadId>.md`（0600），argv 只带该路径（omp 对不含换行的 `--system-prompt` 值按文件读取），正文不出现在 `/proc/<pid>/cmdline`。omp 参数恰为 `--mode rpc-ui --cwd <cwd> --session-dir <dir> --no-tools --tools read,write --no-skills --no-extensions --no-rules --no-context-files --no-lsp --config <overlay.yml> --system-prompt <提示词文件>`（`--tools read,write` 自 M13 起，见「M13：全局助手文件库进协调宿主」），环境从零构造（`HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING=1 ORYN_NERD_GLYPHS=1 ORYN_THREAD_ID`；`PI_INTENT_TRACING=1` 让工具调用照旧带 intent（Core 19 起 RPC 默认关闭）；`ORYN_NERD_GLYPHS=1` 让标题卡片用 Nerd 字形而非 emoji（Core `oryn-v19.0.1-4` 起）；Core 19 起 omp 的原生文件锁在 Linux 上本就是旁路文件 + OFD 锁，不再设 `PI_FILE_LOCK_BACKEND`，见 Oryn Core 的 ORYN.md）|
 |hello `features`|`LinkCtlHelloParams.features`|普通 orbd 追加 `threads`（orb 内线程与定时方法）。`coordinator` **只由** `orynd coordinator-host` 上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`（后两项自 M13），`onRequest` 只认 `setup.run / resume.run / agent.start / agent.stop / shutdown / omphome.apply / library.sync / library.fetch`|
-|`thread.create`|`LinkCtlThreadCreateParams{threadId, prompt, title?, type?}` → `LinkCtlThreadInfo`|orbd→orynd 请求。`threadId` 一律是**调用方**线程（须属于本 orb、`kind = work`、未归档，否则 `forbidden`）。新线程取调用方的项目与 Space，`parentThreadId` = 调用方，新 orb；首条提示词前加来源头行 `[Oryn message from thread "" (<调用方 id>) — sent by an agent, not typed by the owner]`。限额检查与创建在同一把锁下（并发请求不能越过限额）|
+|`thread.create`|`LinkCtlThreadCreateParams{threadId, prompt, title?, type?}` → `LinkCtlThreadInfo`|orbd→orynd 请求。`threadId` 一律是**调用方**线程（须属于本 orb、`kind = work`、未归档，否则 `forbidden`；归档时还在跑的那一轮里照常可用，直到这一轮结束，见 `store.OrbCallerDenied`）。新线程取调用方的项目与 Space，`parentThreadId` = 调用方，新 orb；首条提示词前加来源头行 `[Oryn message from thread "" (<调用方 id>) — sent by an agent, not typed by the owner]`。限额检查与创建在同一把锁下（并发请求不能越过限额）|
 |`thread.send` / `thread.get`|`LinkCtlThreadSendParams{threadId, target, message, steer?}` → `LinkCtlOkResult`（`steer` 缺省为真：目标正在工作时插进当前回合，显式 false 才排在当前回合之后）；`LinkCtlThreadGetParams{threadId, target}` → `LinkCtlThreadInfo`|`target` 须在 `thread.pull` 的范围内（父线程、直接子线程、同项目、同 Space 与本 orb 挂载了其仓库的项目的工作线程；全自动 orb 上的线程只与亲属互通），否则 `forbidden`；跑在 runner 上的线程只有亲属能联系，平级 → `runner_unsupported`。`send` 以自动化身份投递，正文前加 `[Oryn message from thread "" (<id>) — sent by an agent, not typed by the owner]`（名称恒为空串：标题由 agent 控制，不进头行；界面按 id 取当前标题）|
 |`LinkCtlThreadInfo`|`{id, title, state, settled, lastAssistantText?(≤8000), url}`|`settled` = `state ∈ {idle, awaiting_input, error}`|
 |`thread.pull`|`LinkCtlThreadPullParams{threadId, target, have[≤256], bundlePath}` → `LinkCtlThreadPullResult{branch?, head, snapshot, dirty, bundled}`|orb 内 `oryn thread pull <id>` 经 `orbd.sock` 转来（orbd 转发上限 15 分钟）。`target` 须是调用方的父线程、直接子线程，或同一项目 / 同一 Space 的工作线程，否则 `forbidden`；平级互取时任一方所在 orb 标为全自动（`orbs.automation`）→ `forbidden`；目标跑在 runner 上 → `runner_unsupported`；目标没有 orb → `no_orb`。控制面对目标 orb 调 `POST /sync/prepare{have}`（目标冻结或停机时先唤醒，至多 2 分钟；目标仓库只多出 `refs/oryn/sync/*` 与悬空的快照提交），有 bundle 时把 `GET /sync/bundle` 的字节以 `PUT /fs/file?overwrite=false` 写到调用方 orb 的 `bundlePath`（≤512MiB）。CLI 在本仓库 git 目录下的临时目录收 bundle，带 fsck fetch 进本次调用独有的 `refs/oryn/pull-tmp/<临时目录名>/*`，校验后在一个 `git update-ref --stdin` 事务里同时写 `refs/oryn/threads/<id>/head`（对方已提交的工作）与 `.../snapshot`（另含未提交改动，没有时同 head），两者要么都更新、要么都不变；无论成败都删掉临时 ref 与文件。不动工作区、index 与当前分支。`have` 依次是本仓库的 HEAD、上次取回的这两个 ref、`refs/remotes`、`refs/heads`；两边没有共同提交 → `sync_no_common`|
@@ -3577,7 +3578,7 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 
 ### ctl `box.call`（orbd→orynd 请求）
 
-orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadId` 与非空 `op` 后原样转成 ctl `box.call`（转发上限 45 分钟；`runner.sock` 不提供，runner 的 link 拒绝该方法）。参数 `LinkCtlBoxCallParams{threadId, op, params}`，结果 `LinkCtlBoxCallResult{result}`（每个 `op` 的 `result` 都是 JSON 对象）。控制面校验调用方线程存在、`kind = work`、未归档、`orb_id` 等于当前 link 的 orb，且该 orb 的 `automation == 0`，否则回 `forbidden`；操作者记 `{agent, threadId}`。
+orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadId` 与非空 `op` 后原样转成 ctl `box.call`（转发上限 45 分钟；`runner.sock` 不提供，runner 的 link 拒绝该方法）。参数 `LinkCtlBoxCallParams{threadId, op, params}`，结果 `LinkCtlBoxCallResult{result}`（每个 `op` 的 `result` 都是 JSON 对象）。控制面校验调用方线程存在、`kind = work`、未归档（正在跑的一轮除外，见 `thread.create`）、`orb_id` 等于当前 link 的 orb，且该 orb 的 `automation == 0`，否则回 `forbidden`；操作者记 `{agent, threadId}`。
 
 |`op`|`params`|`result`|
 |---|---|---|
@@ -6743,7 +6744,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 
 ### 快照
 
-- **触发**：orbd tailer 每读到一行 `type: message`、`role: assistant` 的完整行，用 `internal/embedref` 从 text 块里提取 `![…](本地媒体)` 的目标。提取时跳过围栏代码与行内代码，不认带 scheme 的目标（`file://` 除外）。
+- **触发**：orbd tailer 每读到一行 `type: message`、`role: assistant` 的完整行，用 `internal/embedref` 从 text 块里提取 `![…](本地媒体)` 的目标。提取时跳过围栏代码与行内代码，不认带 scheme 的目标（`file://` 除外）。`desktop_record` 成功停止的结果行（`role: toolResult`，含经 `xd://` 或 bash 工具命令派发的）同样触发，目标是录像路径 `details.path`。
 - **限制**：
   - 必须是普通文件（跟随符号链接，`O_NONBLOCK` 打开以防 FIFO）。
   - 单个不超过 100 MiB，每行最多 16 个。
@@ -6755,7 +6756,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - `target` 是 CommonMark 链接目的地的值（同 mdast `image.url`：去掉尖括号，处理反斜杠转义与字符引用；不做百分号解码）。
   - `mime` 按扩展名决定。
 - **控制面校验**：逐项检查，不合格的丢弃：
-  - 下标在本批之内，所在行是 assistant 消息。
+  - 下标在本批之内，所在行是 assistant 消息或工具结果。
   - sha 是 64 位 hex。
   - mime 等于扩展名对应的类型。
   - size 不超过 100 MiB。
@@ -6776,7 +6777,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
   - SVG 永不内联，Web 取回文本、清洗后显示。
-- **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）、且条目在分享范围内。
+- **分享页**：返回的 `embeds` 与 blob 授权，都要求 target 仍出现在清洗后的公开正文里（不在代码 span 里）或公开的录屏结果里、且条目在分享范围内。
 - **CSP**：Web 的 `media-src` 放行 `https:`，与 `img-src` 同一口径。
 
 ### 控制面对象

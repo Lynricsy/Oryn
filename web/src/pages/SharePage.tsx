@@ -588,6 +588,7 @@ function ShareView({
 		() => ({
 			threadId: key,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			liveTools: model.liveTools,
 			interruptedTools: model.interruptedTools,
 			subagents: {},
@@ -607,6 +608,7 @@ function ShareView({
 		[
 			key,
 			model.toolResults,
+			model.toolEmbeds,
 			model.liveTools,
 			model.interruptedTools,
 			model.viewAnswers,

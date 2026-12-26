@@ -18150,11 +18150,11 @@ export interface components {
             /** @description 行内 `timestamp` 换算的毫秒；无则省略 */
             ts?: components["schemas"]["TimestampMs"];
             payload: components["schemas"]["OmpFrame"];
-            /** @description 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略 */
+            /** @description 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略 */
             embeds?: components["schemas"]["EntryEmbed"][];
         };
         /**
-         * @description 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+         * @description 助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
          *     Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
          */
         EntryEmbed: {
@@ -22730,7 +22730,7 @@ export interface components {
             endOffset: number;
             lines: string[];
             /**
-             * @description M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+             * @description M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
              *     `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
              */
             embeds?: components["schemas"]["LinkCtlEntryEmbed"][];

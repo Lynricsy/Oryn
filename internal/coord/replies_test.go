@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	tt "github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 // 回话鉴权与登记的写入 / 回滚 / 消费互斥：send_message 在 repMu 下写了临时登记、投递失败回滚，期间到达的回话不能
@@ -141,4 +142,41 @@ func TestThreadReplyToConversation(t *testing.T) {
 		require.NoError(t, send(chat.ID, "进度"), i)
 	}
 	assert.Equal(t, CodeRateLimited, ctlCode(t, send(chat.ID, "进度")), "10 分钟 10 条")
+}
+
+// 归档不打断正在跑的一轮：这一轮里的 oryn 命令照常可用，跑完照常回报；没有回合在跑时拒绝，并说明是因为归档。归档的线程仍只能用在自己的 orb 上。
+func TestArchivedThreadMidTurn(t *testing.T) {
+	s := newRecoveredTurns(t)
+	s.c.SetTodos(&fakeTodos{})
+	add := func(orb string) error {
+		_, err := s.c.onTodoAdd(s.ctx, orb, raw(apigen.LinkCtlTodoAddParams{ThreadID: s.w.ID, Text: "补用例"}))
+		return err
+	}
+	reply := func() error {
+		_, err := s.c.onThreadSend(s.ctx, *s.w.OrbID, raw(apigen.LinkCtlThreadSendParams{ThreadID: s.w.ID, Target: s.chatA.ID, Message: "更正"}))
+		return err
+	}
+	text := s.wrote(s.chatA, "rep_a", "go")
+	s.exec(t, `UPDATE threads SET state = 'working' WHERE id = ?`, s.w.ID)
+	details(t, s.call(s.chatA, ToolArchiveThread, `{"threadId":"`+s.w.ID+`"}`, true))
+	require.NotNil(t, s.row(s.w.ID).ArchivedAt)
+
+	for _, state := range []string{threads.StateWorking, threads.StateAwaitingInput} {
+		s.exec(t, `UPDATE threads SET state = ? WHERE id = ?`, state, s.w.ID)
+		require.NoError(t, add(*s.w.OrbID), state)
+		require.NoError(t, reply(), state)
+	}
+	err := add(s.newOrb())
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	assert.ErrorContains(t, err, "does not belong to this orb")
+	assert.Len(t, s.in.texts(s.chatA.ID), 2)
+
+	s.happens(threads.StateIdle, tt.User(text), tt.Reply("A-DONE", "stop", ""))
+	assert.Contains(t, s.one(s.chatA), "A-DONE", "归档之后这一轮照常回报")
+
+	for _, err := range []error{add(*s.w.OrbID), reply()} {
+		assert.Equal(t, CodeForbidden, ctlCode(t, err))
+		assert.ErrorContains(t, err, "archived")
+		assert.NotContains(t, err.Error(), "belong")
+	}
 }

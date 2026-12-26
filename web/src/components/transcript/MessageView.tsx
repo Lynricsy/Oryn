@@ -138,7 +138,7 @@ import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
-import { isMediaWork } from "./media-work";
+import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { type ModelRetry, modelErrorKind } from "./retry-errors";
@@ -1648,17 +1648,27 @@ export const ToolCard = memo(function ToolCard({
 			),
 		[ctx.threadId, traceInfo?.seq, file, result?.details, toolName],
 	);
+	const assets = useAssetUrls();
+	const embeds = ctx.toolEmbeds?.get(toolCallId);
+	const snapshotUrl = useCallback(
+		(path: string) => {
+			const e = embeds?.find((x) => x.target === path);
+			return e ? assets.blob(e.sha256) : null;
+		},
+		[embeds, assets],
+	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
 			ctx.readOnly
-				? { AgentAvatar, view }
+				? { AgentAvatar, view, snapshotUrl }
 				: {
+						snapshotUrl,
 						hasAgent: () => true,
 						openAgent: (id: string) => ctx.openSubagent(id),
 						// artifact 卡片（线程页开右面板，协调对话开整页）；只读的分享页不给，卡片不可点
 						openArtifact: ctx.openArtifact,
-						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
+						// desktop_record 没有存档的录像：线程 orb 上的文件；只读的分享页不给
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
 						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
@@ -1686,9 +1696,23 @@ export const ToolCard = memo(function ToolCard({
 			ctx.threadId,
 			file,
 			readSpotlight,
+			snapshotUrl,
 			view,
 		],
 	);
+	const work = useMemo(
+		() => mediaWorkOf(toolName, toolArgs, mergedResult),
+		[toolName, toolArgs, mergedResult],
+	);
+	// 录好的录屏是回复的一部分：直接放录像卡片，不套工具卡
+	const recordings =
+		work?.kind === "recording"
+			? work.recordings.map(({ Result, ...props }, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 结果定稿后脚本里的命令不增减、不换位
+					<Result key={i} {...props} host={host} />
+				))
+			: null;
+	if (work?.kind === "recording" && !work.script) return recordings;
 	const cardView: ToolViewProps = {
 		rootRef: setRootRef,
 		name: toolName,
@@ -1703,11 +1727,8 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		// 生成的图片与录屏是成果，回合结束后也直接显示
-		defaultOpen:
-			active ||
-			expand.expanded ||
-			isMediaWork(toolName, toolArgs, mergedResult),
+		// 生成的图片是成果，回合结束后也直接显示
+		defaultOpen: active || expand.expanded || work?.kind === "image",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -1716,7 +1737,7 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card =
+	const toolCard =
 		!ctx.subSession && asyncFrameOf(result?.details) ? (
 			<BackgroundToolView
 				threadId={ctx.threadId}
@@ -1727,6 +1748,15 @@ export const ToolCard = memo(function ToolCard({
 		) : (
 			<ToolView {...cardView} />
 		);
+	// 脚本里录的屏：脚本仍是收起的工具卡，录像卡片跟在后面
+	const card = recordings ? (
+		<>
+			{toolCard}
+			{recordings}
+		</>
+	) : (
+		toolCard
+	);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;

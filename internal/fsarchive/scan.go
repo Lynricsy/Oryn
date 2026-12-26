@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -30,6 +31,10 @@ var systemSkip = map[string]bool{
 	"var/cache/pacman/pkg": true, "var/lib/pacman/sync": true,
 	"var/lib/docker": true, "var/lib/containerd": true,
 }
+
+// orbdTemp 是 orbd 原子写到一半的临时文件（orbdrt 的 writeFileAtomic：.orbd-<随机数>，写完即改名）的相对 $HOME 路径。orbd 自己
+// 在保存期间不暂停，扫到的这种文件打包时多半已改名，会被当成内容有变化。只认它自己的 ~/.oryn 里的，别处同名的照收。
+var orbdTemp = regexp.MustCompile(`^\.oryn/(.+/)?\.orbd-[0-9]+$`)
 
 // goBuildCache 是 Go 的编译缓存：没有 CACHEDIR.TAG，但位置固定、内容只由 go 命令生成。
 const goBuildCache = ".cache/go-build"
@@ -191,7 +196,7 @@ func (s *scan) walkHome(ctx context.Context, rel string) error {
 	}
 	for _, de := range des {
 		r := filepath.Join(rel, de.Name())
-		if s.exclude[r] {
+		if s.exclude[r] || de.Type().IsRegular() && orbdTemp.MatchString(r) {
 			continue
 		}
 		p := filepath.Join(dir, de.Name())

@@ -55,6 +55,7 @@ const result = (
 function mount(
 	items: TranscriptItem[],
 	results: Record<string, JsonRecord> = {},
+	extra: Partial<TranscriptContextValue> = {},
 ) {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -74,6 +75,7 @@ function mount(
 		forkFrom: () => {},
 		rewindTo: () => {},
 		labelEntry: () => {},
+		...extra,
 	};
 	return render(
 		<QueryClientProvider client={client}>
@@ -107,14 +109,103 @@ describe("回合结束后的图与录屏", () => {
 		const card = (id: string) =>
 			box.querySelector(`[data-tool-call-id="${id}"]`);
 		expect(card("img")?.querySelector("img.tv-img")).not.toBeNull();
+		// 录像卡片直接放在回复里，不套工具卡
 		expect(
-			card("stop")?.querySelector('[aria-expanded="true"]'),
+			card("stop")?.querySelector('[data-testid="recording-card"]'),
 		).not.toBeNull();
+		expect(card("stop")?.querySelector(".tv-card")).toBeNull();
 		expect(card("start")).toBeNull();
 		expect(card("shot")).toBeNull();
 		expect(
 			screen.getByTestId("fold-images").querySelectorAll("img"),
 		).toHaveLength(2);
+	});
+
+	it("分享页：录像从公开的快照地址播放，标题取自 agent 填的参数", () => {
+		const items = [
+			user,
+			agent(2, [
+				call("stop", "desktop_record", {
+					action: "stop",
+					title: "登录流程",
+					summary: "输入密码后进入首页。",
+				}),
+			]),
+			agent(3, text("录好了"), { stopReason: "stop" }),
+		];
+		const sha = "a".repeat(64);
+		const path = "/home/user/recordings/a.mp4";
+		mount(
+			items,
+			{ stop: result({ path }) },
+			{
+				readOnly: true,
+				toolEmbeds: new Map([
+					["stop", [{ target: path, sha256: sha, size: 9, mime: "video/mp4" }]],
+				]),
+			},
+		);
+		expect(screen.getByLabelText("登录流程")).toHaveAttribute(
+			"src",
+			expect.stringContaining(sha),
+		);
+		expect(screen.getByText("输入密码后进入首页。")).toBeInTheDocument();
+	});
+
+	it("混合脚本里录的屏仍放进回复，脚本留作收起的卡片；脚本后面失败也不影响，停止失败的不算", () => {
+		const stop = (exitCode: number, path: string, title: string) => ({
+			tool: "desktop_record",
+			mode: "execute",
+			exitCode,
+			args: { action: "stop", title, summary: "说明" },
+			inner: { path },
+		});
+		const items = [
+			user,
+			agent(2, [
+				call("mix", "bash", {
+					command: "desktop_record stop --title 登录; echo done",
+				}),
+				call("bad", "bash", { command: "desktop_record stop; false" }),
+				call("none", "bash", { command: "desktop_record stop; echo x" }),
+			]),
+			agent(3, text("录好了"), { stopReason: "stop" }),
+		];
+		const box = mount(
+			items,
+			{
+				mix: result({ toolCommands: [stop(0, "/r/a.mp4", "登录")] }),
+				bad: result({ toolCommands: [stop(0, "/r/b.mp4", "退出")] }, 0, true),
+				none: result({ toolCommands: [stop(1, "/r/c.mp4", "没录上")] }),
+			},
+			{
+				toolEmbeds: new Map([
+					[
+						"mix",
+						[
+							{
+								target: "/r/a.mp4",
+								sha256: "a".repeat(64),
+								size: 9,
+								mime: "video/mp4",
+							},
+						],
+					],
+				]),
+			},
+		);
+		const row = (id: string) =>
+			box.querySelector(`[data-tool-call-id="${id}"]`);
+		expect(screen.getByLabelText("登录")).toHaveAttribute(
+			"src",
+			expect.stringContaining("a".repeat(64)),
+		);
+		// 录像不在脚本的卡片里，脚本卡片是收起的
+		expect(screen.getByLabelText("登录").closest(".tv-card")).toBeNull();
+		expect(row("mix")?.querySelector(".tv-card")).not.toBeNull();
+		expect(row("mix")?.querySelector('[aria-expanded="true"]')).toBeNull();
+		expect(row("bad")).toHaveTextContent("退出");
+		expect(row("none")).toBeNull();
 	});
 
 	it("经 bash 工具命令生成的图同样；失败的生成不展开", () => {

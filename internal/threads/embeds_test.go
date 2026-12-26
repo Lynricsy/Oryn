@@ -129,6 +129,28 @@ func TestIngestEntryEmbeds(t *testing.T) {
 	assert.Empty(t, orbs, "丢弃的 embeds 不登记")
 }
 
+// 录屏结果（role=toolResult）带的快照同样入库、推送并登记 blob；重发不覆盖首次的快照。
+func TestIngestRecordingEmbed(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	const video = "/home/user/recordings/a.mp4"
+	line := `{"type":"message","id":"r1","parentId":null,"message":{"role":"toolResult","toolCallId":"c1","toolName":"desktop_record","content":[],"details":{"path":"` + video + `"},"isError":false}}`
+	f.appendEmbeds(th, orb, 0, []apigen.LinkCtlEntryEmbed{{Line: 0, Target: video, Sha256: shaOf('a'), Size: 9, Mime: "video/mp4"}}, line)
+
+	want := []apigen.EntryEmbed{{Target: video, Sha256: shaOf('a'), Size: 9, Mime: "video/mp4"}}
+	assert.Equal(t, want, sink.take()["r1"].Embeds, "实时推送带录像快照")
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	assert.Equal(t, want, page.Entries[0].Embeds)
+	orbs, err := f.st.Q.ListBlobRefOrbs(f.ctx, shaOf('a'))
+	require.NoError(t, err)
+	assert.Equal(t, []string{orb}, orbs, "录像登记到线程上，线程删除前不回收")
+}
+
 func TestMainSpeechLibrarySnapshots(t *testing.T) {
 	f := newFixture(t, Config{})
 	sink := &embedSink{}
