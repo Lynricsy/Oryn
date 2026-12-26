@@ -20,6 +20,7 @@
  * M49 事项：主线页（含窄屏现场）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
+	type CSSProperties,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -67,6 +68,7 @@ import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
 import { useIndex, useThread, useThreadGone } from "../state/stores";
 import {
+	SIDE_MIN_WIDTH,
 	uiStore,
 	usePageChromeLeft,
 	useSidebarToggleShown,
@@ -74,6 +76,8 @@ import {
 } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
+	PANEL_W,
+	PanelResizer,
 	type ScreenHeaderLayout,
 	ThreadScreen,
 } from "./ThreadPage";
@@ -342,6 +346,7 @@ function MainlineLayout({
 	const segments = useViewportSegments();
 	const chromeLeft = usePageChromeLeft();
 	const sideOpen = useUi((s) => s.botSideOpen);
+	const sideWidth = useUi((s) => s.botSideWidth);
 	// 窄屏的标签按 Bot 记：换 Bot 时回到聊天
 	const [picked, setPicked] = useState<{ botId: string; tab: MainTab }>({
 		botId,
@@ -373,6 +378,8 @@ function MainlineLayout({
 	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
 	const sideShown = segments !== null || (tabbed ? away : sideOpen);
+	// 能拖宽的右列（expanded 单段）
+	const column = !segments && !tabbed;
 	// 现场首次露出后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没露出过就不挂（省掉它的查询）
 	const [sideFor, setSideFor] = useState<string | null>(null);
 	if (sideShown && sideFor !== botId) setSideFor(botId);
@@ -380,7 +387,7 @@ function MainlineLayout({
 		<HeroSideContext.Provider value={heroSide}>
 			<div
 				data-testid="assistant-page"
-				className="relative flex h-full min-w-0 flex-1"
+				className={`relative flex h-full min-w-0 flex-1 ${column ? "@container" : ""}`}
 			>
 				{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
 				<div
@@ -402,11 +409,27 @@ function MainlineLayout({
 						data-testid={tabbed ? undefined : "bot-side"}
 						aria-label={t("botSide.label")}
 						hidden={!sideShown}
-						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "ml-2 w-80 shrink-0"}`}
-						style={segments ? { marginLeft: segments.gap, flex: 1 } : undefined}
+						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
+						style={
+							segments
+								? { marginLeft: segments.gap, flex: 1 }
+								: column
+									? ({
+											"--pw": `${sideWidth}px`,
+											"--pw-eff": PANEL_W,
+										} as CSSProperties)
+									: undefined
+						}
 					>
+						{column && (
+							<PanelResizer
+								width={sideWidth}
+								min={SIDE_MIN_WIDTH}
+								onWidth={uiStore.getState().setBotSideWidth}
+							/>
+						)}
 						<Sheet
-							inset={!segments && !tabbed}
+							inset={column}
 							className={`h-full ${tabbed ? "flex min-w-0 flex-col" : `overflow-hidden ${segments ? "" : DC_SHEET_RIGHT}`}`}
 						>
 							{tabbed && (

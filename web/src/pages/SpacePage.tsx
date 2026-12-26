@@ -66,12 +66,7 @@ import { usePresence } from "../lib/presence";
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import {
-	SPACE_SIDE_MIN_WIDTH,
-	uiStore,
-	usePageChromeLeft,
-	useUi,
-} from "../state/ui";
+import { SIDE_MIN_WIDTH, uiStore, usePageChromeLeft, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	PANEL_ANIM_MS,
@@ -524,7 +519,7 @@ function SpaceView({
 					{expanded && side.shown && (
 						<PanelResizer
 							width={sideWidth}
-							min={SPACE_SIDE_MIN_WIDTH}
+							min={SIDE_MIN_WIDTH}
 							onWidth={uiStore.getState().setSpaceSideWidth}
 						/>
 					)}

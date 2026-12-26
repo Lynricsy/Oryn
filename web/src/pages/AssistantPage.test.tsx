@@ -517,6 +517,19 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(uiStore.getState().panelOpen).toBe(threadPanel);
 	});
 
+	it("主线（expanded）：现场列能拖宽，宽度记到下次打开，和 Space 右列分开记", async () => {
+		const space = uiStore.getState().spaceSideWidth;
+		mount(`/assistant/${M9_IDS.main}`);
+		const side = await screen.findByTestId("bot-side");
+		const bar = within(side).getByRole("separator");
+		const before = Number(bar.getAttribute("aria-valuenow"));
+		fireEvent.keyDown(bar, { key: "ArrowLeft", shiftKey: true });
+		expect(side.style.getPropertyValue("--pw")).toBe(`${before + 64}px`);
+		uiStore.setState(loadSideColumns());
+		expect(uiStore.getState().botSideWidth).toBe(before + 64);
+		expect(uiStore.getState().spaceSideWidth).toBe(space);
+	});
+
 	it("备忘：从现场的「…」菜单打开；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
