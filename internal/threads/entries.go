@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -480,7 +481,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			s.out().Entries(t.id, batch, t.leaf, covered)
 		}
-		if titled || lastMsg != nil {
+		roleChanged := main && slices.ContainsFunc(entries, movesRole) && s.syncRoleLocked(ctx, t)
+		if titled || lastMsg != nil || roleChanged {
 			s.publish(ctx, t.id)
 		}
 	}
@@ -773,7 +775,7 @@ func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf 
 	t.trailSeqs = nil
 	t.leaf, t.transcriptRev = leaf, rev
 	s.out().TranscriptReset(t.id, rev)
-	if leafChanged {
+	if roleChanged := s.syncRoleLocked(ctx, t); leafChanged || roleChanged {
 		s.publish(ctx, t.id)
 	}
 }
@@ -813,7 +815,37 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 	if err := s.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 		slog.Warn("threads: 写入叶子失败", "thread", t.id, "err", err)
 	}
+	s.syncRoleLocked(ctx, t)
 	s.publish(ctx, t.id)
+}
+
+// movesRole 报告一条新条目是否可能改变线程正在用的模型 role。
+func movesRole(e Entry) bool {
+	if e.Type == "model_change" {
+		return true
+	}
+	_, ok := transcript.ParseModelSource(transcript.Entry{Type: e.Type, Payload: e.Payload})
+	return ok
+}
+
+// syncRoleLocked 按活动分支末端的来源记录更新线程行上的模型 role，报告有没有变。没写成只记日志：下一次来源记录或
+// 叶子变化时再算。调用方持有 t.mu，且已经更新 t.leaf、清掉 t.trailSeqs；有变化时由调用方推送。
+func (s *Service) syncRoleLocked(ctx context.Context, t *thread) bool {
+	trail, err := s.windowTrailLocked(ctx, t, math.MaxInt64)
+	if err != nil {
+		slog.Warn("threads: 读取模型来源失败", "thread", t.id, "err", err)
+		return false
+	}
+	branch := make([]transcript.Entry, len(trail))
+	for i, e := range trail {
+		branch[i] = transcript.Entry{Type: e.Type, Payload: e.Payload}
+	}
+	role, alias := transcript.CurrentRole(branch)
+	n, err := s.st.Q.SetThreadModelRole(ctx, db.SetThreadModelRoleParams{ModelRole: optStr(role), ModelRoleAlias: optStr(alias), ID: t.id})
+	if err != nil {
+		slog.Warn("threads: 写入模型 role 失败", "thread", t.id, "err", err)
+	}
+	return n > 0
 }
 
 func copyStr(p *string) *string {

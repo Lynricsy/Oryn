@@ -66,6 +66,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
        t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.muted, t.hidden, t.workspace_archive_id,
+       t.agent_role, t.model_role, t.model_role_alias,
        CAST(COALESCE(c.total, 0) AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t LEFT JOIN (
@@ -87,6 +88,7 @@ SELECT t.id, t.project_id, t.orb_id, t.title, t.title_source, t.state, t.state_c
        t.color, t.pinned, t.snoozed_until, t.archived_at, t.unread, t.created_at, t.updated_at,
        t.last_message_at, t.last_prompt_at, t.kind, t.space_id, t.shipped_at, t.schedule_id,
        t.schedule_run, t.cwd, t.worktree, t.main, t.bot_id, t.origin_bot_id, t.bot_only, t.muted, t.hidden, t.workspace_archive_id,
+       t.agent_role, t.model_role, t.model_role_alias,
        CAST(c.total AS INTEGER) AS child_count,
        CAST(COALESCE(c.done, 0) AS INTEGER) AS child_done
 FROM threads t CROSS JOIN (
@@ -151,6 +153,11 @@ UPDATE threads SET orb_id = @orb_id, updated_at = @updated_at WHERE id = @id;
 
 -- name: SetThreadLeaf :exec
 UPDATE threads SET leaf_entry_id = @leaf_entry_id WHERE id = @id;
+
+-- The model role in effect at the end of the active branch; 0 rows when nothing changed.
+-- name: SetThreadModelRole :execrows
+UPDATE threads SET model_role = @model_role, model_role_alias = @model_role_alias
+WHERE id = @id AND (model_role IS NOT @model_role OR model_role_alias IS NOT @model_role_alias);
 
 -- name: SetThreadUnread :exec
 UPDATE threads SET unread = @unread WHERE id = @id;
