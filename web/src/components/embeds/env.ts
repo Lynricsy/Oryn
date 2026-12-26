@@ -7,7 +7,7 @@
  * 也没有线程 cwd）取 orb 的工作目录（`fs/roots`，同一 orb / 线程只问一次）。
  */
 import { useQuery } from "@tanstack/react-query";
-import type { Schemas } from "../../api/client";
+import { ApiError, type Schemas } from "../../api/client";
 import { resolveLocalPath } from "../../lib/embed-target";
 import { orbFileSource } from "../../lib/file-source";
 import { threadOrb, threadOrbFileUrl } from "../../lib/thread-orb";
@@ -98,7 +98,13 @@ export function useLocalFile(
 				offline: orb.offline,
 			});
 			for (const p of candidates)
-				if (await source.stat(p).catch(() => null)) return p;
+				try {
+					await source.stat(p);
+					return p;
+				} catch (e) {
+					// 只有明确没有这个文件才试下一个；断网、停机预览暂时读不到时由查询重试
+					if (!(e instanceof ApiError && e.status < 500)) throw e;
+				}
 			return null;
 		},
 		enabled: probing,

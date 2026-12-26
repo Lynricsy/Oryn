@@ -316,13 +316,15 @@ function AskFormImage({
 				for (const p of paths.slice(0, -1)) {
 					if (!alive) return null;
 					const blob = await source.readBlob(p).catch(() => null);
-					if (blob) return blob;
+					if (blob) return { path: p, blob };
 				}
-				return alive ? source.readBlob(paths.at(-1) ?? "") : null;
+				const path = paths.at(-1) ?? "";
+				return alive ? { path, blob: await source.readBlob(path) } : null;
 			})
-			.then(async (blob) => {
-				if (!alive || !blob) return;
-				const lowerPath = first.toLowerCase();
+			.then(async (hit) => {
+				if (!alive || !hit) return;
+				const { blob } = hit;
+				const lowerPath = hit.path.toLowerCase();
 				if (
 					lowerPath.endsWith(".svg") ||
 					blob.type.toLowerCase().includes("image/svg")

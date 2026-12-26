@@ -56,7 +56,7 @@ export function FileRef({
 	const [previewing, setPreviewing] = useState(false);
 	const open = download
 		? () => setPreviewing(true)
-		: active && local && file.path
+		: active && local && file.path && !file.pending
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
 	const missing = snapshotOnly && !snap && !live;
@@ -92,7 +92,7 @@ export function FileRef({
 				env={env}
 				name={name}
 				path={path}
-				resolved={local && file.path !== null}
+				resolved={local && file.path !== null && !file.pending}
 				url={download ?? file.url}
 				snapshotSize={snap?.size}
 				sourceThreadId={snap?.sourceThreadId}
