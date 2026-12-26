@@ -1,5 +1,5 @@
 /**
- * 用量标签：四个数、主图与明细、为什么变多、运行情况、线程、活动与按小时。整页按 `metric` 选的指标看，主图与明细按 `by` 分组；
+ * 用量标签：四个数、主图与明细、为什么变多、运行情况、活动与按小时、线程。整页按 `metric` 选的指标看，主图与明细按 `by` 分组；
  * 点明细、线程、变化里的一行就只看它（写进 URL，浏览器后退能回来），点一根柱子就只看那段时间。
  * 每一块各取各的数：一处读不到只影响那一块。
  */
@@ -430,23 +430,6 @@ export function UsageTab({
 							/>
 						)}
 					</div>
-					{!threadId && (
-						<>
-							<LoadError query={threadQ} />
-							{threadQ.data ? (
-								<Threads
-									data={threadQ.data}
-									metric={metric}
-									elapsed={elapsed}
-									vsLabel={compare ? vs : undefined}
-									onOpen={(k) => open("thread", k)}
-									dimmed={threadQ.isPlaceholderData}
-								/>
-							) : (
-								threadQ.isPending && <Skeleton variant="block" height={320} />
-							)}
-						</>
-					)}
 					<LoadError query={yearQ} />
 					<LoadError query={hourQ} />
 					<div className="grid gap-3 @4xl:grid-cols-3">
@@ -487,6 +470,23 @@ export function UsageTab({
 							hourQ.isPending && <Skeleton variant="block" height={210} />
 						)}
 					</div>
+					{!threadId && (
+						<>
+							<LoadError query={threadQ} />
+							{threadQ.data ? (
+								<Threads
+									data={threadQ.data}
+									metric={metric}
+									elapsed={elapsed}
+									vsLabel={compare ? vs : undefined}
+									onOpen={(k) => open("thread", k)}
+									dimmed={threadQ.isPlaceholderData}
+								/>
+							) : (
+								threadQ.isPending && <Skeleton variant="block" height={320} />
+							)}
+						</>
+					)}
 				</>
 			)}
 		</div>

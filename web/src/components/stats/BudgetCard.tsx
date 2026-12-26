@@ -11,10 +11,17 @@ import type { Schemas } from "../../api/client";
 import type { BudgetStatus } from "../../api/stats-queries";
 import { Meter, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { statCost } from "./format";
 import { StatsCard } from "./StatsCard";
 
 type Period = Schemas["BudgetPeriod"];
+
+/** 写到分：快到上限或刚超出时，取整会让两个数看着一样 */
+function exactCost(usd: number): string {
+	return `$${usd.toLocaleString("en-US", {
+		minimumFractionDigits: Number.isInteger(usd) ? 0 : 2,
+		maximumFractionDigits: 2,
+	})}`;
+}
 
 const LEVEL_TONE: Record<Period["level"], Tone> = {
 	none: "neutral",
@@ -59,10 +66,10 @@ function PeriodRow({
 				<span className="text-fg">
 					{limit
 						? t("stats.budget.spent", {
-								spent: statCost(period.spentUsd),
-								limit: statCost(limit),
+								spent: exactCost(period.spentUsd),
+								limit: exactCost(limit),
 							})
-						: statCost(period.spentUsd)}
+						: exactCost(period.spentUsd)}
 				</span>
 			</div>
 			{limit ? (

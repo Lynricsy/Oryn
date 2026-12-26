@@ -44,7 +44,7 @@ describe("BudgetCard", () => {
 		) as HTMLElement;
 		expect(day).toHaveAttribute("data-level", "warn");
 		expect(month).toHaveAttribute("data-level", "over");
-		expect(day).toHaveTextContent("$8.50 / $10.00");
+		expect(day).toHaveTextContent("$8.50 / $10");
 		// 文字用 ink 令牌（对比度见 BudgetCard.contrast.test），量表仍是原警告色
 		expect(within(day).getByText("接近提醒线")).toHaveClass("text-warn-ink");
 		expect(within(month).getByText("已超出")).toHaveClass("text-err");
@@ -52,6 +52,17 @@ describe("BudgetCard", () => {
 			within(el).getByRole("meter").firstElementChild as HTMLElement;
 		expect(fill(day).className).toMatch(/bg-warn/);
 		expect(fill(month).className).toMatch(/bg-err/);
+	});
+
+	it("刚超出一点：写到分，不和上限写成同一个数", () => {
+		wrap(
+			<BudgetCard
+				status={{ ...status, month: { ...status.month, spentUsd: 200.39 } }}
+			/>,
+		);
+		expect(screen.getByTestId("budget-card")).toHaveTextContent(
+			"$200.39 / $200",
+		);
 	});
 
 	it("只看不改：没有编辑按钮，「修改」链到设置 → 花费提醒；停用时写明", () => {
