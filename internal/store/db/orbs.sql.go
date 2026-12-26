@@ -122,7 +122,7 @@ type CreateOrbParams struct {
 // sandbox_network (M30): non-NULL = an agent sandbox, value = network mode at creation.
 // untrusted (M38): owner credentials withheld unless the project allows them; NULL = 0.
 // computer_bot_id (M44): with computer = 1, the bot whose own computer this is; NULL = the shared assistant computer.
-// check_only: a throwaway environment for checking another thread's work (see 0192); NULL = 0.
+// check_only: a throwaway environment for checking another thread's work (see 0194); NULL = 0.
 func (q *Queries) CreateOrb(ctx context.Context, arg CreateOrbParams) error {
 	_, err := q.db.ExecContext(ctx, createOrb,
 		arg.ID,

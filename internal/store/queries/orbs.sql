@@ -7,7 +7,7 @@
 -- sandbox_network (M30): non-NULL = an agent sandbox, value = network mode at creation.
 -- untrusted (M38): owner credentials withheld unless the project allows them; NULL = 0.
 -- computer_bot_id (M44): with computer = 1, the bot whose own computer this is; NULL = the shared assistant computer.
--- check_only: a throwaway environment for checking another thread's work (see 0192); NULL = 0.
+-- check_only: a throwaway environment for checking another thread's work (see 0194); NULL = 0.
 -- name: CreateOrb :exec
 INSERT INTO orbs (id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at,
                   token_hash, snapshot_of, created_at, coordinator, pool_state, config_hash, base_image_id, kind, github_identity,

@@ -138,7 +138,7 @@ type InsertThreadCheckParams struct {
 	CreatedAt     int64  `json:"createdAt"`
 }
 
-// One thread's work checked by another model in a throwaway environment (0192).
+// One thread's work checked by another model in a throwaway environment (0194).
 func (q *Queries) InsertThreadCheck(ctx context.Context, arg InsertThreadCheckParams) error {
 	_, err := q.db.ExecContext(ctx, insertThreadCheck,
 		arg.ID,

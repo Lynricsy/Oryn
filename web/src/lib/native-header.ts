@@ -51,6 +51,8 @@ export const NATIVE_HEADER = true;
 export const HEADER_FADE_MS = 120;
 /** 交接余量（毫秒）：原生淡入完、再过这么久网页三件才隐藏，抵消桥的送达延迟。 */
 export const HEADER_HANDOFF_MS = 34;
+/** 原生多久没应答（毫秒）就不再等，放行排着的最新一份。 */
+export const HEADER_REPLY_MS = 5000;
 /**
  * 遮罩不透明度（= `--scrim` 的 alpha）与面板底色着色强度。着色只留一层薄白 / 薄黑：
  * 再厚就盖住 Liquid Glass 的折射与高光，面板看起来是一块磨砂白板。
@@ -602,9 +604,15 @@ export function createNativeHeader(
 	const notify = () => {
 		for (const cb of [...subs]) cb();
 	};
+	const limit = {
+		ms: HEADER_REPLY_MS,
+		setTimeout: env.setTimeout,
+		clearTimeout: env.clearTimeout,
+	};
 	const sendShow = latest<NativeHeaderShow>(
 		(s) => (api as NativeHeaderHost).show(s),
 		"native header",
+		limit,
 	);
 
 	const evaluate = () => {
@@ -641,26 +649,33 @@ export function createNativeHeader(
 		if (changed) notify();
 	};
 
-	const sendSpec = latest<NativeHeaderSpec | null>(async (spec) => {
-		// 已回退：排在被拒那条之后的 spec 不再发（撤掉照发）
-		if (disabled && spec !== null) return;
-		try {
-			await (api as NativeHeaderHost).set(spec);
-		} catch (e) {
-			if (spec === null) return;
-			// 原生不可用（没挂上，或根滚动跟随刚撤掉）：回到网页页头，这次接管期间不再尝试
-			disabled = true;
-			wanted = "";
-			drop();
-			// 不再可用：首页的侧栏钮换回网页原来的样子
+	let sent = 0; // 发出过几份 spec：过期后又发了新的，旧的那份晚到的成功或拒绝都不算数
+	const sendSpec = latest<NativeHeaderSpec | null>(
+		async (spec) => {
+			// 已回退：排在被拒那条之后的 spec 不再发（撤掉照发）
+			if (disabled && spec !== null) return;
+			sent += 1;
+			const mine = sent;
+			try {
+				await (api as NativeHeaderHost).set(spec);
+			} catch (e) {
+				if (spec === null || mine !== sent) return;
+				// 原生不可用（没挂上，或根滚动跟随刚撤掉）：回到网页页头，这次接管期间不再尝试
+				disabled = true;
+				wanted = "";
+				drop();
+				// 不再可用：首页的侧栏钮换回网页原来的样子
+				notify();
+				throw e;
+			}
+			if (spec === null || mine !== sent || wanted === "" || engaged) return;
+			engaged = true;
 			notify();
-			throw e;
-		}
-		if (spec === null || wanted === "" || engaged) return;
-		engaged = true;
-		notify();
-		evaluate();
-	}, "native header");
+			evaluate();
+		},
+		"native header",
+		limit,
+	);
 
 	const sync = () => {
 		queued = false;
