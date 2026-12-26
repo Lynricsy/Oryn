@@ -16920,7 +16920,8 @@ export interface components {
         /**
          * @description `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
          *     没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-         *     `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+         *     `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+         *     `aborted` 那一段被停止 / `interrupted` 崩溃、重启打断或没有执行 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
          * @enum {string}
          */
         BotRecapRunStatus: "queued" | "delivered" | "skipped" | "silent" | "failed";
@@ -18244,7 +18245,7 @@ export interface components {
             source: "tool" | "fallback";
             /** @description `source = tool` 时是 `tell_owner` 的调用 id */
             toolCallId?: string;
-            /** @description `source = fallback` 时是承载正文的 assistant 条目 id */
+            /** @description `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text` */
             anchorEntryId?: string;
             createdAt: components["schemas"]["TimestampMs"];
         };
@@ -23258,7 +23259,7 @@ export interface components {
         /**
          * @description orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
          *     可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
-         *     每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+         *     每线程 30 次 / 10 分钟，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
          */
         LinkCtlTodoDoneParams: {
             threadId: components["schemas"]["ThreadId"];

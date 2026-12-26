@@ -25,6 +25,7 @@ import {
 } from "../../lib/format";
 import { swapActive } from "../../lib/orb-swap";
 import { showToast } from "../../state/toasts";
+import { CardScroll } from "../ui/CardScroll";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText, Spinner } from "../ui/primitives";
@@ -122,7 +123,7 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 			icon="box"
 			actions={null}
 		>
-			<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+			<CardScroll className="flex flex-col gap-3">
 				<Facts orb={orb} resize={resize} />
 				{/* 放在理由前面：理由再长也不会把「会中断」挤到要滚动才看得见的地方 */}
 				{resize.mode === "swap" ? (
@@ -143,7 +144,7 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						{resize.reason}
 					</p>
 				</div>
-			</div>
+			</CardScroll>
 			<div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pt-1 pb-3">
 				{!alreadyHandled(decide.error) && (
 					<div className="min-w-0 flex-1 basis-40 empty:hidden">

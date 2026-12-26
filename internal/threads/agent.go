@@ -2459,7 +2459,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		}
 	}
 	if t.kind != KindWork {
-		if !coordinatorAllowed(cmdType) {
+		if !coordinatorAllowed(t.kind, cmdType) {
 			return nil, errf(CodeCoordinatorRestricted, cmdType+" is not available in coordinator conversations")
 		}
 		if t.kind == KindSpace && cmdType == "prompt" {
