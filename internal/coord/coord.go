@@ -364,6 +364,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.restoreConfirmations(ctx)
 	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
+	s.requeueCutInbox(ctx)
 	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
 	s.trimIntents(ctx)

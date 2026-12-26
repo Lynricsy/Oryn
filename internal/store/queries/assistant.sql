@@ -76,6 +76,13 @@ FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY bot;
 -- name: MarkAssistantInboxDelivered :exec
 UPDATE assistant_inbox SET delivered_at = @delivered_at WHERE id = @id;
 
+-- The limited turn that read them was cut off by a restart: hand them over again. A recap that was already posted stays.
+-- name: RequeueRestrictedInbox :execrows
+UPDATE assistant_inbox SET delivered_at = NULL
+WHERE restricted = 1 AND assistant_inbox.delivered_at >= @since
+  AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(@bot_id AS TEXT)
+  AND (kind <> 'recap' OR EXISTS (SELECT 1 FROM bot_recap_runs AS r WHERE r.id = assistant_inbox.source_id AND r.status = 'queued'));
+
 -- Only recap rows expire: their body is an instruction for that day's turn. Everything else waits until it is delivered.
 -- name: DeleteStaleRecapInbox :many
 DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND kind = 'recap' AND created_at < @before RETURNING *;

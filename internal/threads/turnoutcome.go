@@ -135,7 +135,7 @@ func (c *turnScan) message(e transcript.Entry) (next bool) {
 	m, ok := transcript.ParseMessage(e)
 	switch {
 	case !ok:
-	case m.Role == "user" && c.crashed && strings.HasPrefix(m.Text, crashResumeHead):
+	case m.Role == "user" && c.crashed && (strings.HasPrefix(m.Text, crashResumeHead) || strings.HasPrefix(m.Text, RecoveryHead)):
 		c.end, c.crashed, c.restarted = nil, false, false
 	case m.Role == "user" && !m.Synthetic:
 		return !m.Steering || c.end != nil || c.restarted

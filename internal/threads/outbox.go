@@ -1622,7 +1622,7 @@ func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	if kept.Text != "" {
 		text = kept.Text
 	}
-	to, auto := string(why), cmdOrigin(row.Origin) == originAuto && !kept.Owner
+	to, auto := string(why), kept.Auto || cmdOrigin(row.Origin) == originAuto && !kept.Owner
 	if auto {
 		to += autoCopy
 	}

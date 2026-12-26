@@ -372,7 +372,7 @@ func (s *Service) onThreadCreate(ctx context.Context, orbID string, params json.
 		s.afterQuotaCheck()
 	}
 	// 首条提示词前加来源头行（C9.3），与 thread.send 同形
-	cp := threads.CreateParams{Prompt: threadSourceLine(c.ID) + "\n" + secrets.InertMentions(p.Prompt), ParentThreadID: c.ID}
+	cp := threads.CreateParams{Prompt: threadSourceLine(c.ID) + "\n" + secrets.InertMentions(p.Prompt), ParentThreadID: c.ID, AutoPrompt: true}
 	// M48：子线程继承调用方的 Bot 来源（调用方没有时同样没有）
 	if c.OriginBotID != nil {
 		cp.OriginBotID = *c.OriginBotID

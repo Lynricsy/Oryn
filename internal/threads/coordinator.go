@@ -133,11 +133,20 @@ type AgentProfile struct {
 	Advisor *bool
 }
 
+// RecoveryTagPrefix 是恢复提示的投递标签前缀：它自己就让 agent 接着做被重启打断的一轮，不再另投续跑。
+const RecoveryTagPrefix = "rcv_"
+
+// RecoveryHead 是恢复提示的开头。
+const RecoveryHead = "[Oryn recovery · automatic]"
+
 // Coordinator 由 internal/coord 实现。
 type Coordinator interface {
 	// MayResume 报告控制面重启前投递、还没写给 agent 的消息现在还能不能投给 threadID（一方可能已不在另一方的范围内）。peer 见 AutoMessage.Peer，
 	// 空的是升级之前受理的，只有 tag。
 	MayResume(ctx context.Context, threadID, peer, tag string) bool
+	// ResumesTurn 报告被控制面重启打断的一轮能不能由线程服务让 agent 接着做；tag 是开启它的投递的标签。受限的一段与房间回合由 coord
+	// 自己重来。
+	ResumesTurn(tag string) bool
 	// EnsureOrb 返回（必要时创建）协调 orb。
 	EnsureOrb(ctx context.Context) (orbID string, err error)
 	AgentProfile(ctx context.Context, threadID string) (AgentProfile, error)
