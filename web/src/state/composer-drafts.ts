@@ -255,7 +255,7 @@ export function resetComposerDrafts(): void {
 
 /**
  * 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。
- * 多是引用 agent 写的内容，其中的密钥引用改成普通文字；`own`：取回主人自己写的文字，引用照常生效。
+ * 多是引用 agent 写的内容，其中的密钥引用改成普通文字；`own`：里面有主人自己写的文字，原样放进去（引文由调用方处理）。
  */
 export function insertIntoComposer(
 	threadId: string,
