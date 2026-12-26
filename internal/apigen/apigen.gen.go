@@ -13538,8 +13538,11 @@ type Entry struct {
 // Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
 type EntryEmbed struct {
 	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
+	Mime string `json:"mime"`
+
+	// Name 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
 
 	// Size 字节数（≤ 100 MiB）
 	Size int64 `json:"size"`
@@ -15454,11 +15457,14 @@ type LinkCtlEntryCursor struct {
 
 // LinkCtlEntryEmbed defines model for LinkCtlEntryEmbed.
 type LinkCtlEntryEmbed struct {
-	Line   int    `json:"line"`
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Target string `json:"target"`
+	Line int    `json:"line"`
+	Mime string `json:"mime"`
+
+	// Name 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
+	Size   int64   `json:"size"`
+	Target string  `json:"target"`
 }
 
 // LinkCtlError defines model for LinkCtlError.

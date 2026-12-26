@@ -42,6 +42,23 @@ func (e *env) share(who apigen.Thread, threadID string, seq int, media string) t
 	return e.call(who, ToolShareThreadFile, fmt.Sprintf(`{"threadId":%q,"seq":%d,"media":%q}`, threadID, seq, media), true)
 }
 
+// 真名里就有 %20 的文件：列出来、取到文件库都用快照记下的真名。
+func TestShareThreadSnapshotRealName(t *testing.T) {
+	e := newEnv(t, true)
+	e.withLibrary()
+	chat := e.spaceChat(e.space("Alpha", ""))
+	w := e.spaceWork(chat)
+	id := e.entry(w.ID, "", "assistant", "![](/tmp/raw%20a.png)", "stop", "", 1)
+	name := "raw%20a.png"
+	_, err := e.st.Q.InsertEntryEmbed(e.ctx, db.InsertEntryEmbedParams{ThreadID: w.ID, EntryID: id, Target: "/tmp/raw%20a.png",
+		Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte(fakePNG))), Size: int64(len(fakePNG)), Mime: "image/png", Name: &name})
+	require.NoError(t, err)
+	media := e.snapshot(w.ID, id, "/tmp/other.png", "image/png", fakePNG) // 只为把字节放进控制面
+
+	assert.Contains(t, e.call(chat, ToolReadThread, `{"threadId":"`+w.ID+`"}`, true).Text, "· raw%20a.png ·")
+	assert.Equal(t, name, details(t, e.share(chat, w.ID, 1, media))["name"])
+}
+
 // 线程回复里的截图：read_thread 标出来，share_thread_file 取成本对话的普通附件。没有接 orb（coord 的 machines 为空），
 // 所以取到就说明只读了控制面。同一快照只存一份；主人看得到（link），协调者读得到图，能带给别的线程，别的对话读不到。
 func TestShareThreadSnapshot(t *testing.T) {

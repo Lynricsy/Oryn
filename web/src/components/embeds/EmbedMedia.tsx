@@ -120,6 +120,7 @@ export function EmbedMedia({
 			!snap &&
 			!live,
 		!live && (!!snap || libraryUrl !== undefined),
+		snap?.name,
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
 	const library =
