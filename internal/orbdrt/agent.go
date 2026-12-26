@@ -1381,6 +1381,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	p := &proc{
 		epoch:      t.epoch,
 		pid:        cmd.Process.Pid,
+		group:      procgroup.Open(cmd.Process),
 		cmd:        cmd,
 		stdin:      inW,
 		w:          omprpc.NewWriter(inW, 0),
@@ -1411,7 +1412,8 @@ func (s *supervisor) spawn() (*proc, error) {
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = procgroup.Kill(p.pid)
+		_ = p.group.Kill()
+		p.group.Close()
 		p.exitCode = exitCodeOf(cmd.ProcessState)
 		_ = inW.Close()
 		t.mu.Lock()
@@ -1552,6 +1554,7 @@ func roleToolsOf(env []string) []string {
 type proc struct {
 	epoch int
 	pid   int
+	group *procgroup.Group
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	w     *omprpc.Writer
@@ -1587,7 +1590,7 @@ func (p *proc) isReady() bool {
 	}
 }
 
-func (p *proc) kill() { _ = procgroup.Kill(p.pid) }
+func (p *proc) kill() { _ = p.group.Kill() }
 
 // readStdout 解码 omp stdout（含 rpc_chunk 重组）：ready 帧与 orbd 初始化命令的应答由本地消费，
 // 其余帧进入线程帧缓冲。
