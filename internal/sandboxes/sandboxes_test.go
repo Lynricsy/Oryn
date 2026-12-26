@@ -644,7 +644,10 @@ func TestArchivedMidTurnKeepsSandbox(t *testing.T) {
 				e.s.ThreadRetired(e.thread, false)
 				e.s.Reconcile(e.ctx)
 				// ThreadRetired 在后台销毁：等到确实有机会动手
-				assert.Never(t, func() bool { return e.row(sb.ID).State != stateReady }, 100*time.Millisecond, 10*time.Millisecond, state)
+				assert.Never(t, func() bool {
+					r, err := e.st.Q.GetSandbox(e.ctx, sb.ID) // 不用 e.row：见 TestUnarchiveStopsDestroying
+					return err == nil && r.State != stateReady
+				}, 100*time.Millisecond, 10*time.Millisecond, state)
 			}
 			_, code := e.call("list", map[string]any{})
 			assert.Empty(t, code)
@@ -685,6 +688,15 @@ func TestUnarchiveStopsDestroying(t *testing.T) {
 				}
 				return n
 			}
+			// Never 在另一个协程里跑条件，最后一次可能到用例结束、库关掉之后才跑完：读不到就不算，不能在那里让用例失败
+			allDestroying := func() bool {
+				for _, id := range ids {
+					if r, err := e.st.Q.GetSandbox(e.ctx, id); err != nil || r.State == stateReady {
+						return false
+					}
+				}
+				return true
+			}
 			e.archive("idle")
 			deleting, resume := make(chan struct{}), make(chan struct{})
 			var first sync.Once
@@ -695,7 +707,7 @@ func TestUnarchiveStopsDestroying(t *testing.T) {
 			_, err := e.st.DB.ExecContext(e.ctx, back)
 			require.NoError(t, err)
 			close(resume)
-			assert.Never(t, func() bool { return ready() == 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			assert.Never(t, allDestroying, 200*time.Millisecond, 10*time.Millisecond)
 			e.s.Reconcile(e.ctx)
 			assert.Equal(t, 1, ready())
 		})

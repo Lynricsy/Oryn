@@ -76,7 +76,7 @@ func (s *Service) reviveIfLost(ctx context.Context, orbID string) {
 	s.mu.Lock()
 	delete(s.revives, orbID)
 	left := s.linkGrace - s.now().Sub(s.linkDownSinceLocked(orbID))
-	if l := s.links[orbID]; l != nil && l.helloSeen() {
+	if l := s.links[orbID]; l != nil && l.helloSeen() || s.respawning[orbID] {
 		s.mu.Unlock()
 		return
 	}
@@ -119,7 +119,7 @@ func (s *Service) reviveIfLost(ctx context.Context, orbID string) {
 			return
 		}
 		slog.Warn("orb 在准备途中断了线，自动重来一次", "orb", orbID)
-		_, _, err = s.transitionThen(ctx, orbID, StateConnecting, StateWaking, map[string]any{"reason": "link lost"}, s.spawnIn)
+		err = s.respawn(ctx, orbID, StateConnecting)
 	}
 	if err != nil {
 		slog.Warn("重新拉起断线的 orb 失败", "orb", orbID, "err", err)

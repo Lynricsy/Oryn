@@ -104,6 +104,7 @@ import {
 	type SendMode,
 	slashPromptFrame,
 } from "../../state/actions";
+import { useAskDigits } from "../../state/ask-keys";
 import {
 	type ComposerDraft,
 	claimComposer,
@@ -1724,8 +1725,30 @@ export const Composer = memo(function Composer({
 	const cancellableCompaction =
 		usePendingCompaction(threadId) !== null && !mainline && !expanded;
 
+	// agent 在提问、这里又空着：数字键选答案，回车确认；接着打别的字就当作在打字（见 `state/ask-keys.ts`）
+	const askDigits = useAskDigits({
+		threadId,
+		inputRef: ref,
+		enabled: !disabled && !coarse && !expanded && !tok.pending,
+		isEmpty: () => {
+			const d = getComposerDraft(threadId);
+			return (
+				d.text === "" &&
+				!d.quote &&
+				!d.artifactSelection &&
+				att.items.length === 0
+			);
+		},
+		write: (next) => {
+			flushSync(() => setText(next));
+			ref.current?.setSelectionRange(next.length, next.length);
+			setCaret(next.length);
+		},
+	});
+
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
+		if (askDigits.onKeyDown(e)) return;
 		if (mention.onKeyDown(e)) return;
 		if (tok.onKeyDown(e)) return;
 		if (refMenu.onKeyDown(e)) return;
@@ -2069,13 +2092,15 @@ export const Composer = memo(function Composer({
 				placeholder={
 					ghost && text === ""
 						? ""
-						: busy
-							? t(
-									asking
-										? "composer.placeholderAsk"
-										: "composer.placeholderBusy",
-								)
-							: t("composer.placeholder")
+						: askDigits.ready
+							? t("composer.placeholderAskDigits")
+							: busy
+								? t(
+										asking
+											? "composer.placeholderAsk"
+											: "composer.placeholderBusy",
+									)
+								: t("composer.placeholder")
 				}
 				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
 				onChange={(e) => {

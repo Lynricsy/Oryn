@@ -273,6 +273,8 @@ type Service struct {
 	linkGrace   time.Duration
 	revives     map[string]*time.Timer
 	prepRevived map[string]bool
+	// respawning 是因断线重新拉起、新机器还没连上过的 orb（见 respawn），连上时清掉。
+	respawning map[string]bool
 	// draining 是已退役、还在等在途出站请求结束的 link（见 retireLink；按需创建）：Kick 一并关闭它们。
 	draining map[*orbLink]struct{}
 	timers   map[string]*time.Timer
@@ -399,7 +401,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		userTouched: map[string]*userTouch{},
 		poolKick:    make(chan struct{}, 1), poolBackoff: map[string]time.Time{},
 		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]unlinked{},
-		linkDown: map[string]time.Time{}, startedAt: time.Now(), linkGrace: defaultLinkGrace, revives: map[string]*time.Timer{}, prepRevived: map[string]bool{},
+		linkDown: map[string]time.Time{}, startedAt: time.Now(), linkGrace: defaultLinkGrace, revives: map[string]*time.Timer{}, prepRevived: map[string]bool{}, respawning: map[string]bool{},
 		runnerOffline: map[string]*runnerTimer{}, runnerWithheld: map[string]string{},
 	}
 	s.reqs[string(apigen.MethodProjectScriptsGet)] = s.onProjectScriptsGet
@@ -856,6 +858,7 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 		delete(s.linkUps, orbID)
 		delete(s.linkDown, orbID)
 		delete(s.prepRevived, orbID)
+		delete(s.respawning, orbID)
 	}
 	if state != StateConnecting {
 		return

@@ -1,5 +1,5 @@
 /**
- * Space 近 30 天进度：纯 SVG，每天一根堆叠柱（已交付 = 成功色、普通归档 = 弱色）+ 一条「未结束」折线；
+ * Space 近 30 天进度：纯 SVG，每天一根堆叠柱（已交付 = 成功色、普通归档 = 弱色）+ 一条「未归档」折线；
  * 悬停 / 点按某天在下方读数行显示当天三个数，缺省显示最近一天。自然日按浏览器时区（服务端按 `tz` 分日）。
  * 键盘与读屏（M9 审查 W8）：图表上方有一个视觉隐藏的 `input[type=range]` 选日期（左右键、Home、End、PageUp/Down 一周），
  * 聚焦时图表外框显示焦点环；`aria-valuetext` 读出当天三个数，读数行 `aria-live` 随之播报。
@@ -21,7 +21,7 @@ const KEY_STEP: Record<string, number> = {
 	PageDown: 7,
 };
 
-/** 纵轴上限：当天交付 + 归档与未结束数里的最大值（至少 1）。 */
+/** 纵轴上限：当天交付 + 归档与未归档数里的最大值（至少 1）。 */
 export function progressMax(days: readonly SpaceProgressDay[]): number {
 	return Math.max(
 		1,

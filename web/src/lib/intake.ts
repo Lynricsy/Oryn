@@ -42,6 +42,8 @@ export interface IntakeSource {
 	readonly target?: { threadId: string };
 	/** 仅 `extension`：扩展里写下的话 */
 	readonly note?: string;
+	/** 仅 `extension`：扩展投递过、没等到结果（Unix 毫秒，开始投递的时刻）：服务端可能已经收到 */
+	readonly maybeSentAt?: number;
 	/** 把文件上传到给定的池；`onProgress` 是 0–1 的整体进度（拿不到进度的实现不调）。可再次调用（换落点时）。 */
 	import(
 		pool: IntakePool,
@@ -64,6 +66,7 @@ export function hostIntakeSource(
 		rejected: share.rejected,
 		...(share.target ? { target: share.target } : {}),
 		...(share.note ? { note: share.note } : {}),
+		...(share.maybeSentAt ? { maybeSentAt: share.maybeSentAt } : {}),
 		import: async (pool) => {
 			const r = await intake.import(share.id, pool);
 			return {

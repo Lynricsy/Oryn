@@ -2128,6 +2128,7 @@ export const Transcript = memo(function Transcript({
 						scrollPaddingBottom: insetBottom,
 					}}
 					data-testid="transcript"
+					data-ask-keys=""
 				>
 					{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
 				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。

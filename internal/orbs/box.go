@@ -35,6 +35,21 @@ func (s *Service) BoxStopped(ctx context.Context, orbID string) bool {
 // Revive 把 ready 却没有 link 的 orb 送回 waking 并入队 spawn（宿主重启、容器退出后的恢复）；状态已变则无操作。
 // 之后走现成的 spawn → connecting → hello → resuming → ready，orbd 在 resume 结尾拉起服务。
 func (s *Service) Revive(ctx context.Context, orbID string) error {
-	_, _, err := s.transitionThen(ctx, orbID, StateReady, StateWaking, map[string]any{"reason": "link lost"}, s.spawnIn)
+	return s.respawn(ctx, orbID, StateReady)
+}
+
+// respawn 把断了线的 orb 从 from 送回 waking 并入队 spawn；状态已变则无操作。先记进 respawning：新机器启动得慢不是又断了线，
+// 连上之前 reviveIfLost 不再拉起第二次，一直连不上由 connect 超时处理。
+func (s *Service) respawn(ctx context.Context, orbID, from string) error {
+	s.mu.Lock()
+	marked := s.respawning[orbID]
+	s.respawning[orbID] = true
+	s.mu.Unlock()
+	_, moved, err := s.transitionThen(ctx, orbID, from, StateWaking, map[string]any{"reason": "link lost"}, s.spawnIn)
+	if !moved && !marked { // 没有拉起（例如原来的机器刚连回来）：撤掉自己记的，之后真的掉线照常处理
+		s.mu.Lock()
+		delete(s.respawning, orbID)
+		s.mu.Unlock()
+	}
 	return err
 }

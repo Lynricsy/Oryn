@@ -4,6 +4,8 @@
  * - 「新线程」固定第一项（可选项目），其后是 `GET intake/targets` 的落点（服务端已排好序）。
  * - 带 `target`（Android 直达、iOS 建议行）且该线程仍在列表里时不出选择页，直接进该线程。
  * 选定后：按落点的池导入文件 → 预填（新线程交给首屏输入框；已有对话进它的输入区）→ 跳过去 → `discard()`（壳删暂存）。
+ * 扩展投递过、没等到结果的（`maybeSentAt`）：有落点线程的先用分享 id 核对，已经收到就不再预填；核对不出结果或是新线程的，
+ * 预填时说明可能已经收到、重发可能会执行两遍。
  * 没传上去的文件逐个列在错误提示里，其余照常预填；取消同样 `discard()`。导入本身失败（壳报错、网络）时留在选择页，可重选或取消。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -15,6 +17,7 @@ import { botPath, PRIMARY_BOT_ID } from "../../lib/bots";
 import { formatBytes } from "../../lib/format";
 import type { IntakeImport, IntakeSource } from "../../lib/intake";
 import { intentGeneration, useIntentNavigation } from "../../lib/intent";
+import { realtime } from "../../realtime/socket";
 import {
 	enqueueComposerRestore,
 	insertIntoComposer,
@@ -70,6 +73,22 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 	/** 直达失败或不适用后改由主人挑选 */
 	const [manual, setManual] = useState(false);
 	const started = useRef(false);
+	const wanted = source.target?.threadId;
+	/** 扩展投递过的这份：核对中 / 已经收到 / 说不准；null = 没投递过，或确定没收到 */
+	const [sent, setSent] = useState<"checking" | "received" | "unsure" | null>(
+		source.maybeSentAt ? (wanted ? "checking" : "unsure") : null,
+	);
+	useEffect(() => {
+		if (!source.maybeSentAt || !wanted) return;
+		let live = true;
+		realtime.wasReceived(wanted, source.id, source.maybeSentAt).then(
+			(yes) => live && setSent(yes ? "received" : null),
+			() => live && setSent("unsure"),
+		);
+		return () => {
+			live = false;
+		};
+	}, [source, wanted]);
 
 	/** 这次分享仍是当前的那一次（没被更新的分享顶替）。 */
 	const current = () => shareIntakeStore.getState().pending === source;
@@ -145,6 +164,9 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 							.join(t("intake.separator")),
 					}),
 				});
+			// 直达时没有出过选择页，在这里说明
+			if (sent === "unsure" && choice === direct)
+				showToast({ text: t("intake.maybeSent") });
 			finish();
 		} catch (e) {
 			setProgress(null);
@@ -165,17 +187,27 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 		return reason || t("intake.reason.uploadFailed");
 	};
 
-	const wanted = source.target?.threadId;
 	const direct =
 		wanted && !manual
 			? targets.data?.targets.find((x) => x.threadId === wanted)
 			: undefined;
 	useEffect(() => {
-		if (!direct || started.current) return;
+		if (started.current || sent === "checking") return;
+		if (sent === "received") {
+			if (targets.isPending) return;
+			started.current = true;
+			showToast({ text: t("intake.alreadySent") });
+			if (direct && wanted && receivedAt.current === intentGeneration())
+				open(targetPath(direct, wanted));
+			finish();
+			return;
+		}
+		if (!direct) return;
 		started.current = true;
 		void deliver(direct);
 	});
 
+	if (sent === "checking" || sent === "received") return null;
 	// 直达：等落点列表确认那个线程还在；在就直接进去，不出选择页
 	if (wanted && !manual && (targets.isPending || direct)) return null;
 
@@ -196,6 +228,9 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 			}
 		>
 			<div className="flex flex-col gap-4">
+				{sent === "unsure" && (
+					<p className="text-sm text-warn-ink">{t("intake.maybeSent")}</p>
+				)}
 				<section
 					aria-label={t("intake.summary")}
 					className="flex flex-col gap-1.5 rounded-xl bg-inset p-3 text-sm"
