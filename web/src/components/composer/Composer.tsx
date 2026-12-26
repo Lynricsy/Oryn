@@ -195,6 +195,7 @@ import {
 } from "./ComposerParts";
 import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
+import { LineReadout } from "./LineDockParts";
 import { useMentionMenu } from "./MentionMenu";
 import { MissingAttachments } from "./MissingAttachments";
 import {
@@ -267,6 +268,9 @@ function coordinatorPlainText(
 	return kind === "bash" || kind === "eval" || (kind === "btw" && !space);
 }
 
+/** 一行时发送与停止在同一处：发出后这么久内的点按不当作停止 */
+const SENT_GUARD_MS = 600;
+
 /** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 是原始值，`space` 是查询缓存里的同一个对象）。 */
 export const Composer = memo(function Composer({
 	threadId,
@@ -275,6 +279,9 @@ export const Composer = memo(function Composer({
 	space,
 	dropHandledByParent = false,
 	mainline = false,
+	line: lineMode = false,
+	folded = false,
+	onOpen,
 }: {
 	threadId: string;
 	disabled?: boolean;
@@ -283,6 +290,12 @@ export const Composer = memo(function Composer({
 	space?: Schemas["Space"];
 	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
 	mainline?: boolean;
+	/** 手机上没在写时收成一行：附件、输入框、模型标、发送；其余展开后才有 */
+	line?: boolean;
+	/** 往上翻历史时：连主线的常用语也收起 */
+	folded?: boolean;
+	/** 一行里点了附件数、模型标：展开 */
+	onOpen?: () => void;
 	/** 外层容器（如线程页整张对话纸面）已接管文件拖拽投放与遮罩时为真，避免双层遮罩与重复加入。 */
 	dropHandledByParent?: boolean;
 }): ReactNode {
@@ -366,7 +379,10 @@ export const Composer = memo(function Composer({
 		threadId,
 		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
-		onAdd: (added) => tok.insertAttachments(added),
+		onAdd: (added) => {
+			tok.insertAttachments(added);
+			if (lineMode) onOpen?.();
+		},
 	});
 	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
 	const sendTimeout = (base?: number) =>
@@ -401,6 +417,7 @@ export const Composer = memo(function Composer({
 	const [caret, setCaret] = useState(0);
 	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
 	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
+	const line = lineMode && !expanded;
 	const tok = useComposerTokens({
 		get: () => {
 			const d = getComposerDraft(threadId);
@@ -505,7 +522,8 @@ export const Composer = memo(function Composer({
 					],
 				})
 			: [];
-	const shown = shownSet(ghost?.choice ?? null, strip);
+	const stripHidden = reviewing || (mainline ? folded : line);
+	const shown = shownSet(ghost?.choice ?? null, stripHidden ? [] : strip);
 	const shownRef = useRef(shown);
 	shownRef.current = shown;
 	const shownSig = shownSignature(shown);
@@ -650,10 +668,17 @@ export const Composer = memo(function Composer({
 		};
 	}, [threadId]);
 
-	useGrowingInput(ref, text, expanded, {
-		ref: ghostRef,
-		text: ghost?.suffix ?? argHint ?? "",
-	});
+	const sentAt = useRef(Number.NEGATIVE_INFINITY);
+	useGrowingInput(
+		ref,
+		text,
+		expanded,
+		{
+			ref: ghostRef,
+			text: ghost?.suffix ?? argHint ?? "",
+		},
+		line,
+	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项
 	useEffect(() => {
@@ -1541,7 +1566,7 @@ export const Composer = memo(function Composer({
 	const askDigits = useAskDigits({
 		threadId,
 		inputRef: ref,
-		enabled: !disabled && !coarse && !expanded && !tok.pending,
+		enabled: !disabled && !coarse && !expanded && !folded && !tok.pending,
 		isEmpty: () => {
 			const d = getComposerDraft(threadId);
 			return (
@@ -1733,7 +1758,9 @@ export const Composer = memo(function Composer({
 		(text.trim() !== "" || att.hasFiles);
 	// 普通线程：输入框在上、工具行在下，文字离边 20px（32px 大圆角下不贴弧线），与首页托盘同一套内边距。
 	// 主线只剩附件与发送：附件、输入框、发送排成一行，输入框随内容长高时两侧按键贴底
-	const inputPad = mainline ? "px-1.5 py-1.5" : INPUT_PAD;
+	/** 附件、输入框、按钮排成一行（主线一直这样） */
+	const row = mainline || line;
+	const inputPad = row ? "px-1.5 py-1.5" : INPUT_PAD;
 	const attach = canAttach && (
 		<AttachButton
 			onFiles={(files) => void att.addFiles(files)}
@@ -1784,6 +1811,17 @@ export const Composer = memo(function Composer({
 			?.combos[0];
 		return combo && formatCombo(combo);
 	};
+	// 收成一行时，工作中又没有要发的：发送的位置让给停止
+	const carried =
+		att.items.length + (quote ? 1 : 0) + (artifactSelection ? 1 : 0);
+	const attention = att.items.some(
+		(it) => it.status === "error" || it.withheld,
+	);
+	const drafted = text.trim() !== "" || carried > 0;
+	const stopOnly = line && !drafted && (stoppable || canReturn);
+	/** 停止刚换到发送的位置：连点的第二下不算停止 */
+	const justSent = () =>
+		stopOnly && performance.now() - sentAt.current < SENT_GUARD_MS;
 	const sendKeys = (
 		<>
 			{stoppable && !canReturn && (
@@ -1792,7 +1830,9 @@ export const Composer = memo(function Composer({
 					label={t(stopping ? "stopRun.stopping" : "composer.abort")}
 					aria-busy={stopping}
 					className={stopping ? "animate-pulse" : undefined}
-					onClick={() => void stopRun(threadId, { type: "abort" })}
+					onClick={() => {
+						if (!justSent()) void stopRun(threadId, { type: "abort" });
+					}}
 				/>
 			)}
 			{canReturn && (
@@ -1800,20 +1840,25 @@ export const Composer = memo(function Composer({
 					icon="stop"
 					label={t("waiting.stop")}
 					pending={returning}
-					onClick={() => void returnWaiting(threadId)}
+					onClick={() => {
+						if (!justSent()) void returnWaiting(threadId);
+					}}
 				/>
 			)}
-			<SendKey
-				label={busy ? busyLabel : t("composer.send")}
-				disabled={!canSend}
-				waiting={waiting}
-				onClick={() => {
-					void submit(busy ? busyMode : "prompt");
-					if (expanded) toggleExpanded(false);
-				}}
-			/>
+			{!stopOnly && (
+				<SendKey
+					label={busy ? busyLabel : t("composer.send")}
+					disabled={!canSend}
+					waiting={waiting}
+					onClick={() => {
+						sentAt.current = performance.now();
+						void submit(busy ? busyMode : "prompt");
+						if (expanded) toggleExpanded(false);
+					}}
+				/>
+			)}
 			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
-			{busy && (
+			{busy && !stopOnly && (
 				<Menu
 					side="top"
 					className="flex shrink-0"
@@ -1864,6 +1909,29 @@ export const Composer = memo(function Composer({
 			)}
 		</>
 	);
+	const openAndFocus = () => {
+		// 同一次点按里聚焦，软键盘才弹得出来
+		ref.current?.focus({ preventScroll: true });
+		onOpen?.();
+	};
+	/** 一行里：附件、引用收成一个数，点开就是原来那几块 */
+	const carriedKey = (
+		<button
+			type="button"
+			data-testid="composer-carried"
+			aria-label={t("composerLine.carried", { count: carried })}
+			title={t("composerLine.carried", { count: carried })}
+			className="tap inline-flex h-8 items-center gap-1 rounded-full bg-hover px-2.5 font-medium text-fg text-xs tabular-nums"
+			onClick={openAndFocus}
+		>
+			{att.uploading ? (
+				<Spinner size={13} />
+			) : (
+				<Icon name={att.items.length > 0 ? "attach" : "quote"} size={13} />
+			)}
+			{carried}
+		</button>
+	);
 	const expandKey = (
 		<IconButton
 			icon="maximize"
@@ -1903,8 +1971,9 @@ export const Composer = memo(function Composer({
 			className={
 				expanded
 					? "relative flex min-h-0 flex-1 flex-col"
-					: mainline
-						? "relative min-w-0 flex-1"
+					: row
+						? // 一行时下边距里会露出第二行的头，裁掉
+							`relative min-w-0 flex-1 ${line ? "[clip-path:inset(0_0_6px)]" : ""}`
 						: "relative"
 			}
 		>
@@ -1935,7 +2004,7 @@ export const Composer = memo(function Composer({
 							? t("composer.placeholderAsk")
 							: t(busy ? BUSY_PLACEHOLDER[busyMode] : "composer.placeholder")
 				}
-				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
+				className={`${composerInputClass(expanded, inputPad, row ? "min-h-8" : undefined)} ${line ? "!max-h-8 overflow-hidden" : ""} ${MIRRORED_INPUT}`}
 				onChange={(e) => {
 					// 红字说的是改之前的内容，改了就不再成立
 					if (error) setError(null);
@@ -2013,6 +2082,7 @@ export const Composer = memo(function Composer({
 	return (
 		<div
 			ref={rootRef}
+			data-composer=""
 			className="relative"
 			{...(dropHandledByParent ? {} : fileDrop.bind)}
 		>
@@ -2025,58 +2095,72 @@ export const Composer = memo(function Composer({
 			<WaitingBar threadId={threadId} />
 			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
-			{quote && (
-				<QuoteStrip
-					text={quote.text}
-					onRemove={() => {
-						clearQuote();
-						ref.current?.focus({ preventScroll: true });
-					}}
-				/>
-			)}
-			{artifactSelection && (
-				<SelectionChip
-					selection={artifactSelection}
-					onRemove={() => {
-						clearSelection();
-						ref.current?.focus({ preventScroll: true });
-					}}
-				/>
-			)}
-			<AttachmentStrip
-				items={att.items}
-				kept
-				onRemove={removeAttachment}
-				onRetry={att.retry}
-				onAnnotate={annotation.open}
-				editor={annotation.editor}
-				review={att.review}
-				extra={
-					cards.length > 0 ? (
-						<TokenCards
-							tokens={cards}
-							onOpen={tok.openPaste}
-							onRemove={tok.removeToken}
-						/>
-					) : undefined
-				}
-			/>
-			<RedactedHistoryNotes threadId={threadId} items={att.items} />
-			{!reviewing && (
-				<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
-			)}
-			<div
-				data-testid={mainline ? "composer-row" : undefined}
-				className={mainline ? "flex items-end gap-1 p-2.5" : "contents"}
-			>
-				{mainline && attach && (
-					<div className="flex h-8 shrink-0 items-center">{attach}</div>
+			{/* 有传不上去、发不出去的附件时，一行里也照样摆出来 */}
+			<div className={line && !attention ? "hidden" : "contents"}>
+				{quote && (
+					<QuoteStrip
+						text={quote.text}
+						onRemove={() => {
+							clearQuote();
+							ref.current?.focus({ preventScroll: true });
+						}}
+					/>
 				)}
-				{expanded ? mainline && <div className="min-w-0 flex-1" /> : inputBlock}
-				{mainline && (
+				{artifactSelection && (
+					<SelectionChip
+						selection={artifactSelection}
+						onRemove={() => {
+							clearSelection();
+							ref.current?.focus({ preventScroll: true });
+						}}
+					/>
+				)}
+				<AttachmentStrip
+					items={att.items}
+					kept
+					onRemove={removeAttachment}
+					onRetry={att.retry}
+					onAnnotate={annotation.open}
+					editor={annotation.editor}
+					review={att.review}
+					extra={
+						cards.length > 0 ? (
+							<TokenCards
+								tokens={cards}
+								onOpen={tok.openPaste}
+								onRemove={tok.removeToken}
+							/>
+						) : undefined
+					}
+				/>
+				<RedactedHistoryNotes threadId={threadId} items={att.items} />
+			</div>
+			<div className={stripHidden ? "hidden" : "contents"}>
+				<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
+			</div>
+			<div
+				data-testid={row ? "composer-row" : undefined}
+				className={row ? "flex items-end gap-1 p-2.5" : "contents"}
+			>
+				{row && (attach || carried > 0) && (
+					<div className="flex h-8 shrink-0 items-center">
+						{line && carried > 0 ? carriedKey : attach}
+					</div>
+				)}
+				{expanded ? row && <div className="min-w-0 flex-1" /> : inputBlock}
+				{row && (
 					<div className="flex h-8 shrink-0 items-center">
 						{bashStop}
-						{expandKey}
+						{line
+							? !mainline &&
+								!(busy && drafted) && (
+									<LineReadout
+										threadId={threadId}
+										drafting={text !== ""}
+										onOpen={openAndFocus}
+									/>
+								)
+							: expandKey}
 						{sendKeys}
 					</div>
 				)}
@@ -2096,7 +2180,7 @@ export const Composer = memo(function Composer({
 				</ExpandedEditor>
 			)}
 			{/* ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才折到下一行 */}
-			{!mainline && (
+			{!row && (
 				<ComposerToolRow attach={attach} expand={expandKey} keys={sendKeys}>
 					{!coordinator && <ModeStrip threadId={threadId} />}
 					{bashStop}
@@ -2150,7 +2234,7 @@ export const Composer = memo(function Composer({
 				</p>
 			)}
 			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
-			{(!mainline || predicted.cycle) && (
+			{!line && (!mainline || predicted.cycle) && (
 				<ComposerFooter>
 					{!mainline && (
 						<ContextReadout threadId={threadId} drafting={text !== ""} />

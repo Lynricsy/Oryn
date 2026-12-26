@@ -134,6 +134,20 @@ func (s *Server) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// ListProjectRepoPaths 列出项目仓库镜像在 ref 下全部文件的路径。
+func (s *Server) ListProjectRepoPaths(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoPathsParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Paths(r.Context(), id, deref(params.Ref))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // GetProjectRepoTree 返回项目仓库镜像在 ref 下的目录或文件。
 func (s *Server) GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoTreeParams) {
 	svc, ok := s.reposSvc(w)

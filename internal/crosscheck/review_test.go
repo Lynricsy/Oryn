@@ -124,6 +124,9 @@ func (e *env) review(state, reason string) apigen.ThreadReviewDetail {
 		require.NoError(e.t, err)
 		return d.Review != nil && string(d.Review.State) == state
 	})
+	// 状态先入库，提问卡与通知在同一步里随后才有：等这一步走完
+	e.s.reviewMu.Lock()
+	e.s.reviewMu.Unlock() //nolint:staticcheck // 只为等待
 	got := ""
 	if d.Review.Reason != nil {
 		got = string(*d.Review.Reason)

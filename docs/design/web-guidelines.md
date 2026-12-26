@@ -195,7 +195,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 | 页头玻璃 | 渐进模糊纱高 64px（`HEADER_VEIL`，等于页头 48 + 渐隐 16），底边不能硬切；底色接近不透明，反色的图片滚到下面时灰字仍看得清 |
 | 对话类页面的页头 | 线程、Bot 对话、子 agent、Space、Bot 房间同一套。宽屏 48px 一行：面包屑（`text-sm`，上级 `text-muted`，标题半粗）+ 右侧 32px 图标钮，骨架是 `CoordinatorHeader` / `ThreadHeader`；手机一律用 `CompactHeader`（44px 侧栏圆钮、46px 两行标题胶囊、右侧圆钮），操作收进标题菜单。Bot 主线的头像页头（`BotHeroHeader`）除外。新页面接进这两个骨架，不另写页头 |
 | 列表与详情页的页头 | 收件箱、项目、统计、算力、Boxes、Artifacts、助手的电脑用 `layout/PageHeader`：平时是 48px 一行；有原生页头的 iOS App（手机布局）换成与线程页同一套 `CompactHeader`，`nav` 给标题、左钮（顶层页是侧栏，详情页是返回）、右侧图标钮和标题菜单，内容最上面放 `PageTop` 让出高度。标签页、筛选、搜索留在页面里，不进页头。设置页与线程面板的网页页头各自保留，iOS 上同样用 `NativePageHeader` |
-| 输入坞 | 和最后一条转录之间留 16px（`DOCK_GAP`）；「回到底部」是托盘上方 8px 的小圆钮 |
+| 输入坞 | 和最后一条转录之间留 16px（`DOCK_GAP`）；「回到底部」是托盘上方 8px 的小圆钮。手机上线程页的输入框平时一行 54px，点进去才展开；展开一步到位，只在收回时有动画；往上翻时变矮不改底部留白（`useLineDock.ts`）。子 agent 页仍收成胶囊（`DockPill.tsx`） |
 | 首条消息 | 首页居中的托盘用 View Transitions 变形落到输入坞（`DockTray.tsx`，`view-transition-name: composer-dock`）；浏览器不支持时直接切换 |
 | 转录间距 | 只有 6px 和 12px 两档；整条转录只有一条左缘对齐线 |
 | 头像 | 用户头像和 agent 头像都是 28px；agent 回合头一行是「头像 → 品牌 logo 16px → 淡色短名 13px」；回合脚注不再重复写模型；用户气泡右侧给头像留 `pr-10` |
