@@ -1049,7 +1049,7 @@ function ReportCard({ bot }: { bot: BotImportReportBot }): ReactNode {
 									names: bot.routinesCreated.map((r) => r.name).join("、"),
 								})}{" "}
 								<Link
-									to="/settings/automations"
+									to="/automations"
 									className="text-accent-ink underline-offset-2 hover:underline"
 								>
 									{t("botImport.report.enableRoutines")}
