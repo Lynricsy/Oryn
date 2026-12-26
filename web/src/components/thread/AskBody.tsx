@@ -94,7 +94,8 @@ export function pickByDigit(e: ReactKeyboardEvent<HTMLElement>): void {
 	if (!/^[1-9]$/.test(e.key)) return;
 	if (e.target instanceof HTMLInputElement && e.target.type === "text") return;
 	const option = e.currentTarget.querySelectorAll<HTMLInputElement>(
-		"input[type=radio], input[type=checkbox]",
+		// 题干里的 Markdown 任务清单也有勾选框，不算选项
+		"label input[type=radio], label input[type=checkbox]",
 	)[Number(e.key) - 1];
 	if (!option) return;
 	e.preventDefault();
@@ -161,7 +162,7 @@ export function QuestionBlock({
 						/>
 						<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
 							<span className="text-fg text-sm">
-								<RichText text={opt.label} />
+								<RichText text={opt.label} option />
 							</span>
 							{q.recommended === i && (
 								<span className="ml-2 inline-flex align-middle">
@@ -170,7 +171,7 @@ export function QuestionBlock({
 							)}
 							{opt.description && (
 								<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-									<RichText text={opt.description} />
+									<RichText text={opt.description} option />
 								</span>
 							)}
 							{opt.preview && (

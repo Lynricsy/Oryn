@@ -485,11 +485,11 @@ function Input({ args, result, host }: ToolRenderProps): ReactNode {
 		<ol className="tv-ask-form">
 			{questions.map((q, i) => (
 				<li key={q.name} className="tv-ask-q">
-					{q.lead && <div className="tv-ask-lead">{q.lead}</div>}
+					{q.lead && <div className="tv-ask-lead">{askPlainText(q.lead)}</div>}
 					<span className="tv-ask-num">{i + 1}</span>
 					<div className="tv-ask-qbody">
 						<div className="tv-ask-qtext">
-							{q.question}
+							{askPlainText(q.question)}
 							{q.kind === "multi" && (
 								<span className="tv-ask-kind">{t("toolRender.ask.multi")}</span>
 							)}
@@ -500,9 +500,11 @@ function Input({ args, result, host }: ToolRenderProps): ReactNode {
 									<li key={n} className="tv-ask-opt">
 										<Mark kind={q.kind} on={false} />
 										<span className="tv-ask-opt-text">
-											{opt.main}
+											{askPlainText(opt.main)}
 											{opt.hint && (
-												<span className="tv-ask-hint">{opt.hint}</span>
+												<span className="tv-ask-hint">
+													{askPlainText(opt.hint)}
+												</span>
 											)}
 										</span>
 										{opt.preset && (

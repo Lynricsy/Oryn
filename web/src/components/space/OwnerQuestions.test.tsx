@@ -319,6 +319,18 @@ describe("OwnerQuestions", () => {
 		expect(posts[0]?.body).toMatchObject({ selected: [0] });
 	});
 
+	it("题干里的任务清单不占数字键：按 1 选中第一个选项", async () => {
+		server.ownerQuestions.open.splice(0, 1, {
+			...(ownerQuestions[0] as (typeof ownerQuestions)[number]),
+			question: "- [x] 已完成\n- [ ] 还没做\n\n接着做哪个？",
+		});
+		const page = openPage();
+		const card = await page.shown(choice);
+		const radios = card.getAllByRole<HTMLInputElement>("radio");
+		fireEvent.keyDown(radios[1] as HTMLElement, { key: "1" });
+		expect(radios.map((r) => r.checked)).toEqual([true, false]);
+	});
+
 	it("回答之后能在对话里看到当时的全部选项，标出选中的", () => {
 		const threadId = "T-questions-record";
 		const asked = [
@@ -348,7 +360,33 @@ describe("OwnerQuestions", () => {
 					role: "toolResult",
 					toolCallId: "c1",
 					toolName: "ask_owner",
-					content: [{ type: "text", text: `{"questionId":"${choice}"}` }],
+					content: [
+						{
+							type: "text",
+							text: `{"status":"awaiting_owner","questionId":"${choice}"}`,
+						},
+					],
+				}),
+				// 名额已满：报错里列出还在等的卡，不能把这次的选项当成那张卡的
+				entry(3, {
+					role: "assistant",
+					content: [
+						{
+							type: "toolCall",
+							id: "c2",
+							name: "ask_owner",
+							arguments: { question: "别的？", options: [{ label: "别的" }] },
+						},
+					],
+				}),
+				entry(4, {
+					role: "toolResult",
+					toolCallId: "c2",
+					toolName: "ask_owner",
+					isError: true,
+					content: [
+						{ type: "text", text: `{"waiting":[{"questionId":"${choice}"}]}` },
+					],
 				}),
 			] as never,
 		});

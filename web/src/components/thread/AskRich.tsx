@@ -115,7 +115,7 @@ export function AskScope({
 		entryId,
 		snapshotOnly: false,
 		libraryOnly,
-		libraryUrl: libraryOnly ? libraryUrl : undefined,
+		libraryUrl: libraryOnly && !readOnly ? libraryUrl : undefined,
 		compact: true,
 		text,
 		threadId,
@@ -176,9 +176,12 @@ function WebLink({
 function Token({
 	token,
 	solo = false,
+	option = false,
 }: {
 	token: AskToken;
 	solo?: boolean;
+	/** 在选项里：图片只留文字，点它是选这一项 */
+	option?: boolean;
 }): ReactNode {
 	const embeds = useAskEmbeds();
 	switch (token.kind) {
@@ -203,19 +206,19 @@ function Token({
 		case "strong":
 			return (
 				<strong className="font-semibold text-fg">
-					<RichContent nodes={token.children} />
+					<RichContent nodes={token.children} option={option} />
 				</strong>
 			);
 		case "em":
 			return (
 				<em>
-					<RichContent nodes={token.children} />
+					<RichContent nodes={token.children} option={option} />
 				</em>
 			);
 		case "link": {
 			const text = richNodesToPlainText(token.children);
 			const children = text ? (
-				<RichContent nodes={token.children} />
+				<RichContent nodes={token.children} option={option} />
 			) : (
 				token.href
 			);
@@ -237,7 +240,11 @@ function Token({
 		case "br":
 			return <br />;
 		case "image":
-			return <AskImage src={token.src} alt={token.alt} />;
+			return option ? (
+				token.alt || token.src
+			) : (
+				<AskImage src={token.src} alt={token.alt} />
+			);
 	}
 }
 
@@ -251,25 +258,33 @@ export function AskProse({ text }: { text: string }): ReactNode {
 }
 
 /** 选项的文字已经拆成标题与说明时用；`nodes` 是解析好的富文本时用 `RichContent`。 */
-export function RichText({ text }: { text: string }): ReactNode {
+export function RichText({
+	text,
+	option,
+}: {
+	text: string;
+	option?: boolean;
+}): ReactNode {
 	return askTokens(text).map((token, i) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: 同一段文字拆出的记号次序固定
-		<Token key={i} token={token} />
+		<Token key={i} token={token} option={option} />
 	));
 }
 
 export function RichContent({
 	nodes,
+	option,
 }: {
 	nodes: readonly RichNode[];
+	option?: boolean;
 }): ReactNode {
 	return nodes.map((node, i) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: 节点次序固定
 		<Fragment key={i}>
 			{node.kind === "text" ? (
-				<RichText text={node.text} />
+				<RichText text={node.text} option={option} />
 			) : (
-				<Token token={node} />
+				<Token token={node} option={option} />
 			)}
 		</Fragment>
 	));

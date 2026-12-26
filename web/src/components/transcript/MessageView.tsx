@@ -1246,7 +1246,7 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 	return (
 		<AskScope
 			threadId={ctx.threadId}
-			text={q.question}
+			text={JSON.stringify([q.question, options])}
 			libraryOnly
 			readOnly={ctx.readOnly}
 			openArtifact={ctx.openArtifact}
@@ -1273,10 +1273,10 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 									/>
 									<span className="min-w-0">
 										{on && <span className="sr-only">{t("ui.chosen")}</span>}
-										<RichText text={o.label} />
+										<RichText text={o.label} option />
 										{o.description && (
 											<span className="block font-normal text-muted text-xs">
-												<RichText text={o.description} />
+												<RichText text={o.description} option />
 											</span>
 										)}
 									</span>
@@ -1722,18 +1722,18 @@ export const ToolCard = memo(function ToolCard({
 				threadId={ctx.threadId}
 				toolCallId={toolCallId}
 				html={html}
-				readOnly={ctx.readOnly}
 				openArtifact={ctx.openArtifact}
 			/>
 		),
-		[ctx.threadId, toolCallId, ctx.readOnly, ctx.openArtifact],
+		[ctx.threadId, toolCallId, ctx.openArtifact],
 	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
 			ctx.readOnly
-				? { AgentAvatar, askRecord, view, snapshotUrl }
+				? { AgentAvatar, view, snapshotUrl }
 				: {
+						// 完整的提问会加载里面的图片；分享页仍只列题目与选项
 						askRecord,
 						snapshotUrl,
 						hasAgent: () => true,

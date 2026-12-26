@@ -1,9 +1,17 @@
 /** 答完后的提问：说明、表格、图片与引用都要在，图片取提问当时的存档。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it } from "vitest";
 import { getThreadStore } from "../../state/stores";
+import { TranscriptContext } from "../transcript/context";
+import { ToolCard } from "../transcript/MessageView";
 import { AskRecord } from "./AskRecord";
 
 afterEach(cleanup);
@@ -51,4 +59,44 @@ it("完整显示说明、表格、图片存档、题干与全部选项", () => {
 	expect(options[0]).toContain("先做");
 	// 只读：没有能点的选项
 	expect(record.queryByRole("radio")).toBeNull();
+});
+
+it("分享页展开提问只列题目与选项，不加载里面的图片", () => {
+	const html = `<form><p><img src="https://e.com/a.png" alt="外链图"></p><fieldset><legend>选哪个？</legend><label><input type="radio" name="p" value="a"> 看 [甲](https://e.com/a)</label></fieldset></form>`;
+	const { container } = render(
+		<QueryClientProvider client={new QueryClient()}>
+			<MemoryRouter>
+				<TranscriptContext.Provider
+					value={{
+						threadId: "",
+						readOnly: true,
+						toolResults: new Map([
+							[
+								"c1",
+								{
+									role: "toolResult",
+									toolCallId: "c1",
+									toolName: "ask",
+									content: [{ type: "text", text: "{}" }],
+									details: {
+										answers: [{ name: "p", question: "选哪个？", answer: "a" }],
+									},
+								},
+							],
+						]),
+						openSubagent: () => {},
+						forkFrom: () => {},
+						rewindTo: () => {},
+						labelEntry: () => {},
+					}}
+				>
+					<ToolCard toolCallId="c1" name="ask" args={{ html }} />
+				</TranscriptContext.Provider>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	for (const b of screen.queryAllByRole("button", { expanded: false }))
+		fireEvent.click(b);
+	expect(screen.getAllByText("看 甲").length).toBeGreaterThan(0);
+	expect(container.querySelector('img[src^="https://e.com"]')).toBeNull();
 });

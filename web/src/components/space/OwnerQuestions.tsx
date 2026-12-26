@@ -276,7 +276,11 @@ function QuestionCard({
 			className="contents"
 		>
 			<CardScroll>
-				<AskScope threadId={q.threadId} text={q.question} libraryOnly>
+				<AskScope
+					threadId={q.threadId}
+					text={JSON.stringify([q.question, q.options])}
+					libraryOnly
+				>
 					<QuestionBlock titled q={q} value={value} onChange={write} />
 				</AskScope>
 			</CardScroll>

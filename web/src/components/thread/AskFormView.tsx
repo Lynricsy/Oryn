@@ -354,9 +354,9 @@ function ChoiceFieldView({
 										className={`text-sm leading-snug ${checked ? "font-medium text-fg" : "text-fg"}`}
 									>
 										{split ? (
-											<RichText text={split.title} />
+											<RichText text={split.title} option />
 										) : (
-											<RichContent nodes={opt.label} />
+											<RichContent nodes={opt.label} option />
 										)}
 									</span>
 									{opt.checked && !field.standalone && (
@@ -367,7 +367,7 @@ function ChoiceFieldView({
 								</span>
 								{split?.description && (
 									<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-										<RichText text={split.description} />
+										<RichText text={split.description} option />
 									</span>
 								)}
 							</span>

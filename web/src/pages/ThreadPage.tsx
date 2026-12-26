@@ -96,6 +96,10 @@ import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
+import {
+	TokenEnvContext,
+	useTokenEnv,
+} from "../components/transcript/token-env";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -287,6 +291,21 @@ export interface ScreenHeaderLayout {
 	veil: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px）：页头往下推这么多、纱从屏幕顶部盖起；缺省 0（页头在流里，壳已让出安全区） */
 	safeTop?: number;
+}
+
+/** 输入坞里各张卡的引用环境：本项目仓库的 PR / issue 短号要知道是哪个仓库才点得开（转录与队列各有自己的一份）。 */
+function DockTokenEnv({
+	threadId,
+	children,
+}: {
+	threadId: string;
+	children: ReactNode;
+}): ReactNode {
+	const env = useTokenEnv(
+		useIndex((s) => s.threads[threadId]?.projectId),
+		false,
+	);
+	return <TokenEnvContext value={env}>{children}</TokenEnvContext>;
 }
 
 export function ThreadPage(): ReactNode {
@@ -1144,126 +1163,130 @@ export function ThreadScreen({
 						className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 					>
 						<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
-							{/*
-							 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
-							 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
-							 * 往上翻历史时收成胶囊（data-dock="mini"，见 DockPill），托盘两侧空出来的地方不拦触摸
-							 */}
-							<div
-								ref={trayRef}
-								data-testid="dock-tray"
-								data-dock={collapsible ? (mini ? "mini" : "open") : undefined}
-								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
-							>
-								{rewind.active && <RewindDockBar ctrl={rewind} />}
-								{reanswer && (
-									// 回退确认已答 Ask 时 Core 先推重答表单、作答后才应答 switch_leaf：正文此时隐藏且 inert，
-									// 表单放在回退条下面；`data-rewind-ui` 让回退的全局键盘把表单里的按键交给表单
-									<div
-										data-rewind-ui=""
-										className="border-[var(--glass-line)] border-t"
-									>
-										<UiRequestCard
-											key={reanswer.id}
-											threadId={threadId}
-											req={reanswer}
-											queued={pendingUi.length - 1}
-										/>
-									</div>
-								)}
+							<DockTokenEnv threadId={threadId}>
+								{/*
+								 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
+								 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
+								 * 往上翻历史时收成胶囊（data-dock="mini"，见 DockPill），托盘两侧空出来的地方不拦触摸
+								 */}
 								<div
-									ref={bodyRef}
-									inert={mini || rewind.active}
-									className={
-										rewind.active
-											? "hidden"
-											: "dock-body divide-y divide-[var(--glass-line)]"
-									}
+									ref={trayRef}
+									data-testid="dock-tray"
+									data-dock={collapsible ? (mini ? "mini" : "open") : undefined}
+									className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 								>
-									{plan && (
-										<PlanProposalDialog
-											key={`plan:${threadId}`}
+									{rewind.active && <RewindDockBar ctrl={rewind} />}
+									{reanswer && (
+										// 回退确认已答 Ask 时 Core 先推重答表单、作答后才应答 switch_leaf：正文此时隐藏且 inert，
+										// 表单放在回退条下面；`data-rewind-ui` 让回退的全局键盘把表单里的按键交给表单
+										<div
+											data-rewind-ui=""
+											className="border-[var(--glass-line)] border-t"
+										>
+											<UiRequestCard
+												key={reanswer.id}
+												threadId={threadId}
+												req={reanswer}
+												queued={pendingUi.length - 1}
+											/>
+										</div>
+									)}
+									<div
+										ref={bodyRef}
+										inert={mini || rewind.active}
+										className={
+											rewind.active
+												? "hidden"
+												: "dock-body divide-y divide-[var(--glass-line)]"
+										}
+									>
+										{plan && (
+											<PlanProposalDialog
+												key={`plan:${threadId}`}
+												threadId={threadId}
+												proposal={plan}
+											/>
+										)}
+										{firstUi && !reanswer && (
+											<UiRequestCard
+												key={firstUi.id}
+												threadId={threadId}
+												req={firstUi}
+												queued={pendingUi.length - 1}
+											/>
+										)}
+										<LostAnswers threadId={threadId} />
+										{!coordinator && !desktopShown && (
+											<DesktopLiveCard
+												key={`live:${threadId}`}
+												threadId={threadId}
+												paused={mini || away}
+											/>
+										)}
+										{!coordinator && (
+											<OrbResizeCard
+												threadId={threadId}
+												held={firstUi !== undefined || Boolean(plan)}
+											/>
+										)}
+										{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+										{(!coordinator || failedToStart) && (
+											<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+										)}
+										{!coordinator && (
+											<KeptCodeBanner
+												key={`kept-code:${threadId}`}
+												threadId={threadId}
+											/>
+										)}
+										{!coordinator && (
+											<ConfigCopiesBanner
+												key={`cfg:${threadId}`}
+												threadId={threadId}
+											/>
+										)}
+										{!coordinator && (
+											<BrowserRelayApprovalBanner
+												key={`relay-apr:${threadId}`}
+												threadId={threadId}
+											/>
+										)}
+										{!coordinator && (
+											<RunnerOfflineNotice threadId={threadId} />
+										)}
+										{coordinator && space && (
+											<OwnerQuestions threadId={threadId} />
+										)}
+										{dockNotice}
+										{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
+										<QueueBar key={`queue:${threadId}`} threadId={threadId} />
+										<AboveEditorWidgets threadId={threadId} />
+										<Composer
+											key={`composer:${threadId}`}
 											threadId={threadId}
-											proposal={plan}
+											disabled={composerDisabled}
+											coordinator={coordinator}
+											space={space}
+											dropHandledByParent
+											mainline={mainline}
+										/>
+										<BelowEditorWidgets threadId={threadId} />
+									</div>
+									{collapsible && (
+										<DockPill
+											threadId={threadId}
+											bodyRef={bodyRef}
+											measureRef={pillRef}
+											draft={draft}
+											plain={mainline}
+											shown={mini}
+											onExpand={onExpand}
 										/>
 									)}
-									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
-											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
-										/>
-									)}
-									<LostAnswers threadId={threadId} />
-									{!coordinator && !desktopShown && (
-										<DesktopLiveCard
-											key={`live:${threadId}`}
-											threadId={threadId}
-											paused={mini || away}
-										/>
-									)}
-									{!coordinator && (
-										<OrbResizeCard
-											threadId={threadId}
-											held={firstUi !== undefined || Boolean(plan)}
-										/>
-									)}
-									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
-									{(!coordinator || failedToStart) && (
-										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
-									)}
-									{!coordinator && (
-										<KeptCodeBanner
-											key={`kept-code:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<ConfigCopiesBanner
-											key={`cfg:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<BrowserRelayApprovalBanner
-											key={`relay-apr:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
-									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
-									)}
-									{dockNotice}
-									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
-									<QueueBar key={`queue:${threadId}`} threadId={threadId} />
-									<AboveEditorWidgets threadId={threadId} />
-									<Composer
-										key={`composer:${threadId}`}
-										threadId={threadId}
-										disabled={composerDisabled}
-										coordinator={coordinator}
-										space={space}
-										dropHandledByParent
-										mainline={mainline}
-									/>
-									<BelowEditorWidgets threadId={threadId} />
+									{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
+									<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 								</div>
-								{collapsible && (
-									<DockPill
-										threadId={threadId}
-										bodyRef={bodyRef}
-										measureRef={pillRef}
-										draft={draft}
-										plain={mainline}
-										shown={mini}
-										onExpand={onExpand}
-									/>
-								)}
-								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
-								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
-							</div>
+							</DockTokenEnv>
 						</div>
 					</div>
 				</Sheet>

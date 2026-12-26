@@ -54,13 +54,13 @@ function RecordField({
 									/>
 									<span className="tv-ask-opt-text">
 										{split ? (
-											<RichText text={split.title} />
+											<RichText text={split.title} option />
 										) : (
-											<RichContent nodes={opt.label} />
+											<RichContent nodes={opt.label} option />
 										)}
 										{split?.description && (
 											<span className="tv-ask-hint">
-												<RichText text={split.description} />
+												<RichText text={split.description} option />
 											</span>
 										)}
 									</span>
@@ -85,13 +85,11 @@ export function AskRecord({
 	threadId,
 	toolCallId,
 	html,
-	readOnly,
 	openArtifact,
 }: {
 	threadId: string;
 	toolCallId: string;
 	html: string;
-	readOnly?: boolean;
 	openArtifact?(id: string): void;
 }): ReactNode {
 	const doc = useMemo(() => parseAskHtml(html), [html]);
@@ -125,7 +123,6 @@ export function AskRecord({
 			threadId={threadId}
 			toolCallId={toolCallId}
 			text={html}
-			readOnly={readOnly}
 			openArtifact={openArtifact}
 		>
 			<div className="tv-ask-form" data-testid="ask-record">

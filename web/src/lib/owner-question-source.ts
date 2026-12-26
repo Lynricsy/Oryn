@@ -8,6 +8,13 @@ export interface AskedOption {
 	description?: string;
 }
 
+/** `ask_owner` 挂卡成功的结果里的卡片 id；撤回、名额已满（列出别的卡）等结果为 undefined。 */
+function askedCard(text: string): string | undefined {
+	return /"status"\s*:\s*"awaiting_owner"/.test(text)
+		? /"questionId"\s*:\s*"(oqs_[0-9A-Z]+)"/.exec(text)?.[1]
+		: undefined;
+}
+
 /** 找不到（记录没加载到、已被清空）时返回 null。 */
 export function askedOptions(
 	entries: readonly Entry[],
@@ -21,7 +28,8 @@ export function askedOptions(
 		if (callId === undefined) {
 			if (
 				message.role === "toolResult" &&
-				resultTextOf({ content: message.content }).includes(questionId)
+				message.isError !== true &&
+				askedCard(resultTextOf({ content: message.content })) === questionId
 			)
 				callId = str(message.toolCallId) ?? undefined;
 			continue;
@@ -30,7 +38,6 @@ export function askedOptions(
 		if (!isRecord(call)) continue;
 		const outer = isRecord(call.arguments) ? call.arguments : {};
 		const card = xdevCardOf({ name: str(call.name) ?? "", args: outer });
-		// 撤回、列出提问卡的结果里也带这个 id：不是 ask_owner 就接着往前找
 		if ((card?.tool ?? call.name) !== "ask_owner") {
 			callId = undefined;
 			continue;
