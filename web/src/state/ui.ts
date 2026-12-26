@@ -72,10 +72,11 @@ const PANEL_DEFAULT_WIDTH = 420;
 export const SPACE_SIDE_OPEN_KEY = "oryn.spaceSide.open";
 export const SPACE_SIDE_WIDTH_KEY = "oryn.spaceSide.width";
 /** 右列里没有标签条，只要放得下线程卡片就行，下限比线程页的面板小。 */
-export const SPACE_SIDE_MIN_WIDTH = 280;
-const SPACE_SIDE_DEFAULT_WIDTH = 320;
-/** Bot 主线「现场」列的开合（"1" / "0"）；没动过时没有值，按窗口宽度决定。 */
+export const SIDE_MIN_WIDTH = 280;
+const SIDE_DEFAULT_WIDTH = 320;
+/** Bot 主线「现场」列的开合（"1" / "0"；没动过时没有值，按窗口宽度决定）与列宽，和 Space 的分开记。 */
 export const BOT_SIDE_OPEN_KEY = "oryn.botSide.open";
+export const BOT_SIDE_WIDTH_KEY = "oryn.botSide.width";
 
 /** 面板宽度夹到 [min, 视口 70%]（视口过窄时下限优先）。 */
 export function clampPanelWidth(
@@ -89,13 +90,8 @@ export function clampPanelWidth(
 	return Math.round(Math.min(max, Math.max(min, width)));
 }
 
-const clampSpaceSide = (width: number) =>
-	clampPanelWidth(
-		width,
-		viewportWidth(),
-		SPACE_SIDE_MIN_WIDTH,
-		SPACE_SIDE_DEFAULT_WIDTH,
-	);
+const clampSide = (width: number) =>
+	clampPanelWidth(width, viewportWidth(), SIDE_MIN_WIDTH, SIDE_DEFAULT_WIDTH);
 
 const defaultBotSideOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
 
@@ -104,12 +100,15 @@ export function loadSideColumns(): {
 	spaceSideOpen: boolean;
 	spaceSideWidth: number;
 	botSideOpen: boolean;
+	botSideWidth: number;
 } {
 	const bot = readKey(BOT_SIDE_OPEN_KEY);
 	const width = readKey(SPACE_SIDE_WIDTH_KEY);
+	const botWidth = readKey(BOT_SIDE_WIDTH_KEY);
 	return {
 		spaceSideOpen: readKey(SPACE_SIDE_OPEN_KEY) !== "0",
-		spaceSideWidth: clampSpaceSide(width ? Number(width) : Number.NaN),
+		spaceSideWidth: clampSide(width ? Number(width) : Number.NaN),
+		botSideWidth: clampSide(botWidth ? Number(botWidth) : Number.NaN),
 		botSideOpen: bot === null ? defaultBotSideOpen() : bot === "1",
 	};
 }
@@ -261,6 +260,8 @@ export interface UiState {
 	/** Bot 主线 expanded 布局右侧的「现场」列展开（存 localStorage）；窄屏标签与双段视口不看它。 */
 	botSideOpen: boolean;
 	setBotSide(open: boolean): void;
+	botSideWidth: number;
+	setBotSideWidth(width: number, persist?: boolean): void;
 	/** Space 页 expanded 布局的右列（进度、笔记、定时、线程）展开与列宽（存 localStorage）；窄屏标签不看它。 */
 	spaceSideOpen: boolean;
 	setSpaceSide(open: boolean): void;
@@ -455,12 +456,17 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		writeKey(BOT_SIDE_OPEN_KEY, botSideOpen ? "1" : "0");
 		set({ botSideOpen });
 	},
+	setBotSideWidth: (width, persist = true) => {
+		const botSideWidth = clampSide(width);
+		if (persist) writeKey(BOT_SIDE_WIDTH_KEY, String(botSideWidth));
+		set({ botSideWidth });
+	},
 	setSpaceSide: (spaceSideOpen) => {
 		writeKey(SPACE_SIDE_OPEN_KEY, spaceSideOpen ? "1" : "0");
 		set({ spaceSideOpen });
 	},
 	setSpaceSideWidth: (width, persist = true) => {
-		const spaceSideWidth = clampSpaceSide(width);
+		const spaceSideWidth = clampSide(width);
 		if (persist) writeKey(SPACE_SIDE_WIDTH_KEY, String(spaceSideWidth));
 		set({ spaceSideWidth });
 	},

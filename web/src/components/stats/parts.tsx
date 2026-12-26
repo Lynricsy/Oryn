@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBreakpoint } from "../../lib/viewport";
 import { Card, Meter } from "../ui/data";
+import { KpiCard } from "../ui/KpiCard";
 import { ModelLogo } from "../ui/ModelLogo";
 import { Button, IconButton } from "../ui/primitives";
 import {
@@ -33,21 +34,13 @@ export function KpiGrid({ items }: { items: Kpi[] }): ReactNode {
 	return (
 		<div className={`grid gap-2 ${cols}`}>
 			{items.map((k) => (
-				<div
+				<KpiCard
 					key={k.name}
-					data-testid={`kpi-${k.name}`}
-					className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-border bg-panel px-3 py-2.5"
-				>
-					<span className="truncate text-faint text-xs">{k.label}</span>
-					<span className="truncate font-semibold text-fg text-lg tabular-nums">
-						{k.value}
-					</span>
-					{k.sub && (
-						<span className="truncate text-faint text-xs tabular-nums">
-							{k.sub}
-						</span>
-					)}
-				</div>
+					testId={`kpi-${k.name}`}
+					label={k.label}
+					value={k.value}
+					sub={k.sub}
+				/>
 			))}
 		</div>
 	);

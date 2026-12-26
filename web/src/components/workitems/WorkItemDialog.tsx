@@ -40,7 +40,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { useNow } from "../layout/pane-parts";
-import { Callout, StatusDot } from "../ui/data";
+import { Badge, Callout, StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import {
 	Button,
@@ -601,9 +601,7 @@ function ItemBody({
 						{t(`workItems.status.${item.status}`)}
 					</span>
 					{item.needsYou && (
-						<span className="inline-flex h-5 items-center rounded-full bg-accent-soft px-2 font-medium text-2xs text-accent-ink">
-							{t("workItems.needsYou")}
-						</span>
+						<Badge tone="accent">{t("workItems.needsYou")}</Badge>
 					)}
 					<span className="text-faint">
 						{t(
