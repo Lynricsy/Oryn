@@ -7243,7 +7243,7 @@ export interface paths {
         get: operations["getBotModel"];
         /**
          * 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
-         * @description 只影响这个 Bot：主线从下一轮起用新模型，之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
+         * @description 只影响这个 Bot：主线随即换用新模型（正在跑的回合从下一次调用模型起换），之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
          */
         put: operations["putBotModel"];
         post?: never;

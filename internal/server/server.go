@@ -343,7 +343,7 @@ func (s *Server) init(ctx context.Context) error {
 	agyCfg.Dir = cfg.AntigravityDir()
 	if s.Antigravity, err = agy.New(agy.Config{
 		Antigravity: agyCfg, Store: s.Store, Version: version.Version,
-		Apply: func() { s.Orbs.ScheduleOmpApply("") }, HostOptions: agyHostOptions,
+		Apply: s.builtinModelsChanged, HostOptions: agyHostOptions,
 	}); err != nil {
 		return err
 	}
@@ -351,7 +351,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.SetAntigravity(s.Antigravity)
 	if cfg.Coordinator.OmpPath != "" {
 		s.ProviderLogins = providerlogin.New(filepath.Join(cfg.DataDir, "provider-logins"), cfg.Coordinator.OmpPath,
-			func() { s.Orbs.ScheduleOmpApply("") })
+			s.builtinModelsChanged)
 		s.closers = append(s.closers, s.ProviderLogins.Close)
 		s.Orbs.SetProviderHandler(s.ProviderLogins.Handler)
 		s.ProviderLogins.Restore()
@@ -1219,4 +1219,13 @@ func proxyEnv(environ []string) []string {
 		}
 	}
 	return out
+}
+
+// builtinModelsChanged 在内置供应商（Antigravity、账号登录）的模型变了之后下发配置，并核对单独选了模型的 Bot。
+// s.Coord 在它们之后才构造，回调晚绑定。
+func (s *Server) builtinModelsChanged() {
+	s.Orbs.ScheduleOmpApply("")
+	if s.Coord != nil {
+		s.Coord.OnModelsChanged()
+	}
 }

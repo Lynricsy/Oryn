@@ -18,7 +18,7 @@ import (
 
 // 按 Bot 单独选模型。bots.model 是主人在 Bot 设置里的选择，NULL 时跟随通用设置（全局助手的模型）；主线正在用的模型是
 // threads.model，页头临时换的也写在那里。选的模型后来用不了（模型目录里没有）时，主线改用通用设置的模型，恢复后换回来：
-// 每次启动主线 agent、每次改全局 omp 配置时核对（settleBotModel）。
+// 每次启动主线 agent、每次改全局 omp 配置或供应商登录变化时核对（settleBotModel）。
 
 // modelCheckTimeout 是等模型目录的期限：目录通常有缓存，等不到就按可用处理，不耽误 Bot 启动。
 const modelCheckTimeout = 5 * time.Second
@@ -164,7 +164,7 @@ func (s *Service) botModelView(ctx context.Context, b db.Bot) apigen.BotModel {
 	return out
 }
 
-// SetBotModel 给 Bot 单独选模型（`PUT bots/{id}/model`）：ref 为 nil 回到跟随通用设置。主线随即切换，正在跑的回合不受影响；
+// SetBotModel 给 Bot 单独选模型（`PUT bots/{id}/model`）：ref 为 nil 回到跟随通用设置。主线随即切换（同改通用设置：正在跑的回合从下一次调用模型起换）；
 // 已有的其他对话不切换（与改通用设置相同）。已归档 → bot_archived。
 func (s *Service) SetBotModel(ctx context.Context, botID string, ref *apigen.ModelRef) (apigen.BotModel, error) {
 	model, err := modelSelector(ref)

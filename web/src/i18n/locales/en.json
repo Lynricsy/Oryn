@@ -10211,7 +10211,7 @@
 		"change": "Change",
 		"unavailable": "This model is unavailable right now",
 		"unavailableHint": "The bot is using the model from the shared settings and keeps replying. It switches back when the model returns. You can also pick another model or use the shared settings.",
-		"hint": "Only affects this bot: its main conversation uses the new model from the next turn, and so do conversations started later. Other existing conversations are unchanged. Thinking effort still follows the shared settings."
+		"hint": "Only affects this bot: its main conversation switches right away, including the rest of a running turn, and conversations started later use it too. Other existing conversations are unchanged. Thinking effort still follows the shared settings."
 	},
 	"botAdvisor": {
 		"title": "Advisor",
