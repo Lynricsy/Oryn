@@ -22,6 +22,9 @@ func TestOwnerTime(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "7月1日 02:05", ce.c.ownerTime(ce.ctx, at, false))
 
+	require.NoError(t, ce.st.Q.UpsertBudget(ce.ctx, db.UpsertBudgetParams{WarnPct: 80, Timezone: "UTC", DailyUsd: new(5.0)}))
+	assert.Equal(t, "6月30日 18:05 UTC", ce.c.ownerTime(ce.ctx, at, false), "明确选了 UTC")
+
 	require.NoError(t, ce.st.Q.UpsertBudget(ce.ctx, db.UpsertBudgetParams{WarnPct: 80, Timezone: "Asia/Tokyo"}))
 	assert.Equal(t, "Jul 1, 03:05", ce.c.ownerTime(ce.ctx, at, true))
 	assert.Equal(t, "2001年1月1日 09:00", ce.c.ownerTime(ce.ctx, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), false))

@@ -28,9 +28,10 @@ func (s *Service) ownerTime(ctx context.Context, ms int64, en bool) string {
 }
 
 // ownerLocation 是主人的时区：统计与预算里设的；没设过时用主 Bot 每日回顾的（开着时由主人的浏览器写入），都没有时 UTC。
+// 预算没有金额而时区是 UTC 也算没设过，与设置页同一口径。
 func (s *Service) ownerLocation(ctx context.Context) *time.Location {
-	if loc := s.gateLocation(ctx); loc != time.UTC {
-		return loc
+	if b, err := s.st.Q.GetBudget(ctx); err == nil && (b.Timezone != "UTC" || b.DailyUsd != nil || b.MonthlyUsd != nil) {
+		return s.gateLocation(ctx)
 	}
 	if b, err := s.st.Q.GetBotRecap(ctx, bots.PrimaryID); err == nil && b.RecapEnabled == 1 {
 		if loc, err := time.LoadLocation(b.RecapTz); err == nil {
