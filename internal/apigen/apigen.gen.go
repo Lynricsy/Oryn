@@ -14963,7 +14963,7 @@ type LinkCtlAgentStatusParams struct {
 	Interrupted *bool `json:"interrupted,omitempty"`
 
 	// RestartsLeft `exited` 时剩余自动重启次数；0 表示不再重启。启动被慢磁盘拖住（超时没有就绪，或 agent.db 被锁着而退出）不占次数，
-	// orbd 会一直重试，此时至少为 1。
+	// orbd 会一直重试，此时至少为 1；连续 30 分钟都没能就绪才报 0。
 	RestartsLeft *int                           `json:"restartsLeft,omitempty"`
 	Status       LinkCtlAgentStatusParamsStatus `json:"status"`
 

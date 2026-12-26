@@ -1214,7 +1214,7 @@ func startStalled(initErr error, stderrTail string) bool {
 }
 
 // run 是监督循环：初始化 → 等待退出 → 重启。崩溃按 1s/2s/4s 重启至多 3 次；启动被拖住的不占这 3 次，间隔从 1s 起逐次加倍、
-// 封顶 maxStallDelay，一直试到就绪或被停止。
+// 封顶 maxStallDelay，试到就绪或被停止；连续 StallLimit 都没能就绪就按重启用尽停下。
 func (s *supervisor) run(p *proc) {
 	t := s.t
 	defer func() {
@@ -1223,6 +1223,7 @@ func (s *supervisor) run(p *proc) {
 		t.wake()
 	}()
 	attempt, stalls := 0, 0
+	var stalledSince time.Time // 上次就绪之后第一次被拖住的时刻
 	var spawnErr error
 	for {
 		code, tail, midTurn, stalled := -1, "", false, false
@@ -1263,7 +1264,14 @@ func (s *supervisor) run(p *proc) {
 		}
 		left := len(t.r.cfg.RestartDelays) - attempt
 		if stalled {
-			left = max(left, 1) // 还会再试：控制面不能当作重启用尽
+			if stalls == 0 {
+				stalledSince = time.Now()
+			}
+			if time.Since(stalledSince) < t.r.cfg.StallLimit {
+				left = max(left, 1) // 还会再试：控制面不能当作重启用尽
+			} else {
+				left = 0
+			}
 		}
 		t.r.log.Warn("agent exited", "thread", t.id, "code", code, "restartsLeft", left, "midTurn", midTurn, "stalled", stalled)
 		st := apigen.LinkCtlAgentStatusParams{

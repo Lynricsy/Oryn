@@ -392,6 +392,28 @@ exec '%[3]s' "$@"
 	}
 }
 
+// 启动一直被拖住：到 StallLimit 就按重启用尽停下，主人看得到出错，等它的定时也能结束。
+func TestAgentStartStallGivesUp(t *testing.T) {
+	dir := t.TempDir()
+	wrap, count := filepath.Join(dir, "omp"), filepath.Join(dir, "starts")
+	require.NoError(t, os.WriteFile(wrap, fmt.Appendf(nil, `#!/bin/sh
+case "$*" in *--mode*) echo x >> '%[1]s'; echo 'SQLITE_BUSY' >&2; exit 1 ;; esac
+exec '%[2]s' "$@"
+`, count, fakeompBin), 0o755))
+	cp := newFakeCP(t)
+	startRuntime(t, cp, func(c *Config) { c.AgentBin, c.StallLimit = wrap, 2*time.Second }) // 崩溃的次数还没用
+	startAgent(t, cp, thread1, nil)
+	cp.waitNotif(t, 0, "agent.status", func(raw json.RawMessage) bool {
+		var s apigen.LinkCtlAgentStatusParams
+		return json.Unmarshal(raw, &s) == nil && s.Status == "exited" && s.RestartsLeft != nil && *s.RestartsLeft == 0
+	})
+	starts := func() int { b, _ := os.ReadFile(count); return strings.Count(string(b), "x") }
+	n := starts()
+	assert.Greater(t, n, 1, "停下之前重试过")
+	time.Sleep(5 * time.Second) // 不停的话最多 4 秒后又有一次
+	assert.Equal(t, n, starts())
+}
+
 // 崩溃后的重启退避中收到 agent.stop：补报不带 restartsLeft 的终态 exited（此前一条带 restartsLeft > 0，控制面据此保留
 // runner 线程的 SSH 公钥，M21）。
 func TestAgentStopDuringRestartBackoff(t *testing.T) {
