@@ -384,6 +384,21 @@ export function useRepoReleaseNotes(projectId: string, tag?: string) {
 	});
 }
 
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进分支列表。 */
+export function useRetryRepoBranches(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId }, query: { retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "branches"], data),
+	});
+}
+
 /** 基线分支的提交数、主线合入数，以及分支与标签数。 */
 export function useRepoCounts(projectId: string) {
 	return useQuery({

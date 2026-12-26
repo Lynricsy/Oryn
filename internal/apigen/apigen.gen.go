@@ -5624,6 +5624,30 @@ func (e ProjectRepoPullState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectRepoPullsIssueReason.
+const (
+	RepoPullsNotConnected ProjectRepoPullsIssueReason = "not_connected"
+	RepoPullsRateLimited  ProjectRepoPullsIssueReason = "rate_limited"
+	RepoPullsTimeout      ProjectRepoPullsIssueReason = "timeout"
+	RepoPullsUnreachable  ProjectRepoPullsIssueReason = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullsIssueReason enum.
+func (e ProjectRepoPullsIssueReason) Valid() bool {
+	switch e {
+	case RepoPullsNotConnected:
+		return true
+	case RepoPullsRateLimited:
+		return true
+	case RepoPullsTimeout:
+		return true
+	case RepoPullsUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectRepoRefKind.
 const (
 	RepoRefBranch ProjectRepoRefKind = "branch"
@@ -20756,6 +20780,9 @@ type ProjectRepoBranchList struct {
 	// Pulls `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
 	Pulls ProjectRepoPullSource `json:"pulls"`
 
+	// PullsIssue `pulls: stored` 时为什么没取到最新的
+	PullsIssue *ProjectRepoPullsIssue `json:"pullsIssue,omitempty"`
+
 	// Truncated 分支超过 500 个，只列出最近的
 	Truncated bool `json:"truncated"`
 }
@@ -21009,6 +21036,16 @@ type ProjectRepoPullSource string
 
 // ProjectRepoPullState defines model for ProjectRepoPullState.
 type ProjectRepoPullState string
+
+// ProjectRepoPullsIssue `pulls: stored` 时为什么没取到最新的
+type ProjectRepoPullsIssue struct {
+	// At 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
+	At     *TimestampMs                `json:"at,omitempty"`
+	Reason ProjectRepoPullsIssueReason `json:"reason"`
+}
+
+// ProjectRepoPullsIssueReason defines model for ProjectRepoPullsIssue.Reason.
+type ProjectRepoPullsIssueReason string
 
 // ProjectRepoRangeCount defines model for ProjectRepoRangeCount.
 type ProjectRepoRangeCount struct {
@@ -28093,6 +28130,12 @@ type GetProjectRepoBlobParams struct {
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 }
 
+// ListProjectRepoBranchesParams defines parameters for ListProjectRepoBranches.
+type ListProjectRepoBranchesParams struct {
+	// Retry 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
+}
+
 // ListProjectRepoCommitsParams defines parameters for ListProjectRepoCommits.
 type ListProjectRepoCommitsParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
@@ -34109,7 +34152,7 @@ type ServerInterface interface {
 	GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams)
 	// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
 	// (GET /api/v1/projects/{id}/repo/branches)
-	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams)
 	// ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 	// (GET /api/v1/projects/{id}/repo/commits)
 	ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams)
@@ -37430,7 +37473,7 @@ func (_ Unimplemented) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request
 
 // ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
 // (GET /api/v1/projects/{id}/repo/branches)
-func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51575,8 +51618,24 @@ func (siw *ServerInterfaceWrapper) ListProjectRepoBranches(w http.ResponseWriter
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectRepoBranchesParams
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListProjectRepoBranches(w, r, id)
+		siw.Handler.ListProjectRepoBranches(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

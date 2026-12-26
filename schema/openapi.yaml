@@ -1251,6 +1251,11 @@ paths:
     get:
       tags: [projects]
       operationId: listProjectRepoBranches
+      parameters:
+        - name: retry
+          in: query
+          description: 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+          schema: { type: boolean }
       summary: 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
       description: |
         默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
@@ -15592,10 +15597,24 @@ components:
         base: { type: string, description: 基线分支名 }
         baseCommit: { type: string, description: 基线分支的头提交 }
         pulls: { $ref: '#/components/schemas/ProjectRepoPullSource' }
+        pullsIssue: { $ref: '#/components/schemas/ProjectRepoPullsIssue' }
         branches:
           type: array
           items: { $ref: '#/components/schemas/ProjectRepoBranch' }
         truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
+    ProjectRepoPullsIssue:
+      type: object
+      description: '`pulls: stored` 时为什么没取到最新的'
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [not_connected, rate_limited, timeout, unreachable]
+          x-enum-varnames: [RepoPullsNotConnected, RepoPullsRateLimited, RepoPullsTimeout, RepoPullsUnreachable]
+        at:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
     ProjectRepoPullSource:
       type: string
       enum: [live, pending, stored, none]

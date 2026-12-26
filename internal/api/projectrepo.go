@@ -171,12 +171,12 @@ func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id
 }
 
 // ListProjectRepoBranches 列出项目仓库的分支与各自的状态。
-func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoBranchesParams) {
 	svc, ok := s.reposSvc(w)
 	if !ok {
 		return
 	}
-	out, err := svc.Branches(r.Context(), id)
+	out, err := svc.Branches(r.Context(), id, deref(params.Retry))
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return

@@ -9914,7 +9914,15 @@
 			"success": "Checks passed",
 			"fetching": "Fetching GitHub status",
 			"stale": "Status may be out of date",
-			"staleHint": "GitHub can't be reached right now. PRs and checks are from earlier"
+			"issue": {
+				"not_connected": "No GitHub account connected",
+				"rate_limited": "GitHub rate limit reached",
+				"timeout": "GitHub took too long",
+				"unreachable": "Can't reach GitHub"
+			},
+			"receivedAt": "Showing what was received {{time}}",
+			"retry": "Click to retry",
+			"connect": "Click to connect"
 		},
 		"tags": {
 			"group": {
