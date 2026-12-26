@@ -3,6 +3,7 @@ package crosscheck
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -87,6 +88,9 @@ type fakeThreads struct {
 	checker string
 	// busy：停着但马上还会动。
 	busy bool
+	// cards 是挂着的提问卡（id → 帧）；asked 是挂出过的每一句。
+	cards map[string]json.RawMessage
+	asked []string
 }
 
 func (f *fakeThreads) BranchModels(_ context.Context, id string) ([]string, error) {
@@ -152,6 +156,38 @@ func (f *fakeThreads) MessageBranch(ctx context.Context, id string) (threads.Mes
 }
 
 func (f *fakeThreads) Publish(context.Context, string) {}
+func (f *fakeThreads) SetCheckedBy(string, string)     {}
+
+// RequestUI、WithdrawUI 同真的一样：有卡挂着时线程算在等主人。
+func (f *fakeThreads) RequestUI(ctx context.Context, threadID string, frame json.RawMessage) error {
+	var h struct {
+		ID        string `json:"id"`
+		Questions []struct {
+			Question string `json:"question"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(frame, &h); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	_, had := f.cards[h.ID]
+	if !had {
+		f.cards[h.ID], f.asked = frame, append(f.asked, h.Questions[0].Question)
+	}
+	f.mu.Unlock()
+	return f.st.Q.SetThreadState(ctx, db.SetThreadStateParams{ID: threadID, State: threads.StateAwaitingInput, StateChangedAt: 1})
+}
+
+func (f *fakeThreads) WithdrawUI(ctx context.Context, threadID, id string) bool {
+	f.mu.Lock()
+	_, ok := f.cards[id]
+	delete(f.cards, id)
+	f.mu.Unlock()
+	if ok {
+		_ = f.st.Q.SetThreadState(ctx, db.SetThreadStateParams{ID: threadID, State: threads.StateIdle, StateChangedAt: 1})
+	}
+	return ok
+}
 
 func (f *fakeThreads) Busy(context.Context, string) (bool, bool, error) {
 	f.mu.Lock()
@@ -239,7 +275,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: "orb-work", ProviderID: "prov_1", Type: "small", State: orbs.StateReady, TokenHash: "w", CreatedAt: 1}))
-	e := &env{note: &fakeNotes{}, t: t, ctx: ctx, st: st, thread: ids.Thread(), th: &fakeThreads{st: st, done: map[string]threads.TurnEvent{}}, orbs: &fakeOrbs{st: st}}
+	e := &env{note: &fakeNotes{}, t: t, ctx: ctx, st: st, thread: ids.Thread(), th: &fakeThreads{st: st, done: map[string]threads.TurnEvent{}, cards: map[string]json.RawMessage{}}, orbs: &fakeOrbs{st: st}}
 	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{
 		ID: e.thread, Kind: threads.KindWork, TitleSource: "auto", State: threads.StateIdle, OrbID: new("orb-work"), SessionDir: "x", CreatedAt: 1, UpdatedAt: 1,
 	}))

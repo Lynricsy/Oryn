@@ -27458,7 +27458,7 @@ components:
           type: string
           enum: [check, again, accept, skip, stop]
           x-enum-varnames: [ReviewCheck, ReviewAgain, ReviewAccept, ReviewSkip, ReviewStop]
-        text: { type: string, maxLength: 8000, description: 只用于 `again` }
+        text: { type: string, maxLength: 8000, description: '`again`：主人补的话；`check`：重点查什么' }
         role: { type: string, maxLength: 128, description: 只用于 `check`：换成谁查 }
         model: { $ref: '#/components/schemas/ModelRef' }
         thinkingLevel: { type: string, maxLength: 32 }
@@ -27487,6 +27487,7 @@ components:
         backs: { type: integer, description: 这件事退回过几次 }
         items: { type: integer, description: 最近一遍列出的问题数 }
         changedAt: { type: integer, format: int64, description: 进入这一步的时刻 }
+        activity: { type: string, description: '`checking`：查的那边正在做什么' }
     ThreadReviewStep:
       type: object
       required: [kind, at, costUsd]
@@ -27544,7 +27545,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/ThreadCheckItem' } }
     ThreadCheck:
       type: object
-      required: [id, threadId, state, costUsd, createdAt]
+      required: [id, threadId, state, costUsd, createdAt, cycle]
       properties:
         id: { type: string }
         threadId: { type: string }
@@ -27553,6 +27554,7 @@ components:
         detail: { type: string, description: 没查成的原因原文 }
         role: { type: string }
         roleAlias: { type: string, description: 同 `ThreadReview.roleAlias` }
+        cycle: { type: integer, description: 这条线程的第几件事；相同的是同一件事的几遍 }
         model: { type: string, description: 'provider/id' }
         focus: { type: string }
         head: { type: string, description: 查的是哪个提交 }

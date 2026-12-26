@@ -237,7 +237,7 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 		out.Pulls = append(out.Pulls, threadPullAPI(p))
 	}
 	if r, err := q.GetThreadReview(ctx, t.ID); err == nil {
-		out.Review = new(ReviewAPI(r))
+		out.Review = s.reviewAPI(r)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return apigen.Thread{}, err
 	}

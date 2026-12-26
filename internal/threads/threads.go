@@ -869,7 +869,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	}
 	reviews := make(map[string]*apigen.ThreadReview, len(reviewRows))
 	for _, r := range reviewRows {
-		reviews[r.ThreadID] = new(ReviewAPI(r))
+		reviews[r.ThreadID] = s.reviewAPI(r)
 	}
 	// 批量查询成功时也缓存未失败的 orb；查询失败仍由 orbError 按需读。
 	reasons := map[string]*apigen.ThreadError{}

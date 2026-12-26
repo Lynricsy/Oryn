@@ -24326,6 +24326,9 @@ type ThreadCheck struct {
 	CostUsd       float64 `json:"costUsd"`
 	CreatedAt     int64   `json:"createdAt"`
 
+	// Cycle 这条线程的第几件事；相同的是同一件事的几遍
+	Cycle int `json:"cycle"`
+
 	// Detail 没查成的原因原文
 	Detail     *string `json:"detail,omitempty"`
 	FinishedAt *int64  `json:"finishedAt,omitempty"`
@@ -24711,6 +24714,9 @@ type ThreadRefsResolveResult struct {
 
 // ThreadReview defines model for ThreadReview.
 type ThreadReview struct {
+	// Activity `checking`：查的那边正在做什么
+	Activity *string `json:"activity,omitempty"`
+
 	// Backs 这件事退回过几次
 	Backs int `json:"backs"`
 
@@ -24750,7 +24756,7 @@ type ThreadReviewActionRequest struct {
 	// Role 只用于 `check`：换成谁查
 	Role *string `json:"role,omitempty"`
 
-	// Text 只用于 `again`
+	// Text `again`：主人补的话；`check`：重点查什么
 	Text          *string `json:"text,omitempty"`
 	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 }

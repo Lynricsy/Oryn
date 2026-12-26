@@ -93,6 +93,9 @@ type Threads interface {
 	MessageBranch(ctx context.Context, id string) (threads.MessageBranch, error)
 	BranchModels(ctx context.Context, id string) ([]string, error)
 	Publish(ctx context.Context, threadID string)
+	SetCheckedBy(threadID, by string)
+	RequestUI(ctx context.Context, threadID string, frame json.RawMessage) error
+	WithdrawUI(ctx context.Context, threadID, id string) bool
 	Busy(ctx context.Context, threadID string) (busy, advising bool, err error)
 }
 
@@ -253,7 +256,7 @@ func (s *Service) get(ctx context.Context, id string) (apigen.ThreadCheck, error
 
 func (s *Service) view(ctx context.Context, c db.ThreadCheck) (apigen.ThreadCheck, error) {
 	out := apigen.ThreadCheck{
-		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), RoleAlias: nonEmpty(c.RoleAlias), Model: nonEmpty(c.Model),
+		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), RoleAlias: nonEmpty(c.RoleAlias), Cycle: int(c.Cycle), Model: nonEmpty(c.Model),
 		Focus: nonEmpty(c.Focus), Head: nonEmpty(c.Head), Snapshot: nonEmpty(c.Snapshot), CheckThreadID: c.CheckThreadID,
 		CreatedAt: c.CreatedAt, ReadyAt: c.ReadyAt, FinishedAt: c.FinishedAt,
 	}
@@ -379,7 +382,10 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 		}
 	}
 	if end.State == "" && c.State == StateRunning {
-		if end = s.await(ctx, c, events); end.State == "" && ctx.Err() != nil {
+		s.th.SetCheckedBy(c.ThreadID, deref(c.CheckThreadID))
+		end = s.await(ctx, c, events)
+		s.th.SetCheckedBy(c.ThreadID, "")
+		if end.State == "" && ctx.Err() != nil {
 			return
 		}
 	}

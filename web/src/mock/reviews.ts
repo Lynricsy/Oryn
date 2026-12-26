@@ -11,7 +11,20 @@ type Host = {
 	upsert: (t: Thread) => void;
 	/** 以自动身份带起一轮 */
 	send: (id: string, text: string) => void;
+	/** 挂一张等主人答的卡；撤回时不会返回 */
+	ask: (id: string, req: Card) => Promise<Record<string, unknown>>;
+	withdraw: (id: string, reqId: string) => void;
 };
+
+type Card = Record<string, unknown> & { id: string };
+
+/** 提问卡上的选项（同 orynd）。 */
+const CHOICES = {
+	again: "再改一次",
+	accept: "就这样收下",
+	check: "再查一次",
+	skip: "不查了",
+} as const;
 
 const MAX_BACKS = 2;
 
@@ -36,7 +49,10 @@ const FOUND: S["ThreadCheckItem"][] = [
  */
 export class MockReviews {
 	private readonly steps = new Map<string, Step[]>();
+	/** 以前几件事的检查，旧的在前 */
+	private readonly past = new Map<string, Check[]>();
 	private seq = 0;
+	private readonly cards = new Map<string, string>();
 
 	private readonly host: Host;
 	private readonly checkMs: number;
@@ -51,6 +67,22 @@ export class MockReviews {
 			review: this.host.thread(id)?.review,
 			steps: this.steps.get(id) ?? [],
 		};
+	}
+
+	/** 做过的全部检查，新的在前。 */
+	checks(id: string): Check[] {
+		return [...(this.past.get(id) ?? []), ...this.checksNow(id)].reverse();
+	}
+
+	private checksNow(id: string): Check[] {
+		return (this.steps.get(id) ?? []).flatMap((s) => s.check ?? []);
+	}
+
+	/** 下一件事从头算。 */
+	private fresh(id: string) {
+		this.past.set(id, [...(this.past.get(id) ?? []), ...this.checksNow(id)]);
+		this.steps.set(id, []);
+		this.patch(id, { backs: 0, items: 0 });
 	}
 
 	/** 开关或改由谁查；从没说过由谁查时返回 undefined（400）。 */
@@ -90,8 +122,7 @@ export class MockReviews {
 					})
 				)
 					return undefined;
-				if (r?.state !== "asking" || r.reason === "rounds")
-					this.steps.set(id, []);
+				if (r?.state !== "asking" || r.reason === "rounds") this.fresh(id);
 				this.check(id);
 				break;
 			case "again":
@@ -139,8 +170,8 @@ export class MockReviews {
 	}
 
 	private begin(id: string) {
-		this.steps.set(id, []);
-		this.enter(id, "working", { backs: 0, items: 0 });
+		this.fresh(id);
+		this.enter(id, "working");
 	}
 
 	private patch(id: string, p: Partial<Review>) {
@@ -149,6 +180,11 @@ export class MockReviews {
 	}
 
 	private enter(id: string, state: Review["state"], p: Partial<Review> = {}) {
+		const card = this.cards.get(id);
+		if (card) {
+			this.cards.delete(id);
+			this.host.withdraw(id, card);
+		}
 		if (state === "working" || state === "fixing")
 			this.push(id, { kind: "work", at: Date.now(), costUsd: 0 });
 		this.patch(id, {
@@ -158,6 +194,49 @@ export class MockReviews {
 			state,
 			changedAt: Date.now(),
 		});
+		if (state === "asking" && p.reason !== "broke") void this.ask(id);
+	}
+
+	private async ask(id: string) {
+		const r = this.host.thread(id)?.review;
+		if (!r) return;
+		const rounds = r.reason === "rounds";
+		const items = this.steps.get(id)?.findLast((s) => s.check)?.check
+			?.verdict?.items;
+		const card: Card = {
+			type: "extension_ui_request",
+			id: `rvw_${++this.seq}`,
+			method: "ask",
+			questions: [
+				{
+					id: "review",
+					question: rounds
+						? `${items?.[0]?.title}，查了 ${r.backs + 1} 遍还没谈拢`
+						: "额度用完了，没查成",
+					options: (rounds
+						? (["again", "accept"] as const)
+						: (["check", "skip"] as const)
+					).map((k) => ({ label: CHOICES[k] })),
+				},
+			],
+			oryn: { action: "review", reason: r.reason },
+		};
+		this.cards.set(id, card.id);
+		const res = await this.host.ask(id, card);
+		this.cards.delete(id);
+		const answers = res.answers as
+			| { selectedOptions: string[]; customInput?: string }[]
+			| undefined;
+		const text = answers?.[0]?.customInput;
+		const picked = (Object.keys(CHOICES) as (keyof typeof CHOICES)[]).find(
+			(k) => answers?.[0]?.selectedOptions.includes(CHOICES[k]),
+		);
+		const action = text
+			? rounds
+				? "again"
+				: "check"
+			: (picked ?? (rounds ? "accept" : "skip"));
+		this.act(id, { action, text });
 	}
 
 	private push(id: string, step: Step) {
@@ -178,7 +257,7 @@ export class MockReviews {
 						end: Date.now(),
 						how,
 						costUsd: 0.62,
-						model: "anthropic/claude-opus-5-6",
+						model: "anthropic/claude-sonnet-5",
 					}
 				: s,
 		);
@@ -215,6 +294,7 @@ export class MockReviews {
 			check: {
 				id: checkId,
 				threadId: id,
+				cycle: this.past.get(id)?.length ?? 0,
 				state: "running",
 				costUsd: 0,
 				createdAt: at,

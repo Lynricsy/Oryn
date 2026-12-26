@@ -7,6 +7,40 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+// SetCheckedBy 登记正在查 threadID 的隐藏对话，它在做什么由此显示在被查的线程上；by 为空时取消。
+func (s *Service) SetCheckedBy(threadID, by string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if by == "" {
+		delete(s.checkedBy, threadID)
+	} else {
+		s.checkedBy[threadID] = by
+	}
+}
+
+// checking 返回隐藏对话 id 正在查的线程。
+func (s *Service) checking(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for checked, by := range s.checkedBy { // 同时在查的只有几条
+		if by == id {
+			return checked
+		}
+	}
+	return ""
+}
+
+func (s *Service) reviewAPI(r db.ThreadReview) *apigen.ThreadReview {
+	out := ReviewAPI(r)
+	s.mu.Lock()
+	by := s.checkedBy[r.ThreadID]
+	s.mu.Unlock()
+	if by != "" && r.State == "checking" {
+		out.Activity = s.activityPtr(by)
+	}
+	return &out
+}
+
 // ReviewAPI 是线程摘要里的「做完换人查」。
 func ReviewAPI(r db.ThreadReview) apigen.ThreadReview {
 	out := apigen.ThreadReview{

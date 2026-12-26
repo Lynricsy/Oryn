@@ -27,9 +27,7 @@ func (f *fakeNotes) add(s string) {
 	defer f.mu.Unlock()
 	f.got = append(f.got, s)
 }
-func (f *fakeNotes) ReviewDone(string)           { f.add("done") }
-func (f *fakeNotes) ReviewAsked(_, title string) { f.add("ask " + title) }
-func (f *fakeNotes) ReviewAnswered(string)       { f.add("answered") }
+func (f *fakeNotes) ReviewDone(string) { f.add("done") }
 func (f *fakeNotes) all() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -159,6 +157,25 @@ func (e *env) sentBack(n int) string {
 	return e.th.delivered[n-1].Text
 }
 
+// cards 是现在挂着的提问卡写的话。
+func (e *env) cards() (out []string) {
+	e.th.mu.Lock()
+	defer e.th.mu.Unlock()
+	if n := len(e.th.cards); n > 0 {
+		out = e.th.asked[len(e.th.asked)-n:]
+	}
+	return out
+}
+
+// answer 是主人在提问卡上作答：卡先撤下，再交给审查。
+func (e *env) answer(resp string) {
+	e.t.Helper()
+	r, err := e.st.Q.GetThreadReview(e.ctx, e.thread)
+	require.NoError(e.t, err)
+	require.True(e.t, e.th.WithdrawUI(e.ctx, e.thread, cardID(r)))
+	e.s.Answered(e.ctx, e.thread, json.RawMessage(resp))
+}
+
 func kinds(d apigen.ThreadReviewDetail) (out []string) {
 	for _, s := range d.Steps {
 		if s.Check != nil {
@@ -212,10 +229,11 @@ func TestReviewAsksAfterTwoRounds(t *testing.T) {
 	}
 	e.verdict(3, changesBody)
 	e.review(ReviewAsking, "rounds")
-	assert.Equal(t, []string{"ask 查了 3 遍还没过，还有 1 处没改"}, e.note.all())
+	assert.Equal(t, []string{"会丢数据，查了 3 遍还没谈拢"}, e.cards())
 	require.Error(t, e.act(apigen.ReviewStop, ""), "没在查，停不了")
+	assert.Len(t, e.cards(), 1, "动作没成，卡还在")
 
-	require.NoError(t, e.act(apigen.ReviewAgain, "先别管断电"))
+	e.answer(`{"answers":[{"id":"review","selectedOptions":[],"customInput":"先别管断电"}]}`)
 	msg := e.sentBack(3)
 	assert.Contains(t, msg, "先别管断电")
 	e.turn(msg, "stop")
@@ -226,8 +244,11 @@ func TestReviewAsksAfterTwoRounds(t *testing.T) {
 	e.review(ReviewAsking, "rounds")
 	_, sent := e.th.counts()
 	assert.Equal(t, 3, sent)
-	require.NoError(t, e.act(apigen.ReviewAccept, ""))
+	assert.Len(t, e.cards(), 1)
+	e.answer(`{"answers":[{"id":"review","selectedOptions":["就这样收下"]}]}`)
 	e.review(ReviewAccepted, "")
+	assert.Empty(t, e.cards())
+	assert.Empty(t, e.note.all(), "没过就不说做完")
 }
 
 // 没查成绝不能走到「通过」；重查一次过了才算。
@@ -243,7 +264,7 @@ func TestReviewFailureAsksAndCanRetry(t *testing.T) {
 	e.s.TurnEnded(threads.TurnEvent{Tag: rows[0].ID, Status: threads.TurnError, Error: "402 You exceeded your current quota"})
 	d := e.review(ReviewAsking, "quota")
 	assert.Equal(t, 0, d.Review.Backs, "没查成不占退回次数")
-	require.NoError(t, e.act(apigen.ReviewCheck, ""))
+	e.answer(`{"answers":[{"id":"review","selectedOptions":["再查一次"]}]}`)
 	e.verdict(2, passBody)
 	d = e.review(ReviewPassed, "")
 	assert.Equal(t, []string{"done", "failed", "passed"}, kinds(d))
@@ -365,4 +386,23 @@ func TestReviewSameModelDoesNotStart(t *testing.T) {
 	d := e.review(ReviewAsking, "same")
 	assert.Equal(t, "default", *d.Review.RoleAlias, "没有自己头像的别名显示它指向的那个")
 	e.orbs.set(func() { assert.Empty(t, e.orbs.created) })
+}
+
+// 等主人定的时候重启：卡要重新挂出来。关掉卡等于收下。
+func TestReviewCardSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	e.until("检查开始", func() bool { rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread); return len(rows) > 0 && rows[0].State == StateRunning })
+	rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread)
+	e.s.TurnEnded(threads.TurnEvent{Tag: rows[0].ID, Status: threads.TurnError, Error: "boom"})
+	e.review(ReviewAsking, "agent")
+	e.stop()
+	e.th.mu.Lock()
+	clear(e.th.cards)
+	e.th.mu.Unlock()
+	e.boot()
+	e.until("卡又挂出来", func() bool { return len(e.cards()) == 1 })
+	e.answer(`{"cancelled":true}`)
+	e.review(ReviewSkipped, "")
 }

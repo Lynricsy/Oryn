@@ -1430,6 +1430,24 @@ export class MockServer {
 		thread: (id) => this.threads.get(id),
 		upsert: (t) => this.upsertThread(t),
 		send: (id, text) => void this.runPrompt(id, text),
+		ask: async (id, req) => {
+			this.pendingUi.set(id, [...(this.pendingUi.get(id) ?? []), req]);
+			this.frame(id, req);
+			this.refreshThreadState(id);
+			return this.waitFor(req.id);
+		},
+		withdraw: (id, reqId) => {
+			this.pendingUi.set(
+				id,
+				(this.pendingUi.get(id) ?? []).filter((r) => r.id !== reqId),
+			);
+			this.broadcast(
+				{ type: "ui.resolved", threadId: id, requestId: reqId },
+				id,
+			);
+			this.waiters.delete(reqId);
+			this.refreshThreadState(id);
+		},
 	});
 	private readonly btwTimers = new Map<
 		string,
@@ -3911,12 +3929,7 @@ export class MockServer {
 			const t = this.threads.get(reviewMatch[1] ?? "");
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			if (reviewMatch[2] === "checks")
-				return json({
-					checks: this.reviews
-						.detail(t.id)
-						.steps.flatMap((s) => s.check ?? [])
-						.reverse(),
-				});
+				return json({ checks: this.reviews.checks(t.id) });
 			if (m === "GET") return json(this.reviews.detail(t.id));
 			if (m === "PUT") {
 				const r = this.reviews.settings(
@@ -6248,7 +6261,14 @@ export class MockServer {
 		if (waiting && t.state !== "awaiting_input")
 			this.upsertThread({ ...t, state: "awaiting_input" });
 		if (!waiting && t.state === "awaiting_input")
-			this.upsertThread({ ...t, state: "working" });
+			this.upsertThread({
+				...t,
+				// 换人查的提问卡挂着时 agent 是停着的
+				state:
+					t.review?.state === "asking" && !this.turns.has(threadId)
+						? "idle"
+						: "working",
+			});
 	}
 
 	/** 线程正在跑的回合；夹具里一开始就在工作的线程第一次被问到时补一个。 */

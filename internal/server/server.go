@@ -717,6 +717,7 @@ func (s *Server) init(ctx context.Context) error {
 		return known
 	})
 	s.Notify.SetReviews(s.Checks.Holding)
+	s.Threads.SetReviewAnswered(s.Checks.Answered)
 	s.Threads.AddObserver(s.Checks)
 	// M14：GitHub 集成（webhook、轮询、回流在 Run 里；线程按自动化身份给新 orb 取 GitHub 身份）
 	s.GitHub = github.New(github.Config{
