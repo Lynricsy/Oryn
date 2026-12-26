@@ -641,7 +641,9 @@ export const RoleCapsule = memo(function RoleCapsule({
 	);
 	if (!reviewing?.choice.on || circle) return capsule;
 	return (
-		<span className="inline-flex min-w-0 items-center">
+		<span
+			className={`inline-flex items-center ${shape === "short" ? "shrink-0" : "min-w-0"}`}
+		>
 			{capsule}
 			<CheckerPill
 				review={reviewing}

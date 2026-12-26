@@ -102,7 +102,7 @@ export class MockReviews {
 			focus: body.focus ?? old?.focus,
 		};
 		this.host.upsert({ ...t, review: next });
-		if (body.enabled && !old?.enabled && t.state !== "idle") this.begin(id);
+		if (body.enabled && !old?.enabled && t.state === "working") this.begin(id);
 		return this.host.thread(id)?.review;
 	}
 

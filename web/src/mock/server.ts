@@ -5081,7 +5081,7 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({
-				...t,
+				...(this.threads.get(id) ?? t),
 				state: "idle",
 				...(t.linkedRepos
 					? {

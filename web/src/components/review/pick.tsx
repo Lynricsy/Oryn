@@ -220,11 +220,14 @@ function Focus({
 
 function Tab({
 	who,
+	name,
 	label,
 	on,
 	onClick,
 }: {
 	who: Who;
+	/** 选择器里这个角色的名字；缺省按「谁」取 */
+	name?: string;
 	label: string;
 	on: boolean;
 	onClick: () => void;
@@ -242,7 +245,7 @@ function Tab({
 		>
 			<WhoFace face={face} size={phone ? 26 : 22} />
 			<span className={`max-w-28 truncate ${on ? "font-medium" : ""}`}>
-				{face.name}
+				{name ?? face.name}
 			</span>
 			<span className="shrink-0 text-faint">{label}</span>
 		</button>
@@ -290,10 +293,11 @@ export function useReviewPicker(
 		<span
 			role="tablist"
 			aria-label={t("crosscheck.pick.sides")}
-			className="transition-opacity duration-200 starting:opacity-0 flex min-w-0 items-center"
+			className="flex max-w-full shrink-0 items-center transition-opacity duration-200 starting:opacity-0"
 		>
 			<Tab
 				who={doer.who}
+				name={roles.find((r) => r.role === doer.who.role)?.name}
 				label={t("crosscheck.work")}
 				on={!checking}
 				onClick={() => setSide("doer")}
@@ -315,7 +319,7 @@ export function useReviewPicker(
 	);
 	const foot = phone ? (
 		<div className="shrink-0 border-border border-t px-2 py-2">
-			<div className="flex min-h-9 items-center justify-between gap-2">
+			<div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
 				{toggle}
 				{tabs}
 			</div>
