@@ -17,7 +17,7 @@
 #
 # 用法：x86sim-share-check.sh [<输出目录>] [<步骤>…]   缺省跑 pair 与全部步骤；输出目录里有每步的截图、快照与桩日志 stub.jsonl，
 #       summary.md 逐步记 ✅ / ❌。
-# 环境变量：X86SIM_HOST（缺省 ZenithServerUS）、X86SIM_DEVICE（缺省 iphone18pm）、X86SIM_STUB_PORT（缺省 47391）。
+# 环境变量：X86SIM_HOST（缺省 ZenithServerUS）、X86SIM_DEVICE（缺省 device-a64-iphone18pm）、X86SIM_STUB_PORT（缺省 47391）。
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -332,7 +332,7 @@ step_unauth_401() {
 {
 	echo "### x86Sim：iOS 分享扩展端到端"
 	echo ""
-	echo "主机 $HOST，设备 ${X86SIM_DEVICE:-iphone18pm}，桩 $SERVER；步骤：${steps[*]}"
+	echo "主机 $HOST，设备 ${X86SIM_DEVICE:-device-a64-iphone18pm}，桩 $SERVER；步骤：${steps[*]}"
 	echo ""
 } >"$summary"
 
