@@ -254,6 +254,8 @@ export interface ThreadViewState {
 	thread?: Thread;
 	orb?: Orb;
 	agentStatus: AgentStatus;
+	/** agent 还没就绪就退出过，控制面那边会接着重试（磁盘停顿时可能要好几分钟）；就绪后清除。 */
+	startSlow: boolean;
 	/** 当前回合（停止据此绑定，见 `running-turn.ts`） */
 	turn: TurnView;
 	entries: Entry[];
@@ -368,6 +370,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 	return {
 		threadId,
 		agentStatus: "none",
+		startSlow: false,
 		turn: UNKNOWN_TURN,
 		entries: [],
 		lastSeq: 0,
@@ -1499,6 +1502,7 @@ export function applyAgentStatus(
 		return {
 			...s,
 			agentStatus: status,
+			startSlow: false,
 			activityRev:
 				status === "ready" && s.agentStatus !== "ready"
 					? s.activityRev + 1
@@ -1507,6 +1511,8 @@ export function applyAgentStatus(
 	return {
 		...s,
 		agentStatus: status,
+		startSlow:
+			s.startSlow || (status === "exited" && s.agentStatus === "starting"),
 		queue: null,
 		queueItems: null,
 		optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),
@@ -1670,6 +1676,9 @@ export function applySnapshot(
 		thread: snap.thread,
 		orb: snap.orb,
 		agentStatus: snap.agent.status,
+		startSlow:
+			s.startSlow &&
+			(snap.agent.status === "exited" || snap.agent.status === "starting"),
 		turn: trackTurn(s.turn, snap.agent.turn, Date.now(), true),
 		leafEntryId: snap.leafEntryId ?? s.leafEntryId,
 		state: isRecord(snap.agent.state)

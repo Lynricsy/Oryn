@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import "../../i18n";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { applyAgentStatus } from "../../state/thread-reducer";
 import { WaitingBar } from "../composer/WaitingBar";
 import { WorkingFooter } from "./WorkingFooter";
 
@@ -161,6 +162,35 @@ describe("agent 退出之后", () => {
 		expect(
 			await screen.findByText("2 条消息还没送出，会继续发送"),
 		).toBeInTheDocument();
+	});
+
+	it("一直没能就绪、还在重试：说启动较慢；就绪或停止（取回消息）之后不再提", () => {
+		const status = (status: "starting" | "exited" | "ready") =>
+			act(() => {
+				getThreadStore(TID).setState((s) => applyAgentStatus(s, status));
+			});
+		const slow = () => screen.queryByText("启动较慢，仍在重试…");
+		show(undefined, "idle");
+		status("starting");
+		expect(slow()).toBeNull();
+		status("exited");
+		expect(slow()).toBeInTheDocument();
+		status("starting");
+		expect(slow()).toBeInTheDocument();
+		status("ready");
+		expect(slow()).toBeNull();
+
+		status("starting");
+		status("exited");
+		act(() => getThreadStore(TID).setState({ waiting: [] }));
+		expect(slow()).toBeNull();
+		expect(screen.getByText(/发送消息会重新启动它/)).toBeInTheDocument();
+	});
+
+	it("新线程还没就绪过：准备中的那一行同样换成启动较慢", () => {
+		show(undefined, "provisioning");
+		act(() => getThreadStore(TID).setState({ startSlow: true }));
+		expect(screen.getByText("启动较慢，仍在重试…")).toBeInTheDocument();
 	});
 
 	it("就绪过之后重启用尽：说明发送消息会重新启动", () => {

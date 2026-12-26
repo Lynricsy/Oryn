@@ -493,6 +493,9 @@ type thread struct {
 	starting bool
 	// wakeAfterStart 表示刷新停止已完成，但须等在途的旧 start 结束后再检查队列、唤醒新一代。
 	wakeAfterStart bool
+	// startStopped 表示 agent 还没就绪时主人停止了（取回了排着的消息）：这次再没能就绪就不让 orbd 接着重试（stopStartRetryLocked）。
+	// 就绪即清除；其后又发了消息的照常重试。
+	startStopped bool
 	// deleting 由 t.mu 保护：deleteThread 发 agent.stop 之前置位（删除失败时清掉）。在途的 startAgent 见它置位就不再发
 	// agent.start；应答晚于置位时补发 agent.stop、不登记 SSH 公钥，失败应答也不标记 failed。
 	deleting bool

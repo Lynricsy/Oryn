@@ -1356,6 +1356,7 @@
 		"rename": "Rename",
 		"snooze": "Snooze",
 		"snoozeClear": "Unsnooze",
+		"startSlow": "Starting is taking longer than usual, still retrying…",
 		"startingAgent": "Starting the agent…",
 		"modelSilent": "Waited {{elapsed}} for the model, no reply yet. Keep waiting, or stop and switch models",
 		"snoozeFor": {

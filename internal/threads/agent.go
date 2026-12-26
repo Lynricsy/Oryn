@@ -856,6 +856,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		case p.RestartsLeft != nil && *p.RestartsLeft > 0:
 			// orbd 会重启它：重启后的 get_state 给出权威的运行 / 静止状态；监督器仍在，SSH 公钥照旧有效
 			t.unsynced = true
+			s.stopStartRetryLocked(t)
 		default:
 			// 不会再有进程：没有在跑的回合；排队等它就绪的只读查询随之结束
 			t.live.RestartExhausted()

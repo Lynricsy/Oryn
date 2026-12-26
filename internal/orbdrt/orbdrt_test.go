@@ -355,6 +355,43 @@ func TestAgentCrashGivesUp(t *testing.T) {
 	assert.Contains(t, *s.StderrTail, "read script")
 }
 
+// 启动被慢磁盘拖住（迟迟没有就绪、agent.db 被锁而退出）：不占崩溃的重启次数，间隔加倍地一直试，磁盘缓过来就起来。
+func TestAgentStartStallKeepsRetrying(t *testing.T) {
+	for name, stall := range map[string]string{
+		"超时没有就绪":      "exec sleep 60",
+		"agent.db 被锁": `echo 'SQLiteError: database is locked, code: "SQLITE_BUSY"' >&2; exit 1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			wrap, count := filepath.Join(dir, "omp"), filepath.Join(dir, "starts")
+			require.NoError(t, os.WriteFile(wrap, fmt.Appendf(nil, `#!/bin/sh
+case "$*" in *--mode*)
+	echo x >> '%[1]s'
+	if [ "$(wc -l < '%[1]s')" -le 2 ]; then %[2]s; fi
+esac
+exec '%[3]s' "$@"
+`, count, stall, fakeompBin), 0o755))
+			cp := newFakeCP(t)
+			startRuntime(t, cp, func(c *Config) {
+				c.AgentBin, c.InitTimeout = wrap, 3*time.Second
+				c.RestartDelays = []time.Duration{} // 一次崩溃都不许：重启都来自「被拖住」
+			})
+			startAgent(t, cp, thread1, nil)
+			waitAgentStream(t, cp)
+			cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
+			at := 0
+			for range 2 {
+				i, raw := cp.waitNotif(t, at, "agent.status", statusIs(thread1, "exited"))
+				var s apigen.LinkCtlAgentStatusParams
+				require.NoError(t, json.Unmarshal(raw, &s))
+				require.NotNil(t, s.RestartsLeft)
+				assert.Positive(t, *s.RestartsLeft, "还会再试，控制面不能当作重启用尽")
+				at = i
+			}
+		})
+	}
+}
+
 // 崩溃后的重启退避中收到 agent.stop：补报不带 restartsLeft 的终态 exited（此前一条带 restartsLeft > 0，控制面据此保留
 // runner 线程的 SSH 公钥，M21）。
 func TestAgentStopDuringRestartBackoff(t *testing.T) {
