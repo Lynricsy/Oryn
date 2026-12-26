@@ -21,11 +21,14 @@ export function CardScroll({
 	useLayoutEffect(() => {
 		const el = box.current;
 		if (!el || !content.current) return;
-		const update = () =>
-			void el.toggleAttribute(
+		const update = () => {
+			// 自己不滚时不拦：新版 Chromium 里 overscroll-contain 连不滚的容器也拦，外层页面就滚不动
+			el.toggleAttribute("data-scrolls", el.scrollHeight > el.clientHeight + 1);
+			el.toggleAttribute(
 				"data-more",
 				el.scrollTop + el.clientHeight < el.scrollHeight - 1,
 			);
+		};
 		update();
 		el.addEventListener("scroll", update, { passive: true });
 		const ro =
@@ -41,7 +44,7 @@ export function CardScroll({
 		<div
 			ref={box}
 			data-card-scroll=""
-			className={`min-h-0 overflow-y-auto overscroll-contain data-[more]:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2rem),transparent)] ${inset ? "-mx-3.5 -my-1 px-3.5 py-1" : "flex-1 px-4 py-3"}`}
+			className={`min-h-0 overflow-y-auto data-[scrolls]:overscroll-contain data-[more]:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2rem),transparent)] ${inset ? "-mx-3.5 -my-1 px-3.5 py-1" : "flex-1 px-4 py-3"}`}
 		>
 			<div ref={content} className={className}>
 				{children}

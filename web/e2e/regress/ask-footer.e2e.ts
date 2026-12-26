@@ -308,3 +308,25 @@ test("数字键选中露在外面的选项时，它自己滚进来", async ({ pa
 	await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(1);
 	await expect(last).toBeInViewport({ ratio: 1 });
 });
+
+test("收件箱：指针停在长选项上，整页照常往下滚", async ({ page, isMobile }) => {
+	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 1280, height: 600 });
+	await seed(
+		page,
+		id("b010"),
+		ui("select", {
+			title: EIGHT.question,
+			options: Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 项`),
+		}),
+	);
+	await page.goto("/inbox");
+	const card = page.locator("[data-attention-card]", {
+		has: page.getByText("第 14 项", { exact: true }),
+	});
+	const first = card.getByText("第 1 项", { exact: true });
+	await first.hover();
+	expect(await rollTo(page, card.getByText("第 14 项", { exact: true }))).toBe(
+		true,
+	);
+});
