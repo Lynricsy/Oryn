@@ -5,6 +5,7 @@
  * - 「操作记录」：协调者与 orb 内 agent 的操作（审计，新的在前）——动作、`自动` 徽标、失败的错误码 · 时间、发起方、目标线程，
  *   摘要在行下方；「加载更多」每次再取 50 条。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -14,9 +15,10 @@ import {
 	useAutomationActions,
 	useSystemJobs,
 } from "../../api/automation-queries";
+import { useArchivedThreads } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { formatDateTime, formatRelative } from "../../lib/format";
-import { describeEvery } from "../../lib/schedule";
+import { describeEvery, describeRepeat } from "../../lib/schedule";
 import { RESEARCH_PATH } from "../../lib/settings-index";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
@@ -33,16 +35,22 @@ const PAGE = 50;
 /** `GET automation/actions` 的 limit 上限（服务端对 >200 回 400）。 */
 const MAX_ACTIONS = 200;
 
+/** 线程的标题：开着的从索引取，归档的从归档列表取；都没有（删掉了，或不是工作线程）为 undefined。 */
+function useThreadName(id: string | undefined): string | undefined {
+	const { t } = useTranslation();
+	const live = useIndex((s) => (id ? s.threads[id]?.title : undefined));
+	const archived = useArchivedThreads(id !== undefined && live === undefined);
+	const raw = live ?? archived.data?.threads.find((x) => x.id === id)?.title;
+	return raw === undefined
+		? undefined
+		: parseTitleCard(raw).text || t("thread.untitled");
+}
+
 /** 一条操作记录的发起方：Space 名 / 助手对话标题 / 线程标题，带链接。 */
 function Actor({ a }: { a: AutomationAction }): ReactNode {
 	const { t } = useTranslation();
 	const spaces = useSpaces();
-	const thread = useIndex((s) =>
-		a.actorThreadId ? s.threads[a.actorThreadId] : undefined,
-	);
-	const title = thread
-		? parseTitleCard(thread.title).text || t("thread.untitled")
-		: a.actorThreadId;
+	const title = useThreadName(a.actorThreadId) ?? a.actorThreadId;
 	if (a.actorKind === "space") {
 		const space = spaces.data?.spaces?.find(
 			(s) => s.threadId === a.actorThreadId,
@@ -75,7 +83,7 @@ function Actor({ a }: { a: AutomationAction }): ReactNode {
 
 function Target({ id }: { id: string }): ReactNode {
 	const { t } = useTranslation();
-	const thread = useIndex((s) => s.threads[id]);
+	const title = useThreadName(id);
 	const spaces = useSpaces();
 	const space = spaces.data?.spaces?.find((s) => s.threadId === id);
 	if (space)
@@ -92,7 +100,7 @@ function Target({ id }: { id: string }): ReactNode {
 			to={`/t/${id}`}
 			className="min-w-0 truncate text-accent-ink hover:underline"
 		>
-			{thread ? parseTitleCard(thread.title).text || t("thread.untitled") : id}
+			{title ?? id}
 		</Link>
 	);
 }
@@ -103,8 +111,47 @@ const ACTOR_ICON: Record<AutomationAction["actorKind"], IconName> = {
 	agent: "robot",
 };
 
+/** 有短句的错误码；其余写「失败」，原文收在悬停提示里。键是服务端给的任意串，用 Map。 */
+const ERRORS = new Map(
+	(
+		[
+			"bot_archived",
+			"conflict",
+			"forbidden",
+			"gate_blocked",
+			"internal_error",
+			"invalid_request",
+			"invalid_schedule",
+			"not_available",
+			"not_found",
+			"project_archived",
+			"rate_limited",
+			"runner_offline",
+			"thread_archived",
+		] as const
+	).map((c) => [c as string, `automation.actionError.${c}` as const]),
+);
+
+/** 摘要里机器写的那两种换成人话，其余（消息、提示词）原样。 */
+function actionSummary(a: AutomationAction, t: TFunction): string {
+	if (a.action === "archive_thread") {
+		if (a.summary === "shipped") return t("automation.delivered");
+		// 普通归档，动作名已经说了
+		if (a.summary === "archived") return "";
+	}
+	// `<名字> · cron|every <规则> · <模式>`
+	const [, name, rule] =
+		/^(.*) · (?:cron|every) (.+) · (?:new_thread|thread)$/s.exec(a.summary) ??
+		[];
+	return a.action === "set_schedule" && rule
+		? [name, describeRepeat(rule, t)].filter(Boolean).join(" · ")
+		: a.summary;
+}
+
 function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 	const { t } = useTranslation();
+	const errorKey = a.error ? ERRORS.get(a.error) : undefined;
+	const summary = actionSummary(a, t);
 	return (
 		<GroupRow
 			icon={ACTOR_ICON[a.actorKind]}
@@ -117,7 +164,9 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 						</Badge>
 					)}
 					{!a.ok && (
-						<Badge tone="err">{a.error ?? t("automation.failed")}</Badge>
+						<Badge tone="err" title={a.error}>
+							{errorKey ? t(errorKey) : t("automation.failed")}
+						</Badge>
 					)}
 				</span>
 			}
@@ -135,9 +184,9 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 				</>
 			}
 		>
-			{a.summary && (
+			{summary && (
 				<p className="min-w-0 break-words text-xs/normal text-muted">
-					{a.summary}
+					{summary}
 				</p>
 			)}
 		</GroupRow>

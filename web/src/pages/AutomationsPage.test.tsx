@@ -380,7 +380,7 @@ describe("自动化：定时", () => {
 });
 
 describe("自动化：操作记录", () => {
-	it("每行 = 时间、发起方、动作、目标线程；自动回合带「自动」，失败带错误码", async () => {
+	it("每行 = 时间、发起方、动作、目标线程；自动回合带「自动」，失败写人话", async () => {
 		mount(<AutomationsPage />, "/automations?view=system");
 		const list = screen.getByTestId("automation-actions");
 		await waitFor(() =>
@@ -395,7 +395,14 @@ describe("自动化：操作记录", () => {
 			`/assistant/${M9_IDS.assistant}`,
 		);
 		const failed = row("cac_01JD0000000000000000CAC003");
-		expect(failed).toHaveTextContent("forbidden");
+		expect(failed).toHaveTextContent("没有权限");
+		expect(failed).not.toHaveTextContent("forbidden");
+		// 归档了的线程不在索引里，标题照样查得到
+		await waitFor(() => expect(auto).toHaveTextContent("nightly"));
+		expect(auto).toHaveTextContent("已交付");
+		expect(list).toHaveTextContent("每日巡检 · 工作日 9:00");
+		expect(list).not.toHaveTextContent("new_thread");
+		expect(auto).not.toHaveTextContent("T-0193a1b2");
 		expect(failed).not.toHaveTextContent("自动");
 		const space = row("cac_01JD0000000000000000CAC001");
 		await waitFor(() =>
