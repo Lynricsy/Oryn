@@ -1013,6 +1013,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+         * @description 含符号链接、不含子模块，按 git 的路径顺序；至多 50000 个，超出时 `truncated` 为 true。`ref` 规则同 `listProjectRepoCommits`。
+         */
+        get: operations["listProjectRepoPaths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/tree": {
         parameters: {
             query?: never;
@@ -12657,6 +12679,15 @@ export interface components {
              */
             error?: "lfs_missing" | "lfs_auth_failed" | "lfs_unreachable" | "lfs_corrupt" | "lfs_no_space";
         };
+        ProjectRepoPaths: {
+            /** @description 实际使用的 ref */
+            ref: string;
+            /** @description ref 解析出的提交 sha */
+            commit: string;
+            paths: string[];
+            /** @description 文件超过 50000 个，只列出前面的 */
+            truncated: boolean;
+        };
         ProjectRepoTree: {
             /** @description 实际使用的 ref */
             ref: string;
@@ -20693,7 +20724,7 @@ export interface components {
         /**
          * @description 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
          *     合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-         *     `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+         *     `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
          * @enum {string}
          */
         TurnUndoReason: "missing" | "incomplete" | "timeout" | "too_many_files" | "misaligned" | "git_error" | "head_moved" | "legacy" | "resumed";
@@ -26197,6 +26228,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoCommitAvatars"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoPaths: {
+        parameters: {
+            query?: {
+                /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
+                ref?: components["parameters"]["RepoRefQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件路径 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoPaths"];
                 };
             };
             default: components["responses"]["Error"];

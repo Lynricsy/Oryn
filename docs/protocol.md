@@ -203,6 +203,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 
 主 agent 通过本地 socket 通知 orbd 起拍和收拍，工具屏障让本轮工具在起拍后执行，收拍完成再放行下一轮。主仓库与各挂载仓库分别用临时 `GIT_INDEX_FILE` 执行 `git add -A`、`git write-tree`，不改真实索引或暂存状态。每次拍摄限时 10 秒，改动文件超过 5000 个时放弃该仓库的快照；每个仓库只保留最近 200 轮。对比的是这段时间内的工作区净变化，包含 bash 和并发写入造成的改动；先改再还原的内容不出现，之后的编辑不影响旧回合。
 
+收拍之后 agent 可能没等新消息又动起来（顾问插话、后台任务唤醒）。它再次执行工具之前，扩展以 `phase: "resume"` 重新起拍：先让这一轮原来的收拍作废，再记下此刻的工作区；停下时把各段接成一个收拍树，两段之间别人的改动不算这一轮的，接不上（同一处两边都改过）时原因是 `misaligned`。重开到再次收拍之间，以及期间进程或环境中断，都是 `incomplete`。中断后又接着做完的，说不清中间是谁改的，记为 `mixed`。
+
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
@@ -223,7 +225,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
 - **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
 - **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
-- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后没有新的用户消息又接着干（顾问插话、重试、换进程后被唤醒）时，扩展在第一个可能改文件的工具执行前发 `snapshot.resumed`（`{threadId, turn}`，这一段结束时再发一次、带 `end`），那一轮记为 `resumed`、整轮不能撤：收尾后的改动不在快照里。只说话、只用只读工具的不算；后台任务没跑完时还没有收尾，不属于这种。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后又接着干的一轮靠上面的 `resume` 接着记，照常能撤；重开或之后的结果没能写进记录时，orbd 先在内存里把那一轮当作 `resumed`（整轮不能撤），再次收拍写成功后以记录为准。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
 - **控制面**：五个接口都要 hello 特性 `turn-undo`，没有时 409 `orbd_outdated`。`git/turns` 不唤醒 orb，其余会唤醒。撤回与恢复要求这台 orb 上的线程全部空闲或出错，否则 409 `agent_working`（没跑完的后台任务也算在跑）；做完即触发一次「没推送的代码」留存。全局助手、Bot 与 Space 协调者不能调用（`apipolicy.go` 为 deny）。
 - **告诉 agent**：撤回与恢复都不另起一轮。扩展在主 agent 的 `before_agent_start` 里沿当前分支收集用户消息与已经说过的事，经 `orbd.sock` 的 `undo.notice`（`{turns: [{id, text}], told: []}` → `{text, told}`）问还有什么要说，有就附一条 `display:false` 的自定义消息 `oryn-turn-undo`，`details.told` 记下说过的。因此说没说过跟着对话分支走：只提分支上有的轮次；回退、撤销回退、切换分支、重新生成之后按那时的分支重新判断；没说过就恢复了的不提；说过之后恢复的再说一次放回来了。
 
@@ -3767,6 +3769,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/avatars`|`getProjectRepoCommitAvatars`|—|`ProjectRepoCommitAvatars{avatars: [{email, login, avatarUrl}]}`|
+|`GET /api/v1/projects/{id}/repo/paths`|`listProjectRepoPaths`|`ref?`|`ProjectRepoPaths`（全部文件路径，至多 50000 个）|
 |`GET /api/v1/projects/{id}/repo/tree`|`getProjectRepoTree`|`ref?`、`path?`、`lastCommits?`（缺省 true）|`ProjectRepoTree`|
 |`GET /api/v1/projects/{id}/repo/blob`|`getProjectRepoBlob`|`ref?`、`path`、`download?`、头 `If-None-Match`|200 / 206 字节流，或 304|
 
@@ -3777,7 +3780,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
-- **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交，至多读 2000 个提交或 3 秒，没找全的子项省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
+- **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交：先按时间走一遍历史（至多 200000 个提交或 3 秒），没找到的再逐个查（合计至多 3 秒），仍没有的省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
 - **blob**：目录回 409 `not_a_file`；超过 64 MiB 回 413 `too_large`。`ETag: "<blob oid>"`，`If-None-Match` 相同回 304；`ref` 是完整提交 sha 时 `Cache-Control: private, max-age=31536000, immutable`，否则 `private, no-cache`。`Content-Type` 按扩展名、退回内容嗅探，`text/html` 一律改为 `text/plain; charset=utf-8`；安全的栅格图片 `Content-Disposition: inline`，其余（以及 `download=1`）一律 `attachment`；带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`。普通 blob 忽略 `Range`。
 
 ### Git LFS 指针（读接口）

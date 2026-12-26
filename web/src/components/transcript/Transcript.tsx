@@ -65,6 +65,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { AdvisorFollowUp } from "./AdvisorFollowUp";
 import { AsideCard } from "./AsideCard";
 import {
 	ActiveToolCallsContext,
@@ -131,6 +132,7 @@ import { TurnFoldLine } from "./TurnFoldLine";
 import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
+	customOf,
 	foldTurns,
 	isAgentRow,
 	isTurnBreak,
@@ -934,11 +936,14 @@ export const Transcript = memo(function Transcript({
 	mainline = false,
 	rewind,
 	onHiddenReveal,
+	busy,
 	findHits,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
 	intentKey?: string;
+	/** 这份转录自己是否在跑：子会话给自己的状态，不借主线程的；缺省按线程状态判断。 */
+	busy?: boolean;
 	footer?: ReactNode;
 	/** 顶部被玻璃页头覆盖的高度（px）。 */
 	insetTop?: number;
@@ -1067,7 +1072,7 @@ export const Transcript = memo(function Transcript({
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
 	const indexState = useIndex((s) => s.threads[threadId]?.state);
 	const ownState = useThread(threadId, (s) => s.thread?.state);
-	const working = (indexState ?? ownState) === "working";
+	const working = busy ?? (indexState ?? ownState) === "working";
 	// 用户气泡药丸的渲染环境（当前仓库、模型显示名）；分享页不读项目列表与模型目录
 	const tokenEnv = useTokenEnv(
 		useIndex((s) => (readOnly ? undefined : s.threads[threadId]?.projectId)),
@@ -1101,7 +1106,9 @@ export const Transcript = memo(function Transcript({
 	}, [working, rows, rewinding, retiredTools]);
 	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
 	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
-	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
+	const turnOpen =
+		working ||
+		(busy === undefined && (indexState ?? ownState) === "awaiting_input");
 	const openTurn = turnOpen ? turns.openStart : undefined;
 	const retries = useMemo(
 		() =>
@@ -1138,7 +1145,7 @@ export const Transcript = memo(function Transcript({
 	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
-	// 主人手动开合：暂停贴底跟随，以刚点的折叠行为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
+	// 主人手动开合：暂停贴底跟随，以刚点的折叠行（或更正前的顾问标记）为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
 	// 展开的过程从它下面长出、不把它推出视口。主人自己滚动时放下锚点，滚回底部恢复跟随
 	// 跳到某一问之后也用它：`row` 时按行号算，把那句提问按在页头下面，上下内容陆续测高时都不漂
 	const foldAnchor = useRef<{ key: string; top: number; row?: RowEdge } | null>(
@@ -1223,6 +1230,7 @@ export const Transcript = memo(function Transcript({
 	const foldView = useMemo(() => {
 		const at = new Map<number, TurnFold>();
 		const hidden = new Set(turns.hidden);
+		const followUps = new Map<number, JsonRecord[]>();
 		let shown: BubbleRow[] | null = null;
 		const show = (i: number, message: JsonRecord) => {
 			const row = rows[i];
@@ -1235,19 +1243,25 @@ export const Transcript = memo(function Transcript({
 			if (openFolds.has(fold.key)) continue;
 			for (const i of fold.hidden) hidden.add(i);
 			for (const [i, message] of fold.trimmed) show(i, message);
+			for (const [i, advisors] of fold.followUps)
+				followUps.set(
+					i,
+					advisors.map((a) => customOf(rows[a])).filter((m) => m !== undefined),
+				);
 		}
 		// 并进别的行的失败不画；回合首行还要承载回合头，只清空内容
 		for (const i of retries.merged)
 			if (turns.starts.has(i)) show(i, MERGED_ERROR);
 			else hidden.add(i);
 		if (!shown && hidden.size === turns.hidden.size)
-			return { at, rows, hidden: turns.hidden, gaps };
+			return { at, rows, hidden: turns.hidden, gaps, followUps };
 		const view = shown ?? rows;
 		return {
 			at,
 			rows: view,
 			hidden,
 			gaps: rowGaps(view, turns.footers, hidden),
+			followUps,
 		};
 	}, [folds, openFolds, rows, turns, gaps, retries.merged]);
 	const hasTail = useContext(TurnTailContext) !== null;
@@ -2271,6 +2285,7 @@ export const Transcript = memo(function Transcript({
 			const turn = turns.footers.get(v.index);
 			const fold = foldView.at.get(v.index);
 			const foldOpen = fold !== undefined && openFolds.has(fold.key);
+			const followUp = foldView.followUps.get(v.index);
 			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
 			const userRow = item !== undefined && isOwnerRow(item);
 			const botRow = item?.kind === "say" || item?.kind === "card";
@@ -2431,6 +2446,13 @@ export const Transcript = memo(function Transcript({
 										item.key === revealed.key
 									}
 								>
+									{followUp && (
+										<AdvisorFollowUp
+											messages={followUp}
+											anchorKey={`note:${rowKeyOf(item)}`}
+											onToggle={holdFold}
+										/>
+									)}
 									<ItemView
 										item={foldView.rows[v.index] ?? item}
 										turn={turn}
@@ -2496,6 +2518,7 @@ export const Transcript = memo(function Transcript({
 		foldView,
 		openFolds,
 		toggleFold,
+		holdFold,
 		latest,
 		tails,
 		retries.lines,

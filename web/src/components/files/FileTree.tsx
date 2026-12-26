@@ -223,6 +223,7 @@ export function FileTree({
 	dirtyPaths = [],
 	gitMarks = null,
 	caps,
+	filterable = true,
 	onToggle,
 	onRetry,
 	onOpen,
@@ -238,6 +239,8 @@ export function FileTree({
 	/** 当前根所在仓库的 Git 标记；没有（不在仓库、非 orb 来源）时为 null */
 	gitMarks?: GitMarks | null;
 	caps: TreeCaps;
+	/** 顶部带文件名过滤框；页面自己有找文件的入口时关掉 */
+	filterable?: boolean;
 	onToggle(entry: FileEntry): void;
 	/** 目录没读到：重新读取它 */
 	onRetry(dir: string): void;
@@ -569,26 +572,28 @@ export function FileTree({
 
 	return (
 		<>
-			<div className="sticky top-0 z-10 bg-[color-mix(in_oklab,var(--panel)_94%,transparent)] px-1 pt-1">
-				<TextInput
-					type="search"
-					aria-label={t("review.filter.label")}
-					placeholder={t("review.filter.placeholder")}
-					spellCheck={false}
-					autoCapitalize="off"
-					autoCorrect="off"
-					value={query}
-					onChange={(ev) => setQuery(ev.target.value)}
-					onKeyDown={(ev) => {
-						if (isImeKeyEvent(ev.nativeEvent)) return;
-						if (ev.key === "Escape" && query) {
-							ev.stopPropagation();
-							setQuery("");
-						}
-					}}
-					className="h-7 w-full py-0 text-xs"
-				/>
-			</div>
+			{filterable && (
+				<div className="sticky top-0 z-10 bg-[color-mix(in_oklab,var(--panel)_94%,transparent)] px-1 pt-1">
+					<TextInput
+						type="search"
+						aria-label={t("review.filter.label")}
+						placeholder={t("review.filter.placeholder")}
+						spellCheck={false}
+						autoCapitalize="off"
+						autoCorrect="off"
+						value={query}
+						onChange={(ev) => setQuery(ev.target.value)}
+						onKeyDown={(ev) => {
+							if (isImeKeyEvent(ev.nativeEvent)) return;
+							if (ev.key === "Escape" && query) {
+								ev.stopPropagation();
+								setQuery("");
+							}
+						}}
+						className="h-7 w-full py-0 text-xs"
+					/>
+				</div>
+			)}
 			<div
 				ref={treeRef}
 				role="tree"

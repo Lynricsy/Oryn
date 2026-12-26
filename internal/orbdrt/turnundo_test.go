@@ -1277,31 +1277,31 @@ func undoYields(t *testing.T, method, params string) {
 	assert.Empty(t, st.Undos)
 }
 
-// 一轮收尾之后，没有新的用户消息又接着干：之后的改动不在快照里，撤了会漏，所以整轮不给撤；能确认没动过手的照常给撤。
+// 一轮收尾之后，没有新的用户消息又接着干：之后的改动接着算这一轮，一次撤回不漏；紧接着的下一轮也照常。
 func TestTurnUndoResumed(t *testing.T) {
 	bun, err := exec.LookPath("bun")
 	if err != nil {
 		t.Skip("没有 bun，跑不了扩展")
 	}
-	blocked := func(r apigen.TurnUndoReason) *apigen.TurnUndoReason { return &r }
 	for name, tc := range map[string]struct {
 		steps string
-		want  *apigen.TurnUndoReason // u1 撤不了的原因；nil 是能撤
-		files int
+		files int // u1 能撤的文件数
+		mixed bool
+		next  int // u2 能撤的文件数
 	}{
-		"顾问插话，只补一句":      {"user:u1 write:a.txt say end say end", nil, 1},
-		"顾问插话，只看了看":      {"user:u1 write:a.txt say end read say end", nil, 1},
-		"顾问插话，改新文件":      {"user:u1 write:a.txt say end write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
-		"顾问插话，改同一个文件":    {"user:u1 write:a.txt say end write:a.txt say end", blocked(apigen.TurnUndoResumed), 1},
-		"还没收尾时后台任务唤醒":    {"user:u1 write:a.txt say pause write:b.txt say end", nil, 2},
-		"收尾后后台任务唤醒":      {"user:u1 write:a.txt say pause say end write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
-		"换进程后唤醒，改文件":     {"user:u1 write:a.txt say end restart write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
-		"换进程后唤醒，只补一句":    {"user:u1 write:a.txt say end restart say end", nil, 1},
-		"做到一半换了进程":       {"user:u1 write:a.txt restart write:b.txt say end", blocked(apigen.TurnUndoMisaligned), 0},
-		"换进程后主人发了新消息":    {"user:u1 write:a.txt say end restart user:u2 write:b.txt say end", nil, 1},
-		"接着是技能开启的一轮":     {"user:u1 write:a.txt say end skill write:b.txt say end", nil, 1},
-		"接着是主人的下一条消息":    {"user:u1 write:a.txt say end user:u2 write:b.txt say end", nil, 1},
-		"插话改过之后主人又发了新消息": {"user:u1 write:a.txt say end write:b.txt say end user:u2 write:c.txt say end", blocked(apigen.TurnUndoResumed), 1},
+		"顾问插话，只补一句":      {"user:u1 write:a.txt say end say end", 1, false, 0},
+		"顾问插话，只看了看":      {"user:u1 write:a.txt say end read say end", 1, false, 0},
+		"顾问插话，改新文件":      {"user:u1 write:a.txt say end write:b.txt say end", 2, false, 0},
+		"顾问插话，改同一个文件":    {"user:u1 write:a.txt say end write:a.txt say end", 1, false, 0},
+		"还没收尾时后台任务唤醒":    {"user:u1 write:a.txt say pause write:b.txt say end", 2, false, 0},
+		"收尾后后台任务唤醒":      {"user:u1 write:a.txt say pause say end write:b.txt say end", 2, false, 0},
+		"换进程后唤醒，改文件":     {"user:u1 write:a.txt say end restart write:b.txt say end", 2, false, 0},
+		"换进程后唤醒，只补一句":    {"user:u1 write:a.txt say end restart say end", 1, false, 0},
+		"做到一半换了进程":       {"user:u1 write:a.txt restart write:b.txt say end", 2, true, 0}, // 中断期间是谁改的说不清
+		"换进程后主人发了新消息":    {"user:u1 write:a.txt say end restart user:u2 write:b.txt say end", 1, false, 1},
+		"接着是技能开启的一轮":     {"user:u1 write:a.txt say end skill write:b.txt say end", 1, false, 0},
+		"接着是主人的下一条消息":    {"user:u1 write:a.txt say end user:u2 write:b.txt say end", 1, false, 1},
+		"插话改过之后主人又发了新消息": {"user:u1 write:a.txt say end write:b.txt say end user:u2 write:c.txt say end", 2, false, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cp := newFakeCP(t)
@@ -1313,19 +1313,22 @@ func TestTurnUndoResumed(t *testing.T) {
 			cmd.Env = append(os.Environ(), "HOME="+rt.home, "ORYN_THREAD_ID="+thread1, "ORYN_ARTIFACT_SOCK="+orbsock.Path(rt.home), "ORYN_RUNNER=0")
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", out)
-			require.NotContains(t, string(out), "snapshot.resumed failed")
+			require.NotContains(t, string(out), "failed")
 
 			assert.False(t, rt.turns.running(), "收尾之后不再挡着撤回与恢复")
 			repos := []turnRepo{{top: f.repo}}
-			p, _, err := rt.previewUndo(t.Context(), repos, []string{"u1"})
-			require.NoError(t, err)
-			if tc.want == nil {
-				assert.Empty(t, p.Repos[0].Unavailable)
-				assert.Len(t, p.Repos[0].Items, tc.files)
-				return
+			for turn, files := range map[string]int{"u1": tc.files, "u2": tc.next} {
+				if files == 0 {
+					continue
+				}
+				p, _, err := rt.previewUndo(t.Context(), repos, []string{turn})
+				require.NoError(t, err)
+				assert.Empty(t, p.Repos[0].Unavailable, turn)
+				assert.Len(t, p.Repos[0].Items, files, turn)
+				if turn == "u1" {
+					assert.Equal(t, tc.mixed, p.Repos[0].Mixed)
+				}
 			}
-			assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: "u1", Reason: *tc.want}}, p.Repos[0].Unavailable)
-			assert.Empty(t, p.Repos[0].Items)
 		})
 	}
 }
@@ -1341,7 +1344,7 @@ func TestTurnUndoResumedStalesOpenList(t *testing.T) {
 	require.NoError(t, err)
 
 	open := undoAll(f.preview("t1"), "t1")
-	require.NoError(t, f.r.markResumed(t.Context(), f.top, "t1"))
+	f.wake("t1", func() { f.write("a.txt", "3\n") })
 	before := f.disk()
 	_, err = f.r.undoTurns(t.Context(), f.repos, open)
 	assert.Equal(t, "turn_undo_stale", code(err))
@@ -1359,8 +1362,11 @@ func TestTurnUndoResumedGuards(t *testing.T) {
 	f.turn("t1", func() { f.write("a.txt", "2\n") })
 	setWorkdir(rt, top)
 	startAgent(t, cp, thread1, nil)
-	report := func(end bool) error {
-		_, err := rt.handleSock(t.Context(), "snapshot.resumed", fmt.Appendf(nil, `{"threadId":%q,"turn":"t1","end":%t}`, thread1, end), nil)
+	report := func(phase string) error {
+		params := fmt.Appendf(nil, `{"threadId":%q,"turn":"t1","phase":%q,"token":"k"}`, thread1, phase)
+		_, err := rt.handleSock(t.Context(), "snapshot.capture", params, nil)
+		require.NoError(t, err)
+		_, err = rt.handleSock(t.Context(), "snapshot.confirm", params, nil)
 		return err
 	}
 	why := func() []apigen.TurnUndoMissingTurn {
@@ -1370,16 +1376,16 @@ func TestTurnUndoResumedGuards(t *testing.T) {
 	}
 	lock := f.path(".git/refs/oryn/turn-index.lock") // 引用暂时写不了
 	require.NoError(t, os.WriteFile(lock, nil, 0o644))
-	require.Error(t, report(false))
+	require.Error(t, report("resume"))
 	_, err := rt.undoTurns(t.Context(), f.repos, apigen.TurnUndoRequest{Turns: []string{"t0"}})
 	assert.Equal(t, "agent_working", code(err))
 	_, err = rt.restoreUndo(t.Context(), f.repos, "x")
 	assert.Equal(t, "agent_working", code(err))
 	require.NoError(t, os.Remove(lock))
-	want := []apigen.TurnUndoMissingTurn{{Turn: "t1", Reason: apigen.TurnUndoResumed}}
-	assert.Equal(t, want, why())
-	require.NoError(t, report(true))
+	assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: "t1", Reason: apigen.TurnUndoResumed}}, why())
+	f.write("b.txt", "2\n")
+	require.NoError(t, report("end"))
 	assert.False(t, rt.turns.running())
 	assert.False(t, rt.turns.isUnsure("t1"))
-	assert.Equal(t, want, why(), "补记之后靠快照记录挡着")
+	assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: "t1", Reason: apigen.TurnUndoMisaligned}}, why(), "收拍时补上，之后靠快照记录挡着")
 }

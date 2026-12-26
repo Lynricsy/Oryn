@@ -58,14 +58,12 @@ function RunChangesChip({
 	const undone = useUndoneIn(threadId, fold.calls[0]?.id);
 	const hasCard = useContext(TurnTailContext) !== null;
 	const files = run.files.length;
-	// 停下后由回答末尾的改动卡列出（`TurnChangesCard`），这里不再写一遍
-	if ((hasCard && !fold.live) || (files === 0 && undone === 0)) return null;
-	const label =
-		undone > 0
-			? t("turnUndo.chip", { count: undone })
-			: files === 1
-				? t("runReview.chipEdits", { count: run.edits })
-				: t("runReview.chipFiles", { files, count: run.edits });
+	// 说完一段答复后由它下面的改动卡列出（`TurnChangesCard`），又动起来时卡片也还在，这里不再写一遍
+	if (
+		(hasCard && (!fold.live || fold.settled)) ||
+		(files === 0 && undone === 0)
+	)
+		return null;
 	return (
 		<button
 			type="button"
@@ -82,15 +80,26 @@ function RunChangesChip({
 			}
 		>
 			<Icon name={undone > 0 ? "undo" : "diff"} size={12} aria-hidden />
-			{label}
+			{undone > 0 ? (
+				t("turnUndo.chip", { count: undone })
+			) : (
+				<>
+					{files > 1 && t("toolRender.meta.files", { count: files })}
+					{/* 折叠行窄时多个文件只写文件数，把地方让给摘要 */}
+					<span className={files > 1 ? "@max-md/fold:hidden" : undefined}>
+						{files > 1 && " · "}
+						{t("runReview.chipEdits", { count: run.edits })}
+					</span>
+				</>
+			)}
 		</button>
 	);
 }
 
-/** 线程页给整轮折叠行的插槽：本轮改动芯片，文件数由它显示；回看开在右栏 Changes 标签（没有该标签时开在弹层）。 */
+/** 线程页给整轮折叠行的插槽：进行中是本轮改动芯片，停下后文件由改动卡列出；回看开在右栏 Changes 标签（没有该标签时开在弹层）。 */
 export const runChangesSlot: TurnFoldSlot = Object.assign(
 	(props: TurnFoldSlotProps): ReactNode => <RunChangesChip {...props} panel />,
-	{ ownsFileCount: true },
+	{ ownsFileCount: true, listsFiles: true },
 );
 
 /** 没有右栏的协调对话用的插槽：回看总开在弹层里。 */
