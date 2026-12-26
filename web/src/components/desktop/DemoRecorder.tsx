@@ -25,6 +25,7 @@ import {
 	sendDemoToBot,
 } from "../../lib/demo-recording";
 import { formatBytes } from "../../lib/format";
+import { elapsedSince } from "../../lib/server-clock";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { Callout } from "../ui/data";
@@ -169,7 +170,9 @@ function useElapsed(startedAt: number | undefined): number {
 		const timer = setInterval(() => setNow(Date.now()), 1000);
 		return () => clearInterval(timer);
 	}, [startedAt]);
-	return startedAt === undefined ? 0 : Math.min(now - startedAt, DEMO_MAX_MS);
+	return startedAt === undefined
+		? 0
+		: Math.min(elapsedSince(startedAt, now), DEMO_MAX_MS);
 }
 
 /** 页头控件：没在录时「录一段演示」，录制中红点 + 计时 +「停止」，取回中转圈。`compact` 时开始按钮只显示图标。 */

@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { asyncFrameOf } from "../../lib/async-jobs";
+import { elapsedSince } from "../../lib/server-clock";
 import { callJobs } from "../../state/jobs";
 import { useThread } from "../../state/stores";
 import type { LiveTool } from "../../state/thread-reducer";
@@ -180,16 +181,20 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 	const summary = useMemo(() => summarizeToolFacts(facts), [facts]);
 	const now = useLiveNow(fold.live);
 	// 已结束：到最后一条助手消息流式结束为止；没有这个时间时退回最晚的工具结果
-	let end = fold.live ? now : fold.endedAt;
+	let end = fold.live ? undefined : fold.endedAt;
 	if (!fold.live)
 		for (const c of fold.calls) {
 			const at = ctx.toolResults.get(c.id)?.timestamp;
 			if (typeof at === "number" && (end === undefined || at > end)) end = at;
 		}
 	const worked = useWorkedLabel(
-		fold.startedAt !== undefined && end !== undefined
-			? end - fold.startedAt
-			: undefined,
+		fold.startedAt === undefined
+			? undefined
+			: fold.live
+				? elapsedSince(fold.startedAt, now)
+				: end !== undefined
+					? end - fold.startedAt
+					: undefined,
 	);
 	const parts: string[] = [];
 	if (worked)

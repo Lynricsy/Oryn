@@ -41,6 +41,7 @@ import {
 	applyMessageUpdate,
 	applyMessageUpdateBatch,
 	endLiveMessage,
+	frameAt,
 	type JsonRecord,
 	type LiveMessage,
 	startLiveMessage,
@@ -130,7 +131,8 @@ export interface LiveTool {
 	result?: unknown;
 	isError?: boolean;
 	ended: boolean;
-	startedAt: number;
+	/** 开始执行的时刻（服务端时钟，见 `frameAt`）；不知道时缺失，不拿打开页面的时刻顶替。 */
+	startedAt?: number;
 }
 
 export interface SubagentLive {
@@ -238,7 +240,6 @@ export interface RetryStatus {
 	maxAttempts: number;
 	delayMs: number;
 	errorMessage: string;
-	startedAt: number;
 }
 
 export interface DebugFrame {
@@ -478,7 +479,7 @@ function btwOrderOf(btw: Record<string, RpcBtwHistoryRecord>): string[] {
 }
 
 /**
- * 叠加层的工具只由 `tool_execution_start`（带 `startedAt`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
+ * 叠加层的工具只由 `tool_execution_start`（`ended: false`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
  * 继续推的进度（`details.async`，Core `onDetachedToolUpdate`）：记进 `liveTools` 给任务视图（`mergeJobs`）取输出尾巴与终态，
  * 但不进 `liveToolOrder`，调用不在已加载的条目里时也不会在转录末尾开一张运行中的卡。其余的（`live.reset` 丢掉 start 的调用
  * 等）一律丢弃：开出来的卡等不到结果，会一直显示运行中（与服务端 `Live` 的槽位同一规则）。
@@ -491,14 +492,13 @@ function setTool(
 	const prev = s.liveTools[id];
 	const detached =
 		!prev &&
-		patch.startedAt === undefined &&
+		patch.ended !== false &&
 		isRecord(patch.partialResult) &&
 		asyncFrameOf(patch.partialResult.details) !== null;
-	if (!prev && patch.startedAt === undefined && !detached) return s;
+	if (!prev && patch.ended !== false && !detached) return s;
 	const tool: LiveTool = {
 		toolCallId: id,
 		toolName: patch.toolName ?? prev?.toolName ?? "tool",
-		startedAt: prev?.startedAt ?? patch.startedAt ?? Date.now(),
 		ended: false,
 		...prev,
 		...patch,
@@ -1067,7 +1067,7 @@ export function applyFrame(
 				toolName: str(f.toolName),
 				args: f.args,
 				intent: str(f.intent),
-				startedAt: Date.now(),
+				startedAt: frameAt(f),
 				ended: false,
 			});
 		}
@@ -1191,7 +1191,6 @@ export function applyFrame(
 					maxAttempts: num(f.maxAttempts) ?? 1,
 					delayMs: num(f.delayMs) ?? 0,
 					errorMessage: str(f.errorMessage) ?? "",
-					startedAt: Date.now(),
 				},
 			};
 		case "auto_retry_end": {

@@ -6693,6 +6693,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		zooJobFrame(ZOO_JOB_OUTPUT),
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_CALL,
 			toolName: "bash",
 			args: ZOO_LIVE_ARGS,
@@ -6713,6 +6714,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		},
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_WAIT,
 			toolName: "wait",
 			args: {},
@@ -6728,6 +6730,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		},
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_CI,
 			toolName: "github_ci_wait",
 			args: ZOO_LIVE_CI_ARGS,

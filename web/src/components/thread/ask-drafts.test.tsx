@@ -363,7 +363,7 @@ it("忽略没送达之后才写的：「重试」会再忽略一次，不再给"
 it("提问超时：写的内容留着可取回", async () => {
 	vi.useFakeTimers();
 	try {
-		setPending(T, [request("editor", { timeout: 1000 })]);
+		setPending(T, [request("editor", { timeout: 1000, orynAt: Date.now() })]);
 		show(T);
 		type(LONG);
 		await act(() => vi.advanceTimersByTimeAsync(1600));
