@@ -250,6 +250,31 @@ func TestApplyAppendsToProjectAgents(t *testing.T) {
 }
 
 // 项目里的同名技能整个顶替全局的：带上其余文件；只在 orb 里有的取留底，含密钥的不带并说明。撤回时全部删掉。
+// 全局里的附带文件同样要查：含密钥或遮挡占位符的不能随技能写进项目，列出来说明会缺少它们。
+func TestApplySkillLeavesGlobalSecretsBehind(t *testing.T) {
+	e := newApplyEnv(t)
+	e.put(e.g, "skills/x/SKILL.md", "v1\n")
+	e.put(e.g, "skills/x/a-key.md", "password: "+known+"\n")
+	e.put(e.g, "skills/x/b-masked.md", "token: [REDACTED:X]\n")
+	e.put(e.g, "skills/x/c.png", "\x89PNG\x00\xff")
+	e.put(e.g, "skills/x/d.md", "ok\n")
+	id := e.copy(modified("skills/x/SKILL.md", "v2\n", "v1\n"))
+
+	p := e.preview(id, project)
+	assert.Equal(t, []string{"skills/x/c.png", "skills/x/d.md"}, p.Extras, "全局里的图片照常带上")
+	assert.Equal(t, []apigen.ConfigApplySkipped{
+		{Path: "skills/x/a-key.md", Reason: skippedSecrets}, {Path: "skills/x/b-masked.md", Reason: skippedSecrets},
+	}, p.Skipped)
+	e.apply(id, project, 0)
+	files, err := e.p.List()
+	require.NoError(t, err)
+	var names []string
+	for _, f := range files {
+		names = append(names, f.Path)
+	}
+	assert.ElementsMatch(t, []string{"skills/x/SKILL.md", "skills/x/c.png", "skills/x/d.md"}, names)
+}
+
 func TestApplySkillBringsItsFiles(t *testing.T) {
 	e := newApplyEnv(t)
 	e.put(e.g, "skills/x/SKILL.md", "v1\n")

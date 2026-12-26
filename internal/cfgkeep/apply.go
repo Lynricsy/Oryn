@@ -559,6 +559,12 @@ func (p *plan) byAppend(used, mine string) {
 	}
 }
 
+// secretive 报告附带的文件里有没有密钥、疑似密钥或遮挡用的占位符：不论来自全局还是留底，都不能随手带到别处。
+func (p *plan) secretive(content []byte) bool {
+	_, n := p.m.mask(string(content))
+	return n > 0 || bytes.Contains(content, []byte("[REDACTED"))
+}
+
 // addExtras 带上同一个技能（扩展、工具）目录里目标还没有的文件：项目里的同名技能整个顶替全局的，只放一个文件进去会缺胳膊少腿。
 // 全局有的取全局那份（orb 里改过的由主人逐个看过差异再应用），只在 orb 里有的取留底。
 func (s *Service) addExtras(ctx context.Context, p *plan, threadID string) error {
@@ -593,6 +599,10 @@ func (s *Service) addExtras(ctx context.Context, p *plan, threadID string) error
 			if err != nil {
 				return err
 			}
+			if p.secretive(content) {
+				p.out.Skipped = append(p.out.Skipped, apigen.ConfigApplySkipped{Path: f.Path, Reason: skippedSecrets})
+				continue
+			}
 			p.extras = append(p.extras, agentcfg.BatchFile{Path: f.Path, Content: content, Mode: fi.Mode})
 		}
 	}
@@ -613,10 +623,8 @@ func (s *Service) addExtras(ctx context.Context, p *plan, threadID string) error
 			return err
 		}
 		why := hidden(content)
-		if why == "" {
-			if _, n := p.m.mask(string(content)); n > 0 || bytes.Contains(content, []byte("[REDACTED")) {
-				why = skippedSecrets
-			}
+		if why == "" && p.secretive(content) {
+			why = skippedSecrets
 		}
 		if why != "" {
 			p.out.Skipped = append(p.out.Skipped, apigen.ConfigApplySkipped{Path: r.Path, Reason: why})
