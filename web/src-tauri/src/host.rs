@@ -48,7 +48,7 @@ pub const MAIN: &str = "main";
 /// 20 = iOS 原生页头的名字胶囊（`title.pill`）与工具胶囊（`tools`，`header` 事件 `op: "tool"`）：Bot 主线页头改用原生 Liquid Glass，
 /// 21 = iOS 原生页头的工具钮可画圆形头像（`avatar`）与右下角标（`badge`）：Bot 旁支对话页头的「回主线」头像钮，
 /// 22 = 健康数据 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`（移动端注册，只有 iOS 可用）。
-/// 23 = iOS 能下载：下完弹系统分享面板，`download` 事件多一个 `dismissed`（关掉了面板，没有存）。
+/// 23 = iOS 能下载：下完弹系统分享面板，`download` 事件多出 `ready`（下完，面板弹出）与 `dismissed`（关掉了面板，没有存）。
 pub const BRIDGE: u32 = 23;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。

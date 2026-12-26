@@ -206,6 +206,7 @@ mod wiring {
         // 几份接连下完时一份一份来：上一个面板还在弹出时再弹，系统会直接丢掉后一个
         static SHEET: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
         let _turn = SHEET.lock().await;
+        report(&webview, id, "ready", &name, &url);
         let args = ShareSheetArgs {
             files: vec![ShareSheetFile {
                 path: path.to_string_lossy().into_owned(),

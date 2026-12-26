@@ -71,7 +71,10 @@ describe("点击下载", () => {
 	it("iOS 下完后关掉分享面板：收起提示，不说已下载", () => {
 		off = installDownloadNotice(window);
 		shell({ id: 1, state: "started", name: "big.zip" });
-		expect(toasts()).toHaveLength(1);
+		shell({ id: 1, state: "ready", name: "big.zip" });
+		expect(toasts().map((x) => x.text)).toEqual([
+			i18n.t("toasts.downloadReady", { name: "big.zip" }),
+		]);
 		shell({ id: 1, state: "dismissed", name: "big.zip" });
 		expect(toasts()).toEqual([]);
 	});
