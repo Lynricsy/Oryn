@@ -349,10 +349,7 @@ export const featureScenarios: Scenario[] = [
 			await d.page.getByText(name).first().waitFor();
 			await putFile(d, `${dir}/${name}`, "probe-after\n");
 			await d.page.getByText("写好了").first().waitFor();
-			await d
-				.button(/1 次改动/)
-				.first()
-				.click();
+			await d.button("看改动").click();
 			// 完整对比的快照由 Core 的扩展拍，fakeomp 没有：这里只到「不可用」的说明
 			await d.page.getByText(/^完整对比不可用/).waitFor();
 			await d.goto(`/t/${id}`);
