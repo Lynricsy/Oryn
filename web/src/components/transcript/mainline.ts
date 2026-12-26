@@ -7,6 +7,7 @@
 import {
 	type ConfirmationOutcome,
 	parseAutoMessage,
+	parseOrynMessage,
 } from "../../lib/oryn-message";
 import { POST_RECAP_TOOL } from "../../lib/recap";
 import type { JsonRecord } from "../../state/message-builder";
@@ -29,6 +30,16 @@ export interface MainlineSpeech {
 	anchors: ReadonlySet<string>;
 	/** 每日回顾没写成的告知：回顾运行 id → 正文（控制面写的，转录里没有） */
 	recapNotes?: ReadonlyMap<string, string>;
+}
+
+/** 这一回合是没写成的每日回顾时，控制面写给主人的告知。 */
+export function recapNote(
+	head: TranscriptItem,
+	sp: MainlineSpeech,
+): string | undefined {
+	if (!sp.recapNotes?.size || head.kind !== "message") return undefined;
+	const h = parseOrynMessage(textOfContent(head.message.content))?.header;
+	return h?.kind === "recap" ? sp.recapNotes.get(h.runId) : undefined;
 }
 
 /** 派出线程的宿主工具名（`internal/coord/profile.go` 的 `ToolCreateThread`）。 */

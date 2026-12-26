@@ -15,7 +15,6 @@
  */
 import { dayStart } from "../../lib/attention";
 import { HEALTH_CARD_TOOL } from "../../lib/health-card";
-import { parseOrynMessage } from "../../lib/oryn-message";
 import { POST_RECAP_TOOL } from "../../lib/recap";
 import { type SoloMedia, soloMediaOf } from "../../lib/solo-media";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
@@ -30,6 +29,7 @@ import {
 	isBoundary,
 	type MainlineSpeech,
 	type MainlineTools,
+	recapNote,
 	resultRecord,
 	type SayMeta,
 	SET_SCHEDULE_TOOL,
@@ -211,16 +211,6 @@ function scheduleIdOf(id: string, args: unknown, tools: MainlineTools): string {
 	if (sc && typeof sc.id === "string" && sc.id) return sc.id;
 	const a = isRecord(args) ? args : {};
 	return typeof a.scheduleId === "string" ? a.scheduleId : "";
-}
-
-/** 这一回合是没写成的每日回顾时，控制面写给主人的告知。 */
-function recapNote(
-	head: TranscriptItem,
-	sp: MainlineSpeech,
-): string | undefined {
-	if (!sp.recapNotes?.size || head.kind !== "message") return undefined;
-	const h = parseOrynMessage(textOfContent(head.message.content))?.header;
-	return h?.kind === "recap" ? sp.recapNotes.get(h.runId) : undefined;
 }
 
 /** M41 之后的回合。 */

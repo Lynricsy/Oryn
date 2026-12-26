@@ -51,6 +51,10 @@ SELECT * FROM bot_recap_runs WHERE bot_id = @bot_id ORDER BY created_at DESC, id
 SELECT window_end FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'delivered'
 ORDER BY window_end DESC LIMIT 1;
 
+-- Where the bot's earliest failed recap started (0 = none).
+-- name: FirstFailedRecapStart :one
+SELECT CAST(COALESCE(MIN(window_start), 0) AS INTEGER) AS at FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'failed';
+
 -- name: CountQueuedRecapRuns :one
 SELECT COUNT(*) FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'queued';
 
@@ -102,12 +106,13 @@ WHERE t.bot_id = @bot_id AND t.status = 'ok' AND t.turn_at >= @since AND t.turn_
 ORDER BY t.turn_at, t.turn_entry_id
 LIMIT @lim;
 
--- What the bot told the owner in the window (used when no turn has a title), without earlier recaps.
+-- What the bot told the owner in the window (used when no turn has a title), without earlier recaps and
+-- the notes that one could not be written.
 -- name: ListRecapSaid :many
 SELECT m.text, m.created_at
 FROM main_messages m
 WHERE m.bot_id = @bot_id AND m.created_at >= @since AND m.created_at < @until
-  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id OR r.id = m.anchor_entry_id)
 ORDER BY m.created_at, m.id
 LIMIT @lim;
 

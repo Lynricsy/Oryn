@@ -12432,6 +12432,7 @@
 				"turn_error": "The recap turn failed",
 				"aborted": "The recap turn was stopped",
 				"retry": "Automatic retry after an error",
+				"interrupted": "The recap turn was interrupted",
 				"retry_failed": "Failed again after one automatic retry",
 				"other": "Error: {{code}}"
 			},

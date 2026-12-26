@@ -117,6 +117,18 @@ func (q *Queries) FinishRecapRun(ctx context.Context, arg FinishRecapRunParams) 
 	return result.RowsAffected()
 }
 
+const firstFailedRecapStart = `-- name: FirstFailedRecapStart :one
+SELECT CAST(COALESCE(MIN(window_start), 0) AS INTEGER) AS at FROM bot_recap_runs WHERE bot_id = ?1 AND status = 'failed'
+`
+
+// Where the bot's earliest failed recap started (0 = none).
+func (q *Queries) FirstFailedRecapStart(ctx context.Context, botID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstFailedRecapStart, botID)
+	var at int64
+	err := row.Scan(&at)
+	return at, err
+}
+
 const getBotRecap = `-- name: GetBotRecap :one
 
 SELECT id, is_primary, archived_at, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at
@@ -813,7 +825,7 @@ const listRecapSaid = `-- name: ListRecapSaid :many
 SELECT m.text, m.created_at
 FROM main_messages m
 WHERE m.bot_id = ?1 AND m.created_at >= ?2 AND m.created_at < ?3
-  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id OR r.id = m.anchor_entry_id)
 ORDER BY m.created_at, m.id
 LIMIT ?4
 `
@@ -830,7 +842,8 @@ type ListRecapSaidRow struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// What the bot told the owner in the window (used when no turn has a title), without earlier recaps.
+// What the bot told the owner in the window (used when no turn has a title), without earlier recaps and
+// the notes that one could not be written.
 func (q *Queries) ListRecapSaid(ctx context.Context, arg ListRecapSaidParams) ([]ListRecapSaidRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecapSaid,
 		arg.BotID,

@@ -73,6 +73,7 @@ type KnownReason =
 	| "lost"
 	| "turn_error"
 	| "aborted"
+	| "interrupted"
 	| "retry"
 	| "retry_failed";
 
@@ -84,6 +85,7 @@ const KNOWN_REASONS: Record<KnownReason, true> = {
 	lost: true,
 	turn_error: true,
 	aborted: true,
+	interrupted: true,
 	retry: true,
 	retry_failed: true,
 };

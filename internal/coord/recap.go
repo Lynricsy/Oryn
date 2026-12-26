@@ -153,22 +153,30 @@ func (s *Service) recapTurn(threadID, turnTag string) (string, bool) {
 }
 
 // finishRecapTurn 在回顾那一段的回合终态后收尾：运行还是 queued（没有 post_recap）→ completed 记 silent，其余记
-// failed：被停止的记 aborted，出错的记 turn_error（recap 服务隔一段时间重试一次）；重试的那次又出错记 retry_failed，并在主线
-// 告诉主人。不持 s.mu 调用。
-func (s *Service) finishRecapTurn(ctx context.Context, threadID, runID, status string) {
+// failed：被停止的记 aborted；模型出错记 turn_error（recap 服务隔一段时间重试一次），重试的那次又出错记 retry_failed，并在主线
+// 告诉主人；崩溃、重启打断或结局不明记 interrupted，不由回顾重试。agent 没接受、收件还待投时不结算，收件会重投。
+// 不持 s.mu 调用。
+func (s *Service) finishRecapTurn(ctx context.Context, runID string, ev threads.TurnEvent) {
 	run, err := s.st.Q.GetRecapRun(ctx, runID)
 	if err != nil {
 		slog.Warn("coord: 读取回顾运行失败", "run", runID, "err", err)
 		return
 	}
-	st, reason := recap.StatusFailed, recap.ReasonTurnError
+	if ev.NotRun {
+		if n, err := s.st.Q.CountPendingRecapInbox(ctx, run.BotID); err != nil || n > 0 {
+			return
+		}
+	}
+	st, reason := recap.StatusFailed, recap.ReasonInterrupted
 	switch {
-	case status == threads.TurnCompleted:
+	case ev.Status == threads.TurnCompleted:
 		st, reason = recap.StatusSilent, ""
-	case status == threads.TurnAborted:
+	case ev.Status == threads.TurnAborted:
 		reason = recap.ReasonAborted
-	case run.Reason == recap.ReasonRetry:
+	case ev.ModelFailed() && run.Reason == recap.ReasonRetry:
 		reason = recap.ReasonRetryFailed
+	case ev.ModelFailed():
+		reason = recap.ReasonTurnError
 	}
 	ms := s.nowMs()
 	n, err := s.st.Q.FinishRecapRun(ctx, db.FinishRecapRunParams{Status: st, Reason: reason, FinishedAt: &ms, ID: runID})
@@ -177,9 +185,9 @@ func (s *Service) finishRecapTurn(ctx context.Context, threadID, runID, status s
 		return
 	}
 	if n > 0 {
-		slog.Info("coord: 回顾那一段结束了但没有写回顾", "run", runID, "status", status)
+		slog.Info("coord: 回顾那一段结束了但没有写回顾", "run", runID, "status", ev.Status, "reason", reason)
 		if reason == recap.ReasonRetryFailed {
-			s.tellRecapFailed(ctx, threadID, runID)
+			s.tellRecapFailed(ctx, ev.ThreadID, runID)
 		}
 		s.attentionChanged()
 	}

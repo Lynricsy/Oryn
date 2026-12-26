@@ -32,6 +32,7 @@ import {
 	type MainlineEvent,
 	type MainlineSpeech,
 	type MainlineTools,
+	recapNote,
 	segmentSilence,
 	segmentTime,
 	spokenCalls,
@@ -164,6 +165,8 @@ function spoken(
 	at: number,
 ): string {
 	if (speech && at >= speech.since) {
+		const note = seg[0] && recapNote(seg[0], speech);
+		if (note) return note;
 		for (const it of seg) {
 			if (it.kind !== "message" || it.message.role !== "assistant") continue;
 			if (it.entryId !== undefined && speech.anchors.has(it.entryId))

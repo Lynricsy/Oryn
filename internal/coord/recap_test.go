@@ -206,12 +206,12 @@ func TestRecapTurnEndWithoutPost(t *testing.T) {
 	require.Eventually(t, func() bool { return e.recapRun(silent).Status == recap.StatusSilent }, 5*time.Second, 10*time.Millisecond)
 
 	failed := e.queuedRecap()
-	e.c.restrictedTurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: e.inflightRecap("f", failed), Status: threads.TurnError})
+	e.c.restrictedTurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: e.inflightRecap("f", failed), Status: threads.TurnError, HasText: true})
 	require.Eventually(t, func() bool { return e.recapRun(failed).Status == recap.StatusFailed }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, recap.ReasonTurnError, e.recapRun(failed).Reason)
 
 	stopped := e.queuedRecap()
-	e.c.finishRecapTurn(e.ctx, main.ID, stopped, threads.TurnAborted)
+	e.c.finishRecapTurn(e.ctx, stopped, threads.TurnEvent{ThreadID: main.ID, Status: threads.TurnAborted})
 	assert.Equal(t, recap.ReasonAborted, e.recapRun(stopped).Reason, "被停止的不算模型出错，不会重试")
 	msgs, err := e.st.Q.ListMainMessages(e.ctx, db.ListMainMessagesParams{ThreadID: main.ID, Limit: 10})
 	require.NoError(t, err)
@@ -226,8 +226,8 @@ func TestRecapRetryFailedTellsOwner(t *testing.T) {
 	run := e.queuedRecap()
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bot_recap_runs SET reason = ? WHERE id = ?`, recap.ReasonRetry, run)
 	require.NoError(t, err)
-	e.c.finishRecapTurn(e.ctx, main.ID, run, threads.TurnError)
-	e.c.finishRecapTurn(e.ctx, main.ID, run, threads.TurnError)
+	e.c.finishRecapTurn(e.ctx, run, threads.TurnEvent{ThreadID: main.ID, Status: threads.TurnError, HasText: true})
+	e.c.finishRecapTurn(e.ctx, run, threads.TurnEvent{ThreadID: main.ID, Status: threads.TurnError, HasText: true})
 	got := e.recapRun(run)
 	assert.Equal(t, recap.StatusFailed, got.Status)
 	assert.Equal(t, recap.ReasonRetryFailed, got.Reason)
@@ -255,4 +255,30 @@ func TestRecapInboxExpired(t *testing.T) {
 	got := e.recapRun(run)
 	assert.Equal(t, recap.StatusFailed, got.Status)
 	assert.Equal(t, recap.ReasonExpired, got.Reason)
+}
+
+// 只有模型出错才归回顾重试：崩溃、退出、结局不明另记；agent 没接受、收件还待投的保持排队，等收件重投。
+func TestRecapInterruptedIsNotModelError(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	for _, ev := range []threads.TurnEvent{
+		{Status: threads.TurnUnknown},
+		{Status: threads.TurnError, Error: "agent_exited"},
+		{Status: threads.TurnError, Error: "agent_crashed", HasText: true},
+		{Status: threads.TurnError, Error: "queue_removed", HasText: true, NotRun: true},
+	} {
+		run := e.queuedRecap()
+		ev.ThreadID = main.ID
+		e.c.finishRecapTurn(e.ctx, run, ev)
+		assert.Equal(t, recap.ReasonInterrupted, e.recapRun(run).Reason, "%+v", ev)
+	}
+
+	run := e.queuedRecap()
+	require.NoError(t, e.st.Q.InsertAssistantInbox(e.ctx, db.InsertAssistantInboxParams{
+		ID: ids.New("inb"), Kind: inboxRecap, SourceID: run, SourceName: "daily recap", Outcome: recapOutcome, Body: "x",
+		CreatedAt: e.clk.Now().UnixMilli(), Restricted: 1,
+	}))
+	e.c.finishRecapTurn(e.ctx, run, threads.TurnEvent{ThreadID: main.ID, Status: threads.TurnError, HasText: true, NotRun: true})
+	assert.Equal(t, recap.StatusQueued, e.recapRun(run).Status)
 }

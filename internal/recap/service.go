@@ -53,8 +53,10 @@ const (
 	ReasonExpired        = "expired"
 	ReasonLost           = "lost"
 	ReasonTurnError      = "turn_error"
-	// ReasonAborted：那一段被停止了，不重试。ReasonRetry 标出自动重试的那次；它又没写成时记 ReasonRetryFailed，不再重试。
+	// ReasonAborted：那一段被停止了；ReasonInterrupted：agent 崩溃、重启打断或没有执行。都不由回顾重试。
+	// ReasonRetry 标出自动重试的那次；它又没写成时记 ReasonRetryFailed，不再重试。
 	ReasonAborted     = "aborted"
+	ReasonInterrupted = "interrupted"
 	ReasonRetry       = "retry"
 	ReasonRetryFailed = "retry_failed"
 )
@@ -391,13 +393,19 @@ func (s *Service) RunNow(ctx context.Context, botID string) (apigen.BotRecapRun,
 
 // run 跑一次回顾，返回这次的运行记录：上一次还在 queued → skipped/previous_queued；窗口里没有活动 → skipped/no_activity；
 // 到点触发且连续 unseenStop 次送达都没被看过 → 关掉回顾、请主线告诉主人（skipped/auto_paused）；否则写 queued 再入队，
-// 入队失败记 failed。note 是排队时写的原因（重试为 ReasonRetry）。时间窗从上一次送达的终点算起（没有则最近 24 小时），至多 7 天。
+// 入队失败记 failed。note 是排队时写的原因（重试为 ReasonRetry）。时间窗从上一次送达的终点算起（没有则最近 24 小时，之前有没写成的从那一段算起），至多 7 天。
 func (s *Service) run(ctx context.Context, st settings, trigger, note string) (db.BotRecapRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
 	loc := st.location()
 	start := now.Add(-firstWindow)
+	// 还没有送达过时，从第一次没写成的那段算起，重试与下一次才不漏
+	if at, err := s.st.Q.FirstFailedRecapStart(ctx, st.botID); err != nil {
+		return db.BotRecapRun{}, err
+	} else if at > 0 && at < start.UnixMilli() {
+		start = time.UnixMilli(at)
+	}
 	if end, err := s.st.Q.LastDeliveredRecapEnd(ctx, st.botID); err == nil {
 		start = time.UnixMilli(end)
 	} else if !errors.Is(err, sql.ErrNoRows) {

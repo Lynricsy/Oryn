@@ -437,8 +437,12 @@ func TestNoRetry(t *testing.T) {
 			require.NoError(e.t, err)
 			e.p.posts = nil
 		}, retryAfter},
-		"关掉了回顾":   {"schedule", ReasonTurnError, func(e *env) { e.exec(`UPDATE bots SET recap_enabled = 0`) }, retryAfter},
-		"被停止":     {"schedule", ReasonAborted, nil, retryAfter},
+		"关掉了回顾": {"schedule", ReasonTurnError, func(e *env) { e.exec(`UPDATE bots SET recap_enabled = 0`) }, retryAfter},
+		"被停止":   {"schedule", ReasonAborted, nil, retryAfter},
+		"重启打断":  {"schedule", ReasonInterrupted, nil, retryAfter},
+		"重启后还停在排队": {"schedule", ReasonTurnError, func(e *env) {
+			e.exec(`UPDATE bot_recap_runs SET status = 'queued', reason = '', finished_at = NULL`)
+		}, retryAfter},
 		"手动的那次出错": {"manual", ReasonTurnError, nil, retryAfter},
 		"停了很久":    {"schedule", ReasonTurnError, nil, retryWithin + time.Minute},
 	} {
@@ -457,4 +461,27 @@ func TestNoRetry(t *testing.T) {
 			assert.Empty(t, e.p.posts)
 		})
 	}
+}
+
+// 从没送达过的 Bot：第一次没写成的那段，重试与下一次都要算进去；「没写成」的告知不算动静。
+func TestWindowKeepsFirstFailure(t *testing.T) {
+	e := newEnv(t)
+	first := e.ms(day)
+	e.exec(`INSERT INTO bot_recap_runs (id, bot_id, trigger, window_start, window_end, status, reason, created_at, finished_at)
+		VALUES ('brr_f', 'bot_primary', 'schedule', ?, ?, 'failed', 'turn_error', ?, ?)`, first, e.ms(0), e.ms(0), e.ms(0))
+	e.exec(`UPDATE bots SET recap_enabled = 1 WHERE id = 'bot_primary'`)
+	e.exec(`INSERT INTO threads (id, title, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind)
+		VALUES ('main', 'm', 'auto', 'idle', 1, 'd', 1, 1, 'assistant')`)
+	e.exec(`INSERT INTO main_messages (id, thread_id, bot_id, text, source, anchor_entry_id, turn_key, created_at)
+		VALUES ('mmsg_n', 'main', 'bot_primary', '今天的回顾没写成', 'fallback', 'brr_f', 'brr_f', ?)`, e.ms(0))
+	r, err := e.svc.RunNow(e.ctx, "bot_primary")
+	require.NoError(t, err)
+	assert.Equal(t, ReasonNoActivity, *r.Reason)
+
+	e.worker("T-00000000-0000-7000-8000-000000000001", "bot_primary", day-30*time.Minute)
+	e.exec(`DELETE FROM bot_recap_runs WHERE id <> 'brr_f'`)
+	e.now = e.now.Add(retryAfter)
+	e.svc.tick(e.ctx)
+	require.Len(t, e.p.posts, 1)
+	assert.Equal(t, first, e.p.posts[0].Start.UnixMilli())
 }
