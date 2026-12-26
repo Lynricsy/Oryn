@@ -249,6 +249,19 @@
 	display: none;
 }
 
+/* 提问卡：答案最多占四成，长了截断，剩下的宽度留给问题 */
+.tv-meta:has(> .tv-ask-answer) {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 40%;
+}
+
+.tv-ask-answer {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .tv-meta-add,
 .tv-meta-del {
 	font-family: var(--tv-mono);

@@ -367,7 +367,10 @@ function pickOptions(
 	options: readonly AskOption[],
 ): { picked: Set<number>; rest: string } {
 	const picked = new Set<number>();
-	let rest = `, ${answer}, `;
+	// 主人自己写的话在最后、带标记：先切开，里面提到选项名也不算选中
+	const mark = OTHER_RE.exec(answer);
+	const own = mark ? answer.slice(mark.index + mark[0].length) : null;
+	let rest = `, ${mark ? answer.slice(0, mark.index) : answer}, `;
 	// 长标签先比对：免得「保留」吃掉「保留，默认关闭」的前缀
 	for (const opt of [...options].sort(
 		(a, b) => b.label.length - a.label.length,
@@ -378,8 +381,8 @@ function pickOptions(
 		picked.add(opt.at);
 		rest = `${rest.slice(0, at)}, ${rest.slice(at + needle.length)}`;
 	}
-	const own = rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim();
-	return { picked, rest: own.replace(OTHER_RE, "$1") };
+	const left = rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim();
+	return { picked, rest: [left, own].filter(Boolean).join(", ") };
 }
 
 /** 每个回答都对得上表单里的一道题时，返回按表单次序的题目：回答标在原选项上，问卷不必列两遍。对不上为 null。 */
@@ -510,8 +513,8 @@ function Meta(props: ToolRenderProps): ReactNode {
 		.map((a) => normalizeWs(a.answer).replace(OTHER_RE, "$1"))
 		.join(" · ");
 	return (
-		<span className="tv-meta-ok" title={text}>
-			{truncate(text, 28)}
+		<span className="tv-meta-ok tv-ask-answer" title={text}>
+			{truncate(text, 80)}
 		</span>
 	);
 }
