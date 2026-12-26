@@ -261,12 +261,15 @@ function keptElsewhere(e: unknown): boolean {
 	);
 }
 
-/** 协调对话没有工作区 / Python 内核，且不开放 /btw：这几种前缀（`!`、`$`、`?`）按普通文本发送。 */
-const COORDINATOR_PLAIN_TEXT: Partial<Record<ParsedInput["kind"], true>> = {
-	bash: true,
-	eval: true,
-	btw: true,
-};
+/**
+ * 协调对话里按普通文本发送的前缀：没有工作区 / Python 内核，`!`、`$` 不起作用；旁路提问（`?`）只有 Space 的协调对话（`space`）能用。
+ */
+function coordinatorPlainText(
+	kind: ParsedInput["kind"],
+	space: boolean,
+): boolean {
+	return kind === "bash" || kind === "eval" || (kind === "btw" && !space);
+}
 
 /** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 是原始值，`space` 是查询缓存里的同一个对象）。 */
 export const Composer = memo(function Composer({
@@ -383,6 +386,7 @@ export const Composer = memo(function Composer({
 	const assistant = kind === "assistant";
 	// 全局助手、Bot 与 Space 的协调对话走助手文件库（`orynFiles`）；工作线程走附件（`orynAttachments`）
 	const library = assistant || kind === "space";
+	const inSpace = space !== undefined || kind === "space";
 	const canAttach = !coordinator || library;
 	const att = useDraftAttachments(threadId, {
 		threadId,
@@ -411,7 +415,7 @@ export const Composer = memo(function Composer({
 		threadId,
 		text,
 		commands,
-		coordinator ? "coordinator" : "thread",
+		coordinator ? (inSpace ? "space" : "coordinator") : "thread",
 		preciseSupported,
 	);
 	const menuOpen = menu !== null && !menuDismissed;
@@ -457,7 +461,7 @@ export const Composer = memo(function Composer({
 	const refsOn = (!coordinator || space !== undefined) && !text.startsWith("/");
 	// 前缀在协调对话里不起作用时输入中就写明，不悄悄按普通文本发出
 	const prefixAsText =
-		coordinator && COORDINATOR_PLAIN_TEXT[parseComposerInput(text).kind];
+		coordinator && coordinatorPlainText(parseComposerInput(text).kind, inSpace);
 	const refMenu = useRefMenu({
 		projectId: refsOn && project?.github?.bound ? project.id : undefined,
 		// 关联仓库（M53）：克隆就绪的那些也取候选
@@ -1084,7 +1088,7 @@ export const Composer = memo(function Composer({
 		mode: SendMode,
 		name: string,
 	) => {
-		if (coordinator && !coordinatorAllows(action))
+		if (coordinator && !coordinatorAllows(action, inSpace))
 			throw new Error(t("composer.coordinatorUnavailable", { name }));
 		const ui = uiStore.getState();
 		switch (action.kind) {
@@ -1330,7 +1334,7 @@ export const Composer = memo(function Composer({
 		// 不带走附件的命令（bash、eval、btw、多数斜杠命令）：附件占位展开为空，不指向没发出去的附件
 		const expandBare = (s: string) => expandTokens(s, sent.tokens);
 		const asText =
-			coordinator && COORDINATOR_PLAIN_TEXT[parsed.kind]
+			coordinator && coordinatorPlainText(parsed.kind, inSpace)
 				? { kind: "text" as const, text: sent.text.trim() }
 				: parsed;
 		setError(null);

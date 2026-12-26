@@ -2589,6 +2589,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 - 协调档 omp 在 `--no-tools` 之后加 `--tools`：全局助手有 `read` 与 `write`（M19 起另有 `web_search`、`generate_image`）；Space 协调者只有 `todo`，没有任何读写宿主文件的工具（边界见 plan-m56.md）。它的 `overlay-space.yml` 另固定 `advisor.enabled: false`（顾问自带读文件的工具）与 `prompt.fileMentions: false`（不展开消息里的 `@路径`）。`todo` 的清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
 - 沙箱路径即 `library.SandboxPath`：共享文件 `~/library/shared/<fileId>/<name>`，对话文件 `~/library/threads/<threadId>/<fileId>/<name>`，同步进来的文件权限 0444。`~/library/out/`（0700）是系统提示规定的唯一可写目录（`write` 本身能写 HOME 里任何地方，受管文件靠启动前还原、库文件靠下次同步按摘要纠正）。
 - 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明附件用 `read_file`、线程用 `read_thread` 读。
+- 旁路提问只对 Space 协调对话放行：`btw`、`btw_cancel`、`btw_inject`、`btw_steer`；全局助手与研究员照旧 `coordinator_restricted`，`btw_aside` 两边都拒绝。Core 的旁路提问自带 `read` / `grep` / `glob`，从 Oryn Core #21 起只能用 `--tools` 名单里的，所以 Space 协调者的旁路提问没有任何工具，也不执行宿主工具，只按现有上下文回答。
 - Space 协调对话的 `prompt` 正文是 `/todo import`、`/todo export`（按路径读写宿主文件）或 `/advisor` 时拒绝：`coordinator_restricted`；`/todo` 的其余子命令照常。
 
 ### `library.sync`（orynd→协调宿主）与推送
