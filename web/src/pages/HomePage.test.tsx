@@ -13,6 +13,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as AnnotateLib from "../components/composer/image-annotate";
 import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
 import { setSendKey } from "../lib/composer";
@@ -38,7 +39,15 @@ import {
 	resetThreadStores,
 } from "../state/stores";
 import { uiStore } from "../state/ui";
+import { resetWithheld } from "../state/withheld";
+import { FakeWithheld } from "../test/withheld";
 import { HomePage } from "./HomePage";
+
+const { loadImage } = vi.hoisted(() => ({ loadImage: vi.fn() }));
+vi.mock("../components/composer/image-annotate", async (orig) => ({
+	...(await orig<typeof AnnotateLib>()),
+	loadAnnotatorImage: loadImage,
+}));
 
 /**
  * 中央模型目录里的一个对话模型。`thinkingDefault`：档位 = 模型自带默认档位，null = 已知没有。
@@ -251,6 +260,7 @@ afterEach(() => {
 	remoteDraft = undefined;
 	resetComposerSync();
 	resetComposerDrafts();
+	resetWithheld();
 	resetThreadStores();
 	uiStore.getState().takeHomeSeed();
 });
@@ -409,6 +419,62 @@ describe("首页的不可发送附件（T28）", () => {
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() => expect(posts).toHaveLength(1));
 		expect(posts[0]?.body).toMatchObject({ attachments: ["att_NOTES"] });
+	});
+
+	it("附件条上能编辑图片：打码与副本的来源都登记在首页，副本换下原图", async () => {
+		const c = document.createElement("canvas");
+		c.width = 40;
+		c.height = 30;
+		loadImage.mockResolvedValue({ source: c, width: 40, height: 30 });
+		const server = new FakeWithheld();
+		const paths: string[] = [];
+		vi.stubGlobal("fetch", async (input: Request, init?: RequestInit) => {
+			const res = input instanceof Request && (await server.handle(input));
+			if (!res) return fetchMock(input, init);
+			paths.push(new URL(input.url).pathname);
+			return res;
+		});
+		remoteDraft = {
+			rev: 3,
+			text: "看看",
+			state: encodeSyncState([], [image]),
+			updatedAt: 1,
+			conflicts: [],
+			withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+		};
+		renderHome();
+		const button = (name: string) => screen.findByRole("button", { name });
+		fireEvent.click(
+			await button(i18n.t("imageAnnotator.open", { name: "shot.png" })),
+		);
+		const canvas = await screen.findByTestId("annotator-canvas");
+		vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+			new DOMRect(0, 0, 40, 30),
+		);
+		fireEvent.click(await button(i18n.t("imageAnnotator.tool.redact")));
+		const at = { button: 0, pointerId: 1 };
+		fireEvent.pointerDown(canvas, { ...at, clientX: 5, clientY: 5 });
+		fireEvent.pointerUp(canvas, { ...at, clientX: 30, clientY: 20 });
+		await waitFor(() =>
+			expect(server.record().items.map((i) => i.ref)).toEqual(
+				expect.arrayContaining(["k1", "att_SHOT"]),
+			),
+		);
+		expect(paths).toContain("/api/v1/composer/home-draft/image-history");
+		expect(paths).toContain("/api/v1/composer/home-draft/withheld");
+
+		// 完成：来源也登记在首页，副本换下原图
+		fireEvent.click(await button(i18n.t("imageAnnotator.done")));
+		await screen.findByText("shot-annotated.png");
+		expect(paths).toContain("/api/v1/composer/home-draft/derivations");
+		expect(server.derived[0]).toMatchObject({
+			parents: ["k1", "att_SHOT"],
+			redacted: true,
+		});
+		expect(screen.queryByText("shot.png")).toBeNull();
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		// 打码的边界写在附件条下面
+		expect(screen.getByTestId("redacted-scope")).toBeInTheDocument();
 	});
 });
 

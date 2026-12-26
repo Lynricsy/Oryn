@@ -199,6 +199,7 @@ func (s *Service) restoreDrafts(ctx context.Context, threadID string, marks []dr
 
 // unsendDrafts 把取回的排队消息（data 是 abort_and_restore_queue 的应答）带过的改稿改回未送达：正文放回输入框时改稿块会剥掉，
 // 再发时由 takePendingDrafts 重新附上。按改稿块的内容认，控制面重启过也认得；送达之后又改过的本来就会再附，不动。
+// 从最新的往回认，认出一份就从正文里去掉一份：内容相同、agent 早已读过的那份不会跟着再附。
 func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte) {
 	if !bytes.Contains(data, []byte("oryn-draft-edits")) {
 		return
@@ -218,20 +219,31 @@ func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte
 		slog.Warn("threads: 读取取回的改稿失败", "thread", threadID, "err", err)
 		return
 	}
+	var texts []string
+	for _, e := range append(d.Steering, d.FollowUp...) {
+		texts = append(texts, argSpacing.Replace(e.Text))
+	}
 	var marks []draftMark
 	// 记 0 而不是清空：说不准更早的版本 agent 有没有读过。清空了，网页「恢复原稿」会当它从没送到过，不再告诉 agent
 	earlier := new(int64)
-	for _, r := range rows {
+	for _, r := range slices.Backward(rows) {
 		if r.DeliveredAt == nil || *r.DeliveredAt != r.UpdatedAt {
 			continue
 		}
-		tag := draftTag(draftFromRow(r))
-		if slices.ContainsFunc(append(d.Steering, d.FollowUp...), func(e entry) bool { return strings.Contains(e.Text, tag) }) {
-			marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt, prev: earlier})
+		tag := argSpacing.Replace(draftTag(draftFromRow(r)))
+		for i, text := range texts {
+			if before, after, ok := strings.Cut(text, tag); ok {
+				texts[i] = before + after
+				marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt, prev: earlier})
+				break
+			}
 		}
 	}
 	s.restoreDrafts(ctx, threadID, marks)
 }
+
+// argSpacing 去掉 Core 展开模板命令（`/名字 参数`）时会改动的字符：参数两侧的引号、连续的空格与制表符。比对正文时两边都先去掉。
+var argSpacing = strings.NewReplacer(`"`, "", "'", "", " ", "", "\t", "")
 
 // draftAttrEscaper 转义改稿块属性值。
 var draftAttrEscaper = strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;")

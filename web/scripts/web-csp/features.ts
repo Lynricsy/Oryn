@@ -534,7 +534,7 @@ export const featureScenarios: Scenario[] = [
 			});
 			assert(type?.includes("image/png"), `剪贴板里不是图片：${type}`);
 			// 看图器里的本机图片也能标注
-			await d.button("标注副本").click();
+			await d.button("编辑副本").click();
 			await d.page.getByTestId("annotator-canvas").waitFor();
 		},
 	},

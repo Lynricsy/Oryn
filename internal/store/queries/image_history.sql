@@ -42,5 +42,5 @@ SELECT sha256 FROM blob_refs WHERE thread_id = @thread_id;
 -- name: HasLibraryOriginal :one
 SELECT EXISTS (
     SELECT 1 FROM assistant_files AS f, json_each(CAST(@refs AS TEXT)) AS r
-    WHERE f.id = r.value AND (f.bound = 1 OR f.scope = 'shared' OR f.source <> 'upload' OR f.thread_id IS NOT CAST(@thread_id AS TEXT))
+    WHERE f.id = r.value AND (f.bound = 1 OR f.scope = 'shared' OR f.source <> 'upload' OR f.thread_id IS NOT NULLIF(CAST(@thread_id AS TEXT), 'home'))
 ) AS kept;
