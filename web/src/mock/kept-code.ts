@@ -129,7 +129,7 @@ export class MockKeptCode {
 		p: string,
 		body: () => Promise<unknown>,
 	): Promise<Response | null> {
-		if (/^\/api\/v1\/projects\/[^/]+\/kept-code$/.test(p)) {
+		if (/^projects\/[^/]+\/kept-code$/.test(p)) {
 			if (m === "DELETE") {
 				this.data = { enabled: true, repos: [] };
 				return new Response(null, { status: 204 });
@@ -140,10 +140,7 @@ export class MockKeptCode {
 				bytes: repos.reduce((n, r) => n + r.bytes, 0),
 			});
 		}
-		const hit =
-			/^\/api\/v1\/threads\/[^/]+\/kept-code(?:\/([^/]+)(\/restore)?)?$/.exec(
-				p,
-			);
+		const hit = /^threads\/[^/]+\/kept-code(?:\/([^/]+)(\/restore)?)?$/.exec(p);
 		if (!hit) return null;
 		const data = this.load();
 		if (!hit[1]) return Response.json(data);
