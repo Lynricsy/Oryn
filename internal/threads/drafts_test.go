@@ -292,6 +292,7 @@ func TestDraftEditsReturnedWithQueue(t *testing.T) {
 	require.NoError(t, err)
 	g.respond(g.th, recvFrame(t, g.a), true, string(data))
 
+	assert.NotNil(t, g.draftRow(g.th.id, "e1", "2.0").DeliveredAt, "更早的版本可能送到过：恢复原稿时仍要告诉 agent")
 	g.owner(`{"type":"follow_up","message":"第二条"}`)
 	assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
 	g.owner(`{"type":"follow_up","message":"第三条"}`)

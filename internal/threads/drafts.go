@@ -219,13 +219,15 @@ func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte
 		return
 	}
 	var marks []draftMark
+	// 记 0 而不是清空：说不准更早的版本 agent 有没有读过。清空了，网页「恢复原稿」会当它从没送到过，不再告诉 agent
+	earlier := new(int64)
 	for _, r := range rows {
 		if r.DeliveredAt == nil || *r.DeliveredAt != r.UpdatedAt {
 			continue
 		}
 		tag := draftTag(draftFromRow(r))
 		if slices.ContainsFunc(append(d.Steering, d.FollowUp...), func(e entry) bool { return strings.Contains(e.Text, tag) }) {
-			marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt})
+			marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt, prev: earlier})
 		}
 	}
 	s.restoreDrafts(ctx, threadID, marks)
