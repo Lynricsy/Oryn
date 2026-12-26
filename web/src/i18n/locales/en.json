@@ -945,8 +945,7 @@
 		"label": "Message",
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
-		"placeholderAsk": "Type an answer, or pick an option above…",
-		"placeholderAskDigits": "Press a number to choose, or type your answer…",
+		"placeholderAsk": "Type an answer…",
 		"placeholderBusy": "Steer the running turn…",
 		"sendAs": "Choose how to send",
 		"sendSteer": "Steer (seen this turn)",
@@ -1085,12 +1084,15 @@
 	},
 	"transcript": {
 		"rail": {
-			"label": "Position in the conversation, by question",
+			"stopped": "Not finished",
+			"seeking": "Loading…",
+			"seekFailed": "Couldn't load. Retry",
+			"label": "Position in conversation",
 			"value": "Question {{i}} of {{n}}: {{text}}",
 			"no": "Question {{i}}",
 			"before": "Earlier content",
 			"noText": "(no text)",
-			"back": "Back to where I was"
+			"back": "Go back"
 		},
 		"contextCleared": "Context cleared",
 		"unknownEntry": "Unknown entry: {{type}}",
@@ -1678,25 +1680,21 @@
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
-		"askKeys": {
-			"submit": "Number keys to choose, Enter to submit",
-			"review": "Press Enter again to submit",
-			"typed": "Treated as typing"
-		},
+		"askTyped": "Treated as typing",
+		"askReview": "Press Enter again to submit",
 		"askSteps": {
 			"label": "Step-by-step answers",
 			"title": "{{title}} ({{n}} questions)",
 			"progress": "Answer progress",
 			"position": "Question {{i}} of {{n}}",
 			"review": "Review",
-			"reviewTitle": "Check your answers. Select one to change it",
+			"reviewTitle": "Check your answers",
 			"unanswered": "Not answered yet",
 			"edit": "Edit",
 			"back": "Back",
 			"next": "Next",
 			"check": "Review answers",
-			"toReview": "Back to review",
-			"hint": "Number keys to choose, Enter to continue"
+			"toReview": "Back to review"
 		},
 		"formTitle": "Please fill in",
 		"answerSending": "Handing your answer to the agent; not confirmed yet. If the connection dropped, this is resent automatically once it is back, never twice.",
@@ -1731,7 +1729,6 @@
 		"multiChoice": "Multi-select",
 		"selectPlaceholder": "Select an option…",
 		"formProgress": "{{answered}}/{{total}} answered",
-		"submitShortcut": "{{key}} to submit",
 		"imageLoadFailed": "Failed to load image",
 		"imageZoomHint": "Click to zoom",
 		"timeLeft": "{{s}}s",

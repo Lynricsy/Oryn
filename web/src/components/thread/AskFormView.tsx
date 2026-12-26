@@ -84,7 +84,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
-import { AskKeyHint } from "./AskBody";
+import { AskTypedNote, ButtonKey } from "./AskBody";
 import { AskSecretPanel } from "./AskSecretPanel";
 
 type Answer = (response: ExtensionUiResponse, message?: string) => void;
@@ -691,7 +691,11 @@ function ChoiceFieldView({
 								)}
 							</span>
 							{digits && i < 9 && !opt.disabled && (
-								<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+								<span
+									aria-hidden
+									data-ask-digit={i + 1}
+									className="shrink-0 pointer-coarse:hidden"
+								>
 									<Kbd>{i + 1}</Kbd>
 								</span>
 							)}
@@ -1141,9 +1145,11 @@ export function AskFormBody({
 	};
 
 	// 键盘作答（`state/ask-keys.ts`）：一次管一题。焦点进到哪一题就是哪一题，回车换到下一题；都过了一遍之后停在
-	// 「再按回车提交」，再按一次才提交。只有一题时回车直接提交
+	// 再按一次回车才提交。只有一题时回车直接提交
 	const [at, setAt] = useState(0);
 	const current = doc.fields[at];
+	/** 都答过一遍了：再按一次回车就提交 */
+	const reviewing = at > 0 && !current;
 	const digitField =
 		current?.kind === "choice" && !current.select ? current : undefined;
 	/** 换题后要把焦点带过去：文字题与下拉框总是要，选项题只在焦点本来就在卡里时要（留在输入框里照样能按数字） */
@@ -1494,17 +1500,7 @@ export function AskFormBody({
 									})}
 								</span>
 							)}
-							<AskKeyHint typed={typed}>
-								{digitField
-									? t(
-											totalFields > 1
-												? "ui.askSteps.hint"
-												: "ui.askKeys.submit",
-										)
-									: at > 0 && !current
-										? t("ui.askKeys.review")
-										: t("ui.submitShortcut", { key: shortcutKey })}
-							</AskKeyHint>
+							<AskTypedNote typed={typed} review={reviewing} />
 						</div>
 						{req.declinable ? (
 							<Button
@@ -1538,6 +1534,12 @@ export function AskFormBody({
 							disabled={exposed}
 						>
 							{t("common.submit")}
+							{/* 还要接着答下一题时，回车和组合键都不提交 */}
+							{(reviewing || !digitField || totalFields === 1) && (
+								<ButtonKey>
+									{reviewing || digitField ? "↵" : shortcutKey}
+								</ButtonKey>
+							)}
 						</Button>
 					</div>
 				</form>

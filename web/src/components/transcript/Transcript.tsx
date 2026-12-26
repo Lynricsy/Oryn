@@ -6,6 +6,7 @@
  * 同时写成滚动容器的 scroll-padding，让键盘聚焦与 scrollIntoView 落在两块覆盖层之间。
  * 左缘只有一条锚线：agent 头像（回合起点内容上方单独一行）与其余一切左对齐的块共用；用户气泡靠右。
  */
+import { useQuery } from "@tanstack/react-query";
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
 	memo,
@@ -19,6 +20,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { api, type Schemas, unwrap } from "../../api/client";
 import {
 	useBotIdentity,
 	useIdentity,
@@ -63,6 +65,7 @@ import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
+import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
 import { AdvisorFollowUp } from "./AdvisorFollowUp";
 import { AsideCard } from "./AsideCard";
@@ -133,7 +136,7 @@ import {
 } from "./pending-prompt";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
-import { findRevealHit, registerRevealer } from "./reveal";
+import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
@@ -150,11 +153,13 @@ import {
 	type TurnFold,
 } from "./turn-fold";
 import {
+	isQuestion,
 	RAIL_LEAD,
 	RAIL_MIN_SCREENS,
 	RAIL_MIN_TURNS,
 	type RailTurn,
 	railTurns,
+	withOutline,
 } from "./turn-rail";
 import { UserText } from "./UserText";
 
@@ -193,6 +198,9 @@ const JUMP_MS = 220;
 /** 按住一行时离哪里算：`question` 离页头底边，`view` 离视口顶边 */
 type RowEdge = "question" | "view";
 const NO_TURNS: readonly RailTurn[] = [];
+/** 离开各线程时看到哪一条（只在本次打开期间记着） */
+const leftAt = new Map<string, number>();
+const SEEN_SETTLE_MS = 600;
 const BACK_MS = 10_000;
 /** 越过滚动上限后，多久没有滚动事件才算回弹已停、可以把位置拉回上限（ms）。 */
 const OVERSCROLL_IDLE_MS = 150;
@@ -979,6 +987,7 @@ export const Transcript = memo(function Transcript({
 	rewind,
 	onHiddenReveal,
 	busy,
+	findHits,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
@@ -1012,6 +1021,8 @@ export const Transcript = memo(function Transcript({
 	mainline?: boolean;
 	/** 原位 Rewind 模式状态：框选当前目标、弱化后续条目、支持单击选中与自动滚动定位。 */
 	rewind?: RewindTranscriptState;
+	/** 查找条开着时的命中（条目序号）：滚动条上只标它们 */
+	findHits?: readonly number[] | null;
 	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
 	onHiddenReveal?: () => void;
 }): ReactNode {
@@ -1221,6 +1232,8 @@ export const Transcript = memo(function Transcript({
 	);
 	// 正在滑向某一问（`holdRow`）；滑的途中经过底部附近也不恢复跟随
 	const jumpTween = useRef(0);
+	/** 放下「正在翻到没加载的那一问」 */
+	const cancelSeek = useRef(() => {});
 	/** 别处要接管滚动位置时调用：停下还没滑完的跳转 */
 	const cancelJump = useCallback(() => {
 		cancelAnimationFrame(jumpTween.current);
@@ -1229,6 +1242,7 @@ export const Transcript = memo(function Transcript({
 	useEffect(() => cancelJump, [cancelJump]);
 	// 高级滚动条（`TurnRail`）
 	const rail = useRef<RailHandle | null>(null);
+	const passSeen = useRef(() => {});
 	const rowTarget = useRef(
 		(_key: string, _top: number, _edge: RowEdge): number | null => null,
 	);
@@ -1785,6 +1799,7 @@ export const Transcript = memo(function Transcript({
 		const delta = top - lastTop.current;
 		const movedUp = delta < -1;
 		lastTop.current = top;
+		if (movedUp) passSeen.current();
 		const bottom = el.scrollHeight - top - el.clientHeight < 48;
 		// 折叠行锚点：主人自己滚动就放下；否则（测高补偿等非用户滚动）把折叠行放回原处，到底也不恢复跟随
 		if (foldAnchor.current) {
@@ -1805,6 +1820,8 @@ export const Transcript = memo(function Transcript({
 				touching.current)
 		)
 			cancelJump(); // 途中主人自己滚了：停在他滚到的地方
+		if (now < intentUntil.current || now < forwardUntil.current)
+			cancelSeek.current();
 		if (jumpTween.current !== 0) stick.current = false;
 		else if (bottom && !foldAnchor.current) stick.current = true;
 		else if (now < intentUntil.current || (dragging.current && movedUp))
@@ -1926,6 +1943,8 @@ export const Transcript = memo(function Transcript({
 		onResize.current();
 	});
 	const lastInset = useRef(insetBottom);
+	const insetRef = useRef(insetBottom);
+	insetRef.current = insetBottom;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: items 与 insetBottom 变化即需要重新贴底
 	useLayoutEffect(() => {
 		const docked = lastInset.current !== insetBottom;
@@ -1990,6 +2009,7 @@ export const Transcript = memo(function Transcript({
 	const jumpToEnd = useCallback(
 		(mode: "jump" | "snap") => {
 			cancelJump();
+			cancelSeek.current();
 			stick.current = true;
 			foldAnchor.current = null;
 			intentUntil.current = 0;
@@ -2012,16 +2032,49 @@ export const Transcript = memo(function Transcript({
 	useLayoutEffect(() => {
 		if (foldAnchor.current?.row) keepFoldAnchor();
 	}, [insetTop]);
+	// 前面还没加载的提问：目录接口一次给全（只在开窗时取）
+	const transcriptRev = useThread(threadId, (s) => s.transcriptRev);
+	// 切到别的分支：已加载的开头换了一条，又不是翻进来一页（翻页时原来的开头还在）
+	const firstItem = items[0]?.key;
+	const branch = useRef({ id: 0, start: windowStart, first: firstItem });
+	if (branch.current.first !== firstItem) {
+		const { id, start, first } = branch.current;
+		const prepended =
+			first === undefined ||
+			(windowStart < start && items.some((x) => x.key === first));
+		branch.current = {
+			id: prepended ? id : id + 1,
+			start: windowStart,
+			first: firstItem,
+		};
+	}
+	const outline = useQuery({
+		// 往前翻页不重取：同一分支的目录一次就给全了；转录重放、切分支才换一份
+		queryKey: ["thread-outline", threadId, transcriptRev, branch.current.id],
+		queryFn: ({ signal }) =>
+			unwrap<Schemas["ThreadOutline"]>(
+				api.GET("/api/v1/threads/{id}/outline", {
+					params: { path: { id: threadId } },
+					signal,
+				}),
+			),
+		enabled:
+			!coarse && bp !== "compact" && !readOnly && !rewind && windowStart > 0,
+		staleTime: Number.POSITIVE_INFINITY,
+		// 离开线程就丢：下次打开时可能已经换了分支、多了提问
+		gcTime: 0,
+	}).data?.turns;
 	const railMay = !coarse && bp !== "compact" && !rewind;
 	// 实时分享没有线程状态：末行是流式消息也算正在写
 	const writing = working || rows.at(-1)?.kind === "live";
-	const questions = useMemo(
-		() => (railMay ? railTurns(rows, rowKeyOf, isOwnerRow, writing) : NO_TURNS),
-		[railMay, rows, writing],
-	);
+	const questions = useMemo(() => {
+		if (!railMay) return NO_TURNS;
+		const turns = railTurns(rows, rowKeyOf, isOwnerRow, writing, items);
+		return outline ? withOutline(turns, outline, windowStart) : turns;
+	}, [railMay, rows, items, writing, outline, windowStart]);
 	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
 	const railFits =
-		questions.length - (questions[0]?.message ? 0 : 1) >= RAIL_MIN_TURNS;
+		questions.length - (isQuestion(questions[0]) ? 0 : 1) >= RAIL_MIN_TURNS;
 	const [railLong, setRailLong] = useState(false);
 	useLayoutEffect(() => {
 		const view = virtualizer.scrollRect?.height;
@@ -2030,6 +2083,80 @@ export const Transcript = memo(function Transcript({
 			setRailLong(true);
 	});
 	const railOn = railFits && railLong;
+	// 「上次看到这里」：离开（换线程、切走窗口）时看到哪一条；回来后底下多出超过一屏才标，翻过它或又发了消息就撤
+	const lastSeq = items.findLast((x) => x.kind === "message")?.seq ?? 0;
+	const [seen, setSeen] = useState<number | null>(null);
+	const seenOffset = useCallback(
+		(seq: number): number | null => {
+			const row = rowsRef.current.findIndex((r) => "seq" in r && r.seq > seq);
+			return virtualizer.measurementsCache[row]?.start ?? null;
+		},
+		[virtualizer],
+	);
+	useEffect(() => {
+		if (readOnly) return;
+		let settled = false;
+		const leave = () => {
+			if (!settled) return;
+			const view = virtualizer.scrollRect?.height ?? 0;
+			const at = virtualizer.getVirtualItemForOffset(
+				lastTop.current + view - insetRef.current,
+			);
+			const list = rowsRef.current;
+			for (
+				let i = stick.current ? list.length - 1 : (at?.index ?? -1);
+				i >= 0;
+				i--
+			) {
+				const row = list[i];
+				if (!row || !("seq" in row)) continue;
+				leftAt.set(threadId, Math.max(row.seq, leftAt.get(threadId) ?? 0));
+				return;
+			}
+		};
+		const arrive = () => {
+			settled = true;
+			const seq = leftAt.get(threadId);
+			const view = virtualizer.scrollRect?.height;
+			const start = seq === undefined || !view ? null : seenOffset(seq);
+			setSeen(
+				seq !== undefined &&
+					start !== null &&
+					view &&
+					virtualizer.getTotalSize() - insetRef.current - start > view
+					? seq
+					: null,
+			);
+		};
+		const onVisible = () => (document.hidden ? leave() : arrive());
+		// 打开线程时补发的条目稍后才到：到齐、测过高再看
+		const timer = setTimeout(arrive, SEEN_SETTLE_MS);
+		document.addEventListener("visibilitychange", onVisible);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", onVisible);
+			leave();
+		};
+	}, [threadId, readOnly, virtualizer, seenOffset]);
+	const seenRow = useMemo(
+		() =>
+			seen === null ? -1 : rows.findIndex((r) => "seq" in r && r.seq > seen),
+		[rows, seen],
+	);
+	passSeen.current = () => {
+		if (seen === null) return;
+		const start = virtualizer.measurementsCache[seenRow]?.start;
+		if (start !== undefined && lastTop.current + insetTop <= start)
+			setSeen(null);
+	};
+	const lastAsk = questions.at(-1)?.key;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人又发了一条就撤掉标记
+	useEffect(() => setSeen(null), [lastAsk]);
+	const waiting = (indexState ?? ownState) === "awaiting_input";
+	const railMarkSource = useMemo(
+		() => ({ waiting, seen, hits: findHits ?? null, lastSeq }),
+		[waiting, seen, findHits, lastSeq],
+	);
 	/** 跳转前停在哪里：起点行与它离视口顶边多远 */
 	const [back, setBack] = useState<{ key: string; top: number } | null>(null);
 	useEffect(() => {
@@ -2083,10 +2210,44 @@ export const Transcript = memo(function Transcript({
 		},
 		[keepFoldAnchor, jumpToEnd, cancelJump],
 	);
+	// 跳到还没加载的提问：画面停在原处，一页页翻到了再过去；途中主人自己滚了就算了
+	const [seek, setSeek] = useState<{ turn: RailTurn; failed?: true } | null>(
+		null,
+	);
+	const seeking = useRef(false);
+	seeking.current = seek !== null;
+	cancelSeek.current = () => {
+		if (seeking.current) setSeek(null);
+	};
+	useEffect(() => {
+		if (!seek || seek.failed) return;
+		if (rewinding) setSeek(null);
+		else if (seek.turn.seq > windowStart) {
+			setSeek(null);
+			holdRow(seek.turn.key, RAIL_LEAD, "question");
+		} else if (earlierFailed) setSeek({ ...seek, failed: true });
+		else if (!loadingEarlier) loadEarlier();
+	}, [
+		seek,
+		rewinding,
+		windowStart,
+		earlierFailed,
+		loadingEarlier,
+		loadEarlier,
+		holdRow,
+	]);
+	const seekTo = useCallback((turn: RailTurn) => {
+		// 点之前那一下滚动的余程不算「途中又滚了」
+		intentUntil.current = 0;
+		forwardUntil.current = 0;
+		setFailedAt(undefined);
+		setSeek({ turn });
+	}, []);
 	const jumpToQuestion = useCallback(
 		(turn: RailTurn, keyboard: boolean) => {
 			const el = scrollRef.current;
 			if (!el) return;
+			cancelPendingReveal();
 			const at = el.scrollTop;
 			const top = virtualizer.getVirtualItemForOffset(at + insetTop);
 			const row = top && rowsRef.current[top.index];
@@ -2095,15 +2256,22 @@ export const Transcript = memo(function Transcript({
 					? null
 					: { key: rowKeyOf(row), top: top.start - at },
 			);
+			if (turn.row < 0) {
+				seekTo(turn);
+				return;
+			}
+			setSeek(null);
 			holdRow(turn.key, RAIL_LEAD, "question");
 		},
-		[holdRow, insetTop, virtualizer],
+		[holdRow, insetTop, virtualizer, seekTo],
 	);
 	const dragTo = useCallback(
 		(top: number) => {
 			const el = scrollRef.current;
 			if (!el) return;
 			cancelJump();
+			cancelSeek.current();
+			cancelPendingReveal();
 			cancelAnimationFrame(glide.current);
 			glide.current = 0;
 			foldAnchor.current = null;
@@ -2146,6 +2314,7 @@ export const Transcript = memo(function Transcript({
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
+				cancelSeek.current();
 				const state = getThreadStore(threadId).getState();
 				const list = itemsRef.current;
 				const hit = findRevealHit(list, state.entries, target);
@@ -2187,6 +2356,7 @@ export const Transcript = memo(function Transcript({
 						prev.has(segment.key) ? prev : new Set(prev).add(segment.key),
 					);
 				cancelJump();
+				cancelSeek.current();
 				stick.current = false;
 				foldAnchor.current = null;
 				setAtBottom(false);
@@ -2672,13 +2842,17 @@ export const Transcript = memo(function Transcript({
 						scrollRef={scrollRef}
 						virtualizer={virtualizer}
 						turns={questions}
-						partial={hasEarlier}
+						partial={hasEarlier && !outline}
+						marks={railMarkSource}
 						insetTop={insetTop}
 						insetBottom={insetBottom}
 						onJump={jumpToQuestion}
 						onDrag={dragTo}
 						onDragEnd={dragEnd}
-						onEnd={() => jumpToEnd("snap")}
+						onEnd={() => {
+							cancelPendingReveal();
+							jumpToEnd("snap");
+						}}
 						handle={rail}
 					/>
 				)}
@@ -2691,7 +2865,30 @@ export const Transcript = memo(function Transcript({
 						onDismiss={selection.dismiss}
 					/>
 				)}
-				{back && railOn && !quoteBar && (
+				{seek && railOn && !quoteBar && (
+					<div
+						role="status"
+						data-testid="rail-seek"
+						className="glass pop-in absolute left-1/2 z-20 ml-6 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-muted text-xs"
+						style={{ bottom: trayTop + 8 }}
+					>
+						{seek.failed ? (
+							<button
+								type="button"
+								className="hover:text-fg"
+								onClick={() => seekTo(seek.turn)}
+							>
+								{t("transcript.rail.seekFailed")}
+							</button>
+						) : (
+							<>
+								<Spinner size={11} />
+								{t("transcript.rail.seeking")}
+							</>
+						)}
+					</div>
+				)}
+				{back && !seek && railOn && !quoteBar && (
 					<button
 						type="button"
 						data-testid="rail-back"
