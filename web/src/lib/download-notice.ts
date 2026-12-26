@@ -5,7 +5,8 @@
  * - 桌面壳没有浏览器自带的下载列表：壳经 `oryn:host` 推 `{type: "download", id, state, …}`，`started`（带 `name`、`url`）
  *   之后提示一直留着，`progress`（约每 0.5 秒，带 `received`、`total`）更新百分比与速度，直到 `done` 或 `failed`。
  *   旧壳不发这些事件，只有点击时的提示。
- * `blob:` / `data:` 的内容已在页面里，点了就存好，不提示（壳只在失败时推）。iOS 壳没有下载处理器，也不提示。
+ * - iOS 壳（bridge ≥ 23）下完弹系统分享面板，选完去处才是 `done`；关掉面板是 `dismissed`，收起提示。更旧的 iOS 壳下不了，不提示。
+ * `blob:` / `data:` 的内容已在页面里，点了就存好，不提示（壳只在失败时推）。
  */
 import i18n from "../i18n";
 import { dismissToast, showToast, toastsStore } from "../state/toasts";
@@ -48,10 +49,16 @@ async function askTotal(url: string): Promise<number> {
 	}
 }
 
+/** iOS 壳从这个版本起能下载。 */
+const IOS_DOWNLOAD_BRIDGE = 23;
+
 /** 装上点击与壳事件的监听；返回卸载函数。 */
 export function installDownloadNotice(win: Window): () => void {
 	const shell = win.__ORYN_HOST__;
-	const ios = shell?.kind === "tauri" && shell.platform === "ios";
+	const canDownload =
+		shell?.kind !== "tauri" ||
+		shell.platform !== "ios" ||
+		shell.bridge >= IOS_DOWNLOAD_BRIDGE;
 	const active = new Map<number, Download>();
 
 	const onClick = (ev: MouseEvent) => {
@@ -155,9 +162,10 @@ export function installDownloadNotice(win: Window): () => void {
 				text: i18n.t("toasts.downloadFailed", { name }),
 				tone: "err",
 			});
+		else if (d.state === "dismissed") dismissToast(id);
 	};
 
-	if (!ios) win.addEventListener("click", onClick, true);
+	if (canDownload) win.addEventListener("click", onClick, true);
 	win.addEventListener(HOST_EVENT, onHost);
 	return () => {
 		win.removeEventListener("click", onClick, true);

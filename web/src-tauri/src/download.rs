@@ -1,4 +1,6 @@
-//! 下载处理：落到系统下载目录、文件名净化与去重；开始、进度、完成、失败推给发起的页面，完成与失败另发系统通知。
+//! 下载处理：文件名净化与去重；开始、进度、完成、失败推给发起的页面。
+//! 桌面落到系统下载目录，完成与失败另发系统通知；iOS 没有这样的目录，先落到 `<app_cache_dir>/downloads/`，
+//! 下完弹系统分享面板由用户选去处，面板关掉就删。
 
 use std::path::{Path, PathBuf};
 
@@ -109,7 +111,7 @@ struct Item {
     url: url::Url,
     path: PathBuf,
     received: u64,
-    /// 总字节数；`Some(0)` = 服务器没给，`None` = 引擎不告诉我们（macOS），由页面自己去问。
+    /// 总字节数；`Some(0)` = 服务器没给，`None` = 引擎不告诉我们（macOS、iOS），由页面自己去问。
     total: Option<u64>,
 }
 
@@ -136,7 +138,7 @@ impl InFlight {
             url,
             path,
             received: 0,
-            total: (!cfg!(target_os = "macos")).then_some(0),
+            total: (!cfg!(target_vendor = "apple")).then_some(0),
         });
         Some(self.seq)
     }
@@ -156,7 +158,7 @@ impl InFlight {
     }
 
     /// 引擎报来的进度；已结束的编号不理。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(target_vendor = "apple", allow(dead_code))]
     fn record(&mut self, id: u64, received: u64, total: u64) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.received = received;
@@ -165,6 +167,8 @@ impl InFlight {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub use wiring::ios_dir;
 pub use wiring::Downloads;
 
 mod wiring {
@@ -173,10 +177,53 @@ mod wiring {
     use std::time::Duration;
 
     use serde_json::json;
-    use tauri::webview::{DownloadEvent, PlatformWebview};
-    use tauri::{AppHandle, Manager, Webview, WebviewWindow};
+    use tauri::webview::DownloadEvent;
+    #[cfg(desktop)]
+    use tauri::{webview::PlatformWebview, WebviewWindow};
+    use tauri::{AppHandle, Manager, Webview};
 
-    use crate::{eventlog, host, i18n, notify, webview::event_script};
+    use crate::{eventlog, host, webview::event_script};
+    #[cfg(desktop)]
+    use crate::{i18n, notify};
+
+    /// iOS 上放下载文件的目录（应用缓存目录里）；App 启动时清掉上次留下的。
+    #[cfg(target_os = "ios")]
+    pub fn ios_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
+        Ok(app.path().app_cache_dir()?.join("downloads"))
+    }
+
+    /// iOS 下完之后：弹系统分享面板（存到「文件」、存进相册、发给别的 App），用户选完或关掉再告诉页面，并删掉缓存里的文件。
+    #[cfg(target_os = "ios")]
+    async fn hand_over(
+        app: AppHandle,
+        webview: Webview,
+        id: u64,
+        name: String,
+        url: url::Url,
+        path: PathBuf,
+    ) {
+        use tauri_plugin_oryn_mobile::{ShareSheetArgs, ShareSheetFile};
+        // 几份接连下完时一份一份来：上一个面板还在弹出时再弹，系统会直接丢掉后一个
+        static SHEET: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+        let _turn = SHEET.lock().await;
+        let args = ShareSheetArgs {
+            files: vec![ShareSheetFile {
+                path: path.to_string_lossy().into_owned(),
+                name: name.clone(),
+                mime: "application/octet-stream".into(),
+            }],
+            ..Default::default()
+        };
+        let result = host::share_native(&app, args).await;
+        eventlog::log("download.share", json!({"name": name, "result": result}));
+        let state = match result {
+            Some("shared") => "done",
+            Some(_) => "dismissed",
+            None => "failed",
+        };
+        report(&webview, id, state, &name, &url);
+        let _ = std::fs::remove_file(&path);
+    }
 
     /// 把下载状态推给发起下载的页面。`blob:` / `data:` 的内容已在页面里、一瞬间就存好，只报失败，
     /// 也不带地址（`data:` 地址就是整份内容）。
@@ -206,7 +253,8 @@ mod wiring {
             self.0.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
-        /// 听引擎的已收字节（wry 的下载回调不给）。
+        /// 听引擎的已收字节（wry 的下载回调不给）。iOS 与 macOS 一样看文件大小，不用听。
+        #[cfg(desktop)]
         pub fn watch(&self, window: &WebviewWindow) {
             let downloads = self.clone();
             let _ = window.with_webview(move |wv| downloads.hook(wv));
@@ -346,7 +394,7 @@ mod wiring {
                     .items
                     .iter_mut()
                     .map(|item| {
-                        #[cfg(target_os = "macos")]
+                        #[cfg(target_vendor = "apple")]
                         if let Ok(meta) = std::fs::metadata(&item.path) {
                             item.received = meta.len();
                         }
@@ -376,7 +424,13 @@ mod wiring {
                 match event {
                     DownloadEvent::Requested { url, destination } => {
                         let name = super::sanitize(&super::suggested_name(destination, &url));
-                        if let Ok(dir) = app.path().download_dir() {
+                        #[cfg(target_os = "ios")]
+                        let dir = ios_dir(&app).inspect(|dir| {
+                            let _ = std::fs::create_dir_all(dir);
+                        });
+                        #[cfg(desktop)]
+                        let dir = app.path().download_dir();
+                        if let Ok(dir) = dir {
                             *destination = super::unique_path(&dir, &name, |p| p.exists());
                         }
                         let name = super::suggested_name(destination, &url);
@@ -400,13 +454,6 @@ mod wiring {
                         let path: Option<PathBuf> = path.or(saved);
                         let name =
                             super::suggested_name(path.as_deref().unwrap_or(Path::new("")), &url);
-                        report(
-                            &webview,
-                            id,
-                            if success { "done" } else { "failed" },
-                            &name,
-                            &url,
-                        );
                         eventlog::log(
                             "download",
                             json!({
@@ -415,6 +462,33 @@ mod wiring {
                                 "ok": success,
                             }),
                         );
+                        #[cfg(target_os = "ios")]
+                        match path {
+                            Some(path) if success => {
+                                tauri::async_runtime::spawn(hand_over(
+                                    app.clone(),
+                                    webview,
+                                    id,
+                                    name,
+                                    url,
+                                    path,
+                                ));
+                                return true;
+                            }
+                            // 没下完的残件
+                            Some(path) => {
+                                let _ = std::fs::remove_file(path);
+                            }
+                            None => {}
+                        }
+                        report(
+                            &webview,
+                            id,
+                            if success { "done" } else { "failed" },
+                            &name,
+                            &url,
+                        );
+                        #[cfg(desktop)]
                         if let Some(d) = host::desktop(&app) {
                             let (title, body) = if success {
                                 let body = path.map(|p| p.display().to_string());

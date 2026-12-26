@@ -56,10 +56,23 @@ describe("点击下载", () => {
 		expect(toasts()).toEqual([]);
 	});
 
-	it("iOS 壳下不了这类链接，不谎报", () => {
-		window.__ORYN_HOST__ = { kind: "tauri", platform: "ios", bridge: 19 };
+	it("旧 iOS 壳下不了这类链接，不谎报；bridge 23 起照常提示", () => {
+		window.__ORYN_HOST__ = { kind: "tauri", platform: "ios", bridge: 22 };
 		off = installDownloadNotice(window);
 		click(URL_PATH, "big.zip");
+		expect(toasts()).toEqual([]);
+		off();
+		window.__ORYN_HOST__ = { kind: "tauri", platform: "ios", bridge: 23 };
+		off = installDownloadNotice(window);
+		click(URL_PATH, "big.zip");
+		expect(toasts()).toHaveLength(1);
+	});
+
+	it("iOS 下完后关掉分享面板：收起提示，不说已下载", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		expect(toasts()).toHaveLength(1);
+		shell({ id: 1, state: "dismissed", name: "big.zip" });
 		expect(toasts()).toEqual([]);
 	});
 });
