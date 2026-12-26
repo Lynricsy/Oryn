@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import type { BubbleRow } from "./bubble-rows";
 import {
+	dragOffset,
 	LIVE_WEIGHT,
 	layoutRail,
 	offsetOf,
@@ -9,6 +10,7 @@ import {
 	posOf,
 	railTurns,
 	railY,
+	thumbTop,
 } from "./turn-rail";
 
 const row = (key: string, role: string, text: string) =>
@@ -75,5 +77,36 @@ it("滚动位置换到滚动条上再换回来是同一处", () => {
 	for (const offset of [64, 299, 2500, 5050, 7900]) {
 		const y = railY(layout, posOf(starts, 8000, offset));
 		expect(offsetOf(starts, 8000, posAt(layout, y))).toBeCloseTo(offset, 3);
+	}
+});
+
+it("各段疏密悬殊时，滚得越靠下滑块越靠下；拖到哪里就是滑块在那里的滚动位置", () => {
+	const layout = layoutRail([1000, 1000, 1000, 1000], 600);
+	const starts = [0, 2000, 2200, 2400];
+	const view = (top: number) => ({
+		layout,
+		starts,
+		end: 2600,
+		top,
+		max: 2100,
+		from: top,
+		to: top + 500,
+	});
+	let last = -1;
+	for (let top = 0; top <= 2100; top += 7) {
+		const y = thumbTop(view(top), 60);
+		expect(y).toBeGreaterThanOrEqual(last - 1e-6);
+		last = y;
+	}
+	expect(thumbTop(view(0), 60)).toBe(0);
+	expect(thumbTop(view(2100), 60)).toBeCloseTo(540);
+	// 换算不看当前停在哪里：从底部往上拖，每一步都只往上走
+	let from = 2100;
+	for (let y = 539; y > 0; y -= 1) {
+		const to = dragOffset(view(from), { y, size: 60 });
+		expect(to).toBeLessThanOrEqual(from + 1e-6);
+		// 段与段之间有 2px 空隙，落在空隙里时滑块贴着前一段的末尾
+		expect(Math.abs(thumbTop(view(to), 60) - y)).toBeLessThan(2.1);
+		from = to;
 	}
 });

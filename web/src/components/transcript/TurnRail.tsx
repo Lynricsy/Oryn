@@ -27,14 +27,15 @@ import { splitAttBlocks } from "../../lib/user-tokens";
 import type { JsonRecord } from "../../state/message-builder";
 import { textOfContent } from "./MessageView";
 import {
+	dragOffset,
 	layoutRail,
-	offsetOf,
 	posAt,
 	posOf,
 	RAIL_LEAD,
 	type RailLayout,
 	type RailTurn,
 	railY,
+	thumbTop,
 } from "./turn-rail";
 
 /** 滚动条占的宽度：悬停与按下都算这么宽 */
@@ -45,6 +46,8 @@ const FOOT = 10;
 const CARD_W = 288;
 /** 合并的一段里最多列几问 */
 const CARD_ROWS = 5;
+/** 这些之后画面可能被别处带走 */
+const TAKEOVER = ["wheel", "pointerdown", "keydown"] as const;
 
 let barWidth: number | undefined;
 /** 本机普通滚动条占的宽度（悬浮式的为 0）。 */
@@ -98,7 +101,8 @@ export function TurnRail({
 	onJump: (turn: RailTurn, keyboard: boolean) => void;
 	/** 拖到这个滚动位置 */
 	onDrag: (scrollTop: number) => void;
-	onDragEnd: () => void;
+	/** 松手；`movedUp` 往上拖过（中断的拖动不算） */
+	onDragEnd: (movedUp: boolean) => void;
 	/** 回到最新并跟随 */
 	onEnd: () => void;
 	handle: RefObject<RailHandle | null>;
@@ -132,7 +136,15 @@ export function TurnRail({
 	};
 	const live = useRef(latest);
 	live.current = latest;
-	const drag = useRef<{ grab: number; size: number; y: number } | null>(null);
+	const drag = useRef<{
+		grab: number;
+		size: number;
+		y: number;
+		from: number;
+	} | null>(null);
+	/** 键盘上次走到的那一问：最后几问挤在一屏里时，按视口位置认不出走到了哪 */
+	const picked = useRef<string | null>(null);
+	const spoken = useRef("");
 	const frame = useRef(0);
 	const thumb = useRef({ top: 0, size: 0 });
 
@@ -150,29 +162,41 @@ export function TurnRail({
 			max: Math.max(1, el.scrollHeight - el.clientHeight),
 			from: el.scrollTop + insetTop,
 			to: el.scrollTop + el.clientHeight - insetBottom,
+			top: el.scrollTop,
 		};
 	}, [scrollRef, virtualizer]);
 
+	const current = useCallback(
+		(g: { starts: number[]; end: number; from: number }) => {
+			const i =
+				picked.current === null
+					? -1
+					: live.current.turns.findIndex((x) => x.key === picked.current);
+			return i >= 0 ? i : posOf(g.starts, g.end, g.from + RAIL_LEAD + 1).turn;
+		},
+		[],
+	);
 	const paintNow = useCallback(() => {
 		const bar = thumbRef.current;
 		const g = geometry();
 		if (!bar || !g) return;
-		const now = posOf(g.starts, g.end, g.from + RAIL_LEAD + 1);
 		const from = railY(g.layout, posOf(g.starts, g.end, g.from));
 		const to = railY(g.layout, posOf(g.starts, g.end, g.to));
-		let size = Math.max(THUMB_MIN, to - from);
-		// 保底长度多出来的部分按滚动进度分给上下两头，两端都能贴边
-		let top = from - (size - (to - from)) * (g.el.scrollTop / g.max);
+		let size = Math.min(g.layout.height, Math.max(THUMB_MIN, to - from));
+		let top = thumbTop(g, size);
 		if (drag.current) ({ size, y: top } = drag.current);
-		top = Math.min(Math.max(0, top), g.layout.height - size);
 		thumb.current = { top, size };
 		bar.style.height = `${size}px`;
 		bar.style.transform = `translateY(${top}px)`;
 		const rail = railRef.current;
-		if (!rail || rail.ariaValueNow === String(now.turn + 1)) return;
-		rail.ariaValueNow = String(now.turn + 1);
-		rail.setAttribute("aria-valuetext", describe.current(now.turn));
-	}, [geometry]);
+		if (!rail) return;
+		const now = current(g);
+		const say = describe.current(now);
+		if (spoken.current === `${now} ${say}`) return;
+		spoken.current = `${now} ${say}`;
+		rail.setAttribute("aria-valuenow", String(now + 1));
+		rail.setAttribute("aria-valuetext", say);
+	}, [geometry, current]);
 	const paint = useCallback(() => {
 		if (frame.current) return;
 		frame.current = requestAnimationFrame(() => {
@@ -210,6 +234,12 @@ export function TurnRail({
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, [scrollRef, insetTop]);
+	// 来了新的提问：不再停在键盘走到的那一问
+	const lastKey = turns.at(-1)?.key;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只看最后一问有没有换
+	useLayoutEffect(() => {
+		picked.current = null;
+	}, [lastKey]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 段重排、转录增减之后重画滑块
 	useLayoutEffect(paint, [paint, layout, turns, insetBottom]);
 
@@ -235,7 +265,8 @@ export function TurnRail({
 		/** 指针在滚动条里时的纵向位置；不在里面为 null */
 		const within = (e: PointerEvent | globalThis.MouseEvent) => {
 			const { layout, insetTop } = live.current;
-			if (!layout) return null;
+			// 选字后的「引用回复」会伸到这里：按钮归按钮
+			if (!layout || (e.target as Element).closest?.("button, a")) return null;
 			const box = el.getBoundingClientRect();
 			const y = e.clientY - box.top - insetTop;
 			return e.clientX >= box.right - ZONE &&
@@ -268,16 +299,8 @@ export function TurnRail({
 					Math.max(0, y - live.current.insetTop - held.grab),
 					reach,
 				);
-				// 滑块的保底长度见 paintNow：这里反过来，把它的上边换回内容位置
-				const span = railSpan(g);
-				const at = held.y + (held.size - span) * (held.y / Math.max(1, reach));
 				live.current.onDrag(
-					held.y <= 0
-						? 0
-						: held.y >= reach
-							? g.max
-							: offsetOf(g.starts, g.end, posAt(g.layout, at)) -
-								live.current.insetTop,
+					held.y <= 0 ? 0 : held.y >= reach ? g.max : dragOffset(g, held),
 				);
 				paintNow();
 				const now = posOf(
@@ -297,6 +320,7 @@ export function TurnRail({
 			show(y);
 		};
 		/** 滚动条上的按下不落到底下的行：不选字、不移走焦点 */
+		let claimed = false;
 		const claim = (e: Event) => {
 			e.preventDefault();
 			e.stopImmediatePropagation();
@@ -305,11 +329,12 @@ export function TurnRail({
 			if (e.pointerType === "touch" || e.button !== 0) return;
 			const y = within(e);
 			const { layout, turns, onJump } = live.current;
+			claimed = y !== null;
 			if (y === null || !layout) return;
 			claim(e);
 			const { top, size } = thumb.current;
 			if (y >= top && y <= top + size) {
-				drag.current = { grab: y - top, size, y: top };
+				drag.current = { grab: y - top, size, y: top, from: top };
 				dragging.current = true;
 				el.setPointerCapture?.(e.pointerId);
 				setGrabbed(true);
@@ -319,18 +344,26 @@ export function TurnRail({
 			if (turn) onJump(turn, false);
 		};
 		const onMouse = (e: globalThis.MouseEvent) => {
-			if (e.button === 0 && within(e) !== null) claim(e);
+			if (e.button === 0 && claimed) claim(e);
 		};
 		const onUp = (e: PointerEvent) => {
-			if (!drag.current) return;
+			const held = drag.current;
+			if (!held) return;
 			drag.current = null;
 			dragging.current = false;
 			setGrabbed(false);
-			live.current.onDragEnd();
+			live.current.onDragEnd(e.type === "pointerup" && held.y < held.from);
 			paint();
 			if (within(e) === null) leave();
 		};
+		/** 主人自己滚了：键盘接着从看到的地方走 */
+		const release = (e: Event) => {
+			if (e.target !== railRef.current) picked.current = null;
+		};
 		const capture = { capture: true };
+		const observe = { capture: true, passive: true };
+		for (const type of TAKEOVER)
+			window.addEventListener(type, release, observe);
 		el.addEventListener("pointermove", onMove);
 		el.addEventListener("pointerleave", leave);
 		el.addEventListener("pointerdown", onDown, capture);
@@ -339,6 +372,8 @@ export function TurnRail({
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
 		return () => {
+			for (const type of TAKEOVER)
+				window.removeEventListener(type, release, observe);
 			el.removeEventListener("pointermove", onMove);
 			el.removeEventListener("pointerleave", leave);
 			el.removeEventListener("pointerdown", onDown, capture);
@@ -353,7 +388,7 @@ export function TurnRail({
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		const g = geometry();
 		if (!g) return;
-		const now = posOf(g.starts, g.end, g.from + RAIL_LEAD + 1).turn;
+		const now = current(g);
 		const to = {
 			ArrowUp: now - 1,
 			ArrowLeft: now - 1,
@@ -366,11 +401,14 @@ export function TurnRail({
 		if (to === undefined && e.key !== "End") return;
 		e.preventDefault();
 		if (to === undefined) {
+			picked.current = turns.at(-1)?.key ?? null;
 			onEnd();
 			return;
 		}
 		const turn = turns[Math.min(Math.max(0, to), turns.length - 1)];
-		if (turn) onJump(turn, true);
+		if (!turn) return;
+		picked.current = turn.key;
+		onJump(turn, true);
 	};
 
 	const seg =
@@ -419,20 +457,6 @@ export function TurnRail({
 				/>
 			)}
 		</>
-	);
-}
-
-/** 现在这一屏在滚动条上本来有多长（不算保底）。 */
-function railSpan(g: {
-	layout: RailLayout;
-	starts: readonly number[];
-	end: number;
-	from: number;
-	to: number;
-}): number {
-	return (
-		railY(g.layout, posOf(g.starts, g.end, g.to)) -
-		railY(g.layout, posOf(g.starts, g.end, g.from))
 	);
 }
 

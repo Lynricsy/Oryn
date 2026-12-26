@@ -217,3 +217,39 @@ export function offsetOf(
 	const start = starts[pos.turn] as number;
 	return start + ((starts[pos.turn + 1] ?? end) - start) * pos.part;
 }
+
+export interface RailView {
+	layout: RailLayout;
+	starts: readonly number[];
+	end: number;
+	/** 滚动位置与它的上限 */
+	top: number;
+	max: number;
+	/** 露在页头与输入坞之间的那一截内容 */
+	from: number;
+	to: number;
+}
+
+/**
+ * 滑块的上边。以一个从视口顶边匀速移到底边的焦点定位（滚到顶时看顶边，滚到底时看底边），两端都能贴边，
+ * 而且滚动位置越大滑块一定越靠下：各段的疏密差得再多，拖动时也不会往回跳。
+ */
+export function thumbTop(v: RailView, size: number): number {
+	const { height } = v.layout;
+	const focus = v.from + (v.to - v.from) * Math.min(1, v.top / v.max);
+	const y = railY(v.layout, posOf(v.starts, v.end, focus));
+	return y * (1 - size / height);
+}
+
+/** `thumbTop` 反过来：滑块上边拖到 `y` 时的滚动位置。 */
+export function dragOffset(
+	v: RailView,
+	held: { y: number; size: number },
+): number {
+	const { height } = v.layout;
+	const at = (held.y * height) / Math.max(1, height - held.size);
+	const focus = offsetOf(v.starts, v.end, posAt(v.layout, at));
+	// focus = 滚动位置 + 顶边到内容的距离 + 视口高 × 滚动位置 / 上限
+	const top = (focus - (v.from - v.top)) / (1 + (v.to - v.from) / v.max);
+	return Math.min(v.max, Math.max(0, top));
+}
