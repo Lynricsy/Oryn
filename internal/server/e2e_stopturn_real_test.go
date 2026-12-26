@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,8 @@ type holdLLM struct {
 	last  []byte         // 最近一次主会话请求的正文
 	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」。
 	calls map[string][]map[string]any
+	// say 是带着某个名字的请求的回答，没有时回「done」。
+	say map[string]string
 	// side 是正文带 SIDE-HOLD 的长旁路请求（没有工具：压缩上下文；起标题的只带开头几千字，不算）收到的次数；它们一直停着，直到 Core 取消。
 	side int
 }
@@ -120,7 +123,10 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	chunk(map[string]any{"content": "done"}, "stop")
+	l.mu.Lock()
+	say := cmp.Or(l.say[name], "done")
+	l.mu.Unlock()
+	chunk(map[string]any{"content": say}, "stop")
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
