@@ -9915,7 +9915,15 @@
 			"success": "检查通过",
 			"fetching": "正在取 GitHub 状态",
 			"stale": "没取到最新状态",
-			"staleHint": "GitHub 暂时问不到，PR 和检查是之前收到的"
+			"issue": {
+				"not_connected": "没连 GitHub 账号",
+				"rate_limited": "GitHub 限流了",
+				"timeout": "GitHub 答得太慢",
+				"unreachable": "连不上 GitHub"
+			},
+			"receivedAt": "现在显示的是 {{time}} 收到的",
+			"retry": "点一下重试",
+			"connect": "点一下去连接"
 		}
 	},
 	"projectsOverview": {

@@ -13,13 +13,14 @@ import {
 	type RepoPull,
 	useRepoBranches,
 	useRepoCommits,
+	useRetryRepoBranches,
 } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Badge } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { Segmented } from "../../../components/ui/Segmented";
-import { formatRelative } from "../../../lib/format";
+import { formatDateTime, formatRelative } from "../../../lib/format";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
 import {
 	CommitLead,
@@ -560,6 +561,54 @@ function Overview({
 
 const rank = (b: RepoBranch): number => (b.pull ? pullRank(b.pull) : 0);
 
+/** PR 与检查不是最新的：悬停写原因与是什么时候收到的，点一下重试；没连 GitHub 账号时去设置里连。 */
+function StaleBadge({
+	projectId,
+	issue,
+}: {
+	projectId: string;
+	issue: NonNullable<RepoBranchList["pullsIssue"]>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const retry = useRetryRepoBranches(projectId);
+	const connect = issue.reason === "not_connected";
+	const hint = [
+		t(`projectRepo.pull.issue.${issue.reason}`),
+		issue.at !== undefined &&
+			t("projectRepo.pull.receivedAt", { time: formatDateTime(issue.at) }),
+		t(connect ? "projectRepo.pull.connect" : "projectRepo.pull.retry"),
+	]
+		.filter(Boolean)
+		.join("\n");
+	const badge = (
+		<Badge tone="warn" icon={retry.isPending ? "circleHalf" : "alert"}>
+			{t(
+				retry.isPending
+					? "projectRepo.pull.fetching"
+					: "projectRepo.pull.stale",
+			)}
+		</Badge>
+	);
+	const cls =
+		"inline-flex min-h-8 items-center rounded-md pointer-coarse:min-h-10 hover:opacity-80";
+	return connect ? (
+		<Link to="/settings/git" title={hint} className={cls}>
+			{badge}
+		</Link>
+	) : (
+		<button
+			type="button"
+			title={hint}
+			aria-label={hint}
+			disabled={retry.isPending}
+			onClick={() => retry.mutate()}
+			className={cls}
+		>
+			{badge}
+		</button>
+	);
+}
+
 function Branches({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const q = useRepoBranches(project.id);
@@ -588,14 +637,8 @@ function Branches({ project }: { project: Project }): ReactNode {
 				{q.data?.pulls === "pending" && (
 					<Badge icon="circleHalf">{t("projectRepo.pull.fetching")}</Badge>
 				)}
-				{q.data?.pulls === "stored" && (
-					<Badge
-						tone="warn"
-						icon="alert"
-						title={t("projectRepo.pull.staleHint")}
-					>
-						{t("projectRepo.pull.stale")}
-					</Badge>
+				{q.data?.pullsIssue && (
+					<StaleBadge projectId={project.id} issue={q.data.pullsIssue} />
 				)}
 				{list.length > FIND_FROM && (
 					<RepoFind

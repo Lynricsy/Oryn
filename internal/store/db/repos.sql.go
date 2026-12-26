@@ -322,19 +322,20 @@ func (q *Queries) ListRepoPullThreads(ctx context.Context, repoID int64) ([]List
 }
 
 const listRepoPulls = `-- name: ListRepoPulls :many
-SELECT number, title, state, draft, html_url, checks, head_ref FROM github_pulls
+SELECT number, title, state, draft, html_url, checks, head_ref, updated_at FROM github_pulls
 WHERE repo_id = ?1 AND same_repo = 1
 ORDER BY number
 `
 
 type ListRepoPullsRow struct {
-	Number  int64   `json:"number"`
-	Title   string  `json:"title"`
-	State   string  `json:"state"`
-	Draft   bool    `json:"draft"`
-	HtmlUrl string  `json:"htmlUrl"`
-	Checks  *string `json:"checks"`
-	HeadRef string  `json:"headRef"`
+	Number    int64   `json:"number"`
+	Title     string  `json:"title"`
+	State     string  `json:"state"`
+	Draft     bool    `json:"draft"`
+	HtmlUrl   string  `json:"htmlUrl"`
+	Checks    *string `json:"checks"`
+	HeadRef   string  `json:"headRef"`
+	UpdatedAt int64   `json:"updatedAt"`
 }
 
 // Threads linked to pull requests of a repository, earliest link first.
@@ -355,6 +356,7 @@ func (q *Queries) ListRepoPulls(ctx context.Context, repoID int64) ([]ListRepoPu
 			&i.HtmlUrl,
 			&i.Checks,
 			&i.HeadRef,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

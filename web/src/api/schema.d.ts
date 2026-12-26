@@ -12679,9 +12679,17 @@ export interface components {
             /** @description 基线分支的头提交 */
             baseCommit: string;
             pulls: components["schemas"]["ProjectRepoPullSource"];
+            pullsIssue?: components["schemas"]["ProjectRepoPullsIssue"];
             branches: components["schemas"]["ProjectRepoBranch"][];
             /** @description 分支超过 500 个，只列出最近的 */
             truncated: boolean;
+        };
+        /** @description `pulls: stored` 时为什么没取到最新的 */
+        ProjectRepoPullsIssue: {
+            /** @enum {string} */
+            reason: "not_connected" | "rate_limited" | "timeout" | "unreachable";
+            /** @description 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略 */
+            at?: components["schemas"]["TimestampMs"];
         };
         /**
          * @description `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
@@ -26478,7 +26486,10 @@ export interface operations {
     };
     listProjectRepoBranches: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 上次没问到 GitHub 时马上再问一次，不等 2 分钟 */
+                retry?: boolean;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectIdPath"];

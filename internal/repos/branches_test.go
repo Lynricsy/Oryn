@@ -15,13 +15,28 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
+type limitedErr struct{}
+
+func (limitedErr) Error() string     { return "rate limited" }
+func (limitedErr) RateLimited() bool { return true }
+
+func TestPullsReason(t *testing.T) {
+	for want, err := range map[apigen.ProjectRepoPullsIssueReason]error{
+		apigen.RepoPullsRateLimited: fmt.Errorf("x: %w", limitedErr{}),
+		apigen.RepoPullsTimeout:     fmt.Errorf("x: %w", context.DeadlineExceeded),
+		apigen.RepoPullsUnreachable: errors.New("connection refused"),
+	} {
+		assert.Equal(t, want, pullsReason(err))
+	}
+}
+
 func TestBranches(t *testing.T) {
 	var fail atomic.Bool
 	live := atomic.Pointer[map[string]apigen.ProjectRepoPull]{}
 	live.Store(&map[string]apigen.ProjectRepoPull{"work": {Number: 12, Title: "feat: 新的", State: apigen.RepoPullOpen, URL: "https://github.com/acme/widgets/pull/12"}})
 	e := newTestEnv(t, nil, nil, fakeGitHub{branches: func() (map[string]apigen.ProjectRepoPull, error) {
 		if fail.Load() {
-			return nil, errors.New("没有连接 GitHub 身份")
+			return nil, limitedErr{}
 		}
 		return *live.Load(), nil
 	}})
@@ -48,7 +63,7 @@ func TestBranches(t *testing.T) {
 
 	get := func() (apigen.ProjectRepoBranchList, map[string]apigen.ProjectRepoBranch) {
 		t.Helper()
-		out, err := e.svc.Branches(ctx, pid)
+		out, err := e.svc.Branches(ctx, pid, false)
 		require.NoError(t, err)
 		m := map[string]apigen.ProjectRepoBranch{}
 		for _, b := range out.Branches {
@@ -88,6 +103,16 @@ func TestBranches(t *testing.T) {
 	require.Eventually(t, func() bool { out, _ = get(); return out.Pulls == apigen.RepoPullStored }, 5*time.Second, 20*time.Millisecond)
 	_, by = get()
 	assert.Equal(t, apigen.RepoPullMerged, by["work"].Pull.State)
+	assert.Equal(t, apigen.RepoPullsRateLimited, out.PullsIssue.Reason)
+	assert.Less(t, *out.PullsIssue.At, e.clock.Now().UnixMilli(), "写的是查到这些状态的时刻，不是失败的时刻")
+
+	// 手动重试不等失败后的间隔
+	fail.Store(false)
+	out, err := e.svc.Branches(ctx, pid, true)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RepoPullLive, out.Pulls)
+	assert.Nil(t, out.PullsIssue)
+	fail.Store(true)
 
 	// 从没查到过时用库里存的，同一分支取编号最大的
 	e.svc.pullsMu.Lock()
@@ -98,6 +123,7 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, "feat: 存着的", by["work"].Pull.Title)
 	assert.Equal(t, apigen.RepoChecksSuccess, by["work"].Pull.Checks.State)
 	assert.Nil(t, by["work"].Pull.Checks.Passed)
+	assert.EqualValues(t, 1, *out.PullsIssue.At)
 }
 
 // GitHub 答得慢：先回库里的，不让页面干等；答完再通知。
@@ -110,13 +136,13 @@ func TestBranchesSlowGitHub(t *testing.T) {
 	historyRepo(t, e.fake.BarePath("acme/widgets"))
 	pid := e.project(t, "https://github.com/acme/widgets")
 	e.settle(t, pid)
-	out, err := e.svc.Branches(context.Background(), pid)
+	out, err := e.svc.Branches(context.Background(), pid, false)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.RepoPullPending, out.Pulls)
 	assert.NotEmpty(t, out.Branches)
 	close(answer)
 	require.Eventually(t, func() bool {
-		out, err := e.svc.Branches(context.Background(), pid)
+		out, err := e.svc.Branches(context.Background(), pid, false)
 		return err == nil && out.Pulls == apigen.RepoPullLive
 	}, 5*time.Second, 20*time.Millisecond)
 }

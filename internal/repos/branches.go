@@ -1,7 +1,9 @@
 package repos
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
 	"strconv"
@@ -25,8 +27,8 @@ const (
 )
 
 // Branches 列出分支与各自的状态：头提交（带线程与 role）、比基线分支多和少几个提交、最近的 PR 与它的检查。默认分支排第一，
-// 其余按头提交时间从新到旧。
-func (s *Service) Branches(ctx context.Context, projectID string) (apigen.ProjectRepoBranchList, error) {
+// 其余按头提交时间从新到旧。retry 为真时上次没问到 GitHub 的马上再问一次。
+func (s *Service) Branches(ctx context.Context, projectID string, retry bool) (apigen.ProjectRepoBranchList, error) {
 	ctx = browsing(ctx)
 	out := apigen.ProjectRepoBranchList{Branches: []apigen.ProjectRepoBranch{}}
 	r, err := s.openRead(ctx, projectID)
@@ -60,8 +62,8 @@ func (s *Service) Branches(ctx context.Context, projectID string) (apigen.Projec
 	for _, c := range parseLog(res.out) {
 		bySha[c.Sha] = c
 	}
-	pulls, source := s.branchPulls(ctx, r.prj)
-	out.Pulls = source
+	pulls, source, issue := s.branchPulls(ctx, r.prj, retry)
+	out.Pulls, out.PullsIssue = source, issue
 	commits := make([]apigen.ProjectRepoCommit, len(names))
 	for i, name := range names {
 		commits[i] = bySha[tips[i]]
@@ -165,28 +167,30 @@ func (s *Service) aheadBehind(ctx context.Context, dir, base string, tips []stri
 // pullsEntry 是一个项目各分支最近的 PR；failed 时 GitHub 没答上来（有更早查到的就仍带着），pending 时还没等到。
 type pullsEntry struct {
 	pulls           map[string]apigen.ProjectRepoPull
-	at              time.Time
+	at              time.Time // 这次问的时刻
+	got             time.Time // pulls 是什么时候查到的
 	failed, pending bool
+	reason          apigen.ProjectRepoPullsIssueReason
 }
 
 // branchPulls 返回各分支最近的 PR（按分支名）与它的来源。有缓存时立即返回，过期的在后台重查，有变化再通知页面；
 // GitHub 查不到时用更早查到的，从没查到过时退回 webhook 存在库里的 PR（只有在 Oryn 里见过的）。
-func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]apigen.ProjectRepoPull, apigen.ProjectRepoPullSource) {
+func (s *Service) branchPulls(ctx context.Context, prj db.Project, retry bool) (map[string]apigen.ProjectRepoPull, apigen.ProjectRepoPullSource, *apigen.ProjectRepoPullsIssue) {
 	if s.gh == nil {
-		return nil, apigen.RepoPullNone
+		return nil, apigen.RepoPullNone, nil
 	}
 	now := s.cfg.Now()
 	s.pullsMu.Lock()
 	e, ok := s.pullsCache[prj.ID]
 	s.pullsMu.Unlock()
 	switch age := now.Sub(e.at); {
-	case !ok || e.failed && e.pulls == nil && age >= pullsFailTTL:
+	case !ok || e.failed && (retry || e.pulls == nil && age >= pullsFailTTL):
 		ch := s.fetchPulls(prj.ID)
 		select {
 		case res := <-ch:
 			e = res.Val.(pullsEntry)
 		case <-time.After(pullsWait):
-			e = pullsEntry{pending: true}
+			e.pending = true
 			s.background(func(ctx context.Context) {
 				select {
 				case <-ch:
@@ -195,7 +199,7 @@ func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]a
 				}
 			})
 		case <-ctx.Done():
-			e = pullsEntry{failed: true}
+			e.failed = true
 		}
 	case !e.failed && age >= pullsTTL, e.failed && age >= pullsFailTTL:
 		old := e
@@ -210,33 +214,60 @@ func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]a
 			}
 		})
 	}
-	switch {
-	case e.failed && e.pulls != nil:
-		return e.pulls, apigen.RepoPullStored
-	case !e.failed && !e.pending:
+	if !e.failed && !e.pending {
 		if e.pulls == nil {
-			return nil, apigen.RepoPullNone
+			return nil, apigen.RepoPullNone, nil
 		}
-		return e.pulls, apigen.RepoPullLive
+		return e.pulls, apigen.RepoPullLive, nil
 	}
-	stored := map[string]apigen.ProjectRepoPull{}
-	if prj.GithubRepoID != nil {
-		rows, err := s.st.Reader().ListRepoPulls(ctx, *prj.GithubRepoID)
-		if err != nil {
-			slog.Warn("读取库里的 PR", "project", prj.ID, "err", err)
-		}
-		for _, p := range rows { // 编号从小到大：同一分支留最新的
-			v := apigen.ProjectRepoPull{Number: int(p.Number), Title: p.Title, State: apigen.ProjectRepoPullState(p.State), Draft: p.Draft, URL: p.HtmlUrl}
-			if p.Checks != nil {
-				v.Checks = &apigen.ProjectRepoChecks{State: apigen.ProjectRepoChecksState(*p.Checks)}
-			}
-			stored[p.HeadRef] = v
-		}
+	pulls, got := e.pulls, e.got.UnixMilli()
+	if pulls == nil {
+		pulls, got = s.storedPulls(ctx, prj)
 	}
 	if e.pending {
-		return stored, apigen.RepoPullPending
+		return pulls, apigen.RepoPullPending, nil
 	}
-	return stored, apigen.RepoPullStored
+	issue := &apigen.ProjectRepoPullsIssue{Reason: cmp.Or(e.reason, apigen.RepoPullsUnreachable)}
+	if len(pulls) > 0 {
+		issue.At = &got
+	}
+	return pulls, apigen.RepoPullStored, issue
+}
+
+// storedPulls 是 webhook 存在库里的、各分支最近的 PR，以及其中最晚一条是什么时候收到的。
+func (s *Service) storedPulls(ctx context.Context, prj db.Project) (map[string]apigen.ProjectRepoPull, int64) {
+	stored, at := map[string]apigen.ProjectRepoPull{}, int64(0)
+	if prj.GithubRepoID == nil {
+		return stored, at
+	}
+	rows, err := s.st.Reader().ListRepoPulls(ctx, *prj.GithubRepoID)
+	if err != nil {
+		slog.Warn("读取库里的 PR", "project", prj.ID, "err", err)
+	}
+	for _, p := range rows { // 编号从小到大：同一分支留最新的
+		v := apigen.ProjectRepoPull{Number: int(p.Number), Title: p.Title, State: apigen.ProjectRepoPullState(p.State), Draft: p.Draft, URL: p.HtmlUrl}
+		if p.Checks != nil {
+			v.Checks = &apigen.ProjectRepoChecks{State: apigen.ProjectRepoChecksState(*p.Checks)}
+		}
+		stored[p.HeadRef] = v
+		at = max(at, p.UpdatedAt)
+	}
+	return stored, at
+}
+
+// pullsReason 把查询失败归成页面上说得清的几种。
+func pullsReason(err error) apigen.ProjectRepoPullsIssueReason {
+	var limited interface{ RateLimited() bool }
+	var gone interface{ NotConnected() bool }
+	switch {
+	case errors.As(err, &limited) && limited.RateLimited():
+		return apigen.RepoPullsRateLimited
+	case errors.As(err, &gone) && gone.NotConnected():
+		return apigen.RepoPullsNotConnected
+	case errors.Is(err, context.DeadlineExceeded):
+		return apigen.RepoPullsTimeout
+	}
+	return apigen.RepoPullsUnreachable
 }
 
 // fetchPulls 在后台问一次 GitHub 并记进缓存；同一项目并发时只问一次。
@@ -245,13 +276,16 @@ func (s *Service) fetchPulls(projectID string) <-chan singleflight.Result {
 		ctx, cancel := context.WithTimeout(s.ctx, pullsTimeout)
 		defer cancel()
 		pulls, err := s.gh.BranchPulls(ctx, projectID)
-		e := pullsEntry{pulls: pulls, at: s.cfg.Now(), failed: err != nil}
+		now := s.cfg.Now()
+		e := pullsEntry{pulls: pulls, at: now, got: now}
 		if err != nil {
 			slog.Warn("查各分支的 PR", "project", projectID, "err", err)
 		}
 		s.pullsMu.Lock()
 		if err != nil {
-			e.pulls = s.pullsCache[projectID].pulls // 旧结果仍比库里存的全
+			// 旧结果仍比库里存的全
+			old := s.pullsCache[projectID]
+			e = pullsEntry{pulls: old.pulls, at: now, got: old.got, failed: true, reason: pullsReason(err)}
 		}
 		if len(s.pullsCache) >= pullsCacheMax {
 			clear(s.pullsCache)
