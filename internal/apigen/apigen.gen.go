@@ -19913,7 +19913,7 @@ type OwnerMemoryTopicVersionList struct {
 	PinnedVersionID *string                   `json:"pinnedVersionId,omitempty"`
 }
 
-// OwnerQuestion 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片
+// OwnerQuestion 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载
 type OwnerQuestion struct {
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`

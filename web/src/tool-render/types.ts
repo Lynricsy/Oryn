@@ -11,7 +11,7 @@
  * runtime, node builtins) and must tolerate partial/malformed `args` and
  * `details` — these arrive as plain JSON over the wire.
  */
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import type { ViewAnswer } from "../lib/view/answer";
 
@@ -130,6 +130,8 @@ export interface ToolRenderHost {
 	): Promise<{ text: string; truncated: boolean }>;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
+	/** 提问工具（`ask`）的完整内容：说明、表格、图片与引用（`components/thread/AskRecord`）。没有时只列题目与选项。 */
+	askRecord?(html: string): ReactNode;
 	/** 把一段文字接到当前线程输入框的末尾（回答被打断的提问）；只读的分享页不提供。 */
 	draftReply?(text: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */

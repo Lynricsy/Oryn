@@ -1,0 +1,162 @@
+/** 答完后对话里的完整提问：说明、表格、图片与引用都在原来的位置，题目与选项沿用提问工具卡的样子。 */
+import { type ReactNode, useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import {
+	type AskFormBlock,
+	type AskFormField,
+	parseAskHtml,
+	type RichNode,
+	splitOptionLabel,
+} from "../../lib/ask-form";
+import {
+	AskDetails,
+	AskScope,
+	RichContent,
+	RichText,
+	StaticBlock,
+} from "./AskRich";
+
+function RecordField({
+	field,
+	index,
+	title,
+}: {
+	field: AskFormField;
+	index: number;
+	title: readonly RichNode[];
+}): ReactNode {
+	const { t } = useTranslation();
+	const choice = field.kind === "choice" ? field : null;
+	const multi = choice?.multi === true && !choice.standalone;
+	return (
+		<div className="tv-ask-q">
+			<span className="tv-ask-num">{index}</span>
+			<div className="tv-ask-qbody">
+				{(title.length > 0 || multi) && (
+					<div className="tv-ask-qtext">
+						<RichContent nodes={title} />
+						{multi && (
+							<span className="tv-ask-kind">{t("toolRender.ask.multi")}</span>
+						)}
+					</div>
+				)}
+				{choice ? (
+					<ul className="tv-ask-opts">
+						{choice.options.map((opt, i) => {
+							const plain = opt.label.every((n) => n.kind === "text");
+							const split = plain ? splitOptionLabel(opt.plainLabel) : null;
+							return (
+								// biome-ignore lint/suspicious/noArrayIndexKey: 选项次序固定，值可能重复
+								<li key={i} className="tv-ask-opt">
+									<span
+										className={`tv-ask-mark tv-ask-mark--${choice.multi ? "box" : "dot"}`}
+										aria-hidden="true"
+									/>
+									<span className="tv-ask-opt-text">
+										{split ? (
+											<RichText text={split.title} />
+										) : (
+											<RichContent nodes={opt.label} />
+										)}
+										{split?.description && (
+											<span className="tv-ask-hint">
+												<RichText text={split.description} />
+											</span>
+										)}
+									</span>
+									{opt.checked && !choice.standalone && (
+										<span className="tv-ask-rec">
+											{t("toolRender.ask.recommended")}
+										</span>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+				) : (
+					<div className="tv-ask-blank" aria-hidden="true" />
+				)}
+			</div>
+		</div>
+	);
+}
+
+export function AskRecord({
+	threadId,
+	toolCallId,
+	html,
+	readOnly,
+	openArtifact,
+}: {
+	threadId: string;
+	toolCallId: string;
+	html: string;
+	readOnly?: boolean;
+	openArtifact?(id: string): void;
+}): ReactNode {
+	const doc = useMemo(() => parseAskHtml(html), [html]);
+	if (!doc) return null;
+	const renderBlock = (
+		block: AskFormBlock,
+		key: number,
+		titled: { name: string; title: readonly RichNode[] } | null,
+	): ReactNode => {
+		if (block.kind === "field") {
+			const { field } = block;
+			return (
+				<RecordField
+					key={key}
+					field={field}
+					index={doc.fields.indexOf(field) + 1}
+					title={titled?.name === field.name ? titled.title : field.label}
+				/>
+			);
+		}
+		if (block.kind === "details")
+			return (
+				<AskDetails key={key} open={block.open} summary={block.summary}>
+					{block.blocks.map((b, i) => renderBlock(b, i, null))}
+				</AskDetails>
+			);
+		return <StaticBlock key={key} block={block} />;
+	};
+	return (
+		<AskScope
+			threadId={threadId}
+			toolCallId={toolCallId}
+			text={html}
+			readOnly={readOnly}
+			openArtifact={openArtifact}
+		>
+			<div className="tv-ask-form" data-testid="ask-record">
+				{doc.sections.map((sec, i) => {
+					const solo = soloField(sec.blocks);
+					const titled =
+						solo && sec.title.length > 0
+							? { name: solo.name, title: sec.title }
+							: null;
+					return (
+						// biome-ignore lint/suspicious/noArrayIndexKey: 表单分节无 id
+						<section key={i} className="flex min-w-0 flex-col gap-2">
+							{sec.title.length > 0 && !titled && (
+								<div className="tv-ask-qtext">
+									<RichContent nodes={sec.title} />
+								</div>
+							)}
+							{sec.blocks.map((b, n) => renderBlock(b, n, titled))}
+						</section>
+					);
+				})}
+			</div>
+		</AskScope>
+	);
+}
+
+/** 分节里唯一的、没有自己题干的题：分节标题就是它的题干。 */
+export function soloField(
+	blocks: readonly AskFormBlock[],
+): AskFormField | null {
+	const fields = blocks.filter((b) => b.kind === "field");
+	const only = fields.length === 1 ? fields[0] : undefined;
+	return only && only.field.label.length === 0 ? only.field : null;
+}

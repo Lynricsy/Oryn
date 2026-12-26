@@ -54,7 +54,12 @@ import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
-import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
+import {
+	CHART_SHA,
+	embedBlobResponse,
+	embedDemoEntries,
+	resolveMockRefs,
+} from "./embeds";
 import {
 	ARTIFACT_IDS,
 	assistant,
@@ -69,6 +74,7 @@ import {
 	threads as fixtureThreads,
 	GATE_CARD_THREAD,
 	gateCardRequest,
+	M9_IDS,
 	M39_IDS,
 	M96_IDS,
 	M96_ROLE_THREAD_MODEL,
@@ -156,6 +162,8 @@ interface MockToolStep {
 	isError?: boolean;
 	/** 执行到它时才定的结果（提问要等作答）。 */
 	run?: () => Promise<{ result: Json; isError: boolean }>;
+	/** 这条助手消息带的图片存档（提问里的图片） */
+	embeds?: Entry["embeds"];
 }
 
 export interface MockSocket {
@@ -5775,6 +5783,7 @@ export class MockServer {
 		type: string,
 		body: Json,
 		ts = Date.now(),
+		embeds?: Entry["embeds"],
 	): string {
 		const list = this.entries.get(threadId) ?? [];
 		const leaf = this.leafOf(threadId, list);
@@ -5793,6 +5802,7 @@ export class MockServer {
 				timestamp: new Date(ts).toISOString(),
 				...body,
 			},
+			...(embeds ? { embeds } : {}),
 		};
 		list.push(e);
 		this.entries.set(threadId, list);
@@ -5823,12 +5833,17 @@ export class MockServer {
 			?.entryId;
 	}
 
-	private appendEntry(threadId: string, message: Json): string {
+	private appendEntry(
+		threadId: string,
+		message: Json,
+		embeds?: Entry["embeds"],
+	): string {
 		return this.appendRaw(
 			threadId,
 			"message",
 			{ message },
 			typeof message.timestamp === "number" ? message.timestamp : Date.now(),
+			embeds,
 		);
 	}
 
@@ -7367,9 +7382,13 @@ export class MockServer {
 			);
 			return;
 		}
-		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断
+		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断，再含「很多」时给 8 个长选项
 		if (/选一个|pick one/i.test(text)) {
-			await this.runAskTurn(threadId, /打断|cut off/i.test(text));
+			await this.runAskTurn(
+				threadId,
+				/打断|cut off/i.test(text),
+				/很多|long/i.test(text),
+			);
 			return;
 		}
 		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
@@ -7959,11 +7978,16 @@ export class MockServer {
 
 	/**
 	 * agent 用 ask 提问（同真实 Core 的 html 表单）：选了、不回答、直接发消息三种结局都接得上；`cut` 时没等主人回答，另一条
-	 * 自动消息先到。
+	 * 自动消息先到；`long` 时选项又多又长。
 	 */
-	private async runAskTurn(threadId: string, cut: boolean) {
+	private async runAskTurn(threadId: string, cut: boolean, long: boolean) {
+		const longOptions = Array.from(
+			{ length: 6 },
+			(_, i) =>
+				`<label><input type="radio" name="store" value="more${i}"> 备选 ${i + 1}：沿用现在的存法，只在登录过期前十分钟换一次，换的时候旧的还能用三十秒，免得正在发的请求被拒</label>`,
+		).join("");
 		const question = "登录态存在哪里？";
-		const html = `<form><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用</label></fieldset></form>`;
+		const html = `<form><p>两种都在 <a href="oryn://thread/${M9_IDS.spaceNeedsYou}">折叠运行线程</a> 里试过，对比写在 <code>web/src/realtime/socket.ts:42</code> 和 pr://oryn-demo/webapp/12。</p><p><a href="oryn://artifact/art_01JDNAVARIANTS000000000000">导航的几个方案</a></p><p><img src="docs/chart.png" alt="两种存法的读写耗时"></p><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用</label>${long ? longOptions : ""}</fieldset></form>`;
 		let after: string | undefined;
 		const run = async () => {
 			const id = `ui-${this.idSeq++}`;
@@ -8021,6 +8045,14 @@ export class MockServer {
 					args: { html },
 					result: {},
 					run,
+					embeds: [
+						{
+							target: "docs/chart.png",
+							sha256: CHART_SHA,
+							size: 1257,
+							mime: "image/png",
+						},
+					],
 				},
 			],
 			false,
@@ -8143,7 +8175,7 @@ export class MockServer {
 				messageId: mid,
 				message: msg,
 			});
-			this.commit(threadId, mid, this.appendEntry(threadId, msg));
+			this.commit(threadId, mid, this.appendEntry(threadId, msg, step.embeds));
 			this.frame(threadId, {
 				type: "tool_execution_start",
 				toolCallId,

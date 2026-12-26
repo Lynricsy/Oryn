@@ -26,6 +26,7 @@ import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
+import { AskProse, RichText } from "./AskRich";
 
 /** 选项行：细描边半透明底，选中时强调色描边 + 浅强调底。 */
 export const OPTION =
@@ -115,7 +116,7 @@ export function toggleOption(
 	return { ...value, selected };
 }
 
-/** 一道题：题干、选项与自己写的回答。文字都是文本节点，不解析 Markdown。 */
+/** 一道题：题干、选项与自己写的回答。题干按 Markdown 排，选项只认引用（`lib/ask-refs`）；引用能力来自 `AskScope`。 */
 export function QuestionBlock({
 	q,
 	value,
@@ -139,9 +140,9 @@ export function QuestionBlock({
 			<legend
 				tabIndex={titled ? -1 : undefined}
 				data-ask-title={titled ? "" : undefined}
-				className={`mb-1.5 max-w-full whitespace-pre-wrap font-medium text-fg text-sm leading-snug [overflow-wrap:anywhere]${titled ? " outline-none" : ""}`}
+				className={`mb-1.5 max-w-full font-medium text-fg text-sm [overflow-wrap:anywhere]${titled ? " outline-none" : ""}`}
 			>
-				{q.question}
+				<AskProse text={q.question} />
 			</legend>
 			{q.options.map((opt, i) => {
 				const checked = value.selected.includes(opt.label);
@@ -159,7 +160,9 @@ export function QuestionBlock({
 							onChange={() => onChange(toggleOption(q, value, opt.label))}
 						/>
 						<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-							<span className="text-fg text-sm">{opt.label}</span>
+							<span className="text-fg text-sm">
+								<RichText text={opt.label} />
+							</span>
 							{q.recommended === i && (
 								<span className="ml-2 inline-flex align-middle">
 									<Badge tone="accent">{t("ui.recommended")}</Badge>
@@ -167,7 +170,7 @@ export function QuestionBlock({
 							)}
 							{opt.description && (
 								<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-									{opt.description}
+									<RichText text={opt.description} />
 								</span>
 							)}
 							{opt.preview && (

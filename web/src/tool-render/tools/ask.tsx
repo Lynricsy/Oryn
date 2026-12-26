@@ -8,6 +8,7 @@
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
+import { askPlainText } from "../../lib/ask-refs";
 import { elapsedSince } from "../../lib/server-clock";
 import {
 	ErrorBlock,
@@ -378,7 +379,7 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const count = answers?.length || questions?.length || outline.fields;
 	return (
 		<>
-			<span>{truncate(normalizeWs(first), 70)}</span>
+			<span>{truncate(normalizeWs(askPlainText(first)), 70)}</span>
 			{count > 1 && (
 				<span className="tv-faint">
 					{t("toolRender.ask.questions", { count })}
@@ -461,7 +462,7 @@ function Mark({
 }
 
 /** 输入：问卷。逐题编号，题干 + 选项（推荐项标出）或一条空白作答线；解析不出结构时给提纲与 HTML 原文。 */
-function Input({ args, result }: ToolRenderProps): ReactNode {
+function Input({ args, result, host }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const html = formHtml(args);
 	const questions = useQuestions(html);
@@ -479,6 +480,7 @@ function Input({ args, result }: ToolRenderProps): ReactNode {
 			</>
 		);
 	}
+	if (host?.askRecord) return host.askRecord(html);
 	return (
 		<ol className="tv-ask-form">
 			{questions.map((q, i) => (
@@ -641,7 +643,7 @@ function Result(props: ToolRenderProps): ReactNode {
 							<span className="tv-ask-num">{i + 1}</span>
 							<div className="tv-ask-qbody">
 								<div className="tv-ask-qtext tv-ask-qtext--sheet">
-									{entry.question}
+									{askPlainText(entry.question)}
 								</div>
 								{options.length > 0 && (
 									<ul className="tv-ask-opts">
@@ -654,9 +656,11 @@ function Result(props: ToolRenderProps): ReactNode {
 												>
 													<Mark kind={kind} on={on} />
 													<span className="tv-ask-opt-text">
-														{opt.main}
+														{askPlainText(opt.main)}
 														{opt.hint && (
-															<span className="tv-ask-hint">{opt.hint}</span>
+															<span className="tv-ask-hint">
+																{askPlainText(opt.hint)}
+															</span>
 														)}
 													</span>
 												</li>

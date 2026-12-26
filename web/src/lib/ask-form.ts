@@ -11,6 +11,7 @@ import type { Entry } from "../api/client";
 import type { FormField, FormSection, FormSpan } from "../omp/types";
 import type { LiveTool } from "../state/thread-reducer";
 import { isRecord } from "../tool-render/util";
+import { askHref } from "./ask-refs";
 import { localPaths, resolveLocalPath } from "./embed-target";
 import { rasterMime } from "./image-src";
 
@@ -204,13 +205,6 @@ function parseFiniteNum(raw: string | null): number | undefined {
 	if (raw === null || raw.trim() === "") return undefined;
 	const n = Number(raw);
 	return Number.isFinite(n) ? n : undefined;
-}
-
-function safeHref(raw: string | null): string | null {
-	if (!raw) return null;
-	const v = raw.trim();
-	if (/^(https?:|mailto:)/i.test(v)) return v;
-	return null;
 }
 
 /** 仅允许安全尺寸字面量（纯像素或 px/%/em/rem/ch），防止注入。 */
@@ -444,6 +438,20 @@ const INLINE_TAGS: Readonly<Record<string, true>> = {
 	INS: true,
 };
 
+const MEDIA_TAGS: Readonly<Record<string, true>> = {
+	IMG: true,
+	VIDEO: true,
+	AUDIO: true,
+};
+
+function mediaSrc(el: Element): string {
+	return (
+		el.getAttribute("src") ??
+		el.querySelector("source[src]")?.getAttribute("src") ??
+		""
+	).trim();
+}
+
 function extractRichNodes(
 	container: Node,
 	opts: { skipControls?: boolean; imageAsAlt?: boolean } = {},
@@ -470,9 +478,9 @@ function extractRichNodes(
 			out.push({ kind: "br" });
 			continue;
 		}
-		if (tag === "IMG") {
+		if (MEDIA_TAGS[tag]) {
 			const alt = (el.getAttribute("alt") ?? "").trim();
-			const src = (el.getAttribute("src") ?? "").trim();
+			const src = mediaSrc(el);
 			if (opts.imageAsAlt) {
 				if (alt) out.push({ kind: "text", text: alt });
 			} else if (src) {
@@ -496,7 +504,7 @@ function extractRichNodes(
 			continue;
 		}
 		if (tag === "A") {
-			const href = safeHref(el.getAttribute("href"));
+			const href = askHref(el.getAttribute("href"));
 			const children = extractRichNodes(el, opts);
 			if (children.length > 0) {
 				if (href) out.push({ kind: "link", href, children });
@@ -751,7 +759,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			if (tag === "SCRIPT" || tag === "STYLE" || tag === "BUTTON") continue;
 			if (
 				INLINE_TAGS[tag] &&
-				!el.querySelector("input, select, textarea, svg, img")
+				!el.querySelector("input, select, textarea, svg, img, video, audio")
 			) {
 				inlineBuf.push(el);
 				continue;
@@ -829,8 +837,8 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 				if (tbl) target().push(tbl);
 				continue;
 			}
-			if (tag === "IMG") {
-				const src = (el.getAttribute("src") ?? "").trim();
+			if (MEDIA_TAGS[tag]) {
+				const src = mediaSrc(el);
 				if (src) {
 					target().push({
 						kind: "image",

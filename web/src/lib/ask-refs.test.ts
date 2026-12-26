@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { askHref, askPlainText, askTokens, soleRef } from "./ask-refs";
+
+const kinds = (text: string) => askTokens(text).map((t) => t.kind);
+
+describe("提问文字里的引用", () => {
+	it("认出链接、图片、附件记号与裸地址，其余原样", () => {
+		expect(
+			askTokens("看 [线程](oryn://thread/T-1)，pr://o/r/12。再看 $$IMG1$$"),
+		).toEqual([
+			{ kind: "text", text: "看 " },
+			{
+				kind: "link",
+				href: "oryn://thread/T-1",
+				children: [{ kind: "text", text: "线程" }],
+			},
+			{ kind: "text", text: "，" },
+			{ kind: "link", href: "pr://o/r/12", children: [] },
+			{ kind: "text", text: "。再看 " },
+			{ kind: "atom", name: "IMG1" },
+		]);
+		expect(askTokens("![图](docs/a.png)")).toEqual([
+			{ kind: "image", src: "docs/a.png", alt: "图" },
+		]);
+		expect(askTokens("见 https://e.com/a_(b). 完")[1]).toMatchObject({
+			href: "https://e.com/a_(b",
+		});
+		expect(kinds("1. 新写 - a*b*c [x] $5")).toEqual(["text"]);
+	});
+
+	it("不放行脚本与页内地址；这样的写法按原文显示", () => {
+		expect(askHref("javascript:alert(1)")).toBeNull();
+		expect(askHref("#top")).toBeNull();
+		expect(askTokens("[a](javascript:alert(1))")).toEqual([
+			{ kind: "text", text: "[a](javascript:alert(1))" },
+		]);
+	});
+
+	it("只有一个引用的段落才算独占；反引号里的不是引用", () => {
+		expect(soleRef([{ kind: "text", text: "$$IMG1$$" }])?.kind).toBe("atom");
+		expect(soleRef([{ kind: "text", text: "看 $$IMG1$$" }])).toBeNull();
+		expect(soleRef([{ kind: "text", text: "`$$IMG1$$`" }])).toBeNull();
+	});
+
+	it("只要文字时留下引用的文字", () => {
+		expect(askPlainText("按 [方案 A](oryn://artifact/art_1) 做 `x`")).toBe(
+			"按 方案 A 做 x",
+		);
+	});
+});
