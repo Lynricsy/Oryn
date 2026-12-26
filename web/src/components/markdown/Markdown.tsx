@@ -819,6 +819,7 @@ export const Markdown = memo(function Markdown({
 					src,
 					alt: node.alt || "",
 					caption: node.title || node.alt || undefined,
+					filename: node.dataset.filename,
 					referrerPolicy: "no-referrer",
 				});
 			}
@@ -967,7 +968,14 @@ function markdownGroups(
 	}
 	const img = req.target.closest("img");
 	if (img && root.contains(img))
-		return [imageGroup(img.currentSrc || img.src, req.askThreadId)];
+		return [
+			imageGroup(
+				img.currentSrc || img.src,
+				req.askThreadId,
+				undefined,
+				img.dataset.filename,
+			),
+		];
 	const inline = req.target.closest("code.md-inline-code");
 	if (inline && root.contains(inline))
 		return [

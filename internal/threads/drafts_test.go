@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -269,32 +270,128 @@ func TestDeliverSecretMentions(t *testing.T) {
 }
 
 // 停止并取回排队消息：正文回到输入框，改稿块由网页剥掉。取回的那条带过的改稿回到未送达，再发时重新附上；已经被 agent 读走的
-// 那条带过的不再附一次。
+// 那条带过的不再附一次，哪怕两份内容一样。
 func TestDraftEditsReturnedWithQueue(t *testing.T) {
-	g := newStopFixture(t)
-	g.entry(g.th.id, "e1")
-	put := func(block, text string) {
-		_, err := g.s.PutDraft(g.ctx, g.th.id, "e1", block, DraftInput{Kind: "email", Title: "t", Text: text})
-		require.NoError(t, err)
+	for name, c := range map[string]struct {
+		read, queued string
+		// returned 把写给 Core 的正文变成取回的正文。
+		returned func(string) string
+	}{
+		"原样取回":       {"读走的 <b>", "取回的 </draft> 改稿", func(s string) string { return s }},
+		"与读走的那份内容一样": {"同一段", "同一段", func(s string) string { return s }},
+		"模板命令展开过": {"读走的", "it's  a \"quoted\" 改稿", func(s string) string {
+			// 同 Core 的 parseCommandArgs 与 $ARGUMENTS：参数两侧的引号去掉，连续空格合并
+			return strings.NewReplacer(`kind="email"`, "kind=email", "  ", " ", `"quoted"`, "quoted").Replace("按模板写：" + s)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newStopFixture(t)
+			g.entry(g.th.id, "e1")
+			put := func(block, text string) {
+				_, err := g.s.PutDraft(g.ctx, g.th.id, "e1", block, DraftInput{Kind: "email", Title: "t", Text: text})
+				require.NoError(t, err)
+			}
+			put("1.0", c.read)
+			g.owner(`{"type":"prompt","message":"第一条"}`)
+			require.Contains(t, g.last, "<draft ")
+			g.coreTurn("A")
+			g.begin(1)
+			time.Sleep(2 * time.Millisecond) // 改稿按 updatedAt 排先后
+			put("2.0", c.queued)
+			g.owner(`{"type":"follow_up","message":"第二条"}`)
+			back := g.last
+			require.Contains(t, back, "<draft ")
+
+			require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort_and_restore_queue","orynTurn":"A"}`), noReply))
+			data, err := json.Marshal(map[string]any{"steering": []any{}, "followUp": []any{map[string]string{"text": c.returned(back)}}})
+			require.NoError(t, err)
+			g.respond(g.th, recvFrame(t, g.a), true, string(data))
+
+			assert.NotNil(t, g.draftRow(g.th.id, "e1", "2.0").DeliveredAt, "更早的版本可能送到过：恢复原稿时仍要告诉 agent")
+			g.owner(`{"type":"follow_up","message":"第二条"}`)
+			assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
+			g.owner(`{"type":"follow_up","message":"第三条"}`)
+			assert.Equal(t, "第三条", g.last, "送到之后不再附")
+		})
 	}
-	put("1.0", "读走的 <b>")
-	g.owner(`{"type":"prompt","message":"第一条"}`)
-	require.Contains(t, g.last, "读走的 <b>")
-	g.coreTurn("A")
-	g.begin(1)
-	put("2.0", "取回的 </draft> 改稿")
-	g.owner(`{"type":"follow_up","message":"第二条"}`)
-	back := g.last
-	require.Contains(t, back, "取回的")
+}
 
-	require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort_and_restore_queue","orynTurn":"A"}`), noReply))
-	data, err := json.Marshal(map[string]any{"steering": []any{}, "followUp": []any{map[string]string{"text": back}}})
-	require.NoError(t, err)
-	g.respond(g.th, recvFrame(t, g.a), true, string(data))
+// 回退到带改稿的消息之前（或只保留到更早的回复）：那条消息不在当前分支上了，agent 看不到改稿，再发时重新附上；
+// 仍在分支上的不重复附。撤销回退后消息又回来了，不再多附一次。
+func TestDraftEditsFollowRewind(t *testing.T) {
+	var off int64
+	add := func(g *stopFixture, line string) {
+		_, off = g.appendLines(g.th, g.th.orbID, "main.jsonl", off, line)
+	}
+	setup := func(t *testing.T) (g *stopFixture, rewind func(leaf string), send func(id, parent, text string) string) {
+		g = newStopFixture(t)
+		off = 0
+		msg := func(id, parent, role, text string) {
+			line, err := json.Marshal(map[string]any{"type": "message", "id": id, "parentId": parent, "message": map[string]any{"role": role, "content": text}})
+			require.NoError(t, err)
+			add(g, string(line))
+		}
+		msg("u1", "", "user", "起草")
+		msg("a1", "u1", "assistant", "两份草稿")
+		rewind = func(leaf string) {
+			t.Helper()
+			require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"switch_leaf","entryId":"x"}`), noReply))
+			g.respond(g.th, recvFrame(t, g.a), true, fmt.Sprintf(`{"cancelled":false,"activeLeafId":%q}`, leaf))
+		}
+		// send 发一条消息，把实际下发的正文按 Core 的做法写进会话。
+		send = func(id, parent, text string) string {
+			t.Helper()
+			g.owner(fmt.Sprintf(`{"type":"prompt","message":%q}`, text))
+			msg(id, parent, "user", g.last)
+			return g.last
+		}
+		return g, rewind, send
+	}
+	put := func(g *stopFixture, block, text string) {
+		_, err := g.s.PutDraft(g.ctx, g.th.id, "a1", block, DraftInput{Kind: "email", Title: "t", Text: text})
+		require.NoError(t, err)
+		time.Sleep(2 * time.Millisecond) // 改稿按 updatedAt 排先后
+	}
 
-	assert.NotNil(t, g.draftRow(g.th.id, "e1", "2.0").DeliveredAt, "更早的版本可能送到过：恢复原稿时仍要告诉 agent")
-	g.owner(`{"type":"follow_up","message":"第二条"}`)
-	assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
-	g.owner(`{"type":"follow_up","message":"第三条"}`)
-	assert.Equal(t, "第三条", g.last, "送到之后不再附")
+	t.Run("回退后再发", func(t *testing.T) {
+		g, rewind, send := setup(t)
+		put(g, "1.0", "第一份 <b>")
+		require.Contains(t, send("u2", "a1", "看第一份"), "第一份")
+		put(g, "2.0", "第二份")
+		second := send("u3", "u2", "看第二份")
+		require.Contains(t, second, "第二份")
+
+		rewind("u2")
+		assert.Equal(t, second, send("u3b", "u2", "看第二份"), "只补退掉的那份，还在分支上的不重复附")
+		assert.Equal(t, "再来", send("u4", "u3b", "再来"))
+		rewind("a1")
+		again := send("u2b", "a1", "重来")
+		assert.Contains(t, again, "第一份")
+		assert.Contains(t, again, "第二份")
+	})
+	t.Run("切换时写的分支摘要晚于应答入库", func(t *testing.T) {
+		g, rewind, send := setup(t)
+		put(g, "1.0", "第一份")
+		send("u2", "a1", "看第一份")
+		rewind("bs")
+		add(g, `{"type":"branch_summary","id":"bs","parentId":"a1","summary":"s"}`)
+		assert.Contains(t, send("u3", "bs", "重来"), "第一份")
+	})
+	t.Run("撤销回退", func(t *testing.T) {
+		g, rewind, send := setup(t)
+		put(g, "1.0", "第一份")
+		send("u2", "a1", "看第一份")
+		rewind("a1")
+		rewind("u2")
+		assert.Equal(t, "接着", send("u3", "u2", "接着"))
+	})
+	t.Run("退掉之后又改过", func(t *testing.T) {
+		g, rewind, send := setup(t)
+		put(g, "1.0", "第一版")
+		send("u2", "a1", "看第一版")
+		rewind("a1")
+		put(g, "1.0", "第二版")
+		rewind("u2")
+		assert.Contains(t, send("u3", "u2", "接着"), "第二版", "新改的一版还没给过 agent")
+	})
 }

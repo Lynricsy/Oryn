@@ -52,6 +52,9 @@ func (s *Service) MessageMediaOf(ctx context.Context, threadID string, entries [
 					continue
 				}
 				m.Mime, m.SHA256, m.Size = e.Mime, e.Sha256, e.Size
+				if e.Name != nil {
+					m.Name = *e.Name
+				}
 				ok, seen := saved[e.Sha256]
 				if !seen {
 					_, err := s.st.Reader().GetBlob(ctx, e.Sha256)

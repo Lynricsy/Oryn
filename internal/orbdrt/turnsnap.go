@@ -24,6 +24,7 @@ type snapshotRequest struct {
 
 type capturedTurnTree struct {
 	top, tree, reason string
+	head              *headMark
 }
 
 // 每线程至多一个待确认边界。采集期间工具若已执行，确认时只保存失败原因；
@@ -57,6 +58,14 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	if method == orbsock.MethodSnapshotCapture {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
+		// 正在撤回文件改动时等它写完：工具要等起拍回执才执行，不会和它抢同一批文件
+		if p.Phase == "start" {
+			r.lockTurnStart()
+			r.turns.begin(p.ThreadID) // 从拍摄之前算起：拍完到确认之间主人也可能存文件
+		} else {
+			r.undoMu.RLock()
+		}
+		defer r.undoMu.RUnlock()
 		pending.request = p
 		pending.trees = r.snapshotRepos(ctx, cwd, true)
 		return struct{}{}, nil
@@ -64,7 +73,8 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	reason := p.Reason
 	p.Reason = ""
 	var trees []capturedTurnTree
-	if pending.request == p {
+	captured := pending.request == p
+	if captured {
 		trees = pending.trees
 		pending.request, pending.trees = snapshotRequest{}, nil
 	} else if reason == "" {
@@ -78,17 +88,24 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	}
 	r.snapshotSaveMu.Lock()
 	defer r.snapshotSaveMu.Unlock()
+	var others turnOthers
+	switch {
+	case p.Phase == "end":
+		others = r.turns.end(p.ThreadID)
+	case !captured:
+		r.turns.begin(p.ThreadID)
+	}
 	var errs []error
 	for _, repo := range trees {
 		if reason != "" {
 			repo.tree, repo.reason = "", reason
 		}
-		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason); err != nil {
+		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason, turnNote{head: repo.head, others: others}); err != nil {
 			errs = append(errs, err)
 			// 例如净改动计数超时，不能让一次失败永远显示为“等待收拍”。
 			if repo.reason == "" {
 				record, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-				errs = append(errs, r.saveSnapshot(record, repo.top, p.Turn, p.Phase, "", snapshotError(ctx)))
+				errs = append(errs, r.saveSnapshot(record, repo.top, p.Turn, p.Phase, "", snapshotError(ctx), turnNote{}))
 				stop()
 			}
 		}
@@ -130,7 +147,13 @@ func (r *Runtime) snapshotRepos(ctx context.Context, cwd string, capture bool) [
 		for i := range repos {
 			g.Go(func() error {
 				repo := &repos[i]
-				repo.tree, repo.reason = r.captureTree(ctx, repo.top)
+				if repo.tree, repo.reason = r.captureTree(ctx, repo.top); repo.reason == "" {
+					var err error
+					if repo.head, err = r.headMark(ctx, repo.top); err != nil {
+						repo.head = nil // 仍能回看，只是说不清能不能撤
+						r.log.Warn("could not note where HEAD is", "repo", repo.top, "err", err)
+					}
+				}
 				return nil
 			})
 		}

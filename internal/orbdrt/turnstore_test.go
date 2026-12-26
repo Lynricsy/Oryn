@@ -51,7 +51,7 @@ func TestTurnStoreWorkingTree(t *testing.T) {
 		before, staged := status(), index()
 		tree, reason := r.captureTree(ctx, top)
 		require.Empty(t, reason)
-		require.NoError(t, r.saveSnapshot(ctx, top, "run_1-A", phase, tree, ""))
+		require.NoError(t, r.saveSnapshot(ctx, top, "run_1-A", phase, tree, "", turnNote{}))
 		require.Equal(t, staged, index())
 		require.Equal(t, before, status())
 		return tree
@@ -101,7 +101,7 @@ func TestTurnStoreSameSecondEdit(t *testing.T) {
 		for _, phase := range []string{"start", "end"} {
 			tree, reason := r.captureTree(ctx, top)
 			require.Empty(t, reason)
-			require.NoError(t, r.saveSnapshot(ctx, top, turn, phase, tree, ""))
+			require.NoError(t, r.saveSnapshot(ctx, top, turn, phase, tree, "", turnNote{}))
 			if phase == "start" {
 				act()
 			}
@@ -151,8 +151,8 @@ func TestTurnStoreLimits(t *testing.T) {
 				require.Empty(t, tree)
 			}
 			// 即使两边拍摄时各自干净（如中间换了分支），净改动也须单独检查。
-			require.NoError(t, r.saveSnapshot(ctx, top, tc.turn, "start", empty, ""))
-			require.NoError(t, r.saveSnapshot(ctx, top, tc.turn, "end", tc.tree, ""))
+			require.NoError(t, r.saveSnapshot(ctx, top, tc.turn, "start", empty, "", turnNote{}))
+			require.NoError(t, r.saveSnapshot(ctx, top, tc.turn, "end", tc.tree, "", turnNote{}))
 			_, reason = r.snapshotRange(ctx, top, tc.turn)
 			require.Equal(t, tc.want, reason)
 		})
@@ -178,31 +178,31 @@ func TestTurnStoreFailures(t *testing.T) {
 		require.Equal(t, gitRange{}, got)
 	}
 	check("none", "missing")
-	require.NoError(t, r.saveSnapshot(ctx, top, "failed", "start", "", "timeout"))
-	require.NoError(t, r.saveSnapshot(ctx, top, "failed", "end", end, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "failed", "start", "", "timeout", turnNote{}))
+	require.NoError(t, r.saveSnapshot(ctx, top, "failed", "end", end, "", turnNote{}))
 	check("failed", "timeout")
-	require.NoError(t, r.saveSnapshot(ctx, top, "late", "end", end, ""))
-	require.NoError(t, r.saveSnapshot(ctx, top, "late", "start", start, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "late", "end", end, "", turnNote{}))
+	require.NoError(t, r.saveSnapshot(ctx, top, "late", "start", start, "", turnNote{}))
 	check("late", "incomplete")
 	for _, id := range []string{"dup", "invalidated", "corrupt"} {
-		require.NoError(t, r.saveSnapshot(ctx, top, id, "start", start, ""))
-		require.NoError(t, r.saveSnapshot(ctx, top, id, "end", end, ""))
+		require.NoError(t, r.saveSnapshot(ctx, top, id, "start", start, "", turnNote{}))
+		require.NoError(t, r.saveSnapshot(ctx, top, id, "end", end, "", turnNote{}))
 	}
-	require.NoError(t, r.saveSnapshot(ctx, top, "dup", "start", end, ""))
-	require.NoError(t, r.saveSnapshot(ctx, top, "dup", "end", start, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "dup", "start", end, "", turnNote{}))
+	require.NoError(t, r.saveSnapshot(ctx, top, "dup", "end", start, "", turnNote{}))
 	check("dup", "misaligned")
 	require.Equal(t, start, gitIn(t, r.home, top, "rev-parse", "refs/oryn/turns/dup/start"))
-	require.NoError(t, r.saveSnapshot(ctx, top, "invalidated", "end", "", "misaligned"))
+	require.NoError(t, r.saveSnapshot(ctx, top, "invalidated", "end", "", "misaligned", turnNote{}))
 	check("invalidated", "misaligned")
 	gitIn(t, r.home, top, "update-ref", "refs/oryn/turns/corrupt/end", start)
 	check("corrupt", "misaligned")
 	for _, bad := range []string{"", "../main", "a\ndelete refs/heads/main", strings.Repeat("a", 129)} {
-		require.Error(t, r.saveSnapshot(ctx, top, bad, "start", start, ""))
+		require.Error(t, r.saveSnapshot(ctx, top, bad, "start", start, "", turnNote{}))
 	}
-	require.Error(t, r.saveSnapshot(ctx, top, "unsafe", "start", start+"\ndelete refs/heads/main", ""))
+	require.Error(t, r.saveSnapshot(ctx, top, "unsafe", "start", start+"\ndelete refs/heads/main", "", turnNote{}))
 	gitIn(t, r.home, top, "update-ref", "refs/oryn/turn-index", start)
 	check("dup", "git_error")
-	require.Error(t, r.saveSnapshot(ctx, top, "another", "start", start, ""))
+	require.Error(t, r.saveSnapshot(ctx, top, "another", "start", start, "", turnNote{}))
 }
 
 func TestTurnStoreRetention(t *testing.T) {
@@ -210,8 +210,8 @@ func TestTurnStoreRetention(t *testing.T) {
 	ctx := t.Context()
 	tree, why := r.captureTree(ctx, top)
 	require.Empty(t, why)
-	require.NoError(t, r.saveSnapshot(ctx, top, "zOld", "start", tree, ""))
-	require.NoError(t, r.saveSnapshot(ctx, top, "aKeep", "start", tree, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "zOld", "start", tree, "", turnNote{}))
+	require.NoError(t, r.saveSnapshot(ctx, top, "aKeep", "start", tree, "", turnNote{}))
 	// 批量补齐 200 轮，避免为每个失败记录都派生一组 Git 进程。
 	idx, err := r.readSnapshotIndex(ctx, top)
 	require.NoError(t, err)
@@ -219,15 +219,15 @@ func TestTurnStoreRetention(t *testing.T) {
 		idx.turns = append(idx.turns, snapshotTurn{Turn: fmt.Sprintf("failed%d", i), Reason: "timeout"})
 	}
 	require.NoError(t, r.writeSnapshotIndex(ctx, top, idx, ""))
-	require.NoError(t, r.saveSnapshot(ctx, top, "zOld", "end", tree, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "zOld", "end", tree, "", turnNote{}))
 	gitIn(t, r.home, top, "pack-refs", "--all", "--prune")
 	_, why = r.snapshotRange(ctx, top, "zOld")
 	require.Empty(t, why)
-	require.NoError(t, r.saveSnapshot(ctx, top, "new", "start", tree, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "new", "start", tree, "", turnNote{}))
 	_, why = r.snapshotRange(ctx, top, "zOld")
 	require.Equal(t, "missing", why)
 	require.Empty(t, gitIn(t, r.home, top, "for-each-ref", "refs/oryn/turns/zOld/"))
-	require.NoError(t, r.saveSnapshot(ctx, top, "aKeep", "end", tree, ""))
+	require.NoError(t, r.saveSnapshot(ctx, top, "aKeep", "end", tree, "", turnNote{}))
 	_, why = r.snapshotRange(ctx, top, "aKeep")
 	require.Empty(t, why)
 	_, why = r.snapshotRange(ctx, top, "failed0")

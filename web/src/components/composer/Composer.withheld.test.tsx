@@ -203,9 +203,11 @@ async function annotate(name = "shot.png") {
 			name: i18n.t("imageAnnotator.open", { name }),
 		}),
 	);
-	return screen.findByTestId("annotator-canvas");
+	const canvas = await screen.findByTestId("annotator-canvas");
+	click(i18n.t("imageAnnotator.tool.redact"));
+	return canvas;
 }
-/** 用当前工具拖一笔（默认工具是打码）。 */
+/** 用当前工具拖一笔（`annotate` 选好了打码）。 */
 function draw(el: HTMLElement) {
 	vi.spyOn(el, "getBoundingClientRect").mockReturnValue(
 		new DOMRect(0, 0, 40, 30),

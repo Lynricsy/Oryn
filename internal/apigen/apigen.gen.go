@@ -7214,6 +7214,114 @@ func (e ThreadWorkspaceState) Valid() bool {
 	}
 }
 
+// Defines values for TurnUndoAction.
+const (
+	TurnUndoCreate TurnUndoAction = "create"
+	TurnUndoDelete TurnUndoAction = "delete"
+	TurnUndoModify TurnUndoAction = "modify"
+	TurnUndoRename TurnUndoAction = "rename"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoAction enum.
+func (e TurnUndoAction) Valid() bool {
+	switch e {
+	case TurnUndoCreate:
+		return true
+	case TurnUndoDelete:
+		return true
+	case TurnUndoModify:
+		return true
+	case TurnUndoRename:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoItemReason.
+const (
+	TurnUndoContent     TurnUndoItemReason = "content"
+	TurnUndoIgnored     TurnUndoItemReason = "ignored"
+	TurnUndoPathBlocked TurnUndoItemReason = "path"
+	TurnUndoSubmodule   TurnUndoItemReason = "submodule"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoItemReason enum.
+func (e TurnUndoItemReason) Valid() bool {
+	switch e {
+	case TurnUndoContent:
+		return true
+	case TurnUndoIgnored:
+		return true
+	case TurnUndoPathBlocked:
+		return true
+	case TurnUndoSubmodule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoItemStatus.
+const (
+	TurnUndoBlocked  TurnUndoItemStatus = "blocked"
+	TurnUndoConflict TurnUndoItemStatus = "conflict"
+	TurnUndoDone     TurnUndoItemStatus = "done"
+	TurnUndoReady    TurnUndoItemStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoItemStatus enum.
+func (e TurnUndoItemStatus) Valid() bool {
+	switch e {
+	case TurnUndoBlocked:
+		return true
+	case TurnUndoConflict:
+		return true
+	case TurnUndoDone:
+		return true
+	case TurnUndoReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoReason.
+const (
+	TurnUndoGitError     TurnUndoReason = "git_error"
+	TurnUndoHeadMoved    TurnUndoReason = "head_moved"
+	TurnUndoIncomplete   TurnUndoReason = "incomplete"
+	TurnUndoLegacy       TurnUndoReason = "legacy"
+	TurnUndoMisaligned   TurnUndoReason = "misaligned"
+	TurnUndoMissing      TurnUndoReason = "missing"
+	TurnUndoTimeout      TurnUndoReason = "timeout"
+	TurnUndoTooManyFiles TurnUndoReason = "too_many_files"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoReason enum.
+func (e TurnUndoReason) Valid() bool {
+	switch e {
+	case TurnUndoGitError:
+		return true
+	case TurnUndoHeadMoved:
+		return true
+	case TurnUndoIncomplete:
+		return true
+	case TurnUndoLegacy:
+		return true
+	case TurnUndoMisaligned:
+		return true
+	case TurnUndoMissing:
+		return true
+	case TurnUndoTimeout:
+		return true
+	case TurnUndoTooManyFiles:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UntrustedCredentialKind.
 const (
 	UntrustedCredentialKindEnv         UntrustedCredentialKind = "env"
@@ -13448,8 +13556,11 @@ type Entry struct {
 // Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
 type EntryEmbed struct {
 	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
+	Mime string `json:"mime"`
+
+	// Name 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
 
 	// Size 字节数（≤ 100 MiB）
 	Size int64 `json:"size"`
@@ -14431,6 +14542,35 @@ type GitStatus struct {
 	Truncated bool `json:"truncated"`
 }
 
+// GitTurn defines model for GitTurn.
+type GitTurn struct {
+	Repos []GitTurnRepo `json:"repos"`
+
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `json:"turn"`
+}
+
+// GitTurnList defines model for GitTurnList.
+type GitTurnList struct {
+	// Interrupted 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+	Interrupted *TurnUndoInterrupted `json:"interrupted,omitempty"`
+
+	// Turns 旧到新
+	Turns []GitTurn        `json:"turns"`
+	Undos []TurnUndoRecord `json:"undos"`
+}
+
+// GitTurnRepo defines model for GitTurnRepo.
+type GitTurnRepo struct {
+	// Files 净改动的文件数；快照不可用时为 0
+	Files int     `json:"files"`
+	Mount *string `json:"mount,omitempty"`
+
+	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	Reason *TurnUndoReason `json:"reason,omitempty"`
+}
+
 // HealthDayItem defines model for HealthDayItem.
 type HealthDayItem struct {
 	// Date 手机时区的本地日期（YYYY-MM-DD）
@@ -15335,11 +15475,14 @@ type LinkCtlEntryCursor struct {
 
 // LinkCtlEntryEmbed defines model for LinkCtlEntryEmbed.
 type LinkCtlEntryEmbed struct {
-	Line   int    `json:"line"`
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Target string `json:"target"`
+	Line int    `json:"line"`
+	Mime string `json:"mime"`
+
+	// Name 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
+	Size   int64   `json:"size"`
+	Target string  `json:"target"`
 }
 
 // LinkCtlError defines model for LinkCtlError.
@@ -24413,6 +24556,156 @@ type TotpEnrollment struct {
 	Secret string `json:"secret"`
 }
 
+// TurnUndoAction 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+type TurnUndoAction string
+
+// TurnUndoFile defines model for TurnUndoFile.
+type TurnUndoFile struct {
+	// Action 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+	Action  TurnUndoAction `json:"action"`
+	OldPath *string        `json:"oldPath,omitempty"`
+
+	// Path 仓库内相对路径，工作区里现在的名字
+	Path string `json:"path"`
+
+	// Paths 一起撤的全部路径（改名的新旧名字），只能一起选
+	Paths []string `json:"paths"`
+
+	// Turns 改过它的轮次
+	Turns []string `json:"turns"`
+}
+
+// TurnUndoInterrupted 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+type TurnUndoInterrupted struct {
+	// At UTC 毫秒时间戳
+	At   TimestampMs         `json:"at"`
+	Left []TurnUndoSelection `json:"left"`
+
+	// Restore 中断的是恢复
+	Restore bool     `json:"restore"`
+	Turns   []string `json:"turns"`
+}
+
+// TurnUndoItem defines model for TurnUndoItem.
+type TurnUndoItem struct {
+	// End 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么
+	End  *string      `json:"end,omitempty"`
+	File TurnUndoFile `json:"file"`
+
+	// Merged 文件后来在别处也改过，那些会保留
+	Merged bool `json:"merged"`
+
+	// Reason `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+	// 符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+	Reason *TurnUndoItemReason `json:"reason,omitempty"`
+
+	// Saved 主人在这几轮进行时经 Oryn 存过它
+	Saved bool `json:"saved"`
+
+	// Status `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+	// 后两种不会改动
+	Status TurnUndoItemStatus `json:"status"`
+}
+
+// TurnUndoItemReason `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+// 符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+type TurnUndoItemReason string
+
+// TurnUndoItemStatus `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+// 后两种不会改动
+type TurnUndoItemStatus string
+
+// TurnUndoMissingTurn defines model for TurnUndoMissingTurn.
+type TurnUndoMissingTurn struct {
+	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	Reason TurnUndoReason `json:"reason"`
+	Turn   string         `json:"turn"`
+}
+
+// TurnUndoPreview defines model for TurnUndoPreview.
+type TurnUndoPreview struct {
+	Repos []TurnUndoRepo `json:"repos"`
+
+	// Token 工作区与清单的指纹，撤回时带回；对不上就什么也不写
+	Token string `json:"token"`
+}
+
+// TurnUndoPreviewRequest defines model for TurnUndoPreviewRequest.
+type TurnUndoPreviewRequest struct {
+	// Turns 各轮首条用户消息的 entryId
+	Turns []string `json:"turns"`
+}
+
+// TurnUndoReason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+type TurnUndoReason string
+
+// TurnUndoRecord 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
+type TurnUndoRecord struct {
+	// At UTC 毫秒时间戳
+	At    TimestampMs          `json:"at"`
+	ID    string               `json:"id"`
+	Repos []TurnUndoRecordRepo `json:"repos"`
+	Turns []string             `json:"turns"`
+}
+
+// TurnUndoRecordRepo defines model for TurnUndoRecordRepo.
+type TurnUndoRecordRepo struct {
+	Files []TurnUndoFile `json:"files"`
+	Mount *string        `json:"mount,omitempty"`
+}
+
+// TurnUndoRepo defines model for TurnUndoRepo.
+type TurnUndoRepo struct {
+	Items []TurnUndoItem `json:"items"`
+
+	// Mixed 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑
+	Mixed bool `json:"mixed"`
+
+	// Mount 关联仓库的挂载名；省略 = 主仓库
+	Mount *string `json:"mount,omitempty"`
+
+	// Now 工作区现在的树
+	Now *string `json:"now,omitempty"`
+
+	// Root 仓库顶层的绝对路径
+	Root string `json:"root"`
+
+	// Target 全部撤回后的树
+	Target *string `json:"target,omitempty"`
+
+	// Unavailable 撤不了的轮次，其余轮次照常
+	Unavailable []TurnUndoMissingTurn `json:"unavailable"`
+}
+
+// TurnUndoRequest defines model for TurnUndoRequest.
+type TurnUndoRequest struct {
+	Select []TurnUndoSelection `json:"select"`
+	Token  string              `json:"token"`
+	Turns  []string            `json:"turns"`
+}
+
+// TurnUndoRestoreRequest defines model for TurnUndoRestoreRequest.
+type TurnUndoRestoreRequest struct {
+	ID string `json:"id"`
+}
+
+// TurnUndoRestoreResult defines model for TurnUndoRestoreResult.
+type TurnUndoRestoreResult struct {
+	// Kept 撤回之后又改过、没有恢复的文件
+	Kept     []TurnUndoSelection `json:"kept"`
+	Restored int                 `json:"restored"`
+}
+
+// TurnUndoSelection defines model for TurnUndoSelection.
+type TurnUndoSelection struct {
+	Mount *string `json:"mount,omitempty"`
+
+	// Paths 选中的 `TurnUndoItem.file.path`
+	Paths []string `json:"paths"`
+}
+
 // UIAnswerRecord defines model for UiAnswerRecord.
 type UIAnswerRecord struct {
 	// Key 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略
@@ -26654,6 +26947,18 @@ type DeleteChatSecretParams struct {
 	ProjectID *ProjectID       `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
+// GetHomeComposerImageHistoryParams defines parameters for GetHomeComposerImageHistory.
+type GetHomeComposerImageHistoryParams struct {
+	// Ref 这张图的附件条目 key、附件 id、文件库文件 id
+	Ref []string `form:"ref" json:"ref"`
+
+	// Image 图片字节的 sha256（十六进制）
+	Image *string `form:"image,omitempty" json:"image,omitempty"`
+
+	// Masked 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
+}
+
 // GetComposerSuggestionsParams defines parameters for GetComposerSuggestions.
 type GetComposerSuggestionsParams struct {
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
@@ -27146,6 +27451,64 @@ type GetOrbGitStatusParams struct {
 
 	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
 	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// UndoOrbTurnsParams defines parameters for UndoOrbTurns.
+type UndoOrbTurnsParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbTurnUndoDiffParams defines parameters for GetOrbTurnUndoDiff.
+type GetOrbTurnUndoDiffParams struct {
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// From 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`）
+	From string `form:"from" json:"from"`
+	To   string `form:"to" json:"to"`
+	Path string `form:"path" json:"path"`
+
+	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
+	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
+
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// PreviewOrbTurnUndoParams defines parameters for PreviewOrbTurnUndo.
+type PreviewOrbTurnUndoParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// RestoreOrbTurnUndoParams defines parameters for RestoreOrbTurnUndo.
+type RestoreOrbTurnUndoParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// ListOrbGitTurnsParams defines parameters for ListOrbGitTurns.
+type ListOrbGitTurnsParams struct {
+	// Undos 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+	Undos *bool `form:"undos,omitempty" json:"undos,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -28085,6 +28448,9 @@ type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
 // PutHomeComposerDraftJSONRequestBody defines body for PutHomeComposerDraft for application/json ContentType.
 type PutHomeComposerDraftJSONRequestBody = ComposerDraftInput
 
+// RecordHomeComposerDerivationJSONRequestBody defines body for RecordHomeComposerDerivation for application/json ContentType.
+type RecordHomeComposerDerivationJSONRequestBody = ComposerDerivationInput
+
 // WithholdHomeComposerAttachmentsJSONRequestBody defines body for WithholdHomeComposerAttachments for application/json ContentType.
 type WithholdHomeComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
 
@@ -28204,6 +28570,15 @@ type RenameOrbFsJSONRequestBody = FsRenameRequest
 
 // StageOrbGitJSONRequestBody defines body for StageOrbGit for application/json ContentType.
 type StageOrbGitJSONRequestBody = GitPathsRequest
+
+// UndoOrbTurnsJSONRequestBody defines body for UndoOrbTurns for application/json ContentType.
+type UndoOrbTurnsJSONRequestBody = TurnUndoRequest
+
+// PreviewOrbTurnUndoJSONRequestBody defines body for PreviewOrbTurnUndo for application/json ContentType.
+type PreviewOrbTurnUndoJSONRequestBody = TurnUndoPreviewRequest
+
+// RestoreOrbTurnUndoJSONRequestBody defines body for RestoreOrbTurnUndo for application/json ContentType.
+type RestoreOrbTurnUndoJSONRequestBody = TurnUndoRestoreRequest
 
 // UnstageOrbGitJSONRequestBody defines body for UnstageOrbGit for application/json ContentType.
 type UnstageOrbGitJSONRequestBody = GitPathsRequest
@@ -32623,6 +32998,12 @@ type ServerInterface interface {
 	// DeleteHomeComposerConflict 删除一份首页草稿冲突副本
 	// (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
 	DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string)
+	// RecordHomeComposerDerivation 登记首页输入框里一个标注副本由哪个附件条目而来
+	// (POST /api/v1/composer/home-draft/derivations)
+	RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request)
+	// GetHomeComposerImageHistory 首页输入框里的一张图以前是不是交给过 agent
+	// (GET /api/v1/composer/home-draft/image-history)
+	GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request, params GetHomeComposerImageHistoryParams)
 	// WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/composer/home-draft/withheld)
 	WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
@@ -32977,6 +33358,21 @@ type ServerInterface interface {
 	// GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 	// (GET /api/v1/orbs/{id}/git/status)
 	GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams)
+	// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
+	// (POST /api/v1/orbs/{id}/git/turn-undo)
+	UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams)
+	// GetOrbTurnUndoDiff 预览里一个文件的差异（两棵树之间）
+	// (GET /api/v1/orbs/{id}/git/turn-undo/diff)
+	GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnUndoDiffParams)
+	// PreviewOrbTurnUndo 看撤回这几轮的文件改动会做什么；不改工作区
+	// (POST /api/v1/orbs/{id}/git/turn-undo/preview)
+	PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params PreviewOrbTurnUndoParams)
+	// RestoreOrbTurnUndo 把一次撤回放回来；撤回之后又改过同一处的不动
+	// (POST /api/v1/orbs/{id}/git/turn-undo/restore)
+	RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params RestoreOrbTurnUndoParams)
+	// ListOrbGitTurns 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+	// (GET /api/v1/orbs/{id}/git/turns)
+	ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbGitTurnsParams)
 	// UnstageOrbGit 取消暂存（`git reset -q HEAD -- <paths>`；HEAD 未出生时 `git rm -r -q --cached`）
 	// (POST /api/v1/orbs/{id}/git/unstage)
 	UnstageOrbGit(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UnstageOrbGitParams)
@@ -35272,6 +35668,18 @@ func (_ Unimplemented) DeleteHomeComposerConflict(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// RecordHomeComposerDerivation 登记首页输入框里一个标注副本由哪个附件条目而来
+// (POST /api/v1/composer/home-draft/derivations)
+func (_ Unimplemented) RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetHomeComposerImageHistory 首页输入框里的一张图以前是不是交给过 agent
+// (GET /api/v1/composer/home-draft/image-history)
+func (_ Unimplemented) GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request, params GetHomeComposerImageHistoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 // (POST /api/v1/composer/home-draft/withheld)
 func (_ Unimplemented) WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
@@ -35977,6 +36385,36 @@ func (_ Unimplemented) StageOrbGit(w http.ResponseWriter, r *http.Request, id Or
 // GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 // (GET /api/v1/orbs/{id}/git/status)
 func (_ Unimplemented) GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
+// (POST /api/v1/orbs/{id}/git/turn-undo)
+func (_ Unimplemented) UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbTurnUndoDiff 预览里一个文件的差异（两棵树之间）
+// (GET /api/v1/orbs/{id}/git/turn-undo/diff)
+func (_ Unimplemented) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnUndoDiffParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewOrbTurnUndo 看撤回这几轮的文件改动会做什么；不改工作区
+// (POST /api/v1/orbs/{id}/git/turn-undo/preview)
+func (_ Unimplemented) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params PreviewOrbTurnUndoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreOrbTurnUndo 把一次撤回放回来；撤回之后又改过同一处的不动
+// (POST /api/v1/orbs/{id}/git/turn-undo/restore)
+func (_ Unimplemented) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params RestoreOrbTurnUndoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOrbGitTurns 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+// (GET /api/v1/orbs/{id}/git/turns)
+func (_ Unimplemented) ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbGitTurnsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -43628,6 +44066,79 @@ func (siw *ServerInterfaceWrapper) DeleteHomeComposerConflict(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// RecordHomeComposerDerivation operation middleware
+func (siw *ServerInterfaceWrapper) RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordHomeComposerDerivation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHomeComposerImageHistory operation middleware
+func (siw *ServerInterfaceWrapper) GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetHomeComposerImageHistoryParams
+
+	// ------------- Required query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "image" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image", r.URL.Query(), &params.Image, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "image"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "image", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "masked" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "masked", r.URL.Query(), &params.Masked, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "masked"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "masked", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHomeComposerImageHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WithholdHomeComposerAttachments operation middleware
 func (siw *ServerInterfaceWrapper) WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
 
@@ -47680,6 +48191,307 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOrbGitStatus(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoOrbTurns operation middleware
+func (siw *ServerInterfaceWrapper) UndoOrbTurns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UndoOrbTurnsParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoOrbTurns(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbTurnUndoDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnUndoDiffParams
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "oldPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "oldPath", r.URL.Query(), &params.OldPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "oldPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "oldPath", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnUndoDiff(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewOrbTurnUndo operation middleware
+func (siw *ServerInterfaceWrapper) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewOrbTurnUndoParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewOrbTurnUndo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreOrbTurnUndo operation middleware
+func (siw *ServerInterfaceWrapper) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestoreOrbTurnUndoParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreOrbTurnUndo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrbGitTurns operation middleware
+func (siw *ServerInterfaceWrapper) ListOrbGitTurns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrbGitTurnsParams
+
+	// ------------- Optional query parameter "undos" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "undos", r.URL.Query(), &params.Undos, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "undos"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "undos", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrbGitTurns(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -58510,6 +59322,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/snapshot-diff", wrapper.GetOrbGitSnapshotDiff)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turns", wrapper.ListOrbGitTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/preview", wrapper.PreviewOrbTurnUndo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/diff", wrapper.GetOrbTurnUndoDiff)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo", wrapper.UndoOrbTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/restore", wrapper.RestoreOrbTurnUndo)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/commits", wrapper.ListOrbGitCommits)
 	})
 	r.Group(func(r chi.Router) {
@@ -58721,6 +59548,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/composer/home-draft/withheld/release", wrapper.ReleaseHomeComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/home-draft/derivations", wrapper.RecordHomeComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/home-draft/image-history", wrapper.GetHomeComposerImageHistory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/composer/home-draft/conflicts/{conflictId}", wrapper.DeleteHomeComposerConflict)

@@ -3717,7 +3717,9 @@ export class MockServer {
 				p,
 			);
 		const historyMatch =
-			/^threads\/([^/]+)\/composer-draft\/image-history$/.exec(p);
+			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)\/image-history$/.exec(
+				p,
+			);
 		if (historyMatch && m === "GET") {
 			// 不翻转录：只看附件块里有没有列着它
 			const refs = url.searchParams.getAll("ref");

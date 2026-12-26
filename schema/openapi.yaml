@@ -3545,6 +3545,138 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GitSnapshotDiff' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turns:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: listOrbGitTurns
+      parameters:
+        - name: undos
+          in: query
+          description: 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+          schema: { type: boolean }
+      summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+      description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/preview:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: previewOrbTurnUndo
+      summary: 看撤回这几轮的文件改动会做什么；不改工作区
+      description: |
+        会唤醒 orb。一起撤的几轮从新到旧逐轮退。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoPreviewRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoPreview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/diff:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnUndoDiff
+      summary: 预览里一个文件的差异（两棵树之间）
+      parameters:
+        - { $ref: '#/components/parameters/GitMountQuery' }
+        - name: from
+          in: query
+          required: true
+          description: 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`）
+          schema: { type: string }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitFileDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: undoOrbTurns
+      summary: 撤回选中的文件改动；要么全部写成，要么都不写
+      description: |
+        409：`agent_working` 这台 orb 上有线程在跑（含没跑完的后台任务）；`turn_undo_stale` 预览之后工作区变了，一个文件也没写；
+        `turn_undo_changed` 写的途中有文件被别人改了，已退回原样。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRecord' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/restore:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: restoreOrbTurnUndo
+      summary: 把一次撤回放回来；撤回之后又改过同一处的不动
+      description: |
+        409 同 `undoOrbTurns`；这次撤回已经全部恢复或不再留着 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRestoreRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRestoreResult' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/commits:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -5044,6 +5176,60 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WithheldAttachments' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/composer/home-draft/derivations:
+    post:
+      tags: [threads]
+      operationId: recordHomeComposerDerivation
+      summary: 登记首页输入框里一个标注副本由哪个附件条目而来
+      description: |-
+        规则与错误同 `POST /api/v1/threads/{id}/composer-draft/derivations`；`parents` 里的附件只能是还没绑定线程的。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerDerivationInput' }
+      responses:
+        '200':
+          description: 这个输入框现有的不可发送记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WithheldAttachments' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/composer/home-draft/image-history:
+    get:
+      tags: [threads]
+      operationId: getHomeComposerImageHistory
+      summary: 首页输入框里的一张图以前是不是交给过 agent
+      description: |-
+        首页还没有对话，自己不会发过：别的对话用过只算 `maybe`。参数同 `GET /api/v1/threads/{id}/composer-draft/image-history`。
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: 这张图的附件条目 key、附件 id、文件库文件 id
+          schema: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+        - name: image
+          in: query
+          description: 图片字节的 sha256（十六进制）
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        - name: masked
+          in: query
+          description: 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 查得到的依据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerImageHistory' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/composer/home-draft/conflicts/{conflictId}:
     delete:
@@ -22995,6 +23181,9 @@ components:
         mime:
           type: string
           description: 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
+        name:
+          type: string
+          description: 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略
         sourceThreadId:
           description: Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略
           allOf:
@@ -26108,6 +26297,145 @@ components:
           type: boolean
           description: 文件列表是否截断
         diff: { $ref: '#/components/schemas/GitFileDiff' }
+    TurnUndoReason:
+      type: string
+      description: |
+        这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+        合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy]
+      x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy]
+    TurnUndoAction:
+      type: string
+      description: 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+      enum: [modify, create, delete, rename]
+      x-enum-varnames: [TurnUndoModify, TurnUndoCreate, TurnUndoDelete, TurnUndoRename]
+    TurnUndoFile:
+      type: object
+      required: [path, action, paths, turns]
+      properties:
+        path: { type: string, description: 仓库内相对路径，工作区里现在的名字 }
+        oldPath: { type: string }
+        action: { $ref: '#/components/schemas/TurnUndoAction' }
+        paths: { type: array, items: { type: string }, description: 一起撤的全部路径（改名的新旧名字），只能一起选 }
+        turns: { type: array, items: { type: string }, description: 改过它的轮次 }
+    TurnUndoItem:
+      type: object
+      required: [file, status, merged, saved]
+      properties:
+        file: { $ref: '#/components/schemas/TurnUndoFile' }
+        status:
+          type: string
+          description: |
+            `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+            后两种不会改动
+          enum: [ready, done, conflict, blocked]
+          x-enum-varnames: [TurnUndoReady, TurnUndoDone, TurnUndoConflict, TurnUndoBlocked]
+        reason:
+          type: string
+          description: |
+            `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+            符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+          enum: [ignored, submodule, path, content]
+          x-enum-varnames: [TurnUndoIgnored, TurnUndoSubmodule, TurnUndoPathBlocked, TurnUndoContent]
+        merged: { type: boolean, description: 文件后来在别处也改过，那些会保留 }
+        saved: { type: boolean, description: 主人在这几轮进行时经 Oryn 存过它 }
+        end: { type: string, description: 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 }
+    TurnUndoMissingTurn:
+      type: object
+      required: [turn, reason]
+      properties:
+        turn: { type: string }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    TurnUndoRepo:
+      type: object
+      required: [root, unavailable, mixed, items]
+      properties:
+        mount: { type: string, description: 关联仓库的挂载名；省略 = 主仓库 }
+        root: { type: string, description: 仓库顶层的绝对路径 }
+        unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
+        mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
+        items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }
+        now: { type: string, description: 工作区现在的树 }
+        target: { type: string, description: 全部撤回后的树 }
+    TurnUndoPreviewRequest:
+      type: object
+      required: [turns]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string }, description: 各轮首条用户消息的 entryId }
+    TurnUndoPreview:
+      type: object
+      required: [token, repos]
+      properties:
+        token: { type: string, description: 工作区与清单的指纹，撤回时带回；对不上就什么也不写 }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRepo' } }
+    TurnUndoSelection:
+      type: object
+      required: [paths]
+      properties:
+        mount: { type: string }
+        paths: { type: array, items: { type: string }, description: 选中的 `TurnUndoItem.file.path` }
+    TurnUndoRequest:
+      type: object
+      required: [turns, token, select]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string } }
+        token: { type: string }
+        select: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    TurnUndoRecordRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/TurnUndoFile' } }
+    TurnUndoRecord:
+      type: object
+      required: [id, at, turns, repos]
+      description: 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
+      properties:
+        id: { type: string }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecordRepo' } }
+    TurnUndoRestoreRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+    TurnUndoRestoreResult:
+      type: object
+      required: [restored, kept]
+      properties:
+        restored: { type: integer }
+        kept: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' }, description: 撤回之后又改过、没有恢复的文件 }
+    GitTurnRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: integer, description: 净改动的文件数；快照不可用时为 0 }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    GitTurn:
+      type: object
+      required: [turn, repos]
+      properties:
+        turn: { type: string, description: 本轮首条用户消息的 entryId }
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnRepo' } }
+    TurnUndoInterrupted:
+      type: object
+      required: [at, turns, restore, left]
+      description: 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+      properties:
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        restore: { type: boolean, description: 中断的是恢复 }
+        left: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    GitTurnList:
+      type: object
+      required: [turns, undos]
+      properties:
+        turns: { type: array, items: { $ref: '#/components/schemas/GitTurn' }, description: 旧到新 }
+        undos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecord' } }
+        interrupted: { $ref: '#/components/schemas/TurnUndoInterrupted' }
     GitCommit:
       type: object
       required: [sha, shortSha, subject, authorName, authorEmail, ts]
@@ -29109,6 +29437,9 @@ components:
         sha256: { type: string }
         size: { type: integer, format: int64 }
         mime: { type: string }
+        name:
+          type: string
+          description: 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它
     LinkCtlEntriesAppendResult:
       type: object
       description: '`accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发'
