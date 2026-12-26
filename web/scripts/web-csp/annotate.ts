@@ -77,7 +77,7 @@ async function attachImage(d: Device) {
 		mimeType: "image/png",
 		buffer: await samplePng(d.page, 400, 300),
 	});
-	await d.button(`标注 ${NAME}`).waitFor();
+	await d.button(`编辑 ${NAME}`).waitFor();
 }
 
 /** 等上传好的附件随草稿同步到服务端：刷新的页面与另一台设备从那里取。 */
@@ -100,7 +100,7 @@ async function annotate(d: Device, masks = true) {
 		throw new Error(`标注没有打开：${await alert.textContent()}`);
 	const tool = (name: string) =>
 		d.page
-			.getByRole("toolbar", { name: "标注工具" })
+			.getByRole("toolbar", { name: "编辑工具" })
 			.getByRole("button", { name })
 			.click();
 	await tool("裁剪");
@@ -194,16 +194,16 @@ export const annotateScenarios: Scenario[] = [
 			const d = await open();
 			await d.goto(`/t/${await d.newThread()}`);
 			await attachImage(d);
-			await d.button(`标注 ${NAME}`).click();
+			await d.button(`编辑 ${NAME}`).click();
 			await annotate(d);
-			await d.button(`标注 ${COPY}`).waitFor();
+			await d.button(`编辑 ${COPY}`).waitFor();
 			await checkSent(d, await send(d, "fresh"));
 
 			await d.page.locator("main img").last().click();
-			await d.button("标注副本").click();
+			await d.button("编辑副本").click();
 			await annotate(d, false);
 			await d
-				.button(`标注 ${NAME.replace(".png", "-annotated-annotated.png")}`)
+				.button(`编辑 ${NAME.replace(".png", "-annotated-annotated.png")}`)
 				.waitFor();
 		},
 	},
@@ -216,7 +216,7 @@ export const annotateScenarios: Scenario[] = [
 			await attachImage(a);
 			await draftSynced(a, thread);
 			await a.page.reload();
-			await a.button(`标注 ${NAME}`).click();
+			await a.button(`编辑 ${NAME}`).click();
 			await a.page.getByTestId("annotator-canvas").waitFor();
 			await closeAnnotator(a);
 
@@ -225,7 +225,7 @@ export const annotateScenarios: Scenario[] = [
 			const content = "**/api/v1/attachments/*/content*";
 			await b.context.route(content, (r) => r.fulfill({ status: 502 }));
 			await b.goto(`/t/${thread}`);
-			await b.button(`标注 ${NAME}`).click();
+			await b.button(`编辑 ${NAME}`).click();
 			const dialog = b.page.getByRole("dialog");
 			await dialog.getByRole("alert").waitFor();
 			const why = await dialog.getByRole("alert").textContent();
@@ -237,7 +237,7 @@ export const annotateScenarios: Scenario[] = [
 			await closeAnnotator(b);
 			await b.context.unroute(content);
 
-			await b.button(`标注 ${NAME}`).click();
+			await b.button(`编辑 ${NAME}`).click();
 			await annotate(b);
 			await checkSent(b, await send(b, "other"));
 		},
@@ -270,7 +270,7 @@ export const annotateScenarios: Scenario[] = [
 				state: JSON.stringify({ attachments: [item], tokens: [] }),
 			});
 			await d.goto(`/t/${m.space}`);
-			await d.button(`标注 ${NAME}`).click();
+			await d.button(`编辑 ${NAME}`).click();
 			await annotate(d);
 			await checkSent(d, await send(d, "library"));
 		},

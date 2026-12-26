@@ -17,7 +17,6 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -30,11 +29,11 @@ import {
 	copyImageToClipboard,
 	downloadImage,
 } from "../../lib/context-menu/image-actions";
-import { isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { motionAllowed } from "../../lib/motion";
 import { showToast } from "../../state/toasts";
 import { ChromeBar, ChromeLead, ChromeTail } from "../layout/WindowControls";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
+import { DockBtn, useLightboxLayer } from "./lightbox-chrome";
 import { Spinner } from "./primitives";
 
 export interface LightboxImage {
@@ -70,37 +69,6 @@ function clamp(v: number, min: number, max: number): number {
 
 function nextBackdrop(cur: BackdropMode): BackdropMode {
 	return cur === "dark" ? "checker" : cur === "checker" ? "light" : "dark";
-}
-
-function DockBtn({
-	icon,
-	label,
-	active,
-	disabled,
-	onClick,
-}: {
-	icon: IconName;
-	label: string;
-	active?: boolean;
-	disabled?: boolean;
-	onClick: () => void;
-}): ReactNode {
-	return (
-		<button
-			type="button"
-			disabled={disabled}
-			aria-label={label}
-			title={label}
-			onClick={onClick}
-			className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 disabled:pointer-events-none disabled:opacity-35 ${
-				active
-					? "bg-white/20 text-white"
-					: "text-white/80 hover:bg-white/12 hover:text-white active:bg-white/20"
-			}`}
-		>
-			<Icon name={icon} size={16} />
-		</button>
-	);
 }
 
 export function ImageLightbox({
@@ -142,16 +110,6 @@ export function ImageLightbox({
 	const thumbRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
-
-	// 记下打开灯箱前的聚焦元素以便关闭后还原
-	const openerRef = useRef<HTMLElement | null | undefined>(undefined);
-	if (openerRef.current === undefined) {
-		openerRef.current =
-			typeof document !== "undefined" &&
-			document.activeElement instanceof HTMLElement
-				? document.activeElement
-				: null;
-	}
 
 	// 最新状态 ref 供非 React 原生事件（wheel / keydown）读取，避免频繁重绑监听
 	const viewRef = useRef({ zoom, pan, safeIndex, count });
@@ -279,23 +237,11 @@ export function ImageLightbox({
 			setPan({ x: 0, y: 0 });
 		}
 	}, [natural, fitted, zoomTo]);
-	// 模态栈、inert 与全局键盘快捷键
-	useLayoutEffect(() => {
-		const host = hostRef.current;
-		const dialog = dialogRef.current;
-		if (!host || !dialog) return;
-		const opener = openerRef.current;
-		const previous = opener && !host.contains(opener) ? opener : null;
-		const release = pushModal(host);
-		if (!dialog.contains(document.activeElement)) {
-			dialog.focus({ preventScroll: true });
-		}
-		const onKey = (e: KeyboardEvent) => {
-			if (!isTopModal(host)) return;
-			if (e.key === "Tab") {
-				trapTab(e, dialog);
-				return;
-			}
+
+	useLightboxLayer(
+		hostRef,
+		dialogRef,
+		(e) => {
 			if (e.key === "Escape") {
 				e.preventDefault();
 				onCloseRef.current();
@@ -340,14 +286,9 @@ export function ImageLightbox({
 					setBackdrop(nextBackdrop);
 					break;
 			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => {
-			window.removeEventListener("keydown", onKey);
-			release();
-			if (previous?.isConnected) previous.focus();
-		};
-	}, [goTo, resetTransform, stepZoom, toggleActualSize]);
+		},
+		current !== undefined,
+	);
 
 	// 舞台滚轮缩放（non-passive 以阻止底层滚动与浏览器页面缩放）
 	useEffect(() => {
