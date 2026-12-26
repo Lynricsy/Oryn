@@ -345,6 +345,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	l.streamCtx = WithLink(l.streamCtx, l.gen)
 	s.linkUps[orb.ID] = l.gen
 	delete(s.linkDown, orb.ID)
+	delete(s.respawning, orb.ID)
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
 	var firing *runnerTimer
@@ -864,7 +865,7 @@ func (s *Service) runPhase(l *orbLink) {
 	if ready && s.pendingLinked(ctx, l.orbID) {
 		// 补同步之后、进 ready 之前又写入的挂载：SyncLinked 那时看到的不是 ready，不会处理（orbd 不支持时由它置为 failed）
 		go func() {
-			if err := s.SyncLinked(context.WithoutCancel(ctx), l.orbID); err != nil {
+			if err := s.syncLinked(context.WithoutCancel(ctx), l.orbID, true); err != nil {
 				slog.Warn("同步关联仓库失败", "orb", l.orbID, "err", err)
 			}
 		}()

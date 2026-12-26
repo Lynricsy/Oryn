@@ -364,6 +364,7 @@ func TestRunPhaseLinkedDeferResume(t *testing.T) {
 	prj, core := e.project("app", nil), e.project("core", nil)
 	release := e.gateSnapshots()
 	o := e.spawnUnconnected(prj)
+	unlock := e.svc.lockLinked(o.ID) // MountLinked 的后台同步等到 ready 之后才轮到
 	require.NoError(t, e.svc.MountLinked(ctx, o.ID, []LinkedMount{{ProjectID: core, MountName: "core"}}))
 	require.NoError(t, e.drv.orbd(o.ID).connect())
 	e.waitBuilding(prj)
@@ -375,7 +376,8 @@ func TestRunPhaseLinkedDeferResume(t *testing.T) {
 	release()
 	e.waitState(o.ID, StateReady, 10*time.Second)
 	assert.Equal(t, map[string]string{"core": "ready"}, orbRepos(t, e.st, o.ID))
-	assert.NotContains(t, e.drv.orbd(o.ID).methods(), "linked.apply")
+	unlock()
+	assert.Never(t, func() bool { return slices.Contains(e.drv.orbd(o.ID).methods(), "linked.apply") }, 300*time.Millisecond, 10*time.Millisecond)
 }
 
 // M53：阶段进行中才写入的挂载（Plan 之后）在进 ready 之前补一次 linked.apply；已在 Plan 里的随 setup.run 回写。
