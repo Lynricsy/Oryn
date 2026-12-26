@@ -3280,7 +3280,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - 主线的提醒：`POST /schedules`（`mode = thread`、`threadId` = 主线）可以建多条，`name` 必填且在主线内唯一（重名 → 409 `schedule_name_taken`），至多 50 条（超出 → 409 `schedule_limit`）。线程 API 的单数 `schedule` 摘要对主线省略。
 - 电脑：`createThread` 以 `executor.kind = orb` 指向助手的电脑 → 409 `orb_is_computer`；预热池与项目快照跳过它。
 
-确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，见下文「确认卡」。
+确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，高风险的（删除、付款、对外公开与凭据、全局 Agent 配置）和参数要看全文的没有一触作答（`quickAnswer` 为空，作答回 422 `not_answerable`），见下文「确认卡」。
 
 ### 宿主工具（只给全局助手）
 
