@@ -8,14 +8,15 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import {
 	type ConfirmCard,
+	cardTitle,
 	describeCard,
 	describeFact,
 } from "../../lib/confirm-card";
 import { formatBytes, formatDateTime } from "../../lib/format";
-import { DiffBlock, useLiveNow } from "../../tool-render/parts";
+import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
-import { CodeBlock } from "../markdown/Markdown";
 import { Icon } from "../ui/icons";
+import { ApprovalParams, type Params } from "./ApprovalParams";
 
 /** 控制面给改过的密钥写的标记（`internal/coord/confirm_card.go` 的 `redactedChanged`）。 */
 const REDACTED_CHANGED = "*** (changed)";
@@ -31,21 +32,29 @@ export function ConfirmCardView({
 	card,
 	message,
 	expired,
+	params,
 }: {
 	card: ConfirmCard;
 	/** 帧的英文正文：卡面没有参数全文时作详情 */
 	message: string;
 	/** 已过批准截止（`useCardExpired`） */
 	expired: boolean;
+	/** 参数全文的开合（`useParams(card.params)`） */
+	params: Params;
 }): ReactNode {
 	const { t } = useTranslation();
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
+	// 卡头写全了要对什么做什么，才不再写一遍；时刻、重复规则、付款内容这些卡头没有的照写
+	const extra = card.at !== undefined || card.repeat !== undefined;
+	const titled =
+		card.object !== undefined &&
+		(cardTitle(card, t, (k) => i18n.exists(k))?.includes(card.object) ?? false);
 	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
 	const details = card.params;
 	const diff = card.diff;
 	return (
 		<div data-testid="confirm-card" className="flex flex-col gap-2.5">
-			{line ? (
+			{line && titled && !extra ? null : line ? (
 				<p
 					data-testid="confirm-card-line"
 					className="m-0 font-medium text-fg text-sm leading-5"
@@ -125,13 +134,15 @@ export function ConfirmCardView({
 							className="tv-card"
 							style={{ border: 0, background: "transparent" }}
 						>
-							<DiffBlock
-								diff={diff.unified.replaceAll(
-									REDACTED_CHANGED,
-									`*** ${t("assistant.card.diff.changed")}`,
-								)}
-								maxLines={40}
-							/>
+							<ShowAllLines value>
+								<DiffBlock
+									diff={diff.unified.replaceAll(
+										REDACTED_CHANGED,
+										`*** ${t("assistant.card.diff.changed")}`,
+									)}
+									maxLines={40}
+								/>
+							</ShowAllLines>
 						</div>
 					) : (
 						<p className="m-0 text-muted text-xs">
@@ -141,20 +152,12 @@ export function ConfirmCardView({
 				</div>
 			)}
 			{details && (
-				<details data-testid="confirm-card-details" className="group text-xs">
-					<summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-fg">
-						<Icon
-							name="chevronRight"
-							size={12}
-							aria-hidden
-							className="transition-transform duration-150 group-open:rotate-90"
-						/>
-						{t("assistant.card.details")}
-					</summary>
-					<div className="[&_.md-code]:mb-0 [&_pre]:max-h-72 [&_pre]:overflow-y-auto [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-						<CodeBlock code={details} lang={null} />
-					</div>
-				</details>
+				<ApprovalParams
+					testId="confirm-card-details"
+					text={details}
+					label={t("assistant.card.details")}
+					params={params}
+				/>
 			)}
 		</div>
 	);

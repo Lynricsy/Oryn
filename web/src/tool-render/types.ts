@@ -202,6 +202,8 @@ export interface ToolRenderProps {
 	startedAt?: number;
 	/** Host capabilities (sub-session drill-down, …). */
 	host?: ToolRenderHost;
+	/** 编辑的操作行写成人话（审批卡）；不给时照原样显示。 */
+	plainOps?: boolean;
 	/** 输入段显示全文，不先截成几行（收在底部的原文点开时）。 */
 	full?: boolean;
 }

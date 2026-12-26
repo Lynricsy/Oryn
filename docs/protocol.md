@@ -3311,7 +3311,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - 主线的提醒：`POST /schedules`（`mode = thread`、`threadId` = 主线）可以建多条，`name` 必填且在主线内唯一（重名 → 409 `schedule_name_taken`），至多 50 条（超出 → 409 `schedule_limit`）。线程 API 的单数 `schedule` 摘要对主线省略。
 - 电脑：`createThread` 以 `executor.kind = orb` 指向助手的电脑 → 409 `orb_is_computer`；预热池与项目快照跳过它。
 
-确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，见下文「确认卡」。
+确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，高风险的（删除、付款、对外公开与凭据、全局 Agent 配置）和参数要看全文的没有一触作答（`quickAnswer` 为空，作答回 422 `not_answerable`），见下文「确认卡」。
 
 ### 宿主工具（只给全局助手）
 
@@ -7686,5 +7686,6 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **不丢、不重复**：正文与别的消息一样落在 `thread_sends`，直到旁问有了去处：答完；Core 把整理后的要求（`custom_message` 的 `btw-inject`）或原话放进主会话；或者退回输入框。没答完时主任务正常结束的，Core 把原话发给主任务；主人停止、出错、agent 进程没了的退回输入框；控制面重启后接着等。
 - **丢帧之后**：断线太久或控制面重启时，说明结束的那一帧可能丢了。重新同步后控制面用 Core 的 `get_btw_history` 核对还没有去处的旁问：答完的补上回答，还在答的继续等；会话静止后仍没有去处的对照会话记录，原话或整理后的要求在里面就是送达，不在就退回输入框。不会再写给 agent。
 - **卡片**：表 `thread_asides` 存问题、回答与去向，与会话条目同样是原文、只给主人看。快照的 `asides` 给出全部；变化时发 `oryn_aside`（`aside` 是完整的一条），回答增量是 `oryn_aside_delta`（`id`、`delta`）。`afterSeq` 是它在转录里的位置。
+- **拒绝审批时附的说明**：`steer` 帧带 `orynDenies: <审批的请求 id>`，不带 `orynAside`。审批还在时先于其它排着的消息交给 agent，客户端等它的回执再交拒绝，于是两者出现在 agent 的同一次请求里；审批已经不在时回 `ui_resolved`，说明不发。
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。

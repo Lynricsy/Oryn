@@ -73,7 +73,13 @@ const LONG_ASK = { question: QUESTION, options: OPTIONS, multi: true };
 /** 每种卡：挂在哪条线程、请求（不写就用 mock 自带的）、底栏里要够得着的按钮。 */
 const CARDS: Record<
 	string,
-	{ thread?: string; req?: object; button: string; pick?: boolean }
+	{
+		thread?: string;
+		req?: object /** 先点它，按钮才出现 */;
+		first?: string;
+		button: string;
+		pick?: boolean;
+	}
 > = {
 	协调者的提问: {
 		thread: SPACE,
@@ -118,6 +124,15 @@ const CARDS: Record<
 		button: "完成",
 	},
 	守门人: { thread: id("b011"), button: "拒绝" },
+	工具审批: {
+		req: ui("select", {
+			title: `Allow tool: launch\n${LINES.join("\n")}`,
+			options: ["Approve", "Approve launch for this session", "Deny"],
+			approval: true,
+		}),
+		first: "看全文",
+		button: "允许",
+	},
 	换配置: { button: "批准" },
 };
 
@@ -150,14 +165,21 @@ const reachable = (button: Locator) =>
 		return shown(title) ? "" : "标题被盖住";
 	});
 
-for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
-	CARDS,
-))
+for (const [
+	name,
+	{ thread = WORK, req, first, button, pick },
+] of Object.entries(CARDS))
 	test(`${name}：按钮一直看得见，内容自己滚`, async ({ page, isMobile }) => {
 		await seed(page, thread, ...(req ? [req] : []));
 		await page.goto(`/t/${thread}`);
 		const card = page.getByTestId("dock-tray").getByRole("dialog");
 		const go = card.getByRole("button", { name: button, exact: true });
+		if (first) {
+			const open = card.getByRole("button", { name: first, exact: true });
+			await expect(open).toBeAttached();
+			expect(await reachable(open), first).toBe("");
+			await open.click();
+		}
 		await expect(go).toBeAttached();
 		for (const height of isMobile ? [844] : [800, 500]) {
 			await page.setViewportSize({ width: isMobile ? 390 : 1280, height });
@@ -174,20 +196,23 @@ for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
 		await go.click();
 	});
 
-test("守门人：窗口矮到放不下三个选项时，滚动能够到最后一个", async ({
+test("守门人：窗口只有 340 高，拒绝、看全文和批准不用滚就够得着", async ({
 	page,
 	isMobile,
 }) => {
-	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
+	test.skip(isMobile, "视口由用例自己定");
 	await page.setViewportSize({ width: 1280, height: 340 });
 	await page.goto(`/t/${id("b011")}`);
 	const card = page.getByTestId("dock-tray").getByRole("dialog");
-	const deny = card.getByRole("button", { name: "拒绝", exact: true });
-	await expect(deny).toBeAttached();
-	expect(await reachable(deny)).toBe("按钮被裁掉或盖住");
-	await card.locator("[data-gate-options]").hover();
-	await page.mouse.wheel(0, 600);
-	await expect.poll(() => reachable(deny)).toBe("");
+	const check = (name: string) =>
+		expect
+			.poll(() => reachable(card.getByRole("button", { name, exact: true })))
+			.toBe("");
+	// 参数长，看过全文才出现「批准」
+	await check("看全文");
+	await card.getByRole("button", { name: "看全文" }).click();
+	await check("拒绝");
+	await check("批准…");
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */
@@ -291,6 +316,52 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		await submit.click();
 		await expect(card.getByText("第 8 项：")).toBeAttached();
 		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(0);
+	});
+
+const approvals = Array.from({ length: 8 }, (_, i) =>
+	ui("select", {
+		id: `appr-${i + 1}`,
+		title: `Allow tool: bash\nCommand: ${LINES.slice(0, 7).join("；")}；echo ${i + 1}`,
+		options: ["Approve", "Approve bash for this session", "Deny"],
+		approval: true,
+	}),
+);
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
+	test(`八件审批一起等（${room}）：每一件都选得到，拒绝和批准都够得着`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定");
+		await page.setViewportSize({ width, height });
+		await seed(page, WORK, ...approvals);
+		await page.goto(`/t/${WORK}`);
+		if (scale !== 1)
+			await page.evaluate((s) => {
+				document.documentElement.style.fontSize = `${16 * s}px`;
+			}, scale);
+		await keyboard(page, kb);
+		const queue = page.locator("[data-request-queue]");
+		await expect(queue).toHaveAttribute("data-request-queue", "8");
+		const bar = queue.getByRole("button", { name: /第 \d 件，共 8 件/ });
+		// 横屏又弹出键盘时放不下整张卡，跟着整块滚
+		const flat = kb > 0 && height < 500;
+		for (const n of [8, 1]) {
+			if (await bar.isVisible()) await bar.click();
+			await queue.locator(`[data-queue-item="appr-${n}"]`).click();
+			const card = queue.getByRole("dialog");
+			await expect(card.getByText(`echo ${n}`)).toBeAttached();
+			for (const name of ["拒绝", "运行"]) {
+				const button = card.getByRole("button", { name, exact: true });
+				if (flat) {
+					// `trial`：滚到之后中心点得到就行，不真的点
+					await button.click({ trial: true });
+					continue;
+				}
+				await expect
+					.poll(() => reachable(button), { message: `第 ${n} 件：${name}` })
+					.toBe("");
+			}
+		}
 	});
 
 test("数字键选中露在外面的选项时，它自己滚进来", async ({ page, isMobile }) => {

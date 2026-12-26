@@ -4,9 +4,11 @@
  */
 import {
 	type CSSProperties,
+	createContext,
 	Fragment,
 	isValidElement,
 	type ReactNode,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -1385,6 +1387,9 @@ function useHitMarks(
 	}, [ref, source, flags, key]);
 }
 
+/** 不折起长代码：审批卡自己管「看全文」，里面不能再藏一段。 */
+export const ShowAllLines = createContext(false);
+
 /**
  * 带行号栏的代码：读文件、写入内容、搜索命中、diff 共用。行号栏不可选中（复制只得代码），
  * 有增删行时多一列 `+` / `−` 标记；`hitRe` 在命中行里标出匹配片段。
@@ -1406,7 +1411,8 @@ export function CodeLines({
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const ready = useLanguagesReady([lang]);
-	const collapsible = rows.length > maxLines + 1;
+	const all = useContext(ShowAllLines);
+	const collapsible = !all && rows.length > maxLines + 1;
 	const shown = useMemo(
 		() => (collapsible && !expanded ? rows.slice(0, maxLines) : rows),
 		[collapsible, expanded, rows, maxLines],

@@ -42,6 +42,7 @@ import { activeBranch, isMainFile } from "../state/transcript";
 import { isRecord, normalizeWs, truncate } from "../tool-render/util";
 import { MockAccessTokens } from "./access-tokens";
 import { MockAntigravity } from "./antigravity";
+import { mockApprovals } from "./approvals";
 import { MockArtifacts } from "./artifacts";
 import { MOCK_MCP_SERVERS, MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAttention } from "./attention";
@@ -7433,6 +7434,11 @@ export class MockServer {
 			await this.runLongTurn(threadId, text);
 			return;
 		}
+		// 提示词含「审批」：工具审批卡（mock/approvals.ts）
+		if (/审批/.test(text)) {
+			await this.runApprovals(threadId, text);
+			return;
+		}
 		// 提示词含「停在一半」：回复写到一半就被中断，手测「继续」
 		if (/停在一半|cut short/i.test(text)) {
 			await this.runTextReply(
@@ -8247,6 +8253,88 @@ export class MockServer {
 			});
 			await sleep(d * 4);
 		}
+	}
+
+	/** 工具审批：一条助手消息里并行几次调用，同时挂出几张卡，各等各的答复。 */
+	private async runApprovals(threadId: string, text: string) {
+		const asks = mockApprovals(text);
+		const ids = asks.map(() => `toolu_${this.idSeq++}`);
+		const shown = asks.flatMap((a, i) =>
+			a.detached
+				? []
+				: [{ type: "toolCall", id: ids[i], name: a.name, arguments: a.args }],
+		);
+		const msg = assistant(
+			[{ type: "text", text: "先看重连逻辑，再动手。" }, ...shown],
+			Date.now(),
+			{ stopReason: "toolUse", ...this.turnModel(threadId) },
+		);
+		const mid = `m${this.idSeq++}`;
+		this.frame(threadId, {
+			type: "message_start",
+			messageId: mid,
+			message: assistant([], Date.now(), {
+				stopReason: undefined,
+				...this.turnModel(threadId),
+			}),
+		});
+		this.frame(threadId, { type: "message_end", messageId: mid, message: msg });
+		this.commit(threadId, mid, this.appendEntry(threadId, msg));
+		await Promise.all(
+			asks.map(async (a, i) => {
+				const toolCallId = ids[i];
+				if (!a.detached)
+					this.frame(threadId, {
+						type: "tool_execution_start",
+						toolCallId,
+						toolName: a.name,
+						args: a.args,
+					});
+				const id = `ui-${this.idSeq++}`;
+				const req = {
+					type: "extension_ui_request",
+					id,
+					method: "select",
+					title: a.title,
+					options: a.options,
+					approval: true,
+					toolCallId,
+				};
+				this.pendingUi.set(threadId, [
+					...(this.pendingUi.get(threadId) ?? []),
+					req,
+				]);
+				this.frame(threadId, req);
+				this.refreshThreadState(threadId);
+				const res = await this.waitFor(id);
+				const ok = typeof res.value === "string" && res.value !== "Deny";
+				if (a.detached) return;
+				const result = {
+					content: [
+						{
+							type: "text",
+							text: ok ? "完成" : `Tool call denied by user: ${a.name}`,
+						},
+					],
+				};
+				this.frame(threadId, {
+					type: "tool_execution_end",
+					toolCallId,
+					toolName: a.name,
+					result,
+					isError: !ok,
+				});
+				this.appendEntry(threadId, {
+					role: "toolResult",
+					toolCallId,
+					toolName: a.name,
+					...result,
+					isError: !ok,
+					timestamp: Date.now(),
+				});
+			}),
+		);
+		await this.runTextReply(threadId, "知道了，按你的决定继续。");
 	}
 
 	/** 写作块示例。 */

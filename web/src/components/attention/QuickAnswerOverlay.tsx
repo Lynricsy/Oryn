@@ -49,6 +49,7 @@ import {
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
+import { isApprovalText } from "../../lib/tool-approval";
 import { useCoarsePointer } from "../../lib/viewport";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
@@ -423,7 +424,8 @@ export function QuickAnswerOverlay({
 		}
 		if (/^[1-9]$/.test(e.key) && quick) {
 			e.preventDefault();
-			if (!ready) return;
+			// 数字键不批准工具：点按钮
+			if (!ready || isApprovalText(quick.quick.question)) return;
 			const option = quick.quick.options[Number(e.key) - 1];
 			if (option && pick.current?.id === quick.id) pick.current.run(option.i);
 		}

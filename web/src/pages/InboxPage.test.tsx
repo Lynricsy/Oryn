@@ -583,7 +583,16 @@ describe("收件箱页", () => {
 		const confirm = cards.find(
 			(c) => c.dataset.attentionKind === "confirm",
 		) as HTMLElement;
-		fireEvent.click(within(confirm).getByRole("button", { name: "是" }));
+		const clock = vi
+			.spyOn(performance, "now")
+			.mockReturnValue(performance.now() + 10_000);
+		fireEvent.click(
+			confirm.querySelector('[data-approval="approve"]') as HTMLElement,
+		);
+		const sure = confirm.querySelector<HTMLElement>('[data-approval="sure"]');
+		clock.mockReturnValue(performance.now() + 10_000);
+		if (sure) fireEvent.click(sure);
+		clock.mockRestore();
 		expect(send).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({ confirmed: true }),

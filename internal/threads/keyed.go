@@ -288,6 +288,10 @@ func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame 
 			continue
 		case accepted:
 			if resp == nil {
+				// 拒绝要等说明真的交给 agent 才能交：还没有结果就如实说，不能当作送达
+				if deniesOf(frame) != "" {
+					return errf("send_unconfirmed", "the note has not reached the agent yet")
+				}
 				resp = sendOK(cmdType)
 			}
 			reply(resp)

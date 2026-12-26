@@ -24,11 +24,13 @@ import {
 import { parseConfirmCard } from "../../lib/confirm-card";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
+import { parseToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiResponse } from "../../omp/types";
 import { answerUi } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { GateReviewBody } from "../thread/GateReviewCard";
+import { approvalTitle, ToolApprovalBody } from "../thread/ToolApprovalCard";
 import {
 	ConfirmBody,
 	McpAuthorizationBody,
@@ -108,18 +110,32 @@ export function WaitingCard({
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[item.threadId]);
 	const botName = useBotName(item.botId, showBot);
-	const mode = useMemo(() => waitingAnswerOf(item), [item]);
+	const mode = useMemo(() => {
+		const m = waitingAnswerOf(item);
+		// 这里取不到对话里的参数：看不全的工具审批去对话里处理
+		return m.kind === "select" && parseToolApproval(m.req)?.truncated
+			? ({ kind: "link" } as const)
+			: m;
+	}, [item]);
 	const [sending, setSending] = useState(false);
 	const answer = async (response: ExtensionUiResponse) => {
 		setSending(true);
 		if (await answerUi(item.threadId, response)) onAnswered?.();
 		setSending(false);
 	};
-	const heading = waitingHeading(item, mode, t);
+	const approval = useMemo(
+		() => (mode.kind === "select" ? parseToolApproval(mode.req) : null),
+		[mode],
+	);
+	const heading = approval
+		? { head: approvalTitle(approval, t), detail: "" }
+		: waitingHeading(item, mode, t);
 	const mcp = mode.kind === "confirm" ? mcpAuthorizationOf(mode.req) : null;
 	// confirm 的说明由 ConfirmBody 显示、守门人卡的动作与理由由 GateReviewBody 显示、一触作答带完整问题：不再重复摘要
 	const summary =
-		mode.kind === "link" || mode.kind === "select" ? item.summary : "";
+		!approval && (mode.kind === "link" || mode.kind === "select")
+			? item.summary
+			: "";
 	return (
 		<article
 			data-attention-card={waitingKey(item)}
@@ -181,10 +197,21 @@ export function WaitingCard({
 					inert={sending}
 					className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${sending ? "opacity-60" : ""}`}
 				>
-					{heading.detail && (
-						<TitleDetail head={heading.head} text={heading.detail} />
-					)}
-					{mode.kind === "select" ? (
+					{heading.detail && <TitleDetail text={heading.detail} />}
+					{mode.kind === "select" && approval ? (
+						<ToolApprovalBody
+							id={mode.req.id}
+							approval={approval}
+							note={false}
+							answer={(value) =>
+								answer({
+									type: "extension_ui_response",
+									id: mode.req.id,
+									value,
+								})
+							}
+						/>
+					) : mode.kind === "select" ? (
 						<SelectBody req={mode.req} answer={answer} />
 					) : mcp ? (
 						<McpAuthorizationBody

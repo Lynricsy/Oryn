@@ -41,6 +41,8 @@ export interface ConfirmCard {
 	reason?: string;
 	facts: ConfirmCardFact[];
 	params?: string;
+	/** 参数太长，`params` 不是全文 */
+	paramsTruncated: boolean;
 	/** 批准截止（UTC 毫秒）：到点仍未批准的卡过期、不执行 */
 	deadline?: number;
 	diff?: ConfirmCardDiff;
@@ -112,6 +114,7 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 		reason: str(c.reason),
 		facts,
 		params: str(c.params),
+		paramsTruncated: c.paramsTruncated === true,
 		deadline: ms(c.deadline),
 		diff: parseDiff(c.diff),
 	};
@@ -183,4 +186,33 @@ export function describeCard(
 					repeat: describeRepeat(card.repeat, t),
 				});
 	return line;
+}
+
+/** 出卡原因里要格外当心的（`internal/coord/confirm_card.go` 的 `reason*`）：删除、付款、对外公开与凭据、全局 Agent 配置。 */
+const HIGH_REASONS: ReadonlySet<string> = new Set([
+	"deletion",
+	"api_condition",
+	"payment",
+	"api_sensitive",
+	"agent_config",
+]);
+
+/** 动作本身就是删除的；出卡原因可能是别的（如「不是你发起的」）。 */
+const DELETES: ReadonlySet<string> = new Set([
+	"schedule_delete",
+	"config_delete",
+	"delete_skill",
+]);
+
+export function confirmLevel(card: ConfirmCard): "high" | "mid" {
+	return DELETES.has(card.kind) ||
+		(card.reason !== undefined && HIGH_REASONS.has(card.reason))
+		? "high"
+		: "mid";
+}
+
+/** 按钮上的动词；说不准做什么的写「允许」。 */
+export function confirmVerb(card: ConfirmCard): "delete" | "pay" | "allow" {
+	if (card.reason === "deletion" || DELETES.has(card.kind)) return "delete";
+	return card.reason === "payment" ? "pay" : "allow";
 }
