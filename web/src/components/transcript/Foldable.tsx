@@ -5,8 +5,8 @@
  */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useRevealOpen } from "../../lib/reveal-open";
 import { Icon } from "../ui/icons";
-import { useRevealOpen } from "./reveal-open";
 
 export function Foldable({
 	lines,

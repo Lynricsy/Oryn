@@ -28,10 +28,10 @@ export function findTextRanges(root: Element, query: string): Range[] {
 		text += node.data;
 	}
 	const folded = fold(text);
-	const pattern = new RegExp(
-		words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"),
-		"g",
-	);
+	// 主人的消息按原文显示，`**` 与反引号留在屏幕上：服务端匹配时去掉它们，这里允许夹在中间
+	const chars = (w: string) =>
+		[...w].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[*`]*");
+	const pattern = new RegExp(words.map(chars).join("[*`]*\\s+[*`]*"), "g");
 	const ranges: Range[] = [];
 	let i = 0;
 	const setEdge = (range: Range, pos: number, edge: "start" | "end") => {

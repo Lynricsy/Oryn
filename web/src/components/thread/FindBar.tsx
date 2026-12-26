@@ -15,12 +15,13 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type Schemas, unwrap } from "../../api/client";
+import { api, type Entry, type Schemas, unwrap } from "../../api/client";
 import { findTextRanges } from "../../lib/find-text";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useDebounced } from "../../lib/use-debounced";
 import { peekThreadStore, useThread } from "../../state/stores";
-import { cancelPendingReveal, revealWhenReady } from "../transcript/reveal";
+import { uiStore } from "../../state/ui";
+import { revealWhenReady } from "../transcript/reveal";
 import { Icon } from "../ui/icons";
 import { Button, IconButton, Spinner } from "../ui/primitives";
 import { LoadError } from "../ui/QueryState";
@@ -31,6 +32,16 @@ const DEBOUNCE_MS = 200;
 /** 跳到之后等命中的文字挂载、展开的帧数上限 */
 const SCROLL_TRIES = 30;
 const NO_HITS: readonly Hit[] = [];
+
+/** 会进查找范围的条目：主会话里主人与 agent 的消息（工具结果、子 agent 的不算）。 */
+function isSearchable(e: Entry): boolean {
+	const role = (e.payload as { message?: { role?: string } }).message?.role;
+	return (
+		e.type === "message" &&
+		!e.file.includes("/") &&
+		(role === "user" || role === "assistant")
+	);
+}
 
 function rowOf(pane: Element, entryId: string): Element | null {
 	return pane.querySelector(`[data-entry-id="${CSS.escape(entryId)}"]`);
@@ -105,8 +116,14 @@ function useHighlights(
 			CSS.highlights.set("find-current", now);
 		};
 		paint();
-		const observer = new MutationObserver(() => {
-			frame ||= requestAnimationFrame(paint);
+		// 正在流式输出、又不是命中的那一行不用重算
+		const affects = ({ target }: MutationRecord) => {
+			const el = target instanceof Element ? target : target.parentElement;
+			const row = el?.closest("[data-entry-id]");
+			return !row || ids.has(row.getAttribute("data-entry-id") ?? "");
+		};
+		const observer = new MutationObserver((records) => {
+			if (records.some(affects)) frame ||= requestAnimationFrame(paint);
 		});
 		observer.observe(pane, {
 			childList: true,
@@ -143,7 +160,7 @@ export function FindBar({
 	// 查找时又有新消息落盘：重新查一次
 	const lastSeq = useThread(
 		threadId,
-		(s) => s.entries.findLast((e) => e.type === "message")?.seq,
+		(s) => s.entries.findLast(isSearchable)?.seq,
 	);
 	const find = useQuery({
 		queryKey: ["thread-find", threadId, query, lastSeq],
@@ -168,24 +185,27 @@ export function FindBar({
 	const current = hits[index];
 	const [locating, setLocating] = useState(false);
 	const [missed, setMissed] = useState(false);
-	const run = useRef(0);
+	/** 在途的这次定位：换词、关闭、跳到别的命中时只取消自己的 */
+	const run = useRef<AbortController>(undefined);
 	useHighlights(paneRef, query, hits, current);
 
 	const go = useCallback(
 		(hit: Hit) => {
-			const id = ++run.current;
+			run.current?.abort();
+			run.current = new AbortController();
+			const { signal } = run.current;
 			setSeq(hit.seq);
 			setLocating(true);
 			setMissed(false);
-			void revealWhenReady(threadId, hit).then((found) => {
-				if (run.current !== id) return;
+			void revealWhenReady(threadId, hit, undefined, signal).then((found) => {
+				if (signal.aborted) return;
 				setLocating(false);
 				setMissed(!found);
 				if (!found) return;
 				// 长消息只滚到了中间：等文字挂上、收起的部分展开，再把第一处命中滚进来
 				let tries = 0;
 				const settle = () => {
-					if (run.current !== id) return;
+					if (signal.aborted) return;
 					const pane = paneRef.current;
 					const row = pane && rowOf(pane, hit.entryId);
 					const range = row && findTextRanges(row, query)[0];
@@ -199,10 +219,12 @@ export function FindBar({
 		[threadId, paneRef, query],
 	);
 
-	// 新词的结果到了：从当前命中（没有时从屏幕上的位置）往下找第一条，后面没有就取最后一条
+	// 新词的结果到了，或原来没有、这会儿才有：从当前命中（没有时从屏幕上的位置）往下找第一条，后面没有就取最后一条
 	const searched = useRef("");
 	useEffect(() => {
-		if (!data || searched.current === query) return;
+		if (!data) return;
+		const kept = data.hits.some((h) => h.seq === seq);
+		if (searched.current === query && (kept || data.hits.length === 0)) return;
 		searched.current = query;
 		const from = seq ?? visibleSeq(paneRef.current, threadId);
 		const hit = data.hits.find((h) => h.seq >= from) ?? data.hits.at(-1);
@@ -218,10 +240,7 @@ export function FindBar({
 	useLayoutEffect(() => {
 		opener.current = document.activeElement;
 		input.current?.focus({ preventScroll: true });
-		return () => {
-			run.current++;
-			cancelPendingReveal();
-		};
+		return () => run.current?.abort();
 	}, []);
 	const close = () => {
 		onClose();
@@ -230,15 +249,39 @@ export function FindBar({
 			back.focus({ preventScroll: true });
 	};
 
+	// 点了正文之后焦点不在查找条里，Esc 照样关闭；输入框、弹层与对话框里的 Esc 归它们自己
+	const closeRef = useRef(close);
+	closeRef.current = close;
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			const el = e.target instanceof Element ? e.target : null;
+			if (
+				e.key !== "Escape" ||
+				isImeKeyEvent(e) ||
+				el?.closest("input, textarea, select, [contenteditable]") ||
+				document.querySelector(":popover-open, [role=dialog]") ||
+				uiStore.getState().dialog ||
+				paneRef.current?.inert
+			)
+				return;
+			e.preventDefault();
+			e.stopPropagation();
+			closeRef.current();
+		};
+		// 捕获阶段：先于线程页的「连按两次 Esc 回退」
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [paneRef]);
+
 	const status = useMemo(() => {
-		if (!data) return "";
+		if (!data || find.isError) return "";
 		if (hits.length === 0) return t("findBar.none");
 		return t("findBar.count", { index: index + 1, count: hits.length });
-	}, [data, hits.length, index, t]);
+	}, [data, find.isError, hits.length, index, t]);
 	const note =
 		fresh && data?.indexing
 			? t("findBar.indexing")
-			: data && hits.length === 0
+			: data && !find.isError && hits.length === 0
 				? t("findBar.scope")
 				: null;
 
@@ -270,7 +313,12 @@ export function FindBar({
 					spellCheck={false}
 					autoComplete="off"
 					className="min-w-0 flex-1 bg-transparent px-1 text-fg text-sm outline-none pointer-coarse:text-base"
-					onChange={(e) => setText(e.target.value)}
+					onChange={(e) => {
+						setText(e.target.value);
+						run.current?.abort();
+						setLocating(false);
+						setMissed(false);
+					}}
 					onKeyDown={(e) => {
 						if (isImeKeyEvent(e.nativeEvent) || e.key !== "Enter") return;
 						e.preventDefault();

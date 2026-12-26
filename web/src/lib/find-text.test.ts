@@ -20,6 +20,10 @@ it("跨行内标签、换行与段落逐字匹配，忽略大小写与变音符"
 	expect(found("<p>a.b axb</p>", "a.b")).toEqual(["a.b"]);
 	expect(found("<p>银杏叶，银杏叶</p>", "银杏叶")).toHaveLength(2);
 	expect(found("<p>x</p>", "  ")).toEqual([]);
+	// 主人的消息按原文显示，记号还在
+	expect(found("<p>deploy **gate`way`** now</p>", "gateway now")).toEqual([
+		"gate`way`** now",
+	]);
 });
 
 it("不标思考、工具卡、按钮与复制用的隐藏文字", () => {

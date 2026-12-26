@@ -299,11 +299,12 @@ describe("动作注册和本机改键", () => {
 		const f = { key: "f", code: "KeyF", ctrlKey: true };
 		fireEvent.keyDown(input, f);
 		fireEvent.keyDown(window, f);
+		const terminal = actionById("terminalSearch");
+		setBinding(terminal, [custom]);
+		fireEvent.keyDown(input, f);
 		bar.remove();
 		expect(calls).toEqual(["terminal", "thread"]);
 
-		const terminal = actionById("terminalSearch");
-		setBinding(terminal, [custom]);
 		expect(setBinding(terminal, undefined)).toBeUndefined();
 		expect(setBinding(next, terminal.combos)?.scope).toBeDefined();
 	});

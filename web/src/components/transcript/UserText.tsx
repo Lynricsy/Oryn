@@ -13,6 +13,7 @@
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GLYPH } from "../../lib/composer-glyphs";
+import { useRevealOpen } from "../../lib/reveal-open";
 import type { UserMdStyle } from "../../lib/user-markdown";
 import {
 	splitAttBlocks,
@@ -23,7 +24,6 @@ import {
 import { Icon } from "../ui/icons";
 import { COPY_LAYER, TokenPill } from "../ui/TokenPill";
 import { Foldable } from "./Foldable";
-import { useRevealOpen } from "./reveal-open";
 import { TokenEnvContext } from "./token-env";
 
 /** 用户气泡正文排版：保留原文的空白与换行。 */

@@ -38,6 +38,7 @@ import {
 } from "../../lib/custom-messages";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
+import { RowRevealedContext } from "../../lib/reveal-open";
 import {
 	type ModelSourceRecord,
 	type RoleFace,
@@ -120,7 +121,6 @@ import {
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { findRevealHit, registerRevealer } from "./reveal";
-import { RowRevealedContext } from "./reveal-open";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
@@ -1756,6 +1756,7 @@ export const Transcript = memo(function Transcript({
 						prev.has(fold.key) ? prev : new Set(prev).add(fold.key),
 					);
 				stick.current = false;
+				foldAnchor.current = null;
 				setAtBottom(false);
 				virtualizer.scrollToIndex(index, { align: "center" });
 				setRevealed(

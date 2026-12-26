@@ -599,15 +599,14 @@ function dispatch(e: KeyboardEvent) {
 	);
 	const combo = eventCombo(e);
 	if (!combo) return;
-	const hits = available
-		.getState()
-		.filter(
-			(a) =>
-				(a.scope === "terminal" ? inTerminal : !editor) &&
-				matchesAction(a, combo),
-		);
-	// 终端的附属控件（搜索框）里两类动作都会命中，终端动作优先
-	const action = hits.find((a) => a.scope === "terminal") ?? hits[0];
+	const hits = available.getState().filter(
+		(a) =>
+			(a.scope === "terminal" ? inTerminal : !editor) &&
+			// 焦点在终端的搜索框里时，查找归终端；终端搜索改了键也不转给对话
+			!(inTerminal && a.id === "findInThread") &&
+			matchesAction(a, combo),
+	);
+	const action = hits[0];
 	if (!action) return;
 	if (action.notInInput && target?.closest("input, textarea, select")) return;
 	e.preventDefault();
