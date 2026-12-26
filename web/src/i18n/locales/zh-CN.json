@@ -12435,6 +12435,10 @@
 				"expired": "收件过期了",
 				"lost": "超过 25 小时没有结果",
 				"turn_error": "那一段出错了",
+				"aborted": "那一段被停止了",
+				"retry": "出错后自动重试的一次",
+				"interrupted": "那一段被打断了",
+				"retry_failed": "自动重试了一次，还是出错",
 				"other": "出错：{{code}}"
 			},
 			"silentNote": "看过素材，没写回顾",

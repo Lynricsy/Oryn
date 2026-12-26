@@ -23,7 +23,7 @@ import (
 
 // M54 每日回顾在主线这一侧：recap 服务到点写一行受限的回顾收件（PostRecap），它单独成组、作为受限的一段投给主线；
 // 这一段里 tell_owner 换成 post_recap（只在 TurnTag 对上这笔回顾投递时放行）。post_recap 当场写主线消息、把运行记为
-// delivered，并把带 ask 的下一步写成建议卡（kind = recap）。这一段结束时运行还是 queued → silent（出错 → failed）；
+// delivered，并把带 ask 的下一步写成建议卡（kind = recap）。这一段结束时运行还是 queued → silent（出错 → failed，隔一小时重试一次，再出错才告诉主人）；
 // 收件过期 → failed/expired。
 
 // ToolPostRecap 是回顾那一段专用的发言工具。
@@ -153,11 +153,30 @@ func (s *Service) recapTurn(threadID, turnTag string) (string, bool) {
 }
 
 // finishRecapTurn 在回顾那一段的回合终态后收尾：运行还是 queued（没有 post_recap）→ completed 记 silent，其余记
-// failed/turn_error。不持 s.mu 调用。
-func (s *Service) finishRecapTurn(ctx context.Context, runID, status string) {
-	st, reason := recap.StatusSilent, ""
-	if status != threads.TurnCompleted {
-		st, reason = recap.StatusFailed, recap.ReasonTurnError
+// failed：被停止的记 aborted；模型出错记 turn_error（recap 服务隔一段时间重试一次），重试的那次又出错记 retry_failed，并在主线
+// 告诉主人；崩溃、重启打断或结局不明记 interrupted，不由回顾重试。agent 没接受、收件还待投时不结算，收件会重投。
+// 不持 s.mu 调用。
+func (s *Service) finishRecapTurn(ctx context.Context, runID string, ev threads.TurnEvent) {
+	run, err := s.st.Q.GetRecapRun(ctx, runID)
+	if err != nil {
+		slog.Warn("coord: 读取回顾运行失败", "run", runID, "err", err)
+		return
+	}
+	if ev.NotRun {
+		if n, err := s.st.Q.CountPendingRecapInbox(ctx, run.BotID); err != nil || n > 0 {
+			return
+		}
+	}
+	st, reason := recap.StatusFailed, recap.ReasonInterrupted
+	switch {
+	case ev.Status == threads.TurnCompleted:
+		st, reason = recap.StatusSilent, ""
+	case ev.Status == threads.TurnAborted:
+		reason = recap.ReasonAborted
+	case ev.ModelFailed() && run.Reason == recap.ReasonRetry:
+		reason = recap.ReasonRetryFailed
+	case ev.ModelFailed():
+		reason = recap.ReasonTurnError
 	}
 	ms := s.nowMs()
 	n, err := s.st.Q.FinishRecapRun(ctx, db.FinishRecapRunParams{Status: st, Reason: reason, FinishedAt: &ms, ID: runID})
@@ -166,8 +185,24 @@ func (s *Service) finishRecapTurn(ctx context.Context, runID, status string) {
 		return
 	}
 	if n > 0 {
-		slog.Info("coord: 回顾那一段结束了但没有写回顾", "run", runID, "status", status)
+		slog.Info("coord: 回顾那一段结束了但没有写回顾", "run", runID, "status", ev.Status, "reason", reason)
+		if reason == recap.ReasonRetryFailed {
+			s.tellRecapFailed(ctx, ev.ThreadID, runID)
+		}
 		s.attentionChanged()
+	}
+}
+
+// tellRecapFailed 在主线告诉主人今天的回顾没写成。模型正在出错，所以不经过它，由控制面直接写一条主线消息；锚点是回顾的
+// 运行 id，Web 据此把它显示在那一段的位置。
+func (s *Service) tellRecapFailed(ctx context.Context, threadID, runID string) {
+	text := s.st.OwnerText(ctx,
+		"今天的回顾没写成：模型出错，隔了一小时又试了一次还是不行。\n\n想现在补上，打开「设置 → Bot」里这个 Bot 的「每日回顾」，点「现在回顾一次」。不补也可以，下次会接着上一次写成的往后写，不会漏。",
+		"Today's recap could not be written: the model failed, and so did another try an hour later.\n\nTo write it now, open this bot in Settings → Bots and press Recap now under Daily recap. If you leave it, the next recap picks up where the last finished one ended, so nothing is missed.")
+	if _, _, err := s.recordMainMessage(ctx, threadID, db.InsertMainMessageParams{
+		Text: text, Source: mainMsgFallback, AnchorEntryID: &runID, TurnKey: &runID,
+	}, speech{}); err != nil {
+		slog.Warn("coord: 告知回顾没写成失败", "run", runID, "err", err)
 	}
 }
 

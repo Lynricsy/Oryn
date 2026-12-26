@@ -600,13 +600,17 @@ export function ThreadScreen({
 		// 先挂终端跟踪再订阅：快照到达时 terminalHub 已就位
 		const detach = terminalHub.attach(threadId);
 		const unsub = realtime.subscribe(threadId, { tail: TAIL_ENTRIES });
-		realtime.focus(threadId);
 		return () => {
 			detach();
 			unsub();
-			realtime.focus(null);
 		};
 	}, [threadId, deferSubscribe]);
+	// 被外层标签切走时（手机上停在 Space 的「线程」）不算正在看：放开焦点、留着订阅，期间的回复照常通知
+	useEffect(() => {
+		if (!threadId || deferSubscribe || hidden) return;
+		realtime.focus(threadId);
+		return () => realtime.focus(null);
+	}, [threadId, deferSubscribe, hidden]);
 
 	// 切换线程（或从别处进入线程）时关闭上一线程的对话框，窄屏回到对话标签。布局跨断点（如手机 ↔ 平板）时外壳换了
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变
