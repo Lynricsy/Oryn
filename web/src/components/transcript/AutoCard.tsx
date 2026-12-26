@@ -6,6 +6,7 @@ import { type ReactNode, useContext, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { OrynTone } from "../../lib/oryn-message";
+import { useRevealOpen } from "../../lib/reveal-open";
 import { Icon, type IconName } from "../ui/icons";
 import { TranscriptContext } from "./context";
 
@@ -89,6 +90,7 @@ export function AutoCard({
 	const bodyId = useId();
 	const style = TONE[tone];
 	const foldable = children !== undefined && children !== null;
+	useRevealOpen(() => setOpen(true));
 	const shown = foldable && open;
 	const brief = shown ? "" : summary;
 	const toggle = () => {

@@ -12,6 +12,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
+import { findTextRanges } from "../../lib/find-text";
+import { RowRevealedContext } from "../../lib/reveal-open";
 import type { JsonRecord } from "../../state/message-builder";
 import { indexStore } from "../../state/stores";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
@@ -30,8 +32,13 @@ const ctx: TranscriptContextValue = {
 	labelEntry: () => {},
 };
 
-function show(message: JsonRecord, entryId?: string, value = ctx) {
-	return render(
+function view(
+	message: JsonRecord,
+	entryId?: string,
+	value = ctx,
+	revealed = false,
+) {
+	return (
 		<QueryClientProvider
 			client={
 				new QueryClient({ defaultOptions: { queries: { enabled: false } } })
@@ -39,17 +46,23 @@ function show(message: JsonRecord, entryId?: string, value = ctx) {
 		>
 			<MemoryRouter>
 				<TranscriptContext.Provider value={value}>
-					<MessageView
-						message={message}
-						live={false}
-						entryId={entryId}
-						turnStart
-					/>
+					<RowRevealedContext.Provider value={revealed}>
+						<MessageView
+							message={message}
+							live={false}
+							entryId={entryId}
+							turnStart
+						/>
+					</RowRevealedContext.Provider>
 				</TranscriptContext.Provider>
 			</MemoryRouter>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
 }
+function show(message: JsonRecord, entryId?: string, value = ctx) {
+	return render(view(message, entryId, value));
+}
+
 const user = (text: string, extra: JsonRecord = {}): JsonRecord => ({
 	role: "user",
 	content: [{ type: "text", text }],
@@ -380,4 +393,22 @@ describe("主人自己说的话仍是主人气泡", () => {
 		expect(screen.getByText("你")).toBeInTheDocument();
 		expect(screen.getByText(text)).toBeInTheDocument();
 	});
+});
+
+it("在对话中查找命中收起的卡片：自动展开，命中的文字能标亮", () => {
+	const msg = user(
+		"[Oryn] 这台 orb 的资源持续紧张：CPU 已用满配额的 92%。这是自动提醒，继续手头的工作，不需要回复。",
+	);
+	const at = render(view(msg, "find-1"));
+	expect(screen.getByRole("button", { name: /资源提醒/ })).toHaveAttribute(
+		"aria-expanded",
+		"false",
+	);
+	expect(findTextRanges(at.container, "自动提醒")).toHaveLength(0);
+	at.rerender(view(msg, "find-1", ctx, true));
+	expect(screen.getByRole("button", { name: /资源提醒/ })).toHaveAttribute(
+		"aria-expanded",
+		"true",
+	);
+	expect(findTextRanges(at.container, "自动提醒")).toHaveLength(1);
 });
