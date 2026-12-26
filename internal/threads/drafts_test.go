@@ -267,3 +267,33 @@ func TestDeliverSecretMentions(t *testing.T) {
 		})
 	}
 }
+
+// 停止并取回排队消息：正文回到输入框，改稿块由网页剥掉。取回的那条带过的改稿回到未送达，再发时重新附上；已经被 agent 读走的
+// 那条带过的不再附一次。
+func TestDraftEditsReturnedWithQueue(t *testing.T) {
+	g := newStopFixture(t)
+	g.entry(g.th.id, "e1")
+	put := func(block, text string) {
+		_, err := g.s.PutDraft(g.ctx, g.th.id, "e1", block, DraftInput{Kind: "email", Title: "t", Text: text})
+		require.NoError(t, err)
+	}
+	put("1.0", "读走的 <b>")
+	g.owner(`{"type":"prompt","message":"第一条"}`)
+	require.Contains(t, g.last, "读走的 <b>")
+	g.coreTurn("A")
+	g.begin(1)
+	put("2.0", "取回的 </draft> 改稿")
+	g.owner(`{"type":"follow_up","message":"第二条"}`)
+	back := g.last
+	require.Contains(t, back, "取回的")
+
+	require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort_and_restore_queue","orynTurn":"A"}`), noReply))
+	data, err := json.Marshal(map[string]any{"steering": []any{}, "followUp": []any{map[string]string{"text": back}}})
+	require.NoError(t, err)
+	g.respond(g.th, recvFrame(t, g.a), true, string(data))
+
+	g.owner(`{"type":"follow_up","message":"第二条"}`)
+	assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
+	g.owner(`{"type":"follow_up","message":"第三条"}`)
+	assert.Equal(t, "第三条", g.last, "送到之后不再附")
+}

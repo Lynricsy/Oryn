@@ -1715,6 +1715,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	}
 	if r.Success && p.queueChange != nil {
 		s.applyQueueChangeLocked(t, *p.queueChange, r.Data)
+		if p.cmdType == "abort_and_restore_queue" {
+			s.unsendDrafts(ctx, t.id, r.Data)
+		}
 	}
 	local := false
 	switch p.cmdType {

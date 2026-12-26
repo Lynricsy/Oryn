@@ -1,12 +1,15 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -194,6 +197,40 @@ func (s *Service) restoreDrafts(ctx context.Context, threadID string, marks []dr
 	}
 }
 
+// unsendDrafts 把取回的排队消息（data 是 abort_and_restore_queue 的应答）带过的改稿改回未送达：正文放回输入框时改稿块会剥掉，
+// 再发时由 takePendingDrafts 重新附上。按改稿块的内容认，控制面重启过也认得；送达之后又改过的本来就会再附，不动。
+func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte) {
+	if !bytes.Contains(data, []byte("oryn-draft-edits")) {
+		return
+	}
+	type entry struct {
+		Text string `json:"text"`
+	}
+	var d struct {
+		Steering []entry `json:"steering"`
+		FollowUp []entry `json:"followUp"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return
+	}
+	rows, err := s.st.Q.ListThreadDrafts(ctx, threadID)
+	if err != nil {
+		slog.Warn("threads: 读取取回的改稿失败", "thread", threadID, "err", err)
+		return
+	}
+	var marks []draftMark
+	for _, r := range rows {
+		if r.DeliveredAt == nil || *r.DeliveredAt != r.UpdatedAt {
+			continue
+		}
+		tag := draftTag(draftFromRow(r))
+		if slices.ContainsFunc(append(d.Steering, d.FollowUp...), func(e entry) bool { return strings.Contains(e.Text, tag) }) {
+			marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt})
+		}
+	}
+	s.restoreDrafts(ctx, threadID, marks)
+}
+
 // draftAttrEscaper 转义改稿块属性值。
 var draftAttrEscaper = strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;")
 
@@ -207,10 +244,14 @@ func draftEditsBlock(drafts []Draft) string {
 	b.WriteString("\n\n")
 	b.WriteString(draftEditsHead)
 	for _, d := range drafts {
-		fmt.Fprintf(&b, "<draft kind=\"%s\" title=\"%s\">\n", d.Kind, draftAttrEscaper.Replace(secrets.InertMentions(d.Title)))
-		b.WriteString(draftBodyEscaper.Replace(secrets.InertMentions(d.Text)))
-		b.WriteString("\n</draft>\n")
+		b.WriteString(draftTag(d))
 	}
 	b.WriteString("</oryn-draft-edits>")
 	return b.String()
+}
+
+// draftTag 是改稿块里的一份改稿。
+func draftTag(d Draft) string {
+	return fmt.Sprintf("<draft kind=\"%s\" title=\"%s\">\n%s\n</draft>\n", d.Kind,
+		draftAttrEscaper.Replace(secrets.InertMentions(d.Title)), draftBodyEscaper.Replace(secrets.InertMentions(d.Text)))
 }
