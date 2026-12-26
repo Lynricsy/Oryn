@@ -807,6 +807,11 @@ export function FileDiff({
 /** 文件路径（目录淡色、文件名加粗、重命名带旧路径）与 +x −y；放在 flex 行里，路径占满剩余宽度 */
 export function FileChangeLabel({ file }: { file: GitFileChange }): ReactNode {
 	const slash = file.path.lastIndexOf("/");
+	const dir = file.path.slice(0, slash + 1);
+	// 在同一个目录里改名：目录只写一次，窄屏也看得到新名字
+	const inPlace =
+		file.oldPath?.startsWith(dir) &&
+		!file.oldPath.slice(dir.length).includes("/");
 	return (
 		<>
 			<span
@@ -816,7 +821,7 @@ export function FileChangeLabel({ file }: { file: GitFileChange }): ReactNode {
 				{file.oldPath && (
 					<span className="text-faint">{`${file.oldPath} → `}</span>
 				)}
-				<span className="text-faint">{file.path.slice(0, slash + 1)}</span>
+				{!inPlace && <span className="text-faint">{dir}</span>}
 				<span className="font-medium text-fg">
 					{file.path.slice(slash + 1)}
 				</span>
