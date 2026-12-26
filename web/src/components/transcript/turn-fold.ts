@@ -24,7 +24,12 @@ import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
 import type { BubbleRow } from "./bubble-rows";
-import { type FoldSegment, noteOf, segmentsOf } from "./fold-segments";
+import {
+	type FoldSegment,
+	keepSegments,
+	noteOf,
+	segmentsOf,
+} from "./fold-segments";
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
 
@@ -132,8 +137,10 @@ export interface TurnFold {
 	hidden: number[];
 	/** 收起时只画保留块的行 → 只含保留块的消息（回合首行没有保留块时是空消息：行里只剩回合头与折叠行）。 */
 	trimmed: Map<number, JsonRecord>;
-	/** 收起的过程分成的段；说完的答复不在里面。 */
-	segments: FoldSegment<FoldCall>[];
+	/** 收起的过程分成的段；说完的答复不在里面。点开或进行中才用得到，第一次要时才算。 */
+	segments: () => FoldSegment<FoldCall>[];
+	/** 最近一段说完的答复所在的行（进行中的回合），没有时是 -1：它之前的过程不再列出来，不把正在读的答复推走。 */
+	settledAt: number;
 	/** 最后一条说完的答复是回合的末行（已结束的回合）：过程都在它上面。 */
 	answered: boolean;
 	/** 收起的顾问消息里「阻断」的条数。 */
@@ -262,6 +269,9 @@ function followUpsIn(
 	}
 	return out;
 }
+
+/** 回合首行的消息 → 上次分出的段。 */
+const segmentCache = new WeakMap<JsonRecord, FoldSegment<FoldCall>[]>();
 
 function callsIn(message: JsonRecord): FoldCall[] {
 	return Array.isArray(message.content)
@@ -433,7 +443,7 @@ export function foldTurns(
 			}
 		};
 		const within = new Set(folded);
-		const segments = segmentsOf(start, live ? shownFrom : last + 1, (i) => {
+		const segmentRow = (i: number) => {
 			const row = rows[i];
 			if (!row) return "break";
 			if (!isAgentRow(row)) return isProcessRow(row) ? null : "break";
@@ -450,7 +460,19 @@ export function foldTurns(
 			return made.length > 0 || note
 				? { key: rowKey(row), calls: made, note }
 				: null;
-		});
+		};
+		const first = rows[start];
+		const cacheKey = first?.kind === "message" ? first.message : undefined;
+		let parts: FoldSegment<FoldCall>[] | undefined;
+		const segments = () => {
+			if (parts) return parts;
+			parts = keepSegments(
+				cacheKey && segmentCache.get(cacheKey),
+				segmentsOf(start, live ? shownFrom : last + 1, segmentRow),
+			);
+			if (cacheKey) segmentCache.set(cacheKey, parts);
+			return parts;
+		};
 		hideTitles(start - 1, -1);
 		if (!live) hideTitles(last + 1, 1);
 		hidden.sort((a, b) => a - b);
@@ -485,6 +507,7 @@ export function foldTurns(
 			blockers,
 			followUps,
 			segments,
+			settledAt: live ? (agent[settled] ?? -1) : -1,
 			answered,
 			startedAt,
 			endedAt,

@@ -99,7 +99,6 @@ function SegmentRow({
 			? end - startedAt
 			: undefined,
 	);
-	const failed = sum.failed + sum.agentsFailed;
 	const tool = (facts.find((f) => f.changed.length > 0) ?? facts[0])?.tool;
 	return (
 		<button
@@ -124,14 +123,23 @@ function SegmentRow({
 			<span className="flex-1" />
 			<span className="flex shrink-0 items-center gap-1 text-2xs">
 				{/* 红色只在折叠行出现一次，这里用图标指出是哪一段 */}
-				{failed > 0 && (
-					<span
-						className="inline-flex items-center gap-1 text-fg"
-						data-segment-failed=""
-					>
-						<Icon name="xCircle" size={12} aria-hidden />
-						{t("transcript.turnFold.failed", { count: failed })}
-					</span>
+				{[
+					sum.failed > 0 &&
+						t("transcript.turnFold.failed", { count: sum.failed }),
+					sum.agentsFailed > 0 &&
+						t("transcript.turnFold.agentsFailed", { count: sum.agentsFailed }),
+				].map(
+					(text) =>
+						text && (
+							<span
+								key={text}
+								className="inline-flex items-center gap-1 text-fg"
+								data-segment-failed=""
+							>
+								<Icon name="xCircle" size={12} aria-hidden />
+								{text}
+							</span>
+						),
 				)}
 				{sum.interrupted > 0 && (
 					<span className="inline-flex items-center gap-1">
@@ -145,7 +153,7 @@ function SegmentRow({
 						{t("transcript.turnFold.background", { count: sum.background })}
 					</span>
 				)}
-				{said.check?.passed && failed === 0 && (
+				{said.check?.passed && sum.failed + sum.agentsFailed === 0 && (
 					<Icon
 						name="checkCircle"
 						size={12}

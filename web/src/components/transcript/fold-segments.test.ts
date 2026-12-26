@@ -27,7 +27,7 @@ const drawn = (
 			live: false,
 			gapsOpen: false,
 			isOpen: () => false,
-			failed: () => false,
+			marked: () => false,
 			...opts,
 		}),
 	].map(([at, l]) => (l.kind === "gap" ? `${at}+${l.segments}` : `${at}`));
@@ -69,7 +69,7 @@ describe("segmentLines", () => {
 	it("8 段以内全列；更多时留头 2 尾 3，失败的段提出来", () => {
 		expect(drawn(plain(8))).toHaveLength(8);
 		expect(drawn(plain(12))).toEqual(["0", "1", "2+7", "9", "10", "11"]);
-		expect(drawn(plain(12), { failed: (c) => c === "c5" })).toEqual([
+		expect(drawn(plain(12), { marked: (c) => c === "c5" })).toEqual([
 			"0",
 			"1",
 			"2+3",
@@ -82,8 +82,17 @@ describe("segmentLines", () => {
 		expect(drawn(plain(12), { gapsOpen: true })).toHaveLength(12);
 	});
 
+	it("失败的段不受名额限制，再多也都列出", () => {
+		const bad = new Set(["c3", "c4", "c5", "c6"]);
+		expect(drawn(plain(12), { marked: (c) => bad.has(c) })).toEqual([
+			...["0", "1", "2", "3", "4", "5", "6"],
+			"7+2",
+			...["9", "10", "11"],
+		]);
+	});
+
 	it("中间只收得起一段时直接列出那一段", () => {
-		expect(drawn(plain(12), { failed: (c) => c === "c3" })).toEqual([
+		expect(drawn(plain(12), { marked: (c) => c === "c3" })).toEqual([
 			"0",
 			"1",
 			"2",

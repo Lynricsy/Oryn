@@ -76,6 +76,30 @@ export function segmentsOf<Call>(
 	return out;
 }
 
+/**
+ * 流式中每个增量都会重新分段：内容没变的段沿用上次的对象，段落行不跟着重画。
+ */
+export function keepSegments<Call extends { id: string; args?: unknown }>(
+	prev: readonly FoldSegment<Call>[] | undefined,
+	next: FoldSegment<Call>[],
+): FoldSegment<Call>[] {
+	if (!prev) return next;
+	const byKey = new Map(prev.map((s) => [s.key, s]));
+	return next.map((s) => {
+		const old = byKey.get(s.key);
+		return old &&
+			old.start === s.start &&
+			old.note === s.note &&
+			old.rows.length === s.rows.length &&
+			old.calls.length === s.calls.length &&
+			old.calls.every(
+				(c, i) => c.id === s.calls[i]?.id && c.args === s.calls[i]?.args,
+			)
+			? old
+			: s;
+	});
+}
+
 /** 消息里 agent 说的第一行话，去掉标题、加粗与行内代码的记号。 */
 export function noteOf(message: JsonRecord): string | undefined {
 	if (!Array.isArray(message.content)) return undefined;
@@ -94,11 +118,12 @@ export function noteOf(message: JsonRecord): string | undefined {
 
 export type SegmentLine<Call> =
 	| { kind: "segment"; segment: FoldSegment<Call>; open: boolean }
-	| { kind: "gap"; segments: number; steps: number };
+	/** `key` 是收着的第一段的键：点开后那一段就在原处，滚动按它对齐 */
+	| { kind: "gap"; key: string; segments: number; steps: number };
 
 /**
  * 要画的段落行：行号 → 段落行，或「中间还有 N 段」。点开过的段一直列出。
- * `live`：折叠行收着的进行中回合，只留最近几段。
+ * `live`：折叠行收着的进行中回合，只留最近几段。`marked`：失败或转入后台的调用，所在的段不收进中间。
  */
 export function segmentLines<Call>(
 	segments: readonly FoldSegment<Call>[],
@@ -106,19 +131,18 @@ export function segmentLines<Call>(
 		live,
 		gapsOpen,
 		isOpen,
-		failed,
+		marked,
 	}: {
 		live: boolean;
 		gapsOpen: boolean;
 		isOpen: (key: string) => boolean;
-		failed: (call: Call) => boolean;
+		marked: (call: Call) => boolean;
 	},
 ): Map<number, SegmentLine<Call>> {
 	const out = new Map<number, SegmentLine<Call>>();
 	const n = segments.length;
 	const clip = !live && !gapsOpen && n > LISTED;
-	let failures = LISTED - HEAD - TAIL;
-	let gap: { kind: "gap"; segments: number; steps: number } | undefined;
+	let gap: Extract<SegmentLine<Call>, { kind: "gap" }> | undefined;
 	const single = (at: number) => {
 		// 只收一段省不下高度：直接列出来
 		const segment = segments[at];
@@ -131,16 +155,14 @@ export function segmentLines<Call>(
 		if (!listed)
 			listed = live
 				? k >= n - LIVE_SEGMENTS
-				: k < HEAD ||
-					k >= n - TAIL ||
-					(failures > 0 && segment.calls.some(failed) && failures-- > 0);
+				: k < HEAD || k >= n - TAIL || segment.calls.some(marked);
 		if (listed) {
 			single(k - 1);
 			gap = undefined;
 			out.set(segment.start, { kind: "segment", segment, open });
 		} else if (clip) {
 			if (!gap) {
-				gap = { kind: "gap", segments: 0, steps: 0 };
+				gap = { kind: "gap", key: segment.key, segments: 0, steps: 0 };
 				out.set(segment.start, gap);
 			}
 			gap.segments++;

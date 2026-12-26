@@ -387,7 +387,7 @@ describe("foldTurns：说完的答复与成果", () => {
 			];
 			const [fold] = foldTurns(rows, startsOf(rows));
 			expect(
-				fold?.segments.map((s) => [s.note, s.rows, s.calls.map((c) => c.id)]),
+				fold?.segments().map((s) => [s.note, s.rows, s.calls.map((c) => c.id)]),
 			).toEqual([
 				["先读重连逻辑", [1, 2], ["a", "b"]],
 				[undefined, [4, 5], ["c"]],
