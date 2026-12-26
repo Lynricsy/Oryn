@@ -355,6 +355,9 @@ function useQuestions(html: string | null): AskQuestion[] | null {
 	return useMemo(() => (html ? parseQuestions(html) : null), [html]);
 }
 
+/** Core 在主人自己写的答案前加的英文标记 */
+const OTHER_RE = /(^|, )Other: /;
+
 /**
  * 回答文本里选中了哪些选项：Core 把多选的标签用 `, ` 连起来，「其他」写成 `Other: …`。
  * 按完整标签逐个摘出，剩下的部分是自由填写。
@@ -375,7 +378,8 @@ function pickOptions(
 		picked.add(opt.at);
 		rest = `${rest.slice(0, at)}, ${rest.slice(at + needle.length)}`;
 	}
-	return { picked, rest: rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim() };
+	const own = rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim();
+	return { picked, rest: own.replace(OTHER_RE, "$1") };
 }
 
 /** 每个回答都对得上表单里的一道题时，返回按表单次序的题目：回答标在原选项上，问卷不必列两遍。对不上为 null。 */
@@ -502,7 +506,9 @@ function Meta(props: ToolRenderProps): ReactNode {
 				})}
 			</span>
 		);
-	const text = given.map((a) => normalizeWs(a.answer)).join(" · ");
+	const text = given
+		.map((a) => normalizeWs(a.answer).replace(OTHER_RE, "$1"))
+		.join(" · ");
 	return (
 		<span className="tv-meta-ok" title={text}>
 			{truncate(text, 28)}

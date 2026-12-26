@@ -8105,7 +8105,9 @@ export class MockServer {
 			const answer =
 				value === "redis"
 					? "Redis：多个实例能共用"
-					: "SQLite：一个文件，不用另起服务";
+					: value === "sqlite"
+						? "SQLite：一个文件，不用另起服务"
+						: `Other: ${value}`;
 			return {
 				result: {
 					content: [{ type: "text", text: JSON.stringify({ store: value }) }],

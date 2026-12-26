@@ -95,7 +95,7 @@ const answered = (threadId: string, answer: string, name = "p") => {
 };
 
 it("答完后只列一遍，在原选项上标出选中的，补充的话接在选项下面", () => {
-	const box = answered("T-ask-done", "甲：先做, 周三前要");
+	const box = answered("T-ask-done", "甲：先做, Other: 周三前要");
 	expect(screen.getAllByText(/先做$/)).toHaveLength(1);
 	expect(box.querySelectorAll(".tv-ask-opts")).toHaveLength(1);
 	expect(screen.getAllByRole("cell", { name: "3 天" })).toHaveLength(1);
@@ -103,6 +103,7 @@ it("答完后只列一遍，在原选项上标出选中的，补充的话接在�
 	expect(on).toHaveLength(1);
 	expect(on[0]?.textContent).toContain("已选");
 	expect(on[0]?.textContent).toContain("先做");
+	expect(box.textContent).not.toContain("Other:");
 	const opts = box.querySelector(".tv-ask-opts") as Element;
 	const said = screen.getByText("周三前要");
 	expect(
