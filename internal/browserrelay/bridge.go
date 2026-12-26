@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 const (
@@ -114,7 +115,7 @@ func (s *Service) ensureBridge(ctx context.Context, threadID string) {
 			projName = p.Name
 		}
 	}
-	title := strings.TrimSpace(th.Title)
+	title := strings.TrimSpace(store.DisplayTitle(th.Title))
 	if title == "" {
 		title = threadID
 	}

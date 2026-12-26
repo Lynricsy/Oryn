@@ -673,6 +673,67 @@ func (q *Queries) ListEntriesBySeqs(ctx context.Context, arg ListEntriesBySeqsPa
 	return items, nil
 }
 
+const listEntryCustoms = `-- name: ListEntryCustoms :many
+SELECT seq, CAST(COALESCE(json_extract(body, '$.customType'), '') AS TEXT) AS custom_type,
+    CAST(COALESCE(json_extract(body, '$.attribution') = 'user', 0) AS INTEGER) AS from_user,
+    CAST(COALESCE(json_extract(body, '$.details.steering'), 0) AS INTEGER) AS steering
+FROM (SELECT seq, CASE WHEN json_valid(CAST(payload AS TEXT)) THEN CAST(payload AS TEXT) ELSE '{}' END AS body
+    FROM entries WHERE thread_id = ?1 AND seq IN (/*SLICE:seqs*/?))
+`
+
+type ListEntryCustomsParams struct {
+	ThreadID string  `json:"threadId"`
+	Seqs     []int64 `json:"seqs"`
+}
+
+type ListEntryCustomsRow struct {
+	Seq        int64  `json:"seq"`
+	CustomType string `json:"customType"`
+	FromUser   int64  `json:"fromUser"`
+	Steering   int64  `json:"steering"`
+}
+
+// What these custom / custom_message entries are, without loading their payloads: the owner's own input (a skill) or not,
+// and whether it was put into the running turn.
+func (q *Queries) ListEntryCustoms(ctx context.Context, arg ListEntryCustomsParams) ([]ListEntryCustomsRow, error) {
+	query := listEntryCustoms
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntryCustomsRow{}
+	for rows.Next() {
+		var i ListEntryCustomsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.CustomType,
+			&i.FromUser,
+			&i.Steering,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntrySeqsContaining = `-- name: ListEntrySeqsContaining :many
 SELECT seq FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0

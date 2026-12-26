@@ -193,6 +193,8 @@
 		"awaiting_input": "等待输入",
 		"working": "工作中",
 		"error": "出错",
+		"unknown": "结果未确认",
+		"report_unconfirmed": "回报未确认",
 		"idle": "空闲",
 		"agentCrashed": "上一轮异常结束"
 	},
@@ -2475,6 +2477,7 @@
 		"notReadRedacted": "里面有图片之后打了码，没有遮住的那份不会放回。",
 		"steerRestore": "放回输入框",
 		"steerDiscard": "丢弃",
+		"readonly": "只能查看，不能发送",
 		"steerRestored": "已放到主对话的输入框上方"
 	},
 	"btw": {
@@ -9209,6 +9212,7 @@
 		"runError": {
 			"environmentMissing": "线程的环境找不到了，这次没有运行；恢复后照常触发",
 			"gate": "闸门判定无需运行",
+			"outcomeUnknown": "结果未确认：这次运行所在的回合中断了，没有留下结束记录，不能当作已完成。可以打开它的线程看做到了哪里；不影响下一次运行。",
 			"githubAgentRequired": "GitHub Agent 账号不可用：Webhook 触发的运行只用 Agent 账号，不会改用你的账号。连接好 Agent 账号后再试。"
 		},
 		"trigger": {
@@ -9360,6 +9364,31 @@
 			"thread": "来自线程「{{name}}」"
 		},
 		"fromAssistantUntitled": "来自全局助手",
+		"exchange": {
+			"reply": "答复",
+			"needsReply": "需要答复",
+			"notice": "仅告知"
+		},
+		"messageStatusHint": {
+			"read": "请求仍开着，对方之后随时可以答复，答复会送到这里。",
+			"failed": "对方不会自己接着处理。请求仍开着；还需要答复时可以再发一次。",
+			"stopped": "对方不会自己接着处理。请求仍开着；还需要答复时可以再发一次。",
+			"unconfirmed": "这条消息没有自动重发，还需要时可以再发一次。",
+			"undelivered": "对方没有收到，也不会再自动重发，还需要时可以再发一次。",
+			"delivered": "之前说过无法确认，现在找到了对方收到它的记录，不用再发。",
+			"archived": "归档期间不会处理。恢复后仍可以答复已经送到的请求，没送到的消息不会再送。",
+			"deleted": "没答复的请求与没送到的消息都不会再处理。"
+		},
+		"messageStatus": {
+			"read": "空间「{{name}}」已读请求，尚未答复",
+			"failed": "空间「{{name}}」处理请求时出错，尚未答复",
+			"stopped": "空间「{{name}}」处理请求时被中断，尚未答复",
+			"unconfirmed": "无法确认空间「{{name}}」是否收到消息",
+			"undelivered": "消息没有送到空间「{{name}}」",
+			"delivered": "更正：空间「{{name}}」其实已收到消息",
+			"archived": "空间「{{name}}」已归档，暂时不会答复",
+			"deleted": "空间「{{name}}」已删除，不会再有答复"
+		},
 		"report": "线程报告 · 自动",
 		"reportThread": "打开线程「{{name}}」（{{state}}）",
 		"github": {
@@ -9406,7 +9435,7 @@
 			"error": "出错",
 			"aborted": "已中止",
 			"needs_input": "等你处理",
-			"unknown": "未知"
+			"unknown": "结果未确认"
 		}
 	},
 	"mainline": {

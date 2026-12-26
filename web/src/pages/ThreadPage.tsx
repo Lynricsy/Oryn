@@ -33,7 +33,7 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
-import { DockPill, useDockCollapse } from "../components/composer/DockPill";
+import { DockPill } from "../components/composer/DockPill";
 import {
 	dockArrived,
 	takeArrival,
@@ -41,6 +41,7 @@ import {
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
+import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useChromeSides } from "../components/layout/WindowControls";
@@ -145,7 +146,7 @@ import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
 import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
-const PANEL_ANIM_MS = 260;
+export const PANEL_ANIM_MS = 260;
 /**
  * 面板列实际宽度：用户拖出的宽度（--pw），但给转录至少留 MAIN_MIN（窄窗口里面板开着时转录不被挤成一条）；
  * 实在放不下时面板最窄到 PANEL_FLOOR。100cqw 是线程页根（@container）的宽度，内外两层用同一个值，
@@ -153,7 +154,7 @@ const PANEL_ANIM_MS = 260;
  */
 const PANEL_FLOOR = 300;
 const MAIN_MIN = 360;
-const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
+export const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
 /** 窄屏同级标签条那一行的高度（px，medium）：转录顶部留白与页头纱都加上它。 */
 export const TAB_ROW = 40;
 /** 贴屏幕边缘表面的同心圆角（`index.css` 的 `.dc-*`）：纸面是 --sheet-r（macOS 26 壳里与窗口外框同心），托盘是 xl 圆角。 */
@@ -163,9 +164,17 @@ export const DC_DOCK_BOTTOM =
 	"dc-bl dc-br [--dc-r:var(--r-xl)] [--dc-gap:0.75rem]";
 
 /** 面板左缘拖拽条：拖动改宽度（面板贴右缘，宽度 = 视口右缘 − 指针），方向键微调。 */
-function PanelResizer() {
+export function PanelResizer({
+	width,
+	min,
+	onWidth,
+}: {
+	width: number;
+	min: number;
+	/** `persist` 为假是拖动途中 */
+	onWidth: (width: number, persist: boolean) => void;
+}) {
 	const { t } = useTranslation();
-	const width = useUi((s) => s.panelWidth);
 	const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
 		e.preventDefault();
 		const el = e.currentTarget;
@@ -180,8 +189,7 @@ function PanelResizer() {
 			if (raf) return;
 			raf = requestAnimationFrame(() => {
 				raf = 0;
-				if (pendingWidth !== null)
-					uiStore.getState().setPanelWidth(pendingWidth, false);
+				if (pendingWidth !== null) onWidth(pendingWidth, false);
 			});
 		};
 		const up = () => {
@@ -189,8 +197,7 @@ function PanelResizer() {
 				cancelAnimationFrame(raf);
 				raf = 0;
 			}
-			if (pendingWidth !== null)
-				uiStore.getState().setPanelWidth(pendingWidth, true);
+			if (pendingWidth !== null) onWidth(pendingWidth, true);
 			column?.classList.remove("is-resizing");
 			el.removeEventListener("pointermove", move);
 			el.removeEventListener("pointerup", up);
@@ -202,9 +209,8 @@ function PanelResizer() {
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		const step = e.shiftKey ? 64 : 16;
-		if (e.key === "ArrowLeft") uiStore.getState().setPanelWidth(width + step);
-		else if (e.key === "ArrowRight")
-			uiStore.getState().setPanelWidth(width - step);
+		if (e.key === "ArrowLeft") onWidth(width + step, true);
+		else if (e.key === "ArrowRight") onWidth(width - step, true);
 		else return;
 		e.preventDefault();
 	};
@@ -215,7 +221,7 @@ function PanelResizer() {
 			aria-orientation="vertical"
 			aria-label={t("rightPanel.resize")}
 			aria-valuenow={width}
-			aria-valuemin={PANEL_MIN_WIDTH}
+			aria-valuemin={min}
 			tabIndex={0}
 			className="absolute inset-y-0 -left-2 z-10 w-2 cursor-col-resize touch-none rounded-full hover:bg-accent/30 focus-visible:bg-accent/40"
 			onPointerDown={onPointerDown}
@@ -254,7 +260,13 @@ const PanelColumn = memo(function PanelColumn({
 			}`}
 			style={{ "--pw": `${width}px`, "--pw-eff": PANEL_W } as CSSProperties}
 		>
-			{shown && !full && <PanelResizer />}
+			{shown && !full && (
+				<PanelResizer
+					width={width}
+					min={PANEL_MIN_WIDTH}
+					onWidth={uiStore.getState().setPanelWidth}
+				/>
+			)}
 			<div
 				className={`h-full transition-opacity duration-[260ms] ease-out ${full ? "w-full" : "w-[var(--pw-eff)]"} ${shown ? "opacity-100" : "opacity-0"}`}
 			>
@@ -788,71 +800,35 @@ export function ThreadScreen({
 		[chromeLeft],
 	);
 
-	// 输入坞高度（含软键盘内边距）→ 转录底部留白，最后一条消息不被玻璃托盘遮住。
-	// 收成胶囊时不改留白（改了会让内容高度跳动、把阅读位置推到底部又触发展开），只另记胶囊那一档的高度给「回到底部」定位
-	const dockRef = useRef<HTMLDivElement>(null);
-	const trayRef = useRef<HTMLDivElement>(null);
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const pillRowRef = useRef<HTMLSpanElement>(null);
-	const [dockH, setDockH] = useState(0);
-	const [miniH, setMiniH] = useState(0);
-	const measureDock = useCallback(() => {
-		const el = dockRef.current;
-		const tray = trayRef.current;
-		if (!el || tray?.hasAttribute("data-morphing")) return;
-		if (tray?.dataset.dock === "mini") setMiniH(el.offsetHeight);
-		else setDockH(el.offsetHeight);
-	}, []);
-	useLayoutEffect(() => {
-		const el = dockRef.current;
-		if (!el) return;
-		measureDock();
-		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(measureDock);
-		ro.observe(el, { box: "border-box" });
-		return () => ro.disconnect();
-	}, [measureDock]);
-
-	// 手机：往上翻历史时输入坞收成一条胶囊（DockPill），往下翻回来、回到底部或点胶囊时展开
+	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
-	const [miniWanted, setMini] = useState(false);
-	const mini = collapsible && miniWanted && !rewind.active;
-	const [draft, setDraft] = useState(false);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换线程或离开手机宽度时回到展开
-	useEffect(() => {
-		setMini(false);
-	}, [threadId, collapsible]);
-	const onReadDirection = useCallback((dir: "back" | "forward") => {
-		if (dir === "forward") {
-			setMini(false);
-			return;
-		}
-		const dock = dockRef.current;
-		setDraft(Boolean(dock?.querySelector("textarea")?.value.trim()));
-		// 收起前交出焦点：软键盘随之收起，收进胶囊的输入框不留着焦点
-		const focused = document.activeElement;
-		if (focused instanceof HTMLElement && dock?.contains(focused))
-			focused.blur();
-		setMini(true);
-	}, []);
+	const {
+		dockRef,
+		trayRef,
+		bodyRef,
+		pillRef,
+		dockH,
+		miniH,
+		mini,
+		setMini,
+		draft,
+		onReadDirection,
+		onExpand,
+	} = useCollapsingDock({
+		resetKey: threadId,
+		collapsible,
+		hold: rewind.active,
+	});
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
 		if (editorText) setMini(false);
-	}, [editorText]);
+	}, [editorText, setMini]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
 		if (quote) setMini(false);
-	}, [quote]);
-	useDockCollapse({
-		mini,
-		trayRef,
-		bodyRef,
-		measureRef: pillRowRef,
-		onSettle: measureDock,
-	});
-
+	}, [quote, setMini]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -866,7 +842,7 @@ export function ThreadScreen({
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
 		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
-	}, [morph]);
+	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）
 	const wasRewinding = useRef(false);
@@ -881,7 +857,7 @@ export function ThreadScreen({
 					?.focus({ preventScroll: true }),
 			);
 		}
-	}, [rewind.active]);
+	}, [rewind.active, dockRef]);
 
 	// 全局双击 Esc（焦点在转录区 / 页面空白处，且空闲、输入区草稿为空、无对话框或弹层）：
 	// 同样进入原位 Rewind，框选最后一个可 rewind 对象（输入框聚焦时的双击 Esc 由 Composer 自己处理）
@@ -1243,20 +1219,11 @@ export function ThreadScreen({
 									<DockPill
 										threadId={threadId}
 										bodyRef={bodyRef}
-										measureRef={pillRowRef}
+										measureRef={pillRef}
 										draft={draft}
 										plain={mainline}
 										shown={mini}
-										onExpand={(e) => {
-											setMini(false);
-											// 键盘激活（detail 为 0）：焦点交给输入框，不留在要变成 inert 的胶囊上（等托盘内容解除 inert 后）；触屏不弹软键盘
-											if (e.detail === 0)
-												requestAnimationFrame(() =>
-													dockRef.current
-														?.querySelector("textarea")
-														?.focus({ preventScroll: true }),
-												);
-										}}
+										onExpand={onExpand}
 									/>
 								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}

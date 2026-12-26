@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -975,7 +976,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	renamed := ""
 	if p.Title != nil {
 		// 清洗后为空视为没给（C9.4）
-		if title := cleanTitle(*p.Title); title != "" && title != row.Title {
+		if title := cleanTitle(*p.Title); title != "" && title != store.DisplayTitle(row.Title) {
 			m.Title, m.TitleSource = title, "user"
 			renamed = title
 		}
@@ -1316,6 +1317,9 @@ func cleanTitle(s string) string {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
+		if r == '\u2060' { // 只由顶替标题使用（store.StandInMark）
+			return -1
+		}
 		return r
 	}, s)
 	return truncText(strings.Join(strings.Fields(s), " "), maxTitleRunes)
@@ -1430,7 +1434,12 @@ func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0 && len(t.pending) == 0, nil
+	for _, p := range t.pending {
+		if !p.refreshesState { // 自己刷新状态的 get_state 不是消息
+			return false, nil
+		}
+	}
+	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0, nil
 }
 
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。

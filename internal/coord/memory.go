@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/search"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -290,7 +291,7 @@ func (s *Service) toolSearchHistory(ctx context.Context, c toolCtx) (any, error)
 	hits := make([]historyHit, 0, len(res.Hits))
 	for _, h := range res.Hits {
 		hits = append(hits, historyHit{
-			ThreadID: h.ThreadID, Title: h.ThreadTitle, Kind: string(h.ThreadKind), Seq: h.Seq, TS: h.TS,
+			ThreadID: h.ThreadID, Title: store.DisplayTitle(h.ThreadTitle), Kind: string(h.ThreadKind), Seq: h.Seq, TS: h.TS,
 			Role: string(h.Role), Snippet: h.Snippet,
 		})
 	}

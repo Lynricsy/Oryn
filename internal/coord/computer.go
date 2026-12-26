@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -677,7 +678,7 @@ func computerBusy(_, name string) error {
 // conversationTitle 是 screen_busy 里对持有对话的称呼：标题，没有标题时用 id。
 func (s *Service) conversationTitle(ctx context.Context, threadID string) string {
 	if t, err := s.st.Q.GetThread(context.WithoutCancel(ctx), threadID); err == nil && t.Title != "" {
-		return t.Title
+		return store.DisplayTitle(t.Title)
 	}
 	return threadID
 }

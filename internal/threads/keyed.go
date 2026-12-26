@@ -1,18 +1,21 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
 
 const (
-	orynKeyField   = "orynKey" // 随命令帧下发给 Core，Core 据此去重（oryn-command-dedupe.ts）
-	keyedCap       = 256       // 每线程保留的已结束键数
-	keyedRespLimit = 256 << 10 // 超过这个大小的应答不保留
+	orynKeyField   = "orynKey"     // 随命令帧下发给 Core，Core 据此去重（oryn-command-dedupe.ts）
+	orynAttemptKey = "orynAttempt" // 只在库里的帧上：这一次投递的键（见 attemptKey），写给 Core 前换掉 orynKey
+	keyedCap       = 256           // 每线程保留的已结束键数
+	keyedRespLimit = 256 << 10     // 超过这个大小的应答不保留
 )
 
 // keyPattern 是幂等键的格式（与 schema WsClientCmd.key 一致）。
@@ -169,6 +172,16 @@ func (k *keyedCmds) drop(key string) {
 	}
 }
 
+// forget 去掉已结束的 key 的应答：同一个 key 之后按新命令下发。
+func (k *keyedCmds) forget(key string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.entries[key]; e != nil && e.done {
+		delete(k.entries, key)
+		k.order = slices.DeleteFunc(k.order, func(o string) bool { return o == key })
+	}
+}
+
 // CommandKeyed 是 WS cmd 的入口。帧无效时等同 Command；key 为空时也是，但会带着正文进对话的命令（attachmentCommands）由这里补一个键，
 // 于是照样落库：命令行（`oryn thread send`、`attach`、`rpc`）不带键，旧版本也不会升级。
 // 同一线程上重发同一个 key：首次下发还在受理中时等它的结果；已受理在途时把应答改投 reply，已结束时重放原应答，都不再下发；
@@ -290,6 +303,19 @@ func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame 
 			return err
 		}
 	}
+}
+
+// attemptKey 取出帧写给 Core 时用的去重键，没有时为空。同一个 Key 确定没有执行后会再投一次（AutoMessage.Key），而 Core 可能已经应答过上一次
+// （先受理、开始之前才失败），键不换的话它只重放那次的应答；同一次投递断线后重写仍用原来的。
+func attemptKey(frame []byte) string {
+	if !bytes.Contains(frame, []byte(`"`+orynAttemptKey+`"`)) {
+		return ""
+	}
+	var f struct {
+		Key string `json:"orynAttempt"`
+	}
+	_ = json.Unmarshal(frame, &f)
+	return f.Key
 }
 
 // frameKey 取出控制面写进帧的 orynKey；没有时为空。

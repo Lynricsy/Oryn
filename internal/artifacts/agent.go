@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -983,7 +984,7 @@ func (s *Service) threadName(ctx context.Context, a Artifact, cache map[string]s
 	t, err := s.st.Q.GetThread(ctx, a.ThreadID)
 	switch {
 	case err == nil:
-		n = t.Title
+		n = store.DisplayTitle(t.Title)
 		if n == "" {
 			n = t.ID
 		}
@@ -1188,7 +1189,7 @@ func (s *Service) orbCaller(ctx context.Context, fetch SourceFetcher, orbID, thr
 	if orbs.IsRunner(o) || t.ProjectID == nil {
 		scope = ScopeThread
 	}
-	label := t.Title
+	label := store.DisplayTitle(t.Title)
 	if label == "" {
 		label = t.ID
 	}

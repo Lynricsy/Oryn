@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -231,9 +232,7 @@ func TestToolsActOnWorkThreads(t *testing.T) {
 
 	r := e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"please rebase"}`, false)
 	assert.Equal(t, []any{target.ID}, details(t, r)["threadIds"])
-	rep, err := e.st.Q.GetThreadReport(e.ctx, target.ID)
-	require.NoError(t, err, "send_message 成功后登记回报")
-	assert.Equal(t, chat.ID, rep.ReportTo)
+	assert.Equal(t, chat.ID, e.report(target.ID).ReportTo, "send_message 成功后登记回报")
 
 	r = e.call(asst, ToolArchiveThread, `{"threadId":"`+target.ID+`","outcome":"shipped"}`, false)
 	details(t, r)
@@ -326,9 +325,7 @@ func TestCreateThreadDefaults(t *testing.T) {
 	assert.Equal(t, sp.ID, deref(row.SpaceID))
 	assert.Equal(t, chat.ID, deref(row.ParentThreadID))
 	assert.Equal(t, "X", row.Title)
-	rep, err := e.st.Q.GetThreadReport(e.ctx, id)
-	require.NoError(t, err)
-	assert.Equal(t, chat.ID, rep.ReportTo)
+	assert.Equal(t, chat.ID, e.report(id).ReportTo)
 
 	m = details(t, e.call(chat, ToolCreateThread, `{"prompt":"do y","project":"beta"}`, true))
 	row = e.row(m["threadId"].(string))
@@ -486,11 +483,16 @@ func TestReadThreadWrapsAndTruncates(t *testing.T) {
 
 func (e *env) waitReport(id string) {
 	e.t.Helper()
-	select {
-	case got := <-e.reports:
-		require.Equal(e.t, id, got)
-	case <-time.After(10 * time.Second):
-		e.t.Fatal("没有等到回报处理")
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-e.reports:
+			if got == id { // 协调对话读到回报也会报一次
+				return
+			}
+		case <-timeout:
+			e.t.Fatal("没有等到回报处理")
+		}
 	}
 }
 
@@ -507,22 +509,40 @@ func (e *env) sent() []string {
 	}
 }
 
+// report 是线程在等终态的那份登记；没有在等的，是唯一在投递的那份。
 func (e *env) report(id string) db.ThreadReport {
 	e.t.Helper()
-	r, err := e.st.Q.GetThreadReport(e.ctx, id)
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
 	require.NoError(e.t, err)
-	return r
+	if waiting := slices.DeleteFunc(slices.Clone(rs), func(r db.ThreadReport) bool { return r.Phase != phaseWaiting }); len(waiting) > 0 {
+		rs = waiting
+	}
+	require.Len(e.t, rs, 1)
+	return rs[0]
+}
+
+// reportTo 是线程回报给协调对话 conv 的登记；没有时 ok 为假。
+func (e *env) reportTo(id, conv string) (r db.ThreadReport, ok bool) {
+	e.t.Helper()
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	require.NoError(e.t, err)
+	for _, x := range rs { // 在等终态的那份优先，其次最近登记的
+		if x.ReportTo == conv && (!ok || r.Phase != phaseWaiting) {
+			r, ok = x, true
+		}
+	}
+	return r, ok
 }
 
 func (e *env) hasReport(id string) bool {
-	_, err := e.st.Q.GetThreadReport(e.ctx, id)
-	return err == nil
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	return err == nil && len(rs) > 0
 }
 
-// awaitingAck 报告线程的登记仍在、终态回报已投出等 omp 应答（hold 的环境里协调 orb 不跑，应答不会来）。
+// awaitingAck 报告线程唯一的登记仍在、终态回报已投出等 omp 应答（hold 的环境里协调 orb 不跑，应答不会来）。
 func (e *env) awaitingAck(id string) bool {
-	r, err := e.st.Q.GetThreadReport(e.ctx, id)
-	return err == nil && r.SentAt != nil && r.NextAt == nil
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	return err == nil && len(rs) == 1 && rs[0].SentAt != nil && rs[0].NextAt == nil
 }
 
 // 回报（契约 C3）：本进程写下的登记只由本次投递的终态消费（TurnEnded）；awaiting_input 投递但保留登记；
@@ -877,18 +897,19 @@ func TestCoordinatorPipeline(t *testing.T) {
 	assert.Equal(t, alpha, deref(child.ProjectID))
 
 	// 子线程静止 → 回报投递到 Space 聊天（作为一条自动化消息进入 agent，fakeomp 把它写成 user 条目）
-	require.Eventually(t, func() bool {
+	reports := func() (n int) {
 		entries, err := e.st.Q.ListEntriesAfter(e.ctx, db.ListEntriesAfterParams{ThreadID: sp.ThreadID, AfterSeq: 0, Limit: 500})
 		require.NoError(t, err)
 		for _, en := range entries {
-			if strings.Contains(string(en.Payload), "[Oryn thread report · automatic] "+child.ID) {
-				return true
+			if strings.Contains(string(en.Payload), `"role":"user"`) && strings.Contains(string(en.Payload), "[Oryn thread report · automatic] "+child.ID) {
+				n++
 			}
 		}
-		return false
-	}, 30*time.Second, 50*time.Millisecond)
-	_, err := e.st.Q.GetThreadReport(e.ctx, child.ID)
-	assert.Error(t, err, "回报只投递一次")
+		return n
+	}
+	// 会话里出现那条回报才结清登记，所以结清在条目入库之后
+	require.Eventually(t, func() bool { return reports() > 0 && !e.hasReport(child.ID) }, 30*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 1, reports(), "回报只投递一次")
 
 	acts := e.actions()
 	require.NotEmpty(t, acts)

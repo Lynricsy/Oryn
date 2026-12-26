@@ -232,7 +232,7 @@ func (s *Service) Search(ctx context.Context, p Params) (apigen.SearchResults, e
 	for _, r := range rows {
 		snippet, hl := buildSnippet(r.Body, qq.terms)
 		res.Hits = append(res.Hits, apigen.SearchHit{
-			ThreadID: r.ThreadID, ThreadTitle: r.Title, ThreadKind: apigen.ThreadKind(r.Kind), Archived: r.ArchivedAt != nil,
+			ThreadID: r.ThreadID, ThreadTitle: store.DisplayTitle(r.Title), ThreadKind: apigen.ThreadKind(r.Kind), Archived: r.ArchivedAt != nil,
 			EntryID: r.EntryID, Seq: r.Seq, Role: apigen.SearchHitRole(r.Role), TS: r.Ts,
 			Snippet: snippet, Highlights: hl, Copies: int(max(r.Copies, 1)),
 		})

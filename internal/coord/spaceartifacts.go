@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/redact"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -344,7 +345,7 @@ func (s *Service) authorNames(ctx context.Context, c toolCtx) func(id, label str
 			case t.Title == "":
 				v.title = t.ID
 			default:
-				v.title = t.Title
+				v.title = store.DisplayTitle(t.Title)
 			}
 			cache[id] = v
 		}
