@@ -88,8 +88,9 @@ type undoState struct {
 	Interrupted *apigen.TurnUndoInterrupted `json:"interrupted,omitempty"`
 }
 
+// 撤回记录要跟着家目录走（换环境、保存后释放再恢复都还能恢复、还能告诉 agent），所以不放在归档不收的 ~/.oryn/orbd 里。
 func (r *Runtime) undoStatePath() string {
-	return filepath.Join(r.home, ".oryn", "orbd", "turn-undo.json")
+	return filepath.Join(r.home, ".oryn", "turn-undo.json")
 }
 
 func (r *Runtime) readUndoState() (undoState, error) {

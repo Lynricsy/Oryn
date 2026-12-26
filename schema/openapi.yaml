@@ -26229,6 +26229,7 @@ components:
           x-enum-varnames: [TurnUndoIgnored, TurnUndoSubmodule, TurnUndoPathBlocked, TurnUndoContent]
         merged: { type: boolean, description: 文件后来在别处也改过，那些会保留 }
         saved: { type: boolean, description: 主人在这几轮进行时经 Oryn 存过它 }
+        end: { type: string, description: 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 }
     TurnUndoMissingTurn:
       type: object
       required: [turn, reason]
@@ -26244,7 +26245,6 @@ components:
         unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
         mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
         items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }
-        end: { type: string, description: 最新那一轮结束时的树 }
         now: { type: string, description: 工作区现在的树 }
         target: { type: string, description: 全部撤回后的树 }
     TurnUndoPreviewRequest:

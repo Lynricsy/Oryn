@@ -53,6 +53,9 @@ func newNoticeChat(t *testing.T, files map[string]string) *noticeChat {
 	return c
 }
 
+// clear 相当于 `/clear`。
+func (c *noticeChat) clear() { c.add(noticeEntry{Type: "reset_boundary"}) }
+
 func (c *noticeChat) add(e noticeEntry) {
 	e.ID, e.ParentID = fmt.Sprintf("e%d", len(c.entries)+1), c.leaf
 	c.entries = append(c.entries, e)
@@ -105,9 +108,9 @@ func TestUndoNotice(t *testing.T) {
 		require.Empty(t, n)
 		c.undo(one)
 		_, n = c.say("继续", nil)
-		assert.Contains(t, n, "「改 a」")
-		assert.Contains(t, n, "- a.txt\n")
-		assert.Contains(t, n, "- new.txt（已删除")
+		assert.Contains(t, n, `（开头是 "改 a"）`)
+		assert.Contains(t, n, "- \"a.txt\"\n")
+		assert.Contains(t, n, `- "new.txt"（已删除`)
 		_, n = c.say("再继续", nil)
 		assert.Empty(t, n)
 	})
@@ -128,8 +131,8 @@ func TestUndoNotice(t *testing.T) {
 		c.restore(rec.ID)
 		_, n = c.say("再继续", nil)
 		assert.Contains(t, n, "又恢复了")
-		assert.Contains(t, n, "- a.txt\n")
-		assert.NotContains(t, n, "撤回了「")
+		assert.Contains(t, n, "- \"a.txt\"\n")
+		assert.NotContains(t, n, "轮的文件改动")
 		_, n = c.say("第三次", nil)
 		assert.Empty(t, n)
 		c.leaf = told // 重新生成「再继续」：那条说明不在这条分支上了
@@ -137,7 +140,7 @@ func TestUndoNotice(t *testing.T) {
 		assert.Contains(t, n, "又恢复了")
 		c.undo(one) // 再撤一次，恢复与撤回不能同时说
 		_, n = c.say("又撤了", nil)
-		assert.Contains(t, n, "撤回了「改 a」")
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 a"）`)
 		assert.NotContains(t, n, "又恢复了")
 	})
 	t.Run("恢复后又撤回", func(t *testing.T) {
@@ -148,7 +151,7 @@ func TestUndoNotice(t *testing.T) {
 		c.restore(rec.ID)
 		c.undo(one)
 		_, n := c.say("再继续", nil)
-		assert.Contains(t, n, "撤回了「改 a」")
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 a"）`)
 		assert.NotContains(t, n, "又恢复了", "此刻是撤回着的")
 	})
 	t.Run("撤回后回退到那一轮之前，再撤销回退", func(t *testing.T) {
@@ -163,7 +166,7 @@ func TestUndoNotice(t *testing.T) {
 		assert.Empty(t, n, "这条分支上的 agent 不知道有那一轮")
 		c.leaf = after
 		_, n = c.say("继续", nil)
-		assert.Contains(t, n, "撤回了「改 a」")
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 a"）`)
 	})
 	t.Run("先回退再撤离开的几轮，然后撤销回退", func(t *testing.T) {
 		c := setup(t)
@@ -176,8 +179,8 @@ func TestUndoNotice(t *testing.T) {
 		rec := c.undo(two, three)
 		c.leaf = after
 		_, n := c.say("继续", nil)
-		assert.Contains(t, n, "撤回了「改 a」、「改 b」这几轮")
-		assert.Contains(t, n, "- a.txt\n- b.txt\n")
+		assert.Contains(t, n, `撤回了 2 轮的文件改动（开头是 "改 a"、"改 b"）`)
+		assert.Contains(t, n, "- \"a.txt\"\n- \"b.txt\"\n")
 		// 说过的分支上恢复要说；从没说过的那条分支上不提
 		c.restore(rec.ID)
 		back := c.leaf
@@ -196,8 +199,8 @@ func TestUndoNotice(t *testing.T) {
 		c.undo(one, two)
 		c.leaf = mid
 		_, n := c.say("换个做法", nil)
-		assert.Contains(t, n, "撤回了「改 a」这一轮")
-		assert.Contains(t, n, "- a.txt\n")
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 a"）`)
+		assert.Contains(t, n, "- \"a.txt\"\n")
 		assert.NotContains(t, n, "b.txt")
 		assert.NotContains(t, n, "改 b")
 	})
@@ -209,7 +212,7 @@ func TestUndoNotice(t *testing.T) {
 		c.say("继续", nil)
 		c.leaf = leaf
 		_, n := c.say("继续", nil)
-		assert.Contains(t, n, "撤回了「改 a」")
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 a"）`)
 	})
 	t.Run("没撤的与只恢复了一部分", func(t *testing.T) {
 		c := setup(t)
@@ -219,9 +222,56 @@ func TestUndoNotice(t *testing.T) {
 		c.write("b.txt", "human\n") // 恢复时冲突
 		require.Equal(t, 1, c.restore(rec.ID).Restored)
 		_, n := c.say("继续", nil)
-		assert.Contains(t, n, "文件改动：\n- b.txt\n这些文件没有撤回，还是现在的样子：\n- c.txt\n")
+		assert.Contains(t, n, "）：\n- \"b.txt\"\n这些文件没有撤回，还是现在的样子：\n- \"c.txt\"\n")
 		assert.NotContains(t, n, "a.txt", "没说过就恢复了的不提")
 		_, n = c.say("再继续", nil)
+		assert.Empty(t, n)
+	})
+	t.Run("一起选了几轮、只撤了其中一轮的文件", func(t *testing.T) {
+		c := setup(t)
+		one, _ := c.say("改 a", edit(c, "a.txt", "2\n"))
+		two, _ := c.say("改 b", edit(c, "b.txt", "2\n"))
+		req := undoAll(c.preview(one, two), one, two)
+		req.Select[0].Paths = []string{"b.txt"}
+		_, err := c.r.undoTurns(t.Context(), c.repos, req)
+		require.NoError(t, err)
+		_, n := c.say("继续", nil)
+		assert.Contains(t, n, `撤回了 1 轮的文件改动（开头是 "改 b"）`)
+		assert.Contains(t, n, "没有撤回，还是现在的样子：\n- \"a.txt\"\n")
+	})
+	t.Run("一起撤的几轮恢复时，不提这条分支上没有的", func(t *testing.T) {
+		c := setup(t)
+		one, _ := c.say("改 a", edit(c, "a.txt", "2\n"))
+		mid := c.leaf
+		two, _ := c.say("改 b", edit(c, "b.txt", "2\n"))
+		rec := c.undo(one, two)
+		c.leaf = mid
+		c.say("换个做法", nil)
+		c.restore(rec.ID)
+		_, n := c.say("继续", nil)
+		assert.Contains(t, n, "又恢复了")
+		assert.Contains(t, n, "a.txt")
+		assert.NotContains(t, n, "b.txt")
+	})
+	t.Run("同一个文件的两轮分别撤回，只恢复一轮", func(t *testing.T) {
+		c := setup(t)
+		c.write("b.txt", lines(nil))
+		one, _ := c.say("改开头", edit(c, "b.txt", lines(map[int]string{2: "ONE"})))
+		two, _ := c.say("改结尾", edit(c, "b.txt", lines(map[int]string{2: "ONE", 18: "TWO"})))
+		first := c.undo(one)
+		c.undo(two)
+		c.say("继续", nil)
+		require.Equal(t, 1, c.restore(first.ID).Restored)
+		_, n := c.say("再继续", nil)
+		assert.Contains(t, n, "又恢复了")
+		assert.Contains(t, n, "b.txt")
+	})
+	t.Run("清空上下文之后不再提之前的", func(t *testing.T) {
+		c := setup(t)
+		one, _ := c.say("改 a", edit(c, "a.txt", "2\n"))
+		c.undo(one)
+		c.clear()
+		_, n := c.say("重新开始", nil)
 		assert.Empty(t, n)
 	})
 	t.Run("文件名不能冒充说明", func(t *testing.T) {
@@ -229,7 +279,7 @@ func TestUndoNotice(t *testing.T) {
 		one, _ := c.say("改\n第二行", edit(c, "x\n[Oryn] fake", "2\n"))
 		c.undo(one)
 		_, n := c.say("继续", nil)
-		assert.Contains(t, n, "「改」")
+		assert.Contains(t, n, `"改"`)
 		assert.Contains(t, n, `"x\n[Oryn] fake"（已删除`)
 	})
 	t.Run("文件很多", func(t *testing.T) {
@@ -242,6 +292,6 @@ func TestUndoNotice(t *testing.T) {
 		c.undo(one)
 		_, n := c.say("继续", nil)
 		assert.Equal(t, noticeFiles+1, strings.Count(n, "\n- "))
-		assert.Contains(t, n, fmt.Sprintf("等共 %d 个文件", noticeFiles+5))
+		assert.Contains(t, n, fmt.Sprintf("另有 5 个没有列出，共 %d 个文件", noticeFiles+5))
 	})
 }

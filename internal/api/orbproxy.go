@@ -82,7 +82,7 @@ type orbProxyOpt struct {
 	maxBody int64
 	// feature 是需要的 hello 特性；空串时取上游路径的首段。
 	feature string
-	// idle：orb 上有线程在跑（含没跑完的后台任务）时回 409 agent_working。
+	// idle：在回合之外改写仓库里的文件。orb 上有线程在跑（含没跑完的后台任务）时回 409 agent_working；做完重新留存没推送的代码。
 	idle bool
 	// injectBase：query 无 base 时以 orb 所属项目的 base_branch 补上（git/status|diff|commits）。
 	injectBase bool
@@ -217,6 +217,9 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 		}
 	}
 	serveOrbProxy(w, r, svc.Transport(), orbID, upstream, q.Encode(), opt)
+	if opt.idle && s.SessionFiles != nil { // 等待期间可能换了 orb，按实际写到的那台
+		s.SessionFiles.CodeChanged(orbID)
+	}
 }
 
 // threadWorkdir 校验 fs / git 请求的 thread 参数并返回要转给 orbd 的工作目录（空 = 不带 X-Oryn-Workdir）。
@@ -541,12 +544,6 @@ func (s *Server) orbIdle(w http.ResponseWriter, r *http.Request, orbID string) b
 	return true
 }
 
-func (s *Server) codeChanged(orbID string) {
-	if s.SessionFiles != nil {
-		s.SessionFiles.CodeChanged(orbID)
-	}
-}
-
 // ListOrbGitTurns 实现 GET /api/v1/orbs/{id}/git/turns。
 func (s *Server) ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.ListOrbGitTurnsParams) {
 	s.proxyOrb(w, r, id, "/git/turns", orbProxyOpt{bg: true, feature: orbs.FeatureTurnUndo})
@@ -568,13 +565,11 @@ func (s *Server) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id a
 // UndoOrbTurns 实现 POST /api/v1/orbs/{id}/git/turn-undo。
 func (s *Server) UndoOrbTurns(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.UndoOrbTurnsParams) {
 	s.proxyOrb(w, r, id, "/git/turn-undo", orbProxyOpt{write: true, idle: true, feature: orbs.FeatureTurnUndo, maxBody: maxTurnUndoBody, timeout: orbMutateTimeout})
-	s.codeChanged(id)
 }
 
 // RestoreOrbTurnUndo 实现 POST /api/v1/orbs/{id}/git/turn-undo/restore。
 func (s *Server) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.RestoreOrbTurnUndoParams) {
 	s.proxyOrb(w, r, id, "/git/turn-undo/restore", orbProxyOpt{write: true, idle: true, feature: orbs.FeatureTurnUndo, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
-	s.codeChanged(id)
 }
 
 // StageOrbGit 实现 POST /api/v1/orbs/{id}/git/stage。

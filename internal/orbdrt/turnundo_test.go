@@ -1161,6 +1161,9 @@ func TestTurnUndoHTTP(t *testing.T) {
 	o.json(http.MethodGet, "/git/turn-undo/diff", url.Values{"from": {"HEAD"}, "to": {*p.Repos[0].Target}, "path": {"made.txt"}}, nil, http.StatusBadRequest, nil)
 	o.json(http.MethodPost, "/git/turn-undo/preview", nil, apigen.TurnUndoPreviewRequest{Turns: []string{"../x"}}, http.StatusBadRequest, nil)
 
+	o.json(http.MethodPost, "/git/turn-undo", nil, undoAll(p, "one"), http.StatusConflict, nil) // 别的线程还在跑
+	assert.FileExists(t, filepath.Join(f.repo, "made.txt"))
+	rt.turns.end(other)
 	var rec apigen.TurnUndoRecord
 	o.json(http.MethodPost, "/git/turn-undo", nil, undoAll(p, "one"), http.StatusOK, &rec)
 	assert.NoFileExists(t, filepath.Join(f.repo, "made.txt"))
@@ -1204,4 +1207,25 @@ func TestTurnUndoHoldsNextTurn(t *testing.T) {
 	trees := rt.lookupThread(thread1).snapshot.trees
 	require.Len(t, trees, 1)
 	assert.Equal(t, "x", gitIn(t, rt.home, f.repo, "show", trees[0].tree+":written-last.txt"))
+
+	// 反过来：这一轮已经起拍，控制面看过之后才到的撤回与恢复不写
+	_, err := rt.undoTurns(t.Context(), nil, apigen.TurnUndoRequest{Turns: []string{"t"}})
+	assert.Equal(t, "agent_working", code(err))
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "agent_working", code(err))
+	rt.turns.stop(thread1) // agent 进程没了，不会再有收尾
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "not_found", code(err))
+}
+
+// 冲突的文件给出这几轮里最后改它的那一轮之后的样子：再晚的一轮拍下的已经包含了别人的改动，看不出冲突在哪。
+func TestTurnUndoConflictBase(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "b.txt": "1\n"})
+	f.turn("t1", func() { f.write("a.txt", "agent\n") })
+	f.write("a.txt", "human\n")
+	f.turn("t2", func() { f.write("b.txt", "agent\n") })
+	p := f.preview("t1", "t2")
+	require.Equal(t, "modify conflict", status(p)["a.txt"])
+	end := *p.Repos[0].Items[0].End
+	assert.Equal(t, "agent", f.git("show", end+":a.txt"))
 }

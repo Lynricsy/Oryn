@@ -188,6 +188,23 @@ func (s *turnSpans) openLocked(except string) bool {
 	return false
 }
 
+// running 报告有没有哪个线程的一轮已经起拍、还没收尾。
+func (s *turnSpans) running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.openLocked("")
+}
+
+// stop 在线程的 agent 进程退出时调用：没收尾的一轮就算到这里。
+func (s *turnSpans) stop(thread string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sp := s.spans[thread]; sp != nil && sp.to == 0 {
+		s.seq++
+		sp.to = s.seq
+	}
+}
+
 // drop 在线程的 agent 进程重新启动时调用：旧进程没收尾的一轮不再算在跑。
 func (s *turnSpans) drop(thread string) {
 	s.mu.Lock()
