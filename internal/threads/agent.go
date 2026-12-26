@@ -1440,6 +1440,9 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
 			}
+			if p.aside {
+				f = asUnwritten(f)
+			}
 		} else if !sideChannelTypes[typ] {
 			continue
 		}
@@ -1856,6 +1859,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			h.Type, h.StreamingBehavior = "prompt", "steer"
 			if p != nil {
 				p.cmdType, p.aside = h.Type, false
+				if p.send != nil {
+					p.send.cmdType = h.Type
+					s.asideClosedLocked(t, p.send)
+				}
 			}
 		}
 	}
@@ -2445,7 +2452,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, err
 	}
 	var aside bool
-	cmdType, frame, aside = s.admitAside(t, cmdType, frame, origin, len(ids)+len(files) > 0)
+	cmdType, frame, aside = s.admitAside(ctx, t, cmdType, frame, origin, len(ids)+len(files) > 0)
 	key := ""
 	if attachmentCommands[cmdType] {
 		key = frameKey(frame)
@@ -2471,19 +2478,14 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 	}
+	steers := ""
 	if messageCommands[cmdType] && origin == originUser {
-		var undo func()
-		if frame, undo, err = s.takeAsideSteer(ctx, t, frame); err != nil {
+		if steers, frame, err = s.asideSteer(ctx, threadID, key, frame); err != nil {
 			return nil, err
 		}
-		defer func() {
-			if err != nil {
-				undo()
-			}
-		}()
 	}
 	var drafts []draftMark
-	if messageCommands[cmdType] && origin == originUser && !aside { // 改稿不随旁问走：它到不了主任务，留给下一条消息
+	if messageCommands[cmdType] && origin == originUser {
 		written := frame // 主人写的原文：改稿块、附件块还没追加
 		defer func() {
 			if err == nil {
@@ -2491,7 +2493,12 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			}
 		}()
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息
-		block, marks, derr := s.takePendingDrafts(ctx, threadID)
+		var block string
+		var marks []draftMark
+		var derr error
+		if !aside { // 旁问到不了主任务：受理判定之后才改的留给下一条消息
+			block, marks, derr = s.takePendingDrafts(ctx, threadID)
+		}
 		if derr != nil {
 			slog.Warn("threads: 读取待送达改稿失败", "thread", threadID, "err", derr)
 		} else if block != "" {
@@ -2539,7 +2546,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		claim = nil
 	}
 	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, ownerReply: auto.ownerReply, drafts: drafts, stop: stop}
-	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer}
+	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer, asideSteer: steers}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
 		//（rev 期间没变才还原内容）
@@ -2549,9 +2556,15 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		defer func() {
 			if err != nil {
 				s.dropSend(t, p.send, key)
+				if steers != "" {
+					s.setAside(threadID, steers, asideNone)
+				}
 				s.restoreComposerDraft(context.WithoutCancel(ctx), threadID, p.composer)
 			}
 		}()
+		if steers != "" {
+			s.pushAside(ctx, threadID, steers)
+		}
 	}
 	if len(ids) > 0 {
 		return nil, s.commandWithAttachments(ctx, t, frame, ids, p, send)

@@ -78,8 +78,8 @@ func (t *thread) asideOpenLocked() bool {
 		len(t.queue) == 0 && len(t.msgOrder) == 0
 }
 
-// admitAside 在受理时去掉不能旁问的消息上的标记：不是主人发的、带附件或图片的、引用了对话密钥的、主任务没在跑的都直接发给主任务。
-func (s *Service) admitAside(t *thread, cmdType string, frame []byte, origin cmdOrigin, attached bool) (string, []byte, bool) {
+// admitAside 在受理时去掉不能旁问的消息上的标记：不是主人发的、带附件或图片的、引用了对话密钥的、有改稿要一起交的、主任务没在跑的都直接发给主任务。
+func (s *Service) admitAside(ctx context.Context, t *thread, cmdType string, frame []byte, origin cmdOrigin, attached bool) (string, []byte, bool) {
 	if aside, _ := asideFlags(frame); !aside {
 		return cmdType, frame, false
 	}
@@ -93,7 +93,10 @@ func (s *Service) admitAside(t *thread, cmdType string, frame []byte, origin cmd
 	// 旁问用不了对话密钥，转给主任务的话又是模型写的、不算主人授权：引用了密钥的直接交给主任务
 	secret := bytes.Contains(frame, secrets.ChatMentionPrefix())
 	if open && origin == originUser && cmdType == "steer" && !attached && !secret && len(f.Images) == 0 {
-		return cmdType, frame, true
+		// 主人改过的写作块要随消息交给主任务
+		if drafts, err := s.st.Q.ListPendingThreadDrafts(ctx, t.id); err == nil && len(drafts) == 0 {
+			return cmdType, frame, true
+		}
 	}
 	if cmdType != "steer" {
 		return cmdType, mustSetKeys(frame, map[string]any{orynAsideKey: nil}), false
@@ -101,27 +104,38 @@ func (s *Service) admitAside(t *thread, cmdType string, frame []byte, origin cmd
 	return "prompt", plainSteer(frame), false
 }
 
-// takeAsideSteer 处理「改成引导」：认领那条旁问，正文换成库里的问题。没有受理成功时由 undo 还原。
-func (s *Service) takeAsideSteer(ctx context.Context, t *thread, frame []byte) (out []byte, undo func(), err error) {
-	_, id := asideFlags(frame)
+// asideSteer 取出「改成引导」对应的那条旁问的 id，正文换成库里的问题；认领在消息落库的同一事务里（claimAsideTx）。
+func (s *Service) asideSteer(ctx context.Context, threadID, key string, frame []byte) (id string, out []byte, err error) {
+	if _, id = asideFlags(frame); id == "" {
+		return "", frame, nil
+	}
+	if key == "" {
+		return "", nil, errf("invalid", orynAsideSteerKey+" needs a message key")
+	}
+	row, err := s.st.Q.GetThreadAside(ctx, db.GetThreadAsideParams{ThreadID: threadID, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, errAsideHandled()
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return id, mustSetKeys(frame, map[string]any{"message": row.Question}), nil
+}
+
+func errAsideHandled() error {
+	return errf(CodeAsideHandled, "this side question has already been passed on, put back or is still being answered")
+}
+
+// claimAsideTx 认领一条没有转过的旁问，一条只能认领一次；id 为空时什么也不做。
+func claimAsideTx(ctx context.Context, q *db.Queries, threadID, id string) error {
 	if id == "" {
-		return frame, func() {}, nil
+		return nil
 	}
-	row, err := s.st.Q.GetThreadAside(ctx, db.GetThreadAsideParams{ThreadID: t.id, ID: id})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, err
+	n, err := q.ClaimThreadAside(ctx, db.ClaimThreadAsideParams{ThreadID: threadID, ID: id})
+	if err == nil && n == 0 {
+		err = errAsideHandled()
 	}
-	n := int64(0)
-	if err == nil {
-		if n, err = s.st.Q.ClaimThreadAside(ctx, db.ClaimThreadAsideParams{ThreadID: t.id, ID: id}); err != nil {
-			return nil, nil, err
-		}
-	}
-	if n == 0 {
-		return nil, nil, errf(CodeAsideHandled, "this side question has already been passed on, put back or is still being answered")
-	}
-	s.pushAside(ctx, t.id, id)
-	return mustSetKeys(frame, map[string]any{"message": row.Question}), func() { s.setAside(t.id, id, asideNone) }, nil
+	return err
 }
 
 // setAside 改一张已经不在内存里的卡片的去向并推送。
@@ -174,6 +188,28 @@ func asWritten(frame []byte) []byte {
 	return mustSetKeys(frame, map[string]any{"type": btwAside, "question": frameText(frame), "message": nil, orynAsideKey: nil})
 }
 
+// asUnwritten 还原 asWritten：没写出的帧放回去之后重新走一遍写出。
+func asUnwritten(frame []byte) []byte {
+	var f struct {
+		Question string `json:"question"`
+	}
+	_ = json.Unmarshal(frame, &f)
+	return mustSetKeys(frame, map[string]any{"type": "steer", "message": f.Question, "question": nil, orynAsideKey: true})
+}
+
+// asideClosedLocked 把一条旁问改成直接发给主任务，库里的帧也改掉，重启后不会再当成旁问。调用方持有 t.mu。
+func (s *Service) asideClosedLocked(t *thread, r *outSend) {
+	r.asking = false
+	ctx := context.Background()
+	row, err := s.st.Q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: t.id, Key: r.key})
+	if err == nil {
+		err = s.st.Q.EditThreadSend(ctx, db.EditThreadSendParams{Frame: plainSteer(row.Frame), Sha: row.Sha, ThreadID: t.id, Key: r.key})
+	}
+	if err != nil {
+		slog.Warn("threads: 记录旁问改成引导失败", "thread", t.id, "err", err)
+	}
+}
+
 // asideRefusedLocked 处理 Core 对旁问的应答：收下的登记卡片，返回假、照常往下走；没法旁问的同一条改按引导再发，返回真。
 // 按应答的命令名认：应答丢了、用同一个键再写时，Core 重放的是当时那次的应答。调用方持有 t.mu。
 func (s *Service) asideRefusedLocked(t *thread, p *pendingCmd, command string, r responseHead) bool {
@@ -208,7 +244,7 @@ func (s *Service) asideRefusedLocked(t *thread, p *pendingCmd, command string, r
 		s.giveBackLocked(t, send, returnFailed)
 		return true
 	}
-	send.state, send.cmdType = sendQueued, "prompt"
+	send.state, send.cmdType, send.asking = sendQueued, "prompt", false
 	s.resumeSendLocked(ctx, t, send, false)
 	return true
 }
@@ -289,7 +325,7 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 	if r == nil {
 		sha := textSha(strings.TrimSpace(f.Question))
 		for _, o := range t.sends {
-			if o.aside == nil && o.state == sendWritten && o.proc == t.rxProc && o.sha == sha && o.p != nil && o.p.aside {
+			if o.asking && o.aside == nil && o.state == sendWritten && o.proc == t.rxProc && o.sha == sha {
 				s.openAsideLocked(t, o, f.ID)
 				r = o
 				break
@@ -318,6 +354,7 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 		return
 	case f.HandBack == "agent":
 		a.Handling = asideOriginal // 原话随后作为主人的消息进主会话，与引导一样等它出现
+	case f.Delivery == "sending" && a.Handling == asideSent: // 主任务先读到了
 	case f.Delivery == "sending" || f.Delivery == "sent":
 		a.Handling, a.Request = f.Delivery, f.InjectedText
 		s.expectInjectLocked(t, r)
@@ -328,10 +365,11 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 		return
 	}
 	s.saveAsideLocked(t, r)
-	switch {
-	case a.Status == asideRunning || a.Handling != asideNone:
-	case a.Status == asideDone || f.Delivery == "failed":
+	if a.Status == asideDone && a.Handling == asideNone || a.Status != asideRunning && r.asideRead {
 		s.closeSendLocked(t, r, sendDone)
+		if !r.inFlight { // 应答丢在重启里了：由它答复等着的重发
+			t.keys.finish(r.key, sendOK(r.cmdType), true)
+		}
 	}
 }
 
@@ -386,8 +424,35 @@ func (s *Service) asideEndedLocked(t *thread, r *outSend, handling string) {
 	}
 }
 
-// waitsAside 报告会话静止时还不能给它下结论：Core 还没说它的去处，或原话还没进会话。
-func (r *outSend) waitsAside() bool { return r.aside != nil && r.aside.Handling != asideSent }
+// asideReadLocked 处理主任务读到了旁问转来的要求、旁边的回答却还在写：去处定了，回答写完再结清。不是这样的返回假。调用方持有 t.mu。
+func (s *Service) asideReadLocked(t *thread, r *outSend) bool {
+	if r.aside == nil || r.aside.Status != asideRunning {
+		return false
+	}
+	r.asideRead = true
+	if r.aside.Handling != asideSent {
+		r.aside.Handling = asideSent
+		s.saveAsideLocked(t, r)
+	}
+	return true
+}
+
+// inMain 报告这条消息会不会原样或整理后出现在主会话里、排进它的队列；inject 为真时问的是整理后的要求。还在旁边答的不会，
+// 别把同样文字的另一条认成它。
+func (r *outSend) inMain(inject bool) bool {
+	if r.aside == nil {
+		return !inject && !r.asking
+	}
+	if inject {
+		return r.aside.Handling == asideSending || r.aside.Handling == asideSent
+	}
+	return r.aside.Handling == asideOriginal
+}
+
+// waitsAside 报告会话静止时还不能给它下结论：Core 还没说它的去处，回答还没写完，或原话还没进会话。
+func (r *outSend) waitsAside() bool {
+	return r.aside != nil && (r.aside.Handling != asideSent || r.aside.Status == asideRunning)
+}
 
 // asideDropped 报告旁问被取消了、Core 没有交还：交还的那一帧紧跟在「已取消」后面，所以会话静止时还没有才算。
 func (r *outSend) asideDropped() bool {
@@ -396,8 +461,7 @@ func (r *outSend) asideDropped() bool {
 
 // loadAside 在线程加载时把卡片接回还没有去处的旁问；卡片已经写好、只差结清的返回真。
 func (s *Service) loadAside(ctx context.Context, threadID string, r *outSend, frame []byte) (over bool) {
-	var aside bool
-	if aside, r.asideSteer = asideFlags(frame); !aside {
+	if r.asking, r.asideSteer = asideFlags(frame); !r.asking {
 		return false
 	}
 	row, err := s.st.Q.GetThreadAsideBySend(ctx, db.GetThreadAsideBySendParams{ThreadID: threadID, SendKey: r.key})

@@ -2,6 +2,7 @@ package threads
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 const asideKey = "aside-key-1"
@@ -270,4 +272,127 @@ func TestAsideOnlyWhenPossible(t *testing.T) {
 	_, err := f.s.command(f.ctx, th.id, json.RawMessage(asideFrame("为什么用 A")), noReply, originAuto, autoInfo{})
 	require.NoError(t, err)
 	assert.Empty(t, sentOf(a, "btw_aside"), "自动消息不会变成旁问")
+}
+
+// 主任务先读到转来的要求，旁边的回答还在写：卡片继续更新，写完才结清。
+func TestAsideReadBeforeAnswerEnds(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"running","answer":"","delivery":"sending","injectedText":"改用 B"`)
+	f.frame(th, `{"type":"message_start","message":{"role":"custom","customType":"btw-inject","content":"改用 B"}}`)
+	f.wantAside(th, asideRunning, asideSent)
+	f.aside(th, `"status":"running","answer":"","delivery":"sending","injectedText":"改用 B"`)
+	f.wantAside(th, asideRunning, asideSent)
+	f.frame(th, `{"type":"btw_aside_delta","asideId":"c1","delta":"已经转告"}`)
+	f.aside(th, `"status":"complete","answer":"已经转告","delivery":"sent","injectedText":"改用 B"`)
+	assert.Equal(t, "已经转告", f.wantAside(th, asideDone, asideSent).Answer)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+}
+
+// 旁问还在答，又引导了同样的一句：会话里出现的是引导的那条，旁问接着答。
+func TestAsideSameTextAsSteer(t *testing.T) {
+	f, th, a := asked(t)
+	f.sendKeyed(th.id, "steer-key-1", `{"type":"prompt","message":"为什么用 A","streamingBehavior":"steer"}`, noReply)
+	f.respond(th, sentOf(a, `"message":"为什么用 A"`)[0], true, `{}`)
+	f.frame(th, `{"type":"queue_update","steering":[{"id":"q1","text":"为什么用 A"}],"followUp":[]}`)
+	f.frame(th, `{"type":"queue_update","steering":[],"followUp":[]}`)
+	f.frame(th, `{"type":"message_start","message":{"role":"user","content":"为什么用 A"}}`)
+	assert.Equal(t, sendDone, f.sendState(th.id, "steer-key-1"))
+	f.wantAside(th, asideRunning, asideNone)
+	f.aside(th, `"status":"complete","answer":"因为快"`)
+	assert.Equal(t, "因为快", f.wantAside(th, asideDone, asideNone).Answer)
+}
+
+// 写给 Core 的途中流断了、确定没写出：换一条流重新写一次，照样登记、照样结清。
+func TestAsideUnwritten(t *testing.T) {
+	f, th, a := workingThread(t)
+	f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), noReply)
+	wire := frameOf(sent(a), `"btw_aside"`)
+	th.mu.Lock()
+	f.s.requeueUnwrittenLocked(th, [][]byte{[]byte(wire)})
+	th.mu.Unlock()
+	again := sentOf(a, `"btw_aside"`)
+	require.Len(t, again, 1)
+	assert.JSONEq(t, wire, again[0])
+	assert.Equal(t, sendWritten+"+正文", f.sendState(th.id, asideKey))
+	f.respond(th, again[0], true, `{"accepted":true,"asideId":"c1"}`)
+	f.aside(th, `"status":"complete","answer":"因为快"`)
+	f.wantAside(th, asideDone, asideNone)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+}
+
+// 写出后、登记卡片之前控制面重启，Core 已经答完：补来的帧先于就绪到达，照样登记并结清，不再写第二次。
+func TestAsideAnsweredWhileDown(t *testing.T) {
+	f, th, _ := workingThread(t)
+	f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), noReply)
+	f2 := f.restart()
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a2 := onProc(th2, "bootA.1")
+	f2.aside(th2, `"status":"running","answer":""`)
+	f2.aside(th2, `"status":"complete","answer":"因为快"`)
+	assert.Equal(t, "因为快", f2.wantAside(th2, asideDone, asideNone).Answer)
+	assert.Equal(t, sendDone, f2.sendState(th.id, asideKey))
+	th2.mu.Lock()
+	f2.s.onReadyLocked(f2.ctx, th2)
+	th2.mu.Unlock()
+	assert.Empty(t, sentOf(a2, "为什么用 A"))
+	assert.Empty(t, f2.copies(th.id))
+}
+
+// 命令行发的没有键：重启后只查不重写，查到的是旁问的应答时照旁问处理，Core 没收的与别的没送达的一样放回输入框。
+func TestAsideKeylessAsked(t *testing.T) {
+	for data, taken := range map[string]bool{`{"accepted":false}`: false, `{"accepted":true,"asideId":"c1"}`: true} {
+		t.Run(data, func(t *testing.T) {
+			f, th, _ := workingThread(t)
+			f.sendKeyed(th.id, "", asideFrame("为什么用 A"), noReply)
+			f2, a2 := restartOn(t, f, th.id, "bootA.1")
+			th2, err := f2.s.get(f2.ctx, th.id)
+			require.NoError(t, err)
+			query := frameOf(sent(a2), "nokey_")
+			var q struct{ ID, Type string }
+			require.NoError(t, json.Unmarshal([]byte(query), &q))
+			assert.Equal(t, "get_queue", q.Type)
+			f2.frame(th2, `{"type":"response","id":"`+q.ID+`","command":"btw_aside","success":true,"data":`+data+`}`)
+			assert.Empty(t, sentOf(a2, `"message":"为什么用 A"`))
+			if taken {
+				f2.wantAside(th2, asideRunning, asideNone)
+				assert.Empty(t, f2.copies(th.id))
+				return
+			}
+			f2.waitCopies(th.id, "为什么用 A")
+			assert.Empty(t, f2.asides(th2))
+		})
+	}
+}
+
+// 「改成引导」还没写出就被取回：卡片写已退回。认领与消息落库在同一事务里，落不了库就没有认领。
+func TestAsideSteerTakenBack(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"complete","answer":"因为快"`)
+	id := f.asides(th)[0].ID
+	require.ErrorIs(t, f.s.st.Tx(f.ctx, func(q *db.Queries) error {
+		require.NoError(t, f.s.recordSendTx(f.ctx, q, th.id, newSend{key: "x", frame: []byte(`{}`), asideSteer: id}, 0))
+		return errors.ErrUnsupported
+	}), errors.ErrUnsupported)
+	f.wantAside(th, asideDone, asideNone)
+
+	th.mu.Lock()
+	th.agentStatus = apigen.AgentStatusStarting
+	th.mu.Unlock()
+	f.sendKeyed(th.id, "steer-key-1", `{"type":"prompt","streamingBehavior":"steer","message":"","orynAsideSteer":"`+id+`"}`, noReply)
+	f.wantAside(th, asideDone, "steered")
+	assert.Equal(t, map[string]string{"steer-key-1": "returned"}, f.returnKeys(th.id, "steer-key-1"))
+	f.wantAside(th, asideDone, asideReturned)
+	f.waitCopies(th.id, "为什么用 A")
+}
+
+// 主人改过写作块再发：改稿要随消息交给主任务，不旁问。
+func TestAsideWithPendingDraft(t *testing.T) {
+	f, th, a := workingThread(t)
+	f.userEntry(th.id, "e1", "写个说明")
+	_, err := f.s.PutDraft(f.ctx, th.id, "e1", "0.0", DraftInput{Kind: "doc", Title: "说明", Text: "新"})
+	require.NoError(t, err)
+	f.sendKeyed(th.id, asideKey, asideFrame("按我改的继续"), noReply)
+	assert.Empty(t, sentOf(a, `"btw_aside"`))
+	assert.Empty(t, f.asides(th))
 }

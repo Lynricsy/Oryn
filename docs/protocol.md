@@ -7610,7 +7610,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 agent 工作时主人发的消息，默认先在旁边回答、不打断主任务，说的是要主任务照做的事才由 Core 转过去。默认值由客户端定，不看 Core 的 `steeringTarget`。实现在 `internal/threads/asides.go`。
 
-- **发送**：WS `cmd` 的 `steer` 帧带 `orynAside: true`。能旁问时控制面改写成 Core 的 `btw_aside`；不能时去掉标记，按 `prompt` + `streamingBehavior: steer` 发给主任务：不是主人发的、带附件或图片、引用了对话密钥（`@s:`）、主任务没在跑、在等主人回答提问或审批计划、前面还有没写出的消息、协调对话。Core 回 `accepted: false` 时同样改按普通消息发，键不变。
+- **发送**：WS `cmd` 的 `steer` 帧带 `orynAside: true`。能旁问时控制面改写成 Core 的 `btw_aside`；不能时去掉标记，按 `prompt` + `streamingBehavior: steer` 发给主任务：不是主人发的、带附件或图片、引用了对话密钥（`@s:`）、有写作块改稿要一起交、主任务没在跑、在等主人回答提问或审批计划、前面还有没写出的消息、协调对话。Core 回 `accepted: false` 时同样改按普通消息发，键不变。
 - **自动消息、协调者派的消息、`POST threads/{id}/messages`（iPhone 分享、脚本）** 不带这个标记，不会变成旁问。
 - **不丢、不重复**：正文与别的消息一样落在 `thread_sends`，直到旁问有了去处：答完；Core 把整理后的要求（`custom_message` 的 `btw-inject`）或原话放进主会话；或者退回输入框。没答完时主任务正常结束的，Core 把原话发给主任务；主人停止、出错、agent 进程没了的退回输入框；控制面重启后接着等。
 - **卡片**：表 `thread_asides` 存问题、回答与去向，与会话条目同样是原文、只给主人看。快照的 `asides` 给出全部；变化时发 `oryn_aside`（`aside` 是完整的一条），回答增量是 `oryn_aside_delta`（`id`、`delta`）。`afterSeq` 是它在转录里的位置。

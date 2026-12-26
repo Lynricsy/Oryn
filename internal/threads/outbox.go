@@ -76,6 +76,8 @@ type newSend struct {
 	origin      cmdOrigin
 	source      inputSource
 	tag, peer   string
+	// asideSteer 是要在同一事务里认领的那条旁问（「改成引导」）。
+	asideSteer string
 }
 
 // outSend 是一条正文还留在库里的消息；字段由 t.mu 保护。正文与附件只在库里。
@@ -116,9 +118,10 @@ type outSend struct {
 	// ask 是在途的查询，askWait 为真表示已经排了稍后再问（askSendLocked）：一条消息同时至多问一次。
 	ask     *pendingCmd
 	askWait bool
-	// aside 是 Core 收下的旁问的卡片，asideSteer 是「改成引导」的消息对应的那条旁问（asides.go）。
-	aside      *db.ThreadAside
-	asideSteer string
+	// asking 为真表示它是旁问；aside 是 Core 收下之后的卡片，asideRead 为真表示它转出的要求主任务已经读到；asideSteer 是「改成引导」的消息对应的那条旁问（asides.go）。
+	asking, asideRead bool
+	aside             *db.ThreadAside
+	asideSteer        string
 }
 
 // ---- 受理 ----
@@ -130,6 +133,9 @@ func (s *Service) recordSendTx(ctx context.Context, q *db.Queries, threadID stri
 	}
 	now := s.now()
 	if err := q.PruneThreadSends(ctx, db.PruneThreadSendsParams{ThreadID: threadID, Before: now - sendKeep.Milliseconds(), TelegramBefore: now - telegramKeep.Milliseconds()}); err != nil {
+		return err
+	}
+	if err := claimAsideTx(ctx, q, threadID, m.asideSteer); err != nil {
 		return err
 	}
 	return q.InsertThreadSend(ctx, db.InsertThreadSendParams{ThreadID: threadID, Key: m.key, Rev: rev, State: sendQueued, Frame: m.frame,
@@ -169,7 +175,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 		return
 	}
 	p.send = &outSend{threadID: t.id, key: m.key, text: Excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, peer: m.peer, p: p, inFlight: true, subagent: frameSubagent(m.frame), ownerReply: keptOf(m.frame).Owner}
-	_, p.send.asideSteer = asideFlags(m.frame)
+	p.send.asking, p.send.asideSteer = asideFlags(m.frame)
 	t.sends = append(t.sends, p.send)
 }
 
@@ -428,12 +434,15 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 	if len(t.sends) == 0 {
 		return
 	}
-	shas := userTextShas(line)
-	if sha := injectSha(line); sha != "" {
-		shas = []string{sha}
+	shas, inject := userTextShas(line), injectSha(line)
+	if inject != "" {
+		shas = []string{inject}
 	}
 	for _, r := range t.sends {
-		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
+		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) && r.inMain(inject != "") {
+			if s.asideReadLocked(t, r) {
+				return
+			}
 			s.deliveredLocked(t, r)
 			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
 				t.keys.finish(r.key, sendOK(r.cmdType), true)
@@ -457,7 +466,7 @@ func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 	}
 	sha := textSha(strings.TrimSpace(f.Text))
 	for _, r := range t.sends {
-		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha {
+		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha && r.inMain(false) {
 			if !r.stopped && (r.cmdType == "prompt" || r.cmdType == "abort_and_prompt") {
 				r.dropped = true
 			} else {
@@ -583,7 +592,7 @@ func bindSendsLocked(t *thread, frame []byte) {
 		}
 		sha := textSha(strings.TrimSpace(e.Text))
 		for _, r := range t.sends {
-			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha {
+			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha && (r.inMain(false) || r.inMain(true)) {
 				r.queueID, r.behind = e.ID, behind
 				break
 			}
@@ -1221,6 +1230,10 @@ func (s *Service) askSendLocked(t *thread, r *outSend) {
 			return // 等的时候在会话里出现了，或进程没了（judgeSendsLocked）
 		}
 		if env.Command != query {
+			// 重放的可能是旁问的应答：没收的改成引导
+			if s.asideRefusedLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.Command, responseHead{Success: env.OK(), Data: data}) {
+				return
+			}
 			var d struct{ AgentInvoked *bool }
 			_ = json.Unmarshal(data, &d)
 			s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.OK(), d.AgentInvoked != nil && !*d.AgentInvoked)
@@ -1488,18 +1501,28 @@ func (s *Service) matchSends(ctx context.Context, threadID string, rows []*outSe
 				continue
 			}
 			sub := strings.Contains(e.File, "/")
-			shas := userTextShas(e.Payload)
-			if sha := injectSha(e.Payload); sha != "" {
-				shas = []string{sha}
+			shas, inject := userTextShas(e.Payload), injectSha(e.Payload)
+			if inject != "" {
+				shas = []string{inject}
 			}
+			var found *outSend
 			for _, r := range rows {
 				if sub != (r.subagent != "") || sub && path.Base(e.File) != r.subagent+".jsonl" {
 					continue
 				}
-				if !out[r] && e.Seq > r.anchor && slices.Contains(shas, r.sha) {
-					out[r] = true
+				if out[r] || e.Seq <= r.anchor || !slices.Contains(shas, r.sha) {
+					continue
+				}
+				if r.inMain(inject != "") {
+					found = r
 					break
 				}
+				if found == nil && inject == "" { // 旁问交还原话的那一帧可能没收到
+					found = r
+				}
+			}
+			if found != nil {
+				out[found] = true
 			}
 		}
 		if len(entries) < page {

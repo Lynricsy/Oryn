@@ -371,6 +371,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) error {
 		typ, _, _ := frameHeader(h.frame)
 		r := &outSend{threadID: t.id, key: keys[i], text: Excerpt(frameText(h.frame)), cmdType: typ, state: sendQueued, origin: h.originLocked(), p: h.p, restored: h.p == nil}
 		r.tag, _ = takeTag(h.frame)
+		r.asking, r.asideSteer = asideFlags(h.frame)
 		t.sends = append(t.sends, r)
 		if h.p == nil && s.recheckResumeLocked(ctx, t, r, beforeWake) { // 控制面重启过
 			continue
