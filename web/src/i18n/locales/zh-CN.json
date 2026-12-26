@@ -1665,7 +1665,7 @@
 			"readAll": "看全文",
 			"hidden_one": "还有 {{count}} 行没显示",
 			"hidden_other": "还有 {{count}} 行没显示",
-			"truncated": "这里看不到完整内容，只能拒绝。",
+			"truncated": "内容不完整，只能拒绝。",
 			"session": "本会话都允许",
 			"sessionScope": "本会话里 {{name}} 都不再问。",
 			"title": {

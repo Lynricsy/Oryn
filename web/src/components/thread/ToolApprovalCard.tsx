@@ -25,6 +25,7 @@ import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import { Icon, type IconName } from "../ui/icons";
 import { ApprovalFooter } from "./ApprovalFooter";
+import { Incomplete } from "./ApprovalParams";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
 	command: "terminal",
@@ -222,20 +223,7 @@ export function ToolApprovalBody({
 						</div>
 					)}
 					{detail && <pre className={PRE}>{detail}</pre>}
-					{a.truncated && (
-						<p
-							data-approval-truncated=""
-							className="m-0 flex items-start gap-1.5 text-warn-ink text-xs"
-						>
-							<Icon
-								name="alert"
-								size={13}
-								aria-hidden
-								className="mt-px shrink-0"
-							/>
-							<span>{t("ui.approval.truncated")}</span>
-						</p>
-					)}
+					{a.truncated && <Incomplete />}
 				</div>
 			</CardScroll>
 			<ApprovalFooter

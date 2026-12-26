@@ -178,6 +178,10 @@ func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation)
 	}
 	oryn["action"], oryn["targetLabel"] = row.Action, p.TargetLabel
 	if p.Card != nil {
+		// 旧版把参数截到这么长却不标明：升级前留下的卡刚好到这个长度的，当作看不全
+		if utf8.RuneCountInString(p.Card.Params) == oldParamsMax {
+			p.Card.ParamsTruncated = true
+		}
 		oryn["card"] = p.Card
 	}
 	frame, err := json.Marshal(map[string]any{

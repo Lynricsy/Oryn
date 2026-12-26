@@ -1665,7 +1665,7 @@
 			"readAll": "Show all",
 			"hidden_one": "{{count}} more line",
 			"hidden_other": "{{count}} more lines",
-			"truncated": "The full content isn’t available here, so you can only deny.",
+			"truncated": "The content is incomplete, so you can only deny.",
 			"session": "Allow for this session",
 			"sessionScope": "{{name}} won’t ask again in this session.",
 			"title": {

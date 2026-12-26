@@ -2,6 +2,7 @@
  * 审批卡里的参数全文（守门人、助手确认卡）：短的直接显示；长的收着，看过全文才能批准（`useParams`）。
  */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { foldSource } from "../../lib/tool-approval";
 import { CodeBlock } from "../markdown/Markdown";
 import { Icon } from "../ui/icons";
@@ -73,5 +74,19 @@ export function ApprovalParams({
 				<CodeBlock code={text} lang={lang} />
 			</div>
 		</details>
+	);
+}
+
+/** 内容不完整、只能拒绝时的说明。 */
+export function Incomplete(): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<p
+			data-approval-truncated=""
+			className="m-0 flex items-start gap-1.5 text-warn-ink text-xs"
+		>
+			<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
+			<span>{t("ui.approval.truncated")}</span>
+		</p>
 	);
 }

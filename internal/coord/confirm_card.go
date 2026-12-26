@@ -100,6 +100,9 @@ func (c *confirmCard) titleZH() string {
 // confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限；技能正文最长 64 KiB，放得下全文。
 const confirmParamsMax = 64 << 10
 
+// oldParamsMax 是旧版的上限（见 showConfirm）。
+const oldParamsMax = 8000
+
 // withParams 填上参数全文；太长放不下时截断并标明。
 func (c *confirmCard) withParams(s string) *confirmCard {
 	c.Params = truncRunes(s, confirmParamsMax)

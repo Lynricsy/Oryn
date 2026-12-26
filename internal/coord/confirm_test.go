@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -222,6 +223,25 @@ func TestConfirmRestoredAfterRestart(t *testing.T) {
 	require.NoError(t, th2.UIResponse(ce.ctx, asst.ID, answer(id, true)))
 	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done."+probeSubject, ce.result())
 	assert.EqualValues(t, 1, ce.execs.Load())
+}
+
+// 旧版把参数截到 8000 字却不标明：升级前留下的卡重新挂出时写明不是全文，短的不受影响。
+func TestConfirmRestoredParamsCut(t *testing.T) {
+	ce := newConfirmEnv(t)
+	asst := ce.assistant()
+	for n, want := range map[int]bool{oldParamsMax: true, oldParamsMax - 1: false} {
+		params, _ := json.Marshal(confirmParams{Title: "t", Card: &confirmCard{Kind: cardWriteSkill, Params: strings.Repeat("字", n)}})
+		id := fmt.Sprintf("cfm_cut%d", n)
+		require.NoError(t, ce.c.showConfirm(ce.ctx, db.AssistantConfirmation{ID: id, ThreadID: asst.ID, Action: "probe", Params: string(params)}))
+		var got string
+		for _, f := range pending(t, ce.th, asst.ID) {
+			if b, _ := json.Marshal(f); strings.Contains(string(b), id) {
+				got = string(b)
+			}
+		}
+		require.NotEmpty(t, got)
+		assert.Equal(t, want, strings.Contains(got, `"paramsTruncated":true`), n)
+	}
 }
 
 // 重启后动作已没有执行函数的待答卡（升级前已删除工具的确认）不再挂出：置 expired 并告知对话。
