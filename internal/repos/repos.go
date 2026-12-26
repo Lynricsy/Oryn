@@ -72,12 +72,14 @@ type Config struct {
 	WebhookTimeout time.Duration
 }
 
-// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查与提交作者头像（*github.Service 实现）。
+// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查、提交作者头像与各分支的 PR（*github.Service 实现）。
 type GitHub interface {
 	UserToken(ctx context.Context) (string, error)
 	CommitThreads
 	// CommitAvatars 查提交作者与共同作者对上的 GitHub 账号与头像；仓库不在 github.com 时返回 (nil, nil)。
 	CommitAvatars(ctx context.Context, projectID, sha string) ([]apigen.ProjectRepoAvatar, error)
+	// BranchPulls 查仓库各分支最近的一个 PR，按分支名；仓库不在 github.com 时返回 (nil, nil)。
+	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
 }
 
 // CommitThreads 按「提交所属 PR → 最早关联该 PR 的线程」反查提交的线程（GitHub 项目补 squash 合并）。
@@ -141,6 +143,10 @@ type Service struct {
 	avatarMu     sync.Mutex
 	avatarCache  map[string]avatarEntry // 项目 id + "\x00" + 提交 sha → GitHub 头像（见 avatars.go）
 
+	pullsMu    sync.Mutex
+	pullsCache map[string]pullsEntry // 项目 id → 各分支的 PR（见 branches.go）
+	pullsGroup singleflight.Group
+
 	statMu     sync.Mutex
 	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
 
@@ -200,7 +206,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, pullsCache: map[string]pullsEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {
@@ -264,6 +270,17 @@ func ValidRef(ref string) bool {
 
 // dir 是项目镜像的目录。
 func (s *Service) dir(projectID string) string { return filepath.Join(s.cfg.Dir, projectID+".git") }
+
+// background 在后台跑 fn，Close 会取消并等它结束；服务已关闭时不跑，返回 false。
+func (s *Service) background(fn func(ctx context.Context)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.wg.Go(func() { fn(s.ctx) })
+	return true
+}
 
 func (s *Service) changed(projectID string) {
 	if s.cfg.Changed != nil {

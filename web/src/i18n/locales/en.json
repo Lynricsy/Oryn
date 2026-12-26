@@ -9810,13 +9810,15 @@
 				"push": "Pushed from this thread",
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
-			}
+			},
+			"noFiles": "No files changed"
 		},
 		"refs": {
 			"default": "Default",
 			"files": "Files",
 			"loadMore": "Load more",
-			"none": "No tags"
+			"none": "No tags",
+			"filesOf": "Files of {{ref}}"
 		},
 		"refPicker": {
 			"label": "Branch or tag: {{ref}}",
@@ -9875,6 +9877,53 @@
 				"lfs_corrupt": "The content from the upstream doesn't match the LFS pointer.",
 				"lfs_no_space": "The control plane is low on disk space, so this LFS object can't be loaded right now."
 			}
+		},
+		"branches": {
+			"show": {
+				"all": "All",
+				"open": "With PR",
+				"loose": "No PR",
+				"done": "Finished"
+			},
+			"open": "Open PRs",
+			"draft": "Drafts",
+			"loose": "No PR",
+			"done": "Finished",
+			"others": "Other branches",
+			"find": "Search",
+			"noMatch": "No matches",
+			"merged": "Already in {{base}}",
+			"unmerged": "Not merged",
+			"diverged": "{{ahead}} ahead of {{base}}, {{behind}} behind",
+			"thread": "Open thread {{title}}",
+			"openPull": "Open on GitHub",
+			"allCommits_one": "All {{count}} commit",
+			"allCommits_other": "All {{count}} commits",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed"
+		},
+		"pull": {
+			"merged": "Merged",
+			"closed": "Closed",
+			"draft": "Draft",
+			"conflict": "Conflicts",
+			"noChecks": "No checks",
+			"failure": "Checks failed",
+			"pending": "Checks running",
+			"success": "Checks passed",
+			"fetching": "Fetching GitHub status",
+			"stale": "Status may be out of date",
+			"issue": {
+				"not_connected": "No GitHub account connected",
+				"rate_limited": "GitHub rate limit reached",
+				"timeout": "GitHub took too long",
+				"unreachable": "Can't reach GitHub"
+			},
+			"receivedAt": "Showing what was received {{time}}",
+			"retry": "Click to retry",
+			"connect": "Click to connect"
 		}
 	},
 	"projectsOverview": {

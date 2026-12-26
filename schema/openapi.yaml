@@ -1245,6 +1245,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoCounts' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/branches:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoBranches
+      parameters:
+        - name: retry
+          in: query
+          description: 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+          schema: { type: boolean }
+      summary: 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+      description: |
+        默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+        没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
+      responses:
+        '200':
+          description: 分支
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoBranchList' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/paths:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15511,6 +15533,75 @@ components:
           description: 多的在前；不受 `who` 影响
           items: { $ref: '#/components/schemas/ProjectRepoPersonActivity' }
         statsPending: { type: boolean, description: 改动大小还在后台算 }
+    ProjectRepoBranchList:
+      type: object
+      required: [base, baseCommit, pulls, branches, truncated]
+      properties:
+        base: { type: string, description: 基线分支名 }
+        baseCommit: { type: string, description: 基线分支的头提交 }
+        pulls: { $ref: '#/components/schemas/ProjectRepoPullSource' }
+        pullsIssue: { $ref: '#/components/schemas/ProjectRepoPullsIssue' }
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoBranch' }
+        truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
+    ProjectRepoPullsIssue:
+      type: object
+      description: '`pulls: stored` 时为什么没取到最新的'
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [not_connected, rate_limited, timeout, unreachable]
+          x-enum-varnames: [RepoPullsNotConnected, RepoPullsRateLimited, RepoPullsTimeout, RepoPullsUnreachable]
+        at:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
+    ProjectRepoPullSource:
+      type: string
+      enum: [live, pending, stored, none]
+      x-enum-varnames: [RepoPullLive, RepoPullPending, RepoPullStored, RepoPullNone]
+      description: '`live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub'
+    ProjectRepoBranch:
+      type: object
+      required: [name, default, commit]
+      properties:
+        name: { type: string }
+        default: { type: boolean, description: 基线分支 }
+        commit: { $ref: '#/components/schemas/ProjectRepoCommit' }
+        ahead: { type: integer, description: 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 }
+        behind: { type: integer, description: 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 }
+        pull: { $ref: '#/components/schemas/ProjectRepoPull' }
+    ProjectRepoPull:
+      type: object
+      description: 从这个分支开出的最近一个 PR
+      required: [number, title, state, draft, url]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        state: { $ref: '#/components/schemas/ProjectRepoPullState' }
+        draft: { type: boolean }
+        url: { type: string, x-go-name: URL }
+        conflict: { type: boolean, description: 与目标分支有冲突；GitHub 还没算出来时省略 }
+        checks: { $ref: '#/components/schemas/ProjectRepoChecks' }
+    ProjectRepoPullState:
+      type: string
+      enum: [open, closed, merged]
+      x-enum-varnames: [RepoPullOpen, RepoPullClosed, RepoPullMerged]
+    ProjectRepoChecks:
+      type: object
+      description: 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+      required: [state]
+      properties:
+        state: { $ref: '#/components/schemas/ProjectRepoChecksState' }
+        passed: { type: integer }
+        failed: { type: integer }
+        pending: { type: integer }
+    ProjectRepoChecksState:
+      type: string
+      enum: [pending, success, failure]
+      x-enum-varnames: [RepoChecksPending, RepoChecksSuccess, RepoChecksFailure]
     ProjectRepoCounts:
       type: object
       required: [commits, mainline, branches, tags]

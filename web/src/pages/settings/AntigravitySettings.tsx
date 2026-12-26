@@ -198,7 +198,8 @@ function RiskGroup({ status }: { status: AntigravityStatus }): ReactNode {
 					</div>
 					<Toggle
 						checked={status.enabled}
-						disabled={!acked || put.isPending}
+						disabled={!acked}
+						busy={put.isPending}
 						hideLabel
 						label={t("antigravity.enable")}
 						onChange={(v) => put.mutate({ enabled: v })}
@@ -825,7 +826,7 @@ function OptionsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 						checked={s.cloak}
 						hideLabel
 						label={t("antigravity.options.cloak")}
-						disabled={put.isPending}
+						busy={put.isPending}
 						onChange={(v) => put.mutate({ cloak: v })}
 					/>
 				</div>

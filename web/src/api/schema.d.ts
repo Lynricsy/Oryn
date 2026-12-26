@@ -1057,6 +1057,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+         * @description 默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+         *     没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
+         */
+        get: operations["listProjectRepoBranches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/paths": {
         parameters: {
             query?: never;
@@ -12650,6 +12673,62 @@ export interface components {
             /** @description 改动大小还在后台算 */
             statsPending: boolean;
         };
+        ProjectRepoBranchList: {
+            /** @description 基线分支名 */
+            base: string;
+            /** @description 基线分支的头提交 */
+            baseCommit: string;
+            pulls: components["schemas"]["ProjectRepoPullSource"];
+            pullsIssue?: components["schemas"]["ProjectRepoPullsIssue"];
+            branches: components["schemas"]["ProjectRepoBranch"][];
+            /** @description 分支超过 500 个，只列出最近的 */
+            truncated: boolean;
+        };
+        /** @description `pulls: stored` 时为什么没取到最新的 */
+        ProjectRepoPullsIssue: {
+            /** @enum {string} */
+            reason: "not_connected" | "rate_limited" | "timeout" | "unreachable";
+            /** @description 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略 */
+            at?: components["schemas"]["TimestampMs"];
+        };
+        /**
+         * @description `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
+         * @enum {string}
+         */
+        ProjectRepoPullSource: "live" | "pending" | "stored" | "none";
+        ProjectRepoBranch: {
+            name: string;
+            /** @description 基线分支 */
+            default: boolean;
+            commit: components["schemas"]["ProjectRepoCommit"];
+            /** @description 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 */
+            ahead?: number;
+            /** @description 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 */
+            behind?: number;
+            pull?: components["schemas"]["ProjectRepoPull"];
+        };
+        /** @description 从这个分支开出的最近一个 PR */
+        ProjectRepoPull: {
+            number: number;
+            title: string;
+            state: components["schemas"]["ProjectRepoPullState"];
+            draft: boolean;
+            url: string;
+            /** @description 与目标分支有冲突；GitHub 还没算出来时省略 */
+            conflict?: boolean;
+            checks?: components["schemas"]["ProjectRepoChecks"];
+        };
+        /** @enum {string} */
+        ProjectRepoPullState: "open" | "closed" | "merged";
+        /** @description 头提交的检查；没有检查时省略。只有 `state` 时个数未知 */
+        ProjectRepoChecks: {
+            state: components["schemas"]["ProjectRepoChecksState"];
+            passed?: number;
+            failed?: number;
+            pending?: number;
+        };
+        /** @enum {string} */
+        ProjectRepoChecksState: "pending" | "success" | "failure";
         ProjectRepoCounts: {
             /**
              * Format: int64
@@ -26400,6 +26479,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoCounts"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoBranches: {
+        parameters: {
+            query?: {
+                /** @description 上次没问到 GitHub 时马上再问一次，不等 2 分钟 */
+                retry?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分支 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoBranchList"];
                 };
             };
             default: components["responses"]["Error"];
