@@ -18,7 +18,8 @@ import (
 func write(t *testing.T, gw *httptest.Server, project, doc, content string) {
 	t.Helper()
 	ask(t, gw, "/memories", map[string]any{"async": true, "items": []any{
-		map[string]any{"content": content, "document_id": doc, "tags": []string{memory.ProjectTag(project)}},
+		// Core 总是带会话编号；中转靠它核对来源
+		map[string]any{"content": content, "document_id": doc, "tags": []string{memory.ProjectTag(project)}, "metadata": map[string]any{"session_id": doc}},
 	}})
 }
 
