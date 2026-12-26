@@ -147,7 +147,11 @@ function OneTurn({
 								status === "ready"
 									? t("runReview.compare.summary", { count: files })
 									: null,
-							note: t("runReview.compare.note"),
+							note: (
+								<span title={t("runReview.compare.noteHint")}>
+									{t("runReview.compare.note")}
+								</span>
+							),
 							body:
 								status === "ready" ? (
 									<SnapshotReview

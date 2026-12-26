@@ -186,22 +186,28 @@ export function UndoReview({
 			/>
 		);
 
+	// 主人这期间存过文件，或同一环境有别的线程在跑
+	const mixed = repos.some((r) => r.mixed);
 	const group = (
 		title: string,
 		list: Row[],
-		{ note, off }: { note?: string; off?: boolean } = {},
+		{ note, hint, off }: { note?: string; hint?: string; off?: boolean } = {},
 	) =>
 		list.length > 0 && (
 			<section className="px-1.5 pt-2.5 pb-1">
 				<div className="flex items-baseline gap-2 px-2 pb-1 text-xs">
-					<h3 className="m-0 flex-1 font-medium text-fg">{title}</h3>
+					<h3 className="m-0 font-medium text-fg" title={hint}>
+						{title}
+					</h3>
+					<span className="min-w-0 flex-1 text-2xs text-muted" title={hint}>
+						{note}
+					</span>
 					<span className="text-2xs text-faint tabular-nums">
 						{off
-							? t("turnUndo.keptBadge")
+							? list.length
 							: `${list.filter((r) => picked.includes(r)).length} / ${list.length}`}
 					</span>
 				</div>
-				{note && <p className="m-0 px-2 pb-1 text-2xs text-muted">{note}</p>}
 				<ul>
 					{list.map((r) => (
 						<UndoRow
@@ -232,32 +238,13 @@ export function UndoReview({
 						? t("turnUndo.title")
 						: t("turnUndo.titleMany", { count: ids.length })}
 				</span>
-				{ready.length > 0 && (
-					<span className="shrink-0 text-2xs text-muted tabular-nums">
-						{t("turnUndo.picked", { count: picked.length })}
-					</span>
-				)}
-			</div>
-			<div className="flex shrink-0 items-center gap-1.5 border-border border-b px-3 py-1.5 text-2xs text-muted">
-				<Icon name="info" size={12} className="shrink-0" aria-hidden />
-				<span>{t("turnUndo.note")}</span>
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				{(failure || kept.length > 0 || missing.length > 0) && (
+				{(failure || missing.length > 0) && (
 					<div className="flex flex-col gap-2 px-3 pt-3">
 						{failure && (
 							<Callout tone="err" role="alert">
 								{failure}
-							</Callout>
-						)}
-						{kept.length > 0 && (
-							<Callout
-								tone="warn"
-								title={t("turnUndo.keptTitle", { count: kept.length })}
-							>
-								{ready.length > 0
-									? t("turnUndo.keptRest", { count: ready.length })
-									: t("turnUndo.keptAll")}
 							</Callout>
 						)}
 						{missing.length > 0 && (
@@ -318,15 +305,14 @@ export function UndoReview({
 							ready.filter((r) => r.edited),
 						)}
 						{group(
-							t("turnUndo.group.other"),
+							t(mixed ? "turnUndo.group.mixed" : "turnUndo.group.other"),
 							ready.filter((r) => !r.edited),
-							{
-								note: t(
-									repos.some((r) => r.mixed)
-										? "turnUndo.otherNoteMixed"
-										: "turnUndo.otherNote",
-								),
-							},
+							mixed
+								? { hint: t("turnUndo.mixedHint") }
+								: {
+										note: t("turnUndo.unsure"),
+										hint: t("turnUndo.unsureHint"),
+									},
 						)}
 						{ready.length === 0 && kept.length === 0 && (
 							<div className="p-6">
@@ -340,13 +326,6 @@ export function UndoReview({
 								/>
 							</div>
 						)}
-						{ready.length > 0 && (
-							<p className="m-0 px-3.5 py-3 text-2xs text-muted">
-								{t("turnUndo.outside")}
-								{ready.some((r) => r.item.file.action === "create") &&
-									` ${t("turnUndo.modeNote")}`}
-							</p>
-						)}
 					</>
 				)}
 			</div>
@@ -355,7 +334,11 @@ export function UndoReview({
 					{t("common.cancel")}
 				</Button>
 				<span className="min-w-0 flex-1 text-right text-2xs text-muted">
-					{block && preview.data ? t(`turnUndo.block.${block}`) : null}
+					{block && preview.data
+						? t(`turnUndo.block.${block}`)
+						: picked.length > 0 && picked.length < ready.length + kept.length
+							? t("turnUndo.partial")
+							: null}
 				</span>
 				<Button
 					size="sm"
@@ -364,6 +347,7 @@ export function UndoReview({
 					disabled={
 						picked.length === 0 || block !== null || preview.error !== null
 					}
+					title={t("turnUndo.scope")}
 					onClick={() => void submit()}
 				>
 					{t("turnUndo.submit", { count: picked.length })}
@@ -427,7 +411,11 @@ function UndoRow({
 			<button
 				type="button"
 				disabled={blocked}
-				title={blocked ? undefined : t("turnUndo.openDiff")}
+				title={
+					blocked
+						? t(`turnUndo.blockedHint.${reason ?? "content"}`)
+						: t("turnUndo.openDiff")
+				}
 				className="min-w-0 flex-1 text-left"
 				onClick={onOpen}
 			>
@@ -442,7 +430,10 @@ function UndoRow({
 					</span>
 				)}
 			</button>
-			<span className="shrink-0 text-2xs text-muted">
+			<span
+				className="shrink-0 text-2xs text-muted"
+				title={file.action === "create" ? t("turnUndo.modeNote") : undefined}
+			>
 				{status === "conflict"
 					? t("turnUndo.seeBoth")
 					: blocked
@@ -486,8 +477,7 @@ function UndoFile({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="flex shrink-0 items-center gap-1.5 border-border border-b px-3 py-1.5 text-2xs text-muted">
-				<Icon name="info" size={12} className="shrink-0" aria-hidden />
-				<span>{t(later ? "turnUndo.diffLater" : "turnUndo.diffAfter")}</span>
+				{t(later ? "turnUndo.diffLater" : "turnUndo.diffAfter")}
 			</div>
 			<div className="min-h-0 flex-1">
 				<FileDiff

@@ -200,7 +200,7 @@ describe("本轮改动芯片", () => {
 		const dialog = await screen.findByRole("dialog", { name: "回看本轮改动" });
 		expect(
 			await within(dialog).findByText(
-				"只含已记录的编辑；bash 等命令改动的文件不在其中",
+				"不含命令改的文件",
 			),
 		).toBeInTheDocument();
 		// 弹层里没有能打开文件的地方：不给「打开当前文件」

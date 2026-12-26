@@ -55,7 +55,7 @@ describe("RunReview", () => {
 			/>,
 		);
 		expect(
-			screen.getByText("只含已记录的编辑；bash 等命令改动的文件不在其中"),
+			screen.getByText("不含命令改的文件"),
 		).toBeInTheDocument();
 		expect(screen.getByText("完整对比")).toBeInTheDocument();
 		// jsdom 里虚拟列表不出行（内容见 run-changes 的 newFileDiff 用例），这里认说明没了、diff 区在
