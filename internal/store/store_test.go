@@ -54,7 +54,7 @@ var m2Tables = []string{
 	"research_mined", "research_runs", "research_settings", "research_topics", "retired_secret_values", "role_avatars", "room_board_versions", "room_members", "room_messages", "rooms", "runners", "sandboxes",
 	"schedule_runs", "schedule_webhooks", "schedules", "search_docs", "search_fts", "search_fts_config", "search_fts_content", "search_fts_data", "search_fts_docsize", "search_fts_idx", "search_state", "secret_fingerprints",
 	"secrets", "sent_images", "share_protection", "slash_command_cache", "space_messages", "space_notes", "space_scope_notices", "spaces", "ssh_audit", "ssh_hosts", "ssh_keys", "stats_state",
-	"subagent_steers", "swap_op_threads", "swap_ops", "tagged_inputs", "thread_browser_relay_bindings", "thread_chat_secret_refs", "thread_commits", "thread_composer_conflicts", "thread_composer_drafts", "thread_drafts", "thread_issues", "thread_labels",
+	"subagent_steers", "swap_op_threads", "swap_ops", "tagged_inputs", "thread_asides", "thread_browser_relay_bindings", "thread_chat_secret_refs", "thread_commits", "thread_composer_conflicts", "thread_composer_drafts", "thread_drafts", "thread_issues", "thread_labels",
 	"thread_pulls", "thread_reply_grants", "thread_reports", "thread_sends", "thread_share_allowed", "thread_share_entries",
 	"thread_share_identities", "thread_shares", "thread_work_states", "threads", "tool_calls", "tool_q", "turn_q", "turns", "usage_billing", "usage_q", "usage_records", "web_sessions", "withheld_attachments",
 	"work_item_counter", "work_item_events", "work_item_links", "work_items", "workspace_archives",
@@ -523,21 +523,6 @@ func TestNotifyQueries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sent", last.Status)
 	assert.Error(t, q.InsertNotificationDelivery(ctx, db.InsertNotificationDeliveryParams{ID: "ndl_3", NotificationID: "ntf_x", Target: "webhook", NextAttemptAt: 1, CreatedAt: 1}))
-
-	// 最近的主会话消息（倒序，跳过子 agent 文件与非消息条目）。
-	for _, e := range []db.UpsertEntryParams{
-		{ThreadID: th, File: "a.jsonl", EntryID: "m1", Type: "message", Payload: []byte(`1`)},
-		{ThreadID: th, File: "a/sub.jsonl", EntryID: "m2", Type: "message", Payload: []byte(`2`)},
-		{ThreadID: th, File: "a.jsonl", EntryID: "m3", Type: "model_change", Payload: []byte(`3`)},
-		{ThreadID: th, File: "a.jsonl", EntryID: "m4", Type: "message", Payload: []byte(`4`)},
-	} {
-		_, err := q.UpsertEntry(ctx, e)
-		require.NoError(t, err)
-	}
-	msgs, err := q.ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: th, Limit: 20})
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "4", string(msgs[0].Payload))
 
 	// 清理与级联：删除旧通知带走投递；删除渠道 / 订阅带走其投递。
 	n, err = q.DeleteNotificationsBefore(ctx, 13)

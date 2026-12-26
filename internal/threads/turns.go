@@ -1,11 +1,12 @@
 package threads
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -26,17 +27,26 @@ type TurnEvent struct {
 	Status        string // TurnCompleted / TurnAborted / TurnError / TurnUnknown
 	Local         bool   // omp 本地处理，没有开启回合（Status = completed）
 	Error         string // Status == error 时的原因
-	// Text 是所属回合最后一条有文本的 assistant 消息（至多 MaxTurnTextRunes 字符；需要更短的消费方自行截断）；
-	// HasText 为假表示控制面没有看到该回合的 agent_end（消费方退回读库）。
+	// Text 是所属回合说完的全部答复（至多 MaxTurnTextRunes 字符；要更短的用 TextWithin，不要自己从头截：后面的更正会被截掉）；
+	// Replies 是有几段时的逐段原文，只有一段时为空。HasText 为假表示控制面没有看到该回合的 agent_end（消费方退回读库）。
 	Text    string
+	Replies []string
 	HasText bool
-	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 的最后一条回复是 [SILENT]（silentReply）。
+	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 说完的每一段都是 [SILENT]（transcript.Silent）。
 	// 线程已按沉默处理（不置未读、不发完成通知）；消费方据此不再交给助手。
 	Quiet bool
 	// NotRun 为真表示这次投递确定没有执行：没写给 agent、被拒收，或排队时被移走（Status 为 TurnError）。主人停止作废的只在 RecoveredOutcomeMatch 里为真。
 	NotRun bool
 	// Stop 是中止这个回合的一方（Status 为 TurnAborted 时）；零值 = 来源不明。
 	Stop Stopper
+}
+
+// TextWithin 返回至多 n 个字符的正文；有几段答复时每段都留得下。
+func (e TurnEvent) TextWithin(n int) string {
+	if len(e.Replies) > 1 {
+		return transcript.JoinTexts(e.Replies, n)
+	}
+	return truncText(e.Text, n)
 }
 
 // ModelFailed 报告回合是否执行过并以模型出错收尾。没执行、agent 崩溃或退出、结局不明都不算（只有看到过这个进程的 agent_end
@@ -67,7 +77,97 @@ type turnRef struct {
 // yieldInfo 是最近一次 yield 的 agent_end 推出的回合结局。
 type yieldInfo struct {
 	status, err, text string
+	replies           []string
 	quiet             bool
+}
+
+// setAnswers 填上回合说完的答复；整轮都是 [SILENT] 时返回真。
+func (y *yieldInfo) setAnswers(answers []transcript.Answer) (silent bool) {
+	answers, silent = transcript.Spoken(answers)
+	texts := transcript.AnswerTexts(answers)
+	y.text, y.replies = transcript.JoinTexts(texts, MaxTurnTextRunes), nil
+	if len(texts) > 1 {
+		y.replies = texts
+	}
+	return silent
+}
+
+// endedTurn 是最近结算过标签的那一轮：顾问之后又唤醒 agent 补充时，凭它知道补充属于哪些投递。
+type endedTurn struct {
+	tags []string
+	// turn、said：结算时读到第几轮、已有几段答复。
+	turn, said int
+}
+
+// messagesSum 是一次运行的消息的摘要。
+func messagesSum(messages []json.RawMessage) [32]byte {
+	h := sha256.New()
+	for _, m := range messages {
+		h.Write(m)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// noteInputTurnLocked 在 agent 读到新的 user 输入时开始新的一轮。运行没开始就失败时，agent_end 里没有这条输入，不能靠它换轮。
+// 调用方持有 t.mu。
+func noteInputTurnLocked(t *thread, line []byte) {
+	if !bytes.Contains(line, []byte(`"role":"user"`)) {
+		return
+	}
+	var f struct {
+		Message struct {
+			Role      string `json:"role"`
+			Synthetic bool   `json:"synthetic"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &f) == nil && f.Message.Role == "user" && !f.Message.Synthetic {
+		t.said.NextTurn()
+	}
+}
+
+// forgetAnswersLocked 忘掉这一轮说过什么、补充该给谁：帧不连续，或进程换了。调用方持有 t.mu。
+func (t *thread) forgetAnswersLocked() {
+	t.said, t.saidSum, t.ended = transcript.AnswerTracker{}, [32]byte{}, endedTurn{}
+}
+
+// noteEndedLocked 记下一条正常结束的投递。调用方持有 t.mu。
+func (t *thread) noteEndedLocked(tag, status string) {
+	if status != TurnCompleted {
+		return
+	}
+	if t.ended.turn != t.said.Turn() {
+		t.ended = endedTurn{turn: t.said.Turn()}
+	}
+	t.ended.tags = append(t.ended.tags, tag)
+	t.ended.said = len(t.said.Answers())
+}
+
+// supplementLocked 在结算之后顾问又让 agent 补充了时，把补充交给结算过的那些投递。调用方持有 t.mu。
+func (s *Service) supplementLocked(t *thread) {
+	if len(t.ended.tags) == 0 {
+		return
+	}
+	answers := t.said.Answers()
+	if t.ended.turn != t.said.Turn() || t.ended.said > len(answers) {
+		t.ended = endedTurn{}
+		return
+	}
+	late := answers[t.ended.said:]
+	n := 0
+	for n < len(late) && late[n].Supplement {
+		n++
+	}
+	tags := t.ended.tags
+	if t.ended.said += n; n < len(late) {
+		t.ended = endedTurn{} // 被别的事唤醒，另起了一段
+	}
+	var y yieldInfo
+	if n == 0 || y.setAnswers(late[:n]) {
+		return
+	}
+	for _, tag := range tags {
+		notifySupplement(s.observer(), TurnEvent{ThreadID: t.id, Tag: tag, Status: TurnCompleted, Text: y.text, Replies: y.replies, HasText: true})
+	}
 }
 
 // newCmdIDPrefix 是一个 Service 的命令 id 随机段（规则 9）：重启后 orbd 重放的旧应答 / 旧 prompt_result 不会撞上新命令的 id。
@@ -229,11 +329,12 @@ type agentEndFrame struct {
 }
 
 // onAgentEndLocked 处理 agent_end（规则 4）：有跟踪中的投递，或这段活动全是自动化投递的工作线程时解析。
-// 后者的回合以 [SILENT] 收尾时把这段活动标为沉默，随后的 recompute 不置未读、不发完成通知。
+// 后者这次运行说的都是 [SILENT] 时把这段活动标为沉默，随后的 recompute 不置未读、不发完成通知。
 // 调用方持有 t.mu。
 func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 	silenceable := t.kind == KindWork && t.autoOnly
-	if len(t.turns)+len(t.steers) == 0 && !silenceable {
+	if len(t.turns)+len(t.steers)+len(t.ended.tags) == 0 && !silenceable {
+		t.forgetAnswersLocked() // 这次没读，之后不能接着算
 		return
 	}
 	var f agentEndFrame
@@ -246,33 +347,32 @@ func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 		yielded = *f.Yielded
 	}
 	y := runOutcome(f.Messages)
-	if silenceable && terminal && yielded && y.status == TurnCompleted && silentReply(y.text) {
-		t.quiet, y.quiet = true, true
+	runSilent := y.quiet
+	// 一轮可以分几次运行说完（顾问、后台任务又唤醒了 agent）：正文取整轮的。等后台工作时先发过的那一帧（agent_pause），结束时会
+	// 原样再来一次
+	if sum := messagesSum(f.Messages); sum != t.saidSum {
+		t.saidSum = sum
+		for _, m := range f.Messages {
+			t.said.AddMessage(m)
+		}
+	}
+	y.quiet = y.setAnswers(t.said.Answers()) && silenceable && terminal && yielded && y.status == TurnCompleted
+	if silenceable && yielded {
+		// 更早的活动里说过的已经提醒过，或由通知服务补上（notify 的 held）；这段活动里说过的，不能被后面一句 [SILENT] 盖掉
+		t.spoke = t.spoke || y.text != "" && !runSilent
+		t.quiet = runSilent && !t.spoke && terminal && y.status == TurnCompleted
 	}
 	if yielded {
 		t.lastYield = &y
+		s.supplementLocked(t)
 	}
 	if terminal && len(t.steers) > 0 {
 		for _, tag := range t.steers {
-			s.endTurn(t.id, TurnEvent{Tag: tag, Status: y.status, Error: y.err, Text: y.text, HasText: true, Quiet: y.quiet, Stop: t.stopOfLocked(y.status)})
+			s.endTurn(t.id, TurnEvent{Tag: tag, Status: y.status, Error: y.err, Text: y.text, Replies: y.replies, HasText: true, Quiet: y.quiet, Stop: t.stopOfLocked(y.status)})
+			t.noteEndedLocked(tag, y.status)
 		}
 		t.steers = nil
 	}
-}
-
-// silentMarker 是 agent 表示「没有值得告诉主人的」的回复标记（与 Hermes 定时的约定相同）。
-const silentMarker = "[SILENT]"
-
-// silentReply 报告回复是否表示安静结束：去掉首尾空白后整条是 [SILENT]，或第一个 / 最后一个非空行是 [SILENT]（不区分大小写）。
-// 夹在句子中间的标记不算。
-func silentReply(text string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return false
-	}
-	first, _, _ := strings.Cut(text, "\n")
-	last := text[strings.LastIndexByte(text, '\n')+1:]
-	return strings.EqualFold(strings.TrimSpace(first), silentMarker) || strings.EqualFold(strings.TrimSpace(last), silentMarker)
 }
 
 // promptResultFrame 是 prompt_result 帧里结算所需的字段。
@@ -326,7 +426,8 @@ func (s *Service) onPromptResultLocked(t *thread, line []byte, notStarted bool) 
 	if notStarted {
 		ev.HasText, ev.NotRun = true, true // 没有执行：没有正文，上一个回合的不是它的
 	} else if y := t.lastYield; y != nil {
-		ev.Text, ev.HasText, ev.Quiet = y.text, true, y.quiet
+		ev.Text, ev.Replies, ev.HasText, ev.Quiet = y.text, y.replies, true, y.quiet
+		t.noteEndedLocked(ev.Tag, ev.Status)
 	}
 	s.endTurn(t.id, ev)
 }
@@ -394,7 +495,7 @@ func messageText(msg json.RawMessage) (role, text string) {
 	return m.Role, m.Text
 }
 
-// runOutcome 从回合的消息里推出结局：末尾向前第一条 assistant 决定状态，文本取最后一条有文本的 assistant 消息。
+// runOutcome 从一次运行的消息里推出结局：末尾向前第一条 assistant 决定状态，正文取说完的全部答复；quiet 为真表示都是 [SILENT]。
 func runOutcome(messages []json.RawMessage) yieldInfo {
 	y := yieldInfo{status: TurnCompleted}
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -404,12 +505,11 @@ func runOutcome(messages []json.RawMessage) yieldInfo {
 			break
 		}
 	}
-	for i := len(messages) - 1; i >= 0; i-- {
-		if role, text := messageText(messages[i]); role == "assistant" && strings.TrimSpace(text) != "" {
-			y.text = truncText(text, MaxTurnTextRunes)
-			break
-		}
+	var said transcript.AnswerTracker
+	for _, m := range messages {
+		said.AddMessage(m)
 	}
+	y.quiet = y.setAnswers(said.Answers())
 	return y
 }
 
