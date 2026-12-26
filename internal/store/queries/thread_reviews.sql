@@ -1,4 +1,4 @@
--- Checking a thread's work with another model once it is done (0193).
+-- Checking a thread's work with another model once it is done (0194).
 
 -- name: GetThreadReview :one
 SELECT * FROM thread_reviews WHERE thread_id = @thread_id;

@@ -965,6 +965,12 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("统计事实行回填失败", "err", err)
 		}
 	}()
+	// 升级前的线程在后台补上模型 role（可中断，下次启动从游标续作；补完后不再运行）
+	go func() {
+		if err := s.Threads.BackfillModelRoles(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("旧线程的模型 role 回填失败", "err", err)
+		}
+	}()
 	// 对话内容索引版本不符时在后台回填（可中断，下次启动从游标续作）；期间新条目照常由触发器入索引
 	go func() {
 		if err := search.Backfill(runCtx, s.Store); err != nil && runCtx.Err() == nil {

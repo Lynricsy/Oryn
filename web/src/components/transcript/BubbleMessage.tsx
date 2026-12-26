@@ -291,7 +291,7 @@ function sourceItems(
 				onSelect: () => void window.open(b.ref, "_blank", "noreferrer"),
 			});
 	const scheduleLink = (id: string) => () =>
-		navigate(`/settings/automations?schedule=${encodeURIComponent(id)}`);
+		navigate(`/automations?schedule=${encodeURIComponent(id)}`);
 	if (say.watch) {
 		const until =
 			say.watch.endsAt !== undefined
