@@ -63,9 +63,12 @@ Available Commands:
   abort       中止线程当前的回合
   archive     归档线程（--undo 取消归档）
   attach      挂到线程上：流式打印转录，可输入消息（steer）、作答待答请求或审批计划；挂着即算正在查看该线程
+  export      导出线程活动分支的对话，默认写到标准输出
   fork        分叉线程（默认从当前叶子、共用当前 orb；--env copy 连环境快照出副本 orb），打印新线程 id
-  list        列出线程（默认未归档）
+  list        列出线程（默认未归档）；orb 内列出可以 `oryn thread pull` 的线程
   new         新建线程（默认新建 orb；--orb 挂到已有 orb；--runner --dir 在 runner 的目录里）；orb 内在本项目开一个子线程
+  pull        orb 内：把父子线程或同项目 / 同 Space 线程仓库里的改动取进当前仓库的 refs/oryn/threads/<id>/{head,snapshot}（不动工作区）
+  reply       （orb 内）给向本线程发过消息的全局助手、Bot 或 Space 对话补发消息：回报未送出时随时可发，送出后 24 小时内可发
   restore     恢复线程已保存的工作区（orb 长期不用被释放后；也用于重试失败的恢复），打印这次恢复
   rpc         向线程的 agent 下发任意 omp RPC 命令并打印应答（如 get_state、set_thinking_level、compact）
   send        向线程发送消息（agent 忙时插入当前回合，即 steer；--queue 改为排在当前回合之后）
@@ -81,14 +84,17 @@ Use "oryn thread [command] --help" for more information about a command.
 ## oryn thread abort
 
 ```text
-中止线程当前的回合
+先显示正在运行的是哪一条，确认后只停止那一条；这时它已经结束、换成了下一条的，什么也不停。
+不在终端里运行时用 --turn 指定要停的回合（不带 --turn 运行会打印它的标识）。
 
 Usage:
   oryn thread abort <id> [flags]
 
 Flags:
+      --force              环境不能核对要停的是哪一条时（agent 重启之前），在终端里当场确认后仍然停止正在运行的
   -h, --help               help for abort
       --timeout duration   等待 agent 应答的时长 (default 1m0s)
+      --turn string        只停止这个标识的回合，不再询问
 ```
 
 ## oryn thread archive
@@ -125,6 +131,21 @@ Flags:
       --tail int       先打印活动分支上最近 N 条消息（0 = 不打印） (default 10)
 ```
 
+## oryn thread export
+
+```text
+导出线程活动分支的对话，默认写到标准输出
+
+Usage:
+  oryn thread export <id> --format md|json|html [flags]
+
+Flags:
+      --format string   导出格式（必填：md、json 或 html）
+  -h, --help            help for export
+  -o, --output string   保存到文件，下载成功后替换原文件
+      --yes             确认即使检测到疑似密钥也导出
+```
+
 ## oryn thread fork
 
 ```text
@@ -143,7 +164,7 @@ Flags:
 ## oryn thread list
 
 ```text
-列出线程（默认未归档）
+列出线程（默认未归档）；orb 内列出可以 `oryn thread pull` 的线程
 
 Usage:
   oryn thread list [flags]
@@ -173,6 +194,8 @@ Flags:
   -h, --help                     help for new
       --json                     以 JSON 输出线程
       --label stringArray        标签（可重复）
+      --link stringArray         新 orb 上挂载的关联仓库（挂载名，可重复；缺省按项目设置）
+      --no-link                  新 orb 上不挂载任何关联仓库
       --no-project               不关联项目
       --orb string               挂到已有 orb（orb-…；与 --provider / --type 互斥）
       --project string           项目名
@@ -185,6 +208,32 @@ Flags:
       --title string             线程标题
       --type string              orb 类型
       --worktree string          先在 --dir（git 仓库）旁新建该名字的 worktree 与分支，线程在其中工作
+```
+
+## oryn thread pull
+
+```text
+orb 内：把父子线程或同项目 / 同 Space 线程仓库里的改动取进当前仓库的 refs/oryn/threads/<id>/{head,snapshot}（不动工作区）
+
+Usage:
+  oryn thread pull <id> [flags]
+
+Flags:
+  -h, --help   help for pull
+      --json   以 JSON 输出对方仓库的状态
+```
+
+## oryn thread reply
+
+```text
+（orb 内）给向本线程发过消息的全局助手、Bot 或 Space 对话补发消息：回报未送出时随时可发，送出后 24 小时内可发
+
+Usage:
+  oryn thread reply <对话 id> <message> [flags]
+
+Flags:
+  -h, --help    help for reply
+      --queue   排在对方当前回合之后，不插入当前回合
 ```
 
 ## oryn thread restore

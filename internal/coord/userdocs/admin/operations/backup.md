@@ -39,7 +39,7 @@
 
 - **一起备份、一起恢复**：`workspace-archives/` 要与 `oryn.db`、`master.key` 取自同一时间点。库里记着每份备份的校验和，文件缺失或对不上时，恢复会失败（线程显示「工作区恢复失败：导入工作区失败」）。
 - **不要拿旧库配新目录**：`orynd` 启动时会删掉库里没有对应记录的备份文件与全部写到一半的 `.tmp` 文件。把 `oryn.db` 恢复到旧备份、却保留较新的 `workspace-archives/`，较新的备份文件会被清掉。
-- **容量**：备份不压缩，大小约等于仓库的 `.git`、未被忽略的文件、各线程会话与 `~/orb-backup/` 之和，与 `oryn.db`、`repos/` 共用数据盘。合计上限由 `workspace.archive_max_total_gb` 控制（默认 200 GB），「设置 → 控制面」的「备份用量」行显示当前用量。见 [`orynd.yaml` 参考](skill://oryn-docs/reference/config/orynd-yaml.md)。
+- **容量**：备份不压缩，大小约等于仓库的 `.git`、未被忽略的文件、各线程会话与 `~/orb-backup/` 之和，与 `oryn.db`、`repos/` 共用数据盘。合计上限由 `workspace.archive_max_total_gb` 控制（默认 200 GB），「设置 → 回收与存储」的「备份用量」行显示当前用量。见 [`orynd.yaml` 参考](skill://oryn-docs/reference/config/orynd-yaml.md)。
 
 ## 备份 Hindsight 记忆
 

@@ -1,6 +1,6 @@
 # 设置页索引
 
-「设置」的 23 个分区与项目设置的 7 个分组：名称、地址、管什么、对应的指南。
+「设置」的 29 个分区与项目设置的 7 个分组：名称、地址、管什么、对应的指南。
 
 在线版（带截图）：https://docs.oryn.best/reference/ui/settings/
 
@@ -14,44 +14,60 @@
 
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
-| 账户与设备 | `/settings/account` | 头像、设备配对与吊销、退出登录、更换服务器、Passkey、恢复码 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
-| 访问令牌 | `/settings/access-tokens` | 外部集成用的访问令牌（`oat_…`）：新建（作用域、项目、有效期）、列表、吊销、审计；只能在浏览器里已登录的网页上管理 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md)、[API 使用约定](skill://oryn-docs/reference/api-guide.md) |
-| 外观 | `/settings/appearance` | 明暗主题、主题色、壁纸、图标、语言、布局与侧栏 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
-| 输入与快捷键 | `/settings/input` | 发送键、快捷键一览、消息预测、新对话默认对象、选区动作 | [输入框](skill://oryn-docs/guide/threads/composer.md)、[选区动作与右键菜单](skill://oryn-docs/guide/threads/selection-actions.md)、[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md) |
-| 通知与预算 | `/settings/notifications` | 推送渠道（Telegram、Webhook、ntfy、Bark 等）、花费预算与告警 | [通知渠道](skill://oryn-docs/guide/automation/notifications.md)、[成本统计与预算](skill://oryn-docs/guide/automation/stats.md) |
+| 账户与设备 | `/settings/account` | 登录方式、恢复码、设备配对与吊销、更换服务器、退出登录 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
+| 外观 | `/settings/appearance` | 明暗主题、主题色、壁纸、图标、文字大小、语言、布局与侧栏 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
+| 输入与快捷键 | `/settings/input` | 发送键、常用语、消息预测、选区动作；「快捷键」标签列出全部按键 | [输入框](skill://oryn-docs/guide/threads/composer.md)、[选区动作与右键菜单](skill://oryn-docs/guide/threads/selection-actions.md)、[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md) |
+| 通知 | `/settings/notifications` | 此设备的推送，以及 Telegram、Webhook、ntfy、Bark 渠道 | [通知渠道](skill://oryn-docs/guide/automation/notifications.md) |
 | 桌面应用 | `/settings/desktop` | 自动更新、托盘、全局快捷键、开机自启；只在桌面 App 里出现 | [桌面 App](skill://oryn-docs/guide/clients/desktop.md) |
 
-### 助手与 Agent
+### 模型与花费
 
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
-| 全局助手 | `/settings/assistant` | 助手的身份与头像、模型与思考档位、系统提示词、联网、MCP、后台研究、助手的电脑、助手记忆 | [认识全局助手](skill://oryn-docs/guide/assistant/overview.md)、[后台研究与跟进](skill://oryn-docs/guide/assistant/research.md) |
+| 供应商登录 | `/settings/provider-logins` | 登录模型订阅，看账号和剩余额度 | [模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md) |
 | 模型与角色 | `/settings/agent-models` | 角色（role）与轮换顺序、头像、标签、默认身份、思考档位 | [模型角色与思考档位](skill://oryn-docs/guide/agent/roles.md) |
-| 子 agent | `/settings/agent-subagents` | 子 Agent 的启停与模型覆盖 | [子 Agent](skill://oryn-docs/guide/agent/subagents.md) |
+| 花费提醒 | `/settings/spending` | 日上限、月上限、预警线与时区 | [成本统计与预算](skill://oryn-docs/guide/automation/stats.md) |
+
+### 助手与 Bot
+
+| 名称 | 地址 | 管什么 | 指南 |
+|---|---|---|---|
+| Bot | `/settings/bots` | 每个 Bot 的模型、每日回顾等；「通用设置」标签是全部 Bot 共用的模型、提示词、联网与助手的电脑 | [认识全局助手](skill://oryn-docs/guide/assistant/overview.md)、[主线与每日回顾](skill://oryn-docs/guide/assistant/mainline.md) |
+| 守门人 | `/settings/assistant-gate` | Bot 对外发消息、改东西之前先过的审查，与它的记录 | [认识全局助手](skill://oryn-docs/guide/assistant/overview.md) |
+| 助手记忆 | `/settings/assistant-memory` | 全局助手记住的关于你的事 | [助手记忆](skill://oryn-docs/guide/assistant/owner-memory.md) |
+| 自动化 | `/settings/automations` | 定时任务、后台作业和操作记录 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
+
+### 工作 Agent
+
+| 名称 | 地址 | 管什么 | 指南 |
+|---|---|---|---|
 | 技能与指令 | `/settings/agent-instructions` | 技能、提示词与上下文文件（`AGENTS.md`、`RULES.md`、`SYSTEM.md`）、命令、规则 | [技能、规则与指令](skill://oryn-docs/guide/agent/instructions.md) |
-| 扩展与工具 | `/settings/agent-extensions` | 扩展、工具、hook；生成式 UI 与崩溃后自动续跑开关 | [扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md) |
-| 记忆 | `/settings/agent-memory` | Hindsight 记忆、嵌入与重排模型、导出 | [记忆](skill://oryn-docs/guide/agent/memory.md) |
-| 配置文件 | `/settings/agent-config` | `config.yml`、`models.yml`、`mcp.json` 等原始配置文件（高级） | [模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md) |
+| 子 agent | `/settings/agent-subagents` | 子 Agent 的启停与模型覆盖 | [子 Agent](skill://oryn-docs/guide/agent/subagents.md) |
+| MCP 服务器 | `/settings/mcp` | 接进来的外部工具：谁能用、怎么授权 | [扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md) |
+| 工具与行为 | `/settings/agent-extensions` | 生成式 UI、崩溃后自动续跑、扩展、hook、自定义工具和实验功能 | [扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md) |
+| 项目记忆 | `/settings/agent-memory` | Hindsight 记忆、嵌入与重排模型、导出 | [记忆](skill://oryn-docs/guide/agent/memory.md) |
+| 配置文件 | `/settings/agent-config` | `config.yml`、`models.yml`、`mcp.json` 等原始配置文件 | [模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md) |
 
-### 工作区
+### 连接与凭据
 
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
-| 自动化 | `/settings/automations` | 定时任务 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
-| 算力 | `/settings/compute` | Provider、Runner、令牌、执行环境（orb）类型 | [在自己的机器上跑线程](skill://oryn-docs/guide/environments/runner.md)、[接入 Docker Provider](skill://oryn-docs/admin/install/docker-provider.md) |
-| 控制面 | `/settings/server` | 空闲冻结与停机、回收与保留期、磁盘、快照、镜像、各项上限 | [配置控制面](skill://oryn-docs/admin/install/control-plane.md) |
-| 密钥 | `/settings/secrets` | 全局密钥与环境变量 | [密钥与环境变量](skill://oryn-docs/guide/projects/secrets.md) |
-| SSH 主机 | `/settings/ssh` | SSH 主机、钥匙、审计 | [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md) |
 | Git 与 GitHub | `/settings/git` | Git 提交身份、GitHub OAuth、仓库、Webhook | [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md) |
-| 浏览器 Profile | `/settings/browser-profiles` | 保存登录态的浏览器 Profile | [浏览器 Profile](skill://oryn-docs/guide/workbench/browser-profiles.md) |
+| 网站登录 | `/settings/web-logins` | 保存登录态的浏览器 Profile、出口代理、1Password | [浏览器 Profile](skill://oryn-docs/guide/workbench/browser-profiles.md) |
+| 密钥与环境变量 | `/settings/secrets` | 全局密钥与环境变量 | [密钥与环境变量](skill://oryn-docs/guide/projects/secrets.md) |
+| SSH 主机 | `/settings/ssh` | SSH 主机、钥匙、审计 | [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md) |
+| 访问令牌 | `/settings/access-tokens` | 外部集成用的访问令牌（`oat_…`）：新建、列表、吊销、审计；只能在浏览器里已登录的网页上管理 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md)、[API 使用约定](skill://oryn-docs/reference/api-guide.md) |
+| 支付 | `/settings/payments` | Bot 付款用的钱包 | — |
 
-### 其它
+### 系统
 
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
-| 分享与 Artifacts | `/settings/sharing` | 公开分享链接、Artifacts 的自动发布与页面能力授权 | [公开分享线程](skill://oryn-docs/guide/threads/sharing.md)、[发布 Artifact 与页面能力](skill://oryn-docs/guide/artifacts/publishing.md) |
+| 运行节点 | `/settings/compute` | Provider、Runner、令牌、执行环境（orb）类型 | [在自己的机器上跑线程](skill://oryn-docs/guide/environments/runner.md)、[接入 Docker Provider](skill://oryn-docs/admin/install/docker-provider.md) |
+| 回收与存储 | `/settings/server` | 空闲冻结与停机、回收与保留期、磁盘、快照、镜像、各项上限 | [配置控制面](skill://oryn-docs/admin/install/control-plane.md) |
+| 分享与公开 | `/settings/sharing` | 公开过的线程与文件、Artifacts 的自动发布与页面能力授权 | [公开分享线程](skill://oryn-docs/guide/threads/sharing.md)、[发布 Artifact 与页面能力](skill://oryn-docs/guide/artifacts/publishing.md) |
 | 隐私与数据 | `/settings/privacy` | 第三方 AI 接收方与同意时间、撤回同意、推送网关、隐私政策 | [隐私政策](skill://oryn-docs/privacy/index.md) |
-| 关于 | `/settings/about` | 版本、协调宿主 | [协调宿主](skill://oryn-docs/admin/components/coordinator.md) |
+| 关于 | `/settings/about` | 服务器和 App 的版本、协调宿主 | [协调宿主](skill://oryn-docs/admin/components/coordinator.md) |
 
 ## 旧地址
 
@@ -64,9 +80,12 @@
 | `/settings/agent-roles` | 模型与角色 |
 | `/settings/agent-skills`、`/settings/agent-prompts`、`/settings/agent-commands` | 技能与指令 |
 | `/settings/agent-ssh` | SSH 主机 |
-| `/settings/providers`、`/settings/runners` | 算力 |
+| `/settings/providers`、`/settings/runners` | 运行节点 |
 | `/settings/git-identity`、`/settings/github` | Git 与 GitHub |
-| `/settings/shares`、`/settings/artifacts` | 分享与 Artifacts |
+| `/settings/shares`、`/settings/artifacts` | 分享与公开 |
+| `/settings/assistant` | Bot 的「通用设置」 |
+| `/settings/browser-profiles`、`/settings/passwords` | 网站登录 |
+| `/settings/antigravity` | 供应商登录 |
 | `/settings/projects` | 项目总览 `/projects` |
 
 ## 项目设置
