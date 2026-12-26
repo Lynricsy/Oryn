@@ -456,7 +456,8 @@ button.rail-one:hover {
 	border-radius: 50%;
 	corner-shape: round;
 	background: currentColor;
-	animation: rail-dot 1.2s infinite;
+	/* 分步变：连续变会让整块台面每一帧都重画，没有显卡时掉一半帧 */
+	animation: rail-dot 1.2s steps(3) infinite;
 }
 .rail-bubble i:nth-child(2) {
 	animation-delay: 0.15s;
