@@ -44,6 +44,7 @@ export const ownerMemoryQk = {
 		offset: number,
 		limit: number,
 	) => ["owner-memory", "facts", q, type ?? "", offset, limit] as const,
+	factPages: ["owner-memory", "fact-pages"] as const,
 	sources: (offset: number, limit: number) =>
 		["owner-memory", "sources", offset, limit] as const,
 	exclusions: ["owner-memory", "exclusions"] as const,
@@ -202,6 +203,26 @@ export function useOwnerMemoryFacts(
 					},
 				}),
 			),
+	});
+}
+
+/** 右侧栏每次往下接的事实条数。 */
+const FACT_PAGE = 30;
+
+/** 事实按时间倒序一页页往下接（右侧栏的「记忆」列表）；助手记忆关闭时服务端拒绝，`enabled` 为假时不发请求。 */
+export function useOwnerMemoryFactPages(enabled: boolean) {
+	return useInfiniteQuery({
+		queryKey: ownerMemoryQk.factPages,
+		enabled,
+		initialPageParam: 0,
+		queryFn: ({ pageParam }) =>
+			unwrap(
+				api.GET("/api/v1/owner-memory/facts", {
+					params: { query: { offset: pageParam, limit: FACT_PAGE } },
+				}),
+			),
+		getNextPageParam: (last, pages) =>
+			last.hasMore ? pages.length * FACT_PAGE : undefined,
 	});
 }
 

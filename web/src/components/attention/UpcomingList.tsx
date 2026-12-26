@@ -1,5 +1,5 @@
 /**
- * 「接下来」列表（M48）：收件箱末尾的「接下来」「在等的事件」两节与 Bot 主线右栏的「预定任务」卡共用，只靠 props 工作。
+ * 「接下来」列表（M48）：收件箱末尾的「接下来」「在等的事件」两节与 Bot 右侧栏的「定时」分页共用，只靠 props 工作。
  * 按种类分组、组间顺序固定：定时（按 `nextRunAt`，「明天 9:00」）→ 在等的事件（GitHub 触发，「等 owner/repo 有新 PR」
  * + 上次运行与次数）→ 研究话题（只属于主 Bot）。两种时间语义（到点 / 等事件）不混排：组内保持服务端顺序。
  * - 点定时打开 `ScheduleDialog`（主线提醒与线程内定时按线程，其余按「每次新建线程」）；点触发到项目设置的 GitHub 页；
@@ -24,7 +24,7 @@ import { parseTitleCard } from "../../lib/title";
 import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
-import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
+import { RAIL_ROW, RailRowText, RailTile } from "../rail/parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { SuggestionGroup } from "./SuggestionList";
@@ -39,7 +39,7 @@ export interface UpcomingListProps {
 	showBot?: boolean;
 	/** 列表（`ul`）的样式 */
 	className?: string;
-	/** `side`：Bot 主线右栏的行规格（图标块、同一行高，见 `side-parts`）；默认是收件箱的面板行 */
+	/** `side`：Bot 主线右栏的行规格（见 `rail/parts`）；默认是收件箱的面板行 */
 	variant?: "panel" | "side";
 }
 
@@ -62,7 +62,7 @@ export function UpcomingList({
 	className = "",
 	variant = "panel",
 }: UpcomingListProps): ReactNode {
-	const rowClass = variant === "side" ? SIDE_ROW : ROW;
+	const rowClass = variant === "side" ? `${RAIL_ROW} hover:bg-hover` : ROW;
 	const { rows, suggestions } = useMemo(() => {
 		const mine = botId ? items.filter((u) => u.botId === botId) : items;
 		return {
@@ -160,8 +160,8 @@ function UpcomingRow({
 	if (variant === "side")
 		return (
 			<>
-				<IconTile icon={KIND_ICON[u.kind]} />
-				<SideText
+				<RailTile icon={KIND_ICON[u.kind]} />
+				<RailRowText
 					title={main}
 					sub={notes.join(" · ")}
 					when={

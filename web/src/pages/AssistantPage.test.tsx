@@ -164,18 +164,17 @@ function mount(path: string) {
 	);
 }
 
-/** 现场的「…」菜单 →「备忘」，返回备忘对话框。 */
+/** 右侧栏的「更多」菜单 →「备忘」，返回备忘对话框。 */
 async function openNotes(side: HTMLElement): Promise<HTMLElement> {
-	fireEvent.click(within(side).getByRole("button", { name: "现场操作" }));
+	fireEvent.click(within(side).getByRole("button", { name: "更多操作" }));
 	fireEvent.click(await screen.findByRole("menuitem", { name: "备忘" }));
 	return screen.findByRole("dialog", { name: "备忘" });
 }
 
-/** 展开现场的「预定任务」卡并返回它。 */
+/** 切到右侧栏的「定时」页并返回它。 */
 async function openSchedule(side: HTMLElement): Promise<HTMLElement> {
-	const card = await within(side).findByTestId("bot-side-schedule");
-	fireEvent.click(within(card).getByRole("button", { expanded: false }));
-	return card;
+	fireEvent.click(within(side).getByRole("tab", { name: "定时" }));
+	return within(side).findByTestId("bot-side-schedule");
 }
 
 /** 只留工作线程（没有任何助手对话）。 */
@@ -211,9 +210,9 @@ describe("AssistantPage", () => {
 		expect(requests).toContain(`GET /api/v1/bots/${M44_IDS.researcher}/main`);
 		const created = indexStore.getState().threads[s.dataset.thread ?? ""];
 		expect(created?.botId).toBe(M44_IDS.researcher);
-		// 研究不按 Bot 分：专职 Bot 的现场菜单里有新建提醒，没有「管理跟进」
+		// 研究不按 Bot 分：专职 Bot 的右侧栏菜单里有新建提醒，没有「管理跟进」
 		const side = await screen.findByTestId("bot-side");
-		fireEvent.click(within(side).getByRole("button", { name: "现场操作" }));
+		fireEvent.click(within(side).getByRole("button", { name: "更多操作" }));
 		expect(
 			await screen.findByRole("menuitem", { name: "新建提醒" }),
 		).toBeVisible();
@@ -409,8 +408,8 @@ describe("AssistantPage", () => {
 
 	it("页头「文件库」打开文件库面板；面板里跳到别的对话后自动收起", async () => {
 		mount(`/assistant/${M9_IDS.assistant}`);
-		await screen.findByTestId("screen");
-		fireEvent.click(screen.getByRole("button", { name: "文件库" }));
+		const s = await screen.findByTestId("screen");
+		fireEvent.click(within(s).getByRole("button", { name: "文件库" }));
 		const dialog = await screen.findByRole("dialog", { name: "文件库" });
 		expect(
 			await within(dialog).findByRole("listitem", {
@@ -439,6 +438,7 @@ describe("AssistantPage：主线（M19）", () => {
 
 	it("头像页头：名字胶囊是 Bot 的名字，点开是模型 / 查看过程 / 新对话 / Bot 设置，没有归档；转录用主线模式", async () => {
 		identities.assistant = { name: "小管家" };
+		uiStore.getState().setBotSide(false);
 		mount(`/assistant/${M9_IDS.main}`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-mainline", "true");
@@ -462,28 +462,36 @@ describe("AssistantPage：主线（M19）", () => {
 		act(() => uiStore.getState().setProcess(null));
 	});
 
-	it("普通对话：不挂现场，页头也没有备忘与提醒", async () => {
+	it("右侧栏开着时页头不再画头像和名字，点侧栏里的名字是同一份菜单；收起后点头像打开", async () => {
+		mount(`/assistant/${M9_IDS.main}`);
+		const s = await screen.findByTestId("screen");
+		const side = await screen.findByTestId("bot-side");
+		expect(within(s).queryByTestId("bot-hero")).toBeNull();
+		fireEvent.click(within(side).getByTestId("rail-name"));
+		fireEvent.click(await screen.findByRole("menuitem", { name: "查看过程" }));
+		expect(uiStore.getState().processFor).toBe(M9_IDS.main);
+		act(() => uiStore.getState().setProcess(null));
+		fireEvent.click(within(side).getByTestId("rail-collapse"));
+		expect(side).not.toBeVisible();
+		fireEvent.click(within(s).getByTestId("bot-hero-avatar"));
+		expect(side).toBeVisible();
+	});
+
+	it("旁支对话：右侧栏是同一个 Bot 的，名字不是菜单（模型在输入框上选）；收起后从页头打开", async () => {
 		mount(`/assistant/${M9_IDS.assistant}`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-mainline", "false");
-		expect(s).toHaveAttribute("data-edge-right", "true");
-		expect(screen.queryByTestId("bot-side")).toBeNull();
-		expect(screen.queryByRole("button", { name: "备忘" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "提醒" })).toBeNull();
-	});
-
-	it("主线（expanded）：右侧一列现场，聊天纸面不是最右侧；页头没有备忘 / 提醒 / 跟进按钮", async () => {
-		mount(`/assistant/${M9_IDS.main}`);
-		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-edge-right", "false");
-		const side = await screen.findByRole("complementary", { name: "现场" });
-		expect(side).toHaveAttribute("data-testid", "bot-side");
-		expect(within(s).queryByRole("button", { name: "提醒" })).toBeNull();
-		expect(within(s).queryByRole("button", { name: "跟进" })).toBeNull();
-		expect(within(s).queryByRole("button", { name: "备忘" })).toBeNull();
+		const side = await screen.findByTestId("bot-side");
+		expect(within(side).queryByTestId("rail-name")).toBeNull();
+		expect(within(s).queryByTestId("rail-toggle")).toBeNull();
+		fireEvent.click(within(side).getByTestId("rail-collapse"));
+		expect(s).toHaveAttribute("data-edge-right", "true");
+		fireEvent.click(within(s).getByTestId("rail-toggle"));
+		expect(side).toBeVisible();
 	});
 
-	it("主线（expanded）：页头「现场面板」开关收起 / 展开现场列，收起时聊天是最右侧纸面，备忘草稿不丢", async () => {
+	it("主线（expanded）：收起 / 展开右侧栏，收起时聊天是最右侧纸面，备忘草稿不丢", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const s = await screen.findByTestId("screen");
 		const side = await screen.findByTestId("bot-side");
@@ -494,31 +502,27 @@ describe("AssistantPage：主线（M19）", () => {
 		);
 		fireEvent.keyDown(window, { key: "Escape" });
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		const toggle = within(s).getByRole("button", { name: "现场面板" });
-		fireEvent.click(toggle);
+		const threadPanel = uiStore.getState().panelOpen;
+		fireEvent.click(within(side).getByTestId("rail-collapse"));
 		expect(side).not.toBeVisible();
 		expect(screen.getByTestId("screen")).toBe(s);
 		expect(s).toHaveAttribute("data-edge-right", "true");
-		fireEvent.click(toggle);
+		// 收起记到下次打开，和线程页右栏分开
+		expect(loadSideColumns().botSideOpen).toBe(false);
+		expect(uiStore.getState().panelOpen).toBe(threadPanel);
+		fireEvent.click(within(s).getByTestId("rail-toggle"));
 		expect(side).toBeVisible();
 		expect(s).toHaveAttribute("data-edge-right", "false");
 		const reopened = await openNotes(side);
 		expect(within(reopened).getByRole("textbox", { name: "备忘" })).toHaveValue(
 			"没保存的草稿",
 		);
-		// 列上自己的关闭钮；收起记到下次打开，和线程页右栏分开
-		const threadPanel = uiStore.getState().panelOpen;
-		fireEvent.keyDown(window, { key: "Escape" });
-		fireEvent.click(within(side).getByRole("button", { name: "关闭" }));
-		expect(side).not.toBeVisible();
-		expect(loadSideColumns().botSideOpen).toBe(false);
-		expect(uiStore.getState().panelOpen).toBe(threadPanel);
 	});
 
-	it("主线（expanded）：现场列能拖宽，宽度记到下次打开，和 Space 右列分开记", async () => {
+	it("主线（expanded）：右侧栏能拖宽，宽度记到下次打开，和 Space 右列分开记", async () => {
 		const space = uiStore.getState().spaceSideWidth;
 		mount(`/assistant/${M9_IDS.main}`);
-		const side = await screen.findByTestId("bot-side");
+		const side = await screen.findByTestId("bot-side-column");
 		const bar = within(side).getByRole("separator");
 		const before = Number(bar.getAttribute("aria-valuenow"));
 		fireEvent.keyDown(bar, { key: "ArrowLeft", shiftKey: true });
@@ -528,7 +532,7 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(uiStore.getState().spaceSideWidth).toBe(space);
 	});
 
-	it("备忘：从现场的「…」菜单打开；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
+	it("备忘：从右侧栏的「更多」菜单打开；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
 		const notes = await openNotes(side);
@@ -556,7 +560,7 @@ describe("AssistantPage：主线（M19）", () => {
 		await waitFor(() => expect(save).toBeDisabled());
 	});
 
-	it("提醒：主线提醒在「预定任务」卡里；卡底「新建提醒」打开主线的定时对话框（名称必填）", async () => {
+	it("提醒：主线提醒在「定时」页；页底「新建提醒」打开主线的定时对话框（名称必填）", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
 		const card = await openSchedule(side);
@@ -589,7 +593,7 @@ describe("AssistantPage：主线（M19）", () => {
 		);
 	});
 
-	it("跟进（M26）：主 Bot 的「预定任务」卡底「管理跟进」打开话题列表；删除先确认，再 DELETE 该话题", async () => {
+	it("跟进（M26）：主 Bot 的「定时」页底「管理跟进」打开话题列表；删除先确认，再 DELETE 该话题", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const side = await screen.findByTestId("bot-side");
 		const card = await openSchedule(side);
@@ -636,7 +640,7 @@ describe("AssistantPage：主线（M19）", () => {
 	});
 });
 
-describe("AssistantPage：主线的窄屏标签（M48）", () => {
+describe("AssistantPage：主线的窄屏（M48）", () => {
 	let width = 0;
 	beforeEach(() => {
 		width = window.innerWidth;
@@ -646,11 +650,11 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 		window.innerWidth = width;
 	});
 
-	it("同一 Bot 通知从现场回到聊天，聊天和未保存的备忘都保留", async () => {
+	it("同一 Bot 的通知从右侧栏回到聊天，聊天和未保存的备忘都保留", async () => {
 		const path = "/assistant/b/bot_primary";
 		mount(path);
 		const chat = await screen.findByTestId("screen");
-		const sideTab = within(chat).getByTestId("bot-side-toggle");
+		const sideTab = within(chat).getByTestId("rail-toggle");
 		fireEvent.click(sideTab);
 		const notes = await openNotes(await screen.findByTestId("bot-side"));
 		fireEvent.change(await within(notes).findByRole("textbox"), {
@@ -666,27 +670,22 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 		expect(within(reopened).getByRole("textbox")).toHaveValue("还未保存");
 	});
 
-	it("页头「现场」钮：切到现场时聊天保持挂载但 inert；钮上带等你的点；现场里的钮切回聊天；换 Bot 回到聊天", async () => {
+	it("页头开关：切到右侧栏时聊天保持挂载但 inert；角上写等你的件数；侧栏左上角回到聊天；换 Bot 回到聊天", async () => {
 		mount(`/assistant/b/bot_primary`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-edge-right", "true");
-		const toggle = within(s).getByTestId("bot-side-toggle");
-		expect(toggle).toHaveAttribute("aria-pressed", "false");
+		const toggle = within(s).getByTestId("rail-toggle");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByTestId("bot-side")).toBeNull();
-		// 主 Bot 在 mock 里有等你的卡：钮带点，读屏文字里写数量
-		expect(await within(toggle).findByTestId("bot-side-dot")).toBeTruthy();
-		expect(toggle).toHaveAccessibleName("现场面板");
+		const count = server.attention.snapshot("bot_primary").waiting.length;
+		expect(
+			await within(toggle).findByTestId("rail-toggle-count"),
+		).toHaveTextContent(String(count));
 		expect(toggle).toHaveAccessibleDescription(/\d+ 件等你/);
 		fireEvent.click(toggle);
 		expect(await screen.findByTestId("bot-side")).toBeVisible();
 		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
-		// 现场里的页头：钮是按下的，点它回到聊天
-		const sideToggle = screen
-			.getAllByTestId("bot-side-toggle")
-			.find((el) => !s.contains(el));
-		expect(sideToggle).toHaveAttribute("aria-pressed", "true");
-		if (!sideToggle) throw new Error("现场里应有页头");
-		fireEvent.click(sideToggle);
+		fireEvent.click(screen.getByTestId("rail-to-chat"));
 		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
 		fireEvent.click(toggle);
 		act(() => go(`/assistant/b/${M44_IDS.researcher}`));
@@ -718,11 +717,11 @@ describe("AssistantPage：主线的双段视口（M48）", () => {
 		window.viewport = undefined;
 	});
 
-	it("左段聊天、右段隔着铰链常驻现场，不出「聊天 | 现场」标签", async () => {
+	it("左段聊天、右段隔着铰链常驻右侧栏，不给开关", async () => {
 		mount(`/assistant/b/bot_primary`);
-		const side = await screen.findByTestId("bot-side");
-		expect(screen.queryByTestId("bot-side-toggle")).toBeNull();
-		// 聊天宽度等于左段，现场从铰链之后开始
+		const side = await screen.findByTestId("bot-side-column");
+		expect(screen.queryByTestId("rail-toggle")).toBeNull();
+		// 聊天宽度等于左段，右侧栏从铰链之后开始
 		expect(side.previousElementSibling).toHaveStyle({ width: "440px" });
 		expect(side).toHaveStyle({ marginLeft: "20px" });
 		expect(screen.getByTestId("screen")).toHaveAttribute(
