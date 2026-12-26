@@ -9810,7 +9810,8 @@
 				"push": "Pushed from this thread",
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
-			}
+			},
+			"noFiles": "No files changed"
 		},
 		"refs": {
 			"default": "Default",
