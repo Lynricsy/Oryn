@@ -69,3 +69,28 @@ func TestTracker(t *testing.T) {
 	tr.Begin("o9", "x", Unknown)()
 	require.Len(t, tr.m, 1)
 }
+
+// 判断不了的长请求还没结束时，同一供应商的新请求走了别的凭据：结束前后入库的都分不清是哪一个的。
+func TestTrackerOverlap(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	tr := &Tracker{now: func() time.Time { return now }}
+	at := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+	long := tr.Begin("o1", "anthropic", Unknown)
+	now = now.Add(5 * time.Minute)
+	defer tr.Begin("o1", "anthropic", Subscription)()
+	now = now.Add(5 * time.Minute)
+	require.Equal(t, Unknown, tr.At("o1", "anthropic", "m", at(0)), "长请求还在进行")
+	long()
+	require.Equal(t, Unknown, tr.At("o1", "anthropic", "m", at(0)), "长请求刚结束")
+	now = now.Add(2 * time.Minute)
+	require.Equal(t, Subscription, tr.At("o1", "anthropic", "m", at(0)))
+}
+
+func TestTrackerOpenRouterFree(t *testing.T) {
+	tr := &Tracker{}
+	defer tr.Begin("o1", "openrouter", Metered)()
+	now := time.Now().UnixMilli()
+	require.Equal(t, Metered, tr.At("o1", "openrouter", "anthropic/claude-opus-5", now))
+	require.Equal(t, Unknown, tr.At("o1", "openrouter", "openrouter/free", now))
+	require.Equal(t, Unknown, tr.At("o1", "openrouter", "meta/llama-4:free", now))
+}

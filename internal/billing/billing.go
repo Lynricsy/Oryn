@@ -6,6 +6,7 @@
 package billing
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,7 @@ type seen struct {
 	since, last time.Time // 这个结论第一次、最后一次出现
 	changed     bool      // 之前是别的结论
 	inflight    int
+	older       []*seen // 换结论时还没结束的那几批
 }
 
 // Tracker 记住每台 orb 的每个供应商最近走的是哪种凭据。零值可用。
@@ -106,7 +108,11 @@ func (t *Tracker) Begin(orb, provider string, mode Mode) (end func()) {
 	k := key{orb, provider}
 	s := t.m[k]
 	if s == nil || s.mode != mode {
-		s = &seen{mode: mode, since: now, changed: s != nil}
+		next := &seen{mode: mode, since: now, changed: s != nil}
+		if s != nil {
+			next.older = slices.DeleteFunc(append(s.older, s), func(o *seen) bool { return o.inflight == 0 })
+		}
+		s = next
 		if t.m == nil {
 			t.m = map[key]*seen{}
 		}
@@ -127,7 +133,7 @@ func (t *Tracker) At(orb, provider, model string, at int64) Mode {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.m[key{orb, provider}]
-	if s == nil || strings.HasSuffix(model, ":free") { // OpenRouter 的免费模型与付费模型共用一个 key
+	if s == nil || strings.HasSuffix(model, ":free") || model == "openrouter/free" { // OpenRouter 的免费模型、免费路由与付费模型共用一个 key
 		return Unknown
 	}
 	from := s.since.Add(-slack)
@@ -137,6 +143,12 @@ func (t *Tracker) At(orb, provider, model string, at int64) Mode {
 	ts := time.UnixMilli(at)
 	if ts.Before(from) || (s.inflight == 0 && ts.After(s.last.Add(slack))) {
 		return Unknown
+	}
+	// 记的可能是结束时刻：换结论之前开始、之后才结束的请求，结束前后都分不清是哪一批的
+	for _, o := range s.older {
+		if o.inflight > 0 || ts.Before(o.last.Add(slack)) {
+			return Unknown
+		}
 	}
 	return s.mode
 }

@@ -21,9 +21,10 @@ type Service struct {
 	syncMu sync.Mutex
 	active atomic.Pointer[[]string]
 
-	planMu    sync.Mutex
-	plans     map[string]plan // 见 Billing
-	planTried time.Time
+	planMu       sync.Mutex
+	plans        map[string]plan // 见 Billing
+	planTried    time.Time
+	planAccounts string // plans 说的是哪些账号
 
 	retryAfter time.Duration // 读不到登录状态时首次重试的间隔，之后翻倍到 1 分钟
 	retrying   atomic.Bool
