@@ -243,6 +243,8 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
          WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
+         WHEN 7 THEN u.provider
+         WHEN 8 THEN COALESCE(u.thread_id, '') || char(31) || u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
@@ -266,6 +268,7 @@ WHERE u.ts >= @from_ts AND u.ts < @to_ts
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT))
 GROUP BY 1, 2;
 
 -- Same parameters (from_q / to_q instead of from_ts / to_ts), dim codes and output as StatsUsageAgg, over the
@@ -280,6 +283,8 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
+         WHEN 7 THEN x.provider
+         WHEN 8 THEN x.thread_id || char(31) || x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,
@@ -307,6 +312,7 @@ WHERE (CAST(sqlc.narg(project) AS TEXT) IS NULL
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR x.provider = CAST(sqlc.narg(provider) AS TEXT))
 GROUP BY 1, 2;
 
 -- dim 1 / 2 / 3 / 6 (see StatsUsageAgg).
@@ -423,7 +429,8 @@ WHERE u.ts >= @from_ts AND u.ts < @to_ts
        OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
-  AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT));
+  AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT));
 
 -- Keyset page of usage facts with their current attribution. First page: after_ts = from_ts, after_id = 0.
 -- max(@from_ts, @after_ts) binds the usage_records_ts index lower bound directly to the cursor (O(log N) per page).
@@ -441,6 +448,7 @@ WHERE u.ts >= max(CAST(@from_ts AS INTEGER), CAST(@after_ts AS INTEGER)) AND u.t
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT))
 ORDER BY u.ts, u.id
 LIMIT @limit;
 

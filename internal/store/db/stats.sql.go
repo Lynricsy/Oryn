@@ -50,15 +50,17 @@ WHERE u.ts >= ?1 AND u.ts < ?2
   AND (CAST(?5 AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(?5 AS TEXT))
   AND (CAST(?6 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?6 AS TEXT))
+  AND (CAST(?7 AS TEXT) IS NULL OR u.provider = CAST(?7 AS TEXT))
 `
 
 type CountUsageRecordsParams struct {
-	FromTs  int64   `json:"fromTs"`
-	ToTs    int64   `json:"toTs"`
-	Thread  *string `json:"thread"`
-	Project *string `json:"project"`
-	Space   *string `json:"space"`
-	Model   *string `json:"model"`
+	FromTs   int64   `json:"fromTs"`
+	ToTs     int64   `json:"toTs"`
+	Thread   *string `json:"thread"`
+	Project  *string `json:"project"`
+	Space    *string `json:"space"`
+	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 func (q *Queries) CountUsageRecords(ctx context.Context, arg CountUsageRecordsParams) (int64, error) {
@@ -69,6 +71,7 @@ func (q *Queries) CountUsageRecords(ctx context.Context, arg CountUsageRecordsPa
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	var n int64
 	err := row.Scan(&n)
@@ -1471,20 +1474,22 @@ WHERE u.ts >= max(CAST(?1 AS INTEGER), CAST(?2 AS INTEGER)) AND u.ts < ?3
   AND (CAST(?6 AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(?6 AS TEXT))
   AND (CAST(?7 AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(?7 AS TEXT))
   AND (CAST(?8 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?8 AS TEXT))
+  AND (CAST(?9 AS TEXT) IS NULL OR u.provider = CAST(?9 AS TEXT))
 ORDER BY u.ts, u.id
-LIMIT ?9
+LIMIT ?10
 `
 
 type ListUsageRecordsPageParams struct {
-	FromTs  int64   `json:"fromTs"`
-	AfterTs int64   `json:"afterTs"`
-	ToTs    int64   `json:"toTs"`
-	AfterID int64   `json:"afterId"`
-	Thread  *string `json:"thread"`
-	Project *string `json:"project"`
-	Space   *string `json:"space"`
-	Model   *string `json:"model"`
-	Limit   int64   `json:"limit"`
+	FromTs   int64   `json:"fromTs"`
+	AfterTs  int64   `json:"afterTs"`
+	ToTs     int64   `json:"toTs"`
+	AfterID  int64   `json:"afterId"`
+	Thread   *string `json:"thread"`
+	Project  *string `json:"project"`
+	Space    *string `json:"space"`
+	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
+	Limit    int64   `json:"limit"`
 }
 
 type ListUsageRecordsPageRow struct {
@@ -1519,6 +1524,7 @@ func (q *Queries) ListUsageRecordsPage(ctx context.Context, arg ListUsageRecords
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 		arg.Limit,
 	)
 	if err != nil {
@@ -1983,6 +1989,8 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
          WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
+         WHEN 7 THEN u.provider
+         WHEN 8 THEN COALESCE(u.thread_id, '') || char(31) || u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
@@ -2006,6 +2014,7 @@ WHERE u.ts >= ?5 AND u.ts < ?6
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?10 AS TEXT))
+  AND (CAST(?11 AS TEXT) IS NULL OR u.provider = CAST(?11 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -2020,6 +2029,7 @@ type StatsUsageAggParams struct {
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 type StatsUsageAggRow struct {
@@ -2066,6 +2076,7 @@ func (q *Queries) StatsUsageAgg(ctx context.Context, arg StatsUsageAggParams) ([
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	if err != nil {
 		return nil, err
@@ -2112,6 +2123,8 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
+         WHEN 7 THEN x.provider
+         WHEN 8 THEN x.thread_id || char(31) || x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,
@@ -2138,6 +2151,7 @@ WHERE (CAST(?8 AS TEXT) IS NULL
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(?10 AS TEXT))
+  AND (CAST(?11 AS TEXT) IS NULL OR x.provider = CAST(?11 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -2152,6 +2166,7 @@ type StatsUsageAggQParams struct {
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 type StatsUsageAggQRow struct {
@@ -2187,6 +2202,7 @@ func (q *Queries) StatsUsageAggQ(ctx context.Context, arg StatsUsageAggQParams) 
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	if err != nil {
 		return nil, err

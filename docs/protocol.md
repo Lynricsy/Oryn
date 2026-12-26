@@ -1677,16 +1677,17 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 金额字段一律 `number / double`（美元）；`avgTtftMs`、`tokensPerSecond` 同为 `double`。
 
 - `StatsGrain`：`hour | day | week | month`。`StatsFormat`：`json | csv`。
-- `UsageGroupBy`：`total | hour | day | week | month | model | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
+- `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?}`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
 - `OrbSetupStats{runs, failures, slowRuns, resumeRuns, resumeFailures, p50Ms?, p95Ms?, maxMs?}`：口径为 `phase = setup` 且 `setup_ran = 1` 的记录（`resume*` 为 `phase = resume`），`slowRuns` = `duration_ms ≥ 120000`，分位数取最近邻法。
 - `OrbStats{groupBy, from, to, tz, total, groups, setup}`（取代 M2 的 `OrbTypeStat` / `types`）。
 - `OrbTimelineSegment{from, to, state: OrbState, reason?}`；`OrbTimeline{orbId, from, to, segments, truncated}`：相邻同状态合并；`failed` 段的 `reason` 取事件 `detail.reason`（没有则 `detail.error`）；末段截到「现在」；超过 2000 段置 `truncated`。
-- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups}`。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
+- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups, recent?}`，`recent` 是这段时间里最近交付的至多 5 条线程（`ShippedThread{id, title, projectId?, shippedAt, costUsd}`，新的在前，只在按时间粒度时给出）。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
 - `StatsMeta{now, factsVersion, earliestTs?, backfill?: StatsBackfill{done, total}（线程数）, retention: StatsRetention{samplesMs, eventsMs, usageMs}（0 = 永久）}`。
 - `Budget{dailyUsd?, monthlyUsd?（≥0.01）, warnPct（0–99，0 = 不预警）, timezone（IANA）, enabled}`；`BudgetLevel`：`none | warn | over`；`BudgetPeriod{key, from, to, spentUsd, limitUsd?, level}`；`BudgetStatus{budget, day, month}`。
 
@@ -1697,8 +1698,9 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |方法与路径|operationId|参数|响应|
 |---|---|---|---|
 |`GET /api/v1/stats/meta`|`getStatsMeta`|—|`StatsMeta`|
-|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
-|`GET /api/v1/stats/usage/records`|`exportUsageRecords`|`from?`、`to?`、`project?`、`space?`、`thread?`、`model?`|`text/csv`（明细，每请求一行）|
+|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`provider?`、`compareFrom?`、`compareTo?`、`models?`、`tools?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
+|`GET /api/v1/stats/usage/changes`|`getUsageChanges`|`by`（必填）、`metric?`（默认 `cost`）、`from`、`to`、`compareFrom`、`compareTo`（均必填）、`project?`、`space?`、`thread?`、`model?`、`provider?`、`limit?`（默认 6）|`UsageChanges`|
+|`GET /api/v1/stats/usage/records`|`exportUsageRecords`|`from?`、`to?`、`project?`、`space?`、`thread?`、`model?`、`provider?`|`text/csv`（明细，每请求一行）|
 |`GET /api/v1/stats/tools`|`getToolStats`|`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`limit?`、`format?`、`download?`|`ToolStats` 或 `text/csv`|
 |`GET /api/v1/stats/orbs`|`getOrbStats`|`groupBy?`（默认 `type`）、`from?`、`to?`、`tz?`、`project?`、`orb?`、`format?`、`download?`|`OrbStats` 或 `text/csv`|
 |`GET /api/v1/orbs/{id}/timeline`|`getOrbTimeline`|`from?`、`to?`|`OrbTimeline`|
@@ -1710,7 +1712,12 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 
 - `groupBy` 是时间粒度时不得再给 `series`。时间粒度的 `groups` 与 `series` 是**稠密**的（窗口内每个桶都有，含全零）。
 - 非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键；`total` 在折叠前对全部分组求和。
-- `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
+- `groupBy=hourOfDay` 把窗口里各天叠在一起，按本地钟点分 24 组（稠密，键 `00`–`23`），不受桶数上限限制；夏令时回拨重复的那个小时归进同一个钟点。
+- `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
+- `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
+- `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
 - `format=csv`：`Content-Type: text/csv; charset=utf-8`、`Content-Disposition: attachment; filename="oryn-<usage|tools|orbs|output>-<groupBy>-<from 的 UTC 日期 YYYYMMDD>-<to 的>.csv"`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；`download=true` 的 JSON 带同名 `.json` 附件头。不写 BOM。列：
@@ -1736,7 +1743,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |orb 时长|`running` = `connecting / setting_up / resuming / ready / freezing / stopping`；末段区间截到「现在」；次数只在 `from_state ≠ to_state` 时累加|
 |提交采样|线程转入 `idle` 后 5 秒；每线程 ≤200 个提交；请求超时 15 秒|
 |预算评估|每 60 秒一次；每个周期每个级别只告警一次|
-|预算告警送达|一条 `kind = budget`、没有线程的通知，`url = /stats/usage`；渠道须订阅 `budget`，推送订阅一律送达|
+|预算告警送达|一条 `kind = budget`、没有线程的通知，`url = /stats/quota`；渠道须订阅 `budget`，推送订阅一律送达|
 |保留期默认|采样 720h；已删除 orb 的事件与 setup 记录 8760h；用量 0（永久）；非零值不得小于 24h|
 
 |code|HTTP|含义|
@@ -1777,7 +1784,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 ### 预算告警
 
 - 周期：`budget.timezone` 下的自然日（键 `2006-01-02`）与自然月（键 `2006-01`）；`spent = SumUsageCost(周期起, 周期止)`；级别 `over`（`spent ≥ limit`）、`warn`（`warnPct > 0` 且 `spent ≥ limit × warnPct / 100`）、否则 `none`。没有 `budget` 行时 `getBudget` 返回 `{warnPct: 80, timezone: "UTC", enabled: false}` 与两个 `level = none` 的周期。
-- 评估（每 60 秒）：`enabled` 为假不做任何事。日、月各自独立：没设上限或级别为 `none` 跳过；否则在一个事务里对达到的每个级别写账本 `budget_alerts`（主键 `(period, period_key, level)`；`over` 且 `warnPct > 0` 时 `warn`、`over` 两行都写），记下真正插入的级别。一行都没插入即结束；否则事务提交**之后**只为其中最高的级别发一条系统通知（`PostSystem(kind = budget, title, body, link = /stats/usage)`）。日、月在同一次评估里各自首次越线 → 两条通知。
+- 评估（每 60 秒）：`enabled` 为假不做任何事。日、月各自独立：没设上限或级别为 `none` 跳过；否则在一个事务里对达到的每个级别写账本 `budget_alerts`（主键 `(period, period_key, level)`；`over` 且 `warnPct > 0` 时 `warn`、`over` 两行都写），记下真正插入的级别。一行都没插入即结束；否则事务提交**之后**只为其中最高的级别发一条系统通知（`PostSystem(kind = budget, title, body, link = /stats/quota)`）。日、月在同一次评估里各自首次越线 → 两条通知。
 - 标题与正文按主人的界面语言写（见「通知文字的语言」）。标题：「今日 / 本月预算已超出」「今日 / 本月预算快用完了」（英文 `Daily / Monthly budget exceeded | warning`）；正文带已花、预算、周期键与时区，提醒档另带提醒线百分比。
 - 先落账本后发通知；通知失败只记日志，不回滚账本、不重试。去重留在账本而不在 `notifications`（通知只保留 30 天，月周期最长 31 天）；改上限后同一周期不会再次告警。
 - 送达：Webhook `event = budget.alert`（体无 `thread`、带顶层 `url`）；Web Push / FCM `tag = oryn-budget`；Telegram 不带「回复即可继续」，回复它得到「不属于任何线程」的提示；通知中心按 `id` 标已读，打开统计页的用量标签即把未读的预算通知标为已读。

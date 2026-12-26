@@ -5290,12 +5290,35 @@ export interface paths {
         };
         /**
          * 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
-         * @description `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
+         * @description `groupBy=hourOfDay` 把窗口里各天叠在一起，按 `tz` 的钟点分成 24 组（`key` 为 `00`–`23`，没有 `start`），同样不得再给 `series`。
+         *     同时给出 `compareFrom` 与 `compareTo` 时，`previous` 是这一段里相同分组的用量；时间分组不能用。
+         *     `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
          *     非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键。
-         *     `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
+         *     `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
          *     `format=csv` 时列为 `bucket,key,label,requests,request_errors,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,subagent_cost_usd,avg_ttft_ms,tokens_per_second,tool_calls,tool_errors,turns`。
          */
         get: operations["getUsageStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/usage/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 从比较段到本段变化最大的分组
+         * @description 两段的分组取并集：本段才出现的、本段已经没有的都算在内。`up`、`down` 各按变化量从大到小取前 `limit` 组，其余合进 `otherUp` 与 `otherDown`，
+         *     所以 `current - previous` 等于四部分变化量之和。
+         */
+        get: operations["getUsageChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15600,6 +15623,11 @@ export interface components {
         ProviderLoginLimit: {
             label: string;
             window?: string;
+            /**
+             * Format: int64
+             * @description 窗口时长（毫秒）；供应商没有给时省略
+             */
+            windowMs?: number;
             status?: string;
             /** Format: double */
             usedFraction?: number;
@@ -20132,7 +20160,7 @@ export interface components {
          * @description `total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度
          * @enum {string}
          */
-        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "model" | "thread" | "project" | "space" | "purpose";
+        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "hourOfDay" | "model" | "provider" | "thread" | "project" | "space" | "purpose";
         /** @enum {string} */
         OrbGroupBy: "type" | "day" | "week" | "month" | "project" | "orb";
         /** @enum {string} */
@@ -20146,6 +20174,8 @@ export interface components {
             key: string;
             /** @description 显示名（线程标题、项目名、Space 名） */
             label?: string;
+            /** @description 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`） */
+            models?: string[];
             /** @description 仅时间桶：桶起点（已裁到窗口） */
             start?: components["schemas"]["TimestampMs"];
             /**
@@ -20215,6 +20245,54 @@ export interface components {
             groups: components["schemas"]["UsageStat"][];
             /** @description 请求了 `series` 时给出（稠密） */
             series?: components["schemas"]["UsageSeriesPoint"][];
+            previous?: components["schemas"]["UsagePrevious"];
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+             */
+            unpricedTokens?: number;
+        };
+        /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
+        UsagePrevious: {
+            from: components["schemas"]["TimestampMs"];
+            to: components["schemas"]["TimestampMs"];
+            total: components["schemas"]["UsageStat"];
+            groups: components["schemas"]["UsageStat"][];
+        };
+        UsageChange: {
+            /** @description 与 `UsageStat.key` 相同 */
+            key: string;
+            /** @description 显示名（线程标题、项目名、Space 名） */
+            label?: string;
+            /** Format: double */
+            current: number;
+            /** Format: double */
+            previous: number;
+        };
+        UsageChangeRest: {
+            count: number;
+            /** Format: double */
+            delta: number;
+        };
+        UsageChanges: {
+            /** @enum {string} */
+            by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+            /** @enum {string} */
+            metric: "cost" | "tokens" | "requests";
+            /**
+             * Format: double
+             * @description 本段合计
+             */
+            current: number;
+            /**
+             * Format: double
+             * @description 比较段合计
+             */
+            previous: number;
+            up: components["schemas"]["UsageChange"][];
+            down: components["schemas"]["UsageChange"][];
+            otherUp: components["schemas"]["UsageChangeRest"];
+            otherDown: components["schemas"]["UsageChangeRest"];
         };
         ToolStat: {
             /** @description 工具名；`total` 为空串；折叠项为 `__other__` */
@@ -20351,6 +20429,19 @@ export interface components {
             tz: string;
             total: components["schemas"]["OutputStat"];
             groups: components["schemas"]["OutputStat"][];
+            /** @description 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出 */
+            recent?: components["schemas"]["ShippedThread"][];
+        };
+        ShippedThread: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+            projectId?: string;
+            shippedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 这条线程全生命周期的估算花费
+             */
+            costUsd: number;
         };
         /** @description 历史回填进度（线程数）；完成后不出现 */
         StatsBackfill: {
@@ -24817,6 +24908,8 @@ export interface components {
         StatsThreadQuery: components["schemas"]["ThreadId"];
         /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
         StatsModelQuery: string;
+        /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+        StatsProviderQuery: string;
         /** @description 只统计该 orb */
         StatsOrbQuery: components["schemas"]["OrbId"];
         /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
@@ -32448,6 +32541,16 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 比较段的起点（含） */
+                compareFrom?: components["schemas"]["TimestampMs"];
+                /** @description 比较段的终点（不含） */
+                compareTo?: components["schemas"]["TimestampMs"];
+                /** @description 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型） */
+                models?: boolean;
+                /** @description 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快 */
+                tools?: boolean;
                 /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
                 limit?: components["parameters"]["StatsLimitQuery"];
                 /** @description `csv` 返回 `text/csv; charset=utf-8` 附件（列见 docs/protocol.md「M10：统计分析」） */
@@ -32474,6 +32577,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getUsageChanges: {
+        parameters: {
+            query: {
+                by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+                metric?: "cost" | "tokens" | "requests";
+                from: components["schemas"]["TimestampMs"];
+                to: components["schemas"]["TimestampMs"];
+                compareFrom: components["schemas"]["TimestampMs"];
+                compareTo: components["schemas"]["TimestampMs"];
+                /** @description 只统计该项目（项目 id）；字面量 `none` = 无项目 */
+                project?: components["parameters"]["StatsProjectQuery"];
+                /** @description 只统计该 Space（Space id）；字面量 `none` = 不在任何 Space */
+                space?: components["parameters"]["StatsSpaceQuery"];
+                /** @description 只统计该线程 */
+                thread?: components["parameters"]["StatsThreadQuery"];
+                /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 增、减两侧各自列出的组数 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 变化 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageChanges"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportUsageRecords: {
         parameters: {
             query?: {
@@ -32489,6 +32632,8 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
             };
             header?: never;
             path?: never;
