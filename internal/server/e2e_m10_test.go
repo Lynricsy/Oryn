@@ -225,7 +225,7 @@ func TestE2EM10Stats(t *testing.T) {
 	}
 	assert.False(t, e.hasThread, "体里没有 thread")
 	assert.Empty(t, e.Thread.ID)
-	assert.Equal(t, "Daily budget exceeded", e.Title)
+	assert.Equal(t, "今日预算已超出", e.Title)
 	assert.Equal(t, "http://localhost/stats/usage", e.URL)
 	assert.True(t, e.sigOK, "签名与 X-Oryn-Event 正确")
 

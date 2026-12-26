@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // fakeAPI 记录进程内 REST 请求并返回预设响应。
@@ -223,7 +226,9 @@ func TestOrynConfirmFlow(t *testing.T) {
 	assert.Equal(t, "putSecret /api/v1/secrets/A/B", row.Target)
 	assert.Contains(t, row.Summary, "***")
 	assert.NotContains(t, row.Summary, "s3cret")
-	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
+	// 通知与推送只有标题和正文：中文界面不露出内部操作名
+	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「写入密钥 · A/B」？"`)
+	assert.NotContains(t, row.Summary, "putSecret")
 
 	ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
 	got := fake.last(t)
@@ -335,4 +340,21 @@ func TestOrynExclusionNeedsType(t *testing.T) {
 		assert.Equal(t, "DELETE", got.method)
 		assert.Equal(t, path+want, got.target)
 	}
+}
+
+// 界面语言是英文时，确认卡的标题与正文是英文。
+func TestOrynConfirmEnglishOwner(t *testing.T) {
+	ce := newConfirmEnv(t)
+	ce.c.SetAPI(&fakeAPI{})
+	require.NoError(t, ce.st.Q.CreateOwner(ce.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := ce.st.Q.SetOwnerLanguage(ce.ctx, string(apigen.En))
+	require.NoError(t, err)
+	res := ce.call(ce.assistant(), ToolOryn, `{"op":"putSecret","args":{"name":"A/B","body":{"value":"s3cret","mode":"env"}}}`, true)
+	require.False(t, res.IsError, res.Text)
+	var v map[string]any
+	require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
+	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
+	require.NoError(t, err)
+	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
+	assert.Contains(t, row.Summary, "putSecret — PUT /api/v1/secrets/A/B")
 }

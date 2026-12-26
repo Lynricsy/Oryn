@@ -5,13 +5,7 @@
  * - 对话框里看差异、复制、下载、删除。内容已由服务端打码；原文可能含密钥，下载前先确认。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-	type ReactNode,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, rawFetch, type Schemas, unwrap } from "../../api/client";
 import { dispositionName, downloadBlob } from "../../lib/artifacts/download";
@@ -22,25 +16,17 @@ import {
 	onDismissedChange,
 } from "../../lib/env-banner";
 import { formatDateTime, formatShortDateTime } from "../../lib/format";
-import { PatchView } from "../changes/FileDiff";
 import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { ConfigApply, copiesKey, Patch } from "./ConfigApply";
 import { InfoRow, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 type ConfigCopy = Schemas["ConfigCopy"];
 type ConfigUnsaved = Schemas["ConfigUnsaved"];
-
-const listKey = (threadId: string) =>
-	["threads", threadId, "config-copies"] as const;
 
 /** 留底清单；orb 有推送（唤醒完成、又留了底）时重取。 */
 function useConfigCopies(threadId: string) {
@@ -50,10 +36,10 @@ function useConfigCopies(threadId: string) {
 	useEffect(() => {
 		if (seen.current === orb) return;
 		seen.current = orb;
-		void qc.invalidateQueries({ queryKey: listKey(threadId), exact: true });
+		void qc.invalidateQueries({ queryKey: copiesKey(threadId), exact: true });
 	}, [orb, qc, threadId]);
 	return useQuery({
-		queryKey: listKey(threadId),
+		queryKey: copiesKey(threadId),
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/threads/{id}/config-copies", {
@@ -75,7 +61,7 @@ function useMarkSeen(threadId: string) {
 			),
 		onSuccess: () =>
 			qc.setQueryData<Schemas["ConfigCopyList"]>(
-				listKey(threadId),
+				copiesKey(threadId),
 				(old) =>
 					old && {
 						...old,
@@ -201,7 +187,6 @@ export function ConfigCopiesBanner({
 				</div>
 				<IconButton
 					icon="close"
-					size={14}
 					box="sm"
 					className="-mt-1 -mr-1.5"
 					label={t("common.dismiss")}
@@ -267,7 +252,7 @@ function ConfigCopiesDialog({
 		>
 			<div className="flex min-w-0 flex-col gap-3" data-testid="config-copies">
 				<p className="m-0 text-muted text-sm">{t("configCopies.intro")}</p>
-				<ErrorText error={query.error} />
+				<LoadError query={query} />
 				{list && list.unsaved.length > 0 && (
 					<Callout tone="warn" title={t("configCopies.unsavedTitle")}>
 						<ul className="m-0 list-none p-0">
@@ -287,7 +272,7 @@ function ConfigCopiesDialog({
 					</Callout>
 				)}
 				{list?.copies.length === 0 && list.unsaved.length === 0 && (
-					<p className="m-0 text-faint text-sm">{t("configCopies.empty")}</p>
+					<EmptyLine>{t("configCopies.empty")}</EmptyLine>
 				)}
 				<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
 					{list?.copies.map((copy) => (
@@ -372,7 +357,7 @@ function CopyDetail({
 	const qc = useQueryClient();
 	const path = { id: threadId, copyId: copy.id };
 	const query = useQuery({
-		queryKey: [...listKey(threadId), copy.id],
+		queryKey: [...copiesKey(threadId), copy.id],
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/threads/{id}/config-copies/{copyId}", {
@@ -390,7 +375,7 @@ function CopyDetail({
 				}),
 			),
 		onSuccess: () =>
-			qc.invalidateQueries({ queryKey: listKey(threadId), exact: true }),
+			qc.invalidateQueries({ queryKey: copiesKey(threadId), exact: true }),
 	});
 	const download = useMutation({
 		mutationFn: async (original: boolean) => {
@@ -409,8 +394,8 @@ function CopyDetail({
 	const busy = download.isPending || remove.isPending;
 	return (
 		<div className="flex min-w-0 flex-col gap-2 border-border border-t px-3 py-2.5">
-			{query.isPending && <Spinner size={14} />}
-			<ErrorText error={query.error} />
+			{query.isPending && <Skeleton variant="text" count={4} />}
+			<LoadError query={query} />
 			{data?.unavailable && (
 				<p className="m-0 text-muted text-xs">
 					{t(
@@ -480,7 +465,11 @@ function CopyDetail({
 								title: t("configCopies.deleteConfirm.title", {
 									path: copy.path,
 								}),
-								body: t("configCopies.deleteConfirm.body"),
+								body: t(
+									copy.applied?.length
+										? "configCopies.deleteConfirm.bodyApplied"
+										: "configCopies.deleteConfirm.body",
+								),
 								action: t("configCopies.delete"),
 								danger: true,
 							})
@@ -492,27 +481,7 @@ function CopyDetail({
 				</Button>
 			</div>
 			<ErrorText error={download.error ?? remove.error} />
-		</div>
-	);
-}
-
-/** `PatchView` 在挂载时读滚动容器，等容器挂好再挂它（同 `view/code-blocks` 的 `DiffView`）。 */
-function Patch({ patch }: { patch: string }) {
-	const scrollRef = useRef<HTMLDivElement>(null);
-	const [ready, setReady] = useState(false);
-	useLayoutEffect(() => setReady(true), []);
-	return (
-		<div
-			ref={scrollRef}
-			className="max-h-[28rem] min-w-0 overflow-auto rounded-md bg-inset"
-		>
-			{ready && (
-				<PatchView
-					diff={{ path: "", kind: "text", patch, truncated: false }}
-					error={null}
-					scrollRef={scrollRef}
-				/>
-			)}
+			<ConfigApply threadId={threadId} copy={copy} />
 		</div>
 	);
 }

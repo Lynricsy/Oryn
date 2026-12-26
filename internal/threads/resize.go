@@ -56,13 +56,22 @@ func (s *Service) SetResizeNotify(fn func(ctx context.Context, threadID, body st
 	s.resizeNotify = fn
 }
 
-// ResizeOptions 返回 orb 现在的类型与可选的全部类型。
-func (s *Service) ResizeOptions(ctx context.Context, orbID string) (string, []apigen.OrbType, error) {
+// ResizeOptions 返回 orb 现在的类型、可选的全部类型与更大的一档；CanRequest 只看这台 orb 上有没有未处理的申请。
+func (s *Service) ResizeOptions(ctx context.Context, orbID string, pressure []apigen.OrbPressureKind) (apigen.LinkCtlOrbResizeResult, error) {
+	var out apigen.LinkCtlOrbResizeResult
 	o, prov, err := s.resizeOrb(ctx, orbID)
 	if err != nil {
-		return "", nil, err
+		return out, err
 	}
-	return o.Type, orbs.ProviderTypes(prov), nil
+	open, err := s.st.Q.OrbResizeOpen(ctx, orbID)
+	if err != nil {
+		return out, err
+	}
+	out.Current, out.Types, out.CanRequest = o.Type, orbs.ProviderTypes(prov), new(!open)
+	if larger, live := orbs.LargerType(prov, o.Type, pressure); larger != nil {
+		out.Larger, out.LargerLive = larger, &live
+	}
+	return out, nil
 }
 
 func (s *Service) resizeOrb(ctx context.Context, orbID string) (db.Orb, db.Provider, error) {
@@ -106,7 +115,11 @@ func (s *Service) RequestResize(ctx context.Context, orbID, threadID, typ, reaso
 	slog.Info("threads: agent 申请换配置", "resize", id, "orb", o.ID, "thread", threadID, "from", o.Type, "to", typ)
 	s.publishOrbs(ctx, o.ID)
 	if fn := s.resizeNotify; fn != nil {
-		s.go_(func(ctx context.Context) { fn(ctx, threadID, "申请把 orb 从 "+o.Type+" 换成 "+typ+"："+reason) })
+		s.go_(func(ctx context.Context) {
+			fn(ctx, threadID, s.st.OwnerText(ctx,
+				"申请把 orb 从 "+o.Type+" 换成 "+typ+"："+reason,
+				"Requests changing the orb from "+o.Type+" to "+typ+": "+reason))
+		})
 	}
 	return s.resizeByID(ctx, id)
 }

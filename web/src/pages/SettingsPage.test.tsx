@@ -194,7 +194,8 @@ function setup(section: SettingsSection = "git") {
 }
 
 function Where() {
-	return <span data-testid="where">{useLocation().pathname}</span>;
+	const { pathname, search, hash } = useLocation();
+	return <span data-testid="where">{pathname + search + hash}</span>;
 }
 
 const writes = () => calls.filter((c) => c.method !== "GET");
@@ -420,6 +421,49 @@ describe("设置页外框与导航", () => {
 		expect(screen.queryByRole("button", { name: "返回设置" })).toBeNull();
 	});
 
+	it("标签页标题跟着分区走，等你处理的条数留着；离开设置后恢复", () => {
+		document.title = "(3) Oryn";
+		const view = mountAt("/settings/account");
+		expect(document.title).toBe("(3) 账户与设备 · 设置 · Oryn");
+		fireEvent.click(screen.getByRole("link", { name: /^通知/ }));
+		expect(document.title).toBe("(3) 通知 · 设置 · Oryn");
+		view.unmount();
+		expect(document.title).toBe("(3) Oryn");
+	});
+
+	it.each([
+		["字号", "/settings/appearance#text-scale"],
+		["登录网站", "/settings/web-logins#browser-profiles"],
+		["添加模型", "/settings/provider-logins"],
+		["apikey", "/settings/provider-logins"],
+		["成本", "/settings/spending"],
+		["子代理", "/settings/agent-subagents"],
+		["项目密钥", "/settings/secrets#project-secrets"],
+		["密钥 项目", "/settings/secrets#project-secrets"],
+		["排除项", "/settings/assistant-memory#owner-exclusions"],
+	])("搜「%s」按回车直接打开第一个结果，搜索词随后清空", (query, to) => {
+		mountAt("/settings/account");
+		const box = screen.getByRole("searchbox", { name: "搜索设置" });
+		fireEvent.change(box, { target: { value: query } });
+		fireEvent.keyDown(box, { key: "Enter" });
+		expect(where()).toBe(to);
+		expect(box).toHaveValue("");
+	});
+
+	it("搜索后按上下键在搜索框与结果之间移动", () => {
+		mountAt("/settings/account");
+		const box = screen.getByRole("searchbox", { name: "搜索设置" });
+		box.focus();
+		fireEvent.change(box, { target: { value: "壁纸" } });
+		fireEvent.keyDown(box, { key: "ArrowDown" });
+		expect(document.activeElement).toHaveAttribute(
+			"href",
+			"/settings/appearance",
+		);
+		fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp" });
+		expect(box).toHaveFocus();
+	});
+
 	it("宽屏：点导航条目切换分区", () => {
 		mountAt("/settings/account");
 		fireEvent.click(screen.getByRole("link", { name: /^通知/ }));
@@ -473,7 +517,7 @@ describe("设置页外框与导航", () => {
 			expect(entries()).toEqual(["appearance"]);
 			vi.useFakeTimers();
 			fireEvent.click(screen.getByRole("link", { name: "文字大小" }));
-			expect(where()).toBe("/settings/appearance");
+			expect(where()).toBe("/settings/appearance#text-scale");
 			const row = screen
 				.getByRole("radiogroup", { name: "文字大小" })
 				.closest("li") as HTMLElement;

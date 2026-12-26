@@ -343,7 +343,7 @@ func (s *Server) init(ctx context.Context) error {
 	agyCfg.Dir = cfg.AntigravityDir()
 	if s.Antigravity, err = agy.New(agy.Config{
 		Antigravity: agyCfg, Store: s.Store, Version: version.Version,
-		Apply: func() { s.Orbs.ScheduleOmpApply("") }, HostOptions: agyHostOptions,
+		Apply: s.builtinModelsChanged, HostOptions: agyHostOptions,
 	}); err != nil {
 		return err
 	}
@@ -351,7 +351,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.SetAntigravity(s.Antigravity)
 	if cfg.Coordinator.OmpPath != "" {
 		s.ProviderLogins = providerlogin.New(filepath.Join(cfg.DataDir, "provider-logins"), cfg.Coordinator.OmpPath,
-			func() { s.Orbs.ScheduleOmpApply("") })
+			s.builtinModelsChanged)
 		s.closers = append(s.closers, s.ProviderLogins.Close)
 		s.Orbs.SetProviderHandler(s.ProviderLogins.Handler)
 		s.ProviderLogins.Restore()
@@ -489,7 +489,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
 	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
 	known := secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key))
-	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Changed: s.Orbs.ConfigKept}, s.Store)
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Global: s.Home, Projects: s.ProjectHomes, Reach: s.Orbs.ConfigReach, Changed: s.Orbs.ConfigKept}, s.Store)
 	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
 	// 会话附属文件（local://、大输出全文、旁问记录）每轮结束后存一份
 	s.SessionFiles = keep.New(keep.Config{
@@ -517,7 +517,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M13：agent-config 写入后防抖下发到运行中的 orb，再按变化让会话 reload_plugins 或标为需重启
 	if err := s.Orbs.EnableOmpApply(orbs.OmpApplyConfig{
 		Home: s.Home, Projects: s.ProjectHomes, Dir: filepath.Join(cfg.DataDir, "omp-home-applied"),
-		SSHState: s.SSH.LayerState,
+		SSHState: s.SSH.LayerState, Builtins: s.modelBuiltins,
 	}); err != nil {
 		return err
 	}
@@ -677,6 +677,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
+	s.Coord.SetOwnerNotices(s.Notify)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
@@ -685,7 +686,7 @@ func (s *Server) init(ctx context.Context) error {
 		}
 	})
 	s.Threads.SetResizeNotify(func(ctx context.Context, threadID, body string) {
-		if err := s.Notify.PostThread(ctx, threadID, notify.KindInput, body); err != nil {
+		if err := s.Notify.PostThreadDecision(ctx, threadID, body); err != nil {
 			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})
@@ -1218,4 +1219,13 @@ func proxyEnv(environ []string) []string {
 		}
 	}
 	return out
+}
+
+// builtinModelsChanged 在内置供应商（Antigravity、账号登录）的模型变了之后下发配置，并核对单独选了模型的 Bot。
+// s.Coord 在它们之后才构造，回调晚绑定。
+func (s *Server) builtinModelsChanged() {
+	s.Orbs.ScheduleOmpApply("")
+	if s.Coord != nil {
+		s.Coord.OnModelsChanged()
+	}
 }

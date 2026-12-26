@@ -68,6 +68,7 @@ import {
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import {
 	discardDraft,
 	draftKey,
@@ -484,11 +485,14 @@ export function FileViewer({
 	const cut = path.lastIndexOf("/") + 1;
 	const dirPart = path.slice(0, cut);
 	const namePart = path.slice(cut);
-	const loading = (
+	const loading = wait ? (
 		<div className="flex items-center gap-2 p-3 text-muted text-sm">
 			<Spinner />
-			{wait &&
-				t(wait === "indexing" ? "files.offline.indexing" : "files.waking")}
+			{t(wait === "indexing" ? "files.offline.indexing" : "files.waking")}
+		</div>
+	) : (
+		<div className="p-3">
+			<Skeleton variant="block" height={320} />
 		</div>
 	);
 	/** fitContent 时给需要定高的视图（`fixed`）一个固定高度的盒子 */
@@ -678,7 +682,13 @@ export function FileViewer({
 			<div className={fitContent ? "" : "min-h-0 flex-1 overflow-hidden"}>
 				{loadError ? (
 					<div className="p-3">
-						<ErrorText error={loadError} />
+						<LoadError
+							query={{
+								error: loadError,
+								isFetching: false,
+								refetch: () => setReloadKey((k) => k + 1),
+							}}
+						/>
 					</div>
 				) : !loaded ? (
 					loading
@@ -695,11 +705,14 @@ export function FileViewer({
 							</p>
 						)}
 						{fullError ? (
-							<div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5">
-								<ErrorText error={fullError} />
-								<Button size="sm" onClick={() => setFullText(null)}>
-									{t("files.retry")}
-								</Button>
+							<div className="shrink-0 px-3 py-1.5">
+								<LoadError
+									query={{
+										error: fullError,
+										isFetching: false,
+										refetch: () => setFullText(null),
+									}}
+								/>
 							</div>
 						) : null}
 						{headOnly && (

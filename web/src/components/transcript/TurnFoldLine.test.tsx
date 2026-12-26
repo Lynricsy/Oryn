@@ -3,13 +3,18 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../../api/queries";
+import { realtime } from "../../realtime/socket";
 import type { JsonRecord } from "../../state/message-builder";
+import { getThreadStore, resetThreadStores } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { Transcript } from "./Transcript";
 import { TurnFoldSlotContext } from "./TurnFoldLine";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	resetThreadStores();
+});
 
 function row(seq: number, message: JsonRecord): TranscriptItem {
 	return {
@@ -81,6 +86,8 @@ function mount(
 	slot?: (p: { summary: { steps: number } }) => ReactNode,
 	/** 插在过程与答复之间的行。 */
 	between: TranscriptItem[] = [],
+	/** `between` 换掉最后的答复 */
+	replaceAnswer = false,
 ) {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -93,7 +100,7 @@ function mount(
 	client.setQueryData(qk.userIdentity, {});
 	client.setQueryData(qk.gitIdentity, {});
 	const { items, toolResults } = turn(files);
-	items.splice(2, 0, ...between);
+	items.splice(2, replaceAnswer ? 1 : 0, ...between);
 	const ctx: TranscriptContextValue = {
 		threadId: `T-fold-${files.length}`,
 		toolResults,
@@ -180,5 +187,63 @@ describe("整轮折叠行", () => {
 		mount(["a.ts"]);
 		expect(screen.getByTestId("latest-copy")).toBeInTheDocument();
 		expect(screen.getByTestId("latest-regenerate")).toBeInTheDocument();
+	});
+});
+
+describe("中断与旧回答", () => {
+	it("中断的回合有「继续」，点了从停下的地方接着做", () => {
+		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined as never);
+		mount(
+			["a.ts"],
+			undefined,
+			[
+				row(4, {
+					role: "assistant",
+					timestamp: 370_000,
+					stopReason: "aborted",
+					content: [{ type: "text", text: "做到一半" }],
+				}),
+			],
+			true,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "继续" }));
+		expect(cmd).toHaveBeenCalledWith("T-fold-1", { type: "resume" });
+	});
+
+	it("重新生成过的回答能切回旧的一版", () => {
+		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue({} as never);
+		const entry = (
+			seq: number,
+			entryId: string,
+			parentId: string | undefined,
+			role: string,
+			text: string,
+		) => ({
+			seq,
+			file: "s.jsonl",
+			entryId,
+			parentId,
+			type: "message",
+			payload: { message: { role, content: [{ type: "text", text }] } },
+		});
+		getThreadStore("T-fold-1").setState({
+			leafEntryId: "E3",
+			entries: [
+				entry(1, "old-q", undefined, "user", "修一下"),
+				entry(2, "old-a", "old-q", "assistant", "旧回答"),
+				entry(3, "E1", undefined, "user", "修一下"),
+				entry(4, "E3", "E1", "assistant", "改好了"),
+			],
+		});
+		mount(["a.ts"]);
+		expect(screen.getByTestId("answer-versions")).toHaveTextContent(
+			"第 2/2 版",
+		);
+		expect(screen.getByRole("button", { name: "下一版回答" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "上一版回答" }));
+		expect(cmd.mock.calls[0]?.[1]).toEqual({
+			type: "switch_leaf",
+			entryId: "old-a",
+		});
 	});
 });

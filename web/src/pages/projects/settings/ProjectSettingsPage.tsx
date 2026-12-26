@@ -19,18 +19,7 @@ import { OverviewTab } from "./OverviewTab";
 import { SchedulesTab } from "./SchedulesTab";
 import { SecretsTab } from "./SecretsTab";
 import { SshTab } from "./SshTab";
-
-export const SETTINGS_TABS = [
-	"overview",
-	"environment",
-	"agent",
-	"github",
-	"linked",
-	"schedules",
-	"ssh",
-	"secrets",
-] as const;
-export type ProjectSettingsTab = (typeof SETTINGS_TABS)[number];
+import { PROJECT_SETTINGS_TABS, type ProjectSettingsTab } from "./tabs";
 
 const TAB_ICON: Record<ProjectSettingsTab, IconName> = {
 	overview: "info",
@@ -58,7 +47,7 @@ const TAB_BODY: Record<
 };
 
 const isTab = (v: string | undefined): v is ProjectSettingsTab =>
-	(SETTINGS_TABS as readonly string[]).includes(v ?? "");
+	(PROJECT_SETTINGS_TABS as readonly string[]).includes(v ?? "");
 
 export function ProjectSettingsPage(): ReactNode {
 	return <ProjectGate>{(p) => <ProjectSettings project={p} />}</ProjectGate>;
@@ -97,7 +86,7 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 						aria-label={t("projectSettings.nav")}
 						className="sticky top-0 flex flex-col gap-0.5 max-[600px]:hidden"
 					>
-						{SETTINGS_TABS.map((k) => (
+						{PROJECT_SETTINGS_TABS.map((k) => (
 							<NavLink
 								key={k}
 								to={`${base}/${k}`}
@@ -127,7 +116,7 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 					<div data-testid="project-settings-list">
 						<Card>
 							<ul className="-mx-2">
-								{SETTINGS_TABS.map((k) => (
+								{PROJECT_SETTINGS_TABS.map((k) => (
 									<li key={k}>
 										<Link
 											to={`${base}/${k}`}

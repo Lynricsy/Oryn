@@ -49,12 +49,18 @@ import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
 import {
 	describeOrynHeader,
+	type NoticeTopic,
 	type OrynAutomationItem,
 	type OrynHeader,
+	type OrynMessage,
+	type OrynQuestion,
 	type OrynResearchFinding,
 	type OrynTone,
+	orynOpen,
+	orynSummary,
 	orynTone,
-	parseOrynMessage,
+	parseAutoMessage,
+	startedByOwner,
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
@@ -67,7 +73,11 @@ import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
-import { patchComposerDraft } from "../../state/composer-drafts";
+import { realtime } from "../../realtime/socket";
+import {
+	getComposerDraft,
+	patchComposerDraft,
+} from "../../state/composer-drafts";
 import type { JsonRecord, ThinkingSpan } from "../../state/message-builder";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { useIndex, useThread } from "../../state/stores";
@@ -96,7 +106,8 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
-import { regenerateTurn } from "../thread/rewind";
+import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
+import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
@@ -105,6 +116,7 @@ import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
 import {
+	Button,
 	describeError,
 	Menu,
 	type MenuItem,
@@ -113,9 +125,9 @@ import {
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentElapsed } from "./AgentElapsed";
+import { AutoCard } from "./AutoCard";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { CompactionCard } from "./CompactionLine";
-import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import {
 	BubbleModeContext,
@@ -127,10 +139,9 @@ import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
-import { isMediaWork } from "./media-work";
+import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { QuestionLine } from "./QuestionLine";
 import { type ModelRetry, modelErrorKind } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
@@ -596,21 +607,53 @@ function MessageMenu({
 }
 
 /** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，崩溃后的自动续跑用重启箭头，从巡视建议开始的用灯泡，其余（agent 发来的消息）用机器人。 */
-const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
+const NOTICE_ICON: Record<NoticeTopic, IconName> = {
+	pressure: "gauge",
+	deskTaken: "monitor",
+	deskReleased: "monitor",
+	deskAutoReleased: "monitor",
+	relayApproved: "browser",
+	relayDenied: "browser",
+	resizeDone: "cpu",
+	resizeSwapping: "cpu",
+	resizeDeclined: "cpu",
+	resizeFailed: "cpu",
+	codeRestored: "code",
+};
+
+/** 按来源的图标；确认、提问、环境通知另按结局或事由选，见 `autoIcon`。 */
+const ORYN_ICON: Record<
+	Exclude<
+		OrynHeader["kind"],
+		"confirmation" | "question" | "gate" | "notice" | "message"
+	>,
+	IconName
+> = {
 	schedule: "clock",
 	report: "list",
-	message: "robot",
+	messageStatus: "chats",
 	github: "github",
-	confirmation: "checkCircle",
 	automation: "bell",
 	research: "search",
 	resume: "restart",
 	suggestion: "lightbulb",
-	question: "question",
 	item: "target",
 	recap: "newspaper",
 	recapPaused: "pause",
-	unknown: "robot",
+	gateStop: "shield",
+	selfCheck: "checkSquare",
+	recovery: "restart",
+	watchdog: "timer",
+	room: "chats",
+	api: "globe",
+	release: "tag",
+	reminder: "github",
+	researchTask: "search",
+	notes: "note",
+	agent: "chats",
+	task: "robot",
+	injected: "bolt",
+	unknown: "bell",
 };
 
 /** 运行结果的结局 → 徽标色调；认不出的按中性。 */
@@ -804,7 +847,9 @@ function ThreadReport({
 		(thread && parseTitleCard(thread.title).text) ||
 		title ||
 		t("thread.untitled");
-	const now = (thread?.state ?? state) as ThreadState;
+	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
+	const aboutReport = state === "unknown" || state === "report_unconfirmed";
+	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
 	const stateText = t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
@@ -813,7 +858,7 @@ function ThreadReport({
 				aria-label={t("oryn.reportThread", { name, state: stateText })}
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
-				{thread || now in STATE_KNOWN ? (
+				{!aboutReport && (thread || now in STATE_KNOWN) ? (
 					<ThreadStateIcon state={now} size={13} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
@@ -832,7 +877,7 @@ function ThreadReport({
 					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0">{error}</span>
+					<span className="min-w-0 whitespace-pre-line">{error}</span>
 				</p>
 			)}
 		</div>
@@ -872,21 +917,20 @@ function UserMessage({
 	const { text: withDrafts, attachments } = parseAttachmentBlock(source.text);
 	// orynd 追加的改稿块（用户改过的写作块全文，给 agent 读）不按原文显示，渲染成芯片
 	const { text, drafts: draftEdits } = parseDraftEditsBlock(withDrafts);
-	const irc = isRecord(message.parentIrc) ? message.parentIrc : null;
-	const synthetic = message.synthetic === true;
 	const steer = message.steering === true || message.liveSteered === true;
-	const body = irc ? String(irc.body ?? text) : text;
+	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
-	const receipt = irc || synthetic ? null : parseViewReceipt(text);
-	const shown = receipt?.display ?? body;
-	const oryn = irc || receipt ? null : parseOrynMessage(body);
-	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
-	const sender = useOrynSender(oryn?.header);
-	const label = oryn
-		? describeOrynHeader(oryn, t, i18n.language, () => sender.name)
-		: "";
-	// 用户自己写的消息才能「回到这里编辑」：agent / 定时等发来的消息、IRC 转述、合成消息、视图回执不算
-	const rewindable = !oryn && !irc && !synthetic && !receipt;
+	const receipt = auto ? null : parseViewReceipt(text);
+	const started = auto || receipt ? null : startedByOwner(text);
+	const shown =
+		receipt?.display ??
+		(auto?.header.kind === "agent"
+			? auto.body
+			: started
+				? started.body || started.title
+				: text);
+	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
+	const rewindable = !auto && !receipt && !started;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -926,78 +970,37 @@ function UserMessage({
 			)}
 		</>
 	) : undefined;
-	// 确认卡结果：紧凑的系统行（不论是否以 steer 送达），右键菜单照常可复制原文
-	if (oryn?.header.kind === "confirmation")
-		return (
-			<div ref={ctxRef} className="group/msg flex flex-col">
-				<ConfirmationLine msg={oryn} />
-			</div>
-		);
-	if (oryn?.header.kind === "question")
-		return (
-			<div ref={ctxRef} className="group/msg flex flex-col">
-				<QuestionLine msg={oryn} />
-			</div>
-		);
-	if (oryn)
+	if (auto)
 		return (
 			<div
 				ref={ctxRef}
 				className="group/msg flex flex-col items-start gap-1"
 				data-ask-scope="user"
 			>
-				<AutoMessageCard
-					icon={
-						oryn.header.kind === "message" && oryn.header.from === "thread"
-							? "chats"
-							: ORYN_ICON[oryn.header.kind]
-					}
-					botId={sender.botId}
-					glyph={sender.glyph}
-					href={sender.href}
-					label={label}
-					tone={orynTone(oryn)}
+				<AutoMessage
+					msg={auto}
+					id={at !== undefined ? `at:${at}` : entryId}
 					dim={live}
-					flags={
-						<>
-							{synthetic && (
-								<Badge icon="bolt">{t("transcript.synthetic")}</Badge>
-							)}
-							{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
-							{reaction && <ReactionBadge emoji={reaction} />}
-						</>
+					trailing={
+						auto.exchange || reaction ? (
+							<>
+								{auto.exchange && <ExchangeBadge exchange={auto.exchange} />}
+								{reaction && <ReactionBadge emoji={reaction} />}
+							</>
+						) : null
 					}
-				>
-					{oryn.report && oryn.header.kind === "report" && (
-						<ThreadReport
-							threadId={oryn.report.threadId}
-							title={oryn.report.title ?? oryn.header.title}
-							state={oryn.header.state}
-							content={oryn.report.content}
-							error={oryn.report.error}
-						/>
-					)}
-					{oryn.automation && <AutomationResults items={oryn.automation} />}
-					{oryn.research && <ResearchFindings items={oryn.research} />}
-					{oryn.body && (
-						<Foldable
-							lines={oryn.body.split("\n").length}
-							testId="oryn-body"
-							toggleClassName="-ml-1.5 pt-1"
-						>
-							<div className={`text-fg ${MD_SIZE}`}>
-								{/* GitHub 的评论用内嵌 HTML 贴图、折叠；其余来源的尖括号是文字 */}
-								<Markdown
-									text={oryn.body}
-									html={oryn.header.kind === "github"}
-								/>
-							</div>
-						</Foldable>
-					)}
-					<Images content={message.content} attachments={attachments} />
-					<DraftEditChips drafts={draftEdits} />
-					<AttachmentChips attachments={attachments} />
-				</AutoMessageCard>
+					extra={
+						attachments.length > 0 ||
+						draftEdits.length > 0 ||
+						hasImage(message.content) ? (
+							<>
+								<Images content={message.content} attachments={attachments} />
+								<DraftEditChips drafts={draftEdits} />
+								<AttachmentChips attachments={attachments} />
+							</>
+						) : null
+					}
+				/>
 				{menu}
 			</div>
 		);
@@ -1008,21 +1011,21 @@ function UserMessage({
 			className="group/msg flex flex-col items-end gap-1"
 			data-ask-scope="user"
 		>
-			{(irc || synthetic || steer || receipt) && (
+			{(steer || receipt || started) && (
 				<div className="flex max-w-full flex-wrap justify-end gap-1">
-					{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
-					{irc && (
-						<Badge icon="chats">
-							{t("transcript.ircFrom", { from: String(irc.from ?? "") })}
+					{started && (
+						<Badge icon="lightbulb">
+							{started.body && started.title
+								? t("oryn.suggestion", { title: started.title })
+								: t("oryn.suggestionUntitled")}
 						</Badge>
 					)}
-					{synthetic && <Badge icon="bolt">{t("transcript.synthetic")}</Badge>}
+					{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
 					{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
 				</div>
 			)}
-			{!irc && <span className="sr-only">{t("transcript.you")}</span>}
-			{/* 别的 agent 经 irc 发来的消息不是「你」说的，不放用户头像 */}
-			<UserBubble avatar={turnStart && !irc} dim={live} aside={aside}>
+			<span className="sr-only">{t("transcript.you")}</span>
+			<UserBubble avatar={turnStart} dim={live} aside={aside}>
 				{quoted ? (
 					<>
 						<blockquote
@@ -1052,128 +1055,189 @@ function UserMessage({
 	);
 }
 
-/** 事件卡的语气 → 图标方块、外框与页眉分隔线的颜色；好消息只给图标方块上色，不让描边喧宾夺主。 */
-const AUTO_TONE: Record<
-	OrynTone,
-	{ chip: string; card: string; rule: string }
-> = {
-	neutral: {
-		chip: "border-border bg-panel text-muted",
-		card: "border-border",
-		rule: "border-border",
-	},
-	ok: {
-		chip: "border-ok/25 bg-ok/12 text-ok",
-		card: "border-border",
-		rule: "border-border",
-	},
-	warn: {
-		chip: "border-warn/30 bg-warn/15 text-warn-ink",
-		card: "border-warn/40",
-		rule: "border-warn/25",
-	},
-	err: {
-		chip: "border-err/25 bg-err/10 text-err",
-		card: "border-err/35",
-		rule: "border-err/20",
-	},
+function hasImage(content: unknown): boolean {
+	return (
+		Array.isArray(content) &&
+		content.some((b) => isRecord(b) && b.type === "image")
+	);
+}
+
+/** 确认与提问的结果按结局换图标，其余按来源。 */
+const OUTCOME_ICON: Record<OrynTone, IconName> = {
+	ok: "checkCircle",
+	err: "xCircle",
+	warn: "timer",
+	neutral: "xCircle",
 };
 
+function autoIcon(msg: OrynMessage): IconName {
+	const h = msg.header;
+	switch (h.kind) {
+		case "confirmation":
+		case "question":
+		case "gate":
+			return OUTCOME_ICON[orynTone(msg)];
+		case "message":
+			return h.from === "thread" ? "chats" : "robot";
+		case "notice":
+			return NOTICE_ICON[h.topic];
+		default:
+			return ORYN_ICON[h.kind];
+	}
+}
+
 /**
- * 控制面代发的自动消息（GitHub 事件、定时运行、线程报告等）：不是主人说的话，不用靠右的用户气泡与头像，
- * 而是铺满正文列的事件卡。页眉是来源图标方块 + 来源标签，右侧是引导 / 系统注入徽标与「自动投递」；
- * 需要留意的结果（CI 失败、线程出错……，见 `orynTone`）给图标方块与描边上色。
+ * 不是主人说的消息（GitHub 事件、定时运行、线程报告、环境通知、子 agent 的任务等）：不用靠右的用户气泡与头像，
+ * 一律是 `AutoCard`。需要留意的结果（CI 失败、线程出错……，见 `orynTone`）上色；例行的默认收起（`orynOpen`）。
  * 正文按 Markdown 排（GitHub 评审、定时任务的提示词本来就是 Markdown，链接可点），字号与内联提示同档，过长折叠。
  * agent 发来的消息：头像是发起方（Bot 头像，或线程标题卡的图标），头像与来源标签合成一个链接，点开发起方的线程 / Bot 对话。
  */
-function AutoMessageCard({
-	icon,
-	botId,
-	glyph,
-	href,
-	label,
-	tone,
+function AutoMessage({
+	msg,
+	id,
 	dim,
-	flags,
-	children,
+	trailing,
+	extra,
 }: {
-	icon: IconName;
-	/** 发起方是 Bot 时用它的头像代替来源图标 */
-	botId?: string;
-	/** 发起方线程标题卡的图标：没有 Bot 头像时用它代替来源图标 */
-	glyph?: string;
-	/** 发起方的站内地址：有时头像与来源标签可点 */
-	href?: string;
-	label: string;
-	tone: OrynTone;
+	msg: OrynMessage;
+	id?: string;
 	dim: boolean;
-	flags: ReactNode;
-	children: ReactNode;
+	trailing?: ReactNode;
+	/** 正文之后的图片与附件；没有时为 null */
+	extra: ReactNode;
+}): ReactNode {
+	const { t, i18n } = useTranslation();
+	const h = msg.header;
+	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
+	const sender = useOrynSender(h);
+	const label = describeOrynHeader(msg, t, i18n.language, () => sender.name);
+	const body = msg.body.trim();
+	const report = msg.report;
+	const reportThread = useIndex((s) =>
+		report ? s.threads[report.threadId] : undefined,
+	);
+	let summary = orynSummary(msg);
+	if (h.kind === "messageStatus")
+		summary = t(`oryn.messageStatusHint.${h.status}`);
+	if (report && h.kind === "report")
+		summary = [
+			(reportThread && parseTitleCard(reportThread.title).text) ||
+				report.title ||
+				h.title,
+			t(`threadState.${h.state}`, { defaultValue: h.state }),
+		]
+			.filter(Boolean)
+			.join(" · ");
+	const filled =
+		report ||
+		msg.automation ||
+		msg.research ||
+		msg.question ||
+		h.kind === "messageStatus" ||
+		body ||
+		extra;
+	return (
+		<AutoCard
+			id={id}
+			kind={h.kind}
+			icon={autoIcon(msg)}
+			avatar={
+				sender.botId ? (
+					<AssistantAvatar botId={sender.botId} size={24} shape="circle" />
+				) : sender.glyph ? (
+					<span data-testid="oryn-source-glyph" className="inline-flex">
+						<TitleGlyph icon={sender.glyph} size={24} />
+					</span>
+				) : undefined
+			}
+			href={sender.href}
+			label={label}
+			summary={summary}
+			tone={orynTone(msg)}
+			defaultOpen={orynOpen(msg)}
+			dim={dim}
+			trailing={trailing}
+		>
+			{filled ? (
+				<>
+					{report && h.kind === "report" && (
+						<ThreadReport
+							threadId={report.threadId}
+							title={report.title ?? h.title}
+							state={h.state}
+							content={report.content}
+							error={report.error}
+						/>
+					)}
+					{msg.automation && <AutomationResults items={msg.automation} />}
+					{msg.research && <ResearchFindings items={msg.research} />}
+					{msg.question && <QuestionResult q={msg.question} />}
+					{h.kind === "messageStatus" && (
+						<p className={`text-muted ${MD_SIZE}`}>
+							{t(`oryn.messageStatusHint.${h.status}`)}
+						</p>
+					)}
+					{body && FROM_AGENT[h.kind] && <UserText text={body} />}
+					{body && !FROM_AGENT[h.kind] && (
+						<Foldable
+							lines={body.split("\n").length}
+							testId="oryn-body"
+							toggleClassName="-ml-1.5 pt-1"
+						>
+							{h.kind === "question" ? (
+								<div className="whitespace-pre-wrap break-words text-muted text-xs">
+									{body}
+								</div>
+							) : (
+								<div className={`text-fg ${MD_SIZE}`}>
+									{/* GitHub 的评论用内嵌 HTML 贴图、折叠；其余来源的尖括号是文字 */}
+									<Markdown text={body} html={h.kind === "github"} />
+								</div>
+							)}
+						</Foldable>
+					)}
+					{extra}
+				</>
+			) : null}
+		</AutoCard>
+	);
+}
+
+/** 别的 agent 写给这个 agent 的几种：写法同主人的消息（`pr://`、`issue://` 等引用能点，附件块成卡片）。 */
+const FROM_AGENT: Partial<Record<OrynHeader["kind"], true>> = {
+	agent: true,
+	task: true,
+	injected: true,
+};
+
+/** Space 协调者之间的消息要不要答复：只放最要紧的一枚。 */
+function ExchangeBadge({
+	exchange,
+}: {
+	exchange: NonNullable<OrynMessage["exchange"]>;
 }): ReactNode {
 	const { t } = useTranslation();
-	const style = AUTO_TONE[tone];
-	const avatar = botId ? (
-		<span aria-hidden className="inline-flex shrink-0">
-			<AssistantAvatar botId={botId} size={24} shape="circle" />
-		</span>
-	) : glyph ? (
-		<span
-			aria-hidden
-			data-testid="oryn-source-glyph"
-			className="inline-flex shrink-0"
-		>
-			<TitleGlyph icon={glyph} size={24} />
-		</span>
-	) : (
-		<span
-			aria-hidden
-			data-testid="oryn-source-icon"
-			className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
-		>
-			<Icon name={icon} size={13} />
-		</span>
-	);
-	const source = (
-		<span
-			title={label}
-			className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg"
-		>
-			{label}
-		</span>
-	);
+	if (exchange.needsReply)
+		return <Badge tone="accent">{t("oryn.exchange.needsReply")}</Badge>;
 	return (
-		<section
-			data-testid="oryn-message"
-			data-tone={tone}
-			aria-label={label}
-			className={`@container w-full min-w-0 overflow-hidden rounded-xl border bg-panel/60 ${style.card} ${dim ? "opacity-80" : ""}`}
-		>
-			<header
-				className={`flex h-10 min-w-0 items-center gap-2.5 border-b bg-inset/40 pr-3 pl-2.5 ${style.rule}`}
-			>
-				{href ? (
-					<Link
-						to={href}
-						data-testid="oryn-source-link"
-						className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 pl-1 transition-colors duration-150 hover:bg-fg/5 hover:[&>span:last-child]:underline focus-visible:outline-2 focus-visible:outline-accent"
-					>
-						{avatar}
-						{source}
-					</Link>
-				) : (
-					<>
-						{avatar}
-						{source}
-					</>
-				)}
-				{flags}
-				{/* 窄卡片让位给来源标签：标签被截断比少一句「自动投递」更糟 */}
-				<span className="shrink-0 text-2xs text-faint @max-sm:hidden">
-					{t("transcript.automated")}
+		<Badge>
+			{t(exchange.isReply ? "oryn.exchange.reply" : "oryn.exchange.notice")}
+		</Badge>
+	);
+}
+
+/** 提问卡的原问题与主人的回答；问题与选项由协调者写，与提问卡一样只按纯文本显示。 */
+function QuestionResult({ q }: { q: OrynQuestion }): ReactNode {
+	return (
+		<div className="flex min-w-0 flex-col gap-1 whitespace-pre-wrap break-words text-muted text-xs">
+			<span>{q.question}</span>
+			{q.selected.map((label) => (
+				<span key={label} className="font-medium text-fg">
+					{label}
 				</span>
-			</header>
-			<div className="flex min-w-0 flex-col gap-2 px-3.5 py-3">{children}</div>
-		</section>
+			))}
+			{q.text && <span className="font-medium text-fg">{q.text}</span>}
+		</div>
 	);
 }
 
@@ -1556,23 +1620,40 @@ export const ToolCard = memo(function ToolCard({
 			),
 		[ctx.threadId, traceInfo?.seq, file, result?.details, toolName],
 	);
+	const assets = useAssetUrls();
+	const embeds = ctx.toolEmbeds?.get(toolCallId);
+	const snapshotUrl = useCallback(
+		(path: string) => {
+			const e = embeds?.find((x) => x.target === path);
+			return e ? assets.blob(e.sha256) : null;
+		},
+		[embeds, assets],
+	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
 			ctx.readOnly
-				? { AgentAvatar, view }
+				? { AgentAvatar, view, snapshotUrl }
 				: {
+						snapshotUrl,
 						hasAgent: () => true,
 						openAgent: (id: string) => ctx.openSubagent(id),
 						// artifact 卡片（线程页开右面板，协调对话开整页）；只读的分享页不给，卡片不可点
 						openArtifact: ctx.openArtifact,
-						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
+						// desktop_record 没有存档的录像：线程 orb 上的文件；只读的分享页不给
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
 						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
 						localPath: (url: string) => localUrlPath(ctx.threadId, file, url),
 						openOrbFile: (path: string) =>
 							uiStore.getState().openFile(ctx.threadId, path),
+						draftReply: (text: string) => {
+							const draft = getComposerDraft(ctx.threadId).text;
+							setComposerText(
+								ctx.threadId,
+								draft.trim() ? `${draft}\n${text}` : text,
+							);
+						},
 						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
 						libraryFileUrl: (id: string) => assistantFileContentUrl(id),
 						AgentAvatar,
@@ -1587,9 +1668,23 @@ export const ToolCard = memo(function ToolCard({
 			ctx.threadId,
 			file,
 			readSpotlight,
+			snapshotUrl,
 			view,
 		],
 	);
+	const work = useMemo(
+		() => mediaWorkOf(toolName, toolArgs, mergedResult),
+		[toolName, toolArgs, mergedResult],
+	);
+	// 录好的录屏是回复的一部分：直接放录像卡片，不套工具卡
+	const recordings =
+		work?.kind === "recording"
+			? work.recordings.map(({ Result, ...props }, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 结果定稿后脚本里的命令不增减、不换位
+					<Result key={i} {...props} host={host} />
+				))
+			: null;
+	if (work?.kind === "recording" && !work.script) return recordings;
 	const cardView: ToolViewProps = {
 		rootRef: setRootRef,
 		name: toolName,
@@ -1604,11 +1699,8 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		// 生成的图片与录屏是成果，回合结束后也直接显示
-		defaultOpen:
-			active ||
-			expand.expanded ||
-			isMediaWork(toolName, toolArgs, mergedResult),
+		// 生成的图片是成果，回合结束后也直接显示
+		defaultOpen: active || expand.expanded || work?.kind === "image",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -1617,7 +1709,7 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card =
+	const toolCard =
 		!ctx.subSession && asyncFrameOf(result?.details) ? (
 			<BackgroundToolView
 				threadId={ctx.threadId}
@@ -1628,6 +1720,15 @@ export const ToolCard = memo(function ToolCard({
 		) : (
 			<ToolView {...cardView} />
 		);
+	// 脚本里录的屏：脚本仍是收起的工具卡，录像卡片跟在后面
+	const card = recordings ? (
+		<>
+			{toolCard}
+			{recordings}
+		</>
+	) : (
+		toolCard
+	);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;
@@ -1807,6 +1908,12 @@ function TurnMeta({
 						<Icon name="copy" size={13} />
 						<span className="@max-md:sr-only">{t("transcript.copyReply")}</span>
 					</button>
+				)}
+				{latest?.userEntryId && !ctx.readOnly && (
+					<AnswerVersions
+						threadId={ctx.threadId}
+						userEntryId={latest.userEntryId}
+					/>
 				)}
 				{canRegenerate && (
 					<button
@@ -2190,7 +2297,14 @@ function AssistantMessage({
 				(stop === "aborted" && !isSilentAbortMessage(message))) && (
 				<div style={blocks.length > 0 ? { marginTop: GAP_FLOW } : undefined}>
 					{stop === "aborted" ? (
-						<Callout tone="neutral" icon="stop">
+						<Callout
+							tone="neutral"
+							icon="stop"
+							actions={
+								latest &&
+								!ctx.readOnly && <ResumeTurn threadId={ctx.threadId} />
+							}
+						>
 							{t(
 								blocks.length > 0
 									? "transcript.aborted"
@@ -2211,6 +2325,93 @@ function AssistantMessage({
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
 			)}
 		</div>
+	);
+}
+
+/** 中断之后接着做：同在输入框里发一个「.」，由 Core 从停下的地方继续。 */
+function ResumeTurn({ threadId }: { threadId: string }): ReactNode {
+	const { t } = useTranslation();
+	const [busy, setBusy] = useState(false);
+	return (
+		<Button
+			size="sm"
+			icon="play"
+			busy={busy}
+			title={t("transcript.resumeHint")}
+			onClick={() => {
+				setBusy(true);
+				realtime
+					.cmd(threadId, { type: "resume" })
+					.catch((e: unknown) =>
+						showToast({ tone: "err", text: describeError(e, t) }),
+					)
+					.finally(() => setBusy(false));
+			}}
+		>
+			{t("transcript.resume")}
+		</Button>
+	);
+}
+
+/** 同一条消息的几版回答（重新生成、回到这里改写留下的分支）：「‹ 1/2 ›」在它们之间切换；只有一版时不出现。 */
+function AnswerVersions({
+	threadId,
+	userEntryId,
+}: {
+	threadId: string;
+	userEntryId: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const entries = useThread(threadId, (s) => s.entries);
+	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const [busy, setBusy] = useState(false);
+	const versions = useMemo(() => {
+		const seq = new Map(entries.map((e) => [e.entryId, e.seq]));
+		return siblingBranchesFor(entries, userEntryId, leaf).sort(
+			(a, b) => (seq.get(a.rootEntryId) ?? 0) - (seq.get(b.rootEntryId) ?? 0),
+		);
+	}, [entries, userEntryId, leaf]);
+	const at = versions.findIndex((v) => v.isCurrent);
+	if (at < 0) return null;
+	const step = (delta: -1 | 1) => {
+		const to = versions[at + delta];
+		return (
+			<button
+				type="button"
+				className={LATEST_ACTION}
+				disabled={busy || !to}
+				aria-label={t(
+					delta < 0 ? "transcript.answerPrev" : "transcript.answerNext",
+				)}
+				title={t(delta < 0 ? "transcript.answerPrev" : "transcript.answerNext")}
+				onClick={() => {
+					if (!to) return;
+					setBusy(true);
+					rewindTo(threadId, to.leafEntryId, { rewindsBefore: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						)
+						.finally(() => setBusy(false));
+				}}
+			>
+				<Icon name={delta < 0 ? "chevronLeft" : "chevronRight"} size={13} />
+			</button>
+		);
+	};
+	return (
+		<span
+			className="inline-flex shrink-0 items-center"
+			data-testid="answer-versions"
+		>
+			{step(-1)}
+			<span className="text-muted tabular-nums">
+				{t("transcript.answerVersion", {
+					index: at + 1,
+					count: versions.length,
+				})}
+			</span>
+			{step(1)}
+		</span>
 	);
 }
 

@@ -9,16 +9,17 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 工作线程回话：协调对话（全局助手、Bot、Space 协调者）经 send_message / create_thread 给工作线程发消息时写下回报登记
 // （reports.go）。登记还在时（回合多长都一样）该线程可以用 thread.send（`oryn thread reply / send <对话 id>`）给这个对话
-// 补发消息；登记被消费（回报已送出或丢弃）或被别的协调对话替换时记下释放时间，之后 replyWindow 内仍可回话。正文与回报
+// 补发消息；登记被消费（回报已送出或丢弃）时记下释放时间，之后 replyWindow 内仍可回话。每个协调对话的登记与窗口各算各的。正文与回报
 // 一样包在 untrusted 包裹里（outcome = message），首行同回报但不带登记代号：协调对话按回报处理，不会把它当成主人的话。
 
-// replyWindow 是回报登记结束（消费或被替换）之后、线程仍可以回话的时长。
+// replyWindow 是回报登记被消费之后、线程仍可以回话的时长。
 const replyWindow = 24 * time.Hour
 
 // outcomeMessage 是回话在回报包裹里的 outcome。
@@ -51,12 +52,9 @@ var errReplyDenied = ctlErr(CodeForbidden, "a Bot or Space conversation can only
 func (s *Service) canReply(ctx context.Context, c, to string) (bool, error) {
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	r, err := s.st.Q.GetThreadReport(ctx, c)
-	switch {
-	case err == nil && r.ReportTo == to:
-		return true, nil
-	case err != nil && !errors.Is(err, sql.ErrNoRows):
-		return false, err
+	n, err := s.st.Q.CountOpenThreadReports(ctx, db.CountOpenThreadReportsParams{ThreadID: c, ReportTo: to})
+	if err != nil || n > 0 {
+		return err == nil, err
 	}
 	at, err := s.st.Q.GetThreadReplyGrant(ctx, db.GetThreadReplyGrantParams{ThreadID: c, ReplyTo: to})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -96,7 +94,7 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	}
 	if !covered {
 		s.repMu.Lock()
-		_, err := s.tellOutOfScope(ctx, to.ID, c.ID, "", false, nil)
+		_, err := s.tellOutOfScope(ctx, to.ID, c.ID, "", "", false, nil)
 		s.repMu.Unlock()
 		if err != nil {
 			return asCtlErr(err)
@@ -110,7 +108,7 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	if err != nil {
 		return asCtlErr(err)
 	}
-	body := reportBody{Title: c.Title, Outcome: outcomeMessage, Reply: message, LinkedItems: s.linkedItems(ctx, c.ID)}
+	body := reportBody{Title: store.DisplayTitle(c.Title), Outcome: outcomeMessage, Reply: message, LinkedItems: s.linkedItems(ctx, c.ID)}
 	text := reportText(c.ID, "", c.State, body.redacted(red))
 	if _, err := s.autoDeliverFn(ctx, to.ID, threads.AutoMessage{Text: text, Steer: steer}, nil); err != nil {
 		return asCtlErr(err)

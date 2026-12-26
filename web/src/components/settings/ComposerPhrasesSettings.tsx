@@ -35,6 +35,7 @@ import {
 	TextArea,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -43,7 +44,7 @@ import {
 	Reveal,
 	Tile,
 } from "../ui/workbench";
-import { AvatarRow } from "./agent-config-ui";
+import { AvatarRow, EmptyPanel } from "./agent-config-ui";
 
 export default function ComposerPhrasesSettings(): ReactNode {
 	return (
@@ -130,7 +131,8 @@ function LearningGroup(): ReactNode {
 					}
 				/>
 			</GroupList>
-			<ErrorText error={settings.error ?? put.error ?? clear.error} />
+			<LoadError query={settings} />
+			<ErrorText error={put.error ?? clear.error} />
 		</Group>
 	);
 }
@@ -197,14 +199,11 @@ function PhrasesGroup(): ReactNode {
 				</>
 			}
 		>
-			{q.error ? (
-				<ErrorText error={q.error} />
-			) : !q.data ? (
-				<Spinner />
-			) : phrases.length === 0 ? (
-				<p className="px-1.5 text-faint text-sm">
-					{t("composerSettings.empty")}
-				</p>
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton />
+			) : !q.data ? null : phrases.length === 0 ? (
+				<EmptyPanel>{t("composerSettings.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{phrases.map((p, i) => (

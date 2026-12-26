@@ -55,7 +55,15 @@ export function BrowserRelayChip({
 			},
 		});
 	}
-	if (clients.length === 0) {
+	if (clientsQ.error && !clientsQ.data) {
+		items.push({
+			key: "retry",
+			label: t("loadState.failed"),
+			hint: t("loadState.retry"),
+			icon: "refresh",
+			onSelect: () => void clientsQ.refetch(),
+		});
+	} else if (clientsQ.data && clients.length === 0) {
 		items.push({
 			key: "empty",
 			label: t("browserRelay.noClients"),

@@ -19,6 +19,7 @@ import {
 	Select,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { BoxesHeroPreview, BoxesPoints } from "./BoxesHero";
 import { validBoxName } from "./box-model";
 
@@ -124,6 +125,7 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 							]}
 						/>
 					</Field>
+					<LoadError query={providers} />
 					<ErrorText error={create.error} />
 				</form>
 				{wide && (

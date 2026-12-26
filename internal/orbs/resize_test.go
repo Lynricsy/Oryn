@@ -64,3 +64,40 @@ func TestCanResizeLive(t *testing.T) {
 	old := db.Provider{Capabilities: `{"freeze":true,"snapshot":true}`, OrbTypes: types}
 	assert.False(t, CanResizeLive(old, "small", "large"), "旧 provider 不认识 resize")
 }
+
+func TestLargerType(t *testing.T) {
+	const types = `[{"name":"small","cpus":2,"memoryMB":4096},{"name":"dind","cpus":4,"memoryMB":8192,"features":["docker"]},{"name":"xlarge","cpus":16,"memoryMB":32768},{"name":"large","cpus":8,"memoryMB":16384}]`
+	prov := db.Provider{Capabilities: `{"freeze":true,"snapshot":true,"resize":true}`, OrbTypes: types}
+	name := func(prov db.Provider, from string, pressure ...apigen.OrbPressureKind) (string, bool) {
+		got, live := LargerType(prov, from, pressure)
+		if got == nil {
+			return "", live
+		}
+		return got.Name, live
+	}
+	for _, c := range []struct {
+		from, want string
+		live       bool
+	}{
+		{"small", "large", true}, // dind 更小一些，但要换机器：能就地换的优先
+		{"large", "xlarge", true},
+		{"xlarge", "", false},
+		{"dind", "", false}, // 更大的都没有 Docker
+		{"gone", "", false},
+	} {
+		got, live := name(prov, c.from)
+		assert.Equal(t, c.want, got, c.from)
+		assert.Equal(t, c.live, live, c.from)
+	}
+	prov.Capabilities = `{"freeze":true,"snapshot":true}`
+	got, live := name(prov, "small")
+	assert.Equal(t, "dind", got, "都要换机器时取最小的")
+	assert.False(t, live)
+
+	// 只多内存的一档解不了 CPU 紧张
+	prov = db.Provider{Capabilities: `{"resize":true}`, OrbTypes: `[{"name":"small","cpus":2,"memoryMB":2048},{"name":"medium","cpus":2,"memoryMB":4096},{"name":"large","cpus":4,"memoryMB":8192}]`}
+	for kind, want := range map[apigen.OrbPressureKind]string{apigen.OrbPressureCPU: "large", apigen.OrbPressureMemory: "medium", apigen.OrbPressureTmp: "medium"} {
+		got, _ := name(prov, "small", kind)
+		assert.Equal(t, want, got, kind)
+	}
+}

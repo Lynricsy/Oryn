@@ -7,13 +7,15 @@
 import type { ReactNode } from "react";
 import type { Project } from "../../api/client";
 import { useRepoStatus } from "../../api/repo-queries";
-import { ErrorText } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { FilesSection } from "./home/FilesSection";
 import {
 	CloneButton,
 	CopyLinkButton,
 	NewThreadButton,
 	SettingsButton,
+	useNewThreadTool,
+	useProjectMenu,
 } from "./home/HeaderActions";
 import { LinkedProjectsCard } from "./home/LinkedProjectsCard";
 import { ProjectIntro } from "./home/ProjectIntro";
@@ -36,10 +38,14 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 	const status = repo.data;
 	const readable = status && repoReadable(status);
 	const branch = status?.baseBranch ?? "";
+	const newThread = useNewThreadTool(project);
+	const menu = useProjectMenu(project);
 	return (
 		<ProjectShell
 			project={project}
 			wide
+			tools={newThread}
+			menu={menu}
 			actions={
 				<>
 					<CopyLinkButton project={project} />
@@ -76,7 +82,7 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 				{status && !readable && (
 					<RepoUnavailable project={project} status={status} />
 				)}
-				{!status && <ErrorText error={repo.error} />}
+				<LoadError query={repo} />
 				<ServicesCard project={project} />
 			</div>
 		</ProjectShell>

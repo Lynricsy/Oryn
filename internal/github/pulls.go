@@ -100,7 +100,8 @@ func (s *Service) onMerged(ctx context.Context, threadID string, pull db.GithubP
 		return err
 	}
 	if s.n != nil {
-		if err := s.n.PostThread(ctx, threadID, "done", fmt.Sprintf("PR #%d merged: %s", pull.Number, pull.Title)); err != nil {
+		body := s.st.OwnerText(ctx, fmt.Sprintf("PR #%d 已合并：%s", pull.Number, pull.Title), fmt.Sprintf("PR #%d merged: %s", pull.Number, pull.Title))
+		if err := s.n.PostThread(ctx, threadID, "done", body); err != nil {
 			slog.Warn("github: 发送 PR 合并通知失败", "thread", threadID, "err", err)
 		}
 	}

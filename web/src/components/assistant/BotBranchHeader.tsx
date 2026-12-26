@@ -190,8 +190,6 @@ export function BotBranchHeader({
 			metaTestId="branch-meta"
 			veil={layout.veil}
 			safeTop={layout.safeTop}
-			chromeLeft={layout.chromeLeft}
-			chromeRight={layout.chromeRight}
 			title={title}
 			glyph={card.icon && <TitleGlyph icon={card.icon} />}
 			meta={[

@@ -4,6 +4,7 @@
  * 用量标签挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
  * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
  */
+
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,11 +14,15 @@ import {
 	useSearchParams,
 } from "react-router";
 import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
+import { PageTop } from "../components/layout/PageHeader";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
+import { KpiSkeleton } from "../components/stats/parts";
 import {
 	type ExportLinks,
+	StatsTabs,
 	StatsTitleBar,
 	StatsToolbar,
 } from "../components/stats/StatsHeader";
@@ -35,7 +40,7 @@ import {
 } from "../components/stats/statsParams";
 import { UsageTab } from "../components/stats/UsageTab";
 import { Callout, Sheet } from "../components/ui/data";
-import { Spinner } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useBreakpoint } from "../lib/viewport";
 import { notificationsStore, useNotifications } from "../state/notifications";
 
@@ -123,7 +128,8 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const budget = useBudget(tab === "usage");
 	useReadBudgetNotifications(tab === "usage");
 	// `all` 范围的起点依赖 meta.earliestTs：meta 尚未返回时先不以 30 天兜底窗发一轮会被丢弃的查询（省去 9 个双发请求）
-	const waitingAllRange = params.range === "all" && meta.isPending;
+	// 没读到 meta 时同样不查：兜底窗只有 30 天，会被当成「全部」
+	const waitingAllRange = params.range === "all" && !meta.data;
 	const w = statsWindow(params, Date.now(), meta.data?.earliestTs);
 	const onChange = (patch: Partial<StatsParams>) => {
 		const search = statsSearch({ ...params, ...patch });
@@ -131,13 +137,19 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	};
 	const backfill = meta.data?.backfill;
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
 			<StatsTitleBar tab={tab} params={params} />
 			<div
 				data-testid="stats-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-3">
+				<PageTop>
+					<StatsTabs tab={tab} params={params} />
+				</PageTop>
+				<div className={`${PAGE_WIDE} flex flex-col gap-3`}>
 					<StatsToolbar
 						params={params}
 						filterKeys={TAB_FILTERS[tab]}
@@ -159,12 +171,17 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							})}
 						</Callout>
 					)}
+					<LoadError query={meta} />
 					{waitingAllRange ? (
-						<div className="flex min-h-40 items-center justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						meta.isPending && (
+							<>
+								<KpiSkeleton count={tab === "usage" ? 8 : 6} />
+								<Skeleton variant="block" height={300} />
+							</>
+						)
 					) : (
 						<>
+							{tab === "usage" && <LoadError query={budget} />}
 							{tab === "usage" && (
 								<UsageTab
 									params={params}

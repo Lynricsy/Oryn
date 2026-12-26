@@ -18,6 +18,11 @@ import { useParams } from "react-router";
 import type { Entry } from "../api/client";
 import { identityKeys } from "../api/identity-queries";
 import { qk } from "../api/queries";
+import {
+	ChromeBar,
+	ChromeLead,
+	ChromeTail,
+} from "../components/layout/WindowControls";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import {
 	TranscriptContext,
@@ -38,6 +43,7 @@ import {
 } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button, EmptyState, Spinner } from "../components/ui/primitives";
+import { Skeleton } from "../components/ui/QueryState";
 import { AssetUrlContext, type AssetUrls } from "../lib/asset-urls";
 import { parseAttachmentBlock } from "../lib/attachments";
 import { releaseSplash } from "../lib/boot-splash";
@@ -194,6 +200,18 @@ function LiveState({ state }: { state: string }): ReactNode {
 	);
 }
 
+/** 对话还没读到时的占位：让出页头，几段文字。 */
+function TranscriptSkeleton(): ReactNode {
+	return (
+		<div
+			className="mx-auto w-full max-w-[var(--conv-max-w)] flex-1 px-4"
+			style={{ paddingTop: HEADER_VEIL + 16 }}
+		>
+			<Skeleton variant="text" count={8} />
+		</div>
+	);
+}
+
 function Frame({ children }: { children: ReactNode }): ReactNode {
 	const bp = useBreakpoint();
 	const inset = bp !== "compact";
@@ -218,6 +236,7 @@ function Gone(): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<Frame>
+			<ChromeBar />
 			<div className="flex flex-1 items-center justify-center">
 				<EmptyState icon="link" title={t("share.page.gone")}>
 					{t("share.page.goneHint")}
@@ -242,12 +261,16 @@ function ShareHeader({
 	const card = parseTitleCard(title);
 	const text = card.text || t("thread.untitled");
 	return (
-		<header className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4">
+		<header
+			data-window-drag=""
+			className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4"
+		>
 			<div aria-hidden className="veil" style={{ height: HEADER_VEIL }}>
 				<i />
 				<i />
 				<i />
 			</div>
+			<ChromeLead />
 			<BrandMark size={18} />
 			{card.icon && <TitleGlyph icon={card.icon} size={18} />}
 			<h1
@@ -287,6 +310,7 @@ function ShareHeader({
 				<Icon name="fileText" size={13} aria-hidden />
 				{t("share.page.markdown")}
 			</a>
+			<ChromeTail />
 		</header>
 	);
 }
@@ -564,6 +588,7 @@ function ShareView({
 		() => ({
 			threadId: key,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			liveTools: model.liveTools,
 			interruptedTools: model.interruptedTools,
 			subagents: {},
@@ -583,6 +608,7 @@ function ShareView({
 		[
 			key,
 			model.toolResults,
+			model.toolEmbeds,
 			model.liveTools,
 			model.interruptedTools,
 			model.viewAnswers,
@@ -634,9 +660,7 @@ function ShareView({
 									footer={footer}
 								/>
 							) : (
-								<div className="flex flex-1 items-center justify-center text-muted">
-									<Spinner size={18} />
-								</div>
+								<TranscriptSkeleton />
 							)}
 						</div>
 					</TranscriptContext.Provider>
@@ -694,6 +718,7 @@ export function SharePage(): ReactNode {
 	if (q.error && !share)
 		return (
 			<Frame>
+				<ChromeBar />
 				<div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
 					<ActionError step="shareLoad" error={q.error} />
 					<Button size="sm" onClick={() => void q.refetch()}>
@@ -705,9 +730,8 @@ export function SharePage(): ReactNode {
 	if (!share)
 		return (
 			<Frame>
-				<div className="flex flex-1 items-center justify-center text-muted">
-					<Spinner size={18} />
-				</div>
+				<ChromeBar />
+				<TranscriptSkeleton />
 			</Frame>
 		);
 	return <ShareView slug={slug} share={share} />;

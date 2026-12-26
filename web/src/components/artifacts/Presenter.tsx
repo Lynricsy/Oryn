@@ -19,6 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { ChromeStrip } from "../layout/WindowControls";
 import { IconButton } from "../ui/primitives";
 
 /** 页四周留白与底栏高度（像素）。 */
@@ -215,6 +216,7 @@ export function Presenter<P extends PresenterPage>({
 				swipeRef.current = null;
 			}}
 		>
+			<ChromeStrip />
 			<div
 				ref={stageRef}
 				className="relative flex min-h-0 flex-1 items-center justify-center"

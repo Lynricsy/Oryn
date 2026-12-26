@@ -9,8 +9,10 @@
  * M48：「等你处理」之后是「Bot 等你的」（跨 Bot 的确认卡 / 守门人卡 / 待答请求，`useAttention()` 的 `waiting` 去掉 worker——
  * Bot 派出的工作线程本来就在「等你处理」节里，行上带派出它的 Bot 小头像）；页面末尾是「接下来」（定时、研究话题）与
  * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
+ * agent 申请换 orb 配置（`usePendingResizes`）也算等你处理，单独一节，点行进线程批准。
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
+
 import {
 	type CSSProperties,
 	Fragment,
@@ -23,18 +25,21 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
-import { useOwnerQuestions } from "../api/owner-question-queries";
+import {
+	useOwnerQuestions,
+	useOwnerQuestionsQuery,
+} from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
 import { useSpaces } from "../api/space-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
+import { usePendingResizes } from "../components/layout/inbox-counts";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { Markdown } from "../components/markdown/Markdown";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
@@ -47,6 +52,7 @@ import {
 	ThreadStateIcon,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { botCards } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
@@ -73,7 +79,6 @@ import { patchThread } from "../state/actions";
 import { type AppNotification, useNotifications } from "../state/notifications";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 const GROUP_OPTIONS: readonly InboxGroupBy[] = ["state", "project"];
 
@@ -132,8 +137,6 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 export function InboxPage(): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
 	const projects = useProjects();
@@ -144,6 +147,8 @@ export function InboxPage(): ReactNode {
 		[attention.data],
 	);
 	const questions = useOwnerQuestions();
+	const resizes = usePendingResizes();
+	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const { ahead, events } = useMemo(() => {
 		const list = upcoming ?? [];
@@ -183,9 +188,9 @@ export function InboxPage(): ReactNode {
 		};
 		for (const i of items) c[i.state]++;
 		// Bot 卡与 Space 协调者的提问同样是「等你处理」（worker 已在线程里算过）
-		c.you += bots.length + questions.length;
+		c.you += bots.length + questions.length + resizes.length;
 		return c;
-	}, [items, bots.length, questions.length]);
+	}, [items, bots.length, questions.length, resizes.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
@@ -240,11 +245,52 @@ export function InboxPage(): ReactNode {
 	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
 	const botSection = () => (
 		<>
+			{resizeSection()}
 			{questionSection()}
 			{botCardSection()}
 		</>
 	);
-	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按纯文本显示
+	// agent 申请换 orb 配置：换前换后的规格与理由要看全再批，所以在线程的卡片里批准，这里列出并带过去
+	const resizeSection = () =>
+		resizes.length > 0 && (only === null || only === "you") ? (
+			<InboxSection
+				key="_resizes"
+				id="resizes"
+				motion={enter()}
+				head={
+					<>
+						<Icon name="box" size={14} aria-hidden className="shrink-0" />
+						{t("orbResize.inboxSection")}
+					</>
+				}
+				count={resizes.length}
+			>
+				<ul className={PANEL}>
+					{resizes.map(({ resize, thread }) => (
+						<li key={resize.id}>
+							<Link
+								to={`/t/${thread.id}`}
+								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
+							>
+								<span className="text-sm">
+									{t("orbResize.inboxChange", {
+										from: resize.fromType,
+										to: resize.toType,
+									})}
+								</span>
+								<span className="line-clamp-2 text-muted text-xs [overflow-wrap:anywhere]">
+									{resize.reason}
+								</span>
+								<span className="truncate text-faint text-xs">
+									{parseTitleCard(thread.title).text || t("thread.untitled")}
+								</span>
+							</Link>
+						</li>
+					))}
+				</ul>
+			</InboxSection>
+		) : null;
+	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按排版显示，其中的链接单独能点
 	const questionSection = () =>
 		questions.length > 0 && (only === null || only === "you") ? (
 			<InboxSection
@@ -262,17 +308,27 @@ export function InboxPage(): ReactNode {
 				<ul className={PANEL}>
 					{questions.map((q) => (
 						<li key={q.id}>
-							<Link
-								to={`/space/${q.spaceId}`}
-								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
-							>
-								<span className="line-clamp-3 whitespace-pre-wrap break-words text-fg text-sm">
-									{q.question}
-								</span>
-								<span className="truncate text-faint text-xs">
-									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name}
-								</span>
-							</Link>
+							{/* 整行打开 Space：链接铺满整行，问题里的链接浮在它上面 */}
+							<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
+								<div
+									id={`question-${q.id}`}
+									className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
+								>
+									{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
+									<Markdown
+										text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")}
+									/>
+								</div>
+								<Link
+									to={`/space/${q.spaceId}`}
+									aria-labelledby={`question-${q.id} question-space-${q.id}`}
+									id={`question-space-${q.id}`}
+									className="truncate text-faint text-xs after:absolute after:inset-0"
+								>
+									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name ??
+										t("space.questions.section")}
+								</Link>
+							</div>
 						</li>
 					))}
 				</ul>
@@ -331,72 +387,97 @@ export function InboxPage(): ReactNode {
 		</>
 	);
 	const stateGroups = groupBy === "state" ? groupByState(shown) : [];
-	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="tray" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 truncate font-semibold text-sm">
-					{t("inbox.title")}
-				</h1>
-				<span className="min-w-0 flex-1" />
-				{/* biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集 */}
-				<div
-					role="group"
-					aria-label={t("inbox.groupBy")}
-					className="flex shrink-0 items-center gap-0.5 rounded-full bg-inset p-0.5"
+	const groupLabel = (o: InboxGroupBy) =>
+		t(o === "state" ? "inbox.byState" : "inbox.byProject");
+	const groupControl = (
+		// biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集
+		<div
+			role="group"
+			aria-label={t("inbox.groupBy")}
+			className="flex shrink-0 items-center gap-0.5 rounded-full bg-inset p-0.5"
+		>
+			{GROUP_OPTIONS.map((o) => (
+				<button
+					key={o}
+					type="button"
+					data-group-by={o}
+					aria-pressed={groupBy === o}
+					onClick={() => pick(o)}
+					className={`${tabClass(groupBy === o)} h-6 ${groupBy === o ? "bg-panel shadow-xs" : ""}`}
 				>
-					{GROUP_OPTIONS.map((o) => (
-						<button
-							key={o}
-							type="button"
-							data-group-by={o}
-							aria-pressed={groupBy === o}
-							onClick={() => pick(o)}
-							className={`${tabClass(groupBy === o)} h-6 ${groupBy === o ? "bg-panel shadow-xs" : ""}`}
-						>
-							{t(o === "state" ? "inbox.byState" : "inbox.byProject")}
-						</button>
-					))}
-				</div>
-				<WindowControls side="right" className="-mr-1" />
-			</header>
-			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
-				{live.length === 0 && bots.length === 0 && questions.length === 0 ? (
+					{groupLabel(o)}
+				</button>
+			))}
+		</div>
+	);
+	return (
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			<PageHeader
+				icon="tray"
+				title={t("inbox.title")}
+				actions={groupControl}
+				nav={{
+					id: "page:inbox",
+					menu: [
+						GROUP_OPTIONS.map((o) => ({
+							key: o,
+							label: groupLabel(o),
+							checked: groupBy === o,
+							onSelect: () => pick(o),
+						})),
+					],
+				}}
+			/>
+			<div className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}>
+				<PageTop>{groupControl}</PageTop>
+				{(attention.error || questionList.error) && (
+					<div className={`${PAGE_LIST} mb-6 flex flex-col gap-2`}>
+						<LoadError query={attention} />
+						<LoadError query={questionList} />
+					</div>
+				)}
+				{live.length === 0 &&
+				bots.length === 0 &&
+				questions.length === 0 &&
+				resizes.length === 0 ? (
 					<>
-						<div
-							data-testid="inbox-empty"
-							className={(upcoming?.length ?? 0) > 0 ? "pt-[6vh]" : "pt-[12vh]"}
-						>
-							<EmptyState icon="tray" title={t("inbox.empty")}>
-								{t("inbox.emptyHint")}
-							</EmptyState>
-						</div>
+						{/* 两份清单都读到了才能说「空」 */}
+						{attention.data && questionList.data ? (
+							<div
+								data-testid="inbox-empty"
+								className={
+									(upcoming?.length ?? 0) > 0 ? "pt-[6vh]" : "pt-[12vh]"
+								}
+							>
+								<EmptyState icon="tray" title={t("inbox.empty")}>
+									{t("inbox.emptyHint")}
+								</EmptyState>
+							</div>
+						) : (
+							(attention.isPending || questionList.isPending) && (
+								<div className={PAGE_LIST}>
+									<Skeleton count={3} />
+								</div>
+							)
+						)}
 						{(upcoming?.length ?? 0) > 0 && (
-							<div className="mx-auto mt-10 flex max-w-3xl flex-col gap-6 pb-10">
+							<div className={`${PAGE_LIST} mt-10 flex flex-col gap-6 pb-10`}>
 								{upcomingSections()}
 							</div>
 						)}
 					</>
 				) : (
-					<div className="mx-auto flex max-w-3xl flex-col gap-6 pb-10">
+					<div className={`${PAGE_LIST} flex flex-col gap-6 pb-10`}>
 						<InboxSummary
 							counts={counts}
 							only={only}
 							onFilter={setFilter}
 							motion={intro ? { className: "inbox-intro" } : { className: "" }}
 							intro={intro}
+							complete={!!attention.data && !!questionList.data}
 						/>
 						{groupBy === "state" ? (
 							<>
@@ -535,6 +616,7 @@ function InboxSummary({
 	onFilter,
 	motion,
 	intro,
+	complete,
 }: {
 	counts: Record<InboxState, number>;
 	only: InboxState | null;
@@ -542,6 +624,8 @@ function InboxSummary({
 	motion: Motion;
 	/** 首次进入：数字不弹（之后换值时轻弹一下，交代「少了一项」） */
 	intro: boolean;
+	/** 等你处理的几份清单都读到了；没有时不说「都处理完了」 */
+	complete: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const pending = counts.you + counts.ready + counts.stopped;
@@ -569,9 +653,11 @@ function InboxSummary({
 					</span>
 				</p>
 			) : (
-				<p className="font-semibold text-2xl tracking-tight">
-					{t("inbox.allClear")}
-				</p>
+				complete && (
+					<p className="font-semibold text-2xl tracking-tight">
+						{t("inbox.allClear")}
+					</p>
+				)
 			)}
 			{/* biome-ignore lint/a11y/useSemanticElements: 筛选胶囊（aria-pressed），不是表单字段集 */}
 			<div
@@ -824,7 +910,6 @@ function InboxRow({
 						{thread.unread && (
 							<IconButton
 								icon="check"
-								size={14}
 								box="xs"
 								label={t("inbox.markRead")}
 								onClick={() => void patchThread(thread.id, { unread: false })}
@@ -832,7 +917,6 @@ function InboxRow({
 						)}
 						<IconButton
 							icon="archive"
-							size={14}
 							box="xs"
 							label={t("thread.archive")}
 							onClick={() => onArchive(thread)}

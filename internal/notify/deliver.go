@@ -38,6 +38,8 @@ type Message struct {
 	CreatedAt int64
 	// Resolved 表示 input 的请求已作答 / 取消：推送不再带操作按钮。
 	Resolved bool
+	// Question 表示这是 Space 提问卡的通知：没有按钮，解决后同样撤回。
+	Question bool
 	// Withdraw 表示这是撤回消息（推送订阅专用，见 withdrawPayload）：只撤掉设备上仍显示的该条通知。
 	Withdraw bool
 	// Avatar 是通知发送者的头像元数据（推送与移动客户端 MessagingStyle / 通信通知使用）。
@@ -287,6 +289,10 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "expired", "") })
 	}
 	m := s.message(ctx, n, d)
+	if m.Question && m.Resolved {
+		// 还没发出（渠道暂时失败、等着重试）就已经答完或撤回：不再打扰
+		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "resolved", "") })
+	}
 	var sender Sender
 	switch {
 	case d.ChannelID != nil:
@@ -352,7 +358,7 @@ func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, e
 }
 
 func (s *Service) message(ctx context.Context, n db.Notification, d db.NotificationDelivery) Message {
-	m := Message{NotificationID: n.ID, DeliveryID: d.ID, Kind: n.Kind, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt, Resolved: n.ResolvedAt != nil}
+	m := Message{NotificationID: n.ID, DeliveryID: d.ID, Kind: n.Kind, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt, Resolved: n.ResolvedAt != nil, Question: questionIDs(n) != nil}
 	avatars := s.newAvatarResolver()
 	if n.ThreadID != nil {
 		m.ThreadID = *n.ThreadID

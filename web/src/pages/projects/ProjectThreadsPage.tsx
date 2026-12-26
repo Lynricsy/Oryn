@@ -8,16 +8,16 @@ import { useSearchParams } from "react-router";
 import type { Project } from "../../api/client";
 import { useNow } from "../../components/layout/pane-parts";
 import { Card } from "../../components/ui/data";
+import { Icon } from "../../components/ui/icons";
 import {
 	Button,
 	EmptyState,
-	ErrorText,
-	Spinner,
 	TextInput,
 	tabClass,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useDebounced } from "../../lib/use-debounced";
-import { NewThreadButton } from "./home/HeaderActions";
+import { NewThreadButton, useNewThreadTool } from "./home/HeaderActions";
 import { ProjectThreadRow } from "./home/ProjectThreadRow";
 import { ProjectGate, ProjectShell } from "./ProjectShell";
 import {
@@ -81,13 +81,17 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 		);
 
 	const now = useNow();
-	const { threads, archivedPending, archivedError } = useProjectThreads(
-		project.id,
-	);
+	const { threads, archivedQueries } = useProjectThreads(project.id);
 	const shown = threads
 		.filter(STATUS_FILTERS[status])
 		.filter((th) => matchesQuery(th, urlQ));
-	const loadingArchived = archivedPending && status !== "active";
+	const newThread = useNewThreadTool(project);
+	// 归档的还没读到（或没读成）时不说「没有」；「活跃」只看实时索引，有线程就能断定筛不筛得到
+	const unknown =
+		archivedQueries.some((q) => q.data === undefined) &&
+		(status !== "active" || threads.length === 0);
+	const loadingArchived =
+		unknown && archivedQueries.some((q) => q.data === undefined && !q.error);
 
 	return (
 		<ProjectShell
@@ -95,12 +99,19 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 			wide
 			crumbs={[{ label: t("projectThreads.title") }]}
 			actions={<NewThreadButton project={project} />}
+			tools={newThread}
 		>
 			<div data-testid="project-threads" className="flex flex-col gap-3">
 				<div className="flex flex-wrap items-center gap-2">
-					<div className="min-w-0 flex-1 basis-48">
+					<div className="relative min-w-0 flex-1 basis-48">
+						<Icon
+							name="search"
+							size={14}
+							className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+						/>
 						<TextInput
 							type="search"
+							className="pl-8"
 							aria-label={t("projectThreads.search")}
 							placeholder={t("projectThreads.search")}
 							value={text}
@@ -126,7 +137,10 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 						))}
 					</div>
 				</div>
-				<ErrorText error={archivedError} />
+				{archivedQueries.map((q, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 固定的两个查询，顺序不变
+					<LoadError key={i} query={q} />
+				))}
 				{shown.length > 0 ? (
 					<Card>
 						<ul className="-mx-2 p-2">
@@ -140,7 +154,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 							))}
 						</ul>
 					</Card>
-				) : loadingArchived ? null : threads.length === 0 ? (
+				) : unknown ? null : threads.length === 0 ? (
 					<EmptyState icon="chats" title={t("projectHome.noThreads")} />
 				) : (
 					<EmptyState icon="search" title={t("projectThreads.noMatch")}>
@@ -152,11 +166,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 						</Button>
 					</EmptyState>
 				)}
-				{loadingArchived && (
-					<div className="flex justify-center p-3 text-muted">
-						<Spinner size={16} />
-					</div>
-				)}
+				{loadingArchived && <Skeleton count={shown.length > 0 ? 1 : 4} />}
 			</div>
 		</ProjectShell>
 	);

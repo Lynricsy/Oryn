@@ -6,28 +6,34 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { api, type Project, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import {
-	ChromeLead,
-	WindowControls,
-} from "../../components/layout/WindowControls";
+	PageHeader,
+	PageTop,
+	useNativePage,
+} from "../../components/layout/PageHeader";
+import {
+	PAGE_LIST,
+	PAGE_PAD,
+	PAGE_WIDE,
+} from "../../components/layout/page-width";
 import { useAsync } from "../../components/settings/useAsync";
+import {
+	badgeSeg,
+	type HeaderTool,
+} from "../../components/thread/CompactHeader";
 import { Callout, ProjectBadge, Sheet } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
 	Button,
 	ErrorText,
-	IconButton,
-	Spinner,
+	type MenuItem,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { useNerdMask } from "../../lib/nerd-mask";
 import { useBreakpoint } from "../../lib/viewport";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-} from "../../state/ui";
 import { useProject } from "./useProject";
 
 /** 面包屑的一段；`to` 缺省时是纯文字（最后一段总是页面标题 h1）。 */
@@ -159,6 +165,8 @@ export function ProjectShell({
 	project,
 	crumbs = [],
 	actions,
+	tools,
+	menu = [],
 	wide = false,
 	fill = false,
 	children,
@@ -166,41 +174,67 @@ export function ProjectShell({
 	project?: Project;
 	crumbs?: readonly Crumb[];
 	actions?: ReactNode;
+	/** iOS 悬浮页头里与 `actions` 对应的图标钮与标题菜单（见 `PageHeader`） */
+	tools?: HeaderTool[];
+	menu?: MenuItem[];
 	wide?: boolean;
 	/** 正文占满可视高度、不整页滚动：页面自己安排各栏的内部滚动（提交子页的左右分栏）；子元素用 flex-1 min-h-0 撑开 */
 	fill?: boolean;
 	children: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
-	const chromeLeft = usePageChromeLeft();
+	const mask = useNerdMask(project?.icon, useNativePage());
+	// 悬浮页头放不下面包屑：左钮回到上一级，各级都列在标题菜单里
+	const parents = [
+		{ label: t("projects.title"), to: "/projects" },
+		...(project && crumbs.length > 0
+			? [{ label: project.name, to: `/projects/${project.id}` }]
+			: []),
+		...crumbs
+			.slice(0, -1)
+			.flatMap(({ label, to }) => (to === undefined ? [] : [{ label, to }])),
+	];
+	const root = !project && crumbs.length === 0;
+	const last = crumbs.at(-1)?.label;
+	const up: MenuItem[] = parents.toReversed().map(({ label, to }, i) => ({
+		key: `up-${i}`,
+		icon: "folder",
+		label,
+		onSelect: () => navigate(to),
+	}));
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Breadcrumb project={project} crumbs={crumbs} />
-				<span className="min-w-0 flex-1" />
-				{actions}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			<PageHeader
+				icon="folder"
+				title={last ?? project?.name ?? t("projects.title")}
+				heading={<Breadcrumb project={project} crumbs={crumbs} />}
+				actions={actions}
+				flow={fill}
+				nav={{
+					id: `project:${project?.id ?? "all"}:${crumbs.length}`,
+					...(project && {
+						glyph: (
+							<ProjectBadge name={project.name} icon={project.icon} size={16} />
+						),
+						nativeIcon: (dark) => badgeSeg(project, mask, dark).icon,
+					}),
+					back: root ? undefined : parents.at(-1)?.to,
+					meta: project && last ? [{ text: project.name }] : [],
+					tools,
+					menu: root && menu.length > 0 ? [menu] : [menu, up],
+				}}
+			/>
 			<div
-				className={`min-h-0 flex-1 p-3 pb-safe sm:p-5 ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
+				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
 			>
+				{!fill && <PageTop />}
 				<div
-					className={`mx-auto flex flex-col gap-3 ${wide ? "max-w-5xl" : "max-w-3xl"} ${fill ? "h-full" : ""}`}
+					className={`${wide ? PAGE_WIDE : PAGE_LIST} flex flex-col gap-3 ${fill ? "h-full" : ""}`}
 				>
 					{project?.archivedAt ? <ArchivedNotice project={project} /> : null}
 					{children}
@@ -222,9 +256,14 @@ export function ProjectGate({
 	if (found.status === "loading")
 		return (
 			<ProjectShell>
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
+				<Skeleton variant="block" height={96} />
+				<Skeleton count={4} />
+			</ProjectShell>
+		);
+	if (found.status === "failed")
+		return (
+			<ProjectShell>
+				<LoadError query={found.query} />
 			</ProjectShell>
 		);
 	if (found.status === "missing")
@@ -234,7 +273,6 @@ export function ProjectGate({
 					data-testid="project-not-found"
 					className="flex flex-col items-center gap-2 p-8 text-center"
 				>
-					<ErrorText error={found.error} />
 					<p className="text-muted text-sm">{t("projectsPage.notFound")}</p>
 					<Link to="/projects" className="text-accent-ink text-sm underline">
 						{t("projects.title")}

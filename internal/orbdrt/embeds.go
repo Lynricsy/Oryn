@@ -1,6 +1,6 @@
 package orbdrt
 
-// M51 快照（docs/plan-m51.md 契约 2）：tailer 复制助手消息时，把其正文里 `![…](本地媒体路径)` 指向的文件按内容哈希存进
+// M51 快照（docs/plan-m51.md 契约 2）：tailer 复制助手消息与录屏结果时，把正文里 `![…](本地媒体路径)` 指向的文件、录好的录像按内容哈希存进
 // <ompAgentDir>/blobs/<sha256>（blobFetch 从这里发），并在 entries.append 里以 embeds 上报。控制面以第一次上报为准，
 // 之后文件被改写、删除或 orb 被释放，转录里的图片、视频、音频仍按当时的样子显示，分享页也能取到。
 // 快照是尽力而为：解析不了、不是普通文件、超限、越界、读写失败的目标只记 debug 日志并跳过，绝不阻塞行的复制。
@@ -31,7 +31,7 @@ type embedKey struct {
 	ino   uint64
 }
 
-// lineTargets 是本批第 line 行（助手消息）正文里的图片目标（已去重，未按媒体过滤）。
+// lineTargets 是本批第 line 行（助手消息或录屏结果）里要做快照的目标（未按媒体过滤）。
 type lineTargets struct {
 	line    int
 	targets []string
@@ -45,10 +45,10 @@ var (
 	errEmbedNoWorkdir = errors.New("thread working directory unknown or not served")
 )
 
-// collectEmbeds 是 readBatch 的逐行回调：只做纯解析（不碰文件系统），把助手消息里的图片目标记到 cands。
+// collectEmbeds 是 readBatch 的逐行回调：只做纯解析（不碰文件系统），把要做快照的目标记到 cands。
 func collectEmbeds(cands *[]lineTargets) func(int, []byte) {
 	return func(i int, raw []byte) {
-		if ts := embedref.MessageTargets(raw); len(ts) > 0 {
+		if ts := embedref.SnapshotTargets(raw); len(ts) > 0 {
 			*cands = append(*cands, lineTargets{line: i, targets: ts})
 		}
 	}

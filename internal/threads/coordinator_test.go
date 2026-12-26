@@ -162,7 +162,7 @@ type fakeCoord struct {
 	uriRes ThreadURIResult
 }
 
-func (*fakeCoord) MayResume(context.Context, string, string) bool { return true }
+func (*fakeCoord) MayResume(context.Context, string, string, string) bool { return true }
 
 type uiAnswer struct {
 	threadID, id string
@@ -628,9 +628,8 @@ func TestDeliverSteerAndArchived(t *testing.T) {
 	th := f.thread(f.orb("ready"), StateIdle)
 	a := fakeAgent(16)
 	attach(th, a, apigen.AgentStatusReady)
-	th.mu.Lock()
-	th.state = StateWorking
-	th.mu.Unlock()
+	f.frame(th, `{"type":"agent_start"}`)
+	runTool(f, th)
 	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "now", Steer: true}, nil)
 	require.NoError(t, err)
 	var m map[string]any

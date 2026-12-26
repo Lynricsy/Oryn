@@ -351,6 +351,54 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 	});
 });
 
+describe("设置 → 自动化：读取失败", () => {
+	it("三项读取都回 503：不显示「还没有」，给重试；服务器恢复后点重试显示内容", async () => {
+		const failing = [
+			"/api/v1/schedules",
+			"/api/v1/automation/jobs",
+			"/api/v1/automation/actions",
+		];
+		let down = true;
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+			down && failing.includes(new URL(req.url).pathname)
+				? Response.json(
+						{ error: { code: "unavailable", message: "boom" } },
+						{ status: 503 },
+					)
+				: handle(req),
+		);
+		mount(<AutomationsSettings />);
+		const sections = [
+			["automation-project-schedules", "[data-schedule]"],
+			["automation-jobs", "[data-job]"],
+			["automation-actions", "[data-action]"],
+		] as const;
+		for (const [id] of sections)
+			expect(
+				await within(screen.getByTestId(id)).findByRole("button", {
+					name: "重试",
+				}),
+			).toBeVisible();
+		expect(screen.queryByText(/还没有/)).toBeNull();
+		// 线程内定时来自同一次读取，没读到就不出现
+		expect(screen.queryByTestId("automation-thread-schedules")).toBeNull();
+
+		down = false;
+		for (const [id, row] of sections) {
+			const section = screen.getByTestId(id);
+			fireEvent.click(within(section).getByRole("button", { name: "重试" }));
+			await waitFor(() =>
+				expect(section.querySelectorAll(row).length).toBeGreaterThan(0),
+			);
+			expect(
+				within(section).queryByRole("button", { name: "重试" }),
+			).toBeNull();
+		}
+		expect(screen.getByTestId("automation-thread-schedules")).toBeVisible();
+	});
+});
+
 describe("项目设置里的定时任务", () => {
 	const oryn = projects[0];
 
@@ -404,7 +452,7 @@ describe("项目设置里的定时任务", () => {
 			within(row).getByRole("button", { name: "「lint」的操作" }),
 		);
 		fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
-		expect((await answerConfirm(true)).title).toBe("删除这个定时？");
+		expect((await answerConfirm(true)).title).toBe("删除定时「lint」？");
 		await waitFor(() => expect(rowNames(box)).toHaveLength(2));
 	});
 });

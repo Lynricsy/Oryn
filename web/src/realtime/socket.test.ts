@@ -10,6 +10,7 @@ import { sideAskBusy } from "../state/side-ask";
 import {
 	connectionStore,
 	getThreadStore,
+	indexStore,
 	peekThreadStore,
 	resetThreadStores,
 } from "../state/stores";
@@ -824,6 +825,25 @@ describe("RealtimeClient", () => {
 		expect(ws.cmds("abort")[0]?.frame).toEqual({ type: "abort" });
 	});
 
+	it("带密钥的回答（作为消息发出）断线即失败，重连后不自动补发；用同一个键重试", async () => {
+		let ws = await connected(client);
+		const sent = client.answerByMessage(TID, "→ @s:k", "key-0001");
+		const failed = Promise.allSettled([sent]);
+		ws.close();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(await failed).toMatchObject([
+			{ status: "rejected", reason: { code: "disconnected" } },
+		]);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		ws = FakeWS.instances[1] as FakeWS;
+		ws.accept();
+		expect(ws.cmds("steer")).toHaveLength(0);
+		void client.answerByMessage(TID, "→ @s:k", "key-0001").catch(() => {});
+		expect(ws.cmds("steer")).toMatchObject([
+			{ key: "key-0001", frame: { type: "steer", message: "→ @s:k" } },
+		]);
+	});
+
 	it("命令的应答到达时，同一批里先到的回合变化已经落地", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
@@ -1335,6 +1355,28 @@ describe("RealtimeClient", () => {
 		const key = connectionStore.getState().errors[0]?.key as number;
 		client.dismissError(key);
 		expect(connectionStore.getState().errors).toEqual([]);
+	});
+
+	it("订阅不存在的线程：记下它不存在、不弹错误；索引里有的线程照常报错", async () => {
+		const ws = await connected(client);
+		const gone = (threadId: string) =>
+			ws.recv({
+				type: "error",
+				code: "not_found",
+				message: "thread not found",
+				threadId,
+			});
+		gone("T-deleted");
+		expect(indexStore.getState().gone.has("T-deleted")).toBe(true);
+		expect(connectionStore.getState().errors).toEqual([]);
+		indexStore.setState({ threads: { [TID]: {} as Thread } });
+		gone(TID);
+		expect(indexStore.getState().gone.has(TID)).toBe(false);
+		// 开着的时候在别处被删除
+		ws.recv({ type: "index.patch", upsert: [], remove: [TID], rev: 2 });
+		expect(indexStore.getState().threads[TID]).toBeUndefined();
+		expect(indexStore.getState().gone.has(TID)).toBe(true);
+		expect(connectionStore.getState().errors).toHaveLength(1);
 	});
 
 	it("sub_failed：不弹错误，按退避重订阅并以本地游标续传；补发追平后清零，退订后不再重试", async () => {

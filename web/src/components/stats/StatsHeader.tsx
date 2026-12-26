@@ -3,19 +3,15 @@
  * （expanded 为分段按钮，其余为菜单；每项带 `data-range`）、已选筛选的胶囊（各带清除）、预算入口与导出菜单
  * （`data-testid="stats-export"`，三项都是带 `download` 的同源链接）。
  */
+
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink } from "react-router";
+import { NavLink, useNavigate } from "react-router";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { useBreakpoint } from "../../lib/viewport";
 import { useIndex } from "../../state/stores";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-} from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { PageHeader } from "../layout/PageHeader";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
 import {
@@ -54,11 +50,51 @@ export function StatsTitleBar({
 	params: StatsParams;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
+	const navigate = useNavigate();
+	return (
+		<PageHeader
+			icon="chart"
+			title={t("stats.title")}
+			heading={
+				<>
+					<Icon name="chart" size={16} className="shrink-0 text-faint" />
+					<h1 className="shrink-0 font-semibold text-sm">{t("stats.title")}</h1>
+					<span aria-hidden className="text-ghost text-sm">
+						/
+					</span>
+					<StatsTabs tab={tab} params={params} />
+				</>
+			}
+			nav={{
+				id: "page:stats",
+				menu: [
+					STATS_TABS.map((k) => ({
+						key: k,
+						label: t(`stats.tabs.${k}`),
+						checked: k === tab,
+						onSelect: () => navigate(statsTabPath(k, params)),
+					})),
+				],
+			}}
+		/>
+	);
+}
+
+function statsTabPath(tab: StatsTab, params: StatsParams): string {
 	const search = statsSearch(params);
-	const tabs = (
+	return `/stats/${tab}${search ? `?${search}` : ""}`;
+}
+
+/** 统计三页的切换：在页头里；iOS 悬浮页头放不下，留在页面最上面（`PageTop`）。 */
+export function StatsTabs({
+	tab,
+	params,
+}: {
+	tab: StatsTab;
+	params: StatsParams;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
 		<nav
 			aria-label={t("stats.title")}
 			className="flex min-w-0 items-center gap-0.5"
@@ -66,37 +102,13 @@ export function StatsTitleBar({
 			{STATS_TABS.map((k) => (
 				<NavLink
 					key={k}
-					to={`/stats/${k}${search ? `?${search}` : ""}`}
+					to={statsTabPath(k, params)}
 					className={`${tabClass(k === tab)} ${k === tab ? "bg-hover" : ""}`}
 				>
 					{t(`stats.tabs.${k}`)}
 				</NavLink>
 			))}
 		</nav>
-	);
-	return (
-		<header
-			data-window-drag=""
-			className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-		>
-			<ChromeLead show={chromeLeft} />
-			{sidebarToggle && (
-				<IconButton
-					icon={bp === "expanded" ? "sidebar" : "menu"}
-					label={t("nav.sidebar")}
-					data-sidebar-toggle=""
-					onClick={() => uiStore.getState().toggleSidebar()}
-				/>
-			)}
-			<Icon name="chart" size={16} className="shrink-0 text-faint" />
-			<h1 className="shrink-0 font-semibold text-sm">{t("stats.title")}</h1>
-			<span aria-hidden className="text-ghost text-sm">
-				/
-			</span>
-			{tabs}
-			<span className="min-w-0 flex-1" />
-			<WindowControls side="right" className="-mr-1" />
-		</header>
 	);
 }
 
@@ -274,7 +286,6 @@ function FilterChips({
 						<IconButton
 							icon="close"
 							box="xs"
-							size={12}
 							label={t("stats.filter.clear", { name })}
 							onClick={() => onChange({ [k]: undefined })}
 						/>

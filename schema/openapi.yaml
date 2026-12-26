@@ -121,6 +121,20 @@ paths:
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- auth
+  /api/v1/auth/state:
+    get:
+      tags: [auth]
+      operationId: getAuthState
+      summary: 登录页与初始化页要知道的状态
+      description: 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+      security: [{}]
+      responses:
+        '200':
+          description: 状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthState' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/setup/begin:
     post:
       tags: [auth]
@@ -2573,6 +2587,93 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}/apply:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+    get:
+      tags: [threads]
+      operationId: previewThreadConfigCopyApply
+      summary: 把一份留底应用到全局或项目之前的差异
+      description: |
+        逐处列出 orb 里的改动与目标里现在的内容（都已打码）。以当时下发的版本为共同祖先：目标里没人动过的地方直接可用，
+        两边都改过的标 `conflict`，由主人选一份。`config.yml` 按键比较；项目的 `AGENTS.md` 与全局并存，只追加 orb 里新增的内容。
+      parameters:
+        - name: target
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/ConfigApplyTarget' }
+      responses:
+        '200':
+          description: 差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplyPreview' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: applyThreadConfigCopy
+      summary: 把一份留底里选中的改动写进全局或项目配置
+      description: |
+        只写 `accept` 列出的几处，其余保持目标现在的内容。预览之后目标又变过 → 409 `config_changed`，什么都不写，客户端重新预览。
+        含密钥或疑似密钥的改动不能带过去 → 409 `config_has_secret`。写入后与在设置里保存一样下发。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigApplyRequest' }
+      responses:
+        '200':
+          description: 已写入；`id` 用来撤回
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplied' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+      - name: applyId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [threads]
+      operationId: previewUndoThreadConfigCopyApply
+      summary: 撤回会改哪些地方
+      description: |
+        以应用后的内容为共同祖先，逐处列出现在的内容与应用前的内容；应用之后又改过的地方标 `conflict`。
+        `extras` 是会一起删掉的、应用时带进去的文件；其中又改过的留着，列在 `skipped`（`changed`）。
+      responses:
+        '200':
+          description: 差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplyPreview' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: undoThreadConfigCopyApplyPartly
+      summary: 只撤回选中的几处
+      description: 只恢复 `accept` 列出的几处，其余保持现在的内容，之后撤回记录即删除。预览之后又变过 → 409 `config_changed`，什么都不改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigUndoRequest' }
+      responses:
+        '204': { description: 已撤回选中的几处 }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [threads]
+      operationId: undoThreadConfigCopyApply
+      summary: 整个撤回一次应用
+      description: |
+        把写过的文件恢复成应用前的内容，应用时新建的文件删掉，撤回记录随之删除。之后又有人改过其中任何一个 → 409
+        `config_changed_since`，什么都不改；客户端取差异让主人选。
+      responses:
+        '204': { description: 已撤回 }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/export:
     parameters:
@@ -5758,6 +5859,36 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/find:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [search]
+      operationId: findInThread
+      summary: 在一个线程的对话里逐字查找
+      description: |
+        对话页查找条的数据源：返回当前活动分支上正文含有 `q` 的全部 user / assistant 消息，按 `seq` 升序，不分页。
+        与 `searchMessages` 不同，`q` 整段按字面匹配（空白折叠为单个空格，忽略大小写与变音符，忽略正文里的 `*` 与反引号），
+        不切词，也不做 fork 去重。口径见 docs/protocol.md「在对话中查找」。
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 要找的文字，1–200 个字符
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: 命中的消息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadFindResults' }
+        '503':
+          description: '`search_timeout`：查找超过服务端期限被中断（带 `Retry-After`），稍后重试'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   # ---------------------------------------------------------------- stats（M10）
   # 窗口参数 from / to 缺省 = 近 7 天；from ≥ to → 400 `invalid_request`；tz 不可加载 → 400 `invalid_timezone`；
   # 时间桶超过 1000 个 → 400 `range_too_large`。口径见 docs/protocol.md「M10：统计分析」。
@@ -8333,6 +8464,41 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BotRecap' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/model:
+    parameters:
+      - { $ref: '#/components/parameters/BotIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getBotModel
+      summary: Bot 单独选的模型（主人专用）
+      description: |
+        `model` 省略 = 跟随通用设置（`AssistantSettings.model`）。`unavailable` 为真表示选的模型现在不在模型目录里：Bot 的主线
+        改用通用设置的模型，恢复后自动换回来。对 Bot 的 `oryn` 工具 deny。
+      responses:
+        '200':
+          description: 单独选的模型
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotModel' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putBotModel
+      summary: 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+      description: |
+        只影响这个 Bot：主线随即换用新模型（正在跑的回合从下一次调用模型起换），之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotModelInput' }
+      responses:
+        '200':
+          description: 写入后的模型
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotModel' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/advisor:
     parameters:
@@ -14101,6 +14267,19 @@ components:
       x-enum-varnames: [Docker, Dispatch, Process, Firecracker, ProviderDriverRunner]
 
     # ============================================================ 认证
+    AuthState:
+      type: object
+      required: [initialized, session]
+      properties:
+        initialized: { type: boolean, description: 已经有所有者 }
+        session:
+          type: string
+          enum: [none, web, recovery]
+          x-enum-varnames: [AuthStateSessionNone, AuthStateSessionWeb, AuthStateSessionRecovery]
+          description: 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+        setupCommand:
+          type: string
+          description: 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
     AuthSetupBeginRequest:
       type: object
       properties:
@@ -14110,6 +14289,9 @@ components:
         name:
           type: string
           description: Passkey 显示名
+        language:
+          allOf: [{ $ref: '#/components/schemas/LanguageCode' }]
+          description: 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
     WebAuthnCeremony:
       type: object
       required: [ceremonyId, options]
@@ -14258,6 +14440,9 @@ components:
         token:
           type: string
           description: '`ost_…` 初始化令牌；恢复流程中省略'
+        language:
+          allOf: [{ $ref: '#/components/schemas/LanguageCode' }]
+          description: 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
     TotpEnrollment:
       type: object
       required: [enrollmentId, secret, otpauthUri]
@@ -17977,7 +18162,7 @@ components:
         hindsightUrl: { type: string, description: Hindsight API 根地址；省略 = 未配置 }
         keysGenerated: { type: boolean, description: 是否已生成过 .env（Hindsight API key 与中转令牌） }
         keysGeneratedAt: { type: integer, format: int64, description: 最近一次生成 .env 的时间（Unix 秒） }
-        outputLanguage: { type: string, description: 记忆的输出语言（固定为简体中文，只读） }
+        outputLanguage: { type: string, description: 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 }
     MemorySettingsUpdate:
       type: object
       required: [enabled]
@@ -21043,6 +21228,28 @@ components:
         model:
           type: string
           description: 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择）
+    BotModel:
+      type: object
+      required: [unavailable]
+      properties:
+        model:
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置
+        unavailable:
+          type: boolean
+          description: 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false
+        general:
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略
+    BotModelInput:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: object
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 单独选的模型；null = 跟随通用设置
     BotAdvisorInput:
       type: object
       required: [on]
@@ -22047,7 +22254,7 @@ components:
             `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
             以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
             `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-            Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+            带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
             `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
             否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
         title: { type: string }
@@ -22579,6 +22786,25 @@ components:
         indexing:
           type: boolean
           description: 历史消息仍在后台建索引，结果可能不全
+    ThreadFindResults:
+      type: object
+      required: [hits, indexing]
+      properties:
+        hits:
+          type: array
+          items: { $ref: '#/components/schemas/ThreadFindHit' }
+        indexing:
+          type: boolean
+          description: 历史消息仍在后台建索引，结果可能不全
+    ThreadFindHit:
+      type: object
+      required: [entryId, seq]
+      properties:
+        entryId: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: 条目在线程内的序号（定位用）
     SearchHit:
       type: object
       required: [threadId, threadTitle, threadKind, archived, entryId, seq, role, ts, snippet, highlights, copies]
@@ -22683,12 +22909,12 @@ components:
           $ref: '#/components/schemas/OmpFrame'
         embeds:
           type: array
-          description: 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+          description: 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略
           items: { $ref: '#/components/schemas/EntryEmbed' }
     EntryEmbed:
       type: object
       description: |
-        助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+        助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
         Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
       required: [target, sha256, size, mime]
       properties:
@@ -24010,7 +24236,7 @@ components:
           minimum: 1
     Space:
       type: object
-      required: [id, name, goal, threadId, createdAt, updatedAt]
+      required: [id, name, goal, notifyLevel, threadId, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
@@ -24022,6 +24248,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/ProjectId'
           description: 新线程的默认项目；省略 = 无项目
+        notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
         threadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
@@ -24029,6 +24256,13 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+    SpaceNotifyLevel:
+      type: string
+      enum: [all, important, off]
+      x-enum-varnames: [SpaceNotifyAll, SpaceNotifyImportant, SpaceNotifyOff]
+      description: |
+        协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+        主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
     SpaceCreate:
       type: object
       required: [name]
@@ -24053,6 +24287,7 @@ components:
         projectId:
           type: string
           description: '`prj_…`；空串 = 改为无项目'
+        notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
         archived: { type: boolean }
     SpaceList:
       type: object
@@ -26324,6 +26559,10 @@ components:
         url:
           type: string
           description: 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`）
+        questionIds:
+          type: array
+          items: { type: string }
+          description: 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         readAt: { $ref: '#/components/schemas/TimestampMs' }
         resolvedAt:
@@ -26422,6 +26661,9 @@ components:
         question:
           type: string
           description: 完整问题（保留多行；confirm 附上说明）
+        markdown:
+          type: boolean
+          description: 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
         options:
           type: array
           minItems: 2
@@ -28426,7 +28668,7 @@ components:
         `ctl` 方法（括号内为方向与形态）：
         `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
         `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
         `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
         `terminal.gap`（orbd→orynd 通知，M3）；
         `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -28487,6 +28729,7 @@ components:
         - resume.run
         - agent.start
         - agent.stop
+        - entries.flush
         - blob.fetch
         - spotlight.read
         - fs.copyTree
@@ -28557,6 +28800,7 @@ components:
         - MethodResumeRun
         - MethodAgentStart
         - MethodAgentStop
+        - MethodEntriesFlush
         - MethodBlobFetch
         - MethodSpotlightRead
         - MethodFsCopyTree
@@ -28706,13 +28950,13 @@ components:
             M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
             M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
             M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-            `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+            `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
             M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
             `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
             M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
             `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
             M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-            `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+            `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
             M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
             M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
             M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -28740,6 +28984,18 @@ components:
       required: [threadId]
       properties:
         threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlEntriesFlushParams:
+      type: object
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlEntriesFlushResult:
+      type: object
+      required: [current]
+      properties:
+        current:
+          type: boolean
+          description: 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程
     LinkCtlEntryCursor:
       type: object
       required: [file, offset]
@@ -28778,7 +29034,7 @@ components:
           type: array
           maxItems: 1600
           description: |
-            M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+            M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
             `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
           items: { $ref: '#/components/schemas/LinkCtlEntryEmbed' }
     LinkCtlEntryEmbed:
@@ -29019,6 +29275,98 @@ components:
         size: { type: integer, format: int64 }
         createdAt: { type: integer, format: int64 }
         seen: { type: boolean }
+        applied:
+          type: array
+          description: 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出
+          items: { $ref: '#/components/schemas/ConfigApplied' }
+    ConfigApplyTarget:
+      type: string
+      description: "`global` = 全局配置；`project` = 这个线程所属项目的配置"
+      enum: [global, project]
+      x-enum-varnames: [ConfigApplyGlobal, ConfigApplyProject]
+    ConfigApplied:
+      type: object
+      required: [id, target, createdAt]
+      properties:
+        id: { type: string }
+        target: { $ref: '#/components/schemas/ConfigApplyTarget' }
+        projectName: { type: string }
+        createdAt: { type: integer, format: int64 }
+    ConfigApplyPreview:
+      type: object
+      required: [mode, changes, extras, skipped, deletions, revision, reach]
+      properties:
+        mode:
+          type: string
+          description: |
+            `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+            `delete` = 撤回时删掉应用时新建的文件
+          enum: [lines, keys, append, create, delete]
+          x-enum-varnames: [ConfigApplyLines, ConfigApplyKeys, ConfigApplyAppend, ConfigApplyCreate, ConfigApplyDelete]
+        changes:
+          type: array
+          description: 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样
+          items: { $ref: '#/components/schemas/ConfigApplyChange' }
+        extras:
+          type: array
+          description: 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整
+          items: { type: string }
+        skipped:
+          type: array
+          description: 同一目录里带不过去的文件
+          items: { $ref: '#/components/schemas/ConfigApplySkipped' }
+        deletions:
+          type: integer
+          description: orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容）
+        revision: { type: string, description: 应用时原样带回；目标变过就对不上 }
+        reach: { $ref: '#/components/schemas/ConfigApplyReach' }
+        unavailable:
+          type: string
+          description: "整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值"
+    ConfigApplyChange:
+      type: object
+      required: [conflict, secret]
+      properties:
+        line: { type: integer, description: 在目标文件里从第几行起（`lines`） }
+        current: { type: string, description: 目标里现在的内容（已打码）；没有时缺省 }
+        next: { type: string, description: 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省 }
+        conflict: { type: boolean, description: 目标里的这一处也改过，或无法判断谁改的 }
+        secret: { type: boolean, description: 含密钥、疑似密钥或遮挡用的占位符，不能选 }
+    ConfigApplySkipped:
+      type: object
+      required: [path, reason]
+      properties:
+        path: { type: string }
+        reason: { type: string, description: "`secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着" }
+    ConfigApplyReach:
+      type: object
+      description: 写入后影响到的范围
+      required: [projects, running, later]
+      properties:
+        projects: { type: array, description: 受影响的项目名；全局时是全部项目, items: { type: string } }
+        running: { type: integer, description: 正在运行、几秒内就会更新的环境数 }
+        later: { type: integer, description: 休眠等其它环境数，下次启动时更新 }
+    ConfigUndoRequest:
+      type: object
+      required: [revision, accept]
+      properties:
+        revision: { type: string }
+        accept:
+          type: array
+          minItems: 1
+          description: 要恢复的改动，`changes` 里的下标
+          items: { type: integer }
+    ConfigApplyRequest:
+      type: object
+      required: [target, revision, accept]
+      properties:
+        target: { $ref: '#/components/schemas/ConfigApplyTarget' }
+        revision: { type: string }
+        accept:
+          type: array
+          minItems: 1
+          description: 要采用的改动，`changes` 里的下标
+          items: { type: integer }
     ConfigUnsaved:
       type: object
       description: 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上
@@ -29273,6 +29621,10 @@ components:
         threadId: { $ref: '#/components/schemas/ThreadId' }
         type: { type: string }
         reason: { type: string }
+        pressure:
+          type: array
+          items: { $ref: '#/components/schemas/OrbPressureKind' }
+          description: 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档
     LinkCtlOrbResizeResult:
       type: object
       required: [current, types]
@@ -29281,6 +29633,16 @@ components:
         types:
           type: array
           items: { $ref: '#/components/schemas/OrbType' }
+        canRequest:
+          type: boolean
+          description: 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false）
+        larger:
+          description: 只列配置时给出：比现在更大的一档；已是最大时省略
+          allOf:
+            - $ref: '#/components/schemas/OrbType'
+        largerLive:
+          type: boolean
+          description: 换成 `larger` 能否就地生效；false = 要换一台机器
         resize: { $ref: '#/components/schemas/OrbResize' }
     LinkCtlTodoListParams:
       type: object

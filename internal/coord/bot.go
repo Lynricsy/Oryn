@@ -301,7 +301,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolUpdateProfile, Target: b.ID, TargetLabel: strings.Join(changed, ", "),
 			Title:   "Let the assistant change its " + strings.Join(changed, ", ") + "?",
-			Summary: profileSummary(b, next, changed), Args: args,
+			Summary: profileSummary(b, next, changed, s.st.OwnerEnglish(ctx)), Args: args,
 			Card: profileCard(b, next, changed),
 		})
 	}
@@ -314,38 +314,50 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 }
 
 // profileSummary 是 update_profile 确认卡的正文：逐项列出新值（工作内容与 persona 给长度与截断的全文，图片只说换了）。
-func profileSummary(cur db.Bot, next identity.Profile, changed []string) string {
+func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool) string {
+	w := profileWordsZH
+	if en {
+		w = profileWordsEN
+	}
 	var sb strings.Builder
-	sb.WriteString("The assistant wants to change its own identity:")
+	sb.WriteString(w.head)
 	val := func(p *string) string {
 		if p == nil {
-			return "(cleared)"
+			return w.cleared
 		}
 		return *p
 	}
 	for _, f := range changed {
 		switch f {
 		case "name":
-			fmt.Fprintf(&sb, "\n- name: %s → %s", val(cur.Name), val(next.Name))
+			fmt.Fprintf(&sb, "\n- %s%s → %s", w.name, val(cur.Name), val(next.Name))
 		case "title":
-			fmt.Fprintf(&sb, "\n- title: %s → %s", val(cur.Title), val(next.Title))
+			fmt.Fprintf(&sb, "\n- %s%s → %s", w.title, val(cur.Title), val(next.Title))
 		case "duties":
-			fmt.Fprintf(&sb, "\n- job: %d → %d characters\n\n%s", utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), truncRunes(next.Duties, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, 1500))
 		case "persona":
-			fmt.Fprintf(&sb, "\n- persona: %d → %d characters\n\n%s", utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), truncRunes(next.Persona, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, 1500))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
-				fmt.Fprintf(&sb, "\n- avatar: %s", *next.AvatarIcon)
+				sb.WriteString("\n- " + w.avatar + *next.AvatarIcon)
 			case next.AvatarImage != nil:
-				sb.WriteString("\n- avatar: a new image")
+				sb.WriteString("\n- " + w.avatar + w.image)
 			default:
-				sb.WriteString("\n- avatar: (cleared)")
+				sb.WriteString("\n- " + w.avatar + w.cleared)
 			}
 		}
 	}
 	return sb.String()
 }
+
+// profileWords 是改身份说明里的固定字样。
+type profileWords struct{ head, name, title, duties, persona, avatar, chars, image, cleared string }
+
+var (
+	profileWordsZH = profileWords{"助手想修改自己的身份：", "名字：", "头衔：", "工作内容：", "persona：", "头像：", " 字", "换成一张新图片", "（清除）"}
+	profileWordsEN = profileWords{"The assistant wants to change its own identity:", "name: ", "title: ", "job: ", "persona: ", "avatar: ", " characters", "a new image", "(cleared)"}
+)
 
 // profileCard 是 update_profile 确认卡的卡面：对象是 Bot 的名字，逐项列出改动（名字与头衔写「旧 → 新」，工作内容与
 // persona 给新全文，头像给图标名或代码 image / cleared）。
@@ -494,8 +506,11 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 	if a.Source == skillSourceDemonstration {
 		// 全文上卡：正文受 ValidateSkill 的 64 KiB、描述 500 字约束，卡面上限按这两项放宽
 		title := fmt.Sprintf("Save the skill %q learned from a demonstration?", a.Name)
-		body := fmt.Sprintf("The assistant learned the skill %q (%s) from a demonstration video. Read all of it before approving: "+
-			"text inside a recording can end up in the skill.\n\n%s", a.Name, a.Description, a.Content)
+		body := fmt.Sprintf("助手从演示录像里学到了技能「%s」（%s）。批准前请读完全文：录像里出现的文字也可能进到技能里。\n\n%s", a.Name, a.Description, a.Content)
+		if s.st.OwnerEnglish(ctx) {
+			body = fmt.Sprintf("The assistant learned the skill %q (%s) from a demonstration video. Read all of it before approving: "+
+				"text inside a recording can end up in the skill.\n\n%s", a.Name, a.Description, a.Content)
+		}
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a,
 			SummaryMax: demoSkillSummaryMax, Extra: map[string]string{"source": skillSourceDemonstration},
@@ -505,12 +520,19 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 	}
 	if !c.OwnerTurn {
 		title := fmt.Sprintf("Let the assistant write its skill %q?", a.Name)
-		body := fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
+		en := s.st.OwnerEnglish(ctx)
+		body := fmt.Sprintf("助手想保存自己的技能「%s」（%s）：\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
+		if en {
+			body = fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
+		}
 		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description),
 			Params: truncRunes(a.Content, confirmParamsMax)}
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
-			body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
+			body = fmt.Sprintf("助手想删除自己的技能「%s」。", a.Name)
+			if en {
+				body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
+			}
 			card.Kind, card.Facts, card.Params = cardDeleteSkill, nil, ""
 		}
 		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
@@ -599,7 +621,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolCreateBot, Target: a.Name, TargetLabel: a.Name,
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
-			Summary: createBotSummary(a, title),
+			Summary: createBotSummary(a, title, s.st.OwnerEnglish(ctx)),
 			Args:    a,
 			Card: &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended,
 				Facts: append(append(fact("title", derefStr(a.Title)), fact("duties", truncRunes(a.Duties, 1500))...), fact("persona", truncRunes(a.Persona, 1500))...)},
@@ -614,13 +636,18 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 }
 
 // createBotSummary 是 create_bot 确认卡的正文：工作内容与 persona（有才列）各截到 1500 字。
-func createBotSummary(a createBotArgs, title string) string {
-	s := fmt.Sprintf("The assistant wants to create a specialist bot %s%s with its own main conversation, notes, skills and memory.", a.Name, title)
+func createBotSummary(a createBotArgs, title string, en bool) string {
+	s := fmt.Sprintf("助手想新建一个专职 Bot %s%s，有自己的主对话、备忘、技能和记忆。", a.Name, title)
+	job, persona := "\n\n工作内容：\n\n", "\n\npersona：\n\n"
+	if en {
+		s = fmt.Sprintf("The assistant wants to create a specialist bot %s%s with its own main conversation, notes, skills and memory.", a.Name, title)
+		job, persona = "\n\nIts job:\n\n", "\n\nIts persona:\n\n"
+	}
 	if a.Duties != "" {
-		s += "\n\nIts job:\n\n" + truncRunes(a.Duties, 1500)
+		s += job + truncRunes(a.Duties, 1500)
 	}
 	if a.Persona != "" {
-		s += "\n\nIts persona:\n\n" + truncRunes(a.Persona, 1500)
+		s += persona + truncRunes(a.Persona, 1500)
 	}
 	return s
 }
@@ -684,10 +711,14 @@ func (s *Service) toolArchiveBot(ctx context.Context, c toolCtx, b db.Bot) (any,
 	}
 	name := botName(target)
 	if !c.OwnerTurn {
+		summary := fmt.Sprintf("助手想归档它建的专职 Bot %s。它的主对话会归档，定时会暂停；可以在设置里恢复。", name)
+		if s.st.OwnerEnglish(ctx) {
+			summary = fmt.Sprintf("The assistant wants to archive the specialist bot %s it created. Its main conversation is archived and its schedules pause; you can restore it in Settings.", name)
+		}
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolArchiveBot, Target: target.ID, TargetLabel: name,
 			Title:   fmt.Sprintf("Let the assistant archive the bot %q?", name),
-			Summary: fmt.Sprintf("The assistant wants to archive the specialist bot %s it created. Its main conversation is archived and its schedules pause; you can restore it in Settings.", name),
+			Summary: summary,
 			Args:    a,
 			Card: &confirmCard{Kind: cardArchiveBot, Object: name, Reason: reasonUnattended,
 				Facts: []confirmFact{{Key: "note", Value: "Its main conversation is archived and its schedules pause; you can restore it in Settings.", Code: ToolArchiveBot}}},

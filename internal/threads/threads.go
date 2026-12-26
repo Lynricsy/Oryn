@@ -15,9 +15,11 @@ import (
 	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -67,7 +69,7 @@ type CreateParams struct {
 	Role string
 	// StartMode 非空时在开场 role 之后设置模式。plan / vibe / precise 等 Core 确认开启后才下发首条 prompt；
 	// goal / guided-goal / loop 由 Core 直接提交首轮，不另发 prompt。guided-goal 允许不带初始目标；
-	// loop 的 Prompt 是 `/loop` 参数原文，带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// loop 的 Prompt 是 `/loop` 参数原文；带 --while / --until 条件而 Core 太旧时按开场被拒处理（见 checkLoopConditionLocked）。
 	// 被拒绝时首条任务不发（见 queueStartGateLocked）。
 	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
@@ -176,23 +178,12 @@ func (s *Service) orbAutomation(ctx context.Context, p CreateParams) bool {
 	return p.Automation
 }
 
-// loopHasCondition 报告 `/loop` 参数里有没有 --while / --until 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、
-// 从不执行条件命令，带条件的循环会无条件跑下去。条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，这里保守地看
-// 前三个词：任务里的同名词偶尔会被误拦，但不会放过真的条件。与网页 `loopHasCondition`（lib/slash.ts）同一规则。
-func loopHasCondition(args string) bool {
-	words := strings.Fields(args)
-	for i, w := range words {
-		if i == 3 {
-			break
-		}
-		w = strings.ToLower(w)
-		for _, flag := range []string{"--while", "--until"} {
-			if w == flag || strings.HasPrefix(w, flag+"=") {
-				return true
-			}
-		}
+// orbCreateErr 是建不成环境的错误。数据库忙、磁盘满不是这次请求的问题，原样上抛（接口回 503 / 507），不说成请求有误。
+func orbCreateErr(prefix string, err error) error {
+	if _, code, _ := fault.Public(err); code != fault.CodeInternal {
+		return err
 	}
-	return false
+	return errf("orb_create_failed", prefix+err.Error())
 }
 
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
@@ -206,9 +197,6 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		// 这些命令没有独立的 prompt 帧来携带图片、附件或自动化投递标签。
 		if len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
 			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode takes no images, attachments or delivery tag")
-		}
-		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
-			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
 		}
 	default:
 		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, precise, goal, guided-goal or loop")
@@ -260,6 +248,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	title := cleanTitle(p.Title)
+	standIn := title == ""
+	if standIn {
+		title, p.TitleProvisional = s.standInTitle(ctx, p.Prompt, len(p.Images), p.Attachments), true
+	}
 	if p.LinkedProjects != nil && p.LinkedNames != nil {
 		return apigen.Thread{}, errf("invalid", "linked projects and linked names are mutually exclusive")
 	}
@@ -363,7 +355,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		if !claimed {
 			o, err := s.orbs.Create(ctx, req)
 			if err != nil {
-				return apigen.Thread{}, errf("orb_create_failed", err.Error())
+				return apigen.Thread{}, orbCreateErr("", err)
 			}
 			orb = o
 		}
@@ -374,7 +366,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 				if derr := s.orbs.Delete(context.WithoutCancel(ctx), orb.ID); derr != nil {
 					slog.Warn("threads: 删除挂载关联仓库失败后的 orb 失败", "orb", orb.ID, "err", derr)
 				}
-				return apigen.Thread{}, errf("orb_create_failed", "mount linked repositories: "+err.Error())
+				return apigen.Thread{}, orbCreateErr("mount linked repositories: ", err)
 			}
 		}
 	}
@@ -531,6 +523,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	// 不变式：wake / scheduleStart（首条提示词因此可能开始执行）只在上面的事务提交之后发生，InitTx 写入的行此时
 	// 必已可读——出站代理按线程任务现查的门禁（review_only 等）没有「线程已在跑、任务还没写」的窗口
+	if standIn && title != "" {
+		if t, err := s.get(ctx, id); err == nil {
+			t.mu.Lock()
+			t.titlePending = true
+			t.mu.Unlock()
+		}
+	}
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {
@@ -977,7 +976,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	renamed := ""
 	if p.Title != nil {
 		// 清洗后为空视为没给（C9.4）
-		if title := cleanTitle(*p.Title); title != "" && title != row.Title {
+		if title := cleanTitle(*p.Title); title != "" && title != store.DisplayTitle(row.Title) {
 			m.Title, m.TitleSource = title, "user"
 			renamed = title
 		}
@@ -1318,6 +1317,9 @@ func cleanTitle(s string) string {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
+		if r == '\u2060' { // 只由顶替标题使用（store.StandInMark）
+			return -1
+		}
 		return r
 	}, s)
 	return truncText(strings.Join(strings.Fields(s), " "), maxTitleRunes)
@@ -1432,7 +1434,12 @@ func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0 && len(t.pending) == 0, nil
+	for _, p := range t.pending {
+		if !p.refreshesState { // 自己刷新状态的 get_state 不是消息
+			return false, nil
+		}
+	}
+	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0, nil
 }
 
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。

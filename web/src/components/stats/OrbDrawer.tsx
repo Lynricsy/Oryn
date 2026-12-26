@@ -3,6 +3,7 @@
  * + 最近 setup 记录。compact 全屏，其余是右侧整高面板；Esc / 关闭按钮 / 点遮罩关闭，打开时焦点进抽屉，关闭后还原。
  * 采样为空且窗口起点早于采样保留期时说明「采样已过保留期」。
  */
+
 import {
 	type ReactNode,
 	useCallback,
@@ -28,8 +29,10 @@ import { focusablesIn, isTopModal, pushModal, trapTab } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { LineChart } from "../charts/LineChart";
 import { TimelineStrip } from "../charts/TimelineStrip";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Badge, Card } from "../ui/data";
-import { ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { IconButton } from "../ui/primitives";
+import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
 
 export function OrbDrawer({
 	orbId,
@@ -81,6 +84,7 @@ export function OrbDrawer({
 	}, []);
 	const samples = metrics.data?.samples ?? [];
 	const expired =
+		metrics.data !== undefined &&
 		samples.length === 0 &&
 		samplesRetentionMs > 0 &&
 		from < Date.now() - samplesRetentionMs;
@@ -150,7 +154,11 @@ export function OrbDrawer({
 				data-testid="orb-drawer"
 				className={`relative flex flex-col bg-panel pt-safe pr-safe outline-none ${compact ? "h-full w-full pl-safe" : "h-full w-[min(34rem,100vw)] border-border border-l shadow-xl"}`}
 			>
-				<div className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-4">
+				<div
+					data-window-drag=""
+					className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-4"
+				>
+					<ChromeLead />
 					<h2
 						className="min-w-0 flex-1 truncate font-semibold text-sm"
 						title={orbId}
@@ -162,25 +170,40 @@ export function OrbDrawer({
 						label={t("common.close")}
 						onClick={onClose}
 					/>
+					<ChromeTail />
 				</div>
 				<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-safe">
 					<Card title={t("stats.orbs.drawer.timeline")}>
-						<ErrorText error={timeline.error} />
-						{timeline.isPending ? (
-							<Spinner />
-						) : (
-							<TimelineStrip
-								ariaLabel={t("stats.orbs.drawer.timeline")}
-								from={timeline.data?.from ?? from}
-								to={timeline.data?.to ?? Math.min(to, Date.now())}
-								segments={timeline.data?.segments ?? []}
-							/>
-						)}
+						<QueryState
+							query={timeline}
+							skeleton={<Skeleton variant="block" height={48} />}
+						>
+							{(data) => (
+								<TimelineStrip
+									ariaLabel={t("stats.orbs.drawer.timeline")}
+									from={data.from}
+									to={data.to}
+									segments={data.segments}
+								/>
+							)}
+						</QueryState>
 					</Card>
+					<LoadError query={metrics} />
 					{expired ? (
 						<p className="text-faint text-xs">
 							{t("stats.orbs.drawer.expired")}
 						</p>
+					) : metrics.data === undefined ? (
+						!metrics.error && (
+							<>
+								<Card title={t("stats.orbs.drawer.cpu")}>
+									<Skeleton variant="block" height={compact ? 140 : 160} />
+								</Card>
+								<Card title={t("stats.orbs.drawer.memory")}>
+									<Skeleton variant="block" height={compact ? 140 : 160} />
+								</Card>
+							</>
+						)
 					) : (
 						<>
 							<Card title={t("stats.orbs.drawer.cpu")}>
@@ -203,19 +226,16 @@ export function OrbDrawer({
 									formatY={formatMemoryMB}
 								/>
 							</Card>
-							{!metrics.isPending && samples.length === 0 && (
-								<p className="text-faint text-xs">
-									{t("stats.orbs.drawer.noSamples")}
-								</p>
+							{samples.length === 0 && (
+								<EmptyLine>{t("stats.orbs.drawer.noSamples")}</EmptyLine>
 							)}
 						</>
 					)}
 					<Card title={t("stats.orbs.drawer.setupRuns")}>
-						<ErrorText error={runs.error} />
+						<LoadError query={runs} />
+						{runs.isPending && <Skeleton variant="text" count={3} />}
 						{runs.data && runs.data.runs.length === 0 && (
-							<p className="text-faint text-xs">
-								{t("stats.orbs.drawer.noRuns")}
-							</p>
+							<EmptyLine>{t("stats.orbs.drawer.noRuns")}</EmptyLine>
 						)}
 						<ul className="flex flex-col divide-y divide-border">
 							{(runs.data?.runs ?? []).slice(0, 10).map((r) => (

@@ -16,6 +16,7 @@ import { isImeKeyEvent } from "../../lib/ime";
 import { pushModal, trapTab } from "../../lib/modal";
 import { splitHighlights, type TextRange } from "../../lib/palette-match";
 import { useBreakpoint } from "../../lib/viewport";
+import { useChromeSides } from "../layout/WindowControls";
 import { Icon, type IconName } from "../ui/icons";
 import { IconButton, Kbd } from "../ui/primitives";
 import { closePalette, paletteStore } from "./palette-state";
@@ -76,6 +77,9 @@ export function PaletteFrame({
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useBreakpoint() === "compact";
+	// 桌面 App 的窄窗口：面板排在窗口按钮那一行下面
+	const chrome = useChromeSides();
+	const below = compact && (chrome.left ?? chrome.right) !== null;
 	const hostRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
@@ -92,7 +96,7 @@ export function PaletteFrame({
 	return createPortal(
 		<div
 			ref={hostRef}
-			className="fixed inset-0 z-50 flex items-start justify-center px-2 pt-[max(0.5rem,var(--safe-top))] sm:px-4 sm:pt-[12dvh]"
+			className={`fixed inset-0 z-50 flex items-start justify-center px-2 sm:px-4 sm:pt-[12dvh] ${below ? "pt-13" : "pt-[max(0.5rem,var(--safe-top))]"}`}
 			style={besideWidth ? { paddingRight: besideWidth + 16 } : undefined}
 		>
 			<button
@@ -108,7 +112,7 @@ export function PaletteFrame({
 				aria-modal="true"
 				data-leave-free=""
 				aria-label={title}
-				className="pop-in relative flex max-h-[min(36rem,calc(100dvh-1rem))] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-panel shadow-xl ring-1 ring-[var(--glass-line)] sm:max-h-[min(36rem,76dvh)]"
+				className={`pop-in relative flex w-full max-w-xl flex-col overflow-hidden rounded-xl bg-panel shadow-xl ring-1 ring-[var(--glass-line)] sm:max-h-[min(36rem,76dvh)] ${below ? "max-h-[min(36rem,calc(100dvh-3.75rem))]" : "max-h-[min(36rem,calc(100dvh-1rem))]"}`}
 			>
 				<div className="flex h-14 shrink-0 items-center gap-3 border-border border-b pr-3 pl-5">
 					<Icon name={icon} size={16} className="shrink-0 text-faint" />
@@ -138,7 +142,6 @@ export function PaletteFrame({
 					{compact ? (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="rounded-full! bg-inset"

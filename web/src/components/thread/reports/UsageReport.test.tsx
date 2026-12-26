@@ -6,6 +6,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetThreadStores } from "../../../state/stores";
 import { uiStore } from "../../../state/ui";
+import { answerConfirm } from "../../../test/confirm";
 import {
 	type Frame,
 	openThreadDialog,
@@ -140,10 +141,12 @@ describe("UsageReport", () => {
 		});
 		expect(within(row).getByText("已存 2 个 · 现在可用 1 个")).toBeTruthy();
 		fireEvent.click(within(row).getByRole("button", { name: "使用一次" }));
-		// 只出现确认条，还没发命令
+		// 只出现确认，还没发命令
 		expect(sentFrames(cmd)).toEqual([]);
 		const usageReads = readCount(cmd, "get_usage");
-		fireEvent.click(within(row).getByRole("button", { name: "确认使用" }));
+		expect((await answerConfirm(true)).title).toBe(
+			"为「owner@example.com」使用 1 个重置额度？",
+		);
 		await screen.findByText(/已为「owner@example.com」重置限额/);
 		expect(sentFrames(cmd)).toEqual([
 			{
@@ -157,14 +160,14 @@ describe("UsageReport", () => {
 		);
 	});
 
-	it("确认条里点取消：不发命令，回到「使用一次」", async () => {
+	it("确认时点取消：不发命令，「使用一次」还在", async () => {
 		open();
 		fireEvent.click(
 			await screen.findByRole("button", { name: /查看重置额度/ }),
 		);
 		const use = await screen.findByRole("button", { name: "使用一次" });
 		fireEvent.click(use);
-		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		await answerConfirm(false);
 		expect(screen.getByRole("button", { name: "使用一次" })).toBeTruthy();
 		expect(sentFrames(cmd)).toEqual([]);
 	});
@@ -205,9 +208,9 @@ describe("UsageReport", () => {
 			await screen.findByRole("button", { name: /查看重置额度/ }),
 		);
 		fireEvent.click(await screen.findByRole("button", { name: "使用一次" }));
-		fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
+		await answerConfirm(true);
 		expect((await screen.findByRole("alert")).textContent).toBe(
-			"使用重置额度失败：network down",
+			"使用重置额度失败：操作没有完成，请重试（原始信息：network down）",
 		);
 	});
 });

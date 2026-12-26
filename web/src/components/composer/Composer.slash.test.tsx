@@ -51,6 +51,7 @@ const SPACE: Schemas["Space"] = {
 	name: "登录改造",
 	goal: "",
 	projectId: PROJECT,
+	notifyLevel: "important",
 	threadId: A,
 	createdAt: 1,
 	updatedAt: 1,
@@ -287,6 +288,27 @@ describe("Composer 斜杠命令", () => {
 			},
 		]);
 		await vi.waitFor(() => expect(screen.queryByText("spec.txt")).toBeNull());
+	});
+
+	it("旧 Core 不执行循环条件：控制面拒绝时说明原因、保留草稿", async () => {
+		mount();
+		cmd.mockRejectedValue(
+			Object.assign(new Error("ignores --while / --until"), {
+				code: "loop_condition_unsupported",
+			}),
+		);
+		await send("/loop --until 'make test' 修");
+		expect(framesOf("set_loop_mode")).toEqual([
+			{
+				type: "set_loop_mode",
+				enabled: true,
+				args: "--until 'make test' 修",
+			},
+		]);
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			i18n.t("errors.loop_condition_unsupported"),
+		);
+		expect(box().value).toBe("/loop --until 'make test' 修");
 	});
 
 	it("旧 Core 不显示精确模式开关，手输 /precise 保留草稿、不发消息", async () => {

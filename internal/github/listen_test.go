@@ -50,7 +50,7 @@ func (n *stubNotifier) titles() []string {
 	defer n.mu.Unlock()
 	var out []string
 	for _, p := range n.posts {
-		head, _, _ := strings.Cut(strings.SplitN(p, "\n", 3)[2], ": ")
+		head, _, _ := strings.Cut(strings.SplitN(p, "\n", 3)[2], "：")
 		out = append(out, head)
 	}
 	return out
@@ -299,7 +299,7 @@ func TestListenRateLimit(t *testing.T) {
 	}
 	g := e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "one more"))
 	assert.Equal(t, "ignored:rate_limited", e.delivery(g).Outcome)
-	assert.Equal(t, []string{"GitHub events paused"}, e.n.titles())
+	assert.Equal(t, []string{"GitHub 事件已暂停"}, e.n.titles())
 	rows, err := e.st.Q.ListThreadPulls(e.ctx, e.thr)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

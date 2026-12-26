@@ -27,7 +27,11 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 	e.add(tid, "s1.jsonl", "a1", "u1", "message", msg("assistant", "录好了：\n\n![录屏](<out/demo clip.mp4>)"))
 	e.add(tid, "s1.jsonl", "a2", "u1", "message", msg("assistant", "![旁支](side.png)")) // 旁支
 	e.add(tid, "s1.jsonl", "a3", "a1", "message", msg("assistant", "这里只写了 `![x](gone.png)`"))
-	e.leaf(tid, "a3")
+	e.add(tid, "s1.jsonl", "r1", "a3", "message", map[string]any{"message": map[string]any{
+		"role": "toolResult", "toolCallId": "c1", "toolName": "desktop_record", "content": []any{},
+		"details": map[string]any{"path": "/home/user/recordings/a.mp4"}, "isError": false,
+	}})
+	e.leaf(tid, "r1")
 	e.add(other, "o.jsonl", "x1", "", "message", msg("assistant", "![o](o.png)"))
 	reg := func(thread, entry, target string, c byte, mime string) {
 		_, err := e.st.Q.InsertEntryEmbed(e.ctx, db.InsertEntryEmbedParams{ThreadID: thread, EntryID: entry, Target: target, Sha256: sha(c), Size: 4, Mime: mime, CreatedAt: 1})
@@ -37,7 +41,9 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 	reg(tid, "a2", "side.png", '2', "image/png")
 	reg(tid, "a3", "gone.png", '3', "image/png") // 目标只在行内代码里：公开内容不再写着它
 	reg(other, "x1", "o.png", '4', "image/png")
-	for _, c := range []byte("12345") {
+	reg(tid, "r1", "/home/user/recordings/a.mp4", '6', "video/mp4")
+	reg(tid, "r1", "/home/user/other.mp4", '7', "video/mp4") // 录屏结果里没有这个文件
+	for _, c := range []byte("1234567") {
 		p := filepath.Join(e.dir, "blob-"+string(c))
 		require.NoError(t, os.WriteFile(p, []byte("blob"), 0o600))
 		e.th.blobs[sha(c)] = p
@@ -50,7 +56,10 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 	data, _ := io.ReadAll(f)
 	_ = f.Close()
 	assert.Equal(t, "blob", string(data))
-	for _, c := range []byte("2345") {
+	_, f, err = e.svc.PublicBlob(e.ctx, sh.Slug, sha('6'))
+	require.NoError(t, err, "录屏结果登记的录像")
+	_ = f.Close()
+	for _, c := range []byte("23457") {
 		_, _, err := e.svc.PublicBlob(e.ctx, sh.Slug, sha(c))
 		assert.ErrorIs(t, err, share.ErrNotFound, string(c))
 	}
@@ -65,6 +74,7 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 		"u1": nil,
 		"a1": {{Target: "out/demo clip.mp4", Sha256: sha('1'), Size: 4, Mime: "video/mp4"}},
 		"a3": nil,
+		"r1": {{Target: "/home/user/recordings/a.mp4", Sha256: sha('6'), Size: 4, Mime: "video/mp4"}},
 	}, got)
 }
 

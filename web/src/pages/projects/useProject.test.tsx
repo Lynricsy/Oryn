@@ -43,7 +43,5 @@ it("不在列表里的（已归档）项目：列表或它自己重取失败时�
 	one = 404;
 	await act(() => qc.invalidateQueries());
 	await act(() => qc.invalidateQueries());
-	await waitFor(() =>
-		expect(result.current).toEqual({ status: "missing", error: null }),
-	);
+	await waitFor(() => expect(result.current).toEqual({ status: "missing" }));
 });

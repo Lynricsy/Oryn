@@ -135,6 +135,11 @@ export function composerKeyAction(
 	return { action: "steer", escAt: null };
 }
 
+/** 只有「发送」与「换行」两种动作的输入框用：这次按键是不是发送（按本机的发送键；输入法选词的回车不是）。 */
+export function isSendKey(e: KeyLike): boolean {
+	return composerKeyAction(e, false, null, 0).action === "prompt";
+}
+
 export type ParsedInput =
 	| { kind: "empty" }
 	| { kind: "resume" }

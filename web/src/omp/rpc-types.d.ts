@@ -1328,8 +1328,10 @@ interface Usage {
 	cacheWrite: number;
 	/** Sum of input + output + cacheRead + cacheWrite plus provider-side orchestration tokens when reported. */
 	totalTokens: number;
-	/** Provider-reported occupied context tokens when the value is authoritative but not a billable input/output bucket. */
+	/** Occupied context tokens, independent of the billable input/output buckets. */
 	contextTokens?: number;
+	/** Whether `contextTokens` was reported by the server (the default when omitted) or estimated locally. */
+	contextTokensSource?: "server" | "estimate";
 	/** Provider-side orchestration tokens, billed but not part of the conversation prompt/cache buckets. */
 	orchestration?: {
 		/** Non-cached orchestration input tokens. */
@@ -1586,6 +1588,8 @@ interface OpenAICompat {
 	wireModelIdMode?: "raw" | "cline-pass" | "firepass" | "fireworks" | "openrouter";
 	/** Extra fields to include in request body (e.g. gateway routing hints for OpenClaw-style proxies). */
 	extraBody?: Record<string, unknown>;
+	/** Named neuron doses `/dose` offers for the model, each in its text form (`L43N1087+0.2`). */
+	dosePresets?: Record<string, string>;
 	/**
 	 * Request header carrying the normalized prompt-cache key, so the host keeps a conversation on the
 	 * worker holding its cached prefix (xAI `x-grok-conv-id`). Not sent when prompt caching is off.
@@ -2199,7 +2203,7 @@ interface ResolvedOpenAISharedCompat {
 	/** Retry without strict tools when the host rejects a strict grammar as too large (OpenRouter-Anthropic compiled-grammar overflow). */
 	retryWithoutStrictOnGrammarError: boolean;
 }
-type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "uncachedInstructions" | "stripImageInput" | "modelRouter" | "whenThinking">> & {
+type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICompat, "supportsDeveloperRole" | "supportsReasoningEffort" | "trustExplicitThinkingOnly" | "reasoningEffortMap" | "supportsReasoningParams" | "supportsReasoningSummary" | "statefulResponses" | "supportsSamplingParams" | "samplingParameters" | "supportsPenaltyAndStopParams" | "thinkingFormat" | "kimiApiFormat" | "reasoningDisableMode" | "omitReasoningEffort" | "includeEncryptedReasoning" | "filterReasoningHistory" | "disableReasoningOnForcedToolChoice" | "disableReasoningOnToolChoice" | "disableReasoningWithTools" | "supportsToolChoice" | "supportsForcedToolChoice" | "supportsNamedToolChoice" | "reasoningContentField" | "mistralReasoningContentParts" | "requiresReasoningContentForToolCalls" | "requiresReasoningContentForAllAssistantTurns" | "allowsSyntheticReasoningContentForToolCalls" | "syntheticReasoningContentFallback" | "replayReasoningContent" | "qwenPreserveThinking" | "qwenTemplateReasoningEffort" | "requiresThinkingAsText" | "requiresMistralToolIds" | "requiresToolResultName" | "requiresAssistantAfterToolResult" | "requiresAssistantContentForToolCalls" | "stripThinkingHistory" | "streamMarkupHealingPattern" | "reasoningDeltasMayBeCumulative" | "emptyLengthFinishIsContextError" | "usesOpenAIToolCallIdLimit" | "dosePresets" | "promptCacheSessionHeader" | "sessionHeader" | "supportsPromptCacheBreakpoints" | "promptCacheBreakpointTtl" | "openRouterRouting" | "isOpenRouterHost" | "supportsStrictMode" | "supportsLongPromptCacheRetention" | "alwaysSendMaxTokens" | "clampOutputToModelMax" | "wireModelIdMode" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolSchemaFlavor" | "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs" | "streamRevision" | "cacheControlFormat" | "thinkingKeep" | "strictResponsesPairing" | "supportsImageDetailOriginal" | "supportsVideoRead" | "supportsConfigurationUpdate" | "supportsSteering" | "uncachedInstructions" | "stripImageInput" | "modelRouter" | "whenThinking">> & {
 	/** Present when true (`model-router #true`); unset for non-router models to keep bundled rows unchanged. */
 	modelRouter?: boolean;
 	vercelGatewayRouting?: OpenAICompat["vercelGatewayRouting"];
@@ -2208,6 +2212,7 @@ type ResolvedOpenAICompat = ResolvedOpenAISharedCompat & Required<Omit<OpenAICom
 	thinkingKeep?: OpenAICompat["thinkingKeep"];
 	streamIdleTimeoutMs?: number;
 	stripThinkingHistory?: boolean;
+	dosePresets?: OpenAICompat["dosePresets"];
 	/** The configured `baseUrl` is the official OpenAI API (provider `openai`); unset otherwise. */
 	officialEndpoint?: boolean;
 	toolStrictMode: ResolvedToolStrictMode;
@@ -2683,6 +2688,8 @@ interface Model<TApi extends Api = Api> {
 	 * reports that native tool calling is unsupported.
 	 */
 	supportsTools?: boolean;
+	/** Whether a request may dose the model's MLP neurons, as its host's model list reports. */
+	supportsDoses?: boolean;
 	/** Whether this model accepts the GA OpenAI Responses `{ type: "computer" }` native tool. */
 	supportsComputerUse?: boolean;
 	/** Verbatim explicit computer-use support from the spec; undefined when `buildModel` inferred the runtime value. */
@@ -3602,10 +3609,32 @@ interface ProviderRetry {
 	/** Wait before the next attempt (ms). */
 	delayMs: number;
 }
+interface NeuronDose {
+	readonly layer: number;
+	readonly neuron: number;
+	readonly dose: number;
+}
+interface ModelDoses {
+	readonly modelId: string;
+	readonly neurons: readonly NeuronDose[];
+}
 interface TextContent {
 	type: "text";
 	text: string;
 	textSignature?: string;
+	/**
+	 * Where `text` of a signed Anthropic Messages turn differs from what the model
+	 * wrote: it copied defused markup, which is stored restored
+	 * (`utils/tool-markup-defuse.ts`). Replay puts the spaces back, so the turn's
+	 * signature still covers its text. Never sent to a provider.
+	 */
+	restoredMarkup?: RestoredMarkup;
+}
+interface RestoredMarkup {
+	/** Length of the text they were taken out of; any other length means the text was rewritten since. */
+	length: number;
+	/** Ascending offsets into that text, one per space. */
+	offsets: number[];
 }
 interface ThinkingContent {
 	type: "thinking";
@@ -4225,6 +4254,12 @@ interface AssistantMessage {
 	 */
 	errorInternal?: boolean;
 	/**
+	 * True when the provider rejected the request because it requires a shorter
+	 * history, even if the request fits the local context window. Routes directly
+	 * to history compaction without retry, fallback-model switch, or context promotion.
+	 */
+	errorRequiresCompaction?: boolean;
+	/**
 	 * Stable identifiers for request features the provider silently dropped
 	 * during this turn (e.g. `"priority"`). Set when a server-side rejection
 	 * triggered an in-provider fallback retry that succeeded without the
@@ -4307,7 +4342,10 @@ interface ToolResultMessage<TDetails = unknown> {
 	noop?: boolean;
 	timestamp: number;
 }
-type Message = UserMessage | DeveloperMessage | AssistantMessage | ToolResultMessage;
+type Message = (UserMessage | DeveloperMessage | AssistantMessage | ToolResultMessage) & {
+	/** When shake rewrote this part of the prefix for subsequent turns. */
+	shakeRewriteAt?: number;
+};
 type TJsonSchema = Record<string, unknown>;
 type TSchema = Type | TJsonSchema;
 interface ToolCallExample<TArgs = Record<string, unknown>> {
@@ -4508,7 +4546,7 @@ interface AgentRunCoverage {
 }
 interface CustomAgentMessages {
 }
-type AgentMessage = Message | CustomAgentMessages[keyof CustomAgentMessages];
+type AgentMessage = Message | (CustomAgentMessages[keyof CustomAgentMessages] & Pick<Message, "shakeRewriteAt">);
 interface AgentToolResult<T = any, _TInput = unknown> {
 	content: UserContentBlock[];
 	details?: T;
@@ -5175,6 +5213,8 @@ declare class Settings {
 	 * A configured `null` counts as unset, like in {@link rawValue}.
 	 */
 	isConfigured(setting: AnySetting): boolean;
+	/** What the user's global config sets `setting` to, whatever other layers say. `null` counts as unset. */
+	globalValue(setting: AnySetting): unknown;
 	/**
 	 * Layer supplying the effective value of `setting`, in merge precedence order:
 	 * runtime override → config overlay → project → global → (overlay parent) → schema default.
@@ -5329,6 +5369,10 @@ declare class Settings {
 	getStorage(): AgentStorageApi | null;
 	getCwd(): string;
 	getAgentDir(): string;
+	/** Whether this instance exists only in memory (`Settings.isolated`, overlays, projections). */
+	get isInMemory(): boolean;
+	/** Whether this instance persists global state to disk (`false` for in-memory and read-only loads). */
+	get isPersisted(): boolean;
 	/** Resolved absolute paths of the config overlays supplied to this instance. */
 	getConfigFiles(): readonly string[];
 	/**
@@ -7186,7 +7230,9 @@ interface ModelChangeEntry extends SessionEntryBase$1 {
 	fallback?: ModelFallbackCause;
 }
 type SamplingParameter = "temperature" | "topP" | "topK";
-type SamplingOverrides = Readonly<Partial<Record<SamplingParameter, number>>>;
+type SamplingOverrides = Readonly<Partial<Record<SamplingParameter, number>> & {
+	doses?: ModelDoses;
+}>;
 interface SamplingChangeEntry extends SessionEntryBase$1 {
 	type: "sampling_change";
 	sampling: SamplingOverrides;
@@ -7335,7 +7381,7 @@ interface ModeChangeEntry extends SessionEntryBase$1 {
 	/** Optional mode-specific data (e.g. plan file path) */
 	data?: Record<string, unknown>;
 }
-interface CustomMessageEntry<T = unknown> extends SessionEntryBase$1 {
+interface CustomMessageEntry<T = unknown> extends SessionEntryBase$1, Pick<Message, "shakeRewriteAt"> {
 	type: "custom_message";
 	customType: string;
 	content: string | (TextContent | ImageContent)[];
@@ -8946,6 +8992,14 @@ export type RpcCommand = {
 	scope?: "user" | "project";
 } | {
 	id?: string;
+	type: "mcp_update";
+	name: string;
+	config: RpcMcpServerInput;
+	scope?: "user" | "project";
+	/** Optional new server name for atomic add-first rename. */
+	targetName?: string;
+} | {
+	id?: string;
 	type: "mcp_test";
 	name?: string;
 	config?: RpcMcpServerInput;
@@ -8964,6 +9018,8 @@ export type RpcCommand = {
 	marketplace?: string;
 	plugin?: string;
 	source?: string;
+	/** Install/uninstall/upgrade scope (defaults to "user"). */
+	scope?: "user" | "project";
 } | {
 	id?: string;
 	type: "debug";
@@ -8987,22 +9043,26 @@ export type RpcCommand = {
 	id?: string;
 	type: "get_plugin_detail";
 	pluginId: string;
+	scope?: "user" | "project";
 } | {
 	id?: string;
 	type: "set_plugin_features";
 	pluginId: string;
 	features: string[];
+	scope?: "user" | "project";
 } | {
 	id?: string;
 	type: "set_plugin_setting";
 	pluginId: string;
 	key: string;
 	value: unknown;
+	scope?: "user" | "project";
 } | {
 	id?: string;
 	type: "delete_plugin_setting";
 	pluginId: string;
 	key: string;
+	scope?: "user" | "project";
 } | {
 	id?: string;
 	type: "get_directories";
@@ -9489,6 +9549,10 @@ export interface RpcResetCreditAccount {
 	error?: string;
 	unavailableReason?: string;
 	expiresAt?: string;
+	/** Human-readable detail line for a single-credit selector row (multi-grant accounts). */
+	creditLine?: string;
+	/** Per-credit detail lines for a single-row account. */
+	creditLines?: string[];
 }
 /** `redeem_reset_credit`: whether a reset was applied, plus the TUI's human-facing summary. */
 export interface RpcResetCreditRedeemResult {
@@ -9754,6 +9818,8 @@ export interface RpcUsageLimit {
 	usedFraction?: number;
 	used?: number;
 	limit?: number;
+	/** Remaining balance in `unit`; negative values represent overdrawn debt (e.g. USD debt). */
+	remaining?: number;
 	unit?: string;
 	remainingFraction?: number;
 	windowLabel?: string;
@@ -9974,6 +10040,7 @@ export interface RpcLoopModeState {
 	state: RpcLoopModeRunState;
 	prompt?: string;
 	limit?: LoopLimitRuntime;
+	condition?: LoopConditionConfig;
 }
 /** Emitted on every loop-mode transition, including auto-disable on limit exhaustion. */
 export interface RpcLoopModeUpdateFrame {
@@ -10026,6 +10093,8 @@ export interface RpcModelRolesResult {
 	roles: RpcModelRoleEntry[];
 	activeModelPreset?: RpcActiveModelPreset | null;
 	defaultModelPreset?: string | null;
+	modelRoleStorage?: "global" | "project" | "session";
+	hasSessionRoleEdits?: boolean;
 }
 export interface RpcSearchSelectItem {
 	id: string;
@@ -10120,9 +10189,7 @@ export interface RpcMcpServerInfo {
 	/** Configured URL (http/sse transports only). */
 	url?: string;
 	/**
-	 * Last connection error for this server. Currently always omitted: the MCP
-	 * manager surfaces connection failures through transient status events, not
-	 * a queryable per-server error store.
+	 * Last connection error for this server (populated when not connected).
 	 */
 	lastError?: string;
 	/** Configured `process.platform` restriction when present in the server config. */
@@ -10131,11 +10198,18 @@ export interface RpcMcpServerInfo {
 	platformSkipped?: boolean;
 	/** Human-readable reason when skipped by platform filter. */
 	platformReason?: string;
+	/** True when discovery skipped this server because a built-in OMP capability already covers it (e.g. Exa, browser). */
+	builtinSkipped?: boolean;
+	/** Human-readable reason when skipped by a built-in filter or transform. */
+	builtinReason?: string;
+	/** Sorted `${VAR}` environment variables referenced by the config that are currently unset. */
+	missingEnvVars?: string[];
 	/**
-	 * OAuth credential state derived from the config and stored credentials:
-	 * "none" (no OAuth configured), "authorized" (usable credential or static
-	 * Authorization header), "expired" (stored credential past its expiry),
-	 * "required" (OAuth configured but no usable credential stored).
+	 * OAuth credential state derived from the config, stored credentials, and
+	 * recent 401/OAuth connection errors: "none" (no OAuth configured/detected),
+	 * "authorized" (usable credential or static Authorization header), "expired"
+	 * (stored credential past its expiry), "required" (OAuth configured or
+	 * dynamically challenged via HTTP 401 with no usable credential stored).
 	 */
 	authState?: "none" | "authorized" | "expired" | "required";
 }
@@ -10220,6 +10294,11 @@ export interface RpcMcpServerInput {
 /** Result of `mcp_add`: the refreshed live view of the just-added server. */
 export interface RpcMcpAddResult {
 	added: true;
+	server: RpcMcpServerInfo;
+}
+/** Result of `mcp_update`: the refreshed live view of the updated/renamed server. */
+export interface RpcMcpUpdateResult {
+	updated: true;
 	server: RpcMcpServerInfo;
 }
 /**
@@ -12033,6 +12112,7 @@ export type RpcResponse = {
 		role: string;
 		modelId: string | null;
 		savedToPreset?: string;
+		savedToSession?: boolean;
 	};
 } | {
 	id?: string;
@@ -12411,6 +12491,12 @@ export type RpcResponse = {
 	command: "mcp_add";
 	success: true;
 	data: RpcMcpAddResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "mcp_update";
+	success: true;
+	data: RpcMcpUpdateResult;
 } | {
 	id?: string;
 	type: "response";

@@ -36,6 +36,41 @@ func (q *Queries) CountThreadSendsWrittenAfter(ctx context.Context, arg CountThr
 	return count, err
 }
 
+const countWaitingTaggedSends = `-- name: CountWaitingTaggedSends :one
+SELECT COUNT(*) FROM thread_sends WHERE thread_id = ?1 AND tag = ?2 AND state IN ('queued', 'held')
+`
+
+type CountWaitingTaggedSendsParams struct {
+	ThreadID string `json:"threadId"`
+	Tag      string `json:"tag"`
+}
+
+// Accepted but not written to the agent yet.
+func (q *Queries) CountWaitingTaggedSends(ctx context.Context, arg CountWaitingTaggedSendsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWaitingTaggedSends, arg.ThreadID, arg.Tag)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteReturnedThreadSend = `-- name: DeleteReturnedThreadSend :execrows
+DELETE FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND state = 'returned' AND unsure = 0
+`
+
+type DeleteReturnedThreadSendParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// Not delivered last time: its sender delivers it again under the same key.
+func (q *Queries) DeleteReturnedThreadSend(ctx context.Context, arg DeleteReturnedThreadSendParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReturnedThreadSend, arg.ThreadID, arg.Key)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteThreadSend = `-- name: DeleteThreadSend :exec
 DELETE FROM thread_sends WHERE thread_id = ?1 AND key = ?2
 `
@@ -88,7 +123,7 @@ func (q *Queries) ExpireThreadSend(ctx context.Context, arg ExpireThreadSendPara
 }
 
 const getOpenThreadSend = `-- name: GetOpenThreadSend :one
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, unsure, peer FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
 `
 
 type GetOpenThreadSendParams struct {
@@ -117,14 +152,16 @@ func (q *Queries) GetOpenThreadSend(ctx context.Context, arg GetOpenThreadSendPa
 		&i.Stopped,
 		&i.Anchor,
 		&i.Sha,
+		&i.Unsure,
+		&i.Peer,
 	)
 	return i, err
 }
 
 const insertThreadSend = `-- name: InsertThreadSend :exec
-INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, created_at)
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, peer, created_at)
 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = ?1),
-    ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+    ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 `
 
 type InsertThreadSendParams struct {
@@ -137,6 +174,7 @@ type InsertThreadSendParams struct {
 	Origin      int64  `json:"origin"`
 	Source      int64  `json:"source"`
 	Tag         string `json:"tag"`
+	Peer        string `json:"peer"`
 	CreatedAt   int64  `json:"createdAt"`
 }
 
@@ -151,13 +189,14 @@ func (q *Queries) InsertThreadSend(ctx context.Context, arg InsertThreadSendPara
 		arg.Origin,
 		arg.Source,
 		arg.Tag,
+		arg.Peer,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const listOpenThreadSends = `-- name: ListOpenThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, unsure, peer FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
 `
 
 // Messages whose text is still kept: not known to have reached the agent. In acceptance order.
@@ -188,6 +227,8 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
+			&i.Unsure,
+			&i.Peer,
 		); err != nil {
 			return nil, err
 		}
@@ -241,7 +282,7 @@ func (q *Queries) ListReadAnswers(ctx context.Context, arg ListReadAnswersParams
 }
 
 const listThreadSends = `-- name: ListThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, unsure, peer FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
 
 type ListThreadSendsParams struct {
@@ -277,6 +318,8 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
+			&i.Unsure,
+			&i.Peer,
 		); err != nil {
 			return nil, err
 		}
@@ -381,8 +424,11 @@ func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwne
 }
 
 const pruneThreadSends = `-- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_id = ?1 AND frame IS NULL AND state <> 'held'
-  AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(?2 AS INTEGER) ELSE CAST(?3 AS INTEGER) END
+DELETE FROM thread_sends WHERE thread_sends.thread_id = ?1 AND frame IS NULL AND state <> 'held'
+  AND thread_sends.created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(?2 AS INTEGER) ELSE CAST(?3 AS INTEGER) END
+  AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
+    AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key))
+  AND NOT EXISTS (SELECT 1 FROM space_messages AS m WHERE m.id = thread_sends.key AND (m.settled_at IS NULL OR m.unconfirmed = 1))
 `
 
 type PruneThreadSendsParams struct {
@@ -391,7 +437,8 @@ type PruneThreadSendsParams struct {
 	Before         int64  `json:"before"`
 }
 
-// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Only rows without a body are deleted.
+// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. A thread report or a message between
+// Spaces is kept until it is settled: the key is what keeps it from being delivered twice. Only rows without a body are deleted.
 func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsParams) error {
 	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.TelegramBefore, arg.Before)
 	return err
@@ -485,6 +532,21 @@ func (q *Queries) SettleThreadSend(ctx context.Context, arg SettleThreadSendPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const settleThreadSendUnsure = `-- name: SettleThreadSendUnsure :exec
+UPDATE thread_sends SET state = 'returned', unsure = 1, frame = NULL, attachments = '[]' WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+`
+
+type SettleThreadSendUnsureParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// Neither known to have been read nor known not to have been.
+func (q *Queries) SettleThreadSendUnsure(ctx context.Context, arg SettleThreadSendUnsureParams) error {
+	_, err := q.db.ExecContext(ctx, settleThreadSendUnsure, arg.ThreadID, arg.Key)
+	return err
 }
 
 const stopQueuedThreadSends = `-- name: StopQueuedThreadSends :exec

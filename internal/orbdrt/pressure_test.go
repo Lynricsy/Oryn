@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,9 +118,54 @@ func TestPressureTracker(t *testing.T) {
 	})
 }
 
-func TestPressureNoticeSuggestsResizeOnlyWhenItHelps(t *testing.T) {
-	assert.NotContains(t, pressureNotice([]apigen.OrbPressureKind{apigen.OrbPressureDisk}, pressurePoint{}), "request_orb_resize")
-	assert.Contains(t, pressureNotice([]apigen.OrbPressureKind{apigen.OrbPressureDisk, apigen.OrbPressureTmp}, pressurePoint{}), "request_orb_resize")
+// 提醒里叫不叫 agent 去申请，要看它能不能申请、有没有更大的一档；就地调整与换机器的代价分别写明。
+func TestPressureNotice(t *testing.T) {
+	large := apigen.OrbType{Name: "large", Cpus: 4, MemoryMB: 8192}
+	xlarge := apigen.OrbType{Name: "xlarge", Cpus: 8, MemoryMB: 16384}
+	offer := func(edit func(*apigen.LinkCtlOrbResizeResult)) *apigen.LinkCtlOrbResizeResult {
+		o := &apigen.LinkCtlOrbResizeResult{
+			Current: "large", Types: []apigen.OrbType{large, xlarge},
+			CanRequest: new(true), Larger: &xlarge, LargerLive: new(true),
+		}
+		edit(o)
+		return o
+	}
+	same := func(*apigen.LinkCtlOrbResizeResult) {}
+	const ask, live, swap = "申请 xlarge（8 核，16 GB 内存）", "不用重启，闲置后自动换回", "/tmp 会清空"
+	for _, c := range []struct {
+		name    string
+		kind    apigen.OrbPressureKind
+		pt      pressurePoint
+		o       *apigen.LinkCtlOrbResizeResult
+		has, no []string
+	}{
+		{"能就地换", apigen.OrbPressureCPU, pressurePoint{cpuUsage: 92}, offer(same),
+			[]string{"CPU 已用满配额的 92%", "现在是 large（4 核，8 GB 内存）", ask, live}, []string{swap, "会被系统结束"}},
+		{"要换机器", apigen.OrbPressureCPU, pressurePoint{}, offer(func(o *apigen.LinkCtlOrbResizeResult) { o.LargerLive = new(false) }),
+			[]string{ask, swap, "先收尾"}, []string{live}},
+		{"内存紧张说明会被结束", apigen.OrbPressureMemory, pressurePoint{}, offer(same), []string{"内存快用完了", "程序会被系统结束，要尽早处理", ask}, nil},
+		{"已有进程被结束", apigen.OrbPressureMemory, pressurePoint{oomKills: 1}, offer(same), []string{"已有进程被系统结束", ask}, nil},
+		{"已是最大一档", apigen.OrbPressureCPU, pressurePoint{}, offer(func(o *apigen.LinkCtlOrbResizeResult) { o.Larger, o.LargerLive = nil, nil }),
+			[]string{"现在是 large", "停掉、调低"}, []string{"request_orb_resize"}},
+		{"这个线程不能申请", apigen.OrbPressureCPU, pressurePoint{}, offer(func(o *apigen.LinkCtlOrbResizeResult) { o.CanRequest = new(false) }),
+			[]string{"停掉、调低"}, []string{"request_orb_resize"}},
+		{"问不到配置", apigen.OrbPressureCPU, pressurePoint{}, nil, []string{"停掉、调低"}, []string{"request_orb_resize", "现在是"}},
+		{"只有磁盘忙", apigen.OrbPressureDisk, pressurePoint{}, offer(same), []string{"换更大的配置没有用"}, []string{"request_orb_resize"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := pressureNotice([]apigen.OrbPressureKind{c.kind}, c.pt, c.o)
+			for _, w := range c.has {
+				assert.Contains(t, got, w)
+			}
+			for _, w := range c.no {
+				assert.NotContains(t, got, w)
+			}
+			// 网页按这两处认出它
+			assert.True(t, strings.HasPrefix(got, "[Oryn] 这台 orb 的资源持续紧张："), got)
+			assert.True(t, strings.HasSuffix(got, "这条提醒不用回复。"), got)
+			assert.NotContains(t, got, "不急需")
+		})
+	}
 }
 
 // 只提醒正处于回合中的线程：给空闲线程 steer 会让它无缘无故开一个新回合。
@@ -135,6 +181,19 @@ func TestPressureNoticeGoesToWorkingThreads(t *testing.T) {
 	var s apigen.OrbMetricSample
 	e.rt.observePressure(r.p, r.now.Add(15*time.Second), &s)
 	assert.Equal(t, []apigen.OrbPressureKind{apigen.OrbPressureMemory}, s.Pressure)
-	assert.Len(t, in.steers(t), 1)
+	require.Eventually(t, func() bool { return len(in.steers(t)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	assert.Empty(t, idleIn.steers(t))
+}
+
+// 按角色派出的线程可能没有申请工具：提醒里不能叫它调用一个不存在的工具。
+func TestPressureNoticeRespectsRoleTools(t *testing.T) {
+	assert.Nil(t, roleToolsOf([]string{"PATH=/bin"}))
+	for _, c := range []struct {
+		tools string
+		want  bool
+	}{{`["bash"]`, false}, {`["bash","request_orb_resize"]`, true}, {`[]`, false}} {
+		p := &proc{tools: roleToolsOf([]string{envRoleTools + "=" + c.tools})}
+		assert.Equal(t, c.want, p.canAskResize(), c.tools)
+	}
+	assert.True(t, (&proc{}).canAskResize(), "不限工具")
 }

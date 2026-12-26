@@ -1653,6 +1653,24 @@ func (q *Queries) SetThreadSpace(ctx context.Context, arg SetThreadSpaceParams) 
 	return result.RowsAffected()
 }
 
+const setThreadStandInTitle = `-- name: SetThreadStandInTitle :execrows
+UPDATE threads SET title = ?1, updated_at = ?2 WHERE id = ?3 AND title_source = 'auto' AND title = ''
+`
+
+type SetThreadStandInTitleParams struct {
+	Title     string `json:"title"`
+	UpdatedAt int64  `json:"updatedAt"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SetThreadStandInTitle(ctx context.Context, arg SetThreadStandInTitleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setThreadStandInTitle, arg.Title, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setThreadState = `-- name: SetThreadState :exec
 UPDATE threads SET state = ?1, state_changed_at = ?2, updated_at = ?2 WHERE id = ?3
 `

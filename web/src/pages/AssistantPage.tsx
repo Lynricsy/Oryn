@@ -20,6 +20,7 @@
  * M49 事项：主线页（含窄屏现场）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
+	type CSSProperties,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -28,7 +29,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
@@ -44,6 +45,8 @@ import {
 import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
 import { useConversationActions } from "../components/assistant/conversation-actions";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
+import { PageHeader } from "../components/layout/PageHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
@@ -53,26 +56,23 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
-import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
+import { botSettingsPath, PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { useIntentKey } from "../lib/intent";
 import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
-import { useIndex, useThread } from "../state/stores";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-	useUi,
-} from "../state/ui";
+import { useIndex, useThread, useThreadGone } from "../state/stores";
+import { SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
+	PANEL_W,
+	PanelResizer,
 	type ScreenHeaderLayout,
 	ThreadScreen,
 } from "./ThreadPage";
@@ -109,7 +109,7 @@ function BotLanding({ botId }: { botId: string }): ReactNode {
 function BotLandingShell({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
+	const navigate = useNavigate();
 	const loaded = useIndex((s) => s.loaded);
 	const name = useBotName(botId);
 	const status = useCoordinatorStatus();
@@ -139,18 +139,30 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 			inset={bp === "expanded"}
 			className="flex h-full min-w-0 flex-1 flex-col"
 		>
-			<header className="flex h-12 shrink-0 items-center gap-2 px-3">
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<AssistantMark size={18} botId={botId} />
-				<h1 className="min-w-0 truncate font-semibold text-sm">{name}</h1>
-			</header>
+			<PageHeader
+				icon="robot"
+				title={name}
+				heading={
+					<>
+						<AssistantMark size={18} botId={botId} />
+						<h1 className="min-w-0 truncate font-semibold text-sm">{name}</h1>
+					</>
+				}
+				nav={{
+					id: `bot:${botId}`,
+					menu: [
+						[
+							{
+								key: "settings",
+								icon: "settings",
+								label: t("botHero.settings"),
+								onSelect: () => navigate(botSettingsPath(botId)),
+							},
+						],
+					],
+				}}
+				flow
+			/>
 			<div className="flex flex-1 items-start justify-center overflow-y-auto p-4 sm:items-center">
 				<div className="w-full max-w-md" data-testid="assistant-landing">
 					{available === false ? (
@@ -159,14 +171,10 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 						<Callout tone="err" role="alert" title={t("bots.mainFailed")}>
 							{describeError(failed, t)}
 						</Callout>
-					) : status.isError ? (
-						<Callout tone="err" role="alert">
-							{describeError(status.error, t)}
-						</Callout>
+					) : status.error ? (
+						<LoadError query={status} />
 					) : (
-						<div className="flex justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						<Skeleton variant="rows" count={4} />
 					)}
 				</div>
 			</div>
@@ -343,8 +351,8 @@ function MainlineLayout({
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
-	const chromeLeft = usePageChromeLeft();
 	const sideOpen = useUi((s) => s.botSideOpen);
+	const sideWidth = useUi((s) => s.botSideWidth);
 	// 窄屏的标签按 Bot 记：换 Bot 时回到聊天
 	const [picked, setPicked] = useState<{ botId: string; tab: MainTab }>({
 		botId,
@@ -376,6 +384,8 @@ function MainlineLayout({
 	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
 	const sideShown = segments !== null || (tabbed ? away : sideOpen);
+	// 能拖宽的右列（expanded 单段）
+	const column = !segments && !tabbed;
 	// 现场首次露出后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没露出过就不挂（省掉它的查询）
 	const [sideFor, setSideFor] = useState<string | null>(null);
 	if (sideShown && sideFor !== botId) setSideFor(botId);
@@ -383,7 +393,7 @@ function MainlineLayout({
 		<HeroSideContext.Provider value={heroSide}>
 			<div
 				data-testid="assistant-page"
-				className="relative flex h-full min-w-0 flex-1"
+				className={`relative flex h-full min-w-0 flex-1 ${column ? "@container" : ""}`}
 			>
 				{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
 				<div
@@ -405,11 +415,27 @@ function MainlineLayout({
 						data-testid={tabbed ? undefined : "bot-side"}
 						aria-label={t("botSide.label")}
 						hidden={!sideShown}
-						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "ml-2 w-80 shrink-0"}`}
-						style={segments ? { marginLeft: segments.gap, flex: 1 } : undefined}
+						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
+						style={
+							segments
+								? { marginLeft: segments.gap, flex: 1 }
+								: column
+									? ({
+											"--pw": `${sideWidth}px`,
+											"--pw-eff": PANEL_W,
+										} as CSSProperties)
+									: undefined
+						}
 					>
+						{column && (
+							<PanelResizer
+								width={sideWidth}
+								min={SIDE_MIN_WIDTH}
+								onWidth={uiStore.getState().setBotSideWidth}
+							/>
+						)}
 						<Sheet
-							inset={!segments && !tabbed}
+							inset={column}
 							className={`h-full ${tabbed ? "flex min-w-0 flex-col" : `overflow-hidden ${segments ? "" : DC_SHEET_RIGHT}`}`}
 						>
 							{tabbed && (
@@ -420,8 +446,6 @@ function MainlineLayout({
 											{header({
 												sidebarToggle: true,
 												veil: HERO.compact.veil,
-												chromeLeft,
-												chromeRight: true,
 											})}
 										</NativeHeaderContext.Provider>
 									</HeroPickerContext.Provider>
@@ -449,6 +473,11 @@ function MainlineLayout({
 										threadId={threadId}
 										column={!tabbed}
 										onShowChat={tabbed ? () => setTab("chat") : undefined}
+										onClose={
+											tabbed || segments
+												? undefined
+												: () => uiStore.getState().setBotSide(false)
+										}
 									/>
 								</div>
 							</div>
@@ -560,6 +589,8 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 /** 路由：`assistant/b/:botId`（Bot 的主线）与 `assistant/:threadId`（某个对话）。 */
 export function AssistantPage(): ReactNode {
 	const { threadId, botId } = useParams();
+	const gone = useThreadGone(threadId ?? "");
 	if (botId) return <BotLanding botId={botId} />;
+	if (gone) return <NotFoundPage kind="thread" />;
 	return threadId ? <AssistantThread threadId={threadId} /> : null;
 }

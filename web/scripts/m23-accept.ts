@@ -676,7 +676,7 @@ async function B7() {
 	await ta.fill("box 停了还能发吗");
 	await ta.press("Enter");
 	await page
-		.getByText("这台 box 已停止，先在 Boxes 页启动它")
+		.getByText("这台 Box 已停止，先在 Boxes 页启动它")
 		.first()
 		.waitFor({ timeout: 15_000 });
 	check(true, "出现 box_stopped 的人话错误");

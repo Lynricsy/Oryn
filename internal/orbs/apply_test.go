@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
@@ -74,7 +75,8 @@ func TestApplyOmpHomeOnlyReadyOrbs(t *testing.T) {
 	h.quiet.Store(false)
 	ctx := context.Background()
 	home := &memHome{files: map[string][]byte{"config.yml": []byte("a: 1\n")}}
-	require.NoError(t, h.svc.EnableOmpApply(OmpApplyConfig{Home: home, Dir: t.TempDir()}))
+	var builtins []agentcfg.BuiltinProvider
+	require.NoError(t, h.svc.EnableOmpApply(OmpApplyConfig{Home: home, Dir: t.TempDir(), Builtins: func() []agentcfg.BuiltinProvider { return builtins }}))
 
 	var ids []string
 	for range 3 {
@@ -114,6 +116,16 @@ func TestApplyOmpHomeOnlyReadyOrbs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rep.Changed)
 	assert.Equal(t, "a: 2\n", string(rep.ConfigBefore))
+	assert.False(t, rep.BuiltinsChanged)
+
+	// 登录了供应商：配置文件没变，也要说有变化，只说一次
+	builtins = []agentcfg.BuiltinProvider{{Key: "stencil"}}
+	for _, want := range []bool{true, false} {
+		rep, err = h.svc.ApplyOmpHome(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, rep.Changed)
+		assert.Equal(t, want, rep.BuiltinsChanged)
+	}
 }
 
 // models.yml 变化并下发后，policyFor 返回新路由；下发参数里是渲染后的 models.yml。

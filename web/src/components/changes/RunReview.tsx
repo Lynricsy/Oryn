@@ -20,6 +20,7 @@ import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import { formatShortDateTime } from "../../lib/format";
 import {
+	newFileDiff,
 	type RunChange,
 	type RunFile,
 	runFileAbsPath,
@@ -74,9 +75,12 @@ export default function RunReview({
 	notice,
 	compare,
 	openFile,
+	title,
 }: {
 	threadId: string;
 	review: RunReviewSel;
+	/** 不是某一轮时的标题；缺省「本轮改动」加时间 */
+	title?: string;
 	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
 	onClose?(): void;
 	/** 标题行右侧的额外内容（「完整对比」开关） */
@@ -172,11 +176,12 @@ export default function RunReview({
 				)}
 				<Icon name="diff" size={14} className="shrink-0 text-faint" />
 				<span className="min-w-0 truncate font-medium text-sm">
-					{review.startedAt !== undefined
-						? t("runReview.titleAt", {
-								time: formatShortDateTime(review.startedAt),
-							})
-						: t("runReview.title")}
+					{title ??
+						(review.startedAt !== undefined
+							? t("runReview.titleAt", {
+									time: formatShortDateTime(review.startedAt),
+								})
+							: t("runReview.title"))}
 				</span>
 				<span className="shrink-0 text-2xs text-muted tabular-nums">
 					{compare
@@ -311,6 +316,10 @@ function ChangeSection({
 }): ReactNode {
 	const { t } = useTranslation();
 	const op = opOf(change);
+	const diff = useMemo(
+		() => change.diff ?? (change.content ? newFileDiff(change.content) : null),
+		[change.diff, change.content],
+	);
 	return (
 		<li data-run-change={change.callId}>
 			<div className="flex min-w-0 items-center gap-1.5 px-1 pb-1 text-2xs text-muted">
@@ -334,12 +343,12 @@ function ChangeSection({
 					</span>
 				)}
 			</div>
-			{change.diff ? (
+			{diff ? (
 				<ChangeDiff
 					threadId={threadId}
 					path={path}
 					cwd={cwd}
-					diff={change.diff}
+					diff={diff}
 					split={split}
 				/>
 			) : (
@@ -354,7 +363,9 @@ function ChangeSection({
 						) : undefined
 					}
 				>
-					{t(`runReview.noDiff.${op ?? "other"}`)}
+					{t(
+						`runReview.noDiff.${change.content === "" ? "empty" : (op ?? "other")}`,
+					)}
 				</Callout>
 			)}
 		</li>

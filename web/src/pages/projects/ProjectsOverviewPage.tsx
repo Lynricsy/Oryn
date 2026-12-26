@@ -14,12 +14,17 @@ import { Badge, Card, ProjectBadge } from "../../components/ui/data";
 import {
 	Button,
 	EmptyState,
-	ErrorText,
 	IconButton,
 	Menu,
+	type MenuItem,
 	Sparkline,
-	Spinner,
 } from "../../components/ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import { formatRelative } from "../../lib/format";
 import {
 	byPrompted,
@@ -177,9 +182,25 @@ export function ProjectsOverviewPage(): ReactNode {
 		() => (archived.data?.projects ?? []).toSorted(byPrompted(activity)),
 		[archived.data?.projects, activity],
 	);
+	const menu: MenuItem[] = [
+		{
+			key: "archived",
+			label: t("projectsOverview.showArchived"),
+			checked: showArchived,
+			onSelect: toggleArchived,
+		},
+	];
 	return (
 		<ProjectShell
-			wide
+			menu={menu}
+			tools={[
+				{
+					id: "new",
+					icon: "plus",
+					label: t("projects.new"),
+					onSelect: () => navigate("/projects/new"),
+				},
+			]}
 			actions={
 				<>
 					<Menu
@@ -192,14 +213,7 @@ export function ProjectsOverviewPage(): ReactNode {
 								{...p}
 							/>
 						)}
-						items={[
-							{
-								key: "archived",
-								label: t("projectsOverview.showArchived"),
-								checked: showArchived,
-								onSelect: toggleArchived,
-							},
-						]}
+						items={menu}
 					/>
 					<Button
 						variant="primary"
@@ -214,11 +228,9 @@ export function ProjectsOverviewPage(): ReactNode {
 			}
 		>
 			<div data-testid="projects-overview" className="flex flex-col gap-3">
-				<ErrorText error={projects.error} />
-				{projects.isPending ? (
-					<div className="flex justify-center p-6 text-muted">
-						<Spinner size={18} />
-					</div>
+				<LoadError query={projects} />
+				{!projects.data ? (
+					projects.isPending && <Skeleton count={4} />
 				) : active.length === 0 ? (
 					<div data-testid="projects-empty">
 						<EmptyState icon="folder" title={t("projectsPage.empty")}>
@@ -249,31 +261,27 @@ export function ProjectsOverviewPage(): ReactNode {
 				)}
 				{showArchived && (
 					<Card title={t("sidebar.archived")} icon="archive">
-						{archived.isPending ? (
-							<div className="flex justify-center p-3 text-muted">
-								<Spinner size={16} />
-							</div>
-						) : archivedList.length === 0 ? (
-							<>
-								<ErrorText error={archived.error} />
-								<p className="py-2 text-muted text-sm">
-									{t("projectsOverview.noArchived")}
-								</p>
-							</>
-						) : (
-							<ul className="-mx-2 flex flex-col">
-								{archivedList.map((p) => (
-									<ProjectRow
-										key={p.id}
-										project={p}
-										activity={activity.get(p.id)}
-										curve={curveFor(p.id)}
-										now={now}
-										archived
-									/>
-								))}
-							</ul>
-						)}
+						<QueryState
+							query={archived}
+							skeleton={<Skeleton variant="rows" count={2} />}
+							isEmpty={() => archivedList.length === 0}
+							empty={<EmptyLine>{t("projectsOverview.noArchived")}</EmptyLine>}
+						>
+							{() => (
+								<ul className="-mx-2 flex flex-col">
+									{archivedList.map((p) => (
+										<ProjectRow
+											key={p.id}
+											project={p}
+											activity={activity.get(p.id)}
+											curve={curveFor(p.id)}
+											now={now}
+											archived
+										/>
+									))}
+								</ul>
+							)}
+						</QueryState>
 					</Card>
 				)}
 			</div>

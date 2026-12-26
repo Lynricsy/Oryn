@@ -40,9 +40,9 @@ import {
 	IconButton,
 	Menu,
 	Radio,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -724,17 +724,11 @@ export function McpOAuthGroup(): ReactNode {
 	const { t } = useTranslation();
 	const list = useMcpOAuthServers();
 	return (
-		<Group title={t("mcpOAuth.title")}>
-			{list.data && <ErrorText error={list.error} />}
+		<Group id="mcp-oauth" title={t("mcpOAuth.title")}>
+			<LoadError query={list} />
 			{list.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
-			) : list.isLoadingError ? (
-				<GroupPanel>
-					<ErrorText error={list.error} />
-				</GroupPanel>
-			) : list.data.servers.length === 0 ? (
+				<Skeleton count={2} />
+			) : list.isLoadingError ? null : list.data.servers.length === 0 ? (
 				<GroupPanel>
 					<p className="text-[13px] text-muted" data-testid="mcp-oauth-empty">
 						{t("mcpOAuth.empty")}

@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { leaveThen } from "../../lib/leave-page";
+import { TOAST_CLOSE } from "../../lib/modal";
 import { dismissToast, type Toast, useToasts } from "../../state/toasts";
 import { Icon } from "./icons";
 import { Button, IconButton, Spinner } from "./primitives";
@@ -14,7 +15,7 @@ import { useToastFocusReturn } from "./ToastLayer";
 function ToastRow({ toast }: { toast: Toast }): ReactNode {
 	const { t } = useTranslation();
 	const ref = useToastFocusReturn();
-	const { action } = toast;
+	const { action, progress } = toast;
 	const run = () => {
 		dismissToast(toast.id);
 		action?.run();
@@ -35,9 +36,32 @@ function ToastRow({ toast }: { toast: Toast }): ReactNode {
 					<Icon name="alert" size={14} className="shrink-0 text-err" />
 				)
 			)}
-			<span className="min-w-0 flex-1 break-words text-fg text-sm">
-				{toast.text}
-			</span>
+			<div className="min-w-0 flex-1 text-sm">
+				<span className="break-words text-fg">{toast.text}</span>
+				{progress && (
+					<>
+						{/* 每秒变几次：不让读屏逐次念，进度从 progressbar 读 */}
+						<div aria-hidden className="text-muted text-xs tabular-nums">
+							{progress.detail}
+						</div>
+						{progress.ratio !== null && (
+							<div
+								role="progressbar"
+								aria-label={toast.text}
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={Math.floor(progress.ratio * 100)}
+								className="mt-1 mb-0.5 h-1 overflow-hidden rounded-full bg-inset"
+							>
+								<div
+									className="h-full rounded-full bg-accent"
+									style={{ width: `${progress.ratio * 100}%` }}
+								/>
+							</div>
+						)}
+					</>
+				)}
+			</div>
 			{action && (
 				<Button
 					size="sm"
@@ -50,8 +74,9 @@ function ToastRow({ toast }: { toast: Toast }): ReactNode {
 			<IconButton
 				icon="close"
 				box="xs"
-				size={13}
 				label={t("common.close")}
+				{...{ [TOAST_CLOSE]: "" }}
+				onMouseDown={(e) => e.preventDefault()}
 				onClick={() => dismissToast(toast.id)}
 			/>
 		</div>

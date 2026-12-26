@@ -18,7 +18,7 @@
  * 由落点选择页（`IntakePicker`）处理，启动后与回到前台时把落点同步给壳；旧壳（bridge < 15）已上传好的分享仍交给首屏输入框、
  * 随即 `shareAck`；Viewport Segments 双段（折叠屏半开）时侧栏走悬浮抽屉。
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
- * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
+ * 桌面 App 无系统标题栏：没有页头的状态（整页与主区的加载中、加载失败、找不到）贴顶放一条可拖动的标题行（`ChromeBar`、`ShellChromeBar`）。
  */
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
@@ -46,7 +46,7 @@ import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
-import { qk, useMe } from "../../api/queries";
+import { qk, useMe, useRealtimeOrbResizeSync } from "../../api/queries";
 import { useRealtimeRecapSync } from "../../api/recap-queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
 import { useRealtimeRoomsSync } from "../../api/room-queries";
@@ -56,7 +56,7 @@ import { useRealtimeSshSync } from "../../api/ssh-queries";
 import { useRealtimeTurnTitlesSync } from "../../api/turn-titles-queries";
 import { useRealtimeWorkItemsSync } from "../../api/workitem-queries";
 import { releaseSplash } from "../../lib/boot-splash";
-import { confirmStore } from "../../lib/confirm";
+import { confirmAction, confirmStore } from "../../lib/confirm";
 import { handoffActivity, handoffThreadId } from "../../lib/handoff";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
@@ -72,8 +72,10 @@ import {
 import {
 	commitFocusedField,
 	confirmLeave,
+	hasRegisteredUnsaved,
 	leaveNow,
 	needsLeaveConfirm,
+	useHasRegisteredUnsaved,
 } from "../../lib/leave-page";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
@@ -83,6 +85,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
 import { prepareDestination } from "../../routes/intent-data";
+import { onSignedInElsewhere } from "../../state/ask-session";
 import { useRealtimeComposerDraftSync } from "../../state/composer-sync";
 import {
 	notificationsStore,
@@ -122,7 +125,7 @@ import {
 	useSection,
 	useSectionTracker,
 } from "./useSection";
-import { ChromeBar, FullscreenLights } from "./WindowControls";
+import { ChromeBar, ShellChromeBar, useChromeSides } from "./WindowControls";
 
 /** 手机抽屉进出场时长，与列侧栏的收起动画一致 */
 const DRAWER_MS = 260;
@@ -264,7 +267,11 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	return (
 		<Suspense
 			fallback={
-				<div className="flex h-dvh items-center justify-center text-muted">
+				<div
+					data-page-loading=""
+					className="relative flex h-dvh items-center justify-center text-muted"
+				>
+					<ChromeBar />
 					<Spinner size={20} />
 				</div>
 			}
@@ -367,13 +374,19 @@ function useHandoff() {
 /**
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
- * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」。
+ * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」；桌面 App 的窄窗口里排在标题行下面，
+ * 不盖住窗口按钮。
  */
 function BottomDock(): ReactNode {
+	const { left, right } = useChromeSides();
+	const top =
+		left || right
+			? "max-sm:in-data-modal-open:top-14"
+			: "max-sm:in-data-modal-open:top-3";
 	return (
 		<ToastLayer
 			id="toast-layer-actions"
-			className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe max-sm:in-data-modal-open:top-3 max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0"
+			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0`}
 		>
 			<ServerErrors />
 			<Toasts />
@@ -431,6 +444,8 @@ function Shell(): ReactNode {
 	useRealtimeProjectTodosSync();
 	// Space 协调者的提问卡同理
 	useRealtimeOwnerQuestionsSync();
+	// agent 换 orb 配置的申请：连上与重连后补一次
+	useRealtimeOrbResizeSync();
 	// 项目关联（M53）同理
 	useRealtimeProjectLinksSync();
 	// Boxes（M23）同理
@@ -530,15 +545,42 @@ function Shell(): ReactNode {
 		return off;
 	}, [me.data, openFromNotification]);
 
+	// 会话在别的标签页重新登录好了：核对身份，断在「未登录」的实时连接重新连上
+	useEffect(
+		() =>
+			onSignedInElsewhere(() => {
+				void qc.invalidateQueries({ queryKey: qk.me });
+				if (connectionStore.getState().status === "unauthorized")
+					realtime.connect();
+			}),
+		[qc],
+	);
+
+	const askingRelogin = useRef(false);
 	useEffect(() => {
 		const onUnauthorized = () => {
 			const target = intentDestination(location.key, here);
 			if (host.kind === "tauri") host.reauth(target);
-			else navigate(`/login?next=${encodeURIComponent(target)}`);
+			else if (hasRegisteredUnsaved()) {
+				// 表单的内容只在这一页里，换页就没了：留在原处，请主人在新标签页登录后回来保存
+				if (askingRelogin.current) return;
+				askingRelogin.current = true;
+				void confirmAction({
+					title: t("auth.expiredTitle"),
+					body: t("auth.expiredUnsaved"),
+					action: t("auth.reloginInTab"),
+				}).then((ok) => {
+					askingRelogin.current = false;
+					if (ok) window.open("/login", "_blank", "noopener");
+				});
+			} else
+				navigate(`/login?next=${encodeURIComponent(target)}`, {
+					state: { expired: authenticated },
+				});
 		};
 		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-	}, [navigate, location.key, here]);
+	}, [navigate, location.key, here, authenticated, t]);
 
 	// 只有明确的鉴权失效才离开当前界面（浏览器去登录页，壳重新换取 App 会话）：网络错误 / 5xx 时凭据仍然有效，
 	// 离开只会白白清掉页面状态；壳里的 reauth 还会删旧会话并计入「60 秒内 3 次」循环保护，持续出错会把用户锁在连接页
@@ -553,7 +595,8 @@ function Shell(): ReactNode {
 	// 启动画面（lib/boot-splash.ts）：身份就绪、或确定显示失败页时交接。首页 / 认证卡片在 layout effect 里先把大品牌标
 	// 接到自己的品牌标上（同一次提交里先于这里），其它页面在这里整体淡出；要跳登录页时留给登录卡片接
 	const booting = me.isPending || (authLost && tauri);
-	const redirecting = authLost && !tauri;
+	const holdsForm = useHasRegisteredUnsaved();
+	const redirecting = authLost && !tauri && !holdsForm;
 	useEffect(() => {
 		if (!booting && !redirecting) releaseSplash();
 	}, [booting, redirecting]);
@@ -570,6 +613,7 @@ function Shell(): ReactNode {
 		return (
 			<Navigate
 				to={`/login?next=${encodeURIComponent(intentDestination(location.key, here))}`}
+				state={{ expired: authenticated }}
 				replace
 			/>
 		);
@@ -604,9 +648,13 @@ function Shell(): ReactNode {
 		<main
 			className={`flex h-full min-w-0 flex-1 flex-col ${mainSafe} ${expandedFrame ? "" : "bg-panel"}`}
 		>
+			<ShellChromeBar />
 			<Suspense
 				fallback={
-					<div className="grid flex-1 place-items-center text-muted">
+					<div
+						data-page-loading=""
+						className="grid flex-1 place-items-center text-muted"
+					>
 						<Spinner size={20} />
 					</div>
 				}
@@ -700,8 +748,6 @@ function Shell(): ReactNode {
 			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />
-			{/* macOS 全屏：左上角自绘红绿灯，指针移上去才出现（不在全屏 / 不在桌面壳里时为空） */}
-			<FullscreenLights />
 			{/* iPhone Duo 竖栏：页头按钮与分区底栏竖排在系统给的一侧（各档同一个位置，不进 SinkLayout 的卡片与侧栏层） */}
 			{rail && <Rail />}
 		</>

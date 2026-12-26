@@ -97,6 +97,14 @@ WHERE ts <= @before_ts AND (ts < @before_ts OR (ts = @before_ts AND id < @before
 ORDER BY ts DESC, id DESC
 LIMIT 1 OFFSET @skip;
 
+-- Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
+-- name: ListThreadSearchBodies :many
+SELECT d.seq, d.entry_id, CAST(f.body AS TEXT) AS body
+FROM search_docs d JOIN search_fts f ON f.rowid = d.id
+WHERE d.thread_id = @thread_id AND d.seq > @after_seq
+ORDER BY d.seq
+LIMIT @limit;
+
 -- Space coordinator search (M56, internal/search/scope.go). The scope is part of every query below, so threads outside it
 -- influence neither the hits nor the budgets: work threads of the space (@space) or of its project (@project; NULL = the space
 -- has none and matches nothing), no hidden and no runner threads; @thread narrows to one of them ('' = any).

@@ -3,34 +3,32 @@
  * 展示全集群节点在线状态、运行中/总 Orb 分布、宿主机与 Orb 内存/存储/CPU 占用、快照缓存与任务队列健康度，
  * 并可逐节点展开查看下属 Orb 实时采样、钻取历史曲线（OrbDrawer）及执行快捷运维操作。
  */
+
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useProvidersOverview } from "../api/queries";
 import { useStatsMeta } from "../api/stats-queries";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	OrbDistributionBar,
 	ProviderCard,
 	StackedResourceBar,
-	type StackedResourceBarProps,
 	VolumeUsageBar,
-	type VolumeUsageBarProps,
 } from "../components/providers/ProviderCard";
 import { OrbDrawer } from "../components/stats/OrbDrawer";
 import { Sheet } from "../components/ui/data";
-import { Icon, type IconName } from "../components/ui/icons";
+import { Icon } from "../components/ui/icons";
+import { KpiCard } from "../components/ui/KpiCard";
 import {
 	Button,
 	EmptyState,
-	ErrorText,
 	IconButton,
-	Spinner,
 	TextInput,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
+import { Segmented } from "../components/ui/Segmented";
 import {
 	cpuShare,
 	formatBytes,
@@ -40,68 +38,15 @@ import {
 	formatRelative,
 	withUnlimitedCount,
 } from "../lib/format";
-import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
-type NodeFilter = "all" | "online" | "offline" | "disabled";
-
-function SummaryKpiCard({
-	testId,
-	icon,
-	label,
-	value,
-	badgeText,
-	sub,
-	bar,
-	volumeBar,
-	extra,
-}: {
-	testId: string;
-	icon: IconName;
-	label: string;
-	value: string;
-	badgeText?: string;
-	sub?: ReactNode;
-	bar?: StackedResourceBarProps;
-	volumeBar?: VolumeUsageBarProps;
-	extra?: ReactNode;
-}): ReactNode {
-	return (
-		<div
-			data-testid={testId}
-			className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-panel px-3.5 py-3"
-		>
-			<div className="flex items-center justify-between gap-2">
-				<span className="inline-flex min-w-0 items-center gap-1.5 truncate text-faint text-xs">
-					<Icon name={icon} size={13} className="shrink-0" />
-					<span className="truncate">{label}</span>
-				</span>
-				{badgeText && (
-					<span className="shrink-0 font-mono text-muted text-xs tabular-nums">
-						{badgeText}
-					</span>
-				)}
-			</div>
-			<div className="truncate font-semibold text-fg text-xl tabular-nums">
-				{value}
-			</div>
-			{bar && <StackedResourceBar {...bar} />}
-			{volumeBar && <VolumeUsageBar {...volumeBar} />}
-			{extra}
-			{sub && (
-				<div className="truncate text-faint text-xs tabular-nums">{sub}</div>
-			)}
-		</div>
-	);
-}
+const NODE_FILTERS = ["all", "online", "offline", "disabled"] as const;
+type NodeFilter = (typeof NODE_FILTERS)[number];
 
 export function ProvidersOverviewPage(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 
 	const overview = useProvidersOverview();
 	const [nodeFilter, setNodeFilter] = useState<NodeFilter>("all");
@@ -193,33 +138,29 @@ export function ProvidersOverviewPage(): ReactNode {
 	const activeJobs = (summary?.jobs.queued ?? 0) + (summary?.jobs.claimed ?? 0);
 	const kpiCols =
 		bp === "compact"
-			? "grid-cols-1 sm:grid-cols-2"
+			? "grid-cols-2"
 			: bp === "medium"
 				? "grid-cols-2 lg:grid-cols-3"
 				: "grid-cols-3";
 
-	const filterButtons: { key: NodeFilter; label: string; count: number }[] = [
-		{
-			key: "all",
+	const filterText: Record<NodeFilter, { label: string; count: number }> = {
+		all: {
 			label: t("providers.overview.filterAll"),
 			count: summary?.providersTotal ?? 0,
 		},
-		{
-			key: "online",
+		online: {
 			label: t("providers.overview.filterOnline"),
 			count: summary?.providersOnline ?? 0,
 		},
-		{
-			key: "offline",
+		offline: {
 			label: t("providers.overview.filterOffline"),
 			count: summary?.providersOffline ?? 0,
 		},
-		{
-			key: "disabled",
+		disabled: {
 			label: t("providers.overview.filterDisabled"),
 			count: summary?.providersDisabled ?? 0,
 		},
-	];
+	};
 
 	// 锚定抽屉打开时刻（按分钟取整），避免每次 15s 轮询或搜索按键生成新 queryKey 击穿缓存
 	const inspectingId = inspecting?.id;
@@ -228,71 +169,91 @@ export function ProvidersOverviewPage(): ReactNode {
 		return { drawerFrom: to - 24 * 3600_000, drawerTo: to };
 	}, [inspectingId]);
 
+	const updatedAt =
+		data?.generatedAt &&
+		t("providers.overview.updatedAt", {
+			time: formatRelative(data.generatedAt),
+		});
+	const refresh = () => void overview.refetch();
+	const manage = () => navigate("/settings/compute");
+
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="gauge" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 flex-1 truncate font-semibold text-sm">
-					{t("providers.overview.title")}
-				</h1>
-				{data?.generatedAt && (
-					<span className="hidden text-faint text-xs tabular-nums sm:inline">
-						{t("providers.overview.updatedAt", {
-							time: formatRelative(data.generatedAt),
-						})}
-					</span>
-				)}
-				<IconButton
-					icon="refresh"
-					box="sm"
-					size={14}
-					busy={overview.isFetching}
-					label={t("providers.overview.refresh")}
-					onClick={() => void overview.refetch()}
-				/>
-				{bp === "compact" ? (
-					<IconButton
-						icon="settings"
-						box="sm"
-						size={14}
-						label={t("providers.overview.manage")}
-						onClick={() => navigate("/settings/compute")}
-					/>
-				) : (
-					<Button
-						size="sm"
-						icon="settings"
-						onClick={() => navigate("/settings/compute")}
-					>
-						{t("providers.overview.manage")}
-					</Button>
-				)}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			<PageHeader
+				icon="gauge"
+				title={t("providers.overview.title")}
+				actions={
+					<>
+						{updatedAt && (
+							<span className="hidden text-faint text-xs tabular-nums sm:inline">
+								{updatedAt}
+							</span>
+						)}
+						<IconButton
+							icon="refresh"
+							box="sm"
+							busy={overview.isFetching}
+							label={t("providers.overview.refresh")}
+							onClick={refresh}
+						/>
+						{bp === "compact" ? (
+							<IconButton
+								icon="settings"
+								box="sm"
+								label={t("providers.overview.manage")}
+								onClick={manage}
+							/>
+						) : (
+							<Button size="sm" icon="settings" onClick={manage}>
+								{t("providers.overview.manage")}
+							</Button>
+						)}
+					</>
+				}
+				nav={{
+					id: "page:providers",
+					meta: updatedAt ? [{ text: updatedAt }] : [],
+					tools: [
+						{
+							id: "refresh",
+							icon: "refresh",
+							label: t("providers.overview.refresh"),
+							onSelect: refresh,
+						},
+					],
+					menu: [
+						[
+							{
+								key: "manage",
+								icon: "settings",
+								label: t("providers.overview.manage"),
+								onSelect: manage,
+							},
+						],
+					],
+				}}
+			/>
 
 			<div
 				data-testid="providers-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
-					{overview.isPending ? (
-						<div className="flex justify-center pt-[14vh] text-muted">
-							<Spinner size={20} />
-						</div>
-					) : overview.isError ? (
-						<ErrorText error={overview.error} />
+				<PageTop />
+				<div className={`${PAGE_WIDE} flex flex-col gap-4`}>
+					<LoadError query={overview} />
+					{!data ? (
+						overview.isPending && (
+							<>
+								<Skeleton
+									variant="block"
+									height={bp === "expanded" ? 220 : 420}
+								/>
+								<Skeleton count={3} />
+							</>
+						)
 					) : !summary || providers.length === 0 ? (
 						<EmptyState icon="gauge" title={t("providers.overview.emptyTitle")}>
 							<p className="max-w-md text-muted text-sm">
@@ -301,6 +262,7 @@ export function ProvidersOverviewPage(): ReactNode {
 							<Button
 								variant="primary"
 								icon="plus"
+								className="mt-4"
 								onClick={() => navigate("/settings/compute")}
 							>
 								{t("providers.overview.emptyAction")}
@@ -309,10 +271,9 @@ export function ProvidersOverviewPage(): ReactNode {
 					) : (
 						<>
 							{/* 全局算力 KPI 面板 */}
-							<div className={`grid gap-2.5 ${kpiCols}`}>
-								<SummaryKpiCard
+							<div className={`grid gap-2 ${kpiCols}`}>
+								<KpiCard
 									testId="kpi-providers-nodes"
-									icon="box"
 									label={t("providers.overview.kpi.nodes")}
 									value={`${summary.providersOnline} / ${summary.providersTotal}`}
 									sub={t("providers.overview.kpi.nodesSub", {
@@ -320,56 +281,34 @@ export function ProvidersOverviewPage(): ReactNode {
 										disabled: summary.providersDisabled,
 									})}
 								/>
-								<SummaryKpiCard
+								<KpiCard
 									testId="kpi-providers-orbs"
-									icon="bolt"
 									label={t("providers.overview.kpi.orbs")}
 									value={`${summary.orbs.running} / ${summary.orbs.total}`}
-									extra={
-										<OrbDistributionBar
-											counts={summary.orbs}
-											label={t("providers.overview.kpi.orbs")}
-										/>
-									}
 									sub={t("providers.overview.kpi.orbsSub", {
 										frozen: summary.orbs.frozen,
 										stopped: summary.orbs.stopped,
 										failed: summary.orbs.failed,
 									})}
-								/>
-								<SummaryKpiCard
+								>
+									<OrbDistributionBar
+										counts={summary.orbs}
+										label={t("providers.overview.kpi.orbs")}
+									/>
+								</KpiCard>
+								<KpiCard
 									testId="kpi-providers-memory"
-									icon="memory"
 									label={t("providers.overview.kpi.memory")}
 									value={
 										summary.live.sampledOrbs > 0
 											? formatMemoryMB(summary.live.memUsedMB)
 											: formatMemoryMB(summary.allocated.runningMemoryMB)
 									}
-									badgeText={
+									badge={
 										orbMemPct !== undefined
 											? t("providers.overview.node.orbShare", {
 													pct: formatPercent(orbMemPct),
 												})
-											: undefined
-									}
-									bar={
-										orbMemPct !== undefined
-											? {
-													orbPct: orbMemPct,
-													hostTotalPct: hostMemPct,
-													orbLegend: t("providers.overview.node.barOrb", {
-														value: formatMemoryMB(summary.live.memUsedMB),
-													}),
-													otherLegend:
-														otherMemMB !== undefined
-															? t("providers.overview.node.barOther", {
-																	value: formatMemoryMB(otherMemMB),
-																})
-															: undefined,
-													label: t("providers.overview.kpi.memory"),
-													testId: "kpi-bar-memory",
-												}
 											: undefined
 									}
 									sub={withUnlimitedCount(
@@ -391,35 +330,37 @@ export function ProvidersOverviewPage(): ReactNode {
 												}),
 										summary.allocated.runningUnlimitedMemory,
 									)}
-								/>
-								<SummaryKpiCard
+								>
+									{orbMemPct !== undefined && (
+										<StackedResourceBar
+											orbPct={orbMemPct}
+											hostTotalPct={hostMemPct}
+											orbLegend={t("providers.overview.node.barOrb", {
+												value: formatMemoryMB(summary.live.memUsedMB),
+											})}
+											otherLegend={
+												otherMemMB !== undefined
+													? t("providers.overview.node.barOther", {
+															value: formatMemoryMB(otherMemMB),
+														})
+													: undefined
+											}
+											label={t("providers.overview.kpi.memory")}
+											testId="kpi-bar-memory"
+										/>
+									)}
+								</KpiCard>
+								<KpiCard
 									testId="kpi-providers-storage"
-									icon="database"
 									label={t("providers.overview.kpi.storage")}
 									value={
 										hasOrbDisk ? formatBytes(summary.host.orbDiskBytes) : "—"
 									}
-									badgeText={
+									badge={
 										hostDiskPct !== undefined
 											? t("providers.overview.node.hostVolShare", {
 													pct: formatPercent(hostDiskPct),
 												})
-											: undefined
-									}
-									volumeBar={
-										hostDiskPct !== undefined
-											? {
-													percent: hostDiskPct,
-													legendLeft: t(
-														"providers.overview.node.hostVolLegend",
-														{
-															used: formatBytes(summary.host.diskUsedBytes),
-															total: formatBytes(summary.host.diskTotalBytes),
-														},
-													),
-													label: t("providers.overview.kpi.storage"),
-													testId: "kpi-bar-storage",
-												}
 											: undefined
 									}
 									sub={
@@ -441,10 +382,21 @@ export function ProvidersOverviewPage(): ReactNode {
 													count: summary.snapshots.readyCount,
 												})
 									}
-								/>
-								<SummaryKpiCard
+								>
+									{hostDiskPct !== undefined && (
+										<VolumeUsageBar
+											percent={hostDiskPct}
+											legendLeft={t("providers.overview.node.hostVolLegend", {
+												used: formatBytes(summary.host.diskUsedBytes),
+												total: formatBytes(summary.host.diskTotalBytes),
+											})}
+											label={t("providers.overview.kpi.storage")}
+											testId="kpi-bar-storage"
+										/>
+									)}
+								</KpiCard>
+								<KpiCard
 									testId="kpi-providers-cpu"
-									icon="cpu"
 									label={t("providers.overview.kpi.cpu")}
 									value={
 										summary.live.sampledOrbs > 0
@@ -453,34 +405,11 @@ export function ProvidersOverviewPage(): ReactNode {
 													n: formatCpus(summary.allocated.runningCpus),
 												})
 									}
-									badgeText={
+									badge={
 										orbCpuPct !== undefined
 											? t("providers.overview.node.orbShare", {
 													pct: formatPercent(orbCpuPct),
 												})
-											: undefined
-									}
-									bar={
-										orbCpuPct !== undefined
-											? {
-													orbPct: orbCpuPct,
-													hostTotalPct: hostCpuPct,
-													orbLegend: t("providers.overview.node.barOrb", {
-														value: t("panel.cores", {
-															n: formatCpus(orbCpuCores),
-														}),
-													}),
-													otherLegend:
-														otherCpuCores !== undefined
-															? t("providers.overview.node.barOther", {
-																	value: t("panel.cores", {
-																		n: formatCpus(otherCpuCores),
-																	}),
-																})
-															: undefined,
-													label: t("providers.overview.kpi.cpu"),
-													testId: "kpi-bar-cpu",
-												}
 											: undefined
 									}
 									sub={withUnlimitedCount(
@@ -496,10 +425,32 @@ export function ProvidersOverviewPage(): ReactNode {
 												}),
 										summary.allocated.runningUnlimitedCpu,
 									)}
-								/>
-								<SummaryKpiCard
+								>
+									{orbCpuPct !== undefined && (
+										<StackedResourceBar
+											orbPct={orbCpuPct}
+											hostTotalPct={hostCpuPct}
+											orbLegend={t("providers.overview.node.barOrb", {
+												value: t("panel.cores", {
+													n: formatCpus(orbCpuCores),
+												}),
+											})}
+											otherLegend={
+												otherCpuCores !== undefined
+													? t("providers.overview.node.barOther", {
+															value: t("panel.cores", {
+																n: formatCpus(otherCpuCores),
+															}),
+														})
+													: undefined
+											}
+											label={t("providers.overview.kpi.cpu")}
+											testId="kpi-bar-cpu"
+										/>
+									)}
+								</KpiCard>
+								<KpiCard
 									testId="kpi-providers-jobs"
-									icon="snapshot"
 									label={t("providers.overview.kpi.jobs")}
 									value={
 										activeJobs > 0
@@ -518,30 +469,21 @@ export function ProvidersOverviewPage(): ReactNode {
 
 							{/* 筛选与搜索条 */}
 							<div className="flex flex-wrap items-center justify-between gap-2">
-								<div
-									role="tablist"
-									onKeyDown={focusKeys}
-									aria-label={t("providers.overview.title")}
-									className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-0.5"
-								>
-									{filterButtons.map((btn) => (
-										<button
-											key={btn.key}
-											type="button"
-											role="tab"
-											aria-selected={nodeFilter === btn.key}
-											onClick={() => setNodeFilter(btn.key)}
-											className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs tabular-nums transition-colors ${
-												nodeFilter === btn.key
-													? "bg-active font-medium text-fg"
-													: "text-muted hover:bg-hover hover:text-fg"
-											}`}
-										>
-											<span>{btn.label}</span>
-											<span className="text-faint">{btn.count}</span>
-										</button>
-									))}
-								</div>
+								<Segmented
+									label={t("providers.overview.title")}
+									attr="data-node-filter"
+									options={NODE_FILTERS}
+									value={nodeFilter}
+									text={(k) => (
+										<>
+											{filterText[k].label}
+											<span className="text-faint tabular-nums">
+												{filterText[k].count}
+											</span>
+										</>
+									)}
+									onChange={setNodeFilter}
+								/>
 								<div className="relative w-full sm:w-80">
 									<Icon
 										name="search"
@@ -559,9 +501,10 @@ export function ProvidersOverviewPage(): ReactNode {
 
 							{/* 节点详情卡片列表 */}
 							{filteredProviders.length === 0 ? (
-								<div className="rounded-lg border border-border bg-panel px-4 py-8 text-center text-faint text-sm">
-									{t("providers.overview.noMatch")}
-								</div>
+								<EmptyState
+									icon="search"
+									title={t("providers.overview.noMatch")}
+								/>
 							) : (
 								<div className="flex flex-col gap-3">
 									{filteredProviders.map((item, idx) => (

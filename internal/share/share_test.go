@@ -886,6 +886,26 @@ func TestScanTitleAndAttachmentNames(t *testing.T) {
 	assert.NotContains(t, string(b), hiddenRef.ID)
 }
 
+// 顶替标题（首条消息原文或附件名）不进公开面：线程刚建好、消息还没落进会话记录就分享也一样，快照不会把它冻结进去。
+func TestStandInTitleStaysPrivate(t *testing.T) {
+	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
+		t.Run(string(mode), func(t *testing.T) {
+			e := newEnv(t)
+			e.thread(tid, "我的住址是某某路\u2060", nil)
+			sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: mode})
+			require.NoError(t, err)
+			assert.Equal(t, "我的住址是某某路", sh.ThreadTitle, "主人自己的列表照常显示")
+			ps, err := e.svc.PublicShare(e.ctx, sh.Slug)
+			require.NoError(t, err)
+			assert.Equal(t, "Untitled", ps.Title)
+			for _, p := range []string{"", ".md"} {
+				res := do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+sh.Slug+p)
+				assert.NotContains(t, res.Body.String(), "某某路", p)
+			}
+		})
+	}
+}
+
 // F5：快照固化创建时扫描过的条目集合与内容；条目被改写、叶子被删后，快照不回落到别的分支，
 // 也不出现改写后的内容；标题同样冻结在创建时。
 func TestSnapshotFrozenAfterRewrite(t *testing.T) {

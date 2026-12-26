@@ -10,9 +10,9 @@ import {
 	Button,
 	Dialog,
 	Field,
-	Spinner,
 	TextInput,
 } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { formatDateTime } from "../../../../lib/format";
 import { MemoryError } from "./errors";
 
@@ -75,10 +75,9 @@ export function OwnerBriefDialog({
 						</div>
 					</Field>
 				</form>
+				<MemoryError step="ownerLoadBrief" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.error ? (
-					<MemoryError step="ownerLoadBrief" error={q.error} />
+					<Skeleton variant="block" height={240} />
 				) : b ? (
 					<div className="flex flex-col gap-2">
 						<div className="flex flex-wrap items-center gap-2 text-faint text-xs">

@@ -17,7 +17,7 @@ import { motionAllowed } from "../../lib/motion";
 import { indexStore } from "../../state/stores";
 import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
 import { CardGlyph } from "../layout/pane-parts";
-import { Icon } from "../ui/icons";
+import { IconButton } from "../ui/primitives";
 import { useOpenWorkItem, useWorkItemLink } from "./item-link";
 import {
 	itemStatusTile,
@@ -182,16 +182,15 @@ export function WorkItemRow({
 				/>
 			)}
 			{onSuggestion && (
-				<button
-					type="button"
+				<IconButton
+					icon="lightbulb"
+					box="sm"
 					data-work-item-suggestion=""
-					aria-label={t("workItems.suggestion")}
+					label={t("workItems.suggestion")}
 					title={t("workItems.suggestionHint")}
-					className="absolute top-1/2 right-1.5 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
+					className="absolute top-1/2 right-1.5 -translate-y-1/2"
 					onClick={onSuggestion}
-				>
-					<Icon name="lightbulb" size={16} aria-hidden />
-				</button>
+				/>
 			)}
 		</li>
 	);

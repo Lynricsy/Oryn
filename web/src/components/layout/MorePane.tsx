@@ -18,7 +18,13 @@ import { useSidebarShown } from "../../state/ui";
 import { StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { MORE_ENTRIES, type MoreEntry } from "./more-entries";
-import { closeOnCompact, LIST_LINK, LIST_ROW, PANE_SCROLL } from "./pane-parts";
+import {
+	closeOnCompact,
+	LIST_LINK,
+	LIST_ROW,
+	PANE_SCROLL,
+	revealCurrentRow,
+} from "./pane-parts";
 
 const MODE_ICON = {
 	system: "monitor",
@@ -56,21 +62,12 @@ export const MorePane = memo(function MorePane({
 	const settingsNav = useSettingsNavInSidebar();
 	// 在设置页里点了「更多」：换回列表，直到换页
 	const [listAt, setListAt] = useState<string | null>(null);
+	const automations = pathname === "/settings/automations";
 	// 换了页就忘掉：不然从统计回到同一个设置页，目录不见了
 	useEffect(() => setListAt((at) => (at === pathname ? at : null)), [pathname]);
 	useEffect(() => {
 		if (!active) return;
-		const box = scrollRef.current;
-		const row = box?.querySelector("[aria-current=page]");
-		if (!box || !row || !pathname) return;
-		// 只滚本分区的滚动区（scrollIntoView 会带动外壳）；底部让出 scroll-padding（悬浮底栏的高度）
-		const b = box.getBoundingClientRect();
-		const r = row.getBoundingClientRect();
-		const s = getComputedStyle(box);
-		const top = b.top + (Number.parseFloat(s.scrollPaddingTop) || 0);
-		const bottom = b.bottom - (Number.parseFloat(s.scrollPaddingBottom) || 0);
-		if (r.top < top) box.scrollTop -= top - r.top;
-		else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
+		if (pathname) revealCurrentRow(scrollRef.current);
 	}, [active, pathname]);
 	const connection = conn !== "open" && (
 		<div
@@ -132,15 +129,17 @@ export const MorePane = memo(function MorePane({
 							<NavLink
 								key={e.key}
 								to={
-									settingsNav && e.key === "settings"
+									settingsNav && e.key === "settings" && !automations
 										? `${pathname}${search}`
 										: e.to
 								}
+								// 自动化自己有一行，在那一页时「设置」不同时高亮
+								end={automations}
 								data-more-entry={e.key}
 								onPointerEnter={() => preloadRouteForPath(e.to)}
 								onFocus={() => preloadRouteForPath(e.to)}
 								onClick={() => {
-									if (e.key === "settings") setListAt(null);
+									if (e.to.startsWith("/settings")) setListAt(null);
 									closeOnCompact();
 								}}
 								className={LIST_LINK}

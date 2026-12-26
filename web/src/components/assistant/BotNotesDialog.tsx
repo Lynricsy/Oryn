@@ -13,6 +13,7 @@ import {
 import { clearSent } from "../../lib/dialog-draft";
 import { useDropSavedDraft } from "../../state/kept-drafts";
 import { Button, Dialog, ErrorText, Spinner, TextArea } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { NotesHistory } from "./NotesHistory";
 
 export function BotNotesDialog({
@@ -72,12 +73,13 @@ export function BotNotesDialog({
 						data-testid="notes-count"
 						className={`shrink-0 self-center text-xs tabular-nums ${over ? "text-err" : "text-faint"}`}
 					>
-						{count} / {NOTES_LIMIT}
+						{/* 没读到备忘时字数未知，不显示成 0 */}
+						{(notes.data || draft !== null) && `${count} / ${NOTES_LIMIT}`}
 					</span>
 					<Button
 						variant="primary"
 						busy={put.isPending}
-						disabled={!dirty || over}
+						disabled={!notes.data || !dirty || over}
 						onClick={() => void save(text)}
 					>
 						{t("common.save")}
@@ -87,10 +89,9 @@ export function BotNotesDialog({
 		>
 			<div data-testid="bot-side-notes" className="flex flex-col gap-2">
 				<p className="m-0 text-muted text-xs">{t("mainline.notes.hint")}</p>
+				<LoadError query={notes} />
 				{notes.isPending ? (
-					<div className="flex justify-center py-3 text-muted">
-						<Spinner size={14} />
-					</div>
+					<Skeleton variant="block" height={260} />
 				) : notes.isLoadingError ? null : (
 					<TextArea
 						mono={false}
@@ -106,7 +107,7 @@ export function BotNotesDialog({
 						}}
 					/>
 				)}
-				<ErrorText error={notes.error ?? put.error} />
+				<ErrorText error={put.error} />
 			</div>
 		</Dialog>
 	);

@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Button } from "../ui/primitives";
 
 export function ExpandedEditor({
@@ -51,7 +52,11 @@ export function ExpandedEditor({
 			className="fixed inset-0 z-50 flex flex-col bg-bg pt-safe pb-safe"
 			onKeyDown={onKeyDown}
 		>
-			<header className="flex items-center gap-3 border-border/70 border-b px-4 py-2">
+			<header
+				data-window-drag=""
+				className="flex items-center gap-3 border-border/70 border-b px-4 py-2"
+			>
+				<ChromeLead />
 				<h2 className="min-w-0 flex-1 truncate font-semibold text-fg text-sm">
 					{t("composerExpand.title")}
 				</h2>
@@ -61,6 +66,7 @@ export function ExpandedEditor({
 				<Button size="sm" icon="minimize" onClick={onCollapse}>
 					{t("composerExpand.collapse")}
 				</Button>
+				<ChromeTail />
 			</header>
 			<div className="relative mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
 				{children}

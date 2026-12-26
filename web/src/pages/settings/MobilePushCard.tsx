@@ -13,6 +13,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Callout } from "../../components/ui/data";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import {
 	host,
@@ -122,7 +123,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 		setSent(true);
 	};
 	// 一行「后台推送」：说明在 meta、动作在行尾；警告与错误（要看到才能处理）放在行下方的 Callout
-	let meta: ReactNode = <Spinner />;
+	let meta: ReactNode = error === null ? <Spinner /> : null;
 	let trailing: ReactNode = null;
 	let notice: ReactNode = null;
 	if (push) {
@@ -291,7 +292,13 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 						{(notice || error !== null) && (
 							<div className="flex flex-col gap-2">
 								{notice}
-								<ErrorText error={error} />
+								{info ? (
+									<ErrorText error={error} />
+								) : (
+									<LoadError
+										query={{ error, isFetching: false, refetch: refresh }}
+									/>
+								)}
 							</div>
 						)}
 					</GroupRow>

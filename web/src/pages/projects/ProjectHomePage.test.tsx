@@ -329,7 +329,9 @@ describe("项目主页：最近线程与服务", () => {
 	it("没有线程：说明与新建线程；没有服务时没有服务卡", async () => {
 		mount(`/projects/${ORYN.id}`);
 		const card = await screen.findByTestId("project-recent");
-		expect(card).toHaveTextContent(i18n.t("projectHome.noThreads"));
+		await waitFor(() =>
+			expect(card).toHaveTextContent(i18n.t("projectHome.noThreads")),
+		);
 		expect(
 			within(card).getByRole("button", { name: "新建线程" }),
 		).toBeInTheDocument();

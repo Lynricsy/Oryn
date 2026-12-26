@@ -321,7 +321,7 @@ func TestRoomConfirmCardInRoomTurn(t *testing.T) {
 	assert.Equal(t, rooms.AuthorBot, row.AuthorKind)
 	assert.Equal(t, f.id("Alice"), derefStr(row.BotID))
 	assert.Equal(t, ToolCreateRoom, card["action"])
-	assert.Equal(t, `Let Alice create the room "Review"?`, card["what"])
+	assert.Equal(t, "允许 Bot 建群聊房间「Review」？", card["what"])
 	assert.Equal(t, "pending", card["state"])
 	assert.Equal(t, cfm, card["confirmationId"])
 	assert.NotContains(t, derefStr(row.Card), f.id("Bob"), "卡面不含参数原文")

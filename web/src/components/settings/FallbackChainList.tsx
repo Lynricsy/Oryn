@@ -161,7 +161,6 @@ export function FallbackChainList({
 									<IconButton
 										icon="chevronUp"
 										box="sm"
-										size={14}
 										label={t("agentPages.roles.fallbackMoveUp", {
 											model: entry,
 										})}
@@ -171,7 +170,6 @@ export function FallbackChainList({
 									<IconButton
 										icon="chevronDown"
 										box="sm"
-										size={14}
 										label={t("agentPages.roles.fallbackMoveDown", {
 											model: entry,
 										})}
@@ -181,7 +179,6 @@ export function FallbackChainList({
 									<IconButton
 										icon="close"
 										box="sm"
-										size={14}
 										label={t("agentPages.models.remove", { model: entry })}
 										disabled={disabled}
 										onClick={() =>

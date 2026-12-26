@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Orb } from "../../api/client";
+import type { Entry, Orb } from "../../api/client";
 import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
@@ -411,6 +411,52 @@ describe("ChangesPanel", () => {
 		expect(statusReqs().at(-1)?.query.get("root")).toBe(
 			"/home/user/workspace/repo",
 		);
+	});
+
+	it("不是 git 仓库：说明之下列出对话里记录到的改动，新建的文件看得到内容", async () => {
+		const id = "T-c6b";
+		const entry = (seq: number, message: Record<string, unknown>) =>
+			({
+				threadId: id,
+				seq,
+				file: "main.jsonl",
+				entryId: `E${seq}`,
+				parentId: seq > 1 ? `E${seq - 1}` : undefined,
+				type: "message",
+				ts: seq,
+				payload: { type: "message", message },
+			}) as unknown as Entry;
+		getThreadStore(id).setState({
+			entries: [
+				entry(1, { role: "user", content: "写个说明" }),
+				entry(2, {
+					role: "assistant",
+					content: [
+						{
+							type: "toolCall",
+							id: "w1",
+							name: "write",
+							arguments: { path: "NOTES.md", content: "第一行说明\n" },
+						},
+					],
+				}),
+				entry(3, {
+					role: "toolResult",
+					toolCallId: "w1",
+					toolName: "write",
+					content: [],
+					details: {},
+					isError: false,
+				}),
+			],
+		});
+		render(<ChangesPanel threadId={id} orbId="orb-chg0000000000000000000e8" />);
+		expect(await screen.findByText(t("runReview.recorded"))).toBeVisible();
+		expect(screen.getByText(t("changes.notRepo"))).toBeInTheDocument();
+		expect(
+			document.querySelector('[data-run-change="w1"]'),
+		).toBeInTheDocument();
+		expect(screen.queryByText(t("runReview.noDiff.create"))).toBeNull();
 	});
 
 	it("旧版 orbd：显示「旧版本」提示", async () => {

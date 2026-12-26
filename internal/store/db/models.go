@@ -328,6 +328,7 @@ type Bot struct {
 	RecapTz            string  `json:"recapTz"`
 	RecapNextAt        *int64  `json:"recapNextAt"`
 	Advisor            *int64  `json:"advisor"`
+	Model              *string `json:"model"`
 }
 
 type BotImport struct {
@@ -587,6 +588,14 @@ type ComposerPhrase struct {
 	Position  int64  `json:"position"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
+}
+
+type ConfigApply struct {
+	ID        string  `json:"id"`
+	CopyID    string  `json:"copyId"`
+	ProjectID *string `json:"projectId"`
+	UndoEnc   []byte  `json:"undoEnc"`
+	CreatedAt int64   `json:"createdAt"`
 }
 
 type ConfigCopy struct {
@@ -2214,15 +2223,33 @@ type SlashCommandCache struct {
 }
 
 type Space struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Goal       string  `json:"goal"`
-	ProjectID  *string `json:"projectId"`
-	ThreadID   string  `json:"threadId"`
-	CreatedAt  int64   `json:"createdAt"`
-	UpdatedAt  int64   `json:"updatedAt"`
-	ArchivedAt *int64  `json:"archivedAt"`
-	Icon       *string `json:"icon"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Goal        string  `json:"goal"`
+	ProjectID   *string `json:"projectId"`
+	ThreadID    string  `json:"threadId"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+	Icon        *string `json:"icon"`
+	NotifyLevel string  `json:"notifyLevel"`
+}
+
+type SpaceMessage struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	FromThread  *string `json:"fromThread"`
+	ToThread    string  `json:"toThread"`
+	ReplyTo     string  `json:"replyTo"`
+	Text        string  `json:"text"`
+	CreatedAt   int64   `json:"createdAt"`
+	SentAt      *int64  `json:"sentAt"`
+	SettledAt   *int64  `json:"settledAt"`
+	AnsweredAt  *int64  `json:"answeredAt"`
+	Attempts    int64   `json:"attempts"`
+	NextAt      *int64  `json:"nextAt"`
+	Unconfirmed int64   `json:"unconfirmed"`
+	ClosedAt    *int64  `json:"closedAt"`
 }
 
 type SpaceNote struct {
@@ -2336,6 +2363,15 @@ type SwapOp struct {
 type SwapOpThread struct {
 	OpID     string `json:"opId"`
 	ThreadID string `json:"threadId"`
+}
+
+type TaggedInput struct {
+	ThreadID  string  `json:"threadId"`
+	Tag       string  `json:"tag"`
+	Anchor    int64   `json:"anchor"`
+	Sha       string  `json:"sha"`
+	WrittenAt int64   `json:"writtenAt"`
+	Failed    *string `json:"failed"`
 }
 
 type Thread struct {
@@ -2487,6 +2523,10 @@ type ThreadReport struct {
 	Attempts    int64  `json:"attempts"`
 	NextAt      *int64 `json:"nextAt"`
 	SentAt      *int64 `json:"sentAt"`
+	Phase       string `json:"phase"`
+	Unconfirmed int64  `json:"unconfirmed"`
+	NoteKey     string `json:"noteKey"`
+	ReportedAt  *int64 `json:"reportedAt"`
 }
 
 type ThreadSend struct {
@@ -2507,6 +2547,8 @@ type ThreadSend struct {
 	Stopped     int64  `json:"stopped"`
 	Anchor      int64  `json:"anchor"`
 	Sha         string `json:"sha"`
+	Unsure      int64  `json:"unsure"`
+	Peer        string `json:"peer"`
 }
 
 type ThreadShare struct {

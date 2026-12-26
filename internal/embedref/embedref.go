@@ -145,6 +145,67 @@ func MessageTargets(line []byte) []string {
 	return messageTargets(line, "![", Targets)
 }
 
+// recordTool 是线程内的录屏工具；它停止录制的结果以 `details.path` 给出录像文件。
+const recordTool = "desktop_record"
+
+// SnapshotTargets 返回一行会话里要做快照的本地目标：助手正文的图片语法（MessageTargets），以及录屏结果里的录像路径。
+func SnapshotTargets(line []byte) []string {
+	if ts := MessageTargets(line); ts != nil {
+		return ts
+	}
+	return recordingTargets(line)
+}
+
+// recordingTargets 取成功的录屏结果里的录像路径：直接调用时在 details 里，经 `write xd://…` 派发时在 details.xdev.inner，
+// 经 bash 工具命令调用时在 details.toolCommands[].inner。脚本里的命令各看自己的退出码，与脚本整体成败无关
+// （Web 的同一判断在 components/transcript/media-work.ts）。
+func recordingTargets(line []byte) []string {
+	if !bytes.Contains(line, []byte(`"`+recordTool+`"`)) || !bytes.Contains(line, []byte(`"toolResult"`)) {
+		return nil
+	}
+	type recording struct {
+		Path string `json:"path"`
+	}
+	type dispatch struct {
+		Tool     string `json:"tool"`
+		ExitCode int    `json:"exitCode"`
+		// 别的工具的 details 形状各异，只解析录屏的
+		Inner json.RawMessage `json:"inner"`
+	}
+	var m struct {
+		Type    string `json:"type"`
+		Message struct {
+			Role     string `json:"role"`
+			ToolName string `json:"toolName"`
+			IsError  bool   `json:"isError"`
+			Details  struct {
+				recording
+				Xdev         dispatch   `json:"xdev"`
+				ToolCommands []dispatch `json:"toolCommands"`
+			} `json:"details"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message.Role != "toolResult" {
+		return nil
+	}
+	d := m.Message.Details
+	calls := d.ToolCommands
+	if !m.Message.IsError {
+		if m.Message.ToolName == recordTool && d.Path != "" {
+			return []string{d.Path}
+		}
+		calls = append(calls, d.Xdev)
+	}
+	var out []string
+	for _, c := range calls {
+		var rec recording
+		if c.Tool == recordTool && c.ExitCode == 0 && json.Unmarshal(c.Inner, &rec) == nil && rec.Path != "" {
+			out = append(out, rec.Path)
+		}
+	}
+	return out
+}
+
 // MessageLinkTargets 同 MessageTargets，另外收集普通链接的目标。
 func MessageLinkTargets(line []byte) []string {
 	return messageTargets(line, "](", LinkTargets)

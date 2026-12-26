@@ -25,7 +25,11 @@ import { nativeItems } from "../../lib/native-header";
 import { getThreadStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
-import { ThreadHeader, useThreadActions } from "./ThreadHeader";
+import {
+	groupThreadMenu,
+	ThreadHeader,
+	useThreadActions,
+} from "./ThreadHeader";
 
 const PROJECT = { id: "P-hdr", name: "oryn", icon: "" };
 
@@ -109,7 +113,7 @@ describe("ThreadHeader orb 状态胶囊", () => {
 			state: "ready",
 			lastSetup: FAILED_SETUP as Orb["lastSetup"],
 		});
-		expect(chip).toHaveAccessibleName("orb 状态：环境 setup 失败");
+		expect(chip).toHaveAccessibleName("orb 状态：环境初始化失败");
 	});
 
 	it.each([
@@ -233,7 +237,7 @@ describe("ThreadHeader 信息面板开关", () => {
 });
 
 describe("ThreadHeader More Actions", () => {
-	it("「复制链接」「分享链接…」「在 App 中打开」（浏览器里才有）之后是「成本与用量」，跳到按本线程筛选的统计页", () => {
+	it("相近的收进子菜单：分享里能分清公开链接与发送到其他 App；「其他」里的成本跳到按本线程筛选的统计页", () => {
 		const id = "T-hdr-cost";
 		getThreadStore(id)
 			.getState()
@@ -256,12 +260,18 @@ describe("ThreadHeader More Actions", () => {
 			</QueryClientProvider>,
 		);
 		fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-		const names = screen.getAllByRole("menuitem").map((m) => m.textContent);
-		expect(names.indexOf("分享链接…")).toBe(names.indexOf("复制链接") + 1);
-		expect(names.indexOf("在 App 中打开")).toBe(names.indexOf("分享链接…") + 1);
-		expect(names.indexOf("成本与用量")).toBe(
-			names.indexOf("在 App 中打开") + 1,
-		);
+		const names = () =>
+			screen.getAllByRole("menuitem").map((m) => m.textContent);
+		expect(names().slice(0, 4)).toEqual(["改名", "置顶", "稍后提醒", "定时…"]);
+		fireEvent.click(screen.getByRole("menuitem", { name: "分享" }));
+		expect(names()).toEqual([
+			"复制链接",
+			"公开链接…",
+			"发送到其他 App…",
+			"在 App 中打开",
+		]);
+		fireEvent.click(screen.getByRole("button", { name: "分享" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "其他" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "成本与用量" }));
 		expect(screen.getByTestId("where")).toHaveTextContent(
 			`/stats/usage?thread=${id}&range=all`,
@@ -286,6 +296,13 @@ describe("useThreadActions 与 iOS 原生菜单", () => {
 			),
 		});
 		const { items } = result.current;
+		// 宽页头的分组菜单一项不漏
+		const grouped = groupThreadMenu(items, i18n.t).flatMap((i) =>
+			["sharing", "other"].includes(i.key) ? (i.children ?? []) : [i],
+		);
+		expect(grouped.map((i) => i.key).sort()).toEqual(
+			items.map((i) => i.key).sort(),
+		);
 		const native = nativeItems(items);
 		expect(native.map((i) => i.id)).toEqual(items.map((i) => i.key));
 		for (const [i, src] of items.entries())
@@ -306,6 +323,50 @@ describe("useThreadActions 与 iOS 原生菜单", () => {
 		);
 	});
 
+	it.each([
+		["还在这一页：回到首页", false],
+		["等的时候去了别处：不带走，只说一声", true],
+	])("删除线程，%s", async (_name, left) => {
+		const id = `T-hdr-del-${left}`;
+		const client = new QueryClient();
+		let gone: ((r: Response) => void) | undefined;
+		vi.stubGlobal("fetch", async (r: Request) =>
+			r.method === "DELETE"
+				? new Promise<Response>((resolve) => {
+						gone = resolve;
+					})
+				: Response.json({}),
+		);
+		toastsStore.setState({ toasts: [] });
+		window.history.pushState(null, "", `/t/${id}`);
+		const { result } = renderHook(() => useThreadActions(id), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>
+					<MemoryRouter initialEntries={[`/t/${id}`]}>
+						{children}
+						<Where />
+					</MemoryRouter>
+				</QueryClientProvider>
+			),
+		});
+		void result.current.items.find((i) => i.key === "delete")?.onSelect?.();
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		await act(async () => settleConfirm(true));
+		await waitFor(() => expect(gone).toBeDefined());
+		if (left) window.history.pushState(null, "", "/t/other");
+		await act(async () => gone?.(new Response(null, { status: 204 })));
+		if (left) {
+			await waitFor(() =>
+				expect(toastsStore.getState().toasts.at(-1)?.text).toMatch(/^已删除/),
+			);
+			expect(screen.getByTestId("where")).toHaveTextContent(`/t/${id}`);
+		} else {
+			await waitFor(() =>
+				expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/),
+			);
+			expect(toastsStore.getState().toasts).toEqual([]);
+		}
+	});
 	it("「从记忆里忘掉」先确认后果，确认后才忘掉，没删完时如实说", async () => {
 		const id = "T-hdr-forget";
 		const posts: string[] = [];

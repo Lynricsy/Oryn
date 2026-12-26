@@ -384,7 +384,6 @@ export function UploadQueue({ uploads }: { uploads: Uploads }): ReactNode {
 									{!FINISHED[it.status] && (
 										<IconButton
 											icon="close"
-											size={12}
 											label={t("common.cancel")}
 											onClick={() => uploads.cancel(it.id)}
 										/>

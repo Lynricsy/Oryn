@@ -1,7 +1,7 @@
 /**
  * 线程页头（渐进模糊纱）：宽页头 `ThreadHeader` 是面包屑 Space / 项目 / 标题卡（图标 + 可编辑标题 + 代码）、定时胶囊、orb 胶囊、会话树 / 面板 / More Actions；
  * 手机是 `CompactThreadHeader`（另一个文件），两者共用这里的 `useThreadActions`（全部线程操作与对话框）。
- * 桌面 App 无系统标题栏：整条页头是拖动区（按钮、标题等可交互元素除外）；`chromeLeft` / `chromeRight` 时两端放窗口控件。
+ * 桌面 App 无系统标题栏：整条页头是拖动区（按钮、标题等可交互元素除外）；两端给窗口控件让位。
  * 定时（M9）：线程内定时显示 `ScheduleChip`，「每次新建线程」定时建出的线程显示 `ScheduleRunChip`，More Actions 有「定时…」；
  * GitHub（M14）：线程关联的 PR 显示 `PrChip`（最多两枚），在定时胶囊之后、orb 胶囊之前；
  * M15：触发规则建立的 issue 任务或发布哨兵的状态显示 `GitHubTaskChip`（`thread.githubTask`），紧跟在 PR 胶囊之后；
@@ -44,7 +44,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
 import { PrChip, prRepoLabel } from "../github/PrChip";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -357,6 +357,8 @@ export function useThreadActions(threadId: string): {
 	};
 	const { archive, dialog: archiveDialog } = useArchiveThread();
 	const forgetMemory = useForgetMemoryThread();
+	const title =
+		parseTitleCard(thread?.title ?? "").text || t("thread.untitled");
 	const items: MenuItem[] = [
 		{
 			key: "pin",
@@ -419,6 +421,8 @@ export function useThreadActions(threadId: string): {
 						key: "archiveShipped",
 						icon: "rocket" as const,
 						label: t("thread.archiveShipped"),
+						hint: t("thread.archiveShippedHint"),
+						title: t("thread.archiveShippedTitle"),
 						onSelect: act(() => archive(thread ?? { id: threadId }, true)),
 					},
 				]),
@@ -436,7 +440,7 @@ export function useThreadActions(threadId: string): {
 		},
 		{
 			key: "color",
-			icon: "target",
+			icon: "palette",
 			label: t("thread.color"),
 			children: [
 				...THREAD_COLORS.map((c) => ({
@@ -505,6 +509,12 @@ export function useThreadActions(threadId: string): {
 				),
 		},
 		{
+			key: "find",
+			icon: "search",
+			label: t("actions.findInThread"),
+			onSelect: () => uiStore.getState().setFind(threadId),
+		},
+		{
 			key: "share",
 			icon: "share",
 			label: t("share.header.action"),
@@ -544,12 +554,12 @@ export function useThreadActions(threadId: string): {
 		},
 		{
 			key: "forgetMemory",
-			icon: "memory",
+			icon: "brain",
 			label: t("memoryPage.browse.forget"),
 			onSelect: async () => {
 				if (
 					!(await confirmAction({
-						title: t("memoryPage.browse.forgetTitle"),
+						title: t("memoryPage.browse.forgetTitle", { title }),
 						body: t("memoryPage.browse.forgetBody"),
 						action: t("memoryPage.browse.forget"),
 						danger: true,
@@ -575,7 +585,7 @@ export function useThreadActions(threadId: string): {
 			onSelect: async () => {
 				if (
 					!(await confirmAction({
-						title: t("thread.deleteConfirm"),
+						title: t("thread.deleteConfirm", { title }),
 						body: t(
 							threadOrbNow(threadId)?.missing
 								? "thread.deleteConfirmBodyMissing"
@@ -587,13 +597,52 @@ export function useThreadActions(threadId: string): {
 				)
 					return;
 				act(async () => {
+					const from = location.pathname;
 					await deleteThread(threadId);
-					navigate(threadHomePath(thread));
+					// 等的时候去了别处：不带走，只说一声
+					if (location.pathname === from) navigate(threadHomePath(thread));
+					else showToast({ text: t("thread.deleted", { title }) });
 				})();
 			},
 		},
 	];
 	return { items, act, error, openSchedule, archiveDialog };
+}
+
+/**
+ * 宽页头的菜单：常用的在前，相近的收进一级子菜单，组间画分隔线，一屏放得下。每个线程操作都要出现在某一组里。
+ * 手机标题菜单自己分组（`CompactThreadHeader`）。
+ */
+export function groupThreadMenu(
+	items: readonly MenuItem[],
+	t: TFunction,
+): MenuItem[] {
+	const pick = (...keys: string[]) =>
+		keys.flatMap((k) => items.find((i) => i.key === k) ?? []);
+	return [
+		pick("rename", "pin", "snooze", "schedule"),
+		pick("find", "fork", "swapOrb", "attachments", "export"),
+		[
+			{
+				key: "sharing",
+				icon: "share" as const,
+				label: t("thread.menuShare"),
+				children: pick("link", "share", "systemShare", "openInApp"),
+			},
+			...pick("color"),
+			{
+				key: "other",
+				icon: "list" as const,
+				label: t("thread.menuOther"),
+				children: pick("labels", "mute", "costUsage", "debug", "forgetMemory"),
+			},
+		],
+		pick("archive", "archiveShipped", "delete"),
+	].flatMap((group, g) =>
+		group.map((item, i) =>
+			g > 0 && i === 0 ? { ...item, divider: true } : item,
+		),
+	);
 }
 
 /**
@@ -605,8 +654,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 	sidebarToggle,
 	veil = HEADER_VEIL,
 	safeTop = 0,
-	chromeLeft = false,
-	chromeRight = false,
 	infoBeside = false,
 }: {
 	threadId: string;
@@ -616,10 +663,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 	veil?: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px）：页头往下推这么多、纱从屏幕顶部盖起（轻模糊）；缺省 0 */
 	safeTop?: number;
-	/** 页头是窗口最左侧的标题行（侧栏没占着左上角）：左侧窗口控件放这里 */
-	chromeLeft?: boolean;
-	/** 页头是窗口最右侧的标题行（右面板没展开）：右侧自绘按钮放这里 */
-	chromeRight?: boolean;
 	/** 旁边正显示着信息面板：orb / runner 的状态、规格都在那里，页头不再重复这枚胶囊 */
 	infoBeside?: boolean;
 }): ReactNode {
@@ -639,6 +682,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 	const space = useThreadSpace(thread?.spaceId);
 	const { items, act, error, openSchedule, archiveDialog } =
 		useThreadActions(threadId);
+	const menu = groupThreadMenu(items, t);
 	const isRunner = orb?.kind === "runner";
 	// iPhone Duo 竖栏在时树、信息面板、更多这三个进竖栏（Rail.tsx），页头只留标题与状态
 	const rail = useRail() !== null;
@@ -666,7 +710,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 						id: "more",
 						icon: "more",
 						label: t("thread.moreActions"),
-						menu: items,
+						menu,
 					},
 				]
 			: null,
@@ -690,7 +734,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 				<i />
 				<i />
 			</div>
-			<ChromeLead show={chromeLeft} />
+			<ChromeLead />
 			{(sidebarToggle || sidebarCollapsed) && (
 				<IconButton
 					icon={sidebarToggle ? "menu" : "sidebar"}
@@ -751,7 +795,11 @@ export const ThreadHeader = memo(function ThreadHeader({
 			) : (
 				<button
 					type="button"
-					className="flex min-w-0 shrink items-center gap-1.5 rounded-md px-1 py-1 text-left font-semibold text-sm tracking-tight transition-colors duration-150 hover:bg-hover"
+					className="flex shrink-[99] items-center gap-1.5 rounded-md px-1 py-1 text-left font-semibold text-sm tracking-tight transition-colors duration-150 hover:bg-hover"
+					// 标题是点击改名的入口，再挤也留着：先把标题缩到这么宽，还不够才收起后面放不下的胶囊；短标题不撑宽
+					style={{
+						minWidth: `min(9rem, ${(card.text.length || 6) * 0.5 + 2.5}em)`,
+					}}
 					title={t("thread.clickToRename")}
 					onClick={() => setEditing(card.text)}
 				>
@@ -788,80 +836,85 @@ export const ThreadHeader = memo(function ThreadHeader({
 					)}
 				</button>
 			)}
-			{editing === null && (thread?.publicShares ?? 0) > 0 && (
-				// 有未撤销的公开链接：中性徽标，点开分享对话框管理；窄页头只留地球图标，把宽度让给标题。
-				// 读屏名固定为「已公开」（与宽页头上看得见的字一致），链接数量在悬停提示里
-				<button
-					type="button"
-					className="inline-flex shrink-0 rounded-sm"
-					aria-label={t("share.header.badge")}
-					title={t("share.header.badgeTitle", { n: thread?.publicShares ?? 0 })}
-					onClick={() => uiStore.getState().open({ kind: "share" })}
-				>
-					<span className="hidden @md/header:inline-flex">
-						<Badge icon="globe">{t("share.header.badge")}</Badge>
-					</span>
-					<span className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted @md/header:hidden">
-						<Icon name="globe" size={14} />
-					</span>
-				</button>
-			)}
-			{editing === null && thread?.schedule && (
-				<ScheduleChip
-					schedule={thread.schedule}
-					onOpen={() => openSchedule({ mode: "thread" })}
-				/>
-			)}
-			{editing === null && thread?.scheduleRun && (
-				<ScheduleRunChip
-					run={thread.scheduleRun}
-					onOpen={() =>
-						openSchedule({
-							mode: "new_thread",
-							id: thread.scheduleRun?.scheduleId ?? "",
-						})
-					}
-				/>
-			)}
-			{editing === null &&
-				thread?.pulls
-					?.slice(0, 2)
-					.map((p) => (
-						<PrChip
-							key={`${p.repo}#${p.number}`}
-							threadId={threadId}
-							pull={p}
-							repoLabel={prRepoLabel(
-								p,
-								project?.github?.fullName,
-								thread.linkedRepos,
-							)}
+			{/* 状态胶囊：放不下时横向滚动，不挤标题 */}
+			<div className="focus-inset flex h-[26px] min-w-0 shrink items-center gap-x-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] empty:hidden [&::-webkit-scrollbar]:hidden">
+				{editing === null && (thread?.publicShares ?? 0) > 0 && (
+					// 有未撤销的公开链接：中性徽标，点开分享对话框管理；窄页头只留地球图标，把宽度让给标题。
+					// 读屏名固定为「已公开」（与宽页头上看得见的字一致），链接数量在悬停提示里
+					<button
+						type="button"
+						className="inline-flex shrink-0 rounded-sm"
+						aria-label={t("share.header.badge")}
+						title={t("share.header.badgeTitle", {
+							n: thread?.publicShares ?? 0,
+						})}
+						onClick={() => uiStore.getState().open({ kind: "share" })}
+					>
+						<span className="hidden @md/header:inline-flex">
+							<Badge icon="globe">{t("share.header.badge")}</Badge>
+						</span>
+						<span className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted @md/header:hidden">
+							<Icon name="globe" size={14} />
+						</span>
+					</button>
+				)}
+				{editing === null && thread?.schedule && (
+					<ScheduleChip
+						schedule={thread.schedule}
+						onOpen={() => openSchedule({ mode: "thread" })}
+					/>
+				)}
+				{editing === null && thread?.scheduleRun && (
+					<ScheduleRunChip
+						run={thread.scheduleRun}
+						onOpen={() =>
+							openSchedule({
+								mode: "new_thread",
+								id: thread.scheduleRun?.scheduleId ?? "",
+							})
+						}
+					/>
+				)}
+				{editing === null &&
+					thread?.pulls
+						?.slice(0, 2)
+						.map((p) => (
+							<PrChip
+								key={`${p.repo}#${p.number}`}
+								threadId={threadId}
+								pull={p}
+								repoLabel={prRepoLabel(
+									p,
+									project?.github?.fullName,
+									thread.linkedRepos,
+								)}
+							/>
+						))}
+				{editing === null && thread?.githubTask && (
+					<GitHubTaskChip task={thread.githubTask} />
+				)}
+				{editing === null &&
+					orb &&
+					!infoBeside &&
+					(isRunner ? (
+						<RunnerChip
+							orb={orb}
+							cwd={thread?.cwd}
+							working={thread?.state === "working"}
 						/>
+					) : orb.box ? (
+						<BoxChip
+							orb={orb}
+							cwd={thread?.cwd}
+							working={thread?.state === "working"}
+						/>
+					) : (
+						<OrbChip orb={orb} working={thread?.state === "working"} />
 					))}
-			{editing === null && thread?.githubTask && (
-				<GitHubTaskChip task={thread.githubTask} />
-			)}
-			{editing === null &&
-				orb &&
-				!infoBeside &&
-				(isRunner ? (
-					<RunnerChip
-						orb={orb}
-						cwd={thread?.cwd}
-						working={thread?.state === "working"}
-					/>
-				) : orb.box ? (
-					<BoxChip
-						orb={orb}
-						cwd={thread?.cwd}
-						working={thread?.state === "working"}
-					/>
-				) : (
-					<OrbChip orb={orb} working={thread?.state === "working"} />
-				))}
-			{editing === null && thread?.kind === "work" && (
-				<BrowserRelayChip threadId={threadId} />
-			)}
+				{editing === null && thread?.kind === "work" && (
+					<BrowserRelayChip threadId={threadId} />
+				)}
+			</div>
 			<span className="min-w-0 flex-1" />
 			{error && (
 				<span className="max-w-40 truncate text-err text-xs" title={error}>
@@ -884,21 +937,14 @@ export const ThreadHeader = memo(function ThreadHeader({
 						/>
 					)}
 					<Menu
-						items={items}
+						items={menu}
 						trigger={(p) => (
-							<button
-								type="button"
-								aria-label={t("thread.moreActions")}
-								className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-								{...p}
-							>
-								<Icon name="more" size={16} />
-							</button>
+							<IconButton icon="more" label={t("thread.moreActions")} {...p} />
 						)}
 					/>
 				</>
 			)}
-			{chromeRight && <WindowControls side="right" className="ml-1" />}
+			<ChromeTail />
 			{archiveDialog}
 		</header>
 	);

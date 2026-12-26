@@ -516,6 +516,41 @@ describe("RolesPage", () => {
 		expect(rolePuts[1]).toEqual({ role: "gone" });
 	});
 
+	it("config.yml 读取失败：不把还在用的 role 当成遗留头像，重试后照常列出", async () => {
+		home.files["config.yml"] = "cycleOrder: [default, gone]\n";
+		const real = globalThis.fetch;
+		// 头像接口先答完，config.yml 才失败：「没有遗留头像」不是因为头像还没读到
+		let avatarsRead = () => {};
+		const avatars = new Promise<void>((resolve) => {
+			avatarsRead = resolve;
+		});
+		let down = true;
+		vi.stubGlobal(
+			"fetch",
+			async (input: Request | string, init?: RequestInit) => {
+				const url = input instanceof Request ? input.url : input;
+				if (down && url.endsWith("/config.yml")) {
+					await avatars;
+					return Response.json(
+						{ code: "internal", message: "boom" },
+						{ status: 500 },
+					);
+				}
+				const res = await real(input, init);
+				if (url.endsWith("/role-identities")) avatarsRead();
+				return res;
+			},
+		);
+		renderPage(<RolesPage />);
+		const cycle = within(document.getElementById("role-cycle") as HTMLElement);
+		expect(await cycle.findByText("没能读取这部分内容")).toBeInTheDocument();
+		expect(screen.queryByText("遗留头像")).toBeNull();
+		down = false;
+		fireEvent.click(cycle.getByRole("button", { name: "重试" }));
+		await waitFor(() => roleRow("gone"));
+		expect(screen.queryByText("遗留头像")).toBeNull();
+	});
+
 	it("默认思考档位：缺省显示「高」，选别的写 config.yml 的 defaultThinkingLevel 并保留注释", async () => {
 		home.files["config.yml"] =
 			"# 我的配置\ncycleOrder: [smol, default] # 轮换\n";

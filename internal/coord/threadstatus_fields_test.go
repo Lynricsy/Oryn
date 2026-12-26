@@ -24,6 +24,7 @@ var statusFields = map[string]bool{
 	"schedule.enabled": false, "schedule.nextRunAt": false, "kind": false, "createdAt": false, "url": false,
 	"detail.costUsd": false, "detail.toolErrors": false,
 	"detail.pulls.number": false, "detail.pulls.state": false, "detail.pulls.draft": false, "detail.pulls.checks": false,
+	"unconfirmedReport.report": false, "unconfirmedReport.sentAt": false, "unconfirmedReport.missing": false, // 控制面写下的编号、时刻与类别
 	"detail.lastReply.seq": false, "detail.lastReply.chars": false, "detail.lastReply.check": false, // check 按脱敏后的全文算
 	"detail.workState.state": false, "detail.workState.pushed": false, "detail.workState.uncommittedFiles": false,
 	"detail.workState.uncommittedTruncated": false, "detail.workState.unpushedCommits": false, "detail.workState.sampledAt": false,
