@@ -38,10 +38,12 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 		require.NoError(t, err)
 	}
 	reg(tid, "a1", "out/demo clip.mp4", '1', "video/mp4")
+	name := "a.mp4"
+	_, err := e.st.Q.InsertEntryEmbed(e.ctx, db.InsertEntryEmbedParams{ThreadID: tid, EntryID: "r1", Target: "/home/user/recordings/a.mp4", Sha256: sha('6'), Size: 4, Mime: "video/mp4", Name: &name, CreatedAt: 1})
+	require.NoError(t, err)
 	reg(tid, "a2", "side.png", '2', "image/png")
 	reg(tid, "a3", "gone.png", '3', "image/png") // 目标只在行内代码里：公开内容不再写着它
 	reg(other, "x1", "o.png", '4', "image/png")
-	reg(tid, "r1", "/home/user/recordings/a.mp4", '6', "video/mp4")
 	reg(tid, "r1", "/home/user/other.mp4", '7', "video/mp4") // 录屏结果里没有这个文件
 	for _, c := range []byte("1234567") {
 		p := filepath.Join(e.dir, "blob-"+string(c))
@@ -74,7 +76,7 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 		"u1": nil,
 		"a1": {{Target: "out/demo clip.mp4", Sha256: sha('1'), Size: 4, Mime: "video/mp4"}},
 		"a3": nil,
-		"r1": {{Target: "/home/user/recordings/a.mp4", Sha256: sha('6'), Size: 4, Mime: "video/mp4"}},
+		"r1": {{Target: "/home/user/recordings/a.mp4", Sha256: sha('6'), Size: 4, Mime: "video/mp4", Name: &name}},
 	}, got)
 }
 

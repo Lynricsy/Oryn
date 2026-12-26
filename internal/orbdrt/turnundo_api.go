@@ -100,9 +100,15 @@ func (r *Runtime) handleGitTurns(w http.ResponseWriter, req *http.Request) {
 
 func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	res := apigen.GitTurnList{Turns: []apigen.GitTurn{}, Undos: []apigen.TurnUndoRecord{}}
-	repos, err := r.turnRepos(req)
+	undosOnly, err := boolQuery(req, "undos", false)
 	if err != nil {
 		return res, err
+	}
+	var repos []turnRepo
+	if !undosOnly {
+		if repos, err = r.turnRepos(req); err != nil {
+			return res, err
+		}
 	}
 	r.undoMu.RLock()
 	defer r.undoMu.RUnlock()
@@ -130,9 +136,18 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 				continue
 			}
 			g.Go(func() error {
+				key := s.Start + s.End
+				if n, ok := r.turnFiles.Load(key); ok { // 两棵树不会变，数过一次就够
+					c.repo.Files = n.(int)
+					return nil
+				}
 				out, _, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "diff", "--no-ext-diff", "-M", "--name-only", "-z", "--ignore-submodules=none", s.Start, s.End, "--")
+				if err != nil {
+					return err
+				}
 				c.repo.Files = len(gitdiff.NULFields(out))
-				return err
+				r.turnFiles.Store(key, c.repo.Files)
+				return nil
 			})
 		}
 	}
@@ -229,7 +244,7 @@ func (r *Runtime) previewUndo(ctx context.Context, repos []turnRepo, turns []str
 
 func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string) (repoUndo, error) {
 	u := repoUndo{repo: repo, view: apigen.TurnUndoRepo{
-		Mount: mountPtr(repo.mount), Unavailable: []apigen.TurnUndoMissingTurn{}, Items: []apigen.TurnUndoItem{},
+		Mount: mountPtr(repo.mount), Root: repo.top, Unavailable: []apigen.TurnUndoMissingTurn{}, Items: []apigen.TurnUndoItem{},
 	}}
 	idx, err := r.readSnapshotIndex(ctx, repo.top)
 	if err != nil {
@@ -305,8 +320,10 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	for i := range u.plan.items {
 		it := &u.plan.items[i]
 		it.Saved = slices.ContainsFunc(it.File.Paths, func(p string) bool { return savedPath(saved, p) })
+		last := it.File.Turns[len(it.File.Turns)-1]
+		it.End = &steps[slices.IndexFunc(steps, func(s undoStep) bool { return s.turn == last })].to
 	}
-	u.view.Items, u.view.Now, u.view.Target, u.view.End = u.plan.items, &tree, &target, &steps[0].to
+	u.view.Items, u.view.Now, u.view.Target = u.plan.items, &tree, &target
 	return u, nil
 }
 
@@ -408,8 +425,14 @@ func (r *Runtime) handleTurnUndo(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// errTurnRunning：控制面看过没有线程在跑之后，又有一轮赶在写入之前开始了。起拍要等撤回写完，所以拿着锁看到的就算数。
+var errTurnRunning = errf(http.StatusConflict, "agent_working", "an agent just started working in this environment; try again when it is done")
+
 func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.TurnUndoRequest) (res apigen.TurnUndoRecord, err error) {
 	defer r.lockUndo()()
+	if r.turns.running() {
+		return res, errTurnRunning
+	}
 	ctx, cancel := context.WithTimeout(ctx, undoTimeout)
 	defer cancel()
 	st, err := r.readUndoState()
@@ -442,12 +465,15 @@ func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.T
 		paths := picked[u.repo.mount]
 		delete(picked, u.repo.mount)
 		var files []apigen.TurnUndoFile
+		var left []undoLeft
 		for _, it := range u.plan.items {
 			if slices.Contains(paths, it.File.Path) {
 				if it.Status != apigen.TurnUndoReady {
 					return res, badRequest("%s cannot be put back", it.File.Path)
 				}
 				files = append(files, it.File)
+			} else if it.Status != apigen.TurnUndoDone {
+				left = append(left, undoLeft{Path: it.File.Path, Turns: it.File.Turns})
 			}
 		}
 		if len(files) != len(paths) {
@@ -458,7 +484,7 @@ func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.T
 		}
 		changes, rec := u.plan.pick(files)
 		works = append(works, undoWork{
-			repo:    undoRecordRepo{Mount: u.repo.mount, Top: u.repo.top, Before: u.now, Files: rec},
+			repo:    undoRecordRepo{Mount: u.repo.mount, Top: u.repo.top, Before: u.now, Files: rec, Left: left},
 			changes: changes, prints: u.plan.prints,
 		})
 	}
@@ -506,6 +532,9 @@ func (r *Runtime) handleTurnUndoRestore(w http.ResponseWriter, req *http.Request
 func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) (res apigen.TurnUndoRestoreResult, err error) {
 	res.Kept = []apigen.TurnUndoSelection{}
 	defer r.lockUndo()()
+	if r.turns.running() {
+		return res, errTurnRunning
+	}
 	ctx, cancel := context.WithTimeout(ctx, undoTimeout)
 	defer cancel()
 	st, err := r.readUndoState()
@@ -522,6 +551,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 	rec := st.Undos[at]
 	var works []undoWork
 	var after []undoRecordRepo // 这次恢复之后还留着的
+	var back []undoRestoredFiles
 	for _, repo := range rec.Repos {
 		work, kept, n := undoWork{}, repo.Files, 0 // 仓库已经不在的整个留着
 		here, err := r.pinned(ctx, rec.ID, repo)   // 原来的位置换成了别的仓库时不照着旧记录写
@@ -534,6 +564,15 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 			}
 		}
 		res.Restored += n
+		if n > 0 {
+			b := undoRestoredFiles{Mount: repo.Mount, Top: repo.Top}
+			for _, f := range repo.Files {
+				if !slices.ContainsFunc(kept, func(k undoneFile) bool { return k.Path == f.Path }) {
+					b.Files = append(b.Files, f.TurnUndoFile)
+				}
+			}
+			back = append(back, b)
+		}
 		if len(work.changes) > 0 {
 			works = append(works, work)
 		}
@@ -548,6 +587,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 		}
 	}
 	record := func(st *undoState) {
+		st.addRestored(rec.ID, back)
 		if len(after) == 0 {
 			st.Undos = slices.Delete(st.Undos, at, at+1)
 		} else {
@@ -561,7 +601,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 		}
 		r.unpinUndo(context.WithoutCancel(ctx), job)
 	} else if res.Restored > 0 { // 主人自己已经改回来了，只剩记录要去掉
-		st.Undos = slices.Clone(st.Undos)
+		st.Undos, st.Restores = slices.Clone(st.Undos), slices.Clone(st.Restores)
 		record(&st)
 		if err := r.writeUndoState(st); err != nil {
 			return apigen.TurnUndoRestoreResult{}, fsError(err)

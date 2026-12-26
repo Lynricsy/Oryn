@@ -351,6 +351,8 @@ type Runtime struct {
 	turns turnSpans
 	// undoMu：撤回、恢复与中断后的收拾独占，拍快照与预览共享（见 turnundo.go）。
 	undoMu sync.RWMutex
+	// turnFiles 是各轮首尾两棵树之间的文件数，键为两个树 id。
+	turnFiles sync.Map
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState

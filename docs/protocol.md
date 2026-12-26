@@ -92,6 +92,11 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
+|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
+|`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
+|`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
+|`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|
+|`POST /api/v1/orbs/{id}/git/turn-undo/restore`|`restoreOrbTurnUndo`|`thread?`；`TurnUndoRestoreRequest{id}`|`TurnUndoRestoreResult`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
 |`POST /api/v1/attachments`|`uploadAttachment`|`name`(必填), `threadId?`；体 `application/octet-stream`|`201 Attachment`|
@@ -215,10 +220,12 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - **怎么判断**：每个文件比三份内容，这一轮开始时的树（目标）、结束时的树（基准）与工作区现在的样子。现在等于基准时直接换回目标；不等时用 `git merge-file` 只退掉这一轮的部分（`merged`）；合不了、二进制又被改过、改完又删掉的是 `conflict`。改名的新旧名字、文件与同名目录互换的两边绑成一项。几轮一起撤时从新到旧逐轮退，一个文件要么全部退完，要么不动。没有强制覆盖。
 - **不碰的**：被忽略的文件、子模块与嵌套仓库、上级路径是符号链接的、名字不是 UTF-8 的、`~/.oryn` 里的、检出来和磁盘上不逐字节相同的（换行转换、有损的过滤器、`assume-unchanged`），都是 `blocked`。快照里这一轮才出现、但可能早就在磁盘上的文件同样不删：按这一轮开始时的忽略规则本来就看不见的（改了 `.gitignore`、用 `add -f` 收进来的），`info/exclude` 与仓库外的忽略文件此后变过的，以及文件创建时间早于起拍的（文件系统不提供创建时间时不看这一条）；放回去就会被忽略的也不放。文件要换掉的同名目录是线程的工作目录、或设了特别权限时不撤。HEAD、分支、暂存区不变。
 - **指纹**：`token` 覆盖有这几轮改动的各仓库此刻的整个工作区、清单与清单里文件的权限。撤回时重新计算，对不上回 409 `turn_undo_stale`，一个文件也不写。清单外的文件变了也算。
-- **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/orbd/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
+- **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
 - **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
 - **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
 - **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+- **控制面**：五个接口都要 hello 特性 `turn-undo`，没有时 409 `orbd_outdated`。`git/turns` 不唤醒 orb，其余会唤醒。撤回与恢复要求这台 orb 上的线程全部空闲或出错，否则 409 `agent_working`（没跑完的后台任务也算在跑）；做完即触发一次「没推送的代码」留存。全局助手、Bot 与 Space 协调者不能调用（`apipolicy.go` 为 deny）。
+- **告诉 agent**：撤回与恢复都不另起一轮。扩展在主 agent 的 `before_agent_start` 里沿当前分支收集用户消息与已经说过的事，经 `orbd.sock` 的 `undo.notice`（`{turns: [{id, text}], told: []}` → `{text, told}`）问还有什么要说，有就附一条 `display:false` 的自定义消息 `oryn-turn-undo`，`details.told` 记下说过的。因此说没说过跟着对话分支走：只提分支上有的轮次；回退、撤销回退、切换分支、重新生成之后按那时的分支重新判断；没说过就恢复了的不提；说过之后恢复的再说一次放回来了。
 
 附件（`attachments` 特性；不经 REST 暴露）：
 
@@ -6754,7 +6761,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - Core 会话里的令牌由 Web 对号。
 - 控制面对象由控制面按线程解析。
 
-迁移 `0119_entry_embeds.sql`。
+迁移 `0119_entry_embeds.sql`、`0190_entry_embed_name.sql`。
 
 ### 写法（agent 侧，`schema/view-tools.json` 的 `embedGuide`）
 
@@ -6767,7 +6774,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。工作线程的媒体快照不带文件名（也不为此唤醒环境），与分享页、已删除的文件一样按解码后的写法显示。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。媒体快照带着 orbd 实际读到的文件名（`EntryEmbed.name`），线程页与分享页据此显示，不为此唤醒环境；较早的快照没有，与已删除的文件一样按解码后的写法显示。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6796,7 +6803,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - size 不超过 100 MiB。
   - target 不超过 1024 字节，且是合法 UTF-8。
   - 每行最多 16 项，同一个 target 只取第一项。
-- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
+- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, name, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
 - **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
   - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。

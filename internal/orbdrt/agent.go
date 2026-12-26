@@ -1245,6 +1245,7 @@ func (s *supervisor) run(p *proc) {
 				p.kill()
 			}
 			<-p.exited
+			t.r.turns.stop(t.id)
 			code, tail = p.exitCode, p.stderr.String()
 			midTurn = p.turnActive.Load()
 			stalled = err != nil && startStalled(err, tail)
