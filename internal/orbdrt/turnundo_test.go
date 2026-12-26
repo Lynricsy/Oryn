@@ -1213,6 +1213,10 @@ func TestTurnUndoHoldsNextTurn(t *testing.T) {
 	assert.Equal(t, "agent_working", code(err))
 	_, err = rt.restoreUndo(t.Context(), nil, "x")
 	assert.Equal(t, "agent_working", code(err))
+	rt.turns.spans[thread1].at = time.Now().Add(-turnFresh) // 没有收尾的一轮不会一直挡着
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "not_found", code(err))
+	rt.turns.begin(thread1)
 	rt.turns.stop(thread1) // agent 进程没了，不会再有收尾
 	_, err = rt.restoreUndo(t.Context(), nil, "x")
 	assert.Equal(t, "not_found", code(err))

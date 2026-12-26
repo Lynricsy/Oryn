@@ -94,6 +94,19 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 	still := func(top, path string, turns []string) bool {
 		return slices.ContainsFunc(onBranch(turns), func(t string) bool { return !undone[noticeFile{top, path, t}] })
 	}
+	// opened 写出这几轮是主人哪几句话开头的，按对话里的先后。
+	opened := func(turns map[string]bool) string {
+		var names []string
+		for _, t := range p.Turns {
+			if turns[t.ID] && t.Text != "" {
+				names = append(names, strconv.Quote(t.Text))
+			}
+		}
+		if len(names) == 0 {
+			return ""
+		}
+		return "（开头是 " + strings.Join(names, "、") + "）"
+	}
 	var b strings.Builder
 	for _, u := range st.Undos {
 		if slices.Contains(p.Told, u.ID) {
@@ -125,17 +138,7 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 				res.Told = append(res.Told, r.ID)
 			}
 		}
-		var names []string
-		for _, t := range p.Turns {
-			if done[t.ID] && t.Text != "" {
-				names = append(names, strconv.Quote(t.Text))
-			}
-		}
-		fmt.Fprintf(&b, "\n撤回了 %d 轮的文件改动", len(done))
-		if len(names) > 0 {
-			b.WriteString("（开头是 " + strings.Join(names, "、") + "）")
-		}
-		b.WriteString("：\n")
+		fmt.Fprintf(&b, "\n撤回了 %d 轮的文件改动%s：\n", len(done), opened(done))
 		writeNoticeList(&b, files)
 		if len(left) > 0 {
 			b.WriteString("这些文件没有撤回，还是现在的样子：\n")
@@ -148,15 +151,19 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 		}
 		res.Told = append(res.Told, r.ID)
 		var files []string
+		back := map[string]bool{}
 		for _, repo := range r.Repos {
 			for _, f := range repo.Files {
 				if still(repo.Top, f.Path, f.Turns) { // 之后又撤回了的，上面已经说了
 					files = append(files, noticePath(repo.Mount, repo.Top, f.Path))
+					for _, t := range onBranch(f.Turns) {
+						back[t] = true
+					}
 				}
 			}
 		}
 		if len(files) > 0 {
-			b.WriteString("\n之前告诉过你撤回了的这些文件，主人又恢复了，那次改动重新生效：\n")
+			fmt.Fprintf(&b, "\n之前告诉过你撤回了的这些文件，主人又恢复了，那 %d 轮%s对它们的改动重新生效：\n", len(back), opened(back))
 			writeNoticeList(&b, files)
 		}
 	}

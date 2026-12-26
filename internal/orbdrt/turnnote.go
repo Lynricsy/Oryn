@@ -159,7 +159,10 @@ type turnSpans struct {
 	dropped bool           // saves 满过，不再可信
 }
 
-type turnSpan struct{ from, to int } // to 为 0 表示还没结束
+type turnSpan struct {
+	from, to int // to 为 0 表示还没结束
+	at       time.Time
+}
 
 type ownerSave struct {
 	seq  int
@@ -173,7 +176,7 @@ func (s *turnSpans) begin(thread string) {
 		s.spans = map[string]*turnSpan{}
 	}
 	s.seq++
-	s.spans[thread] = &turnSpan{from: s.seq}
+	s.spans[thread] = &turnSpan{from: s.seq, at: time.Now()}
 	if !s.openLocked(thread) {
 		s.saves, s.dropped = nil, false
 	}
@@ -188,11 +191,20 @@ func (s *turnSpans) openLocked(except string) bool {
 	return false
 }
 
-// running 报告有没有哪个线程的一轮已经起拍、还没收尾。
+// turnFresh 之内起拍、还没收尾的一轮才算在跑。更早的由控制面判断：它看过没有线程在跑才转来请求，路上用不了这么久。
+// 有的一轮不会收尾（有后台任务时 `/clear`），不能让它一直挡着。
+const turnFresh = time.Minute
+
+// running 报告有没有哪个线程刚开始一轮。
 func (s *turnSpans) running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.openLocked("")
+	for _, sp := range s.spans {
+		if sp.to == 0 && time.Since(sp.at) < turnFresh {
+			return true
+		}
+	}
+	return false
 }
 
 // stop 在线程的 agent 进程退出时调用：没收尾的一轮就算到这里。
