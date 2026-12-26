@@ -21,6 +21,10 @@ type Service struct {
 	syncMu sync.Mutex
 	active atomic.Pointer[[]string]
 
+	planMu    sync.Mutex
+	plans     map[string]plan // 见 Billing
+	planTried time.Time
+
 	retryAfter time.Duration // 读不到登录状态时首次重试的间隔，之后翻倍到 1 分钟
 	retrying   atomic.Bool
 	closed     context.Context
@@ -29,7 +33,7 @@ type Service struct {
 
 // New 使用与 orb、协调宿主及中央模型目录相互独立的 Core 主目录。
 func New(dir, ompPath string, apply func()) *Service {
-	s := &Service{host: newHost(dir, ompPath), apply: apply, retryAfter: 5 * time.Second}
+	s := &Service{host: newHost(dir, ompPath), apply: apply, retryAfter: 5 * time.Second, plans: map[string]plan{}}
 	s.closed, s.stop = context.WithCancel(context.Background())
 	s.login = newLogins(s.host, s.syncAccounts)
 	return s

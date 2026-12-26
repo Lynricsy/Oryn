@@ -336,6 +336,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err := writeFacts(ctx, q, t.id, seq, p.File, *pe, now); err != nil {
 				return err
 			}
+			if isNew {
+				s.writeBilling(ctx, q, orbID, pe, now)
+			}
 			// 新内容不再产出的旧键回到仍持有它的副本上
 			if err := restoreFacts(ctx, q, released, now); err != nil {
 				return err

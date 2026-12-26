@@ -24,6 +24,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -90,6 +91,8 @@ type Config struct {
 	SpaceMoved func(ctx context.Context)
 	// ProjectTodosChanged 在线程交付使关联的项目待办自动完成之后调用，参数是待办所属项目；nil = 不通知。
 	ProjectTodosChanged func(projectID string)
+	// Billing 取一台 orb 在 at 时刻（毫秒）发出的一次模型请求的计费方式；nil = 都判断不了。
+	Billing func(orbID, provider, model string, at int64) billing.Mode
 	// Swap 是 orb 热换的安全边界（M37，orynd.yaml swap 段）。
 	Swap SwapConfig
 }
