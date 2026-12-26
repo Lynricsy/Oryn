@@ -23833,7 +23833,9 @@ type StartThreadCheckRequest struct {
 	Model *ModelRef `json:"model,omitempty"`
 
 	// Role 模型角色
-	Role          *string `json:"role,omitempty"`
+	Role *string `json:"role,omitempty"`
+
+	// ThinkingLevel 缺省 medium
 	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
 }
 

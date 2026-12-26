@@ -7665,7 +7665,7 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 |接口|operationId|说明|
 |---|---|---|
 |`GET /api/v1/threads/{id}/checks`|`listThreadChecks`|新的在前|
-|`POST /api/v1/threads/{id}/checks`|`startThreadCheck`|体 `{role?, model?, thinkingLevel?, focus?}`，`role` 与 `model` 恰好给一个；立即返回。409 `thread_busy`（线程没停）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）|
+|`POST /api/v1/threads/{id}/checks`|`startThreadCheck`|体 `{role?, model?, thinkingLevel?, focus?}`，`role` 与 `model` 恰好给一个，`thinkingLevel` 缺省 `medium`；立即返回。409 `thread_busy`（线程没停）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）|
 |`POST /api/v1/threads/{id}/checks/{checkId}/cancel`|`cancelThreadCheck`|不查了；已经结束的原样返回|
 
 - **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。

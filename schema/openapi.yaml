@@ -27411,7 +27411,7 @@ components:
       properties:
         role: { type: string, maxLength: 128, description: 模型角色 }
         model: { $ref: '#/components/schemas/ModelRef' }
-        thinkingLevel: { type: string, maxLength: 32 }
+        thinkingLevel: { type: string, maxLength: 32, description: 缺省 medium }
         focus: { type: string, maxLength: 500, description: 重点查什么 }
     ThreadCheckState:
       type: string

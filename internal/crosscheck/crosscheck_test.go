@@ -300,6 +300,7 @@ func TestCheckPassesAndCleansUp(t *testing.T) {
 	p := e.th.created[0]
 	assert.True(t, p.Hidden, "不进线程列表")
 	assert.Equal(t, "slow", p.Role)
+	assert.Equal(t, "medium", p.ThinkingLevel)
 	assert.Contains(t, p.Prompt, "边界")
 
 	e.reply("别的回合", fence(changesBody)) // 不是这遍检查的结果

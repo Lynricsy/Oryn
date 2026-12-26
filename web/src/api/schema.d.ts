@@ -21480,6 +21480,7 @@ export interface components {
             /** @description 模型角色 */
             role?: string;
             model?: components["schemas"]["ModelRef"];
+            /** @description 缺省 medium */
             thinkingLevel?: string;
             /** @description 重点查什么 */
             focus?: string;

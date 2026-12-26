@@ -59,6 +59,9 @@ const (
 	// envLimit 是开一台环境、放好改动的上限（含项目的 setup 脚本）；超过就换一台再试，试满 maxAttempts 次算没开成。
 	envLimit    = 10 * time.Minute
 	maxAttempts = 2
+	// defaultThinking 是没指定时的思考档位。实测 8 件事：高档报得更全一些，但小改动的检查比做它本身还久；中档的花费与耗时
+	// 合计约为做事的四分之一。
+	defaultThinking = "medium"
 	// runLimit 是一遍检查从交出任务到给出结论的上限。
 	runLimit = 20 * time.Minute
 	// pollEvery 是等结论时复查一次的间隔：正常靠回合结束的通知，它只兜底控制面重启过、漏了通知的。
@@ -135,6 +138,9 @@ func (s *Service) Start(ctx context.Context, threadID string, p StartParams) (ap
 	p.Role, p.Focus = strings.TrimSpace(p.Role), strings.TrimSpace(p.Focus)
 	if (p.Role == "") == (p.Model == nil) {
 		return apigen.ThreadCheck{}, errf("invalid", "pass exactly one of role and model")
+	}
+	if p.ThinkingLevel == "" {
+		p.ThinkingLevel = defaultThinking
 	}
 	row := db.InsertThreadCheckParams{ID: ids.New("chk"), ThreadID: threadID, Role: p.Role, ThinkingLevel: p.ThinkingLevel, Focus: p.Focus, CreatedAt: s.now().UnixMilli()}
 	if p.Model != nil {
