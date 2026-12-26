@@ -467,7 +467,11 @@ func (s *Service) InputRequested(ev threads.InputEvent) {
 	defer s.mu.Unlock()
 	key := timerKey{kind: KindInput, request: ev.RequestID}
 	now := s.cfg.Now()
-	pt := &pendingTimer{frame: append(json.RawMessage(nil), ev.Frame...), plan: ev.Plan, since: now}
+	frame := append(json.RawMessage(nil), ev.Frame...)
+	if ev.Ask {
+		frame = uiprompt.MarkAskTool(frame)
+	}
+	pt := &pendingTimer{frame: frame, plan: ev.Plan, since: now}
 	if old := s.timers[ev.ThreadID][key]; old != nil {
 		pt.since = old.since
 	}
