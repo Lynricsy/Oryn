@@ -97,8 +97,8 @@ enum Intake {
 
 // MARK: - 待处理分享
 
-/// `intake/<id>/manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}]}`，
-/// `file` 是同目录里的文件名。
+/// `intake/<id>/manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}], maybeSentAt?}`，
+/// `file` 是同目录里的文件名；`maybeSentAt`（Unix 毫秒）是扩展开始投递的时刻，有它表示服务端可能已经收到。
 struct IntakeManifest: Codable, Equatable {
   struct Target: Codable, Equatable {
     let threadId: String
@@ -118,6 +118,7 @@ struct IntakeManifest: Codable, Equatable {
   var note: String?
   var target: Target?
   var files: [File]
+  var maybeSentAt: Int64?
 
   /// 字段合法：id 合法、至多 20 个文件、`file` 是本目录里的普通文件名（不含路径、不是 `.` / `..`）、落点线程 id 合法。
   var isValid: Bool {
@@ -164,6 +165,7 @@ struct IntakeShareEvent: Encodable, Equatable {
     let rejected: [Rejected]
     let target: IntakeManifest.Target?
     let note: String?
+    let maybeSentAt: Int64?
   }
 
   var type = "share"
@@ -193,7 +195,7 @@ struct IntakePending: Equatable {
     return IntakeShareEvent(
       share: .init(
         id: manifest.id, source: "extension", text: text, files: files, rejected: rejected,
-        target: manifest.target, note: note))
+        target: manifest.target, note: note, maybeSentAt: manifest.maybeSentAt))
   }
 }
 
