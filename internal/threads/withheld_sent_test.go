@@ -663,7 +663,10 @@ func TestRemovedMessageNotReported(t *testing.T) {
 	q.redact()
 	q.s.onFrame(q.ctx, q.th, q.th.orbID, []byte(`{"type":"session_settled"}`))
 	// 环境里的副本在后台删，删完之前会列着「正在删」；那条消息要是没结清，结果是 unknown，不会自己消失
-	require.Eventually(t, func() bool { return len(q.leftCopies()) == 0 }, 10*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		left, err := q.st.Q.ListWithheldOrbCopies(q.ctx, q.th.id)
+		return err == nil && len(left) == 0
+	}, 10*time.Second, time.Millisecond)
 	rec, err := getWithheld(q.ctx, q.st.Q, q.th.id)
 	require.NoError(t, err)
 	assert.NotEmpty(t, rec.Items, "图照样不可发送")

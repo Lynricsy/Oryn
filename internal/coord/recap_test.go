@@ -94,7 +94,10 @@ func TestRecapDeliveredAsRestrictedTurn(t *testing.T) {
 	assert.Contains(t, prof.SystemPrompt, "## Daily recap")
 	assert.Equal(t, recap.StatusQueued, e.recapRun(run).Status, "投递不算送达")
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
-	require.Eventually(t, func() bool { return e.recapRun(run).Status == recap.StatusSilent }, 10*time.Second, 10*time.Millisecond, "放行后回合正常结束，没有写回顾")
+	require.Eventually(t, func() bool {
+		r, err := e.st.Q.GetRecapRun(e.ctx, run) // 条件在别的协程里跑，不用 e.recapRun：它会在那里让用例失败
+		return err == nil && r.Status == recap.StatusSilent
+	}, 10*time.Second, 10*time.Millisecond, "放行后回合正常结束，没有写回顾")
 
 	plain := restrictProfile(threads.AgentProfile{Tools: mainToolDefs()}, false)
 	assert.NotContains(t, frameNames(plain.Tools), ToolPostRecap)
