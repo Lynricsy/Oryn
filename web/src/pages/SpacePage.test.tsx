@@ -1,5 +1,5 @@
 /**
- * Space 页（M9）：expanded 聊天 + 右列（进度图 → 定时 → 线程三段）；窄屏「聊天 | 线程」标签；线程三段随索引实时变化；
+ * Space 页（M9）：expanded 聊天 + 右列（进度图 → 定时 → 线程分段）；窄屏「聊天 | 线程」标签；线程分段随索引实时变化；
  * 加入 / 移出空间。聊天本身（`ThreadScreen`）换成桩，只看页面自己的布局与数据。数据走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -143,7 +143,7 @@ const sectionIds = (title: string) => {
 };
 
 describe("SpacePage", () => {
-	it("expanded：协调聊天 + 右列（进度图 → 定时 → 线程三段）；页头是名称与目标", async () => {
+	it("expanded：协调聊天 + 右列（进度图 → 定时 → 线程分段）；页头是名称与目标", async () => {
 		mount(1280);
 		const chat = await screen.findByTestId("screen");
 		expect(chat).toHaveAttribute("data-thread", M9_IDS.spaceChat);
@@ -165,10 +165,8 @@ describe("SpacePage", () => {
 			).toHaveLength(1),
 		);
 		expect(sectionIds("需要你")).toEqual([M9_IDS.spaceNeedsYou]);
-		expect(sectionIds("进行中")).toEqual([
-			M9_IDS.spaceWorking,
-			M9_IDS.spaceIdle,
-		]);
+		expect(sectionIds("运行中")).toEqual([M9_IDS.spaceWorking]);
+		expect(sectionIds("已停下")).toEqual([M9_IDS.spaceIdle]);
 		// 右列各节的顺序：进度图 → 定时 → 线程
 		const order = Array.from(
 			side.querySelectorAll(
@@ -251,7 +249,7 @@ describe("SpacePage", () => {
 		},
 	);
 
-	it("线程三段随索引实时变化", async () => {
+	it("线程分段随索引实时变化", async () => {
 		mount(1280);
 		await screen.findByTestId("space-threads");
 		const cur = indexStore.getState().threads[M9_IDS.spaceWorking] as Thread;
@@ -270,7 +268,7 @@ describe("SpacePage", () => {
 				shippedAt: Date.now(),
 			}),
 		);
-		expect(sectionIds("已结束")).toEqual([M9_IDS.spaceWorking]);
+		expect(sectionIds("已归档")).toEqual([M9_IDS.spaceWorking]);
 	});
 
 	it("卡片菜单「移出空间」：PATCH spaceId 为空，卡片离开", async () => {
@@ -287,6 +285,25 @@ describe("SpacePage", () => {
 			).toBeNull(),
 		);
 		expect(server.threads.get(M9_IDS.spaceIdle)?.spaceId).toBeUndefined();
+	});
+
+	it("归档确认框开着时线程跑完换了分段：框还在", async () => {
+		mount(1280);
+		await screen.findByTestId("space-threads");
+		const cur = {
+			...(indexStore.getState().threads[M9_IDS.spaceWorking] as Thread),
+			worktree: { repo: "/r", dir: "/w", branch: "b" },
+		};
+		act(() => indexStore.getState().upsertThread(cur));
+		const card = document.querySelector(
+			`[data-thread-card="${M9_IDS.spaceWorking}"]`,
+		) as HTMLElement;
+		fireEvent.click(within(card).getByRole("button", { name: "线程操作" }));
+		fireEvent.click(await screen.findByRole("menuitem", { name: /已交付/ }));
+		await screen.findByRole("dialog");
+		act(() => indexStore.getState().upsertThread({ ...cur, state: "idle" }));
+		expect(sectionIds("已停下")).toContain(M9_IDS.spaceWorking);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
 	it("「加入线程」：搜索自己的工作线程，点选即加入", async () => {

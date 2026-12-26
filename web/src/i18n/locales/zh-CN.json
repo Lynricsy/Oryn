@@ -929,6 +929,7 @@
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
 		"placeholderAsk": "直接打字回答，或选上面的选项…",
+		"placeholderAskDigits": "按数字选答案，或直接打字回答…",
 		"placeholderBusy": "引导正在进行的回合…",
 		"sendAs": "选择怎么发送",
 		"sendSteer": "引导（这一轮就看到）",
@@ -1624,6 +1625,11 @@
 		"declineAsk": "不回答",
 		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",
 		"askTitle": "agent 在提问",
+		"askKeys": {
+			"submit": "数字键选择，回车提交",
+			"review": "再按回车提交",
+			"typed": "已当作文字输入"
+		},
 		"askSteps": {
 			"label": "分步回答",
 			"title": "{{title}}（共 {{n}} 题）",
@@ -9326,8 +9332,9 @@
 			"threads": "线程"
 		},
 		"needYou": "需要你",
-		"active": "进行中",
-		"done": "已结束（近 7 天）",
+		"running": "运行中",
+		"stopped": "已停下",
+		"archivedRecent": "已归档（近 7 天）",
 		"noThreads": "还没有线程。在聊天里让协调者开始工作，或把已有线程加进来。",
 		"threadMenu": "线程操作",
 		"removeThread": "移出空间",
@@ -9361,12 +9368,12 @@
 		},
 		"progress": {
 			"title": "近 30 天",
-			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}",
+			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}",
 			"shipped": "交付 {{n}}",
 			"archived": "归档 {{n}}",
-			"open": "未结束 {{n}}",
+			"open": "未归档 {{n}}",
 			"pickDay": "选择日期",
-			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
+			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}"
 		},
 		"addThreadNoMatch": "没有匹配的线程",
 		"created": "Space「{{name}}」已建好",
@@ -12592,6 +12599,8 @@
 			"tooMany": "超过文件个数上限",
 			"uploadFailed": "上传失败"
 		},
+		"maybeSent": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。",
+		"alreadySent": "这次分享之前已经收到，没有再放进输入框。请看对话或输入框上方。",
 		"lostTitle": "这次分享没有送到",
 		"lostBody": "Oryn 没接住这次分享（刚装好或后台被系统回收）。请回到原来的 App 再分享一次。"
 	},

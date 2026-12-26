@@ -2,6 +2,8 @@ package coord
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +58,10 @@ func (e *env) inflightRecap(key, runID string) string {
 
 // 回顾经受限的一段投进主线：头行带 run id，受限的 Profile 带 post_recap 与回顾说明；普通受限的一段（研究发现）没有。
 func TestRecapDeliveredAsRestrictedTurn(t *testing.T) {
+	// 收到回顾的那一回合停住不结束：下面看的是投递之后、回合结束之前的状态
+	script := filepath.Join(t.TempDir(), "hold.jsonl")
+	require.NoError(t, os.WriteFile(script, []byte(`{"emit":{"type":"agent_start"}}`+"\n"+`{"sleep":600000}`+"\n"), 0o600))
+	t.Setenv("FAKEOMP_SCRIPT", script)
 	e, fa, sent := inboxEnv(t)
 	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)

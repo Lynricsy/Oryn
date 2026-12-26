@@ -929,6 +929,7 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderAsk": "Type an answer, or pick an option above…",
+		"placeholderAskDigits": "Press a number to choose, or type your answer…",
 		"placeholderBusy": "Steer the running turn…",
 		"sendAs": "Choose how to send",
 		"sendSteer": "Steer (seen this turn)",
@@ -1624,6 +1625,11 @@
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
+		"askKeys": {
+			"submit": "Number keys to choose, Enter to submit",
+			"review": "Press Enter again to submit",
+			"typed": "Treated as typing"
+		},
 		"askSteps": {
 			"label": "Step-by-step answers",
 			"title": "{{title}} ({{n}} questions)",
@@ -9326,8 +9332,9 @@
 			"threads": "Threads"
 		},
 		"needYou": "Needs you",
-		"active": "In progress",
-		"done": "Finished (last 7 days)",
+		"running": "Running",
+		"stopped": "Stopped",
+		"archivedRecent": "Archived (last 7 days)",
 		"noThreads": "No threads yet. Ask the coordinator to start, or add existing threads.",
 		"threadMenu": "Thread actions",
 		"removeThread": "Remove from Space",
@@ -9361,12 +9368,12 @@
 		},
 		"progress": {
 			"title": "Last 30 days",
-			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} open",
+			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
 			"shipped": "{{n}} shipped",
 			"archived": "{{n}} archived",
-			"open": "{{n}} open",
+			"open": "{{n}} not archived",
 			"pickDay": "Pick a day",
-			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
+			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived"
 		},
 		"addThreadNoMatch": "No matching threads",
 		"created": "Space “{{name}}” is ready",
@@ -12592,6 +12599,8 @@
 			"tooMany": "too many files",
 			"uploadFailed": "upload failed"
 		},
+		"maybeSent": "This share may have arrived and just isn't showing yet. Check above the message box, the conversation and the results first; sending it again now could run it twice.",
+		"alreadySent": "This share already arrived, so it wasn't put in the message box again. Look in the conversation or above the message box.",
 		"lostTitle": "This share didn't arrive",
 		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
 	},

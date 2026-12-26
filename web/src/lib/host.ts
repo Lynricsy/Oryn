@@ -273,6 +273,8 @@ export interface ShareIntake {
 	target?: { threadId: string };
 	/** 仅 `extension`：扩展里选了落点但没发出时写下的话 */
 	note?: string;
+	/** 仅 `extension`：扩展投递过、没等到结果，这是开始投递的时刻（Unix 毫秒）；服务端可能已经收到。旧壳不带 */
+	maybeSentAt?: number;
 	legacy?: { attachments: Attachment[]; failed: ShareRejected[] };
 }
 
@@ -957,6 +959,9 @@ export function parseShare(v: unknown): ShareIntake | null {
 		rejected: parseRejected(o.rejected),
 		...(threadId ? { target: { threadId } } : {}),
 		...(typeof o.note === "string" && o.note ? { note: o.note } : {}),
+		...(typeof o.maybeSentAt === "number"
+			? { maybeSentAt: o.maybeSentAt }
+			: {}),
 	};
 }
 
