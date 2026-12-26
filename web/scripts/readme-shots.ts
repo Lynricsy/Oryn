@@ -3277,8 +3277,11 @@ const filePreview: Shooter = async (scheme) => {
 /** 主线、它派出的线程和右侧栏同屏。 */
 const assistant: Shooter = (scheme) =>
 	capture(mac(scheme, 1360, 880), async (page) => {
-		await go(page, `/assistant/${T.main}`, "[data-testid=bot-side-items]");
-		await page.getByTestId("transcript").waitFor();
+		await go(page, `/assistant/${T.main}`, "[data-testid=transcript]");
+		const items = page.getByTestId("bot-side-items");
+		if (!(await items.isVisible()))
+			await page.getByTestId("rail-toggle").click();
+		await items.waitFor();
 	});
 
 /** 首页命令与工作线程里待审的计划。 */
@@ -3393,7 +3396,10 @@ const roomBoard: Shooter = async (scheme) => {
 		await capture(opts, openRoom),
 		await capture(opts, async (page) => {
 			await openRoom(page);
-			await page.getByTestId("room-board-button").click();
+			const board = page.getByRole("tab", { name: "白板" });
+			if (!(await board.isVisible()))
+				await page.getByTestId("rail-toggle").click();
+			await board.click();
 			await page.getByTestId("room-board-view").waitFor();
 		}),
 		[
