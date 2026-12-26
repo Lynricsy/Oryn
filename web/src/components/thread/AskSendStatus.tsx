@@ -83,7 +83,7 @@ export function AskSendStatus({
 								size="sm"
 								icon="refresh"
 								onClick={() =>
-									void sendAskAnswer(threadId, send.response, send.declined)
+									void sendAskAnswer(threadId, send.response, send)
 								}
 							>
 								{t("actionError.retry")}

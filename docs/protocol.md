@@ -433,6 +433,8 @@ Sec-Fetch-Site 不存在：
 
 网页在提问（`ask` 的 `form` 请求）上点「不回答」时回 `{cancelled: true, timedOut: true}`：只有 `cancelled` 会让 Core 停下整轮。agent 看到的结果由 oryn-orb.ts 改写成「主人没有选、自行决定后继续」，预选的值照样列出。主人直接发消息（`steer`）同样结束提问，那条消息就是回答。
 
+网页里回答带了密钥引用（`@s:<id>`）时也走这条路：Core 只解析主人消息里的引用，不解析作答帧，所以网页不发 `ui.response`，改发一条逐题写明题目与答案的 `steer`（`web/src/lib/ask-secret.ts`），注册与遮蔽按「对话密钥」。没带引用的照旧发 `ui.response`。扩展自己的表单（`declinable`）不会被消息结束，不提供插入密钥。
+
 文字作答：全为数字且在 1..选项数内 = 该选项；与某选项文字相等（忽略首尾空白与大小写）= 该选项；否则接受自由文本时按自由文本，不接受时 `ErrNeedOption`。
 
 ### REST（已鉴权）

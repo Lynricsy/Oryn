@@ -1660,6 +1660,21 @@ export class RealtimeClient {
 		}
 	}
 
+	/** 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）；等回执、断线与重发同 `answerUi`。 */
+	async answerByMessage(
+		threadId: string,
+		frame: OmpCommand,
+		key: string,
+		onHeld?: OnHeld,
+	): Promise<void> {
+		await this.requestChecked(
+			frame.type,
+			{ type: "cmd", threadId, frame, key },
+			DEFAULT_TIMEOUT_MS,
+			onHeld,
+		);
+	}
+
 	/** 取回 `keys` 里还没送出的消息；控制面按键处理，断线重连后补发结果相同。 */
 	async returnWaiting(
 		threadId: string,
