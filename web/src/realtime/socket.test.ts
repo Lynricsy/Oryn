@@ -547,7 +547,7 @@ describe("RealtimeClient", () => {
 		expect(await outcome).toBe("ui_resolved");
 	});
 
-	it("wasReceived：用别处发消息的键只核对不下发；没收到过的只在键还没过期时算数，没有连接时到点报错", async () => {
+	it("wasReceived：用别处发消息的键只核对不下发；没收到过的只在键还没过期时算数，断线了到点报错", async () => {
 		const ws = await connected(client);
 		const ask = (sentAt = Date.now()) =>
 			client.wasReceived(TID, "share-0001", sentAt).then(
@@ -575,11 +575,18 @@ describe("RealtimeClient", () => {
 		answer(missing);
 		expect(await stale).toBe("send_not_received");
 
+		// 同一个键再问：重放的应答只有 error、没有 code
+		const again = ask();
+		answer({
+			type: "res",
+			response: { success: false, error: "send_not_received" },
+		});
+		expect(await again).toBe(false);
+
+		const cut = ask();
 		ws.drop();
-		await vi.advanceTimersByTimeAsync(0);
-		const offline = ask();
 		await vi.advanceTimersByTimeAsync(20_000);
-		expect(await offline).toBe("cancelled");
+		expect(await cut).toBe("timeout");
 	});
 
 	it("作答：等回执超时先用原来的键核对，不当作没送达；核对时断线就等连上再问", async () => {

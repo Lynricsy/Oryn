@@ -1570,27 +1570,35 @@ export class RealtimeClient {
 		key: string,
 		sentAt: number,
 	): Promise<boolean> {
-		let cancel: (() => void) | undefined;
-		const limit = setTimeout(() => cancel?.(), ANSWER_TIMEOUT_MS);
-		try {
-			await this.request(
-				"prompt",
-				{
-					type: "cmd",
-					threadId,
-					key,
-					frame: { type: "prompt", message: "" },
-					check: true,
-				},
+		// 断线期间请求停表、等连上再问；调用方等着出界面，另设总时限
+		let timer: Timer | undefined;
+		const limit = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() => reject(new OmpCommandError("prompt", "timeout", "")),
 				ANSWER_TIMEOUT_MS,
-				false,
-				(c) => {
-					cancel = c;
-				},
 			);
+		});
+		const msg: KeyedMsg = {
+			type: "cmd",
+			threadId,
+			key,
+			frame: { type: "prompt", message: "" },
+			check: true,
+		};
+		try {
+			await Promise.race([
+				this.request("prompt", msg, ANSWER_TIMEOUT_MS, false, () => {}),
+				limit,
+			]);
 			return true;
 		} catch (e) {
-			const code = e instanceof OmpCommandError ? e.code : "";
+			// 同一个键再核对一次时，「没收到过」是重放的应答，写在 error 里而没有 code
+			const code =
+				e instanceof OmpCommandError
+					? e.code === "command_failed"
+						? e.message
+						: e.code
+					: "";
 			// 没送达、已还给主人的，正文在输入框上方
 			if (code === "send_returned") return true;
 			// 服务端的键只留 24 小时，隔太久的「没收到过」不能当真
@@ -1601,7 +1609,7 @@ export class RealtimeClient {
 				return false;
 			throw e;
 		} finally {
-			clearTimeout(limit);
+			clearTimeout(timer);
 		}
 	}
 
