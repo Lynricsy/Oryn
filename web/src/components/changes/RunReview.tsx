@@ -121,7 +121,7 @@ export default function RunReview({
 						<button
 							type="button"
 							aria-current={file?.path === f.path}
-							className={`flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${file?.path === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
+							className={`flex h-8 pointer-coarse:h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${file?.path === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
 							onClick={() => setPicked(f.path)}
 						>
 							<FileTypeIcon name={f.path} size={14} />

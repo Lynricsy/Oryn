@@ -88,7 +88,7 @@ export function SnapshotReview({
 							<button
 								type="button"
 								aria-current={picked?.file === f}
-								className={`flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${picked?.file === f ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
+								className={`flex h-8 pointer-coarse:h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${picked?.file === f ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
 								onClick={() => setSel({ mount: repo.mount, path: f.path })}
 							>
 								<span
