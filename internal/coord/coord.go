@@ -237,6 +237,8 @@ type Service struct {
 	seq    uint64
 	// armed 是本进程内写下的登记：代号 → 登记前的事件序号（序号不大于它的状态事件属于登记之前）；登记被消费或替换时删除。
 	armed map[string]uint64
+	// reported 是最近送出的终态回报（线程、对象、代号），回报之后的补充据此转达（repMu 保护）。
+	reported []db.ThreadReport
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck map[string]bool
 	// spaceMailDue 为真时可能有给 Space 协调对话的消息可投（spacemsg.go）；启动时与每分钟也置真。spaceSending 是对话 → 已投出、

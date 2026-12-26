@@ -120,8 +120,10 @@ type outSend struct {
 	askWait bool
 	// asking 为真表示它是旁问；aside 是 Core 收下之后的卡片，asideRead 为真表示它转出的要求主任务已经读到；asideSteer 是「改成引导」的消息对应的那条旁问（asides.go）。
 	asking, asideRead bool
-	aside             *db.ThreadAside
-	asideSteer        string
+	// asideLost 为真表示它的旁问帧可能丢了：由 checkAsidesLocked 核对它还在不在答，不按「会话静止」直接下结论。
+	asideLost  bool
+	aside      *db.ThreadAside
+	asideSteer string
 }
 
 // ---- 受理 ----
@@ -480,8 +482,9 @@ func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 
 // settleSendsLocked 在会话静止时结清 agent 收下的消息：它的队列里没有东西了。调用方持有 t.mu，且没有还没应答的消息。
 func (s *Service) settleSendsLocked(t *thread) {
+	defer s.checkAsidesLocked(t, false)
 	for _, r := range slices.Clone(t.sends) {
-		if r.state != sendAccepted || r.proc != t.rxProc {
+		if r.state != sendAccepted || r.proc != t.rxProc || r.asideLost {
 			continue
 		}
 		if r.asideDropped() {
@@ -1573,7 +1576,7 @@ var returnError = map[returnReason]string{
 	returnUnsure:    "this message was not delivered: Oryn restarted before confirming it",
 	returnAborting:  "this message was not delivered and nothing was stopped: Oryn or the agent restarted first",
 	returnSubagent:  "this message was not delivered to the subagent: Oryn or the agent restarted first",
-	returnAside:     "this side question was not answered and did not reach the task: the agent stopped first",
+	returnAside:     "this side question was not answered and did not reach the task",
 }
 
 const unsentTail, unsentTailEn = "文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。", " Its text and the attachments that may be sent are above the message box."
@@ -1598,8 +1601,8 @@ var unsentNotes = map[returnReason][2]string{
 		"One message was not confirmed as delivered before Oryn restarted, so it was not sent." + unsentTailEn},
 	returnAborting: {"有一条消息原来要停止当时的回合并接着发，重启后没有执行：没有停止任何回合，也没有发送。" + unsentTail,
 		"One message was meant to stop the turn running at the time and then be sent. After the restart neither happened: nothing was stopped and it was not sent." + unsentTailEn},
-	returnAside: {"有一条旁问没有答完，也没有转给主任务：agent 退出了。" + unsentTail,
-		"One side question was not answered and did not reach the main task: the agent exited." + unsentTailEn},
+	returnAside: {"有一条旁问没有答完，也没有转给主任务。" + unsentTail,
+		"One side question was not answered and did not reach the main task." + unsentTailEn},
 	returnSubagent: {"有一条给子 agent 的消息没有送达，没有自动发送。" + unsentTail,
 		"One message to a subagent was not delivered and was not sent again." + unsentTailEn},
 }

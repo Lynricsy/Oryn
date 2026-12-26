@@ -243,8 +243,8 @@ initial_closed() {
     (last // {}) | (.op == "move" or .op == "jump" or .op == "done" or .op == "noop")
     and .to >= ($x - 0.5) and .to <= ($x + 0.5)'
 }
-# no_bounce <步骤>：程序化开合第一次到位后，等过网页的截止兜底窗口（请求后 SINK_REQUEST_MS 一步落位、
-# 再一个 SINK_REQUEST_MS 宽限，CI 上定时器还会晚几百毫秒）。拒绝从别处发起的 jump / start，也拒绝从终点
+# no_bounce <步骤>：程序化开合第一次到位后，等过网页的截止兜底窗口（请求后 SINK_REQUEST_MS 一步落位，
+# CI 上原生与定时器都可能晚到）。拒绝从别处发起的 jump / start，也拒绝从终点
 # 离开超过 1pt 的 move：网页可直接用 scrollTo 拉回，不一定再发命令；起点允许 0.5pt 的浮点和像素舍入误差。
 bounce_traces() {
   jq -c "

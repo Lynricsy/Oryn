@@ -417,16 +417,28 @@ func (o turnObserver) TurnEnded(ev threads.TurnEvent) {
 	if ev.Status == threads.TurnCompleted {
 		o.s.OnTurnEnded(ev.ThreadID)
 	}
-	// 安静结束（agent 回复 [SILENT]）的回合没有值得交给助手的内容
-	if !ev.Local && !ev.Quiet && o.s.cfg.HandOff != nil {
-		if !o.s.enqueue(func(ctx context.Context) { o.s.handOff(ctx, ev) }) {
-			slog.Warn("github: 任务队列已满，跳过交给助手", "thread", ev.ThreadID)
-		}
+	o.queueHandOff(ev, false)
+}
+
+// TurnSupplemented 实现 threads.SupplementObserver：结果交给助手之后又有补充，再交一条。完成提醒不重做。
+func (o turnObserver) TurnSupplemented(ev threads.TurnEvent) {
+	if strings.HasPrefix(ev.Tag, turnTagPrefix) {
+		o.queueHandOff(ev, true)
 	}
 }
 
-// handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）。
-func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
+func (o turnObserver) queueHandOff(ev threads.TurnEvent, supplement bool) {
+	// 安静结束（agent 回复 [SILENT]）的回合没有值得交给助手的内容
+	if ev.Local || ev.Quiet || o.s.cfg.HandOff == nil {
+		return
+	}
+	if !o.s.enqueue(func(ctx context.Context) { o.s.handOff(ctx, ev, supplement) }) {
+		slog.Warn("github: 任务队列已满，跳过交给助手", "thread", ev.ThreadID)
+	}
+}
+
+// handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）；supplement 为真时 ev 是交过之后的补充。
+func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement bool) {
 	trig, ok, err := s.threadRule(ctx, ev.ThreadID)
 	if err != nil || !ok || trig.HandToAssistant == 0 {
 		return
@@ -446,7 +458,10 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
 		h.Outcome, h.Error = "failed", "outcome_unknown"
 	}
 	if ev.HasText {
-		h.Text = ev.Text
+		h.Text = ev.TextWithin(schedule.HandOffTextRunes)
+	}
+	if supplement {
+		h.Outcome = schedule.OutcomeSupplement
 	}
 	s.cfg.HandOff(ctx, h)
 }

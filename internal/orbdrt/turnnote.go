@@ -156,9 +156,10 @@ type turnSpans struct {
 	spans   map[string]*turnSpan
 	seq     int
 	saves   []ownerSave
-	active  map[string]int // 正在写的
-	dropped bool           // saves 满过，不再可信
-	waiting atomic.Int32   // 正等着开始的轮数
+	active  map[string]int  // 正在写的
+	dropped bool            // saves 满过，不再可信
+	waiting atomic.Int32    // 正等着开始的轮数
+	unsure  map[string]bool // 收尾后又动过手、还没写进快照记录的轮次，先当它不能撤
 }
 
 type turnSpan struct {
@@ -191,6 +192,25 @@ func (s *turnSpans) openLocked(except string) bool {
 		}
 	}
 	return false
+}
+
+func (s *turnSpans) setUnsure(turn string, v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !v {
+		delete(s.unsure, turn)
+		return
+	}
+	if s.unsure == nil {
+		s.unsure = map[string]bool{}
+	}
+	s.unsure[turn] = true
+}
+
+func (s *turnSpans) isUnsure(turn string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unsure[turn]
 }
 
 // lockTurnStart 在新一轮开始时共享 r.undoMu（由调用方放开）。扩展等不及就会让这一轮照常开始，

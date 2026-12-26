@@ -6,13 +6,14 @@
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWidthAtLeast } from "../files/hooks";
-import { Callout } from "../ui/data";
+import { Badge, Callout } from "../ui/data";
 import { Button, EmptyState } from "../ui/primitives";
 import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { FileChangeLabel, FileDiff } from "./FileDiff";
 import { type GitFileChange, STATUS_LETTER, STATUS_TONE } from "./git";
 import { RUN_REVIEW_SPLIT_WIDTH } from "./RunReview";
 import type { SnapshotRepo, TurnSnapshot } from "./turn-snapshot";
+import { fileKey } from "./turn-undo";
 
 const REFRESH = { n: 0, bg: false };
 
@@ -24,9 +25,12 @@ interface Picked {
 export function SnapshotReview({
 	turn,
 	snapshot,
+	undone,
 }: {
 	turn: string;
 	snapshot: TurnSnapshot;
+	/** 撤回过这一轮时，已经撤掉的文件（键见 `fileKey`）。 */
+	undone?: ReadonlySet<string>;
 }): ReactNode {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -100,6 +104,12 @@ export function SnapshotReview({
 									{STATUS_LETTER[f.status]}
 								</span>
 								<FileChangeLabel file={f} />
+								{undone &&
+									(undone.has(fileKey(repo.mount, f.path)) ? (
+										<Badge>{t("turnUndo.undone")}</Badge>
+									) : (
+										<Badge tone="warn">{t("turnUndo.keptOne")}</Badge>
+									))}
 							</button>
 						</li>
 					))}

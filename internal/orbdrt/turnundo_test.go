@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
 // undoFixture 是一个主仓库（需要时加关联仓库），按线上的做法拍每一轮的首尾。
@@ -1274,4 +1275,111 @@ func undoYields(t *testing.T, method, params string) {
 	require.NoError(t, err)
 	assert.Nil(t, st.Job)
 	assert.Empty(t, st.Undos)
+}
+
+// 一轮收尾之后，没有新的用户消息又接着干：之后的改动不在快照里，撤了会漏，所以整轮不给撤；能确认没动过手的照常给撤。
+func TestTurnUndoResumed(t *testing.T) {
+	bun, err := exec.LookPath("bun")
+	if err != nil {
+		t.Skip("没有 bun，跑不了扩展")
+	}
+	blocked := func(r apigen.TurnUndoReason) *apigen.TurnUndoReason { return &r }
+	for name, tc := range map[string]struct {
+		steps string
+		want  *apigen.TurnUndoReason // u1 撤不了的原因；nil 是能撤
+		files int
+	}{
+		"顾问插话，只补一句":      {"user:u1 write:a.txt say end say end", nil, 1},
+		"顾问插话，只看了看":      {"user:u1 write:a.txt say end read say end", nil, 1},
+		"顾问插话，改新文件":      {"user:u1 write:a.txt say end write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
+		"顾问插话，改同一个文件":    {"user:u1 write:a.txt say end write:a.txt say end", blocked(apigen.TurnUndoResumed), 1},
+		"还没收尾时后台任务唤醒":    {"user:u1 write:a.txt say pause write:b.txt say end", nil, 2},
+		"收尾后后台任务唤醒":      {"user:u1 write:a.txt say pause say end write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
+		"换进程后唤醒，改文件":     {"user:u1 write:a.txt say end restart write:b.txt say end", blocked(apigen.TurnUndoResumed), 1},
+		"换进程后唤醒，只补一句":    {"user:u1 write:a.txt say end restart say end", nil, 1},
+		"做到一半换了进程":       {"user:u1 write:a.txt restart write:b.txt say end", blocked(apigen.TurnUndoMisaligned), 0},
+		"换进程后主人发了新消息":    {"user:u1 write:a.txt say end restart user:u2 write:b.txt say end", nil, 1},
+		"接着是技能开启的一轮":     {"user:u1 write:a.txt say end skill write:b.txt say end", nil, 1},
+		"接着是主人的下一条消息":    {"user:u1 write:a.txt say end user:u2 write:b.txt say end", nil, 1},
+		"插话改过之后主人又发了新消息": {"user:u1 write:a.txt say end write:b.txt say end user:u2 write:c.txt say end", blocked(apigen.TurnUndoResumed), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			rt := startRuntime(t, cp, nil)
+			f := newGitFixture(t, rt.home)
+			setWorkdir(rt, f.repo)
+			startAgent(t, cp, thread1, nil)
+			cmd := exec.CommandContext(t.Context(), bun, append([]string{"testdata/turn_resumed.ts", rt.extensionPath(), f.repo}, strings.Fields(tc.steps)...)...)
+			cmd.Env = append(os.Environ(), "HOME="+rt.home, "ORYN_THREAD_ID="+thread1, "ORYN_ARTIFACT_SOCK="+orbsock.Path(rt.home), "ORYN_RUNNER=0")
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			require.NotContains(t, string(out), "snapshot.resumed failed")
+
+			assert.False(t, rt.turns.running(), "收尾之后不再挡着撤回与恢复")
+			repos := []turnRepo{{top: f.repo}}
+			p, _, err := rt.previewUndo(t.Context(), repos, []string{"u1"})
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Empty(t, p.Repos[0].Unavailable)
+				assert.Len(t, p.Repos[0].Items, tc.files)
+				return
+			}
+			assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: "u1", Reason: *tc.want}}, p.Repos[0].Unavailable)
+			assert.Empty(t, p.Repos[0].Items)
+		})
+	}
+}
+
+// 清单打开之后这一轮又动了手：旧清单作废，一个文件都不写；之前撤过的照样能恢复。
+func TestTurnUndoResumedStalesOpenList(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "b.txt": "1\n"})
+	f.turn("t1", func() { f.write("a.txt", "2\n"); f.write("b.txt", "2\n") })
+	p := f.preview("t1")
+	one := undoAll(p, "t1")
+	one.Select[0].Paths = []string{"b.txt"}
+	rec, err := f.r.undoTurns(t.Context(), f.repos, one)
+	require.NoError(t, err)
+
+	open := undoAll(f.preview("t1"), "t1")
+	require.NoError(t, f.r.markResumed(t.Context(), f.top, "t1"))
+	before := f.disk()
+	_, err = f.r.undoTurns(t.Context(), f.repos, open)
+	assert.Equal(t, "turn_undo_stale", code(err))
+	assert.Equal(t, before, f.disk())
+	f.restore(rec.ID)
+	assert.Equal(t, "2\n", f.read("b.txt"))
+}
+
+// 收尾后又动手的这一段也算在跑：控制面看过之后才到的撤回与恢复不写。没能写进快照记录时，先当那一轮不能撤。
+func TestTurnUndoResumedGuards(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	top := newGitFixture(t, rt.home).repo
+	f := &undoFixture{t: t, r: rt, top: top, repos: []turnRepo{{top: top}}}
+	f.turn("t1", func() { f.write("a.txt", "2\n") })
+	setWorkdir(rt, top)
+	startAgent(t, cp, thread1, nil)
+	report := func(end bool) error {
+		_, err := rt.handleSock(t.Context(), "snapshot.resumed", fmt.Appendf(nil, `{"threadId":%q,"turn":"t1","end":%t}`, thread1, end), nil)
+		return err
+	}
+	why := func() []apigen.TurnUndoMissingTurn {
+		p, _, err := rt.previewUndo(t.Context(), f.repos, []string{"t1"})
+		require.NoError(t, err)
+		return p.Repos[0].Unavailable
+	}
+	lock := f.path(".git/refs/oryn/turn-index.lock") // 引用暂时写不了
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	require.Error(t, report(false))
+	_, err := rt.undoTurns(t.Context(), f.repos, apigen.TurnUndoRequest{Turns: []string{"t0"}})
+	assert.Equal(t, "agent_working", code(err))
+	_, err = rt.restoreUndo(t.Context(), f.repos, "x")
+	assert.Equal(t, "agent_working", code(err))
+	require.NoError(t, os.Remove(lock))
+	want := []apigen.TurnUndoMissingTurn{{Turn: "t1", Reason: apigen.TurnUndoResumed}}
+	assert.Equal(t, want, why())
+	require.NoError(t, report(true))
+	assert.False(t, rt.turns.running())
+	assert.False(t, rt.turns.isUnsure("t1"))
+	assert.Equal(t, want, why(), "补记之后靠快照记录挡着")
 }

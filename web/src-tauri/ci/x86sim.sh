@@ -11,11 +11,11 @@
 #   web/src-tauri/ci/x86sim.sh shot <out.png>                            截屏到本机
 #   web/src-tauri/ci/x86sim.sh sim <x86sim 子命令…>                      透传，例如 `sim snapshot --compact`、`sim openurl oryn://…`
 #
-# 环境变量：X86SIM_HOST（缺省 ZenithServerUS）、X86SIM_DEVICE（缺省 iphone18pm）。
+# 环境变量：X86SIM_HOST（缺省 ZenithServerUS）、X86SIM_DEVICE（缺省 device-a64-iphone18pm）。
 set -euo pipefail
 
 HOST="${X86SIM_HOST:-ZenithServerUS}"
-DEVICE="${X86SIM_DEVICE:-iphone18pm}"
+DEVICE="${X86SIM_DEVICE:-device-a64-iphone18pm}"
 BUNDLE="com.lynricsy.oryn"
 REMOTE_DIR="/home/x86sim/oryn-build"
 REPO="Lynricsy/Oryn"
