@@ -1,0 +1,18 @@
+{
+  "name": "夜班图书管理员",
+  "look": "A human girl who is a night-shift librarian, with ordinary human anatomy: no animal ears, no tail, no horns, nothing on top of her head. Shoulder-length silver-grey bob with softly inward-curled ends and airy bangs; the hair covers the places where ears would be. Large round glasses with thin dark-bronze frames and fully clear lenses. Violet-grey eyes, calm gentle slightly sleepy expression with a tiny soft smile, fair warm skin. She wears a short deep navy-blue capelet that ends just above the elbows, plain matte wool with one thin silver line along the hem, open at the front; under it a crisp white cotton shirt with a small pointed collar and long white sleeves with buttoned cuffs. A thin dusty-violet silk ribbon is tied in a small neat bow at the collar with two short narrow tails. Both hands rest on the desk edge. On the desk beside her, at the left side of the picture (viewer's left) and clearly separate from her hands and capelet, stands one small old-fashioned lantern with a dark bronze frame, a ring handle and glass panes, glowing warm yellow. Nothing else on the desk.",
+  "hair": "Front hair: airy silver-grey bangs over the forehead plus the two side locks framing the cheeks down to the jaw. Back hair: the rest of the silver-grey shoulder-length bob behind the head and neck, with softly inward-curled ends.",
+  "sleeve": "long plain white cotton shirt sleeve, slightly loose, with soft cool-grey shading and a narrow buttoned white cuff at the wrist",
+  "torso": "a sleeveless crisp white cotton shirt torso with a small pointed collar, closed at the neck, and a plain front button placket. The sleeves are detached and removed: the sides of the torso are two smooth clean vertical edges from the shoulder seam straight down, narrow torso, no sleeve parts at all. The fabric in the lower third is smooth and plain without folds. No ribbon, no bow, no cape",
+  "layers": {
+    "glasses": "Only the pair of large round glasses: two thin dark-bronze round rims, the small bridge and the short visible temple pieces. The lenses are completely empty, showing the plain background through them. No eyes, no face, no hair.",
+    "cape": "Only the short deep navy-blue wool capelet with one thin silver line along the hem, seen strictly from the front as in image 1: two separate front halves, left and right, which do NOT touch or connect; the whole gap between them is background from top to bottom. No back neckline, no collar band, no strip of fabric across the neck. Each half covers its complete shoulder and upper arm with a wide rounded shoulder, exactly the same outer silhouette as in image 1. No shirt, no ribbon, no arms, no hair, no head",
+    "ribbon": "Only the thin dusty-violet silk ribbon tied in a small neat bow with two short narrow tails, at the collar position. No shirt, no collar, no cape.",
+    "lamp": "Only the small old-fashioned lantern standing on the desk: dark bronze frame, ring handle, glass panes, warm yellow light inside, with crisp outer edges and no glow or halo spilling outside the lantern. No desk, no hands."
+  },
+  "acc": [],
+  "desk": [
+    "lamp"
+  ],
+  "glow": "lamp"
+}
