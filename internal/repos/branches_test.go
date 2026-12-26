@@ -34,6 +34,7 @@ func TestBranches(t *testing.T) {
 	}
 	gitCmd(t, bare, "branch", "-f", "work", tip)
 	gitCmd(t, bare, "branch", "-f", "feat", sha["f2"])
+	gitCmd(t, bare, "branch", "-f", "assets", strings.TrimSpace(gitCmd(t, bare, "commit-tree", tip+"^{tree}", "-m", "另起一段历史")))
 	pid := e.project(t, "https://github.com/acme/widgets")
 	thread := e.thread(t, pid)
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
@@ -61,6 +62,9 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, "main", out.Branches[0].Name)
 	assert.Equal(t, sha["M2"], out.BaseCommit)
 	assert.Equal(t, "feat: 加上 c", *out.Branches[0].Commit.Title)
+	assert.Nil(t, by["assets"].Ahead, "没有共同历史：不写多几个少几个")
+	assert.Nil(t, by["assets"].Behind)
+	delete(by, "assets")
 	for name, b := range by { // 与 git 自己数的一致
 		want := strings.Fields(gitCmd(t, bare, "rev-list", "--left-right", "--count", "main..."+name))
 		assert.Equal(t, want, []string{fmt.Sprint(*b.Behind), fmt.Sprint(*b.Ahead)}, name)

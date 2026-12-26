@@ -20713,10 +20713,10 @@ type ProjectRepoAvatar struct {
 
 // ProjectRepoBranch defines model for ProjectRepoBranch.
 type ProjectRepoBranch struct {
-	// Ahead 比基线分支多几个提交；历史太长没算时省略
+	// Ahead 比基线分支多几个提交；没有共同历史、或历史太长没算时省略
 	Ahead *int `json:"ahead,omitempty"`
 
-	// Behind 比基线分支少几个提交；历史太长没算时省略
+	// Behind 比基线分支少几个提交；没有共同历史、或历史太长没算时省略
 	Behind *int `json:"behind,omitempty"`
 
 	// Commit 提交摘要、父提交、关联线程与 role

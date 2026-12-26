@@ -295,7 +295,7 @@ describe("分支与标签子页", () => {
 		expect(card.dataset.ref).toBe("feature/repo-browser");
 		expect(within(card).getByText("检查中 4/7")).toBeInTheDocument();
 		expect(
-			within(card).getByRole("img", { name: /^比 main 多 1 个提交/ }),
+			within(card).getByRole("img", { name: /^比 main 多 1 个、/ }),
 		).toBeInTheDocument();
 		expect(within(card).getByRole("link", { name: "#12" })).toHaveAttribute(
 			"target",

@@ -372,7 +372,7 @@ function BranchRow({
 								behind: b.behind,
 							})}
 						>
-							+{b.ahead} / −{b.behind}
+							↑{b.ahead} ↓{b.behind}
 						</span>
 					)
 				)}

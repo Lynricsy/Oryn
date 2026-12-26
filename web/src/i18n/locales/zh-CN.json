@@ -9894,7 +9894,7 @@
 			"noMatch": "没有找到",
 			"merged": "已在 {{base}} 里",
 			"unmerged": "还没并入",
-			"diverged": "比 {{base}} 多 {{ahead}} 个提交，少 {{behind}} 个",
+			"diverged": "比 {{base}} 多 {{ahead}} 个、少 {{behind}} 个提交",
 			"thread": "打开线程 {{title}}",
 			"openPull": "在 GitHub 打开",
 			"allCommits_one": "全部 {{count}} 个提交",

@@ -15551,8 +15551,8 @@ components:
         name: { type: string }
         default: { type: boolean, description: 基线分支 }
         commit: { $ref: '#/components/schemas/ProjectRepoCommit' }
-        ahead: { type: integer, description: 比基线分支多几个提交；历史太长没算时省略 }
-        behind: { type: integer, description: 比基线分支少几个提交；历史太长没算时省略 }
+        ahead: { type: integer, description: 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 }
+        behind: { type: integer, description: 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 }
         pull: { $ref: '#/components/schemas/ProjectRepoPull' }
     ProjectRepoPull:
       type: object

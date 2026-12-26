@@ -83,7 +83,8 @@ func (s *Service) Branches(ctx context.Context, projectID string) (apigen.Projec
 }
 
 // aheadBehind 算各头提交比 base 多几个、少几个提交。一次读出整张提交图在内存里数：每个分支起一个 git 进程，上百个分支要十几秒；
-// `%(ahead-behind)` 要 git 2.41，低于它的部署还很多。历史超过 graphMax 时返回 nil。
+// `%(ahead-behind)` 要 git 2.41，低于它的部署还很多。和 base 没有共同历史的不算；
+// 历史超过 graphMax 时返回 nil。
 func (s *Service) aheadBehind(ctx context.Context, dir, base string, tips []string) map[string][2]int {
 	res, err := s.gitRead(ctx, dir, scanOutMax, nil, "log", "--format=%H %P", "--max-count="+strconv.Itoa(graphMax+1), "--branches", "--end-of-options", base, "--")
 	if err != nil {
@@ -151,7 +152,9 @@ func (s *Service) aheadBehind(ctx context.Context, dir, base string, tips []stri
 				ahead++
 			}
 		})
-		out[tip] = [2]int{ahead, baseN - both}
+		if both > 0 {
+			out[tip] = [2]int{ahead, baseN - both}
+		}
 	}
 	return out
 }

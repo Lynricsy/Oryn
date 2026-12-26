@@ -12693,9 +12693,9 @@ export interface components {
             /** @description 基线分支 */
             default: boolean;
             commit: components["schemas"]["ProjectRepoCommit"];
-            /** @description 比基线分支多几个提交；历史太长没算时省略 */
+            /** @description 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 */
             ahead?: number;
-            /** @description 比基线分支少几个提交；历史太长没算时省略 */
+            /** @description 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 */
             behind?: number;
             pull?: components["schemas"]["ProjectRepoPull"];
         };
