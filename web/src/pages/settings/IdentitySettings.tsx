@@ -486,7 +486,15 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 									text: t("appearance.avatarChanged"),
 									action: {
 										label: t("appearance.avatarUndo"),
-										run: () => void save.write({ avatar: before }),
+										run: () =>
+											void save.write({ avatar: before }).then((done) => {
+												// 可能已经离开这一页，卡片上的错误看不到
+												if (!done)
+													showToast({
+														text: t("appearance.avatarUndoFailed"),
+														tone: "err",
+													});
+											}),
 									},
 								});
 							return ok;

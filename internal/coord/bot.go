@@ -346,7 +346,7 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 			case next.AvatarIcon != nil:
 				sb.WriteString("\n- " + w.avatar + *next.AvatarIcon)
 			case next.AvatarCharacter != nil:
-				sb.WriteString("\n- " + w.avatar + w.character)
+				sb.WriteString("\n- " + w.avatar + w.character + *next.AvatarCharacter)
 			case next.AvatarImage != nil:
 				sb.WriteString("\n- " + w.avatar + w.image)
 			default:
@@ -361,12 +361,12 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 type profileWords struct{ head, name, title, duties, persona, avatar, chars, image, character, cleared string }
 
 var (
-	profileWordsZH = profileWords{"助手想修改自己的身份：", "名字：", "头衔：", "工作内容：", "persona：", "头像：", " 字", "换成一张新图片", "换成一个新角色", "（清除）"}
-	profileWordsEN = profileWords{"The assistant wants to change its own identity:", "name: ", "title: ", "job: ", "persona: ", "avatar: ", " characters", "a new image", "a new character", "(cleared)"}
+	profileWordsZH = profileWords{"助手想修改自己的身份：", "名字：", "头衔：", "工作内容：", "persona：", "头像：", " 字", "换成一张新图片", "换成角色 ", "（清除）"}
+	profileWordsEN = profileWords{"The assistant wants to change its own identity:", "name: ", "title: ", "job: ", "persona: ", "avatar: ", " characters", "a new image", "the character ", "(cleared)"}
 )
 
 // profileCard 是 update_profile 确认卡的卡面：对象是 Bot 的名字，逐项列出改动（名字与头衔写「旧 → 新」，工作内容与
-// persona 给新全文，头像给图标名或代码 image / character / cleared）。
+// persona 给新全文，头像给图标名，或代码 image / cleared / 角色 id）。
 func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCard {
 	val := func(p *string) string {
 		if p == nil || *p == "" {
@@ -393,7 +393,7 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 			case next.AvatarIcon != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarIcon})
 			case next.AvatarCharacter != nil:
-				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new character", Code: "character"})
+				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarCharacter, Code: *next.AvatarCharacter})
 			case next.AvatarImage != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
 			default:

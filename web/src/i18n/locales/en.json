@@ -67,6 +67,7 @@
 		"avatarHint": "Shown at the start of assistant turns; synced across devices. Images are scaled to 128×128.",
 		"avatarCharacter": "Characters",
 		"avatarChanged": "Avatar changed",
+		"avatarUndoFailed": "Couldn't change it back; try again",
 		"avatarUndo": "Change back",
 		"avatarUpload": "Upload image",
 		"avatarReset": "Reset",
@@ -8916,7 +8917,12 @@
 					"bot": "The bot"
 				},
 				"avatar": {
-					"character": "A new character",
+					"fox": "White fox",
+					"redfox": "Red fox",
+					"owl": "Owl",
+					"snowowl": "Snowy owl",
+					"cat": "Orange cat",
+					"blackcat": "Black cat",
 					"image": "A new image",
 					"cleared": "Cleared"
 				},
