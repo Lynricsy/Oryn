@@ -1418,7 +1418,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 **一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
 
 - 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
-- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent；`already_sent` = 重试时发现已经发过；`unconfirmed` = 已收下，但没查到投递状态，或收下它的进程没了，不知道 agent 读到没有（10 分钟内重试整批不会重复发）；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等），或 `not_delivered` = 投出后马上被退回。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
+- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent（重试时发现还排着也是它，不会再发）；`already_sent` = 重试时发现刚才已经交给 agent；`unconfirmed` = 已收下，但没查到投递状态，或收下它的进程没了，不知道 agent 读到没有（10 分钟内重试整批不会重复发）；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等），或 `not_delivered` = 投出后马上被退回。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
 - 一条都没发出去时结果是出错（`not_sent` 或 `rate_limited`），首行之后仍附 `results`（Core 对出错的结果只保留文本）。
 - 一次最多 20 条线程：每条线程都会送回一份回报，额度也只有每 10 分钟 60 条。
 - 限流按条数从单发的同一份额度里扣；放不下时一条都不发、不扣额度，错误里写明还剩几条、几分钟后放得下。越界的不占额度，已经发过的也不占。

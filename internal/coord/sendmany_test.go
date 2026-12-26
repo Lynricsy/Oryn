@@ -164,7 +164,7 @@ func TestSendManyRetry(t *testing.T) {
 	_, err := e.th.Patch(e.ctx, c, apigen.ThreadPatch{Archived: &no})
 	require.NoError(t, err)
 	_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, args, true))
-	assert.Equal(t, map[string]string{a: sendStatusAlreadySent, b: sendStatusAlreadySent, c: sendStatusWaiting}, status)
+	assert.Equal(t, map[string]string{a: sendStatusWaiting, b: sendStatusWaiting, c: sendStatusWaiting}, status)
 	assert.Equal(t, []string{"run the checks"}, e.got(a, chat.ID))
 	assert.Equal(t, []string{"run the checks\n\nskip e2e"}, e.got(b, chat.ID))
 	assert.Equal(t, []string{"run the checks"}, e.got(c, chat.ID))
@@ -202,7 +202,7 @@ func TestSendManyRepeatWindow(t *testing.T) {
 		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET `+q+` WHERE thread_id = ? AND peer = ?`, append(args, a, chat.ID)...)
 		require.NoError(t, err)
 	}
-	set(`created_at = ?`, accepted.UnixMilli())
+	set(`created_at = ?, state = 'done'`, accepted.UnixMilli())
 	e.clk.Add(repeatWindow - time.Millisecond) // 02:20:00.999，已经隔了两格
 	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, args, true))
 	assert.Equal(t, sendStatusAlreadySent, status[a])
@@ -299,8 +299,8 @@ func TestSendManyRetryRateLimited(t *testing.T) {
 	require.NoError(t, e.th.Archive(e.ctx, b))
 	require.NoError(t, e.th.Archive(e.ctx, c))
 	args := manyArgs("go", a, b, c)
-	details(t, e.call(chat, ToolSendMessage, args, true))                                                                           // 3 条
-	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET created_at = ? WHERE peer = ?`, e.clk.Now().UnixMilli(), chat.ID) // 对到假时钟上
+	details(t, e.call(chat, ToolSendMessage, args, true))                                                                                           // 3 条
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET created_at = ?, state = 'done' WHERE peer = ?`, e.clk.Now().UnixMilli(), chat.ID) // 对到假时钟上
 	require.NoError(t, err)
 	e.clk.Add(4 * time.Minute)
 	for range 56 {
@@ -389,6 +389,11 @@ func TestSendManyDelivered(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{ids[0]: 1, ids[1]: 1, ids[2]: 1}, reported)
 	require.Eventually(t, func() bool { return !e.hasReport(ids[0]) && !e.hasReport(ids[1]) && !e.hasReport(ids[2]) }, 10*time.Second, 20*time.Millisecond)
+	_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, manyArgs("status?", ids...), true))
+	for _, id := range ids {
+		assert.Equal(t, sendStatusAlreadySent, status[id])
+		assert.False(t, e.hasReport(id), "重试没有再发")
+	}
 	assert.Empty(t, e.sent(), "没有多出来的回报")
 }
 
@@ -414,7 +419,7 @@ func TestSendManyCancelled(t *testing.T) {
 	require.False(t, armed)
 
 	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, args, true))
-	assert.Equal(t, map[string]string{ids[0]: sendStatusAlreadySent, ids[1]: sendStatusAlreadySent, ids[2]: sendStatusWaiting}, status)
+	assert.Equal(t, map[string]string{ids[0]: sendStatusWaiting, ids[1]: sendStatusWaiting, ids[2]: sendStatusWaiting}, status)
 	for _, id := range ids {
 		assert.Equal(t, []string{"go"}, e.got(id, chat.ID))
 		e.report(id) // 恰好一份
@@ -441,12 +446,15 @@ func TestSendManyNotTaken(t *testing.T) {
 
 // 收下之后查不到走到了哪一步、或收下它的进程恰好没了：不能写成已送达。重试整批不再发，每条线程只收到一次。
 func TestSendUnconfirmed(t *testing.T) {
-	for name, lose := range map[string]func(e *env, threadID string, cancel func()){
-		"查询失败": func(_ *env, _ string, cancel func()) { cancel() },
-		"进程没了": func(e *env, threadID string, _ func()) {
+	for name, tc := range map[string]struct {
+		lose  func(e *env, threadID string, cancel func())
+		retry string // 重试时查得到了：这里的线程没有环境，消息还排着
+	}{
+		"查询失败": {func(_ *env, _ string, cancel func()) { cancel() }, sendStatusWaiting},
+		"进程没了": {func(e *env, threadID string, _ func()) {
 			_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned', unsure = 1 WHERE thread_id = ?`, threadID)
 			require.NoError(e.t, err)
-		},
+		}, sendStatusUnconfirmed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, true)
@@ -459,7 +467,7 @@ func TestSendUnconfirmed(t *testing.T) {
 				defer cancel()
 				e.c.afterSend = func() {
 					if n--; n == 0 {
-						lose(e, victim, cancel)
+						tc.lose(e, victim, cancel)
 					}
 				}
 				defer func() { e.c.afterSend = nil }()
@@ -473,8 +481,7 @@ func TestSendUnconfirmed(t *testing.T) {
 			assert.Contains(t, r.Text, "within 10 minutes never sends it twice")
 			assert.Equal(t, map[string]string{a: "ok", b: "ok"}, sendAudits(e.actions()))
 			_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, many, true))
-			assert.Equal(t, sendStatusAlreadySent, status[a])
-			assert.Contains(t, []string{sendStatusAlreadySent, sendStatusUnconfirmed}, status[b])
+			assert.Equal(t, map[string]string{a: sendStatusWaiting, b: tc.retry}, status)
 			for _, id := range []string{a, b} {
 				assert.Equal(t, []string{"go"}, e.got(id, chat.ID))
 			}

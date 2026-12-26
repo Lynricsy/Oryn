@@ -35,7 +35,7 @@ const codeNotSent = "not_sent"
 const (
 	sendStatusSent        = "sent"
 	sendStatusWaiting     = "waiting"      // 收下了，还没交给 agent（多半在等环境唤醒）
-	sendStatusAlreadySent = "already_sent" // 重试：刚才已经发过
+	sendStatusAlreadySent = "already_sent" // 重试：刚才发过，已经交给 agent
 	sendStatusUnconfirmed = "unconfirmed"  // 收下了，但查不到走到了哪一步，或收下它的进程没了：不知道执行没有
 )
 
@@ -86,7 +86,7 @@ func batchKey(conv, body string, slot int64) string {
 	return fmt.Sprintf("many_%x_%x", sum[:16], slot)
 }
 
-// sentRecently 查 repeatWindow 内有没有用批量把 body 发给过 threadID：发过的返回 already_sent 或 unconfirmed，没有的为空。
+// sentRecently 查 repeatWindow 内有没有用批量把 body 发给过 threadID：发过的返回 already_sent、waiting（还排着）或 unconfirmed，没有的为空。
 // 键里的格按整批开始的时间算，受理可能晚到下一格，所以多查一格。调用方持 repMu。
 func (s *Service) sentRecently(ctx context.Context, conv, threadID, body string, now time.Time) (string, error) {
 	slot := now.UnixMilli() / repeatWindow.Milliseconds()
@@ -98,6 +98,8 @@ func (s *Service) sentRecently(ctx context.Context, conv, threadID, body string,
 		case sent.At <= now.Add(-repeatWindow).UnixMilli():
 		case sent.Unsure:
 			return sendStatusUnconfirmed, nil
+		case sent.Queued:
+			return sendStatusWaiting, nil
 		default:
 			return sendStatusAlreadySent, nil
 		}
