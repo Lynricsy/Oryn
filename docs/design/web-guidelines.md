@@ -240,6 +240,7 @@ Portal、Desktop、Ship/Review/Sync、Space、全局助手、定时、Artifacts 
 
 M9 之后守住的几条：
 
+- Bot 的角色（台面上会动的形象与小头像）只用 `components/character/` 的两个组件，格式与动作见 `character.md`，不要另画。
 - 协调对话（`kind` 为 `space` / `assistant` 的线程）不是工作线程：不进侧栏的线程分组、不出现在「加入线程」与首页执行位置里（协调 orb 与 `@host` 一并过滤），经 `/t/<id>` 打开时重定向到 Space 页 / 助手页。判断一律用 `lib/thread-kind.ts` 的 `isCoordinatorThread`。
 - 协调对话的页面复用 `ThreadScreen variant="coordinator"`，不另写一套转录 / 输入坞；它的命令菜单与服务端白名单（`internal/threads/coordinator.go`）同一批，改白名单时两边一起改。
 - 「每次新建线程」定时的运行线程在侧栏按定时折叠成一行，不要把它们放回普通线程行（会刷屏）；数量由服务端的保留数限制，所以也不进「72 小时未活动」。
