@@ -7,6 +7,11 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Thread } from "../../api/client";
+import { threadRefKey } from "../../api/refs-queries";
+import {
+	TranscriptContext,
+	type TranscriptContextValue,
+} from "../../components/transcript/context";
 import { indexStore } from "../../state/stores";
 import { resolveToolRenderer } from "../registry";
 import { ToolView } from "../ToolView";
@@ -32,11 +37,13 @@ function wrap(node: ReactNode) {
 	const qc = new QueryClient({
 		defaultOptions: { queries: { enabled: false } },
 	});
-	return render(
-		<QueryClientProvider client={qc}>
-			<MemoryRouter>{node}</MemoryRouter>
-		</QueryClientProvider>,
-	);
+	return render(node, {
+		wrapper: ({ children }) => (
+			<QueryClientProvider client={qc}>
+				<MemoryRouter>{children}</MemoryRouter>
+			</QueryClientProvider>
+		),
+	});
 }
 
 const result = (details: unknown, isError = false): ToolResultLike => ({
@@ -207,6 +214,241 @@ describe("宿主工具渲染器", () => {
 		expect(container.querySelector('[data-thread-card="T-a"]')).not.toBeNull();
 		expect(container).toHaveTextContent("改好了，最长 15 秒，测试都过了。");
 		expect(container).toHaveTextContent("untrusted-thread-content");
+	});
+
+	describe("一次发给多条线程", () => {
+		const args = {
+			message: "文案简短自然一些",
+			threads: [
+				{ threadId: "T-a" },
+				{ threadId: "T-b", note: "截图也重拍" },
+				{ threadId: "T-gone" },
+				{ threadId: " T-a " },
+			],
+		};
+		const rowOf = (container: HTMLElement, id: string) =>
+			container.querySelector(`[data-thread-card="${id}"]`)?.closest("li");
+
+		it("收起时写发给几条；有没发出的写明条数、按部分失败显示", () => {
+			const { container, rerender } = wrap(
+				<ToolView
+					name="send_message"
+					args={args}
+					result={result({
+						results: [
+							{ threadId: "T-a", status: "sent" },
+							{ threadId: "T-b", status: "waiting" },
+							{ threadId: "T-gone", status: "sent" },
+						],
+					})}
+				/>,
+			);
+			expect(container).toHaveTextContent("发给 3 条线程");
+			expect(container).toHaveTextContent("文案简短自然一些");
+			expect(container).not.toHaveTextContent("没发出");
+			expect(container.querySelector(".tv-status--ok")).not.toBeNull();
+			rerender(
+				<ToolView
+					name="send_message"
+					args={args}
+					result={result({
+						results: [
+							{ threadId: "T-a", status: "sent" },
+							{ threadId: "T-b", status: "archived", error: "x" },
+							{ threadId: "T-gone", status: "forbidden", error: "y" },
+						],
+					})}
+				/>,
+			);
+			expect(container).toHaveTextContent("发给 1 条，2 条没发出");
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+		});
+
+		it("没确认送达的算在发给里、另写几条并用提醒色，不算没发出", () => {
+			const view = (...status: string[]) => (
+				<ToolView
+					name="send_message"
+					args={args}
+					result={result({
+						results: ["T-a", "T-b", "T-gone"].map((threadId, i) => ({
+							threadId,
+							status: status[i],
+						})),
+					})}
+					defaultOpen
+				/>
+			);
+			const { container, rerender } = wrap(view("sent", "unconfirmed", "sent"));
+			const meta = () => container.querySelector(".tv-meta");
+			expect(meta()).toHaveTextContent(/^发给 3 条，1 条没确认$/);
+			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
+				"1 条没确认",
+			);
+			expect(container.querySelector(".tv-meta-err")).toBeNull();
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(rowOf(container, "T-b")).toHaveTextContent("没确认送达");
+			expect(rowOf(container, "T-b")?.previousElementSibling).toBeNull();
+
+			rerender(view("sent", "sent", "archived"));
+			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没发出$/);
+
+			rerender(view("sent", "unconfirmed", "archived"));
+			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没确认，1 条没发出$/);
+			expect(container.querySelector(".tv-meta-err")).toHaveTextContent(
+				"1 条没发出",
+			);
+
+			rerender(view("unconfirmed", "unconfirmed", "unconfirmed"));
+			expect(meta()).toHaveTextContent(/^发给 3 条，3 条没确认$/);
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+		});
+
+		it("单发没确认送达也看得出来", () => {
+			const { container } = wrap(
+				<ToolView
+					name="send_message"
+					args={{ threadId: "T-a", message: "go" }}
+					result={result({
+						ok: true,
+						threadIds: ["T-a"],
+						status: "unconfirmed",
+					})}
+				/>,
+			);
+			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
+				"没确认送达",
+			);
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+		});
+
+		it("展开后有正文全文、各自的补充与送达情况，没发出的在前，能点进线程", () => {
+			const { container } = wrap(
+				<ToolView
+					name="send_message"
+					args={args}
+					result={result({
+						results: [
+							{ threadId: "T-a", status: "sent" },
+							{ threadId: "T-b", status: "waiting" },
+							{ threadId: "T-gone", status: "orb_lost", error: "机器没了" },
+						],
+					})}
+					defaultOpen
+				/>,
+			);
+			expect(
+				Array.from(container.querySelectorAll("[data-thread-card]")).map((c) =>
+					c.getAttribute("data-thread-card"),
+				),
+			).toEqual(["T-gone", "T-a", "T-b"]);
+			expect(rowOf(container, "T-gone")).toHaveTextContent("机器没了");
+			expect(screen.getByRole("link", { name: "T-gone" })).toHaveAttribute(
+				"href",
+				"/t/T-gone",
+			);
+			expect(rowOf(container, "T-a")).toHaveTextContent("已送达");
+			expect(rowOf(container, "T-b")).toHaveTextContent("排队中");
+			expect(
+				container.querySelector('[data-thread-card="T-b"]'),
+			).toHaveTextContent("截图也重拍");
+			expect(rowOf(container, "T-a")).not.toHaveTextContent("截图也重拍");
+			expect(screen.getByRole("link", { name: "补截图" })).toHaveAttribute(
+				"href",
+				"/t/T-b",
+			);
+		});
+
+		it("索引里没有的线程按本对话的可见范围显示标题，查不到的显示编号", () => {
+			const qc = new QueryClient({
+				defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+			});
+			for (const [id, title] of [
+				["T-gone", "第 1 次运行"],
+				["T-out", undefined],
+			] as const)
+				qc.setQueryData(threadRefKey("T-chat", `oryn://thread/${id}`), {
+					ref: "",
+					kind: "thread",
+					status: title ? "ok" : "unavailable",
+					title,
+				});
+			const ctx = { threadId: "T-chat" } as TranscriptContextValue;
+			const { container } = render(
+				<QueryClientProvider client={qc}>
+					<MemoryRouter>
+						<TranscriptContext.Provider value={ctx}>
+							<ToolView
+								name="send_message"
+								args={{
+									message: "hi",
+									threads: [{ threadId: "T-gone" }, { threadId: "T-out" }],
+								}}
+								result={result({
+									results: [
+										{ threadId: "T-gone", status: "archived" },
+										{ threadId: "T-out", status: "forbidden" },
+									],
+								})}
+								defaultOpen
+							/>
+						</TranscriptContext.Provider>
+					</MemoryRouter>
+				</QueryClientProvider>,
+			);
+			expect(screen.getByRole("link", { name: "第 1 次运行" })).toHaveAttribute(
+				"href",
+				"/t/T-gone",
+			);
+			expect(rowOf(container, "T-gone")).toHaveTextContent("已归档");
+			expect(rowOf(container, "T-gone")).not.toHaveTextContent("T-gone");
+			expect(rowOf(container, "T-out")).toHaveTextContent("T-out");
+		});
+
+		it("一条都没发出（结果是出错）：各条的原因照样列出", () => {
+			const { container } = wrap(
+				<ToolView
+					name="send_message"
+					args={args}
+					result={{
+						content: [
+							{
+								type: "text",
+								text: `rate_limited: nothing was sent: retry later\n${JSON.stringify({ results: ["T-a", "T-b", "T-gone"].map((threadId) => ({ threadId, status: "rate_limited" })) })}`,
+							},
+						],
+						isError: true,
+					}}
+					defaultOpen
+				/>,
+			);
+			expect(container).toHaveTextContent("3 条没发出");
+			expect(container).not.toHaveTextContent("发给");
+			expect(container.querySelector(".tv-status--err")).not.toBeNull();
+			expect(container).toHaveTextContent("nothing was sent: retry later");
+			expect(rowOf(container, "T-a")).toHaveTextContent("被限流");
+			expect(container).not.toHaveTextContent('"results"');
+		});
+
+		it("还没有结果时先列出线程；参数不对的错误照常显示", () => {
+			const { container, rerender } = wrap(
+				<ToolView name="send_message" args={args} running defaultOpen />,
+			);
+			expect(container.querySelectorAll("[data-thread-card]")).toHaveLength(3);
+			expect(container).not.toHaveTextContent("没发出");
+			rerender(
+				<ToolView
+					name="send_message"
+					args={args}
+					result={{
+						content: [{ type: "text", text: "invalid: listed twice" }],
+						isError: true,
+					}}
+					defaultOpen
+				/>,
+			);
+			expect(container).toHaveTextContent("invalid: listed twice");
+			expect(container).not.toHaveTextContent("发给");
+		});
 	});
 
 	it("超过 60 字的 send_message：摘要截断，展开后完整参数里是全文", () => {

@@ -1370,7 +1370,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 |`overlap = allow` 并存的未结束运行|≤3，超出记 `skipped`（`error = overlap_cap`）|
 |运行记录|每个定时保留最近 200 条（未结束的不裁剪）|
 |宿主工具单次调用|60 秒超时|
-|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
+|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟（`threads` 按条数算）；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
 |agent 定义的定时（`createdBy = agent`）|启用中的 ≤20（另受全库 200 约束；两种模式都算，agent 改写一个主人启用中的定时后它也计入）；`new_thread` 模式间隔 ≥15 分钟（cron 取接下来 7 次触发的最小间隔）、`overlap` 只能 `skip`、`keepLast` 更新时不得调小；违反 → `invalid_schedule` / `schedule_limit`|
 |orb 内 agent|每线程未归档的直接子线程 ≤10；父子深度 ≤3；全库 agent 创建的线程 ≤30 / 小时|
 |`read_thread`、`thread://`|默认最近 6 条消息、上限 30；单条一段 ≤8000 字符，按 `seq` + `offset` + `check` 续读；一次合计 ≤40000 字符|
@@ -1423,7 +1423,17 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
+**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没确认送达时带 `status: "unconfirmed"` 与说明（单发不去重，先读那条线程再决定要不要重发）；投出后马上被退回是出错 `not_delivered`。都没有就是已经交给 agent。
+
+**一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
+
+- 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
+- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent（重试时发现还排着也是它，不会再发）；`already_sent` = 重试时发现刚才已经交给 agent；`unconfirmed` = 已收下，但没查到投递状态，或收下它的进程没了，不知道 agent 读到没有（10 分钟内重试整批不会重复发）；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等），或 `not_delivered` = 投出后马上被退回。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
+- 一条都没发出去时结果是出错（`not_sent` 或 `rate_limited`），首行之后仍附 `results`（Core 对出错的结果只保留文本）。
+- 一次最多 20 条线程：每条线程都会送回一份回报，额度也只有每 10 分钟 60 条。
+- 限流按条数从单发的同一份额度里扣；放不下时一条都不发、不扣额度，错误里写明还剩几条、几分钟后放得下。越界的不占额度，已经发过的也不占。
+- 重试：同一个对话 10 分钟内用 `threads` 给同一条线程发同样的正文（含 `note`）不会再发，时限从那条线程收下时算起；确定没有执行、已经退回的照常补发，不知道执行没有的不补发；去重键存在 `thread_sends`，控制面重启后仍有效。单发不去重，确实要再说一遍用 `threadId`。
+- 同一条线程给了两段不同的 `note`、超过 20 条、与单发的参数混用：`invalid`，整批不发。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0186`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
@@ -1606,6 +1616,15 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |agent 重启时 `open_session` 带的模型与会话里可恢复的模型不同（重启前正处在回退 / 临时模型上；或回退发生过、之后重启；或 handoff / 计划执行开了新会话文件之后重启）|无 role 的 `model_change`|失效|
 |切到别的分支，活动模型没跟着变|—|该分支上旧记录的 `model` 与回合模型不等 → 第 4 步否决|
 |config.yml 里改了 role 的模型 / 删了 role|—|不影响已有记录（记录存的是 role id 与当时的模型）；role 的头像被清掉后该回合回落|
+
+**线程列表里的 role**：`Thread` 带三个可省略的字段，列表、单条读取和索引推送都有，客户端不必打开对话就能显示是谁在做。
+
+|字段|含义|
+|---|---|
+|`agentRole`|派这条线程时指定的 agent 名（如 `reviewer`），创建后不变，fork 继承|
+|`modelRole` / `modelRoleAlias`|活动分支末端仍生效的来源记录里的 `role` / `alias`；没有记录、已失效、`manual` 时省略|
+
+`modelRole` 只按上面的轨迹取，不做第 4 步的模型否决，也不表示重试回退；它与会话条目、叶子在同一事务里更新：来源记录、`model_change`、切换分支，以及改写了父链的条目都会重算。显示时先用 `agentRole`（agent 头像或默认字形），再用 `modelRole` / `modelRoleAlias`（按第 5 步选脸），都没有就用默认 Agent 身份。升级前的线程由 orynd 启动后在后台从新到旧分批补上（游标 `stats_state.model_role_cursor`，中断后续作，补完删除）：没补到的先省略这两个字段，没归档的补完即推 `index.patch`，归档的下次读取时带上。
 
 **旧 Core**（升级前建的 orb，容器里的 omp 不认识新命令）：切换照常生效（经 `set_model` 回退路径）；会话里没有来源记录 → 所有回合回落显示。不做任何补偿性的匹配。输入区角色轨道的「当前格」在没有任何来源记录的线程上维持现状（本机记忆 + 现有逻辑），它不是身份显示。
 
