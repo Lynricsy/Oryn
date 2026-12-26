@@ -4,7 +4,12 @@
  * 据此（以及每次 WS 重新连上时）让同一前缀的查询全部失效。
  * 线程内定时的摘要（`thread.schedule`）随线程索引推送，不必另行刷新。
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	queryOptions,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
@@ -91,18 +96,25 @@ export function useThreadSchedule(threadId: string, enabled = true) {
 	});
 }
 
-/** 最近 20 次运行；有未结束的运行时 5 秒轮询一次。 */
-export function useScheduleRuns(id: string | undefined, poll = false) {
-	return useQuery({
-		queryKey: scheduleKeys.runs(id ?? ""),
-		enabled: Boolean(id),
-		refetchInterval: poll ? 5_000 : false,
+/** 最近 24 次运行（自动化页的卡片画 24 根柱子）的查询配置。 */
+export function scheduleRunsQuery(id: string) {
+	return queryOptions({
+		queryKey: scheduleKeys.runs(id),
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/schedules/{id}/runs", {
-					params: { path: { id: id ?? "" }, query: { limit: 20 } },
+					params: { path: { id }, query: { limit: 24 } },
 				}),
 			),
+	});
+}
+
+/** 最近 24 次运行；`poll`：有未结束的运行时 5 秒轮询一次。 */
+export function useScheduleRuns(id: string | undefined, poll = false) {
+	return useQuery({
+		...scheduleRunsQuery(id ?? ""),
+		enabled: Boolean(id),
+		refetchInterval: poll ? 5_000 : false,
 	});
 }
 
