@@ -16,7 +16,7 @@
   {
     "id": "vscode",
     "name": "VSCodium",
-    "exec": ["code", "--force-renderer-accessibility"],
+    "exec": ["code", "--force-renderer-accessibility", "--password-store=gnome-libsecret"],
     "wmClass": ["code", "codium"],
     "desktopFile": "codium.desktop"
   },

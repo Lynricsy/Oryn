@@ -37,13 +37,16 @@ type ParsedEntry struct {
 	TurnTS *int64
 	// Title 非空时为标题槽中的标题。
 	Title string
-	// Assistant 为真时该条目是一条 role=assistant 的消息：只有它可以带 embeds（M51 快照）。
+	// Assistant 为真时该条目是一条 role=assistant 的消息。
 	Assistant bool
 	// OffBranch 为真时该条目写在活动分支之外（omp 的 `activeLeafId` 字段，如迟到的 model_usage）：
 	// 叶子应取 ActiveLeaf 而不是该条目本身；ActiveLeaf 为 nil 表示叶子被清空。
 	OffBranch  bool
 	ActiveLeaf *string
 }
+
+// canEmbed 报告该条目可否带 embeds（M51 快照）：助手消息（正文里的本地媒体）与工具结果（录屏的录像）。
+func (p *ParsedEntry) canEmbed() bool { return p.Assistant || p.Tool != nil }
 
 // UsageRecord 对应 usage_records 的一行（不含 thread / seq / ukey）。
 type UsageRecord struct {

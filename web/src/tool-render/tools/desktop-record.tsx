@@ -1,22 +1,21 @@
 /**
- * `desktop_record` — 录制线程 orb 的桌面（M25 3.3，工具在 `internal/orbdrt/assets/oryn-orb.ts`）。参数 `{action: "start" | "stop"}`。
+ * `desktop_record` — 录制线程 orb 的桌面（M25 3.3，工具在 `internal/orbdrt/assets/oryn-orb.ts`）。
+ * 参数 `{action: "start" | "stop", title?, summary?}`，stop 时填标题与说明。
  * start 成功时没有 details，卡片头部是带录制红点的「开始录制桌面」，输出段一行回执；stop 的 details 是 `DesktopRecording`
  * （`{path, bytes, durationMs, width, height, truncated, stoppedBy}`，`stoppedBy ∈ agent | limit | error | control`；
  * control = 用户接管、agent 请求人工操作或回合结束时，为保护人工输入提前结束）。
  * 出错时 isError，details 为 `{tool, error: {code, message}}`。
- * 视频留在 orb 上：输出段是一块按录像宽高比预留的放映框，内嵌 `<video>`，地址取 `host.orbFileUrl(path)`；
- * 宿主不提供（分享页）或返回 null（orb 已删除）时放映框里只给说明，下面是文件名与分辨率。
- * 视频加载失败时给错误文字，宿主有 `openOrbFile` 时再给「在文件中打开」。
- * 读数（时长、大小、未正常收尾）在 Meta。`details` 残缺或类型不对时一律当作没有。
+ * stop 成功时显示 `RecordingCard`：先放控制面存下的那份（`host.snapshotUrl(path)`，分享页也有），没有存档（旧录像、超过 100 MiB）
+ * 或加载失败时放 orb 上的原文件（`host.orbFileUrl(path)`，分享页没有）。`details` 残缺或类型不对时一律当作没有。
  *
- * 摘要、读数、提示、放映框、文件信息与出错卡片几个部件也给 `computer_record`（`./computer-record`）用。
+ * 摘要、读数、录像卡片与出错卡片几个部件也给 `computer_record`（`./computer-record`）用。
  */
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
 import { formatBytes } from "../../lib/format";
 import { ArgsTree } from "../generic";
-import { ErrorBlock, InvalidArg, Note, PathText } from "../parts";
+import { ErrorBlock, InvalidArg, PathText } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";
 import { detailsRecord, isRecord, num, resultTextOf, str } from "../util";
 
@@ -117,96 +116,109 @@ export function RecordMeta({
 	);
 }
 
-/** 录像为什么停下（自动停止、出错、让给人工操作）与是否正常收尾的提示。 */
-export function RecordNotes({ rec }: { rec: DesktopRecordingCard }): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<>
-			{rec.stoppedBy === "limit" && (
-				<Note tone="warn">{t("toolRender.desktopRecord.stoppedByLimit")}</Note>
-			)}
-			{rec.stoppedBy === "error" && (
-				<Note tone="warn">{t("toolRender.desktopRecord.stoppedByError")}</Note>
-			)}
-			{rec.stoppedBy === "control" && (
-				<Note tone="warn">
-					{t("toolRender.desktopRecord.stoppedByControl")}
-				</Note>
-			)}
-			{rec.truncated && (
-				<Note tone="warn">{t("toolRender.desktopRecord.truncated")}</Note>
-			)}
-		</>
-	);
-}
-
-/** 放映框最高 15rem（与 `max-h-60` 一致）。 */
-const VIDEO_MAX_REM = 15;
-
-/** 放映框的尺寸：知道分辨率时按它预留宽高比（最高 15rem、不超过卡片宽），点播放前后卡片高度不变。 */
-function frameStyle(rec: DesktopRecordingCard): CSSProperties | undefined {
-	if (!rec.width || !rec.height) return undefined;
-	return {
-		aspectRatio: `${rec.width} / ${rec.height}`,
-		width: `min(100%, ${(VIDEO_MAX_REM * rec.width) / rec.height}rem)`,
-	};
+/** 录像的一个来源。`none`：只在用户点播放时才发请求（取环境里的文件会唤醒冻结的 orb）。 */
+export interface RecordingSource {
+	url: string;
+	preload: "metadata" | "none";
 }
 
 /**
- * 内嵌播放；加载失败时换成 `failed`。换地址时由调用方按 `src` 重挂，错误状态随之清空。
- * `preload="none"`：取视频会唤醒冻结的 orb，只在用户点播放时才发请求，打开对话不发。
+ * 录像卡片：播放器在上，下面是 agent 停止录制时填的标题与说明（参数 `title`、`summary`；旧的录像没有，标题写「桌面录像」）、
+ * 时长 / 分辨率 / 大小、下载，以及录像不完整的原因。放在回复里时外面没有工具卡（见 `MessageView` 的 `ToolCard`）。
+ *
+ * `sources` 按顺序试，加载失败换下一个；一个也没有时显示 `missing`，都失败时显示 `failed`。
  */
-export function RecordingVideo({
-	src,
+export function RecordingCard({
 	rec,
-	failed: failedView,
+	args,
+	sources,
+	missing,
+	failed,
+	onOpen,
 }: {
-	src: string;
 	rec: DesktopRecordingCard;
-	failed: ReactNode;
+	args: Record<string, unknown>;
+	sources: readonly RecordingSource[];
+	missing: string;
+	failed: string;
+	/** 都放不了时的出路：在文件面板打开 */
+	onOpen?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [failed, setFailed] = useState(false);
-	if (failed) return failedView;
+	const [broken, setBroken] = useState<readonly string[]>([]);
+	const source = sources.find((s) => !broken.includes(s.url));
+	const title = str(args.title)?.trim() || t("toolRender.desktopRecord.video");
+	const summary = str(args.summary)?.trim();
+	const ratio =
+		rec.width && rec.height ? `${rec.width} / ${rec.height}` : "16 / 9";
+	const notes = [
+		rec.stoppedBy === "limit" && t("toolRender.desktopRecord.stoppedByLimit"),
+		rec.stoppedBy === "error" && t("toolRender.desktopRecord.stoppedByError"),
+		rec.stoppedBy === "control" &&
+			t("toolRender.desktopRecord.stoppedByControl"),
+		rec.truncated && t("toolRender.desktopRecord.truncated"),
+	].filter((n) => n !== false);
 	return (
-		// biome-ignore lint/a11y/useMediaCaption: 桌面录像没有声音，也没有字幕可配
-		<video
-			data-testid="record-video"
-			className="tv-rec-frame"
-			style={frameStyle(rec)}
-			src={src}
-			controls
-			preload="none"
-			aria-label={t("toolRender.desktopRecord.video")}
-			onError={() => setFailed(true)}
-		/>
-	);
-}
-
-/** 放不了录像时（分享页、环境已删除、超过上限没存）占位的矮放映框：摄像机图标与去哪里找这段录像。 */
-export function RecordPoster({ children }: { children: ReactNode }): ReactNode {
-	return (
-		<div className="tv-rec-frame tv-rec-poster">
-			<span className="tv-rec-poster-icon" aria-hidden="true">
-				<Icon name="videoCamera" size={20} />
-			</span>
-			<span>{children}</span>
-		</div>
-	);
-}
-
-/** 放映框下的一行：录像文件与分辨率（时长、大小在头部读数里）。 */
-export function RecordFacts({ rec }: { rec: DesktopRecordingCard }): ReactNode {
-	return (
-		<div className="tv-rec-caption">
-			<Icon name="file" size={11} />
-			<PathText path={rec.path} />
-			{rec.width !== null && rec.height !== null && (
-				<span className="tv-faint">
-					{rec.width}×{rec.height}
-				</span>
+		<figure className="rec-card" data-testid="recording-card">
+			{source ? (
+				// biome-ignore lint/a11y/useMediaCaption: 桌面录像没有声音，也没有字幕可配
+				<video
+					key={source.url}
+					data-testid="record-video"
+					className="rec-video"
+					style={{ aspectRatio: ratio }}
+					src={source.url}
+					controls
+					playsInline
+					preload={source.preload}
+					aria-label={title}
+					onError={() => setBroken((b) => [...b, source.url])}
+				/>
+			) : (
+				<div className="rec-poster">
+					<Icon name="videoCamera" size={20} />
+					<span>{sources.length > 0 ? failed : missing}</span>
+					{sources.length > 0 && onOpen && (
+						<button type="button" className="md-embed-action" onClick={onOpen}>
+							{t("toolRender.desktopRecord.openInFiles")}
+						</button>
+					)}
+				</div>
 			)}
-		</div>
+			<figcaption className="rec-caption">
+				<div className="rec-head">
+					<span className="rec-title">{title}</span>
+					{source && (
+						<a
+							className="rec-download"
+							href={source.url}
+							download={rec.path.slice(rec.path.lastIndexOf("/") + 1)}
+							aria-label={t("embed.download")}
+							title={t("embed.download")}
+						>
+							<Icon name="download" size={15} />
+						</a>
+					)}
+				</div>
+				{summary && <p className="rec-summary">{summary}</p>}
+				<div className="rec-facts">
+					{rec.durationMs !== null && (
+						<span>{formatClock(rec.durationMs)}</span>
+					)}
+					{rec.width !== null && rec.height !== null && (
+						<span>
+							{rec.width}×{rec.height}
+						</span>
+					)}
+					{rec.bytes !== null && <span>{formatBytes(rec.bytes)}</span>}
+				</div>
+				{notes.map((n) => (
+					<p key={n} className="rec-note">
+						{n}
+					</p>
+				))}
+			</figcaption>
+		</figure>
 	);
 }
 
@@ -242,37 +254,11 @@ function Meta({ result }: ToolRenderProps): ReactNode {
 	return <RecordMeta rec={recordingOf(result)} />;
 }
 
-/** 视频加载失败：错误文字，宿主能打开 orb 上的文件时再给「在文件中打开」。 */
-function OrbVideoFailed({
-	path,
-	openOrbFile,
-}: {
-	path: string;
-	openOrbFile?: (path: string) => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<>
-			<Note tone="err">{t("toolRender.desktopRecord.loadFailed")}</Note>
-			{openOrbFile && (
-				<div>
-					<button
-						type="button"
-						className="tv-badge tv-badge--accent tv-agent-link"
-						onClick={() => openOrbFile(path)}
-					>
-						{t("toolRender.desktopRecord.openInFiles")}
-						<span className="tv-agent-link-arrow" aria-hidden="true">
-							<Icon name="external" size={10} />
-						</span>
-					</button>
-				</div>
-			)}
-		</>
-	);
-}
-
-function Result({ args, result, host }: ToolRenderProps): ReactNode {
+export function DesktopRecordResult({
+	args,
+	result,
+	host,
+}: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	if (!result) return null;
 	if (result.isError) return <RecordErrorResult result={result} />;
@@ -281,24 +267,21 @@ function Result({ args, result, host }: ToolRenderProps): ReactNode {
 		return str(args.action) === "start" ? (
 			<RecordStarted text={resultTextOf(result).trim()} />
 		) : null;
-	const src = host?.orbFileUrl?.(rec.path) ?? null;
+	const saved = host?.snapshotUrl?.(rec.path);
+	const live = host?.orbFileUrl?.(rec.path);
+	const sources: RecordingSource[] = [];
+	if (saved) sources.push({ url: saved, preload: "metadata" });
+	if (live) sources.push({ url: live, preload: "none" });
+	const open = host?.openOrbFile;
 	return (
-		<>
-			<RecordNotes rec={rec} />
-			{src ? (
-				<RecordingVideo
-					key={src}
-					src={src}
-					rec={rec}
-					failed={
-						<OrbVideoFailed path={rec.path} openOrbFile={host?.openOrbFile} />
-					}
-				/>
-			) : (
-				<RecordPoster>{t("toolRender.desktopRecord.storedInOrb")}</RecordPoster>
-			)}
-			<RecordFacts rec={rec} />
-		</>
+		<RecordingCard
+			rec={rec}
+			args={args}
+			sources={sources}
+			missing={t("toolRender.desktopRecord.notSaved")}
+			failed={t("toolRender.desktopRecord.loadFailed")}
+			onOpen={open && (() => open(rec.path))}
+		/>
 	);
 }
 
@@ -306,5 +289,5 @@ export const desktopRecordRenderer: ToolRenderer = {
 	Summary,
 	Meta,
 	Input: ArgsTree,
-	Result,
+	Result: DesktopRecordResult,
 };

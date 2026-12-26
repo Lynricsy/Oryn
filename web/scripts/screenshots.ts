@@ -2439,19 +2439,14 @@ async function openComputerDesktop(page: Page) {
 	await settle(page, 600);
 }
 
-/** 转录滚到底，展开最后一张 `tool` 的「停止录制」卡，把它滚到转录顶部（页头下方），指针移开免得停在播放器上。 */
+/** 转录滚到底，把最后一张录像卡片滚到转录顶部（页头下方），指针移开免得停在播放器上。 */
 async function showRecordCard(page: Page, tool: string) {
 	await scrollTranscript(page, 1);
 	const card = page
-		.locator(".tv-card")
-		.filter({
-			has: page.locator(".tv-head", { hasText: "停止录制" }),
-		})
-		.filter({ hasText: tool })
+		.locator(`[data-tool-name="${tool}"]`)
+		.getByTestId("recording-card")
 		.last();
 	await card.waitFor({ timeout: 10_000 });
-	const head = card.locator(".tv-head");
-	if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
 	await card.evaluate((el) => el.setAttribute("data-shot-target", ""));
 	await page.mouse.move(0, 0);
 	await scrollWithin(page, "[data-shot-target]", "start");

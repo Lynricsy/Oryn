@@ -86,6 +86,97 @@ describe("桌面壳的下载状态", () => {
 		]);
 	});
 
+	const MB = 1024 * 1024;
+	/** 从 `from` 起每 0.5 秒报一次，共 `n` 次，每次多 `step` 字节。 */
+	function progress(from: number, step: number, n: number, total?: number) {
+		for (let i = 0; i < n; i++) {
+			vi.advanceTimersByTime(500);
+			shell({
+				id: 1,
+				state: "progress",
+				received: from + step * i,
+				total: total ?? null,
+			});
+		}
+	}
+
+	it("进度换算成百分比与最近几秒的速度；卡住后速度降到 0", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		// 先慢后快：前 5 秒 2 MB/s，之后 8 MB/s，只算最近的
+		progress(0, MB, 10, 100 * MB);
+		progress(10 * MB, 4 * MB, 10, 100 * MB);
+		expect(toasts()).toMatchObject([
+			{
+				busy: true,
+				progress: { detail: "46% · 46.0 MB / 100.0 MB · 8.0 MB/s" },
+			},
+		]);
+		progress(46 * MB, 0, 8, 100 * MB);
+		expect(toasts()[0]?.progress).toEqual({
+			detail: "46% · 46.0 MB / 100.0 MB · 0 B/s",
+			ratio: 0.46,
+		});
+	});
+
+	it("引擎断线后从头重下：进度回退，速度重新起算而不是负数", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		progress(0, 2 * MB, 4, 8 * MB);
+		progress(0, 0, 1, 8 * MB);
+		expect(toasts()[0]?.progress?.detail).toBe("0% · 0 B / 8.0 MB");
+		progress(MB, MB, 1, 8 * MB);
+		expect(toasts()[0]?.progress?.detail).toBe(
+			"12% · 1.0 MB / 8.0 MB · 2.0 MB/s",
+		);
+	});
+
+	it("服务器没给总大小：只有已下载大小与速度，不编百分比", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		progress(0, MB, 3, 0);
+		expect(toasts()[0]?.progress).toEqual({
+			detail: "2.0 MB · 2.0 MB/s",
+			ratio: null,
+		});
+	});
+
+	it("壳拿不到总大小时用一字节的范围请求问一次", async () => {
+		const ask = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response("x", {
+				status: 206,
+				headers: { "Content-Range": `bytes 0-0/${8 * MB}` },
+			}),
+		);
+		off = installDownloadNotice(window);
+		const url = new URL(URL_PATH, location.href).href;
+		shell({ id: 1, state: "started", name: "big.zip", url });
+		progress(0, MB, 1);
+		await vi.advanceTimersByTimeAsync(0);
+		progress(MB, MB, 2);
+		expect(toasts()[0]?.progress?.ratio).toBe(0.25);
+		expect(ask).toHaveBeenCalledTimes(1);
+		expect(ask).toHaveBeenCalledWith(
+			url,
+			expect.objectContaining({ headers: { Range: "bytes=0-0" } }),
+		);
+		ask.mockRestore();
+	});
+
+	it("关掉进行中的提示后进度不再弹回来，结果仍会告诉", () => {
+		off = installDownloadNotice(window);
+		shell({ id: 1, state: "started", name: "big.zip" });
+		dismissToast("download#1");
+		progress(0, MB, 2, 8 * MB);
+		expect(toasts()).toEqual([]);
+		shell({ id: 1, state: "done", name: "big.zip" });
+		// 结束后才到的进度不把结果盖掉
+		progress(8 * MB, 0, 1, 8 * MB);
+		expect(toasts()).toMatchObject([
+			{ text: i18n.t("toasts.downloaded", { name: "big.zip" }), busy: false },
+		]);
+	});
+
 	it("同一地址同时下两份：一份失败不影响另一份的进行中提示", () => {
 		off = installDownloadNotice(window);
 		shell({ id: 1, state: "started", name: "a.zip" });
