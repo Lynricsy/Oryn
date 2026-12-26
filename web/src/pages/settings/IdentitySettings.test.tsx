@@ -366,6 +366,38 @@ describe("全局助手", () => {
 		toastsStore.setState({ toasts: [] });
 	});
 
+	it("又换了一次还在保存时，点上一次的「换回」不会盖掉新头像", async () => {
+		assistant = { avatarIcon: "🤖" };
+		mount();
+		const scope = card("assistant");
+		const pick = async (name: string) => {
+			const b = await within(scope).findByRole("button", { name });
+			await waitFor(() => expect(b).toBeEnabled());
+			fireEvent.click(b);
+		};
+		await pick("猫头鹰");
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.action?.label).toBe("换回"),
+		);
+		const undoOwl = toastsStore.getState().toasts.at(-1)?.action;
+		let release = () => {};
+		holdNextPut = new Promise<void>((r) => {
+			release = r;
+		});
+		await pick("黑猫");
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		act(() => undoOwl?.run());
+		release();
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+				"头像后来又换过，没有换回",
+			),
+		);
+		expect(puts()).toHaveLength(2);
+		expect(assistant).toMatchObject({ avatarCharacter: "blackcat" });
+		toastsStore.setState({ toasts: [] });
+	});
+
 	it("Agent 身份不能选角色", () => {
 		mount();
 		expect(

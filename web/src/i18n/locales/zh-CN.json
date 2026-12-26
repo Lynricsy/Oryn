@@ -67,6 +67,7 @@
 		"avatarHint": "显示在助手回合起点；跨设备同步。图片会缩放到 128×128。",
 		"avatarCharacter": "角色",
 		"avatarChanged": "头像换好了",
+		"avatarUndoStale": "头像后来又换过，没有换回",
 		"avatarUndoFailed": "没能换回，请再试一次",
 		"avatarUndo": "换回",
 		"avatarUpload": "上传图片",

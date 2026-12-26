@@ -67,6 +67,7 @@
 		"avatarHint": "Shown at the start of assistant turns; synced across devices. Images are scaled to 128×128.",
 		"avatarCharacter": "Characters",
 		"avatarChanged": "Avatar changed",
+		"avatarUndoStale": "The avatar has changed since, so it was left as is",
 		"avatarUndoFailed": "Couldn't change it back; try again",
 		"avatarUndo": "Change back",
 		"avatarUpload": "Upload image",

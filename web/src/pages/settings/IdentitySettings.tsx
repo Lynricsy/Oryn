@@ -94,6 +94,10 @@ function identityBody(
 	return out;
 }
 
+/** 两个头像是不是同一个：有角色时图片只是它的静态小头像，只比角色。 */
+const faceOf = (v: AvatarIdentity) =>
+	v.avatarCharacter ?? v.avatarImage ?? v.avatarIcon;
+
 /** 身份写到哪里：`load` 取服务端的当前值，`save` 整体替换并写回缓存。 */
 interface IdentityTarget {
 	load: () => Promise<Identity>;
@@ -122,11 +126,17 @@ function useIdentityWriter(target: IdentityTarget) {
 	const qc = useQueryClient();
 	const save = useAsync();
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
-	const write = (patch: IdentityPatch): Promise<boolean> => {
+	/** `when` 在轮到时看最新身份：返回假就不写（仍算成功）。 */
+	const write = (
+		patch: IdentityPatch,
+		when?: (latest: Identity) => boolean,
+	): Promise<boolean> => {
 		const next = queue.current.then(() =>
-			save.run(async () =>
-				target.save(qc, identityBody(await target.load(), patch)),
-			),
+			save.run(async () => {
+				const latest = await target.load();
+				if (when && !when(latest)) return;
+				await target.save(qc, identityBody(latest, patch));
+			}),
 		);
 		queue.current = next;
 		return next;
@@ -486,15 +496,26 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 									text: t("appearance.avatarChanged"),
 									action: {
 										label: t("appearance.avatarUndo"),
-										run: () =>
-											void save.write({ avatar: before }).then((done) => {
-												// 可能已经离开这一页，卡片上的错误看不到
-												if (!done)
-													showToast({
-														text: t("appearance.avatarUndoFailed"),
-														tone: "err",
-													});
-											}),
+										run: () => {
+											let replaced = false;
+											void save
+												.write({ avatar: before }, (latest) => {
+													replaced = faceOf(latest) !== faceOf(avatar);
+													return !replaced;
+												})
+												.then((done) => {
+													// 可能已经离开这一页，卡片上的错误看不到
+													if (!done)
+														showToast({
+															text: t("appearance.avatarUndoFailed"),
+															tone: "err",
+														});
+													else if (replaced)
+														showToast({
+															text: t("appearance.avatarUndoStale"),
+														});
+												});
+										},
 									},
 								});
 							return ok;
