@@ -59,13 +59,8 @@ import { showToast } from "../../state/toasts";
 import { describeError } from "../ui/primitives";
 import type { AddedAttachment } from "./attachments-core";
 import { type PasteChoice, PastePrompt } from "./PastePrompt";
-import {
-	type ChatSecret,
-	type SecretOutcome,
-	SecretPasteDialog,
-	type SecretRequest,
-} from "./SecretPasteDialog";
-import { useSaveChatSecret } from "./useSaveChatSecret";
+import type { ChatSecret } from "./SecretPasteDialog";
+import { useSecretPrompt } from "./useSecretPrompt";
 
 export interface TokenDraft {
 	text: string;
@@ -96,12 +91,6 @@ interface Anchor {
 	start: number;
 	end: number;
 }
-
-type PendingSecret = SecretRequest & {
-	/** 队列里的序号（面板按它换新实例，名字、作用域不串到下一个询问）。 */
-	id: number;
-	finish: (outcome: SecretOutcome | null) => void;
-};
 
 export interface SecretDialogOptions {
 	/** 预填的值（选中文字转密钥）。 */
@@ -151,7 +140,7 @@ export interface TextRange {
 
 export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const { t } = useTranslation();
-	const saveSecret = useSaveChatSecret(host);
+	const prompt = useSecretPrompt(host);
 	const hostRef = useRef(host);
 	hostRef.current = host;
 	/** Ctrl/Cmd+Shift+V 之后的下一次粘贴原样插入。 */
@@ -159,12 +148,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const rawTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	/** `paste-N.md` 的序号（与粘贴占位共用，避免同一草稿里撞名）。 */
 	const fileSeq = useRef(0);
-	/** 待决的密钥询问（先来先问；面板只显示第一个）。 */
-	const [secrets, setSecrets] = useState<readonly PendingSecret[]>([]);
-	/** 同步可读的待决数（状态要到下一次渲染才更新）。 */
-	const pendingCount = useRef(0);
-	const secretSeq = useRef(0);
-	const promptRef = useRef<HTMLElement>(null);
 	/** 发送方式面板开着的那段粘贴（草稿里的编号）；占位不在输入框里了面板就不显示。 */
 	const [pasteOpen, setPasteOpen] = useState<number | null>(null);
 	/** 最近一次移动光标的方向键方向：随后的 `selectionchange` 按它吸附（按词移动落进占位时继续往同一方向走）。 */
@@ -258,14 +241,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		};
 	}, [host.expanded]);
 
-	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
-	const focusPrompt = () =>
-		promptRef.current
-			?.querySelector<HTMLElement>(
-				'[data-testid="secret-dialog-value"], [data-testid="secret-dialog-confirm"]',
-			)
-			?.focus({ preventScroll: true });
-
 	const anchorNow = (): Anchor => {
 		const el = hostRef.current.inputRef.current;
 		const snapshot = hostRef.current.get().text;
@@ -295,8 +270,8 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			const el = h.inputRef.current;
 			if (!el || el.value !== next.text) return;
 			// 还有密钥在等回答（同一次粘贴里的下一个值、排队的粘贴）：焦点留给面板
-			if (pendingCount.current > 0) {
-				focusPrompt();
+			if (prompt.waiting()) {
+				prompt.focus();
 				return;
 			}
 			el.focus({ preventScroll: true });
@@ -331,23 +306,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		commit({ text: r.text, tokens }, r.caret);
 	};
 
-	/** 排进询问队列；回答后出队并交回结果（两次粘贴各问各的，不互相覆盖）。 */
-	const askSecret = (req: SecretRequest) =>
-		new Promise<SecretOutcome | null>((resolve) => {
-			const id = ++secretSeq.current;
-			pendingCount.current++;
-			const item: PendingSecret = {
-				...req,
-				id,
-				finish: (outcome) => {
-					pendingCount.current--;
-					setSecrets((q) => q.filter((x) => x.id !== id));
-					resolve(outcome);
-				},
-			};
-			setSecrets((q) => [...q, item]);
-		});
-
 	/** 把保存好的密钥登记进占位表（同一密钥复用已有的占位）。 */
 	const secretToken = (
 		tokens: TokenTable,
@@ -377,22 +335,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		spans: readonly DetectedSecretSpan[],
 	) => {
 		// 1. 密钥：每个不同的值问一次；被保护的值换成密钥占位
-		const saved = new Map<string, { secret: ChatSecret; reused: boolean }>();
-		const values = [...new Set(spans.map((s) => s.value))];
-		for (const [i, value] of values.entries()) {
-			const span = spans.find((s) => s.value === value);
-			if (!span) continue;
-			const out = await askSecret({
-				mode: "paste",
-				value,
-				secretKind: span.secretKind,
-				label: span.label,
-				suggestedName: span.suggestedName,
-				index: i + 1,
-				total: values.length,
-			});
-			if (out?.kind === "saved") saved.set(value, out);
-		}
+		const saved = (await prompt.askPasted(spans)) ?? new Map();
 		let tokens = hostRef.current.get().tokens;
 		const display = new Map<string, string>();
 		for (const [value, r] of saved) {
@@ -451,26 +394,28 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 
 	const openSecretDialog = (opts: SecretDialogOptions = {}) => {
 		// 已有询问在等：不再叠一个，焦点交给它
-		if (pendingCount.current > 0) {
-			focusPrompt();
+		if (prompt.waiting()) {
+			prompt.focus();
 			return;
 		}
 		const a = anchorNow();
 		const anchor = opts.range ? { ...a, ...opts.range } : a;
-		void askSecret({
-			mode: "manual",
-			...(opts.value !== undefined ? { prefill: opts.value } : {}),
-			...(opts.name !== undefined ? { name: opts.name } : {}),
-		}).then((out) => {
-			if (out?.kind !== "saved") {
-				// 取消：焦点回到输入框（面板里的控件已随面板卸载）
-				hostRef.current.inputRef.current?.focus({ preventScroll: true });
-				return;
-			}
-			const added = secretToken(hostRef.current.get().tokens, out.secret);
-			if (out.reused) noteReused(added.token);
-			insertTokens(anchor, [added.token], added.tokens);
-		});
+		void prompt
+			.ask({
+				mode: "manual",
+				...(opts.value !== undefined ? { prefill: opts.value } : {}),
+				...(opts.name !== undefined ? { name: opts.name } : {}),
+			})
+			.then((out) => {
+				if (out?.kind !== "saved") {
+					// 取消：焦点回到输入框（面板里的控件已随面板卸载）
+					hostRef.current.inputRef.current?.focus({ preventScroll: true });
+					return;
+				}
+				const added = secretToken(hostRef.current.get().tokens, out.secret);
+				if (out.reused) noteReused(added.token);
+				insertTokens(anchor, [added.token], added.tokens);
+			});
 	};
 
 	const replaceRange = (start: number, end: number, text: string) => {
@@ -728,24 +673,16 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		else expandPaste(token);
 	};
 
-	const secret = secrets[0];
 	// 粘贴面板：密钥询问优先（同一时间只停一个面板）；对应的占位还在输入框里才显示
 	const draft = host.get();
 	const paste =
-		!secret && pasteOpen !== null
+		!prompt.pending && pasteOpen !== null
 			? tokensInText(draft.text, draft.tokens).find(
 					(x) => x.kind === "paste" && x.n === pasteOpen,
 				)
 			: undefined;
-	const dialogs: ReactNode = secret ? (
-		<SecretPasteDialog
-			key={secret.id}
-			rootRef={promptRef}
-			request={secret}
-			projectAvailable={host.projectId !== undefined}
-			save={saveSecret}
-			finish={secret.finish}
-		/>
+	const dialogs: ReactNode = prompt.pending ? (
+		prompt.dialog
 	) : paste?.kind === "paste" ? (
 		<PastePrompt
 			key={paste.n}
@@ -771,7 +708,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		removeToken,
 		onEdit,
 		dialogs,
-		pending: secrets.length > 0,
-		focusPrompt,
+		pending: prompt.pending,
+		focusPrompt: prompt.focus,
 	};
 }

@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as IdentityQueries from "../api/identity-queries";
 import type * as Queries from "../api/queries";
 import type * as SpaceQueries from "../api/space-queries";
-import { DOUBLE_ESC_MS } from "../lib/composer";
+import { DOUBLE_ESC_MS, setSendKey } from "../lib/composer";
 import { pushModal } from "../lib/modal";
 import type { QuickShowEvent } from "../lib/quick-host";
 import {
@@ -161,6 +161,28 @@ describe("快速提问小窗", () => {
 		expect(h.create).toHaveBeenCalledWith({ prompt: "明天的会几点？" });
 		expect(h.quickHost.layout).toHaveBeenCalledWith("chat", 0);
 		expect(quickStore.getState().draft).toBe("");
+	});
+
+	it("发送键设成 Ctrl/⌘+回车：回车只换行，Ctrl+回车才发；选词的回车不发", async () => {
+		h.create.mockResolvedValue({ id: "T-new", title: "" });
+		act(() => setSendKey("mod"));
+		mount();
+		const input = quickInput();
+		fireEvent.change(input, { target: { value: "会几点？" } });
+		expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+		fireEvent.keyDown(input, {
+			key: "Enter",
+			ctrlKey: true,
+			isComposing: true,
+		});
+		expect(h.create).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "发送" })).toHaveAttribute(
+			"title",
+			"发送 · Ctrl+Enter",
+		);
+		fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+		await screen.findByTestId("thread-screen");
+		act(() => setSendKey("enter"));
 	});
 
 	it.each([

@@ -16,6 +16,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantPane } from "../components/layout/AssistantPane";
 import { ShellDialogs } from "../components/layout/ShellDialogs";
+import { setSendKey } from "../lib/composer";
 import { confirmStore } from "../lib/confirm";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
@@ -69,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	setSendKey("enter");
 	vi.unstubAllGlobals();
 });
 
@@ -261,6 +263,76 @@ describe("RoomPage", () => {
 		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
 		expect(input).toHaveValue("@写");
 		expect(posts()).toHaveLength(0);
+	});
+
+	it("发送键设成 Ctrl/⌘+回车：回车只换行，Ctrl+回车才发；选词的回车不发", async () => {
+		act(() => setSendKey("mod"));
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		await screen.findByTestId("room-card");
+		const input = composer();
+		fireEvent.change(input, { target: { value: "先写一半" } });
+		// 没被拦下 = 交给浏览器换行
+		expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+		fireEvent.keyDown(input, {
+			key: "Enter",
+			ctrlKey: true,
+			isComposing: true,
+		});
+		expect(posts()).toHaveLength(0);
+		expect(screen.getByRole("button", { name: "发送" })).toHaveAttribute(
+			"title",
+			"发送 · Ctrl+Enter",
+		);
+		fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(posts()).toHaveLength(1));
+	});
+
+	it("放大编辑：同一份草稿，发出后收起", async () => {
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		await screen.findByTestId("room-card");
+		fireEvent.change(composer(), { target: { value: "很长的一段" } });
+		fireEvent.click(screen.getByRole("button", { name: "放大编辑" }));
+		const dialog = screen.getByTestId("composer-expanded");
+		expect(composer()).toHaveValue("很长的一段");
+		fireEvent.click(within(dialog).getByRole("button", { name: "发送" }));
+		await waitFor(() => expect(posts()).toHaveLength(1));
+		expect(screen.queryByTestId("composer-expanded")).toBeNull();
+	});
+
+	it("粘贴密钥先问怎么保护：答完之前不插入也不发送；保护后正文只有引用", async () => {
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		await screen.findByTestId("room-card");
+		const input = composer();
+		fireEvent.change(input, { target: { value: "用这个部署：" } });
+		const key = `ghp_${"a1B2c3D4e5".repeat(3)}f6G7h8`;
+		const paste = () =>
+			fireEvent.paste(input, {
+				clipboardData: { files: [], getData: () => key },
+			});
+		paste();
+		await screen.findByTestId("secret-prompt");
+		// 房间里有几个 Bot，「仅本线程」的密钥只有一个能用：不给这一项
+		expect(screen.queryByTestId("secret-scope-thread")).toBeNull();
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(posts()).toHaveLength(0);
+		// 取消：什么都不插入
+		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		await waitFor(() =>
+			expect(screen.queryByTestId("secret-prompt")).toBeNull(),
+		);
+		expect(input).toHaveValue("用这个部署：");
+		paste();
+		await screen.findByTestId("secret-prompt");
+		fireEvent.change(screen.getByTestId("secret-dialog-name"), {
+			target: { value: "deploy-token" },
+		});
+		fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		await waitFor(() =>
+			expect(input).toHaveValue("用这个部署： @s:deploy-token "),
+		);
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(posts()).toHaveLength(1));
+		expect(JSON.stringify(posts())).not.toContain(key);
 	});
 
 	it("成员不足 2 个：提示不会叫醒任何 Bot，仍能发言", async () => {

@@ -3,6 +3,9 @@
  * 尺寸、边距与按钮只写在这里。放什么内容（模式、模型、读数）由各自决定。
  */
 import type { ReactNode } from "react";
+import { useSendKey } from "../../lib/composer";
+import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
+import { useCoarsePointer } from "../../lib/viewport";
 import { Icon } from "../ui/icons";
 import { Spinner } from "../ui/primitives";
 
@@ -17,14 +20,25 @@ export const composerInputClass = (
 ): string =>
 	`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${min}`} ${pad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none`;
 
+/** 发送钮的悬停提示，带上当前的发送键（「发送 · Ctrl+Enter」）；触屏没有按键可提示。 */
+export function useSendTitle(label: string): string {
+	const send = useSendKey();
+	const coarse = useCoarsePointer();
+	const combo = composerShortcuts(send).find((s) => s.action === "prompt")
+		?.combos[0];
+	return coarse || !combo ? label : `${label} · ${formatCombo(combo)}`;
+}
+
 /** 发送钮。空态只降不透明度，仍是强调色实心方块（D 稿）。 */
 export function SendKey({
 	label,
+	title,
 	disabled,
 	waiting = false,
 	onClick,
 }: {
 	label: string;
+	title?: string;
 	disabled: boolean;
 	/** 已发出、还没应答：转圈 */
 	waiting?: boolean;
@@ -34,6 +48,7 @@ export function SendKey({
 		<button
 			type="button"
 			aria-label={label}
+			title={title}
 			disabled={disabled}
 			aria-busy={waiting}
 			onClick={onClick}
