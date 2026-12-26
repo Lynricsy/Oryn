@@ -55,6 +55,7 @@ import {
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
+	type OrynReportReview,
 	type OrynResearchFinding,
 	type OrynTone,
 	orynOpen,
@@ -107,6 +108,7 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { ReportReview } from "../review/ReportReview";
 import { ReviewNow } from "../review/ReviewNow";
 import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
 import { siblingBranchesFor } from "../thread/rewind-model";
@@ -836,12 +838,14 @@ function ThreadReport({
 	state,
 	content,
 	error,
+	review,
 }: {
 	threadId: string;
 	title: string;
 	state: string;
 	content: string;
 	error?: string;
+	review?: OrynReportReview;
 }) {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
@@ -882,6 +886,7 @@ function ThreadReport({
 					<span className="min-w-0 whitespace-pre-line">{error}</span>
 				</p>
 			)}
+			{review && <ReportReview review={review} />}
 		</div>
 	);
 }
@@ -1169,6 +1174,7 @@ function AutoMessage({
 							state={h.state}
 							content={report.content}
 							error={report.error}
+							review={report.review}
 						/>
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}

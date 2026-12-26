@@ -251,8 +251,8 @@ type reportBody struct {
 	Question string `json:"question,omitempty"`
 	// StoppedBy 只在 outcome = aborted 时有：谁中止了回合（stopthread.go）。
 	StoppedBy string `json:"stoppedBy,omitempty"`
-	// Review 是换人查的结果：谁查的、通过没有。没查过时没有。
-	Review string `json:"review,omitempty"`
+	// Review 是换人查的结果；没查过时没有。
+	Review *reviewResult `json:"review,omitempty"`
 	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
 	// 一行：Web 的回报解析要求首行之后就是包裹。
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
@@ -510,7 +510,7 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiti
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo), Reply: ev.Text, replies: ev.Replies}
 	if ev.Status == threads.TurnCompleted {
-		body.Review = s.reviewNote(ctx, r.ThreadID)
+		body.Review = s.reviewResultOf(ctx, r.ThreadID)
 	}
 	if r.Phase == phaseUpdate {
 		body.Corrects = correctsText(r.Gen)

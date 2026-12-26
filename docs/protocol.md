@@ -7703,4 +7703,4 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
 - **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。
-- **回报协调者**：开着换人查的线程做完先不报，查完一起报一次，`reply` 含退回去改之后的答复，`review` 写谁查的、退回几次、有没有收下没改的。停下来等主人定时先报一次 `needs_input`，登记保留；改到一半出错照常报 `error`。控制面重启后，正文只剩做完那一轮的答复。
+- **回报协调者**：开着换人查的线程做完先不报，查完一起报一次，`reply` 含退回去改之后的答复，`review` 是 `{by, result, sentBack?, open?}`（`result`：`passed` / `accepted` / `skipped` / `stopped`；`open` 是收下时没改的处数）。停下来等主人定时先报一次 `needs_input`，登记保留；改到一半出错照常报 `error`。控制面重启后，正文只剩做完那一轮的答复。

@@ -131,7 +131,7 @@ func TestReportAfterReview(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "first answer")
 	assert.Contains(t, got[0], "fixed it")
-	assert.Contains(t, got[0], `"review":"checked by owl: 1 point(s) still open, the owner accepted it as is"`)
+	assert.Contains(t, got[0], `"review":{"by":"owl","result":"accepted","sentBack":2,"open":1}`)
 }
 
 // 改到一半出错：不等查完，照常报出错。
@@ -173,5 +173,5 @@ func TestReportAfterReviewRestarted(t *testing.T) {
 	got := e.sent()
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"reply":"the answer"`)
-	assert.Contains(t, got[0], `"review":"checked by owl: passed"`)
+	assert.Contains(t, got[0], `"review":{"by":"owl","result":"passed"}`)
 }

@@ -1,10 +1,10 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -233,31 +233,26 @@ func (s *Service) reviewPending(ctx context.Context, threadID string) bool {
 	return false
 }
 
-// reviewNote 是回报里 review 一项：查得怎样。没查过为空。
-func (s *Service) reviewNote(ctx context.Context, threadID string) string {
+// reviewResult 是回报里 review 一项：谁查的、结果、退回去改过几次、收下时还有几处没改。
+type reviewResult struct {
+	By     string `json:"by"`
+	Result string `json:"result"` // passed / accepted（主人收下了没改的）/ skipped、stopped（主人不查了）
+	Backs  int64  `json:"sentBack,omitempty"`
+	Open   int64  `json:"open,omitempty"`
+}
+
+// reviewResultOf 是线程这件事查得怎样；没查过、还没查完返回 nil。
+func (s *Service) reviewResultOf(ctx context.Context, threadID string) *reviewResult {
 	if s.reviews == nil {
-		return ""
+		return nil
 	}
 	r := s.reviewOf(ctx, threadID)
 	if r == nil {
-		return ""
-	}
-	by := r.Role
-	if by == "" {
-		by = r.Model
+		return nil
 	}
 	switch r.State {
-	case crosscheck.ReviewPassed:
-		if r.Backs > 0 {
-			return fmt.Sprintf("checked by %s: passed after %d round(s) of fixes", by, r.Backs)
-		}
-		return fmt.Sprintf("checked by %s: passed", by)
-	case crosscheck.ReviewAccepted:
-		return fmt.Sprintf("checked by %s: %d point(s) still open, the owner accepted it as is", by, r.Items)
-	case crosscheck.ReviewSkipped:
-		return "not checked: the owner chose to skip the check"
-	case crosscheck.ReviewStopped:
-		return "not checked: the owner stopped the check"
+	case crosscheck.ReviewPassed, crosscheck.ReviewAccepted, crosscheck.ReviewSkipped, crosscheck.ReviewStopped:
+		return &reviewResult{By: cmp.Or(r.Role, r.Model), Result: r.State, Backs: r.Backs, Open: r.Items}
 	}
-	return ""
+	return nil
 }

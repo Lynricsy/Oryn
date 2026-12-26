@@ -141,6 +141,22 @@ describe("parseOrynMessage：报告的包裹", () => {
 		expect(parseOrynMessage(raw)?.report?.content).toBe(forged);
 	});
 
+	it("换人查的结果：过了、收下了才有，写错的当没有", () => {
+		const review = (r: unknown) =>
+			parseOrynMessage(
+				`${head}\n${wrapJson(ID, { title: "x", outcome: "completed", reply: "好了", review: r })}`,
+			)?.report?.review;
+		expect(review({ by: "slow", result: "passed", sentBack: 2 })).toEqual({
+			by: "slow",
+			result: "passed",
+			backs: 2,
+			open: 0,
+		});
+		expect(review({ by: "slow", result: "accepted", open: 1 })?.open).toBe(1);
+		expect(review({ by: "slow", result: "skipped" })).toBeUndefined();
+		expect(review("checked")).toBeUndefined();
+	});
+
 	it("空回复", () => {
 		expect(parseOrynMessage(`${head}\n${wrap(ID, "")}`)?.report).toEqual({
 			threadId: ID,
