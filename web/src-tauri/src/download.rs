@@ -123,6 +123,9 @@ struct InFlight {
     items: Vec<Item>,
     /// 定时推送进度的线程在跑。
     ticking: bool,
+    /// 拒掉的重复下载，等引擎各报一次失败（见 [`InFlight::refuse_repeat`]）。
+    #[cfg(any(target_os = "ios", test))]
+    refused: Vec<url::Url>,
 }
 
 impl InFlight {
@@ -155,6 +158,24 @@ impl InFlight {
     fn finish(&mut self, url: &url::Url, path: Option<&Path>) -> Option<(u64, PathBuf)> {
         let item = self.items.remove(self.position(url, path)?);
         Some((item.id, item.path))
+    }
+
+    /// iOS：同一地址正在下时不再开第二份，返回是否该拒绝。结束事件只带地址，两份同时在下就分不清哪份好了，
+    /// 会把没写完的那份交给用户再删掉。
+    #[cfg(any(target_os = "ios", test))]
+    fn refuse_repeat(&mut self, url: &url::Url) -> bool {
+        let repeat = self.items.iter().any(|item| item.url == *url);
+        if repeat {
+            self.refused.push(url.clone());
+        }
+        repeat
+    }
+
+    /// 这次失败是不是拒绝重复下载引起的：WebKit 对没给落盘位置的下载也报一次失败（已取消），不能算到正在下的那份头上。
+    #[cfg(any(target_os = "ios", test))]
+    fn take_refused(&mut self, url: &url::Url) -> bool {
+        let at = self.refused.iter().position(|refused| refused == url);
+        at.map(|at| self.refused.swap_remove(at)).is_some()
     }
 
     /// 引擎报来的进度；已结束的编号不理。
@@ -424,6 +445,10 @@ mod wiring {
             move |webview, event| {
                 match event {
                     DownloadEvent::Requested { url, destination } => {
+                        #[cfg(target_os = "ios")]
+                        if downloads.lock().refuse_repeat(&url) {
+                            return false;
+                        }
                         let name = super::sanitize(&super::suggested_name(destination, &url));
                         #[cfg(target_os = "ios")]
                         let dir = ios_dir(&app).inspect(|dir| {
@@ -442,6 +467,10 @@ mod wiring {
                         }
                     }
                     DownloadEvent::Finished { url, path, success } => {
+                        #[cfg(target_os = "ios")]
+                        if !success && downloads.lock().take_refused(&url) {
+                            return true;
+                        }
                         let started = downloads.lock().finish(&url, path.as_deref());
                         // 没登记过有两种：Linux 上所有窗口共用一个下载上下文，别的窗口的下载也会通知到这里，不重复报；
                         // 或者在引擎决定落盘位置之前就失败了，用 0 号报（Linux 上各窗口都会收到，只由主窗口报）
@@ -628,6 +657,24 @@ mod tests {
         assert_eq!(f.finish(&other, None), None);
         assert_eq!(f.finish(&url, None), Some((c, path("a (2).zip"))));
         assert_eq!(f.finish(&url, None), None);
+    }
+
+    #[test]
+    fn repeat_of_running_download_is_refused_once() {
+        let url = url::Url::parse("https://a.example/files/1/content").unwrap();
+        let other = url::Url::parse("https://a.example/files/2/content").unwrap();
+        let mut f = InFlight::default();
+        assert!(!f.refuse_repeat(&url));
+        let a = f.start(url.clone(), "/dl/a.zip".into()).unwrap();
+        assert!(!f.refuse_repeat(&other));
+        assert!(f.refuse_repeat(&url));
+        // 拒绝引起的那次失败只吃掉一次，之后的失败是正在下的那份自己的
+        assert!(!f.take_refused(&other));
+        assert!(f.take_refused(&url));
+        assert!(!f.take_refused(&url));
+        assert_eq!(f.finish(&url, None), Some((a, "/dl/a.zip".into())));
+        // 下完了可以再下
+        assert!(!f.refuse_repeat(&url));
     }
 
     #[test]
