@@ -45,6 +45,7 @@ let turnRepos: S["GitTurnRepo"][];
 let token: string;
 let calls: { path: string; body: Record<string, unknown> }[];
 let hold: Promise<void> | null;
+let snapshot: S["GitSnapshotDiff"];
 let refuse: { status: number; code: string } | null;
 
 const reply = (body: unknown, status = 200) =>
@@ -95,7 +96,7 @@ function respond(path: string, body: Record<string, unknown>): Response {
 			undos = [];
 			return reply({ restored: 1, kept: [] });
 		default:
-			return reply({ available: false, reason: "missing" });
+			return reply(snapshot);
 	}
 }
 
@@ -125,6 +126,7 @@ beforeEach(() => {
 	calls = [];
 	refuse = null;
 	hold = null;
+	snapshot = { available: false, reason: "missing" };
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -455,6 +457,28 @@ it("这一轮切换过代码：按钮留着但不能点，写明原因，可以�
 	fireEvent.click(screen.getByRole("button", { name: t("turnUndo.ask") }));
 	expect(JSON.stringify(getComposerDraft(T))).toContain("改一下");
 	expect(sent()).toEqual([]);
+});
+
+it("结论后又动过文件的一轮：直接写明撤不了，收尾时没改过文件的也说", async () => {
+	turnRepos = [{ files: 0, reason: "resumed" }];
+	act(() =>
+		uiStore.getState().openRunReview(T, {
+			key: "u2",
+			turn: "u2",
+			run: { files: [], edits: 0, sig: "" },
+		}),
+	);
+	snapshot = { available: true, files: [], truncated: false };
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(t("turnUndo.reason.resumed"));
+	expect(
+		screen.getByRole("button", { name: t("turnUndo.open") }),
+	).toBeDisabled();
+	expect(screen.getByRole("button", { name: t("turnUndo.ask") })).toBeEnabled();
 });
 
 it("按轮查看：离开的一轮撤了一部分还能接着撤，全撤了就不再请主人撤", async () => {

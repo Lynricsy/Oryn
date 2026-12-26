@@ -126,8 +126,14 @@ func (r *Runtime) snapshotResumed(ctx context.Context, params json.RawMessage) (
 	if t == nil || t.cwd() == "" {
 		return nil, orbsock.Errorf(orbsock.CodeNotReady, "unknown snapshot thread")
 	}
-	r.lockTurnStart()
-	defer r.undoMu.RUnlock()
+	if !p.End {
+		r.lockTurnStart()
+		defer r.undoMu.RUnlock()
+		r.turns.begin(p.ThreadID) // 和新的一轮一样：控制面看过之后才到的撤回、恢复不写
+	} else {
+		r.turns.stop(p.ThreadID)
+	}
+	r.turns.setUnsure(p.Turn, true)
 	r.snapshotSaveMu.Lock()
 	defer r.snapshotSaveMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -136,7 +142,11 @@ func (r *Runtime) snapshotResumed(ctx context.Context, params json.RawMessage) (
 	for _, repo := range r.snapshotRepos(ctx, t.cwd(), false) {
 		errs = append(errs, r.markResumed(ctx, repo.top, p.Turn))
 	}
-	return struct{}{}, errors.Join(errs...)
+	err := errors.Join(errs...)
+	if err == nil {
+		r.turns.setUnsure(p.Turn, false)
+	}
+	return struct{}{}, err
 }
 
 func (r *Runtime) snapshotRepos(ctx context.Context, cwd string, capture bool) []capturedTurnTree {

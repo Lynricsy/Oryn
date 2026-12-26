@@ -88,7 +88,9 @@ function OneTurn({
 	const why =
 		review.turn === undefined
 			? t("turnUndo.noTurn")
-			: blocked === "head_moved" || blocked === "legacy"
+			: blocked === "head_moved" ||
+					blocked === "legacy" ||
+					blocked === "resumed"
 				? t(`turnUndo.reason.${blocked}`)
 				: off && !snapshot.repos.some((r) => r.retryable)
 					? reason
@@ -170,7 +172,7 @@ function OneTurn({
 		/>
 	);
 	// 只有编辑记录、且一处也没改过的一轮没什么可撤
-	const empty = status === "ready" && files === 0;
+	const empty = status === "ready" && files === 0 && blocked !== "resumed";
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">{main}</div>

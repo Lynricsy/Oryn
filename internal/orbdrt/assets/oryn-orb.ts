@@ -3665,7 +3665,10 @@ async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAg
 }
 
 // 只看不改的工具。别的（包括认不出的）一律当成会改文件。
-const READ_ONLY_TOOLS = new Set(["read", "grep", "glob", "find", "web_search", "todo", "ask"]);
+const READ_ONLY_TOOLS = new Set([
+	"read", "grep", "glob", "find", "web_search", "todo", "ask", "list_refs", "load_tools", "list_artifacts", "list_artifact_versions",
+	"read_artifact", "read_artifact_guide", "read_artifact_comments", "read_artifact_data",
+]);
 
 // message_end 与 agent_end 是异步通知，只有 tool_call 在工具执行前被 Core 等待。
 // 首拍与收拍共用队列；工具只放行已确认的边界。断线或迟到时宁可没有对比也不补拍。
@@ -3680,18 +3683,16 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 	let lastLeaf: string | undefined;
 	let pendingUser: Promise<void> | undefined;
 	let missedStart = false;
-	let resumed = ""; // 收尾后又动手、还没记上的一轮
+	let resumed = ""; // 收尾后又动了手的一轮；这一段结束时清掉
 	let tail = Promise.resolve();
 	// 收尾之后没有新的用户消息又接着干（顾问插话、重试、换进程后被唤醒），改动不在已经收尾的快照里。
-	// 动手之前先让 orbd 记下，那一轮就不能撤；没记上的下次再试。
-	const noteResumed = () => {
+	// 动手之前先让 orbd 记下，那一轮就不能撤；结束时再报一次，没记上的那时补上。
+	const noteResumed = (turn: string, end: boolean) => {
 		tail = tail.then(async () => {
-			const turn = resumed;
-			if (!turn) return;
 			try {
-				const reply = await artifactSockCall(sock, { method: "snapshot.resumed", params: { threadId, turn } }, AbortSignal.timeout(10_000));
+				const params = { threadId, turn, end };
+				const reply = await artifactSockCall(sock, { method: "snapshot.resumed", params }, AbortSignal.timeout(10_000));
 				if (!reply.ok) throw new Error(`${reply.code}: ${reply.message}`);
-				if (resumed === turn) resumed = "";
 			} catch (err) {
 				console.error("oryn-orb: snapshot.resumed failed:", err);
 			}
@@ -3762,9 +3763,9 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 		if (sealed && !READ_ONLY_TOOLS.has(event.toolName)) {
 			// 按当前分支找，不用 current：技能开启的回合没有用户消息，不能算到上一轮头上
 			const { turn } = snapshotTurn(ctx, undefined);
-			if (turn) {
+			if (turn && turn !== resumed) {
 				resumed = turn;
-				noteResumed();
+				noteResumed(turn, false);
 			}
 		}
 		await tail;
@@ -3782,7 +3783,10 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 			sealed = true;
 			enqueue(current, "end");
 		}
-		if (resumed) noteResumed();
+		if (resumed) {
+			noteResumed(resumed, true);
+			resumed = "";
+		}
 		// 不阻塞同一通知上的设计副本封存等其他处理器；下轮 tool_call 会等待队列。
 	});
 	pi.on("session_shutdown", () => tail);

@@ -273,10 +273,11 @@ func Errorf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// SnapshotResumedParams 是 snapshot.resumed 的参数；Turn 是那一轮首条用户消息的 entryId。
+// SnapshotResumedParams 是 snapshot.resumed 的参数；Turn 是那一轮首条用户消息的 entryId，End 表示接着干的这一段结束了。
 type SnapshotResumedParams struct {
 	ThreadID string `json:"threadId"`
 	Turn     string `json:"turn"`
+	End      bool   `json:"end,omitempty"`
 }
 
 // UndoNoticeParams 是 undo.notice 的参数。Turns 是当前分支上的用户消息（旧到新），Told 是这条分支上已经说过的事。
