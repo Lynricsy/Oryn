@@ -31,8 +31,10 @@ import {
 	useKeymap,
 } from "../../lib/actions";
 import { kindIcon, kindLabelKey } from "../../lib/artifacts/kinds";
+import { threadPath } from "../../lib/bots";
 import { formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
+import { REVEAL_STATE } from "../../lib/intent";
 import {
 	type Folded,
 	fold,
@@ -183,10 +185,10 @@ export function CommandPalette(): ReactNode {
 
 	// 选中结果即跳转：不还原焦点；手机的下沉侧栏 / 抽屉随之收起（同侧栏里点线程）
 	const go = useCallback(
-		(to: string) => {
+		(to: string, state?: unknown) => {
 			closePalette(false);
 			uiStore.getState().setSidebar(false);
-			navigate(to);
+			navigate(to, { state });
 		},
 		[navigate],
 	);
@@ -491,12 +493,14 @@ export function CommandPalette(): ReactNode {
 					tags,
 					meta: h.ts > 0 ? formatRelative(h.ts) : undefined,
 					run: () => {
-						go(`/t/${h.threadId}`);
+						// 直接去规范地址：经 /t/<id> 转一次会重建已经开着的对话，定位随即被「打开停在底部」盖掉
+						const th = threads[h.threadId];
+						go(th ? threadPath(th) : `/t/${h.threadId}`, REVEAL_STATE);
 						revealWhenReady(h.threadId, { entryId: h.entryId, seq: h.seq });
 					},
 				};
 			}),
-		[contentPages, t, go],
+		[contentPages, t, go, threads],
 	);
 
 	// ---- 分组

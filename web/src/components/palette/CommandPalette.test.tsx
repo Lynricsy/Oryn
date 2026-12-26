@@ -211,6 +211,24 @@ describe("CommandPalette", () => {
 		});
 	});
 
+	it("Space 对话里的命中直接去 Space 页：不经 /t/<id> 转一次重建已经开着的对话", async () => {
+		act(() =>
+			indexStore
+				.getState()
+				.setAll([th("T-old", "协调", { kind: "space", spaceId: "S-1" })], 2),
+		);
+		mount();
+		type("网关");
+		await screen.findByText("另有 2 个 fork");
+		const group = screen.getByRole("group", { name: "对话内容" });
+		fireEvent.click(group.querySelectorAll("[role=option]")[0] as HTMLElement);
+		expect(where()).toBe("/space/S-1");
+		expect(revealWhenReady).toHaveBeenCalledWith("T-old", {
+			entryId: "e1",
+			seq: 7,
+		});
+	});
+
 	describe("换了关键词，旧词的内容命中不能再执行（审查 WU1-04）", () => {
 		// 只有「生产」有内容命中；别的词的请求一直在途
 		function stubSearch() {

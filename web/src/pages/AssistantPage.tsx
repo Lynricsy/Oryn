@@ -62,7 +62,7 @@ import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
 import { botSettingsPath, PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
-import { useIntentKey } from "../lib/intent";
+import { useChatKey } from "../lib/intent";
 import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
@@ -360,10 +360,10 @@ function MainlineLayout({
 	});
 	const tab = picked.botId === botId ? picked.tab : "chat";
 	const setTab = (next: MainTab) => setPicked({ botId, tab: next });
-	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	useLayoutEffect(() => {
-		if (intentKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
-	}, [intentKey]);
+		if (chatKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
+	}, [chatKey]);
 	const waiting = useAttention(botId).data?.waiting.length ?? 0;
 	// 页头的「现场」钮：expanded 开合右列，窄屏在聊天与现场之间切换；双段视口右段常驻，不给钮
 	const heroSide: HeroSide | null = segments
