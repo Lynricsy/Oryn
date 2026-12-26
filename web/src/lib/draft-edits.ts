@@ -4,6 +4,7 @@
  * - `buildDraftEditsBlock` 与 Go `draftEditsBlock` 输出逐字一致（mock 与测试用）。
  * 调用方须先用 `parseAttachmentBlock` 剥掉末尾的附件块，再对其正文调用 `parseDraftEditsBlock`。
  */
+import { inert } from "./ask-secret";
 import type { DraftKind } from "./draft-blocks";
 
 export const DRAFT_EDITS_HEAD =
@@ -45,14 +46,14 @@ export function parseDraftEditsBlock(text: string): {
 	return { text: text.slice(0, m.index), drafts };
 }
 
-/** 拼出改稿块（含前导空行）；没有草稿时返回空串。 */
+/** 拼出改稿块（含前导空行）；没有草稿时返回空串。改稿里的密钥引用不算主人授权。 */
 export function buildDraftEditsBlock(
 	drafts: readonly { kind: DraftKind; title: string; text: string }[],
 ): string {
 	if (drafts.length === 0) return "";
 	const parts = drafts.map(
 		(d) =>
-			`<draft kind="${d.kind}" title="${escapeAttr(d.title)}">\n${d.text.replace(/<\/(draft|oryn-draft-edits)/g, "<\\/$1")}\n</draft>\n`,
+			`<draft kind="${d.kind}" title="${escapeAttr(inert(d.title))}">\n${inert(d.text).replace(/<\/(draft|oryn-draft-edits)/g, "<\\/$1")}\n</draft>\n`,
 	);
 	return `\n\n${DRAFT_EDITS_HEAD}${parts.join("")}</oryn-draft-edits>`;
 }
