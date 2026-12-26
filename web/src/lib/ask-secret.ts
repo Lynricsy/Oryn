@@ -56,24 +56,22 @@ export function insertSecretRef(
 	return { text: head + gap + after, caret: head.length };
 }
 
-/** 不再是引用的同一段文字：`@` 后面隔开一个空格。 */
-function inert(text: string): string {
+/** 不再是引用的同一段文字：`@` 后面隔开一个空格。别人写的文字要拼进主人的消息、放进主人的输入框时用。 */
+export function inert(text: string): string {
 	return text.replaceAll("@s:", "@ s:");
 }
 
-/** 主人写的文字；预填内容里本来就有、主人没有用按钮选过的引用改成普通文字。 */
-function ownWords(
-	field: AskFormField,
-	{ text, secrets = [] }: AskFormValues[string],
+/** 主人写的文字；预填内容里本来就有、主人没有用按钮选过的引用改成普通文字（`off` 是改法）。 */
+export function ownWords(
+	{ text, secrets = [] }: { text: string; secrets?: string[] },
+	prefill: string,
+	off = inert,
 ): string {
-	const prefill = field.kind === "text" ? field.value : "";
-	if (!prefill.includes("@s:")) return text.trim();
+	if (!prefill.includes("@s:")) return text;
 	const given = new Set(prefill.match(ID_RE));
-	return text
-		.trim()
-		.replace(ID_RE, (ref) =>
-			given.has(ref) && !secrets.includes(ref.slice(3)) ? inert(ref) : ref,
-		);
+	return text.replace(ID_RE, (ref) =>
+		given.has(ref) && !secrets.includes(ref.slice(3)) ? off(ref) : ref,
+	);
 }
 
 /** 一题的答案：选中项的文字与自己写的，一行一个。单选只有选着「其他」时才算写的那段。 */
@@ -82,7 +80,10 @@ function answerLines(
 	value: AskFormValues[string],
 ): string[] {
 	const { selected, otherActive } = value;
-	const written = ownWords(field, value);
+	const written = ownWords(
+		value,
+		field.kind === "text" ? field.value : "",
+	).trim();
 	if (field.kind === "text") return written ? [written] : [];
 	if (!field.multi && otherActive && written) return [written];
 	const picked = field.options

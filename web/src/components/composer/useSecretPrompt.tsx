@@ -1,7 +1,9 @@
 /**
- * 粘贴密钥时「先问一句怎么保护」：询问排队、面板与焦点。主输入框（`useComposerTokens`）与房间输入框共用。
+ * 粘贴密钥时「先问一句怎么保护」：询问排队、面板与焦点。主输入框（`useComposerTokens`）、房间输入框与提问的表单共用。
  * 面板不是模态的，询问期间还能再粘贴（排在后面依次问，不覆盖前一个）；有询问待决时（`pending`）调用方不发送。
  */
+
+import type { TFunction } from "i18next";
 import {
 	type ClipboardEvent,
 	type ReactNode,
@@ -131,6 +133,33 @@ export function useSecretPrompt(host: {
 	};
 }
 
+/** 纯文字输入框里的粘贴：接在 `before` 后面，被保护的值写成 `@s:<名字>`。返回到粘贴末尾为止的文字。 */
+export function withSecretRefs(
+	before: string,
+	pasted: string,
+	saved: ReadonlyMap<string, { secret: ChatSecret; reused: boolean }>,
+	t: TFunction,
+): string {
+	let tokens: TokenTable = [];
+	const display = new Map<string, string>();
+	for (const [value, { secret, reused }] of saved) {
+		const added = addToken(tokens, {
+			kind: "secret",
+			display: secretDisplay(secret.id),
+			id: secret.id,
+		});
+		tokens = added.tokens;
+		display.set(value, added.token.display);
+		if (reused)
+			showToast({
+				text: t("composerPaste.secret.reused", { name: secret.id }),
+			});
+	}
+	const head = expandTokens(before + replaceValues(pasted, display), tokens);
+	// 引用后面紧挨着字就认不出来：总是隔开一个空格
+	return /@s:[a-z0-9._-]+$/.test(head) ? `${head} ` : head;
+}
+
 /**
  * 只有纯文字的输入框（房间）接上同一个提醒：粘贴里有密钥时先问，被保护的值直接写成 `@s:<名字>`，
  * 与主输入框发出去的写法相同。没有密钥的粘贴交给浏览器。
@@ -164,32 +193,12 @@ export function usePlainSecretPaste(host: {
 			h.inputRef.current?.focus({ preventScroll: true });
 			return;
 		}
-		let tokens: TokenTable = [];
-		const display = new Map<string, string>();
-		for (const [value, { secret, reused }] of saved) {
-			const added = addToken(tokens, {
-				kind: "secret",
-				display: secretDisplay(secret.id),
-				id: secret.id,
-			});
-			tokens = added.tokens;
-			display.set(value, added.token.display);
-			if (reused)
-				showToast({
-					text: t("composerPaste.secret.reused", { name: secret.id }),
-				});
-		}
 		// 询问期间接着写了别的：插在末尾
 		const [start, end] =
 			h.text === at.text ? [at.start, at.end] : [h.text.length, h.text.length];
-		const head = expandTokens(
-			h.text.slice(0, start) + replaceValues(pasted, display),
-			tokens,
-		);
-		// 引用后面紧挨着字就认不出来：总是隔开一个空格
-		const gap = /@s:[a-z0-9._-]+$/.test(head) ? " " : "";
-		const caret = head.length + gap.length;
-		flushSync(() => h.setText(head + gap + h.text.slice(end)));
+		const head = withSecretRefs(h.text.slice(0, start), pasted, saved, t);
+		const caret = head.length;
+		flushSync(() => h.setText(head + h.text.slice(end)));
 		h.onCaret(caret);
 		const input = h.inputRef.current;
 		if (prompt.waiting()) return prompt.focus();

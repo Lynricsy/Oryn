@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // M42：全局助手在非主人回合里新建或修改定时要主人确认——批准前不写库，参数有错当场回给 Bot，批准后照常写入、
@@ -98,6 +99,7 @@ func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
 	ce := newConfirmEnv(t)
 	asst := ce.assistant()
 	at := ce.clk.Now().Add(30 * time.Minute).UnixMilli()
+	require.NoError(t, ce.st.Q.UpsertBudget(ce.ctx, db.UpsertBudgetParams{WarnPct: 80, Timezone: "Asia/Shanghai"}))
 	request := func() string {
 		t.Helper()
 		r := ce.call(asst, ToolSetSchedule, fmt.Sprintf(`{"action":"set","name":"检查备份","kind":"once","at":%d,"prompt":"look at the backup"}`, at), false)
@@ -114,7 +116,9 @@ func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
 	assert.Equal(t, "look at the backup", card["params"])
 	assert.EqualValues(t, at, card["at"])
 	assert.EqualValues(t, at, card["deadline"])
-	assert.Contains(t, f["message"], "请在 "+time.UnixMilli(at).UTC().Format(time.RFC3339)+" 之前批准")
+	local := time.UnixMilli(at).In(time.FixedZone("", 8*3600)).Format("1月2日 15:04")
+	assert.Contains(t, f["message"], "定时「检查备份」（"+local+"，")
+	assert.Contains(t, f["message"], "请在 "+local+" 之前批准")
 
 	ce.c.expireDueConfirmations(ce.ctx)
 	assert.Equal(t, confirmPending, ce.state(first), "截止前不过期")

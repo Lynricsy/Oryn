@@ -4,6 +4,7 @@
  */
 import type { ReactNode, Ref } from "react";
 import { isImeKeyEvent } from "../../lib/ime";
+import { CardScroll } from "../ui/CardScroll";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 
@@ -42,7 +43,7 @@ export function ComposerPrompt({
 			ref={rootRef}
 			aria-label={typeof title === "string" ? title : undefined}
 			data-testid={testId}
-			className="flex max-h-[58dvh] flex-col overflow-hidden border-[var(--glass-line)] border-b"
+			className="flex max-h-dock-card flex-col overflow-hidden border-[var(--glass-line)] border-b"
 			onKeyDown={(e) => {
 				if (e.key !== "Escape" || !onDismiss) return;
 				if (isImeKeyEvent(e.nativeEvent)) return;
@@ -66,12 +67,12 @@ export function ComposerPrompt({
 					</Button>
 				)}
 			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-				{children}
-				{footer && (
-					<div className="mt-3 flex flex-wrap justify-end gap-2">{footer}</div>
-				)}
-			</div>
+			<CardScroll>{children}</CardScroll>
+			{footer && (
+				<div className="flex shrink-0 flex-wrap justify-end gap-2 px-4 pb-3">
+					{footer}
+				</div>
+			)}
 		</section>
 	);
 }

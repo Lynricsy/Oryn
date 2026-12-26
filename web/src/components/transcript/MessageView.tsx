@@ -66,6 +66,7 @@ import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
+import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
@@ -84,7 +85,7 @@ import {
 	readThinkingDuration,
 	thinkingDurationKey,
 } from "../../state/thinking-duration";
-import { viewAwaitOf } from "../../state/thread-reducer";
+import { type ThreadViewState, viewAwaitOf } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
@@ -587,7 +588,7 @@ function MessageMenu({
 				trigger={(p) => (
 					<button
 						type="button"
-						className={`inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
+						className={`tap inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
 						aria-label={t("transcript.messageActions")}
 						{...p}
 						onClick={() => {
@@ -1272,24 +1273,28 @@ const THINK_TAIL_H = 160;
 const ThinkingBlock = memo(function ThinkingBlock({
 	text,
 	streaming,
+	recordedMs,
 	durationKey,
 	span,
 }: {
 	text: string;
 	streaming: boolean;
+	/** agent 自己记在块上的思考时长（ms）；流式期间与旧 Core 没有。 */
+	recordedMs?: number;
 	/** 思考时长的记录键（见 thinking-duration.ts）；消息没有时间戳时没有。 */
 	durationKey?: string;
-	/** 在途消息里这一块的本机起止时刻。 */
+	/** 在途消息里这一块的起止时刻。 */
 	span?: ThinkingSpan;
 }) {
 	const { t } = useTranslation();
-	// 在途消息直接用本机起止时刻；入库的条目没有计时，按同一个键读回构建器记下的时长
+	// 块上记的最准，换设备也有；没有时在途消息用起止时刻，入库的条目按同一个键读回构建器记下的时长
 	const thoughtMs =
-		span?.end !== undefined
+		recordedMs ??
+		(span?.end !== undefined
 			? span.end - span.start
 			: durationKey
 				? readThinkingDuration(durationKey)
-				: undefined;
+				: undefined);
 	const expand = useToolsExpand();
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const [prevEpoch, setPrevEpoch] = useState(expand.epoch);
@@ -1452,6 +1457,27 @@ function useViewHost(
 	}, [isView, live, known, awaiting, submit, openFrame, compose]);
 }
 
+/**
+ * 帧上没有开始时刻（Oryn 重启期间开始、恢复后才补来）时，退回对话里那条消息的时刻：消息写完就开始执行。
+ * 一条消息里有几个调用时后面的可能在排队，说不准从哪一刻算起，不给。
+ */
+function soleCallAt(
+	s: ThreadViewState,
+	toolCallId: string,
+): number | undefined {
+	for (let i = s.entries.length - 1; i >= 0; i--) {
+		const e = s.entries[i];
+		const message = e?.type === "message" ? e.payload.message : undefined;
+		if (!isRecord(message) || !Array.isArray(message.content)) continue;
+		const calls = message.content.filter(
+			(b) => isRecord(b) && b.type === "toolCall",
+		);
+		if (calls.some((b) => b.id === toolCallId))
+			return calls.length === 1 ? (e?.ts ?? undefined) : undefined;
+	}
+	return undefined;
+}
+
 /** 工具卡片：调用参数来自 toolCall 块（或实时帧），结果来自 toolResult 条目（或 tool_execution_end）。 */
 export const ToolCard = memo(function ToolCard({
 	toolCallId,
@@ -1469,6 +1495,9 @@ export const ToolCard = memo(function ToolCard({
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
+	const inCoordinator = useThread(ctx.threadId, (s) =>
+		s.thread ? isCoordinatorThread(s.thread) : false,
+	);
 	const liveFromStore = useThread(ctx.threadId, (s) =>
 		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
@@ -1487,6 +1516,14 @@ export const ToolCard = memo(function ToolCard({
 	}, [entryResult, live?.ended, live?.result, live?.jobFrame, toolName]);
 	const running =
 		!result && (Boolean(live && !live.ended) || streamingArgs === true);
+	const startedAt = useThread(
+		ctx.threadId,
+		(s) =>
+			live?.startedAt ??
+			(live && running && !ctx.readOnly && !ctx.subSession
+				? soleCallAt(s, toolCallId)
+				: undefined),
+	);
 	const partialResult = useMemo(
 		() =>
 			live && !live.ended ? toolResultLike(live.partialResult) : undefined,
@@ -1531,7 +1568,8 @@ export const ToolCard = memo(function ToolCard({
 						: cwd
 							? joinPath(cwd, subject.text)
 							: null;
-			if (abs && req.askThreadId)
+			// 协调对话没有文件面板
+			if (abs && req.askThreadId && !inCoordinator)
 				items.push({
 					key: "openFile",
 					icon: "folderOpen",
@@ -1700,7 +1738,7 @@ export const ToolCard = memo(function ToolCard({
 		intent: intent ?? live?.intent,
 		partial,
 		partialResult,
-		startedAt: live?.startedAt,
+		startedAt,
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
@@ -2214,6 +2252,7 @@ function AssistantMessage({
 					<ThinkingBlock
 						text={String(b.thinking)}
 						streaming={streaming}
+						recordedMs={typeof b.duration === "number" ? b.duration : undefined}
 						durationKey={thinkingDurationKey(message, i)}
 						span={thinkingClock?.[i]}
 					/>
@@ -2642,7 +2681,7 @@ function FileMentions({ files }: { files: unknown }): ReactNode {
 						>
 							<FileRef
 								env={env}
-								path={path}
+								paths={[path]}
 								text={path}
 								solo={false}
 								live={false}

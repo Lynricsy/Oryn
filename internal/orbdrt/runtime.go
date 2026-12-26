@@ -73,6 +73,8 @@ type Config struct {
 	RestartDelays []time.Duration
 	// InitTimeout 是等待 `ready` 与每个初始化命令应答的上限，默认 60s。
 	InitTimeout time.Duration
+	// StallLimit 是启动一直被拖住（startStalled）时最多重试多久，默认 30 分钟：实测最长的磁盘停顿约 70 秒，更久多半是别的原因，要让主人看到。
+	StallLimit time.Duration
 	// ResumeWait 是 setup.run / resume.run 等待 resume 脚本的时长，超出后转入后台，默认 10s。
 	ResumeWait time.Duration
 
@@ -527,6 +529,9 @@ func New(cfg Config) (_ *Runtime, err error) {
 	}
 	if cfg.InitTimeout <= 0 {
 		cfg.InitTimeout = 60 * time.Second
+	}
+	if cfg.StallLimit <= 0 {
+		cfg.StallLimit = 30 * time.Minute
 	}
 	if cfg.ResumeWait <= 0 {
 		cfg.ResumeWait = 10 * time.Second

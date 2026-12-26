@@ -340,6 +340,7 @@ func TestCreateThreadSourceLine(t *testing.T) {
 	frames = nil
 	require.NoError(t, json.Unmarshal(e.row(res.(apigen.LinkCtlThreadInfo).ID).StartupFrames, &frames))
 	assert.Equal(t, "[Oryn message from thread \"\" ("+parent.ID+") — sent by an agent, not typed by the owner]\nsub task", frames[0]["message"])
+	assert.Equal(t, map[string]any{"auto": true}, frames[0]["orynKept"], "没送达退回时不算主人写的")
 }
 
 // F6：orb 内 thread.create 的「计数 + Create」持 createMu；两个并发请求恰一个成功、一个 rate_limited。

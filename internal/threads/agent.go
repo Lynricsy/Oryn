@@ -351,7 +351,7 @@ type responseHead struct {
 // 协调线程（prof 非 nil）只有 open_session、set_event_filter、set_host_tools 与可选的思考级别：不开 ask 对话框、
 // 子 agent 订阅与终端。主线（M19）与研究员对话（M26）在 open_session 之后无条件先 clear_context：orbd 崩溃自重启会
 // 原样复用这份 initFrames，若按首次启动时的空库状态省略它，进程跑完一轮后崩溃自重启就会把旧上下文带进新进程。
-// 每次启动都是新的一段，模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
+// 每次启动都是新的一段（接着做被重启打断的一轮时除外，见 startAgent），模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
 // 研究员的每次运行互不相干。
 func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame {
 	// 线程常驻的模型与思考级别随 open_session 一起交给 Core：会话处于计划模式（续接的计划会话，或 plan.defaultOnStartup
@@ -487,12 +487,17 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	viewTools := prof == nil && s.ownerGenerativeUI(ctx)
 	t.mu.Lock()
 	params := apigen.LinkCtlAgentStartParams{ThreadID: t.id, SessionDir: t.sessionDir, Env: map[string]string{}, InitFrames: initFrames(t, prof, terminal)}
+	cut := s.turnCutLocked(ctx, t)
+	if cut && t.main {
+		// 接着做被重启打断的一轮：要看得到那一段的内容
+		params.InitFrames = slices.DeleteFunc(params.InitFrames, func(f apigen.OmpFrame) bool { return f["type"] == "clear_context" })
+	}
 	// runner 线程（M11b）：agent 在线程的工作目录里启动
 	params.Cwd = t.cwd
 	params.Memory = mem
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
-	if s.turnCutLocked(ctx, t) {
+	if cut {
 		params.Interrupted = new(true)
 	}
 	if prof != nil {
@@ -802,7 +807,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		return
 	}
 	// 回合中途崩溃时要读续跑设置（读库），在拿线程锁之前读
-	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
+	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.AgentAutoResume(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// 两条 link 的通知各自处理，旧 link 上最后几条可能排在新 link 的后面：新 link 连上时 orbd 已重报当前状态，旧的作废
@@ -856,6 +861,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		case p.RestartsLeft != nil && *p.RestartsLeft > 0:
 			// orbd 会重启它：重启后的 get_state 给出权威的运行 / 静止状态；监督器仍在，SSH 公钥照旧有效
 			t.unsynced = true
+			s.stopStartRetryLocked(t)
 		default:
 			// 不会再有进程：没有在跑的回合；排队等它就绪的只读查询随之结束
 			t.live.RestartExhausted()
@@ -1065,7 +1071,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	// M13 6.3：先补发挂起的 reload_plugins（例如冻结期间改了配置），再下发待同步的模型/档位与排队命令
 	s.reloadPluginsLocked(t)
 	s.flushModelSyncLocked(t)
-	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
+	ownerFirst := t.resumeCoveredLocked()
 	q := t.queue
 	t.queue = nil
 	t.rewriting = true
@@ -1505,6 +1511,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.mu.Unlock()
 		return
 	}
+	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
+		frame = stampFrame(frame, h, s.now())
+	}
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1533,19 +1542,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.noteSendTakenLocked(t, line)
 		s.noteTakenLocked(ctx, t, line)
 	case "session_settled":
-		t.settled = true
-		if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
-			s.dropSentLocked(ctx, t)
-		}
-		resetSegmentLocked(t)
-		restSourceLocked(t)
-		resetTurnTagLocked(t, true)
-		t.crashResumed = false
-		if t.refresh {
-			s.stopForRefreshLocked(t)
-		}
-		s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
-		notifySessionSettled(s.observer(), t.id)
+		s.settledLocked(ctx, t)
 	case "host_tool_call":
 		if t.kind != KindWork {
 			s.hostToolCallLocked(t, line)
@@ -1584,6 +1581,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		finishInputLocked(t, line)
 		if notStarted {
 			s.notStartedLocked(t, env)
+		} else if t.voidedLocked(line) {
+			dropInputLocked(t, env.ID)
+			s.settledLocked(ctx, t)
 		}
 	}
 	s.out().Frame(t.id, frame)
@@ -1618,6 +1618,27 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 }
 
+// settledLocked 在 Core 报告会话静止时结束这段活动。调用方持有 t.mu。
+func (s *Service) settledLocked(ctx context.Context, t *thread) {
+	if t.live.working && !t.unsynced && !t.openingLocked() {
+		t.live.working = false // 没开始就被中止的一轮没有 agent_end
+		s.abandonTurnLocked(t)
+	}
+	t.settled = true
+	if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
+		s.dropSentLocked(ctx, t)
+	}
+	resetSegmentLocked(t)
+	restSourceLocked(t)
+	resetTurnTagLocked(t, true)
+	t.crashResumed = false
+	if t.refresh {
+		s.stopForRefreshLocked(t)
+	}
+	s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
+	notifySessionSettled(s.observer(), t.id)
+}
+
 // adoptTitleIcon 在 omp 自动标题带卡片图标（`<图标> <代码>: <标题>`）时，把该图标写入线程所属的、尚无图标的项目与
 // Space（各只填一次，不覆盖手选）。两者都没有实时推送：前端在列表下次刷新时看到。
 func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
@@ -1639,6 +1660,23 @@ func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 			slog.Warn("threads: 写入 Space 图标失败", "thread", threadID, "space", *row.SpaceID, "err", err)
 		}
 	}
+}
+
+// voidedLocked 报告 prompt_result 说的是不是一条被中止、之后会话已经静止的 prompt，而线程还算在忙。还在准备（转码图片、压缩上下文）时
+// 就被中止的，Core 没有 agent_start，也就没有 agent_end 与 session_settled，要靠它收尾。调用方持有 t.mu。
+func (t *thread) voidedLocked(line []byte) bool {
+	var f promptResultFrame
+	return t.live.working && !t.unsynced && json.Unmarshal(line, &f) == nil && f.Status == TurnAborted && f.SessionSettled && !t.openingLocked()
+}
+
+// openingLocked 报告有没有写给 agent、还没应答的命令会开启回合：Core 在收到它之前报的静止不算数。调用方持有 t.mu。
+func (t *thread) openingLocked() bool {
+	for _, p := range t.pending {
+		if p.sent && (p.cmdType == "prompt" || p.cmdType == "abort_and_prompt" || p.cmdType == "resume") {
+			return true
+		}
+	}
+	return false
 }
 
 // notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
@@ -1919,7 +1957,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	frame = withoutImageRefs(frame)
 	if key := attemptKey(frame); key != "" {
-		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil, orynKeptKey: nil})
+		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
+	}
+	if keptOf(frame) != (keptCopy{}) {
+		frame = mustSetKeys(frame, map[string]any{orynKeptKey: nil})
 	}
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
@@ -2126,6 +2167,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 				}
 			}
 			t.unsynced = false
+			if rs.IsStreaming != nil && *rs.IsStreaming {
+				s.reopenToolsLocked(t)
+			}
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发
 			defer s.reloadPluginsLocked(t)
 			if rs.IsStreaming != nil && !*rs.IsStreaming && rs.IsSettled != nil && *rs.IsSettled {
@@ -2416,7 +2460,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		}
 	}
 	if t.kind != KindWork {
-		if !coordinatorAllowed(cmdType) {
+		if !coordinatorAllowed(t.kind, cmdType) {
 			return nil, errf(CodeCoordinatorRestricted, cmdType+" is not available in coordinator conversations")
 		}
 		if t.kind == KindSpace && cmdType == "prompt" {
@@ -2558,6 +2602,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	needWake := !t.agentReady() || s.orbState(orbID) != orbStateReady // 冻结的 orb 上 agent 流仍在，但进程已暂停
 	if origin == originUser {
 		s.clearUnreadLocked(ctx, t)
+		t.startStopped = false // 停止之后主人又有动作（例如开目标模式）：要 agent 起来处理
 		if messageCommands[cmdType] {
 			t.crashResumed = false // 主人开始新的一轮：它再被崩溃打断时可以重新自动续跑
 		}
@@ -2786,7 +2831,7 @@ func (s *Service) reserveMsgLocked(t *thread, p *pendingCmd, front bool) (*msgSl
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	sl := &msgSlot{front: front, order: t.sendOrder(p)}
+	sl := &msgSlot{p: p, front: front, order: t.sendOrder(p)}
 	if front {
 		i := 0
 		for i < len(t.msgOrder) && t.msgOrder[i].front && t.msgOrder[i].order <= sl.order {
@@ -2871,7 +2916,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.failCmd(t, p, "thread deleted")
 		return
 	}
-	if p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall { // 投递附件期间取回了，或不再续投
+	if t.takenBackLocked(p) { // 投递附件期间取回了，或不再续投
 		s.readyMsgLocked(t, sl, nil, nil)
 		s.recompute(ctx, t)
 		return
@@ -2892,6 +2937,11 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 	if needWake && t.orbID != "" && (len(t.queue) > 0 || len(t.pending) > 0) {
 		s.wake(t.id, t.orbID)
 	}
+}
+
+// takenBackLocked 报告一条还在投递附件的消息是不是已经取回，或不再续投。调用方持有 t.mu。
+func (t *thread) takenBackLocked(p *pendingCmd) bool {
+	return p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall
 }
 
 // failCmd 以合成的失败应答结束尚未入队的命令（带标签时按 error 结算）；随命令附上的改稿撤销送达标记，
@@ -2990,6 +3040,9 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		case t.agentReady() && st == orbStateReady:
 			t.mu.Unlock()
 			return nil
+		case t.startIdleLocked():
+			t.mu.Unlock()
+			return errors.New("the owner stopped the agent before it started")
 		}
 		if ch == nil {
 			ch = make(chan apigen.AgentStatus, 1)
@@ -3213,6 +3266,10 @@ func (s *Service) boxStoppedLocked(ctx context.Context, orbID string) error {
 func (s *Service) scheduleStart(threadID string) {
 	if t, err := s.get(s.ctx, threadID); err == nil {
 		t.mu.Lock()
+		if t.startIdleLocked() {
+			t.mu.Unlock()
+			return // 主人停止之后没有再发消息
+		}
 		if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
 			s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		}
@@ -3234,6 +3291,7 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	}
 	t.mu.Lock()
 	orbID := t.orbID
+	t.startStopped = false
 	t.mu.Unlock()
 	if orbID == "" {
 		// 没有 orb：挂在已保存的工作区上时启动（或加入）恢复（M39）
@@ -3386,7 +3444,7 @@ func (s *Service) KeepWarm(ctx context.Context, threadID string) error {
 	t.mu.Lock()
 	orbID := t.orbID
 	wakeOrb, start := false, false
-	if orbID != "" && !t.failed && !t.starting && !t.stopping {
+	if orbID != "" && !t.failed && !t.starting && !t.stopping && !t.startIdleLocked() {
 		switch st := s.orbState(orbID); {
 		case st == orbStateFailed:
 		case st != orbStateReady:
@@ -3463,7 +3521,7 @@ func (s *Service) Focus(ctx context.Context, connID, threadID string) {
 	needWake := false
 	if orbID != "" && !t.failed {
 		st := s.orbState(orbID)
-		needWake = st != orbStateFailed && !orbStopped(st) && (!t.agentReady() || st != orbStateReady)
+		needWake = st != orbStateFailed && !orbStopped(st) && (!t.agentReady() || st != orbStateReady) && !t.startIdleLocked()
 	}
 	s.observer().Seen(t.id)
 	t.mu.Unlock()

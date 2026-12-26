@@ -211,6 +211,39 @@ describe("CommentsPanel", () => {
 		expect(box).toHaveValue("写了一半");
 	});
 
+	it("回复提交途中关掉面板：成功后回来是空的，不会再发一次", async () => {
+		const online = globalThis.fetch;
+		let release = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+			if (new URL((input as Request).url).pathname.endsWith("/replies"))
+				await gate;
+			return online(input);
+		});
+		const panel = () =>
+			wrap(<CommentsPanel artifactId={ID} threads={[]} canComment />);
+		const box = async () =>
+			(
+				await screen.findAllByRole("textbox", {
+					name: t("artifacts.comments.reply"),
+				})
+			)[0] as HTMLElement;
+		const view = panel();
+		fireEvent.change(await box(), { target: { value: "再改短一点" } });
+		fireEvent.keyDown(await box(), { key: "Enter", ctrlKey: true });
+		view.unmount();
+		release();
+		await waitFor(() =>
+			expect(requests.map((r) => r.path)).toContain(
+				`/api/v1/artifacts/${ID}/comments/act_A/replies`,
+			),
+		);
+		panel();
+		await waitFor(async () => expect(await box()).toHaveValue(""));
+	});
+
 	it("回复用 Mod+Enter 提交；标为已解决发 PATCH", async () => {
 		wrap(<CommentsPanel artifactId={ID} threads={[]} canComment />);
 		const [first] = await screen.findAllByTestId("comment-thread");

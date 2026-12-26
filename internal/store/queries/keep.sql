@@ -98,6 +98,11 @@ ON CONFLICT (id) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_a
 -- name: SetKeptRepoGone :exec
 UPDATE kept_repos SET gone_at = @gone_at WHERE id = @id;
 
+-- The threads moved to @to_orb with the disk of @from_orb. Repositories that were already gone from that disk exist only
+-- as copies, which follow the threads; the old environment is deleted later.
+-- name: CarryGoneKeptRepos :exec
+UPDATE kept_repos SET orb_id = @to_orb WHERE orb_id = @from_orb AND gone_at IS NOT NULL AND restored_to IS NULL;
+
 -- Changes no row when the code was already recorded as back in @orb_id: of two concurrent requests one is the first, and a
 -- late failure does not replace a success.
 -- name: SetKeptRepoRestored :execrows
@@ -145,13 +150,16 @@ FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = @pro
 
 -- Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
 -- even when the old environment is deleted first. An environment that was lost and left behind is not deleted with its
--- threads, but its copies go with them.
+-- threads, but its copies go with them. A repository that was already gone from its environment is not in that
+-- environment's archive either: its copy stays while threads wait on the archive.
 -- name: SweepKeptRepos :exec
 DELETE FROM kept_repos WHERE id IN (
     SELECT r.id FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id
     WHERE (o.state = 'deleted' AND r.restored_to IS NOT NULL)
        OR ((o.state = 'deleted' OR EXISTS (SELECT 1 FROM swap_ops AS w WHERE w.from_orb_id = r.orb_id AND w.kind = 'renew' AND w.stage = 'done'))
            AND NOT EXISTS (SELECT 1 FROM threads AS u WHERE u.orb_id = r.orb_id AND o.state <> 'deleted')
+           AND NOT (r.gone_at IS NOT NULL AND EXISTS (
+               SELECT 1 FROM workspace_archives AS a JOIN threads AS v ON v.workspace_archive_id = a.id WHERE a.orb_id = r.orb_id))
            AND NOT EXISTS (
                SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
                WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));

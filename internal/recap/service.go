@@ -27,6 +27,9 @@ const (
 	// LostAfter 之后仍是 queued 的运行记为 failed/lost；keepRuns 是运行记录的保留期。
 	LostAfter = 25 * time.Hour
 	keepRuns  = 30 * 24 * time.Hour
+	// 到点的回顾因模型出错没写成时，隔 retryAfter 自动重试一次；过了 retryWithin（控制面停了很久）就不再补。
+	retryAfter  = time.Hour
+	retryWithin = 12 * time.Hour
 	// unseenStop：连续这么多次送达都没被看过，就关掉回顾。
 	unseenStop = 5
 	// recentRuns 是 Get 返回的运行条数。
@@ -50,6 +53,12 @@ const (
 	ReasonExpired        = "expired"
 	ReasonLost           = "lost"
 	ReasonTurnError      = "turn_error"
+	// ReasonAborted：那一段被停止了；ReasonInterrupted：agent 崩溃、重启打断或没有执行。都不由回顾重试。
+	// ReasonRetry 标出自动重试的那次；它又没写成时记 ReasonRetryFailed，不再重试。
+	ReasonAborted     = "aborted"
+	ReasonInterrupted = "interrupted"
+	ReasonRetry       = "retry"
+	ReasonRetryFailed = "retry_failed"
 )
 
 // 错误码。
@@ -142,7 +151,7 @@ func (s *Service) tick(ctx context.Context) {
 		return
 	}
 	for _, b := range due {
-		if _, err := s.run(ctx, settingsOf(b), string(apigen.RecapTriggerSchedule)); err != nil {
+		if _, err := s.run(ctx, settingsOf(b), string(apigen.RecapTriggerSchedule), ""); err != nil {
 			slog.Warn("recap: 回顾失败", "bot", b.ID, "err", err)
 		}
 		// 按跑完后的设置算下次：这一次可能因连续没看而关掉了回顾
@@ -155,9 +164,29 @@ func (s *Service) tick(ctx context.Context) {
 			slog.Warn("recap: 写下次到点失败", "bot", b.ID, "err", err)
 		}
 	}
-	if len(due) > 0 {
+	retried := s.retry(ctx)
+	if len(due) > 0 || retried {
 		s.changed()
 	}
+}
+
+// retry 给因模型出错没写成的到点回顾各补一次，返回有没有补。时间窗照常从上一次送达的终点算到现在，不漏也不重复。
+func (s *Service) retry(ctx context.Context) bool {
+	now := s.cfg.Now()
+	since, before := now.Add(-retryWithin).UnixMilli(), now.Add(-retryAfter).UnixMilli()
+	bots, err := s.st.Q.ListRecapRetryBots(ctx, db.ListRecapRetryBotsParams{Since: &since, Before: &before})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("recap: 读取要重试的回顾失败", "err", err)
+		}
+		return false
+	}
+	for _, b := range bots {
+		if _, err := s.run(ctx, settingsOf(db.ListDueRecapBotsRow(b)), string(apigen.RecapTriggerSchedule), ReasonRetry); err != nil {
+			slog.Warn("recap: 重试回顾失败", "bot", b.ID, "err", err)
+		}
+	}
+	return len(bots) > 0
 }
 
 // maintain 把超过 LostAfter 仍是 queued 的运行记为 failed/lost，删掉保留期之前的运行记录。
@@ -354,7 +383,7 @@ func (s *Service) RunNow(ctx context.Context, botID string) (apigen.BotRecapRun,
 	if st.archived {
 		return apigen.BotRecapRun{}, errf(CodeArchived, "bot %q is archived", botID)
 	}
-	r, err := s.run(ctx, st, string(apigen.RecapTriggerManual))
+	r, err := s.run(ctx, st, string(apigen.RecapTriggerManual), "")
 	if err != nil {
 		return apigen.BotRecapRun{}, err
 	}
@@ -364,13 +393,19 @@ func (s *Service) RunNow(ctx context.Context, botID string) (apigen.BotRecapRun,
 
 // run 跑一次回顾，返回这次的运行记录：上一次还在 queued → skipped/previous_queued；窗口里没有活动 → skipped/no_activity；
 // 到点触发且连续 unseenStop 次送达都没被看过 → 关掉回顾、请主线告诉主人（skipped/auto_paused）；否则写 queued 再入队，
-// 入队失败记 failed。时间窗从上一次送达的终点算起（没有则最近 24 小时），至多 7 天。
-func (s *Service) run(ctx context.Context, st settings, trigger string) (db.BotRecapRun, error) {
+// 入队失败记 failed。note 是排队时写的原因（重试为 ReasonRetry）。时间窗从上一次送达的终点算起（没有则最近 24 小时，之前有没写成的从那一段算起），至多 7 天。
+func (s *Service) run(ctx context.Context, st settings, trigger, note string) (db.BotRecapRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
 	loc := st.location()
 	start := now.Add(-firstWindow)
+	// 还没有送达过时，从第一次没写成的那段算起，重试与下一次才不漏
+	if at, err := s.st.Q.FirstFailedRecapStart(ctx, st.botID); err != nil {
+		return db.BotRecapRun{}, err
+	} else if at > 0 && at < start.UnixMilli() {
+		start = time.UnixMilli(at)
+	}
 	if end, err := s.st.Q.LastDeliveredRecapEnd(ctx, st.botID); err == nil {
 		start = time.UnixMilli(end)
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -420,7 +455,7 @@ func (s *Service) run(ctx context.Context, st settings, trigger string) (db.BotR
 	if err != nil {
 		return db.BotRecapRun{}, err
 	}
-	run.Status, run.FactsBytes, run.Refs = StatusQueued, int64(len(body)), string(refs)
+	run.Status, run.Reason, run.FactsBytes, run.Refs = StatusQueued, note, int64(len(body)), string(refs)
 	if err := s.st.Q.InsertRecapRun(ctx, run); err != nil {
 		return db.BotRecapRun{}, err
 	}

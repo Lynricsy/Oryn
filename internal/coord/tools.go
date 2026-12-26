@@ -1432,7 +1432,7 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	}
 	spec := a.Cron + a.Every
 	if a.At != nil {
-		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
+		spec = s.ownerTime(ctx, *a.At, s.st.OwnerEnglish(ctx))
 	}
 	summary := fmt.Sprintf("助手想在不是你发起的回合里%s定时「%s」（%s，%s）。\n\n提示词：\n%s",
 		map[string]string{"create": "新建", "change": "修改"}[verb], name, spec, scheduleModeZH[in.Mode], truncRunes(a.Prompt, 1200))

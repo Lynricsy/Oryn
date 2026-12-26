@@ -39,6 +39,12 @@ type TurnEvent struct {
 	Stop Stopper
 }
 
+// ModelFailed 报告回合是否执行过并以模型出错收尾。没执行、agent 崩溃或退出、结局不明都不算（只有看到过这个进程的 agent_end
+// 才有 HasText）。
+func (e TurnEvent) ModelFailed() bool {
+	return e.Status == TurnError && e.HasText && !e.NotRun && e.Error != crashErrorReason
+}
+
 // orynTagKey 是首条提示词在持久化帧上携带投递标签的 Oryn 扩展字段（与 orynAttachments 同样的做法）：
 // 控制面在下发前删除它；客户端帧上的同名字段一律删除并丢弃（客户端不能伪造标签）。
 const orynTagKey = "orynTag"
@@ -271,10 +277,11 @@ func silentReply(text string) bool {
 
 // promptResultFrame 是 prompt_result 帧里结算所需的字段。
 type promptResultFrame struct {
-	ID           string `json:"id"`
-	Status       string `json:"status"`
-	AgentInvoked *bool  `json:"agentInvoked"`
-	Error        *struct {
+	ID             string `json:"id"`
+	Status         string `json:"status"`
+	AgentInvoked   *bool  `json:"agentInvoked"`
+	SessionSettled bool   `json:"sessionSettled"`
+	Error          *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }

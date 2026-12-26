@@ -306,7 +306,7 @@ func (s *Service) restrictedTurnEnded(ev threads.TurnEvent) {
 	}
 	delete(bm.restrict.inflight, key)
 	if p.recapRun != "" {
-		go s.finishRecapTurn(context.Background(), p.recapRun, ev.Status)
+		go s.finishRecapTurn(context.Background(), p.recapRun, ev)
 	}
 	ended := len(bm.restrict.inflight) == 0
 	if ended {

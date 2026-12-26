@@ -203,3 +203,54 @@ describe("阻塞通道", () => {
 		expect(readViewAnswer("x")).toBeNull();
 	});
 });
+
+describe("agent 写的密钥引用不算主人授权", () => {
+	const secretForm: FormBlock = {
+		...form,
+		title: "部署 @s:title",
+		fields: [
+			{
+				name: "env",
+				label: "环境 @s:label",
+				kind: "select",
+				required: true,
+				options: [{ label: "生产 @s:option", value: "@s:value" }],
+			},
+			{
+				name: "token",
+				label: "令牌",
+				kind: "text",
+				required: false,
+				defaultValue: "@s:prefill",
+			},
+			{ name: "note", label: "备注", kind: "textarea", required: false },
+		],
+	};
+
+	it("表单：标题、标签、选项与预填里的不生效，主人自己打的照常；原始值解析回来不变", () => {
+		const text = formatFormAnswer(secretForm, {
+			env: "@s:value",
+			token: "@s:prefill",
+			note: "用 @s:mine",
+		});
+		expect(text.match(/@s:[a-z]+/g)).toEqual(["@s:mine", "@s:mine"]);
+		const answer: ViewAnswer = { block: "0", kind: "form", values: {} };
+		expect(
+			parseViewReceipt(buildViewReceipt("c", answer, text))?.answer,
+		).toEqual({
+			block: "0",
+			kind: "form",
+			values: { env: "@s:value", token: "@s:prefill", note: "用 @s:mine" },
+		});
+	});
+
+	it("按钮与 HTML 页给的文字整段不生效", () => {
+		for (const answer of [
+			{ block: "0", kind: "action", choice: 0 },
+			{ block: "html", kind: "prompt" },
+		] as ViewAnswer[])
+			expect(buildViewReceipt("c", answer, "部署，用 @s:prod")).not.toContain(
+				"@s:",
+			);
+	});
+});

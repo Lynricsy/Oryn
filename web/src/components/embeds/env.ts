@@ -7,7 +7,7 @@
  * 也没有线程 cwd）取 orb 的工作目录（`fs/roots`，同一 orb / 线程只问一次）。
  */
 import { useQuery } from "@tanstack/react-query";
-import type { Schemas } from "../../api/client";
+import { ApiError, type Schemas } from "../../api/client";
 import { resolveLocalPath } from "../../lib/embed-target";
 import { orbFileSource } from "../../lib/file-source";
 import { threadOrb, threadOrbFileUrl } from "../../lib/thread-orb";
@@ -28,6 +28,8 @@ export interface EmbedEnv {
 	 * 不区分原因（不存在、不允许），也不写路径。
 	 */
 	libraryOnly?: boolean;
+	/** 文件库文件的读取地址：没有快照的地方（房间、白板）直接读文件库；认不出文件时为 undefined */
+	libraryUrl?(target: string): string | undefined;
 	/** 该条目的快照（`Entry.embeds`） */
 	snapshots: readonly EntryEmbed[];
 	/** 该条目之前用户消息里的原子 */
@@ -47,6 +49,8 @@ export function snapshotOf(
 export interface LocalFile {
 	/** 解析后的路径（绝对或 `~/…`）；还不知道基准时为 null */
 	path: string | null;
+	/** `path` 对应的写法（`paths` 里的一个，未解析） */
+	written: string;
 	/** 活读地址；只读页、没有 orb、orb 已删时为 null */
 	url: string | null;
 	/** 还在问 orb 的工作目录 */
@@ -54,14 +58,15 @@ export interface LocalFile {
 }
 
 /**
- * 本地文件的路径与活读地址。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
+ * 本地文件的路径与活读地址。`paths` 是目标可能指的路径（`localPaths`）：不止一个时逐个 stat，取第一个存在的，都不存在时用第一个；
+ * 问到之前 `path` 是第一个、`url` 为 null。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
  */
 export function useLocalFile(
 	env: EmbedEnv,
-	path: string,
+	paths: readonly string[],
 	enabled: boolean,
 ): LocalFile {
-	const direct = resolveLocalPath(path, env.cwd);
+	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
 	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
 	const needRoot = orb !== null && direct === null;
 	const root = useQuery({
@@ -76,11 +81,43 @@ export function useLocalFile(
 		enabled: needRoot,
 		staleTime: Number.POSITIVE_INFINITY,
 	});
-	const resolved =
-		direct ?? (root.data ? resolveLocalPath(path, root.data) : null);
+	const base = direct === null ? (root.data ?? undefined) : env.cwd;
+	const candidates = paths
+		.map((p) => resolveLocalPath(p, base))
+		.filter((p) => p !== null);
+	const probing = orb !== null && candidates.length > 1;
+	const found = useQuery({
+		queryKey: [
+			"embed-path",
+			orb?.orbId,
+			env.threadId,
+			orb?.offline,
+			candidates,
+		],
+		queryFn: async () => {
+			if (!orb) return null;
+			const source = orbFileSource(orb.orbId, env.threadId, {
+				offline: orb.offline,
+			});
+			for (const p of candidates)
+				try {
+					await source.stat(p);
+					return p;
+				} catch (e) {
+					// 只有明确没有这个文件才试下一个；断网、停机预览暂时读不到时由查询重试
+					if (!(e instanceof ApiError && e.status < 500)) throw e;
+				}
+			return null;
+		},
+		enabled: probing,
+		staleTime: 30_000,
+	});
+	const settling = probing && found.isPending;
+	const path = found.data ?? candidates[0] ?? null;
 	return {
-		path: resolved,
-		url: orb && resolved ? threadOrbFileUrl(env.threadId, resolved) : null,
-		pending: needRoot && root.isPending,
+		path,
+		written: paths[path === null ? 0 : candidates.indexOf(path)] ?? "",
+		url: orb && path && !settling ? threadOrbFileUrl(env.threadId, path) : null,
+		pending: (needRoot && root.isPending) || settling,
 	};
 }

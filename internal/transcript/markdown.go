@@ -322,13 +322,18 @@ func userBody(bs []block) string {
 	return text + "\n\n" + strings.Join(lines, "\n")
 }
 
-// assistantBlocks 按内容块顺序渲染 assistant 消息：思考块、文本、工具调用行及其结果。
+// assistantBlocks 按内容块顺序渲染 assistant 消息：思考块（写给用户的话按正文）、文本、工具调用行及其结果。
 func assistantBlocks(bs []block, results map[string]rawMessage) []string {
 	var out []string
 	for _, b := range bs {
 		switch b.Type {
 		case "thinking":
-			if strings.TrimSpace(b.Thinking) != "" {
+			if strings.TrimSpace(b.Thinking) == "" {
+				continue
+			}
+			if b.forUser() {
+				out = append(out, strings.TrimRight(b.Thinking, "\n"))
+			} else {
 				out = append(out, "<details><summary>Thinking</summary>\n\n"+strings.TrimRight(b.Thinking, "\n")+"\n\n</details>")
 			}
 		case "text":

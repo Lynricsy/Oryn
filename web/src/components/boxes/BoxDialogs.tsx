@@ -15,7 +15,7 @@ import {
 	useUpdateBox,
 } from "../../api/box-queries";
 import { confirmAction } from "../../lib/confirm";
-import { useDialogDraft } from "../../lib/dialog-draft";
+import { useDialogDraft, useSettle } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { dismissToast, showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
@@ -45,9 +45,13 @@ export function RenameBoxDialog({
 	const update = useUpdateBox();
 	const [name, setName] = useState(box.name);
 	const valid = validBoxName(name);
+	const settle = useSettle(name, onClose);
 	const submit = () => {
 		if (!valid || name === box.name) return onClose();
-		update.mutate({ id: box.id, patch: { name } }, { onSuccess: onClose });
+		update.mutate(
+			{ id: box.id, patch: { name } },
+			{ onSuccess: () => settle(name) },
+		);
 	};
 	return (
 		<Dialog
@@ -113,6 +117,8 @@ export function ScheduleDialog({
 	const [on, setOn] = useState(box.schedule?.on ?? "08:00");
 	const [off, setOff] = useState(box.schedule?.off ?? "20:00");
 	const [tz, setTz] = useState(box.schedule?.tz ?? browserTz);
+	const draft = { on, off, tz };
+	const settle = useSettle(draft, onClose);
 	const valid = /^\d\d:\d\d$/.test(on) && /^\d\d:\d\d$/.test(off) && on !== off;
 	return (
 		<Dialog
@@ -129,7 +135,7 @@ export function ScheduleDialog({
 							onClick={() =>
 								update.mutate(
 									{ id: box.id, patch: { clearSchedule: true } },
-									{ onSuccess: onClose },
+									{ onSuccess: () => settle(draft) },
 								)
 							}
 						>
@@ -143,8 +149,8 @@ export function ScheduleDialog({
 						disabled={!valid}
 						onClick={() =>
 							update.mutate(
-								{ id: box.id, patch: { schedule: { on, off, tz } } },
-								{ onSuccess: onClose },
+								{ id: box.id, patch: { schedule: draft } },
+								{ onSuccess: () => settle(draft) },
 							)
 						}
 					>

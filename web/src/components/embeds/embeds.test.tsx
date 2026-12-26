@@ -31,10 +31,13 @@ let resolveReply: (refs: string[]) => unknown = (refs) =>
 	refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
 /** `GET /api/v1/work-items/{n}` 的应答（没有的编号 404）。 */
 let workItems: Record<string, unknown> = {};
+/** orb 上存在的文件（`fs/stat` 的应答，其余 404）。 */
+let orbFiles: string[] = [];
 
 beforeEach(() => {
 	posts = [];
 	workItems = {};
+	orbFiles = [];
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,6 +54,13 @@ beforeEach(() => {
 			if (url.pathname.endsWith("/refs/resolve"))
 				return Response.json({
 					refs: resolveReply((body as { refs: string[] }).refs),
+				});
+			const statted = url.searchParams.get("path") ?? "";
+			if (url.pathname.endsWith("/fs/stat") && orbFiles.includes(statted))
+				return Response.json({
+					name: statted.slice(statted.lastIndexOf("/") + 1),
+					type: "file",
+					size: 3,
 				});
 			const item = /^\/api\/v1\/work-items\/(\d+)$/.exec(url.pathname);
 			if (item?.[1] && workItems[item[1]])
@@ -97,6 +107,25 @@ function wrap(node: ReactNode): ReactNode {
 }
 
 describe("EmbedMedia", () => {
+	it("房间里的视频放不了：给文件库下载，不给作者线程的文件面板", () => {
+		const url = "/api/v1/assistant/files/afl_1/content";
+		const { container } = render(
+			wrap(
+				<Markdown
+					text="![片段](~/library/shared/afl_1/a.mov)"
+					embeds={markdownEmbeds(
+						env({ libraryOnly: true, libraryUrl: () => url }),
+					)}
+				/>,
+			),
+		);
+		fireEvent.error(container.querySelector("video") as HTMLVideoElement);
+		expect(container.querySelector("a[download]")).toHaveAttribute("href", url);
+		expect(
+			screen.queryByRole("button", { name: t("embed.openInFiles") }),
+		).toBeNull();
+	});
+
 	it("快照优先：target 与原文精确相等时用 blob 地址，不活读", () => {
 		const e = env({
 			snapshots: [
@@ -352,6 +381,66 @@ describe("FileRef", () => {
 		expect(
 			screen.getByRole("link", { name: /README\.md/ }).getAttribute("href"),
 		).toContain(encodeURIComponent("/home/user/repo/README.md"));
+	});
+
+	// [链接目标, orb 上的文件名]：按 URL 解码一次；名字里本来就有这些字符时照字面打开
+	it.each([
+		["out/兰音Reine%20-%20MV.pdf", "兰音Reine - MV.pdf"],
+		["out/raw%2520name.pdf", "raw%20name.pdf"],
+		["out/raw%20name.pdf", "raw%20name.pdf"],
+		["out/100%.pdf", "100%.pdf"],
+		["out/a%23b%3Fc.pdf", "a#b?c.pdf"],
+		["out/第1集#2.pdf", "第1集#2.pdf"],
+		["out/v1.5#2?.pdf", "v1.5#2?.pdf"],
+	])("文件名带特殊字符的链接打开与下载真实的文件：%s", async (target, name) => {
+		const path = `/home/user/repo/out/${name}`;
+		orbFiles = [path];
+		const openFile = vi.fn();
+		const original = uiStore.getState().openFile;
+		uiStore.setState({ openFile });
+		try {
+			render(
+				wrap(
+					<Markdown
+						embeds={markdownEmbeds(env())}
+						text={`[报告](${target})`}
+					/>,
+				),
+			);
+			await waitFor(() => {
+				const href = screen
+					.getByRole("link", { name: /下载|Download/ })
+					.getAttribute("href");
+				expect(
+					new URL(href ?? "", location.origin).searchParams.get("path"),
+				).toBe(path);
+			});
+			fireEvent.click(screen.getByRole("button", { name: /打开|Open/ }));
+			expect(openFile).toHaveBeenCalledWith(T, path);
+			expect(screen.getByText(name)).toBeTruthy();
+		} finally {
+			uiStore.setState({ openFile: original });
+		}
+	});
+
+	it("内嵌视频的地址带空格编码时读解码后的文件；没有这个文件时照字面找", async () => {
+		orbFiles = ["/home/user/repo/a b.mp4", "/home/user/repo/c%20d.mp4"];
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={"![一](a%20b.mp4)\n\n![二](c%20d.mp4)"}
+				/>,
+			),
+		);
+		await waitFor(() =>
+			expect(container.querySelectorAll("video")).toHaveLength(2),
+		);
+		expect(
+			[...container.querySelectorAll("video")].map((v) =>
+				new URL(v.src).searchParams.get("path"),
+			),
+		).toEqual(orbFiles);
 	});
 
 	it("链到本地图片的链接：表格格子 / 独占一段内嵌预览，句中仍是药丸", () => {

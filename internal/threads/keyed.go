@@ -308,13 +308,15 @@ func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame 
 // keptKeyPrefix 是由发送队列负责到底的自动投递（AutoMessage.Kept）的键前缀。
 const keptKeyPrefix = "kept_"
 
-// orynKeptKey 只在库里的帧上：这条消息没法确认送达时留给主人的副本，写给 Core 前去掉。
+// orynKeptKey 只在库里的帧上：这条消息没有送达、或没法确认时留给主人的副本，写给 Core 前去掉。
 const orynKeptKey = "orynKept"
 
-// keptCopy 是留给主人的副本。Owner 为真表示内容是主人自己的话，可以取回重发；否则只能复制或丢弃。
+// keptCopy 是留给主人的副本。Text 为空表示就用原文。自动发来的（按消息的来源）只能复制或丢弃，两个标记改这一点：Owner 为真表示
+// 内容是主人自己的话，可以取回重发；Auto 为真表示来源记的是主人、其实不是他写的（CreateParams.AutoPrompt）。
 type keptCopy struct {
-	Text  string `json:"text"`
+	Text  string `json:"text,omitempty"`
 	Owner bool   `json:"owner,omitempty"`
+	Auto  bool   `json:"auto,omitempty"`
 }
 
 func keptOf(frame []byte) (c keptCopy) {

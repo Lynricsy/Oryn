@@ -20,6 +20,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type ChangeScope, DIFF_CONTEXT } from "../components/changes/git";
 import i18n from "../i18n";
+import { inert } from "../lib/ask-secret";
 import { textHash } from "../lib/text-hash";
 import { insertIntoComposer } from "./composer-drafts";
 
@@ -390,7 +391,9 @@ function commentLines(c: ReviewComment, moved: boolean): string[] {
 			? `- ${i18n.t("review.handoff.moved", { at })}`
 			: `- ${commentHunk(c)} ${at}`,
 		`  ${f}`,
-		...c.quote.split("\n").map((l) => `  ${l}`),
+		...inert(c.quote)
+			.split("\n")
+			.map((l) => `  ${l}`),
 		`  ${f}`,
 		...c.body
 			.trim()
@@ -774,7 +777,7 @@ export function handOffReview(
 	}));
 	const text = formatHandoff(groups, unlocated);
 	if (text === null) return { n: 0, moved: 0, recorded: true };
-	insertIntoComposer(threadId, text);
+	insertIntoComposer(threadId, text, { own: true });
 	let recorded = true;
 	for (const g of groups) {
 		if (g.comments.length === 0) continue;

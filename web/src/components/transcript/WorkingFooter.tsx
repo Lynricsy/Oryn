@@ -5,6 +5,7 @@ import { useSharedClock } from "../../lib/clock";
 import { startFailed } from "../../lib/env-banner";
 import { formatDuration } from "../../lib/format";
 import { useShownOrb } from "../../lib/orb-status";
+import { elapsedSince } from "../../lib/server-clock";
 import { useThread } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
 import { useOrbOf } from "../thread/ThreadHeader";
@@ -54,10 +55,12 @@ function ModelSilence({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const since = useThread(threadId, modelWaitSince);
 	const now = useSharedClock(5000, since !== null);
-	if (since === null || now - since < SILENT_AFTER) return null;
+	if (since === null) return null;
+	const elapsed = elapsedSince(since, now);
+	if (elapsed < SILENT_AFTER) return null;
 	return (
 		<p role="status" className="pb-3 text-muted text-xs">
-			{t("thread.modelSilent", { elapsed: formatDuration(now - since) })}
+			{t("thread.modelSilent", { elapsed: formatDuration(elapsed) })}
 		</p>
 	);
 }
@@ -73,6 +76,8 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	const failed = useThread(threadId, (s) => startFailed(s.thread));
 	const activity = useThread(threadId, (s) => s.thread?.activity);
 	const agentStatus = useThread(threadId, (s) => s.agentStatus);
+	const startSlow = useThread(threadId, (s) => s.startSlow);
+	const waiting = useThread(threadId, (s) => s.waiting.length > 0);
 	const orb = useShownOrb(useOrbOf(threadId));
 	// 转录已在末尾画了回合头 + 三点占位（回合开始、agent 尚无输出）：不再重复画「工作中」
 	const awaiting = useContext(AwaitingReplyContext);
@@ -81,11 +86,13 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 			<div className="flex items-center gap-2 py-3 text-muted text-sm">
 				{orb ? <OrbBead state={orb.state} size={16} /> : <Spinner />}
 				{/* orb 已就绪但线程仍在准备：剩下的是拉起 agent */}
-				{orb?.state === "ready"
-					? t("thread.startingAgent")
-					: t("thread.provisioning", {
-							state: orb ? t(`orbState.${orb.state}`) : "…",
-						})}
+				{startSlow
+					? t("thread.startSlow")
+					: orb?.state === "ready"
+						? t("thread.startingAgent")
+						: t("thread.provisioning", {
+								state: orb ? t(`orbState.${orb.state}`) : "…",
+							})}
 			</div>
 		);
 	}
@@ -96,11 +103,24 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	// 没能启动、不会再自动重启：原因与「重试」在输入框上方的提示条里
 	if (agentStatus === "exited" && (failed || orb?.missing))
 		return <div className="h-4" />;
+	// 有消息等着它起来；主人停止（取回消息）之后不再重试，也就不提
+	if (startSlow && waiting && !failed) {
+		return (
+			<div
+				role="status"
+				className="flex items-center gap-2 py-3 text-muted text-sm"
+			>
+				<Spinner />
+				{t("thread.startSlow")}
+			</div>
+		);
+	}
 	if (agentStatus === "exited") {
+		const stopped = state === "error" || (state === "idle" && !waiting);
 		return (
 			<div className="py-3">
 				<Callout tone="warn">
-					{t(state === "error" ? "thread.agentStopped" : "thread.agentExited")}
+					{t(stopped ? "thread.agentStopped" : "thread.agentExited")}
 				</Callout>
 			</div>
 		);

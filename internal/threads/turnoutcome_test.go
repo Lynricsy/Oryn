@@ -59,6 +59,7 @@ func TestRecoveredOutcomeTurns(t *testing.T) {
 		"回合中插进来的技能仍是同一回合":   {[]tt.Step{tt.User(a), busy, tt.Skill(true), tt.Reply("A-FINAL", "stop", "")}, true, done("A-FINAL")},
 		"换过进程后插进来的技能是新回合":   {[]tt.Step{tt.User(a), busy, tt.Custom("session_activation"), tt.Skill(true), tt.Reply("B-TEXT", "stop", "")}, true, unknown},
 		"续跑里的插话仍是同一回合":      {[]tt.Step{tt.User(a), tt.Crash(), tt.Resume(), busy, tt.Steer("hint"), tt.Reply("A-RESUMED", "stop", "")}, true, done("A-RESUMED")},
+		"崩溃后由恢复提示接着做完":      {[]tt.Step{tt.User(a), busy, tt.Crash(), tt.User(threads.RecoveryHead + " Oryn restarted"), tt.Reply("A-RESUMED", "stop", "")}, true, done("A-RESUMED")},
 		"崩溃后等续跑":            {[]tt.Step{tt.User(a), busy, tt.Crash(), tt.Reply("", "aborted", "exited"), tt.Custom("session_activation")}, false, crashed},
 		"崩溃后没有续跑，主人开了新的回合":  {[]tt.Step{tt.User(a), busy, tt.Crash(), tt.User("b"), tt.Reply("B-TEXT", "stop", "")}, true, crashed},
 		"没有崩溃提示的续跑文字是新回合":   {[]tt.Step{tt.User(a), busy, tt.Resume(), tt.Reply("B-TEXT", "stop", "")}, true, unknown},

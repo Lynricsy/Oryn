@@ -19,6 +19,7 @@ import { formatRelative, formatTokens } from "../../lib/format";
 import { Badge, InvalidArg, MarkdownBlock, Note, SiteMark } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import {
+	crumbsOf,
 	detailsRecord,
 	hostOf,
 	isRecord,
@@ -73,28 +74,6 @@ function strings(value: unknown): string[] {
 	return Array.isArray(value)
 		? value.filter((v): v is string => typeof v === "string" && v.trim() !== "")
 		: [];
-}
-
-/** 地址的路径段，按搜索结果页的习惯写成 `a › b › c`（最多三段，再多以 `…` 收尾）。 */
-function crumbsOf(url: string): string {
-	let path: string;
-	try {
-		path = new URL(url).pathname;
-	} catch {
-		return "";
-	}
-	const segs = path
-		.split("/")
-		.filter(Boolean)
-		.map((s) => {
-			try {
-				return decodeURIComponent(s);
-			} catch {
-				return s;
-			}
-		});
-	if (segs.length > 3) return `${segs.slice(0, 3).join(" › ")} › …`;
-	return segs.join(" › ");
 }
 
 /**

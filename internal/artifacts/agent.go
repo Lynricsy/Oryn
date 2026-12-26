@@ -21,7 +21,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
-	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // agent 工具（操作）名；orb / Runner 的扩展工具与全局助手的宿主工具同名。
@@ -1175,8 +1174,8 @@ func (s *Service) orbCaller(ctx context.Context, fetch SourceFetcher, orbID, thr
 	if err != nil {
 		return Caller{}, err
 	}
-	if t.Kind != threads.KindWork || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return Caller{}, forbidden
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return Caller{}, &link.CtlError{Code: CodeForbidden, Message: why}
 	}
 	o, err := s.st.Q.GetOrb(ctx, orbID)
 	if errors.Is(err, sql.ErrNoRows) {

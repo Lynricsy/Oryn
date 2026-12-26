@@ -19,6 +19,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { Orb } from "../../api/client";
 import {
@@ -50,11 +51,17 @@ import {
 	insertSecretRef,
 	isSecretRef,
 } from "../../lib/ask-secret";
+import { normalizePaste } from "../../lib/composer-tokens";
+import { useMounted } from "../../lib/dialog-draft";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
 import { isImeKeyEvent } from "../../lib/ime";
 import { keyed } from "../../lib/keys";
+import {
+	type DetectedSecretSpan,
+	detectPastedSecrets,
+} from "../../lib/secret-detect";
 import { SVG_THEME_VARS } from "../../lib/svg-theme";
 import type {
 	ExtensionUiRequestOf,
@@ -63,6 +70,8 @@ import type {
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
 import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
+import { useSecretPrompt, withSecretRefs } from "../composer/useSecretPrompt";
+import { CardScroll } from "../ui/CardScroll";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
 import {
@@ -297,8 +306,8 @@ function AskFormImage({
 		});
 		// 线程没有自己的 cwd 时（普通 orb 线程），omp 的工作目录就是 orb 的缺省工作目录：
 		// 相对路径以 fs/roots 给出的 workdir 为基准，orbd 只接受绝对路径或 `~/…`
-		const relative =
-			!resolved.path.startsWith("/") && !resolved.path.startsWith("~/");
+		const first = resolved.paths[0] ?? "";
+		const relative = !first.startsWith("/") && !first.startsWith("~/");
 		void (
 			relative
 				? orbWorkdir(
@@ -308,14 +317,23 @@ function AskFormImage({
 						const base = workdir
 							? resolveFormImageSource(src, workdir)
 							: resolved;
-						return base.kind === "orb" ? base.path : resolved.path;
+						return base.kind === "orb" ? base.paths : resolved.paths;
 					})
-				: Promise.resolve(resolved.path)
+				: Promise.resolve(resolved.paths)
 		)
-			.then((path) => (alive ? source.readBlob(path) : null))
-			.then(async (blob) => {
-				if (!alive || !blob) return;
-				const lowerPath = resolved.path.toLowerCase();
+			.then(async (paths) => {
+				for (const p of paths.slice(0, -1)) {
+					if (!alive) return null;
+					const blob = await source.readBlob(p).catch(() => null);
+					if (blob) return { path: p, blob };
+				}
+				const path = paths.at(-1) ?? "";
+				return alive ? { path, blob: await source.readBlob(path) } : null;
+			})
+			.then(async (hit) => {
+				if (!alive || !hit) return;
+				const { blob } = hit;
+				const lowerPath = hit.path.toLowerCase();
 				if (
 					lowerPath.endsWith(".svg") ||
 					blob.type.toLowerCase().includes("image/svg")
@@ -1122,6 +1140,59 @@ export function AskFormBody({
 		},
 		[],
 	);
+	/** 把引用写进这一题：`text` 是写好的整段 */
+	const putRefs = (name: string, text: string, ids: readonly string[]) => {
+		const value = values[name] ?? { text: "", selected: [] };
+		const field = doc.fields.find((f) => f.name === name);
+		handleFieldChange(name, {
+			...value,
+			text,
+			secrets: [...(value.secrets ?? []), ...ids],
+			...(field?.kind === "choice" && !field.multi
+				? { otherActive: true }
+				: {}),
+		});
+	};
+	// 直接粘贴密钥：同主输入框一样先问要不要保护
+	const secretPrompt = useSecretPrompt({
+		threadId,
+		projectId: projectId ?? undefined,
+	});
+	const mounted = useMounted();
+	const protectPaste = async (
+		name: string,
+		input: TextControl,
+		pasted: string,
+		spans: readonly DetectedSecretSpan[],
+	) => {
+		const text = input.value;
+		const start = input.selectionStart ?? text.length;
+		const end = input.selectionEnd ?? text.length;
+		const saved = await secretPrompt.askPasted(spans);
+		if (!mounted.current) return;
+		let caret = end;
+		if (saved) {
+			const field = doc.fields.find((f) => f.name === name);
+			const ids = [...saved.values()].map((s) => s.secret.id);
+			// 密码框里整段是一个引用才不算明文
+			const whole =
+				field?.kind === "text" && field.type === "password" && ids.length === 1;
+			const head = whole
+				? `@s:${ids[0]}`
+				: withSecretRefs(text.slice(0, start), pasted, saved, t);
+			// 单行框会去掉换行，两个引用就粘在一起了
+			const line =
+				input instanceof HTMLInputElement ? head.replace(/\n+/g, " ") : head;
+			caret = line.length;
+			flushSync(() =>
+				putRefs(name, whole ? line : line + text.slice(end), ids),
+			);
+		}
+		input.focus({ preventScroll: true });
+		input.setSelectionRange(caret, caret);
+	};
+	/** 提问被密钥面板盖住：表单还挂着，只是不显示 */
+	const covered = inserting !== null || secretPrompt.pending;
 	useLayoutEffect(() => {
 		if (inserting) return;
 		refocus.current?.();
@@ -1136,15 +1207,7 @@ export function AskFormBody({
 		} else {
 			const value = values[name] ?? { text: "", selected: [] };
 			const next = insertSecretRef(value.text, start, end, id);
-			const field = doc.fields.find((f) => f.name === name);
-			handleFieldChange(name, {
-				...value,
-				text: next.text,
-				secrets: [...(value.secrets ?? []), id],
-				...(field?.kind === "choice" && !field.multi
-					? { otherActive: true }
-					: {}),
-			});
+			putRefs(name, next.text, [id]);
 			refocus.current = () => {
 				input.focus({ preventScroll: true });
 				input.setSelectionRange(next.caret, next.caret);
@@ -1167,14 +1230,34 @@ export function AskFormBody({
 					onDone={finishInsert}
 				/>
 			)}
+			{secretPrompt.dialog}
 			<form
 				ref={formRef}
 				noValidate
 				data-testid="ask-form"
 				data-ask-source={doc.source}
 				data-draft-kept=""
-				hidden={inserting !== null}
-				className={inserting ? undefined : "flex min-h-0 flex-1 flex-col"}
+				hidden={covered}
+				className={covered ? undefined : "flex min-h-0 flex-1 flex-col"}
+				onPaste={(e) => {
+					const input = e.target;
+					if (
+						!secretsAllowed ||
+						!(
+							input instanceof HTMLTextAreaElement ||
+							(input instanceof HTMLInputElement &&
+								["text", "password"].includes(input.type))
+						)
+					)
+						return;
+					const name =
+						input.closest<HTMLElement>("[data-field-name]")?.dataset.fieldName;
+					const text = normalizePaste(e.clipboardData.getData("text/plain"));
+					const spans = detectPastedSecrets(text);
+					if (!name || spans.length === 0) return;
+					e.preventDefault();
+					void protectPaste(name, input, text, spans);
+				}}
 				onKeyDown={(e) => {
 					if (isImeKeyEvent(e.nativeEvent)) return;
 					if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -1187,7 +1270,7 @@ export function AskFormBody({
 					submitForm();
 				}}
 			>
-				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4">
+				<CardScroll>
 					<div className="flex flex-col gap-4">
 						{doc.sections.map((sec, si) => {
 							// 若分节有标题且恰好包裹一个无自有标签的字段，把分节标题直接作为该题题干并配编号，避免双标题
@@ -1261,7 +1344,7 @@ export function AskFormBody({
 							{t(exposed ? "ui.secretPlainPassword" : "ui.secretAnswerNote")}
 						</p>
 					)}
-				</div>
+				</CardScroll>
 				<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
 					<div className="flex min-w-0 flex-1 items-center gap-2.5 text-faint text-xs">
 						{totalFields > 1 && (

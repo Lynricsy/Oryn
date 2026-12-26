@@ -680,7 +680,10 @@ describe("MessageView 回合脚注与消息菜单", () => {
 		expect(screen.getAllByText("输入")).toHaveLength(1);
 		expect(screen.getByText("20k")).toBeTruthy();
 		expect(screen.getByText("1.0k")).toBeTruthy();
-		expect(screen.getAllByRole("button", { name: "消息操作" })).toHaveLength(2);
+		const menus = screen.getAllByRole("button", { name: "消息操作" });
+		expect(menus).toHaveLength(2);
+		// 24px 的图标，触屏上由 `tap` 撑大点击区
+		for (const m of menus) expect(m).toHaveClass("tap");
 	});
 
 	it("回合脚注的成本只有一个 $，也不再重复写模型名", () => {

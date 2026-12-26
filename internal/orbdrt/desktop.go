@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -729,6 +730,12 @@ func (d *desktop) startDbus(ctx context.Context, env map[string]string) (int, <-
 		d.log.Warn("remove stale dbus socket", "path", d.busPath(), "err", err)
 	}
 	args := []string{"--session", "--address=unix:path=" + d.busPath(), "--nofork", "--nopidfile"}
+	if d.id != mainScreen {
+		// 镜像里的密钥环由各条总线按需拉起（images/orb/keyring-daemon.sh）。多个守护进程写同一个文件会丢条目，
+		// 所以非 main 屏各用自己状态目录下的一份；main 用默认的 ~/.local/share/keyrings。
+		env = maps.Clone(env)
+		env["ORYN_KEYRING_DATA_HOME"] = filepath.Join(d.dir(), "share")
+	}
 	pid, done, err := d.spawn("dbus", "dbus-daemon", args, env)
 	if err != nil {
 		d.log.Warn("start dbus-daemon failed", "err", err)

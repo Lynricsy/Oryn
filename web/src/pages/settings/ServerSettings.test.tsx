@@ -71,6 +71,16 @@ async function commit(name: string, value: string) {
 }
 
 describe("设置 → 回收与存储", () => {
+	it("服务器磁盘快满时最上面有提醒", async () => {
+		localStorage.setItem("oryn.mock.diskLow", "1");
+		try {
+			mount();
+			expect(await screen.findByText(/服务器磁盘只剩 20.0 GB/)).toBeVisible();
+		} finally {
+			localStorage.removeItem("oryn.mock.diskLow");
+		}
+	});
+
 	it("四个分组与生效值", async () => {
 		mount();
 		expect(await input("Agent 空闲时长")).toHaveValue(5);

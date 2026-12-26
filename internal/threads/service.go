@@ -493,6 +493,9 @@ type thread struct {
 	starting bool
 	// wakeAfterStart 表示刷新停止已完成，但须等在途的旧 start 结束后再检查队列、唤醒新一代。
 	wakeAfterStart bool
+	// startStopped 表示 agent 还没就绪时主人停止了（取回了排着的消息）：这次再没能就绪就不让 orbd 接着重试（stopStartRetryLocked）。
+	// 就绪即清除；其后又发了消息的照常重试。
+	startStopped bool
 	// deleting 由 t.mu 保护：deleteThread 发 agent.stop 之前置位（删除失败时清掉）。在途的 startAgent 见它置位就不再发
 	// agent.start；应答晚于置位时补发 agent.stop、不登记 SSH 公钥，失败应答也不标记 failed。
 	deleting bool
@@ -1312,7 +1315,8 @@ func (s *Service) noteMaintenanceHoldLocked(orbID string, t *thread) {
 
 // quiescentLocked 报告线程是否静止（冻结 / 停机的前提）。调用方持有 t.mu。
 func (t *thread) quiescentLocked() bool {
-	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() && len(t.queue) == 0 && len(t.pending) == 0 && t.cfgSyncs == 0
+	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() &&
+		(len(t.queue) == 0 && len(t.pending) == 0 || t.startIdleLocked()) && t.cfgSyncs == 0
 }
 
 // liveQuiescentLocked 同 Live.Quiescent，但不把控制面发起的待答请求（hostUI）算作阻塞：它们的应答不经 agent，

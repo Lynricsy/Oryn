@@ -27,6 +27,7 @@ import {
 	useHighlightedLines,
 	useLanguagesReady,
 } from "../lib/highlight";
+import { elapsedSince } from "../lib/server-clock";
 import { imageRefOf, useImageSources } from "../lib/svg-image";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import {
@@ -444,6 +445,12 @@ export function ResultImages({
 	return <PictureStrip images={resultImagesOf(result)} />;
 }
 
+/** 按最高 320px 缩小后宽度不到 160px 的长图（见 `.tv-img[data-tall]`）；本来就不到 320px 高的小图不算。 */
+function markTall(img: HTMLImageElement): void {
+	const { naturalWidth: w, naturalHeight: h } = img;
+	img.toggleAttribute("data-tall", h > 320 && w * 2 < h);
+}
+
 /** 一组图片，点开进看图器；`thumbs` 为真时是一行小图，横向滚动。 */
 export function PictureStrip({
 	images,
@@ -474,6 +481,7 @@ export function PictureStrip({
 						className="tv-img"
 						src={sources[i]}
 						alt={t("image.alt", { n: i + 1 })}
+						onLoad={(e) => markTall(e.currentTarget)}
 						onOpen={() => setViewing(galleryIndexByRaw.get(i) ?? 0)}
 						openLabel={t("image.open", { n: i + 1 })}
 					/>
@@ -614,7 +622,7 @@ export function useLiveNow(active: boolean, ms = 1000): number {
 	return useSharedClock(ms, active);
 }
 
-/** 自 `since` 起的实时已用时长（`8s` → `1:05`），每秒走动。 */
+/** 自 `since`（服务端时刻）起的实时已用时长（`8s` → `1:05`），每秒走动。 */
 export function Elapsed({
 	since,
 	className,
@@ -623,7 +631,9 @@ export function Elapsed({
 	className?: string;
 }): ReactNode {
 	const now = useLiveNow(true);
-	return <span className={className}>{formatElapsed(now - since)}</span>;
+	return (
+		<span className={className}>{formatElapsed(elapsedSince(since, now))}</span>
+	);
 }
 
 /** 进度格的一格：完成 / 进行中 / 待办 / 警告 / 失败。 */

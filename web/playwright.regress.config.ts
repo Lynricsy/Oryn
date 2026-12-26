@@ -1,6 +1,7 @@
 /**
  * 真实浏览器回归用例（e2e/regress）：焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为。
- * dev:mock 的 vite + Chromium，桌面与 390×844 触屏各跑一遍；CI 在 `artifact-probe` 作业里跑。
+ * dev:mock 的 vite + Chromium，桌面与 390×844 触屏各跑一遍；布局用例（`WEBKIT`）另在 WebKit 里跑（桌面 App、Safari 的内核）。
+ * CI 在 `artifact-probe` 作业里跑。
  *
  *   bun run test:browser                          # 全部
  *   bun run test:browser editor-jump --repeat-each=5
@@ -11,6 +12,16 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 5296;
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
+
+/** 两种内核布局不同、都要跑的用例 */
+const WEBKIT = "ask-footer.e2e.ts";
+const touch = {
+	viewport: { width: 390, height: 844 },
+	isMobile: true,
+	hasTouch: true,
+	// Chromium 模拟 2 倍屏时，进程外的沙箱帧收不到指针事件
+	deviceScaleFactor: 1,
+};
 
 export default defineConfig({
 	testDir: "e2e/regress",
@@ -35,15 +46,16 @@ export default defineConfig({
 	},
 	projects: [
 		{ name: "desktop", use: { viewport: { width: 1366, height: 768 } } },
+		{ name: "touch", use: touch },
 		{
-			name: "touch",
-			use: {
-				viewport: { width: 390, height: 844 },
-				isMobile: true,
-				hasTouch: true,
-				// Chromium 模拟 2 倍屏时，进程外的沙箱帧收不到指针事件
-				deviceScaleFactor: 1,
-			},
+			name: "webkit-desktop",
+			testMatch: WEBKIT,
+			use: { ...devices["Desktop Safari"], launchOptions: {} },
+		},
+		{
+			name: "webkit-touch",
+			testMatch: WEBKIT,
+			use: { ...devices["Desktop Safari"], ...touch, launchOptions: {} },
 		},
 	],
 	webServer: {

@@ -425,6 +425,13 @@ body {
 @utility pr-safe {
 	padding-right: var(--safe-right);
 }
+/* 输入坞里卡片的限高：平时 58% 屏高；窗口矮或键盘弹出时，给页头与下面的输入框留出 15rem，标题栏不会被页头盖住 */
+@utility max-h-dock-card {
+	max-height: max(
+		10rem,
+		min(58dvh, 100dvh - var(--kb-inset) - var(--safe-top) - 15rem)
+	);
+}
 /* 输入区随软键盘上移 */
 @utility pb-keyboard {
 	padding-bottom: max(var(--safe-bottom), var(--kb-inset));
@@ -2439,6 +2446,36 @@ main.pt-safe[data-safe-bleed] {
 		inset 0 1px 0 var(--glass-hi);
 	--porcelain-tray: inset 0 0 0 1px
 		color-mix(in oklab, var(--text) 5%, transparent);
+}
+/*
+ * 消息菜单「消息来源」里的站点标记（BubbleMessage.tsx）。`.tv-site` 的颜色变量只在 `.tv-card` 里有定义，菜单里从全站
+ * 令牌补上。`src-tile` 是来源行左侧的大图标；`src-stack` 是菜单行尾叠放的小图标，后一枚压住前一枚、留一圈底色缝。
+ */
+.src-site {
+	--tv-fg: var(--text);
+	--tv-panel: var(--panel);
+	--tv-raised: var(--raised);
+	--tv-border: var(--border);
+	--tv-sans: var(--sans);
+	display: inline-flex;
+	flex: none;
+}
+.src-tile > .tv-site {
+	width: 30px;
+	height: 30px;
+	border-radius: var(--r-md, 8px);
+	font-size: 14px;
+	--tv-site-icon-size: 60%;
+}
+.src-stack > .tv-site {
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
+	font-size: 9px;
+	outline: 1.5px solid var(--panel);
+}
+.src-stack > .tv-site + .tv-site {
+	margin-left: -4px;
 }
 /* 正文首尾段落不再叠外边距，气泡上下留白只由 padding 决定 */
 :is(.bubble-bot, .bubble-owner) > :first-child,
