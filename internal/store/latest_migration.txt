@@ -1,1 +1,1 @@
-0188_config_applies.sql
+0189_bot_model.sql

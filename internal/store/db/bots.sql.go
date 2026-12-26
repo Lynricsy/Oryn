@@ -95,7 +95,7 @@ func (q *Queries) EndBotFirstRun(ctx context.Context, arg EndBotFirstRunParams) 
 
 const getBot = `-- name: GetBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor FROM bots WHERE id = ?1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor, model FROM bots WHERE id = ?1
 `
 
 // ---------- bots (M44: the primary bot plus special bots) ----------
@@ -130,12 +130,13 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.RecapTz,
 		&i.RecapNextAt,
 		&i.Advisor,
+		&i.Model,
 	)
 	return i, err
 }
 
 const getBotByShortID = `-- name: GetBotByShortID :one
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor FROM bots WHERE short_id = CAST(?1 AS TEXT)
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor, model FROM bots WHERE short_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, error) {
@@ -169,6 +170,7 @@ func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, err
 		&i.RecapTz,
 		&i.RecapNextAt,
 		&i.Advisor,
+		&i.Model,
 	)
 	return i, err
 }
@@ -247,7 +249,7 @@ func (q *Queries) GetMainMessageByToolCall(ctx context.Context, arg GetMainMessa
 
 const getPrimaryBot = `-- name: GetPrimaryBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor FROM bots WHERE is_primary = 1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor, model FROM bots WHERE is_primary = 1
 `
 
 // Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
@@ -282,6 +284,7 @@ func (q *Queries) GetPrimaryBot(ctx context.Context) (Bot, error) {
 		&i.RecapTz,
 		&i.RecapNextAt,
 		&i.Advisor,
+		&i.Model,
 	)
 	return i, err
 }
@@ -445,7 +448,7 @@ func (q *Queries) ListBotSkillVersions(ctx context.Context, arg ListBotSkillVers
 }
 
 const listBots = `-- name: ListBots :many
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor FROM bots
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id, patrol, first_run, duties, suggest_daily, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at, advisor, model FROM bots
 WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL
 ORDER BY is_primary DESC, created_at, id
 `
@@ -488,6 +491,7 @@ func (q *Queries) ListBots(ctx context.Context, includeArchived bool) ([]Bot, er
 			&i.RecapTz,
 			&i.RecapNextAt,
 			&i.Advisor,
+			&i.Model,
 		); err != nil {
 			return nil, err
 		}
@@ -790,6 +794,25 @@ type SetBotEffortParams struct {
 func (q *Queries) SetBotEffort(ctx context.Context, arg SetBotEffortParams) error {
 	_, err := q.db.ExecContext(ctx, setBotEffort, arg.Effort, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const setBotModel = `-- name: SetBotModel :execrows
+UPDATE bots SET model = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetBotModelParams struct {
+	Model     *string `json:"model"`
+	UpdatedAt int64   `json:"updatedAt"`
+	ID        string  `json:"id"`
+}
+
+// NULL = follow the shared assistant settings.
+func (q *Queries) SetBotModel(ctx context.Context, arg SetBotModelParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBotModel, arg.Model, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setBotNotes = `-- name: SetBotNotes :execrows

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -123,7 +124,12 @@ func (s *Service) ensureSpare(ctx context.Context) {
 			return
 		}
 	}
-	defModel, defThinking := s.assistantDefaults(ctx)
+	b, err := s.bots.Get(ctx, bots.PrimaryID)
+	if err != nil {
+		slog.Warn("coord: 读取主 Bot 失败", "err", err)
+		return
+	}
+	defModel, defThinking := s.botDefaults(ctx, b)
 	if _, err := s.th.CreateCoordinator(ctx, threads.CoordinatorParams{
 		Kind: threads.KindAssistant, OrbID: orbID, Model: defModel, ThinkingLevel: defThinking, Hidden: true,
 	}); err != nil && ctx.Err() == nil {

@@ -220,6 +220,11 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	memOn := space == nil && s.memoryOn(ctx, row.Kind)
 	main := row.Main == 1
+	if main {
+		if b, err := s.bots.Get(ctx, mainBotID(row)); err == nil {
+			s.settleBotModel(ctx, b, row, true)
+		}
+	}
 	// M26：受限的一段（来自外部内容的研究发现）：同一套拼法，但按联网关闭写提示词，再收窄工具表
 	restricted := main && s.mainRestricted(threadID)
 	var (
