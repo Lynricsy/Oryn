@@ -292,6 +292,7 @@ export function RefMenu({
 	return (
 		<div
 			data-testid="ref-menu"
+			data-dock-menu=""
 			className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl"
 		>
 			<div className="border-[var(--glass-line)] border-b px-3 py-1 text-2xs text-faint">

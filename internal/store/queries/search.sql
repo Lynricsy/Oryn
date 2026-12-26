@@ -98,6 +98,15 @@ ORDER BY ts DESC, id DESC
 LIMIT 1 OFFSET @skip;
 
 -- Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
+-- User and assistant messages of the main session with their payload, for the outline of a thread
+-- (internal/search/outline.go). Tool results are skipped by the head of the raw line, where the role always is.
+-- name: ListThreadTalkPayloads :many
+SELECT seq, entry_id, CAST(COALESCE(ts, 0) AS INTEGER) AS ts, payload FROM entries
+WHERE thread_id = @thread_id AND seq > @after_seq AND type = 'message' AND stale = 0 AND instr(file, '/') = 0
+  AND instr(CAST(substr(payload, 1, 600) AS TEXT), '"role":"toolResult"') = 0
+ORDER BY seq
+LIMIT @limit;
+
 -- name: ListThreadSearchBodies :many
 SELECT d.seq, d.entry_id, CAST(f.body AS TEXT) AS body
 FROM search_docs d JOIN search_fts f ON f.rowid = d.id
