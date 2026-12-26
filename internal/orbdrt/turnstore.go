@@ -34,6 +34,11 @@ func snapshotError(ctx context.Context) string {
 // captureTree 只在这次拍摄的私有目录中写索引。以真实索引为初值，才能保留已跟踪但
 // 匹配忽略规则的路径（包括只在暂存区新增的路径）；add -A 以工作区内容覆盖暂存内容。
 func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason string) {
+	return r.captureTreeUpTo(ctx, top, maxSnapshotFiles)
+}
+
+// captureTreeUpTo 同 captureTree，相对 HEAD 改动的文件至多 limit 个。
+func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int) (tree, reason string) {
 	if top == "" {
 		return "", "missing"
 	}
@@ -77,7 +82,7 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 	if err != nil || (!status.truncated && status.code != 0) {
 		return "", snapshotError(ctx)
 	}
-	if status.truncated || bytes.Count(status.out, []byte{0}) > maxSnapshotFiles {
+	if status.truncated || bytes.Count(status.out, []byte{0}) > limit {
 		return "", "too_many_files"
 	}
 	if res, err := run(4096, "add", "-A"); err != nil || res.code != 0 || res.truncated {
@@ -102,6 +107,7 @@ type snapshotTurn struct {
 	Mark  *headMark `json:"mark,omitempty"`
 	Noted bool      `json:"noted,omitempty"`
 	Moved bool      `json:"moved,omitempty"`
+	Rules bool      `json:"rules,omitempty"` // 这一轮里改过仓库外记的忽略规则（info/exclude）
 	Saved []string  `json:"saved,omitempty"`
 	Mixed bool      `json:"mixed,omitempty"`
 }
@@ -232,7 +238,7 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		if s.Reason == "" {
 			s.End = tree
 			if s.Mark != nil && note.head != nil {
-				s.Noted, s.Moved = true, headMoved(s.Mark, note.head)
+				s.Noted, s.Moved, s.Rules = true, headMoved(s.Mark, note.head), s.Mark.Rules != note.head.Rules
 				s.Saved = note.others.under(top)
 				s.Mixed = note.others.shared || len(s.Saved) > 0
 			}

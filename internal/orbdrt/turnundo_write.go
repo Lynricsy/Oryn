@@ -63,7 +63,8 @@ type undoJob struct {
 
 type undoRepoJobs struct {
 	Changes []undoChange `json:"changes"`
-	Temps   []string     `json:"temps"` // 各改动的临时文件（仓库内相对路径）；删除的为空
+	Temps   []string     `json:"temps"`          // 各改动的临时文件（仓库内相对路径）；删除的为空
+	Back    []string     `json:"back,omitempty"` // 退回时用的临时文件
 }
 
 type undoState struct {
@@ -121,6 +122,8 @@ type undoWriter struct {
 	temps   []string
 	prints  map[string]fs.FileInfo
 	perm    map[string]fs.FileMode
+	exact   bool          // 退回刚写的：权限照记下的还原
+	steps   *undoProgress // 退回时为 nil
 }
 
 // newUndoWriter 备齐要写的内容（检出到临时目录），不动工作区。tree 含有全部要写的内容。
@@ -180,28 +183,37 @@ func pathDir(p string) string {
 	return "."
 }
 
-// mode 是写入后的权限：沿用这个文件（或改名之前那个）现在的，都没有时用撤回之前记下的，只按 git 记的可执行位调整。
+// mode 是写入后的权限。恢复时，这个文件撤回之后没再改过权限的，照撤回之前记下的还原；其余沿用它（或改名之前那个）现在的，
+// 只按 git 记的可执行位调整。
 func (w *undoWriter) mode(c undoChange) fs.FileMode {
-	perm, was := fs.FileMode(0o644), modeFile
-	if st := w.prints[c.Path]; st != nil && st.Mode().IsRegular() {
-		perm, was = st.Mode().Perm(), c.From.Mode
-	} else if p, ok := w.perm[c.Path]; ok {
-		perm, was = p, modeFile
-		if p&0o100 != 0 {
-			was = modeExec
-		}
-	} else if st := w.prints[c.Like]; st != nil && st.Mode().IsRegular() {
-		perm, was = st.Mode().Perm(), modeFile
+	cur, was := c.Path, c.From.Mode
+	if c.Like != "" {
+		cur = c.Like
 		for _, o := range w.changes {
-			if o.Path == c.Like {
+			if o.Path == cur {
 				was = o.From.Mode
 			}
 		}
 	}
+	st := w.prints[cur]
+	if st != nil && !st.Mode().IsRegular() {
+		st = nil
+	}
+	if p, ok := w.perm[c.Path]; ok && (w.exact || st == nil || st.Mode().Perm() == adjustExec(p, c.To.Mode, was)) {
+		return p
+	}
+	if st == nil {
+		return adjustExec(0o644, modeFile, c.To.Mode)
+	}
+	return adjustExec(st.Mode().Perm(), was, c.To.Mode)
+}
+
+// adjustExec 是 git 记的模式从 from 换成 to 之后的权限。
+func adjustExec(perm fs.FileMode, from, to string) fs.FileMode {
 	switch {
-	case was == c.To.Mode:
+	case from == to:
 		return perm
-	case c.To.Mode == modeExec:
+	case to == modeExec:
 		return perm | (perm&0o444)>>2
 	}
 	return perm &^ 0o111
@@ -255,28 +267,35 @@ func (w *undoWriter) copy(src, dst string, mode fs.FileMode) error {
 // commit 逐个换上。
 func (w *undoWriter) commit() error {
 	for i, c := range w.changes {
-		undoHook("commit " + c.Path)
-		if !c.From.none() {
-			if st, err := w.root.Lstat(c.Path); err != nil || !samePrint(st, w.prints[c.Path]) {
-				return fmt.Errorf("%s: %w", c.Path, errUndoTouched)
-			}
-		}
-		var err error
-		switch {
-		case c.To.none():
-			if err = w.root.Remove(c.Path); err == nil {
-				w.dropEmpty(pathDir(c.Path))
-			}
-		case c.From.none():
-			err = w.create(w.temps[i], c.Path)
-		default:
-			err = w.root.Rename(w.temps[i], c.Path)
-		}
-		if err != nil {
+		if err := w.steps.begin(); err != nil {
 			return err
+		}
+		if err := w.put(i, c); err != nil {
+			return errors.Join(err, w.steps.failed())
 		}
 	}
 	return nil
+}
+
+// put 换上一处；返回错误时这一处一定没有动。
+func (w *undoWriter) put(i int, c undoChange) error {
+	undoHook("commit " + c.Path)
+	if !c.From.none() {
+		if st, err := w.root.Lstat(c.Path); err != nil || !samePrint(st, w.prints[c.Path]) {
+			return fmt.Errorf("%s: %w", c.Path, errUndoTouched)
+		}
+	}
+	switch {
+	case c.To.none():
+		if err := w.root.Remove(c.Path); err != nil {
+			return err
+		}
+		w.dropEmpty(pathDir(c.Path))
+		return nil
+	case c.From.none():
+		return w.create(w.temps[i], c.Path)
+	}
+	return w.root.Rename(w.temps[i], c.Path)
 }
 
 // create 把临时文件放到还没有东西的位置；有了就失败，不覆盖。
@@ -286,9 +305,14 @@ func (w *undoWriter) create(tmp, path string) error {
 			return err
 		}
 	}
+	undoHook("link " + path)
 	err := w.root.Link(tmp, path)
+	if errors.Is(err, fs.ErrExist) && w.dropHollow(path) {
+		err = w.root.Link(tmp, path)
+	}
 	if err == nil {
-		return w.root.Remove(tmp)
+		_ = w.root.Remove(tmp) // 去不掉的由 close 或下次收拾再去
+		return nil
 	}
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s: %w", path, errUndoTouched)
@@ -300,7 +324,31 @@ func (w *undoWriter) create(tmp, path string) error {
 	return w.root.Rename(tmp, path)
 }
 
-// dropEmpty 清掉因此空了的上级目录，git 也不记空目录。线程的工作目录留着：删掉之后 agent 就没有落脚的地方了。
+// dropHollow 去掉占着位置的空目录（里面也只有空目录），报告位置有没有让出来。只用不递归的删除，目录里有东西就删不掉。
+func (w *undoWriter) dropHollow(path string) bool {
+	st, err := w.root.Lstat(path)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	d, err := w.root.Open(path)
+	if err != nil {
+		return false
+	}
+	names, err := d.Readdirnames(-1)
+	d.Close()
+	if err != nil {
+		return false
+	}
+	for _, n := range names {
+		if !w.dropHollow(path + "/" + n) {
+			return false
+		}
+	}
+	return w.root.Remove(path) == nil
+}
+
+// dropEmpty 清掉因此空了的上级目录，git 也不记空目录。线程的工作目录留着：删掉之后 agent 就没有落脚的地方了；
+// 设了特别权限的也留着，放回来时还原不出那个权限。
 func (w *undoWriter) dropEmpty(dir string) {
 	for ; dir != "."; dir = pathDir(dir) {
 		abs := filepath.Join(w.top, filepath.FromSlash(dir))
@@ -309,7 +357,7 @@ func (w *undoWriter) dropEmpty(dir string) {
 				return
 			}
 		}
-		if w.root.Remove(dir) != nil {
+		if st, err := w.root.Lstat(dir); err != nil || st.Mode().Perm()&0o055 != 0o055 || w.root.Remove(dir) != nil {
 			return
 		}
 	}
@@ -374,13 +422,22 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 		r.unpinUndo(ctx, job.undoRecord)
 		return err
 	}
+	steps, err := r.newUndoProgress()
+	if err != nil {
+		r.unpinUndo(ctx, job.undoRecord)
+		return fsError(err)
+	}
+	defer steps.close()
+	for _, w := range writers {
+		w.steps = steps
+	}
 	st.Job = job
 	if err := r.writeUndoState(*st); err != nil {
 		st.Job = nil
 		r.unpinUndo(ctx, job.undoRecord)
 		return fsError(err)
 	}
-	err := func() error {
+	err = func() error {
 		defer lockPaths(locks...)() // 主人正好在保存其中一个文件时，等它存完再比
 		for _, w := range writers {
 			if err := w.place(); err != nil {
@@ -408,7 +465,7 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 		w.close()
 	}
 	writers = nil
-	left, serr := r.settleUndo(ctx, st)
+	left, serr := r.settleUndo(ctx, st, false)
 	if serr != nil {
 		return errors.Join(err, serr)
 	}
@@ -428,6 +485,21 @@ func (r *Runtime) pinUndo(ctx context.Context, rec undoRecord) error {
 	return nil
 }
 
+// pinned 报告 top 里还留着这次操作的两棵树：原来的位置换成了别的仓库时，记录与它无关，不能照着写。
+func (r *Runtime) pinned(ctx context.Context, id string, repo undoRecordRepo) (bool, error) {
+	if real, err := filepath.EvalSymlinks(repo.Top); err != nil || real != repo.Top {
+		return false, nil
+	}
+	if _, err := os.Lstat(filepath.Join(repo.Top, ".git")); err != nil {
+		return false, nil
+	}
+	out, _, err := r.gitOK(ctx, repo.Top, nil, 4096, "--no-replace-objects", "for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", undoRefs+id+"/")
+	if err != nil {
+		return false, err
+	}
+	return string(out) == fmt.Sprintf("%s%s/after %s\n%s%s/before %s\n", undoRefs, id, repo.After, undoRefs, id, repo.Before), nil
+}
+
 // unpinUndo 去掉一次撤回留着的树；去不掉只是多占一点地方。
 func (r *Runtime) unpinUndo(ctx context.Context, rec undoRecord) {
 	for _, repo := range rec.Repos {
@@ -438,18 +510,76 @@ func (r *Runtime) unpinUndo(ctx context.Context, rec undoRecord) {
 	}
 }
 
-// settleUndo 把写到一半的撤回或恢复退回去：还是写入后样子的换回原来的，已经被别人改过的不碰，列在 left 里。
-// 做不完时日志留着，下次再做；在那之前不接受新的撤回。
-func (r *Runtime) settleUndo(ctx context.Context, st *undoState) (left []apigen.TurnUndoSelection, err error) {
+// undoProgress 记着正在写第几处：一个只增长的文件，动手之前先加一个字节。中断之后，之前的都写成了，之后的都没动过，
+// 不必凭内容去猜，也就不会把别人写的认成自己写的。
+type undoProgress struct {
+	f *os.File
+	n int64
+}
+
+func (r *Runtime) undoStepPath() string {
+	return filepath.Join(r.home, ".oryn", "orbd", "turn-undo.step")
+}
+
+func (r *Runtime) newUndoProgress() (*undoProgress, error) {
+	if err := os.MkdirAll(filepath.Dir(r.undoStepPath()), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(r.undoStepPath(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &undoProgress{f: f}, nil
+}
+
+func (p *undoProgress) begin() error {
+	if p == nil {
+		return nil
+	}
+	p.n++
+	_, err := p.f.WriteString(".")
+	if err != nil {
+		return errors.Join(err, p.failed())
+	}
+	return nil
+}
+
+// failed 收回刚才的 begin：那一处没有写成。
+func (p *undoProgress) failed() error {
+	if p == nil {
+		return nil
+	}
+	p.n--
+	return p.f.Truncate(p.n)
+}
+
+func (p *undoProgress) close() { _ = p.f.Close() }
+
+// settleUndo 把写到一半的撤回或恢复退回去：写过的换回原来的，已经被别人改过的不碰，列在 left 里。
+// 做不完时日志留着，下次再做；在那之前不接受新的撤回。tell 为真时把这次中断记下来告诉主人（与去掉日志是同一次写入）。
+func (r *Runtime) settleUndo(ctx context.Context, st *undoState, tell bool) (left []apigen.TurnUndoSelection, err error) {
 	job := st.Job
 	if job == nil {
 		return nil, nil
 	}
+	info, err := os.Stat(r.undoStepPath())
+	if err != nil {
+		return nil, fsError(err)
+	}
+	begun := int(info.Size())
+	left = []apigen.TurnUndoSelection{}
 	for i, repo := range job.Repos {
-		if _, err := os.Lstat(filepath.Join(repo.Top, ".git")); errors.Is(err, fs.ErrNotExist) {
-			continue // 仓库已经不在了
+		n := min(begun, len(job.Writes[i].Changes))
+		begun -= n
+		ours, err := r.pinned(ctx, job.ID, repo)
+		if err != nil {
+			return nil, err
 		}
-		kept, err := r.settleRepo(ctx, repo, job.ID, job.Writes[i])
+		if !ours {
+			r.log.Warn("the repository of an interrupted undo is gone", "repo", repo.Top)
+			continue
+		}
+		kept, err := r.settleRepo(ctx, st, i, n)
 		if err != nil {
 			return nil, fmt.Errorf("put %s back: %w", repo.Top, err)
 		}
@@ -459,6 +589,9 @@ func (r *Runtime) settleUndo(ctx context.Context, st *undoState) (left []apigen.
 	}
 	next := *st
 	next.Job = nil
+	if tell {
+		next.Interrupted = &apigen.TurnUndoInterrupted{At: job.At, Turns: job.Turns, Restore: job.Restore != "", Left: left}
+	}
 	if err := r.writeUndoState(next); err != nil {
 		return nil, fsError(err)
 	}
@@ -467,12 +600,14 @@ func (r *Runtime) settleUndo(ctx context.Context, st *undoState) (left []apigen.
 	return left, nil
 }
 
-func (r *Runtime) settleRepo(ctx context.Context, repo undoRecordRepo, id string, jobs undoRepoJobs) (kept []string, err error) {
+// settleRepo 退回日志里第 i 个仓库的前 begun 处。
+func (r *Runtime) settleRepo(ctx context.Context, st *undoState, i, begun int) (kept []string, err error) {
+	repo, jobs := st.Job.Repos[i], &st.Job.Writes[i]
 	root, err := os.OpenRoot(repo.Top)
 	if err != nil {
 		return nil, fsError(err)
 	}
-	for _, t := range jobs.Temps {
+	for _, t := range slices.Concat(jobs.Temps, jobs.Back) {
 		if t != "" {
 			// 删不掉只是留下一个多余的文件（或者它所在的目录已经被换掉），不该挡着把主人的文件退回去
 			if err := root.Remove(t); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -481,34 +616,27 @@ func (r *Runtime) settleRepo(ctx context.Context, repo undoRecordRepo, id string
 		}
 	}
 	root.Close()
-	tree, reason := r.captureTree(ctx, repo.Top)
-	if reason != "" {
-		return nil, fmt.Errorf("could not read the working tree: %s", reason)
-	}
-	now, err := r.treeEntries(ctx, repo.Top, tree)
-	if err != nil {
-		return nil, err
-	}
 	var back []undoChange
-	for _, c := range jobs.Changes {
-		switch now[c.Path] {
-		case c.From:
-		case c.To:
-			back = append(back, undoChange{Path: c.Path, From: c.To, To: c.From})
-		default:
-			kept = append(kept, c.Path)
-		}
+	was := map[string]undoChange{}
+	for _, c := range jobs.Changes[:begun] {
+		was[c.Path] = c
+		back = append(back, undoChange{Path: c.Path, From: c.To, To: c.From})
 	}
+	// 只看磁盘上的内容是不是写成的样子，不重新拍树：写过的文件后来被忽略了，树里看不到
 	var prints map[string]fs.FileInfo
 	for { // 有的挡着别的：去掉之后重新核对剩下的
 		var bad map[string]apigen.TurnUndoItemReason
-		if bad, prints, err = r.undoBlocks(ctx, repo.Top, tree, back); err != nil {
+		if bad, prints, err = r.undoBlocks(ctx, repo.Top, repo.After, back); err != nil {
 			return nil, err
 		}
 		if len(bad) == 0 {
 			break
 		}
-		kept = append(kept, slices.Collect(maps.Keys(bad))...)
+		changed, err := r.unlike(ctx, repo, slices.Collect(maps.Keys(bad)), was)
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, changed...)
 		back = slices.DeleteFunc(back, func(c undoChange) bool { return bad[c.Path] != "" })
 	}
 	slices.Sort(kept)
@@ -524,11 +652,33 @@ func (r *Runtime) settleRepo(ctx context.Context, repo undoRecordRepo, id string
 		return nil, err
 	}
 	defer w.close()
-	w.name(id + "-back")
+	w.exact = true
+	w.name(st.Job.ID + "-back")
+	jobs.Back = w.temps
+	if err := r.writeUndoState(*st); err != nil {
+		return nil, err
+	}
 	if err := w.place(); err != nil {
 		return nil, err
 	}
 	return kept, w.commit()
+}
+
+// unlike 是 paths 里已经不是动手之前样子的：那些本来就回到原样的（上次退回到一半，或最后一处没来得及写）不算被改过。
+func (r *Runtime) unlike(ctx context.Context, repo undoRecordRepo, paths []string, was map[string]undoChange) ([]string, error) {
+	var out []string
+	var check []undoChange
+	for _, p := range paths {
+		if c := was[p]; c.From.none() {
+			if _, err := os.Lstat(filepath.Join(repo.Top, filepath.FromSlash(p))); err == nil {
+				out = append(out, p)
+			}
+		} else {
+			check = append(check, undoChange{Path: p, From: c.From, To: c.From})
+		}
+	}
+	bad, _, err := r.undoBlocks(ctx, repo.Top, repo.Before, check)
+	return append(out, slices.Collect(maps.Keys(bad))...), err
 }
 
 // finishTurnUndo 在 orbd 启动时、agent 之前调用：退回上次被杀时写到一半的，并记下来告诉主人。
@@ -546,23 +696,12 @@ func (r *Runtime) recoverUndo(ctx context.Context, st *undoState) error {
 	if job == nil {
 		return nil
 	}
-	left, err := r.settleUndo(ctx, st)
+	left, err := r.settleUndo(ctx, st, true)
 	if err != nil {
 		return err
 	}
-	if left == nil {
-		left = []apigen.TurnUndoSelection{}
-	}
-	st.Interrupted = &apigen.TurnUndoInterrupted{At: job.At, Turns: job.Turns, Restore: job.Restore != "", Left: left}
 	r.log.Info("put back files of an interrupted undo", "turns", job.Turns, "left", left)
-	return fsErrorOrNil(r.writeUndoState(*st))
-}
-
-func fsErrorOrNil(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fsError(err)
+	return nil
 }
 
 func undoSelection(mount string, paths []string) apigen.TurnUndoSelection {
