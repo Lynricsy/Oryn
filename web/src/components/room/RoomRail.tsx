@@ -319,6 +319,7 @@ function MembersFailed({
 
 function NowPane({
 	room,
+	compact,
 	msgs,
 	nameOf,
 	onTab,
@@ -373,7 +374,8 @@ function NowPane({
 					</ul>
 				</RailSection>
 			)}
-			{room.topic && (
+			{/* 电脑上页头已经写着话题；手机的侧栏盖住了页头 */}
+			{compact && room.topic && (
 				<RailSection label={t("rooms.topicLabel")} testId="room-rail-topic">
 					<p className="m-0 px-2 text-muted text-sm leading-relaxed [overflow-wrap:anywhere]">
 						{room.topic}

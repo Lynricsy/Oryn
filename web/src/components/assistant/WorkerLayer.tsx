@@ -94,6 +94,7 @@ import { Skeleton } from "../ui/QueryState";
 import { useOpenWorkItem } from "../workitems/item-link";
 import { useBotName } from "./bot-name";
 import {
+	isDecision,
 	isDesktopRequest,
 	useWorkerSubscription,
 	WorkerAsk,
@@ -436,7 +437,10 @@ function Elsewhere({ threadId }: { threadId: string }): ReactNode {
 	const resize = usePendingResizeCount(threadId) > 0;
 	const kind = useThread(threadId, (s) => {
 		if (!s.snapshotReceived) return null;
-		if (dockPendingUi(s).some(isDesktopRequest)) return "desktop";
+		const docked = dockPendingUi(s);
+		if (docked.some((r) => isDecision(r) && !isDesktopRequest(r)))
+			return "approve";
+		if (docked.some(isDesktopRequest)) return "desktop";
 		if (s.planProposal) return "plan";
 		if (s.pendingUi.length > 0) return "view";
 		return resize ? "resize" : null;

@@ -26,6 +26,7 @@ import type { ExtensionUiRequest } from "../../omp/types";
 import { OmpCommandError, realtime } from "../../realtime/socket";
 import { clearAskSends } from "../../state/ask-send";
 import { clearKeptDrafts } from "../../state/kept-drafts";
+import { notificationsStore } from "../../state/notifications";
 import {
 	dropThreadStore,
 	getThreadStore,
@@ -92,6 +93,25 @@ function seed(p: Partial<Thread>, view: Partial<ThreadViewState> = {}) {
 		.patchLocal({ thread: th, snapshotReceived: true, ...view });
 }
 
+/** 线程这次等待的通知：`quick` = 服务端给不给就地作答（高风险、看不全的审批不给）。 */
+function notify(...quick: boolean[]) {
+	notificationsStore.setState({
+		items: quick.map((q, i) => ({
+			id: `ntf_${i}`,
+			kind: "input",
+			threadId: ID,
+			title: "",
+			body: "",
+			url: `/t/${ID}`,
+			createdAt: Date.now(),
+			deliveries: [],
+			...(q
+				? { quickAnswer: { question: "?", options: [{ i: 0, label: "是" }] } }
+				: {}),
+		})),
+	});
+}
+
 function show(
 	ui = <WorkerLayer threadId={ID} back="对话" onBack={() => {}} />,
 ) {
@@ -140,6 +160,7 @@ describe("WorkerLayer", () => {
 	it("只订阅、不 focus；卸载时每个订阅都退掉", () => {
 		const focus = vi.spyOn(realtime, "focus");
 		seed({ state: "awaiting_input" }, { pendingUi: [select] });
+		notify(true);
 		const { unmount } = show();
 		const n = subscribe.mock.calls.length;
 		expect(n).toBeGreaterThan(0);
@@ -153,6 +174,7 @@ describe("WorkerLayer", () => {
 	it("等你时就地作答，送达后卡片收起", async () => {
 		const answer = vi.spyOn(realtime, "answerUi").mockResolvedValue(undefined);
 		seed({ state: "awaiting_input" }, { pendingUi: [select] });
+		notify(true);
 		show();
 		expect(screen.queryByTestId("worker-state")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "指数退避" }));
@@ -347,12 +369,45 @@ describe("WorkerAsk", () => {
 			store.patchLocal({ snapshotReceived: true, pendingUi: [desktop] }),
 		);
 		expect(screen.getByText("一行线程")).toBeInTheDocument();
-		act(() => store.patchLocal({ pendingUi: [desktop, select] }));
+		notify(true);
+		act(() => store.patchLocal({ pendingUi: [select] }));
 		expect(screen.queryByText("一行线程")).toBeNull();
 		expect(screen.getByTestId("worker-ask")).toHaveTextContent("卡头");
 		expect(
 			screen.getByRole("button", { name: "固定间隔" }),
 		).toBeInTheDocument();
+	});
+
+	it("批准类请求与收件箱同一个结论：不给就地答的、分不清是哪一个的、通知还没到的都要打开对话", () => {
+		notificationsStore.setState({ items: [] });
+		seed({ state: "awaiting_input" }, { pendingUi: [select] });
+		show(<WorkerAsk threadId={ID} fallback="一行线程" />);
+		const inline = () => screen.queryByTestId("worker-ask") !== null;
+		expect(inline()).toBe(false);
+		act(() => notify(false));
+		expect(inline()).toBe(false);
+		act(() => notify(true));
+		expect(inline()).toBe(true);
+		// 同时挂着两个，其中一个不给：不能拿另一个的结论放行
+		act(() => notify(true, false));
+		expect(inline()).toBe(false);
+		act(() => {
+			notify(true);
+			getThreadStore(ID)
+				.getState()
+				.patchLocal({ pendingUi: [select, { ...select, id: "ui-3" }] });
+		});
+		expect(inline()).toBe(false);
+	});
+
+	it("不能就地批的，线程层给打开对话的入口", () => {
+		notify(false);
+		seed({ state: "awaiting_input" }, { pendingUi: [select] });
+		show();
+		expect(screen.queryByRole("button", { name: "固定间隔" })).toBeNull();
+		expect(
+			within(screen.getByTestId("worker-elsewhere")).getByRole("link"),
+		).toHaveAttribute("href", expect.stringContaining(ID));
 	});
 
 	describe("数字键与回车", () => {

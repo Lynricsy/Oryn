@@ -7,9 +7,11 @@
 import { type ReactNode, useEffect } from "react";
 import { parseDesktopAsk } from "../../lib/desktop-ask";
 import { parseGateCard } from "../../lib/gate-card";
+import { answerableOutside } from "../../lib/inbox";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { TAIL_ENTRIES, useThread } from "../../state/stores";
+import { useNotifications } from "../../state/notifications";
+import { TAIL_ENTRIES, useIndex, useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
 import { UiRequestCard } from "../thread/UiRequestCard";
 
@@ -32,6 +34,11 @@ export function isDesktopRequest(req: ExtensionUiRequest): boolean {
 	);
 }
 
+/** 选一项或确认就生效的请求：工具审批都是这两种。能不能就地答与收件箱同一个结论，提问与表单不受限。 */
+export function isDecision(req: ExtensionUiRequest): boolean {
+	return req.method === "select" || req.method === "confirm";
+}
+
 export function WorkerAsk({
 	threadId,
 	head,
@@ -40,14 +47,20 @@ export function WorkerAsk({
 	threadId: string;
 	/** 卡片顶上一行 */
 	head?: ReactNode;
-	/** 还在读，或没有能就地作答的请求 */
+	/** 还在读，或没有能就地作答的请求（高风险、看不全的审批要打开对话） */
 	fallback?: ReactNode;
 }): ReactNode {
 	useWorkerSubscription(threadId);
 	const ready = useThread(threadId, (s) => s.snapshotReceived);
 	const pending = useThread(threadId, dockPendingUi);
+	const thread = useIndex((s) => s.threads[threadId]);
+	const outside = useNotifications(
+		(s) =>
+			thread !== undefined &&
+			answerableOutside(s.items, thread, pending.length),
+	);
 	const req = ready ? pending.find((r) => !isDesktopRequest(r)) : undefined;
-	if (!req) return fallback;
+	if (!req || (isDecision(req) && !outside)) return fallback;
 	return (
 		<div
 			data-testid="worker-ask"

@@ -436,8 +436,14 @@ it("动态：最近的在前，点一条左边滚到那里", async () => {
 	expect(scrollTo).toHaveBeenCalledTimes(1);
 });
 
-it("话题在「现在」页写全；没有话题时不出现", async () => {
+it("话题：电脑上页头已经有，侧栏不重复；手机的侧栏盖住页头，在「现在」页写全", async () => {
+	const wide = await mount(M46_IDS.launch);
+	expect(screen.getByTestId("room-rail-members")).toBeInTheDocument();
+	expect(screen.queryByTestId("room-rail-topic")).toBeNull();
+	wide.unmount();
+	window.innerWidth = 390;
 	const { unmount } = await mount(M46_IDS.launch);
+	fireEvent.click(screen.getByTestId("rail-toggle"));
 	expect(await screen.findByTestId("room-rail-topic")).toHaveTextContent(
 		"发布说明、评测数据与 Release 的分工",
 	);

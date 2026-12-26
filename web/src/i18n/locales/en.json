@@ -505,7 +505,8 @@
 				"desktop": "Needs you to do something on its desktop",
 				"plan": "The plan is ready for your approval",
 				"view": "A card is waiting for your input",
-				"resize": "Wants to change its machine size"
+				"resize": "Wants to change its machine size",
+				"approve": "A step needs your approval in the thread"
 			}
 		},
 		"memory": {
