@@ -9141,9 +9141,7 @@
 			"now": "马上",
 			"min": "{{n}} 分钟后",
 			"hour": "{{h}} 小时后",
-			"hourMin": "{{h}} 小时 {{m}} 分后",
-			"day_other": "{{count}} 天后",
-			"day_one": "{{count}} 天后"
+			"hourMin": "{{h}} 小时 {{m}} 分后"
 		},
 		"day": {
 			"today": "今天",

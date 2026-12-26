@@ -9142,9 +9142,7 @@
 			"now": "now",
 			"min": "in {{n}} min",
 			"hour": "in {{h}} h",
-			"hourMin": "in {{h}} h {{m}} min",
-			"day_one": "in {{count}} day",
-			"day_other": "in {{count}} days"
+			"hourMin": "in {{h}} h {{m}} min"
 		},
 		"day": {
 			"today": "Today",
