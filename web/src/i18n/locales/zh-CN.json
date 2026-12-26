@@ -10948,6 +10948,29 @@
 			"empty": "没有订阅账号",
 			"emptyHint": "用 Claude Code、Codex、Stencil 或 Antigravity 的订阅登录后，这里显示额度。",
 			"signIn": "去登录"
+		},
+		"out": {
+			"perShipped": "每交付花费",
+			"perShippedHint": "按交付的线程从头到尾的估算花费算，含子 agent。",
+			"costTitle": "花费怎么算",
+			"created": "新建 {{n}}",
+			"rate": "交付率 {{v}}",
+			"commitsPer": "每个交付 {{v}} 次",
+			"costSum": "共 {{v}}",
+			"each": "每个",
+			"shipped": "交付",
+			"none": "这段时间没有交付或归档",
+			"recent": "最近交付",
+			"recentNone": "这段时间没有交付",
+			"untitled": "没有标题",
+			"last14": "近 14 天",
+			"both": "交付与归档"
+		},
+		"shippedDays": {
+			"title": "活动",
+			"days": "有交付的天数",
+			"average": "有交付时日均",
+			"none": "没有交付"
 		}
 	},
 	"accel": {

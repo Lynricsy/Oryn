@@ -17,6 +17,8 @@ import { useIndex } from "../../state/stores";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
+	axisMetric,
+	formatMetric,
 	type GroupDim,
 	groupName,
 	metricOf,
@@ -334,11 +336,15 @@ export function UsageTab({
 							<>
 								<div className="flex min-w-0 @4xl:col-span-2 *:flex-1">
 									<MainChart
-										total={total}
+										points={points}
+										title={t(`stats.perBucket.${w.grain}`, {
+											metric: t(`stats.metricTitle.${metric}`),
+										})}
 										values={values}
 										series={series}
 										names={names}
-										metric={metric}
+										format={(v) => formatMetric(metric, v)}
+										formatAxis={(v) => axisMetric(metric, v)}
 										grain={w.grain}
 										to={w.to}
 										now={now}
@@ -453,8 +459,12 @@ export function UsageTab({
 						{yearQ.data ? (
 							<Activity
 								className="@4xl:col-span-2"
-								data={yearQ.data}
-								metric={metric}
+								data={yearQ.data.groups.map((g) => ({
+									start: g.start ?? 0,
+									value: metricOf(metric, g),
+									active: g.requests > 0,
+								}))}
+								format={(v) => formatMetric(metric, v)}
 								firstDay={
 									daysWindow(
 										1,

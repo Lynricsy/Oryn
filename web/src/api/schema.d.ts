@@ -20343,6 +20343,19 @@ export interface components {
             tz: string;
             total: components["schemas"]["OutputStat"];
             groups: components["schemas"]["OutputStat"][];
+            /** @description 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出 */
+            recent?: components["schemas"]["ShippedThread"][];
+        };
+        ShippedThread: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+            projectId?: string;
+            shippedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 这条线程全生命周期的估算花费
+             */
+            costUsd: number;
         };
         /** @description 历史回填进度（线程数）；完成后不出现 */
         StatsBackfill: {

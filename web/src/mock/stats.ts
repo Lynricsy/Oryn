@@ -1062,29 +1062,47 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 			key: b.key,
 			start: b.start,
 		}));
-	else if (groupBy === "project") {
-		const ps = deps.projects().filter((p) => !p.archivedAt);
-		const shares = ps.map((_, i) => 1 / (i + 2));
-		const sum = shares.reduce((a, x) => a + x, 0) + 0.2;
-		groups = [
-			...ps.map((p, i) => ({
-				...range(s.from, s.to, (shares[i] ?? 0) / sum),
-				key: p.id,
-				label: p.name,
-			})),
-			{ ...range(s.from, s.to, 0.2 / sum), key: "" },
-		];
-	} else {
-		const sp = deps.spaces().filter((x) => !x.archivedAt);
-		groups = [
-			...sp.map((x, i) => ({
-				...range(s.from, s.to, 0.3 / (i + 1)),
-				key: x.id,
-				label: x.name,
-			})),
-			{ ...range(s.from, s.to, 0.5), key: "" },
-		];
+	else {
+		const own: { id: string; name: string }[] =
+			groupBy === "project"
+				? deps.projects().filter((p) => !p.archivedAt)
+				: deps.spaces().filter((x) => !x.archivedAt);
+		const weights = [...own.map((_, i) => 1 / (i + 2)), 0.2];
+		const whole = weights.reduce((a, x) => a + x, 0);
+		let before = 0;
+		// 按累计比例取整，各组加起来正好是合计
+		groups = weights.map((x, i) => {
+			const [a, b] = [before / whole, (before + x) / whole];
+			before += x;
+			const part = (n: number) => Math.round(n * b) - Math.round(n * a);
+			return {
+				key: own[i]?.id ?? "",
+				label: own[i]?.name,
+				threadsCreated: part(total.threadsCreated),
+				threadsShipped: part(total.threadsShipped),
+				threadsArchived: part(total.threadsArchived),
+				shippedCostUsd: total.shippedCostUsd * (b - a),
+				commits: part(total.commits),
+				turns: part(total.turns),
+			};
+		});
 	}
+	const recentShipped = () => {
+		const work = deps
+			.threads()
+			.filter(
+				(t) =>
+					(!s.project || t.projectId === s.project) &&
+					(!s.space || t.spaceId === s.space),
+			);
+		return work.slice(0, Math.min(5, total.threadsShipped)).map((t, i) => ({
+			id: t.id,
+			title: t.title,
+			projectId: t.projectId,
+			shippedAt: Math.max(s.from, Math.min(s.to, NOW) - (i * 0.7 + 0.1) * DAY),
+			costUsd: [18.4, 3.2, 44.1, 0.9, 7.7, 1.3, 12.6, 5.5][i] ?? 1,
+		}));
+	};
 	return {
 		groupBy,
 		from: s.from,
@@ -1092,6 +1110,7 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 		tz: q.get("tz") ?? "UTC",
 		total,
 		groups,
+		recent: GRAINS.includes(groupBy) ? recentShipped() : undefined,
 	};
 }
 

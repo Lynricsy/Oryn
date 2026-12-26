@@ -10948,6 +10948,29 @@
 			"empty": "No subscriptions",
 			"emptyHint": "Sign in with a Claude Code, Codex, Stencil or Antigravity subscription to see its quota here.",
 			"signIn": "Sign in"
+		},
+		"out": {
+			"perShipped": "Cost per shipped",
+			"perShippedHint": "Estimated cost of each shipped thread from start to finish, subagents included.",
+			"costTitle": "How cost is counted",
+			"created": "{{n}} created",
+			"rate": "{{v}} shipped",
+			"commitsPer": "{{v}} per shipped",
+			"costSum": "{{v}} total",
+			"each": "Each",
+			"shipped": "Shipped",
+			"none": "Nothing shipped or archived in this period",
+			"recent": "Recently shipped",
+			"recentNone": "Nothing shipped in this period",
+			"untitled": "Untitled",
+			"last14": "Last 14 days",
+			"both": "shipped and archived"
+		},
+		"shippedDays": {
+			"title": "Activity",
+			"days": "Days with shipping",
+			"average": "Avg. on those days",
+			"none": "Nothing shipped"
 		}
 	},
 	"accel": {

@@ -239,12 +239,26 @@ export type OutputQuery = Pick<
 	groupBy: Schemas["OutputGroupBy"];
 };
 
-export function useOutputStats(q: OutputQuery, enabled = true) {
+export function useOutputStats(
+	q: OutputQuery,
+	{
+		enabled = true,
+		keep,
+		slidingTo,
+	}: {
+		enabled?: boolean;
+		/** 换范围、换筛选时先留着上一次的结果 */
+		keep?: boolean;
+		/** 终点随时钟走（今天只比到昨天同一时刻）：不进查询键，到点重取时用当时的 */
+		slidingTo?: boolean;
+	} = {},
+) {
 	return useQuery({
-		queryKey: statsKeys.output(q),
+		queryKey: statsKeys.output(slidingTo ? { ...q, to: "sliding" } : q),
 		enabled,
 		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
+		placeholderData: keep ? keepPreviousData : undefined,
 		queryFn: async () =>
 			json(
 				await unwrap(api.GET("/api/v1/stats/output", { params: { query: q } })),

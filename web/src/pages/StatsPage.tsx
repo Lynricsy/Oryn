@@ -218,7 +218,12 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 								)}
 								{tab === "orbs" && <OrbsTab params={params} window={w} />}
 								{tab === "output" && (
-									<OutputTab params={params} window={w} onChange={onChange} />
+									<OutputTab
+										params={params}
+										window={w}
+										onDrill={onDrill}
+										earliestTs={meta.data?.earliestTs}
+									/>
 								)}
 							</>
 						)}

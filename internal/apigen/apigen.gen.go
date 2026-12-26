@@ -19728,6 +19728,9 @@ type OutputStats struct {
 	GroupBy OutputGroupBy `json:"groupBy"`
 	Groups  []OutputStat  `json:"groups"`
 
+	// Recent 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出
+	Recent []ShippedThread `json:"recent,omitempty"`
+
 	// To UTC 毫秒时间戳
 	To    TimestampMs `json:"to"`
 	Total OutputStat  `json:"total"`
@@ -23443,6 +23446,22 @@ type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 type ShareSlug = string
+
+// ShippedThread defines model for ShippedThread.
+type ShippedThread struct {
+	// CostUsd 这条线程全生命周期的估算花费
+	CostUsd float64 `json:"costUsd"`
+
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID        ThreadID `json:"id"`
+	ProjectID *string  `json:"projectId,omitempty"`
+
+	// ShippedAt UTC 毫秒时间戳
+	ShippedAt TimestampMs `json:"shippedAt"`
+	Title     string      `json:"title"`
+}
 
 // SlashCommandInfo defines model for SlashCommandInfo.
 type SlashCommandInfo struct {

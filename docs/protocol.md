@@ -1666,7 +1666,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `OrbSetupStats{runs, failures, slowRuns, resumeRuns, resumeFailures, p50Ms?, p95Ms?, maxMs?}`：口径为 `phase = setup` 且 `setup_ran = 1` 的记录（`resume*` 为 `phase = resume`），`slowRuns` = `duration_ms ≥ 120000`，分位数取最近邻法。
 - `OrbStats{groupBy, from, to, tz, total, groups, setup}`（取代 M2 的 `OrbTypeStat` / `types`）。
 - `OrbTimelineSegment{from, to, state: OrbState, reason?}`；`OrbTimeline{orbId, from, to, segments, truncated}`：相邻同状态合并；`failed` 段的 `reason` 取事件 `detail.reason`（没有则 `detail.error`）；末段截到「现在」；超过 2000 段置 `truncated`。
-- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups}`。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
+- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups, recent?}`，`recent` 是这段时间里最近交付的至多 5 条线程（`ShippedThread{id, title, projectId?, shippedAt, costUsd}`，新的在前，只在按时间粒度时给出）。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
 - `StatsMeta{now, factsVersion, earliestTs?, backfill?: StatsBackfill{done, total}（线程数）, retention: StatsRetention{samplesMs, eventsMs, usageMs}（0 = 永久）}`。
 - `Budget{dailyUsd?, monthlyUsd?（≥0.01）, warnPct（0–99，0 = 不预警）, timezone（IANA）, enabled}`；`BudgetLevel`：`none | warn | over`；`BudgetPeriod{key, from, to, spentUsd, limitUsd?, level}`；`BudgetStatus{budget, day, month}`。
 

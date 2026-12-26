@@ -155,10 +155,10 @@ describe("StatsPage 读取失败", () => {
 		expect(
 			queries("stats/output").filter((q) => q.groupBy === "project"),
 		).toHaveLength(0);
-		expect(screen.queryByTestId("kpi-created")).toBeNull();
+		expect(screen.queryByTestId("kpi-shipped")).toBeNull();
 		override = () => undefined;
 		fireEvent.click(screen.getByRole("button", { name: "重试" }));
-		expect(await screen.findByTestId("kpi-created")).toBeInTheDocument();
+		expect(await screen.findByTestId("kpi-shipped")).toBeInTheDocument();
 	});
 });
 
@@ -667,23 +667,80 @@ describe("StatsPage Orb 与产出", () => {
 		expect(plain).not.toHaveTextContent("预热");
 	});
 
-	it("产出标签：按粒度 / 项目 / 空间三次请求，指标含已交付", async () => {
-		mount("/stats/output?range=90d&space=none");
-		expect(await screen.findByTestId("kpi-shipped")).toBeInTheDocument();
-		const w = statsWindow({ range: "90d" }, Date.now());
-		const base = {
-			from: String(w.from),
-			to: String(w.to),
-			tz: w.tz,
-			space: "none",
-		};
-		const got = queries("stats/output");
-		for (const g of ["day", "project", "space"])
-			expect(got).toContainEqual({ ...base, groupBy: g });
-		// 已选的「无空间」筛选显示为胶囊
-		expect(document.querySelector("[data-filter=space]")).toHaveTextContent(
-			"（无空间）",
+	it("产出：数字、明细、图例是同一笔账；点一个项目只看它，明细换成按空间；最近交付通到线程", async () => {
+		mount("/stats/output");
+		const box = await screen.findByTestId("output-breakdown");
+		const legend = await screen.findByTestId("stats-legend");
+		const shipped = /已交付.*?(\d+)/.exec(legend.textContent ?? "")?.[1];
+		expect(Number(shipped)).toBeGreaterThan(0);
+		expect(screen.getByTestId("kpi-shipped")).toHaveTextContent(
+			new RegExp(`已交付.*${shipped}`),
 		);
+		const recent = await screen.findByTestId("output-recent");
+		expect(within(recent).getAllByRole("link")[0]).toHaveAttribute(
+			"href",
+			expect.stringMatching(/^\/t\/T-/),
+		);
+		const project = projects[0];
+		const row = box.querySelector(`[data-group="${project?.id}"]`);
+		fireEvent.click(row as HTMLElement);
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent(
+				`project=${project?.id}`,
+			),
+		);
+		await waitFor(() =>
+			expect(
+				queries("stats/output").some(
+					(q) => q.groupBy === "space" && q.project === project?.id,
+				),
+			).toBe(true),
+		);
+	});
+
+	it("产出：比的前一段同样长，今天只比到同一时刻", async () => {
+		mount("/stats/output?range=today");
+		await waitFor(() =>
+			expect(screen.getByTestId("kpi-shipped")).toHaveTextContent(
+				"比昨天同一时刻",
+			),
+		);
+		const w = statsWindow({ range: "today" }, Date.now());
+		const prev = queries("stats/output").find(
+			(q) => Number(q.from) === w.from - 86_400_000 && q.groupBy === "day",
+		);
+		expect(Number(prev?.to)).toBeGreaterThan(Date.now() - 86_520_000);
+		expect(Number(prev?.to)).toBeLessThanOrEqual(Date.now() - 86_400_000);
+	});
+
+	it("产出：什么都没有时只说一句，不摆空图", async () => {
+		override = (url) => {
+			if (!url.pathname.endsWith("/stats/output")) return undefined;
+			const zero = {
+				key: "total",
+				threadsCreated: 0,
+				threadsShipped: 0,
+				threadsArchived: 0,
+				shippedCostUsd: 0,
+				commits: 0,
+				turns: 0,
+			};
+			return Response.json({
+				groupBy: url.searchParams.get("groupBy"),
+				from: 0,
+				to: 1,
+				tz: "UTC",
+				total: zero,
+				groups: [],
+				recent: [],
+			});
+		};
+		mount("/stats/output");
+		expect(await screen.findByTestId("stats-empty")).toHaveTextContent(
+			"这段时间没有交付或归档",
+		);
+		expect(screen.queryByTestId("output-breakdown")).toBeNull();
+		expect(screen.getByTestId("kpi-costPerShipped")).toHaveTextContent("–");
 	});
 
 	it("未知标签回到用量", async () => {

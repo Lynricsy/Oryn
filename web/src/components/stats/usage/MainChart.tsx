@@ -2,7 +2,6 @@
 
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { UsageStats } from "../../../api/stats-queries";
 import { BarChart, type Bucket } from "../../charts/BarChart";
 import {
 	type ChartSeries,
@@ -11,10 +10,10 @@ import {
 } from "../../charts/StackedBars";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { Button, IconButton } from "../../ui/primitives";
-import { axisMetric, dayText, formatMetric, rangeText } from "../format";
+import { dayText, rangeText } from "../format";
 import { StatsCard, Swatch } from "../StatsCard";
 import { useStatsSize } from "../size";
-import type { Grain, MetricKey } from "../statsParams";
+import type { Grain } from "../statsParams";
 import type { Named } from "./series";
 
 /** 桶的标签：日 `12/17`、今天写「今天」；周写首尾；小时写钟点。 */
@@ -67,11 +66,14 @@ export function bucketsOf(
 }
 
 export function MainChart({
-	total,
+	points,
+	title,
+	sub,
 	values,
 	series,
 	names,
-	metric,
+	format: fmt,
+	formatAxis,
 	grain,
 	to,
 	now,
@@ -89,12 +91,16 @@ export function MainChart({
 	animationKey,
 	dimmed,
 }: {
-	/** `groupBy=total` 的逐桶合计 */
-	total: UsageStats;
+	points: readonly { key: string; start: number }[];
+	title: string;
+	/** 与所选范围不同时写明是哪一段 */
+	sub?: string;
 	values: number[][];
 	series: ChartSeries[];
-	names: Map<string, Named>;
-	metric: MetricKey;
+	/** 图例的全名；缺省用 `series` 的标签 */
+	names?: Map<string, Named>;
+	format: (v: number) => string;
+	formatAxis: (v: number) => string;
 	grain: Grain;
 	to: number;
 	now: number;
@@ -105,14 +111,14 @@ export function MainChart({
 	compareLabel?: string;
 	/** 柱上短横线代表哪一段 */
 	markLabel?: string;
-	compared: boolean;
-	onCompare: (on: boolean) => void;
+	compared?: boolean;
+	onCompare?: (on: boolean) => void;
 	marks?: (number | undefined)[];
 	/** 某一桶里占大头的线程标题 */
-	peakThread: (i: number) => string | undefined;
+	peakThread?: (i: number) => string | undefined;
 	/** 与圆环、明细表联动的那一项 */
-	hot: string | null;
-	onHot: (key: string | null) => void;
+	hot?: string | null;
+	onHot?: (key: string | null) => void;
 	/** 打开某一桶（换成那段时间） */
 	onOpen?: (i: number) => void;
 	animationKey: string;
@@ -125,10 +131,6 @@ export function MainChart({
 	const [only, setOnly] = useState<string | null>(null);
 	const [table, setTable] = useState(false);
 	useOutsideDismiss(card, sel, () => setSel(null));
-	const points = (total.series ?? []).map((p) => ({
-		key: p.key,
-		start: p.start,
-	}));
 	const buckets = bucketsOf(
 		points,
 		to,
@@ -137,7 +139,6 @@ export function MainChart({
 		i18n.language,
 		t("stats.main.today"),
 	);
-	const fmt = (v: number) => formatMetric(metric, v);
 	const alone = series.some((s) => s.key === only) ? only : null;
 	const shown =
 		alone !== null
@@ -169,18 +170,15 @@ export function MainChart({
 						: undefined,
 				]
 					.filter((x) => x !== undefined)
-					.map((x) => ({ i: x.i, text: peakThread(x.i) }));
+					.map((x) => ({ i: x.i, text: peakThread?.(x.i) }));
 	const cur = sel && sel.i < elapsed ? sel.i : null;
-	const title = t(`stats.perBucket.${grain}`, {
-		metric: t(`stats.metricTitle.${metric}`),
-	});
 	const start = points[elapsed - 1]?.start;
 	const span = (points[elapsed]?.start ?? to) - (start ?? to);
 	const nowAt =
 		grain === "hour" && start !== undefined && now < to && span > 0
 			? elapsed - 1 + (now - start) / span
 			: undefined;
-	const text = (key: string) => names.get(key);
+	const text = (key: string) => names?.get(key);
 	/** 图例数值的位数不随选中变化，免得图例换行、图跟着跳 */
 	const digits = Math.max(
 		0,
@@ -197,7 +195,9 @@ export function MainChart({
 			testId="stats-main"
 			title={cur === null ? title : (buckets[cur]?.long ?? title)}
 			sub={
-				cur !== null && (
+				cur === null ? (
+					sub
+				) : (
 					<b className="font-semibold text-fg tabular-nums">
 						{fmt(sums[cur] ?? 0)}
 					</b>
@@ -218,7 +218,7 @@ export function MainChart({
 								size="sm"
 								variant="ghost"
 								aria-pressed={compared}
-								onClick={() => onCompare(!compared)}
+								onClick={() => onCompare?.(!compared)}
 								className={compared ? "bg-accent-soft text-accent" : ""}
 							>
 								{t("stats.main.compare", { name: markLabel })}
@@ -257,9 +257,9 @@ export function MainChart({
 								title={n?.title}
 								onClick={() => setOnly(alone === s.key ? null : s.key)}
 								onPointerEnter={(e) =>
-									e.pointerType === "mouse" && onHot(s.key)
+									e.pointerType === "mouse" && onHot?.(s.key)
 								}
-								onPointerLeave={() => onHot(null)}
+								onPointerLeave={() => onHot?.(null)}
 								className={`-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-opacity hover:bg-hover ${alone !== null && alone !== s.key ? "opacity-45" : ""} ${cur !== null && v === 0 ? "opacity-45" : ""}`}
 							>
 								<Swatch color={s.color} />
@@ -329,7 +329,7 @@ export function MainChart({
 						series={series}
 						values={shown}
 						format={fmt}
-						formatAxis={(v) => axisMetric(metric, v)}
+						formatAxis={formatAxis}
 						minHeight={compact ? 218 : 260}
 						elapsed={elapsed}
 						average={average}
