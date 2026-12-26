@@ -1536,19 +1536,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.noteSendTakenLocked(t, line)
 		s.noteTakenLocked(ctx, t, line)
 	case "session_settled":
-		t.settled = true
-		if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
-			s.dropSentLocked(ctx, t)
-		}
-		resetSegmentLocked(t)
-		restSourceLocked(t)
-		resetTurnTagLocked(t, true)
-		t.crashResumed = false
-		if t.refresh {
-			s.stopForRefreshLocked(t)
-		}
-		s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
-		notifySessionSettled(s.observer(), t.id)
+		s.settledLocked(ctx, t)
 	case "host_tool_call":
 		if t.kind != KindWork {
 			s.hostToolCallLocked(t, line)
@@ -1587,6 +1575,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		finishInputLocked(t, line)
 		if notStarted {
 			s.notStartedLocked(t, env)
+		} else if t.voidedLocked(line) {
+			dropInputLocked(t, env.ID)
+			s.settledLocked(ctx, t)
 		}
 	}
 	s.out().Frame(t.id, frame)
@@ -1621,6 +1612,27 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 }
 
+// settledLocked 在 Core 报告会话静止时结束这段活动。调用方持有 t.mu。
+func (s *Service) settledLocked(ctx context.Context, t *thread) {
+	if t.live.working && !t.unsynced && !t.openingLocked() {
+		t.live.working = false // 没开始就被中止的一轮没有 agent_end
+		s.abandonTurnLocked(t)
+	}
+	t.settled = true
+	if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
+		s.dropSentLocked(ctx, t)
+	}
+	resetSegmentLocked(t)
+	restSourceLocked(t)
+	resetTurnTagLocked(t, true)
+	t.crashResumed = false
+	if t.refresh {
+		s.stopForRefreshLocked(t)
+	}
+	s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
+	notifySessionSettled(s.observer(), t.id)
+}
+
 // adoptTitleIcon 在 omp 自动标题带卡片图标（`<图标> <代码>: <标题>`）时，把该图标写入线程所属的、尚无图标的项目与
 // Space（各只填一次，不覆盖手选）。两者都没有实时推送：前端在列表下次刷新时看到。
 func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
@@ -1642,6 +1654,23 @@ func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 			slog.Warn("threads: 写入 Space 图标失败", "thread", threadID, "space", *row.SpaceID, "err", err)
 		}
 	}
+}
+
+// voidedLocked 报告 prompt_result 说的是不是一条被中止、之后会话已经静止的 prompt，而线程还算在忙。还在准备（转码图片、压缩上下文）时
+// 就被中止的，Core 没有 agent_start，也就没有 agent_end 与 session_settled，要靠它收尾。调用方持有 t.mu。
+func (t *thread) voidedLocked(line []byte) bool {
+	var f promptResultFrame
+	return t.live.working && !t.unsynced && json.Unmarshal(line, &f) == nil && f.Status == TurnAborted && f.SessionSettled && !t.openingLocked()
+}
+
+// openingLocked 报告有没有写给 agent、还没应答的命令会开启回合：Core 在收到它之前报的静止不算数。调用方持有 t.mu。
+func (t *thread) openingLocked() bool {
+	for _, p := range t.pending {
+		if p.sent && (p.cmdType == "prompt" || p.cmdType == "abort_and_prompt" || p.cmdType == "resume") {
+			return true
+		}
+	}
+	return false
 }
 
 // notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
