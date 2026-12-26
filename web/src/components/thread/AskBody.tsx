@@ -121,12 +121,15 @@ export function QuestionBlock({
 	value,
 	onChange,
 	titled = false,
+	lead,
 }: {
 	q: AskQuestion;
 	value: QuestionAnswer;
 	onChange: (v: QuestionAnswer) => void;
 	/** 题干可接收焦点（换题后焦点落在这里） */
 	titled?: boolean;
+	/** 题干与选项之间的补充 */
+	lead?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	// 题目 id 只在一次提问内唯一：同页两张卡的单选若同名，浏览器会当成一组互相取消
@@ -143,6 +146,7 @@ export function QuestionBlock({
 			>
 				{q.question}
 			</legend>
+			{lead}
 			{q.options.map((opt, i) => {
 				const checked = value.selected.includes(opt.label);
 				const Control = q.multi ? Checkbox : Radio;
@@ -243,10 +247,13 @@ export function AskBody({
 	threadId,
 	req,
 	answer,
+	lead,
 }: {
 	threadId: string;
 	req: AskRequest;
 	answer: (response: ExtensionUiResponse) => void;
+	/** 题干与选项之间的补充 */
+	lead?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const q = (req.questions as AskQuestion[])[0];
@@ -305,7 +312,7 @@ export function AskBody({
 		>
 			{q && (
 				<CardScroll inset>
-					<QuestionBlock q={q} value={value} onChange={write} />
+					<QuestionBlock q={q} value={value} onChange={write} lead={lead} />
 				</CardScroll>
 			)}
 			<div className="flex shrink-0 items-center gap-2">

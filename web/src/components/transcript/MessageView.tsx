@@ -107,6 +107,7 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { ReviewNow } from "../review/ReviewNow";
 import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
 import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
@@ -1945,6 +1946,9 @@ function TurnMeta({
 						threadId={ctx.threadId}
 						userEntryId={latest.userEntryId}
 					/>
+				)}
+				{latest && !ctx.readOnly && (
+					<ReviewNow threadId={ctx.threadId} className={LATEST_ACTION} />
 				)}
 				{canRegenerate && (
 					<button

@@ -81,6 +81,7 @@ import {
 	threadOrbNow,
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
+import { reviewActive } from "../../lib/review";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
 import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import {
@@ -164,6 +165,7 @@ import {
 import { settleWithheld } from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
+import { ThreadCheckerPill } from "../review/thread-pick";
 import { NoModelBar } from "../SetupNeeds";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
 import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
@@ -300,6 +302,8 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	// 换人查进行中，输入框上方那一行让给它
+	const reviewing = useThread(threadId, (s) => reviewActive(s.thread?.review));
 	/** agent 正在提问：直接打字就是回答（插话会结束提问，见 docs/protocol.md） */
 	const asking = useThread(threadId, (s) =>
 		s.pendingUi.some((r) => r.method === "form"),
@@ -518,7 +522,7 @@ export const Composer = memo(function Composer({
 					],
 				})
 			: [];
-	const stripHidden = mainline ? folded : line;
+	const stripHidden = reviewing || (mainline ? folded : line);
 	const shown = shownSet(ghost?.choice ?? null, stripHidden ? [] : strip);
 	const shownRef = useRef(shown);
 	shownRef.current = shown;
@@ -2185,6 +2189,7 @@ export const Composer = memo(function Composer({
 					<span className="contents max-sm:[&>button]:max-w-32">
 						<ModelChip threadId={threadId} />
 					</span>
+					{!coordinator && <ThreadCheckerPill threadId={threadId} />}
 				</ComposerToolRow>
 			)}
 			{error !== null && error !== undefined && (
