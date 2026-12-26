@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "name": "青瓷茶壶",
+  "about": "一把圆肚子的青瓷茶壶：左边弯壶嘴，右边圆壶把上挂一条赭红穗子，头顶小圆盖，额前一圈流釉，壶底一圈莲瓣，茶汤色的眼睛。",
+  "colors": {
+    "c0": "#d3e8de",
+    "c1": "#aed0c3",
+    "c2": "#8bb5a6",
+    "c3": "#6b9788",
+    "arm": "#9ac3b4",
+    "hi": "#eef8f3",
+    "in": "#4c7467",
+    "k1": "#cf7f62",
+    "k2": "#a95f49",
+    "gold": "#ecc98a",
+    "st": ["#a9c3cc", "#8fa9b3"]
+  },
+  "parts": [
+    {"id": "spout", "on": "head", "svg": "<path d=\"M112 112C90 114 80 100 76 84C73 72 66 64 54 59L31 73C42 80 45 92 48 108C54 142 76 166 112 174Z\" fill=\"$c2\"/><path d=\"M58 78C65 86 66 98 71 109C76 120 84 126 93 128\" stroke=\"$c1\" stroke-width=\"6\" fill=\"none\" stroke-linecap=\"round\"/><ellipse cx=\"0\" cy=\"0\" rx=\"15\" ry=\"5.6\" transform=\"translate(42.5 65.5) rotate(-31)\" fill=\"$c0\"/><ellipse cx=\"0\" cy=\"0\" rx=\"9.6\" ry=\"2.8\" transform=\"translate(42.5 65.5) rotate(-31)\" fill=\"$in\"/>"},
+    {"id": "handle", "on": "head", "svg": "<path d=\"M238 92C262 68 304 78 304 114C304 146 276 164 240 164\" stroke=\"$c2\" stroke-width=\"16\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M262 82C282 78 300 90 301 110\" stroke=\"$c1\" stroke-width=\"5\" fill=\"none\" stroke-linecap=\"round\"/>"},
+    {"id": "tassel", "on": "head", "pivot": [303, 122], "idle": "sway", "svg": "<path d=\"M303 124V136\" stroke=\"$k2\" stroke-width=\"3\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M298 144C295 154 294 164 294 173C300 176 306 176 312 173C312 164 311 154 308 144Z\" fill=\"$k1\"/><path d=\"M300 154L299 169M306 154L307 169\" stroke=\"$k2\" stroke-width=\"1.8\" fill=\"none\" stroke-linecap=\"round\"/><circle cx=\"303\" cy=\"140\" r=\"6.4\" fill=\"$gold\"/><path d=\"M294 117C300 121 307 121 313 117V124C307 128 300 128 294 124Z\" fill=\"$k1\"/>"},
+    {"id": "pot", "on": "head", "svg": "<path d=\"M122 194H218L222 206H118Z\" fill=\"$c3\"/><path d=\"M128 60C102 70 84 96 84 128C84 164 102 188 124 199H216C238 188 256 164 256 128C256 96 238 70 212 60Z\" fill=\"$c1\"/><path d=\"M84 128C92 168 130 180 170 180C210 180 248 168 256 128C256 164 238 188 216 199H124C102 188 84 164 84 128Z\" fill=\"$c2\"/><path d=\"M170 199C154 193 155 178 170 169C185 178 186 193 170 199Z\" fill=\"$c1\"/><path d=\"M148 199C131 195 128 180 141 169C157 176 161 190 148 199Z\" fill=\"$c1\"/><path d=\"M192 199C209 195 212 180 199 169C183 176 179 190 192 199Z\" fill=\"$c1\"/><path d=\"M127 199C111 194 104 180 112 167C128 172 136 187 127 199Z\" fill=\"$c1\"/><path d=\"M213 199C229 194 236 180 228 167C212 172 204 187 213 199Z\" fill=\"$c1\"/><path d=\"M128 60C116 65 106 73 99 83C102 90 110 91 115 84C119 78 126 79 128 85C131 95 143 95 146 85C148 78 156 78 158 84C161 92 173 93 177 84C180 77 188 78 190 84C194 93 206 92 209 84C212 78 219 78 224 83C230 89 237 88 241 83C234 73 224 65 212 60Z\" fill=\"$c0\"/><path d=\"M95 104C92 112 91 119 91.5 127\" stroke=\"$hi\" stroke-width=\"5\" fill=\"none\" stroke-linecap=\"round\"/><ellipse cx=\"113\" cy=\"128\" rx=\"10\" ry=\"5.6\" fill=\"#f2a6a0\" opacity=\"0.7\"/><ellipse cx=\"227\" cy=\"128\" rx=\"10\" ry=\"5.6\" fill=\"#f2a6a0\" opacity=\"0.7\"/><path d=\"M126 59C126 52 214 52 214 59C214 72 126 72 126 59Z\" fill=\"$in\"/>"},
+    {"id": "lid", "on": "head", "pivot": [170, 60], "svg": "<path d=\"M122 57C126 40 144 31 170 31C196 31 214 40 218 57C219 62 215 65 210 66C184 71 156 71 130 66C125 65 121 62 122 57Z\" fill=\"$c2\"/><path d=\"M128 54C133 41 149 35 170 35C191 35 207 41 212 54C186 60 154 60 128 54Z\" fill=\"$c1\"/><path d=\"M139 48C144 42 151 40 159 39\" stroke=\"$hi\" stroke-width=\"4\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M161 36C163 32 163 29 161 25H179C177 29 177 32 179 36C174 38 166 38 161 36Z\" fill=\"$c3\"/><ellipse cx=\"170\" cy=\"18\" rx=\"14\" ry=\"11.5\" fill=\"$c2\"/><ellipse cx=\"167\" cy=\"14.5\" rx=\"7.5\" ry=\"5\" fill=\"$c0\"/>"},
+    {"id": "steam", "on": "head", "pivot": [40, 52], "only": ["run", "edit", "call", "done"], "svg": "<path d=\"M34 50C27 42 41 35 34 25\" stroke=\"$st\" stroke-width=\"4\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M47 43C40 34 54 26 47 14\" stroke=\"$st\" stroke-width=\"4\" fill=\"none\" stroke-linecap=\"round\"/>"}
+  ],
+  "face": {"eyes": [[138, 109], [202, 109]], "eye": {"iris": ["#a8642f", "#f2bd6e"]}, "mouth": [170, 131], "mouthStyle": "smile", "ink": "#3f5f55", "browInk": "#55796c"},
+  "arms": {"from": [[114, 170], [226, 170]], "color": "$arm", "palm": "$c0", "line": "$c3", "width": 18, "hand": "mitten"},
+  "onePiece": true,
+  "avatar": {"box": [25, -40, 292], "hide": ["tassel"]},
+  "moves": {
+    "run": {"ms": 1400, "lid": {"y": [0, -2.5, 0, -1.5, 0], "r": [0, -1.5, 0, 1.5, 0]}, "steam": {"y": [4, -3, 4], "o": [0.45, 1, 0.45]}},
+    "done": {"ms": 1040, "lid": {"y": [0, -8, -20, -6, 0], "r": [0, -5, 9, -5, 0]}, "steam": {"y": [4, -4, 4], "s": [0.9, 1.15, 0.9]}},
+    "err": {"ms": 1600, "lid": {"x": [-7, -8, -7], "y": [2, 2, 2], "r": [-9, -11, -9]}}
+  }
+}
