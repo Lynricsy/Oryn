@@ -8,7 +8,7 @@ const RAW = "https://raw.githubusercontent.com/Lynricsy/Oryn";
 export const PROVIDER_DOC =
 	"https://github.com/Lynricsy/Oryn/blob/main/docs/deploy.md#5-本机-docker-provider";
 
-/** `/healthz` 报的版本里的正式版本号（`v0.4.1` → `0.4.1`）；自行编译的（带提交后缀）为 null。 */
+/** `/healthz` 报的版本里的正式版本号（`v0.5.0` → `0.5.0`）；自行编译的（带提交后缀）为 null。 */
 export function releaseVersion(version: string | undefined): string | null {
 	return /^v?(\d+\.\d+\.\d+)$/.exec(version ?? "")?.[1] ?? null;
 }
