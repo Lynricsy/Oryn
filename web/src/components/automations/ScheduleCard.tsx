@@ -236,7 +236,9 @@ export const ScheduleCard = memo(function ScheduleCard({
 						{title}
 					</button>
 				</h3>
-				<RunTag state={state}>{tag}</RunTag>
+				<RunTag state={state} className="max-w-[58%]">
+					{tag}
+				</RunTag>
 			</div>
 			<div className="mt-2 flex min-h-[34px] min-w-0 items-center gap-2.5">
 				{alert ? (

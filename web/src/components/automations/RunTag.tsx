@@ -13,10 +13,12 @@ const ICON: Partial<Record<ScheduleState, IconName>> = {
 
 export function RunTag({
 	state,
+	className = "",
 	children,
 }: {
 	/** `plain`：只知道跑过，不知道结果 */
 	state: ScheduleState | "plain";
+	className?: string;
 	children: ReactNode;
 }): ReactNode {
 	const icon = state === "plain" ? undefined : ICON[state];
@@ -24,7 +26,7 @@ export function RunTag({
 		<span
 			data-testid="run-tag"
 			data-state={state}
-			className="run-tag flex max-w-[58%] shrink-0 items-center gap-1 rounded-sm px-[7px] py-[3px] font-semibold text-xs/tight"
+			className={`run-tag flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-[7px] py-[3px] font-semibold text-xs/tight ${className}`}
 		>
 			{state === "running" ? (
 				<Spinner size={11} />
