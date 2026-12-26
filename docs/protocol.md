@@ -4302,7 +4302,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 - **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。按值脱敏覆盖登记、承接、完成待办的线程，以及改动过本项目待办的全部 Space 协调对话。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
 - **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回最新内容，按最新的承接线程重新脱敏；写入事务里再核对一次。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
-- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 30 次 / 10 分钟、100 次 / 24 小时，且一个回合至多 5 条。回合计数只在内存，控制面重启后清零。
+- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 50 次 / 10 分钟，且一个回合至多 50 条。回合计数只在内存，控制面重启后清零。
 - **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏；`todoId` 不合格式时只记“格式无效”。
 
 ### 与线程的关联
@@ -4327,7 +4327,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 - 由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
 - 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
 - `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（删除与改别人登记的待办由主人决定；勾选走 `todo.done`）；待办不在调用方项目里 → `not_found`。来源线程按调用方声明的 `threadId` 匹配：它取自 orb 内可改的 `ORYN_THREAD_ID`，控制面只能校验它属于发起 link 的 orb，所以这条规则防的是 agent 误改别人的条目，同一 orb 的多条线程之间不是安全边界（同 [Agent 沙箱](#m30agent-沙箱) 的说明）；真正隔离的是别的 orb 与主人、全局助手登记的条目（`origin` 不是 `agent`）。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
-- `todo.done` 不看来源与承接线程：项目里未完成的待办都能勾（清理别人登记、早已修掉的条目；主人可以随时重新打开）。已完成 → `invalid_request`（不覆盖已有的勾选记录）；`commit` 去空白、转小写后须是 7–64 位十六进制，否则 `invalid_request`；不在调用方项目里 → `not_found`；已归档项目 → `project_archived`。按线程单独限速 30 次 / 10 分钟、100 次 / 24 小时，记 `done_todo`（摘要为 `<待办 id>[ <commit>]`）。
+- `todo.done` 不看来源与承接线程：项目里未完成的待办都能勾（清理别人登记、早已修掉的条目；主人可以随时重新打开）。已完成 → `invalid_request`（不覆盖已有的勾选记录）；`commit` 去空白、转小写后须是 7–64 位十六进制，否则 `invalid_request`；不在调用方项目里 → `not_found`；已归档项目 → `project_archived`。按线程单独限速 30 次 / 10 分钟，记 `done_todo`（摘要为 `<待办 id>[ <commit>]`）。
 - CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr）、`oryn todo done <id> [--commit <rev>] [--json]`（成功时打印待办 id；`--commit` 先在当前目录用 `git rev-parse --verify <rev>^{commit}` 换成完整哈希，认不得时原样交给控制面校验），只在 orb 内可用（否则用法错误，退出码 2）。
 
 ## M38：访问令牌与对外线程 API

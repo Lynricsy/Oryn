@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,7 +111,7 @@ func TestOnTodoDone(t *testing.T) {
 	assert.Equal(t, todos.CodeInvalid, ctlCode(t, err))
 	ft.fixErr = nil
 
-	// 与 todo.edit / remove 分开计数：每线程 30 次 / 10 分钟（上面已用掉 3 次）
+	// 与 todo.edit / remove 分开计数：每线程 30 次 / 10 分钟（上面已用掉 3 次），一天里不另设总量
 	for i := range 27 {
 		_, err := done(x, th.ID, nil)
 		require.NoError(t, err, i)
@@ -119,6 +120,13 @@ func TestOnTodoDone(t *testing.T) {
 	assert.Equal(t, CodeRateLimited, ctlCode(t, err))
 	_, err = e.c.onTodoEdit(e.ctx, x, raw(apigen.LinkCtlTodoEditParams{ThreadID: th.ID, TodoID: "ptd_x", Text: "仍可改"}))
 	require.NoError(t, err)
+	for i := range 90 {
+		if i%30 == 0 {
+			e.clk.Add(11 * time.Minute)
+		}
+		_, err := done(x, th.ID, nil)
+		require.NoError(t, err, i)
+	}
 
 	// 全自动 orb：forbidden
 	z := e.newOrb()
