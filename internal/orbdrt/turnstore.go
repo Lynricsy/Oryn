@@ -390,7 +390,16 @@ func (r *Runtime) joinTurn(ctx context.Context, top string, s *snapshotTurn, tre
 			changes = append(changes, undoChange{Path: p, From: gap.from, To: to})
 		}
 	}
-	return r.changeTree(ctx, top, s.Prev, changes)
+	end, err := r.changeTree(ctx, top, s.Prev, changes)
+	if err != nil {
+		return "", err
+	}
+	// 文件与同名目录互换时，写一个会连带删掉另一个；清单以外的变化不是这一段的，也就接不上
+	got, err := r.treeChanges(ctx, top, s.Prev, end)
+	if err != nil || len(got) != len(changes) {
+		return "", err
+	}
+	return end, nil
 }
 
 // joinSaved 合并两段里主人存过的路径，超出上限时同 turnOthers.under。

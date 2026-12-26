@@ -166,11 +166,15 @@ func TestTurnResumeOverlap(t *testing.T) {
 			}},
 		{"删掉主人新建的", func(f *undoFixture) { f.write("a", "1\n") }, func(f *undoFixture) { f.write("own", "主人\n") },
 			func(f *undoFixture) { f.remove("own") }},
+		{"主人删掉的文件换成目录", func(f *undoFixture) { f.write("b", "1\n") }, func(f *undoFixture) { f.remove("a") },
+			func(f *undoFixture) { f.write("a/b", "2\n") }},
+		{"主人删掉的目录换成文件", func(f *undoFixture) { f.write("b", "1\n") }, func(f *undoFixture) { f.remove("dir") },
+			func(f *undoFixture) { f.write("dir", "2\n") }},
 		{"露出主人被忽略的", func(f *undoFixture) { f.write(".gitignore", "*.local\n") }, func(f *undoFixture) { f.write("own.local", "主人\n") },
 			func(f *undoFixture) { f.remove(".gitignore") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newUndoFixture(t, map[string]string{"a": tenLines})
+			f := newUndoFixture(t, map[string]string{"a": tenLines, "dir/x": "x\n"})
 			f.turn("t", func() { tc.agent(f) })
 			tc.owner(f)
 			f.wake("t", func() { tc.again(f) })
