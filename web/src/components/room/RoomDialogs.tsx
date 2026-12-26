@@ -21,7 +21,7 @@ import {
 } from "../../api/room-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
-import { confirmDiscard, sameDraft } from "../../lib/dialog-draft";
+import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -224,6 +224,8 @@ export function CreateRoomDialog({
 			<form
 				className="flex flex-col gap-4"
 				data-testid="room-create"
+				// 建好就换到新房间：等结果期间接着改的字没有地方可去
+				inert={create.isPending}
 				onSubmit={(e) => {
 					e.preventDefault();
 					submit();
@@ -292,6 +294,7 @@ export function RoomMembersDialog({
 		put.reset();
 		onClose();
 	};
+	const settle = useSettle(selected, close);
 	return (
 		<Dialog
 			open={open}
@@ -306,9 +309,7 @@ export function RoomMembersDialog({
 						busy={put.isPending}
 						disabled={!valid || !changed}
 						onClick={() =>
-							put.mutate(picked, {
-								onSuccess: close,
-							})
+							put.mutate(picked, { onSuccess: () => settle(selected) })
 						}
 					>
 						{t("rooms.save")}
@@ -354,6 +355,8 @@ export function RoomRenameDialog({
 		onClose();
 	};
 	const valid = shownName.trim().length > 0;
+	const draft = { name, topic };
+	const settle = useSettle(draft, close);
 	const submit = () => {
 		if (!valid || update.isPending) return;
 		update.mutate(
@@ -362,7 +365,7 @@ export function RoomRenameDialog({
 				...(name !== null ? { name: name.trim() } : {}),
 				...(topic !== null ? { topic: topic.trim() } : {}),
 			},
-			{ onSuccess: close },
+			{ onSuccess: () => settle(draft) },
 		);
 	};
 	return (

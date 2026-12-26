@@ -11,6 +11,7 @@ import type {
 	ArtifactCommentAnchor,
 	ArtifactCommentThread,
 } from "../../api/artifact-queries";
+import { inert } from "../ask-secret";
 import {
 	type CanvasDoc,
 	type CanvasGroup,
@@ -93,7 +94,10 @@ function typedLocated(a: ArtifactCommentAnchor): string {
 	return parts.join(", ") + text;
 }
 
-/** 说明行在前，然后是数据说明与夹在两行 `mark` 之间的数据块。 */
+/**
+ * 说明行在前，然后是数据说明与夹在两行 `mark` 之间的数据块。数据块里的密钥引用一律不生效：它们来自页面或画布，
+ * 标注即使是主人画的，文字也可能被 agent 改过。
+ */
 function withData(
 	head: readonly string[],
 	data: readonly string[],
@@ -106,7 +110,7 @@ function withData(
 		t("artifacts.prompt.dataNotice", { mark }),
 		"",
 		mark,
-		...data,
+		...data.map(inert),
 		mark,
 	].join("\n");
 }
@@ -141,7 +145,10 @@ export function commentsPrompt(
 	};
 	const items = threads.map(
 		(th, i) =>
-			`${i + 1}. (${th.id}) ${th.comments.map((c) => c.body).join("\n")}`,
+			`${i + 1}. (${th.id}) ${th.comments
+				// 线程回复的评论是 agent 写的，其中的密钥引用不算主人授权
+				.map((c) => (c.authorThreadId ? inert(c.body) : c.body))
+				.join("\n")}`,
 	);
 	const data = [
 		`artifact: "${titleLine(artifact.title)}"`,

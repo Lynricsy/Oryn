@@ -61,15 +61,16 @@ export function inert(text: string): string {
 	return text.replaceAll("@s:", "@ s:");
 }
 
-/** 主人写的文字；预填内容里本来就有、主人没有用按钮选过的引用改成普通文字。 */
+/** 主人写的文字；预填内容里本来就有、主人没有用按钮选过的引用改成普通文字（`off` 是改法）。 */
 export function ownWords(
 	{ text, secrets = [] }: { text: string; secrets?: string[] },
 	prefill: string,
+	off = inert,
 ): string {
 	if (!prefill.includes("@s:")) return text;
 	const given = new Set(prefill.match(ID_RE));
 	return text.replace(ID_RE, (ref) =>
-		given.has(ref) && !secrets.includes(ref.slice(3)) ? inert(ref) : ref,
+		given.has(ref) && !secrets.includes(ref.slice(3)) ? off(ref) : ref,
 	);
 }
 

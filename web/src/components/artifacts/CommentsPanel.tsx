@@ -579,9 +579,10 @@ function ReplyBox({
 	const ok = commentSubmittable(body) && !reply.isPending;
 	const submit = () => {
 		if (!ok) return;
-		reply.mutate(
-			{ id: artifactId, threadId, body: body.trim() },
-			{ onSuccess: () => setBody(clearSent(body, "")) },
+		// 用 mutateAsync：关掉面板后 `mutate` 的回调不再执行，发出去的草稿会留下来
+		reply.mutateAsync({ id: artifactId, threadId, body: body.trim() }).then(
+			() => setBody(clearSent(body, "")),
+			() => undefined, // 错误显示在下方，草稿留着
 		);
 	};
 	return (

@@ -19,6 +19,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { Orb } from "../../api/client";
 import {
@@ -50,11 +51,17 @@ import {
 	insertSecretRef,
 	isSecretRef,
 } from "../../lib/ask-secret";
+import { normalizePaste } from "../../lib/composer-tokens";
+import { useMounted } from "../../lib/dialog-draft";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
 import { isImeKeyEvent } from "../../lib/ime";
 import { keyed } from "../../lib/keys";
+import {
+	type DetectedSecretSpan,
+	detectPastedSecrets,
+} from "../../lib/secret-detect";
 import { SVG_THEME_VARS } from "../../lib/svg-theme";
 import type {
 	ExtensionUiRequestOf,
@@ -63,6 +70,7 @@ import type {
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
 import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
+import { useSecretPrompt, withSecretRefs } from "../composer/useSecretPrompt";
 import { CardScroll } from "../ui/CardScroll";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -1132,6 +1140,59 @@ export function AskFormBody({
 		},
 		[],
 	);
+	/** 把引用写进这一题：`text` 是写好的整段 */
+	const putRefs = (name: string, text: string, ids: readonly string[]) => {
+		const value = values[name] ?? { text: "", selected: [] };
+		const field = doc.fields.find((f) => f.name === name);
+		handleFieldChange(name, {
+			...value,
+			text,
+			secrets: [...(value.secrets ?? []), ...ids],
+			...(field?.kind === "choice" && !field.multi
+				? { otherActive: true }
+				: {}),
+		});
+	};
+	// 直接粘贴密钥：同主输入框一样先问要不要保护
+	const secretPrompt = useSecretPrompt({
+		threadId,
+		projectId: projectId ?? undefined,
+	});
+	const mounted = useMounted();
+	const protectPaste = async (
+		name: string,
+		input: TextControl,
+		pasted: string,
+		spans: readonly DetectedSecretSpan[],
+	) => {
+		const text = input.value;
+		const start = input.selectionStart ?? text.length;
+		const end = input.selectionEnd ?? text.length;
+		const saved = await secretPrompt.askPasted(spans);
+		if (!mounted.current) return;
+		let caret = end;
+		if (saved) {
+			const field = doc.fields.find((f) => f.name === name);
+			const ids = [...saved.values()].map((s) => s.secret.id);
+			// 密码框里整段是一个引用才不算明文
+			const whole =
+				field?.kind === "text" && field.type === "password" && ids.length === 1;
+			const head = whole
+				? `@s:${ids[0]}`
+				: withSecretRefs(text.slice(0, start), pasted, saved, t);
+			// 单行框会去掉换行，两个引用就粘在一起了
+			const line =
+				input instanceof HTMLInputElement ? head.replace(/\n+/g, " ") : head;
+			caret = line.length;
+			flushSync(() =>
+				putRefs(name, whole ? line : line + text.slice(end), ids),
+			);
+		}
+		input.focus({ preventScroll: true });
+		input.setSelectionRange(caret, caret);
+	};
+	/** 提问被密钥面板盖住：表单还挂着，只是不显示 */
+	const covered = inserting !== null || secretPrompt.pending;
 	useLayoutEffect(() => {
 		if (inserting) return;
 		refocus.current?.();
@@ -1146,15 +1207,7 @@ export function AskFormBody({
 		} else {
 			const value = values[name] ?? { text: "", selected: [] };
 			const next = insertSecretRef(value.text, start, end, id);
-			const field = doc.fields.find((f) => f.name === name);
-			handleFieldChange(name, {
-				...value,
-				text: next.text,
-				secrets: [...(value.secrets ?? []), id],
-				...(field?.kind === "choice" && !field.multi
-					? { otherActive: true }
-					: {}),
-			});
+			putRefs(name, next.text, [id]);
 			refocus.current = () => {
 				input.focus({ preventScroll: true });
 				input.setSelectionRange(next.caret, next.caret);
@@ -1177,14 +1230,34 @@ export function AskFormBody({
 					onDone={finishInsert}
 				/>
 			)}
+			{secretPrompt.dialog}
 			<form
 				ref={formRef}
 				noValidate
 				data-testid="ask-form"
 				data-ask-source={doc.source}
 				data-draft-kept=""
-				hidden={inserting !== null}
-				className={inserting ? undefined : "flex min-h-0 flex-1 flex-col"}
+				hidden={covered}
+				className={covered ? undefined : "flex min-h-0 flex-1 flex-col"}
+				onPaste={(e) => {
+					const input = e.target;
+					if (
+						!secretsAllowed ||
+						!(
+							input instanceof HTMLTextAreaElement ||
+							(input instanceof HTMLInputElement &&
+								["text", "password"].includes(input.type))
+						)
+					)
+						return;
+					const name =
+						input.closest<HTMLElement>("[data-field-name]")?.dataset.fieldName;
+					const text = normalizePaste(e.clipboardData.getData("text/plain"));
+					const spans = detectPastedSecrets(text);
+					if (!name || spans.length === 0) return;
+					e.preventDefault();
+					void protectPaste(name, input, text, spans);
+				}}
 				onKeyDown={(e) => {
 					if (isImeKeyEvent(e.nativeEvent)) return;
 					if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {

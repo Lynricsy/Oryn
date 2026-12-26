@@ -15,11 +15,26 @@ import {
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAssistantMcpServers } from "../api/assistant-queries";
+import { useBoxes } from "../api/box-queries";
+import { useBrowserProfiles } from "../api/queries";
 import { useRoom } from "../api/room-queries";
 import { BotNotesDialog } from "../components/assistant/BotNotesDialog";
 import { FollowUpsDialog } from "../components/assistant/FollowUpsDialog";
+import { McpAccessDialog } from "../components/assistant/McpAccessDialog";
 import { McpResearchToolsDialog } from "../components/assistant/McpResearchToolsDialog";
+import {
+	ScheduleDialog as BoxScheduleDialog,
+	RenameBoxDialog,
+} from "../components/boxes/BoxDialogs";
+import { ProfileManageDialog } from "../components/desktop/ProfileManageDialog";
+import { ProjectTodoList } from "../components/project-todos/ProjectTodoList";
 import { RoomBoardDialog } from "../components/room/RoomBoard";
+import {
+	CreateRoomDialog,
+	RoomMembersDialog,
+	RoomRenameDialog,
+} from "../components/room/RoomDialogs";
 import { ScheduleDialog } from "../components/schedule/ScheduleDialog";
 import { TextFileDialog } from "../components/settings/agent-config-ui";
 import ComposerPhrasesSettings from "../components/settings/ComposerPhrasesSettings";
@@ -45,9 +60,14 @@ import { KeyDialog } from "../pages/settings/agent/ssh/KeysCard";
 import BotsSettings from "../pages/settings/BotsSettings";
 import NotificationsSettings from "../pages/settings/NotificationsSettings";
 import { ProactiveDialog } from "../pages/settings/ProactiveDialog";
+import { clearKeptDrafts } from "../state/kept-drafts";
 import { indexStore } from "../state/stores";
 import { confirmStore, settleConfirm } from "./confirm";
-import { hasUnsavedInput, installEditTracking } from "./leave-page";
+import {
+	hasUnsavedInput,
+	installEditTracking,
+	losesOnUnload,
+} from "./leave-page";
 
 vi.mock("../components/editor/CodeEditor", () => ({
 	default: ({
@@ -110,6 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	act(() => settleConfirm(false));
+	clearKeptDrafts();
 	off();
 	vi.unstubAllGlobals();
 	indexStore.getState().setAll([], 0);
@@ -596,4 +617,199 @@ it("技能的附属文件：有草稿时关闭先问；保存在途改的字留�
 	});
 	expect(asked()).toBe(false);
 	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+/** 同真实的宿主：列表更新后弹窗拿到新的那份。 */
+function Small({
+	kind,
+	onClose,
+}: {
+	kind: "box" | "hours" | "profile" | "members" | "room" | "mcp";
+	onClose: () => void;
+}): ReactNode {
+	const box = useBoxes().data?.boxes.find((b) =>
+		b.apps.every((a) => !a.deploying),
+	);
+	const profile = useBrowserProfiles().data?.profiles.find((p) => !p.holder);
+	const room = useRoom(M46_IDS.launch).data;
+	const mcp = useAssistantMcpServers().data?.servers.find(
+		(s) => s.usable && !s.workersLocked,
+	);
+	if (!box || !profile || !room || !mcp) return null;
+	switch (kind) {
+		case "box":
+			return <RenameBoxDialog box={box} onClose={onClose} />;
+		case "hours":
+			return <BoxScheduleDialog box={box} onClose={onClose} />;
+		case "profile":
+			return <ProfileManageDialog profile={profile} onClose={onClose} />;
+		case "members":
+			return <RoomMembersDialog room={room} open onClose={onClose} />;
+		case "room":
+			return <RoomRenameDialog room={room} open onClose={onClose} />;
+		case "mcp":
+			return <McpAccessDialog server={mcp} botsOff={false} onClose={onClose} />;
+	}
+}
+
+const textEdit =
+	(name: string | RegExp, first: string, then: string) => async () => {
+		const field = label(name);
+		type(await field(), first);
+		return {
+			change: async () => type(await field(), then),
+			kept: async () => expect(await field()).toHaveValue(then),
+		};
+	};
+const checkEdit = (role: "checkbox" | "switch", at: number) => async () => {
+	const box = () => within(dialog()).getAllByRole(role)[at] as HTMLInputElement;
+	await waitFor(() => expect(box()).toBeEnabled());
+	const was = box().checked;
+	fireEvent.click(box());
+	return {
+		change: async () => {
+			fireEvent.click(box());
+		},
+		kept: async () => expect(box().checked).toBe(was),
+	};
+};
+
+it.each([
+	["Box 改名", "box", textEdit(/^名字/, "web-one", "web-two")],
+	["Box 运行时段", "hours", textEdit("开机", "09:10", "09:20")],
+	["浏览器 Profile", "profile", textEdit("名字", "甲", "甲乙")],
+	["房间成员", "members", checkEdit("checkbox", 0)],
+	["房间改名", "room", textEdit("房间名", "发布", "发布组")],
+	["MCP 使用范围", "mcp", checkEdit("switch", 0)],
+] as const)(
+	"%s：保存在途又改过就不关，改的还在；没再改过就关",
+	async (_, kind, edit) => {
+		mount(<Host>{(close) => <Small kind={kind} onClose={close} />}</Host>);
+		await screen.findByRole("dialog");
+		const { change, kept } = await edit();
+		await press("保存");
+		await waitFor(() => expect(writes).toHaveLength(1));
+		await change();
+		await act(async () => writes[0]?.release());
+		await waitFor(() => expect(button("保存")).toBeEnabled());
+		await kept();
+		expect(within(dialog()).queryByRole("alert")).toBeNull();
+		await press("保存");
+		await waitFor(() => expect(writes).toHaveLength(2));
+		await act(async () => writes[1]?.release());
+		expect(await screen.findByText("已关闭")).toBeInTheDocument();
+	},
+);
+
+it("MCP 使用范围：保存「所有 Bot」途中切回指定的，原来的名单还在", async () => {
+	for (const access of Object.values(server.assistant.mcpAccess))
+		access.bots = ["bot_primary"];
+	mount(<Host>{(close) => <Small kind="mcp" onClose={close} />}</Host>);
+	await screen.findByRole("dialog");
+	const pick = async (key: "botsAllOption" | "botsSomeOption") =>
+		fireEvent.click(
+			await within(dialog()).findByLabelText(
+				i18n.t(`assistantSettings.mcpAccess.${key}`),
+			),
+		);
+	const picked = () =>
+		within(dialog())
+			.queryAllByRole<HTMLInputElement>("checkbox")
+			.filter((b) => b.checked).length;
+	await waitFor(() => expect(picked()).toBe(1));
+	await pick("botsAllOption");
+	await press("保存");
+	await waitFor(() => expect(writes).toHaveLength(1));
+	await pick("botsSomeOption");
+	await act(async () => writes[0]?.release());
+	await waitFor(() => expect(button("保存")).toBeEnabled());
+	expect(picked()).toBe(1);
+	await press("保存");
+	await waitFor(() => expect(writes).toHaveLength(2));
+	expect(writes[1]?.body).toContain('"bots":["bot_primary"]');
+	await act(async () => writes[1]?.release());
+});
+
+it("新建房间：等结果期间不能再改", async () => {
+	mount(<CreateRoomDialog open onClose={() => {}} />);
+	await waitFor(() =>
+		expect(
+			within(dialog()).getAllByRole("checkbox").length,
+		).toBeGreaterThanOrEqual(2),
+	);
+	for (const at of [0, 1])
+		fireEvent.click(
+			within(dialog()).getAllByRole("checkbox")[at] as HTMLElement,
+		);
+	const form = screen.getByTestId("room-create");
+	expect(form).not.toHaveAttribute("inert");
+	await press("新建");
+	await waitFor(() => expect(form).toHaveAttribute("inert"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	await act(async () => writes[0]?.release());
+});
+
+it.each([
+	{
+		name: "添加待办",
+		node: () => (
+			<ProjectTodoList
+				projectId={projects[0]?.id ?? ""}
+				readOnly={false}
+				variant="card"
+			/>
+		),
+		open: async () => {
+			// 留着草稿时直接就是输入框
+			await waitFor(() =>
+				expect(
+					screen.queryByRole("textbox", { name: /添加待办/ }) ??
+						screen.queryByRole("button", { name: /添加待办/ }),
+				).not.toBeNull(),
+			);
+			const add = screen.queryByRole("button", { name: /添加待办/ });
+			if (add) fireEvent.click(add);
+		},
+		field: () => screen.queryByRole("textbox", { name: /添加待办/ }),
+		submit: (el: HTMLElement) => fireEvent.keyDown(el, { key: "Enter" }),
+	},
+	{
+		name: "Space 笔记",
+		node: () => <SpaceNotes spaceId={M9_IDS.space} />,
+		open: async () =>
+			void fireEvent.click(
+				within(await screen.findByTestId("space-owner-notes")).getByRole(
+					"button",
+				),
+			),
+		field: () => screen.queryByRole("textbox", { name: "我的笔记" }),
+		submit: () => fireEvent.click(button("保存")),
+	},
+])("$name：提交途中离开，成功后草稿清掉；没成功的留着", async (c) => {
+	const go = async (text: string) => {
+		const view = mount(c.node());
+		if (!c.field()) await c.open();
+		await waitFor(() => expect(c.field()).not.toBeNull());
+		const el = c.field() as HTMLElement;
+		const shown = (el as HTMLTextAreaElement).value;
+		if (text) {
+			type(el, text);
+			const n = writes.length;
+			c.submit(el);
+			await waitFor(() => expect(writes).toHaveLength(n + 1));
+		}
+		view.unmount();
+		return shown;
+	};
+	await go("写好的一段");
+	expect(losesOnUnload()).toBe(true);
+	await act(async () => writes[0]?.release());
+	await waitFor(() => expect(losesOnUnload()).toBe(false));
+	const online = server.handleFetch.bind(server);
+	vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+		req.method === "GET" ? online(req) : new Response(null, { status: 502 }),
+	);
+	await go("没发出去的一段");
+	await act(async () => writes[1]?.release());
+	expect(await go("")).toBe("没发出去的一段");
 });
