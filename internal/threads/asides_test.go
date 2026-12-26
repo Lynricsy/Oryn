@@ -1,0 +1,273 @@
+package threads
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+const asideKey = "aside-key-1"
+
+func asideFrame(msg string) string {
+	return fmt.Sprintf(`{"type":"steer","message":%q,"orynAside":true}`, msg)
+}
+
+// workingThread 是主任务正在跑的线程。
+func workingThread(t *testing.T) (*fixture, *thread, *agentConn) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateWorking)
+	a := onProc(th, "bootA.1")
+	f.frame(th, `{"type":"agent_start"}`)
+	th.mu.Lock()
+	th.unsynced = false // 已按 get_state 同步过
+	th.mu.Unlock()
+	return f, th, a
+}
+
+func (f *fixture) aside(th *thread, state string) {
+	f.frame(th, `{"type":"btw_aside","aside":{"id":"c1","question":"为什么用 A",`+state+`}}`)
+}
+
+// asked 发出一条旁问并由 Core 收下。
+func asked(t *testing.T) (*fixture, *thread, *agentConn) {
+	f, th, a := workingThread(t)
+	f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), noReply)
+	wire := frameOf(sent(a), `"btw_aside"`)
+	assert.Contains(t, wire, `"question":"为什么用 A"`)
+	assert.Contains(t, wire, `"orynKey":"`+asideKey+`"`)
+	assert.NotContains(t, wire, "orynAside")
+	assert.NotContains(t, wire, `"message"`)
+	f.respond(th, wire, true, `{"accepted":true,"asideId":"c1"}`)
+	return f, th, a
+}
+
+func (f *fixture) asides(th *thread) (out []apigen.ThreadAside) {
+	f.t.Helper()
+	require.NoError(f.t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) { out = s.Asides }))
+	return out
+}
+
+func (f *fixture) wantAside(th *thread, status, handling string) apigen.ThreadAside {
+	f.t.Helper()
+	got := f.asides(th)
+	require.Len(f.t, got, 1)
+	assert.Equal(f.t, status, string(got[0].Status))
+	assert.Equal(f.t, handling, string(got[0].Handling))
+	return got[0]
+}
+
+func TestAsideAnswered(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"running","answer":""`)
+	f.frame(th, `{"type":"btw_aside_delta","asideId":"c1","delta":"因为"}`)
+	assert.Equal(t, "因为", f.wantAside(th, asideRunning, asideNone).Answer, "刷新时看得到答到一半的")
+	f.aside(th, `"status":"complete","answer":"因为快"`)
+	assert.Equal(t, "因为快", f.wantAside(th, asideDone, asideNone).Answer)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey), "答完就结清，不会再进主任务")
+
+	// 刷新、控制面重启之后还在；没有第二次写给 Core
+	f2, a2 := restartOn(t, f, th.id, "bootA.1")
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	assert.Equal(t, "因为快", f2.wantAside(th2, asideDone, asideNone).Answer)
+	assert.Empty(t, sentOf(a2, "为什么用 A"))
+	assert.Empty(t, f2.copies(th.id))
+}
+
+// 模型判断是要求：整理后转给主任务，等它在会话里出现才算送达；进程在那之前没了就把原话放回输入框。
+func TestAsideForwarded(t *testing.T) {
+	for _, landed := range []bool{true, false} {
+		t.Run(fmt.Sprint(landed), func(t *testing.T) {
+			f, th, _ := asked(t)
+			f.frame(th, `{"type":"btw_aside_delta","asideId":"c1","delta":"<inject>改用 B</inject>好，"}`)
+			f.aside(th, `"status":"running","answer":"","delivery":"sending","injectedText":"改用 B"`)
+			assert.Contains(t, f.wantAside(th, asideRunning, asideSending).Answer, "好，", "转交途中不清掉答到一半的")
+			f.aside(th, `"status":"running","answer":"","delivery":"sent","injectedText":"改用 B"`)
+			f.aside(th, `"status":"complete","answer":"<inject>改用 B</inject>好，改用 B","delivery":"sent","injectedText":"改用 B"`)
+			got := f.wantAside(th, asideDone, asideSent)
+			assert.Equal(t, "改用 B", got.Request)
+			assert.Equal(t, "好，改用 B", got.Answer)
+			assert.Equal(t, sendAccepted+"+正文", f.sendState(th.id, asideKey))
+			if landed {
+				f.frame(th, `{"type":"message_start","message":{"role":"custom","customType":"btw-inject","content":"改用 B"}}`)
+				assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+			}
+			f2, _ := restartOn(t, f, th.id, "bootA.2")
+			th2, err := f2.s.get(f2.ctx, th.id)
+			require.NoError(t, err)
+			if landed {
+				assert.Empty(t, f2.copies(th.id))
+				f2.wantAside(th2, asideDone, asideSent)
+				return
+			}
+			f2.waitCopies(th.id, "为什么用 A")
+			f2.wantAside(th2, asideDone, asideReturned)
+		})
+	}
+}
+
+// Core 没法旁问（accepted:false、旧版不认识）：同一条改按引导发一次，换一个去重键；应答等引导的那次。
+func TestAsideRefusedSteers(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprint(known), func(t *testing.T) {
+			f, th, a := workingThread(t)
+			reply := make(lateReply, 4)
+			f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), reply.fn)
+			wire := frameOf(sent(a), `"btw_aside"`)
+			if known {
+				f.respond(th, wire, true, `{"accepted":false}`)
+			} else {
+				f.respondErr(th, wire, "Unknown command: btw_aside")
+			}
+			assert.Empty(t, reply)
+			frames := sentOf(a, `"message":"为什么用 A"`)
+			require.Len(t, frames, 1)
+			assert.Contains(t, frames[0], `"streamingBehavior":"steer"`)
+			assert.NotContains(t, frames[0], asideKey)
+			assert.NotContains(t, frames[0], "orynAside")
+			f.respond(th, frames[0], true, `{}`)
+			assert.Equal(t, "ok", reply.code(t))
+			assert.Empty(t, f.asides(th), "没有旁问过，不留卡片")
+		})
+	}
+}
+
+// 主人停下回合：Core 交还的放回输入框，只有一份；没答完主任务就结束的，原话转给主任务。
+func TestAsideHandedBack(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"cancelled","answer":"","handBack":"editor"`)
+	f.frame(th, `{"type":"btw_aside_restore","messages":[{"text":"为什么用 A"}]}`)
+	f.waitCopies(th.id, "为什么用 A")
+	f.wantAside(th, asideFailed, asideReturned)
+
+	// Core 先报「已取消」，紧接着才交还：不能先放回输入框
+	f, th, _ = asked(t)
+	f.aside(th, `"status":"cancelled","answer":""`)
+	f.aside(th, `"status":"cancelled","answer":"","handBack":"agent"`)
+	f.frame(th, `{"type":"session_settled"}`)
+	assert.Equal(t, sendAccepted+"+正文", f.sendState(th.id, asideKey), "原话还没进会话，不能当作送达")
+	f.frame(th, string(userStart(t, "为什么用 A")))
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+	f.wantAside(th, asideFailed, asideOriginal)
+	assert.Empty(t, f.copies(th.id))
+}
+
+// 被取消、Core 一直没有交还的：会话静止后放回输入框。
+func TestAsideCancelledWithoutHandBack(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"cancelled","answer":""`)
+	f.wantAside(th, asideFailed, asideNone)
+	assert.Empty(t, f.copies(th.id))
+	f.frame(th, `{"type":"agent_end","messages":[]}`)
+	f.frame(th, `{"type":"session_settled"}`)
+	f.waitCopies(th.id, "为什么用 A")
+	f.wantAside(th, asideFailed, asideReturned)
+}
+
+// 还没答完，收下它的进程没了：放回输入框，不写给新进程；会话里有原话的是送达了。
+func TestAsideProcessLost(t *testing.T) {
+	for _, landed := range []bool{true, false} {
+		t.Run(fmt.Sprint(landed), func(t *testing.T) {
+			f, th, _ := asked(t)
+			if landed {
+				f.userEntry(th.id, "u1", "为什么用 A")
+			}
+			f2, a2 := restartOn(t, f, th.id, "bootA.2")
+			th2, err := f2.s.get(f2.ctx, th.id)
+			require.NoError(t, err)
+			if landed {
+				require.Eventually(t, func() bool { return f2.sendState(th.id, asideKey) == sendDone }, 10*time.Second, 5*time.Millisecond)
+				f2.wantAside(th2, asideFailed, asideOriginal)
+				assert.Empty(t, f2.copies(th.id))
+			} else {
+				f2.waitCopies(th.id, "为什么用 A")
+				f2.wantAside(th2, asideFailed, asideReturned)
+			}
+			assert.Empty(t, sentOf(a2, "为什么用 A"))
+		})
+	}
+}
+
+// 控制面在旁问途中重启，agent 还是同一个进程：断线期间的帧补来之后照常收尾；连应答都丢了的，用同一个键再写一次。
+func TestAsideControlPlaneRestart(t *testing.T) {
+	f, th, _ := asked(t)
+	f2, a2 := restartOn(t, f, th.id, "bootA.1")
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.aside(th2, `"status":"complete","answer":"因为快"`)
+	assert.Equal(t, "因为快", f2.wantAside(th2, asideDone, asideNone).Answer)
+	assert.Equal(t, sendDone, f2.sendState(th.id, asideKey))
+	assert.Empty(t, sentOf(a2, "为什么用 A"))
+
+	f, th, _ = workingThread(t)
+	f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), noReply)
+	f2, a2 = restartOn(t, f, th.id, "bootA.1")
+	th2, err = f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	again := sentOf(a2, `"orynKey":"`+asideKey+`"`)
+	require.Len(t, again, 1)
+	// Core 按键重放当时的应答
+	f2.s.onFrame(f2.ctx, th2, th2.orbID, []byte(fmt.Sprintf(`{"type":"response","id":%q,"command":"btw_aside","success":true,"data":{"accepted":true,"asideId":"c1"}}`, frameID(t, again[0]))))
+	f2.aside(th2, `"status":"complete","answer":"因为快"`)
+	f2.wantAside(th2, asideDone, asideNone)
+	assert.Equal(t, sendDone, f2.sendState(th.id, asideKey))
+}
+
+// 「改成引导」：正文以库里的问题为准，只能改一次；没转过的才能改。
+func TestAsideTurnedIntoSteer(t *testing.T) {
+	f, th, a := asked(t)
+	steer := func(key string) error {
+		id := f.asides(th)[0].ID
+		return f.s.CommandKeyed(f.ctx, th.id, key, json.RawMessage(`{"type":"prompt","streamingBehavior":"steer","message":"","orynAsideSteer":"`+id+`"}`), noReply)
+	}
+	requireCode(t, steer("steer-key-0"), CodeAsideHandled)
+	f.aside(th, `"status":"complete","answer":"因为快"`)
+	require.NoError(t, steer("steer-key-1"))
+	requireCode(t, steer("steer-key-2"), CodeAsideHandled)
+	frames := sentOf(a, `"message":"为什么用 A"`)
+	require.Len(t, frames, 1)
+	assert.NotContains(t, frames[0], "orynAside")
+	f.wantAside(th, asideDone, "steered")
+	f.respondErr(th, frames[0], "boom")
+	f.wantAside(th, asideDone, asideNone)
+}
+
+// 只有主人自己、主任务在跑、不是在等回答、没有附件的才旁问；别的照旧直接发给主任务。
+func TestAsideOnlyWhenPossible(t *testing.T) {
+	for name, tc := range map[string]struct {
+		frame string
+		prep  func(f *fixture, th *thread)
+	}{
+		"空闲": {prep: func(f *fixture, th *thread) { f.frame(th, `{"type":"agent_end","messages":[]}`) }},
+		"在等回答": {prep: func(f *fixture, th *thread) {
+			f.frame(th, `{"type":"extension_ui_request","id":"q1","method":"input","title":"?"}`)
+		}},
+		"带图片":  {frame: `{"type":"steer","message":"为什么用 A","orynAside":true,"images":[{"type":"image","data":"aGk=","mimeType":"image/png"}]}`},
+		"引用密钥": {frame: `{"type":"steer","message":"为什么用 A @s:sec_abc","orynAside":true}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, th, a := workingThread(t)
+			if tc.prep != nil {
+				tc.prep(f, th)
+			}
+			frame := tc.frame
+			if frame == "" {
+				frame = asideFrame("为什么用 A")
+			}
+			f.sendKeyed(th.id, asideKey, frame, noReply)
+			frames := sent(a)
+			assert.Empty(t, frameOf(frames, "btw_aside"))
+			assert.Equal(t, 1, countText(frames, "为什么用 A")+countText(frames, "为什么用 A @s:sec_abc"))
+		})
+	}
+	f, th, a := workingThread(t)
+	_, err := f.s.command(f.ctx, th.id, json.RawMessage(asideFrame("为什么用 A")), noReply, originAuto, autoInfo{})
+	require.NoError(t, err)
+	assert.Empty(t, sentOf(a, "btw_aside"), "自动消息不会变成旁问")
+}

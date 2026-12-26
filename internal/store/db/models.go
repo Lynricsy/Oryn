@@ -2426,6 +2426,20 @@ type Thread struct {
 	ImageScope         *string `json:"imageScope"`
 }
 
+type ThreadAside struct {
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	SendKey   string `json:"sendKey"`
+	CoreID    string `json:"coreId"`
+	AfterSeq  int64  `json:"afterSeq"`
+	Question  string `json:"question"`
+	Answer    string `json:"answer"`
+	Request   string `json:"request"`
+	Status    string `json:"status"`
+	Handling  string `json:"handling"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type ThreadBrowserRelayBinding struct {
 	ThreadID  string `json:"threadId"`
 	DeviceID  string `json:"deviceId"`
