@@ -585,6 +585,18 @@ function Branches({ project }: { project: Project }): ReactNode {
 						}
 					/>
 				)}
+				{q.data?.pulls === "pending" && (
+					<Badge icon="circleHalf">{t("projectRepo.pull.fetching")}</Badge>
+				)}
+				{q.data?.pulls === "stored" && (
+					<Badge
+						tone="warn"
+						icon="alert"
+						title={t("projectRepo.pull.staleHint")}
+					>
+						{t("projectRepo.pull.stale")}
+					</Badge>
+				)}
 				{list.length > FIND_FROM && (
 					<RepoFind
 						label={t("projectRepo.branches.find")}

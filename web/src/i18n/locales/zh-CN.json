@@ -9912,7 +9912,10 @@
 			"noChecks": "没有检查",
 			"failure": "检查没过",
 			"pending": "检查中",
-			"success": "检查通过"
+			"success": "检查通过",
+			"fetching": "正在取 GitHub 状态",
+			"stale": "没取到最新状态",
+			"staleHint": "GitHub 暂时问不到，PR 和检查是之前收到的"
 		}
 	},
 	"projectsOverview": {

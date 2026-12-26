@@ -1068,8 +1068,8 @@ export interface paths {
         };
         /**
          * 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
-         * @description 默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；问不到时退回 Oryn 收到过的
-         *     （`pulls: stored`）。
+         * @description 默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+         *     没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
          */
         get: operations["listProjectRepoBranches"];
         put?: never;
@@ -12684,10 +12684,10 @@ export interface components {
             truncated: boolean;
         };
         /**
-         * @description `live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub
+         * @description `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
          * @enum {string}
          */
-        ProjectRepoPullSource: "live" | "stored" | "none";
+        ProjectRepoPullSource: "live" | "pending" | "stored" | "none";
         ProjectRepoBranch: {
             name: string;
             /** @description 基线分支 */

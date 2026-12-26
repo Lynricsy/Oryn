@@ -5581,9 +5581,10 @@ func (e ProjectRepoLfsError) Valid() bool {
 
 // Defines values for ProjectRepoPullSource.
 const (
-	RepoPullLive   ProjectRepoPullSource = "live"
-	RepoPullNone   ProjectRepoPullSource = "none"
-	RepoPullStored ProjectRepoPullSource = "stored"
+	RepoPullLive    ProjectRepoPullSource = "live"
+	RepoPullNone    ProjectRepoPullSource = "none"
+	RepoPullPending ProjectRepoPullSource = "pending"
+	RepoPullStored  ProjectRepoPullSource = "stored"
 )
 
 // Valid indicates whether the value is a known member of the ProjectRepoPullSource enum.
@@ -5592,6 +5593,8 @@ func (e ProjectRepoPullSource) Valid() bool {
 	case RepoPullLive:
 		return true
 	case RepoPullNone:
+		return true
+	case RepoPullPending:
 		return true
 	case RepoPullStored:
 		return true
@@ -20739,7 +20742,7 @@ type ProjectRepoBranchList struct {
 	BaseCommit string              `json:"baseCommit"`
 	Branches   []ProjectRepoBranch `json:"branches"`
 
-	// Pulls `live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub
+	// Pulls `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
 	Pulls ProjectRepoPullSource `json:"pulls"`
 
 	// Truncated 分支超过 500 个，只列出最近的
@@ -20959,7 +20962,7 @@ type ProjectRepoPull struct {
 	URL      string               `json:"url"`
 }
 
-// ProjectRepoPullSource `live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub
+// ProjectRepoPullSource `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
 type ProjectRepoPullSource string
 
 // ProjectRepoPullState defines model for ProjectRepoPullState.

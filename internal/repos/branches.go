@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -16,9 +18,10 @@ const (
 	branchesMax   = 500    // 分支概览至多列出多少个（最近有提交的在前）
 	graphMax      = 200000 // 算领先落后时至多读的提交数，超过就不算
 	pullsTTL      = time.Minute
-	pullsFailTTL  = 2 * time.Minute // 查询失败后这段时间内用库里存的，不再问 GitHub
-	pullsTimeout  = 8 * time.Second // 第一次打开时最多等 GitHub 这么久
-	pullsCacheMax = 256             // 缓存的项目数上限，满了整体清空
+	pullsFailTTL  = 2 * time.Minute         // 查询失败后这段时间内用库里存的，不再问 GitHub
+	pullsTimeout  = 8 * time.Second         // 问一次 GitHub 的时限
+	pullsWait     = 2500 * time.Millisecond // 第一次打开时最多让页面等这么久，之后先回库里的，取到再通知
+	pullsCacheMax = 256                     // 缓存的项目数上限，满了整体清空
 )
 
 // Branches 列出分支与各自的状态：头提交（带线程与 role）、比基线分支多和少几个提交、最近的 PR 与它的检查。默认分支排第一，
@@ -159,15 +162,15 @@ func (s *Service) aheadBehind(ctx context.Context, dir, base string, tips []stri
 	return out
 }
 
-// pullsEntry 是一个项目各分支最近的 PR；failed 时 GitHub 没答上来。
+// pullsEntry 是一个项目各分支最近的 PR；failed 时 GitHub 没答上来（有更早查到的就仍带着），pending 时还没等到。
 type pullsEntry struct {
-	pulls  map[string]apigen.ProjectRepoPull
-	at     time.Time
-	failed bool
+	pulls           map[string]apigen.ProjectRepoPull
+	at              time.Time
+	failed, pending bool
 }
 
 // branchPulls 返回各分支最近的 PR（按分支名）与它的来源。有缓存时立即返回，过期的在后台重查，有变化再通知页面；
-// GitHub 查不到时退回 webhook 存在库里的 PR（只有在 Oryn 里见过的）。
+// GitHub 查不到时用更早查到的，从没查到过时退回 webhook 存在库里的 PR（只有在 Oryn 里见过的）。
 func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]apigen.ProjectRepoPull, apigen.ProjectRepoPullSource) {
 	if s.gh == nil {
 		return nil, apigen.RepoPullNone
@@ -177,17 +180,40 @@ func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]a
 	e, ok := s.pullsCache[prj.ID]
 	s.pullsMu.Unlock()
 	switch age := now.Sub(e.at); {
-	case !ok || e.failed && age >= pullsFailTTL:
-		e = s.fetchPulls(ctx, prj.ID)
-	case !e.failed && age >= pullsTTL:
-		old := e.pulls
+	case !ok || e.failed && e.pulls == nil && age >= pullsFailTTL:
+		ch := s.fetchPulls(prj.ID)
+		select {
+		case res := <-ch:
+			e = res.Val.(pullsEntry)
+		case <-time.After(pullsWait):
+			e = pullsEntry{pending: true}
+			s.background(func(ctx context.Context) {
+				select {
+				case <-ch:
+					s.changed(prj.ID)
+				case <-ctx.Done():
+				}
+			})
+		case <-ctx.Done():
+			e = pullsEntry{failed: true}
+		}
+	case !e.failed && age >= pullsTTL, e.failed && age >= pullsFailTTL:
+		old := e
+		ch := s.fetchPulls(prj.ID)
 		s.background(func(ctx context.Context) {
-			if e := s.fetchPulls(ctx, prj.ID); !e.failed && !reflect.DeepEqual(old, e.pulls) {
-				s.changed(prj.ID)
+			select {
+			case res := <-ch:
+				if e := res.Val.(pullsEntry); e.failed != old.failed || !reflect.DeepEqual(old.pulls, e.pulls) {
+					s.changed(prj.ID)
+				}
+			case <-ctx.Done():
 			}
 		})
 	}
-	if !e.failed {
+	switch {
+	case e.failed && e.pulls != nil:
+		return e.pulls, apigen.RepoPullStored
+	case !e.failed && !e.pending:
 		if e.pulls == nil {
 			return nil, apigen.RepoPullNone
 		}
@@ -207,12 +233,15 @@ func (s *Service) branchPulls(ctx context.Context, prj db.Project) (map[string]a
 			stored[p.HeadRef] = v
 		}
 	}
+	if e.pending {
+		return stored, apigen.RepoPullPending
+	}
 	return stored, apigen.RepoPullStored
 }
 
-// fetchPulls 问一次 GitHub 并记进缓存；同一项目并发时只问一次。请求取消不影响正在问的那次。
-func (s *Service) fetchPulls(ctx context.Context, projectID string) pullsEntry {
-	ch := s.pullsGroup.DoChan(projectID, func() (any, error) {
+// fetchPulls 在后台问一次 GitHub 并记进缓存；同一项目并发时只问一次。
+func (s *Service) fetchPulls(projectID string) <-chan singleflight.Result {
+	return s.pullsGroup.DoChan(projectID, func() (any, error) {
 		ctx, cancel := context.WithTimeout(s.ctx, pullsTimeout)
 		defer cancel()
 		pulls, err := s.gh.BranchPulls(ctx, projectID)
@@ -221,21 +250,14 @@ func (s *Service) fetchPulls(ctx context.Context, projectID string) pullsEntry {
 			slog.Warn("查各分支的 PR", "project", projectID, "err", err)
 		}
 		s.pullsMu.Lock()
+		if err != nil {
+			e.pulls = s.pullsCache[projectID].pulls // 旧结果仍比库里存的全
+		}
 		if len(s.pullsCache) >= pullsCacheMax {
 			clear(s.pullsCache)
-		}
-		if old, ok := s.pullsCache[projectID]; err != nil && ok && !old.failed {
-			// 旧结果仍比库里存的全；过一个 TTL 再问
-			e = pullsEntry{pulls: old.pulls, at: e.at}
 		}
 		s.pullsCache[projectID] = e
 		s.pullsMu.Unlock()
 		return e, nil
 	})
-	select {
-	case res := <-ch:
-		return res.Val.(pullsEntry)
-	case <-ctx.Done():
-		return pullsEntry{failed: true}
-	}
 }
