@@ -432,7 +432,7 @@ describe("自动化：操作记录", () => {
 			["set_schedule", "untitled · every 6h0m0s · thread", "每 6 小时"],
 			[
 				"set_schedule",
-				"催一下 · once 2026-12-28T01:00:00Z · thread",
+				"催一下 · once 2026-12-28T12:00:00Z · thread",
 				/^催一下 · .*12月28日.* 运行一次$/,
 			],
 			[
