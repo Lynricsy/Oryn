@@ -82,6 +82,18 @@ type fakeThreads struct {
 	deleted   []string
 	// done 是已经写进会话记录的结局（控制面重启后靠它找回）。
 	done map[string]threads.TurnEvent
+	// models 是各对话实际用过的模型；没写的是查的那边，用 checker。
+	models  map[string][]string
+	checker string
+}
+
+func (f *fakeThreads) BranchModels(_ context.Context, id string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.models[id]; ok {
+		return m, nil
+	}
+	return []string{f.checker}, nil
 }
 
 func (f *fakeThreads) Create(ctx context.Context, p threads.CreateParams) (apigen.Thread, error) {
@@ -219,6 +231,7 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{
 		ID: e.thread, Kind: threads.KindWork, TitleSource: "auto", State: threads.StateIdle, OrbID: new("orb-work"), SessionDir: "x", CreatedAt: 1, UpdatedAt: 1,
 	}))
+	e.th.models, e.th.checker = map[string][]string{e.thread: {"claude-opus-5-6"}}, "gpt-6.3-astra"
 	e.boot()
 	t.Cleanup(func() { e.stop() })
 	return e
@@ -370,6 +383,22 @@ func TestCheckFailures(t *testing.T) {
 		assert.Contains(t, c.Detail, "no space left")
 		assert.Len(t, e.orbs.created, maxAttempts)
 	})
+}
+
+// 「换人」由控制面按实际用的模型核对：角色是别名、或模型不可用退回了同一个，说没问题也不算查过。
+func TestCheckBySameModelDoesNotCount(t *testing.T) {
+	e := newEnv(t)
+	e.th.checker = "anthropic/claude-opus-5-6"
+	id := e.start()
+	e.running(id)
+	e.reply(id, fence(passBody))
+	c := e.ended(id, StateFailed, ReasonSame)
+	assert.Empty(t, c.Verdict)
+
+	c2, err := e.s.Start(e.ctx, e.thread, StartParams{Model: &apigen.ModelRef{Provider: "openrouter", ID: "claude-opus-5-6"}})
+	require.NoError(t, err)
+	e.ended(c2.ID, StateFailed, ReasonSame)
+	assert.Len(t, e.orbs.created, 1, "一开始就知道是同一个模型，不开环境")
 }
 
 // 控制面在检查途中重启：结论从会话记录里找回来，不重开一遍。

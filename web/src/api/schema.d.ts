@@ -21491,10 +21491,11 @@ export interface components {
          */
         ThreadCheckState: "preparing" | "running" | "passed" | "changes" | "failed" | "canceled";
         /**
-         * @description `env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论
+         * @description 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+         *     作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
          * @enum {string}
          */
-        ThreadCheckReason: "env" | "agent" | "quota" | "timeout" | "silent";
+        ThreadCheckReason: "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "void";
         ThreadCheckItem: {
             title: string;
             detail: string;

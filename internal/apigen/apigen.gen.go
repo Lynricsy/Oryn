@@ -6940,8 +6940,10 @@ const (
 	ThreadCheckReasonAgent   ThreadCheckReason = "agent"
 	ThreadCheckReasonEnv     ThreadCheckReason = "env"
 	ThreadCheckReasonQuota   ThreadCheckReason = "quota"
+	ThreadCheckReasonSame    ThreadCheckReason = "same"
 	ThreadCheckReasonSilent  ThreadCheckReason = "silent"
 	ThreadCheckReasonTimeout ThreadCheckReason = "timeout"
+	ThreadCheckReasonVoid    ThreadCheckReason = "void"
 )
 
 // Valid indicates whether the value is a known member of the ThreadCheckReason enum.
@@ -6953,9 +6955,13 @@ func (e ThreadCheckReason) Valid() bool {
 		return true
 	case ThreadCheckReasonQuota:
 		return true
+	case ThreadCheckReasonSame:
+		return true
 	case ThreadCheckReasonSilent:
 		return true
 	case ThreadCheckReasonTimeout:
+		return true
+	case ThreadCheckReasonVoid:
 		return true
 	default:
 		return false
@@ -24189,7 +24195,8 @@ type ThreadCheck struct {
 	// ReadyAt 环境就绪、开始查的时刻
 	ReadyAt *int64 `json:"readyAt,omitempty"`
 
-	// Reason `env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论
+	// Reason 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+	// 作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
 	Reason *ThreadCheckReason `json:"reason,omitempty"`
 	Role   *string            `json:"role,omitempty"`
 
@@ -24217,7 +24224,8 @@ type ThreadCheckList struct {
 	Checks []ThreadCheck `json:"checks"`
 }
 
-// ThreadCheckReason `env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论
+// ThreadCheckReason 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+// 作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
 type ThreadCheckReason string
 
 // ThreadCheckState `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了

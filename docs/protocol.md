@@ -7669,7 +7669,7 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 |`POST /api/v1/threads/{id}/checks/{checkId}/cancel`|`cancelThreadCheck`|不查了；已经结束的原样返回|
 
 - **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。
-- **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论。
+- **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论、`same` 查的和做的其实是同一个模型（按两边对话里实际用的模型核对，角色是别名、或模型不可用退回了别的都认得出）。
 - **只读**：检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。能改到别处的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_read_only`；流只放行出站代理、agent 与图片；出站代理拒绝 git 推送与 GitHub 写操作；不下发 MCP 服务器与 SSH 主机，不接记忆。项目与全局的环境变量照常下发（setup 与测试要用），用这些密钥能写的外部服务不在限制之内。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。

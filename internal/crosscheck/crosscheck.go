@@ -16,6 +16,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,7 @@ const (
 	ReasonQuota   = "quota"
 	ReasonTimeout = "timeout"
 	ReasonSilent  = "silent"
+	ReasonSame    = "same"
 )
 
 // 错误码。
@@ -53,6 +56,7 @@ const (
 	CodeBusy        = "thread_busy"
 	CodeRunning     = "check_running"
 	CodeUnsupported = "check_unsupported"
+	codeSame        = "same_model"
 )
 
 const (
@@ -86,6 +90,7 @@ type Threads interface {
 	Deliver(ctx context.Context, threadID string, m threads.AutoMessage, ack func(err error)) (cancel func() bool, err error)
 	RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
 	MessageBranch(ctx context.Context, id string) (threads.MessageBranch, error)
+	BranchModels(ctx context.Context, id string) ([]string, error)
 }
 
 // Orbs 是检查用到的环境操作（*orbs.Service）。
@@ -354,7 +359,11 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 				return // 控制面在退出：下次启动重来
 			}
 			log.Warn("检查环境没开成", "err", err)
-			end = failed(ReasonEnv, clip(err.Error(), maxTextRunes))
+			reason := ReasonEnv
+			if e, ok := errors.AsType[*Error](err); ok && e.Code == codeSame {
+				reason = ReasonSame
+			}
+			end = failed(reason, clip(err.Error(), maxTextRunes))
 		}
 	}
 	if end.State == "" && c.State == StateRunning {
@@ -442,6 +451,11 @@ func (s *Service) await(ctx context.Context, c db.ThreadCheck, events <-chan thr
 			if err != nil {
 				return failed(ReasonAgent, err.Error())
 			}
+			if same, err := s.sameModel(ctx, c); err != nil {
+				continue // 读不出来就不能算查过：下一次复查再来
+			} else if same != "" {
+				return failed(ReasonSame, same)
+			}
 			return db.FinishThreadCheckParams{State: state, Verdict: string(b)}
 		}
 		if asked {
@@ -459,6 +473,30 @@ func (s *Service) await(ctx context.Context, c db.ThreadCheck, events <-chan thr
 }
 
 const askAgain = "Your last reply has no usable verdict. Do not check anything again. Reply with only the fenced `json` block described in your instructions. If you could not finish checking, say so in plain text instead."
+
+// sameModel 核对这一遍到底是不是换了人：查的对话里实际用过的模型，做的那边也用过就返回它。角色可能是别名，指定的模型不可用时
+// agent 会退回别的模型，都只能看实际用的。
+func (s *Service) sameModel(ctx context.Context, c db.ThreadCheck) (string, error) {
+	did, err := s.th.BranchModels(ctx, c.ThreadID)
+	if err != nil {
+		return "", err
+	}
+	checked, err := s.th.BranchModels(ctx, *c.CheckThreadID)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range checked {
+		if usedModel(did, m) {
+			return m, nil
+		}
+	}
+	return "", nil
+}
+
+// usedModel 报告 models 里有没有 m：同一个模型可以经不同的服务商用，只比名字的最后一段。
+func usedModel(models []string, m string) bool {
+	return slices.ContainsFunc(models, func(o string) bool { return strings.EqualFold(path.Base(o), path.Base(m)) })
+}
 
 // turnTag 是一遍检查两次投递的标签：第一次交任务，第二次催结论。
 func turnTag(checkID string, asked bool) string {
@@ -570,6 +608,15 @@ func (s *Service) tryOpen(ctx context.Context, c db.ThreadCheck) error {
 	t, src, err := source(ctx, s.st.Q, c.ThreadID)
 	if err != nil {
 		return err
+	}
+	if c.Model != "" {
+		did, err := s.th.BranchModels(ctx, c.ThreadID)
+		if err != nil {
+			return err
+		}
+		if usedModel(did, c.Model) {
+			return errf(codeSame, "%s", c.Model) // 不用开环境就知道查不了
+		}
 	}
 	mounts, err := s.st.Q.ListOrbRepos(ctx, src.ID)
 	if err != nil {

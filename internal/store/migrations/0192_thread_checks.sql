@@ -10,8 +10,9 @@ CREATE TABLE thread_checks (
     id              TEXT    PRIMARY KEY,
     thread_id       TEXT    NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
     state           TEXT    NOT NULL CHECK (state IN ('preparing', 'running', 'passed', 'changes', 'failed', 'canceled')),
-    -- env 环境没开成；agent 检查的 agent 出错；quota 额度用完；timeout 超时；silent 没给出结论
-    reason          TEXT    NOT NULL DEFAULT '' CHECK (reason IN ('', 'env', 'agent', 'quota', 'timeout', 'silent')),
+    -- failed：env 环境没开成；agent 检查的 agent 出错；quota 额度用完；timeout 超时；silent 没给出结论；same 查的和做的是同一个模型。
+    -- canceled：void 查到一半又改了，这一遍作废；空 = 主人不查了
+    reason          TEXT    NOT NULL DEFAULT '' CHECK (reason IN ('', 'env', 'agent', 'quota', 'timeout', 'silent', 'same', 'void')),
     -- 给人看的一句原因，failed 时才有
     detail          TEXT    NOT NULL DEFAULT '',
     role            TEXT    NOT NULL DEFAULT '',
