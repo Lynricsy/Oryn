@@ -2,16 +2,19 @@ package threads
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -51,7 +54,7 @@ const (
 )
 
 // injectBlock 是回答里写给主任务的那一段：另外存在 request 里，不算回答。
-var injectBlock = regexp.MustCompile(`(?s)<inject>.*?</inject>`)
+var injectBlock = regexp.MustCompile(`(?s)<inject>(.*?)</inject>`)
 
 // asideFlags 取出帧上两个与旁问有关的字段。
 func asideFlags(frame []byte) (aside bool, steers string) {
@@ -221,7 +224,11 @@ func (s *Service) asideRefusedLocked(t *thread, p *pendingCmd, command string, r
 		AsideID  string `json:"asideId"`
 	}
 	if r.Success && json.Unmarshal(r.Data, &d) == nil && d.Accepted {
-		s.openAsideLocked(t, p.send, d.AsideID)
+		if p.send.aside == nil { // Core 先推送这条旁问的帧再应答：没见过就是丢了，它可能早已答完
+			s.openAsideLocked(t, p.send, d.AsideID)
+			p.send.asideLost = p.send.aside != nil
+			s.checkAsidesLocked(t)
+		}
 		return false
 	}
 	if !p.send.openIn(t) {
@@ -335,6 +342,7 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 	if r == nil || r.aside == nil {
 		return
 	}
+	r.asideLost, r.adrift = false, false
 	a := r.aside
 	was := *a
 	if f.Status != "running" { // 在答的时候这一帧不带回答，内容来自增量
@@ -371,6 +379,101 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 			t.keys.finish(r.key, sendOK(r.cmdType), true)
 		}
 	}
+}
+
+// ---- 丢帧之后的核对 ----
+
+// loseAsidesLocked 在重新同步（丢帧、控制面重启）后的第一份快照到达时调用：留着的帧都已补发，此时还没有去处的旁问，
+// 说明去处的那一帧可能丢了。调用方持有 t.mu。
+func (s *Service) loseAsidesLocked(t *thread) {
+	for _, r := range t.sends {
+		if r.aside != nil && r.state == sendAccepted && r.proc == t.rxProc {
+			r.asideLost = true
+		}
+	}
+	s.checkAsidesLocked(t)
+}
+
+// checkAsidesLocked 向 Core 要旁路提问的记录，核对丢过帧的旁问：答完的补上回答，还在答的继续等它的帧。会话静止时 Core 已经把
+// 没答完的都交还了，剩下的对照会话记录：原话或整理后的要求在里面就是送达，不在就放回输入框。会话还在跑、记录里又没有的，
+// 可能排在另一条旁问后面，等静止时再核对一次。调用方持有 t.mu。
+func (s *Service) checkAsidesLocked(t *thread) {
+	if t.checkingAsides || t.agent == nil || !slices.ContainsFunc(t.sends, func(r *outSend) bool { return r.asideLost && !r.adrift }) {
+		return
+	}
+	t.checkingAsides = true
+	proc := t.rxProc
+	err := s.enqueueLocked(t, []byte(`{"type":"get_btw_history"}`), &pendingCmd{cmdType: "get_btw_history", after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+		t.checkingAsides = false
+		if t.rxProc != proc || t.unsynced { // 又断过：重新同步后再问
+			return
+		}
+		var d struct {
+			Records []btwRecord `json:"records"`
+		}
+		if env.OK() {
+			_ = json.Unmarshal(data, &d)
+		}
+		s.asidesCheckedLocked(t, d.Records)
+	}})
+	if err != nil {
+		t.checkingAsides = false
+	}
+}
+
+type btwTurn struct {
+	Question  string `json:"question"`
+	Answer    string `json:"answer"`
+	Status    string `json:"status"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type btwRecord struct {
+	btwTurn
+	FollowUps []btwTurn `json:"followUps"`
+}
+
+func (s *Service) asidesCheckedLocked(t *thread, records []btwRecord) {
+	var turns []btwTurn
+	for _, r := range records {
+		turns = append(append(turns, r.btwTurn), r.FollowUps...)
+	}
+	// 记录里没有旁问的 id，只能按问题认；同样的问题问过几次时，后问的对后面的
+	slices.SortStableFunc(turns, func(a, b btwTurn) int { return cmp.Compare(b.CreatedAt, a.CreatedAt) })
+	for _, r := range slices.Backward(slices.Clone(t.sends)) {
+		if !r.asideLost || r.aside == nil || r.aside.Status != asideRunning {
+			continue
+		}
+		question := strings.TrimSpace(r.aside.Question)
+		i := slices.IndexFunc(turns, func(b btwTurn) bool { return strings.TrimSpace(b.Question) == question })
+		if i < 0 {
+			continue
+		}
+		turn := turns[i]
+		turns = slices.Delete(turns, i, i+1)
+		f := &coreAside{ID: r.aside.CoreID, Answer: turn.Answer, Status: turn.Status}
+		if m := injectBlock.FindStringSubmatch(turn.Answer); m != nil { // 有没有真的进主任务，之后看会话记录
+			f.Delivery, f.InjectedText = asideSending, strings.TrimSpace(m[1])
+		} else if turn.Status == "error" { // Core 答不出时把原话交给主任务
+			f.HandBack = "agent"
+		}
+		s.asideMovedLocked(t, f)
+		r.asideLost = turn.Status != "running"
+	}
+	if !t.settled {
+		return
+	}
+	for _, r := range t.sends {
+		if !r.asideLost || r.aside == nil {
+			continue
+		}
+		if r.aside.Status == asideRunning {
+			r.aside.Status = asideFailed
+			s.saveAsideLocked(t, r)
+		}
+		r.adrift, r.queueID = true, "" // 静止时 Core 的排队区是空的
+	}
+	s.watchSendsLocked(t)
 }
 
 // expectInjectLocked 让这条消息改为等整理后的要求在会话里出现；正文仍是主人的原话，放回输入框时用它。调用方持有 t.mu。

@@ -45,6 +45,7 @@ func asked(t *testing.T) (*fixture, *thread, *agentConn) {
 	assert.Contains(t, wire, `"orynKey":"`+asideKey+`"`)
 	assert.NotContains(t, wire, "orynAside")
 	assert.NotContains(t, wire, `"message"`)
+	f.aside(th, `"status":"running","answer":""`) // Core 先推送这一帧再应答
 	f.respond(th, wire, true, `{"accepted":true,"asideId":"c1"}`)
 	return f, th, a
 }
@@ -409,4 +410,98 @@ func TestAsideReturnedKeepsDraft(t *testing.T) {
 	frames := sentOf(a, "继续")
 	require.Len(t, frames, 1)
 	assert.Contains(t, frames[0], "新稿")
+}
+
+// 结束的帧丢在断线里（环境的帧缓冲溢出、或控制面没记下处理到哪）：重新同步后向 Core 核对。答完的补上回答；没答完的，原话或
+// 整理后的要求进了主任务的就是送达，没进的放回输入框；还在答的、排着的不动。任何一种都不再写给 agent。
+func TestAsideEndLost(t *testing.T) {
+	const q = `"question":"为什么用 A"`
+	record := func(state string) string {
+		return `{"records":[{"id":"r1","question":"更早的","answer":"旧","status":"complete","createdAt":1,"followUps":[{` + q + `,"createdAt":2,` + state + `}]}]}`
+	}
+	complete := record(`"status":"complete","answer":"因为快"`)
+	forwarded := record(`"status":"complete","answer":"<inject>改用 B</inject>好"`)
+	cancelled := record(`"status":"cancelled","answer":"因"`)
+	inject := `{"type":"custom_message","id":"m1","parentId":null,"customType":"btw-inject","content":"改用 B"}`
+	for name, tc := range map[string]struct {
+		before            string // 断线之前收到的最后一帧
+		records, entry    string
+		settled           bool
+		status, handling  string
+		returned, waiting bool
+	}{
+		"答完":        {records: complete, settled: true, status: asideDone, handling: asideNone},
+		"答完，主任务还在跑": {records: complete, status: asideDone, handling: asideNone},
+		"整理后转了":     {records: forwarded, entry: inject, settled: true, status: asideDone, handling: asideSent},
+		"整理后没进主任务":  {records: forwarded, settled: true, status: asideDone, handling: asideReturned, returned: true},
+		"原话交给了主任务":  {records: cancelled, entry: "原话", settled: true, status: asideFailed, handling: asideOriginal},
+		"原话交给了主任务，只丢了交还那一帧": {before: `"status":"cancelled","answer":"因"`, records: cancelled, entry: "原话", settled: true, status: asideFailed, handling: asideOriginal},
+		"停止后没有交给谁":          {records: cancelled, settled: true, status: asideFailed, handling: asideReturned, returned: true},
+		"查不到":               {records: `{"records":[]}`, settled: true, status: asideFailed, handling: asideReturned, returned: true},
+		"还在答":               {records: record(`"status":"running","answer":"因"`), status: asideRunning, handling: asideNone, waiting: true},
+		"查不到，可能排在别的后面":      {records: `{"records":[]}`, status: asideRunning, handling: asideNone, waiting: true},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, "/重启=", restart), func(t *testing.T) {
+				f, th, a := asked(t)
+				if tc.before != "" {
+					f.aside(th, tc.before)
+				}
+				if restart {
+					id := th.id
+					f, a = restartOn(t, f, id, "bootA.1")
+					var err error
+					th, err = f.s.get(f.ctx, id)
+					require.NoError(t, err)
+				} else {
+					f.s.sendCheck = 5 * time.Millisecond
+					f.s.onFramesLost(f.ctx, th)
+				}
+				switch tc.entry {
+				case "":
+				case "原话":
+					f.userEntry(th.id, "e1", "为什么用 A")
+				default:
+					_, err := f.st.Q.UpsertEntry(f.ctx, db.UpsertEntryParams{ThreadID: th.id, File: "s.jsonl", EntryID: "m1", Type: "custom_message", Payload: []byte(tc.entry)})
+					require.NoError(t, err)
+				}
+				wire := sent(a)
+				f.respond(th, frameOf(wire, `"get_state"`), true, fmt.Sprintf(`{"isStreaming":%t,"isSettled":%t}`, !tc.settled, tc.settled))
+				wire = append(wire, sent(a)...)
+				f.respond(th, frameOf(wire, `"get_btw_history"`), true, tc.records)
+				if tc.waiting {
+					time.Sleep(50 * time.Millisecond)
+					f.wantAside(th, tc.status, tc.handling)
+					f.aside(th, `"status":"complete","answer":"因为快"`)
+					assert.Equal(t, "因为快", f.wantAside(th, asideDone, asideNone).Answer, "之后的帧照常处理")
+					assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+					return
+				}
+				require.Eventually(t, func() bool {
+					got := f.asides(th)
+					return string(got[0].Status) == tc.status && string(got[0].Handling) == tc.handling
+				}, 5*time.Second, 5*time.Millisecond, "%v", f.asides(th))
+				if tc.status == asideDone && tc.handling == asideNone {
+					assert.Equal(t, "因为快", f.asides(th)[0].Answer)
+				}
+				if tc.returned {
+					f.waitCopies(th.id, "为什么用 A")
+				} else {
+					assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+					assert.Empty(t, f.copies(th.id))
+				}
+				assert.Empty(t, frameOf(append(wire, sent(a)...), "为什么用 A"), "不再写给 agent")
+			})
+		}
+	}
+}
+
+// 重放的应答说收下了、却没见过它的帧：那一帧连同结果一起丢了，立刻核对。
+func TestAsideAcceptedAfterEnd(t *testing.T) {
+	f, th, a := workingThread(t)
+	f.sendKeyed(th.id, asideKey, asideFrame("为什么用 A"), noReply)
+	f.respond(th, frameOf(sent(a), `"btw_aside"`), true, `{"accepted":true,"asideId":"c1"}`)
+	f.respond(th, frameOf(sent(a), `"get_btw_history"`), true, `{"records":[{"id":"r1","question":"为什么用 A","answer":"因为快","status":"complete","createdAt":1}]}`)
+	assert.Equal(t, "因为快", f.wantAside(th, asideDone, asideNone).Answer)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
 }
