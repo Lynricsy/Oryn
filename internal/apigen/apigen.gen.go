@@ -5489,6 +5489,27 @@ func (e ProjectPrebuildState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectRepoChecksState.
+const (
+	RepoChecksFailure ProjectRepoChecksState = "failure"
+	RepoChecksPending ProjectRepoChecksState = "pending"
+	RepoChecksSuccess ProjectRepoChecksState = "success"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoChecksState enum.
+func (e ProjectRepoChecksState) Valid() bool {
+	switch e {
+	case RepoChecksFailure:
+		return true
+	case RepoChecksPending:
+		return true
+	case RepoChecksSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectRepoErrorCode.
 const (
 	RepoErrAuthFailed     ProjectRepoErrorCode = "auth_failed"
@@ -5552,6 +5573,48 @@ func (e ProjectRepoLfsError) Valid() bool {
 	case ProjectRepoLfsErrorLfsNoSpace:
 		return true
 	case ProjectRepoLfsErrorLfsUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoPullSource.
+const (
+	RepoPullLive   ProjectRepoPullSource = "live"
+	RepoPullNone   ProjectRepoPullSource = "none"
+	RepoPullStored ProjectRepoPullSource = "stored"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullSource enum.
+func (e ProjectRepoPullSource) Valid() bool {
+	switch e {
+	case RepoPullLive:
+		return true
+	case RepoPullNone:
+		return true
+	case RepoPullStored:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoPullState.
+const (
+	RepoPullClosed ProjectRepoPullState = "closed"
+	RepoPullMerged ProjectRepoPullState = "merged"
+	RepoPullOpen   ProjectRepoPullState = "open"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullState enum.
+func (e ProjectRepoPullState) Valid() bool {
+	switch e {
+	case RepoPullClosed:
+		return true
+	case RepoPullMerged:
+		return true
+	case RepoPullOpen:
 		return true
 	default:
 		return false
@@ -20648,6 +20711,52 @@ type ProjectRepoAvatar struct {
 	Login string `json:"login"`
 }
 
+// ProjectRepoBranch defines model for ProjectRepoBranch.
+type ProjectRepoBranch struct {
+	// Ahead 比基线分支多几个提交；历史太长没算时省略
+	Ahead *int `json:"ahead,omitempty"`
+
+	// Behind 比基线分支少几个提交；历史太长没算时省略
+	Behind *int `json:"behind,omitempty"`
+
+	// Commit 提交摘要、父提交、关联线程与 role
+	Commit ProjectRepoCommit `json:"commit"`
+
+	// Default 基线分支
+	Default bool   `json:"default"`
+	Name    string `json:"name"`
+
+	// Pull 从这个分支开出的最近一个 PR
+	Pull *ProjectRepoPull `json:"pull,omitempty"`
+}
+
+// ProjectRepoBranchList defines model for ProjectRepoBranchList.
+type ProjectRepoBranchList struct {
+	// Base 基线分支名
+	Base string `json:"base"`
+
+	// BaseCommit 基线分支的头提交
+	BaseCommit string              `json:"baseCommit"`
+	Branches   []ProjectRepoBranch `json:"branches"`
+
+	// Pulls `live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub
+	Pulls ProjectRepoPullSource `json:"pulls"`
+
+	// Truncated 分支超过 500 个，只列出最近的
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoChecks 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+type ProjectRepoChecks struct {
+	Failed  *int                   `json:"failed,omitempty"`
+	Passed  *int                   `json:"passed,omitempty"`
+	Pending *int                   `json:"pending,omitempty"`
+	State   ProjectRepoChecksState `json:"state"`
+}
+
+// ProjectRepoChecksState defines model for ProjectRepoChecksState.
+type ProjectRepoChecksState string
+
 // ProjectRepoCommit 提交摘要、父提交、关联线程与 role
 type ProjectRepoCommit struct {
 	AuthorEmail string `json:"authorEmail"`
@@ -20835,6 +20944,26 @@ type ProjectRepoPersonActivity struct {
 	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
 	Role *ProjectRepoRole `json:"role,omitempty"`
 }
+
+// ProjectRepoPull 从这个分支开出的最近一个 PR
+type ProjectRepoPull struct {
+	// Checks 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+	Checks *ProjectRepoChecks `json:"checks,omitempty"`
+
+	// Conflict 与目标分支有冲突；GitHub 还没算出来时省略
+	Conflict *bool                `json:"conflict,omitempty"`
+	Draft    bool                 `json:"draft"`
+	Number   int                  `json:"number"`
+	State    ProjectRepoPullState `json:"state"`
+	Title    string               `json:"title"`
+	URL      string               `json:"url"`
+}
+
+// ProjectRepoPullSource `live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub
+type ProjectRepoPullSource string
+
+// ProjectRepoPullState defines model for ProjectRepoPullState.
+type ProjectRepoPullState string
 
 // ProjectRepoRef defines model for ProjectRepoRef.
 type ProjectRepoRef struct {
@@ -33859,6 +33988,9 @@ type ServerInterface interface {
 	// GetProjectRepoBlob 项目仓库镜像里一个文件的内容（M24）
 	// (GET /api/v1/projects/{id}/repo/blob)
 	GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams)
+	// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+	// (GET /api/v1/projects/{id}/repo/branches)
+	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 	// (GET /api/v1/projects/{id}/repo/commits)
 	ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams)
@@ -37165,6 +37297,12 @@ func (_ Unimplemented) GetProjectRepoActivity(w http.ResponseWriter, r *http.Req
 // GetProjectRepoBlob 项目仓库镜像里一个文件的内容（M24）
 // (GET /api/v1/projects/{id}/repo/blob)
 func (_ Unimplemented) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+// (GET /api/v1/projects/{id}/repo/branches)
+func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51276,6 +51414,32 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoBlob(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectRepoBranches operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRepoBranches(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectRepoCommits operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request) {
 
@@ -59464,6 +59628,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/counts", wrapper.GetProjectRepoCounts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/branches", wrapper.ListProjectRepoBranches)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/paths", wrapper.ListProjectRepoPaths)

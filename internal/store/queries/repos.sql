@@ -85,6 +85,11 @@ FROM repo_commit_threads rct LEFT JOIN threads t ON t.id = rct.thread_id
 WHERE rct.project_id = @project_id AND rct.sha IN (sqlc.slice('shas'));
 
 -- Threads linked to pull requests of a repository, earliest link first.
+-- name: ListRepoPulls :many
+SELECT number, title, state, draft, html_url, checks, head_ref FROM github_pulls
+WHERE repo_id = @repo_id AND same_repo = 1
+ORDER BY number;
+
 -- name: ListRepoPullThreads :many
 SELECT tp.number, tp.thread_id, t.title
 FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id

@@ -170,6 +170,20 @@ func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// ListProjectRepoBranches 列出项目仓库的分支与各自的状态。
+func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Branches(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListProjectRepoPaths 列出项目仓库镜像在 ref 下全部文件的路径。
 func (s *Server) ListProjectRepoPaths(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoPathsParams) {
 	svc, ok := s.reposSvc(w)

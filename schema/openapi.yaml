@@ -1245,6 +1245,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoCounts' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/branches:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoBranches
+      summary: 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+      description: |
+        默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；问不到时退回 Oryn 收到过的
+        （`pulls: stored`）。
+      responses:
+        '200':
+          description: 分支
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoBranchList' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/paths:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15511,6 +15528,61 @@ components:
           description: 多的在前；不受 `who` 影响
           items: { $ref: '#/components/schemas/ProjectRepoPersonActivity' }
         statsPending: { type: boolean, description: 改动大小还在后台算 }
+    ProjectRepoBranchList:
+      type: object
+      required: [base, baseCommit, pulls, branches, truncated]
+      properties:
+        base: { type: string, description: 基线分支名 }
+        baseCommit: { type: string, description: 基线分支的头提交 }
+        pulls: { $ref: '#/components/schemas/ProjectRepoPullSource' }
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoBranch' }
+        truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
+    ProjectRepoPullSource:
+      type: string
+      enum: [live, stored, none]
+      x-enum-varnames: [RepoPullLive, RepoPullStored, RepoPullNone]
+      description: '`live` = 刚从 GitHub 取的；`stored` = GitHub 问不到，用 Oryn 收到过的；`none` = 仓库不在 GitHub'
+    ProjectRepoBranch:
+      type: object
+      required: [name, default, commit]
+      properties:
+        name: { type: string }
+        default: { type: boolean, description: 基线分支 }
+        commit: { $ref: '#/components/schemas/ProjectRepoCommit' }
+        ahead: { type: integer, description: 比基线分支多几个提交；历史太长没算时省略 }
+        behind: { type: integer, description: 比基线分支少几个提交；历史太长没算时省略 }
+        pull: { $ref: '#/components/schemas/ProjectRepoPull' }
+    ProjectRepoPull:
+      type: object
+      description: 从这个分支开出的最近一个 PR
+      required: [number, title, state, draft, url]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        state: { $ref: '#/components/schemas/ProjectRepoPullState' }
+        draft: { type: boolean }
+        url: { type: string, x-go-name: URL }
+        conflict: { type: boolean, description: 与目标分支有冲突；GitHub 还没算出来时省略 }
+        checks: { $ref: '#/components/schemas/ProjectRepoChecks' }
+    ProjectRepoPullState:
+      type: string
+      enum: [open, closed, merged]
+      x-enum-varnames: [RepoPullOpen, RepoPullClosed, RepoPullMerged]
+    ProjectRepoChecks:
+      type: object
+      description: 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+      required: [state]
+      properties:
+        state: { $ref: '#/components/schemas/ProjectRepoChecksState' }
+        passed: { type: integer }
+        failed: { type: integer }
+        pending: { type: integer }
+    ProjectRepoChecksState:
+      type: string
+      enum: [pending, success, failure]
+      x-enum-varnames: [RepoChecksPending, RepoChecksSuccess, RepoChecksFailure]
     ProjectRepoCounts:
       type: object
       required: [commits, mainline, branches, tags]
