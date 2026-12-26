@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -318,4 +319,204 @@ func TestTurnUndoNotesSaveBeforeConfirm(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, p.Repos[0].Items, 1)
 	assert.True(t, p.Repos[0].Items[0].Saved)
+}
+
+// killUndo 让撤回在 step 那一步被杀，然后收拾（as 在两者之间，相当于进程停着的时候）。
+func killUndo(t *testing.T, f *undoFixture, turn, step string, as func()) apigen.TurnUndoInterrupted {
+	t.Helper()
+	req := undoAll(f.preview(turn), turn)
+	hookUndo(t, func(s string) {
+		if s == step {
+			panic("killed")
+		}
+	})
+	assert.Panics(t, func() { _, _ = f.r.undoTurns(t.Context(), f.repos, req) }, "没有走到 %s", step)
+	testHookTurnUndo = nil
+	as()
+	require.NoError(t, os.RemoveAll(f.r.tmpDir()))
+	require.NoError(t, f.r.finishTurnUndo(t.Context()))
+	f.clean()
+	st, err := f.r.readUndoState()
+	require.NoError(t, err)
+	return *st.Interrupted
+}
+
+// 被杀之后、重启之前主人写的、改过权限的，都不是撤回写的那一份。
+func TestTurnUndoKilledThenTouched(t *testing.T) {
+	t.Run("还没写就被杀，主人自己写了同样的", func(t *testing.T) {
+		f := newUndoFixture(t, map[string]string{"x.txt": "x\n"})
+		f.turn("t", func() { f.remove("x.txt") })
+		in := killUndo(t, f, "t", "link x.txt", func() { f.write("x.txt", "x\n") })
+		assert.Equal(t, "x\n", f.read("x.txt"))
+		assert.Equal(t, []apigen.TurnUndoSelection{{Paths: []string{"x.txt"}}}, in.Left)
+	})
+	t.Run("写成之后主人收紧了权限", func(t *testing.T) {
+		f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+		f.turn("t", func() { f.write("a.txt", "2\n") })
+		in := killUndo(t, f, "t", "record", func() { f.chmod("a.txt", 0o600) })
+		assert.Equal(t, os.FileMode(0o600), f.perm("a.txt"))
+		assert.Equal(t, []apigen.TurnUndoSelection{{Paths: []string{"a.txt"}}}, in.Left)
+	})
+}
+
+// 规则后来又变了、或规则本身不在快照里时，本来就在磁盘上的文件同样不删。
+func TestTurnUndoKeepsFilesHiddenByOtherRules(t *testing.T) {
+	check := func(t *testing.T, f *undoFixture) {
+		t.Helper()
+		assert.Equal(t, "delete blocked ignored", status(f.preview("t"))["secret.env"])
+		f.undo("t")
+		assert.Equal(t, "KEY=1\n", f.read("secret.env"))
+		assert.NoFileExists(t, f.path("new.txt"), "真是新建的照常撤")
+	}
+	t.Run("规则在这一轮之后才改", func(t *testing.T) {
+		f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+		f.write(".git/info/exclude", "secret.env\n")
+		f.turn("t", func() { f.write("secret.env", "KEY=1\n"); f.git("add", "-f", "secret.env") })
+		f.write(".git/info/exclude", "")
+		assert.Equal(t, "delete blocked ignored", status(f.preview("t"))["secret.env"], "说不清当时的规则就不删")
+	})
+	t.Run("不进快照的 .gitignore", func(t *testing.T) {
+		f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+		f.write(".gitignore", ".gitignore\nsecret.env\n")
+		f.write("secret.env", "KEY=1\n")
+		time.Sleep(100 * time.Millisecond)
+		f.turn("t", func() { f.write(".gitignore", ".gitignore\n"); f.write("new.txt", "n\n") })
+		f.write("secret.env", "KEY=1\n") // 之后又动过，靠创建时间认
+		if existed := existedBefore(f.path("secret.env"), lstat(t, f.path("secret.env")), time.Now().UnixNano()+int64(time.Hour)); !existed {
+			t.Skip("文件系统不记时间")
+		}
+		check(t, f)
+	})
+	t.Run("仓库外的忽略文件", func(t *testing.T) {
+		f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+		rules := filepath.Join(f.r.home, "ignore")
+		writeFile(t, rules, "secret.env\n")
+		f.git("config", "core.excludesFile", rules)
+		f.turn("t", func() { f.write("secret.env", "KEY=1\n"); writeFile(t, rules, "") })
+		assert.Equal(t, "delete blocked ignored", status(f.preview("t"))["secret.env"])
+	})
+}
+
+func lstat(t *testing.T, p string) os.FileInfo {
+	t.Helper()
+	st, err := os.Lstat(p)
+	require.NoError(t, err)
+	return st
+}
+
+// 目录要换回同名文件，但那个目录是线程的工作目录、或设了特别权限：预览时就说撤不了，不去掉它。
+func TestTurnUndoKeepsProtectedDirInTheWay(t *testing.T) {
+	for name, protect := range map[string]func(f *undoFixture){
+		"工作目录": func(f *undoFixture) {
+			f.r.threads = map[string]*thread{"x": {sup: &supervisor{spec: startSpec{cwd: f.path("app/sub")}}}}
+		},
+		"私密目录": func(f *undoFixture) { f.chmod("app/sub", 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUndoFixture(t, map[string]string{"app": "file\n", "b.txt": "1\n"})
+			f.turn("t", func() { f.remove("app"); f.write("app/sub/x.txt", "x\n"); f.write("b.txt", "2\n") })
+			protect(f)
+			for _, it := range f.preview("t").Repos[0].Items {
+				if it.File.Path != "b.txt" {
+					assert.Equal(t, apigen.TurnUndoBlocked, it.Status)
+				}
+			}
+			f.undo("t")
+			assert.Equal(t, "1\n", f.read("b.txt"))
+			assert.Equal(t, "x\n", f.read("app/sub/x.txt"))
+		})
+	}
+}
+
+// 同一仓库的几份工作树共用引用：原来的位置换成了另一份，也不照旧记录写。
+func TestTurnUndoReplacedWorktree(t *testing.T) {
+	setup := func(t *testing.T) (f *undoFixture, swap func()) {
+		f = newUndoFixture(t, map[string]string{"x.txt": "x\n"})
+		wt, main := filepath.Join(f.r.home, "wt"), f.top
+		f.git("worktree", "add", "-q", "--detach", wt)
+		f.top, f.repos = wt, []turnRepo{{top: wt}}
+		f.turn("t", func() { f.remove("x.txt") })
+		return f, func() {
+			gitIn(t, f.r.home, main, "worktree", "move", wt, wt+"-moved")
+			gitIn(t, f.r.home, main, "worktree", "add", "-q", "--detach", wt)
+		}
+	}
+	kept := []apigen.TurnUndoSelection{{Paths: []string{"x.txt"}}}
+	t.Run("中断之后", func(t *testing.T) {
+		f, swap := setup(t)
+		in := killUndo(t, f, "t", "record", swap)
+		assert.Equal(t, "x\n", f.read("x.txt"))
+		assert.Equal(t, kept, in.Left, "没能退回的要告诉主人")
+	})
+	t.Run("恢复时", func(t *testing.T) {
+		f, swap := setup(t)
+		rec := f.undo("t")
+		swap()
+		res := f.restore(rec.ID)
+		assert.Zero(t, res.Restored)
+		assert.Equal(t, kept, res.Kept)
+		assert.Equal(t, "x\n", f.read("x.txt"))
+	})
+}
+
+// 放回来的文件因为一起放回来的 .gitignore 又看不见了，也能一次恢复。
+func TestTurnUndoRestoresIgnoredAgain(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	f.write(".gitignore", "x.log\n")
+	f.write("x.log", "x\n")
+	f.git("add", "-f", ".gitignore", "x.log")
+	f.git("commit", "-qm", "log")
+	f.turn("t", func() { f.git("rm", "-q", "x.log"); f.write(".gitignore", "") })
+	rec := f.undo("t")
+	require.Equal(t, "x\n", f.read("x.log"))
+	res := f.restore(rec.ID)
+	assert.Empty(t, res.Kept)
+	assert.NoFileExists(t, f.path("x.log"))
+	assert.Empty(t, f.read(".gitignore"))
+}
+
+// 只恢复了一部分之后再恢复，不把看着像改名的两件事牵在一起。
+func TestTurnUndoRestoreInTwoSteps(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"old.txt": lines(nil)})
+	f.turn("one", func() { f.remove("old.txt") })
+	f.turn("two", func() { f.write("new.txt", lines(nil)) })
+	rec := f.undo("one", "two")
+	f.write("old.txt", "human\n") // 恢复时冲突：只有 new.txt 能恢复
+	res := f.restore(rec.ID)
+	assert.Equal(t, 1, res.Restored)
+	assert.Equal(t, []apigen.TurnUndoSelection{{Paths: []string{"old.txt"}}}, res.Kept)
+	assert.Equal(t, "human\n", f.read("old.txt"))
+	f.write("old.txt", lines(nil))
+	assert.Equal(t, 1, f.restore(rec.ID).Restored)
+	assert.NoFileExists(t, f.path("old.txt"))
+	assert.Equal(t, lines(nil), f.read("new.txt"))
+}
+
+// 仓库一时看不了时留着日志，不当成已经换掉。
+func TestTurnUndoKeepsJournalWhenRepoUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受目录权限限制")
+	}
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	box := filepath.Join(f.r.home, "box")
+	require.NoError(t, os.Mkdir(box, 0o755))
+	require.NoError(t, os.Rename(f.top, filepath.Join(box, "repo")))
+	f.top = filepath.Join(box, "repo")
+	f.repos = []turnRepo{{top: f.top}}
+	f.turn("t", func() { f.write("a.txt", "2\n") })
+	req := undoAll(f.preview("t"), "t")
+	hookUndo(t, func(s string) {
+		if s == "record" {
+			panic("killed")
+		}
+	})
+	assert.Panics(t, func() { _, _ = f.r.undoTurns(t.Context(), f.repos, req) })
+	testHookTurnUndo = nil
+	require.NoError(t, os.Chmod(box, 0))
+	t.Cleanup(func() { _ = os.Chmod(box, 0o755) })
+	require.Error(t, f.r.finishTurnUndo(t.Context()))
+	require.NoError(t, os.Chmod(box, 0o755))
+	require.NoError(t, f.r.finishTurnUndo(t.Context()))
+	assert.Equal(t, "2\n", f.read("a.txt"))
+	f.clean()
 }

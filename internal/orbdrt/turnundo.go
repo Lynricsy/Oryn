@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -99,6 +100,7 @@ type undoStep struct {
 	from, to string
 	units    []undoUnit
 	hidden   []string // 见 hiddenBefore
+	started  int64    // 这一轮开始的时刻（unix 纳秒）；恢复时为 0
 }
 
 // undoUnit 是其中一个文件；改名时 old 是原来的名字，两个名字当成一件事。
@@ -114,7 +116,7 @@ func (u undoUnit) paths() []string {
 	return []string{u.path}
 }
 
-func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string, limit int) (undoStep, error) {
+func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string, limit int, paired func(old, new string) bool) (undoStep, error) {
 	s := undoStep{turn: turn, from: from, to: to}
 	if from == to {
 		return s, nil
@@ -132,7 +134,7 @@ func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string, 
 		return s, errf(http.StatusConflict, "too_many_files", "too many files changed in %s", top)
 	}
 	for _, f := range files {
-		if f.OldPath == nil || f.Status != apigen.GitFileChangeStatusRenamed {
+		if f.OldPath == nil || f.Status != apigen.GitFileChangeStatusRenamed || (paired != nil && !paired(*f.OldPath, f.Path)) {
 			continue
 		}
 		a, b := raw[*f.OldPath], raw[f.Path]
@@ -378,6 +380,25 @@ func (r *Runtime) planUndo(ctx context.Context, top string, now map[string]treeE
 				made = append(made, c.Path)
 			}
 		}
+		moved := map[string]bool{}
+		for _, c := range changes {
+			moved[c.Like] = true
+		}
+		for _, c := range changes { // 要删的比这几轮还早就在磁盘上：不是那时新建的，只是快照当时没看见
+			if !c.To.none() || moved[c.Path] || prints[c.Path] == nil {
+				continue
+			}
+			id := sets.find(c.Path)
+			began := int64(math.MaxInt64)
+			for _, s := range steps {
+				if slices.ContainsFunc(s.units, func(u undoUnit) bool { return sets.find(u.path) == id }) {
+					began = min(began, s.started)
+				}
+			}
+			if existedBefore(filepath.Join(top, filepath.FromSlash(c.Path)), prints[c.Path], began) {
+				failed[id] = undoFailure{status: apigen.TurnUndoBlocked, reason: apigen.TurnUndoIgnored}
+			}
+		}
 		if len(made) > 0 { // 放回被忽略的位置，git 就看不见它，之后也恢复不了
 			hidden, err := r.ignored(ctx, top, made)
 			if err != nil {
@@ -541,6 +562,8 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 				bad[c.Path] = apigen.TurnUndoPathBlocked
 			} else if in != "" {
 				bad[c.Path] = apigen.TurnUndoIgnored
+			} else if r.holdsDir(top, c.Path) {
+				bad[c.Path] = apigen.TurnUndoPathBlocked
 			}
 			continue
 		}
@@ -592,6 +615,31 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 		}
 	}
 	return bad, prints, nil
+}
+
+// holdsDir 报告 path 现在是个目录，而且它或里面有空了也不能去掉的目录：文件放不回这个位置。
+func (r *Runtime) holdsDir(top, path string) bool {
+	held := false
+	root := filepath.Join(top, filepath.FromSlash(path))
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if st, err := d.Info(); err == nil {
+			if rel, err := filepath.Rel(top, p); err == nil && r.keepsDir(top, filepath.ToSlash(rel), st) {
+				held = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return held
+}
+
+// gitDirOf 是 top 这份工作树自己的 git 目录。
+func (r *Runtime) gitDirOf(ctx context.Context, top string) (string, error) {
+	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--absolute-git-dir")
+	return strings.TrimSuffix(string(out), "\n"), err
 }
 
 // nested 报告 path 是不是在 top 里另一个仓库的目录下：外层还跟踪着那里的文件时，也不能替它改。
@@ -661,11 +709,11 @@ func (r *Runtime) hiddenBefore(ctx context.Context, top string, s undoStep, rule
 	if err := os.MkdirAll(tree, 0o700); err != nil {
 		return nil, err
 	}
-	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--absolute-git-dir")
+	gitDir, err := r.gitDirOf(ctx, top)
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string{"GIT_DIR": strings.TrimSuffix(string(out), "\n"), "GIT_WORK_TREE": tree}
+	env := map[string]string{"GIT_DIR": gitDir, "GIT_WORK_TREE": tree}
 	res, err := r.checkIgnore(ctx, tree, env, added, "--no-index")
 	if err != nil {
 		return nil, err

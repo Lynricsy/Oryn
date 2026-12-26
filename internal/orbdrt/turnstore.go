@@ -37,8 +37,8 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 	return r.captureTreeUpTo(ctx, top, maxSnapshotFiles)
 }
 
-// captureTreeUpTo 同 captureTree，相对 HEAD 改动的文件至多 limit 个。
-func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int) (tree, reason string) {
+// captureTreeUpTo 同 captureTree，相对 HEAD 改动的文件至多 limit 个；also 里在磁盘上的文件即使被忽略也收进来。
+func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int, also ...string) (tree, reason string) {
 	if top == "" {
 		return "", "missing"
 	}
@@ -57,10 +57,11 @@ func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int) (t
 	defer os.RemoveAll(tmp)
 	idx := filepath.Join(tmp, "index")
 	// 不触发 post-index-change 等仓库钩子，也不向真实仓库写入 sharedindex。
-	run := func(limit int, args ...string) (gitResult, error) {
+	feed := func(stdin []byte, limit int, args ...string) (gitResult, error) {
 		args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"}, args...)
-		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, nil, limit, args...)
+		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, stdin, limit, args...)
 	}
+	run := func(limit int, args ...string) (gitResult, error) { return feed(nil, limit, args...) }
 	st, err := os.Lstat(src)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -88,6 +89,17 @@ func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int) (t
 	if res, err := run(4096, "add", "-A"); err != nil || res.code != 0 || res.truncated {
 		return "", snapshotError(ctx)
 	}
+	var there bytes.Buffer
+	for _, p := range also {
+		if st, err := os.Lstat(filepath.Join(top, filepath.FromSlash(p))); err == nil && !st.IsDir() {
+			there.WriteString(p + "\x00")
+		}
+	}
+	if there.Len() > 0 {
+		if res, err := feed(there.Bytes(), 4096, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil || res.code != 0 || res.truncated {
+			return "", snapshotError(ctx)
+		}
+	}
 	res, err := run(4096, "write-tree")
 	tree = strings.TrimSpace(string(res.out))
 	if err != nil || res.code != 0 || res.truncated || !commitHashRe.MatchString(tree) {
@@ -107,9 +119,11 @@ type snapshotTurn struct {
 	Mark  *headMark `json:"mark,omitempty"`
 	Noted bool      `json:"noted,omitempty"`
 	Moved bool      `json:"moved,omitempty"`
-	Rules bool      `json:"rules,omitempty"` // 这一轮里改过仓库外记的忽略规则（info/exclude）
-	Saved []string  `json:"saved,omitempty"`
-	Mixed bool      `json:"mixed,omitempty"`
+	// Rules 是整轮没变过的树外忽略规则（见 outsideRules）；变过时为空。Started 是起拍的时刻（unix 纳秒）
+	Rules   string   `json:"rules,omitempty"`
+	Started int64    `json:"started,omitempty"`
+	Saved   []string `json:"saved,omitempty"`
+	Mixed   bool     `json:"mixed,omitempty"`
 }
 
 type snapshotIndex struct {
@@ -238,7 +252,10 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		if s.Reason == "" {
 			s.End = tree
 			if s.Mark != nil && note.head != nil {
-				s.Noted, s.Moved, s.Rules = true, headMoved(s.Mark, note.head), s.Mark.Rules != note.head.Rules
+				s.Noted, s.Moved, s.Started = true, headMoved(s.Mark, note.head), s.Mark.At
+				if s.Mark.Rules == note.head.Rules {
+					s.Rules = s.Mark.Rules
+				}
 				s.Saved = note.others.under(top)
 				s.Mixed = note.others.shared || len(s.Saved) > 0
 			}
