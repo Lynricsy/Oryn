@@ -64,8 +64,8 @@ func TestTailerReportsAssistantEmbeds(t *testing.T) {
 	got := append([]apigen.LinkCtlEntryEmbed(nil), cp.files[thread1]["S.jsonl"].embeds...)
 	cp.mu.Unlock()
 	want := []apigen.LinkCtlEntryEmbed{
-		{Line: 2, Target: media + "/my shot.png", Sha256: shaHex(png), Size: int64(len(png)), Mime: "image/png"},
-		{Line: 2, Target: "file://" + media + "/clip.mp4", Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4"},
+		{Line: 2, Target: media + "/my shot.png", Sha256: shaHex(png), Size: int64(len(png)), Mime: "image/png", Name: new("my shot.png")},
+		{Line: 2, Target: "file://" + media + "/clip.mp4", Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4", Name: new("clip.mp4")},
 	}
 	assert.Equal(t, want, got)
 	for _, e := range want {
@@ -97,7 +97,7 @@ func TestTailerReportsRecording(t *testing.T) {
 	cp.mu.Lock()
 	got := append([]apigen.LinkCtlEntryEmbed(nil), cp.files[thread1]["S.jsonl"].embeds...)
 	cp.mu.Unlock()
-	assert.Equal(t, []apigen.LinkCtlEntryEmbed{{Line: 1, Target: video, Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4"}}, got)
+	assert.Equal(t, []apigen.LinkCtlEntryEmbed{{Line: 1, Target: video, Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4", Name: new("20261225-101500.mp4")}}, got)
 }
 
 // snapTailer 造一个不连控制面的 tailer：线程 agent 的工作目录为 cwd（空串 = 本进程还没启动过 agent）。
@@ -161,6 +161,7 @@ func TestSnapshotDecodesTargetOnce(t *testing.T) {
 		"第1集#2.mp4": "第1集#2.mp4", "both%20a.png": "both a.png", "100%.png": "100%.png",
 	} {
 		assert.Equal(t, shaHex([]byte(name)), got[target].Sha256, target)
+		assert.Equal(t, &name, got[target].Name, "报上实际读到的文件名")
 	}
 }
 

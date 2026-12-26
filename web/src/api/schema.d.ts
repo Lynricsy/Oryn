@@ -18221,6 +18221,8 @@ export interface components {
             size: number;
             /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
             mime: string;
+            /** @description 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略 */
+            name?: string;
             /** @description Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略 */
             sourceThreadId?: components["schemas"]["ThreadId"];
         };
@@ -22950,6 +22952,8 @@ export interface components {
             /** Format: int64 */
             size: number;
             mime: string;
+            /** @description 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它 */
+            name?: string;
         };
         /** @description `accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发 */
         LinkCtlEntriesAppendResult: {

@@ -312,7 +312,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			// 新登记的 sha 同一事务登记到线程上（线程删除前不回收），提交后与正文里的 blob 引用一起拉取
 			for _, e := range embeds {
 				n, err := q.InsertEntryEmbed(ctx, db.InsertEntryEmbedParams{
-					ThreadID: t.id, EntryID: pe.EntryID, Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime, CreatedAt: now,
+					ThreadID: t.id, EntryID: pe.EntryID, Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime, Name: e.Name, CreatedAt: now,
 				})
 				if err != nil {
 					return err

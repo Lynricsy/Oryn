@@ -680,13 +680,14 @@ type EntryCursor struct {
 }
 
 type EntryEmbed struct {
-	ThreadID  string `json:"threadId"`
-	EntryID   string `json:"entryId"`
-	Target    string `json:"target"`
-	Sha256    string `json:"sha256"`
-	Size      int64  `json:"size"`
-	Mime      string `json:"mime"`
-	CreatedAt int64  `json:"createdAt"`
+	ThreadID  string  `json:"threadId"`
+	EntryID   string  `json:"entryId"`
+	Target    string  `json:"target"`
+	Sha256    string  `json:"sha256"`
+	Size      int64   `json:"size"`
+	Mime      string  `json:"mime"`
+	CreatedAt int64   `json:"createdAt"`
+	Name      *string `json:"name"`
 }
 
 type GateRecipient struct {
