@@ -157,7 +157,7 @@ func TestRealUpgradeScrubsBacklogAndHolds(t *testing.T) {
 	r.failWith(map[string]int{"consolidation": 429}) // 留一条没整理完的
 	e.oldRetain("oryn", "unmerged", "待整理"+fakeText)
 	require.Eventually(t, func() bool {
-		return r.sql("select count(*) from async_operations where operation_type='consolidation' and status='pending' and retry_count > 0") == "1"
+		return r.sql("select count(*) from async_operations where operation_type='consolidation' and status='pending' and next_retry_at > now()") == "1"
 	}, 30*time.Second, 200*time.Millisecond)
 	e.enable(t, false)
 	r.failWith(nil)
