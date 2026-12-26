@@ -983,14 +983,17 @@ func TestNotStartedStopsThread(t *testing.T) {
 // 还在准备（转码图片、压缩上下文）时被停下：真实 Core 只发 aborted 的 prompt_result，没有 agent_start、agent_end 与 session_settled。
 // 没有回合在跑就回到空闲；后面还有一条在准备、或已经有回合在跑时，仍是运行中。
 func TestStoppedWhilePreparingReturnsToIdle(t *testing.T) {
+	const aborted = `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted","sessionSettled":%t}`
 	for name, tc := range map[string]struct {
-		next  bool   // 停止之后又发了一条
-		start string // 结局到达之前 agent 开始的回合
-		want  string
+		next     bool // 停止之后又发了一条
+		answered bool // 它已经应答、还在准备（「中断并发送」不等准备完就应答）
+		started  bool // 控制面以为它开始过：准备途中重新同步过
+		want     string
 	}{
-		"没有别的":   {want: StateIdle},
-		"又发了一条":  {next: true, want: StateWorking},
-		"已有回合在跑": {start: `{"type":"agent_start"}`, want: StateWorking},
+		"没有别的":      {want: StateIdle},
+		"又发了一条":     {next: true, want: StateWorking},
+		"又发的一条在准备":  {next: true, answered: true, want: StateWorking},
+		"准备途中重新同步过": {started: true, want: StateIdle},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, Config{})
@@ -1003,14 +1006,22 @@ func TestStoppedWhilePreparingReturnsToIdle(t *testing.T) {
 				f.sendKeyed(th.id, "prep-key-2", promptText("第二条"), noReply)
 			}
 			f.respond(th, written, true, `{}`)
-			if tc.start != "" {
-				f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.start))
+			if tc.answered {
+				all := sent(a)
+				f.respond(th, all[len(all)-1], true, `{}`)
 			}
-			f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted","sessionSettled":true}`, idOf(t, written)))
+			th.mu.Lock()
+			th.began = tc.started
+			th.mu.Unlock()
+			f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, aborted, idOf(t, written), !tc.answered))
 			th.mu.Lock()
 			defer th.mu.Unlock()
 			assert.Equal(t, tc.want, th.state)
-			assert.Equal(t, tc.want == StateIdle, th.resettle, "向 Core 核对静止，环境才能冻结")
+			assert.Equal(t, tc.want == StateIdle, th.settled, "静止了环境才能冻结")
+			if tc.want == StateIdle {
+				assert.Equal(t, sourceNone, th.source, "主人停下的这一轮不算进下一段活动")
+				assert.Empty(t, th.stops)
+			}
 		})
 	}
 }
