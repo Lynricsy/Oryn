@@ -883,6 +883,12 @@
 		"failed": "没有确认取回（{{error}}）；还列在输入框上方的会继续发送"
 	},
 	"composer": {
+		"aside": "旁问",
+		"queue": "排队",
+		"sendAside": "旁问",
+		"sendAsideHint": "先在旁边回答，不打断主任务；会多一次模型请求",
+		"placeholderAside": "旁边问一句，不打断主任务…",
+		"placeholderQueue": "排到这一轮之后…",
 		"prevSending": "上一条还在确认，有结果后就能发这一条。",
 		"prevSendingStop": "上一条还在确认，这一条先不发。要中断请直接点停止。",
 		"prevOffline": "连接断了，恢复后会接着确认上一条；这一条等有结果后再发。",
@@ -2495,6 +2501,21 @@
 		"readonly": "只能查看，不能发送",
 		"steerRestored": "已放到主对话的输入框上方"
 	},
+	"aside": {
+		"title": "旁问",
+		"running": "正在旁边回答，主任务照常进行",
+		"handling": {
+			"none": "没有转给主任务",
+			"sending": "正在转给主任务…",
+			"sent": "已转给主任务",
+			"original": "已把原话转给主任务",
+			"returned": "没有转给主任务，内容已放回输入框",
+			"steered": "已改成引导，发给主任务了"
+		},
+		"steer": "改成引导",
+		"steerHint": "把这句原话发给主任务照做",
+		"injected": "旁问里转来的要求"
+	},
 	"btw": {
 		"title": "旁路提问",
 		"ask": "提问",
@@ -2858,6 +2879,7 @@
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
+		"aside_handled": "这条旁问已经处理过了，看看卡片上写的结果",
 		"draft_send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。内容已放回输入框",
 		"send_not_received": "这条消息没有送达，内容都在，可以再发一次",
 		"send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。没有自动重发，内容都在",
@@ -12064,7 +12086,7 @@
 			"rolePrev": "上一个角色模型",
 			"send": "发送",
 			"newline": "换行",
-			"steer": "引导正在进行的回合",
+			"steer": "按选定的方式发：旁问、引导或排队",
 			"followUp": "排队，回合结束后发送",
 			"abortAndSend": "中断并发送",
 			"abort": "中断回合",
