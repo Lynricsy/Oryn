@@ -127,6 +127,13 @@ describe("UsageReport", () => {
 		expect(screen.getByText("$0.24")).toBeTruthy();
 	});
 
+	it("应答里没有 reports：不报错，本会话统计照常显示", async () => {
+		usage = { session: SESSION };
+		open();
+		expect(await screen.findByText(/当前供应商没有用量接口/)).toBeTruthy();
+		expect(screen.getByText("$0.24")).toBeTruthy();
+	});
+
 	it("兑换重置额度：先确认才发 redeem_reset_credit，结果说人话，并重读用量", async () => {
 		open();
 		fireEvent.click(
