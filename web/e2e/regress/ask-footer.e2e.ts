@@ -196,7 +196,7 @@ for (const [
 		await go.click();
 	});
 
-test("守门人：窗口只有 340 高，拒绝和批准不用滚就够得着", async ({
+test("守门人：窗口只有 340 高，拒绝、看全文和批准不用滚就够得着", async ({
 	page,
 	isMobile,
 }) => {
@@ -204,10 +204,15 @@ test("守门人：窗口只有 340 高，拒绝和批准不用滚就够得着", 
 	await page.setViewportSize({ width: 1280, height: 340 });
 	await page.goto(`/t/${id("b011")}`);
 	const card = page.getByTestId("dock-tray").getByRole("dialog");
-	for (const name of ["拒绝", "批准…"])
-		await expect
+	const check = (name: string) =>
+		expect
 			.poll(() => reachable(card.getByRole("button", { name, exact: true })))
 			.toBe("");
+	// 参数长，看过全文才出现「批准」
+	await check("看全文");
+	await card.getByRole("button", { name: "看全文" }).click();
+	await check("拒绝");
+	await check("批准…");
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */

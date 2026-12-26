@@ -193,14 +193,22 @@ const HIGH_REASONS: ReadonlySet<string> = new Set([
 	"agent_config",
 ]);
 
+/** 动作本身就是删除的；出卡原因可能是别的（如「不是你发起的」）。 */
+const DELETES: ReadonlySet<string> = new Set([
+	"schedule_delete",
+	"config_delete",
+	"delete_skill",
+]);
+
 export function confirmLevel(card: ConfirmCard): "high" | "mid" {
-	return card.reason !== undefined && HIGH_REASONS.has(card.reason)
+	return DELETES.has(card.kind) ||
+		(card.reason !== undefined && HIGH_REASONS.has(card.reason))
 		? "high"
 		: "mid";
 }
 
 /** 按钮上的动词；说不准做什么的写「允许」。 */
 export function confirmVerb(card: ConfirmCard): "delete" | "pay" | "allow" {
-	if (card.reason === "deletion") return "delete";
+	if (card.reason === "deletion" || DELETES.has(card.kind)) return "delete";
 	return card.reason === "payment" ? "pay" : "allow";
 }

@@ -90,6 +90,21 @@ describe("几件一起等", () => {
 		);
 	});
 
+	it("说明写了一半去看别的件，回来还在；没有串到别的件", () => {
+		render(queue(command(1), command(2)));
+		settle();
+		click("说明原因");
+		fireEvent.change(screen.getByRole("textbox", { name: "说明原因" }), {
+			target: { value: "只列出来" },
+		});
+		pick(2);
+		expect(screen.queryByRole("textbox", { name: "说明原因" })).toBeNull();
+		pick(1);
+		expect(screen.getByRole("textbox", { name: "说明原因" })).toHaveValue(
+			"只列出来",
+		);
+	});
+
 	it("处理完一件换到下一件：按钮重新防误触，焦点落在列表而不是批准上", () => {
 		const { rerender } = render(queue(command(1), command(2), command(3)));
 		settle();

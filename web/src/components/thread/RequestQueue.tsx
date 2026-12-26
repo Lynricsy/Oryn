@@ -26,6 +26,7 @@ import { Icon, type IconName } from "../ui/icons";
 import {
 	approvalIcon,
 	baseName,
+	NoteDraftsContext,
 	toolLabel,
 	useToolApproval,
 } from "./ToolApprovalCard";
@@ -145,6 +146,7 @@ export function RequestQueue({
 	useDockRoom(root);
 	const [at, setAt] = useState({ id: "", index: 0 });
 	const [listed, setListed] = useState(false);
+	const [notes] = useState(() => new Map<string, string>());
 	const found = reqs.findIndex((r) => r.id === at.id);
 	// 选中的那件已经不在：看原来位置上的下一件
 	const index = found >= 0 ? found : Math.min(at.index, reqs.length - 1);
@@ -249,14 +251,16 @@ export function RequestQueue({
 						</ul>
 					</nav>
 				)}
-				<InQueueContext.Provider value={true}>
-					<UiRequestCard
-						key={req.id}
-						threadId={threadId}
-						req={req}
-						queued={0}
-					/>
-				</InQueueContext.Provider>
+				<NoteDraftsContext.Provider value={notes}>
+					<InQueueContext.Provider value={true}>
+						<UiRequestCard
+							key={req.id}
+							threadId={threadId}
+							req={req}
+							queued={0}
+						/>
+					</InQueueContext.Provider>
+				</NoteDraftsContext.Provider>
 			</div>
 		</div>
 	);

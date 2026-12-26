@@ -62,9 +62,10 @@ export function ApprovalFooter({
 	deny,
 	note,
 	said,
+	onNote,
 	more = [],
 	blocked,
-	instead,
+	onReadAll,
 	disabled = false,
 	className = "",
 }: {
@@ -83,11 +84,13 @@ export function ApprovalFooter({
 	note?: boolean;
 	/** 上次没送到的说明：接着改 */
 	said?: string;
+	/** 说明每改一次报一次，供换件时留着 */
+	onNote?: (text: string) => void;
 	more?: ApprovalMore[];
 	/** 不能批准：只留拒绝 */
 	blocked?: boolean;
-	/** 批准之前要先做的事（看全文），占着批准的位置 */
-	instead?: ReactNode;
+	/** 内容还没看全：「看全文」占着批准的位置 */
+	onReadAll?: () => void;
 	disabled?: boolean;
 	className?: string;
 }): ReactNode {
@@ -167,7 +170,10 @@ export function ApprovalFooter({
 						<TextInput
 							ref={field}
 							value={text}
-							onChange={(e) => setText(e.target.value)}
+							onChange={(e) => {
+								setText(e.target.value);
+								onNote?.(e.target.value);
+							}}
 							onKeyDown={(e) => {
 								if (
 									e.key === "Enter" &&
@@ -231,7 +237,7 @@ export function ApprovalFooter({
 						)}
 						{/* 放不下时这一组整个换到下一行，批准仍在右边 */}
 						<div className="ml-auto flex items-center gap-2">
-							{!blocked && !instead && only && (
+							{!blocked && !onReadAll && only && (
 								<Button
 									variant="ghost"
 									className={big}
@@ -243,29 +249,40 @@ export function ApprovalFooter({
 									{more.length > 1 ? t("ui.approval.more") : only.label}
 								</Button>
 							)}
-							{blocked
-								? null
-								: (instead ?? (
-										<Button
-											variant={
-												level === "high"
-													? "danger"
-													: level === "unknown"
-														? "secondary"
-														: "accent"
-											}
-											data-approval="approve"
-											className={big}
-											disabled={disabled}
-											onClick={press(
-												level === "high" ? () => setStep("sure") : onApprove,
-											)}
-										>
-											{level === "high"
-												? t("ui.approval.ellipsis", { action: approve })
-												: approve}
-										</Button>
-									))}
+							{blocked ? null : onReadAll ? (
+								<Button
+									key="read"
+									className={big}
+									onClick={() => {
+										// 批准接着出现在同一处：焦点先移开，再按一次回车不会变成批准
+										denyButton.current?.focus({ preventScroll: true });
+										onReadAll();
+									}}
+								>
+									{t("ui.approval.readAll")}
+								</Button>
+							) : (
+								<Button
+									key="approve"
+									variant={
+										level === "high"
+											? "danger"
+											: level === "unknown"
+												? "secondary"
+												: "accent"
+									}
+									data-approval="approve"
+									className={big}
+									disabled={disabled}
+									onClick={press(
+										level === "high" ? () => setStep("sure") : onApprove,
+									)}
+								>
+									{level === "high"
+										? t("ui.approval.ellipsis", { action: approve })
+										: approve}
+								</Button>
+							)}
 						</div>
 					</>
 				)}

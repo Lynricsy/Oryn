@@ -3,7 +3,13 @@
  * 内容与轻重见 `lib/tool-approval.ts`；完整参数按 `toolCallId` 从对话里取，取不到又被截断的只能拒绝。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useMemo, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useContext,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ApprovalCall,
@@ -12,6 +18,7 @@ import {
 	parseToolApproval,
 	sessionSubject,
 	type ToolApproval,
+	textOf,
 } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { useThread } from "../../state/stores";
@@ -23,7 +30,6 @@ import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import { Icon, type IconName } from "../ui/icons";
-import { Button } from "../ui/primitives";
 import { ApprovalFooter } from "./ApprovalFooter";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
@@ -125,9 +131,6 @@ export function approvalTitle(
 	}
 }
 
-const plain = (v: unknown): string =>
-	typeof v === "string" ? v : JSON.stringify(v, null, 1);
-
 const PRE =
 	"m-0 whitespace-pre-wrap rounded-lg bg-inset px-3 py-2.5 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]";
 
@@ -147,6 +150,11 @@ function Why({ why }: { why: NonNullable<ToolApproval["why"]> }): ReactNode {
 	);
 }
 
+/** 几件一起等时各件写了一半的说明（请求 id → 文字）：换到别的件再回来还在。 */
+export const NoteDraftsContext = createContext<Map<string, string> | null>(
+	null,
+);
+
 export function ToolApprovalBody({
 	id,
 	approval: a,
@@ -164,6 +172,7 @@ export function ToolApprovalBody({
 	said?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const notes = useContext(NoteDraftsContext);
 	const [whole, setWhole] = useState(false);
 	const folded = useMemo(
 		() => (a.source ? foldSource(a.source.text) : null),
@@ -171,9 +180,7 @@ export function ToolApprovalBody({
 	);
 	const rest = useMemo(() => foldSource(a.detail), [a.detail]);
 	const longEdit = useMemo(
-		() =>
-			a.edit !== undefined &&
-			foldSource(Object.values(a.edit).map(plain).join("\n")).hidden > 0,
+		() => a.edit !== undefined && foldSource(textOf(a.edit)).hidden > 0,
 		[a.edit],
 	);
 	const hidden = whole ? 0 : (folded?.hidden ?? 0) + rest.hidden;
@@ -249,7 +256,8 @@ export function ToolApprovalBody({
 			<ApprovalFooter
 				// 展开全文后按钮变成批准，重新计防误触的时间
 				armKey={unread ? `${id}:unread` : id}
-				said={said}
+				said={notes?.get(id) ?? said}
+				onNote={(text) => notes?.set(id, text)}
 				level={a.level}
 				approve={t(run ? "ui.approval.run" : "ui.approval.allow")}
 				sure={t(run ? "ui.approval.sureRun" : "ui.approval.sureAllow")}
@@ -257,16 +265,7 @@ export function ToolApprovalBody({
 				onDeny={(said) => answer(a.deny, said)}
 				note={note}
 				blocked={a.truncated}
-				instead={
-					unread ? (
-						<Button
-							className="pointer-coarse:h-11"
-							onClick={() => setWhole(true)}
-						>
-							{t("ui.approval.readAll")}
-						</Button>
-					) : undefined
-				}
+				onReadAll={unread ? () => setWhole(true) : undefined}
 				more={a.more.map((opt) => {
 					const subject = sessionSubject(opt);
 					const name = subject && toolLabel(subject);

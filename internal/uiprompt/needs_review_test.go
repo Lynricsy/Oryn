@@ -1,6 +1,7 @@
 package uiprompt
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,4 +20,43 @@ func TestNeedsReview(t *testing.T) {
 	} {
 		assert.Equal(t, want, NeedsReview(Choice{Text: text}), text)
 	}
+}
+
+func TestNeedsReviewCards(t *testing.T) {
+	for frame, want := range map[string]bool{
+		`"method":"confirm","title":"付款？","oryn":{"action":"pay","card":{"kind":"alipay_pay","reason":"payment"}}`:                   true,
+		`"method":"confirm","title":"删技能？","oryn":{"action":"write_skill","card":{"kind":"delete_skill","reason":"unattended"}}`:     true,
+		`"method":"confirm","title":"建定时？","oryn":{"action":"set_schedule","card":{"kind":"schedule_create","reason":"unattended"}}`: false,
+		`"method":"confirm","title":"写技能？","oryn":{"card":{"kind":"write_skill","params":"1\n2\n3\n4\n5\n6\n7\n8"}}`:                 true,
+		`"method":"confirm","title":"继续吗？"`: false,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["shares_outside"]}`:   true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","floor":"deletion"}`:              true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["over_quota"]}`:       false,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"x","argsTruncated":true}`: true,
+	} {
+		c, ok := SingleChoice(json.RawMessage(`{"type":"extension_ui_request","id":"1",`+frame+`}`), Labels{})
+		assert.True(t, ok, frame)
+		assert.Equal(t, want, NeedsReview(c), frame)
+	}
+}
+
+// 不止批这一次的选项不能一触作答：要在对话里写明范围再确认。
+func TestChoiceGrants(t *testing.T) {
+	grants := func(frame string) (out []string) {
+		c, ok := SingleChoice(json.RawMessage(frame), Labels{})
+		assert.True(t, ok, frame)
+		for i, o := range c.Options {
+			if c.Grants(i) {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, []string{"Approve bash for this session"},
+		grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"Allow tool: bash\nCommand: ls","options":["Approve","Approve bash for this session","Deny"]}`))
+	assert.Equal(t, []string{"Approve", "Always Approve"},
+		grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"Allow tool: read\nPath: a","options":["Approve","Always Approve","Approve Once","Deny"]}`))
+	assert.Equal(t, []string{"每周报告都可以发"},
+		grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"发邮件","options":["Approve once","每周报告都可以发","Deny"],"oryn":{"action":"gate_review"}}`))
+	assert.Empty(t, grants(`{"type":"extension_ui_request","id":"1","method":"select","title":"选哪个？","options":["Approve all","B"]}`))
 }

@@ -12,6 +12,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
+import { isApprovalText } from "../../lib/tool-approval";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
@@ -156,7 +157,12 @@ export function QuickAnswerBody({
 					</span>
 				)}
 			</div>
-			<QuickOptions quick={quick} busy={busy} pick={pick} hotkeys={hotkeys} />
+			<QuickOptions
+				quick={quick}
+				busy={busy}
+				pick={pick}
+				hotkeys={hotkeys && !isApprovalText(quick.question)}
+			/>
 			<ErrorText error={error} />
 		</div>
 	);

@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import i18n from "../i18n";
 import type { ExtensionUiRequest } from "../omp/types";
-import { describeFact, parseConfirmCard } from "./confirm-card";
+import {
+	confirmLevel,
+	confirmVerb,
+	describeFact,
+	parseConfirmCard,
+} from "./confirm-card";
 
 describe("发布确认卡写明公开哪一版、之后的新版本会不会公开", () => {
 	beforeAll(async () => {
@@ -40,4 +45,21 @@ describe("发布确认卡写明公开哪一版、之后的新版本会不会公�
 		if (!fact) throw new Error("没有解析出 publish 一项");
 		expect(describeFact(fact, i18n.t).value).toBe(want);
 	});
+});
+
+it("动作是删除的一律高风险，不管出卡原因写的是什么", () => {
+	const card = (kind: string, reason: string) =>
+		parseConfirmCard({
+			type: "extension_ui_request",
+			id: "c",
+			method: "confirm",
+			title: "t",
+			message: "m",
+			oryn: { card: { kind, reason } },
+		} as ExtensionUiRequest);
+	const gone = card("delete_skill", "unattended");
+	const made = card("schedule_create", "unattended");
+	if (!gone || !made) throw new Error("没有解析出卡面");
+	expect([confirmLevel(gone), confirmVerb(gone)]).toEqual(["high", "delete"]);
+	expect([confirmLevel(made), confirmVerb(made)]).toEqual(["mid", "allow"]);
 });

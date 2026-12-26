@@ -142,6 +142,8 @@ export async function sendAskAnswer(
 	// 说过没送达的键服务端不再受理；没能确认的沿用原来的键，服务端答复的是第一次的结果
 	const unsure = same && answerFailure(prev.error) === "unsure";
 	const key = unsure ? prev.key : commandKey();
+	/** 上一次的作答本身交出去过、没有回音：这次被拒可能正是因为它已经生效。只有说明没送到的不算 */
+	const answered = unsure && (!prev.note || prev.note.sent === true);
 	const req =
 		getThreadStore(threadId)
 			.getState()
@@ -229,7 +231,7 @@ export async function sendAskAnswer(
 			return;
 		}
 		// 说明送到之后，别处抢先处理了这件：说清楚拒绝没有生效
-		else if (note && !again)
+		else if (note && !answered)
 			showToast({ text: i18n.t("ui.approval.noteOnly"), tone: "err" });
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
 		else if (!again) markAskSent(threadId, response.id, undefined);

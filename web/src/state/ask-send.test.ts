@@ -3,6 +3,7 @@ import type { ExtensionUiRequest } from "../omp/types";
 import { OmpCommandError, realtime } from "../realtime/socket";
 import { clearAskSends, sendAskAnswer } from "./ask-send";
 import { getThreadStore } from "./stores";
+import { toastsStore } from "./toasts";
 
 const T = "T-note";
 const deny = {
@@ -77,6 +78,21 @@ describe("拒绝并附说明", () => {
 		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
 		expect(order).toEqual([]);
 		expect(say.mock.calls[0]?.[3]).toBe("a1");
+	});
+
+	it("说明重试才送到、拒绝被别处抢先：照样告诉主人拒绝没有生效", async () => {
+		say.mockRejectedValueOnce(
+			new OmpCommandError("steer", "send_returned", "x"),
+		);
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		vi.mocked(realtime.answerUi).mockRejectedValueOnce(
+			new OmpCommandError("ui.response", "ui_resolved", "x"),
+		);
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		expect(pending()).toEqual([]);
+		expect(toastsStore.getState().toasts.map((t) => t.text)).toContain(
+			"说明发出去了，但这件已经在别处处理，你的拒绝没有生效。",
+		);
 	});
 
 	it("说明被退回时同样不当作已经答过，重试换新的键", async () => {

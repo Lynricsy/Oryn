@@ -277,7 +277,11 @@ func telegramText(m Message) (string, *tgMarkup) {
 		if p.Supported && len(p.Options) > 0 {
 			var opts []string
 			markup = &tgMarkup{}
+			choice, _ := uiprompt.SingleChoice(m.Request, uiprompt.Labels{})
 			for i, o := range p.Options {
+				if choice.Grants(i) {
+					continue
+				}
 				opts = append(opts, fmt.Sprintf("%d. %s", i+1, o))
 				if i < maxButtons {
 					markup.InlineKeyboard = append(markup.InlineKeyboard, []tgButton{{Text: truncate(o, maxButtonText), CallbackData: fmt.Sprintf("o:%s:%d", m.DeliveryID, i)}})
@@ -669,6 +673,9 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			return
 		}
 		frame, err := uiprompt.AnswerText(req, txt)
+		if err == nil && uiprompt.AnswerGrants(req, frame) {
+			err = uiprompt.ErrNeedOption
+		}
 		switch {
 		case errors.Is(err, uiprompt.ErrNeedOption):
 			reply(m.Chat.ID, "answerHint")
@@ -805,7 +812,7 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 		return
 	}
 	frame, err := uiprompt.AnswerOption(req, idx)
-	if err != nil {
+	if err != nil || uiprompt.AnswerGrants(req, frame) {
 		answer("failed")
 		return
 	}
