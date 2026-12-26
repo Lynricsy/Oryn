@@ -7,7 +7,7 @@
  * - `beside`：和对话并排。这时对话自己挂在输入框上的待答卡已经在左边，不在这里重复。
  * - 动态和跟进、备忘、提醒都属于这个 Bot；旁支对话里看到的和主线里一样，点动态里的一条会回到主线。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
@@ -23,6 +23,7 @@ import {
 	PRIMARY_BOT_ID,
 	threadBotId,
 } from "../../lib/bots";
+import { useIntentKey } from "../../lib/intent";
 import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex, useThread } from "../../state/stores";
@@ -82,7 +83,6 @@ type RailDialog =
 	| "reminders"
 	| "followUps"
 	| "newItem"
-	| "library"
 	| null;
 
 export function BotRail({
@@ -95,6 +95,7 @@ export function BotRail({
 	shown,
 	chrome = false,
 	onChat,
+	onMessage,
 	onClose,
 }: {
 	botId: string;
@@ -110,8 +111,10 @@ export function BotRail({
 	shown: boolean;
 	/** 这一列是最右侧表面：带自绘窗口按钮 */
 	chrome?: boolean;
-	/** 回到对话（窄屏切回聊天）并可以打字 */
+	/** 露出左边的对话（并排时本来就在） */
 	onChat: () => void;
+	/** 去那段对话的输入框打字 */
+	onMessage: () => void;
 	/** 收起这一列；常驻时不给 */
 	onClose?: () => void;
 }): ReactNode {
@@ -135,6 +138,12 @@ export function BotRail({
 	const [tab, setTab] = useState<TabId>("now");
 	const [layer, setLayer] = useState<Layer>(null);
 	const [dialog, setDialog] = useState<RailDialog>(null);
+	// 记下是在哪段对话里打开的文件库：从里面跳到别的对话后自动收起
+	const [libraryFor, setLibraryFor] = useState<string | null>(null);
+	const intentKey = useIntentKey();
+	useLayoutEffect(() => {
+		if (intentKey) setLibraryFor(null);
+	}, [intentKey]);
 	const [suggestion, setSuggestion] = useState<AttentionUpcoming | null>(null);
 	// 备忘的草稿放在这里：关掉对话框、收起侧栏都不丢
 	const [notesDraft, setNotesDraft] = useKeptDraft<string | null>(
@@ -415,13 +424,13 @@ export function BotRail({
 				onLayerClose={() => setLayer(null)}
 				onExit={compact && shown ? onChat : undefined}
 			>
+				{heroMenu.error ? (
+					<p role="alert" className="m-0 px-4 pb-3 text-err text-xs">
+						{describeError(heroMenu.error, t)}
+					</p>
+				) : null}
 				{tab === "now" ? (
 					<div>
-						{heroMenu.error ? (
-							<p role="alert" className="m-0 px-4 pb-3 text-err text-xs">
-								{describeError(heroMenu.error, t)}
-							</p>
-						) : null}
 						<RailNow
 							botId={botId}
 							threadId={threadId}
@@ -435,9 +444,10 @@ export function BotRail({
 							onSuggestion={setSuggestion}
 							onSuggestionHandled={markHandled}
 							onOpenThread={openThread}
-							onLibrary={() => setDialog("library")}
+							onLibrary={() => setLibraryFor(threadId)}
 							onNotes={() => setDialog("notes")}
 							onChat={onChat}
+							onMessage={onMessage}
 						/>
 					</div>
 				) : tab === "activity" ? (
@@ -448,7 +458,7 @@ export function BotRail({
 						now={now}
 						onJump={jump}
 						onOpenThread={openThread}
-						onChat={onChat}
+						onMessage={onMessage}
 					/>
 				) : tab === "memory" ? (
 					<RailMemory
@@ -488,8 +498,11 @@ export function BotRail({
 					onClose={() => setDialog(null)}
 				/>
 			)}
-			{dialog === "library" && (
-				<LibraryDialog threadId={threadId} onClose={() => setDialog(null)} />
+			{libraryFor === threadId && (
+				<LibraryDialog
+					threadId={threadId}
+					onClose={() => setLibraryFor(null)}
+				/>
 			)}
 			{dialog === "newReminder" && mainId !== null && (
 				<ScheduleDialog

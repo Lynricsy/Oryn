@@ -356,8 +356,6 @@ function FirstRunEmpty({
 	);
 }
 
-const NOOP = () => {};
-
 /** 对话 + 右侧栏（见文件头），主线与旁支共用。`screen` 按给的参数渲染对话的 `ThreadScreen`。 */
 function RailLayout({
 	threadId,
@@ -387,6 +385,9 @@ function RailLayout({
 	});
 	const tab = picked.threadId === threadId ? picked.tab : "chat";
 	const setTab = (next: MainTab) => setPicked({ threadId, tab: next });
+	const showChat = () => {
+		if (bp !== "expanded" && !segments) setTab("chat");
+	};
 	const chatKey = useChatKey();
 	useLayoutEffect(() => {
 		if (chatKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
@@ -447,6 +448,8 @@ function RailLayout({
 						data-testid="bot-side-column"
 						aria-label={t("botSide.label")}
 						hidden={!sideShown}
+						// 收着时提问卡的数字键也不接
+						inert={!sideShown}
 						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
 						style={
 							segments
@@ -494,7 +497,18 @@ function RailLayout({
 									beside={!tabbed}
 									shown={sideShown}
 									chrome={!tabbed}
-									onChat={tabbed ? () => setTab("chat") : NOOP}
+									onChat={showChat}
+									onMessage={() => {
+										showChat();
+										// 切回对话后再聚焦
+										requestAnimationFrame(() =>
+											chatRef.current
+												?.querySelector<HTMLElement>(
+													"textarea[data-draft-kept]",
+												)
+												?.focus(),
+										);
+									}}
 									onClose={
 										column
 											? () => uiStore.getState().setBotSide(false)

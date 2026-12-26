@@ -704,3 +704,8 @@ button.rail-one:hover {
 	position: absolute;
 	inset: -7px;
 }
+
+/* 收成一条后，台面上的头像和小圆钮看不见了，也不该再用键盘停到 */
+.rail-head[data-at="bar"] :is(.rail-cast, .rail-stage-side, .rail-edit) {
+	visibility: hidden;
+}

@@ -244,6 +244,7 @@ function RoomLayout({
 							msgs={msgs}
 							insetTop={layout.veil + bleedTop}
 							expanded={expanded}
+							covered={covered}
 							nameOf={nameOf}
 							replyTo={replyTo}
 							onReply={setReplyTo}
@@ -269,6 +270,7 @@ function RoomLayout({
 					data-testid="room-side"
 					aria-label={t("rail.room.label")}
 					hidden={!shown}
+					inert={!shown}
 					className={`h-full min-w-0 ${column ? "relative ml-2 w-[var(--pw-eff)] shrink-0" : "flex-1"}`}
 					style={
 						segments
@@ -344,6 +346,7 @@ function RoomBody({
 	msgs,
 	insetTop,
 	expanded,
+	covered,
 	nameOf,
 	replyTo,
 	onReply,
@@ -355,6 +358,8 @@ function RoomBody({
 	msgs: ReturnType<typeof useRoomMessages>;
 	insetTop: number;
 	expanded: boolean;
+	/** 被整屏的侧栏盖住 */
+	covered: boolean;
 	nameOf: (botId: string) => string;
 	replyTo: RoomMessage | null;
 	onReply: (msg: RoomMessage | null) => void;
@@ -436,6 +441,7 @@ function RoomBody({
 						dockH={dockH}
 						onReply={archived ? undefined : onReply}
 						onRead={onRead}
+						covered={covered}
 					/>
 				)}
 			</div>

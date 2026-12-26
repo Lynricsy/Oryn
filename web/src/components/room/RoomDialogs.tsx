@@ -17,7 +17,6 @@ import {
 	ROOM_TOPIC_MAX,
 	type Room,
 	useCreateRoom,
-	usePutRoomMembers,
 	useSetRoomArchived,
 	useUpdateRoom,
 } from "../../api/room-queries";
@@ -39,6 +38,7 @@ import {
 import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useBotNames } from "./members";
 import { autoRoomName } from "./room-model";
+import { useRoomMembersWrite } from "./room-writes";
 
 export function BotPicker({
 	selected,
@@ -284,7 +284,7 @@ export function RoomMembersDialog({
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutRoomMembers(room.id);
+	const write = useRoomMembersWrite(room.id);
 	const current = room.members.filter((m) => m.active).map((m) => m.botId);
 	const [selected, setSelected] = useState<string[] | null>(null);
 	const picked = selected ?? current;
@@ -295,7 +295,7 @@ export function RoomMembersDialog({
 		picked.length >= ROOM_MIN_MEMBERS && picked.length <= ROOM_MAX_MEMBERS;
 	const close = () => {
 		setSelected(null);
-		put.reset();
+		write.reset();
 		onClose();
 	};
 	const settle = useSettle(selected, close);
@@ -310,10 +310,14 @@ export function RoomMembersDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						busy={put.isPending}
+						busy={write.pending}
 						disabled={!valid || !changed}
 						onClick={() =>
-							put.mutate(picked, { onSuccess: () => settle(selected) })
+							void write.run({ botIds: picked })?.then(
+								() => settle(selected),
+								// 原因由 `write.error` 显示
+								() => undefined,
+							)
 						}
 					>
 						{t("rooms.save")}
@@ -324,9 +328,9 @@ export function RoomMembersDialog({
 			<div className="flex flex-col gap-3">
 				<p className="text-muted text-sm">{t("rooms.membersHint")}</p>
 				<BotPicker selected={picked} onChange={setSelected} />
-				{put.error && (
+				{write.error && write.sent?.removing === undefined && (
 					<p role="alert" className="text-err text-xs">
-						{t("rooms.saveFailed")} · {describeError(put.error, t)}
+						{t("rooms.saveFailed")} · {describeError(write.error, t)}
 					</p>
 				)}
 			</div>
@@ -436,8 +440,6 @@ export interface RoomActions {
 	/** 改名与话题、调整成员（归档的房间不能改成员） */
 	edit: MenuItem[];
 	archive: MenuItem;
-	/** 归档或取消归档失败的说明 */
-	error: string | undefined;
 	open: (which: "rename" | "members") => void;
 	/** 随页面挂一次 */
 	dialogs: ReactNode;
@@ -447,26 +449,27 @@ export function useRoomActions(room: Room): RoomActions {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState<"rename" | "members" | null>(null);
 	const put = useSetRoomArchived(room.id);
+	const changing = useRoomMembersWrite(room.id).pending;
+	const failed = (e: unknown) =>
+		showToast({
+			tone: "err",
+			text: `${t("rooms.saveFailed")} · ${describeError(e, t)}`,
+		});
 	const archived = room.archivedAt !== undefined;
 	// 归档随时能恢复：直接做，给一个撤销；取消归档就是恢复本身
 	const toggleArchive = async () => {
 		try {
 			await put.mutateAsync(!archived);
-		} catch {
-			return; // 失败由 `error` 显示
+		} catch (e) {
+			failed(e);
+			return;
 		}
 		if (archived) return;
 		showToast({
 			text: t("rooms.archivedToast", { name: room.name }),
 			action: {
 				label: t("rooms.undo"),
-				// 点撤销时可能已经离开这个房间，失败要自己说
-				run: () =>
-					void put
-						.mutateAsync(false)
-						.catch((e: unknown) =>
-							showToast({ tone: "err", text: describeError(e, t) }),
-						),
+				run: () => void put.mutateAsync(false).catch(failed),
 			},
 		});
 	};
@@ -482,7 +485,8 @@ export function useRoomActions(room: Room): RoomActions {
 				key: "members",
 				icon: "room",
 				label: t("rooms.editMembers"),
-				disabled: archived,
+				// 上一次换成员落定之前，这里的名单是旧的
+				disabled: archived || changing,
 				onSelect: () => setOpen("members"),
 			},
 		],
@@ -492,7 +496,6 @@ export function useRoomActions(room: Room): RoomActions {
 			label: archived ? t("rooms.unarchive") : t("rooms.archive"),
 			onSelect: () => void toggleArchive(),
 		},
-		error: put.error ? describeError(put.error, t) : undefined,
 		open: setOpen,
 		dialogs: (
 			<>

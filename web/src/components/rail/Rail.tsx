@@ -113,6 +113,9 @@ export function Rail<T extends string>({
 			data-compact={compact ? "" : undefined}
 			onKeyDown={(e) => {
 				if (e.key !== "Escape" || !open || e.defaultPrevented) return;
+				// 从这里打开的弹窗挂在别处，事件仍会冒到这里；它自己处理
+				if (!e.currentTarget.contains(e.target as Node)) return;
+				if (e.nativeEvent.isComposing) return;
 				e.stopPropagation();
 				closeLayer();
 			}}

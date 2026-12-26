@@ -111,8 +111,9 @@ export function WorkItemRow({
 	onSuggestion?: () => void;
 	/** 找卡之前先让收着的卡露出来 */
 	onBeforeReveal?: () => void;
-	/** 正在为它干活的线程（恰好一条时）：第二行写谁在做什么，点行在侧栏里打开它 */
+	/** 正在为它干活的线程（恰好一条时）：第二行写谁在做什么，点行打开它 */
 	worker?: Thread;
+	/** 在侧栏里打开一条线程；不给时去线程页 */
 	onOpenThread?: (threadId: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -140,8 +141,9 @@ export function WorkItemRow({
 			document;
 		for (const w of item.waitingOn)
 			if (w.kind === "card" && revealCard(root, w.id)) return;
-		if (worker && onOpenThread) {
-			onOpenThread(worker.id);
+		const thread = item.waitingOn.find((w) => w.kind === "thread");
+		if (thread && onOpenThread) {
+			onOpenThread(thread.id);
 			return;
 		}
 		const href = waitingLink(item, waiting);
@@ -173,10 +175,10 @@ export function WorkItemRow({
 						? { children: <CardGlyph icon={item.icon} bare /> }
 						: { icon: tile.icon })}
 					tone={item.icon && !item.needsYou ? "neutral" : tile.tone}
-					{...(worker
-						? { state: railStateOf(worker.state) }
-						: item.needsYou
-							? { state: "wait" as const }
+					{...(item.needsYou
+						? { state: "wait" as const }
+						: worker
+							? { state: railStateOf(worker.state) }
 							: closed
 								? { state: "done" as const }
 								: tile.tone === "err"

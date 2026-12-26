@@ -83,6 +83,7 @@ function mount(
 					beside={beside}
 					shown
 					onChat={onChat}
+					onMessage={() => {}}
 				/>
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -220,6 +221,22 @@ describe("BotRail", () => {
 			entryId: owner?.entryId,
 			seq: owner?.seq,
 		});
+	});
+
+	it("事项在等一张卡、同时有线程在跑：图标写等你，点它去那张卡，不进线程", async () => {
+		mount("bot_primary", M9_IDS.main);
+		const row = await waitFor(() => {
+			const el = document.querySelector<HTMLElement>(
+				`[data-work-item="${M49_ITEM_IDS.release}"]`,
+			);
+			if (!el) throw new Error("事项还没到");
+			return el;
+		});
+		fireEvent.click(within(row).getByRole("button", { name: "在等你" }));
+		expect(screen.queryByTestId("worker-layer")).toBeNull();
+		expect(
+			(document.activeElement as HTMLElement).dataset.attentionCard,
+		).toBeTruthy();
 	});
 
 	it("点开派出的线程盖住侧栏，返回后焦点回到刚才那一行", async () => {

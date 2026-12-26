@@ -11,9 +11,9 @@ import {
 	type Room,
 	type RoomMember,
 	type RoomMessage,
-	usePutRoomMembers,
 } from "../../api/room-queries";
 import { botPath } from "../../lib/bots";
+import { useMounted } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { RAIL_BTN } from "../rail/parts";
@@ -22,6 +22,7 @@ import { RailStage } from "../rail/RailStage";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import type { MemberState } from "./members";
+import { useRoomMembersWrite } from "./room-writes";
 
 export function RoomMemberLayer({
 	room,
@@ -150,14 +151,21 @@ function Remove({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [asking, setAsking] = useState(false);
-	const put = usePutRoomMembers(room.id);
+	const write = useRoomMembersWrite(room.id);
+	const mine = write.sent?.removing === botId;
+	const mounted = useMounted();
 	const rest = room.members
 		.filter((m) => m.active && m.botId !== botId)
 		.map((m) => m.botId);
 	const enough = rest.length >= ROOM_MIN_MEMBERS;
+	const failed = mine && write.error && (
+		<p role="alert" className="m-0 text-err text-xs">
+			{t("rail.room.removeFailed")} · {describeError(write.error, t)}
+		</p>
+	);
 	if (!asking)
 		return (
-			<div className="mt-6">
+			<div className="mt-6 flex flex-col items-start gap-1">
 				<button
 					type="button"
 					className="tap -ml-2 h-8 rounded-md px-2 font-medium text-err text-sm transition-colors duration-150 hover:bg-hover"
@@ -165,6 +173,7 @@ function Remove({
 				>
 					{t("rail.room.remove")}
 				</button>
+				{failed}
 			</div>
 		);
 	return (
@@ -179,32 +188,36 @@ function Remove({
 					<Button
 						variant="danger"
 						autoFocus
-						busy={put.isPending}
-						onClick={() => put.mutate(rest, { onSuccess: onDone })}
+						busy={write.pending && mine}
+						disabled={write.pending}
+						onClick={() =>
+							void write.run({ botIds: rest, removing: botId })?.then(
+								// 等结果时可能已经去看别的成员
+								() => mounted.current && onDone(),
+								// 原因由 `write.error` 显示
+								() => undefined,
+							)
+						}
 					>
 						{t("rail.room.removeConfirm")}
 					</Button>
 				) : (
-					<Button autoFocus onClick={onAdjust}>
+					<Button autoFocus disabled={write.pending} onClick={onAdjust}>
 						{t("rooms.editMembers")}
 					</Button>
 				)}
 				<Button
 					variant="ghost"
-					disabled={put.isPending}
+					disabled={write.pending && mine}
 					onClick={() => {
-						put.reset();
+						if (mine) write.reset();
 						setAsking(false);
 					}}
 				>
 					{t("common.cancel")}
 				</Button>
 			</div>
-			{put.error && (
-				<p role="alert" className="m-0 text-err text-xs">
-					{t("rail.room.removeFailed")} · {describeError(put.error, t)}
-				</p>
-			)}
+			{failed}
 		</div>
 	);
 }

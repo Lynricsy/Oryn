@@ -32,6 +32,8 @@ import {
 	indexStore,
 } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
+import { toastsStore } from "../../state/toasts";
+import { UiRequestCard } from "../thread/UiRequestCard";
 import { WorkerAsk } from "./WorkerAsk";
 import { WorkerLayer } from "./WorkerLayer";
 
@@ -129,6 +131,7 @@ afterEach(() => {
 	indexStore.getState().setAll([], 0);
 	indexStore.setState({ gone: new Set() });
 	dropThreadStore(ID);
+	toastsStore.setState({ toasts: [] });
 });
 
 const input = () => screen.getByRole("textbox", { name: "追加指示" });
@@ -183,6 +186,65 @@ describe("WorkerLayer", () => {
 		first.unmount();
 		show();
 		expect(input()).toHaveValue("再补一条");
+	});
+
+	it("等结果时返回了：失败时按线程名提示，再进来原因与草稿都在；没离开时不另外提示", async () => {
+		seed({ state: "working" });
+		let fail = (_: Error) => {};
+		const hang = () =>
+			cmd.mockReturnValueOnce(
+				new Promise((_, reject) => {
+					fail = reject;
+				}) as never,
+			);
+		const unsure = () => new OmpCommandError("steer", "send_unconfirmed", "x");
+		const texts = () => toastsStore.getState().toasts.map((x) => x.text);
+		hang();
+		const first = show();
+		fireEvent.change(input(), { target: { value: "部署一下" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		first.unmount();
+		// 还没结果时再进来：仍在发送，不能重发
+		const second = show();
+		expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(cmd).toHaveBeenCalledTimes(1);
+		second.unmount();
+		await act(async () => fail(unsure()));
+		expect(texts()).toEqual([
+			expect.stringMatching(/^修好重连 · .*可能会执行两遍/),
+		]);
+		show();
+		expect(screen.getByRole("alert")).toHaveTextContent("可能会执行两遍");
+		expect(input()).toHaveValue("部署一下");
+
+		hang();
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(screen.queryByRole("alert")).toBeNull();
+		await act(async () => fail(unsure()));
+		expect(screen.getByRole("alert")).toHaveTextContent("可能会执行两遍");
+		expect(texts()).toHaveLength(1);
+	});
+
+	it("等结果时会话结束：不给下一个会话留下原因，也不提示", async () => {
+		seed({ state: "working" });
+		let fail = (_: Error) => {};
+		cmd.mockReturnValueOnce(
+			new Promise((_, reject) => {
+				fail = reject;
+			}) as never,
+		);
+		const first = show();
+		fireEvent.change(input(), { target: { value: "部署一下" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		first.unmount();
+		clearKeptDrafts();
+		await act(async () =>
+			fail(new OmpCommandError("steer", "disconnected", "x")),
+		);
+		show();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(toastsStore.getState().toasts).toEqual([]);
 	});
 
 	it("停下的线程发消息开始新的一轮；Shift+回车与组字中的回车不发", async () => {
@@ -291,5 +353,63 @@ describe("WorkerAsk", () => {
 		expect(
 			screen.getByRole("button", { name: "固定间隔" }),
 		).toBeInTheDocument();
+	});
+
+	describe("数字键与回车", () => {
+		const question = (id: string): ExtensionUiRequest => ({
+			type: "extension_ui_request",
+			id,
+			method: "ask",
+			questions: [
+				{
+					id: "q",
+					question: "选哪个？",
+					options: [{ label: "甲" }, { label: "乙" }],
+				},
+			],
+		});
+		const key = (el: Element, k: string) => fireEvent.keyDown(el, { key: k });
+		const second = (el: HTMLElement) =>
+			within(el).getByRole("radio", { name: /乙/ });
+		const side = () => screen.getByTestId("worker-ask");
+		let answer: MockInstance<typeof realtime.answerUi>;
+		let skip = 0;
+
+		beforeEach(() => {
+			answer = vi.spyOn(realtime, "answerUi").mockResolvedValue(undefined);
+			// 卡片刚出现的片刻内不接按键：把时钟拨过去
+			const now = performance.now.bind(performance);
+			skip = 0;
+			vi.spyOn(performance, "now").mockImplementation(() => now() + skip);
+			seed({ state: "awaiting_input" }, { pendingUi: [question("side")] });
+			show(<WorkerAsk threadId={ID} />);
+			skip = 1000;
+		});
+
+		it("侧栏的卡没有焦点时不接，焦点进去才接", () => {
+			key(document.body, "2");
+			key(document.body, "Enter");
+			expect(second(side())).not.toBeChecked();
+			expect(answer).not.toHaveBeenCalled();
+
+			const first = within(side()).getByRole("radio", { name: /甲/ });
+			first.focus();
+			key(first, "2");
+			expect(second(side())).toBeChecked();
+			key(second(side()), "Enter");
+			expect(answer.mock.calls.map(([id]) => id)).toEqual([ID]);
+		});
+
+		it("侧栏挂着提问卡时，主对话那张仍接数字键", () => {
+			const main = show(
+				<UiRequestCard threadId="A-main" req={question("main")} queued={0} />,
+			);
+			skip = 2000;
+			key(document.body, "2");
+			expect(second(main.container)).toBeChecked();
+			expect(second(side())).not.toBeChecked();
+			key(document.body, "Enter");
+			expect(answer.mock.calls.map(([id]) => id)).toEqual(["A-main"]);
+		});
 	});
 });

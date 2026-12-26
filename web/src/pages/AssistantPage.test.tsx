@@ -419,6 +419,15 @@ describe("AssistantPage", () => {
 		act(() => go("/assistant/T-elsewhere"));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	});
+
+	it("右侧栏里打开的文件库同样在跳到别的对话后收起", async () => {
+		mount(`/assistant/${M9_IDS.assistant}`);
+		const side = await screen.findByTestId("bot-side");
+		fireEvent.click(await within(side).findByTestId("bot-side-library"));
+		await screen.findByRole("dialog", { name: "文件库" });
+		act(() => go(`/assistant/${M9_IDS.main}`));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
 });
 
 describe("AssistantPage：主线（M19）", () => {
@@ -505,6 +514,8 @@ describe("AssistantPage：主线（M19）", () => {
 		const threadPanel = uiStore.getState().panelOpen;
 		fireEvent.click(within(side).getByTestId("rail-collapse"));
 		expect(side).not.toBeVisible();
+		// 收着时里面的提问卡不能再接键盘
+		expect(side.closest("[inert]")).not.toBeNull();
 		expect(screen.getByTestId("screen")).toBe(s);
 		expect(s).toHaveAttribute("data-edge-right", "true");
 		// 收起记到下次打开，和线程页右栏分开

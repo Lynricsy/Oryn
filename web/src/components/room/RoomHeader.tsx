@@ -145,7 +145,6 @@ export function RoomHeader({
 							]
 						: []),
 				]}
-				error={actions.error}
 				groups={[
 					[
 						...(side
@@ -182,90 +181,80 @@ export function RoomHeader({
 		})
 		.join(t("rooms.nameSep"));
 	return (
-		<>
-			<CoordinatorHeader
-				layout={layout}
-				title={
-					<>
-						<h1
-							data-testid="room-title"
-							className="min-w-0 shrink truncate font-semibold text-sm tracking-tight"
+		<CoordinatorHeader
+			layout={layout}
+			title={
+				<>
+					<h1
+						data-testid="room-title"
+						className="min-w-0 shrink truncate font-semibold text-sm tracking-tight"
+					>
+						{room.name}
+					</h1>
+					{archived && <Badge>{t("rooms.archivedBadge")}</Badge>}
+					{room.topic && (
+						<span
+							className="min-w-0 shrink truncate px-1.5 text-muted text-xs"
+							title={room.topic}
 						>
-							{room.name}
-						</h1>
-						{archived && <Badge>{t("rooms.archivedBadge")}</Badge>}
-						{room.topic && (
-							<span
-								className="min-w-0 shrink truncate px-1.5 text-muted text-xs"
-								title={room.topic}
-							>
-								{room.topic}
-							</span>
-						)}
-					</>
-				}
-				actions={
-					side &&
-					!side.open && (
-						<div className="flex shrink-0 items-center gap-1">
-							<button
-								type="button"
-								data-testid="room-board-button"
-								aria-label={
-									board > 0
-										? t("rooms.board.openVersion", { n: board })
-										: t("rooms.board.open")
-								}
-								className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
-								onClick={() => side.show("board")}
-							>
-								<Icon name="fileText" size={15} aria-hidden />
-								<span>{t("rooms.board.open")}</span>
-								{board > 0 && (
-									<span aria-hidden className="text-faint tabular-nums">
-										{t("rooms.board.version", { n: board })}
-									</span>
-								)}
-							</button>
-							<button
-								type="button"
-								data-testid="room-member-strip"
-								aria-label={`${t("rooms.members")}：${memberLabel}`}
-								title={memberLabel}
-								className="flex h-8 items-center gap-1 rounded-full px-1.5 hover:bg-hover"
-								onClick={() => side.show("now")}
-							>
-								{room.members.map((m) => (
-									<MemberAvatar key={m.botId} member={m} size={22} />
-								))}
-							</button>
-							<Menu
-								trigger={(p) => (
-									<IconButton {...p} icon="more" label={t("rooms.settings")} />
-								)}
-								items={[...actions.edit, actions.archive]}
+							{room.topic}
+						</span>
+					)}
+				</>
+			}
+			actions={
+				side &&
+				!side.open && (
+					<div className="flex shrink-0 items-center gap-1">
+						<button
+							type="button"
+							data-testid="room-board-button"
+							aria-label={
+								board > 0
+									? t("rooms.board.openVersion", { n: board })
+									: t("rooms.board.open")
+							}
+							className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
+							onClick={() => side.show("board")}
+						>
+							<Icon name="fileText" size={15} aria-hidden />
+							<span>{t("rooms.board.open")}</span>
+							{board > 0 && (
+								<span aria-hidden className="text-faint tabular-nums">
+									{t("rooms.board.version", { n: board })}
+								</span>
+							)}
+						</button>
+						<button
+							type="button"
+							data-testid="room-member-strip"
+							aria-label={`${t("rooms.members")}：${memberLabel}`}
+							title={memberLabel}
+							className="flex h-8 items-center gap-1 rounded-full px-1.5 hover:bg-hover"
+							onClick={() => side.show("now")}
+						>
+							{room.members.map((m) => (
+								<MemberAvatar key={m.botId} member={m} size={22} />
+							))}
+						</button>
+						<Menu
+							trigger={(p) => (
+								<IconButton {...p} icon="more" label={t("rooms.settings")} />
+							)}
+							items={[...actions.edit, actions.archive]}
+						/>
+						<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
+							<RailToggle
+								open={false}
+								waiting={side.waiting}
+								onToggle={side.toggle}
+								className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
 							/>
-							<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
-								<RailToggle
-									open={false}
-									waiting={side.waiting}
-									onToggle={side.toggle}
-									className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
-								/>
-							</div>
 						</div>
-					)
-				}
-			/>
-			{actions.error && (
-				<p
-					role="alert"
-					className="absolute top-full right-3 mt-1 text-err text-xs"
-				>
-					{actions.error}
-				</p>
-			)}
-		</>
+					</div>
+				)
+			}
+		/>
 	);
 }
 

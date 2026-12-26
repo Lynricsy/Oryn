@@ -6,7 +6,8 @@
  * - 日志：只有专职 Bot 有。
  * - 忘掉一条自动整理的事实，接口上是按来源遗忘：同一来源写入的内容都会删掉，所以确认里写明来源与后果。
  *   接口不能改事实的正文，所以只有明确记忆能编辑；observation 不能单独停用。
- * 记忆正文只在组件状态与查询缓存里，不进地址与本机存储。
+ * 写到一半的新记忆与改到一半的正文留在组件外（`useKeptDraft`）：换分页、收起侧栏后回来接着写。
+ * 记忆正文只在内存里（组件状态、查询缓存、草稿），不进地址与本机存储。
  */
 import {
 	createContext,
@@ -38,6 +39,7 @@ import {
 	useForgetOwnerMemorySource,
 	useOwnerMemoryChanges,
 	useOwnerMemoryExplicit,
+	useOwnerMemoryExplicitBusy,
 	useOwnerMemoryFactPages,
 	useOwnerMemoryFacts,
 	useOwnerMemorySettings,
@@ -49,17 +51,18 @@ import {
 } from "../../api/owner-memory-queries";
 import { threadPath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
-import { confirmDiscard } from "../../lib/dialog-draft";
+import { clearSent, confirmDiscard } from "../../lib/dialog-draft";
 import { formatClock, formatRelative } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { REVEAL_STATE } from "../../lib/intent";
-import { hasUnsavedInput } from "../../lib/leave-page";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
 import { MemoryError } from "../../pages/settings/agent/memory/errors";
-import { ContentEditor } from "../../pages/settings/agent/memory/GlobalCard";
+import { MEMORY_CONTENT_MAX } from "../../pages/settings/agent/memory/GlobalCard";
 import { Pager } from "../../pages/settings/agent/memory/rows";
 import { threadHref } from "../../pages/settings/agent/memory/shared";
 import { TopicVersionsDialog } from "../../pages/settings/agent/memory/TopicVersionsDialog";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import {
@@ -77,7 +80,7 @@ import {
 import { RailLayer } from "../rail/Rail";
 import { revealWhenReady } from "../transcript/reveal";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, ErrorText, TextInput } from "../ui/primitives";
+import { Button, ErrorText, TextArea, TextInput } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 
 /** 点开的一条：带着列表里那份内容（接口没有读单条的）。只放在组件状态里。 */
@@ -159,14 +162,9 @@ function useMetaLine(): (m: MemoryRef) => string {
 	};
 }
 
-/** 有没保存的字时先问一句再做。 */
-function useGuard(): (go: () => void) => void {
-	const { t } = useTranslation();
-	return (go) => {
-		if (!hasUnsavedInput()) go();
-		else void confirmDiscard(t).then((ok) => ok && go());
-	};
-}
+/** 主人记忆所有 Bot 共用，新记忆的草稿也只有一份。 */
+const NEW_DRAFT = "owner-memory:new";
+const editDraft = (explicitId: string) => `owner-memory:edit:${explicitId}`;
 
 type Group = "you" | "topic" | "log";
 
@@ -181,7 +179,6 @@ export function RailMemory({
 	const bot = useBot(botId);
 	const settings = useOwnerMemorySettings();
 	const [group, setGroup] = useState<Group>("you");
-	const guard = useGuard();
 	// 还不知道是不是专职 Bot 时不画「日志」
 	const hasLog = bot.data?.isPrimary === false;
 	const blocked =
@@ -191,7 +188,7 @@ export function RailMemory({
 			<RailSeg<Group>
 				label={t("rail.memory.group")}
 				value={group}
-				onChange={(g) => g !== group && guard(() => setGroup(g))}
+				onChange={(g) => setGroup(g)}
 				options={[
 					{ id: "you", label: t("rail.memory.you") },
 					{ id: "topic", label: t("rail.memory.topic") },
@@ -287,10 +284,10 @@ function Memories({
 	onOpen: (m: MemoryRef) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const guard = useGuard();
 	const [raw, setRaw] = useState("");
 	const [off, setOff] = useState(false);
 	const [adding, setAdding] = useState(false);
+	const [draft] = useKeptDraft(NEW_DRAFT, "");
 	const typed = raw.trim();
 	const settled = useDebounced(typed, SEARCH_DEBOUNCE_MS);
 	const query = typed ? settled : "";
@@ -360,7 +357,7 @@ function Memories({
 					stopped.length > 0 && (
 						<OffToggle
 							n={`${stopped.length}${pages.hasNextPage ? "+" : ""}`}
-							onToggle={() => guard(() => setOff(true))}
+							onToggle={() => setOff(true)}
 						/>
 					)
 				}
@@ -410,8 +407,8 @@ function Memories({
 				<MemoryError step="ownerLoadFacts" query={factsQuery} />
 				{loading && <Skeleton count={rows.length > 0 ? 2 : 4} />}
 			</div>
-			{adding ? (
-				<NewMemory onDone={() => setAdding(false)} />
+			{adding || draft !== "" ? (
+				<NewMemory autoFocus={adding} onDone={() => setAdding(false)} />
 			) : (
 				none &&
 				!loading &&
@@ -591,8 +588,7 @@ function PendingCard({
 	const meta = useMetaLine();
 	const approve = useApproveOwnerMemoryExplicit();
 	const drop = useDeleteOwnerMemoryExplicit();
-	// 成功后等列表重取，这段时间不能再点
-	const settled = approve.isSuccess || drop.isSuccess;
+	const busy = useOwnerMemoryExplicitBusy(item.id);
 	return (
 		<div className="px-2 pb-2">
 			<div
@@ -609,16 +605,16 @@ function PendingCard({
 				</button>
 				<div className="flex justify-end gap-2 px-1 pb-1">
 					<Button
-						busy={drop.isPending}
-						disabled={approve.isPending || settled}
+						busy={busy === "delete"}
+						disabled={busy !== null && busy !== "delete"}
 						onClick={() => drop.mutate(item.id)}
 					>
 						{t("rail.memory.drop")}
 					</Button>
 					<Button
 						variant="accent"
-						busy={approve.isPending}
-						disabled={drop.isPending || settled}
+						busy={busy === "approve"}
+						disabled={busy !== null && busy !== "approve"}
 						onClick={() => approve.mutate({ explicitId: item.id })}
 					>
 						{t("rail.memory.keep")}
@@ -631,61 +627,114 @@ function PendingCard({
 	);
 }
 
-/** 就地写字：打开即聚焦；Esc 等于取消，有没保存的字先问，不会连带关掉整层。 */
+/** 就地写字，内容由外面留着。Esc 与「取消」一样：改过先问，且不会连带关掉整层。 */
 function Editor({
-	initial,
-	saveLabel,
+	text,
+	dirty,
 	busy,
+	autoFocus,
+	onText,
 	onSave,
 	onCancel,
 }: {
-	initial: string;
-	saveLabel: string;
+	text: string;
+	dirty: boolean;
 	busy: boolean;
-	onSave: (content: string) => void;
+	autoFocus: boolean;
+	onText: (text: string) => void;
+	onSave: () => void;
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const guard = useGuard();
-	const box = useRef<HTMLDivElement>(null);
+	const box = useRef<HTMLTextAreaElement>(null);
+	const focusAtOpen = useRef(autoFocus);
 	useEffect(() => {
-		const el = box.current?.querySelector("textarea");
-		el?.focus({ preventScroll: true });
-		el?.setSelectionRange(el.value.length, el.value.length);
+		const el = box.current;
+		if (!el || !focusAtOpen.current) return;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(el.value.length, el.value.length);
 	}, []);
+	const cancel = async () => {
+		if (!dirty || (await confirmDiscard(t))) onCancel();
+	};
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: 只接住里面输入框冒上来的 Esc
-		<div
-			ref={box}
-			onKeyDown={(e) => {
-				if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
-				e.preventDefault();
-				if (!busy) guard(onCancel);
-			}}
-		>
-			<ContentEditor
-				initial={initial}
-				label={t("rail.memory.text")}
-				saveLabel={saveLabel}
-				busy={busy}
-				onSave={onSave}
-				onCancel={onCancel}
+		<div className="flex flex-col gap-2">
+			<TextArea
+				ref={box}
+				mono={false}
+				aria-label={t("rail.memory.text")}
+				data-draft-kept=""
+				value={text}
+				// 等结果时再写的字无处可存
+				readOnly={busy}
+				maxLength={MEMORY_CONTENT_MAX}
+				rows={4}
+				onChange={(e) => onText(e.target.value)}
+				onKeyDown={(e) => {
+					if (e.key !== "Escape" || isImeKeyEvent(e.nativeEvent)) return;
+					e.preventDefault();
+					if (!busy) void cancel();
+				}}
 			/>
+			<div className="flex items-center justify-end gap-2">
+				<span className="mr-auto text-faint text-xs tabular-nums">
+					{text.length} / {MEMORY_CONTENT_MAX}
+				</span>
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={busy}
+					onClick={() => void cancel()}
+				>
+					{t("common.cancel")}
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					busy={busy}
+					disabled={!text.trim()}
+					onClick={onSave}
+				>
+					{t("common.save")}
+				</Button>
+			</div>
 		</div>
 	);
 }
 
-function NewMemory({ onDone }: { onDone: () => void }): ReactNode {
-	const { t } = useTranslation();
+function NewMemory({
+	autoFocus,
+	onDone,
+}: {
+	autoFocus: boolean;
+	onDone: () => void;
+}): ReactNode {
 	const create = useCreateOwnerMemoryExplicit();
+	const busy = useOwnerMemoryExplicitBusy(null) !== null;
+	const [draft, setDraft] = useKeptDraft(NEW_DRAFT, "");
 	return (
 		<div className="flex flex-col gap-2 px-2.5 py-2">
 			<Editor
-				initial=""
-				saveLabel={t("common.save")}
-				busy={create.isPending}
-				onSave={(content) => create.mutate(content, { onSuccess: onDone })}
-				onCancel={onDone}
+				text={draft}
+				dirty={draft.trim() !== ""}
+				busy={busy}
+				autoFocus={autoFocus}
+				onText={setDraft}
+				onSave={() =>
+					// 草稿在组件外：等结果时换了分页，存好后也要去掉
+					create.mutateAsync(draft.trim()).then(
+						() => {
+							setDraft(clearSent(draft, ""));
+							onDone();
+						},
+						// 原因由 `create.error` 显示
+						() => undefined,
+					)
+				}
+				onCancel={() => {
+					setDraft("");
+					onDone();
+				}}
 			/>
 			<MemoryError step="ownerCreateExplicit" error={create.error} />
 		</div>
@@ -974,13 +1023,25 @@ export function MemoryLayer({
 	onBack: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const guard = useGuard();
+	const [draft, setDraft] = useKeptDraft<string | null>(
+		item.kind === "explicit" ? editDraft(item.item.id) : null,
+		null,
+	);
+	const saving = useOwnerMemoryExplicitBusy(item.item.id) === "update";
+	// 正在保存时直接回去，结果出来后草稿自己去掉；失败了还留着
+	const back = async () => {
+		if (draft !== null && !saving) {
+			if (!(await confirmDiscard(t))) return;
+			setDraft(null);
+		}
+		onBack();
+	};
 	return (
 		<JumpContext.Provider value={onJump}>
 			<RailLayer
 				testId="rail-memory-layer"
 				back={t("rail.memory.back")}
-				onBack={() => guard(onBack)}
+				onBack={() => void back()}
 			>
 				<div className="flex flex-col gap-5 px-4 pt-1 pb-6">
 					{item.kind === "explicit" ? (
@@ -1054,14 +1115,46 @@ function ExplicitView({
 	const update = useUpdateOwnerMemoryExplicit();
 	const approve = useApproveOwnerMemoryExplicit();
 	const del = useDeleteOwnerMemoryExplicit();
+	const busy = useOwnerMemoryExplicitBusy(item.id);
 	const [mode, setMode] = useState<"" | "edit" | "forget">("");
-	const listed = list.data?.items.find((x) => x.id === item.id) ?? item;
-	// 刚保存、列表还没重取时用应答里的那份
-	const e =
-		update.data && update.data.updatedAt >= listed.updatedAt
-			? update.data
-			: listed;
+	// 与原文不同才算草稿
+	const [draft, setDraft] = useKeptDraft<string | null>(
+		editDraft(item.id),
+		null,
+	);
+	const editing = mode === "edit" || draft !== null;
+	const listed = list.data?.items.find((x) => x.id === item.id);
+	const e = listed ?? item;
 	const pending = e.status === "pending";
+	// 在别处删掉了（列表里点的「不要记」刚完成）：这里的按钮都没有对象了
+	const gone =
+		list.data !== undefined &&
+		!listed &&
+		!editing &&
+		!del.isPending &&
+		!del.isSuccess;
+	const leave = useRef(onGone);
+	leave.current = onGone;
+	useEffect(() => {
+		if (gone) leave.current();
+	}, [gone]);
+	const save = () => {
+		const content = draft?.trim();
+		if (content === undefined || content === e.content) {
+			setDraft(null);
+			setMode("");
+			return;
+		}
+		// 草稿在组件外：等结果时离开了这一层，存好后也要去掉
+		update.mutateAsync({ explicitId: e.id, content }).then(
+			() => {
+				setDraft(clearSent<string | null>(draft, null));
+				setMode("");
+			},
+			// 原因由 `update.error` 显示
+			() => undefined,
+		);
+	};
 	const remove = () =>
 		del.mutate(e.id, {
 			onSuccess: () => {
@@ -1071,21 +1164,22 @@ function ExplicitView({
 		});
 	return (
 		<>
-			{mode !== "edit" && <FullText memory={{ kind: "explicit", item: e }} />}
+			{!editing && <FullText memory={{ kind: "explicit", item: e }} />}
 			<div className="flex flex-col gap-2">
-				{mode === "edit" ? (
+				{editing ? (
 					<Editor
-						initial={e.content}
-						saveLabel={t("common.save")}
-						busy={update.isPending}
-						onSave={(content) =>
-							update.mutate(
-								{ explicitId: e.id, content },
-								{ onSuccess: () => setMode("") },
-							)
-						}
+						text={draft ?? e.content}
+						dirty={draft !== null}
+						busy={busy === "update"}
+						autoFocus
+						onText={(text) => {
+							setMode("edit");
+							setDraft(text === e.content ? null : text);
+						}}
+						onSave={save}
 						onCancel={() => {
 							update.reset();
+							setDraft(null);
 							setMode("");
 						}}
 					/>
@@ -1093,7 +1187,7 @@ function ExplicitView({
 					<ForgetConfirm
 						note={t("rail.memory.forgetNote.explicit")}
 						action={t("rail.memory.forget")}
-						busy={del.isPending}
+						busy={busy === "delete"}
 						onConfirm={remove}
 						onCancel={() => setMode("")}
 					/>
@@ -1102,8 +1196,8 @@ function ExplicitView({
 						{pending && (
 							<Button
 								variant="accent"
-								busy={approve.isPending}
-								disabled={del.isPending}
+								busy={busy === "approve"}
+								disabled={busy !== null && busy !== "approve"}
 								onClick={() =>
 									approve.mutate({ explicitId: e.id }, { onSuccess: onGone })
 								}
@@ -1111,16 +1205,13 @@ function ExplicitView({
 								{t("rail.memory.keep")}
 							</Button>
 						)}
-						<Button
-							disabled={approve.isPending || del.isPending}
-							onClick={() => setMode("edit")}
-						>
+						<Button disabled={busy !== null} onClick={() => setMode("edit")}>
 							{t("common.edit")}
 						</Button>
 						<Button
 							variant="danger"
-							busy={pending && del.isPending}
-							disabled={approve.isPending}
+							busy={busy === "delete"}
+							disabled={busy !== null && busy !== "delete"}
 							onClick={pending ? remove : () => setMode("forget")}
 						>
 							{t(pending ? "rail.memory.drop" : "rail.memory.forget")}

@@ -136,6 +136,7 @@ export function RailNow({
 	onLibrary,
 	onNotes,
 	onChat,
+	onMessage,
 }: {
 	botId: string;
 	/** 左边的对话：文件库按它数 */
@@ -156,7 +157,10 @@ export function RailNow({
 	onOpenThread: (threadId: string) => void;
 	onLibrary: () => void;
 	onNotes: () => void;
+	/** 露出左边的对话 */
 	onChat: () => void;
+	/** 去输入框里打字 */
+	onMessage: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const open = useWorkItems(botId, "open");
@@ -165,6 +169,7 @@ export function RailNow({
 	const notes = useBotNotes(botId);
 	const [all, setAll] = useState(false);
 	const [allNeeds, setAllNeeds] = useState(false);
+	const [allDone, setAllDone] = useState(false);
 	const groups = useMemo(
 		() => groupWorkItems(open.data?.items ?? [], closed.data?.items ?? []),
 		[open.data, closed.data],
@@ -215,6 +220,7 @@ export function RailNow({
 				all={allNeeds}
 				onAll={() => setAllNeeds(true)}
 				onOpenThread={onOpenThread}
+				onChat={onChat}
 			/>
 			{loading && count === 0 ? (
 				<div className="px-3 pt-2">
@@ -235,7 +241,8 @@ export function RailNow({
 								waiting={waiting}
 								onSuggestion={byItem.get(it.number)}
 								onBeforeReveal={() => flushSync(() => setAllNeeds(true))}
-								{...(worker ? { worker, onOpenThread } : {})}
+								onOpenThread={onOpenThread}
+								{...(worker ? { worker } : {})}
 							/>
 						))}
 						{shownLoose.map((w) => (
@@ -264,7 +271,7 @@ export function RailNow({
 					<RailEmpty
 						testId="bot-side-empty"
 						action={t("rail.message")}
-						onAction={onChat}
+						onAction={onMessage}
 					>
 						{t("rail.now.empty")}
 					</RailEmpty>
@@ -289,7 +296,7 @@ export function RailNow({
 					count={plus(doneCount, closed.data?.nextCursor !== undefined)}
 				>
 					<ul className="m-0 list-none p-0">
-						{done.slice(0, DONE_PREVIEW).map((w) => (
+						{done.slice(0, allDone ? undefined : DONE_PREVIEW).map((w) => (
 							<WorkerRow
 								key={w.id}
 								thread={w}
@@ -299,6 +306,16 @@ export function RailNow({
 						))}
 						{groups.closed.map(item)}
 					</ul>
+					{!allDone && done.length > DONE_PREVIEW && (
+						<button
+							type="button"
+							className={`${RAIL_LINK} mt-1 ml-1 h-8 text-muted`}
+							onClick={() => setAllDone(true)}
+						>
+							{t("rail.showMore", { count: done.length - DONE_PREVIEW })}
+							<RailChevron open={false} />
+						</button>
+					)}
 				</RailFold>
 			)}
 			{suggestions.length > 0 && (

@@ -6,6 +6,7 @@ import {
 	type QueryClient,
 	useInfiniteQuery,
 	useMutation,
+	useMutationState,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
@@ -336,10 +337,59 @@ export function useOwnerMemoryExplicit() {
 	});
 }
 
+const EXPLICIT_WRITE = "owner-memory-explicit";
+
+type ExplicitAction = "create" | "approve" | "update" | "delete";
+
+/**
+ * 某条明确记忆（`null` = 新建）正在提交的操作；没有时为 null。同一条在列表和详情里各有按钮，都看这一份，
+ * 一处在等结果时另一处不能再提交。
+ */
+export function useOwnerMemoryExplicitBusy(
+	explicitId: string | null,
+): ExplicitAction | null {
+	const running = useMutationState({
+		filters: { mutationKey: [EXPLICIT_WRITE], status: "pending" },
+		select: (m) => {
+			const action = m.options.mutationKey?.[1] as ExplicitAction;
+			const sent = m.state.variables as string | { explicitId: string };
+			return {
+				action,
+				id:
+					action === "create"
+						? null
+						: typeof sent === "string"
+							? sent
+							: sent.explicitId,
+			};
+		},
+	});
+	return running.find((x) => x.id === explicitId)?.action ?? null;
+}
+
+/** 按应答立即更新列表里的那一条（`next` 为 null = 已删除），不等重取：状态变了，能做的操作也跟着变。 */
+function applyExplicit(
+	qc: QueryClient,
+	explicitId: string,
+	next: OwnerMemoryExplicit | null,
+): void {
+	qc.setQueryData<Schemas["OwnerMemoryExplicitList"]>(
+		ownerMemoryQk.explicit,
+		(old) =>
+			old && {
+				items: next
+					? old.items.map((e) => (e.id === explicitId ? next : e))
+					: old.items.filter((e) => e.id !== explicitId),
+			},
+	);
+	invalidateOwnerMemory(qc);
+}
+
 /** 新建（直接生效）。 */
 export function useCreateOwnerMemoryExplicit() {
 	const qc = useQueryClient();
 	return useMutation({
+		mutationKey: [EXPLICIT_WRITE, "create"],
 		mutationFn: (content: string) =>
 			unwrap(api.POST("/api/v1/owner-memory/explicit", { body: { content } })),
 		onSuccess: () => invalidateOwnerMemory(qc),
@@ -350,6 +400,7 @@ export function useCreateOwnerMemoryExplicit() {
 export function useUpdateOwnerMemoryExplicit() {
 	const qc = useQueryClient();
 	return useMutation({
+		mutationKey: [EXPLICIT_WRITE, "update"],
 		mutationFn: ({
 			explicitId,
 			content,
@@ -363,7 +414,7 @@ export function useUpdateOwnerMemoryExplicit() {
 					body: { content },
 				}),
 			),
-		onSuccess: () => invalidateOwnerMemory(qc),
+		onSuccess: (saved, { explicitId }) => applyExplicit(qc, explicitId, saved),
 	});
 }
 
@@ -371,6 +422,7 @@ export function useUpdateOwnerMemoryExplicit() {
 export function useDeleteOwnerMemoryExplicit() {
 	const qc = useQueryClient();
 	return useMutation({
+		mutationKey: [EXPLICIT_WRITE, "delete"],
 		mutationFn: async (explicitId: string) => {
 			await unwrap(
 				api.DELETE("/api/v1/owner-memory/explicit/{explicitId}", {
@@ -378,7 +430,7 @@ export function useDeleteOwnerMemoryExplicit() {
 				}),
 			);
 		},
-		onSuccess: () => invalidateOwnerMemory(qc),
+		onSuccess: (_, explicitId) => applyExplicit(qc, explicitId, null),
 	});
 }
 
@@ -386,6 +438,7 @@ export function useDeleteOwnerMemoryExplicit() {
 export function useApproveOwnerMemoryExplicit() {
 	const qc = useQueryClient();
 	return useMutation({
+		mutationKey: [EXPLICIT_WRITE, "approve"],
 		mutationFn: ({
 			explicitId,
 			content,
@@ -399,7 +452,7 @@ export function useApproveOwnerMemoryExplicit() {
 					body: content === undefined ? {} : { content },
 				}),
 			),
-		onSuccess: () => invalidateOwnerMemory(qc),
+		onSuccess: (saved, { explicitId }) => applyExplicit(qc, explicitId, saved),
 	});
 }
 

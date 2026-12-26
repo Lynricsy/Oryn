@@ -16,7 +16,6 @@ import {
 	ROOM_BOARD_MAX,
 	type Room,
 	type RoomBoard,
-	usePutRoomBoard,
 	useRestoreRoomBoard,
 	useRoomBoard,
 	useRoomBoardVersions,
@@ -37,6 +36,7 @@ import {
 	Skeleton,
 } from "../ui/QueryState";
 import { useRoomEmbeds } from "./room-embeds";
+import { useRoomBoardWrite } from "./room-writes";
 
 /** 编辑中的白板。 */
 interface Edit {
@@ -65,7 +65,7 @@ export function RoomBoardPane({
 	const board = useRoomBoard(room.id);
 	const [history, setHistory] = useState(false);
 	const versions = useRoomBoardVersions(room.id, history);
-	const put = usePutRoomBoard(room.id);
+	const put = useRoomBoardWrite(room.id);
 	const restore = useRestoreRoomBoard(room.id);
 	const [kept, setKept] = useKeptDraft<Edit | null>(
 		`room-board:${room.id}`,
@@ -102,11 +102,11 @@ export function RoomBoardPane({
 	const count = [...(edit?.text ?? "").trim()].length;
 	const over = count - ROOM_BOARD_MAX;
 	const save = () => {
-		if (!edit || over > 0 || put.isPending) return;
+		if (!edit || over > 0 || put.pending) return;
 		if (!dirty) return close();
 		const { text, base } = edit;
 		// 草稿在组件外：等结果时离开了这一页，存好后也要去掉
-		put.mutateAsync({ text, baseVersion: base }).then(
+		void put.run({ text, baseVersion: base })?.then(
 			(saved) => {
 				// 保存途中又改过：留在编辑，从刚存下的这一版接着改
 				const rest = (now: Edit | null) =>
@@ -116,7 +116,7 @@ export function RoomBoardPane({
 				setKept(rest);
 				setFresh(rest);
 			},
-			// 原因由 `put.error` 显示
+			// 原因由 `put.error` 显示，离开再回来也在
 			() => undefined,
 		);
 	};
@@ -134,7 +134,7 @@ export function RoomBoardPane({
 
 	if (edit) {
 		// 编辑中白板已被别人更新（推送重拉，或保存撞了 409 之后重拉到的）
-		const behind = !put.isPending && latest.version !== edit.base;
+		const behind = !put.pending && latest.version !== edit.base;
 		return (
 			<div className="flex flex-col gap-2 px-4 pt-1">
 				{(behind || isBoardConflict(put.error)) && (
@@ -224,7 +224,7 @@ export function RoomBoardPane({
 					<Button onClick={() => void cancel()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						busy={put.isPending}
+						busy={put.pending}
 						disabled={over > 0}
 						onClick={save}
 					>

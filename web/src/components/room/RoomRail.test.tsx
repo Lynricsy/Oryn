@@ -14,11 +14,13 @@ import {
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas, Thread } from "../../api/client";
+import { roomKeys } from "../../api/room-queries";
 import { M44_IDS, M46_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { RoomPage } from "../../pages/RoomPage";
 import { clearKeptDrafts } from "../../state/kept-drafts";
 import { indexStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 
 vi.mock("../../realtime/socket", () => ({
@@ -32,12 +34,18 @@ vi.mock("../../realtime/socket", () => ({
 let requests: { method: string; path: string; body?: unknown }[] = [];
 /** 改房间与消息的应答 */
 let patch: (path: string, body: unknown) => unknown = (_, body) => body;
+/** 先于 mock 后端应答；返回 undefined 照常 */
+let answer: (
+	method: string,
+	path: string,
+) => Promise<Response | undefined> | undefined = () => undefined;
 const width = window.innerWidth;
 
 beforeEach(() => {
 	const server = new MockServer();
 	requests = [];
 	patch = (_, body) => body;
+	answer = () => undefined;
 	vi.stubGlobal(
 		"ResizeObserver",
 		class {
@@ -57,7 +65,8 @@ beforeEach(() => {
 				path,
 				body: text ? JSON.parse(text) : undefined,
 			});
-			const res = await server.handleFetch(req);
+			const res =
+				(await answer(req.method, path)) ?? (await server.handleFetch(req));
 			if (!res) return new Response(null, { status: 404 });
 			if (req.method !== "GET" || !path.startsWith("/api/v1/rooms/"))
 				return res;
@@ -82,11 +91,11 @@ function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
-async function mount(id: string) {
-	const qc = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	render(
+async function mount(
+	id: string,
+	qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+	const view = render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[`/assistant/rooms/${id}`]}>
 				<Routes>
@@ -101,7 +110,23 @@ async function mount(id: string) {
 			screen.getByTestId("room-timeline").querySelector("[data-seq]"),
 		).toBeTruthy(),
 	);
+	return { qc, unmount: view.unmount };
 }
+
+/** 让一次写入停在路上，`settle` 之后才应答：不给应答就交给 mock 后端 */
+function holdWrite(method: string, suffix: string) {
+	let settle!: (res?: Response) => void;
+	const gate = new Promise<Response | undefined>((r) => {
+		settle = r;
+	});
+	answer = (m, path) =>
+		m === method && path.endsWith(suffix) ? gate : undefined;
+	return (res?: Response) => act(async () => settle(res));
+}
+const broken = () =>
+	Response.json({ code: "internal", message: "库忙" }, { status: 500 });
+const tab = (name: string) =>
+	fireEvent.click(screen.getByRole("tab", { name }));
 
 const composer = () =>
 	screen.getByLabelText("在房间里发言", { selector: "textarea" });
@@ -197,6 +222,38 @@ describe("点名", () => {
 		expect(reached()).toHaveLength(3);
 	});
 
+	it("回复在场成员的帖标它；回复已离开的不标", async () => {
+		patch = (path, body) =>
+			/\/rooms\/[^/]+$/.test(path)
+				? {
+						...(body as Schemas["Room"]),
+						members: (body as Schemas["Room"]).members.map((m) =>
+							m.botId === M46_IDS.writer
+								? {
+										...m,
+										active: false,
+										inactiveReason: "removed",
+										working: false,
+									}
+								: m,
+						),
+					}
+				: body;
+		await mount(M46_IDS.launch);
+		await waitFor(() =>
+			expect(row(M46_IDS.writer)).toHaveTextContent("已离开"),
+		);
+		fireEvent.change(composer(), { target: { value: "好" } });
+		const reply = (name: string) =>
+			fireEvent.click(
+				screen.getAllByRole("button", { name })[0] as HTMLElement,
+			);
+		reply("回复写手");
+		expect(row(M46_IDS.writer)).toHaveTextContent("已离开");
+		reply("回复研究员");
+		expect(row(M44_IDS.researcher)).toHaveTextContent("会回复这条");
+	});
+
 	it("点名插到光标处，前后留空格，原来写的不动", async () => {
 		await mount(M46_IDS.launch);
 		const input = composer() as HTMLTextAreaElement;
@@ -234,6 +291,73 @@ describe("成员", () => {
 		expect(row(M46_IDS.writer)).toHaveTextContent("已离开");
 	});
 
+	it("前一次移出没落定时不能再移；落定后按新名单发，不把刚移出的加回来", async () => {
+		const made = await fetch(
+			new Request("http://localhost/api/v1/bots", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "法务" }),
+			}),
+		);
+		const extra = ((await made.json()) as Schemas["BotCreated"]).bot.id;
+		await fetch(
+			new Request(`http://localhost/api/v1/rooms/${M46_IDS.launch}/members`, {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					botIds: [M44_IDS.primary, M44_IDS.researcher, M46_IDS.writer, extra],
+				}),
+			}),
+		);
+		requests = [];
+		const puts = () => requests.filter((r) => r.method === "PUT");
+		await mount(M46_IDS.launch);
+		await waitFor(() => expect(row(extra)).toBeTruthy());
+		const settle = holdWrite("PUT", "/members");
+		const ask = (layer: HTMLElement) =>
+			fireEvent.click(within(layer).getByRole("button", { name: "移出房间" }));
+		let layer = await openMember(M46_IDS.writer);
+		ask(layer);
+		fireEvent.click(within(layer).getByRole("button", { name: "移出" }));
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		fireEvent.click(screen.getByTestId("rail-back"));
+
+		layer = await openMember(extra);
+		ask(layer);
+		const remove = within(layer).getByRole("button", { name: "移出" });
+		expect(remove).toBeDisabled();
+		await settle();
+		await waitFor(() => expect(remove).toBeEnabled());
+		// 前一次落定不关掉正在看的这个成员
+		expect(screen.getByTestId("room-member")).toBe(layer);
+		answer = () => undefined;
+		fireEvent.click(remove);
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		expect(puts()[1]?.body).toEqual({
+			botIds: [M44_IDS.primary, M44_IDS.researcher],
+		});
+	});
+
+	it("移出失败：已经返回也看得到，换页还在，能收起", async () => {
+		await mount(M46_IDS.launch);
+		await waitFor(() => expect(row(M46_IDS.writer)).toHaveTextContent("写手"));
+		const settle = holdWrite("PUT", "/members");
+		const layer = await openMember(M46_IDS.writer);
+		fireEvent.click(within(layer).getByRole("button", { name: "移出房间" }));
+		fireEvent.click(within(layer).getByRole("button", { name: "移出" }));
+		fireEvent.click(screen.getByTestId("rail-back"));
+		await settle(broken());
+		expect(await screen.findByTestId("room-members-failed")).toHaveTextContent(
+			/写手 · 没能移出/,
+		);
+		tab("动态");
+		const notice = screen.getByTestId("room-members-failed");
+		fireEvent.click(within(notice).getByRole("button", { name: "关闭" }));
+		await waitFor(() =>
+			expect(screen.queryByTestId("room-members-failed")).toBeNull(),
+		);
+	});
+
 	it("只剩 2 个成员：不能移出，改给「调整成员」", async () => {
 		await mount(M46_IDS.empty);
 		const layer = await openMember(M46_IDS.writer);
@@ -254,7 +378,7 @@ describe("成员", () => {
 	});
 });
 
-it("链接：消息里的线程、PR 与文件库文件各一条；没有的线程不列", async () => {
+it("链接：消息里的工作线程、PR 与文件库文件各一条；私聊、协调对话和没有的线程不列", async () => {
 	const file = "~/library/shared/afl_01JZZZZZZZZZZZZZZZZZZZZZZZ/周报.pdf";
 	patch = (path, body) =>
 		path.endsWith("/messages")
@@ -265,7 +389,7 @@ it("链接：消息里的线程、PR 与文件库文件各一条；没有的线�
 							authorKind: "bot",
 							botId: M44_IDS.researcher,
 							kind: "text",
-							text: `[登录](oryn://thread/T-9)、[没了](oryn://thread/T-0)、https://github.com/a/b/pull/7 和 [周报](<${file}>)`,
+							text: `[登录](oryn://thread/T-9)、[没了](oryn://thread/T-0)、[私聊](oryn://thread/T-1)、[协调](oryn://thread/T-2)、https://github.com/a/b/pull/7 和 [周报](<${file}>)`,
 							depth: 1,
 							createdAt: 1,
 						},
@@ -273,7 +397,12 @@ it("链接：消息里的线程、PR 与文件库文件各一条；没有的线�
 				}
 			: body;
 	const thread = { id: "T-9", title: "修登录", state: "idle", updatedAt: 1 };
-	act(() => indexStore.getState().setAll([thread as unknown as Thread], 1));
+	const threads = [
+		thread,
+		{ ...thread, id: "T-1", kind: "assistant", botId: M44_IDS.researcher },
+		{ ...thread, id: "T-2", kind: "space" },
+	];
+	act(() => indexStore.getState().setAll(threads as unknown as Thread[], 1));
 	await mount(M46_IDS.launch);
 	const links = within(await screen.findByTestId("room-rail-links"));
 	expect(links.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(
@@ -307,6 +436,63 @@ it("动态：最近的在前，点一条左边滚到那里", async () => {
 	expect(scrollTo).toHaveBeenCalledTimes(1);
 });
 
+it("话题在「现在」页写全；没有话题时不出现", async () => {
+	const { unmount } = await mount(M46_IDS.launch);
+	expect(await screen.findByTestId("room-rail-topic")).toHaveTextContent(
+		"发布说明、评测数据与 Release 的分工",
+	);
+	unmount();
+	await mount(M46_IDS.empty);
+	expect(screen.queryByTestId("room-rail-topic")).toBeNull();
+});
+
+it("归档失败：在哪一页都有提示", async () => {
+	toastsStore.setState({ toasts: [] });
+	await mount(M46_IDS.launch);
+	tab("动态");
+	await holdWrite("POST", "/archive")(broken());
+	fireEvent.click(
+		within(screen.getByTestId("room-rail")).getByRole("button", {
+			name: "房间设置",
+		}),
+	);
+	fireEvent.click(await screen.findByRole("menuitem", { name: "归档房间" }));
+	await waitFor(() =>
+		expect(toastsStore.getState().toasts).toMatchObject([{ tone: "err" }]),
+	);
+});
+
+it("保存白板后离开房间：在途时回来不能重发，失败原因和草稿都还在", async () => {
+	const { qc, unmount } = await mount(M46_IDS.launch);
+	tab("白板");
+	fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+	fireEvent.change(screen.getByLabelText("白板正文"), {
+		target: { value: "新的一版" },
+	});
+	const settle = holdWrite("PUT", "/board");
+	fireEvent.click(screen.getByRole("button", { name: "保存" }));
+	const puts = () => requests.filter((r) => r.method === "PUT");
+	await waitFor(() => expect(puts()).toHaveLength(1));
+	unmount();
+	await mount(M46_IDS.launch, qc);
+	tab("白板");
+	fireEvent.keyDown(await screen.findByLabelText("白板正文"), {
+		key: "Enter",
+		ctrlKey: true,
+	});
+	expect(puts()).toHaveLength(1);
+	await settle(broken());
+	expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
+	expect(screen.getByLabelText("白板正文")).toHaveValue("新的一版");
+});
+
+it("收起后侧栏不可操作", async () => {
+	await mount(M46_IDS.launch);
+	expect(screen.getByTestId("room-side")).not.toHaveAttribute("inert");
+	fireEvent.click(screen.getByTestId("rail-collapse"));
+	expect(screen.getByTestId("room-side")).toHaveAttribute("inert");
+});
+
 describe("手机", () => {
 	beforeEach(() => {
 		window.innerWidth = 390;
@@ -331,6 +517,44 @@ describe("手机", () => {
 		fireEvent.click(screen.getByRole("button", { name: "点名写手" }));
 		expect(screen.getByTestId("room-side")).not.toBeVisible();
 		expect(input).toHaveValue("写到一半 @写手 ");
+	});
+
+	it("看侧栏时来的新消息不算读过；回到对话才标已读", async () => {
+		const { qc } = await mount(M46_IDS.launch);
+		const reads = () =>
+			requests
+				.filter((r) => r.path.endsWith("/read"))
+				.map((r) => (r.body as { seq: number }).seq);
+		await waitFor(() => expect(reads()).toEqual([8]));
+		fireEvent.click(screen.getByTestId("rail-toggle"));
+		patch = (path, body) =>
+			path.endsWith("/messages")
+				? {
+						items: [
+							{
+								seq: 9,
+								authorKind: "bot",
+								botId: M46_IDS.writer,
+								kind: "text",
+								text: "改好了",
+								depth: 1,
+								createdAt: 9,
+							},
+							...(body as Schemas["RoomMessagePage"]).items,
+						],
+					}
+				: body;
+		await act(() =>
+			qc.invalidateQueries({ queryKey: roomKeys.messages(M46_IDS.launch) }),
+		);
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("room-timeline").querySelector('[data-seq="9"]'),
+			).toBeTruthy(),
+		);
+		expect(reads()).toEqual([8]);
+		fireEvent.click(screen.getByTestId("rail-to-chat"));
+		await waitFor(() => expect(reads()).toEqual([8, 9]));
 	});
 
 	it("返回手势先退成员层，再退回对话", async () => {

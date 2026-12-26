@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -15,8 +16,10 @@ import { type ReactNode, useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import { settleConfirm } from "../../lib/confirm";
 import { M44_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
+import { clearKeptDrafts } from "../../state/kept-drafts";
 import { MemoryLayer, type MemoryRef, RailMemory } from "./RailMemory";
 
 const T = (k: string, o?: Record<string, unknown>): string =>
@@ -29,7 +32,10 @@ const API = "/api/v1/owner-memory";
 let server: MockServer;
 let writes: string[];
 /** 返回非空时用它代替服务端的应答 */
-let intercept: (method: string, path: string) => Response | null;
+let intercept: (
+	method: string,
+	path: string,
+) => Response | Promise<Response> | null;
 
 beforeEach(() => {
 	server = new MockServer();
@@ -39,7 +45,7 @@ beforeEach(() => {
 		const { pathname } = new URL(input.url);
 		if (input.method !== "GET") writes.push(`${input.method} ${pathname}`);
 		return (
-			intercept(input.method, pathname) ??
+			(await intercept(input.method, pathname)) ??
 			(await server.handleFetch(input)) ??
 			new Response(null, { status: 404 })
 		);
@@ -48,6 +54,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	clearKeptDrafts();
 	vi.unstubAllGlobals();
 });
 
@@ -195,6 +202,131 @@ describe("RailMemory", () => {
 		press(card as HTMLElement, M("drop"));
 		await waitFor(() => expect(screen.queryByText(BIRTHDAY)).toBeNull());
 		expect(writes).toEqual([`DELETE ${API}/explicit/ome_01`]);
+	});
+
+	it("「记住」还没有结果时点开详情，两边都不能再提交；成功后立即按已生效处理", async () => {
+		let answer: () => void = () => undefined;
+		let approved = false;
+		intercept = (method, path) => {
+			if (path.endsWith("/approve"))
+				return new Promise<Response>((resolve) => {
+					answer = () => {
+						approved = true;
+						resolve(
+							Response.json({
+								id: "ome_01",
+								content: BIRTHDAY,
+								status: "active",
+								createdAt: 1,
+								updatedAt: 2,
+							}),
+						);
+					};
+				});
+			// 之后的重取一直不回来
+			return approved && method === "GET" && path === `${API}/explicit`
+				? new Promise<Response>(() => undefined)
+				: null;
+		};
+		mount();
+		const text = await screen.findByText(BIRTHDAY);
+		press(
+			text.closest<HTMLElement>("[data-pending]") as HTMLElement,
+			M("keep"),
+		);
+		fireEvent.click(text);
+		const layer = screen.getByTestId("rail-memory-layer");
+		const drop = await within(layer).findByRole("button", { name: M("drop") });
+		await waitFor(() => expect(drop).toBeDisabled());
+		fireEvent.click(drop);
+		expect(writes).toEqual([`POST ${API}/explicit/ome_01/approve`]);
+
+		answer();
+		const forget = await within(layer).findByRole("button", {
+			name: M("forget"),
+		});
+		expect(within(layer).queryByRole("button", { name: M("drop") })).toBeNull();
+		fireEvent.click(forget);
+		expect(within(layer).getByRole("alertdialog")).toBeInTheDocument();
+		expect(writes).toHaveLength(1);
+	});
+
+	it("「不要记」还没有结果时点开详情，删掉后这一层自己关上", async () => {
+		let answer: () => void = () => undefined;
+		intercept = (method, path) =>
+			method === "DELETE"
+				? new Promise<Response>((resolve) => {
+						answer = () =>
+							void server
+								.handleFetch(new Request(`http://x${path}`, { method }))
+								.then((r) => resolve(r as Response));
+					})
+				: null;
+		mount();
+		const text = await screen.findByText(BIRTHDAY);
+		press(
+			text.closest<HTMLElement>("[data-pending]") as HTMLElement,
+			M("drop"),
+		);
+		fireEvent.click(text);
+		const keep = within(screen.getByTestId("rail-memory-layer")).getByRole(
+			"button",
+			{ name: M("keep") },
+		);
+		await waitFor(() => expect(keep).toBeDisabled());
+		answer();
+		await waitFor(() =>
+			expect(screen.queryByTestId("rail-memory-layer")).toBeNull(),
+		);
+		expect(writes).toEqual([`DELETE ${API}/explicit/ome_01`]);
+	});
+
+	it("新记忆写到一半离开再回来还在，存好后不再留着", async () => {
+		intercept = (method, path) =>
+			method === "GET" && /\/(explicit|facts)$/.test(path)
+				? Response.json({ items: [], hasMore: false })
+				: null;
+		const first = mount();
+		fireEvent.click(await screen.findByRole("button", { name: M("add") }));
+		fireEvent.change(screen.getByLabelText(M("text")), {
+			target: { value: "喜欢先看结论" },
+		});
+		first.unmount();
+
+		const second = mount();
+		expect(await screen.findByLabelText(M("text"))).toHaveValue("喜欢先看结论");
+		fireEvent.click(screen.getByRole("button", { name: T("common.save") }));
+		await waitFor(() => expect(screen.queryByLabelText(M("text"))).toBeNull());
+		second.unmount();
+
+		mount();
+		expect(
+			await screen.findByRole("button", { name: M("add") }),
+		).toBeInTheDocument();
+		expect(screen.queryByLabelText(M("text"))).toBeNull();
+	});
+
+	it("改到一半离开再点开还在；点返回先问，放弃后是原文", async () => {
+		const first = mount();
+		let layer = await openRow(BUN);
+		press(layer, T("common.edit"));
+		fireEvent.change(within(layer).getByLabelText(M("text")), {
+			target: { value: "一律用 bun。" },
+		});
+		first.unmount();
+
+		mount();
+		layer = await openRow(BUN);
+		expect(within(layer).getByLabelText(M("text"))).toHaveValue("一律用 bun。");
+		press(layer, M("back"));
+		await act(async () => settleConfirm(false));
+		expect(within(layer).getByLabelText(M("text"))).toHaveValue("一律用 bun。");
+		press(layer, M("back"));
+		await act(async () => settleConfirm(true));
+		expect(screen.queryByTestId("rail-memory-layer")).toBeNull();
+		layer = await openRow(BUN);
+		expect(within(layer).queryByLabelText(M("text"))).toBeNull();
+		expect(within(layer).getByText(BUN)).toBeInTheDocument();
 	});
 
 	it("搜索只留提到的，没有时可以清除", async () => {

@@ -42,7 +42,7 @@ import { type Mood, RailStage } from "../rail/RailStage";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
-import { IconButton, Menu } from "../ui/primitives";
+import { describeError, IconButton, Menu } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { UserAvatar } from "../ui/UserAvatar";
 import { type MemberState, memberState } from "./members";
@@ -59,6 +59,7 @@ import {
 	roomLinks,
 	snippet,
 } from "./room-model";
+import { useRoomMembersWrite } from "./room-writes";
 
 export type RoomTab = "now" | "board" | "activity";
 
@@ -271,6 +272,7 @@ export function RoomRail(props: RoomRailProps): ReactNode {
 			}
 			onLayerClose={() => onMember(null)}
 		>
+			<MembersFailed roomId={room.id} nameOf={nameOf} />
 			{tab === "board" ? (
 				<RoomBoardPane room={room} nameOf={nameOf} />
 			) : tab === "activity" ? (
@@ -282,12 +284,43 @@ export function RoomRail(props: RoomRailProps): ReactNode {
 	);
 }
 
+/** 换成员没成：三页都看得到，直到重试或收起。 */
+function MembersFailed({
+	roomId,
+	nameOf,
+}: {
+	roomId: string;
+	nameOf: (botId: string) => string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { error, sent, reset } = useRoomMembersWrite(roomId);
+	if (!error) return null;
+	const what = sent?.removing
+		? [nameOf(sent.removing), t("rail.room.removeFailed")]
+		: [t("rooms.editMembers"), t("rooms.saveFailed")];
+	return (
+		<div
+			role="alert"
+			data-testid="room-members-failed"
+			className="flex items-start gap-2 px-4 pb-3 text-err text-xs"
+		>
+			<p className="m-0 min-w-0 flex-1 pt-1 [overflow-wrap:anywhere]">
+				{[...what, describeError(error, t)].join(" · ")}
+			</p>
+			<IconButton
+				icon="close"
+				box="xs"
+				label={t("common.close")}
+				onClick={reset}
+			/>
+		</div>
+	);
+}
+
 function NowPane({
 	room,
 	msgs,
 	nameOf,
-	actions,
-	compact,
 	onTab,
 	onMember,
 	onMention,
@@ -314,6 +347,7 @@ function NowPane({
 				);
 	if (
 		replyTo &&
+		present.some((m) => m.botId === replyTo) &&
 		draft.trim() &&
 		!archived &&
 		present.length >= ROOM_MIN_MEMBERS
@@ -321,12 +355,6 @@ function NowPane({
 		reached.add(replyTo);
 	return (
 		<div>
-			{/* 整屏时页头不在眼前，归档失败在这里说 */}
-			{compact && actions.error && (
-				<p role="alert" className="px-4 pb-2 text-err text-xs">
-					{actions.error}
-				</p>
-			)}
 			{cards.length > 0 && (
 				<RailSection label={t("rail.room.needs")} testId="room-rail-needs">
 					<ul className="m-0 list-none p-0">
@@ -343,6 +371,13 @@ function NowPane({
 							</li>
 						))}
 					</ul>
+				</RailSection>
+			)}
+			{room.topic && (
+				<RailSection label={t("rooms.topicLabel")} testId="room-rail-topic">
+					<p className="m-0 px-2 text-muted text-sm leading-relaxed [overflow-wrap:anywhere]">
+						{room.topic}
+					</p>
 				</RailSection>
 			)}
 			<RailSection
@@ -494,10 +529,13 @@ function BoardSummary({
 function Links({ messages }: { messages: readonly RoomMessage[] }): ReactNode {
 	const { t } = useTranslation();
 	const found = useMemo(() => roomLinks(messages), [messages]);
-	// 只列打得开的线程：索引里没有的（删了，或名字写错）不显示
+	// 只列工作线程：成员私聊、Space 协调对话不属于这里；索引里没有的（删了，或名字写错）打不开，也不列
 	const known = useIndex((s) =>
 		found
-			.flatMap((l) => (l.kind === "thread" && s.threads[l.id] ? [l.id] : []))
+			.flatMap((l) => {
+				const th = l.kind === "thread" ? s.threads[l.id] : undefined;
+				return th && (th.kind ?? "work") === "work" ? [th.id] : [];
+			})
 			.join(" "),
 	);
 	const links = found

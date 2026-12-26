@@ -131,6 +131,7 @@ export function RoomTimeline({
 	dockH,
 	onReply,
 	onRead,
+	covered = false,
 }: {
 	handle?: Ref<RoomTimelineHandle>;
 	intentKey?: string;
@@ -150,6 +151,8 @@ export function RoomTimeline({
 	onReply?: (msg: RoomMessage) => void;
 	/** 停在底部时读到的最新一行 */
 	onRead: (seq: number) => void;
+	/** 被整屏的侧栏盖住：没看到的不算读过 */
+	covered?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -303,8 +306,8 @@ export function RoomTimeline({
 
 	// 停在底部时推进已读（入口处首屏到底同样算）
 	useEffect(() => {
-		if (atBottom && newest > 0) onRead(newest);
-	}, [atBottom, newest, onRead]);
+		if (!covered && atBottom && newest > 0) onRead(newest);
+	}, [covered, atBottom, newest, onRead]);
 
 	const jumpTo = (seq: number) => {
 		const el = scrollRef.current;

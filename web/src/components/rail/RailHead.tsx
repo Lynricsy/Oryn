@@ -87,82 +87,90 @@ export function RailHead({
 		run: 0,
 		stage: 0,
 		only: false,
+		titleWidth: 0,
+		lineWidth: 0,
 		dir: 1,
 		last: 0,
 		hold: false,
 		moved: false,
 	});
 
-	const draw = useCallback(() => {
-		const el = scroller.current;
-		const h = head.current;
-		const f = small.current;
-		const t = titleRef.current;
-		const l = lineRef.current;
-		const b = body.current;
-		const st = h?.querySelector<HTMLElement>(".rail-stage");
-		const cast = h?.querySelector<HTMLElement>(".rail-cast");
-		if (!el || !h || !f || !t || !l || !b || !st || !cast) return;
-		const { run, only } = m.current;
-		const base = baseOf(count, compact);
-		const solo = count === 1;
-		const width = el.clientWidth;
-		const s = only ? 0 : Math.min(run, Math.max(0, el.scrollTop));
-		const reduce = reducedMotion();
-		let p = only ? 1 : run ? s / run : 0;
-		let at = s;
-		if (reduce && !only) {
-			p = p < 0.8 ? 0 : 1;
-			at = p * run;
-		}
-		m.current.p = p;
-		t.style.maxWidth = l.style.maxWidth = "none";
-		const g = headGeometry({
-			width,
-			stage: only ? base.stage : m.current.stage,
-			scrolled: only ? Number.POSITIVE_INFINITY : at,
-			count,
-			figure: only ? base.figure : base.figure * (m.current.stage / base.stage),
-			barLeft: compact ? BAR_LEFT_COMPACT : BAR_LEFT,
-			halfRatio: solo ? 0.44 : 0.52 * count,
-			titleWidth: t.offsetWidth,
-			lineWidth: l.offsetWidth,
-		});
-		// 减少动态效果且还没收起时整块跟着内容往上走，不变形
-		const shift = reduce && !only && p === 0 ? s : 0;
-		h.style.height = `${g.height - shift + HEAD_TABS}px`;
-		h.style.setProperty("--shift", `${-shift}px`);
-		h.style.setProperty("--sky", String(g.sky));
-		h.style.setProperty("--shelf", String(g.shelf));
-		st.style.height = `${g.ledge}px`;
-		const box = count > 1 ? 93 : 204;
-		cast.style.transform = `translate(${g.centerX - width / 2}px, ${g.bottom - g.ledge}px) scale(${(g.size / box).toFixed(4)})`;
-		cast.style.opacity = String(1 - g.small);
-		f.style.transform = `translate(${g.centerX}px, ${g.bottom - g.size / 2}px) translate(-50%, -50%) scale(${Math.max(1, g.size / (solo ? BAR_AVATAR : BAR_AVATAR_MANY)).toFixed(4)})`;
-		f.style.opacity = String(g.small);
-		// 右上角的按钮在收起后和名字同一行
-		const room = (x: number, scale: number) =>
-			`${Math.max(60, (width - x - (g.bar > 0 ? 88 : 12)) / scale)}px`;
-		t.style.maxWidth = room(g.title.x, g.title.scale);
-		l.style.maxWidth = room(g.line.x, g.line.scale);
-		t.style.transform = `translate(${g.title.x}px, ${g.title.y}px) scale(${g.title.scale})`;
-		l.style.transform = `translate(${g.line.x}px, ${g.line.y}px) scale(${g.line.scale})`;
-		h.dataset.at = p <= 0 ? "big" : p >= 0.985 ? "bar" : "mid";
-		h.closest<HTMLElement>(".rail")?.style.setProperty("--p", String(p));
-		b.style.clipPath =
-			!only && el.scrollTop > run
-				? `inset(${el.scrollTop - run}px 0 0 0)`
-				: only
-					? `inset(${Math.max(0, el.scrollTop)}px 0 0 0)`
-					: "";
-		const moved = p > 0;
-		if (moved !== m.current.moved) {
-			m.current.moved = moved;
-			folded.current(moved);
-		}
-		const btn = bar.current;
-		if (btn) btn.hidden = !(p >= 0.985 && !only);
-	}, [scroller, body, count, compact]);
+	/** `settled`：只是滚动，尺寸和内容都没变 */
+	const draw = useCallback(
+		(settled = false) => {
+			const el = scroller.current;
+			const h = head.current;
+			const f = small.current;
+			const t = titleRef.current;
+			const l = lineRef.current;
+			const b = body.current;
+			const st = h?.querySelector<HTMLElement>(".rail-stage");
+			const cast = h?.querySelector<HTMLElement>(".rail-cast");
+			if (!el || !h || !f || !t || !l || !b || !st || !cast) return;
+			const { run, only } = m.current;
+			const base = baseOf(count, compact);
+			const solo = count === 1;
+			const width = el.clientWidth;
+			const s = only ? 0 : Math.min(run, Math.max(0, el.scrollTop));
+			const reduce = reducedMotion();
+			let p = only ? 1 : run ? s / run : 0;
+			let at = s;
+			if (reduce && !only) {
+				p = p < 0.8 ? 0 : 1;
+				at = p * run;
+			}
+			const clip = `inset(${Math.max(0, el.scrollTop - run)}px 0 0 0)`;
+			// 已经收成一条：再往下滚只有内容的裁切在变
+			if (settled && p === 1 && m.current.p === 1) {
+				b.style.clipPath = clip;
+				return;
+			}
+			m.current.p = p;
+			const g = headGeometry({
+				width,
+				stage: only ? base.stage : m.current.stage,
+				scrolled: only ? Number.POSITIVE_INFINITY : at,
+				count,
+				figure: only
+					? base.figure
+					: base.figure * (m.current.stage / base.stage),
+				barLeft: compact ? BAR_LEFT_COMPACT : BAR_LEFT,
+				halfRatio: solo ? 0.44 : 0.52 * count,
+				titleWidth: m.current.titleWidth,
+				lineWidth: m.current.lineWidth,
+			});
+			// 减少动态效果且还没收起时整块跟着内容往上走，不变形
+			const shift = reduce && !only && p === 0 ? s : 0;
+			h.style.height = `${g.height - shift + HEAD_TABS}px`;
+			h.style.setProperty("--shift", `${-shift}px`);
+			h.style.setProperty("--sky", String(g.sky));
+			h.style.setProperty("--shelf", String(g.shelf));
+			st.style.height = `${g.ledge}px`;
+			const box = count > 1 ? 93 : 204;
+			cast.style.transform = `translate(${g.centerX - width / 2}px, ${g.bottom - g.ledge}px) scale(${(g.size / box).toFixed(4)})`;
+			cast.style.opacity = String(1 - g.small);
+			f.style.transform = `translate(${g.centerX}px, ${g.bottom - g.size / 2}px) translate(-50%, -50%) scale(${Math.max(1, g.size / (solo ? BAR_AVATAR : BAR_AVATAR_MANY)).toFixed(4)})`;
+			f.style.opacity = String(g.small);
+			// 右上角的按钮在收起后和名字同一行
+			const room = (x: number, scale: number) =>
+				`${Math.max(60, (width - x - (g.bar > 0 ? 88 : 12)) / scale)}px`;
+			t.style.maxWidth = room(g.title.x, g.title.scale);
+			l.style.maxWidth = room(g.line.x, g.line.scale);
+			t.style.transform = `translate(${g.title.x}px, ${g.title.y}px) scale(${g.title.scale})`;
+			l.style.transform = `translate(${g.line.x}px, ${g.line.y}px) scale(${g.line.scale})`;
+			h.dataset.at = p <= 0 ? "big" : p >= 0.985 ? "bar" : "mid";
+			h.closest<HTMLElement>(".rail")?.style.setProperty("--p", String(p));
+			b.style.clipPath = only || el.scrollTop > run ? clip : "";
+			const moved = p > 0;
+			if (moved !== m.current.moved) {
+				m.current.moved = moved;
+				folded.current(moved);
+			}
+			const btn = bar.current;
+			if (btn) btn.hidden = !(p >= 0.985 && !only);
+		},
+		[scroller, body, count, compact],
+	);
 
 	/** 量高度。滚动中不改内容的最小高度，免得画面自己跳。 */
 	const measure = useCallback(() => {
@@ -181,7 +189,17 @@ export function RailHead({
 			m.current.run > 0 &&
 			el.scrollTop > 0 &&
 			el.scrollTop >= m.current.run - 1;
-		Object.assign(m.current, { stage: stageH, run, only });
+		// 名字和状态没被截断时的宽只在这里量，滚动时不再读布局
+		const t = titleRef.current;
+		const l = lineRef.current;
+		if (t && l) t.style.maxWidth = l.style.maxWidth = "none";
+		Object.assign(m.current, {
+			stage: stageH,
+			run,
+			only,
+			titleWidth: t?.offsetWidth ?? 0,
+			lineWidth: l?.offsetWidth ?? 0,
+		});
 		gap.current.style.height = `${full}px`;
 		const content = (b.firstElementChild as HTMLElement | null)?.offsetHeight;
 		const tall = `${view - HEAD_BAR - HEAD_TABS}px`;
@@ -254,7 +272,7 @@ export function RailHead({
 			if (y !== m.current.last) m.current.dir = y > m.current.last ? 1 : -1;
 			m.current.last = y;
 			if (y <= 0) measure();
-			else draw();
+			else draw(true);
 			later();
 		};
 		const down = () => {

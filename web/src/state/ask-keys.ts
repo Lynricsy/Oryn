@@ -4,6 +4,8 @@
  * - 只登记提问卡（`ask` / `askDialog` / `form` 与 Space 协调者的提问）。`select`、`confirm` 与守门人卡一点就生效，
  *   工具审批走的正是它们，所以从不登记：按键不会替主人批准任何动作。
  * - 选中不等于回答：回车才确认，而且要先用数字键选过（表单里推荐项一开始就勾着，光按回车不算主人答过）。
+ * - 右侧栏里别的线程的卡（外层标了 `data-ask-local`）也不登记：页面空白处与输入框里的按键只归主对话那张，
+ *   它要焦点进到卡里才按键作答，由卡片自己处理。
  * - 卡片刚出现的 {@link GUARD_MS} 内不接：主人可能正打着字。
  * - 空输入框里的数字先当作选择；{@link STREAK_MS} 内接着打别的字，就撤回选择、把数字补回输入框（「10 分钟」不丢字）。
  */
@@ -103,6 +105,10 @@ const plain = (e: {
 	shiftKey: boolean;
 }) => !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
 
+/** 只在焦点进到卡里时才按键作答的卡。 */
+const isLocal = (root: RefObject<HTMLElement | null>) =>
+	root.current?.closest("[data-ask-local]") != null;
+
 const EDITABLE =
 	'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="application"], iframe';
 /** 回车在这些元素上有自己的意思 */
@@ -137,7 +143,7 @@ export function useAskKeyCard(
 	const { digits } = card;
 	const since = useRef({ reqId: "", at: 0 });
 	useLayoutEffect(() => {
-		if (!on) return;
+		if (!on || isLocal(root)) return;
 		if (since.current.reqId !== reqId)
 			since.current = { reqId, at: performance.now() };
 		store.setState({
@@ -157,11 +163,11 @@ export function useAskKeyCard(
 		};
 	}, [threadId, reqId, on, root]);
 	useLayoutEffect(() => {
-		if (on) patchLive(threadId, { digits });
-	}, [threadId, on, digits]);
+		if (on && !isLocal(root)) patchLive(threadId, { digits });
+	}, [threadId, on, digits, root]);
 	const coarse = useCoarsePointer();
 	useEffect(() => {
-		if (!on || coarse) return;
+		if (!on || coarse || isLocal(root)) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.defaultPrevented || !plain(e) || isImeKeyEvent(e)) return;
 			const digit = /^[1-9]$/.test(e.key);

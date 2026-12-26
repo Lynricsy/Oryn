@@ -144,10 +144,12 @@ export function modalHosts(): readonly HTMLElement[] {
 const OPEN_LAYER =
 	'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover], dialog[open]';
 
-/** 有浮层开着；`inside` 自己所在的那一层不算。 */
+/** 有浮层开着；`inside` 自己所在的那一层不算，常驻在右侧栏里的提问卡（`data-ask-local`）也不算。 */
 export function hasOpenLayer(inside?: Element): boolean {
 	return Array.from(document.querySelectorAll(OPEN_LAYER)).some(
-		(layer) => !inside || !layer.contains(inside),
+		(layer) =>
+			!layer.closest("[data-ask-local]") &&
+			(!inside || !layer.contains(inside)),
 	);
 }
 

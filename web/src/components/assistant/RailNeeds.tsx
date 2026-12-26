@@ -74,10 +74,12 @@ function WaitingRow({
 	item,
 	now,
 	onAnswered,
+	onLeave,
 }: {
 	item: AttentionWaiting;
 	now: number;
 	onAnswered: () => void;
+	onLeave: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[item.threadId]);
@@ -105,6 +107,7 @@ function WaitingRow({
 				<Link
 					to={waitingHref(item, thread)}
 					data-attention-link=""
+					onClick={onLeave}
 					className={`${RAIL_ROW} hover:bg-hover`}
 				>
 					{content}
@@ -171,7 +174,10 @@ export function RailNeeds({
 	all,
 	onAll,
 	onOpenThread,
+	onChat,
 }: {
+	/** 去处理的地方就是盖住的那段对话时，地址不变，要先露出它 */
+	onChat: () => void;
 	now: number;
 	/** 全部展开；收着时有提问卡就只写「还有 N 件」 */
 	all: boolean;
@@ -207,6 +213,7 @@ export function RailNeeds({
 				item={w}
 				now={now}
 				onAnswered={() => markAnswered(waitingKey(w))}
+				onLeave={onChat}
 			/>
 		);
 	};

@@ -11,6 +11,7 @@ import {
 	lazy,
 	type ReactNode,
 	Suspense,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -33,6 +34,7 @@ import {
 } from "../../lib/run-changes";
 import { elapsedSince } from "../../lib/server-clock";
 import { parseTitleCard } from "../../lib/title";
+import { useBreakpoint } from "../../lib/viewport";
 import { OmpCommandError, realtime } from "../../realtime/socket";
 import {
 	dismissViewAwaits,
@@ -45,6 +47,7 @@ import { stopRun, useAutoContinuing, useStopping } from "../../state/stop-run";
 import {
 	agentQueryable,
 	getThreadStore,
+	indexStore,
 	useConnection,
 	useIndex,
 	useThread,
@@ -785,6 +788,20 @@ function StepMark({
 
 // ---------------------------------------------------------------- 追加指示
 
+/** 一条指示的去向：没有 `error` = 还在等结果。 */
+interface Outgoing {
+	error?: unknown;
+}
+
+/** 正挂着的输入框，按线程。 */
+const inputs = new Map<string, HTMLElement>();
+
+/** 主人此刻看得到这条线程的输入框（没返回，侧栏也没收起）。 */
+function isInView(threadId: string): boolean {
+	const el = inputs.get(threadId);
+	return el !== undefined && el.closest("[inert], [hidden]") === null;
+}
+
 function Append({
 	threadId,
 	onSent,
@@ -795,11 +812,26 @@ function Append({
 	const { t } = useTranslation();
 	const key = `worker:${threadId}`;
 	const [text, setText] = useKeptDraft(key, "");
-	const [error, setError] = useState<unknown>(null);
+	// 与草稿放在一起：等结果时返回了，没发出去的原因再进来还看得到；会话结束时一并清掉
+	const [outgoing, setOutgoing] = useKeptDraft<Outgoing | null>(
+		`worker-send:${threadId}`,
+		null,
+	);
+	const error = outgoing?.error;
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const ime = useImeComposition();
 	const [sending, sendDraft] = useKeptSend(key, ref, ime.isComposing);
 	useGrowingInput(ref, text, false);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		inputs.set(threadId, el);
+		return () => {
+			if (inputs.get(threadId) === el) inputs.delete(threadId);
+		};
+	}, [threadId]);
+	// 宽屏的侧栏外层不为软键盘留底，自己让；窄屏外层已经让过
+	const ownInset = useBreakpoint() === "expanded";
 	// 环境没有了、也没有可恢复的备份：只能看
 	const dead = useThread(
 		threadId,
@@ -809,9 +841,29 @@ function Append({
 	const message = text.trim();
 	const send = () => {
 		if (!message || dead) return;
-		setError(null);
 		void sendDraft(async () => {
 			const s = getThreadStore(threadId).getState();
+			const mine: Outgoing = {};
+			setOutgoing(mine);
+			/** 记下结果；会话已经结束（记录清掉了）时返回假。 */
+			const settle = (next: Outgoing | null) => {
+				let kept = false;
+				setOutgoing((now) => {
+					kept = now === mine;
+					return kept ? next : now;
+				});
+				return kept;
+			};
+			const tell = (e: unknown) => {
+				const thread =
+					indexStore.getState().threads[threadId] ??
+					getThreadStore(threadId).getState().thread;
+				const reason = describeError(e, t);
+				showToast({
+					text: thread ? `${workerTitle(thread, t)} · ${reason}` : reason,
+					tone: "err",
+				});
+			};
 			// 直接打字就是不按卡片回答：挂起的视图调用先结束，消息随后送达（同线程输入框）
 			dismissViewAwaits(threadId);
 			try {
@@ -828,12 +880,13 @@ function Append({
 			} catch (e) {
 				// 服务端已把它退回线程的输入框：这里不再留一份
 				if (e instanceof OmpCommandError && e.code === "send_returned") {
-					showToast({ text: describeError(e, t), tone: "err" });
+					if (settle(null)) tell(e);
 					return true;
 				}
-				setError(e);
+				if (settle({ error: e }) && !isInView(threadId)) tell(e);
 				return false;
 			}
+			settle(null);
 			onSent(message);
 			return true;
 		});
@@ -844,8 +897,10 @@ function Append({
 		send();
 	};
 	return (
-		<div className="shrink-0 border-border border-t px-3 pt-2.5 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.625rem))]">
-			{error != null && (
+		<div
+			className={`shrink-0 border-border border-t px-3 pt-2.5 ${ownInset ? "pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.625rem))]" : "pb-2.5"}`}
+		>
+			{error !== undefined && (
 				<p
 					role="alert"
 					className="m-0 px-1 pb-2 text-err text-xs [overflow-wrap:anywhere]"
@@ -870,7 +925,8 @@ function Append({
 					className={`${composerInputClass(false, "px-1.5 py-1.5", "min-h-8")} disabled:cursor-not-allowed`}
 					onChange={(e) => {
 						setText(e.target.value);
-						setError(null);
+						// 改了内容，上次没发出去的原因就过时了；还在等结果的留着
+						setOutgoing((now) => (now?.error === undefined ? now : null));
 					}}
 					onKeyDown={onKeyDown}
 					onCompositionStart={ime.onCompositionStart}

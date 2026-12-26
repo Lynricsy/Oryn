@@ -63,7 +63,11 @@ export function activityKind(
 const KINDS: readonly Kind[] = ["all", "done", "failed", "owner", "check"];
 
 /** 主线转录 → 时间线（旧的在前）与「还有更早的没加载」。 */
-export function useBotTimeline(threadId: string): {
+export function useBotTimeline(
+	threadId: string,
+	/** 主线没在左边显示：主线消息由这里跟着刷新 */
+	follow: boolean,
+): {
 	entries: TimelineEntry[];
 	earlier: boolean;
 } {
@@ -76,8 +80,14 @@ export function useBotTimeline(threadId: string): {
 		() => buildTranscriptHistory({ entries, leafEntryId, notices: NO_NOTICES }),
 		[entries, leafEntryId],
 	);
-	// 发言口径与主线转录同一份缓存，刷新由转录负责
-	const speech = useMainSpeech(threadId, true, undefined, false);
+	// 发言口径与主线转录同一份缓存；主线就在左边时由它刷新，不在时这里自己跟
+	const oldestTs = useMemo(() => {
+		for (const it of history.items)
+			if (it.kind === "message" && typeof it.message.timestamp === "number")
+				return it.message.timestamp;
+		return undefined;
+	}, [history]);
+	const speech = useMainSpeech(threadId, true, oldestTs, follow);
 	const titles = useMainTurnTitles(threadId, true);
 	const tools = useMemo<MainlineTools>(
 		() => ({
@@ -158,7 +168,7 @@ export function RailActivity({
 	now,
 	onJump,
 	onOpenThread,
-	onChat,
+	onMessage,
 }: {
 	/** 这个 Bot 的主线；还没有时为 null */
 	mainId: string | null;
@@ -169,7 +179,7 @@ export function RailActivity({
 	now: number;
 	onJump: (target: RevealTarget) => void;
 	onOpenThread: (threadId: string) => void;
-	onChat: () => void;
+	onMessage: () => void;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const id = mainId ?? "";
@@ -178,7 +188,7 @@ export function RailActivity({
 			subscribe && id ? realtime.subscribe(id, { tail: TAIL }) : undefined,
 		[subscribe, id],
 	);
-	const { entries, earlier } = useBotTimeline(id);
+	const { entries, earlier } = useBotTimeline(id, subscribe);
 	const ready = useThread(id, (s) => s.snapshotReceived);
 	const [kind, setKind] = useState<Kind>("all");
 	const [more, setMore] = useState<{ busy: boolean; error: unknown }>({
@@ -217,7 +227,7 @@ export function RailActivity({
 			<RailEmpty
 				testId="bot-side-activity-empty"
 				action={t("rail.message")}
-				onAction={onChat}
+				onAction={onMessage}
 			>
 				{t("rail.activity.empty")}
 			</RailEmpty>

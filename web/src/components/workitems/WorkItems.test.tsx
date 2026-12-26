@@ -106,6 +106,7 @@ describe("WorkItemsSection（右栏）", () => {
 				beside
 				shown
 				onChat={() => {}}
+				onMessage={() => {}}
 			/>,
 		);
 		const section = await screen.findByTestId("bot-side-items");
@@ -164,6 +165,7 @@ describe("WorkItemsSection（右栏）", () => {
 				beside
 				shown
 				onChat={() => {}}
+				onMessage={() => {}}
 			/>,
 		);
 		await waitFor(() => expect(rowOf(M49_ITEM_IDS.release)).toBeTruthy());
@@ -194,6 +196,7 @@ describe("WorkItemsSection（右栏）", () => {
 				beside
 				shown
 				onChat={() => {}}
+				onMessage={() => {}}
 			/>,
 		);
 		expect(await screen.findByTestId("bot-side-empty")).toBeVisible();
