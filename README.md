@@ -230,12 +230,12 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/assistant-dark.png">
-  <img alt="全局助手主线：左侧列出派出的线程，中间是上游同步结果和定时提醒，右侧现场列出等你操作的请求、电脑和事项。" src="docs/assets/assistant-light.png" width="100%">
+  <img alt="全局助手主线：左侧列出派出的线程，中间是上游同步结果和定时提醒，右侧栏列出等你操作的请求和在做的事项。" src="docs/assets/assistant-light.png" width="100%">
 </picture>
 
 从「Bots」进入，点头像切换主线。派出的工作线程挂在对应 Bot 下方，查找和工具调用收在「幕后」。有结果需要告诉你时，Bot 才在主线发消息、推送通知。
 
-右侧的[现场](docs/features.md#现场)回答三个问题：**什么在等我、它正在做什么、接下来还有什么**。可以当场答复确认卡、接手助手的电脑，或点开事项检查进度。窄窗口点页头的「现场面板」展开。
+[右侧栏](docs/features.md#现场)回答三个问题：**什么在等我、它正在做什么、接下来还有什么**。可以当场回答提问，点开派出的线程看进度、追加指示，也能翻它的记忆和定时。收起后点 Bot 的头像打开。
 
 ### 给专职 Bot 分工
 
@@ -268,7 +268,7 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
   <img alt="左侧管理 Firecracker 快照兼容性等跟进话题；右侧设置后台研究的数据来源、模型、每日花费上限和研究偏好。" src="docs/assets/research-light.png" width="100%">
 </picture>
 
-比如在工作线程里说「帮我跟进上游什么时候修复这个问题」。在主 Bot 的「现场 → 接下来 → 跟进 → 管理」查看、暂停或立即检查话题。启用后台研究后，可在「设置 → Bot」里主 Bot 的详情选择研究模型、思考档位和每日花费上限。公开信息跟进与私有资料检查分开运行，有新发现再回主线汇报。
+比如在工作线程里说「帮我跟进上游什么时候修复这个问题」。在主 Bot 右侧栏的「定时 → 管理跟进」里查看、暂停或立即检查话题。启用后台研究后，可在「设置 → Bot」里主 Bot 的详情选择研究模型、思考档位和每日花费上限。公开信息跟进与私有资料检查分开运行，有新发现再回主线汇报。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/coord-stats-dark.png">
