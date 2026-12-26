@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,7 +97,7 @@ func (s *stack) threadRow(id string) db.Thread {
 	return row
 }
 
-// 确认卡：助手经 oryn 请求删除线程 → 对话 awaiting_input、出现可一触作答的 input 通知 → 主人经 REST 作答「是」→ 线程被删，
+// 确认卡：助手经 oryn 请求删除线程 → 对话 awaiting_input、出现不能一触批准的 input 通知 → 主人在对话里作答「是」→ 线程被删，
 // 对话收到 `[Oryn confirmation · automatic] api_call deleteThread … approved and done.`，审计 origin = owner。
 func TestE2EM19Confirm(t *testing.T) {
 	useM19Notify(t)
@@ -121,13 +122,14 @@ func TestE2EM19Confirm(t *testing.T) {
 	n := s.waitNotification(30*time.Second, func(n apigen.Notification) bool {
 		return n.Kind == "input" && n.ThreadID != nil && *n.ThreadID == conv
 	})
-	require.NotNil(t, n.QuickAnswer, "确认卡可在通知上一触作答")
-	require.Len(t, n.QuickAnswer.Options, 2)
-	var ans apigen.NotificationAnswerResult
-	s.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 0}, &ans, 200)
-	assert.Equal(t, conv, ans.ThreadID)
+	// 删除是高风险：通知上不能一点就批，要进对话确认
+	assert.Nil(t, n.QuickAnswer)
+	s.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 0}, nil, 422)
+	card := regexp.MustCompile(`cfm_\w+`).FindString(reply)
+	yes := json.RawMessage(`{"type":"extension_ui_response","id":"` + card + `","confirmed":true}`)
+	require.NoError(t, s.srv.Threads.UIResponse(context.Background(), conv, yes))
 	// 同一张卡不能再答一次
-	s.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 0}, nil, 409)
+	require.ErrorIs(t, s.srv.Threads.UIResponse(context.Background(), conv, yes), threads.ErrUIResolved)
 
 	deadline := time.Now().Add(30 * time.Second)
 	for s.status("GET", "/api/v1/threads/"+target.Thread.ID) != http.StatusNotFound {
