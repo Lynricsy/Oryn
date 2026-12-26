@@ -118,6 +118,8 @@ func TestCoordinatorRestartResumesOpenTurn(t *testing.T) {
 		{name: "强杀，还没开口", resumed: true},
 		{name: "正常退出，回答被中止", last: reply("aborted"), resumed: true},
 		{name: "已经答完", last: reply("stop")},
+		{name: "主人停下的，只剩一张卡在等", last: strings.Replace(reply("aborted"), `"stopReason"`, `"errorMessage":"Interrupted by user","stopReason"`, 1)},
+		{name: "工具让回合结束了", last: `{"type":"message","id":"a1","parentId":"u1","message":{"role":"toolResult","toolCallId":"t","toolName":"tell_owner","content":[],"details":{"orynEndTurn":true},"timestamp":2}}`},
 		{name: "别的投递开的", tag: "itm_1", resumed: true},
 		{name: "coord 自己重来的", tag: "own_1"},
 		{name: "主人又发了一条", waiting: func(f *fixture, th *thread) { f.sendKeyed(th.id, "owner-key", promptText("接着说"), noReply) }},

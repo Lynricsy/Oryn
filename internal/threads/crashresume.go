@@ -149,10 +149,7 @@ func (s *Service) turnCutLocked(ctx context.Context, t *thread) bool {
 	if t.kind == KindWork {
 		return s.turnOpen(ctx, t.id)
 	}
-	if t.research != "" || t.hidden {
-		return false
-	}
-	in, cut := s.cutTurn(ctx, t.id)
+	in, cut := s.cutTurnLocked(ctx, t)
 	return cut && (s.coord == nil || s.coord.ResumesTurn(in.Tag))
 }
 
@@ -164,24 +161,24 @@ func (s *Service) CutTurn(ctx context.Context, threadID string) (in db.TaggedInp
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.procReady || !t.wasBusy {
-		return in, false
-	}
-	return s.cutTurn(ctx, threadID)
+	return s.cutTurnLocked(ctx, t)
 }
 
-func (s *Service) cutTurn(ctx context.Context, threadID string) (in db.TaggedInput, cut bool) {
-	open, input := s.lastTurn(ctx, threadID, true)
+func (s *Service) cutTurnLocked(ctx context.Context, t *thread) (in db.TaggedInput, cut bool) {
+	if t.procReady || !t.wasBusy || t.research != "" || t.hidden {
+		return in, false
+	}
+	open, input := s.lastTurn(ctx, t.id, true)
 	if !open {
 		return in, false
 	}
 	for _, sha := range input {
-		in, err := s.st.Q.GetTaggedInputBySha(ctx, db.GetTaggedInputByShaParams{ThreadID: threadID, Sha: sha})
+		in, err := s.st.Q.GetTaggedInputBySha(ctx, db.GetTaggedInputByShaParams{ThreadID: t.id, Sha: sha})
 		if err == nil {
 			return in, true
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("threads: 查被打断的一轮由哪次投递开启失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 查被打断的一轮由哪次投递开启失败", "thread", t.id, "err", err)
 			return db.TaggedInput{}, false
 		}
 	}
@@ -198,7 +195,7 @@ func (s *Service) procReplacedLocked(ctx context.Context, t *thread) {
 	}
 	reason, resume := "agent_exited", (*crashResume)(nil)
 	if cut {
-		reason, resume = s.onAgentCrashedLocked(t, apigen.LinkCtlAgentStatusParams{Interrupted: new(true), RestartsLeft: new(1)}, s.agentAutoResume(ctx, t.id))
+		reason, resume = s.onAgentCrashedLocked(t, apigen.LinkCtlAgentStatusParams{Interrupted: new(true), RestartsLeft: new(1)}, s.AgentAutoResume(ctx, t.id))
 	}
 	s.endProcLocked(t, reason)
 	t.crashResume = resume
@@ -212,8 +209,11 @@ func (s *Service) turnOpen(ctx context.Context, threadID string) bool {
 	return open
 }
 
+// userInterrupt 是经停止命令中止的回答在会话里的 errorMessage（Core 的 USER_INTERRUPT_LABEL）。
+const userInterrupt = "Interrupted by user"
+
 // lastTurn 同 turnOpen。coord 为真时（协调对话）另返回最后一条 user 消息正文的摘要，且中止的回答也算没结束：Core 随控制面正常退出时
-// 会先中止在跑的回答再写进会话。
+// 会先中止在跑的回答再写进会话。被停止的（userInterrupt）与工具让回合就此结束的（details.orynEndTurn）不算。
 func (s *Service) lastTurn(ctx context.Context, threadID string, coord bool) (open bool, input []string) {
 	fail := func(err error) (bool, []string) {
 		slog.Warn("threads: 核对最后一轮是否结束失败", "thread", threadID, "err", err)
@@ -231,14 +231,23 @@ func (s *Service) lastTurn(ctx context.Context, threadID string, coord bool) (op
 		}
 		if i == len(seqs)-1 {
 			var p struct {
-				Message assistantHead `json:"message"`
+				Message struct {
+					assistantHead
+					IsError bool `json:"isError"`
+					Details struct {
+						EndTurn bool `json:"orynEndTurn"`
+					} `json:"details"`
+				} `json:"message"`
 			}
 			if err := json.Unmarshal(e[0].Payload, &p); err != nil {
 				return fail(err)
 			}
 			m := p.Message
 			open = m.Role != "assistant" || m.StopReason == "" || m.StopReason == "toolUse" || m.StopDetails.Type == "pause_turn" ||
-				coord && m.StopReason == "aborted"
+				coord && m.StopReason == "aborted" && m.ErrorMessage != userInterrupt
+			if coord && m.Details.EndTurn && !m.IsError {
+				open = false
+			}
 			if !open || !coord {
 				return open, nil
 			}

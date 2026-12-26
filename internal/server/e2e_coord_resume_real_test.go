@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,9 +31,16 @@ func TestE2ECoordResumeRealOmp(t *testing.T) {
 				}
 				return n
 			}
-			before := asked()
 			r.restart()
-			require.Eventually(t, func() bool { return asked() > before }, 60*time.Second, 20*time.Millisecond, "没有接着答")
+			require.Eventually(t, func() bool {
+				r.llm.mu.Lock()
+				defer r.llm.mu.Unlock()
+				last := r.llm.last["main"]
+				has := func(text string) bool {
+					return slices.ContainsFunc(last, func(m steerSeen) bool { return strings.Contains(m.text, text) })
+				}
+				return has("[Oryn auto-resume · automatic]") && has("ASSIGN-main")
+			}, 60*time.Second, 20*time.Millisecond, "没有接着答，或看不到原来的任务")
 			require.Eventually(t, func() bool { return resumes() == 1 }, 10*time.Second, 50*time.Millisecond)
 			close(r.llm.gate("main"))
 			r.waitThread(r.id, 60*time.Second, func(v threadView) bool { return v.State == "idle" })

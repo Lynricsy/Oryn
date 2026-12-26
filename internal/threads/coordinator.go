@@ -131,6 +131,9 @@ type AgentProfile struct {
 // RecoveryTagPrefix 是恢复提示的投递标签前缀：它自己就让 agent 接着做被重启打断的一轮，不再另投续跑。
 const RecoveryTagPrefix = "rcv_"
 
+// RecoveryHead 是恢复提示的开头。
+const RecoveryHead = "[Oryn recovery · automatic]"
+
 // Coordinator 由 internal/coord 实现。
 type Coordinator interface {
 	// MayResume 报告控制面重启前投递、还没写给 agent 的消息现在还能不能投给 threadID（一方可能已不在另一方的范围内）。peer 见 AutoMessage.Peer，

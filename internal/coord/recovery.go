@@ -37,17 +37,19 @@ func (s *Service) noticeRecovery(ctx context.Context) {
 			continue
 		}
 		seen[r.ThreadID] = true
+		in, cut := s.th.CutTurn(ctx, r.ThreadID)
+		resumes := cut && s.ResumesTurn(in.Tag) && s.th.AgentAutoResume(ctx, r.ThreadID)
 		s.mu.Lock()
-		// 每个 Bot 的主线都立即投恢复提示（M44），其它对话等下次进入 working
-		isMain := s.mainOfLocked(r.ThreadID) != nil
-		if !isMain {
+		// 每个 Bot 的主线都立即投恢复提示（M44），重启前那一轮还没做完、要接着做的也是；其它对话等下次进入 working
+		now := resumes || s.mainOfLocked(r.ThreadID) != nil
+		if !now {
 			if s.recoverWait == nil {
 				s.recoverWait = map[string]bool{}
 			}
 			s.recoverWait[r.ThreadID] = true
 		}
 		s.mu.Unlock()
-		if isMain {
+		if now {
 			s.sendRecovery(ctx, r.ThreadID, false)
 		}
 	}
@@ -135,7 +137,7 @@ func (s *Service) recoveryText(ctx context.Context, threadID string, rows []db.H
 	}
 	claimed := map[string]bool{}
 	var b strings.Builder
-	b.WriteString("[Oryn recovery · automatic] Oryn restarted while you were working, cutting off these tool calls. Before continuing:")
+	b.WriteString(threads.RecoveryHead + " Oryn restarted while you were working, cutting off these tool calls. Before continuing:")
 	for _, r := range rows {
 		at := time.UnixMilli(r.StartedAt).UTC().Format("15:04 UTC")
 		fmt.Fprintf(&b, "\n- %s (%s) at %s", r.ToolName, r.Class, at)
@@ -187,8 +189,8 @@ func (s *Service) requeueCutInbox(ctx context.Context) {
 		if !cut || !strings.HasPrefix(in.Tag, inboxTagPrefix) {
 			continue
 		}
-		done, err := s.st.Q.ListHostToolIntentNamesSince(ctx, db.ListHostToolIntentNamesSinceParams{ThreadID: main.ID, Since: in.WrittenAt})
-		if err != nil || slices.Contains(done, ToolTellOwner) {
+		told, err := s.st.Q.ListMainMessagesSince(ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID, Since: in.WrittenAt})
+		if err != nil || slices.ContainsFunc(told, func(m db.MainMessage) bool { return m.Source == mainMsgTool }) {
 			continue
 		}
 		n, err := s.st.Q.RequeueRestrictedInbox(ctx, db.RequeueRestrictedInboxParams{Since: &in.WrittenAt, BotID: botID})
