@@ -39,8 +39,35 @@ func occupy(t *testing.T, pid int) *exec.Cmd {
 		_ = c.Process.Kill()
 		_ = c.Wait()
 	}
-	t.Fatalf("2 分钟内没有进程分到 pid %d", pid)
+	t.Skipf("2 分钟内没有进程分到 pid %d；认后代的规则由 TestDescendants 证明", pid)
 	return nil
+}
+
+// 只有不早于父进程创建的才是它的子进程；中间进程没有了的话接不上，另一棵树上的不算。
+func TestDescendants(t *testing.T) {
+	root := process{pid: 40, ppid: 4, created: 100}
+	child, grandchild := process{pid: 44, ppid: 40, created: 100}, process{pid: 48, ppid: 44, created: 130}
+	all := []process{
+		{pid: 0}, {pid: 4, created: 1}, root, grandchild, child,
+		{pid: 60, ppid: 40, created: 50}, // pid 40 从前的主人留下的
+		{pid: 64, ppid: 60, created: 120},
+		{pid: 68, ppid: 44, created: 90}, // pid 44 从前的主人留下的
+		{pid: 72, ppid: 56, created: 140},
+	}
+	assert.Equal(t, []process{child, grandchild}, descendants(root, all))
+	assert.Empty(t, descendants(process{pid: 4, created: 1}, nil))
+}
+
+// 快照之后 pid 换了主人的不结束。
+func TestTerminateExact(t *testing.T) {
+	cmd, g, _ := startHelper(t, "parent")
+	t.Cleanup(func() { _ = g.Kill(); _ = cmd.Wait() })
+	created, err := createdAt(g.h)
+	require.NoError(t, err)
+	terminateExact(process{pid: uint32(cmd.Process.Pid), created: created - 1})
+	assert.True(t, Alive(cmd.Process.Pid))
+	terminateExact(process{pid: uint32(cmd.Process.Pid), created: created})
+	gone(t, cmd.Process.Pid)
 }
 
 // pid 换了主人：按从前的主人去结束，不会动到现在的进程；结束现在的进程，也不会动到从前的主人留下的子进程——它记着的父 pid

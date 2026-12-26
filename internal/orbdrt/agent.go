@@ -1366,7 +1366,8 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
 	procgroup.Set(cmd)
-	waited, err := childproc.Start(cmd)
+	var group *procgroup.Group
+	waited, err := childproc.Start(cmd, func(p *os.Process) { group = procgroup.Open(p) })
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1381,7 +1382,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	p := &proc{
 		epoch:      t.epoch,
 		pid:        cmd.Process.Pid,
-		group:      procgroup.Open(cmd.Process),
+		group:      group,
 		cmd:        cmd,
 		stdin:      inW,
 		w:          omprpc.NewWriter(inW, 0),

@@ -28,13 +28,14 @@ func Set(cmd *exec.Cmd) {
 // Group 是一个已经启动的进程和它的后代。它一直开着这个进程的句柄：句柄关闭之前系统不会把 pid 分给别的进程，
 // 进程退出、被 Wait 之后 Kill 也不会认错。
 type Group struct {
+	p  *os.Process
 	mu sync.Mutex
-	h  windows.Handle // 0：已关闭，或 Open 时进程已经被 Wait
+	h  windows.Handle // 0：已关闭，或没能取得
 }
 
-// Open 在进程启动之后立刻调用；用完要 Close。
+// Open 在进程启动之后、Wait 之前调用；用完要 Close。
 func Open(p *os.Process) *Group {
-	g := &Group{}
+	g := &Group{p: p}
 	_ = p.WithHandle(func(h uintptr) {
 		cur := windows.CurrentProcess()
 		if err := windows.DuplicateHandle(cur, windows.Handle(h), cur, &g.h, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
@@ -44,12 +45,12 @@ func Open(p *os.Process) *Group {
 	return g
 }
 
-// Kill 结束进程及其全部后代；进程自己已经退出时结束它留下的后代。Close 之后什么也不做。
+// Kill 结束进程及其全部后代；进程自己已经退出时结束它留下的后代。没有句柄时只结束进程自己，它已经被 Wait 就什么也不做。
 func (g *Group) Kill() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.h == 0 {
-		return os.ErrProcessDone
+		return g.p.Kill()
 	}
 	return killTree(g.h)
 }
@@ -137,90 +138,93 @@ func terminate(pid uint32) error {
 // memberAccess 是核对并结束一个进程要的权限。
 const memberAccess = windows.PROCESS_TERMINATE | windows.PROCESS_QUERY_LIMITED_INFORMATION
 
-// member 是进程树里的一个进程。核对和结束都经同一个打开的句柄，中间 pid 不会换主。
-type member struct {
-	h         windows.Handle
+// process 是一个进程的身份：pid 会分给别的进程，pid 加创建时间（FILETIME，100 纳秒）不会。
+type process struct {
 	pid, ppid uint32
 	created   int64
 }
 
-func inspect(h windows.Handle) (member, error) {
-	var b windows.PROCESS_BASIC_INFORMATION
-	if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&b), uint32(unsafe.Sizeof(b)), nil); err != nil {
-		return member{}, fmt.Errorf("procgroup: query process: %w", err)
-	}
+func createdAt(h windows.Handle) (int64, error) {
 	var created, exited, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
-		return member{}, fmt.Errorf("procgroup: process times: %w", err)
+		return 0, fmt.Errorf("procgroup: process times: %w", err)
 	}
-	return member{h: h, pid: uint32(b.UniqueProcessId), ppid: uint32(b.InheritedFromUniqueProcessId), created: created.Nanoseconds()}, nil
+	return int64(created.HighDateTime)<<32 | int64(created.LowDateTime), nil
 }
 
-// childOf 报告 m 是不是 parent 拉起的。Windows 只记下父进程的 pid，父进程退出后这个 pid 会分给别的进程：比 parent 还早创建的，
-// 是那个 pid 从前的主人留下的，不是它的子进程。
-func (m member) childOf(parent member) bool {
-	return m.ppid == parent.pid && m.created >= parent.created
-}
-
-// killTree 结束 root 及其全部后代，先子后父。
+// killTree 结束 root 及其全部后代，先子后父。后代先按同一份快照算好，再逐个打开句柄，创建时间对得上才用这个句柄结束：
+// 快照之后 pid 换了主人的不动。
 func killTree(root windows.Handle) error {
-	top, err := inspect(root)
+	pid, err := windows.GetProcessId(root)
+	if err != nil {
+		return fmt.Errorf("procgroup: process id: %w", err)
+	}
+	created, err := createdAt(root)
 	if err != nil {
 		return err
 	}
-	children, err := childPIDs()
-	if err != nil {
-		return err
-	}
-	tree, seen := []member{top}, map[uint32]bool{top.pid: true}
-	defer func() {
-		for _, m := range tree[1:] {
-			_ = windows.CloseHandle(m.h)
-		}
-	}()
-	for i := 0; i < len(tree); i++ {
-		for _, pid := range children[tree[i].pid] {
-			if seen[pid] {
-				continue
-			}
-			h, err := windows.OpenProcess(memberAccess, false, pid)
-			if err != nil {
-				continue // 已经退出
-			}
-			// 快照之后 pid 也可能换了主人：以句柄查到的为准
-			if m, err := inspect(h); err != nil || !m.childOf(tree[i]) {
-				_ = windows.CloseHandle(h)
-				continue
-			} else {
-				seen[pid] = true
-				tree = append(tree, m)
-			}
+	all, err := processes()
+	if err == nil {
+		tree := descendants(process{pid: pid, created: created}, all)
+		for i := len(tree) - 1; i >= 0; i-- {
+			terminateExact(tree[i])
 		}
 	}
-	for i := len(tree) - 1; i > 0; i-- {
-		_ = windows.TerminateProcess(tree[i].h, 1)
-	}
-	return windows.TerminateProcess(root, 1)
+	return errors.Join(err, windows.TerminateProcess(root, 1))
 }
 
-// childPIDs 按快照列出每个 pid 名下的子进程 pid。
-func childPIDs() (map[uint32][]uint32, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+// terminateExact 结束 p；它已经退出、或 pid 换了主人时什么也不做。
+func terminateExact(p process) {
+	h, err := windows.OpenProcess(memberAccess, false, p.pid)
 	if err != nil {
-		return nil, fmt.Errorf("procgroup: process snapshot: %w", err)
+		return
 	}
-	defer windows.CloseHandle(snap)
-	children := map[uint32][]uint32{}
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		// PID 0（System Idle）的父进程也是 0，跳过以免自环。
-		if e.ProcessID != 0 && e.ProcessID != e.ParentProcessID {
-			children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
+	defer windows.CloseHandle(h)
+	if created, err := createdAt(h); err == nil && created == p.created {
+		_ = windows.TerminateProcess(h, 1)
+	}
+}
+
+// descendants 从 all 里找出 root 的全部后代（广度优先，不含 root）。Windows 只记下父进程的 pid，父进程退出后这个 pid 会分给
+// 别的进程：比父进程还早创建的，是那个 pid 从前的主人留下的，不是它的子进程。
+func descendants(root process, all []process) []process {
+	children := map[uint32][]process{}
+	for _, p := range all {
+		children[p.ppid] = append(children[p.ppid], p)
+	}
+	tree, seen := []process{root}, map[uint32]bool{root.pid: true}
+	for i := 0; i < len(tree); i++ {
+		for _, c := range children[tree[i].pid] {
+			if !seen[c.pid] && c.created >= tree[i].created {
+				seen[c.pid] = true
+				tree = append(tree, c)
+			}
 		}
 	}
-	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return nil, fmt.Errorf("procgroup: walk processes: %w", err)
+	return tree[1:]
+}
+
+// processes 取当前全部进程的一份快照，pid、父 pid 与创建时间是同一时刻的（Toolhelp 的快照不带创建时间）。
+func processes() ([]process, error) {
+	for size := uint32(512 << 10); ; {
+		buf := make([]uint64, size/8) // 按 8 字节对齐
+		var need uint32
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), size, &need)
+		if errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) {
+			size = max(need, size) + 64<<10 // 两次之间可能又多了进程
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("procgroup: list processes: %w", err)
+		}
+		var out []process
+		for off := uint32(0); ; {
+			e := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Add(unsafe.Pointer(&buf[0]), off))
+			out = append(out, process{pid: uint32(e.UniqueProcessID), ppid: uint32(e.InheritedFromUniqueProcessID), created: e.CreateTime})
+			if e.NextEntryOffset == 0 {
+				return out, nil
+			}
+			off += e.NextEntryOffset
+		}
 	}
-	return children, nil
 }
