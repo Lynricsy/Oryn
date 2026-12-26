@@ -223,9 +223,33 @@ function watchSink() {
 	line("ready");
 }
 
+// 下载检查（DownloadE2ETests）：地址带 ?e2e-download 时在页面上加一个真的 <a download>，并把轻提示的文字变化记进制品。
+function watchDownload() {
+	if (!location.search.includes("e2e-download")) return;
+	const link = document.createElement("a");
+	link.href = "/__oryn_e2e_download/e2e-download.bin";
+	link.download = "e2e-download.bin";
+	link.textContent = "e2e-download";
+	link.style.cssText = "position:fixed;left:40px;top:45%;z-index:9999;padding:20px;background:#fff;color:#000";
+	let last = "";
+	const note = () => {
+		const text = [...document.querySelectorAll('[data-testid="action-toast"]')].map((x) => x.textContent).join(" | ");
+		if (text === last) return;
+		last = text;
+		void fetch("/__oryn_e2e_sink", { method: "POST", body: JSON.stringify({ kind: "toast", ts: Date.now(), text }) });
+	};
+	document.addEventListener("DOMContentLoaded", () => {
+		document.body.append(link);
+		new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+	});
+}
+
 const [dist, port, artifact] = process.argv.slice(2);
 const path = "/__oryn_e2e_sink";
-const script = `<script>(${watchSink.toString()})();</script>`;
+// 下载用的文件：8 MiB，每 0.5 秒发 512 KiB；第 i 个字节是 i % 251（脚本据此逐字节核对）
+const downloadFile = Buffer.alloc(8 << 20);
+for (let i = 0; i < downloadFile.length; i++) downloadFile[i] = i % 251;
+const script = `<script>(${watchSink.toString()})();(${watchDownload.toString()})();</script>`;
 const html = (await readFile(join(dist, "index.html"), "utf8")).replace(
 	"<head>",
 	`<head>${script}`,
@@ -263,6 +287,26 @@ await preview({
 					res.statusCode = 204;
 				} catch {
 					res.statusCode = 400;
+				}
+				res.end();
+			});
+			middlewares.use("/__oryn_e2e_download", async (req, res) => {
+				const total = downloadFile.length;
+				if (req.headers.range === "bytes=0-0") {
+					res.writeHead(206, { "Content-Range": `bytes 0-0/${total}`, "Content-Length": 1 });
+					res.end(downloadFile.subarray(0, 1));
+					return;
+				}
+				res.writeHead(200, {
+					"Content-Type": "application/octet-stream",
+					"Content-Disposition": 'attachment; filename="e2e-download.bin"',
+					"Content-Length": total,
+				});
+				let open = true;
+				res.on("close", () => { open = false; });
+				for (let at = 0; at < total && open; at += 512 << 10) {
+					res.write(downloadFile.subarray(at, at + (512 << 10)));
+					await new Promise((r) => setTimeout(r, 500));
 				}
 				res.end();
 			});
