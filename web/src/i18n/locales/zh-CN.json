@@ -9326,8 +9326,9 @@
 			"threads": "线程"
 		},
 		"needYou": "需要你",
-		"active": "进行中",
-		"done": "已结束（近 7 天）",
+		"running": "运行中",
+		"stopped": "已停下",
+		"archivedRecent": "已归档（近 7 天）",
 		"noThreads": "还没有线程。在聊天里让协调者开始工作，或把已有线程加进来。",
 		"threadMenu": "线程操作",
 		"removeThread": "移出空间",
@@ -9361,12 +9362,12 @@
 		},
 		"progress": {
 			"title": "近 30 天",
-			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}",
+			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}",
 			"shipped": "交付 {{n}}",
 			"archived": "归档 {{n}}",
-			"open": "未结束 {{n}}",
+			"open": "未归档 {{n}}",
 			"pickDay": "选择日期",
-			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}"
+			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}"
 		},
 		"addThreadNoMatch": "没有匹配的线程",
 		"created": "Space「{{name}}」已建好",

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { SpaceProgressDay } from "../../api/space-queries";
 import { SpaceProgress } from "./SpaceProgress";
 
-/** 30 天：第 i 天交付 i % 3、归档 i % 2、未结束 i。 */
+/** 30 天：第 i 天交付 i % 3、归档 i % 2、未归档 i。 */
 const DAYS: SpaceProgressDay[] = Array.from({ length: 30 }, (_, i) => ({
 	date: `2026-10-${String(i + 1).padStart(2, "0")}`,
 	shipped: i % 3,
@@ -32,15 +32,15 @@ describe("SpaceProgress：键盘选日期", () => {
 		expect(within(readout()).getByText("2026-10-29")).toBeTruthy();
 		expect(readout()).toHaveTextContent("交付 1");
 		expect(readout()).toHaveTextContent("归档 0");
-		expect(readout()).toHaveTextContent("未结束 28");
+		expect(readout()).toHaveTextContent("未归档 28");
 		expect(slider).toHaveAttribute(
 			"aria-valuetext",
-			"2026-10-29：交付 1，归档 0，未结束 28",
+			"2026-10-29：交付 1，归档 0，未归档 28",
 		);
 		fireEvent.keyDown(slider, { key: "Home" });
 		expect(slider).toHaveAttribute(
 			"aria-valuetext",
-			"2026-10-01：交付 0，归档 0，未结束 0",
+			"2026-10-01：交付 0，归档 0，未归档 0",
 		);
 		expect(within(readout()).getByText("2026-10-01")).toBeTruthy();
 		// 到头了不越界
