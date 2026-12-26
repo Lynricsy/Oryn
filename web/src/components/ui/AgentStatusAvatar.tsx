@@ -27,7 +27,7 @@ export type AgentVisualState =
 	| "unknown";
 
 /** 外圈与头像之间的留白（含描边），四边各一份。 */
-const RING_PAD = 3;
+export const RING_PAD = 3;
 const RING_STROKE = 1.5;
 
 /** 角标：底色 + 图标；未列出的状态没有角标。 */
@@ -49,7 +49,8 @@ const MUTED: Partial<Record<AgentVisualState, true>> = {
 	aborted: true,
 };
 
-function Ring({
+/** 头像外圈；`box` 是含留白的外框边长。 */
+export function AgentRing({
 	state,
 	box,
 }: {
@@ -130,7 +131,7 @@ export function AgentStatusRing({
 			className="relative inline-block shrink-0"
 			style={{ width: size, height: size }}
 		>
-			<Ring state={state} box={size} />
+			<AgentRing state={state} box={size} />
 		</span>
 	);
 }
@@ -164,7 +165,7 @@ export function AgentStatusAvatar({
 			className="relative inline-grid shrink-0 place-items-center"
 			style={{ width: box, height: box }}
 		>
-			<Ring state={state} box={box} />
+			<AgentRing state={state} box={box} />
 			<span
 				data-agent-face
 				className={`inline-flex ${MUTED[state] ? "opacity-70 grayscale" : ""}`}

@@ -1579,6 +1579,7 @@ export const spaces: Schemas["Space"][] = [
 		icon: "🚢",
 		projectId: projects[0]?.id,
 		notifyLevel: "important",
+		reviewMode: "off",
 		threadId: M9_IDS.spaceChat,
 		createdAt: NOW - 3 * 24 * HOUR,
 		updatedAt: NOW - 2 * HOUR,

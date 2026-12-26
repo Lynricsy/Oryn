@@ -29,7 +29,8 @@ export type DialogState =
 	| { kind: "keptOrbFiles"; orbId: string }
 	| { kind: "report"; report: ReportKind }
 	/** `query`：打开时预填搜索框（`/model <选择器>` 解析不出唯一模型时）。 */
-	| { kind: "model"; query?: string }
+	/** `checker`：直接打开「谁来查」那一边 */
+	| { kind: "model"; query?: string; checker?: true }
 	/** `file`：离线子 agent 的完整存档路径（按它打开存档，而不是按 id 查运行中的）。 */
 	| { kind: "subagent"; id: string; file?: string }
 	/** 后台任务详情。`key`：Core 重启后同一 id 复用时指定哪一次（`state/jobs.ts`）；只给 id 时取最近一次。 */
@@ -48,6 +49,7 @@ export type DialogState =
 
 const PANEL_TABS = [
 	"info",
+	"check",
 	"changes",
 	"files",
 	"terminal",
@@ -374,6 +376,12 @@ export interface UiState {
 	 * 右栏里临时预览的文件（快速打开里上下移动时），盖在原来的内容上面：不改面板开关、标签与已选文件，收起即恢复原样。
 	 */
 	filePreview: FilePreview | null;
+	/** 右栏「检查」里看的是哪一遍；没选过就看最近一遍。`enter`：从左侧栏点进来，进了线程就打开它（只认一次）。 */
+	reviewCheck: { threadId: string; checkId?: string; enter?: true } | null;
+	enterReview(threadId: string): void;
+	/** 这条线程是不是点审查行进来的；读过就清掉。 */
+	takeEnterReview(threadId: string): boolean;
+	setReviewCheck(threadId: string, checkId: string): void;
 	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
 	previewFile(preview: FilePreview | null): void;
 	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
@@ -735,6 +743,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			return { fileOrigin: rest };
 		}),
 	filePreview: null,
+	reviewCheck: null,
+	setReviewCheck: (threadId, checkId) =>
+		set({ reviewCheck: { threadId, checkId } }),
+	enterReview: (threadId) => set({ reviewCheck: { threadId, enter: true } }),
+	takeEnterReview: (threadId) => {
+		const at = get().reviewCheck;
+		if (!at?.enter) return false;
+		set({ reviewCheck: null });
+		return at.threadId === threadId;
+	},
 	previewFile: (preview) =>
 		set((s) =>
 			preview && (!hasSidePanel() || s.fileDirty[preview.threadId])

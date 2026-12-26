@@ -2309,6 +2309,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 这个线程做过的检查（新的在前） */
+        get: operations["listThreadChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 这件事做和查的每一步，带用时与花费 */
+        get: operations["getThreadReview"];
+        /**
+         * 开关「做完换人查」，或改由谁查、重点查什么
+         * @description 正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始。正在做的时候关掉，做完就停。
+         */
+        put: operations["putThreadReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/review/action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人插手：现在查、再改一次、收下、不查了、停
+         * @description `check` 现在查一遍（线程要停着；没查成时用它重查，也可以换人）；`again` 退回够次数后再改一次，`text` 是主人补的话；
+         *     `accept` 就这样收下；`skip` 不查了；`stop` 停下正在查的这一遍。
+         *     409：`thread_busy` 线程还在做；`check_running` 正在查；`review_step` 现在这一步做不了这个动作。
+         */
+        post: operations["actOnThreadReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -17853,6 +17919,8 @@ export interface components {
             executor: components["schemas"]["ThreadExecutor"];
             model?: components["schemas"]["ModelRef"];
             thinkingLevel?: string;
+            /** @description 做完换人查；与线程同一事务写入，首轮做完就查 */
+            review?: components["schemas"]["ThreadReviewSettings"];
             /**
              * @description 新线程以该 omp 模型 role 开场：首条提示词之前先发 `oryn_select_model{role, startup:true}`（写入模型来源记录），给了
              *     `thinkingLevel` 时放在同一帧里；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 把该 role 记作进入前基线、
@@ -18232,6 +18300,8 @@ export interface components {
             readonly botOnly?: boolean;
             /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
             muted?: boolean;
+            /** @description 做完换人查；从没开过时省略 */
+            readonly review?: components["schemas"]["ThreadReview"];
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -19365,12 +19435,18 @@ export interface components {
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             notifyLevel: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode: components["schemas"]["SpaceReviewMode"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+         * @enum {string}
+         */
+        SpaceReviewMode: "off" | "auto" | "all";
         /**
          * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
          *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
@@ -19393,6 +19469,7 @@ export interface components {
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode?: components["schemas"]["SpaceReviewMode"];
             archived?: boolean;
         };
         SpaceList: {
@@ -21467,6 +21544,159 @@ export interface components {
              * @default false
              */
             force: boolean;
+        };
+        /** @description `role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400 */
+        ThreadReviewSettings: {
+            enabled: boolean;
+            /** @description 模型角色 */
+            role?: string;
+            model?: components["schemas"]["ModelRef"];
+            /** @description 缺省 medium */
+            thinkingLevel?: string;
+            /** @description 重点查什么；省略 = 不改 */
+            focus?: string;
+        };
+        ThreadReviewActionRequest: {
+            /** @enum {string} */
+            action: "check" | "again" | "accept" | "skip" | "stop";
+            /** @description `again`：主人补的话；`check`：重点查什么 */
+            text?: string;
+            /** @description 只用于 `check`：换成谁查 */
+            role?: string;
+            model?: components["schemas"]["ModelRef"];
+            thinkingLevel?: string;
+        };
+        /**
+         * @description `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+         *     结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+         * @enum {string}
+         */
+        ThreadReviewState: "idle" | "working" | "checking" | "fixing" | "asking" | "passed" | "accepted" | "skipped" | "stopped";
+        ThreadReview: {
+            enabled: boolean;
+            state: components["schemas"]["ThreadReviewState"];
+            /**
+             * @description `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+             * @enum {string}
+             */
+            reason?: "rounds" | "broke" | "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "unsupported";
+            detail?: string;
+            role?: string;
+            /** @description 选下时 `role` 是另一个 role 的别名：那个 role */
+            roleAlias?: string;
+            /** @description provider/id */
+            model?: string;
+            thinkingLevel?: string;
+            focus?: string;
+            /** @description 这件事退回过几次 */
+            backs: number;
+            /** @description 最近一遍列出的问题数 */
+            items: number;
+            /**
+             * Format: int64
+             * @description 进入这一步的时刻
+             */
+            changedAt: number;
+            /** @description `checking`：查的那边正在做什么 */
+            activity?: string;
+        };
+        /** @description 一步：做 / 改（`work`）或查（`check`） */
+        ThreadReviewStep: {
+            /** @enum {string} */
+            kind: "work" | "check";
+            /** Format: int64 */
+            at: number;
+            /**
+             * Format: int64
+             * @description 还在进行时省略
+             */
+            end?: number;
+            /** Format: double */
+            costUsd: number;
+            /** @description `work`：这一段最后用的模型 */
+            model?: string;
+            /** @description `work`：那时生效的模型 role；手动选的模型没有 */
+            role?: string;
+            roleAlias?: string;
+            /**
+             * @description `work` 怎么结束的
+             * @enum {string}
+             */
+            how?: "done" | "broke" | "stopped";
+            check?: components["schemas"]["ThreadCheck"];
+        };
+        ThreadReviewDetail: {
+            review?: components["schemas"]["ThreadReview"];
+            steps: components["schemas"]["ThreadReviewStep"][];
+        };
+        /**
+         * @description `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+         * @enum {string}
+         */
+        ThreadCheckState: "preparing" | "running" | "passed" | "changes" | "failed" | "canceled";
+        /**
+         * @description 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+         *     作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+         * @enum {string}
+         */
+        ThreadCheckReason: "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "void";
+        ThreadCheckItem: {
+            title: string;
+            detail: string;
+            /** @description 相对仓库根目录 */
+            path?: string;
+            line?: number;
+            /** @description 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起） */
+            again?: number;
+        };
+        ThreadCheckVerdict: {
+            pass: boolean;
+            summary: string;
+            /** @description 查了哪些 */
+            checked: string[];
+            items: components["schemas"]["ThreadCheckItem"][];
+        };
+        ThreadCheck: {
+            id: string;
+            threadId: string;
+            state: components["schemas"]["ThreadCheckState"];
+            reason?: components["schemas"]["ThreadCheckReason"];
+            /** @description 没查成的原因原文 */
+            detail?: string;
+            role?: string;
+            /** @description 同 `ThreadReview.roleAlias` */
+            roleAlias?: string;
+            /** @description 这条线程的第几件事；相同的是同一件事的几遍 */
+            cycle: number;
+            /** @description provider/id */
+            model?: string;
+            focus?: string;
+            /** @description 查的是哪个提交 */
+            head?: string;
+            /** @description 含未提交改动的快照；与 head 相同表示没有未提交的改动 */
+            snapshot?: string;
+            /** @description 检查的对话 */
+            checkThreadId?: string;
+            verdict?: components["schemas"]["ThreadCheckVerdict"];
+            /** Format: double */
+            costUsd: number;
+            /** Format: int64 */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description 环境就绪、开始查的时刻
+             */
+            readyAt?: number;
+            /** Format: int64 */
+            finishedAt?: number;
+        };
+        ThreadCheckList: {
+            checks: components["schemas"]["ThreadCheck"][];
+        };
+        /** @description orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空 */
+        OrbSyncApplied: {
+            /** @description 仓库根目录 */
+            root: string;
         };
         KeptCommit: {
             sha: string;
@@ -24062,6 +24292,8 @@ export interface components {
             appendSystemPrompt?: string;
             /** @description 工作线程允许的工具白名单（省略 = 不限制；空数组 `[]` = 禁用全部内置工具；由 orbd 在启动时与实际注册工具取交集生效）；只有普通工作线程接受 */
             tools?: string[];
+            /** @description 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受 */
+            bare?: boolean;
             language?: components["schemas"]["LanguageCode"];
             /**
              * @description M33：是否给工作线程主 agent 视图工具（render_ui / render_html）。为真时 orbd 设 `ORYN_VIEW_TOOLS` 指向受管的
@@ -28142,6 +28374,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadExportConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listThreadChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCheckList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 没开过时 `review` 省略、`steps` 为空 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReviewDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadReviewSettings"];
+            };
+        };
+        responses: {
+            /** @description 现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    actOnThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadReviewActionRequest"];
+            };
+        };
+        responses: {
+            /** @description 现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReview"];
                 };
             };
             default: components["responses"]["Error"];

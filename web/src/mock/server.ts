@@ -132,6 +132,7 @@ import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
 import { MockRepo } from "./repo";
+import { MockReviews } from "./reviews";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
@@ -1425,6 +1426,29 @@ export class MockServer {
 	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly asides = new Map<string, Schemas["ThreadAside"][]>();
+	private readonly reviews = new MockReviews({
+		thread: (id) => this.threads.get(id),
+		upsert: (t) => this.upsertThread(t),
+		send: (id, text) => void this.runPrompt(id, text),
+		ask: async (id, req) => {
+			this.pendingUi.set(id, [...(this.pendingUi.get(id) ?? []), req]);
+			this.frame(id, req);
+			this.refreshThreadState(id);
+			return this.waitFor(req.id);
+		},
+		withdraw: (id, reqId) => {
+			this.pendingUi.set(
+				id,
+				(this.pendingUi.get(id) ?? []).filter((r) => r.id !== reqId),
+			);
+			this.broadcast(
+				{ type: "ui.resolved", threadId: id, requestId: reqId },
+				id,
+			);
+			this.waiters.delete(reqId);
+			this.refreshThreadState(id);
+		},
+	});
 	private readonly btwTimers = new Map<
 		string,
 		{ recordId: string; timer: ReturnType<typeof setInterval> }
@@ -3899,6 +3923,29 @@ export class MockServer {
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.mountLinkedRepo(t, await body());
 		}
+		const reviewMatch =
+			/^threads\/([^/]+)\/(checks|review|review\/action)$/.exec(p);
+		if (reviewMatch) {
+			const t = this.threads.get(reviewMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			if (reviewMatch[2] === "checks")
+				return json({ checks: this.reviews.checks(t.id) });
+			if (m === "GET") return json(this.reviews.detail(t.id));
+			if (m === "PUT") {
+				const r = this.reviews.settings(
+					t.id,
+					(await body()) as Schemas["ThreadReviewSettings"],
+				);
+				return r ? json(r) : json({ code: "invalid", message: "role" }, 400);
+			}
+			const r = this.reviews.act(
+				t.id,
+				(await body()) as Schemas["ThreadReviewActionRequest"],
+			);
+			return r
+				? json(r)
+				: json({ code: "review_step", message: "not now" }, 409);
+		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
 			const t = this.threads.get(restoreMatch[1] ?? "");
@@ -4634,6 +4681,7 @@ export class MockServer {
 	private upsertThread(input: Thread) {
 		// 同 orynd：离开 working 即清空活动
 		const t = settleActivity(input);
+		const prev = this.threads.get(t.id)?.state;
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",
@@ -4649,6 +4697,7 @@ export class MockServer {
 			sub.title = t.title;
 			s.deliver({ type: "share.state", state: t.state, title: t.title });
 		}
+		this.reviews.changed(prev, t);
 	}
 
 	// ------------------------------------------------------------ 附件
@@ -5020,6 +5069,8 @@ export class MockServer {
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
+		if (b.review)
+			this.reviews.settings(id, b.review as Schemas["ThreadReviewSettings"]);
 		// 新 orb 都带桌面；Profile 在线程登记之后再定（持有者要带线程标题）
 		if (desktop) orb.desktop = desktop(orb);
 		void (async () => {
@@ -5030,7 +5081,7 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({
-				...t,
+				...(this.threads.get(id) ?? t),
 				state: "idle",
 				...(t.linkedRepos
 					? {
@@ -6210,7 +6261,14 @@ export class MockServer {
 		if (waiting && t.state !== "awaiting_input")
 			this.upsertThread({ ...t, state: "awaiting_input" });
 		if (!waiting && t.state === "awaiting_input")
-			this.upsertThread({ ...t, state: "working" });
+			this.upsertThread({
+				...t,
+				// 换人查的提问卡挂着时 agent 是停着的
+				state:
+					t.review?.state === "asking" && !this.turns.has(threadId)
+						? "idle"
+						: "working",
+			});
 	}
 
 	/** 线程正在跑的回合；夹具里一开始就在工作的线程第一次被问到时补一个。 */

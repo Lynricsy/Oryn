@@ -654,6 +654,7 @@ export class MockAutomation {
 					...(b.icon ? { icon: b.icon } : {}),
 					...(b.projectId ? { projectId: b.projectId } : {}),
 					notifyLevel: "important",
+					reviewMode: "off",
 					threadId: chat.id,
 					createdAt: now,
 					updatedAt: now,
@@ -715,6 +716,7 @@ export class MockAutomation {
 				if (typeof b.name === "string") next.name = b.name.trim();
 				if (typeof b.goal === "string") next.goal = b.goal;
 				if (b.notifyLevel) next.notifyLevel = b.notifyLevel;
+				if (b.reviewMode) next.reviewMode = b.reviewMode;
 				if (b.icon !== undefined) next.icon = b.icon || undefined;
 				if (b.projectId !== undefined) {
 					if (b.projectId) next.projectId = b.projectId;

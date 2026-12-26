@@ -40,6 +40,8 @@ import type { JsonRecord } from "../../state/message-builder";
 import { type ThreadStore, useThread } from "../../state/stores";
 import { isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
+import { CHECK_ROW } from "../review/check-rows";
+import { ReviewCheckRow } from "../review/ReviewCheckRow";
 import { AvatarTile } from "../ui/AvatarTile";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge } from "../ui/data";
@@ -929,6 +931,8 @@ export function renderKnownCustomMessage(
 	images?: ReactNode,
 	entryId?: string,
 ): ReactNode | null {
+	if (message.customType === CHECK_ROW && isRecord(message.details))
+		return <ReviewCheckRow checkId={String(message.details.checkId)} />;
 	const crash = parseAgentCrash(message);
 	if (crash) return <AgentCrashCard parsed={crash} entryId={entryId} />;
 

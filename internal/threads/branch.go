@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -23,18 +24,23 @@ type MessageBranch struct {
 
 // MessageBranch 取线程最新叶子的活动链，线程不存在时返回 ErrNotFound。
 func (s *Service) MessageBranch(ctx context.Context, id string) (MessageBranch, error) {
-	head, err := s.st.Reader().GetThreadEntryCursor(ctx, id)
+	return ReadBranch(ctx, s.st, id)
+}
+
+// ReadBranch 同 Service.MessageBranch，只需要库。
+func ReadBranch(ctx context.Context, st *store.Store, id string) (MessageBranch, error) {
+	head, err := st.Reader().GetThreadEntryCursor(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MessageBranch{}, ErrNotFound
 	}
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	links, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
+	links, err := st.MainBranchLinks(ctx, id, math.MaxInt64)
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	return MessageBranch{q: s.st.Reader(), threadID: id, links: transcript.ActiveBranch(links, head.LeafEntryID)}, nil
+	return MessageBranch{q: st.Reader(), threadID: id, links: transcript.ActiveBranch(links, head.LeafEntryID)}, nil
 }
 
 // Seqs 返回分支上全部条目的 seq。
@@ -187,4 +193,26 @@ func (b MessageBranch) LastRole(ctx context.Context) (role string, err error) {
 		return role == ""
 	})
 	return role, err
+}
+
+// BranchModels 返回活动分支上助手消息实际用过的模型 id（去重，按首次出现）。不含子 agent 用的。
+func (s *Service) BranchModels(ctx context.Context, id string) ([]string, error) {
+	b, err := s.MessageBranch(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = b.Forward(ctx, func(e transcript.Entry) bool {
+		var p struct {
+			Message struct {
+				Role  string `json:"role"`
+				Model string `json:"model"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil && p.Message.Role == "assistant" && p.Message.Model != "" && !slices.Contains(out, p.Message.Model) {
+			out = append(out, p.Message.Model)
+		}
+		return true
+	})
+	return out, err
 }

@@ -1357,6 +1357,7 @@ type Orb struct {
 	LostAt                      *int64  `json:"lostAt"`
 	LostReason                  *string `json:"lostReason"`
 	Rescue                      *string `json:"rescue"`
+	CheckOnly                   bool    `json:"checkOnly"`
 }
 
 type OrbAttachmentCopy struct {
@@ -2234,6 +2235,7 @@ type Space struct {
 	ArchivedAt  *int64  `json:"archivedAt"`
 	Icon        *string `json:"icon"`
 	NotifyLevel string  `json:"notifyLevel"`
+	ReviewMode  string  `json:"reviewMode"`
 }
 
 type SpaceMessage struct {
@@ -2456,6 +2458,30 @@ type ThreadChatSecretRef struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+type ThreadCheck struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	State         string  `json:"state"`
+	Reason        string  `json:"reason"`
+	Detail        string  `json:"detail"`
+	Role          string  `json:"role"`
+	Model         string  `json:"model"`
+	ThinkingLevel string  `json:"thinkingLevel"`
+	Focus         string  `json:"focus"`
+	Head          string  `json:"head"`
+	Snapshot      string  `json:"snapshot"`
+	OrbID         *string `json:"orbId"`
+	CheckThreadID *string `json:"checkThreadId"`
+	Attempts      int64   `json:"attempts"`
+	Asked         int64   `json:"asked"`
+	Verdict       string  `json:"verdict"`
+	CreatedAt     int64   `json:"createdAt"`
+	ReadyAt       *int64  `json:"readyAt"`
+	FinishedAt    *int64  `json:"finishedAt"`
+	Cycle         int64   `json:"cycle"`
+	RoleAlias     string  `json:"roleAlias"`
+}
+
 type ThreadCommit struct {
 	ThreadID string `json:"threadId"`
 	Sha      string `json:"sha"`
@@ -2544,6 +2570,26 @@ type ThreadReport struct {
 	Unconfirmed int64  `json:"unconfirmed"`
 	NoteKey     string `json:"noteKey"`
 	ReportedAt  *int64 `json:"reportedAt"`
+}
+
+type ThreadReview struct {
+	ThreadID      string `json:"threadId"`
+	Enabled       bool   `json:"enabled"`
+	Role          string `json:"role"`
+	RoleAlias     string `json:"roleAlias"`
+	Model         string `json:"model"`
+	ThinkingLevel string `json:"thinkingLevel"`
+	Focus         string `json:"focus"`
+	State         string `json:"state"`
+	Reason        string `json:"reason"`
+	Detail        string `json:"detail"`
+	Cycle         int64  `json:"cycle"`
+	Backs         int64  `json:"backs"`
+	Allowed       int64  `json:"allowed"`
+	Items         int64  `json:"items"`
+	Mark          int64  `json:"mark"`
+	Works         string `json:"works"`
+	ChangedAt     int64  `json:"changedAt"`
 }
 
 type ThreadSend struct {

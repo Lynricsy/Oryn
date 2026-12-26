@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -307,10 +308,28 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 			return td.LinkTx(ctx, q, projectID, todoID, threadID)
 		}
 	}
+	var checks *crosscheck.Service
+	if req.Review != nil {
+		if checks, ok = s.checksSvc(w); !ok {
+			return
+		}
+		link := p.InitTx
+		p.InitTx = func(ctx context.Context, q *db.Queries, threadID string) error {
+			if link != nil {
+				if err := link(ctx, q, threadID); err != nil {
+					return err
+				}
+			}
+			return checks.ReviewTx(ctx, q, threadID, *req.Review)
+		}
+	}
 	t, err := svc.Create(r.Context(), p)
 	if err != nil {
-		writeThreadErr(w, err)
+		writeCheckErr(w, err)
 		return
+	}
+	if checks != nil {
+		checks.Created(r.Context(), t.ID)
 	}
 	if td != nil {
 		td.Notify(p.ProjectID)

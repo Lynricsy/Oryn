@@ -5,6 +5,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
@@ -63,6 +64,8 @@ type area struct {
 	Sandboxes *SandboxesDeps
 	// Research 是 M26 全局助手的后台研究（research.go）；nil 时回 501。
 	Research *ResearchDeps
+	// Checks 是「做完换人查」（checks.go）；nil 时回 501。
+	Checks *crosscheck.Service
 	// BrowserRelay 是 M27 客户端浏览器中继（browser_relay.go）；nil 时回 501。
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
