@@ -112,11 +112,15 @@ function VersionList({
 	const max = barMax(versions.map((v) => v.count?.mainline ?? 0));
 	return (
 		<nav aria-label={t("projectRepo.nav.tags")} data-testid="repo-versions">
-			<ul>
+			{/* 各行共用同一组列宽：日期对齐，横条的总长也相同 */}
+			<ul className="grid grid-cols-[1.875rem_minmax(0,1fr)_auto]">
 				{versions.map((v, i) => {
 					const n = v.count?.mainline;
 					return (
-						<li key={v.key} className="relative">
+						<li
+							key={v.key}
+							className="relative col-span-3 grid grid-cols-subgrid"
+						>
 							{i < versions.length - 1 && (
 								<span
 									aria-hidden
@@ -128,7 +132,7 @@ function VersionList({
 								data-version={v.key}
 								aria-current={v.key === selected || undefined}
 								onClick={() => onSelect(v.key)}
-								className={`relative grid w-full grid-cols-[1.375rem_minmax(0,1fr)_auto] items-baseline gap-y-1.5 rounded-md py-2 pr-2.5 pl-2 text-left transition-colors duration-150 max-sm:py-3 ${v.key === selected ? "bg-active" : "hover:bg-hover"}`}
+								className={`relative col-span-3 grid grid-cols-subgrid items-baseline gap-y-1.5 rounded-md py-2 pr-2.5 pl-2 text-left transition-colors duration-150 max-sm:py-3 ${v.key === selected ? "bg-active" : "hover:bg-hover"}`}
 							>
 								<span
 									aria-hidden
@@ -143,7 +147,7 @@ function VersionList({
 								<b className="truncate font-semibold text-base" title={v.key}>
 									{v.name}
 								</b>
-								<time className="text-faint text-xs tabular-nums">
+								<time className="text-right text-faint text-xs tabular-nums">
 									{v.tag
 										? day(dayKey(v.tag.ts)).date
 										: t("projectRepo.tags.now")}

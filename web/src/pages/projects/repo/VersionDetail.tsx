@@ -531,9 +531,11 @@ function AreaCard({ data }: { data: RepoComparison }): ReactNode {
 				<span className="font-semibold text-ok text-xl leading-none tabular-nums">
 					+{formatShort(data.additions)}
 				</span>
-				<span className="font-semibold text-err text-xl leading-none tabular-nums">
-					−{formatShort(data.deletions)}
-				</span>
+				{data.deletions > 0 && (
+					<span className="font-semibold text-err text-xl leading-none tabular-nums">
+						−{formatShort(data.deletions)}
+					</span>
+				)}
 				<span className="text-muted text-xs tabular-nums">
 					{t("projectRepo.tags.files", {
 						count: data.files,
