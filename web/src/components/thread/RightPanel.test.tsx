@@ -39,6 +39,7 @@ vi.mock("../../state/terminals", () => ({
 }));
 
 const nh = vi.hoisted(() => ({
+	available: false,
 	active: false,
 	setPart: vi.fn(),
 	frame: { x: 337, y: 68, width: 44, height: 44 },
@@ -51,7 +52,10 @@ vi.mock("../../lib/native-header", async (orig) => {
 		...(await orig<typeof NativeHeaderModule>()),
 		nativeHeader: { setPart: nh.setPart },
 		useNativeHeaderActive: () => nh.active,
-		useNativeHeaderAvailable: () => true,
+		useNativeHeaderAvailable: () => nh.available,
+		useNativeHeroAvailable: () => nh.available,
+		useHeaderTheme: () => null,
+		useHeaderCover: () => undefined,
 		useNativeHeaderEngaged: () => nh.active,
 		useNativeHeaderMenu: () => null,
 		useNativeHeaderPart: (part: string, value: unknown, on = true) => {
@@ -809,6 +813,62 @@ describe("RightPanel peer（手机视图菜单）", () => {
 	});
 });
 
+describe("RightPanel peer（iOS 悬浮页头）", () => {
+	const initialWidth = window.innerWidth;
+	const part = (name: string) =>
+		nh.setPart.mock.calls.filter((c) => c[0] === name).at(-1)?.[1];
+	const mount = (threadId: string) =>
+		render(
+			withQuery(
+				<MemoryRouter>
+					<RightPanel threadId={threadId} peer />
+				</MemoryRouter>,
+			),
+		);
+	beforeEach(() => {
+		window.innerWidth = 390;
+		nh.available = true;
+		nh.setPart.mockClear();
+		uiStore.getState().setThreadTab("files");
+	});
+	afterEach(() => {
+		window.innerWidth = initialWidth;
+		nh.available = false;
+		uiStore.setState({ threadTab: "agent" });
+	});
+
+	it("登记面板名、返回与视图菜单；点原生返回回到对话", () => {
+		mount("T-rpA");
+		const title = part("title") as HeaderParts["title"];
+		expect(title.text).toBe(i18n.t("rightPanel.tabs.files"));
+		expect(part("trail")).toBeTruthy();
+		const lead = part("lead") as HeaderParts["lead"];
+		expect(lead.back).toBe(true);
+		act(() => lead.onTap());
+		expect(uiStore.getState().threadTab).toBe("agent");
+	});
+
+	it("桌面面板铺满整屏：只有一份页头，在全屏页最上面，仍登记着原生页头", async () => {
+		vi.stubGlobal("matchMedia", (q: string) => ({
+			matches: q === "(pointer: coarse)",
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		}));
+		deskThread("T-rpDeskNative", { displayReady: false, browser: "stopped" });
+		uiStore.getState().setThreadTab("desktop");
+		mount("T-rpDeskNative");
+		const desk = await screen.findByTestId("desktop-panel");
+		expect(screen.getAllByTestId("page-header")).toHaveLength(1);
+		expect(within(desk).getByTestId("page-header")).toBeInTheDocument();
+		expect(within(desk).queryByTestId("desktop-back")).toBeNull();
+		expect((part("title") as HeaderParts["title"]).text).toBe(
+			i18n.t("rightPanel.tabs.desktop"),
+		);
+		expect(part("lead")).toBeTruthy();
+		expect(part("trail")).toBeTruthy();
+	});
+});
+
 describe("ThreadViewMenu iOS 原生页头", () => {
 	const TABS = ["agent", "changes", "files", "terminal", "info"] as const;
 	const trail = () => {
@@ -818,6 +878,7 @@ describe("ThreadViewMenu iOS 原生页头", () => {
 	};
 	beforeEach(() => {
 		nh.setPart.mockClear();
+		nh.available = true;
 		nh.active = false;
 		term.attention = false;
 		getThreadStore("T-rpN")
@@ -825,6 +886,7 @@ describe("ThreadViewMenu iOS 原生页头", () => {
 			.patchLocal({ thread: { id: "T-rpN" } as Thread });
 	});
 	afterEach(() => {
+		nh.available = false;
 		nh.active = false;
 		term.attention = false;
 		uiStore.setState({ threadTab: "agent" });
