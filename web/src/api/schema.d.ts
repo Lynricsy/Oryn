@@ -2200,6 +2200,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/config-copies/{copyId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 把一份留底应用到全局或项目之前的差异
+         * @description 逐处列出 orb 里的改动与目标里现在的内容（都已打码）。以当时下发的版本为共同祖先：目标里没人动过的地方直接可用，
+         *     两边都改过的标 `conflict`，由主人选一份。`config.yml` 按键比较；项目的 `AGENTS.md` 与全局并存，只追加 orb 里新增的内容。
+         */
+        get: operations["previewThreadConfigCopyApply"];
+        put?: never;
+        /**
+         * 把一份留底里选中的改动写进全局或项目配置
+         * @description 只写 `accept` 列出的几处，其余保持目标现在的内容。预览之后目标又变过 → 409 `config_changed`，什么都不写，客户端重新预览。
+         *     含密钥或疑似密钥的改动不能带过去 → 409 `config_has_secret`。写入后与在设置里保存一样下发。
+         */
+        post: operations["applyThreadConfigCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 撤回会改哪些地方
+         * @description 以应用后的内容为共同祖先，逐处列出现在的内容与应用前的内容；应用之后又改过的地方标 `conflict`。
+         *     `extras` 是会一起删掉的、应用时带进去的文件；其中又改过的留着，列在 `skipped`（`changed`）。
+         */
+        get: operations["previewUndoThreadConfigCopyApply"];
+        put?: never;
+        /**
+         * 只撤回选中的几处
+         * @description 只恢复 `accept` 列出的几处，其余保持现在的内容，之后撤回记录即删除。预览之后又变过 → 409 `config_changed`，什么都不改。
+         */
+        post: operations["undoThreadConfigCopyApplyPartly"];
+        /**
+         * 整个撤回一次应用
+         * @description 把写过的文件恢复成应用前的内容，应用时新建的文件删掉，撤回记录随之删除。之后又有人改过其中任何一个 → 409
+         *     `config_changed_since`，什么都不改；客户端取差异让主人选。
+         */
+        delete: operations["undoThreadConfigCopyApply"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/export": {
         parameters: {
             query?: never;
@@ -22824,6 +22887,78 @@ export interface components {
             /** Format: int64 */
             createdAt: number;
             seen: boolean;
+            /** @description 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出 */
+            applied?: components["schemas"]["ConfigApplied"][];
+        };
+        /**
+         * @description `global` = 全局配置；`project` = 这个线程所属项目的配置
+         * @enum {string}
+         */
+        ConfigApplyTarget: "global" | "project";
+        ConfigApplied: {
+            id: string;
+            target: components["schemas"]["ConfigApplyTarget"];
+            projectName?: string;
+            /** Format: int64 */
+            createdAt: number;
+        };
+        ConfigApplyPreview: {
+            /**
+             * @description `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+             *     `delete` = 撤回时删掉应用时新建的文件
+             * @enum {string}
+             */
+            mode: "lines" | "keys" | "append" | "create" | "delete";
+            /** @description 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样 */
+            changes: components["schemas"]["ConfigApplyChange"][];
+            /** @description 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整 */
+            extras: string[];
+            /** @description 同一目录里带不过去的文件 */
+            skipped: components["schemas"]["ConfigApplySkipped"][];
+            /** @description orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容） */
+            deletions: number;
+            /** @description 应用时原样带回；目标变过就对不上 */
+            revision: string;
+            reach: components["schemas"]["ConfigApplyReach"];
+            /** @description 整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值 */
+            unavailable?: string;
+        };
+        ConfigApplyChange: {
+            /** @description 在目标文件里从第几行起（`lines`） */
+            line?: number;
+            /** @description 目标里现在的内容（已打码）；没有时缺省 */
+            current?: string;
+            /** @description 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省 */
+            next?: string;
+            /** @description 目标里的这一处也改过，或无法判断谁改的 */
+            conflict: boolean;
+            /** @description 含密钥、疑似密钥或遮挡用的占位符，不能选 */
+            secret: boolean;
+        };
+        ConfigApplySkipped: {
+            path: string;
+            /** @description `secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着 */
+            reason: string;
+        };
+        /** @description 写入后影响到的范围 */
+        ConfigApplyReach: {
+            /** @description 受影响的项目名；全局时是全部项目 */
+            projects: string[];
+            /** @description 正在运行、几秒内就会更新的环境数 */
+            running: number;
+            /** @description 休眠等其它环境数，下次启动时更新 */
+            later: number;
+        };
+        ConfigUndoRequest: {
+            revision: string;
+            /** @description 要恢复的改动，`changes` 里的下标 */
+            accept: number[];
+        };
+        ConfigApplyRequest: {
+            target: components["schemas"]["ConfigApplyTarget"];
+            revision: string;
+            /** @description 要采用的改动，`changes` 里的下标 */
+            accept: number[];
         };
         /** @description 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上 */
         ConfigUnsaved: {
@@ -27317,6 +27452,135 @@ export interface operations {
                 content: {
                     "application/octet-stream": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewThreadConfigCopyApply: {
+        parameters: {
+            query: {
+                target: components["schemas"]["ConfigApplyTarget"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    applyThreadConfigCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description 已写入；`id` 用来撤回 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplied"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewUndoThreadConfigCopyApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoThreadConfigCopyApplyPartly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description 已撤回选中的几处 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoThreadConfigCopyApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤回 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

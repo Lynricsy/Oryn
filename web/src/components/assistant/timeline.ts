@@ -19,6 +19,7 @@ import {
 	confirmationWhat,
 	describeOrynHeader,
 	type OrynMessage,
+	parseAutoMessage,
 	parseOrynMessage,
 } from "../../lib/oryn-message";
 import type { TranscriptItem } from "../../state/transcript";
@@ -216,7 +217,7 @@ export function deriveTimeline(
 			? "message"
 			: auto
 				? autoSource(auto)
-				: head.message.synthetic === true
+				: parseAutoMessage(head.message, text)
 					? "other"
 					: "owner";
 		const model =

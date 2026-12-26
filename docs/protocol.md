@@ -433,6 +433,8 @@ Sec-Fetch-Site 不存在：
 
 网页在提问（`ask` 的 `form` 请求）上点「不回答」时回 `{cancelled: true, timedOut: true}`：只有 `cancelled` 会让 Core 停下整轮。agent 看到的结果由 oryn-orb.ts 改写成「主人没有选、自行决定后继续」，预选的值照样列出。主人直接发消息（`steer`）同样结束提问，那条消息就是回答。
 
+网页里回答带了密钥引用（`@s:<id>`）时也走这条路：Core 只解析主人消息里的引用，不解析作答帧，所以网页不发 `ui.response`，改发一条逐题写明题目与答案的 `steer`（`web/src/lib/ask-secret.ts`），注册与遮蔽按「对话密钥」。没带引用的照旧发 `ui.response`。消息不认提问编号，断线期间不自动补发，由主人用同一个键重试。扩展自己的表单（`declinable`）和回退后的重答不会被消息结束，不提供插入密钥；密码框里还有手填内容时不能提交，免得明文进对话。
+
 文字作答：全为数字且在 1..选项数内 = 该选项；与某选项文字相等（忽略首尾空白与大小写）= 该选项；否则接受自由文本时按自由文本，不接受时 `ErrNeedOption`。
 
 ### REST（已鉴权）
@@ -7515,6 +7517,17 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：已知密钥集合（`secrets.Known`，与公开分享同一来源：密钥库、对话密钥、SSH 密码，加上换掉或删除了的旧值，旧值显示为 `[REDACTED:retired]`）、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。
+
+### 应用到全局或项目，与撤回
+
+只在主人点了之后做，没有自动应用。实现在 `internal/cfgkeep/apply.go`，写入走 `agentcfg` 的批量写入，下发与在设置里保存相同。
+
+- `GET …/{copyId}/apply?target=global|project` 预览：逐处的 `changes`（已遮挡；`conflict` = 目标也改过，`secret` = 不能选）、一起带去的 `extras`、带不过去的 `skipped`、影响范围 `reach` 与 `revision`。
+- 合并方式 `mode`：文本以留底时 orb 用的那份为共同祖先按行三方合并（`lines`），`config.yml` 逐键（`keys`），项目的 `AGENTS.md` 只追加（`append`，它与全局的同时生效），目标里没有时新建（`create`）。技能等目录按整个目录带齐。`models.yml`、`mcp.json` 与项目层不收的文件给 `unavailable`。
+- `POST …/{copyId}/apply` 带回 `revision` 与要采用的 `accept`（下标）。目标在预览之后变过回 409 `config_changed`，选中的含密钥、疑似密钥或 `[REDACTED…]` 占位符回 409 `config_has_secret`，都不写入。写入时再以目标文件的 SHA-256 为前置条件核对。
+- 应用前的内容加密存在 `config_applies`（迁移 0188），先存好再写配置。随留底、项目级联删除，没有期限。
+- `DELETE …/apply/{applyId}` 整个撤回；写过的文件之后又变过回 409 `config_changed_since`，什么都不改。这时 `GET` 同一路径取逐处差异（应用后的内容为共同祖先），`POST` 带 `accept` 只恢复选中的几处。成功后删除这条记录。
+- 与留底的其它接口一样，不对访问令牌、助手与 Space 协调者开放。
 
 ## 会话附属文件的留存
 

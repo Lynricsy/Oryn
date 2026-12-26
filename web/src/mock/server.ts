@@ -2172,7 +2172,7 @@ export class MockServer {
 			return json(mockSessionFiles());
 		const keptCode = await this.keptCode.handle(m, p, body);
 		if (keptCode) return keptCode;
-		const configCopies = this.configCopies.handle(m, p, url);
+		const configCopies = await this.configCopies.handle(m, p, url, body);
 		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
 		if (threadExport && m === "GET") {

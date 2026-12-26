@@ -32,6 +32,7 @@ import {
 } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import {
+	ircMessageKey,
 	ircNoticeMessage,
 	isGuidedGoalKickoff,
 	parseIrcCustomMessage,
@@ -385,7 +386,7 @@ function ItemView({
 					: null;
 			const parsed = irc && parseIrcCustomMessage(irc);
 			return parsed ? (
-				<IrcMessageCard parsed={parsed} />
+				<IrcMessageCard parsed={parsed} id={ircMessageKey(irc) ?? undefined} />
 			) : (
 				<NoticeLine notice={item.notice} />
 			);

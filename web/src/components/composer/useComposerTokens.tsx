@@ -17,7 +17,6 @@
  * - 发送展开由调用方用发出的那份草稿快照做（`lib/composer-tokens.ts` 的 `expandTokens` + `attachmentRefs`）。
  * 草稿（文本 + 占位表）由调用方保存：`host.get()` 同步读最新值，`host.set()` 一次写入两者。
  */
-import { useQueryClient } from "@tanstack/react-query";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -29,7 +28,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ApiError, api, unwrap } from "../../api/client";
 import {
 	addToken,
 	attachmentDisplay,
@@ -53,7 +51,6 @@ import {
 	tokenLabel,
 	tokensInText,
 } from "../../lib/composer-tokens";
-import { confirmAction } from "../../lib/confirm";
 import {
 	type DetectedSecretSpan,
 	detectPastedSecrets,
@@ -64,12 +61,11 @@ import type { AddedAttachment } from "./attachments-core";
 import { type PasteChoice, PastePrompt } from "./PastePrompt";
 import {
 	type ChatSecret,
-	type SecretChoice,
 	type SecretOutcome,
 	SecretPasteDialog,
 	type SecretRequest,
-	SecretSaveCancelled,
 } from "./SecretPasteDialog";
+import { useSaveChatSecret } from "./useSaveChatSecret";
 
 export interface TokenDraft {
 	text: string;
@@ -106,19 +102,6 @@ type PendingSecret = SecretRequest & {
 	id: number;
 	finish: (outcome: SecretOutcome | null) => void;
 };
-
-/** 首页没有线程、Space 聊天之类可能没有项目：按调用方给的作用域保存。 */
-async function createChatSecret(body: {
-	value: string;
-	scope: SecretChoice["scope"];
-	name?: string;
-	projectId?: string;
-	threadId?: string;
-	label?: string;
-	overwrite?: boolean;
-}): Promise<{ secret: ChatSecret; reused: boolean }> {
-	return unwrap(api.POST("/api/v1/chat-secrets", { body }));
-}
 
 export interface SecretDialogOptions {
 	/** 预填的值（选中文字转密钥）。 */
@@ -168,7 +151,7 @@ export interface TextRange {
 
 export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const { t } = useTranslation();
-	const qc = useQueryClient();
+	const saveSecret = useSaveChatSecret(host);
 	const hostRef = useRef(host);
 	hostRef.current = host;
 	/** Ctrl/Cmd+Shift+V 之后的下一次粘贴原样插入。 */
@@ -364,42 +347,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			};
 			setSecrets((q) => [...q, item]);
 		});
-
-	/** 保存一个密钥：同名不同值（409）时问是否覆盖；没同意就撤回（对话框保持打开）。 */
-	const saveSecret = async (
-		value: string,
-		choice: SecretChoice,
-		label: string | undefined,
-	) => {
-		const h = hostRef.current;
-		const body = {
-			value,
-			scope: choice.scope,
-			...(choice.name ? { name: choice.name } : {}),
-			...(h.projectId ? { projectId: h.projectId } : {}),
-			...(choice.scope === "thread" && h.threadId
-				? { threadId: h.threadId }
-				: {}),
-			...(label ? { label } : {}),
-		};
-		let r: { secret: ChatSecret; reused: boolean };
-		try {
-			r = await createChatSecret(body);
-		} catch (e) {
-			if (!(e instanceof ApiError && e.code === "chat_secret_exists")) throw e;
-			const ok = await confirmAction({
-				title: t("composerPaste.secret.overwriteTitle", { id: choice.name }),
-				body: t("composerPaste.secret.overwriteBody", { id: choice.name }),
-				action: t("composerPaste.secret.overwrite"),
-				danger: true,
-			});
-			if (!ok) throw new SecretSaveCancelled();
-			r = await createChatSecret({ ...body, overwrite: true });
-		}
-		if (r.secret.scope !== "thread")
-			void qc.invalidateQueries({ queryKey: ["chat-secrets"] });
-		return r;
-	};
 
 	/** 把保存好的密钥登记进占位表（同一密钥复用已有的占位）。 */
 	const secretToken = (
