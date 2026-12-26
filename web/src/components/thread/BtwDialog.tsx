@@ -11,7 +11,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
-	type FormEvent,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
@@ -30,15 +29,10 @@ import { useKeptDraft } from "../../state/kept-drafts";
 import { getThreadStore, useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { isRecord } from "../../tool-render/util";
+import { MiniComposer } from "../composer/MiniComposer";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import {
 	BtwTopicDetail,
@@ -46,9 +40,6 @@ import {
 	latestTurn,
 	SideQuestionHead,
 } from "./BtwTopic";
-
-const NEW_FORM = "btw-new-topic";
-const FOLLOW_FORM = "btw-follow-up";
 
 /** 列表里的时间：今天写时刻，今年写月日，更早连年份。 */
 function topicTime(ts: number, now: number, lang: string): string {
@@ -210,8 +201,7 @@ export function BtwDialog({
 			setAsking(false);
 		}
 	};
-	const submitNew = (e: FormEvent) => {
-		e.preventDefault();
+	const submitNew = () => {
 		const q = question.trim();
 		if (!q || busy) return;
 		setError(null);
@@ -222,8 +212,7 @@ export function BtwDialog({
 			setPage("detail");
 		}, setError);
 	};
-	const submitFollowUp = (e: FormEvent) => {
-		e.preventDefault();
+	const submitFollowUp = () => {
 		const q = followUp.trim();
 		if (!q || busy || !topic) return;
 		setError(null);
@@ -263,24 +252,22 @@ export function BtwDialog({
 	);
 
 	const newPane = (
-		<form
-			id={NEW_FORM}
-			onSubmit={submitNew}
-			className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-6 sm:px-7"
-		>
+		<div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-6 sm:px-7">
 			<h3 className="font-semibold text-fg text-lg leading-snug tracking-tight">
 				{t("btw.newTopic")}
 			</h3>
 			<p className="mt-1 text-muted text-xs">{t("btw.hint")}</p>
 			<div className="mt-4">
-				<TextInput
+				<MiniComposer
 					autoFocus
-					aria-label={t("btw.placeholder")}
+					kept
 					placeholder={t("btw.placeholder")}
-					data-draft-kept=""
+					sendLabel={t("btw.ask")}
 					value={question}
 					disabled={busy}
-					onChange={(e) => setQuestion(e.target.value)}
+					waiting={asking}
+					onChange={setQuestion}
+					onSend={submitNew}
 				/>
 				{busy && busyHint}
 			</div>
@@ -290,28 +277,26 @@ export function BtwDialog({
 			<div className="mt-3">
 				<ErrorText error={error} />
 			</div>
-		</form>
+		</div>
 	);
 
 	const detailPane = topic && (
 		<>
 			<BtwTopicDetail key={topic.id} threadId={threadId} record={topic} />
 			{followOpen && !topicRunning && (
-				<form
-					id={FOLLOW_FORM}
-					onSubmit={submitFollowUp}
-					className="border-border border-t px-5 pt-3 pb-3 sm:px-7"
-				>
-					<TextInput
+				<div className="border-border border-t px-5 pt-3 pb-3 sm:px-7">
+					<MiniComposer
 						autoFocus
-						aria-label={t("btw.followUpPlaceholder")}
+						kept
 						placeholder={t("btw.followUpPlaceholder")}
-						data-draft-kept=""
+						sendLabel={t("btw.followUp")}
 						value={followUp}
 						disabled={busy}
-						onChange={(e) => setFollowUp(e.target.value)}
+						waiting={asking}
+						onChange={setFollowUp}
+						onSend={submitFollowUp}
 					/>
-				</form>
+				</div>
 			)}
 			{busy && !topicRunning && (
 				<div className="px-5 pb-3 sm:px-7">{busyHint}</div>
@@ -359,22 +344,7 @@ export function BtwDialog({
 
 	const close = <Button onClick={onClose}>{t("common.close")}</Button>;
 	let footer: ReactNode = close;
-	if (newMode) {
-		footer = (
-			<>
-				{close}
-				<Button
-					type="submit"
-					form={NEW_FORM}
-					variant="primary"
-					busy={asking}
-					disabled={running || !question.trim()}
-				>
-					{t("btw.ask")}
-				</Button>
-			</>
-		);
-	} else if (topic && (!compact || page === "detail")) {
+	if (!newMode && topic && (!compact || page === "detail")) {
 		footer = (
 			<>
 				<CopyAnswer key={topic.id} text={copyableAnswer(topic)} />
@@ -391,17 +361,7 @@ export function BtwDialog({
 					<Button variant="primary" onClick={cancel}>
 						{t("common.cancel")}
 					</Button>
-				) : followOpen ? (
-					<Button
-						type="submit"
-						form={FOLLOW_FORM}
-						variant="primary"
-						busy={asking}
-						disabled={running || !followUp.trim()}
-					>
-						{t("btw.followUp")}
-					</Button>
-				) : (
+				) : followOpen ? null : (
 					<Button
 						variant="primary"
 						disabled={busy}

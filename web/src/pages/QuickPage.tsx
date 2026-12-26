@@ -28,6 +28,7 @@ import {
 	missingAttachments,
 	useAttachments,
 } from "../components/composer/attachments-core";
+import { useSendTitle } from "../components/composer/ComposerParts";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { WHO } from "../components/composer/HomeHeading";
 import { RoleCapsule, type Target } from "../components/composer/RoleCapsule";
@@ -44,7 +45,7 @@ import { ToastLayer } from "../components/ui/ToastLayer";
 import { Toasts } from "../components/ui/Toasts";
 import { releaseSplash } from "../lib/boot-splash";
 import { assistantThreadPath } from "../lib/bots";
-import { DOUBLE_ESC_MS } from "../lib/composer";
+import { DOUBLE_ESC_MS, isSendKey } from "../lib/composer";
 import { onFloatMargin } from "../lib/float-surface";
 import { isImeKeyEvent, useImeComposition } from "../lib/ime";
 import { modalHosts } from "../lib/modal";
@@ -380,6 +381,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	// 中文输入法按回车确认英文时不能当作发送（与主输入框同一套判断）
 	const ime = useImeComposition();
+	const sendTitle = useSendTitle(t("quick.send"));
 	const att = useAttachments({ library: true });
 	const drop = useFileDrop({
 		enabled: !disabled,
@@ -537,7 +539,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						onBlur={ime.onBlur}
 						onKeyDown={(e) => {
 							if (ime.shouldIgnoreKeyDown(e)) return;
-							if (e.key !== "Enter" || e.shiftKey) return;
+							if (!isSendKey(e.nativeEvent)) return;
 							e.preventDefault();
 							void send();
 						}}
@@ -576,7 +578,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 				</span>
 				<button
 					type="button"
-					title={t("quick.send")}
+					title={sendTitle}
 					aria-label={t("quick.send")}
 					disabled={!ready}
 					onClick={() => void send()}

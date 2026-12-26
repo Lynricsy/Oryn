@@ -11,11 +11,15 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import { setSendKey } from "../../lib/composer";
+import { composeSideQuestion } from "../../lib/side-ask";
 import type { RpcBtwHistoryRecord } from "../../omp/types";
+import { sideAskStore } from "../../state/side-ask";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Composer } from "../composer/Composer";
 import { BtwDialog } from "./BtwDialog";
+import { SideAskHost } from "./SideAskCard";
 
 const { cmd } = vi.hoisted(() => ({ cmd: vi.fn() }));
 vi.mock("../../realtime/socket", () => ({
@@ -124,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	setSendKey("enter");
 	window.innerWidth = 1024;
 	Reflect.deleteProperty(navigator, "clipboard");
 });
@@ -261,6 +266,70 @@ describe("BtwDialog", () => {
 		expect(topic("新问题")).toBeInTheDocument();
 		expect(option("新问题")).toHaveAttribute("aria-selected", "true");
 		expect(button(i18n.t("common.cancel"))).toBeInTheDocument();
+	});
+
+	it("新话题与追问的输入框认发送键设置：Ctrl/⌘+回车模式下回车换行，选词的回车不发", async () => {
+		seed(BASE);
+		openDialog();
+		fireEvent.click(button(i18n.t("btw.newTopic")));
+		const ask = screen.getByRole("textbox", {
+			name: i18n.t("btw.placeholder"),
+		});
+		fireEvent.change(ask, { target: { value: "第一行" } });
+		act(() => setSendKey("mod"));
+		expect(fireEvent.keyDown(ask, { key: "Enter" })).toBe(true);
+		fireEvent.keyDown(ask, { key: "Enter", ctrlKey: true, isComposing: true });
+		expect(framesOf("btw")).toEqual([]);
+		fireEvent.click(option("首轮问题"));
+		fireEvent.click(button(i18n.t("btw.followUp")));
+		const follow = screen.getByRole("textbox", {
+			name: i18n.t("btw.followUpPlaceholder"),
+		});
+		fireEvent.change(follow, { target: { value: "再问" } });
+		fireEvent.keyDown(follow, { key: "Enter" });
+		expect(framesOf("btw")).toEqual([]);
+		await act(async () => {
+			fireEvent.keyDown(follow, { key: "Enter", ctrlKey: true });
+		});
+		expect(framesOf("btw")).toEqual([
+			{ type: "btw", question: "再问", recordId: "b1" },
+		]);
+	});
+
+	it("解释卡的追问框：同样认发送键设置，右边有发送按钮", async () => {
+		const question = composeSideQuestion(
+			{ kind: "explain" },
+			{ text: "一段", before: "", after: "", source: { kind: "side" } },
+			"zh",
+		);
+		seed({ ...BASE, question });
+		sideAskStore.setState({
+			card: {
+				threadId: T,
+				anchor: { left: 0, right: 10, top: 0, bottom: 10 } as never,
+				compose: null,
+				question,
+				recordId: "b1",
+				error: null,
+				overModal: false,
+			},
+		});
+		wrap(<SideAskHost threadId={T} />);
+		const follow = screen.getByRole("textbox", {
+			name: i18n.t("btw.followUpPlaceholder"),
+		});
+		expect(button(i18n.t("btw.followUp"))).toBeDisabled();
+		fireEvent.change(follow, { target: { value: "再问" } });
+		act(() => setSendKey("mod"));
+		expect(fireEvent.keyDown(follow, { key: "Enter" })).toBe(true);
+		expect(framesOf("btw")).toEqual([]);
+		await act(async () => {
+			fireEvent.click(button(i18n.t("btw.followUp")));
+		});
+		expect(framesOf("btw")).toEqual([
+			{ type: "btw", question: "再问", recordId: "b1" },
+		]);
+		act(() => sideAskStore.setState({ card: null }));
 	});
 
 	it("inject ready：引导块单独成卡，点击发 btw_inject，被拒时显示原因", async () => {
