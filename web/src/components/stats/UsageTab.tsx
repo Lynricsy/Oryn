@@ -27,6 +27,7 @@ import {
 } from "./format";
 import { useStatsSize } from "./size";
 import {
+	type ByKey,
 	comparisonOf,
 	dayRange,
 	daysWindow,
@@ -82,7 +83,6 @@ export function UsageTab({
 	const { t } = useTranslation();
 	const size = useStatsSize();
 	const qc = useQueryClient();
-	const { by } = params;
 	const now = Math.floor(useSharedClock(MINUTE) / MINUTE) * MINUTE;
 	const filters = filterQuery(params);
 	const scope = { from: w.from, to: w.to, tz: w.tz, ...filters };
@@ -115,11 +115,11 @@ export function UsageTab({
 		KEEP,
 	);
 	const otherQ = useUsageStats(
-		{ ...scope, groupBy: by, series: w.grain, limit: LIMIT },
-		by !== "model",
+		{ ...scope, groupBy: params.by, series: w.grain, limit: LIMIT },
+		params.by !== "model",
 		KEEP,
 	);
-	const mainQ = by === "model" ? modelQ : otherQ;
+	const mainQ = params.by === "model" ? modelQ : otherQ;
 	const threadQ = useUsageStats(
 		{
 			...scope,
@@ -172,6 +172,8 @@ export function UsageTab({
 		!total.previous?.total.costUsd;
 	const metric = noPrice && params.metric === "cost" ? "tokens" : params.metric;
 	const main = mainQ.data;
+	// 刚换分组、新数据还没到时留着的是上一个分组的数：名字、颜色和点开后的筛选都按数据自己的分组算
+	const by = (main?.groupBy ?? params.by) as ByKey;
 	const groups = main ? rankGroups(main, metric) : [];
 	const names = nameGroups(by, groups, t);
 	const top = groups
@@ -216,8 +218,8 @@ export function UsageTab({
 		const id = key || "none";
 		if (params[dim] === id) return onDrill({ [dim]: undefined });
 		const next: StatsParams["by"] =
-			by !== dim
-				? by
+			params.by !== dim
+				? params.by
 				: dim === "model" || dim === "provider"
 					? "project"
 					: "model";
@@ -343,8 +345,9 @@ export function UsageTab({
 									/>
 								</div>
 								<Breakdown
-									key={by}
+									key={params.by}
 									by={by}
+									picked={params.by}
 									metric={metric}
 									groups={groups}
 									names={names}

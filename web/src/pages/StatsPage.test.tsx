@@ -36,7 +36,7 @@ const deps = {
 let urls: URL[];
 let posts: { path: string; body: unknown }[];
 /** 每个测试可以替换某个路径的应答（返回 undefined = 走 mock）。 */
-let override: (url: URL) => Response | undefined;
+let override: (url: URL) => Response | Promise<Response> | undefined;
 
 beforeEach(() => {
 	urls = [];
@@ -318,6 +318,21 @@ describe("StatsPage 用量", () => {
 			"href",
 			`/t/${id}`,
 		);
+	});
+
+	it("换分组、新数据还没到时：旧数据仍按原来的分组称呼，不拿模型冒充项目", async () => {
+		mount("/stats/usage?by=provider");
+		const box = await screen.findByTestId("stats-breakdown");
+		await within(box).findByText("Anthropic");
+		override = (url) =>
+			url.searchParams.get("groupBy") === "project"
+				? new Promise<Response>(() => {})
+				: undefined;
+		fireEvent.click(within(box).getByRole("button", { name: "项目" }));
+		const now = await screen.findByTestId("stats-breakdown");
+		expect(within(now).getByText("Anthropic")).toBeInTheDocument();
+		expect(within(now).queryByText("anthropic")).toBeNull();
+		expect(now.className).toContain("opacity-60");
 	});
 
 	it("点明细里的一个项目：只看它并换成按模型分；胶囊能清掉", async () => {

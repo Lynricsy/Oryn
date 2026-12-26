@@ -236,9 +236,9 @@ export function Threads({
 					label={
 						all
 							? t("stats.detail.less")
-							: t("stats.threads.all", {
-									n: folded ? `${groups.length - 1}+` : groups.length,
-								})
+							: folded
+								? t("stats.threads.top", { n: groups.length - 1 })
+								: t("stats.threads.all", { n: groups.length })
 					}
 					onClick={() => setAll((x) => !x)}
 				/>

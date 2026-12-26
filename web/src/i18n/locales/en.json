@@ -10844,7 +10844,8 @@
 			"new": "New",
 			"all": "Show all {{n}}",
 			"open": "Open thread",
-			"rest": "Other threads"
+			"rest": "Other threads",
+			"top": "Show top {{n}}"
 		},
 		"noUsage": {
 			"title": "No usage yet",

@@ -22,6 +22,7 @@ const GRID = "grid grid-cols-[minmax(0,1fr)_60px_48px_36px] items-center gap-2";
 
 export function Breakdown({
 	by,
+	picked,
 	metric,
 	groups,
 	names,
@@ -32,7 +33,10 @@ export function Breakdown({
 	onOpen,
 	dimmed,
 }: {
+	/** `groups` 的分组 */
 	by: ByKey;
+	/** 选中的分组；新数据到之前可能和 `by` 不同 */
+	picked: ByKey;
 	metric: MetricKey;
 	/** 已按指标排好，折叠的「其他」在最后 */
 	groups: UsageStat[];
@@ -80,7 +84,7 @@ export function Breakdown({
 			action={
 				<Segmented<ByKey>
 					label={t("stats.by.label")}
-					value={by}
+					value={picked}
 					options={BYS}
 					attr="data-by"
 					text={(k) => t(`stats.by.${k}`)}
