@@ -138,7 +138,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyClient), "exportThread")
 	// orb 里改过的配置原文可能含用户手写、Oryn 认不出的密钥：只给主人看，助手与协调者读不到，也不能替主人关提示或删除
 	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
-		"deleteThreadConfigCopy")
+		"deleteThreadConfigCopy", "previewThreadConfigCopyApply", "applyThreadConfigCopy", "undoThreadConfigCopyApply",
+		"previewUndoThreadConfigCopyApply", "undoThreadConfigCopyApplyPartly")
 	// 会话附属文件的原文与旁问记录同样可能含密钥
 	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
 	// 没推送代码的留存含差异原文；放回与删除只由主人决定

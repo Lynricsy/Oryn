@@ -1486,6 +1486,10 @@ const FRIENDLY_CODES = [
 	// 浏览器 Profile（M8）
 	"profile_not_found",
 	"copy_unreadable",
+	// 应用 orb 里改过的配置：预览或应用之后又有人改过、选中的有密钥
+	"config_changed",
+	"config_changed_since",
+	"config_has_secret",
 	"kept_content_missing",
 	"agent_working",
 	"keep_files_changed",
