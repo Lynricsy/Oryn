@@ -3,7 +3,7 @@
  * 回看底部的入口（`UndoBar`）。清单在回看原来的位置展开，不另弹窗；窄屏同一份布局，按钮固定在底部。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "../../lib/format";
 import { reviewRepoLabel } from "../../state/review-drafts";
