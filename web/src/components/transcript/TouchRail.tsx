@@ -4,14 +4,16 @@
  * - 快速滑过去时右侧出现把手，按住上下拖，旁边报第几问；松手停在那一问，停下一会儿自己消失。离屏幕边 26px，让开系统返回手势。
  * - 慢慢翻时顶上写着正在看哪一问，点它打开「我的提问」。把手对读屏隐藏，列表是同一件事的文字版。
  */
-import type { Virtualizer } from "@tanstack/react-virtual";
+import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import {
+	type Key,
 	type PointerEvent,
 	type ReactNode,
 	type RefObject,
 	useCallback,
 	useEffect,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -42,6 +44,35 @@ const GRIP_H = 52;
 /** 把手的行程：上面给提问条、下面给「回到底部」留的地方 */
 const PAD_TOP = 48;
 const PAD_BOTTOM = 52;
+
+type Mark = { at: number; key?: Key; index: number; past: number };
+
+/** 记下此刻画面顶上是哪一行、露出到哪里。 */
+function mark(rows: readonly VirtualItem[], top: number): Mark {
+	let lo = 0;
+	let hi = rows.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if ((rows[mid] as VirtualItem).start <= top) lo = mid;
+		else hi = mid - 1;
+	}
+	const row = rows[lo];
+	return {
+		at: performance.now(),
+		key: row?.key,
+		index: lo,
+		past: top - (row?.start ?? 0),
+	};
+}
+
+/** 从那时起内容在画面里挪了多少：上面补进一页、量准行高会改 scrollTop，但画面没动，不能算。 */
+function moved(rows: readonly VirtualItem[], from: Mark, top: number): number {
+	const row =
+		rows[from.index]?.key === from.key
+			? rows[from.index]
+			: rows.find((x) => x.key === from.key);
+	return row ? Math.abs(top - row.start - from.past) : 0;
+}
 
 export function TouchRail({
 	scrollRef,
@@ -129,7 +160,9 @@ export function TouchRail({
 	/** 手指滑起来的（含惯性）；跳转、贴底跟随这些不算 */
 	const swiping = useRef(false);
 	const touching = useRef(false);
-	const speed = useRef({ at: 0, top: 0 });
+	/** 从 `at` 起，画面顶上那一行（`key`）当时露出到哪里 */
+	const speed = useRef<Mark>({ at: 0, index: 0, past: 0 });
+	const lastTop = useRef<Mark>(speed.current);
 	const rest = useRef(0);
 	const restSwipe = useCallback(() => {
 		window.clearTimeout(rest.current);
@@ -159,16 +192,23 @@ export function TouchRail({
 		const y = railY(layout, pos) / layout.height;
 		node.style.transform = `translateY(${g.from + y * g.reach}px)`;
 		if (!swiping.current) return;
-		if (!touching.current) restSwipe();
-		const now = performance.now();
-		if (now - speed.current.at > FAST_MS) speed.current = { at: now, top };
-		if (Math.abs(top - speed.current.top) > g.el.clientHeight * FAST_SCREENS) {
+		const atEnd = g.el.scrollHeight - top - g.el.clientHeight < 48;
+		// 惯性还在走才续；到底后跟着新内容走的不算
+		if (
+			!touching.current &&
+			!atEnd &&
+			moved(g.rows, lastTop.current, top) > 0.5
+		)
+			restSwipe();
+		lastTop.current = mark(g.rows, top);
+		if (performance.now() - speed.current.at > FAST_MS)
+			speed.current = lastTop.current;
+		if (moved(g.rows, speed.current, top) > g.el.clientHeight * FAST_SCREENS) {
 			setGrip(true);
 			later("grip", GRIP_STAY_MS);
 		}
 		if (!onList) return;
 		const turn = turns[pos.turn];
-		const atEnd = g.el.scrollHeight - top - g.el.clientHeight < 48;
 		// 那句提问自己还露着就不用再写一遍
 		const gone =
 			turn !== undefined &&
@@ -206,7 +246,10 @@ export function TouchRail({
 		};
 		const onMove = () => {
 			if (!swiping.current)
-				speed.current = { at: performance.now(), top: el.scrollTop };
+				lastTop.current = speed.current = mark(
+					virtualizer.measurementsCache,
+					el.scrollTop,
+				);
 			window.clearTimeout(rest.current);
 			swiping.current = true;
 		};
@@ -232,7 +275,25 @@ export function TouchRail({
 			window.clearTimeout(pending.here);
 			el.style.overflowY = "";
 		};
-	}, [scrollRef, restSwipe]);
+	}, [scrollRef, virtualizer, restSwipe]);
+
+	// 拖着时目录到了、更早的一页并进来了：下标全变，按序号重新认出指着的那一问
+	const pointed = useRef(0);
+	useLayoutEffect(() => {
+		const now = drag.current;
+		if (!now) return;
+		const turn = Math.max(
+			0,
+			turns.findLastIndex((x) => x.seq <= pointed.current),
+		);
+		if (turn === now.pos.turn) return;
+		now.pos = { ...now.pos, turn };
+		setHeld(turn);
+	}, [turns]);
+	const point = (turn: number) => {
+		pointed.current = turns[turn]?.seq ?? 0;
+		setHeld(turn);
+	};
 
 	const onDown = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
@@ -249,7 +310,7 @@ export function TouchRail({
 		// 惯性还没停时 iOS 会盖掉这里写的位置：先让它停下
 		g.el.style.overflowY = "hidden";
 		setHere(null);
-		setHeld(drag.current.pos.turn);
+		point(drag.current.pos.turn);
 	};
 	const onMove = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
@@ -260,7 +321,7 @@ export function TouchRail({
 		e.currentTarget.style.transform = `translateY(${g.from + part * g.reach}px)`;
 		now.pos = posAt(layout, part * layout.height);
 		now.end = part >= 1;
-		setHeld(now.pos.turn);
+		point(now.pos.turn);
 		if ((turns[now.pos.turn]?.row ?? -1) >= 0)
 			onDrag(offsetOf(g.starts, g.end, now.pos) - insetTop);
 	};

@@ -58,7 +58,7 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	}
 	m := p.Message
 	if m.Role == "toolResult" {
-		return Talk{Role: m.Role, ResultOf: m.ToolCallID, Failed: m.IsError, Applied: !m.IsError && appliesPreview(m.Details)}, true
+		return Talk{Role: m.Role, ResultOf: m.ToolCallID, Failed: m.IsError, Applied: appliesPreview(m.Details, m.IsError)}, true
 	}
 	if m.Role != "user" && m.Role != "assistant" {
 		return t, false
@@ -121,8 +121,9 @@ func editsFile(b block) bool {
 	return false
 }
 
-// appliesPreview 报告这个结果是不是把 ast_edit 的预览写进了文件；经 `write xd://resolve` 调用时包在 xdev 里。
-func appliesPreview(details json.RawMessage) bool {
+// appliesPreview 报告这个结果是不是把 ast_edit 的预览写进了文件；经 `write xd://resolve` 调用时包在 xdev 里，经 bash 工具命令
+// 调用时在 toolCommands 里（脚本里的命令各看自己的退出码，与脚本整体成败无关）。
+func appliesPreview(details json.RawMessage, failed bool) bool {
 	type outcome struct {
 		Action string `json:"action"`
 		Source string `json:"sourceToolName"`
@@ -132,10 +133,25 @@ func appliesPreview(details json.RawMessage) bool {
 		Xdev struct {
 			Inner outcome `json:"inner"`
 		} `json:"xdev"`
+		ToolCommands []struct {
+			Tool     string `json:"tool"`
+			ExitCode int    `json:"exitCode"`
+			// 别的工具的 details 形状各异，只解析 resolve 的
+			Inner json.RawMessage `json:"inner"`
+		} `json:"toolCommands"`
 	}
 	if len(details) == 0 || json.Unmarshal(details, &d) != nil {
 		return false
 	}
 	applied := outcome{Action: "apply", Source: "ast_edit"}
-	return d.outcome == applied || d.Xdev.Inner == applied
+	if !failed && (d.outcome == applied || d.Xdev.Inner == applied) {
+		return true
+	}
+	for _, c := range d.ToolCommands {
+		var o outcome
+		if c.Tool == "resolve" && c.ExitCode == 0 && json.Unmarshal(c.Inner, &o) == nil && o == applied {
+			return true
+		}
+	}
+	return false
 }

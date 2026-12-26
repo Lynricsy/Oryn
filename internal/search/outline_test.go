@@ -107,6 +107,12 @@ func TestThreadOutlineEdited(t *testing.T) {
 	resolved := func(action string) map[string]any {
 		return map[string]any{"action": action, "sourceToolName": "ast_edit"}
 	}
+	command := func(exit int, action string) map[string]any {
+		return map[string]any{"toolCommands": []any{
+			map[string]any{"tool": "ast_edit", "mode": "execute", "exitCode": 0, "inner": map[string]any{"files": []any{"a.go"}}},
+			map[string]any{"tool": "resolve", "mode": "execute", "exitCode": exit, "inner": resolved(action)},
+		}}
+	}
 	cases := []struct {
 		name string
 		run  func()
@@ -121,6 +127,9 @@ func TestThreadOutlineEdited(t *testing.T) {
 		{"经设备应用预览", func() {
 			tool("write", "xd://resolve", false, map[string]any{"xdev": map[string]any{"tool": "resolve", "inner": resolved("apply")}})
 		}, true},
+		{"经 bash 命令应用预览", func() { tool("bash", "", true, command(0, "apply")) }, true},
+		{"经 bash 命令应用失败", func() { tool("bash", "", false, command(1, "apply")) }, false},
+		{"经 bash 命令放弃预览", func() { tool("bash", "", false, command(0, "discard")) }, false},
 	}
 	for _, c := range cases {
 		add(map[string]any{"role": "user", "content": text(c.name)})

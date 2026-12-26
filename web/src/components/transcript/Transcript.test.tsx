@@ -15,6 +15,7 @@ import { botIdentityKey, identityKeys } from "../../api/identity-queries";
 import { mainMessagesKey } from "../../api/main-messages-queries";
 import { qk } from "../../api/queries";
 import { ROLE_DEFAULT_GLYPHS } from "../../lib/avatar-defaults";
+import * as motion from "../../lib/motion";
 import * as viewport from "../../lib/viewport";
 import {
 	buildM96Transcripts,
@@ -1887,7 +1888,7 @@ describe("行测高不逐行强制布局", () => {
 	});
 
 	/** 开窗的长对话：目录里有全部提问，只加载了后一半 */
-	function windowed() {
+	function windowed({ late = false } = {}) {
 		const { client, tree } = setup();
 		const turns = Array.from({ length: 100 }, (_, i) => ({
 			entryId: `E${2 * i + 1}`,
@@ -1896,9 +1897,11 @@ describe("行测高不逐行强制布局", () => {
 			chars: 20,
 		}));
 		const { transcriptRev } = getThreadStore(ctx.threadId).getState();
-		client.setQueryData(["thread-outline", ctx.threadId, transcriptRev, 0], {
-			turns,
-		});
+		const arrive = () =>
+			client.setQueryData(["thread-outline", ctx.threadId, transcriptRev, 0], {
+				turns,
+			});
+		if (!late) arrive();
 		let start = 100;
 		const load = vi.fn(async () => {
 			start = start === 100 ? 40 : 0;
@@ -1907,8 +1910,107 @@ describe("行测高不逐行强制布局", () => {
 		const page = () =>
 			tree(range(start + 1, 200), { windowStart: start, onLoadEarlier: load });
 		const view = render(page());
-		return { load };
+		return { load, arrive };
 	}
+
+	/** 触屏上的把手：按住、拖、松手 */
+	function gripping() {
+		const el = screen.getByTestId("transcript");
+		const grip = screen.getByTestId("rail-grip");
+		grip.setPointerCapture = () => {};
+		const at = (type: "pointerDown" | "pointerMove" | "pointerUp", y: number) =>
+			fireEvent[type](grip, { pointerId: 5, clientX: 0, clientY: y });
+		const card = () => screen.getByTestId("rail-grip-card").textContent ?? "";
+		const number = () => Number(/第 (\d+) \/ 100 问/.exec(card())?.[1]);
+		const topOf = (n: number) => {
+			const row = el.querySelector<HTMLElement>(
+				`[data-entry-id="E${2 * n - 1}"]`,
+			);
+			// 那一行自己的上间距不算
+			return row
+				? Number.parseFloat(row.style.top) +
+						Number.parseFloat(row.style.paddingTop) -
+						el.scrollTop
+				: null;
+		};
+		return { el, at, card, number, topOf };
+	}
+
+	it("把手：拖着时目录才到，指着的还是那一问，松手停在它那里", async () => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { arrive } = windowed({ late: true });
+		await settle();
+		const { at, number, topOf } = gripping();
+		at("pointerDown", 0);
+		at("pointerMove", 200);
+		await act(async () => {
+			arrive();
+			await new Promise<void>((r) => setTimeout(r, 40));
+		});
+		const n = number();
+		// 加载着的是后 50 问
+		expect(n).toBeGreaterThan(51);
+		at("pointerUp", 200);
+		await settle();
+		await settle();
+		expect(topOf(n)).toBe(8);
+	});
+
+	it.each(["先", "后"])(
+		"把手：另一根手指%s按在正文上，松手照样对齐到那一问",
+		async (when) => {
+			vi.spyOn(motion, "motionAllowed").mockReturnValue(true);
+			vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+			const { tree } = setup();
+			render(tree(range(1, 200)));
+			await settle();
+			const { el, at, number, topOf } = gripping();
+			if (when === "先")
+				fireEvent.touchStart(el, { touches: [{ clientY: 300 }] });
+			at("pointerDown", 0);
+			if (when === "后")
+				fireEvent.touchStart(el, { touches: [{ clientY: 300 }] });
+			at("pointerMove", 203);
+			const n = number();
+			await act(() => new Promise<void>((r) => setTimeout(r, 40)));
+			fireEvent.scroll(el);
+			await act(() => new Promise<void>((r) => setTimeout(r, 40)));
+			// 离那一问还有一段，松手后要滑过去
+			expect(Math.abs((topOf(n) ?? 8) - 8)).toBeGreaterThan(20);
+			at("pointerUp", 203);
+			for (let i = 0; i < 4; i++) {
+				await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+				fireEvent.scroll(el);
+			}
+			// 对齐容许半像素以内
+			await vi.waitFor(() => expect(topOf(n)).toBeCloseTo(8, 0), 3000);
+		},
+	);
+
+	it("把手：慢慢往上翻时补进更早的一页，画面没动就不出来", async () => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { load } = windowed();
+		await settle();
+		const el = screen.getByTestId("transcript");
+		const move = (top: number) =>
+			act(async () => {
+				el.scrollTop = top;
+				fireEvent.scroll(el);
+				await new Promise<void>((r) => setTimeout(r, 40));
+			});
+		fireEvent.wheel(el, { deltaY: -100 });
+		await move(660);
+		await move(660);
+		fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+		fireEvent.touchMove(el, { touches: [{ clientY: 110 }] });
+		await move(630);
+		fireEvent.touchMove(el, { touches: [{ clientY: 130 }] });
+		await move(590);
+		expect(load).toHaveBeenCalledOnce();
+		expect(el.scrollTop).toBeGreaterThan(5000);
+		await move(el.scrollTop - 20);
+		expect(screen.getByTestId("rail-grip")).not.toHaveAttribute("data-on");
+	});
 
 	it("分段滚动条：没加载的提问也能预览、能跳过去，翻到了才换画面", async () => {
 		const { load } = windowed();

@@ -2066,6 +2066,8 @@ export const Transcript = memo(function Transcript({
 	);
 	const dragEnd = useCallback((movedUp: boolean) => {
 		dragging.current = false;
+		// 另一根按在正文上的手指不算在滚：松手后的对齐不能被它打断
+		touching.current = false;
 		const el = scrollRef.current;
 		if (
 			movedUp &&

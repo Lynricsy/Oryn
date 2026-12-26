@@ -107,7 +107,9 @@ WHERE thread_id = @thread_id AND seq > @after_seq AND type = 'message' AND stale
   AND (instr(CAST(substr(payload, 1, 600) AS TEXT), '"role":"toolResult"') = 0
     OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"edit"') > 0
     OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"write"') > 0
-    OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"resolve"') > 0)
+    OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"resolve"') > 0
+    OR (instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"bash"') > 0
+      AND instr(CAST(payload AS TEXT), '"sourceToolName":"ast_edit"') > 0))
 ORDER BY seq
 LIMIT @limit;
 
