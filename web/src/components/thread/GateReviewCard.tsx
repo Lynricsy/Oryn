@@ -17,6 +17,7 @@ import {
 import { localizeGateReason } from "../../lib/gate-reason";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { CodeBlock } from "../markdown/Markdown";
+import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 
@@ -278,9 +279,9 @@ export function GateReviewBody({
 	const options = gateOptions(card, req.options);
 	return (
 		<>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+			<CardScroll>
 				<GateDetails card={card} />
-			</div>
+			</CardScroll>
 			<div
 				data-gate-options=""
 				className="flex shrink-0 flex-col gap-1.5 border-[var(--glass-line)] border-t px-4 py-2.5"

@@ -19,10 +19,12 @@ import (
 // 数据库的报错经任何一个出口都不把原文给用户：被占用是可重试的 503，磁盘满是 507，说不清的才是 500。
 func TestInternalErrorsHideDatabaseText(t *testing.T) {
 	exits := map[string]func(http.ResponseWriter, error){
-		"orb":       writeOrbErr,
-		"orb http":  func(w http.ResponseWriter, err error) { writeOrbHTTPErr(w, err, false) },
-		"common":    func(w http.ResponseWriter, err error) { writeErr(w, httptest.NewRequest("GET", "/api/v1/x", nil), err) },
-		"box":       func(w http.ResponseWriter, err error) { writeBoxErr(w, httptest.NewRequest("GET", "/api/v1/x", nil), err) },
+		"orb":      writeOrbErr,
+		"orb http": func(w http.ResponseWriter, err error) { writeOrbHTTPErr(w, err, false) },
+		"common":   func(w http.ResponseWriter, err error) { writeErr(w, httptest.NewRequest("GET", "/api/v1/x", nil), err) },
+		"box": func(w http.ResponseWriter, err error) {
+			writeBoxErr(w, httptest.NewRequest("GET", "/api/v1/x", nil), err)
+		},
 		"stats":     writeStatsErr,
 		"thread":    writeThreadErr,
 		"file":      writeAttachErr,
