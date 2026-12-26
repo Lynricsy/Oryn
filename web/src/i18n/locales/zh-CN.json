@@ -1665,7 +1665,7 @@
 			"readAll": "看全文",
 			"hidden_one": "还有 {{count}} 行没显示",
 			"hidden_other": "还有 {{count}} 行没显示",
-			"truncated": "内容太长，这里看不全，只能拒绝。",
+			"truncated": "这里看不到完整内容，只能拒绝。",
 			"session": "本会话都允许",
 			"sessionScope": "本会话里 {{name}} 都不再问。",
 			"title": {
@@ -1710,7 +1710,15 @@
 				"alwaysScope": "以后所有对话里，对{{name}}的同类操作都不再问。"
 			},
 			"elsewhere": "这件已经在别处处理了",
-			"noteOnly": "说明发出去了，但这件已经在别处处理，你的拒绝没有生效。"
+			"noteOnly": "说明发出去了，但这件已经在别处处理，你的拒绝没有生效。",
+			"unsent": {
+				"failed": "没有送达：{{reason}}。请再点一次。",
+				"unsure": "没能确认有没有送达：{{reason}}。再点一次会先核对上次的结果。"
+			},
+			"noteSent": {
+				"failed": "说明已经送到，但拒绝没有送达：{{reason}}。请再点一次。",
+				"unsure": "说明已经送到，没能确认拒绝有没有生效：{{reason}}。再点一次会先核对上次的结果。"
+			}
 		},
 		"declineAsk": "不回答",
 		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",

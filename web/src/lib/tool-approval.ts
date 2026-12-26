@@ -89,6 +89,11 @@ function str(v: unknown): string | undefined {
 	return typeof v === "string" && v !== "" ? v : undefined;
 }
 
+/** 通知里的一触作答问的是不是工具审批。 */
+export function isApprovalText(question: string): boolean {
+	return question.startsWith(HEAD);
+}
+
 export function isToolApproval(req: ExtensionUiRequest): boolean {
 	return req.method === "select" && req.title.startsWith(HEAD);
 }
@@ -173,9 +178,8 @@ export function parseToolApproval(
 	} else if (tool === "edit" || tool === "apply_patch") {
 		const lines = detail.split("\n");
 		paths = lines.flatMap((l) => (l.startsWith("File: ") ? [l.slice(6)] : []));
-		// Core 自己也没认出要改哪些文件：只有看得到改动内容才让批
-		const unnamed = paths.length === 1 && paths[0] === "(unknown)";
-		if (unnamed) paths = [];
+		// Core 自己也没认出要改哪些文件
+		if (paths.length === 1 && paths[0] === "(unknown)") paths = [];
 		if (lines.every((l) => l.startsWith("File: "))) detail = "";
 		// 改之前被别处换过参数的，对话里的就不是要批准的那一份
 		const text = args && JSON.stringify(args);
@@ -184,7 +188,8 @@ export function parseToolApproval(
 			paths.every((p) => text.includes(JSON.stringify(p).slice(1, -1)))
 		)
 			edit = args;
-		if (unnamed && !edit) complete = false;
+		// 提示里只有文件名：看得到改动内容才让批
+		if (!edit) complete = false;
 	} else if (READ_TOOLS.has(tool)) {
 		const path = /^Path: (.+)$/m.exec(detail)?.[1];
 		if (path) paths = [path];
@@ -286,6 +291,13 @@ export function sessionSubject(option: string): string | undefined {
 /** 正文折起时先露出几行；超出就要看过全文才能批准。 */
 export const FOLD_LINES = 7;
 const FOLD_CHARS = 700;
+
+/** 参数里全部的文字，一段一行起：嵌套的改动正文按它自己的行数算长短。 */
+export function textOf(v: unknown): string {
+	if (typeof v === "string") return v;
+	if (typeof v !== "object" || v === null) return String(v ?? "");
+	return Object.values(v).map(textOf).join("\n");
+}
 
 /** 折起后的正文与没显示的行数；不用折时 `hidden` 为 0。 */
 export function foldSource(text: string): { shown: string; hidden: number } {

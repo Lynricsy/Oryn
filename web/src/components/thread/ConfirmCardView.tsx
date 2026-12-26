@@ -15,8 +15,8 @@ import {
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
-import { CodeBlock } from "../markdown/Markdown";
 import { Icon } from "../ui/icons";
+import { ApprovalParams, type Params } from "./ApprovalParams";
 
 /** 控制面给改过的密钥写的标记（`internal/coord/confirm_card.go` 的 `redactedChanged`）。 */
 const REDACTED_CHANGED = "*** (changed)";
@@ -32,12 +32,15 @@ export function ConfirmCardView({
 	card,
 	message,
 	expired,
+	params,
 }: {
 	card: ConfirmCard;
 	/** 帧的英文正文：卡面没有参数全文时作详情 */
 	message: string;
 	/** 已过批准截止（`useCardExpired`） */
 	expired: boolean;
+	/** 参数全文的开合（`useParams(card.params)`） */
+	params: Params;
 }): ReactNode {
 	const { t } = useTranslation();
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
@@ -149,20 +152,12 @@ export function ConfirmCardView({
 				</div>
 			)}
 			{details && (
-				<details data-testid="confirm-card-details" className="group text-xs">
-					<summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-fg">
-						<Icon
-							name="chevronRight"
-							size={12}
-							aria-hidden
-							className="transition-transform duration-150 group-open:rotate-90"
-						/>
-						{t("assistant.card.details")}
-					</summary>
-					<div className="[&_.md-code]:mb-0 [&_pre]:max-h-72 [&_pre]:overflow-y-auto [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-						<CodeBlock code={details} lang={null} />
-					</div>
-				</details>
+				<ApprovalParams
+					testId="confirm-card-details"
+					text={details}
+					label={t("assistant.card.details")}
+					params={params}
+				/>
 			)}
 		</div>
 	);

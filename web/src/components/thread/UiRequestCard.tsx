@@ -57,6 +57,7 @@ import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
 import { ApprovalFooter, LevelBadge } from "./ApprovalFooter";
+import { useParams } from "./ApprovalParams";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
 import { AskSendStatus } from "./AskSendStatus";
@@ -218,6 +219,7 @@ export function ConfirmBody({
 	// 全局助手确认卡的结构化卡面；没有时按帧的 message 显示
 	const card = parseConfirmCard(req);
 	const expired = useCardExpired(card);
+	const params = useParams(card?.params);
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
 	const ruled = card ? null : splitConfirmRule(req.message);
 	const level = card ? confirmLevel(card) : "mid";
@@ -234,6 +236,7 @@ export function ConfirmBody({
 							card={card}
 							message={req.message}
 							expired={expired}
+							params={params}
 						/>
 					) : (
 						<p className="whitespace-pre-wrap text-sm">
@@ -248,7 +251,8 @@ export function ConfirmBody({
 				</div>
 			</CardScroll>
 			<ApprovalFooter
-				armKey={req.id}
+				armKey={params.unread ? `${req.id}:unread` : req.id}
+				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
 				level={level}
 				deny={card ? undefined : t("common.no")}
 				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
@@ -792,7 +796,11 @@ export function UiRequestCard({
 				</>
 			}
 		>
-			<AskSendStatus threadId={threadId} reqId={req.id} />
+			<AskSendStatus
+				threadId={threadId}
+				reqId={req.id}
+				approval={level !== null}
+			/>
 			{/* 等服务端确认期间不能再改：改了的内容不会跟着这次提交走 */}
 			<div
 				inert={sending}

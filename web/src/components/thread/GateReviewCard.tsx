@@ -17,11 +17,11 @@ import {
 } from "../../lib/gate-card";
 import { localizeGateReason } from "../../lib/gate-reason";
 import type { ExtensionUiRequestOf } from "../../omp/types";
-import { CodeBlock } from "../markdown/Markdown";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { ApprovalFooter } from "./ApprovalFooter";
+import { ApprovalParams, type Params, useParams } from "./ApprovalParams";
 
 /** 每 30 秒刷新一次的当前时间（等待时长只精确到分钟）。 */
 function useNow(): number {
@@ -81,7 +81,13 @@ function TargetChip({ target }: { target: GateTarget }): ReactNode {
 }
 
 /** 卡面正文（可滚动）。 */
-function GateDetails({ card }: { card: GateCard }): ReactNode {
+function GateDetails({
+	card,
+	params,
+}: {
+	card: GateCard;
+	params: Params;
+}): ReactNode {
 	const { t } = useTranslation();
 	const waited = useWaited(card.createdAt);
 	const what = card.actionDescription ?? card.target;
@@ -238,20 +244,12 @@ function GateDetails({ card }: { card: GateCard }): ReactNode {
 				</p>
 			)}
 			{args && (
-				<details className="group text-xs">
-					<summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-fg">
-						<Icon
-							name="chevronRight"
-							size={12}
-							aria-hidden
-							className="transition-transform duration-150 group-open:rotate-90"
-						/>
-						{t("ui.gate.args")}
-					</summary>
-					<div className="[&_.md-code]:mb-0 [&_pre]:max-h-72 [&_pre]:overflow-y-auto [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-						<CodeBlock code={args.text} lang={args.json ? "json" : null} />
-					</div>
-				</details>
+				<ApprovalParams
+					text={args.text}
+					lang={args.json ? "json" : null}
+					label={t("ui.gate.args")}
+					params={params}
+				/>
 			)}
 		</div>
 	);
@@ -269,16 +267,18 @@ export function GateReviewBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const options = gateOptions(card, req.options);
+	const params = useParams(card.args && formatGateArgs(card.args).text);
 	const approve = options.find((o) => gateOptionKind(card, o) === "approve");
 	const deny =
 		options.find((o) => gateOptionKind(card, o) === "deny") ?? GATE_OPT_DENY;
 	return (
 		<>
 			<CardScroll>
-				<GateDetails card={card} />
+				<GateDetails card={card} params={params} />
 			</CardScroll>
 			<ApprovalFooter
-				armKey={req.id}
+				armKey={params.unread ? `${req.id}:unread` : req.id}
+				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
 				level={gateLevel(card)}
 				approve={t("ui.gate.option.approve")}
 				sure={t("ui.gate.option.sure")}

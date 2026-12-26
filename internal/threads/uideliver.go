@@ -250,3 +250,8 @@ func deniesOf(frame []byte) string {
 	_ = json.Unmarshal(frame, &f)
 	return f.ID
 }
+
+// awaitsAnswerLocked 报告请求还等着作答：还挂着，也没有一份作答正在送。调用方持有 t.mu。
+func (t *thread) awaitsAnswerLocked(id string) bool {
+	return t.live.HasUI(id) && t.answering[id] == nil
+}

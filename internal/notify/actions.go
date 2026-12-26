@@ -79,17 +79,21 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 	return choiceActions(c), c.Text, true
 }
 
-// choiceActions 把可一触作答的选项转成按钮：序号即作答时的 option；confirm 的两项带 yes / no 角色。
+// choiceActions 把可一触作答的选项转成按钮（不止批这一次的不给）：序号即作答时的 option；confirm 的两项带 yes / no 角色。
 func choiceActions(c uiprompt.Choice) []pushAction {
-	acts := make([]pushAction, len(c.Options))
+	acts := make([]pushAction, 0, len(c.Options))
 	for i, o := range c.Options {
-		acts[i] = pushAction{I: i, Label: o}
+		if c.Grants(i) {
+			continue
+		}
+		a := pushAction{I: i, Label: o}
 		if c.Confirm {
-			acts[i].Role = "yes"
+			a.Role = "yes"
 			if i == 1 {
-				acts[i].Role = "no"
+				a.Role = "no"
 			}
 		}
+		acts = append(acts, a)
 	}
 	return acts
 }
@@ -160,7 +164,7 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	if n.ResolvedAt != nil {
 		return "", errInputResolved
 	}
-	if option < 0 || option >= len(c.Options) {
+	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
 	}
 	resp, err := uiprompt.AnswerOption(frame, option)

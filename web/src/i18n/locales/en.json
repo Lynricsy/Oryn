@@ -1665,7 +1665,7 @@
 			"readAll": "Show all",
 			"hidden_one": "{{count}} more line",
 			"hidden_other": "{{count}} more lines",
-			"truncated": "Too long to show in full, so it can only be denied.",
+			"truncated": "The full content isn’t available here, so you can only deny.",
 			"session": "Allow for this session",
 			"sessionScope": "{{name}} won’t ask again in this session.",
 			"title": {
@@ -1710,7 +1710,15 @@
 				"alwaysScope": "The same kind of action on {{name}} won’t ask again in any thread."
 			},
 			"elsewhere": "It was already handled elsewhere",
-			"noteOnly": "Your reason was sent, but this was already handled elsewhere, so your denial had no effect."
+			"noteOnly": "Your reason was sent, but this was already handled elsewhere, so your denial had no effect.",
+			"unsent": {
+				"failed": "Not delivered: {{reason}}. Try again.",
+				"unsure": "Couldn’t confirm delivery: {{reason}}. Trying again checks the last result first."
+			},
+			"noteSent": {
+				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
+				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
+			}
 		},
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",

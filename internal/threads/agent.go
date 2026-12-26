@@ -1853,6 +1853,17 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	if id := deniesOf(frame); id != "" && !t.awaitsAnswerLocked(id) {
+		// 排着的时候审批已经在别处处理：说明不发
+		if p := t.pending[h.ID]; p != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, ErrUIResolved.Error())
+			}
+			s.failCmdWith(t, p, ErrUIResolved.Error(), ErrUIResolved)
+		}
+		return
+	}
 	aside := false
 	if ask, _ := asideFlags(frame); ask {
 		if p := t.pending[h.ID]; p != nil && p.send != nil && t.asideOpenLocked() {
@@ -1877,7 +1888,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// 没写忙时怎么办的会被它拒收
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
 		h.StreamingBehavior = "followUp"
-	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && !t.live.HasUI(deniesOf(frame)) && t.queuedBehind() {
+	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && deniesOf(frame) == "" && t.queuedBehind() {
 		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反。
 		// 附在审批上的说明除外：它要和拒绝一起被读到
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
@@ -2489,7 +2500,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	if id := deniesOf(frame); id != "" {
 		t.mu.Lock()
-		open := t.live.HasUI(id)
+		open := t.awaitsAnswerLocked(id)
 		t.mu.Unlock()
 		if !open {
 			return nil, ErrUIResolved

@@ -110,7 +110,13 @@ export function WaitingCard({
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[item.threadId]);
 	const botName = useBotName(item.botId, showBot);
-	const mode = useMemo(() => waitingAnswerOf(item), [item]);
+	const mode = useMemo(() => {
+		const m = waitingAnswerOf(item);
+		// 这里取不到对话里的参数：看不全的工具审批去对话里处理
+		return m.kind === "select" && parseToolApproval(m.req)?.truncated
+			? ({ kind: "link" } as const)
+			: m;
+	}, [item]);
 	const [sending, setSending] = useState(false);
 	const answer = async (response: ExtensionUiResponse) => {
 		setSending(true);

@@ -1,8 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApprovals } from "../../mock/approvals";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
+import { getThreadStore } from "../../state/stores";
 import { ARM_MS } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
@@ -168,9 +170,56 @@ describe("工具审批卡", () => {
 		expect(sent()).toEqual([["T-tool", reply("Approve Once")]]);
 	});
 
+	it("只有文件名、看不到改动内容的编辑不能批准；短字符多行的嵌套改动也要看全文", () => {
+		const { unmount } = mount({
+			...frame("审批 改文件"),
+			title: "Allow tool: edit\nFile: a.ts",
+		} as ExtensionUiRequest);
+		expect(names()).toEqual(["拒绝", "说明原因"]);
+		unmount();
+		getThreadStore("T-tool")
+			.getState()
+			.apply([
+				{
+					type: "frame",
+					frame: {
+						type: "tool_execution_start",
+						toolCallId: "t1",
+						toolName: "edit",
+						args: {
+							path: "a.ts",
+							edits: [{ op: "create", diff: "+x\n".repeat(20) }],
+						},
+					},
+				},
+			]);
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<UiRequestCard
+					threadId="T-tool"
+					req={
+						{
+							...frame("审批 改文件"),
+							title: "Allow tool: edit\nFile: a.ts",
+							toolCallId: "t1",
+						} as ExtensionUiRequest
+					}
+					queued={0}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(names()).toEqual(["拒绝", "说明原因", "看全文"]);
+		const read = screen.getByRole("button", { name: "看全文" });
+		read.focus();
+		fireEvent.click(read);
+		expect(names()).toContain("允许");
+		// 再按一次回车不会变成批准
+		expect(screen.getByRole("button", { name: "拒绝" })).toHaveFocus();
+	});
+
 	it("看不全的只能拒绝", () => {
 		mount(frame("审批 看不全"));
 		expect(names()).toEqual(["拒绝", "说明原因"]);
-		expect(screen.getByText("内容太长，这里看不全，只能拒绝。")).toBeVisible();
+		expect(screen.getByText("这里看不到完整内容，只能拒绝。")).toBeVisible();
 	});
 });

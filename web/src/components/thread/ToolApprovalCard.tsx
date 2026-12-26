@@ -12,6 +12,7 @@ import {
 	parseToolApproval,
 	sessionSubject,
 	type ToolApproval,
+	textOf,
 } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { useThread } from "../../state/stores";
@@ -23,7 +24,6 @@ import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import { Icon, type IconName } from "../ui/icons";
-import { Button } from "../ui/primitives";
 import { ApprovalFooter } from "./ApprovalFooter";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
@@ -125,9 +125,6 @@ export function approvalTitle(
 	}
 }
 
-const plain = (v: unknown): string =>
-	typeof v === "string" ? v : JSON.stringify(v, null, 1);
-
 const PRE =
 	"m-0 whitespace-pre-wrap rounded-lg bg-inset px-3 py-2.5 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]";
 
@@ -171,9 +168,7 @@ export function ToolApprovalBody({
 	);
 	const rest = useMemo(() => foldSource(a.detail), [a.detail]);
 	const longEdit = useMemo(
-		() =>
-			a.edit !== undefined &&
-			foldSource(Object.values(a.edit).map(plain).join("\n")).hidden > 0,
+		() => a.edit !== undefined && foldSource(textOf(a.edit)).hidden > 0,
 		[a.edit],
 	);
 	const hidden = whole ? 0 : (folded?.hidden ?? 0) + rest.hidden;
@@ -254,16 +249,7 @@ export function ToolApprovalBody({
 				onDeny={(said) => answer(a.deny, said)}
 				note={note}
 				blocked={a.truncated}
-				instead={
-					unread ? (
-						<Button
-							className="pointer-coarse:h-11"
-							onClick={() => setWhole(true)}
-						>
-							{t("ui.approval.readAll")}
-						</Button>
-					) : undefined
-				}
+				onReadAll={unread ? () => setWhole(true) : undefined}
 				more={a.more.map((opt) => {
 					const subject = sessionSubject(opt);
 					const name = subject && toolLabel(subject);
