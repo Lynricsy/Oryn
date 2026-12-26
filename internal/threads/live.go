@@ -50,8 +50,10 @@ func (l *Live) fromAsk(frame json.RawMessage) bool {
 	var req struct {
 		Method string `json:"method"`
 		HTML   string `json:"html"`
+		// 只有扩展自己的表单可以取消
+		Declinable bool `json:"declinable"`
 	}
-	if json.Unmarshal(frame, &req) != nil || req.Method != "form" || req.HTML == "" {
+	if json.Unmarshal(frame, &req) != nil || req.Method != "form" || req.HTML == "" || req.Declinable {
 		return false
 	}
 	for _, slot := range l.tools {

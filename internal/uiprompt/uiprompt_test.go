@@ -254,6 +254,7 @@ func TestSingleChoiceForm(t *testing.T) {
 		"散落的文字":     `<form><div>会删掉旧数据</div>` + radios + `</form>`,
 		"和选项同段的说明":  legend(`<p>继续会删除旧数据。` + radio(`value="y"`, "继续") + radio(`value="n"`, "取消") + `</p>`),
 		"选项文字不在标签里": legend(`<input type="radio" name="s" value="y" id="y"><label for="y">继续</label>` + radio(`value="n"`, "取消")),
+		"嵌套列表":      `<form><ul><li>可选：<ul><li>1</li><li>2</li></ul></li></ul>` + radios + `</form>`,
 		"还有别的题":     `<form>` + radios + `<label>备注 <input name="n"></label></form>`,
 		"没写值":       legend(radio("", "保留") + radio("", "删除")),
 		"值重复":       legend(radio(`value="x"`, "保留") + radio(`value="x"`, "删除")),

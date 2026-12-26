@@ -707,14 +707,14 @@ func formChoice(pl plan) (Choice, bool) {
 		}
 		seen := map[string]bool{}
 		for i, o := range b.Field.Options {
-			value, label := "v:"+o.Value, "l:"+spansText(o.Label)
+			if slices.Contains(b.Field.Checked, i) {
+				options[i] += RecommendedMark
+			}
+			value, label := "v:"+o.Value, "l:"+options[i]
 			if o.Value == "" || seen[value] || seen[label] {
 				return Choice{}, false
 			}
 			seen[value], seen[label] = true, true
-			if slices.Contains(b.Field.Checked, i) {
-				options[i] += RecommendedMark
-			}
 		}
 		if len(b.Field.Checked) > 1 {
 			return Choice{}, false
@@ -732,16 +732,22 @@ func wholeForm(raw string, blocks []formBlock) bool {
 		return false
 	}
 	var all strings.Builder
-	var walk func(n *html.Node) bool
-	walk = func(n *html.Node) bool {
+	var walk func(n *html.Node, listed bool) bool
+	walk = func(n *html.Node, listed bool) bool {
 		switch n.Type {
 		case html.TextNode:
 			all.WriteString(n.Data)
 		case html.ElementNode:
 			switch n.Data {
 			case "html", "head", "body", "form", "fieldset", "legend", "label", "div", "section",
-				"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "ul", "ol", "li",
+				"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "li",
 				"span", "b", "strong", "i", "em", "code":
+			case "ul", "ol":
+				// 嵌套列表会被压成一行，读不出层次
+				if listed {
+					return false
+				}
+				listed = true
 			case "input":
 				name := getAttr(n, "name")
 				if !strings.EqualFold(getAttr(n, "type"), "radio") || hasAttr(n, "disabled") || name != strings.TrimSpace(name) {
@@ -752,13 +758,13 @@ func wholeForm(raw string, blocks []formBlock) bool {
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if !walk(c) {
+			if !walk(c, listed) {
 				return false
 			}
 		}
 		return true
 	}
-	if !walk(doc) {
+	if !walk(doc, false) {
 		return false
 	}
 	var kept strings.Builder
