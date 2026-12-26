@@ -28,6 +28,7 @@ import {
 	offsetOf,
 	posAt,
 	posOf,
+	type RailLayout,
 	type RailPos,
 	type RailTurn,
 	railY,
@@ -74,6 +75,13 @@ function moved(rows: readonly VirtualItem[], from: Mark, top: number): number {
 	return row ? Math.abs(top - row.start - from.past) : 0;
 }
 
+/** 序号是 `seq` 的那一问排第几。 */
+const turnAt = (turns: readonly RailTurn[], seq: number): number =>
+	Math.max(
+		0,
+		turns.findLastIndex((x) => x.seq <= seq),
+	);
+
 export function TouchRail({
 	scrollRef,
 	virtualizer,
@@ -119,6 +127,11 @@ export function TouchRail({
 	const drag = useRef<{
 		id: number;
 		grab: number;
+		/** 按下时的提问与刻度：拖到一半目录才到、多出上百问，手指下的刻度也不变 */
+		turns: readonly RailTurn[];
+		layout: RailLayout;
+		/** 指着的那一问的序号 */
+		seq: number;
 		pos: RailPos;
 		end: boolean;
 	} | null>(null);
@@ -277,23 +290,15 @@ export function TouchRail({
 		};
 	}, [scrollRef, virtualizer, restSwipe]);
 
-	// 拖着时目录到了、更早的一页并进来了：下标全变，按序号重新认出指着的那一问
-	const pointed = useRef(0);
+	// 拖着时目录到了、更早的一页并进来了：下标全变，重新认出指着的那一问
 	useLayoutEffect(() => {
 		const now = drag.current;
 		if (!now) return;
-		const turn = Math.max(
-			0,
-			turns.findLastIndex((x) => x.seq <= pointed.current),
-		);
+		const turn = turnAt(turns, now.seq);
 		if (turn === now.pos.turn) return;
 		now.pos = { ...now.pos, turn };
 		setHeld(turn);
 	}, [turns]);
-	const point = (turn: number) => {
-		pointed.current = turns[turn]?.seq ?? 0;
-		setHeld(turn);
-	};
 
 	const onDown = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
@@ -301,16 +306,20 @@ export function TouchRail({
 		e.preventDefault();
 		e.currentTarget.setPointerCapture(e.pointerId);
 		const box = e.currentTarget.getBoundingClientRect();
+		const pos = posOf(g.starts, g.end, g.el.scrollTop + insetTop + 4);
 		drag.current = {
 			id: e.pointerId,
 			grab: e.clientY - box.top,
-			pos: posOf(g.starts, g.end, g.el.scrollTop + insetTop + 4),
+			turns,
+			layout,
+			seq: turns[pos.turn]?.seq ?? 0,
+			pos,
 			end: false,
 		};
 		// 惯性还没停时 iOS 会盖掉这里写的位置：先让它停下
 		g.el.style.overflowY = "hidden";
 		setHere(null);
-		point(drag.current.pos.turn);
+		setHeld(pos.turn);
 	};
 	const onMove = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
@@ -319,9 +328,11 @@ export function TouchRail({
 		const y = e.clientY - g.el.getBoundingClientRect().top - now.grab - g.from;
 		const part = Math.min(1, Math.max(0, y / g.reach));
 		e.currentTarget.style.transform = `translateY(${g.from + part * g.reach}px)`;
-		now.pos = posAt(layout, part * layout.height);
+		const at = posAt(now.layout, part * now.layout.height);
+		now.seq = now.turns[at.turn]?.seq ?? 0;
+		now.pos = { turn: turnAt(turns, now.seq), part: at.part };
 		now.end = part >= 1;
-		point(now.pos.turn);
+		setHeld(now.pos.turn);
 		if ((turns[now.pos.turn]?.row ?? -1) >= 0)
 			onDrag(offsetOf(g.starts, g.end, now.pos) - insetTop);
 	};

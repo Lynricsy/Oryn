@@ -1950,6 +1950,11 @@ describe("行测高不逐行强制布局", () => {
 		const n = number();
 		// 加载着的是后 50 问
 		expect(n).toBeGreaterThan(51);
+		// 手指再动一点，仍在这一问附近，不按新的长度重算
+		at("pointerMove", 201);
+		expect(Math.abs(number() - n)).toBeLessThanOrEqual(1);
+		at("pointerMove", 200);
+		expect(number()).toBe(n);
 		at("pointerUp", 200);
 		await settle();
 		await settle();
