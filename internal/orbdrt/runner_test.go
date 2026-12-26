@@ -124,6 +124,9 @@ func TestRunnerStartupTouchesNothingOrbSpecific(t *testing.T) {
 
 	assert.Equal(t, testRunnerOrb, f.rt.cfg.OrbID, "orb id comes from whoami")
 	assert.Equal(t, fakeompBin, f.rt.cfg.AgentBin)
+	egressHost, _, err := net.SplitHostPort(f.rt.EgressAddr())
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1", egressHost)
 	conn, err := net.Dial("tcp", f.rt.EgressAddr())
 	require.NoError(t, err, "the runner listens on the egress address from startup")
 	_ = conn.Close()
