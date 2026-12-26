@@ -289,6 +289,9 @@ func (s *Service) SyncProjects(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.dropBatches(ctx, c); err != nil {
+		return err
+	}
 	if err := s.countBatches(ctx, c); err != nil {
 		return err
 	}
@@ -471,27 +474,10 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 			if !slices.ContainsFunc(f.docs, func(d string) bool { return gone[d] }) {
 				continue
 			}
-			path := c.root() + "/operations/" + url.PathEscape(o.ID)
-			err = errQueued
 			if allIn(f.docs, gone) {
-				switch {
-				case status == "pending" && waiting(o, s.cfg.Now()):
-					if err = c.call(ctx, http.MethodDelete, path, nil, nil); err == nil {
-						err = c.call(ctx, http.MethodDelete, path+"/delete", nil, nil)
-					}
-				case status == "failed" || status == "cancelled":
-					err = c.call(ctx, http.MethodDelete, path+"/delete", nil, nil)
-				}
-				if err == nil && f.batch {
-					// 之前先删的那几份在等这个任务：现在可以了结了
-					for _, d := range f.docs {
-						if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: s.cfg.Now().Unix(), DocumentID: d}); err != nil {
-							return nil, err
-						}
-					}
-				}
+				err = s.dropWrite(ctx, c, o, status, f)
 			} else {
-				err = errBatchHeld // 同一批里还有要留的 document，不能删；这个任务不会再执行
+				err = errBatchHeld // 同一批里还有别的 document：等 dropBatches 清掉整个任务
 			}
 			if err != nil {
 				for _, d := range f.docs {
@@ -501,6 +487,32 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 		}
 	}
 	return queued, nil
+}
+
+// dropWrite 清掉一个停着的写入任务；它还可能在跑时返回 errQueued。
+func (s *Service) dropWrite(ctx context.Context, c adminClient, o hsOp, status string, f opFacts) error {
+	path := c.root() + "/operations/" + url.PathEscape(o.ID)
+	switch {
+	case status == "pending" && waiting(o, s.cfg.Now()):
+		if err := c.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
+			return err
+		}
+	case status != "failed" && status != "cancelled":
+		return errQueued
+	}
+	if err := c.call(ctx, http.MethodDelete, path+"/delete", nil, nil); err != nil {
+		return err
+	}
+	if !f.batch {
+		return nil
+	}
+	// 之前先删的那几份在等这个任务：现在可以了结了
+	for _, d := range f.docs {
+		if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: s.cfg.Now().Unix(), DocumentID: d}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // waiting 报告排队的任务是否还没到重试时间；留 30 秒余量。

@@ -26,6 +26,7 @@ type opsFake struct {
 	pending int
 	broken  bool // 任务列表读不到
 	noPatch bool // 设置改不了
+	noDrop  bool // 任务删不掉
 	log     []string
 	// onDelete 在删 document 时调用。
 	onDelete func()
@@ -64,6 +65,10 @@ func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if r.Method == http.MethodDelete {
+				if f.noDrop {
+					http.Error(w, "{}", http.StatusInternalServerError)
+					return
+				}
 				f.log = append(f.log, "drop "+id)
 				if strings.HasSuffix(rel, "/delete") {
 					f.ops = append(f.ops[:i:i], f.ops[i+1:]...)
@@ -356,10 +361,10 @@ func TestDeleteDropsQueuedWrites(t *testing.T) {
 	log := f.take()
 	assert.Subset(t, log, []string{"drop wait", "drop dead", "DELETE /documents/a"})
 	assert.NotContains(t, log, "drop mixed", "同一批里还有要留的")
-	assert.Equal(t, []string{"a"}, tombs(), "它还在扣住的旧任务里：如实留在列表，之后重新提交时要跳过")
+	assert.Equal(t, []string{"a"}, tombs(), "它还在扣住的旧任务里：如实留在列表")
 	rows, err := e.st.Q.ListMemoryTombstones(ctx, memory.BankID)
 	require.NoError(t, err)
-	assert.Contains(t, *rows[0].LastError, "扣住的旧任务")
+	assert.Contains(t, *rows[0].LastError, "旧版本留下的任务")
 	require.NoError(t, e.svc.DeleteDocument(ctx, "keep"))
 	assert.Contains(t, f.take(), "drop mixed", "全都要删时整个删掉")
 	_, err = e.svc.RetryTombstones(ctx)
@@ -391,6 +396,57 @@ func TestDeleteDropsQueuedWrites(t *testing.T) {
 	assert.Equal(t, 1, n)
 	assert.Contains(t, f.take(), "drop run")
 	assert.Empty(t, tombs())
+}
+
+// 旧的多条任务自动清掉：停着的和已放弃的删，还可能在跑的等它停下，别的任务不动；清不掉不影响别的，下一轮再试。
+// 等着它们的删除随后做完，页面不再显示。
+func TestSyncDropsOldBatches(t *testing.T) {
+	ctx := context.Background()
+	e, f := newProjectEnv(t)
+	_, err := e.svc.PutProject(ctx, "prj_off", true)
+	require.NoError(t, err)
+	p := "prj_on"
+	require.NoError(t, e.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: "a", ProjectID: &p, Now: 1}))
+	left := func() (out []string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, o := range f.ops {
+			out = append(out, o["id"].(string))
+		}
+		return out
+	}
+	due := retainOp("due", "prj_on", "pending", "c", "d")
+	due["next_retry_at"] = nil
+	f.set(retainOp("held", "prj_on", "pending", "a", "keep"), retainOp("dead", "prj_on", "failed", "e", "f"),
+		retainOp("stopped", "prj_on", "cancelled", "g", "h"), due, retainOp("run", "prj_on", "processing", "i", "j"),
+		retainOp("one", "prj_on", "pending", "k"), retainOp("one-failed", "prj_on", "failed", "l"))
+	require.NoError(t, e.svc.DeleteDocument(ctx, "a"))
+	_, err = e.svc.RetryTombstones(ctx)
+	require.NoError(t, err)
+	tombs, err := e.st.Q.ListMemoryTombstones(ctx, memory.BankID)
+	require.NoError(t, err)
+	require.Len(t, tombs, 1, "还在旧任务里，删除被推迟")
+
+	all := left()
+	f.noDrop = true
+	f.auto = false
+	require.NoError(t, e.svc.SyncProjects(ctx), "清不掉不算失败")
+	assert.True(t, f.auto, "后面的照常做")
+	assert.Equal(t, all, left())
+	f.noDrop = false
+
+	e.svc = memory.New(e.cfg) // 重启之后接着清
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.Equal(t, []string{"due", "run", "one", "one-failed"}, left())
+	n, err := e.svc.RetryTombstones(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "推迟着的删除接着做完")
+
+	f.ops[0]["next_retry_at"], f.ops[1]["status"] = "2100-01-01T00:00:00+00:00", "pending"
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.Equal(t, []string{"one", "one-failed"}, left(), "停下之后再清")
+	assert.Equal(t, http.StatusOK, e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{
+		map[string]any{"role": "user", "content": extractHead + "对不上任何任务的内容"}}}).Code, "没有旧任务之后不再比对原文")
 }
 
 // 删掉没有 document 的项目、还没开始清理就重启：后台接着删它的心智模型，清完之前刷新不外发，清完恢复自动整理。
