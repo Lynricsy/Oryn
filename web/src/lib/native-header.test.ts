@@ -884,11 +884,31 @@ describe("控制器", () => {
 		expect(s.header.engaged()).toBe(false);
 		expect(warn).toHaveBeenCalled();
 		s.header.setPart("title", { ...s.p.title, text: "别的" });
-		s.sink.flip(false);
-		s.sink.flip(true);
 		await flush();
 		expect(s.api.set).toHaveBeenCalledTimes(1);
 		expect(s.api.show).not.toHaveBeenCalled();
+	});
+
+	it("折叠屏展开时在途的 spec 被拒：合上、根滚动跟随重新接管后再试一次，原生页头回来", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const s = setup();
+		const { promise, reject } = Promise.withResolvers<void>();
+		s.api.set.mockReturnValueOnce(promise);
+		s.register();
+		await flush();
+		s.sink.flip(false);
+		reject("unsupported");
+		await flush();
+		expect(s.header.engaged()).toBe(false);
+		s.sink.flip(true);
+		await flush();
+		expect(s.api.set.mock.calls.map(([spec]) => spec?.key ?? null)).toEqual([
+			KEY,
+			null,
+			KEY,
+		]);
+		expect(s.header.engaged()).toBe(true);
+		expect(s.shows()).toEqual([FADE_IN]);
 	});
 
 	it("在途期间合并：至多一条 show 在途，其间的多次只发最新值", async () => {
