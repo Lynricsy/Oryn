@@ -155,10 +155,11 @@ describe("summarizeTurn", () => {
 		]);
 	});
 
-	it("有一处改动没写意图（旧记录）：退回文件名", () => {
+	it("改动没写意图（旧记录）：只写有意图的，都没有就不写，文件名留给改动卡", () => {
 		expect(sum([edit("a.ts", "改退避"), edit("b.ts")], true).leads).toEqual([
-			{ kind: "edited", files: ["a.ts", "b.ts"], total: 2 },
+			{ kind: "deeds", texts: ["改退避"], total: 1, more: 0 },
 		]);
+		expect(sum([read("a.ts"), edit("a.ts")], true).leads).toEqual([]);
 	});
 
 	it("没写成的编辑不算改过，意图也不写进摘要", () => {

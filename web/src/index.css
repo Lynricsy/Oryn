@@ -618,6 +618,14 @@ main.pt-safe[data-safe-bleed] {
 	:root[data-theme="dark"] .glass-static {
 		background: color-mix(in oklab, var(--raised) 58%, var(--panel));
 	}
+	/* 回答末尾的本轮改动卡：浅色下比纸面沉一档；深色下沉下去会成黑坑，改成浮起一档加细边 */
+	.change-card {
+		background: var(--inset);
+	}
+	:root[data-theme="dark"] .change-card {
+		background: var(--raised);
+		box-shadow: inset 0 0 0 1px var(--glass-line);
+	}
 	/*
 	 * 输入托盘玻璃（线程页输入坞与首页输入卡共用）：底色薄、模糊中等，底下的表格线与文字块读得出轮廓；
 	 * brightness/contrast 把透上来的转录压平一档，托盘里的字和控件保持 4.5:1 以上。

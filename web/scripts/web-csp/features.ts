@@ -349,19 +349,15 @@ export const featureScenarios: Scenario[] = [
 			await d.page.getByText(name).first().waitFor();
 			await putFile(d, `${dir}/${name}`, "probe-after\n");
 			await d.page.getByText("写好了").first().waitFor();
-			await d
-				.button(/1 次改动/)
-				.first()
-				.click();
+			await d.button("看改动").click();
 			// 完整对比的快照由 Core 的扩展拍，fakeomp 没有：这里只到「不可用」的说明
 			await d.page.getByText(/^完整对比不可用/).waitFor();
 			await d.goto(`/t/${id}`);
 			await openTab(d, "改动");
-			// 折叠行也写文件名，手机上它在面板背后：要点的是面板里的那一个
 			await d.page
+				.getByRole("complementary", { name: "右侧面板" })
 				.getByText(name)
-				.and(d.page.locator(":not([data-fold-lead])"))
-				.last()
+				.first()
 				.click();
 			await d.page.getByText("+probe-after").first().waitFor();
 		},

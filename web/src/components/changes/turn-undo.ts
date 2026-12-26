@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, type Entry, type Orb } from "../../api/client";
 import { runFileAbsPath } from "../../lib/run-changes";
 import { insertIntoComposer } from "../../state/composer-drafts";
-import { useIndex, useThread } from "../../state/stores";
+import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import type { RunReviewSel } from "../../state/ui";
 import { sessionCwdBefore } from "../embeds/atoms";
@@ -97,6 +97,29 @@ export function useTurnList(
 
 export function refreshTurns(client: QueryClient, orbId: string): void {
 	void client.invalidateQueries({ queryKey: turnsKey(orbId) });
+}
+
+/**
+ * agent 停下后，它刚做完的那一轮重新取快照：同一轮里又动起来过的话，先前取到的已经过时。
+ * 收拍比回合结束晚一点，这时问到「没拍完」会自己接着问。
+ */
+export function useRefreshSnapshots(threadId: string): void {
+	const client = useQueryClient();
+	const orbId = useOrbOf(threadId)?.id;
+	const running = useThread(threadId, (s) => s.running);
+	const was = useRef(running);
+	useEffect(() => {
+		const ended = was.current && !running;
+		was.current = running;
+		if (!ended || !orbId) return;
+		const { entries, leafEntryId } = getThreadStore(threadId).getState();
+		const turn = turnReviewOf(entries, leafEntryId, () => true)?.turn;
+		if (turn)
+			void client.invalidateQueries({
+				queryKey: ["git-snapshot", orbId, threadId, turn],
+			});
+		refreshTurns(client, orbId);
+	}, [client, orbId, running, threadId]);
 }
 
 /** 撤回、恢复成功后先把结果写进已有的列表，不等重新读取：大仓库逐轮数文件要一会儿。 */

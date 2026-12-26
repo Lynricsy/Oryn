@@ -431,6 +431,8 @@ export interface RunReviewSel {
 	turn?: string;
 	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
 	compare?: boolean;
+	/** 完整对比打开时先看的文件（`mount` 缺省 = 主仓库）；不给时由回看自己挑。 */
+	file?: { mount?: string; path: string };
 	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
 	undo?: string[];
 	/** 按轮查看：各轮的列表，不是某一轮。 */

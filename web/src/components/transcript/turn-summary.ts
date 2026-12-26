@@ -151,12 +151,11 @@ function named(paths: readonly string[]) {
 	return { files: fileNames(paths).slice(0, NAMED), total: paths.length };
 }
 
-/** 各处改动的意图。有一处改动没写意图就不用这种写法：缺了的那处看不出来，不如写文件名。 */
+/** 各处改动的意图；没写意图的略过，文件都在改动卡里。 */
 function deeds(facts: readonly ToolFacts[]): TurnLead | undefined {
 	const volume = new Map<string, number>();
 	for (const f of facts) {
-		if (f.changed.length === 0) continue;
-		if (!f.intent) return undefined;
+		if (f.changed.length === 0 || !f.intent) continue;
 		const lines = (f.counts.added ?? 0) + (f.counts.removed ?? 0);
 		volume.set(f.intent, (volume.get(f.intent) ?? 0) + lines);
 	}
@@ -207,8 +206,10 @@ export function summarizeTurn(
 	const only = facts.length === 1 ? facts[0]?.intent : undefined;
 	const did = filesListed ? deeds(facts) : undefined;
 	if (did) leads.push(did);
-	else if (files.length > 0) leads.push({ kind: "edited", ...named(files) });
-	else if (leads.length === 0) {
+	// 改动没写意图（旧记录）时也不写文件名，免得和改动卡重复
+	else if (files.length > 0) {
+		if (!filesListed) leads.push({ kind: "edited", ...named(files) });
+	} else if (leads.length === 0) {
 		if (only) leads.push({ kind: "only", text: only });
 		else {
 			if (read.size > 0) leads.push({ kind: "read", ...named([...read]) });

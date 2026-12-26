@@ -56,7 +56,7 @@ export interface TurnFoldSlotProps {
 export type TurnFoldSlot = ((props: TurnFoldSlotProps) => ReactNode) & {
 	/** 为真时文件数读数交给插槽显示，折叠行自己不写。 */
 	ownsFileCount?: boolean;
-	/** 为真时回答末尾有改动卡列出文件（只算已结束的回合）：折叠行只讲做了什么，不写文件名。 */
+	/** 为真时回答末尾有改动卡列出文件（已结束、或已有一段说完的答复的回合）：折叠行只讲做了什么，不写文件名。 */
 	listsFiles?: boolean;
 };
 
@@ -268,9 +268,9 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 		() =>
 			summarizeTurn(facts, {
 				files: [...new Set(summary.files.map((f) => displayPath(f, cwd)))],
-				filesListed: !fold.live && slot?.listsFiles === true,
+				filesListed: (!fold.live || fold.settled) && slot?.listsFiles === true,
 			}),
-		[facts, summary.files, cwd, fold.live, slot],
+		[facts, summary.files, cwd, fold.live, fold.settled, slot],
 	);
 	const lead = said.leads
 		.map((l) => leadText(t, l, fold.live, slot?.ownsFileCount === true))

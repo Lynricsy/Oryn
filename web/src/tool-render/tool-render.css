@@ -3579,6 +3579,21 @@ button.tv-term-row:hover {
 	margin-left: 0;
 }
 
+/* 改动卡窄处不画行号，把宽度留给代码 */
+@container (max-width: 28rem) {
+	.change-card .tv-cl-no {
+		display: none;
+	}
+
+	.change-card .tv-cl-row {
+		padding-left: 12px;
+	}
+
+	.change-card .tv-cl-sign {
+		margin-left: 0;
+	}
+}
+
 .tv-cl-code {
 	flex: 1 0 auto;
 }

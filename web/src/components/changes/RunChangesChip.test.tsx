@@ -255,23 +255,26 @@ describe("本轮改动芯片", () => {
 			] as unknown as Entry[],
 		});
 		try {
-			mount([
-				turn(0, [
-					editA("e1", "+1|x"),
-					{
-						id: "e2",
-						name: "edit",
-						args: { path: "web/b.ts" },
-						details: {
-							path: "/home/user/workspace/repo/a.ts",
-							move: "/home/user/workspace/repo/a.ts",
-							sourcePath: "/home/user/workspace/repo/web/b.ts",
-							op: "update",
-							diff: "",
+			mount(
+				[
+					turn(0, [
+						editA("e1", "+1|x"),
+						{
+							id: "e2",
+							name: "edit",
+							args: { path: "web/b.ts" },
+							details: {
+								path: "/home/user/workspace/repo/a.ts",
+								move: "/home/user/workspace/repo/a.ts",
+								sourcePath: "/home/user/workspace/repo/web/b.ts",
+								op: "update",
+								diff: "",
+							},
 						},
-					},
-				]),
-			]);
+					]),
+				],
+				runChangesDialogSlot,
+			);
 			// 折叠行与芯片同一口径：只写一个 a.ts
 			expect(
 				foldButtons()[0]?.querySelector("[data-fold-lead]")?.textContent,
@@ -300,29 +303,32 @@ describe("本轮改动芯片", () => {
 		expect(foldButtons()[0]?.textContent).not.toContain("个文件");
 	});
 
-	it("K≥2：芯片写「K 个文件 · M 次改动」，折叠行只写文件名，不再重复数量", () => {
-		mount([
-			turn(0, [
-				editA("e1", "+1|x"),
-				{
-					id: "e2",
-					name: "edit",
-					args: { input: "[a.ts]\nPUT 1.=1:\n+y\n[b.ts]\nPUT 1.=1:\n+z" },
-					details: {
-						perFileResults: [
-							{ path: "a.ts", diff: "+2|y" },
-							{ path: "b.ts", diff: "+1|z" },
-						],
+	it("没有改动卡的对话，K≥2：芯片写「K 个文件 · M 次改动」，折叠行只写文件名，不再重复数量", () => {
+		mount(
+			[
+				turn(0, [
+					editA("e1", "+1|x"),
+					{
+						id: "e2",
+						name: "edit",
+						args: { input: "[a.ts]\nPUT 1.=1:\n+y\n[b.ts]\nPUT 1.=1:\n+z" },
+						details: {
+							perFileResults: [
+								{ path: "a.ts", diff: "+2|y" },
+								{ path: "b.ts", diff: "+1|z" },
+							],
+						},
 					},
-				},
-				{
-					id: "w1",
-					name: "write",
-					args: { path: "new.md", content: "x" },
-					details: {},
-				},
-			]),
-		]);
+					{
+						id: "w1",
+						name: "write",
+						args: { path: "new.md", content: "x" },
+						details: {},
+					},
+				]),
+			],
+			runChangesDialogSlot,
+		);
 		expect(chips().map((c) => c.textContent)).toEqual(["3 个文件 · 4 次改动"]);
 		const line = foldButtons()[0]?.closest("[data-turn-fold]");
 		expect(line?.textContent?.match(/个文件/g)).toHaveLength(1);

@@ -127,6 +127,8 @@ export interface TurnFold {
 	key: string;
 	/** 回合还在进行（线程工作中的最后一个回合）。 */
 	live: boolean;
+	/** 已经有一段说完的答复：回合又动起来时改动卡仍留在它下面。 */
+	settled: boolean;
 	/** 整个回合的工具调用（含不随折叠收起的）。 */
 	calls: FoldCall[];
 	/** 收起时整行不画的行。 */
@@ -405,6 +407,7 @@ export function foldTurns(
 			end: last,
 			key: rowKey(rows[start] as BubbleRow),
 			live,
+			settled: settled >= 0,
 			calls,
 			hidden,
 			trimmed,
