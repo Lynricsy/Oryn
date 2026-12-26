@@ -58,7 +58,10 @@ export interface Part {
 	idle?: "sway" | "twitch" | "bob" | "spin";
 	/** 只在这些动作里出现。 */
 	only?: readonly CharacterAction[];
-	/** 颜色写 `$名字`，渐变写 `url(#名字)`。 */
+	/**
+	 * 画的是什么。颜色写 `$名字`，渐变写 `url(#名字)`。只有 `markup.ts` 拼画面时读它：动作、层次、显隐都只看上面
+	 * 那些字段，以后加别种内容（比如图片图层）时不用动它们。
+	 */
 	svg: string;
 }
 

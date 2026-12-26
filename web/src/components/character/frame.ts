@@ -23,6 +23,8 @@ function bodyFrame(out: Frame, rig: Rig, p: Pose): void {
 	const lean = `rotate(${num(p.lean)} ${CX} ${CY})`;
 	const squash = `translate(${CX} ${CY}) scale(${num(2 - p.sq)} ${num(p.sq)}) translate(${-CX} ${-CY})`;
 	out.root = { transform: `translate(0 ${num(p.jump)})` };
+	// 固定在台面上的部件画在同一个根里，跳起来时要抵消掉
+	out.stage = { transform: `translate(0 ${num(-p.jump)})` };
 	out.seat = { transform: `${lean} ${squash}` };
 	out.body = { transform: `${lean} ${squash} translate(0 ${num(p.by)})` };
 	const [nx, ny] = rig.neck;
@@ -274,10 +276,12 @@ export function stageFrame(rig: Rig, p: Pose): Frame {
 	return out;
 }
 
-/** 小头像：头不动，只画表情。 */
+/** 小头像：头不动，只画表情；只在某些状态出现的部件照样按状态显隐。 */
 export function headFrame(rig: Rig, p: Pose): Frame {
 	const out: Frame = {};
 	eyesFrame(out, rig, p);
 	mouthFrame(out, rig, p);
+	for (const { id, only: when } of rig.pack.parts)
+		if (when) out[`p:${id}`] = only(when.includes(p.action));
 	return out;
 }

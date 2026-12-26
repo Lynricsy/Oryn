@@ -576,6 +576,9 @@ export function poseAt(
 export const stillPose = (rig: Rig, action: CharacterAction): Pose =>
 	poseAt(rig, action, HOLD[action] ?? 0, null);
 
+/** 只往前走的进度：翻页、纸飞机、彩纸。中途换动作时接着走完，不倒回去。 */
+const ONE_WAY = ["page", "fly", "conf"] as const;
+
 /** 从 `a` 过渡到 `b`；角色自己的部件也一起过渡。 */
 export function blend(a: Pose, b: Pose, k: number): Pose {
 	const e = ease(k);
@@ -585,6 +588,8 @@ export function blend(a: Pose, b: Pose, k: number): Pose {
 		if (key === "was" || key === "k") continue;
 		out[key] = mix(a[key], b[key], e);
 	}
+	for (const key of ONE_WAY)
+		out[key] = b[key] > 0 || a[key] === 0 ? b[key] : mix(a[key], 1, e);
 	const own: Record<string, OwnMove> = {};
 	for (const id of new Set([...Object.keys(a.own), ...Object.keys(b.own)])) {
 		const u = a.own[id] ?? STILL;

@@ -220,6 +220,6 @@ export function headMarkup(rig: Rig, id: string) {
 	const layer = layerOf(rig, hide, use);
 	return {
 		defs: gradients(id, all, use),
-		art: `${layer("back")}${layer("behind")}${use(avatar?.bust ?? "")}${layer("head")}${face(rig, use)}${layer("front")}`,
+		art: `${layer("back")}${layer("behind")}${use(avatar?.bust ?? "")}${layer("body")}${layer("head")}${face(rig, use)}${layer("front")}${layer("prop")}${layer("hold")}`,
 	};
 }

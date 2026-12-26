@@ -62,7 +62,7 @@ function build(pack: CharacterPack, size: number, mood: CharacterState) {
 		small ? { ...pack, parts: small.parts, face: small.face } : pack,
 	);
 	const [x, y, side] = small?.box ?? pack.avatar?.box ?? [76, -6, 188];
-	const pose = { ...stillPose(rig, "idle"), ...MOODS[mood] };
+	const pose = { ...stillPose(rig, "idle"), ...MOODS[mood], action: mood };
 	const { defs, art } = headMarkup(rig, ID);
 	const drawn = freeze(art, headFrame(rig, pose));
 	const line = size <= EDGE_MAX ? edge(drawn, (EDGE_WIDTH * side) / size) : "";
@@ -81,7 +81,7 @@ export function avatarSvg(
 		built = new Map();
 		cache.set(pack, built);
 	}
-	const key = `${size}:${MOODS[mood] ? mood : "idle"}`;
+	const key = `${size}:${mood}`;
 	let svg = built.get(key);
 	if (svg === undefined) {
 		svg = build(pack, size, mood);

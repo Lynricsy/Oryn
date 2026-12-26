@@ -19,7 +19,7 @@ const CALM_MS = 64;
 const BUSY_MS = 32;
 const BLEND_MS = 340;
 const POKE_BLEND_MS = 130;
-/** 闲着的小动作：第一次等多久、之后隔多久；几个角色之间至少错开多久。 */
+/** 闲着的小动作：刚闲下来等多久、之后隔多久；几个角色之间至少错开多久。 */
 const FIRST_REST_MS = [9_000, 18_000] as const;
 const NEXT_REST_MS = [22_000, 48_000] as const;
 const TURN_MS = 9_000;
@@ -127,6 +127,8 @@ export class CharacterPlayer {
 		else if (action === this.base && !ONCE[this.action]) return;
 		else this.base = action;
 		this.restSince = performance.now();
+		// 刚忙完先安静待着，不马上伸懒腰
+		this.nextRest = this.restSince + between(FIRST_REST_MS);
 		this.go(action);
 	}
 

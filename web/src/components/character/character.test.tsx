@@ -123,6 +123,7 @@ const visible = (paint: string) => {
 };
 const LAPTOP = "var(--p-metal)";
 const PAPER = "#f2b35d";
+const CUP = "var(--p-cup)";
 
 describe("角色画面", () => {
 	it("每个自带角色的每个动作在任何时刻都画得出来", () => {
@@ -188,6 +189,18 @@ describe("角色画面", () => {
 		expect(stageMarkup(rigOf(pack({ parts })), "x")).toContain("p:a");
 	});
 
+	it("角色跳起来时，固定在台面的部件不跟着跳", () => {
+		const rig = rigOf(pack());
+		const at = Array.from({ length: 12 }, (_, i) =>
+			stageFrame(rig, poseAt(rig, "done", 700 + i * 60, null)),
+		);
+		const lift = (f: (typeof at)[number], key: string) =>
+			Number(f[key]?.transform?.match(/translate\(0 ([-\d.]+)\)/)?.[1]);
+		expect(Math.min(...at.map((f) => lift(f, "root")))).toBeLessThan(-5);
+		for (const f of at)
+			expect(lift(f, "root") + lift(f, "stage")).toBeCloseTo(0);
+	});
+
 	it("没有自己动法的细分动作沿用「在做」的动法", () => {
 		const rig = rigOf(
 			pack({ moves: { run: { ms: 1000, tail: { r: [0, 30, 0] } } } }),
@@ -218,6 +231,24 @@ describe("小头像", () => {
 		expect(avatarSvg(p, 40, "idle", "a")).not.toContain("7.25");
 	});
 
+	it("只在出错时有的部件，平时的小头像里不出现", () => {
+		const sweat = {
+			id: "sweat",
+			on: "head",
+			layer: "hold",
+			only: ["err"],
+			svg: '<circle r="3.75"/>',
+		} as const;
+		const p = pack({ parts: [sweat] });
+		const hidden = (mood: "idle" | "err") => {
+			const drop = dom(avatarSvg(p, 28, mood, "a")).querySelector('[r="3.75"]');
+			expect(drop).not.toBeNull();
+			return drop?.closest('[visibility="hidden"]') != null;
+		};
+		expect(hidden("idle")).toBe(true);
+		expect(hidden("err")).toBe(false);
+	});
+
 	it("两处同一个角色，渐变名不相同", () => {
 		render(
 			<>
@@ -241,9 +272,26 @@ describe("播放", () => {
 		rerender(<CharacterStage character="fox" state="done" />);
 		run(900);
 		expect(visible(PAPER)).toBe(true);
-		run(2600);
-		expect(visible(PAPER)).toBe(false);
+		run(1500);
+		// 庆祝收尾到回空闲这一段，彩纸散完就不再出现
+		for (let i = 0; i < 70; i++) {
+			expect(visible(PAPER)).toBe(false);
+			run(16);
+		}
 		expect(visible(LAPTOP)).toBe(false);
+	});
+
+	it("忙了很久刚闲下来，先安静一阵再喝茶", () => {
+		vi.spyOn(Math, "random").mockReturnValue(0.5);
+		const { rerender } = render(<CharacterStage character="fox" state="run" />);
+		run(60_000);
+		rerender(<CharacterStage character="fox" />);
+		let first = 0;
+		for (let t = 0; t < 20_000 && !first; t += 100) {
+			run(100);
+			if (visible(CUP)) first = t;
+		}
+		expect(first).toBeGreaterThan(9000);
 	});
 
 	it("打开时已经做完的不庆祝", () => {
@@ -286,6 +334,16 @@ describe("播放", () => {
 		expect(stage()?.innerHTML).toBe(idle);
 		rerender(<CharacterStage character="fox" state="run" />);
 		expect(visible(LAPTOP)).toBe(true);
+	});
+
+	it("换成没有的角色时，替代内容不会被清掉", () => {
+		const { rerender, getByText } = render(
+			<CharacterStage character="fox" fallback={<div>首字</div>} />,
+		);
+		run(200);
+		rerender(<CharacterStage character="gone" fallback={<div>首字</div>} />);
+		expect(getByText("首字")).toBeTruthy();
+		expect(run(1000)).toBe(0);
 	});
 
 	it("换状态不重建画面", () => {
