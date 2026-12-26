@@ -4,9 +4,9 @@
 SELECT * FROM thread_reviews WHERE thread_id = @thread_id;
 
 -- name: SaveThreadReview :exec
-INSERT INTO thread_reviews (thread_id, enabled, role, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at)
-VALUES (@thread_id, @enabled, @role, @model, @thinking_level, @focus, @state, @reason, @detail, @cycle, @backs, @allowed, @items, @mark, @works, @changed_at)
-ON CONFLICT (thread_id) DO UPDATE SET enabled = excluded.enabled, role = excluded.role, model = excluded.model,
+INSERT INTO thread_reviews (thread_id, enabled, role, role_alias, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at)
+VALUES (@thread_id, @enabled, @role, @role_alias, @model, @thinking_level, @focus, @state, @reason, @detail, @cycle, @backs, @allowed, @items, @mark, @works, @changed_at)
+ON CONFLICT (thread_id) DO UPDATE SET enabled = excluded.enabled, role = excluded.role, role_alias = excluded.role_alias, model = excluded.model,
     thinking_level = excluded.thinking_level, focus = excluded.focus, state = excluded.state, reason = excluded.reason, detail = excluded.detail,
     cycle = excluded.cycle, backs = excluded.backs, allowed = excluded.allowed, items = excluded.items, mark = excluded.mark,
     works = excluded.works, changed_at = excluded.changed_at;

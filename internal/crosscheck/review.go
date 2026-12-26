@@ -81,6 +81,8 @@ type stretch struct {
 	At    int64  `json:"at"`
 	End   int64  `json:"end,omitempty"`
 	Model string `json:"model,omitempty"`
+	Role  string `json:"role,omitempty"`
+	Alias string `json:"alias,omitempty"`
 	How   string `json:"how,omitempty"`
 }
 
@@ -94,7 +96,7 @@ func (s *Service) Holding(threadID string) bool {
 // ReviewTx 在建线程的事务里给新线程打开「做完换人查」。
 func (s *Service) ReviewTx(ctx context.Context, q *db.Queries, threadID string, in apigen.ThreadReviewSettings) error {
 	r := db.ThreadReview{ThreadID: threadID, State: ReviewIdle, Works: "[]", Allowed: maxBacks}
-	if err := configure(&r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
+	if err := s.configure(&r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
 		return err
 	}
 	if r.Enabled = in.Enabled; r.Enabled {
@@ -104,15 +106,15 @@ func (s *Service) ReviewTx(ctx context.Context, q *db.Queries, threadID string, 
 }
 
 // configure 改由谁查、重点查什么；省略的沿用原来的。
-func configure(r *db.ThreadReview, role *string, model *apigen.ModelRef, level, focus *string) error {
+func (s *Service) configure(r *db.ThreadReview, role *string, model *apigen.ModelRef, level, focus *string) error {
 	name := strings.TrimSpace(deref(role))
 	switch {
 	case name != "" && model != nil:
 		return errf("invalid", "pass role or model, not both")
 	case name != "":
-		r.Role, r.Model, r.ThinkingLevel = name, "", ""
+		r.Role, r.RoleAlias, r.Model, r.ThinkingLevel = name, s.aliasOf(name), "", ""
 	case model != nil:
-		r.Role, r.Model, r.ThinkingLevel = "", model.Provider+"/"+model.ID, ""
+		r.Role, r.RoleAlias, r.Model, r.ThinkingLevel = "", "", model.Provider+"/"+model.ID, ""
 	case r.Role == "" && r.Model == "":
 		return errf("invalid", "say who checks: role or model")
 	}
@@ -175,7 +177,7 @@ func (s *Service) Review(ctx context.Context, threadID string) (apigen.ThreadRev
 		}
 		w := works[i]
 		i++
-		step := apigen.ThreadReviewStep{Kind: apigen.ReviewStepWork, At: w.At, Model: nonEmpty(w.Model)}
+		step := apigen.ThreadReviewStep{Kind: apigen.ReviewStepWork, At: w.At, Model: nonEmpty(w.Model), Role: nonEmpty(w.Role), RoleAlias: nonEmpty(w.Alias)}
 		to := s.now().UnixMilli() + 1
 		if w.End != 0 {
 			step.End, to = &w.End, w.End
@@ -194,7 +196,7 @@ func (s *Service) Review(ctx context.Context, threadID string) (apigen.ThreadRev
 // SetReview 开关审查，或改由谁查。
 func (s *Service) SetReview(ctx context.Context, threadID string, in apigen.ThreadReviewSettings) (apigen.ThreadReview, error) {
 	return s.change(ctx, threadID, func(t db.Thread, r *db.ThreadReview) error {
-		if err := configure(r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
+		if err := s.configure(r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
 			return err
 		}
 		was := r.Enabled
@@ -232,7 +234,7 @@ func (s *Service) Act(ctx context.Context, threadID string, in apigen.ThreadRevi
 			if r.State == ReviewChecking {
 				return errf(CodeRunning, "this thread is already being checked")
 			}
-			if err := configure(r, in.Role, in.Model, in.ThinkingLevel, nil); err != nil {
+			if err := s.configure(r, in.Role, in.Model, in.ThinkingLevel, nil); err != nil {
 				return err
 			}
 			if _, _, err := source(ctx, s.st.Q, threadID); err != nil {
@@ -403,10 +405,11 @@ func decodeWorks(raw string) []stretch {
 }
 
 // closeWork 记下刚结束的那一段是谁做的、怎么结束的。
-func closeWork(r *db.ThreadReview, at int64, model, how string) {
+func closeWork(r *db.ThreadReview, t db.Thread, model, how string) {
 	works := decodeWorks(r.Works)
 	if n := len(works); n > 0 && works[n-1].End == 0 {
-		works[n-1].End, works[n-1].Model, works[n-1].How = at, model, how
+		w := &works[n-1]
+		w.End, w.Model, w.Role, w.Alias, w.How = t.StateChangedAt, model, deref(t.ModelRole), deref(t.ModelRoleAlias), how
 		b, _ := json.Marshal(works)
 		r.Works = string(b)
 	}
@@ -549,14 +552,14 @@ func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thre
 		return err
 	}
 	if t.State == threads.StateError {
-		closeWork(r, t.StateChangedAt, now.model, workBroke)
+		closeWork(r, t, now.model, workBroke)
 		s.enter(r, ReviewAsking, reasonBroke, "")
 		r.Mark = now.tail
 		return nil
 	}
 	switch now.how {
 	case workDone:
-		closeWork(r, t.StateChangedAt, now.model, workDone)
+		closeWork(r, t, now.model, workDone)
 		if !r.Enabled {
 			s.enter(r, ReviewSkipped, "", "")
 			r.Mark = now.tail
@@ -564,12 +567,12 @@ func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thre
 		}
 		return s.check(ctx, r, now.tail)
 	case workStopped:
-		closeWork(r, t.StateChangedAt, now.model, workStopped)
+		closeWork(r, t, now.model, workStopped)
 		s.enter(r, ReviewStopped, "", "")
 		r.Mark = now.tail
 		return nil
 	case workBroke:
-		closeWork(r, t.StateChangedAt, now.model, workBroke)
+		closeWork(r, t, now.model, workBroke)
 		s.enter(r, ReviewAsking, reasonBroke, "")
 		r.Mark = now.tail
 		return nil
@@ -631,7 +634,7 @@ func (s *Service) advanceCheck(ctx context.Context, r *db.ThreadReview, t db.Thr
 // check 开始查一遍；查不了就停下来问主人。
 func (s *Service) check(ctx context.Context, r *db.ThreadReview, mark int64) error {
 	r.Mark = mark
-	p := StartParams{Role: r.Role, ThinkingLevel: r.ThinkingLevel, Focus: r.Focus, Cycle: r.Cycle}
+	p := StartParams{Role: r.Role, RoleAlias: r.RoleAlias, ThinkingLevel: r.ThinkingLevel, Focus: r.Focus, Cycle: r.Cycle}
 	if provider, id, ok := strings.Cut(r.Model, "/"); ok {
 		p.Model = &apigen.ModelRef{Provider: provider, ID: id}
 	}
@@ -908,6 +911,30 @@ func (s *Service) rested(ctx context.Context, t db.Thread) (bool, error) {
 	return true, nil
 }
 
+// aliasOf 是 role 直接指向的另一个 role；不是别名时为空。
+func (s *Service) aliasOf(role string) string {
+	if s.roles == nil {
+		return ""
+	}
+	known := s.roles()
+	if i := indexRole(known, role); i >= 0 {
+		if next, ok := strings.CutPrefix(roleSelector(known[i]), "@"); ok {
+			return next
+		}
+	}
+	return ""
+}
+
+// roleSelector 是 role 首选的选择器，去掉思考档位。
+func roleSelector(k agentcfg.KnownRole) string {
+	sel, _, _ := strings.Cut(k.Selector, ",")
+	sel = strings.TrimSpace(sel)
+	if j := strings.LastIndexByte(sel, ':'); j > 0 && agentcfg.ValidThinkingLevel(sel[j+1:]) {
+		sel = sel[:j]
+	}
+	return sel
+}
+
 // roleModel 解析一个角色现在用哪个模型（`provider/id`）；不知道时为空，由查完之后的核对兜底。
 func (s *Service) roleModel(role string) string {
 	if role == "" || s.roles == nil {
@@ -919,11 +946,7 @@ func (s *Service) roleModel(role string) string {
 		if i < 0 {
 			return ""
 		}
-		sel, _, _ := strings.Cut(known[i].Selector, ",")
-		sel = strings.TrimSpace(sel)
-		if j := strings.LastIndexByte(sel, ':'); j > 0 && agentcfg.ValidThinkingLevel(sel[j+1:]) {
-			sel = sel[:j]
-		}
+		sel := roleSelector(known[i])
 		if next, ok := strings.CutPrefix(sel, "@"); ok {
 			role = next
 			continue

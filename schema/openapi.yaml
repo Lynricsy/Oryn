@@ -27480,6 +27480,7 @@ components:
           description: '`asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了'
         detail: { type: string }
         role: { type: string }
+        roleAlias: { type: string, description: 选下时 `role` 是另一个 role 的别名：那个 role }
         model: { type: string, description: 'provider/id' }
         thinkingLevel: { type: string }
         focus: { type: string }
@@ -27499,6 +27500,8 @@ components:
         end: { type: integer, format: int64, description: 还在进行时省略 }
         costUsd: { type: number, format: double }
         model: { type: string, description: '`work`：这一段最后用的模型' }
+        role: { type: string, description: '`work`：那时生效的模型 role；手动选的模型没有' }
+        roleAlias: { type: string }
         how:
           type: string
           enum: [done, broke, stopped]
@@ -27549,6 +27552,7 @@ components:
         reason: { $ref: '#/components/schemas/ThreadCheckReason' }
         detail: { type: string, description: 没查成的原因原文 }
         role: { type: string }
+        roleAlias: { type: string, description: 同 `ThreadReview.roleAlias` }
         model: { type: string, description: 'provider/id' }
         focus: { type: string }
         head: { type: string, description: 查的是哪个提交 }

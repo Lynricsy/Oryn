@@ -2478,6 +2478,7 @@ type ThreadCheck struct {
 	ReadyAt       *int64  `json:"readyAt"`
 	FinishedAt    *int64  `json:"finishedAt"`
 	Cycle         int64   `json:"cycle"`
+	RoleAlias     string  `json:"roleAlias"`
 }
 
 type ThreadCommit struct {
@@ -2574,6 +2575,7 @@ type ThreadReview struct {
 	ThreadID      string `json:"threadId"`
 	Enabled       bool   `json:"enabled"`
 	Role          string `json:"role"`
+	RoleAlias     string `json:"roleAlias"`
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	Focus         string `json:"focus"`

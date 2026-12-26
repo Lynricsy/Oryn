@@ -152,6 +152,8 @@ func errf(code, format string, args ...any) error {
 type StartParams struct {
 	Role, ThinkingLevel, Focus string
 	Model                      *apigen.ModelRef
+	// RoleAlias 是 Role 指向的另一个 role，只用于显示。
+	RoleAlias string
 	// Cycle 是第几件事（thread_reviews.cycle）。
 	Cycle int64
 }
@@ -165,7 +167,7 @@ func (s *Service) Start(ctx context.Context, threadID string, p StartParams) (ap
 	if p.ThinkingLevel == "" {
 		p.ThinkingLevel = defaultThinking
 	}
-	row := db.InsertThreadCheckParams{ID: ids.New("chk"), ThreadID: threadID, Role: p.Role, ThinkingLevel: p.ThinkingLevel, Focus: p.Focus, Cycle: p.Cycle, CreatedAt: s.now().UnixMilli()}
+	row := db.InsertThreadCheckParams{ID: ids.New("chk"), ThreadID: threadID, Role: p.Role, ThinkingLevel: p.ThinkingLevel, Focus: p.Focus, Cycle: p.Cycle, RoleAlias: p.RoleAlias, CreatedAt: s.now().UnixMilli()}
 	if p.Model != nil {
 		row.Model = p.Model.Provider + "/" + p.Model.ID
 	}
@@ -251,7 +253,7 @@ func (s *Service) get(ctx context.Context, id string) (apigen.ThreadCheck, error
 
 func (s *Service) view(ctx context.Context, c db.ThreadCheck) (apigen.ThreadCheck, error) {
 	out := apigen.ThreadCheck{
-		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), Model: nonEmpty(c.Model),
+		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), RoleAlias: nonEmpty(c.RoleAlias), Model: nonEmpty(c.Model),
 		Focus: nonEmpty(c.Focus), Head: nonEmpty(c.Head), Snapshot: nonEmpty(c.Snapshot), CheckThreadID: c.CheckThreadID,
 		CreatedAt: c.CreatedAt, ReadyAt: c.ReadyAt, FinishedAt: c.FinishedAt,
 	}

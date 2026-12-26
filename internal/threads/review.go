@@ -11,7 +11,7 @@ import (
 func ReviewAPI(r db.ThreadReview) apigen.ThreadReview {
 	out := apigen.ThreadReview{
 		Enabled: r.Enabled, State: apigen.ThreadReviewState(r.State), Backs: int(r.Backs), Items: int(r.Items), ChangedAt: r.ChangedAt,
-		Detail: optStr(r.Detail), Role: optStr(r.Role), Model: optStr(r.Model), ThinkingLevel: optStr(r.ThinkingLevel), Focus: optStr(r.Focus),
+		Detail: optStr(r.Detail), Role: optStr(r.Role), RoleAlias: optStr(r.RoleAlias), Model: optStr(r.Model), ThinkingLevel: optStr(r.ThinkingLevel), Focus: optStr(r.Focus),
 	}
 	if r.Reason != "" {
 		out.Reason = new(apigen.ThreadReviewReason(r.Reason))

@@ -61,7 +61,7 @@ func (q *Queries) FinishThreadCheck(ctx context.Context, arg FinishThreadCheckPa
 }
 
 const getThreadCheck = `-- name: GetThreadCheck :one
-SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle FROM thread_checks WHERE id = ?1
+SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle, role_alias FROM thread_checks WHERE id = ?1
 `
 
 func (q *Queries) GetThreadCheck(ctx context.Context, id string) (ThreadCheck, error) {
@@ -88,12 +88,13 @@ func (q *Queries) GetThreadCheck(ctx context.Context, id string) (ThreadCheck, e
 		&i.ReadyAt,
 		&i.FinishedAt,
 		&i.Cycle,
+		&i.RoleAlias,
 	)
 	return i, err
 }
 
 const getThreadCheckByAgent = `-- name: GetThreadCheckByAgent :one
-SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle FROM thread_checks WHERE check_thread_id = ?1
+SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle, role_alias FROM thread_checks WHERE check_thread_id = ?1
 `
 
 func (q *Queries) GetThreadCheckByAgent(ctx context.Context, checkThreadID *string) (ThreadCheck, error) {
@@ -120,14 +121,15 @@ func (q *Queries) GetThreadCheckByAgent(ctx context.Context, checkThreadID *stri
 		&i.ReadyAt,
 		&i.FinishedAt,
 		&i.Cycle,
+		&i.RoleAlias,
 	)
 	return i, err
 }
 
 const insertThreadCheck = `-- name: InsertThreadCheck :exec
 
-INSERT INTO thread_checks (id, thread_id, state, role, model, thinking_level, focus, cycle, created_at)
-VALUES (?1, ?2, 'preparing', ?3, ?4, ?5, ?6, ?7, ?8)
+INSERT INTO thread_checks (id, thread_id, state, role, model, thinking_level, focus, cycle, role_alias, created_at)
+VALUES (?1, ?2, 'preparing', ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 `
 
 type InsertThreadCheckParams struct {
@@ -138,6 +140,7 @@ type InsertThreadCheckParams struct {
 	ThinkingLevel string `json:"thinkingLevel"`
 	Focus         string `json:"focus"`
 	Cycle         int64  `json:"cycle"`
+	RoleAlias     string `json:"roleAlias"`
 	CreatedAt     int64  `json:"createdAt"`
 }
 
@@ -151,13 +154,14 @@ func (q *Queries) InsertThreadCheck(ctx context.Context, arg InsertThreadCheckPa
 		arg.ThinkingLevel,
 		arg.Focus,
 		arg.Cycle,
+		arg.RoleAlias,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const listActiveThreadChecks = `-- name: ListActiveThreadChecks :many
-SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle FROM thread_checks WHERE state IN ('preparing', 'running') ORDER BY created_at
+SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle, role_alias FROM thread_checks WHERE state IN ('preparing', 'running') ORDER BY created_at
 `
 
 func (q *Queries) ListActiveThreadChecks(ctx context.Context) ([]ThreadCheck, error) {
@@ -190,6 +194,7 @@ func (q *Queries) ListActiveThreadChecks(ctx context.Context) ([]ThreadCheck, er
 			&i.ReadyAt,
 			&i.FinishedAt,
 			&i.Cycle,
+			&i.RoleAlias,
 		); err != nil {
 			return nil, err
 		}
@@ -265,7 +270,7 @@ func (q *Queries) ListStaleCheckOrbs(ctx context.Context, before int64) ([]strin
 }
 
 const listThreadChecks = `-- name: ListThreadChecks :many
-SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle FROM thread_checks WHERE thread_id = ?1 ORDER BY created_at DESC, id DESC
+SELECT id, thread_id, state, reason, detail, role, model, thinking_level, focus, head, snapshot, orb_id, check_thread_id, attempts, asked, verdict, created_at, ready_at, finished_at, cycle, role_alias FROM thread_checks WHERE thread_id = ?1 ORDER BY created_at DESC, id DESC
 `
 
 // Newest first.
@@ -299,6 +304,7 @@ func (q *Queries) ListThreadChecks(ctx context.Context, threadID string) ([]Thre
 			&i.ReadyAt,
 			&i.FinishedAt,
 			&i.Cycle,
+			&i.RoleAlias,
 		); err != nil {
 			return nil, err
 		}

@@ -21544,6 +21544,8 @@ export interface components {
             reason?: "rounds" | "broke" | "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "unsupported";
             detail?: string;
             role?: string;
+            /** @description 选下时 `role` 是另一个 role 的别名：那个 role */
+            roleAlias?: string;
             /** @description provider/id */
             model?: string;
             thinkingLevel?: string;
@@ -21573,6 +21575,9 @@ export interface components {
             costUsd: number;
             /** @description `work`：这一段最后用的模型 */
             model?: string;
+            /** @description `work`：那时生效的模型 role；手动选的模型没有 */
+            role?: string;
+            roleAlias?: string;
             /**
              * @description `work` 怎么结束的
              * @enum {string}
@@ -21619,6 +21624,8 @@ export interface components {
             /** @description 没查成的原因原文 */
             detail?: string;
             role?: string;
+            /** @description 同 `ThreadReview.roleAlias` */
+            roleAlias?: string;
             /** @description provider/id */
             model?: string;
             focus?: string;

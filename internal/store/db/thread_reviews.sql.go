@@ -11,7 +11,7 @@ import (
 
 const getThreadReview = `-- name: GetThreadReview :one
 
-SELECT thread_id, enabled, role, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at FROM thread_reviews WHERE thread_id = ?1
+SELECT thread_id, enabled, role, role_alias, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at FROM thread_reviews WHERE thread_id = ?1
 `
 
 // Checking a thread's work with another model once it is done (0194).
@@ -22,6 +22,7 @@ func (q *Queries) GetThreadReview(ctx context.Context, threadID string) (ThreadR
 		&i.ThreadID,
 		&i.Enabled,
 		&i.Role,
+		&i.RoleAlias,
 		&i.Model,
 		&i.ThinkingLevel,
 		&i.Focus,
@@ -40,7 +41,7 @@ func (q *Queries) GetThreadReview(ctx context.Context, threadID string) (ThreadR
 }
 
 const listThreadReviews = `-- name: ListThreadReviews :many
-SELECT thread_id, enabled, role, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at FROM thread_reviews
+SELECT thread_id, enabled, role, role_alias, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at FROM thread_reviews
 `
 
 // Every thread that has one, for the thread list.
@@ -57,6 +58,7 @@ func (q *Queries) ListThreadReviews(ctx context.Context) ([]ThreadReview, error)
 			&i.ThreadID,
 			&i.Enabled,
 			&i.Role,
+			&i.RoleAlias,
 			&i.Model,
 			&i.ThinkingLevel,
 			&i.Focus,
@@ -85,9 +87,9 @@ func (q *Queries) ListThreadReviews(ctx context.Context) ([]ThreadReview, error)
 }
 
 const saveThreadReview = `-- name: SaveThreadReview :exec
-INSERT INTO thread_reviews (thread_id, enabled, role, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-ON CONFLICT (thread_id) DO UPDATE SET enabled = excluded.enabled, role = excluded.role, model = excluded.model,
+INSERT INTO thread_reviews (thread_id, enabled, role, role_alias, model, thinking_level, focus, state, reason, detail, cycle, backs, allowed, items, mark, works, changed_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+ON CONFLICT (thread_id) DO UPDATE SET enabled = excluded.enabled, role = excluded.role, role_alias = excluded.role_alias, model = excluded.model,
     thinking_level = excluded.thinking_level, focus = excluded.focus, state = excluded.state, reason = excluded.reason, detail = excluded.detail,
     cycle = excluded.cycle, backs = excluded.backs, allowed = excluded.allowed, items = excluded.items, mark = excluded.mark,
     works = excluded.works, changed_at = excluded.changed_at
@@ -97,6 +99,7 @@ type SaveThreadReviewParams struct {
 	ThreadID      string `json:"threadId"`
 	Enabled       bool   `json:"enabled"`
 	Role          string `json:"role"`
+	RoleAlias     string `json:"roleAlias"`
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	Focus         string `json:"focus"`
@@ -117,6 +120,7 @@ func (q *Queries) SaveThreadReview(ctx context.Context, arg SaveThreadReviewPara
 		arg.ThreadID,
 		arg.Enabled,
 		arg.Role,
+		arg.RoleAlias,
 		arg.Model,
 		arg.ThinkingLevel,
 		arg.Focus,

@@ -24346,6 +24346,9 @@ type ThreadCheck struct {
 	Reason *ThreadCheckReason `json:"reason,omitempty"`
 	Role   *string            `json:"role,omitempty"`
 
+	// RoleAlias 同 `ThreadReview.roleAlias`
+	RoleAlias *string `json:"roleAlias,omitempty"`
+
 	// Snapshot 含未提交改动的快照；与 head 相同表示没有未提交的改动
 	Snapshot *string `json:"snapshot,omitempty"`
 
@@ -24727,6 +24730,9 @@ type ThreadReview struct {
 	Reason *ThreadReviewReason `json:"reason,omitempty"`
 	Role   *string             `json:"role,omitempty"`
 
+	// RoleAlias 选下时 `role` 是另一个 role 的别名：那个 role
+	RoleAlias *string `json:"roleAlias,omitempty"`
+
 	// State `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
 	// 结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
 	State         ThreadReviewState `json:"state"`
@@ -24792,6 +24798,10 @@ type ThreadReviewStep struct {
 
 	// Model `work`：这一段最后用的模型
 	Model *string `json:"model,omitempty"`
+
+	// Role `work`：那时生效的模型 role；手动选的模型没有
+	Role      *string `json:"role,omitempty"`
+	RoleAlias *string `json:"roleAlias,omitempty"`
 }
 
 // ThreadReviewStepHow `work` 怎么结束的

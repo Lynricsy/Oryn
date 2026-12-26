@@ -61,6 +61,27 @@ func (e *env) leaf(id string) {
 	require.NoError(e.t, err)
 }
 
+// 每一段记下当时是谁做的：之后换了 role，历史不跟着变。
+func TestReviewStepsKeepWhoDidThem(t *testing.T) {
+	e := newEnv(t)
+	as := func(role string) {
+		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET model_role = ? WHERE id = ?`, role, e.thread)
+		require.NoError(t, err)
+	}
+	as("default")
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	e.verdict(1, changesBody)
+	msg := e.sentBack(1)
+	as("smol")
+	e.turn(msg, "stop")
+	e.verdict(2, passBody)
+	d := e.review(ReviewPassed, "")
+	assert.Equal(t, "default", *d.Steps[0].Role)
+	assert.Equal(t, "slow", *d.Steps[1].Check.Role)
+	assert.Equal(t, "smol", *d.Steps[2].Role)
+}
+
 func (e *env) state(st string) {
 	e.t.Helper()
 	require.NoError(e.t, e.st.Q.SetThreadState(e.ctx, db.SetThreadStateParams{ID: e.thread, State: st, StateChangedAt: time.Now().UnixMilli()}))
@@ -341,6 +362,7 @@ func TestReviewSameModelDoesNotStart(t *testing.T) {
 	}
 	e.turnOn()
 	e.turn("加个导出", "stop")
-	e.review(ReviewAsking, "same")
+	d := e.review(ReviewAsking, "same")
+	assert.Equal(t, "default", *d.Review.RoleAlias, "没有自己头像的别名显示它指向的那个")
 	e.orbs.set(func() { assert.Empty(t, e.orbs.created) })
 }
