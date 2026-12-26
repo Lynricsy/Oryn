@@ -45,6 +45,7 @@ function Figure({
 	tip,
 	corner,
 	value,
+	aside,
 	foot,
 	pressed,
 	onClick,
@@ -56,6 +57,8 @@ function Figure({
 	tip?: ReactNode;
 	corner?: ReactNode;
 	value: string;
+	/** 大数字同一行的右端 */
+	aside?: ReactNode;
 	foot?: string;
 	pressed?: boolean;
 	onClick?: () => void;
@@ -92,8 +95,9 @@ function Figure({
 					{corner}
 				</span>
 			</div>
-			<p className="pointer-events-none mt-[3px] whitespace-nowrap font-semibold text-[25px] leading-[31px] tracking-[-0.018em]">
+			<p className="pointer-events-none mt-[3px] flex items-baseline justify-between whitespace-nowrap font-semibold text-[25px] leading-[31px] tracking-[-0.018em]">
 				{value}
+				{aside}
 			</p>
 			<div className="pointer-events-none flex min-h-0 flex-1 flex-col justify-end pb-1.5">
 				{children}
@@ -174,6 +178,12 @@ export function Figures({
 	const saved = cacheSavings(
 		models?.groups ?? [],
 		(key) => catalog.data?.models.find((m) => m.selector === key)?.cost,
+	);
+	// 手机上标题那一行放不下
+	const savedText = saved > 0 && (
+		<span className="font-normal text-[11px] text-ok tracking-normal">
+			{t("stats.fig.saved", { v: statCost(saved) })}
+		</span>
 	);
 	const mix = [
 		["read", cur.cacheReadTokens, "--viz-1"],
@@ -257,13 +267,8 @@ export function Figures({
 				name="cache"
 				icon="database"
 				label={t("stats.fig.cache")}
-				corner={
-					saved > 0 && (
-						<span className="text-ok">
-							{t("stats.fig.saved", { v: statCost(saved) })}
-						</span>
-					)
-				}
+				corner={!compact && savedText}
+				aside={compact && savedText}
 				value={formatRatio(cur.cacheReadTokens, prompt)}
 			>
 				<dl className="mb-2.5 grid grid-cols-2 gap-x-3 gap-y-1 whitespace-nowrap text-[11px]">
