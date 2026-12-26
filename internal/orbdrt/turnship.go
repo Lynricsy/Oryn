@@ -122,6 +122,12 @@ func (r *Runtime) turnShipRepo(ctx context.Context, repo turnRepo, s *snapshotTu
 		if res.Ahead, ahead, err = r.unpushed(ctx, repo.top, head); err != nil {
 			return res, err
 		}
+		res.Beyond = res.Ahead
+		if res.Base != nil {
+			if res.Beyond, err = r.countCommits(ctx, repo.top, head, "--not", res.Base.Ref); err != nil {
+				return res, err
+			}
+		}
 		if s.Base != "" {
 			// 起拍时就和当时的提交不一样，而且到现在还没提交成起拍时的样子：这一轮之前的改动还在里面
 			before, err := r.treeNames(ctx, repo.top, s.Base+"^{tree}", s.Start)
@@ -207,16 +213,20 @@ func (r *Runtime) dirtyNames(ctx context.Context, top string) (map[string]bool, 
 
 // unpushed 是 head 上还没推到 origin 的提交数，以及它们动过的路径。
 func (r *Runtime) unpushed(ctx context.Context, top, head string) (int, map[string]bool, error) {
-	out, _, err := r.gitOK(ctx, top, nil, 64, "rev-list", "--count", head, "--not", "--remotes=origin")
-	if err != nil {
-		return 0, nil, err
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	n, err := r.countCommits(ctx, top, head, "--not", "--remotes=origin")
 	if err != nil || n == 0 {
 		return 0, map[string]bool{}, err
 	}
 	names, err := r.nameSet(ctx, top, "log", "--format=", "--no-ext-diff", "--no-renames", "-m", "--name-only", "-z", "--ignore-submodules=none", head, "--not", "--remotes=origin", "--")
 	return n, names, err
+}
+
+func (r *Runtime) countCommits(ctx context.Context, top string, revs ...string) (int, error) {
+	out, _, err := r.gitOK(ctx, top, nil, 64, append(append([]string{"rev-list", "--count"}, revs...), "--")...)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
 }
 
 var errTooManyNames = errf(http.StatusInternalServerError, "git_failed", "too many changed files")

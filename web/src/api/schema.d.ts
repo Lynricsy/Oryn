@@ -20860,6 +20860,8 @@ export interface components {
             base?: components["schemas"]["GitBase"];
             /** @description 当前分支上还没推到 origin 的提交数 */
             ahead: number;
+            /** @description 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead` */
+            beyond: number;
             /** @description 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假 */
             unsure: boolean;
             /** @description 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的 */

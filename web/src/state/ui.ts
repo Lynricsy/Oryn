@@ -348,6 +348,9 @@ export interface UiState {
 	openTurnList(threadId: string): void;
 	/** 离开撤回清单：回到回看或轮次列表，都没有时关掉。 */
 	closeTurnUndo(threadId: string): void;
+	/** 打开这一轮的交付面板；只打开，确认之后才发给 agent */
+	openTurnShip(threadId: string, turn: string): void;
+	closeTurnShip(threadId: string): void;
 	/** 刚回退对话时离开的几轮（按线程，不持久化）；`seq` 是回退那一刻的末条，之后主人再发消息就不再提。 */
 	rewound: Record<string, { turns: string[]; seq: number }>;
 	setRewound(
@@ -435,6 +438,8 @@ export interface RunReviewSel {
 	file?: { mount?: string; path: string };
 	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
 	undo?: string[];
+	/** 正在看交付面板的那一轮（回合 id）。 */
+	ship?: string;
 	/** 按轮查看：各轮的列表，不是某一轮。 */
 	list?: boolean;
 	/** 显示在弹层（`RunReviewDialog`）里：这个对话没有可用的右栏 Changes 标签（协调对话、无 Git 的 runner）。 */
@@ -676,7 +681,34 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			const from = sel ?? s.runReview[threadId] ?? TURN_LIST;
 			return {
 				...(from.dialog ? {} : panelTarget(s, "changes")),
-				runReview: { ...s.runReview, [threadId]: { ...from, undo: turns } },
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...from, undo: turns, ship: undefined },
+				},
+			};
+		}),
+	openTurnShip: (threadId, turn) =>
+		set((s) => {
+			const from = s.runReview[threadId] ?? TURN_LIST;
+			// 没在看回看时关掉面板就回到「改动」，不落到轮次列表
+			const back = s.runReview[threadId] ? from : { ...from, list: undefined };
+			return {
+				...(from.dialog ? {} : panelTarget(s, "changes")),
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...back, undo: undefined, ship: turn },
+				},
+			};
+		}),
+	closeTurnShip: (threadId) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (!cur?.ship) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			const { ship: __, ...back } = cur;
+			return {
+				runReview:
+					back.turn || back.list ? { ...rest, [threadId]: back } : rest,
 			};
 		}),
 	openTurnList: (threadId) =>

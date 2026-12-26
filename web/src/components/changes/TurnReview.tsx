@@ -11,6 +11,7 @@ import { Callout } from "../ui/data";
 import { Button, Toggle } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
 import RunReview from "./RunReview";
+import { ShipPanel } from "./ShipPanel";
 import { SnapshotReview } from "./SnapshotReview";
 import { TurnList } from "./TurnList";
 import {
@@ -38,6 +39,7 @@ export default function TurnReview(props: {
 }): ReactNode {
 	const { threadId, review, onClose } = props;
 	if (review.undo) return <UndoReview key={review.undo.join()} {...props} />;
+	if (review.ship) return <ShipPanel key={review.ship} {...props} />;
 	if (!review.list) return <OneTurn {...props} />;
 	if (review.turn === undefined)
 		return <TurnList threadId={threadId} onClose={onClose} />;

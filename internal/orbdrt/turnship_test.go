@@ -82,9 +82,14 @@ func TestTurnShip(t *testing.T) {
 	require.NotNil(t, repo.Base)
 	assert.Equal(t, "main", repo.Base.Name)
 
+	// 推到别的分支：不再是没推送的，但仍比基线多
+	f.git("push", "-q", "origin", "HEAD:feature")
+	repo, _ = f.ship("T1")
+	assert.Equal(t, []int{0, 1}, []int{repo.Ahead, repo.Beyond})
+
 	f.git("push", "-q", "origin", "HEAD:main")
 	repo, files = f.ship("T1")
-	assert.Equal(t, 0, repo.Ahead)
+	assert.Equal(t, []int{0, 0}, []int{repo.Ahead, repo.Beyond})
 	assert.Equal(t, "landed", files["c"])
 
 	// 主人先把这一轮开始时的样子单独提交了：剩下的只是这一轮的

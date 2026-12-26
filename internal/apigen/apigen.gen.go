@@ -14673,6 +14673,9 @@ type GitTurnShipRepo struct {
 	Ahead int      `json:"ahead"`
 	Base  *GitBase `json:"base,omitempty"`
 
+	// Beyond 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead`
+	Beyond int `json:"beyond"`
+
 	// Branch 当前分支；分离 HEAD 时省略
 	Branch *string           `json:"branch,omitempty"`
 	Files  []GitTurnShipFile `json:"files"`

@@ -8,6 +8,9 @@ export type GitFileDiff = Schemas["GitFileDiff"];
 export type GitSnapshotDiff = Schemas["GitSnapshotDiff"];
 export type GitSnapshotReason = Schemas["GitSnapshotReason"];
 export type GitCommit = Schemas["GitCommit"];
+export type GitTurnShip = Schemas["GitTurnShip"];
+export type GitTurnShipRepo = Schemas["GitTurnShipRepo"];
+export type GitTurnShipped = Schemas["GitTurnShipped"];
 export type GitScope = Schemas["GitScope"];
 
 /** 状态字母（改动列表与文件树共用）。 */
@@ -282,6 +285,34 @@ export function listTurns(
 				path: { id: orbId },
 				query: { thread: threadId, undos: undos || undefined },
 			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 交付这一轮会带上什么；会唤醒 orb。 */
+export function getTurnShip(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	signal?: AbortSignal,
+): Promise<GitTurnShip> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-ship", {
+			params: { path: { id: orbId }, query: { thread: threadId, turn } },
+			signal: undoSignal(signal),
+		}),
+	);
+}
+
+/** 这一轮里实际提交了哪些文件；不唤醒 orb。 */
+export function getTurnShipped(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	signal?: AbortSignal,
+): Promise<GitTurnShipped> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-shipped", {
+			params: { path: { id: orbId }, query: { thread: threadId, turn } },
 			signal: requestSignal(signal),
 		}),
 	);
