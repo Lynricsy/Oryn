@@ -31,7 +31,9 @@ import {
 	runChangesSlot,
 } from "../components/changes/RunChangesChip";
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
+import { TurnChangesCard } from "../components/changes/TurnChangesCard";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
+import { useRefreshSnapshots } from "../components/changes/turn-undo";
 import { Composer } from "../components/composer/Composer";
 import { DockPill } from "../components/composer/DockPill";
 import {
@@ -97,6 +99,7 @@ import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
+import { TurnTailContext } from "../components/transcript/turn-tail";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -743,6 +746,7 @@ export function ThreadScreen({
 	);
 	const navigate = useNavigate();
 	const turnMenu = useTurnReviewMenu(threadId, !coordinator);
+	useRefreshSnapshots(threadId);
 	// 不把易变的 liveTools / subagents 放进 TranscriptContext：ToolCard 各自按 toolCallId 原子订阅，避免单条工具更新穿透全屏转录行
 	const ctx: TranscriptContextValue = useMemo(
 		() => ({
@@ -1021,30 +1025,37 @@ export function ThreadScreen({
 										>
 											{/* 回合「⋯」菜单里的完整对比（T02）：没有工具改动、不出芯片的回合也能打开 */}
 											<TurnMenuContext.Provider value={turnMenu}>
-												<Transcript
-													// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-													// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
-													key={`${threadId}:${process ? "process" : "chat"}`}
-													intentKey={intentKey}
-													items={transcriptItems}
-													footer={rewind.active ? undefined : transcriptFooter}
-													insetTop={
-														topInset +
-														bleedTop +
-														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
-													}
-													insetBottom={dockH + 16}
-													onReadDirection={
-														collapsible ? onReadDirection : undefined
-													}
-													trayTop={mini && miniH > 0 ? miniH : undefined}
-													mainline={mainline && !process && !rewind.active}
-													onHiddenReveal={mainline ? showProcess : undefined}
-													rewind={rewind.transcript}
-													windowStart={windowStart}
-													onLoadEarlier={loadEarlier}
-													fillingEarlier={filling}
-												/>
+												{/* 回答末尾的本轮改动卡；协调对话没有工作区，不放 */}
+												<TurnTailContext.Provider
+													value={coordinator ? null : TurnChangesCard}
+												>
+													<Transcript
+														// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+														// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+														key={`${threadId}:${process ? "process" : "chat"}`}
+														intentKey={intentKey}
+														items={transcriptItems}
+														footer={
+															rewind.active ? undefined : transcriptFooter
+														}
+														insetTop={
+															topInset +
+															bleedTop +
+															(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
+														}
+														insetBottom={dockH + 16}
+														onReadDirection={
+															collapsible ? onReadDirection : undefined
+														}
+														trayTop={mini && miniH > 0 ? miniH : undefined}
+														mainline={mainline && !process && !rewind.active}
+														onHiddenReveal={mainline ? showProcess : undefined}
+														rewind={rewind.transcript}
+														windowStart={windowStart}
+														onLoadEarlier={loadEarlier}
+														fillingEarlier={filling}
+													/>
+												</TurnTailContext.Provider>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
 									</ToolsExpandContext.Provider>

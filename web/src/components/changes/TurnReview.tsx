@@ -157,6 +157,11 @@ function OneTurn({
 							body:
 								status === "ready" ? (
 									<SnapshotReview
+										key={
+											review.file &&
+											fileKey(review.file.mount, review.file.path)
+										}
+										file={review.file}
 										turn={review.turn}
 										snapshot={snapshot}
 										undone={undone.length > 0 ? back : undefined}

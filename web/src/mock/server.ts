@@ -116,6 +116,7 @@ import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
 	seedBashSnapshot,
+	seedLargeSnapshot,
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
@@ -7455,6 +7456,11 @@ export class MockServer {
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
 		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
 		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
+		// 加「很多」演示一次改几十个文件
+		if (/回看很多/.test(text)) {
+			await this.runLargeTurn(threadId);
+			return;
+		}
 		if (/回看命令/.test(text)) {
 			await this.runBashOnlyTurn(threadId);
 			return;
@@ -7925,12 +7931,65 @@ export class MockServer {
 					];
 		await this.runToolSteps(threadId, steps, false);
 		if (orbId && turn)
-			seedReviewSnapshot(orbId, turn, timeout ? "timeout" : round);
+			seedReviewSnapshot(
+				orbId,
+				turn,
+				timeout ? "timeout" : round,
+				(this.threads.get(threadId)?.linkedRepos?.length ?? 0) > 0,
+			);
 		await this.runTextReply(
 			threadId,
 			round === 1
 				? "修改了 a.ts，新建了 NOTES.md，把 b.ts 改名为 c.ts，同步了关联仓库，命令生成了 build.txt。"
 				: `又改了一次 a.ts（第 ${round} 轮）。`,
+		);
+	}
+
+	/** 改了几十个文件的一轮：两个用编辑工具，其余由命令批量替换。 */
+	private async runLargeTurn(threadId: string) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "先把圆角改成分档。",
+					name: "edit",
+					args: { input: "[web/src/theme/tokens.ts]", i: "圆角分三档" },
+					result: ok({
+						path: "web/src/theme/tokens.ts",
+						diff: "-1|export const radius = 8;\n+1|export const radius = { sm: 9, md: 12, lg: 18 };",
+						firstChangedLine: 1,
+					}),
+				},
+				{
+					thinking: "加一个取圆角的 hook。",
+					name: "write",
+					args: {
+						path: "web/src/theme/useRadius.ts",
+						content:
+							'import { radius, type Radius } from "./tokens";\n\nexport function useRadius(size: Radius): number {\n\treturn radius[size];\n}\n',
+						i: "新建 useRadius",
+					},
+					result: { content: [{ type: "text", text: "ok" }] },
+				},
+				{
+					thinking: "其余组件用脚本替换。",
+					name: "bash",
+					args: { command: "bun scripts/codemod-radius.ts", i: "批量替换" },
+					result: ok({ exitCode: 0 }),
+				},
+			],
+			false,
+		);
+		if (orbId && turn) seedLargeSnapshot(orbId, turn);
+		await this.runTextReply(
+			threadId,
+			"圆角改成三档，28 个组件都换成了 `useRadius`，检查和测试都过了。",
 		);
 	}
 

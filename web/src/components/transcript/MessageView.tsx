@@ -151,6 +151,7 @@ import {
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
 import type { LatestTurn } from "./turn-fold";
+import { type TurnTail, TurnTailContext } from "./turn-tail";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -2171,6 +2172,7 @@ function AssistantMessage({
 	reacts,
 	latest,
 	retry,
+	tail,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2183,6 +2185,7 @@ function AssistantMessage({
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
 	retry?: ModelRetry;
+	tail?: TurnTail;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -2198,6 +2201,7 @@ function AssistantMessage({
 		typeof message.timestamp === "number" ? message.timestamp : undefined;
 	// 回合末尾的消息由脚注承载整回合菜单；其余已结束的消息各自带一个菜单
 	const ownMenu = !live && !turn;
+	const TailSlot = useContext(TurnTailContext);
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -2354,6 +2358,13 @@ function AssistantMessage({
 						/>
 					)}
 				</div>
+			)}
+			{!live && tail && entryId && TailSlot && (
+				<TailSlot
+					entryId={entryId}
+					messages={tail.turn.messages}
+					state={tail.state}
+				/>
 			)}
 			{!live && turn && (
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
@@ -2757,6 +2768,7 @@ export function MessageView({
 	reacts,
 	latest,
 	retry,
+	tail,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2777,6 +2789,8 @@ export function MessageView({
 	reacts?: boolean;
 	/** 助手消息：挂在它上面的连续失败与是否已恢复（见 `retry-errors.ts`）。 */
 	retry?: ModelRetry;
+	/** 助手消息：它是某一轮的末尾（见 `turn-tail.ts`）。 */
+	tail?: TurnTail;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2802,6 +2816,7 @@ export function MessageView({
 					reacts={reacts}
 					latest={latest}
 					retry={retry}
+					tail={tail}
 				/>
 			);
 		case "bashExecution":

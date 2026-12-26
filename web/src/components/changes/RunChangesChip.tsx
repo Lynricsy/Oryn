@@ -2,11 +2,12 @@
  * 整轮折叠行上的本轮改动芯片（T02 第一阶段，经 `TurnFoldSlotContext` 挂上，不改 Transcript.tsx）：
  * K = 改动文件数，M = 改动次数（`lib/run-changes.ts`）。K=0 不显示；K=1 只写「M 次改动」；
  * K≥2 写「K 个文件 · M 次改动」，此时折叠行自己的「编辑了 N 个文件」让给芯片（`ownsFileCount`），文件数只出现一次。
+ * 线程页里只在回合进行中显示，停下后交给回答末尾的改动卡；协调对话没有改动卡，一直显示。
  * 点按在右栏 Changes 标签里打开这一轮的回看（`RunReview`）；对话没有右栏或右栏没有 Changes 标签时开在弹层里
  * （`RunReviewDialog`，由 `ThreadScreen` 挂载）。进行中的回合有了新改动、而打开的正是这一轮时，回看跟着更新。
  * 改动计数与折叠行同一口径（`facts.ts`）：部分操作被拒、其余已落地的编辑也算改动。
  */
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useContext, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { collectRunChanges } from "../../lib/run-changes";
 import { useThread } from "../../state/stores";
@@ -17,6 +18,7 @@ import type {
 	TurnFoldSlot,
 	TurnFoldSlotProps,
 } from "../transcript/TurnFoldLine";
+import { TurnTailContext } from "../transcript/turn-tail";
 import { Icon } from "../ui/icons";
 import { useRunReviewHost } from "./RunReviewDialog";
 import { hasToolCall, withTurn } from "./turn-snapshot";
@@ -54,8 +56,10 @@ function RunChangesChip({
 		if (open) uiStore.getState().refreshRunReview(threadId, sel);
 	}, [open, threadId, sel]);
 	const undone = useUndoneIn(threadId, fold.calls[0]?.id);
+	const hasCard = useContext(TurnTailContext) !== null;
 	const files = run.files.length;
-	if (files === 0 && undone === 0) return null;
+	// 停下后由回答末尾的改动卡列出（`TurnChangesCard`），这里不再写一遍
+	if ((hasCard && !fold.live) || (files === 0 && undone === 0)) return null;
 	const label =
 		undone > 0
 			? t("turnUndo.chip", { count: undone })

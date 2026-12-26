@@ -9,12 +9,12 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Entry, type Orb } from "../../api/client";
 import { runFileAbsPath } from "../../lib/run-changes";
 import { insertIntoComposer } from "../../state/composer-drafts";
-import { useIndex, useThread } from "../../state/stores";
+import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import type { RunReviewSel } from "../../state/ui";
 import { sessionCwdBefore } from "../embeds/atoms";
@@ -91,6 +91,29 @@ export function useTurnList(
 
 export function refreshTurns(client: QueryClient, orbId: string): void {
 	void client.invalidateQueries({ queryKey: turnsKey(orbId) });
+}
+
+/**
+ * agent 停下后，它刚做完的那一轮重新取快照：同一轮里又动起来过的话，先前取到的已经过时。
+ * 收拍比回合结束晚一点，这时问到「没拍完」会自己接着问。
+ */
+export function useRefreshSnapshots(threadId: string): void {
+	const client = useQueryClient();
+	const orbId = useOrbOf(threadId)?.id;
+	const running = useThread(threadId, (s) => s.running);
+	const was = useRef(running);
+	useEffect(() => {
+		const ended = was.current && !running;
+		was.current = running;
+		if (!ended || !orbId) return;
+		const { entries, leafEntryId } = getThreadStore(threadId).getState();
+		const turn = turnReviewOf(entries, leafEntryId, () => true)?.turn;
+		if (turn)
+			void client.invalidateQueries({
+				queryKey: ["git-snapshot", orbId, threadId, turn],
+			});
+		refreshTurns(client, orbId);
+	}, [client, orbId, running, threadId]);
 }
 
 /** 这一轮在哪个仓库都撤不了时的原因（取主仓库的）；还有能撤的、或列表里没有它时为 undefined。 */
