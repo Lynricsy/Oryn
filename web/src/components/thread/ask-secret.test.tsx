@@ -101,21 +101,21 @@ afterEach(() => {
 it("插入已存的密钥：框里是看得见的引用，整份回答作为一条消息发出，卡片收起", async () => {
 	show();
 	fireEvent.click(screen.getByLabelText("生产"));
-	fireEvent.change(token(), { target: { value: "用这个" } });
+	fireEvent.change(token(), { target: { value: VALUE } });
 	await pickSaved();
 	const ref = (token() as HTMLInputElement).value;
-	expect(ref).toMatch(/^用这个 @s:[a-z0-9._-]+$/);
+	// 密码框里手填的整段换掉，不和引用混在一起
+	expect(ref).toMatch(/^@s:[a-z0-9._-]+$/);
 	expect(token()).toHaveAttribute("type", "text");
 	expect(token()).toHaveFocus();
 	await submit();
 	expect(realtime.answerUi).not.toHaveBeenCalled();
-	const [thread, frame] =
+	const [thread, message] =
 		vi.mocked(realtime.answerByMessage).mock.calls[0] ?? [];
 	expect(thread).toBe(T);
-	expect(frame).toEqual({
-		type: "steer",
-		message: `回答刚才的提问「部署到哪里？」：\n1. 部署到哪里？\n→ 生产\n\n2. 访问令牌\n→ ${ref}\n\n3. 备注\n→ （没有回答）`,
-	});
+	expect(message).toBe(
+		`回答刚才的提问「部署到哪里？」：\n1. 部署到哪里？\n→ 生产\n\n2. 访问令牌\n→ ${ref}\n\n3. 备注\n→ （没有回答）`,
+	);
 	expect(screen.queryByTestId("ask-form")).toBeNull();
 	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 });
@@ -177,14 +177,66 @@ it("没能确认：引用还在，重试沿用同一个键；明确被拒的换�
 	expect(screen.queryByTestId("ask-form")).toBeNull();
 });
 
-it("取消插入回到原处；扩展自己的表单没有插入密钥", async () => {
+it("取消插入回到原处；扩展自己的表单、没有回合在跑的重答都没有插入密钥", async () => {
 	const view = show();
 	fireEvent.change(token(), { target: { value: "写了一半" } });
 	fireEvent.click(keyButtons()[1] as HTMLElement);
 	fireEvent.click(screen.getByRole("button", { name: "取消" }));
 	expect(token()).toHaveValue("写了一半");
-	expect(token()).toHaveFocus();
+	expect(keyButtons()[1]).toHaveFocus();
+	// 看过「其他回答…」的密钥又取消，原来选的不变
+	fireEvent.click(screen.getByLabelText("生产"));
+	fireEvent.click(keyButtons()[0] as HTMLElement);
+	fireEvent.click(screen.getByRole("button", { name: "取消" }));
+	expect(screen.getByLabelText("生产")).toBeChecked();
 	view.unmount();
-	show({ declinable: true });
+	const other = show({ declinable: true });
 	expect(keyButtons()).toHaveLength(0);
+	other.unmount();
+	show();
+	act(() => getThreadStore(T).setState({ running: false }));
+	expect(keyButtons()).toHaveLength(0);
+});
+
+it("另一处带了引用、密码框还是手填的明文：说明原因，不发出去", async () => {
+	show();
+	fireEvent.change(token(), { target: { value: VALUE } });
+	fireEvent.click(keyButtons()[2] as HTMLElement);
+	fireEvent.click(await screen.findByRole("button", { name: /全局/ }));
+	expect(token()).toHaveAttribute("type", "password");
+	expect(screen.getByRole("alert")).toHaveTextContent("换成引用");
+	expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+	fireEvent.submit(screen.getByTestId("ask-form"));
+	expect(realtime.answerByMessage).not.toHaveBeenCalled();
+	expect(realtime.answerUi).not.toHaveBeenCalled();
+	await pickSaved();
+	await submit();
+	expect(realtime.answerByMessage).toHaveBeenCalledTimes(1);
+	expect(
+		JSON.stringify(vi.mocked(realtime.answerByMessage).mock.calls),
+	).not.toContain(VALUE);
+});
+
+it("提问没了：原来那条消息能原样再发；已放到输入框上方的不再留一份", async () => {
+	const send = vi.mocked(realtime.answerByMessage);
+	const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined as never);
+	const view = show();
+	await pickSaved();
+	send.mockRejectedValue(new OmpCommandError("steer", "disconnected", "gone"));
+	await submit();
+	const message = send.mock.calls[0]?.[1];
+	act(() => getThreadStore(T).setState({ pendingUi: [] }));
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: /发/ }));
+	});
+	expect(cmd.mock.calls[0]?.[1]).toMatchObject({ message });
+	view.unmount();
+
+	show();
+	await pickSaved();
+	send.mockRejectedValue(new OmpCommandError("steer", "send_returned", ""));
+	await submit();
+	expect(screen.queryByTestId("ask-form")).toBeNull();
+	expect(screen.queryByTestId("ask-undelivered")).toBeNull();
+	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 });

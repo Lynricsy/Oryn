@@ -1645,6 +1645,7 @@
 		"lostUnconfirmed": "「{{title}}」已经结束，没能确认你的回答有没有送达。它可能已经收到，只是还没显示；请先看看对话和执行结果，再决定要不要把它作为消息发给 agent，重发可能会做两遍。",
 		"lostSend": "作为消息发送",
 		"secretAnswerNote": "带密钥的回答会作为一条消息发给 agent，消息里只有密钥的引用。",
+		"secretPlainPassword": "带密钥的回答会写进对话，密码框里手填的内容会跟着露出来。先点它右边的「插入密钥」换成引用，再提交。",
 		"secretAnswerNone": "（没有回答）",
 		"noSavedSecrets": "还没有存过密钥。",
 		"insertSecret": "插入密钥",

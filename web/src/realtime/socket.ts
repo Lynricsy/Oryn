@@ -1570,9 +1570,10 @@ export class RealtimeClient {
 		msg: KeyedMsg,
 		timeoutMs: number,
 		onHeld?: OnHeld,
+		once = false,
 	): Promise<unknown> {
 		try {
-			return await this.request(command, msg, timeoutMs, false, onHeld);
+			return await this.request(command, msg, timeoutMs, once, onHeld);
 		} catch (e) {
 			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
 			return this.request(
@@ -1660,18 +1661,21 @@ export class RealtimeClient {
 		}
 	}
 
-	/** 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）；等回执、断线与重发同 `answerUi`。 */
+	/**
+	 * 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）。消息不认提问编号，断线期间提问可能已经结束，
+	 * 所以断线即失败、不自动补发，由主人看着卡片用同一个 `key` 重试。
+	 */
 	async answerByMessage(
 		threadId: string,
-		frame: OmpCommand,
+		message: string,
 		key: string,
-		onHeld?: OnHeld,
 	): Promise<void> {
 		await this.requestChecked(
-			frame.type,
-			{ type: "cmd", threadId, frame, key },
+			"steer",
+			{ type: "cmd", threadId, frame: { type: "steer", message }, key },
 			DEFAULT_TIMEOUT_MS,
-			onHeld,
+			undefined,
+			true,
 		);
 	}
 

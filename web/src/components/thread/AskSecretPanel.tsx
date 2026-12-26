@@ -19,10 +19,13 @@ import { LoadError, Skeleton } from "../ui/QueryState";
 export function AskSecretPanel({
 	threadId,
 	projectId,
+	prefill,
 	onDone,
 }: {
 	threadId: string;
 	projectId?: string;
+	/** 密码框里已经手填的内容：新建时直接用它 */
+	prefill?: string;
 	/** 选中的密钥 id；取消时为 null */
 	onDone: (id: string | null) => void;
 }): ReactNode {
@@ -33,7 +36,7 @@ export function AskSecretPanel({
 	if (creating)
 		return (
 			<SecretPasteDialog
-				request={{ mode: "manual" }}
+				request={{ mode: "manual", prefill }}
 				projectAvailable={projectId !== undefined}
 				save={save}
 				finish={(out) => {

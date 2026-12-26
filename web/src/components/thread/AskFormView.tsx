@@ -46,8 +46,9 @@ import {
 } from "../../lib/ask-form";
 import {
 	askFormMessage,
-	hasSecretRef,
+	hasPlainPassword,
 	insertSecretRef,
+	isSecretRef,
 } from "../../lib/ask-secret";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
@@ -77,8 +78,9 @@ type Answer = (response: ExtensionUiResponse, message?: string) => void;
 
 /** 打开「插入密钥」：选好的引用写进这一题输入框的选区。没有提供时（表单不是 agent 的提问）不给按钮。 */
 const InsertSecretContext = createContext<
-	((name: string, input: HTMLInputElement | HTMLTextAreaElement) => void) | null
+	((name: string, input: TextControl, opener: HTMLElement) => void) | null
 >(null);
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
 
 /** 输入框旁的「插入密钥」；`inputId` 是那个输入框。 */
 function InsertSecretButton({
@@ -100,6 +102,8 @@ function InsertSecretButton({
 			size={14}
 			label={t("ui.insertSecret")}
 			className={className}
+			// 焦点留在输入框里，才知道光标在哪
+			onMouseDown={(e) => e.preventDefault()}
 			onClick={(e) => {
 				e.stopPropagation();
 				const input = document.getElementById(inputId);
@@ -107,7 +111,7 @@ function InsertSecretButton({
 					input instanceof HTMLInputElement ||
 					input instanceof HTMLTextAreaElement
 				)
-					open(name, input);
+					open(name, input, e.currentTarget);
 			}}
 		/>
 	);
@@ -687,7 +691,6 @@ function ChoiceFieldView({
 						<input
 							ref={otherInputRef}
 							id={otherId}
-							data-secret-field={field.name}
 							type="text"
 							aria-label={`${richNodesToPlainText(field.label) || field.name} - ${t("ui.otherAnswer")}`}
 							placeholder={t("ui.otherAnswer")}
@@ -787,7 +790,6 @@ function TextFieldView({
 				{field.multiline ? (
 					<TextArea
 						id={inputId}
-						data-secret-field={field.name}
 						name={field.name}
 						mono={false}
 						rows={field.rows}
@@ -802,10 +804,9 @@ function TextFieldView({
 				) : (
 					<TextInput
 						id={inputId}
-						data-secret-field={field.name}
 						name={field.name}
 						// 密码框里插入的是引用，不是密码：照常显示，看得出填了哪个
-						type={hasSecretRef(value.text) ? "text" : field.type || "text"}
+						type={isSecretRef(value.text) ? "text" : field.type || "text"}
 						value={value.text}
 						placeholder={field.placeholder}
 						min={field.min}
@@ -1080,10 +1081,14 @@ export function AskFormBody({
 		if (field) write(draftFieldOf(doc, field, index), next);
 	};
 
-	// 只有 agent 的提问（`ask`）会被主人的消息结束；扩展自己的表单（`declinable`）没有这条路
-	const secretsAllowed = !req.declinable;
+	// 正在跑的回合里 agent 的提问（`ask`）才会被主人的消息结束；扩展自己的表单（`declinable`）、回退后重答旧提问
+	// （没有回合在跑，消息要排到重答之后）都不行
+	const running = useThread(threadId, (s) => s.running);
+	const secretsAllowed = running && !req.declinable;
 	const message = secretsAllowed ? askFormMessage(doc, values, t) : undefined;
+	const exposed = message !== undefined && hasPlainPassword(doc, values);
 	const submitForm = () => {
+		if (exposed) return;
 		const formData = buildAskFormData(doc, values);
 		answer(
 			"html" in req
@@ -1096,44 +1101,41 @@ export function AskFormBody({
 	const projectId = useThread(threadId, (s) => s.thread?.projectId);
 	const [inserting, setInserting] = useState<{
 		name: string;
+		input: TextControl;
+		opener: HTMLElement;
 		start: number;
 		end: number;
 	} | null>(null);
-	/** 面板关掉、表单重新显示后要聚焦的输入框与光标 */
-	const refocus = useRef<{ name: string; caret: number } | null>(null);
+	/** 面板关掉、表单重新显示后把焦点放回去 */
+	const refocus = useRef<(() => void) | null>(null);
 	const openInsert = useCallback(
-		(name: string, input: HTMLInputElement | HTMLTextAreaElement) => {
-			const end = input.value.length;
-			// 没点进过的输入框选区在开头，插在末尾
-			const touched = document.activeElement === input || input.selectionEnd;
-			setInserting({
-				name,
-				start: touched ? (input.selectionStart ?? end) : end,
-				end: touched ? (input.selectionEnd ?? end) : end,
-			});
+		(name: string, input: TextControl, opener: HTMLElement) => {
+			const all = input.value.length;
+			// 密码框里不能混着明文，整段换掉；没点进过的输入框选区在开头，插在末尾
+			const [start, end] =
+				input.type === "password"
+					? [0, all]
+					: document.activeElement === input || input.selectionEnd
+						? [input.selectionStart ?? all, input.selectionEnd ?? all]
+						: [all, all];
+			setInserting({ name, input, opener, start, end });
 		},
 		[],
 	);
 	useLayoutEffect(() => {
-		const to = refocus.current;
-		if (inserting || !to) return;
+		if (inserting) return;
+		refocus.current?.();
 		refocus.current = null;
-		const input = [
-			...(formRef.current?.querySelectorAll<
-				HTMLInputElement | HTMLTextAreaElement
-			>("[data-secret-field]") ?? []),
-		].find((el) => el.dataset.secretField === to.name);
-		input?.focus({ preventScroll: true });
-		input?.setSelectionRange(to.caret, to.caret);
 	}, [inserting]);
 	const finishInsert = (id: string | null) => {
 		if (!inserting) return;
-		const { name, start, end } = inserting;
-		const value = values[name] ?? { text: "", selected: [] };
-		let caret = end;
-		if (id !== null) {
+		const { name, input, opener, start, end } = inserting;
+		if (id === null) {
+			// 不回到输入框：「其他回答…」一聚焦就会被选上
+			refocus.current = () => opener.focus({ preventScroll: true });
+		} else {
+			const value = values[name] ?? { text: "", selected: [] };
 			const next = insertSecretRef(value.text, start, end, id);
-			caret = next.caret;
 			const field = doc.fields.find((f) => f.name === name);
 			handleFieldChange(name, {
 				...value,
@@ -1142,8 +1144,11 @@ export function AskFormBody({
 					? { otherActive: true }
 					: {}),
 			});
+			refocus.current = () => {
+				input.focus({ preventScroll: true });
+				input.setSelectionRange(next.caret, next.caret);
+			};
 		}
-		refocus.current = { name, caret };
 		setInserting(null);
 	};
 
@@ -1153,6 +1158,11 @@ export function AskFormBody({
 				<AskSecretPanel
 					threadId={threadId}
 					projectId={projectId ?? undefined}
+					prefill={
+						inserting.input.type === "password"
+							? inserting.input.value
+							: undefined
+					}
 					onDone={finishInsert}
 				/>
 			)}
@@ -1243,8 +1253,11 @@ export function AskFormBody({
 						})}
 					</div>
 					{message !== undefined && (
-						<p className="mt-3 text-muted text-xs">
-							{t("ui.secretAnswerNote")}
+						<p
+							role={exposed ? "alert" : undefined}
+							className={`mt-3 text-xs ${exposed ? "text-err" : "text-muted"}`}
+						>
+							{t(exposed ? "ui.secretPlainPassword" : "ui.secretAnswerNote")}
 						</p>
 					)}
 				</div>
@@ -1286,7 +1299,13 @@ export function AskFormBody({
 							{t("ui.declineAsk")}
 						</Button>
 					)}
-					<Button type="submit" size="sm" variant="accent" icon="check">
+					<Button
+						type="submit"
+						size="sm"
+						variant="accent"
+						icon="check"
+						disabled={exposed}
+					>
 						{t("common.submit")}
 					</Button>
 				</div>

@@ -19,6 +19,23 @@ export function hasSecretRef(text: string): boolean {
 	return REF_RE.test(text);
 }
 
+/** 整段就是一个引用：密码框里只有这样才不算明文。 */
+export function isSecretRef(text: string): boolean {
+	return /^@s:[a-z0-9][a-z0-9._-]{0,63}$/.test(text.trim());
+}
+
+/** 有密码框填的是明文：这时整份回答不能写成消息，否则明文会进对话记录。 */
+export function hasPlainPassword(
+	doc: AskFormDoc,
+	values: AskFormValues,
+): boolean {
+	return doc.fields.some((f) => {
+		if (f.kind !== "text" || f.type !== "password") return false;
+		const text = values[f.name]?.text.trim() ?? "";
+		return text !== "" && !isSecretRef(text);
+	});
+}
+
 /** 在 `[start, end)` 处换入一个引用；与前后文字挨着时隔开一个空格，否则 Core 认不出来。 */
 export function insertSecretRef(
 	text: string,
