@@ -50,6 +50,16 @@ export function useIntentKey(): string | undefined {
 		: undefined;
 }
 
+/** 打开对话里某条消息的导航状态：要切到聊天，但不像重新打开那样回到底部（定位由 `revealWhenReady` 做）。 */
+export const REVEAL_STATE = { orynReveal: true };
+
+/** 要露出聊天的那次导航：显式打开，或定位到其中一条消息。 */
+export function useChatKey(): string | undefined {
+	const intent = useIntentKey();
+	const { key, state } = useLocation();
+	return intent ?? (state?.orynReveal === true ? key : undefined);
+}
+
 export function useIntentNavigation(): (
 	url: string,
 	replace?: boolean,

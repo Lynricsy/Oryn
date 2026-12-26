@@ -112,6 +112,78 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		).toHaveLength(1);
 	});
 
+	it("部分操作被拒：已落地的 diff、改动数和被拒的原因都显示", () => {
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{ path: "a.ts" }}
+				result={{
+					...ok("Operation 2 makes no change", {
+						path: "/w/a.ts",
+						op: "update",
+						diff: "-2|v0\n+2|v1",
+						rejected: "Operation 2 makes no change",
+					}),
+					isError: true,
+				}}
+				defaultOpen
+			/>,
+		);
+		const text = container.textContent ?? "";
+		expect(text).toContain("v1");
+		expect(text).toContain("+1");
+		expect(text).toContain("Operation 2 makes no change");
+	});
+
+	it("多文件里有的操作全被拒：头部只算落地的文件，各文件的原因都显示", () => {
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{ input: "[b.ts]\nPUT 1.=1:\n+x\n[c.ts]\nPUT 1.=1:\n+y" }}
+				result={{
+					...ok("partly", {
+						rejected: "b.ts: …\n\nc.ts: …",
+						perFileResults: [
+							{ path: "/w/b.ts", op: "update", diff: "+1|x" },
+							{
+								path: "/w/c.ts",
+								op: "update",
+								diff: "",
+								rejected: "op 1 is stale",
+							},
+						],
+					}),
+					isError: true,
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1");
+		expect(container.textContent).toContain("op 1 is stale");
+	});
+
+	it("移动文件：头条是原路径，后面写移动到哪", () => {
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{ input: "[old.ts]\nMV new.ts" }}
+				result={ok("Moved", {
+					path: "/w/new.ts",
+					move: "/w/new.ts",
+					sourcePath: "/w/old.ts",
+					op: "update",
+				})}
+				defaultOpen
+			/>,
+		);
+		expect(container.querySelector(".tv-fgroup .tv-fh-path")?.textContent).toBe(
+			"old.ts",
+		);
+		expect(container.querySelector(".tv-edit-move")?.textContent).toContain(
+			"new.ts",
+		);
+	});
+
 	it("ast_edit 预览：标明文件尚未修改，逐文件列出改动", () => {
 		const { container } = render(
 			<ToolView

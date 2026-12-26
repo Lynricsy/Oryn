@@ -2235,6 +2235,14 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	background: var(--tv-inset);
 }
 
+/* 很长的截图按最高 320px 缩小后只剩一条，认不出：定宽，从顶部裁切，点开看全图 */
+.tv-img[data-tall] {
+	width: 160px;
+	height: 320px;
+	object-fit: cover;
+	object-position: top;
+}
+
 /* 整轮折叠行下的小图：一行，多了横向滚动 */
 .tv-imgs--thumbs {
 	flex-wrap: nowrap;

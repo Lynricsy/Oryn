@@ -57,7 +57,7 @@ import {
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import { ConversationThreadContext } from "../lib/conversation-thread";
-import { intentGeneration, useIntentKey } from "../lib/intent";
+import { intentGeneration, useChatKey } from "../lib/intent";
 import {
 	NativeHeaderContext,
 	useNativeHeaderAvailable,
@@ -413,13 +413,13 @@ function SpaceView({
 	const side = usePresence(expanded && sideOpen, PANEL_ANIM_MS);
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
-	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
 	useLayoutEffect(() => setTab("chat"), [spaceId]);
 	useLayoutEffect(() => {
-		if (intentKey) setTab("chat");
-	}, [intentKey]);
+		if (chatKey) setTab("chat");
+	}, [chatKey]);
 	// 「线程」一侧首次露出后保持挂载，收起只用 hidden：换布局时里面写到一半的内容不丢
 	const [sideMounted, setSideMounted] = useState(false);
 	if (!sideMounted && (expanded ? sideOpen : tab !== "chat"))

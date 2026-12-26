@@ -1145,7 +1145,7 @@ function ChangesView({
 							{group.map((f) => (
 								<li key={f.path} data-change-path={f.path} data-ctx-touch="">
 									<div
-										className={`flex h-8 items-center gap-2 rounded-md px-2 transition-colors duration-150 ${selected === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
+										className={`flex h-8 pointer-coarse:h-10 items-center gap-2 rounded-md px-2 transition-colors duration-150 ${selected === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
 									>
 										{stageable && (
 											<Checkbox

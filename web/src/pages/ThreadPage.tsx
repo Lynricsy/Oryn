@@ -108,7 +108,7 @@ import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
 import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
-import { useIntentKey } from "../lib/intent";
+import { useChatKey, useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
@@ -489,6 +489,7 @@ export function ThreadScreen({
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
@@ -644,16 +645,17 @@ export function ThreadScreen({
 	});
 	// 通知可以指向已挂载的同一线程。只消费一次，不因用户后来重开面板或跨断点重挂而再切回。
 	useLayoutEffect(() => {
-		if (!intentKey || shownIntent === intentKey) return;
-		shownIntent = intentKey;
-		cancelPendingReveal();
+		if (!chatKey || shownIntent === chatKey) return;
+		shownIntent = chatKey;
+		// 打开的就是其中一条消息时，定位还要继续
+		if (intentKey) cancelPendingReveal();
 		const ui = uiStore.getState();
 		if (!coordinator) {
 			ui.setThreadTab("agent");
 			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
 		}
 		if (ui.dialog?.kind === "rewind") rewind.cancel();
-	}, [intentKey, coordinator, rewind.cancel]);
+	}, [chatKey, intentKey, coordinator, rewind.cancel]);
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
 	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
