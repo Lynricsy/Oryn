@@ -64,27 +64,27 @@ function displayValue(
 
 /**
  * 表单的作答正文：首行是表单标题（没有则省略），随后每个字段一行 `- <label>: <显示值>`，空一行，
- * 再接 `{ <name>: <原始值> }` 的 JSON 围栏。围栏里选项值的 `@s:` 写成 `\u0040s:`，解析回来仍是原值。
+ * 再接 `{ <name>: <原始值> }` 的 JSON 围栏。围栏里 agent 写的 `@s:` 写成 `\u0040s:`，解析回来仍是原值。
  */
 export function formatFormAnswer(
 	form: FormBlock,
 	values: Record<string, FieldValue>,
 ): string {
+	const escaped = (s: string) => s.replaceAll("@s:", "\\u0040s:");
 	const lines: string[] = [];
 	const raw: string[] = [];
 	if (form.title) lines.push(inert(form.title));
 	for (const f of form.fields) {
-		let value = values[f.name] ?? null;
+		const value = values[f.name] ?? null;
+		const json = JSON.stringify(value);
 		// 主人自己打的字；预填内容里原有的引用除外
 		const own = typeof value === "string" && !f.options;
-		if (own)
-			value = ownWords({ text: value as string }, `${f.defaultValue ?? ""}`);
-		const shown = displayValue(f, value);
-		const json = JSON.stringify(value);
-		lines.push(`- ${inert(f.label)}: ${own ? shown : inert(shown)}`);
-		raw.push(
-			`${JSON.stringify(f.name)}:${own ? json : json.replaceAll("@s:", "\\u0040s:")}`,
-		);
+		const words = (text: string, off?: (s: string) => string) =>
+			own
+				? ownWords({ text }, `${f.defaultValue ?? ""}`, off)
+				: (off ?? inert)(text);
+		lines.push(`- ${inert(f.label)}: ${words(displayValue(f, value))}`);
+		raw.push(`${JSON.stringify(f.name)}:${words(json, escaped)}`);
 	}
 	return `${lines.join("\n")}\n\n\`\`\`json\n{${raw.join(",")}}\n\`\`\``;
 }

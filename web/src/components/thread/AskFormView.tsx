@@ -1180,9 +1180,12 @@ export function AskFormBody({
 			const head = whole
 				? `@s:${ids[0]}`
 				: withSecretRefs(text.slice(0, start), pasted, saved, t);
-			caret = head.length;
+			// 单行框会去掉换行，两个引用就粘在一起了
+			const line =
+				input instanceof HTMLInputElement ? head.replace(/\n+/g, " ") : head;
+			caret = line.length;
 			flushSync(() =>
-				putRefs(name, whole ? head : head + text.slice(end), ids),
+				putRefs(name, whole ? line : line + text.slice(end), ids),
 			);
 		}
 		input.focus({ preventScroll: true });

@@ -237,7 +237,11 @@ describe("agent 写的密钥引用不算主人授权", () => {
 		const answer: ViewAnswer = { block: "0", kind: "form", values: {} };
 		expect(
 			parseViewReceipt(buildViewReceipt("c", answer, text))?.answer,
-		).toMatchObject({ values: { env: "@s:value", note: "用 @s:mine" } });
+		).toEqual({
+			block: "0",
+			kind: "form",
+			values: { env: "@s:value", token: "@s:prefill", note: "用 @s:mine" },
+		});
 	});
 
 	it("按钮与 HTML 页给的文字整段不生效", () => {

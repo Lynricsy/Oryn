@@ -633,7 +633,7 @@ function Small({
 	const profile = useBrowserProfiles().data?.profiles.find((p) => !p.holder);
 	const room = useRoom(M46_IDS.launch).data;
 	const mcp = useAssistantMcpServers().data?.servers.find(
-		(s) => !s.workersLocked,
+		(s) => s.usable && !s.workersLocked,
 	);
 	if (!box || !profile || !room || !mcp) return null;
 	switch (kind) {
@@ -700,6 +700,35 @@ it.each([
 		expect(await screen.findByText("已关闭")).toBeInTheDocument();
 	},
 );
+
+it("MCP 使用范围：保存「所有 Bot」途中切回指定的，原来的名单还在", async () => {
+	for (const access of Object.values(server.assistant.mcpAccess))
+		access.bots = ["bot_primary"];
+	mount(<Host>{(close) => <Small kind="mcp" onClose={close} />}</Host>);
+	await screen.findByRole("dialog");
+	const pick = async (key: "botsAllOption" | "botsSomeOption") =>
+		fireEvent.click(
+			await within(dialog()).findByLabelText(
+				i18n.t(`assistantSettings.mcpAccess.${key}`),
+			),
+		);
+	const picked = () =>
+		within(dialog())
+			.queryAllByRole<HTMLInputElement>("checkbox")
+			.filter((b) => b.checked).length;
+	await waitFor(() => expect(picked()).toBe(1));
+	await pick("botsAllOption");
+	await press("保存");
+	await waitFor(() => expect(writes).toHaveLength(1));
+	await pick("botsSomeOption");
+	await act(async () => writes[0]?.release());
+	await waitFor(() => expect(button("保存")).toBeEnabled());
+	expect(picked()).toBe(1);
+	await press("保存");
+	await waitFor(() => expect(writes).toHaveLength(2));
+	expect(writes[1]?.body).toContain('"bots":["bot_primary"]');
+	await act(async () => writes[1]?.release());
+});
 
 it("新建房间：等结果期间不能再改", async () => {
 	mount(<CreateRoomDialog open onClose={() => {}} />);

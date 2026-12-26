@@ -347,7 +347,11 @@ export function McpAccessDialog({
 												label: t("assistantSettings.mcpAccess.botsSomeOption"),
 											},
 										]}
-										onChange={setMode}
+										onChange={(next) => {
+											// 名单记到本地：存过一次之后，已保存的那份不再是眼前这份
+											if (picked === null) setPicked(curPicked);
+											setMode(next);
+										}}
 									/>
 									{curMode === "some" &&
 										(botList.isPending ? (

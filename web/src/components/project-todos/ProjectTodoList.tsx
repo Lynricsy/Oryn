@@ -630,27 +630,40 @@ function TodoEditor({
 	onClose(): void;
 }): ReactNode {
 	const [text, setText] = useState(initial);
+	const latest = useRef(text);
+	latest.current = text;
 	const saved = useRef(initial.trim());
-	// 正在保存，或已经关了（输入框卸载时可能再来一次失焦）
+	// 关了之后输入框卸载，可能再来一次失焦
+	const closed = useRef(false);
 	const busy = useRef(false);
+	/** 等保存时又按了回车或失焦：存完接着存后改的 */
+	const again = useRef(false);
 	const close = () => {
-		busy.current = true;
+		closed.current = true;
 		onClose();
 	};
 	const settle = useSettle(text.trim(), close);
-	const save = async () => {
-		const sent = text.trim();
-		if (busy.current) return;
+	const save = async (): Promise<void> => {
+		if (closed.current) return;
+		if (busy.current) {
+			again.current = true;
+			return;
+		}
+		const sent = latest.current.trim();
 		if (!sent || sent === saved.current) return close();
 		busy.current = true;
+		again.current = false;
 		try {
 			await onSave(sent);
 		} catch {
-			busy.current = false;
 			return;
+		} finally {
+			busy.current = false;
 		}
 		saved.current = sent;
-		busy.current = settle(sent);
+		if (closed.current) return;
+		if (again.current && latest.current.trim() !== sent) return save();
+		settle(sent);
 	};
 	const { imeBlur, ...keys } = useTodoKeys(() => void save(), close);
 	return (

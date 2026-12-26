@@ -269,6 +269,7 @@ describe("ProjectTodoList", () => {
 
 	it.each([
 		["主人登记的", {}, true],
+		["协调者只重新打开过的", { lastEdit: { by: "space", at: 3 } }, true],
 		["agent 登记的", { origin: "agent" }, false],
 		["助手登记的", { origin: "assistant" }, false],
 		["协调者改过的", { spaceEditedAt: 3 }, false],
@@ -317,5 +318,26 @@ describe("ProjectTodoList", () => {
 		fireEvent.keyDown(box() as HTMLElement, { key: "Enter" });
 		await waitFor(() => expect(box()).toBeNull());
 		expect(kit.todos[ORYN.id]?.[0]?.text).toBe("改了很久");
+	});
+
+	it("保存途中接着改又按回车：先后两次都存，存完才关", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(A.id)).getByRole("button", { name: "更多操作" }),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+		const box = () => within(row(A.id)).queryByRole("textbox");
+		const enter = (value: string) => {
+			fireEvent.change(box() as HTMLElement, { target: { value } });
+			fireEvent.keyDown(box() as HTMLElement, { key: "Enter" });
+		};
+		enter("第一版");
+		enter("第二版");
+		await waitFor(() => expect(box()).toBeNull());
+		expect(writes().map((w) => w[2])).toEqual([
+			{ text: "第一版" },
+			{ text: "第二版" },
+		]);
 	});
 });

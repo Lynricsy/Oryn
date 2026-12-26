@@ -328,6 +328,19 @@ it("粘贴进密码框、其他回答：密码框整段换成引用，其他回�
 	);
 });
 
+it("单行框里粘贴两行、各一把密钥：引用之间留空格，不粘在一起", async () => {
+	show();
+	const other = screen.getByLabelText<HTMLInputElement>(/其他回答/);
+	paste(other, `${PASTED}\n${PASTED.replace("aB3d", "zY8x")}`);
+	for (let i = 0; i < 2; i++) {
+		await screen.findByText(new RegExp(`${i + 1}.*2`));
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+	}
+	await waitFor(() => expect(other).toHaveValue("@s:e-abc123 @s:e-abc123 "));
+});
+
 it("选「不保护」按原文粘贴；普通文字、引用不生效的表单不问", async () => {
 	const view = show();
 	const note = () => screen.getByLabelText<HTMLTextAreaElement>(/备注/);
