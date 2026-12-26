@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router";
 import type { Project } from "../../api/client";
 import { useNow } from "../../components/layout/pane-parts";
 import { Card } from "../../components/ui/data";
+import { Icon } from "../../components/ui/icons";
 import {
 	Button,
 	EmptyState,
@@ -102,9 +103,15 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 		>
 			<div data-testid="project-threads" className="flex flex-col gap-3">
 				<div className="flex flex-wrap items-center gap-2">
-					<div className="min-w-0 flex-1 basis-48">
+					<div className="relative min-w-0 flex-1 basis-48">
+						<Icon
+							name="search"
+							size={14}
+							className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+						/>
 						<TextInput
 							type="search"
+							className="pl-8"
 							aria-label={t("projectThreads.search")}
 							placeholder={t("projectThreads.search")}
 							value={text}

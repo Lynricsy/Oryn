@@ -29621,6 +29621,10 @@ components:
         threadId: { $ref: '#/components/schemas/ThreadId' }
         type: { type: string }
         reason: { type: string }
+        pressure:
+          type: array
+          items: { $ref: '#/components/schemas/OrbPressureKind' }
+          description: 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档
     LinkCtlOrbResizeResult:
       type: object
       required: [current, types]
@@ -29629,6 +29633,16 @@ components:
         types:
           type: array
           items: { $ref: '#/components/schemas/OrbType' }
+        canRequest:
+          type: boolean
+          description: 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false）
+        larger:
+          description: 只列配置时给出：比现在更大的一档；已是最大时省略
+          allOf:
+            - $ref: '#/components/schemas/OrbType'
+        largerLive:
+          type: boolean
+          description: 换成 `larger` 能否就地生效；false = 要换一台机器
         resize: { $ref: '#/components/schemas/OrbResize' }
     LinkCtlTodoListParams:
       type: object

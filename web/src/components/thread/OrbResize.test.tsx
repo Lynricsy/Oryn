@@ -3,13 +3,21 @@
  * 信息面板的「现在恢复」与没能恢复的原因；磁盘压力说明换配置没有用。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Schemas, Thread } from "../../api/client";
-import { qk } from "../../api/queries";
+import { qk, useRealtimeOrbResizeSync } from "../../api/queries";
 import i18n from "../../i18n";
 import { makeOrb, providers } from "../../mock/fixtures";
 import {
+	acceptOrbPush,
 	getThreadStore,
 	indexStore,
 	resetThreadStores,
@@ -316,5 +324,44 @@ describe("信息面板", () => {
 		expect(line).not.toHaveTextContent(hint);
 		rerender(<PressureNotice orb={orbOf({ pressure: ["disk"] })} />);
 		expect(line).toHaveTextContent(hint);
+	});
+});
+
+describe("连上后补申请状态", () => {
+	it("页面没开时提交的申请补进索引，重连后收走别处处理掉的；在途时来过推送的以推送为准", async () => {
+		let list: Orb[] = [orbOf({ resize: resize() })];
+		let gate: Promise<void> = Promise.resolve();
+		vi.stubGlobal("fetch", async () => {
+			const body = { orbs: list };
+			await gate;
+			return reply(body);
+		});
+		let reconnected = () => {};
+		const fake = {
+			onReconnected: (cb: () => void) => {
+				reconnected = cb;
+				return () => {};
+			},
+		};
+		const now = () => indexStore.getState().orbs[ORB]?.resize?.state;
+		indexStore.getState().setAll([], 1);
+		renderHook(() => useRealtimeOrbResizeSync(fake));
+		await waitFor(() => expect(now()).toBe("pending"));
+
+		list = [orbOf()];
+		reconnected();
+		await waitFor(() => expect(now()).toBeUndefined());
+
+		let release = () => {};
+		gate = new Promise((r) => {
+			release = r;
+		});
+		reconnected();
+		await act(async () => {
+			acceptOrbPush(orbOf({ resize: resize({ state: "applying" }) }));
+			release();
+			await new Promise((r) => setTimeout(r, 20));
+		});
+		expect(now()).toBe("applying");
 	});
 });

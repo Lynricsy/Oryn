@@ -66,9 +66,9 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	tabClass,
 } from "../components/ui/primitives";
 import { LoadError } from "../components/ui/QueryState";
+import { Segmented } from "../components/ui/Segmented";
 import { ARTIFACT_KINDS, kindIcon, kindLabelKey } from "../lib/artifacts/kinds";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { isImeKeyEvent } from "../lib/ime";
@@ -743,23 +743,16 @@ function OverviewScreen(): ReactNode {
 						aria-label={t("artifacts.page.toolbar")}
 						className="flex min-w-0 flex-wrap items-center gap-2"
 					>
-						<nav
-							aria-label={t("artifacts.page.kinds")}
-							className={`focus-inset flex min-w-0 items-center gap-1 overflow-x-auto ${compact ? "w-full" : ""}`}
-						>
-							{KIND_TABS.map((k) => (
-								<button
-									key={k}
-									type="button"
-									data-kind={k}
-									aria-pressed={view.kind === k}
-									className={`${tabClass(view.kind === k)} h-8 px-3 text-sm ${view.kind === k ? "bg-hover" : ""}`}
-									onClick={() => setView((v) => ({ ...v, kind: k }))}
-								>
-									{k === "all" ? t("artifacts.page.all") : t(kindLabelKey(k))}
-								</button>
-							))}
-						</nav>
+						<Segmented
+							label={t("artifacts.page.kinds")}
+							attr="data-kind"
+							options={KIND_TABS}
+							value={view.kind}
+							text={(k) =>
+								k === "all" ? t("artifacts.page.all") : t(kindLabelKey(k))
+							}
+							onChange={(kind) => setView((v) => ({ ...v, kind }))}
+						/>
 						{compact ? (
 							// 手机：筛选、显示与导入收进一个菜单
 							<div className="relative">

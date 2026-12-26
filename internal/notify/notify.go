@@ -952,6 +952,12 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 	return s.postThread(ctx, threadID, kind, body, false)
 }
 
+// PostThreadDecision 发一条需要主人决定的线程通知：静音的线程（缺省是 Space 与 Bot 派出的）也写进通知列表，只是不弹、不推送，
+// 与它的待答提问同一规则；其余照常推送。
+func (s *Service) PostThreadDecision(ctx context.Context, threadID, body string) error {
+	return s.postThread(ctx, threadID, KindInput, body, true)
+}
+
 // postThread 同 PostThread；keep 为真时，静音与归档的线程也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
 // 档位为 off 的 Space 对话同样记为已读；其中出错与待答总是写进列表。
 func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool) error {

@@ -33,6 +33,14 @@ func TestOnOrbResize(t *testing.T) {
 	assert.Equal(t, "small", res.Current)
 	assert.Len(t, res.Types, 2)
 	assert.Nil(t, res.Resize, "只列配置，不提交申请")
+	require.NotNil(t, res.Larger)
+	assert.Equal(t, "large", res.Larger.Name)
+	canRequest := func() bool {
+		out, err := call(x, "")
+		require.NoError(t, err)
+		return *out.(apigen.LinkCtlOrbResizeResult).CanRequest
+	}
+	assert.True(t, canRequest(), "普通工作线程能申请")
 	assert.Empty(t, e.actions())
 
 	_, err = call(e.newOrb(), "large")
@@ -42,7 +50,13 @@ func TestOnOrbResize(t *testing.T) {
 	require.NoError(t, err)
 	_, err = call(x, "large")
 	assert.Equal(t, CodeForbidden, ctlCode(t, err), "不可信线程")
+	assert.False(t, canRequest(), "不可信线程")
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET untrusted = 0 WHERE id = ?`, th.ID)
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orbs SET automation = 1 WHERE id = ?`, x)
+	require.NoError(t, err)
+	assert.False(t, canRequest(), "全自动线程")
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orbs SET automation = 0 WHERE id = ?`, x)
 	require.NoError(t, err)
 
 	out, err = call(x, "large")
@@ -51,6 +65,7 @@ func TestOnOrbResize(t *testing.T) {
 	require.NotNil(t, r)
 	assert.Equal(t, apigen.OrbResizePending, r.State)
 	assert.Equal(t, th.ID, r.ThreadID)
+	assert.False(t, canRequest(), "已有一条未处理的申请")
 	_, err = call(x, "large")
 	assert.Equal(t, threads.CodeResizePending, ctlCode(t, err))
 	_, err = call(x, "large")

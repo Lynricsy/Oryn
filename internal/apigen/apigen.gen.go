@@ -15761,7 +15761,9 @@ type LinkCtlOmpHomeFile struct {
 // 每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
 // 每线程 3 条 / 小时，超出 → `rate_limited`。
 type LinkCtlOrbResizeParams struct {
-	Reason *string `json:"reason,omitempty"`
+	// Pressure 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+	Reason   *string           `json:"reason,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//
@@ -15772,8 +15774,17 @@ type LinkCtlOrbResizeParams struct {
 
 // LinkCtlOrbResizeResult defines model for LinkCtlOrbResizeResult.
 type LinkCtlOrbResizeResult struct {
+	// CanRequest 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false）
+	CanRequest *bool `json:"canRequest,omitempty"`
+
 	// Current 现在的类型
 	Current string `json:"current"`
+
+	// Larger 只列配置时给出：比现在更大的一档；已是最大时省略
+	Larger *OrbType `json:"larger,omitempty"`
+
+	// LargerLive 换成 `larger` 能否就地生效；false = 要换一台机器
+	LargerLive *bool `json:"largerLive,omitempty"`
 
 	// Resize agent 换配置的一次申请
 	Resize *OrbResize `json:"resize,omitempty"`

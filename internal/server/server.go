@@ -686,7 +686,7 @@ func (s *Server) init(ctx context.Context) error {
 		}
 	})
 	s.Threads.SetResizeNotify(func(ctx context.Context, threadID, body string) {
-		if err := s.Notify.PostThread(ctx, threadID, notify.KindInput, body); err != nil {
+		if err := s.Notify.PostThreadDecision(ctx, threadID, body); err != nil {
 			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})

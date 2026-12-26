@@ -49,6 +49,7 @@ import {
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
+import { useCoarsePointer } from "../../lib/viewport";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
@@ -428,6 +429,8 @@ export function QuickAnswerOverlay({
 		}
 	};
 
+	// 触屏没有这些键，不写按键提示
+	const coarse = useCoarsePointer();
 	const index = current
 		? visible.findIndex((e) => e.key === current.key) + 1
 		: 0;
@@ -436,7 +439,7 @@ export function QuickAnswerOverlay({
 			ref={hostRef}
 			// 含遮罩：换成矮一截的说明后，松开的位置可能已在遮罩上，不能把浮层关掉
 			onClickCapture={onClickCapture}
-			className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))] pb-[max(1rem,var(--safe-bottom))]"
+			className="fixed inset-0 z-50 flex items-end justify-center sm:items-start sm:px-3 sm:pt-[max(12vh,calc(var(--safe-top)+1rem))] sm:pb-[max(1rem,var(--safe-bottom))]"
 		>
 			<button
 				type="button"
@@ -456,7 +459,8 @@ export function QuickAnswerOverlay({
 				data-quick-overlay=""
 				data-leave-free=""
 				onKeyDown={onKeyDown}
-				className="relative flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-lg outline-none"
+				// 手机上与公共弹窗（`Dialog`）一样贴屏幕底边
+				className="pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-lg outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:max-h-full sm:max-w-md sm:rounded-xl sm:pb-0 sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)]"
 			>
 				<header className="flex shrink-0 items-center gap-2 border-border border-b px-4 py-2.5 text-xs">
 					<Icon name="bolt" size={13} aria-hidden className="text-accent-ink" />
@@ -512,7 +516,7 @@ export function QuickAnswerOverlay({
 				{!current && following && (
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
-							{t("attention.quick.hintGone")}
+							{!coarse && t("attention.quick.hintGone")}
 						</span>
 						<Button key={id} data-quick-next="" onClick={advance}>
 							{t("attention.quick.next")}
@@ -523,7 +527,8 @@ export function QuickAnswerOverlay({
 				{current && (
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
-							{t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
+							{!coarse &&
+								t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
 						</span>
 						{following && (
 							<Button variant="ghost" data-quick-skip="" onClick={advance}>

@@ -139,6 +139,17 @@ func (q *Queries) OrbResizeInFlight(ctx context.Context, orbID string) (bool, er
 	return in_flight, err
 }
 
+const orbResizeOpen = `-- name: OrbResizeOpen :one
+SELECT CAST(EXISTS (SELECT 1 FROM orb_resizes WHERE orb_id = ?1 AND state IN ('pending', 'applying')) AS BOOLEAN) AS open
+`
+
+func (q *Queries) OrbResizeOpen(ctx context.Context, orbID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, orbResizeOpen, orbID)
+	var open bool
+	err := row.Scan(&open)
+	return open, err
+}
+
 const setOrbResizeBase = `-- name: SetOrbResizeBase :exec
 UPDATE orb_resizes SET from_type = ?1 WHERE id = ?2
 `
