@@ -62,6 +62,17 @@ const HandOffTextRunes = 4000
 // OutcomeSupplement 是对已经交出的结果的补充：Text 只有补充的部分，不是又运行了一次。
 const OutcomeSupplement = "supplement"
 
+// OutcomeRevised 是已经交出的结果改过了：Text 是改后的整份，代替上一份。
+const OutcomeRevised = "revised"
+
+// LateOutcome 是交出结果之后 agent 又补充或修改时的 Outcome。
+func LateOutcome(ev threads.TurnEvent) string {
+	if ev.Revised {
+		return OutcomeRevised
+	}
+	return OutcomeSupplement
+}
+
 // HandOff 是一次交给助手的运行结果（定时与 GitHub 触发规则共用，由 coord.PostToMain 收进主线）。
 type HandOff struct {
 	// Kind 是 schedule 或 trigger；SourceID / SourceName 是定时或触发规则的 id 与名字。

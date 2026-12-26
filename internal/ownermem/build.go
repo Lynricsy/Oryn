@@ -189,6 +189,8 @@ type rowCleaner struct {
 	said []string
 	// newTurn：最后一行之后来过一条没有留成行的 user 消息。
 	newTurn bool
+	// turn 跟着读到的这一轮，agent 修订了前面的答复时凭它换成新的一版。
+	turn transcript.AnswerTracker
 }
 
 func (c *rowCleaner) add(e transcript.Entry) {
@@ -198,6 +200,9 @@ func (c *rowCleaner) add(e transcript.Entry) {
 	m, ok := transcript.ParseMessage(e)
 	if !ok {
 		return
+	}
+	if m.Role == "user" || m.Role == "assistant" {
+		c.turn.AddEntry(e)
 	}
 	var r row
 	done := false
@@ -216,6 +221,11 @@ func (c *rowCleaner) add(e transcript.Entry) {
 	case "assistant":
 		r = row{role: roleAssistant, text: cleanText(stripTags(c.speech.Spoken(e, m)), c.redact, replyRunes)}
 		done = c.speech.After(e) || transcript.IsAnswer(m)
+	case "toolResult":
+		if m.ToolName == transcript.ToolReviseAnswer && c.turn.Revise(e) {
+			c.revised()
+		}
+		return
 	default:
 		return
 	}
@@ -248,6 +258,29 @@ func (c *rowCleaner) add(e transcript.Entry) {
 	}
 	c.rows = append(c.rows, r)
 	c.runes += utf8.RuneCountInString(r.text)
+}
+
+// revised 把最后一行换成修订后的各段。
+func (c *rowCleaner) revised() {
+	if len(c.said) == 0 || c.newTurn {
+		return
+	}
+	c.said = c.said[:0]
+	for _, a := range c.turn.Answers() {
+		if text := cleanText(stripTags(a.Text), c.redact, replyRunes); text != "" {
+			c.said = append(c.said, text)
+		}
+	}
+	for len(c.said) > maxSaid && utf8.RuneCountInString(strings.Join(c.said, "\n\n")) > replyRunes {
+		c.said = slices.Delete(c.said, 1, 2)
+	}
+	if len(c.said) == 0 {
+		return
+	}
+	last := &c.rows[len(c.rows)-1]
+	c.runes -= utf8.RuneCountInString(last.text)
+	last.text = transcript.JoinTexts(c.said, replyRunes)
+	c.runes += utf8.RuneCountInString(last.text)
 }
 
 func said(done bool, text string) []string {

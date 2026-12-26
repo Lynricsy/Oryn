@@ -261,6 +261,9 @@ const outcomeNeedsInput = "needs_input"
 // outcomeSupplement 是对上一份回报的补充：reply 只有补充的部分，线程没有重做，也不用再答复。
 const outcomeSupplement = "supplement"
 
+// outcomeRevised：agent 改了已经回报过的答复，reply 是改后的整份，代替上一份；其余同 outcomeSupplement。
+const outcomeRevised = "revised"
+
 // handleReport 把一个事件交给目标线程的每一份登记，以及发给它的 Space 消息。调用方持 repMu。
 func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	id := ev.threadID()
@@ -507,7 +510,11 @@ func (s *Service) reportSupplement(ctx context.Context, ev threads.TurnEvent) {
 	if i < 0 {
 		return
 	}
-	s.deliverReport(ctx, s.reported[i], threads.StateIdle, reportBody{Outcome: outcomeSupplement, Reply: ev.Text, replies: ev.Replies}, false)
+	outcome := outcomeSupplement
+	if ev.Revised {
+		outcome = outcomeRevised
+	}
+	s.deliverReport(ctx, s.reported[i], threads.StateIdle, reportBody{Outcome: outcome, Reply: ev.Text, replies: ev.Replies}, false)
 }
 
 // unconfirmedText 是「未确认」回报的说明。
@@ -651,10 +658,14 @@ func (s *Service) continueReply(ctx context.Context, t db.Thread, reply string, 
 	head := truncRunes(reply, maxReportRunes)
 	var out string
 	branch, err := s.th.MessageBranch(ctx, t.ID)
+	var revised transcript.Revised
+	if err == nil {
+		revised, err = branch.Revised(ctx)
+	}
 	if err == nil {
 		looked := 0
 		err = branch.Backward(ctx, func(e transcript.Entry) bool {
-			m, ok := transcript.ParseMessage(e)
+			m, ok := transcript.ParseMessage(revised.Apply(e, nil))
 			if !ok || m.Role != "assistant" || strings.TrimSpace(m.Text) == "" {
 				return true
 			}

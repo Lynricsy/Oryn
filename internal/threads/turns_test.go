@@ -673,3 +673,66 @@ func TestTaggedInputRecorded(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "NEW", ev.Text)
 }
+
+const reviseCall = `{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"r","name":"revise_answer"}]}`
+
+// reviseResult 是一次修订的工具结果：把第 answer 段起正文开头的 old 换成 new，改后是 text。
+func reviseResult(target string, answer, version int, old, new, text string) string {
+	return fmt.Sprintf(`{"role":"toolResult","toolName":"revise_answer","toolCallId":"r","content":[],"details":{"orynEndTurn":true,"revision":{"v":1,"target":%q,"answer":%d,"version":%d,"kind":"edits","edits":[{"start":0,"old":%q,"new":%q}],"text":%q}}}`,
+		target, answer, version, old, new, text)
+}
+
+// 结算之前改的，交出去的就是改后的；结算之后改的，再交一次整份；没改成的不交。
+func TestTurnRevisedAnswers(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, o := readyThread(f)
+	run := func(tag string, msgs ...string) {
+		cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "go", Tag: tag})
+		f.respond(th, cmd, true, `{"agentInvoked":true}`)
+		f.frame(th, `{"type":"agent_start"}`)
+		f.frame(th, agentEnd(true, msgs...))
+		f.frame(th, `{"type":"prompt_result","agentInvoked":true,"status":"completed"}`)
+	}
+	say := func(text string) string { return assistantMsg(text, "stop", "") }
+
+	run("rep_1", say("3 处"), advisorMsg, reviseCall, reviseResult("", 0, 2, "3", "4", "4 处"))
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "rep_1", Status: TurnCompleted, Text: "4 处", HasText: true}, o.turnEvents()[0])
+
+	run("rep_2", say("3 处"))
+	f.frame(th, wokenEnd(true, advisorMsg, reviseCall, reviseResult("", 0, 2, "3", "9", "对不上")))
+	assert.Empty(t, o.supplements(), "没改成")
+	f.frame(th, wokenEnd(true, advisorMsg, say("补 3")))
+	f.frame(th, wokenEnd(true, advisorMsg, reviseCall, reviseResult("", 0, 2, "3 处\n\n补 3", "4 处\n\n补 4", "4 处\n\n补 4")))
+	f.frame(th, wokenEnd(true, advisorMsg, say("核对过了")))
+	assert.Equal(t, []TurnEvent{
+		{ThreadID: th.id, Tag: "rep_2", Status: TurnCompleted, Text: "补 3", HasText: true},
+		{ThreadID: th.id, Tag: "rep_2", Status: TurnCompleted, Text: "4 处\n\n补 4", HasText: true, Revised: true},
+		{ThreadID: th.id, Tag: "rep_2", Status: TurnCompleted, Text: "核对过了", HasText: true},
+	}, o.supplements())
+}
+
+// 控制面重启后从会话记录认出以修订收尾的一轮；没改成的仍算没结束。
+func TestRecoveredOutcomeRevised(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		ok   bool
+	}{{"4 处", true}, {"对不上", false}} {
+		f := newFixture(t, Config{})
+		th, _, _ := readyThread(f)
+		_, _ = f.appendLines(th, th.orbID, "s.jsonl", 0,
+			userLine("u1", "", "[Oryn scheduled run] go", 100),
+			assistantLine("a1", "u1", "3 处", "stop", "", 101),
+			assistantLine("a2", "a1", "", "toolUse", "", 102),
+			fmt.Sprintf(`{"type":"message","id":"r1","parentId":"a2","timestamp":103,"message":%s}`, reviseResult("a1", 0, 2, "3", "4", c.text)),
+		)
+		ev, ok, err := f.s.RecoveredOutcomeMatch(context.Background(), th.id, "srn_x", starts("[Oryn scheduled run]"), 50)
+		require.NoError(t, err)
+		if !c.ok {
+			assert.False(t, ok && ev.Status == TurnCompleted, "%+v", ev)
+			continue
+		}
+		require.True(t, ok)
+		assert.Equal(t, TurnCompleted, ev.Status)
+		assert.Equal(t, "4 处", ev.Text)
+	}
+}

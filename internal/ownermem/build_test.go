@@ -203,6 +203,15 @@ func stopped(seq int64, stop, s string) transcript.Entry {
 	return e
 }
 
+// revised 是一次修订的工具结果：把 seq 为 target 的那段起的正文里开头的 old 换成 new，改后是 text。
+func revised(seq, target int64, old, new, text string) transcript.Entry {
+	e := ent(seq, "toolResult", "ok")
+	e.Payload, _ = json.Marshal(map[string]any{"message": map[string]any{"role": "toolResult", "toolName": "revise_answer", "content": "ok",
+		"details": map[string]any{"revision": map[string]any{"v": 1, "target": fmt.Sprintf("e%d", target), "answer": 0, "version": 2, "kind": "edits",
+			"edits": []map[string]any{{"start": 0, "old": old, "new": new}}, "text": text}}}})
+	return e
+}
+
 // 顾问提醒后的更正与它更正的结论都记；结论再长也挤不掉更正，中途说明不记，别的轮次不混进来。从合并的那一行起重新清洗，得到的
 // 行相同（增量提取靠它）。
 func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
@@ -224,6 +233,12 @@ func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
 			[]string{"定时跑完", "补一句"}, []string{"三个文件"}, 4},
 		{"很多段短的都放得下", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "甲"), done(3, "乙"), done(4, "丙"), done(5, "丁"), done(6, "戊"), done(7, "己"), done(8, "庚")},
 			[]string{"甲", "乙", "丙", "丁", "戊", "己", "庚"}, []string{"…"}, 2},
+		{"改了结论和后来补的话", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "改了 3 处"), done(3, "补：3 处都要重启"), revised(4, 2, "改了 3 处\n\n补：3 处", "改了 4 处\n\n补：4 处", "改了 4 处\n\n补：4 处都要重启")},
+			[]string{"改了 4 处", "补：4 处都要重启"}, []string{"3 处"}, 2},
+		{"没改成：按原文记", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "改了 3 处"), done(3, "补：3 处都要重启"), revised(4, 2, "改了 3 处\n\n补：3 处", "改了 4 处\n\n补：4 处", "改了 4 处，别的也动了")},
+			[]string{"改了 3 处", "补：3 处都要重启"}, []string{"4 处"}, 2},
+		{"改过之后又补了一段", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "改了 3 处"), revised(3, 2, "改了 3 处", "改了 4 处", "改了 4 处"), done(4, "构建也过了")},
+			[]string{"改了 4 处", "构建也过了"}, []string{"3 处"}, 2},
 		{"补了很多段", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"+long), done(3, "二"+long), done(4, "三"+long), done(5, "四"+long), done(6, "五"+long), done(7, "六"+long), done(8, "七"+long), done(9, "最后一句")},
 			[]string{"结论", "四", "五", "六", "七", "最后一句"}, []string{"二", "三"}, 2},
 	} {

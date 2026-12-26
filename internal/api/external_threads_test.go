@@ -574,3 +574,35 @@ func TestExternalThreadAudit(t *testing.T) {
 	}
 	assert.Len(t, rows, 3, "token_created、create_thread、send_message；读操作不记")
 }
+
+// 对外接口给修订后的答复，以修订收尾的一轮立刻算完成；没改成的给原文。
+func TestExternalThreadRevised(t *testing.T) {
+	for text, want := range map[string][]string{"4 处": {"4 处"}, "对不上": {"3 处"}} {
+		e := newExternalEnv(t)
+		_, secret := e.token("ci", extScopes)
+		th := e.create(secret, map[string]any{"message": "go"})
+		e.waitStatus(secret, th.ID, apigen.ExternalThreadCompleted)
+		first, _ := e.messages(secret, th.ID, "")
+		var parent *string
+		for i, msg := range []string{
+			`{"role":"user","content":"几处"}`,
+			`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"3 处"}]}`,
+			`{"role":"toolResult","toolName":"revise_answer","content":[],"details":{"revision":{"v":1,"target":"x1","answer":0,"version":2,"kind":"edits","edits":[{"start":0,"old":"3","new":"4"}],"text":"` + text + `"}}}`,
+		} {
+			id := fmt.Sprintf("x%d", i)
+			if parent == nil {
+				parent = &first.Messages[len(first.Messages)-1].ID
+			}
+			_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: th.ID, File: "z.jsonl", EntryID: id, ParentID: parent, Type: "message", Payload: []byte(`{"message":` + msg + `}`)})
+			require.NoError(t, err)
+			parent = &id
+		}
+		require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: parent, ID: th.ID}))
+		got := e.get(secret, th.ID)
+		assert.Equal(t, apigen.ExternalThreadCompleted, got.Status)
+		assert.Equal(t, want[0], deref(got.LastAssistantText))
+		page, r := e.messages(secret, th.ID, "")
+		require.Equal(t, http.StatusOK, r.status)
+		assert.Equal(t, want[0], page.Messages[len(page.Messages)-1].Text)
+	}
+}

@@ -461,7 +461,7 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 		h.Text = ev.TextWithin(schedule.HandOffTextRunes)
 	}
 	if supplement {
-		h.Outcome = schedule.OutcomeSupplement
+		h.Outcome = schedule.LateOutcome(ev)
 	}
 	s.cfg.HandOff(ctx, h)
 }

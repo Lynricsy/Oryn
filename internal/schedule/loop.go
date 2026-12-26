@@ -296,7 +296,7 @@ func (s *Service) processEvents(ctx context.Context) {
 			if run, err := s.st.Q.GetScheduleRun(ctx, ev.runID); err != nil {
 				slog.Warn("schedule: 读取运行失败，补充没有交给助手", "run", ev.runID, "err", err)
 			} else {
-				s.handOff(ctx, run, ev.threadID, OutcomeSupplement, ev.turn, "")
+				s.handOff(ctx, run, ev.threadID, LateOutcome(ev.turn), ev.turn, "")
 			}
 		case evGate:
 			s.onGate(ctx, ev.runID, ev.gate)

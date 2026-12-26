@@ -215,7 +215,14 @@ func (s *Service) serveMarkdown(w http.ResponseWriter, r *http.Request, sh db.Th
 	bw := bufio.NewWriterSize(w, 32<<10)
 	meta := transcript.MarkdownMeta{Title: title, Mode: sh.Mode, SharedAt: time.UnixMilli(sh.CreatedAt).UTC()}
 	m := transcript.NewMarkdownStream(bw, meta)
-	err = sc.eachBranchEntry(ctx, s.st.Q, markdownPageBytes, m.Add)
+	revised, err := sc.revised(ctx, s.st)
+	if err == nil {
+		var hide func(string) string
+		if sc.mask != nil {
+			hide = sc.mask.Text
+		}
+		err = sc.eachBranchEntry(ctx, s.st.Q, markdownPageBytes, func(e transcript.Entry) error { return m.Add(revised.Apply(e, hide)) })
+	}
 	if err == nil {
 		err = m.Close()
 	}

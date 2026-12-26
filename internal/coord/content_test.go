@@ -1,11 +1,13 @@
 package coord
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -124,5 +126,38 @@ func BenchmarkBranchRead(b *testing.B) {
 				}
 			})
 		})
+	}
+}
+
+// 协调者读到的是修订后的答复，续读的位置也对得上；没改成的仍是原文。
+func TestReadRevisedAnswers(t *testing.T) {
+	for text, want := range map[string][]string{"4 处\n\n补 4": {"问", "4 处\n\n补 4"}, "对不上": {"问", "3 处", "补 3"}} {
+		e := newEnv(t, true)
+		sp := e.space("s", "")
+		th := e.threadOn(e.newOrb(), "", "", sp.ID)
+		var parent *string
+		add := func(id, msg string) {
+			_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: th.ID, File: "s.jsonl", EntryID: id, ParentID: parent, Type: "message", Payload: []byte(`{"message":` + msg + `}`)})
+			require.NoError(t, err)
+			parent = &id
+		}
+		add("u", `{"role":"user","content":"问"}`)
+		add("a", `{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"3 处"}]}`)
+		add("b", `{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"补 3"}]}`)
+		body, _ := json.Marshal(text)
+		add("r", `{"role":"toolResult","toolName":"revise_answer","content":[],"details":{"revision":{"v":1,"target":"a","answer":0,"version":2,"kind":"edits","edits":[{"start":0,"old":"3 处\n\n补 3","new":"4 处\n\n补 4"}],"text":`+string(body)+`}}}`)
+		require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: parent, ID: th.ID}))
+		row, err := e.st.Q.GetThread(e.ctx, th.ID)
+		require.NoError(t, err)
+		page, err := e.c.recentMessages(e.ctx, row, 6)
+		require.NoError(t, err)
+		var got []string
+		for _, m := range page.Messages {
+			got = append(got, m.Text)
+		}
+		assert.Equal(t, want, got)
+		// 状态里的最后回复与它的续读位置是同一份正文
+		r := e.call(e.spaceChat(sp), ToolGetThreadStatus, `{"threadId":"`+th.ID+`"}`, true)
+		assert.Contains(t, fmt.Sprintf("%+v", r), page.Messages[len(page.Messages)-1].Check)
 	}
 }

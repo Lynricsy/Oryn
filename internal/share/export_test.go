@@ -2,6 +2,7 @@ package share_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -115,4 +116,43 @@ func TestExportReportsFileOnlyToken(t *testing.T) {
 		counts[f.EntryID+" "+f.Preview] += f.Count
 	}
 	require.Equal(t, map[string]int{"r1 sk-A…AA": 1, tid + ".html sk-B…BB": 1}, counts)
+}
+
+// 导出的文件与公开的 .md 写修订后的答复；没改成的写原文。JSON 是原始记录。
+func TestExportRevisedAnswers(t *testing.T) {
+	for _, c := range []struct {
+		text      string
+		want, not []string
+	}{
+		{"共 4 处\n\n补 4", []string{"共 4 处\n\n补 4\n"}, []string{"共 3 处\n\n", "补 3\n\n"}},
+		{"共 9 处", []string{"共 3 处\n\n", "补 3\n"}, []string{"共 9 处\n\n"}},
+	} {
+		e := newEnv(t)
+		e.thread(tid, "导出测试", nil)
+		say := func(id, parent, text string) {
+			e.add(tid, "s.jsonl", id, parent, "message", map[string]any{"message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": text}}}})
+		}
+		e.add(tid, "s.jsonl", "u", "", "message", map[string]any{"message": map[string]any{"role": "user", "content": "问"}})
+		say("a", "u", "共 3 处")
+		say("b", "a", "补 3")
+		e.add(tid, "s.jsonl", "r", "b", "message", map[string]any{"message": map[string]any{"role": "toolResult", "toolName": "revise_answer", "content": []any{},
+			"details": map[string]any{"revision": map[string]any{"v": 1, "target": "a", "answer": 0, "version": 2, "kind": "edits", "text": c.text,
+				"edits": []any{map[string]any{"start": 0, "old": "共 3 处\n\n补 3", "new": "共 4 处\n\n补 4"}}}}}})
+		e.leaf(tid, "r")
+		md, err := e.svc.Export(e.ctx, tid, 0, apigen.ExportThreadParams{Format: apigen.ThreadExportMarkdown})
+		require.NoError(t, err)
+		sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
+		require.NoError(t, err)
+		for _, out := range []string{string(md), do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+sh.Slug+".md").Body.String()} {
+			for _, s := range c.want {
+				require.Contains(t, out, s)
+			}
+			for _, s := range c.not {
+				require.NotContains(t, out, s)
+			}
+		}
+		raw, err := e.svc.Export(e.ctx, tid, 0, apigen.ExportThreadParams{Format: apigen.ThreadExportJSON})
+		require.NoError(t, err)
+		require.Contains(t, string(raw), "共 3 处")
+	}
 }

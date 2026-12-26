@@ -32,6 +32,8 @@ type TurnEvent struct {
 	Text    string
 	Replies []string
 	HasText bool
+	// Revised 只用在 TurnSupplemented：为真表示 agent 改了已经交出去的答复，Text 是改后的整份；为假时 Text 只有补充的部分。
+	Revised bool
 	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 说完的每一段都是 [SILENT]（transcript.Silent）。
 	// 线程已按沉默处理（不置未读、不发完成通知）；消费方据此不再交给助手。
 	Quiet bool
@@ -95,8 +97,9 @@ func (y *yieldInfo) setAnswers(answers []transcript.Answer) (silent bool) {
 // endedTurn 是最近结算过标签的那一轮：顾问之后又唤醒 agent 补充时，凭它知道补充属于哪些投递。
 type endedTurn struct {
 	tags []string
-	// turn、said：结算时读到第几轮、已有几段答复。
-	turn, said int
+	// turn、said：结算时读到第几轮、各段答复的版本。
+	turn int
+	said []int
 }
 
 // messagesSum 是一次运行的消息的摘要。
@@ -139,34 +142,41 @@ func (t *thread) noteEndedLocked(tag, status string) {
 		t.ended = endedTurn{turn: t.said.Turn()}
 	}
 	t.ended.tags = append(t.ended.tags, tag)
-	t.ended.said = len(t.said.Answers())
+	t.ended.said = t.said.Versions()
 }
 
-// supplementLocked 在结算之后顾问又让 agent 补充了时，把补充交给结算过的那些投递。调用方持有 t.mu。
+// supplementLocked 在结算之后 agent 又补充了，或改了已经交出去的答复时，转给结算过的那些投递：补充只给补的部分，改过的给整份。调用方持有 t.mu。
 func (s *Service) supplementLocked(t *thread) {
 	if len(t.ended.tags) == 0 {
 		return
 	}
-	answers := t.said.Answers()
-	if t.ended.turn != t.said.Turn() || t.ended.said > len(answers) {
+	now, sent := t.said.Versions(), t.ended.said
+	if t.ended.turn != t.said.Turn() || len(sent) > len(now) {
 		t.ended = endedTurn{}
 		return
 	}
-	late := answers[t.ended.said:]
-	n := 0
-	for n < len(late) && late[n].Supplement {
-		n++
-	}
 	tags := t.ended.tags
-	if t.ended.said += n; n < len(late) {
-		t.ended = endedTurn{} // 被别的事唤醒，另起了一段
+	t.ended.said = now
+	late := t.said.Since(len(sent))
+	revised := !slices.Equal(sent, now[:len(sent)])
+	if revised {
+		late = t.said.Answers()
+	} else {
+		n := 0
+		for n < len(late) && late[n].Supplement {
+			n++
+		}
+		if n < len(late) {
+			t.ended = endedTurn{} // 被别的事唤醒，另起了一段
+		}
+		late = late[:n]
 	}
 	var y yieldInfo
-	if n == 0 || y.setAnswers(late[:n]) {
+	if len(late) == 0 || y.setAnswers(late) {
 		return
 	}
 	for _, tag := range tags {
-		notifySupplement(s.observer(), TurnEvent{ThreadID: t.id, Tag: tag, Status: TurnCompleted, Text: y.text, Replies: y.replies, HasText: true})
+		notifySupplement(s.observer(), TurnEvent{ThreadID: t.id, Tag: tag, Status: TurnCompleted, Text: y.text, Replies: y.replies, HasText: true, Revised: revised})
 	}
 }
 

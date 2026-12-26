@@ -583,13 +583,16 @@ func TestReportsOnce(t *testing.T) {
 
 	// 回报之后又有补充：补发一条，登记不动；不是这份回报的、别人的标签不发
 	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: gen, Status: threads.TurnCompleted, Text: "missed one file", HasText: true})
+	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: gen, Status: threads.TurnCompleted, Text: "two files changed", HasText: true, Revised: true})
 	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: "rep_other", Status: threads.TurnCompleted, Text: "x", HasText: true})
 	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: "srn_x", Status: threads.TurnCompleted, Text: "x", HasText: true})
 	e.waitReport(target)
+	e.waitReport(target)
 	got = e.sent()
-	require.Len(t, got, 1)
+	require.Len(t, got, 2)
 	assert.Contains(t, got[0], " is now idle ("+gen+").\n")
 	assert.Contains(t, got[0], `"outcome":"supplement","reply":"missed one file"`)
+	assert.Contains(t, got[1], `"outcome":"revised","reply":"two files changed"`)
 	assert.True(t, e.awaitingAck(target))
 
 	// 不感兴趣的变化不入队

@@ -73,6 +73,13 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 	if doc != nil {
 		addFindings(&scan, scanText(titleFindingID, th.Title, needles, reported))
 	}
+	// 文件里写修订后的答复；修订的经过仍在工具调用里，JSON 是原始记录
+	var revised transcript.Revised
+	if doc != nil {
+		if revised, err = sc.revised(ctx, s.st); err != nil {
+			return nil, err
+		}
+	}
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	raw := func(r db.Entry) (transcript.Entry, bool) { return fromDB(r), true }
@@ -89,7 +96,7 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 			// 文件中只有节选，指纹还应覆盖完整工具结果；长度定界避免相邻条目粘连。
 			fmt.Fprintf(mac, "%d:%d:", e.Seq, len(e.Payload))
 			mac.Write(e.Payload)
-			return doc.Add(e)
+			return doc.Add(revised.Apply(e, nil))
 		}
 		if out.Len() > 1 {
 			out.WriteByte(',')

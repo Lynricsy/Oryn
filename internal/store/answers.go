@@ -60,3 +60,37 @@ func LastAnswersOn(ctx context.Context, q *db.Queries, threadID string, links []
 	}
 	return turn.Answers(), nil
 }
+
+// RevisedAnswers 找出活动分支 links 上 agent 修订过的答复（transcript.ToolReviseAnswer）。没成立的修订不算。
+func RevisedAnswers(ctx context.Context, q *db.Queries, threadID string, links []transcript.Entry) (transcript.Revised, error) {
+	var until int64
+	for _, e := range links {
+		until = max(until, e.Seq)
+	}
+	seqs, err := q.ListEntrySeqsContaining(ctx, db.ListEntrySeqsContainingParams{
+		ThreadID: threadID, UntilSeq: until, Needle: []byte(`"toolName":"` + transcript.ToolReviseAnswer + `"`),
+	})
+	if err != nil || len(seqs) == 0 {
+		return nil, err
+	}
+	out := transcript.Revised{}
+	for i, e := range links {
+		if e.Type != "message" || !slices.Contains(seqs, e.Seq) {
+			continue
+		}
+		answers, err := LastAnswersOn(ctx, q, threadID, links[:i+1], transcript.LastTurn{ThisTurn: true})
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range answers {
+			if a.Version < 2 {
+				continue
+			}
+			out[a.Seq] = a.Text
+			for _, seq := range a.Merged {
+				out[seq] = ""
+			}
+		}
+	}
+	return out, nil
+}

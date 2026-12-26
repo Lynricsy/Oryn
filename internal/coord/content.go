@@ -114,14 +114,23 @@ func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) (readP
 type visibleText func(transcript.Entry) (role, text string, ok bool)
 
 // messageText 返回取一条条目可见正文的函数：只认 user / assistant 的非空文本；主线的 assistant 消息只取发给主人的正文
-// （M41，transcript.Speech），草稿不算。red 非 nil 时正文已脱敏（未截断）。
+// （M41，transcript.Speech），草稿不算。agent 修订过的答复取最新的一版，并进前面
+// 那段的不再单独给出。red 非 nil 时正文已脱敏（未截断）。
 func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Redactor) (visibleText, error) {
 	sp, err := bots.Speech(ctx, s.st.Reader(), t)
 	if err != nil {
 		return nil, err
 	}
+	branch, err := s.th.MessageBranch(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	revised, err := branch.Revised(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return func(e transcript.Entry) (string, string, bool) {
-		m, ok := transcript.ParseMessage(e)
+		m, ok := transcript.ParseMessage(revised.Apply(e, nil))
 		if !ok || (m.Role != "user" && m.Role != "assistant") {
 			return "", "", false
 		}

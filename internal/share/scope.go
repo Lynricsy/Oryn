@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -190,6 +191,16 @@ func (sc *scope) row(ctx context.Context, q *db.Queries, seq int64) (transcript.
 		return transcript.Entry{}, false, noop, nil
 	}
 	return pe, true, release, nil
+}
+
+// revised 找出范围内 agent 修订过的答复。
+func (sc *scope) revised(ctx context.Context, st *store.Store) (transcript.Revised, error) {
+	links, err := st.MainBranchLinks(ctx, sc.thread.ID, sc.until)
+	if err != nil {
+		return nil, err
+	}
+	links = slices.DeleteFunc(transcript.ActiveBranch(links, sc.leaf), func(e transcript.Entry) bool { return !sc.on(e.Seq) })
+	return store.RevisedAnswers(ctx, st.Reader(), sc.thread.ID, links)
 }
 
 // references 报告范围内是否有公开（清洗后）的条目内容包含 needle。原始 payload 上的子串查询只用来挑候选，

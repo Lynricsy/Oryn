@@ -67,7 +67,10 @@ func (t *AnswerTracker) revise(msg json.RawMessage) {
 		return
 	}
 	for i := range later {
-		later[i].Absorbed = true
+		if a := &later[i]; !a.Absorbed {
+			t.answers[at].Merged = append(append(t.answers[at].Merged, a.Seq), a.Merged...)
+			a.Absorbed = true
+		}
 	}
 	t.answers[at].Text, t.answers[at].Version = r.Text, r.Version
 	// 改完就是说完了：顾问再提意见，之后的答复仍是补充
@@ -92,4 +95,38 @@ func (r revision) apply(prev string) (string, bool) {
 		from = *e.Start + len(old)
 	}
 	return string(utf16.Decode(append(out, units[from:]...))), true
+}
+
+// Revised 是一条分支上修订过的答复当前的正文，按那条消息的 seq；已并进前面那段的是空串。
+type Revised map[int64]string
+
+// Apply 把条目 e 的正文换成当前的一版；没修订过的原样返回。mask 不为空时正文先经它遮挡。
+func (r Revised) Apply(e Entry, mask func(string) string) Entry {
+	text, ok := r[e.Seq]
+	if !ok {
+		return e
+	}
+	var p, m map[string]json.RawMessage
+	if json.Unmarshal(e.Payload, &p) != nil || json.Unmarshal(p["message"], &m) != nil {
+		return e
+	}
+	if mask != nil {
+		text = mask(text)
+	}
+	var bs []json.RawMessage
+	if json.Unmarshal(m["content"], &bs) != nil {
+		m["content"] = marshalNoEscape(text)
+	} else {
+		bs = slices.DeleteFunc(bs, func(b json.RawMessage) bool {
+			var h block
+			return json.Unmarshal(b, &h) == nil && h.Type == "text"
+		})
+		if text != "" {
+			bs = append(bs, marshalNoEscape(map[string]string{"type": "text", "text": text}))
+		}
+		m["content"] = marshalNoEscape(bs)
+	}
+	p["message"] = marshalNoEscape(m)
+	e.Payload = marshalNoEscape(p)
+	return e
 }

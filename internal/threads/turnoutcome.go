@@ -140,6 +140,12 @@ func (c *turnScan) message(e transcript.Entry) (next bool) {
 		c.end, c.crashed, c.restarted = nil, false, false
 	case m.Role == "user" && !m.Synthetic:
 		return !m.Steering || c.end != nil || c.restarted
+	case m.Role == "toolResult" && m.ToolName == transcript.ToolReviseAnswer:
+		if c.said.Revise(e) { // 改完就是说完了，之后没有别的回复
+			y := yieldInfo{status: TurnCompleted}
+			y.setAnswers(c.said.Answers())
+			c.end = &y
+		}
 	case m.Role == "assistant":
 		if strings.TrimSpace(m.Text) != "" {
 			c.text, c.hasText = m.Text, true

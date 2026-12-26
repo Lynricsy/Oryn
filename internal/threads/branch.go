@@ -174,7 +174,12 @@ func (b MessageBranch) LastAnswers(ctx context.Context, turn transcript.LastTurn
 	return store.LastAnswersOn(ctx, b.q, b.threadID, b.links, turn)
 }
 
-// LastRole 返回最后一条 user / assistant / toolResult 消息的角色。
+// Revised 返回分支上 agent 修订过的答复。
+func (b MessageBranch) Revised(ctx context.Context) (transcript.Revised, error) {
+	return store.RevisedAnswers(ctx, b.q, b.threadID, b.links)
+}
+
+// LastRole 返回最后一条 user / assistant / toolResult 消息的角色。以修订答复收尾的一轮算 assistant：之后没有别的回复。
 func (b MessageBranch) LastRole(ctx context.Context) (role string, err error) {
 	err = b.Backward(ctx, func(e transcript.Entry) bool {
 		m, ok := transcript.ParseMessage(e)
@@ -183,6 +188,9 @@ func (b MessageBranch) LastRole(ctx context.Context) (role string, err error) {
 		}
 		if m.Role == "user" || m.Role == "assistant" || m.Role == "toolResult" {
 			role = m.Role
+			if m.ToolName == transcript.ToolReviseAnswer && !m.IsError {
+				role = "assistant"
+			}
 		}
 		return role == ""
 	})

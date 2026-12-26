@@ -24,6 +24,8 @@ type Answer struct {
 	Supplement bool
 	// Version 是当前正文的版本：原文是 1，agent 每修订一次加一（revise.go）。
 	Version int
+	// Merged 是并进这一版的后面几段的 seq。
+	Merged []int64
 	// Absorbed 为真表示它已经并进前面那段的新版，不再单独算一段（Answers 不返回）。
 	Absorbed bool
 }
@@ -53,6 +55,13 @@ type answerFrame struct {
 	Synthetic   bool   `json:"synthetic"`
 	ToolName    string `json:"toolName"`
 	IsError     bool   `json:"isError"`
+}
+
+// Revise 读一条工具结果；它把前面的答复改成了新的一版时返回真。
+func (t *AnswerTracker) Revise(e Entry) bool {
+	before := t.Versions()
+	t.AddEntry(e)
+	return !slices.Equal(before, t.Versions())
 }
 
 // AddEntry 读一条活动分支上的条目。
@@ -155,6 +164,22 @@ func answerStop(stop string) bool {
 	return false
 }
 
+// Versions 是这一轮每一段答复的版本，已并进前面那段的为 0。前后两次不同，就是说过新的，或改过旧的。
+func (t *AnswerTracker) Versions() []int {
+	out := make([]int, len(t.answers))
+	for i, a := range t.answers {
+		if !a.Absorbed {
+			out[i] = a.Version
+		}
+	}
+	return out
+}
+
+// Since 返回第 n 段（按 Versions 的序号）起仍单独算一段的答复。
+func (t *AnswerTracker) Since(n int) []Answer {
+	return slices.DeleteFunc(slices.Clone(t.answers[n:]), func(a Answer) bool { return a.Absorbed })
+}
+
 // Answers 返回当前这一轮说完的答复；一段也没有时是最近一条有正文的助手消息，仍没有则为空。
 func (t *AnswerTracker) Answers() []Answer {
 	if len(t.answers) == 0 && t.last.Text != "" {
@@ -162,7 +187,7 @@ func (t *AnswerTracker) Answers() []Answer {
 		a.Supplement = false
 		return []Answer{a}
 	}
-	return slices.DeleteFunc(slices.Clone(t.answers), func(a Answer) bool { return a.Absorbed })
+	return t.Since(0)
 }
 
 // contentText 取消息的正文：text 块以 "\n" 连接，与 ParseMessage 相同。

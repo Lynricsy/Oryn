@@ -515,6 +515,11 @@ func (s *Server) ListExternalThreadMessages(w http.ResponseWriter, r *http.Reque
 		c.internal(err)
 		return
 	}
+	revised, err := branch.Revised(r.Context())
+	if err != nil {
+		c.internal(err)
+		return
+	}
 	if params.Cursor != nil && *params.Cursor != "" {
 		file, entryID, ok := decodeExternalCursor(*params.Cursor)
 		if !ok {
@@ -530,7 +535,7 @@ func (s *Server) ListExternalThreadMessages(w http.ResponseWriter, r *http.Reque
 	out := apigen.ExternalMessagePage{Messages: []apigen.ExternalMessage{}}
 	var last transcript.Entry
 	err = branch.Forward(r.Context(), func(e transcript.Entry) bool {
-		m, ok := externalMessage(e)
+		m, ok := externalMessage(revised.Apply(e, nil))
 		if !ok {
 			return true
 		}

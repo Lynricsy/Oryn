@@ -9546,7 +9546,8 @@
 			"aborted": "Aborted",
 			"needs_input": "Needs you",
 			"unknown": "Unconfirmed",
-			"supplement": "Update"
+			"supplement": "Update",
+			"revised": "Edited"
 		}
 	},
 	"mainline": {
