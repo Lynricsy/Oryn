@@ -200,6 +200,9 @@ describe("rewindTo", () => {
 		at("a2");
 		await rewindTo(T, "a1", { rewindsBefore: false });
 		expect(left()).toEqual(["u3", "u2"]);
+		at("a3"); // 撤销回退之后再退到 u3 之前：u2 又在当前对话里了
+		await rewindTo(T, "u3");
+		expect(left()).toEqual(["u3"]);
 		uiStore.getState().setRewound(T, null);
 		at("a1");
 		await rewindTo(T, "a3", { rewindsBefore: false });

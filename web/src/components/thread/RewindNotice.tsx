@@ -38,10 +38,12 @@ function LeftTurns({
 	ids: readonly string[];
 }): ReactNode {
 	const { t } = useTranslation();
-	const turns = useTurns(threadId).filter((x) => ids.includes(x.id));
+	const turns = useTurns(threadId).filter(
+		(x) => ids.includes(x.id) && !x.current,
+	);
 	const list = useTurnList(threadId, false);
 	const orb = useOrbOf(threadId);
-	if (turns.length === 0 || turns.some((x) => x.current)) return null;
+	if (turns.length === 0) return null;
 	const git = new Map(list.data?.turns.map((x) => [x.turn, x]));
 	// 有快照的按快照算（含命令改的），否则看编辑记录；还在问环境时先不出现，免得闪一下
 	const changed = (x: Turn) =>

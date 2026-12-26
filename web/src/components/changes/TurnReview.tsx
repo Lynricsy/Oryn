@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type RunReviewSel, uiStore } from "../../state/ui";
+import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
 import { Button, Toggle } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
@@ -20,7 +21,13 @@ import {
 	useTurns,
 } from "./TurnUndo";
 import { useTurnSnapshot } from "./turn-snapshot";
-import { fileKey, turnBlocked, undonePaths, useTurnList } from "./turn-undo";
+import {
+	fileKey,
+	turnBlocked,
+	undonePaths,
+	undosOf,
+	useTurnList,
+} from "./turn-undo";
 
 export default function TurnReview(props: {
 	threadId: string;
@@ -58,15 +65,14 @@ function OneTurn({
 	const base = { threadId, review, onClose, openFile };
 	const list = useTurnList(threadId, false, review.turn !== undefined);
 	const turns = useTurns(threadId);
+	const coordinator = useOrbOf(threadId)?.coordinator;
 	if (!snapshot.supported) return <RunReview {...base} />;
 	const { status, reason, refreshing } = snapshot;
 	const off = status === "unavailable";
 	const on = (review.compare ?? status === "ready") && !off;
 	const files = snapshot.repos.reduce((n, r) => n + (r.files?.length ?? 0), 0);
-	const undone = (list.data?.undos ?? []).filter(
-		(u) => review.turn !== undefined && u.turns.includes(review.turn),
-	);
-	const back = undonePaths(undone);
+	const undone = undosOf(list.data?.undos ?? [], review.turn);
+	const back = undonePaths(undone, review.turn ?? "");
 	const left =
 		undone.length > 0
 			? snapshot.repos.flatMap((r) =>
@@ -164,7 +170,7 @@ function OneTurn({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">{main}</div>
-			{!empty && (
+			{!empty && !coordinator && (
 				<UndoBar
 					threadId={threadId}
 					turns={[{ id: review.turn ?? "", label }]}

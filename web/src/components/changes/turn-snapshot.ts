@@ -176,6 +176,18 @@ export function recordedRun(
 	toolResults: TurnMenuTurn["toolResults"],
 	cwd: string | undefined,
 ): RunChanges {
+	const { calls, facts } = recordedCalls(messages, toolResults);
+	return collectRunChanges(calls, facts, cwd);
+}
+
+/**
+ * 各次工具调用与它们的结果。`raw`：路径照结果里写的给，不换成参数里的写法（那是给人看的，几个仓库有同名文件时会认错）。
+ */
+function recordedCalls(
+	messages: TurnMenuTurn["messages"],
+	toolResults: TurnMenuTurn["toolResults"],
+	raw = false,
+) {
 	const calls = messages.flatMap((m) =>
 		Array.isArray(m.content)
 			? m.content.filter(
@@ -187,11 +199,21 @@ export function recordedRun(
 	const facts = calls.map((c) =>
 		toolFacts({
 			name: typeof c.name === "string" ? c.name : "tool",
-			args: c.arguments,
+			args: raw && c.name === "edit" ? {} : c.arguments,
 			result: toolResultLike(toolResults.get(c.id)),
 		}),
 	);
-	return collectRunChanges(calls, facts, cwd);
+	return { calls, facts };
+}
+
+/** 编辑工具确实改动了的路径，照结果里的写法（多为绝对路径）。 */
+export function recordedPaths(
+	messages: TurnMenuTurn["messages"],
+	toolResults: TurnMenuTurn["toolResults"],
+): string[] {
+	return recordedCalls(messages, toolResults, true).facts.flatMap((f) =>
+		(f.changes ?? []).flatMap((c) => (c.from ? [c.path, c.from] : [c.path])),
+	);
 }
 
 /**
@@ -260,7 +282,7 @@ export function useTurnReviewMenu(
 	const { t } = useTranslation();
 	const orb = useOrbOf(threadId);
 	const supported = hasSnapshots(orb);
-	const runner = orb?.kind === "runner";
+	const readOnly = orb?.kind === "runner" || orb?.coordinator === true;
 	const { dialog } = useRunReviewHost(threadId, panel);
 	// 还没结束的一轮没有收拍，不给入口
 	const open = useThread(threadId, runningTail);
@@ -277,7 +299,7 @@ export function useTurnReviewMenu(
 										label: t("runReview.compare.toggle"),
 										onSelect: () => openTurnCompare(threadId, turn, dialog),
 									},
-									...(runner
+									...(readOnly
 										? []
 										: [
 												{
@@ -290,7 +312,7 @@ export function useTurnReviewMenu(
 											]),
 								]
 				: null,
-		[supported, runner, threadId, dialog, open, t],
+		[supported, readOnly, threadId, dialog, open, t],
 	);
 }
 

@@ -33,6 +33,7 @@ const item = (
 	status: "ready",
 	merged: false,
 	saved: false,
+	end: "e",
 	...more,
 });
 
@@ -42,6 +43,7 @@ let undos: S["TurnUndoRecord"][];
 let turnRepos: S["GitTurnRepo"][];
 let token: string;
 let calls: { path: string; body: Record<string, unknown> }[];
+let hold: Promise<void> | null;
 let refuse: { status: number; code: string } | null;
 
 const reply = (body: unknown, status = 200) =>
@@ -55,6 +57,7 @@ function respond(path: string, body: Record<string, unknown>): Response {
 		case "turns":
 			return reply({ turns: [{ turn: "u2", repos: turnRepos }], undos });
 		case "turn-undo/preview":
+			if (!token) return reply({ code: "orb_busy", message: "x" }, 503);
 			return reply({
 				token,
 				repos: [
@@ -63,7 +66,6 @@ function respond(path: string, body: Record<string, unknown>): Response {
 						unavailable: [],
 						mixed,
 						items,
-						end: "e",
 						now: "n",
 						target: "t",
 					},
@@ -121,6 +123,7 @@ beforeEach(() => {
 	token = "one";
 	calls = [];
 	refuse = null;
+	hold = null;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -131,6 +134,7 @@ beforeEach(() => {
 			const path = new URL(req.url).pathname.split("/git/")[1] ?? "";
 			const body = req.method === "POST" ? await req.json() : {};
 			calls.push({ path, body });
+			if (path === "turn-undo") await hold;
 			return respond(path, body);
 		}),
 	);
@@ -219,6 +223,88 @@ it("说不准是谁改的时候，没有编辑记录的默认不勾", async () =
 	expect(await box("edited.ts")).toBeChecked();
 	expect(await box("made.txt")).not.toBeChecked();
 	expect(await submit(1)).toBeEnabled();
+});
+
+it("一起撤几轮：只看真改动了这个文件的轮次有没有编辑记录", async () => {
+	mixed = true;
+	const other = item("edited.ts");
+	other.file.turns = ["u1"]; // 用编辑工具改它的是 u2，这处净改动却是 u1 里来的
+	items = [other];
+	act(() => uiStore.getState().openTurnUndo(T, ["u1", "u2"]));
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	expect(await box("edited.ts")).not.toBeChecked();
+});
+
+it("几个路径绑成一项时全部写出来", async () => {
+	const swap = item("a/one");
+	swap.file = {
+		...swap.file,
+		oldPath: "a",
+		action: "rename",
+		paths: ["a", "a/one", "a/two"],
+	};
+	items = [swap];
+	open();
+	expect(await screen.findByText(/a\/two/)).toBeInTheDocument();
+});
+
+it("过期之后重取失败：不拿旧清单继续", async () => {
+	open();
+	await submit(2);
+	refuse = { status: 409, code: "turn_undo_stale" };
+	token = "";
+	fireEvent.click(await submit(2));
+	expect(await screen.findByText(t("turnUndo.staleOnly"))).toBeInTheDocument();
+	expect(await submit(2)).toBeDisabled();
+	expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+it("写入期间不能改勾选、不能取消", async () => {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	hold = promise;
+	open();
+	fireEvent.click(await submit(2));
+	expect(await box("edited.ts")).toBeDisabled();
+	expect(
+		screen
+			.getAllByRole("button", { name: t("common.cancel") })
+			.every((b) => (b as HTMLButtonElement).disabled),
+	).toBe(true);
+	resolve();
+	await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+});
+
+it("一起选了几轮、只撤了其中一轮的文件：别的轮次不标、不给恢复", async () => {
+	undos = [
+		{
+			id: "r9",
+			at: 1,
+			turns: ["u1", "u2"],
+			repos: [{ files: [item("edited.ts").file] }],
+		},
+	];
+	act(() =>
+		uiStore.getState().openRunReview(T, {
+			key: "u1",
+			turn: "u1",
+			run: { files: [], edits: 0, sig: "" },
+		}),
+	);
+	const client = new QueryClient();
+	render(
+		<QueryClientProvider client={client}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	await waitFor(() => expect(calls.some((c) => c.path === "turns")).toBe(true));
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(
+		screen.queryByRole("button", { name: t("turnUndo.restore") }),
+	).toBeNull();
 });
 
 it("撤不了的没有勾选框，也不会提交", async () => {

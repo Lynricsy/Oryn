@@ -21,6 +21,7 @@ import { InterruptedNotice, UndoneNotices, useTurns } from "./TurnUndo";
 import {
 	turnBlocked,
 	turnReviewSel,
+	undosOf,
 	useTurnList,
 	useUndoBlock,
 } from "./turn-undo";
@@ -44,7 +45,7 @@ export function TurnList({
 	const shown = turns.filter((x) => byId.has(x.id));
 	const undos = query.data?.undos ?? [];
 	const here = undos.filter((u) =>
-		u.turns.some((id) => turns.some((x) => x.id === id)),
+		turns.some((x) => undosOf([u], x.id).length > 0),
 	);
 
 	const rows = (list: readonly Turn[]) => (
@@ -54,7 +55,7 @@ export function TurnList({
 					key={turn.id}
 					turn={turn}
 					git={byId.get(turn.id)}
-					undone={undos.some((u) => u.turns.includes(turn.id))}
+					undone={undosOf(undos, turn.id).length > 0}
 					onOpen={() => {
 						const { entries, thread } = getThreadStore(threadId).getState();
 						uiStore.getState().openRunReview(threadId, {

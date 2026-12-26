@@ -25,11 +25,17 @@ import {
 	type GitTurnList,
 	listTurns,
 	restoreTurnUndo,
+	type TurnUndoItem,
 	type TurnUndoReason,
 	type TurnUndoRecord,
 	type TurnUndoRepo,
 } from "./git";
-import { hasToolCall, recordedRun, turnReviewOf } from "./turn-snapshot";
+import {
+	hasToolCall,
+	recordedPaths,
+	recordedRun,
+	turnReviewOf,
+} from "./turn-snapshot";
 import type { Turn } from "./turns";
 
 const FEATURE = "turn-undo";
@@ -40,6 +46,7 @@ export function canUndo(orb: Orb | undefined): boolean {
 		orb !== undefined &&
 		orb.state !== "deleted" &&
 		orb.kind !== "runner" &&
+		!orb.coordinator &&
 		(orb.features?.includes(FEATURE) ?? true)
 	);
 }
@@ -97,13 +104,29 @@ export function fileKey(mount: string | undefined, path: string): string {
 	return `${mount ?? ""}\0${path}`;
 }
 
-/** 这几次撤回涉及的全部路径（改名的新旧名字都算），键见 `fileKey`。 */
-export function undonePaths(records: readonly TurnUndoRecord[]): Set<string> {
+/** 还没恢复的撤回里，真撤了这一轮文件的那几次：一起选了几轮、只勾了其中一轮的文件时，别的轮次不算撤过。 */
+export function undosOf(
+	records: readonly TurnUndoRecord[],
+	turn: string | undefined,
+): TurnUndoRecord[] {
+	return records.filter((u) =>
+		u.repos.some((r) =>
+			r.files.some((f) => turn !== undefined && f.turns.includes(turn)),
+		),
+	);
+}
+
+/** 这一轮已经撤回的全部路径（改名的新旧名字都算），键见 `fileKey`。 */
+export function undonePaths(
+	records: readonly TurnUndoRecord[],
+	turn: string,
+): Set<string> {
 	const out = new Set<string>();
 	for (const rec of records)
 		for (const r of rec.repos)
 			for (const f of r.files)
-				for (const p of f.paths) out.add(fileKey(r.mount, p));
+				if (f.turns.includes(turn))
+					for (const p of f.paths) out.add(fileKey(r.mount, p));
 	return out;
 }
 
@@ -129,19 +152,32 @@ export function countFiles(rec: TurnUndoRecord): number {
 	return rec.repos.reduce((n, r) => n + r.files.length, 0);
 }
 
-/** 这几轮里编辑工具改过的文件（绝对路径）；命令改的、子 agent 改的不在其中。 */
+/**
+ * 每一轮里编辑工具改过的文件（绝对路径）；命令改的、子 agent 改的不在其中。
+ * 相对路径只在知道那一轮的工作目录时才补全，补不全的宁可当作没有记录。
+ */
 export function editedPaths(
 	turns: readonly Turn[],
-	cwd: string | undefined,
-): Set<string> {
-	const out = new Set<string>();
-	for (const t of turns)
-		for (const f of turnRun(t, cwd).files) {
-			out.add(runFileAbsPath(f.path, cwd));
-			for (const c of f.changes)
-				if (c.from) out.add(runFileAbsPath(c.from, cwd));
-		}
-	return out;
+	entries: readonly Entry[],
+	threadCwd: string | undefined,
+): Map<string, Set<string>> {
+	return new Map(
+		turns.map((turn) => {
+			const cwd = sessionCwdBefore(entries, turn.id) ?? threadCwd;
+			const paths = recordedPaths(
+				turn.messages as Parameters<typeof recordedPaths>[0],
+				turn.toolResults as Parameters<typeof recordedPaths>[1],
+			);
+			return [
+				turn.id,
+				new Set(
+					paths
+						.map((p) => runFileAbsPath(p, cwd))
+						.filter((p) => p.startsWith("/")),
+				),
+			];
+		}),
+	);
 }
 
 export function turnRun(turn: Turn, cwd: string | undefined) {
@@ -168,16 +204,14 @@ export function turnReviewSel(
 	};
 }
 
-/**
- * 这些路径里有编辑工具改过的。长对话只加载了末尾时不知道工作目录，记录里的相对路径补不全：agent 默认就在主仓库里，按主仓库算。
- */
+/** 要撤的这几轮里，有没有哪一轮是用编辑工具改它的。只看真改动了它的轮次：别的轮次的记录说明不了这处改动是谁的。 */
 export function wasEdited(
-	repo: Pick<TurnUndoRepo, "root" | "mount">,
-	paths: readonly string[],
-	edited: ReadonlySet<string>,
+	repo: Pick<TurnUndoRepo, "root">,
+	file: TurnUndoItem["file"],
+	edited: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
-	return paths.some(
-		(p) => edited.has(`${repo.root}/${p}`) || (!repo.mount && edited.has(p)),
+	return file.turns.some((turn) =>
+		file.paths.some((p) => edited.get(turn)?.has(`${repo.root}/${p}`)),
 	);
 }
 

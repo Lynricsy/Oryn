@@ -12806,7 +12806,10 @@
 		"earlier": "加载更早的对话",
 		"rewound": "对话已回退，文件没有动",
 		"rewoundTurns_one": "离开的 {{count}} 轮改过文件",
-		"rewoundTurns_other": "离开的 {{count}} 轮改过文件"
+		"rewoundTurns_other": "离开的 {{count}} 轮改过文件",
+		"staleOnly": "清单打开之后工作区又变了，一个文件都没写。",
+		"bound": "这几个路径只能一起撤：{{files}}",
+		"showFiles": "看是哪些文件"
 	},
 	"review": {
 		"repoMain": "主仓库",

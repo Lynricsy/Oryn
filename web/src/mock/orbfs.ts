@@ -1040,6 +1040,7 @@ async function handleTurnUndo(
 								: "ready",
 						merged: false,
 						saved: false,
+						end: "end",
 					});
 				}
 			}
@@ -1049,7 +1050,6 @@ async function handleTurnUndo(
 				unavailable,
 				mixed: false,
 				items: [...items.values()],
-				end: "end",
 				now: "now",
 				target: "target",
 			};

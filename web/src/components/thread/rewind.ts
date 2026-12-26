@@ -260,16 +260,16 @@ function noteLeftTurns(
 		.map((e) => e.entryId);
 	const at = path.indexOf(to);
 	const kept = new Set(path.slice(0, before ? at : at + 1));
-	const left =
-		at < 0
-			? []
-			: turnsOf(entries, leaf)
-					.filter((x) => x.current && !kept.has(x.id))
-					.map((x) => x.id);
+	const all = turnsOf(entries, leaf);
 	const { rewound, setRewound } = uiStore.getState();
 	const last = rewound[threadId];
-	const turns =
-		last && !spokeSince(entries, last.seq) ? [...last.turns, ...left] : left;
+	// 撤销过回退的，那几轮又回到当前对话里了
+	const earlier =
+		last && !spokeSince(entries, last.seq)
+			? last.turns.filter((id) => all.some((x) => x.id === id && !x.current))
+			: [];
+	const left = at < 0 ? [] : all.filter((x) => x.current && !kept.has(x.id));
+	const turns = [...earlier, ...left.map((x) => x.id)];
 	setRewound(threadId, turns.length > 0 ? { turns, seq } : null);
 }
 

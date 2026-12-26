@@ -10,7 +10,6 @@ import { reviewRepoLabel } from "../../state/review-drafts";
 import { useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { type RunReviewSel, uiStore } from "../../state/ui";
-import { sessionCwdBefore } from "../embeds/atoms";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -72,11 +71,11 @@ export function useTurns(threadId: string): Turn[] {
 
 function rowsOf(
 	repos: readonly TurnUndoRepo[],
-	edited: ReadonlySet<string>,
+	edited: ReadonlyMap<string, ReadonlySet<string>>,
 ): Row[] {
 	return repos.flatMap((repo) =>
 		repo.items.map((item) => {
-			const known = wasEdited(repo, item.file.paths, edited);
+			const known = wasEdited(repo, item.file, edited);
 			return {
 				key: fileKey(repo.mount, item.file.path),
 				repo,
@@ -120,8 +119,7 @@ export function UndoReview({
 	const [failure, setFailure] = useState<string | null>(null);
 
 	const turns = all.filter((x) => ids.includes(x.id));
-	const cwd = sessionCwdBefore(entries, undefined) ?? threadCwd;
-	const edited = editedPaths(turns, cwd);
+	const edited = editedPaths(turns, entries, threadCwd);
 	const repos = preview.data?.repos ?? [];
 	const rows = rowsOf(repos, edited);
 	const kept = rows.filter(
@@ -134,7 +132,12 @@ export function UndoReview({
 	const missing = repos.flatMap((r) =>
 		r.unavailable.map((m) => ({ ...m, mount: r.mount })),
 	);
-	const close = () => uiStore.getState().closeTurnUndo(threadId);
+	const close = () => {
+		// 写入期间主人可能已经打开了别的清单，那份不关
+		const ui = uiStore.getState();
+		if (ui.runReview[threadId]?.undo === review.undo)
+			ui.closeTurnUndo(threadId);
+	};
 	const { restore } = useRestoreUndo(threadId);
 
 	const submit = async () => {
@@ -152,7 +155,6 @@ export function UndoReview({
 				{ orbId, threadId },
 				{ turns: ids, token: preview.data.token, select },
 			);
-			refreshTurns(client, orbId);
 			showToast({
 				text: t("turnUndo.done", { count: countFiles(rec) }),
 				action: { label: t("turnUndo.restore"), run: () => restore(rec.id) },
@@ -161,12 +163,14 @@ export function UndoReview({
 			close();
 		} catch (e) {
 			const { stale, text } = undoError(e, t);
-			setFailure(text);
 			if (stale) {
 				setOpen(null);
-				await preview.refetch();
-			}
+				const { error } = await preview.refetch();
+				setFailure(t(error ? "turnUndo.staleOnly" : "turnUndo.stale"));
+			} else setFailure(text);
 		} finally {
+			// 等不到应答时也可能已经写完了
+			refreshTurns(client, orbId);
 			setSending(false);
 		}
 	};
@@ -204,6 +208,7 @@ export function UndoReview({
 							key={r.key}
 							row={r}
 							checked={off ? undefined : picked.includes(r)}
+							disabled={sending}
 							onCheck={(v) => setChoice((c) => ({ ...c, [r.key]: v }))}
 							onOpen={() => setOpen(r.key)}
 						/>
@@ -215,7 +220,12 @@ export function UndoReview({
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-turn-undo="">
 			<div className="flex min-h-9 shrink-0 items-center gap-1.5 border-border border-b px-2 py-1">
-				<IconButton icon="back" label={t("common.cancel")} onClick={close} />
+				<IconButton
+					icon="back"
+					label={t("common.cancel")}
+					disabled={sending}
+					onClick={close}
+				/>
 				<Icon name="undo" size={14} className="shrink-0 text-faint" />
 				<span className="min-w-0 truncate font-medium text-sm">
 					{ids.length === 1
@@ -289,7 +299,7 @@ export function UndoReview({
 					<div className="p-6">
 						<EmptyState icon="undo" title={t(`turnUndo.block.${block}`)} />
 					</div>
-				) : preview.error && !preview.data ? (
+				) : preview.error ? (
 					<div className="p-3">
 						<LoadError query={preview} />
 					</div>
@@ -341,7 +351,7 @@ export function UndoReview({
 				)}
 			</div>
 			<div className="flex shrink-0 items-center gap-2 border-border border-t px-3 py-2.5">
-				<Button size="sm" onClick={close}>
+				<Button size="sm" disabled={sending} onClick={close}>
 					{t("common.cancel")}
 				</Button>
 				<span className="min-w-0 flex-1 text-right text-2xs text-muted">
@@ -351,7 +361,9 @@ export function UndoReview({
 					size="sm"
 					variant="primary"
 					pending={sending || (preview.isFetching && !!preview.data)}
-					disabled={picked.length === 0 || block !== null}
+					disabled={
+						picked.length === 0 || block !== null || preview.error !== null
+					}
 					onClick={() => void submit()}
 				>
 					{t("turnUndo.submit", { count: picked.length })}
@@ -364,10 +376,12 @@ export function UndoReview({
 function UndoRow({
 	row,
 	checked,
+	disabled,
 	onCheck,
 	onOpen,
 }: {
 	row: Row;
+	disabled: boolean;
 	/** 不能撤的不给勾选框 */
 	checked: boolean | undefined;
 	onCheck(v: boolean): void;
@@ -382,6 +396,9 @@ function UndoRow({
 		blocked && t(`turnUndo.blocked.${reason ?? "content"}`),
 		merged && t("turnUndo.merged"),
 		saved && t("turnUndo.saved"),
+		// 文件和同名目录互换过的，几个路径绑在一起：全部写出来
+		file.paths.length > (file.oldPath ? 2 : 1) &&
+			t("turnUndo.bound", { files: file.paths.join("、") }),
 		row.repo.mount && t("turnUndo.linked", { name: row.repo.mount }),
 	].filter(Boolean);
 	return (
@@ -394,6 +411,7 @@ function UndoRow({
 			) : (
 				<Checkbox
 					checked={checked}
+					disabled={disabled}
 					aria-label={file.path}
 					onChange={(e) => onCheck(e.currentTarget.checked)}
 				/>
@@ -450,7 +468,7 @@ function UndoFile({
 	const { t } = useTranslation();
 	const { path, oldPath, action } = item.file;
 	const later = item.status === "conflict";
-	const from = later ? repo.end : repo.now;
+	const from = later ? item.end : repo.now;
 	const to = later ? repo.now : repo.target;
 	// 从现在改回原来：新旧名字对调
 	const file = {
@@ -560,20 +578,49 @@ export function UndoneNotices({
 				</Button>
 			}
 		>
-			{[
-				rec.turns.length > 1 &&
-					t("turnUndo.together", { count: rec.turns.length }),
-				i === 0 &&
-					left.length > 0 &&
-					t("turnUndo.leftFiles", {
+			<RecordFiles rec={rec} />
+			{i === 0 && left.length > 0 && (
+				<p className="m-0">
+					{t("turnUndo.leftFiles", {
 						count: left.length,
 						files: left.slice(0, 3).join("、"),
-					}),
-			]
-				.filter(Boolean)
-				.join(t("turnUndo.semicolon")) || undefined}
+					})}
+				</p>
+			)}
 		</Callout>
 	));
+}
+
+/** 这次撤回了哪些文件：几个的直接写出来，多了收起。恢复是整次一起恢复，点之前要能看清。 */
+function RecordFiles({ rec }: { rec: TurnUndoRecord }): ReactNode {
+	const { t } = useTranslation();
+	const files = rec.repos.flatMap((r) =>
+		r.files.map((f) => (r.mount ? `${r.mount}: ${f.path}` : f.path)),
+	);
+	const turns = new Set(
+		rec.repos.flatMap((r) => r.files.flatMap((f) => f.turns)),
+	).size;
+	const note = turns > 1 && t("turnUndo.together", { count: turns });
+	if (files.length <= 3)
+		return (
+			<p className="m-0 break-all">
+				{[note, files.join("、")].filter(Boolean).join(t("turnUndo.semicolon"))}
+			</p>
+		);
+	return (
+		<details>
+			<summary className="w-fit cursor-pointer select-none">
+				{note
+					? `${note}${t("turnUndo.semicolon")}${t("turnUndo.showFiles")}`
+					: t("turnUndo.showFiles")}
+			</summary>
+			<ul className="mt-0.5 max-h-40 overflow-y-auto break-all font-mono text-2xs">
+				{files.map((f) => (
+					<li key={f}>{f}</li>
+				))}
+			</ul>
+		</details>
+	);
 }
 
 /** 回看底部的入口；撤不了时按钮还在，原因写在旁边。 */

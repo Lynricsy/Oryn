@@ -12806,7 +12806,10 @@
 		"earlier": "Load earlier conversation",
 		"rewound": "Conversation rewound. Files were not changed",
 		"rewoundTurns_one": "{{count}} turn you left changed files",
-		"rewoundTurns_other": "{{count}} turns you left changed files"
+		"rewoundTurns_other": "{{count}} turns you left changed files",
+		"staleOnly": "The workspace changed after this list was opened, so nothing was written.",
+		"bound": "These paths can only be undone together: {{files}}",
+		"showFiles": "Show files"
 	},
 	"review": {
 		"repoMain": "main repo",
