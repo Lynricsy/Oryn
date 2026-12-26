@@ -10,6 +10,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
+import { inert } from "../lib/ask-secret";
 import type { AssistantFile, Attachment } from "../lib/attachments";
 import type { SyncedAttachment } from "../lib/composer-sync-state";
 import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
@@ -252,9 +253,18 @@ export function resetComposerDrafts(): void {
 	resetHomeChoice();
 }
 
-/** 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。 */
-export function insertIntoComposer(threadId: string, text: string): void {
-	patchComposerDraft(threadId, { insert: { text } });
+/**
+ * 把一段文字放进线程输入区（接在草稿末尾），并切到对话标签让输入区挂上。
+ * 多是引用 agent 写的内容，其中的密钥引用改成普通文字；`own`：取回主人自己写的文字，引用照常生效。
+ */
+export function insertIntoComposer(
+	threadId: string,
+	text: string,
+	{ own = false }: { own?: boolean } = {},
+): void {
+	patchComposerDraft(threadId, {
+		insert: { text: own ? text : inert(text) },
+	});
 	uiStore.getState().setThreadTab("agent");
 }
 
