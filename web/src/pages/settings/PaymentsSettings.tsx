@@ -73,7 +73,8 @@ function PaymentGroup({
 					hideLabel
 					label={t(`payments.${provider}.enable`)}
 					checked={enabled}
-					disabled={!binary.path || put.isPending}
+					disabled={!binary.path}
+					busy={put.isPending}
 					onChange={(v) =>
 						put.mutate(
 							provider === "alipay" ? { alipayEnabled: v } : { linkEnabled: v },

@@ -1099,6 +1099,7 @@
 		"aborted": "Aborted",
 		"abortedUnread": "Aborted before the model started answering. Messages in the conversation are kept; it reads them next turn.",
 		"advisor": {
+			"followUp": "Added after an advisor note",
 			"title": "Advisor",
 			"copy": "Copy advisor notes",
 			"rank": {
@@ -1282,8 +1283,28 @@
 			"hours": "{{hours}}h {{minutes}}m",
 			"steps_one": "{{count}} step",
 			"steps_other": "{{count}} steps",
-			"editedFiles_one": "edited {{count}} file",
-			"editedFiles_other": "edited {{count}} files",
+			"join": ", ",
+			"edited": "Edited {{names}}",
+			"editing": "Edited {{names}} so far",
+			"read": "Read {{names}}",
+			"andMore": "{{names}} and more",
+			"andOthers_one": "{{names}} ({{count}} file)",
+			"andOthers_other": "{{names}} and others ({{count}} files)",
+			"deeds_one": "{{names}} ({{count}} change)",
+			"deeds_other": "{{names}} and more ({{count}} changes)",
+			"stoppedAt": "Stopped at “{{step}}”",
+			"agents_one": "Sent {{count}} subagent",
+			"agents_other": "Sent {{count}} subagents",
+			"searched_one": "Searched {{count}} time",
+			"searched_other": "Searched {{count}} times",
+			"ran_one": "Ran {{count}} command",
+			"ran_other": "Ran {{count}} commands",
+			"checkPassed": "{{name}} passed",
+			"checkFailed": "{{name}} failed",
+			"passed": "checks passed",
+			"notPassed": "checks failed",
+			"failedEarlier_one": "{{count}} failed earlier",
+			"failedEarlier_other": "{{count}} failed earlier",
 			"failed_one": "{{count}} failed",
 			"failed_other": "{{count}} failed",
 			"agentsFailed_one": "{{count}} subagent failed",
@@ -3205,7 +3226,6 @@
 			"bots": "Your primary and dedicated bots, and the settings they share.",
 			"assistant-gate": "Checks what bots send or change outside Oryn before it happens.",
 			"assistant-memory": "What the global assistant remembers about you.",
-			"automations": "Schedules, background jobs and the action log.",
 			"agent-instructions": "Instructions, skills, commands and rules agents read before working.",
 			"agent-subagents": "The helpers an agent can send out, and the model each one uses.",
 			"mcp": "Connected external tools: who can use them and how they are authorized.",
@@ -5493,7 +5513,11 @@
 			"replaceAll": "replace all",
 			"ops_one": "{{count}} op",
 			"ops_other": "{{count}} ops",
-			"errorKind": "Failure kind"
+			"errorKind": "Failure kind",
+			"partly": "Partly written",
+			"notWritten": "Not written",
+			"instructions": "Edit instructions",
+			"copyInstructions": "Copy edit instructions"
 		},
 		"astEdit": {
 			"limit": "Limit reached",
@@ -6093,7 +6117,30 @@
 		},
 		"oryn": {
 			"threads_one": "{{count}} thread",
-			"threads_other": "{{count}} threads"
+			"threads_other": "{{count}} threads",
+			"send": {
+				"to_one": "To {{count}} thread",
+				"to_other": "To {{count}} threads",
+				"partTo_one": "To {{count}}",
+				"partTo_other": "To {{count}}",
+				"unsure_one": "{{count}} not confirmed",
+				"unsure_other": "{{count}} not confirmed",
+				"sep": ", ",
+				"failed_one": "{{count}} not sent",
+				"failed_other": "{{count}} not sent",
+				"sent": "Delivered",
+				"waiting": "Queued",
+				"already_sent": "Already delivered",
+				"unconfirmed": "Not confirmed",
+				"not_delivered": "Not delivered",
+				"forbidden": "Not found or out of scope",
+				"not_found": "Thread not found",
+				"invalid_target": "Not a work thread",
+				"runner_unsupported": "On a runner, can't send",
+				"archived": "Archived",
+				"rate_limited": "Rate limited",
+				"queue_full": "Queue full"
+			}
 		},
 		"terminal": {
 			"viewInPanel": "View in terminal panel",
@@ -8985,11 +9032,6 @@
 	},
 	"automation": {
 		"schedules": "Schedules",
-		"projectSchedules": "Project schedules (new thread each run)",
-		"threadSchedules": "Thread schedules",
-		"none": "No schedules yet.",
-		"filteredBy": "Only project “{{name}}”",
-		"showAll": "Show all",
 		"nextRun": "next {{when}}",
 		"byAgent": "Created by an agent",
 		"toggle": "Enable “{{name}}”",
@@ -8997,7 +9039,6 @@
 		"runs": "Run history",
 		"openThread": "Open thread",
 		"log": "Activity log",
-		"logHint": "What Spaces, the assistant and agents in orbs did to your threads, newest first. Kept for 90 days.",
 		"logEmpty": "No activity yet.",
 		"loadMore": "Load more",
 		"auto": "Auto",
@@ -9084,8 +9125,6 @@
 		"selfInitiatedHint": "You did not ask for this; messages it brings count as proactive and are subject to the daily push limits",
 		"jobs": {
 			"title": "System background jobs",
-			"hint": "Jobs Oryn runs on its own in the background. Read-only; their switches are on their own settings pages — click a name to go there.",
-			"off": "Off",
 			"never": "Never run",
 			"last": "last {{when}}",
 			"cadence": {
@@ -9106,8 +9145,83 @@
 				"ok": "OK",
 				"failed": "Failed",
 				"running": "Running"
-			}
-		}
+			},
+			"ran": "Has run"
+		},
+		"filter": {
+			"label": "Filter",
+			"all": "All",
+			"new": "New thread",
+			"same": "Same thread",
+			"system": "System"
+		},
+		"next24": "Next 24 hours",
+		"items_one": "{{count}} schedule",
+		"items_other": "{{count}} schedules",
+		"needsYou": "Needs you",
+		"fine": "On track",
+		"search": "Search",
+		"noMatch": "Nothing matches “{{q}}”",
+		"empty": "No schedules yet",
+		"onlyProject": "Only {{name}}",
+		"clearProject": "Show all projects",
+		"again": "Run again",
+		"records": "History",
+		"onRequest": "On request",
+		"orOnRequest": "{{rhythm}}, or on request",
+		"byHand": "Run by hand",
+		"waiting": "Waiting for your answer",
+		"enable": "Turn on",
+		"state": {
+			"runningFor": "Running {{d}}",
+			"doneIn": "Done in {{d}}",
+			"failedTimes": "Failed {{n}} times",
+			"failedStopped": "Failed {{n}} times, stopped",
+			"never": "Never run",
+			"open": "Not finished"
+		},
+		"time": {
+			"under": "<1 min",
+			"min": "{{n}} min",
+			"hour": "{{h}} h",
+			"hourMin": "{{h}} h {{m}} min"
+		},
+		"until": {
+			"now": "now",
+			"min": "in {{n}} min",
+			"hour": "in {{h}} h",
+			"hourMin": "in {{h}} h {{m}} min",
+			"day_one": "in {{count}} day",
+			"day_other": "in {{count}} days"
+		},
+		"day": {
+			"today": "Today",
+			"tomorrow": "Tomorrow"
+		},
+		"unknownReason": "No reason recorded",
+		"logSpan": "last 90 days",
+		"reason": {
+			"aborted": "Interrupted",
+			"agent_crashed": "Agent crashed",
+			"agent_exited": "Agent quit midway",
+			"deliver_timeout": "Message never reached the thread",
+			"environment_missing": "The thread's environment is gone",
+			"gate": "Gate said no need",
+			"github_agent_required": "GitHub Agent account not connected",
+			"interrupted": "Cut off by a server restart",
+			"outcome_unknown": "Outcome unknown",
+			"overlap": "Previous run still going",
+			"overlap_cap": "Too many runs at once",
+			"project_archived": "Project archived",
+			"stale": "Never finished",
+			"thread_archived": "Thread archived",
+			"thread_deleted": "Thread deleted",
+			"thread_error": "The turn failed"
+		},
+		"comma": ", ",
+		"bars_one": "Last run, {{failed}} failed",
+		"bars_other": "Last {{count}} runs, {{failed}} failed",
+		"stillOpen": "A run is still open"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",
@@ -9318,7 +9432,12 @@
 				"5": "Fri",
 				"6": "Sat",
 				"7": "Sun"
-			}
+			},
+			"weekdays": "Weekdays",
+			"weekends": "Weekends",
+			"weekly": "Every {{days}}",
+			"monthly": "Monthly on day {{days}}",
+			"onceOnly": "Once"
 		}
 	},
 	"space": {
@@ -12725,8 +12844,6 @@
 	"runReview": {
 		"chipEdits_one": "{{count}} edit",
 		"chipEdits_other": "{{count}} edits",
-		"chipFiles_one": "{{files}} files · {{count}} edit",
-		"chipFiles_other": "{{files}} files · {{count}} edits",
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",

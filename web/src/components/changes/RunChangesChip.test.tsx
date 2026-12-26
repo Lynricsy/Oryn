@@ -143,7 +143,10 @@ function mount(turns: Turn[], slot?: TurnFoldSlot, panel?: boolean) {
 	return { ...r, update: (t: Turn[]) => r.rerender(wrap(t)) };
 }
 
-const foldButtons = () => screen.getAllByRole("button", { name: /已工作/ });
+const foldButtons = () =>
+	Array.from(
+		document.querySelectorAll<HTMLButtonElement>("[data-turn-fold] > button"),
+	);
 const chips = () =>
 	Array.from(
 		document.querySelectorAll<HTMLButtonElement>("[data-run-changes]"),
@@ -269,6 +272,10 @@ describe("本轮改动芯片", () => {
 					},
 				]),
 			]);
+			// 折叠行与芯片同一口径：只写一个 a.ts
+			expect(
+				foldButtons()[0]?.querySelector("[data-fold-lead]")?.textContent,
+			).toBe("改了 a.ts");
 			fireEvent.click(chips()[0] as HTMLButtonElement);
 			const run = uiStore.getState().runReview[THREAD]?.run;
 			expect(
@@ -293,7 +300,7 @@ describe("本轮改动芯片", () => {
 		expect(foldButtons()[0]?.textContent).not.toContain("个文件");
 	});
 
-	it("K≥2：芯片写「K 个文件 · M 次改动」，折叠行不再重复「编辑了 N 个文件」", () => {
+	it("K≥2：芯片写「K 个文件 · M 次改动」，折叠行只写文件名，不再重复数量", () => {
 		mount([
 			turn(0, [
 				editA("e1", "+1|x"),
@@ -319,7 +326,7 @@ describe("本轮改动芯片", () => {
 		expect(chips().map((c) => c.textContent)).toEqual(["3 个文件 · 4 次改动"]);
 		const line = foldButtons()[0]?.closest("[data-turn-fold]");
 		expect(line?.textContent?.match(/个文件/g)).toHaveLength(1);
-		expect(foldButtons()[0]?.textContent).not.toContain("编辑了");
+		expect(foldButtons()[0]?.textContent).toContain("改了 a.ts、b.ts 等");
 	});
 
 	it("复查第 N 轮时 agent 在第 N+1 轮又改了同一文件：第 N 轮的回看内容不变", () => {

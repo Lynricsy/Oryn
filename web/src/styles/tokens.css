@@ -21,6 +21,7 @@
 	--line-strong: oklch(0.84 0.01 var(--tint-h));
 	/* 开关、复选框、单选框没选中时的边界：对纸面与桌面底色 ≥ 3:1（分隔线仍用上面两档） */
 	--control-line: oklch(0.62 0.012 var(--tint-h));
+	--switch-thumb: #fff;
 	--text: oklch(0.21 0.015 var(--tint-h));
 	--text-muted: oklch(0.42 0.015 var(--tint-h));
 	--text-faint: oklch(0.49 0.012 var(--tint-h));
@@ -142,6 +143,7 @@ body:has(> .theme-dark) > #window-controls,
 	--line: oklch(0.28 0.012 var(--tint-h));
 	--line-strong: oklch(0.36 0.014 var(--tint-h));
 	--control-line: oklch(0.52 0.014 var(--tint-h));
+	--switch-thumb: oklch(0.93 0.005 var(--tint-h));
 	--text: oklch(0.94 0.006 var(--tint-h));
 	--text-muted: oklch(0.74 0.012 var(--tint-h));
 	--text-faint: oklch(0.63 0.012 var(--tint-h));

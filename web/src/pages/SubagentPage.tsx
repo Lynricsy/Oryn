@@ -352,6 +352,7 @@ function SubagentScreen({
 						) : items.length > 0 ? (
 							<Transcript
 								items={items}
+								busy={running}
 								footer={working}
 								insetTop={veil + bleedTop}
 								insetBottom={dockH + 16}
