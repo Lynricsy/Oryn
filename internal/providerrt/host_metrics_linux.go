@@ -127,6 +127,12 @@ func readProcUptime(path string) (int64, bool) {
 	return int64(v), true
 }
 
+// hostMemoryMB 返回宿主的物理内存（MiB）；读不到时为 0。
+func hostMemoryMB() int {
+	total, _, _, _ := readProcMemInfo("/proc/meminfo")
+	return int(total / hostMiB)
+}
+
 func readProcMemInfo(path string) (total, used, avail uint64, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {

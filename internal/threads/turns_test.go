@@ -130,7 +130,7 @@ func TestTurnEndedOutcomes(t *testing.T) {
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "x", Tag: "srn_rej"})
 	f.respondErr(th, cmd, "session_busy")
 	require.Len(t, o.turnEvents(), 2)
-	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_rej", Status: TurnError, Error: "session_busy"}, o.turnEvents()[1])
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_rej", Status: TurnError, Error: "session_busy", NotRun: true}, o.turnEvents()[1])
 
 	// 非终态 agent_end 不记 yield；终态的才记；prompt_result 缺 id 时取最早一项
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "y", Tag: "srn_ab"})
@@ -159,6 +159,7 @@ func TestTurnEndedOutcomes(t *testing.T) {
 
 	// 带标签的 steer：成功应答后等下一个终态 agent_end
 	f.frame(th, `{"type":"agent_start"}`)
+	runTool(f, th)
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "steer me", Tag: "rep_s", Steer: true})
 	assert.Contains(t, cmd, `"type":"steer"`)
 	f.respond(th, cmd, true, "")
@@ -183,7 +184,7 @@ func TestTurnEndedLifecycle(t *testing.T) {
 		byTag[ev.Tag] = ev
 	}
 	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_exit", Status: TurnError, Error: "agent_exited"}, byTag["srn_exit"])
-	assert.Equal(t, TurnError, byTag["srn_pending"].Status, "未应答的命令以合成的失败应答结算")
+	assert.Equal(t, TurnUnknown, byTag["srn_pending"].Status, "写给它了、没有应答：不知道执行没有")
 	assert.Len(t, o.turnEvents(), 2)
 	_ = pending
 
@@ -251,36 +252,29 @@ func (f *fixture) relink(th *thread, a2 *agentConn, newProc bool) {
 }
 
 // F04-01：带标签投递已获成功应答、回合进行中 orbd 硬重启（旧 agent 被 SIGKILL，没有 agent.status exited、没有
-// agent.gap），新 orbd 拉起新进程（starting → 新流 → ready），新进程的 get_state 报静止：原标签恰好以 agent_exited
-// 结算一次，线程不再 working。
-func TestTurnEndedOrbdHardRestart(t *testing.T) {
+// agent.gap），新 orbd 拉起新进程（starting → 新流 → ready）：同 agent 崩溃一样自动续跑恰好一次，标签随续跑的回合结算，
+// 不把没做完的一轮显示成已完成。
+func TestTurnResumedAfterOrbdHardRestart(t *testing.T) {
 	f := newFixture(t, Config{})
-	th, a, o := readyThread(f)
-	f.agentStatus(th, "ready")
-	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp}) // 预热 orb 状态缓存（ready）
-	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "scheduled run", Tag: "srn_hard"})
-	f.respond(th, cmd, true, `{"agentInvoked":true}`)
-	f.frame(th, `{"type":"agent_start"}`)
+	th, o := runningTagged(t, f, "srn_hard")
 	require.Equal(t, StateWorking, f.s.status(th))
 
 	a2 := fakeAgent(64)
 	f.relink(th, a2, true)
-	var getState string
-	for _, s := range sent(a2) {
-		if strings.Contains(s, `"get_state"`) {
-			getState = s
-		}
-	}
+	out := sent(a2)
+	getState, resume := frameOf(out, `"get_state"`), frameOf(out, "[Oryn auto-resume")
 	require.NotEmpty(t, getState, "新进程就绪后控制面应发 get_state")
+	require.NotEmpty(t, resume)
 	f.respond(th, getState, true, `{"isStreaming":false,"isSettled":true}`)
+	assert.Empty(t, o.turnEvents())
+	assert.Equal(t, StateWorking, f.s.status(th))
 
-	require.Len(t, o.turnEvents(), 1, "旧进程的标签回合应恰好结算一次")
-	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_hard", Status: TurnError, Error: "agent_exited"}, o.turnEvents()[0])
-	assert.NotEqual(t, StateWorking, f.s.status(th), "新进程静止，线程不应仍为 working")
-	th.mu.Lock()
-	assert.Empty(t, th.turns)
-	assert.False(t, th.unsynced)
-	th.mu.Unlock()
+	f.respond(th, resume, true, `{"agentInvoked":true}`)
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, agentEnd(true, assistantMsg("recovered", "stop", "")))
+	f.frame(th, `{"type":"prompt_result","id":"`+frameID(t, resume)+`","status":"completed","agentInvoked":true}`)
+	require.Len(t, o.turnEvents(), 1)
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_hard", Status: TurnCompleted, Text: "recovered", HasText: true}, o.turnEvents()[0])
 }
 
 // 同一 orbd、同一进程只是换链（没有 starting）：标签保留，等后到的 prompt_result 按 id 结算。
@@ -411,7 +405,12 @@ func TestUserMessagesAppended(t *testing.T) {
 	assert.Len(t, o.msgs, 2)
 }
 
-// ---- 补充契约 C1.6：RecoveredOutcome ----
+// ---- 补充契约 C1.6：RecoveredOutcomeMatch ----
+
+// starts 匹配以 prefix 开头的正文。
+func starts(prefix string) func(string) bool {
+	return func(text string) bool { return strings.HasPrefix(text, prefix) }
+}
 
 func userLine(id, parent, text string, ts int64) string {
 	b, _ := json.Marshal(map[string]any{"type": "message", "id": id, "parentId": nilIfEmpty(parent), "timestamp": ts,
@@ -441,7 +440,7 @@ func TestRecoveredOutcome(t *testing.T) {
 	const head = "[Oryn scheduled run · tick #3]"
 	ctx := context.Background()
 
-	_, ok, err := f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	_, ok, err := f.s.RecoveredOutcomeMatch(ctx, th.id, "srn_x", starts(head), 100)
 	require.NoError(t, err)
 	assert.False(t, ok, "没有锚点")
 
@@ -451,7 +450,7 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u1", "a0", head+"\nrun", 200),
 		assistantLine("a1", "u1", "let me check", "toolUse", "", 201),
 	)
-	_, ok, err = f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	_, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, "srn_x", starts(head), 100)
 	require.NoError(t, err)
 	assert.False(t, ok, "锚点之后还没有结束回合的 assistant 消息")
 
@@ -460,7 +459,7 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u2", "a2", "owner follow-up", 300),
 		assistantLine("a3", "u2", "later", "stop", "", 301),
 	)
-	ev, ok, err := f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	ev, ok, err := f.s.RecoveredOutcomeMatch(ctx, th.id, "srn_x", starts(head), 100)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: "upstream 529", Text: "let me check", HasText: true}, ev,
@@ -470,14 +469,14 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u3", "a3", head+"\nnext", 400),
 		assistantLine("a4", "u3", "", "aborted", "", 401),
 	)
-	ev, ok, err = f.s.RecoveredOutcome(ctx, th.id, head, 350)
+	ev, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, "srn_x", starts(head), 350)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, TurnAborted, ev.Status)
-	ev, ok, err = f.s.RecoveredOutcome(ctx, th.id, "[Oryn other", 0)
+	ev, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, "srn_x", starts("[Oryn other"), 0)
 	require.NoError(t, err)
 	assert.False(t, ok, "前缀不符")
-	_, _, err = f.s.RecoveredOutcome(ctx, "T-missing", head, 0)
+	_, _, err = f.s.RecoveredOutcomeMatch(ctx, "T-missing", "srn_x", starts(head), 0)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -546,4 +545,24 @@ func TestCleanTitle(t *testing.T) {
 	created, err := f.s.Create(f.ctx, CreateParams{Prompt: "x", Title: "a\u2029b"})
 	require.NoError(t, err)
 	assert.Equal(t, "a b", created.Title)
+}
+
+// 带标签的投递写给 agent 时留下写出记录，重启后凭标签找到会话里的那一条；同一条再写一次不改第一次的记录。
+func TestTaggedInputRecorded(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, _ := readyThread(f)
+	_, end := f.appendLines(th, th.orbID, "s.jsonl", 0, userLine("u0", "", "run", 1), assistantLine("a0", "u0", "OLD", "stop", "", 2))
+	deliverTagged(t, f, th, a, AutoMessage{Text: "run", Tag: "srn_1"})
+	never := func(string) bool { return false }
+	_, ok, err := f.s.RecoveredOutcomeMatch(f.ctx, th.id, "srn_1", never, 0)
+	require.NoError(t, err)
+	assert.False(t, ok, "写出之前的同文消息不是它")
+	f.appendLines(th, th.orbID, "s.jsonl", end, userLine("u1", "a0", "run", 3), assistantLine("a1", "u1", "NEW", "stop", "", 4))
+	th.mu.Lock()
+	require.NoError(t, f.s.markTaggedLocked(th, []byte(`{"type":"prompt","message":"resumed"}`), &pendingCmd{tag: "srn_1"}))
+	th.mu.Unlock()
+	ev, ok, err := f.s.RecoveredOutcomeMatch(f.ctx, th.id, "srn_1", never, 0)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "NEW", ev.Text)
 }

@@ -5,6 +5,8 @@
 /* 减少动效看 <html data-motion>（设置或系统，见 lib/motion.ts），不直接看媒体查询 */
 @custom-variant motion-reduce (&:where([data-motion="reduce"] *));
 @custom-variant motion-safe (&:where(:root:not([data-motion="reduce"]) *));
+/* 不能点：原生 disabled，或 Button 带原因时的 data-dim（保留焦点与悬停，好显示原因） */
+@custom-variant dim (&:is(:disabled, [data-dim]));
 
 /* Nerd Font 符号（omp 标题卡图标等私有区字形）：只覆盖私有区，出现时才下载 */
 @font-face {
@@ -55,6 +57,13 @@
 	--color-warn-ink: var(--caution-ink);
 	--color-err: var(--bad);
 	--color-frost: var(--frost);
+	--color-control: var(--control-line);
+	/* 文字工具类（text-ok 等）取混过正文色的一组，浅色主题下才够清楚；底色、描边、圆点仍是原色 */
+	--text-color-accent: var(--accent-ink);
+	--text-color-ok: var(--good-ink);
+	--text-color-warn: var(--caution-ink);
+	--text-color-err: var(--bad-ink);
+	--text-color-frost: var(--frost-ink);
 	--color-persist: var(--persist);
 	--color-viz-1: var(--viz-1);
 	--color-viz-2: var(--viz-2);
@@ -499,6 +508,44 @@ main.pt-safe[data-safe-bleed] {
 			user-select: none;
 		}
 	}
+	/*
+	 * 触屏点击区：外观不变，用透明的 ::after 把可点范围上下撑到 40px、左右各多 4px（最窄 32px）；
+	 * 图标按钮常以 2–4px 的间距并排，左右只多 2px（`--tap-x`），不盖住相邻的那个。放在 components 层：绝对定位的按钮仍以自己的 `absolute` 为准。
+	 */
+	@media (pointer: coarse) {
+		.tap {
+			position: relative;
+			isolation: isolate;
+		}
+		/* 压在内容下面：里面的文字、链接照常点得到 */
+		.tap::after {
+			content: "";
+			position: absolute;
+			z-index: -1;
+			inset-block: min(0px, (100% - 40px) / 2);
+			inset-inline: var(--tap-x, min(-4px, (100% - 32px) / 2));
+		}
+		/* 横向滚动条里撑大会多出一截滚动，保持原样 */
+		.overflow-x-auto .tap::after {
+			inset: 0;
+		}
+	}
+	/* 输入框缺省占满一行；放在 components 层，调用方的 `w-*` 才压得过 */
+	.field-w {
+		width: 100%;
+	}
+	/* 按钮忙碌：150ms 后才由文字 / 图标换成转圈，很快就完成的操作不闪一下 */
+	.busy-out {
+		animation: busy-out 1ms 150ms forwards;
+	}
+	.busy-in {
+		animation: busy-out 1ms 150ms reverse backwards;
+	}
+	@keyframes busy-out {
+		to {
+			opacity: 0;
+		}
+	}
 	/* L1 纸面 */
 	.sheet {
 		background: var(--panel);
@@ -525,6 +572,27 @@ main.pt-safe[data-safe-bleed] {
 		background: var(--glass);
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
+	}
+	/* 加载占位（ui/QueryState.tsx）：150ms 内读完就不出现，免得一闪；只切可见性不淡入，外面的玻璃不会失去模糊 */
+	.skeleton-in {
+		animation: skeleton-in 1ms 150ms both;
+	}
+	.skeleton {
+		background: color-mix(in oklab, var(--text) 8%, transparent);
+		animation: skeleton-pulse 1.6s ease-in-out infinite;
+	}
+	:root[data-theme="dark"] .skeleton {
+		background: color-mix(in oklab, var(--text) 11%, transparent);
+	}
+	@keyframes skeleton-in {
+		from {
+			visibility: hidden;
+		}
+	}
+	@keyframes skeleton-pulse {
+		50% {
+			opacity: 0.5;
+		}
 	}
 	/* 静态底面上的分组卡（设置页等，底下是纯色 --panel）：视觉与 .glass 叠加 --panel 完全一致，省去逐帧 backdrop-filter */
 	.glass-static {
@@ -965,12 +1033,16 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
+	/*
+	 * 底色：页头文字（含第二行标签）底下接近不透明，只在下沿 26px 淡出；反色的图片（浅色主题里的深色图、深色主题里的浅色图）
+	 * 滚到下面时灰字与图标仍看得清，平时纸面上的内容本来就和底色相近，观感不变。
+	 */
 	.veil::after {
 		content: "";
 		background: linear-gradient(
 			to bottom,
-			color-mix(in oklab, var(--panel) 62%, transparent),
-			color-mix(in oklab, var(--panel) 34%, transparent) 60%,
+			color-mix(in oklab, var(--panel) 90%, transparent),
+			color-mix(in oklab, var(--panel) 84%, transparent) calc(100% - 26px),
 			transparent
 		);
 	}
@@ -979,7 +1051,7 @@ main.pt-safe[data-safe-bleed] {
 		border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 	}
 	/*
-	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px，着色也淡。手机线程页只盖安全区再 12px 渐隐
+	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px。手机线程页只盖安全区再 12px 渐隐
 	 * （玻璃胶囊下面的对话保持清楚）；协调对话的平铺页头仍盖住页头一行，免得标题压在清楚的文字上。
 	 */
 	.veil[data-band] > i:nth-child(1) {
@@ -990,14 +1062,6 @@ main.pt-safe[data-safe-bleed] {
 	}
 	.veil[data-band] > i:nth-child(3) {
 		--b: 0.75px;
-	}
-	.veil[data-band]::after {
-		background: linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--panel) 45%, transparent),
-			color-mix(in oklab, var(--panel) 20%, transparent) 60%,
-			transparent
-		);
 	}
 	/* 无模糊或要求减少透明度：纱撤掉，页头回到不透明纸面 + 一条细线 */
 	@supports not (
@@ -1444,6 +1508,7 @@ main.pt-safe[data-safe-bleed] {
 		outline-offset: 2px;
 	}
 	/* overflow 容器里的按钮：焦点环向内画，避免被裁掉 */
+	.focus-inset-ring:focus-visible,
 	.focus-inset :focus-visible {
 		outline-offset: -2px;
 	}
@@ -2960,6 +3025,97 @@ main.pt-safe[data-safe-bleed] {
 	}
 }
 
+/*
+ * 设置页：灰一档的底托住悬浮的分组卡片（深色主题的卡片自己抬亮，底仍用纸面）；页内开关打开时用主题色，开没开一眼能看出。
+ */
+.settings-body {
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
+}
+/* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
+:root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {
+	background: color-mix(in oklab, var(--bg) 72%, var(--panel));
+}
+@layer components {
+	/* 分组颜色的图标块：浅色实底白图标，深色同色淡底 */
+	.hue-tile {
+		color: white;
+		background: linear-gradient(
+			color-mix(in oklab, var(--hue) 84%, white),
+			var(--hue)
+		);
+	}
+	:root[data-theme="dark"] .hue-tile {
+		color: color-mix(in oklab, var(--hue) 84%, white);
+		background: color-mix(in oklab, var(--hue) 26%, var(--panel));
+	}
+	.settings-nav-row[aria-current="page"] {
+		background: var(--panel);
+		box-shadow: var(--sh-xs);
+	}
+	:root[data-theme="dark"] .settings-nav-row[aria-current="page"] {
+		background: var(--sb-sel);
+		box-shadow: none;
+	}
+	/* 明暗选择的小窗：颜色是画出来的样子，不随当前主题变 */
+	.mode-thumb {
+		position: relative;
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--line);
+	}
+	.mode-thumb > span {
+		--win: oklch(0.99 0.003 220);
+		--line-c: oklch(0.88 0.008 220);
+		position: absolute;
+		inset: 0;
+		display: flex;
+		gap: 6%;
+		padding: 7% 7% 0;
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.95 0.008 220));
+	}
+	.mode-thumb > [data-tone="dark"] {
+		--win: oklch(0.24 0.012 220);
+		--line-c: oklch(0.4 0.015 220);
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.16 0.012 220));
+	}
+	/* 跟随系统：深色那张盖住右半边 */
+	.mode-thumb > [data-tone] + [data-tone] {
+		clip-path: inset(0 0 0 50%);
+	}
+	.mode-thumb i {
+		width: 24%;
+		border-radius: 5px 5px 0 0;
+		background: color-mix(in oklab, var(--win) 62%, transparent);
+	}
+	.mode-thumb b {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 9%;
+		padding: 7%;
+		border-radius: 6px 6px 0 0;
+		background: var(--win);
+	}
+	.mode-thumb u {
+		width: 74%;
+		height: 9%;
+		border-radius: 9px;
+		background: var(--line-c);
+	}
+	.mode-thumb u + u {
+		width: 52%;
+	}
+	.mode-thumb s {
+		height: 20%;
+		margin-top: auto;
+		border-radius: 5px;
+		background: color-mix(in oklab, var(--brand) 60%, var(--win));
+	}
+}
+
 /* 设置搜索跳到的那一行（pages/settings/useRowAnchor.ts 挂 data-settings-hit，1.8s 后撤掉） */
 [data-settings-row] {
 	scroll-margin-top: 12px;
@@ -3255,4 +3411,12 @@ section[data-settings-row] {
 	corner-shape: round;
 	/* biome-ignore lint/complexity/noImportantStyles: 压过 xterm 注入的 background 简写对 background-clip 的重置 */
 	background-clip: padding-box !important;
+}
+
+/* 在对话中查找（FindBar）：CSS 自定义高亮，不改 DOM；当前这条更深 */
+::highlight(find-hit) {
+	background-color: color-mix(in oklab, var(--warn) 28%, transparent);
+}
+::highlight(find-current) {
+	background-color: color-mix(in oklab, var(--warn) 62%, transparent);
 }

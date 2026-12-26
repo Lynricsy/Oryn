@@ -1595,7 +1595,7 @@ async function realK10() {
 	await row
 		.getByRole("button", { name: "report.xlsx 的操作", exact: true })
 		.click();
-	await p.getByRole("menuitem", { name: "转为 artifact", exact: true }).click();
+	await p.getByRole("menuitem", { name: "转为 Artifact", exact: true }).click();
 	const toast = p.getByText("已转为 artifact“report”");
 	await toast.waitFor({ timeout: 30_000 });
 	note("提示「已转为 artifact“report”」");

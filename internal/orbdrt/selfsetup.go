@@ -339,13 +339,29 @@ func officeSkillFiles(dir string, skill []byte) map[string][]byte {
 	}
 }
 
+// toolChangesOverlay 让 load_tools 加载的工具下一步就能用。提示缓存还热着时 Core 缺省把工具变化压到下次刷新上下文，这期间模型调不了刚加载的
+// 工具；代价是工具变化（包括 MCP 服务器连上、断开）之后的那一次请求不走缓存。能在对话中途声明工具的模型不受影响。
+const toolChangesOverlay = "context: { applyToolChangesImmediately: true }\n"
+
+// toolChangesOverlayPath 是 toolChangesOverlay 的位置（orb 由 writeAgentAssets 写出，runner 在 New 里写）。只给工作线程：全局助手的工具由控制面整表替换，本来就立即生效。
+func (r *Runtime) toolChangesOverlayPath() string {
+	if r.runner != nil {
+		return runnerToolChangesOverlayPath(r.home)
+	}
+	return filepath.Join(r.home, ".oryn", "core", "tool-changes.yml")
+}
+
+func runnerToolChangesOverlayPath(home string) string {
+	return filepath.Join(home, ".oryn", "orbd", "tool-changes.yml")
+}
+
 // writeAgentAssets 写出内嵌的扩展与技能（每次启动覆盖，保持与 orbd 版本一致）与工具执行器的设置覆盖层；桌面启用时另写给 omp 的
 // 设置覆盖层（地址取 CDP 前门的实际地址）、openbox 配置与主题，未启用时删除残留的覆盖层。
 func (r *Runtime) writeAgentAssets() error {
 	files := map[string][]byte{
 		r.extensionPath(): orbExtension, r.skillPath(): setupSkill, r.librarySkillPath(): librarySkill, r.boxesSkillPath(): boxesSkill,
 		filepath.Join(r.designSkillDir(), "SKILL.md"): designSkill, filepath.Join(r.designSkillDir(), "NOTICE.md"): designNotice,
-		r.computerOverlayPath(): []byte(computerOverlay), r.viewToolsPath(): schema.ViewTools,
+		r.computerOverlayPath(): []byte(computerOverlay), r.toolChangesOverlayPath(): []byte(toolChangesOverlay), r.viewToolsPath(): schema.ViewTools,
 	}
 	maps.Copy(files, officeSkillFiles(r.officeSkillDir(), officeSkill))
 	if d := r.desk; d != nil {

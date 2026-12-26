@@ -36,8 +36,6 @@ func writeComposerErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, composer.ErrDuplicate):
 		WriteError(w, http.StatusConflict, "phrase_exists", err.Error())
-	case errors.Is(err, composer.ErrTooMany):
-		WriteError(w, http.StatusConflict, "phrase_limit", err.Error())
 	case errors.Is(err, composer.ErrNoOwner):
 		WriteError(w, http.StatusConflict, "conflict", err.Error())
 	default:

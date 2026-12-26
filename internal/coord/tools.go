@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/stats"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -134,8 +135,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListSpaces(ctx, tc)
-	case ToolAskOwner, ToolWithdrawQuestion:
-		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+	case ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner:
+		// 提问卡与主动通知（只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
 	case ToolShareThreadFile:
 		v, err = s.toolShareThreadFile(ctx, tc)
@@ -294,8 +295,8 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相发消息、归档、读取——
-// 这是防止协调者互相唤醒成环的结构规则，不是权限。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
+// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相归档、读取、设定时；
+// 发消息只有 send_message 的 space / replyTo 一条路（spacemsg.go），对方的回合不会自动转回来，免得互相唤醒成环。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
 // orb 内容可能带注入的指令，不能经它转成用户机器上的操作（sec S6）→ runner_unsupported。全局助手走 resolveActTarget。
 func (s *Service) resolveTarget(ctx context.Context, sp *db.Space, threadID string) (db.Thread, error) {
 	if sp == nil {
@@ -417,6 +418,8 @@ type threadItem struct {
 	ScheduleID string                        `json:"scheduleId,omitempty"`
 	UpdatedAt  int64                         `json:"updatedAt"`
 	Detail     *threadDetail                 `json:"detail,omitempty"`
+	// UnconfirmedReport 是发给本对话、没法确认的一份回报（reportphase.go）；证据补上后自动消失。
+	UnconfirmedReport *unconfirmedReport `json:"unconfirmedReport,omitempty"`
 }
 
 func newThreadItem(t apigen.Thread, red *redact.Redactor, projects, schedules map[string]string) threadItem {
@@ -494,6 +497,10 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if detail {
 		limit = min(limit, maxDetailThreads)
 	}
+	unconfirmed, err := s.unconfirmedReports(ctx, c.ThreadID)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]threadItem, 0, min(len(list), limit))
 	for _, t := range list {
 		if len(items) >= limit {
@@ -504,6 +511,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 			return nil, err
 		}
 		it := newThreadItem(t, red, names, schedIDs)
+		it.UnconfirmedReport = unconfirmed[t.ID]
 		if detail {
 			row, err := s.st.Q.GetThread(ctx, t.ID)
 			if err != nil {
@@ -715,12 +723,12 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	if uerr := s.st.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: t.ID, ReportTo: c.ThreadID, RequestedAt: requestedAt, Gen: gen}); uerr != nil {
 		slog.Warn("coord: 登记回报失败", "thread", t.ID, "reportTo", c.ThreadID, "err", uerr)
 	} else {
-		s.setArmed(t.ID, armedReport{gen: gen, seq: seq0})
+		s.setArmed(gen, seq0, "")
 	}
 	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
 	if !c.inSpace() {
 		// 线程已经建好，Space 协调者的结果不能因为脱敏取不到密钥而报错，所以不回显标题与项目名
-		res["title"], res["project"] = t.Title, projectName
+		res["title"], res["project"] = store.DisplayTitle(t.Title), projectName
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
@@ -742,9 +750,13 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 
 type sendMessageArgs struct {
 	ThreadID string `json:"threadId"`
-	// Space 是 Space 名字（M19，只有全局助手可用；与 threadId 二选一）：消息发给该 Space 的协调对话。
+	// Space 是 Space 名字（与 threadId 二选一）：消息发给该 Space 的协调对话。全局助手的照发给线程的办法投递、收回报（M19）；
+	// Space 协调者的走 spacemsg.go，也接受 id。
 	Space   string `json:"space"`
 	Message string `json:"message"`
+	// NeedsReply 与 ReplyTo 只用于 Space 协调者之间：要不要对方答复、这条是在回答哪条请求。
+	NeedsReply bool   `json:"needsReply"`
+	ReplyTo    string `json:"replyTo"`
 	// Steer 缺省为真：目标正在工作时插进当前回合；显式 false 才排在当前回合之后。
 	Steer *bool `json:"steer"`
 }
@@ -753,14 +765,20 @@ type sendMessageArgs struct {
 // （经 label 清洗）；助手的名称恒为空串——标题由 agent 控制，不进头行（Web 按 id 取当前标题）。
 func (s *Service) sourceLine(c toolCtx) string {
 	if c.inSpace() {
-		return "[Oryn message from Space \"" + label(c.space.Name) + "\" (" + c.ThreadID + ") — sent by an agent, not typed by the owner]"
+		return sourceLineStart + "Space \"" + label(c.space.Name) + "\" (" + c.ThreadID + ")" + sourceLineEnd
 	}
-	return "[Oryn message from assistant \"\" (" + c.ThreadID + ") — sent by an agent, not typed by the owner]"
+	return sourceLineStart + "assistant \"\" (" + c.ThreadID + ")" + sourceLineEnd
 }
+
+// 来源头行固定的首尾；重启后按它与协调对话的 id 在转录里找这次投递（reports.go 的 sentBy）。
+const (
+	sourceLineStart = "[Oryn message from "
+	sourceLineEnd   = " — sent by an agent, not typed by the owner]"
+)
 
 // threadSourceLine 是 orb 内 agent 发出的消息（thread.send、thread.create 的首条提示词）的来源头行。
 func threadSourceLine(callerID string) string {
-	return "[Oryn message from thread \"\" (" + callerID + ") — sent by an agent, not typed by the owner]"
+	return sourceLineStart + "thread \"\" (" + callerID + ")" + sourceLineEnd
 }
 
 // label 清洗进头行的名称（C9.3）：控制字符与换行换成空格、`"` 换成 `'`、`[` `]` 换成 `(` `)`、截到 100 字符。
@@ -794,6 +812,17 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeInvalid, "message is required")
 		return nil, err
 	}
+	if c.inSpace() && (a.Space != "" || a.ReplyTo != "") {
+		if a.ThreadID != "" {
+			err = errf(CodeInvalid, "give threadId, or space / replyTo, not both")
+			return nil, err
+		}
+		var res map[string]any
+		if res, a.ThreadID, a.Message, err = s.sendToSpace(ctx, c, a); err != nil {
+			return nil, err
+		}
+		return res, nil
+	}
 	if !c.inSpace() && a.Space != "" {
 		if a.ThreadID != "" {
 			err = errf(CodeInvalid, "give threadId or space, not both")
@@ -812,22 +841,24 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation)")
 		return nil, err
 	}
-	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复上一份登记
+	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
+	// 别的协调对话的登记都不受影响
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
 	seq0 := s.curSeq()
-	prev, perr := s.st.Q.GetThreadReport(ctx, a.ThreadID)
-	hasPrev := perr == nil
+	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	gen, err := s.arm(ctx, a.ThreadID, c.ThreadID, s.nowMs())
 	if err != nil {
 		return nil, err
 	}
 	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen}, nil); err != nil {
+	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen, Peer: c.ThreadID}, nil); err != nil {
 		if hasPrev {
-			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{
-				ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen,
-			}); rerr != nil {
+			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
 				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
 			}
 		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
@@ -835,12 +866,10 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		}
 		return nil, err
 	}
-	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
-	if hasPrev && prev.NextAt != nil {
-		s.reportLost(ctx, prev) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
-	}
-	if hasPrev && prev.ReportTo != c.ThreadID {
-		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
+	s.setArmed(gen, seq0, prev.Gen)
+	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
+	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID}); derr != nil {
+		slog.Warn("coord: 结清已通知的回报失败", "thread", a.ThreadID, "err", derr)
 	}
 	if s.afterSend != nil {
 		s.afterSend()
@@ -1334,10 +1363,6 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		return nil, err
 	}
 	name := label(sc.Name)
-	what := fmt.Sprintf("the schedule %q (%s)", name, sc.ID)
-	if sc.Name == "" {
-		what = "the schedule " + sc.ID
-	}
 	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
 	switch {
 	case sc.At != nil:
@@ -1348,10 +1373,14 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		card.Repeat = *sc.Every
 	}
 	card.TZ = sc.Timezone
+	summary := fmt.Sprintf("助手想删除定时「%s」（%s）。", name, sc.ID)
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to delete the schedule %q (%s).", name, sc.ID)
+	}
 	r := confirmReq{
 		Action: string(apigen.ActionDeleteSchedule), Target: sc.ID, TargetLabel: name,
 		Title:         fmt.Sprintf("Delete schedule %q (%s)?", name, sc.ID),
-		Summary:       "The assistant wants to delete " + what + ".",
+		Summary:       summary,
 		AuditSchedule: sc.ID, Args: deleteScheduleArgs{ScheduleID: sc.ID}, Card: card,
 	}
 	if sc.ThreadID != nil {
@@ -1371,6 +1400,9 @@ func (s *Service) confirmDeleteSchedule(ctx context.Context, _ db.AssistantConfi
 	}
 	return "", s.sched.Delete(ctx, a.ScheduleID)
 }
+
+// scheduleModeZH 是定时运行方式的中文说法（语言包 assistant.card.value.mode）。
+var scheduleModeZH = map[string]string{schedule.ModeThread: "在这个对话里运行", schedule.ModeNewThread: "每次新开线程运行"}
 
 // setScheduleConfirmArgs 是非主人回合 set_schedule{action: set} 的确认执行参数：原参数与发起的对话。
 type setScheduleConfirmArgs struct {
@@ -1402,8 +1434,12 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	if a.At != nil {
 		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
 	}
-	summary := fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
-		verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	summary := fmt.Sprintf("助手想在不是你发起的回合里%s定时「%s」（%s，%s）。\n\n提示词：\n%s",
+		map[string]string{"create": "新建", "change": "修改"}[verb], name, spec, scheduleModeZH[in.Mode], truncRunes(a.Prompt, 1200))
+	if s.st.OwnerEnglish(ctx) {
+		summary = fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
+			verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	}
 	card := &confirmCard{
 		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
 		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),

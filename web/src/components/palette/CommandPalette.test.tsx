@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,8 +86,8 @@ const ARTIFACTS: Schemas["Artifact"][] = [
 
 function Where() {
 	useAppActions();
-	const loc = useLocation();
-	return <p data-testid="where">{loc.pathname}</p>;
+	const { pathname, search, hash } = useLocation();
+	return <span data-testid="where">{pathname + search + hash}</span>;
 }
 
 function mount() {
@@ -279,7 +280,12 @@ describe("CommandPalette", () => {
 			});
 			return searched;
 		}
-		const failed = () => screen.findByText(/对话内容搜索失败/);
+		const failed = async () => {
+			const group = await screen.findByRole("group", { name: "对话内容" });
+			const alert = await within(group).findByRole("alert");
+			expect(alert).toHaveTextContent("没能读取这部分内容");
+			return within(alert).getByRole("button", { name: "重试" });
+		};
 
 		it("首次查询即失败、没有本地匹配：显示错误，不显示「没有匹配的结果」", async () => {
 			const searched = stubSearch503();
@@ -449,15 +455,32 @@ describe("CommandPalette", () => {
 		expect(where()).toBe("/artifacts");
 	});
 
-	it("设置组按分区名与关键词匹配：「预算」命中「通知与预算」，选中打开新分区地址", () => {
+	it("设置组按分区名与关键词匹配：「预算」命中「花费提醒」，选中打开新分区地址", () => {
 		mount();
 		type("预算");
 		const group = screen.getByRole("group", { name: "设置" });
 		const rows = group.querySelectorAll("[role=option]");
-		expect([...rows].map((r) => r.textContent)).toEqual(["通知与预算"]);
-		fireEvent.click(rows[0] as HTMLElement);
-		expect(where()).toBe("/settings/notifications");
+		expect([...rows].map((r) => r.textContent)).toEqual([
+			"预算花费提醒",
+			"花费提醒",
+		]);
+		fireEvent.click(rows[1] as HTMLElement);
+		expect(where()).toBe("/settings/spending");
 		expect(paletteStore.getState().open).toBe(false);
+	});
+
+	it.each([
+		["系统提示词", "/settings/bots/defaults#assistant-prompt"],
+		["后台研究", "/settings/bots/bot_primary#research"],
+		["快捷键", "/settings/input?tab=shortcuts#shortcuts"],
+		["审查记录", "/settings/assistant-gate?tab=log#gate-reviews"],
+		["通知", "/settings/notifications"],
+	])("设置组：搜「%s」第一条就是那一项", (query, to) => {
+		mount();
+		type(query);
+		const group = screen.getByRole("group", { name: "设置" });
+		fireEvent.click(group.querySelector("[role=option]") as HTMLElement);
+		expect(where()).toBe(to);
 	});
 
 	it("设置组：「桌面应用」只在桌面壳里出现", () => {

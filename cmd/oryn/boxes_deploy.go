@@ -315,10 +315,6 @@ func runDeploy(ctx context.Context, a boxAPI, o deployOpts, cwd string, stdout, 
 	if err != nil {
 		return err
 	}
-	if prep.MaxBytes > 0 && size > prep.MaxBytes {
-		return &boxErr{Code: "release_too_large", Message: fmt.Sprintf(
-			"the release is %d MiB, the limit is %d MiB; use source: false with artifacts to ship only the build output", size>>20, prep.MaxBytes>>20)}
-	}
 
 	fmt.Fprintf(stderr, "uploading %s (%d KiB) to %s…\n", shortSHA(commit), (size+1023)>>10, prep.Box)
 	var res boxCommitResult

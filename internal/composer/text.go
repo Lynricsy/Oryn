@@ -13,7 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// MaxTextRunes 是常用语与习惯的长度上限（字符）。
+// MaxTextRunes 是习惯的长度上限（字符）：只学短句。
 const MaxTextRunes = 120
 
 // edgeTrim 是归一化键首尾要去掉的引号与标点（空白另由 strings.Fields 处理）。

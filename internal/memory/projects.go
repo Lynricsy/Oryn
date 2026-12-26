@@ -241,11 +241,13 @@ func (s *Service) projectHeld(ctx context.Context, purpose string, body []byte) 
 		return "", 0
 	}
 	switch {
-	case s.noBatches.Load() || s.fromWrites(ctx, c, writes, body):
+	case s.fromGlobal(body) || s.fromWrites(ctx, c, writes, body):
 		return "", 0
 	case s.fromWrites(ctx, c, batches, body):
 		return errBatchHeld.Error(), batchHoldSeconds
-	case s.countBatches(ctx, c) == nil && s.noBatches.Load(): // 刚启动，还没数过
+	// 对不上任何在跑的写入。Hindsight 把过长的一块拆成两半并发抽取，一半被推迟后任务就回去排队，另一半还在发：有内容不能
+	// 外发时，认不出的都可能是它
+	case !closed && s.countBatches(ctx, c) == nil && s.noBatches.Load(): // 刚启动，还没数过
 		return "", 0
 	}
 	return "认不出这次抽取属于哪个写入任务", wait

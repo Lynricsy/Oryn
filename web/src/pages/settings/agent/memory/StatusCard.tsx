@@ -12,7 +12,8 @@ import {
 } from "../../../../api/memory-queries";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { Callout, type Tone } from "../../../../components/ui/data";
-import { IconButton, Spinner } from "../../../../components/ui/primitives";
+import { IconButton } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -40,23 +41,22 @@ export function StatusCard(): ReactNode {
 	const q = useMemoryStatus();
 	return (
 		<Group
+			id="memory-status"
 			title={t("memoryPage.status.title")}
 			action={
 				<IconButton
 					icon="refresh"
 					box="sm"
-					size={14}
 					label={t("memoryPage.status.recheck")}
-					disabled={q.isFetching}
+					busy={q.isFetching}
 					onClick={() => void q.refetch()}
 				/>
 			}
 		>
+			<MemoryError step="loadStatus" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="loadStatus" error={q.error} />
-			) : (
+				<Skeleton count={7} />
+			) : q.isLoadingError ? null : (
 				<StatusBody status={q.data} />
 			)}
 		</Group>
@@ -66,7 +66,7 @@ export function StatusCard(): ReactNode {
 /** 行尾的数值：次要灰、等宽数字。 */
 function Value({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<span className="text-[12.5px] text-muted tabular-nums">{children}</span>
+		<span className="text-xs/normal text-muted tabular-nums">{children}</span>
 	);
 }
 
@@ -128,7 +128,7 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 					title={t("memoryPage.status.version")}
 					meta={t("memoryPage.status.tested", { tested: s.testedMinor })}
 					trailing={
-						<span className="font-mono text-[12.5px] text-muted">
+						<span className="font-mono text-xs/normal text-muted">
 							{s.version ?? "—"}
 						</span>
 					}
@@ -190,12 +190,13 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 function PendingDeletes(): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemoryPendingDeletes(true);
-	if (q.isPending) return <Spinner />;
-	if (q.error) return <MemoryError step="loadPendingDeletes" error={q.error} />;
+	if (q.isPending) return <Skeleton count={1} />;
 	const items = q.data?.items ?? [];
-	if (items.length === 0) return null;
+	if (items.length === 0)
+		return <MemoryError step="loadPendingDeletes" query={q} />;
 	return (
 		<>
+			<MemoryError step="loadPendingDeletes" query={q} />
 			<GroupNote>{t("memoryPage.status.pendingHint")}</GroupNote>
 			<GroupList>
 				{items.map((d) => (

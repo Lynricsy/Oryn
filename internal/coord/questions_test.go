@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -238,6 +239,115 @@ func TestQuestionDeliverySurvivesFailureAndRestart(t *testing.T) {
 	require.Len(t, open, 1)
 	assert.Equal(t, waiting, open[0].ID)
 	require.NoError(t, next.AnswerQuestion(e.ctx, chat.ID, waiting, nil, "可以"))
+}
+
+// recNotices 记下交给通知服务的调用。
+type recNotices struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (r *recNotices) add(s string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, s)
+}
+
+// take 取走至今的调用。
+func (r *recNotices) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	got := r.calls
+	r.calls = nil
+	return got
+}
+
+func (r *recNotices) QuestionAsked(_, id string, inTurn bool) {
+	r.add(fmt.Sprintf("asked %s %v", id, inTurn))
+}
+func (r *recNotices) QuestionSettled(_, id string) { r.add("settled " + id) }
+func (r *recNotices) SpaceNotice(_ context.Context, _, text string) (string, error) {
+	r.add("notice " + text)
+	return "sent", nil
+}
+
+// 挂卡时登记通知；作答、忽略、撤回、过期都让它解决，各一次。只有主人在卡上的答复按主人的话送回。
+func TestQuestionNotices(t *testing.T) {
+	e := newEnv(t, true)
+	sink, rec := &captureDeliver{}, &recNotices{}
+	e.c.autoDeliver = sink.deliver
+	e.c.SetOwnerNotices(rec)
+	chat := e.spaceChat(e.space("Alpha", ""))
+	for _, tc := range []struct {
+		name  string
+		do    func(id string) error
+		owner []bool // 送回对话的消息是否算主人的答复；撤回没有消息
+	}{
+		{"作答", func(id string) error { return e.c.AnswerQuestion(e.ctx, chat.ID, id, []int{0}, "") }, []bool{true}},
+		{"忽略", func(id string) error { return e.c.DismissQuestion(e.ctx, chat.ID, id) }, []bool{true}},
+		{"撤回", func(id string) error {
+			e.call(chat, ToolWithdrawQuestion, `{"questionId":"`+id+`","reason":"r"}`, true)
+			return nil
+		}, nil},
+		{"过期", func(string) error { e.clk.Add(questionTTL); e.c.questionTick(e.ctx); return nil }, []bool{false}},
+	} {
+		before := len(sink.to(chat.ID))
+		id := e.ask(chat, yesNo)
+		assert.Equal(t, []string{"asked " + id + " true"}, rec.take(), tc.name)
+		require.NoError(t, tc.do(id), tc.name)
+		assert.Equal(t, []string{"settled " + id}, rec.take(), tc.name)
+		if tc.owner != nil {
+			e.delivered(id)
+		}
+		var owner []bool
+		for _, m := range sink.to(chat.ID)[before:] {
+			owner = append(owner, m.OwnerReply)
+		}
+		assert.Equal(t, tc.owner, owner, tc.name)
+	}
+
+	// 重启后重新登记还在等的卡
+	id := e.ask(chat, yesNo)
+	rec.take()
+	e.c.restoreQuestionNotices(e.ctx)
+	assert.Equal(t, []string{"asked " + id + " false"}, rec.take())
+}
+
+// notify_owner：只给 Space 协调者，正文压成一行，30 分钟至多 3 条。
+func TestNotifyOwner(t *testing.T) {
+	e := newEnv(t, true)
+	rec := &recNotices{}
+	e.c.SetOwnerNotices(rec)
+	chat := e.spaceChat(e.space("Alpha", ""))
+	assert.Equal(t, "sent", details(t, e.call(chat, ToolNotifyOwner, `{"text":" 0.5.0\n已发布 "}`, false))["status"])
+	assert.Equal(t, []string{"notice 0.5.0 已发布"}, rec.take())
+	for _, args := range []string{`{"text":" "}`, `{"text":"` + strings.Repeat("长", ownerNoticeMax+1) + `"}`} {
+		assert.True(t, e.call(chat, ToolNotifyOwner, args, false).IsError)
+	}
+	assert.True(t, e.call(e.assistant(), ToolNotifyOwner, `{"text":"x"}`, true).IsError)
+	for range 2 {
+		e.call(chat, ToolNotifyOwner, `{"text":"x"}`, false)
+	}
+	require.Len(t, rec.take(), 2)
+	assert.Contains(t, e.call(chat, ToolNotifyOwner, `{"text":"x"}`, false).Text, CodeRateLimited)
+	assert.Empty(t, rec.take())
+	e.clk.Add(31 * time.Minute)
+	assert.False(t, e.call(chat, ToolNotifyOwner, `{"text":"x"}`, false).IsError)
+}
+
+// 通知档位：新建为 important，只经 PATCH 修改，改别的字段不动它。
+func TestSpaceNotifyLevel(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	assert.Equal(t, apigen.SpaceNotifyImportant, sp.NotifyLevel)
+	got, err := e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{NotifyLevel: new(apigen.SpaceNotifyOff)})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SpaceNotifyOff, got.NotifyLevel)
+	got, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{Goal: new("g")})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SpaceNotifyOff, got.NotifyLevel)
+	_, err = e.c.UpdateSpace(e.ctx, sp.ID, apigen.SpacePatch{NotifyLevel: new(apigen.SpaceNotifyLevel("loud"))})
+	assert.Equal(t, CodeInvalid, errCode(err))
 }
 
 // 只属于自己的对话、每个对话最多 5 张、只给 Space 协调者；参数与答案越界都被拒绝，且不产生消息。

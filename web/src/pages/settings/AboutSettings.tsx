@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useHealth, useMe } from "../../api/queries";
 import { PrivacyPolicyLink } from "../../components/consent/AiDataConsentGate";
 import { ErrorText } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatDateTime } from "../../lib/format";
 import { host, type MobileInfo } from "../../lib/host";
@@ -30,7 +31,7 @@ function InfoRow({
 			title={label}
 			trailing={
 				<span
-					className={`break-all text-[12.5px] text-muted ${mono ? "font-mono" : ""}`}
+					className={`break-all text-xs/normal text-muted ${mono ? "font-mono" : ""}`}
 				>
 					{value}
 				</span>
@@ -116,6 +117,8 @@ export default function AboutSettings(): ReactNode {
 						value={<PrivacyPolicyLink />}
 					/>
 				</GroupList>
+				<LoadError query={health} />
+				<LoadError query={me} />
 			</Group>
 			<MobileAbout />
 			<CoordinatorAbout />

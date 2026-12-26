@@ -51,6 +51,9 @@ func (nopOrbs) ClaimPool(context.Context, OrbCreate) (db.Orb, bool)        { ret
 func (nopOrbs) RunnerOrb(context.Context, string) (orbs.Runner, error) {
 	return orbs.Runner{}, orbs.ErrNotFound
 }
+func (nopOrbs) FlushEntries(context.Context, string, string) (bool, error) {
+	return false, orbs.ErrOrbdOutdated
+}
 func (nopOrbs) Features(string) (string, []string)                       { return orbs.KindOrb, nil }
 func (nopOrbs) BoxStopped(context.Context, string) bool                  { return false }
 func (nopOrbs) Pause(context.Context, string, string) error              { return nil }
@@ -67,6 +70,8 @@ func (nopOrbs) MountLinked(context.Context, string, []orbs.LinkedMount) error { 
 func (nopOrbs) CopyLinked(context.Context, string, string) error              { return nil }
 func (nopOrbs) Resize(context.Context, string, string) error                  { return nil }
 func (nopOrbs) Pressure(string) []apigen.OrbPressureKind                      { return nil }
+func (nopOrbs) ApplyLink(*apigen.Orb)                                         {}
+func (nopOrbs) Terminals(string) []string                                     { return nil }
 func (nopOrbs) FlushOmpApply(context.Context)                                 {}
 func (nopOrbs) SyncLinked(context.Context, string) error                      { return nil }
 

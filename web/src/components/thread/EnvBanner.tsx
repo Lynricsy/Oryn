@@ -36,6 +36,7 @@ import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
 } from "../../lib/setup-diagnosis";
+import { useRenderAt } from "../../lib/use-render-at";
 import { restoreFailLabel } from "../../lib/workspace-archive";
 import {
 	createThread,
@@ -60,21 +61,12 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
+import { SessionFilesNote } from "./SessionFiles";
 import { useOrbOf } from "./ThreadHeader";
-
-/** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
-function useRenderAt(at: number | undefined) {
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (at === undefined) return;
-		const delay = at - Date.now();
-		if (delay <= 0 || delay > 2 ** 31 - 1) return;
-		const id = setTimeout(() => tick((n) => n + 1), delay);
-		return () => clearTimeout(id);
-	}, [at]);
-}
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
 function useProjectOf(threadId: string) {
@@ -219,7 +211,7 @@ const ICON_TONE = {
 } as const;
 
 /** 托盘里的一节：无边框无圆角，带色调底（作为托盘第一节时随托盘圆角）。 */
-function BannerShell({
+export function BannerShell({
 	tone,
 	icon,
 	title,
@@ -236,7 +228,7 @@ function BannerShell({
 	detail?: ReactNode;
 	actions?: ReactNode;
 	onDismiss?: () => void;
-	kind: EnvBannerData["kind"];
+	kind: EnvBannerData["kind"] | "subagent-readonly";
 	/** 说明最多 4 行；不可省略的（告诉用户哪些还在、哪些没了）不截断 */
 	clamp?: boolean;
 }) {
@@ -275,7 +267,6 @@ function BannerShell({
 			{onDismiss && (
 				<IconButton
 					icon="close"
-					size={14}
 					box="sm"
 					className="-mt-1 -mr-1.5"
 					label={t("common.dismiss")}
@@ -385,16 +376,16 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<div>
 							<MissingReason missing={missing} />
 						</div>
-						<div className="mt-1" title={formatDateTime(missing.since)}>
-							{lost
-								? t("envBanner.lostHint")
-								: t("envBanner.unavailableHint", {
-										time: formatUptime(
-											Date.now() - missing.since,
-											i18n.language,
-										),
-									})}
-						</div>
+						{lost ? (
+							<KeptCodeNote threadId={threadId} />
+						) : (
+							<div className="mt-1" title={formatDateTime(missing.since)}>
+								{t("envBanner.unavailableHint", {
+									time: formatUptime(Date.now() - missing.since, i18n.language),
+								})}
+							</div>
+						)}
+						<SessionFilesNote threadId={threadId} />
 						{lost && <div className="mt-1">{t("envBanner.renewHint")}</div>}
 						{banner.failed && (
 							<div className="mt-1 text-err" title={banner.failed.error}>
@@ -413,22 +404,22 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 							size="sm"
 							variant={lost ? "primary" : undefined}
 							className={lost ? undefined : "order-1"}
+							busy={pending === "renew"}
 							disabled={pending !== null || !orb}
 							title={t("envBanner.renewHint")}
 							onClick={() => void act("renew", () => renewOrb(orb?.id ?? ""))}
 						>
-							{pending === "renew" ? <Spinner size={12} /> : null}
 							{t("envBanner.renew")}
 						</Button>
 						<Button
 							size="sm"
 							variant={lost ? undefined : "primary"}
+							busy={pending === "recheck"}
 							disabled={pending !== null || !orb}
 							onClick={() =>
 								void act("recheck", () => resumeOrb(orb?.id ?? ""))
 							}
 						>
-							{pending === "recheck" ? <Spinner size={12} /> : null}
 							{t(lost ? "envBanner.lookAgain" : "envBanner.retryNow")}
 						</Button>
 						<ErrorText error={error} />
@@ -505,10 +496,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<Button
 							size="sm"
 							variant="primary"
+							busy={pending === "wake"}
 							disabled={pending !== null}
 							onClick={() => void act("wake", () => wakeThread(threadId))}
 						>
-							{pending === "wake" ? <Spinner size={12} /> : null}
 							{t("env.retry")}
 						</Button>
 						<ErrorText error={error} />
@@ -524,6 +515,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				size="sm"
 				variant={variant}
 				icon="restart"
+				busy={pending === "restore"}
 				disabled={pending !== null}
 				onClick={() =>
 					void act("restore", async () => {
@@ -531,7 +523,6 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 					})
 				}
 			>
-				{pending === "restore" ? <Spinner size={12} /> : null}
 				{label}
 			</Button>
 			<ErrorText error={error} />
@@ -669,10 +660,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						size="sm"
 						variant="primary"
 						icon="sparkle"
+						busy={pending === banner.key}
 						disabled={pending !== null}
 						onClick={() => void act(banner.key, () => startThread(banner))}
 					>
-						{pending === banner.key ? <Spinner size={12} /> : null}
 						{askLabel}
 					</Button>
 					<ErrorText error={error} />
@@ -759,7 +750,7 @@ export function SetupLogDialog({
 						<Button
 							variant="primary"
 							icon="sparkle"
-							disabled={busy}
+							busy={busy}
 							onClick={async () => {
 								setBusy(true);
 								setError(null);
@@ -803,9 +794,9 @@ export function SetupLogDialog({
 				</div>
 			)}
 			{log.isPending ? (
-				<Spinner />
+				<Skeleton variant="text" count={8} />
 			) : log.error ? (
-				<ErrorText error={log.error} />
+				<LoadError query={log} />
 			) : log.data ? (
 				<pre
 					ref={pre}
@@ -815,7 +806,7 @@ export function SetupLogDialog({
 					{log.data}
 				</pre>
 			) : (
-				<p className="text-faint text-sm">{t("env.logEmpty")}</p>
+				<EmptyLine>{t("env.logEmpty")}</EmptyLine>
 			)}
 		</Dialog>
 	);
@@ -831,8 +822,7 @@ function EnvRuns({
 }): ReactNode {
 	const { t } = useTranslation();
 	const present = runs.filter((r): r is SetupRun => Boolean(r));
-	if (present.length === 0)
-		return <p className="text-faint text-xs">{t("env.none")}</p>;
+	if (present.length === 0) return <EmptyLine>{t("env.none")}</EmptyLine>;
 	return (
 		<ul className="flex flex-col">
 			{present.map((run) => {
@@ -958,8 +948,12 @@ export function EnvRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
 	const { expanded, onToggle } = useExpandedKey("env:expanded");
 	const runs = [orb.lastSetup, orb.lastResume];
+	// 没配过脚本的那次什么也没做，不写「setup 3ms」让人以为自己配过
 	const tags = runs
-		.filter((r): r is SetupRun => Boolean(r))
+		.filter(
+			(r): r is SetupRun =>
+				r !== undefined && (!r.ok || r.hasRepoScript || r.hasProjectScript),
+		)
 		.map((run) => ({ key: run.id, node: <RunTag run={run} /> }));
 	return (
 		<InfoRow

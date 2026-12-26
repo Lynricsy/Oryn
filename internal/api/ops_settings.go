@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/opsconf"
 )
 
-// OpsDeps 是控制面运维参数接口（设置→控制面）的依赖。
+// OpsDeps 是控制面运维参数接口（设置 → 回收与存储）的依赖。
 type OpsDeps struct {
 	Conf *opsconf.Conf
 }

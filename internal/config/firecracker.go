@@ -50,9 +50,11 @@ type FirecrackerNetwork struct {
 	DNS      []string `yaml:"dns"`
 }
 
-// FirecrackerLimits 是驱动的容量上限；启动 VM 前核对，超限报错 capacity。
+// FirecrackerLimits 是驱动的容量上限；启动 VM 前核对，超限报错 capacity，控制面据此停掉冻结最久的 orb 腾出名额。
 type FirecrackerLimits struct {
-	MaxVMs      int `yaml:"max_vms"`
+	// MaxVMs 是运行与冻结中的 VM 数上限；0（缺省）= 只按内存算。
+	MaxVMs int `yaml:"max_vms"`
+	// MaxMemoryMB 是运行与冻结中的 VM 内存合计上限；0（缺省）= 宿主的物理内存，至少 32768。
 	MaxMemoryMB int `yaml:"max_memory_mb"`
 }
 
@@ -110,7 +112,6 @@ func DefaultFirecracker() Firecracker {
 		DiskGB:      40,
 		UIDBase:     2_000_000_000,
 		Network:     FirecrackerNetwork{CIDR: "172.31.0.0/16", HostAddr: "172.31.255.1", DNS: []string{"1.1.1.1", "1.0.0.1"}},
-		Limits:      FirecrackerLimits{MaxVMs: 8, MaxMemoryMB: 32768},
 		DefaultType: "medium",
 	}
 }
@@ -147,11 +148,11 @@ func (f Firecracker) validate() []error {
 		errs = append(errs, fmt.Errorf("firecracker.uid_base %d 必须在 1 与 %d 之间", f.UIDBase, math.MaxInt32-FirecrackerMaxSlots))
 	}
 	errs = append(errs, f.Network.validate()...)
-	if n := f.Limits.MaxVMs; n < 1 || n > FirecrackerMaxSlots {
-		errs = append(errs, fmt.Errorf("firecracker.limits.max_vms %d 必须在 1 与 %d 之间", n, FirecrackerMaxSlots))
+	if n := f.Limits.MaxVMs; n < 0 || n > FirecrackerMaxSlots {
+		errs = append(errs, fmt.Errorf("firecracker.limits.max_vms %d 必须在 0 与 %d 之间", n, FirecrackerMaxSlots))
 	}
-	if f.Limits.MaxMemoryMB < 1 {
-		errs = append(errs, fmt.Errorf("firecracker.limits.max_memory_mb %d 至少为 1", f.Limits.MaxMemoryMB))
+	if f.Limits.MaxMemoryMB < 0 {
+		errs = append(errs, fmt.Errorf("firecracker.limits.max_memory_mb %d 不能为负", f.Limits.MaxMemoryMB))
 	}
 	names := make([]string, 0, len(f.Types))
 	for name := range f.Types {

@@ -41,6 +41,10 @@ export function SuggestionStrip({
 				aria-orientation="horizontal"
 				data-testid="composer-suggestions"
 				className="focus-inset flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				// 普通鼠标只有竖向滚轮
+				onWheel={(e) => {
+					if (!e.shiftKey) e.currentTarget.scrollLeft += e.deltaY;
+				}}
 				onKeyDown={(e) => {
 					const keys: Record<string, number> = {
 						ArrowRight: current + 1,

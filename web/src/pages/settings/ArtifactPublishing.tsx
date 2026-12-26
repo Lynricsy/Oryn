@@ -1,5 +1,5 @@
 /**
- * 设置 → 分享与 Artifacts 的「已发布的 Artifacts」分组（M14 8.4）：
+ * 设置 → 分享与公开 的「已发布的 Artifacts」分组（M14 8.4）：
  * - 首行是自动发布开关：把新建的 artifact（agent 创建与用户导入）以私有方式发布，并跟着最新版本更新。
  * - 其后每个已发布的 artifact 一行：标题（点进查看器）、类型图标 · 访问级别、版本、访客数 · 复制链接（悬停出现；
  *   有访问码时第二行是访问码）· ⋯（取消发布，先确认）。加载中、失败、空三种占位。
@@ -14,9 +14,11 @@ import {
 	useSetArtifactPrefs,
 	useUnpublishArtifact,
 } from "../../api/artifact-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
 import { ErrorText, Spinner, Toggle } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -133,7 +135,7 @@ export function ArtifactPublishing(): ReactNode {
 					trailing={
 						prefs.isPending ? (
 							<Spinner />
-						) : prefs.isError ? undefined : (
+						) : !prefs.data ? undefined : (
 							<Toggle
 								hideLabel
 								disabled={setPrefs.isPending}
@@ -150,19 +152,20 @@ export function ArtifactPublishing(): ReactNode {
 					}
 				>
 					{prefs.error || setPrefs.error ? (
-						<ErrorText error={prefs.error ?? setPrefs.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={prefs} />
+							<ErrorText error={setPrefs.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 				{list.data?.map((item) => (
 					<PublicationRow key={item.publication.id} item={item} />
 				))}
 			</GroupList>
-			{list.isPending && <Spinner />}
-			<ErrorText error={list.error} />
+			{list.isPending && <Skeleton count={2} />}
+			<LoadError query={list} />
 			{list.data?.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("artifacts.share.settings.empty")}
-				</p>
+				<EmptyPanel>{t("artifacts.share.settings.empty")}</EmptyPanel>
 			)}
 		</Group>
 	);

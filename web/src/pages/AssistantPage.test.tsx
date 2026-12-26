@@ -40,7 +40,7 @@ import {
 } from "../state/composer-drafts";
 import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
-import { uiStore } from "../state/ui";
+import { loadSideColumns, uiStore } from "../state/ui";
 import { AssistantPage } from "./AssistantPage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -508,6 +508,13 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(within(reopened).getByRole("textbox", { name: "备忘" })).toHaveValue(
 			"没保存的草稿",
 		);
+		// 列上自己的关闭钮；收起记到下次打开，和线程页右栏分开
+		const threadPanel = uiStore.getState().panelOpen;
+		fireEvent.keyDown(window, { key: "Escape" });
+		fireEvent.click(within(side).getByRole("button", { name: "关闭" }));
+		expect(side).not.toBeVisible();
+		expect(loadSideColumns().botSideOpen).toBe(false);
+		expect(uiStore.getState().panelOpen).toBe(threadPanel);
 	});
 
 	it("备忘：从现场的「…」菜单打开；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {

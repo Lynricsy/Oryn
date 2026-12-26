@@ -16,6 +16,7 @@
  *   为 false 时，本页一直用网页页头，行为与以前完全相同。改 `NATIVE_HEADER` 并升级服务器即可全量回退，不需要发版。
  */
 import {
+	createContext,
 	type RefObject,
 	useEffect,
 	useLayoutEffect,
@@ -42,6 +43,7 @@ import { toHexColor } from "./host-chrome";
 import { reducedMotion } from "./motion";
 import { latest, nativeSink, type SinkGate, sinkRest } from "./native-sink";
 import { COVER_POLL_MS } from "./native-tab-bar";
+import { followPlacement } from "./viewport";
 
 /** 总开关：false = 所有 App 都用网页页头。 */
 export const NATIVE_HEADER = true;
@@ -94,6 +96,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	tree: "point.3.connected.trianglepath.dotted",
 	device: "laptopcomputer.and.iphone",
 	box: "cube",
+	search: "magnifyingglass",
 	info: "info.circle",
 	pause: "pause",
 	play: "play",
@@ -107,6 +110,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	edit: "pencil",
 	list: "checklist",
 	target: "target",
+	palette: "paintpalette",
 	pin: "pin",
 	rocket: "shippingbox",
 	fork: "arrow.triangle.branch",
@@ -130,10 +134,36 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	compass: "safari",
 	cpu: "cpu",
 	memory: "memorychip",
+	reply: "arrow.uturn.left",
+	chats: "bubble.left.and.bubble.right",
+	fileText: "doc.text",
+	room: "person.3",
+	xCircle: "xmark.circle",
+	restart: "arrow.clockwise",
+	stop: "stop.fill",
+	refresh: "arrow.clockwise",
+	link: "link",
+	clone: "square.on.square",
+	tray: "tray",
+	gauge: "speedometer",
+	laptop: "laptopcomputer",
+	user: "person",
+	keyboard: "keyboard",
+	browser: "macwindow",
+	coin: "dollarsign.circle",
+	robot: "face.smiling",
+	gatekeeper: "hand.raised",
+	plugs: "powerplug",
+	sliders: "slider.horizontal.3",
+	github: "chevron.left.forwardslash.chevron.right",
+	lock: "lock",
+	shield: "shield",
+	wrench: "wrench.and.screwdriver",
 };
 
 /** 侧栏钮与视图钮的 SF Symbol。 */
 const LEAD_SYMBOL = "sidebar.left";
+const BACK_SYMBOL = "chevron.left";
 const TRAIL_SYMBOL = "square.grid.2x2";
 
 /** 菜单项里给原生用的补充（`MenuItem.native`）：label 不是字符串时必须给 `label`。 */
@@ -329,7 +359,14 @@ export interface HeaderParts {
 	 * `key`：只有侧栏钮、没有标题胶囊的页（首页）给自己的页名，作 spec 的 key，有它就不等标题胶囊；
 	 * 线程页不给（key 取标题胶囊的线程 id，胶囊没登记时不发 spec）。
 	 */
-	lead: { frame: NativeFrame; label: string; key?: string; onTap(): void };
+	lead: {
+		frame: NativeFrame;
+		label: string;
+		key?: string;
+		/** 左钮是返回（详情页、线程面板），画返回箭头而不是侧栏图标 */
+		back?: boolean;
+		onTap(): void;
+	};
 	title: {
 		frame: NativeFrame;
 		key: string;
@@ -373,7 +410,7 @@ function specMenu(m: NativeMenu): NativeMenu {
 }
 
 /**
- * 合成整份 spec：去掉回调；lead.symbol = "sidebar.left"、trail.symbol = "square.grid.2x2"；
+ * 合成整份 spec：去掉回调；lead.symbol = "sidebar.left"（返回时 "chevron.left"）、trail.symbol = "square.grid.2x2"；
  * tune = {scrim: dark ? scrimDark : scrimLight, tint}；title.text / label / error / 各段文字按 HEADER_LIMIT 截断，
  * quick / status / groups / 每组 / meta / marks 按上限截掉多的（空组去掉）；没有 title / trail 时为 `null`。
  * key 取标题胶囊的线程 id，没有胶囊时取侧栏钮的页名；两者都没有（线程页的胶囊还没登记）时不成 spec，返回 null。
@@ -426,7 +463,7 @@ export function buildHeaderSpec(
 		lead: lead
 			? {
 					frame: { ...lead.frame },
-					symbol: LEAD_SYMBOL,
+					symbol: lead.back ? BACK_SYMBOL : LEAD_SYMBOL,
 					label: clip(lead.label, HEADER_LIMIT.button),
 				}
 			: null,
@@ -812,6 +849,12 @@ export function useNativeHeaderMenu(): NativeMenuKind | null {
 	);
 }
 
+/**
+ * 这一份页头是否交给原生页头：窄屏里两个视图各挂一份页头时（Bot 主线的聊天与「现场」、Space 的聊天与「线程」），
+ * 只让当前看得见的那份登记，切换时原生页头原地不动。
+ */
+export const NativeHeaderContext = createContext(true);
+
 /** 每次渲染后把这一份交给控制器（内容没变时控制器不会重发）；卸载或 `on` 变假时撤掉。`on` 为假时什么也不做。 */
 export function useNativeHeaderPart<K extends keyof HeaderParts>(
 	part: K,
@@ -832,7 +875,7 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * 控件相对所在下沉卡片（`.sink-card`，没有就相对视口）左上角的矩形，各保留两位小数：卡片右移时这个值不变，
- * 而卡片静止关闭时它就是视口坐标。`resize` 与 ResizeObserver 触发重量，值没变不更新。还没量到或宽高为 0 时为 null。
+ * 而卡片静止关闭时它就是视口坐标。位置或尺寸变了就重量（`followPlacement`），值没变不更新。还没量到或宽高为 0 时为 null。
  */
 export function useSlotFrame(
 	ref: RefObject<Element | null>,
@@ -868,17 +911,7 @@ export function useSlotFrame(
 					: next,
 			);
 		};
-		measure();
-		window.addEventListener("resize", measure);
-		const ro =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(measure);
-		ro?.observe(el);
-		return () => {
-			window.removeEventListener("resize", measure);
-			ro?.disconnect();
-		};
+		return followPlacement(el, measure);
 	}, [ref, on]);
 	return on ? frame : null;
 }

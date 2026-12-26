@@ -9,16 +9,37 @@ import (
 	"context"
 )
 
+const adoptSpaceIcon = `-- name: AdoptSpaceIcon :execrows
+UPDATE spaces SET icon = ?1, updated_at = ?2
+WHERE id = ?3 AND (icon IS NULL OR icon = '')
+`
+
+type AdoptSpaceIconParams struct {
+	Icon      *string `json:"icon"`
+	UpdatedAt int64   `json:"updatedAt"`
+	ID        string  `json:"id"`
+}
+
+// Fill the icon only while the space has none (auto-adopted from a title card; never overrides a manual pick).
+func (q *Queries) AdoptSpaceIcon(ctx context.Context, arg AdoptSpaceIconParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, adoptSpaceIcon, arg.Icon, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createSpace = `-- name: CreateSpace :exec
 
-INSERT INTO spaces (id, name, goal, project_id, thread_id, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO spaces (id, name, goal, icon, project_id, thread_id, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 `
 
 type CreateSpaceParams struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
 	Goal      string  `json:"goal"`
+	Icon      *string `json:"icon"`
 	ProjectID *string `json:"projectId"`
 	ThreadID  string  `json:"threadId"`
 	CreatedAt int64   `json:"createdAt"`
@@ -31,6 +52,7 @@ func (q *Queries) CreateSpace(ctx context.Context, arg CreateSpaceParams) error 
 		arg.ID,
 		arg.Name,
 		arg.Goal,
+		arg.Icon,
 		arg.ProjectID,
 		arg.ThreadID,
 		arg.CreatedAt,
@@ -52,7 +74,7 @@ func (q *Queries) DeleteSpace(ctx context.Context, id string) (int64, error) {
 }
 
 const getSpace = `-- name: GetSpace :one
-SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at FROM spaces WHERE id = ?1
+SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at, icon, notify_level FROM spaces WHERE id = ?1
 `
 
 func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
@@ -67,12 +89,14 @@ func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.Icon,
+		&i.NotifyLevel,
 	)
 	return i, err
 }
 
 const getSpaceByName = `-- name: GetSpaceByName :one
-SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at FROM spaces WHERE name = ?1
+SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at, icon, notify_level FROM spaces WHERE name = ?1
 `
 
 func (q *Queries) GetSpaceByName(ctx context.Context, name string) (Space, error) {
@@ -87,12 +111,14 @@ func (q *Queries) GetSpaceByName(ctx context.Context, name string) (Space, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.Icon,
+		&i.NotifyLevel,
 	)
 	return i, err
 }
 
 const getSpaceByThread = `-- name: GetSpaceByThread :one
-SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at FROM spaces WHERE thread_id = ?1
+SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at, icon, notify_level FROM spaces WHERE thread_id = ?1
 `
 
 // The space whose chat is this thread.
@@ -108,6 +134,8 @@ func (q *Queries) GetSpaceByThread(ctx context.Context, threadID string) (Space,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.Icon,
+		&i.NotifyLevel,
 	)
 	return i, err
 }
@@ -172,7 +200,7 @@ func (q *Queries) ListSpaceOverviews(ctx context.Context) ([]ListSpaceOverviewsR
 }
 
 const listSpaces = `-- name: ListSpaces :many
-SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at FROM spaces
+SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at, icon, notify_level FROM spaces
 WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL
 ORDER BY name
 `
@@ -196,6 +224,8 @@ func (q *Queries) ListSpaces(ctx context.Context, includeArchived bool) ([]Space
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ArchivedAt,
+			&i.Icon,
+			&i.NotifyLevel,
 		); err != nil {
 			return nil, err
 		}
@@ -211,26 +241,35 @@ func (q *Queries) ListSpaces(ctx context.Context, includeArchived bool) ([]Space
 }
 
 const updateSpace = `-- name: UpdateSpace :execrows
-UPDATE spaces SET name = ?1, goal = ?2, project_id = ?3, archived_at = ?4,
-    updated_at = ?5
-WHERE id = ?6
+UPDATE spaces SET name = ?1, goal = ?2,
+    icon = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE icon END, project_id = ?5, notify_level = COALESCE(?6, notify_level),
+    archived_at = ?7,
+    updated_at = ?8
+WHERE id = ?9
 `
 
 type UpdateSpaceParams struct {
-	Name       string  `json:"name"`
-	Goal       string  `json:"goal"`
-	ProjectID  *string `json:"projectId"`
-	ArchivedAt *int64  `json:"archivedAt"`
-	UpdatedAt  int64   `json:"updatedAt"`
-	ID         string  `json:"id"`
+	Name        string  `json:"name"`
+	Goal        string  `json:"goal"`
+	SetIcon     bool    `json:"setIcon"`
+	Icon        *string `json:"icon"`
+	ProjectID   *string `json:"projectId"`
+	NotifyLevel *string `json:"notifyLevel"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ID          string  `json:"id"`
 }
 
-// Full write-back (the service reads, merges, writes).
+// Full write-back (the service reads, merges, writes), except the icon and the notification level: AdoptSpaceIcon may fill
+// the icon between that read and this write, so it is only written when set_icon is true; a NULL notify_level keeps the row's.
 func (q *Queries) UpdateSpace(ctx context.Context, arg UpdateSpaceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateSpace,
 		arg.Name,
 		arg.Goal,
+		arg.SetIcon,
+		arg.Icon,
 		arg.ProjectID,
+		arg.NotifyLevel,
 		arg.ArchivedAt,
 		arg.UpdatedAt,
 		arg.ID,

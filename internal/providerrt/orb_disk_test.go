@@ -190,7 +190,31 @@ func TestDockerOrbDiskUsageRotatesWhenSampleBudgetRunsOut(t *testing.T) {
 	assert.Greater(t, third["orb-c"], first["orb-c"])
 }
 
-// 拿不到可写层目录（如 containerd 镜像存储）时整次失败，而不是少算后照常上报。
+// containerd 镜像存储（Docker 29 新装的机器）：inspect 里没有可写层目录，向 containerd 要；同一个容器只问一次。
+func TestDockerOrbDiskUsageContainerdStore(t *testing.T) {
+	fake := newFakeOrbDocker(t)
+	upper := filepath.Join(fake.dir, "76", "fs")
+	writeRandomFile(t, filepath.Join(upper, "data.bin"), 256<<10)
+	script, err := os.ReadFile(fake.bin)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(fake.bin, []byte(strings.Replace(string(script), "ps)", "info) echo '/run/containerd/containerd.sock moby' ;;\nps)", 1)), 0o755))
+	calls := filepath.Join(fake.dir, "calls")
+	ctr := filepath.Join(fake.dir, "ctr")
+	require.NoError(t, os.WriteFile(ctr, []byte("#!/bin/sh\necho \"$*\" >> "+calls+"\necho 'mount -t overlay overlay /mnt -o index=off,workdir="+fake.dir+"/76/work,upperdir="+upper+",lowerdir=/a/fs:/b/fs'\n"), 0o755))
+	d := &Docker{Bin: fake.bin, ctrBin: ctr, sysboxRoot: t.TempDir()}
+	for _, status := range []string{"running", "exited"} {
+		fake.set(t, fakeOrbContainer{id: "cccc", name: "orb-c", status: status, runtime: "runc"})
+		total, byOrb, ok := d.OrbDiskUsage(context.Background())
+		require.True(t, ok)
+		assert.GreaterOrEqual(t, byOrb["orb-c"], int64(256<<10))
+		assert.Equal(t, byOrb["orb-c"], total)
+	}
+	got, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Equal(t, "--address /run/containerd/containerd.sock --namespace moby snapshots mounts /mnt cccc\n", string(got))
+}
+
+// 拿不到可写层目录时整次失败，而不是少算后照常上报。
 func TestDockerOrbDiskUsageFailsWithoutUpperDir(t *testing.T) {
 	fake := newFakeOrbDocker(t)
 	fake.set(t, fakeOrbContainer{id: "cccc", name: "orb-c", status: "running", runtime: "runc", upper: ""})

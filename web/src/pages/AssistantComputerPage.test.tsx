@@ -23,6 +23,7 @@ import type { Orb } from "../api/client";
 import { M44_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { acceptOrbPush, indexStore } from "../state/stores";
+import { answerConfirm } from "../test/confirm";
 import { AssistantComputerPage } from "./AssistantComputerPage";
 
 // 预览不加载真正的 CodeMirror：换成带路径标签的文本域，便于判断查看器是否被卸载重挂
@@ -231,17 +232,14 @@ describe("助手的电脑页", () => {
 		expect(orbId).toBeTruthy();
 
 		await openReset();
-		const dialog = await screen.findByRole("dialog");
-		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect((await answerConfirm(false)).title).toBe("重置助手的电脑？");
 		expect(posts("reset")).toHaveLength(0);
 
 		await openReset();
-		fireEvent.click(await screen.findByTestId("computer-reset-confirm"));
+		await answerConfirm(true);
 		await screen.findByTestId("computer-empty");
 		expect(posts("reset")).toHaveLength(1);
 		expect(server.orbs.has(orbId as string)).toBe(false);
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	});
 
 	it("无关 orb 的实时推送不重置文件树与预览（审查 WU2-03）", async () => {
@@ -329,10 +327,9 @@ describe("专职 Bot 的电脑页（M44）", () => {
 			"它自己的电脑",
 		);
 		await openReset();
-		expect(await screen.findByRole("dialog")).toHaveTextContent(
-			"马上新建一台空白的电脑",
-		);
-		fireEvent.click(screen.getByTestId("computer-reset-confirm"));
+		const asked = await answerConfirm(true);
+		expect(asked.title).toBe("重置「研究员」的电脑？");
+		expect(asked.body).toContain("马上新建一台空白的电脑");
 		await waitFor(() => expect(posts("reset", bot)).toHaveLength(1));
 		const after = (await (await call("GET", `bots/${bot}`))?.json()) as {
 			computerBinding: string;

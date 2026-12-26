@@ -112,6 +112,14 @@ export function subagentFileOf(
 }
 
 /**
+ * 子 agent 的名字：派工时起的编号，嵌套的（`Beta.Leaf`）取最后一段。类型名（`task`、`scout`）在一批里全都一样，
+ * 不拿来当名字，只作次要说明。
+ */
+export function subagentName(id: string): string {
+	return id.slice(id.lastIndexOf(".") + 1);
+}
+
+/**
  * 子 agent 的单行标签（列表行与对话框标题共用）：实时 description 优先，其次已持久化的会话标题；
  * 都没有时为 undefined，由调用方回退到 id——完整 task 正文不作标签。
  */

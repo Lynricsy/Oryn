@@ -310,7 +310,7 @@ describe("设置 → 自动化：操作记录", () => {
 });
 
 describe("设置 → 自动化：系统后台作业（M55）", () => {
-	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到全局助手", async () => {
+	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到主 Bot 的后台研究", async () => {
 		mount(<AutomationsSettings />);
 		const sec = screen.getByTestId("automation-jobs");
 		await waitFor(() =>
@@ -347,7 +347,55 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 		expect(patrolLink.getAttribute("href")).toMatch(/^\/settings\/bots\//);
 		expect(
 			within(row("research.web")).getByRole("link", { name: "公网话题跟进" }),
-		).toHaveAttribute("href", "/settings/assistant");
+		).toHaveAttribute("href", "/settings/bots/bot_primary#research");
+	});
+});
+
+describe("设置 → 自动化：读取失败", () => {
+	it("三项读取都回 503：不显示「还没有」，给重试；服务器恢复后点重试显示内容", async () => {
+		const failing = [
+			"/api/v1/schedules",
+			"/api/v1/automation/jobs",
+			"/api/v1/automation/actions",
+		];
+		let down = true;
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+			down && failing.includes(new URL(req.url).pathname)
+				? Response.json(
+						{ error: { code: "unavailable", message: "boom" } },
+						{ status: 503 },
+					)
+				: handle(req),
+		);
+		mount(<AutomationsSettings />);
+		const sections = [
+			["automation-project-schedules", "[data-schedule]"],
+			["automation-jobs", "[data-job]"],
+			["automation-actions", "[data-action]"],
+		] as const;
+		for (const [id] of sections)
+			expect(
+				await within(screen.getByTestId(id)).findByRole("button", {
+					name: "重试",
+				}),
+			).toBeVisible();
+		expect(screen.queryByText(/还没有/)).toBeNull();
+		// 线程内定时来自同一次读取，没读到就不出现
+		expect(screen.queryByTestId("automation-thread-schedules")).toBeNull();
+
+		down = false;
+		for (const [id, row] of sections) {
+			const section = screen.getByTestId(id);
+			fireEvent.click(within(section).getByRole("button", { name: "重试" }));
+			await waitFor(() =>
+				expect(section.querySelectorAll(row).length).toBeGreaterThan(0),
+			);
+			expect(
+				within(section).queryByRole("button", { name: "重试" }),
+			).toBeNull();
+		}
+		expect(screen.getByTestId("automation-thread-schedules")).toBeVisible();
 	});
 });
 
@@ -404,7 +452,7 @@ describe("项目设置里的定时任务", () => {
 			within(row).getByRole("button", { name: "「lint」的操作" }),
 		);
 		fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
-		expect((await answerConfirm(true)).title).toBe("删除这个定时？");
+		expect((await answerConfirm(true)).title).toBe("删除定时「lint」？");
 		await waitFor(() => expect(rowNames(box)).toHaveLength(2));
 	});
 });

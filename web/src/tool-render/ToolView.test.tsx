@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { baseToolName, resolveToolRenderer } from "./registry";
 import { ToolView } from "./ToolView";
@@ -731,6 +731,36 @@ describe("bash 的 Pseudo 视图（details.orynPseudo）", () => {
 		expect(container.querySelector(".tv-cmd")).toBeNull();
 	});
 
+	it("会写文件的行用内置图标标出，不依赖系统字体里的 ✎", () => {
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "echo a > x" }}
+				result={{
+					content: [],
+					details: {
+						orynPseudo: {
+							v: 1,
+							rows: [
+								{
+									depth: 0,
+									effects: ["✎"],
+									segments: [{ text: "write(x)", style: "fn" }],
+								},
+							],
+						},
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const row = screen.getByTestId("bash-pseudo");
+		expect(row).not.toHaveTextContent("✎");
+		expect(
+			within(row).getByRole("img", { name: "这一行会写文件" }),
+		).toBeInTheDocument();
+	});
+
 	it("切到「原始」显示完整命令行，再切回 pseudo", () => {
 		const { container } = render(
 			<ToolView
@@ -964,6 +994,25 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 		expect(card?.classList.contains("tv-card--error")).toBe(false);
 		expect(container.querySelector(".tv-status--int")).not.toBeNull();
 		expect(screen.getByTestId("tool-interrupted").textContent).toBe("已中断");
+	});
+
+	it("主人按中断停下的命令（Core 返回 [aborted] 出错结果）显示「已中断」，不打红叉", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{ command: "sleep 600" }}
+				result={{
+					content: [{ type: "text", text: "[aborted]" }],
+					details: {},
+					isError: true,
+				}}
+			/>,
+		);
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(container.querySelector(".tv-card--error")).toBeNull();
+		expect(
+			container.querySelector("[data-testid=tool-interrupted]"),
+		).toHaveAttribute("title", "运行到一半被停下，可能已部分执行");
 	});
 
 	it("宿主推断的中断（没有结果）同样显示；普通失败不显示", () => {

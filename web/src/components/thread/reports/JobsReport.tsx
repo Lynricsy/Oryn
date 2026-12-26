@@ -161,7 +161,7 @@ function JobItem({
 						size="sm"
 						variant="ghost"
 						icon="stop"
-						disabled={stopping}
+						pending={stopping}
 						onClick={() => setConfirming(true)}
 					>
 						{t("report.jobs.stop")}
@@ -171,8 +171,8 @@ function JobItem({
 			{confirming && (
 				<ConfirmStrip
 					className="ml-8.5"
-					label={t("report.jobs.confirmTitle")}
-					body={t("report.jobs.confirmBody")}
+					label={t("report.jobs.confirmTitle", { name: title })}
+					body={t("report.jobs.confirmBody", { name: title })}
 					cancelLabel={t("report.jobs.keep")}
 					confirmLabel={t("report.jobs.confirmStop")}
 					danger

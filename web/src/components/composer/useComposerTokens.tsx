@@ -79,6 +79,8 @@ export interface TokenDraft {
 export interface TokenHost {
 	get(): TokenDraft;
 	set(next: TokenDraft): void;
+	/** 放大编辑层开合时输入框换了一个节点，原生监听要跟着换 */
+	expanded?: boolean;
 	inputRef: RefObject<HTMLTextAreaElement | null>;
 	/** 程序改了光标位置（菜单、灰字等依赖它的状态跟着更新）。 */
 	onCaret?: (caret: number) => void;
@@ -271,7 +273,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			window.removeEventListener("pointercancel", onPointerUp);
 			document.removeEventListener("selectionchange", snap);
 		};
-	}, []);
+	}, [host.expanded]);
 
 	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
 	const focusPrompt = () =>
@@ -467,7 +469,12 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			text: body,
 			wrapped: false,
 		});
-		insertRaw(anchor, added.token.display, added.tokens);
+		// 图标会压住紧挨着的字，隔开一个空格；前面是引号、括号等的不隔，免得改了代码的意思
+		const before = hostRef.current
+			.get()
+			.text.slice(0, resolveAnchor(anchor)[0]);
+		const gap = /[\p{L}\p{N}]$/u.test(before) ? " " : "";
+		insertRaw(anchor, gap + added.token.display, added.tokens);
 		// 发送方式在输入框上方的面板里问（缺省折叠，已经生效；不挡输入也不挡发送）
 		setPasteOpen(n);
 	};
@@ -607,10 +614,11 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		return false;
 	};
 
-	/** 新加入的附件：在光标处（未聚焦时在末尾）插入附件占位。 */
+	/** 新加入的附件：正文里有指代它的写法就换成占位，否则在光标处（未聚焦时在末尾）插入。 */
 	const insertAttachments = (added: readonly AddedAttachment[]) => {
 		if (added.length === 0) return;
-		let tokens = hostRef.current.get().tokens;
+		const before = hostRef.current.get();
+		let { text, tokens } = before;
 		const list: ComposerToken[] = [];
 		for (const a of added) {
 			const kind = a.image ? "image" : "file";
@@ -622,9 +630,19 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 				n,
 			});
 			tokens = r.tokens;
-			list.push(r.token);
+			const { ref } = a;
+			if (!ref || !text.includes(ref)) {
+				list.push(r.token);
+				continue;
+			}
+			// 一次放回几条消息时各有各的 #1：按先后各认一处
+			const shared = added.some((x) => x !== a && x.ref === ref);
+			text = shared
+				? text.replace(ref, () => r.token.display)
+				: text.split(ref).join(r.token.display);
 		}
-		insertTokens(null, list, tokens);
+		if (text !== before.text) commit({ text, tokens }, text.length);
+		if (list.length > 0) insertTokens(null, list, tokens);
 	};
 
 	/** 附件被移除（附件条的 ×、发送后摘出）：去掉文本里它们的占位。 */

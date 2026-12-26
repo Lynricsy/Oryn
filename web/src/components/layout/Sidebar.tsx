@@ -21,6 +21,7 @@ import { NotificationBell } from "../notify/NotificationBell";
 import { openPalette } from "../palette/palette-state";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
+import { useSettingsNavInSidebar } from "./MorePane";
 import { SectionPanes } from "./SectionPanes";
 import { SectionTabBar, tabBarHeight } from "./SectionTabBar";
 import { SidebarBrandRow, SidebarChromeRow } from "./WindowControls";
@@ -41,6 +42,7 @@ export const Sidebar = memo(function Sidebar({
 	const tone = sink ? "glass" : "inset";
 	const safeBottom = !floating;
 	const rail = useRail() !== null;
+	const settingsNav = useSettingsNavInSidebar();
 	return (
 		<nav
 			className={`relative flex h-full w-full flex-col ${floating ? "" : "pt-safe pl-safe"}`}
@@ -65,7 +67,7 @@ export const Sidebar = memo(function Sidebar({
 				<Button
 					variant="primary"
 					size="sm"
-					className="w-7 px-0"
+					className="w-7 px-0!"
 					aria-label={t("sidebar.newThread")}
 					title={t("sidebar.newThread")}
 					onClick={() => {
@@ -76,7 +78,8 @@ export const Sidebar = memo(function Sidebar({
 					<Icon name="plus" size={15} weight="bold" />
 				</Button>
 			</SidebarBrandRow>
-			<SidebarSearch />
+			{/* 设置目录自带搜索，两个搜索框叠在一起分不清 */}
+			{!settingsNav && <SidebarSearch />}
 			<SectionPanes />
 			{!rail && <SectionTabBar tone={tone} safeBottom={safeBottom} />}
 		</nav>

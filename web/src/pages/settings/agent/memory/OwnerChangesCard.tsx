@@ -22,6 +22,7 @@ import {
 import { Badge } from "../../../../components/ui/data";
 import { Icon, type IconName } from "../../../../components/ui/icons";
 import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { confirmAction } from "../../../../lib/confirm";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
@@ -75,15 +76,15 @@ export function OwnerChangesCard(): ReactNode {
 	const groups = groupChanges(items);
 	return (
 		<Group
+			id="owner-changes"
 			title={t("memoryPage.owner.changes.title")}
 			action={(q.isFetching || undo.isPending || pin.isPending) && <Spinner />}
 		>
 			<div data-testid="owner-changes" className="contents">
+				<MemoryError step="ownerLoadChanges" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.error ? (
-					<MemoryError step="ownerLoadChanges" error={q.error} />
-				) : groups.length === 0 ? (
+					<Skeleton count={3} />
+				) : q.isLoadingError ? null : groups.length === 0 ? (
 					<EmptyPanel>{t("memoryPage.owner.changes.empty")}</EmptyPanel>
 				) : (
 					<GroupList>
@@ -113,7 +114,7 @@ export function OwnerChangesCard(): ReactNode {
 						<Button
 							size="sm"
 							icon="chevronDown"
-							disabled={q.isFetchingNextPage}
+							busy={q.isFetchingNextPage}
 							onClick={() => void q.fetchNextPage()}
 						>
 							{t("memoryPage.owner.changes.more")}
@@ -146,13 +147,13 @@ function ChangeGroup({
 			<p className="m-0 flex flex-wrap items-baseline gap-x-2 font-[550] text-fg text-sm">
 				<span>{t(`memoryPage.owner.changes.by.${head.by}`)}</span>
 				<span
-					className="font-normal text-[12.5px] text-muted tabular-nums"
+					className="font-normal text-xs/normal text-muted tabular-nums"
 					title={formatDateTime(head.at)}
 				>
 					{formatRelative(head.at)}
 				</span>
 				{changes.length > 1 && (
-					<span className="font-normal text-[12.5px] text-faint">
+					<span className="font-normal text-xs/normal text-faint">
 						{t("memoryPage.owner.changes.count", { count: changes.length })}
 					</span>
 				)}
@@ -199,7 +200,7 @@ function ChangeLine({
 	return (
 		<li
 			data-change={c.id}
-			className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]"
+			className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs/normal"
 		>
 			<Icon
 				name={KIND_ICON[c.kind]}
@@ -224,7 +225,7 @@ function ChangeLine({
 						size="sm"
 						variant="ghost"
 						icon="undo"
-						disabled={busy}
+						pending={busy}
 						onClick={() => onUndo(c, label)}
 					>
 						{t("memoryPage.owner.changes.undo")}
@@ -239,7 +240,7 @@ function ChangeLine({
 						size="sm"
 						variant="ghost"
 						icon="pin"
-						disabled={busy}
+						pending={busy}
 						onClick={() => c.topicId && onPin(c.topicId, pinFrom)}
 					>
 						{t("memoryPage.owner.changes.pinBefore")}

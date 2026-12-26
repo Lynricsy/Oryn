@@ -28,7 +28,8 @@ import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import { Badge, Callout } from "../../../../components/ui/data";
 import { Icon } from "../../../../components/ui/icons";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -73,12 +74,10 @@ export function ModelsCard(): ReactNode {
 	const q = useMemoryModels();
 	return (
 		<Group id="memory-models" title={t("memoryPage.models.title")}>
-			{q.data && <MemoryError step="loadModels" error={q.error} />}
+			<MemoryError step="loadModels" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadModels" error={q.error} />
-			) : (
+				<Skeleton variant="block" height={280} />
+			) : q.isLoadingError ? null : (
 				<ModelsForm models={q.data} />
 			)}
 		</Group>
@@ -140,7 +139,10 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 	return (
 		<>
 			<GroupPanel>
-				<div data-draft-kept="" className="grid gap-3 sm:grid-cols-2">
+				<div
+					data-draft-kept=""
+					className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+				>
 					{MEMORY_PURPOSES.map((purpose) => {
 						const choice = models.items.find((i) => i.purpose === purpose);
 						const { model: value, thinking } = draft[purpose];
@@ -278,11 +280,9 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 					)}
 					<Button
 						variant="primary"
+						busy={put.isPending}
 						disabled={
-							!dirty ||
-							draft.default.model === "" ||
-							form.conflicts.length > 0 ||
-							put.isPending
+							!dirty || draft.default.model === "" || form.conflicts.length > 0
 						}
 						onClick={save}
 					>
@@ -325,7 +325,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 							<Button
 								size="sm"
 								variant="primary"
-								disabled={confirm.isPending}
+								busy={confirm.isPending}
 								onClick={() => confirm.mutate()}
 							>
 								{t("memoryPage.models.restarted")}

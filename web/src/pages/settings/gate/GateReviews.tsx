@@ -13,15 +13,15 @@ import {
 	useGateReviews,
 } from "../../../api/gate-queries";
 import { CodeBlock } from "../../../components/markdown/Markdown";
-import { GroupNote } from "../../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
-import {
-	Button,
-	ErrorText,
-	Select,
-	Spinner,
-} from "../../../components/ui/primitives";
+import { Button, Select } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
+import { Group } from "../../../components/ui/workbench";
 import { formatDateTime } from "../../../lib/format";
 import { formatGateArgs } from "../../../lib/gate-card";
 import { localizeGateReason } from "../../../lib/gate-reason";
@@ -63,17 +63,10 @@ export function GateReviews(): ReactNode {
 	const reviews = useGateReviews(outcome === "all" ? undefined : outcome);
 	const items = reviews.data?.pages.flatMap((p) => p.items) ?? [];
 	return (
-		<section
-			aria-labelledby="gate-reviews-title"
-			className="flex flex-col gap-1.5"
-		>
-			<header className="flex min-h-[22px] flex-wrap items-center gap-2.5 px-1.5">
-				<h3
-					id="gate-reviews-title"
-					className="min-w-0 flex-1 truncate font-semibold text-[12.5px] text-muted"
-				>
-					{t("gateSettings.reviews.title")}
-				</h3>
+		<Group
+			id="gate-reviews"
+			title={t("gateSettings.reviews.title")}
+			action={
 				<Select<GateOutcome | "all">
 					size="sm"
 					className="w-36"
@@ -89,23 +82,23 @@ export function GateReviews(): ReactNode {
 					]}
 					onChange={setOutcome}
 				/>
-			</header>
-			{reviews.isError ? (
-				<ErrorText error={reviews.error} />
-			) : reviews.isPending ? (
-				<Spinner />
-			) : items.length === 0 ? (
-				<div className="glass rounded-[22px] px-4 py-3.5 text-[12.5px] text-muted">
+			}
+		>
+			<LoadError query={reviews} />
+			{reviews.isPending ? (
+				<Skeleton />
+			) : !reviews.data ? null : items.length === 0 ? (
+				<EmptyPanel>
 					{t(
 						outcome === "all"
 							? "gateSettings.reviews.empty"
 							: "gateSettings.reviews.emptyFiltered",
 					)}
-				</div>
+				</EmptyPanel>
 			) : (
 				<ul
 					data-testid="gate-reviews"
-					className="glass divide-y divide-border overflow-hidden rounded-[22px]"
+					className="glass-static divide-y divide-border overflow-hidden rounded-lg"
 				>
 					{items.map((r) => (
 						<ReviewRow key={r.id} review={r} />
@@ -117,19 +110,15 @@ export function GateReviews(): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={reviews.isFetchingNextPage}
+						busy={reviews.isFetchingNextPage}
 						onClick={() => void reviews.fetchNextPage()}
 					>
-						{reviews.isFetchingNextPage ? (
-							<Spinner />
-						) : (
-							t("gateSettings.reviews.more")
-						)}
+						{t("gateSettings.reviews.more")}
 					</Button>
 				</div>
 			)}
 			<GroupNote>{t("gateSettings.reviews.hint")}</GroupNote>
-		</section>
+		</Group>
 	);
 }
 
@@ -154,7 +143,7 @@ function ReviewRow({ review: r }: { review: GateReview }): ReactNode {
 				</span>
 			</div>
 			{r.actionDescription && (
-				<p className="m-0 break-words font-medium text-[13.5px] text-fg leading-snug">
+				<p className="m-0 break-words font-medium text-sm text-fg leading-snug">
 					{r.actionDescription}
 				</p>
 			)}

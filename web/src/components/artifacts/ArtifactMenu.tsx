@@ -210,7 +210,7 @@ export function ArtifactMenu({
 			? [
 					{
 						key: "restore",
-						icon: "restart",
+						icon: "undo",
 						label: t("artifacts.menu.restore"),
 						onSelect: () => void restore(),
 					},
@@ -389,7 +389,6 @@ export function ArtifactMenu({
 					<IconButton
 						icon="more"
 						box="sm"
-						size={15}
 						tabIndex={tabIndex}
 						data-testid="artifact-menu"
 						label={t("artifacts.menu.more")}

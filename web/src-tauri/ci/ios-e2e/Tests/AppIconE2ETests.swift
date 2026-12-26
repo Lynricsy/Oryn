@@ -28,10 +28,20 @@ final class AppIconE2ETests: E2ECase {
       guard radio.waitForExistence(timeout: index == 0 ? 300 : 30 * waitScale) else {
         throw E2EFailure("设置页没有出现「\(step.labels[0])」（宿主没报出可替换图标，或页面没打开）")
       }
-      var swipes = 0
-      while !radio.isHittable && swipes < 8 {
-        app.swipeUp()
-        swipes += 1
+      // 设置页的内容从悬浮页头底下滚过：停在页头那一带的选项 isHittable 仍为真，点下去却落在标题胶囊上。
+      // 所以按坐标把它拖到页头与屏幕底边之间再点；拖完停一下，不带惯性。沿右边缘拖，不碰页面里的滑块
+      let clear = 140...(app.frame.maxY - 120)
+      var drags = 0
+      while !(clear.contains(radio.frame.midY) && radio.isHittable) && drags < 12 {
+        let dy = max(-280, min(280, app.frame.midY - radio.frame.midY))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5))
+        from.press(
+          forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: dy)),
+          withVelocity: .default, thenHoldForDuration: 0.2)
+        drags += 1
+      }
+      guard clear.contains(radio.frame.midY) else {
+        throw E2EFailure("「\(step.labels[0])」滚不到页头下面：\(radio.frame)")
       }
       radio.tap()
       try until("appicon.set（\(step.id)）", timeout: 60) {

@@ -33,7 +33,7 @@ export function ItemMeta({
 	actions?: ReactNode;
 }): ReactNode {
 	return (
-		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/normal text-muted">
 			{children}
 			{actions && (
 				<span className="ml-auto flex shrink-0 flex-wrap items-center gap-1">

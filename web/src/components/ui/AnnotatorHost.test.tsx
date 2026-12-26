@@ -186,7 +186,7 @@ it("正在存的时候切走：登记与副本都归原来那条", async () => {
 	await waitFor(() =>
 		expect(
 			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
-		).toBeDisabled(),
+		).toHaveAttribute("aria-busy", "true"),
 	);
 	act(() => void go(`/t/${B}`));
 	await act(async () => settleConfirm(true));

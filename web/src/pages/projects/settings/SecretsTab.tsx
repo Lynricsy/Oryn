@@ -34,10 +34,10 @@ import {
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { confirmAction } from "../../../lib/confirm";
 import { clearSent, useDialogDraft } from "../../../lib/dialog-draft";
 import { ENV_NAME_RE, parseDotenv } from "../../../lib/dotenv";
@@ -214,7 +214,8 @@ function AddCard({ projectId }: { projectId: string }): ReactNode {
 					<Button
 						type="submit"
 						variant="primary"
-						disabled={save.busy || !draftReady(draft)}
+						busy={save.busy}
+						disabled={!draftReady(draft)}
 					>
 						{t("common.save")}
 					</Button>
@@ -265,7 +266,8 @@ function EditDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={save.busy || !draftReady(draft)}
+						busy={save.busy}
+						disabled={!draftReady(draft)}
 					>
 						{t("common.save")}
 					</Button>
@@ -344,7 +346,9 @@ function BulkDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy || items.length === 0}
+						icon="upload"
+						busy={busy}
+						disabled={items.length === 0}
 						onClick={() => void run()}
 					>
 						{progress
@@ -557,6 +561,8 @@ export function SecretsTab({ project }: { project: Project }): ReactNode {
 						variant="secondary"
 						size="sm"
 						icon="upload"
+						// 没读到现有的变量名时，预览标不出「将覆盖」
+						disabled={!secrets}
 						onClick={() => setBulk(true)}
 					>
 						{t("projectSecrets.bulk")}
@@ -564,8 +570,9 @@ export function SecretsTab({ project }: { project: Project }): ReactNode {
 				}
 			>
 				<div className="flex flex-col gap-2">
-					{list.isPending && <Spinner />}
-					<ErrorText error={list.error ?? del.error} />
+					{list.isPending && <Skeleton variant="rows" count={3} />}
+					<LoadError query={list} />
+					<ErrorText error={del.error} />
 					{secrets && secrets.length > 0 && (
 						<ul className="-mx-2 flex flex-col">
 							{secrets.map((s) => (

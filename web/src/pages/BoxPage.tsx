@@ -1,13 +1,12 @@
 /**
  * 单台 box `/boxes/:boxId`（M23 步骤 7.4）。页头：面包屑「Boxes / <名字>」、在机器上开线程的圆形主按钮、box 菜单
  * （启动 / 停止、改名、运行时段、删除）。主栏：APPS（`AppRow` + 行菜单）与活动流；侧栏（`expanded` 在右，其余排在
- * 主栏下方）：21 天用量与 About。box 不存在（`box_not_found`）时回到总览（分区记忆会记住路径，不能停在 404），
+ * 主栏下方）：21 天用量与 About。box 不存在时显示「找不到」页，
  * 其它错误原地显示并可重试。滚动区带 `data-testid="box-scroll"`。
  */
-import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
 	type Box,
 	type BoxApp,
@@ -24,7 +23,6 @@ import {
 	useUndeployBoxApp,
 	useUpdateBoxApp,
 } from "../api/box-queries";
-import { ApiError } from "../api/client";
 import { canHoverPreview } from "../components/boxes/AppPreview";
 import { AppRow } from "../components/boxes/AppRow";
 import { BoxActivityList } from "../components/boxes/BoxActivityList";
@@ -39,10 +37,9 @@ import {
 	boxStateText,
 	scheduleText,
 } from "../components/boxes/box-model";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
+import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { ServiceLogDialog } from "../components/thread/ServicesSection";
 import { CopyButton } from "../components/ui/CopyButton";
 import { KeyValue, Sheet, StatusDot } from "../components/ui/data";
@@ -54,8 +51,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import {
 	formatDateTime,
@@ -64,7 +61,7 @@ import {
 	formatRelative,
 } from "../lib/format";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
+import { uiStore } from "../state/ui";
 
 type BoxDialog =
 	| { kind: "rename" }
@@ -72,21 +69,8 @@ type BoxDialog =
 	| { kind: "secrets"; app: BoxApp }
 	| { kind: "log"; service: string };
 
-/** 确认后把执行位置交给首屏（机器：省略 app）。 */
-async function startThread(
-	box: Box,
-	app: string | undefined,
-	t: TFunction,
-	go: () => void,
-): Promise<void> {
-	const ok = await confirmAction({
-		title: t("boxes.confirm.thread.title", {
-			target: app ? `${box.name} · ${app}` : box.name,
-		}),
-		body: t("boxes.confirm.thread.body"),
-		action: t("boxes.confirm.thread.action"),
-	});
-	if (!ok) return;
+/** 把执行位置交给首屏（机器：省略 app）。这一步还没有建任何东西，不用确认；首屏会写明是在线上的 box 里动手。 */
+function startThread(box: Box, app: string | undefined, go: () => void): void {
 	uiStore.getState().seedHome({
 		text: "",
 		executor: { kind: "box", boxId: box.id, ...(app ? { app } : {}) },
@@ -241,9 +225,7 @@ function BoxAppItem({
 						? t("boxes.apps.firstDeploy")
 						: undefined
 			}
-			onNewThread={() =>
-				void startThread(box, app.name, t, () => navigate("/"))
-			}
+			onNewThread={() => startThread(box, app.name, () => navigate("/"))}
 		/>
 	);
 }
@@ -266,7 +248,7 @@ function BoxBody({
 	const command = `oryn boxes deploy --on ${box.name} --name <app>`;
 	return (
 		<div
-			className={`mx-auto grid w-full max-w-5xl gap-8 ${wide ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+			className={`${PAGE_WIDE} grid gap-8 ${wide ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
 		>
 			<div className="flex min-w-0 flex-col gap-8">
 				{error != null && <ErrorText error={error} />}
@@ -301,16 +283,17 @@ function BoxBody({
 					<h2 className="mb-2 px-2 font-medium font-mono text-2xs text-faint uppercase tracking-widest">
 						{t("boxes.activity.title")}
 					</h2>
-					{activity.isPending ? (
-						<Spinner />
-					) : activity.isError ? (
-						<ErrorText error={activity.error} />
-					) : (
-						<BoxActivityList items={activity.data.items} />
-					)}
+					<QueryState
+						query={activity}
+						skeleton={<Skeleton variant="rows" count={3} />}
+					>
+						{(data) => <BoxActivityList items={data.items} />}
+					</QueryState>
 				</section>
 			</div>
-			<aside className="flex min-w-0 flex-col gap-6">
+			{/* 排在主栏下方时与上面的分组标题同一条左缘 */}
+			<aside className={`flex min-w-0 flex-col gap-6 ${wide ? "" : "px-2"}`}>
+				<LoadError query={usage} />
 				{usage.data && <BoxUsageChart usage={usage.data} />}
 				<section data-testid="box-about">
 					<h2 className="mb-2 font-medium text-faint text-xs">
@@ -371,8 +354,8 @@ function BoxBody({
 	);
 }
 
-/** 页头右侧：在机器上开线程的圆形主按钮与 box 菜单。 */
-function BoxHeaderActions({
+/** Box 页头：`Boxes / 名字`，右侧是在机器上开线程的圆形主按钮与 box 菜单。 */
+function BoxHeader({
 	box,
 	onDialog,
 	onError,
@@ -383,6 +366,7 @@ function BoxHeaderActions({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const openThread = () => startThread(box, undefined, () => navigate("/"));
 	const start = useStartBox();
 	const stop = useStopBox();
 	const del = useDeleteBox();
@@ -441,27 +425,75 @@ function BoxHeaderActions({
 		},
 	];
 	return (
+		<PageHeader
+			icon="hardDrives"
+			title={box.name}
+			heading={<BoxHeading name={box.name} />}
+			actions={
+				<>
+					<Button
+						variant="primary"
+						icon="plus"
+						aria-label={t("boxes.apps.machineThread")}
+						title={t("boxes.apps.machineThread")}
+						disabled={stopped}
+						disabledReason={t("boxes.apps.startFirst")}
+						className="w-8 rounded-full! px-0!"
+						onClick={openThread}
+					/>
+					<Menu
+						items={items}
+						trigger={(p) => (
+							<IconButton {...p} icon="more" label={t("boxes.menu.label")} />
+						)}
+					/>
+				</>
+			}
+			nav={{
+				id: `box:${box.id}`,
+				back: "/boxes",
+				meta: [{ text: boxStateText(box, t) }],
+				tools: stopped
+					? []
+					: [
+							{
+								id: "thread",
+								icon: "plus",
+								label: t("boxes.apps.machineThread"),
+								onSelect: openThread,
+							},
+						],
+				menu: [
+					[
+						{
+							key: "thread",
+							icon: "plus",
+							label: t("boxes.apps.machineThread"),
+							disabled: stopped,
+							onSelect: openThread,
+						},
+					],
+					items,
+				],
+			}}
+		/>
+	);
+}
+
+function BoxHeading({ name }: { name: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
 		<>
-			{/* 禁用的按钮不接指针事件：说明写在外层，悬停照样能看到 */}
-			<span title={stopped ? t("boxes.apps.startFirst") : undefined}>
-				<Button
-					variant="primary"
-					icon="plus"
-					aria-label={t("boxes.apps.machineThread")}
-					title={t("boxes.apps.machineThread")}
-					disabled={stopped}
-					className="w-8 rounded-full! px-0"
-					onClick={() =>
-						void startThread(box, undefined, t, () => navigate("/"))
-					}
-				/>
-			</span>
-			<Menu
-				items={items}
-				trigger={(p) => (
-					<IconButton {...p} icon="more" label={t("boxes.menu.label")} />
-				)}
-			/>
+			<Icon name="hardDrives" size={16} className="shrink-0 text-faint" />
+			<h1 className="flex min-w-0 items-center gap-2 font-semibold text-sm">
+				<Link to="/boxes" className="shrink-0 hover:underline">
+					{t("boxes.title")}
+				</Link>
+				<span aria-hidden className="text-ghost">
+					/
+				</span>
+				<span className="truncate">{name}</span>
+			</h1>
 		</>
 	);
 }
@@ -475,17 +507,11 @@ export function BoxPage(): ReactNode {
 function BoxView({ boxId }: { boxId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
+	const navigate = useNavigate();
 	const box = useBox(boxId);
 	const [dialog, setDialog] = useState<BoxDialog | null>(null);
 	const [error, setError] = useState<unknown>(null);
-	if (
-		box.isError &&
-		box.error instanceof ApiError &&
-		box.error.code === "box_not_found"
-	)
-		return <Navigate to="/boxes" replace />;
+	if (isMissing(box.error)) return <NotFoundPage kind="box" />;
 	const close = () => setDialog(null);
 	// 应用重新部署或移除时会从列表里消失：写到一半的密钥还在，用打开时的那份顶着
 	const secretsApp =
@@ -493,62 +519,58 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 			? (box.data?.apps.find((a) => a.name === dialog.app.name) ?? dialog.app)
 			: undefined;
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="hardDrives" size={16} className="shrink-0 text-faint" />
-				<h1 className="flex min-w-0 flex-1 items-center gap-2 font-semibold text-sm">
-					<Link to="/boxes" className="shrink-0 hover:underline">
-						{t("boxes.title")}
-					</Link>
-					<span aria-hidden className="text-ghost">
-						/
-					</span>
-					<span className="truncate">{box.data?.name ?? boxId}</span>
-				</h1>
-				{box.data && (
-					<BoxHeaderActions
-						box={box.data}
-						onDialog={setDialog}
-						onError={setError}
-					/>
-				)}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
+			{box.data ? (
+				<BoxHeader box={box.data} onDialog={setDialog} onError={setError} />
+			) : (
+				<PageHeader
+					icon="hardDrives"
+					title={t("boxes.title")}
+					heading={<BoxHeading name={boxId} />}
+					nav={{
+						id: `box:${boxId}`,
+						back: "/boxes",
+						menu: [
+							[
+								{
+									key: "boxes",
+									icon: "hardDrives",
+									label: t("boxes.title"),
+									onSelect: () => navigate("/boxes"),
+								},
+							],
+						],
+					}}
+				/>
+			)}
 			<div
 				data-testid="box-scroll"
-				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 			>
-				{box.isPending ? (
-					<div className="flex justify-center pt-[12vh]">
-						<Spinner size={20} />
-					</div>
-				) : box.isError ? (
-					<div className="flex flex-col items-start gap-2">
-						<ErrorText error={box.error} />
-						<Button size="sm" icon="refresh" onClick={() => void box.refetch()}>
-							{t("actionError.retry")}
-						</Button>
-					</div>
-				) : (
-					<BoxBody
-						box={box.data}
-						error={error}
-						onDialog={setDialog}
-						onError={setError}
-					/>
-				)}
+				<PageTop />
+				<QueryState
+					query={box}
+					skeleton={
+						<div
+							className={`${PAGE_WIDE} grid gap-8 ${bp === "expanded" ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+						>
+							<Skeleton variant="rows" count={6} />
+							<Skeleton variant="block" height={240} />
+						</div>
+					}
+				>
+					{(data) => (
+						<BoxBody
+							box={data}
+							error={error}
+							onDialog={setDialog}
+							onError={setError}
+						/>
+					)}
+				</QueryState>
 			</div>
 			{box.data && dialog?.kind === "rename" && (
 				<RenameBoxDialog box={box.data} onClose={close} />

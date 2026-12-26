@@ -110,10 +110,19 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 	if r.TargetLabel == "" {
 		r.TargetLabel = r.Target
 	}
+	en := s.st.OwnerEnglish(ctx)
+	if r.Card != nil && !en {
+		r.Title = cmp.Or(r.Card.titleZH(), r.Title)
+	}
 	summary := truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax))
 	if r.Deadline != 0 {
-		// 旧客户端与通知只看正文：截止写在末尾，不会被截掉
-		summary += "\n\nApprove before " + time.UnixMilli(r.Deadline).UTC().Format(time.RFC3339) + "; after that the card expires and nothing runs."
+		// 通知只看正文：截止写在末尾，不会被截掉
+		by := time.UnixMilli(r.Deadline).UTC().Format(time.RFC3339)
+		if en {
+			summary += "\n\nApprove before " + by + "; after that the card expires and nothing runs."
+		} else {
+			summary += "\n\n请在 " + by + " 之前批准；过了这个时间卡片作废，什么都不会执行。"
+		}
 		if r.Card != nil {
 			r.Card.Deadline = r.Deadline
 		}

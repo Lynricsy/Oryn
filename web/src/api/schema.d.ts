@@ -21,6 +21,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 登录页与初始化页要知道的状态
+         * @description 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+         */
+        get: operations["getAuthState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup/begin": {
         parameters: {
             query?: never;
@@ -1041,6 +1061,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/kept-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 项目里没推送代码的留存用量 */
+        get: operations["getProjectKeptCode"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除项目里全部没推送代码的留存
+         * @description 开着 `Project.keepUnpushed` 时，之后的每轮结束仍会重新存。
+         */
+        delete: operations["deleteProjectKeptCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/snapshots": {
         parameters: {
             query?: never;
@@ -1918,6 +1961,142 @@ export interface paths {
          *     不存在、无权、kind 不认得或 id 不合法一律 `status = unavailable`，不区分。只读，不改任何状态。
          */
         post: operations["resolveThreadRefs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/session-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 会话附属文件的留存情况
+         * @description 对话里引用、但只写在 orb 磁盘上的文件：`local://` 文件、大输出全文、旁问记录、改动日志。每轮结束后控制面取一份加密保存，
+         *     只取变了的部分；orb 整个没了也能打开，换到新环境时放回原处。
+         */
+        get: operations["getThreadSessionFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/session-files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取留存的一份会话附属文件
+         * @description orb 不在时用。orb 还在记录里、只是机器不见了时，`GET orbs/{id}/fs/file` 与 `fs/stat` 带上 `thread` 也会改读留存的这一份。
+         *     内容是原文，可能含密钥。没有留存返回 404 `not_found`。
+         */
+        get: operations["readThreadSessionFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/session-files/btw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 留存的旁问记录
+         * @description agent 不在、`get_btw_history` 用不了时读这一份。记录的格式与 `get_btw_history` 相同；没答完就断了的一轮是 `interrupted`。
+         */
+        get: operations["listThreadKeptBtw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 没推送的代码的留存
+         * @description 每轮结束后控制面存一份各仓库里没推送的提交、stash、暂存与未提交的改动（含未跟踪文件，不含 .gitignore 忽略的），加密，
+         *     只保留最近一轮的样子，全部推送之后删掉。环境丢失、换到新环境之后，来自原环境的几份一并列出。
+         */
+        get: operations["getThreadKeptCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code/{keptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一份没推送代码的留存 */
+        delete: operations["deleteThreadKeptCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code/{keptId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把留存的代码放回线程现在的环境
+         * @description 换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent；`compare` 只看差异，什么也不改。
+         *     错误：这一份就来自现在的环境 → 409 `not_restorable`；它依赖的提交在远端已经取不到 → 409 `keep_base_missing`；
+         *     环境没有就绪 → 503 `orb_unavailable`。
+         */
+        post: operations["restoreThreadKeptCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4216,7 +4395,7 @@ export interface paths {
         put?: never;
         /**
          * 新增一条常用语（排在最后）
-         * @description 文字去首尾空白后 1–120 个字符、不能只有标点，否则 400 `invalid_request`；已有 50 条 → 409 `phrase_limit`；
+         * @description 文字去首尾空白后不能为空、不能只有标点，否则 400 `invalid_request`；
          *     与已有的重复（NFKC、忽略大小写、折叠空白、去首尾引号与标点后相同）→ 409 `phrase_exists`。成功后广播 `composer.changed`。
          */
         post: operations["createComposerPhrase"];
@@ -4762,6 +4941,30 @@ export interface paths {
          *     `copies` 给出持有它的线程数。口径见 docs/protocol.md「对话内容搜索」。
          */
         get: operations["searchMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 在一个线程的对话里逐字查找
+         * @description 对话页查找条的数据源：返回当前活动分支上正文含有 `q` 的全部 user / assistant 消息，按 `seq` 升序，不分页。
+         *     与 `searchMessages` 不同，`q` 整段按字面匹配（空白折叠为单个空格，忽略大小写与变音符，忽略正文里的 `*` 与反引号），
+         *     不切词，也不做 fork 去重。口径见 docs/protocol.md「在对话中查找」。
+         */
+        get: operations["findInThread"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8645,7 +8848,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按线程遗忘：删除该线程写入的全部 document */
+        /** 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复） */
         post: operations["forgetMemoryThread"];
         delete?: never;
         options?: never;
@@ -9171,7 +9374,10 @@ export interface paths {
         /** 设为不进助手记忆（已写入的随之遗忘） */
         put: operations["putOwnerMemoryExclusion"];
         post?: never;
-        /** 取消排除（之后有新内容时重新写入） */
+        /**
+         * 取消排除（之后有新内容时重新写入）
+         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `not_found`，请刷新页面，否则取消「不进助手记忆」，没有返回 404。
+         */
         delete: operations["deleteOwnerMemoryExclusion"];
         options?: never;
         head?: never;
@@ -11403,11 +11609,24 @@ export interface components {
          * @enum {string}
          */
         ProviderDriver: "docker" | "dispatch" | "process" | "firecracker" | "runner";
+        AuthState: {
+            /** @description 已经有所有者 */
+            initialized: boolean;
+            /**
+             * @description 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+             * @enum {string}
+             */
+            session: "none" | "web" | "recovery";
+            /** @description 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出 */
+            setupCommand?: string;
+        };
         AuthSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
             /** @description Passkey 显示名 */
             name?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         WebAuthnCeremony: {
             /** @description 本次仪式的服务端会话句柄，finish 时回传 */
@@ -11516,6 +11735,8 @@ export interface components {
         PasswordSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         TotpEnrollment: {
             /** @description 本次登记的句柄（5 分钟有效），finish 时回传 */
@@ -11756,6 +11977,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
+            /** @description 每轮结束后保存没推送的代码（缺省 true） */
+            keepUnpushed: boolean;
             /** @description 是否为本项目建立并使用项目快照（M11a；缺省 true） */
             snapshots: boolean;
             /** @description 预热池里为本项目常备的 orb 数（M11a；缺省 0 = 不预热） */
@@ -11872,6 +12095,8 @@ export interface components {
             /** @description 默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found` */
             defaultBrowserProfileId?: string;
             archived?: boolean;
+            /** @description 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除 */
+            keepUnpushed?: boolean;
             /** @description 项目快照开关（M11a） */
             snapshots?: boolean;
             /** @description 预热 orb 数（M11a）；越界 → 400 `invalid_request` */
@@ -13423,7 +13648,7 @@ export interface components {
             phrases: components["schemas"]["ComposerPhrase"][];
         };
         ComposerPhraseInput: {
-            /** @description 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点 */
+            /** @description 去首尾空白后不能为空；去重忽略大小写、空白与首尾标点 */
             text: string;
         };
         ComposerPhraseOrder: {
@@ -14133,7 +14358,7 @@ export interface components {
              * @description 最近一次生成 .env 的时间（Unix 秒）
              */
             keysGeneratedAt?: number;
-            /** @description 记忆的输出语言（固定为简体中文，只读） */
+            /** @description 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 */
             outputLanguage: string;
         };
         MemorySettingsUpdate: {
@@ -14620,6 +14845,8 @@ export interface components {
         OwnerMemoryExclusion: {
             kind: components["schemas"]["OwnerMemoryExclusionKind"];
             targetId: string;
+            /** @description 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条 */
+            forgotten: boolean;
             /** @description 对话标题或项目名 */
             name?: string;
             /** Format: int64 */
@@ -17075,6 +17302,8 @@ export interface components {
             nestedDocker?: boolean;
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             failureReason?: string;
+            /** @description 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略 */
+            terminals?: string[];
             kept?: components["schemas"]["OrbKept"];
             stateChangedAt: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -17285,7 +17514,7 @@ export interface components {
              *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
              *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
              *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
              *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
              *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}
@@ -17550,8 +17779,10 @@ export interface components {
             sentRev?: number;
             /** @description 发出它的设备 */
             sentDevice?: string;
-            /** @description 冲突副本，按时间升序 */
+            /** @description 冲突副本，按时间升序；不含 `autoCopies` */
             conflicts: components["schemas"]["ComposerConflict"][];
+            /** @description 没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本）， 不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿 */
+            autoCopies?: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
@@ -17729,6 +17960,19 @@ export interface components {
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
+        };
+        ThreadFindResults: {
+            hits: components["schemas"]["ThreadFindHit"][];
+            /** @description 历史消息仍在后台建索引，结果可能不全 */
+            indexing: boolean;
+        };
+        ThreadFindHit: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 条目在线程内的序号（定位用）
+             */
+            seq: number;
         };
         SearchHit: {
             threadId: components["schemas"]["ThreadId"];
@@ -17978,6 +18222,13 @@ export interface components {
             resize?: components["schemas"]["OrbResize"];
             /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /**
+             * @description `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+             *     orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+             */
+            linkDownAt?: components["schemas"]["TimestampMs"];
+            /** @description 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略 */
+            terminals?: string[];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -18658,6 +18909,8 @@ export interface components {
             netTxBytes: number;
             /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报 */
+            terminals?: string[];
         };
         /**
          * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
@@ -18721,25 +18974,39 @@ export interface components {
             id: components["schemas"]["SpaceId"];
             name: string;
             goal: string;
+            /** @description 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次 */
+            icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
+            notifyLevel: components["schemas"]["SpaceNotifyLevel"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+         *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+         * @enum {string}
+         */
+        SpaceNotifyLevel: "all" | "important" | "off";
         SpaceCreate: {
             name: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串等同省略 */
+            icon?: string;
             projectId?: components["schemas"]["ProjectId"];
         };
         /** @description 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启 */
         SpacePatch: {
             name?: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入） */
+            icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
+            notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
             archived?: boolean;
         };
         SpaceList: {
@@ -20406,6 +20673,8 @@ export interface components {
             body: string;
             /** @description 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`） */
             url: string;
+            /** @description 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条） */
+            questionIds?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             readAt?: components["schemas"]["TimestampMs"];
             /** @description 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失 */
@@ -20479,6 +20748,8 @@ export interface components {
         NotificationQuickAnswer: {
             /** @description 完整问题（保留多行；confirm 附上说明） */
             question: string;
+            /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
+            markdown?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -20683,6 +20954,147 @@ export interface components {
              * @default false
              */
             force: boolean;
+        };
+        KeptCommit: {
+            sha: string;
+            subject: string;
+        };
+        KeptChange: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted";
+            /** @description 新环境里的版本也改过这个文件 */
+            both?: boolean;
+        };
+        KeptSkip: {
+            /** @description 以 `/` 结尾的是整个目录 */
+            path: string;
+            /**
+             * @description `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+             * @enum {string}
+             */
+            reason: "ignored" | "unreadable" | "lfs_missing";
+        };
+        KeptRef: {
+            /** @enum {string} */
+            kind: "branch" | "tag" | "stash" | "worktree";
+            /** @description 分支或标签的短名、stash 的说明、另一个工作树的目录名 */
+            name: string;
+            sha: string;
+        };
+        KeptLfs: {
+            oid: string;
+            /** Format: int64 */
+            size: number;
+        };
+        /** @description orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`） */
+        OrbKeepRepo: {
+            /** @description 相对家目录 */
+            path: string;
+            /** @description 这份内容的标识，没变化时相同 */
+            tag: string;
+            /** @description 没有需要存的内容 */
+            clean: boolean;
+            /**
+             * @description `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+             * @enum {string}
+             */
+            problem?: "not_git" | "failed";
+            detail?: string;
+            /**
+             * @description 进行到一半的操作。文件和提交都存，操作本身的进度不存
+             * @enum {string}
+             */
+            operation?: "merge" | "rebase" | "cherry_pick" | "revert" | "am" | "bisect";
+            /** @description 还没有提交时省略 */
+            head?: string;
+            /** @description 游离 HEAD 时省略 */
+            branch?: string;
+            /** @description 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区 */
+            snapshot?: string;
+            /** @description 没推送的提交，新的在前，至多 50 条 */
+            commits: components["schemas"]["KeptCommit"][];
+            commitCount: number;
+            /** @description 没提交的改动，至多 200 条 */
+            changes: components["schemas"]["KeptChange"][];
+            changeCount: number;
+            /** @description 没有存的文件，至多 200 条 */
+            skipped: components["schemas"]["KeptSkip"][];
+            skippedCount: number;
+            refs: components["schemas"]["KeptRef"][];
+            /** @description 远端已有、这份内容依赖的提交 */
+            bases: string[];
+            /** @description origin 的地址，不含凭据 */
+            remote?: string;
+            submodule?: boolean;
+            lfs: components["schemas"]["KeptLfs"][];
+        };
+        OrbKeepRepoList: {
+            repos: components["schemas"]["OrbKeepRepo"][];
+        };
+        OrbKeepPackRequest: {
+            path: string;
+            want: string[];
+            /** @description 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在 */
+            have: string[];
+            /** @description 已经存下的各份依赖的、当时远端有的提交；远端分支合并后删掉、现在远端不再有的，回 409 `keep_bases_gone`，要重存完整的一份 */
+            bases?: string[];
+        };
+        /** @description orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>` */
+        OrbKeepRestoreMeta: {
+            id: string;
+            mode: components["schemas"]["KeptRestoreMode"];
+            repo: components["schemas"]["OrbKeepRepo"];
+        };
+        /**
+         * @description `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+         *     `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+         *     不动工作区、分支与 stash，不记结果，不告诉 agent。
+         * @enum {string}
+         */
+        KeptRestoreMode: "auto" | "in_place" | "branch" | "compare";
+        KeptRestoreResult: {
+            /**
+             * @description `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+             * @enum {string}
+             */
+            state: "restored" | "choose" | "ready" | "failed";
+            /** @description `failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail` */
+            code?: string;
+            detail?: string;
+            /** @description 放回之后所在的分支，或新建的分支 */
+            branch?: string;
+            /** @description 因为同名分支有别的内容而另建的分支 */
+            created?: string[];
+            /**
+             * @description `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+             *     `collision` 会盖掉没有跟踪的文件
+             * @enum {string}
+             */
+            reason?: "dirty" | "remote_ahead" | "diverged" | "collision";
+            /** @description 可以选 `in_place`：不会丢掉新环境里的内容 */
+            inPlace?: boolean;
+            /** @description 新环境的分支上多出来的提交 */
+            theirs?: components["schemas"]["KeptCommit"][];
+            /** @description 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条 */
+            changes?: components["schemas"]["KeptChange"][];
+            changeCount?: number;
+            /** @description 新环境里已有改动的文件 */
+            dirty?: string[];
+            /** @description 存下的内容相对共同起点的差异；太大时省略 */
+            patch?: string;
+        };
+        OrbKeepFile: {
+            /** @description 相对线程会话目录 */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            mtimeMs: number;
+        };
+        /** @description orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`） */
+        OrbKeepFileList: {
+            files: components["schemas"]["OrbKeepFile"][];
         };
         OrbSyncBundle: {
             id: string;
@@ -22029,7 +22441,7 @@ export interface components {
          * @description `ctl` 方法（括号内为方向与形态）：
          *     `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
          *     `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
          *     `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
          *     `terminal.gap`（orbd→orynd 通知，M3）；
          *     `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -22079,7 +22491,7 @@ export interface components {
          *     文件交给控制面留底。控制面写入并读回核对之后才应答）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "entries.flush" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -22155,13 +22567,13 @@ export interface components {
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
              *     M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
              *     `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
              *     M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
              *     `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
              *     M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
              *     M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -22184,6 +22596,13 @@ export interface components {
         };
         LinkCtlEntriesCursorsParams: {
             threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushResult: {
+            /** @description 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程 */
+            current: boolean;
         };
         LinkCtlEntryCursor: {
             /** @description 相对会话目录的路径 */
@@ -22413,6 +22832,69 @@ export interface components {
             reason: string;
             /** @description true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held` */
             inUse: boolean;
+        };
+        SessionFiles: {
+            /** @description 已经存好的文件数 */
+            files: number;
+            /**
+             * Format: int64
+             * @description 已经存好的原文字节数
+             */
+            bytes: number;
+            /** @description 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略 */
+            missing?: number;
+            /** @description `missing` 的那些文件，相对会话目录 */
+            missingPaths?: string[];
+            /**
+             * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+             *     `failed` 其它原因，自动重试。
+             * @enum {string}
+             */
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "quota" | "failed";
+        };
+        KeptCode: {
+            /** @description 项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除 */
+            enabled: boolean;
+            repos: components["schemas"]["KeptCodeRepo"][];
+            /**
+             * @description 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+             * @enum {string}
+             */
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "quota" | "failed";
+        };
+        KeptCodeRepo: {
+            id: string;
+            /** @description 来自线程现在的环境；false 是换到新环境时留下的，可以放回 */
+            current: boolean;
+            savedAt: components["schemas"]["TimestampMs"];
+            /** Format: int64 */
+            bytes: number;
+            /** @description 登记还在、内容不在了或损坏，放不回去；没有时省略 */
+            missing?: boolean;
+            /** @description 原来的仓库已不在环境里（被删掉或重新克隆过），这一份留到主人删除，也可以放回现在的环境；没有时省略 */
+            gone?: boolean;
+            turn?: components["schemas"]["KeptTurn"];
+            repo: components["schemas"]["OrbKeepRepo"];
+            result?: components["schemas"]["KeptRestoreResult"];
+        };
+        /** @description 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子 */
+        KeptTurn: {
+            threadId: components["schemas"]["ThreadId"];
+            /** Format: int64 */
+            seq: number;
+            /** @description 正文的一行摘要，至多 120 字 */
+            text: string;
+        };
+        KeptCodeUsage: {
+            repos: number;
+            /** Format: int64 */
+            bytes: number;
+        };
+        KeptBtwHistory: {
+            records: {
+                [key: string]: unknown;
+            }[];
         };
         ConfigCopyList: {
             copies: components["schemas"]["ConfigCopy"][];
@@ -22955,6 +23437,11 @@ export interface components {
              *     view-tools.json；省略或为假时清掉该变量。只有普通工作线程接受（协调宿主不设）。
              */
             viewTools?: boolean;
+            /**
+             * @description 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+             *     补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+             */
+            interrupted?: boolean;
         };
         LinkCtlAgentStartResult: {
             pid: number;
@@ -23124,6 +23611,11 @@ export interface components {
         LinkCtlFsMoveParams: {
             from: string;
             to: string;
+            /**
+             * @description 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+             *     与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+             */
+            sessionId?: string;
         };
         /** @description `fs.copyTree` / `fs.move` / `shutdown` / `portal.configure` 的结果 */
         LinkCtlOkResult: {
@@ -23569,6 +24061,7 @@ export interface components {
         WorkItemRefPath: string;
         ProviderIdPath: components["schemas"]["ProviderId"];
         ConfigCopyIdPath: string;
+        KeptIdPath: string;
         ThreadIdPath: components["schemas"]["ThreadId"];
         /** @description 写作块所在助手消息的转录条目 id */
         DraftEntryIdPath: string;
@@ -23621,7 +24114,8 @@ export interface components {
         /**
          * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
          *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+         *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
          *     接受 `1` / `true`
          */
         OrbOfflineQuery: boolean;
@@ -23746,6 +24240,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
                 };
             };
             default: components["responses"]["Error"];
@@ -25169,6 +25684,50 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProjectKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCodeUsage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectSnapshots: {
         parameters: {
             query?: never;
@@ -26490,6 +27049,153 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getThreadSessionFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 留存情况 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFiles"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    readThreadSessionFile: {
+        parameters: {
+            query: {
+                /** @description 相对线程会话目录（`~/.oryn/threads/<线程 id>/`）的路径 */
+                path: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容，以附件返回 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listThreadKeptBtw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 旁问记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptBtwHistory"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 留存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCode"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    mode: components["schemas"]["KeptRestoreMode"];
+                };
+            };
+        };
+        responses: {
+            /** @description 放回的结果，或需要选择 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptRestoreResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listThreadConfigCopies: {
         parameters: {
             query?: never;
@@ -27121,7 +27827,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27209,7 +27916,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27253,7 +27961,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27295,7 +28004,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -29700,7 +30410,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 全部常用语（账号级，最多 50 条） */
+            /** @description 全部常用语（账号级） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30603,6 +31313,41 @@ export interface operations {
                 };
             };
             /** @description `search_timeout`：查询超过服务端期限被中断（带 `Retry-After`），换更具体的词或稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    findInThread: {
+        parameters: {
+            query: {
+                /** @description 要找的文字，1–200 个字符 */
+                q: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命中的消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadFindResults"];
+                };
+            };
+            /** @description `search_timeout`：查找超过服务端期限被中断（带 `Retry-After`），稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -37121,7 +37866,10 @@ export interface operations {
     };
     deleteOwnerMemoryExclusion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」 */
+                forgotten?: boolean;
+            };
             header?: never;
             path: {
                 kind: components["schemas"]["OwnerMemoryExclusionKind"];

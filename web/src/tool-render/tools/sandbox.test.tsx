@@ -34,7 +34,7 @@ describe("sandbox 卡片", () => {
 			expect(resolveToolRenderer(name)).toBe(sandboxRenderer);
 	});
 
-	it("exec 成功：摘要是命令首行，读数是 exit 0 与耗时", () => {
+	it("exec 成功：摘要是命令首行，读数是退出码与耗时", () => {
 		const { container } = render(
 			<ToolView
 				name="sandbox_exec"
@@ -50,7 +50,7 @@ describe("sandbox 卡片", () => {
 		const head = q(container, ".tv-head") ?? container;
 		expect(head).toHaveTextContent("cd ~/repo");
 		expect(head).not.toHaveTextContent("bun run test");
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("exit 0");
+		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("退出码 0");
 		expect(q(container, ".tv-meta")).toHaveTextContent("18s");
 	});
 
@@ -67,7 +67,7 @@ describe("sandbox 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent("exit 2");
+		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent("退出码 2");
 		expect(container).toHaveTextContent("--- FAIL: TestX");
 		expect(q(container, ".tv-cmd")).toHaveTextContent("go test ./...");
 	});

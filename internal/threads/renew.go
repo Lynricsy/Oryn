@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -147,8 +148,22 @@ func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
 	if err != nil {
 		return err
 	}
+	note := ""
+	if s.sessionFiles != nil {
+		if note, err = s.sessionFiles.CarryCode(ctx, deref(op.FromOrbID), to); err != nil {
+			if ctx.Err() != nil {
+				return errSwapStop
+			}
+			return swapFail(SwapFailImport, "putting code that was not pushed back into orb %s failed: %w", to, err)
+		}
+	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids)) }()
+	// 较早的 orbd 遇到不认识的条目会拒绝整个写回：没能写回的文件与代码的说明只写给认识它们的
+	listSkipped := s.orbs.HasFeature(to, orbs.FeatureSessionFiles)
+	if !s.orbs.HasFeature(to, orbs.FeatureKeepRepos) {
+		note = ""
+	}
+	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids, listSkipped, note)) }()
 	res, err := s.orbs.RestoreSessions(ctx, to, pr)
 	_ = pr.Close()
 	if err != nil {
@@ -195,17 +210,68 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 	return nil
 }
 
-// writeSessions 把各线程入库的会话文件写成 tar。
-func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
+// writeSessions 把各线程入库的会话文件与留存的附属文件写成 tar；附属文件保留修改时间，放回去之后不会被当成变过再存一遍。
+func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string, listSkipped bool, note string) error {
 	tw := tar.NewWriter(w)
+	if note != "" {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: orbs.RenewNoteEntry, Mode: 0o600, Size: int64(len(note))}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, note); err != nil {
+			return err
+		}
+	}
+	written := map[string]bool{}
 	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
+		written[name] = true
 		return nopCloser{tw}, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: size})
 	})
 	if err != nil {
 		return err
 	}
+	if s.sessionFiles != nil {
+		for _, id := range tids {
+			skipped, err := s.sessionFiles.Each(ctx, id, func(p string, size int64, mtime time.Time, r io.Reader) error {
+				if written[path.Join(id, p)] {
+					return nil // 列会话文件之后才建的转录也被当成附属文件存了一份：以入库的为准
+				}
+				// 只有明写 PAX 才保留到毫秒
+				h := &tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: path.Join(id, p), Mode: 0o644, Size: size, ModTime: mtime, PAXRecords: map[string]string{orbs.KeptFileRecord: "1"}}
+				if err := tw.WriteHeader(h); err != nil {
+					return err
+				}
+				_, err := io.Copy(tw, r)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			if listSkipped && len(skipped) > 0 {
+				list, err := json.Marshal(skipped)
+				if err != nil {
+					return err
+				}
+				if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Join(orbs.RenewSkippedDir, id), Mode: 0o600, Size: int64(len(list))}); err != nil {
+					return err
+				}
+				if _, err := tw.Write(list); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return tw.Close()
 }
+
+// SessionFiles 是环境没了之后还在的内容（*keep.Service 实现）：Each 给出线程的附属文件（local://、大输出全文、旁问记录、改动
+// 日志，path 相对会话目录），内容读不出来的不给 fn、路径在 skipped 里；CarryCode 把没推送的代码放回新环境，返回写给 agent 的说明。
+type SessionFiles interface {
+	CarryCode(ctx context.Context, fromOrb, toOrb string) (note string, err error)
+	Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) (skipped []string, err error)
+}
+
+// SetSessionFiles 注册附属文件的留存；在接受 link 之前调用一次。
+func (s *Service) SetSessionFiles(f SessionFiles) { s.sessionFiles = f }
 
 type nopCloser struct{ io.Writer }
 
@@ -262,6 +328,11 @@ func (s *Service) swapCursors(ctx context.Context, kind, threadID string) ([]api
 	}
 	cs, err := s.st.Q.ListEntryCursors(ctx, threadID)
 	for _, c := range cs {
+		if kind == SwapKindRollback {
+			// 旧盘与新 orb 在搬走之后各自添过 omp 自己的记录（会话启停），长度对不上是正常的：只核对打开的是同一份会话，
+			// 内容由改绑后的 orbd 从旧盘重新同步
+			c.ByteOffset = 0
+		}
 		out = append(out, apigen.LinkCtlEntryCursor{File: c.File, Offset: c.ByteOffset})
 	}
 	return out, err

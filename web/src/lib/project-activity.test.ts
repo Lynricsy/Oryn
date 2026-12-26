@@ -28,6 +28,7 @@ function prj(id: string, name: string, createdAt = 1): Project {
 		id,
 		name,
 		shallowClone: false,
+		keepUnpushed: true,
 		snapshots: true,
 		warmOrbs: 0,
 		untrustedCredentials: [],

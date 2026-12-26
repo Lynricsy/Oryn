@@ -25,11 +25,11 @@ import {
 	Checkbox,
 	Dialog,
 	describeError,
-	ErrorText,
 	Field,
 	Radio,
 	TextInput,
 } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import type { Deliver } from "./artifact-exports";
 
 export type MockupFormat = "mockup-png" | "mockup-pdf";
@@ -251,7 +251,7 @@ export function MockupDialog({
 							{t("artifacts.mockup.loadingFrames")}
 						</p>
 					) : docQuery.isError ? (
-						<ErrorText error={docQuery.error} />
+						<LoadError query={docQuery} />
 					) : pages.length > 0 ? (
 						<div className="flex flex-col gap-1.5 rounded-lg border border-border bg-inset/40 p-2.5">
 							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
@@ -287,9 +287,7 @@ export function MockupDialog({
 						</div>
 					) : null}
 					{docQuery.isSuccess && pages.length === 0 && (
-						<span className="text-faint text-xs">
-							{t("artifacts.mockup.noFrames")}
-						</span>
+						<EmptyLine>{t("artifacts.mockup.noFrames")}</EmptyLine>
 					)}
 					{noFramesSelected && (
 						<span className="text-err text-xs">

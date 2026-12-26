@@ -1,5 +1,5 @@
 /**
- * 设置 → 通知与预算 → 此设备（移动壳，M7 计划 4.7；M28 官方推送网关）：系统推送由壳注册（UnifiedPush，或经官方推送网关的
+ * 设置 → 通知 → 此设备（移动壳，M7 计划 4.7；M28 官方推送网关）：系统推送由壳注册（UnifiedPush，或经官方推送网关的
  * FCM / APNs），页面只呈现壳归并后的状态并给出下一步。D 分组里一行「后台推送」：说明在 meta、动作在行尾，
  * 需要处理的警告 / 错误（Callout）与就地结果在行下方。
  * - disabled：说明 + 启用；no_distributor（foss 包或无 Google 服务的设备）：装 UnifiedPush 分发器的说明 + 重试；
@@ -13,6 +13,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Callout } from "../../components/ui/data";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import {
 	host,
@@ -99,7 +100,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 		<Button
 			size="sm"
 			variant="ghost"
-			disabled={busy}
+			pending={busy}
 			onClick={() =>
 				void act(() =>
 					mobile.enablePush(alt === "unifiedpush" ? "unifiedpush" : "default"),
@@ -122,7 +123,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 		setSent(true);
 	};
 	// 一行「后台推送」：说明在 meta、动作在行尾；警告与错误（要看到才能处理）放在行下方的 Callout
-	let meta: ReactNode = <Spinner />;
+	let meta: ReactNode = error === null ? <Spinner /> : null;
 	let trailing: ReactNode = null;
 	let notice: ReactNode = null;
 	if (push) {
@@ -133,7 +134,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 					<Button
 						size="sm"
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						onClick={enable}
 						data-testid="mobile-push-enable"
 					>
@@ -157,7 +158,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 								</Button>
 								<Button
 									size="sm"
-									disabled={busy}
+									pending={busy}
 									onClick={enable}
 									data-testid="mobile-push-retry"
 								>
@@ -219,7 +220,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void act(() => mobile.disablePush())}
 							data-testid="mobile-push-disable"
 						>
@@ -246,7 +247,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 							<>
 								<Button
 									size="sm"
-									disabled={busy}
+									pending={busy}
 									onClick={enable}
 									data-testid="mobile-push-retry"
 								>
@@ -291,7 +292,13 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 						{(notice || error !== null) && (
 							<div className="flex flex-col gap-2">
 								{notice}
-								<ErrorText error={error} />
+								{info ? (
+									<ErrorText error={error} />
+								) : (
+									<LoadError
+										query={{ error, isFetching: false, refetch: refresh }}
+									/>
+								)}
 							</div>
 						)}
 					</GroupRow>

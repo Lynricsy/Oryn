@@ -20,7 +20,7 @@
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
 	type BotComputer,
 	bindingChoice,
@@ -28,7 +28,7 @@ import {
 	useBotComputerAction,
 } from "../api/bot-queries";
 import type { Orb, OrbState } from "../api/client";
-import { useLiveOrbs, useOrbMetrics } from "../api/queries";
+import { useLiveOrbs, useOrbMetrics, useOrbs } from "../api/queries";
 import { useOrbTimeline } from "../api/stats-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { TimelineStrip } from "../components/charts/TimelineStrip";
@@ -40,10 +40,8 @@ import {
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
+import { PageHeader, useNativePage } from "../components/layout/PageHeader";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	InfoBlock,
 	InfoTag,
@@ -57,16 +55,18 @@ import { OrbBead } from "../components/ui/OrbBead";
 import { OrbEmblem } from "../components/ui/OrbEmblem";
 import {
 	Button,
-	Dialog,
 	EmptyState,
 	ErrorText,
 	IconButton,
 	Menu,
+	type MenuItem,
 	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
-import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
+import { botPath, botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
+import { confirmAction } from "../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
 import { orbFileSource } from "../lib/file-source";
 import {
@@ -77,9 +77,9 @@ import {
 	formatRelative,
 	formatUptime,
 } from "../lib/format";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { showToast } from "../state/toasts";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type Tab = "overview" | "desktop" | "files";
 const TABS: readonly Tab[] = ["overview", "desktop", "files"];
@@ -123,50 +123,6 @@ function withOwnScreen(
 	return [...screens, { id: own, state: "parked" }];
 }
 
-function ResetDialog({
-	own,
-	busy,
-	onClose,
-	onConfirm,
-}: {
-	/** 独立电脑：重置后马上新建一台；共享电脑：下次用到时重建，用共享电脑的 Bot 都受影响 */
-	own: boolean;
-	busy: boolean;
-	onClose: () => void;
-	onConfirm: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<Dialog
-			open
-			title={t("assistantComputer.resetTitle")}
-			onClose={busy ? () => {} : onClose}
-			footer={
-				<>
-					<Button onClick={onClose} disabled={busy}>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						variant="danger"
-						icon="trash"
-						disabled={busy}
-						data-testid="computer-reset-confirm"
-						onClick={onConfirm}
-					>
-						{t("assistantComputer.reset")}
-					</Button>
-				</>
-			}
-		>
-			<p className="text-muted text-sm">
-				{own
-					? t("assistantComputer.resetBodyOwn")
-					: t("assistantComputer.resetBody")}
-			</p>
-		</Dialog>
-	);
-}
-
 /** 分段页签（`bg-inset` 槽 + `bg-panel` 滑块，同 `tabClass` 的约定）。 */
 function ComputerTabs({
 	tab,
@@ -181,6 +137,7 @@ function ComputerTabs({
 	return (
 		<div
 			role="tablist"
+			onKeyDown={focusKeys}
 			aria-label={t("assistantComputer.title")}
 			className={`flex shrink-0 gap-0.5 rounded-full bg-inset p-0.5 ${className}`}
 		>
@@ -223,12 +180,7 @@ function FilesTab({
 		return (
 			<EmptyState icon="folder" title={t("assistantComputer.filesAsleep")}>
 				{canWake ? (
-					<Button
-						variant="accent"
-						icon="play"
-						disabled={waking}
-						onClick={onWake}
-					>
+					<Button variant="accent" icon="play" busy={waking} onClick={onWake}>
 						{t("assistantComputer.wake")}
 					</Button>
 				) : (
@@ -354,9 +306,11 @@ function ComputerOverview({
 		<div
 			role="tabpanel"
 			data-testid="computer-overview"
-			className="min-h-0 flex-1 overflow-y-auto px-3 py-4 pb-safe sm:px-6 sm:py-6"
+			className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 		>
-			<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+			<div
+				className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+			>
 				<div className="flex min-w-0 flex-col gap-3">
 					<InfoBlock className="pb-4">
 						<div className="flex items-center gap-3">
@@ -396,21 +350,25 @@ function ComputerOverview({
 							)}
 						</div>
 					</InfoBlock>
-					{state !== "deleted" && <OrbMetricTiles samples={samples} />}
+					<LoadError query={metrics} />
+					{state !== "deleted" && !(metrics.error && !metrics.data) && (
+						<OrbMetricTiles samples={samples} />
+					)}
 					<InfoBlock icon="clock" title={t("assistantComputer.timeline")}>
 						<div className="mt-3">
-							{timeline.isPending ? (
-								<Spinner />
-							) : timeline.isError ? (
-								<ErrorText error={timeline.error} />
-							) : (
-								<TimelineStrip
-									ariaLabel={t("assistantComputer.timeline")}
-									from={timeline.data.from}
-									to={timeline.data.to}
-									segments={timeline.data.segments}
-								/>
-							)}
+							<QueryState
+								query={timeline}
+								skeleton={<Skeleton variant="block" height={48} />}
+							>
+								{(data) => (
+									<TimelineStrip
+										ariaLabel={t("assistantComputer.timeline")}
+										from={data.from}
+										to={data.to}
+										segments={data.segments}
+									/>
+								)}
+							</QueryState>
 						</div>
 					</InfoBlock>
 				</div>
@@ -452,15 +410,15 @@ export function AssistantComputerPage(): ReactNode {
 function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 	const name = useBotName(botId);
 	const status = useBotComputer(botId);
 	const action = useBotComputerAction(botId);
+	const nativePage = useNativePage();
+	const navigate = useNavigate();
 	const orbs = useLiveOrbs();
+	const orbList = useOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
 	const [params, setParams] = useSearchParams();
-	const [confirmReset, setConfirmReset] = useState(false);
 	const computer = status.data;
 	const orbId = computer?.orbId;
 	const orb: Orb | undefined = orbId
@@ -491,6 +449,23 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	// 实时 orb 的状态更新（WS 推送）先于状态接口的轮询
 	const state = orb?.state ?? computer?.state;
 	const pending = action.isPending ? action.variables : undefined;
+	const reset = async () => {
+		// 独立电脑重置后马上新建一台；共享电脑下次用到时重建，用它的 Bot 都受影响
+		const own = binding === "own";
+		if (
+			await confirmAction({
+				title: own
+					? t("assistantComputer.resetTitleOwn", { name })
+					: t("assistantComputer.resetTitle"),
+				body: own
+					? t("assistantComputer.resetBodyOwn")
+					: t("assistantComputer.resetBody"),
+				action: t("assistantComputer.reset"),
+				danger: true,
+			})
+		)
+			action.mutate("reset");
+	};
 	// 可以唤醒：冻结、停机、失败；就绪时才能暂停
 	const canWake =
 		state === "frozen" || state === "stopped" || state === "failed";
@@ -518,16 +493,22 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	});
 
 	let body: ReactNode;
-	if (status.isPending)
+	if (!computer)
 		body = (
-			<div className="flex justify-center pt-[12vh]">
-				<Spinner size={20} />
-			</div>
-		);
-	else if (status.isError)
-		body = (
-			<div className="px-3 pt-4 sm:px-6 sm:pt-6">
-				<ErrorText error={status.error} />
+			<div className={PAGE_PAD}>
+				{status.error ? (
+					<LoadError query={status} />
+				) : (
+					<div
+						className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+					>
+						<div className="flex min-w-0 flex-col gap-3">
+							<Skeleton variant="block" height={120} />
+							<Skeleton variant="block" height={150} />
+						</div>
+						<Skeleton variant="block" height={280} />
+					</div>
+				)}
 			</div>
 		);
 	else if (binding === "none")
@@ -570,7 +551,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 						variant="accent"
 						icon="play"
 						className="mt-3"
-						disabled={pending !== undefined}
+						busy={pending !== undefined}
 						onClick={() => action.mutate("wake")}
 					>
 						{pending === "wake"
@@ -620,6 +601,10 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 							/>
 						</div>
 					</>
+				) : orbList.error ? (
+					<div className="px-3 pt-4 sm:px-6 sm:pt-6">
+						<LoadError query={orbList} />
+					</div>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<Spinner />
@@ -628,107 +613,150 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			</div>
 		);
 
+	const title =
+		botId === PRIMARY_BOT_ID
+			? t("assistantComputer.title")
+			: t("assistantComputer.botTitle", { name });
+	const stateText = state ? t(`orbState.${state}`) : "—";
+	const powerItem: MenuItem =
+		state === "ready"
+			? {
+					key: "pause",
+					icon: "pause",
+					label: t("assistantComputer.pause"),
+					disabled: pending !== undefined,
+					onSelect: () => action.mutate("pause"),
+				}
+			: {
+					key: "wake",
+					icon: "play",
+					label: t("assistantComputer.wake"),
+					disabled: pending !== undefined || !canWake,
+					onSelect: () => action.mutate("wake"),
+				};
+	const menuItems: MenuItem[] = orbId
+		? [
+				{
+					key: "copy",
+					icon: "copy",
+					label: t("assistantComputer.copyId"),
+					native: { copy: orbId },
+					onSelect: async () => {
+						const ok = await copyToClipboard(orbId);
+						showToast(
+							ok
+								? { text: t("common.copied") }
+								: { text: t("contextMenu.copyFailed"), tone: "err" },
+						);
+					},
+				},
+				{
+					key: "reset",
+					icon: "rotateCcw",
+					danger: true,
+					disabled: pending !== undefined,
+					label: t("assistantComputer.reset"),
+					onSelect: () => void reset(),
+				},
+			]
+		: [];
+
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="laptop" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 shrink truncate font-semibold text-sm">
-					{botId === PRIMARY_BOT_ID
-						? t("assistantComputer.title")
-						: t("assistantComputer.botTitle", { name })}
-				</h1>
-				{orbId && (
-					<span
-						data-testid="computer-state"
-						className="inline-flex shrink-0 items-center gap-1.5 text-muted text-xs"
-					>
-						{state && <OrbBead state={state} size={10} />}
-						{state ? t(`orbState.${state}`) : "—"}
-						{pending && <Spinner size={11} />}
-					</span>
-				)}
-				<div className="min-w-0 flex-1" />
-				{bp !== "compact" && tabs}
-				<div className="min-w-0 flex-1" />
-				{orbId && (
-					<div
-						data-testid="computer-status"
-						className="flex shrink-0 items-center gap-1"
-					>
-						<DemoControl rec={demo} compact={bp === "compact"} />
-						{state === "ready" ? (
-							<Button
-								size="sm"
-								icon="pause"
-								disabled={pending !== undefined}
-								onClick={() => action.mutate("pause")}
+			<PageHeader
+				icon="laptop"
+				title={title}
+				flow
+				heading={
+					<>
+						<Icon name="laptop" size={16} className="shrink-0 text-faint" />
+						<h1 className="min-w-0 shrink truncate font-semibold text-sm">
+							{title}
+						</h1>
+						{orbId && (
+							<span
+								data-testid="computer-state"
+								className="inline-flex shrink-0 items-center gap-1.5 text-muted text-xs"
 							>
-								{t("assistantComputer.pause")}
-							</Button>
-						) : (
-							<Button
-								size="sm"
-								variant="accent"
-								icon="play"
-								disabled={pending !== undefined || !canWake}
-								onClick={() => action.mutate("wake")}
-							>
-								{t("assistantComputer.wake")}
-							</Button>
+								{state && <OrbBead state={state} size={10} />}
+								{stateText}
+								{pending && <Spinner size={11} />}
+							</span>
 						)}
-						<Menu
-							items={[
-								{
-									key: "copy",
-									icon: "copy",
-									label: t("assistantComputer.copyId"),
-									onSelect: async () => {
-										const ok = await copyToClipboard(orbId);
-										showToast(
-											ok
-												? { text: t("common.copied") }
-												: { text: t("contextMenu.copyFailed"), tone: "err" },
-										);
-									},
-								},
-								{
-									key: "reset",
-									icon: "refresh",
-									danger: true,
-									disabled: pending !== undefined,
-									label: t("assistantComputer.reset"),
-									onSelect: () => setConfirmReset(true),
-								},
-							]}
-							trigger={(p) => (
-								<IconButton
-									{...p}
-									icon="more"
-									label={t("assistantComputer.more")}
-								/>
+						<div className="min-w-0 flex-1" />
+						{bp !== "compact" && tabs}
+					</>
+				}
+				actions={
+					orbId && (
+						<div
+							data-testid="computer-status"
+							className="flex shrink-0 items-center gap-1"
+						>
+							<DemoControl rec={demo} compact={bp === "compact"} />
+							{state === "ready" ? (
+								<Button
+									size="sm"
+									icon="pause"
+									pending={pending !== undefined}
+									onClick={() => action.mutate("pause")}
+								>
+									{t("assistantComputer.pause")}
+								</Button>
+							) : (
+								<Button
+									size="sm"
+									variant="accent"
+									icon="play"
+									pending={pending !== undefined}
+									disabled={!canWake}
+									onClick={() => action.mutate("wake")}
+								>
+									{t("assistantComputer.wake")}
+								</Button>
 							)}
-						/>
-					</div>
-				)}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+							<Menu
+								items={menuItems}
+								trigger={(p) => (
+									<IconButton
+										{...p}
+										icon="more"
+										label={t("assistantComputer.more")}
+									/>
+								)}
+							/>
+						</div>
+					)
+				}
+				nav={{
+					id: `computer:${botId}`,
+					meta: orbId ? [{ text: stateText }] : [],
+					menu: orbId
+						? [[powerItem], menuItems]
+						: [
+								[
+									{
+										key: "bot",
+										icon: "message",
+										label: t("botBranch.backToMain", { name }),
+										onSelect: () => navigate(botPath(botId)),
+									},
+								],
+							],
+				}}
+			/>
 			{bp === "compact" && tabs && (
-				<div className="flex shrink-0 border-border border-b px-3 py-1.5">
-					{tabs}
+				<div className="flex shrink-0 items-center gap-2 border-border border-b px-3 py-1.5">
+					<div className="min-w-0 flex-1">{tabs}</div>
+					{/* 悬浮页头里放不下录制控件：和页签排在一行 */}
+					{nativePage && <DemoControl rec={demo} compact />}
 				</div>
 			)}
+			{computer && status.error ? (
+				<div className="shrink-0 border-border border-b px-4 py-2">
+					<LoadError query={status} />
+				</div>
+			) : null}
 			{orbId && action.error ? (
 				<div className="shrink-0 border-border border-b px-4 py-2">
 					<ErrorText error={action.error} />
@@ -736,18 +764,6 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			) : null}
 			{orbId && <DemoResultBar rec={demo} botName={name} />}
 			<div className="flex min-h-0 flex-1 flex-col">{body}</div>
-			{confirmReset && (
-				<ResetDialog
-					own={binding === "own"}
-					busy={pending === "reset"}
-					onClose={() => setConfirmReset(false)}
-					onConfirm={() =>
-						action.mutate("reset", {
-							onSettled: () => setConfirmReset(false),
-						})
-					}
-				/>
-			)}
 		</Sheet>
 	);
 }

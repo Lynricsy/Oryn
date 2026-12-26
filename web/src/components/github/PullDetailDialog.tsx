@@ -3,7 +3,7 @@
  * 未解决的评审意见。「让当前线程分析」把 PR 链接和这些内容放进输入框，不自动发送。
  * CI 结果按提交分组：不属于头提交的标「已过时」，只列名字，不给日志、链接或任何操作；没有重跑与合并。
  * 分析前重新查一次，头提交变了就停下来让用户看新内容，旧提交的失败不会被拿去指挥新提交。
- * 检查名、日志、评审意见是外部不可信内容：日志按纯文本显示，意见用清洗过的 Markdown 且不加载图片。
+ * 检查名、日志、评审意见是外部不可信内容：日志按纯文本显示，意见用清洗过的 Markdown（含 GitHub 的内嵌 HTML）。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -43,6 +43,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 type ThreadPull = Schemas["ThreadPull"];
 
@@ -79,7 +80,8 @@ export function PullDetailDialog({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
-	const { data, error, isFetching, refetch } = usePullDetail(threadId, pull);
+	const detail = usePullDetail(threadId, pull);
+	const { data, error, isFetching, refetch } = detail;
 	const [busy, setBusy] = useState<"ci" | "reviews" | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [failure, setFailure] = useState<unknown>(null);
@@ -125,8 +127,9 @@ export function PullDetailDialog({
 		setNotice(null);
 		setFailure(null);
 		try {
-			const fresh = (await refetch({ throwOnError: true })).data;
-			if (!fresh) return;
+			// 重新查询失败由上方的 LoadError 说明
+			const { data: fresh, isError } = await refetch();
+			if (!fresh || isError) return;
 			if (fresh.headSha !== shown.headSha) {
 				setNotice(t("thread.pr.detail.headChanged"));
 				return;
@@ -161,10 +164,10 @@ export function PullDetailDialog({
 			<Button
 				size="sm"
 				icon="sparkle"
+				busy={busy === kind}
 				disabled={busy !== null}
 				onClick={() => void analyze(kind, data)}
 			>
-				{busy === kind && <Spinner size={12} />}
 				{t("thread.pr.detail.analyze")}
 			</Button>
 		);
@@ -195,10 +198,9 @@ export function PullDetailDialog({
 					<span className="ml-auto inline-flex items-center gap-1">
 						<IconButton
 							icon="refresh"
-							size={14}
 							box="sm"
 							label={t("thread.pr.detail.refresh")}
-							disabled={isFetching}
+							busy={isFetching}
 							onClick={() => void refetch()}
 						/>
 						<a
@@ -212,7 +214,8 @@ export function PullDetailDialog({
 						</a>
 					</span>
 				</div>
-				{(failure ?? error) != null && <ErrorText error={failure ?? error} />}
+				<LoadError query={detail} />
+				<ErrorText error={failure} />
 				{notice && (
 					<p role="status" className="text-sm text-warn">
 						{notice}
@@ -394,18 +397,21 @@ function CheckLog({
 	jobId: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { data, error } = useQuery(pullJobLogQuery(threadId, pull, jobId));
+	const log = useQuery(pullJobLogQuery(threadId, pull, jobId));
+	const { data } = log;
 	const ref = useRef<HTMLElement>(null);
 	// 失败原因通常在最后几行：打开时停在末尾
 	useEffect(() => {
 		if (data && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
 	}, [data]);
-	if (error) return <ErrorText error={error} />;
-	if (!data) return <Spinner size={13} />;
-	if (data.tail === "")
-		return (
-			<p className="text-faint text-xs">{t("thread.pr.detail.logEmpty")}</p>
+	if (!data)
+		return log.error ? (
+			<LoadError query={log} />
+		) : (
+			<Skeleton variant="text" count={6} />
 		);
+	if (data.tail === "")
+		return <EmptyLine>{t("thread.pr.detail.logEmpty")}</EmptyLine>;
 	return (
 		<>
 			<section
@@ -468,9 +474,7 @@ function Reviews({
 	return (
 		<>
 			{reviews.total === 0 && (
-				<p className="text-muted text-sm">
-					{t("thread.pr.detail.reviewsNone")}
-				</p>
+				<EmptyLine>{t("thread.pr.detail.reviewsNone")}</EmptyLine>
 			)}
 			<ul className="flex flex-col gap-2">
 				{reviews.threads.map((r) => (
@@ -496,7 +500,7 @@ function Reviews({
 							<LinkOut href={r.url} label={t("thread.pr.detail.openReview")} />
 						</div>
 						<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-							<Markdown text={r.body} images={false} />
+							<Markdown text={r.body} html />
 						</div>
 					</li>
 				))}

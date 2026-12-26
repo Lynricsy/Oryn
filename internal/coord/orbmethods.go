@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -234,7 +235,7 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 		if t.LastMessageAt != nil {
 			at = *t.LastMessageAt
 		}
-		res.Threads = append(res.Threads, apigen.LinkCtlThreadListItem{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State),
+		res.Threads = append(res.Threads, apigen.LinkCtlThreadListItem{ID: t.ID, Title: store.DisplayTitle(t.Title), State: apigen.ThreadState(t.State),
 			Relation: apigen.LinkCtlThreadListItemRelation(r.Relation), UpdatedAt: at, URL: s.threadURL(t.ID)})
 	}
 	return res, nil
@@ -407,7 +408,7 @@ func (s *Service) threadInfo(ctx context.Context, id string) (apigen.LinkCtlThre
 	if err != nil {
 		return apigen.LinkCtlThreadInfo{}, asCtlErr(err)
 	}
-	info := apigen.LinkCtlThreadInfo{ID: t.ID, Title: t.Title, State: apigen.ThreadState(t.State), URL: s.threadURL(t.ID)}
+	info := apigen.LinkCtlThreadInfo{ID: t.ID, Title: store.DisplayTitle(t.Title), State: apigen.ThreadState(t.State), URL: s.threadURL(t.ID)}
 	switch t.State {
 	case threads.StateIdle, threads.StateAwaitingInput, threads.StateError:
 		info.Settled = true

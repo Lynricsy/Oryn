@@ -301,6 +301,18 @@ func TestResendSubagentSteer(t *testing.T) {
 	assert.Equal(t, CodeSendReturned, reply.code(t))
 	assert.Zero(t, countText(sent(a2), "看这里"))
 	assert.Equal(t, []string{"看这里"}, f2.copies(th.id))
+
+	// 控制面没有重启，进程在它到达之前就退出了：确定没有送到，同样不交给下一个进程里同名的子 agent
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.sendKeyed(th.id, "resend-key-2", `{"type":"steer_subagent","subagentId":"Scout","message":"没送到"}`, noReply)
+	for _, fr := range sent(a2) {
+		if countText([]string{fr}, "没送到") == 1 {
+			f2.respondErr(th2, fr, undeliveredError)
+		}
+	}
+	f2.waitCopies(th.id, "看这里", "没送到")
+	assert.Zero(t, countText(sent(onProc(th2, "bootA.3", f2.s)), "没送到"))
 }
 
 // 消息带的图后来打了码、控制面又重启：原图不再写出。没写出过的去掉那张图后续投一次；写给过 agent 的用同一个键再写时也已去图。
@@ -602,7 +614,7 @@ type gateCoordinator struct {
 	allow bool
 }
 
-func (g gateCoordinator) MayResume(context.Context, string, string) bool { return g.allow }
+func (g gateCoordinator) MayResume(context.Context, string, string, string) bool { return g.allow }
 
 // 协调者派发的消息：重启后续投并照常结算；送不到（发起方没有权限了、无法确认）时按失败结算，协调者不会一直等。
 // 自己等应答的发起方（收件箱、定时、GitHub）重启后会自己重投，这里不再存一份。
@@ -610,7 +622,7 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		written, allow bool
 		want           string
-	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, returnError[returnUnknown]}} {
+	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, "?"}} {
 		t.Run(name, func(t *testing.T) {
 			f, th := startingThread(t)
 			if tc.written {
@@ -640,7 +652,11 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 			}
 			assert.Zero(t, countText(frames, "派活"))
 			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want}, o.turnEvents()[0])
+			want := TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: true}
+			if tc.written { // 不知道执行没有，不算失败
+				want = TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnUnknown}
+			}
+			assert.Equal(t, want, o.turnEvents()[0])
 			assert.Empty(t, f2.copies(th.id), "主人没有写过它")
 		})
 	}
@@ -917,11 +933,51 @@ func TestDroppedByCoreGivenBack(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "1", "method": "set_editor_text", "text": text, "prepend": true})
 		return f.s.takeBackDroppedLocked(th, b)
 	}
+	f.abort(th)
 	assert.False(t, editor("扩展写的"))
 	assert.True(t, editor("被丢掉"))
 	f.waitCopies(th.id, "被丢掉")
 	assert.Equal(t, sendReturned, f.sendState(th.id, "drop-key-1"))
 	assert.False(t, editor("被丢掉"), "只还一份")
+}
+
+// 开始之前就被 Core 拒绝：没有可用的模型时，Core 先答成功、把文字交还编辑器，再以同一个 id 答失败并发 prompt_result，不发
+// agent_start（真实 Core 抓到的次序）；到了花费上限时不答失败，agentInvoked 还是 true。线程停在出错，正文带着原因还给主人，
+// 之后还能接着发、冻结环境。
+func TestNotStartedStopsThread(t *testing.T) {
+	const noModel = `No model selected.\n\nUse /login, set an API key environment variable, or create /x/agent.db`
+	for name, tc := range map[string]struct{ refuse, result, why string }{
+		"没有模型": {`{"type":"response","id":%q,"command":"prompt","success":false,"error":"` + noModel + `"}`,
+			`{"type":"prompt_result","id":%q,"agentInvoked":false,"status":"error","sessionSettled":true,"error":{"message":"` + noModel + `","retryable":false}}`, "-nomodel"},
+		"花费上限": {"", `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"error","error":{"code":"cost_cap","message":"cost cap reached"}}`, "-failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			f.sendKeyed(th.id, "refused-key-1", promptText("第一条"), noReply)
+			written := sent(a)[0]
+			id := idOf(t, written)
+			f.respond(th, written, true, `{}`)
+			f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"extension_ui_request","id":"u","method":"set_editor_text","text":"第一条","prepend":true}`))
+			for _, frame := range []string{tc.refuse, tc.result} {
+				if frame != "" {
+					f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, frame, id))
+				}
+			}
+			f.waitCopies(th.id, "第一条")
+			assert.Equal(t, sendReturned, f.sendState(th.id, "refused-key-1"))
+			copies, err := f.st.Q.ListThreadComposerConflicts(f.ctx, th.id)
+			require.NoError(t, err)
+			require.Len(t, copies, 1)
+			assert.Contains(t, copies[0].Device, tc.why)
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			assert.Equal(t, StateError, th.state)
+			assert.True(t, th.live.Quiescent())
+			assert.True(t, th.resettle, "向 Core 核对静止，环境才能冻结")
+		})
+	}
 }
 
 // 模板展开后对不上，只看它自己的信号：应答之前写过停止、又没有别的证明的，按无法确认还给主人。期间别的消息排了队、开了回合，
@@ -1023,7 +1079,7 @@ func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
 		}
 		return len(got) == 2
 	}, 10*time.Second, 5*time.Millisecond)
-	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/followUp"}, got, "插话不能抢在前面那条之前")
 	assert.Empty(t, f2.copies(th.id))
 }
 

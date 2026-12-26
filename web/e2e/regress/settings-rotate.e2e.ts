@@ -16,7 +16,7 @@ const inView = (page: Page, selector: string) =>
 		return r.bottom > 48 && r.top < innerHeight;
 	});
 
-test("项目设置：旋转后 setup 脚本、光标、输入框里的滚动位置都在", async ({
+test("项目设置：旋转后 初始化脚本、光标、输入框里的滚动位置都在", async ({
 	page,
 }) => {
 	await page.setViewportSize(PORTRAIT);
@@ -26,7 +26,7 @@ test("项目设置：旋转后 setup 脚本、光标、输入框里的滚动位�
 		.first()
 		.getAttribute("href");
 	await page.goto(`${href}/settings/environment`);
-	const box = page.getByLabel(/^setup 脚本/);
+	const box = page.getByLabel(/^初始化脚本/);
 	await box.fill(SCRIPT);
 	await box.evaluate((el: HTMLTextAreaElement) => {
 		el.dataset.probe = "setup";

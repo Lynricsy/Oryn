@@ -15,6 +15,7 @@ import (
 // orb 状态中本包关心的几个（与 internal/orbs 的状态名一致）。
 const (
 	orbStateReady   = "ready"
+	orbStateStopped = "stopped"
 	orbStateDeleted = "deleted"
 	orbStateFailed  = "failed"
 )
@@ -157,8 +158,12 @@ type OrbEvent struct {
 type Orbs interface {
 	// Resize 就地把 orb 改成类型 typ 并等待完成；provider 报告的失败是 *orbs.ResizeError，其它错误不能说明变没变。
 	Resize(ctx context.Context, orbID, typ string) error
+	// ApplyLink 给 ready 却没有 link 的 orb 补上断开的时刻（Orb.linkDownAt）。
+	ApplyLink(v *apigen.Orb)
 	// Pressure 返回 orb 现在持续紧张的资源。
 	Pressure(orbID string) []apigen.OrbPressureKind
+	// Terminals 返回 orb 的终端里正在运行的程序（有它们时 orb 不休眠）。
+	Terminals(orbID string) []string
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
 	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。
@@ -208,6 +213,8 @@ type Orbs interface {
 	// Features 返回 orb 的种类（orbs.KindOrb / KindRunner）与已知特性（活动 link 的 hello；没有 link 时 runner 取
 	// 最近一次上报的，普通 orb 为 nil）。M11b：runner 未上报 terminal 时不发 terminal_configure。
 	Features(orbID string) (kind string, features []string)
+	// FlushEntries 让 orb 把线程的会话文件读到末尾，返回库里的条目是否追平；没有 link 返回 ErrOrbNotReady，orbd 不认识返回 ErrOrbdOutdated。
+	FlushEntries(ctx context.Context, orbID, threadID string) (current bool, err error)
 	// BoxStopped 报告 orbID 是不是一台被闸门挡住的 box（M23：主人或时段停下了它）；不是 box 时为 false。
 	BoxStopped(ctx context.Context, orbID string) bool
 	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。

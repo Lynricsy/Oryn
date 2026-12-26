@@ -36,7 +36,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
-import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import type { Thread } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
@@ -81,7 +80,9 @@ import { AvatarTile } from "../ui/AvatarTile";
 import { Callout, firstGrapheme } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
+import { useInboxCounts } from "./inbox-counts";
 import {
 	CardGlyph,
 	closeOnCompact,
@@ -91,6 +92,7 @@ import {
 	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
+	PaneLoadError,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
@@ -276,7 +278,6 @@ const ConversationRow = memo(function ConversationRow({
 				<IconButton
 					icon="archive"
 					box="xs"
-					size={13}
 					label={t("assistantPane.archiveOne", { title })}
 					className="pointer-events-none absolute top-1 right-1 bg-[var(--sb-hover)] opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
 					onClick={() => void archive(thread.id).catch(() => undefined)}
@@ -302,9 +303,9 @@ const Conversations = memo(function Conversations({
 				<ConversationRow key={th.id} thread={th} now={now} archive={archive} />
 			))}
 			{list.length === 0 && (
-				<p className="px-3 py-2 text-faint text-sm">
-					{t("assistantPane.empty")}
-				</p>
+				<div className="px-3">
+					<EmptyLine>{t("assistantPane.empty")}</EmptyLine>
+				</div>
 			)}
 		</div>
 	);
@@ -376,9 +377,14 @@ const ArchivedConversations = memo(function ArchivedConversations({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const archived = useArchivedConversations(open);
+	const live = useIndex((s) => s.threads);
 	const list = open
 		? archived.data?.threads.filter(
-				(th) => th.kind === "assistant" && threadBotId(th) === botId,
+				(th) =>
+					th.kind === "assistant" &&
+					threadBotId(th) === botId &&
+					// 列表取回之后又移出归档的（撤销、接着聊）不再列在这里
+					(live[th.id] ?? th).archivedAt,
 			)
 		: undefined;
 	return (
@@ -389,11 +395,14 @@ const ArchivedConversations = memo(function ArchivedConversations({
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={archived} />
 			{list?.map((th) => (
 				<ConversationRow key={th.id} thread={th} now={now} archive={archive} />
 			))}
 			{list?.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -464,11 +473,14 @@ function ArchivedRooms({ now }: { now: number }): ReactNode {
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={rooms} />
 			{list?.map((r) => (
 				<RoomRow key={r.id} room={r} now={now} />
 			))}
 			{list?.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -484,7 +496,8 @@ const RoomsGroup = memo(function RoomsGroup({
 }): ReactNode {
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
-	const rooms = useRooms(false, enabled).data?.rooms ?? [];
+	const query = useRooms(false, enabled);
+	const rooms = query.data?.rooms ?? [];
 	const enough = (bots?.length ?? 0) >= 2;
 	if (!enough && rooms.length === 0) return null;
 	return (
@@ -497,10 +510,9 @@ const RoomsGroup = memo(function RoomsGroup({
 					<IconButton
 						icon="plus"
 						box="xs"
-						size={13}
 						label={t("rooms.new")}
 						disabled={!enough}
-						title={enough ? t("rooms.new") : t("rooms.tooFewBots")}
+						disabledReason={t("rooms.tooFewBots")}
 						onClick={() => openShellDialog({ kind: "newRoom" })}
 					/>
 				}
@@ -508,8 +520,11 @@ const RoomsGroup = memo(function RoomsGroup({
 				{rooms.map((r) => (
 					<RoomRow key={r.id} room={r} now={now} />
 				))}
-				{rooms.length === 0 && (
-					<p className="px-3 py-1 text-faint text-xs">{t("rooms.listEmpty")}</p>
+				<PaneLoadError query={query} />
+				{query.data && rooms.length === 0 && (
+					<div className="px-3">
+						<EmptyLine>{t("rooms.listEmpty")}</EmptyLine>
+					</div>
 				)}
 				<ArchivedRooms now={now} />
 			</Group>
@@ -631,10 +646,10 @@ const BotWorkers = memo(function BotWorkers({
 	);
 });
 
-/** 「N 件等你」：所有 Bot 合计的等你项，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
+/** 「N 件等你」：与线程分区收件箱入口的「等你的」同一个数，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
 function AttentionEntry(): ReactNode {
 	const { t } = useTranslation();
-	const count = (useAttention().data?.waiting ?? []).length;
+	const count = useInboxCounts().you;
 	if (count === 0) return null;
 	return (
 		<div className="focus-inset shrink-0 px-2 pb-1">

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/notify"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -106,7 +105,7 @@ func (s *Service) noticeLate(ctx context.Context, before int64) {
 	if s.lateNoticed || s.cfg.PostSystem == nil {
 		return
 	}
-	en := s.ownerEnglish(ctx)
+	en := s.st.OwnerEnglish(ctx)
 	title, body := lateNotice(rows, en)
 	if err := s.cfg.PostSystem(ctx, notify.KindError, title, body, "/assistant"); err != nil {
 		slog.Warn("coord: 发送收件迟到的提醒失败", "err", err)
@@ -114,12 +113,6 @@ func (s *Service) noticeLate(ctx context.Context, before int64) {
 	}
 	s.lateNoticed = true
 	slog.Warn("coord: 有收件超过 24 小时没有送到主线", "kinds", len(rows))
-}
-
-// ownerEnglish 报告主人的界面语言是不是英文（读不到时按中文）。
-func (s *Service) ownerEnglish(ctx context.Context) bool {
-	v, err := s.st.Q.GetOwnerLanguage(ctx)
-	return err == nil && apigen.LanguageCode(v) == apigen.En
 }
 
 // lateKinds 是收件种类 → 通知里的名称（中文、英文）。

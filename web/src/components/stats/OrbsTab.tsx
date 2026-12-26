@@ -12,16 +12,22 @@ import {
 	useStatsMeta,
 } from "../../api/stats-queries";
 import { formatDuration, formatOrbSpec } from "../../lib/format";
-import { useBreakpoint } from "../../lib/viewport";
 import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { TIMELINE_COLOR } from "../charts/TimelineStrip";
 import { Card } from "../ui/data";
 import { PoolBadge } from "../ui/OrbBadges";
-import { ErrorText, Spinner } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { bucketLabel, formatHours, formatRatio } from "./format";
 import { OrbDrawer } from "./OrbDrawer";
-import { type BreakdownRow, BreakdownTable, KpiGrid } from "./parts";
+import {
+	type BreakdownRow,
+	BreakdownTable,
+	KpiGrid,
+	KpiSkeleton,
+	ShowAll,
+	TOP,
+} from "./parts";
 import { coarseGrain, type StatsParams, type StatsWindow } from "./statsParams";
 
 /** 运行 / 冻结 / 停机三段占比条（中性底色上按语义色分段）。 */
@@ -63,13 +69,13 @@ export function OrbsTab({
 	window: StatsWindow;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bp = useBreakpoint();
 	const scope = { from: w.from, to: w.to, tz: w.tz, project: params.project };
 	const grain = coarseGrain(w.grain);
 	const main = useOrbStats({ ...scope, groupBy: grain });
 	const byType = useOrbStats({ ...scope, groupBy: "type" });
 	const list = useOrbStats({ ...scope, groupBy: "orb" });
 	const meta = useStatsMeta();
+	const [all, setAll] = useState(false);
 	const [open, setOpen] = useState<{ id: string; title: string } | null>(null);
 	// 预热池 orb（M11a）带「预热」徽标、后台预构建 orb（M35）带「预构建」徽标；统计接口不带池状态，取自 `GET orbs`
 	const pooled = new Map(
@@ -151,36 +157,39 @@ export function OrbsTab({
 	const orbs = list.data?.groups ?? [];
 	return (
 		<div className="flex flex-col gap-3">
-			<ErrorText error={main.error} />
-			{main.isPending ? (
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
-			) : (
+			<LoadError query={main} />
+			{main.data ? (
 				<KpiGrid items={kpis} />
+			) : (
+				main.isPending && <KpiSkeleton count={6} />
 			)}
-			<Card title={t("stats.chart.orbs")}>
-				<div className="flex flex-col gap-2">
-					<StackedBars
-						ariaLabel={t("stats.chart.orbs")}
-						buckets={buckets.map((g) => ({
-							key: g.key,
-							label: bucketLabel(g.key, g.start, grain),
-						}))}
-						series={series}
-						values={buckets.map((g) => [
-							g.runningMs / 3_600_000,
-							g.frozenMs / 3_600_000,
-						])}
-						format={(h) => formatHours(h * 3_600_000)}
-					/>
-					<Legend items={series} />
-				</div>
-			</Card>
-			{/* 两列卡片按内容高度顶对齐：短表不被长表撑出大片空白 */}
-			<div
-				className={`grid items-start gap-3 ${bp === "expanded" ? "grid-cols-2" : "grid-cols-1"}`}
-			>
+			{/* 没读到时不画空图，免得看成「没有运行过」 */}
+			{(main.data || main.isPending) && (
+				<Card title={t("stats.chart.orbs")}>
+					{main.data ? (
+						<div className="flex flex-col gap-2">
+							<StackedBars
+								ariaLabel={t("stats.chart.orbs")}
+								buckets={buckets.map((g) => ({
+									key: g.key,
+									label: bucketLabel(g.key, g.start, grain),
+								}))}
+								series={series}
+								values={buckets.map((g) => [
+									g.runningMs / 3_600_000,
+									g.frozenMs / 3_600_000,
+								])}
+								format={(h) => formatHours(h * 3_600_000)}
+							/>
+							<Legend items={series} />
+						</div>
+					) : (
+						<Skeleton variant="block" height={240} />
+					)}
+				</Card>
+			)}
+			{/* 明细很长：类型表与明细各占一整行 */}
+			<div className="flex min-w-0 flex-col gap-3">
 				<BreakdownTable
 					testId="table-type"
 					title={t("stats.orbs.byType")}
@@ -191,16 +200,18 @@ export function OrbsTab({
 					]}
 					primaryLabel={t("stats.orbs.running")}
 					rows={typeRows}
-					loading={byType.isPending}
+					query={byType}
 				/>
 				<Card title={t("stats.orbs.list")} className="min-w-0">
-					<ErrorText error={list.error} />
-					{list.isPending && <Spinner />}
-					{!list.isPending && orbs.length === 0 && (
-						<p className="px-2 py-3 text-faint text-xs">{t("stats.empty")}</p>
+					<LoadError query={list} />
+					{list.isPending && <Skeleton variant="rows" count={4} />}
+					{list.data && orbs.length === 0 && (
+						<div className="px-2">
+							<EmptyLine>{t("stats.empty")}</EmptyLine>
+						</div>
 					)}
 					<ul className="flex min-w-0 flex-col">
-						{orbs.map((o) => {
+						{(all ? orbs : orbs.slice(0, TOP)).map((o) => {
 							const title = o.label || t("stats.orbs.untitled");
 							const pool = pooled.get(o.key);
 							return (
@@ -236,6 +247,9 @@ export function OrbsTab({
 							);
 						})}
 					</ul>
+					{!all && orbs.length > TOP && (
+						<ShowAll count={orbs.length} onClick={() => setAll(true)} />
+					)}
 				</Card>
 			</div>
 			{open && (

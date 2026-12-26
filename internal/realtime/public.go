@@ -199,7 +199,7 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 			c.finish(liveResetMsg, websocket.StatusTryAgainLater, "paused")
 			return
 		}
-		title := publicTitle(m.Text(s.Thread.Title))
+		title := publicTitle(m.Text(h.svc.PublicTitle(ctx, sub.ThreadID)))
 		state := string(s.Thread.State)
 		mine = &pubSub{shareID: sub.ShareID, share: view, buffering: true, lastState: state, lastTitle: title, rev: s.TranscriptRev}
 		h.mu.Lock()
@@ -491,13 +491,17 @@ func (h *Hub) publicEntries(threadID string, es []threads.Entry, leaf *string, l
 // 只经 index.patch 体现，B7）。
 func (h *Hub) publicState(t apigen.Thread) {
 	titles := map[*pubShare]string{}
-	for _, share := range h.sharesOf(t.ID) {
+	var title string // t 是给主人看的：顶替标题与正式标题分不出来，公开标题按库里的行算
+	for i, share := range h.sharesOf(t.ID) {
+		if i == 0 {
+			title = h.svc.PublicTitle(context.Background(), t.ID)
+		}
 		m, err := share.mask()
 		if err != nil {
 			h.pausePublic(t.ID, share)
 			continue
 		}
-		titles[share] = publicTitle(m.Text(t.Title))
+		titles[share] = publicTitle(m.Text(title))
 	}
 	state := string(t.State)
 	ev := branchEvent{leaf: deref(t.LeafEntryID)}

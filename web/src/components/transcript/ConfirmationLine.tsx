@@ -13,7 +13,6 @@ import {
 } from "../../lib/oryn-message";
 import { Markdown } from "../markdown/Markdown";
 import { Icon, type IconName } from "../ui/icons";
-import { escapeAngles } from "./NoticeLine";
 
 const TONE: Record<OrynTone, { icon: IconName; className: string }> = {
 	ok: { icon: "checkCircle", className: "text-ok" },
@@ -67,8 +66,7 @@ export function ConfirmationLine({ msg }: { msg: OrynMessage }): ReactNode {
 					data-testid="confirmation-detail"
 					className="ml-5 min-w-0 border-border border-l-2 pl-2.5 text-fg [&_.md]:text-xs!"
 				>
-					{/* 详情可能含执行结果原文：不加载图片 */}
-					<Markdown text={escapeAngles(body)} images={false} />
+					<Markdown text={body} />
 				</div>
 			)}
 		</div>

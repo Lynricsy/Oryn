@@ -1,5 +1,5 @@
 /**
- * 设置 → 守门人（M42）：助手对外动作的审查与确认。各组按页面顺序：
+ * 设置 → 守门人（M42）：助手对外动作的审查与确认。近 7 天的统计与最近审查记录在「记录」标签，其余在「设置」标签：
  * 1. 模式：自动（缺省）/ 每次问我 / 全部放行，单选即保存。
  * 2. 近 7 天：外部调用、免审、进审查、拦下、出卡、底线卡、限额卡、平均审查延迟；外部调用带按天的迷你曲线。
  * 3. 工具（`GateToolsGroup`）：按 MCP 服务器分组的判定预览与覆盖、「不信任注解」开关，以及过守门人的 oryn 操作。
@@ -39,10 +39,14 @@ import {
 	ErrorText,
 	Radio,
 	Sparkline,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../../components/ui/primitives";
+import {
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -72,14 +76,23 @@ const LIMITS = [
 ] as const satisfies readonly (keyof GateDefaults)[];
 type LimitKey = (typeof LIMITS)[number];
 
-export default function GateSettings(): ReactNode {
+export default function GateSettings({ tab }: { tab?: string }): ReactNode {
 	useRealtimeGateSync();
 	const gate = useGate();
 	return (
 		<>
-			<ErrorText error={gate.error} />
-			{gate.isPending && <Spinner />}
-			{gate.data && <GateGroups data={gate.data} />}
+			<LoadError query={gate} />
+			{tab === "?tab=log" ? (
+				<>
+					<StatsGroup />
+					<GateReviews />
+				</>
+			) : (
+				<>
+					{gate.isPending && <Skeleton />}
+					{gate.data && <GateGroups data={gate.data} />}
+				</>
+			)}
 		</>
 	);
 }
@@ -108,14 +121,12 @@ function GateGroups({ data }: { data: GateData }): ReactNode {
 	return (
 		<>
 			<ModeGroup editor={editor} />
-			<StatsGroup />
 			<GateToolsGroup editor={editor} />
 			<LimitsGroup editor={editor} />
 			<AboutGroup editor={editor} />
 			<GateInstructions editor={editor} kind="allow" />
 			<GateInstructions editor={editor} kind="block" />
 			<ModelGroup data={data} />
-			<GateReviews />
 		</>
 	);
 }
@@ -130,7 +141,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 				className="contents"
 				aria-label={t("gateSettings.mode.title")}
 			>
-				<ul className="glass divide-y divide-border overflow-hidden rounded-[22px]">
+				<ul className="glass-static divide-y divide-border overflow-hidden rounded-lg">
 					{MODES.map((m) => (
 						<li key={m}>
 							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
@@ -153,7 +164,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 											</span>
 										)}
 									</span>
-									<span className="text-[12.5px] text-muted leading-normal">
+									<span className="text-xs text-muted leading-normal">
 										{t(`gateSettings.mode.${m}Hint`)}
 									</span>
 								</span>
@@ -187,53 +198,58 @@ function StatsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const stats = useGateStats();
 	return (
-		<Group title={t("gateSettings.stats.title")} meta={stats.data?.timezone}>
-			{stats.isError ? (
-				<ErrorText error={stats.error} />
-			) : !stats.data ? (
-				<Spinner />
-			) : (
-				<GroupPanel>
-					<dl
-						data-testid="gate-stats"
-						className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
-					>
-						{STAT_KEYS.map((k) => {
-							const v = stats.data.totals[k];
-							return (
-								<div key={k} className="flex min-w-0 flex-col gap-0.5">
-									<dt className="truncate text-muted text-xs">
-										{t(`gateSettings.stats.${k}`)}
-									</dt>
-									<dd
-										data-gate-stat={k}
-										className="m-0 font-semibold text-fg text-lg tabular-nums"
-									>
-										{k === "avgLatencyMs"
-											? v > 0
-												? t("gateSettings.stats.seconds", {
-														s: (v / 1000).toFixed(1),
-													})
-												: "–"
-											: formatCount(v)}
-									</dd>
-									{k === "calls" && stats.data.days.length > 1 && (
-										<Sparkline
-											className="text-muted"
-											values={stats.data.days.map((d) => d.counts.calls)}
-											label={t("gateSettings.stats.callsByDay", {
-												values: stats.data.days
-													.map((d) => `${d.date} ${d.counts.calls}`)
-													.join(", "),
-											})}
-										/>
-									)}
-								</div>
-							);
-						})}
-					</dl>
-				</GroupPanel>
-			)}
+		<Group
+			id="gate-stats"
+			title={t("gateSettings.stats.title")}
+			meta={stats.data?.timezone}
+		>
+			<QueryState
+				query={stats}
+				skeleton={<Skeleton variant="block" height={132} />}
+			>
+				{(d) => (
+					<GroupPanel>
+						<dl
+							data-testid="gate-stats"
+							className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
+						>
+							{STAT_KEYS.map((k) => {
+								const v = d.totals[k];
+								return (
+									<div key={k} className="flex min-w-0 flex-col gap-0.5">
+										<dt className="truncate text-muted text-xs">
+											{t(`gateSettings.stats.${k}`)}
+										</dt>
+										<dd
+											data-gate-stat={k}
+											className="m-0 font-semibold text-fg text-lg tabular-nums"
+										>
+											{k === "avgLatencyMs"
+												? v > 0
+													? t("gateSettings.stats.seconds", {
+															s: (v / 1000).toFixed(1),
+														})
+													: "–"
+												: formatCount(v)}
+										</dd>
+										{k === "calls" && d.days.length > 1 && (
+											<Sparkline
+												className="text-muted"
+												values={d.days.map((day) => day.counts.calls)}
+												label={t("gateSettings.stats.callsByDay", {
+													values: d.days
+														.map((day) => `${day.date} ${day.counts.calls}`)
+														.join(", "),
+												})}
+											/>
+										)}
+									</div>
+								);
+							})}
+						</dl>
+					</GroupPanel>
+				)}
+			</QueryState>
 			<GroupNote>{t("gateSettings.stats.hint")}</GroupNote>
 		</Group>
 	);
@@ -259,7 +275,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 		(k) => !limitValid(value(k), GATE_LIMIT_MAX[k]),
 	);
 	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
-	useUnsaved(dirty || (busy && draft !== null));
+	// 换到「记录」标签会卸载表单，所以跟着查询参数算
+	useUnsaved(dirty || (busy && draft !== null), true);
 	return (
 		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
 			<GroupPanel>
@@ -314,7 +331,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy || LIMITS.every((k) => saved(k) === defaults[k])}
+						pending={busy}
+						disabled={LIMITS.every((k) => saved(k) === defaults[k])}
 						onClick={() =>
 							save(
 								"limits",
@@ -329,7 +347,7 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => setDraft(null)}
 						>
 							{t("gateSettings.discard")}
@@ -339,7 +357,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						size="sm"
 						variant="primary"
 						data-gate-save="limits"
-						disabled={busy || !dirty || invalid.length > 0}
+						pending={busy}
+						disabled={!dirty || invalid.length > 0}
 						onClick={() =>
 							save(
 								"limits",
@@ -390,7 +409,10 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const idDirty = idList.join("\n") !== current.identities.join("\n");
 	const envDirty = envText.trim() !== current.environment;
 	const dirty = idDirty || envDirty;
-	useUnsaved(dirty || (busy && (identities !== null || environment !== null)));
+	useUnsaved(
+		dirty || (busy && (identities !== null || environment !== null)),
+		true,
+	);
 	const idServerError =
 		fieldError?.field === "identities"
 			? t("gateSettings.fieldError", {
@@ -489,7 +511,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => {
 								setIdentities(null);
 								setEnvironment(null);
@@ -502,7 +524,8 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 						size="sm"
 						variant="primary"
 						data-gate-save="about"
-						disabled={busy || !dirty || idTooMany || !!idTooLong || envOver}
+						pending={busy}
+						disabled={!dirty || idTooMany || !!idTooLong || envOver}
 						onClick={() =>
 							save(
 								"about",

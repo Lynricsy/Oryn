@@ -1,9 +1,10 @@
 /** 通用界面元件：按钮、快捷键胶囊、对话框、菜单、表单控件（含复选框/单选）、迷你曲线、状态图标、标签页样式。 */
 
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 import {
 	type ButtonHTMLAttributes,
 	type ComponentProps,
+	Fragment,
 	type InputHTMLAttributes,
 	memo,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -20,6 +21,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
+import { diagnoseFailure, type Failure } from "../../lib/action-error";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsLongEdit } from "../../lib/leave-page";
@@ -28,11 +30,13 @@ import {
 	isTopModal,
 	modalHosts,
 	OVER_MODAL,
+	onToastClose,
 	overlayRoot,
 	pushModal,
 	trapTab,
 } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
+import { moveFocus } from "../../lib/roving";
 import { useCoarsePointer } from "../../lib/viewport";
 import {
 	type WorkRepos,
@@ -57,19 +61,31 @@ const VARIANT: Record<Variant, string> = {
 
 /**
  * 禁用态：墨色主按钮半透明后在深色下成了浑浊的灰块，改成内嵌井底 + 细描边 + faint 字（明暗都读作「暂不可用」）；
- * 强调色按钮只降不透明度，保留强调色身份；其余照常半透明。
+ * 强调色按钮只降不透明度，保留强调色身份；其余照常半透明。`dim:` = 原生 disabled，或带原因的不能点（见 {@link Button}）。
  */
 const DISABLED: Record<Variant, string> = {
 	primary:
-		"disabled:bg-inset disabled:text-faint disabled:shadow-none disabled:inset-ring-1 disabled:inset-ring-border",
-	accent: "disabled:opacity-50",
-	secondary: "disabled:opacity-50",
-	soft: "disabled:opacity-50",
-	ghost: "disabled:opacity-50",
-	danger: "disabled:opacity-50",
+		"dim:bg-inset dim:text-faint dim:opacity-100 dim:shadow-none dim:inset-ring-1 dim:inset-ring-border",
+	accent: "dim:opacity-50 dim:brightness-100",
+	secondary: "dim:opacity-50 dim:bg-panel",
+	soft: "dim:opacity-50 dim:bg-fg/6",
+	ghost: "dim:opacity-50 dim:bg-transparent dim:text-muted",
+	danger: "dim:opacity-50 dim:bg-err/5",
 };
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ActionProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+	/**
+	 * 这个按钮的操作正在进行：转圈占图标位（没有图标就盖在文字上，宽度不变），点击无效，焦点留在按钮上。
+	 */
+	busy?: boolean;
+	/** 几个按钮（或一列行）共用一个「进行中」标记时用它代替 `busy`：最后点的那个转圈，其余变灰。 */
+	pending?: boolean;
+	/** 不能点的原因：悬停、聚焦、点按时在按钮旁显示。只在 `disabled` 时起作用。 */
+	disabledReason?: string;
+	ref?: Ref<HTMLButtonElement>;
+}
+
+export interface ButtonProps extends ActionProps {
 	variant?: Variant;
 	size?: "sm" | "md";
 	icon?: IconName;
@@ -83,7 +99,146 @@ export function buttonClass(
 	const sz =
 		size === "sm" ? "h-7 px-2.5 text-xs gap-1" : "h-8 px-3 text-sm gap-1.5";
 	// 按钮高度固定，文字换行只会溢出；中文在任意两字之间都可断行，不禁止换行时 flex 行里的按钮会被挤成一字一行
-	return `inline-flex select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-[background-color,box-shadow,scale,color] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none ${sz} ${VARIANT[variant]} ${DISABLED[variant]}`;
+	return `tap inline-flex select-none items-center justify-center whitespace-nowrap rounded-md font-medium transition-[background-color,box-shadow,scale,color] duration-150 ease-out active:scale-[0.98] dim:active:scale-100 ${sz} ${VARIANT[variant]} ${DISABLED[variant]}`;
+}
+
+/** 忙碌时把图标或文字换成转圈，占位不变。 */
+function BusySwap({
+	size,
+	children,
+}: {
+	size: number;
+	children: ReactNode;
+}): ReactNode {
+	return (
+		<span className="relative inline-flex min-w-0 items-center gap-[inherit]">
+			<span className="busy-out inline-flex min-w-0 items-center gap-[inherit]">
+				{children}
+			</span>
+			<span
+				aria-hidden
+				className="busy-in absolute inset-0 grid place-items-center"
+			>
+				<Spinner size={size} />
+			</span>
+		</span>
+	);
+}
+
+/** 会引起等待的按钮（带 `busy` 或 `pending`）里最后被点的那个。确认框的按钮两样都不带，所以先弹确认再执行时仍认得最初那个。 */
+let lastPressed: HTMLButtonElement | null = null;
+
+/** 把 `busy` / `pending` 合成这个按钮自己的忙碌与禁用。 */
+function usePressState({
+	busy = false,
+	pending = false,
+	disabled = false,
+	ref,
+}: ActionProps) {
+	const { inner, set } = useMergedRef<HTMLButtonElement>(ref);
+	const mine = useRef(false);
+	if (!pending) {
+		// 这次结束了：下一次「进行中」若不是点它引起的，不能再认它
+		if (mine.current && inner.current === lastPressed) lastPressed = null;
+		mine.current = false;
+	} else if (inner.current && inner.current === lastPressed)
+		mine.current = true;
+	const spinning = busy || mine.current;
+	return { inner, set, spinning, off: !spinning && (disabled || pending) };
+}
+
+/**
+ * `Button` / `IconButton` 共用的行为。
+ * - `busy`：拦下点击（含回车提交表单时浏览器代发的那次），不用原生 `disabled`，焦点不丢。
+ * - `disabledReason`：原生 disabled 的按钮收不到焦点和点按，触屏也看不到 `title`，所以改用 `aria-disabled`。
+ */
+function ActionButton({
+	press: { inner, set, spinning, off },
+	disabledReason,
+	title,
+	onClick,
+	busy,
+	pending,
+	disabled,
+	ref: _ref,
+	children,
+	...rest
+}: ActionProps & {
+	press: ReturnType<typeof usePressState>;
+}): ReactNode {
+	const [tip, setTip] = useState(false);
+	const tipId = useId();
+	const why = (off && disabled && disabledReason) || undefined;
+	useEffect(() => {
+		if (!tip) return;
+		// 触屏的 Safari 点按钮不给焦点，也就没有失焦：点到别处时自己收起
+		const onDown = (e: PointerEvent) => {
+			if (!inner.current?.contains(e.target as Node)) setTip(false);
+		};
+		document.addEventListener("pointerdown", onDown);
+		return () => document.removeEventListener("pointerdown", onDown);
+	}, [tip, inner]);
+	const blocked = spinning || why !== undefined;
+	return (
+		<>
+			<button
+				type="button"
+				{...rest}
+				ref={set}
+				title={why ? undefined : title}
+				disabled={off && why === undefined}
+				aria-busy={spinning || rest["aria-busy"]}
+				aria-disabled={blocked || rest["aria-disabled"]}
+				aria-describedby={why && tip ? tipId : rest["aria-describedby"]}
+				data-dim={why ? "" : undefined}
+				onClick={
+					blocked
+						? (e) => {
+								e.preventDefault();
+								e.stopPropagation();
+								if (why) setTip(true);
+							}
+						: (e) => {
+								if (pending !== undefined || busy !== undefined)
+									lastPressed = e.currentTarget;
+								onClick?.(e);
+							}
+				}
+				onPointerEnter={(e) => {
+					rest.onPointerEnter?.(e);
+					if (why && e.pointerType === "mouse") setTip(true);
+				}}
+				onPointerLeave={(e) => {
+					rest.onPointerLeave?.(e);
+					if (e.pointerType === "mouse") setTip(false);
+				}}
+				onFocus={(e) => {
+					rest.onFocus?.(e);
+					if (why && e.currentTarget.matches(":focus-visible")) setTip(true);
+				}}
+				onBlur={(e) => {
+					rest.onBlur?.(e);
+					setTip(false);
+				}}
+			>
+				{children}
+			</button>
+			{why && tip && (
+				<Floating
+					id={tipId}
+					role="tooltip"
+					anchor={inner}
+					side="top"
+					gap={6}
+					motion={false}
+					className="pointer-events-none w-max max-w-64"
+					bodyClassName="px-2.5 py-1.5 text-fg text-xs text-pretty"
+				>
+					{why}
+				</Floating>
+			)}
+		</>
+	);
 }
 
 export function Button({
@@ -94,27 +249,40 @@ export function Button({
 	children,
 	...rest
 }: ButtonProps) {
+	const glyph = size === "sm" ? 13 : 15;
+	const press = usePressState(rest);
 	return (
-		<button
-			type="button"
-			className={`${buttonClass(variant, size)} ${className}`}
+		<ActionButton
 			{...rest}
+			press={press}
+			className={`${buttonClass(variant, size)} ${className}`}
 		>
-			{icon && <Icon name={icon} size={size === "sm" ? 13 : 15} />}
-			{children}
-		</button>
+			{icon &&
+				(press.spinning ? (
+					<BusySwap size={glyph - 1}>
+						<Icon name={icon} size={glyph} />
+					</BusySwap>
+				) : (
+					<Icon name={icon} size={glyph} />
+				))}
+			{press.spinning && !icon ? (
+				<BusySwap size={glyph - 1}>{children}</BusySwap>
+			) : (
+				children
+			)}
+		</ActionButton>
 	);
 }
 
 const BOX = { xs: "h-6 w-6", sm: "h-7 w-7", md: "h-8 w-8" } as const;
+/** 图标随外框定大小，同一种按钮处处一样大 */
+const GLYPH = { xs: 14, sm: 15, md: 16 } as const;
 
-export interface IconButtonProps
-	extends ButtonHTMLAttributes<HTMLButtonElement> {
-	ref?: Ref<HTMLButtonElement>;
+export interface IconButtonProps extends ActionProps {
 	icon: IconName;
 	label: string;
 	active?: boolean;
-	/** 图标尺寸（px） */
+	/** 图标尺寸（px）；缺省随外框走，一般不用给 */
 	size?: number;
 	/** 按钮外框：md=32px（默认）、sm=28px、xs=24px。className 里的 h-/w- 不能覆盖它，需改尺寸时用这个 */
 	box?: "xs" | "sm" | "md";
@@ -124,22 +292,24 @@ export function IconButton({
 	icon,
 	label,
 	active,
-	size = 16,
 	box = "md",
+	size = GLYPH[box],
 	className = "",
 	...rest
 }: IconButtonProps) {
+	const glyph = <Icon name={icon} size={size} />;
+	const press = usePressState(rest);
 	return (
-		<button
-			type="button"
+		<ActionButton
+			press={press}
 			aria-label={label}
 			title={label}
 			aria-pressed={active}
-			className={`inline-flex ${BOX[box]} shrink-0 items-center justify-center rounded-[9px] text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95 disabled:opacity-40 ${active ? "bg-active text-fg" : ""} ${className}`}
 			{...rest}
+			className={`tap inline-flex ${BOX[box]} shrink-0 [--tap-x:-2px] items-center justify-center rounded-sm text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95 dim:bg-transparent dim:text-muted dim:opacity-40 dim:active:scale-100 ${active ? "bg-active text-fg" : ""} ${className}`}
 		>
-			<Icon name={icon} size={size} />
-		</button>
+			{press.spinning ? <BusySwap size={size - 2}>{glyph}</BusySwap> : glyph}
+		</ActionButton>
 	);
 }
 
@@ -178,6 +348,7 @@ export function Dialog({
 	size,
 	wrapTitle,
 	header,
+	actions,
 	divided,
 	bodyTestId,
 	unsaved,
@@ -194,6 +365,8 @@ export function Dialog({
 	wrapTitle?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
+	/** 标题行右侧、关闭钮之前的操作 */
+	actions?: ReactNode;
 	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
@@ -252,7 +425,8 @@ export function Dialog({
 			const first =
 				(bodyRef.current && focusablesIn(bodyRef.current)[0]) ??
 				focusablesIn(panel)[0];
-			(first ?? panel).focus();
+			// 第一个可聚焦元素可能在长正文下方，不跟着滚过去
+			(first ?? panel).focus({ preventScroll: true });
 		}
 		const onKey = (e: KeyboardEvent) => {
 			if (!isTopModal(host)) return;
@@ -312,10 +486,10 @@ export function Dialog({
 							{title}
 						</h2>
 					)}
+					{actions}
 					{onClose && (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="-mt-0.5 rounded-full! bg-inset"
@@ -362,6 +536,8 @@ export interface MenuItem {
 	title?: string;
 	/** 有 `children` 时：展开子菜单后排在最上面的一块说明（不可点，如消息来源的投递状态）。 */
 	note?: ReactNode;
+	/** 与上一项之间画一条分隔线（顶层分组） */
+	divider?: boolean;
 	/** 子菜单里的分组标题：连续同名的项归为一组，组前显示这行小标题（读屏读作组名）。 */
 	section?: string;
 	/** iOS 原生页头菜单用的补充（lib/native-header.ts）：label 不是字符串时必须给 native.label */
@@ -400,10 +576,7 @@ export function MenuSection({
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: 菜单里的分组是 ARIA 菜单组（group 内放 menuitem），不是表单的 fieldset
 		<div role="group" aria-labelledby={id}>
-			<div
-				id={id}
-				className="px-2 pt-2 pb-0.5 font-semibold text-2xs text-faint tracking-[0.04em]"
-			>
+			<div id={id} className="px-2 pt-2 pb-1 font-medium text-2xs text-faint">
 				{label}
 			</div>
 			{children}
@@ -416,7 +589,7 @@ export function MenuNote({ children }: { children: ReactNode }): ReactNode {
 	return (
 		<div
 			role="note"
-			className="m-0.5 mb-1 flex flex-col gap-1.5 rounded-[11px] bg-[color-mix(in_oklab,var(--inset)_75%,var(--panel))] px-3 py-2.5 text-xs shadow-[var(--porcelain-tray)]"
+			className="m-0.5 mb-1 flex flex-col gap-1.5 rounded-md bg-[color-mix(in_oklab,var(--inset)_75%,var(--panel))] px-3 py-2.5 text-xs shadow-[var(--porcelain-tray)]"
 		>
 			{children}
 		</div>
@@ -435,11 +608,14 @@ function focusMenuTrigger(root: HTMLElement | null) {
 		?.focus({ preventScroll: true });
 }
 
+const MENU_ITEMS = '[role^="menuitem"]';
+
 /**
  * 下拉菜单（支持一级子菜单）；`side="top"` 时向上展开（贴近输入坞的消息菜单）。
  * `header`：顶层菜单项之上的一块内容（如 Profile 菜单的头部卡片），只在顶层显示；其中的按钮或链接被点击后菜单关闭、
  * 焦点回到触发钮（同选中菜单项）。`footer`：菜单项之下的一段说明（不可点，只在顶层显示）。
  * `className` 加在根元素上（默认是块级的 relative 容器）。
+ * 键盘：↑ ↓ Home End 在菜单项间移动，→ 进子菜单，← 返回；用键盘打开时焦点直接落到第一项，用鼠标打开时按 ↓ 进入。
  */
 export function Menu({
 	trigger,
@@ -479,7 +655,11 @@ export function Menu({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node))
+			if (
+				ref.current &&
+				!ref.current.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
 				setOpen(false);
 		};
 		// 捕获阶段拦下 Escape：只关菜单，不再传给外层（对话框在 window 冒泡阶段监听 Escape，否则会被一起关掉）
@@ -497,10 +677,53 @@ export function Menu({
 			window.removeEventListener("keydown", onKey, true);
 		};
 	}, [open, setOpen]);
+	const enter = () =>
+		ref.current
+			?.querySelector<HTMLElement>(`${MENU_ITEMS}:not(:disabled)`)
+			?.focus();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时跑一次
+	useEffect(() => {
+		if (!open) return;
+		// 用键盘从触发钮打开（焦点环看得见）；从输入框旁边点开时焦点还在输入框里，不能抢
+		const at = document.activeElement;
+		if (ref.current?.contains(at) && at?.matches(":focus-visible")) enter();
+	}, [open]);
+	const shownSub = useRef(sub);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在进出子菜单时跑
+	useEffect(() => {
+		// 进出子菜单时原来的那行已卸载，焦点掉到 body
+		if (
+			open &&
+			shownSub.current !== sub &&
+			document.activeElement === document.body
+		)
+			enter();
+		shownSub.current = sub;
+	}, [sub]);
+	const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (!open || isImeKeyEvent(e.nativeEvent)) return;
+		const at = e.target as HTMLElement;
+		if (at.matches("input, textarea")) return;
+		const key = at.closest<HTMLElement>("[data-menu-key]")?.dataset.menuKey;
+		if (
+			e.key === "ArrowRight" &&
+			!sub &&
+			items.find((i) => i.key === key)?.children
+		)
+			setSub(key ?? null);
+		else if (e.key === "ArrowLeft" && sub) setSub(null);
+		else {
+			moveFocus(e, e.currentTarget, MENU_ITEMS, true);
+			return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	};
 	const list = sub ? (items.find((i) => i.key === sub)?.children ?? []) : items;
 	const subNote = sub ? items.find((i) => i.key === sub)?.note : undefined;
 	return (
-		<div ref={ref} className={`relative ${className}`}>
+		// biome-ignore lint/a11y/noStaticElementInteractions: 只接住触发钮与菜单项冒上来的方向键
+		<div ref={ref} className={`relative ${className}`} onKeyDown={onMenuKey}>
 			{trigger({
 				onClick: () => {
 					setOpen((v) => !v);
@@ -516,6 +739,8 @@ export function Menu({
 					align={align === "right" ? "end" : "start"}
 					className="w-max min-w-52 max-w-72"
 					bodyClassName="p-1"
+					// 有多高的地方就放多高：项目多的菜单不必在一小格里滚动
+					maxHeight={640}
 				>
 					{header && !sub && (
 						// 冒泡阶段收尾：头部按钮自己的 onClick（如打开对话框）先执行，再关菜单、把焦点还给触发钮
@@ -535,7 +760,7 @@ export function Menu({
 					{sub && (
 						<button
 							type="button"
-							className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-faint text-xs hover:bg-hover"
+							className="focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-faint text-xs hover:bg-hover pointer-coarse:min-h-11"
 							onClick={() => setSub(null)}
 						>
 							<Icon name="back" size={13} />
@@ -546,64 +771,74 @@ export function Menu({
 					{menuSections(list, (i) => i.section).map((seg) => (
 						<MenuSection key={seg.rows[0]?.row.key} label={seg.section}>
 							{seg.rows.map(({ row: item }) => (
-								<button
-									key={item.key}
-									type="button"
-									{...item.attrs}
-									{...(item.checked === undefined
-										? { role: "menuitem" }
-										: { role: "menuitemradio", "aria-checked": item.checked })}
-									disabled={item.disabled}
-									title={item.title}
-									className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
-									onClick={() => {
-										if (item.children) {
-											setSub(item.key);
-											return;
-										}
-										setOpen(false);
-										focusMenuTrigger(ref.current);
-										item.onSelect?.();
-									}}
-								>
-									{item.leading ? (
-										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-										<span
-											aria-hidden
-											className="inline-flex w-[14px] shrink-0 justify-center text-muted"
-										>
-											{item.leading}
+								<Fragment key={item.key}>
+									{item.divider && (
+										<hr className="mx-2 my-1 border-border/70 border-t" />
+									)}
+									<button
+										type="button"
+										data-menu-key={item.key}
+										{...item.attrs}
+										{...(item.checked === undefined
+											? { role: "menuitem" }
+											: {
+													role: "menuitemradio",
+													"aria-checked": item.checked,
+												})}
+										disabled={item.disabled}
+										title={item.title}
+										className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
+										onClick={() => {
+											if (item.children) {
+												setSub(item.key);
+												return;
+											}
+											setOpen(false);
+											focusMenuTrigger(ref.current);
+											item.onSelect?.();
+										}}
+									>
+										{item.leading ? (
+											// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+											<span
+												aria-hidden
+												className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+											>
+												{item.leading}
+											</span>
+										) : (
+											item.icon && (
+												<Icon
+													name={item.icon}
+													size={14}
+													className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+												/>
+											)
+										)}
+										<span className="min-w-0 flex-1 truncate">
+											{item.label}
 										</span>
-									) : (
-										item.icon && (
+										{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
+										{item.checked && (
 											<Icon
-												name={item.icon}
-												size={14}
-												className="shrink-0 text-muted"
+												name="check"
+												size={13}
+												weight="bold"
+												className="shrink-0 text-fg"
 											/>
-										)
-									)}
-									<span className="min-w-0 flex-1 truncate">{item.label}</span>
-									{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
-									{item.checked && (
-										<Icon
-											name="check"
-											size={13}
-											weight="bold"
-											className="shrink-0 text-accent-ink"
-										/>
-									)}
-									{item.hint && (
-										<span className="text-faint text-xs">{item.hint}</span>
-									)}
-									{item.children && (
-										<Icon
-											name="chevronRight"
-											size={13}
-											className="text-faint"
-										/>
-									)}
-								</button>
+										)}
+										{item.hint && (
+											<span className="text-faint text-xs">{item.hint}</span>
+										)}
+										{item.children && (
+											<Icon
+												name="chevronRight"
+												size={13}
+												className="text-faint"
+											/>
+										)}
+									</button>
+								</Fragment>
 							))}
 						</MenuSection>
 					))}
@@ -617,11 +852,14 @@ export function Menu({
 }
 
 /**
- * 输入框（D）：圆角 11、半透明底 + 细外缘；聚焦「提亮浮起」——底色变实、外缘加深、上浮 1px，不加主题色，
+ * 输入框（D）：圆角 12、半透明底 + 细外缘；聚焦「提亮浮起」——底色变实、外缘加深、上浮 1px，不加主题色，
  * 只有光标是主题色（令牌 `--field*`、`--sh-field*`，见 index.css）。强制色模式下补系统高亮轮廓。
+ * 宽度缺省占满（`.field-w`），调用方给了 `w-*` 就按给的；`aria-invalid` 时外缘变红。
+ * 下拉的触发钮没有光标可认，键盘聚焦时另用全局焦点环，所以不带 `outline-none`。
  */
-export const FIELD =
-	"w-full rounded-[11px] bg-[var(--field)] px-3 text-[13.5px] text-fg caret-[var(--brand)] shadow-[var(--sh-field)] outline-none transition-[background-color,box-shadow,translate] duration-150 placeholder:text-faint focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]";
+const FIELD_BOX =
+	"field-w rounded-md bg-[var(--field)] px-3 text-sm text-fg shadow-[var(--sh-field)] transition-[background-color,box-shadow,translate] duration-150 focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 aria-invalid:shadow-[var(--sh-field-bad)]";
+export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
 
 export function TextInput(
 	props: InputHTMLAttributes<HTMLInputElement> & {
@@ -631,7 +869,7 @@ export function TextInput(
 	return (
 		<input
 			{...props}
-			className={`${FIELD} py-[7px] leading-5 ${props.className ?? ""}`}
+			className={`${FIELD} py-1.5 leading-5 ${props.className ?? ""}`}
 		/>
 	);
 }
@@ -694,7 +932,7 @@ export function Select<T extends string>({
 	"aria-invalid"?: boolean;
 }): ReactNode {
 	// FIELD 自带 13.5px 字号：紧凑款用 `!` 压过它
-	const box = size === "sm" ? "h-7 text-xs!" : "h-[34px]";
+	const box = size === "sm" ? "h-7 text-xs!" : "h-8";
 	const coarse = useCoarsePointer();
 	const [open, setOpen] = useState(false);
 	const [active, setActive] = useState(0);
@@ -707,7 +945,11 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+			if (
+				!wrapRef.current?.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
+				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
 		return () => document.removeEventListener("mousedown", onDown);
@@ -722,7 +964,7 @@ export function Select<T extends string>({
 					disabled={disabled}
 					value={value}
 					onChange={(e) => onChange(e.target.value as T)}
-					className={`${box} appearance-none pr-9 ${FIELD}`}
+					className={`${box} appearance-none pr-9 ${FIELD_BOX}`}
 				>
 					{selected < 0 && (
 						<option value="" disabled>
@@ -824,7 +1066,7 @@ export function Select<T extends string>({
 				disabled={disabled}
 				onClick={() => (open ? setOpen(false) : show())}
 				onKeyDown={onKeyDown}
-				className={`flex ${box} cursor-pointer items-center justify-between gap-2 text-left disabled:cursor-default aria-expanded:-translate-y-px aria-expanded:bg-[var(--field-focus)] aria-expanded:shadow-[var(--sh-field-focus)] ${FIELD}`}
+				className={`flex ${box} cursor-pointer items-center justify-between gap-2 text-left disabled:cursor-default aria-expanded:-translate-y-px aria-expanded:bg-[var(--field-focus)] aria-expanded:shadow-[var(--sh-field-focus)] ${FIELD_BOX}`}
 			>
 				<span
 					className={`min-w-0 truncate ${selected < 0 ? "text-faint" : ""}`}
@@ -857,7 +1099,7 @@ export function Select<T extends string>({
 							onMouseMove={() => setActive(i)}
 							onMouseDown={(e) => e.preventDefault()}
 							onClick={() => choose(i)}
-							className={`flex h-[30px] w-full cursor-default items-center gap-2 rounded-[9px] px-2.5 text-left text-[13.5px] ${o.disabled ? "text-faint" : "text-fg"} ${i === active ? "bg-hover" : ""}`}
+							className={`flex h-[30px] w-full cursor-default items-center gap-2 rounded-sm px-2.5 text-left text-sm ${o.disabled ? "text-faint" : "text-fg"} ${i === active ? "bg-hover" : ""}`}
 						>
 							<span className="min-w-0 flex-1 truncate">{o.label}</span>
 							{o.hint && <span className="text-muted text-xs">{o.hint}</span>}
@@ -875,14 +1117,37 @@ export function Select<T extends string>({
 	);
 }
 
+/** 字段填错的原因：固定在控件正下方（`Field`、`FormField` 的 `error`）。 */
+export function FieldError({
+	id,
+	children,
+}: {
+	id?: string;
+	children: ReactNode;
+}): ReactNode {
+	return (
+		<span
+			id={id}
+			role="alert"
+			className="flex items-start gap-1 text-err text-xs"
+		>
+			<Icon name="alert" size={12} aria-hidden className="mt-0.5 shrink-0" />
+			<span className="min-w-0 break-words">{children}</span>
+		</span>
+	);
+}
+
 /** 字段（L2）：标题 13/550 正文色，说明在控件下方（12、faint）。整块是 label，点标题即聚焦控件。 */
 export function Field({
 	label,
 	hint,
+	error,
 	children,
 }: {
 	label: ReactNode;
 	hint?: ReactNode;
+	/** 这一项填错的原因：显示在控件下方、占说明的位置；控件自己给 `aria-invalid` 变红边 */
+	error?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
@@ -890,7 +1155,11 @@ export function Field({
 		<label className="flex flex-col gap-[7px]">
 			<span className="font-[550] text-[13px] text-fg">{label}</span>
 			{children}
-			{hint && <span className="text-faint text-xs">{hint}</span>}
+			{error ? (
+				<FieldError>{error}</FieldError>
+			) : (
+				hint && <span className="text-faint text-xs">{hint}</span>
+			)}
 		</label>
 	);
 }
@@ -913,7 +1182,7 @@ export function Toggle({
 	disabled?: boolean;
 }) {
 	return (
-		<label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
+		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
 			<input
 				type="checkbox"
 				role="switch"
@@ -925,7 +1194,7 @@ export function Toggle({
 			/>
 			<span
 				aria-hidden
-				className="relative h-5 w-9 shrink-0 rounded-full bg-border-strong transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-ink peer-checked:after:translate-x-4 peer-checked:after:bg-ink-fg peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
+				className="relative h-5 w-9 shrink-0 rounded-full bg-control transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-[var(--switch-on,var(--ink))] peer-checked:after:translate-x-4 peer-checked:after:bg-[var(--switch-on-fg,var(--ink-fg))] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
 			/>
 			<span className={hideLabel ? "sr-only" : ""}>{label}</span>
 		</label>
@@ -967,7 +1236,7 @@ export function Checkbox({
 				{...props}
 				ref={set}
 				type="checkbox"
-				className="peer h-4 w-4 cursor-pointer appearance-none rounded-[5px] border border-border-strong bg-panel transition-colors duration-150 checked:border-ink checked:bg-ink indeterminate:border-ink indeterminate:bg-ink disabled:cursor-default disabled:opacity-50"
+				className="tap peer h-4 w-4 cursor-pointer appearance-none rounded border border-control bg-panel transition-colors duration-150 checked:border-ink checked:bg-ink indeterminate:border-ink indeterminate:bg-ink disabled:cursor-default disabled:opacity-50"
 			/>
 			<Icon
 				name="check"
@@ -987,7 +1256,7 @@ export function Radio({ className = "", ...props }: ComponentProps<"input">) {
 			<input
 				{...props}
 				type="radio"
-				className="peer h-4 w-4 cursor-pointer appearance-none rounded-full border border-border-strong bg-panel transition-colors duration-150 checked:border-ink checked:bg-ink disabled:cursor-default disabled:opacity-50"
+				className="tap peer h-4 w-4 cursor-pointer appearance-none rounded-full border border-control bg-panel transition-colors duration-150 checked:border-ink checked:bg-ink disabled:cursor-default disabled:opacity-50"
 			/>
 			<span className="pointer-events-none absolute inset-0 m-auto hidden h-1.5 w-1.5 rounded-full bg-ink-fg peer-checked:block" />
 		</span>
@@ -1201,15 +1470,27 @@ const FRIENDLY_CODES = [
 	// 打过码的原图，主人还没恢复（T28）
 	"attachment_withheld",
 	"orb_unavailable",
+	"orb_not_ready",
+	"orbd_unreachable",
+	"no_orb",
+	"agent_unavailable",
+	"archived",
+	"space_not_found",
 	"disconnected",
 	"timeout",
 	"invalid_frame",
 	"orbd_bad_response",
 	"orbd_timeout",
 	"orbd_outdated",
+	"offline_incomplete",
 	// 浏览器 Profile（M8）
 	"profile_not_found",
 	"copy_unreadable",
+	"kept_content_missing",
+	"agent_working",
+	"keep_files_changed",
+	"keep_path_blocked",
+	"kept_not_saved",
 	"copy_not_maskable",
 	"secrets_unavailable",
 	"secret_unreadable",
@@ -1256,7 +1537,6 @@ const FRIENDLY_CODES = [
 	"app_limit",
 	"deploy_in_progress",
 	"box_changes",
-	"release_too_large",
 	"app_unavailable",
 	// Passkey 与密码登录管理（设置→账户）
 	"reauth_required",
@@ -1265,6 +1545,18 @@ const FRIENDLY_CODES = [
 	"reauth_failed",
 	"passkey_reauth_failed",
 	"passkey_cloned",
+	// 登录、初始化与恢复没通过（`unauthorized` 只说已有的会话失效）
+	"bad_credentials",
+	"bad_recovery_code",
+	"setup_token_invalid",
+	"recovery_session_expired",
+	"not_initialized",
+	"already_initialized",
+	"passkey_login_failed",
+	// 浏览器拒绝了 Passkey（`lib/webauthn.ts`）
+	"passkey_cancelled",
+	"passkey_registered",
+	"passkey_blocked",
 	// orb 热换（M37）
 	"orb_swapping",
 	"swap_unsupported",
@@ -1291,6 +1583,8 @@ const FRIENDLY_CODES = [
 	"question_withdrawn",
 	"question_expired",
 	"question_closed",
+	// 旧 Core 不执行 /loop 的条件
+	"loop_condition_unsupported",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];
@@ -1312,10 +1606,10 @@ function friendlyCode(error: unknown): FriendlyCode | null {
 const MANAGED_RE = /^(.+?) is managed by Oryn\b/;
 
 /**
- * 错误的用户可读文案：已知错误码走 i18n（429 带上 Retry-After 秒数），其余用原始消息。
+ * 有专门文案的错误码在这里给出一句话；没有的返回 null。
  * managed_by_oryn 点名被拦的命令并保留服务端原文（同一错误码覆盖 /move、/session delete、switch_session 等，笼统一句说不清）。
  */
-export function describeError(error: unknown, t: TFunction): string {
+function friendlyText(error: unknown, t: TFunction): string | null {
 	const code = friendlyCode(error);
 	if (
 		code === "rate_limited" &&
@@ -1333,18 +1627,73 @@ export function describeError(error: unknown, t: TFunction): string {
 	}
 	if (code === "secrets_unreadable" && error instanceof Error)
 		return t("errors.secrets_unreadable", { reason: error.message });
-	if (code) return t(`errors.${code}`);
-	return error instanceof Error ? error.message : String(error);
+	return code ? t(`errors.${code}`) : null;
 }
 
+/**
+ * 把错误说成「出了什么事、能怎么办」的一句话，用界面当前的语言；原始报错另给 `detail`，由界面收在「详细信息」里。
+ * 依次取：有专门文案的错误码；归得出类的失败（断网、超时、服务器忙……）；本来就用界面语言写好的说明；都不是时说操作没有完成。
+ */
+export function explainError(
+	error: unknown,
+	t: TFunction,
+): { text: string; detail?: string } {
+	const friendly = friendlyText(error, t);
+	if (friendly) return { text: friendly };
+	const { failure, detail, readable } = diagnoseFailure(error, i18n.language);
+	if (readable) return { text: detail };
+	return { text: t(`errors.failure.${failure}`), detail: detail || undefined };
+}
+
+/** 归类后仍说不清具体原因的失败：没有「详细信息」可放时要带上原文。 */
+const VAGUE: ReadonlySet<Failure> = new Set([
+	"unknown",
+	"rejected",
+	"conflict",
+	"orbCreate",
+]);
+
+/**
+ * 错误的一句话文案，给提示条、句子里的「原因」等放不下「详细信息」的地方；说不清原因时把原始报错附在括号里，不丢掉。
+ * 能放一整行时用 `ErrorText`，读取失败用 `LoadError`。
+ */
+export function describeError(error: unknown, t: TFunction): string {
+	const { text, detail } = explainError(error, t);
+	return detail && VAGUE.has(diagnoseFailure(error, i18n.language).failure)
+		? t("errors.withDetail", { text, detail })
+		: text;
+}
+
+/** 收起的原始报错，点「详细信息」展开。 */
+export function ErrorDetail({ children }: { children: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<details className="mt-0.5 text-faint text-xs">
+			<summary className="w-fit cursor-pointer select-none hover:text-muted">
+				{t("actionError.detail")}
+			</summary>
+			<code className="mt-0.5 block max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-mono">
+				{children}
+			</code>
+		</details>
+	);
+}
+
+/** 操作失败：原因与下一步，原始报错收在「详细信息」里。读取失败用 `LoadError`（带重试）。 */
 export function ErrorText({ error }: { error: unknown }) {
 	const { t } = useTranslation();
 	if (!error) return null;
-	const msg = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	return (
-		<p role="alert" className="flex items-start gap-1.5 text-err text-sm">
+		<div
+			role="alert"
+			className="flex min-w-0 items-start gap-1.5 text-err text-sm"
+		>
 			<Icon name="alert" size={13} className="mt-[3px] shrink-0" />
-			<span>{msg}</span>
-		</p>
+			<div className="min-w-0 flex-1">
+				<p className="break-words">{text}</p>
+				{detail && <ErrorDetail>{detail}</ErrorDetail>}
+			</div>
+		</div>
 	);
 }

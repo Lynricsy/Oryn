@@ -10,9 +10,14 @@ import { useBreakpoint } from "../../lib/viewport";
 import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { Card } from "../ui/data";
-import { ErrorText, Spinner } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { bucketLabel, formatRatio, groupName, OTHER_KEY } from "./format";
-import { type BreakdownRow, BreakdownTable, KpiGrid } from "./parts";
+import {
+	type BreakdownRow,
+	BreakdownTable,
+	KpiGrid,
+	KpiSkeleton,
+} from "./parts";
 import { coarseGrain, type StatsParams, type StatsWindow } from "./statsParams";
 
 function perShipped(o: OutputStat): string {
@@ -120,29 +125,37 @@ export function OutputTab({
 	];
 	return (
 		<div className="flex flex-col gap-3">
-			<ErrorText error={main.error} />
-			{main.isPending ? (
-				<div className="flex justify-center p-6 text-muted">
-					<Spinner size={18} />
-				</div>
-			) : (
+			<LoadError query={main} />
+			{main.data ? (
 				<KpiGrid items={kpis} />
+			) : (
+				main.isPending && <KpiSkeleton count={6} />
 			)}
-			<Card title={t("stats.chart.output")}>
-				<div className="flex flex-col gap-2">
-					<StackedBars
-						ariaLabel={t("stats.chart.output")}
-						buckets={buckets.map((g) => ({
-							key: g.key,
-							label: bucketLabel(g.key, g.start, grain),
-						}))}
-						series={series}
-						values={buckets.map((g) => [g.threadsShipped, g.threadsArchived])}
-						format={(v) => formatTokens(v)}
-					/>
-					<Legend items={series} />
-				</div>
-			</Card>
+			{/* 没读到时不画空图，免得看成「没有产出」 */}
+			{(main.data || main.isPending) && (
+				<Card title={t("stats.chart.output")}>
+					{main.data ? (
+						<div className="flex flex-col gap-2">
+							<StackedBars
+								ariaLabel={t("stats.chart.output")}
+								buckets={buckets.map((g) => ({
+									key: g.key,
+									label: bucketLabel(g.key, g.start, grain),
+								}))}
+								series={series}
+								values={buckets.map((g) => [
+									g.threadsShipped,
+									g.threadsArchived,
+								])}
+								format={(v) => formatTokens(v)}
+							/>
+							<Legend items={series} />
+						</div>
+					) : (
+						<Skeleton variant="block" height={240} />
+					)}
+				</Card>
+			)}
 			<div
 				className={`grid items-start gap-3 ${bp === "expanded" ? "grid-cols-2" : "grid-cols-1"}`}
 			>
@@ -152,7 +165,7 @@ export function OutputTab({
 					columns={columns}
 					primaryLabel={t("stats.kpi.shipped")}
 					rows={rowsOf("project", byProject.data)}
-					loading={byProject.isPending}
+					query={byProject}
 				/>
 				<BreakdownTable
 					testId="table-space"
@@ -160,7 +173,7 @@ export function OutputTab({
 					columns={columns}
 					primaryLabel={t("stats.kpi.shipped")}
 					rows={rowsOf("space", bySpace.data)}
-					loading={bySpace.isPending}
+					query={bySpace}
 				/>
 			</div>
 		</div>

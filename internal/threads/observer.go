@@ -25,7 +25,7 @@ type Observer interface {
 	// TurnEnded 在一次带标签的自动化投递（AutoMessage.Tag / CreateParams.Tag）得到终态时调用（契约 C1）。
 	TurnEnded(ev TurnEvent)
 	// EntriesAppended 在一批条目（entries.append，含 fork 后补入的暂存文件、reset_done 的改写）提交入库之后调用，
-	// 每批一次（契约 C1.7）。没有标签关联的投递据此重查 RecoveredOutcome。
+	// 每批一次（契约 C1.7）。没有标签关联的投递据此重查 RecoveredOutcomeMatch。
 	EntriesAppended(threadID string)
 }
 
@@ -75,7 +75,7 @@ type StateEvent struct {
 	// Quiet 为真表示离开 working 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或这是主线（M41：只经 tell_owner 说话）。
 	// 不置未读、不发完成通知（State == error 时恒假）。
 	Quiet bool
-	// Auto 为真表示这段活动里下发的消息全是自动化投递（没有主人亲自发的消息）。
+	// Auto 为真表示这段活动里下发的消息全是自动化投递（没有主人亲自发的消息，也没有主人在提问卡上的回答）。
 	Auto bool
 	// CardsOnly 为真表示 State == awaiting_input 只因控制面确认卡（cfm_：M19 确认卡、M42 守门人卡）：它们不阻塞 agent，
 	// agent 已不在回合里。由 working 转入这样的 awaiting_input 与转入 idle 一样是回合结束（见 Settled）。
@@ -172,10 +172,45 @@ func notifyTitle(o Observer, threadID string) {
 	}
 }
 
+// SideFilesObserver 是 Observer 的可选扩展：agent 在回合之外写了会话的附属文件（旁问记录）时调用，供 keep 留存。
+type SideFilesObserver interface {
+	SideFilesChanged(threadID string)
+}
+
+func (l observerList) SideFilesChanged(threadID string) {
+	for _, o := range l {
+		notifySideFiles(o, threadID)
+	}
+}
+
+func notifySideFiles(o Observer, threadID string) {
+	if so, ok := o.(SideFilesObserver); ok {
+		so.SideFilesChanged(threadID)
+	}
+}
+
 // AdvisorObserver 是 Observer 的可选扩展：AdvisorWait 的线程在本轮的 advisor 全部表态（或查询失败）时调用。
 // 与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
 type AdvisorObserver interface {
 	AdvisorsSettled(threadID string)
+}
+
+// SettleObserver 是 Observer 的可选扩展：会话真正静止时调用。它晚于转入 idle 的 StateChanged：那时会话还在收尾，TurnSettled 仍为假。
+// 与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
+type SettleObserver interface {
+	SessionSettled(threadID string)
+}
+
+func (l observerList) SessionSettled(threadID string) {
+	for _, o := range l {
+		notifySessionSettled(o, threadID)
+	}
+}
+
+func notifySessionSettled(o Observer, threadID string) {
+	if so, ok := o.(SettleObserver); ok {
+		so.SessionSettled(threadID)
+	}
 }
 
 func notifyAdvisorsSettled(o Observer, threadID string) {
@@ -216,6 +251,7 @@ func (s *Service) resetLiveLocked(t *thread) {
 		ids = append(ids, PlanRequestID)
 	}
 	t.live.ProcessEnded()
+	t.cutIns = nil // 排队区随进程消失
 	if s.syncSubagentsLocked(t) {
 		s.publish(s.ctx, t.id)
 	}

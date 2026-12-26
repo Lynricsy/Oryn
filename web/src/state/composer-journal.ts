@@ -26,9 +26,12 @@ export interface JournalEntry extends JournalContent {
 	tried?: readonly string[];
 	/** 同一份内容上一次被拒后存成的冲突副本 */
 	conflict?: string;
-	/** 正在随消息发出的那份：`rev` 是认领的版本；`again`：同一版已经认领过一次，服务端的发送记录说明不了这次送到没有 */
-	sending?: JournalContent & { rev: number; again?: boolean };
+	/** 正在随消息发出、还没有结果的，按发出先后（断线时可以攒下几条） */
+	sending?: readonly JournalSend[];
 }
+
+/** `rev` 是认领的版本；`again`：同一版已经认领过一次，服务端的发送记录说明不了这次送到没有 */
+export type JournalSend = JournalContent & { rev: number; again?: boolean };
 
 interface Stored extends JournalEntry {
 	session: string;
@@ -81,7 +84,9 @@ export function removeEntry(key: string): void {
 function read(key: string): Stored | null {
 	try {
 		const v = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
-		if (typeof v?.text === "string" && typeof v.state === "string") return v;
+		if (typeof v?.text === "string" && typeof v.state === "string")
+			// 0.4.0 的页面留下的是单独一份，不是数组
+			return { ...v, sending: [v.sending ?? []].flat() };
 	} catch {
 		// 坏数据当作没有
 	}
@@ -128,7 +133,7 @@ export function writeJournal(
 	if (
 		session === null ||
 		holdsSecret(entry) ||
-		(entry.sending && holdsSecret(entry.sending))
+		entry.sending?.some(holdsSecret)
 	)
 		return drop();
 	const stored: Stored = { ...entry, session, at: Date.now() };

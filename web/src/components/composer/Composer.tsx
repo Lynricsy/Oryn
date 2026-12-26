@@ -18,10 +18,12 @@
  * 跨设备同步（`state/composer-sync.ts`）：正文、占位表与已上传的附件随草稿同步；消息帧带上 `orynDraft` 认领发出的那一版，
  * 同一版在另一台设备已发出时不再发送、草稿清空；别的设备的不同草稿显示在输入框上方（`ComposerConflicts`），由主人放置。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -41,17 +43,21 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { useModelGate } from "../../api/setup-needs";
+import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import {
 	composerKeyAction,
 	type ParsedInput,
 	parseComposerInput,
+	useSendKey,
 } from "../../lib/composer";
 import {
 	composerGhost,
 	composerKey,
 	coreChoices,
+	REPORT_MAX,
 	type StripItem,
 	shownSet,
 	shownSignature,
@@ -60,6 +66,7 @@ import {
 import {
 	EMPTY_TOKENS,
 	expandTokens,
+	pruneTokens,
 	tokensInText,
 } from "../../lib/composer-tokens";
 import { useImeComposition } from "../../lib/ime";
@@ -72,15 +79,17 @@ import {
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
+import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import {
 	carriesAttachments,
 	coordinatorAllows,
 	matchModelSelector,
 	type SlashAction,
 } from "../../lib/slash";
+import { useCoarsePointer } from "../../lib/viewport";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import type { OmpCommand, SessionState } from "../../omp/types";
-import { OmpCommandError, realtime } from "../../realtime/socket";
+import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
 import {
 	commandTimeout,
 	describeSlashResult,
@@ -96,6 +105,7 @@ import {
 	slashPromptFrame,
 } from "../../state/actions";
 import {
+	type ComposerDraft,
 	claimComposer,
 	composerMounted,
 	enqueueComposerRestore,
@@ -103,20 +113,25 @@ import {
 	type InFlightDraft,
 	isInFlightDraft,
 	patchComposerDraft,
+	sentStillShown,
 	takeComposerFiles,
 	useComposerDraft,
 	useComposerPendingFiles,
+	useSentEdits,
+	withoutSent,
 } from "../../state/composer-drafts";
 import {
+	type ComposerClaim,
 	claimComposerSend,
-	endComposerSend,
 	refreshComposer,
 	settleComposerSave,
 	settleComposerSync,
 	unsureImages,
 } from "../../state/composer-sync";
+import { clearDraftHistory } from "../../state/draft-history";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
 import {
+	hasQueuedMessages,
 	stopRun,
 	useAutoContinuing,
 	useContinuesSoon,
@@ -125,7 +140,10 @@ import {
 import {
 	addOptimisticQueue,
 	agentQueryable,
+	connectionStore,
 	getThreadStore,
+	isReconnecting,
+	releaseOptimisticQueue,
 	removeOptimisticQueue,
 	settleOptimisticQueue,
 	useIndex,
@@ -156,6 +174,7 @@ import {
 } from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
+import { NoModelBar } from "../SetupNeeds";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
 import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
 import { useThreadProject } from "../thread/ThreadHeader";
@@ -164,23 +183,32 @@ import {
 	removePendingPrompts,
 } from "../transcript/pending-prompt";
 import { Icon } from "../ui/icons";
-import { describeError, IconButton, Spinner } from "../ui/primitives";
+import { describeError, IconButton, Menu, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	annotateSource,
 	attachmentRefs,
 	fileContentUrl,
 	isSendable,
+	missingAttachments,
 	newAttachmentKey,
 	syncedAttachments,
 } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ComposerConflicts } from "./ComposerConflicts";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
+import {
+	ComposerFooter,
+	ComposerToolRow,
+	composerInputClass,
+	INPUT_PAD,
+	SendKey,
+} from "./ComposerParts";
 import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { type AnnotateOrigin, ImageAnnotator } from "./ImageAnnotator";
 import { useMentionMenu } from "./MentionMenu";
+import { MissingAttachments } from "./MissingAttachments";
 import {
 	cancelPendingCompaction,
 	usePendingCompaction,
@@ -200,6 +228,8 @@ import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
+import { useDraftUndo } from "./useDraftUndo";
+import { useExpandedInput, useGrowingInput } from "./useGrowingInput";
 import { WaitingBar } from "./WaitingBar";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
@@ -208,15 +238,18 @@ const NO_TEXTS: readonly string[] = [];
 /** 发送的先后，见 `putBack`。 */
 let sendOrder = 0;
 
-function hasQueuedMessages(threadId: string): boolean {
-	const ts = getThreadStore(threadId).getState();
+/** 命令确定没有执行：没写出去，或 agent 收到之前就被拒。执行途中才失败、断开的不算，放回去再发会做两遍。 */
+function notExecuted(e: unknown): boolean {
 	return (
-		(ts.queue?.steering.length ?? 0) +
-			(ts.queue?.followUp.length ?? 0) +
-			(ts.queueItems?.steering.length ?? 0) +
-			(ts.queueItems?.followUp.length ?? 0) +
-			ts.optimisticQueue.filter((o) => !o.held).length >
-		0
+		neverSent(e) ||
+		(e instanceof OmpCommandError &&
+			[
+				"orb_unavailable",
+				"agent_unavailable",
+				"queue_full",
+				"forbidden",
+				"invalid_frame",
+			].includes(e.code))
 	);
 }
 
@@ -257,6 +290,10 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	/** agent 正在提问：直接打字就是回答（插话会结束提问，见 docs/protocol.md） */
+	const asking = useThread(threadId, (s) =>
+		s.pendingUi.some((r) => r.method === "form"),
+	);
 	const stopping = useStopping(threadId);
 	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
 	const continuesSoon = useContinuesSoon(threadId) && !busy;
@@ -278,10 +315,24 @@ export const Composer = memo(function Composer({
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	const insert = useComposerDraft(threadId, (d) => d.insert);
 	const inFlight = useComposerDraft(threadId, (d) => d.inFlight);
-	const setText = (next: string) =>
-		patchComposerDraft(threadId, { text: next });
+	/** 程序改写正文：不经过编辑事件，等待中的那一段从此不再认。 */
+	const rewrite = (patch: Partial<ComposerDraft>) =>
+		patchComposerDraft(threadId, patch, true);
+	const setText = (next: string) => rewrite({ text: next });
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
+	// 连接恢复后，「没有连上」的红字随之去掉
+	useEffect(() => {
+		const clear = () => {
+			if (isConnectionError(getComposerDraft(threadId).error))
+				patchComposerDraft(threadId, { error: null });
+		};
+		// 离开这条线程期间恢复的
+		if (connectionStore.getState().status === "open") clear();
+		return connectionStore.subscribe((now, before) => {
+			if (now.status === "open" && before.status !== "open") clear();
+		});
+	}, [threadId]);
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
 	const artifactSelection = useComposerDraft(
 		threadId,
@@ -296,13 +347,13 @@ export const Composer = memo(function Composer({
 	const [keptFor, setKeptFor] = useState<string | null>(null);
 	/** 上一条消息没有带走的附件（条目 key） */
 	const [left, setLeft] = useState<readonly string[]>([]);
+	/** 因为有附件没加上而停下的那次发送 */
+	const [blocked, setBlocked] = useState<SendMode | null>(null);
 	const escAt = useRef<number | null>(null);
+	const sendKey = useSendKey();
+	const coarse = useCoarsePointer();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
-	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
-	const [expanded, setExpanded] = useState(false);
-	/** 切换放大前记下的选区：输入块换了挂载点，新输入框挂上后还原（同一份草稿与光标）。 */
-	const expandSel = useRef<{ start: number; end: number } | null>(null);
 	/** 正在标注的附件（T28）：`src` 是本机选的原始文件，没有时是它的地址。 */
 	const [annotating, setAnnotating] = useState<{
 		key: string;
@@ -370,6 +421,8 @@ export const Composer = memo(function Composer({
 	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
 	const project = useThreadProject(projectId);
 	const [caret, setCaret] = useState(0);
+	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
+	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
 	const tok = useComposerTokens({
 		get: () => {
 			const d = getComposerDraft(threadId);
@@ -378,6 +431,7 @@ export const Composer = memo(function Composer({
 		set: (next) =>
 			patchComposerDraft(threadId, { text: next.text, tokens: next.tokens }),
 		inputRef: ref,
+		expanded,
 		onCaret: setCaret,
 		threadId,
 		projectId,
@@ -386,6 +440,15 @@ export const Composer = memo(function Composer({
 			for (const k of keys) discardAttachment(k);
 		},
 	});
+	useDraftUndo(threadId, ref, {
+		restore: att.restore,
+		remove: (key) => discardAttachment(key),
+		onCaret: setCaret,
+	});
+	const missing = useMemo(
+		() => missingAttachments(att.items, text, tokens),
+		[att.items, text, tokens],
+	);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
 	const cards = useMemo(
 		() => cardTokens(tokensInText(text, tokens)),
@@ -426,6 +489,7 @@ export const Composer = memo(function Composer({
 	const ghostHintId = useId();
 	// 常用语与习惯（M47）：「显示常用语」「学习」关着时服务端给空列表
 	const qc = useQueryClient();
+	const modelGate = useModelGate();
 	const suggestions = useComposerSuggestions(threadId, !disabled).data;
 	const learning = useComposerSettings().data?.learning ?? true;
 	const phrases = suggestions?.phrases ?? NO_TEXTS;
@@ -484,7 +548,11 @@ export const Composer = memo(function Composer({
 	/** 主人接受了一个候选（Tab / → / 点击）：回报这一次展示。 */
 	const reportAccepted = (accepted: string) => {
 		if (!reportable) return;
-		postComposerFeedback(threadId, accepted, shownRef.current);
+		postComposerFeedback(
+			threadId,
+			accepted.slice(0, REPORT_MAX),
+			shownRef.current,
+		);
 		lastShown.current = "";
 	};
 	// 回合结束：这轮的消息已学进习惯，重拉本线程的候选
@@ -543,7 +611,7 @@ export const Composer = memo(function Composer({
 		if (!editorText || getComposerDraft(threadId).editorText === editorText)
 			return;
 		const prev = getComposerDraft(threadId).text;
-		patchComposerDraft(threadId, {
+		rewrite({
 			editorText,
 			text: editorText.prepend ? `${editorText.text}${prev}` : editorText.text,
 		});
@@ -604,54 +672,10 @@ export const Composer = memo(function Composer({
 		};
 	}, [threadId]);
 
-	// 放大 / 收起后输入框换了一个：聚焦新的并还原切换前的选区
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只由切换触发
-	useLayoutEffect(() => {
-		const sel = expandSel.current;
-		const el = ref.current;
-		if (!sel || !el) return;
-		expandSel.current = null;
-		el.focus({ preventScroll: true });
-		el.setSelectionRange(sel.start, sel.end);
-		setCaret(sel.start);
-	}, [expanded]);
-
-	// 文本或幽灵字变化后按内容高度自适应：单行增长且未缩小时避免先写 height="auto" 触发多余的强制同步布局
-	const prevAutoSizeRef = useRef({ len: 0, ghostLen: 0, hasHint: false, h: 0 });
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		if (expanded) {
-			// 放大编辑层里输入框铺满面板（CSS 定高）；收起后新输入框从头量一次
-			el.style.height = "";
-			prevAutoSizeRef.current = { len: 0, ghostLen: 0, hasHint: false, h: 0 };
-			return;
-		}
-		const prev = prevAutoSizeRef.current;
-		const ghostLen = ghost?.suffix?.length ?? 0;
-		const hasHint = Boolean(argHint);
-		const shrunk =
-			text.length < prev.len ||
-			ghostLen < prev.ghostLen ||
-			(prev.hasHint && !hasHint) ||
-			text === "";
-		if (shrunk || prev.h === 0) el.style.height = "auto";
-		// 幽灵字可能比已输入的文字多占几行：取两者较高者
-		const content = Math.max(
-			el.scrollHeight,
-			ghostRef.current?.scrollHeight ?? 0,
-		);
-		const target = Math.min(content, Math.round(window.innerHeight * 0.4));
-		if (shrunk || target !== prev.h) {
-			el.style.height = `${target}px`;
-		}
-		prevAutoSizeRef.current = {
-			len: text.length,
-			ghostLen,
-			hasHint,
-			h: target,
-		};
-	}, [text, ghost?.suffix, argHint, expanded]);
+	useGrowingInput(ref, text, expanded, {
+		ref: ghostRef,
+		text: ghost?.suffix ?? argHint ?? "",
+	});
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项
 	useEffect(() => {
@@ -702,8 +726,13 @@ export const Composer = memo(function Composer({
 	 * 清空输入区，`sent` 是发出的那份草稿：没有随消息发出的附件留着；`withRefs` 时一并清掉随它发出的引用与选中的元素——
 	 * 等待期间换了一段引用或另选了元素的，新的留着。
 	 */
-	const reset = (sent: typeof draftRef.current, withRefs = true) => {
-		patchComposerDraft(threadId, { text: "", tokens: EMPTY_TOKENS });
+	const reset = (
+		sent: typeof draftRef.current,
+		withRefs = true,
+		rest = { text: "", tokens: EMPTY_TOKENS },
+	) => {
+		patchComposerDraft(threadId, rest);
+		clearDraftHistory(threadId);
 		detachSent(sent);
 		setMenuDismissed(false);
 		if (!withRefs) return;
@@ -726,13 +755,55 @@ export const Composer = memo(function Composer({
 		withRefs: boolean,
 	) => {
 		const now = getComposerDraft(threadId);
-		if (now.text === sent.text && draftRef.current.items === sent.items)
-			reset(sent, withRefs);
+		const same = now.text === sent.text && !now.inFlight?.edited;
+		if (same && draftRef.current.items === sent.items) reset(sent, withRefs);
 		else {
+			clearTextIfUnchanged(sent);
 			detachSent(sent);
 			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
 		}
 	};
+
+	// 组字途中改输入框的值会打断输入法：这些改动等组字结束（或失焦、卸载）再做，次序不变
+	const deferred = useRef<(() => void)[]>([]);
+	const runDeferred = useCallback(() => {
+		for (const f of deferred.current.splice(0)) f();
+	}, []);
+	const stopComposing = ime.onBlur;
+	useEffect(
+		() => () => {
+			stopComposing(); // 之后才到的应答直接做，不再排队
+			runDeferred();
+		},
+		[runDeferred, stopComposing],
+	);
+	useSentEdits(ref, () => getComposerDraft(threadId).inFlight);
+	const afterIme = (f: () => void) => {
+		if (ime.isComposing() || deferred.current.length > 0)
+			deferred.current.push(f);
+		else f();
+	};
+
+	/** 消息已发出：只去掉它那一段，等待期间新写的、新加的附件与引用留着；认不出那一段时全部留下并说明。 */
+	const takeSent = (sent: typeof draftRef.current, marker: InFlightDraft) =>
+		afterIme(() => {
+			const now = getComposerDraft(threadId);
+			const mine = now.inFlight === marker;
+			const { edited } = marker; // 下面自己去掉那一段也是一次改动
+			const text = mine ? withoutSent(marker, now.text) : now.text;
+			const clear = () =>
+				reset(sent, true, { text, tokens: pruneTokens(text, now.tokens) });
+			const el = ref.current;
+			if (text && el && text !== now.text) {
+				const caret = text.length - now.text.length + el.selectionStart;
+				flushSync(clear);
+				el.setSelectionRange(Math.max(0, caret), Math.max(0, caret));
+			} else clear();
+			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
+			if (!mine) return;
+			patchComposerDraft(threadId, { inFlight: null });
+			if (edited) showToast({ text: t("composer.sentStillHere") });
+		});
 
 	/** 在途命令带着的附件可能已交付：移除只摘出草稿、不删除上传。 */
 	const discardAttachment = (key: string) => {
@@ -743,8 +814,15 @@ export const Composer = memo(function Composer({
 
 	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
 	const removeAttachment = (key: string) => {
-		discardAttachment(key);
+		if (error) setError(null);
 		tok.dropAttachmentTokens([key]);
+		discardAttachment(key);
+	};
+
+	/** 打码途中移除原图：不能随撤销回来。 */
+	const removeOriginal = (key: string) => {
+		removeAttachment(key);
+		clearDraftHistory(threadId);
 	};
 
 	/**
@@ -927,15 +1005,8 @@ export const Composer = memo(function Composer({
 					: x,
 			),
 		});
-	};
-
-	/** 打开 / 收起放大编辑层：记下当前选区，换挂载点后还原。 */
-	const toggleExpanded = (next: boolean) => {
-		const el = ref.current;
-		expandSel.current = el
-			? { start: el.selectionStart, end: el.selectionEnd }
-			: { start: text.length, end: text.length };
-		setExpanded(next);
+		// 原图不能随撤销回来
+		clearDraftHistory(threadId);
 	};
 
 	/**
@@ -945,7 +1016,7 @@ export const Composer = memo(function Composer({
 	const restoreDraft = (sent: typeof draftRef.current, order: number) => {
 		setLeft([]);
 		const now = getComposerDraft(threadId);
-		patchComposerDraft(threadId, {
+		rewrite({
 			...putBack(threadId, now, sent, order),
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
@@ -957,18 +1028,42 @@ export const Composer = memo(function Composer({
 			});
 	};
 
-	/** 命令没有带走附件：只清掉命令文本，附件留在输入区。 */
-	const clearTextIfUnchanged = (sent: typeof draftRef.current) => {
-		if (getComposerDraft(threadId).text !== sent.text) return;
-		setText("");
-		setMenuDismissed(false);
-	};
+	/** 命令没有带走附件：只清掉命令文本，附件和后写的留在输入区。 */
+	const clearTextIfUnchanged = (sent: typeof draftRef.current) =>
+		afterIme(() => {
+			clearDraftHistory(threadId);
+			const { text, tokens, inFlight: mine } = getComposerDraft(threadId);
+			const rest = mine?.body === sent.text ? withoutSent(mine, text) : text;
+			if (rest === text) return;
+			patchComposerDraft(threadId, {
+				text: rest,
+				tokens: pruneTokens(rest, tokens),
+			});
+			clearDraftHistory(threadId);
+			setMenuDismissed(false);
+		});
 
-	/** `!` 与 `$`：不带附件，执行前就清掉命令文本。 */
-	const clearCommand = (sent: typeof draftRef.current) => {
+	/** `!` 与 `$`：不带附件，执行前就清掉命令文本；没有执行到的放回来。 */
+	const runCommand = async (
+		sent: typeof draftRef.current,
+		order: number,
+		frame: OmpCommand,
+	) => {
 		clearTextIfUnchanged(sent);
 		if (sent.items.length > 0)
 			setKeptFor(sent.text.trim().split(/\s/)[0] ?? "");
+		setBashRunning(true);
+		try {
+			await realtime.cmd(threadId, frame, 3_600_000);
+		} catch (e) {
+			if (notExecuted(e)) {
+				setKeptFor(null);
+				afterIme(() => restoreDraft(sent, order));
+			}
+			throw e;
+		} finally {
+			setBashRunning(false);
+		}
 	};
 
 	const notifyResult = (frame: OmpCommand, data: unknown) => {
@@ -1117,7 +1212,7 @@ export const Composer = memo(function Composer({
 					ui.seedHome({
 						text: "",
 						projectId: space.projectId,
-						space: { id: space.id, name: space.name },
+						space: { id: space.id, name: space.name, icon: space.icon },
 					});
 				navigate("/");
 				return;
@@ -1165,6 +1260,8 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
+	/** 这次提交刚重新核对过模型清单，不再核对。 */
+	const modelChecked = useRef(false);
 	const submit = async (mode: SendMode): Promise<void> => {
 		if (annotating || recording.current) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
@@ -1199,8 +1296,30 @@ export const Composer = memo(function Composer({
 				? [JSON.stringify(sent.artifactSelection)]
 				: []),
 		].join("\n");
-		if (isInFlightDraft(getComposerDraft(threadId).inFlight, markerText, keys))
+		const prev = getComposerDraft(threadId).inFlight;
+		const same = isInFlightDraft(prev, markerText, keys) && !prev?.edited;
+		if (deferred.current.length > 0) {
+			// 组字中上一条已有结论：先改好输入框，剩下的正好是后写的那段就按这一下发出
+			const rest = prev ? withoutSent(prev, sent.text) : sent.text;
+			const edited = prev?.edited;
+			runDeferred();
+			flushSync(() => undefined);
+			if (!edited && draftRef.current.text === rest && rest.trim())
+				await submitRef.current(mode);
 			return;
+		}
+		if (same && mode !== "abort_and_prompt") return;
+		if (prev && sentStillShown(prev, sent.text)) {
+			const why =
+				mode === "abort_and_prompt"
+					? "prevSendingStop"
+					: connectionStore.getState().status === "open"
+						? "prevSending"
+						: "prevOffline";
+			showToast({ id: "prev-sending", text: t(`composer.${why}`) });
+			return;
+		}
+		ime.onBlur(); // 真要发了，就不再等组字结束
 		forgetPutBack(threadId);
 		const parsed = parseComposerInput(sent.text);
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
@@ -1215,6 +1334,9 @@ export const Composer = memo(function Composer({
 				? { kind: "text" as const, text: sent.text.trim() }
 				: parsed;
 		setError(null);
+		setBlocked(null);
+		// 连接断了：普通消息先留在本页，恢复后按先后发出，之前可以取消（见 `sendQueued`）
+		const offline = isReconnecting();
 		// orb 搬迁（M37）期间消息类命令由服务端暂存、搬完才下发：放进排队条标「搬迁完成后发送」；引导（steer）照常直达 agent
 		const swapping = swapActive(threadOrbNow(threadId)?.swap);
 		// 工作区已保存（M39）：消息由服务端暂存并触发恢复，恢复后下发，排队条标「恢复后发送」；没有在跑的 agent 可引导，
@@ -1247,12 +1369,13 @@ export const Composer = memo(function Composer({
 		) => {
 			// 在 reset 清空附件之前定下时限
 			const timeout = sendTimeout(
-				held === "restore"
+				held === "restore" || restoring
 					? RESTORE_HOLD_TIMEOUT_MS
 					: held
 						? SWAP_HOLD_TIMEOUT_MS
 						: undefined,
 			);
+			let cancel = () => {};
 			const optAttachments = sent.items
 				.filter((i) => isSendable(i) && (i.attachment || i.libraryFile))
 				.map((i) => ({
@@ -1268,18 +1391,28 @@ export const Composer = memo(function Composer({
 				att.contents,
 				optAttachments,
 				held,
+				held === "offline" ? () => cancel() : undefined,
 			);
-			reset(sent);
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
+			takeSent(sent, marker);
 			try {
-				await realtime.cmd(threadId, frame, timeout);
+				await realtime.cmd(
+					threadId,
+					frame,
+					timeout,
+					false,
+					held === "offline"
+						? (c) => {
+								if (c) cancel = c;
+								else releaseOptimisticQueue(threadId, optId);
+							}
+						: undefined,
+				);
 				settleOptimisticQueue(threadId, optId);
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
 			} catch (e) {
 				removeOptimisticQueue(threadId, optId);
-				if (!keptElsewhere(e)) restoreDraft(sent, order);
+				if (!keptElsewhere(e)) afterIme(() => restoreDraft(sent, order));
 				throw e;
 			}
 		};
@@ -1288,6 +1421,51 @@ export const Composer = memo(function Composer({
 		if (att.uploading && parsed.kind !== "bash" && parsed.kind !== "eval") {
 			setError(new Error(t("attachments.waitUpload")));
 			return;
+		}
+		const takesAttachments = () => {
+			if (asText.kind !== "slash") return true;
+			const action = resolveSlashText(threadId, asText.text);
+			return !action || carriesAttachments(action);
+		};
+		if (
+			missing.names.length > 0 &&
+			["empty", "text", "queue", "slash"].includes(asText.kind) &&
+			takesAttachments()
+		) {
+			if (asText.kind !== "empty" || att.hasFiles) setBlocked(mode);
+			return;
+		}
+		// 一个模型都没有：不发送，内容留在输入框（斜杠命令、bash 等不一定用模型，照常交出去）
+		if (
+			!modelChecked.current &&
+			!modelGate.known() &&
+			(asText.kind === "text" ||
+				asText.kind === "queue" ||
+				(asText.kind === "empty" && att.hasFiles))
+		) {
+			recording.current = true;
+			const lacks = await modelGate.stillLacks();
+			recording.current = false;
+			if (lacks) {
+				setError(new Error(t("setup.needModel")));
+				return;
+			}
+			flushSync(() => undefined);
+			// 核对期间改过内容：留给主人自己再按一次，不替他把后写的发出去
+			const now = draftRef.current;
+			if (
+				now.text !== sent.text ||
+				now.items !== sent.items ||
+				now.quote !== sent.quote ||
+				now.artifactSelection !== sent.artifactSelection
+			)
+				return;
+			modelChecked.current = true;
+			try {
+				return await submitRef.current(mode);
+			} finally {
+				modelChecked.current = false;
+			}
 		}
 		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
 		if (
@@ -1300,39 +1478,33 @@ export const Composer = memo(function Composer({
 			setError(new Error(t("attachments.withheldOnly")));
 			return;
 		}
-		const marker: InFlightDraft = { text: markerText, keys };
+		const marker: InFlightDraft = {
+			text: markerText,
+			body: sent.text,
+			keys,
+			end: sent.text.length,
+		};
 		patchComposerDraft(threadId, { inFlight: marker });
 		/** 发出普通消息时认领这一版草稿（跨设备同步）：帧上带 `orynDraft`；结束后在 finally 里恢复同步。 */
-		let claimed = false;
+		let claimed: ComposerClaim | undefined;
 		const withClaim = <F extends OmpCommand>(frame: F): F => {
-			const claim = claimComposerSend(threadId, {
+			claimed = claimComposerSend(threadId, {
 				text: sent.text,
 				tokens: sent.tokens,
 				attachments: syncedAttachments(sent.items),
 				kept: syncedAttachments(sent.items.filter((i) => !isSendable(i))),
 			});
-			claimed = true;
-			return claim ? { ...frame, orynDraft: claim } : frame;
+			return claimed.claim ? { ...frame, orynDraft: claimed.claim } : frame;
 		};
 		try {
 			if (parsed.kind === "empty") {
-				if (!att.hasFiles) {
-					if (
-						mode === "steer" &&
-						!sent.quote &&
-						!sent.artifactSelection &&
-						hasQueuedMessages(threadId)
-					) {
-						await stopRun(threadId, { type: "abort_and_deliver_queue" });
-					}
-					return;
-				}
+				if (!att.hasFiles) return;
 				// 主人改为直接打字：挂起等待作答的视图调用先以「改用文字回复」结束，消息随后送达（C5）
 				dismissViewAwaits(threadId);
 				if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
-				// 有在途的草稿保存才等它落地（认领基于它写入后的版本）；否则发送保持同步
+				// 有在途的草稿保存才等它落地（认领基于它写入后的版本）；否则发送保持同步。断线时不等：它可能一直没有结果
 				const saving = settleComposerSave(threadId);
-				if (saving) await saving;
+				if (saving && !offline) await saving;
 				const outText = outgoing("", sent);
 				const frame = withClaim(
 					promptFrame(
@@ -1343,11 +1515,14 @@ export const Composer = memo(function Composer({
 						att.fileIds,
 					),
 				);
-				const held: HeldReason | undefined = restoring
-					? "restore"
-					: swapping && mode !== "steer"
-						? "swap"
-						: undefined;
+				const held: HeldReason | undefined =
+					offline && sendMode !== "abort_and_prompt"
+						? "offline"
+						: restoring
+							? "restore"
+							: swapping && mode !== "steer"
+								? "swap"
+								: undefined;
 				if (sendMode === "steer" || sendMode === "follow_up" || held) {
 					await sendQueued(
 						sendMode === "steer" ? "steering" : "followUp",
@@ -1357,7 +1532,7 @@ export const Composer = memo(function Composer({
 					);
 					return;
 				}
-				if (await deliver(frame, sendTimeout())) resetIfUnchanged(sent, true);
+				if (await deliver(frame, sendTimeout())) takeSent(sent, marker);
 				return;
 			}
 			if (
@@ -1373,41 +1548,29 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "bash") {
 				const command = expandBare(asText.command);
-				clearCommand(sent);
-				setBashRunning(true);
-				try {
-					await realtime.cmd(
-						threadId,
-						asText.excludeFromContext
-							? { type: "bash", command, excludeFromContext: true }
-							: { type: "bash", command },
-						3_600_000,
-					);
-				} finally {
-					setBashRunning(false);
-				}
+				await runCommand(
+					sent,
+					order,
+					asText.excludeFromContext
+						? { type: "bash", command, excludeFromContext: true }
+						: { type: "bash", command },
+				);
 				return;
 			}
 			if (asText.kind === "eval") {
 				const code = expandBare(asText.code);
-				clearCommand(sent);
-				setBashRunning(true);
-				try {
-					await realtime.cmd(
-						threadId,
-						asText.excludeFromContext
-							? {
-									type: "eval",
-									language: "python",
-									code,
-									excludeFromContext: true,
-								}
-							: { type: "eval", language: "python", code },
-						3_600_000,
-					);
-				} finally {
-					setBashRunning(false);
-				}
+				await runCommand(
+					sent,
+					order,
+					asText.excludeFromContext
+						? {
+								type: "eval",
+								language: "python",
+								code,
+								excluded: true,
+							}
+						: { type: "eval", language: "python", code },
+				);
 				return;
 			}
 			if (asText.kind === "btw") {
@@ -1448,7 +1611,7 @@ export const Composer = memo(function Composer({
 					: sent.text.trim(),
 			);
 			const saving = settleComposerSave(threadId);
-			if (saving) await saving;
+			if (saving && !offline) await saving;
 			const outText = outgoing(body, sent);
 			const frame = withClaim(
 				promptFrame(
@@ -1459,11 +1622,14 @@ export const Composer = memo(function Composer({
 					att.fileIds,
 				),
 			);
-			const held: HeldReason | undefined = restoring
-				? "restore"
-				: swapping && effectiveMode !== "steer"
-					? "swap"
-					: undefined;
+			const held: HeldReason | undefined =
+				offline && effectiveMode !== "abort_and_prompt"
+					? "offline"
+					: restoring
+						? "restore"
+						: swapping && effectiveMode !== "steer"
+							? "swap"
+							: undefined;
 			if (effectiveMode === "steer" || effectiveMode === "follow_up" || held) {
 				await sendQueued(
 					effectiveMode === "steer" ? "steering" : "followUp",
@@ -1484,26 +1650,24 @@ export const Composer = memo(function Composer({
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
 			if (bubble === undefined) {
-				if (await deliver(frame, timeout)) resetIfUnchanged(sent, true);
+				if (await deliver(frame, timeout)) takeSent(sent, marker);
 				return;
 			}
-			reset(sent);
-			// 草稿已离开输入区：在途标记不再拦重复提交（再输入同样的文字是新的一条）
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
+			// 草稿离开输入区后，在途标记不再拦重复提交（再输入同样的文字是新的一条）
+			takeSent(sent, marker);
 			try {
 				if (!(await deliver(frame, timeout))) {
 					removePendingPrompts(threadId, [bubble]);
-					restoreDraft(sent, order);
+					afterIme(() => restoreDraft(sent, order));
 				}
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
-				if (!keptElsewhere(e)) restoreDraft(sent, order);
+				if (!keptElsewhere(e)) afterIme(() => restoreDraft(sent, order));
 				throw e;
 			}
 		} catch (e) {
 			// 输入区里还是它时清空（等待期间的新输入留着）
-			if (keptElsewhere(e)) resetIfUnchanged(sent, true);
+			if (keptElsewhere(e)) takeSent(sent, marker);
 			// 别的设备打过码、本机还没收到：取回记录，附件条上标出是哪张
 			// （无法确认送达的那条可能就是因为打码撤回过）
 			if (
@@ -1513,23 +1677,35 @@ export const Composer = memo(function Composer({
 					e.code === "send_returned")
 			)
 				refreshComposer(threadId);
+			// 主人自己取消、取回的不算出错
 			if (
 				!(
 					e instanceof OmpCommandError &&
-					e.code === "send_returned" &&
-					isReturning(threadId)
+					(e.code === "cancelled" ||
+						(e.code === "send_returned" && isReturning(threadId)))
 				)
 			)
 				setError(e);
 		} finally {
-			if (getComposerDraft(threadId).inFlight === marker)
-				patchComposerDraft(threadId, { inFlight: null });
-			if (claimed) endComposerSend(threadId);
+			afterIme(() => {
+				if (getComposerDraft(threadId).inFlight === marker)
+					patchComposerDraft(threadId, { inFlight: null });
+				claimed?.end();
+			});
 		}
 	};
 
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
+
+	/** 去掉没加上的附件与找不到文件的占位，其余照发。 */
+	const sendWithoutMissing = (mode: SendMode) => {
+		tok.dropAttachmentTokens(missing.keys);
+		for (const key of missing.keys) discardAttachment(key);
+		clearDraftHistory(threadId);
+		flushSync(() => undefined);
+		void submitRef.current(mode);
+	};
 
 	const pick = (entry: MenuEntry) => {
 		setText(entry.insert);
@@ -1695,6 +1871,20 @@ export const Composer = memo(function Composer({
 		}
 	};
 
+	// 已经改动过的立即显示；原样留着的过 300ms 还没应答才显示，平常发送不闪一下
+	const [slowSend, setSlowSend] = useState(false);
+	useEffect(() => {
+		if (!inFlight) return;
+		const timer = setTimeout(() => setSlowSend(true), 300);
+		return () => {
+			clearTimeout(timer);
+			setSlowSend(false);
+		};
+	}, [inFlight]);
+	const waiting =
+		inFlight !== null &&
+		(slowSend || text !== inFlight.body) &&
+		sentStillShown(inFlight, text);
 	// 上传未完成、密钥还在等回答时不能发送（否则附件 / 粘贴会被悄悄漏掉）；出错的文件不随消息发送
 	const canSend =
 		!disabled &&
@@ -1704,7 +1894,7 @@ export const Composer = memo(function Composer({
 		(text.trim() !== "" || att.hasFiles);
 	// 普通线程：输入框在上、工具行在下，文字离边 20px（32px 大圆角下不贴弧线），与首页托盘同一套内边距。
 	// 主线只剩附件与发送：附件、输入框、发送排成一行，输入框随内容长高时两侧按键贴底
-	const inputPad = mainline ? "px-1.5 py-1.5" : "px-5 pt-4 pb-1.5";
+	const inputPad = mainline ? "px-1.5 py-1.5" : INPUT_PAD;
 	const attach = canAttach && (
 		<AttachButton
 			onFiles={(files) => void att.addFiles(files)}
@@ -1721,13 +1911,34 @@ export const Composer = memo(function Composer({
 			onClick={() =>
 				void realtime
 					.cmd(threadId, { type: "abort_bash" })
-					.catch(() => undefined)
+					.catch((e: unknown) =>
+						showToast({
+							tone: "err",
+							text: t("stopRun.failed", { reason: describeError(e, t) }),
+						}),
+					)
 			}
 		>
 			<Spinner size={11} />
 			{t("composer.abortBash")}
 		</button>
 	);
+	// 忙碌时发送钮是「引导」；另两种方式也放在旁边的菜单里，不必记按键
+	// 命令、`->` 排队、继续等有自己的执行方式，不按这里选的发；没写内容时也没有可选的
+	const canPickSend =
+		canSend &&
+		(att.hasFiles || text.trim() !== "") &&
+		["empty", "text"].includes(parseComposerInput(text).kind);
+	const sendAs = [
+		{ mode: "steer", label: t("composer.sendSteer") },
+		{ mode: "follow_up", label: t("composer.sendQueue") },
+		{ mode: "abort_and_prompt", label: t("composer.sendInterrupt") },
+	] as const;
+	const sendCombo = (mode: SendMode) => {
+		const combo = composerShortcuts(sendKey).find((s) => s.action === mode)
+			?.combos[0];
+		return combo && formatCombo(combo);
+	};
 	const sendKeys = (
 		<>
 			{stoppable && !canReturn && (
@@ -1743,23 +1954,48 @@ export const Composer = memo(function Composer({
 				<IconButton
 					icon="stop"
 					label={t("waiting.stop")}
-					disabled={returning}
+					pending={returning}
 					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}
-			<button
-				type="button"
-				aria-label={busy ? t("composer.steer") : t("composer.send")}
+			<SendKey
+				label={busy ? t("composer.steer") : t("composer.send")}
 				disabled={!canSend}
+				waiting={waiting}
 				onClick={() => {
 					void submit(busy ? "steer" : "prompt");
 					if (expanded) toggleExpanded(false);
 				}}
-				// 空态只降不透明度，仍是强调色实心方块（D 稿）
-				className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
-			>
-				<Icon name="send" size={16} weight="bold" />
-			</button>
+			/>
+			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
+			{busy && (
+				<Menu
+					side="top"
+					className="flex shrink-0"
+					items={sendAs.map(({ mode, label }) => ({
+						key: mode,
+						label,
+						hint: coarse ? undefined : sendCombo(mode),
+						onSelect: () => {
+							void submit(mode);
+							if (expanded) toggleExpanded(false);
+							else if (!coarse) ref.current?.focus({ preventScroll: true });
+						},
+					}))}
+					trigger={(p) => (
+						<button
+							type="button"
+							aria-label={t("composer.sendAs")}
+							title={t("composer.sendAs")}
+							disabled={!canPickSend}
+							className="inline-flex h-8 w-6 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-45 pointer-coarse:w-9"
+							{...p}
+						>
+							<Icon name="chevronDown" size={13} />
+						</button>
+					)}
+				/>
+			)}
 		</>
 	);
 	const expandKey = (
@@ -1830,11 +2066,17 @@ export const Composer = memo(function Composer({
 					ghost && text === ""
 						? ""
 						: busy
-							? t("composer.placeholderBusy")
+							? t(
+									asking
+										? "composer.placeholderAsk"
+										: "composer.placeholderBusy",
+								)
 							: t("composer.placeholder")
 				}
-				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
+				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
 				onChange={(e) => {
+					// 红字说的是改之前的内容，改了就不再成立
+					if (error) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(e.target.value, (e.nativeEvent as InputEvent).isComposing);
 					setCaret(e.target.selectionStart);
@@ -1845,8 +2087,14 @@ export const Composer = memo(function Composer({
 				onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
 				onKeyDown={onKeyDown}
 				onCompositionStart={ime.onCompositionStart}
-				onCompositionEnd={ime.onCompositionEnd}
-				onBlur={ime.onBlur}
+				onCompositionEnd={() => {
+					ime.onCompositionEnd();
+					setTimeout(runDeferred);
+				}}
+				onBlur={() => {
+					ime.onBlur();
+					setTimeout(runDeferred);
+				}}
 				onScroll={(e) => {
 					if (ghostRef.current)
 						ghostRef.current.scrollTop = e.currentTarget.scrollTop;
@@ -1913,6 +2161,7 @@ export const Composer = memo(function Composer({
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
 			<WaitingBar threadId={threadId} />
+			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip
@@ -1934,7 +2183,9 @@ export const Composer = memo(function Composer({
 			)}
 			<AttachmentStrip
 				items={att.items}
+				kept
 				onRemove={removeAttachment}
+				onRetry={att.retry}
 				onAnnotate={openAnnotator}
 				review={att.review}
 				extra={
@@ -2004,7 +2255,7 @@ export const Composer = memo(function Composer({
 							: undefined
 					}
 					onCancel={() => {
-						if (annotating.refused) removeAttachment(annotating.key);
+						if (annotating.refused) removeOriginal(annotating.key);
 						closeAnnotator();
 					}}
 					onDone={finishAnnotation}
@@ -2014,7 +2265,7 @@ export const Composer = memo(function Composer({
 							? undefined
 							: {
 									onRemove: () => {
-										removeAttachment(annotating.key);
+										removeOriginal(annotating.key);
 										closeAnnotator();
 									},
 									onKeep: () => {
@@ -2026,40 +2277,28 @@ export const Composer = memo(function Composer({
 					onRedactedChange={onRedactedChange}
 				/>
 			)}
-			{/*
-			 * 工具行：附件 + 分隔、可换行的选项（模式、模型）、停止 + 发送。停止与发送始终在第一行最右；
-			 * ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才在容器里折到下一行。
-			 */}
+			{/* ModeStrip 是 flex-1（基准 0）先让出空间、自己收进「更多」，仍放不下的选项才折到下一行 */}
 			{!mainline && (
-				<div className="flex items-start gap-0.5 px-3 pb-2">
-					{attach && (
-						<div className="flex h-8 shrink-0 items-center">
-							{attach}
-							<span
-								aria-hidden
-								className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
-							/>
-						</div>
-					)}
-					<div
-						className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
-					>
-						{!coordinator && <ModeStrip threadId={threadId} />}
-						{bashStop}
-						{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
-						    主线的模型选择器在页头（同一时间只能有一处承载它） */}
-						<span className="contents max-sm:[&>button]:max-w-32">
-							<ModelChip threadId={threadId} />
-						</span>
-					</div>
-					<div className="flex h-8 shrink-0 items-center">{expandKey}</div>
-					{sendKeys}
-				</div>
+				<ComposerToolRow attach={attach} expand={expandKey} keys={sendKeys}>
+					{!coordinator && <ModeStrip threadId={threadId} />}
+					{bashStop}
+					{/* 手机上模型名多截一点：agent 工作时多出停止钮，仍能一行放下，输入坞不随每轮工作忽高忽低。
+					    主线的模型选择器在页头（同一时间只能有一处承载它） */}
+					<span className="contents max-sm:[&>button]:max-w-32">
+						<ModelChip threadId={threadId} />
+					</span>
+				</ComposerToolRow>
 			)}
-			{(error || att.error) && (
+			{error !== null && error !== undefined && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error ? describeError(error, t) : att.error}
+					{describeError(error, t)}
 				</p>
+			)}
+			{blocked && missing.names.length > 0 && (
+				<MissingAttachments
+					names={missing.names}
+					onSend={() => sendWithoutMissing(blocked)}
+				/>
 			)}
 			{prefixAsText && (
 				<p
@@ -2093,10 +2332,7 @@ export const Composer = memo(function Composer({
 			)}
 			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
 			{(!mainline || predicted.cycle) && (
-				<div
-					data-testid="composer-footer"
-					className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
-				>
+				<ComposerFooter>
 					{!mainline && (
 						<ContextReadout threadId={threadId} drafting={text !== ""} />
 					)}
@@ -2120,7 +2356,7 @@ export const Composer = memo(function Composer({
 						</span>
 					)}
 					{!mainline && <SessionReadout threadId={threadId} />}
-				</div>
+				</ComposerFooter>
 			)}
 		</div>
 	);

@@ -70,17 +70,6 @@ func (q *Queries) ClearComposerPending(ctx context.Context) (int64, error) {
 	return result.RowsAffected()
 }
 
-const countComposerPhrases = `-- name: CountComposerPhrases :one
-SELECT COUNT(*) FROM composer_phrases
-`
-
-func (q *Queries) CountComposerPhrases(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countComposerPhrases)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteComposerHabits = `-- name: DeleteComposerHabits :execrows
 DELETE FROM composer_habits WHERE scope = ?1 AND key IN (/*SLICE:keys*/?)
 `

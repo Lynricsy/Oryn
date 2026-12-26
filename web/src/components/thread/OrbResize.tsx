@@ -150,13 +150,13 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						<ErrorText error={decide.error} />
 					</div>
 				)}
-				<Button disabled={busy} onClick={() => void submit("decline")}>
+				<Button pending={busy} onClick={() => void submit("decline")}>
 					{pick("decline")}
 					{t("orbResize.decline")}
 				</Button>
 				<Button
 					variant="accent"
-					disabled={busy}
+					pending={busy}
 					onClick={() => void submit("approve")}
 				>
 					{pick("approve")}
@@ -331,13 +331,33 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 				<Button
 					size="sm"
 					className="-my-1 shrink-0"
-					disabled={restore.isPending}
+					busy={restore.isPending}
 					onClick={() => void submit()}
 				>
-					{restore.isPending && <Spinner size={12} />}
 					{t("orbResize.restore")}
 				</Button>
 			)}
+		</div>
+	);
+}
+
+/** 终端里还有程序在跑：说明这台 orb 为什么一直不休眠。 */
+export function TerminalAwakeNotice({ orb }: { orb: Orb }): ReactNode {
+	const { t, i18n } = useTranslation();
+	// Box 本来就不因空闲休眠
+	if (orb.state !== "ready" || orb.box || !orb.terminals?.length) return null;
+	return (
+		<div
+			role="status"
+			data-testid="orb-terminal-awake"
+			className="mt-2.5 flex items-start gap-1.5 text-muted text-xs leading-[18px]"
+		>
+			<Icon name="terminal" size={14} aria-hidden className="mt-0.5 shrink-0" />
+			<div className="min-w-0 break-words">
+				{t("orbAwake.terminal", {
+					names: new Intl.ListFormat(i18n.language).format(orb.terminals),
+				})}
+			</div>
 		</div>
 	);
 }

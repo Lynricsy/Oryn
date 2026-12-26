@@ -1008,6 +1008,21 @@ func TestFCLimits(t *testing.T) {
 		require.ErrorContains(t, err, "capacity")
 		assert.False(t, c.f.Alive(orbA))
 	})
+	t.Run("单台就放不下的类型", func(t *testing.T) {
+		c := newFCTest(t, func(cfg *config.Firecracker) { cfg.Limits.MaxMemoryMB = 4096 })
+		_, err := c.exec(fcSpawn(orbA, func(p *apigen.JobSpawnParams) { p.Type = "medium" }))
+		require.ErrorContains(t, err, "max_memory_mb")
+		assert.NotContains(t, err.Error(), "capacity", "控制面不该为它停掉别的环境")
+	})
+	t.Run("不写 max_vms 时只按内存算", func(t *testing.T) {
+		c := newFCTest(t, func(cfg *config.Firecracker) { cfg.Limits = config.FirecrackerLimits{MaxMemoryMB: 10 * 4096} })
+		for i := range 10 {
+			c.must(fcSpawn(fmt.Sprintf("orb-%02djcccccccccccccccccccccccc", i)))
+		}
+		_, err := c.exec(fcSpawn(orbA))
+		require.ErrorContains(t, err, "max_memory_mb")
+		assert.Nil(t, c.d.Info().Limits.MaxVMs)
+	})
 	t.Run("max_memory_mb", func(t *testing.T) {
 		c := newFCTest(t, func(cfg *config.Firecracker) { cfg.Limits.MaxMemoryMB = 12288 })
 		c.must(fcSpawn(orbA))                                                                 // 4096

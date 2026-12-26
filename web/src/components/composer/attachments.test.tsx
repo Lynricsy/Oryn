@@ -23,7 +23,7 @@ import {
 import type * as ImagesLib from "../../lib/images";
 import { ImageBudgetError, type PreparedImage } from "../../lib/images";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
-import { syncedAttachments } from "./attachments-core";
+import { missingAttachments, syncedAttachments } from "./attachments-core";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 
 const { upload, del, uploadLib, delLib, prepare, limit } = vi.hoisted(() => ({
@@ -175,7 +175,11 @@ describe("useAttachments", () => {
 			true,
 		]);
 		render(
-			<AttachmentStrip items={result.current.items} onRemove={() => {}} />,
+			<AttachmentStrip
+				items={result.current.items}
+				onRemove={() => {}}
+				onRetry={() => {}}
+			/>,
 		);
 		expect(
 			screen.getByText(new RegExp(i18n.t("attachments.fileOnly"))),
@@ -251,7 +255,11 @@ describe("useAttachments", () => {
 			});
 			expect(result.current.uploading).toBe(true);
 			const { rerender } = render(
-				<AttachmentStrip items={result.current.items} onRemove={() => {}} />,
+				<AttachmentStrip
+					items={result.current.items}
+					onRemove={() => {}}
+					onRetry={() => {}}
+				/>,
 			);
 			expect(screen.getByText(i18n.t("attachments.preparing"))).toBeTruthy();
 			expect(screen.getByAltText("shot.png")).toHaveAttribute(
@@ -267,7 +275,11 @@ describe("useAttachments", () => {
 			expect(revokeUrl).toHaveBeenCalledWith("blob:preview-1");
 			expect(result.current.uploading).toBe(false);
 			rerender(
-				<AttachmentStrip items={result.current.items} onRemove={() => {}} />,
+				<AttachmentStrip
+					items={result.current.items}
+					onRemove={() => {}}
+					onRetry={() => {}}
+				/>,
 			);
 			expect(screen.queryByText(i18n.t("attachments.preparing"))).toBeNull();
 		} finally {
@@ -306,7 +318,11 @@ describe("addUploaded（系统分享）", () => {
 			}),
 		);
 		const { container } = render(
-			<AttachmentStrip items={result.current.items} onRemove={() => {}} />,
+			<AttachmentStrip
+				items={result.current.items}
+				onRemove={() => {}}
+				onRetry={() => {}}
+			/>,
 		);
 		// 图片附件展示小预览 img，不渲染文件类型图标；PDF 附件继续展示类型图标
 		const thumb = screen.getByRole("img", { name: "photo.jpg" });
@@ -328,14 +344,11 @@ describe("addUploaded（系统分享）", () => {
 		);
 	});
 
-	it("超过每条消息的上限后停止追加并报错", () => {
+	it("一次加很多个：全部收下", () => {
 		const { result } = renderHook(() => useAttachments());
 		const list = Array.from({ length: 22 }, (_, i) => meta(`att_${i}`, `${i}`));
 		act(() => result.current.addUploaded({ attachments: list }));
-		expect(result.current.items).toHaveLength(20);
-		expect(result.current.error).toBe(
-			i18n.t("attachments.tooMany", { max: 20 }),
-		);
+		expect(result.current.items).toHaveLength(22);
 	});
 });
 
@@ -396,6 +409,48 @@ describe("跨设备同步（sync 对齐）", () => {
 			}),
 		);
 		expect(result.current.items).toBe(before);
+	});
+
+	it("只在另一台设备上的内联图片留着、不拦发送；没传完的文件要拦", () => {
+		const { result } = renderHook(() => useAttachments({ library: true }));
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: [
+					{ key: "k1", name: "图.png", size: 1, inline: true, local: true },
+					{ key: "k2", name: "没传完.pdf", size: 1, local: true },
+				],
+			}),
+		);
+		expect(missingAttachments(result.current.items, "", [])).toEqual({
+			keys: ["k2"],
+			names: ["没传完.pdf"],
+		});
+	});
+
+	it("同步来的图片还在准备时，别的设备移除了它：一起摘掉，不会随下一条发出", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(() => new Promise(() => undefined)),
+		);
+		const { result } = renderHook(() => useAttachments({ threadId: "T" }));
+		act(() =>
+			result.current.applyRestore({
+				kind: "sync",
+				items: [
+					{
+						key: "att-b-1",
+						name: "p.png",
+						size: 3,
+						attachment: photo,
+						inline: true,
+					},
+				],
+			}),
+		);
+		expect(result.current.items[0]?.status).toBe("preparing");
+		act(() => result.current.applyRestore({ kind: "sync", items: [] }));
+		expect(result.current.items).toEqual([]);
 	});
 
 	it("回退带回的旧消息附件经草稿同步（重新挂载或另一台设备）后移除：只摘出，不删除上传；别处同步来的上传同样不删", () => {

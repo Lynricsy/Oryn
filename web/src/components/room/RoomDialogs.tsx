@@ -19,7 +19,9 @@ import {
 	usePutRoomMembers,
 	useUpdateRoom,
 } from "../../api/room-queries";
+import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
+import { confirmDiscard, sameDraft } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -30,6 +32,7 @@ import {
 	describeError,
 	TextInput,
 } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useBotNames } from "./members";
 import { autoRoomName } from "./room-model";
 
@@ -41,7 +44,8 @@ export function BotPicker({
 	onChange: (next: string[]) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bots = useBots().data?.bots;
+	const loadedBots = useBots();
+	const bots = loadedBots.data?.bots;
 	const nameOf = useBotNames();
 	const [query, setQuery] = useState("");
 	const rowId = useId();
@@ -76,7 +80,8 @@ export function BotPicker({
 				aria-label={t("rooms.search")}
 				onChange={(e) => setQuery(e.target.value)}
 			/>
-			<ul className="flex max-h-64 flex-col overflow-y-auto rounded-md border border-border p-1">
+			<LoadError query={loadedBots} />
+			<ul className="flex max-h-64 flex-col overflow-y-auto rounded-md border border-border p-1 empty:hidden">
 				{list.map((b) => {
 					const on = selected.includes(b.id);
 					const disabled = full && !on;
@@ -106,8 +111,10 @@ export function BotPicker({
 						</li>
 					);
 				})}
-				{list.length === 0 && (
-					<li className="px-2 py-2 text-faint text-sm">{t("rooms.noMatch")}</li>
+				{bots && list.length === 0 && (
+					<li className="px-2">
+						<EmptyLine>{t("rooms.noMatch")}</EmptyLine>
+					</li>
 				)}
 			</ul>
 			<p
@@ -126,6 +133,8 @@ export function BotPicker({
 		</div>
 	);
 }
+
+const BLANK_ROOM = { selected: [], typed: null, topic: "" };
 
 /** 新建房间：建好后进入房间页（手机上随之收起侧栏）。 */
 export function CreateRoomDialog({
@@ -164,6 +173,16 @@ export function CreateRoomDialog({
 		reset();
 		onClose();
 	};
+	const dirty = !sameDraft({ selected, typed, topic }, BLANK_ROOM);
+	// 弹窗跨页面留着，后退由它自己拦：只关弹窗，不换页。改过就一直拦着：改回原样时不撤标记，
+	// 否则接着再改会和异步的 history.back() 抢先后
+	const [guarded, setGuarded] = useState(false);
+	if (dirty && !guarded) setGuarded(true);
+	const leave = async () => {
+		if (create.isPending) return;
+		if (!dirty || (await confirmDiscard(t))) close();
+	};
+	useBackGuard(guarded, () => void leave());
 	const submit = () => {
 		if (!valid || create.isPending) return;
 		create.mutate(
@@ -185,14 +204,16 @@ export function CreateRoomDialog({
 	return (
 		<Dialog
 			open={open}
-			onClose={close}
+			unsaved={dirty || create.isPending}
+			onClose={() => void leave()}
 			title={t("rooms.createTitle")}
 			footer={
 				<>
-					<Button onClick={close}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || create.isPending}
+						busy={create.isPending}
+						disabled={!valid}
 						onClick={submit}
 					>
 						{t("rooms.create")}
@@ -282,7 +303,8 @@ export function RoomMembersDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || !changed || put.isPending}
+						busy={put.isPending}
+						disabled={!valid || !changed}
 						onClick={() =>
 							put.mutate(picked, {
 								onSuccess: close,
@@ -353,7 +375,8 @@ export function RoomRenameDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || update.isPending}
+						busy={update.isPending}
+						disabled={!valid}
 						onClick={submit}
 					>
 						{t("rooms.save")}

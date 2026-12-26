@@ -2,10 +2,12 @@ package memory
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // 请求与 Hindsight 1.3.2 拼出来的一样；after 为空表示最后一块。
@@ -47,4 +49,28 @@ func TestExtractedMatchesWholeChunk(t *testing.T) {
 	}
 	assert.False(t, in([]byte(`{"messages":[{"role":"user","content":"`+"第一段说到"+`"}]}`), doc), "格式不认识时不放行")
 	assert.False(t, in([]byte(`不是 JSON`), doc))
+}
+
+// 出口靠抽取请求的固定格式认来源，格式变了就一律推迟，记忆会写不进去。下面几条由钉住的那版 Hindsight（1.3.2）的
+// `_build_user_message` 直接生成；换镜像时先用新版重新生成并通过，再改这里的摘要。
+func TestExtractFormatOfPinnedHindsight(t *testing.T) {
+	compose, err := os.ReadFile("../../deploy/hindsight/compose.yaml")
+	require.NoError(t, err)
+	require.Contains(t, string(compose), "hindsight-api:1.3-slim@sha256:751b0d2a75648dce4ea8911c4352c791fcf20728490bdee956c19149a1c2e862",
+		"Hindsight 换了镜像：先用新版的 _build_user_message 重新生成下面的请求")
+	for name, msg := range map[string]string{
+		"无上下文":      "Extract facts from the following chunk.\n\nChunk: 1/1\nEvent Date: Unknown\nContext: none\nMetadata:\n  oryn_write: W\n\nContent:\n预算 123\n\nWrite each fact in the language the Content above is written in.",
+		"有上下文":      "Extract facts from the following chunk.\n\nChunk: 1/1\nEvent Date: Unknown\nContext: omp\nMetadata:\n  session_id: S\n\nContent:\n预算 123\n\nWrite each fact in the language the Content above is written in.",
+		"带前后块":      "Extract facts from the following chunk.\n\nChunk: 2/3\nEvent Date: Unknown\nContext: omp\nMetadata:\n  session_id: S\n\nBEFORE THIS CHUNK (the end of the previous chunk of the same document). CONTEXT ONLY — NOT part of this chunk. Its facts are extracted from its own chunk, so extracting them here stores them twice. Use it only to understand what the Content refers to: a reply to a question or a list, a choice between options, a pronoun or a name.\n<<<\n前文\n>>>\n\nContent:\n预算 123\n\nAFTER THIS CHUNK (the start of the next chunk of the same document). CONTEXT ONLY — NOT part of this chunk. Its facts are extracted from its own chunk, so extracting them here stores them twice. Use it only to understand what the Content refers to: a reply to a question or a list, a choice between options, a pronoun or a name.\n<<<\n后文\n>>>\n\nExtract facts ONLY from what the Content says. Anything that appears only in the CONTEXT ONLY sections is not a fact of this chunk, even when it is about the user. Write each fact from the Content so it makes sense on its own, naming what it refers to (the option chosen, the item approved, the person meant) instead of 'option 1', 'the cheaper one' or 'her'.\n\nWrite each fact in the language the Content above is written in.",
+		"带叙述人与输出语言": "任务说明\n\nExtract facts from the following chunk.\n\nChunk: 1/1\nEvent Date: Unknown\nContext: omp\nMetadata:\n  session_id: S\nNarrator: oryn (the AI agent whose memory this is). By default, first-person statements like \"I did X\" are oryn's own actions → classify as \"assistant\". BUT the Context above takes precedence: if it identifies a different first-person speaker (e.g. a user or customer in a transcript), attribute those statements to that speaker and classify them as \"world\", not \"assistant\".\n\nContent:\n预算 123\n\nExtract only what the extraction instructions above ask for. Anything they leave out must not become a fact.",
+	} {
+		about, key, val := "omp", "session_id", "S"
+		if name == "无上下文" {
+			about, key, val = "", writeMark, "W"
+		}
+		assert.True(t, marked(msg, about, key, val), name)
+		parts := extracted(msg)
+		require.NotEmpty(t, parts, name)
+		assert.Equal(t, letters("预算 123"), parts[len(parts)-1], name)
+	}
 }

@@ -1,5 +1,5 @@
 /**
- * 设置 → 分享与 Artifacts 的「公开的线程」「公开的文件」两组（M5 计划 5.3、M14 8.4）。
+ * 设置 → 分享与公开 的「公开的线程」「公开的文件」两组（M5 计划 5.3、M14 8.4）。
  * - 线程行：标题点进线程 · 模式、公开时间、确认过的疑似密钥 · 复制链接（悬停出现）· ⋯（撤销分享，先确认）。
  * - 文件行：名称打开公开链接 · 大小、所属线程、公开时间 · 复制链接（悬停出现）· ⋯（图片可预览；撤回，先确认）。
  * 两类都为空时只显示一组空态。Artifacts 的发布与页面能力授权在同页的后两组（`ArtifactPublishing`、`ArtifactsSection`）。
@@ -14,6 +14,7 @@ import {
 	useRevokeShare,
 	useShareOverview,
 } from "../../api/share-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ShareProtection } from "../../components/share/ShareProtection";
 import { ShareModeBadge } from "../../components/share/share-url";
 import { CopyButton } from "../../components/ui/CopyButton";
@@ -23,8 +24,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -220,30 +221,30 @@ export default function SharesSettings(): ReactNode {
 	const q = useShareOverview();
 	const shares = q.data?.shares ?? [];
 	const files = q.data?.files ?? [];
-	if (q.isPending || q.error)
+	if (!q.data)
 		return (
-			<Group title={t("share.settings.threads")}>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error} />
+			<Group id="shared-threads" title={t("share.settings.threads")}>
+				{q.isPending && <Skeleton count={2} />}
+				<LoadError query={q} />
 			</Group>
 		);
 	if (shares.length === 0 && files.length === 0)
 		return (
-			<Group title={t("share.settings.public")}>
-				<p className="px-1.5 text-faint text-sm">
+			<Group id="shared-threads" title={t("share.settings.public")}>
+				<LoadError query={q} />
+				<EmptyPanel>
 					{t("share.settings.empty")}
 					{" · "}
 					{t("share.settings.emptyHint")}
-				</p>
+				</EmptyPanel>
 			</Group>
 		);
 	return (
 		<>
-			<Group title={t("share.settings.threads")}>
+			<Group id="shared-threads" title={t("share.settings.threads")}>
+				<LoadError query={q} />
 				{shares.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noThreads")}
-					</p>
+					<EmptyPanel>{t("share.settings.noThreads")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{shares.map((s) => (
@@ -252,11 +253,9 @@ export default function SharesSettings(): ReactNode {
 					</GroupList>
 				)}
 			</Group>
-			<Group title={t("share.settings.files")}>
+			<Group id="shared-files" title={t("share.settings.files")}>
 				{files.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noFiles")}
-					</p>
+					<EmptyPanel>{t("share.settings.noFiles")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{files.map((f) => (

@@ -56,7 +56,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
 	delete: "trash",
 	pin: "pin",
 	unpin: "pin",
-	memory: "memory",
+	memory: "brain",
 	rename: "edit",
 	"add-dir": "folderPlus",
 	"remove-dir": "folderMinus",

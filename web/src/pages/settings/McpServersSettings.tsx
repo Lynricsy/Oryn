@@ -23,17 +23,15 @@ import { useResearchSettings } from "../../api/research-queries";
 import { botLabel } from "../../components/assistant/bot-name";
 import { McpAccessDialog } from "../../components/assistant/McpAccessDialog";
 import { McpResearchToolsDialog } from "../../components/assistant/McpResearchToolsDialog";
-import { GroupNote } from "../../components/settings/agent-config-ui";
 import {
-	Button,
-	ErrorText,
-	Spinner,
-	Toggle,
-} from "../../components/ui/primitives";
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
+import { Button, ErrorText, Toggle } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
@@ -63,8 +61,8 @@ function ServerRow({
 	/** Bots 侧总开关 */
 	enabled: boolean;
 	disabled: boolean;
-	/** 已勾选的研究可用工具数 */
-	researchTools: number;
+	/** 已勾选的研究可用工具数；还没读到时缺省 */
+	researchTools: number | undefined;
 	onToggle: (on: boolean) => void;
 	onResearchTools: () => void;
 	onAccess: () => void;
@@ -161,7 +159,7 @@ function ServerRow({
 						{enabled && (
 							<Button size="sm" variant="ghost" onClick={onResearchTools}>
 								{t("settings.research.mcpTools.button", {
-									n: researchTools,
+									n: researchTools ?? "—",
 								})}
 							</Button>
 						)}
@@ -214,24 +212,16 @@ function GlobalServersGroup(): ReactNode {
 			return { disabledMcpServers: on ? rest : [...rest, name] };
 		});
 	return (
-		<Group title={t("mcpServers.globalTitle")}>
-			{servers.data && settings.data && (
-				<ErrorText error={servers.error ?? settings.error} />
-			)}
-			{servers.isLoadingError || settings.isLoadingError ? (
-				<GroupPanel>
-					<ErrorText error={servers.error ?? settings.error} />
-				</GroupPanel>
-			) : servers.isPending || settings.isPending ? (
-				<GroupPanel>
-					<Spinner />
-				</GroupPanel>
+		<Group id="mcp-servers" title={t("mcpServers.globalTitle")}>
+			<LoadError query={servers} />
+			<LoadError query={settings} />
+			<LoadError query={research} />
+			{servers.isLoadingError ||
+			settings.isLoadingError ? null : servers.isPending ||
+				settings.isPending ? (
+				<Skeleton />
 			) : servers.data.servers.length === 0 ? (
-				<GroupPanel>
-					<p className="text-[13px] text-muted">
-						{t("assistantSettings.mcpEmpty")}
-					</p>
-				</GroupPanel>
+				<EmptyPanel>{t("assistantSettings.mcpEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{servers.data.servers.map((s) => (
@@ -241,7 +231,8 @@ function GlobalServersGroup(): ReactNode {
 							enabled={!disabledNames.includes(s.name)}
 							disabled={patch.isPending}
 							researchTools={
-								research.data?.settings.mcpTools[s.name]?.length ?? 0
+								research.data &&
+								(research.data.settings.mcpTools[s.name]?.length ?? 0)
 							}
 							bots={bots.data?.bots ?? []}
 							onToggle={(on) => setServer(s.name, on)}

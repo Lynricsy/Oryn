@@ -45,12 +45,13 @@ func (c *conn) isClosed() bool {
 }
 
 // CP18：index 发出前暂存的广播与补发期间暂存的线程事件同样计入单连接预算，积压超限后再来消息即断开。
-// 单条超过预算的消息本身不算慢（Issue #6），第二条到达时积压已超限才断开。
+// 最大的一条不算在内（Issue #6）：第三条到达时其余积压已超限才断开。
 func TestBufferedMessagesCountTowardBudget(t *testing.T) {
 	h := &Hub{MaxPending: 100, conns: map[*conn]struct{}{}, subs: map[string]map[*conn]*sub{}}
 	idx := serverConn(t, h)
 	h.conns[idx] = struct{}{}
 	big := map[string]string{"type": "orb", "pad": strings.Repeat("x", 110)}
+	h.toAll(big)
 	h.toAll(big)
 	assert.False(t, idx.isClosed())
 	h.toAll(big)
@@ -60,6 +61,7 @@ func TestBufferedMessagesCountTowardBudget(t *testing.T) {
 	c := serverConn(t, h2)
 	s := &sub{buffering: true}
 	h2.subs["T-1"] = map[*conn]*sub{c: s}
+	h2.toThread("T-1", big)
 	h2.toThread("T-1", big)
 	assert.False(t, c.isClosed())
 	h2.toThread("T-1", big)
@@ -93,9 +95,13 @@ func TestOversizedMessageNotSlowConsumer(t *testing.T) {
 	c.mu.Unlock()
 
 	c.send(huge)
-	assert.False(t, c.isClosed(), "单条超大消息不算慢消费者")
+	for range 6 {
+		c.send(map[string]string{"type": "pong"})
+	}
+	assert.False(t, c.isClosed(), "大消息还在送，后面跟来的小消息不断开")
+	c.send(map[string]string{"pad": strings.Repeat("x", 90)})
 	c.send(map[string]string{"type": "pong"})
-	assert.True(t, c.isClosed(), "积压已超限时再来消息即断开")
+	assert.True(t, c.isClosed(), "除它以外的积压已超限时再来消息即断开")
 }
 
 func TestWaitReplayFollowsWrites(t *testing.T) {

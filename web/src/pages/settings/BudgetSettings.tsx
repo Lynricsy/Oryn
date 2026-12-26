@@ -1,5 +1,5 @@
 /**
- * 设置 → 通知与预算 → 预算（M10 计划 5.3 + 修订 R4.3）：预算只在这里改，统计页的预算卡只看、并链到这里。
+ * 设置 → 花费提醒（M10 计划 5.3 + 修订 R4.3）：预算只在这里改，统计页的预算卡只看、并链到这里。
  * 一行一件事：告警开关（立即保存）、日上限 / 月上限（本期已用与级别）、预警线、时区；「编辑」对话框改后四项。
  * 每次保存都整体 PUT `/stats/budget`（`useSetBudget`，成功后写回查询缓存）。告警走通知中心、推送与勾选了
  * 「预算告警」事件的渠道。
@@ -18,16 +18,17 @@ import {
 	Button,
 	Dialog,
 	ErrorText,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
 	GroupList,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
 
@@ -76,7 +77,7 @@ function Value({ children }: { children: ReactNode }): ReactNode {
 	return <span className="text-fg text-sm tabular-nums">{children}</span>;
 }
 
-export function BudgetGroup(): ReactNode {
+export default function BudgetSettings(): ReactNode {
 	const { t } = useTranslation();
 	const budget = useBudget();
 	const save = useSetBudget();
@@ -90,7 +91,7 @@ export function BudgetGroup(): ReactNode {
 				<>
 					<Link
 						to="/stats/usage"
-						className="text-[12.5px] text-accent-ink underline-offset-2 hover:underline"
+						className="text-xs/normal text-accent-ink underline-offset-2 hover:underline"
 					>
 						{t("notifySettings.budget.viewUsage")}
 					</Link>
@@ -100,8 +101,8 @@ export function BudgetGroup(): ReactNode {
 				</>
 			}
 		>
-			{budget.isPending && <Spinner />}
-			<ErrorText error={budget.error} />
+			{budget.isPending && <Skeleton count={5} />}
+			<LoadError query={budget} />
 			{s && (
 				<GroupList>
 					<GroupRow
@@ -128,7 +129,16 @@ export function BudgetGroup(): ReactNode {
 								key={kind}
 								icon="coin"
 								title={t(`notifySettings.budget.limit.${kind}`)}
-								meta={<PeriodMeta period={s[kind]} kind={kind} />}
+								meta={
+									<>
+										<PeriodMeta period={s[kind]} kind={kind} />
+										{limit && !s.budget.enabled ? (
+											<span className="text-warn">
+												{t("notifySettings.budget.off")}
+											</span>
+										) : null}
+									</>
+								}
 								trailing={
 									<Value>
 										{limit ? formatCost(limit) : t("stats.budget.noLimit")}
@@ -158,7 +168,17 @@ export function BudgetGroup(): ReactNode {
 	);
 }
 
-/** 编辑上限、预警线与时区；告警开关留在行尾，这里原样带上。 */
+/** 浏览器认得的 IANA 时区名。 */
+function isTimeZone(name: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en", { timeZone: name });
+		return name !== "";
+	} catch {
+		return false;
+	}
+}
+
+/** 编辑提醒线、预警线与时区；提醒开关留在行尾，第一次填金额时顺带打开。 */
 function BudgetDialog({
 	budget: b,
 	onClose,
@@ -185,30 +205,34 @@ function BudgetDialog({
 		warnPct: b?.warnPct,
 		timezone: b?.timezone,
 	});
+	const draft = { daily, monthly, warn, tz };
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
 	const w = Number(warn);
-	const valid =
-		d !== null &&
-		m !== null &&
-		warn.trim() !== "" &&
-		Number.isInteger(w) &&
-		w >= 0 &&
-		w <= 99 &&
-		tz.trim() !== "";
+	const warnOk = warn.trim() !== "" && Number.isInteger(w) && w >= 0 && w <= 99;
+	const tzOk = isTimeZone(tz.trim());
+	const valid = d !== null && m !== null && warnOk && tzOk;
 	const submit = () => {
 		if (!valid || save.isPending) return;
 		save.mutate(
-			changedOnly(
-				{
-					dailyUsd: d || null,
-					monthlyUsd: m || null,
-					warnPct: w,
-					timezone: tz.trim(),
-				},
-				opened,
-			),
+			{
+				...changedOnly(
+					{
+						dailyUsd: d || null,
+						monthlyUsd: m || null,
+						warnPct: w,
+						timezone: tz.trim(),
+					},
+					opened,
+				),
+				// 第一次填金额就是要提醒；之后关掉过的不再替主人打开
+				...((d || m) && !opened.dailyUsd && !opened.monthlyUsd
+					? { enabled: true }
+					: {}),
+			},
 			{ onSuccess: onClose },
 		);
 	};
@@ -216,17 +240,19 @@ function BudgetDialog({
 		<Dialog
 			open
 			title={t("notifySettings.budget.dialogTitle")}
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
 						type="submit"
 						form="budget-form"
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
 						{t("common.save")}
 					</Button>
@@ -245,6 +271,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.limit.dayUsd")}
 						optional={t("notifySettings.budget.optional")}
+						error={d === null && t("notifySettings.budget.invalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -259,6 +286,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.limit.monthUsd")}
 						optional={t("notifySettings.budget.optional")}
+						error={m === null && t("notifySettings.budget.invalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -273,6 +301,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.warnPctField")}
 						aside={t("notifySettings.budget.warnZero")}
+						error={!warnOk && t("notifySettings.budget.warnInvalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -286,6 +315,7 @@ function BudgetDialog({
 					<FormField
 						label={t("notifySettings.budget.timezone")}
 						aside={t("notifySettings.budget.timezoneField")}
+						error={!tzOk && t("notifySettings.budget.timezoneInvalid")}
 					>
 						{(p) => (
 							<TextInput
@@ -296,11 +326,6 @@ function BudgetDialog({
 						)}
 					</FormField>
 				</div>
-				{(d === null || m === null) && (
-					<p className="text-err text-xs">
-						{t("notifySettings.budget.invalid")}
-					</p>
-				)}
 				<ErrorText error={save.error} />
 			</form>
 		</Dialog>

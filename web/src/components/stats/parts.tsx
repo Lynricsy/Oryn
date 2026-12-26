@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { useBreakpoint } from "../../lib/viewport";
 import { Card, Meter } from "../ui/data";
 import { ModelLogo } from "../ui/ModelLogo";
-import { IconButton, Spinner } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	type ReadQuery,
+	Skeleton,
+} from "../ui/QueryState";
 
 export interface Kpi {
 	/** `data-testid="kpi-<name>"` */
@@ -47,6 +53,15 @@ export function KpiGrid({ items }: { items: Kpi[] }): ReactNode {
 	);
 }
 
+/** 指标行的占位：与 `count` 格的 `KpiGrid` 等高。 */
+export function KpiSkeleton({ count }: { count: number }): ReactNode {
+	const bp = useBreakpoint();
+	const rows = Math.ceil(
+		count / (bp === "compact" ? 2 : bp === "medium" ? 3 : 4),
+	);
+	return <Skeleton variant="block" height={rows * 84 - 8} />;
+}
+
 export interface BreakdownRow {
 	key: string;
 	name: string;
@@ -64,6 +79,29 @@ export interface BreakdownRow {
 	onSelect?: () => void;
 }
 
+/** 长表先显示这么多行，两列并排时不把另一列撑出大片空白。 */
+export const TOP = 10;
+
+export function ShowAll({
+	count,
+	onClick,
+}: {
+	count: number;
+	onClick: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<Button
+			size="sm"
+			variant="ghost"
+			className="mt-1 self-start"
+			onClick={onClick}
+		>
+			{t("stats.table.showAll", { n: count })}
+		</Button>
+	);
+}
+
 /** 其余列只在表格自身够宽（≥ 38rem，容器查询）时铺开；更窄（手机、宽屏两列并排）时收进行尾展开的详情。 */
 const WIDE = "hidden @[38rem]:block";
 const NARROW = "@[38rem]:hidden";
@@ -77,18 +115,20 @@ export function BreakdownTable({
 	columns,
 	primaryLabel,
 	rows,
-	loading,
+	query,
 	testId,
 }: {
 	title: string;
 	columns: string[];
 	primaryLabel: string;
 	rows: BreakdownRow[];
-	loading?: boolean;
+	/** `rows` 的来源：读到了才说「没有数据」 */
+	query: ReadQuery<unknown>;
 	testId?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState<string | null>(null);
+	const [all, setAll] = useState(false);
 	return (
 		<Card title={title} className="min-w-0">
 			<div
@@ -105,15 +145,15 @@ export function BreakdownTable({
 					<span className="w-28 shrink-0 text-right">{primaryLabel}</span>
 					{columns.length > 0 && <span className={`w-6 shrink-0 ${NARROW}`} />}
 				</div>
-				{loading && rows.length === 0 && (
-					<div className="flex justify-center py-4 text-muted">
-						<Spinner />
-					</div>
-				)}
-				{!loading && rows.length === 0 && (
-					<p className="px-2 py-3 text-faint text-xs">{t("stats.empty")}</p>
-				)}
-				{rows.map((r) => {
+				<LoadError query={query} />
+				{query.data === undefined
+					? !query.error && <Skeleton variant="rows" count={3} />
+					: rows.length === 0 && (
+							<div className="px-2">
+								<EmptyLine>{t("stats.empty")}</EmptyLine>
+							</div>
+						)}
+				{(all ? rows : rows.slice(0, TOP)).map((r) => {
 					const body = (
 						<>
 							{r.model ? (
@@ -172,7 +212,6 @@ export function BreakdownTable({
 										<IconButton
 											icon={open === r.key ? "chevronDown" : "chevronRight"}
 											box="xs"
-											size={13}
 											label={t("stats.table.details")}
 											aria-expanded={open === r.key}
 											onClick={() =>
@@ -199,6 +238,9 @@ export function BreakdownTable({
 						</div>
 					);
 				})}
+				{!all && rows.length > TOP && (
+					<ShowAll count={rows.length} onClick={() => setAll(true)} />
+				)}
 			</div>
 		</Card>
 	);

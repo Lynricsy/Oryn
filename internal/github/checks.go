@@ -318,9 +318,11 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	rounds := db.SetThreadPullCIRoundsParams{ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number}
 	if tgt.CiRounds == maxCIRounds {
 		if s.n != nil {
-			body := fmt.Sprintf("%s#%d is still failing after %d automatic rounds; automatic CI delivery stopped for this pull request.",
-				pull.RepoFullName, pull.Number, maxCIRounds)
-			if err := s.n.PostThread(ctx, tgt.ThreadID, "error", "CI still failing: "+body); err != nil {
+			body := s.st.OwnerText(ctx,
+				fmt.Sprintf("CI 仍然失败：%s#%d 自动处理了 %d 轮还没通过，不再自动送来这个 PR 的 CI 结果。", pull.RepoFullName, pull.Number, maxCIRounds),
+				fmt.Sprintf("CI still failing: %s#%d is still failing after %d automatic rounds; automatic CI delivery stopped for this pull request.",
+					pull.RepoFullName, pull.Number, maxCIRounds))
+			if err := s.n.PostThread(ctx, tgt.ThreadID, "error", body); err != nil {
 				slog.Warn("github: 发送 CI 停止回流通知失败", "thread", tgt.ThreadID, "err", err)
 			}
 		}

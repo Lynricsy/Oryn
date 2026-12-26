@@ -78,7 +78,7 @@ oryn boxes undeploy <box> --app <app>                 # 数据目录保留
 - `app_repo_mismatch`：app 绑定在别的仓库 / 目录，确认要改绑再加 `--move`。
 - `deploy_in_progress` 一直不消失：`oryn boxes cancel-deploy <box> --app <app>`。
 - `box_stopped`：box 被主人或运行时段停了，请主人在 Boxes 页启动，不要自己反复重试。
-- `release_too_large`：release 超过 512 MiB，改用 `source: false` 加 `artifacts` 只带构建产物。
+- `no_space`：box 的磁盘放不下（开始前会按估算留出 1 GiB）。改用 `source: false` 加 `artifacts` 只带构建产物，或请主人清理这台 box。
 
 ## 不能做的
 

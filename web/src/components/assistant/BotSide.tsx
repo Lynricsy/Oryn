@@ -36,13 +36,14 @@ import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
-import { WindowControls } from "../layout/WindowControls";
+import { useChromeSides, WindowControls } from "../layout/WindowControls";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { revealInProcess } from "../transcript/process-view";
 import type { RevealTarget } from "../transcript/reveal";
 import { StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { ErrorText, IconButton, Menu, type MenuItem } from "../ui/primitives";
+import { IconButton, Menu, type MenuItem } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useOpenWorkItem } from "../workitems/item-link";
 import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { WorkItemsSection } from "../workitems/WorkItemsSection";
@@ -125,14 +126,17 @@ function SideHeader({
 	running,
 	column,
 	menu,
+	onClose,
 }: {
 	botId: string;
 	waiting: number;
 	running: number;
 	column: boolean;
 	menu: MenuItem[];
+	onClose?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const chromeRight = useChromeSides().right !== null;
 	return (
 		<div
 			data-window-drag={column ? "" : undefined}
@@ -175,6 +179,15 @@ function SideHeader({
 					<IconButton icon="more" label={t("botSide.more")} {...p} />
 				)}
 			/>
+			{/* 有右侧自绘窗口按钮时不放关闭（同线程页右栏），从页头的「现场」钮收起 */}
+			{onClose && !chromeRight && (
+				<IconButton
+					icon="close"
+					size={14}
+					label={t("common.close")}
+					onClick={onClose}
+				/>
+			)}
 			{column && <WindowControls side="right" className="-mr-1" />}
 		</div>
 	);
@@ -193,6 +206,7 @@ export function BotSide({
 	threadId,
 	column = false,
 	onShowChat,
+	onClose,
 }: {
 	botId: string;
 	/** 这个 Bot 的主线（「新建提醒」的目标、时间线的来源） */
@@ -200,6 +214,8 @@ export function BotSide({
 	column?: boolean;
 	/** 时间线跳到主线之前先把聊天露出来（窄屏「现场」标签切回「聊天」） */
 	onShowChat?: () => void;
+	/** 收起这一列；双段视口常驻，不给 */
+	onClose?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
@@ -316,17 +332,21 @@ export function BotSide({
 		attention.data !== undefined &&
 		openItems.data !== undefined &&
 		closedItems.data !== undefined &&
+		reminders.data !== undefined &&
+		recap.data !== undefined &&
 		needs === 0 &&
 		scheduled.length === 0 &&
-		!recap.data?.enabled &&
+		!recap.data.enabled &&
 		paused === 0 &&
 		items === 0 &&
 		timeline.entries.length === 0;
 	const body = (
 		<div className="flex flex-col gap-6">
-			{attention.isError && (
-				<div className="px-2">
-					<ErrorText error={attention.error} />
+			{(attention.error || reminders.error || recap.error) && (
+				<div className="flex flex-col gap-2 px-2">
+					<LoadError query={attention} />
+					<LoadError query={reminders} />
+					<LoadError query={recap} />
 				</div>
 			)}
 			<BotSideNeeds
@@ -371,12 +391,9 @@ export function BotSide({
 				onJump={jump}
 			/>
 			{empty && (
-				<p
-					data-testid="bot-side-empty"
-					className="m-0 px-2 py-6 text-center text-faint text-xs"
-				>
-					{t("botSide.empty")}
-				</p>
+				<div className="px-2">
+					<EmptyLine testId="bot-side-empty">{t("botSide.empty")}</EmptyLine>
+				</div>
 			)}
 		</div>
 	);
@@ -387,6 +404,7 @@ export function BotSide({
 			running={running}
 			column={column}
 			menu={menu}
+			onClose={onClose}
 		/>
 	);
 	return (

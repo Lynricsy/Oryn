@@ -1,5 +1,5 @@
 /**
- * 设置 → 全局助手（M19 步骤 1.6，M26 步骤 1.6 / 4.2）：联网开关保存、指向「设置 → MCP 服务器」的入口；
+ * 设置 → Bot → 通用设置（M19 步骤 1.6，M26 步骤 1.6 / 4.2）：联网开关保存、指向「设置 → MCP 服务器」的入口；
  * 后台研究卡片的总开关、今天已花、每日上限与研究偏好各自只提交改过的字段；
  * 主动消息卡片（M55）的三个每日上限、用量、主动偏好与历史版本恢复。MCP 服务器本身见 `McpServersSettings.test.tsx`。
  * 走 mock 后端。
@@ -16,6 +16,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockServer } from "../../mock/server";
 import AssistantSettings from "./AssistantSettings";
+import { ResearchCard } from "./ResearchCard";
 
 let server: MockServer;
 let patches: unknown[];
@@ -56,12 +57,12 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function mount() {
+function mount(page = <AssistantSettings />) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={["/settings/assistant"]}>
-				<AssistantSettings />
+				{page}
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -73,7 +74,7 @@ async function choose(combo: HTMLElement, option: string | RegExp) {
 	fireEvent.click(await screen.findByRole("option", { name: option }));
 }
 
-describe("设置 → 全局助手", () => {
+describe("设置 → Bot → 通用设置", () => {
 	it("联网开关只提交这一项", async () => {
 		mount();
 		const web = await screen.findByRole("switch", { name: "允许助手联网" });
@@ -102,7 +103,7 @@ describe("设置 → 全局助手", () => {
 		mount();
 		const group = await screen.findByRole("region", { name: "助手的电脑" });
 		const providerSel = within(group).getByRole("combobox", {
-			name: "Provider",
+			name: "节点",
 		});
 		await waitFor(() => expect(providerSel).toBeEnabled());
 		await choose(providerSel, "local");
@@ -134,29 +135,18 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() => expect(sw).not.toBeChecked());
 	});
 
-	it("页内按顺序是指向 Bots 的入口、模型、提示词、主线时间线、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
+	it("只属于主 Bot 的后台研究不在这页，留一行链到它的新位置", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
-		const titles = screen
-			.getAllByRole("heading", { level: 3 })
-			.map((h) => h.textContent);
-		expect(titles.slice(0, 7)).toEqual([
-			"身份、技能与备忘",
-			"模型与思考档位",
-			"自定义提示词",
-			"主线时间线",
-			"联网与 MCP",
-			"后台研究",
-			"助手的电脑",
-		]);
-		expect(
-			await screen.findByTestId("owner-memory-section"),
-		).toBeInTheDocument();
+		expect(screen.queryByTestId("research-card")).toBeNull();
+		expect(screen.getByRole("link", { name: "去主 Bot 设置" })).toHaveAttribute(
+			"href",
+			"/settings/bots/bot_primary#research",
+		);
 	});
 
 	it("主动消息（M55）：页面上默认不显示，从后台研究的「⋯」菜单打开；默认上限与用量；改上限只提交这一项，越界不发；偏好保存后可从历史恢复上一版", async () => {
-		mount();
-		await screen.findByRole("switch", { name: "允许助手联网" });
+		mount(<ResearchCard />);
 		expect(screen.queryByTestId("proactive-card")).toBeNull();
 		fireEvent.click(
 			await screen.findByRole("button", { name: "后台研究的更多操作" }),
@@ -259,7 +249,7 @@ describe("设置 → 全局助手", () => {
 	});
 
 	it("后台研究（M26）：总开关只提交这一项，带今天已花；上限与偏好各自保存", async () => {
-		mount();
+		mount(<ResearchCard />);
 		const master = await screen.findByRole("switch", {
 			name: "开启后台研究",
 		});
@@ -303,7 +293,7 @@ describe("设置 → 全局助手", () => {
 	});
 
 	it("后台研究：在模型选择器里选思考级别，连同模型保存；改已选中模型的级别就地保存；恢复默认一起清掉", async () => {
-		mount();
+		mount(<ResearchCard />);
 		const change = await screen.findByRole("button", { name: "更换" });
 		await waitFor(() => expect(change).toBeEnabled());
 		fireEvent.click(change);

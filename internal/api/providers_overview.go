@@ -10,6 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/stats"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -122,7 +123,7 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 		if tr.OrbID == nil {
 			continue
 		}
-		threadsByOrb[*tr.OrbID] = append(threadsByOrb[*tr.OrbID], threadRef{id: tr.ID, title: tr.Title})
+		threadsByOrb[*tr.OrbID] = append(threadsByOrb[*tr.OrbID], threadRef{id: tr.ID, title: store.DisplayTitle(tr.Title)})
 	}
 	projectNameByID := make(map[string]string, len(projectRows))
 	for _, pr := range projectRows {
@@ -272,6 +273,9 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 				StateChangedAt: o.StateChangedAt,
 				CreatedAt:      o.CreatedAt,
 				Kept:           kept[o.ID],
+			}
+			if s.Orbs != nil && s.Orbs.Service != nil {
+				summary.Terminals = s.Orbs.Service.Terminals(o.ID)
 			}
 			if o.ProjectID != nil {
 				if name, ok := projectNameByID[*o.ProjectID]; ok {

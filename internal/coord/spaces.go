@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -23,7 +24,7 @@ const (
 // SpaceToAPI 把 spaces 行转成 API 形态。
 func SpaceToAPI(r db.Space) apigen.Space {
 	return apigen.Space{
-		ID: r.ID, Name: r.Name, Goal: r.Goal, ProjectID: r.ProjectID, ThreadID: r.ThreadID,
+		ID: r.ID, Name: r.Name, Goal: r.Goal, Icon: r.Icon, ProjectID: r.ProjectID, NotifyLevel: apigen.SpaceNotifyLevel(r.NotifyLevel), ThreadID: r.ThreadID,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, ArchivedAt: r.ArchivedAt,
 	}
 }
@@ -55,6 +56,15 @@ func (s *Service) checkSpaceName(ctx context.Context, name, self string) (string
 	return name, nil
 }
 
+// spaceIcon 校验图标：nil 或空串 → nil（未设置 / 清除）；否则须是单个字形。
+func spaceIcon(v *string) (*string, error) {
+	icon, ok := glyph.ParseIcon(v)
+	if !ok {
+		return nil, errf(CodeInvalid, "icon must be a single glyph of at most %d bytes", glyph.MaxIconBytes)
+	}
+	return icon, nil
+}
+
 // CreateSpace 建 Space：确保协调 orb → 建聊天线程（kind = space）→ 写 spaces 行（失败则删掉刚建的线程）。
 func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apigen.Space, error) {
 	name, err := s.checkSpaceName(ctx, in.Name, "")
@@ -67,6 +77,10 @@ func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apige
 	}
 	if utf8.RuneCountInString(goal) > maxSpaceGoal {
 		return apigen.Space{}, errf(CodeInvalid, "goal must be at most %d characters", maxSpaceGoal)
+	}
+	icon, err := spaceIcon(in.Icon)
+	if err != nil {
+		return apigen.Space{}, err
 	}
 	var projectID *string
 	if in.ProjectID != nil && *in.ProjectID != "" {
@@ -89,7 +103,7 @@ func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apige
 		// spaces 行与聊天线程同一事务写入：agent 一启动就要按 Space 生成系统提示词
 		Extra: func(q *db.Queries, threadID string) error {
 			return q.CreateSpace(ctx, db.CreateSpaceParams{
-				ID: id, Name: name, Goal: goal, ProjectID: projectID, ThreadID: threadID, CreatedAt: now, UpdatedAt: now,
+				ID: id, Name: name, Goal: goal, Icon: icon, ProjectID: projectID, ThreadID: threadID, CreatedAt: now, UpdatedAt: now,
 			})
 		},
 	})
@@ -137,7 +151,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	if err != nil {
 		return apigen.Space{}, err
 	}
-	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
+	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
 	if p.Name != nil {
 		if next.Name, err = s.checkSpaceName(ctx, *p.Name, id); err != nil {
 			return apigen.Space{}, err
@@ -149,6 +163,11 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			return apigen.Space{}, errf(CodeInvalid, "goal must be at most %d characters", maxSpaceGoal)
 		}
 	}
+	if p.Icon != nil {
+		if next.Icon, err = spaceIcon(p.Icon); err != nil {
+			return apigen.Space{}, err
+		}
+	}
 	if p.ProjectID != nil {
 		next.ProjectID = nil
 		if *p.ProjectID != "" {
@@ -157,6 +176,12 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			}
 			next.ProjectID = p.ProjectID
 		}
+	}
+	if p.NotifyLevel != nil {
+		if !p.NotifyLevel.Valid() {
+			return apigen.Space{}, errf(CodeInvalid, "notifyLevel must be all, important or off")
+		}
+		next.NotifyLevel = (*string)(p.NotifyLevel)
 	}
 	archiveChange := 0 // 1 = 归档，-1 = 取消归档
 	if p.Archived != nil {
@@ -169,7 +194,18 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		}
 	}
 	projectChanged := !eqStr(next.ProjectID, cur.ProjectID)
+	var names map[string]string
+	if archiveChange == 1 {
+		if names, err = s.openSenderNames(ctx, cur); err != nil {
+			return apigen.Space{}, err
+		}
+	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if archiveChange == 1 {
+			if err := s.closeSpaceMessages(ctx, q, cur, spaceStatusArchived, names); err != nil {
+				return err
+			}
+		}
 		if projectChanged {
 			// 引用只记密钥名：不删的话，新项目的同名密钥会未经主人重新引用就注册给协调者
 			if err := q.DropSpaceProjectSecretRefs(ctx, db.DropSpaceProjectSecretRefsParams{SpaceID: id, NextProjectID: next.ProjectID}); err != nil {
@@ -184,6 +220,10 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			return apigen.Space{}, errf(CodeSpaceNameTaken, "a Space named %q already exists", next.Name)
 		}
 		return apigen.Space{}, err
+	}
+	if len(names) > 0 {
+		s.spaceMailDue.Store(true)
+		s.kick()
 	}
 	if s.sched != nil && projectChanged {
 		s.sched.ScopeChanged(context.WithoutCancel(ctx))
@@ -211,7 +251,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 }
 
 // DeleteSpace 删 Space（契约 C4）：耗时的 agent.stop 在事务之前；随后在删聊天线程行的同一事务里依次记下 Space 内的
-// 工作线程、把挂在它上面的「新建线程」定时与工作线程移出、删 spaces 行。与「复核 Space + 写引用」的事务串行，
+// 工作线程、告诉还在等答复的协调者不会再有答复、把挂在它上面的「新建线程」定时与工作线程移出、删 spaces 行。与「复核 Space + 写引用」的事务串行，
 // 不会留下指向已删 Space 的引用。提交后推送被移出线程的 index。
 func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	cur, err := s.st.Q.GetSpace(ctx, id)
@@ -221,9 +261,16 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	names, err := s.openSenderNames(ctx, cur)
+	if err != nil {
+		return err
+	}
 	var moved []string
 	inTx := func(q *db.Queries) error {
 		moved = moved[:0]
+		if err := s.closeSpaceMessages(ctx, q, cur, spaceStatusDeleted, names); err != nil {
+			return err
+		}
 		rows, err := q.ListThreads(ctx, db.ListThreadsParams{SpaceID: &id})
 		if err != nil {
 			return err
@@ -249,6 +296,10 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if len(names) > 0 {
+		s.spaceMailDue.Store(true)
+		s.kick()
 	}
 	for _, tid := range moved {
 		s.th.Publish(ctx, tid)

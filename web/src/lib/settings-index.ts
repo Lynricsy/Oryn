@@ -1,5 +1,5 @@
 /**
- * 设置行索引：设置搜索按这张表命中页内的某一行（或某一组），跳到 `/settings/<page>#<id>`。
+ * 设置行索引：设置搜索按这张表命中页内的某一行（或某一组），跳到 `settingsRowPath`。行换了页，旧链接里的锚点也按它找到新位置。
  * `id` 同时是那一行的 DOM id（workbench 的 `GroupRow` / `Group` 的 `id`，类型取自这里，写错编译不过）；
  * 名称取界面文案 `labelKey`，`keywords` 是不翻译的中英文叫法，空格分隔。只收固定存在的行，逐条数据不进表。
  */
@@ -8,6 +8,8 @@ import type { SettingsSection } from "../pages/settings/registry";
 interface RowSpec {
 	id: string;
 	page: SettingsSection;
+	/** 行在分区的某个标签或子页里：接在 `/settings/<page>` 后面的地址 */
+	at?: string;
 	labelKey: string;
 	keywords: string;
 }
@@ -138,6 +140,7 @@ export const SETTINGS_ROWS = [
 	{
 		id: "shortcuts",
 		page: "input",
+		at: "?tab=shortcuts",
 		labelKey: "inputSettings.shortcuts.title",
 		keywords: "快捷键 键盘 按键 shortcuts keyboard hotkey",
 	},
@@ -179,7 +182,7 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "budget",
-		page: "notifications",
+		page: "spending",
 		labelKey: "notifySettings.budget.title",
 		keywords: "预算 花费 费用 上限 告警 时区 budget cost limit alert",
 	},
@@ -227,37 +230,43 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "assistant-model",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.modelTitle",
 		keywords: "模型 思考档位 model thinking",
 	},
 	{
 		id: "assistant-prompt",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.promptTitle",
 		keywords: "系统提示词 自定义 system prompt",
 	},
 	{
 		id: "turn-titles",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.turnTitles",
 		keywords: "时间线 标题 主线 timeline titles",
 	},
 	{
 		id: "web-access",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.webAccess",
 		keywords: "联网 搜索 网页 web access internet",
 	},
 	{
 		id: "assistant-computer",
-		page: "assistant",
+		page: "bots",
+		at: "/defaults",
 		labelKey: "assistantSettings.computerTitle",
 		keywords: "电脑 orb provider 类型 computer",
 	},
 	{
 		id: "research",
-		page: "assistant",
+		page: "bots",
+		at: "/bot_primary",
 		labelKey: "settings.research.title",
 		keywords: "后台研究 研究员 花费 偏好 research",
 	},
@@ -266,6 +275,20 @@ export const SETTINGS_ROWS = [
 		page: "assistant-gate",
 		labelKey: "gateSettings.mode.title",
 		keywords: "模式 审查 放行 确认 mode review allow",
+	},
+	{
+		id: "gate-stats",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.stats.title",
+		keywords: "统计 最近 7 天 拦下 stats week",
+	},
+	{
+		id: "gate-reviews",
+		page: "assistant-gate",
+		at: "?tab=log",
+		labelKey: "gateSettings.reviews.title",
+		keywords: "审查记录 历史 日志 review log history",
 	},
 	{
 		id: "gate-limits",
@@ -299,13 +322,13 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "op-cli",
-		page: "passwords",
+		page: "web-logins",
 		labelKey: "onePassword.cli.title",
 		keywords: "op 命令行 安装 cli install",
 	},
 	{
 		id: "op-account",
-		page: "passwords",
+		page: "web-logins",
 		labelKey: "onePassword.account.title",
 		keywords: "账号 登录 主密码 account sign in",
 	},
@@ -347,13 +370,13 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "spotlight-enabled",
-		page: "spotlight",
+		page: "agent-extensions",
 		labelKey: "spotlightSettings.enabled",
 		keywords: "实验 启用 开关 enable experiment",
 	},
 	{
 		id: "spotlight-options",
-		page: "spotlight",
+		page: "agent-extensions",
 		labelKey: "spotlightSettings.options",
 		keywords: "参数 阈值 options holdout timeout",
 	},
@@ -551,7 +574,7 @@ export const SETTINGS_ROWS = [
 	},
 	{
 		id: "browser-proxies",
-		page: "browser-profiles",
+		page: "web-logins",
 		labelKey: "browserProfiles.proxy.title",
 		keywords: "代理 出口 socks proxy egress",
 	},
@@ -603,6 +626,186 @@ export const SETTINGS_ROWS = [
 		labelKey: "coordinator.title",
 		keywords: "协调宿主 omp 隔离 coordinator isolation",
 	},
+	{
+		id: "shared-threads",
+		page: "sharing",
+		labelKey: "share.settings.threads",
+		keywords: "公开 链接 线程 public link threads",
+	},
+	{
+		id: "shared-files",
+		page: "sharing",
+		labelKey: "share.settings.files",
+		keywords: "公开 文件 链接 public files",
+	},
+	{
+		id: "github-audit",
+		page: "git",
+		labelKey: "github.audit.title",
+		keywords: "操作记录 审计 github audit log",
+	},
+	{
+		id: "mcp-servers",
+		page: "mcp",
+		labelKey: "mcpServers.globalTitle",
+		keywords: "服务器 全局 mcp servers",
+	},
+	{
+		id: "mcp-oauth",
+		page: "mcp",
+		labelKey: "mcpOAuth.title",
+		keywords: "授权 登录 oauth authorize",
+	},
+	{
+		id: "browser-profiles",
+		page: "web-logins",
+		labelKey: "browserProfiles.title",
+		keywords: "登录网站 登录态 浏览器 cookie browser profile",
+	},
+	{
+		id: "project-secrets",
+		page: "secrets",
+		labelKey: "secrets.projects",
+		keywords: "项目密钥 环境变量 project secrets",
+	},
+	{
+		id: "desktop-update",
+		page: "desktop",
+		labelKey: "desktop.groups.update",
+		keywords: "更新 版本 升级 update version",
+	},
+	{
+		id: "desktop-window",
+		page: "desktop",
+		labelKey: "desktop.groups.window",
+		keywords: "窗口 托盘 window tray",
+	},
+	{
+		id: "gate-tools",
+		page: "assistant-gate",
+		labelKey: "gateSettings.tools.title",
+		keywords: "工具 覆盖 免审 tools override",
+	},
+	{
+		id: "gate-oryn",
+		page: "assistant-gate",
+		labelKey: "gateSettings.oryn.title",
+		keywords: "oryn 操作 actions",
+	},
+	{
+		id: "gate-allow",
+		page: "assistant-gate",
+		labelKey: "gateSettings.allow.title",
+		keywords: "允许 放行 说明 allow instructions",
+	},
+	{
+		id: "gate-block",
+		page: "assistant-gate",
+		labelKey: "gateSettings.block.title",
+		keywords: "禁止 拦截 说明 block instructions",
+	},
+	{
+		id: "memory-status",
+		page: "agent-memory",
+		labelKey: "memoryPage.status.title",
+		keywords: "状态 hindsight status health",
+	},
+	{
+		id: "memory-projects",
+		page: "agent-memory",
+		labelKey: "memoryPage.projects.title",
+		keywords: "项目 开关 projects",
+	},
+	{
+		id: "memory-browse",
+		page: "agent-memory",
+		labelKey: "memoryPage.browse.title",
+		keywords: "浏览 删除 忘掉 browse delete forget",
+	},
+	{
+		id: "memory-candidates",
+		page: "agent-memory",
+		labelKey: "memoryPage.candidates.title",
+		keywords: "待批准 审批 candidates approve",
+	},
+	{
+		id: "memory-mental",
+		page: "agent-memory",
+		labelKey: "memoryPage.mental.title",
+		keywords: "心智模型 mental models",
+	},
+	{
+		id: "memory-usage",
+		page: "agent-memory",
+		labelKey: "memoryPage.usage.title",
+		keywords: "用量 花费 usage cost",
+	},
+	{
+		id: "owner-status",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.status.title",
+		keywords: "状态 整理 status",
+	},
+	{
+		id: "owner-topics",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.topics.title",
+		keywords: "主题 简介 topics",
+	},
+	{
+		id: "owner-changes",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.changes.title",
+		keywords: "整理记录 撤销 changes undo",
+	},
+	{
+		id: "owner-facts",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.facts.title",
+		keywords: "事实 facts",
+	},
+	{
+		id: "owner-sources",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.sources.title",
+		keywords: "来源 忘掉 删除 sources forget",
+	},
+	{
+		id: "owner-exclusions",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.exclusions.title",
+		keywords: "排除 恢复 exclusions restore",
+	},
+	{
+		id: "owner-explicit",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.explicit.title",
+		keywords: "记住 明确 explicit remember",
+	},
+	{
+		id: "ssh-hosts",
+		page: "ssh",
+		labelKey: "sshPage.hosts.title",
+		keywords: "主机 服务器 机器 hosts servers",
+	},
+	{
+		id: "code-extensions",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.extensions.title",
+		keywords: "扩展 插件 extensions plugins",
+	},
+	{
+		id: "code-hooks",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.hooks.title",
+		keywords: "钩子 hooks",
+	},
+	{
+		id: "code-tools",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.tools.title",
+		keywords: "自定义工具 custom tools",
+	},
 ] as const satisfies readonly RowSpec[];
 
 export type SettingsRow = (typeof SETTINGS_ROWS)[number];
@@ -611,3 +814,44 @@ export type SettingsRowId = SettingsRow["id"];
 export function isSettingsRow(id: string): id is SettingsRowId {
 	return SETTINGS_ROWS.some((r) => r.id === id);
 }
+
+/** 按空白拆开的搜索词：全部命中才算，不分先后。 */
+export function searchTerms(query: string): string[] {
+	return query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** 行所在的地址，带锚点。 */
+export function settingsRowPath(row: SettingsRow): string {
+	const at = "at" in row ? row.at : "";
+	return `/settings/${row.page}${at}#${row.id}`;
+}
+
+/**
+ * 地址里的锚点是某一行、但那一行不在这个地址上（换过分区，或在另一个标签里）时，返回它现在的地址；
+ * 其余查询参数照带（OAuth 回调的 `?connected=` 等）。
+ */
+export function movedRowPath({
+	pathname,
+	search,
+	hash,
+}: {
+	pathname: string;
+	search: string;
+	hash: string;
+}): string | null {
+	const row = SETTINGS_ROWS.find((r) => `#${r.id}` === hash);
+	if (!row) return null;
+	const to = new URL(settingsRowPath(row), "http://x");
+	const params = new URLSearchParams(search);
+	const tab = to.searchParams.get("tab");
+	if (to.pathname === pathname && tab === params.get("tab")) return null;
+	params.delete("tab");
+	if (tab) params.set("tab", tab);
+	const query = params.toString();
+	return `${to.pathname}${query && `?${query}`}${hash}`;
+}
+
+/** 后台研究的设置：主 Bot 详情里的那一组。 */
+export const RESEARCH_PATH = settingsRowPath(
+	SETTINGS_ROWS.find((r) => r.id === "research") as SettingsRow,
+);

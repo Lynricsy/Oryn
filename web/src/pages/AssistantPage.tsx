@@ -37,7 +37,6 @@ import { BotBranchHeader } from "../components/assistant/BotBranchHeader";
 import {
 	BotHeroHeader,
 	HERO,
-	HeroNativeContext,
 	HeroPickerContext,
 	type HeroSide,
 	HeroSideContext,
@@ -45,6 +44,7 @@ import {
 import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
 import { useConversationActions } from "../components/assistant/conversation-actions";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
@@ -54,17 +54,18 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { useIntentKey } from "../lib/intent";
+import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
-import { useIndex, useThread } from "../state/stores";
+import { useIndex, useThread, useThreadGone } from "../state/stores";
 import {
 	uiStore,
 	usePageChromeLeft,
@@ -159,14 +160,10 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 						<Callout tone="err" role="alert" title={t("bots.mainFailed")}>
 							{describeError(failed, t)}
 						</Callout>
-					) : status.isError ? (
-						<Callout tone="err" role="alert">
-							{describeError(status.error, t)}
-						</Callout>
+					) : status.error ? (
+						<LoadError query={status} />
 					) : (
-						<div className="flex justify-center text-muted">
-							<Spinner size={18} />
-						</div>
+						<Skeleton variant="rows" count={4} />
 					)}
 				</div>
 			</div>
@@ -392,11 +389,11 @@ function MainlineLayout({
 					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
-					<HeroNativeContext.Provider value={!away}>
+					<NativeHeaderContext.Provider value={!away}>
 						{screen(
 							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
 						)}
-					</HeroNativeContext.Provider>
+					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
 					<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
 				</div>
@@ -416,14 +413,14 @@ function MainlineLayout({
 								<div className="relative z-10 shrink-0">
 									{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
 									<HeroPickerContext.Provider value={false}>
-										<HeroNativeContext.Provider value={away}>
+										<NativeHeaderContext.Provider value={away}>
 											{header({
 												sidebarToggle: true,
 												veil: HERO.compact.veil,
 												chromeLeft,
 												chromeRight: true,
 											})}
-										</HeroNativeContext.Provider>
+										</NativeHeaderContext.Provider>
 									</HeroPickerContext.Provider>
 								</div>
 							)}
@@ -449,6 +446,11 @@ function MainlineLayout({
 										threadId={threadId}
 										column={!tabbed}
 										onShowChat={tabbed ? () => setTab("chat") : undefined}
+										onClose={
+											tabbed || segments
+												? undefined
+												: () => uiStore.getState().setBotSide(false)
+										}
 									/>
 								</div>
 							</div>
@@ -560,6 +562,8 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 /** 路由：`assistant/b/:botId`（Bot 的主线）与 `assistant/:threadId`（某个对话）。 */
 export function AssistantPage(): ReactNode {
 	const { threadId, botId } = useParams();
+	const gone = useThreadGone(threadId ?? "");
 	if (botId) return <BotLanding botId={botId} />;
+	if (gone) return <NotFoundPage kind="thread" />;
 	return threadId ? <AssistantThread threadId={threadId} /> : null;
 }

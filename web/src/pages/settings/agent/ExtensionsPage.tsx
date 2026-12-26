@@ -1,5 +1,5 @@
 /**
- * 设置 → 扩展与工具：列出 omp-home 下 `extensions/`、`hooks/pre|post/`、`tools/` 的条目（每类一组），
+ * 设置 → 工具与行为：列出 omp-home 下 `extensions/`、`hooks/pre|post/`、`tools/` 的条目（每类一组），
  * 提供源码编辑（行内对话框；「配置文件」的文件浏览器没有按路径直达的入口）、新建、删除与启停。这些改动要重启会话才生效。
  * 目录式条目（扩展子目录、工具子目录）打开文件管理：逐个编辑、新建、上传、删除其中的文件；
  * 扩展与工具另可整目录导入（文件夹或 zip），也可新建以 index.ts 为入口的目录。
@@ -12,6 +12,7 @@
  * - 自定义工具（`loadTools`，键 `tool:<名称>`）：顶层 `json` 取其 `name`、`md` 取 frontmatter `name`，否则文件名去扩展名；
  *   `ts|js|sh|bash|py` 取文件名去扩展名；子目录有 `index.ts` 时名称为目录名。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,7 +20,10 @@ import {
 	useSetAgentAutoResume,
 } from "../../../api/agent-auto-resume-queries";
 import {
+	agentConfigKeys,
+	OMP_CONFIG_PATH,
 	useAgentFiles,
+	useAgentText,
 	useAgentTexts,
 	useOmpConfig,
 } from "../../../api/agent-config-queries";
@@ -40,7 +44,7 @@ import {
 	EntryImportDialog,
 	type ImportKind,
 } from "../../../components/settings/EntryImportDialog";
-import { Badge, Callout } from "../../../components/ui/data";
+import { Badge } from "../../../components/ui/data";
 import type { IconName } from "../../../components/ui/icons";
 import {
 	Button,
@@ -53,6 +57,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -67,6 +72,7 @@ import {
 	toggleDisabled,
 	toolKey,
 } from "../../../lib/omp-config";
+import { SpotlightGroups } from "../SpotlightSettings";
 
 /** 一行：一个可启停的条目（或不会被加载、没有键的目录）。 */
 export interface CodeEntry {
@@ -288,8 +294,10 @@ const IMPORT_KIND: Partial<Record<Section, ImportKind>> = {
 
 export default function ExtensionsPage() {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const files = useAgentFiles();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const paths = useMemo(
 		() => (files.data ?? []).map((f) => f.path),
 		[files.data],
@@ -318,7 +326,7 @@ export default function ExtensionsPage() {
 	}[] = [
 		{
 			id: "extensions",
-			icon: "plugs",
+			icon: "puzzle",
 			entries: extensionEntries(paths, texts),
 		},
 		{ id: "hooks", icon: "webhook", entries: hookEntries(paths) },
@@ -348,14 +356,12 @@ export default function ExtensionsPage() {
 							<IconButton
 								icon="code"
 								box="sm"
-								size={14}
 								label={t("agentPages.code.open", { name: e.name })}
 								onClick={() => setEditing(e)}
 							/>
 							<IconButton
 								icon="trash"
 								box="sm"
-								size={14}
 								label={t("agentPages.delete", { name: e.name })}
 								onClick={() => setDeleting(e)}
 							/>
@@ -379,15 +385,16 @@ export default function ExtensionsPage() {
 
 	return (
 		<>
-			<AgentPageHead />
+			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
-			<Callout tone="warn" icon="restart">
-				{t("agentPages.code.restart")}
-			</Callout>
+			{/* 三组都来自这两份数据，失败提示只出一次 */}
+			<LoadError query={files} />
+			<LoadError query={configFile} />
 			{sections.map((s) => (
 				<Group
 					key={s.id}
+					id={`code-${s.id}`}
 					title={t(`agentPages.code.${s.id}.title`)}
 					action={
 						<div className="flex items-center gap-1.5">
@@ -416,10 +423,8 @@ export default function ExtensionsPage() {
 						</div>
 					}
 				>
-					{files.error ? (
-						<ErrorText error={files.error} />
-					) : files.data === undefined ? (
-						<Spinner />
+					{files.data === undefined ? (
+						files.isPending && <Skeleton count={1} />
 					) : s.entries.length === 0 ? (
 						<EmptyPanel>{t(`agentPages.code.${s.id}.empty`)}</EmptyPanel>
 					) : (
@@ -428,8 +433,18 @@ export default function ExtensionsPage() {
 					<GroupNote>{t(`agentPages.code.${s.id}.hint`)}</GroupNote>
 				</Group>
 			))}
-			{textError ? <ErrorText error={textError} /> : null}
+			<LoadError
+				query={{
+					error: textError,
+					isFetching: false,
+					refetch: () => {
+						for (const p of needText)
+							void qc.refetchQueries({ queryKey: agentConfigKeys.text(p) });
+					},
+				}}
+			/>
 			<AgentErrorText error={config.mutateError} />
+			<SpotlightGroups />
 			{editing &&
 				(editing.location.endsWith("/") ? (
 					<EntryFilesDialog
@@ -503,7 +518,7 @@ function GenerativeUiGroup(): ReactNode {
 					trailing={
 						settings.isPending ? (
 							<Spinner />
-						) : settings.isError ? undefined : (
+						) : settings.isLoadingError ? undefined : (
 							<Toggle
 								hideLabel
 								checked={settings.data.enabled}
@@ -514,7 +529,10 @@ function GenerativeUiGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 			</GroupList>
@@ -537,7 +555,7 @@ function AgentAutoResumeGroup(): ReactNode {
 					trailing={
 						settings.isPending ? (
 							<Spinner />
-						) : settings.isError ? undefined : (
+						) : settings.isLoadingError ? undefined : (
 							<Toggle
 								hideLabel
 								checked={settings.data.enabled}
@@ -548,7 +566,10 @@ function AgentAutoResumeGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 			</GroupList>
@@ -659,6 +680,7 @@ function NewFileDialog({
 					</FormField>
 				)}
 				<Field
+					error={touched && error}
 					label={t(
 						asDir ? "agentPages.code.dirName" : "agentPages.code.fileName",
 					)}
@@ -675,7 +697,6 @@ function NewFileDialog({
 						onChange={(e) => setName(e.target.value)}
 					/>
 				</Field>
-				{touched && error && <p className="text-err text-xs">{error}</p>}
 			</form>
 		</Dialog>
 	);

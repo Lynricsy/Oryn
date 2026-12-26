@@ -6,7 +6,7 @@
  * - 入口处与拉到底时推进已读（`POST rooms/{id}/read`）。
  * - 归档的房间禁用输入；活跃成员不足 2 个时托盘里提示「成员不足，消息不会叫醒任何 Bot」。
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
 	useCallback,
@@ -17,36 +17,48 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
-import { ApiError } from "../api/client";
 import {
 	markRoomRead,
 	ROOM_MIN_MEMBERS,
 	type Room,
 	type RoomMessage,
+	roomKeys,
 	useRoom,
 	useRoomMessages,
 } from "../api/room-queries";
+import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import { useBotNames } from "../components/room/members";
 import { RoomComposer } from "../components/room/RoomComposer";
 import { RoomDockNotice, RoomHeader } from "../components/room/RoomHeader";
 import { RoomTimeline } from "../components/room/RoomTimeline";
+import { CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
-import { HEADER_VEIL } from "../components/thread/ThreadHeader";
-import { Sheet } from "../components/ui/data";
 import {
-	describeError,
-	EmptyState,
-	Spinner,
-} from "../components/ui/primitives";
+	COMPACT_HEADER_VEIL,
+	HEADER_VEIL,
+} from "../components/thread/ThreadHeader";
+import { Sheet } from "../components/ui/data";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { usePageChromeLeft } from "../state/ui";
 import { DC_SHEET_RIGHT, type ScreenHeaderLayout } from "./ThreadPage";
 
+/** 时间线还没读到时的占位：让出页头，按几条消息的大小铺开。 */
+function TimelineSkeleton({ insetTop }: { insetTop: number }): ReactNode {
+	return (
+		<div
+			className="mx-auto w-full max-w-[var(--conv-max-w)] flex-1 px-4"
+			style={{ paddingTop: insetTop + 16 }}
+		>
+			<Skeleton variant="rows" count={5} />
+		</div>
+	);
+}
+
 export function RoomPage(): ReactNode {
 	const { roomId = "" } = useParams();
-	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
 	const chromeLeft = usePageChromeLeft();
@@ -54,21 +66,35 @@ export function RoomPage(): ReactNode {
 	const compact = bp === "compact";
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
 	const bleedTop = expanded ? 0 : safeTop;
+	const rootRef = useRef<HTMLDivElement>(null);
+	const room = useRoom(roomId);
+	const missing = !room.data && isMissing(room.error);
+	// 页头自己让出顶部安全区：外壳的那一份撤掉，免得让两遍（同线程页）
+	useLayoutEffect(() => {
+		const main = rootRef.current?.closest("main");
+		if (!main || expanded || missing) return;
+		main.dataset.safeBleed = "";
+		return () => {
+			delete main.dataset.safeBleed;
+		};
+	}, [expanded, missing]);
 	const layout: ScreenHeaderLayout = {
 		sidebarToggle: !expanded,
-		veil: HEADER_VEIL,
+		veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL,
 		safeTop: bleedTop,
 		chromeLeft,
 		chromeRight: true,
 	};
-	const room = useRoom(roomId);
 	// 房间消息与 WS 观看与房间详情并行发起，避免直达房间 URL 时先等 room 返回再拉 messages 的串行瀑布
 	const msgs = useRoomMessages(roomId);
 	useEffect(() => (roomId ? realtime.watchRoom(roomId) : undefined), [roomId]);
 	const data = room.data;
-	const missing = room.error instanceof ApiError && room.error.status === 404;
+	if (missing) return <NotFoundPage kind="room" />;
 	return (
-		<div className="@container relative flex h-full min-w-0 flex-1">
+		<div
+			ref={rootRef}
+			className="@container relative flex h-full min-w-0 flex-1"
+		>
 			<Sheet
 				inset={expanded}
 				className={`relative flex h-full min-w-0 flex-1 flex-col overflow-visible ${expanded ? DC_SHEET_RIGHT : ""}`}
@@ -81,26 +107,33 @@ export function RoomPage(): ReactNode {
 						msgs={msgs}
 						layout={layout}
 						compact={compact}
-						insetTop={HEADER_VEIL + bleedTop}
+						insetTop={layout.veil + bleedTop}
 						expanded={expanded}
 					/>
 				) : (
 					<>
 						<div className="absolute inset-x-0 top-0 z-30">
-							<CoordinatorHeader layout={layout} title={null} />
-						</div>
-						<div className="flex flex-1 items-center justify-center text-muted">
-							{room.isPending ? (
-								<Spinner size={18} />
+							{compact ? (
+								<CompactHeader
+									id={roomId}
+									testId="room-header"
+									titleTestId="room-title"
+									veil={layout.veil}
+									safeTop={layout.safeTop}
+									chromeLeft={layout.chromeLeft}
+									chromeRight={layout.chromeRight}
+								/>
 							) : (
-								<EmptyState
-									icon="room"
-									title={missing ? t("rooms.notFound") : t("rooms.loadFailed")}
-								>
-									{missing ? undefined : describeError(room.error, t)}
-								</EmptyState>
+								<CoordinatorHeader layout={layout} title={null} />
 							)}
 						</div>
+						{room.isPending ? (
+							<TimelineSkeleton insetTop={HEADER_VEIL + bleedTop} />
+						) : (
+							<div className="flex flex-1 items-center justify-center p-6">
+								<LoadError query={room} />
+							</div>
+						)}
 					</>
 				)}
 			</Sheet>
@@ -128,6 +161,21 @@ function RoomBody({
 	const intentKey = useIntentKey();
 	const nameOf = useBotNames();
 	const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
+	const fetching = useIsFetching({ queryKey: roomKeys.messages(room.id) }) > 0;
+	const loadError = (
+		<LoadError
+			query={{
+				// 已经有消息时（取更早的一页或刷新失败）内容照常留着
+				data: msgs.messages.length > 0 ? msgs.messages : undefined,
+				error: msgs.error,
+				isFetching: fetching,
+				isFetchNextPageError: msgs.olderFailed,
+				fetchNextPage: msgs.fetchOlder,
+				refetch: () =>
+					qc.refetchQueries({ queryKey: roomKeys.messages(room.id) }),
+			}}
+		/>
+	);
 	const archived = room.archivedAt !== undefined;
 	const activeCount = room.members.filter((m) => m.active).length;
 
@@ -166,14 +214,10 @@ function RoomBody({
 				className={`flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""}`}
 			>
 				{msgs.isPending ? (
-					<div className="flex flex-1 items-center justify-center text-muted">
-						<Spinner size={18} />
-					</div>
-				) : msgs.error ? (
-					<div className="flex flex-1 items-center justify-center">
-						<EmptyState icon="room" title={t("rooms.loadFailed")}>
-							{describeError(msgs.error, t)}
-						</EmptyState>
+					<TimelineSkeleton insetTop={insetTop} />
+				) : msgs.error && msgs.messages.length === 0 ? (
+					<div className="flex flex-1 items-center justify-center p-6">
+						{loadError}
 					</div>
 				) : (
 					<RoomTimeline
@@ -207,6 +251,11 @@ function RoomBody({
 				className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 			>
 				<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
+					{msgs.messages.length > 0 && (
+						<div className="pointer-events-auto mb-2 empty:hidden">
+							{loadError}
+						</div>
+					)}
 					<div
 						ref={trayRef}
 						data-testid="room-dock"

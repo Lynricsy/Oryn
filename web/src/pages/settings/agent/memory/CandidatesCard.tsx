@@ -16,7 +16,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
 import { parseTitleCard } from "../../../../lib/title";
@@ -31,15 +32,14 @@ export function CandidatesCard(): ReactNode {
 	const items = q.data?.items ?? [];
 	return (
 		<Group
+			id="memory-candidates"
 			title={t("memoryPage.candidates.title")}
 			meta={q.data ? items.length : undefined}
 		>
-			{q.data && <MemoryError step="loadCandidates" error={q.error} />}
+			<MemoryError step="loadCandidates" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadCandidates" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={1} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.candidates.empty")}</EmptyPanel>
 			) : (
 				<>
@@ -100,7 +100,7 @@ function CandidateRow({
 								<Button
 									size="sm"
 									variant="ghost"
-									disabled={busy}
+									pending={busy}
 									onClick={() => setEditing(true)}
 								>
 									{t("memoryPage.candidates.edit")}
@@ -114,7 +114,7 @@ function CandidateRow({
 								<Button
 									size="sm"
 									variant="primary"
-									disabled={busy}
+									pending={busy}
 									onClick={() => approve.mutate({ candidateId: c.id })}
 								>
 									{t("memoryPage.candidates.approve")}

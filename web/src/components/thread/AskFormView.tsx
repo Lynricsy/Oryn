@@ -51,6 +51,7 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
+import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -438,7 +439,7 @@ function QuestionHeader({
 					{index}
 				</span>
 			)}
-			<div className="min-w-0 flex-1 text-[13.5px] text-fg leading-snug">
+			<div className="min-w-0 flex-1 text-sm text-fg leading-snug">
 				{label.length > 0 && (
 					<span className="font-medium">
 						<RichContent nodes={label} />
@@ -592,7 +593,7 @@ function ChoiceFieldView({
 							<span className="min-w-0 flex-1">
 								<span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
 									<span
-										className={`text-[13.5px] leading-snug ${checked ? "font-medium text-fg" : "text-fg"}`}
+										className={`text-sm leading-snug ${checked ? "font-medium text-fg" : "text-fg"}`}
 									>
 										{split ? split.title : <RichContent nodes={opt.label} />}
 									</span>
@@ -649,7 +650,7 @@ function ChoiceFieldView({
 										: undefined,
 								});
 							}}
-							className="min-w-0 flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-faint"
+							className="min-w-0 flex-1 bg-transparent text-sm/normal text-fg outline-none placeholder:text-faint"
 						/>
 						{value.text && (
 							<button
@@ -728,7 +729,7 @@ function TextFieldView({
 					minLength={field.minLength}
 					maxLength={field.maxLength}
 					aria-invalid={error ? true : undefined}
-					className={`rounded-lg bg-panel/80 px-3 py-2 text-[13.5px] leading-relaxed ${error ? "border-err!" : ""}`}
+					className={`rounded-lg bg-panel/80 px-3 py-2 text-sm leading-relaxed ${error ? "border-err!" : ""}`}
 					onChange={(e) => onChange({ ...value, text: e.target.value })}
 				/>
 			) : (
@@ -745,7 +746,7 @@ function TextFieldView({
 					maxLength={field.maxLength}
 					pattern={field.pattern}
 					aria-invalid={error ? true : undefined}
-					className={`rounded-lg bg-panel/80 px-3 py-2 text-[13.5px] ${field.type === "number" ? "tabular-nums" : ""} ${error ? "border-err!" : ""}`}
+					className={`rounded-lg bg-panel/80 px-3 py-2 text-sm/normal ${field.type === "number" ? "tabular-nums" : ""} ${error ? "border-err!" : ""}`}
 					onChange={(e) => onChange({ ...value, text: e.target.value })}
 				/>
 			)}
@@ -776,7 +777,7 @@ function FormBlockView({
 	switch (block.kind) {
 		case "heading":
 			return (
-				<h4 className="font-semibold text-[13.5px] text-fg leading-snug">
+				<h4 className="font-semibold text-sm text-fg leading-snug">
 					<RichContent nodes={block.nodes} />
 				</h4>
 			);
@@ -1075,7 +1076,7 @@ export function AskFormBody({
 											multi={multiChoice}
 										/>
 									) : (
-										<h4 className="font-semibold text-[13.5px] text-fg leading-snug">
+										<h4 className="font-semibold text-sm text-fg leading-snug">
 											<RichContent nodes={sec.title} />
 										</h4>
 									))}
@@ -1112,19 +1113,30 @@ export function AskFormBody({
 						{t("ui.submitShortcut", { key: shortcutKey })}
 					</span>
 				</div>
-				<Button
-					size="sm"
-					variant="ghost"
-					onClick={() =>
-						answer({
-							type: "extension_ui_response",
-							id: req.id,
-							cancelled: true,
-						})
-					}
-				>
-					{t("common.cancel")}
-				</Button>
+				{req.declinable ? (
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() =>
+							answer({
+								type: "extension_ui_response",
+								id: req.id,
+								cancelled: true,
+							})
+						}
+					>
+						{t("common.cancel")}
+					</Button>
+				) : (
+					<Button
+						size="sm"
+						variant="ghost"
+						title={t("ui.declineAskHint")}
+						onClick={() => void declineAsk(threadId, req.id)}
+					>
+						{t("ui.declineAsk")}
+					</Button>
+				)}
 				<Button type="submit" size="sm" variant="accent" icon="check">
 					{t("common.submit")}
 				</Button>

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -395,7 +396,7 @@ func (s *Service) takeover(ctx context.Context, k deskKey, p db.BrowserProfile) 
 		var by *string
 		var byThread *string
 		if rep, err := s.st.Q.GetOrbRepresentativeThread(ctx, k.OrbID); err == nil {
-			by, byThread = &rep.Title, &rep.ID
+			by, byThread = new(store.DisplayTitle(rep.Title)), &rep.ID
 		}
 		var newFence int64
 		stolen := false

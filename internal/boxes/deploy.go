@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
@@ -26,8 +27,6 @@ import (
 
 // 部署的限额与时限（计划「名字与限额」）。
 const (
-	// MaxReleaseBytes 是 release 压缩包的上限。
-	MaxReleaseBytes = 512 << 20
 	// keepReleases 是 orbd 保留的 release 数（live + 前 2 个）。
 	keepReleases = 3
 	// readyTimeoutSec 是激活 / 回滚 / 重启时等端口监听的秒数。
@@ -91,7 +90,6 @@ type PrepareResult struct {
 	App         string            `json:"app"`
 	URL         string            `json:"url"`
 	ArchivePath string            `json:"archivePath"`
-	MaxBytes    int64             `json:"maxBytes"`
 	Env         map[string]string `json:"env"`
 }
 
@@ -789,8 +787,8 @@ func (s *Service) PrepareDeploy(ctx context.Context, srcOrbID string, p PrepareP
 	u := s.appURL(p.App)
 	return PrepareResult{
 		DeployID: row.ID, ReleaseID: row.ReleaseID, Box: b.Name, App: p.App, URL: u,
-		ArchivePath: "~/.cache/oryn/box-releases/" + row.ID + ".tar.gz", MaxBytes: MaxReleaseBytes,
-		Env: map[string]string{"ORYN_DEPLOYMENT_URL": u, "ORYN_DEPLOYMENT_NAME": p.App, "ORYN_DEPLOYMENT_BOX": b.Name},
+		ArchivePath: "~/.cache/oryn/box-releases/" + row.ID + ".tar.gz",
+		Env:         map[string]string{"ORYN_DEPLOYMENT_URL": u, "ORYN_DEPLOYMENT_NAME": p.App, "ORYN_DEPLOYMENT_BOX": b.Name},
 	}, nil
 }
 
@@ -852,9 +850,6 @@ func freePort(ctx context.Context, q *db.Queries, boxID string) (int64, error) {
 // CommitDeploy 认领 prepare 出的部署（只认它的源 orb），把源 orb 里的包传给 box，再激活。业务失败在 CommitResult 里
 // （OK = false），不是 error。
 func (s *Service) CommitDeploy(ctx context.Context, srcOrbID string, p CommitParams) (CommitResult, error) {
-	if p.SizeBytes > MaxReleaseBytes {
-		return CommitResult{}, errf(CodeReleaseTooLarge, "the release is %d bytes; at most %d (use source: false with artifacts)", p.SizeBytes, MaxReleaseBytes)
-	}
 	if p.SizeBytes <= 0 || !sha256Re.MatchString(p.SHA256) {
 		return CommitResult{}, errf(CodeInvalid, "sizeBytes and a lowercase hex sha256 are required")
 	}
@@ -1037,13 +1032,18 @@ func deref(p *string) string {
 	return *p
 }
 
-// errParts 取错误的码与文案（不是 *Error 时码为 internal）。
+// errParts 取错误的码与文案（不是 *Error 时按 fault 归类）。
 func errParts(err error) (string, string) {
 	var be *Error
 	if errors.As(err, &be) {
 		return be.Code, be.Message
 	}
-	return "internal", err.Error()
+	// 数据库的报错对用户没有意义，换成能照着做的说明；其余原因（如发布包读不出来）原样给出
+	// （传输超时说的是 box 不是数据库，不归进来）
+	if _, code, msg := fault.Public(err); code != fault.CodeInternal && !errors.Is(err, context.DeadlineExceeded) {
+		return code, msg
+	}
+	return fault.CodeInternal, err.Error()
 }
 
 // codeOf 是错误的码（不是 *Error 时为空串）。

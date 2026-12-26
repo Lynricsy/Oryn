@@ -20,6 +20,7 @@ import { useBreakpoint } from "../../lib/viewport";
 import { CopyButton } from "../ui/CopyButton";
 import { Floating } from "../ui/Floating";
 import { Button, Dialog, IconButton, TextArea } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 
 export function ClipboardBody({
 	remoteText,
@@ -57,7 +58,7 @@ export function ClipboardBody({
 						{remoteText}
 					</pre>
 				) : (
-					<p className="text-faint text-xs">{t("deskPanel.clip.empty")}</p>
+					<EmptyLine>{t("deskPanel.clip.empty")}</EmptyLine>
 				)}
 			</section>
 			<section>
@@ -138,7 +139,6 @@ export function ClipboardPopover(props: {
 				ref={triggerRef}
 				icon="clipboard"
 				box="sm"
-				size={15}
 				label={title}
 				aria-expanded={open}
 				aria-haspopup="dialog"

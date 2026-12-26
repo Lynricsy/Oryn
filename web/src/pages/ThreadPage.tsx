@@ -33,7 +33,7 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
-import { DockPill, useDockCollapse } from "../components/composer/DockPill";
+import { DockPill } from "../components/composer/DockPill";
 import {
 	dockArrived,
 	takeArrival,
@@ -41,7 +41,10 @@ import {
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
+import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
+import { useNativePage } from "../components/layout/PageHeader";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -53,7 +56,9 @@ import {
 	ThreadDialogs,
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
+import { FindBar } from "../components/thread/FindBar";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
+import { KeptCodeBanner } from "../components/thread/KeptCode";
 import { LostAnswers } from "../components/thread/LostAnswers";
 import {
 	AboveEditorWidgets,
@@ -97,12 +102,18 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
+import { useBackGuard } from "../lib/back-guard";
 import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { confirmDiscard } from "../lib/dialog-draft";
+import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
+import { hasRegisteredUnsaved } from "../lib/leave-page";
+import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
+import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
 	useBreakpoint,
@@ -111,6 +122,7 @@ import {
 } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
 import { isThreadBusy, submitViewAnswer } from "../state/actions";
+import { archiveToastId } from "../state/archive";
 import {
 	enqueueComposerFiles,
 	getComposerDraft,
@@ -127,6 +139,7 @@ import {
 	useConnection,
 	useIndex,
 	useThread,
+	useThreadGone,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
@@ -136,7 +149,9 @@ import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
 import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
-const PANEL_ANIM_MS = 260;
+export const PANEL_ANIM_MS = 260;
+/** 查找条占的高度（px）：开着时转录顶部多留这么多 */
+const FIND_BAR_H = 44;
 /**
  * 面板列实际宽度：用户拖出的宽度（--pw），但给转录至少留 MAIN_MIN（窄窗口里面板开着时转录不被挤成一条）；
  * 实在放不下时面板最窄到 PANEL_FLOOR。100cqw 是线程页根（@container）的宽度，内外两层用同一个值，
@@ -144,7 +159,7 @@ const PANEL_ANIM_MS = 260;
  */
 const PANEL_FLOOR = 300;
 const MAIN_MIN = 360;
-const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
+export const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
 /** 窄屏同级标签条那一行的高度（px，medium）：转录顶部留白与页头纱都加上它。 */
 export const TAB_ROW = 40;
 /** 贴屏幕边缘表面的同心圆角（`index.css` 的 `.dc-*`）：纸面是 --sheet-r（macOS 26 壳里与窗口外框同心），托盘是 xl 圆角。 */
@@ -154,9 +169,17 @@ export const DC_DOCK_BOTTOM =
 	"dc-bl dc-br [--dc-r:var(--r-xl)] [--dc-gap:0.75rem]";
 
 /** 面板左缘拖拽条：拖动改宽度（面板贴右缘，宽度 = 视口右缘 − 指针），方向键微调。 */
-function PanelResizer() {
+export function PanelResizer({
+	width,
+	min,
+	onWidth,
+}: {
+	width: number;
+	min: number;
+	/** `persist` 为假是拖动途中 */
+	onWidth: (width: number, persist: boolean) => void;
+}) {
 	const { t } = useTranslation();
-	const width = useUi((s) => s.panelWidth);
 	const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
 		e.preventDefault();
 		const el = e.currentTarget;
@@ -171,8 +194,7 @@ function PanelResizer() {
 			if (raf) return;
 			raf = requestAnimationFrame(() => {
 				raf = 0;
-				if (pendingWidth !== null)
-					uiStore.getState().setPanelWidth(pendingWidth, false);
+				if (pendingWidth !== null) onWidth(pendingWidth, false);
 			});
 		};
 		const up = () => {
@@ -180,8 +202,7 @@ function PanelResizer() {
 				cancelAnimationFrame(raf);
 				raf = 0;
 			}
-			if (pendingWidth !== null)
-				uiStore.getState().setPanelWidth(pendingWidth, true);
+			if (pendingWidth !== null) onWidth(pendingWidth, true);
 			column?.classList.remove("is-resizing");
 			el.removeEventListener("pointermove", move);
 			el.removeEventListener("pointerup", up);
@@ -193,9 +214,8 @@ function PanelResizer() {
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		const step = e.shiftKey ? 64 : 16;
-		if (e.key === "ArrowLeft") uiStore.getState().setPanelWidth(width + step);
-		else if (e.key === "ArrowRight")
-			uiStore.getState().setPanelWidth(width - step);
+		if (e.key === "ArrowLeft") onWidth(width + step, true);
+		else if (e.key === "ArrowRight") onWidth(width - step, true);
 		else return;
 		e.preventDefault();
 	};
@@ -206,7 +226,7 @@ function PanelResizer() {
 			aria-orientation="vertical"
 			aria-label={t("rightPanel.resize")}
 			aria-valuenow={width}
-			aria-valuemin={PANEL_MIN_WIDTH}
+			aria-valuemin={min}
 			tabIndex={0}
 			className="absolute inset-y-0 -left-2 z-10 w-2 cursor-col-resize touch-none rounded-full hover:bg-accent/30 focus-visible:bg-accent/40"
 			onPointerDown={onPointerDown}
@@ -245,7 +265,13 @@ const PanelColumn = memo(function PanelColumn({
 			}`}
 			style={{ "--pw": `${width}px`, "--pw-eff": PANEL_W } as CSSProperties}
 		>
-			{shown && !full && <PanelResizer />}
+			{shown && !full && (
+				<PanelResizer
+					width={width}
+					min={PANEL_MIN_WIDTH}
+					onWidth={uiStore.getState().setPanelWidth}
+				/>
+			)}
 			<div
 				className={`h-full transition-opacity duration-[260ms] ease-out ${full ? "w-full" : "w-[var(--pw-eff)]"} ${shown ? "opacity-100" : "opacity-0"}`}
 			>
@@ -286,6 +312,8 @@ export function ThreadPage(): ReactNode {
 			: undefined;
 	});
 	const { pathname } = useLocation();
+	const gone = useThreadGone(threadId);
+	if (gone) return <NotFoundPage kind="thread" />;
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
@@ -294,25 +322,40 @@ export function ThreadPage(): ReactNode {
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
-function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+function ChatRedirect({
+	pathname,
+	fallbackSearch = "",
+}: {
+	pathname: string;
+	fallbackSearch?: string;
+}): ReactNode {
 	const { search, hash, state } = useLocation();
 	const intentKey = useIntentKey();
 	return (
 		<Navigate
-			to={{ pathname, search, hash }}
+			to={{ pathname, search: search || fallbackSearch, hash }}
 			state={intentKey ? state : undefined}
 			replace
 		/>
 	);
 }
 
-/** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
+/**
+ * Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。系统通知只带线程地址（同一线程只留最新
+ * 一条），由 `latest` 翻到最近一条提问通知里的卡。
+ */
 function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaceOf = useIndex((s) => s.threads[threadId]?.spaceId);
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
+	if (id)
+		return (
+			<ChatRedirect
+				pathname={`/space/${id}`}
+				fallbackSearch="?question=latest"
+			/>
+		);
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return <ThreadScreen threadId={threadId} variant="thread" />;
@@ -322,6 +365,24 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 let shownThread: string | null = null;
 let shownIntent: string | undefined;
 let shownCount = 0;
+
+/** 看着已归档的线程接着发消息，服务端会把它移出归档：说一声它回到了侧栏。 */
+function UnarchivedToast({ threadId }: { threadId: string }): null {
+	const { t } = useTranslation();
+	const thread = useThread(threadId, (s) => s.thread);
+	const archived = thread ? Boolean(thread.archivedAt) : undefined;
+	const title = parseTitleCard(thread?.title ?? "").text;
+	const was = useRef(archived);
+	useEffect(() => {
+		if (was.current && archived === false)
+			showToast({
+				id: archiveToastId(threadId),
+				text: t("archive.returned", { title: title || t("thread.untitled") }),
+			});
+		was.current = archived;
+	}, [archived, threadId, title, t]);
+	return null;
+}
 
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
@@ -443,6 +504,17 @@ export function ThreadScreen({
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
+	useBackGuard(
+		peer && !onAgent && !hidden,
+		() => {
+			const back = () => uiStore.getState().setThreadTab("agent");
+			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
+			if (!hasRegisteredUnsaved()) back();
+			else void confirmDiscard(t).then((ok) => ok && back());
+		},
+		threadId,
+	);
 	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
 	const showPanelColumn = useUi(
 		(s) =>
@@ -473,7 +545,7 @@ export function ThreadScreen({
 	const chrome = useChromeSides();
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
-	const known = useIndex((s) => Boolean(s.threads[threadId]));
+	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
 	const liveMessage = useThread(threadId, (s) => s.liveMessage);
@@ -498,10 +570,22 @@ export function ThreadScreen({
 		() => loadEarlierEntries(threadId),
 		[threadId],
 	);
-	// 活动叶落在尾窗之前（回退到窗口外的条目后重订阅）：向前补页直到窗口包含它；失败时留给「加载更早」
+	// 活动分支大半落在尾窗之前（回退到很早的位置后重订阅）：向前补页直到够看；失败时留给「加载更早」
 	const leafBefore = useThread(threadId, leafBeforeWindow);
+	const [filling, setFilling] = useState(false);
 	useEffect(() => {
-		if (leafBefore) loadEarlierUntilLeaf(threadId).catch(() => {});
+		if (!leafBefore) return;
+		let alive = true;
+		setFilling(true);
+		loadEarlierUntilLeaf(threadId)
+			.catch(() => {})
+			.finally(() => {
+				if (alive) setFilling(false);
+			});
+		return () => {
+			alive = false;
+			setFilling(false);
+		};
 	}, [threadId, leafBefore]);
 	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
@@ -695,11 +779,13 @@ export function ThreadScreen({
 	const desktopShown = panelTab === "desktop";
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
+	const nativePage = useNativePage();
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
+	const paneRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const main = rootElRef.current?.closest("main");
 		if (!main) return;
@@ -715,77 +801,56 @@ export function ThreadScreen({
 	// 桌面 App 无系统标题栏：左侧窗口控件归最左侧表面（侧栏没占着左上角时），右侧自绘按钮归最右侧表面。
 	// 转录可见时它在最左；面板列展开时面板在最右，最大化时面板也在最左；窄屏切到面板标签时同级面板两端都占
 	const chromeLeft = !sidebarShown && !dual;
+	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
+	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
+	useRegisterActions({
+		findInThread:
+			coordinator || finding || away || rewind.active || dialog
+				? undefined
+				: () => uiStore.getState().setFind(threadId),
+	});
+	// 进入回退（另有一套键盘与行选择）、离开线程时收起
+	useEffect(() => {
+		if (rewind.active) closeFind();
+	}, [rewind.active, closeFind]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: threadId 变化即离开了上一个线程
+	useEffect(() => closeFind, [threadId, closeFind]);
 	const transcriptShown = !panelFull && onAgent;
 	const peerChrome = useMemo(
 		() => ({ left: chromeLeft, right: true }),
 		[chromeLeft],
 	);
 
-	// 输入坞高度（含软键盘内边距）→ 转录底部留白，最后一条消息不被玻璃托盘遮住。
-	// 收成胶囊时不改留白（改了会让内容高度跳动、把阅读位置推到底部又触发展开），只另记胶囊那一档的高度给「回到底部」定位
-	const dockRef = useRef<HTMLDivElement>(null);
-	const trayRef = useRef<HTMLDivElement>(null);
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const pillRowRef = useRef<HTMLSpanElement>(null);
-	const [dockH, setDockH] = useState(0);
-	const [miniH, setMiniH] = useState(0);
-	const measureDock = useCallback(() => {
-		const el = dockRef.current;
-		const tray = trayRef.current;
-		if (!el || tray?.hasAttribute("data-morphing")) return;
-		if (tray?.dataset.dock === "mini") setMiniH(el.offsetHeight);
-		else setDockH(el.offsetHeight);
-	}, []);
-	useLayoutEffect(() => {
-		const el = dockRef.current;
-		if (!el) return;
-		measureDock();
-		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(measureDock);
-		ro.observe(el, { box: "border-box" });
-		return () => ro.disconnect();
-	}, [measureDock]);
-
-	// 手机：往上翻历史时输入坞收成一条胶囊（DockPill），往下翻回来、回到底部或点胶囊时展开
+	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
-	const [miniWanted, setMini] = useState(false);
-	const mini = collapsible && miniWanted && !rewind.active;
-	const [draft, setDraft] = useState(false);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换线程或离开手机宽度时回到展开
-	useEffect(() => {
-		setMini(false);
-	}, [threadId, collapsible]);
-	const onReadDirection = useCallback((dir: "back" | "forward") => {
-		if (dir === "forward") {
-			setMini(false);
-			return;
-		}
-		const dock = dockRef.current;
-		setDraft(Boolean(dock?.querySelector("textarea")?.value.trim()));
-		// 收起前交出焦点：软键盘随之收起，收进胶囊的输入框不留着焦点
-		const focused = document.activeElement;
-		if (focused instanceof HTMLElement && dock?.contains(focused))
-			focused.blur();
-		setMini(true);
-	}, []);
+	const {
+		dockRef,
+		trayRef,
+		bodyRef,
+		pillRef,
+		dockH,
+		miniH,
+		mini,
+		setMini,
+		draft,
+		onReadDirection,
+		onExpand,
+	} = useCollapsingDock({
+		resetKey: threadId,
+		collapsible,
+		hold: rewind.active,
+	});
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
 		if (editorText) setMini(false);
-	}, [editorText]);
+	}, [editorText, setMini]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
 		if (quote) setMini(false);
-	}, [quote]);
-	useDockCollapse({
-		mini,
-		trayRef,
-		bodyRef,
-		measureRef: pillRowRef,
-		onSettle: measureDock,
-	});
-
+	}, [quote, setMini]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -799,7 +864,7 @@ export function ThreadScreen({
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
 		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
-	}, [morph]);
+	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）
 	const wasRewinding = useRef(false);
@@ -814,7 +879,7 @@ export function ThreadScreen({
 					?.focus({ preventScroll: true }),
 			);
 		}
-	}, [rewind.active]);
+	}, [rewind.active, dockRef]);
 
 	// 全局双击 Esc（焦点在转录区 / 页面空白处，且空闲、输入区草稿为空、无对话框或弹层）：
 	// 同样进入原位 Rewind，框选最后一个可 rewind 对象（输入框聚焦时的双击 Esc 由 Composer 自己处理）
@@ -917,6 +982,7 @@ export function ThreadScreen({
 			 * 面板覆盖其上；只有最大化和外层相邻标签需要让出位置。行高与滚动偏移原样保留，贴底照常跟随。
 			 */}
 			<div
+				ref={paneRef}
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
@@ -939,11 +1005,7 @@ export function ThreadScreen({
 								{(!snapshotReceived || awaitingReplay) &&
 								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
-										{known || conn !== "open" ? (
-											<Spinner size={18} />
-										) : (
-											t("thread.notFound")
-										)}
+										<Spinner size={18} />
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
@@ -963,7 +1025,9 @@ export function ThreadScreen({
 													items={transcriptItems}
 													footer={rewind.active ? undefined : transcriptFooter}
 													insetTop={
-														topInset + bleedTop + (rewind.active ? 32 : 0)
+														topInset +
+														bleedTop +
+														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 													}
 													insetBottom={dockH + 16}
 													onReadDirection={
@@ -975,6 +1039,7 @@ export function ThreadScreen({
 													rewind={rewind.transcript}
 													windowStart={windowStart}
 													onLoadEarlier={loadEarlier}
+													fillingEarlier={filling}
 												/>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
@@ -997,18 +1062,22 @@ export function ThreadScreen({
 							})
 						) : compactHeader ? (
 							// 标题栏按线程重建：改到一半的标题、打开的定时等不带到另一个线程
-							<CompactThreadHeader
-								key={threadId}
-								threadId={threadId}
-								veil={topInset}
-								safeTop={bleedTop}
-								chromeLeft={chromeLeft && transcriptShown}
-								chromeRight={transcriptShown}
-								visible={!away}
-								viewMenu={
-									peer && onAgent && <AgentViews threadId={threadId} compact />
-								}
-							/>
+							// 切到面板标签后 iOS 原生页头由面板那份登记，这份让出
+							<NativeHeaderContext.Provider value={!(nativePage && away)}>
+								<CompactThreadHeader
+									key={threadId}
+									threadId={threadId}
+									veil={topInset}
+									safeTop={bleedTop}
+									chromeLeft={chromeLeft && transcriptShown}
+									chromeRight={transcriptShown}
+									visible={!away}
+									viewMenu={
+										peer &&
+										onAgent && <AgentViews threadId={threadId} compact />
+									}
+								/>
+							</NativeHeaderContext.Provider>
 						) : (
 							<ThreadHeader
 								key={threadId}
@@ -1046,6 +1115,15 @@ export function ThreadScreen({
 						</div>
 					)}
 					<RewindTopPill ctrl={rewind} top={topInset + bleedTop - 4} />
+					{finding && !rewind.active && (
+						<FindBar
+							key={threadId}
+							threadId={threadId}
+							paneRef={paneRef}
+							top={topInset + bleedTop - 8}
+							onClose={closeFind}
+						/>
+					)}
 					{process && !rewind.active && (
 						<div
 							className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
@@ -1134,8 +1212,15 @@ export function ThreadScreen({
 											held={firstUi !== undefined || Boolean(plan)}
 										/>
 									)}
-									{!coordinator && (
+									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+									{(!coordinator || failedToStart) && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									)}
+									{!coordinator && (
+										<KeptCodeBanner
+											key={`kept-code:${threadId}`}
+											threadId={threadId}
+										/>
 									)}
 									{!coordinator && (
 										<ConfigCopiesBanner
@@ -1172,20 +1257,11 @@ export function ThreadScreen({
 									<DockPill
 										threadId={threadId}
 										bodyRef={bodyRef}
-										measureRef={pillRowRef}
+										measureRef={pillRef}
 										draft={draft}
 										plain={mainline}
 										shown={mini}
-										onExpand={(e) => {
-											setMini(false);
-											// 键盘激活（detail 为 0）：焦点交给输入框，不留在要变成 inert 的胶囊上（等托盘内容解除 inert 后）；触屏不弹软键盘
-											if (e.detail === 0)
-												requestAnimationFrame(() =>
-													dockRef.current
-														?.querySelector("textarea")
-														?.focus({ preventScroll: true }),
-												);
-										}}
+										onExpand={onExpand}
 									/>
 								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
@@ -1196,7 +1272,11 @@ export function ThreadScreen({
 				</Sheet>
 			</div>
 			{peer && !onAgent && (
-				<Sheet inset={false} className="absolute inset-0 min-w-0 pt-safe">
+				<Sheet
+					inset={false}
+					// iOS 悬浮页头自己让出顶部安全区
+					className={`absolute inset-0 min-w-0 ${nativePage ? "" : "pt-safe"}`}
+				>
 					<RightPanel threadId={threadId} peer chrome={peerChrome} />
 				</Sheet>
 			)}
@@ -1234,6 +1314,9 @@ export function ThreadScreen({
 						setMini={setMini}
 					/>
 				)}
+			{!hidden && (
+				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
+			)}
 			<ThreadDialogs threadId={threadId} />
 			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />

@@ -42,7 +42,6 @@ var boxErrStatus = map[string]int{
 	boxes.CodeAppLimit:           http.StatusConflict,
 	boxes.CodeDeployInProgress:   http.StatusConflict,
 	boxes.CodeBoxChanges:         http.StatusConflict,
-	boxes.CodeReleaseTooLarge:    http.StatusRequestEntityTooLarge,
 	// orbd 对 restart / rollback 的业务失败（OrbBoxResult.code）
 	"not_listening": http.StatusConflict,
 	"switch_failed": http.StatusConflict,
