@@ -12874,6 +12874,68 @@
 		"repoCannot": "Can’t undo {{repo}}: {{reason}}",
 		"mainRepo": "main repo"
 	},
+	"turnShip": {
+		"open": "Ship…",
+		"again": "Ship again…",
+		"running": "Shipping",
+		"checking": "Checking",
+		"title": "Ship",
+		"picked_one": "{{count}} of {{total}} selected",
+		"picked_other": "{{count}} of {{total}} selected",
+		"scope": "Scope",
+		"scopes": {
+			"turn": "This turn",
+			"all": "All changes"
+		},
+		"busy": "An agent is running. Can’t ship yet",
+		"stale": "Files changed",
+		"refresh": "Refresh",
+		"landed": "Already pushed",
+		"none": "Nothing to ship",
+		"pickFirst": "Select files",
+		"earlier": "Has earlier changes",
+		"earlierNote_one": "{{count}} file includes earlier changes",
+		"earlierNote_other": "{{count}} files include earlier changes",
+		"unsure": "May include earlier changes",
+		"direct": "Pushes straight to {{base}}, no PR",
+		"directRepo": "{{repo}} pushes straight to {{base}}, no PR",
+		"commits_one": "Also includes {{count}} existing commit",
+		"commits_other": "Also includes {{count}} existing commits",
+		"commitsRepo_one": "{{repo}} also includes {{count}} existing commit",
+		"commitsRepo_other": "{{repo}} also includes {{count}} existing commits",
+		"note": "Add a note",
+		"change": "Change how",
+		"newBranch": "new branch",
+		"mode": {
+			"pr": "Push and open PR to {{base}}",
+			"update": "Push to PR #{{number}}",
+			"updateAny": "Push to the open PR",
+			"push": "Push branch only",
+			"commit": "Commit only",
+			"direct": "Commit and push to {{base}}"
+		},
+		"done": {
+			"direct": "Pushed to {{base}}",
+			"push": "Pushed",
+			"commit": "Committed"
+		},
+		"state": {
+			"ok": "Matches your selection",
+			"diff": "Files differ from your selection",
+			"not_pushed": "Committed but not pushed",
+			"not_committed": "Nothing was committed",
+			"unknown": "Can’t tell which files were included"
+		},
+		"extra": "Extra",
+		"missing": "Missing",
+		"fix": "Ask agent to fix",
+		"askFiles": "Ask agent",
+		"fixExtra": "The last delivery included {{files}} by mistake. Please take them out",
+		"fixMissing": "The last delivery left out {{files}}. Please add them",
+		"askFilesText": "Which files did you actually commit just now?",
+		"sent_one": "Ship {{count}} file",
+		"sent_other": "Ship {{count}} files"
+	},
 	"turnUndo": {
 		"open": "Undo…",
 		"openMany_one": "Undo this turn…",

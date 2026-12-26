@@ -12874,6 +12874,68 @@
 		"repoCannot": "{{repo}} 不能撤：{{reason}}",
 		"mainRepo": "主仓库"
 	},
+	"turnShip": {
+		"open": "交付…",
+		"again": "再交付…",
+		"running": "交付中",
+		"checking": "核对中",
+		"title": "交付",
+		"picked_one": "已选 {{count}} / {{total}}",
+		"picked_other": "已选 {{count}} / {{total}}",
+		"scope": "范围",
+		"scopes": {
+			"turn": "只这一轮",
+			"all": "全部改动"
+		},
+		"busy": "有 agent 在跑，暂时不能交付",
+		"stale": "内容变了",
+		"refresh": "刷新",
+		"landed": "都推送过了",
+		"none": "没有可交付的文件",
+		"pickFirst": "先选文件",
+		"earlier": "含之前的改动",
+		"earlierNote_one": "有 {{count}} 个文件会带上之前的改动",
+		"earlierNote_other": "有 {{count}} 个文件会带上之前的改动",
+		"unsure": "可能带上之前的改动",
+		"direct": "直接推上 {{base}}，不开 PR",
+		"directRepo": "{{repo}} 直接推上 {{base}}，不开 PR",
+		"commits_one": "还会带上 {{count}} 个已有的提交",
+		"commits_other": "还会带上 {{count}} 个已有的提交",
+		"commitsRepo_one": "{{repo}} 还会带上 {{count}} 个已有的提交",
+		"commitsRepo_other": "{{repo}} 还会带上 {{count}} 个已有的提交",
+		"note": "补充说明",
+		"change": "换种方式",
+		"newBranch": "新分支",
+		"mode": {
+			"pr": "推送并开 PR 到 {{base}}",
+			"update": "推送到 PR #{{number}}",
+			"updateAny": "推送到已有的 PR",
+			"push": "只推送分支",
+			"commit": "只提交，不推送",
+			"direct": "提交并推送到 {{base}}"
+		},
+		"done": {
+			"direct": "已推上 {{base}}",
+			"push": "已推送",
+			"commit": "已提交"
+		},
+		"state": {
+			"ok": "和选的一致",
+			"diff": "带的文件和选的不一样",
+			"not_pushed": "提交了，没推上去",
+			"not_committed": "没有提交",
+			"unknown": "查不出带了哪些文件"
+		},
+		"extra": "多了",
+		"missing": "少了",
+		"fix": "让 agent 改正",
+		"askFiles": "问 agent",
+		"fixExtra": "这次交付多带了 {{files}}，请拿掉",
+		"fixMissing": "这次交付漏了 {{files}}，请补上",
+		"askFilesText": "刚才的交付实际提交了哪些文件？",
+		"sent_one": "交付 {{count}} 个文件",
+		"sent_other": "交付 {{count}} 个文件"
+	},
 	"turnUndo": {
 		"open": "撤回…",
 		"openMany_one": "撤回这一轮…",

@@ -57,6 +57,8 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("GET /git/diff", r.handleGitDiff)
 	mux.HandleFunc("GET /git/snapshot-diff", r.handleGitSnapshotDiff)
 	mux.HandleFunc("GET /git/turns", r.handleGitTurns)
+	mux.HandleFunc("GET /git/turn-ship", r.handleGitTurnShip)
+	mux.HandleFunc("GET /git/turn-shipped", r.handleGitTurnShipped)
 	mux.HandleFunc("POST /git/turn-undo/preview", r.handleTurnUndoPreview)
 	mux.HandleFunc("GET /git/turn-undo/diff", r.handleTurnUndoDiff)
 	mux.HandleFunc("POST /git/turn-undo", r.handleTurnUndo)

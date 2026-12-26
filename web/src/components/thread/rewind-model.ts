@@ -7,10 +7,13 @@
  *   保证回退到工具调用时保留完整工具输出、不破坏 `toolCall` / `toolResult` 配对。
  * - 支持多词过滤（拉丁词整词匹配，CJK 等子串匹配，与 omp `#compileFilter` 一致）与同分叉点的兄弟分支发现。
  */
+
 import type { Entry } from "../../api/client";
+import i18n from "../../i18n";
 import { parseAttachmentBlock } from "../../lib/attachments";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import { parseAutoMessage, startedByOwner } from "../../lib/oryn-message";
+import { parseTurnShip, shipText } from "../../lib/turn-ship";
 import { parseViewReceipt } from "../../lib/view/answer";
 import type { JsonRecord } from "../../state/message-builder";
 import { branchPath, groupMainFiles } from "../../state/transcript";
@@ -155,7 +158,8 @@ function isRealUserMessage(msg: JsonRecord): boolean {
 	return (
 		parseAutoMessage(msg, text) === null &&
 		startedByOwner(text) === null &&
-		parseViewReceipt(text) === null
+		parseViewReceipt(text) === null &&
+		parseTurnShip(text) === null
 	);
 }
 
@@ -223,7 +227,7 @@ function targetsFromBranch(branch: readonly Entry[]): RewindTarget[] {
 				// 视图回执（M33）预览显示作答正文，不露出标签与 JSON 围栏
 				const body = irc
 					? String(irc.body ?? text)
-					: (parseViewReceipt(text)?.display ?? text);
+					: (parseViewReceipt(text)?.display ?? shipText(text, i18n.t) ?? text);
 				targets.push({
 					rowKey: `e${e.seq}`,
 					anchorEntryId: e.entryId,

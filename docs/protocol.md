@@ -93,6 +93,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
+|`GET /api/v1/orbs/{id}/git/turn-ship`|`getOrbTurnShip`|`thread?`, `turn`, `base?`|`GitTurnShip`|
+|`GET /api/v1/orbs/{id}/git/turn-shipped`|`getOrbTurnShipped`|`thread?`, `turn`|`GitTurnShipped`|
 |`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
 |`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
 |`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|
@@ -206,6 +208,14 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
+
+**交付一轮的改动（hello 特性 `turn-ship`；runner 与协调宿主没有）**
+
+提交、推送、开 PR 都由 agent 做，这两个接口只读。快照多记起拍与收拍时的 HEAD（`base`、`tip`）。
+
+- `GET /git/turn-ship`（会唤醒）：这一轮净改动的每个路径现在是 `to_commit`、`to_push` 还是 `landed`（在 origin 的某个分支上）。`earlier`：起拍时的内容与当时的 HEAD 不同，而且现在的 HEAD 里也还不是起拍时的内容，提交它会带上更早的改动。快照没有 `base` 时 `unsure` 为真。`ahead` 是没推送的提交数，`beyond` 是比基线多的提交数。
+- `GET /git/turn-shipped`（不唤醒）：`turn` 是交付消息那一轮。`committed` 是 `base` 到 `tip` 之间变了的路径；这期间 HEAD 因提交以外的原因移动过（合并、变基、切换）就省略，不猜。`left` 是收拍时 `tip` 与工作区还不一样的路径。
+- **记录**：交付过哪一轮、选了哪些文件只写在发给 agent 的消息里，界面从消息里读回来（`web/src/lib/turn-ship.ts`），不另存。
 
 **撤回一轮的文件改动（hello 特性 `turn-undo`；runner 与协调宿主没有）**
 

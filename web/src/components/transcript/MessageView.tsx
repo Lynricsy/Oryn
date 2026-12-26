@@ -69,6 +69,7 @@ import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
+import { shipText } from "../../lib/turn-ship";
 import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
@@ -922,16 +923,19 @@ function UserMessage({
 	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
 	const receipt = auto ? null : parseViewReceipt(text);
-	const started = auto || receipt ? null : startedByOwner(text);
+	// 交付一轮改动的消息：气泡里只写动作与去向，发给 agent 的步骤不展开
+	const ship = auto || receipt ? null : shipText(text, t);
+	const started = auto || receipt || ship ? null : startedByOwner(text);
 	const shown =
 		receipt?.display ??
+		ship ??
 		(auto?.header.kind === "agent"
 			? auto.body
 			: started
 				? started.body || started.title
 				: text);
 	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
-	const rewindable = !auto && !receipt && !started;
+	const rewindable = !auto && !receipt && !ship && !started;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{

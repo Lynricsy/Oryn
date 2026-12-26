@@ -32,6 +32,7 @@ import { buildDraftEditsBlock } from "../lib/draft-edits";
 import { readConfigDoc } from "../lib/omp-config";
 import { parseSideQuestion } from "../lib/side-ask";
 import { parseModelSource } from "../lib/turn-role";
+import { parseTurnShip, type TurnShip } from "../lib/turn-ship";
 import type {
 	PromptCacheStatus,
 	RpcBtwHistoryRecord,
@@ -120,6 +121,7 @@ import {
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
+	seedShipped,
 } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockOwnerQuestions } from "./owner-questions";
@@ -7448,6 +7450,11 @@ export class MockServer {
 			await this.runAskTurn(threadId, /打断|cut off/i.test(text));
 			return;
 		}
+		const ship = parseTurnShip(text);
+		if (ship) {
+			await this.runShipTurn(threadId, ship);
+			return;
+		}
 		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
 		if (/子代理|subagents/i.test(text)) {
 			await this.runSubagents(threadId);
@@ -7806,6 +7813,81 @@ export class MockServer {
 		];
 		this.predictions.set(threadId, choices);
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
+	}
+
+	/**
+	 * 交付一轮的改动。补充说明里带「多带」时带的文件和选的不一样，「推不上」时推送失败，「合并过」时查不出带了哪些。
+	 */
+	private async runShipTurn(threadId: string, ship: TurnShip) {
+		const thread = this.threads.get(threadId);
+		const orbId = thread?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const note = ship.note ?? "";
+		const fails = note.includes("推不上");
+		const run = (command: string, i: string): MockToolStep => ({
+			thinking: i,
+			name: "bash",
+			args: { command, i },
+			result: {
+				content: [{ type: "text", text: "" }],
+				details: { exitCode: 0 },
+			},
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				run("git add -- … && git commit -m '…'", "提交选中的文件"),
+				run("git push origin HEAD", "推送"),
+			],
+			false,
+		);
+		if (orbId && turn)
+			seedShipped(
+				orbId,
+				turn,
+				ship.repos.map((r, i) => {
+					const odd = i === 0 && note.includes("多带");
+					return {
+						mount: r.mount,
+						known: true,
+						moved: true,
+						pushed: r.mode !== "commit" && !fails,
+						left: odd ? r.paths.slice(-1) : [],
+						...(note.includes("合并过")
+							? {}
+							: {
+									committed: odd
+										? [...r.paths.slice(0, -1), "web/src/lib/online.ts"]
+										: r.paths,
+								}),
+					};
+				}),
+			);
+		const opens = ship.repos.some((r) => r.mode === "pr") && !fails;
+		if (thread && opens)
+			this.upsertThread({
+				...(this.threads.get(threadId) ?? thread),
+				pulls: [
+					...(thread.pulls ?? []),
+					{
+						repo: "oryn-demo/webapp",
+						number: 585,
+						title: "交付这一轮的改动",
+						state: "open",
+						draft: false,
+						url: "https://github.com/oryn-demo/webapp/pull/585",
+						listening: true,
+					},
+				],
+			});
+		await this.runTextReply(
+			threadId,
+			fails
+				? "已经提交，推送被拒绝了。"
+				: opens
+					? "PR #585 开好了。"
+					: "推上去了。",
+		);
 	}
 
 	/** 「回看」场景已跑的轮数（按线程）。 */

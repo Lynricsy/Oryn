@@ -123,6 +123,9 @@ type snapshotTurn struct {
 	Mark  *headMark `json:"mark,omitempty"`
 	Noted bool      `json:"noted,omitempty"`
 	Moved bool      `json:"moved,omitempty"`
+	// Base、Tip 是起拍与收拍时的 HEAD：交付时靠它们看出更早的改动、提交了哪些文件
+	Base string `json:"base,omitempty"`
+	Tip  string `json:"tip,omitempty"`
 	// Rules 是整轮没变过的树外忽略规则（见 outsideRules）；变过时为空。Started 是起拍的时刻（unix 纳秒）
 	Rules   string   `json:"rules,omitempty"`
 	Started int64    `json:"started,omitempty"`
@@ -237,6 +240,9 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		s.Reason = "misaligned"
 	case phase == "start":
 		s.Start, s.Mark = tree, note.head
+		if note.head != nil {
+			s.Base = note.head.Head
+		}
 		refs += "create " + prefix + "start " + tree + "\n"
 	case s.Start == "":
 		s.Reason = "incomplete"
@@ -266,6 +272,9 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 				s.Mixed = note.others.shared || len(s.Saved) > 0
 			}
 			s.Mark = nil
+			if note.head != nil {
+				s.Tip = note.head.Head
+			}
 			refs += "verify " + prefix + "start " + s.Start + "\ncreate " + prefix + "end " + tree + "\n"
 		}
 	}

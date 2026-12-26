@@ -3566,6 +3566,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GitTurnList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-ship:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnShip
+      summary: 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+      description: 会唤醒 orb。没有净改动的仓库不列。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+      parameters:
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - { $ref: '#/components/parameters/GitBaseQuery' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnShip' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-shipped:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnShipped
+      summary: 一轮里实际提交了哪些文件、推上去没有
+      description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+      parameters:
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnShipped' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/turn-undo/preview:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -26417,6 +26462,51 @@ components:
       properties:
         restored: { type: integer }
         kept: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' }, description: 撤回之后又改过、没有恢复的文件 }
+    GitTurnShipFile:
+      type: object
+      required: [path, state, earlier]
+      properties:
+        path: { type: string, description: 仓库内相对路径；改名算一删一增两项 }
+        state:
+          type: string
+          enum: [to_commit, to_push, landed]
+          description: '`to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送'
+        earlier: { type: boolean, description: 里面还有这一轮开始之前就在、没有提交的改动 }
+    GitTurnShipRepo:
+      type: object
+      required: [files, ahead, beyond, unsure, mixed]
+      properties:
+        mount: { type: string }
+        branch: { type: string, description: 当前分支；分离 HEAD 时省略 }
+        base: { $ref: '#/components/schemas/GitBase' }
+        ahead: { type: integer, description: 当前分支上还没推到 origin 的提交数 }
+        beyond: { type: integer, description: 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead` }
+        unsure: { type: boolean, description: 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假 }
+        mixed: { type: boolean, description: 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的 }
+        files: { type: array, items: { $ref: '#/components/schemas/GitTurnShipFile' } }
+    GitTurnShip:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnShipRepo' } }
+    GitTurnShippedRepo:
+      type: object
+      required: [known, moved, pushed, left]
+      properties:
+        mount: { type: string }
+        known: { type: boolean, description: 快照完整；为假时其余各项没有意义 }
+        moved: { type: boolean, description: 收尾时的提交与开始时不同 }
+        pushed: { type: boolean, description: 收尾时的提交已经在 origin 的某个分支上 }
+        committed:
+          type: array
+          items: { type: string }
+          description: 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清
+        left: { type: array, items: { type: string }, description: 收尾时还有改动没提交的路径 }
+    GitTurnShipped:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnShippedRepo' } }
     GitTurnRepo:
       type: object
       required: [files]

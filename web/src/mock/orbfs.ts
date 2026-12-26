@@ -41,6 +41,9 @@ interface OrbFs {
 		{ main: GitFile[]; core: GitFile[] } | S["GitSnapshotReason"]
 	>;
 	undos: S["TurnUndoRecord"][];
+	/** 交付的那一轮 → 核对结果；`landed` 是推送过的路径（`挂载名\0路径`） */
+	shipped: Map<string, S["GitTurnShipped"]>;
+	landed: Set<string>;
 }
 
 const enc = new TextEncoder();
@@ -353,6 +356,20 @@ export function seedLargeSnapshot(orbId: string, turn: string): void {
 }
 
 /** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
+/** 记下一次交付的核对结果；推上去了的之后不再列。 */
+export function seedShipped(
+	orbId: string,
+	turn: string,
+	repos: S["GitTurnShippedRepo"][],
+): void {
+	const fs = orbFs(orbId);
+	fs.shipped.set(turn, { repos });
+	for (const r of repos)
+		if (r.pushed)
+			for (const p of r.committed ?? [])
+				fs.landed.add(`${r.mount ?? ""}\0${p}`);
+}
+
 export function seedReviewSnapshot(
 	orbId: string,
 	turn: string,
@@ -447,6 +464,8 @@ function orbFs(orbId: string): OrbFs {
 		git: seedGit(),
 		linked: new Map(),
 		snapshots: new Map(),
+		shipped: new Map(),
+		landed: new Set(),
 		undos: [],
 	};
 	orbs.set(orbId, fs);
@@ -1130,6 +1149,56 @@ async function handleTurnUndo(
 					})),
 			undos: fs.undos,
 		} satisfies S["GitTurnList"]);
+	if (op === "turn-ship") {
+		const at = all.findIndex((x) => x.turn === url.searchParams.get("turn"));
+		const saved = all[at]?.saved;
+		const repo = (
+			mount: string | undefined,
+			key: "main" | "core",
+		): S["GitTurnShipRepo"][] => {
+			if (!saved || typeof saved === "string" || saved[key].length === 0)
+				return [];
+			const before = all
+				.slice(0, at)
+				.flatMap((x) => (typeof x.saved === "string" ? [] : x.saved[key]))
+				.map((f) => f.path);
+			const ahead = mount ? 0 : fs.git.commits.length;
+			return [
+				{
+					mount,
+					branch: mount ? "oryn" : "oryn/session-seq",
+					base: {
+						name: mount ? "oryn" : "main",
+						ref: `refs/remotes/origin/${mount ? "oryn" : "main"}`,
+						mergeBase: "0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e",
+						approximate: false,
+					},
+					ahead,
+					beyond: ahead,
+					unsure: false,
+					mixed: false,
+					files: saved[key].flatMap((f) =>
+						[f.path, ...(f.oldPath ? [f.oldPath] : [])].map((path) => {
+							const landed = fs.landed.has(`${mount ?? ""}\0${path}`);
+							return {
+								path,
+								state: landed ? ("landed" as const) : ("to_commit" as const),
+								earlier: !landed && before.includes(path),
+							};
+						}),
+					),
+				},
+			];
+		};
+		return json({
+			repos: [...repo(undefined, "main"), ...repo("oryn-core", "core")],
+		} satisfies S["GitTurnShip"]);
+	}
+	if (op === "turn-shipped")
+		return json(
+			fs.shipped.get(url.searchParams.get("turn") ?? "") ??
+				({ repos: [] } satisfies S["GitTurnShipped"]),
+		);
 	if (op === "turn-undo/preview")
 		return json(
 			preview(((await req.json()) as S["TurnUndoPreviewRequest"]).turns),
@@ -1236,7 +1305,7 @@ export async function handleOrbFetch(
 							? boxDir
 							: fs.workdir,
 				};
-	if (area === "git" && (op === "turns" || op.startsWith("turn-undo")))
+	if (area === "git" && (op === "turns" || op.startsWith("turn-")))
 		return handleTurnUndo(fs, op, req, url);
 	return area === "fs"
 		? handleFs(fs, scope, op, req, url)
