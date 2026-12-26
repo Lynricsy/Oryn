@@ -27,6 +27,7 @@ import {
 } from "./format";
 import { useStatsSize } from "./size";
 import {
+	alignPrevious,
 	type ByKey,
 	comparisonOf,
 	dayRange,
@@ -45,7 +46,7 @@ import { Figures } from "./usage/Figures";
 import { MainChart } from "./usage/MainChart";
 import { Performance } from "./usage/Performance";
 import { Activity, Hours } from "./usage/Rhythm";
-import { nameGroups, rankGroups, seriesValues, TOP } from "./usage/series";
+import { headOf, nameGroups, rankGroups, seriesValues } from "./usage/series";
 import { ThreadHead, Threads } from "./usage/Threads";
 
 const MINUTE = 60_000;
@@ -169,13 +170,12 @@ export function UsageTab({
 	// 单看一天时缺省就带上前一天的同一小时
 	const [comparing, setComparing] = useState<boolean | null>(null);
 	const compared = Boolean(compare) && (comparing ?? single);
-	const span = w.to - w.from;
 	const marksQ = useUsageStats(
 		{
 			...scope,
 			from: compare?.compareFrom ?? w.from,
-			// 当天的前一段只到同一时刻；短横线要画满一整天，所以按整段取
-			to: compare ? compare.compareFrom + span : w.to,
+			// 当天的前一段只到同一时刻；短横线要画满，所以取到本段开始为止
+			to: compare ? w.from : w.to,
 			groupBy: w.grain,
 			tools: false,
 		},
@@ -189,17 +189,15 @@ export function UsageTab({
 	const noPrice =
 		total !== undefined &&
 		total.total.costUsd === 0 &&
-		tokensOf(total.total) > 0 &&
-		!total.previous?.total.costUsd;
+		tokensOf(total.total) > 0;
 	const metric = noPrice && params.metric === "cost" ? "tokens" : params.metric;
 	const main = mainQ.data;
 	// 刚换分组、新数据还没到时留着的是上一个分组的数：名字、颜色和点开后的筛选都按数据自己的分组算
 	const by = (main?.groupBy ?? params.by) as ByKey;
 	const groups = main ? rankGroups(main, metric) : [];
 	const names = nameGroups(by, groups, t);
-	const top = groups
-		.slice(0, TOP)
-		.filter((g) => g.key !== OTHER_KEY && metricOf(metric, g) > 0)
+	const top = headOf(groups)
+		.filter((g) => metricOf(metric, g) > 0)
 		.map((g) => g.key);
 	const colorOf = useSeriesColors(by, main ? top : NONE);
 	const hasRest = groups.some(
@@ -298,7 +296,12 @@ export function UsageTab({
 				>
 					<Figures
 						total={total}
-						models={modelQ.data}
+						// 换范围时两份数不一起到：只用与合计同一段的
+						models={
+							modelQ.isPlaceholderData === totalQ.isPlaceholderData
+								? modelQ.data
+								: undefined
+						}
 						noPrice={noPrice}
 						metric={metric}
 						grain={w.grain}
@@ -350,11 +353,15 @@ export function UsageTab({
 										compared={compared}
 										onCompare={setComparing}
 										marks={
-											marksQ.data
-												? points.map((_, i) => {
-														const g = marksQ.data?.groups[i];
-														return g ? metricOf(metric, g) : 0;
-													})
+											compare && marksQ.data && !marksQ.isPlaceholderData
+												? alignPrevious(
+														points,
+														w.from,
+														marksQ.data.groups,
+														compare.compareFrom,
+														w.grain,
+														(g) => metricOf(metric, g),
+													)
 												: undefined
 										}
 										peakThread={peakThread}
@@ -409,6 +416,7 @@ export function UsageTab({
 								}
 								onOpen={openDim}
 								ready={headReady}
+								pollMs={opts.pollMs}
 							/>
 						)}
 						{total && (
@@ -418,6 +426,7 @@ export function UsageTab({
 								elapsed={elapsed}
 								scope={scope}
 								wide={!changesShown}
+								dimmed={totalQ.isPlaceholderData}
 							/>
 						)}
 					</div>
@@ -446,10 +455,19 @@ export function UsageTab({
 								className="@4xl:col-span-2"
 								data={yearQ.data}
 								metric={metric}
-								firstDay={daysWindow(1, earliestTs ?? now).from}
+								firstDay={
+									daysWindow(
+										1,
+										// 不知道最早的记录时，从图里第一天有用量的算起
+										earliestTs ??
+											yearQ.data.groups.find((g) => g.requests > 0)?.start ??
+											now,
+									).from
+								}
 								from={w.from}
 								to={w.to}
 								onOpen={(d) => onDrill(dayRange(d))}
+								dimmed={yearQ.isPlaceholderData}
 							/>
 						) : (
 							yearQ.isPending && (
@@ -463,6 +481,7 @@ export function UsageTab({
 								data={hourQ.data}
 								metric={metric}
 								sub={single ? t("stats.hours.last30") : undefined}
+								dimmed={hourQ.isPlaceholderData}
 							/>
 						) : (
 							hourQ.isPending && <Skeleton variant="block" height={210} />

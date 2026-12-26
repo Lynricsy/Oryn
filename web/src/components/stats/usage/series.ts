@@ -6,7 +6,13 @@ import { type GroupDim, groupName, metricOf, OTHER_KEY } from "../format";
 import type { MetricKey } from "../statsParams";
 
 /** 单独显示的项数，其余并成「其他」 */
-export const TOP = 5;
+const TOP = 5;
+
+/** 单独列出的几项。只多出一项时也直接列出来，不写成「其他 1 项」。 */
+export function headOf(groups: readonly UsageStat[]): UsageStat[] {
+	const own = groups.filter((g) => g.key !== OTHER_KEY);
+	return own.slice(0, groups.length === TOP + 1 ? TOP + 1 : TOP);
+}
 
 export interface Named {
 	key: string;

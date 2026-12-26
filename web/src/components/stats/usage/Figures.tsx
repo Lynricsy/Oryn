@@ -211,7 +211,7 @@ export function Figures({
 						)}
 					</InfoTip>
 				}
-				corner={corner("cost")}
+				corner={noPrice ? undefined : corner("cost")}
 				value={noPrice ? t("stats.detail.noPrice") : statCost(cur.costUsd)}
 				foot={[
 					cur.requests > 0 &&

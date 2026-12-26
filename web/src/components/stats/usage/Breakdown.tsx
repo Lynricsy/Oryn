@@ -16,7 +16,7 @@ import {
 } from "../format";
 import { MoreButton, ROW, StatsCard, Swatch } from "../StatsCard";
 import { BYS, type ByKey, type MetricKey } from "../statsParams";
-import { type Named, TOP } from "./series";
+import { headOf, type Named } from "./series";
 
 const GRID = "grid grid-cols-[minmax(0,1fr)_60px_48px_36px] items-center gap-2";
 
@@ -52,7 +52,7 @@ export function Breakdown({
 	const { t } = useTranslation();
 	const [all, setAll] = useState(false);
 	const total = groups.reduce((a, g) => a + metricOf(metric, g), 0);
-	const top = groups.slice(0, TOP).filter((g) => g.key !== OTHER_KEY);
+	const top = headOf(groups);
 	const rest = groups.slice(top.length);
 	const restValue = rest.reduce((a, g) => a + metricOf(metric, g), 0);
 	const folded = rest.some((g) => g.key === OTHER_KEY);

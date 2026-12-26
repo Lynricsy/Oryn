@@ -80,6 +80,8 @@ function PeriodRow({
 }
 
 /** 链到预算设置（设置 → 花费提醒），外观同小号按钮。 */
+export const BUDGET_PATH = "/settings/spending";
+
 export function BudgetSettingsLink({
 	children,
 	variant = "secondary",
@@ -89,7 +91,7 @@ export function BudgetSettingsLink({
 }): ReactNode {
 	return (
 		<Link
-			to="/settings/spending"
+			to={BUDGET_PATH}
 			className={`inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-xs transition-colors duration-150 ${variant === "secondary" ? "border border-border bg-panel text-fg shadow-xs hover:bg-hover" : "text-muted hover:bg-hover hover:text-fg"}`}
 		>
 			{variant === "secondary" && <Icon name="coin" size={13} />}

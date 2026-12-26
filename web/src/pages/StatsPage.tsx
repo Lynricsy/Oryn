@@ -17,7 +17,7 @@ import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
 import { useElementWidth } from "../components/files/hooks";
 import { PageTop } from "../components/layout/PageHeader";
 import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
-import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
+import { hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
 import { KpiSkeleton } from "../components/stats/parts";
@@ -171,12 +171,10 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							filterKeys={TAB_FILTERS[tab]}
 							onChange={onChange}
 							links={exportLinks(tab, params, w)}
-							extra={
-								tab === "usage" && budget.data && !hasBudget(budget.data) ? (
-									<BudgetSettingsLink>
-										{t("stats.budget.open")}
-									</BudgetSettingsLink>
-								) : undefined
+							budgetLink={
+								tab === "usage" &&
+								budget.data !== undefined &&
+								!hasBudget(budget.data)
 							}
 						/>
 						{backfill && (

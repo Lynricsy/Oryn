@@ -81,6 +81,14 @@ export type UsageQuery = StatsScope & {
 	tools?: boolean;
 };
 
+/**
+ * 比较段的终点随时钟走（今天只比到同一时刻），不进查询键：否则每分钟都是一份新查询。到点重取时用当时的终点。
+ */
+function withoutCutoff<T extends { compareTo?: number }>(q: T) {
+	const { compareTo: _to, ...key } = q;
+	return key;
+}
+
 export interface UsageOptions {
 	/** 换范围、换筛选时先留着上一次的结果（`isPlaceholderData`），不闪成占位 */
 	keep?: boolean;
@@ -94,7 +102,7 @@ export function useUsageStats(
 	{ keep, pollMs = POLL_MS }: UsageOptions = {},
 ) {
 	return useQuery({
-		queryKey: statsKeys.usage(q),
+		queryKey: statsKeys.usage(withoutCutoff(q)),
 		enabled,
 		staleTime: Math.max(STATS_STALE_MS, pollMs / 2),
 		refetchInterval: pollMs,
@@ -114,12 +122,16 @@ export type ChangesQuery = Omit<StatsScope, "tz"> & {
 };
 
 /** 两段时间之间变化最大的分组。 */
-export function useUsageChanges(q: ChangesQuery, enabled = true) {
+export function useUsageChanges(
+	q: ChangesQuery,
+	enabled = true,
+	pollMs = POLL_MS,
+) {
 	return useQuery({
 		enabled,
-		queryKey: statsKeys.changes(q),
-		staleTime: STATS_STALE_MS,
-		refetchInterval: POLL_MS,
+		queryKey: statsKeys.changes(withoutCutoff(q)),
+		staleTime: Math.max(STATS_STALE_MS, pollMs / 2),
+		refetchInterval: pollMs,
 		placeholderData: keepPreviousData,
 		queryFn: () =>
 			unwrap(api.GET("/api/v1/stats/usage/changes", { params: { query: q } })),

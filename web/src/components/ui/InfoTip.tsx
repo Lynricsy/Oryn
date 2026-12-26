@@ -1,7 +1,7 @@
 /**
  * 小问号提示：放口径、算法这类细节，不常驻在界面上。鼠标悬停或键盘聚焦时出现，触屏点一下打开、点别处关闭。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Floating } from "./Floating";
 import { Icon } from "./icons";
 
@@ -14,6 +14,7 @@ export function InfoTip({
 	children: ReactNode;
 }): ReactNode {
 	const [open, setOpen] = useState<"hover" | "pin" | null>(null);
+	const id = useId();
 	const ref = useRef<HTMLSpanElement>(null);
 	useEffect(() => {
 		if (!open) return;
@@ -46,14 +47,20 @@ export function InfoTip({
 				type="button"
 				aria-label={label}
 				aria-expanded={open !== null}
+				aria-describedby={open ? id : undefined}
 				className="tap grid size-4 place-items-center rounded-full text-faint hover:text-fg"
 				onClick={() => setOpen((o) => (o === "pin" ? null : "pin"))}
+				onFocus={(e) => {
+					if (e.currentTarget.matches(":focus-visible"))
+						setOpen((o) => o ?? "hover");
+				}}
 				onBlur={() => setOpen(null)}
 			>
 				<Icon name="info" size={13} />
 			</button>
 			{open && (
 				<Floating
+					id={id}
 					role="tooltip"
 					align="start"
 					motion={false}

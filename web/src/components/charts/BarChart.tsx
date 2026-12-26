@@ -77,7 +77,7 @@ export function BarChart({
 	/** 每桶平均（虚线） */
 	average?: number;
 	/** 前一段同位置的值（柱上短横线） */
-	marks?: number[];
+	marks?: (number | undefined)[];
 	/** 标在柱顶的高点：数值与一行小字 */
 	notes?: { i: number; text?: string }[];
 	/** 「现在」落在第几个桶（可以是小数） */
@@ -99,7 +99,7 @@ export function BarChart({
 	const n = buckets.length;
 	const { totals, max, step } = useMemo(() => {
 		const tot = values.map((v) => v.reduce((a, x) => a + Math.max(x, 0), 0));
-		const top = Math.max(0, ...tot, ...(marks ?? []));
+		const top = Math.max(0, ...tot, ...(marks ?? []).map((v) => v ?? 0));
 		const s = niceScale(top, 4).step;
 		return { totals: tot, step: s, max: Math.max(1, Math.ceil(top / s)) * s };
 	}, [values, marks]);
@@ -279,19 +279,22 @@ export function BarChart({
 						))}
 					</g>
 				))}
-				{marks?.map((v, i) => (
-					<line
-						// biome-ignore lint/suspicious/noArrayIndexKey: 按桶的位置对齐
-						key={i}
-						x1={x(i) - 1}
-						x2={x(i) + bw + 1}
-						y1={y(v)}
-						y2={y(v)}
-						stroke="var(--text-muted)"
-						strokeWidth={1.5}
-						strokeOpacity={0.65}
-					/>
-				))}
+				{marks?.map(
+					(v, i) =>
+						v !== undefined && (
+							<line
+								// biome-ignore lint/suspicious/noArrayIndexKey: 按桶的位置对齐
+								key={i}
+								x1={x(i) - 1}
+								x2={x(i) + bw + 1}
+								y1={y(v)}
+								y2={y(v)}
+								stroke="var(--text-muted)"
+								strokeWidth={1.5}
+								strokeOpacity={0.65}
+							/>
+						),
+				)}
 				{average !== undefined && average > 0 && (
 					<line
 						x1={LEFT}

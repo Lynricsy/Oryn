@@ -37,7 +37,7 @@ export function SparkBars({
 				<span
 					// biome-ignore lint/suspicious/noArrayIndexKey: 按位置对齐的序列
 					key={i}
-					className="min-w-0 flex-1 rounded-t-[2px]"
+					className="min-w-0 max-w-[14%] flex-1 rounded-t-[2px]"
 					style={{
 						height: v > 0 ? Math.max(2, (v / max) * height) : 1,
 						background:

@@ -72,12 +72,15 @@ export function Performance({
 	elapsed,
 	scope,
 	className = "",
+	dimmed,
 	wide,
 }: {
 	total: UsageStats;
 	elapsed: number;
 	scope: StatsScope;
 	className?: string;
+	/** 留着的是上一个条件的数 */
+	dimmed: boolean;
 	/** 独占一整行时四项并排 */
 	wide?: boolean;
 }): ReactNode {
@@ -92,7 +95,7 @@ export function Performance({
 	return (
 		<StatsCard
 			testId="stats-performance"
-			className={className}
+			className={`transition-opacity duration-150 ${dimmed ? "opacity-60" : ""} ${className}`}
 			title={t("stats.ops.title")}
 			action={
 				tools && (
@@ -179,9 +182,7 @@ function Tools({ scope }: { scope: StatsScope }): ReactNode {
 	const { t } = useTranslation();
 	const { model: _m, provider: _p, ...q } = scope;
 	const query = useToolStats({ ...q, limit: 8 });
-	const rows = (query.data?.tools ?? []).filter(
-		(r) => r.tool !== OTHER_KEY && r.calls > 0,
-	);
+	const rows = (query.data?.tools ?? []).filter((r) => r.calls > 0);
 	const max = Math.max(0.01, ...rows.map((r) => r.errors / r.calls));
 	const grid =
 		"grid grid-cols-[minmax(0,1fr)_64px_44px_48px] items-center gap-2";
@@ -208,7 +209,7 @@ function Tools({ scope }: { scope: StatsScope }): ReactNode {
 					className={`${grid} min-h-[30px] border-border border-t`}
 				>
 					<span className="truncate" title={r.tool}>
-						{r.tool}
+						{r.tool === OTHER_KEY ? t("stats.other") : r.tool}
 					</span>
 					<ShareBar share={r.errors / r.calls / max} color="--viz-5" />
 					<span className="text-right text-muted">{statCount(r.calls)}</span>
