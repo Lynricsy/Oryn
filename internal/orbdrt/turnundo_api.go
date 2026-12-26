@@ -255,7 +255,7 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	}
 	var steps []undoStep
 	var saved []string
-	rules := map[string]bool{}
+	at := map[string]*snapshotTurn{}
 	for _, turn := range turns {
 		if idx.find(turn) == nil {
 			without(turn, apigen.TurnUndoMissing)
@@ -275,12 +275,12 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 			without(s.Turn, apigen.TurnUndoReason(why))
 			continue
 		}
-		step, err := r.loadUndoStep(ctx, repo.top, s.Turn, rng.from, rng.to, maxSnapshotFiles)
+		step, err := r.loadUndoStep(ctx, repo.top, s.Turn, rng.from, rng.to, maxSnapshotFiles, nil)
 		if err != nil {
 			return u, err
 		}
 		steps = append(steps, step)
-		rules[s.Turn] = s.Rules
+		at[s.Turn] = &s
 		saved = append(saved, s.Saved...)
 		u.view.Mixed = u.view.Mixed || s.Mixed
 	}
@@ -298,8 +298,14 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	if err != nil {
 		return u, err
 	}
+	rules, err := r.outsideRules(ctx, repo.top)
+	if err != nil {
+		return u, err
+	}
 	for i := range steps {
-		if steps[i].hidden, err = r.hiddenBefore(ctx, repo.top, steps[i], rules[steps[i].turn], now, tree); err != nil {
+		s := at[steps[i].turn]
+		steps[i].started = s.Started
+		if steps[i].hidden, err = r.hiddenBefore(ctx, repo.top, steps[i], s.Rules != rules, now, tree); err != nil {
 			return u, err
 		}
 	}
@@ -601,10 +607,6 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 
 // planRestore 把撤回当成一轮改动再退掉。kept 是不能恢复的，n 是恢复（或已经是恢复后样子）的项数。
 func (r *Runtime) planRestore(ctx context.Context, repo undoRecordRepo) (work undoWork, kept []undoneFile, n int, err error) {
-	step, err := r.loadUndoStep(ctx, repo.Top, "", repo.Before, repo.After, math.MaxInt)
-	if err != nil {
-		return work, nil, 0, err
-	}
 	perm := map[string]fs.FileMode{}
 	var groups [][]string
 	left := map[string]bool{}
@@ -615,9 +617,20 @@ func (r *Runtime) planRestore(ctx context.Context, repo undoRecordRepo) (work un
 		}
 		maps.Copy(perm, f.Perm)
 	}
+	// 只认撤回时就算一件事的改名：重新推断的可能牵上已经恢复过的，或把两件事并成一件
+	step, err := r.loadUndoStep(ctx, repo.Top, "", repo.Before, repo.After, math.MaxInt, func(a, b string) bool {
+		return slices.ContainsFunc(groups, func(g []string) bool { return slices.Contains(g, a) && slices.Contains(g, b) })
+	})
+	if err != nil {
+		return work, nil, 0, err
+	}
 	step.units = slices.DeleteFunc(step.units, func(u undoUnit) bool { return !left[u.path] }) // 之前恢复过的不再动
 	// 撤回本身就可能让改动数超过平时拍摄的上限，那也得能恢复
-	tree, reason := r.captureTreeUpTo(ctx, repo.Top, maxSnapshotFiles+2*len(step.units))
+	var put []string // 撤回写过的，放回去后就被忽略的也要看得见
+	for _, u := range step.units {
+		put = append(put, u.paths()...)
+	}
+	tree, reason := r.captureTreeUpTo(ctx, repo.Top, maxSnapshotFiles+2*len(step.units), put...)
 	if reason != "" {
 		return work, nil, 0, errf(http.StatusConflict, "git_failed", "could not read the working tree of %s: %s", repo.Top, reason)
 	}

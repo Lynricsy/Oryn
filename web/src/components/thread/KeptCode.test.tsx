@@ -30,8 +30,10 @@ function mount(
 		const body = req.method === "POST" ? await req.text() : undefined;
 		if (req.method !== "GET")
 			calls.push(`${req.method} ${pathname.split("/").at(-1)} ${body ?? ""}`);
-		const res = await mock.handle(req.method, pathname, async () =>
-			JSON.parse(body ?? ""),
+		const res = await mock.handle(
+			req.method,
+			pathname.replace("/api/v1/", ""),
+			async () => JSON.parse(body ?? ""),
 		);
 		if (!res) return new Response("{}");
 		if (req.method !== "GET") return res;

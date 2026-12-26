@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -41,6 +42,7 @@ type undoneFile struct {
 type undoRecordRepo struct {
 	Mount  string       `json:"mount,omitempty"`
 	Top    string       `json:"top"`
+	GitDir string       `json:"gitDir"` // 这份工作树自己的 git 目录；同一仓库的几份工作树共用引用，靠它分辨
 	Before string       `json:"before"`
 	After  string       `json:"after"`
 	Files  []undoneFile `json:"files"`
@@ -63,8 +65,20 @@ type undoJob struct {
 
 type undoRepoJobs struct {
 	Changes []undoChange `json:"changes"`
-	Temps   []string     `json:"temps"`          // 各改动的临时文件（仓库内相对路径）；删除的为空
-	Back    []string     `json:"back,omitempty"` // 退回时用的临时文件
+	Temps   []string     `json:"temps"`            // 各改动的临时文件（仓库内相对路径）；删除的为空
+	Back    []string     `json:"back,omitempty"`   // 退回时用的临时文件
+	Placed  []undoPlaced `json:"placed,omitempty"` // 备好的各临时文件，换上之后还是这个样子
+}
+
+// undoPlaced 认得出自己写的文件：内容碰巧一样、但时间或权限不同的，是别人写的或改过的。
+type undoPlaced struct {
+	Mode  fs.FileMode `json:"mode"`
+	Size  int64       `json:"size"`
+	Mtime int64       `json:"mtime"`
+}
+
+func placedOf(st fs.FileInfo) undoPlaced {
+	return undoPlaced{Mode: st.Mode(), Size: st.Size(), Mtime: st.ModTime().UnixNano()}
 }
 
 type undoState struct {
@@ -298,6 +312,22 @@ func (w *undoWriter) put(i int, c undoChange) error {
 	return w.root.Rename(w.temps[i], c.Path)
 }
 
+// placed 是备好的各临时文件的样子。
+func (w *undoWriter) placed() ([]undoPlaced, error) {
+	out := make([]undoPlaced, len(w.temps))
+	for i, t := range w.temps {
+		if t == "" {
+			continue
+		}
+		st, err := w.root.Lstat(t)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = placedOf(st)
+	}
+	return out, nil
+}
+
 // create 把临时文件放到还没有东西的位置；有了就失败，不覆盖。
 func (w *undoWriter) create(tmp, path string) error {
 	if dir := pathDir(path); dir != "." {
@@ -327,7 +357,7 @@ func (w *undoWriter) create(tmp, path string) error {
 // dropHollow 去掉占着位置的空目录（里面也只有空目录），报告位置有没有让出来。只用不递归的删除，目录里有东西就删不掉。
 func (w *undoWriter) dropHollow(path string) bool {
 	st, err := w.root.Lstat(path)
-	if err != nil || !st.IsDir() {
+	if err != nil || !st.IsDir() || w.r.keepsDir(w.top, path, st) {
 		return false
 	}
 	d, err := w.root.Open(path)
@@ -351,16 +381,21 @@ func (w *undoWriter) dropHollow(path string) bool {
 // 设了特别权限的也留着，放回来时还原不出那个权限。
 func (w *undoWriter) dropEmpty(dir string) {
 	for ; dir != "."; dir = pathDir(dir) {
-		abs := filepath.Join(w.top, filepath.FromSlash(dir))
-		for _, t := range w.r.threadList() {
-			if cwd := t.cwd(); cwd != "" && within(cwd, abs) {
-				return
-			}
-		}
-		if st, err := w.root.Lstat(dir); err != nil || st.Mode().Perm()&0o055 != 0o055 || w.root.Remove(dir) != nil {
+		if st, err := w.root.Lstat(dir); err != nil || w.r.keepsDir(w.top, dir, st) || w.root.Remove(dir) != nil {
 			return
 		}
 	}
+}
+
+// keepsDir 报告空了也不能去掉的目录。
+func (r *Runtime) keepsDir(top, dir string, st fs.FileInfo) bool {
+	abs := filepath.Join(top, filepath.FromSlash(dir))
+	for _, t := range r.threadList() {
+		if cwd := t.cwd(); cwd != "" && within(cwd, abs) {
+			return true
+		}
+	}
+	return st.Mode().Perm()&0o055 != 0o055
 }
 
 // close 清掉还没用上的临时文件与暂存的内容。
@@ -401,6 +436,9 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 	}()
 	for _, k := range works {
 		var err error
+		if k.repo.GitDir, err = r.gitDirOf(ctx, k.repo.Top); err != nil {
+			return err
+		}
 		if k.repo.After, err = r.changeTree(ctx, k.repo.Top, k.repo.Before, k.changes); err != nil {
 			return err
 		}
@@ -443,6 +481,14 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 			if err := w.place(); err != nil {
 				return err
 			}
+		}
+		for i, w := range writers {
+			if job.Writes[i].Placed, err = w.placed(); err != nil {
+				return err
+			}
+		}
+		if err := r.writeUndoState(*st); err != nil {
+			return err
 		}
 		for _, w := range writers {
 			if err := w.commit(); err != nil {
@@ -487,11 +533,20 @@ func (r *Runtime) pinUndo(ctx context.Context, rec undoRecord) error {
 
 // pinned 报告 top 里还留着这次操作的两棵树：原来的位置换成了别的仓库时，记录与它无关，不能照着写。
 func (r *Runtime) pinned(ctx context.Context, id string, repo undoRecordRepo) (bool, error) {
-	if real, err := filepath.EvalSymlinks(repo.Top); err != nil || real != repo.Top {
+	real, err := filepath.EvalSymlinks(repo.Top)
+	if err == nil && real == repo.Top {
+		_, err = os.Lstat(filepath.Join(repo.Top, ".git"))
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil: // 说不清的不当成已经换掉：留着日志，下次再看
+		return false, fsError(err)
+	case real != repo.Top:
 		return false, nil
 	}
-	if _, err := os.Lstat(filepath.Join(repo.Top, ".git")); err != nil {
-		return false, nil
+	if dir, err := r.gitDirOf(ctx, repo.Top); err != nil || dir != repo.GitDir {
+		return false, err
 	}
 	out, _, err := r.gitOK(ctx, repo.Top, nil, 4096, "--no-replace-objects", "for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", undoRefs+id+"/")
 	if err != nil {
@@ -577,6 +632,13 @@ func (r *Runtime) settleUndo(ctx context.Context, st *undoState, tell bool) (lef
 		}
 		if !ours {
 			r.log.Warn("the repository of an interrupted undo is gone", "repo", repo.Top)
+			if n > 0 {
+				var paths []string
+				for _, c := range job.Writes[i].Changes[:n] {
+					paths = append(paths, c.Path)
+				}
+				left = append(left, undoSelection(repo.Mount, paths))
+			}
 			continue
 		}
 		kept, err := r.settleRepo(ctx, st, i, n)
@@ -618,9 +680,19 @@ func (r *Runtime) settleRepo(ctx context.Context, st *undoState, i, begun int) (
 	root.Close()
 	var back []undoChange
 	was := map[string]undoChange{}
-	for _, c := range jobs.Changes[:begun] {
+	var theirs []string // 不是写成的那个样子：别人写的，或后来改过权限的
+	for i, c := range jobs.Changes[:begun] {
 		was[c.Path] = c
+		if !c.To.none() {
+			if st, err := os.Lstat(filepath.Join(repo.Top, filepath.FromSlash(c.Path))); err != nil || placedOf(st) != jobs.Placed[i] {
+				theirs = append(theirs, c.Path)
+				continue
+			}
+		}
 		back = append(back, undoChange{Path: c.Path, From: c.To, To: c.From})
+	}
+	if kept, err = r.unlike(ctx, repo, theirs, was); err != nil {
+		return nil, err
 	}
 	// 只看磁盘上的内容是不是写成的样子，不重新拍树：写过的文件后来被忽略了，树里看不到
 	var prints map[string]fs.FileInfo

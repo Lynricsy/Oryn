@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // 撤回一轮的文件改动之前必须知道、而两棵树说不出来的事：这一轮里 HEAD 有没有因为切换、拉取、合并、重置而移动
@@ -23,9 +25,9 @@ type headMark struct {
 	Head string `json:"head,omitempty"`
 	Size int64  `json:"size,omitempty"`
 	// Tail 是 Size 之前最后一小段的摘要：移动记录被清理重写过时对不上，位置就不能用了
-	Tail string `json:"tail,omitempty"`
-	// Rules 是 info/exclude 的摘要：它不在树里，改了之后本来看不见的文件会像是新建的
-	Rules string `json:"rules,omitempty"`
+	Tail  string `json:"tail,omitempty"`
+	Rules string `json:"rules,omitempty"` // 见 outsideRules
+	At    int64  `json:"at,omitempty"`    // unix 纳秒
 
 	log string
 }
@@ -33,6 +35,7 @@ type headMark struct {
 const headTailBytes = 256
 
 func (r *Runtime) headMark(ctx context.Context, top string) (*headMark, error) {
+	at := time.Now().UnixNano()
 	head, err := r.revParse(ctx, top, "HEAD^{commit}")
 	if err != nil {
 		return nil, err
@@ -41,16 +44,10 @@ func (r *Runtime) headMark(ctx context.Context, top string) (*headMark, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &headMark{Head: head, log: strings.TrimSuffix(string(out), "\n")}
-	if out, _, err = r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"); err != nil {
+	m := &headMark{Head: head, At: at, log: strings.TrimSuffix(string(out), "\n")}
+	if m.Rules, err = r.outsideRules(ctx, top); err != nil {
 		return nil, err
 	}
-	rules, err := os.ReadFile(strings.TrimSuffix(string(out), "\n"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	sum := sha256.Sum256(rules)
-	m.Rules = hex.EncodeToString(sum[:8])
 	f, err := os.Open(m.log)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
@@ -65,6 +62,37 @@ func (r *Runtime) headMark(ctx context.Context, top string) (*headMark, error) {
 	m.Size = st.Size()
 	m.Tail, err = tailSum(f, m.Size)
 	return m, err
+}
+
+// outsideRules 是树里看不到的忽略规则（info/exclude 与 core.excludesFile）的摘要：它们改了之后，本来看不见的文件会像是新建的。
+func (r *Runtime) outsideRules(ctx context.Context, top string) (string, error) {
+	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	files := []string{strings.TrimSuffix(string(out), "\n")}
+	res, err := r.git(ctx, top, nil, 64<<10, "config", "--type=path", "--get", "core.excludesFile")
+	switch {
+	case err != nil:
+		return "", err
+	case res.code == 0:
+		p := strings.TrimSuffix(string(res.out), "\n")
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(top, p)
+		}
+		files = append(files, p)
+	default:
+		files = append(files, filepath.Join(r.home, ".config", "git", "ignore"))
+	}
+	h := sha256.New()
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		fmt.Fprintf(h, "%d\n%s", len(b), b)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8]), nil
 }
 
 func tailSum(f io.ReaderAt, size int64) (string, error) {

@@ -714,11 +714,12 @@ func TestBrowserProxyConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "orynd.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
-		"\nbrowser_proxy: {dial_timeout: 5s, max_tunnels: 2048}\n"), 0o600))
+		"\nbrowser_proxy: {dial_timeout: 5s, max_tunnels: 2048, geoip_db: /var/lib/oryn/GeoLite2-City.mmdb}\n"), 0o600))
 	got, err := LoadOrynd(path)
 	require.NoError(t, err)
 	assert.Equal(t, 5*time.Second, got.BrowserProxy.DialTimeout.D())
 	assert.Equal(t, 2048, got.BrowserProxy.MaxTunnels)
+	assert.Equal(t, "/var/lib/oryn/GeoLite2-City.mmdb", got.BrowserProxy.GeoIPDB)
 	assert.Equal(t, 128, got.BrowserProxy.MaxTunnelsPerOrb, "未写的键保持默认")
 }
 
