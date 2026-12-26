@@ -22,13 +22,12 @@ import {
 	totalsOf,
 } from "../../lib/review";
 import { useBreakpoint } from "../../lib/viewport";
-import { useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { useTicker } from "../thread/reports/parts";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
-import { type Mood, MoodFace, useFaceOf } from "./who";
+import { type Mood, MoodFace, useDoer, useFaceOf } from "./who";
 
 const clock = (ms: number) => {
 	const s = Math.max(0, Math.floor(ms / 1000));
@@ -464,7 +463,7 @@ function useFlip(open: boolean) {
 export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const phone = useBreakpoint() === "compact";
-	const agent = useThread(threadId, (s) => s.thread?.agentRole);
+	const doer = useDoer(threadId);
 	const { detail } = useReview(threadId);
 	const [open, setOpen] = useState(false);
 	const { box, remember } = useFlip(open);
@@ -474,7 +473,7 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 	useEffect(() => {
 		if (cramped) setOpen(false);
 	}, [cramped]);
-	const stops = useMemo(() => stopsOf(t, detail, agent), [t, detail, agent]);
+	const stops = useMemo(() => stopsOf(t, detail, doer), [t, detail, doer]);
 	const active = reviewActive(review);
 	const now = useTicker(active);
 	if (
@@ -536,9 +535,9 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 export function ReviewPill({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const faceOf = useFaceOf();
-	const agent = useThread(threadId, (s) => s.thread?.agentRole);
+	const doer = useDoer(threadId);
 	const { detail } = useReview(threadId);
-	const live = stopsOf(t, detail, agent).find((n) => n.tone === "live");
+	const live = stopsOf(t, detail, doer).find((n) => n.tone === "live");
 	if (!detail.review || !live?.who) return null;
 	return (
 		<span

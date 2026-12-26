@@ -49,6 +49,8 @@ const FOUND: S["ThreadCheckItem"][] = [
  */
 export class MockReviews {
 	private readonly steps = new Map<string, Step[]>();
+	/** 以前几件事的检查，旧的在前 */
+	private readonly past = new Map<string, Check[]>();
 	private seq = 0;
 	private readonly cards = new Map<string, string>();
 
@@ -65,6 +67,22 @@ export class MockReviews {
 			review: this.host.thread(id)?.review,
 			steps: this.steps.get(id) ?? [],
 		};
+	}
+
+	/** 做过的全部检查，新的在前。 */
+	checks(id: string): Check[] {
+		return [...(this.past.get(id) ?? []), ...this.checksNow(id)].reverse();
+	}
+
+	private checksNow(id: string): Check[] {
+		return (this.steps.get(id) ?? []).flatMap((s) => s.check ?? []);
+	}
+
+	/** 下一件事从头算。 */
+	private fresh(id: string) {
+		this.past.set(id, [...(this.past.get(id) ?? []), ...this.checksNow(id)]);
+		this.steps.set(id, []);
+		this.patch(id, { backs: 0, items: 0 });
 	}
 
 	/** 开关或改由谁查；从没说过由谁查时返回 undefined（400）。 */
@@ -104,8 +122,7 @@ export class MockReviews {
 					})
 				)
 					return undefined;
-				if (r?.state !== "asking" || r.reason === "rounds")
-					this.steps.set(id, []);
+				if (r?.state !== "asking" || r.reason === "rounds") this.fresh(id);
 				this.check(id);
 				break;
 			case "again":
@@ -153,8 +170,8 @@ export class MockReviews {
 	}
 
 	private begin(id: string) {
-		this.steps.set(id, []);
-		this.enter(id, "working", { backs: 0, items: 0 });
+		this.fresh(id);
+		this.enter(id, "working");
 	}
 
 	private patch(id: string, p: Partial<Review>) {
@@ -277,7 +294,7 @@ export class MockReviews {
 			check: {
 				id: checkId,
 				threadId: id,
-				cycle: 1,
+				cycle: this.past.get(id)?.length ?? 0,
 				state: "running",
 				costUsd: 0,
 				createdAt: at,

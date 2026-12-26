@@ -21,13 +21,20 @@ const rowOf = (check: ReviewCheck, seq: number): TranscriptItem => ({
 	entry: { customType: CHECK_ROW, details: { checkId: check.id } },
 });
 
-/** `checks` 新的在前（接口的顺序）；`windowed`：更早的条目还没加载，早于第一条的检查先不放。 */
+/** `checks` 新的在前（还没取到为 undefined，退回去的话先不显示；接口的顺序）；`windowed`：更早的条目还没加载，早于第一条的检查先不放。 */
 export function withChecks(
 	items: TranscriptItem[],
 	checks: readonly ReviewCheck[] | undefined,
 	windowed: boolean,
 ): TranscriptItem[] {
-	if (!checks?.length) return items;
+	if (!checks)
+		return items.filter(
+			(it) =>
+				it.kind !== "message" ||
+				it.message.role !== "user" ||
+				!backCheckId(textOf(it.message.content)),
+		);
+	if (!checks.length) return items;
 	const left = checks.toReversed();
 	const out: TranscriptItem[] = [];
 	let first = true;

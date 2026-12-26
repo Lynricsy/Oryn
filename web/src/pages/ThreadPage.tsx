@@ -724,9 +724,12 @@ export function ThreadScreen({
 	const checks = useThreadChecks(threadId, reviewed && !coordinator);
 	const transcriptItems = useMemo(() => {
 		const keys = rewind.visibleRowKeys;
-		if (!keys) return withChecks(model.items, checks, windowStart > 0);
+		if (!keys)
+			return reviewed
+				? withChecks(model.items, checks, windowStart > 0)
+				: model.items;
 		return model.items.filter((it) => keys.has(it.key));
-	}, [model.items, rewind.visibleRowKeys, checks, windowStart]);
+	}, [model.items, rewind.visibleRowKeys, reviewed, checks, windowStart]);
 	// 转录是 memo 的：footer 每次新建元素会让它跟着页面的每次重渲染重算
 	const transcriptFooter = useMemo(
 		() => <WorkingFooter threadId={threadId} />,

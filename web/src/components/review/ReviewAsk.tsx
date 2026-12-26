@@ -21,7 +21,7 @@ import { AskBody } from "../thread/AskBody";
 import { AskSendStatus } from "../thread/AskSendStatus";
 import { RequestFrame, UiRequestCard } from "../thread/UiRequestCard";
 import { Button } from "../ui/primitives";
-import { MoodFace, useFaceOf, WhoFace } from "./who";
+import { MoodFace, useDoer, useFaceOf, WhoFace } from "./who";
 
 type ReviewRequest = ExtensionUiRequestOf<"ask">;
 
@@ -88,7 +88,7 @@ function Stuck({ threadId, req, review, detail }: CardProps): ReactNode {
 	const { t } = useTranslation();
 	const busy = useSending(threadId, req);
 	const faceOf = useFaceOf();
-	const agent = useThread(threadId, (s) => s.thread?.agentRole);
+	const doer = useDoer(threadId);
 	const words = useLastWords(threadId);
 	const check = detail.steps.findLast((s) => s.check)?.check;
 	const work = detail.steps.findLast((s) => !s.check);
@@ -103,9 +103,10 @@ function Stuck({ threadId, req, review, detail }: CardProps): ReactNode {
 	const sides = [
 		check && { who: checkerOf(check), text: item?.detail },
 		words && {
-			who: agent
-				? { agent }
-				: { role: work?.role, alias: work?.roleAlias, model: work?.model },
+			who:
+				doer.agent || !(work?.role || work?.model)
+					? doer
+					: { role: work.role, alias: work.roleAlias, model: work.model },
 			text: words,
 		},
 	].filter((s) => s !== undefined && s !== "");

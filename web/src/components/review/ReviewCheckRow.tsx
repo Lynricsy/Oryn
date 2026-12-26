@@ -8,6 +8,7 @@ import {
 	checkLive,
 	fateOf,
 	type ReviewStep,
+	totalsOf,
 	whyText,
 } from "../../lib/review";
 import { useBreakpoint } from "../../lib/viewport";
@@ -87,7 +88,11 @@ export function ReviewCheckRow({ checkId }: { checkId: string }): ReactNode {
 			</button>
 		);
 	const took = formatDuration((step.end ?? step.at) - step.at);
-	if (check.state === "passed")
+	if (check.state === "passed") {
+		// 换人查多花的：每一遍查，加上退回去改的。更早的事没有改的明细，只写这一遍用时
+		const extra =
+			review &&
+			totalsOf(steps.slice(steps.findIndex((s) => s.check)), Date.now());
 		return (
 			<button type="button" data-check="passed" onClick={go} className={LINE}>
 				<MoodFace face={face} size={24} mood="ok" />
@@ -95,12 +100,13 @@ export function ReviewCheckRow({ checkId }: { checkId: string }): ReactNode {
 					{t("crosscheck.passed", { name })}
 				</span>
 				<span className="shrink-0 tabular-nums">
-					{took}
-					{!phone && ` · ${formatCost(step.costUsd)}`}
+					{extra ? formatDuration(extra.ms) : took}
+					{!phone && extra && ` · ${formatCost(extra.cost)}`}
 				</span>
 				{chevron}
 			</button>
 		);
+	}
 	const last = index === steps.length - 1;
 	const asking = review?.state === "asking";
 	if (check.state !== "changes") {

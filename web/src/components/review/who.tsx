@@ -2,7 +2,7 @@
  * 谁做、谁查：头像与名字。规则同回合头（`lib/turn-role.ts`）：自己设的头像 → 它指向的那个 role 设的头像 → 内置 role 的默认字形 →
  * 默认 Agent 头像。没有头像的自建 role 也写名字。直接选的模型画模型图标，不套 role。
  */
-import { type ReactNode, useCallback } from "react";
+import { type ReactNode, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	agentFace,
@@ -14,6 +14,7 @@ import { roleDefaultGlyph } from "../../lib/avatar-defaults";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import type { Who } from "../../lib/review";
 import { modelLabel } from "../../lib/user-tokens";
+import { useThread } from "../../state/stores";
 import {
 	AgentRing,
 	type AgentVisualState,
@@ -42,6 +43,22 @@ const custom = (i: Identity | undefined): Identity | undefined =>
 function splitModel(selector: string) {
 	const at = selector.indexOf("/");
 	return { provider: selector.slice(0, at), id: selector.slice(at + 1) };
+}
+
+/** 线程现在由谁做：派线程时指定的 agent，否则最近生效的 role，再否则手动选的模型。 */
+export function useDoer(threadId: string): Who {
+	const agent = useThread(threadId, (s) => s.thread?.agentRole);
+	const role = useThread(threadId, (s) => s.thread?.modelRole);
+	const alias = useThread(threadId, (s) => s.thread?.modelRoleAlias);
+	const model = useThread(threadId, (s) =>
+		s.state?.model
+			? `${s.state.model.provider}/${s.state.model.id}`
+			: undefined,
+	);
+	return useMemo(
+		() => (agent ? { agent } : { role, alias, model }),
+		[agent, role, alias, model],
+	);
 }
 
 /** 解析「谁」的头像和名字；查询没到时先给名字和默认头像。 */

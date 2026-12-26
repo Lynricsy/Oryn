@@ -40,7 +40,7 @@ export function useReview(threadId: string): {
 /** 线程做过的全部检查，新的在前：退回去的话只带检查 id，意见从这里取。 */
 export function useThreadChecks(threadId: string, enabled: boolean) {
 	const changedAt = useThread(threadId, (s) => s.thread?.review?.changedAt);
-	return useQuery({
+	const query = useQuery({
 		queryKey: ["thread-checks", threadId, changedAt],
 		queryFn: async () =>
 			(
@@ -54,8 +54,12 @@ export function useThreadChecks(threadId: string, enabled: boolean) {
 		staleTime: Number.POSITIVE_INFINITY,
 		placeholderData: (old, last) =>
 			last?.queryKey[1] === threadId ? old : undefined,
-	}).data;
+	});
+	// 取不到时给空列表：退回去的话照原文显示
+	return query.data ?? (query.isError ? NO_CHECKS : undefined);
 }
+
+const NO_CHECKS: readonly Schemas["ThreadCheck"][] = [];
 
 export const actOnReview = (threadId: string, body: ReviewAction) =>
 	unwrap(

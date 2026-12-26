@@ -113,11 +113,11 @@ function checkStop(t: TFunction, c: ReviewCheck, last: boolean, r: Review) {
 	}
 }
 
-/** 走过的、正在走的、接下来的，排成一排站。`agent` 是派线程时指定的 agent。 */
+/** 走过的、正在走的、接下来的，排成一排站。`doer` 是线程现在由谁做：派线程时指定了 agent 的一直是它，其余只用于还没记下是谁的那一步。 */
 export function stopsOf(
 	t: TFunction,
 	{ review: r, steps }: ReviewDetail,
-	agent?: string,
+	doer: Who,
 ): Stop[] {
 	if (!r) return [];
 	const out: Stop[] = [];
@@ -139,9 +139,10 @@ export function stopsOf(
 		if (back) round++;
 		out.push({
 			...base,
-			who: agent
-				? { agent }
-				: { role: s.role, alias: s.roleAlias, model: s.model },
+			who:
+				doer.agent || !(s.role || s.model)
+					? doer
+					: { role: s.role, alias: s.roleAlias, model: s.model },
 			label: back ? t("crosscheck.fix", { n: round }) : t("crosscheck.work"),
 			back,
 			tone: !s.end
