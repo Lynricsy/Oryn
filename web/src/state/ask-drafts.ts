@@ -242,6 +242,8 @@ export interface AskDraftControl {
 	step: number;
 	editing: boolean;
 	write: (field: AskField, answer: AskAnswer) => void;
+	/** 把「动过的题」整个放回之前的样子（撤回刚用数字键做的选择） */
+	restore: (answers: readonly AskDraftAnswer[]) => void;
 	goTo: (step: number, editing: boolean) => void;
 }
 
@@ -278,6 +280,10 @@ export function useAskDraft(
 			})),
 		[update],
 	);
+	const restore = useCallback(
+		(answers: readonly AskDraftAnswer[]) => update(() => ({ answers })),
+		[update],
+	);
 	const goTo = useCallback(
 		(step: number, editing: boolean) => update(() => ({ step, editing })),
 		[update],
@@ -287,6 +293,7 @@ export function useAskDraft(
 		step: saved?.step ?? 0,
 		editing: saved?.editing ?? false,
 		write,
+		restore,
 		goTo,
 	};
 }

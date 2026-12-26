@@ -106,7 +106,7 @@ afterEach(() => {
 
 it("插入已存的密钥：框里是看得见的引用，整份回答作为一条消息发出，卡片收起", async () => {
 	show();
-	fireEvent.click(screen.getByLabelText("生产"));
+	fireEvent.click(screen.getByRole("radio", { name: "生产" }));
 	fireEvent.change(token(), { target: { value: VALUE } });
 	await pickSaved();
 	const ref = (token() as HTMLInputElement).value;
@@ -191,10 +191,10 @@ it("取消插入回到原处；扩展自己的表单、没有回合在跑的重�
 	expect(token()).toHaveValue("写了一半");
 	expect(keyButtons()[1]).toHaveFocus();
 	// 看过「其他回答…」的密钥又取消，原来选的不变
-	fireEvent.click(screen.getByLabelText("生产"));
+	fireEvent.click(screen.getByRole("radio", { name: "生产" }));
 	fireEvent.click(keyButtons()[0] as HTMLElement);
 	fireEvent.click(screen.getByRole("button", { name: "取消" }));
-	expect(screen.getByLabelText("生产")).toBeChecked();
+	expect(screen.getByRole("radio", { name: "生产" })).toBeChecked();
 	view.unmount();
 	const other = show({ declinable: true });
 	expect(keyButtons()).toHaveLength(0);
