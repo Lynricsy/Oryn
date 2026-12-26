@@ -269,6 +269,9 @@ export interface UiState {
 	/** 正在「查看过程」的主线（原始转录代替消息气泡）；null 时看聊天（不持久化）。 */
 	processFor: string | null;
 	setProcess(threadId: string | null): void;
+	/** 正开着查找条的线程；null 时没开（不持久化）。 */
+	findFor: string | null;
+	setFind(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -463,6 +466,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	},
 	processFor: null,
 	setProcess: (processFor) => set({ processFor }),
+	findFor: null,
+	setFind: (findFor) => set({ findFor }),
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,

@@ -1,5 +1,5 @@
 /**
- * mock 后端的对话内容搜索（`GET /api/v1/search`）：与服务端同口径的简化实现——主会话 user / assistant 消息的
+ * mock 后端的对话内容搜索（`GET /api/v1/search`）与对话内查找（`GET threads/{id}/find`，逐字匹配）：与服务端同口径的简化实现——主会话 user / assistant 消息的
  * text 块，按空白切词、全部命中（大小写与变音符折叠），按消息时间从新到旧，片段与高亮按 UTF-16 下标。
  * 不做 trigram 与 fork 去重（mock 里没有 fork 拷贝），`copies` 恒为 1，游标是偏移量。
  */
@@ -81,6 +81,21 @@ export function handleSearchFetch(
 	url: URL,
 	data: { threads: () => Thread[]; entries: (threadId: string) => Entry[] },
 ): Response | null {
+	const find = /^threads\/([^/]+)\/find$/.exec(p);
+	if (find && m === "GET") {
+		const plain = (s: string) =>
+			fold(s.replace(/[*`]/g, "").replace(/\s+/g, " ").trim()).text;
+		const needle = plain(url.searchParams.get("q") ?? "");
+		if (!needle)
+			return json({ code: "invalid_request", message: "q 不能为空" }, 400);
+		return json({
+			hits: data
+				.entries(decodeURIComponent(find[1] ?? ""))
+				.filter((e) => plain(messageText(e)?.text ?? "").includes(needle))
+				.map((e) => ({ entryId: e.entryId, seq: e.seq })),
+			indexing: false,
+		} satisfies Schemas["ThreadFindResults"]);
+	}
 	if (p !== "search" || m !== "GET") return null;
 	const q = (url.searchParams.get("q") ?? "").trim();
 	if (!q) return json({ code: "invalid_request", message: "q 不能为空" }, 400);

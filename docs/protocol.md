@@ -2650,6 +2650,15 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 - 技能 `oryn-library` 与 `oryn-setup` 一样写到 `~/.agents/skills/oryn-library/SKILL.md`（orbd 每次启动覆盖）。
 - runner（M21）：没有 `oryn` CLI 与 `orbd.sock`；扩展注册工具 `oryn_library_put{path, name?}`，经 `~/.oryn/orbd/runner.sock` 发 `library.put`。orbd 额外要求 `path` 本身是普通文件（非目录、非符号链接）且解析符号链接后严格位于调用方线程最近一次启动 agent 的工作目录之内，再走同一条 ctl `library.put` → `library.fetch` 链路；runner 版技能写到 `~/.oryn/omp/agent/skills/oryn-library/SKILL.md`（不写 `oryn-setup`）。
 
+## 在对话中查找
+
+线程页查找条（Ctrl/⌘+F）的数据源：`GET /api/v1/threads/{id}/find?q=` → `ThreadFindResults{hits: {entryId, seq}[], indexing}`，实现在 `internal/search/find.go`。
+
+- 范围：该线程活动分支上的 user / assistant 消息正文，来自下一节的搜索索引（不含 `thinking`、工具调用与工具结果）；回退后舍弃的分支不算，fork 带来的消息照常算。
+- 匹配：`q` 整段逐字匹配，不切词；两边的空白（含换行）折叠为单个空格，忽略大小写与变音符；正文原样或去掉 `*` 与反引号后含有 `q` 即命中，所以 `foo **bar**` 能用「foo bar」找到。
+- 结果按 `seq` 升序一次给全，不分页；一条消息只算一个命中。
+- 错误：`q` 去空白后为空或超过 200 个字符 → 400 `invalid_request`；线程不存在 → 404 `not_found`；超过 2 秒 → 503 `search_timeout`，带 `Retry-After`。
+
 ## 对话内容搜索
 
 Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规格见 `schema/openapi.yaml` 的 `searchMessages`（tag `search`），实现在 `internal/search`。

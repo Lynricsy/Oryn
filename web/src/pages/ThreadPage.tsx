@@ -55,6 +55,7 @@ import {
 	ThreadDialogs,
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
+import { FindBar } from "../components/thread/FindBar";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
 import { KeptCodeBanner } from "../components/thread/KeptCode";
 import { LostAnswers } from "../components/thread/LostAnswers";
@@ -148,6 +149,8 @@ import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
 export const PANEL_ANIM_MS = 260;
+/** 查找条占的高度（px）：开着时转录顶部多留这么多 */
+const FIND_BAR_H = 44;
 /**
  * 面板列实际宽度：用户拖出的宽度（--pw），但给转录至少留 MAIN_MIN（窄窗口里面板开着时转录不被挤成一条）；
  * 实在放不下时面板最窄到 PANEL_FLOOR。100cqw 是线程页根（@container）的宽度，内外两层用同一个值，
@@ -774,6 +777,7 @@ export function ThreadScreen({
 	const bleed = !expanded && !dual && !hidden;
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
+	const paneRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const main = rootElRef.current?.closest("main");
 		if (!main) return;
@@ -786,6 +790,22 @@ export function ThreadScreen({
 	const firstUi = pendingUi[0];
 	// 回退在途（switch_leaf 未应答）时到来的待答请求：多是重答已答 Ask 的表单，挂到回退条旁边作答
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
+	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
+	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
+	useRegisterActions({
+		findInThread:
+			coordinator || finding || away || rewind.active || dialog
+				? undefined
+				: () => uiStore.getState().setFind(threadId),
+	});
+	// 进入回退（另有一套键盘与行选择）、离开线程时收起
+	useEffect(() => {
+		if (rewind.active) closeFind();
+	}, [rewind.active, closeFind]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: threadId 变化即离开了上一个线程
+	useEffect(() => closeFind, [threadId, closeFind]);
+
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
 	const {
@@ -946,6 +966,7 @@ export function ThreadScreen({
 			 * 面板覆盖其上；只有最大化和外层相邻标签需要让出位置。行高与滚动偏移原样保留，贴底照常跟随。
 			 */}
 			<div
+				ref={paneRef}
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
@@ -988,7 +1009,9 @@ export function ThreadScreen({
 													items={transcriptItems}
 													footer={rewind.active ? undefined : transcriptFooter}
 													insetTop={
-														topInset + bleedTop + (rewind.active ? 32 : 0)
+														topInset +
+														bleedTop +
+														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 													}
 													insetBottom={dockH + 16}
 													onReadDirection={
@@ -1070,6 +1093,15 @@ export function ThreadScreen({
 						</div>
 					)}
 					<RewindTopPill ctrl={rewind} top={topInset + bleedTop - 4} />
+					{finding && !rewind.active && (
+						<FindBar
+							key={threadId}
+							threadId={threadId}
+							paneRef={paneRef}
+							top={topInset + bleedTop - 8}
+							onClose={closeFind}
+						/>
+					)}
 					{process && !rewind.active && (
 						<div
 							className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"

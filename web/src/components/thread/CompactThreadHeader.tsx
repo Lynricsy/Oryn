@@ -268,7 +268,14 @@ export function CompactThreadHeader({
 			...(schedule ? [] : ["schedule"]),
 		]),
 		[
-			...pick(["archiveShipped", "fork", "swapOrb", "attachments", "export"]),
+			...pick([
+				"find",
+				"archiveShipped",
+				"fork",
+				"swapOrb",
+				"attachments",
+				"export",
+			]),
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
 			...pick(["link", "systemShare", "openInApp"]),
 		],
