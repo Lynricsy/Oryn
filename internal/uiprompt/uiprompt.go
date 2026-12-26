@@ -681,7 +681,22 @@ var (
 // 对后者要看过全文；通知按钮与收件箱的一触作答都做不到，所以不给。轻重与网页同一套（web/src/lib 的 tool-approval、gate-card、confirm-card）。
 func NeedsReview(c Choice) bool {
 	return c.review || strings.HasPrefix(c.Text, toolApproval) &&
-		(riskyReason.MatchString(c.Text) || riskyClause.MatchString(c.Text) || promptElision.MatchString(c.Text))
+		(riskyReason.MatchString(c.Text) || riskyClause.MatchString(c.Text) || promptElision.MatchString(c.Text) || unseen(c.Text))
+}
+
+// unseen 报告工具审批的内容在提示里看不到或太长：编辑的提示只有文件名，改了什么要到对话里看。
+func unseen(text string) bool {
+	head, rest, _ := strings.Cut(text, "\n")
+	switch strings.TrimPrefix(head, toolApproval) {
+	case "edit", "apply_patch":
+		return true
+	}
+	for _, p := range []string{"Origin: ", "Reason: "} {
+		if strings.HasPrefix(rest, p) {
+			_, rest, _ = strings.Cut(rest, "\n")
+		}
+	}
+	return long(rest)
 }
 
 const toolApproval = "Allow tool: "
