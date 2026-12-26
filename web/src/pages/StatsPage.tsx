@@ -1,8 +1,8 @@
 /**
  * 统计页 `/stats/:tab`（M10 计划 5.3）：用量 / Orb / 产出三个标签，范围与筛选都在 URL 查询串里（刷新、分享后视图不变）。
  * 独立的全宽数据页（不进设置），整页懒加载。回填未完成时页头下方一条提示。
- * 用量标签挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
- * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
+ * 花费提醒卡在额度标签：它挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
+ * 没设上限时用量标签页头的「预算…」链到「设置 → 花费提醒」。
  */
 
 import { type ReactNode, useEffect, useRef } from "react";
@@ -97,7 +97,7 @@ function exportLinks(
 	};
 }
 
-/** 进入用量标签时，把未读的预算通知逐条按 id 标已读。 */
+/** 进入额度标签时，把未读的预算通知逐条按 id 标已读。 */
 function useReadBudgetNotifications(active: boolean): void {
 	const unread = useNotifications((s) =>
 		s.items
@@ -132,7 +132,7 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const params = parseStatsParams(sp);
 	const meta = useStatsMeta();
 	const budget = useBudget(tab === "usage" || tab === "quota");
-	useReadBudgetNotifications(tab === "usage");
+	useReadBudgetNotifications(tab === "quota");
 	// 最早的记录时刻决定「全部」的起点，也决定用量能不能和前一段比：等它回来再取数，免得整轮查询发两遍。
 	// 没读到时「全部」不取（兜底窗只有 30 天，会被当成「全部」），其余范围照常，只是不比。
 	const waiting =
@@ -191,7 +191,10 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 						)}
 						{tab !== "quota" && <LoadError query={meta} />}
 						{tab === "quota" ? (
-							<QuotaTab budget={budget.data} />
+							<>
+								<LoadError query={budget} />
+								<QuotaTab budget={budget.data} />
+							</>
 						) : waiting ? (
 							meta.isPending && (
 								<>
@@ -205,14 +208,12 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							)
 						) : (
 							<>
-								{tab === "usage" && <LoadError query={budget} />}
 								{tab === "usage" && (
 									<UsageTab
 										params={params}
 										window={w}
 										onChange={onChange}
 										onDrill={onDrill}
-										budget={budget.data}
 										earliestTs={meta.data?.earliestTs}
 									/>
 								)}

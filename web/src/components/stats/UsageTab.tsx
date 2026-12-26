@@ -7,15 +7,10 @@
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	type BudgetStatus,
-	statsKeys,
-	useUsageStats,
-} from "../../api/stats-queries";
+import { statsKeys, useUsageStats } from "../../api/stats-queries";
 import { useSharedClock } from "../../lib/clock";
 import { useIndex } from "../../state/stores";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
 	type GroupDim,
 	groupName,
@@ -72,7 +67,6 @@ export function UsageTab({
 	window: w,
 	onChange,
 	onDrill,
-	budget,
 	earliestTs,
 }: {
 	params: StatsParams;
@@ -80,7 +74,6 @@ export function UsageTab({
 	onChange: (patch: Partial<StatsParams>) => void;
 	/** 从图表、表格里点进去：同 `onChange`，另外回到页首 */
 	onDrill: (patch: Partial<StatsParams>) => void;
-	budget: BudgetStatus | undefined;
 	/** 最早的用量记录（`StatsMeta.earliestTs`） */
 	earliestTs: number | undefined;
 }): ReactNode {
@@ -315,7 +308,6 @@ export function UsageTab({
 			) : (
 				totalQ.isPending && <FiguresSkeleton />
 			)}
-			{budget && hasBudget(budget) && <BudgetCard status={budget} />}
 			{unused ? (
 				<div className="rounded-2xl bg-[var(--stats-card)] px-4 py-10 text-center">
 					<EmptyLine testId="stats-empty">

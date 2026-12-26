@@ -509,13 +509,13 @@ describe("StatsPage 用量", () => {
 		expect(screen.queryByTestId("stats-chart")).toBeNull();
 	});
 
-	it("进入用量标签：store 里每条未读预算通知各按 id 标一次已读（已读的与线程通知不动）", async () => {
+	it("进入额度标签：store 里每条未读预算通知各按 id 标一次已读（已读的与线程通知不动）", async () => {
 		const n = (p: Partial<AppNotification>): AppNotification => ({
 			id: "x",
 			kind: "budget",
 			title: "Daily budget warning",
 			body: "",
-			url: "/stats/usage",
+			url: "/stats/quota",
 			createdAt: 1,
 			deliveries: [],
 			...p,
@@ -534,7 +534,7 @@ describe("StatsPage 用量", () => {
 			],
 			unread: 3,
 		});
-		mount("/stats/usage");
+		mount("/stats/quota");
 		await waitFor(() =>
 			expect(posts.map((p) => p.body)).toEqual([
 				{ id: "ntf_b1" },
@@ -649,7 +649,7 @@ describe("StatsPage Orb 与产出", () => {
 					kind: "budget",
 					title: "Daily budget warning",
 					body: "",
-					url: "/stats/usage",
+					url: "/stats/quota",
 					createdAt: 1,
 					deliveries: [],
 				},
