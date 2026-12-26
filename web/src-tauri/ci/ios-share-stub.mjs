@@ -17,7 +17,7 @@
 // 其余 /api/* 回 404；其它路径按单页应用静态服务 <静态目录>（ios-sim-build 里的 mock Web UI dist-e2e）。
 // 每个请求追加一行 JSON 到 <日志>：{ts, method, path, query, ua, auth: ok|missing|wrong, bytes, sha256, status, body?, duplicate?}，
 // body 只记 JSON 请求体（消息正文、key、附件 id）；ua 区分扩展（URLSession / CFNetwork）与主 App 的壳（reqwest）。令牌不写进日志。
-// 场景开关：POST /__stub/mode {messages?: 202|500|401, uploads?: 201|500|401, targets?: 200|401}（缺省全部成功）；
+// 场景开关：POST /__stub/mode {messages?: 202|500|401, uploads?: 201|500|401, targets?: 200|401, threads?: 201|500}（缺省全部成功）；
 // GET /__stub/state 返回当前开关与已投递的 key。
 //
 // 用法：node ios-share-stub.mjs <端口> <日志.jsonl> [静态目录]
@@ -34,7 +34,7 @@ if (!portArg || !logPath) {
 const port = Number(portArg);
 // 令牌固定（可用环境变量 STUB_TOKEN 换）：桩重启后，已配对的 App 与扩展仍拿钥匙串里的同一个令牌访问
 const token = process.env.STUB_TOKEN ?? "odt_stub_x86sim_share_check";
-const mode = { messages: 202, uploads: 201, targets: 200 };
+const mode = { messages: 202, uploads: 201, targets: 200, threads: 201 };
 const delivered = new Map();
 let seq = 0;
 
@@ -188,6 +188,7 @@ async function route(req, res, url, path, body, authed, entry) {
 		});
 	}
 	if (path === "/api/v1/threads" && m === "POST") {
+		if (mode.threads !== 201) return err(res, mode.threads, "internal");
 		if (!body?.prompt || body?.executor?.kind !== "new_orb") return err(res, 400, "invalid_request");
 		const id = `T-0193a1b2-0000-7000-8000-${randomBytes(6).toString("hex")}`;
 		return send(res, 201, { thread: { id, title: "", state: "provisioning" } });

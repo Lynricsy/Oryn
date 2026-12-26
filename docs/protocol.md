@@ -6858,6 +6858,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
     rejected: { name: string, reason: string }[],
     target?: { threadId: string },   // Android 直达、iOS 建议行、扩展里已选好的落点
     note?: string,                   // 仅 extension：扩展里已选落点但没发出时写下的话
+    maybeSentAt?: number,            // 仅 extension：投递过、没等到结果，开始投递的时刻（Unix 毫秒）
 } }
 
 // 命令（页面 → 壳）
@@ -6943,11 +6944,12 @@ host_activity_set({ path: string, title: string } | null)
 | 组内偏好 | `server`、`lang`、`targets`（`IntakeTargets` 的 JSON 与取回时间） |
 | 待处理分享 | `<组容器>/intake/<id>/manifest.json` 与同目录文件 |
 
-`manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}]}`。
+`manifest.json`：`{id, createdAt, text, note, target?: {threadId}, files: [{name, mime, size, file}], maybeSentAt?}`。`maybeSentAt`（Unix 毫秒）在投递（`postThreadMessage` / `POST threads`）之前写入，确定没受理时去掉；随 `share` 事件原样交给页面。
 
 - 选已有落点且写了话：上传到落点的池 → `postThreadMessage`（`key` = 分享 id）→ 关闭。结果未知时用同一 `key` 重试一次。
 - 选「新线程」且写了话：上传到附件池 → `POST /api/v1/threads`（`executor: {kind: "new_orb"}`，可带 `projectId`）→ 关闭。结果未知时不重发。
 - 没写话、上传失败、合计超过 50 MiB 或结果未知：写进组容器成为待处理分享，主 App 下次打开时以 `source = extension` 下发并预填。待处理分享保留 7 天。
+- 结果未知（带 `maybeSentAt`）：扩展提示可能已经收到、重发可能会执行两遍。页面收到后，有落点线程的先用分享 id 核对（WS `cmd` 带 `check: true`，不下发）：已经收到的不再预填；核对不出结果的、以及新线程（没有键可查），预填时同样说明。
 - 没配对或 401：只提示先打开 Oryn 完成连接。
 - 消息正文 = 主人写的话；分享里带文字或网址时另起一段附在后面。
 

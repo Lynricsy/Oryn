@@ -1562,6 +1562,50 @@ export class RealtimeClient {
 	}
 
 	/**
+	 * 别处（iOS 分享扩展）用 `key` 发往线程的消息，服务端收到过没有；只核对、不下发，回答没收到过的，迟到的原件也不再受理。
+	 * 核对不出结果（没有连接、超时、键已过期）时抛错。
+	 */
+	async wasReceived(
+		threadId: string,
+		key: string,
+		sentAt: number,
+	): Promise<boolean> {
+		let cancel: (() => void) | undefined;
+		const limit = setTimeout(() => cancel?.(), ANSWER_TIMEOUT_MS);
+		try {
+			await this.request(
+				"prompt",
+				{
+					type: "cmd",
+					threadId,
+					key,
+					frame: { type: "prompt", message: "" },
+					check: true,
+				},
+				ANSWER_TIMEOUT_MS,
+				false,
+				(c) => {
+					cancel = c;
+				},
+			);
+			return true;
+		} catch (e) {
+			const code = e instanceof OmpCommandError ? e.code : "";
+			// 没送达、已还给主人的，正文在输入框上方
+			if (code === "send_returned") return true;
+			// 服务端的键只留 24 小时，隔太久的「没收到过」不能当真
+			if (
+				code === "send_not_received" &&
+				Date.now() - sentAt < RESEND_WITHIN_MS
+			)
+				return false;
+			throw e;
+		} finally {
+			clearTimeout(limit);
+		}
+	}
+
+	/**
 	 * 同 `request`，但超时不等于没送达：再用同一个键核对第一次的结果（不会下发），这时正好断线就等连上再问。
 	 * 仍是 `timeout` 就是核对不出结果。
 	 */

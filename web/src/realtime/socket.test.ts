@@ -547,6 +547,41 @@ describe("RealtimeClient", () => {
 		expect(await outcome).toBe("ui_resolved");
 	});
 
+	it("wasReceived：用别处发消息的键只核对不下发；没收到过的只在键还没过期时算数，没有连接时到点报错", async () => {
+		const ws = await connected(client);
+		const ask = (sentAt = Date.now()) =>
+			client.wasReceived(TID, "share-0001", sentAt).then(
+				(yes) => yes,
+				(e: OmpCommandError) => e.code,
+			);
+		const answer = (m: Json) =>
+			ws.recv({
+				threadId: TID,
+				id: ws.sent.filter((s) => s.type === "cmd").at(-1)?.id,
+				...m,
+			});
+		const missing = { type: "error", code: "send_not_received", message: "" };
+		const got = ask();
+		expect(ws.sent.at(-1)).toMatchObject({ key: "share-0001", check: true });
+		answer({ type: "res", response: { success: true } });
+		expect(await got).toBe(true);
+		const returned = ask();
+		answer({ type: "error", code: "send_returned", message: "" });
+		expect(await returned).toBe(true);
+		const never = ask();
+		answer(missing);
+		expect(await never).toBe(false);
+		const stale = ask(Date.now() - 24 * 3_600_000);
+		answer(missing);
+		expect(await stale).toBe("send_not_received");
+
+		ws.drop();
+		await vi.advanceTimersByTimeAsync(0);
+		const offline = ask();
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(await offline).toBe("cancelled");
+	});
+
 	it("作答：等回执超时先用原来的键核对，不当作没送达；核对时断线就等连上再问", async () => {
 		const ws = await connected(client);
 		const answers = (w: FakeWS) =>
