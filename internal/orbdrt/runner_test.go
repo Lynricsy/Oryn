@@ -151,9 +151,9 @@ func TestRunnerStartupTouchesNothingOrbSpecific(t *testing.T) {
 	assert.Contains(t, string(runnerLibrarySkill), "oryn_library_put")
 	assert.Equal(t, filepath.Join(f.home, ".oryn", "orbd", "view-tools.json"), runnerViewToolsPath(f.home))
 	assert.Equal(t, string(schema.ViewTools), readFile(t, runnerViewToolsPath(f.home)))
-	fi, err := os.Lstat(orbsock.RunnerPath(f.home))
-	require.NoError(t, err)
-	if runtime.GOOS != "windows" { // Windows 上是命名管道，访问控制靠 DACL 而不是权限位
+	if runtime.GOOS != "windows" { // Windows 上是命名管道：访问控制靠 DACL 而不是权限位，紧接着再查一次还可能报 busy
+		fi, err := os.Lstat(orbsock.RunnerPath(f.home))
+		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 	}
 	require.NotNil(t, h.Runner)
