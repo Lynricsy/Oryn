@@ -491,6 +491,10 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 		if err := r.writeUndoState(*st); err != nil {
 			return err
 		}
+		undoHook("ready")
+		if r.turns.waiting.Load() > 0 {
+			return errTurnRunning
+		}
 		for _, w := range writers {
 			if err := w.commit(); err != nil {
 				return err

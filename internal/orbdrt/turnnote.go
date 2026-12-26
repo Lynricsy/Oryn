@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -157,6 +158,7 @@ type turnSpans struct {
 	saves   []ownerSave
 	active  map[string]int // 正在写的
 	dropped bool           // saves 满过，不再可信
+	waiting atomic.Int32   // 正等着起拍的轮数
 }
 
 type turnSpan struct {
