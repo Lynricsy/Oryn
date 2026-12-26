@@ -24622,6 +24622,8 @@ type TurnUndoInterrupted struct {
 
 // TurnUndoItem defines model for TurnUndoItem.
 type TurnUndoItem struct {
+	// End 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么
+	End  *string      `json:"end,omitempty"`
 	File TurnUndoFile `json:"file"`
 
 	// Merged 文件后来在别处也改过，那些会保留
@@ -24690,8 +24692,6 @@ type TurnUndoRecordRepo struct {
 
 // TurnUndoRepo defines model for TurnUndoRepo.
 type TurnUndoRepo struct {
-	// End 最新那一轮结束时的树
-	End   *string        `json:"end,omitempty"`
 	Items []TurnUndoItem `json:"items"`
 
 	// Mixed 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑
@@ -24702,6 +24702,9 @@ type TurnUndoRepo struct {
 
 	// Now 工作区现在的树
 	Now *string `json:"now,omitempty"`
+
+	// Root 仓库顶层的绝对路径
+	Root string `json:"root"`
 
 	// Target 全部撤回后的树
 	Target *string `json:"target,omitempty"`
@@ -27492,6 +27495,64 @@ type GetOrbGitStatusParams struct {
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
 }
 
+// UndoOrbTurnsParams defines parameters for UndoOrbTurns.
+type UndoOrbTurnsParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbTurnUndoDiffParams defines parameters for GetOrbTurnUndoDiff.
+type GetOrbTurnUndoDiffParams struct {
+	// Mount M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+	// 控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+	Mount *GitMountQuery `form:"mount,omitempty" json:"mount,omitempty"`
+
+	// From 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`）
+	From string `form:"from" json:"from"`
+	To   string `form:"to" json:"to"`
+	Path string `form:"path" json:"path"`
+
+	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
+	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
+
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// PreviewOrbTurnUndoParams defines parameters for PreviewOrbTurnUndo.
+type PreviewOrbTurnUndoParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// RestoreOrbTurnUndoParams defines parameters for RestoreOrbTurnUndo.
+type RestoreOrbTurnUndoParams struct {
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// ListOrbGitTurnsParams defines parameters for ListOrbGitTurns.
+type ListOrbGitTurnsParams struct {
+	// Undos 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+	Undos *bool `form:"undos,omitempty" json:"undos,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
 // UnstageOrbGitParams defines parameters for UnstageOrbGit.
 type UnstageOrbGitParams struct {
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
@@ -28546,6 +28607,15 @@ type RenameOrbFsJSONRequestBody = FsRenameRequest
 
 // StageOrbGitJSONRequestBody defines body for StageOrbGit for application/json ContentType.
 type StageOrbGitJSONRequestBody = GitPathsRequest
+
+// UndoOrbTurnsJSONRequestBody defines body for UndoOrbTurns for application/json ContentType.
+type UndoOrbTurnsJSONRequestBody = TurnUndoRequest
+
+// PreviewOrbTurnUndoJSONRequestBody defines body for PreviewOrbTurnUndo for application/json ContentType.
+type PreviewOrbTurnUndoJSONRequestBody = TurnUndoPreviewRequest
+
+// RestoreOrbTurnUndoJSONRequestBody defines body for RestoreOrbTurnUndo for application/json ContentType.
+type RestoreOrbTurnUndoJSONRequestBody = TurnUndoRestoreRequest
 
 // UnstageOrbGitJSONRequestBody defines body for UnstageOrbGit for application/json ContentType.
 type UnstageOrbGitJSONRequestBody = GitPathsRequest
@@ -33325,6 +33395,21 @@ type ServerInterface interface {
 	// GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 	// (GET /api/v1/orbs/{id}/git/status)
 	GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams)
+	// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
+	// (POST /api/v1/orbs/{id}/git/turn-undo)
+	UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams)
+	// GetOrbTurnUndoDiff 预览里一个文件的差异（两棵树之间）
+	// (GET /api/v1/orbs/{id}/git/turn-undo/diff)
+	GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnUndoDiffParams)
+	// PreviewOrbTurnUndo 看撤回这几轮的文件改动会做什么；不改工作区
+	// (POST /api/v1/orbs/{id}/git/turn-undo/preview)
+	PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params PreviewOrbTurnUndoParams)
+	// RestoreOrbTurnUndo 把一次撤回放回来；撤回之后又改过同一处的不动
+	// (POST /api/v1/orbs/{id}/git/turn-undo/restore)
+	RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params RestoreOrbTurnUndoParams)
+	// ListOrbGitTurns 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+	// (GET /api/v1/orbs/{id}/git/turns)
+	ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbGitTurnsParams)
 	// UnstageOrbGit 取消暂存（`git reset -q HEAD -- <paths>`；HEAD 未出生时 `git rm -r -q --cached`）
 	// (POST /api/v1/orbs/{id}/git/unstage)
 	UnstageOrbGit(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UnstageOrbGitParams)
@@ -36334,6 +36419,36 @@ func (_ Unimplemented) StageOrbGit(w http.ResponseWriter, r *http.Request, id Or
 // GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 // (GET /api/v1/orbs/{id}/git/status)
 func (_ Unimplemented) GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
+// (POST /api/v1/orbs/{id}/git/turn-undo)
+func (_ Unimplemented) UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbTurnUndoDiff 预览里一个文件的差异（两棵树之间）
+// (GET /api/v1/orbs/{id}/git/turn-undo/diff)
+func (_ Unimplemented) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnUndoDiffParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewOrbTurnUndo 看撤回这几轮的文件改动会做什么；不改工作区
+// (POST /api/v1/orbs/{id}/git/turn-undo/preview)
+func (_ Unimplemented) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params PreviewOrbTurnUndoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreOrbTurnUndo 把一次撤回放回来；撤回之后又改过同一处的不动
+// (POST /api/v1/orbs/{id}/git/turn-undo/restore)
+func (_ Unimplemented) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id OrbIDPath, params RestoreOrbTurnUndoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOrbGitTurns 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+// (GET /api/v1/orbs/{id}/git/turns)
+func (_ Unimplemented) ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params ListOrbGitTurnsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -48113,6 +48228,307 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// UndoOrbTurns operation middleware
+func (siw *ServerInterfaceWrapper) UndoOrbTurns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UndoOrbTurnsParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoOrbTurns(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbTurnUndoDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnUndoDiffParams
+
+	// ------------- Optional query parameter "mount" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mount", r.URL.Query(), &params.Mount, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "mount"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mount", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "oldPath" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "oldPath", r.URL.Query(), &params.OldPath, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "oldPath"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "oldPath", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnUndoDiff(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewOrbTurnUndo operation middleware
+func (siw *ServerInterfaceWrapper) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewOrbTurnUndoParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewOrbTurnUndo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreOrbTurnUndo operation middleware
+func (siw *ServerInterfaceWrapper) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestoreOrbTurnUndoParams
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreOrbTurnUndo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOrbGitTurns operation middleware
+func (siw *ServerInterfaceWrapper) ListOrbGitTurns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOrbGitTurnsParams
+
+	// ------------- Optional query parameter "undos" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "undos", r.URL.Query(), &params.Undos, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "undos"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "undos", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrbGitTurns(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UnstageOrbGit operation middleware
 func (siw *ServerInterfaceWrapper) UnstageOrbGit(w http.ResponseWriter, r *http.Request) {
 
@@ -58906,6 +59322,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/snapshot-diff", wrapper.GetOrbGitSnapshotDiff)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turns", wrapper.ListOrbGitTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/preview", wrapper.PreviewOrbTurnUndo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/diff", wrapper.GetOrbTurnUndoDiff)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo", wrapper.UndoOrbTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/restore", wrapper.RestoreOrbTurnUndo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/commits", wrapper.ListOrbGitCommits)

@@ -1161,6 +1161,9 @@ func TestTurnUndoHTTP(t *testing.T) {
 	o.json(http.MethodGet, "/git/turn-undo/diff", url.Values{"from": {"HEAD"}, "to": {*p.Repos[0].Target}, "path": {"made.txt"}}, nil, http.StatusBadRequest, nil)
 	o.json(http.MethodPost, "/git/turn-undo/preview", nil, apigen.TurnUndoPreviewRequest{Turns: []string{"../x"}}, http.StatusBadRequest, nil)
 
+	o.json(http.MethodPost, "/git/turn-undo", nil, undoAll(p, "one"), http.StatusConflict, nil) // 别的线程还在跑
+	assert.FileExists(t, filepath.Join(f.repo, "made.txt"))
+	rt.turns.end(other)
 	var rec apigen.TurnUndoRecord
 	o.json(http.MethodPost, "/git/turn-undo", nil, undoAll(p, "one"), http.StatusOK, &rec)
 	assert.NoFileExists(t, filepath.Join(f.repo, "made.txt"))
@@ -1172,6 +1175,11 @@ func TestTurnUndoHTTP(t *testing.T) {
 	assert.Equal(t, []apigen.GitTurnRepo{{Files: 2}}, list.Turns[1].Repos)
 	require.Len(t, list.Undos, 1)
 	assert.Equal(t, "made.txt", list.Undos[0].Repos[0].Files[0].Path)
+
+	assert.Equal(t, f.repo, p.Repos[0].Root)
+	var undos apigen.GitTurnList
+	o.json(http.MethodGet, "/git/turns", url.Values{"undos": {"true"}}, nil, http.StatusOK, &undos)
+	assert.Equal(t, apigen.GitTurnList{Turns: []apigen.GitTurn{}, Undos: list.Undos}, undos)
 
 	var back apigen.TurnUndoRestoreResult
 	o.json(http.MethodPost, "/git/turn-undo/restore", nil, apigen.TurnUndoRestoreRequest{ID: rec.ID}, http.StatusOK, &back)
@@ -1199,4 +1207,71 @@ func TestTurnUndoHoldsNextTurn(t *testing.T) {
 	trees := rt.lookupThread(thread1).snapshot.trees
 	require.Len(t, trees, 1)
 	assert.Equal(t, "x", gitIn(t, rt.home, f.repo, "show", trees[0].tree+":written-last.txt"))
+
+	// 反过来：这一轮已经起拍，控制面看过之后才到的撤回与恢复不写
+	_, err := rt.undoTurns(t.Context(), nil, apigen.TurnUndoRequest{Turns: []string{"t"}})
+	assert.Equal(t, "agent_working", code(err))
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "agent_working", code(err))
+	rt.turns.spans[thread1].at = time.Now().Add(-turnFresh) // 没有收尾的一轮不会一直挡着
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "not_found", code(err))
+	rt.turns.begin(thread1)
+	rt.turns.stop(thread1) // agent 进程没了，不会再有收尾
+	_, err = rt.restoreUndo(t.Context(), nil, "x")
+	assert.Equal(t, "not_found", code(err))
+}
+
+// 冲突的文件给出这几轮里最后改它的那一轮之后的样子：再晚的一轮拍下的已经包含了别人的改动，看不出冲突在哪。
+func TestTurnUndoConflictBase(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "b.txt": "1\n"})
+	f.turn("t1", func() { f.write("a.txt", "agent\n") })
+	f.write("a.txt", "human\n")
+	f.turn("t2", func() { f.write("b.txt", "agent\n") })
+	p := f.preview("t1", "t2")
+	require.Equal(t, "modify conflict", status(p)["a.txt"])
+	end := *p.Repos[0].Items[0].End
+	assert.Equal(t, "agent", f.git("show", end+":a.txt"))
+}
+
+// 算方案时又开始了新的一轮：它等不及就会直接用工具，所以撤回让路，一个文件都不写。
+func TestTurnUndoYieldsToNextTurn(t *testing.T) {
+	for method, params := range map[string]string{
+		"snapshot.capture": fmt.Sprintf(`{"threadId":%q,"turn":"t2","phase":"start","token":"k"}`, thread1),
+		"undo.notice":      `{"turns":[{"id":"t1","text":"x"}],"told":[]}`, // 等不到说明的一轮不知道文件变了
+	} {
+		t.Run(method, func(t *testing.T) { undoYields(t, method, params) })
+	}
+}
+
+func undoYields(t *testing.T, method, params string) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	startAgent(t, cp, thread1, nil)
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	f.turn("t1", func() { f.write("a.txt", "2\n"); f.write("b.txt", "2\n") })
+	setWorkdir(rt, f.top)
+	before := f.disk()
+	done := make(chan error, 1)
+	hookUndo(t, func(step string) {
+		if step != "ready" {
+			return
+		}
+		go func() {
+			_, err := rt.handleSock(context.Background(), method, []byte(params), nil)
+			done <- err
+		}()
+		require.Eventually(t, func() bool { return rt.turns.waiting.Load() == 1 }, 10*time.Second, time.Millisecond)
+	})
+	p, _, err := rt.previewUndo(t.Context(), f.repos, []string{"t1"})
+	require.NoError(t, err)
+	_, err = rt.undoTurns(t.Context(), f.repos, undoAll(p, "t1"))
+	testHookTurnUndo = nil
+	assert.Equal(t, "agent_working", code(err))
+	require.NoError(t, <-done)
+	assert.Equal(t, before, f.disk())
+	st, err := rt.readUndoState()
+	require.NoError(t, err)
+	assert.Nil(t, st.Job)
+	assert.Empty(t, st.Undos)
 }

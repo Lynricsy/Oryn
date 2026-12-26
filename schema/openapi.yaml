@@ -3545,6 +3545,138 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GitSnapshotDiff' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turns:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: listOrbGitTurns
+      parameters:
+        - name: undos
+          in: query
+          description: 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+          schema: { type: boolean }
+      summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+      description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/preview:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: previewOrbTurnUndo
+      summary: 看撤回这几轮的文件改动会做什么；不改工作区
+      description: |
+        会唤醒 orb。一起撤的几轮从新到旧逐轮退。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoPreviewRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoPreview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/diff:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnUndoDiff
+      summary: 预览里一个文件的差异（两棵树之间）
+      parameters:
+        - { $ref: '#/components/parameters/GitMountQuery' }
+        - name: from
+          in: query
+          required: true
+          description: 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`）
+          schema: { type: string }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitFileDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: undoOrbTurns
+      summary: 撤回选中的文件改动；要么全部写成，要么都不写
+      description: |
+        409：`agent_working` 这台 orb 上有线程在跑（含没跑完的后台任务）；`turn_undo_stale` 预览之后工作区变了，一个文件也没写；
+        `turn_undo_changed` 写的途中有文件被别人改了，已退回原样。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRecord' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/restore:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: restoreOrbTurnUndo
+      summary: 把一次撤回放回来；撤回之后又改过同一处的不动
+      description: |
+        409 同 `undoOrbTurns`；这次撤回已经全部恢复或不再留着 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRestoreRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRestoreResult' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/commits:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -26154,6 +26286,7 @@ components:
           x-enum-varnames: [TurnUndoIgnored, TurnUndoSubmodule, TurnUndoPathBlocked, TurnUndoContent]
         merged: { type: boolean, description: 文件后来在别处也改过，那些会保留 }
         saved: { type: boolean, description: 主人在这几轮进行时经 Oryn 存过它 }
+        end: { type: string, description: 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 }
     TurnUndoMissingTurn:
       type: object
       required: [turn, reason]
@@ -26162,13 +26295,13 @@ components:
         reason: { $ref: '#/components/schemas/TurnUndoReason' }
     TurnUndoRepo:
       type: object
-      required: [unavailable, mixed, items]
+      required: [root, unavailable, mixed, items]
       properties:
         mount: { type: string, description: 关联仓库的挂载名；省略 = 主仓库 }
+        root: { type: string, description: 仓库顶层的绝对路径 }
         unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
         mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
         items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }
-        end: { type: string, description: 最新那一轮结束时的树 }
         now: { type: string, description: 工作区现在的树 }
         target: { type: string, description: 全部撤回后的树 }
     TurnUndoPreviewRequest:

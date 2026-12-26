@@ -59,11 +59,13 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		// 正在撤回文件改动时等它写完：工具要等起拍回执才执行，不会和它抢同一批文件
-		r.undoMu.RLock()
-		defer r.undoMu.RUnlock()
-		if p.Phase == "start" { // 从拍摄之前算起：拍完到确认之间主人也可能存文件
-			r.turns.begin(p.ThreadID)
+		if p.Phase == "start" {
+			r.lockTurnStart()
+			r.turns.begin(p.ThreadID) // 从拍摄之前算起：拍完到确认之间主人也可能存文件
+		} else {
+			r.undoMu.RLock()
 		}
+		defer r.undoMu.RUnlock()
 		pending.request = p
 		pending.trees = r.snapshotRepos(ctx, cwd, true)
 		return struct{}{}, nil

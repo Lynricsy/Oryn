@@ -396,3 +396,17 @@ func TestAsideWithPendingDraft(t *testing.T) {
 	assert.Empty(t, sentOf(a, `"btw_aside"`))
 	assert.Empty(t, f.asides(th))
 }
+
+// 旁问还在答的时候改了写作块，随后停止：原话放回输入框，改稿仍等着随下一条消息交给主任务。
+func TestAsideReturnedKeepsDraft(t *testing.T) {
+	f, th, a := asked(t)
+	f.userEntry(th.id, "e1", "写个说明")
+	_, err := f.s.PutDraft(f.ctx, th.id, "e1", "0.0", DraftInput{Kind: "doc", Title: "说明", Text: "新稿"})
+	require.NoError(t, err)
+	f.aside(th, `"status":"cancelled","answer":"","handBack":"editor"`)
+	f.waitCopies(th.id, "为什么用 A")
+	f.sendKeyed(th.id, "steer-key-1", `{"type":"prompt","message":"继续","streamingBehavior":"steer"}`, noReply)
+	frames := sentOf(a, "继续")
+	require.Len(t, frames, 1)
+	assert.Contains(t, frames[0], "新稿")
+}

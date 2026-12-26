@@ -175,6 +175,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
 	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff", "getOrbGitSnapshotDiff")
+	set("thread-files", opDeny, deny(denyHuman), "listOrbGitTurns", "previewOrbTurnUndo", "getOrbTurnUndoDiff", "undoOrbTurns", "restoreOrbTurnUndo")
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",

@@ -46,6 +46,7 @@ type undoRecordRepo struct {
 	Before string       `json:"before"`
 	After  string       `json:"after"`
 	Files  []undoneFile `json:"files"`
+	Left   []undoLeft   `json:"left,omitempty"`
 }
 
 type undoRecord struct {
@@ -81,13 +82,15 @@ func placedOf(st fs.FileInfo) undoPlaced {
 }
 
 type undoState struct {
+	Restores    []undoRestored              `json:"restores,omitempty"` // 旧到新，供告诉 agent（turnnotice.go）
 	Undos       []undoRecord                `json:"undos,omitempty"`
 	Job         *undoJob                    `json:"job,omitempty"`
 	Interrupted *apigen.TurnUndoInterrupted `json:"interrupted,omitempty"`
 }
 
+// 撤回记录要跟着家目录走（换环境、保存后释放再恢复都还能恢复、还能告诉 agent），所以不放在归档不收的 ~/.oryn/orbd 里。
 func (r *Runtime) undoStatePath() string {
-	return filepath.Join(r.home, ".oryn", "orbd", "turn-undo.json")
+	return filepath.Join(r.home, ".oryn", "turn-undo.json")
 }
 
 func (r *Runtime) readUndoState() (undoState, error) {
@@ -488,13 +491,17 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 		if err := r.writeUndoState(*st); err != nil {
 			return err
 		}
+		undoHook("ready")
+		if r.turns.waiting.Load() > 0 {
+			return errTurnRunning
+		}
 		for _, w := range writers {
 			if err := w.commit(); err != nil {
 				return err
 			}
 		}
 		undoHook("record")
-		next := undoState{Undos: slices.Clone(st.Undos)}
+		next := undoState{Undos: slices.Clone(st.Undos), Restores: slices.Clone(st.Restores)}
 		done(&next, job.undoRecord)
 		if err := r.writeUndoState(next); err != nil {
 			return err
