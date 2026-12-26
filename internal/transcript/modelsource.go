@@ -1,6 +1,9 @@
 package transcript
 
-import "encoding/json"
+import (
+	"cmp"
+	"encoding/json"
+)
 
 // ModelSourceType 是 Oryn 模型来源记录的 customType（oryn-core `modes/rpc/oryn-model-source.ts` 写入；
 // 条目形状与判定规则见 docs/protocol.md「M9.6：模型选择来源」）。
@@ -52,6 +55,39 @@ func jsonString(raw json.RawMessage) string {
 	return s
 }
 
+// endsModelSource 报告一条 model_change 是否让之前的来源记录失效；重试回退与 prewalk 是临时切换，不算。
+func endsModelSource(e Entry) bool {
+	var p struct {
+		Role json.RawMessage `json:"role"`
+	}
+	_ = json.Unmarshal(e.Payload, &p)
+	r := jsonString(p.Role)
+	return r != "fallback" && r != "prewalk"
+}
+
+// CurrentRole 返回走完分支后仍生效的 role / startup 记录的 role 与 alias；没有、已失效或最后是手动选的模型 → 两者皆空。
+// 只给了 alias 的记录把它当作 role；alias 与 role 相同时省略。
+func CurrentRole(branch []Entry) (role, alias string) {
+	for _, e := range branch {
+		switch e.Type {
+		case "custom":
+			if ms, ok := ParseModelSource(e); ok {
+				role, alias = ms.Role, ms.Alias
+				if ms.Source == "manual" {
+					role, alias = "", ""
+				} else if role == "" || alias == role {
+					role, alias = cmp.Or(role, alias), ""
+				}
+			}
+		case "model_change":
+			if endsModelSource(e) {
+				role, alias = "", ""
+			}
+		}
+	}
+	return role, alias
+}
+
 // UsedRoles 按分支顺序走一遍（Type 必填；custom / model_change 须带 Payload），返回每条「生效期间出现过 message 条目」的
 // role / startup 记录的候选 [role, alias]（去空、去重；两项都空的记录不出现）。
 // 记录的生效期：到下一条来源记录或下一条 role 不是 fallback / prewalk 的 model_change 为止（与 web/src/lib/turn-role.ts 的轨迹一致）；
@@ -84,11 +120,7 @@ func UsedRoles(branch []Entry) [][]string {
 				cur = &ms
 			}
 		case "model_change":
-			var p struct {
-				Role json.RawMessage `json:"role"`
-			}
-			_ = json.Unmarshal(e.Payload, &p)
-			if r := jsonString(p.Role); r != "fallback" && r != "prewalk" {
+			if endsModelSource(e) {
 				flush()
 			}
 		case "message":

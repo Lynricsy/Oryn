@@ -101,6 +101,10 @@ class OrynMobilePlugin: Plugin {
     // 在那之前按安全区内缩排版，开屏画面先挤在安全区里（Duo 外屏：382×644 落在左上角）再跳满。一开始就设成稳态值；
     // 显式设过之后 WebKit 不再改它。env(safe-area-inset-*) 取自视图的安全区，不受影响。
     webview.scrollView.contentInsetAdjustmentBehavior = .never
+    // 关掉系统的「欺诈网站警告」：开着时 WebKit 每次下载都先等系统的 Safe Browsing 服务答复，而且没有超时
+    // （WebKit 314651@main 起）；那个服务卡住几分钟，点了下载就几分钟没动静。这里只显示连接页和配对过的服务器
+    // （主框架跳到别处会被拉回，见 webview.rs）；内嵌页面能去哪由服务器的 CSP frame-src 限定，都不是任意外站。
+    webview.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
     NotificationManager.shared.installDelegate()
     // Rust 的 listen_ios 在主线程同步完成 registerListener 后，主队列下一轮再绑定点击回调并补发冷启动点击
     DispatchQueue.main.async { [weak self] in
