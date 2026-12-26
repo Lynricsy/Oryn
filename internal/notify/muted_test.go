@@ -106,3 +106,26 @@ func TestLostMessageKeptWhenMuted(t *testing.T) {
 		})
 	}
 }
+
+// 需要主人决定的（agent 申请换配置）：静音线程也留在通知列表里，只是不推送；没静音的照常推送。
+func TestPostThreadDecisionOnMutedThread(t *testing.T) {
+	f := newFixture(t)
+	h := newHook(t)
+	f.webhookChannel(h.srv.URL+"/in", "", apigen.NotificationKindInput)
+	id := f.thread("跑构建")
+	f.setMuted(id, true)
+	require.NoError(t, f.s.PostThreadDecision(f.ctx, id, "申请把 orb 换成 large"))
+	ns := f.notifications()
+	require.Len(t, ns, 1)
+	assert.Equal(t, KindInput, ns[0].Kind)
+	assert.NotNil(t, ns[0].ReadAt)
+	assert.Empty(t, f.deliveries(ns[0].ID))
+
+	f.setMuted(id, false)
+	require.NoError(t, f.s.PostThreadDecision(f.ctx, id, "申请把 orb 换成 xlarge"))
+	pushed := 0
+	for _, n := range f.notifications() {
+		pushed += len(f.deliveries(n.ID))
+	}
+	assert.Equal(t, 1, pushed)
+}

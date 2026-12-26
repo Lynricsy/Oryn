@@ -9,6 +9,7 @@
  * M48：「等你处理」之后是「Bot 等你的」（跨 Bot 的确认卡 / 守门人卡 / 待答请求，`useAttention()` 的 `waiting` 去掉 worker——
  * Bot 派出的工作线程本来就在「等你处理」节里，行上带派出它的 Bot 小头像）；页面末尾是「接下来」（定时、研究话题）与
  * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
+ * agent 申请换 orb 配置（`usePendingResizes`）也算等你处理，单独一节，点行进线程批准。
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
 
@@ -34,6 +35,7 @@ import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
+import { usePendingResizes } from "../components/layout/inbox-counts";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
@@ -145,6 +147,7 @@ export function InboxPage(): ReactNode {
 		[attention.data],
 	);
 	const questions = useOwnerQuestions();
+	const resizes = usePendingResizes();
 	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const { ahead, events } = useMemo(() => {
@@ -185,9 +188,9 @@ export function InboxPage(): ReactNode {
 		};
 		for (const i of items) c[i.state]++;
 		// Bot 卡与 Space 协调者的提问同样是「等你处理」（worker 已在线程里算过）
-		c.you += bots.length + questions.length;
+		c.you += bots.length + questions.length + resizes.length;
 		return c;
-	}, [items, bots.length, questions.length]);
+	}, [items, bots.length, questions.length, resizes.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
@@ -242,10 +245,51 @@ export function InboxPage(): ReactNode {
 	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
 	const botSection = () => (
 		<>
+			{resizeSection()}
 			{questionSection()}
 			{botCardSection()}
 		</>
 	);
+	// agent 申请换 orb 配置：换前换后的规格与理由要看全再批，所以在线程的卡片里批准，这里列出并带过去
+	const resizeSection = () =>
+		resizes.length > 0 && (only === null || only === "you") ? (
+			<InboxSection
+				key="_resizes"
+				id="resizes"
+				motion={enter()}
+				head={
+					<>
+						<Icon name="box" size={14} aria-hidden className="shrink-0" />
+						{t("orbResize.inboxSection")}
+					</>
+				}
+				count={resizes.length}
+			>
+				<ul className={PANEL}>
+					{resizes.map(({ resize, thread }) => (
+						<li key={resize.id}>
+							<Link
+								to={`/t/${thread.id}`}
+								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
+							>
+								<span className="text-sm">
+									{t("orbResize.inboxChange", {
+										from: resize.fromType,
+										to: resize.toType,
+									})}
+								</span>
+								<span className="line-clamp-2 text-muted text-xs [overflow-wrap:anywhere]">
+									{resize.reason}
+								</span>
+								<span className="truncate text-faint text-xs">
+									{parseTitleCard(thread.title).text || t("thread.untitled")}
+								</span>
+							</Link>
+						</li>
+					))}
+				</ul>
+			</InboxSection>
+		) : null;
 	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按排版显示，其中的链接单独能点
 	const questionSection = () =>
 		questions.length > 0 && (only === null || only === "you") ? (
@@ -395,7 +439,10 @@ export function InboxPage(): ReactNode {
 						<LoadError query={questionList} />
 					</div>
 				)}
-				{live.length === 0 && bots.length === 0 && questions.length === 0 ? (
+				{live.length === 0 &&
+				bots.length === 0 &&
+				questions.length === 0 &&
+				resizes.length === 0 ? (
 					<>
 						{/* 两份清单都读到了才能说「空」 */}
 						{attention.data && questionList.data ? (

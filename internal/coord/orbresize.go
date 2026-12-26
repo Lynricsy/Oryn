@@ -19,12 +19,18 @@ func (s *Service) onOrbResize(ctx context.Context, orbID string, params json.Raw
 	if err != nil {
 		return nil, err
 	}
-	current, types, err := s.th.ResizeOptions(ctx, orbID)
+	out, err := s.th.ResizeOptions(ctx, orbID)
 	if err != nil {
 		return nil, resizeCtlErr(err)
 	}
-	out := apigen.LinkCtlOrbResizeResult{Current: current, Types: types}
+	// 全自动的线程没有主人在等着答复，不可信线程的理由可能来自外部内容
+	auto, err := s.automationThread(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	allowed := !auto && !c.Untrusted
 	if p.Type == nil || *p.Type == "" {
+		*out.CanRequest = *out.CanRequest && allowed
 		return out, nil
 	}
 	reason := ""
@@ -34,12 +40,7 @@ func (s *Service) onOrbResize(ctx context.Context, orbID string, params json.Raw
 	defer func() {
 		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionResizeOrb), c.ID, "", *p.Type+": "+reason, err)
 	}()
-	// 全自动的线程没有主人在等着答复，不可信线程的理由可能来自外部内容
-	auto, err := s.automationThread(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	if auto || c.Untrusted {
+	if !allowed {
 		return nil, ctlErr(CodeForbidden, "untrusted or automated threads cannot ask for a larger orb")
 	}
 	if !s.lim.allow(c.ID+"|orb_resize", s.cfg.Now(), orbResizeRules) {

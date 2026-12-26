@@ -58,6 +58,36 @@ func CanResizeLive(prov db.Provider, from, to string) bool {
 	return okA && okB && slices.Equal(slices.Sorted(slices.Values(a.Features)), slices.Sorted(slices.Values(b.Features)))
 }
 
+// LargerType 返回比 from 更大的一档：CPU 与内存都不少于它、至少一项更多，能力不少于它。能就地换的优先，其次取最小的；
+// 已是最大时为 nil。
+func LargerType(prov db.Provider, from string) (larger *apigen.OrbType, live bool) {
+	types := ProviderTypes(prov)
+	i := slices.IndexFunc(types, func(t apigen.OrbType) bool { return t.Name == from })
+	if i < 0 {
+		return nil, false
+	}
+	cur := types[i]
+	quota := func(v float64) float64 { // 0 = 不限
+		if v <= 0 {
+			return math.Inf(1)
+		}
+		return v
+	}
+	cpu := func(t apigen.OrbType) float64 { return quota(float64(t.Cpus)) }
+	mem := func(t apigen.OrbType) float64 { return quota(float64(t.MemoryMB)) }
+	for _, t := range types {
+		if cpu(t) < cpu(cur) || mem(t) < mem(cur) || cpu(t) == cpu(cur) && mem(t) == mem(cur) ||
+			slices.ContainsFunc(cur.Features, func(f string) bool { return !slices.Contains(t.Features, f) }) {
+			continue
+		}
+		l := CanResizeLive(prov, from, t.Name)
+		if larger == nil || l && !live || l == live && (mem(t) < mem(*larger) || mem(t) == mem(*larger) && cpu(t) < cpu(*larger)) {
+			larger, live = &t, l
+		}
+	}
+	return larger, live
+}
+
 // Resize 就地把 orb 改成类型 typ 并等待完成。成功时 orbs 行的规格已更新；provider 报告的失败是 *ResizeError。
 func (s *Service) Resize(ctx context.Context, orbID, typ string) error {
 	orb, err := s.Get(ctx, orbID)

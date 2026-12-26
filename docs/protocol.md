@@ -7384,7 +7384,8 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
   - `memory`：有任务在等内存回收的时间 ≥ 10%；或有进程因内存不足被杀（不等满 1 分钟）。
   - `tmp`：内存盘 `/tmp` 已用 ≥ 85%（不等满 1 分钟）；`/tmp` 不是内存盘时不判定。
   - `disk`：全部任务都在等磁盘的时间 ≥ 30%。
-- 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
+- 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。
+- 提醒前 orbd 逐个线程用 `orb.resize`（不带 `type`）问一次配置，10 秒内问不到就照发、不提申请。有更大的一档、这个线程又能申请时，写明那一档和代价（就地生效，或要换机器并清空 `/tmp`）；已是最大、不能申请、只有磁盘紧张时，只说怎么减少占用。网页靠提醒的首尾两句认出它。
 - `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
 
 ### 终端里的程序与休眠（`metrics.sample.terminals`、`Orb.terminals`）
@@ -7400,8 +7401,9 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 |`POST /api/v1/orbs/{id}/resize/{resizeId}/decision`|`decideOrbResize`|`OrbResizeDecisionRequest{decision: approve\|decline}`|200 `OrbResize`|
 |`POST /api/v1/orbs/{id}/resize/{resizeId}/restore`|`restoreOrbResize`|—|200 `OrbResize`（`state = restored`）|
 
-- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, resize?}`。省略 `type` 只列配置。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
+- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, canRequest?, larger?, largerLive?, resize?}`。省略 `type` 只列配置，并给出这个线程现在能不能申请、比现在更大的一档（能就地换的优先，取最小的）与它能否就地生效。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
 - **批准只经上面的接口**，全局助手的策略表里是 deny。orb 里的一切都由 agent 控制，不能在 orb 里弹框确认。
+- **主人在哪里看到**：待批准的申请计入「等你」的数，在收件箱单独一节，点开到线程里批准。通知按待答提问的规则：静音线程只写进列表、不弹不推送，其余照常推送。
 - **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。
 - **结果**以自动化消息送给申请的线程，正在回合中时为 steer。
 - **自动恢复**：每分钟检查 `applied` 的申请，只在 orb 冻结或停机、并且那次冻结 / 停机晚于生效时刻之后恢复。冻结经静止闸门确认，看的是整台 orb，不是单个线程。占用放不下时保持现在的配置，原因写进 `error`，下一轮再试。连续调整多次时恢复到最初的类型。规格已经是原类型、申请却还是 `applied` 的（恢复途中控制面重启）直接记为 `restored`。不会冻结的 orb 由主人用 `restore` 恢复。
