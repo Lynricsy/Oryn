@@ -1,0 +1,363 @@
+/**
+ * 撤回清单：默认勾哪些、撤不了的不给勾、只提交选中的；清单过期时一个都不当作成功、重新核对；
+ * 有线程在跑时不能撤；撤回之后能恢复。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Entry, Orb, Schemas as S, Thread } from "../../api/client";
+import i18n from "../../i18n";
+import { getComposerDraft } from "../../state/composer-drafts";
+import { getThreadStore, indexStore } from "../../state/stores";
+import { uiStore, useUi } from "../../state/ui";
+import { RewindNotice } from "../thread/RewindNotice";
+import TurnReview from "./TurnReview";
+
+const t = (k: string, o: Record<string, unknown> = {}) =>
+	i18n.t(k as "common.save", o);
+const T = "T-undo";
+const ORB = "orb-undo";
+const ROOT = "/home/user/workspace/repo";
+
+const item = (
+	path: string,
+	more: Partial<Omit<S["TurnUndoItem"], "file">> = {},
+): S["TurnUndoItem"] => ({
+	file: { path, action: "modify", paths: [path], turns: ["u2"] },
+	status: "ready",
+	merged: false,
+	saved: false,
+	...more,
+});
+
+let items: S["TurnUndoItem"][];
+let mixed: boolean;
+let undos: S["TurnUndoRecord"][];
+let turnRepos: S["GitTurnRepo"][];
+let token: string;
+let calls: { path: string; body: Record<string, unknown> }[];
+let refuse: { status: number; code: string } | null;
+
+const reply = (body: unknown, status = 200) =>
+	new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+
+function respond(path: string, body: Record<string, unknown>): Response {
+	switch (path) {
+		case "turns":
+			return reply({ turns: [{ turn: "u2", repos: turnRepos }], undos });
+		case "turn-undo/preview":
+			return reply({
+				token,
+				repos: [
+					{
+						root: ROOT,
+						unavailable: [],
+						mixed,
+						items,
+						end: "e",
+						now: "n",
+						target: "t",
+					},
+				],
+			});
+		case "turn-undo": {
+			if (refuse)
+				return reply({ code: refuse.code, message: "x" }, refuse.status);
+			const [sel] = body.select as { paths: string[] }[];
+			const rec = {
+				id: "r1",
+				at: 1,
+				turns: body.turns as string[],
+				repos: [
+					{
+						files: items
+							.map((x) => x.file)
+							.filter((f) => sel?.paths.includes(f.path)),
+					},
+				],
+			};
+			undos = [rec];
+			return reply(rec);
+		}
+		case "turn-undo/restore":
+			undos = [];
+			return reply({ restored: 1, kept: [] });
+		default:
+			return reply({ available: false, reason: "missing" });
+	}
+}
+
+let seq = 0;
+const message = (
+	entryId: string,
+	parentId: string | null,
+	msg: Record<string, unknown>,
+): Entry =>
+	({
+		seq: ++seq,
+		file: "main.jsonl",
+		entryId,
+		parentId,
+		type: "message",
+		ts: seq,
+		payload: { type: "message", id: entryId, message: msg },
+	}) as unknown as Entry;
+const text = (s: string) => [{ type: "text", text: s }];
+
+beforeEach(() => {
+	items = [item("edited.ts"), item("made.txt")];
+	mixed = false;
+	undos = [];
+	turnRepos = [{ files: 2 }];
+	token = "one";
+	calls = [];
+	refuse = null;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req =
+				input instanceof Request
+					? input
+					: new Request(new URL(String(input), location.origin), init);
+			const path = new URL(req.url).pathname.split("/git/")[1] ?? "";
+			const body = req.method === "POST" ? await req.json() : {};
+			calls.push({ path, body });
+			return respond(path, body);
+		}),
+	);
+	seq = 0;
+	getThreadStore(T).setState({
+		orb: {
+			id: ORB,
+			state: "ready",
+			stateChangedAt: 1,
+			features: ["git", "turn-undo"],
+		} as unknown as Orb,
+		entries: [
+			message("u1", null, { role: "user", content: text("先看看") }),
+			message("a1", "u1", { role: "assistant", content: text("看了") }),
+			message("u2", "a1", { role: "user", content: text("改一下") }),
+			message("a2", "u2", {
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "c1",
+						name: "edit",
+						arguments: { input: "[edited.ts]\nPUT 1.=1:\n+x" },
+					},
+				],
+			}),
+			message("r2", "a2", {
+				role: "toolResult",
+				toolCallId: "c1",
+				content: text("ok"),
+				details: { path: `${ROOT}/edited.ts`, diff: "-1|a\n+1|x" },
+			}),
+		],
+		leafEntryId: "r2",
+	});
+	thread("idle");
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+	act(() => uiStore.setState({ runReview: {}, rewound: {} }));
+});
+
+const thread = (state: string) =>
+	act(() =>
+		indexStore.setState({
+			threads: { [T]: { id: T, orbId: ORB, state } as unknown as Thread },
+		}),
+	);
+
+function Panel() {
+	const review = useUi((s) => s.runReview[T]);
+	return review ? (
+		<TurnReview key={review.key} threadId={T} review={review} />
+	) : null;
+}
+function open() {
+	act(() => uiStore.getState().openTurnUndo(T, ["u2"]));
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+}
+const box = (path: string) => screen.findByRole("checkbox", { name: path });
+const submit = (count: number) =>
+	screen.findByRole("button", { name: t("turnUndo.submit", { count }) });
+const sent = () => calls.filter((c) => c.path === "turn-undo");
+
+it("默认全勾；取消的不提交", async () => {
+	open();
+	expect(await box("edited.ts")).toBeChecked();
+	expect(await box("made.txt")).toBeChecked();
+	fireEvent.click(await box("made.txt"));
+	fireEvent.click(await submit(1));
+	await waitFor(() => expect(sent()).toHaveLength(1));
+	expect(sent()[0]?.body).toEqual({
+		turns: ["u2"],
+		token: "one",
+		select: [{ paths: ["edited.ts"] }],
+	});
+});
+
+it("说不准是谁改的时候，没有编辑记录的默认不勾", async () => {
+	mixed = true;
+	open();
+	expect(await box("edited.ts")).toBeChecked();
+	expect(await box("made.txt")).not.toBeChecked();
+	expect(await submit(1)).toBeEnabled();
+});
+
+it("撤不了的没有勾选框，也不会提交", async () => {
+	items = [
+		item("edited.ts", { status: "conflict" }),
+		item("lib", { status: "blocked", reason: "submodule" }),
+		item("made.txt"),
+	];
+	open();
+	await box("made.txt");
+	expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+	expect(screen.getByText(t("turnUndo.conflict"))).toBeInTheDocument();
+	fireEvent.click(await submit(1));
+	await waitFor(() => expect(sent()).toHaveLength(1));
+	expect(sent()[0]?.body.select).toEqual([{ paths: ["made.txt"] }]);
+});
+
+it("清单过期：说明没写任何文件，换上新清单请主人重看，不自动重发", async () => {
+	open();
+	await submit(2);
+	refuse = { status: 409, code: "turn_undo_stale" };
+	token = "two";
+	items = [item("edited.ts", { status: "conflict" }), item("made.txt")];
+	fireEvent.click(await submit(2));
+	expect(await screen.findByText(t("turnUndo.stale"))).toBeInTheDocument();
+	refuse = null;
+	fireEvent.click(await submit(1));
+	await waitFor(() => expect(sent()).toHaveLength(2));
+	expect(sent()[1]?.body).toMatchObject({
+		token: "two",
+		select: [{ paths: ["made.txt"] }],
+	});
+});
+
+it("同一环境里有线程在跑：不核对也不能撤，停下后自动可用", async () => {
+	thread("working");
+	open();
+	expect(await screen.findAllByText(t("turnUndo.block.busy"))).not.toEqual([]);
+	expect(calls.some((c) => c.path === "turn-undo/preview")).toBe(false);
+	thread("idle");
+	expect(await submit(2)).toBeEnabled();
+	thread("working");
+	expect(await submit(2)).toBeDisabled();
+});
+
+it("撤回之后在这一轮的回看里恢复", async () => {
+	undos = [
+		{
+			id: "r9",
+			at: 1,
+			turns: ["u2"],
+			repos: [{ files: [item("edited.ts").file] }],
+		},
+	];
+	act(() =>
+		uiStore.getState().openRunReview(T, {
+			key: "u2",
+			turn: "u2",
+			run: { files: [], edits: 0, sig: "" },
+		}),
+	);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	fireEvent.click(
+		await screen.findByRole("button", { name: t("turnUndo.restore") }),
+	);
+	await waitFor(() =>
+		expect(
+			screen.queryByRole("button", { name: t("turnUndo.restore") }),
+		).toBeNull(),
+	);
+	expect(calls.find((c) => c.path === "turn-undo/restore")?.body).toEqual({
+		id: "r9",
+	});
+});
+
+it("这一轮切换过代码：按钮留着但不能点，写明原因，可以把话放进输入框让 agent 来做", async () => {
+	turnRepos = [{ files: 6, reason: "head_moved" }];
+	act(() =>
+		uiStore.getState().openRunReview(T, {
+			key: "u2",
+			turn: "u2",
+			run: { files: [], edits: 0, sig: "" },
+		}),
+	);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(t("turnUndo.reason.head_moved"));
+	expect(
+		screen.getByRole("button", { name: t("turnUndo.open") }),
+	).toBeDisabled();
+	fireEvent.click(screen.getByRole("button", { name: t("turnUndo.ask") }));
+	expect(JSON.stringify(getComposerDraft(T))).toContain("改一下");
+	expect(sent()).toEqual([]);
+});
+
+it("回退之后的说明条：指向离开的几轮；主人再发消息就收起", async () => {
+	act(() => {
+		getThreadStore(T).setState({ leafEntryId: "a1", lastSeq: seq });
+		uiStore.getState().setRewound(T, { turns: ["u2"], seq });
+	});
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<RewindNotice threadId={T} />
+		</QueryClientProvider>,
+	);
+	fireEvent.click(
+		await screen.findByRole("button", { name: t("turnUndo.review") }),
+	);
+	expect(uiStore.getState().runReview[T]?.undo).toEqual(["u2"]);
+	act(() =>
+		getThreadStore(T).setState((s) => ({
+			entries: [
+				...s.entries,
+				message("u3", "a1", { role: "user", content: text("换个做法") }),
+			],
+			leafEntryId: "u3",
+		})),
+	);
+	expect(screen.queryByTestId("rewind-notice")).toBeNull();
+});
+
+it("撤销回退之后不再说文件没有动", async () => {
+	act(() => {
+		getThreadStore(T).setState({ leafEntryId: "a1" });
+		uiStore.getState().setRewound(T, { turns: ["u2"], seq });
+	});
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<RewindNotice threadId={T} />
+		</QueryClientProvider>,
+	);
+	await screen.findByTestId("rewind-notice");
+	act(() => getThreadStore(T).setState({ leafEntryId: "r2" }));
+	expect(screen.queryByTestId("rewind-notice")).toBeNull();
+});

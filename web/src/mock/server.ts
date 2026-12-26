@@ -2458,7 +2458,7 @@ export class MockServer {
 		);
 		if (shareRes) return shareRes;
 		const readyRead =
-			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff)$/.exec(
+			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff|git\/turns)$/.exec(
 				path,
 			);
 		if (readyRead && req.method === "GET") {

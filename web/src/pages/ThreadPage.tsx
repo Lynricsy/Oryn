@@ -70,6 +70,7 @@ import {
 	RewindTopPill,
 	useRewindMode,
 } from "../components/thread/RewindMode";
+import { RewindNotice } from "../components/thread/RewindNotice";
 import {
 	RightPanel,
 	ThreadTabStrip,
@@ -1205,6 +1206,12 @@ export function ThreadScreen({
 									{!coordinator && (
 										<KeptCodeBanner
 											key={`kept-code:${threadId}`}
+											threadId={threadId}
+										/>
+									)}
+									{!coordinator && (
+										<RewindNotice
+											key={`rewound:${threadId}`}
 											threadId={threadId}
 										/>
 									)}

@@ -42,7 +42,7 @@ import {
 import { useRunReviewHost } from "./RunReviewDialog";
 
 /** 这个对话有没有回合快照：要有 orb，且 orb 能用 Git（runner 看声明的特性）。 */
-function hasSnapshots(orb: Orb | undefined): boolean {
+export function hasSnapshots(orb: Orb | undefined): boolean {
 	return (
 		orb !== undefined &&
 		orb.state !== "deleted" &&
@@ -171,7 +171,7 @@ function runningTail(s: {
 }
 
 /** 这些助手消息里的工具调用记录到的改动。 */
-function recordedRun(
+export function recordedRun(
 	messages: TurnMenuTurn["messages"],
 	toolResults: TurnMenuTurn["toolResults"],
 	cwd: string | undefined,
@@ -226,6 +226,8 @@ function openTurnCompare(
 	threadId: string,
 	{ entryId, messages, toolResults }: TurnMenuTurn,
 	dialog: boolean,
+	/** 直接到撤回清单；找不到这一轮的开头时仍停在回看，那里写着原因 */
+	undo = false,
 ): void {
 	const { entries, thread } = getThreadStore(threadId).getState();
 	const cwd = sessionCwdBefore(entries, undefined) ?? thread?.cwd;
@@ -244,6 +246,7 @@ function openTurnCompare(
 				run,
 				compare: true,
 				...(dialog ? { dialog } : {}),
+				...(undo && ref?.turn ? { undo: [ref.turn] } : {}),
 			});
 		},
 	);
@@ -255,7 +258,9 @@ export function useTurnReviewMenu(
 	panel: boolean,
 ): ((turn: TurnMenuTurn) => MenuItem[]) | null {
 	const { t } = useTranslation();
-	const supported = hasSnapshots(useOrbOf(threadId));
+	const orb = useOrbOf(threadId);
+	const supported = hasSnapshots(orb);
+	const runner = orb?.kind === "runner";
 	const { dialog } = useRunReviewHost(threadId, panel);
 	// 还没结束的一轮没有收拍，不给入口
 	const open = useThread(threadId, runningTail);
@@ -272,9 +277,20 @@ export function useTurnReviewMenu(
 										label: t("runReview.compare.toggle"),
 										onSelect: () => openTurnCompare(threadId, turn, dialog),
 									},
+									...(runner
+										? []
+										: [
+												{
+													key: "turnUndo",
+													icon: "undo" as const,
+													label: t("turnUndo.menu"),
+													onSelect: () =>
+														openTurnCompare(threadId, turn, dialog, true),
+												},
+											]),
 								]
 				: null,
-		[supported, threadId, dialog, open, t],
+		[supported, runner, threadId, dialog, open, t],
 	);
 }
 

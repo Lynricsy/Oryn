@@ -11,9 +11,38 @@ import { Button, Toggle } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
 import RunReview from "./RunReview";
 import { SnapshotReview } from "./SnapshotReview";
+import { TurnList } from "./TurnList";
+import {
+	InterruptedNotice,
+	UndoBar,
+	UndoneNotices,
+	UndoReview,
+	useTurns,
+} from "./TurnUndo";
 import { useTurnSnapshot } from "./turn-snapshot";
+import { fileKey, turnBlocked, undonePaths, useTurnList } from "./turn-undo";
 
-export default function TurnReview({
+export default function TurnReview(props: {
+	threadId: string;
+	review: RunReviewSel;
+	onClose?(): void;
+	openFile?: ((path: string) => void) | null;
+}): ReactNode {
+	const { threadId, review, onClose } = props;
+	if (review.undo) return <UndoReview key={review.undo.join()} {...props} />;
+	if (!review.list) return <OneTurn {...props} />;
+	if (review.turn === undefined)
+		return <TurnList threadId={threadId} onClose={onClose} />;
+	// 从「按轮查看」点进来的，返回时回到列表
+	return (
+		<OneTurn
+			{...props}
+			onClose={() => uiStore.getState().openTurnList(threadId)}
+		/>
+	);
+}
+
+function OneTurn({
 	threadId,
 	review,
 	onClose,
@@ -27,12 +56,40 @@ export default function TurnReview({
 	const { t } = useTranslation();
 	const snapshot = useTurnSnapshot(threadId, review.turn);
 	const base = { threadId, review, onClose, openFile };
+	const list = useTurnList(threadId, false, review.turn !== undefined);
+	const turns = useTurns(threadId);
 	if (!snapshot.supported) return <RunReview {...base} />;
 	const { status, reason, refreshing } = snapshot;
 	const off = status === "unavailable";
 	const on = (review.compare ?? status === "ready") && !off;
 	const files = snapshot.repos.reduce((n, r) => n + (r.files?.length ?? 0), 0);
-	return (
+	const undone = (list.data?.undos ?? []).filter(
+		(u) => review.turn !== undefined && u.turns.includes(review.turn),
+	);
+	const back = undonePaths(undone);
+	const left =
+		undone.length > 0
+			? snapshot.repos.flatMap((r) =>
+					(r.files ?? [])
+						.filter((f) => !back.has(fileKey(r.mount, f.path)))
+						.map((f) => f.path),
+				)
+			: [];
+	// 快照本身不可用的原因以上面读到的为准；还没收拍、环境冻结的都不算撤不了，点了再说
+	const blocked = turnBlocked(
+		list.data?.turns.find((x) => x.turn === review.turn),
+	);
+	const why =
+		review.turn === undefined
+			? t("turnUndo.noTurn")
+			: blocked === "head_moved" || blocked === "legacy"
+				? t(`turnUndo.reason.${blocked}`)
+				: off && !snapshot.repos.some((r) => r.retryable)
+					? reason
+					: undefined;
+	const label =
+		turns.find((x) => x.id === review.turn)?.label || t("turnUndo.someTurn");
+	const main = (
 		<RunReview
 			{...base}
 			headerExtra={
@@ -50,25 +107,31 @@ export default function TurnReview({
 				</span>
 			}
 			notice={
-				off && (
-					<Callout
-						tone="neutral"
-						icon="info"
-						actions={
-							snapshot.repos.some((r) => r.retryable) && (
-								<Button
-									size="sm"
-									icon="refresh"
-									pending={refreshing}
-									onClick={snapshot.refresh}
-								>
-									{t("runReview.compare.refresh")}
-								</Button>
-							)
-						}
-					>
-						{t("runReview.compare.unavailable", { reason })}
-					</Callout>
+				(off || undone.length > 0 || list.data?.interrupted) && (
+					<div className="flex flex-col gap-2 empty:hidden">
+						<InterruptedNotice list={list.data} turn={review.turn} />
+						<UndoneNotices threadId={threadId} records={undone} left={left} />
+						{off && (
+							<Callout
+								tone="neutral"
+								icon="info"
+								actions={
+									snapshot.repos.some((r) => r.retryable) && (
+										<Button
+											size="sm"
+											icon="refresh"
+											pending={refreshing}
+											onClick={snapshot.refresh}
+										>
+											{t("runReview.compare.refresh")}
+										</Button>
+									)
+								}
+							>
+								{t("runReview.compare.unavailable", { reason })}
+							</Callout>
+						)}
+					</div>
 				)
 			}
 			compare={
@@ -81,7 +144,11 @@ export default function TurnReview({
 							note: t("runReview.compare.note"),
 							body:
 								status === "ready" ? (
-									<SnapshotReview turn={review.turn} snapshot={snapshot} />
+									<SnapshotReview
+										turn={review.turn}
+										snapshot={snapshot}
+										undone={undone.length > 0 ? back : undefined}
+									/>
 								) : (
 									<div className="p-3">
 										<Skeleton variant="rows" count={4} />
@@ -91,5 +158,19 @@ export default function TurnReview({
 					: undefined
 			}
 		/>
+	);
+	// 只有编辑记录、且一处也没改过的一轮没什么可撤
+	const empty = status === "ready" && files === 0;
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			<div className="min-h-0 flex-1">{main}</div>
+			{!empty && (
+				<UndoBar
+					threadId={threadId}
+					turns={[{ id: review.turn ?? "", label }]}
+					reason={why}
+				/>
+			)}
+		</div>
 	);
 }

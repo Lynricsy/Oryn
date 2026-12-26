@@ -3,6 +3,7 @@
  * 原来的路径保留为分支，会话树里仍可切回），再把那条消息的原文与附件放回输入区。提示条带「撤销」：叶子回到回退前的
  * 位置，输入区回到回退前的草稿。会话树跳转带回的草稿也经这里放回输入区。
  */
+import type { Entry } from "../../api/client";
 import {
 	type AssistantFile,
 	listAssistantFiles,
@@ -26,6 +27,10 @@ import {
 } from "../../state/composer-drafts";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
+import { activeBranch } from "../../state/transcript";
+import { uiStore } from "../../state/ui";
+import { isRecord } from "../../tool-render/util";
+import { turnsOf } from "../changes/turns";
 import { describeError } from "../ui/primitives";
 
 /** `switch_leaf` 应答里带回的草稿（目标是用户消息时才有）。 */
@@ -204,6 +209,7 @@ export async function rewindTo(
 		return "noop";
 	}
 	const prevText = getComposerDraft(threadId).text;
+	const { entries, lastSeq } = getThreadStore(threadId).getState();
 	// 目标是已答的 ask 工具结果时，Core 会重开表单等用户作答，超时与会话树跳转对齐。
 	const res = await realtime.cmd(
 		threadId,
@@ -211,6 +217,7 @@ export async function rewindTo(
 		600_000,
 	);
 	if (res.cancelled || res.aborted) return "cancelled";
+	noteLeftTurns(threadId, entries, prevLeaf, entryId, rewindsBefore, lastSeq);
 	const hasDraft = Boolean(res.editorText || res.editorImages?.length);
 	const tag = hasDraft ? await applyLeafSwitchDraft(threadId, res) : null;
 	// Core 接受了 ask 重答时不会自己继续该回合，按协议由调用方发恢复命令。
@@ -234,6 +241,44 @@ export async function rewindTo(
 			: {}),
 	});
 	return "rewound";
+}
+
+/**
+ * 回退只动对话：记下离开了哪几轮，输入框上方据此说明文件还在并给出去处（`RewindNotice`）。
+ * 接连回退时合在一起说；切到别的分支（目标不在原来的路径上）不算。
+ */
+function noteLeftTurns(
+	threadId: string,
+	entries: readonly Entry[],
+	leaf: string | undefined,
+	to: string,
+	before: boolean,
+	seq: number,
+): void {
+	const path = activeBranch(entries, leaf)
+		.flat()
+		.map((e) => e.entryId);
+	const at = path.indexOf(to);
+	const kept = new Set(path.slice(0, before ? at : at + 1));
+	const left =
+		at < 0
+			? []
+			: turnsOf(entries, leaf)
+					.filter((x) => x.current && !kept.has(x.id))
+					.map((x) => x.id);
+	const { rewound, setRewound } = uiStore.getState();
+	const last = rewound[threadId];
+	const turns =
+		last && !spokeSince(entries, last.seq) ? [...last.turns, ...left] : left;
+	setRewound(threadId, turns.length > 0 ? { turns, seq } : null);
+}
+
+/** 主人（或自动消息）在 `seq` 之后又发过消息。 */
+export function spokeSince(entries: readonly Entry[], seq: number): boolean {
+	return entries.some((e) => {
+		const m = e.seq > seq && e.type === "message" && e.payload.message;
+		return isRecord(m) && m.role === "user";
+	});
 }
 
 /** 撤销一次回退：叶子回到 `leaf`（回退时那条路径留成了分支）；回退时改过输入区草稿的才还原草稿与附件。 */

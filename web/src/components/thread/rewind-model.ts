@@ -62,7 +62,7 @@ const SYNTHETIC_IDS: Record<string, true> = {
 };
 
 /** 抽取消息 content 里的纯文本（跳过思考与工具参数）。 */
-function plainTextOfContent(content: unknown): string {
+export function plainTextOfContent(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
@@ -141,7 +141,7 @@ function inspectAssistant(msg: JsonRecord): {
 	return { visible, hasToolCall, preview, searchParts };
 }
 
-function oneLine(text: string, limit = 80): string {
+export function oneLine(text: string, limit = 80): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 }
