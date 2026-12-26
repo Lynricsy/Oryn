@@ -3,7 +3,7 @@
  * 回看底部的入口（`UndoBar`）。清单在回看原来的位置展开，不另弹窗；窄屏同一份布局，按钮固定在底部。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "../../lib/format";
 import { reviewRepoLabel } from "../../state/review-drafts";
@@ -33,9 +33,12 @@ import {
 	countFiles,
 	editedPaths,
 	fileKey,
+	patchUndos,
 	refreshTurns,
 	undoError,
+	useOnScreen,
 	useRestoreUndo,
+	useTurnList,
 	useUndoBlock,
 	wasEdited,
 } from "./turn-undo";
@@ -139,6 +142,11 @@ export function UndoReview({
 			ui.closeTurnUndo(threadId);
 	};
 	const { restore } = useRestoreUndo(threadId);
+	const onScreen = useOnScreen();
+	// 撤完回到的页面靠它显示结果卡片：从菜单直接进来时还没读过，先读好
+	const list = useTurnList(threadId, false);
+	const listed = useRef(false);
+	listed.current = list.data !== undefined;
 
 	const submit = async () => {
 		if (!orbId || !preview.data) return;
@@ -155,10 +163,13 @@ export function UndoReview({
 				{ orbId, threadId },
 				{ turns: ids, token: preview.data.token, select },
 			);
-			showToast({
-				text: t("turnUndo.done", { count: countFiles(rec) }),
-				action: { label: t("turnUndo.restore"), run: () => restore(rec.id) },
-			});
+			patchUndos(client, orbId, (undos) => [...undos, rec]);
+			// 清单还开着时，关掉它就看到带「恢复」的结果卡片；写入期间把面板关了、切走了，或列表没读到时才另外提示
+			if (!onScreen.current || !listed.current)
+				showToast({
+					text: t("turnUndo.done", { count: countFiles(rec) }),
+					action: { label: t("turnUndo.restore"), run: () => restore(rec.id) },
+				});
 			uiStore.getState().setRewound(threadId, null);
 			close();
 		} catch (e) {
@@ -343,7 +354,7 @@ export function UndoReview({
 				<Button
 					size="sm"
 					variant="primary"
-					pending={sending || (preview.isFetching && !!preview.data)}
+					busy={sending || preview.isFetching}
 					disabled={
 						picked.length === 0 || block !== null || preview.error !== null
 					}
@@ -560,7 +571,8 @@ export function UndoneNotices({
 					size="sm"
 					icon="redo"
 					pending={pending === rec.id}
-					disabled={block !== null}
+					// 一次只恢复一份：别的卡片等这次有了结果再点
+					disabled={block !== null || pending !== null}
 					title={block ? t(`turnUndo.block.${block}`) : undefined}
 					onClick={() => restore(rec.id)}
 				>

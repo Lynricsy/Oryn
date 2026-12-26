@@ -177,7 +177,11 @@ export function QuestionBlock({
 							)}
 						</span>
 						{i < 9 && (
-							<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+							<span
+								aria-hidden
+								data-ask-digit={i + 1}
+								className="shrink-0 pointer-coarse:hidden"
+							>
 								<Kbd>{i + 1}</Kbd>
 							</span>
 						)}
@@ -196,20 +200,31 @@ export function QuestionBlock({
 	);
 }
 
-/** 提问卡底栏左侧的按键说明；触屏不显示。刚把数字当文字补回输入框时换成那一句。 */
-export function AskKeyHint({
+/** 提问卡底栏左侧：刚把数字当文字补回输入框时说一句，平时空着。`review` 时只对读屏说回车会提交（焦点还在输入框里）。 */
+export function AskTypedNote({
 	typed,
-	children,
+	review = false,
 }: {
 	typed: boolean;
-	children: ReactNode;
+	review?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 			<span role="status" className="pointer-coarse:hidden">
-				{typed ? t("ui.askKeys.typed") : children}
+				{typed
+					? t("ui.askTyped")
+					: review && <span className="sr-only">{t("ui.askReview")}</span>}
 			</span>
+		</span>
+	);
+}
+
+/** 标在按钮上的快捷键；触屏不显示。 */
+export function ButtonKey({ children }: { children: string }): ReactNode {
+	return (
+		<span aria-hidden className="font-mono opacity-75 pointer-coarse:hidden">
+			{children}
 		</span>
 	);
 }
@@ -294,11 +309,10 @@ export function AskBody({
 				</CardScroll>
 			)}
 			<div className="flex shrink-0 items-center gap-2">
-				<AskKeyHint typed={typed}>
-					{q && q.options.length > 0 && t("ui.askKeys.submit")}
-				</AskKeyHint>
+				<AskTypedNote typed={typed} />
 				<Button variant="accent" disabled={!ready} onClick={submit}>
 					{t("common.submit")}
+					{q && q.options.length > 0 && <ButtonKey>↵</ButtonKey>}
 				</Button>
 			</div>
 		</div>
@@ -513,9 +527,7 @@ export function AskStepper({
 				)}
 			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
-				<AskKeyHint typed={typed}>
-					{t(question ? "ui.askSteps.hint" : "ui.askKeys.review")}
-				</AskKeyHint>
+				<AskTypedNote typed={typed} review={!question} />
 				{step > 0 && !editing && (
 					<Button onClick={() => go(step - 1)}>{t("ui.askSteps.back")}</Button>
 				)}
@@ -528,10 +540,12 @@ export function AskStepper({
 									? "ui.askSteps.next"
 									: "ui.askSteps.check",
 						)}
+						<ButtonKey>↵</ButtonKey>
 					</Button>
 				) : (
 					<Button variant="accent" disabled={!complete} onClick={submit}>
 						{t("common.submit")}
+						<ButtonKey>↵</ButtonKey>
 					</Button>
 				)}
 			</div>

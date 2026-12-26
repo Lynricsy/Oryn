@@ -1597,6 +1597,15 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |切到别的分支，活动模型没跟着变|—|该分支上旧记录的 `model` 与回合模型不等 → 第 4 步否决|
 |config.yml 里改了 role 的模型 / 删了 role|—|不影响已有记录（记录存的是 role id 与当时的模型）；role 的头像被清掉后该回合回落|
 
+**线程列表里的 role**：`Thread` 带三个可省略的字段，列表、单条读取和索引推送都有，客户端不必打开对话就能显示是谁在做。
+
+|字段|含义|
+|---|---|
+|`agentRole`|派这条线程时指定的 agent 名（如 `reviewer`），创建后不变，fork 继承|
+|`modelRole` / `modelRoleAlias`|活动分支末端仍生效的来源记录里的 `role` / `alias`；没有记录、已失效、`manual` 时省略|
+
+`modelRole` 只按上面的轨迹取，不做第 4 步的模型否决，也不表示重试回退；它与会话条目、叶子在同一事务里更新：来源记录、`model_change`、切换分支，以及改写了父链的条目都会重算。显示时先用 `agentRole`（agent 头像或默认字形），再用 `modelRole` / `modelRoleAlias`（按第 5 步选脸），都没有就用默认 Agent 身份。升级前的线程由 orynd 启动后在后台从新到旧分批补上（游标 `stats_state.model_role_cursor`，中断后续作，补完删除）：没补到的先省略这两个字段，没归档的补完即推 `index.patch`，归档的下次读取时带上。
+
 **旧 Core**（升级前建的 orb，容器里的 omp 不认识新命令）：切换照常生效（经 `set_model` 回退路径）；会话里没有来源记录 → 所有回合回落显示。不做任何补偿性的匹配。输入区角色轨道的「当前格」在没有任何来源记录的线程上维持现状（本机记忆 + 现有逻辑），它不是身份显示。
 
 **只有启动元数据的会话文件**：不是最后一个主会话文件、且其分支上只有 `session / title / model_change / thinking_level_change / service_tier_change / reset_boundary / model_usage / session_init / credential_pin / label / 来源记录` 的文件不渲染、也不出「新会话」分隔线；它的条目照常参与轨迹。转录里尚无实质对话内容时的 `reset_boundary` 不渲染，连续重复的 `reset_boundary` 只保留一条。
@@ -1745,7 +1754,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 
 ### 计费方式
 
-`usage_billing(ukey, ts, billing)`（`0192_usage_billing.sql`）记一次模型请求走的是订阅还是按量付费，`ukey` 与 `usage_records` 相同。没有行 = 判断不了，也包括这张表之前的全部用量（不补猜）。界面与统计接口目前都不读它。
+`usage_billing(ukey, ts, billing)`（`0193_usage_billing.sql`）记一次模型请求走的是订阅还是按量付费，`ukey` 与 `usage_records` 相同。没有行 = 判断不了，也包括这张表之前的全部用量（不补猜）。界面与统计接口目前都不读它。
 
 - 依据是控制面转发请求时实际用的凭据（`internal/billing`），不看模型名：转发时按（orb、供应商键）把结论记在内存里，条目入库时按请求时间取回。控制面重启过、前后换过凭据、请求没经过控制面，都不写。
 - `subscription`：经「供应商登录」的 Claude、ChatGPT 或 Antigravity 发出，全部账号都有额度读数，且没有一个套餐窗口用到 95%。用满后有的账号会转按量扣费，发给控制面的响应里看不出来，所以快用满时不再断言。
@@ -2691,6 +2700,17 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 - orbd 校验普通文件、≤100MiB 后把路径登记为可取回，转发 ctl `library.put`（orbd→orynd，上限 10 分钟）；控制面校验调用方（属于本 orb、`kind = work`、未归档，否则 `forbidden`；`path` 不是绝对路径 → `invalid_params`），对同一 orb 发 `library.fetch` 取回字节，存为 `scope = shared`、`source = orb`、`sourceThreadId` = 调用方、不属于任何对话——所有助手对话都能读。
 - 技能 `oryn-library` 与 `oryn-setup` 一样写到 `~/.agents/skills/oryn-library/SKILL.md`（orbd 每次启动覆盖）。
 - runner（M21）：没有 `oryn` CLI 与 `orbd.sock`；扩展注册工具 `oryn_library_put{path, name?}`，经 `~/.oryn/orbd/runner.sock` 发 `library.put`。orbd 额外要求 `path` 本身是普通文件（非目录、非符号链接）且解析符号链接后严格位于调用方线程最近一次启动 agent 的工作目录之内，再走同一条 ctl `library.put` → `library.fetch` 链路；runner 版技能写到 `~/.oryn/omp/agent/skills/oryn-library/SKILL.md`（不写 `oryn-setup`）。
+
+## 对话目录
+
+按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+
+- 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
+- 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
+- `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
+- 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
 
 ## 在对话中查找
 

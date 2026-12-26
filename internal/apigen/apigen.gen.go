@@ -7082,6 +7082,24 @@ func (e ThreadKind) Valid() bool {
 	}
 }
 
+// Defines values for ThreadOutlineTurnStopped.
+const (
+	ThreadOutlineTurnStoppedAborted ThreadOutlineTurnStopped = "aborted"
+	ThreadOutlineTurnStoppedError   ThreadOutlineTurnStopped = "error"
+)
+
+// Valid indicates whether the value is a known member of the ThreadOutlineTurnStopped enum.
+func (e ThreadOutlineTurnStopped) Valid() bool {
+	switch e {
+	case ThreadOutlineTurnStoppedAborted:
+		return true
+	case ThreadOutlineTurnStoppedError:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadPullChecks.
 const (
 	ThreadPullChecksFailure ThreadPullChecks = "failure"
@@ -23874,6 +23892,9 @@ type Thread struct {
 	// 单行、至多 120 字符；只在内存中维护（不落库，控制面重启后为空），离开 `working` 即省略。变化时随 index.patch 推送
 	Activity *string `json:"activity,omitempty"`
 
+	// AgentRole 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略
+	AgentRole *string `json:"agentRole,omitempty"`
+
 	// ArchivedAt UTC 毫秒时间戳
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 
@@ -23934,6 +23955,12 @@ type Thread struct {
 	// Main 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
+
+	// ModelRole 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推
+	ModelRole *string `json:"modelRole,omitempty"`
+
+	// ModelRoleAlias `modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略
+	ModelRoleAlias *string `json:"modelRoleAlias,omitempty"`
 
 	// Muted 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略
 	Muted *bool `json:"muted,omitempty"`
@@ -24268,6 +24295,33 @@ type ThreadMessageAccepted struct {
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 	ThreadID ThreadID `json:"threadId"`
 }
+
+// ThreadOutline defines model for ThreadOutline.
+type ThreadOutline struct {
+	Turns []ThreadOutlineTurn `json:"turns"`
+}
+
+// ThreadOutlineTurn 主人的一次提问，到下一次提问之前算一轮
+type ThreadOutlineTurn struct {
+	// At 提问的时间；条目没有时间时省略
+	At *TimestampMs `json:"at,omitempty"`
+
+	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+	Chars   int64  `json:"chars"`
+	EntryID string `json:"entryId"`
+
+	// Seq 提问条目在线程内的序号（定位用）
+	Seq int64 `json:"seq"`
+
+	// Stopped 这一轮没做完：最后一条回复是出错或被停下的
+	Stopped *ThreadOutlineTurnStopped `json:"stopped,omitempty"`
+
+	// Text 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空
+	Text string `json:"text"`
+}
+
+// ThreadOutlineTurnStopped 这一轮没做完：最后一条回复是出错或被停下的
+type ThreadOutlineTurnStopped string
 
 // ThreadPatch 只修改出现的字段；`color` 传空串清除，`snoozedUntil` 传 0 清除
 type ThreadPatch struct {
@@ -34310,6 +34364,9 @@ type ServerInterface interface {
 	// PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
 	// (POST /api/v1/threads/{id}/messages)
 	PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadOutline 一个线程里主人的每一次提问
+	// (GET /api/v1/threads/{id}/outline)
+	GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -38240,6 +38297,12 @@ func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Req
 // PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
 // (POST /api/v1/threads/{id}/messages)
 func (_ Unimplemented) PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadOutline 一个线程里主人的每一次提问
+// (GET /api/v1/threads/{id}/outline)
+func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -57774,6 +57837,32 @@ func (siw *ServerInterfaceWrapper) PostThreadMessage(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadOutline operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadOutline(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadOutline(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveThreadRefs operation middleware
 func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -59691,6 +59780,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/search", wrapper.SearchMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/outline", wrapper.GetThreadOutline)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/find", wrapper.FindInThread)

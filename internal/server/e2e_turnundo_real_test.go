@@ -146,9 +146,10 @@ func TestE2ETurnUndoRealOmp(t *testing.T) {
 			t.Fatal("切换没有应答")
 		}
 	}
-	undo := func(turns ...string) (rec apigen.TurnUndoRecord) {
+	// sealed 等这几轮收拍：它比回合结束晚一点，之前不给撤回，也不给恢复
+	sealed := func(turns ...string) {
 		t.Helper()
-		require.Eventually(t, func() bool { // 收拍比回合结束晚一点
+		require.Eventually(t, func() bool {
 			var list apigen.GitTurnList
 			r.rest("GET", api("turns"), nil, &list, 200)
 			ready := 0
@@ -161,6 +162,10 @@ func TestE2ETurnUndoRealOmp(t *testing.T) {
 			}
 			return ready == len(turns)
 		}, time.Minute, 20*time.Millisecond)
+	}
+	undo := func(turns ...string) (rec apigen.TurnUndoRecord) {
+		t.Helper()
+		sealed(turns...)
 		var p apigen.TurnUndoPreview
 		r.rest("POST", api("turn-undo/preview"), apigen.TurnUndoPreviewRequest{Turns: turns}, &p, 200)
 		req := apigen.TurnUndoRequest{Turns: turns, Token: p.Token, Select: []apigen.TurnUndoSelection{{}}}
@@ -202,10 +207,11 @@ func TestE2ETurnUndoRealOmp(t *testing.T) {
 	assert.Contains(t, saw, `- "a.txt"`)
 	assert.Contains(t, saw, `- "new.txt"（已删除`)
 	told := leaf()
-	_, saw = say("再接着做")
+	again, saw := say("再接着做")
 	assert.Equal(t, 1, strings.Count(saw, head), "同一条分支只说一次")
 
 	// 恢复：说过的分支告诉它放回来了，没说过的不提
+	sealed(again)
 	var res apigen.TurnUndoRestoreResult
 	r.rest("POST", api("turn-undo/restore"), apigen.TurnUndoRestoreRequest{ID: rec.ID}, &res, 200)
 	assert.Equal(t, 3, res.Restored)

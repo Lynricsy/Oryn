@@ -874,7 +874,7 @@ export function Menu({
  */
 const FIELD_BOX =
 	"field-w rounded-md bg-[var(--field)] px-3 text-sm text-fg shadow-[var(--sh-field)] transition-[background-color,box-shadow,translate] duration-150 focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 aria-invalid:shadow-[var(--sh-field-bad)]";
-export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
+export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
 
 export function TextInput(
 	props: InputHTMLAttributes<HTMLInputElement> & {
@@ -1180,8 +1180,9 @@ export function Field({
 }
 
 /**
- * 开关（D）：原生 checkbox + `role=switch`；开态墨色轨道 + 反色圆钮，深色里整体反色。
+ * 开关：原生 checkbox + `role=switch`，外观在 `index.css` 的 `.switch`（宽滑块，主人 2026-12-27 选定的「丙」）。
  * `hideLabel`：行标题已在视觉上说明时，文案只给读屏。
+ * `busy`：上一次改动还在保存。这时点了不算，焦点留在原处；几个开关共用一个保存状态时，只有刚拨的那个转圈。
  */
 export function Toggle({
 	checked,
@@ -1189,27 +1190,40 @@ export function Toggle({
 	label,
 	hideLabel = false,
 	disabled,
+	busy = false,
 }: {
 	checked: boolean;
 	onChange: (v: boolean) => void;
 	label: ReactNode;
 	hideLabel?: boolean;
 	disabled?: boolean;
+	busy?: boolean;
 }) {
+	const [asked, setAsked] = useState(false);
+	useEffect(() => {
+		if (!busy) setAsked(false);
+	}, [busy]);
 	return (
-		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
+		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default has-aria-disabled:cursor-default">
 			<input
 				type="checkbox"
 				role="switch"
 				aria-checked={checked}
+				aria-disabled={busy || undefined}
+				aria-busy={busy || undefined}
 				className="peer sr-only"
 				checked={checked}
 				disabled={disabled}
-				onChange={(e) => onChange(e.target.checked)}
+				onChange={(e) => {
+					if (busy) return;
+					setAsked(true);
+					onChange(e.target.checked);
+				}}
 			/>
 			<span
 				aria-hidden
-				className="relative h-5 w-9 shrink-0 rounded-full bg-control transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-[var(--switch-on,var(--ink))] peer-checked:after:translate-x-4 peer-checked:after:bg-[var(--switch-on-fg,var(--ink-fg))] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
+				className="switch"
+				data-busy={(busy && asked) || undefined}
 			/>
 			<span className={hideLabel ? "sr-only" : ""}>{label}</span>
 		</label>

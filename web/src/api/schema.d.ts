@@ -5195,6 +5195,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一个线程里主人的每一次提问
+         * @description 按提问分段的滚动条与提问列表的数据源：当前活动分支上主人的提问，按 `seq` 升序，不分页，用来显示和跳到还没加载的
+         *     那一段对话。自动消息不算提问，也不出现在结果里。口径见 docs/protocol.md「对话目录」。
+         */
+        get: operations["getThreadOutline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/find": {
         parameters: {
             query?: never;
@@ -18168,6 +18191,12 @@ export interface components {
             botId?: components["schemas"]["BotId"];
             /** @description M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略 */
             originBotId?: components["schemas"]["BotId"];
+            /** @description 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略 */
+            agentRole?: string;
+            /** @description 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推 */
+            modelRole?: string;
+            /** @description `modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略 */
+            modelRoleAlias?: string;
             /** @description Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略 */
             readonly botOnly?: boolean;
             /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
@@ -18258,6 +18287,32 @@ export interface components {
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
+        };
+        ThreadOutline: {
+            turns: components["schemas"]["ThreadOutlineTurn"][];
+        };
+        /** @description 主人的一次提问，到下一次提问之前算一轮 */
+        ThreadOutlineTurn: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 提问条目在线程内的序号（定位用）
+             */
+            seq: number;
+            /** @description 提问的时间；条目没有时间时省略 */
+            at?: components["schemas"]["TimestampMs"];
+            /** @description 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空 */
+            text: string;
+            /**
+             * Format: int64
+             * @description 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+             */
+            chars: number;
+            /**
+             * @description 这一轮没做完：最后一条回复是出错或被停下的
+             * @enum {string}
+             */
+            stopped?: "error" | "aborted";
         };
         ThreadFindResults: {
             hits: components["schemas"]["ThreadFindHit"][];
@@ -32217,6 +32272,38 @@ export interface operations {
                 };
             };
             /** @description `search_timeout`：查询超过服务端期限被中断（带 `Retry-After`），换更具体的词或稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadOutline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 提问目录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOutline"];
+                };
+            };
+            /** @description `search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

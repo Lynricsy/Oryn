@@ -226,7 +226,8 @@ function TopicRow({
 			</span>
 			<Toggle
 				checked={active}
-				disabled={update.isPending || topic.state === "done"}
+				disabled={topic.state === "done"}
+				busy={update.isPending}
 				onChange={(on) =>
 					update.mutate({
 						id: topic.id,
