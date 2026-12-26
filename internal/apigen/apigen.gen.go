@@ -7223,6 +7223,150 @@ func (e ThreadRefStatus) Valid() bool {
 	}
 }
 
+// Defines values for ThreadReviewReason.
+const (
+	ThreadReviewReasonAgent       ThreadReviewReason = "agent"
+	ThreadReviewReasonBroke       ThreadReviewReason = "broke"
+	ThreadReviewReasonEnv         ThreadReviewReason = "env"
+	ThreadReviewReasonQuota       ThreadReviewReason = "quota"
+	ThreadReviewReasonRounds      ThreadReviewReason = "rounds"
+	ThreadReviewReasonSame        ThreadReviewReason = "same"
+	ThreadReviewReasonSilent      ThreadReviewReason = "silent"
+	ThreadReviewReasonTimeout     ThreadReviewReason = "timeout"
+	ThreadReviewReasonUnsupported ThreadReviewReason = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewReason enum.
+func (e ThreadReviewReason) Valid() bool {
+	switch e {
+	case ThreadReviewReasonAgent:
+		return true
+	case ThreadReviewReasonBroke:
+		return true
+	case ThreadReviewReasonEnv:
+		return true
+	case ThreadReviewReasonQuota:
+		return true
+	case ThreadReviewReasonRounds:
+		return true
+	case ThreadReviewReasonSame:
+		return true
+	case ThreadReviewReasonSilent:
+		return true
+	case ThreadReviewReasonTimeout:
+		return true
+	case ThreadReviewReasonUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewActionRequestAction.
+const (
+	ReviewAccept ThreadReviewActionRequestAction = "accept"
+	ReviewAgain  ThreadReviewActionRequestAction = "again"
+	ReviewCheck  ThreadReviewActionRequestAction = "check"
+	ReviewSkip   ThreadReviewActionRequestAction = "skip"
+	ReviewStop   ThreadReviewActionRequestAction = "stop"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewActionRequestAction enum.
+func (e ThreadReviewActionRequestAction) Valid() bool {
+	switch e {
+	case ReviewAccept:
+		return true
+	case ReviewAgain:
+		return true
+	case ReviewCheck:
+		return true
+	case ReviewSkip:
+		return true
+	case ReviewStop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewState.
+const (
+	ThreadReviewStateAccepted ThreadReviewState = "accepted"
+	ThreadReviewStateAsking   ThreadReviewState = "asking"
+	ThreadReviewStateChecking ThreadReviewState = "checking"
+	ThreadReviewStateFixing   ThreadReviewState = "fixing"
+	ThreadReviewStateIdle     ThreadReviewState = "idle"
+	ThreadReviewStatePassed   ThreadReviewState = "passed"
+	ThreadReviewStateSkipped  ThreadReviewState = "skipped"
+	ThreadReviewStateStopped  ThreadReviewState = "stopped"
+	ThreadReviewStateWorking  ThreadReviewState = "working"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewState enum.
+func (e ThreadReviewState) Valid() bool {
+	switch e {
+	case ThreadReviewStateAccepted:
+		return true
+	case ThreadReviewStateAsking:
+		return true
+	case ThreadReviewStateChecking:
+		return true
+	case ThreadReviewStateFixing:
+		return true
+	case ThreadReviewStateIdle:
+		return true
+	case ThreadReviewStatePassed:
+		return true
+	case ThreadReviewStateSkipped:
+		return true
+	case ThreadReviewStateStopped:
+		return true
+	case ThreadReviewStateWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewStepHow.
+const (
+	ReviewWorkBroke   ThreadReviewStepHow = "broke"
+	ReviewWorkDone    ThreadReviewStepHow = "done"
+	ReviewWorkStopped ThreadReviewStepHow = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewStepHow enum.
+func (e ThreadReviewStepHow) Valid() bool {
+	switch e {
+	case ReviewWorkBroke:
+		return true
+	case ReviewWorkDone:
+		return true
+	case ReviewWorkStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewStepKind.
+const (
+	ReviewStepCheck ThreadReviewStepKind = "check"
+	ReviewStepWork  ThreadReviewStepKind = "work"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewStepKind enum.
+func (e ThreadReviewStepKind) Valid() bool {
+	switch e {
+	case ReviewStepCheck:
+		return true
+	case ReviewStepWork:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadSSHHostBlocked.
 const (
 	ThreadSSHHostBlockedAutomation ThreadSSHHostBlocked = "automation"
@@ -13474,6 +13618,9 @@ type CreateThreadRequest struct {
 	// ProjectID `prj_<ulid>`
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 	Prompt    string     `json:"prompt"`
+
+	// Review 做完换人查；与线程同一事务写入，首轮做完就查
+	Review *ThreadReviewSettings `json:"review,omitempty"`
 
 	// Role 新线程以该 omp 模型 role 开场：首条提示词之前先发 `oryn_select_model{role, startup:true}`（写入模型来源记录），给了
 	// `thinkingLevel` 时放在同一帧里；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 把该 role 记作进入前基线、
@@ -23832,19 +23979,6 @@ type SSHTestResult struct {
 	Snapshot *SSHSnapshot `json:"snapshot,omitempty"`
 }
 
-// StartThreadCheckRequest `role` 与 `model` 恰好给一个
-type StartThreadCheckRequest struct {
-	// Focus 重点查什么
-	Focus *string   `json:"focus,omitempty"`
-	Model *ModelRef `json:"model,omitempty"`
-
-	// Role 模型角色
-	Role *string `json:"role,omitempty"`
-
-	// ThinkingLevel 缺省 medium
-	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
-}
-
 // StatsBackfill 历史回填进度（线程数）；完成后不出现
 type StatsBackfill struct {
 	Done  int64 `json:"done"`
@@ -24069,6 +24203,9 @@ type Thread struct {
 	// Pulls 关联的 GitHub PR（M14）；没有则省略
 	Pulls []ThreadPull `json:"pulls,omitempty"`
 
+	// Review 做完换人查；从没开过时省略
+	Review *ThreadReview `json:"review,omitempty"`
+
 	// Schedule 该线程的线程内定时（M9）；没有则省略
 	Schedule *ThreadScheduleSummary `json:"schedule,omitempty"`
 
@@ -24211,6 +24348,8 @@ type ThreadCheck struct {
 
 // ThreadCheckItem defines model for ThreadCheckItem.
 type ThreadCheckItem struct {
+	// Again 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起）
+	Again  *int   `json:"again,omitempty"`
 	Detail string `json:"detail"`
 	Line   *int   `json:"line,omitempty"`
 
@@ -24557,6 +24696,100 @@ type ThreadRefsResolveRequest struct {
 type ThreadRefsResolveResult struct {
 	Refs []ThreadRef `json:"refs"`
 }
+
+// ThreadReview defines model for ThreadReview.
+type ThreadReview struct {
+	// Backs 这件事退回过几次
+	Backs int `json:"backs"`
+
+	// ChangedAt 进入这一步的时刻
+	ChangedAt int64   `json:"changedAt"`
+	Detail    *string `json:"detail,omitempty"`
+	Enabled   bool    `json:"enabled"`
+	Focus     *string `json:"focus,omitempty"`
+
+	// Items 最近一遍列出的问题数
+	Items int `json:"items"`
+
+	// Model provider/id
+	Model *string `json:"model,omitempty"`
+
+	// Reason `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+	Reason *ThreadReviewReason `json:"reason,omitempty"`
+	Role   *string             `json:"role,omitempty"`
+
+	// State `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+	// 结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+	State         ThreadReviewState `json:"state"`
+	ThinkingLevel *string           `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewReason `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+type ThreadReviewReason string
+
+// ThreadReviewActionRequest defines model for ThreadReviewActionRequest.
+type ThreadReviewActionRequest struct {
+	Action ThreadReviewActionRequestAction `json:"action"`
+	Model  *ModelRef                       `json:"model,omitempty"`
+
+	// Role 只用于 `check`：换成谁查
+	Role *string `json:"role,omitempty"`
+
+	// Text 只用于 `again`
+	Text          *string `json:"text,omitempty"`
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewActionRequestAction defines model for ThreadReviewActionRequest.Action.
+type ThreadReviewActionRequestAction string
+
+// ThreadReviewDetail defines model for ThreadReviewDetail.
+type ThreadReviewDetail struct {
+	Review *ThreadReview      `json:"review,omitempty"`
+	Steps  []ThreadReviewStep `json:"steps"`
+}
+
+// ThreadReviewSettings `role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400
+type ThreadReviewSettings struct {
+	Enabled bool `json:"enabled"`
+
+	// Focus 重点查什么；省略 = 不改
+	Focus *string   `json:"focus,omitempty"`
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Role 模型角色
+	Role *string `json:"role,omitempty"`
+
+	// ThinkingLevel 缺省 medium
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewState `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+// 结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+type ThreadReviewState string
+
+// ThreadReviewStep 一步：做 / 改（`work`）或查（`check`）
+type ThreadReviewStep struct {
+	At      int64        `json:"at"`
+	Check   *ThreadCheck `json:"check,omitempty"`
+	CostUsd float64      `json:"costUsd"`
+
+	// End 还在进行时省略
+	End *int64 `json:"end,omitempty"`
+
+	// How `work` 怎么结束的
+	How  *ThreadReviewStepHow `json:"how,omitempty"`
+	Kind ThreadReviewStepKind `json:"kind"`
+
+	// Model `work`：这一段最后用的模型
+	Model *string `json:"model,omitempty"`
+}
+
+// ThreadReviewStepHow `work` 怎么结束的
+type ThreadReviewStepHow string
+
+// ThreadReviewStepKind defines model for ThreadReviewStep.Kind.
+type ThreadReviewStepKind string
 
 // ThreadScheduleRun 该线程由「新建线程」定时的第 `run` 次运行创建
 type ThreadScheduleRun struct {
@@ -29066,9 +29299,6 @@ type UpdateThreadJSONRequestBody = ThreadPatch
 // BindThreadBrowserRelayJSONRequestBody defines body for BindThreadBrowserRelay for application/json ContentType.
 type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
-// StartThreadCheckJSONRequestBody defines body for StartThreadCheck for application/json ContentType.
-type StartThreadCheckJSONRequestBody = StartThreadCheckRequest
-
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
 
@@ -29107,6 +29337,12 @@ type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
 
 // ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
 type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
+
+// PutThreadReviewJSONRequestBody defines body for PutThreadReview for application/json ContentType.
+type PutThreadReviewJSONRequestBody = ThreadReviewSettings
+
+// ActOnThreadReviewJSONRequestBody defines body for ActOnThreadReview for application/json ContentType.
+type ActOnThreadReviewJSONRequestBody = ThreadReviewActionRequest
 
 // PutThreadScheduleJSONRequestBody defines body for PutThreadSchedule for application/json ContentType.
 type PutThreadScheduleJSONRequestBody = ScheduleInput
@@ -34402,12 +34638,6 @@ type ServerInterface interface {
 	// ListThreadChecks 这个线程做过的检查（新的在前）
 	// (GET /api/v1/threads/{id}/checks)
 	ListThreadChecks(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// StartThreadCheck 换一个模型检查这个线程做完的内容
-	// (POST /api/v1/threads/{id}/checks)
-	StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// CancelThreadCheck 不查了。已经结束的原样返回
-	// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
-	CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string)
 	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 	// (GET /api/v1/threads/{id}/composer-draft)
 	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -34525,6 +34755,15 @@ type ServerInterface interface {
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadReview 这件事做和查的每一步，带用时与花费
+	// (GET /api/v1/threads/{id}/review)
+	GetThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// PutThreadReview 开关「做完换人查」，或改由谁查、重点查什么
+	// (PUT /api/v1/threads/{id}/review)
+	PutThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ActOnThreadReview 主人插手：现在查、再改一次、收下、不查了、停
+	// (POST /api/v1/threads/{id}/review/action)
+	ActOnThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -38239,18 +38478,6 @@ func (_ Unimplemented) ListThreadChecks(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// StartThreadCheck 换一个模型检查这个线程做完的内容
-// (POST /api/v1/threads/{id}/checks)
-func (_ Unimplemented) StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// CancelThreadCheck 不查了。已经结束的原样返回
-// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
-func (_ Unimplemented) CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 // (GET /api/v1/threads/{id}/composer-draft)
 func (_ Unimplemented) GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
@@ -38482,6 +38709,24 @@ func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, 
 // ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 // (POST /api/v1/threads/{id}/refs/resolve)
 func (_ Unimplemented) ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadReview 这件事做和查的每一步，带用时与花费
+// (GET /api/v1/threads/{id}/review)
+func (_ Unimplemented) GetThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutThreadReview 开关「做完换人查」，或改由谁查、重点查什么
+// (PUT /api/v1/threads/{id}/review)
+func (_ Unimplemented) PutThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ActOnThreadReview 主人插手：现在查、再改一次、收下、不查了、停
+// (POST /api/v1/threads/{id}/review/action)
+func (_ Unimplemented) ActOnThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -56498,67 +56743,6 @@ func (siw *ServerInterfaceWrapper) ListThreadChecks(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// StartThreadCheck operation middleware
-func (siw *ServerInterfaceWrapper) StartThreadCheck(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ThreadIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartThreadCheck(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// CancelThreadCheck operation middleware
-func (siw *ServerInterfaceWrapper) CancelThreadCheck(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ThreadIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "checkId" -------------
-	var checkID string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "checkId", chi.URLParam(r, "checkId"), &checkID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CancelThreadCheck(w, r, id, checkID)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetComposerDraft operation middleware
 func (siw *ServerInterfaceWrapper) GetComposerDraft(w http.ResponseWriter, r *http.Request) {
 
@@ -58149,6 +58333,84 @@ func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) PutThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ActOnThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) ActOnThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ActOnThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -59583,10 +59845,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.ListThreadChecks)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.StartThreadCheck)
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/review", wrapper.GetThreadReview)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks/{checkId}/cancel", wrapper.CancelThreadCheck)
+		r.Put(options.BaseURL+"/api/v1/threads/{id}/review", wrapper.PutThreadReview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/review/action", wrapper.ActOnThreadReview)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)

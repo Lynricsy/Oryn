@@ -85,6 +85,8 @@ type fakeThreads struct {
 	// models 是各对话实际用过的模型；没写的是查的那边，用 checker。
 	models  map[string][]string
 	checker string
+	// busy：停着但马上还会动。
+	busy bool
 }
 
 func (f *fakeThreads) BranchModels(_ context.Context, id string) ([]string, error) {
@@ -145,8 +147,16 @@ func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, _, tag string, _ 
 	return ev, ok, nil
 }
 
-func (f *fakeThreads) MessageBranch(context.Context, string) (threads.MessageBranch, error) {
-	return threads.MessageBranch{}, nil
+func (f *fakeThreads) MessageBranch(ctx context.Context, id string) (threads.MessageBranch, error) {
+	return threads.ReadBranch(ctx, f.st, id)
+}
+
+func (f *fakeThreads) Publish(context.Context, string) {}
+
+func (f *fakeThreads) Busy(context.Context, string) (bool, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.busy, false, nil
 }
 
 func (f *fakeThreads) counts() (created, asked int) {
@@ -218,6 +228,8 @@ type env struct {
 	s      *Service
 	thread string
 	stop   func()
+	note   *fakeNotes
+	seq    int64
 }
 
 func newEnv(t *testing.T) *env {
@@ -227,7 +239,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: "orb-work", ProviderID: "prov_1", Type: "small", State: orbs.StateReady, TokenHash: "w", CreatedAt: 1}))
-	e := &env{t: t, ctx: ctx, st: st, thread: ids.Thread(), th: &fakeThreads{st: st, done: map[string]threads.TurnEvent{}}, orbs: &fakeOrbs{st: st}}
+	e := &env{note: &fakeNotes{}, t: t, ctx: ctx, st: st, thread: ids.Thread(), th: &fakeThreads{st: st, done: map[string]threads.TurnEvent{}}, orbs: &fakeOrbs{st: st}}
 	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{
 		ID: e.thread, Kind: threads.KindWork, TitleSource: "auto", State: threads.StateIdle, OrbID: new("orb-work"), SessionDir: "x", CreatedAt: 1, UpdatedAt: 1,
 	}))
@@ -242,8 +254,8 @@ func (e *env) boot() {
 	if e.stop != nil {
 		e.stop()
 	}
-	e.s = New(e.st, e.th, e.orbs)
-	e.s.limit.poll = 20 * time.Millisecond
+	e.s = New(e.st, e.th, e.orbs, e.note, nil)
+	e.s.limit.poll, e.s.limit.settle = 20*time.Millisecond, time.Millisecond
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); e.s.Run(ctx) }()
@@ -419,8 +431,7 @@ func TestCancelCheck(t *testing.T) {
 	e := newEnv(t)
 	id := e.start()
 	e.running(id)
-	_, err := e.s.Cancel(e.ctx, e.thread, id)
-	require.NoError(t, err)
+	require.NoError(t, e.s.dropCheck(e.ctx, e.thread))
 	e.reply(id, fence(passBody)) // 停下之后才到的结论不算
 	c := e.ended(id, StateCanceled, "")
 	assert.Empty(t, c.Verdict)

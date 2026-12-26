@@ -24,18 +24,23 @@ type MessageBranch struct {
 
 // MessageBranch 取线程最新叶子的活动链，线程不存在时返回 ErrNotFound。
 func (s *Service) MessageBranch(ctx context.Context, id string) (MessageBranch, error) {
-	head, err := s.st.Reader().GetThreadEntryCursor(ctx, id)
+	return ReadBranch(ctx, s.st, id)
+}
+
+// ReadBranch 同 Service.MessageBranch，只需要库。
+func ReadBranch(ctx context.Context, st *store.Store, id string) (MessageBranch, error) {
+	head, err := st.Reader().GetThreadEntryCursor(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MessageBranch{}, ErrNotFound
 	}
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	links, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
+	links, err := st.MainBranchLinks(ctx, id, math.MaxInt64)
 	if err != nil {
 		return MessageBranch{}, err
 	}
-	return MessageBranch{q: s.st.Reader(), threadID: id, links: transcript.ActiveBranch(links, head.LeafEntryID)}, nil
+	return MessageBranch{q: st.Reader(), threadID: id, links: transcript.ActiveBranch(links, head.LeafEntryID)}, nil
 }
 
 // Seqs 返回分支上全部条目的 seq。

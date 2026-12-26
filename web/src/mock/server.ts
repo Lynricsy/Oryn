@@ -51,7 +51,6 @@ import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
-import { MockChecks } from "./checks";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
@@ -133,6 +132,7 @@ import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
 import { MockRepo } from "./repo";
+import { MockReviews } from "./reviews";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
@@ -1426,7 +1426,11 @@ export class MockServer {
 	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly asides = new Map<string, Schemas["ThreadAside"][]>();
-	private readonly checks = new MockChecks();
+	private readonly reviews = new MockReviews({
+		thread: (id) => this.threads.get(id),
+		upsert: (t) => this.upsertThread(t),
+		send: (id, text) => void this.runPrompt(id, text),
+	});
 	private readonly btwTimers = new Map<
 		string,
 		{ recordId: string; timer: ReturnType<typeof setInterval> }
@@ -3901,30 +3905,33 @@ export class MockServer {
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.mountLinkedRepo(t, await body());
 		}
-		const checkMatch = /^threads\/([^/]+)\/checks(?:\/([^/]+)\/cancel)?$/.exec(
-			p,
-		);
-		if (checkMatch) {
-			const t = this.threads.get(checkMatch[1] ?? "");
+		const reviewMatch =
+			/^threads\/([^/]+)\/(checks|review|review\/action)$/.exec(p);
+		if (reviewMatch) {
+			const t = this.threads.get(reviewMatch[1] ?? "");
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
-			if (checkMatch[2]) {
-				const c = this.checks.cancel(t.id, checkMatch[2]);
-				return c ? json(c) : json({ code: "not_found", message: "check" }, 404);
-			}
-			if (m === "GET") return json({ checks: this.checks.list(t.id) });
-			if (t.state !== "idle")
-				return json({ code: "thread_busy", message: t.state }, 409);
-			if (this.checks.running(t.id))
-				return json({ code: "check_running", message: "checking" }, 409);
-			const id = `chk_${++this.idSeq}`;
-			return json(
-				this.checks.start(
+			if (reviewMatch[2] === "checks")
+				return json({
+					checks: this.reviews
+						.detail(t.id)
+						.steps.flatMap((s) => s.check ?? [])
+						.reverse(),
+				});
+			if (m === "GET") return json(this.reviews.detail(t.id));
+			if (m === "PUT") {
+				const r = this.reviews.settings(
 					t.id,
-					id,
-					(await body()) as Schemas["StartThreadCheckRequest"],
-				),
-				201,
+					(await body()) as Schemas["ThreadReviewSettings"],
+				);
+				return r ? json(r) : json({ code: "invalid", message: "role" }, 400);
+			}
+			const r = this.reviews.act(
+				t.id,
+				(await body()) as Schemas["ThreadReviewActionRequest"],
 			);
+			return r
+				? json(r)
+				: json({ code: "review_step", message: "not now" }, 409);
 		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
@@ -4661,6 +4668,7 @@ export class MockServer {
 	private upsertThread(input: Thread) {
 		// 同 orynd：离开 working 即清空活动
 		const t = settleActivity(input);
+		const prev = this.threads.get(t.id)?.state;
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",
@@ -4676,6 +4684,7 @@ export class MockServer {
 			sub.title = t.title;
 			s.deliver({ type: "share.state", state: t.state, title: t.title });
 		}
+		this.reviews.changed(prev, t);
 	}
 
 	// ------------------------------------------------------------ 附件
@@ -5047,6 +5056,8 @@ export class MockServer {
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
+		if (b.review)
+			this.reviews.settings(id, b.review as Schemas["ThreadReviewSettings"]);
 		// 新 orb 都带桌面；Profile 在线程登记之后再定（持有者要带线程标题）
 		if (desktop) orb.desktop = desktop(orb);
 		void (async () => {

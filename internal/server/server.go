@@ -708,7 +708,15 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
-	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs)
+	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs, s.Notify, func() []agentcfg.KnownRole {
+		b, _, err := s.Home.Get(agentcfg.ConfigFile)
+		if err != nil {
+			return nil
+		}
+		known, _ := agentcfg.ParseKnownRoles(b)
+		return known
+	})
+	s.Notify.SetReviews(s.Checks.Holding)
 	s.Threads.AddObserver(s.Checks)
 	// M14：GitHub 集成（webhook、轮询、回流在 Run 里；线程按自动化身份给新 orb 取 GitHub 身份）
 	s.GitHub = github.New(github.Config{

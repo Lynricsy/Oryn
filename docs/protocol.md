@@ -7660,13 +7660,22 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 ## 换人查
 
-一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」。实现在 `internal/crosscheck`；目前只有接口，没有界面入口，也不会自动开始。
+一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」；要改的自动退回去改，再查，至多退回两次，还不过就停下来等主人定。实现在 `internal/crosscheck`。每条线程单独打开，缺省不开。
 
 |接口|operationId|说明|
 |---|---|---|
 |`GET /api/v1/threads/{id}/checks`|`listThreadChecks`|新的在前|
-|`POST /api/v1/threads/{id}/checks`|`startThreadCheck`|体 `{role?, model?, thinkingLevel?, focus?}`，`role` 与 `model` 恰好给一个，`thinkingLevel` 缺省 `medium`；立即返回。409 `thread_busy`（线程没停）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）|
-|`POST /api/v1/threads/{id}/checks/{checkId}/cancel`|`cancelThreadCheck`|不查了；已经结束的原样返回|
+|`GET /api/v1/threads/{id}/review`|`getThreadReview`|`{review?, steps}`：这件事现在走到哪，和做、查、改的每一步（用时、花费、结论）。没开过时 `review` 省略|
+|`PUT /api/v1/threads/{id}/review`|`putThreadReview`|体 `{enabled, role?, model?, thinkingLevel?, focus?}`：开关，或改由谁查。`role` 与 `model` 至多给一个，都省略沿用上次的，从没设过 400。正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始；正在做的时候关掉，做完就停|
+|`POST /api/v1/threads/{id}/review/action`|`actOnThreadReview`|体 `{action, text?, role?, model?, thinkingLevel?}`：`check` 现在查一遍、`again` 再改一次、`accept` 就这样收下、`skip` 不查了、`stop` 停下这一遍。409 `thread_busy`、`check_running`、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）、`review_step`（现在这一步做不了）|
+
+`POST /api/v1/threads` 的 `review` 字段与 `PUT` 同形，与线程在同一事务里写入。线程摘要（列表、单条、推送）的 `review` 带现在这一步，从没开过时省略。
+
+- **顺序由控制面推进**（`review.go`，一条线程一行 `thread_reviews`）：`working` → `checking` → `passed`；要改则 `fixing` → 再 `checking`，至多退回 2 次。退回够次数、没查成、做的那边断了都到 `asking`，缘由在 `reason`。推进只看线程状态、进入这一步之后对话里多了什么、检查的结论，所以控制面重启后接着走。
+- **做完的判定**：线程停稳 2 秒，没有排着的消息、后台子 agent，顾问都已表态（至多等 90 秒），最后一条是说完的答复。主人停下的不查；出错的到 `asking`（`broke`）。
+- **退回去的话**以 `[Oryn check <检查 id> · round <n> · automatic]` 开头，投递带 `Key`，重启后重送也只收一次。再查时，查的那边会拿到上一遍的意见，仍没改好的在新意见的 `again` 里写明是上一遍的第几条。
+- **中途来了新的话**（主人的，或别的线程、定时、GitHub 代发的）：正在查的作废，做完从头查，退回次数清零；撤回对话则作废并停下。
+- **通知**：开着的线程做完时不发完成通知，查过了才发；`asking` 发一条待答通知（请求 id `review`），主人定了就撤掉。
 
 - **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。
 - **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论、`same` 查的和做的其实是同一个模型（按两边对话里实际用的模型核对，角色是别名、或模型不可用退回了别的都认得出）。

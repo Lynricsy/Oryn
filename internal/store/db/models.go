@@ -2475,6 +2475,7 @@ type ThreadCheck struct {
 	CreatedAt     int64   `json:"createdAt"`
 	ReadyAt       *int64  `json:"readyAt"`
 	FinishedAt    *int64  `json:"finishedAt"`
+	Cycle         int64   `json:"cycle"`
 }
 
 type ThreadCommit struct {
@@ -2565,6 +2566,25 @@ type ThreadReport struct {
 	Unconfirmed int64  `json:"unconfirmed"`
 	NoteKey     string `json:"noteKey"`
 	ReportedAt  *int64 `json:"reportedAt"`
+}
+
+type ThreadReview struct {
+	ThreadID      string `json:"threadId"`
+	Enabled       bool   `json:"enabled"`
+	Role          string `json:"role"`
+	Model         string `json:"model"`
+	ThinkingLevel string `json:"thinkingLevel"`
+	Focus         string `json:"focus"`
+	State         string `json:"state"`
+	Reason        string `json:"reason"`
+	Detail        string `json:"detail"`
+	Cycle         int64  `json:"cycle"`
+	Backs         int64  `json:"backs"`
+	Allowed       int64  `json:"allowed"`
+	Items         int64  `json:"items"`
+	Mark          int64  `json:"mark"`
+	Works         string `json:"works"`
+	ChangedAt     int64  `json:"changedAt"`
 }
 
 type ThreadSend struct {

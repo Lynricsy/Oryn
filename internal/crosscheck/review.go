@@ -1,0 +1,971 @@
+package crosscheck
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/transcript"
+)
+
+// 一条线程「做完换人查」走到哪一步（thread_reviews.state）。顺序由这里推进，不靠任何 agent 记得：
+//
+//	working → checking → passed
+//	             ├→ fixing → checking …（至多退回 maxBacks 次）
+//	             └→ asking（退回够次数了、没查成；做的那边断了也到这里）→ 主人定
+//
+// 推进只看库里的事实：线程停没停、进入这一步之后对话里多了什么、检查有没有结论。控制面重启后照同样的事实接着走。
+const (
+	ReviewIdle     = "idle"
+	ReviewWorking  = "working"
+	ReviewChecking = "checking"
+	ReviewFixing   = "fixing"
+	ReviewAsking   = "asking"
+	ReviewPassed   = "passed"
+	ReviewAccepted = "accepted"
+	ReviewSkipped  = "skipped"
+	ReviewStopped  = "stopped"
+)
+
+// asking 的缘由，没查成的另见 Reason*。
+const (
+	reasonRounds      = "rounds"
+	reasonBroke       = "broke"
+	reasonUnsupported = "unsupported"
+)
+
+// 一段做或改怎么结束的（work.How）。
+const (
+	workDone    = "done"
+	workBroke   = "broke"
+	workStopped = "stopped"
+)
+
+const (
+	// maxBacks 是一件事自动退回去改的次数；之后要主人点头才再改。
+	maxBacks = 2
+	// settleFor 是线程停下多久才算做完：排着的消息、后台子 agent 的回报会让它马上又动起来。
+	settleFor = 2 * time.Second
+	// advisorWait 是等顾问表态的上限，与完成通知相同。
+	advisorWait = 90 * time.Second
+	// reviewEvery 是没有事件时也核对一遍的间隔，兜底漏掉的通知。
+	reviewEvery = 30 * time.Second
+	// ownerAdds 引出退回消息里主人补的话。
+	ownerAdds = "\nThe owner adds:\n"
+	// CheckMessagePrefix 是退回去的消息的开头；界面据此画成退回的卡片。
+	CheckMessagePrefix = "[Oryn check "
+	// CodeStep 是现在这一步做不了这个动作。
+	CodeStep = "review_step"
+)
+
+// Notifier 是审查要告诉主人的事（notify.Service）。
+type Notifier interface {
+	// ReviewDone 在查过、没有要主人定的事时调用：做完那一刻压下的完成通知现在发。
+	ReviewDone(threadID string)
+	// ReviewAsked 登记一件等主人定的事；ReviewAnswered 在主人定了之后撤掉它。
+	ReviewAsked(threadID, title string)
+	ReviewAnswered(threadID string)
+}
+
+// stretch 是一段做或改。
+type stretch struct {
+	At    int64  `json:"at"`
+	End   int64  `json:"end,omitempty"`
+	Model string `json:"model,omitempty"`
+	How   string `json:"how,omitempty"`
+}
+
+// Holding 报告线程做完是不是还要接着查（完成通知因此先压着）。持锁调用，O(1)。
+func (s *Service) Holding(threadID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.holding[threadID]
+}
+
+// ReviewTx 在建线程的事务里给新线程打开「做完换人查」。
+func (s *Service) ReviewTx(ctx context.Context, q *db.Queries, threadID string, in apigen.ThreadReviewSettings) error {
+	r := db.ThreadReview{ThreadID: threadID, State: ReviewIdle, Works: "[]", Allowed: maxBacks}
+	if err := configure(&r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
+		return err
+	}
+	if r.Enabled = in.Enabled; r.Enabled {
+		s.newCycle(&r)
+	}
+	return q.SaveThreadReview(ctx, db.SaveThreadReviewParams(r))
+}
+
+// configure 改由谁查、重点查什么；省略的沿用原来的。
+func configure(r *db.ThreadReview, role *string, model *apigen.ModelRef, level, focus *string) error {
+	name := strings.TrimSpace(deref(role))
+	switch {
+	case name != "" && model != nil:
+		return errf("invalid", "pass role or model, not both")
+	case name != "":
+		r.Role, r.Model, r.ThinkingLevel = name, "", ""
+	case model != nil:
+		r.Role, r.Model, r.ThinkingLevel = "", model.Provider+"/"+model.ID, ""
+	case r.Role == "" && r.Model == "":
+		return errf("invalid", "say who checks: role or model")
+	}
+	if level != nil {
+		r.ThinkingLevel = *level
+	}
+	if focus != nil {
+		r.Focus = strings.TrimSpace(*focus)
+	}
+	return nil
+}
+
+// Created 在带审查的线程建好之后调用（ReviewTx 提交之后）。
+func (s *Service) Created(ctx context.Context, threadID string) {
+	if r, err := s.st.Q.GetThreadReview(ctx, threadID); err == nil {
+		s.hold(r)
+	}
+	s.touch(threadID)
+}
+
+// Review 返回线程的审查与这件事的每一步。
+func (s *Service) Review(ctx context.Context, threadID string) (apigen.ThreadReviewDetail, error) {
+	out := apigen.ThreadReviewDetail{Steps: []apigen.ThreadReviewStep{}}
+	q := s.st.Reader()
+	if _, err := q.GetThread(ctx, threadID); errors.Is(err, sql.ErrNoRows) {
+		return out, threads.ErrNotFound
+	} else if err != nil {
+		return out, err
+	}
+	r, err := q.GetThreadReview(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	} else if err != nil {
+		return out, err
+	}
+	out.Review = new(threads.ReviewAPI(r))
+	works := decodeWorks(r.Works)
+	rows, err := q.ListThreadChecks(ctx, threadID)
+	if err != nil {
+		return out, err
+	}
+	var checks []apigen.ThreadCheck
+	for _, c := range rows {
+		if c.Cycle != r.Cycle {
+			continue
+		}
+		v, err := s.view(ctx, c)
+		if err != nil {
+			return out, err
+		}
+		checks = append(checks, v)
+	}
+	// 两边都按时间排好了（检查是新的在前），归并成一串
+	for i := 0; i < len(works) || len(checks) > 0; {
+		if n := len(checks); n > 0 && (i == len(works) || checks[n-1].CreatedAt < works[i].At) {
+			c := checks[n-1]
+			checks = checks[:n-1]
+			out.Steps = append(out.Steps, apigen.ThreadReviewStep{Kind: apigen.ReviewStepCheck, At: c.CreatedAt, End: c.FinishedAt, CostUsd: c.CostUsd, Check: &c})
+			continue
+		}
+		w := works[i]
+		i++
+		step := apigen.ThreadReviewStep{Kind: apigen.ReviewStepWork, At: w.At, Model: nonEmpty(w.Model)}
+		to := s.now().UnixMilli() + 1
+		if w.End != 0 {
+			step.End, to = &w.End, w.End
+		}
+		if w.How != "" {
+			step.How = new(apigen.ThreadReviewStepHow(w.How))
+		}
+		if step.CostUsd, err = q.SumThreadCostBetween(ctx, db.SumThreadCostBetweenParams{ThreadID: &threadID, FromTs: w.At, ToTs: to}); err != nil {
+			return out, err
+		}
+		out.Steps = append(out.Steps, step)
+	}
+	return out, nil
+}
+
+// SetReview 开关审查，或改由谁查。
+func (s *Service) SetReview(ctx context.Context, threadID string, in apigen.ThreadReviewSettings) (apigen.ThreadReview, error) {
+	return s.change(ctx, threadID, func(t db.Thread, r *db.ThreadReview) error {
+		if err := configure(r, in.Role, in.Model, in.ThinkingLevel, in.Focus); err != nil {
+			return err
+		}
+		was := r.Enabled
+		r.Enabled = in.Enabled
+		rests := t.State == threads.StateIdle || t.State == threads.StateError
+		if !r.Enabled || was || rests || r.State == ReviewChecking || r.State == ReviewFixing {
+			if r.Enabled && !was && !active(r.State) { // 停着时打开：从下一件事开始
+				var err error
+				r.Mark, err = s.tail(ctx, threadID)
+				return err
+			}
+			return nil
+		}
+		// 正在做的时候打开：从主人上一句话算起，那之后的答复就是要查的
+		mark, err := s.lastAsk(ctx, threadID)
+		if err != nil {
+			return err
+		}
+		s.newCycle(r)
+		r.Mark = mark
+		works := decodeWorks(r.Works) // 已经做了一会儿了
+		works[0].At = min(works[0].At, t.StateChangedAt)
+		b, _ := json.Marshal(works)
+		r.Works = string(b)
+		return nil
+	})
+}
+
+// Act 是主人的一个动作。
+func (s *Service) Act(ctx context.Context, threadID string, in apigen.ThreadReviewActionRequest) (apigen.ThreadReview, error) {
+	return s.change(ctx, threadID, func(t db.Thread, r *db.ThreadReview) error {
+		wrong := errf(CodeStep, "not possible while the review is %s", r.State)
+		switch in.Action {
+		case apigen.ReviewCheck:
+			if r.State == ReviewChecking {
+				return errf(CodeRunning, "this thread is already being checked")
+			}
+			if err := configure(r, in.Role, in.Model, in.ThinkingLevel, nil); err != nil {
+				return err
+			}
+			if _, _, err := source(ctx, s.st.Q, threadID); err != nil {
+				return err
+			}
+			r.Enabled = true
+			if r.State != ReviewAsking || r.Reason == reasonRounds || r.Reason == reasonBroke {
+				s.newCycle(r)
+				r.Works = "[]"
+			}
+			mark, err := s.tail(ctx, threadID)
+			if err != nil {
+				return err
+			}
+			return s.check(ctx, r, mark)
+		case apigen.ReviewAgain:
+			if r.State != ReviewAsking || r.Reason != reasonRounds {
+				return wrong
+			}
+			if t.State != threads.StateIdle {
+				return errf(CodeBusy, "the thread has not finished (it is %s)", t.State)
+			}
+			r.Allowed = r.Backs + 1
+			mark, err := s.tail(ctx, threadID)
+			if err != nil {
+				return err
+			}
+			return s.sendBack(ctx, r, mark, strings.TrimSpace(deref(in.Text)))
+		case apigen.ReviewAccept:
+			if r.State != ReviewAsking {
+				return wrong
+			}
+			s.enter(r, ReviewAccepted, "", "")
+		case apigen.ReviewSkip:
+			switch r.State {
+			case ReviewWorking, ReviewFixing:
+				r.Enabled = false // 做完就停
+			case ReviewChecking, ReviewAsking:
+				if err := s.dropCheck(ctx, threadID); err != nil {
+					return err
+				}
+				s.enter(r, ReviewSkipped, "", "")
+			default:
+				return wrong
+			}
+		case apigen.ReviewStop:
+			if r.State != ReviewChecking {
+				return wrong
+			}
+			if err := s.dropCheck(ctx, threadID); err != nil {
+				return err
+			}
+			s.enter(r, ReviewStopped, "", "")
+		default:
+			return errf("invalid", "unknown action %q", in.Action)
+		}
+		return nil
+	})
+}
+
+// change 在锁里改一条线程的审查并保存；没有时从空的开始。
+func (s *Service) change(ctx context.Context, threadID string, fn func(t db.Thread, r *db.ThreadReview) error) (apigen.ThreadReview, error) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	t, err := s.st.Q.GetThread(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return apigen.ThreadReview{}, threads.ErrNotFound
+	}
+	if err != nil {
+		return apigen.ThreadReview{}, err
+	}
+	if t.Kind != threads.KindWork || t.Hidden != 0 {
+		return apigen.ThreadReview{}, errf(CodeUnsupported, "only work threads can be checked")
+	}
+	r, err := s.st.Q.GetThreadReview(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		r, err = db.ThreadReview{ThreadID: threadID, State: ReviewIdle, Works: "[]", Allowed: maxBacks, ChangedAt: s.now().UnixMilli()}, nil
+	}
+	if err != nil {
+		return apigen.ThreadReview{}, err
+	}
+	was := r
+	if err := fn(t, &r); err != nil {
+		return apigen.ThreadReview{}, err
+	}
+	if err := s.save(ctx, was, r); err != nil {
+		return apigen.ThreadReview{}, err
+	}
+	s.touch(threadID)
+	return threads.ReviewAPI(r), nil
+}
+
+// save 写库、更新「先压着完成通知」的名单、推送线程，并把等主人定的事登记给通知。调用方持有 reviewMu。
+func (s *Service) save(ctx context.Context, was, r db.ThreadReview) error {
+	if was == r {
+		return nil
+	}
+	if err := s.st.Q.SaveThreadReview(ctx, db.SaveThreadReviewParams(r)); err != nil {
+		return err
+	}
+	s.hold(r)
+	s.th.Publish(ctx, r.ThreadID)
+	if s.note == nil || was.State == r.State {
+		return nil
+	}
+	if was.State == ReviewAsking {
+		s.note.ReviewAnswered(r.ThreadID)
+	}
+	switch r.State {
+	case ReviewAsking:
+		s.tell(ctx, r)
+	case ReviewPassed:
+		s.note.ReviewDone(r.ThreadID)
+	}
+	return nil
+}
+
+// tell 把等主人定的事登记给通知。线程本身出错时已有出错通知，不再说一遍。
+func (s *Service) tell(ctx context.Context, r db.ThreadReview) {
+	if s.note == nil {
+		return
+	}
+	if r.Reason == reasonBroke {
+		if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err != nil || t.State == threads.StateError {
+			return
+		}
+	}
+	s.note.ReviewAsked(r.ThreadID, s.askTitle(ctx, r))
+}
+
+func (s *Service) hold(r db.ThreadReview) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watched[r.ThreadID] = r.Enabled || active(r.State) || r.State == ReviewAsking
+	s.holding[r.ThreadID] = r.Enabled || r.State == ReviewChecking
+}
+
+// active 报告这件事还在走，不用等主人。
+func active(state string) bool {
+	return state == ReviewWorking || state == ReviewChecking || state == ReviewFixing
+}
+
+// enter 进入一步，收好上一段做或改、开始新的一段。
+func (s *Service) enter(r *db.ThreadReview, state, reason, detail string) {
+	now := s.now().UnixMilli()
+	works := decodeWorks(r.Works)
+	if n := len(works); n > 0 && works[n-1].End == 0 {
+		works[n-1].End = now
+	}
+	if state == ReviewWorking || state == ReviewFixing {
+		works = append(works, stretch{At: now})
+	}
+	b, _ := json.Marshal(works)
+	r.Works, r.State, r.Reason, r.Detail, r.ChangedAt = string(b), state, reason, detail, now
+}
+
+// newCycle 开始一件新的事：次数从头算。
+func (s *Service) newCycle(r *db.ThreadReview) {
+	r.Cycle++
+	r.Backs, r.Allowed, r.Items, r.Works = 0, maxBacks, 0, "[]"
+	s.enter(r, ReviewWorking, "", "")
+}
+
+func decodeWorks(raw string) []stretch {
+	var out []stretch
+	_ = json.Unmarshal([]byte(raw), &out) // 只有这里写它
+	return out
+}
+
+// closeWork 记下刚结束的那一段是谁做的、怎么结束的。
+func closeWork(r *db.ThreadReview, at int64, model, how string) {
+	works := decodeWorks(r.Works)
+	if n := len(works); n > 0 && works[n-1].End == 0 {
+		works[n-1].End, works[n-1].Model, works[n-1].How = at, model, how
+		b, _ := json.Marshal(works)
+		r.Works = string(b)
+	}
+}
+
+// ---- 推进 ----
+
+// touch 让一条线程的审查尽快核对一遍。任意 goroutine、持线程锁都可调用。
+func (s *Service) touch(threadID string) {
+	s.mu.Lock()
+	s.dirty[threadID] = true
+	s.mu.Unlock()
+	s.kick()
+}
+
+// touchWatched 同 touch，只理会开着审查的线程：每条线程的每次变化都会走到这里。
+func (s *Service) touchWatched(threadID string) {
+	s.mu.Lock()
+	ok := s.watched[threadID]
+	s.mu.Unlock()
+	if ok {
+		s.touch(threadID)
+	}
+}
+
+// loadReviews 在启动时记下开着审查的线程，并重新登记等主人定的事（通知只在内存里）。
+func (s *Service) loadReviews(ctx context.Context) {
+	rows, err := s.st.Q.ListThreadReviews(ctx)
+	if err != nil {
+		slog.Warn("读取审查失败", "err", err)
+		return
+	}
+	for _, r := range rows {
+		s.hold(r)
+		if active(r.State) {
+			s.touch(r.ThreadID)
+		}
+		if r.State == ReviewAsking {
+			s.tell(ctx, r)
+		}
+	}
+}
+
+// stepAll 核对有变化的审查；all 为真时核对全部还在走的。
+func (s *Service) stepAll(ctx context.Context, all bool) {
+	s.mu.Lock()
+	todo := s.dirty
+	s.dirty = map[string]bool{}
+	if all {
+		for id, ok := range s.watched {
+			if ok {
+				todo[id] = true
+			}
+		}
+	}
+	s.mu.Unlock()
+	for id := range todo {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.step(ctx, id); err != nil && ctx.Err() == nil {
+			slog.Warn("审查没能往下走，稍后再试", "thread", id, "err", err)
+		}
+	}
+}
+
+func (s *Service) step(ctx context.Context, threadID string) error {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	r, err := s.st.Q.GetThreadReview(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.mu.Lock()
+		delete(s.watched, threadID)
+		delete(s.holding, threadID)
+		s.mu.Unlock()
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	was := r
+	if err := s.advance(ctx, &r); err != nil {
+		return err
+	}
+	if r.State != was.State { // 几个事件会并成一次核对：下一步的事可能也已经发生了
+		s.touch(threadID)
+	}
+	return s.save(ctx, was, r)
+}
+
+func (s *Service) advance(ctx context.Context, r *db.ThreadReview) error {
+	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
+	if err != nil {
+		return err
+	}
+	if t.ArchivedAt != nil {
+		if active(r.State) || r.State == ReviewAsking {
+			if err := s.dropCheck(ctx, r.ThreadID); err != nil {
+				return err
+			}
+			s.enter(r, ReviewStopped, "", "")
+		}
+		return nil
+	}
+	now, err := s.since(ctx, r.ThreadID, r.Mark)
+	if err != nil {
+		return err
+	}
+	switch r.State {
+	case ReviewWorking, ReviewFixing:
+		return s.advanceWork(ctx, r, t, now)
+	case ReviewChecking:
+		return s.advanceCheck(ctx, r, t, now)
+	case ReviewAsking:
+		if now.spoke {
+			rounds := r.Reason == reasonRounds
+			backs, allowed, items := r.Backs, r.Backs+1, r.Items
+			if !rounds {
+				backs, allowed = 0, maxBacks
+			}
+			s.enter(r, ReviewWorking, "", "")
+			r.Backs, r.Allowed, r.Items = backs, allowed, items
+		} else if r.Reason == reasonBroke && t.State == threads.StateWorking { // 主人点了继续
+			s.enter(r, ReviewWorking, "", "")
+		}
+	default:
+		if r.Enabled && now.spoke {
+			mark := r.Mark
+			s.newCycle(r)
+			r.Mark = mark
+		}
+	}
+	return nil
+}
+
+// advanceWork：做或改的那一轮停稳了没有，停在什么上。
+func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thread, now progress) error {
+	rested, err := s.rested(ctx, t)
+	if err != nil || !rested {
+		return err
+	}
+	if t.State == threads.StateError {
+		closeWork(r, t.StateChangedAt, now.model, workBroke)
+		s.enter(r, ReviewAsking, reasonBroke, "")
+		r.Mark = now.tail
+		return nil
+	}
+	switch now.how {
+	case workDone:
+		closeWork(r, t.StateChangedAt, now.model, workDone)
+		if !r.Enabled {
+			s.enter(r, ReviewSkipped, "", "")
+			r.Mark = now.tail
+			return nil
+		}
+		return s.check(ctx, r, now.tail)
+	case workStopped:
+		closeWork(r, t.StateChangedAt, now.model, workStopped)
+		s.enter(r, ReviewStopped, "", "")
+		r.Mark = now.tail
+		return nil
+	case workBroke:
+		closeWork(r, t.StateChangedAt, now.model, workBroke)
+		s.enter(r, ReviewAsking, reasonBroke, "")
+		r.Mark = now.tail
+		return nil
+	}
+	if r.State == ReviewFixing && !now.sent {
+		// 退回去的话还没到对话里：控制面可能在记下这一步之后、送出之前退出了。同一个 Key 只会收一次
+		return s.deliverBack(ctx, r)
+	}
+	return nil
+}
+
+func (s *Service) advanceCheck(ctx context.Context, r *db.ThreadReview, t db.Thread, now progress) error {
+	if now.rewound { // 主人撤回了对话：这一遍查的已经不是现在的样子，要查再点
+		if err := s.dropCheck(ctx, r.ThreadID); err != nil {
+			return err
+		}
+		s.enter(r, ReviewStopped, "", "")
+		r.Mark = now.tail
+		return nil
+	}
+	if now.spoke || t.State == threads.StateWorking { // 又动起来了：作废，做完从头查
+		if err := s.dropCheck(ctx, r.ThreadID); err != nil {
+			return err
+		}
+		// 状态常比那句话先到，这时还不知道是谁带起的，一律从头算
+		r.Backs, r.Allowed, r.Items = 0, maxBacks, 0
+		s.enter(r, ReviewWorking, "", "")
+		return nil
+	}
+	c, err := s.latest(ctx, r.ThreadID)
+	if err != nil {
+		return err
+	}
+	switch c.State {
+	case StatePreparing, StateRunning:
+		return nil
+	case StatePassed:
+		r.Items = 0
+		s.enter(r, ReviewPassed, "", "")
+	case StateChanges:
+		var v apigen.ThreadCheckVerdict
+		if err := json.Unmarshal([]byte(c.Verdict), &v); err != nil {
+			return fmt.Errorf("读取检查 %s 的结论: %w", c.ID, err)
+		}
+		r.Items = int64(len(v.Items))
+		if r.Backs < r.Allowed {
+			return s.sendBack(ctx, r, now.tail, "")
+		}
+		s.enter(r, ReviewAsking, reasonRounds, "")
+	case StateCanceled:
+		s.enter(r, ReviewStopped, "", "")
+	default:
+		s.enter(r, ReviewAsking, c.Reason, c.Detail)
+	}
+	r.Mark = now.tail
+	return nil
+}
+
+// check 开始查一遍；查不了就停下来问主人。
+func (s *Service) check(ctx context.Context, r *db.ThreadReview, mark int64) error {
+	r.Mark = mark
+	p := StartParams{Role: r.Role, ThinkingLevel: r.ThinkingLevel, Focus: r.Focus, Cycle: r.Cycle}
+	if provider, id, ok := strings.Cut(r.Model, "/"); ok {
+		p.Model = &apigen.ModelRef{Provider: provider, ID: id}
+	}
+	if m := s.roleModel(r.Role); m != "" {
+		did, err := s.th.BranchModels(ctx, r.ThreadID)
+		if err != nil {
+			return err
+		}
+		if usedModel(did, m) { // 角色在设置里改了模型，或本来就是同一个：不白查一遍
+			s.enter(r, ReviewAsking, ReasonSame, m)
+			return nil
+		}
+	}
+	_, err := s.Start(ctx, r.ThreadID, p)
+	if e, ok := errors.AsType[*Error](err); ok && e.Code != CodeBusy && e.Code != CodeRunning {
+		s.enter(r, ReviewAsking, reasonUnsupported, e.Message)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.enter(r, ReviewChecking, "", "")
+	return nil
+}
+
+// dropCheck 停下正在查的那一遍（没有就什么都不做）；它的环境由带它的协程删。
+func (s *Service) dropCheck(ctx context.Context, threadID string) error {
+	c, err := s.latest(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.State != StatePreparing && c.State != StateRunning {
+		return nil
+	}
+	if err := s.finish(ctx, c.ID, db.FinishThreadCheckParams{State: StateCanceled}); err != nil {
+		return err
+	}
+	s.notify(c.ID, threads.TurnEvent{})
+	return nil
+}
+
+func (s *Service) latest(ctx context.Context, threadID string) (db.ThreadCheck, error) {
+	rows, err := s.st.Q.ListThreadChecks(ctx, threadID)
+	if err != nil {
+		return db.ThreadCheck{}, err
+	}
+	if len(rows) == 0 {
+		return db.ThreadCheck{}, sql.ErrNoRows
+	}
+	return rows[0], nil
+}
+
+// sendBack 把最近一遍列出的问题退回给做的那边；say 是主人补的话。
+func (s *Service) sendBack(ctx context.Context, r *db.ThreadReview, mark int64, say string) error {
+	r.Mark = mark
+	r.Backs++
+	s.enter(r, ReviewFixing, "", say)
+	was := *r
+	was.State = ReviewChecking
+	if err := s.save(ctx, was, *r); err != nil { // 先记下走到哪，再送出去：中途退出时照着补送
+		return err
+	}
+	return s.deliverBack(ctx, r)
+}
+
+func (s *Service) deliverBack(ctx context.Context, r *db.ThreadReview) error {
+	c, err := s.latest(ctx, r.ThreadID)
+	if err != nil {
+		return err
+	}
+	var v apigen.ThreadCheckVerdict
+	if err := json.Unmarshal([]byte(c.Verdict), &v); err != nil {
+		return fmt.Errorf("读取检查 %s 的结论: %w", c.ID, err)
+	}
+	key := fmt.Sprintf("review_%s_%d", c.ID, r.Backs)
+	if s.sent[r.ThreadID] == key {
+		return nil // 送过了，在等 agent 读
+	}
+	_, err = s.th.Deliver(ctx, r.ThreadID, threads.AutoMessage{Text: backMessage(c.ID, int(r.Backs), v, r.Detail), Tag: key, Key: key, OwnerReply: r.Detail != ""}, func(err error) {
+		if err != nil { // 没送到：下次核对时用同一个 Key 重送
+			slog.Warn("退回去的话没送到，稍后重送", "thread", r.ThreadID, "err", err)
+			s.unsent(r.ThreadID, key)
+		}
+	})
+	if te, ok := errors.AsType[*threads.Error](err); ok {
+		s.enter(r, ReviewAsking, reasonBroke, te.Message)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.sent[r.ThreadID] = key
+	return nil
+}
+
+func (s *Service) unsent(threadID, key string) {
+	go func() { // ack 可能在 Deliver 返回之前、持锁时就来
+		s.reviewMu.Lock()
+		defer s.reviewMu.Unlock()
+		if s.sent[threadID] == key {
+			delete(s.sent, threadID)
+		}
+	}()
+}
+
+// backMessage 写出退回去的话。
+func backMessage(checkID string, round int, v apigen.ThreadCheckVerdict, say string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s%s · round %d · automatic]\nAnother model checked your work and found something to change. Fix each point below and nothing else, then say briefly what you did about each. If you are sure one of them is wrong, leave the code alone and say why.\n", CheckMessagePrefix, checkID, round)
+	writeItems(&b, v.Items)
+	if say != "" {
+		b.WriteString(ownerAdds + say + "\n")
+	}
+	return b.String()
+}
+
+func writeItems(b *strings.Builder, items []apigen.ThreadCheckItem) {
+	for i, it := range items {
+		fmt.Fprintf(b, "\n%d. %s", i+1, it.Title)
+		if it.Path != nil {
+			fmt.Fprintf(b, " (%s", *it.Path)
+			if it.Line != nil {
+				fmt.Fprintf(b, ":%d", *it.Line)
+			}
+			b.WriteByte(')')
+		}
+		if it.Detail != "" {
+			b.WriteString("\n   " + strings.ReplaceAll(it.Detail, "\n", "\n   "))
+		}
+		b.WriteByte('\n')
+	}
+}
+
+// ---- 对话里发生了什么 ----
+
+// progress 是进入这一步之后对话里多了什么。
+type progress struct {
+	// spoke：来了新的话（主人的，或别的线程、定时、GitHub 代他说的；退回去的与 Oryn 自己的提示不算）；sent：退回去的话到了。
+	spoke, sent bool
+	// rewound：进入这一步时的最后一条消息已经不在活动分支上。
+	rewound bool
+	// how 是最后一条消息停在什么上：workDone / workBroke / workStopped，空 = 还没有说完的答复。
+	how, model string
+	// tail 是最后一条消息的 seq：进入下一步时拿它当起点。再读一次的话，两次之间来的消息就漏了。
+	tail int64
+}
+
+func (s *Service) since(ctx context.Context, threadID string, mark int64) (progress, error) {
+	var p progress
+	branch, err := s.th.MessageBranch(ctx, threadID)
+	if err != nil {
+		return p, err
+	}
+	last, met := true, mark == 0
+	err = branch.Backward(ctx, func(e transcript.Entry) bool {
+		if p.tail == 0 {
+			p.tail = e.Seq
+		}
+		if e.Seq == mark {
+			met = true
+			return false
+		}
+		m, ok := transcript.ParseMessage(e)
+		if !ok {
+			return true
+		}
+		switch m.Role {
+		case "assistant":
+			if last {
+				p.how, p.model = howEnded(m.StopReason), assistantModel(e)
+			}
+			last = false
+		case "toolResult":
+			last = false
+		case "user":
+			last = false
+			switch {
+			case m.Synthetic:
+			case strings.HasPrefix(m.Text, CheckMessagePrefix):
+				p.sent = true
+			default:
+				p.spoke = p.spoke || !ownNotice(m.Text)
+			}
+		}
+		return true
+	})
+	p.rewound = !met
+	if p.rewound {
+		p.spoke = false
+	}
+	return p, err
+}
+
+// ownNotice 认出 Oryn 自己在对话里插的提示与续跑：不是新的要求。
+func ownNotice(text string) bool {
+	for _, head := range []string{"[Oryn] ", "[Oryn auto-resume", threads.RecoveryHead} {
+		if strings.HasPrefix(text, head) {
+			return true
+		}
+	}
+	return false
+}
+
+func howEnded(stop string) string {
+	switch stop {
+	case "stop", "":
+		return workDone
+	case "aborted":
+		return workStopped
+	case "error", "length":
+		return workBroke
+	}
+	return "" // 停下来调用工具
+}
+
+func assistantModel(e transcript.Entry) string {
+	var p struct {
+		Message struct {
+			Provider string `json:"provider"`
+			Model    string `json:"model"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Message.Model == "" {
+		return ""
+	}
+	return p.Message.Provider + "/" + p.Message.Model
+}
+
+// tail 是活动分支上最后一条消息的 seq；没有为 0。
+func (s *Service) tail(ctx context.Context, threadID string) (int64, error) {
+	return s.lastSeq(ctx, threadID, func(transcript.Entry) bool { return true })
+}
+
+// lastAsk 是主人（或代他说话的）最后一句的 seq。
+func (s *Service) lastAsk(ctx context.Context, threadID string) (int64, error) {
+	return s.lastSeq(ctx, threadID, func(e transcript.Entry) bool {
+		m, ok := transcript.ParseMessage(e)
+		return ok && m.Role == "user" && !m.Synthetic && !ownNotice(m.Text)
+	})
+}
+
+func (s *Service) lastSeq(ctx context.Context, threadID string, ok func(transcript.Entry) bool) (int64, error) {
+	branch, err := s.th.MessageBranch(ctx, threadID)
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	err = branch.Backward(ctx, func(e transcript.Entry) bool {
+		if ok(e) {
+			seq = e.Seq
+		}
+		return seq == 0
+	})
+	return seq, err
+}
+
+// rested 报告线程停稳了：停下超过 settleFor，也没有还在跑的后台子 agent（它们做完会把它叫醒）。没到时间就约好再看。
+func (s *Service) rested(ctx context.Context, t db.Thread) (bool, error) {
+	if t.State != threads.StateIdle && t.State != threads.StateError {
+		return false, nil
+	}
+	busy, advising, err := s.th.Busy(ctx, t.ID)
+	since := s.now().Sub(time.UnixMilli(t.StateChangedAt))
+	if err != nil || busy || advising && since < advisorWait {
+		return false, err
+	}
+	if left := s.limit.settle - since; left > 0 {
+		time.AfterFunc(left, func() { s.touch(t.ID) })
+		return false, nil
+	}
+	return true, nil
+}
+
+// roleModel 解析一个角色现在用哪个模型（`provider/id`）；不知道时为空，由查完之后的核对兜底。
+func (s *Service) roleModel(role string) string {
+	if role == "" || s.roles == nil {
+		return ""
+	}
+	known := s.roles()
+	for range known { // 别名至多绕角色数那么多次
+		i := indexRole(known, role)
+		if i < 0 {
+			return ""
+		}
+		sel, _, _ := strings.Cut(known[i].Selector, ",")
+		sel = strings.TrimSpace(sel)
+		if j := strings.LastIndexByte(sel, ':'); j > 0 && agentcfg.ValidThinkingLevel(sel[j+1:]) {
+			sel = sel[:j]
+		}
+		if next, ok := strings.CutPrefix(sel, "@"); ok {
+			role = next
+			continue
+		}
+		if strings.Contains(sel, "/") && !strings.HasPrefix(sel, "pi/") {
+			return sel
+		}
+		return ""
+	}
+	return ""
+}
+
+func indexRole(known []agentcfg.KnownRole, role string) int {
+	for i, k := range known {
+		if k.Role == role {
+			return i
+		}
+	}
+	return -1
+}
+
+// askTitle 是等主人定时通知里的那一句。
+func (s *Service) askTitle(ctx context.Context, r db.ThreadReview) string {
+	lang, err := s.st.Reader().GetOwnerLanguage(ctx)
+	zh := err != nil || lang != string(apigen.En)
+	pick := func(z, e string) string {
+		if zh {
+			return z
+		}
+		return e
+	}
+	switch r.Reason {
+	case reasonRounds:
+		return fmt.Sprintf(pick("查了 %d 遍还没过，还有 %d 处没改", "Checked %d times, %d left to fix"), r.Backs+1, r.Items)
+	case reasonBroke:
+		return pick("改到一半断了", "The work stopped halfway")
+	case ReasonQuota:
+		return pick("没查成，额度用完了", "Not checked: out of quota")
+	case ReasonTimeout:
+		return pick("没查成，超时了", "Not checked: it took too long")
+	case ReasonSame:
+		return pick("没查成，查的和做的是同一个模型", "Not checked: same model as the one that did the work")
+	}
+	return pick("没查成", "Not checked")
+}

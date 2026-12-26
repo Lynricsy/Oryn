@@ -863,6 +863,14 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, w := range workRows {
 		works[workKey{w.ThreadID, w.ProjectID}] = w
 	}
+	reviewRows, err := rq.ListThreadReviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reviews := make(map[string]*apigen.ThreadReview, len(reviewRows))
+	for _, r := range reviewRows {
+		reviews[r.ThreadID] = new(ReviewAPI(r))
+	}
 	// 批量查询成功时也缓存未失败的 orb；查询失败仍由 orbError 按需读。
 	reasons := map[string]*apigen.ThreadError{}
 	for i := range all {
@@ -900,6 +908,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 			api.Schedule = schedules[t.ID]
 		}
 		api.Pulls = pulls[t.ID]
+		api.Review = reviews[t.ID]
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
 			api.WorkState = workStateAPI(w)

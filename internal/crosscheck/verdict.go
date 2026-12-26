@@ -45,6 +45,7 @@ func parseVerdict(replies []string) (apigen.ThreadCheckVerdict, error) {
 			Detail string `json:"detail"`
 			Path   string `json:"path"`
 			Line   int    `json:"line"`
+			Again  int    `json:"again"`
 		} `json:"items"`
 	}
 	if raw == "" || json.Unmarshal([]byte(raw), &in) != nil {
@@ -66,6 +67,9 @@ func parseVerdict(replies []string) (apigen.ThreadCheckVerdict, error) {
 			if it.Line > 0 {
 				item.Line = &it.Line
 			}
+		}
+		if it.Again > 0 {
+			item.Again = &it.Again
 		}
 		if len(out.Items) < maxItems {
 			out.Items = append(out.Items, item)

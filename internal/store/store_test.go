@@ -55,7 +55,7 @@ var m2Tables = []string{
 	"schedule_runs", "schedule_webhooks", "schedules", "search_docs", "search_fts", "search_fts_config", "search_fts_content", "search_fts_data", "search_fts_docsize", "search_fts_idx", "search_state", "secret_fingerprints",
 	"secrets", "sent_images", "share_protection", "slash_command_cache", "space_messages", "space_notes", "space_scope_notices", "spaces", "ssh_audit", "ssh_hosts", "ssh_keys", "stats_state",
 	"subagent_steers", "swap_op_threads", "swap_ops", "tagged_inputs", "thread_asides", "thread_browser_relay_bindings", "thread_chat_secret_refs", "thread_checks", "thread_commits", "thread_composer_conflicts", "thread_composer_drafts", "thread_drafts", "thread_issues", "thread_labels",
-	"thread_pulls", "thread_reply_grants", "thread_reports", "thread_sends", "thread_share_allowed", "thread_share_entries",
+	"thread_pulls", "thread_reply_grants", "thread_reports", "thread_reviews", "thread_sends", "thread_share_allowed", "thread_share_entries",
 	"thread_share_identities", "thread_shares", "thread_work_states", "threads", "tool_calls", "tool_q", "turn_q", "turns", "usage_q", "usage_records", "web_sessions", "withheld_attachments",
 	"work_item_counter", "work_item_events", "work_item_links", "work_items", "workspace_archives",
 }

@@ -2751,42 +2751,59 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadCheckList' }
         default: { $ref: '#/components/responses/Error' }
-    post:
+  /api/v1/threads/{id}/review:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
       tags: [threads]
-      operationId: startThreadCheck
-      summary: 换一个模型检查这个线程做完的内容
-      description: |
-        在一次性的环境里放一份线程当前改动的副本，由 `role` 或 `model` 指定的 agent 检查，查完删掉环境。立即返回，进度看 `state`。
-        错误：`thread_busy`（线程还在做）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner 或 box 上、不可信的线程）。
+      operationId: getThreadReview
+      summary: 这件事做和查的每一步，带用时与花费
+      responses:
+        '200':
+          description: 没开过时 `review` 省略、`steps` 为空
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadReviewDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [threads]
+      operationId: putThreadReview
+      summary: 开关「做完换人查」，或改由谁查、重点查什么
+      description: 正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始。正在做的时候关掉，做完就停。
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/StartThreadCheckRequest' }
-      responses:
-        '201':
-          description: 已开始
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ThreadCheck' }
-        default: { $ref: '#/components/responses/Error' }
-  /api/v1/threads/{id}/checks/{checkId}/cancel:
-    parameters:
-      - { $ref: '#/components/parameters/ThreadIdPath' }
-      - name: checkId
-        in: path
-        required: true
-        schema: { type: string }
-    post:
-      tags: [threads]
-      operationId: cancelThreadCheck
-      summary: 不查了。已经结束的原样返回
+            schema: { $ref: '#/components/schemas/ThreadReviewSettings' }
       responses:
         '200':
           description: 现在的样子
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ThreadCheck' }
+              schema: { $ref: '#/components/schemas/ThreadReview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/review/action:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: actOnThreadReview
+      summary: 主人插手：现在查、再改一次、收下、不查了、停
+      description: |
+        `check` 现在查一遍（线程要停着；没查成时用它重查，也可以换人）；`again` 退回够次数后再改一次，`text` 是主人补的话；
+        `accept` 就这样收下；`skip` 不查了；`stop` 停下正在查的这一遍。
+        409：`thread_busy` 线程还在做；`check_running` 正在查；`review_step` 现在这一步做不了这个动作。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadReviewActionRequest' }
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadReview' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/shares:
     parameters:
@@ -22506,6 +22523,10 @@ components:
         executor: { $ref: '#/components/schemas/ThreadExecutor' }
         model: { $ref: '#/components/schemas/ModelRef' }
         thinkingLevel: { type: string }
+        review:
+          allOf:
+            - $ref: '#/components/schemas/ThreadReviewSettings'
+          description: 做完换人查；与线程同一事务写入，首轮做完就查
         role:
           type: string
           maxLength: 128
@@ -22933,6 +22954,11 @@ components:
         muted:
           type: boolean
           description: 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略
+        review:
+          allOf:
+            - $ref: '#/components/schemas/ThreadReview'
+          readOnly: true
+          description: 做完换人查；从没开过时省略
         workState:
           allOf:
             - $ref: '#/components/schemas/ThreadWorkState'
@@ -27405,14 +27431,77 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
-    StartThreadCheckRequest:
+    ThreadReviewSettings:
       type: object
-      description: '`role` 与 `model` 恰好给一个'
+      required: [enabled]
+      description: '`role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400'
       properties:
+        enabled: { type: boolean }
         role: { type: string, maxLength: 128, description: 模型角色 }
         model: { $ref: '#/components/schemas/ModelRef' }
         thinkingLevel: { type: string, maxLength: 32, description: 缺省 medium }
-        focus: { type: string, maxLength: 500, description: 重点查什么 }
+        focus: { type: string, maxLength: 500, description: 重点查什么；省略 = 不改 }
+    ThreadReviewActionRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [check, again, accept, skip, stop]
+          x-enum-varnames: [ReviewCheck, ReviewAgain, ReviewAccept, ReviewSkip, ReviewStop]
+        text: { type: string, maxLength: 8000, description: 只用于 `again` }
+        role: { type: string, maxLength: 128, description: 只用于 `check`：换成谁查 }
+        model: { $ref: '#/components/schemas/ModelRef' }
+        thinkingLevel: { type: string, maxLength: 32 }
+    ThreadReviewState:
+      type: string
+      enum: [idle, working, checking, fixing, asking, passed, accepted, skipped, stopped]
+      description: |
+        `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+        结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+    ThreadReview:
+      type: object
+      required: [enabled, state, backs, items, changedAt]
+      properties:
+        enabled: { type: boolean }
+        state: { $ref: '#/components/schemas/ThreadReviewState' }
+        reason:
+          type: string
+          enum: [rounds, broke, env, agent, quota, timeout, silent, same, unsupported]
+          description: '`asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了'
+        detail: { type: string }
+        role: { type: string }
+        model: { type: string, description: 'provider/id' }
+        thinkingLevel: { type: string }
+        focus: { type: string }
+        backs: { type: integer, description: 这件事退回过几次 }
+        items: { type: integer, description: 最近一遍列出的问题数 }
+        changedAt: { type: integer, format: int64, description: 进入这一步的时刻 }
+    ThreadReviewStep:
+      type: object
+      required: [kind, at, costUsd]
+      description: 一步：做 / 改（`work`）或查（`check`）
+      properties:
+        kind:
+          type: string
+          enum: [work, check]
+          x-enum-varnames: [ReviewStepWork, ReviewStepCheck]
+        at: { type: integer, format: int64 }
+        end: { type: integer, format: int64, description: 还在进行时省略 }
+        costUsd: { type: number, format: double }
+        model: { type: string, description: '`work`：这一段最后用的模型' }
+        how:
+          type: string
+          enum: [done, broke, stopped]
+          x-enum-varnames: [ReviewWorkDone, ReviewWorkBroke, ReviewWorkStopped]
+          description: '`work` 怎么结束的'
+        check: { $ref: '#/components/schemas/ThreadCheck' }
+    ThreadReviewDetail:
+      type: object
+      required: [steps]
+      properties:
+        review: { $ref: '#/components/schemas/ThreadReview' }
+        steps: { type: array, items: { $ref: '#/components/schemas/ThreadReviewStep' } }
     ThreadCheckState:
       type: string
       enum: [preparing, running, passed, changes, failed, canceled]
@@ -27432,6 +27521,7 @@ components:
         detail: { type: string }
         path: { type: string, description: 相对仓库根目录 }
         line: { type: integer }
+        again: { type: integer, description: 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起） }
     ThreadCheckVerdict:
       type: object
       required: [pass, summary, checked, items]
