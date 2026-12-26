@@ -18,12 +18,18 @@ import (
 // leave 同 parent，但随即退出，留下孙进程。
 const helperEnv = "PROCGROUP_TEST_HELPER"
 
+// detach 让 leave 留下的孙进程不再牵着父进程（见 procgroup_windows_test.go）。
+var detach = func(*exec.Cmd) {}
+
 func TestMain(m *testing.M) {
 	switch mode := os.Getenv(helperEnv); mode {
 	case "parent", "leave":
 		exe, _ := os.Executable()
 		c := exec.Command(exe)
 		c.Env = append(os.Environ(), helperEnv+"=sleep")
+		if mode == "leave" {
+			detach(c)
+		}
 		if err := c.Start(); err != nil {
 			os.Exit(1)
 		}
@@ -33,7 +39,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	case "sleep":
-		time.Sleep(time.Minute)
+		time.Sleep(5 * time.Minute)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())

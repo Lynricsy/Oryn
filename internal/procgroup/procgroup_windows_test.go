@@ -3,6 +3,7 @@ package procgroup
 import (
 	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 
@@ -10,6 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
+
+func init() {
+	// 与父进程同一个控制台的孙进程活着时，父进程的 pid 一直不放，等不到别的进程来占
+	detach = func(c *exec.Cmd) {
+		c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+	}
+}
 
 // occupy 反复拉起再结束进程，直到有一个分到 pid。拉起的都挂起着不运行，只占号。
 func occupy(t *testing.T, pid int) *exec.Cmd {
@@ -44,6 +52,7 @@ func TestKillSparesReusedPID(t *testing.T) {
 	old.Close()
 
 	now := occupy(t, former.Process.Pid)
+	require.True(t, Alive(orphan), "孤儿进程自己退出了，下面证明不了什么")
 	assert.ErrorIs(t, old.Kill(), os.ErrProcessDone)
 	assert.ErrorIs(t, KillProcess(former.Process), os.ErrProcessDone)
 	assert.True(t, Alive(now.Process.Pid), "结束了占用旧 pid 的别的进程")
