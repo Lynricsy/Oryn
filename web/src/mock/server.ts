@@ -140,6 +140,7 @@ import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockSubagents } from "./subagents";
+import { MockUsage } from "./usage";
 import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
 
@@ -1007,6 +1008,7 @@ export class MockServer {
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
 	private readonly keptCode = new MockKeptCode();
+	private readonly usage = new MockUsage();
 	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
@@ -6998,6 +7000,12 @@ export class MockServer {
 						messagesTokens: 27_700,
 					},
 				});
+			case "get_usage":
+				return this.respond(socket, threadId, id, type, this.usage.report());
+			case "list_reset_credits":
+				return this.respond(socket, threadId, id, type, this.usage.credits());
+			case "redeem_reset_credit":
+				return this.respond(socket, threadId, id, type, this.usage.redeem());
 			case "get_session_stats":
 				return this.respond(socket, threadId, id, type, {
 					sessionId: "s1",
