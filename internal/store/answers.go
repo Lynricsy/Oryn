@@ -9,7 +9,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// LastAnswers 返回线程活动分支上最后有正文的一轮里说完的全部答复，按时间顺序；没有则为空。
+// LastAnswers 返回线程活动分支上最后一轮说完的全部答复，按时间顺序。agent 回应了却没有正文时为空，不拿上一轮的顶替；还没回应时
+// 是上一轮的。
 func (s *Store) LastAnswers(ctx context.Context, threadID string) ([]transcript.Answer, error) {
 	th, err := s.Reader().GetThread(ctx, threadID)
 	if err != nil {
@@ -19,13 +20,12 @@ func (s *Store) LastAnswers(ctx context.Context, threadID string) ([]transcript.
 	if err != nil {
 		return nil, err
 	}
-	return s.LastAnswersOn(ctx, threadID, transcript.ActiveBranch(links, th.LeafEntryID))
+	return s.LastAnswersOn(ctx, threadID, transcript.ActiveBranch(links, th.LeafEntryID), transcript.LastTurn{ThisTurn: true})
 }
 
-// LastAnswersOn 同 LastAnswers，活动分支的链路 links 由调用方给出。
-func (s *Store) LastAnswersOn(ctx context.Context, threadID string, links []transcript.Entry) ([]transcript.Answer, error) {
+// LastAnswersOn 从活动分支的链路 links 末尾往回读，由 turn 决定读到哪里。
+func (s *Store) LastAnswersOn(ctx context.Context, threadID string, links []transcript.Entry, turn transcript.LastTurn) ([]transcript.Answer, error) {
 	const maxBatch = 64
-	var turn transcript.LastTurn
 	batch := 4
 	seqs := make([]int64, 0, maxBatch)
 	for len(links) > 0 {

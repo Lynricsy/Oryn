@@ -43,9 +43,11 @@ func TestDoneBodyKeepsConclusion(t *testing.T) {
 		steps []string
 		want  []string // 依次出现
 	}{
-		{"补了一句更正", []string{"user", "三个文件都改好了", "advisor", "是两个文件"}, []string{"三个文件都改好了", "顾问提醒后有补充：是两个文件"}},
-		{"结论很长", []string{"user", "都改好了。" + long, "advisor", "是两个文件"}, []string{"都改好了。", "…", "顾问提醒后有补充：是两个文件"}},
-		{"更正很长", []string{"user", "都改好了", "advisor", "是两个文件。" + long}, []string{"都改好了", "顾问提醒后有补充：是两个文件。"}},
+		{"补了一句更正", []string{"user", "三个文件都改好了", "advisor", "是两个文件"}, []string{"三个文件都改好了", "补充：是两个文件"}},
+		{"结论很长", []string{"user", "都改好了。" + long, "advisor", "是两个文件"}, []string{"都改好了。", "…", "补充：是两个文件"}},
+		{"更正很长", []string{"user", "都改好了", "advisor", "是两个文件。" + long}, []string{"都改好了", "补充：是两个文件。"}},
+		{"连着补充两次，第一次很长", []string{"user", "都改好了", "advisor", "是两个文件。" + long, "advisor", "更正：部署失败"}, []string{"都改好了", "是两个文件。", "补充：更正：部署失败"}},
+		{"补充是一段代码", []string{"user", "都改好了", "advisor", "```\n<input disabled>\n```"}, []string{"都改好了", "<input disabled>"}},
 		{"后台任务结束后又说一次", []string{"user", "改好了，等构建", "async-result", "构建通过"}, []string{"构建通过", "之前：改好了，等构建"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

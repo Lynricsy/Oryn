@@ -113,9 +113,11 @@ func (t *AnswerTracker) assistant(e Entry, stop, text string) {
 		return
 	}
 	if t.rested && t.failed && !t.advised {
-		// 出错断开后自动重试：重说的这一遍代替断掉的半截
-		a.Supplement = t.answers[len(t.answers)-1].Supplement
-		t.answers = t.answers[:len(t.answers)-1]
+		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留
+		if prev := t.answers[len(t.answers)-1]; strings.HasPrefix(text, prev.Text) {
+			a.Supplement = prev.Supplement
+			t.answers = t.answers[:len(t.answers)-1]
+		}
 	}
 	t.answers = append(t.answers, a)
 	t.rested, t.advised, t.failed = true, false, stop == "error"
@@ -155,10 +157,13 @@ func contentText(msg json.RawMessage) string {
 	return strings.Join(text, "\n")
 }
 
-// LastTurn 从活动分支末尾往回收集最后有正文的一轮（正文多的工具结果不留）。Back 返回假时已收集完。
+// LastTurn 从活动分支末尾往回收集最后一轮（工具结果不留）。Back 返回假时已收集完。最后一轮没有正文时接着看上一轮；ThisTurn 为真
+// 时只有 agent 还没回应才往上看，它回应了却没有正文（只有图片、视图、工具）就是没有。
 type LastTurn struct {
-	entries []Entry
-	text    bool
+	ThisTurn bool
+
+	entries       []Entry
+	text, replied bool
 }
 
 func (l *LastTurn) Back(e Entry) (more bool) {
@@ -179,18 +184,21 @@ func (l *LastTurn) Back(e Entry) (more bool) {
 	case m.Role == "user" && !m.Synthetic:
 		return l.boundary()
 	default:
-		l.text = l.text || m.Role == "assistant" && strings.TrimSpace(m.Text) != ""
+		if m.Role == "assistant" {
+			l.replied = true
+			l.text = l.text || strings.TrimSpace(m.Text) != ""
+		}
 		l.entries = append(l.entries, e)
 	}
 	return true
 }
 
-// boundary：这一轮没有正文时丢掉，接着看上一轮。
 func (l *LastTurn) boundary() (more bool) {
-	if !l.text {
-		l.entries = l.entries[:0]
+	if l.text || l.ThisTurn && l.replied {
+		return false
 	}
-	return !l.text
+	l.entries = l.entries[:0]
+	return true
 }
 
 // Answers 返回收集到的那一轮说完的答复，按时间顺序。

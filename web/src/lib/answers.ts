@@ -20,18 +20,14 @@ export interface Answer {
 	supplement: boolean;
 }
 
-function hasText(message: JsonRecord): boolean {
-	const { content } = message;
-	if (typeof content === "string") return content.trim() !== "";
-	return (
-		Array.isArray(content) &&
-		content.some(
-			(b) =>
-				b?.type === "text" &&
-				typeof b.text === "string" &&
-				b.text.trim() !== "",
-		)
-	);
+/** 正文：text 块以换行连接。 */
+function textOf({ content }: JsonRecord): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter((b) => b?.type === "text" && typeof b.text === "string")
+		.map((b) => b.text)
+		.join("\n");
 }
 
 /**
@@ -44,14 +40,15 @@ export function turnAnswers(messages: readonly JsonRecord[]): Answer[] {
 	// rested：最近一条助手消息是说完的答复，其后还没有别的动作
 	let rested = false;
 	let advised = false;
-	let failed = false;
+	// failed：它因出错而断开，这是断掉的正文
+	let failed: string | undefined;
 	const restart = () => {
 		answers = [];
 		last = -1;
-		rested = advised = failed = false;
+		rested = advised = false;
 	};
 	const wake = () => {
-		if (rested) rested = advised = failed = false;
+		if (rested) rested = advised = false;
 	};
 	messages.forEach((message, index) => {
 		switch (message.role) {
@@ -73,20 +70,21 @@ export function turnAnswers(messages: readonly JsonRecord[]): Answer[] {
 			default:
 				return;
 		}
-		const text = hasText(message);
-		if (text) last = index;
-		if (!text || !Object.hasOwn(ANSWER_STOPS, String(message.stopReason))) {
+		const text = textOf(message);
+		const blank = text.trim() === "";
+		if (!blank) last = index;
+		if (blank || !Object.hasOwn(ANSWER_STOPS, String(message.stopReason))) {
 			rested = false;
 			return;
 		}
 		let supplement = advised;
-		// 出错断开后自动重试：重说的这一遍代替断掉的半截
-		if (rested && failed && !advised)
+		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留
+		if (rested && !advised && failed !== undefined && text.startsWith(failed))
 			supplement = answers.pop()?.supplement ?? false;
 		answers.push({ index, supplement });
 		rested = true;
 		advised = false;
-		failed = message.stopReason === "error";
+		failed = message.stopReason === "error" ? text : undefined;
 	});
 	if (answers.length > 0 || last < 0) return answers;
 	return [{ index: last, supplement: false }];

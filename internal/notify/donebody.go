@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -32,23 +33,31 @@ func answersSource(answers []transcript.Answer) string {
 // doneText 是完成通知的确定性正文：先写结论，再写顾问提醒后的补充。一轮里有几段结论（后台任务结束后又说了一次）时，先写最近
 // 的，前面的随后。
 func (s *Service) doneText(ctx context.Context, answers []transcript.Answer) string {
-	if len(answers) < 2 {
-		return plainSummary(strings.Join(transcript.AnswerTexts(answers), ""), maxPushBody)
+	if len(answers) == 0 {
+		return ""
 	}
 	lead := len(answers) - 1
 	for lead > 0 && answers[lead].Supplement {
 		lead--
 	}
 	var notes []string
+	add := func(a transcript.Answer, label string) {
+		if t := plainOneLine(a.Text, maxPushBody); t != "" {
+			notes = append(notes, label+t)
+		}
+	}
 	for _, a := range answers[lead+1:] {
-		notes = append(notes, s.st.OwnerText(ctx, "顾问提醒后有补充：", "Added after advisor review: ")+plainOneLine(a.Text, maxPushBody))
+		add(a, s.st.OwnerText(ctx, "补充：", "Update: "))
 	}
 	for _, a := range slices.Backward(answers[:lead]) {
-		notes = append(notes, s.st.OwnerText(ctx, "之前：", "Earlier: ")+plainOneLine(a.Text, maxPushBody))
+		add(a, s.st.OwnerText(ctx, "之前：", "Earlier: "))
 	}
-	// 其余各段合起来至多占一半，结论用剩下的
-	tail := plainSummary(strings.Join(notes, "\n\n"), maxPushBody/2)
-	return plainSummary(answers[lead].Text, maxPushBody-len([]rune(tail))-1) + "\n" + tail
+	if len(notes) == 0 {
+		return plainSummary(answers[lead].Text, maxPushBody)
+	}
+	// 其余各段合起来至多占一半，每段都分得到；结论用剩下的。各段都已是一行纯文本
+	tail := strings.ReplaceAll(transcript.JoinTexts(notes, maxPushBody/2), "\n\n", "\n")
+	return strings.TrimPrefix(plainSummary(answers[lead].Text, maxPushBody-utf8.RuneCountInString(tail)-1)+"\n"+tail, "\n")
 }
 
 // doneBody 给出完成通知的正文：总结已成功且依据的仍是这几段答复时用总结，否则用确定性摘要。

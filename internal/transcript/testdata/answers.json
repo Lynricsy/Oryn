@@ -87,6 +87,17 @@
     "answers": [{ "index": 2, "supplement": false }]
   },
   {
+    "name": "出错断开后从断点接着写：两截都留",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "error", "content": [{ "type": "text", "text": "已修复登录问题，剩余" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "两项测试待跑" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正一处" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 2, "supplement": false }, { "index": 4, "supplement": true }]
+  },
+  {
     "name": "被中止、截断的正文也是答复",
     "messages": [
       { "role": "user", "content": "修一下" },

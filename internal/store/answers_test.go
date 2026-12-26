@@ -56,4 +56,8 @@ func TestLastAnswers(t *testing.T) {
 	add("a/sub.jsonl", "message", say("stop", "子 agent"))
 	add("a.jsonl", "message", say("stop", "更正"))
 	assert.Equal(t, []string{"结论", "更正"}, texts())
+
+	add("a.jsonl", "message", `{"message":{"role":"user","content":"画一张图"}}`)
+	add("a.jsonl", "message", `{"message":{"role":"assistant","stopReason":"stop","content":[{"type":"image"}]}}`)
+	assert.Empty(t, texts(), "回应了却没有正文：不拿上一轮的结论顶替")
 }
