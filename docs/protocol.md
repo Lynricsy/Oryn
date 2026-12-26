@@ -1764,6 +1764,16 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - **提交采样**：线程由 `working / awaiting_input` 转入 `idle` 后按线程去抖 5 秒，经 orbd 的 git 接口（不唤醒 orb、不计用户交互）读相对项目基线分支的提交，整体替换 `thread_commits` 里该线程的行；线程须为 `work`、有 orb、所属项目有仓库；解析不出基线时只清空、绝不取整段 `HEAD` 历史。
 - **保留期**（`orynd.yaml` 的 `stats.retention.{samples, events, usage}`，启动时与每小时清理一次）：`samples` → `orb_samples`；`events` → 已删除 orb 的 `orb_events` 与 `orb_setup_runs`（活 orb 的事件被运行逻辑依赖，永不删）、`budget_alerts`；`usage` → 三张事实表。
 
+### 计费方式
+
+`usage_billing(ukey, ts, billing)`（`0193_usage_billing.sql`）记一次模型请求走的是订阅还是按量付费，`ukey` 与 `usage_records` 相同。没有行 = 判断不了，也包括这张表之前的全部用量（不补猜）。界面与统计接口目前都不读它。
+
+- 依据是控制面转发请求时实际用的凭据（`internal/billing`），不看模型名：转发时按（orb、供应商键）把结论记在内存里，条目入库时按请求时间取回。控制面重启过、前后换过凭据、请求没经过控制面，都不写。
+- `subscription`：经「供应商登录」的 Claude、ChatGPT 或 Antigravity 发出，全部账号都有额度读数，且没有一个套餐窗口用到 95%。用满后有的账号会转按量扣费，发给控制面的响应里看不出来，所以快用满时不再断言。
+- `metered`：用 `models.yml` 里的 API key 直连供应商自己的按量接口（`internal/billing` 的 `meteredKeys`；OpenRouter 的 `:free` 模型除外）。
+- 不写：中转站与自定义地址、有免费档的接口、Stencil、订阅账号签发的长期令牌、以环境变量下发的 key、Runner 上自带凭据的 agent。
+- 只存结论，不存凭据、账号或地址。写入失败只记日志，条目与用量照常入库；用量行随条目重发、回填重建时它不动，保留期与用量相同。
+
 ### 预算告警
 
 - 周期：`budget.timezone` 下的自然日（键 `2006-01-02`）与自然月（键 `2006-01`）；`spent = SumUsageCost(周期起, 周期止)`；级别 `over`（`spent ≥ limit`）、`warn`（`warnPct > 0` 且 `spent ≥ limit × warnPct / 100`）、否则 `none`。没有 `budget` 行时 `getBudget` 返回 `{warnPct: 80, timezone: "UTC", enabled: false}` 与两个 `level = none` 的周期。
