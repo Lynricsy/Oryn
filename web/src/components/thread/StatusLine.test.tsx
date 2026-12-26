@@ -11,14 +11,18 @@ const NOW = 1_800_000_000_000;
 const onLatest = vi.fn();
 const onUnfold = vi.fn();
 
-function Page({ atBottom = true, cardsFolded = false }) {
+function Page({ id = T, watching = true, cardsFolded = false }) {
 	const bodyRef = useRef<HTMLDivElement>(null);
-	const view = useStatusView(T, { atBottom, cardsFolded, desktopShown: false });
+	const view = useStatusView(id, {
+		watching,
+		cardsFolded,
+		desktopShown: false,
+	});
 	return (
 		<div ref={bodyRef}>
 			{view.shown && (
 				<StatusLine
-					threadId={T}
+					threadId={id}
 					view={view}
 					bodyRef={bodyRef}
 					folded={false}
@@ -126,13 +130,13 @@ it("模型半天没动静：写等了多久；从开始就在等时只写一遍�
 });
 
 it("正常做完留 4.5 秒；人翻在上面时等回到底部才计时", () => {
-	const { rerender } = mount({ atBottom: false });
+	const { rerender } = mount({ watching: false });
 	working();
 	finish("stop");
 	expect(line()).toHaveTextContent("已完成，用时 2:14");
 	act(() => vi.advanceTimersByTime(60_000));
 	expect(line()).toHaveTextContent("已完成");
-	rerender(<Page atBottom />);
+	rerender(<Page watching />);
 	act(() => vi.advanceTimersByTime(4600));
 	expect(line()).toBeNull();
 });
@@ -207,6 +211,142 @@ it("重试中：倒数到下一次，「不等了」停掉重试", () => {
 	act(() => vi.advanceTimersByTime(5000));
 	expect(line()).toHaveTextContent("7 秒后");
 	fireEvent.click(screen.getByRole("button", { name: "不等了" }));
-	expect(cmd).toHaveBeenCalledWith(T, { type: "abort_retry" });
+	// 断线后不补发：重连时在重试的可能已是下一轮
+	expect(cmd).toHaveBeenCalledWith(T, { type: "abort_retry" }, undefined, true);
 	cmd.mockRestore();
+});
+
+const edit = (seq: number, path: string, ts: number) => [
+	message(
+		seq,
+		"assistant",
+		{
+			stopReason: "toolUse",
+			content: [
+				{
+					type: "toolCall",
+					id: `c${seq}`,
+					name: "write",
+					arguments: { path, content: "x" },
+				},
+			],
+		},
+		ts,
+	),
+	message(
+		seq + 1,
+		"toolResult",
+		{ toolCallId: `c${seq}`, toolName: "write", isError: false },
+		ts + 1000,
+	),
+];
+/** 先改 a，插一句话，再改 b */
+const steered = [
+	message(1, "user", {}, NOW - 100_000),
+	...edit(2, "/w/a.ts", NOW - 90_000),
+	message(4, "user", {}, NOW - 40_000),
+	...edit(5, "/w/b.ts", NOW - 30_000),
+];
+
+it("中途插话仍是同一轮：用时从头算，插话前后改的文件都算", () => {
+	mount();
+	set({
+		running: true,
+		agentStatus: "ready",
+		// 答过提问，状态重记过
+		thread: { ...thread("working", "改文件"), stateChangedAt: NOW - 20_000 },
+		entries: steered,
+		leafEntryId: "e6",
+	});
+	expect(line()).toHaveTextContent("1:40改文件");
+	set({
+		running: false,
+		thread: thread("idle"),
+		entries: [...steered, message(7, "assistant", { stopReason: "stop" }, NOW)],
+		leafEntryId: "e7",
+	});
+	expect(line()).toHaveTextContent("已完成，用时 1:40，改了 2 个文件");
+});
+
+it("上一轮做完了、这一轮没留下结果：不拿上一轮的来写已完成", () => {
+	mount();
+	const before = [
+		message(1, "user", {}, NOW - 100_000),
+		...edit(2, "/w/a.ts", NOW - 90_000),
+		message(4, "assistant", { stopReason: "stop" }, NOW - 80_000),
+	];
+	const turn = { current: { id: "t2", text: "" }, since: NOW, prior: null };
+	set({
+		running: true,
+		agentStatus: "ready",
+		thread: thread("working"),
+		entries: before,
+		leafEntryId: "e4",
+		turn,
+	});
+	act(() => vi.advanceTimersByTime(3000));
+	set({
+		running: false,
+		thread: thread("idle"),
+		turn: { ...turn, current: null },
+	});
+	expect(line()).toBeNull();
+});
+
+it("换到另一条空闲的对话：不把上一条的结束写到它头上", () => {
+	const { rerender } = mount();
+	working();
+	const other = "T-other";
+	act(() =>
+		getThreadStore(other).setState({
+			thread: { ...thread("idle"), id: other },
+			agentStatus: "ready",
+			entries: [
+				message(1, "user", {}, NOW - 5000),
+				message(2, "assistant", { stopReason: "stop" }, NOW),
+			],
+			leafEntryId: "e2",
+		} as never),
+	);
+	rerender(<Page id={other} />);
+	expect(line()).toBeNull();
+	rerender(<Page />);
+	finish("stop");
+	expect(line()).toHaveTextContent("已完成");
+	rerender(<Page id={other} />);
+	expect(line()).toBeNull();
+});
+
+it("自动续跑的下一轮刚开始、状态还没跟上：仍写运行中", () => {
+	mount();
+	working();
+	set({
+		running: false,
+		thread: thread("idle"),
+		turn: {
+			current: { id: "t2", text: "" },
+			since: NOW,
+			prior: null,
+			continued: true,
+		},
+	});
+	expect(line()).toHaveAttribute("data-status", "working");
+});
+
+it("换配置的申请：卡片收起时由这一行写着，点它放回", () => {
+	const { rerender } = mount();
+	working();
+	set({
+		orb: {
+			id: "orb-1",
+			state: "ready",
+			stateChangedAt: NOW,
+			resize: { id: "r1", state: "pending", toType: "large" },
+		},
+	});
+	expect(line()).toHaveAttribute("data-status", "working");
+	rerender(<Page cardsFolded />);
+	expect(line()).toHaveTextContent("agent 申请把 orb 换成 large");
+	fireEvent.click(screen.getByRole("button", { name: "去回答" }));
+	expect(onUnfold).toHaveBeenCalled();
 });

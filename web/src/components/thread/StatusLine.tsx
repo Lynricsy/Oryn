@@ -14,32 +14,38 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import type { Entry } from "../../api/client";
 import { useOwnerQuestions } from "../../api/owner-question-queries";
+import i18n from "../../i18n";
 import {
 	askFormTitle,
 	parseAskHtml,
 	resolveAskFormDoc,
 } from "../../lib/ask-form";
 import { useSharedClock } from "../../lib/clock";
+import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { deriveDesktopControl } from "../../lib/desktop-ask";
 import { elapsedSince } from "../../lib/server-clock";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { useThread } from "../../state/stores";
+import type { JsonRecord } from "../../state/message-builder";
+import { getThreadStore, useThread } from "../../state/stores";
 import { subagentName } from "../../state/subagent-entries";
 import { subagentVisualState } from "../../state/subagent-tree";
 import { dockPendingUi, type RetryStatus } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
+import { activeBranch } from "../../state/transcript";
 import { uiStore } from "../../state/ui";
-import { formatElapsed } from "../../tool-render/util";
-import { turnRun } from "../changes/turn-undo";
-import { turnsOf } from "../changes/turns";
+import { formatElapsed, isRecord } from "../../tool-render/util";
+import { recordedRun } from "../changes/turn-snapshot";
 import { useDockNotes } from "../composer/DockPill";
 import { AgentAvatar } from "../transcript/AgentAvatar";
 import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
 import { StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { Spinner } from "../ui/primitives";
+import { describeError, Spinner } from "../ui/primitives";
 import { openSubagent } from "./Dialogs";
+import { usePendingResizeCount } from "./OrbResize";
 import {
 	type AgentRow,
 	activeAgents,
@@ -73,20 +79,46 @@ function useSteady(text: string): string {
 	return shown.text;
 }
 
-/** 最近一轮从哪一刻算起（服务端时间）、改了几个文件、是不是正常做完的。 */
-function useLastTurn(threadId: string) {
-	const entries = useThread(threadId, (s) => s.entries);
-	const leaf = useThread(threadId, (s) => s.leafEntryId);
-	return useMemo(() => {
-		const turn = turnsOf(entries, leaf).findLast((x) => x.current);
-		if (!turn) return null;
-		const last = turn.messages.findLast((m) => m.role === "assistant");
-		return {
-			at: turn.at,
-			ok: last?.stopReason === "stop",
-			files: () => turnRun(turn, undefined).files.length,
-		};
-	}, [entries, leaf]);
+/**
+ * 正在跑的这一轮从哪一刻开始（服务端时间）；记录里最后一轮已经结束时没有。
+ * 跑到一半的插话、提问的回答仍属于同一轮：前一条助手消息停在调用工具上，就还没结束。
+ */
+export function runStart(
+	entries: readonly Entry[],
+	leaf: string | undefined,
+): number | undefined {
+	let start: number | undefined;
+	let open = false;
+	for (const e of activeBranch(entries, leaf).flat()) {
+		const m = isRecord(e.payload) ? e.payload.message : undefined;
+		const skill =
+			e.type === "custom_message" && isSkillPromptCustomMessage(e.payload);
+		const role = isRecord(m) ? m.role : undefined;
+		if (!skill && role !== "user" && role !== "assistant") continue;
+		if (!open) start = e.ts;
+		open =
+			role === "assistant" && isRecord(m) ? m.stopReason === "toolUse" : true;
+	}
+	return open ? start : undefined;
+}
+
+/** `since`（本机时间）之后这一轮的结果：正常做完时给改了几个文件，否则为 null。 */
+function runResult(threadId: string, since: number): { files: number } | null {
+	const { entries, leafEntryId } = getThreadStore(threadId).getState();
+	const messages: JsonRecord[] = [];
+	const results = new Map<string, JsonRecord>();
+	const now = Date.now();
+	for (const e of activeBranch(entries, leafEntryId).flat()) {
+		if (e.ts === undefined || now - elapsedSince(e.ts, now) < since) continue;
+		const m = isRecord(e.payload) ? e.payload.message : undefined;
+		if (!isRecord(m)) continue;
+		if (m.role === "assistant") messages.push(m);
+		else if (m.role === "toolResult" && typeof m.toolCallId === "string")
+			results.set(m.toolCallId, m);
+	}
+	return messages.at(-1)?.stopReason === "stop"
+		? { files: recordedRun(messages, results, undefined).files.length }
+		: null;
 }
 
 function useVisible(): boolean {
@@ -99,33 +131,45 @@ function useVisible(): boolean {
 	return on;
 }
 
-/** 刚做完的那一轮用了多久；停够时间、又开始跑了就没有了。 */
+interface Done {
+	threadId: string;
+	took: number;
+	files: number;
+}
+
+/** 刚做完的那一轮用了多久、改了几个文件；停够时间、又开始跑了就没有了。 */
 function useJustDone(
+	threadId: string,
 	status: RunStatus | null,
 	since: number | undefined,
-	atBottom: boolean,
-): { took: number } | null {
-	const [done, setDone] = useState<{ took: number } | null>(null);
-	const was = useRef<{ status: RunStatus | null; since: number | undefined }>({
-		status: null,
-		since: undefined,
-	});
+	watching: boolean,
+): Done | null {
+	const [done, setDone] = useState<Done | null>(null);
+	const was = useRef<{
+		threadId: string;
+		status: RunStatus | null;
+		since: number | undefined;
+	}>(null);
 	useEffect(() => {
-		const prev = was.current;
-		if (status) setDone(null);
-		else if (prev.status === "working" || prev.status === "background")
-			setDone(
-				prev.since === undefined ? null : { took: Date.now() - prev.since },
-			);
-		was.current = { status, since: since ?? prev.since };
-	}, [status, since]);
+		// 换了线程：上一条对话的状态与它无关
+		const prev = was.current?.threadId === threadId ? was.current : null;
+		if (status || !prev) setDone(null);
+		else if (
+			(prev.status === "working" || prev.status === "background") &&
+			prev.since !== undefined
+		) {
+			const result = runResult(threadId, prev.since);
+			setDone(result && { threadId, took: Date.now() - prev.since, ...result });
+		}
+		was.current = { threadId, status, since: since ?? prev?.since };
+	}, [threadId, status, since]);
 	const visible = useVisible();
 	useEffect(() => {
-		if (!done || !atBottom || !visible) return;
+		if (!done || !watching || !visible) return;
 		const id = setTimeout(() => setDone(null), DONE_MS);
 		return () => clearTimeout(id);
-	}, [done, atBottom, visible]);
-	return done;
+	}, [done, watching, visible]);
+	return done?.threadId === threadId ? done : null;
 }
 
 export interface StatusView {
@@ -145,28 +189,37 @@ export interface StatusView {
 export function useStatusView(
 	threadId: string,
 	{
-		atBottom,
+		watching,
 		cardsFolded,
 		desktopShown,
 	}: {
-		atBottom: boolean;
+		/** 人看着对话的最新处：做完的那句只在这时倒计时 */
+		watching: boolean;
 		/** 等着回答的卡片正收着：由这一行写在等什么 */
 		cardsFolded: boolean;
 		desktopShown: boolean;
 	},
 ): StatusView {
-	const status = useRunStatus(threadId);
-	const turn = useLastTurn(threadId);
+	const running = useRunStatus(threadId);
+	// 换配置的申请不拦着 agent 干活；只有卡片收起时才由这一行写着
+	const resizing = usePendingResizeCount(threadId) > 0;
+	const status = resizing && cardsFolded ? "waiting" : running;
 	const workingAt = useThread(threadId, (s) =>
 		s.thread?.state === "working" ? s.thread.stateChangedAt : undefined,
 	);
 	const began = useThread(threadId, (s) => s.turn.since);
-	// 看着它开始的，从那一刻算；打开页面时已经在跑的看记录：中途插话会另起一轮、答完提问状态会重记，取早的那个
+	// 看着它开始的，从那一刻算；打开页面时已经在跑的看记录。答完提问状态会重记，取早的那个
 	const watched = useThread(
 		threadId,
 		(s) => !!s.turn.current && s.turn.prior !== undefined,
 	);
-	const starts = [turn?.at || undefined, workingAt]
+	const entries = useThread(threadId, (s) => s.entries);
+	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const recorded = useMemo(
+		() => (watched || running === null ? undefined : runStart(entries, leaf)),
+		[watched, running, entries, leaf],
+	);
+	const starts = [recorded, workingAt]
 		.filter((x) => x !== undefined)
 		.map((at) => Date.now() - elapsedSince(at, Date.now()));
 	const since = watched
@@ -174,7 +227,7 @@ export function useStatusView(
 		: starts.length > 0
 			? Math.min(...starts)
 			: undefined;
-	const took = useJustDone(status, since, atBottom);
+	const finished = useJustDone(threadId, running, since, watching);
 	const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
 	const all = useThread(threadId, (s) => activeAgents(s.subagents));
 	const agents = useMemo(
@@ -193,10 +246,7 @@ export function useStatusView(
 		!desktopShown &&
 		orb?.desktop?.displayReady === true &&
 		deriveDesktopControl(orb.desktop.control).agentUsing === true;
-	const done =
-		took && turn?.ok && agents.length === 0
-			? { took: took.took, files: turn.files() }
-			: null;
+	const done = agents.length === 0 ? finished : null;
 	return {
 		status,
 		shown:
@@ -223,6 +273,13 @@ function Clock({ since }: { since: number }): ReactNode {
 			{formatElapsed(Math.max(0, now - since))}
 		</span>
 	);
+}
+
+/** 只对眼前这次重试有效：没送到就算了，不能等重连后再补发，那时在重试的可能已是下一轮。 */
+function giveUpRetry(threadId: string): void {
+	realtime
+		.cmd(threadId, { type: "abort_retry" }, undefined, true)
+		.catch((e: unknown) => showToast({ text: describeError(e, i18n.t) }));
 }
 
 function Retrying({ retry }: { retry: RetryStatus }): ReactNode {
@@ -290,6 +347,7 @@ function Waiting({ threadId }: { threadId: string }): ReactNode {
 	const asked = useOwnerQuestions().find((q) => q.threadId === threadId);
 	const question = useMemo(() => req && questionOf(req, t), [req, t]);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
+	const resize = useOrbOf(threadId)?.resize;
 	const since = useThread(threadId, (s) =>
 		s.thread?.state === "awaiting_input" ? s.thread.stateChangedAt : undefined,
 	);
@@ -303,7 +361,10 @@ function Waiting({ threadId }: { threadId: string }): ReactNode {
 					? t("dockPill.plan")
 					: req
 						? question
-						: (asked?.question ?? t("statusLine.waiting"))}
+						: (asked?.question ??
+							(resize?.state === "pending"
+								? t("orbResize.title", { type: resize.toType })
+								: t("statusLine.waiting")))}
 			</span>
 		</>
 	);
@@ -444,11 +505,7 @@ export function StatusLine({
 					<button
 						type="button"
 						className={TOOL}
-						onClick={() =>
-							void realtime
-								.cmd(threadId, { type: "abort_retry" })
-								.catch(() => {})
-						}
+						onClick={() => giveUpRetry(threadId)}
 					>
 						{t("statusLine.giveUp")}
 					</button>

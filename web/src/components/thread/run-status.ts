@@ -4,7 +4,7 @@ import type { Orb } from "../../api/client";
 import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { orbStatus } from "../../lib/orb-status";
 import { isThreadBusy } from "../../state/actions";
-import { useContinuesSoon, useStopping } from "../../state/stop-run";
+import { useAutoContinuing, useStopping } from "../../state/stop-run";
 import { useThread } from "../../state/stores";
 import {
 	type SubagentRow,
@@ -66,7 +66,7 @@ export function useRunStatus(threadId: string): RunStatus | null {
 	const retrying = useThread(threadId, (s) => s.retry !== null);
 	const busy = useThread(threadId, (s) => s.running);
 	const settling = useThread(threadId, isThreadBusy);
-	const soon = useContinuesSoon(threadId);
+	const soon = useAutoContinuing(threadId);
 	const gone = useThread(
 		threadId,
 		(s) => s.agentStatus === "exited" || s.thread?.state === "provisioning",

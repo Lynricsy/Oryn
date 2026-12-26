@@ -879,6 +879,18 @@ function QueueList({
 	const lostEdits = lost.map((e) => (
 		<LostEdit key={`${e.queueId}:${e.base}`} threadId={threadId} edit={e} />
 	));
+	// 要一直看得见的：没发出去的、正在改的、改到一半原消息没了的
+	const pinned =
+		editOf.size + lost.length + all.filter((x) => x.held !== undefined).length;
+	const keep = pinned > 0;
+	const spread = open ?? keep;
+	// 又多了一条要看着的，或排队清空过：不再按上次的开合
+	const empty = total === 0;
+	const [was, setWas] = useState({ pinned, empty });
+	if (was.pinned !== pinned || was.empty !== empty) {
+		setWas({ pinned, empty });
+		if (pinned > was.pinned || empty) setOpen(undefined);
+	}
 	if (total === 0)
 		return lost.length > 0 ? (
 			<div data-testid="queue-bar" data-keep="" className="px-3.5 pt-2.5">
@@ -886,9 +898,6 @@ function QueueList({
 			</div>
 		) : null;
 	const first = steering[0] ?? followUp[0];
-	const keep =
-		editOf.size > 0 || lost.length > 0 || all.some((x) => x.held !== undefined);
-	const spread = open ?? keep;
 	const hasAuthoritative =
 		(queue?.steering.length ?? 0) + (queue?.followUp.length ?? 0) > 0 ||
 		(items?.steering.length ?? 0) + (items?.followUp.length ?? 0) > 0;

@@ -731,6 +731,44 @@ describe("ThreadPage 窄屏同级标签", () => {
 			fireEvent.click(screen.getByRole("button", { name: "去回答" }));
 			expect(tray()).not.toHaveAttribute("data-cards");
 		});
+		it("电脑上的主线没有状态行：往上翻时卡片留着，不收到找不回来", () => {
+			window.innerWidth = 1280;
+			render(
+				<MemoryRouter initialEntries={[`/assistant/${ID}`]}>
+					<ThreadScreen
+						threadId={ID}
+						variant="coordinator"
+						header={() => null}
+						mainline
+					/>
+				</MemoryRouter>,
+				{ wrapper: queryWrapper() },
+			);
+			act(() =>
+				getThreadStore(ID)
+					.getState()
+					.apply([
+						{
+							type: "frame",
+							frame: {
+								type: "extension_ui_request",
+								id: "ask-1",
+								method: "ask",
+								questions: [
+									{
+										id: "q1",
+										question: "用哪个？",
+										options: [{ label: "甲" }],
+									},
+								],
+							},
+						},
+					]),
+			);
+			expect(document.querySelector("[data-dock-decision]")).not.toBeNull();
+			act(() => reportRead?.("back"));
+			expect(tray()).not.toHaveAttribute("data-cards");
+		});
 	});
 });
 

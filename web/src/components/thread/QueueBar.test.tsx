@@ -40,6 +40,29 @@ describe("QueueBar：引导与排队消息展示", () => {
 		resetThreadStores();
 	});
 
+	it("收起过排队条，之后断网发的一条照样露出来，能取回", () => {
+		addOptimisticQueue(TID, "followUp", "第一条说的事");
+		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		const toggle = () => screen.getByRole("button", { name: /排队中/ });
+		fireEvent.click(toggle());
+		fireEvent.click(toggle());
+		expect(toggle()).toHaveAttribute("aria-expanded", "false");
+		act(() => {
+			addOptimisticQueue(
+				TID,
+				"followUp",
+				"断网时发的",
+				undefined,
+				undefined,
+				"offline",
+			);
+		});
+		expect(toggle()).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("断网时发的")).toBeVisible();
+		fireEvent.click(toggle());
+		expect(toggle()).toHaveAttribute("aria-expanded", "false");
+	});
+
 	it("平时一行：标题、条数与第一条的开头；点开才列出每一条", () => {
 		addOptimisticQueue(TID, "followUp", "第一条说的事");
 		addOptimisticQueue(TID, "followUp", "第二条说的事");

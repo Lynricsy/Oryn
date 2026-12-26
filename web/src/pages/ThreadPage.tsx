@@ -854,12 +854,13 @@ export function ThreadScreen({
 	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
-		deciding,
+		// 主线没有状态行：收起后没有地方放回来
+		deciding: deciding && !mainline,
 		hold: rewind.active,
 	});
 	const status = useStatusView(threadId, {
-		atBottom,
-		cardsFolded: folded,
+		watching: atBottom && !away && !rewind.active,
+		cardsFolded: folded && deciding,
 		desktopShown: desktopShown || away,
 	});
 	const statusShown = !mainline && !rewind.active && status.shown;
@@ -1241,7 +1242,7 @@ export function ThreadScreen({
 											<OwnerQuestions threadId={threadId} />
 										</div>
 									)}
-									{!coordinator && resizing > 0 && (
+									{!coordinator && (
 										<div data-dock-decision="" className="empty:hidden">
 											<OrbResizeCard
 												threadId={threadId}
