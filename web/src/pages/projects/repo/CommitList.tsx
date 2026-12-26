@@ -286,7 +286,15 @@ export function CommitList({
 	);
 	// 只有第一页都没取到才整块换成错误；加载更早的页失败时列表保留，错误显示在按钮下面
 	if (!q.data)
-		return q.isError ? <LoadError query={q} /> : <Skeleton count={8} />;
+		return (
+			<div className="p-2">
+				{q.isError ? (
+					<LoadError query={q} />
+				) : (
+					<Skeleton variant="rows" count={8} />
+				)}
+			</div>
+		);
 	const groups: { day: string; from: number; items: RepoCommit[] }[] = [];
 	commits.forEach((c, i) => {
 		const day = dayKey(c.committedAt);

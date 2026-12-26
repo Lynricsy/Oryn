@@ -26,6 +26,7 @@ import { FileTypeIcon } from "../../../components/ui/FileTypeIcon";
 import { IdentityAvatar } from "../../../components/ui/IdentityAvatar";
 import { Icon } from "../../../components/ui/icons";
 import { Button, IconButton } from "../../../components/ui/primitives";
+import { Skeleton } from "../../../components/ui/QueryState";
 import { Segmented } from "../../../components/ui/Segmented";
 import { baseName } from "../../../lib/file-source";
 import { formatCount } from "../../../lib/format";
@@ -225,6 +226,8 @@ function CommitsBody({
 	if (detail && !split) return detail;
 
 	const views = merges && path === "";
+	// 只有一两天有提交的仓库画不成图
+	const chart = !!activity && activity.days.length > 2;
 	const total = (n: number | undefined) =>
 		isBase &&
 		n !== undefined && (
@@ -236,7 +239,7 @@ function CommitsBody({
 		<div
 			className={`flex shrink-0 flex-col gap-2.5 border-border border-b pb-2.5 ${split ? "p-3" : ""}`}
 		>
-			{activity && (
+			{chart && (
 				<CommitDays
 					days={activity.days}
 					at={topDay}
@@ -333,8 +336,7 @@ function CommitsBody({
 			)}
 		</div>
 	);
-	const showHead =
-		(activity?.days.length ?? 0) > 0 || views || path !== "" || !!from;
+	const showHead = chart || views || people.length > 1 || path !== "" || !!from;
 	const rows = (
 		<div ref={list}>
 			<CommitList
@@ -384,7 +386,8 @@ function CommitsBody({
 						</div>
 					</section>
 					<div className="max-h-full min-h-0 overflow-y-auto rounded-lg">
-						{detail}
+						{detail ||
+							(commits.isPending && <Skeleton variant="block" height={120} />)}
 					</div>
 				</div>
 			) : (

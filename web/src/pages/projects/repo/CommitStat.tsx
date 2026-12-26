@@ -9,9 +9,10 @@ export function Delta({
 	additions: number;
 	deletions: number;
 }): ReactNode {
+	if (additions + deletions === 0) return null;
 	return (
 		<span className="inline-flex shrink-0 gap-1.5 font-medium font-mono text-2xs tabular-nums">
-			{(additions > 0 || deletions === 0) && (
+			{additions > 0 && (
 				<span className="text-ok">+{formatShort(additions)}</span>
 			)}
 			{deletions > 0 && (
