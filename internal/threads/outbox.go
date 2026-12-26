@@ -482,7 +482,7 @@ func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 
 // settleSendsLocked 在会话静止时结清 agent 收下的消息：它的队列里没有东西了。调用方持有 t.mu，且没有还没应答的消息。
 func (s *Service) settleSendsLocked(t *thread) {
-	defer s.checkAsidesLocked(t)
+	defer s.checkAsidesLocked(t, false)
 	for _, r := range slices.Clone(t.sends) {
 		if r.state != sendAccepted || r.proc != t.rxProc || r.asideLost {
 			continue
