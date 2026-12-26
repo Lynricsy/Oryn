@@ -4,9 +4,11 @@
  * 选中的选项高亮、未选的淡出，附选项备注。等待作答时头部与输出段都给醒目的等待状态。
  * 结果形状见 oryn-core `tui/src/tools/ask.ts`（`AskToolDetails`：answers / notes / timedOut）。
  */
+
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
+import { elapsedSince } from "../../lib/server-clock";
 import {
 	ErrorBlock,
 	InvalidArg,
@@ -529,7 +531,7 @@ function Waiting({ startedAt }: { startedAt?: number }): ReactNode {
 			<span>{t("toolRender.ask.waitingLong")}</span>
 			{startedAt !== undefined && (
 				<span className="tv-ask-pending-time">
-					{formatElapsed(now - startedAt)}
+					{formatElapsed(elapsedSince(startedAt, now))}
 				</span>
 			)}
 		</div>
