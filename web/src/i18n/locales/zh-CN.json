@@ -1067,6 +1067,14 @@
 		}
 	},
 	"transcript": {
+		"rail": {
+			"label": "对话位置，按提问分段",
+			"value": "第 {{i}} 问，共 {{n}} 问：{{text}}",
+			"no": "第 {{i}} 问",
+			"before": "更早的内容",
+			"noText": "（没有文字）",
+			"back": "回到刚才"
+		},
 		"contextCleared": "上下文已清空",
 		"unknownEntry": "未知条目：{{type}}",
 		"aborted": "已中断",
