@@ -75,7 +75,7 @@ func asCtlErr(err error) error {
 	return ctlErr(errCode(err), errMessage(err))
 }
 
-// caller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb；否则 forbidden。
+// caller 校验调用方线程：存在、是属于发起 link 的 orb 的工作线程、没有归档（正在跑的一轮除外）；否则 forbidden。
 func (s *Service) caller(ctx context.Context, orbID, threadID string) (db.Thread, error) {
 	t, err := s.st.Q.GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -84,8 +84,8 @@ func (s *Service) caller(ctx context.Context, orbID, threadID string) (db.Thread
 	if err != nil {
 		return db.Thread{}, err
 	}
-	if t.Kind != threads.KindWork || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return db.Thread{}, ctlErr(CodeForbidden, "calling thread does not belong to this orb")
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return db.Thread{}, ctlErr(CodeForbidden, why)
 	}
 	return t, nil
 }
