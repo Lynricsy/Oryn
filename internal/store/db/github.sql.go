@@ -2324,55 +2324,6 @@ func (q *Queries) ListLivePullThreads(ctx context.Context, arg ListLivePullThrea
 	return items, nil
 }
 
-const listOpenGithubPullsByHead = `-- name: ListOpenGithubPullsByHead :many
-SELECT repo_id, number, repo_full_name, title, state, draft, same_repo, head_ref, head_sha, base_ref, author_login, html_url, checks, checks_sha, merged_at, updated_at FROM github_pulls WHERE repo_id = ?1 AND head_sha = ?2 AND state = 'open' ORDER BY number
-`
-
-type ListOpenGithubPullsByHeadParams struct {
-	RepoID  int64  `json:"repoId"`
-	HeadSha string `json:"headSha"`
-}
-
-func (q *Queries) ListOpenGithubPullsByHead(ctx context.Context, arg ListOpenGithubPullsByHeadParams) ([]GithubPull, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenGithubPullsByHead, arg.RepoID, arg.HeadSha)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []GithubPull{}
-	for rows.Next() {
-		var i GithubPull
-		if err := rows.Scan(
-			&i.RepoID,
-			&i.Number,
-			&i.RepoFullName,
-			&i.Title,
-			&i.State,
-			&i.Draft,
-			&i.SameRepo,
-			&i.HeadRef,
-			&i.HeadSha,
-			&i.BaseRef,
-			&i.AuthorLogin,
-			&i.HtmlUrl,
-			&i.Checks,
-			&i.ChecksSha,
-			&i.MergedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPendingGithubDeliveryRefs = `-- name: ListPendingGithubDeliveryRefs :many
 SELECT guid, event, received_at FROM github_deliveries
 WHERE outcome = 'pending'
@@ -2573,6 +2524,102 @@ func (q *Queries) ListProjectsByGithubRepoAny(ctx context.Context, repoID *int64
 			&i.UntrustedCredentials,
 			&i.AgentAutoResume,
 			&i.KeepUnpushed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecheckPulls = `-- name: ListRecheckPulls :many
+SELECT gp.repo_id, gp.number FROM github_pulls gp
+WHERE (gp.state = 'open' AND EXISTS (
+        SELECT 1 FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
+        WHERE tp.repo_id = gp.repo_id AND tp.number = gp.number AND tp.unlinked = 0 AND t.archived_at IS NULL))
+   OR ((gp.state <> 'merged' OR gp.checks = 'pending') AND gp.updated_at >= ?1 AND EXISTS (
+        SELECT 1 FROM thread_pulls tp WHERE tp.repo_id = gp.repo_id AND tp.number = gp.number AND tp.unlinked = 0))
+ORDER BY gp.updated_at DESC LIMIT ?2
+`
+
+type ListRecheckPullsParams struct {
+	Since int64 `json:"since"`
+	Lim   int64 `json:"lim"`
+}
+
+type ListRecheckPullsRow struct {
+	RepoID int64 `json:"repoId"`
+	Number int64 `json:"number"`
+}
+
+// Linked pulls whose stored state may still change on GitHub: open ones on a live thread; recently changed ones that are
+// not merged, or whose checks were still running.
+func (q *Queries) ListRecheckPulls(ctx context.Context, arg ListRecheckPullsParams) ([]ListRecheckPullsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecheckPulls, arg.Since, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecheckPullsRow{}
+	for rows.Next() {
+		var i ListRecheckPullsRow
+		if err := rows.Scan(&i.RepoID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRollupPullsByHead = `-- name: ListRollupPullsByHead :many
+SELECT repo_id, number, repo_full_name, title, state, draft, same_repo, head_ref, head_sha, base_ref, author_login, html_url, checks, checks_sha, merged_at, updated_at FROM github_pulls
+WHERE repo_id = ?1 AND head_sha = ?2 AND (state = 'open' OR checks = 'pending') ORDER BY number
+`
+
+type ListRollupPullsByHeadParams struct {
+	RepoID  int64  `json:"repoId"`
+	HeadSha string `json:"headSha"`
+}
+
+// Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished.
+func (q *Queries) ListRollupPullsByHead(ctx context.Context, arg ListRollupPullsByHeadParams) ([]GithubPull, error) {
+	rows, err := q.db.QueryContext(ctx, listRollupPullsByHead, arg.RepoID, arg.HeadSha)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GithubPull{}
+	for rows.Next() {
+		var i GithubPull
+		if err := rows.Scan(
+			&i.RepoID,
+			&i.Number,
+			&i.RepoFullName,
+			&i.Title,
+			&i.State,
+			&i.Draft,
+			&i.SameRepo,
+			&i.HeadRef,
+			&i.HeadSha,
+			&i.BaseRef,
+			&i.AuthorLogin,
+			&i.HtmlUrl,
+			&i.Checks,
+			&i.ChecksSha,
+			&i.MergedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -3999,6 +4046,7 @@ ON CONFLICT (repo_id, number) DO UPDATE SET
     merged_at = excluded.merged_at, updated_at = excluded.updated_at,
     checks = CASE WHEN github_pulls.head_sha = excluded.head_sha THEN github_pulls.checks ELSE NULL END,
     checks_sha = CASE WHEN github_pulls.head_sha = excluded.head_sha THEN github_pulls.checks_sha ELSE NULL END
+WHERE github_pulls.state <> 'merged' OR excluded.state = 'merged'
 `
 
 type UpsertGithubPullParams struct {
@@ -4019,7 +4067,8 @@ type UpsertGithubPullParams struct {
 }
 
 // ---------- PR ----------
-// A new head_sha means new commits: drop the stale CI rollup until the next one.
+// A new head_sha means new commits: drop the stale CI rollup until the next one. Merging is final: a late event sent
+// before the merge must not turn the row back.
 func (q *Queries) UpsertGithubPull(ctx context.Context, arg UpsertGithubPullParams) error {
 	_, err := q.db.ExecContext(ctx, upsertGithubPull,
 		arg.RepoID,

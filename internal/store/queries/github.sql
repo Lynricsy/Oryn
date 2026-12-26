@@ -425,7 +425,8 @@ DELETE FROM github_sender_runs WHERE at < @before;
 
 -- ---------- PR ----------
 
--- A new head_sha means new commits: drop the stale CI rollup until the next one.
+-- A new head_sha means new commits: drop the stale CI rollup until the next one. Merging is final: a late event sent
+-- before the merge must not turn the row back.
 -- name: UpsertGithubPull :exec
 INSERT INTO github_pulls (repo_id, number, repo_full_name, title, state, draft, same_repo, head_ref, head_sha,
                           base_ref, author_login, html_url, merged_at, updated_at)
@@ -437,7 +438,8 @@ ON CONFLICT (repo_id, number) DO UPDATE SET
     base_ref = excluded.base_ref, author_login = excluded.author_login, html_url = excluded.html_url,
     merged_at = excluded.merged_at, updated_at = excluded.updated_at,
     checks = CASE WHEN github_pulls.head_sha = excluded.head_sha THEN github_pulls.checks ELSE NULL END,
-    checks_sha = CASE WHEN github_pulls.head_sha = excluded.head_sha THEN github_pulls.checks_sha ELSE NULL END;
+    checks_sha = CASE WHEN github_pulls.head_sha = excluded.head_sha THEN github_pulls.checks_sha ELSE NULL END
+WHERE github_pulls.state <> 'merged' OR excluded.state = 'merged';
 
 -- name: GetGithubPull :one
 SELECT * FROM github_pulls WHERE repo_id = @repo_id AND number = @number;
@@ -451,8 +453,21 @@ ORDER BY updated_at DESC LIMIT 1;
 UPDATE github_pulls SET checks = sqlc.narg(checks), checks_sha = sqlc.narg(checks_sha)
 WHERE repo_id = @repo_id AND number = @number;
 
--- name: ListOpenGithubPullsByHead :many
-SELECT * FROM github_pulls WHERE repo_id = @repo_id AND head_sha = @head_sha AND state = 'open' ORDER BY number;
+-- Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished.
+-- name: ListRollupPullsByHead :many
+SELECT * FROM github_pulls
+WHERE repo_id = @repo_id AND head_sha = @head_sha AND (state = 'open' OR checks = 'pending') ORDER BY number;
+
+-- Linked pulls whose stored state may still change on GitHub: open ones on a live thread; recently changed ones that are
+-- not merged, or whose checks were still running.
+-- name: ListRecheckPulls :many
+SELECT gp.repo_id, gp.number FROM github_pulls gp
+WHERE (gp.state = 'open' AND EXISTS (
+        SELECT 1 FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
+        WHERE tp.repo_id = gp.repo_id AND tp.number = gp.number AND tp.unlinked = 0 AND t.archived_at IS NULL))
+   OR ((gp.state <> 'merged' OR gp.checks = 'pending') AND gp.updated_at >= @since AND EXISTS (
+        SELECT 1 FROM thread_pulls tp WHERE tp.repo_id = gp.repo_id AND tp.number = gp.number AND tp.unlinked = 0))
+ORDER BY gp.updated_at DESC LIMIT @lim;
 
 -- name: SetGithubPullsRepoName :exec
 UPDATE github_pulls SET repo_full_name = @repo_full_name WHERE repo_id = @repo_id;
