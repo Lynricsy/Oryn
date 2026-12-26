@@ -279,11 +279,12 @@ func (a *attacher) drainQueued(ctx context.Context, conn *wsConn) (bool, error) 
 // ---- 服务端消息 ----
 
 type snapshotMsg struct {
-	Thread        apigen.Thread `json:"thread"`
-	LastSeq       int64         `json:"lastSeq"`
-	LeafEntryID   *string       `json:"leafEntryId"`
-	TranscriptRev int64         `json:"transcriptRev"`
-	FullReplay    bool          `json:"fullReplay"`
+	Thread        apigen.Thread        `json:"thread"`
+	LastSeq       int64                `json:"lastSeq"`
+	LeafEntryID   *string              `json:"leafEntryId"`
+	TranscriptRev int64                `json:"transcriptRev"`
+	FullReplay    bool                 `json:"fullReplay"`
+	Asides        []apigen.ThreadAside `json:"asides"`
 	Agent         struct {
 		PendingUI    []json.RawMessage       `json:"pendingUi"`
 		PlanProposal json.RawMessage         `json:"planProposal"`
@@ -354,6 +355,17 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 				fmt.Fprintln(a.o.errw, "无法确认断线前的回答有没有送到，提问已经不在了，请看对话")
 			}
 			a.answered = ""
+		}
+		first := a.asides == nil
+		if first {
+			a.asides = map[string]apigen.ThreadAsideHandling{}
+		}
+		for _, v := range s.Asides {
+			if first && v.Status != apigen.ThreadAsideStatusRunning {
+				a.asides[v.ID] = v.Handling // 挂上之前的不打印
+			} else if !a.o.json { // 断线期间答完的
+				a.showAside(v)
+			}
 		}
 		a.setPlan(s.Agent.PlanProposal)
 		a.turn.set(s.Agent.Turn, time.Now())
@@ -612,15 +624,15 @@ func argSummary(args json.RawMessage) string {
 
 func (a *attacher) frame(raw json.RawMessage) {
 	var f struct {
-		Type      string          `json:"type"`
-		ID        string          `json:"id"`
-		Method    string          `json:"method"`
-		Target    string          `json:"targetId"`
-		Steering  []string        `json:"steering"`
-		FollowUp  []string        `json:"followUp"`
-		MessageID string          `json:"messageId"`
-		EntryID   string          `json:"entryId"`
-		Aside     json.RawMessage `json:"aside"`
+		Type      string             `json:"type"`
+		ID        string             `json:"id"`
+		Method    string             `json:"method"`
+		Target    string             `json:"targetId"`
+		Steering  []string           `json:"steering"`
+		FollowUp  []string           `json:"followUp"`
+		MessageID string             `json:"messageId"`
+		EntryID   string             `json:"entryId"`
+		Aside     apigen.ThreadAside `json:"aside"`
 		Message   *struct {
 			Role string `json:"role"`
 		} `json:"message"`
@@ -963,15 +975,11 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 var attachSends = []string{"aside", "steer", "queue"}
 
 // showAside 打印一条旁问的结果：答完或没答完时一次，之后去向变了再写一行。
-func (a *attacher) showAside(raw json.RawMessage) {
-	var v apigen.ThreadAside
-	if json.Unmarshal(raw, &v) != nil || v.Status == apigen.ThreadAsideStatusRunning || a.asides[v.ID] == v.Handling {
+func (a *attacher) showAside(v apigen.ThreadAside) {
+	if v.ID == "" || v.Status == apigen.ThreadAsideStatusRunning || a.asides[v.ID] == v.Handling {
 		return
 	}
 	first := a.asides[v.ID] == ""
-	if a.asides == nil {
-		a.asides = map[string]apigen.ThreadAsideHandling{}
-	}
 	a.asides[v.ID] = v.Handling
 	a.endLine()
 	if first && v.Answer != "" {
@@ -1011,7 +1019,7 @@ func (a *attacher) cmd(ctx context.Context, conn *wsConn, frame map[string]any) 
 	a.cmdSeq++
 	id := "attach-" + strconv.Itoa(a.cmdSeq)
 	switch frame["type"] {
-	case "prompt", "follow_up", "bash", "eval", "btw":
+	case "prompt", "steer", "follow_up", "bash", "eval", "btw":
 		a.unconfirmed[id] = true
 	}
 	return conn.send(ctx, map[string]any{"type": "cmd", "threadId": a.o.threadID, "id": id, "frame": frame})
