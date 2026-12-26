@@ -263,6 +263,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 					<>
 						<Icon
 							name={state === "need" ? "chats" : "alert"}
+							weight="fill"
 							size={16}
 							aria-hidden
 							className={`-mr-1 shrink-0 ${state === "need" ? "text-accent" : "text-err"}`}
@@ -321,7 +322,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 			</div>
 			<RunBars
 				runs={runs.data?.runs ?? (s.lastRun ? [s.lastRun] : [])}
-				off={!s.enabled}
+				off={state === "off"}
 				now={now}
 				onOpen={open}
 			/>
