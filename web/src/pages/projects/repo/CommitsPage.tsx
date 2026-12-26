@@ -1,12 +1,13 @@
 /**
- * 提交子页（M24 阶段 ②，`/projects/<id>/commits[/<sha>]`）：`?ref=` 选分支或标签（缺省 = 基线），列表滚到底自动加载
+ * 提交子页（M24 阶段 ②，`/projects/<id>/commits[/<sha>]`）：`?ref=` 选分支或标签（缺省 = 基线），`?path=` 只看某个文件或目录
+ * 的提交，列表滚到底自动加载
  * 更早的一页（底部的「加载更早的提交」按钮被看见即触发，也可手点；失败时停下等手点重试）。宽屏（expanded）左列表右详情，
  * 两栏各自内部滚动、页面不整页滚，没选提交时右侧是提示；其它宽度没有 `<sha>` 时只有列表（整页滚动），有时只有详情
  * （带返回钮）。链接都带着 `?ref=`，切分区回来与刷新都保持。
  */
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import type { Project } from "../../../api/client";
 import { useRepoCommits } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
@@ -15,12 +16,14 @@ import {
 	Button,
 	EmptyState,
 	ErrorText,
+	IconButton,
 } from "../../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { useBreakpoint } from "../../../lib/viewport";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
 import { CommitDetail } from "./CommitDetail";
 import { CommitRow } from "./CommitRow";
+import { repoFileHref } from "./paths";
 import { RefPicker } from "./RefPicker";
 import { RepoGate } from "./RepoGate";
 import { RepoNav } from "./RepoNav";
@@ -54,22 +57,28 @@ function useReachVisible(
 	return ref;
 }
 
-function CommitList({
+export function CommitList({
 	projectId,
 	refName,
+	path,
 	selected,
 	href,
+	bare = false,
 	className,
 }: {
 	projectId: string;
 	refName: string;
+	/** 只列改过这个文件或目录的提交 */
+	path?: string;
 	selected?: string;
 	href: (sha: string) => string;
+	/** 放在别的框里：不带自己的卡片外框 */
+	bare?: boolean;
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
-	const q = useRepoCommits(projectId, { ref: refName });
+	const q = useRepoCommits(projectId, { ref: refName, path });
 	const pages = q.data?.pages.length ?? 0;
 	// 加载更早的页失败后不再自动触发（免得反复请求），等手点按钮重试
 	const more = useReachVisible(
@@ -81,8 +90,8 @@ function CommitList({
 	if (!q.data)
 		return q.isError ? <LoadError query={q} /> : <Skeleton count={8} />;
 	const commits = q.data.pages.flatMap((p) => p.commits);
-	return (
-		<Card className={className}>
+	const list = (
+		<>
 			{!q.isFetchNextPageError && <LoadError query={q} />}
 			{commits.length === 0 ? (
 				<EmptyState icon="commit" title={t("projectRepo.commits.none")} />
@@ -112,7 +121,12 @@ function CommitList({
 				</div>
 			)}
 			<ErrorText error={q.isFetchNextPageError ? q.error : null} />
-		</Card>
+		</>
+	);
+	return bare ? (
+		<div className="px-4 py-2">{list}</div>
+	) : (
+		<Card className={className}>{list}</Card>
 	);
 }
 
@@ -143,6 +157,7 @@ function Commits({ project }: { project: Project }): ReactNode {
 			<RepoGate project={project}>
 				{(status) => {
 					const refName = sp.get("ref") || status.baseBranch || "";
+					const path = sp.get("path") ?? "";
 					const detail = sha && (
 						<CommitDetail
 							key={sha}
@@ -157,6 +172,7 @@ function Commits({ project }: { project: Project }): ReactNode {
 						<CommitList
 							projectId={project.id}
 							refName={refName}
+							path={path}
 							selected={sha}
 							href={href}
 							className={split ? "max-h-full overflow-y-auto" : undefined}
@@ -173,9 +189,33 @@ function Commits({ project }: { project: Project }): ReactNode {
 									projectId={project.id}
 									value={refName}
 									onChange={(ref) =>
-										navigate(`${base}?ref=${encodeURIComponent(ref)}`)
+										navigate(
+											`${base}?${new URLSearchParams({ ref, ...(path ? { path } : {}) })}`,
+										)
 									}
 								/>
+								{path && (
+									<span
+										data-testid="repo-commits-path"
+										className="inline-flex h-7 min-w-0 items-center rounded-full bg-inset pr-0.5 pl-2.5 text-xs"
+									>
+										<Link
+											to={repoFileHref(project.id, path, refName)}
+											title={path}
+											className="min-w-0 truncate font-mono hover:underline"
+										>
+											{path}
+										</Link>
+										<IconButton
+											icon="close"
+											box="xs"
+											label={t("projectRepo.commits.clearPath")}
+											onClick={() =>
+												navigate(`${base}?ref=${encodeURIComponent(refName)}`)
+											}
+										/>
+									</span>
+								)}
 							</div>
 							{split ? (
 								<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,24rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] items-start gap-3">

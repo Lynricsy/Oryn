@@ -3204,6 +3204,24 @@ main.pt-safe[data-safe-bleed] {
 	transition-delay: 60ms, 0ms;
 }
 
+/*
+ * ---- 线程页的手机输入坞（components/composer/useLineDock.ts）----
+ * 往上翻历史时各节压平、只留输入框那一节（内容仍在，数得出有几条）；收矮的那一小段里内容贴底、上沿被玻璃裁掉。
+ */
+.glass-dock[data-dock="folded"] > .dock-body > :not([data-composer]) {
+	max-height: 0;
+	overflow: hidden;
+	visibility: hidden;
+	border-width: 0;
+	padding-block: 0;
+}
+.glass-dock[data-shrinking] {
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	overflow: clip;
+}
+
 /* 有卡片等着回答、地方又小（useDockRoom.ts）：常用语与读数收起，让给卡片 */
 .glass-dock[data-tight] {
 	--dock-cap: 100dvh;
