@@ -1,5 +1,5 @@
 /**
- * 用量标签：四个数、主图与明细、为什么变多、运行情况、线程、活动与按小时。整页按 `metric` 选的指标看，主图与明细按 `by` 分组；
+ * 用量标签：四个数、主图与明细、为什么变多、运行情况、活动与按小时、线程。整页按 `metric` 选的指标看，主图与明细按 `by` 分组；
  * 点明细、线程、变化里的一行就只看它（写进 URL，浏览器后退能回来），点一根柱子就只看那段时间。
  * 每一块各取各的数：一处读不到只影响那一块。
  */
@@ -7,15 +7,10 @@
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	type BudgetStatus,
-	statsKeys,
-	useUsageStats,
-} from "../../api/stats-queries";
+import { statsKeys, useUsageStats } from "../../api/stats-queries";
 import { useSharedClock } from "../../lib/clock";
 import { useIndex } from "../../state/stores";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
 	axisMetric,
 	formatMetric,
@@ -74,7 +69,6 @@ export function UsageTab({
 	window: w,
 	onChange,
 	onDrill,
-	budget,
 	earliestTs,
 }: {
 	params: StatsParams;
@@ -82,7 +76,6 @@ export function UsageTab({
 	onChange: (patch: Partial<StatsParams>) => void;
 	/** 从图表、表格里点进去：同 `onChange`，另外回到页首 */
 	onDrill: (patch: Partial<StatsParams>) => void;
-	budget: BudgetStatus | undefined;
 	/** 最早的用量记录（`StatsMeta.earliestTs`） */
 	earliestTs: number | undefined;
 }): ReactNode {
@@ -317,7 +310,6 @@ export function UsageTab({
 			) : (
 				totalQ.isPending && <FiguresSkeleton />
 			)}
-			{budget && hasBudget(budget) && <BudgetCard status={budget} />}
 			{unused ? (
 				<div className="rounded-2xl bg-[var(--stats-card)] px-4 py-10 text-center">
 					<EmptyLine testId="stats-empty">
@@ -436,23 +428,6 @@ export function UsageTab({
 							/>
 						)}
 					</div>
-					{!threadId && (
-						<>
-							<LoadError query={threadQ} />
-							{threadQ.data ? (
-								<Threads
-									data={threadQ.data}
-									metric={metric}
-									elapsed={elapsed}
-									vsLabel={compare ? vs : undefined}
-									onOpen={(k) => open("thread", k)}
-									dimmed={threadQ.isPlaceholderData}
-								/>
-							) : (
-								threadQ.isPending && <Skeleton variant="block" height={320} />
-							)}
-						</>
-					)}
 					<LoadError query={yearQ} />
 					<LoadError query={hourQ} />
 					<div className="grid gap-3 @4xl:grid-cols-3">
@@ -497,6 +472,23 @@ export function UsageTab({
 							hourQ.isPending && <Skeleton variant="block" height={210} />
 						)}
 					</div>
+					{!threadId && (
+						<>
+							<LoadError query={threadQ} />
+							{threadQ.data ? (
+								<Threads
+									data={threadQ.data}
+									metric={metric}
+									elapsed={elapsed}
+									vsLabel={compare ? vs : undefined}
+									onOpen={(k) => open("thread", k)}
+									dimmed={threadQ.isPlaceholderData}
+								/>
+							) : (
+								threadQ.isPending && <Skeleton variant="block" height={320} />
+							)}
+						</>
+					)}
 				</>
 			)}
 		</div>

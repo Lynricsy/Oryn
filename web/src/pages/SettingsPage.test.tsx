@@ -259,6 +259,11 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
+/** 目录列出的分区：页面不在设置里的（自动化）只在搜索里找得到。 */
+const LISTED = visibleEntries(false)
+	.filter((e) => !e.to)
+	.map((e) => e.id);
+
 describe("设置 → Git 身份", () => {
 	beforeEach(() => {
 		identity = undefined;
@@ -460,7 +465,7 @@ describe("设置页外框与导航", () => {
 			"系统",
 		]);
 		// 浏览器里没有「桌面应用」
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 		expect(entries()).not.toContain("desktop");
 		expect(
 			within(nav).getByRole("link", { name: "账户与设备" }),
@@ -537,7 +542,7 @@ describe("设置页外框与导航", () => {
 		expect(screen.getByText("没有匹配的设置")).toBeInTheDocument();
 		fireEvent.keyDown(search, { key: "Escape" });
 		expect(search).toHaveValue("");
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 	});
 
 	it("手机搜索 omp pass 可进入 Spotlight 实验所在的「工具与行为」", async () => {
@@ -597,7 +602,7 @@ describe("设置页外框与导航", () => {
 		window.innerWidth = 390;
 		mountAt("/settings");
 		expect(where()).toBe("/settings");
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 		for (const g of [
 			"个人",
 			"模型与花费",

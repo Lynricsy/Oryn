@@ -588,6 +588,14 @@ DELETE FROM usage_records WHERE rowid IN (
     SELECT r.rowid FROM usage_records AS r WHERE r.ts < @before ORDER BY r.ts LIMIT @lim
 );
 
+-- name: InsertUsageBilling :exec
+INSERT OR IGNORE INTO usage_billing (ukey, ts, billing) VALUES (@ukey, @ts, @billing);
+
+-- name: DeleteUsageBillingBeforeBatch :execrows
+DELETE FROM usage_billing WHERE ukey IN (
+    SELECT b.ukey FROM usage_billing AS b WHERE b.ts < @before ORDER BY b.ts LIMIT @lim
+);
+
 -- name: DeleteToolCallsBefore :execrows
 DELETE FROM tool_calls WHERE ts < @before;
 
