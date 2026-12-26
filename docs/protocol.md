@@ -2589,6 +2589,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 - 协调档 omp 在 `--no-tools` 之后加 `--tools`：全局助手有 `read` 与 `write`（M19 起另有 `web_search`、`generate_image`）；Space 协调者只有 `todo`，没有任何读写宿主文件的工具（边界见 plan-m56.md）。它的 `overlay-space.yml` 另固定 `advisor.enabled: false`（顾问自带读文件的工具）与 `prompt.fileMentions: false`（不展开消息里的 `@路径`）。`todo` 的清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
 - 沙箱路径即 `library.SandboxPath`：共享文件 `~/library/shared/<fileId>/<name>`，对话文件 `~/library/threads/<threadId>/<fileId>/<name>`，同步进来的文件权限 0444。`~/library/out/`（0700）是系统提示规定的唯一可写目录（`write` 本身能写 HOME 里任何地方，受管文件靠启动前还原、库文件靠下次同步按摘要纠正）。
 - 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明附件用 `read_file`、线程用 `read_thread` 读。
+- 旁路提问只对 Space 协调对话放行：`btw`、`btw_cancel`、`btw_inject`、`btw_steer`；全局助手与研究员照旧 `coordinator_restricted`，`btw_aside` 两边都拒绝。Core 的旁路提问自带 `read` / `grep` / `glob`，从 Oryn Core #21 起只能用 `--tools` 名单里的，所以 Space 协调者的旁路提问没有任何工具，也不执行宿主工具，只按现有上下文回答。
 - Space 协调对话的 `prompt` 正文是 `/todo import`、`/todo export`（按路径读写宿主文件）或 `/advisor` 时拒绝：`coordinator_restricted`；`/todo` 的其余子命令照常。
 
 ### `library.sync`（orynd→协调宿主）与推送
@@ -7033,7 +7034,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - `post_recap{headline, done[], open[], next[]}`：`headline` ≤120 字；`done` / `open` 各 ≤6 条、每条 `text` ≤160 字；`open[].state ∈ {running, waiting_owner, blocked, error}`；`next` ≤3 条，`title` ≤80、`why` ≤300、可选 `ask` ≤2000、`refs` 至少一个。所有 `refs` 必须在这次运行的 `refs` 里，否则整次拒绝（`invalid`，列出不认识的引用）。运行已不是 `queued` → `recap_already_posted`。
 - 成功时依次：带 `ask` 的下一步经 `patrol.ProposeRecap` 写成建议卡（先让这个 Bot 往期回顾仍 open 的 `recap` 建议过期；至多 3 张；链接取第一个引用：`/items/<n>`、`/t/<threadId>`（同时记 `ref_thread_id`）或 GitHub PR 地址；30 天内不要过、14 天内开始过的同键跳过）；写 `main_messages`（正文由结构拼成的纯文本：总览、`✓` 完成行、`◦` 进行中行、编号的建议）；运行记为 `delivered`（`content`、`main_message_id`、`delivered_at`）。结果 `details = {ok, messageId, runId, window: {start, end, tz}, content}`。
 - `recap` 建议不占巡视的 `MaxOpen`、不计入 `suggest_action` 的每日上限，巡视关闭或条件不在时都不过期它，只按 3 天寿命或被新回顾取代过期。`suggest_action` 的 `link` 同样放宽为 `/items/<n>`、`/t/<threadId>` 或 https。
-- 回合终态（`restrictedTurnEnded`）时运行仍是 `queued` → completed 记 `silent`，其余记 `failed/turn_error`。`retryInbox` 丢弃过期的回顾收件时记 `failed/expired`。
+- 回合终态（`restrictedTurnEnded`）时运行仍是 `queued` → completed 记 `silent`，被停止记 `failed/aborted`，模型出错（`TurnEvent.ModelFailed`）记 `failed/turn_error`，崩溃、重启打断或结局不明记 `failed/interrupted`（不由回顾重试）；agent 没接受而收件还待投时不结算，等收件重投。到点触发的 `turn_error` 满 1 小时、不超过 12 小时、期间没有更新的运行（手动按下但因上一次没完而跳过的不算）时，`recap` 服务自动重试一次：排队时 `reason = retry`，时间窗照常重算；再出错记 `failed/retry_failed`，并由控制面直接写一条 `main_messages`（`source = fallback`，`anchor_entry_id` 与 `turn_key` 都是运行 id），不经过模型。`retryInbox` 丢弃过期的回顾收件时记 `failed/expired`。
 - 主人聚焦 Bot 主线（`threads.Observer.Seen`）时，回填它已送达、还没有 `seen_at` 的运行。
 
 ### REST

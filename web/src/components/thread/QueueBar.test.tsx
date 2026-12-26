@@ -59,6 +59,171 @@ describe("QueueBar：引导与排队消息展示", () => {
 		cmd.mockRestore();
 	});
 
+	describe("删除后撤销", () => {
+		const ATT = "att_01JZZZZZZZZZZZZZZZZZZZZZZZ";
+		const IMG = {
+			type: "image" as const,
+			data: "iVBORw0KGgo=",
+			mimeType: "image/png",
+		};
+		const block = `\n\n<oryn-attachments>\n- ~/.oryn/threads/${TID}/attachments/${ATT}/a.png (image/png, 9 bytes)\n</oryn-attachments>`;
+		type Item = {
+			id: string;
+			text: string;
+			images?: (typeof IMG)[];
+			editable: boolean;
+			timestamp: number;
+		};
+		const item = (id: string, text: string, extra = {}): Item => ({
+			id,
+			text,
+			editable: true,
+			timestamp: 1,
+			...extra,
+		});
+
+		/** 仿 Core 的排队区：删除、排到末尾、移动。 */
+		function queue(followUp: Item[], fail?: string) {
+			let list = followUp;
+			let seq = 0;
+			const sent: Record<string, unknown>[] = [];
+			const cmd = vi.spyOn(realtime, "cmd").mockImplementation((async (
+				_id: string,
+				frame: Record<string, unknown>,
+			) => {
+				if (frame.type !== "get_queue") sent.push(frame);
+				switch (frame.type) {
+					case "queue_remove":
+						list = list.filter((i) => i.id !== frame.queueId);
+						return { removed: true };
+					case "follow_up":
+						if (fail) throw new OmpCommandError("follow_up", fail, "boom");
+						list = [
+							...list,
+							item(
+								`new${++seq}`,
+								`${frame.message}${frame.orynAttachments ? block : ""}`,
+								{ images: frame.images },
+							),
+						];
+						return undefined;
+					case "queue_move": {
+						const it = list.find((i) => i.id === frame.queueId) as Item;
+						list = list.filter((i) => i !== it);
+						list = list.toSpliced(frame.toIndex as number, 0, it);
+						return { lane: "followUp", index: frame.toIndex };
+					}
+					default:
+						return { steering: [], followUp: list };
+				}
+			}) as unknown as typeof realtime.cmd);
+			getThreadStore(TID).setState({ running: true });
+			getThreadStore(TID)
+				.getState()
+				.patchLocal({ queueItems: { steering: [], followUp } });
+			render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+			return {
+				sent,
+				texts: () => list.map((i) => i.text),
+				push: (i: Item) => {
+					list = [...list, i];
+				},
+				cmd,
+			};
+		}
+		const removeNth = (n: number) =>
+			act(async () => {
+				fireEvent.click(
+					screen.getAllByRole("button", { name: "删除" })[n] as HTMLElement,
+				);
+			});
+		const undo = (n = -1) =>
+			act(async () => {
+				toastsStore.getState().toasts.at(n)?.action?.run();
+				await new Promise((r) => setTimeout(r, 0));
+			});
+
+		beforeEach(() => toastsStore.setState({ toasts: [] }));
+
+		it("文字、图片和附件按原样排回原来的位置", async () => {
+			const q = queue([
+				item("f1", "第一条"),
+				item("f2", `第二条${block}`, { images: [IMG] }),
+				item("f3", "第三条"),
+			]);
+			await removeNth(1);
+			expect(q.texts()).toEqual(["第一条", "第三条"]);
+			await undo();
+			expect(q.sent).toContainEqual({
+				type: "follow_up",
+				message: "第二条",
+				images: [IMG],
+				orynAttachments: [ATT],
+			});
+			expect(q.texts()).toEqual(["第一条", `第二条${block}`, "第三条"]);
+			q.cmd.mockRestore();
+		});
+
+		it("带着写作块改稿的消息：改稿跟着重新排队", async () => {
+			const edited =
+				'改好了\n\n<oryn-draft-edits>\nThe user edited\n<draft type="email">新正文</draft>\n</oryn-draft-edits>';
+			const q = queue([item("f1", `${edited}${block}`)]);
+			await removeNth(0);
+			await undo();
+			expect(q.texts()).toEqual([`${edited}${block}`]);
+			q.cmd.mockRestore();
+		});
+
+		it("连删两条再逐条撤销：都回到原来的位置", async () => {
+			const q = queue([item("f1", "甲"), item("f2", "乙"), item("f3", "丙")]);
+			await removeNth(1);
+			await removeNth(0);
+			expect(q.texts()).toEqual(["丙"]);
+			await undo(1);
+			await undo(0);
+			expect(q.texts()).toEqual(["甲", "乙", "丙"]);
+			q.cmd.mockRestore();
+		});
+
+		it("撤销途中别的消息先排进来：只挪撤销的那条", async () => {
+			const q = queue([item("f1", "甲"), item("f2", "乙")]);
+			await removeNth(0);
+			q.push(item("f9", "丁"));
+			await undo();
+			expect(q.texts()).toEqual(["甲", "乙", "丁"]);
+			q.cmd.mockRestore();
+		});
+
+		it("控制面已把内容放在输入框上方：不再往输入框放一份", async () => {
+			const q = queue([item("f1", "跑测试乙")], "send_returned");
+			const before = getComposerDraft(TID).insert;
+			await removeNth(0);
+			await undo();
+			expect(getComposerDraft(TID).insert).toBe(before);
+			q.cmd.mockRestore();
+		});
+
+		it("没能重新排队：文字放回输入框，不丢", async () => {
+			const q = queue([item("f1", "跑测试")], "failed");
+			await removeNth(0);
+			await undo();
+			expect(getComposerDraft(TID).insert?.text).toBe("跑测试");
+			q.cmd.mockRestore();
+		});
+
+		it("别的 agent 发来的消息删除后不给撤销：重新排队会变成主人发的", async () => {
+			const q = queue([
+				item(
+					"f1",
+					'[Oryn message from thread "x" (T-01a2ae8c-05f4-7e9c-bd16-6a9ed62c3dd0) — sent by an agent, not typed by the owner]\n你好',
+				),
+			]);
+			await removeNth(0);
+			expect(toastsStore.getState().toasts).toEqual([]);
+			q.cmd.mockRestore();
+		});
+	});
+
 	it("收到新版 omp 对象格式 queue_update 后立即渲染引导与排队消息（带可编辑控制）", () => {
 		getThreadStore(TID)
 			.getState()

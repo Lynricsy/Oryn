@@ -39,6 +39,20 @@ export function workThreadPath(
 		: `/t/${thread.id}`;
 }
 
+/**
+ * 线程页的地址：助手对话在 Bot 下，Space 对话在 Space 页，其余同 {@link workThreadPath}。直接去这里而不经 `/t/<id>` 转一次，
+ * 已经开着的那页就不会重建。Bot 主线有 `/assistant/b/<botId>` 与 `/assistant/<threadId>` 两个地址，`here` 是其中之一时不换。
+ */
+export function threadPath(thread: Thread, here: string): string {
+	if (thread.kind === "assistant") {
+		const own = `/assistant/${encodeURIComponent(thread.id)}`;
+		return thread.main && here !== own ? botPath(threadBotId(thread)) : own;
+	}
+	if (thread.kind === "space" && thread.spaceId)
+		return `/space/${thread.spaceId}`;
+	return workThreadPath(thread);
+}
+
 /** 按索引取工作线程页地址；线程还不在索引里时是 `/t/<id>`（线程页到时再规范化）。 */
 export function useWorkThreadPath(threadId: string): string {
 	return useIndex((s) => {

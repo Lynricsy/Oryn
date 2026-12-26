@@ -66,6 +66,7 @@ import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
+import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
@@ -587,7 +588,7 @@ function MessageMenu({
 				trigger={(p) => (
 					<button
 						type="button"
-						className={`inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
+						className={`tap inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
 						aria-label={t("transcript.messageActions")}
 						{...p}
 						onClick={() => {
@@ -1494,6 +1495,9 @@ export const ToolCard = memo(function ToolCard({
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
+	const inCoordinator = useThread(ctx.threadId, (s) =>
+		s.thread ? isCoordinatorThread(s.thread) : false,
+	);
 	const liveFromStore = useThread(ctx.threadId, (s) =>
 		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
@@ -1564,7 +1568,8 @@ export const ToolCard = memo(function ToolCard({
 						: cwd
 							? joinPath(cwd, subject.text)
 							: null;
-			if (abs && req.askThreadId)
+			// 协调对话没有文件面板
+			if (abs && req.askThreadId && !inCoordinator)
 				items.push({
 					key: "openFile",
 					icon: "folderOpen",

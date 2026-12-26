@@ -1093,3 +1093,35 @@ describe("ThreadPage 打开普通线程：尾部订阅（F15-02）", () => {
 		expect(transcript).toHaveAttribute("data-load-earlier", "true");
 	});
 });
+
+describe("对话被外层标签切走（手机上停在 Space 的「线程」）", () => {
+	it("放开焦点让通知照常弹，订阅留着；切回来恢复焦点", () => {
+		const unsub = vi.fn();
+		const subscribe = vi
+			.spyOn(realtime, "subscribe")
+			.mockReturnValue(unsub as never);
+		const focus = vi.spyOn(realtime, "focus");
+		subscribe.mockClear();
+		focus.mockClear();
+		const at = (hidden: boolean) => (
+			<MemoryRouter>
+				<ThreadScreen threadId={ID} variant="coordinator" hidden={hidden} />
+			</MemoryRouter>
+		);
+		const { rerender, unmount } = render(at(false), {
+			wrapper: queryWrapper(),
+		});
+		expect(focus).toHaveBeenLastCalledWith(ID);
+		rerender(at(true));
+		expect(focus).toHaveBeenLastCalledWith(null);
+		expect(unsub).not.toHaveBeenCalled();
+		rerender(at(false));
+		expect(focus).toHaveBeenLastCalledWith(ID);
+		expect(subscribe).toHaveBeenCalledTimes(1);
+		unmount();
+		expect(focus).toHaveBeenLastCalledWith(null);
+		expect(unsub).toHaveBeenCalledTimes(1);
+		subscribe.mockRestore();
+		focus.mockRestore();
+	});
+});

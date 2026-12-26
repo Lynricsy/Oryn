@@ -170,6 +170,10 @@ type block struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
 	Thinking  string          `json:"thinking"`
+	Signature string          `json:"thinkingSignature"`
+	Narration bool            `json:"narration"`
+	Titles    bool            `json:"titles"`
+	Progress  bool            `json:"progressUpdate"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`

@@ -177,7 +177,7 @@ const BLOCK_RE =
 	/(?:\n\n)?<oryn-attachments>\n([\s\S]*?)<\/oryn-attachments>\s*$/;
 const LINE_RE = /^- (.+) \(([^,()]+), (\d+) bytes\)$/;
 const ID_RE = /\/(att_[0-9A-Z]{26})\/[^/]+$/;
-const FILE_ID_RE = /\/(afl_[0-9A-Z]{26})\/[^/]+$/;
+export const FILE_ID_RE = /\/(afl_[0-9A-Z]{26})\/[^/]+$/;
 
 /**
  * 把用户消息末尾的 `<oryn-attachments>…</oryn-attachments>` 块拆出来：返回去掉该块的正文与附件列表；

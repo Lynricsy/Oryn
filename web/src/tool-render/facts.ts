@@ -12,7 +12,7 @@
 import { asyncFrameOf } from "../lib/async-jobs";
 import { diffStats } from "./parts";
 import { baseToolName } from "./registry";
-import { editOutcome, editPaths } from "./tools/edit";
+import { editOutcome, editPaths, landed } from "./tools/edit";
 import { rosterCounts, rosterOf, taskItems } from "./tools/task";
 import { countLines } from "./tools/write";
 import { unwrapXdevResult, xdevCardOf } from "./tools/xdev";
@@ -175,12 +175,9 @@ function editFacts(
 	const changes: ToolFileChange[] = [];
 	let added = 0;
 	let removed = 0;
-	for (const e of editOutcome(args, result, { partial: true })) {
+	for (const e of editOutcome(args, result)) {
 		if (e.isError || !e.path) continue;
-		// 操作全被拒的文件在 Core 里仍有一条 `op: "update"`、diff 为空的结局：没有落地，不算改动
-		const landed =
-			!!e.diff || e.move !== null || e.op === "create" || e.op === "delete";
-		if (!landed) continue;
+		if (!landed(e)) continue;
 		const to = e.move ?? e.path;
 		// Core：`path` / `move` 都是目标、原路径在 `sourcePath`；旧形状 `path` 是原路径
 		const from =
