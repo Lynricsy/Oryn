@@ -375,7 +375,7 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		if err != nil {
 			slog.Warn("coord: 主线送达兜底失败", "thread", mainID, "err", err)
 		}
-		fallbackWatch = id != "" && claimsWatch(c.reply)
+		fallbackWatch = id != "" && claimsWatch(c.last)
 		msgs = append(msgs, db.MainMessage{Text: c.last})
 	}
 	var check string

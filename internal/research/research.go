@@ -366,7 +366,8 @@ func (s *Service) finishTurn(ctx context.Context, r *runState, ev threads.TurnEv
 	var raw json.RawMessage
 	ok := false
 	for _, text := range slices.Backward(replies) {
-		if raw, ok = lastJSONBlock(text); ok {
+		if jsonFence.MatchString(text) {
+			raw, ok = lastJSONBlock(text) // 最后一份报告写坏了就是坏了，不退回它更正过的旧报告
 			break
 		}
 	}

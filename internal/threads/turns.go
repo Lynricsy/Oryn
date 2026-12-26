@@ -1,7 +1,9 @@
 package threads
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
@@ -95,6 +97,37 @@ type endedTurn struct {
 	tags []string
 	// turn、said：结算时读到第几轮、已有几段答复。
 	turn, said int
+}
+
+// messagesSum 是一次运行的消息的摘要。
+func messagesSum(messages []json.RawMessage) [32]byte {
+	h := sha256.New()
+	for _, m := range messages {
+		h.Write(m)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// noteInputTurnLocked 在 agent 读到新的 user 输入时开始新的一轮。运行没开始就失败时，agent_end 里没有这条输入，不能靠它换轮。
+// 调用方持有 t.mu。
+func noteInputTurnLocked(t *thread, line []byte) {
+	if !bytes.Contains(line, []byte(`"role":"user"`)) {
+		return
+	}
+	var f struct {
+		Message struct {
+			Role      string `json:"role"`
+			Synthetic bool   `json:"synthetic"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &f) == nil && f.Message.Role == "user" && !f.Message.Synthetic {
+		t.said.NextTurn()
+	}
+}
+
+// forgetAnswersLocked 忘掉这一轮说过什么、补充该给谁：帧不连续，或进程换了。调用方持有 t.mu。
+func (t *thread) forgetAnswersLocked() {
+	t.said, t.saidSum, t.ended = transcript.AnswerTracker{}, [32]byte{}, endedTurn{}
 }
 
 // noteEndedLocked 记下一条正常结束的投递。调用方持有 t.mu。
@@ -301,7 +334,7 @@ type agentEndFrame struct {
 func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 	silenceable := t.kind == KindWork && t.autoOnly
 	if len(t.turns)+len(t.steers)+len(t.ended.tags) == 0 && !silenceable {
-		t.said = transcript.AnswerTracker{} // 这次没读，之后不能接着算
+		t.forgetAnswersLocked() // 这次没读，之后不能接着算
 		return
 	}
 	var f agentEndFrame
@@ -315,13 +348,19 @@ func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 	}
 	y := runOutcome(f.Messages)
 	runSilent := y.quiet
-	// 一轮可以分几次运行说完（顾问、后台任务又唤醒了 agent）：正文取整轮的
-	for _, m := range f.Messages {
-		t.said.AddMessage(m)
+	// 一轮可以分几次运行说完（顾问、后台任务又唤醒了 agent）：正文取整轮的。等后台工作时先发过的那一帧（agent_pause），结束时会
+	// 原样再来一次
+	if sum := messagesSum(f.Messages); sum != t.saidSum {
+		t.saidSum = sum
+		for _, m := range f.Messages {
+			t.said.AddMessage(m)
+		}
 	}
 	y.quiet = y.setAnswers(t.said.Answers()) && silenceable && terminal && yielded && y.status == TurnCompleted
-	if silenceable && terminal && yielded && y.status == TurnCompleted && runSilent {
-		t.quiet = true // 前面说过的已经提醒过，或由通知服务补上（notify 的 held）
+	if silenceable && yielded {
+		// 更早的活动里说过的已经提醒过，或由通知服务补上（notify 的 held）；这段活动里说过的，不能被后面一句 [SILENT] 盖掉
+		t.spoke = t.spoke || y.text != "" && !runSilent
+		t.quiet = runSilent && !t.spoke && terminal && y.status == TurnCompleted
 	}
 	if yielded {
 		t.lastYield = &y

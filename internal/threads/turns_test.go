@@ -235,6 +235,47 @@ func TestTurnRepliesAndLateSupplement(t *testing.T) {
 	assert.Equal(t, want, o.supplements(), "补充属于新的一轮")
 }
 
+// 换轮、重复的帧与丢帧：上一轮的结论不交给下一次投递，同一次运行不算两遍，对不上的补充不发。
+func TestTurnRepliesBoundaries(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, o := readyThread(f)
+	run := func(tag string) {
+		cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "go", Tag: tag})
+		f.respond(th, cmd, true, `{"agentInvoked":true}`)
+		f.frame(th, `{"type":"agent_start"}`)
+		f.frame(th, `{"type":"message_start","message":{"role":"user","content":"go"}}`)
+	}
+	done := func(status string) {
+		f.frame(th, fmt.Sprintf(`{"type":"prompt_result","agentInvoked":true,"status":%q}`, status))
+	}
+	say := func(text string) string { return assistantMsg(text, "stop", "") }
+	last := func() TurnEvent { ev := o.turnEvents(); return ev[len(ev)-1] }
+
+	run("rep_1")
+	f.frame(th, agentEnd(true, say("发布成功")))
+	done("completed")
+
+	// 请求没发出去就失败：agent_end 里没有开启它的那条输入
+	run("rep_2")
+	f.frame(th, wokenEnd(true, assistantMsg("", "error", "boom")))
+	done("error")
+	assert.Equal(t, "rep_2", last().Tag)
+	assert.Empty(t, last().Text)
+
+	// 等后台工作时先发一帧，结束时原样再来一次
+	run("rep_3")
+	pause := agentEnd(true, say("都改了"), advisorMsg, say("漏了一个"))
+	f.frame(th, strings.Replace(pause, `"isTerminal":true`, `"isTerminal":false`, 1))
+	f.frame(th, pause)
+	done("completed")
+	assert.Equal(t, []string{"都改了", "漏了一个"}, last().Replies)
+
+	// 丢过帧：说不准后来的更正属于哪一轮
+	f.s.onFramesLost(f.ctx, th)
+	f.frame(th, wokenEnd(true, advisorMsg, say("更正")))
+	assert.Empty(t, o.supplements())
+}
+
 func TestTurnEndedLifecycle(t *testing.T) {
 	f := newFixture(t, Config{})
 

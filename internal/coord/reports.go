@@ -478,7 +478,6 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiti
 // finalFromTurn 以回合终态投递终态回报并消费登记（C2：正文只取 TurnEvent.Text，不拿线程最后一条回复代替：那可能是别的回合的）。
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo), Reply: ev.Text, replies: ev.Replies}
-	s.noteReported(r)
 	if r.Phase == phaseUpdate {
 		body.Corrects = correctsText(r.Gen)
 	}
@@ -634,6 +633,9 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 			s.reportDropped(ctx, r.ReportTo, dropped+1)
 		}
 		return
+	}
+	if final {
+		s.noteReported(r) // 投出之前的补充不单发：重投时正文从会话记录重取，已经带上
 	}
 	if to.Kind == threads.KindSpace {
 		s.forgetScopeNotice(ctx, t.ID, to.ID)

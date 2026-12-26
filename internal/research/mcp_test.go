@@ -118,11 +118,13 @@ func TestMcpLongReportSettles(t *testing.T) {
 // 报告交过之后顾问又插话，补的那句里没有 json：照样按报告结算；补的那段另给了 json 时用新的。
 func TestReportSettlesWithTrailingNote(t *testing.T) {
 	for _, c := range []struct {
-		note string
-		want int
+		note   string
+		want   int
+		status string
 	}{
-		{"核对过了，不用改。", 1},
-		{"```json\n{\"findings\":[],\"unavailable\":[]}\n```", 0},
+		{"核对过了，不用改。", 1, "completed"},
+		{"```json\n{\"findings\":[],\"unavailable\":[]}\n```", 0, "completed"},
+		{"```json\n{\"findings\":[\n```", 0, "failed"},
 	} {
 		f := newFixture(t)
 		f.enable(mcpOnly(map[string][]string{"mail": {"list_messages"}}))
@@ -132,7 +134,7 @@ func TestReportSettlesWithTrailingNote(t *testing.T) {
 		f.s.TurnEnded(threads.TurnEvent{Tag: d.runID, Status: threads.TurnCompleted, HasText: true, Text: report + "\n\n" + c.note, Replies: []string{report, c.note}})
 		f.s.step(f.ctx)
 		status, _, errMsg := f.run(d.runID)
-		assert.Equal(t, "completed", status, errMsg)
+		assert.Equal(t, c.status, status, errMsg)
 		assert.Len(t, f.host.findings, c.want)
 	}
 }

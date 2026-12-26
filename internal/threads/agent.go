@@ -916,7 +916,8 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	s.orphanSentLocked(context.Background(), t)
 	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
-	t.lastYield, t.said, t.ended = nil, transcript.AnswerTracker{}, endedTurn{}
+	t.lastYield = nil
+	t.forgetAnswersLocked()
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
 	s.loseTurnLocked(t, true)
@@ -956,6 +957,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	s.loseTurnLocked(t, false)
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
+	t.forgetAnswersLocked()
 	loseSourceLocked(t)
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
@@ -1537,6 +1539,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.recheckQueueLocked(ctx, t, line)
 	case "message_start":
 		onMessageStartLocked(t, line)
+		noteInputTurnLocked(t, line)
 		noteTurnKeyLocked(t, line)
 		beginInputLocked(t, line)
 		s.noteSendTakenLocked(t, line)

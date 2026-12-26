@@ -37,7 +37,8 @@ type AnswerTracker struct {
 // Turn 是读到第几轮，用来分辨 Answers 是不是还在说同一轮。
 func (t *AnswerTracker) Turn() int { return t.turn }
 
-func (t *AnswerTracker) nextTurn() { *t = AnswerTracker{turn: t.turn + 1} }
+// NextTurn 开始新的一轮。
+func (t *AnswerTracker) NextTurn() { *t = AnswerTracker{turn: t.turn + 1} }
 
 // answerFrame 是一条消息或 custom_message 条目里判定所需的字段。
 type answerFrame struct {
@@ -80,7 +81,7 @@ func (t *AnswerTracker) add(e Entry, msg json.RawMessage) {
 			t.wake()
 			return
 		}
-		t.nextTurn()
+		t.NextTurn()
 	case "custom":
 		t.custom(f)
 	case "developer":
@@ -93,7 +94,7 @@ func (t *AnswerTracker) add(e Entry, msg json.RawMessage) {
 func (t *AnswerTracker) custom(f answerFrame) {
 	switch {
 	case f.Attribution == "user": // 主人运行的技能开始新的一轮
-		t.nextTurn()
+		t.NextTurn()
 	case f.CustomType == AdvisorCustomType:
 		t.advised = t.advised || t.rested
 	default:
@@ -119,9 +120,10 @@ func (t *AnswerTracker) assistant(e Entry, stop, text string) {
 		return
 	}
 	if t.rested && t.failed && !t.advised {
-		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留
-		if prev := t.answers[len(t.answers)-1]; strings.HasPrefix(text, prev.Text) {
-			a.Supplement = prev.Supplement
+		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留，同属一段
+		prev := t.answers[len(t.answers)-1]
+		a.Supplement = prev.Supplement
+		if strings.HasPrefix(text, prev.Text) {
 			t.answers = t.answers[:len(t.answers)-1]
 		}
 	}
