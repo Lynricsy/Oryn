@@ -19,8 +19,10 @@ export interface QuotaWindow {
 	/** 0–1；没有读数时省略 */
 	used?: number;
 	resetsAt?: number;
-	/** 「57 / 100 credits」 */
-	amount?: string;
+	/** 供应商自己的判断；用到 100% 仍可用、没到 100% 已拒绝的都有，以它为准 */
+	status?: string;
+	/** 按点数、金额计的原始数；百分比的不带 */
+	amount?: { used: number; limit?: number; unit: string };
 }
 
 export interface QuotaAccount {
@@ -29,7 +31,8 @@ export interface QuotaAccount {
 	name: string;
 	/** 品牌标志用的供应商名 */
 	logo: string;
-	email?: string;
+	/** 同一家有几个账号时用来区分 */
+	who: string;
 	plan?: string;
 	/** 读数的时刻 */
 	at?: number;
@@ -61,6 +64,21 @@ export function spanOf(window: string | undefined): number | undefined {
 		: undefined;
 }
 
+/** 「Opus」「Claude and GPT」「Gemini models」这样的范围管不管某个模型；空的范围管所有模型 */
+export function covers(scope: string, model: string): boolean {
+	const id = model.toLowerCase();
+	return scope
+		.toLowerCase()
+		.replace(/\bmodels?\b/g, "")
+		.split(/\band\b|[,+/]/)
+		.some((part) =>
+			part
+				.split(/[\s-]+/)
+				.filter(Boolean)
+				.every((word) => id.includes(word)),
+		);
+}
+
 export function quotaAccounts(
 	logins: Schemas["ProviderLoginList"] | undefined,
 	agy: AntigravityStatus | undefined,
@@ -77,7 +95,7 @@ export function quotaAccounts(
 				provider: p.provider,
 				name,
 				logo,
-				email: a.email,
+				who: a.email ?? a.accountId ?? `#${a.id}`,
 				plan: a.quota?.plan,
 				at: a.quota?.fetchedAt,
 				disabled: Boolean(a.disabled),
@@ -92,34 +110,35 @@ export function quotaAccounts(
 						l.usedFraction ??
 						(l.used !== undefined && l.limit ? l.used / l.limit : undefined),
 					resetsAt: l.resetsAt,
+					status: l.status,
 					amount:
-						l.used !== undefined &&
-						l.limit !== undefined &&
-						l.unit !== "percent"
-							? `${l.used.toLocaleString()} / ${l.limit.toLocaleString()}${l.unit ? ` ${l.unit}` : ""}`
+						l.used !== undefined && l.unit !== "percent"
+							? { used: l.used, limit: l.limit, unit: l.unit ?? "" }
 							: undefined,
 				})),
 			});
 		}
 	}
-	if (agy?.enabled && agy.account.state !== "signed_out" && agy.quota)
+	// 读数只在控制面内存里，重启后要先刷新一次才有
+	if (agy?.enabled && agy.account.state !== "signed_out")
 		out.push({
 			key: "antigravity",
 			provider: "antigravity",
 			name: "Antigravity",
 			logo: "google",
-			email: agy.account.email,
-			at: agy.quota.fetchedAt,
-			disabled: false,
-			error: agy.quota.error,
+			who: agy.account.email ?? "",
+			// 读取失败时数是上一次的，时刻却是这一次的：不知道读数的时刻
+			at: agy.quota?.error ? undefined : agy.quota?.fetchedAt,
+			disabled: agy.account.state !== "ok",
+			error: agy.quota?.error,
 			sole: true,
 			settings: "/settings/antigravity",
-			windows: agy.quota.groups.flatMap((g) =>
+			windows: (agy.quota?.groups ?? []).flatMap((g) =>
 				g.buckets
 					.filter((b) => !b.disabled)
 					.map((b) => ({
 						key: b.id,
-						ms: spanOf(b.window),
+						ms: spanOf(b.window) ?? spanOf(b.name),
 						label: b.name,
 						scope: agy.quota && agy.quota.groups.length > 1 ? g.name : "",
 						used: 1 - b.remainingFraction,
@@ -148,24 +167,31 @@ export type Outlook =
 	| { kind: "unknown" };
 
 /** 窗口过了多少（以读数时刻计）；缺数据时 undefined */
-export function elapsedOf(w: QuotaWindow, at: number): number | undefined {
-	if (!w.resetsAt || !w.ms) return undefined;
+export function elapsedOf(
+	w: QuotaWindow,
+	at: number | undefined,
+): number | undefined {
+	if (!w.resetsAt || !w.ms || at === undefined) return undefined;
 	return Math.min(1, Math.max(0, (at - (w.resetsAt - w.ms)) / w.ms));
 }
 
 /**
- * @param at 读数的时刻
+ * @param at 读数的时刻；不知道时不推算
  * @param lastUsed Oryn 账本里这家最近一次用量；知道最近没用时不推算（不知道传 undefined）
  */
 export function outlookOf(
 	w: QuotaWindow,
-	at: number,
+	at: number | undefined,
 	now: number,
 	lastUsed?: number,
 ): Outlook {
 	if (w.resetsAt !== undefined && w.resetsAt <= now) return { kind: "reset" };
+	if (w.status === "exhausted") return { kind: "out" };
 	if (w.used === undefined) return { kind: "unknown" };
-	if (w.used >= 1) return { kind: "out" };
+	if (w.used >= 1)
+		return w.status === "ok" || w.status === "warning"
+			? { kind: "ok" }
+			: { kind: "out" };
 	const elapsed = elapsedOf(w, at);
 	if (elapsed === undefined || !w.resetsAt || !w.ms) return { kind: "unknown" };
 	if (w.used <= 0) return { kind: "ok" };
@@ -175,7 +201,8 @@ export function outlookOf(
 	// 五小时额度停了四十多分钟、七天额度停了一天，前面的速度就不作数了
 	if (lastUsed !== undefined && now - lastUsed > w.ms / 7)
 		return { kind: "unsure" };
-	return { kind: "early", at: Math.max(full, now) };
+	// 推算的时刻已经过了，却还没有新读数
+	return full <= now ? { kind: "unsure" } : { kind: "early", at: full };
 }
 
 /** 会提前用完的排最前，再按用得多少。 */

@@ -49,7 +49,11 @@ beforeEach(() => {
 			const url = new URL(req.url);
 			const p = url.pathname.replace(/^\/api\/v1\//, "");
 			if (req.method === "POST") {
-				posts.push({ path: url.pathname, body: await req.json() });
+				const body = await req.text();
+				posts.push({
+					path: url.pathname,
+					body: body ? JSON.parse(body) : undefined,
+				});
 				return new Response(null, { status: 204 });
 			}
 			if (p === "notifications")
@@ -58,6 +62,12 @@ beforeEach(() => {
 			const o = override(url);
 			if (o) return o;
 			if (p === "projects") return Response.json({ projects });
+			if (p === "antigravity")
+				return Response.json({
+					enabled: false,
+					binary: {},
+					account: { state: "signed_out" },
+				});
 			if (p === "spaces") return Response.json({ spaces });
 			if (/^orbs\/[^/]+\/metrics$/.test(p))
 				return Response.json({ orbId: "x", step: 15, samples: [] });
@@ -581,6 +591,26 @@ describe("StatsPage 额度", () => {
 		fireEvent.click(screen.getByRole("button", { name: "剩余" }));
 		expect(row("early")).toHaveTextContent("10%");
 		expect(row("ok")).toHaveTextContent("70%");
+	});
+
+	it("Antigravity 登录了但还没读数：列出来并去读一次，不说没有账号", async () => {
+		override = (url) =>
+			logins([])(url) ??
+			(url.pathname === "/api/v1/antigravity"
+				? Response.json({
+						enabled: true,
+						binary: {},
+						account: { state: "ok", email: "a@example.com" },
+					})
+				: undefined);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(card).toHaveTextContent("Antigravity");
+		await waitFor(() =>
+			expect(posts.map((p) => p.path)).toContain(
+				"/api/v1/antigravity/quota/refresh",
+			),
+		);
 	});
 
 	it("登录失效的写明要重新登录，给出入口", async () => {

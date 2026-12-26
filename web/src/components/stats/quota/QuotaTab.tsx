@@ -3,7 +3,7 @@
  * 推算规则见 quota.ts。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useRefreshAntigravityQuota } from "../../../api/antigravity-queries";
@@ -12,7 +12,7 @@ import { type BudgetStatus, useUsageStats } from "../../../api/stats-queries";
 import { formatRelative } from "../../../lib/format";
 import { InfoTip } from "../../ui/InfoTip";
 import { ModelLogo } from "../../ui/ModelLogo";
-import { Button, IconButton, Menu } from "../../ui/primitives";
+import { Button, ErrorText, IconButton, Menu } from "../../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../../ui/QueryState";
 import { Segmented } from "../../ui/Segmented";
 import { BudgetCard, hasBudget } from "../BudgetCard";
@@ -40,11 +40,17 @@ export function QuotaTab({
 	budget: BudgetStatus | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { accounts, now, logins } = useQuota();
+	const { accounts, now, logins, agy } = useQuota();
 	const [show, setShow] = useState<Show>("used");
 	const [sort, setSort] = useState<Sort>("risk");
 	const refreshLogins = useRefreshProviderLogins();
 	const refreshAgy = useRefreshAntigravityQuota();
+	const unread =
+		agy.data?.enabled && agy.data.account.state === "ok" && !agy.data.quota;
+	const readAgy = refreshAgy.mutate;
+	useEffect(() => {
+		if (unread) readAgy();
+	}, [unread, readAgy]);
 	const budgetCard = budget && hasBudget(budget);
 	const list = accounts?.toSorted((a, b) =>
 		sort === "risk"
@@ -59,7 +65,7 @@ export function QuotaTab({
 			.map((w) => ({ account: a, w })),
 	);
 	const spend = (list ?? []).filter(
-		(a) => a.sole && a.windows.some((w) => w.ms && w.resetsAt),
+		(a) => a.sole && longest(a, now) !== undefined,
 	);
 	return (
 		<div className="flex flex-col gap-3">
@@ -101,7 +107,9 @@ export function QuotaTab({
 				</div>
 			)}
 			<LoadError query={logins} />
-			{!list ? (
+			<LoadError query={agy} />
+			<ErrorText error={refreshLogins.error ?? refreshAgy.error} />
+			{!list && logins.error ? null : !list ? (
 				<div className="grid gap-3 @3xl:grid-cols-2">
 					<Skeleton variant="block" height={150} />
 					<Skeleton variant="block" height={150} />
@@ -200,8 +208,8 @@ function AccountCard({
 						{a.plan}
 					</span>
 				)}
-				{twin && a.email && (
-					<span className="min-w-0 truncate text-faint text-xs">{a.email}</span>
+				{twin && (
+					<span className="min-w-0 truncate text-faint text-xs">{a.who}</span>
 				)}
 				<span className="ml-auto shrink-0 text-faint text-xs">
 					{a.at !== undefined &&
@@ -225,7 +233,7 @@ function AccountCard({
 			) : (
 				scopes.map((scope) => (
 					<div key={scope}>
-						{scopes.length > 1 && (
+						{(scopes.length > 1 || scope) && (
 							<p className="mt-1.5 text-faint text-xs first:mt-0">
 								{scope
 									? t("stats.quota.only", { name: scope })
@@ -235,13 +243,7 @@ function AccountCard({
 						{a.windows
 							.filter((w) => w.scope === scope)
 							.map((w) => (
-								<WindowRow
-									key={w.key}
-									w={w}
-									at={a.at ?? now}
-									now={now}
-									show={show}
-								/>
+								<WindowRow key={w.key} w={w} at={a.at} now={now} show={show} />
 							))}
 					</div>
 				))
@@ -283,6 +285,18 @@ function statusText(
 	}
 }
 
+/** 「450,000 / 500,000 credits」；看剩余时写剩下的。没有上限的只写已用。 */
+function amountText({ amount: a }: QuotaRow, show: Show): string {
+	if (!a) return "";
+	const n = (v: number) =>
+		v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+	const first =
+		show === "left" && a.limit !== undefined
+			? Math.max(0, a.limit - a.used)
+			: a.used;
+	return `${n(first)}${a.limit === undefined ? "" : ` / ${n(a.limit)}`} ${a.unit}`.trim();
+}
+
 function WindowRow({
 	w,
 	at,
@@ -290,7 +304,7 @@ function WindowRow({
 	show,
 }: {
 	w: QuotaRow;
-	at: number;
+	at: number | undefined;
 	now: number;
 	show: Show;
 }): ReactNode {
@@ -300,6 +314,7 @@ function WindowRow({
 	const elapsed = past ? undefined : elapsedOf(w, at);
 	const flip = (v: number) => (show === "left" ? 1 - v : v);
 	const value = used === undefined ? undefined : flip(Math.min(1, used));
+	const amount = past ? "" : amountText(w, show);
 	const bar =
 		w.outlook.kind === "out"
 			? "var(--bad)"
@@ -349,7 +364,7 @@ function WindowRow({
 			>
 				<p>
 					{said}
-					{w.amount && ` · ${w.amount}`}
+					{amount && ` · ${amount}`}
 				</p>
 				{elapsed !== undefined && (
 					<>
@@ -364,7 +379,9 @@ function WindowRow({
 			<span
 				className={`truncate @max-xl:col-span-2 @max-xl:col-start-2 ${w.outlook.kind === "out" ? "text-err" : tight(w) ? "text-warn-ink" : "text-faint"}`}
 			>
-				{statusText(w, now, i18n.language, t)}
+				{value === undefined && amount
+					? amount
+					: statusText(w, now, i18n.language, t)}
 			</span>
 		</div>
 	);
@@ -448,8 +465,21 @@ function WeekAhead({
 							>
 								<span className="min-w-0 leading-tight @max-xl:flex @max-xl:gap-1.5">
 									<span className="block truncate text-fg">{account.name}</span>
-									<span className="block truncate text-[11px] text-faint @max-xl:text-xs">
-										{[windowName(w, lang), w.scope].filter(Boolean).join(" · ")}
+									<span
+										className="block truncate text-[11px] text-faint @max-xl:text-xs"
+										title={account.who}
+									>
+										{[
+											windowName(w, lang),
+											w.scope,
+											rows.some(
+												(r) =>
+													r.account !== account &&
+													r.account.provider === account.provider,
+											) && account.who,
+										]
+											.filter(Boolean)
+											.join(" · ")}
 									</span>
 									<span
 										className={`ml-auto whitespace-nowrap pl-2 @xl:hidden ${tone}`}
@@ -506,13 +536,18 @@ function WeekAhead({
 	);
 }
 
-/** 这家最长的那个额度，从窗口开始到现在用在哪几条线程上。 */
+/** 算所有模型、还没重置的额度里最长的那个。 */
+function longest(a: QuotaView, now: number): QuotaRow | undefined {
+	return a.windows
+		.filter((w) => w.ms && w.resetsAt && w.resetsAt > now && !w.scope)
+		.toSorted((x, y) => (y.ms ?? 0) - (x.ms ?? 0))[0];
+}
+
+/** 从窗口开始到现在用在哪几条线程上。 */
 function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
-	const w = a.windows
-		.filter((x) => x.ms && x.resetsAt)
-		.toSorted((x, y) => (y.ms ?? 0) - (x.ms ?? 0))[0];
+	const w = longest(a, now);
 	const from = (w?.resetsAt ?? 0) - (w?.ms ?? 0);
 	const { data, isPending } = useUsageStats(
 		{

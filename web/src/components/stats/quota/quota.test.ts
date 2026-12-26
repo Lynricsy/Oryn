@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	covers,
 	elapsedOf,
 	outlookOf,
 	type QuotaWindow,
@@ -41,6 +42,22 @@ describe("outlookOf", () => {
 			kind: "early",
 			at: Math.round((w.resetsAt ?? 0) - 7 * DAY + (2.75 * DAY) / 0.6),
 		});
+	});
+
+	it("以供应商的判断为准：到了 100% 仍可用不算用完，没到 100% 已拒绝算用完", () => {
+		expect(outlookOf({ ...week(3, 1), status: "warning" }, NOW, NOW).kind).toBe(
+			"ok",
+		);
+		expect(
+			outlookOf({ ...week(3, 0.9), status: "exhausted" }, NOW, NOW).kind,
+		).toBe("out");
+	});
+
+	it("推算的时刻过了还没有新读数、不知道读数时刻：不给日期", () => {
+		// 读数时过了 1 天、用了 80%，照这样再过 6 小时用完；读数是 10 小时前的
+		const w = { ...week(1, 0.8), resetsAt: NOW + 6 * DAY - 10 * HOUR };
+		expect(outlookOf(w, NOW - 10 * HOUR, NOW).kind).toBe("unsure");
+		expect(outlookOf(week(3, 0.6), undefined, NOW).kind).toBe("unknown");
 	});
 
 	it("刚重置、最近没在用：不给日期", () => {
@@ -113,4 +130,12 @@ it("spanText 最多两级，只要一级时写大的", () => {
 	expect(spanText(DAY + 13 * HOUR + 60_000, "en")).toBe("1d 13h");
 	expect(spanText(DAY + 13 * HOUR, "en", 1)).toBe("1d");
 	expect(spanText(2 * HOUR, "en")).toBe("2h");
+});
+
+it("covers 认得出范围管哪些模型", () => {
+	expect(covers("Opus", "anthropic/claude-opus-5")).toBe(true);
+	expect(covers("Opus", "anthropic/claude-sonnet-5")).toBe(false);
+	expect(covers("Claude and GPT", "antigravity/gpt-oss-120b")).toBe(true);
+	expect(covers("Gemini models", "antigravity/claude-sonnet-5")).toBe(false);
+	expect(covers("", "openai-codex/gpt-6")).toBe(true);
 });
