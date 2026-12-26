@@ -292,7 +292,7 @@ describe("SpacePage", () => {
 		await screen.findByTestId("space-threads");
 		const cur = {
 			...(indexStore.getState().threads[M9_IDS.spaceWorking] as Thread),
-			worktree: { path: "/w", branch: "b" } as Thread["worktree"],
+			worktree: { repo: "/r", dir: "/w", branch: "b" },
 		};
 		act(() => indexStore.getState().upsertThread(cur));
 		const card = document.querySelector(
