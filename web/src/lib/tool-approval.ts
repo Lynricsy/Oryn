@@ -46,7 +46,6 @@ export interface ToolApproval {
 
 const HEAD = "Allow tool: ";
 const DENY = "Deny";
-const APPROVE = new Set(["Approve", "Approve Once"]);
 const CRITICAL = "Critical pattern detected";
 /** Core `truncateForPrompt` 的上限与它留下的记号 */
 const PROMPT_CHARS = 2000;
@@ -100,7 +99,10 @@ export function parseToolApproval(
 	call?: ApprovalCall,
 ): ToolApproval | null {
 	if (req.method !== "select" || !req.title.startsWith(HEAD)) return null;
-	const approve = req.options.find((o) => APPROVE.has(o));
+	// 有「Approve Once」时，「Approve」是把这个对象记住，不是只批这一次
+	const approve = ["Approve Once", "Approve"].find((o) =>
+		req.options.includes(o),
+	);
 	if (!approve || !req.options.includes(DENY)) return null;
 	const [head = "", ...rest] = req.title.split("\n");
 	const tool = head.slice(HEAD.length);
@@ -257,6 +259,23 @@ function clauses(detail: string): string[] {
 		const m = CLAUSE.exec(l);
 		return m?.[1] ? [m[1].split(ELIDED)[0] ?? ""] : [];
 	});
+}
+
+/** 记住的授权（Core `always-ask-cached`）：管文件、目录还是同一个对象，只管本会话还是以后都算。认不出的按原文显示。 */
+export function grantOf(option: string): {
+	what: "folder" | "file" | "target";
+	always: boolean;
+	name?: string;
+} | null {
+	const m = /^(Always )?Approve(?:( File)| Directory: ([\s\S]+))?$/.exec(
+		option,
+	);
+	if (!m) return null;
+	return {
+		what: m[3] ? "folder" : m[2] ? "file" : "target",
+		always: m[1] !== undefined,
+		name: m[3],
+	};
 }
 
 /** 「本会话都允许 X」选项里的 X；其余选项按原文显示。 */

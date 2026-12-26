@@ -72,6 +72,13 @@ describe("拒绝并附说明", () => {
 		expect(second?.[2]).toBe(first?.[2]);
 	});
 
+	it("别处已经处理：说明没发，也不再交拒绝", async () => {
+		say.mockRejectedValueOnce(new OmpCommandError("steer", "ui_resolved", "x"));
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		expect(order).toEqual([]);
+		expect(say.mock.calls[0]?.[3]).toBe("a1");
+	});
+
 	it("说明被退回时同样不当作已经答过，重试换新的键", async () => {
 		say.mockRejectedValueOnce(
 			new OmpCommandError("steer", "send_returned", "x"),

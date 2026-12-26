@@ -1877,8 +1877,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// 没写忙时怎么办的会被它拒收
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
 		h.StreamingBehavior = "followUp"
-	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && t.queuedBehind() {
-		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反
+	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && !t.live.HasUI(deniesOf(frame)) && t.queuedBehind() {
+		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反。
+		// 附在审批上的说明除外：它要和拒绝一起被读到
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
 		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
 	} else if p != nil && p.origin == originAuto && (h.Type == "steer" || h.StreamingBehavior == "steer") && t.kind == KindWork {
@@ -1998,6 +1999,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	frame = withoutImageRefs(frame)
 	if key := attemptKey(frame); key != "" {
 		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
+	}
+	if deniesOf(frame) != "" {
+		frame = mustSetKeys(frame, map[string]any{orynDeniesKey: nil})
 	}
 	if keptOf(frame) != (keptCopy{}) {
 		frame = mustSetKeys(frame, map[string]any{orynKeptKey: nil})
@@ -2481,6 +2485,14 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		if err != nil {
 			return nil, err
+		}
+	}
+	if id := deniesOf(frame); id != "" {
+		t.mu.Lock()
+		open := t.live.HasUI(id)
+		t.mu.Unlock()
+		if !open {
+			return nil, ErrUIResolved
 		}
 	}
 	steers := ""

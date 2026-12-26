@@ -673,6 +673,7 @@ export function UiRequestCard({
 				<ToolApprovalBody
 					id={req.id}
 					approval={approval}
+					said={send?.note?.text}
 					answer={(value, note) =>
 						answer(
 							{ type: "extension_ui_response", id: req.id, value },

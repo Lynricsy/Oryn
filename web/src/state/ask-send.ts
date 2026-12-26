@@ -51,9 +51,9 @@ export interface AskSend {
 	message?: string;
 	/**
 	 * 拒绝时附的说明：先作为主人的消息送到，再交拒绝。反过来 agent 一收到拒绝就接着做，说明会落在它的下一步后面。
-	 * `key` 是这条消息的幂等键，重试不会再说一遍。
+	 * `key` 是这条消息的幂等键，重试不会再说一遍；`sent` 表示已经送到。
 	 */
-	note?: { text: string; key: string };
+	note?: { text: string; key: string; sent?: boolean };
 	/** 主人点的「不回答」（见 {@link declineAsk}） */
 	declined?: boolean;
 	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
@@ -146,7 +146,7 @@ export async function sendAskAnswer(
 		getThreadStore(threadId)
 			.getState()
 			.pendingUi.find((r) => r.id === response.id) ?? prev?.req;
-	const note = said && {
+	const note: AskSend["note"] = said && {
 		text: said.text,
 		key:
 			said.key ??
@@ -174,13 +174,28 @@ export async function sendAskAnswer(
 	const ended = () => store.getState()[id]?.key !== key;
 	if (note) {
 		try {
-			await realtime.answerByMessage(threadId, note.text, note.key);
+			await realtime.answerByMessage(
+				threadId,
+				note.text,
+				note.key,
+				response.id,
+			);
+			note.sent = true;
 		} catch (e) {
 			if (ended()) return;
 			// 说明没送到就不交拒绝。明确失败的键服务端只会重放那次的错误，重试换新键
 			if (answerFailure(e) !== "unsure") note.key = commandKey();
 			if (!again) markAskSent(threadId, response.id, undefined);
-			settle(e);
+			// 已在别处处理：说明没有发出去，由 `LostAnswers` 留着
+			settle(
+				answerFailure(e) === "resolved"
+					? new OmpCommandError(
+							"steer",
+							"answer_undelivered",
+							i18n.t("ui.approval.elsewhere"),
+						)
+					: e,
+			);
 			return;
 		}
 		if (ended()) return;
@@ -213,6 +228,9 @@ export async function sendAskAnswer(
 			settle(timedOut ? undefined : error);
 			return;
 		}
+		// 说明送到之后，别处抢先处理了这件：说清楚拒绝没有生效
+		else if (note && !again)
+			showToast({ text: i18n.t("ui.approval.noteOnly"), tone: "err" });
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
 		else if (!again) markAskSent(threadId, response.id, undefined);
 	}

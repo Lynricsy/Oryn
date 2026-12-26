@@ -1716,15 +1716,26 @@ export class RealtimeClient {
 	/**
 	 * 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）。消息不认提问编号，断线期间提问可能已经结束，
 	 * 所以断线即失败、不自动补发，由主人看着卡片用同一个 `key` 重试。
+	 * `denies`：这是拒绝那条审批时附的说明，审批已在别处处理时服务端不发，回 `ui_resolved`。
 	 */
 	async answerByMessage(
 		threadId: string,
 		message: string,
 		key: string,
+		denies?: string,
 	): Promise<void> {
 		await this.requestChecked(
 			"steer",
-			{ type: "cmd", threadId, frame: { type: "steer", message }, key },
+			{
+				type: "cmd",
+				threadId,
+				frame: {
+					type: "steer",
+					message,
+					...(denies && { orynDenies: denies }),
+				},
+				key,
+			},
 			DEFAULT_TIMEOUT_MS,
 			undefined,
 			true,

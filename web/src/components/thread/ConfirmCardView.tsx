@@ -13,7 +13,7 @@ import {
 	describeFact,
 } from "../../lib/confirm-card";
 import { formatBytes, formatDateTime } from "../../lib/format";
-import { DiffBlock, useLiveNow } from "../../tool-render/parts";
+import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { CodeBlock } from "../markdown/Markdown";
 import { Icon } from "../ui/icons";
@@ -41,9 +41,11 @@ export function ConfirmCardView({
 }): ReactNode {
 	const { t } = useTranslation();
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
-	// 卡头已经写了要做什么；说明里多出时刻或重复规则时才再写一句
+	// 卡头写全了要对什么做什么，才不再写一遍；时刻、重复规则、付款内容这些卡头没有的照写
 	const extra = card.at !== undefined || card.repeat !== undefined;
-	const titled = cardTitle(card, t, (k) => i18n.exists(k)) !== null;
+	const titled =
+		card.object !== undefined &&
+		(cardTitle(card, t, (k) => i18n.exists(k))?.includes(card.object) ?? false);
 	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
 	const details = card.params;
 	const diff = card.diff;
@@ -129,13 +131,15 @@ export function ConfirmCardView({
 							className="tv-card"
 							style={{ border: 0, background: "transparent" }}
 						>
-							<DiffBlock
-								diff={diff.unified.replaceAll(
-									REDACTED_CHANGED,
-									`*** ${t("assistant.card.diff.changed")}`,
-								)}
-								maxLines={40}
-							/>
+							<ShowAllLines value>
+								<DiffBlock
+									diff={diff.unified.replaceAll(
+										REDACTED_CHANGED,
+										`*** ${t("assistant.card.diff.changed")}`,
+									)}
+									maxLines={40}
+								/>
+							</ShowAllLines>
 						</div>
 					) : (
 						<p className="m-0 text-muted text-xs">

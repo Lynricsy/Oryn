@@ -235,3 +235,18 @@ func (s *Service) settleAnswerLocked(t *thread, d *uiDelivery, err error) {
 func (s *Service) awaitingReplay(t *thread) bool {
 	return t.unsynced && t.agentStatus != apigen.AgentStatusExited && !orbGoingDown(s.orbState(t.orbID))
 }
+
+// orynDeniesKey 是主人拒绝审批时附的说明上那条审批的 id：说明先送到、拒绝随后交。审批已经不在时不受理（ErrUIResolved），
+// 免得别处已经批了，这里还留下一句「不要做」。写给 Core 之前去掉。
+const orynDeniesKey = "orynDenies"
+
+func deniesOf(frame []byte) string {
+	if !bytes.Contains(frame, []byte(`"`+orynDeniesKey+`"`)) {
+		return ""
+	}
+	var f struct {
+		ID string `json:"orynDenies"`
+	}
+	_ = json.Unmarshal(frame, &f)
+	return f.ID
+}

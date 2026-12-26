@@ -130,6 +130,44 @@ describe("工具审批卡", () => {
 		expect(names()).toContain("运行");
 	});
 
+	it("长改动、长参数和长脚本一样，看过全文才能允许；换出来的按钮重新防误触", () => {
+		const req = {
+			...frame("审批 MCP"),
+			title: `Allow tool: mcp__a_b\nArguments:\n${Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n")}`,
+		} as ExtensionUiRequest;
+		mount(req);
+		settle();
+		expect(screen.queryByText(/line 39/)).toBeNull();
+		expect(names()).toEqual(["拒绝", "说明原因", "看全文"]);
+		act(() => click("看全文"));
+		expect(screen.getByText(/line 39/)).toBeVisible();
+		click("允许");
+		expect(sent()).toEqual([]);
+		settle();
+		click("允许");
+		expect(sent()).toEqual([["T-tool", reply("Approve")]]);
+	});
+
+	it("「允许」只批这一次；记住的选项写明管什么、管多久，再确认一次", () => {
+		mount({
+			...frame("审批"),
+			title: "Allow tool: read\nTarget: src",
+			options: ["Approve", "Always Approve", "Approve Once", "Deny"],
+		} as ExtensionUiRequest);
+		settle();
+		click("更多");
+		settle();
+		click("以后都允许");
+		expect(
+			screen.getByText("以后所有对话里，对同一个对象的同类操作都不再问。"),
+		).toBeVisible();
+		settle();
+		click("返回");
+		settle();
+		click("允许");
+		expect(sent()).toEqual([["T-tool", reply("Approve Once")]]);
+	});
+
 	it("看不全的只能拒绝", () => {
 		mount(frame("审批 看不全"));
 		expect(names()).toEqual(["拒绝", "说明原因"]);

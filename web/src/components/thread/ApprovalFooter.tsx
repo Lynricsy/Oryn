@@ -61,6 +61,7 @@ export function ApprovalFooter({
 	onDeny,
 	deny,
 	note,
+	said,
 	more = [],
 	blocked,
 	instead,
@@ -80,6 +81,8 @@ export function ApprovalFooter({
 	deny?: string;
 	/** 可以附说明拒绝 */
 	note?: boolean;
+	/** 上次没送到的说明：接着改 */
+	said?: string;
 	more?: ApprovalMore[];
 	/** 不能批准：只留拒绝 */
 	blocked?: boolean;
@@ -89,16 +92,16 @@ export function ApprovalFooter({
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [step, setStep] = useState<Step>("ask");
-	const [text, setText] = useState("");
+	const [step, setStep] = useState<Step>(said ? "note" : "ask");
+	const [text, setText] = useState(said ?? "");
 	const armed = useRef(0);
 	const back = useRef<HTMLButtonElement>(null);
 	const field = useRef<HTMLInputElement>(null);
 	const denyButton = useRef<HTMLButtonElement>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了一件就回到第一步
 	useLayoutEffect(() => {
-		setStep("ask");
-		setText("");
+		setStep(said ? "note" : "ask");
+		setText(said ?? "");
 	}, [armKey]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了一件或换了一步，按钮的位置和意思都变了，重新计时
 	useLayoutEffect(() => {

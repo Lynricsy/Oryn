@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import {
 	type ApprovalCall,
 	foldSource,
+	grantOf,
 	parseToolApproval,
 	sessionSubject,
 	type ToolApproval,
@@ -15,7 +16,7 @@ import {
 import type { ExtensionUiRequest } from "../../omp/types";
 import { useThread } from "../../state/stores";
 import { messageOf } from "../../state/thread-reducer";
-import { CommandLine } from "../../tool-render/parts";
+import { CommandLine, ShowAllLines } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { editRenderer } from "../../tool-render/tools/edit";
 import { mcpOrigin } from "../../tool-render/tools/xdev";
@@ -124,6 +125,9 @@ export function approvalTitle(
 	}
 }
 
+const plain = (v: unknown): string =>
+	typeof v === "string" ? v : JSON.stringify(v, null, 1);
+
 const PRE =
 	"m-0 whitespace-pre-wrap rounded-lg bg-inset px-3 py-2.5 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]";
 
@@ -148,6 +152,7 @@ export function ToolApprovalBody({
 	approval: a,
 	answer,
 	note = true,
+	said,
 }: {
 	/** 请求的 id */
 	id: string;
@@ -155,6 +160,8 @@ export function ToolApprovalBody({
 	answer: (value: string, note?: string) => void;
 	/** 能不能附说明拒绝 */
 	note?: boolean;
+	/** 上次没送到的说明 */
+	said?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [whole, setWhole] = useState(false);
@@ -162,8 +169,17 @@ export function ToolApprovalBody({
 		() => (a.source ? foldSource(a.source.text) : null),
 		[a.source],
 	);
-	const hidden = whole ? 0 : (folded?.hidden ?? 0);
+	const rest = useMemo(() => foldSource(a.detail), [a.detail]);
+	const longEdit = useMemo(
+		() =>
+			a.edit !== undefined &&
+			foldSource(Object.values(a.edit).map(plain).join("\n")).hidden > 0,
+		[a.edit],
+	);
+	const hidden = whole ? 0 : (folded?.hidden ?? 0) + rest.hidden;
 	const text = whole ? a.source?.text : folded?.shown;
+	const detail = whole ? a.detail : rest.shown;
+	const unread = hidden > 0 || (longEdit && !whole);
 	const run = a.kind === "command" || a.kind === "code";
 	const EditInput = editRenderer.Input;
 	return (
@@ -202,13 +218,15 @@ export function ToolApprovalBody({
 					)}
 					{a.edit && EditInput && (
 						<div
-							className="tv-card"
+							className={`tv-card ${longEdit && !whole ? "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]" : ""}`}
 							style={{ border: 0, background: "transparent" }}
 						>
-							<EditInput name={a.tool} args={a.edit} />
+							<ShowAllLines value>
+								<EditInput name={a.tool} args={a.edit} />
+							</ShowAllLines>
 						</div>
 					)}
-					{a.detail && <pre className={PRE}>{a.detail}</pre>}
+					{detail && <pre className={PRE}>{detail}</pre>}
 					{a.truncated && (
 						<p
 							data-approval-truncated=""
@@ -226,7 +244,9 @@ export function ToolApprovalBody({
 				</div>
 			</CardScroll>
 			<ApprovalFooter
-				armKey={id}
+				// 展开全文后按钮变成批准，重新计防误触的时间
+				armKey={unread ? `${id}:unread` : id}
+				said={said}
 				level={a.level}
 				approve={t(run ? "ui.approval.run" : "ui.approval.allow")}
 				sure={t(run ? "ui.approval.sureRun" : "ui.approval.sureAllow")}
@@ -235,7 +255,7 @@ export function ToolApprovalBody({
 				note={note}
 				blocked={a.truncated}
 				instead={
-					hidden > 0 ? (
+					unread ? (
 						<Button
 							className="pointer-coarse:h-11"
 							onClick={() => setWhole(true)}
@@ -247,10 +267,28 @@ export function ToolApprovalBody({
 				more={a.more.map((opt) => {
 					const subject = sessionSubject(opt);
 					const name = subject && toolLabel(subject);
+					const grant = name ? null : grantOf(opt);
+					const span = grant?.always ? "always" : "session";
 					return {
 						key: opt,
-						label: name ? t("ui.approval.session", { name }) : opt,
-						scope: name ? t("ui.approval.sessionScope", { name }) : opt,
+						label: name
+							? t("ui.approval.session")
+							: !grant
+								? opt
+								: grant.what === "folder"
+									? t(`ui.approval.grant.${span}Folder`)
+									: t(`ui.approval.grant.${span}`),
+						scope: name
+							? t("ui.approval.sessionScope", { name })
+							: grant
+								? t(`ui.approval.grant.${span}Scope`, {
+										name:
+											grant.name ??
+											t(
+												`ui.approval.grant.${grant.what === "file" ? "file" : "target"}`,
+											),
+									})
+								: opt,
 						onConfirm: () => answer(opt),
 					};
 				})}

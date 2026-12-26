@@ -118,6 +118,14 @@ const CARDS: Record<
 		button: "完成",
 	},
 	守门人: { thread: id("b011"), button: "拒绝" },
+	工具审批: {
+		req: ui("select", {
+			title: `Allow tool: launch\n${LINES.join("\n")}`,
+			options: ["Approve", "Approve launch for this session", "Deny"],
+			approval: true,
+		}),
+		button: "允许",
+	},
 	换配置: { button: "批准" },
 };
 
@@ -174,20 +182,18 @@ for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
 		await go.click();
 	});
 
-test("守门人：窗口矮到放不下三个选项时，滚动能够到最后一个", async ({
+test("守门人：窗口只有 340 高，拒绝和批准不用滚就够得着", async ({
 	page,
 	isMobile,
 }) => {
-	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
+	test.skip(isMobile, "视口由用例自己定");
 	await page.setViewportSize({ width: 1280, height: 340 });
 	await page.goto(`/t/${id("b011")}`);
 	const card = page.getByTestId("dock-tray").getByRole("dialog");
-	const deny = card.getByRole("button", { name: "拒绝", exact: true });
-	await expect(deny).toBeAttached();
-	expect(await reachable(deny)).toBe("按钮被裁掉或盖住");
-	await card.locator("[data-gate-options]").hover();
-	await page.mouse.wheel(0, 600);
-	await expect.poll(() => reachable(deny)).toBe("");
+	for (const name of ["拒绝", "批准…"])
+		await expect
+			.poll(() => reachable(card.getByRole("button", { name, exact: true })))
+			.toBe("");
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */

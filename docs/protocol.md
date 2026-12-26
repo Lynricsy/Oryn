@@ -2682,6 +2682,17 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 - 技能 `oryn-library` 与 `oryn-setup` 一样写到 `~/.agents/skills/oryn-library/SKILL.md`（orbd 每次启动覆盖）。
 - runner（M21）：没有 `oryn` CLI 与 `orbd.sock`；扩展注册工具 `oryn_library_put{path, name?}`，经 `~/.oryn/orbd/runner.sock` 发 `library.put`。orbd 额外要求 `path` 本身是普通文件（非目录、非符号链接）且解析符号链接后严格位于调用方线程最近一次启动 agent 的工作目录之内，再走同一条 ctl `library.put` → `library.fetch` 链路；runner 版技能写到 `~/.oryn/omp/agent/skills/oryn-library/SKILL.md`（不写 `oryn-setup`）。
 
+## 对话目录
+
+按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+
+- 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
+- 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
+- `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
+- 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
+
 ## 在对话中查找
 
 线程页查找条（Ctrl/⌘+F）的数据源：`GET /api/v1/threads/{id}/find?q=` → `ThreadFindResults{hits: {entryId, seq}[], indexing}`，实现在 `internal/search/find.go`。
@@ -7643,5 +7654,6 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **不丢、不重复**：正文与别的消息一样落在 `thread_sends`，直到旁问有了去处：答完；Core 把整理后的要求（`custom_message` 的 `btw-inject`）或原话放进主会话；或者退回输入框。没答完时主任务正常结束的，Core 把原话发给主任务；主人停止、出错、agent 进程没了的退回输入框；控制面重启后接着等。
 - **丢帧之后**：断线太久或控制面重启时，说明结束的那一帧可能丢了。重新同步后控制面用 Core 的 `get_btw_history` 核对还没有去处的旁问：答完的补上回答，还在答的继续等；会话静止后仍没有去处的对照会话记录，原话或整理后的要求在里面就是送达，不在就退回输入框。不会再写给 agent。
 - **卡片**：表 `thread_asides` 存问题、回答与去向，与会话条目同样是原文、只给主人看。快照的 `asides` 给出全部；变化时发 `oryn_aside`（`aside` 是完整的一条），回答增量是 `oryn_aside_delta`（`id`、`delta`）。`afterSeq` 是它在转录里的位置。
+- **拒绝审批时附的说明**：`steer` 帧带 `orynDenies: <审批的请求 id>`，不带 `orynAside`。审批还在时先于其它排着的消息交给 agent，客户端等它的回执再交拒绝，于是两者出现在 agent 的同一次请求里；审批已经不在时回 `ui_resolved`，说明不发。
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。

@@ -3,6 +3,7 @@ import type { ExtensionUiRequest } from "../omp/types";
 import {
 	type ApprovalCall,
 	foldSource,
+	grantOf,
 	parseToolApproval,
 } from "./tool-approval";
 
@@ -123,6 +124,26 @@ describe("看不看得全", () => {
 		expect(foldSource("y".repeat(1500)).hidden).toBe(1);
 		expect(foldSource("ls")).toEqual({ shown: "ls", hidden: 0 });
 	});
+});
+
+it("有「Approve Once」时，它才是只批这一次；「Approve」是把对象记住", () => {
+	const a = parseToolApproval({
+		type: "extension_ui_request",
+		id: "a1",
+		method: "select",
+		title: "Allow tool: read\nTarget: src",
+		options: ["Approve", "Always Approve", "Approve Once", "Deny"],
+		approval: true,
+	});
+	expect(a?.approve).toBe("Approve Once");
+	expect(a?.more).toEqual(["Approve", "Always Approve"]);
+	expect(grantOf("Approve")).toMatchObject({ what: "target", always: false });
+	expect(grantOf("Always Approve Directory: ~/repo")).toEqual({
+		what: "folder",
+		always: true,
+		name: "~/repo",
+	});
+	expect(grantOf("Approve everything")).toBeNull();
 });
 
 it("选项不是已知写法时不当审批卡，由普通选择题按原文显示", () => {

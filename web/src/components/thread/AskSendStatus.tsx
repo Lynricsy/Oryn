@@ -78,7 +78,8 @@ export function AskSendStatus({
 								{t("common.cancel")}
 							</Button>
 						)}
-						{send && !sending && !rewritten && (
+						{/* 附说明的拒绝由卡片自己再交：说明可能又改过 */}
+						{send && !sending && !rewritten && !send.note && (
 							<Button
 								size="sm"
 								icon="refresh"

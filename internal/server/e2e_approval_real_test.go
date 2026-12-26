@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -134,7 +135,7 @@ func TestE2EToolApprovalRealOmp(t *testing.T) {
 		name := r.calling("echo out-4")
 		q := r.approvals(1)[0]
 		text, note := r.hold()
-		assert.Contains(t, r.keyed(map[string]any{"type": "steer", "message": "只列出来，不要运行 " + text}), `"success":true`)
+		assert.Contains(t, r.keyed(map[string]any{"type": "steer", "message": "只列出来，不要运行 " + text, "orynDenies": q.ID}), `"success":true`)
 		require.Len(t, r.approvals(1), 1, "说明不会把审批结束掉")
 		r.answer(q, "Deny")
 		r.running(note)
@@ -142,7 +143,39 @@ func TestE2EToolApprovalRealOmp(t *testing.T) {
 		assert.Contains(t, last, "Tool call denied by user: bash")
 		assert.Contains(t, last, "只列出来，不要运行")
 		assert.Equal(t, 1, r.seen(name), "收到拒绝之后没有不带说明的请求")
+		assert.NotContains(t, last, "orynDenies")
 		close(r.llm.gate(note))
+		r.idle()
+	})
+
+	t.Run("审批已在别处处理：附给它的说明不发", func(t *testing.T) {
+		r.calling("echo out-5", "echo out-6")
+		all := r.approvals(2)
+		r.answer(all[0], "Approve")
+		r.approvals(1)
+		note, _ := json.Marshal(map[string]any{"type": "steer", "message": "别跑这个", "orynDenies": all[0].ID})
+		err := r.srv.Threads.CommandKeyed(context.Background(), r.id, ids.New("k"), note, func(json.RawMessage) {})
+		require.ErrorIs(t, err, threads.ErrUIResolved)
+		r.answer(all[1], "Deny")
+		r.idle()
+		assert.NotContains(t, r.lastRequest(), "别跑这个")
+	})
+
+	t.Run("前面有排到后面的消息：说明仍和拒绝一起被读到", func(t *testing.T) {
+		name := r.calling("echo out-7")
+		q := r.approvals(1)[0]
+		behind, later := r.hold()
+		assert.Contains(t, r.keyed(map[string]any{"type": "prompt", "message": "接着做 " + behind}), `"success":true`)
+		text, note := r.hold()
+		assert.Contains(t, r.keyed(map[string]any{"type": "steer", "message": "先别跑 " + text, "orynDenies": q.ID}), `"success":true`)
+		r.answer(q, "Deny")
+		r.running(note)
+		assert.Contains(t, r.lastRequest(), "Tool call denied by user: bash")
+		assert.Equal(t, 1, r.seen(name))
+		assert.Zero(t, r.seen(later), "排在后面的还没轮到")
+		close(r.llm.gate(note))
+		r.running(later)
+		close(r.llm.gate(later))
 		r.idle()
 	})
 }
