@@ -1,17 +1,13 @@
 package threads
 
 import (
-	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"math"
+	"slices"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
-	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
@@ -37,6 +33,8 @@ type TurnEvent struct {
 	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 的最后一条回复是 [SILENT]（silentReply）。
 	// 线程已按沉默处理（不置未读、不发完成通知）；消费方据此不再交给助手。
 	Quiet bool
+	// NotRun 为真表示这次投递确定没有执行：没写给 agent、被拒收，或排队时被移走（Status 为 TurnError）。主人停止作废的只在 RecoveredOutcomeMatch 里为真。
+	NotRun bool
 	// Stop 是中止这个回合的一方（Status 为 TurnAborted 时）；零值 = 来源不明。
 	Stop Stopper
 }
@@ -101,16 +99,30 @@ func (s *Service) endTurn(threadID string, ev TurnEvent) {
 
 // failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的）及其附带标签，并清掉标签保证只结算一次。
 func (s *Service) failTagged(threadID string, p *pendingCmd, msg string) {
+	s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg})
+}
+
+// failTaggedAs 同 failTagged；notRun 见 TurnEvent.NotRun（附带标签是续跑接着的回合，那几次投递执行过）。
+func (s *Service) failTaggedAs(threadID string, p *pendingCmd, msg string, notRun bool) {
+	if p != nil {
+		s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg, NotRun: notRun && len(p.extraTags) == 0})
+	}
+}
+
+// endTagged 同 failTagged，终态由 ev 给出：写给 agent 之后就没有了消息的是 TurnUnknown。
+func (s *Service) endTagged(threadID string, p *pendingCmd, ev TurnEvent) {
 	if p == nil {
 		return
 	}
 	if p.tag != "" {
 		tag := p.tag
 		p.tag = ""
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	for _, tag := range p.extraTags {
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	p.extraTags = nil
 }
@@ -120,7 +132,8 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 	switch p.cmdType {
 	case "prompt", "abort_and_prompt":
 		if !r.Success {
-			s.failTagged(t.id, p, env.ErrorText())
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
+			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}
 		var d struct {
@@ -140,11 +153,14 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 		t.steers = append(t.steers, p.extraTags...)
 		p.tag, p.extraTags = "", nil
 	case "steer":
+		if !r.Success {
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
+		}
 		if p.tag == "" {
 			return
 		}
 		if !r.Success {
-			s.failTagged(t.id, p, env.ErrorText())
+			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}
 		t.steers = append(t.steers, p.tag)
@@ -265,7 +281,7 @@ type promptResultFrame struct {
 
 // onPromptResultLocked 处理 prompt_result（规则 5）：按 id 找回合（没有 id 时取最早一项），有标签则发终态。
 // 调用方持有 t.mu。
-func (s *Service) onPromptResultLocked(t *thread, line []byte) {
+func (s *Service) onPromptResultLocked(t *thread, line []byte, notStarted bool) {
 	if len(t.turns) == 0 {
 		return
 	}
@@ -300,10 +316,30 @@ func (s *Service) onPromptResultLocked(t *thread, line []byte) {
 	if ev.Status == TurnError && ev.Error == "" {
 		ev.Error = defaultProviderError
 	}
-	if y := t.lastYield; y != nil {
+	if notStarted {
+		ev.HasText, ev.NotRun = true, true // 没有执行：没有正文，上一个回合的不是它的
+	} else if y := t.lastYield; y != nil {
 		ev.Text, ev.HasText, ev.Quiet = y.text, true, y.quiet
 	}
 	s.endTurn(t.id, ev)
+}
+
+// removeTagLocked 结算一条排队时被移走的投递。Core 之后仍会按别的回合的结局给它发 prompt_result，不能算它的。调用方持有 t.mu。
+func (s *Service) removeTagLocked(t *thread, tag string) {
+	if tag == "" {
+		return
+	}
+	i := slices.IndexFunc(t.turns, func(ref turnRef) bool { return ref.tag == tag })
+	j := slices.Index(t.steers, tag)
+	switch {
+	case i >= 0:
+		t.turns[i].tag = ""
+	case j >= 0:
+		t.steers = slices.Delete(t.steers, j, j+1)
+	default:
+		return
+	}
+	s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: queueRemovedError, HasText: true, NotRun: true})
 }
 
 // promptStatus 把 prompt_result.status 映射到 TurnEvent.Status（未知取值 → unknown）。
@@ -377,108 +413,6 @@ func truncText(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
-}
-
-// recoverPage 是 RecoveredOutcome 读条目的分页大小。
-const recoverPage = 500
-
-// RecoveredOutcome 从已入库的转录推断一次没有标签关联的投递（重启前已下发）的终态（补充契约 C1.6）。
-// anchorPrefix 是该投递首条用户消息正文的开头（来源头行前缀，见 C9.3）；since 是投递时间（毫秒）。
-// 等同于以「正文以 anchorPrefix 开头」为匹配函数调用 RecoveredOutcomeMatch。
-func (s *Service) RecoveredOutcome(ctx context.Context, threadID, anchorPrefix string, since int64) (ev TurnEvent, ok bool, err error) {
-	return s.RecoveredOutcomeMatch(ctx, threadID, func(text string) bool { return strings.HasPrefix(text, anchorPrefix) }, since)
-}
-
-// RecoveredOutcomeMatch 是 RecoveredOutcome 的一般形式：锚点是活动分支上 ts >= since、match(正文) 为真的第一条 user 消息。
-// 取锚点之后、下一条 user 消息之前，最后一条「结束回合」的 assistant 消息（stopReason 不是 toolUse / 空）：
-//
-//	stopReason == "error"   → TurnEvent{Status: TurnError, Error: errorMessage 或 "provider request failed"}
-//	stopReason == "aborted" → TurnEvent{Status: TurnAborted}
-//	其它                     → TurnEvent{Status: TurnCompleted}
-//
-// Text / HasText 取锚点之后到该消息为止最后一条有文本的 assistant 消息（同 C1 规则 4）。
-// ok=false：锚点不存在，或锚点之后还没有结束回合的 assistant 消息（转录复制尚未赶上，或回合未结束）。
-func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(text string) bool, since int64) (ev TurnEvent, ok bool, err error) {
-	rq := s.st.Reader()
-	row, err := rq.GetThread(ctx, threadID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return TurnEvent{}, false, ErrNotFound
-	}
-	if err != nil {
-		return TurnEvent{}, false, err
-	}
-	// TH1-09：只按链路定出活动分支后，再按 seq 仅拉取 message 条目（跳过子 agent、废弃分支及非 message 正文）。
-	links, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
-	if err != nil {
-		return TurnEvent{}, false, err
-	}
-	msgSeqs := transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
-	if len(msgSeqs) == 0 {
-		return TurnEvent{}, false, nil
-	}
-	bySeq := make(map[int64]transcript.Entry, len(msgSeqs))
-	for i := 0; i < len(msgSeqs); i += recoverPage {
-		end := min(i+recoverPage, len(msgSeqs))
-		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: msgSeqs[i:end]})
-		if err != nil {
-			return TurnEvent{}, false, err
-		}
-		for _, e := range rows {
-			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
-		}
-	}
-	branch := make([]transcript.Entry, 0, len(msgSeqs))
-	for _, seq := range msgSeqs {
-		if e, ok := bySeq[seq]; ok {
-			branch = append(branch, e)
-		}
-	}
-	anchor := -1
-	for i, e := range branch {
-		m, isMsg := transcript.ParseMessage(e)
-		if isMsg && m.Role == "user" && entryTime(e) >= since && match(m.Text) {
-			anchor = i
-			break
-		}
-	}
-	if anchor < 0 {
-		return TurnEvent{}, false, nil
-	}
-	var (
-		end      *yieldInfo
-		lastText string
-		hasText  bool
-	)
-	for _, e := range branch[anchor+1:] {
-		m, isMsg := transcript.ParseMessage(e)
-		if !isMsg {
-			continue
-		}
-		if m.Role == "user" {
-			break
-		}
-		if m.Role != "assistant" {
-			continue
-		}
-		if strings.TrimSpace(m.Text) != "" {
-			lastText, hasText = m.Text, true
-		}
-		var p struct {
-			Message assistantHead `json:"message"`
-		}
-		if json.Unmarshal(e.Payload, &p) != nil || p.Message.StopReason == "" || p.Message.StopReason == "toolUse" {
-			continue
-		}
-		y := assistantOutcome(p.Message)
-		if hasText {
-			y.text = truncText(lastText, MaxTurnTextRunes)
-		}
-		end = &y
-	}
-	if end == nil {
-		return TurnEvent{}, false, nil
-	}
-	return TurnEvent{ThreadID: threadID, Status: end.status, Error: end.err, Text: end.text, HasText: true}, true, nil
 }
 
 // entryTime 是条目的时间（毫秒）：取条目的 timestamp，缺失时取 message.timestamp。

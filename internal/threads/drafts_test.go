@@ -132,7 +132,7 @@ func TestDraftEditsSkipAutoOrigin(t *testing.T) {
 	f, th, a := draftThread(t)
 	_, err := f.s.PutDraft(f.ctx, th.id, "e1", "1.0", DraftInput{Kind: "email", Title: "周五会议改期", Text: mailDraft})
 	require.NoError(t, err)
-	_, err = f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"auto"}`), nil, originAuto, "")
+	_, err = f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"auto"}`), nil, originAuto, autoInfo{})
 	require.NoError(t, err)
 	assert.Equal(t, "auto", nextMessage(t, a))
 	assert.Nil(t, f.draftRow(th.id, "e1", "1.0").DeliveredAt)

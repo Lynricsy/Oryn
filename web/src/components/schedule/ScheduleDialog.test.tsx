@@ -341,6 +341,17 @@ describe("ScheduleDialog：每次新建线程", () => {
 			within(runs).getAllByText('create thread: provider "nope" not found'),
 		).toHaveLength(3);
 	});
+
+	it("回合中断、没有结束记录的运行：写明结果未确认，不显示错误码", async () => {
+		mount(
+			{ mode: "thread", threadId: M9_IDS.scheduledThread },
+			M9_IDS.threadSchedule,
+		);
+		await ready();
+		const runs = await within(dialog()).findByTestId("schedule-runs");
+		expect(within(runs).getByText(/结果未确认/)).toBeVisible();
+		expect(runs).not.toHaveTextContent("outcome_unknown");
+	});
 });
 
 describe("ScheduleDialog：预览", () => {

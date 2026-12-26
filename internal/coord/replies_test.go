@@ -1,9 +1,7 @@
 package coord
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 回话鉴权与登记的写入 / 回滚 / 消费互斥：send_message 在 repMu 下写了临时登记、投递失败回滚，期间到达的回话不能
@@ -45,21 +44,17 @@ func TestThreadReplyWaitsForRegistrationLock(t *testing.T) {
 	assert.Equal(t, CodeForbidden, ctlCode(t, <-done), "回滚掉的临时登记不算授权")
 	assert.Empty(t, e.sent())
 
-	// 终态回报的应答在别人持锁时到达：放锁之前不消费登记
+	// 别人持锁时终态回报被读到：放锁之前不消费登记
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w.ID, ReportTo: asst.ID, RequestedAt: e.c.nowMs(), Gen: "rep_live"}))
-	r := e.report(w.ID)
+	require.NoError(t, e.c.markSent(e.ctx, e.report(w.ID), e.c.nowMs(), false))
 	e.c.repMu.Lock()
-	acked := make(chan struct{})
-	go func() {
-		e.c.reportAcked(e.ctx, r, nil)
-		close(acked)
-	}()
+	m := threads.AutoMessage{Text: "report", Key: "rep_live", Peer: w.ID}
+	e.c.sent(e.ctx, asst.ID, m, "written")
+	e.c.read(e.ctx, asst.ID, m.Text)
 	time.Sleep(wait)
 	assert.Equal(t, "rep_live", e.report(w.ID).Gen, "持锁期间不消费登记")
 	e.c.repMu.Unlock()
-	<-acked
-	_, err = e.st.Q.GetThreadReport(e.ctx, w.ID)
-	assert.True(t, errors.Is(err, sql.ErrNoRows), "放锁后消费")
+	require.Eventually(t, func() bool { return !e.hasReport(w.ID) }, 5*time.Second, 5*time.Millisecond, "放锁后消费")
 	require.NoError(t, func() error {
 		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: w.ID, Target: asst.ID, Message: "补充"}))
 		return err
@@ -67,7 +62,7 @@ func TestThreadReplyWaitsForRegistrationLock(t *testing.T) {
 }
 
 // 工作线程回话：回报登记指向某协调对话时（回合再长也一样）线程能用 thread.send 补发给它（形同回报、outcome = message）；
-// 登记被消费或被别的对话替换后 24 小时内仍可，之后不行；没发过消息的对话、别的线程不行；按线程对限频；仍读不了协调对话。
+// 登记被消费后 24 小时内仍可，之后不行；没发过消息的对话、别的线程不行；按线程对限频；仍读不了协调对话。
 func TestThreadReplyToConversation(t *testing.T) {
 	e := newEnv(t, true)
 	alpha := e.project("alpha")
@@ -127,13 +122,18 @@ func TestThreadReplyToConversation(t *testing.T) {
 	e.clk.Add(2 * time.Minute)
 	assert.Equal(t, CodeForbidden, ctlCode(t, send(asst.ID, "迟到的消息")), "登记消费后超过 24 小时")
 
-	// 登记被别的对话替换：被替换的对话从此刻起还有 24 小时，新对话在登记期间一直可以
+	// 两个对话各有登记与窗口：一方的回报送出后只有它的窗口开始计时，另一方不受影响
 	ask(asst)
 	ask(chat)
 	e.sent()
-	require.NoError(t, send(asst.ID, "被替换之后"))
+	r, ok := e.reportTo(w.ID, asst.ID)
+	require.True(t, ok)
+	e.c.repMu.Lock()
+	e.c.consume(e.ctx, w.ID, r.Gen)
+	e.c.repMu.Unlock()
+	require.NoError(t, send(asst.ID, "回报之后的补充"))
 	e.clk.Add(replyWindow + time.Minute)
-	assert.Equal(t, CodeForbidden, ctlCode(t, send(asst.ID, "hi")), "被替换的登记超过 24 小时")
+	assert.Equal(t, CodeForbidden, ctlCode(t, send(asst.ID, "hi")), "登记消费后超过 24 小时")
 	require.NoError(t, send(chat.ID, "Space 的登记还在"))
 
 	e.clk.Add(10 * time.Minute) // 之前的发送滑出限频窗口

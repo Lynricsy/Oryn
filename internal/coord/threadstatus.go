@@ -163,7 +163,12 @@ func (s *Service) toolGetThreadStatus(ctx context.Context, c toolCtx) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	unconfirmed, err := s.unconfirmedReports(ctx, c.ThreadID)
+	if err != nil {
+		return nil, err
+	}
 	st := threadStatus{threadItem: newThreadItem(t, red, names, schedIDs), Kind: threads.KindWork, CreatedAt: t.CreatedAt, URL: s.threadURL(t.ID)}
+	st.UnconfirmedReport = unconfirmed[t.ID]
 	if t.Model != nil {
 		st.Model = red.Text(t.Model.Provider + "/" + t.Model.ID)
 	}

@@ -605,6 +605,7 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	schedule: "clock",
 	report: "list",
 	message: "robot",
+	messageStatus: "chats",
 	github: "github",
 	confirmation: "checkCircle",
 	automation: "bell",
@@ -809,7 +810,9 @@ function ThreadReport({
 		(thread && parseTitleCard(thread.title).text) ||
 		title ||
 		t("thread.untitled");
-	const now = (thread?.state ?? state) as ThreadState;
+	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
+	const aboutReport = state === "unknown" || state === "report_unconfirmed";
+	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
 	const stateText = t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
@@ -818,7 +821,7 @@ function ThreadReport({
 				aria-label={t("oryn.reportThread", { name, state: stateText })}
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
-				{thread || now in STATE_KNOWN ? (
+				{!aboutReport && (thread || now in STATE_KNOWN) ? (
 					<ThreadStateIcon state={now} size={13} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
@@ -837,7 +840,7 @@ function ThreadReport({
 					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0">{error}</span>
+					<span className="min-w-0 whitespace-pre-line">{error}</span>
 				</p>
 			)}
 		</div>
@@ -969,6 +972,17 @@ function UserMessage({
 								<Badge icon="bolt">{t("transcript.synthetic")}</Badge>
 							)}
 							{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
+							{oryn.exchange?.isReply && (
+								<Badge>{t("oryn.exchange.reply")}</Badge>
+							)}
+							{oryn.exchange?.needsReply && (
+								<Badge tone="accent">{t("oryn.exchange.needsReply")}</Badge>
+							)}
+							{oryn.exchange &&
+								!oryn.exchange.needsReply &&
+								!oryn.exchange.isReply && (
+									<Badge>{t("oryn.exchange.notice")}</Badge>
+								)}
 							{reaction && <ReactionBadge emoji={reaction} />}
 						</>
 					}
@@ -984,6 +998,11 @@ function UserMessage({
 					)}
 					{oryn.automation && <AutomationResults items={oryn.automation} />}
 					{oryn.research && <ResearchFindings items={oryn.research} />}
+					{oryn.header.kind === "messageStatus" && (
+						<p className={`text-muted ${MD_SIZE}`}>
+							{t(`oryn.messageStatusHint.${oryn.header.status}`)}
+						</p>
+					)}
 					{oryn.body && (
 						<Foldable
 							lines={oryn.body.split("\n").length}

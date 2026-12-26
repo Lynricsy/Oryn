@@ -614,7 +614,7 @@ type gateCoordinator struct {
 	allow bool
 }
 
-func (g gateCoordinator) MayResume(context.Context, string, string) bool { return g.allow }
+func (g gateCoordinator) MayResume(context.Context, string, string, string) bool { return g.allow }
 
 // 协调者派发的消息：重启后续投并照常结算；送不到（发起方没有权限了、无法确认）时按失败结算，协调者不会一直等。
 // 自己等应答的发起方（收件箱、定时、GitHub）重启后会自己重投，这里不再存一份。
@@ -622,7 +622,7 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		written, allow bool
 		want           string
-	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, returnError[returnUnknown]}} {
+	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, "?"}} {
 		t.Run(name, func(t *testing.T) {
 			f, th := startingThread(t)
 			if tc.written {
@@ -652,7 +652,11 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 			}
 			assert.Zero(t, countText(frames, "派活"))
 			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want}, o.turnEvents()[0])
+			want := TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: true}
+			if tc.written { // 不知道执行没有，不算失败
+				want = TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnUnknown}
+			}
+			assert.Equal(t, want, o.turnEvents()[0])
 			assert.Empty(t, f2.copies(th.id), "主人没有写过它")
 		})
 	}

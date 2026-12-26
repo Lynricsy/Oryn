@@ -92,7 +92,7 @@ func TestReportOutsideScope(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			sc := &reportScript{steps: []string{"ack"}}
-			e.c.autoDeliver = sc.deliver
+			e.c.autoDeliver = reads(e.c, sc.deliver)
 			consumed := func() {
 				t.Helper()
 				require.Eventually(t, func() bool { return !e.hasReport(target.ID) }, 5*time.Second, 10*time.Millisecond)
@@ -107,8 +107,8 @@ func TestReportOutsideScope(t *testing.T) {
 
 			// 同一次离开里的第二份回报：不再通知，登记照样消费
 			require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{
-				ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_two"}))
-			e.endTurn(target.ID, "rep_two", "REPLY-TWO")
+				ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_two_0000"}))
+			e.endTurn(target.ID, "rep_two_0000", "REPLY-TWO")
 			consumed()
 			assert.Len(t, sc.sentTexts(), 1)
 
@@ -136,12 +136,12 @@ func TestMayResumeOutsideScope(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			gen := e.askThread(chat, target.ID)
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", gen))
 			d.leave(e, sp, target.ID)
-			assert.False(t, e.c.MayResume(e.ctx, target.ID, gen))
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, "wdg_other"), "不是这次派发的")
+			assert.False(t, e.c.MayResume(e.ctx, target.ID, "", gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", "wdg_other"), "不是这次派发的")
 			d.goBack(e, sp, target.ID)
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", gen))
 		})
 	}
 }
@@ -161,7 +161,7 @@ func TestQuestionOutsideScope(t *testing.T) {
 	d.leave(e, sp, target.ID)
 	for range 2 {
 		e.c.repMu.Lock()
-		e.c.deliverReport(e.ctx, e.report(target.ID), threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: "QUESTION-TEXT"}, false, false)
+		e.c.deliverReport(e.ctx, e.report(target.ID), threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: "QUESTION-TEXT"}, false)
 		e.c.repMu.Unlock()
 	}
 	require.Len(t, sc.sentTexts(), 1)
@@ -178,7 +178,7 @@ func TestScopeNoticeRetried(t *testing.T) {
 	d := departures()[0]
 	e, sp, chat, target := leaveEnv(t, d.inSpace)
 	sc := &reportScript{steps: []string{"sync_fail", "ack_fail", "ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	gen := e.askThread(chat, target.ID)
 	d.leave(e, sp, target.ID)
 	e.endTurn(target.ID, gen, "REPLY-TEXT")
@@ -204,7 +204,7 @@ func TestReportOutsideScopeWithUnreadableSecret(t *testing.T) {
 			d := departures()[0]
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			sc := &reportScript{steps: []string{"ack"}}
-			e.c.autoDeliver = sc.deliver
+			e.c.autoDeliver = reads(e.c, sc.deliver)
 			src := &fakeReadSecrets{err: readErr}
 			e.c.SetReadSecrets(src, src)
 			gen := e.askThread(chat, target.ID)

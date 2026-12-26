@@ -408,8 +408,8 @@ func TestE2EM9Coordinator(t *testing.T) {
 	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+failed+" is now error (rep_", 60*time.Second)
 	assert.True(t, entriesContain(t, s, sp.ThreadID, `fakeomp: provider request failed`), "回报正文带 provider 的错误文本")
 	assert.Eventually(t, func() bool {
-		_, err := s.srv.Store.Q.GetThreadReport(context.Background(), failed)
-		return err != nil
+		rs, err := s.srv.Store.Q.ListThreadReports(context.Background(), failed)
+		return err == nil && len(rs) == 0
 	}, 10*time.Second, 20*time.Millisecond, "回报被接受后消费登记")
 	s.idle(sp.ThreadID)
 

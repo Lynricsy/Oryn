@@ -324,7 +324,7 @@ func TestItemCreateThreadAndReport(t *testing.T) {
 
 	e.c.autoDeliver = (&itemMailSink{}).deliver
 	e.c.repMu.Lock()
-	e.c.deliverReport(e.ctx, e.report(tid), threads.StateIdle, reportBody{Outcome: "ok", Reply: "done"}, false, false)
+	e.c.deliverReport(e.ctx, e.report(tid), threads.StateIdle, reportBody{Outcome: "ok", Reply: "done"}, false)
 	e.c.repMu.Unlock()
 	select {
 	case text := <-e.texts:
