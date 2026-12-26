@@ -1,5 +1,6 @@
 /** 后台任务的共用小件：状态外观、任务字形（带状态角标）、一行名字与最近一行输出。面板分组与任务对话框共用。 */
 import type { ReactNode } from "react";
+import { elapsedSince } from "../../lib/server-clock";
 import type { JobStatus, JobView } from "../../state/jobs";
 import type { Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -97,6 +98,8 @@ export function jobStage(job: JobView): string | undefined {
 export function jobElapsed(job: JobView, now: number): number | undefined {
 	if (job.durationMs !== undefined) return job.durationMs;
 	if (job.startedAt === undefined) return undefined;
-	const end = job.status === "running" ? now : job.endedAt;
-	return end === undefined ? undefined : Math.max(0, end - job.startedAt);
+	if (job.status === "running") return elapsedSince(job.startedAt, now);
+	return job.endedAt === undefined
+		? undefined
+		: Math.max(0, job.endedAt - job.startedAt);
 }

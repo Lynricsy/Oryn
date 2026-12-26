@@ -1286,6 +1286,8 @@ Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这�
 |`poll`|有 `active` webhook 的仓库|每 30 秒读一次 `GET /repos/{o}/{r}/hooks/{id}/deliveries`；最近 10 分钟收到过实时投递时放宽到 5 分钟。第一次只建立基线，之后为游标之后的新投递补取详情。GitHub 访问不到 webhook 地址时，投递照样记进日志，靠这条路补齐|单独计额：资源 `webhook_deliveries`，500 次/小时，列表与详情各计 1 次。带 `If-None-Match` 返回 304 时不计数。剩余低于 50 时暂停到 `X-RateLimit-Reset`|
 |`rest`|没有 `active` webhook 的情况（`no_admin`、`org_restricted` 等）|**仓库级**：已绑定、有启用规则的仓库，每 60 秒用我的账号读 `issues?since=`（新 PR 也从这里发现）、`issues/comments?since=`、`actions/runs?event=push&status=completed`。**对象级**：线程关联的 issue 与 PR（包括向上游开的 PR），每 60 秒用线程 orb 的槽位读本体、评论、评审、行内评论、head 的 `check-runs` 与 `status`。请求都带 ETag，304 不产生事件。对象进入终态满 24 小时后不再轮询|按槽位记核心额度：`X-RateLimit-Remaining` 低于 500（`rateLimitFloor`）时该槽位的轮询间隔加倍，耗尽时暂停到 `X-RateLimit-Reset`|
 
+此外每 10 分钟用 GraphQL 核对一次关联 PR 的状态与检查结果（每个 PR 1 次请求，一轮至多 100 个）：范围是未归档线程的打开的 PR，以及最近 14 天内有变化、还没合并或检查没跑完就合并的 PR。GitHub 上的状态与库里不同且已过 5 分钟时按 GitHub 的更正，漏收或乱序的事件由此补上。
+
 设置页「仓库 webhook」卡片按仓库列出状态（`active` / `no_admin` / `org_restricted` / `sso_required` / `error`）和最近一次投递，来源显示为「实时」或「轮询」。GitHub 拒绝创建或改写 webhook 时，状态为 `error`，GitHub 的报错显示在列表里，下一轮同步会重试。如果是 GitHub 不接受 webhook 地址，就在「Webhook 基址」里改填一个语法合法的公网地址：投递即使失败也会进日志，轮询照常取回。
 
 回流的规则与 M14 相同：评审、行内评审评论、会话评论在 15 秒窗口内合成一条自动消息；CI 转为失败立即投递，最多 5 轮；单个 PR 关联每小时最多回流 20 条，超限暂停这个关联。PR 合并后线程标记为已交付。和 PR 不在同一仓库的关联只在两种情况下建立：出站代理观察到本线程创建了这个 PR；或者 PR 的头提交是本线程推送的，并且作者是已连接的两个账号之一。

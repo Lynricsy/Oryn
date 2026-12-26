@@ -28,6 +28,7 @@ import {
 import { useFocusUnlessTyping } from "../../lib/focus";
 import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
+import { elapsedSince } from "../../lib/server-clock";
 import type {
 	ExtensionUiRequest,
 	ExtensionUiRequestOf,
@@ -39,6 +40,7 @@ import {
 } from "../../pages/settings/McpOAuthSettings";
 import { useAskDraft } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
+import { frameAt } from "../../state/message-builder";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { noticeBodyFormat } from "../transcript/NoticeLine";
@@ -56,20 +58,35 @@ import { RuleCard } from "./RuleCard";
 /** `message`：回答里带了密钥引用，改作为这条消息发出（`lib/ask-secret.ts`） */
 export type Answer = (response: ExtensionUiResponse, message?: string) => void;
 
+/**
+ * 离超时还有几秒；没有时限、不知道是什么时候问的，或已经过点为 null。过了点还挂着的（环境冻结过）由 Core 决定收不收回，
+ * 不能一打开就替主人答掉。
+ */
+function secondsLeft(
+	timeoutMs: number | undefined,
+	askedAt: number | undefined,
+): number | null {
+	if (!timeoutMs || askedAt === undefined) return null;
+	const left = timeoutMs - elapsedSince(askedAt, Date.now());
+	return left > 0 ? Math.ceil(left / 1000) : null;
+}
+
+/**
+ * 提问的倒计时：从请求发出的时刻 `askedAt`（服务端时钟）算起，切走再回来、换设备看都一样。不知道是什么时候问的
+ * （Oryn 重启后重放）就不倒数也不代答，由 Core 按它自己的时限收回。
+ */
 function useCountdown(
 	timeoutMs: number | undefined,
+	askedAt: number | undefined,
 	onExpire: () => void,
 ): number | null {
-	const [left, setLeft] = useState<number | null>(
-		timeoutMs ? Math.ceil(timeoutMs / 1000) : null,
-	);
+	const [left, setLeft] = useState(() => secondsLeft(timeoutMs, askedAt));
 	const expire = useRef(onExpire);
 	expire.current = onExpire;
 	useEffect(() => {
-		if (!timeoutMs) return;
-		const deadline = Date.now() + timeoutMs;
+		if (secondsLeft(timeoutMs, askedAt) === null) return;
 		const timer = setInterval(() => {
-			const s = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+			const s = secondsLeft(timeoutMs, askedAt) ?? 0;
 			setLeft(s);
 			if (s === 0) {
 				clearInterval(timer);
@@ -77,7 +94,7 @@ function useCountdown(
 			}
 		}, 500);
 		return () => clearInterval(timer);
-	}, [timeoutMs]);
+	}, [timeoutMs, askedAt]);
 	return left;
 }
 
@@ -575,7 +592,7 @@ export function UiRequestCard({
 			: undefined;
 	// orb 换配置的确认卡要等提问答完才展开，先计入排队数
 	const waiting = queued + usePendingResizeCount(threadId);
-	const left = useCountdown(timeout, () =>
+	const left = useCountdown(timeout, frameAt({ ...req }), () =>
 		answer({
 			type: "extension_ui_response",
 			id: req.id,

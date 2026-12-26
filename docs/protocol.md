@@ -6734,7 +6734,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`（百分号解码），或相对会话 cwd 的路径；`?query` 与 `#fragment` 不算路径。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6771,7 +6771,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 类型按扩展名定，与主线发言一致：图片、视频、音频内嵌，其余（含 HTML）为 `application/octet-stream`，给一张能预览、能下载的卡片；预览与文件面板同一个查看器，只读，HTML 不执行脚本、不发请求。SVG 照旧取文本清洗后显示。
   - 只认本对话已随消息发出的文件与共享文件。
   - 取自工作线程的文件（`share_thread_file`）带 `sourceThreadId`，每次下发时取自文件库，Web 在图片下方或卡片里标「来自 <线程>」。
-  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
+  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；可以是 URL 编码过一次的；绝对路径、`file://`、`..` 都不认。
   - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
   - 不能显示的媒体与文件在正文里都是同一句「文件已删除或不再共享，或者不是本对话的文件」，不写路径，也不区分是哪一种；新旧消息一样。Web 对 Space 不活读。
 - **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：
@@ -6986,6 +6986,12 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 - WS `live.reset{threadId, processEnded}`（匿名连接的 `WsPublicLiveReset` 不带该字段）：`processEnded` 为真表示 agent 进程已结束（退出、换代、所在 orb 删除、线程换到别的 orb），为假表示同一进程丢帧（`lost`）。
 - 子 agent 与后台任务的权威来源仍是 Core 的 `get_subagents` / `get_jobs`。Web 在 `live.reset`、每份 `thread.snapshot`、agent 转为就绪、orb 恢复时重取（`ThreadViewState.activityRev`）；进程确定不在（agent 已退出、线程没有 orb 或 orb 停机 / 失败 / 删除，`stores.ts` 的 `agentGone`），或应答取于最近一次 `processEnded` 之前（`procEndedAt`），这两份应答作废，转录里仍记为运行中的后台任务显示为已结束。
+
+### 帧上的时刻 `orynAt`
+
+- 控制面给页面要据此走表的帧在顶层加 `orynAt`（毫秒，收到该帧的时刻）：`tool_execution_start`、待答的 `extension_ui_request`、带 `thinking_start` / `thinking_end` 的 `message_update`。实时推送与快照重放（`agent.live`、`agent.pendingUi`）是同一个值，刷新、重连、换设备看到的起点一致；匿名连接同样带着。
+- 断线丢帧或控制面重启后，到第一份 `get_state` 应答之前补来的帧不带：收到的时刻不是它发生的时刻。Web 这时用对话里那次调用的时刻，说不准的不显示时长，提问不倒数也不代答。
+- Web 用 `lib/server-clock.ts` 的 `elapsedSince` 算过了多久，不直接拿本机的「现在」去减。
 
 ### 条目提交帧
 

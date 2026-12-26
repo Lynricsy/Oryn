@@ -2,6 +2,7 @@ package threads
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -163,10 +164,13 @@ func TestOnFrameIndependentDecodeErrors(t *testing.T) {
 	f.frame(th, badStart)
 	assert.Equal(t, "b.go", derefStr(listActivity(t, f, th.id)))
 	_, frames, _, _ := sink.snapshot()
+	require.Len(t, frames, 5)
+	stamped := frames[2] // 开始帧另带收到的时刻，其余原样
+	frames[2] = regexp.MustCompile(`,"orynAt":\d+}$`).ReplaceAllString(stamped, "}")
 	assert.Equal(t, []string{delta, badEvent, badIntent, badUpdate, badStart}, frames)
 	th.mu.Lock()
 	defer th.mu.Unlock()
-	assert.Equal(t, []json.RawMessage{raw(start), raw(delta), raw(badEvent), raw(badIntent)}, th.live.LiveFrames())
+	assert.Equal(t, []json.RawMessage{raw(start), raw(delta), raw(badEvent), raw(stamped)}, th.live.LiveFrames())
 }
 
 // Space 与项目同一条规则：工作线程的标题卡图标只填给尚无图标的 Space；协调对话自己的标题不算。
