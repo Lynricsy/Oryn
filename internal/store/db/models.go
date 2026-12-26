@@ -2707,6 +2707,12 @@ type TurnQ struct {
 	Turns     int64  `json:"turns"`
 }
 
+type UsageBilling struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
+}
+
 type UsageQ struct {
 	Q                 int64   `json:"q"`
 	ThreadID          string  `json:"threadId"`

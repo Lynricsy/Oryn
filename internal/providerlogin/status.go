@@ -95,6 +95,7 @@ func (s *Service) accounts(ctx context.Context, rt *runtime) (apigen.ProviderLog
 		}
 	}
 	s.publish(active)
+	s.plansFor(list)
 	return list, nil
 }
 
@@ -110,8 +111,9 @@ type usageReport struct {
 		Label  string
 		Status *string
 		Window struct {
-			Label    *string
-			ResetsAt *int64
+			Label      *string
+			ResetsAt   *int64
+			DurationMs *int64
 		}
 		Amount struct {
 			Used, Remaining, Limit, UsedFraction, RemainingFraction *float64
