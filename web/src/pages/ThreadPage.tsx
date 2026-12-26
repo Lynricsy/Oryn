@@ -841,8 +841,8 @@ export function ThreadScreen({
 	// 模型选择器开在展开的输入框里（主线的在页头）
 	const pickingModel = useUi((s) => s.dialog?.kind === "model") && !mainline;
 	useEffect(() => {
-		if (pickingModel) unfold(true);
-	}, [pickingModel, unfold]);
+		if (pickingModel && collapsible) unfold(true);
+	}, [pickingModel, collapsible, unfold]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();

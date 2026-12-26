@@ -1516,7 +1516,7 @@ export const Composer = memo(function Composer({
 	const askDigits = useAskDigits({
 		threadId,
 		inputRef: ref,
-		enabled: !disabled && !coarse && !expanded && !tok.pending,
+		enabled: !disabled && !coarse && !expanded && !folded && !tok.pending,
 		isEmpty: () => {
 			const d = getComposerDraft(threadId);
 			return (
