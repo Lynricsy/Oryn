@@ -1236,6 +1236,15 @@ func TestTurnUndoConflictBase(t *testing.T) {
 
 // 算方案时又开始了新的一轮：它等不及就会直接用工具，所以撤回让路，一个文件都不写。
 func TestTurnUndoYieldsToNextTurn(t *testing.T) {
+	for method, params := range map[string]string{
+		"snapshot.capture": fmt.Sprintf(`{"threadId":%q,"turn":"t2","phase":"start","token":"k"}`, thread1),
+		"undo.notice":      `{"turns":[{"id":"t1","text":"x"}],"told":[]}`, // 等不到说明的一轮不知道文件变了
+	} {
+		t.Run(method, func(t *testing.T) { undoYields(t, method, params) })
+	}
+}
+
+func undoYields(t *testing.T, method, params string) {
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, nil)
 	startAgent(t, cp, thread1, nil)
@@ -1249,7 +1258,7 @@ func TestTurnUndoYieldsToNextTurn(t *testing.T) {
 			return
 		}
 		go func() {
-			_, err := rt.snapshotCall(context.Background(), "snapshot.capture", fmt.Appendf(nil, `{"threadId":%q,"turn":"t2","phase":"start","token":"k"}`, thread1))
+			_, err := rt.handleSock(context.Background(), method, []byte(params), nil)
 			done <- err
 		}()
 		require.Eventually(t, func() bool { return rt.turns.waiting.Load() == 1 }, 10*time.Second, time.Millisecond)

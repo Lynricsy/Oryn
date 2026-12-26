@@ -158,7 +158,7 @@ type turnSpans struct {
 	saves   []ownerSave
 	active  map[string]int // 正在写的
 	dropped bool           // saves 满过，不再可信
-	waiting atomic.Int32   // 正等着起拍的轮数
+	waiting atomic.Int32   // 正等着开始的轮数
 }
 
 type turnSpan struct {
@@ -191,6 +191,14 @@ func (s *turnSpans) openLocked(except string) bool {
 		}
 	}
 	return false
+}
+
+// lockTurnStart 在新一轮开始时共享 r.undoMu（由调用方放开）。扩展等不及就会让这一轮照常开始，
+// 所以还没开始写的撤回看到有人在等就让路，已经在写的很快写完。
+func (r *Runtime) lockTurnStart() {
+	r.turns.waiting.Add(1)
+	defer r.turns.waiting.Add(-1)
+	r.undoMu.RLock()
 }
 
 // turnFresh 之内起拍、还没收尾的一轮才算在跑。更早的由控制面判断：它看过没有线程在跑才转来请求，路上用不了这么久。

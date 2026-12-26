@@ -59,7 +59,7 @@ func (r *Runtime) undoNoticeCall(params json.RawMessage) (any, error) {
 	if err := decodeSock(params, &p); err != nil {
 		return nil, err
 	}
-	r.undoMu.RLock()
+	r.lockTurnStart()
 	st, err := r.readUndoState()
 	r.undoMu.RUnlock()
 	if err != nil {
@@ -91,8 +91,8 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 	onBranch := func(turns []string) []string {
 		return slices.DeleteFunc(slices.Clone(turns), func(t string) bool { _, ok := label[t]; return !ok })
 	}
-	still := func(top, path string, turns []string) bool {
-		return slices.ContainsFunc(onBranch(turns), func(t string) bool { return !undone[noticeFile{top, path, t}] })
+	still := func(top, path string, turns []string) []string {
+		return slices.DeleteFunc(onBranch(turns), func(t string) bool { return undone[noticeFile{top, path, t}] })
 	}
 	// opened 写出这几轮是主人哪几句话开头的，按对话里的先后。
 	opened := func(turns map[string]bool) string {
@@ -124,7 +124,7 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 				}
 			}
 			for _, f := range repo.Left {
-				if still(repo.Top, f.Path, f.Turns) {
+				if len(still(repo.Top, f.Path, f.Turns)) > 0 {
 					left = append(left, noticePath(repo.Mount, repo.Top, f.Path))
 				}
 			}
@@ -154,9 +154,9 @@ func (st *undoState) notice(p orbsock.UndoNoticeParams) orbsock.UndoNoticeResult
 		back := map[string]bool{}
 		for _, repo := range r.Repos {
 			for _, f := range repo.Files {
-				if still(repo.Top, f.Path, f.Turns) { // 之后又撤回了的，上面已经说了
+				if turns := still(repo.Top, f.Path, f.Turns); len(turns) > 0 { // 之后又撤回了的，上面已经说了
 					files = append(files, noticePath(repo.Mount, repo.Top, f.Path))
-					for _, t := range onBranch(f.Turns) {
+					for _, t := range turns {
 						back[t] = true
 					}
 				}
