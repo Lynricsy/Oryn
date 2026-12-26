@@ -276,7 +276,7 @@ function Summary(props: ToolRenderProps): ReactNode {
 	}
 }
 
-/** 右侧读数：结果里列出的线程数（列表类工具，或一次涉及多个线程时）；批量发送是发给几条、几条没确认、几条没发出。 */
+/** 右侧读数：结果里列出的线程数（列表类工具，或一次涉及多个线程时）；批量发送是发给几条（含没确认的）、几条没确认、几条没发出。 */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { name, result } = props;
 	const { t } = useTranslation();
@@ -286,10 +286,10 @@ function Meta(props: ToolRenderProps): ReactNode {
 		if (result?.isError && sends.every((r) => r.status === null)) return null;
 		const failed = sends.filter(unsent).length;
 		const unknown = sends.filter(unsure).length;
-		const sent = sends.length - failed - unknown;
+		const sent = sends.length - failed;
 		const sep = t("toolRender.oryn.send.sep");
 		return (
-			<span>
+			<span className={unknown > 0 && failed > 0 ? "tv-send-both" : undefined}>
 				{sent > 0 &&
 					t(
 						failed + unknown > 0
@@ -299,13 +299,13 @@ function Meta(props: ToolRenderProps): ReactNode {
 					)}
 				{unknown > 0 && (
 					<>
-						{sent > 0 && sep}
+						{sep}
 						<span className="tv-meta-warn">
 							{t("toolRender.oryn.send.unsure", { count: unknown })}
 						</span>
 					</>
 				)}
-				{failed > 0 && sent + unknown > 0 && sep}
+				{failed > 0 && sent > 0 && sep}
 				{failed > 0 && (
 					<span className="tv-meta-err">
 						{t("toolRender.oryn.send.failed", { count: failed })}

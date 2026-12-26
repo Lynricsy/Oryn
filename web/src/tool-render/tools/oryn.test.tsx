@@ -264,7 +264,7 @@ describe("宿主工具渲染器", () => {
 			expect(container.querySelector(".tv-status--part")).not.toBeNull();
 		});
 
-		it("没确认送达的单独计数、用提醒色，不算发出也不算没发出", () => {
+		it("没确认送达的算在发给里、另写几条并用提醒色，不算没发出", () => {
 			const view = (...status: string[]) => (
 				<ToolView
 					name="send_message"
@@ -280,7 +280,7 @@ describe("宿主工具渲染器", () => {
 			);
 			const { container, rerender } = wrap(view("sent", "unconfirmed", "sent"));
 			const meta = () => container.querySelector(".tv-meta");
-			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没确认$/);
+			expect(meta()).toHaveTextContent(/^发给 3 条，1 条没确认$/);
 			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
 				"1 条没确认",
 			);
@@ -289,14 +289,17 @@ describe("宿主工具渲染器", () => {
 			expect(rowOf(container, "T-b")).toHaveTextContent("没确认送达");
 			expect(rowOf(container, "T-b")?.previousElementSibling).toBeNull();
 
+			rerender(view("sent", "sent", "archived"));
+			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没发出$/);
+
 			rerender(view("sent", "unconfirmed", "archived"));
-			expect(meta()).toHaveTextContent(/^发给 1 条，1 条没确认，1 条没发出$/);
+			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没确认，1 条没发出$/);
 			expect(container.querySelector(".tv-meta-err")).toHaveTextContent(
 				"1 条没发出",
 			);
 
 			rerender(view("unconfirmed", "unconfirmed", "unconfirmed"));
-			expect(meta()).toHaveTextContent(/^3 条没确认$/);
+			expect(meta()).toHaveTextContent(/^发给 3 条，3 条没确认$/);
 			expect(container.querySelector(".tv-status--part")).not.toBeNull();
 		});
 
