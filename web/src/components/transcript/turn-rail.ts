@@ -5,7 +5,9 @@
  * - 正在写的那一轮先占固定长度，写完再定。
  * - 放不下时把相邻的短段合成一段，每段至少 {@link SEG_MIN} px。
  */
+import type { Schemas } from "../../api/client";
 import type { JsonRecord } from "../../state/message-builder";
+import type { TranscriptItem } from "../../state/transcript";
 import type { BubbleRow } from "./bubble-rows";
 
 /** 不到这么多问就用普通滚动条 */
@@ -26,12 +28,25 @@ export const LIVE_WEIGHT = 1200;
 export interface RailTurn {
 	/** 起点那一行的行键 */
 	key: string;
-	/** 起点行号 */
+	/** 起点那条的序号 */
+	seq: number;
+	/** 起点行号；还没加载的为 -1 */
 	row: number;
-	/** 主人的提问；窗口开头还没到第一问的那一截为 null */
+	/** 主人的提问；窗口开头还没到第一问的那一截、没加载的为 null */
 	message: JsonRecord | null;
+	/** 目录里的这一问（还没加载时预览用） */
+	outline?: OutlineTurn;
+	/** 没做完：最后一条回复出错或被停下 */
+	stopped: boolean;
 	weight: number;
 }
+
+/** 对话目录里的一次提问（`GET threads/{id}/outline`） */
+export type OutlineTurn = Schemas["ThreadOutlineTurn"];
+
+/** 这一段是不是主人的一次提问（不是窗口开头那半截） */
+export const isQuestion = (turn: RailTurn | undefined): boolean =>
+	!!turn && (turn.message !== null || turn.outline !== undefined);
 
 const weights = new WeakMap<object, number>();
 
@@ -61,6 +76,8 @@ export function railTurns(
 	keyOf: (row: BubbleRow) => string,
 	isOwnerRow: (row: BubbleRow) => boolean,
 	live: boolean,
+	/** `rows` 出自的转录条目 */
+	items: readonly TranscriptItem[],
 ): RailTurn[] {
 	const out: RailTurn[] = [];
 	let owner = false;
@@ -71,17 +88,81 @@ export function railTurns(
 		if (owner ? !wasOwner : i === 0)
 			out.push({
 				key: keyOf(row),
+				seq: "seq" in row ? row.seq : 0,
 				row: i,
 				message: owner && row.kind === "message" ? row.message : null,
+				stopped: false,
 				weight: BASE,
 			});
 		const turn = out.at(-1);
 		if (turn && row.kind === "message") turn.weight += weightOf(row.message);
 		else if (turn && row.kind === "say") turn.weight += row.text.length;
 	}
+	// 做没做完看原始转录：主线气泡里没有被停下的回复那一行。只看最后一条，中途出错、之后接着做完的不算
+	let at = 0;
+	for (const it of items) {
+		if (it.kind !== "message" || it.message.role !== "assistant") continue;
+		while (at + 1 < out.length && (out[at + 1] as RailTurn).seq <= it.seq) at++;
+		const turn = out[at];
+		if (turn)
+			turn.stopped =
+				it.message.stopReason === "error" ||
+				it.message.stopReason === "aborted";
+	}
 	const last = out.at(-1);
-	if (live && last) last.weight = LIVE_WEIGHT;
+	if (live && last) {
+		last.weight = LIVE_WEIGHT;
+		last.stopped = false;
+	}
 	return out;
+}
+
+/**
+ * 接上还没加载的那些提问。窗口开头那半截并进它所属的那一问；加载进来之后段长仍按目录的字数，滚动条不因翻页变样
+ * （目录里最后一问取的时候可能还没写完，不用它的）。
+ */
+export function withOutline(
+	turns: readonly RailTurn[],
+	outline: readonly OutlineTurn[],
+	windowStart: number,
+): RailTurn[] {
+	const known = new Map(outline.slice(0, -1).map((o) => [o.seq, o]));
+	const ahead: RailTurn[] = [];
+	for (const o of outline) {
+		if (o.seq > windowStart) break;
+		ahead.push({
+			key: `e${o.seq}`,
+			seq: o.seq,
+			row: -1,
+			message: null,
+			outline: o,
+			stopped: o.stopped !== undefined,
+			weight: BASE + o.chars,
+		});
+	}
+	const rest = turns.map((turn) => {
+		const o = turn.message ? known.get(turn.seq) : undefined;
+		return o
+			? {
+					...turn,
+					weight: BASE + o.chars,
+					stopped: turn.stopped || o.stopped !== undefined,
+				}
+			: turn;
+	});
+	// 窗口开头不是一次提问的起点：回复的后半，或连着发的几条里靠后的一条
+	const owning = ahead.at(-1);
+	if (owning) {
+		const starts = new Set(outline.map((o) => o.seq));
+		const newest = outline.at(-1)?.seq ?? 0;
+		const whole = rest.findIndex(
+			(turn) =>
+				turn.message !== null && (turn.seq > newest || starts.has(turn.seq)),
+		);
+		const half = rest.splice(0, whole < 0 ? rest.length : whole).at(-1);
+		if (half && rest.length === 0) owning.stopped = half.stopped;
+	}
+	return [...ahead, ...rest];
 }
 
 export interface RailSeg {
@@ -241,15 +322,73 @@ export function thumbTop(v: RailView, size: number): number {
 	return y * (1 - size / height);
 }
 
+/** 滑块在 `held.y` 时，焦点落在滚动条的哪个高度。 */
+export function railFocus(
+	{ height }: RailLayout,
+	held: { y: number; size: number },
+): number {
+	return (held.y * height) / Math.max(1, height - held.size);
+}
+
 /** `thumbTop` 反过来：滑块上边拖到 `y` 时的滚动位置。 */
 export function dragOffset(
 	v: RailView,
 	held: { y: number; size: number },
 ): number {
-	const { height } = v.layout;
-	const at = (held.y * height) / Math.max(1, height - held.size);
-	const focus = offsetOf(v.starts, v.end, posAt(v.layout, at));
+	const focus = offsetOf(
+		v.starts,
+		v.end,
+		posAt(v.layout, railFocus(v.layout, held)),
+	);
 	// focus = 滚动位置 + 顶边到内容的距离 + 视口高 × 滚动位置 / 上限
 	const top = (focus - (v.from - v.top)) / (1 + (v.to - v.from) / v.max);
 	return Math.min(v.max, Math.max(0, top));
+}
+
+/** 滚动条上的标记：没做完、等主人回答、上次看到这里、查找命中 */
+export interface RailMark {
+	kind: "stopped" | "waiting" | "seen" | "hit";
+	y: number;
+}
+export interface RailMarkSource {
+	/** 正在等主人回答 */
+	waiting: boolean;
+	/** 上次看到哪一条（序号） */
+	seen: number | null;
+	/** 查找命中的序号；查找没开为 null */
+	hits: readonly number[] | null;
+	/** 最后一条的序号 */
+	lastSeq: number;
+}
+/** 同一种标记挨得比这还近就只画一个 */
+const MARK_GAP = { stopped: 8, waiting: 0, seen: 0, hit: 4 };
+
+/** 查找时只标命中，其余的让开。 */
+export function railMarks(
+	turns: readonly RailTurn[],
+	layout: RailLayout,
+	{ waiting, seen, hits, lastSeq }: RailMarkSource,
+): RailMark[] {
+	const out: RailMark[] = [];
+	const put = (kind: RailMark["kind"], y: number) => {
+		const prev = out.findLast((m) => m.kind === kind);
+		if (!prev || Math.abs(y - prev.y) >= MARK_GAP[kind]) out.push({ kind, y });
+	};
+	const seqs = turns.map((x) => x.seq);
+	const at = (seq: number) =>
+		railY(layout, posOf(seqs, Math.max(lastSeq, seqs.at(-1) ?? 0) + 1, seq));
+	if (hits) {
+		for (const seq of hits) put("hit", at(seq));
+		return out;
+	}
+	turns.forEach((turn, i) => {
+		if (turn.stopped)
+			put(
+				"stopped",
+				((layout.tops[i] as number) + (layout.bottoms[i] as number)) / 2,
+			);
+	});
+	if (seen !== null) put("seen", at(seen + 1));
+	if (waiting) put("waiting", layout.height - 6);
+	return out;
 }

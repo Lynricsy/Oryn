@@ -79,7 +79,7 @@ export function OwnerSettingsCard({
 						<Toggle
 							hideLabel
 							checked={settings.enabled}
-							disabled={put.isPending}
+							busy={put.isPending}
 							onChange={(enabled) => put.mutate({ enabled })}
 							label={t("memoryPage.owner.settings.enabled")}
 						/>
