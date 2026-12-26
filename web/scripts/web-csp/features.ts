@@ -354,7 +354,11 @@ export const featureScenarios: Scenario[] = [
 			await d.page.getByText(/^完整对比不可用/).waitFor();
 			await d.goto(`/t/${id}`);
 			await openTab(d, "改动");
-			await d.page.getByText(name).last().click();
+			await d.page
+				.getByRole("complementary", { name: "右侧面板" })
+				.getByText(name)
+				.first()
+				.click();
 			await d.page.getByText("+probe-after").first().waitFor();
 		},
 	},

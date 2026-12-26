@@ -42,6 +42,7 @@ interface Live {
 	/** 卡片出现的时刻 */
 	since: number;
 	card: RefObject<AskKeyCard>;
+	root: RefObject<HTMLElement | null>;
 	/** 用数字键选过的那一题，回车才算确认它；换到下一题要重新选 */
 	engaged: string | null;
 	/** 刚把数字当作文字补回了输入框 */
@@ -68,8 +69,14 @@ export function pickAskOption(
 ): (() => void) | null {
 	const live = readyCard(threadId);
 	const undo = live?.digits ? live.card.current.pick(n) : null;
-	if (undo && live)
+	if (undo && live) {
 		patchLive(threadId, { engaged: live.card.current.question, typed: false });
+		// 选项多时它可能滚在外面
+		live.root.current
+			?.querySelector(`[data-ask-digit="${n}"]`)
+			?.closest("label")
+			?.scrollIntoView?.({ block: "nearest" });
+	}
 	return undo;
 }
 
@@ -139,6 +146,7 @@ export function useAskKeyCard(
 				digits: false,
 				since: since.current.at,
 				card: latest,
+				root,
 				engaged: null,
 				typed: false,
 			},
@@ -147,7 +155,7 @@ export function useAskKeyCard(
 			if (store.getState()[threadId]?.card === latest)
 				store.setState({ [threadId]: undefined });
 		};
-	}, [threadId, reqId, on]);
+	}, [threadId, reqId, on, root]);
 	useLayoutEffect(() => {
 		if (on) patchLive(threadId, { digits });
 	}, [threadId, on, digits]);

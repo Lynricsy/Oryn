@@ -1777,6 +1777,7 @@ describe("行测高不逐行强制布局", () => {
 		client.setQueryData(qk.userIdentity, {});
 		client.setQueryData(qk.gitIdentity, {});
 		return {
+			client,
 			model: layout.model,
 			tree: (
 				list: TranscriptItem[],
@@ -1888,6 +1889,58 @@ describe("行测高不逐行强制布局", () => {
 		await settle();
 		expect(screen.queryByTestId("turn-rail")).toBeNull();
 		expect(rowsInDom(el)).toContain("E199");
+	});
+
+	/** 开窗的长对话：目录里有全部提问，只加载了后一半 */
+	function windowed() {
+		const { client, tree } = setup();
+		const turns = Array.from({ length: 100 }, (_, i) => ({
+			entryId: `E${2 * i + 1}`,
+			seq: 2 * i + 1,
+			text: `问题 ${i + 1}`,
+			chars: 20,
+		}));
+		const { transcriptRev } = getThreadStore(ctx.threadId).getState();
+		client.setQueryData(["thread-outline", ctx.threadId, transcriptRev, 0], {
+			turns,
+		});
+		let start = 100;
+		const load = vi.fn(async () => {
+			start = start === 100 ? 40 : 0;
+			view.rerender(page());
+		});
+		const page = () =>
+			tree(range(start + 1, 200), { windowStart: start, onLoadEarlier: load });
+		const view = render(page());
+		return { load };
+	}
+
+	it("分段滚动条：没加载的提问也能预览、能跳过去，翻到了才换画面", async () => {
+		const { load } = windowed();
+		await settle();
+		const el = screen.getByTestId("transcript");
+		const rail = screen.getByTestId("turn-rail");
+		expect(rail.getAttribute("aria-valuetext")).toContain("共 100 问");
+		fireEvent.keyDown(rail, { key: "Home" });
+		await settle();
+		await settle();
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(rowsInDom(el)).toContain("E1");
+		expect(rail.getAttribute("aria-valuetext")).toContain("第 1 问");
+		expect(screen.queryByTestId("rail-seek")).toBeNull();
+	});
+
+	it("分段滚动条：翻页途中自己滚了就不再跳", async () => {
+		const { load } = windowed();
+		await settle();
+		const el = screen.getByTestId("transcript");
+		fireEvent.keyDown(screen.getByTestId("turn-rail"), { key: "Home" });
+		fireEvent.wheel(el, { deltaY: 300 });
+		fireEvent.scroll(el);
+		await settle();
+		await settle();
+		expect(load.mock.calls.length).toBeLessThan(2);
+		expect(rowsInDom(el)).not.toContain("E1");
 	});
 
 	it("短对话用普通滚动条", async () => {
