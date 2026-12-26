@@ -61,8 +61,8 @@ type request struct {
 	Questions      []question `json:"questions"`
 	Sections       []section  `json:"sections"`
 	HTML           string     `json:"html"`
-	// Declinable 只出现在扩展自己弹的表单上；agent 用 ask 提的问没有。
-	Declinable bool `json:"declinable"`
+	// AskTool 由控制面在存下的帧上标记（MarkAskTool）：核对过是 agent 的 ask 工具发出的。
+	AskTool bool `json:"askTool"`
 }
 
 type question struct {
@@ -105,8 +105,8 @@ type formField struct {
 		Value string `json:"value"`
 		Label []span `json:"label"`
 	} `json:"options"`
-	// Checked 是 HTML 里预选（推荐）的单选项序号；nil = 没有。
-	Checked *int `json:"-"`
+	// Checked 是 HTML 里预选（推荐）的单选项序号。
+	Checked []int `json:"-"`
 }
 
 func spansText(ss []span) string {
@@ -430,7 +430,7 @@ func parseHTMLForm(raw string) ([]formBlock, bool) {
 					return
 				}
 				if hasAttr(n, "checked") {
-					f.Checked = new(len(f.Options))
+					f.Checked = append(f.Checked, len(f.Options))
 				}
 				f.Options = append(f.Options, struct {
 					Value string `json:"value"`
@@ -646,7 +646,7 @@ type Choice struct {
 	Confirm bool
 	// Markdown 同 Prompt.Markdown。
 	Markdown bool
-	// Ask 为真时是 agent 的普通提问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
+	// Ask 为真时确定是 agent 的 ask 工具提的问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
 	Ask bool
 }
 
@@ -686,66 +686,113 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	default:
 		return Choice{}, false
 	}
-	ask := pl.req.Method == "ask" || pl.req.Method == "askDialog"
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown, Ask: ask}, true
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
 }
 
-// formChoice 把 agent 用 ask 提的 HTML 表单（恰好一组单选）当作一触作答的提问。扩展自己的表单不算；表单里有
-// 解析时会丢掉的内容（图、表格、折叠块、散落的文字）时也不算：按钮旁的问题必须完整。
+// formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：
+// 扩展自己弹的表单与审批（如 Ratchet）走同样的方法，光看帧分不出来。按钮旁的问题必须完整（wholeForm），
+// 每个选项要能对回唯一的值。
 func formChoice(pl plan) (Choice, bool) {
-	if pl.req.Declinable || pl.req.HTML == "" || len(pl.req.Sections) > 0 || !wholeForm(pl.req.HTML) {
+	if !pl.req.AskTool || pl.req.HTML == "" || len(pl.req.Sections) > 0 {
 		return Choice{}, false
 	}
 	blocks, ok := parseHTMLForm(pl.req.HTML)
-	if !ok {
+	if !ok || !wholeForm(pl.req.HTML, blocks) {
 		return Choice{}, false
 	}
 	options := slices.Clone(pl.prompt.Options)
 	for _, b := range blocks {
-		if b.Kind == "field" && b.Field.Checked != nil {
-			options[*b.Field.Checked] += RecommendedMark
+		if b.Kind != "field" {
+			continue
+		}
+		seen := map[string]bool{}
+		for i, o := range b.Field.Options {
+			value, label := "v:"+o.Value, "l:"+spansText(o.Label)
+			if o.Value == "" || seen[value] || seen[label] {
+				return Choice{}, false
+			}
+			seen[value], seen[label] = true, true
+			if slices.Contains(b.Field.Checked, i) {
+				options[i] += RecommendedMark
+			}
+		}
+		if len(b.Field.Checked) > 1 {
+			return Choice{}, false
 		}
 	}
 	text := strings.TrimSpace(pl.prompt.Title + "\n" + pl.prompt.Body)
 	return Choice{Text: text, Options: options, Ask: true}, true
 }
 
-// wholeForm 判断表单的内容是否都会出现在 parseHTMLForm 的结果里：只有标题、段落、列表、代码块与单选项。
-func wholeForm(raw string) bool {
+// wholeForm 判断表单里的每个字都进了 blocks：先只认标题、段落、列表、代码块与单选项（图、链接、表格、折叠块、换行标签
+// 都会丢内容），再按次序逐字对照（不计空白），漏掉任何一段文字就不算完整。
+func wholeForm(raw string, blocks []formBlock) bool {
 	doc, err := html.Parse(strings.NewReader(raw))
 	if err != nil {
 		return false
 	}
-	var walk func(n *html.Node, kept bool) bool
-	walk = func(n *html.Node, kept bool) bool {
+	var all strings.Builder
+	var walk func(n *html.Node) bool
+	walk = func(n *html.Node) bool {
 		switch n.Type {
 		case html.TextNode:
-			return kept || strings.TrimSpace(n.Data) == ""
+			all.WriteString(n.Data)
 		case html.ElementNode:
 			switch n.Data {
-			case "html", "head", "body", "form", "fieldset", "div", "section":
-			case "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "legend", "label", "li":
-				kept = true
-			case "ul", "ol":
-				// 嵌套列表会被压成一行，读不出层次
-				if kept {
+			case "html", "head", "body", "form", "fieldset", "legend", "label", "div", "section",
+				"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "ul", "ol", "li",
+				"span", "b", "strong", "i", "em", "code":
+			case "input":
+				name := getAttr(n, "name")
+				if !strings.EqualFold(getAttr(n, "type"), "radio") || hasAttr(n, "disabled") || name != strings.TrimSpace(name) {
 					return false
 				}
-			case "span", "b", "strong", "i", "em", "code", "br":
-			case "input":
-				return strings.EqualFold(getAttr(n, "type"), "radio") && !hasAttr(n, "disabled")
 			default:
 				return false
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if !walk(c, kept) {
+			if !walk(c) {
 				return false
 			}
 		}
 		return true
 	}
-	return walk(doc, false)
+	if !walk(doc) {
+		return false
+	}
+	var kept strings.Builder
+	for _, b := range blocks {
+		for _, s := range b.Spans {
+			kept.WriteString(s.Text)
+		}
+		for _, it := range b.Items {
+			kept.WriteString(spansText(it))
+		}
+		kept.WriteString(b.Text)
+		if b.Field != nil {
+			kept.WriteString(spansText(b.Field.Label))
+			for _, o := range b.Field.Options {
+				kept.WriteString(spansText(o.Label))
+			}
+		}
+	}
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return squash(all.String()) == squash(kept.String())
+}
+
+// MarkAskTool 在请求帧上记下它来自 agent 的 ask 工具（见 formChoice）；帧不是 JSON 对象时原样返回。
+func MarkAskTool(frame json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(frame, &m) != nil || m == nil {
+		return frame
+	}
+	m["askTool"] = json.RawMessage("true")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return frame
+	}
+	return out
 }
 
 // trimLines 去掉每行行尾空白与首尾空行，保留行内与行首缩进（命令、路径等参数原样）。

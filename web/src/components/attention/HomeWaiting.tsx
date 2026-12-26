@@ -30,7 +30,7 @@ import { threadFailureText } from "../../lib/thread-failure";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
-import { useInboxCounts } from "../layout/inbox-counts";
+import { useInboxOnly } from "../layout/inbox-counts";
 import { Icon } from "../ui/icons";
 import { ErrorText } from "../ui/primitives";
 import { QuickOptions, useQuickAnswer } from "./QuickAnswer";
@@ -56,7 +56,8 @@ export function homeAnswerOf(
 ): { id: string; quick: AttentionQuickAnswer } | null {
 	if (isDesktopAsk(e.card ?? e.input)) return null;
 	const q = quickOf(e);
-	if (!q?.quick.ask || q.quick.options.some((o) => o.role)) return null;
+	if (!q?.quick.ask || q.quick.markdown || q.quick.options.some((o) => o.role))
+		return null;
 	const { question } = q.quick;
 	return question.length <= INLINE_CHARS &&
 		question.split("\n").length <= INLINE_LINES
@@ -72,7 +73,7 @@ export function HomeWaiting(): ReactNode {
 	const queue = useWaitingQueue();
 	const threads = useIndex((s) => s.threads);
 	const now = useSharedClock(60_000);
-	const { you } = useInboxCounts();
+	const elsewhere = useInboxOnly();
 	// 看过的旧错误不再占首页，收件箱里仍在
 	const failed = useMemo(
 		() =>
@@ -91,7 +92,9 @@ export function HomeWaiting(): ReactNode {
 		last.current = shown;
 		changedAt.current = performance.now();
 	}, [shown]);
-	const total = Math.max(you, queue.length) + failed.length;
+	// 按队列计数：别处刚答掉的已经不在里面，不等线程状态跟上
+	const you = queue.length + elsewhere;
+	const total = you + failed.length;
 	if (total === 0) return null;
 	const settle = (e: MouseEvent) => {
 		console.log("S", performance.now(), changedAt.current, shown);

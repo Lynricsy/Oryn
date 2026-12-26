@@ -45,6 +45,31 @@ type toolSlot struct {
 	end    json.RawMessage
 }
 
+// fromAsk 判断表单请求是不是正在执行的 ask 工具发出的：Core 把调用参数里的 html 原样放进请求帧。
+func (l *Live) fromAsk(frame json.RawMessage) bool {
+	var req struct {
+		Method string `json:"method"`
+		HTML   string `json:"html"`
+	}
+	if json.Unmarshal(frame, &req) != nil || req.Method != "form" || req.HTML == "" {
+		return false
+	}
+	for _, slot := range l.tools {
+		if slot.name != askTool || slot.end != nil {
+			continue
+		}
+		var start struct {
+			Args struct {
+				HTML string `json:"html"`
+			} `json:"args"`
+		}
+		if json.Unmarshal(slot.start, &start) == nil && start.Args.HTML == req.HTML {
+			return true
+		}
+	}
+	return false
+}
+
 type uiSlot struct {
 	seq   int
 	frame json.RawMessage

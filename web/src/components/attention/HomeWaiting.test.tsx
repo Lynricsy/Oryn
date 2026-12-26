@@ -118,6 +118,13 @@ it("普通提问就地回答；审批没有允许按钮，只能进去看", asyn
 	expect(rows()).toHaveLength(1);
 });
 
+it("最后一件答完，这一块立刻消失，不等线程状态跟上", () => {
+	const { container } = show([th("a", 9)], [note("a", 9, ASK)]);
+	expect(rows()).toHaveLength(1);
+	act(() => notificationsStore.getState().onResolved(["n-a"], NOW));
+	expect(container).toBeEmptyDOMElement();
+});
+
 it("说不全的长问题、带是否角色的确认都不给按钮", () => {
 	show(
 		[th("a", 9), th("b", 5)],

@@ -17829,7 +17829,7 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	// Ask agent 的普通提问，答案只交给 agent；缺省 = 工具审批、确认等，作答可能直接放行动作
+	// Ask 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
 	Ask *bool `json:"ask,omitempty"`
 
 	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
