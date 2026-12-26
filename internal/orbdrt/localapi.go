@@ -56,6 +56,11 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("GET /git/status", r.handleGitStatus)
 	mux.HandleFunc("GET /git/diff", r.handleGitDiff)
 	mux.HandleFunc("GET /git/snapshot-diff", r.handleGitSnapshotDiff)
+	mux.HandleFunc("GET /git/turns", r.handleGitTurns)
+	mux.HandleFunc("POST /git/turn-undo/preview", r.handleTurnUndoPreview)
+	mux.HandleFunc("GET /git/turn-undo/diff", r.handleTurnUndoDiff)
+	mux.HandleFunc("POST /git/turn-undo", r.handleTurnUndo)
+	mux.HandleFunc("POST /git/turn-undo/restore", r.handleTurnUndoRestore)
 	mux.HandleFunc("GET /git/commits", r.handleGitCommits)
 	mux.HandleFunc("POST /git/stage", r.handleGitStage)
 	mux.HandleFunc("POST /git/unstage", r.handleGitUnstage)
@@ -91,8 +96,8 @@ func (r *Runtime) localHandler() http.Handler {
 			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available in a sandbox"})
 			return
 		}
-		// runner 没有 oryn sync、受管服务、box app、目录传输与工作区归档。
-		if r.runner != nil && (strings.HasPrefix(req.URL.Path, "/sync/") || strings.HasPrefix(req.URL.Path, "/services/") || strings.HasPrefix(req.URL.Path, "/box/") || strings.HasPrefix(req.URL.Path, "/fs/tar") || strings.HasPrefix(req.URL.Path, "/workspace/")) {
+		// runner 没有 oryn sync、受管服务、box app、目录传输与工作区归档；也不撤回文件改动：那是用户自己的机器，他多半同时在改。
+		if r.runner != nil && (strings.HasPrefix(req.URL.Path, "/sync/") || strings.HasPrefix(req.URL.Path, "/services/") || strings.HasPrefix(req.URL.Path, "/box/") || strings.HasPrefix(req.URL.Path, "/fs/tar") || strings.HasPrefix(req.URL.Path, "/workspace/") || strings.HasPrefix(req.URL.Path, "/git/turn-undo")) {
 			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available on a runner"})
 			return
 		}

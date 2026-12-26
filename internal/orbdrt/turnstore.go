@@ -34,6 +34,11 @@ func snapshotError(ctx context.Context) string {
 // captureTree 只在这次拍摄的私有目录中写索引。以真实索引为初值，才能保留已跟踪但
 // 匹配忽略规则的路径（包括只在暂存区新增的路径）；add -A 以工作区内容覆盖暂存内容。
 func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason string) {
+	return r.captureTreeUpTo(ctx, top, maxSnapshotFiles)
+}
+
+// captureTreeUpTo 同 captureTree，相对 HEAD 改动的文件至多 limit 个；also 里在磁盘上的文件即使被忽略也收进来。
+func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int, also ...string) (tree, reason string) {
 	if top == "" {
 		return "", "missing"
 	}
@@ -52,10 +57,11 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 	defer os.RemoveAll(tmp)
 	idx := filepath.Join(tmp, "index")
 	// 不触发 post-index-change 等仓库钩子，也不向真实仓库写入 sharedindex。
-	run := func(limit int, args ...string) (gitResult, error) {
+	feed := func(stdin []byte, limit int, args ...string) (gitResult, error) {
 		args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"}, args...)
-		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, nil, limit, args...)
+		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, stdin, limit, args...)
 	}
+	run := func(limit int, args ...string) (gitResult, error) { return feed(nil, limit, args...) }
 	st, err := os.Lstat(src)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -77,11 +83,26 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 	if err != nil || (!status.truncated && status.code != 0) {
 		return "", snapshotError(ctx)
 	}
-	if status.truncated || bytes.Count(status.out, []byte{0}) > maxSnapshotFiles {
+	if status.truncated || bytes.Count(status.out, []byte{0}) > limit {
 		return "", "too_many_files"
 	}
 	if res, err := run(4096, "add", "-A"); err != nil || res.code != 0 || res.truncated {
 		return "", snapshotError(ctx)
+	}
+	var there bytes.Buffer
+	in := &restorer{r: r, top: top}
+	for _, p := range also { // 上级换成了链接、或成了别的仓库的，git 不收，也不是原来那个文件了
+		if above, err := in.notDirAbove(p); err != nil || above != "" || nested(top, p) {
+			continue
+		}
+		if st, err := os.Lstat(filepath.Join(top, filepath.FromSlash(p))); err == nil && !st.IsDir() {
+			there.WriteString(p + "\x00")
+		}
+	}
+	if there.Len() > 0 {
+		if res, err := feed(there.Bytes(), 4096, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil || res.code != 0 || res.truncated {
+			return "", snapshotError(ctx)
+		}
 	}
 	res, err := run(4096, "write-tree")
 	tree = strings.TrimSpace(string(res.out))
@@ -98,6 +119,15 @@ type snapshotTurn struct {
 	Start  string `json:"start,omitempty"`
 	End    string `json:"end,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Mark 是起拍时的 HEAD，收拍后换成下面几项。Noted 表示记全了；更早版本拍的没有，撤不了
+	Mark  *headMark `json:"mark,omitempty"`
+	Noted bool      `json:"noted,omitempty"`
+	Moved bool      `json:"moved,omitempty"`
+	// Rules 是整轮没变过的树外忽略规则（见 outsideRules）；变过时为空。Started 是起拍的时刻（unix 纳秒）
+	Rules   string   `json:"rules,omitempty"`
+	Started int64    `json:"started,omitempty"`
+	Saved   []string `json:"saved,omitempty"`
+	Mixed   bool     `json:"mixed,omitempty"`
 }
 
 type snapshotIndex struct {
@@ -128,7 +158,7 @@ func (r *Runtime) readSnapshotIndex(ctx context.Context, top string) (snapshotIn
 	if err != nil || oid == "" {
 		return idx, err
 	}
-	out, truncated, err := r.gitOK(ctx, top, nil, 128<<10, "--no-replace-objects", "cat-file", "blob", oid)
+	out, truncated, err := r.gitOK(ctx, top, nil, 8<<20, "--no-replace-objects", "cat-file", "blob", oid)
 	if err != nil {
 		return idx, err
 	}
@@ -175,7 +205,7 @@ func (r *Runtime) writeSnapshotIndex(ctx context.Context, top string, idx snapsh
 
 // saveSnapshot 由调用方按仓库串行调用。失败是终态；收到重复的首拍时，即使旧记录完整，
 // 也不能拿旧首拍去配新尾拍，更不能把旧结果展示成新一轮的结果。
-func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reason string) error {
+func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reason string, note turnNote) error {
 	if top == "" || !validSnapshotTurn(turn) || (phase != "start" && phase != "end") ||
 		(reason == "" && !commitHashRe.MatchString(tree)) || (reason != "" && (tree != "" || !validSnapshotReason(reason))) {
 		return errors.New("invalid turn snapshot")
@@ -204,7 +234,7 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 	case phase == "start" && s.Start != "":
 		s.Reason = "misaligned"
 	case phase == "start":
-		s.Start = tree
+		s.Start, s.Mark = tree, note.head
 		refs += "create " + prefix + "start " + tree + "\n"
 	case s.Start == "":
 		s.Reason = "incomplete"
@@ -225,6 +255,15 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		}
 		if s.Reason == "" {
 			s.End = tree
+			if s.Mark != nil && note.head != nil {
+				s.Noted, s.Moved, s.Started = true, headMoved(s.Mark, note.head), s.Mark.At
+				if s.Mark.Rules == note.head.Rules {
+					s.Rules = s.Mark.Rules
+				}
+				s.Saved = note.others.under(top)
+				s.Mixed = note.others.shared || len(s.Saved) > 0
+			}
+			s.Mark = nil
 			refs += "verify " + prefix + "start " + s.Start + "\ncreate " + prefix + "end " + tree + "\n"
 		}
 	}
