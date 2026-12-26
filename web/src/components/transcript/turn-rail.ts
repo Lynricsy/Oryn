@@ -7,6 +7,7 @@
  */
 import type { Schemas } from "../../api/client";
 import type { JsonRecord } from "../../state/message-builder";
+import type { TranscriptItem } from "../../state/transcript";
 import type { BubbleRow } from "./bubble-rows";
 
 /** 不到这么多问就用普通滚动条 */
@@ -75,6 +76,8 @@ export function railTurns(
 	keyOf: (row: BubbleRow) => string,
 	isOwnerRow: (row: BubbleRow) => boolean,
 	live: boolean,
+	/** `rows` 出自的转录条目 */
+	items: readonly TranscriptItem[],
 ): RailTurn[] {
 	const out: RailTurn[] = [];
 	let owner = false;
@@ -85,24 +88,26 @@ export function railTurns(
 		if (owner ? !wasOwner : i === 0)
 			out.push({
 				key: keyOf(row),
-				seq: "seq" in row ? row.seq : Number.MAX_SAFE_INTEGER,
+				seq: "seq" in row ? row.seq : 0,
 				row: i,
 				message: owner && row.kind === "message" ? row.message : null,
 				stopped: false,
 				weight: BASE,
 			});
 		const turn = out.at(-1);
-		if (turn && row.kind === "message") {
-			turn.weight += weightOf(row.message);
-			// 只看最后一条回复：中途出错、之后接着做完的不算
-			if (row.message.role === "assistant")
-				turn.stopped =
-					row.message.stopReason === "error" ||
-					row.message.stopReason === "aborted";
-		} else if (turn && row.kind === "say") {
-			turn.weight += row.text.length;
-			turn.stopped = false;
-		} else if (turn && row.kind === "failed") turn.stopped = true;
+		if (turn && row.kind === "message") turn.weight += weightOf(row.message);
+		else if (turn && row.kind === "say") turn.weight += row.text.length;
+	}
+	// 做没做完看原始转录：主线气泡里没有被停下的回复那一行。只看最后一条，中途出错、之后接着做完的不算
+	let at = 0;
+	for (const it of items) {
+		if (it.kind !== "message" || it.message.role !== "assistant") continue;
+		while (at + 1 < out.length && (out[at + 1] as RailTurn).seq <= it.seq) at++;
+		const turn = out[at];
+		if (turn)
+			turn.stopped =
+				it.message.stopReason === "error" ||
+				it.message.stopReason === "aborted";
 	}
 	const last = out.at(-1);
 	if (live && last) {
@@ -146,15 +151,16 @@ export function withOutline(
 			: turn;
 	});
 	// 窗口开头不是一次提问的起点：回复的后半，或连着发的几条里靠后的一条
-	const head = rest[0];
-	if (
-		ahead.length > 0 &&
-		head &&
-		(head.message === null || !outline.some((o) => o.seq === head.seq))
-	) {
-		const [half] = rest.splice(0, 1);
-		const last = ahead.at(-1) as RailTurn;
-		if (half && rest.length === 0) last.stopped = half.stopped;
+	const owning = ahead.at(-1);
+	if (owning) {
+		const starts = new Set(outline.map((o) => o.seq));
+		const newest = outline.at(-1)?.seq ?? 0;
+		const whole = rest.findIndex(
+			(turn) =>
+				turn.message !== null && (turn.seq > newest || starts.has(turn.seq)),
+		);
+		const half = rest.splice(0, whole < 0 ? rest.length : whole).at(-1);
+		if (half && rest.length === 0) owning.stopped = half.stopped;
 	}
 	return [...ahead, ...rest];
 }

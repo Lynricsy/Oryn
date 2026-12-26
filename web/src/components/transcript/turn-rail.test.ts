@@ -23,7 +23,7 @@ const row = (key: string, role: string, text: string) =>
 	}) as unknown as BubbleRow;
 const isOwner = (r: BubbleRow) => r.key.startsWith("u");
 const turnsOf = (rows: BubbleRow[], live = false) =>
-	railTurns(rows, (r) => r.key, isOwner, live);
+	railTurns(rows, (r) => r.key, isOwner, live, rows as never);
 
 it("连着发的几条算一问，自动消息不算，窗口开头没有提问的那截单独一段", () => {
 	const turns = turnsOf([
@@ -169,6 +169,28 @@ it("连着发的两条跨过窗口开头：后一条不另算一问", () => {
 	expect(turns.map((x) => [x.seq, x.row])).toEqual([
 		[5, -1],
 		[9, 2],
+	]);
+});
+
+it("主线气泡：开头有时间行时续发的一条也并进去；被停下的一轮没有气泡也标得出", () => {
+	const time = { kind: "time", key: "time:9" } as unknown as BubbleRow;
+	const rows = [
+		time,
+		seqRow(9, "user"),
+		seqRow(10, "assistant"),
+		seqRow(12, "user"),
+	];
+	const turns = withOutline(
+		railTurns(rows, (r) => r.key, isOwner, false, [
+			...rows,
+			seqRow(13, "assistant", { stopReason: "aborted" }),
+		] as never),
+		[ask(5, 100), ask(12, 40)],
+		8,
+	);
+	expect(turns.map((x) => [x.seq, x.row, x.stopped])).toEqual([
+		[5, -1, false],
+		[12, 3, true],
 	]);
 });
 

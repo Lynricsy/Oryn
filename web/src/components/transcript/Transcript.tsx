@@ -1791,16 +1791,17 @@ export const Transcript = memo(function Transcript({
 	// 前面还没加载的提问：目录接口一次给全（只在开窗时取）
 	const transcriptRev = useThread(threadId, (s) => s.transcriptRev);
 	// 切到别的分支：已加载的开头换了一条，又不是翻进来一页（翻页时原来的开头还在）
-	const branch = useRef({ id: 0, start: windowStart, first: rows[0]?.key });
-	if (branch.current.first !== rows[0]?.key) {
+	const firstItem = items[0]?.key;
+	const branch = useRef({ id: 0, start: windowStart, first: firstItem });
+	if (branch.current.first !== firstItem) {
 		const { id, start, first } = branch.current;
 		const prepended =
 			first === undefined ||
-			(windowStart < start && rows.some((r) => r.key === first));
+			(windowStart < start && items.some((x) => x.key === first));
 		branch.current = {
 			id: prepended ? id : id + 1,
 			start: windowStart,
-			first: rows[0]?.key,
+			first: firstItem,
 		};
 	}
 	const outline = useQuery({
@@ -1824,9 +1825,9 @@ export const Transcript = memo(function Transcript({
 	const writing = working || rows.at(-1)?.kind === "live";
 	const questions = useMemo(() => {
 		if (!railMay) return NO_TURNS;
-		const turns = railTurns(rows, rowKeyOf, isOwnerRow, writing);
+		const turns = railTurns(rows, rowKeyOf, isOwnerRow, writing, items);
 		return outline ? withOutline(turns, outline, windowStart) : turns;
-	}, [railMay, rows, writing, outline, windowStart]);
+	}, [railMay, rows, items, writing, outline, windowStart]);
 	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
 	const railFits =
 		questions.length - (isQuestion(questions[0]) ? 0 : 1) >= RAIL_MIN_TURNS;
