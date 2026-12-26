@@ -1581,6 +1581,83 @@ main.pt-safe[data-safe-bleed] {
 		color: oklch(0.87 0.1 var(--h));
 	}
 	/* 线程色（用户给线程挑的颜色）：竖条 / 圆点，色相由 --h 给出，与强调色的圆点区分开 */
+	/* 自动化卡片的状态标签：一张卡一个，颜色加图标加文字 */
+	.run-tag {
+		--c: var(--text-muted);
+		--mix: 14%;
+		color: var(--k, var(--text-muted));
+		background: color-mix(in oklab, var(--c) var(--mix), var(--panel));
+	}
+	:root[data-theme="dark"] .run-tag {
+		--mix: 22%;
+	}
+	.run-tag[data-state="ok"] {
+		--c: var(--good);
+		--k: var(--good-ink);
+	}
+	.run-tag[data-state="failed"] {
+		--c: var(--bad);
+		--k: var(--bad-ink);
+	}
+	.run-tag[data-state="skipped"] {
+		--c: var(--caution);
+		--k: var(--caution-ink);
+	}
+	.run-tag:is(
+		[data-state="running"],
+		[data-state="queued"],
+		[data-state="open"]
+	) {
+		--c: var(--info);
+		--k: color-mix(in oklab, var(--info) 82%, var(--text));
+	}
+	.run-tag:is([data-state="queued"], [data-state="open"]) {
+		background: none;
+		box-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--info) 55%, var(--panel));
+	}
+	.run-tag[data-state="need"] {
+		--k: var(--brand-fg);
+		background: var(--brand);
+	}
+	.run-tag[data-state="never"] {
+		background: none;
+		outline: 1px dashed var(--control-line);
+		outline-offset: -1px;
+	}
+	/* 运行记录的柱子：成功的高低是用时，失败的整根红，站在卡底 */
+	.run-bar {
+		height: 3px;
+		border-radius: 2.5px 2.5px 0 0;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 10%, transparent);
+	}
+	.run-bar[data-status] {
+		height: var(--v);
+		background: var(--text-ghost);
+	}
+	.run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--good) 62%, var(--panel));
+	}
+	.run-bar[data-status="failed"] {
+		background: var(--bad);
+	}
+	.run-bar:is(
+		[data-status="running"],
+		[data-status="needs_input"],
+		[data-status="pending"]
+	) {
+		background: var(--info);
+	}
+	.run-bar[data-status="running"] {
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	[data-off] > .run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--text) 20%, var(--panel));
+	}
+	.run-bar[data-at] {
+		filter: brightness(0.88);
+	}
 	.thread-mark {
 		background: oklch(0.64 0.15 var(--h));
 	}
@@ -3203,6 +3280,103 @@ main.pt-safe[data-safe-bleed] {
 .settings-body {
 	--switch-on: var(--brand);
 	--switch-on-fg: var(--brand-fg);
+}
+@layer components {
+	/* 开关（ui/primitives 的 Toggle）：前面是 .peer 原生复选框。轨道 42×22，滑块 22×16，按住时滑块伸长 4px */
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 42px;
+		height: 22px;
+		border-radius: 999px;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 9%, var(--panel));
+		box-shadow: inset 0 0 0 1px var(--control-line);
+		transition:
+			background-color 0.15s,
+			box-shadow 0.15s;
+	}
+	.switch::after {
+		content: "";
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 22px;
+		height: 16px;
+		border-radius: inherit;
+		corner-shape: round;
+		background: var(--switch-thumb);
+		box-shadow:
+			var(--sh-xs),
+			0 0 0 0.5px var(--line-strong);
+		transition:
+			translate 0.2s cubic-bezier(0.3, 0.9, 0.3, 1),
+			width 0.15s,
+			background-color 0.15s;
+	}
+	.peer:checked ~ .switch {
+		background: var(--switch-on, var(--ink));
+		box-shadow: none;
+	}
+	.peer:checked ~ .switch::after {
+		translate: 14px 0;
+		background: var(--switch-on-fg, var(--ink-fg));
+		box-shadow: none;
+	}
+	@media (hover: hover) {
+		label:hover > .peer:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(in oklab, var(--text) 15%, var(--panel));
+		}
+		label:hover > .peer:checked:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(
+				in oklab,
+				var(--switch-on, var(--ink)) 86%,
+				var(--panel)
+			);
+		}
+	}
+	label:active > .peer:not(:disabled, [aria-disabled]) ~ .switch::after {
+		width: 26px;
+	}
+	label:active
+		> .peer:checked:not(:disabled, [aria-disabled])
+		~ .switch::after {
+		translate: 10px 0;
+	}
+	.peer:focus-visible ~ .switch {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	.peer:disabled ~ .switch {
+		opacity: 0.45;
+	}
+	/* 切换中：滑块里转圈，150ms 后才出现，很快就存好的不闪 */
+	.switch[data-busy]::before {
+		content: "";
+		position: absolute;
+		z-index: 1;
+		top: 6px;
+		left: 9px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		corner-shape: round;
+		border: 1.5px solid var(--text-faint);
+		border-top-color: transparent;
+		animation:
+			spin 0.8s linear infinite,
+			busy-out 1ms 150ms reverse backwards;
+	}
+	.peer:checked ~ .switch[data-busy]::before {
+		translate: 14px 0;
+		border-color: var(--switch-on, var(--ink));
+		border-top-color: transparent;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.switch::after {
+			transition: none;
+		}
+	}
 }
 /* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
 :root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {

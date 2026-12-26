@@ -104,7 +104,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 											checked={on ?? false}
 											hideLabel
 											label={t("proactive.patrol.switch")}
-											disabled={put.isPending}
+											busy={put.isPending}
 											onChange={(v) => put.mutate(v)}
 										/>
 									</>

@@ -287,7 +287,7 @@ func (q *Queries) GetComputerOrbForBot(ctx context.Context, botID string) (Orb, 
 
 const getMainThread = `-- name: GetMainThread :one
 
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1
 `
 
 // ---------- singletons ----------
@@ -344,12 +344,14 @@ func (q *Queries) GetMainThread(ctx context.Context) (Thread, error) {
 		&i.BotOnly,
 		&i.Muted,
 		&i.ImageScope,
+		&i.ModelRole,
+		&i.ModelRoleAlias,
 	)
 	return i, err
 }
 
 const getMainThreadByBot = `-- name: GetMainThreadByBot :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1 AND bot_id = CAST(?1 AS TEXT)
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1 AND bot_id = CAST(?1 AS TEXT)
 `
 
 // The main conversation of one bot (M44: at most one per bot, threads_main).
@@ -406,6 +408,8 @@ func (q *Queries) GetMainThreadByBot(ctx context.Context, botID string) (Thread,
 		&i.BotOnly,
 		&i.Muted,
 		&i.ImageScope,
+		&i.ModelRole,
+		&i.ModelRoleAlias,
 	)
 	return i, err
 }
@@ -553,7 +557,7 @@ func (q *Queries) ListExpiredAssistantConfirmations(ctx context.Context, before 
 }
 
 const listMainThreads = `-- name: ListMainThreads :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1 ORDER BY created_at, id
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1 ORDER BY created_at, id
 `
 
 // Every main conversation (one per bot), oldest first.
@@ -616,6 +620,8 @@ func (q *Queries) ListMainThreads(ctx context.Context) ([]Thread, error) {
 			&i.BotOnly,
 			&i.Muted,
 			&i.ImageScope,
+			&i.ModelRole,
+			&i.ModelRoleAlias,
 		); err != nil {
 			return nil, err
 		}

@@ -37,6 +37,7 @@ const SAFE_PAGES = [
 	"/inbox",
 	"/artifacts",
 	"/artifacts/trash",
+	"/automations",
 	"/boxes",
 	"/providers",
 	"/stats/:tab",
