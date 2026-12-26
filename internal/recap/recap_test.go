@@ -379,3 +379,82 @@ func TestJobs(t *testing.T) {
 	assert.Equal(t, "skipped: no_activity", *j.LastDetail)
 	assert.Equal(t, e.now.UnixMilli(), *j.LastRunAt)
 }
+
+// 到点的回顾因模型出错没写成：满 1 小时自动重试一次，时间窗仍从上一次送达的终点算起；重试又出错就到此为止。
+func TestRetryOnceAfterTurnError(t *testing.T) {
+	e := newEnv(t)
+	delivered := e.ms(20 * time.Hour)
+	e.exec(`INSERT INTO bot_recap_runs (id, bot_id, trigger, window_start, window_end, status, created_at)
+		VALUES ('brr_old', 'bot_primary', 'schedule', 1, ?, 'delivered', ?)`, delivered, delivered)
+	e.worker("T-00000000-0000-7000-8000-000000000001", "bot_primary", 2*time.Hour)
+	_, err := e.svc.Put(e.ctx, "bot_primary", apigen.BotRecapInput{Enabled: true, Minute: 630, Days: EveryDayMask, Timezone: "Asia/Shanghai"})
+	require.NoError(t, err)
+	fail := func(reason string) {
+		t.Helper()
+		ms := e.now.UnixMilli()
+		n, err := e.st.Q.FinishRecapRun(e.ctx, db.FinishRecapRunParams{Status: StatusFailed, Reason: reason, FinishedAt: &ms, ID: e.p.posts[len(e.p.posts)-1].RunID})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	}
+	e.now = e.now.Add(30 * time.Minute) // 10:30 到点
+	e.svc.tick(e.ctx)
+	require.Len(t, e.p.posts, 1)
+	// 还在写的时候手动按过一次（跳过），不影响之后的重试
+	e.now = e.now.Add(time.Minute)
+	r, err := e.svc.RunNow(e.ctx, "bot_primary")
+	require.NoError(t, err)
+	require.Equal(t, ReasonPreviousQueued, *r.Reason)
+	fail(ReasonTurnError)
+
+	e.now = e.now.Add(retryAfter - time.Minute)
+	e.svc.tick(e.ctx)
+	require.Len(t, e.p.posts, 1, "没到时间")
+	e.now = e.now.Add(time.Minute)
+	e.svc.tick(e.ctx)
+	require.Len(t, e.p.posts, 2)
+	h := e.p.posts[1]
+	assert.Equal(t, delivered, h.Start.UnixMilli(), "时间窗不漏")
+	assert.Equal(t, e.now, h.End)
+	assert.Equal(t, ReasonRetry, e.run(h.RunID).Reason)
+
+	fail(ReasonRetryFailed)
+	for range 14 {
+		e.now = e.now.Add(retryAfter)
+		e.svc.tick(e.ctx)
+	}
+	assert.Len(t, e.p.posts, 2, "只重试一次")
+}
+
+// 不重试的情形：出错之后主人自己回顾过、关掉了回顾、被停止、手动触发的那次出错、控制面停了很久。
+func TestNoRetry(t *testing.T) {
+	for name, c := range map[string]struct {
+		trigger, reason string
+		then            func(e *env)
+		wait            time.Duration
+	}{
+		"主人已手动回顾": {"schedule", ReasonTurnError, func(e *env) {
+			_, err := e.svc.RunNow(e.ctx, "bot_primary")
+			require.NoError(e.t, err)
+			e.p.posts = nil
+		}, retryAfter},
+		"关掉了回顾":   {"schedule", ReasonTurnError, func(e *env) { e.exec(`UPDATE bots SET recap_enabled = 0`) }, retryAfter},
+		"被停止":     {"schedule", ReasonAborted, nil, retryAfter},
+		"手动的那次出错": {"manual", ReasonTurnError, nil, retryAfter},
+		"停了很久":    {"schedule", ReasonTurnError, nil, retryWithin + time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.worker("T-00000000-0000-7000-8000-000000000001", "bot_primary", 2*time.Hour)
+			e.exec(`UPDATE bots SET recap_enabled = 1 WHERE id = 'bot_primary'`)
+			e.exec(`INSERT INTO bot_recap_runs (id, bot_id, trigger, window_start, window_end, status, reason, created_at, finished_at)
+				VALUES ('brr_f', 'bot_primary', ?, 1, 2, 'failed', ?, ?, ?)`, c.trigger, c.reason, e.ms(0), e.ms(0))
+			e.now = e.now.Add(time.Minute)
+			if c.then != nil {
+				c.then(e)
+			}
+			e.now = e.now.Add(c.wait)
+			e.svc.tick(e.ctx)
+			assert.Empty(t, e.p.posts)
+		})
+	}
+}

@@ -20,6 +20,20 @@ FROM bots
 WHERE recap_enabled = 1 AND archived_at IS NULL AND recap_next_at IS NOT NULL AND recap_next_at <= @now
 ORDER BY recap_next_at, id;
 
+-- Bots whose latest scheduled recap failed on a model error between since and before and was not retried yet. Any newer
+-- run (a retry, a manual recap) cancels the retry, except a manual press that was skipped because the failing one was
+-- still being written.
+-- name: ListRecapRetryBots :many
+SELECT b.id, b.is_primary, b.archived_at, b.recap_enabled, b.recap_minute, b.recap_days, b.recap_tz, b.recap_next_at
+FROM bots b JOIN bot_recap_runs r ON r.bot_id = b.id
+WHERE b.recap_enabled = 1 AND b.archived_at IS NULL
+  AND r.trigger = 'schedule' AND r.status = 'failed' AND r.reason = 'turn_error'
+  AND r.finished_at > @since AND r.finished_at <= @before
+  AND NOT EXISTS (
+    SELECT 1 FROM bot_recap_runs n
+    WHERE n.bot_id = r.bot_id AND n.created_at > r.created_at AND NOT (n.trigger = 'manual' AND n.status = 'skipped'))
+ORDER BY b.id;
+
 -- name: InsertRecapRun :exec
 INSERT INTO bot_recap_runs (id, bot_id, trigger, window_start, window_end, status, reason, facts_bytes, refs, created_at,
                             finished_at)

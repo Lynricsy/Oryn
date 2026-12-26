@@ -11991,7 +11991,8 @@ type BotRecapRun struct {
 
 	// Status `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
 	// 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-	// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+	// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+	// `aborted` 那一段被停止 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
 	Status  BotRecapRunStatus  `json:"status"`
 	Trigger BotRecapRunTrigger `json:"trigger"`
 
@@ -12007,7 +12008,8 @@ type BotRecapRunTrigger string
 
 // BotRecapRunStatus `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
 // 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+// `aborted` 那一段被停止 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
 type BotRecapRunStatus string
 
 // BotSkillDetail defines model for BotSkillDetail.
@@ -16942,7 +16944,7 @@ type LinkedRepoState string
 
 // MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
-	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
+	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text`
 	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳

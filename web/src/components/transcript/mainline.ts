@@ -27,6 +27,8 @@ export interface MainlineSpeech {
 	since: number;
 	/** 兜底送达的消息锚定的 assistant 条目 id */
 	anchors: ReadonlySet<string>;
+	/** 每日回顾没写成的告知：回顾运行 id → 正文（控制面写的，转录里没有） */
+	recapNotes?: ReadonlyMap<string, string>;
 }
 
 /** 派出线程的宿主工具名（`internal/coord/profile.go` 的 `ToolCreateThread`）。 */

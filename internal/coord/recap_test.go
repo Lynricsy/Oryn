@@ -209,6 +209,37 @@ func TestRecapTurnEndWithoutPost(t *testing.T) {
 	e.c.restrictedTurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: e.inflightRecap("f", failed), Status: threads.TurnError})
 	require.Eventually(t, func() bool { return e.recapRun(failed).Status == recap.StatusFailed }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, recap.ReasonTurnError, e.recapRun(failed).Reason)
+
+	stopped := e.queuedRecap()
+	e.c.finishRecapTurn(e.ctx, main.ID, stopped, threads.TurnAborted)
+	assert.Equal(t, recap.ReasonAborted, e.recapRun(stopped).Reason, "被停止的不算模型出错，不会重试")
+	msgs, err := e.st.Q.ListMainMessages(e.ctx, db.ListMainMessagesParams{ThreadID: main.ID, Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, msgs, "第一次出错还会重试，先不说")
+}
+
+// 自动重试的那次又出错：主线里告诉主人一次，写明去哪里手动再来。
+func TestRecapRetryFailedTellsOwner(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	run := e.queuedRecap()
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bot_recap_runs SET reason = ? WHERE id = ?`, recap.ReasonRetry, run)
+	require.NoError(t, err)
+	e.c.finishRecapTurn(e.ctx, main.ID, run, threads.TurnError)
+	e.c.finishRecapTurn(e.ctx, main.ID, run, threads.TurnError)
+	got := e.recapRun(run)
+	assert.Equal(t, recap.StatusFailed, got.Status)
+	assert.Equal(t, recap.ReasonRetryFailed, got.Reason)
+	msgs, err := e.st.Q.ListMainMessages(e.ctx, db.ListMainMessagesParams{ThreadID: main.ID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Text, "今天的回顾没写成")
+	assert.Contains(t, msgs[0].Text, "点「现在回顾一次」")
+	assert.Equal(t, run, *msgs[0].AnchorEntryID)
+	th, err := e.st.Q.GetThread(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.True(t, th.Unread)
 }
 
 // 回顾收件超过 24 小时没投出去被丢弃 → 运行记为 failed/expired，不会一直停在 queued。
