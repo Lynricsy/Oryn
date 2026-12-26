@@ -28,6 +28,8 @@ export interface EmbedEnv {
 	 * 不区分原因（不存在、不允许），也不写路径。
 	 */
 	libraryOnly?: boolean;
+	/** 文件库文件的读取地址：没有快照的地方（房间、白板）直接读文件库；认不出文件时为 undefined */
+	libraryUrl?(target: string): string | undefined;
 	/** 该条目的快照（`Entry.embeds`） */
 	snapshots: readonly EntryEmbed[];
 	/** 该条目之前用户消息里的原子 */

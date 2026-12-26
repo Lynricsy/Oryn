@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import i18n from "../../i18n";
 import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
+import { parseAttachmentBlock } from "../../lib/attachments";
 import { chatImageOrigin } from "../../lib/chat-image-origin";
 import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
@@ -25,8 +26,14 @@ import {
 	parseQueueMessage,
 } from "../../lib/queue-message";
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
-import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
-import { neverSent, realtime } from "../../realtime/socket";
+import type {
+	OmpCommand,
+	RpcGetQueueResult,
+	RpcQueuedMessage,
+} from "../../omp/types";
+import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
+import { isThreadBusy, promptFrame } from "../../state/actions";
+import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	currentQueueEdit,
 	dropQueueEdit,
@@ -48,6 +55,7 @@ import type {
 	QueueLane,
 } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
+import { isReturning } from "../../state/waiting";
 import { useOrynSender } from "../transcript/oryn-sender";
 import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
@@ -64,6 +72,7 @@ import {
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 import { QueueCard, QueueSection } from "./QueueCard";
+import { addRestoredAttachments, splitRestoredDrafts } from "./rewind";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -87,9 +96,11 @@ function attachmentThumbById(
 }
 
 /** 改动排队的消息；没做成的说明没有改动，重连后也不补做：那时排着的可能已经不是这些。 */
-async function run(threadId: string, frame: OmpCommand) {
+async function run(threadId: string, frame: OmpCommand): Promise<boolean> {
+	let done = false;
 	try {
 		await realtime.cmd(threadId, frame);
+		done = true;
 	} catch (e) {
 		showToast({
 			tone: "err",
@@ -99,11 +110,122 @@ async function run(threadId: string, frame: OmpCommand) {
 		});
 	}
 	await refreshQueue(threadId).catch(() => undefined);
+	return done;
 }
 
-async function refreshQueue(threadId: string) {
+async function refreshQueue(threadId: string): Promise<RpcGetQueueResult> {
 	const data = await realtime.cmd(threadId, { type: "get_queue" });
 	getThreadStore(threadId).getState().patchLocal({ queueItems: data });
+	return data;
+}
+
+/** 删除一条排队消息，提示里可以撤销。别的 agent 发来的不给撤销：重新排队就成了主人发的。 */
+async function removeQueued(
+	threadId: string,
+	item: RpcQueuedMessage,
+	lane: QueueLane,
+	fromAgent: boolean,
+) {
+	const list = getThreadStore(threadId).getState().queueItems?.[lane] ?? [];
+	const ahead = list
+		.slice(
+			0,
+			list.findIndex((i) => i.id === item.id),
+		)
+		.map((i) => i.id);
+	const removed = await run(threadId, {
+		type: "queue_remove",
+		queueId: item.id,
+	});
+	if (!removed || fromAgent) return;
+	showToast({
+		text: i18n.t("queue.removed"),
+		action: {
+			label: i18n.t("queue.undo"),
+			run: () => void requeue(threadId, item, lane, ahead),
+		},
+	});
+}
+
+/** 撤销后重新排队的消息换了 id：`<线程>:<旧 id>` → 新 id。连删几条再逐条撤销时，靠它认出已经回来的那几条。 */
+const requeued = new Map<string, string>();
+
+function currentQueueId(threadId: string, id: string): string {
+	let cur = id;
+	for (;;) {
+		const next = requeued.get(`${threadId}:${cur}`);
+		if (!next) return cur;
+		cur = next;
+	}
+}
+
+/** 同一条排队消息的内容标识：正文加附件 id。 */
+function queueContent(item: RpcQueuedMessage): string {
+	const { text, attachments } = parseAttachmentBlock(item.text);
+	return JSON.stringify([
+		text.trim(),
+		attachments.map((a) => a.fileId ?? a.id),
+	]);
+}
+
+/**
+ * 撤销删除：按原样重新排队（正文、写作块改稿、内联图片、附件 id），再挪回原来排在它前面的那几条（`ahead`）之后。那一轮
+ * 已经结束时照平常发送；没发成时放回输入框，不丢内容。
+ */
+async function requeue(
+	threadId: string,
+	item: RpcQueuedMessage,
+	lane: QueueLane,
+	ahead: readonly string[],
+) {
+	// 改稿块留在正文里：控制面在首次发送时已把改稿记为交给 agent，不会再附一次
+	const { text, attachments } = parseAttachmentBlock(item.text);
+	const state = getThreadStore(threadId).getState();
+	const known = new Set(state.queueItems?.[lane].map((i) => i.id));
+	const busy = isThreadBusy(state);
+	try {
+		await realtime.cmd(
+			threadId,
+			promptFrame(
+				!busy ? "prompt" : lane === "steering" ? "steer" : "follow_up",
+				text,
+				item.images ?? [],
+				attachments.flatMap((a) => a.id ?? []),
+				attachments.flatMap((a) => a.fileId ?? []),
+			),
+		);
+	} catch (e) {
+		const returned = e instanceof OmpCommandError && e.code === "send_returned";
+		if (!returned || !isReturning(threadId))
+			showToast({ tone: "err", text: describeError(e, i18n.t) });
+		// 控制面已把这条放在输入框上方，不再放一份
+		if (returned) return;
+		const { texts, items } = await splitRestoredDrafts(threadId, [
+			{ editorText: item.text, editorImages: item.images },
+		]);
+		if (texts[0]) insertIntoComposer(threadId, texts[0], { own: true });
+		addRestoredAttachments(threadId, items);
+		return;
+	}
+	if (!busy) return;
+	const list = (await refreshQueue(threadId).catch(() => null))?.[lane] ?? [];
+	// 等待期间别的消息也可能刚排进来：按内容认出这一条，认不出就不挪
+	const content = queueContent(item);
+	const at = list.findLastIndex(
+		(i) => !known.has(i.id) && queueContent(i) === content,
+	);
+	const back = list[at];
+	if (!back) return;
+	requeued.set(`${threadId}:${item.id}`, back.id);
+	const before = new Set(ahead.map((id) => currentQueueId(threadId, id)));
+	const to = list.filter((i) => before.has(i.id)).length;
+	if (at > to)
+		await run(threadId, {
+			type: "queue_move",
+			queueId: back.id,
+			toIndex: to,
+			toLane: lane,
+		});
 }
 
 async function saveEdit(
@@ -720,7 +842,7 @@ function Item({
 						box="xs"
 						label={t("queue.remove")}
 						onClick={() =>
-							void run(threadId, { type: "queue_remove", queueId: item.id })
+							void removeQueued(threadId, item, lane, parsed.oryn !== null)
 						}
 					/>
 				</div>
