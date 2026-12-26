@@ -1084,7 +1084,10 @@
 	},
 	"transcript": {
 		"rail": {
-			"label": "对话位置，按提问分段",
+			"stopped": "没做完",
+			"seeking": "加载中…",
+			"seekFailed": "加载失败，重试",
+			"label": "对话位置",
 			"value": "第 {{i}} 问，共 {{n}} 问：{{text}}",
 			"no": "第 {{i}} 问",
 			"before": "更早的内容",
