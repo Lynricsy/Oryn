@@ -6735,7 +6735,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - Core 会话里的令牌由 Web 对号。
 - 控制面对象由控制面按线程解析。
 
-迁移 `0119_entry_embeds.sql`。
+迁移 `0119_entry_embeds.sql`、`0190_entry_embed_name.sql`。
 
 ### 写法（agent 侧，`schema/view-tools.json` 的 `embedGuide`）
 
@@ -6748,7 +6748,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。工作线程的媒体快照不带文件名（也不为此唤醒环境），与分享页、已删除的文件一样按解码后的写法显示。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。媒体快照带着 orbd 实际读到的文件名（`EntryEmbed.name`），线程页与分享页据此显示，不为此唤醒环境；较早的快照没有，与已删除的文件一样按解码后的写法显示。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6777,7 +6777,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - size 不超过 100 MiB。
   - target 不超过 1024 字节，且是合法 UTF-8。
   - 每行最多 16 项，同一个 target 只取第一项。
-- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
+- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, name, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
 - **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
   - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。

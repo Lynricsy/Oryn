@@ -88,23 +88,23 @@ func (tl *tailer) snapshots(ctx context.Context, cands []lineTargets) []apigen.L
 			if ctx.Err() != nil {
 				return out
 			}
-			sha, size, err := tl.snapshot(ctx, target, mime, cwd, root)
+			sha, name, size, err := tl.snapshot(ctx, target, mime, cwd, root)
 			if err != nil {
 				r.log.Debug("embed snapshot skipped", "thread", tl.t.id, "target", target, "err", err)
 				continue
 			}
-			out = append(out, apigen.LinkCtlEntryEmbed{Line: c.line, Target: target, Sha256: sha, Size: size, Mime: mime})
+			out = append(out, apigen.LinkCtlEntryEmbed{Line: c.line, Target: target, Sha256: sha, Size: size, Mime: mime, Name: &name})
 		}
 	}
 	return out
 }
 
-// snapshot 把目标指的文件存成 blob，返回 sha256 与字节数；目标有几种可能的路径时取第一个能存的，都不行时返回第一个的错误。
+// snapshot 把目标指的文件存成 blob，返回 sha256、实际读到的文件名与字节数；目标有几种可能的路径时取第一个能存的，都不行时返回第一个的错误。
 // 只取扩展名与 mime 相符的路径：`图#1.png` 不存在时不能把旁边叫「图」的文件当图片存下。
-func (tl *tailer) snapshot(ctx context.Context, target, mime, cwd, root string) (sha string, size int64, err error) {
+func (tl *tailer) snapshot(ctx context.Context, target, mime, cwd, root string) (sha, name string, size int64, err error) {
 	paths := embedref.Resolve(target, tl.t.r.home, cwd)
 	if len(paths) == 0 {
-		return "", 0, errEmbedNotLocal
+		return "", "", 0, errEmbedNotLocal
 	}
 	for i, abs := range paths {
 		if m, _, _ := embedref.MediaOfName(abs); m != mime {
@@ -112,13 +112,13 @@ func (tl *tailer) snapshot(ctx context.Context, target, mime, cwd, root string) 
 		}
 		s, n, e := tl.snapshotFile(ctx, abs, root)
 		if e == nil {
-			return s, n, nil
+			return s, filepath.Base(abs), n, nil
 		}
 		if i == 0 {
 			err = e
 		}
 	}
-	return "", 0, err
+	return "", "", 0, err
 }
 
 // snapshotFile 校验后把 abs 存成 blob。root 非空时（runner）目标须在它之下（不含 .git，
