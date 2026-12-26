@@ -9,11 +9,19 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Schemas } from "../../api/client";
 import type { BudgetStatus } from "../../api/stats-queries";
-import { formatCost } from "../../lib/format";
-import { Badge, Card, Meter, type Tone } from "../ui/data";
+import { Meter, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
+import { StatsCard } from "./StatsCard";
 
 type Period = Schemas["BudgetPeriod"];
+
+/** 写到分：快到上限或刚超出时，取整会让两个数看着一样 */
+function exactCost(usd: number): string {
+	return `$${usd.toLocaleString("en-US", {
+		minimumFractionDigits: Number.isInteger(usd) ? 0 : 2,
+		maximumFractionDigits: 2,
+	})}`;
+}
 
 const LEVEL_TONE: Record<Period["level"], Tone> = {
 	none: "neutral",
@@ -45,7 +53,6 @@ function PeriodRow({
 				<span className="font-medium text-muted">
 					{t(`stats.budget.${kind}`)}
 				</span>
-				<span className="text-faint">{period.key}</span>
 				<span className="min-w-0 flex-1" />
 				{period.level !== "none" && (
 					// 文字用 ink 令牌（≥ 4.5:1）；量表仍用原警告 / 错误色。`--bad` 本身在明暗两套卡片底上已 ≥ 4.5:1
@@ -56,13 +63,13 @@ function PeriodRow({
 						{t(`stats.budget.level.${period.level}`)}
 					</span>
 				)}
-				<span className="text-fg tabular-nums">
+				<span className="text-fg">
 					{limit
 						? t("stats.budget.spent", {
-								spent: formatCost(period.spentUsd),
-								limit: formatCost(limit),
+								spent: exactCost(period.spentUsd),
+								limit: exactCost(limit),
 							})
-						: formatCost(period.spentUsd)}
+						: exactCost(period.spentUsd)}
 				</span>
 			</div>
 			{limit ? (
@@ -80,6 +87,8 @@ function PeriodRow({
 }
 
 /** 链到预算设置（设置 → 花费提醒），外观同小号按钮。 */
+export const BUDGET_PATH = "/settings/spending";
+
 export function BudgetSettingsLink({
 	children,
 	variant = "secondary",
@@ -89,7 +98,7 @@ export function BudgetSettingsLink({
 }): ReactNode {
 	return (
 		<Link
-			to="/settings/spending"
+			to={BUDGET_PATH}
 			className={`inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-xs transition-colors duration-150 ${variant === "secondary" ? "border border-border bg-panel text-fg shadow-xs hover:bg-hover" : "text-muted hover:bg-hover hover:text-fg"}`}
 		>
 			{variant === "secondary" && <Icon name="coin" size={13} />}
@@ -101,24 +110,22 @@ export function BudgetSettingsLink({
 export function BudgetCard({ status }: { status: BudgetStatus }): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<Card
+		<StatsCard
 			title={t("stats.budget.title")}
-			icon="coin"
+			sub={!status.budget.enabled && t("stats.budget.disabled")}
 			action={
-				<span className="flex items-center gap-1.5">
-					{!status.budget.enabled && (
-						<Badge>{t("stats.budget.disabled")}</Badge>
-					)}
-					<BudgetSettingsLink variant="ghost">
-						{t("stats.budget.manage")}
-					</BudgetSettingsLink>
-				</span>
+				<BudgetSettingsLink variant="ghost">
+					{t("stats.budget.manage")}
+				</BudgetSettingsLink>
 			}
 		>
-			<div data-testid="budget-card" className="flex flex-col gap-3">
+			<div
+				data-testid="budget-card"
+				className="grid gap-x-8 gap-y-3 pb-1 @xl:grid-cols-2"
+			>
 				<PeriodRow period={status.day} kind="day" />
 				<PeriodRow period={status.month} kind="month" />
 			</div>
-		</Card>
+		</StatsCard>
 	);
 }

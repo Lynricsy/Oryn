@@ -5,7 +5,7 @@
  * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
  */
 
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Navigate,
@@ -14,18 +14,20 @@ import {
 	useSearchParams,
 } from "react-router";
 import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
+import { useElementWidth } from "../components/files/hooks";
 import { PageTop } from "../components/layout/PageHeader";
 import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
-import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
+import { hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
 import { KpiSkeleton } from "../components/stats/parts";
 import {
 	type ExportLinks,
-	StatsTabs,
 	StatsTitleBar,
 	StatsToolbar,
 } from "../components/stats/StatsHeader";
+import { StatsNav } from "../components/stats/StatsNav";
+import { StatsSizeContext, statsSize } from "../components/stats/size";
 import {
 	coarseGrain,
 	type FilterKey,
@@ -38,7 +40,7 @@ import {
 	statsSearch,
 	statsWindow,
 } from "../components/stats/statsParams";
-import { UsageTab } from "../components/stats/UsageTab";
+import { FiguresSkeleton, UsageTab } from "../components/stats/UsageTab";
 import { Callout, Sheet } from "../components/ui/data";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useBreakpoint } from "../lib/viewport";
@@ -46,7 +48,7 @@ import { notificationsStore, useNotifications } from "../state/notifications";
 
 /** 各标签认的筛选：orb 只按项目，产出按项目与空间。 */
 const TAB_FILTERS: Record<StatsTab, readonly FilterKey[]> = {
-	usage: ["project", "space", "model", "thread"],
+	usage: ["provider", "project", "space", "model", "thread"],
 	orbs: ["project"],
 	output: ["project", "space"],
 };
@@ -122,18 +124,27 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const navigate = useNavigate();
+	const wrap = useRef<HTMLDivElement>(null);
+	const width = useElementWidth(wrap, 1000);
 	const [sp] = useSearchParams();
 	const params = parseStatsParams(sp);
 	const meta = useStatsMeta();
 	const budget = useBudget(tab === "usage");
 	useReadBudgetNotifications(tab === "usage");
-	// `all` 范围的起点依赖 meta.earliestTs：meta 尚未返回时先不以 30 天兜底窗发一轮会被丢弃的查询（省去 9 个双发请求）
-	// 没读到 meta 时同样不查：兜底窗只有 30 天，会被当成「全部」
-	const waitingAllRange = params.range === "all" && !meta.data;
+	// 最早的记录时刻决定「全部」的起点，也决定用量能不能和前一段比：等它回来再取数，免得整轮查询发两遍。
+	// 没读到时「全部」不取（兜底窗只有 30 天，会被当成「全部」），其余范围照常，只是不比。
+	const waiting =
+		!meta.data &&
+		(params.range === "all" || (tab === "usage" && meta.isPending));
 	const w = statsWindow(params, Date.now(), meta.data?.earliestTs);
 	const onChange = (patch: Partial<StatsParams>) => {
 		const search = statsSearch({ ...params, ...patch });
 		navigate(`/stats/${tab}${search ? `?${search}` : ""}`);
+	};
+	const scroller = useRef<HTMLDivElement>(null);
+	const onDrill = (patch: Partial<StatsParams>) => {
+		onChange(patch);
+		scroller.current?.scrollTo?.({ top: 0 });
 	};
 	const backfill = meta.data?.backfill;
 	return (
@@ -143,60 +154,70 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 		>
 			<StatsTitleBar tab={tab} params={params} />
 			<div
+				ref={scroller}
 				data-testid="stats-scroll"
 				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<PageTop>
-					<StatsTabs tab={tab} params={params} />
-				</PageTop>
-				<div className={`${PAGE_WIDE} flex flex-col gap-3`}>
-					<StatsToolbar
-						params={params}
-						filterKeys={TAB_FILTERS[tab]}
-						onChange={onChange}
-						links={exportLinks(tab, params, w)}
-						extra={
-							tab === "usage" && budget.data && !hasBudget(budget.data) ? (
-								<BudgetSettingsLink>
-									{t("stats.budget.open")}
-								</BudgetSettingsLink>
-							) : undefined
-						}
-					/>
-					{backfill && (
-						<Callout tone="neutral" role="status">
-							{t("stats.backfill", {
-								done: backfill.done,
-								total: backfill.total,
-							})}
-						</Callout>
-					)}
-					<LoadError query={meta} />
-					{waitingAllRange ? (
-						meta.isPending && (
+				<PageTop />
+				<StatsSizeContext value={statsSize(width)}>
+					<div
+						ref={wrap}
+						className={`stats-viz @container ${PAGE_WIDE} flex flex-col gap-3 *:data-[testid=stats-toolbar]:-my-1.5`}
+					>
+						<StatsNav tab={tab} params={params} />
+						<StatsToolbar
+							params={params}
+							window={w}
+							filterKeys={TAB_FILTERS[tab]}
+							onChange={onChange}
+							links={exportLinks(tab, params, w)}
+							budgetLink={
+								tab === "usage" &&
+								budget.data !== undefined &&
+								!hasBudget(budget.data)
+							}
+						/>
+						{backfill && (
+							<Callout tone="neutral" role="status">
+								{t("stats.backfill", {
+									done: backfill.done,
+									total: backfill.total,
+								})}
+							</Callout>
+						)}
+						<LoadError query={meta} />
+						{waiting ? (
+							meta.isPending && (
+								<>
+									{tab === "usage" ? (
+										<FiguresSkeleton />
+									) : (
+										<KpiSkeleton count={6} />
+									)}
+									<Skeleton variant="block" height={300} />
+								</>
+							)
+						) : (
 							<>
-								<KpiSkeleton count={tab === "usage" ? 8 : 6} />
-								<Skeleton variant="block" height={300} />
+								{tab === "usage" && <LoadError query={budget} />}
+								{tab === "usage" && (
+									<UsageTab
+										params={params}
+										window={w}
+										onChange={onChange}
+										onDrill={onDrill}
+										budget={budget.data}
+										earliestTs={meta.data?.earliestTs}
+									/>
+								)}
+								{tab === "orbs" && <OrbsTab params={params} window={w} />}
+								{tab === "output" && (
+									<OutputTab params={params} window={w} onChange={onChange} />
+								)}
 							</>
-						)
-					) : (
-						<>
-							{tab === "usage" && <LoadError query={budget} />}
-							{tab === "usage" && (
-								<UsageTab
-									params={params}
-									window={w}
-									onChange={onChange}
-									budget={budget.data}
-								/>
-							)}
-							{tab === "orbs" && <OrbsTab params={params} window={w} />}
-							{tab === "output" && (
-								<OutputTab params={params} window={w} onChange={onChange} />
-							)}
-						</>
-					)}
-				</div>
+						)}
+					</div>
+				</StatsSizeContext>
 			</div>
 		</Sheet>
 	);

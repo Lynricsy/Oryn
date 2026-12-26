@@ -6136,9 +6136,11 @@ paths:
       operationId: getUsageStats
       summary: 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
       description: |
+        `groupBy=hourOfDay` 把窗口里各天叠在一起，按 `tz` 的钟点分成 24 组（`key` 为 `00`–`23`，没有 `start`），同样不得再给 `series`。
+        同时给出 `compareFrom` 与 `compareTo` 时，`previous` 是这一段里相同分组的用量；时间分组不能用。
         `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
         非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键。
-        `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
+        `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
         `format=csv` 时列为 `bucket,key,label,requests,request_errors,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,subagent_cost_usd,avg_ttft_ms,tokens_per_second,tool_calls,tool_errors,turns`。
       parameters:
         - name: groupBy
@@ -6153,6 +6155,23 @@ paths:
         - { $ref: '#/components/parameters/StatsSpaceQuery' }
         - { $ref: '#/components/parameters/StatsThreadQuery' }
         - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
+        - name: compareFrom
+          in: query
+          description: 比较段的起点（含）
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareTo
+          in: query
+          description: 比较段的终点（不含）
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: models
+          in: query
+          description: 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
+          schema: { type: boolean, default: false }
+        - name: tools
+          in: query
+          description: 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快
+          schema: { type: boolean, default: true }
         - { $ref: '#/components/parameters/StatsLimitQuery' }
         - { $ref: '#/components/parameters/StatsFormatQuery' }
         - { $ref: '#/components/parameters/StatsDownloadQuery' }
@@ -6164,6 +6183,54 @@ paths:
               schema: { $ref: '#/components/schemas/UsageStats' }
             text/csv:
               schema: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/stats/usage/changes:
+    get:
+      tags: [stats]
+      operationId: getUsageChanges
+      summary: 从比较段到本段变化最大的分组
+      description: |
+        两段的分组取并集：本段才出现的、本段已经没有的都算在内。`up`、`down` 各按变化量从大到小取前 `limit` 组，其余合进 `otherUp` 与 `otherDown`，
+        所以 `current - previous` 等于四部分变化量之和。
+      parameters:
+        - name: by
+          in: query
+          required: true
+          schema: { type: string, enum: [model, provider, thread, project, space, purpose] }
+        - name: metric
+          in: query
+          schema: { type: string, enum: [cost, tokens, requests], default: cost }
+        - name: from
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: to
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareFrom
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareTo
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - { $ref: '#/components/parameters/StatsProjectQuery' }
+        - { $ref: '#/components/parameters/StatsSpaceQuery' }
+        - { $ref: '#/components/parameters/StatsThreadQuery' }
+        - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
+        - name: limit
+          in: query
+          description: 增、减两侧各自列出的组数
+          schema: { type: integer, minimum: 1, maximum: 500, default: 6 }
+      responses:
+        '200':
+          description: 变化
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageChanges' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/stats/usage/records:
     get:
@@ -6180,6 +6247,7 @@ paths:
         - { $ref: '#/components/parameters/StatsSpaceQuery' }
         - { $ref: '#/components/parameters/StatsThreadQuery' }
         - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
       responses:
         '200':
           description: CSV 附件
@@ -14114,6 +14182,11 @@ components:
       in: query
       description: 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
       schema: { type: string, maxLength: 256 }
+    StatsProviderQuery:
+      name: provider
+      in: query
+      description: 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+      schema: { type: string, maxLength: 128 }
     StatsOrbQuery:
       name: orb
       in: query
@@ -19520,6 +19593,7 @@ components:
       properties:
         label: { type: string }
         window: { type: string }
+        windowMs: { type: integer, format: int64, description: 窗口时长（毫秒）；供应商没有给时省略 }
         status: { type: string }
         usedFraction: { type: number, format: double }
         used: { type: number, format: double }
@@ -25631,7 +25705,7 @@ components:
     UsageGroupBy:
       type: string
       description: '`total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度'
-      enum: [total, hour, day, week, month, model, thread, project, space, purpose]
+      enum: [total, hour, day, week, month, hourOfDay, model, provider, thread, project, space, purpose]
     OrbGroupBy:
       type: string
       enum: [type, day, week, month, project, orb]
@@ -25651,6 +25725,10 @@ components:
         label:
           type: string
           description: 显示名（线程标题、项目名、Space 名）
+        models:
+          type: array
+          items: { type: string }
+          description: 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`）
         start:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -25723,6 +25801,48 @@ components:
           type: array
           description: 请求了 `series` 时给出（稠密）
           items: { $ref: '#/components/schemas/UsageSeriesPoint' }
+        previous: { $ref: '#/components/schemas/UsagePrevious' }
+        unpricedTokens:
+          type: integer
+          format: int64
+          description: 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+    UsagePrevious:
+      type: object
+      description: 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__`
+      required: [from, to, total, groups]
+      properties:
+        from: { $ref: '#/components/schemas/TimestampMs' }
+        to: { $ref: '#/components/schemas/TimestampMs' }
+        total: { $ref: '#/components/schemas/UsageStat' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/UsageStat' }
+    UsageChange:
+      type: object
+      required: [key, current, previous]
+      properties:
+        key: { type: string, description: 与 `UsageStat.key` 相同 }
+        label: { type: string, description: 显示名（线程标题、项目名、Space 名） }
+        current: { type: number, format: double }
+        previous: { type: number, format: double }
+    UsageChangeRest:
+      type: object
+      required: [count, delta]
+      properties:
+        count: { type: integer }
+        delta: { type: number, format: double }
+    UsageChanges:
+      type: object
+      required: [by, metric, current, previous, up, down, otherUp, otherDown]
+      properties:
+        by: { type: string, enum: [model, provider, thread, project, space, purpose] }
+        metric: { type: string, enum: [cost, tokens, requests] }
+        current: { type: number, format: double, description: 本段合计 }
+        previous: { type: number, format: double, description: 比较段合计 }
+        up: { type: array, items: { $ref: '#/components/schemas/UsageChange' } }
+        down: { type: array, items: { $ref: '#/components/schemas/UsageChange' } }
+        otherUp: { $ref: '#/components/schemas/UsageChangeRest' }
+        otherDown: { $ref: '#/components/schemas/UsageChangeRest' }
     ToolStat:
       type: object
       required: [tool, calls, errors]

@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { UsageStats } from "../api/stats-queries";
+import { statCost, statCount } from "../components/stats/format";
 import { statsWindow } from "../components/stats/statsParams";
 import {
 	MAIN_THREAD,
@@ -34,7 +36,7 @@ const deps = {
 let urls: URL[];
 let posts: { path: string; body: unknown }[];
 /** 每个测试可以替换某个路径的应答（返回 undefined = 走 mock）。 */
-let override: (url: URL) => Response | undefined;
+let override: (url: URL) => Response | Promise<Response> | undefined;
 
 beforeEach(() => {
 	urls = [];
@@ -116,19 +118,32 @@ describe("StatsPage 读取失败", () => {
 	const fail = () =>
 		Response.json({ code: "internal", message: "x" }, { status: 500 });
 
-	it("用量没读到：指标、主图与各表都说没读到，不说「没有数据」", async () => {
+	it("用量没读到：只报一条，不说「没有用量」；重试把每一块都读回来", async () => {
 		override = (url) =>
-			url.pathname === "/api/v1/stats/usage" ? fail() : undefined;
+			url.pathname.startsWith("/api/v1/stats/usage") ? fail() : undefined;
 		mount("/stats/usage");
-		// 指标、主图、五张分组表
-		await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(7));
-		expect(screen.queryByText("这段时间没有数据")).toBeNull();
+		await waitFor(() => {
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+			expect(screen.queryByTestId("stats-changes")).toBeNull();
+		});
+		expect(screen.queryByText("这段时间没有用量")).toBeNull();
 		expect(screen.queryByTestId("kpi-cost")).toBeNull();
 		override = () => undefined;
-		fireEvent.click(
-			screen.getAllByRole("button", { name: "重试" })[0] as HTMLElement,
-		);
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
 		expect(await screen.findByTestId("kpi-cost")).toBeInTheDocument();
+		expect(await screen.findByTestId("table-thread")).toBeInTheDocument();
+		expect(await screen.findByTestId("stats-chart")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("只有一块没读到：别的照常，那一块自己说", async () => {
+		override = (url) =>
+			url.searchParams.get("groupBy") === "thread" ? fail() : undefined;
+		mount("/stats/usage");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(await screen.findByTestId("stats-chart")).toBeInTheDocument();
+		expect(screen.getByTestId("kpi-cost")).toBeInTheDocument();
+		expect(screen.queryByTestId("table-thread")).toBeNull();
 	});
 
 	it("「全部」范围的起点没读到：不拿 30 天的数当全部", async () => {
@@ -136,7 +151,11 @@ describe("StatsPage 读取失败", () => {
 			url.pathname === "/api/v1/stats/meta" ? fail() : undefined;
 		mount("/stats/output?range=all");
 		expect(await screen.findByRole("alert")).toBeInTheDocument();
-		expect(queries("stats/output")).toHaveLength(0);
+		// 顶上的入口卡自己总是取近 30 天；正文的分组一个都不能取
+		expect(
+			queries("stats/output").filter((q) => q.groupBy === "project"),
+		).toHaveLength(0);
+		expect(screen.queryByTestId("kpi-created")).toBeNull();
 		override = () => undefined;
 		fireEvent.click(screen.getByRole("button", { name: "重试" }));
 		expect(await screen.findByTestId("kpi-created")).toBeInTheDocument();
@@ -144,112 +163,254 @@ describe("StatsPage 读取失败", () => {
 });
 
 describe("StatsPage 用量", () => {
-	it("发出的请求：主图（by + series + limit 8）、本期与上一周期总计、五张分组表与工具表", async () => {
-		mount("/stats/usage");
-		expect(await screen.findByTestId("kpi-cost")).toBeInTheDocument();
+	/** 直接问 mock 要一份，拿来和页面上的数对 */
+	const ask = async (q: Record<string, string | number>) => {
 		const w = w30();
-		const base = { from: String(w.from), to: String(w.to), tz: w.tz };
-		await waitFor(() => expect(queries("stats/usage")).toHaveLength(8));
-		const got = queries("stats/usage");
-		// 指标行取本期 groupBy=total（按模型分组时工具与回合为 0）
-		expect(got).toContainEqual({ ...base, groupBy: "total" });
-		expect(got).toContainEqual({
-			...base,
-			groupBy: "model",
-			series: "day",
-			limit: "8",
-		});
-		expect(got).toContainEqual({
-			from: String(w.from - (w.to - w.from)),
-			to: String(w.from),
+		const url = new URL("http://x/api/v1/stats/usage");
+		for (const [k, v] of Object.entries({
+			from: w.from,
+			to: w.to,
 			tz: w.tz,
-			groupBy: "total",
-		});
-		for (const g of ["model", "project", "space", "thread", "purpose"])
-			expect(got).toContainEqual({ ...base, groupBy: g, limit: "20" });
-		expect(queries("stats/tools")).toContainEqual({ ...base, limit: "20" });
-	});
+			...q,
+		}))
+			url.searchParams.set(k, String(v));
+		const res = await handleStatsFetch(
+			new Request("http://x"),
+			"stats/usage",
+			"GET",
+			url,
+			deps,
+		);
+		return (await res?.json()) as UsageStats;
+	};
 
-	it("指标的成本等于主图应答的 total.costUsd；柱子数 = 窗口天数", async () => {
-		mount("/stats/usage?range=7d");
-		const kpi = await screen.findByTestId("kpi-cost");
-		const res = await (
-			await handleStatsFetch(
-				new Request("http://x"),
-				"stats/usage",
-				"GET",
-				urls.find((u) => u.searchParams.get("series") === "day") as URL,
-				deps,
-			)
-		)?.json();
-		const cost = res.total.costUsd as number;
-		expect(kpi).toHaveTextContent(`$${cost.toFixed(2)}`);
-		expect(
-			screen.getByTestId("stats-chart").querySelectorAll("g[data-bucket]"),
-		).toHaveLength(7);
-		// 指标格的直接父元素是 grid
-		expect(kpi.parentElement?.className).toMatch(/\bgrid\b/);
-	});
-
-	it("模型名是「品牌 logo + 完整模型名」：按模型表的行与主图图例带 logo，连同供应商的键在 title；项目表不带", async () => {
+	it("四个数、主图、明细、线程说的是同一笔账", async () => {
 		mount("/stats/usage");
-		const table = await screen.findByTestId("table-model");
-		const row = (await within(table).findAllByRole("button")).find(
-			(b) => b.getAttribute("data-row-key") === "anthropic/claude-sonnet-5",
-		) as HTMLElement;
-		expect(row.querySelector("[data-brand=anthropic]")).not.toBeNull();
-		const name = row.querySelector("[data-model-name]") as HTMLElement;
-		expect(name).toHaveAttribute("title", "anthropic/claude-sonnet-5");
-		expect(within(name).getByText("claude-sonnet-5")).toHaveClass("text-muted");
-		// 主图图例同一写法
-		const legend = screen
-			.getAllByTitle("anthropic/claude-sonnet-5")
-			.find((el) => el.tagName === "LI") as HTMLElement;
-		expect(legend.querySelector("[data-brand=anthropic]")).not.toBeNull();
-		const projectTable = await screen.findByTestId("table-project");
-		await within(projectTable).findAllByRole("button");
-		expect(projectTable.querySelector("[data-brand]")).toBeNull();
+		const cost = await screen.findByTestId("kpi-cost");
+		const { total } = await ask({ groupBy: "total" });
+		const sum = statCost(total.costUsd);
+		expect(cost).toHaveTextContent(sum);
+		expect(screen.getByTestId("kpi-requests")).toHaveTextContent(
+			statCount(total.requests),
+		);
+		const chart = await screen.findByTestId("stats-chart");
+		expect(chart).toHaveAccessibleName(new RegExp(`合计 \\${sum}`));
+		expect(chart.querySelectorAll("g[data-bucket]")).toHaveLength(30);
+		expect(screen.getByTestId("stats-breakdown")).toHaveTextContent(sum);
+		// 展开后各行相加等于合计
+		fireEvent.click(
+			within(screen.getByTestId("stats-breakdown")).getByRole("button", {
+				name: /^展开全部/,
+			}),
+		);
+		const { groups } = await ask({ groupBy: "model" });
+		expect(document.querySelectorAll("[data-group]")).toHaveLength(
+			groups.length,
+		);
+		// 「为什么变多」从前一段走到同一个合计
+		const steps = await waitFor(() => {
+			const li = within(screen.getByTestId("stats-changes")).getAllByRole(
+				"listitem",
+			);
+			expect(li.length).toBeGreaterThan(2);
+			return li;
+		});
+		expect(steps.at(-1)).toHaveTextContent(sum);
 	});
 
-	it("长表先显示 10 行，点「显示全部」才铺开", async () => {
+	it("同一份数据只取一次：最早的记录时刻回来前不先发一轮", async () => {
+		mount("/stats/usage");
+		await screen.findByTestId("table-thread");
+		await screen.findByTestId("stats-changes");
+		const sent = urls
+			.filter((u) => u.pathname.startsWith("/api/v1/stats/usage"))
+			.map((u) => u.search);
+		expect(new Set(sent).size).toBe(sent.length);
+		expect(
+			queries("stats/usage").filter((q) => q.groupBy === "thread"),
+		).toHaveLength(1);
+	});
+
+	it("今天只和昨天同一时刻比", async () => {
+		mount("/stats/usage?range=today");
+		await screen.findByTestId("kpi-cost");
+		const q = queries("stats/usage").find(
+			(x) => x.groupBy === "total" && x.compareTo,
+		) as Record<string, string>;
+		const w = statsWindow({ range: "today" }, Date.now());
+		expect(Number(q.compareFrom)).toBe(w.from - 86_400_000);
+		expect(Number(q.compareTo)).toBeLessThanOrEqual(Date.now() - 86_400_000);
+		expect(Number(q.compareTo)).toBeGreaterThan(Date.now() - 86_520_000);
+		expect(screen.getByTestId("kpi-tokens")).toHaveTextContent(
+			"比昨天同一时刻",
+		);
+	});
+
+	it("更早的记录不全时不比：不给百分比，也没有「为什么变多」", async () => {
+		mount("/stats/usage?range=90d");
+		const cost = await screen.findByTestId("kpi-cost");
+		expect(cost).toHaveTextContent("更早的记录不全");
+		await screen.findByTestId("table-thread");
+		expect(screen.queryByTestId("stats-changes")).toBeNull();
+		expect(queries("stats/usage/changes")).toHaveLength(0);
+		expect(queries("stats/usage").some((q) => q.compareFrom)).toBe(false);
+	});
+
+	it("没有标价的模型写明，不写成 $0；同名的模型写明是哪家", async () => {
+		mount("/stats/usage");
+		const cost = await screen.findByTestId("kpi-cost");
+		await waitFor(() => expect(cost).toHaveTextContent(/token 没有标价/));
+		const box = await screen.findByTestId("stats-breakdown");
+		fireEvent.click(within(box).getByRole("button", { name: /^展开全部/ }));
+		const row = (key: string) =>
+			box.querySelector(`[data-group="${key}"]`) as HTMLElement;
+		expect(row("local/gpt-oss-120b")).toHaveTextContent("没有标价");
+		expect(row("openrouter/anthropic/claude-opus-5")).toHaveTextContent(
+			"claude-opus-5OpenRouter",
+		);
+		expect(
+			row("anthropic/claude-opus-5").querySelector("[data-brand=anthropic]"),
+		).not.toBeNull();
+	});
+
+	it("只用了没有标价的模型：花费写「没有标价」，整页改按 token 看", async () => {
+		mount("/stats/usage?model=local%2Fgpt-oss-120b");
+		const cost = await screen.findByTestId("kpi-cost");
+		expect(cost).toHaveTextContent("没有标价");
+		expect(cost).not.toHaveTextContent("$");
+		const { total } = await ask({
+			groupBy: "total",
+			model: "local/gpt-oss-120b",
+		});
+		const sum = statCount(
+			total.inputTokens +
+				total.outputTokens +
+				total.cacheReadTokens +
+				total.cacheWriteTokens,
+		);
+		expect(await screen.findByTestId("stats-chart")).toHaveAccessibleName(
+			new RegExp(`合计 ${sum}`),
+		);
+	});
+
+	it("线程先列 6 条，展开后全列；点一条就只看它，合计与列表里的一致，后续请求都带它", async () => {
 		mount("/stats/usage");
 		const table = await screen.findByTestId("table-thread");
-		const more = await within(table).findByRole("button", {
-			name: /^显示全部 \d+ 项$/,
-		});
-		const rows = () => table.querySelectorAll("[data-row-key]");
-		expect(rows()).toHaveLength(10);
-		fireEvent.click(more);
-		expect(rows()).toHaveLength(
-			Number(/\d+/.exec(more.textContent ?? "")?.[0]),
+		const rows = () => table.querySelectorAll("[data-thread]");
+		expect(rows()).toHaveLength(6);
+		const first = rows()[0] as HTMLElement;
+		const id = first.dataset.thread as string;
+		const { total } = await ask({ groupBy: "total", thread: id });
+		expect(first).toHaveTextContent(statCost(total.costUsd));
+		fireEvent.click(
+			within(table).getByRole("button", { name: /^展开全部 \d+ 个$/ }),
 		);
-		expect(more).not.toBeInTheDocument();
+		expect(rows().length).toBeGreaterThan(6);
+		fireEvent.click(first);
+		expect(screen.getByTestId("where")).toHaveTextContent(`thread=${id}`);
+		await waitFor(() =>
+			expect(screen.getByTestId("kpi-cost")).toHaveTextContent(
+				statCost(total.costUsd),
+			),
+		);
+		expect(screen.queryByTestId("table-thread")).toBeNull();
+		expect(screen.getByRole("link", { name: "打开线程" })).toHaveAttribute(
+			"href",
+			`/t/${id}`,
+		);
 	});
 
-	it("点项目表的一行设为筛选：URL 带 project，之后的请求都带它", async () => {
+	it("换分组、新数据还没到时：旧数据仍按原来的分组称呼，不拿模型冒充项目", async () => {
+		mount("/stats/usage?by=provider");
+		const box = await screen.findByTestId("stats-breakdown");
+		await within(box).findByText("Anthropic");
+		override = (url) =>
+			url.searchParams.get("groupBy") === "project"
+				? new Promise<Response>(() => {})
+				: undefined;
+		fireEvent.click(within(box).getByRole("button", { name: "项目" }));
+		const now = await screen.findByTestId("stats-breakdown");
+		expect(within(now).getByText("Anthropic")).toBeInTheDocument();
+		expect(within(now).queryByText("anthropic")).toBeNull();
+		expect(now.className).toContain("opacity-60");
+	});
+
+	it("「为什么变多」换分组、新数据还没到时：旧的几条不能点，免得拿线程当模型去筛", async () => {
 		mount("/stats/usage");
-		const table = await screen.findByTestId("table-project");
+		const box = await screen.findByTestId("stats-changes");
+		await waitFor(() =>
+			expect(box.querySelector("[data-change]")).not.toBeNull(),
+		);
+		override = (url) =>
+			url.pathname.endsWith("/usage/changes")
+				? new Promise<Response>(() => {})
+				: undefined;
+		fireEvent.click(within(box).getByRole("button", { name: "模型" }));
+		const row = box.querySelector("[data-change]");
+		expect(row).toBeDisabled();
+	});
+
+	it("今天只用没有标价的模型、昨天花过钱：不写成花费降了 100%", async () => {
+		override = (url) => {
+			if (
+				!url.pathname.endsWith("/stats/usage") ||
+				url.searchParams.get("groupBy") !== "total"
+			)
+				return undefined;
+			const stat = (costUsd: number) => ({
+				key: "total",
+				requests: 3,
+				requestErrors: 0,
+				inputTokens: 900,
+				outputTokens: 100,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				costUsd,
+				unpricedTokens: 1000,
+				toolCalls: 0,
+				toolErrors: 0,
+				turns: 1,
+			});
+			const n = (k: string) => Number(url.searchParams.get(k));
+			return Response.json({
+				groupBy: "total",
+				from: n("from"),
+				to: n("to"),
+				tz: "UTC",
+				total: stat(0),
+				groups: [stat(0)],
+				series: [],
+				previous: {
+					from: n("compareFrom"),
+					to: n("compareTo"),
+					total: stat(50),
+					groups: [stat(50)],
+				},
+			});
+		};
+		mount("/stats/usage?range=today");
+		const kpi = await screen.findByTestId("kpi-cost");
+		expect(kpi).toHaveTextContent("没有标价");
+		expect(kpi).not.toHaveTextContent("%");
+	});
+
+	it("点明细里的一个项目：只看它并换成按模型分；胶囊能清掉", async () => {
+		mount("/stats/usage?by=project");
+		const box = await screen.findByTestId("stats-breakdown");
 		const pid = projects[0]?.id as string;
-		const row = await within(table).findByRole("button", {
-			name: new RegExp(projects[0]?.name ?? ""),
-		});
-		expect(row).toHaveAttribute("data-row-key", pid);
-		fireEvent.click(row);
+		fireEvent.click(box.querySelector(`[data-group="${pid}"]`) as HTMLElement);
 		expect(screen.getByTestId("where")).toHaveTextContent(
 			`/stats/usage?project=${pid}`,
 		);
 		await waitFor(() =>
 			expect(
 				queries("stats/usage").some(
-					(q) => q.project === pid && q.groupBy === "model" && q.series,
+					(q) => q.project === pid && q.groupBy === "model",
 				),
 			).toBe(true),
 		);
-		// 筛选胶囊带清除
 		fireEvent.click(
-			screen.getByRole("button", {
-				name: `清除筛选「${projects[0]?.name}」`,
-			}),
+			screen.getByRole("button", { name: `清除筛选「${projects[0]?.name}」` }),
 		);
 		expect(screen.getByTestId("where")).toHaveTextContent(/^\/stats\/usage$/);
 	});
@@ -304,7 +465,7 @@ describe("StatsPage 用量", () => {
 		).toBeInTheDocument();
 	});
 
-	it("空数据：指标为 0、图下提示「这段时间没有数据」", async () => {
+	it("没有用量：数字写 0，只说一句，不摆空图", async () => {
 		override = (u) => {
 			if (u.pathname !== "/api/v1/stats/usage") return undefined;
 			const zero = {
@@ -332,9 +493,10 @@ describe("StatsPage 用量", () => {
 		};
 		mount("/stats/usage");
 		expect(await screen.findByTestId("kpi-cost")).toHaveTextContent("$0");
-		expect(
-			(await screen.findAllByText("这段时间没有数据")).length,
-		).toBeGreaterThan(0);
+		expect(await screen.findByTestId("stats-empty")).toHaveTextContent(
+			"这段时间没有用量",
+		);
+		expect(screen.queryByTestId("stats-chart")).toBeNull();
 	});
 
 	it("进入用量标签：store 里每条未读预算通知各按 id 标一次已读（已读的与线程通知不动）", async () => {

@@ -2,8 +2,8 @@
 import type { TFunction } from "i18next";
 import type { UsageStat } from "../../api/stats-queries";
 import i18n from "../../i18n";
-import { formatCost, formatTokens } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
+import { providerLabel } from "../../lib/model-picker";
 import type { Grain, MetricKey } from "./statsParams";
 
 /** 服务端把排名之外的组折叠成的键。 */
@@ -19,11 +19,18 @@ export function vizColor(rank: number, key: string): string {
 	return key === OTHER_KEY || rank >= 8 ? "--viz-other" : `--viz-${rank + 1}`;
 }
 
-export type GroupDim = "model" | "project" | "space" | "thread" | "purpose";
+export type GroupDim =
+	| "model"
+	| "provider"
+	| "project"
+	| "space"
+	| "thread"
+	| "purpose";
 
 /**
  * 分组的显示名与全名（`title`，悬停提示）：折叠项为「其他」，空键按维度给（无项目 / 无空间 / 已删除的线程 / 对话回合）；
- * 模型键 `<provider>/<model>` 显示完整的模型名，连同供应商的键进 title；图例放不下时用 {@link shortModelLabels}。
+ * 模型键 `<provider>/<model>` 显示完整的模型名（中转站的 `openrouter/anthropic/x` 只留最后一段），整个键进 title；
+ * 图例放不下时用 {@link shortModelLabels}。
  */
 export function groupName(
 	dim: GroupDim,
@@ -36,23 +43,23 @@ export function groupName(
 		return { name, title: name };
 	}
 	if (dim === "model") {
-		const cut = g.key.indexOf("/");
-		return { name: cut > 0 ? g.key.slice(cut + 1) : g.key, title: g.key };
+		return { name: g.key.slice(g.key.lastIndexOf("/") + 1), title: g.key };
 	}
+	if (dim === "provider") return { name: providerLabel(g.key), title: g.key };
 	const name = g.label || g.key;
 	return { name, title: g.label ? `${g.label} (${g.key})` : g.key };
 }
 
 /**
- * 一组模型键的短名（去掉品牌系列名），给窄屏图例用；去完只剩数字（`gpt-5` → `5`）或与别的重名时用完整的模型名。
+ * 一组模型键的短名（去掉品牌系列名），给窄屏图例用；去完不以字母开头（`gpt-5` → `5`）或与别的重名时用完整的模型名。
  */
 export function shortModelLabels(keys: readonly string[]): string[] {
 	const names = keys.map((key) => {
 		const cut = key.indexOf("/");
-		const full = key.slice(cut + 1);
+		const full = key.slice(key.lastIndexOf("/") + 1);
 		const provider = cut > 0 ? key.slice(0, cut) : undefined;
 		const short = shortModelName(full, modelBrand(full, provider));
-		return { full, short: /\p{L}/u.test(short) ? short : full };
+		return { full, short: /^\p{L}/u.test(short) ? short : full };
 	});
 	return names.map((n) =>
 		names.filter((o) => o.short === n.short).length > 1 ? n.full : n.short,
@@ -73,8 +80,77 @@ export function metricOf(metric: MetricKey, s: UsageStat): number {
 	return s.requests;
 }
 
+/** 花费：$100 起不带小数（千位分隔），不足一分写「<$0.01」。 */
+export function statCost(usd: number): string {
+	if (!Number.isFinite(usd) || usd === 0) return "$0";
+	if (usd < 0) return `−${statCost(-usd)}`;
+	if (usd < 0.01) return "<$0.01";
+	return usd < 100
+		? `$${usd.toFixed(2)}`
+		: `$${Math.round(usd).toLocaleString("en-US")}`;
+}
+
+/** 数量：约三位有效数字，k / M / B。 */
+export function statCount(n: number): string {
+	if (!Number.isFinite(n)) return "0";
+	if (n < 1000) return String(Math.round(n));
+	if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e5 ? 1 : 0)}k`;
+	if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)}M`;
+	return `${(n / 1e9).toFixed(2)}B`;
+}
+
+/** 坐标轴上的写法：整数不带小数（`$80`、`40M`）。 */
+export function axisMetric(metric: MetricKey, v: number): string {
+	if (metric === "cost" && Number.isInteger(v))
+		return `$${v.toLocaleString("en-US")}`;
+	return formatMetric(metric, v).replace(/\.0(?=[kMB]$)/, "");
+}
+
 export function formatMetric(metric: MetricKey, v: number): string {
-	return metric === "cost" ? formatCost(v) : formatTokens(v);
+	return metric === "cost" ? statCost(v) : statCount(v);
+}
+
+/** 带正负号的变化量。 */
+export function signedMetric(metric: MetricKey, v: number): string {
+	return `${v < 0 ? "−" : "+"}${formatMetric(metric, Math.abs(v))}`;
+}
+
+/** 占比：不足 1% 写「<1%」。 */
+export function formatShare(v: number, total: number): string {
+	if (!(total > 0)) return "—";
+	const p = (v / total) * 100;
+	return p > 0 && p < 1 ? "<1%" : `${Math.round(p)}%`;
+}
+
+/** 相对变化：`+12%`、`−7%`；十倍以上写倍数。前一段为 0 时没有意义，返回 null。 */
+export function formatChange(cur: number, prev: number): string | null {
+	if (!(prev > 0)) return null;
+	const d = cur / prev - 1;
+	if (d >= 9) return `×${Math.round(cur / prev)}`;
+	const pct = Math.round(Math.abs(d) * 100);
+	return `${pct === 0 ? "" : d < 0 ? "−" : "+"}${pct}%`;
+}
+
+/** 日期 `12/17`；`weekday` 时带星期。 */
+export function dayText(ts: number, weekday = false): string {
+	const day = new Intl.DateTimeFormat(i18n.language, {
+		month: "numeric",
+		day: "numeric",
+	}).format(ts);
+	return weekday
+		? `${day} ${new Intl.DateTimeFormat(i18n.language, { weekday: "short" }).format(ts)}`
+		: day;
+}
+
+/** 范围的首尾日期 `11/27 – 12/26`；只有一天时写那一天。`to` 不含。 */
+export function rangeText(from: number, to: number): string {
+	const last = to - 1;
+	const a = dayText(from);
+	const b = dayText(last);
+	const years = [from, last].map((t) => new Date(t).getFullYear());
+	const cross = years[0] !== years[1];
+	if (a === b && !cross) return dayText(from, true);
+	return `${cross ? `${years[0]}/` : ""}${a} – ${cross ? `${years[1]}/` : ""}${b}`;
 }
 
 /** 比例 → 百分比文本（一位小数以内）；分母为 0 时「—」。 */
