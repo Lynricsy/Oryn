@@ -1099,6 +1099,56 @@ main.pt-safe[data-safe-bleed] {
 			border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 		}
 	}
+	/*
+	 * 分段滚动条（TurnRail）：平时细，指针靠近时变宽。自己不接指针（滚轮要落在转录上），
+	 * 键盘聚焦时整条描边。
+	 */
+	.turn-rail {
+		position: absolute;
+		right: 0;
+		z-index: 10;
+		width: 18px;
+		pointer-events: none;
+		outline: none;
+		border-radius: 6px;
+	}
+	.turn-rail:focus-visible {
+		box-shadow: inset 0 0 0 2px var(--ring);
+	}
+	.turn-rail-seg,
+	.turn-rail-thumb {
+		position: absolute;
+		border-radius: 4px;
+		transition:
+			width 120ms var(--ease),
+			right 120ms var(--ease),
+			background-color 120ms var(--ease);
+	}
+	.turn-rail-seg {
+		right: 5px;
+		width: 4px;
+		background: color-mix(in oklab, var(--text) 13%, transparent);
+	}
+	.turn-rail-thumb {
+		top: 0;
+		right: 4px;
+		width: 6px;
+		background: color-mix(in oklab, var(--text) 42%, transparent);
+	}
+	.turn-rail[data-near] .turn-rail-seg {
+		width: 8px;
+		background: color-mix(in oklab, var(--text) 18%, transparent);
+	}
+	.turn-rail .turn-rail-seg[data-on] {
+		background: color-mix(in oklab, var(--brand) 55%, transparent);
+	}
+	.turn-rail[data-near] .turn-rail-thumb {
+		width: 10px;
+		background: color-mix(in oklab, var(--text) 52%, transparent);
+	}
+	.turn-rail[data-grabbed] .turn-rail-thumb {
+		background: var(--brand);
+	}
 	/* 浮层进入：只做进入，退出不做动画 */
 	.pop-in {
 		transition:

@@ -13,11 +13,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { AssetUrlContext } from "../../lib/asset-urls";
+import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { tokenPillClass } from "../../lib/token-style";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { type Fleet, FleetContext } from "../transcript/fleet";
+import { ContextMenuHost } from "../ui/ContextMenu";
 import { atomsBefore, EMPTY_ATOMS } from "./atoms";
 import { type EmbedEnv, markdownEmbeds } from "./index";
 
@@ -383,6 +385,50 @@ describe("EmbedMedia", () => {
 				expect(fetch).not.toHaveBeenCalled();
 				unmount();
 			}
+	});
+
+	it("正文图片在灯箱与右键菜单里下载时用真实文件名，标题仍用说明", () => {
+		const saved: string[] = [];
+		const off = installContextMenu();
+		const click = vi
+			.spyOn(HTMLAnchorElement.prototype, "click")
+			.mockImplementation(function (this: HTMLAnchorElement) {
+				saved.push(this.download);
+			});
+		const target = "out/c%20d.png";
+		for (const [name, alt] of [
+			["c%20d.png", "季度图"],
+			["c d.png", ""],
+		] as const) {
+			const snap = { target, sha256: SHA, size: 3, mime: "image/png", name };
+			const { container, unmount } = render(
+				wrap(
+					<Markdown
+						embeds={markdownEmbeds(env({ snapshots: [snap] }))}
+						text={`![${alt}](${target})`}
+					/>,
+				),
+			);
+			const menu = render(<ContextMenuHost />);
+			const img = container.querySelector("img") as HTMLElement;
+			fireEvent.contextMenu(img);
+			fireEvent.click(
+				screen.getByRole("menuitem", { name: t("contextMenu.downloadImage") }),
+			);
+			menu.unmount();
+			fireEvent.click(img);
+			const dialog = screen.getByRole("dialog");
+			expect(dialog.textContent).toContain(alt || name);
+			fireEvent.click(
+				within(dialog).getByRole("button", {
+					name: t("image.lightbox.download"),
+				}),
+			);
+			unmount();
+		}
+		expect(saved).toEqual(["c%20d.png", "c%20d.png", "c d.png", "c d.png"]);
+		click.mockRestore();
+		off();
 	});
 
 	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", async () => {

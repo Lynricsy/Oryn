@@ -495,6 +495,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		}
 		s.observer().EntriesAppended(t.id)
 	}
+	if t.draftsWait {
+		s.draftsFollowLeafLocked(ctx, t)
+	}
 	return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil
 }
 
