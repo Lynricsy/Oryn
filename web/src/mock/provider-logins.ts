@@ -102,7 +102,7 @@ export class MockProviderLogins {
 	private seq = 1;
 
 	/** 整站模拟时带上 Claude Code 与 Codex 的订阅账号；单测从没登录的状态开始 */
-	seedSubscriptions(): this {
+	seedSubscriptions(): void {
 		const [, codex, claude] = this.providers;
 		if (codex)
 			codex.accounts.push(
@@ -121,7 +121,6 @@ export class MockProviderLogins {
 				]),
 			);
 		}
-		return this;
 	}
 	private flow?: Flow;
 
