@@ -17,7 +17,7 @@ import (
 // 必须脱敏；false 是控制面自己产生的编号、枚举、计数与时间。新增字段没有登记，TestThreadStatusFieldsRedacted 就失败。
 var statusFields = map[string]bool{
 	"title": true, "project": true, "model": true, "labels": true,
-	"detail.error": true, "detail.lastReply.text": true, "detail.linkedRepos.name": true,
+	"detail.error": true, "detail.lastReply.text": true, "detail.earlierReplies.text": true, "detail.linkedRepos.name": true,
 	"detail.pulls.repo": true, "detail.pulls.title": true, "detail.pulls.url": true, "detail.pulls.headRef": true, "detail.pulls.baseRef": true,
 
 	"id": false, "state": false, "spaceId": false, "unread": false, "parentId": false, "scheduleId": false, "updatedAt": false,
@@ -25,6 +25,7 @@ var statusFields = map[string]bool{
 	"detail.costUsd": false, "detail.toolErrors": false,
 	"detail.pulls.number": false, "detail.pulls.state": false, "detail.pulls.draft": false, "detail.pulls.checks": false,
 	"unconfirmedReport.report": false, "unconfirmedReport.sentAt": false, "unconfirmedReport.missing": false, // 控制面写下的编号、时刻与类别
+	"detail.earlierReplies.seq": false, "detail.earlierReplies.chars": false, "detail.earlierReplies.check": false,
 	"detail.lastReply.seq": false, "detail.lastReply.chars": false, "detail.lastReply.check": false, // check 按脱敏后的全文算
 	"detail.workState.state": false, "detail.workState.pushed": false, "detail.workState.uncommittedFiles": false,
 	"detail.workState.uncommittedTruncated": false, "detail.workState.unpushedCommits": false, "detail.workState.sampledAt": false,
@@ -112,7 +113,8 @@ func TestThreadStatusFieldsRedacted(t *testing.T) {
 		AuthorLogin: "me", HtmlUrl: "https://octo:pw@git.example/" + secret("detail.pulls.url") + "/pull/42", UpdatedAt: 1}))
 	_, err = e.st.Q.LinkThreadPull(e.ctx, db.LinkThreadPullParams{ThreadID: target.ID, RepoID: 7, Number: 42, LinkedAt: 1})
 	require.NoError(t, err)
-	e.entry(target.ID, "", "assistant", "done "+secret("detail.lastReply.text"), "stop", "", 1)
+	p := e.entry(target.ID, "", "assistant", "first "+secret("detail.earlierReplies.text"), "stop", "", 1)
+	e.entry(target.ID, p, "assistant", "done "+secret("detail.lastReply.text"), "stop", "", 2)
 	e.c.SetReadSecrets(fakeReadSecrets{}, vals)
 
 	for _, tc := range []struct {

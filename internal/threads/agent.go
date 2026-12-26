@@ -916,7 +916,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	s.orphanSentLocked(context.Background(), t)
 	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
-	t.lastYield = nil
+	t.lastYield, t.said, t.ended = nil, transcript.AnswerTracker{}, endedTurn{}
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
 	s.loseTurnLocked(t, true)

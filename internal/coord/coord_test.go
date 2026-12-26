@@ -581,6 +581,17 @@ func TestReportsOnce(t *testing.T) {
 	assert.Contains(t, got[0], `"outcome":"completed","reply":"shipped it"`)
 	assert.True(t, e.awaitingAck(target), "终态回报已投出：登记等 omp 应答后消费")
 
+	// 回报之后又有补充：补发一条，登记不动；不是这份回报的、别人的标签不发
+	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: gen, Status: threads.TurnCompleted, Text: "missed one file", HasText: true})
+	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: "rep_other", Status: threads.TurnCompleted, Text: "x", HasText: true})
+	e.c.TurnSupplemented(threads.TurnEvent{ThreadID: target, Tag: "srn_x", Status: threads.TurnCompleted, Text: "x", HasText: true})
+	e.waitReport(target)
+	got = e.sent()
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], " is now idle ("+gen+").\n")
+	assert.Contains(t, got[0], `"outcome":"supplement","reply":"missed one file"`)
+	assert.True(t, e.awaitingAck(target))
+
 	// 不感兴趣的变化不入队
 	e.c.StateChanged(threads.StateEvent{ThreadID: target, Prev: threads.StateProvisioning, State: threads.StateIdle})
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: target, Tag: "srn_x", Status: threads.TurnCompleted})

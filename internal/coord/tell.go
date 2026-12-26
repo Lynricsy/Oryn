@@ -280,8 +280,8 @@ type mainChain struct {
 	// since 是开启消息的时间；owner 为真表示开启消息是主人亲自发的（不是 "[Oryn " 开头的自动消息）。
 	since int64
 	owner bool
-	// reply / replyEntry 是链里最后一条有文本的 assistant 消息与其条目 id。
-	reply, replyEntry string
+	// reply 是链里说完的全部答复（agent 可能分几段说完）；last / replyEntry 是最后一条有文本的 assistant 消息与其条目 id。
+	reply, last, replyEntry string
 	// tells 是链里投递（tell_owner 与视图）调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次投递之后还调用过
 	// 别的工具。
 	tells         []string
@@ -312,13 +312,15 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 	if start < 0 {
 		return mainChain{}
 	}
+	var said transcript.AnswerTracker
 	for _, e := range branch[start+1:] {
+		said.AddEntry(e)
 		m, ok := transcript.ParseMessage(e)
 		if !ok || m.Role != "assistant" {
 			continue
 		}
 		if strings.TrimSpace(m.Text) != "" {
-			c.reply, c.replyEntry = m.Text, e.EntryID
+			c.last, c.replyEntry = m.Text, e.EntryID
 		}
 		for _, tc := range m.ToolCalls {
 			if transcript.IsSpeechTool(tc.Name) {
@@ -328,6 +330,7 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 			}
 		}
 	}
+	c.reply = strings.Join(transcript.AnswerTexts(said.Answers()), "\n\n")
 	return c
 }
 
@@ -373,7 +376,7 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 			slog.Warn("coord: 主线送达兜底失败", "thread", mainID, "err", err)
 		}
 		fallbackWatch = id != "" && claimsWatch(c.reply)
-		msgs = append(msgs, db.MainMessage{Text: c.reply})
+		msgs = append(msgs, db.MainMessage{Text: c.last})
 	}
 	var check string
 	switch {

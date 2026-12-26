@@ -251,13 +251,18 @@ func (s *Service) StopResearcher(ctx context.Context, role string) {
 	s.th.RefreshAgent(ctx, id)
 }
 
-// LastReply 实现 research.Host：上限与 TurnEvent.Text 相同，容得下完整的研究报告。
-func (s *Service) LastReply(ctx context.Context, threadID string) (string, error) {
+// LastReplies 实现 research.Host。
+func (s *Service) LastReplies(ctx context.Context, threadID string) ([]string, error) {
 	row, err := s.st.Q.GetThread(ctx, threadID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return s.lastAssistantText(ctx, row, threads.MaxTurnTextRunes)
+	branch, err := s.th.MessageBranch(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	answers, err := branch.LastAnswers(ctx, transcript.LastTurn{})
+	return transcript.AnswerTexts(answers), err
 }
 
 // ResearcherThreads 实现 research.Host。
@@ -275,8 +280,8 @@ func (s *Service) ResearcherThreads(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// Excerpt 实现 research.Host：助手对话活动分支上 seq > afterSeq 的部分，主人消息记作「主人：…」，每个回合最后一条非空
-// 助手文本记作「助手：…」；自动化消息（"[Oryn " 开头）与它引出的助手回复不取。每条截到 ExcerptEach，从新到旧累计不超过
+// Excerpt 实现 research.Host：助手对话活动分支上 seq > afterSeq 的部分，主人消息记作「主人：…」，每个回合说完的
+// 答复合起来记作「助手：…」；自动化消息（"[Oryn " 开头）与它引出的助手回复不取。每条截到 ExcerptEach，从新到旧累计不超过
 // ExcerptMax 后按时间正序拼接。LastSeq 是分支末条的 seq。
 func (s *Service) Excerpt(ctx context.Context, threadID string, afterSeq int64) (research.Excerpt, error) {
 	row, err := s.st.Q.GetThread(ctx, threadID)
@@ -292,35 +297,28 @@ func (s *Service) Excerpt(ctx context.Context, threadID string, afterSeq int64) 
 		out.LastSeq = branch[n-1].Seq
 	}
 	var items []string
-	skipping, reply := false, ""
+	skipping := false
+	var said transcript.AnswerTracker
 	flush := func() {
-		if reply != "" && !skipping {
-			items = append(items, "助手："+truncRunes(reply, research.ExcerptEach))
+		if texts := transcript.AnswerTexts(said.Answers()); len(texts) > 0 && !skipping {
+			items = append(items, "助手："+transcript.JoinTexts(texts, research.ExcerptEach))
 		}
-		reply = ""
+		said = transcript.AnswerTracker{}
 	}
 	for _, e := range branch {
 		if e.Seq <= afterSeq {
 			continue
 		}
-		m, ok := transcript.ParseMessage(e)
-		if !ok {
-			continue
-		}
-		text := strings.TrimSpace(m.Text)
-		switch m.Role {
-		case "user":
+		if m, ok := transcript.ParseMessage(e); ok && m.Role == "user" {
 			flush()
 			skipping = transcript.IsAutomatedUserText(m.Text)
-			if !skipping && text != "" {
+			if text := strings.TrimSpace(m.Text); !skipping && text != "" {
 				items = append(items, "主人："+truncRunes(text, research.ExcerptEach))
 				out.OwnerMessages++
 			}
-		case "assistant":
-			if text != "" {
-				reply = text
-			}
+			continue
 		}
+		said.AddEntry(e)
 	}
 	flush()
 	total, lo := 0, len(items)

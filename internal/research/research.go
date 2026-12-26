@@ -2,7 +2,9 @@ package research
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -335,7 +337,8 @@ func (s *Service) drainTurns(ctx context.Context) {
 	}
 }
 
-// finishTurn 按回合终态结束一条运行：成功时取回复里最后一个 json 块交给该管线。
+// finishTurn 按回合终态结束一条运行：成功时取回复里最后一个 json 块交给该管线。一轮有几段答复时从最后一段往前找：报告交过之后补的
+// 一句话里可能没有 json。
 func (s *Service) finishTurn(ctx context.Context, r *runState, ev threads.TurnEvent) {
 	if ev.Status != threads.TurnCompleted {
 		msg := ev.Status
@@ -346,18 +349,27 @@ func (s *Service) finishTurn(ctx context.Context, r *runState, ev threads.TurnEv
 		s.afterFailure(ctx, r)
 		return
 	}
-	text := ev.Text
+	replies := ev.Replies
+	if len(replies) == 0 {
+		replies = []string{ev.Text}
+	}
 	if !ev.HasText {
 		ids, err := s.cfg.Host.ResearcherThreads(ctx)
 		if err == nil {
 			for _, id := range ids {
 				if t, err := s.st.Q.GetThread(ctx, id); err == nil && t.Research != nil && *t.Research == r.role {
-					text, _ = s.cfg.Host.LastReply(ctx, id)
+					replies, _ = s.cfg.Host.LastReplies(ctx, id)
 				}
 			}
 		}
 	}
-	raw, ok := lastJSONBlock(text)
+	var raw json.RawMessage
+	ok := false
+	for _, text := range slices.Backward(replies) {
+		if raw, ok = lastJSONBlock(text); ok {
+			break
+		}
+	}
 	if !ok {
 		s.finishRun(ctx, r.id, "failed", "", "", "unparseable report")
 		s.afterFailure(ctx, r)

@@ -20,11 +20,11 @@ func (s *Store) LastAnswers(ctx context.Context, threadID string) ([]transcript.
 	if err != nil {
 		return nil, err
 	}
-	return s.LastAnswersOn(ctx, threadID, transcript.ActiveBranch(links, th.LeafEntryID), transcript.LastTurn{ThisTurn: true})
+	return LastAnswersOn(ctx, s.Reader(), threadID, transcript.ActiveBranch(links, th.LeafEntryID), transcript.LastTurn{ThisTurn: true})
 }
 
 // LastAnswersOn 从活动分支的链路 links 末尾往回读，由 turn 决定读到哪里。
-func (s *Store) LastAnswersOn(ctx context.Context, threadID string, links []transcript.Entry, turn transcript.LastTurn) ([]transcript.Answer, error) {
+func LastAnswersOn(ctx context.Context, q *db.Queries, threadID string, links []transcript.Entry, turn transcript.LastTurn) ([]transcript.Answer, error) {
 	const maxBatch = 64
 	batch := 4
 	seqs := make([]int64, 0, maxBatch)
@@ -41,7 +41,7 @@ func (s *Store) LastAnswersOn(ctx context.Context, threadID string, links []tran
 			break
 		}
 		// 多个会话文件拼成的分支里 seq 不一定单调：按请求的顺序交出，不按 SQL 返回的顺序
-		rows, err := s.Reader().ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs})
+		rows, err := q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs})
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +51,7 @@ func (s *Store) LastAnswersOn(ctx context.Context, threadID string, links []tran
 		}
 		done := slices.ContainsFunc(seqs, func(seq int64) bool {
 			r := bySeq[seq]
-			return r != nil && !turn.Back(transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, Type: r.Type, Payload: r.Payload})
+			return r != nil && !turn.Back(transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, Type: r.Type, TS: r.Ts, Payload: r.Payload})
 		})
 		if done {
 			break

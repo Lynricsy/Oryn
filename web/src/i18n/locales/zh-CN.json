@@ -9504,7 +9504,8 @@
 			"error": "出错",
 			"aborted": "已中止",
 			"needs_input": "等你处理",
-			"unknown": "结果未确认"
+			"unknown": "结果未确认",
+			"supplement": "补充"
 		}
 	},
 	"mainline": {

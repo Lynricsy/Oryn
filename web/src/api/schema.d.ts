@@ -12181,7 +12181,7 @@ export interface components {
             status: "starting" | "working" | "waiting_for_owner" | "completed" | "error";
             /** @description 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`） */
             settled: boolean;
-            /** @description 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
+            /** @description 最近一轮说完的全部答复（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
             lastAssistantText?: string;
         };
         ExternalMessage: {
@@ -19435,7 +19435,7 @@ export interface components {
          *     `new_thread` 不得带 `threadId`，`name` 必填（1–80）；`PUT /schedules/{id}` 里 `mode` / `threadId` / `projectId` 若出现必须与现值相同；
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
-         *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
+         *     安静结束：本次运行这段全由自动化投递的活动里，agent 说完的每一段回复都是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
          *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
          */
         ScheduleInput: {
@@ -24322,7 +24322,7 @@ export interface components {
             state: components["schemas"]["ThreadState"];
             /** @description `state` ∈ {`idle`, `awaiting_input`, `error`} */
             settled: boolean;
-            /** @description 最后一条 assistant 消息的文本（截断到 8000 字符） */
+            /** @description 最近一轮说完的全部答复（至多 8000 字符） */
             lastAssistantText?: string;
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;
