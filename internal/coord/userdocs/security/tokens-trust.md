@@ -18,7 +18,7 @@ _本页回答：谁凭什么证明自己、谁能指挥谁？_
 | 外部集成 | 访问令牌 `oat_…`，以 `Authorization: Bearer oat_…` 发送 | 在「设置 → 访问令牌」创建，明文只显示一次，控制面只存哈希。只能调对外线程 API，见下一节 |
 | Provider | Provider 令牌 `opv_…` | 用于 Provider 协议 |
 | 执行环境 | 环境令牌 `oot_…` | 环境里的守护进程 `orbd` 凭它连回控制面，见[环境令牌的轮换](#环境令牌的轮换) |
-| Runner | Runner 令牌 `ort_…` | 只用于 `/orb/v1/link` 与 `/orb/v1/whoami`。控制面只存它的哈希；在「设置 → Runner」里删除 Runner 即吊销，已连着的连接会被断开 |
+| Runner | Runner 令牌 `ort_…` | 只用于 `/orb/v1/link` 与 `/orb/v1/whoami`。控制面只存它的哈希；在「设置 → 运行节点」里删除 Runner 即吊销，已连着的连接会被断开 |
 | 入站 Webhook 调用方 | 地址里的 `owh_…` | 控制面只存它的哈希，之后取不回，丢了只能换新 |
 
 设备的配对与吊销见[浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md)；全部前缀见[术语表](skill://oryn-docs/reference/glossary.md)。

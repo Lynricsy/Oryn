@@ -45,7 +45,9 @@ cd web && bun run check && bun run test && bun run build
 bun run export:oryn
 ```
 
-它会整目录重写 `userdocs/`，然后在本仓库提交结果。`go test ./internal/coord -run TestDocsSkillFiles` 校验页面之间的链接与目录完整。
+它会整目录重写 `userdocs/`，然后在本仓库提交结果。功能 PR 顺手改了 `userdocs/` 时，同样的改动也要提到文档站，否则下次导出会冲掉；导出后看一遍 `git diff`，应当只有这次的改动。文档站的 `main` 合并后自动上线，写了还没发布的功能时，等发版再合。
+
+`go test ./internal/coord -run TestDocsSkillFiles` 校验页面之间的链接与目录完整。
 
 ## 测试约定
 

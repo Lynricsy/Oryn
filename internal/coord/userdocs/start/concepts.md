@@ -79,7 +79,7 @@ box 是一台常驻机器，由 Provider 拉起，不空闲冻结、不随线程
 
 ## Agent 沙箱
 
-Agent 沙箱是线程里的 Agent 按需开出的临时机器，与它自己的环境平级，里面没有任何凭据，用完即焚。它适合跑不可信代码、做破坏性实验或在干净环境里复现问题；空闲 30 分钟、到期或线程归档时自动销毁。详见[Agent 沙箱](skill://oryn-docs/guide/environments/sandboxes.md)。
+Agent 沙箱是线程里的 Agent 按需开出的临时机器，与它自己的环境平级，里面没有任何凭据，用完即焚。它适合跑不可信代码、做破坏性实验或在干净环境里复现问题；空闲 30 分钟、到期或线程归档后自动销毁；归档时还在跑的那一轮，结束后才销毁。详见[Agent 沙箱](skill://oryn-docs/guide/environments/sandboxes.md)。
 
 ## 相关
 
