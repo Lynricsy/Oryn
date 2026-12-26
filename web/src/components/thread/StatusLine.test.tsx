@@ -350,3 +350,39 @@ it("换配置的申请：卡片收起时由这一行写着，点它放回", () =
 	fireEvent.click(screen.getByRole("button", { name: "去回答" }));
 	expect(onUnfold).toHaveBeenCalled();
 });
+
+it("「空闲」先到、最后一条消息后到：照样写已完成，用时按结束那一刻算", () => {
+	mount();
+	working();
+	set({
+		running: false,
+		thread: thread("idle"),
+		leafEntryId: "e1",
+		entries: [message(1, "user", {}, NOW - 134_000)],
+	});
+	expect(line()).toBeNull();
+	act(() => vi.advanceTimersByTime(6000));
+	finish("stop");
+	expect(line()).toHaveTextContent("已完成，用时 2:14");
+	act(() => vi.advanceTimersByTime(4600));
+	expect(line()).toBeNull();
+});
+
+it("答过提问、最后一条消息先到：起点不往后挪，提问前改的文件也算", () => {
+	mount();
+	set({
+		running: true,
+		agentStatus: "ready",
+		thread: { ...thread("working", "改文件"), stateChangedAt: NOW - 20_000 },
+		entries: steered,
+		leafEntryId: "e6",
+	});
+	const end = {
+		entries: [...steered, message(7, "assistant", { stopReason: "stop" }, NOW)],
+		leafEntryId: "e7",
+	};
+	set(end);
+	expect(line()).toHaveTextContent("1:40");
+	set({ running: false, thread: thread("idle") });
+	expect(line()).toHaveTextContent("已完成，用时 1:40，改了 2 个文件");
+});

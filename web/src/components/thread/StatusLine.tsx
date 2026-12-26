@@ -29,7 +29,7 @@ import { elapsedSince } from "../../lib/server-clock";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import type { JsonRecord } from "../../state/message-builder";
-import { getThreadStore, useThread } from "../../state/stores";
+import { useThread } from "../../state/stores";
 import { subagentName } from "../../state/subagent-entries";
 import { subagentVisualState } from "../../state/subagent-tree";
 import { dockPendingUi, type RetryStatus } from "../../state/thread-reducer";
@@ -103,12 +103,15 @@ export function runStart(
 }
 
 /** `since`（本机时间）之后这一轮的结果：正常做完时给改了几个文件，否则为 null。 */
-function runResult(threadId: string, since: number): { files: number } | null {
-	const { entries, leafEntryId } = getThreadStore(threadId).getState();
+function runResult(
+	entries: readonly Entry[],
+	leaf: string | undefined,
+	since: number,
+): { files: number } | null {
 	const messages: JsonRecord[] = [];
 	const results = new Map<string, JsonRecord>();
 	const now = Date.now();
-	for (const e of activeBranch(entries, leafEntryId).flat()) {
+	for (const e of activeBranch(entries, leaf).flat()) {
 		if (e.ts === undefined || now - elapsedSince(e.ts, now) < since) continue;
 		const m = isRecord(e.payload) ? e.payload.message : undefined;
 		if (!isRecord(m)) continue;
@@ -131,10 +134,10 @@ function useVisible(): boolean {
 	return on;
 }
 
-interface Done {
+interface Ended {
 	threadId: string;
+	since: number;
 	took: number;
-	files: number;
 }
 
 /** 刚做完的那一轮用了多久、改了几个文件；停够时间、又开始跑了就没有了。 */
@@ -143,8 +146,8 @@ function useJustDone(
 	status: RunStatus | null,
 	since: number | undefined,
 	watching: boolean,
-): Done | null {
-	const [done, setDone] = useState<Done | null>(null);
+): { took: number; files: number } | null {
+	const [ended, setEnded] = useState<Ended | null>(null);
 	const was = useRef<{
 		threadId: string;
 		status: RunStatus | null;
@@ -153,23 +156,66 @@ function useJustDone(
 	useEffect(() => {
 		// 换了线程：上一条对话的状态与它无关
 		const prev = was.current?.threadId === threadId ? was.current : null;
-		if (status || !prev) setDone(null);
+		if (status || !prev) setEnded(null);
 		else if (
 			(prev.status === "working" || prev.status === "background") &&
 			prev.since !== undefined
-		) {
-			const result = runResult(threadId, prev.since);
-			setDone(result && { threadId, took: Date.now() - prev.since, ...result });
-		}
-		was.current = { threadId, status, since: since ?? prev?.since };
+		)
+			setEnded({
+				threadId,
+				since: prev.since,
+				took: Date.now() - prev.since,
+			});
+		was.current = { threadId, status, since };
 	}, [threadId, status, since]);
+	// 最后一条消息常比「空闲」晚到一点：每次有新内容都再看一眼
+	const entries = useThread(threadId, (s) => s.entries);
+	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const result = useMemo(
+		() =>
+			ended?.threadId === threadId
+				? runResult(entries, leaf, ended.since)
+				: null,
+		[ended, threadId, entries, leaf],
+	);
+	const ready = result !== null;
 	const visible = useVisible();
 	useEffect(() => {
-		if (!done || !watching || !visible) return;
-		const id = setTimeout(() => setDone(null), DONE_MS);
+		if (!ended || !ready || !watching || !visible) return;
+		const id = setTimeout(() => setEnded(null), DONE_MS);
 		return () => clearTimeout(id);
-	}, [done, watching, visible]);
-	return done?.threadId === threadId ? done : null;
+	}, [ended, ready, watching, visible]);
+	return ended && result ? { took: ended.took, files: result.files } : null;
+}
+
+/** 同一轮里定下的起点不再往后挪：最后一条消息先到、状态重记时，按记录算出来的会变晚。 */
+function useSteadyStart(
+	threadId: string,
+	running: boolean,
+	raw: number | undefined,
+): number | undefined {
+	const turn = useThread(threadId, (s) => s.turn.current?.id);
+	const [kept, setKept] = useState<{
+		threadId: string;
+		turn: string | undefined;
+		since: number;
+	} | null>(null);
+	if (!running) {
+		if (kept) setKept(null);
+		return raw;
+	}
+	// 回合已经结束、线程还没静下来时没有回合 id，仍是刚才那一轮
+	const same =
+		kept?.threadId === threadId &&
+		(turn === undefined || kept.turn === undefined || kept.turn === turn);
+	const since =
+		same && (raw === undefined || raw > kept.since) ? kept.since : raw;
+	if (
+		since !== undefined &&
+		(!same || kept.since !== since || (turn && kept.turn !== turn))
+	)
+		setKept({ threadId, turn: turn ?? (same ? kept.turn : undefined), since });
+	return since;
 }
 
 export interface StatusView {
@@ -222,11 +268,12 @@ export function useStatusView(
 	const starts = [recorded, workingAt]
 		.filter((x) => x !== undefined)
 		.map((at) => Date.now() - elapsedSince(at, Date.now()));
-	const since = watched
+	const raw = watched
 		? began
 		: starts.length > 0
 			? Math.min(...starts)
 			: undefined;
+	const since = useSteadyStart(threadId, running !== null, raw);
 	const finished = useJustDone(threadId, running, since, watching);
 	const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
 	const all = useThread(threadId, (s) => activeAgents(s.subagents));
