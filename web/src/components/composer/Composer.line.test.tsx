@@ -58,7 +58,7 @@ function mount() {
 
 const box = () =>
 	screen.getByRole("textbox", { name: i18n.t("composer.label") });
-const button = (key: "composer.abort" | "composer.steer" | "composer.send") =>
+const button = (key: "composer.abort" | "composer.aside" | "composer.send") =>
 	screen.queryByRole("button", { name: i18n.t(key) });
 const frame = (type: string) =>
 	act(() =>
@@ -82,10 +82,10 @@ describe("手机：没在写时的一行", () => {
 		expect(button("composer.send")).toBeInTheDocument();
 		frame("agent_start");
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeNull();
+		expect(button("composer.aside")).toBeNull();
 		fireEvent.change(box(), { target: { value: "补一句" } });
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeInTheDocument();
+		expect(button("composer.aside")).toBeInTheDocument();
 		expect(
 			screen.getByRole("button", { name: i18n.t("composer.sendAs") }),
 		).toBeInTheDocument();
@@ -98,7 +98,7 @@ describe("手机：没在写时的一行", () => {
 		frame("agent_start");
 		fireEvent.change(box(), { target: { value: "补一句" } });
 		await act(async () => {
-			fireEvent.click(button("composer.steer") as HTMLElement);
+			fireEvent.click(button("composer.aside") as HTMLElement);
 		});
 		now.mockReturnValue(10_200);
 		fireEvent.click(button("composer.abort") as HTMLElement);
@@ -122,9 +122,9 @@ describe("手机：没在写时的一行", () => {
 		frame("agent_start");
 		act(() => patchComposerDraft(A, { quote: { text: "引用的话" } }));
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeInTheDocument();
+		expect(button("composer.aside")).toBeInTheDocument();
 		await act(async () => {
-			fireEvent.click(button("composer.steer") as HTMLElement);
+			fireEvent.click(button("composer.aside") as HTMLElement);
 			fireEvent.click(button("composer.abort") as HTMLElement);
 		});
 		expect(stopRun).toHaveBeenCalledOnce();

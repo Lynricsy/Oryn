@@ -1530,6 +1530,8 @@ type Snapshot struct {
 	WindowStart int64 `json:"windowStart,omitempty"`
 	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目；没有开窗或没有这类条目时省略。
 	WindowTrail []Entry `json:"windowTrail,omitempty"`
+	// Asides 是这个线程的旁问（asides.go）；没有时省略。
+	Asides []apigen.ThreadAside `json:"asides,omitempty"`
 }
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。
@@ -1632,6 +1634,10 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	asides, err := rq.ListThreadAsides(ctx, id)
+	if err != nil {
+		return err
+	}
 	if t.orbID != loadedOrbID {
 		orbSnap = nil
 		if t.orbID != "" {
@@ -1649,6 +1655,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		// 缓存的 state 已知过时、刷新应答又不推送：省略 state，客户端见快照不带 state 即自行补拉 get_state
 		state = nil
 	}
+	snap.Asides = t.asidesLocked(asides)
 	snap.Agent = AgentSnapshot{
 		Status: t.agentStatus, Turn: t.runningTurn(), Waiting: t.waitingLocked(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,

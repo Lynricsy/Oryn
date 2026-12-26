@@ -68,7 +68,7 @@ func (h *fakeHost) StopResearcher(_ context.Context, role string) {
 	h.mu.Unlock()
 }
 
-func (h *fakeHost) LastReply(context.Context, string) (string, error) { return "", nil }
+func (h *fakeHost) LastReplies(context.Context, string) ([]string, error) { return nil, nil }
 
 func (h *fakeHost) ResearcherThreads(context.Context) ([]string, error) {
 	h.mu.Lock()

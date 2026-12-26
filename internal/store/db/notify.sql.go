@@ -766,47 +766,6 @@ func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestio
 	return items, nil
 }
 
-const listRecentMainMessages = `-- name: ListRecentMainMessages :many
-SELECT seq, payload FROM entries
-WHERE thread_id = ?1 AND type = 'message' AND instr(file, '/') = 0
-ORDER BY seq DESC
-LIMIT ?2
-`
-
-type ListRecentMainMessagesParams struct {
-	ThreadID string `json:"threadId"`
-	Limit    int64  `json:"limit"`
-}
-
-type ListRecentMainMessagesRow struct {
-	Seq     int64  `json:"seq"`
-	Payload []byte `json:"payload"`
-}
-
-// Newest main-session message entries first (notification body source).
-func (q *Queries) ListRecentMainMessages(ctx context.Context, arg ListRecentMainMessagesParams) ([]ListRecentMainMessagesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRecentMainMessages, arg.ThreadID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListRecentMainMessagesRow{}
-	for rows.Next() {
-		var i ListRecentMainMessagesRow
-		if err := rows.Scan(&i.Seq, &i.Payload); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUnreadNotificationThreads = `-- name: ListUnreadNotificationThreads :many
 SELECT DISTINCT CAST(thread_id AS TEXT) AS thread_id FROM notifications
 WHERE read_at IS NULL AND thread_id IS NOT NULL

@@ -192,6 +192,72 @@ func TestBuildTruncation(t *testing.T) {
 	assert.Equal(t, []string{"主人：看看这个"}, got)
 }
 
+// done 是说完的一段答复，work 是为调用工具而停下的中途说明。
+func done(seq int64, s string) transcript.Entry { return stopped(seq, "stop", s) }
+
+func work(seq int64, s string) transcript.Entry { return stopped(seq, "toolUse", s) }
+
+func stopped(seq int64, stop, s string) transcript.Entry {
+	e := ent(seq, "assistant", s)
+	e.Payload, _ = json.Marshal(map[string]any{"message": map[string]any{"role": "assistant", "stopReason": stop, "content": s}})
+	return e
+}
+
+// 顾问提醒后的更正与它更正的结论都记；结论再长也挤不掉更正，中途说明不记，别的轮次不混进来。从合并的那一行起重新清洗，得到的
+// 行相同（增量提取靠它）。
+func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
+	long := strings.Repeat("答", 700)
+	for _, c := range []struct {
+		name, kind string
+		branch     []transcript.Entry
+		want       []string // 最后一个 item 里依次出现
+		not        []string
+		seq        int64 // 合并的行的 seq
+	}{
+		{"对话", "assistant", []transcript.Entry{ent(1, "user", "问"), work(2, "先看看"), done(3, "三个文件都改了"), work(4, "再核对"), done(5, "是两个文件")},
+			[]string{"三个文件都改了", "是两个文件"}, []string{"先看看", "再核对"}, 3},
+		{"工作线程", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "三个文件都改了"), done(3, "是两个文件"), work(4, "再核对")},
+			[]string{"三个文件都改了", "是两个文件"}, []string{"再核对"}, 2},
+		{"结论很长", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "都改了"+long), done(3, "是两个文件")},
+			[]string{"都改了", "…", "是两个文件"}, []string{strings.Repeat("答", 600)}, 2},
+		{"自动消息引出的另一轮", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "三个文件都改了"), ent(3, "user", "[Oryn scheduled run]"), done(4, "定时跑完"), done(5, "补一句")},
+			[]string{"定时跑完", "补一句"}, []string{"三个文件"}, 4},
+		{"很多段短的都放得下", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "甲"), done(3, "乙"), done(4, "丙"), done(5, "丁"), done(6, "戊"), done(7, "己"), done(8, "庚")},
+			[]string{"甲", "乙", "丙", "丁", "戊", "己", "庚"}, []string{"…"}, 2},
+		{"补了很多段", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"+long), done(3, "二"+long), done(4, "三"+long), done(5, "四"+long), done(6, "五"+long), done(7, "六"+long), done(8, "七"+long), done(9, "最后一句")},
+			[]string{"结论", "四", "五", "六", "七", "最后一句"}, []string{"二", "三"}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clean := func(branch []transcript.Entry) row {
+				rc := rowCleaner{redact: func(s string) string { return s }, keepAuto: c.kind == "work"}
+				for _, e := range branch {
+					rc.add(e)
+				}
+				n := 0
+				for _, r := range rc.rows {
+					n += utf8.RuneCountInString(r.text)
+				}
+				assert.Equal(t, n, rc.runes)
+				return rc.rows[len(rc.rows)-1]
+			}
+			got := clean(c.branch)
+			assert.Equal(t, c.seq, got.seq)
+			assert.LessOrEqual(t, utf8.RuneCountInString(got.text), replyRunes)
+			assert.Equal(t, got, clean(c.branch[c.seq-1:]))
+			items := contents(Build(ThreadMeta{ID: "c", Kind: c.kind}, c.branch, nil))
+			body := items[len(items)-1]
+			for _, n := range c.not {
+				assert.NotContains(t, body, n)
+			}
+			for _, w := range c.want {
+				i := strings.Index(body, w)
+				require.GreaterOrEqual(t, i, 0, "%q 不在 %q 里", w, body)
+				body = body[i+len(w):]
+			}
+		})
+	}
+}
+
 // TestBuildNoOwner：没有主人消息（纯自动线程、只剩标签块的消息）或 kind 不认识时返回 nil。
 func TestBuildNoOwner(t *testing.T) {
 	branch := []transcript.Entry{

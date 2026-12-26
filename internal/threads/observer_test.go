@@ -23,6 +23,7 @@ type recObserver struct {
 	seen     []string
 	turns    []TurnEvent
 	appended []string
+	late     []TurnEvent
 	// order 按到达顺序记录 state:<prev>→<state> / turn:<tag>:<status> / entries:<thread>。
 	order []string
 }
@@ -32,6 +33,18 @@ func (r *recObserver) StateChanged(ev StateEvent) {
 	defer r.mu.Unlock()
 	r.states = append(r.states, ev)
 	r.order = append(r.order, "state:"+ev.Prev+"→"+ev.State)
+}
+
+func (r *recObserver) TurnSupplemented(ev TurnEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.late = append(r.late, ev)
+}
+
+func (r *recObserver) supplements() []TurnEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.late
 }
 
 func (r *recObserver) InputRequested(ev InputEvent) {

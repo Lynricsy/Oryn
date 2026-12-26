@@ -20,6 +20,7 @@ import type {
 import { Icon } from "../ui/icons";
 import { useRunReviewHost } from "./RunReviewDialog";
 import { hasToolCall, withTurn } from "./turn-snapshot";
+import { useUndoneIn } from "./turn-undo";
 
 function RunChangesChip({
 	fold,
@@ -52,12 +53,15 @@ function RunChangesChip({
 	useEffect(() => {
 		if (open) uiStore.getState().refreshRunReview(threadId, sel);
 	}, [open, threadId, sel]);
+	const undone = useUndoneIn(threadId, fold.calls[0]?.id);
 	const files = run.files.length;
-	if (files === 0) return null;
+	if (files === 0 && undone === 0) return null;
 	const label =
-		files === 1
-			? t("runReview.chipEdits", { count: run.edits })
-			: t("runReview.chipFiles", { files, count: run.edits });
+		undone > 0
+			? t("turnUndo.chip", { count: undone })
+			: files === 1
+				? t("runReview.chipEdits", { count: run.edits })
+				: t("runReview.chipFiles", { files, count: run.edits });
 	return (
 		<button
 			type="button"
@@ -73,7 +77,7 @@ function RunChangesChip({
 				)
 			}
 		>
-			<Icon name="diff" size={12} aria-hidden />
+			<Icon name={undone > 0 ? "undo" : "diff"} size={12} aria-hidden />
 			{label}
 		</button>
 	);

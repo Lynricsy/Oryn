@@ -1,10 +1,10 @@
 # 输入框：发送、引导与排队
 
-发送键的两种模式，回合进行中如何插话、排队或中断，输入前缀、引用、附件、消息预测与提示缓存读数。
+发送键的两种模式，回合进行中如何旁问、引导、排队或中断，输入前缀、引用、附件、消息预测与提示缓存读数。
 
 在线版（带截图）：https://docs.oryn.best/guide/threads/composer/
 
-线程页底部的输入框不只是发消息：Agent 正在工作时，你可以插话引导当前回合、排队等它做完，或者中断后改发新消息；以特定前缀开头的输入会直接执行命令。本页按要做的事说明这些操作，完整的按键表见[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md)，斜杠命令见[斜杠命令与输入前缀](skill://oryn-docs/reference/ui/slash-commands.md)。
+线程页底部的输入框不只是发消息：Agent 正在工作时，你可以在旁边问一句、引导当前回合、排队等它做完，或者中断后改发新消息；以特定前缀开头的输入会直接执行命令。本页按要做的事说明这些操作，完整的按键表见[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md)，斜杠命令见[斜杠命令与输入前缀](skill://oryn-docs/reference/ui/slash-commands.md)。
 
 ## 手机上的输入框
 
@@ -24,13 +24,25 @@
 | <kbd>Enter</kbd> 发送（默认） | <kbd>Enter</kbd> | <kbd>Shift</kbd>+<kbd>Enter</kbd> |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> 发送 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | <kbd>Enter</kbd>、<kbd>Shift</kbd>+<kbd>Enter</kbd>、<kbd>Alt</kbd>+<kbd>Enter</kbd> |
 
-## 在回合进行中插话、排队或中断
+## 在回合进行中旁问、引导、排队或中断
 
-Agent 正在工作时，输入框提示「引导正在进行的回合…」。这时同一个发送手势有三种用法：
+Agent 正在工作时，发送钮旁写着这一条会怎样发，点开可以改选，选择记在这台设备上：
+
+| 方式 | 效果 |
+|---|---|
+| 旁问（默认） | 先在旁边回答，不打断主任务；会多一次模型请求 |
+| 引导 | 把消息插入当前回合，主任务这一轮就看到 |
+| 排队 | 当前回合结束后再发送 |
+
+旁问的回答显示在对话里的「旁问」卡片上。如果你说的是要主任务照做的事，Agent 会把它转给主任务，卡片写「已转给主任务」；没有转的写「没有转给主任务」，点「改成引导」就把原话发给主任务。没答完主任务就结束的，原话会作为普通消息发给主任务；你停止了 Agent 或环境中断的，文字放回输入框。旁问的回答不进主任务的上下文，也不出现在分享和导出里。
+
+带附件、引用了密钥、在回答 Agent 提问时，消息按引导发，按钮上的文字会跟着变；改过写作块草稿后发的第一条也按引导发，好让主任务看到改稿。全局助手、Bot 和 Space 的协调对话没有这种旁问，工作时发消息仍是引导。
+
+按键与方式的对应：
 
 | 动作 | 含义 | <kbd>Enter</kbd> 发送模式 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> 发送模式 |
 |---|---|---|---|
-| 引导 | 把消息插入当前回合 | <kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> |
+| 按选定的方式发 | 旁问、引导或排队 | <kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> |
 | 排队 | 回合结束后再发送 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> |
 | 中断并发送 | 中止当前回合，立即发这条消息 | <kbd>Alt</kbd>+<kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> |
 
