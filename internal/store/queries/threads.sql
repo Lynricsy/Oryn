@@ -154,6 +154,10 @@ UPDATE threads SET orb_id = @orb_id, updated_at = @updated_at WHERE id = @id;
 -- name: SetThreadLeaf :exec
 UPDATE threads SET leaf_entry_id = @leaf_entry_id WHERE id = @id;
 
+-- Threads whose model role still has to be filled in after the upgrade, newest first.
+-- name: ListModelRoleBackfillThreads :many
+SELECT id, leaf_entry_id, archived_at FROM threads WHERE id < @before_id ORDER BY id DESC LIMIT @limit;
+
 -- The model role in effect at the end of the active branch; 0 rows when nothing changed.
 -- name: SetThreadModelRole :execrows
 UPDATE threads SET model_role = @model_role, model_role_alias = @model_role_alias

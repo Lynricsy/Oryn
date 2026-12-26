@@ -813,6 +813,45 @@ func (q *Queries) ListLabelsForThreads(ctx context.Context, ids string) ([]Threa
 	return items, nil
 }
 
+const listModelRoleBackfillThreads = `-- name: ListModelRoleBackfillThreads :many
+SELECT id, leaf_entry_id, archived_at FROM threads WHERE id < ?1 ORDER BY id DESC LIMIT ?2
+`
+
+type ListModelRoleBackfillThreadsParams struct {
+	BeforeID string `json:"beforeId"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListModelRoleBackfillThreadsRow struct {
+	ID          string  `json:"id"`
+	LeafEntryID *string `json:"leafEntryId"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+}
+
+// Threads whose model role still has to be filled in after the upgrade, newest first.
+func (q *Queries) ListModelRoleBackfillThreads(ctx context.Context, arg ListModelRoleBackfillThreadsParams) ([]ListModelRoleBackfillThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listModelRoleBackfillThreads, arg.BeforeID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRoleBackfillThreadsRow{}
+	for rows.Next() {
+		var i ListModelRoleBackfillThreadsRow
+		if err := rows.Scan(&i.ID, &i.LeafEntryID, &i.ArchivedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrbThreadTitlesByOrbs = `-- name: ListOrbThreadTitlesByOrbs :many
 SELECT orb_id, title FROM threads
 WHERE orb_id IN (/*SLICE:orb_ids*/?)
