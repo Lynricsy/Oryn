@@ -809,6 +809,7 @@ export function ThreadScreen({
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
 	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
 	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const [findHits, setFindHits] = useState<readonly number[] | null>(null);
 	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
 	useRegisterActions({
 		findInThread:
@@ -1026,6 +1027,7 @@ export function ThreadScreen({
 													// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
 													key={`${threadId}:${process ? "process" : "chat"}`}
 													intentKey={intentKey}
+													findHits={findHits}
 													items={transcriptItems}
 													footer={rewind.active ? undefined : transcriptFooter}
 													insetTop={
@@ -1118,6 +1120,7 @@ export function ThreadScreen({
 							key={threadId}
 							threadId={threadId}
 							paneRef={paneRef}
+							onHits={setFindHits}
 							top={topInset + bleedTop - 8}
 							onClose={closeFind}
 						/>

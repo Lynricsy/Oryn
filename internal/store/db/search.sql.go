@@ -128,7 +128,6 @@ type ListThreadSearchBodiesRow struct {
 	Body    string `json:"body"`
 }
 
-// Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
 func (q *Queries) ListThreadSearchBodies(ctx context.Context, arg ListThreadSearchBodiesParams) ([]ListThreadSearchBodiesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadSearchBodies, arg.ThreadID, arg.AfterSeq, arg.Limit)
 	if err != nil {
@@ -139,6 +138,58 @@ func (q *Queries) ListThreadSearchBodies(ctx context.Context, arg ListThreadSear
 	for rows.Next() {
 		var i ListThreadSearchBodiesRow
 		if err := rows.Scan(&i.Seq, &i.EntryID, &i.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadTalkPayloads = `-- name: ListThreadTalkPayloads :many
+SELECT seq, entry_id, CAST(COALESCE(ts, 0) AS INTEGER) AS ts, payload FROM entries
+WHERE thread_id = ?1 AND seq > ?2 AND type = 'message' AND stale = 0 AND instr(file, '/') = 0
+  AND instr(CAST(substr(payload, 1, 600) AS TEXT), '"role":"toolResult"') = 0
+ORDER BY seq
+LIMIT ?3
+`
+
+type ListThreadTalkPayloadsParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListThreadTalkPayloadsRow struct {
+	Seq     int64  `json:"seq"`
+	EntryID string `json:"entryId"`
+	Ts      int64  `json:"ts"`
+	Payload []byte `json:"payload"`
+}
+
+// Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
+// User and assistant messages of the main session with their payload, for the outline of a thread
+// (internal/search/outline.go). Tool results are skipped by the head of the raw line, where the role always is.
+func (q *Queries) ListThreadTalkPayloads(ctx context.Context, arg ListThreadTalkPayloadsParams) ([]ListThreadTalkPayloadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadTalkPayloads, arg.ThreadID, arg.AfterSeq, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadTalkPayloadsRow{}
+	for rows.Next() {
+		var i ListThreadTalkPayloadsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.EntryID,
+			&i.Ts,
+			&i.Payload,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

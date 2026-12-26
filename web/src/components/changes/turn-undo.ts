@@ -9,7 +9,13 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useCallback, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Entry, type Orb } from "../../api/client";
 import { runFileAbsPath } from "../../lib/run-changes";
@@ -91,6 +97,29 @@ export function useTurnList(
 
 export function refreshTurns(client: QueryClient, orbId: string): void {
 	void client.invalidateQueries({ queryKey: turnsKey(orbId) });
+}
+
+/** 撤回、恢复成功后先把结果写进已有的列表，不等重新读取：大仓库逐轮数文件要一会儿。 */
+export function patchUndos(
+	client: QueryClient,
+	orbId: string,
+	patch: (undos: TurnUndoRecord[]) => TurnUndoRecord[],
+): void {
+	client.setQueriesData<GitTurnList>({ queryKey: turnsKey(orbId) }, (list) =>
+		list ? { ...list, undos: patch(list.undos) } : list,
+	);
+}
+
+/** 所在的组件还在不在：面板关掉、切到别的标签都会卸载它，请求回来时据此决定要不要另弹提示条。 */
+export function useOnScreen(): RefObject<boolean> {
+	const ref = useRef(false);
+	useEffect(() => {
+		ref.current = true;
+		return () => {
+			ref.current = false;
+		};
+	}, []);
+	return ref;
 }
 
 /** 这一轮在哪个仓库都撤不了时的原因（取主仓库的）；还有能撤的、或列表里没有它时为 undefined。 */
@@ -254,7 +283,10 @@ export function undoError(
 	return { stale: false, text: describeError(error, t) };
 }
 
-/** 恢复一次撤回；结果用提示条说明，撤回之后又改过的文件不动。 */
+/**
+ * 恢复一次撤回，撤回之后又改过的文件不动。全部恢复时卡片消失就是结果；
+ * 有文件没动、或卡片已经不在眼前时用提示条说明。
+ */
 export function useRestoreUndo(threadId: string): {
 	restore(id: string): void;
 	pending: string | null;
@@ -263,6 +295,7 @@ export function useRestoreUndo(threadId: string): {
 	const client = useQueryClient();
 	const orbId = useOrbOf(threadId)?.id;
 	const [pending, setPending] = useState<string | null>(null);
+	const onScreen = useOnScreen();
 	const restore = useCallback(
 		(id: string) => {
 			if (!orbId) return;
@@ -270,6 +303,12 @@ export function useRestoreUndo(threadId: string): {
 			restoreTurnUndo({ orbId, threadId }, id)
 				.then(({ restored, kept }) => {
 					const left = kept.reduce((n, r) => n + r.paths.length, 0);
+					if (left === 0) {
+						patchUndos(client, orbId, (list) =>
+							list.filter((u) => u.id !== id),
+						);
+						if (onScreen.current) return;
+					}
 					showToast({
 						text:
 							left > 0
@@ -285,7 +324,7 @@ export function useRestoreUndo(threadId: string): {
 					refreshTurns(client, orbId);
 				});
 		},
-		[client, orbId, t, threadId],
+		[client, onScreen, orbId, t, threadId],
 	);
 	return { restore, pending };
 }
