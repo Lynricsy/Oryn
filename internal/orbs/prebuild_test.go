@@ -2,6 +2,7 @@ package orbs
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -138,17 +139,35 @@ func (e *prebuildEnv) builders(prj string) []db.Orb {
 	return out
 }
 
-// startBuilder 反复对账直到项目出现一台构建 orb（越过 debounce），返回它。
+// startBuilder 反复对账直到项目多出一台构建 orb（越过 debounce），返回它。按「多出来的 orb」认，不看它此刻是不是还在构建：
+// 假 setup 瞬间就完，机器忙时读到之前它可能已经构建完、被回收，之后不会再建。
 func (e *prebuildEnv) startBuilder(prj string) db.Orb {
 	e.t.Helper()
+	ctx := context.Background()
+	orbIDs := func() []string {
+		rows, err := e.st.DB.QueryContext(ctx, `SELECT id FROM orbs WHERE project_id = ?`, prj)
+		require.NoError(e.t, err)
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id string
+			require.NoError(e.t, rows.Scan(&id))
+			out = append(out, id)
+		}
+		require.NoError(e.t, rows.Err())
+		return out
+	}
+	before := orbIDs()
 	var b db.Orb
 	require.Eventually(e.t, func() bool {
-		e.svc.prebuildReconcile(context.Background())
-		if bs := e.builders(prj); len(bs) == 1 {
-			b = bs[0]
-			return true
+		e.svc.prebuildReconcile(ctx)
+		added := slices.DeleteFunc(orbIDs(), func(id string) bool { return slices.Contains(before, id) })
+		if len(added) != 1 {
+			return false
 		}
-		return false
+		var err error
+		b, err = e.st.Q.GetOrb(ctx, added[0])
+		return err == nil
 	}, 5*time.Second, 20*time.Millisecond)
 	return b
 }
