@@ -9816,7 +9816,8 @@
 			"default": "默认",
 			"files": "文件",
 			"loadMore": "加载更多",
-			"none": "没有标签"
+			"none": "没有标签",
+			"filesOf": "{{ref}} 的文件"
 		},
 		"refPicker": {
 			"label": "分支或标签：{{ref}}",
@@ -9875,6 +9876,42 @@
 				"lfs_corrupt": "上游返回的内容与 LFS 指针不符。",
 				"lfs_no_space": "控制面磁盘空间不足，暂时不能读取这个 LFS 对象。"
 			}
+		},
+		"branches": {
+			"show": {
+				"all": "全部",
+				"open": "有 PR",
+				"loose": "没开 PR",
+				"done": "已结束"
+			},
+			"open": "开着的 PR",
+			"draft": "草稿",
+			"loose": "没开 PR",
+			"done": "已结束",
+			"others": "其他分支",
+			"find": "搜索",
+			"noMatch": "没有找到",
+			"merged": "已在 {{base}} 里",
+			"unmerged": "还没并入",
+			"diverged": "比 {{base}} 多 {{ahead}} 个提交，少 {{behind}} 个",
+			"thread": "打开线程 {{title}}",
+			"openPull": "在 GitHub 打开",
+			"allCommits_one": "全部 {{count}} 个提交",
+			"allCommits_other": "全部 {{count}} 个提交",
+			"more_one": "还有 {{count}} 条",
+			"more_other": "还有 {{count}} 条",
+			"truncated_one": "只列出最近的 {{count}} 个",
+			"truncated_other": "只列出最近的 {{count}} 个"
+		},
+		"pull": {
+			"merged": "已合并",
+			"closed": "已关闭",
+			"draft": "草稿",
+			"conflict": "有冲突",
+			"noChecks": "没有检查",
+			"failure": "检查没过",
+			"pending": "检查中",
+			"success": "检查通过"
 		}
 	},
 	"projectsOverview": {

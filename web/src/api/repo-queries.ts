@@ -29,6 +29,9 @@ export type RepoRef = Schemas["ProjectRepoRef"];
 export type RepoRefKind = Schemas["ProjectRepoRefKind"];
 export type RepoCommit = Schemas["ProjectRepoCommit"];
 export type RepoCommitDetail = Schemas["ProjectRepoCommitDetail"];
+export type RepoBranch = Schemas["ProjectRepoBranch"];
+export type RepoBranchList = Schemas["ProjectRepoBranchList"];
+export type RepoPull = Schemas["ProjectRepoPull"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
@@ -303,6 +306,21 @@ export function useRepoActivity(
 						path: { id: projectId },
 						query: { tz, ...(ref ? { ref } : {}), ...(who ? { who } : {}) },
 					},
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 分支与各自的状态：头提交、领先落后、最近的 PR 与检查。 */
+export function useRepoBranches(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "branches"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId } },
 				}),
 			),
 		staleTime: 30_000,
