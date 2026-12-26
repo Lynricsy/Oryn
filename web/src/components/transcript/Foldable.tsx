@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useRevealOpen } from "../../lib/reveal-open";
 import { Icon } from "../ui/icons";
 
 export function Foldable({
@@ -29,6 +30,7 @@ export function Foldable({
 	const frameRef = useRef<HTMLDivElement>(null);
 	const [expanded, setExpanded] = useState(false);
 	const collapsing = useRef(false);
+	useRevealOpen(() => setExpanded(true));
 	const [clipped, setClipped] = useState(false);
 	useLayoutEffect(() => {
 		const el = clipRef.current;

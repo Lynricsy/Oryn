@@ -20,7 +20,7 @@
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
 	type BotComputer,
 	bindingChoice,
@@ -40,11 +40,8 @@ import {
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
+import { PageHeader, useNativePage } from "../components/layout/PageHeader";
 import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
-import {
-	ChromeLead,
-	WindowControls,
-} from "../components/layout/WindowControls";
 import {
 	InfoBlock,
 	InfoTag,
@@ -62,11 +59,12 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
+	type MenuItem,
 	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
-import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
+import { botPath, botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
 import { confirmAction } from "../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
@@ -82,7 +80,6 @@ import {
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { showToast } from "../state/toasts";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
 type Tab = "overview" | "desktop" | "files";
 const TABS: readonly Tab[] = ["overview", "desktop", "files"];
@@ -413,11 +410,11 @@ export function AssistantComputerPage(): ReactNode {
 function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 	const name = useBotName(botId);
 	const status = useBotComputer(botId);
 	const action = useBotComputerAction(botId);
+	const nativePage = useNativePage();
+	const navigate = useNavigate();
 	const orbs = useLiveOrbs();
 	const orbList = useOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
@@ -616,106 +613,143 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			</div>
 		);
 
+	const title =
+		botId === PRIMARY_BOT_ID
+			? t("assistantComputer.title")
+			: t("assistantComputer.botTitle", { name });
+	const stateText = state ? t(`orbState.${state}`) : "—";
+	const powerItem: MenuItem =
+		state === "ready"
+			? {
+					key: "pause",
+					icon: "pause",
+					label: t("assistantComputer.pause"),
+					disabled: pending !== undefined,
+					onSelect: () => action.mutate("pause"),
+				}
+			: {
+					key: "wake",
+					icon: "play",
+					label: t("assistantComputer.wake"),
+					disabled: pending !== undefined || !canWake,
+					onSelect: () => action.mutate("wake"),
+				};
+	const menuItems: MenuItem[] = orbId
+		? [
+				{
+					key: "copy",
+					icon: "copy",
+					label: t("assistantComputer.copyId"),
+					native: { copy: orbId },
+					onSelect: async () => {
+						const ok = await copyToClipboard(orbId);
+						showToast(
+							ok
+								? { text: t("common.copied") }
+								: { text: t("contextMenu.copyFailed"), tone: "err" },
+						);
+					},
+				},
+				{
+					key: "reset",
+					icon: "rotateCcw",
+					danger: true,
+					disabled: pending !== undefined,
+					label: t("assistantComputer.reset"),
+					onSelect: () => void reset(),
+				},
+			]
+		: [];
+
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name="laptop" size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 shrink truncate font-semibold text-sm">
-					{botId === PRIMARY_BOT_ID
-						? t("assistantComputer.title")
-						: t("assistantComputer.botTitle", { name })}
-				</h1>
-				{orbId && (
-					<span
-						data-testid="computer-state"
-						className="inline-flex shrink-0 items-center gap-1.5 text-muted text-xs"
-					>
-						{state && <OrbBead state={state} size={10} />}
-						{state ? t(`orbState.${state}`) : "—"}
-						{pending && <Spinner size={11} />}
-					</span>
-				)}
-				<div className="min-w-0 flex-1" />
-				{bp !== "compact" && tabs}
-				<div className="min-w-0 flex-1" />
-				{orbId && (
-					<div
-						data-testid="computer-status"
-						className="flex shrink-0 items-center gap-1"
-					>
-						<DemoControl rec={demo} compact={bp === "compact"} />
-						{state === "ready" ? (
-							<Button
-								size="sm"
-								icon="pause"
-								pending={pending !== undefined}
-								onClick={() => action.mutate("pause")}
+			<PageHeader
+				icon="laptop"
+				title={title}
+				flow
+				heading={
+					<>
+						<Icon name="laptop" size={16} className="shrink-0 text-faint" />
+						<h1 className="min-w-0 shrink truncate font-semibold text-sm">
+							{title}
+						</h1>
+						{orbId && (
+							<span
+								data-testid="computer-state"
+								className="inline-flex shrink-0 items-center gap-1.5 text-muted text-xs"
 							>
-								{t("assistantComputer.pause")}
-							</Button>
-						) : (
-							<Button
-								size="sm"
-								variant="accent"
-								icon="play"
-								pending={pending !== undefined}
-								disabled={!canWake}
-								onClick={() => action.mutate("wake")}
-							>
-								{t("assistantComputer.wake")}
-							</Button>
+								{state && <OrbBead state={state} size={10} />}
+								{stateText}
+								{pending && <Spinner size={11} />}
+							</span>
 						)}
-						<Menu
-							items={[
-								{
-									key: "copy",
-									icon: "copy",
-									label: t("assistantComputer.copyId"),
-									onSelect: async () => {
-										const ok = await copyToClipboard(orbId);
-										showToast(
-											ok
-												? { text: t("common.copied") }
-												: { text: t("contextMenu.copyFailed"), tone: "err" },
-										);
-									},
-								},
-								{
-									key: "reset",
-									icon: "rotateCcw",
-									danger: true,
-									disabled: pending !== undefined,
-									label: t("assistantComputer.reset"),
-									onSelect: () => void reset(),
-								},
-							]}
-							trigger={(p) => (
-								<IconButton
-									{...p}
-									icon="more"
-									label={t("assistantComputer.more")}
-								/>
+						<div className="min-w-0 flex-1" />
+						{bp !== "compact" && tabs}
+					</>
+				}
+				actions={
+					orbId && (
+						<div
+							data-testid="computer-status"
+							className="flex shrink-0 items-center gap-1"
+						>
+							<DemoControl rec={demo} compact={bp === "compact"} />
+							{state === "ready" ? (
+								<Button
+									size="sm"
+									icon="pause"
+									pending={pending !== undefined}
+									onClick={() => action.mutate("pause")}
+								>
+									{t("assistantComputer.pause")}
+								</Button>
+							) : (
+								<Button
+									size="sm"
+									variant="accent"
+									icon="play"
+									pending={pending !== undefined}
+									disabled={!canWake}
+									onClick={() => action.mutate("wake")}
+								>
+									{t("assistantComputer.wake")}
+								</Button>
 							)}
-						/>
-					</div>
-				)}
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+							<Menu
+								items={menuItems}
+								trigger={(p) => (
+									<IconButton
+										{...p}
+										icon="more"
+										label={t("assistantComputer.more")}
+									/>
+								)}
+							/>
+						</div>
+					)
+				}
+				nav={{
+					id: `computer:${botId}`,
+					meta: orbId ? [{ text: stateText }] : [],
+					menu: orbId
+						? [[powerItem], menuItems]
+						: [
+								[
+									{
+										key: "bot",
+										icon: "message",
+										label: t("botBranch.backToMain", { name }),
+										onSelect: () => navigate(botPath(botId)),
+									},
+								],
+							],
+				}}
+			/>
 			{bp === "compact" && tabs && (
-				<div className="flex shrink-0 border-border border-b px-3 py-1.5">
-					{tabs}
+				<div className="flex shrink-0 items-center gap-2 border-border border-b px-3 py-1.5">
+					<div className="min-w-0 flex-1">{tabs}</div>
+					{/* 悬浮页头里放不下录制控件：和页签排在一行 */}
+					{nativePage && <DemoControl rec={demo} compact />}
 				</div>
 			)}
 			{computer && status.error ? (

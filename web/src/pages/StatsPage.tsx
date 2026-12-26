@@ -4,6 +4,7 @@
  * 用量标签挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
  * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
  */
+
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +14,7 @@ import {
 	useSearchParams,
 } from "react-router";
 import { statsExportUrl, useBudget, useStatsMeta } from "../api/stats-queries";
+import { PageTop } from "../components/layout/PageHeader";
 import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { BudgetSettingsLink, hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
@@ -20,6 +22,7 @@ import { OutputTab } from "../components/stats/OutputTab";
 import { KpiSkeleton } from "../components/stats/parts";
 import {
 	type ExportLinks,
+	StatsTabs,
 	StatsTitleBar,
 	StatsToolbar,
 } from "../components/stats/StatsHeader";
@@ -134,12 +137,18 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	};
 	const backfill = meta.data?.backfill;
 	return (
-		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
+		<Sheet
+			inset={bp === "expanded"}
+			className="relative flex h-full min-h-0 flex-col"
+		>
 			<StatsTitleBar tab={tab} params={params} />
 			<div
 				data-testid="stats-scroll"
 				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
+				<PageTop>
+					<StatsTabs tab={tab} params={params} />
+				</PageTop>
 				<div className={`${PAGE_WIDE} flex flex-col gap-3`}>
 					<StatsToolbar
 						params={params}

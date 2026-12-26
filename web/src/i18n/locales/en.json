@@ -2554,7 +2554,19 @@
 		"warningCount_one": "{{count}} warning",
 		"warningCount_other": "{{count}} warnings"
 	},
+	"findBar": {
+		"placeholder": "Find in conversation",
+		"count": "{{index}} of {{count}}",
+		"none": "Not found",
+		"scope": "Searches message text, not thinking or tool input and output.",
+		"indexing": "Older messages are still being indexed, so results may be incomplete.",
+		"missed": "Couldn't jump to this message.",
+		"prev": "Previous",
+		"next": "Next",
+		"close": "Close find"
+	},
 	"actions": {
+		"findInThread": "Find in conversation",
 		"threads": "Switch to Threads",
 		"bots": "Switch to Bots",
 		"projects": "Switch to Projects",
