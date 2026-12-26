@@ -13379,6 +13379,20 @@
 			"agent": "it hit an error",
 			"unsupported": "this thread can’t be checked"
 		},
-		"preparing": "Starting its environment"
+		"preparing": "Starting its environment",
+		"pick": {
+			"switch": "Have someone else check",
+			"sides": "Who works, who checks",
+			"focus": "What to look at",
+			"pick": "to check",
+			"pill": "Checked by {{name}}",
+			"title": "Who checks",
+			"self": "Doing the work",
+			"alias": "Same as {{name}}",
+			"model": "Same model as {{name}}",
+			"failed": "Just couldn’t check",
+			"now": "Get it checked",
+			"again": "Check again"
+		}
 	}
 }

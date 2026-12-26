@@ -68,3 +68,14 @@ export const actOnReview = (threadId: string, body: ReviewAction) =>
 			body,
 		}),
 	);
+
+export const putReview = (
+	threadId: string,
+	body: Schemas["ThreadReviewSettings"],
+) =>
+	unwrap(
+		api.PUT("/api/v1/threads/{id}/review", {
+			params: { path: { id: threadId } },
+			body,
+		}),
+	);

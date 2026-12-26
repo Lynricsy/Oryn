@@ -29,7 +29,8 @@ export type DialogState =
 	| { kind: "keptOrbFiles"; orbId: string }
 	| { kind: "report"; report: ReportKind }
 	/** `query`：打开时预填搜索框（`/model <选择器>` 解析不出唯一模型时）。 */
-	| { kind: "model"; query?: string }
+	/** `checker`：直接打开「谁来查」那一边 */
+	| { kind: "model"; query?: string; checker?: true }
 	/** `file`：离线子 agent 的完整存档路径（按它打开存档，而不是按 id 查运行中的）。 */
 	| { kind: "subagent"; id: string; file?: string }
 	/** 后台任务详情。`key`：Core 重启后同一 id 复用时指定哪一次（`state/jobs.ts`）；只给 id 时取最近一次。 */

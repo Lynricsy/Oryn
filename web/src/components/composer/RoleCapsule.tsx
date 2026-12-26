@@ -44,6 +44,7 @@ import {
 	sessionStartThinking,
 	switchedThinking,
 } from "../../lib/model-roles";
+import type { Doer, ReviewChoice } from "../../lib/review-pick";
 import { roleLabel } from "../../lib/role-label";
 import { useBreakpoint } from "../../lib/viewport";
 import { modelCapsOf } from "../../state/model-caps";
@@ -57,6 +58,12 @@ import {
 	targetKey,
 } from "../model-picker/ModelPicker";
 import { ModelPickerPopover } from "../model-picker/ModelPickerPopover";
+import {
+	CheckerPill,
+	type PickSide,
+	type ReviewPicking,
+	useReviewPicker,
+} from "../review/pick";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -228,6 +235,25 @@ export function sessionStart(
 	);
 }
 
+/** 新对话由谁做：给「换人查」认出是不是同一个人。 */
+export function reviewDoer(
+	target: Exclude<Target, { kind: "assistant" }>,
+	roles: readonly RoleOption[],
+): Doer {
+	const model = targetModel(target, roles as RoleOption[]);
+	if (target.kind === "model")
+		return { who: { model: modelSelector(target.model) }, model };
+	const role = roles.find((r) => r.role === target.role);
+	// 「默认」只是另一个角色的别名时，做的就是那个角色
+	return {
+		who:
+			target.role === "default" && role?.alias
+				? { role: role.alias.role }
+				: { role: target.role, alias: role?.alias?.role },
+		model,
+	};
+}
+
 /** 对象实际用的模型（思考档位据此取）：role 取解析出的模型，指定模型与助手取所选模型。 */
 export function targetModel(
 	target: Target,
@@ -279,6 +305,8 @@ export const RoleCapsule = memo(function RoleCapsule({
 	side,
 	assistantOnly = false,
 	renderPicker,
+	review,
+	onReviewChange,
 }: {
 	value: Target;
 	onChange: (t: Target) => void;
@@ -297,6 +325,9 @@ export const RoleCapsule = memo(function RoleCapsule({
 	assistantOnly?: boolean;
 	/** 给了就把选择器交给它放（不包弹层）：小窗只有输入条那么高，浮层会被窗口裁掉 */
 	renderPicker?: (picker: ReactElement) => ReactNode;
+	/** 「做完换人查」的设置；不给（这种对话查不了）就没有这一项 */
+	review?: ReviewChoice;
+	onReviewChange?: (next: ReviewChoice) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useBreakpoint() === "compact";
@@ -306,7 +337,11 @@ export const RoleCapsule = memo(function RoleCapsule({
 		if (openProp === undefined) setOwnOpen(next);
 		onOpenChange?.(next);
 	};
-	const close = () => setOpen(false);
+	const [pickSide, setPickSide] = useState<PickSide>("doer");
+	const close = () => {
+		setOpen(false);
+		setPickSide("doer");
+	};
 	const roles = useRoleOptions();
 	const assistant = useAssistantIdentity(allowAssistant);
 	const assistantSettings = useAssistantSettings(
@@ -484,6 +519,21 @@ export const RoleCapsule = memo(function RoleCapsule({
 			]
 		: [];
 
+	const reviewing: ReviewPicking | undefined =
+		review && onReviewChange && value.kind !== "assistant"
+			? {
+					choice: review,
+					onChange: onReviewChange,
+					roles,
+					doer: reviewDoer(value, roles),
+				}
+			: undefined;
+	const reviewed = useReviewPicker(
+		open ? reviewing : undefined,
+		pickSide,
+		setPickSide,
+	);
+
 	/** 选择器里的一项 → 新对话的对象；全局助手下的模型项是「助手改用此模型」。 */
 	const toTarget = (p: PickTarget): Target | undefined => {
 		if (p.kind === "entry") {
@@ -511,8 +561,9 @@ export const RoleCapsule = memo(function RoleCapsule({
 		close();
 	};
 
-	const picker = (
+	const picker = reviewed.picker ?? (
 		<ModelPicker
+			foot={reviewed.foot}
 			entries={entries}
 			selected={selected}
 			free="model"
@@ -554,7 +605,7 @@ export const RoleCapsule = memo(function RoleCapsule({
 		/>
 	);
 
-	return (
+	const capsule = (
 		<span
 			className={`relative inline-flex ${shape === "short" ? "shrink-0" : "min-w-0 shrink"}`}
 		>
@@ -586,6 +637,19 @@ export const RoleCapsule = memo(function RoleCapsule({
 						{picker}
 					</ModelPickerPopover>
 				))}
+		</span>
+	);
+	if (!reviewing?.choice.on || circle) return capsule;
+	return (
+		<span className="inline-flex min-w-0 items-center">
+			{capsule}
+			<CheckerPill
+				review={reviewing}
+				onOpen={() => {
+					setPickSide("checker");
+					setOpen(true);
+				}}
+			/>
 		</span>
 	);
 });

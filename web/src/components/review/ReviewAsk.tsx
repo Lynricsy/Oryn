@@ -1,13 +1,16 @@
 /** 输入框上方，等主人定的那张卡：查了几遍还没谈拢，或没查成。待答请求由控制面挂上（`oryn.action = "review"`），应答走它。 */
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useReview } from "../../api/review-queries";
+import { actOnReview, useReview } from "../../api/review-queries";
+import { parseModelInput } from "../../lib/model-picker";
 import {
 	checkerOf,
 	type Review,
 	type ReviewDetail,
+	type Who,
 	whyText,
 } from "../../lib/review";
+import { type ReviewPick, reviewBody } from "../../lib/review-pick";
 import { useBreakpoint } from "../../lib/viewport";
 import type {
 	AskQuestion,
@@ -16,11 +19,17 @@ import type {
 } from "../../omp/types";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { isRecord } from "../../tool-render/util";
+import { useRoleOptions } from "../composer/RoleCapsule";
+import { ModelPickerPopover } from "../model-picker/ModelPickerPopover";
 import { AskBody } from "../thread/AskBody";
 import { AskSendStatus } from "../thread/AskSendStatus";
 import { RequestFrame, UiRequestCard } from "../thread/UiRequestCard";
-import { Button } from "../ui/primitives";
+import { Icon } from "../ui/icons";
+import { Button, describeError } from "../ui/primitives";
+import { CheckerPicker, useChecker, whoOf } from "./pick";
+import { useThreadDoer } from "./thread-pick";
 import { MoodFace, useDoer, useFaceOf, WhoFace } from "./who";
 
 type ReviewRequest = ExtensionUiRequestOf<"ask">;
@@ -191,13 +200,11 @@ function Failed({ threadId, req, review, detail }: CardProps): ReactNode {
 				className={`flex items-center gap-1.5 ${phone ? "justify-end" : "shrink-0"}`}
 			>
 				{(req.questions as AskQuestion[]).flatMap((q) =>
-					// 主要的那个放右边
-					q.options.toReversed().map((o, i, all) => (
+					// 不查了放最左，换人查放最右
+					q.options.toReversed().map((o, i) => (
 						<Button
 							key={o.label}
-							variant={
-								i === all.length - 1 && all.length > 1 ? "primary" : "ghost"
-							}
+							variant={i === 0 ? "ghost" : "secondary"}
 							disabled={busy}
 							onClick={() => pick(q, o.label)}
 						>
@@ -205,7 +212,91 @@ function Failed({ threadId, req, review, detail }: CardProps): ReactNode {
 						</Button>
 					)),
 				)}
+				<Another
+					threadId={threadId}
+					failed={checkerOf(check ?? review)}
+					disabled={busy}
+				/>
 			</div>
 		</div>
 	);
 }
+
+/** 没查成时换个人查：直接给一个现成的，箭头里再选别人。 */
+function Another({
+	threadId,
+	failed,
+	disabled,
+}: {
+	threadId: string;
+	failed: Who;
+	disabled: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const doer = useThreadDoer(threadId);
+	const roles = useRoleOptions();
+	const skip = useMemo(
+		() => ({
+			role: failed.role,
+			model: failed.model ? parseModelInput(failed.model) : undefined,
+		}),
+		[failed.role, failed.model],
+	);
+	const next = useChecker(NO_PICK, doer, roles, skip.model);
+	const face = useFaceOf()(whoOf(next));
+	if (!next) return null;
+	const go = async (who: ReviewPick) => {
+		setOpen(false);
+		setBusy(true);
+		try {
+			const { focus: _, ...body } = reviewBody(who, who);
+			await actOnReview(threadId, { action: "check", ...body });
+		} catch (e) {
+			showToast({ tone: "err", text: describeError(e, t) });
+		}
+		setBusy(false);
+	};
+	return (
+		<span className="relative inline-flex">
+			<Button
+				variant="primary"
+				className="rounded-r-none!"
+				disabled={disabled || busy}
+				onClick={() => void go(next)}
+			>
+				<WhoFace face={face} size={18} />
+				{t("crosscheck.recheckBy", { name: face.name })}
+			</Button>
+			<Button
+				variant="primary"
+				aria-label={t("crosscheck.recheckOther")}
+				aria-expanded={open}
+				className="rounded-l-none! border-l! border-l-[color-mix(in_oklab,var(--ink-fg)_22%,transparent)]! px-1.5!"
+				disabled={disabled || busy}
+				onClick={() => setOpen(true)}
+			>
+				<Icon name="chevronDown" size={11} />
+			</Button>
+			{open && (
+				<ModelPickerPopover
+					title={t("crosscheck.pick.title")}
+					side="top"
+					align="end"
+					onClose={() => setOpen(false)}
+				>
+					<CheckerPicker
+						pick={NO_PICK}
+						doer={doer}
+						roles={roles}
+						skip={skip}
+						onPick={(who) => void go(who)}
+					/>
+				</ModelPickerPopover>
+			)}
+		</span>
+	);
+}
+
+const NO_PICK: ReviewPick = {};
