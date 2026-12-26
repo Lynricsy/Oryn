@@ -984,6 +984,23 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(clip.readText).not.toHaveBeenCalled();
 	});
 
+	it("文本没能发到桌面：不补发 V（否则贴出的是桌面里的旧内容）；再粘贴一次照常发送", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		act(() => s.canvas.focus());
+		s.paste.mockReturnValueOnce(false);
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机文本");
+		expect(s.paste).toHaveBeenCalledTimes(1);
+		expect(s.sendKey).not.toHaveBeenCalled();
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机文本");
+		expect(s.paste).toHaveBeenCalledTimes(2);
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+	});
+
 	it("macOS ⌘+V：远端的 ⌘ 是 Alt，先松开再按 Ctrl+V", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);

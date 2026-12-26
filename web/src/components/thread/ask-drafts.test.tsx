@@ -413,7 +413,8 @@ it("Core 标明是密码的：换页回来还在，取回时先遮住", () => {
 });
 
 describe("回答只留在内存里", () => {
-	const ANSWER = "482913";
+	// 不能是数字或 a–f：存储里有随机的十六进制编号，会碰巧含有它
+	const ANSWER = "鹿鸣呦呦食野";
 	const make = {
 		单条: () => request("input"),
 		长文: () => request("editor"),
