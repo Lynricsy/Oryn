@@ -93,8 +93,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
-|`GET /api/v1/orbs/{id}/git/turn-ship`|`getOrbTurnShip`|`thread?`, `turn`, `base?`|`GitTurnShip`|
-|`GET /api/v1/orbs/{id}/git/turn-shipped`|`getOrbTurnShipped`|`thread?`, `turn`|`GitTurnShipped`|
+|`GET /api/v1/orbs/{id}/git/turn-ship`|`getOrbTurnShip`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShip`|
+|`GET /api/v1/orbs/{id}/git/turn-shipped`|`getOrbTurnShipped`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShipped`|
 |`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
 |`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
 |`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|
@@ -215,8 +215,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 
 提交、推送、开 PR 都由 agent 做，这两个接口只读。快照多记起拍与收拍时的 HEAD（`base`、`tip`）。
 
-- `GET /git/turn-ship`（会唤醒）：这一轮净改动的每个路径现在是 `to_commit`、`to_push` 还是 `landed`（在 origin 的某个分支上）。`earlier`：起拍时的内容与当时的 HEAD 不同，而且现在的 HEAD 里也还不是起拍时的内容，提交它会带上更早的改动。快照没有 `base` 时 `unsure` 为真。`ahead` 是没推送的提交数，`beyond` 是比基线多的提交数。
-- `GET /git/turn-shipped`（不唤醒）：`turn` 是交付消息那一轮。`committed` 是 `base` 到 `tip` 之间变了的路径；这期间 HEAD 因提交以外的原因移动过（合并、变基、切换）就省略，不猜。`left` 是收拍时 `tip` 与工作区还不一样的路径。
+- `GET /git/turn-ship`（会唤醒）：这一轮净改动的每个路径现在是 `to_commit`、`to_push`、`pushed`（推到了 origin 的某个分支，还没进基线）还是 `landed`（进了 origin 上的基线）。`base` 是主仓库的基线，关联仓库的写在 `bases`（`挂载名:分支`）。`earlier`：起拍时的内容与当时的 HEAD 不同，而且现在的 HEAD 里也还不是起拍时的内容，提交它会带上更早的改动。快照没有 `base` 时 `unsure` 为真。`ahead` 是没推送的提交数，`beyond` 是比基线多的提交数。
+- `GET /git/turn-shipped`（不唤醒）：`turn` 是交付消息那一轮。`committed` 是 `base` 到 `tip` 之间变了的路径；这期间 HEAD 因提交以外的原因移动过（合并、变基、切换）就省略，不猜。`left` 是收拍时 `tip` 与工作区还不一样的路径。`pushed` 只说提交在 origin 的某个分支上，直推要看 `landed`。`conflicts` 是没进基线、和本地所见的 origin 基线试合有冲突的文件；停在合并或变基半路时是还没解决的文件。之后又变基过的，现在的 HEAD 动过同样的文件就按它判断。
 - **记录**：交付过哪一轮、选了哪些文件只写在发给 agent 的消息里，界面从消息里读回来（`web/src/lib/turn-ship.ts`），不另存。
 
 **撤回一轮的文件改动（hello 特性 `turn-undo`；runner 与协调宿主没有）**

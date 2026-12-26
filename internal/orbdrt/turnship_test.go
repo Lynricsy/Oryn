@@ -84,8 +84,9 @@ func TestTurnShip(t *testing.T) {
 
 	// 推到别的分支：不再是没推送的，但仍比基线多
 	f.git("push", "-q", "origin", "HEAD:feature")
-	repo, _ = f.ship("T1")
+	repo, files = f.ship("T1")
 	assert.Equal(t, []int{0, 1}, []int{repo.Ahead, repo.Beyond})
+	assert.Equal(t, "pushed", files["c"])
 
 	f.git("push", "-q", "origin", "HEAD:main")
 	repo, files = f.ship("T1")
@@ -173,5 +174,71 @@ func TestTurnShipped(t *testing.T) {
 		assert.True(t, got.Known && got.Pushed)
 		assert.Nil(t, got.Committed)
 		assert.Empty(t, got.Left)
+	})
+}
+
+// 直推基线：推到别的分支不算；被拒、合不上时说出冲突的文件；之后变基推上去了要认得出来。
+func TestTurnShippedLanding(t *testing.T) {
+	// 别人先往基线推了 theirs
+	setup := func(t *testing.T, theirs string) *undoFixture {
+		f := newShipFixture(t, map[string]string{"a": "1\n", "b": "1\n"})
+		f.turn("T1", func() { f.write("a", "我的\n") })
+		other := filepath.Join(t.TempDir(), "other")
+		f.git("clone", "-q", "-b", "main", f.git("remote", "get-url", "origin"), other)
+		require.NoError(t, os.WriteFile(filepath.Join(other, theirs), []byte("别人的\n"), 0o644))
+		gitIn(t, f.r.home, other, "commit", "-q", "-am", "theirs")
+		gitIn(t, f.r.home, other, "push", "-q", "origin", "main")
+		return f
+	}
+	reject := func(f *undoFixture) {
+		f.git("commit", "-q", "-am", "x")
+		f.git("push", "-q", "origin", "HEAD:feature")
+		_, err := gitTry(f.r.home, f.top, "push", "-q", "origin", "HEAD:main")
+		require.Error(f.t, err)
+		f.git("fetch", "-q", "origin")
+	}
+	t.Run("只推到了别的分支", func(t *testing.T) {
+		f := setup(t, "b")
+		f.turn("T2", func() { reject(f) })
+		got := f.shipped("T2")
+		assert.Equal(t, []bool{true, true, false}, []bool{got.Known, got.Pushed, got.Landed})
+		assert.Nil(t, got.Conflicts)
+		_, files := f.ship("T1")
+		assert.Equal(t, map[string]string{"a": "pushed"}, files)
+	})
+	t.Run("有冲突，后来变基推上去了", func(t *testing.T) {
+		f := setup(t, "a")
+		f.turn("T2", func() { reject(f) })
+		got := f.shipped("T2")
+		assert.False(t, got.Landed)
+		assert.Equal(t, []string{"a"}, got.Conflicts)
+
+		_, err := gitTry(f.r.home, f.top, "rebase", "origin/main")
+		require.Error(t, err)
+		f.write("a", "两边都要\n")
+		f.git("add", "a")
+		f.git("-c", "core.editor=true", "rebase", "--continue")
+		f.git("push", "-q", "origin", "HEAD:main")
+		got = f.shipped("T2")
+		assert.True(t, got.Landed)
+		assert.Nil(t, got.Conflicts)
+	})
+	t.Run("这次的提交被丢掉，不当成推上去了", func(t *testing.T) {
+		f := setup(t, "b")
+		f.turn("T2", func() { f.git("commit", "-q", "-am", "x"); f.git("fetch", "-q", "origin") })
+		f.git("reset", "-q", "--hard", "origin/main")
+		got := f.shipped("T2")
+		assert.False(t, got.Landed || got.Pushed)
+	})
+	t.Run("停在变基半路", func(t *testing.T) {
+		f := setup(t, "a")
+		f.turn("T2", func() {
+			reject(f)
+			_, err := gitTry(f.r.home, f.top, "rebase", "origin/main")
+			require.Error(t, err)
+		})
+		got := f.shipped("T2")
+		assert.False(t, got.Landed || got.Pushed)
+		assert.Equal(t, []string{"a"}, got.Conflicts)
 	})
 }

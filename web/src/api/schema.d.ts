@@ -20883,10 +20883,10 @@ export interface components {
             /** @description 仓库内相对路径；改名算一删一增两项 */
             path: string;
             /**
-             * @description `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+             * @description `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
              * @enum {string}
              */
-            state: "to_commit" | "to_push" | "landed";
+            state: "to_commit" | "to_push" | "pushed" | "landed";
             /** @description 里面还有这一轮开始之前就在、没有提交的改动 */
             earlier: boolean;
         };
@@ -20914,8 +20914,12 @@ export interface components {
             known: boolean;
             /** @description 收尾时的提交与开始时不同 */
             moved: boolean;
-            /** @description 收尾时的提交已经在 origin 的某个分支上 */
+            /** @description 收尾时的提交已经在 origin 的某个分支上，不一定是基线 */
             pushed: boolean;
+            /** @description 收尾时的提交已经进了 origin 上的基线 */
+            landed: boolean;
+            /** @description 没进基线、而且和基线合不上时，冲突的文件 */
+            conflicts?: string[];
             /** @description 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清 */
             committed?: string[];
             /** @description 收尾时还有改动没提交的路径 */
@@ -29411,6 +29415,8 @@ export interface operations {
                 turn: string;
                 /** @description 基线分支名（如 `main`） */
                 base?: components["parameters"]["GitBaseQuery"];
+                /** @description 关联仓库的基线，每项是 `挂载名:分支` */
+                bases?: string[];
             };
             header?: never;
             path: {
@@ -29443,6 +29449,10 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 本轮首条用户消息的 entryId */
                 turn: string;
+                /** @description 基线分支名（如 `main`） */
+                base?: components["parameters"]["GitBaseQuery"];
+                /** @description 关联仓库的基线，每项是 `挂载名:分支` */
+                bases?: string[];
             };
             header?: never;
             path: {

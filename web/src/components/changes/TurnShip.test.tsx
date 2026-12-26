@@ -54,6 +54,7 @@ let U = "";
 let no = 0;
 let patchShip: ((r: Schemas["GitTurnShip"]) => void) | null;
 let sent: string[];
+let client: QueryClient;
 
 beforeEach(() => {
 	resetOrbFs();
@@ -142,10 +143,12 @@ function mount({
 	after = [],
 	state = "latest",
 	hosted = false,
+	bound = true,
 	linked = false,
 	pulls = [],
 }: {
 	after?: Entry[];
+	bound?: boolean;
 	state?: "latest" | "old";
 	hosted?: boolean;
 	linked?: boolean;
@@ -179,7 +182,7 @@ function mount({
 		},
 	});
 	seedReviewSnapshot(ORB, U, 1);
-	const client = new QueryClient();
+	client = new QueryClient();
 	client.setQueryData(qk.projects, {
 		projects: [
 			{
@@ -187,7 +190,7 @@ function mount({
 				name: "app",
 				hosted,
 				baseBranch: "main",
-				github: { bound: true },
+				github: { bound },
 			},
 			{ id: "C", name: "core", hosted: true, baseBranch: "main" },
 		],
@@ -362,6 +365,49 @@ describe("交付面板", () => {
 	});
 });
 
+describe("该不该交付", () => {
+	const offered = async (
+		state: "pushed" | "to_push",
+		want: boolean,
+		o = {},
+	) => {
+		let asked = false;
+		patchShip = (r) => {
+			asked = true;
+			for (const x of r.repos) for (const f of x.files) f.state = state;
+		};
+		const { unmount } = mount(o);
+		await waitFor(() => expect(asked).toBe(true));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		// 查询结果隔一拍才通知组件
+		await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: t("turnShip.open") }) !== null,
+			).toBe(want),
+		);
+		unmount();
+	};
+
+	it("直推的推到别的分支还要交付；连了 GitHub 的推送过就不用，没连的提交过就不用", async () => {
+		await offered("pushed", true, { hosted: true });
+		await offered("pushed", false);
+		await offered("to_push", true);
+		await offered("to_push", false, { bound: false });
+	});
+
+	it("没连 GitHub：说明只能提交，消息里也不要求推送", async () => {
+		mount({ bound: false });
+		await open();
+		expect(document.querySelector("[data-ship-panel]")).toHaveTextContent(
+			t("turnShip.noRemote"),
+		);
+		fireEvent.click(submit());
+		await waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toContain("Do not push.");
+	});
+});
+
 describe("交付之后的卡片", () => {
 	const repo: ShipRepo = {
 		mode: "pr",
@@ -370,7 +416,9 @@ describe("交付之后的卡片", () => {
 		paths: ["a", "b"],
 	};
 	const done = (r: Partial<Schemas["GitTurnShippedRepo"]>) => ({
-		repos: [{ known: true, moved: true, pushed: true, left: [], ...r }],
+		repos: [
+			{ known: true, moved: true, pushed: true, landed: false, left: [], ...r },
+		],
 	});
 
 	it("按实际提交核对，说不清的不当成一致", () => {
@@ -397,6 +445,14 @@ describe("交付之后的卡片", () => {
 		// 这一轮之前就提交好了，只是推送
 		expect(check({ moved: false })[0]).toBe("ok");
 		expect(check({})[0]).toBe("unknown");
+		// 直推只认基线：推到别的分支不算
+		const both = { committed: ["a", "b"] };
+		expect(check(both, { mode: "direct" })[0]).toBe("not_pushed");
+		expect(check({ ...both, landed: true }, { mode: "direct" })[0]).toBe("ok");
+		// 只推分支、只提交的不管和基线合不合得上
+		const clash = { ...both, conflicts: ["a"] };
+		expect(check(clash, { mode: "push" })[0]).toBe("ok");
+		expect(check(clash, { mode: "commit" })[0]).toBe("ok");
 		expect(check({ known: false })[0]).toBe("unknown");
 	});
 
@@ -439,5 +495,48 @@ describe("交付之后的卡片", () => {
 		);
 		expect(uiStore.getState().runReview[T]?.ship).toBe(U);
 		expect(sent).toEqual([]);
+	});
+
+	const direct = () => [
+		user(`${U}s`, prompt([{ ...repo, mode: "direct" }])),
+		work(`${U}sa`),
+	];
+
+	it("直推有冲突：列出冲突的文件，不说推上去了；agent 解决后停下就更新", async () => {
+		seed({ committed: ["a", "b"], conflicts: ["a"] });
+		mount({ state: "old", hosted: true, after: direct() });
+		const row = await screen.findByText(
+			t("turnShip.state.conflict", { base: "main" }),
+		);
+		expect(row.closest("[data-ship-result]")).toHaveTextContent(
+			`a${t("turnShip.conflict")}`,
+		);
+		expect(
+			screen.getByRole("button", { name: t("turnShip.again") }),
+		).toBeVisible();
+		expect(
+			screen.queryByText(t("turnShip.done.direct", { base: "main" })),
+		).toBeNull();
+
+		act(() => getThreadStore(T).setState({ running: true }));
+		seed({ committed: ["a", "b"], landed: true });
+		act(() => getThreadStore(T).setState({ running: false }));
+		await screen.findByText(t("turnShip.done.direct", { base: "main" }));
+		expect(document.querySelector("[data-ship-result]")).toBeNull();
+	});
+
+	it("PR 有冲突：链接还在，只多一行冲突；合并后不再提", async () => {
+		seed({ committed: ["a", "b"], conflicts: ["a"] });
+		const { unmount } = mount({
+			state: "old",
+			after: later(),
+			pulls: [pull(8)],
+		});
+		await screen.findByText(t("turnShip.state.conflict", { base: "main" }));
+		expect(screen.getByRole("link", { name: "PR #8" })).toBeVisible();
+		unmount();
+		mount({ state: "old", after: later(), pulls: [pull(8, "merged")] });
+		await screen.findByRole("link", { name: "PR #8" });
+		expect(document.querySelector("[data-ship-result]")).toBeNull();
 	});
 });

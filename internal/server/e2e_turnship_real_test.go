@@ -90,5 +90,8 @@ func TestE2ETurnShipRealOmp(t *testing.T) {
 	assert.True(t, res.Moved && res.Pushed)
 	assert.Equal(t, []string{"a.txt", "n.txt"}, res.Committed)
 	assert.Equal(t, []string{"b.txt"}, res.Left)
+	assert.False(t, res.Landed, "只推到了别的分支")
+	assert.Equal(t, map[string]string{"a.txt": "pushed", "b.txt": "to_commit earlier", "n.txt": "pushed"}, states(one))
+	git("push -q origin fix:main")
 	assert.Equal(t, map[string]string{"a.txt": "landed", "b.txt": "to_commit earlier", "n.txt": "landed"}, states(one))
 }

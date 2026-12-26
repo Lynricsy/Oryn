@@ -12963,6 +12963,7 @@
 		"state": {
 			"ok": "和选的一致",
 			"diff": "带的文件和选的不一样",
+			"conflict": "和 {{base}} 有冲突",
 			"not_pushed": "提交了，没推上去",
 			"not_committed": "没有提交",
 			"unknown": "查不出带了哪些文件"
@@ -12975,7 +12976,12 @@
 		"fixMissing": "这次交付漏了 {{files}}，请补上",
 		"askFilesText": "刚才的交付实际提交了哪些文件？",
 		"sent_one": "交付 {{count}} 个文件",
-		"sent_other": "交付 {{count}} 个文件"
+		"sent_other": "交付 {{count}} 个文件",
+		"noRemote": "没连 GitHub，只能提交",
+		"noRemoteRepo": "{{repo}} 没连 GitHub，只能提交",
+		"conflict": "冲突",
+		"resolve": "让 agent 解决",
+		"resolveText": "这次交付和 {{base}} 有冲突：{{files}}。请解决后再推送"
 	},
 	"turnUndo": {
 		"open": "撤回…",

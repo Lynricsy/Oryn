@@ -2746,19 +2746,22 @@ func (e GitSnapshotReason) Valid() bool {
 
 // Defines values for GitTurnShipFileState.
 const (
-	Landed   GitTurnShipFileState = "landed"
-	ToCommit GitTurnShipFileState = "to_commit"
-	ToPush   GitTurnShipFileState = "to_push"
+	GitTurnShipFileStateLanded   GitTurnShipFileState = "landed"
+	GitTurnShipFileStatePushed   GitTurnShipFileState = "pushed"
+	GitTurnShipFileStateToCommit GitTurnShipFileState = "to_commit"
+	GitTurnShipFileStateToPush   GitTurnShipFileState = "to_push"
 )
 
 // Valid indicates whether the value is a known member of the GitTurnShipFileState enum.
 func (e GitTurnShipFileState) Valid() bool {
 	switch e {
-	case Landed:
+	case GitTurnShipFileStateLanded:
 		return true
-	case ToCommit:
+	case GitTurnShipFileStatePushed:
 		return true
-	case ToPush:
+	case GitTurnShipFileStateToCommit:
+		return true
+	case GitTurnShipFileStateToPush:
 		return true
 	default:
 		return false
@@ -14660,11 +14663,11 @@ type GitTurnShipFile struct {
 	// Path 仓库内相对路径；改名算一删一增两项
 	Path string `json:"path"`
 
-	// State `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+	// State `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
 	State GitTurnShipFileState `json:"state"`
 }
 
-// GitTurnShipFileState `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+// GitTurnShipFileState `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
 type GitTurnShipFileState string
 
 // GitTurnShipRepo defines model for GitTurnShipRepo.
@@ -14698,8 +14701,14 @@ type GitTurnShippedRepo struct {
 	// Committed 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清
 	Committed []string `json:"committed,omitempty"`
 
+	// Conflicts 没进基线、而且和基线合不上时，冲突的文件
+	Conflicts []string `json:"conflicts,omitempty"`
+
 	// Known 快照完整；为假时其余各项没有意义
 	Known bool `json:"known"`
+
+	// Landed 收尾时的提交已经进了 origin 上的基线
+	Landed bool `json:"landed"`
 
 	// Left 收尾时还有改动没提交的路径
 	Left  []string `json:"left"`
@@ -14708,7 +14717,7 @@ type GitTurnShippedRepo struct {
 	// Moved 收尾时的提交与开始时不同
 	Moved bool `json:"moved"`
 
-	// Pushed 收尾时的提交已经在 origin 的某个分支上
+	// Pushed 收尾时的提交已经在 origin 的某个分支上，不一定是基线
 	Pushed bool `json:"pushed"`
 }
 
@@ -27665,6 +27674,9 @@ type GetOrbTurnShipParams struct {
 	// Base 基线分支名（如 `main`）
 	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
 
+	// Bases 关联仓库的基线，每项是 `挂载名:分支`
+	Bases []string `form:"bases,omitempty" json:"bases,omitempty"`
+
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
 	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
@@ -27675,6 +27687,12 @@ type GetOrbTurnShipParams struct {
 type GetOrbTurnShippedParams struct {
 	// Turn 本轮首条用户消息的 entryId
 	Turn string `form:"turn" json:"turn"`
+
+	// Base 基线分支名（如 `main`）
+	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
+
+	// Bases 关联仓库的基线，每项是 `挂载名:分支`
+	Bases []string `form:"bases,omitempty" json:"bases,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -48501,6 +48519,19 @@ func (siw *ServerInterfaceWrapper) GetOrbTurnShip(w http.ResponseWriter, r *http
 		return
 	}
 
+	// ------------- Optional query parameter "bases" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bases", r.URL.Query(), &params.Bases, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bases"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bases", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "thread" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -48552,6 +48583,32 @@ func (siw *ServerInterfaceWrapper) GetOrbTurnShipped(w http.ResponseWriter, r *h
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "base" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "base", r.URL.Query(), &params.Base, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "base"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "base", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bases" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bases", r.URL.Query(), &params.Bases, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bases"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bases", Err: err})
 		}
 		return
 	}

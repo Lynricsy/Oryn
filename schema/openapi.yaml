@@ -3600,6 +3600,10 @@ paths:
           description: 本轮首条用户消息的 entryId
           schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
         - { $ref: '#/components/parameters/GitBaseQuery' }
+        - name: bases
+          in: query
+          description: 关联仓库的基线，每项是 `挂载名:分支`
+          schema: { type: array, items: { type: string } }
       responses:
         '200':
           description: 成功
@@ -3622,6 +3626,11 @@ paths:
           required: true
           description: 本轮首条用户消息的 entryId
           schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - { $ref: '#/components/parameters/GitBaseQuery' }
+        - name: bases
+          in: query
+          description: 关联仓库的基线，每项是 `挂载名:分支`
+          schema: { type: array, items: { type: string } }
       responses:
         '200':
           description: 成功
@@ -26497,8 +26506,8 @@ components:
         path: { type: string, description: 仓库内相对路径；改名算一删一增两项 }
         state:
           type: string
-          enum: [to_commit, to_push, landed]
-          description: '`to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送'
+          enum: [to_commit, to_push, pushed, landed]
+          description: '`to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线'
         earlier: { type: boolean, description: 里面还有这一轮开始之前就在、没有提交的改动 }
     GitTurnShipRepo:
       type: object
@@ -26519,12 +26528,14 @@ components:
         repos: { type: array, items: { $ref: '#/components/schemas/GitTurnShipRepo' } }
     GitTurnShippedRepo:
       type: object
-      required: [known, moved, pushed, left]
+      required: [known, moved, pushed, landed, left]
       properties:
         mount: { type: string }
         known: { type: boolean, description: 快照完整；为假时其余各项没有意义 }
         moved: { type: boolean, description: 收尾时的提交与开始时不同 }
-        pushed: { type: boolean, description: 收尾时的提交已经在 origin 的某个分支上 }
+        pushed: { type: boolean, description: 收尾时的提交已经在 origin 的某个分支上，不一定是基线 }
+        landed: { type: boolean, description: 收尾时的提交已经进了 origin 上的基线 }
+        conflicts: { type: array, items: { type: string }, description: 没进基线、而且和基线合不上时，冲突的文件 }
         committed:
           type: array
           items: { type: string }

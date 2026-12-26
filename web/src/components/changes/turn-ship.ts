@@ -9,6 +9,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { Entry, Orb, Schemas } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { parseAttachmentBlock } from "../../lib/attachments";
@@ -42,8 +43,9 @@ export function canShip(orb: Orb | undefined): boolean {
 
 export interface ShipTarget {
 	mount?: string;
+	/** 没有所属项目时为空 */
 	name: string;
-	/** `none`：没有绑远端，只能提交 */
+	/** `none`：没连 GitHub，只能提交 */
 	kind: "hosted" | "github" | "none";
 	base: string;
 	/** 这个仓库的 PR，新到旧 */
@@ -98,13 +100,6 @@ export function shipModes(target: ShipTarget): ShipMode[] {
 	return [target.open ? "update" : "pr", "push", "commit"];
 }
 
-const shipKey = (orbId: string | undefined, threadId: string, turn: string) => [
-	"turn-ship",
-	orbId,
-	threadId,
-	turn,
-];
-
 /** `wake`：打开面板时允许叫醒环境；卡片上只在环境醒着时问。 */
 export function useTurnShip(
 	threadId: string,
@@ -113,10 +108,19 @@ export function useTurnShip(
 ): UseQueryResult<GitTurnShip> {
 	const orb = useOrbOf(threadId);
 	const orbId = orb?.id;
+	const bases = useShipTargets(threadId).map(({ mount, base }) => ({
+		mount,
+		base,
+	}));
 	return useQuery({
-		queryKey: shipKey(orbId, threadId, turn ?? ""),
+		queryKey: ["turn-ship", orbId, threadId, turn, bases],
 		queryFn: ({ signal }) =>
-			getTurnShip({ orbId: orbId as string, threadId }, turn as string, signal),
+			getTurnShip(
+				{ orbId: orbId as string, threadId },
+				turn as string,
+				bases,
+				signal,
+			),
 		enabled:
 			enabled &&
 			turn !== undefined &&
@@ -169,20 +173,44 @@ function messageText(content: unknown): string {
 }
 
 export interface ShipRepoResult extends ShipRepo {
-	state: "ok" | "diff" | "not_pushed" | "not_committed" | "unknown";
+	state:
+		| "ok"
+		| "diff"
+		| "conflict"
+		| "not_pushed"
+		| "not_committed"
+		| "unknown";
 	/** 没选却提交了的 */
 	extra: string[];
 	/** 选了却没提交完的 */
 	missing: string[];
+	/** 和基线冲突的 */
+	conflicts: string[];
 }
 
-/** 对一个仓库的核对。环境说不清时宁可写「查不出」。 */
+/** 交付对应的 PR。开 PR 的只认发出之后才有的，还没登记到时不拿旧的充数。 */
+export function shipPull(
+	{ mode, pull }: Pick<ShipRepo, "mode" | "pull">,
+	target: ShipTarget | undefined,
+): ThreadPull | undefined {
+	return target?.pulls.find((p) =>
+		mode === "update"
+			? p.number === pull
+			: mode === "pr" && p.number > (pull ?? 0),
+	);
+}
+
+/**
+ * 对一个仓库的核对。环境说不清时宁可写「查不出」。
+ * 直推要看提交进没进基线：推到别的分支不算。PR 已经合并或关闭的不再提冲突。
+ */
 export function checkShipped(
 	repo: ShipRepo,
 	shipped: GitTurnShipped,
+	target?: ShipTarget,
 ): ShipRepoResult {
 	const r = shipped.repos.find((x) => x.mount === repo.mount);
-	const none = { ...repo, extra: [], missing: [] };
+	const none = { ...repo, extra: [], missing: [], conflicts: [] };
 	if (!r?.known) return { ...none, state: "unknown" };
 	const left = new Set(r.left);
 	const missing = repo.paths.filter((p) => left.has(p));
@@ -190,10 +218,17 @@ export function checkShipped(
 		return { ...none, state: "not_committed" };
 	const chosen = new Set(repo.paths);
 	const extra = (r.committed ?? []).filter((p) => !chosen.has(p));
-	if (repo.mode !== "commit" && !r.pushed)
-		return { ...repo, extra, missing, state: "not_pushed" };
+	const arrived =
+		repo.mode === "commit" || (repo.mode === "direct" ? r.landed : r.pushed);
+	const pr = repo.mode === "pr" || repo.mode === "update";
+	if (
+		r.conflicts &&
+		(!arrived || (pr && (shipPull(repo, target)?.state ?? "open") === "open"))
+	)
+		return { ...none, conflicts: r.conflicts, state: "conflict" };
+	if (!arrived) return { ...none, extra, missing, state: "not_pushed" };
 	return {
-		...repo,
+		...none,
 		extra,
 		missing,
 		state:
@@ -226,6 +261,7 @@ export function useShipState(
 		turn ? sentShips(s.entries, s.leafEntryId).get(turn) : undefined,
 	);
 	const busy = sent?.last === true && running;
+	const targets = useShipTargets(threadId);
 	const client = useQueryClient();
 	const queryKey = ["turn-shipped", orbId, threadId, sent?.entryId];
 	const q = useQuery({
@@ -234,6 +270,7 @@ export function useShipState(
 			getTurnShipped(
 				{ orbId: orbId as string, threadId },
 				sent?.entryId as string,
+				sent?.ship.repos ?? [],
 				signal,
 			),
 		enabled:
@@ -247,42 +284,71 @@ export function useShipState(
 				: false,
 		retry: false,
 	});
+	const repos =
+		sent && q.data
+			? sent.ship.repos.map((r) =>
+					checkShipped(
+						r,
+						q.data,
+						targets.find((x) => x.mount === r.mount),
+					),
+				)
+			: [];
+	// 没交付成的，agent 之后可能又推上去了：每次停下重新核对
+	const open = repos.some((r) => FAILED.has(r.state));
+	const { refetch } = q;
+	useEffect(() => {
+		if (open && !running && orb?.state === "ready") void refetch();
+	}, [open, running, orb?.state, refetch]);
 	if (!sent) return null;
 	if (busy) return { state: "running", sent };
 	const polls = client.getQueryState(queryKey)?.dataUpdateCount ?? 0;
 	if (!q.data || (!settled(q.data) && polls < MAX_POLLS))
 		return { state: "checking", sent };
-	return {
-		state: "done",
-		sent,
-		repos: sent.ship.repos.map((r) => checkShipped(r, q.data)),
-	};
+	return { state: "done", sent, repos };
 }
 
 function settled(d: GitTurnShipped): boolean {
 	return d.repos.length > 0 && d.repos.every((r) => r.known);
 }
 
+const FAILED = new Set<ShipRepoResult["state"]>([
+	"conflict",
+	"not_pushed",
+	"not_committed",
+]);
+
 /** 交付过、而且带的和选的一致（或只差说不清）的不用再交付；失败、没提交的可以再来一次。 */
 export function shipFailed(state: ShipState | null): boolean {
 	return (
 		state?.state === "done" &&
 		state.repos.some(
-			(r) => r.state === "not_pushed" || r.state === "not_committed",
+			(r) =>
+				FAILED.has(r.state) && (r.state !== "conflict" || r.mode === "direct"),
 		)
 	);
 }
 
-/** 已经推送的路径，键见 `fileKey`：不用再交付。 */
-export function landedPaths(ship: GitTurnShip | undefined): Set<string> {
+/** 不用再交付的路径，键见 `fileKey`：直推的要进基线，连了 GitHub 的推送过就算，没连的提交过就算。 */
+export function shippedPaths(
+	ship: GitTurnShip | undefined,
+	targets: readonly ShipTarget[],
+): Set<string> {
 	const out = new Set<string>();
-	for (const r of ship?.repos ?? [])
-		for (const f of r.files)
-			if (f.state === "landed") out.add(fileKey(r.mount, f.path));
+	for (const r of ship?.repos ?? []) {
+		const kind = targets.find((x) => x.mount === r.mount)?.kind;
+		for (const { path, state } of r.files)
+			if (
+				state === "landed" ||
+				(kind === "github" && state === "pushed") ||
+				(kind === "none" && state !== "to_commit")
+			)
+				out.add(fileKey(r.mount, path));
+	}
 	return out;
 }
 
-/** 卡片上放不放「交付…」：有能推的仓库，而且还有没推送的文件。环境没醒着时按有算，点开再看。 */
+/** 卡片上放不放「交付…」：线程属于某个项目，而且还有没交付的文件。环境没醒着时按有算，点开再看。 */
 export function useShipOffer(
 	threadId: string,
 	turn: string | undefined,
@@ -297,12 +363,15 @@ export function useShipOffer(
 		turn !== undefined &&
 		canShip(orb) &&
 		mounts.some((r) =>
-			targets.some((x) => x.mount === r.mount && x.kind !== "none"),
+			targets.some((x) => x.mount === r.mount && x.name !== ""),
 		);
 	const ship = useTurnShip(threadId, turn, { enabled: can }).data;
+	const shipped = shippedPaths(ship, targets);
 	return (
 		can &&
 		(ship === undefined ||
-			ship.repos.some((r) => r.files.some((f) => f.state !== "landed")))
+			ship.repos.some((r) =>
+				r.files.some((f) => !shipped.has(fileKey(r.mount, f.path))),
+			))
 	);
 }

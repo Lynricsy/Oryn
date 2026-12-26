@@ -365,7 +365,7 @@ export function seedShipped(
 	const fs = orbFs(orbId);
 	fs.shipped.set(turn, { repos });
 	for (const r of repos)
-		if (r.pushed)
+		if (r.landed || r.pushed)
 			for (const p of r.committed ?? [])
 				fs.landed.add(`${r.mount ?? ""}\0${p}`);
 }

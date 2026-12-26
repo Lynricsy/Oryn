@@ -35,9 +35,9 @@ import { FileCells, Preview } from "./TurnChangesCard";
 import { useTurns } from "./TurnUndo";
 import { type CardFile, snapshotFiles } from "./turn-card";
 import {
-	landedPaths,
 	type ShipTarget,
 	shipModes,
+	shippedPaths,
 	useShipTargets,
 	useTurnShip,
 } from "./turn-ship";
@@ -99,7 +99,7 @@ export function ShipPanel({
 
 	const turnFiles = useTurnFiles(threadId, turnId, snapshot.repos);
 	const gone = undonePaths(undosOf(list?.undos ?? [], turnId), turnId);
-	const landed = landedPaths(ship.data);
+	const landed = shippedPaths(ship.data, targets);
 	const mine = turnFiles.filter(
 		(f) =>
 			!gone.has(f.key) &&
@@ -400,6 +400,15 @@ export function ShipPanel({
 						</Line>
 					) : null;
 				})}
+				{going
+					.filter((g) => g.target.kind === "none")
+					.map((g) => (
+						<Line key={g.key} icon="info">
+							{t(many ? "turnShip.noRemoteRepo" : "turnShip.noRemote", {
+								repo: g.target.name,
+							})}
+						</Line>
+					))}
 				{going
 					.filter((g) => g.mode !== "direct")
 					.map((g) => (

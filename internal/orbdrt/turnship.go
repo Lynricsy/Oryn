@@ -17,24 +17,21 @@ import (
 // featureTurnShip 是上面两件事的 hello 特性（/git/turn-ship、/git/turn-shipped）；有 turn-undo 的才有。
 const featureTurnShip = "turn-ship"
 
+const remoteRefs = "refs/remotes/origin/"
+
 // handleGitTurnShip 实现 GET /git/turn-ship。
 func (r *Runtime) handleGitTurnShip(w http.ResponseWriter, req *http.Request) {
-	q := req.URL.Query()
-	base := q.Get("base")
-	if base != "" && !validBase(base) {
-		writeErr(w, badRequest("invalid base %q", base))
+	bases, err := shipBases(req)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 	res := apigen.GitTurnShip{Repos: []apigen.GitTurnShipRepo{}}
-	err := r.eachTurnRepo(req, func(ctx context.Context, repo turnRepo, s *snapshotTurn) error {
+	err = r.eachTurnRepo(req, func(ctx context.Context, repo turnRepo, s *snapshotTurn) error {
 		if s.Reason != "" || s.End == "" || s.Start == s.End {
 			return nil
 		}
-		name := base
-		if repo.mount != "" {
-			name = "" // base 是主仓库的
-		}
-		out, err := r.turnShipRepo(ctx, repo, s, name)
+		out, err := r.turnShipRepo(ctx, repo, s, bases[repo.mount])
 		if err != nil {
 			return err
 		}
@@ -52,9 +49,14 @@ func (r *Runtime) handleGitTurnShip(w http.ResponseWriter, req *http.Request) {
 
 // handleGitTurnShipped 实现 GET /git/turn-shipped。
 func (r *Runtime) handleGitTurnShipped(w http.ResponseWriter, req *http.Request) {
+	bases, err := shipBases(req)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	res := apigen.GitTurnShipped{Repos: []apigen.GitTurnShippedRepo{}}
-	err := r.eachTurnRepo(req, func(ctx context.Context, repo turnRepo, s *snapshotTurn) error {
-		out, err := r.turnShippedRepo(ctx, repo, s)
+	err = r.eachTurnRepo(req, func(ctx context.Context, repo turnRepo, s *snapshotTurn) error {
+		out, err := r.turnShippedRepo(ctx, repo, s, bases[repo.mount])
 		if err != nil {
 			return err
 		}
@@ -66,6 +68,25 @@ func (r *Runtime) handleGitTurnShipped(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// shipBases 是各仓库的基线：base 是主仓库的，bases 每项是「挂载名:分支」。
+func shipBases(req *http.Request) (map[string]string, error) {
+	q := req.URL.Query()
+	m := map[string]string{"": q.Get("base")}
+	for _, v := range q["bases"] {
+		mount, base, ok := strings.Cut(v, ":")
+		if !ok || mount == "" {
+			return nil, badRequest("invalid bases %q", v)
+		}
+		m[mount] = base
+	}
+	for _, base := range m {
+		if base != "" && !validBase(base) {
+			return nil, badRequest("invalid base %q", base)
+		}
+	}
+	return m, nil
 }
 
 // eachTurnRepo 对记着这一轮的每个仓库各调用一次 fn。
@@ -116,15 +137,15 @@ func (r *Runtime) turnShipRepo(ctx context.Context, repo turnRepo, s *snapshotTu
 	if err != nil {
 		return res, err
 	}
-	ahead := map[string]bool{}
+	var ahead, beyond map[string]bool
 	var early map[string]bool
 	if head != "" {
-		if res.Ahead, ahead, err = r.unpushed(ctx, repo.top, head); err != nil {
+		if res.Ahead, ahead, err = r.commitsBeyond(ctx, repo.top, head, "--remotes=origin"); err != nil {
 			return res, err
 		}
-		res.Beyond = res.Ahead
+		res.Beyond, beyond = res.Ahead, ahead
 		if res.Base != nil {
-			if res.Beyond, err = r.countCommits(ctx, repo.top, head, "--not", res.Base.Ref); err != nil {
+			if res.Beyond, beyond, err = r.commitsBeyond(ctx, repo.top, head, res.Base.Ref); err != nil {
 				return res, err
 			}
 		}
@@ -146,12 +167,14 @@ func (r *Runtime) turnShipRepo(ctx context.Context, repo turnRepo, s *snapshotTu
 	}
 	res.Unsure = early == nil
 	for p := range turn {
-		f := apigen.GitTurnShipFile{Path: p, Earlier: early[p], State: apigen.Landed}
+		f := apigen.GitTurnShipFile{Path: p, Earlier: early[p], State: apigen.GitTurnShipFileStateLanded}
 		switch {
 		case dirty[p]:
-			f.State = apigen.ToCommit
+			f.State = apigen.GitTurnShipFileStateToCommit
 		case ahead[p]:
-			f.State = apigen.ToPush
+			f.State = apigen.GitTurnShipFileStateToPush
+		case beyond[p] || res.Base == nil || !strings.HasPrefix(res.Base.Ref, remoteRefs):
+			f.State = apigen.GitTurnShipFileStatePushed
 		}
 		res.Files = append(res.Files, f)
 	}
@@ -159,7 +182,7 @@ func (r *Runtime) turnShipRepo(ctx context.Context, repo turnRepo, s *snapshotTu
 	return res, nil
 }
 
-func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapshotTurn) (apigen.GitTurnShippedRepo, error) {
+func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapshotTurn, base string) (apigen.GitTurnShippedRepo, error) {
 	res := apigen.GitTurnShippedRepo{Mount: mountPtr(repo.mount), Left: []string{}}
 	if s.Reason != "" || s.End == "" || s.Tip == "" {
 		return res, nil
@@ -170,11 +193,9 @@ func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapsho
 	}
 	res.Known, res.Left = true, sortedNames(left)
 	res.Moved = s.Tip != s.Base
-	out, _, err := r.gitOK(ctx, repo.top, nil, 64<<10, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", s.Tip, "refs/remotes/origin/")
-	if err != nil {
+	if err := r.shipLanding(ctx, repo.top, s, base, &res); err != nil {
 		return res, err
 	}
-	res.Pushed = len(out) > 0
 	// 切换、合并、变基过就分不清哪些是这次提交的
 	if s.Base == "" || s.Moved || !s.Noted {
 		return res, nil
@@ -186,6 +207,70 @@ func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapsho
 	names := sortedNames(committed)
 	res.Committed = names
 	return res, nil
+}
+
+// shipLanding 看这次的提交到了哪里：origin 的某个分支、基线，还是和基线冲突。
+// 之后又变基过的，收尾时的提交不在当前分支上了：现在的 HEAD 动过同样的文件就按 HEAD 认，否则按原来的提交认。
+func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, base string, res *apigen.GitTurnShippedRepo) error {
+	at := s.Tip
+	head, err := r.revParse(ctx, top, "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	env := envList(r.baseEnv())
+	current := false // 当前分支上还有这次的提交
+	if head != "" {
+		current = r.isAncestor(ctx, top, env, s.Tip, head)
+		if !current && s.Base != "" {
+			was, err := r.treeNames(ctx, top, s.Base+"^{tree}", s.Tip+"^{tree}")
+			if err != nil {
+				return err
+			}
+			now, err := r.treeNames(ctx, top, s.Base+"^{tree}", head+"^{tree}")
+			if err != nil {
+				return err
+			}
+			current = len(was) > 0
+			for p := range was {
+				current = current && now[p]
+			}
+			if current {
+				at = head
+			}
+		}
+	}
+	if head == s.Tip {
+		// 停在合并、变基的半路：HEAD 可能正好是基线，不能当成推上去了
+		stuck, err := r.nameSet(ctx, top, "diff", "--name-only", "-z", "--diff-filter=U")
+		if err != nil {
+			return err
+		}
+		if len(stuck) > 0 {
+			res.Conflicts = sortedNames(stuck)
+			return nil
+		}
+	}
+	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", at, "refs/remotes/origin/")
+	if err != nil {
+		return err
+	}
+	res.Pushed = len(out) > 0
+	b, err := r.resolveBase(ctx, top, base, at)
+	if err != nil || b == nil || !strings.HasPrefix(b.Ref, remoteRefs) {
+		return err
+	}
+	if res.Landed = r.isAncestor(ctx, top, env, at, b.Ref); res.Landed || !current {
+		return nil
+	}
+	// 只在对象库里试合，不碰工作区；退出码 1 是有冲突，其余（没有共同祖先等）说不清，不报
+	try, err := r.git(ctx, top, nil, maxGitOutput, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", head, b.Ref)
+	if err != nil {
+		return err
+	}
+	if fields := gitdiff.NULFields(try.out); try.code == 1 && !try.truncated && len(fields) > 1 {
+		res.Conflicts = fields[1:]
+	}
+	return nil
 }
 
 // treeNames 是两棵树之间不一样的路径；改名算一删一增。
@@ -211,22 +296,18 @@ func (r *Runtime) dirtyNames(ctx context.Context, top string) (map[string]bool, 
 	return names, nil
 }
 
-// unpushed 是 head 上还没推到 origin 的提交数，以及它们动过的路径。
-func (r *Runtime) unpushed(ctx context.Context, top, head string) (int, map[string]bool, error) {
-	n, err := r.countCommits(ctx, top, head, "--not", "--remotes=origin")
-	if err != nil || n == 0 {
-		return 0, map[string]bool{}, err
-	}
-	names, err := r.nameSet(ctx, top, "log", "--format=", "--no-ext-diff", "--no-renames", "-m", "--name-only", "-z", "--ignore-submodules=none", head, "--not", "--remotes=origin", "--")
-	return n, names, err
-}
-
-func (r *Runtime) countCommits(ctx context.Context, top string, revs ...string) (int, error) {
-	out, _, err := r.gitOK(ctx, top, nil, 64, append(append([]string{"rev-list", "--count"}, revs...), "--")...)
+// commitsBeyond 是 head 上不在 not（一个引用，或 --remotes=origin）里的提交数，以及它们动过的路径。
+func (r *Runtime) commitsBeyond(ctx context.Context, top, head, not string) (int, map[string]bool, error) {
+	out, _, err := r.gitOK(ctx, top, nil, 64, "rev-list", "--count", head, "--not", not, "--")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return strconv.Atoi(strings.TrimSpace(string(out)))
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || n == 0 {
+		return 0, nil, err
+	}
+	names, err := r.nameSet(ctx, top, "log", "--format=", "--no-ext-diff", "--no-renames", "-m", "--name-only", "-z", "--ignore-submodules=none", head, "--not", not, "--")
+	return n, names, err
 }
 
 var errTooManyNames = errf(http.StatusInternalServerError, "git_failed", "too many changed files")

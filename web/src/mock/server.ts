@@ -7816,13 +7816,14 @@ export class MockServer {
 	}
 
 	/**
-	 * 交付一轮的改动。补充说明里带「多带」时带的文件和选的不一样，「推不上」时推送失败，「合并过」时查不出带了哪些。
+	 * 交付一轮的改动。补充说明里带「多带」时带的文件和选的不一样，「推不上」时推送失败，「有冲突」时和基线冲突，「合并过」时查不出带了哪些。
 	 */
 	private async runShipTurn(threadId: string, ship: TurnShip) {
 		const thread = this.threads.get(threadId);
 		const orbId = thread?.orbId;
 		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
 		const note = ship.note ?? "";
+		const conflict = note.includes("有冲突");
 		const fails = note.includes("推不上");
 		const run = (command: string, i: string): MockToolStep => ({
 			thinking: i,
@@ -7851,7 +7852,12 @@ export class MockServer {
 						mount: r.mount,
 						known: true,
 						moved: true,
-						pushed: r.mode !== "commit" && !fails,
+						pushed:
+							r.mode !== "commit" &&
+							!fails &&
+							!(conflict && r.mode === "direct"),
+						landed: r.mode === "direct" && !fails && !conflict,
+						...(conflict && i === 0 ? { conflicts: r.paths.slice(0, 1) } : {}),
 						left: odd ? r.paths.slice(-1) : [],
 						...(note.includes("合并过")
 							? {}
@@ -7884,9 +7890,11 @@ export class MockServer {
 			threadId,
 			fails
 				? "已经提交，推送被拒绝了。"
-				: opens
-					? "PR #585 开好了。"
-					: "推上去了。",
+				: conflict
+					? "和基线有冲突，要怎么合请你定。"
+					: opens
+						? "PR #585 开好了。"
+						: "推上去了。",
 		);
 	}
 

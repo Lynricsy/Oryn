@@ -22,6 +22,12 @@ import (
 // gitIn 在 dir 里执行真实 git（HOME 指向测试 $HOME，不读用户自己的全局配置）。
 func gitIn(t *testing.T, home, dir string, args ...string) string {
 	t.Helper()
+	out, err := gitTry(home, dir, args...)
+	require.NoError(t, err, "git %v: %s", args, out)
+	return strings.TrimSpace(out)
+}
+
+func gitTry(home, dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
@@ -31,8 +37,7 @@ func gitIn(t *testing.T, home, dir string, args ...string) string {
 		"GIT_AUTHOR_DATE=2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",
 	)
 	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %v: %s", args, out)
-	return strings.TrimSpace(string(out))
+	return string(out), err
 }
 
 func writeFile(t *testing.T, path string, data string) {

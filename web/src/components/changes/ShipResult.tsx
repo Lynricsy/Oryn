@@ -14,8 +14,19 @@ import {
 	type ShipState,
 	type ShipTarget,
 	shipFailed,
+	shipPull,
 	useShipTargets,
 } from "./turn-ship";
+
+const ASK = {
+	diff: "turnShip.fix",
+	conflict: "turnShip.resolve",
+} as { [K in ShipRepoResult["state"]]?: "turnShip.fix" | "turnShip.resolve" };
+
+/** 到了要去的地方；直推冲突的还没有。 */
+const arrived = (r: ShipRepoResult) =>
+	!r.state.startsWith("not_") &&
+	(r.state !== "conflict" || r.mode !== "direct");
 
 /** 去向：有 PR 给链接，其余写推到了哪里。 */
 function Landing({
@@ -31,12 +42,7 @@ function Landing({
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	// 开 PR 的只认发出之后才有的，还没登记到时不拿旧的充数
-	const pull = target?.pulls.find((p) =>
-		result.mode === "update"
-			? p.number === result.pull
-			: result.mode === "pr" && p.number > (result.pull ?? 0),
-	);
+	const pull = shipPull(result, target);
 	if (pull)
 		return (
 			<a
@@ -134,7 +140,7 @@ export function ShipResult({
 						? (["check", "text-ok"] as const)
 						: r.state.startsWith("not_")
 							? (["close", "text-err"] as const)
-							: r.state === "diff"
+							: r.state === "diff" || r.state === "conflict"
 								? (["alert", "text-warn"] as const)
 								: (["info", "text-faint"] as const);
 				return (
@@ -159,30 +165,31 @@ export function ShipResult({
 							)}
 							{(r.state !== "ok" || repos.length === 1) && (
 								<span className="min-w-0">
-									{t(`turnShip.state.${r.state}`)}
+									{t(`turnShip.state.${r.state}`, { base: r.base })}
 								</span>
 							)}
-							{repos.length > 1 && !r.state.startsWith("not_") && (
+							{repos.length > 1 && arrived(r) && (
 								<Landing
 									result={r}
 									target={target}
 									className="inline-flex items-center gap-1.5 rounded-xs text-accent text-xs hover:underline"
 								/>
 							)}
-							{(r.state === "diff" || r.state === "unknown") && (
+							{r.state !== "ok" && !r.state.startsWith("not_") && (
 								<Button
 									size="sm"
 									variant="ghost"
 									className="ml-auto"
 									onClick={() => insertIntoComposer(threadId, askText(r))}
 								>
-									{t(r.state === "diff" ? "turnShip.fix" : "turnShip.askFiles")}
+									{t(ASK[r.state] ?? "turnShip.askFiles")}
 								</Button>
 							)}
 						</div>
-						{(r.state === "diff" || r.state === "not_pushed") && (
+						{r.extra.length + r.missing.length + r.conflicts.length > 0 && (
 							<ul>
 								{[
+									...r.conflicts.map((p) => [p, "conflict"] as const),
 									...r.extra.map((p) => [p, "extra"] as const),
 									...r.missing.map((p) => [p, "missing"] as const),
 								].map(([p, kind]) => (
@@ -210,6 +217,11 @@ export function ShipResult({
 
 	function askText(r: ShipRepoResult): string {
 		const list = (paths: string[]) => paths.join(t("turnCard.listSep"));
+		if (r.state === "conflict")
+			return t("turnShip.resolveText", {
+				base: r.base,
+				files: list(r.conflicts),
+			});
 		return r.state === "unknown"
 			? t("turnShip.askFilesText")
 			: [
