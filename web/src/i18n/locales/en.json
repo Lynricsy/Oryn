@@ -12604,6 +12604,8 @@
 			"tooMany": "too many files",
 			"uploadFailed": "upload failed"
 		},
+		"maybeSent": "This share may have arrived and just isn't showing yet. Check above the message box, the conversation and the results first; sending it again now could run it twice.",
+		"alreadySent": "This share already arrived, so it wasn't put in the message box again. Look in the conversation or above the message box.",
 		"lostTitle": "This share didn't arrive",
 		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
 	},

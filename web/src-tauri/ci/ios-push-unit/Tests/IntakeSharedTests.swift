@@ -152,7 +152,14 @@ final class IntakeSharedTests: XCTestCase {
     XCTAssertNil(share["text"])
     XCTAssertNil(share["note"])
     XCTAssertNil(share["target"])
+    XCTAssertNil(share["maybeSentAt"])
     XCTAssertEqual((share["files"] as? [Any])?.count, 0)
+    // 投递过、没等到结果：改写清单后随事件交给壳
+    m.maybeSentAt = 1_766_707_200_000
+    try store.update(m)
+    let posted = try XCTUnwrap(store.scan(now: Intake.nowMillis()).first)
+    XCTAssertEqual(posted.manifest, m)
+    XCTAssertEqual(posted.event().share.maybeSentAt, m.maybeSentAt)
   }
 
   func testScanDropsInvalidAndExpiredAndSortsOldestFirst() throws {
