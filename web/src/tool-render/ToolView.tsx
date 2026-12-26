@@ -5,12 +5,15 @@
 import {
 	memo,
 	type ReactNode,
+	type RefObject,
 	useCallback,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { CopyButton } from "../components/ui/CopyButton";
 import { Icon, type IconName } from "../components/ui/icons";
 import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { useExpand } from "../lib/use-expand";
@@ -379,6 +382,14 @@ function ToolCardChrome({
 		(renderProps.result ?? renderProps.partial)?.details,
 	);
 
+	const folded = renderer.foldedInput?.(renderProps) ?? null;
+	const running = props.running === true && !props.result;
+	useHoldHeight(
+		body.ref,
+		open && running && renderer.foldedInput !== undefined,
+		folded !== null,
+	);
+
 	const job = props.job;
 	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）、主人按中断停下的调用也是 isError：按「已中断」显示，不当普通失败
 	const resultDetails = props.result?.details;
@@ -561,7 +572,7 @@ function ToolCardChrome({
 			</button>
 			{body.shown && (
 				<div ref={body.ref} className="tv-body">
-					{renderer.Input && (
+					{renderer.Input && folded === null && (
 						<ToolSection kind="in" label={t("toolRender.input")}>
 							<renderer.Input {...renderProps} />
 						</ToolSection>
@@ -578,6 +589,11 @@ function ToolCardChrome({
 						<ToolSection kind="out" label={t("toolRender.output")}>
 							<renderer.Result {...renderProps} />
 						</ToolSection>
+					)}
+					{renderer.Input && folded !== null && (
+						<FoldedInput text={folded} cardRef={cardRef}>
+							<renderer.Input {...renderProps} full />
+						</FoldedInput>
 					)}
 					{job && (
 						<section
@@ -677,6 +693,77 @@ function ToolCommandsSection({
 			</div>
 		</section>
 	);
+}
+
+/** 收在卡片底部的参数原文：一行，点开看全文；复制的是原文，不是排过版的样子。 */
+function FoldedInput({
+	text,
+	cardRef,
+	children,
+}: {
+	text: string;
+	cardRef: RefObject<HTMLDivElement | null>;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const body = useExpand<HTMLDivElement>(open, cardRef);
+	return (
+		<section className="tv-sec--folded" aria-label={t("toolRender.input")}>
+			<div className="tv-folded-row">
+				<button
+					type="button"
+					className="tv-folded"
+					aria-expanded={open}
+					onClick={() => setOpen(!open)}
+				>
+					<span className="tv-folded-chev" aria-hidden="true">
+						<Icon name="chevronRight" size={11} />
+					</span>
+					{t("toolRender.edit.instructions")}
+				</button>
+				<CopyButton
+					text={text}
+					ariaLabel={t("toolRender.edit.copyInstructions")}
+				/>
+			</div>
+			{body.shown && (
+				<div ref={body.ref} className="tv-sec-body tv-folded-body">
+					{children}
+				</div>
+			)}
+		</section>
+	);
+}
+
+/**
+ * 运行中的展开体换成结果（指令换成 diff）时不变矮：贴底看着的时候，内容变矮会让上面的对话整体往下掉。
+ * 运行中记着高度，换的那一刻设成最小高度；卡片收起后展开体卸载，下次打开按实际高度。
+ */
+function useHoldHeight(
+	ref: RefObject<HTMLElement | null>,
+	watching: boolean,
+	swapped: boolean,
+): void {
+	const height = useRef(0);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (swapped && el && height.current > 0)
+			el.style.minHeight = `${height.current}px`;
+		height.current = 0;
+	}, [ref, swapped]);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!watching || !el) return;
+		const measure = () => {
+			height.current = el.offsetHeight;
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref, watching]);
 }
 
 /**
