@@ -24,6 +24,8 @@ type headMark struct {
 	Size int64  `json:"size,omitempty"`
 	// Tail 是 Size 之前最后一小段的摘要：移动记录被清理重写过时对不上，位置就不能用了
 	Tail string `json:"tail,omitempty"`
+	// Rules 是 info/exclude 的摘要：它不在树里，改了之后本来看不见的文件会像是新建的
+	Rules string `json:"rules,omitempty"`
 
 	log string
 }
@@ -40,6 +42,15 @@ func (r *Runtime) headMark(ctx context.Context, top string) (*headMark, error) {
 		return nil, err
 	}
 	m := &headMark{Head: head, log: strings.TrimSuffix(string(out), "\n")}
+	if out, _, err = r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"); err != nil {
+		return nil, err
+	}
+	rules, err := os.ReadFile(strings.TrimSuffix(string(out), "\n"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	sum := sha256.Sum256(rules)
+	m.Rules = hex.EncodeToString(sum[:8])
 	f, err := os.Open(m.log)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
@@ -116,7 +127,8 @@ type turnSpans struct {
 	spans   map[string]*turnSpan
 	seq     int
 	saves   []ownerSave
-	dropped bool // saves 满过，不再可信
+	active  map[string]int // 正在写的
+	dropped bool           // saves 满过，不再可信
 }
 
 type turnSpan struct{ from, to int } // to 为 0 表示还没结束
@@ -174,8 +186,24 @@ func (s *turnSpans) saved(paths ...string) {
 
 // saving 在写入前后各记一次：无论这一轮的首尾拍摄落在写入的哪一侧都不漏。用法 `defer s.saving(p)()`。
 func (s *turnSpans) saving(paths ...string) func() {
+	hold := func(n int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.active == nil {
+			s.active = map[string]int{}
+		}
+		for _, p := range paths {
+			if s.active[p] += n; s.active[p] == 0 {
+				delete(s.active, p)
+			}
+		}
+	}
+	hold(1)
 	s.saved(paths...)
-	return func() { s.saved(paths...) }
+	return func() {
+		s.saved(paths...)
+		hold(-1)
+	}
 }
 
 // turnOthers 是一轮期间别人写过什么：saved 是主人经 Oryn 存过的绝对路径，all 表示记不全，shared 表示有别的线程同时在跑。
@@ -203,6 +231,9 @@ func (s *turnSpans) end(thread string) turnOthers {
 		if w.seq > sp.from {
 			o.saved = append(o.saved, w.path)
 		}
+	}
+	for p := range s.active { // 上传得久的，整轮都落在它中间
+		o.saved = append(o.saved, p)
 	}
 	return o
 }

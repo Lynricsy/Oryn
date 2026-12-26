@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -677,15 +678,18 @@ func TestTurnUndoSeveralTurnsAllOrNothingPerFile(t *testing.T) {
 // 预览之后工作区有任何变化，一个文件都不写。
 func TestTurnUndoStale(t *testing.T) {
 	for name, act := range map[string]func(f *undoFixture){
-		"清单里的文件":     func(f *undoFixture) { f.write("a.txt", "3\n") },
-		"清单外的文件":     func(f *undoFixture) { f.write("other.txt", "o\n") },
-		"另一台设备先撤了":   func(f *undoFixture) { f.undo("t") },
-		"被忽略的文件挡住位置": func(f *undoFixture) { f.write("gone.log", "mine\n") },
+		"清单里的文件":   func(f *undoFixture) { f.write("a.txt", "3\n") },
+		"清单外的文件":   func(f *undoFixture) { f.write("other.txt", "o\n") },
+		"另一台设备先撤了": func(f *undoFixture) { f.undo("t") },
+		"被忽略的文件挡住位置": func(f *undoFixture) {
+			f.write(".git/info/exclude", "gone.txt\n")
+			f.write("gone.txt", "mine\n")
+		},
+		"只改了权限": func(f *undoFixture) { f.chmod("a.txt", 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "gone.log": "g\n"})
-			f.write(".gitignore", "*.log\n")
-			f.turn("t", func() { f.write("a.txt", "2\n"); f.git("rm", "-qf", "gone.log") })
+			f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "gone.txt": "g\n"})
+			f.turn("t", func() { f.write("a.txt", "2\n"); f.git("rm", "-qf", "gone.txt") })
 			req := undoAll(f.preview("t"), "t")
 			act(f)
 			before := f.disk()
@@ -759,8 +763,10 @@ func TestTurnUndoTouchedWhileWriting(t *testing.T) {
 // 在每一步被杀，下次启动都退回撤回之前；中断后被别人改过的不碰。
 func TestTurnUndoKilled(t *testing.T) {
 	setup := func(t *testing.T) (*undoFixture, map[string]string) {
-		f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "b.txt": lines(nil), "gone/g.txt": "g\n", "old.txt": lines(nil)})
+		f := newUndoFixture(t, map[string]string{"a.txt": "1\n", "b.txt": lines(nil), "gone/g.txt": "g\n", "old.txt": lines(nil), "swap/x.txt": "x\n"})
 		f.turn("t", func() {
+			f.remove("swap")
+			f.write("swap", "now a file\n")
 			f.write("a.txt", "2\n")
 			f.write("b.txt", lines(map[int]string{3: "T"}))
 			f.write("new/n.txt", "n\n")
@@ -770,6 +776,10 @@ func TestTurnUndoKilled(t *testing.T) {
 		})
 		f.write("b.txt", lines(map[int]string{3: "T", 14: "HUMAN"}))
 		return f, f.disk()
+	}
+	files := func(disk map[string]string) map[string]string { // 建了目录还没放进文件就被杀，会留下空目录，不要紧
+		maps.DeleteFunc(disk, func(p, _ string) bool { return strings.HasSuffix(p, "/") })
+		return disk
 	}
 	// 进程被杀时 defer 不会跑：在那一刻存下整个家目录，之后换回去
 	kill := func(t *testing.T, f *undoFixture, run func() error, at int) bool {
@@ -815,7 +825,7 @@ func TestTurnUndoKilled(t *testing.T) {
 				break
 			}
 			in := boot(f)
-			assert.Equal(t, before, f.disk(), "第 %d 步被杀", at)
+			assert.Equal(t, files(before), files(f.disk()), "第 %d 步被杀", at)
 			assert.False(t, in.Restore)
 			assert.Empty(t, in.Left)
 			assert.Equal(t, []string{"t"}, in.Turns)
@@ -834,8 +844,8 @@ func TestTurnUndoKilled(t *testing.T) {
 				break
 			}
 			assert.True(t, boot(f).Restore)
-			assert.Equal(t, undone, f.disk(), "第 %d 步被杀", at)
-			assert.Equal(t, 5, f.restore(rec.ID).Restored)
+			assert.Equal(t, files(undone), files(f.disk()), "第 %d 步被杀", at)
+			assert.Equal(t, len(rec.Repos[0].Files), f.restore(rec.ID).Restored)
 		}
 		assert.Greater(t, at, 10)
 	})
@@ -849,6 +859,25 @@ func TestTurnUndoKilled(t *testing.T) {
 		assert.Equal(t, "1\n", f.read("a.txt"))
 		assert.Equal(t, lines(map[int]string{14: "HUMAN"}), f.read("b.txt"))
 		f.clean()
+	})
+	t.Run("收拾到一半又被杀", func(t *testing.T) {
+		at := 1
+		for ; ; at++ {
+			f, before := setup(t)
+			req := undoAll(f.preview("t"), "t")
+			hookUndo(t, func(step string) {
+				if step == "record" {
+					panic("killed")
+				}
+			})
+			assert.Panics(t, func() { _, _ = f.r.undoTurns(t.Context(), f.repos, req) })
+			if !kill(t, f, func() error { return f.r.finishTurnUndo(t.Context()) }, at) {
+				break
+			}
+			assert.Empty(t, boot(f).Left)
+			assert.Equal(t, files(before), files(f.disk()), "收拾到第 %d 步被杀", at)
+		}
+		assert.Greater(t, at, 10)
 	})
 	t.Run("中断后有人改过", func(t *testing.T) {
 		f, before := setup(t)

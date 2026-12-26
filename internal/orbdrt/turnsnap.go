@@ -61,6 +61,9 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		// 正在撤回文件改动时等它写完：工具要等起拍回执才执行，不会和它抢同一批文件
 		r.undoMu.RLock()
 		defer r.undoMu.RUnlock()
+		if p.Phase == "start" { // 从拍摄之前算起：拍完到确认之间主人也可能存文件
+			r.turns.begin(p.ThreadID)
+		}
 		pending.request = p
 		pending.trees = r.snapshotRepos(ctx, cwd, true)
 		return struct{}{}, nil
@@ -68,7 +71,8 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	reason := p.Reason
 	p.Reason = ""
 	var trees []capturedTurnTree
-	if pending.request == p {
+	captured := pending.request == p
+	if captured {
 		trees = pending.trees
 		pending.request, pending.trees = snapshotRequest{}, nil
 	} else if reason == "" {
@@ -83,10 +87,11 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	r.snapshotSaveMu.Lock()
 	defer r.snapshotSaveMu.Unlock()
 	var others turnOthers
-	if p.Phase == "start" {
-		r.turns.begin(p.ThreadID)
-	} else {
+	switch {
+	case p.Phase == "end":
 		others = r.turns.end(p.ThreadID)
+	case !captured:
+		r.turns.begin(p.ThreadID)
 	}
 	var errs []error
 	for _, repo := range trees {

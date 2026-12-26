@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -205,10 +206,19 @@ func (r *Runtime) previewUndo(ctx context.Context, repos []turnRepo, turns []str
 		plans = append(plans, u)
 		res.Repos = append(res.Repos, u.view)
 	}
+	var modes []map[string]fs.FileMode // 只改了权限的，树里可能看不出来
+	for _, u := range plans {
+		m := map[string]fs.FileMode{}
+		for p, st := range u.plan.prints {
+			m[p] = st.Mode()
+		}
+		modes = append(modes, m)
+	}
 	b, err := json.Marshal(struct {
 		Turns []string
 		Repos []apigen.TurnUndoRepo
-	}{turns, res.Repos})
+		Modes []map[string]fs.FileMode
+	}{turns, res.Repos, modes})
 	if err != nil {
 		return res, nil, err
 	}
@@ -230,6 +240,7 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	}
 	var steps []undoStep
 	var saved []string
+	rules := map[string]bool{}
 	for _, turn := range turns {
 		if idx.find(turn) == nil {
 			without(turn, apigen.TurnUndoMissing)
@@ -249,11 +260,12 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 			without(s.Turn, apigen.TurnUndoReason(why))
 			continue
 		}
-		step, err := r.loadUndoStep(ctx, repo.top, s.Turn, rng.from, rng.to)
+		step, err := r.loadUndoStep(ctx, repo.top, s.Turn, rng.from, rng.to, maxSnapshotFiles)
 		if err != nil {
 			return u, err
 		}
 		steps = append(steps, step)
+		rules[s.Turn] = s.Rules
 		saved = append(saved, s.Saved...)
 		u.view.Mixed = u.view.Mixed || s.Mixed
 	}
@@ -270,6 +282,11 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	now, err := r.treeEntries(ctx, repo.top, tree)
 	if err != nil {
 		return u, err
+	}
+	for i := range steps {
+		if steps[i].hidden, err = r.hiddenBefore(ctx, repo.top, steps[i], rules[steps[i].turn], now, tree); err != nil {
+			return u, err
+		}
 	}
 	if u.plan, err = r.planUndo(ctx, repo.top, now, tree, steps, nil); err != nil {
 		return u, err
@@ -501,7 +518,11 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 	var after []undoRecordRepo // 这次恢复之后还留着的
 	for _, repo := range rec.Repos {
 		work, kept, n := undoWork{}, repo.Files, 0 // 仓库已经不在的整个留着
-		if slices.ContainsFunc(repos, func(t turnRepo) bool { return t.top == repo.Top }) {
+		here, err := r.pinned(ctx, rec.ID, repo)   // 原来的位置换成了别的仓库时不照着旧记录写
+		if err != nil {
+			return res, err
+		}
+		if here && slices.ContainsFunc(repos, func(t turnRepo) bool { return t.top == repo.Top }) {
 			if work, kept, n, err = r.planRestore(ctx, repo); err != nil {
 				return res, err
 			}
@@ -540,7 +561,10 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 			return apigen.TurnUndoRestoreResult{}, fsError(err)
 		}
 	}
-	if len(after) == 0 {
+	if res.Restored > 0 { // 全部恢复了的仓库不再留着那两棵树
+		rec.Repos = slices.DeleteFunc(slices.Clone(rec.Repos), func(a undoRecordRepo) bool {
+			return slices.ContainsFunc(after, func(b undoRecordRepo) bool { return a.Top == b.Top })
+		})
 		r.unpinUndo(context.WithoutCancel(ctx), rec)
 	}
 	return res, nil
@@ -548,7 +572,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 
 // planRestore 把撤回当成一轮改动再退掉。kept 是不能恢复的，n 是恢复（或已经是恢复后样子）的项数。
 func (r *Runtime) planRestore(ctx context.Context, repo undoRecordRepo) (work undoWork, kept []undoneFile, n int, err error) {
-	step, err := r.loadUndoStep(ctx, repo.Top, "", repo.Before, repo.After)
+	step, err := r.loadUndoStep(ctx, repo.Top, "", repo.Before, repo.After, math.MaxInt)
 	if err != nil {
 		return work, nil, 0, err
 	}
@@ -563,7 +587,8 @@ func (r *Runtime) planRestore(ctx context.Context, repo undoRecordRepo) (work un
 		maps.Copy(perm, f.Perm)
 	}
 	step.units = slices.DeleteFunc(step.units, func(u undoUnit) bool { return !left[u.path] }) // 之前恢复过的不再动
-	tree, reason := r.captureTree(ctx, repo.Top)
+	// 撤回本身就可能让改动数超过平时拍摄的上限，那也得能恢复
+	tree, reason := r.captureTreeUpTo(ctx, repo.Top, maxSnapshotFiles+2*len(step.units))
 	if reason != "" {
 		return work, nil, 0, errf(http.StatusConflict, "git_failed", "could not read the working tree of %s: %s", repo.Top, reason)
 	}
@@ -585,7 +610,10 @@ func (r *Runtime) planRestore(ctx context.Context, repo undoRecordRepo) (work un
 		case i < 0:
 			n++
 		case plan.items[i].Status == apigen.TurnUndoReady:
-			files = append(files, plan.items[i].File)
+			// 分开撤的一删一增，合起来看可能成了改名：两条记录对着同一项，只做一次
+			if !slices.ContainsFunc(files, func(g apigen.TurnUndoFile) bool { return g.Path == plan.items[i].File.Path }) {
+				files = append(files, plan.items[i].File)
+			}
 			n++
 		case plan.items[i].Status == apigen.TurnUndoDone:
 			n++

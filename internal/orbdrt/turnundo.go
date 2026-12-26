@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
@@ -97,6 +98,7 @@ type undoStep struct {
 	turn     string
 	from, to string
 	units    []undoUnit
+	hidden   []string // 见 hiddenBefore
 }
 
 // undoUnit 是其中一个文件；改名时 old 是原来的名字，两个名字当成一件事。
@@ -112,7 +114,7 @@ func (u undoUnit) paths() []string {
 	return []string{u.path}
 }
 
-func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string) (undoStep, error) {
+func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string, limit int) (undoStep, error) {
 	s := undoStep{turn: turn, from: from, to: to}
 	if from == to {
 		return s, nil
@@ -122,7 +124,7 @@ func (r *Runtime) loadUndoStep(ctx context.Context, top, turn, from, to string) 
 		return s, err
 	}
 	// 改名与界面上的列表用同一次判断
-	files, truncated, err := r.changedFiles(ctx, top, gitRange{from: from, to: to}, false, maxSnapshotFiles)
+	files, truncated, err := r.changedFiles(ctx, top, gitRange{from: from, to: to}, false, limit)
 	if err != nil {
 		return s, err
 	}
@@ -289,9 +291,14 @@ func (r *Runtime) planUndo(ctx context.Context, top string, now map[string]treeE
 	}
 	m := &undoMerger{r: r, top: top, seen: map[[3]string]string{}}
 	failed := map[string]undoFailure{}
+	for _, s := range steps {
+		for _, p := range s.hidden {
+			failed[sets.find(p)] = undoFailure{status: apigen.TurnUndoBlocked, reason: apigen.TurnUndoIgnored}
+		}
+	}
 	for { // 组与组互不影响，只有磁盘核对出新的问题时才要重来：别的组原本指望它让出位置
 		over := map[string]treeEntry{}
-		like := map[string]string{}
+		src := map[string]string{} // 路径上的内容来自现在磁盘上的哪个文件；空串表示没有来处
 		merged := map[string]bool{}
 		cur := func(p string) treeEntry {
 			if e, ok := over[p]; ok {
@@ -332,8 +339,15 @@ func (r *Runtime) planUndo(ctx context.Context, top string, now map[string]treeE
 					merged[id] = true
 				}
 				if u.old != "" {
-					over[u.path], over[u.old], like[u.old] = treeEntry{}, out, u.path
+					from, moved := src[u.path]
+					if !moved {
+						from = u.path
+					}
+					over[u.path], over[u.old], src[u.path], src[u.old] = treeEntry{}, out, "", from
 				} else {
+					if c.none() || out.none() {
+						src[u.path] = ""
+					}
 					over[u.path] = out
 				}
 			}
@@ -343,14 +357,11 @@ func (r *Runtime) planUndo(ctx context.Context, top string, now map[string]treeE
 		for _, p := range order {
 			if to, ok := over[p]; ok && to != now[p] {
 				if _, bad := failed[sets.find(p)]; !bad {
-					src := like[p]
-					for range like { // 连着改过几次名：找到现在在磁盘上的那个
-						if like[src] == "" || !now[src].none() {
-							break
-						}
-						src = like[src]
+					c := undoChange{Path: p, From: now[p], To: to}
+					if from := src[p]; from != p {
+						c.Like = from
 					}
-					changes = append(changes, undoChange{Path: p, From: now[p], To: to, Like: src})
+					changes = append(changes, c)
 				}
 			}
 		}
@@ -360,6 +371,21 @@ func (r *Runtime) planUndo(ctx context.Context, top string, now map[string]treeE
 		}
 		for p, why := range blocked {
 			failed[sets.find(p)] = undoFailure{status: apigen.TurnUndoBlocked, reason: why}
+		}
+		var made []string
+		for _, c := range changes {
+			if c.From.none() && blocked[c.Path] == "" {
+				made = append(made, c.Path)
+			}
+		}
+		if len(made) > 0 { // 放回被忽略的位置，git 就看不见它，之后也恢复不了
+			hidden, err := r.ignored(ctx, top, made)
+			if err != nil {
+				return undoPlan{}, err
+			}
+			for _, p := range hidden {
+				failed[sets.find(p)] = undoFailure{status: apigen.TurnUndoBlocked, reason: apigen.TurnUndoIgnored}
+			}
 		}
 		// git 说已经没有了、磁盘上却还在的（后来才被忽略）：不动它，也不能说成已经撤掉
 		for p, to := range over {
@@ -477,21 +503,6 @@ func describeUndo(order []string, sets pathSets, turns map[string][]string, now 
 	return plan
 }
 
-// cQuote 给 --stdin-paths 用：以引号包起来的路径按 C 转义解读，任何字节都能表达。
-func cQuote(p string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for i := range len(p) {
-		if c := p[i]; c < 0x20 || c == '"' || c == '\\' || c >= 0x7f {
-			fmt.Fprintf(&b, `\%03o`, c)
-		} else {
-			b.WriteByte(c)
-		}
-	}
-	b.WriteString("\"\n")
-	return b.String()
-}
-
 // undoBlocks 逐处核对磁盘：树里的内容确实就是磁盘上的内容，写入的位置没有别的东西挡着。返回不能动的路径与原因，
 // 以及各路径在核对内容之前的样子。
 func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes []undoChange) (map[string]apigen.TurnUndoItemReason, map[string]fs.FileInfo, error) {
@@ -509,12 +520,16 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 	}
 	oryn = filepath.Join(oryn, ".oryn")
 	p := &restorer{r: r, top: top}
-	var files []undoChange
-	var stdin bytes.Buffer
+	var files []string
 	for _, c := range changes {
 		file := filepath.Join(top, filepath.FromSlash(c.Path))
-		if !validRelPath(c.Path) || within(file, oryn) {
+		// 名字不是 UTF-8 的过不了 JSON，会和别的文件混在一起
+		if !validRelPath(c.Path) || !utf8.ValidString(c.Path) || within(file, oryn) {
 			bad[c.Path] = apigen.TurnUndoPathBlocked
+			continue
+		}
+		if nested(top, c.Path) {
+			bad[c.Path] = apigen.TurnUndoSubmodule
 			continue
 		}
 		if c.From.none() {
@@ -545,8 +560,7 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 		prints[c.Path] = st
 		switch {
 		case c.From.regular() && st.Mode().IsRegular():
-			files = append(files, c)
-			stdin.WriteString(cQuote(c.Path))
+			files = append(files, c.Path)
 		case c.From.Mode == modeLink && st.Mode()&fs.ModeSymlink != 0:
 			want, _, err := r.gitOK(ctx, top, nil, 1<<20, "--no-replace-objects", "cat-file", "blob", c.From.OID)
 			if err != nil {
@@ -562,30 +576,13 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 	if len(files) == 0 {
 		return bad, prints, nil
 	}
-	res, err := r.gitLong(ctx, top, nil, stdin.Bytes(), "hash-object", "--no-filters", "--stdin-paths")
-	if err != nil {
-		return nil, nil, err
-	}
-	oids := strings.Fields(string(res.out))
-	if res.truncated || len(oids) != len(files) {
-		return nil, nil, fmt.Errorf("hash-object returned %d of %d files", len(oids), len(files))
-	}
-	var odd []string // 存进 git 时换过样子的（换行、LFS、过滤器），或带着「当作没改」标记的
-	for i, c := range files {
-		if oids[i] != c.From.OID {
-			odd = append(odd, c.Path)
-		}
-	}
-	if len(odd) == 0 {
-		return bad, prints, nil
-	}
-	// 换回来不是原样的，撤回后就再也恢复不了
-	dir, err := r.stageTree(ctx, top, nowTree, odd)
+	// 与检出来的逐字节比，不只比存进 git 的内容：换行、LFS、过滤器换过样子，或检出时会换样子的，撤回后就再也恢复不了
+	dir, err := r.stageTree(ctx, top, nowTree, files)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
-	for _, path := range odd {
+	for _, path := range files {
 		same, err := sameContent(filepath.Join(dir, stagedFiles, filepath.FromSlash(path)), filepath.Join(top, filepath.FromSlash(path)))
 		if err != nil {
 			return nil, nil, err
@@ -596,6 +593,90 @@ func (r *Runtime) undoBlocks(ctx context.Context, top, nowTree string, changes [
 	}
 	return bad, prints, nil
 }
+
+// nested 报告 path 是不是在 top 里另一个仓库的目录下：外层还跟踪着那里的文件时，也不能替它改。
+func nested(top, path string) bool {
+	for dir := pathDir(path); dir != "."; dir = pathDir(dir) {
+		if _, err := os.Lstat(filepath.Join(top, filepath.FromSlash(dir), ".git")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ignored 是 paths 里现在被忽略、git 也没有跟踪的。
+func (r *Runtime) ignored(ctx context.Context, top string, paths []string) ([]string, error) {
+	res, err := r.checkIgnore(ctx, top, nil, paths)
+	if err == nil && res.code == 128 { // 例如在没检出的子模块里
+		res, err = r.checkIgnore(ctx, top, nil, paths, "--no-index")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if res.code > 1 || res.truncated {
+		return nil, gitFailure("check-ignore", res)
+	}
+	return gitdiff.NULFields(res.out), nil
+}
+
+func (r *Runtime) checkIgnore(ctx context.Context, dir string, env map[string]string, paths []string, args ...string) (gitResult, error) {
+	args = append(append([]string{"check-ignore"}, args...), "-z", "--stdin")
+	return r.gitWithEnv(ctx, dir, env, []byte(strings.Join(paths, "\x00")+"\x00"), maxGitOutput, args...)
+}
+
+// hiddenBefore 是这一轮里才出现、但按这一轮开始时的忽略规则本来就看不见的文件：它们可能早就在磁盘上，只是快照没有记
+// （这一轮改了 .gitignore，或用 add -f 收进来的），不能当成新建的删掉。
+func (r *Runtime) hiddenBefore(ctx context.Context, top string, s undoStep, rulesChanged bool, now map[string]treeEntry, nowTree string) ([]string, error) {
+	var added []string
+	for _, u := range s.units {
+		if u.from.none() || u.old != "" {
+			added = append(added, u.path)
+		}
+	}
+	if len(added) == 0 || rulesChanged {
+		return added, nil
+	}
+	rules := map[string]bool{}
+	for p := range now {
+		if isIgnoreFile(p) {
+			rules[p] = true
+		}
+	}
+	diff, err := r.treeChanges(ctx, top, s.from, nowTree)
+	if err != nil {
+		return nil, err
+	}
+	for p, c := range diff {
+		if isIgnoreFile(p) {
+			rules[p] = !c.from.none()
+		}
+	}
+	maps.DeleteFunc(rules, func(_ string, there bool) bool { return !there })
+	dir, err := r.stageTree(ctx, top, s.from, slices.Collect(maps.Keys(rules)))
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	tree := filepath.Join(dir, stagedFiles)
+	if err := os.MkdirAll(tree, 0o700); err != nil {
+		return nil, err
+	}
+	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{"GIT_DIR": strings.TrimSuffix(string(out), "\n"), "GIT_WORK_TREE": tree}
+	res, err := r.checkIgnore(ctx, tree, env, added, "--no-index")
+	if err != nil {
+		return nil, err
+	}
+	if res.code > 1 || res.truncated {
+		return nil, gitFailure("check-ignore", res)
+	}
+	return gitdiff.NULFields(res.out), nil
+}
+
+func isIgnoreFile(p string) bool { return p == ".gitignore" || strings.HasSuffix(p, "/.gitignore") }
 
 func sameContent(a, b string) (bool, error) {
 	x, err := os.Open(a)
