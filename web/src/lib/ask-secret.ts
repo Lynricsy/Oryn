@@ -1,6 +1,9 @@
 /**
  * 提问的回答里引用对话密钥：文字里写 `@s:<id>`，与主输入框发出的消息同一写法（`composer-tokens.ts` 的展开结果）。
  * Core 只在主人的消息里把它解析成密钥，提问的作答帧不解析，所以带引用的回答整份改写成一条消息发出（`askFormMessage`）。
+ *
+ * 消息算主人说的，里面的引用等于主人授权用这把密钥。题干、选项、预填内容是 agent 写的，其中的引用一律改成普通文字（`inert`），
+ * 只有主人自己打的或用「插入密钥」放进来的才生效；协调者的提问在服务端同样处理（`internal/coord/questions.go` 的 quoteInert）。
  */
 import type { TFunction } from "i18next";
 import {
@@ -14,6 +17,9 @@ import {
 
 /** 与 Core 的引用写法一致（前面是行首、空白、引号、括号等，后面不接 id 字符）。 */
 const REF_RE = /(^|[\s"'`(<=])@s:[a-z0-9][a-z0-9._-]{0,63}(?![a-z0-9._-])/;
+
+/** 文字里的每个 `@s:<id>`，不看前后字符 */
+const ID_RE = /@s:[a-z0-9][a-z0-9._-]{0,63}/g;
 
 export function hasSecretRef(text: string): boolean {
 	return REF_RE.test(text);
@@ -50,21 +56,42 @@ export function insertSecretRef(
 	return { text: head + gap + after, caret: head.length };
 }
 
+/** 不再是引用的同一段文字：`@` 后面隔开一个空格。 */
+function inert(text: string): string {
+	return text.replaceAll("@s:", "@ s:");
+}
+
+/** 主人写的文字；预填内容里本来就有、主人没有用按钮选过的引用改成普通文字。 */
+function ownWords(
+	field: AskFormField,
+	{ text, secrets = [] }: AskFormValues[string],
+): string {
+	const prefill = field.kind === "text" ? field.value : "";
+	if (!prefill.includes("@s:")) return text.trim();
+	const given = new Set(prefill.match(ID_RE));
+	return text
+		.trim()
+		.replace(ID_RE, (ref) =>
+			given.has(ref) && !secrets.includes(ref.slice(3)) ? inert(ref) : ref,
+		);
+}
+
 /** 一题的答案：选中项的文字与自己写的，一行一个。单选只有选着「其他」时才算写的那段。 */
 function answerLines(
 	field: AskFormField,
-	{ text, selected, otherActive }: AskFormValues[string],
+	value: AskFormValues[string],
 ): string[] {
-	const written = text.trim();
+	const { selected, otherActive } = value;
+	const written = ownWords(field, value);
 	if (field.kind === "text") return written ? [written] : [];
 	if (!field.multi && otherActive && written) return [written];
 	const picked = field.options
 		.filter((o) => selected.includes(o.value))
-		.map((o) => o.plainLabel);
+		.map((o) => inert(o.plainLabel));
 	return field.multi && field.other && written ? [...picked, written] : picked;
 }
 
-/** 回答里有密钥引用时，整份回答写成的消息：题目与答案逐题对应；没有引用时为 undefined（照常走作答帧）。 */
+/** 回答里有主人放进来的密钥引用时，整份回答写成的消息：题目与答案逐题对应；没有引用时为 undefined（照常走作答帧）。 */
 export function askFormMessage(
 	doc: AskFormDoc,
 	values: AskFormValues,
@@ -73,7 +100,7 @@ export function askFormMessage(
 	const items = doc.fields.map((field) => {
 		const value = values[field.name] ?? { text: "", selected: [] };
 		return {
-			prompt: fieldPrompts(doc, field)[0] ?? field.name,
+			prompt: inert(fieldPrompts(doc, field)[0] ?? field.name),
 			lines: isFieldAnswered(field, value) ? answerLines(field, value) : [],
 		};
 	});
@@ -86,7 +113,7 @@ export function askFormMessage(
 		)
 		.join("\n\n");
 	return t("ui.lostAsMessage", {
-		title: askFormTitle(doc) || t("ui.formTitle"),
+		title: inert(askFormTitle(doc)) || t("ui.formTitle"),
 		text,
 	});
 }

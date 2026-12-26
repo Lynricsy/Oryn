@@ -105,6 +105,8 @@ export interface AskFieldValue {
 	selected: string[];
 	/** 单选组当前是否选中了「其他」项。 */
 	otherActive?: boolean;
+	/** 主人用「插入密钥」放进来的密钥 id：和预填内容里 agent 写的引用区分开 */
+	secrets?: string[];
 }
 
 export type AskFormValues = Record<string, AskFieldValue>;
