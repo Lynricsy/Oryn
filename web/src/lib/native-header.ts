@@ -700,7 +700,7 @@ export function createNativeHeader(
 	};
 	// 根滚动跟随接管 / 撤掉也会改变 available()
 	sink.subscribe(() => {
-		// 折叠屏换屏时，撤掉跟随与最后一份 spec 几乎同时到壳，那份会被拒；重新接管后再试一次
+		// 折叠屏展开时，撤掉跟随可能比最后一份 spec 先到壳，那份会被拒；重新接管后再试一次
 		if (api !== null && sink.engaged()) disabled = false;
 		schedule();
 		notify();
