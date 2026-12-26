@@ -99,6 +99,7 @@ import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
 import { BotImportPage } from "./BotImport";
 import { BotJournalCard } from "./BotJournalCard";
+import { BotModelCard } from "./BotModelCard";
 import { BotPatrolCard } from "./BotPatrolCard";
 import { BotReachCard } from "./BotReachCard";
 import { BotRecapCard } from "./BotRecapCard";
@@ -901,6 +902,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 			{!q.isLoadingError && (
 				<>
 					<BotIdentityCard key={`identity-${botId}`} botId={botId} />
+					<BotModelCard key={`model-${botId}`} botId={botId} />
 					<BotSkillsCard key={`skills-${botId}`} botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
 					{bot && (

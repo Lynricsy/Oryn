@@ -10202,6 +10202,17 @@
 		"starterTrigger": "Set up the suggested trigger “{{name}}” for me",
 		"starterReports": "First, let's agree on when and how you report to me."
 	},
+	"botModel": {
+		"title": "Model",
+		"model": "Model",
+		"following": "Same as shared settings",
+		"followingNow": "Same as shared settings ({{model}})",
+		"follow": "Use shared settings",
+		"change": "Change",
+		"unavailable": "This model is unavailable right now",
+		"unavailableHint": "The bot is using the model from the shared settings and keeps replying. It switches back when the model returns. You can also pick another model or use the shared settings.",
+		"hint": "Only affects this bot: its main conversation uses the new model from the next turn, and so do conversations started later. Other existing conversations are unchanged. Thinking effort still follows the shared settings."
+	},
 	"botAdvisor": {
 		"title": "Advisor",
 		"switch": "Let an advisor listen in",
@@ -11229,7 +11240,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "Model & thinking",
-		"modelHint": "Default model and thinking effort for every bot's new conversations and main conversation; leave empty to follow system defaults. Changes switch each bot's main conversation too; other existing conversations are unchanged.",
+		"modelHint": "Default model and thinking effort for every bot's new conversations and main conversation; leave empty to follow system defaults. Changes switch each bot's main conversation too; other existing conversations are unchanged, and bots with their own model keep it.",
 		"model": "Model",
 		"modelDefault": "Follow default",
 		"modelChange": "Change",

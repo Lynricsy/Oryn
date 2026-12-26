@@ -10202,6 +10202,17 @@
 		"starterTrigger": "帮我接上建议的触发「{{name}}」",
 		"starterReports": "先说好：你什么时候、怎么给我汇报？"
 	},
+	"botModel": {
+		"title": "模型",
+		"model": "模型",
+		"following": "跟随通用设置",
+		"followingNow": "跟随通用设置（{{model}}）",
+		"follow": "跟随通用设置",
+		"change": "更改",
+		"unavailable": "这个模型现在用不了",
+		"unavailableHint": "Bot 已改用通用设置的模型，照常回话；模型恢复后会自动换回来。也可以换一个模型，或跟随通用设置。",
+		"hint": "只影响这个 Bot：主线从下一轮起用新模型，之后新开的对话也用它，已有的其他对话不变。思考档位仍跟随通用设置。"
+	},
 	"botAdvisor": {
 		"title": "顾问",
 		"switch": "让顾问旁听",
@@ -11229,7 +11240,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "模型与思考档位",
-		"modelHint": "所有 Bot 的新对话与主线默认使用的模型和思考档位，留空跟随系统默认。修改后各 Bot 的主线会同步切换，已有的其他对话不受影响。",
+		"modelHint": "所有 Bot 的新对话与主线默认使用的模型和思考档位，留空跟随系统默认。修改后各 Bot 的主线会同步切换，已有的其他对话不受影响；单独选了模型的 Bot 不换模型。",
 		"model": "模型",
 		"modelDefault": "跟随默认",
 		"modelChange": "更改",

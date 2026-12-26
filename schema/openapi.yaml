@@ -8348,6 +8348,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BotRecap' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/model:
+    parameters:
+      - { $ref: '#/components/parameters/BotIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getBotModel
+      summary: Bot 单独选的模型（主人专用）
+      description: |
+        `model` 省略 = 跟随通用设置（`AssistantSettings.model`）。`unavailable` 为真表示选的模型现在不在模型目录里：Bot 的主线
+        改用通用设置的模型，恢复后自动换回来。对 Bot 的 `oryn` 工具 deny。
+      responses:
+        '200':
+          description: 单独选的模型
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotModel' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putBotModel
+      summary: 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+      description: |
+        只影响这个 Bot：主线从下一轮起用新模型，之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotModelInput' }
+      responses:
+        '200':
+          description: 写入后的模型
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotModel' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/advisor:
     parameters:
       - $ref: '#/components/parameters/BotIdPath'
@@ -21076,6 +21111,28 @@ components:
         model:
           type: string
           description: 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择）
+    BotModel:
+      type: object
+      required: [unavailable]
+      properties:
+        model:
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置
+        unavailable:
+          type: boolean
+          description: 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false
+        general:
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略
+    BotModelInput:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: object
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ModelRef' }]
+          description: 单独选的模型；null = 跟随通用设置
     BotAdvisorInput:
       type: object
       required: [on]

@@ -90,6 +90,10 @@ export interface BotsDeps {
 	botArchived(botId: string, archived: boolean): void;
 	/** 全局 config.yml 的顾问设置（`advisor.enabled`、`modelRoles.advisor`，没配时 `modelRoles.slow`） */
 	globalAdvisor(): { enabled: boolean; model?: string };
+	/** 通用设置的模型 */
+	generalModel(): Schemas["ModelRef"] | undefined;
+	/** 模型目录里有没有这个模型 */
+	hasModel(ref: Schemas["ModelRef"]): boolean;
 	/** 「能碰到什么」（M48）的全局项（来自各自的 mock）与屏借用的 Profile */
 	reach: {
 		globals(): ReachGlobals;
@@ -217,6 +221,7 @@ export class MockBots {
 	private readonly ownSlots = new Map<string, ComputerSlot>();
 	/** 各 Bot 的顾问开关（没有 = 跟随全局） */
 	private readonly advisors = new Map<string, boolean>();
+	private readonly models = new Map<string, Schemas["ModelRef"]>();
 
 	constructor(deps: BotsDeps, now = Date.now()) {
 		this.deps = deps;
@@ -304,6 +309,29 @@ export class MockBots {
 		this.deps.broadcast({ type: "bots.changed" });
 		this.deps.botArchived(r.bot.id, archived);
 		return r.bot;
+	}
+
+	/** `GET / PUT bots/{id}/model`：没选过跟随通用设置；`model: null` 回到跟随；已归档 → 409 `bot_archived`。 */
+	private async handleModel(
+		req: Request,
+		id: string,
+		bot: Bot,
+		m: string,
+	): Promise<Response | null> {
+		if (m === "PUT") {
+			if (bot.archivedAt)
+				return fail(409, "bot_archived", `bot ${id} is archived`);
+			const b = (await req.json()) as Schemas["BotModelInput"];
+			if (b.model) this.models.set(id, b.model);
+			else this.models.delete(id);
+		} else if (m !== "GET") return null;
+		const model = this.models.get(id);
+		const general = this.deps.generalModel();
+		return json({
+			unavailable: model !== undefined && !this.deps.hasModel(model),
+			...(model ? { model } : {}),
+			...(general ? { general } : {}),
+		} satisfies Schemas["BotModel"]);
 	}
 
 	/** `GET / PUT bots/{id}/advisor`：没设过跟随全局；`on: null` 回到跟随全局；已归档 → 409 `bot_archived`。 */
@@ -905,6 +933,7 @@ export class MockBots {
 		if (!bot) return fail(404, "not_found", `no bot ${id}`);
 		const r = this.record(id);
 		if (rest === "reach" && m === "GET") return json(this.reach(id, bot));
+		if (rest === "model") return this.handleModel(req, id, bot, m);
 		if (rest === "advisor") return this.handleAdvisor(req, id, bot, m);
 		if (rest === "computer" || rest.startsWith("computer/"))
 			return this.handleComputer(req, id, rest, m);

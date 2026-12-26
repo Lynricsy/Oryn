@@ -7226,6 +7226,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 单独选的模型（主人专用）
+         * @description `model` 省略 = 跟随通用设置（`AssistantSettings.model`）。`unavailable` 为真表示选的模型现在不在模型目录里：Bot 的主线
+         *     改用通用设置的模型，恢复后自动换回来。对 Bot 的 `oryn` 工具 deny。
+         */
+        get: operations["getBotModel"];
+        /**
+         * 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+         * @description 只影响这个 Bot：主线从下一轮起用新模型，之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
+         */
+        put: operations["putBotModel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/advisor": {
         parameters: {
             query?: never;
@@ -16753,6 +16780,18 @@ export interface components {
             custom?: boolean;
             /** @description 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择） */
             model?: string;
+        };
+        BotModel: {
+            /** @description 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置 */
+            model?: components["schemas"]["ModelRef"];
+            /** @description 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false */
+            unavailable: boolean;
+            /** @description 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略 */
+            general?: components["schemas"]["ModelRef"];
+        };
+        BotModelInput: {
+            /** @description 单独选的模型；null = 跟随通用设置 */
+            model: components["schemas"]["ModelRef"] | null;
         };
         BotAdvisorInput: {
             /** @description true / false = 打开 / 关闭；null = 回到跟随全局 */
@@ -34596,6 +34635,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotRecap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 单独选的模型 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotModel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotModelInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的模型 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotModel"];
                 };
             };
             default: components["responses"]["Error"];

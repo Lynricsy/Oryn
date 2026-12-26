@@ -7029,6 +7029,19 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - 主线转录里 `post_recap` 是发言，渲染成回顾卡（参数流式到达时逐步显示，结果到后用 `details.content` 里的建议 id 接上「开始」「不要了」；`projects` 紧跟导语、不带段标题，每项是项目名加一段正文；`otherBots` 在「还在路上」与「今天建议」之间成一段，行首是状态标签）；两种回顾头行收进幕后，活动行各一句。右栏时间线取 `headline` 作这一回合的结果句。
 - 「设置 → Bot」详情页的每日回顾卡；右栏「预定任务」列出下次回顾；`recap` 建议标「来自每日回顾」。查询随 `attention.changed` 失效。
 
+## 按 Bot 单独选模型
+
+- `bots.model`（`0189_bot_model.sql`，`"provider/id"`）是主人的选择，`NULL` 跟随通用设置（`AssistantSettings.model`，留空时 `coordinator.model` 或 `default` 角色）。主线正在用的模型仍是 `threads.model`，页头临时换的也写在那里。
+- 写入后主线随即按 `SyncCoordinatorModel` 切换，正在跑的回合不受影响；之后新开的对话、主 Bot 的备用对话按它起步，已有的其他对话不变。改通用设置的模型不覆盖单独选了模型的主线；思考档位照旧跟随。
+- 选的模型不在中央模型目录里时，主线改用通用设置的模型，`BotModel.unavailable` 为真；模型恢复后，主线正用着通用模型的换回来，页头临时换成别的模型的不动。核对时机：主线的 agent 每次启动前（等目录至多 5 秒，读不到按可用处理）、每次写全局 omp 配置之后。
+
+|方法|路径|说明|
+|---|---|---|
+|GET|`/api/v1/bots/{id}/model`|`BotModel{model?, unavailable, general?}`；`general` 是通用设置现在指的模型；不存在 404 `not_found`|
+|PUT|`/api/v1/bots/{id}/model`|`BotModelInput{model}`（`null` = 跟随通用设置）；格式不对 400 `invalid_request`，已归档 409 `bot_archived`|
+
+两者对 Bot 的 `oryn` 工具 deny。Web：「设置 → Bot」详情页身份卡之后的「模型」卡。
+
 ## 按 Bot 开关顾问
 
 - `bots.advisor`（`0138_bot_advisor.sql`）：`NULL` 跟随全局 `config.yml` 的 `advisor.enabled`，0 / 1 为关 / 开。协调宿主拿到的就是全局 `config.yml`，所以跟随时不发任何帧。
