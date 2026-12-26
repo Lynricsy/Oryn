@@ -31,7 +31,7 @@ Web 界面的应用级快捷键，以及输入框在两种发送键设置下的�
 |---|---|---|
 | <kbd>Enter</kbd> | 发送 | 输入框 |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | 换行 | 输入框 |
-| <kbd>Enter</kbd> | 引导正在进行的回合 | 输入框，回合进行中 |
+| <kbd>Enter</kbd> | 按选定的方式发：旁问（默认）、引导或排队 | 输入框，回合进行中 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | 排队，回合结束后发送 | 输入框，回合进行中 |
 | <kbd>Alt</kbd>+<kbd>Enter</kbd> | 中断并发送 | 输入框，回合进行中 |
 | 连按两次 <kbd>Esc</kbd> | 中断回合 | 输入框，回合进行中 |
@@ -45,7 +45,7 @@ Web 界面的应用级快捷键，以及输入框在两种发送键设置下的�
 |---|---|---|
 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | 发送 | 输入框 |
 | <kbd>Enter</kbd> | 换行 | 输入框 |
-| <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | 引导正在进行的回合 | 输入框，回合进行中 |
+| <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | 按选定的方式发：旁问（默认）、引导或排队 | 输入框，回合进行中 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | 排队，回合结束后发送 | 输入框，回合进行中 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | 中断并发送 | 输入框，回合进行中 |
 | 连按两次 <kbd>Esc</kbd> | 中断回合 | 输入框，回合进行中 |

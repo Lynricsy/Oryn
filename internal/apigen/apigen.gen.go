@@ -6884,6 +6884,57 @@ func (e ThreadTitleSource) Valid() bool {
 	}
 }
 
+// Defines values for ThreadAsideHandling.
+const (
+	ThreadAsideHandlingNone     ThreadAsideHandling = "none"
+	ThreadAsideHandlingOriginal ThreadAsideHandling = "original"
+	ThreadAsideHandlingReturned ThreadAsideHandling = "returned"
+	ThreadAsideHandlingSending  ThreadAsideHandling = "sending"
+	ThreadAsideHandlingSent     ThreadAsideHandling = "sent"
+	ThreadAsideHandlingSteered  ThreadAsideHandling = "steered"
+)
+
+// Valid indicates whether the value is a known member of the ThreadAsideHandling enum.
+func (e ThreadAsideHandling) Valid() bool {
+	switch e {
+	case ThreadAsideHandlingNone:
+		return true
+	case ThreadAsideHandlingOriginal:
+		return true
+	case ThreadAsideHandlingReturned:
+		return true
+	case ThreadAsideHandlingSending:
+		return true
+	case ThreadAsideHandlingSent:
+		return true
+	case ThreadAsideHandlingSteered:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadAsideStatus.
+const (
+	ThreadAsideStatusDone    ThreadAsideStatus = "done"
+	ThreadAsideStatusFailed  ThreadAsideStatus = "failed"
+	ThreadAsideStatusRunning ThreadAsideStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the ThreadAsideStatus enum.
+func (e ThreadAsideStatus) Valid() bool {
+	switch e {
+	case ThreadAsideStatusDone:
+		return true
+	case ThreadAsideStatusFailed:
+		return true
+	case ThreadAsideStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadErrorCause.
 const (
 	AgentStartFailed  ThreadErrorCause = "agent_start_failed"
@@ -7378,16 +7429,16 @@ func (e UsageGroupBy) Valid() bool {
 
 // Defines values for WaitingResultStatus.
 const (
-	HandedOver WaitingResultStatus = "handed_over"
-	Returned   WaitingResultStatus = "returned"
+	WaitingResultStatusHandedOver WaitingResultStatus = "handed_over"
+	WaitingResultStatusReturned   WaitingResultStatus = "returned"
 )
 
 // Valid indicates whether the value is a known member of the WaitingResultStatus enum.
 func (e WaitingResultStatus) Valid() bool {
 	switch e {
-	case HandedOver:
+	case WaitingResultStatusHandedOver:
 		return true
-	case Returned:
+	case WaitingResultStatusReturned:
 		return true
 	default:
 		return false
@@ -9082,16 +9133,16 @@ func (e ListThreadsParamsKind) Valid() bool {
 
 // Defines values for GetThreadSpotlightParamsVariant.
 const (
-	Original GetThreadSpotlightParamsVariant = "original"
-	Shaped   GetThreadSpotlightParamsVariant = "shaped"
+	GetThreadSpotlightParamsVariantOriginal GetThreadSpotlightParamsVariant = "original"
+	GetThreadSpotlightParamsVariantShaped   GetThreadSpotlightParamsVariant = "shaped"
 )
 
 // Valid indicates whether the value is a known member of the GetThreadSpotlightParamsVariant enum.
 func (e GetThreadSpotlightParamsVariant) Valid() bool {
 	switch e {
-	case Original:
+	case GetThreadSpotlightParamsVariantOriginal:
 		return true
-	case Shaped:
+	case GetThreadSpotlightParamsVariantShaped:
 		return true
 	default:
 		return false
@@ -23963,6 +24014,34 @@ type Thread struct {
 // ThreadTitleSource defines model for Thread.TitleSource.
 type ThreadTitleSource string
 
+// ThreadAside 一条旁问：agent 工作时主人发的消息，先在旁边回答、不打断主任务，模型判断是要求时才转给主任务。
+// 变化时另以 `frame`（`{type:"oryn_aside", aside}`）推送，回答的增量是 `{type:"oryn_aside_delta", id, delta}`
+type ThreadAside struct {
+	// AfterSeq 发出时线程的最大 seq：排在这一条之后
+	AfterSeq  int64  `json:"afterSeq"`
+	Answer    string `json:"answer"`
+	CreatedAt int64  `json:"createdAt"`
+
+	// Handling `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+	// `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
+	Handling ThreadAsideHandling `json:"handling"`
+	ID       string              `json:"id"`
+	Question string              `json:"question"`
+
+	// Request 模型整理后转给主任务的要求；没有转时为空
+	Request string `json:"request"`
+
+	// Status `running` 正在答；`done` 答完；`failed` 没答完
+	Status ThreadAsideStatus `json:"status"`
+}
+
+// ThreadAsideHandling `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+// `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
+type ThreadAsideHandling string
+
+// ThreadAsideStatus `running` 正在答；`done` 答完；`failed` 没答完
+type ThreadAsideStatus string
+
 // ThreadBrowserRelay defines model for ThreadBrowserRelay.
 type ThreadBrowserRelay struct {
 	AutoApproveCreateTab *bool `json:"autoApproveCreateTab,omitempty"`
@@ -26237,6 +26316,9 @@ type WsServerTermResizedType string
 type WsServerThreadSnapshot struct {
 	// Agent 线程实时缓冲（只含未被条目覆盖的部分）
 	Agent AgentLiveState `json:"agent"`
+
+	// Asides 这个线程的旁问，按在对话里的位置；没有时省略
+	Asides []ThreadAside `json:"asides,omitempty"`
 
 	// FullReplay 为真时服务端从 seq 0 补发：客户端须先丢弃该线程已缓存的全部条目
 	FullReplay bool `json:"fullReplay"`

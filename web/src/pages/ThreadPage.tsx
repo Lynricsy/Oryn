@@ -547,6 +547,7 @@ export function ThreadScreen({
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const liveToolOrder = useThread(threadId, (s) => s.liveToolOrder);
 	const notices = useThread(threadId, (s) => s.notices);
+	const asideRows = useThread(threadId, (s) => s.asideRows);
 	// 正文里提到的后台任务 / 子 agent 渲染成带状态的芯片（transcript/fleet.tsx）
 	const fleet = useThreadFleet(threadId);
 	// 视图的阻塞请求（M33）不进输入坞，由转录里对应的视图作答
@@ -670,8 +671,18 @@ export function ThreadScreen({
 				rowKeys,
 				notices,
 				startTrail,
+				asideRows,
+				windowStart,
 			}),
-		[entries, leafEntryId, rowKeys, notices, startTrail],
+		[
+			entries,
+			leafEntryId,
+			rowKeys,
+			notices,
+			startTrail,
+			asideRows,
+			windowStart,
+		],
 	);
 	const model = useMemo(
 		() =>
