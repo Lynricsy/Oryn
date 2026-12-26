@@ -209,7 +209,7 @@ describe("read / edit / write 的展开体顶部给出完整文件路径", () =>
 		).toEqual(["web/src/a.ts", "web/src/b.ts"]);
 	});
 
-	it("edit：输入段按补丁的文件分段，输出段按文件给出真实改动", () => {
+	it("edit：写成了的按文件给出真实改动，补丁指令收在底部", () => {
 		const diff = "@@ -1 +1 @@\n-a\n+b";
 		expect(
 			bodyPaths(
@@ -225,6 +225,6 @@ describe("read / edit / write 的展开体顶部给出完整文件路径", () =>
 				}),
 			),
 			// 结果里的绝对路径按补丁里的相对写法显示
-		).toEqual(["web/src/a.ts", "web/src/b.ts", "web/src/a.ts", "web/src/b.ts"]);
+		).toEqual(["web/src/a.ts", "web/src/b.ts"]);
 	});
 });

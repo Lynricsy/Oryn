@@ -727,6 +727,11 @@
 		"keyMove": "Move",
 		"keyClose": "Close"
 	},
+	"composerLine": {
+		"open": "Expand the input",
+		"carried_one": "{{count}} attachment or quote",
+		"carried_other": "{{count}} attachments or quotes"
+	},
 	"dockPill": {
 		"expand": "Expand composer",
 		"working": "Working",
@@ -1099,6 +1104,7 @@
 		"aborted": "Aborted",
 		"abortedUnread": "Aborted before the model started answering. Messages in the conversation are kept; it reads them next turn.",
 		"advisor": {
+			"followUp": "Added after an advisor note",
 			"title": "Advisor",
 			"copy": "Copy advisor notes",
 			"rank": {
@@ -1282,8 +1288,28 @@
 			"hours": "{{hours}}h {{minutes}}m",
 			"steps_one": "{{count}} step",
 			"steps_other": "{{count}} steps",
-			"editedFiles_one": "edited {{count}} file",
-			"editedFiles_other": "edited {{count}} files",
+			"join": ", ",
+			"edited": "Edited {{names}}",
+			"editing": "Edited {{names}} so far",
+			"read": "Read {{names}}",
+			"andMore": "{{names}} and more",
+			"andOthers_one": "{{names}} ({{count}} file)",
+			"andOthers_other": "{{names}} and others ({{count}} files)",
+			"deeds_one": "{{names}} ({{count}} change)",
+			"deeds_other": "{{names}} and more ({{count}} changes)",
+			"stoppedAt": "Stopped at “{{step}}”",
+			"agents_one": "Sent {{count}} subagent",
+			"agents_other": "Sent {{count}} subagents",
+			"searched_one": "Searched {{count}} time",
+			"searched_other": "Searched {{count}} times",
+			"ran_one": "Ran {{count}} command",
+			"ran_other": "Ran {{count}} commands",
+			"checkPassed": "{{name}} passed",
+			"checkFailed": "{{name}} failed",
+			"passed": "checks passed",
+			"notPassed": "checks failed",
+			"failedEarlier_one": "{{count}} failed earlier",
+			"failedEarlier_other": "{{count}} failed earlier",
 			"failed_one": "{{count}} failed",
 			"failed_other": "{{count}} failed",
 			"agentsFailed_one": "{{count}} subagent failed",
@@ -5492,7 +5518,11 @@
 			"replaceAll": "replace all",
 			"ops_one": "{{count}} op",
 			"ops_other": "{{count}} ops",
-			"errorKind": "Failure kind"
+			"errorKind": "Failure kind",
+			"partly": "Partly written",
+			"notWritten": "Not written",
+			"instructions": "Edit instructions",
+			"copyInstructions": "Copy edit instructions"
 		},
 		"astEdit": {
 			"limit": "Limit reached",
@@ -9865,7 +9895,8 @@
 			"viewAll": "View all",
 			"none": "No commits yet",
 			"loadMore": "Load older commits",
-			"selectHint": "Select a commit to see its changes"
+			"selectHint": "Select a commit to see its changes",
+			"clearPath": "Show all commits"
 		},
 		"commit": {
 			"copySha": "Copy SHA",
@@ -9901,7 +9932,19 @@
 			"andOthers_one": "and {{count}} other",
 			"andOthers_other": "and {{count}} others",
 			"commitCount_one": "{{n}} Commit",
-			"commitCount_other": "{{n}} Commits"
+			"commitCount_other": "{{n}} Commits",
+			"none": "No files yet",
+			"changeCount_one": "{{n}} change",
+			"changeCount_other": "{{n}} changes",
+			"find": "Find a file",
+			"noMatch": "No matches",
+			"moreHits": "Showing the first {{count}}",
+			"missing": "Not in this version",
+			"toRoot": "Back to root",
+			"showTree": "Show file tree",
+			"hideTree": "Hide file tree",
+			"history": "History",
+			"copyPath": "Copy path"
 		},
 		"nav": {
 			"label": "Repository",
@@ -12782,8 +12825,6 @@
 	"runReview": {
 		"chipEdits_one": "{{count}} edit",
 		"chipEdits_other": "{{count}} edits",
-		"chipFiles_one": "{{files}} files · {{count}} edit",
-		"chipFiles_other": "{{files}} files · {{count}} edits",
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",

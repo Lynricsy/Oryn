@@ -727,6 +727,11 @@
 		"keyMove": "移动",
 		"keyClose": "关闭"
 	},
+	"composerLine": {
+		"open": "展开输入框",
+		"carried_one": "{{count}} 个附件或引用",
+		"carried_other": "{{count}} 个附件或引用"
+	},
 	"dockPill": {
 		"expand": "展开输入框",
 		"working": "运行中",
@@ -1099,6 +1104,7 @@
 		"aborted": "已中断",
 		"abortedUnread": "已中断，模型还没开始回答。对话里的消息都还在，下一轮会读到。",
 		"advisor": {
+			"followUp": "顾问提醒后的补充",
 			"title": "顾问",
 			"copy": "复制顾问建议",
 			"rank": {
@@ -1282,8 +1288,28 @@
 			"hours": "{{hours}} 小时 {{minutes}} 分",
 			"steps_one": "{{count}} 步",
 			"steps_other": "{{count}} 步",
-			"editedFiles_one": "编辑了 {{count}} 个文件",
-			"editedFiles_other": "编辑了 {{count}} 个文件",
+			"join": "、",
+			"edited": "改了 {{names}}",
+			"editing": "已改 {{names}}",
+			"read": "看了 {{names}}",
+			"andMore": "{{names}} 等",
+			"andOthers_one": "{{names}} 等 {{count}} 个文件",
+			"andOthers_other": "{{names}} 等 {{count}} 个文件",
+			"deeds_one": "{{names}}等 {{count}} 处改动",
+			"deeds_other": "{{names}}等 {{count}} 处改动",
+			"stoppedAt": "停在「{{step}}」",
+			"agents_one": "派出 {{count}} 个子 agent",
+			"agents_other": "派出 {{count}} 个子 agent",
+			"searched_one": "搜索了 {{count}} 次",
+			"searched_other": "搜索了 {{count}} 次",
+			"ran_one": "运行了 {{count}} 条命令",
+			"ran_other": "运行了 {{count}} 条命令",
+			"checkPassed": "{{name}} 通过",
+			"checkFailed": "{{name}} 没通过",
+			"passed": "检查通过",
+			"notPassed": "检查没通过",
+			"failedEarlier_one": "中途 {{count}} 步失败",
+			"failedEarlier_other": "中途 {{count}} 步失败",
 			"failed_one": "{{count}} 步失败",
 			"failed_other": "{{count}} 步失败",
 			"agentsFailed_one": "{{count}} 个子 agent 失败",
@@ -5492,7 +5518,11 @@
 			"replaceAll": "全部替换",
 			"ops_one": "{{count}} 处操作",
 			"ops_other": "{{count}} 处操作",
-			"errorKind": "失败类型"
+			"errorKind": "失败类型",
+			"partly": "部分写入",
+			"notWritten": "未写入",
+			"instructions": "编辑指令",
+			"copyInstructions": "复制编辑指令"
 		},
 		"astEdit": {
 			"limit": "已达上限",
@@ -9865,7 +9895,8 @@
 			"viewAll": "查看全部",
 			"none": "还没有提交",
 			"loadMore": "加载更早的提交",
-			"selectHint": "选择一个提交查看改动"
+			"selectHint": "选择一个提交查看改动",
+			"clearPath": "看全部提交"
 		},
 		"commit": {
 			"copySha": "复制 SHA",
@@ -9901,7 +9932,19 @@
 			"andOthers_one": "和其他 {{count}} 人",
 			"andOthers_other": "和其他 {{count}} 人",
 			"commitCount_one": "{{n}} 次提交",
-			"commitCount_other": "{{n}} 次提交"
+			"commitCount_other": "{{n}} 次提交",
+			"none": "还没有文件",
+			"changeCount_one": "改过 {{n}} 次",
+			"changeCount_other": "改过 {{n}} 次",
+			"find": "找文件",
+			"noMatch": "没有找到",
+			"moreHits": "只列出前 {{count}} 个",
+			"missing": "这个版本里没有它",
+			"toRoot": "回到根目录",
+			"showTree": "展开文件树",
+			"hideTree": "收起文件树",
+			"history": "历史",
+			"copyPath": "复制路径"
 		},
 		"nav": {
 			"label": "仓库",
@@ -12782,8 +12825,6 @@
 	"runReview": {
 		"chipEdits_one": "{{count}} 次改动",
 		"chipEdits_other": "{{count}} 次改动",
-		"chipFiles_one": "{{files}} 个文件 · {{count}} 次改动",
-		"chipFiles_other": "{{files}} 个文件 · {{count}} 次改动",
 		"open": "回看本轮改动",
 		"title": "本轮改动",
 		"titleAt": "本轮改动 · {{time}}",

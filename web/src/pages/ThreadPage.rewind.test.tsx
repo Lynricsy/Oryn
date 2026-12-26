@@ -9,7 +9,6 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../api/client";
-import type * as DockPillModule from "../components/composer/DockPill";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
 import type { ExtensionUiRequest } from "../omp/types";
@@ -67,10 +66,6 @@ vi.mock("../components/thread/UiRequestCard", () => ({
 vi.mock("../components/thread/ThreadHeader", async (orig) => ({
 	...(await orig<typeof ThreadHeaderModule>()),
 	ThreadHeader: () => <header data-testid="thread-header" />,
-}));
-vi.mock("../components/composer/DockPill", async (orig) => ({
-	...(await orig<typeof DockPillModule>()),
-	DockPill: () => null,
 }));
 vi.mock("../components/thread/RightPanel", async (orig) => ({
 	...(await orig<typeof RightPanelModule>()),

@@ -256,6 +256,54 @@ const readTurn = () => [
 	answer("A3z"),
 ];
 
+describe("与折叠行合在一起", () => {
+	it("停下后文件名、改动次数只在卡片里，折叠行写做了什么；没写意图的也不退回文件名", async () => {
+		for (const args of [{ path: "a.ts", i: "改版本号" }, { path: "a.ts" }]) {
+			const id = args.i ? "F1" : "F2";
+			seedReviewSnapshot(ORB, id, 2);
+			const { unmount } = mount([
+				user(id),
+				calls("A2", "edit", args),
+				result("A2", { path: "a.ts", op: "update", diff: "-2|v0\n+2|v1" }),
+				answer("A2z"),
+			]);
+			expect((await card("snapshot")).textContent).toContain("a.ts");
+			const fold = document.querySelector("[data-turn-fold]");
+			expect(fold).not.toBeNull();
+			expect(fold?.textContent).not.toContain("a.ts");
+			expect(document.querySelector("[data-run-changes]")).toBeNull();
+			if (args.i) expect(fold).toHaveTextContent(args.i);
+			unmount();
+		}
+	});
+});
+
+describe("说完又动起来", () => {
+	it("卡片还在时，折叠行不写回文件名和文件数", async () => {
+		seedReviewSnapshot(ORB, "F3", 2);
+		mount([
+			user("F3"),
+			calls("A5", "edit", { path: "a.ts", i: "改版本号" }),
+			result("A5", { path: "a.ts", op: "update", diff: "-2|v0\n+2|v1" }),
+			answer("A5z"),
+			calls("A6", "read", { path: "b.ts" }),
+		]);
+		act(() =>
+			indexStore.setState({
+				threads: { [T]: { id: T, state: "working" } as unknown as Thread },
+			}),
+		);
+		await waitFor(() =>
+			expect(document.querySelector('[data-turn-fold="live"]')).not.toBeNull(),
+		);
+		expect((await card("snapshot")).textContent).toContain("a.ts");
+		expect(
+			document.querySelector('[data-turn-fold="live"]'),
+		).not.toHaveTextContent("a.ts");
+		expect(document.querySelector("[data-run-changes]")).toBeNull();
+	});
+});
+
 describe("清单", () => {
 	it("文件与行数取快照：命令改的也列出，与 agent 改的分开；行数是净改动", async () => {
 		seedReviewSnapshot(ORB, "U2", 1);

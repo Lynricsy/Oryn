@@ -159,6 +159,21 @@ it("空输入框里按数字选中、不打字；光标留在输入框，回车�
 	expect(cmd).not.toHaveBeenCalled();
 });
 
+it("往上翻把提问折起来之后：数字照常打进输入框，选过的也不能用回车交出去", () => {
+	const { container } = mount({ method: "form", html: SINGLE });
+	press("2");
+	container.setAttribute("data-dock", "folded");
+	press("Enter");
+	(document.activeElement as HTMLElement).blur();
+	press("1");
+	press("Enter");
+	expect(option("Postgres")).toBeChecked();
+	expect(sent()).toEqual([]);
+	input().focus();
+	press("1");
+	expect(input()).toHaveValue("1");
+});
+
 it("推荐项一开始就勾着：没按过数字，光按回车不提交", () => {
 	mount({ method: "form", html: SINGLE });
 	press("Enter");
