@@ -127,7 +127,7 @@ export const TimelineStrip = memo(function TimelineStrip({
 				tabIndex={0}
 				data-testid="timeline-strip"
 				// 上下各 8px 透明命中区，触屏点按 12px 高的色带也不费劲；负外边距抵掉，不改版面
-				className="relative -my-2 select-none rounded-xs py-2"
+				className="focus-inset-ring relative -my-2 select-none rounded-xs py-2"
 				onKeyDown={(e) => stepSelection(e, n, sel, setSel)}
 				onPointerMove={(e) => {
 					if (e.pointerType === "mouse" && n > 0) {
