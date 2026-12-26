@@ -54,7 +54,7 @@ describe("ask 卡片", () => {
 		const on = [...(sheet?.querySelectorAll(".tv-ask-opt--on") ?? [])].map(
 			(el) => el.textContent,
 		);
-		expect(on).toEqual(["删除", "macOS", "Linux"]);
+		expect(on).toEqual(["已选：删除", "已选：macOS", "已选：Linux"]);
 		expect(sheet?.querySelectorAll(".tv-ask-opt--off")).toHaveLength(2);
 		expect(sheet?.querySelector(".tv-ask-free")).toHaveTextContent(
 			"先做 Linux",
@@ -64,6 +64,38 @@ describe("ask 卡片", () => {
 			"删除 · macOS, Linux · 先做 Linux",
 		);
 	});
+
+	it.each([
+		["os", "Other: 先试, Linux", [], "先试, Linux"],
+		[
+			"os",
+			"macOS, Other: 先试, Linux, 再说",
+			["已选：macOS"],
+			"先试, Linux, 再说",
+		],
+		["q1", "Other: 删除, 但留个开关", [], "删除, 但留个开关"],
+	])(
+		"自己写的话里有逗号和选项名：原话完整，不当成选中（%s：%s）",
+		(name, answer, on, said) => {
+			const { container } = render(
+				<ToolView
+					name="ask"
+					args={{ html: HTML }}
+					result={{
+						content: [{ type: "text", text: "ok" }],
+						details: { answers: [{ name, question: "题", answer }] },
+					}}
+					defaultOpen
+				/>,
+			);
+			expect(
+				[...container.querySelectorAll(".tv-ask-opt--on")].map(
+					(el) => el.textContent,
+				),
+			).toEqual(on);
+			expect(container.querySelector(".tv-ask-free")?.textContent).toBe(said);
+		},
+	);
 
 	it("表单里有密码：读数只写已答几题，不带出内容", () => {
 		const { container } = render(

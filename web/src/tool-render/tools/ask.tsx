@@ -1,13 +1,14 @@
 /**
  * `ask` — an HTML form posed to the user mid-run, answered with its form data.
- * 输入段是「问卷」：逐题列出题干与选项（单选圆点、多选方框、推荐项标出）；输出段是「回执」：逐题给出用户的选择，
- * 选中的选项高亮、未选的淡出，附选项备注。等待作答时头部与输出段都给醒目的等待状态。
+ * 作答之前，输入段是「问卷」：逐题列出题干与选项（单选圆点、多选方框、推荐项标出）。答完后问卷只出现一遍：
+ * 移到输出段，直接在原来的选项上标出选了哪个，自己写的话接在选项下面。等待作答时头部与输出段都给醒目的等待状态。
  * 结果形状见 oryn-core `tui/src/tools/ask.ts`（`AskToolDetails`：answers / notes / timedOut）。
  */
 
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
+import { askPlainText } from "../../lib/ask-refs";
 import { elapsedSince } from "../../lib/server-clock";
 import {
 	ErrorBlock,
@@ -18,7 +19,7 @@ import {
 	ResultText,
 	useLiveNow,
 } from "../parts";
-import type { ToolRenderer, ToolRenderProps } from "../types";
+import type { AskReceipt, ToolRenderer, ToolRenderProps } from "../types";
 import {
 	askEndedBy,
 	detailsRecord,
@@ -50,6 +51,8 @@ interface AskOption {
 	main: string;
 	hint: string | null;
 	preset: boolean;
+	/** 在这道题全部选项（含没有文字、不列出的）里的位置，与 `parseAskHtml` 的次序一致 */
+	at: number;
 }
 
 /** 表单里的一道题（一个具名控件组）。 */
@@ -155,6 +158,12 @@ function parseQuestions(html: string): AskQuestion[] | null {
 		return null;
 	const doc = new DOMParser().parseFromString(html, "text/html");
 	const byName = new Map<string, AskQuestion>();
+	const seen = new Map<string, number>();
+	const nextAt = (name: string) => {
+		const at = seen.get(name) ?? 0;
+		seen.set(name, at + 1);
+		return at;
+	};
 	const order: AskQuestion[] = [];
 	let caption = "";
 	let captionBlock: Element | null = null;
@@ -217,20 +226,24 @@ function parseQuestions(html: string): AskQuestion[] | null {
 		}
 		if (choice) {
 			const label = labelText(el) || el.getAttribute("value") || "";
+			const at = nextAt(name);
 			if (label)
 				q.options.push({
 					label,
 					...splitHint(label),
 					preset: el.hasAttribute("checked"),
+					at,
 				});
 		} else if (tag === "SELECT") {
 			for (const opt of el.querySelectorAll("option")) {
 				const label = normalizeWs(opt.textContent ?? "");
+				const at = nextAt(name);
 				if (label)
 					q.options.push({
 						label,
 						...splitHint(label),
 						preset: opt.hasAttribute("selected"),
+						at,
 					});
 			}
 		}
@@ -342,6 +355,9 @@ function useQuestions(html: string | null): AskQuestion[] | null {
 	return useMemo(() => (html ? parseQuestions(html) : null), [html]);
 }
 
+/** Core 在主人自己写的答案前加的英文标记 */
+const OTHER_RE = /(^|, )Other: /;
+
 /**
  * 回答文本里选中了哪些选项：Core 把多选的标签用 `, ` 连起来，「其他」写成 `Other: …`。
  * 按完整标签逐个摘出，剩下的部分是自由填写。
@@ -349,9 +365,12 @@ function useQuestions(html: string | null): AskQuestion[] | null {
 function pickOptions(
 	answer: string,
 	options: readonly AskOption[],
-): { picked: Set<string>; rest: string } {
-	const picked = new Set<string>();
-	let rest = `, ${answer}, `;
+): { picked: Set<number>; rest: string } {
+	const picked = new Set<number>();
+	// 主人自己写的话在最后、带标记：先切开，里面提到选项名也不算选中
+	const mark = OTHER_RE.exec(answer);
+	const own = mark ? answer.slice(mark.index + mark[0].length) : null;
+	let rest = `, ${mark ? answer.slice(0, mark.index) : answer}, `;
 	// 长标签先比对：免得「保留」吃掉「保留，默认关闭」的前缀
 	for (const opt of [...options].sort(
 		(a, b) => b.label.length - a.label.length,
@@ -359,10 +378,66 @@ function pickOptions(
 		const needle = `, ${opt.label}, `;
 		const at = rest.indexOf(needle);
 		if (at < 0) continue;
-		picked.add(opt.label);
+		picked.add(opt.at);
 		rest = `${rest.slice(0, at)}, ${rest.slice(at + needle.length)}`;
 	}
-	return { picked, rest: rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim() };
+	const left = rest.replace(/^(?:,\s*)+|(?:,\s*)+$/g, "").trim();
+	return { picked, rest: [left, own].filter(Boolean).join(", ") };
+}
+
+/** 每个回答都对得上表单里的一道题时，返回按表单次序的题目：回答标在原选项上，问卷不必列两遍。对不上为 null。 */
+function answeredInPlace(
+	questions: readonly AskQuestion[] | null,
+	answers: readonly AskAnswer[] | null,
+): readonly AskQuestion[] | null {
+	if (!questions?.length || !answers?.length) return null;
+	return answers.every((a) => questions.some((q) => q.name === a.name))
+		? questions
+		: null;
+}
+
+/** 一道题的回答：选中了哪些选项，以及接在选项下面的话（自己写的、没回答、选项备注）。 */
+function receiptOf(
+	q: AskQuestion | null,
+	entry: AskAnswer | null,
+	notes: readonly AskOptionNote[],
+): AskReceipt {
+	const answer = entry?.answer ?? "";
+	const { picked, rest } =
+		q && q.options.length > 0
+			? pickOptions(answer, q.options)
+			: { picked: new Set<number>(), rest: answer };
+	return {
+		picked,
+		said: <Said text={rest} none={answer === ""} notes={notes} />,
+	};
+}
+
+function Said({
+	text,
+	none,
+	notes,
+}: {
+	text: string;
+	none: boolean;
+	notes: readonly AskOptionNote[];
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			{text !== "" && <div className="tv-ask-free">{text}</div>}
+			{none && (
+				<div className="tv-ask-none">{t("toolRender.ask.noAnswer")}</div>
+			)}
+			{notes.map((note, n) => (
+				<div key={n} className="tv-ask-note">
+					<Icon name="penNib" size={11} />
+					<span className="tv-ask-note-opt">{askPlainText(note.option)}</span>
+					<span>{note.text}</span>
+				</div>
+			))}
+		</>
+	);
 }
 
 function Summary({ args, result }: ToolRenderProps): ReactNode {
@@ -378,7 +453,7 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const count = answers?.length || questions?.length || outline.fields;
 	return (
 		<>
-			<span>{truncate(normalizeWs(first), 70)}</span>
+			<span>{truncate(normalizeWs(askPlainText(first)), 70)}</span>
 			{count > 1 && (
 				<span className="tv-faint">
 					{t("toolRender.ask.questions", { count })}
@@ -434,34 +509,72 @@ function Meta(props: ToolRenderProps): ReactNode {
 				})}
 			</span>
 		);
-	const text = given.map((a) => normalizeWs(a.answer)).join(" · ");
+	const text = given
+		.map((a) => normalizeWs(a.answer).replace(OTHER_RE, "$1"))
+		.join(" · ");
 	return (
-		<span className="tv-meta-ok" title={text}>
-			{truncate(text, 28)}
+		<span className="tv-meta-ok tv-ask-answer" title={text}>
+			{truncate(text, 80)}
 		</span>
 	);
+}
+
+/** 选项的外观：还没回答、选中、没选中。 */
+export function askOptionClass(on: boolean | undefined): string {
+	if (on === undefined) return "tv-ask-opt";
+	return `tv-ask-opt ${on ? "tv-ask-opt--on" : "tv-ask-opt--off"}`;
 }
 
 /** 选项前的小记号：单选圆、多选方，选中时填实。 */
-function Mark({
+export function AskMark({
 	kind,
 	on,
 }: {
-	kind: AskQuestion["kind"];
+	kind: "single" | "multi" | "text";
 	on: boolean;
 }): ReactNode {
+	const { t } = useTranslation();
 	return (
 		<span
 			className={`tv-ask-mark tv-ask-mark--${kind === "multi" ? "box" : "dot"}${on ? " tv-ask-mark--on" : ""}`}
-			aria-hidden="true"
 		>
-			{on && kind === "multi" && <Icon name="check" size={9} />}
+			{on && <span className="sr-only">{t("ui.chosen")}</span>}
+			{on && kind === "multi" && <Icon name="check" size={9} aria-hidden />}
 		</span>
 	);
 }
 
-/** 输入：问卷。逐题编号，题干 + 选项（推荐项标出）或一条空白作答线；解析不出结构时给提纲与 HTML 原文。 */
-function Input({ args, result }: ToolRenderProps): ReactNode {
+/** 问卷里的一个选项。`on` 省略表示还没有回答：不分选中与否。 */
+function OptionItem({
+	opt,
+	kind,
+	on,
+	recommended,
+}: {
+	opt: AskOption;
+	kind: AskQuestion["kind"];
+	on?: boolean;
+	recommended: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<li className={askOptionClass(on)}>
+			<AskMark kind={kind} on={on === true} />
+			<span className="tv-ask-opt-text">
+				{askPlainText(opt.main)}
+				{opt.hint && (
+					<span className="tv-ask-hint">{askPlainText(opt.hint)}</span>
+				)}
+			</span>
+			{recommended && (
+				<span className="tv-ask-rec">{t("toolRender.ask.recommended")}</span>
+			)}
+		</li>
+	);
+}
+
+/** 输入：问卷。逐题编号，题干 + 选项（推荐项标出）或一条空白作答线；解析不出结构时给提纲与 HTML 原文。答完后由输出段列。 */
+function Input({ args, result, host }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const html = formHtml(args);
 	const questions = useQuestions(html);
@@ -479,36 +592,30 @@ function Input({ args, result }: ToolRenderProps): ReactNode {
 			</>
 		);
 	}
+	if (answeredInPlace(questions, answersOf(detailsRecord(result)))) return null;
+	if (host?.askRecord) return host.askRecord(html);
 	return (
 		<ol className="tv-ask-form">
 			{questions.map((q, i) => (
 				<li key={q.name} className="tv-ask-q">
-					{q.lead && <div className="tv-ask-lead">{q.lead}</div>}
+					{q.lead && <div className="tv-ask-lead">{askPlainText(q.lead)}</div>}
 					<span className="tv-ask-num">{i + 1}</span>
 					<div className="tv-ask-qbody">
 						<div className="tv-ask-qtext">
-							{q.question}
+							{askPlainText(q.question)}
 							{q.kind === "multi" && (
 								<span className="tv-ask-kind">{t("toolRender.ask.multi")}</span>
 							)}
 						</div>
 						{q.options.length > 0 ? (
 							<ul className="tv-ask-opts">
-								{q.options.map((opt, n) => (
-									<li key={n} className="tv-ask-opt">
-										<Mark kind={q.kind} on={false} />
-										<span className="tv-ask-opt-text">
-											{opt.main}
-											{opt.hint && (
-												<span className="tv-ask-hint">{opt.hint}</span>
-											)}
-										</span>
-										{opt.preset && (
-											<span className="tv-ask-rec">
-												{t("toolRender.ask.recommended")}
-											</span>
-										)}
-									</li>
+								{q.options.map((opt) => (
+									<OptionItem
+										key={opt.at}
+										opt={opt}
+										kind={q.kind}
+										recommended={opt.preset}
+									/>
 								))}
 							</ul>
 						) : (
@@ -592,13 +699,14 @@ function CutOff({
 }
 
 /**
- * 输出：回执。逐题给出选择（选中高亮、未选淡出、自由填写单列）与选项备注；等待中给等待状态；
+ * 输出：答完的问卷。原选项上标出选中的，自由填写与选项备注接在下面；等待中给等待状态；
  * 没有结构化回答时给结果文本（取消、出错、Core 19 的「超时时必填项仍空」）。
  */
 function Result(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { args, result, startedAt, host } = props;
-	const questions = useQuestions(formHtml(args));
+	const html = formHtml(args);
+	const questions = useQuestions(html);
 	if (props.running === true && !result)
 		return <Waiting startedAt={startedAt} />;
 	const details = detailsRecord(result);
@@ -617,71 +725,75 @@ function Result(props: ToolRenderProps): ReactNode {
 		);
 	}
 	const notes = notesOf(details);
+	const inPlace = answeredInPlace(questions, answers);
 	const byName = new Map((questions ?? []).map((q) => [q.name, q]));
+	const rows = inPlace
+		? inPlace.map((q) => ({
+				q,
+				entry: answers.find((a) => a.name === q.name) ?? null,
+			}))
+		: answers.map((entry) => ({ q: byName.get(entry.name) ?? null, entry }));
+	const receipts = rows.map(({ q, entry }) =>
+		receiptOf(
+			q,
+			entry,
+			notes.filter(
+				(n) => n.name === entry?.name && n.question === entry.question,
+			),
+		),
+	);
+	const sheet = (
+		<ol className="tv-ask-sheet">
+			{rows.map(({ q, entry }, i) => {
+				const { picked, said } = receipts[i] as AskReceipt;
+				return (
+					<li key={i} className="tv-ask-q">
+						{inPlace && q?.lead && (
+							<div className="tv-ask-lead">{askPlainText(q.lead)}</div>
+						)}
+						<span className="tv-ask-num">{i + 1}</span>
+						<div className="tv-ask-qbody">
+							<div className="tv-ask-qtext">
+								{askPlainText(entry?.question ?? q?.question ?? "")}
+								{inPlace && q?.kind === "multi" && (
+									<span className="tv-ask-kind">
+										{t("toolRender.ask.multi")}
+									</span>
+								)}
+							</div>
+							{q && q.options.length > 0 && (
+								<ul className="tv-ask-opts">
+									{q.options.map((opt) => (
+										<OptionItem
+											key={opt.at}
+											opt={opt}
+											kind={q.kind}
+											on={picked.has(opt.at)}
+											recommended={inPlace !== null && opt.preset}
+										/>
+									))}
+								</ul>
+							)}
+							{said}
+						</div>
+					</li>
+				);
+			})}
+		</ol>
+	);
 	return (
 		<>
 			{details?.timedOut === true && (
 				<Note tone="warn">{t("toolRender.ask.timedOutNote")}</Note>
 			)}
-			<ol className="tv-ask-sheet">
-				{answers.map((entry, i) => {
-					const q = byName.get(entry.name);
-					const kind = q?.kind ?? "text";
-					const options = q?.options ?? [];
-					const { picked, rest } =
-						options.length > 0
-							? pickOptions(entry.answer, options)
-							: { picked: new Set<string>(), rest: entry.answer };
-					const mine = notes.filter(
-						(note) =>
-							note.name === entry.name && note.question === entry.question,
-					);
-					return (
-						<li key={i} className="tv-ask-q">
-							<span className="tv-ask-num">{i + 1}</span>
-							<div className="tv-ask-qbody">
-								<div className="tv-ask-qtext tv-ask-qtext--sheet">
-									{entry.question}
-								</div>
-								{options.length > 0 && (
-									<ul className="tv-ask-opts">
-										{options.map((opt, n) => {
-											const on = picked.has(opt.label);
-											return (
-												<li
-													key={n}
-													className={`tv-ask-opt${on ? " tv-ask-opt--on" : " tv-ask-opt--off"}`}
-												>
-													<Mark kind={kind} on={on} />
-													<span className="tv-ask-opt-text">
-														{opt.main}
-														{opt.hint && (
-															<span className="tv-ask-hint">{opt.hint}</span>
-														)}
-													</span>
-												</li>
-											);
-										})}
-									</ul>
-								)}
-								{rest !== "" && <div className="tv-ask-free">{rest}</div>}
-								{entry.answer === "" && (
-									<div className="tv-ask-none">
-										{t("toolRender.ask.noAnswer")}
-									</div>
-								)}
-								{mine.map((note, n) => (
-									<div key={n} className="tv-ask-note">
-										<Icon name="penNib" size={11} />
-										<span className="tv-ask-note-opt">{note.option}</span>
-										<span>{note.text}</span>
-									</div>
-								))}
-							</div>
-						</li>
-					);
-				})}
-			</ol>
+			{inPlace && html !== null && host?.askRecord
+				? host.askRecord(html, {
+						receipts: new Map(
+							inPlace.map((q, i) => [q.name, receipts[i] as AskReceipt]),
+						),
+						fallback: sheet,
+					})
+				: sheet}
 			<ResultImages result={result} />
 		</>
 	);

@@ -97,6 +97,10 @@ import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
+import {
+	TokenEnvContext,
+	useTokenEnv,
+} from "../components/transcript/token-env";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -288,6 +292,21 @@ export interface ScreenHeaderLayout {
 	veil: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px）：页头往下推这么多、纱从屏幕顶部盖起；缺省 0（页头在流里，壳已让出安全区） */
 	safeTop?: number;
+}
+
+/** 输入坞里各张卡的引用环境：本项目仓库的 PR / issue 短号要知道是哪个仓库才点得开（转录与队列各有自己的一份）。 */
+function DockTokenEnv({
+	threadId,
+	children,
+}: {
+	threadId: string;
+	children: ReactNode;
+}): ReactNode {
+	const env = useTokenEnv(
+		useIndex((s) => s.threads[threadId]?.projectId),
+		false,
+	);
+	return <TokenEnvContext value={env}>{children}</TokenEnvContext>;
 }
 
 export function ThreadPage(): ReactNode {
@@ -1167,12 +1186,14 @@ export function ThreadScreen({
 										data-rewind-ui=""
 										className="border-[var(--glass-line)] border-t"
 									>
-										<UiRequestCard
-											key={reanswer.id}
-											threadId={threadId}
-											req={reanswer}
-											queued={pendingUi.length - 1}
-										/>
+										<DockTokenEnv threadId={threadId}>
+											<UiRequestCard
+												key={reanswer.id}
+												threadId={threadId}
+												req={reanswer}
+												queued={pendingUi.length - 1}
+											/>
+										</DockTokenEnv>
 									</div>
 								)}
 								<div
@@ -1192,12 +1213,14 @@ export function ThreadScreen({
 										/>
 									)}
 									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
-											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
-										/>
+										<DockTokenEnv threadId={threadId}>
+											<UiRequestCard
+												key={firstUi.id}
+												threadId={threadId}
+												req={firstUi}
+												queued={pendingUi.length - 1}
+											/>
+										</DockTokenEnv>
 									)}
 									<LostAnswers threadId={threadId} />
 									{!coordinator && !desktopShown && (
@@ -1243,7 +1266,9 @@ export function ThreadScreen({
 									)}
 									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
 									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
+										<DockTokenEnv threadId={threadId}>
+											<OwnerQuestions threadId={threadId} />
+										</DockTokenEnv>
 									)}
 									{dockNotice}
 									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}

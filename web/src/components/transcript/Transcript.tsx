@@ -56,6 +56,7 @@ import { patchComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
+import { askAnswered } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { setComposerText } from "../thread/rewind";
@@ -1108,6 +1109,7 @@ export const Transcript = memo(function Transcript({
 				? NO_FOLDS
 				: foldTurns(rows, turns.starts, openTurn, rowKeyOf, {
 						hasResult: (id) => toolResults.has(id),
+						answered: (id) => askAnswered(toolResultLike(toolResults.get(id))),
 						isWork: (call) =>
 							isMediaWork(
 								call.name,

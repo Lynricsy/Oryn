@@ -48,7 +48,7 @@ var (
 // collectEmbeds 是 readBatch 的逐行回调：只做纯解析（不碰文件系统），把要做快照的目标记到 cands。
 func collectEmbeds(cands *[]lineTargets) func(int, []byte) {
 	return func(i int, raw []byte) {
-		if ts := embedref.SnapshotTargets(raw); len(ts) > 0 {
+		if ts := append(embedref.SnapshotTargets(raw), embedref.AskTargets(raw)...); len(ts) > 0 {
 			*cands = append(*cands, lineTargets{line: i, targets: ts})
 		}
 	}

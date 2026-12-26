@@ -1,6 +1,7 @@
 package embedref
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -204,5 +205,23 @@ func TestMessageTargets(t *testing.T) {
 				t.Errorf("MessageTargets = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAskTargets(t *testing.T) {
+	ask := func(name, html string) string {
+		args, _ := json.Marshal(map[string]string{"html": html})
+		return `{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"` + name + `","arguments":` + string(args) + `}]}}`
+	}
+	html := `<p>看 ![图](b.png)</p><IMG SRC="docs/a.png" alt="x"><img src="https://e.com/w.png"><img src="data:image/png;base64,AA"><video><source src="~/v.mp4"></video><img src=docs/a.png>`
+	if got, want := AskTargets([]byte(ask("ask", html))), []string{"b.png", "docs/a.png", "~/v.mp4"}; !slices.Equal(got, want) {
+		t.Errorf("AskTargets = %q, want %q", got, want)
+	}
+	if got := AskTargets([]byte(ask("render_html", html) + " ")); got != nil {
+		t.Errorf("别的工具也取了：%q", got)
+	}
+	// 分享页按 SnapshotTargets 判断哪些快照公开：提问里的图片不在其中
+	if got := SnapshotTargets([]byte(ask("ask", html))); got != nil {
+		t.Errorf("SnapshotTargets = %q, want none", got)
 	}
 }

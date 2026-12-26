@@ -252,7 +252,7 @@ describe("foldTurns", () => {
 		expect(folds.map((f) => f.hidden)).toEqual([[3], [5]]);
 	});
 
-	it("提问已作答就随过程收起，还没作答的留着", () => {
+	it("提问没得到回答就结束的随过程收起；还没作答的、主人答过的都留着", () => {
 		const rows = [
 			user(1),
 			agent(2, [call("a")]),
@@ -265,6 +265,11 @@ describe("foldTurns", () => {
 		// 同一条消息对象，作答之后要重新裁
 		const [done] = foldTurns(rows, startsOf(rows), undefined, ["q"]);
 		expect(done?.hidden).toEqual([2]);
+		const [answered] = foldTurns(rows, startsOf(rows), undefined, ["q"], {
+			answered: (id) => id === "q",
+		});
+		expect(answered?.hidden).toEqual([]);
+		expect(answered?.trimmed.get(2)?.content).toEqual([call("q", "ask")]);
 	});
 
 	it("最后一条消息带正文又带工具调用：正文留下，工具卡收起", () => {

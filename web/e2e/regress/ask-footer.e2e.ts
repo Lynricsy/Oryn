@@ -293,6 +293,83 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(0);
 	});
 
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
+	test(`图片晚到把内容撑高（${room}）：提交不被顶出去，每一项仍够得着`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+		let release = () => {};
+		const held = new Promise<void>((done) => {
+			release = done;
+		});
+		await page.route("https://img.test/**", async (route) => {
+			await held;
+			await route.fulfill({
+				contentType: "image/svg+xml",
+				body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="teal"/></svg>',
+			});
+		});
+		const shot = (name: string) => `![${name}](https://img.test/${name}.svg)`;
+		await page.setViewportSize({ width, height });
+		await seed(
+			page,
+			WORK,
+			ask([
+				{
+					id: "q1",
+					...EIGHT,
+					question: `${EIGHT.question}\n\n${shot("题图")}`,
+					options: EIGHT.options.map((o, i) =>
+						i === 0 || i === 7
+							? { ...o, label: `${o.label} ${shot(`图${i + 1}`)}` }
+							: o,
+					),
+				},
+			]),
+		);
+		await page.goto(`/t/${WORK}`);
+		const card = page.getByTestId("dock-tray").getByRole("dialog");
+		await expect(card.getByText("第 8 项：")).toBeAttached();
+		await page.evaluate(
+			(k) =>
+				document.documentElement.style.setProperty("--text-scale", String(k)),
+			scale,
+		);
+		await keyboard(page, kb);
+		const submit = card.getByRole("button", { name: "提交", exact: true });
+		const flat = kb > 0 && height < 500;
+		if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+		const scroll = card.locator("[data-card-scroll]");
+		const tall = () => scroll.evaluate((el) => el.scrollHeight);
+		const before = await tall();
+		release();
+		await expect
+			.poll(() =>
+				card
+					.locator("img[src^='https://img.test/']")
+					.evaluateAll((all) =>
+						all.map((el) => (el as HTMLImageElement).naturalWidth),
+					),
+			)
+			.toEqual([640, 640, 640]);
+		expect(await tall()).toBeGreaterThan(before);
+		if (!flat) expect(await reachable(submit)).toBe("");
+		const box = await scroll.boundingBox();
+		if (!box) throw new Error("没有卡片");
+		await page.mouse.move(box.x + box.width / 2, box.y + 12);
+		for (const n of [1, 4, 8])
+			expect(
+				await rollTo(page, card.getByText(`第 ${n} 项：`)),
+				`第 ${n} 项`,
+			).toBe(true);
+		await card.getByText("第 8 项：").click();
+		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(1);
+		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
+		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
+		else expect(await reachable(submit)).toBe("");
+	});
+
 test("数字键选中露在外面的选项时，它自己滚进来", async ({ page, isMobile }) => {
 	test.skip(isMobile, "触屏没有数字键");
 	await page.setViewportSize({ width: 1280, height: 500 });
