@@ -124,7 +124,9 @@ func (s *stack) browserPid(orbID string) int {
 
 func (s *stack) startBrowser(orbID string) int {
 	s.t.Helper()
-	s.rest("POST", "/api/v1/orbs/"+orbID+"/desktop/browser/start", nil, nil, 200)
+	var o apigen.Orb
+	s.rest("POST", "/api/v1/orbs/"+orbID+"/desktop/browser/start", nil, &o, 200)
+	require.NotNil(s.t, o.Desktop)
 	// 应答与状态推送走两条链路：启动途中的推送可能晚到，把应答写进的 running 又盖回 starting，随后的推送再改回来
 	s.waitOrb(orbID, func(o apigen.Orb) bool {
 		return o.Desktop != nil && o.Desktop.Browser == apigen.OrbBrowserStatusRunning

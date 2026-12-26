@@ -42,10 +42,11 @@ func (s *Service) Revive(ctx context.Context, orbID string) error {
 // 连上之前 reviveIfLost 不再拉起第二次，一直连不上由 connect 超时处理。
 func (s *Service) respawn(ctx context.Context, orbID, from string) error {
 	s.mu.Lock()
+	marked := s.respawning[orbID]
 	s.respawning[orbID] = true
 	s.mu.Unlock()
-	_, _, err := s.transitionThen(ctx, orbID, from, StateWaking, map[string]any{"reason": "link lost"}, s.spawnIn)
-	if err != nil {
+	_, moved, err := s.transitionThen(ctx, orbID, from, StateWaking, map[string]any{"reason": "link lost"}, s.spawnIn)
+	if !moved && !marked { // 没有拉起（例如原来的机器刚连回来）：撤掉自己记的，之后真的掉线照常处理
 		s.mu.Lock()
 		delete(s.respawning, orbID)
 		s.mu.Unlock()

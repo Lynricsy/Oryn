@@ -139,8 +139,8 @@ func (e *prebuildEnv) builders(prj string) []db.Orb {
 	return out
 }
 
-// startBuilder 反复对账直到项目多出一台构建 orb（越过 debounce），返回它。按「多出来的 orb」认，不看它此刻是不是还在构建：
-// 假 setup 瞬间就完，机器忙时读到之前它可能已经构建完、被回收，之后不会再建。
+// startBuilder 反复对账直到项目有一台构建 orb（越过 debounce），返回它。多出来的 orb 即使已经不在构建也算：假 setup 瞬间就完，
+// 机器忙时读到之前它可能已经构建完、被回收，之后不会再建。
 func (e *prebuildEnv) startBuilder(prj string) db.Orb {
 	e.t.Helper()
 	ctx := context.Background()
@@ -161,6 +161,10 @@ func (e *prebuildEnv) startBuilder(prj string) db.Orb {
 	var b db.Orb
 	require.Eventually(e.t, func() bool {
 		e.svc.prebuildReconcile(ctx)
+		if bs := e.builders(prj); len(bs) == 1 {
+			b = bs[0]
+			return true
+		}
 		added := slices.DeleteFunc(orbIDs(), func(id string) bool { return slices.Contains(before, id) })
 		if len(added) != 1 {
 			return false

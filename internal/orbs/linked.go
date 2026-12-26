@@ -107,12 +107,15 @@ func (s *Service) SyncLinked(ctx context.Context, orbID string) error {
 	return s.syncLinked(ctx, orbID, false)
 }
 
-// syncLinked 同 SyncLinked；pendingOnly 为真时，轮到它时已经没有待克隆的挂载（runPhase 先带上了）就不再重做一次。
-func (s *Service) syncLinked(ctx context.Context, orbID string, pendingOnly bool) error {
+// syncLinked 同 SyncLinked；skipReady 为真时，轮到它时挂载已经全部就绪（runPhase 先带上了）就不再重做一次。
+func (s *Service) syncLinked(ctx context.Context, orbID string, skipReady bool) error {
 	unlock := s.lockLinked(orbID)
 	defer unlock()
-	if pendingOnly && !s.pendingLinked(ctx, orbID) {
-		return nil
+	if skipReady {
+		rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+		if err == nil && !slices.ContainsFunc(rows, func(r db.ListOrbReposRow) bool { return r.State != string(apigen.LinkedRepoReady) }) {
+			return nil
+		}
 	}
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
