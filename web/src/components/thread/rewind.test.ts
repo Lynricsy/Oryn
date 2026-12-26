@@ -5,6 +5,7 @@ import {
 	attachmentSendTimeoutMs,
 } from "../../lib/attachments";
 import { getThreadStore } from "../../state/stores";
+import { uiStore } from "../../state/ui";
 import { draftFromLeafSwitch, regenerateTurn, rewindTo } from "./rewind";
 
 const cmd = vi.fn();
@@ -163,6 +164,49 @@ describe("rewindTo", () => {
 			.filter((c) => c[0] === T)
 			.map((c) => (c[1] as { type: string } | undefined)?.type);
 		expect(types).toEqual(["switch_leaf", "resume_after_ask_reanswer"]);
+	});
+
+	it("记下离开的几轮；接连回退合在一起，切到别的分支不算", async () => {
+		const T = "T-left-turns";
+		const e = (
+			seq: number,
+			id: string,
+			parentId: string | null,
+			role: string,
+		) => ({
+			seq,
+			file: "main.jsonl",
+			entryId: id,
+			parentId,
+			type: "message",
+			ts: seq,
+			payload: { message: { role, content: [{ type: "text", text: id }] } },
+		});
+		const entries = [
+			e(1, "u1", null, "user"),
+			e(2, "a1", "u1", "assistant"),
+			e(3, "u2", "a1", "user"),
+			e(4, "a2", "u2", "assistant"),
+			e(5, "u3", "a2", "user"),
+			e(6, "a3", "u3", "assistant"),
+		];
+		const left = () => uiStore.getState().rewound[T]?.turns;
+		const at = (leafEntryId: string) =>
+			getThreadStore(T).setState({ entries, leafEntryId, lastSeq: 6 } as never);
+		cmd.mockResolvedValue({ cancelled: false });
+		at("a3");
+		await rewindTo(T, "u3");
+		expect(left()).toEqual(["u3"]);
+		at("a2");
+		await rewindTo(T, "a1", { rewindsBefore: false });
+		expect(left()).toEqual(["u3", "u2"]);
+		at("a3"); // 撤销回退之后再退到 u3 之前：u2 又在当前对话里了
+		await rewindTo(T, "u3");
+		expect(left()).toEqual(["u3"]);
+		uiStore.getState().setRewound(T, null);
+		at("a1");
+		await rewindTo(T, "a3", { rewindsBefore: false });
+		expect(left()).toBeUndefined();
 	});
 });
 

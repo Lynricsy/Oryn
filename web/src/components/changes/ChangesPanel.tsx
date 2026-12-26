@@ -64,6 +64,7 @@ import {
 	useWidthAtLeast,
 	useWorkspaceActivity,
 } from "../files/hooks";
+import { useOrbOf } from "../thread/ThreadHeader";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
@@ -108,6 +109,7 @@ import { ReviewBar, ReviewOverview } from "./ReviewOverview";
 import RunReview from "./RunReview";
 import { ShipButton } from "./ShipButton";
 import { useRecordedChanges } from "./turn-snapshot";
+import { canUndo } from "./turn-undo";
 
 /**
  * 「同步 ▾」：复制在本地检出里运行的 `oryn sync` 命令（持续镜像 / 一次性应用）。
@@ -542,6 +544,7 @@ function ChangesView({
 }): ReactNode {
 	const { t } = useTranslation();
 	const orbState = useThread(threadId, (s) => s.orb?.state);
+	const byTurn = canUndo(useOrbOf(threadId));
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const threadState = useIndex((s) => s.threads[threadId]?.state);
 	const workState = useIndex((s) => s.threads[threadId]?.workState);
@@ -914,6 +917,9 @@ function ChangesView({
 						setScope(s);
 					}}
 					onCompareBranch={() => setBasePrompt(true)}
+					onByTurn={
+						byTurn ? () => uiStore.getState().openTurnList(threadId) : undefined
+					}
 					baseName={status?.base?.name ?? base}
 					commits={commits.list}
 					truncated={commits.truncated}
