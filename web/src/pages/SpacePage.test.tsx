@@ -287,6 +287,25 @@ describe("SpacePage", () => {
 		expect(server.threads.get(M9_IDS.spaceIdle)?.spaceId).toBeUndefined();
 	});
 
+	it("归档确认框开着时线程跑完换了分段：框还在", async () => {
+		mount(1280);
+		await screen.findByTestId("space-threads");
+		const cur = {
+			...(indexStore.getState().threads[M9_IDS.spaceWorking] as Thread),
+			worktree: { path: "/w", branch: "b" } as Thread["worktree"],
+		};
+		act(() => indexStore.getState().upsertThread(cur));
+		const card = document.querySelector(
+			`[data-thread-card="${M9_IDS.spaceWorking}"]`,
+		) as HTMLElement;
+		fireEvent.click(within(card).getByRole("button", { name: "线程操作" }));
+		fireEvent.click(await screen.findByRole("menuitem", { name: /已交付/ }));
+		await screen.findByRole("dialog");
+		act(() => indexStore.getState().upsertThread({ ...cur, state: "idle" }));
+		expect(sectionIds("已停下")).toContain(M9_IDS.spaceWorking);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("「加入线程」：搜索自己的工作线程，点选即加入", async () => {
 		mount(1280);
 		fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));

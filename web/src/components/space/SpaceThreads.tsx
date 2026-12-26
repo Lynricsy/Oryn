@@ -58,11 +58,17 @@ export function groupSpaceThreads(
 	};
 }
 
-function CardMenu({ thread }: { thread: Thread }): ReactNode {
+type Archive = ReturnType<typeof useArchiveThread>["archive"];
+
+function CardMenu({
+	thread,
+	archive,
+}: {
+	thread: Thread;
+	archive: Archive;
+}): ReactNode {
 	const { t } = useTranslation();
 	const [error, setError] = useState<unknown>(null);
-	// 有 worktree 的 runner 线程先问是否一并移除
-	const { archive, dialog } = useArchiveThread();
 	const act = (fn: () => Promise<unknown>) => () => {
 		setError(null);
 		fn().catch(setError);
@@ -103,7 +109,6 @@ function CardMenu({ thread }: { thread: Thread }): ReactNode {
 					/>
 				)}
 			/>
-			{dialog}
 		</span>
 	);
 }
@@ -111,9 +116,11 @@ function CardMenu({ thread }: { thread: Thread }): ReactNode {
 function Section({
 	title,
 	threads,
+	archive,
 }: {
 	title: string;
 	threads: readonly Thread[];
+	archive: Archive;
 }): ReactNode {
 	if (threads.length === 0) return null;
 	return (
@@ -126,7 +133,7 @@ function Section({
 				<ThreadCard
 					key={th.id}
 					threadId={th.id}
-					actions={<CardMenu thread={th} />}
+					actions={<CardMenu thread={th} archive={archive} />}
 				/>
 			))}
 		</section>
@@ -229,17 +236,36 @@ export function SpaceThreads({ spaceId }: { spaceId: string }): ReactNode {
 		() => groupSpaceThreads(Object.values(threads), spaceId, Date.now()),
 		[threads, spaceId],
 	);
+	// 有 worktree 的 runner 线程先问是否一并移除；确认框不放在卡片里：线程状态一变，卡片就换到别的分段
+	const { archive, dialog } = useArchiveThread();
 	const empty = Object.values(groups).every((g) => g.length === 0);
 	return (
 		<div data-testid="space-threads" className="flex flex-col gap-4">
 			{empty && <EmptyLine>{t("space.noThreads")}</EmptyLine>}
-			<Section title={t("space.needYou")} threads={groups.needYou} />
-			<Section title={t("space.running")} threads={groups.running} />
-			<Section title={t("space.stopped")} threads={groups.stopped} />
-			<Section title={t("space.archivedRecent")} threads={groups.archived} />
+			<Section
+				title={t("space.needYou")}
+				threads={groups.needYou}
+				archive={archive}
+			/>
+			<Section
+				title={t("space.running")}
+				threads={groups.running}
+				archive={archive}
+			/>
+			<Section
+				title={t("space.stopped")}
+				threads={groups.stopped}
+				archive={archive}
+			/>
+			<Section
+				title={t("space.archivedRecent")}
+				threads={groups.archived}
+				archive={archive}
+			/>
 			<div>
 				<AddThread spaceId={spaceId} />
 			</div>
+			{dialog}
 		</div>
 	);
 }
