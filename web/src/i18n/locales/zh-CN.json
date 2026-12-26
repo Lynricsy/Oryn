@@ -1625,6 +1625,7 @@
 		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",
 		"askTitle": "agent 在提问",
 		"askTyped": "已当作文字输入",
+		"askReview": "再按回车提交",
 		"askSteps": {
 			"label": "分步回答",
 			"title": "{{title}}（共 {{n}} 题）",

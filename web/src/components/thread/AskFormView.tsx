@@ -1144,6 +1144,8 @@ export function AskFormBody({
 	// 再按一次回车才提交。只有一题时回车直接提交
 	const [at, setAt] = useState(0);
 	const current = doc.fields[at];
+	/** 都答过一遍了：再按一次回车就提交 */
+	const reviewing = at > 0 && !current;
 	const digitField =
 		current?.kind === "choice" && !current.select ? current : undefined;
 	/** 换题后要把焦点带过去：文字题与下拉框总是要，选项题只在焦点本来就在卡里时要（留在输入框里照样能按数字） */
@@ -1494,7 +1496,7 @@ export function AskFormBody({
 									})}
 								</span>
 							)}
-							<AskTypedNote typed={typed} />
+							<AskTypedNote typed={typed} review={reviewing} />
 						</div>
 						{req.declinable ? (
 							<Button
@@ -1528,12 +1530,12 @@ export function AskFormBody({
 							disabled={exposed}
 						>
 							{t("common.submit")}
-							<ButtonKey>
-								{/* 还要接着答下一题时，回车不是提交 */}
-								{(totalFields === 1 ? digitField : at > 0 && !current)
-									? "↵"
-									: shortcutKey}
-							</ButtonKey>
+							{/* 还要接着答下一题时，回车和组合键都不提交 */}
+							{(reviewing || !digitField || totalFields === 1) && (
+								<ButtonKey>
+									{reviewing || digitField ? "↵" : shortcutKey}
+								</ButtonKey>
+							)}
 						</Button>
 					</div>
 				</form>

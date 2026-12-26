@@ -1625,6 +1625,7 @@
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
 		"askTyped": "Treated as typing",
+		"askReview": "Press Enter again to submit",
 		"askSteps": {
 			"label": "Step-by-step answers",
 			"title": "{{title}} ({{n}} questions)",

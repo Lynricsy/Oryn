@@ -196,13 +196,21 @@ export function QuestionBlock({
 	);
 }
 
-/** 提问卡底栏左侧：刚把数字当文字补回输入框时说一句，平时空着。 */
-export function AskTypedNote({ typed }: { typed: boolean }): ReactNode {
+/** 提问卡底栏左侧：刚把数字当文字补回输入框时说一句，平时空着。`review` 时只对读屏说回车会提交（焦点还在输入框里）。 */
+export function AskTypedNote({
+	typed,
+	review = false,
+}: {
+	typed: boolean;
+	review?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 			<span role="status" className="pointer-coarse:hidden">
-				{typed && t("ui.askTyped")}
+				{typed
+					? t("ui.askTyped")
+					: review && <span className="sr-only">{t("ui.askReview")}</span>}
 			</span>
 		</span>
 	);
@@ -515,7 +523,7 @@ export function AskStepper({
 				)}
 			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
-				<AskTypedNote typed={typed} />
+				<AskTypedNote typed={typed} review={!question} />
 				{step > 0 && !editing && (
 					<Button onClick={() => go(step - 1)}>{t("ui.askSteps.back")}</Button>
 				)}
