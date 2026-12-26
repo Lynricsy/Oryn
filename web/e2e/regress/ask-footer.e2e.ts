@@ -73,7 +73,13 @@ const LONG_ASK = { question: QUESTION, options: OPTIONS, multi: true };
 /** 每种卡：挂在哪条线程、请求（不写就用 mock 自带的）、底栏里要够得着的按钮。 */
 const CARDS: Record<
 	string,
-	{ thread?: string; req?: object; button: string; pick?: boolean }
+	{
+		thread?: string;
+		req?: object /** 先点它，按钮才出现 */;
+		first?: string;
+		button: string;
+		pick?: boolean;
+	}
 > = {
 	协调者的提问: {
 		thread: SPACE,
@@ -124,6 +130,7 @@ const CARDS: Record<
 			options: ["Approve", "Approve launch for this session", "Deny"],
 			approval: true,
 		}),
+		first: "看全文",
 		button: "允许",
 	},
 	换配置: { button: "批准" },
@@ -158,14 +165,21 @@ const reachable = (button: Locator) =>
 		return shown(title) ? "" : "标题被盖住";
 	});
 
-for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
-	CARDS,
-))
+for (const [
+	name,
+	{ thread = WORK, req, first, button, pick },
+] of Object.entries(CARDS))
 	test(`${name}：按钮一直看得见，内容自己滚`, async ({ page, isMobile }) => {
 		await seed(page, thread, ...(req ? [req] : []));
 		await page.goto(`/t/${thread}`);
 		const card = page.getByTestId("dock-tray").getByRole("dialog");
 		const go = card.getByRole("button", { name: button, exact: true });
+		if (first) {
+			const open = card.getByRole("button", { name: first, exact: true });
+			await expect(open).toBeAttached();
+			expect(await reachable(open), first).toBe("");
+			await open.click();
+		}
 		await expect(go).toBeAttached();
 		for (const height of isMobile ? [844] : [800, 500]) {
 			await page.setViewportSize({ width: isMobile ? 390 : 1280, height });
