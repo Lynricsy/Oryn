@@ -116,6 +116,10 @@ export interface ToolFacts {
 	counts: ToolCounts;
 	/** 逐文件的改动，按结果里的顺序；只有 edit / write 确认改动了文件时才有。 */
 	changes?: ToolFileChange[];
+	/** 转入后台、还不知道结局的命令（任务被取消，或分享页这类看不到任务状态的地方）：`ok` 只说明启动了。 */
+	unsettled?: true;
+	/** 应用了暂存的改动（`resolve`）：写过文件，但结果没有逐文件记录，不进 `changed`。 */
+	applied?: true;
 	/** agent 给这次调用写的意图（参数 `i`）；旧记录没有。 */
 	intent?: string;
 	/** 命令原文（bash）。 */
@@ -329,16 +333,33 @@ function factsOf(input: ToolCallInput): ToolFacts {
 		case "bash": {
 			const code = num(detailsRecord(result)?.exitCode);
 			const command = str(args.command);
+			const frame = asyncFrameOf(result?.details);
 			return {
 				tool,
 				status,
 				...(command ? { command } : {}),
+				...(frame &&
+				frame.state !== "completed" &&
+				input.jobStatus !== "completed"
+					? { unsettled: true }
+					: {}),
 				...background,
 				files: [],
 				changed: [],
 				counts: code === null ? {} : { exitCode: code },
 			};
 		}
+		case "resolve":
+			return {
+				tool,
+				status,
+				files: [],
+				changed: [],
+				counts: {},
+				...(status === "ok" && detailsRecord(result)?.action === "apply"
+					? { applied: true }
+					: {}),
+			};
 		case "task": {
 			// 结果停在转入后台那一刻：后台子 agent 的结局不全在名册里，另看任务列表
 			const counts = taskCounts(

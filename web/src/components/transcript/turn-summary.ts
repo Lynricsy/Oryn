@@ -61,35 +61,59 @@ const RUNNERS = new Set([
 const CHECKERS =
 	/^(?:biome|eslint|jest|mypy|oxlint|phpunit|playwright|pytest|rspec|ruff|tsc|vitest)$/;
 const CHECK_TASK = /^(?:build|check|clippy|lint|test|tests|typecheck|vet)\b/;
+/** 运行器与任务名之间的连接词：`bun run test`、`python -m pytest`、`pnpm exec vitest`。 */
+const CONNECTORS = /^(?:run|exec|dlx|task|tool|x)$/;
+/** 带一个值的选项：值不是任务名。 */
+const VALUE_FLAGS =
+	/^(?:--cwd|--directory|--filter|--package|--prefix|--project|--with|--workspace|-C|-F|-p|-w)$/;
+/** 认出了检查器，但这次没在检查：装依赖、查版本、列用例、改格式。 */
+const NOT_CHECKING =
+	/^(?:install|install-deps|init|format|codegen|help|migrate|open|server|show-report|uninstall|--collect-only|--co|--dry-run|--help|--init|--list|--listTests|--showConfig|--version|-h|-V)$/;
 /** 管道、分号、换行、后台、替换：退出码不一定是检查自己的，不据此说通过没通过。 */
 const UNRELIABLE = /[|;`\n]|\$\(|(?<!&)&(?!&)/;
 
-/** 命令里的检查（测试、类型检查、构建……）叫什么；没有检查、或退出码说明不了检查结果时为 null。 */
-export function checkName(command: string): string | null {
+/** 一段命令是不是检查；任务名必须就在运行器该放任务的位置上（`npm install vitest` 不是检查）。 */
+function checkIn(words: readonly string[]): string | null {
+	const head = words[0] ?? "";
+	if (words.some((w) => NOT_CHECKING.test(w))) return null;
+	if (CHECKERS.test(head)) return head;
+	if (!RUNNERS.has(head)) return null;
+	const name = [head];
+	for (let i = 1; i < words.length; i++) {
+		const w = words[i] as string;
+		if (VALUE_FLAGS.test(w)) i++;
+		else if (w.startsWith("-")) continue;
+		else {
+			if (!CONNECTORS.test(w))
+				return CHECK_TASK.test(w) || CHECKERS.test(w)
+					? [...name, w].join(" ")
+					: null;
+			name.push(w);
+		}
+	}
+	return null;
+}
+
+/**
+ * 命令里最后一个检查（测试、类型检查、构建……）；没有检查、或退出码说明不了检查结果时为 null。
+ * `sole`：除了切目录没有别的命令，失败一定是它的；`a && b` 失败时说不清停在哪一个。
+ */
+export function checkOf(
+	command: string,
+): { name: string; sole: boolean } | null {
 	const plain = command.trim().replace(/\s*\d?>&\d/g, "");
 	if (UNRELIABLE.test(plain)) return null;
 	let name: string | null = null;
+	let ran = 0;
 	for (const part of plain.split("&&")) {
 		const words = part.trim().split(/\s+/);
 		// 前置的环境变量与 timeout 不算命令名
 		while (/^[A-Za-z_]\w*=/.test(words[0] ?? "")) words.shift();
 		if (words[0] === "timeout") words.splice(0, 2);
-		const head = words[0] ?? "";
-		if (CHECKERS.test(head)) {
-			name = head;
-			continue;
-		}
-		if (!RUNNERS.has(head)) continue;
-		const at = words
-			.slice(1, 5)
-			.findIndex((w) => CHECK_TASK.test(w) || CHECKERS.test(w));
-		if (at < 0) continue;
-		name = words
-			.slice(0, at + 2)
-			.filter((w) => !w.startsWith("-") && !w.includes("/"))
-			.join(" ");
+		if (words[0] !== "cd") ran++;
+		name = checkIn(words) ?? name;
 	}
-	return name;
+	return name === null ? null : { name, sole: ran === 1 };
 }
 
 function lastCheck(
@@ -97,14 +121,14 @@ function lastCheck(
 ): (TurnCheck & { at: number }) | undefined {
 	for (let i = facts.length - 1; i >= 0; i--) {
 		const f = facts[i] as ToolFacts;
-		// 改过文件以后没再检查：之前的结果说明不了现在
-		if (f.changed.length > 0) return undefined;
-		if (!f.command) continue;
-		const name = checkName(f.command);
-		if (!name) continue;
-		if (f.status === "ok") return { name, passed: true, at: i };
+		// 改过文件（或派出的子 agent 可能改过）以后没再检查：之前的结果说明不了现在
+		if (f.changed.length > 0 || f.applied || f.counts.agents) return undefined;
+		const check = f.command ? checkOf(f.command) : null;
+		if (!check) continue;
+		const { name, sole } = check;
+		if (f.status === "ok" && !f.unsettled) return { name, passed: true, at: i };
 		// 只认命令自己的退出码；超时、没跑起来的不算检查没通过
-		if (f.status === "error" && f.counts.exitCode)
+		if (f.status === "error" && f.counts.exitCode && sole)
 			return { name, passed: false, at: i };
 		return undefined;
 	}

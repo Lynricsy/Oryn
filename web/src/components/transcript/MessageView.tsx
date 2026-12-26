@@ -150,7 +150,7 @@ import {
 	isProgressUpdate,
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
-import type { LatestTurn } from "./turn-fold";
+import { isAnswer, type LatestTurn } from "./turn-fold";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -1835,14 +1835,12 @@ export function summarizeTurn(messages: readonly JsonRecord[]): TurnUsage {
 	return sum;
 }
 
-/** 回合内全部助手正文（段间空一行），供回合脚注的「复制」。 */
+/** 回合里每段说完的答复（段间空一行），供回合脚注的「复制」；途中的说明不带。一段都没说完的回合取末条正文。 */
 function turnText(turn: TurnUsage): string {
-	const texts: string[] = [];
-	for (const m of turn.messages) {
-		const text = textOfContent(m.content);
-		if (text) texts.push(text);
-	}
-	return texts.join("\n\n");
+	const answers = turn.messages.filter(isAnswer);
+	return (answers.length > 0 ? answers : turn.messages.slice(-1))
+		.map((m) => textOfContent(m.content))
+		.join("\n\n");
 }
 
 /** 回合脚注里的单个读数胶囊。 */

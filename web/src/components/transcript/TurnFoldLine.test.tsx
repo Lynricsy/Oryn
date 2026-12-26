@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../../api/queries";
+import * as clipboard from "../../lib/clipboard";
 import { realtime } from "../../realtime/socket";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -233,6 +234,29 @@ describe("整轮折叠行", () => {
 });
 
 describe("中断与旧回答", () => {
+	it("「复制」带上每段说完的答复，不带途中的说明", () => {
+		const copy = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(true);
+		const say = (seq: number, text: string, stopReason: string) =>
+			row(seq, {
+				role: "assistant",
+				timestamp: 370_000 + seq,
+				stopReason,
+				content: [{ type: "text", text }],
+			});
+		mount(
+			["a.ts"],
+			undefined,
+			[
+				say(3.1, "接着看测试", "toolUse"),
+				say(3.2, "结论", "stop"),
+				say(3.3, "更正一处", "stop"),
+			],
+			true,
+		);
+		fireEvent.click(screen.getByTestId("latest-copy"));
+		expect(copy).toHaveBeenCalledWith("结论\n\n更正一处");
+	});
+
 	it("中断的回合有「继续」，点了从停下的地方接着做", () => {
 		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined as never);
 		mount(

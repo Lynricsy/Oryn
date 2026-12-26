@@ -20,6 +20,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { asyncFrameOf } from "../../lib/async-jobs";
+import { displayPath } from "../../lib/run-changes";
 import { elapsedSince } from "../../lib/server-clock";
 import { callJobs } from "../../state/jobs";
 import { useThread } from "../../state/stores";
@@ -33,6 +34,7 @@ import {
 } from "../../tool-render/facts";
 import { PictureStrip, useLiveNow } from "../../tool-render/parts";
 import { resultImagesOf } from "../../tool-render/util";
+import { sessionCwdBefore } from "../embeds/atoms";
 import { useThreadJobs } from "../thread/jobs-hooks";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -230,10 +232,17 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 	const slot = useContext(TurnFoldSlotContext);
 	const awaiting = useThread(
 		ctx.threadId,
-		(s) => fold.live && !ctx.readOnly && s.pendingUi.length > 0,
+		(s) =>
+			fold.live && !ctx.readOnly && !ctx.subSession && s.pendingUi.length > 0,
 	);
 	const facts = useMemo(() => inputs.map(toolFacts), [inputs]);
 	const summary = useMemo(() => summarizeToolFacts(facts), [facts]);
+	// 同一文件可能一次写相对、一次写绝对路径：与改动芯片同一口径归并，不把它数成两个
+	const cwd = useThread(ctx.threadId, (s) =>
+		summary.files.length > 1
+			? (sessionCwdBefore(s.entries, undefined) ?? s.thread?.cwd)
+			: undefined,
+	);
 	const now = useLiveNow(fold.live);
 	// 已结束：到最后一条助手消息流式结束为止；没有这个时间时退回最晚的工具结果
 	let end = fold.live ? undefined : fold.endedAt;
@@ -258,10 +267,10 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 	const said = useMemo(
 		() =>
 			summarizeTurn(facts, {
-				files: summary.files,
+				files: [...new Set(summary.files.map((f) => displayPath(f, cwd)))],
 				filesListed: !fold.live && slot?.listsFiles === true,
 			}),
-		[facts, summary.files, fold.live, slot],
+		[facts, summary.files, cwd, fold.live, slot],
 	);
 	const lead = said.leads
 		.map((l) => leadText(t, l, fold.live, slot?.ownsFileCount === true))

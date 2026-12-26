@@ -274,6 +274,10 @@ describe("本轮改动芯片", () => {
 					},
 				]),
 			]);
+			// 折叠行与芯片同一口径：只写一个 a.ts
+			expect(
+				foldButtons()[0]?.querySelector("[data-fold-lead]")?.textContent,
+			).toBe("改了 a.ts");
 			fireEvent.click(chips()[0] as HTMLButtonElement);
 			const run = uiStore.getState().runReview[THREAD]?.run;
 			expect(

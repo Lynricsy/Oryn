@@ -154,7 +154,7 @@ const ANSWER_STOPS: Readonly<Record<string, true>> = {
 	aborted: true,
 };
 
-function isAnswer(message: JsonRecord): boolean {
+export function isAnswer(message: JsonRecord): boolean {
 	return (
 		Object.hasOwn(ANSWER_STOPS, String(message.stopReason)) && hasText(message)
 	);
@@ -243,7 +243,7 @@ function followUpsIn(
 	let previous: number | undefined;
 	for (const i of agent) {
 		const row = rows[i];
-		if (row?.kind !== "message") continue;
+		if (row?.kind !== "message" || row.live) continue;
 		if (i !== answer && !isAnswer(row.message)) continue;
 		const from = previous;
 		previous = i;
@@ -293,9 +293,10 @@ export function foldTurns(
 		// 进行中：最近几行保持展开；已结束：最后一条带正文的助手消息是答复。答复只收附带的工具卡
 		const settled = agent.findLastIndex((i) => {
 			const row = rows[i];
-			// 出错、中止的正文后面多半是自动重试，不算说完
+			// 流式中的消息先带着 `stop`，后面可能还有工具调用；出错、中止的正文后面多半是自动重试：都不算说完
 			return (
 				row?.kind === "message" &&
+				!row.live &&
 				isAnswer(row.message) &&
 				(row.message.stopReason === "stop" ||
 					row.message.stopReason === "length")

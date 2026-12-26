@@ -455,6 +455,24 @@ describe("foldTurns：说完的答复与成果", () => {
 		});
 	});
 
+	it("正在流式的消息先带着 stop：后面还可能接工具，不当成说完的答复去收它前面的过程", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			row(
+				3,
+				{
+					role: "assistant",
+					timestamp: 3000,
+					stopReason: "stop",
+					content: [...text("我再检查一下"), call("b")],
+				},
+				true,
+			),
+		];
+		expect(foldTurns(rows, startsOf(rows), 1)).toEqual([]);
+	});
+
 	it("中途说明仍随过程收起", () => {
 		const rows = [
 			user(1),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type ToolCallInput, toolFacts } from "../../tool-render/facts";
-import { checkName, fileNames, summarizeTurn } from "./turn-summary";
+import { checkOf, fileNames, summarizeTurn } from "./turn-summary";
 
 const ok = (details: unknown = {}) => ({ content: [], details });
 const edit = (path: string, i?: string, lines = 1): ToolCallInput => ({
@@ -25,15 +25,17 @@ function sum(calls: ToolCallInput[], filesListed = false) {
 	return summarizeTurn(facts, { files, filesListed });
 }
 
-describe("checkName", () => {
+describe("checkOf", () => {
 	it.each([
 		["bun run check", "bun run check"],
 		["cd web && CI=1 bun run test src/a.test.ts 2>&1", "bun run test"],
 		["timeout 60 go test ./internal/api/...", "go test"],
 		["bunx vitest run src/a.test.ts", "bunx vitest"],
 		["bun run check && bun run build", "bun run build"],
+		["pnpm --filter web exec vitest run", "pnpm exec vitest"],
+		["python -m pytest tests", "python pytest"],
 	])("%s → %s", (command, name) => {
-		expect(checkName(command)).toBe(name);
+		expect(checkOf(command)?.name).toBe(name);
 	});
 
 	it.each([
@@ -44,8 +46,13 @@ describe("checkName", () => {
 		"cat test.txt",
 		"ls build",
 		"git commit -m test",
+		"npm install -D vitest",
+		"python -m pip install pytest",
+		"npx playwright install",
+		"tsc --version",
+		"bun add eslint",
 	])("%s 说明不了检查结果", (command) => {
-		expect(checkName(command)).toBeNull();
+		expect(checkOf(command)).toBeNull();
 	});
 });
 
@@ -70,6 +77,48 @@ describe("summarizeTurn", () => {
 		const s = sum([edit("a.ts"), bash("bun test"), edit("a.ts")]);
 		expect(s.check).toBeUndefined();
 		expect(s.recovered).toBe(false);
+	});
+
+	it("几条命令连着跑、中间断了：说不清停在哪一个，不点名", () => {
+		expect(
+			sum([bash("bun run check && bun run build", 1)]).check,
+		).toBeUndefined();
+		expect(sum([bash("cd web && bun run test", 1)]).check).toEqual({
+			name: "bun run test",
+			passed: false,
+		});
+	});
+
+	it("转入后台的检查：只有任务明确完成了才写通过", () => {
+		const started: ToolCallInput = {
+			name: "bash",
+			args: { command: "bun run test" },
+			result: ok({ async: { state: "running", jobId: "j1", type: "bash" } }),
+		};
+		expect(sum([started]).check).toBeUndefined();
+		expect(sum([{ ...started, jobStatus: "cancelled" }]).check).toBeUndefined();
+		expect(sum([{ ...started, jobStatus: "completed" }]).check).toEqual({
+			name: "bun run test",
+			passed: true,
+		});
+	});
+
+	it("检查之后应用了暂存的改动、或派过子 agent：不写检查结果；放弃预览不影响", () => {
+		const resolve = (action: string): ToolCallInput => ({
+			name: "resolve",
+			args: { action, reason: "r" },
+			result: ok({ action, reason: "r", sourceToolName: "ast_edit" }),
+		});
+		expect(sum([bash("bun test"), resolve("apply")]).check).toBeUndefined();
+		expect(sum([bash("bun test"), resolve("discard")]).check?.passed).toBe(
+			true,
+		);
+		expect(
+			sum([
+				bash("bun test"),
+				{ name: "task", args: { agent: "task", task: "改一处" }, result: ok() },
+			]).check,
+		).toBeUndefined();
 	});
 
 	it("说完结论、顾问插话后又改了文件而没再检查：不能还写通过", () => {

@@ -894,10 +894,13 @@ export const Transcript = memo(function Transcript({
 	mainline = false,
 	rewind,
 	onHiddenReveal,
+	busy,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
 	intentKey?: string;
+	/** 这份转录自己是否在跑：子会话给自己的状态，不借主线程的；缺省按线程状态判断。 */
+	busy?: boolean;
 	footer?: ReactNode;
 	/** 顶部被玻璃页头覆盖的高度（px）。 */
 	insetTop?: number;
@@ -1024,7 +1027,7 @@ export const Transcript = memo(function Transcript({
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
 	const indexState = useIndex((s) => s.threads[threadId]?.state);
 	const ownState = useThread(threadId, (s) => s.thread?.state);
-	const working = (indexState ?? ownState) === "working";
+	const working = busy ?? (indexState ?? ownState) === "working";
 	// 用户气泡药丸的渲染环境（当前仓库、模型显示名）；分享页不读项目列表与模型目录
 	const tokenEnv = useTokenEnv(
 		useIndex((s) => (readOnly ? undefined : s.threads[threadId]?.projectId)),
@@ -1058,7 +1061,9 @@ export const Transcript = memo(function Transcript({
 	}, [working, rows, rewinding, retiredTools]);
 	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
 	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
-	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
+	const turnOpen =
+		working ||
+		(busy === undefined && (indexState ?? ownState) === "awaiting_input");
 	const openTurn = turnOpen ? turns.openStart : undefined;
 	const retries = useMemo(
 		() =>
