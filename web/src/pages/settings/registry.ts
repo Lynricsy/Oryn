@@ -10,6 +10,8 @@ interface EntrySpec {
 	icon: IconName;
 	/** 只在桌面 App 里出现 */
 	desktopOnly?: boolean;
+	/** 页面不在设置里：目录不列，搜索仍找得到，打开这个地址 */
+	to?: string;
 }
 
 interface GroupSpec {
@@ -47,7 +49,7 @@ const TREE = [
 			{ id: "bots", icon: "robot" },
 			{ id: "assistant-gate", icon: "gatekeeper" },
 			{ id: "assistant-memory", icon: "brain" },
-			{ id: "automations", icon: "clock" },
+			{ id: "automations", icon: "clock", to: "/automations" },
 		],
 	},
 	{
@@ -89,10 +91,16 @@ const TREE = [
 ] as const satisfies readonly GroupSpec[];
 
 export type SettingsGroup = (typeof TREE)[number]["id"];
-export type SettingsSection = (typeof TREE)[number]["entries"][number]["id"];
+type Entry = (typeof TREE)[number]["entries"][number];
+export type SettingsEntryId = Entry["id"];
+/** 设置里有页面的分区。 */
+export type SettingsSection = Exclude<
+	SettingsEntryId,
+	Extract<Entry, { to: string }>["id"]
+>;
 
 export interface SettingsEntry extends EntrySpec {
-	id: SettingsSection;
+	id: SettingsEntryId;
 	group: SettingsGroup;
 	hue: string;
 }
@@ -104,9 +112,14 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = TREE.flatMap((g) =>
 );
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] =
-	SETTINGS_ENTRIES.map((e) => e.id);
+	SETTINGS_ENTRIES.filter((e) => !e.to).map((e) => e.id as SettingsSection);
 
-/** 当前宿主下可见的分区（浏览器与移动壳里没有「桌面应用」）。 */
+/** 打开一个分区的地址。 */
+export function settingsPath(e: SettingsEntry): string {
+	return e.to ?? `/settings/${e.id}`;
+}
+
+/** 当前宿主下搜得到的分区（浏览器与移动壳里没有「桌面应用」）。 */
 export function visibleEntries(desktop: boolean): readonly SettingsEntry[] {
 	return SETTINGS_ENTRIES.filter((e) => !e.desktopOnly || desktop);
 }

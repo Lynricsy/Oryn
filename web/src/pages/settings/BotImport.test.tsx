@@ -137,7 +137,7 @@ describe("设置 → Bots → 导入", () => {
 		expect(report).toHaveTextContent("都处于暂停状态");
 		expect(
 			within(report).getByRole("link", { name: "去「自动化」启用" }),
-		).toHaveAttribute("href", "/settings/automations");
+		).toHaveAttribute("href", "/automations");
 		expect(
 			within(report).getByRole("link", { name: "打开主线" }),
 		).toBeInTheDocument();

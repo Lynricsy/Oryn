@@ -232,7 +232,7 @@ export function ToolApprovalBody({
 							style={{ border: 0, background: "transparent" }}
 						>
 							<ShowAllLines value>
-								<EditInput name={a.tool} args={a.edit} />
+								<EditInput name={a.tool} args={a.edit} plainOps />
 							</ShowAllLines>
 						</div>
 					)}

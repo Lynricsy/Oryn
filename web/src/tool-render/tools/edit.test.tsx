@@ -4,9 +4,11 @@
  */
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import i18n from "../../i18n";
 import { parseDiagnostics, parseDiff } from "../parts";
 import { ToolView } from "../ToolView";
 import type { ToolResultLike } from "../types";
+import { describeOpLine, parseFindReplace } from "./edit";
 
 function ok(text: string, details?: unknown): ToolResultLike {
 	return { content: [{ type: "text", text }], details };
@@ -242,5 +244,80 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		).container;
 		expect(discard.querySelector(".tv-outcome--discard")).not.toBeNull();
 		expect(discard.querySelector(".tv-meta")?.textContent).toBe("已放弃");
+	});
+});
+
+it.each([
+	["PUT 8.=8:", true, "替换第 8 行"],
+	["PUT 8.=10:", true, "替换第 8–10 行"],
+	["PUT 8.=10:", false, "替换第 8–10 行"],
+	["PUT 8*:", true, "替换第 8 行起的整块"],
+	["PUT <8:", true, "第 8 行前插入"],
+	["PUT >8*:", true, "第 8 行起的整块后插入"],
+	["PUT >$:", true, "末尾插入"],
+	["PUT >8 @fn", false, "剪下的内容贴到第 8 行后"],
+	["PUT 8.=9 @fn", false, "第 8–9 行换成剪下的内容"],
+	["CUT 8.=10 @fn", false, "删除第 8–10 行"],
+	["REM", false, "删除这个文件"],
+	["MV src/b.ts", false, "移到 src/b.ts"],
+	// 认不出的不猜，照原样显示
+	["PUT 8..10:", true, null],
+	["CUT >8", false, null],
+	["@@ -1,2 +1,2 @@", true, null],
+])("审批里的操作行 %s 写成人话", (line, body, want) => {
+	expect(describeOpLine(line, body, i18n.t)).toBe(want);
+});
+
+describe("审批里 Core 默认的编辑写法", () => {
+	const open = "@@:open a.ts\n";
+	const rows = (input: string) =>
+		parseFindReplace(input, i18n.t)?.map((f) => [
+			f.path,
+			f.ops,
+			f.rows.map((r) => `${r.kind} ${r.text}`),
+		]);
+
+	it("换掉的原文是删除行，插入时的原文是上下文，删掉的内容也看得到", () => {
+		expect(
+			rows(
+				`${open}@@:find\nold\n@@:rep\nnew\n\n@@:find\ngone\n@@:rep\n@@:open b.ts\n@@:find\nanchor\n@@:before\nfirst\n@@:find\nword\n@@:repn\nWord`,
+			),
+		).toEqual([
+			[
+				"a.ts",
+				2,
+				["hunk 第 1 处", "del old", "add new", "hunk 第 2 处", "del gone"],
+			],
+			[
+				"b.ts",
+				2,
+				[
+					"hunk 第 1 处",
+					"add first",
+					"ctx anchor",
+					"hunk 第 2 处 · 所有相同的地方都改",
+					"del word",
+					"add Word",
+				],
+			],
+		]);
+	});
+
+	it("转义的行还原成文件里的样子", () => {
+		expect(rows(`${open}@@:find\nx\n@@:rep\n\\@@:find`)?.[0]?.[2]).toEqual([
+			"del x",
+			"add @@:find",
+		]);
+	});
+
+	it.each([
+		"[a.ts]\nPUT 1.=1:\n+x",
+		`${open}@@:find\nx`,
+		`${open}@@:rep\nx`,
+		`${open}@@:mv b.ts`,
+		`${open}text`,
+		"@@:open \n@@:find\nx\n@@:rep\ny",
+	])("认不出就不拆，照原样显示：%j", (input) => {
+		expect(parseFindReplace(input, i18n.t)).toBeNull();
 	});
 });

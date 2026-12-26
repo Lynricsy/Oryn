@@ -3295,7 +3295,6 @@
 			"bots": "主 Bot 和专职 Bot，以及它们共用的设置。",
 			"assistant-gate": "Bot 对外发消息、改东西之前先过这一关。",
 			"assistant-memory": "全局助手记住的关于你的事。",
-			"automations": "定时任务、后台作业和操作记录。",
 			"agent-instructions": "agent 开工前读的指令、技能、命令和规则。",
 			"agent-subagents": "agent 能派出的帮手，各用什么模型。",
 			"mcp": "接进来的外部工具，谁能用、怎么授权。",
@@ -5581,9 +5580,27 @@
 			"delete": "删除",
 			"moveTo": "移动到",
 			"replaceAll": "全部替换",
-			"ops_one": "{{count}} 处操作",
-			"ops_other": "{{count}} 处操作",
-			"errorKind": "失败类型"
+			"ops_one": "{{count}} 处改动",
+			"ops_other": "{{count}} 处改动",
+			"errorKind": "失败类型",
+			"op": {
+				"line": "第 {{from}} 行",
+				"lines": "第 {{from}}–{{to}} 行",
+				"block": "第 {{from}} 行起的整块",
+				"replace": "替换{{lines}}",
+				"remove": "删除{{lines}}",
+				"insertBefore": "{{lines}}前插入",
+				"insertAfter": "{{lines}}后插入",
+				"insertEnd": "末尾插入",
+				"pasteOver": "{{lines}}换成剪下的内容",
+				"pasteBefore": "剪下的内容贴到{{lines}}前",
+				"pasteAfter": "剪下的内容贴到{{lines}}后",
+				"pasteEnd": "剪下的内容贴到末尾",
+				"removeFile": "删除这个文件",
+				"move": "移到 {{path}}",
+				"nth": "第 {{n}} 处",
+				"everywhere": "所有相同的地方都改"
+			}
 		},
 		"astEdit": {
 			"limit": "已达上限",
@@ -9075,11 +9092,6 @@
 	},
 	"automation": {
 		"schedules": "定时任务",
-		"projectSchedules": "项目定时（每次新建线程）",
-		"threadSchedules": "线程内定时",
-		"none": "还没有定时任务。",
-		"filteredBy": "只看项目「{{name}}」",
-		"showAll": "显示全部",
 		"nextRun": "下次 {{when}}",
 		"byAgent": "由 agent 创建",
 		"toggle": "启用「{{name}}」",
@@ -9087,7 +9099,6 @@
 		"runs": "运行记录",
 		"openThread": "打开线程",
 		"log": "操作记录",
-		"logHint": "Space、全局助手与 orb 内 agent 对线程做过的操作，新的在前，保留 90 天。",
 		"logEmpty": "还没有操作记录。",
 		"loadMore": "加载更多",
 		"auto": "自动",
@@ -9174,9 +9185,7 @@
 		"selfInitiatedHint": "主人没有要求；它带来的消息算主动消息，受每日推送上限约束",
 		"jobs": {
 			"title": "系统后台作业",
-			"hint": "Oryn 自己在后台定期运行的作业，只读；开关在各自的设置页里，点名称前往。",
-			"off": "未启用",
-			"never": "从未运行",
+			"never": "还没跑过",
 			"last": "上次 {{when}}",
 			"cadence": {
 				"research_web": "按各话题的检查时间",
@@ -9196,8 +9205,83 @@
 				"ok": "正常",
 				"failed": "失败",
 				"running": "运行中"
-			}
-		}
+			},
+			"ran": "跑过了"
+		},
+		"filter": {
+			"label": "筛选",
+			"all": "全部",
+			"new": "新线程",
+			"same": "同一线程",
+			"system": "系统"
+		},
+		"next24": "接下来 24 小时",
+		"items_other": "{{count}} 件",
+		"needsYou": "需要你",
+		"fine": "正常",
+		"search": "搜索",
+		"noMatch": "没找到「{{q}}」",
+		"empty": "还没有定时",
+		"onlyProject": "只看「{{name}}」",
+		"clearProject": "看全部项目",
+		"again": "再跑一次",
+		"records": "记录",
+		"onRequest": "收到请求时",
+		"orOnRequest": "{{rhythm}}，或收到请求时",
+		"byHand": "手动运行",
+		"waiting": "在等你回答",
+		"enable": "去启用",
+		"state": {
+			"runningFor": "运行中 {{d}}",
+			"doneIn": "完成，{{d}}",
+			"failedTimes": "连续失败 {{n}} 次",
+			"failedStopped": "失败 {{n}} 次，已停",
+			"never": "还没跑过",
+			"open": "没跑完"
+		},
+		"time": {
+			"under": "不到 1 分",
+			"min": "{{n}} 分",
+			"hour": "{{h}} 小时",
+			"hourMin": "{{h}} 小时 {{m}} 分"
+		},
+		"until": {
+			"now": "马上",
+			"min": "{{n}} 分钟后",
+			"hour": "{{h}} 小时后",
+			"hourMin": "{{h}} 小时 {{m}} 分后",
+			"day_other": "{{count}} 天后",
+			"day_one": "{{count}} 天后"
+		},
+		"day": {
+			"today": "今天",
+			"tomorrow": "明天"
+		},
+		"unknownReason": "没留下原因",
+		"logSpan": "近 90 天",
+		"reason": {
+			"aborted": "被中断",
+			"agent_crashed": "agent 崩溃了",
+			"agent_exited": "agent 中途退出",
+			"deliver_timeout": "消息没送进线程",
+			"environment_missing": "线程的环境找不到了",
+			"gate": "闸门没放行",
+			"github_agent_required": "GitHub Agent 账号没连上",
+			"interrupted": "服务重启时断了",
+			"outcome_unknown": "结果没确认",
+			"overlap": "上一次还没跑完",
+			"overlap_cap": "同时在跑的太多",
+			"project_archived": "项目已归档",
+			"stale": "太久没跑完",
+			"thread_archived": "线程已归档",
+			"thread_deleted": "线程被删了",
+			"thread_error": "回合出错"
+		},
+		"items_one": "{{count}} 件",
+		"comma": "，",
+		"bars_one": "最近 {{count}} 次运行，失败 {{failed}} 次",
+		"bars_other": "最近 {{count}} 次运行，失败 {{failed}} 次",
+		"stillOpen": "有一次还没结束"
 	},
 	"schedule": {
 		"discardTitle": "放弃对这条定时的修改？",
@@ -9408,7 +9492,12 @@
 				"5": "五",
 				"6": "六",
 				"7": "日"
-			}
+			},
+			"weekdays": "工作日",
+			"weekends": "周末",
+			"weekly": "每周{{days}}",
+			"monthly": "每月 {{days}} 日",
+			"onceOnly": "只跑一次"
 		}
 	},
 	"space": {

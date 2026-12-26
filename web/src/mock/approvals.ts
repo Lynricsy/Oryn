@@ -62,7 +62,7 @@ const EDIT: MockApproval = {
 	name: "edit",
 	args: {
 		input:
-			"[web/src/realtime/backoff.ts]\nPUT 8.=8:\n+export const MAX_DELAY = 15_000;",
+			"@@:open web/src/realtime/backoff.ts\n@@:find\nexport const MAX_DELAY = 30_000;\n@@:rep\nexport const MAX_DELAY = 15_000;",
 		i: "上限改成 15 秒",
 	},
 	title: "Allow tool: edit\nFile: web/src/realtime/backoff.ts",
