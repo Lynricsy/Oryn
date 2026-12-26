@@ -616,12 +616,60 @@ func TestExtendAndNetwork(t *testing.T) {
 	assert.Equal(t, CodeNetworkUnavailable, code, "创建时没有网卡的沙箱不能开网")
 }
 
+func (e *env) archive(state string) {
+	e.t.Helper()
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET archived_at = 5, state = ? WHERE id = ?`, state, e.thread)
+	require.NoError(e.t, err)
+}
+
+// 归档时一轮还在跑：沙箱留着、这一轮里照常可用，也能再开；这一轮结束后由对账销毁。取消归档的不销毁；一直不结束的到空闲超时为止。
+func TestArchivedMidTurnKeepsSandbox(t *testing.T) {
+	for _, c := range []struct {
+		name, then, reason string
+	}{
+		{"这一轮结束", `UPDATE threads SET state = 'idle'`, ReasonThreadArchived},
+		{"取消归档", `UPDATE threads SET archived_at = NULL, state = 'idle'`, ""},
+		{"一直不结束", "", ReasonIdle},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			sb := e.create(map[string]any{"network": "none"})
+			for _, state := range []string{"working", "awaiting_input"} {
+				e.archive(state)
+				e.s.ThreadRetired(e.thread, false)
+				e.s.Reconcile(e.ctx)
+				// ThreadRetired 在后台销毁：等到确实有机会动手
+				assert.Never(t, func() bool { return e.row(sb.ID).State != stateReady }, 100*time.Millisecond, 10*time.Millisecond, state)
+			}
+			_, code := e.call("list", map[string]any{})
+			assert.Empty(t, code)
+			if c.then == "" {
+				e.orbs.handle(sb.OrbID, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_ = json.NewEncoder(w).Encode(apigen.OrbSandboxJobList{Jobs: []apigen.OrbSandboxJob{}})
+				}))
+				e.clk.Add(31 * time.Minute)
+			} else {
+				_, err := e.st.DB.ExecContext(e.ctx, c.then)
+				require.NoError(t, err)
+			}
+			e.s.Reconcile(e.ctx)
+			if row := e.row(sb.ID); c.reason == "" {
+				assert.Equal(t, stateReady, row.State)
+			} else {
+				assert.Equal(t, stateDestroying, row.State)
+				assert.Equal(t, c.reason, *row.DestroyReason)
+			}
+		})
+	}
+}
+
 func TestCascade(t *testing.T) {
 	e := newEnv(t, nil)
 	a := e.create(map[string]any{"network": "none"})
 	b := e.create(map[string]any{"network": "none"})
 
 	// 线程归档
+	e.archive("idle")
 	e.s.ThreadRetired(e.thread, false)
 	require.Eventually(t, func() bool { return e.row(a.ID).State == stateDestroying && e.row(b.ID).State == stateDestroying },
 		5*time.Second, 10*time.Millisecond)

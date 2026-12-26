@@ -118,14 +118,22 @@ type resendRig struct {
 
 func newResendRig(t *testing.T) *resendRig {
 	t.Helper()
+	llm := &runLLM{file: filepath.Join(t.TempDir(), "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}
+	r := newRealRig(t, llm)
+	r.llm = llm
+	return r
+}
+
+// newRealRig 起一套控制面与钉住的真实 omp，模型端由 llm 扮演。
+func newRealRig(t *testing.T, llm http.Handler) *resendRig {
+	t.Helper()
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	dir := t.TempDir()
-	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"),
-		llm: &runLLM{file: filepath.Join(dir, "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}}
+	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold")}
 	sc := &scene{}
 	keepScene(t, s, sc, func() string { return r.id })
-	srv := httptest.NewServer(sc.watch(r.llm))
+	srv := httptest.NewServer(sc.watch(llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(dir, "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+

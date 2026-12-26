@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // EgressSecrets 是 egress 代理需要的密钥查询（*secrets.Vault 实现）。
@@ -482,7 +483,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 	return tg, nil
 }
 
-// workThread 返回 orb 唯一的未归档工作线程；没有或不止一个时为空串，读库失败返回错误。
+// workThread 返回 orb 唯一的未归档（或归档时那一轮还没结束的）工作线程；没有或不止一个时为空串，读库失败返回错误。
 func (s *Service) workThread(ctx context.Context, orbID string) (string, error) {
 	ths, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
 	if err != nil {
@@ -490,7 +491,7 @@ func (s *Service) workThread(ctx context.Context, orbID string) (string, error) 
 	}
 	var tid string
 	for _, th := range ths {
-		if th.Kind != threadKindWork || th.ArchivedAt != nil {
+		if th.Kind != threadKindWork || store.ArchivedAndDone(th) {
 			continue
 		}
 		if tid != "" {

@@ -566,6 +566,11 @@ func TestOnePasswordCtlCaller(t *testing.T) {
 		assert.Equal(t, CodeForbidden, ctlCode(err), c.thread)
 	}
 
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE threads SET state = 'working' WHERE id = 'T-archived'`)
+	require.NoError(t, err)
+	_, err = e.svc.OnLoginList(ctx, "orb-a", params("T-archived"))
+	require.NoError(t, err, "归档时还在跑的一轮照常可用")
+
 	res, err := e.svc.OnLoginGet(ctx, "orb-a", params("T-ok"))
 	require.NoError(t, err)
 	assert.Equal(t, testItemPass, *res.(apigen.LinkCtlLoginGetResult).Password)
