@@ -230,6 +230,20 @@ const ROWS: Row[] = [
 		true,
 		"[Oryn brand new thing · automatic] Something happened.",
 	],
+	[
+		"空间「发布」已读请求，尚未答复",
+		"messageStatus",
+		"neutral",
+		false,
+		`[Oryn message status · automatic] Space "发布" (${T}): read (spm_01MAK64ACGYRZKTS73QS4X5JGF).\nFor the model.`,
+	],
+	[
+		"消息没有送到空间「发布」",
+		"messageStatus",
+		"warn",
+		true,
+		`[Oryn message status · automatic] Space "发布" (${T}): undelivered (spm_01MAK64ACGYRZKTS73QS4X5JGF).\nFor the model.`,
+	],
 	// 消息自带的标记
 	[
 		"来自 Main",

@@ -269,6 +269,8 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
+	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
+	taggedSha string
 	// ownerReply 见 AutoMessage.OwnerReply。
 	ownerReply bool
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
@@ -320,6 +322,8 @@ type pendingCmd struct {
 	proc string
 	// imageRefs 是写出时内联图片的来源（帧上的已经去掉）：没写出去、换一条流重发时据此重新判定。
 	imageRefs []string
+	// rewrite 为真表示这条消息之前就写给过这个进程、结果未知，这是用同一个键再写一次：这次失败不说明之前那次没有执行。
+	rewrite bool
 	// send 是这条消息在 thread_sends 里的记录（见 outbox.go）；queueChange 是它对 Core 排队区的改动。
 	send        *outSend
 	queueChange *queueChange
@@ -1172,7 +1176,7 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 			if reason == framesLostReason {
 				again = append(again, r)
 			}
-			s.failTagged(t.id, p, reason)
+			s.endTagged(t.id, p, TurnEvent{Status: TurnUnknown}) // 写给它了，不知道执行没有：核对会话记录之后才有结论
 			delete(t.pending, id)
 			if p.onDrop != nil {
 				p.onDrop(t)
@@ -1541,6 +1545,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			s.stopForRefreshLocked(t)
 		}
 		s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
+		notifySessionSettled(s.observer(), t.id)
 	case "host_tool_call":
 		if t.kind != KindWork {
 			s.hostToolCallLocked(t, line)
@@ -1575,7 +1580,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
 		notStarted := s.voidPromptLocked(t, line)
-		s.onPromptResultLocked(t, line)
+		s.onPromptResultLocked(t, line, notStarted)
 		finishInputLocked(t, line)
 		if notStarted {
 			s.notStartedLocked(t, env)
@@ -1671,7 +1676,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		s.dropSent(p)
 	}
 	if r.Success && p.queueChange != nil {
-		s.applyQueueChangeLocked(t, *p.queueChange)
+		s.applyQueueChangeLocked(t, *p.queueChange, r.Data)
 	}
 	local := false
 	switch p.cmdType {
@@ -1756,6 +1761,10 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	if p.after != nil {
 		p.after(t, env, r.Data)
 	}
+	if undelivered(env) && s.driftSendLocked(t, p) {
+		s.recompute(ctx, t)
+		return
+	}
 	if undelivered(env) && s.requeueSendLocked(t, p) {
 		// 进程在它到达之前退出：重启后的进程就绪时再发，结果由重排的那条给出
 		s.recompute(ctx, t)
@@ -1834,6 +1843,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
+	if s.firstElsewhereLocked(t, h.ID) {
+		return
+	}
 	if p := t.pending[h.ID]; p != nil && h.Type == "set_loop_mode" {
 		if err := s.checkLoopConditionLocked(t, frame); err != nil {
 			delete(t.pending, h.ID)
@@ -1873,7 +1885,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.markStoppedLocked(t)
 	}
 	if attachmentCommands[h.Type] {
-		if err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID]); err != nil {
+		err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID])
+		if err == nil {
+			err = s.markTaggedLocked(t, frame, t.pending[h.ID])
+		}
+		if err != nil {
 			if none := (errNotResumed{}); errors.As(err, &none) {
 				r := t.pending[h.ID].send
 				s.withdrawLocked(t, r)
@@ -1899,8 +1915,12 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if p := t.pending[h.ID]; p != nil && changesQueue[h.Type] {
 		p.queueChange = &queueChange{}
 		_ = json.Unmarshal(frame, p.queueChange)
+		p.queueChange.rev = t.queueRev
 	}
 	frame = withoutImageRefs(frame)
+	if key := attemptKey(frame); key != "" {
+		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
+	}
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
 	if fail == "" && !t.agent.send(frame) {
@@ -1910,6 +1930,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			s.dropSent(p)
+			if s.driftSendLocked(t, p) {
+				return
+			}
 			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
@@ -1917,7 +1940,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
 			}
+			left := s.leaveSendLocked(t, p.send)
 			s.failCmdWith(t, p, fail, nil) // 连同认领的输入框草稿一起还原
+			if !left {
+				s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, fail)
+			}
 		}
 		return
 	}
@@ -2095,6 +2122,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			if rs.IsSettled != nil && !(*rs.IsSettled && flying) {
 				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
 					s.dropSentLocked(context.Background(), t)
+					notifySessionSettled(s.observer(), t.id)
 				}
 			}
 			t.unsynced = false
@@ -2226,7 +2254,7 @@ func eqPtr(a, b *string) bool {
 // 不算用户交互：从不唤醒 orb，orb 挂起时直接拒绝（见 passiveLocked）。协调线程只接受白名单内的命令。
 // reply 收到 omp 应答（id 仍为注入值，由调用方换回客户端 id）。
 func (s *Service) Command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error {
-	_, err := s.command(ctx, threadID, frame, reply, originUser, "")
+	_, err := s.command(ctx, threadID, frame, reply, originUser, autoInfo{})
 	return err
 }
 
@@ -2244,7 +2272,7 @@ func (s *Service) SetModel(ctx context.Context, threadID string, m apigen.ModelR
 		frames = append(frames, f)
 	}
 	for _, f := range frames {
-		if _, err := s.command(ctx, threadID, f, nil, originAuto, ""); err != nil {
+		if _, err := s.command(ctx, threadID, f, nil, originAuto, autoInfo{}); err != nil {
 			return err
 		}
 	}
@@ -2264,7 +2292,7 @@ func (s *Service) Abort(ctx context.Context, threadID string) error {
 	if !working {
 		return nil
 	}
-	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, "")
+	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, autoInfo{})
 	return err
 }
 
@@ -2296,15 +2324,10 @@ func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 }
 
 // command 是 Command 与 Deliver 的共同主体。originAuto（自动化投递）不清未读、不通知 Seen、不记用户交互
-// （记 agent 活动），唤醒逻辑相同。tag 是带标签投递的标签（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
+// （记 agent 活动），唤醒逻辑相同。auto 是自动投递记下的标签与另一方（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
 // 返回已登记的未决命令（只读查询与带附件的命令返回 nil）。用户发出的消息命令会带上尚未交给 agent 的写作块改稿
 // （见 takePendingDrafts）；命令未被受理时撤销送达标记。
-func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (*pendingCmd, error) {
-	return s.commandAs(ctx, threadID, frame, reply, origin, tag, false)
-}
-
-// commandAs 同 command；ownerReply 见 AutoMessage.OwnerReply。
-func (s *Service) commandAs(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string, ownerReply bool) (_ *pendingCmd, err error) {
+func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, auto autoInfo) (_ *pendingCmd, err error) {
 	route, cmdType := RouteCommand(frame)
 	switch route {
 	case RouteInvalidFrame:
@@ -2424,8 +2447,8 @@ func (s *Service) commandAs(ctx context.Context, threadID string, frame json.Raw
 	if !messageCommands[cmdType] || origin != originUser {
 		claim = nil
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, ownerReply: ownerReply, drafts: drafts, stop: stop}
-	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: tag}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, ownerReply: auto.ownerReply, drafts: drafts, stop: stop}
+	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
 		//（rev 期间没变才还原内容）
@@ -2877,7 +2900,7 @@ func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) { s.failCmdWi
 
 // failCmdWith 同 failCmd；cause 带错误码时应答带上它，附件不可发送（attachment_withheld）时另带附件 id。
 func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause error) {
-	if s.leaveSendLocked(t, p.send) {
+	if s.driftSendLocked(t, p) || s.leaveSendLocked(t, p.send) {
 		return
 	}
 	if len(p.drafts) > 0 {
@@ -2897,7 +2920,7 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	}
 	resp, _ := json.Marshal(m)
 	s.deliver(p, resp)
-	s.failTagged(t.id, p, reason)
+	s.failTaggedAs(t.id, p, reason, true)
 }
 
 // deliverAttachments 等 agent 与 orb 就绪后把附件投递到 orb，返回要追加到消息末尾的附件块。

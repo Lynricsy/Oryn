@@ -234,8 +234,8 @@ func TestStoppedBySurvivesWithheldReport(t *testing.T) {
 	chat := e.spaceChat(e.space("Alpha", ""))
 	id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"w"}`, true))["threadId"].(string)
 	e.c.SetReadSecrets(fakeReadSecrets{err: secrets.ErrUnreadable}, fakeReadSecrets{})
-	e.c.deliverReport(e.ctx, db.ThreadReport{ThreadID: id, ReportTo: chat.ID, Gen: "rep_x"}, threads.StateIdle,
-		reportBody{Outcome: threads.TurnAborted, Reply: "body", StoppedBy: "owner"}, false, true)
+	e.c.deliverReport(e.ctx, db.ThreadReport{ThreadID: id, ReportTo: chat.ID, Gen: "rep_x_0000"}, threads.StateIdle,
+		reportBody{Outcome: threads.TurnAborted, Reply: "body", StoppedBy: "owner"}, true)
 	b := e.reportOf(id)
 	assert.Equal(t, "owner", b.StoppedBy)
 	assert.Empty(t, b.Reply)
@@ -285,7 +285,7 @@ func TestStoppedByWithOtherReportFields(t *testing.T) {
 	send := func(dropped int64) string {
 		t.Helper()
 		sc := &reportScript{steps: []string{"ack"}}
-		e.c.autoDeliver = sc.deliver
+		e.c.autoDeliver = reads(e.c, sc.deliver)
 		if dropped > 0 {
 			e.c.reportDropped(e.ctx, chat.ID, dropped)
 		}
@@ -315,10 +315,10 @@ func TestStoppedByWithOtherReportFields(t *testing.T) {
 
 	d.leave(e, sp, target.ID)
 	sc := &reportScript{steps: []string{"ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{
-		ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_out"}))
-	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: "rep_out", Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner}})
+		ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_out_0000"}))
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: "rep_out_0000", Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner}})
 	e.waitReport(target.ID)
 	require.Len(t, sc.sentTexts(), 1)
 	assertScopeNotice(t, sc.sentTexts()[0], target, "stoppedBy", "aborted", "owner\"")

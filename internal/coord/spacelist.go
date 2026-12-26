@@ -42,10 +42,12 @@ type spaceItem struct {
 type spaceList struct {
 	Spaces []spaceItem `json:"spaces"`
 	// Total 是符合条件的总数，与这次返回几个无关。
-	Total             int    `json:"total"`
-	NextOffset        int    `json:"nextOffset,omitempty"`
-	ArchivedNotListed int    `json:"archivedNotListed"`
-	Notice            string `json:"notice,omitempty"`
+	Total             int `json:"total"`
+	NextOffset        int `json:"nextOffset,omitempty"`
+	ArchivedNotListed int `json:"archivedNotListed"`
+	// LostNotices 是没能送到本对话的消息状态通知（首行），列出一次就清掉。
+	LostNotices []string `json:"undeliveredNotices,omitempty"`
+	Notice      string   `json:"notice,omitempty"`
 }
 
 func (s *Service) toolListSpaces(ctx context.Context, c toolCtx) (any, error) {
@@ -64,6 +66,9 @@ func (s *Service) toolListSpaces(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	out := spaceList{Spaces: []spaceItem{}}
+	if out.LostNotices, err = s.takeLostNotices(ctx, c.ThreadID); err != nil {
+		return nil, err
+	}
 	size := 0
 	for _, r := range rows {
 		if r.ArchivedAt != nil && !a.IncludeArchived {

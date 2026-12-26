@@ -2,9 +2,9 @@
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND (key = @key OR rev = @rev);
 
 -- name: InsertThreadSend :exec
-INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, created_at)
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, peer, created_at)
 VALUES (@thread_id, @key, @rev, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = @thread_id),
-    @state, @frame, @attachments, @origin, @source, @tag, @created_at);
+    @state, @frame, @attachments, @origin, @source, @tag, @peer, @created_at);
 
 -- Messages whose text is still kept: not known to have reached the agent. In acceptance order.
 -- name: ListOpenThreadSends :many
@@ -30,6 +30,10 @@ UPDATE thread_sends SET state = @state WHERE thread_id = @thread_id AND key = @k
 -- The text goes away with the final state.
 -- name: SettleThreadSend :execrows
 UPDATE thread_sends SET state = @state, frame = NULL, attachments = '[]' WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
+
+-- Neither known to have been read nor known not to have been.
+-- name: SettleThreadSendUnsure :exec
+UPDATE thread_sends SET state = 'returned', unsure = 1, frame = NULL, attachments = '[]' WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
 
 -- A held message comes back from threads.startup_frames; it takes a new place in the order.
 -- name: ReopenThreadSend :execrows
@@ -78,7 +82,19 @@ DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key;
 -- name: ListReadAnswers :many
 SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT @limit;
 
+-- Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. A thread report or a message between
+-- Spaces is kept until it is settled: the key is what keeps it from being delivered twice. Only rows without a body are deleted.
 -- name: PruneThreadSends :exec
--- Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Only rows without a body are deleted.
-DELETE FROM thread_sends WHERE thread_id = @thread_id AND frame IS NULL AND state <> 'held'
-  AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(@telegram_before AS INTEGER) ELSE CAST(@before AS INTEGER) END;
+DELETE FROM thread_sends WHERE thread_sends.thread_id = @thread_id AND frame IS NULL AND state <> 'held'
+  AND thread_sends.created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(@telegram_before AS INTEGER) ELSE CAST(@before AS INTEGER) END
+  AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
+    AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key))
+  AND NOT EXISTS (SELECT 1 FROM space_messages AS m WHERE m.id = thread_sends.key AND (m.settled_at IS NULL OR m.unconfirmed = 1));
+
+-- Not delivered last time: its sender delivers it again under the same key.
+-- name: DeleteReturnedThreadSend :execrows
+DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND state = 'returned' AND unsure = 0;
+
+-- Accepted but not written to the agent yet.
+-- name: CountWaitingTaggedSends :one
+SELECT COUNT(*) FROM thread_sends WHERE thread_id = @thread_id AND tag = @tag AND state IN ('queued', 'held');

@@ -629,6 +629,7 @@ const ORYN_ICON: Record<
 > = {
 	schedule: "clock",
 	report: "list",
+	messageStatus: "chats",
 	github: "github",
 	automation: "bell",
 	research: "search",
@@ -844,7 +845,9 @@ function ThreadReport({
 		(thread && parseTitleCard(thread.title).text) ||
 		title ||
 		t("thread.untitled");
-	const now = (thread?.state ?? state) as ThreadState;
+	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
+	const aboutReport = state === "unknown" || state === "report_unconfirmed";
+	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
 	const stateText = t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
@@ -853,7 +856,7 @@ function ThreadReport({
 				aria-label={t("oryn.reportThread", { name, state: stateText })}
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
-				{thread || now in STATE_KNOWN ? (
+				{!aboutReport && (thread || now in STATE_KNOWN) ? (
 					<ThreadStateIcon state={now} size={13} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
@@ -872,7 +875,7 @@ function ThreadReport({
 					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0">{error}</span>
+					<span className="min-w-0 whitespace-pre-line">{error}</span>
 				</p>
 			)}
 		</div>
@@ -970,7 +973,14 @@ function UserMessage({
 					msg={auto}
 					id={at !== undefined ? `at:${at}` : entryId}
 					dim={live}
-					trailing={reaction && <ReactionBadge emoji={reaction} />}
+					trailing={
+						auto.exchange || reaction ? (
+							<>
+								{auto.exchange && <ExchangeBadge exchange={auto.exchange} />}
+								{reaction && <ReactionBadge emoji={reaction} />}
+							</>
+						) : null
+					}
 					extra={
 						attachments.length > 0 ||
 						draftEdits.length > 0 ||
@@ -1092,6 +1102,8 @@ function AutoMessage({
 		report ? s.threads[report.threadId] : undefined,
 	);
 	let summary = orynSummary(msg);
+	if (h.kind === "messageStatus")
+		summary = t(`oryn.messageStatusHint.${h.status}`);
 	if (report && h.kind === "report")
 		summary = [
 			(reportThread && parseTitleCard(reportThread.title).text) ||
@@ -1102,7 +1114,13 @@ function AutoMessage({
 			.filter(Boolean)
 			.join(" · ");
 	const filled =
-		report || msg.automation || msg.research || msg.question || body || extra;
+		report ||
+		msg.automation ||
+		msg.research ||
+		msg.question ||
+		h.kind === "messageStatus" ||
+		body ||
+		extra;
 	return (
 		<AutoCard
 			id={id}
@@ -1139,6 +1157,11 @@ function AutoMessage({
 					{msg.automation && <AutomationResults items={msg.automation} />}
 					{msg.research && <ResearchFindings items={msg.research} />}
 					{msg.question && <QuestionResult q={msg.question} />}
+					{h.kind === "messageStatus" && (
+						<p className={`text-muted ${MD_SIZE}`}>
+							{t(`oryn.messageStatusHint.${h.status}`)}
+						</p>
+					)}
 					{body && (
 						<Foldable
 							lines={body.split("\n").length}
@@ -1161,6 +1184,22 @@ function AutoMessage({
 				</>
 			) : null}
 		</AutoCard>
+	);
+}
+
+/** Space 协调者之间的消息要不要答复：只放最要紧的一枚。 */
+function ExchangeBadge({
+	exchange,
+}: {
+	exchange: NonNullable<OrynMessage["exchange"]>;
+}): ReactNode {
+	const { t } = useTranslation();
+	if (exchange.needsReply)
+		return <Badge tone="accent">{t("oryn.exchange.needsReply")}</Badge>;
+	return (
+		<Badge>
+			{t(exchange.isReply ? "oryn.exchange.reply" : "oryn.exchange.notice")}
+		</Badge>
 	);
 }
 

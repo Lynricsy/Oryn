@@ -19,7 +19,6 @@ type AddReportDropsParams struct {
 	N        int64  `json:"n"`
 }
 
-// Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
 func (q *Queries) AddReportDrops(ctx context.Context, arg AddReportDropsParams) error {
 	_, err := q.db.ExecContext(ctx, addReportDrops, arg.ReportTo, arg.N)
 	return err
@@ -141,8 +140,25 @@ func (q *Queries) CountOpenScheduleRuns(ctx context.Context, arg CountOpenSchedu
 	return count, err
 }
 
+const countOpenThreadReports = `-- name: CountOpenThreadReports :one
+SELECT COUNT(*) FROM thread_reports WHERE thread_id = ?1 AND report_to = ?2 AND phase NOT IN ('noted', 'late')
+`
+
+type CountOpenThreadReportsParams struct {
+	ThreadID string `json:"threadId"`
+	ReportTo string `json:"reportTo"`
+}
+
+// Registrations that still owe the conversation something: not the ones it was already told are unconfirmed.
+func (q *Queries) CountOpenThreadReports(ctx context.Context, arg CountOpenThreadReportsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOpenThreadReports, arg.ThreadID, arg.ReportTo)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deferThreadReport = `-- name: DeferThreadReport :execrows
-UPDATE thread_reports SET attempts = attempts + 1, next_at = ?1, sent_at = NULL
+UPDATE thread_reports SET attempts = attempts + 1, next_at = ?1, sent_at = NULL, phase = CASE phase WHEN '' THEN 'report' ELSE phase END
 WHERE thread_id = ?2 AND gen = ?3
 `
 
@@ -228,6 +244,21 @@ func (q *Queries) DeleteThreadReportGen(ctx context.Context, arg DeleteThreadRep
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const dropToldThreadReports = `-- name: DropToldThreadReports :exec
+DELETE FROM thread_reports WHERE thread_id = ?1 AND report_to = ?2 AND phase IN ('noted', 'late')
+`
+
+type DropToldThreadReportsParams struct {
+	ThreadID string `json:"threadId"`
+	ReportTo string `json:"reportTo"`
+}
+
+// The conversation follows up on the thread itself: it no longer needs the ones it was already told are unconfirmed.
+func (q *Queries) DropToldThreadReports(ctx context.Context, arg DropToldThreadReportsParams) error {
+	_, err := q.db.ExecContext(ctx, dropToldThreadReports, arg.ThreadID, arg.ReportTo)
+	return err
 }
 
 const getSchedule = `-- name: GetSchedule :one
@@ -510,12 +541,17 @@ func (q *Queries) GetThreadReplyGrant(ctx context.Context, arg GetThreadReplyGra
 	return released_at, err
 }
 
-const getThreadReport = `-- name: GetThreadReport :one
-SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1
+const getThreadReportGen = `-- name: GetThreadReportGen :one
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at, phase, unconfirmed, note_key, reported_at FROM thread_reports WHERE thread_id = ?1 AND gen = ?2
 `
 
-func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadReport, error) {
-	row := q.db.QueryRowContext(ctx, getThreadReport, threadID)
+type GetThreadReportGenParams struct {
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+func (q *Queries) GetThreadReportGen(ctx context.Context, arg GetThreadReportGenParams) (ThreadReport, error) {
+	row := q.db.QueryRowContext(ctx, getThreadReportGen, arg.ThreadID, arg.Gen)
 	var i ThreadReport
 	err := row.Scan(
 		&i.ThreadID,
@@ -525,6 +561,38 @@ func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadR
 		&i.Attempts,
 		&i.NextAt,
 		&i.SentAt,
+		&i.Phase,
+		&i.Unconfirmed,
+		&i.NoteKey,
+		&i.ReportedAt,
+	)
+	return i, err
+}
+
+const getWaitingThreadReport = `-- name: GetWaitingThreadReport :one
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at, phase, unconfirmed, note_key, reported_at FROM thread_reports WHERE thread_id = ?1 AND report_to = ?2 AND phase = ''
+`
+
+type GetWaitingThreadReportParams struct {
+	ThreadID string `json:"threadId"`
+	ReportTo string `json:"reportTo"`
+}
+
+func (q *Queries) GetWaitingThreadReport(ctx context.Context, arg GetWaitingThreadReportParams) (ThreadReport, error) {
+	row := q.db.QueryRowContext(ctx, getWaitingThreadReport, arg.ThreadID, arg.ReportTo)
+	var i ThreadReport
+	err := row.Scan(
+		&i.ThreadID,
+		&i.ReportTo,
+		&i.RequestedAt,
+		&i.Gen,
+		&i.Attempts,
+		&i.NextAt,
+		&i.SentAt,
+		&i.Phase,
+		&i.Unconfirmed,
+		&i.NoteKey,
+		&i.ReportedAt,
 	)
 	return i, err
 }
@@ -770,18 +838,12 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 }
 
 const listDueThreadReports = `-- name: ListDueThreadReports :many
-SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports
-WHERE (next_at IS NOT NULL AND next_at <= ?1) OR (sent_at IS NOT NULL AND sent_at < ?2)
-ORDER BY thread_id
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at, phase, unconfirmed, note_key, reported_at FROM thread_reports WHERE phase <> '' AND (next_at IS NULL OR next_at <= ?1) ORDER BY report_to, requested_at, thread_id
 `
 
-type ListDueThreadReportsParams struct {
-	Now      *int64 `json:"now"`
-	BootedAt *int64 `json:"bootedAt"`
-}
-
-func (q *Queries) ListDueThreadReports(ctx context.Context, arg ListDueThreadReportsParams) ([]ThreadReport, error) {
-	rows, err := q.db.QueryContext(ctx, listDueThreadReports, arg.Now, arg.BootedAt)
+// Everything past waiting for the turn, except what is backing off.
+func (q *Queries) ListDueThreadReports(ctx context.Context, now *int64) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listDueThreadReports, now)
 	if err != nil {
 		return nil, err
 	}
@@ -797,6 +859,10 @@ func (q *Queries) ListDueThreadReports(ctx context.Context, arg ListDueThreadRep
 			&i.Attempts,
 			&i.NextAt,
 			&i.SentAt,
+			&i.Phase,
+			&i.Unconfirmed,
+			&i.NoteKey,
+			&i.ReportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -882,6 +948,51 @@ func (q *Queries) ListOpenScheduleRunsInThread(ctx context.Context, threadID *st
 			&i.Name,
 			&i.Prompt,
 			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRestedThreadReports = `-- name: ListRestedThreadReports :many
+SELECT r.thread_id, r.report_to, r.requested_at, r.gen, r.attempts, r.next_at, r.sent_at, r.phase, r.unconfirmed, r.note_key, r.reported_at FROM thread_reports r JOIN threads t ON t.id = r.thread_id
+WHERE r.phase = '' AND r.requested_at < ?1
+  AND t.state IN ('idle', 'error') AND t.state_changed_at < ?1
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = r.thread_id AND s.tag = r.gen AND s.state NOT IN ('done', 'returned'))
+ORDER BY r.requested_at, r.thread_id, r.report_to
+`
+
+// Registrations made before @before whose turn has no outcome yet, on a thread that has been at rest since then
+// and with nothing left in the send queue.
+func (q *Queries) ListRestedThreadReports(ctx context.Context, before int64) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listRestedThreadReports, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
+			&i.Phase,
+			&i.Unconfirmed,
+			&i.NoteKey,
+			&i.ReportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1149,11 +1260,50 @@ func (q *Queries) ListSchedulesPausedForBot(ctx context.Context, arg ListSchedul
 	return items, nil
 }
 
-const listThreadReportsTo = `-- name: ListThreadReportsTo :many
-SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE report_to = ?1 ORDER BY requested_at
+const listThreadReports = `-- name: ListThreadReports :many
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at, phase, unconfirmed, note_key, reported_at FROM thread_reports WHERE thread_id = ?1 ORDER BY requested_at, report_to
 `
 
-// Registrations reporting back to a conversation (M40 promise check and recovery notices).
+func (q *Queries) ListThreadReports(ctx context.Context, threadID string) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadReports, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
+			&i.Phase,
+			&i.Unconfirmed,
+			&i.NoteKey,
+			&i.ReportedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadReportsTo = `-- name: ListThreadReportsTo :many
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at, phase, unconfirmed, note_key, reported_at FROM thread_reports WHERE report_to = ?1 ORDER BY requested_at
+`
+
+// Registrations reporting back to a conversation.
 func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]ThreadReport, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadReportsTo, reportTo)
 	if err != nil {
@@ -1171,6 +1321,10 @@ func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]T
 			&i.Attempts,
 			&i.NextAt,
 			&i.SentAt,
+			&i.Phase,
+			&i.Unconfirmed,
+			&i.NoteKey,
+			&i.ReportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1185,20 +1339,51 @@ func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]T
 	return items, nil
 }
 
+const markThreadReportNoted = `-- name: MarkThreadReportNoted :exec
+UPDATE thread_reports SET sent_at = ?1, next_at = NULL, phase = 'note', note_key = ?2 WHERE thread_id = ?3 AND gen = ?4
+`
+
+type MarkThreadReportNotedParams struct {
+	SentAt   *int64 `json:"sentAt"`
+	NoteKey  string `json:"noteKey"`
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+func (q *Queries) MarkThreadReportNoted(ctx context.Context, arg MarkThreadReportNotedParams) error {
+	_, err := q.db.ExecContext(ctx, markThreadReportNoted,
+		arg.SentAt,
+		arg.NoteKey,
+		arg.ThreadID,
+		arg.Gen,
+	)
+	return err
+}
+
 const markThreadReportSent = `-- name: MarkThreadReportSent :exec
-UPDATE thread_reports SET sent_at = ?1, next_at = NULL WHERE thread_id = ?2 AND gen = ?3
+UPDATE thread_reports SET sent_at = ?1, next_at = NULL, phase = ?2, unconfirmed = ?3,
+    reported_at = CASE WHEN CAST(?2 AS TEXT) = 'report' THEN ?1 ELSE reported_at END
+WHERE thread_id = ?4 AND gen = ?5
 `
 
 type MarkThreadReportSentParams struct {
-	SentAt   *int64 `json:"sentAt"`
-	ThreadID string `json:"threadId"`
-	Gen      string `json:"gen"`
+	SentAt      *int64 `json:"sentAt"`
+	Phase       string `json:"phase"`
+	Unconfirmed int64  `json:"unconfirmed"`
+	ThreadID    string `json:"threadId"`
+	Gen         string `json:"gen"`
 }
 
 // A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
 // decides what happens next, so the periodic retry must not pick it up again.
 func (q *Queries) MarkThreadReportSent(ctx context.Context, arg MarkThreadReportSentParams) error {
-	_, err := q.db.ExecContext(ctx, markThreadReportSent, arg.SentAt, arg.ThreadID, arg.Gen)
+	_, err := q.db.ExecContext(ctx, markThreadReportSent,
+		arg.SentAt,
+		arg.Phase,
+		arg.Unconfirmed,
+		arg.ThreadID,
+		arg.Gen,
+	)
 	return err
 }
 
@@ -1440,6 +1625,37 @@ func (q *Queries) SetScheduleRunThread(ctx context.Context, arg SetScheduleRunTh
 	return err
 }
 
+const setThreadReportPhase = `-- name: SetThreadReportPhase :exec
+UPDATE thread_reports SET phase = ?1, attempts = 0, next_at = NULL, sent_at = NULL WHERE thread_id = ?2 AND gen = ?3
+`
+
+type SetThreadReportPhaseParams struct {
+	Phase    string `json:"phase"`
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+// Moves on to another phase, with a fresh delivery budget.
+func (q *Queries) SetThreadReportPhase(ctx context.Context, arg SetThreadReportPhaseParams) error {
+	_, err := q.db.ExecContext(ctx, setThreadReportPhase, arg.Phase, arg.ThreadID, arg.Gen)
+	return err
+}
+
+const startReportChecks = `-- name: StartReportChecks :exec
+UPDATE thread_reports SET next_at = ?1 WHERE report_to = ?2 AND phase = 'check' AND next_at IS NULL
+`
+
+type StartReportChecksParams struct {
+	NextAt   *int64 `json:"nextAt"`
+	ReportTo string `json:"reportTo"`
+}
+
+// The conversation's transcript has caught up: from here on a missing report counts as unconfirmed at @next_at.
+func (q *Queries) StartReportChecks(ctx context.Context, arg StartReportChecksParams) error {
+	_, err := q.db.ExecContext(ctx, startReportChecks, arg.NextAt, arg.ReportTo)
+	return err
+}
+
 const takeReportDrops = `-- name: TakeReportDrops :one
 DELETE FROM report_drops WHERE report_to = ?1 RETURNING dropped
 `
@@ -1608,8 +1824,7 @@ func (q *Queries) UpsertScheduleWebhook(ctx context.Context, arg UpsertScheduleW
 const upsertThreadReport = `-- name: UpsertThreadReport :exec
 
 INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_at = excluded.requested_at,
-    gen = excluded.gen, attempts = 0, next_at = NULL, sent_at = NULL
+ON CONFLICT (thread_id, report_to) WHERE phase = '' DO UPDATE SET requested_at = excluded.requested_at, gen = excluded.gen
 `
 
 type UpsertThreadReportParams struct {
@@ -1619,7 +1834,9 @@ type UpsertThreadReportParams struct {
 	Gen         string `json:"gen"`
 }
 
-// Thread reports (coordinator waits for a thread to settle). gen tags the registration (rep_<ULID>).
+// Thread reports: one row per dispatch a coordinator conversation wants to hear back about. gen tags it (rep_<ULID>);
+// phase says how far it got (see migration 0186 and internal/coord/reportphase.go).
+// Replaces only the registration this conversation is still waiting on; one already being delivered stays.
 func (q *Queries) UpsertThreadReport(ctx context.Context, arg UpsertThreadReportParams) error {
 	_, err := q.db.ExecContext(ctx, upsertThreadReport,
 		arg.ThreadID,

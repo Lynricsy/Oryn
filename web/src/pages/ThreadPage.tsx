@@ -146,7 +146,7 @@ import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
 import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
-const PANEL_ANIM_MS = 260;
+export const PANEL_ANIM_MS = 260;
 /**
  * 面板列实际宽度：用户拖出的宽度（--pw），但给转录至少留 MAIN_MIN（窄窗口里面板开着时转录不被挤成一条）；
  * 实在放不下时面板最窄到 PANEL_FLOOR。100cqw 是线程页根（@container）的宽度，内外两层用同一个值，
@@ -154,7 +154,7 @@ const PANEL_ANIM_MS = 260;
  */
 const PANEL_FLOOR = 300;
 const MAIN_MIN = 360;
-const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
+export const PANEL_W = `min(var(--pw), max(${PANEL_FLOOR}px, calc(100cqw - ${MAIN_MIN + 8}px)))`;
 /** 窄屏同级标签条那一行的高度（px，medium）：转录顶部留白与页头纱都加上它。 */
 export const TAB_ROW = 40;
 /** 贴屏幕边缘表面的同心圆角（`index.css` 的 `.dc-*`）：纸面是 --sheet-r（macOS 26 壳里与窗口外框同心），托盘是 xl 圆角。 */
@@ -164,9 +164,17 @@ export const DC_DOCK_BOTTOM =
 	"dc-bl dc-br [--dc-r:var(--r-xl)] [--dc-gap:0.75rem]";
 
 /** 面板左缘拖拽条：拖动改宽度（面板贴右缘，宽度 = 视口右缘 − 指针），方向键微调。 */
-function PanelResizer() {
+export function PanelResizer({
+	width,
+	min,
+	onWidth,
+}: {
+	width: number;
+	min: number;
+	/** `persist` 为假是拖动途中 */
+	onWidth: (width: number, persist: boolean) => void;
+}) {
 	const { t } = useTranslation();
-	const width = useUi((s) => s.panelWidth);
 	const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
 		e.preventDefault();
 		const el = e.currentTarget;
@@ -181,8 +189,7 @@ function PanelResizer() {
 			if (raf) return;
 			raf = requestAnimationFrame(() => {
 				raf = 0;
-				if (pendingWidth !== null)
-					uiStore.getState().setPanelWidth(pendingWidth, false);
+				if (pendingWidth !== null) onWidth(pendingWidth, false);
 			});
 		};
 		const up = () => {
@@ -190,8 +197,7 @@ function PanelResizer() {
 				cancelAnimationFrame(raf);
 				raf = 0;
 			}
-			if (pendingWidth !== null)
-				uiStore.getState().setPanelWidth(pendingWidth, true);
+			if (pendingWidth !== null) onWidth(pendingWidth, true);
 			column?.classList.remove("is-resizing");
 			el.removeEventListener("pointermove", move);
 			el.removeEventListener("pointerup", up);
@@ -203,9 +209,8 @@ function PanelResizer() {
 	};
 	const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		const step = e.shiftKey ? 64 : 16;
-		if (e.key === "ArrowLeft") uiStore.getState().setPanelWidth(width + step);
-		else if (e.key === "ArrowRight")
-			uiStore.getState().setPanelWidth(width - step);
+		if (e.key === "ArrowLeft") onWidth(width + step, true);
+		else if (e.key === "ArrowRight") onWidth(width - step, true);
 		else return;
 		e.preventDefault();
 	};
@@ -216,7 +221,7 @@ function PanelResizer() {
 			aria-orientation="vertical"
 			aria-label={t("rightPanel.resize")}
 			aria-valuenow={width}
-			aria-valuemin={PANEL_MIN_WIDTH}
+			aria-valuemin={min}
 			tabIndex={0}
 			className="absolute inset-y-0 -left-2 z-10 w-2 cursor-col-resize touch-none rounded-full hover:bg-accent/30 focus-visible:bg-accent/40"
 			onPointerDown={onPointerDown}
@@ -255,7 +260,13 @@ const PanelColumn = memo(function PanelColumn({
 			}`}
 			style={{ "--pw": `${width}px`, "--pw-eff": PANEL_W } as CSSProperties}
 		>
-			{shown && !full && <PanelResizer />}
+			{shown && !full && (
+				<PanelResizer
+					width={width}
+					min={PANEL_MIN_WIDTH}
+					onWidth={uiStore.getState().setPanelWidth}
+				/>
+			)}
 			<div
 				className={`h-full transition-opacity duration-[260ms] ease-out ${full ? "w-full" : "w-[var(--pw-eff)]"} ${shown ? "opacity-100" : "opacity-0"}`}
 			>
