@@ -4195,6 +4195,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-rec {
+	flex: none;
 	padding: 0 5px;
 	border-radius: var(--r-xs, 4px);
 	background: var(--tv-inset);
@@ -4230,6 +4231,15 @@ button.tv-term-row:hover {
 
 .tv-ask-mark--dot.tv-ask-mark--on {
 	box-shadow: inset 0 0 0 3.5px var(--tv-fg);
+}
+
+/* 选项带图：图在文字下面，圆点与「推荐」跟着第一行 */
+.tv-ask-opt:has([data-ask-option-media]) {
+	align-items: flex-start;
+}
+
+.tv-ask-opt:has([data-ask-option-media]) > .tv-ask-mark {
+	margin-top: 3px;
 }
 
 /* 回执：选中的选项描边加深、字重加粗，未选的淡出 */

@@ -40,6 +40,7 @@ import {
 	splitOptionLabel,
 	validateAskForm,
 } from "../../lib/ask-form";
+import { optionParts } from "../../lib/ask-refs";
 import {
 	askFormMessage,
 	hasPlainPassword,
@@ -79,6 +80,7 @@ import {
 	AskDetails,
 	AskScope,
 	artifactOpener,
+	OptionMedia,
 	RichContent,
 	RichText,
 	StaticBlock,
@@ -323,13 +325,15 @@ function ChoiceFieldView({
 					const checked =
 						!(!field.multi && value.otherActive) &&
 						value.selected.includes(opt.value);
-					const hasFormatting = opt.label.some((n) => n.kind !== "text");
-					const split = hasFormatting ? null : splitOptionLabel(opt.plainLabel);
+					const { text, media } = optionParts(opt.label);
+					const split = text.some((n) => n.kind !== "text")
+						? null
+						: splitOptionLabel(richNodesToPlainText(text));
 					return (
-						<label
+						<div
 							key={opt.value}
-							className={`group relative flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-accent/25 ${
-								opt.disabled ? "cursor-not-allowed opacity-50" : ""
+							className={`group relative rounded-lg border text-left transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-accent/25 ${
+								opt.disabled ? "opacity-50" : ""
 							} ${
 								checked
 									? "border-accent bg-accent-soft/80 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--brand)_20%,transparent)]"
@@ -338,45 +342,52 @@ function ChoiceFieldView({
 										: "border-border/90 bg-panel/75 hover:border-border-strong hover:bg-hover/65"
 							}`}
 						>
-							<input
-								type={field.multi ? "checkbox" : "radio"}
-								name={field.name}
-								value={opt.value}
-								checked={checked}
-								disabled={opt.disabled}
-								onChange={() => onChange(toggleValue(field, value, opt.value))}
-								className="sr-only"
-							/>
-							<ChoiceIndicator multi={field.multi} checked={checked} />
-							<span className="min-w-0 flex-1">
-								<span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-									<span
-										className={`text-sm leading-snug ${checked ? "font-medium text-fg" : "text-fg"}`}
-									>
-										{split ? (
-											<RichText text={split.title} option />
-										) : (
-											<RichContent nodes={opt.label} option />
+							<label
+								className={`flex items-start gap-2.5 px-3 py-2 ${opt.disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
+							>
+								<input
+									type={field.multi ? "checkbox" : "radio"}
+									name={field.name}
+									value={opt.value}
+									checked={checked}
+									disabled={opt.disabled}
+									onChange={() =>
+										onChange(toggleValue(field, value, opt.value))
+									}
+									className="sr-only"
+								/>
+								<ChoiceIndicator multi={field.multi} checked={checked} />
+								<span className="min-w-0 flex-1">
+									<span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+										<span
+											className={`text-sm leading-snug ${checked ? "font-medium text-fg" : "text-fg"}`}
+										>
+											{split ? (
+												<RichText text={split.title} option />
+											) : (
+												<RichContent nodes={text} option />
+											)}
+										</span>
+										{opt.checked && !field.standalone && (
+											<span className="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-2xs text-accent-ink">
+												{t("ui.recommended")}
+											</span>
 										)}
 									</span>
-									{opt.checked && !field.standalone && (
-										<span className="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-2xs text-accent-ink">
-											{t("ui.recommended")}
+									{split?.description && (
+										<span className="mt-0.5 block text-muted text-xs leading-relaxed">
+											<RichText text={split.description} option />
 										</span>
 									)}
 								</span>
-								{split?.description && (
-									<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-										<RichText text={split.description} option />
+								{digits && i < 9 && !opt.disabled && (
+									<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+										<Kbd>{i + 1}</Kbd>
 									</span>
 								)}
-							</span>
-							{digits && i < 9 && !opt.disabled && (
-								<span aria-hidden className="shrink-0 pointer-coarse:hidden">
-									<Kbd>{i + 1}</Kbd>
-								</span>
-							)}
-						</label>
+							</label>
+							<OptionMedia media={media} className="pr-3 pb-2.5 pl-9" />
+						</div>
 					);
 				})}
 				{field.other && (

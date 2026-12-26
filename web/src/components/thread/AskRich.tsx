@@ -180,7 +180,7 @@ function Token({
 }: {
 	token: AskToken;
 	solo?: boolean;
-	/** 在选项里：图片只留文字，点它是选这一项 */
+	/** 在选项的文字里：图片另排在下面（`OptionMedia`），这里只留说明 */
 	option?: boolean;
 }): ReactNode {
 	const embeds = useAskEmbeds();
@@ -288,6 +288,33 @@ export function RichContent({
 			)}
 		</Fragment>
 	));
+}
+
+/** 选项文字下面的图片。放在 `<label>` 外面：点图是放大，点文字才是选。 */
+export function OptionMedia({
+	media,
+	className = "",
+}: {
+	media: readonly AskToken[];
+	className?: string;
+}): ReactNode {
+	if (media.length === 0) return null;
+	return (
+		<div
+			data-ask-option-media=""
+			className={`flex flex-wrap items-start gap-2 ${className}`}
+		>
+			{media.map((token, i) =>
+				token.kind === "image" ? (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 图片次序固定
+					<AskImage key={i} src={token.src} alt={token.alt} inOption />
+				) : (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 同上
+					<Token key={i} token={token} solo />
+				),
+			)}
+		</div>
+	);
 }
 
 /** 独立成段的内容：只有一个引用时显示成卡片或整图。 */
@@ -411,6 +438,8 @@ function AskImage(props: {
 	alt: string;
 	width?: string;
 	height?: string;
+	/** 选项里的图片：矮一些，说明已经写在选项文字里 */
+	inOption?: boolean;
 }): ReactNode {
 	const refs = useContext(AskRefsContext);
 	const target = classifyTarget(props.src);
@@ -512,12 +541,14 @@ function OrbImage({
 	alt,
 	width,
 	height,
+	inOption = false,
 }: {
 	threadId: string;
 	src: string;
 	alt: string;
 	width?: string;
 	height?: string;
+	inOption?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
@@ -664,7 +695,7 @@ function OrbImage({
 					}
 					style={{ width, height }}
 					onError={() => setFailed(true)}
-					className="block max-h-60 max-w-full rounded-md object-contain"
+					className={`block ${inOption ? "max-h-40" : "max-h-60"} max-w-full rounded-md object-contain`}
 				/>
 				<span
 					aria-hidden="true"
@@ -673,7 +704,7 @@ function OrbImage({
 					<Icon name="zoomIn" size={11} />
 				</span>
 			</button>
-			{alt && (
+			{alt && !inOption && (
 				<figcaption className="mt-1.5 text-center text-faint text-xs">
 					{alt}
 				</figcaption>

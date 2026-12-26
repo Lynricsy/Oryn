@@ -6,11 +6,14 @@ import {
 	type AskFormField,
 	parseAskHtml,
 	type RichNode,
+	richNodesToPlainText,
 	splitOptionLabel,
 } from "../../lib/ask-form";
+import { optionParts } from "../../lib/ask-refs";
 import {
 	AskDetails,
 	AskScope,
+	OptionMedia,
 	RichContent,
 	RichText,
 	StaticBlock,
@@ -43,8 +46,10 @@ function RecordField({
 				{choice ? (
 					<ul className="tv-ask-opts">
 						{choice.options.map((opt, i) => {
-							const plain = opt.label.every((n) => n.kind === "text");
-							const split = plain ? splitOptionLabel(opt.plainLabel) : null;
+							const { text, media } = optionParts(opt.label);
+							const split = text.every((n) => n.kind === "text")
+								? splitOptionLabel(richNodesToPlainText(text))
+								: null;
 							return (
 								// biome-ignore lint/suspicious/noArrayIndexKey: 选项次序固定，值可能重复
 								<li key={i} className="tv-ask-opt">
@@ -56,13 +61,14 @@ function RecordField({
 										{split ? (
 											<RichText text={split.title} option />
 										) : (
-											<RichContent nodes={opt.label} option />
+											<RichContent nodes={text} option />
 										)}
 										{split?.description && (
 											<span className="tv-ask-hint">
 												<RichText text={split.description} option />
 											</span>
 										)}
+										<OptionMedia media={media} className="py-1" />
 									</span>
 									{opt.checked && !choice.standalone && (
 										<span className="tv-ask-rec">

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { askHref, askPlainText, askTokens, soleRef } from "./ask-refs";
+import {
+	askHref,
+	askPlainText,
+	askTokens,
+	optionParts,
+	soleRef,
+} from "./ask-refs";
 
 const kinds = (text: string) => askTokens(text).map((t) => t.kind);
 
@@ -46,5 +52,23 @@ describe("提问文字里的引用", () => {
 		expect(askPlainText("按 [方案 A](oryn://artifact/art_1) 做 `x`")).toBe(
 			"按 方案 A 做 x",
 		);
+	});
+
+	it("选项的图片另排，文字留着；附件记号两处都在", () => {
+		expect(
+			optionParts([{ kind: "text", text: "左栏 ![图](a.png)，见 $$IMG2$$" }]),
+		).toEqual({
+			text: [
+				{ kind: "text", text: "左栏 " },
+				{ kind: "text", text: "，见 $$IMG2$$" },
+			],
+			media: [
+				{ kind: "image", src: "a.png", alt: "图" },
+				{ kind: "atom", name: "IMG2" },
+			],
+		});
+		expect(
+			optionParts([{ kind: "image", src: "a.png", alt: "顶栏" }]).text,
+		).toEqual([{ kind: "text", text: "顶栏" }]);
 	});
 });

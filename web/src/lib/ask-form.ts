@@ -452,6 +452,10 @@ function mediaSrc(el: Element): string {
 	).trim();
 }
 
+/** 单选、多选：选项里的图片要留着给主人比较；别的控件的标签只留图片说明。 */
+const isChoice = (el: Element): boolean =>
+	/^(?:radio|checkbox)$/i.test(el.getAttribute("type") ?? "");
+
 function extractRichNodes(
 	container: Node,
 	opts: { skipControls?: boolean; imageAsAlt?: boolean } = {},
@@ -598,7 +602,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 		if (wrapping) {
 			return extractRichNodes(wrapping, {
 				skipControls: true,
-				imageAsAlt: true,
+				imageAsAlt: !isChoice(el),
 			});
 		}
 		const id = el.getAttribute("id");
@@ -607,7 +611,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			if (linked)
 				return extractRichNodes(linked, {
 					skipControls: true,
-					imageAsAlt: true,
+					imageAsAlt: !isChoice(el),
 				});
 		}
 		return [];
@@ -630,7 +634,8 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			const value = el.getAttribute("value") ?? (plain || "on");
 			const option: AskChoiceOption = {
 				value,
-				label: optLabel.length > 0 ? optLabel : [{ kind: "text", text: value }],
+				// 选项只有图片、又没写说明时，文字用它的值
+				label: plain ? optLabel : [{ kind: "text", text: value }, ...optLabel],
 				plainLabel: plain || value,
 				checked: el.hasAttribute("checked"),
 				disabled: el.hasAttribute("disabled"),
@@ -884,7 +889,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 				if (control) {
 					const labelNodes = extractRichNodes(el, {
 						skipControls: true,
-						imageAsAlt: true,
+						imageAsAlt: !isChoice(control),
 					});
 					registerControl(control, target(), labelNodes);
 				} else {

@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
+import { optionParts } from "../../lib/ask-refs";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -111,7 +112,13 @@ import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { AskRecord } from "../thread/AskRecord";
-import { AskProse, AskScope, RichText } from "../thread/AskRich";
+import {
+	AskProse,
+	AskScope,
+	OptionMedia,
+	RichContent,
+	RichText,
+} from "../thread/AskRich";
 import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
 import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
@@ -1260,6 +1267,9 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 					<ul className="m-0 flex list-none flex-col gap-1 p-0">
 						{options.map((o: AskedOption) => {
 							const on = q.selected.includes(o.label);
+							const { text, media } = optionParts([
+								{ kind: "text", text: o.label },
+							]);
 							return (
 								<li
 									key={o.label}
@@ -1273,12 +1283,13 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 									/>
 									<span className="min-w-0">
 										{on && <span className="sr-only">{t("ui.chosen")}</span>}
-										<RichText text={o.label} option />
+										<RichContent nodes={text} option />
 										{o.description && (
 											<span className="block font-normal text-muted text-xs">
 												<RichText text={o.description} option />
 											</span>
 										)}
+										<OptionMedia media={media} className="py-1" />
 									</span>
 								</li>
 							);

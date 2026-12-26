@@ -81,6 +81,51 @@ export function soleRef(nodes: readonly RichNode[]): AskToken | null {
 	return token && ["link", "image", "atom"].includes(token.kind) ? token : null;
 }
 
+/**
+ * 选项的文字与图片分开：图片（含主人发过的 `$$IMG1$$`）排在文字下面直接看，方便比着选；文字仍照常点选。
+ * 选项只有图片时用图片的说明当文字。
+ */
+export function optionParts(nodes: readonly RichNode[]): {
+	text: RichNode[];
+	media: AskToken[];
+} {
+	const text: RichNode[] = [];
+	const media: AskToken[] = [];
+	for (const node of nodes) {
+		if (node.kind === "image") {
+			media.push(node);
+			continue;
+		}
+		if (node.kind !== "text") {
+			text.push(node);
+			continue;
+		}
+		let kept = "";
+		for (const token of askTokens(node.text)) {
+			if (token.kind === "image") {
+				media.push(token);
+				if (kept) text.push({ kind: "text", text: kept });
+				kept = "";
+			} else if (token.kind === "text") kept += token.text;
+			else if (token.kind === "atom") {
+				kept += `$$${token.name}$$`;
+				if (/^(?:IMG|VID)/.test(token.name)) media.push(token);
+			} else {
+				if (kept) text.push({ kind: "text", text: kept });
+				kept = "";
+				text.push(token);
+			}
+		}
+		if (kept) text.push({ kind: "text", text: kept });
+	}
+	if (richNodesToPlainText(text) === "")
+		return {
+			text: [{ kind: "text", text: richNodesToPlainText(nodes) }],
+			media,
+		};
+	return { text, media };
+}
+
 /** 只要文字的地方（工具卡标题、回执）：引用留下它的文字。 */
 export function askPlainText(text: string): string {
 	return askTokens(text)

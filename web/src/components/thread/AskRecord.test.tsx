@@ -16,7 +16,7 @@ import { AskRecord } from "./AskRecord";
 
 afterEach(cleanup);
 
-const HTML = `<form><p>先看 <a href="https://e.com/doc">说明</a></p><table><tr><th>方案</th><th>耗时</th></tr><tr><td>甲</td><td>3 天</td></tr></table><p><img src="docs/a.png" alt="对比图"></p><fieldset><legend>选哪个？</legend><label><input type="radio" name="p" value="a" checked> 甲：先做</label><label><input type="radio" name="p" value="b"> 见 pr://o/r/12</label></fieldset></form>`;
+const HTML = `<form><p>先看 <a href="https://e.com/doc">说明</a></p><table><tr><th>方案</th><th>耗时</th></tr><tr><td>甲</td><td>3 天</td></tr></table><p><img src="docs/a.png" alt="对比图"></p><fieldset><legend>选哪个？</legend><label><input type="radio" name="p" value="a" checked> 甲：先做</label><label><input type="radio" name="p" value="b"> 见 pr://o/r/12 <img src="docs/a.png" alt="乙图"></label></fieldset></form>`;
 
 it("完整显示说明、表格、图片存档、题干与全部选项", () => {
 	const threadId = "T-ask-record";
@@ -57,6 +57,7 @@ it("完整显示说明、表格、图片存档、题干与全部选项", () => {
 	const options = record.getAllByRole("listitem").map((li) => li.textContent);
 	expect(options).toHaveLength(2);
 	expect(options[0]).toContain("先做");
+	expect(record.getByRole("img", { name: "乙图" })).toBeTruthy();
 	// 只读：没有能点的选项
 	expect(record.queryByRole("radio")).toBeNull();
 });

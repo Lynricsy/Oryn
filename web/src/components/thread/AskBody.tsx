@@ -14,6 +14,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { optionParts } from "../../lib/ask-refs";
 import { useImeComposition } from "../../lib/ime";
 import type {
 	AskQuestion,
@@ -26,11 +27,12 @@ import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
-import { AskProse, RichText } from "./AskRich";
+import { AskProse, OptionMedia, RichContent, RichText } from "./AskRich";
 
 /** 选项行：细描边半透明底，选中时强调色描边 + 浅强调底。 */
-export const OPTION =
-	"rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-150";
+const OPTION_BOX =
+	"rounded-lg border text-left text-sm transition-colors duration-150";
+export const OPTION = `${OPTION_BOX} px-3 py-2`;
 export const OPTION_IDLE = "border-border bg-panel/60 hover:bg-hover";
 export const OPTION_ON = "border-accent bg-accent-soft";
 
@@ -148,44 +150,50 @@ export function QuestionBlock({
 			{q.options.map((opt, i) => {
 				const checked = value.selected.includes(opt.label);
 				const Control = q.multi ? Checkbox : Radio;
+				const { text, media } = optionParts([
+					{ kind: "text", text: opt.label },
+				]);
 				return (
-					// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox / Radio 组件（内含原生 input）
-					<label
+					<div
 						key={opt.label}
-						className={`flex cursor-pointer items-start gap-2.5 ${OPTION} ${checked ? OPTION_ON : OPTION_IDLE}`}
+						className={`${OPTION_BOX} ${checked ? OPTION_ON : OPTION_IDLE}`}
 					>
-						<Control
-							name={group}
-							className="mt-0.5"
-							checked={checked}
-							onChange={() => onChange(toggleOption(q, value, opt.label))}
-						/>
-						<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-							<span className="text-fg text-sm">
-								<RichText text={opt.label} option />
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox / Radio 组件（内含原生 input） */}
+						<label className="flex cursor-pointer items-start gap-2.5 px-3 py-2">
+							<Control
+								name={group}
+								className="mt-0.5"
+								checked={checked}
+								onChange={() => onChange(toggleOption(q, value, opt.label))}
+							/>
+							<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+								<span className="text-fg text-sm">
+									<RichContent nodes={text} option />
+								</span>
+								{q.recommended === i && (
+									<span className="ml-2 inline-flex align-middle">
+										<Badge tone="accent">{t("ui.recommended")}</Badge>
+									</span>
+								)}
+								{opt.description && (
+									<span className="mt-0.5 block text-muted text-xs leading-relaxed">
+										<RichText text={opt.description} option />
+									</span>
+								)}
+								{opt.preview && (
+									<pre className="mt-1.5 max-h-32 overflow-auto rounded-md bg-inset p-2 font-mono text-2xs">
+										{opt.preview}
+									</pre>
+								)}
 							</span>
-							{q.recommended === i && (
-								<span className="ml-2 inline-flex align-middle">
-									<Badge tone="accent">{t("ui.recommended")}</Badge>
+							{i < 9 && (
+								<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+									<Kbd>{i + 1}</Kbd>
 								</span>
 							)}
-							{opt.description && (
-								<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-									<RichText text={opt.description} option />
-								</span>
-							)}
-							{opt.preview && (
-								<pre className="mt-1.5 max-h-32 overflow-auto rounded-md bg-inset p-2 font-mono text-2xs">
-									{opt.preview}
-								</pre>
-							)}
-						</span>
-						{i < 9 && (
-							<span aria-hidden className="shrink-0 pointer-coarse:hidden">
-								<Kbd>{i + 1}</Kbd>
-							</span>
-						)}
-					</label>
+						</label>
+						<OptionMedia media={media} className="pr-3 pb-2.5 pl-9" />
+					</div>
 				);
 			})}
 			<TextInput
