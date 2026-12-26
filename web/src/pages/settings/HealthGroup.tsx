@@ -75,7 +75,7 @@ export function HealthGroup(): ReactNode {
 								hideLabel
 								label={t("healthData.allow")}
 								checked={on}
-								disabled={save.busy}
+								busy={save.busy}
 								onChange={(v) => void toggle(v)}
 							/>
 						}

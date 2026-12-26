@@ -138,7 +138,7 @@ export function ArtifactPublishing(): ReactNode {
 						) : !prefs.data ? undefined : (
 							<Toggle
 								hideLabel
-								disabled={setPrefs.isPending}
+								busy={setPrefs.isPending}
 								// 请求进行中先显示要改成的值
 								checked={
 									setPrefs.isPending
