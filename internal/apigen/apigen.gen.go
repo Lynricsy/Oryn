@@ -10290,6 +10290,9 @@ type ArtifactVersionRef struct {
 
 // AssistantAttention 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`）
 type AssistantAttention struct {
+	// DiskLow 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用
+	DiskLow *DiskLow `json:"diskLow,omitempty"`
+
 	// Running Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）
 	Running  map[string]int      `json:"running"`
 	Upcoming []AttentionUpcoming `json:"upcoming"`
@@ -13387,6 +13390,13 @@ type DirInUseConflict struct {
 
 // DirInUseConflictCode defines model for DirInUseConflict.Code.
 type DirInUseConflictCode string
+
+// DiskLow 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用
+type DiskLow struct {
+	// FreeBytes 最近一次检查（每分钟）时还能写入的字节数
+	FreeBytes  int64 `json:"freeBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+}
 
 // DraftKind 写作块类型（围栏语言 `draft-email` / `draft-message` / `draft-doc`）
 type DraftKind string

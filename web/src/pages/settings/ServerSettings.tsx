@@ -4,12 +4,14 @@
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
  * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
+ * - 服务器数据盘快满时（`diskLow`）最上面有一条提醒，空间恢复后自动消失。
  * - 「工作区回收」分组末尾是备份用量（M39 `GET workspace-archives/usage`）：已用 / 上限、份数与待释放的环境数、最近几次失败的原因。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { useAttention } from "../../api/attention-queries";
 import {
 	type OpsSettings,
 	type OpsSettingsPatch,
@@ -19,7 +21,7 @@ import {
 	useWorkspaceArchiveUsage,
 } from "../../api/ops-settings-queries";
 import { useAsync } from "../../components/settings/useAsync";
-import { Meter, thresholdTone } from "../../components/ui/data";
+import { Callout, Meter, thresholdTone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
 	Button,
@@ -31,6 +33,7 @@ import {
 } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
+import { diskLowTitle } from "../../lib/attention";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
 import { archiveFailLabel, archiveFixLabel } from "../../lib/workspace-archive";
@@ -550,6 +553,7 @@ export default function ServerSettings(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const ops = useOpsSettings();
+	const diskLow = useAttention().data?.diskLow;
 	const op = useAsync();
 	const [errAt, setErrAt] = useState<GroupId | null>(null);
 
@@ -604,6 +608,11 @@ export default function ServerSettings(): ReactNode {
 	return (
 		<>
 			<LoadError query={ops} />
+			{diskLow && (
+				<Callout tone="warn" role="status" title={diskLowTitle(diskLow, t)}>
+					{t("attention.disk.body")}
+				</Callout>
+			)}
 			<Group id="idle-reclaim" title={t("serverSettings.groups.idle")}>
 				<GroupList>
 					{rows("idle", IDLE)}

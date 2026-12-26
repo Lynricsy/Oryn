@@ -6075,7 +6075,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 等你的与接下来（`internal/coord/attention.go`）
 
-`AssistantAttention{waiting[], running, upcoming[]}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+`AssistantAttention{waiting[], running, upcoming[], diskLow?}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+
+**`diskLow`**：`{freeBytes, totalBytes}`，只在省略 `botId` 时给。控制面每分钟对数据目录所在的盘做一次 `statfs`（`internal/diskwatch`）：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后消失，出现与消失时各广播一次 `attention.changed`。只提醒，不限制使用。
 
 **`waiting[]`**：`AttentionWaiting{kind, botId, threadId, requestId?, confirmationId?, reviewId?, notificationId?, quickAnswer?, request?, state?, askKind?, title, summary, createdAt}`，按 `createdAt` 从旧到新，同刻按线程 id。`summary` 没有时为空串。
 
