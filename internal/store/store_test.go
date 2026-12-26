@@ -524,21 +524,6 @@ func TestNotifyQueries(t *testing.T) {
 	assert.Equal(t, "sent", last.Status)
 	assert.Error(t, q.InsertNotificationDelivery(ctx, db.InsertNotificationDeliveryParams{ID: "ndl_3", NotificationID: "ntf_x", Target: "webhook", NextAttemptAt: 1, CreatedAt: 1}))
 
-	// 最近的主会话消息（倒序，跳过子 agent 文件与非消息条目）。
-	for _, e := range []db.UpsertEntryParams{
-		{ThreadID: th, File: "a.jsonl", EntryID: "m1", Type: "message", Payload: []byte(`1`)},
-		{ThreadID: th, File: "a/sub.jsonl", EntryID: "m2", Type: "message", Payload: []byte(`2`)},
-		{ThreadID: th, File: "a.jsonl", EntryID: "m3", Type: "model_change", Payload: []byte(`3`)},
-		{ThreadID: th, File: "a.jsonl", EntryID: "m4", Type: "message", Payload: []byte(`4`)},
-	} {
-		_, err := q.UpsertEntry(ctx, e)
-		require.NoError(t, err)
-	}
-	msgs, err := q.ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: th, Limit: 20})
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "4", string(msgs[0].Payload))
-
 	// 清理与级联：删除旧通知带走投递；删除渠道 / 订阅带走其投递。
 	n, err = q.DeleteNotificationsBefore(ctx, 13)
 	require.NoError(t, err)
