@@ -2287,6 +2287,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 这个线程做过的检查（新的在前） */
+        get: operations["listThreadChecks"];
+        put?: never;
+        /**
+         * 换一个模型检查这个线程做完的内容
+         * @description 在一次性的环境里放一份线程当前改动的副本，由 `role` 或 `model` 指定的 agent 检查，查完删掉环境。立即返回，进度看 `state`。
+         *     错误：`thread_busy`（线程还在做）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner 或 box 上、不可信的线程）。
+         */
+        post: operations["startThreadCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/checks/{checkId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 不查了。已经结束的原样返回 */
+        post: operations["cancelThreadCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -21431,6 +21475,77 @@ export interface components {
              */
             force: boolean;
         };
+        /** @description `role` 与 `model` 恰好给一个 */
+        StartThreadCheckRequest: {
+            /** @description 模型角色 */
+            role?: string;
+            model?: components["schemas"]["ModelRef"];
+            thinkingLevel?: string;
+            /** @description 重点查什么 */
+            focus?: string;
+        };
+        /**
+         * @description `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+         * @enum {string}
+         */
+        ThreadCheckState: "preparing" | "running" | "passed" | "changes" | "failed" | "canceled";
+        /**
+         * @description `env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论
+         * @enum {string}
+         */
+        ThreadCheckReason: "env" | "agent" | "quota" | "timeout" | "silent";
+        ThreadCheckItem: {
+            title: string;
+            detail: string;
+            /** @description 相对仓库根目录 */
+            path?: string;
+            line?: number;
+        };
+        ThreadCheckVerdict: {
+            pass: boolean;
+            summary: string;
+            /** @description 查了哪些 */
+            checked: string[];
+            items: components["schemas"]["ThreadCheckItem"][];
+        };
+        ThreadCheck: {
+            id: string;
+            threadId: string;
+            state: components["schemas"]["ThreadCheckState"];
+            reason?: components["schemas"]["ThreadCheckReason"];
+            /** @description 没查成的原因原文 */
+            detail?: string;
+            role?: string;
+            /** @description provider/id */
+            model?: string;
+            focus?: string;
+            /** @description 查的是哪个提交 */
+            head?: string;
+            /** @description 含未提交改动的快照；与 head 相同表示没有未提交的改动 */
+            snapshot?: string;
+            /** @description 检查的对话 */
+            checkThreadId?: string;
+            verdict?: components["schemas"]["ThreadCheckVerdict"];
+            /** Format: double */
+            costUsd: number;
+            /** Format: int64 */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description 环境就绪、开始查的时刻
+             */
+            readyAt?: number;
+            /** Format: int64 */
+            finishedAt?: number;
+        };
+        ThreadCheckList: {
+            checks: components["schemas"]["ThreadCheck"][];
+        };
+        /** @description orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空 */
+        OrbSyncApplied: {
+            /** @description 仓库根目录 */
+            root: string;
+        };
         KeptCommit: {
             sha: string;
             subject: string;
@@ -28079,6 +28194,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadExportConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listThreadChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCheckList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startThreadCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartThreadCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description 已开始 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCheck"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelThreadCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCheck"];
                 };
             };
             default: components["responses"]["Error"];

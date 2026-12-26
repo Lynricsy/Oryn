@@ -102,6 +102,8 @@ type CreateParams struct {
 	BotOnly bool
 	// Muted 为真时新线程静音（threads.muted）：不发通知。主人之后可以用 Patch 开关。
 	Muted bool
+	// Hidden 为真时新线程不进线程列表、搜索与推送（threads.hidden）：换人查的检查对话。
+	Hidden bool
 	// LinkedProjects / LinkedNames 是新 orb 上要挂载的关联仓库（M53；至多一个非 nil）：前者按项目 id（REST），后者按
 	// 挂载名（orb 内派线程）。nil = 取项目里 autoMount 的关联；指向空切片 = 不挂。只对新开 orb 的工作线程有效：
 	// Runner、box、挂到已有 orb 时给非空列表 → invalid；不可信线程给非空列表 → invalid，省略时不挂。
@@ -403,6 +405,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.Muted {
 		row.Muted = new(int64(1))
 	}
+	if p.Hidden {
+		row.Hidden = new(int64(1))
+	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
 	}
@@ -519,7 +524,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	s.out().IndexUpsert(out)
+	if !p.Hidden {
+		s.out().IndexUpsert(out)
+	}
 	s.publishParent(ctx, p.ParentThreadID)
 	if orb.Box == 1 {
 		s.boxThreadsChanged()

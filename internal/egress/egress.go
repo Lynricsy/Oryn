@@ -965,8 +965,13 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 		if i < 0 {
 			return target{deny: denyHostedOther, lfs: req.lfs}, http.StatusForbidden
 		}
-		if req.write && h.threadGates().ReviewOnly {
-			return target{deny: denyReviewOnly, lfs: req.lfs}, http.StatusForbidden
+		if req.write {
+			switch tg := h.threadGates(); {
+			case tg.ReadOnly:
+				return target{deny: denyCheckOnly, lfs: req.lfs}, http.StatusForbidden
+			case tg.ReviewOnly:
+				return target{deny: denyReviewOnly, lfs: req.lfs}, http.StatusForbidden
+			}
 		}
 		return target{hostedProject: pol.HostedGit[i].ProjectID, hostedEndpoint: req.endpoint, lfs: req.lfs}, http.StatusOK
 	}
@@ -1011,6 +1016,9 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 // 只读评审线程（R21，线程限制现查）在 github.com 上拒绝推送以外的写操作：推送协商（info/refs?service=git-receive-pack）、
 // LFS 上传、建锁、解锁与 locks/verify；推送本身（receivePack）由门禁回 ng。
 func (h *Handler) gitAllowed(pol Policy, host, repo string, write, receivePack bool) (deny string, status int) {
+	if write && h.threadGates().ReadOnly {
+		return denyCheckOnly, http.StatusForbidden
+	}
 	githubOpen := host == "github.com" && pol.GitHub != nil
 	if !githubOpen {
 		if len(pol.GitRepos) > 0 {

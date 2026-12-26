@@ -179,6 +179,8 @@ type CreateParams struct {
 	// Untrusted 为真时新 orb 不可信（M38 第 3a 节）：setup 与出站代理只给项目显式允许的主人凭据；不认领预热池、不选用
 	// 也不发布项目快照，不能是池 orb 或构建 orb。SnapshotOf 的来源 orb 不可信时一律置真（快照派生沿用来源的标记）。
 	Untrusted bool
+	// CheckOnly 为真时建「换人查」的检查环境：只放主人改动的一份副本，连不到主人的其他东西（见 check.go）。不进预热池。
+	CheckOnly bool
 	// EgressOverride 非 nil 时与 orb 同一事务写入 orb_desktops.proxy_override（M36 桌面出口临时覆盖；'' = 直连，
 	// bpx_… = 该代理）。M39 恢复工作区时原样还原来源 orb 的覆盖（跨计划契约 8），其余路径不置位。
 	EgressOverride *string
@@ -1141,6 +1143,9 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 	}
 	if p.Untrusted {
 		base.Untrusted = new(true)
+	}
+	if p.CheckOnly {
+		base.CheckOnly = new(true)
 	}
 	if p.Computer {
 		base.Computer = new(int64(1))
