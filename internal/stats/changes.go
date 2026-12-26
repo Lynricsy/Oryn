@@ -49,11 +49,11 @@ func Changes(ctx context.Context, q *db.Queries, cq ChangesQuery) (apigen.UsageC
 	if err != nil {
 		return apigen.UsageChanges{}, err
 	}
-	cur, err := usageSums(ctx, q, cq.From, cq.To, cq.By, cq.Filter)
+	cur, err := usageSums(ctx, q, cq.From, cq.To, cq.By, cq.Filter, false)
 	if err != nil {
 		return apigen.UsageChanges{}, err
 	}
-	prev, err := usageSums(ctx, q, cq.CompareFrom, cq.CompareTo, cq.By, cq.Filter)
+	prev, err := usageSums(ctx, q, cq.CompareFrom, cq.CompareTo, cq.By, cq.Filter, false)
 	if err != nil {
 		return apigen.UsageChanges{}, err
 	}

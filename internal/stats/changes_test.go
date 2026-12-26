@@ -138,3 +138,28 @@ func TestCompareErrors(t *testing.T) {
 		require.ErrorAs(t, err, &se)
 	}
 }
+
+// 带模型的线程查询与不带时是同一笔账；NoTools 只去掉工具与回合。
+func TestUsageThreadModelsAndNoTools(t *testing.T) {
+	f := usageFixture(t)
+	q := UsageQuery{GroupBy: GroupThread, Series: "day", From: dayD, To: dayD + 3*dayMs}
+	plain, err := Usage(f.ctx, f.st.Q, q)
+	require.NoError(t, err)
+	require.Positive(t, plain.Total.ToolCalls)
+	require.Positive(t, plain.Total.Turns)
+
+	q.Models = true
+	with, err := Usage(f.ctx, f.st.Q, q)
+	require.NoError(t, err)
+	for i := range with.Groups {
+		with.Groups[i].Models = nil
+	}
+	assert.Equal(t, plain, with)
+
+	q.NoTools = true
+	bare, err := Usage(f.ctx, f.st.Q, q)
+	require.NoError(t, err)
+	assert.Zero(t, bare.Total.ToolCalls+bare.Total.ToolErrors+bare.Total.Turns)
+	assert.InDelta(t, plain.Total.CostUsd, bare.Total.CostUsd, 1e-9)
+	assert.Equal(t, plain.Total.Requests, bare.Total.Requests)
+}

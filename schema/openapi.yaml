@@ -6128,6 +6128,10 @@ paths:
           in: query
           description: 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
           schema: { type: boolean, default: false }
+        - name: tools
+          in: query
+          description: 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快
+          schema: { type: boolean, default: true }
         - { $ref: '#/components/parameters/StatsLimitQuery' }
         - { $ref: '#/components/parameters/StatsFormatQuery' }
         - { $ref: '#/components/parameters/StatsDownloadQuery' }

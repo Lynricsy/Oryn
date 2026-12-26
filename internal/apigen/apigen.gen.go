@@ -28136,6 +28136,9 @@ type GetUsageStatsParams struct {
 	// Models 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
 	Models *bool `form:"models,omitempty" json:"models,omitempty"`
 
+	// Tools 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快
+	Tools *bool `form:"tools,omitempty" json:"tools,omitempty"`
+
 	// Limit 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项
 	Limit *StatsLimitQuery `form:"limit,omitempty" json:"limit,omitempty"`
 
@@ -55957,6 +55960,19 @@ func (siw *ServerInterfaceWrapper) GetUsageStats(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "models"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "models", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tools" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tools", r.URL.Query(), &params.Tools, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tools"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tools", Err: err})
 		}
 		return
 	}
