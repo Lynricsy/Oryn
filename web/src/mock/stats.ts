@@ -57,7 +57,30 @@ const MODELS: {
 	{ key: "xai/grok-5", price: [3, 15, 0.75, 0], w: 4 },
 	{ key: "qwen/qwen3-max", price: [1.2, 6, 0.24, 0], w: 3 },
 	{ key: "mistral/mistral-large-3", price: [2, 6, 0.2, 0], w: 2 },
+	// 同一个模型的第二家供应商、名字很长的模型、没有标价的本地模型
+	{
+		key: "openrouter/anthropic/claude-opus-5",
+		price: [15, 75, 1.5, 18.75],
+		w: 2,
+	},
+	{
+		key: "google/gemini-3.1-pro-preview-customtools",
+		price: [2, 12, 0.5, 0],
+		w: 2,
+	},
+	{ key: "local/gpt-oss-120b", price: [0, 0, 0, 0], w: 3 },
 ];
+/** 一天 24 个钟点的忙闲：白天多、凌晨少 */
+const HOURS = [
+	2, 1, 1, 0.4, 0.2, 0.2, 0.4, 1, 3, 7, 9, 8, 4, 6, 8, 10, 9, 8, 5, 5, 7, 9, 8,
+	5,
+];
+/** 几天前突然用得很多：倍数，以及占大头的线程与模型在各自列表里的位置 */
+const SPIKES: Record<number, { times: number; thread: number; model: number }> =
+	{
+		9: { times: 5, thread: 0, model: 1 },
+		17: { times: 3.5, thread: 3, model: 10 },
+	};
 const PURPOSES = ["title", "cache-warm", "memory", "auto-thinking"];
 const TOOLS = [
 	"bash",
@@ -149,16 +172,29 @@ function facts(deps: StatsDeps): Facts {
 		const end = d === 0 ? NOW : start + DAY;
 		const weekday = new Date(start).getDay();
 		const busy = weekday === 0 || weekday === 6 ? 0.4 : 1;
-		const n = Math.round(
-			(12 + r() * 28) * busy * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		const spike = SPIKES[d];
+		// 偶尔有一天几乎没用
+		const idle = !spike && r() < 0.06 ? 0 : 1;
+		const usual = Math.round(
+			(12 + r() * 28) * busy * idle * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		);
+		const n = spike ? Math.round(24 * spike.times) : usual;
+		const hours = HOURS.map((w, h) => ({ w, h })).filter(
+			(x) => start + x.h * HOUR < end,
 		);
 		for (let i = 0; i < n; i++) {
+			const burst = spike !== undefined && r() < 0.85;
 			const th =
 				work.length === 0
 					? undefined
-					: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
-			const m = pick(r, MODELS, (x) => x.w);
-			const ts = Math.floor(start + r() * Math.max(1, end - start));
+					: burst
+						? work[spike.thread % work.length]
+						: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
+			const m = (burst && MODELS[spike.model]) || pick(r, MODELS, (x) => x.w);
+			const from = start + pick(r, hours, (x) => x.w).h * HOUR;
+			const ts = Math.floor(
+				from + r() * Math.max(1, Math.min(HOUR, end - from)),
+			);
 			const purpose =
 				r() < 0.86
 					? ""
@@ -357,6 +393,7 @@ interface Scope {
 	space?: string;
 	thread?: string;
 	model?: string;
+	provider?: string;
 }
 
 function scopeOf(url: URL): Scope {
@@ -376,6 +413,7 @@ function scopeOf(url: URL): Scope {
 		space: v("space"),
 		thread: v("thread"),
 		model: v("model"),
+		provider: v("provider"),
 	};
 }
 
@@ -395,11 +433,23 @@ function inScope(
 		(s.thread === undefined || f.thread === s.thread) &&
 		(s.project === undefined || f.project === s.project) &&
 		(s.space === undefined || f.space === s.space) &&
-		(s.model === undefined || f.model === undefined || f.model === s.model)
+		(s.model === undefined || f.model === undefined || f.model === s.model) &&
+		(s.provider === undefined ||
+			f.model === undefined ||
+			providerOf(f.model) === s.provider)
 	);
 }
 
-type Dim = "total" | "model" | "thread" | "project" | "space" | "purpose";
+type Dim =
+	| "total"
+	| "model"
+	| "provider"
+	| "thread"
+	| "project"
+	| "space"
+	| "purpose";
+
+const providerOf = (model: string) => model.split("/", 1)[0] ?? "";
 
 function dimKey(
 	dim: Dim,
@@ -413,6 +463,7 @@ function dimKey(
 ): string {
 	if (dim === "total") return "total";
 	if (dim === "model") return f.model ?? "";
+	if (dim === "provider") return providerOf(f.model ?? "");
 	if (dim === "purpose") return f.purpose ?? "";
 	return f[dim];
 }
@@ -452,7 +503,13 @@ function usageGroups(
 	for (const f of F.usage) if (inScope(f, s)) addFact(get(dimKey(dim, f)), f);
 	const out = new Map<string, UsageStat>();
 	for (const [k, a] of accs) out.set(k, finish(a));
-	if (s.model === undefined && dim !== "model" && dim !== "purpose") {
+	if (
+		s.model === undefined &&
+		s.provider === undefined &&
+		dim !== "model" &&
+		dim !== "provider" &&
+		dim !== "purpose"
+	) {
 		const at = (k: string) => {
 			const x = out.get(k) ?? emptyStat(k);
 			out.set(k, x);
@@ -535,6 +592,17 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		});
 		return { ...base, total: totalOf(groups), groups };
 	}
+	if (groupBy === "hourOfDay") {
+		const groups = Array.from({ length: 24 }, (_, h) => emptyStat(pad(h)));
+		for (const f of facts(deps).usage) {
+			const g = groups[new Date(f.ts).getHours()];
+			if (!g || !inScope(f, s)) continue;
+			const a = acc(g.key);
+			addFact(a, f);
+			merge(g, a.s);
+		}
+		return { ...base, total: totalOf(groups), groups };
+	}
 	const dim = groupBy as Dim;
 	const all = [...usageGroups(deps, dim, s).values()];
 	const label = labeler(deps, dim);
@@ -549,6 +617,41 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		total: { ...totalOf(all), key: "total" },
 		groups,
 	};
+	if (dim === "model")
+		out.unpricedTokens = all
+			.filter((g) => g.costUsd === 0)
+			.reduce((n, g) => n + tokensOf(g), 0);
+	const cmpFrom = q.get("compareFrom");
+	const cmpTo = q.get("compareTo");
+	if (cmpFrom !== null && cmpTo !== null) {
+		const past = usageGroups(deps, dim, {
+			...s,
+			from: Number(cmpFrom),
+			to: Number(cmpTo),
+		});
+		const other = emptyStat(OTHER);
+		for (const [k, g] of past) if (!keys.has(k)) merge(other, g);
+		out.previous = {
+			from: Number(cmpFrom),
+			to: Number(cmpTo),
+			total: totalOf(past.values()),
+			groups: [
+				...groups
+					.filter((g) => g.key !== OTHER)
+					.map((g) => withLabel(past.get(g.key) ?? emptyStat(g.key))),
+				...(keys.has(OTHER) || other.requests > 0 ? [other] : []),
+			],
+		};
+	}
+	if (dim === "thread" && q.get("models") === "true")
+		for (const g of groups)
+			if (g.key !== OTHER)
+				g.models = [
+					...usageGroups(deps, "model", { ...s, thread: g.key }).values(),
+				]
+					.sort((a, b) => b.costUsd - a.costUsd)
+					.slice(0, 3)
+					.map((m) => m.key);
 	if (series && GRAINS.includes(series)) {
 		out.series = grid(s.from, s.to, series as Grain).map((b) => {
 			const sub = {
@@ -575,6 +678,59 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		});
 	}
 	return out;
+}
+
+const tokensOf = (g: UsageStat) =>
+	g.inputTokens + g.outputTokens + g.cacheReadTokens + g.cacheWriteTokens;
+
+function usageChanges(deps: StatsDeps, url: URL): Json {
+	const q = url.searchParams;
+	const by = (q.get("by") ?? "thread") as Dim;
+	const metric = q.get("metric") ?? "cost";
+	const limit = Number(q.get("limit") ?? 6);
+	const of = (g: UsageStat | undefined) =>
+		!g
+			? 0
+			: metric === "tokens"
+				? tokensOf(g)
+				: metric === "requests"
+					? g.requests
+					: g.costUsd;
+	const s = scopeOf(url);
+	const now = usageGroups(deps, by, s);
+	const past = usageGroups(deps, by, {
+		...s,
+		from: Number(q.get("compareFrom")),
+		to: Number(q.get("compareTo")),
+	});
+	const label = labeler(deps, by);
+	const all = [...new Set([...now.keys(), ...past.keys()])]
+		.map((key) => ({
+			key,
+			label: label(key),
+			current: of(now.get(key)),
+			previous: of(past.get(key)),
+		}))
+		.sort(
+			(a, b) =>
+				Math.abs(b.current - b.previous) - Math.abs(a.current - a.previous),
+		);
+	const up = all.filter((c) => c.current > c.previous);
+	const down = all.filter((c) => c.current < c.previous);
+	const rest = (xs: typeof all) => ({
+		count: Math.max(0, xs.length - limit),
+		delta: xs.slice(limit).reduce((n, c) => n + c.current - c.previous, 0),
+	});
+	return {
+		by,
+		metric,
+		current: all.reduce((n, c) => n + c.current, 0),
+		previous: all.reduce((n, c) => n + c.previous, 0),
+		up: up.slice(0, limit),
+		down: down.slice(0, limit),
+		otherUp: rest(up),
+		otherDown: rest(down),
+	};
 }
 
 function bucketEnd(start: number, grain: Grain): number {
@@ -948,8 +1104,6 @@ let budget: Schemas["Budget"] = {
 	timezone: "Asia/Shanghai",
 	enabled: true,
 };
-/** 预算卡展示用的当期花费（与用量事实无关，固定为一警一超）。 */
-const SPENT = { day: 8.16, month: 214.52 };
 
 export function resetStatsMock() {
 	budget = {
@@ -973,27 +1127,31 @@ function level(
 	return "none";
 }
 
-function budgetStatus(): Schemas["BudgetStatus"] {
+function budgetStatus(deps: StatsDeps): Schemas["BudgetStatus"] {
 	const d = new Date(NOW);
 	const dayFrom = dayStart(0);
 	const monthFrom = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+	const since = (from: number) =>
+		facts(deps).usage.reduce((n, f) => (f.ts >= from ? n + f.cost : n), 0);
+	const day = since(dayFrom);
+	const month = since(monthFrom);
 	return {
 		budget,
 		day: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
 			from: dayFrom,
 			to: dayFrom + DAY,
-			spentUsd: SPENT.day,
+			spentUsd: day,
 			...(budget.dailyUsd ? { limitUsd: budget.dailyUsd } : {}),
-			level: level(SPENT.day, budget.dailyUsd),
+			level: level(day, budget.dailyUsd),
 		},
 		month: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`,
 			from: monthFrom,
 			to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(),
-			spentUsd: SPENT.month,
+			spentUsd: month,
 			...(budget.monthlyUsd ? { limitUsd: budget.monthlyUsd } : {}),
-			level: level(SPENT.month, budget.monthlyUsd),
+			level: level(month, budget.monthlyUsd),
 		},
 	};
 }
@@ -1151,6 +1309,7 @@ export async function handleStatsFetch(
 			retention: { samplesMs: 720 * HOUR, eventsMs: 8760 * HOUR, usageMs: 0 },
 		});
 	if (sub === "usage") return respond("usage", usageStats(deps, url), url);
+	if (sub === "usage/changes") return json(usageChanges(deps, url));
 	if (sub === "usage/records") return recordsCsv(deps, url);
 	if (sub === "tools") return respond("tools", toolStats(deps, url), url);
 	if (sub === "orbs") return respond("orbs", orbStats(deps, url), url);
@@ -1172,7 +1331,7 @@ export async function handleStatsFetch(
 				return json({ code: "invalid_budget", message: "invalid budget" }, 400);
 			budget = { ...b };
 		}
-		return json(budgetStatus());
+		return json(budgetStatus(deps));
 	}
 	return json({ code: "not_found", message: p }, 404);
 }

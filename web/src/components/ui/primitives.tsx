@@ -649,16 +649,15 @@ export function Menu({
 	className?: string;
 	onOpenChange?: (open: boolean) => void;
 }) {
-	const [open, setOpenState] = useState(false);
+	const [open, setOpen] = useState(false);
 	const onOpenChangeRef = useRef(onOpenChange);
 	onOpenChangeRef.current = onOpenChange;
-	const setOpen = useCallback((next: boolean | ((v: boolean) => boolean)) => {
-		setOpenState((prev) => {
-			const val = typeof next === "function" ? next(prev) : next;
-			if (val !== prev) onOpenChangeRef.current?.(val);
-			return val;
-		});
-	}, []);
+	const told = useRef(open);
+	useEffect(() => {
+		if (told.current === open) return;
+		told.current = open;
+		onOpenChangeRef.current?.(open);
+	}, [open]);
 	const [sub, setSub] = useState<string | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -685,7 +684,7 @@ export function Menu({
 			document.removeEventListener("mousedown", onDown);
 			window.removeEventListener("keydown", onKey, true);
 		};
-	}, [open, setOpen]);
+	}, [open]);
 	const enter = () =>
 		ref.current
 			?.querySelector<HTMLElement>(`${MENU_ITEMS}:not(:disabled)`)

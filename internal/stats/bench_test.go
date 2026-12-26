@@ -175,6 +175,16 @@ func runBenchUsage(b *testing.B, sessions bool) {
 	}
 	run("30d_day", UsageQuery{GroupBy: GrainDay, From: now - 30*dayMs, To: now})
 	run("all_model", UsageQuery{GroupBy: GroupModel, From: start, To: now})
+	run("30d_model_day_compare", UsageQuery{GroupBy: GroupModel, Series: GrainDay, From: now - 30*dayMs, To: now, CompareFrom: new(now - 60*dayMs), CompareTo: new(now - 30*dayMs)})
+	run("30d_thread_day_compare", UsageQuery{GroupBy: GroupThread, Series: GrainDay, From: now - 30*dayMs, To: now, CompareFrom: new(now - 60*dayMs), CompareTo: new(now - 30*dayMs)})
+	run("365d_day", UsageQuery{GroupBy: GrainDay, From: now - 365*dayMs, To: now})
+	run("365d_hour_of_day", UsageQuery{GroupBy: GroupHourOfDay, From: now - 365*dayMs, To: now})
+	b.Run("365d_thread_changes", func(b *testing.B) {
+		for b.Loop() {
+			_, err := Changes(ctx, st.Q, ChangesQuery{By: GroupThread, From: now - 180*dayMs, To: now, CompareFrom: now - 360*dayMs, CompareTo: now - 180*dayMs})
+			require.NoError(b, err)
+		}
+	})
 	run("all_thread_series_week", UsageQuery{GroupBy: GroupThread, Series: GrainWeek, From: start, To: now})
 }
 

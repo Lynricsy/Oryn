@@ -7406,18 +7406,71 @@ func (e UntrustedCredentialKind) Valid() bool {
 	}
 }
 
+// Defines values for UsageChangesBy.
+const (
+	UsageChangesByModel    UsageChangesBy = "model"
+	UsageChangesByProject  UsageChangesBy = "project"
+	UsageChangesByProvider UsageChangesBy = "provider"
+	UsageChangesByPurpose  UsageChangesBy = "purpose"
+	UsageChangesBySpace    UsageChangesBy = "space"
+	UsageChangesByThread   UsageChangesBy = "thread"
+)
+
+// Valid indicates whether the value is a known member of the UsageChangesBy enum.
+func (e UsageChangesBy) Valid() bool {
+	switch e {
+	case UsageChangesByModel:
+		return true
+	case UsageChangesByProject:
+		return true
+	case UsageChangesByProvider:
+		return true
+	case UsageChangesByPurpose:
+		return true
+	case UsageChangesBySpace:
+		return true
+	case UsageChangesByThread:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UsageChangesMetric.
+const (
+	UsageChangesMetricCost     UsageChangesMetric = "cost"
+	UsageChangesMetricRequests UsageChangesMetric = "requests"
+	UsageChangesMetricTokens   UsageChangesMetric = "tokens"
+)
+
+// Valid indicates whether the value is a known member of the UsageChangesMetric enum.
+func (e UsageChangesMetric) Valid() bool {
+	switch e {
+	case UsageChangesMetricCost:
+		return true
+	case UsageChangesMetricRequests:
+		return true
+	case UsageChangesMetricTokens:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UsageGroupBy.
 const (
-	UsageGroupByDay     UsageGroupBy = "day"
-	UsageGroupByHour    UsageGroupBy = "hour"
-	UsageGroupByModel   UsageGroupBy = "model"
-	UsageGroupByMonth   UsageGroupBy = "month"
-	UsageGroupByProject UsageGroupBy = "project"
-	UsageGroupByPurpose UsageGroupBy = "purpose"
-	UsageGroupBySpace   UsageGroupBy = "space"
-	UsageGroupByThread  UsageGroupBy = "thread"
-	UsageGroupByTotal   UsageGroupBy = "total"
-	UsageGroupByWeek    UsageGroupBy = "week"
+	UsageGroupByDay       UsageGroupBy = "day"
+	UsageGroupByHour      UsageGroupBy = "hour"
+	UsageGroupByHourOfDay UsageGroupBy = "hourOfDay"
+	UsageGroupByModel     UsageGroupBy = "model"
+	UsageGroupByMonth     UsageGroupBy = "month"
+	UsageGroupByProject   UsageGroupBy = "project"
+	UsageGroupByProvider  UsageGroupBy = "provider"
+	UsageGroupByPurpose   UsageGroupBy = "purpose"
+	UsageGroupBySpace     UsageGroupBy = "space"
+	UsageGroupByThread    UsageGroupBy = "thread"
+	UsageGroupByTotal     UsageGroupBy = "total"
+	UsageGroupByWeek      UsageGroupBy = "week"
 )
 
 // Valid indicates whether the value is a known member of the UsageGroupBy enum.
@@ -7427,11 +7480,15 @@ func (e UsageGroupBy) Valid() bool {
 		return true
 	case UsageGroupByHour:
 		return true
+	case UsageGroupByHourOfDay:
+		return true
 	case UsageGroupByModel:
 		return true
 	case UsageGroupByMonth:
 		return true
 	case UsageGroupByProject:
+		return true
+	case UsageGroupByProvider:
 		return true
 	case UsageGroupByPurpose:
 		return true
@@ -9122,6 +9179,57 @@ func (e ListOwnerMemoryFactsParamsType) Valid() bool {
 	case Observation:
 		return true
 	case World:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetUsageChangesParamsBy.
+const (
+	GetUsageChangesParamsByModel    GetUsageChangesParamsBy = "model"
+	GetUsageChangesParamsByProject  GetUsageChangesParamsBy = "project"
+	GetUsageChangesParamsByProvider GetUsageChangesParamsBy = "provider"
+	GetUsageChangesParamsByPurpose  GetUsageChangesParamsBy = "purpose"
+	GetUsageChangesParamsBySpace    GetUsageChangesParamsBy = "space"
+	GetUsageChangesParamsByThread   GetUsageChangesParamsBy = "thread"
+)
+
+// Valid indicates whether the value is a known member of the GetUsageChangesParamsBy enum.
+func (e GetUsageChangesParamsBy) Valid() bool {
+	switch e {
+	case GetUsageChangesParamsByModel:
+		return true
+	case GetUsageChangesParamsByProject:
+		return true
+	case GetUsageChangesParamsByProvider:
+		return true
+	case GetUsageChangesParamsByPurpose:
+		return true
+	case GetUsageChangesParamsBySpace:
+		return true
+	case GetUsageChangesParamsByThread:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetUsageChangesParamsMetric.
+const (
+	GetUsageChangesParamsMetricCost     GetUsageChangesParamsMetric = "cost"
+	GetUsageChangesParamsMetricRequests GetUsageChangesParamsMetric = "requests"
+	GetUsageChangesParamsMetricTokens   GetUsageChangesParamsMetric = "tokens"
+)
+
+// Valid indicates whether the value is a known member of the GetUsageChangesParamsMetric enum.
+func (e GetUsageChangesParamsMetric) Valid() bool {
+	switch e {
+	case GetUsageChangesParamsMetricCost:
+		return true
+	case GetUsageChangesParamsMetricRequests:
+		return true
+	case GetUsageChangesParamsMetricTokens:
 		return true
 	default:
 		return false
@@ -21444,6 +21552,9 @@ type ProviderLoginLimit struct {
 	Used         *float64     `json:"used,omitempty"`
 	UsedFraction *float64     `json:"usedFraction,omitempty"`
 	Window       *string      `json:"window,omitempty"`
+
+	// WindowMs 窗口时长（毫秒）；供应商没有给时省略
+	WindowMs *int64 `json:"windowMs,omitempty"`
 }
 
 // ProviderLoginList defines model for ProviderLoginList.
@@ -24853,8 +24964,59 @@ type UpdateBoxRequest struct {
 	Schedule *BoxSchedule `json:"schedule,omitempty"`
 }
 
+// UsageChange defines model for UsageChange.
+type UsageChange struct {
+	Current float64 `json:"current"`
+
+	// Key 与 `UsageStat.key` 相同
+	Key string `json:"key"`
+
+	// Label 显示名（线程标题、项目名、Space 名）
+	Label    *string `json:"label,omitempty"`
+	Previous float64 `json:"previous"`
+}
+
+// UsageChangeRest defines model for UsageChangeRest.
+type UsageChangeRest struct {
+	Count int     `json:"count"`
+	Delta float64 `json:"delta"`
+}
+
+// UsageChanges defines model for UsageChanges.
+type UsageChanges struct {
+	By UsageChangesBy `json:"by"`
+
+	// Current 本段合计
+	Current   float64            `json:"current"`
+	Down      []UsageChange      `json:"down"`
+	Metric    UsageChangesMetric `json:"metric"`
+	OtherDown UsageChangeRest    `json:"otherDown"`
+	OtherUp   UsageChangeRest    `json:"otherUp"`
+
+	// Previous 比较段合计
+	Previous float64       `json:"previous"`
+	Up       []UsageChange `json:"up"`
+}
+
+// UsageChangesBy defines model for UsageChanges.By.
+type UsageChangesBy string
+
+// UsageChangesMetric defines model for UsageChanges.Metric.
+type UsageChangesMetric string
+
 // UsageGroupBy `total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度
 type UsageGroupBy string
+
+// UsagePrevious 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__`
+type UsagePrevious struct {
+	// From UTC 毫秒时间戳
+	From   TimestampMs `json:"from"`
+	Groups []UsageStat `json:"groups"`
+
+	// To UTC 毫秒时间戳
+	To    TimestampMs `json:"to"`
+	Total UsageStat   `json:"total"`
+}
 
 // UsageSeriesPoint defines model for UsageSeriesPoint.
 type UsageSeriesPoint struct {
@@ -24886,8 +25048,11 @@ type UsageStat struct {
 	Key string `json:"key"`
 
 	// Label 显示名（线程标题、项目名、Space 名）
-	Label        *string `json:"label,omitempty"`
-	OutputTokens int64   `json:"outputTokens"`
+	Label *string `json:"label,omitempty"`
+
+	// Models 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`）
+	Models       []string `json:"models,omitempty"`
+	OutputTokens int64    `json:"outputTokens"`
 
 	// RequestErrors `stopReason = error` 的请求数（`aborted` 不算）
 	RequestErrors int64 `json:"requestErrors"`
@@ -24919,6 +25084,9 @@ type UsageStats struct {
 	GroupBy UsageGroupBy `json:"groupBy"`
 	Groups  []UsageStat  `json:"groups"`
 
+	// Previous 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__`
+	Previous *UsagePrevious `json:"previous,omitempty"`
+
 	// Series 请求了 `series` 时给出（稠密）
 	Series []UsageSeriesPoint `json:"series,omitempty"`
 
@@ -24930,6 +25098,9 @@ type UsageStats struct {
 
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
+
+	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+	UnpricedTokens *int64 `json:"unpricedTokens,omitempty"`
 }
 
 // VapidKey defines model for VapidKey.
@@ -26771,6 +26942,9 @@ type StatsOrbQuery = OrbID
 // StatsProjectQuery defines model for StatsProjectQuery.
 type StatsProjectQuery = string
 
+// StatsProviderQuery defines model for StatsProviderQuery.
+type StatsProviderQuery = string
+
 // StatsSeriesQuery 时间粒度（按请求的 `tz` 取自然小时 / 日 / 周（周一为始）/ 月）
 type StatsSeriesQuery = StatsGrain
 
@@ -28114,6 +28288,21 @@ type GetUsageStatsParams struct {
 	// Model 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
 	Model *StatsModelQuery `form:"model,omitempty" json:"model,omitempty"`
 
+	// Provider 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+	Provider *StatsProviderQuery `form:"provider,omitempty" json:"provider,omitempty"`
+
+	// CompareFrom 比较段的起点（含）
+	CompareFrom *TimestampMs `form:"compareFrom,omitempty" json:"compareFrom,omitempty"`
+
+	// CompareTo 比较段的终点（不含）
+	CompareTo *TimestampMs `form:"compareTo,omitempty" json:"compareTo,omitempty"`
+
+	// Models 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
+	Models *bool `form:"models,omitempty" json:"models,omitempty"`
+
+	// Tools 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快
+	Tools *bool `form:"tools,omitempty" json:"tools,omitempty"`
+
 	// Limit 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项
 	Limit *StatsLimitQuery `form:"limit,omitempty" json:"limit,omitempty"`
 
@@ -28123,6 +28312,40 @@ type GetUsageStatsParams struct {
 	// Download 为真时 JSON 响应也带 `Content-Disposition: attachment`（`.json` 文件名）
 	Download *StatsDownloadQuery `form:"download,omitempty" json:"download,omitempty"`
 }
+
+// GetUsageChangesParams defines parameters for GetUsageChanges.
+type GetUsageChangesParams struct {
+	By          GetUsageChangesParamsBy      `form:"by" json:"by"`
+	Metric      *GetUsageChangesParamsMetric `form:"metric,omitempty" json:"metric,omitempty"`
+	From        TimestampMs                  `form:"from" json:"from"`
+	To          TimestampMs                  `form:"to" json:"to"`
+	CompareFrom TimestampMs                  `form:"compareFrom" json:"compareFrom"`
+	CompareTo   TimestampMs                  `form:"compareTo" json:"compareTo"`
+
+	// Project 只统计该项目（项目 id）；字面量 `none` = 无项目
+	Project *StatsProjectQuery `form:"project,omitempty" json:"project,omitempty"`
+
+	// Space 只统计该 Space（Space id）；字面量 `none` = 不在任何 Space
+	Space *StatsSpaceQuery `form:"space,omitempty" json:"space,omitempty"`
+
+	// Thread 只统计该线程
+	Thread *StatsThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+
+	// Model 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+	Model *StatsModelQuery `form:"model,omitempty" json:"model,omitempty"`
+
+	// Provider 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+	Provider *StatsProviderQuery `form:"provider,omitempty" json:"provider,omitempty"`
+
+	// Limit 增、减两侧各自列出的组数
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetUsageChangesParamsBy defines parameters for GetUsageChanges.
+type GetUsageChangesParamsBy string
+
+// GetUsageChangesParamsMetric defines parameters for GetUsageChanges.
+type GetUsageChangesParamsMetric string
 
 // ExportUsageRecordsParams defines parameters for ExportUsageRecords.
 type ExportUsageRecordsParams struct {
@@ -28143,6 +28366,9 @@ type ExportUsageRecordsParams struct {
 
 	// Model 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
 	Model *StatsModelQuery `form:"model,omitempty" json:"model,omitempty"`
+
+	// Provider 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+	Provider *StatsProviderQuery `form:"provider,omitempty" json:"provider,omitempty"`
 }
 
 // ListThreadsParams defines parameters for ListThreads.
@@ -34245,6 +34471,9 @@ type ServerInterface interface {
 	// GetUsageStats 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
 	// (GET /api/v1/stats/usage)
 	GetUsageStats(w http.ResponseWriter, r *http.Request, params GetUsageStatsParams)
+	// GetUsageChanges 从比较段到本段变化最大的分组
+	// (GET /api/v1/stats/usage/changes)
+	GetUsageChanges(w http.ResponseWriter, r *http.Request, params GetUsageChangesParams)
 	// ExportUsageRecords 用量明细导出（CSV，每个请求一行；单次 ≤500000 行，超出 → 400 `range_too_large`）
 	// (GET /api/v1/stats/usage/records)
 	ExportUsageRecords(w http.ResponseWriter, r *http.Request, params ExportUsageRecordsParams)
@@ -38043,6 +38272,12 @@ func (_ Unimplemented) GetToolStats(w http.ResponseWriter, r *http.Request, para
 // GetUsageStats 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
 // (GET /api/v1/stats/usage)
 func (_ Unimplemented) GetUsageStats(w http.ResponseWriter, r *http.Request, params GetUsageStatsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetUsageChanges 从比较段到本段变化最大的分组
+// (GET /api/v1/stats/usage/changes)
+func (_ Unimplemented) GetUsageChanges(w http.ResponseWriter, r *http.Request, params GetUsageChangesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -55901,6 +56136,71 @@ func (siw *ServerInterfaceWrapper) GetUsageStats(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "compareFrom" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "compareFrom", r.URL.Query(), &params.CompareFrom, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "compareFrom"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compareFrom", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "compareTo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "compareTo", r.URL.Query(), &params.CompareTo, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "compareTo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compareTo", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "models" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "models", r.URL.Query(), &params.Models, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "models"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "models", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tools" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tools", r.URL.Query(), &params.Tools, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tools"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tools", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "limit" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -55942,6 +56242,182 @@ func (siw *ServerInterfaceWrapper) GetUsageStats(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetUsageStats(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUsageChanges operation middleware
+func (siw *ServerInterfaceWrapper) GetUsageChanges(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetUsageChangesParams
+
+	// ------------- Required query parameter "by" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "by", r.URL.Query(), &params.By, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "by"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "by", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "metric" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "metric", r.URL.Query(), &params.Metric, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "metric"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "metric", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "compareFrom" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "compareFrom", r.URL.Query(), &params.CompareFrom, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "compareFrom"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compareFrom", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "compareTo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "compareTo", r.URL.Query(), &params.CompareTo, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "compareTo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compareTo", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "project"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "space" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "space", r.URL.Query(), &params.Space, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "space"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "space", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUsageChanges(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -56034,6 +56510,19 @@ func (siw *ServerInterfaceWrapper) ExportUsageRecords(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
 		}
 		return
 	}
@@ -59865,6 +60354,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/stats/usage", wrapper.GetUsageStats)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/stats/usage/changes", wrapper.GetUsageChanges)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/stats/usage/records", wrapper.ExportUsageRecords)
