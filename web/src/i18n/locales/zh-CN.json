@@ -402,6 +402,17 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次",
 		"waited": "已等 {{d}}",
+		"home": {
+			"menu_one": "侧栏，{{count}} 件等你",
+			"menu_other": "侧栏，{{count}} 件等你",
+			"failed": "出错的对话",
+			"count_one": "{{count}} 件",
+			"count_other": "{{count}} 件",
+			"each": "逐个处理",
+			"all_one": "全部 {{count}} 件",
+			"all_other": "全部 {{count}} 件",
+			"review": "查看并决定"
+		},
 		"quick": {
 			"title": "等你作答",
 			"count": "第 {{i}} / {{n}} 项",
@@ -1067,6 +1078,14 @@
 		}
 	},
 	"transcript": {
+		"rail": {
+			"label": "对话位置，按提问分段",
+			"value": "第 {{i}} 问，共 {{n}} 问：{{text}}",
+			"no": "第 {{i}} 问",
+			"before": "更早的内容",
+			"noText": "（没有文字）",
+			"back": "回到刚才"
+		},
 		"contextCleared": "上下文已清空",
 		"unknownEntry": "未知条目：{{type}}",
 		"aborted": "已中断",
