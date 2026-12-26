@@ -47,6 +47,8 @@ export async function driver(extension: string) {
 		start,
 		append,
 		emit,
+		/** 主人清空上下文。 */
+		clear: (id: string) => add({ id, type: "reset_boundary" }),
 		custom: (id: string, customType: string) => add({ id, type: "custom_message", customType }),
 		/** 对话退回到某一条。 */
 		rewind: (id: string) => {

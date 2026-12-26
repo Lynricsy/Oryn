@@ -43,6 +43,23 @@ await reply("r4");
 d.user("after-skill");
 await d.tool("t5", () => write("after-skill-1"));
 await reply("r5");
+// 又动起来、还没停下时插进来一个技能：技能改的不算这一轮
+d.user("steered");
+await d.tool("t51", () => write("steered-1"));
+await reply("r51");
+d.custom("w51", "advisor");
+await d.tool("t52", () => write("steered-2"));
+d.custom("skill2", "skill-prompt");
+await d.tool("t53", () => write("skill-2"));
+await reply("r53");
+// 清空上下文之后没有新消息就动手：不算清空之前那一轮
+d.user("cleared");
+await d.tool("t54", () => write("cleared-1"));
+await reply("r54");
+d.clear("clear");
+d.custom("btw", "btw");
+await d.tool("t55", () => write("btw-1"));
+await reply("r55");
 // 停下后退回到更早的一轮再被叫起来：中间那几轮的改动不算它的
 d.rewind("r2");
 await wake(() => write("read-2"));

@@ -1,6 +1,7 @@
 package orbdrt
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,13 +149,34 @@ func TestTurnResumeUnfinished(t *testing.T) {
 	})
 }
 
-// 两段之间主人改了同一处，agent 接着又改：合不出这一轮自己的结尾，整轮不撤，不能把主人的盖掉。
+// 两段之间主人动过同一处，agent 接着又改、改回或删掉：合不出这一轮自己的结尾，整轮不撤，不能把主人的盖掉。
 func TestTurnResumeOverlap(t *testing.T) {
-	f := newUndoFixture(t, map[string]string{"a": "0\n"})
-	f.turn("t", func() { f.write("a", "1\n") })
-	f.write("a", "主人\n")
-	f.wake("t", func() { f.write("a", "主人和 agent\n") })
-	assert.Equal(t, "misaligned", f.unavailable("t"))
+	for _, tc := range []struct {
+		name                string
+		agent, owner, again func(f *undoFixture)
+	}{
+		{"接着改", func(f *undoFixture) { f.write("a", "1\n") }, func(f *undoFixture) { f.write("a", "主人\n") },
+			func(f *undoFixture) { f.write("a", "主人和 agent\n") }},
+		{"整个改回", func(f *undoFixture) { f.write("a", "1\n") }, func(f *undoFixture) { f.write("a", "主人\n") },
+			func(f *undoFixture) { f.write("a", "1\n") }},
+		{"只改回那一处", func(f *undoFixture) { f.write("a", strings.Replace(tenLines, "1\n", "甲\n", 1)) },
+			func(f *undoFixture) { f.write("a", strings.Replace(f.read("a"), "5\n", "主人\n", 1)) },
+			func(f *undoFixture) {
+				f.write("a", strings.NewReplacer("主人\n", "5\n", "10\n", "乙\n").Replace(f.read("a")))
+			}},
+		{"删掉主人新建的", func(f *undoFixture) { f.write("a", "1\n") }, func(f *undoFixture) { f.write("own", "主人\n") },
+			func(f *undoFixture) { f.remove("own") }},
+		{"露出主人被忽略的", func(f *undoFixture) { f.write(".gitignore", "*.local\n") }, func(f *undoFixture) { f.write("own.local", "主人\n") },
+			func(f *undoFixture) { f.remove(".gitignore") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUndoFixture(t, map[string]string{"a": tenLines})
+			f.turn("t", func() { tc.agent(f) })
+			tc.owner(f)
+			f.wake("t", func() { tc.again(f) })
+			assert.Equal(t, "misaligned", f.unavailable("t"))
+		})
+	}
 }
 
 // 记下的情况跨段累计：哪一段里切换过代码、主人存过文件，整轮都算；两段之间的切换不算。

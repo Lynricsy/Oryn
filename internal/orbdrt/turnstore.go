@@ -327,6 +327,33 @@ func (r *Runtime) reopenSnapshot(ctx context.Context, top, turn string) error {
 // joinTurn 把又动起来的这一段（s.From 到 tree）接在前面几段的结尾 s.Prev 上，返回整轮的结尾。
 // 两段之间的变化（主人改的、撤回掉的、别的轮次的）不进去；和它们落在同一处、分不开时返回空。
 func (r *Runtime) joinTurn(ctx context.Context, top string, s *snapshotTurn, tree string) (string, error) {
+	added, err := r.treeChanges(ctx, top, s.From, tree)
+	if err != nil {
+		return "", err
+	}
+	since, err := r.treeChanges(ctx, top, s.Start, s.From) // 从整轮开头到这一段开头
+	if err != nil {
+		return "", err
+	}
+	// 前面几段改过忽略规则：两段之间被它挡着、这一段才露出来的文件，撤回时按整轮开头的规则看不出来，会当成新建的删掉
+	for p := range since {
+		if !isIgnoreFile(p) {
+			continue
+		}
+		step := undoStep{from: s.From}
+		for p, c := range added {
+			step.units = append(step.units, undoUnit{path: p, treeChange: c})
+		}
+		now, err := r.treeEntries(ctx, top, tree)
+		if err != nil {
+			return "", err
+		}
+		hidden, err := r.hiddenBefore(ctx, top, step, false, now, tree)
+		if err != nil || len(hidden) > 0 {
+			return "", err
+		}
+		break
+	}
 	if s.From == s.Prev {
 		return tree, nil
 	}
@@ -334,11 +361,6 @@ func (r *Runtime) joinTurn(ctx context.Context, top string, s *snapshotTurn, tre
 	if err != nil {
 		return "", err
 	}
-	added, err := r.treeChanges(ctx, top, s.From, tree)
-	if err != nil {
-		return "", err
-	}
-	var since map[string]treeChange // 从整轮开头到这一段开头
 	m := &undoMerger{r: r, top: top, seen: map[[3]string]string{}}
 	changes := make([]undoChange, 0, len(added))
 	for p, c := range added {
@@ -351,12 +373,14 @@ func (r *Runtime) joinTurn(ctx context.Context, top string, s *snapshotTurn, tre
 		if err != nil {
 			return "", err
 		}
-		if !ok {
-			if since == nil {
-				if since, err = r.treeChanges(ctx, top, s.Start, s.From); err != nil {
-					return "", err
-				}
+		if ok { // 反过来把两段之间的改动加回去，要正好是这一段的结尾；否则这一段把那些改动抵消掉了，退不干净
+			again, clean, err := m.back(ctx, to, gap.from, c.from)
+			if err != nil {
+				return "", err
 			}
+			ok = clean && again == c.to
+		}
+		if !ok {
 			if _, differs := since[p]; differs {
 				return "", nil
 			}

@@ -117,6 +117,8 @@ func TestTurnSnapshotResume(t *testing.T) {
 				"read":        {"read-1", "read-2"},
 				"next":        {"next-1"},
 				"after-skill": {"after-skill-1"},
+				"steered":     {"steered-1", "steered-2"},
+				"cleared":     {"cleared-1"},
 				"restart":     {"restart-1", "restart-2"},
 				"after-late":  {"after-late-1"},
 				"killed":      tc.killed,

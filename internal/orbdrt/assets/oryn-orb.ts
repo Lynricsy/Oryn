@@ -3605,17 +3605,22 @@ function withoutInheritedGuide(base: string[], head: string): string[] {
 
 // 转录按用户消息切分；连续的 user 共用首条的 entryId。只沿当前分支回溯，
 // 不用 RPC 命令 id（排队、插话、本地处理与实际写入的消息并非一一对应）。
+// cut：遇到了技能或 `/clear` 的边界；这时 turn 为空就是不属于任何一轮。
 // replied：这一轮在当前这条助手消息之前已经有过回复，不是刚开头。
 function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
 	const sm = ctx.sessionManager;
 	let turn = "";
 	let toolsRan = false;
 	let replied = false;
+	let cut = false;
 	const leaf = sm.getLeafEntry();
 	for (let e = leaf; e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
 		// 没有新 user 就不必再沿旧分支回溯；连续 user 仍要追溯到第一条。
 		if (!turn && e.id === lastLeaf) break;
-		if (e.type === "custom_message" && e.customType === "skill-prompt") break;
+		if (e.type === "reset_boundary" || (e.type === "custom_message" && e.customType === "skill-prompt")) {
+			cut = true;
+			break;
+		}
 		if (e.type !== "message") continue;
 		if (e.message.role === "user") turn = e.id;
 		else if (e.message.role === "assistant" || e.message.role === "toolResult") {
@@ -3624,7 +3629,7 @@ function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
 			if (e.message.role === "toolResult") toolsRan = replied = true;
 		}
 	}
-	return { turn, toolsRan, replied };
+	return { turn, toolsRan, replied, cut };
 }
 
 // 主人在界面上撤回、恢复过的文件改动，由主 agent 的下一轮开头附一条说明告诉它，不另起一轮。说过哪些记在这条说明的
@@ -3707,8 +3712,13 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 		});
 	};
 	const observe = (ctx: ExtensionContext, late = false) => {
-		const { turn, toolsRan, replied } = snapshotTurn(ctx, lastLeaf);
+		const { turn, toolsRan, replied, cut } = snapshotTurn(ctx, lastLeaf);
 		lastLeaf = ctx.sessionManager.getLeafId() ?? undefined;
+		// 没停下就插进来一个技能：它没有自己的一轮，但也不算上一轮的，先收尾
+		if (!turn && cut && current && !sealed) {
+			sealed = true;
+			enqueue(current, "end", late || toolsRan);
+		}
 		if (!turn || turn === current) return;
 		late ||= missedStart;
 		missedStart = false;
