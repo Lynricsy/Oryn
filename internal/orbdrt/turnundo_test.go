@@ -1233,3 +1233,36 @@ func TestTurnUndoConflictBase(t *testing.T) {
 	end := *p.Repos[0].Items[0].End
 	assert.Equal(t, "agent", f.git("show", end+":a.txt"))
 }
+
+// 算方案时又开始了新的一轮：它等不及就会直接用工具，所以撤回让路，一个文件都不写。
+func TestTurnUndoYieldsToNextTurn(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	startAgent(t, cp, thread1, nil)
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	f.turn("t1", func() { f.write("a.txt", "2\n"); f.write("b.txt", "2\n") })
+	setWorkdir(rt, f.top)
+	before := f.disk()
+	done := make(chan error, 1)
+	hookUndo(t, func(step string) {
+		if step != "ready" {
+			return
+		}
+		go func() {
+			_, err := rt.snapshotCall(context.Background(), "snapshot.capture", fmt.Appendf(nil, `{"threadId":%q,"turn":"t2","phase":"start","token":"k"}`, thread1))
+			done <- err
+		}()
+		require.Eventually(t, func() bool { return rt.turns.waiting.Load() == 1 }, 10*time.Second, time.Millisecond)
+	})
+	p, _, err := rt.previewUndo(t.Context(), f.repos, []string{"t1"})
+	require.NoError(t, err)
+	_, err = rt.undoTurns(t.Context(), f.repos, undoAll(p, "t1"))
+	testHookTurnUndo = nil
+	assert.Equal(t, "agent_working", code(err))
+	require.NoError(t, <-done)
+	assert.Equal(t, before, f.disk())
+	st, err := rt.readUndoState()
+	require.NoError(t, err)
+	assert.Nil(t, st.Job)
+	assert.Empty(t, st.Undos)
+}
