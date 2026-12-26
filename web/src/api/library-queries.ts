@@ -34,10 +34,11 @@ export async function listAssistantFiles(
 	).files;
 }
 
-export function useAssistantFiles(threadId?: string) {
+export function useAssistantFiles(threadId?: string, enabled = true) {
 	return useQuery({
 		queryKey: libraryQk.list(threadId),
 		queryFn: () => listAssistantFiles(threadId),
+		enabled,
 	});
 }
 

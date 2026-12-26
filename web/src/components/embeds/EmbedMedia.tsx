@@ -110,6 +110,7 @@ export function EmbedMedia({
 }): ReactNode {
 	const assets = useAssetUrls();
 	const snap = source.kind === "local" ? snapshotOf(env, target) : undefined;
+	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
 	const file = useLocalFile(
 		env,
 		source.kind === "local" ? source.paths : NO_PATHS,
@@ -118,9 +119,9 @@ export function EmbedMedia({
 			!env.libraryOnly &&
 			!snap &&
 			!live,
+		!live && (!!snap || libraryUrl !== undefined),
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
-	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
 	const library =
 		libraryUrl !== undefined || (snap && raw.startsWith("~/library/"));
 	const name = fileNameOf(

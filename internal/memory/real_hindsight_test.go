@@ -278,6 +278,10 @@ func (r *realRig) llm(ctx context.Context, path string, body []byte) (memory.Gat
 			_ = json.Unmarshal(x.Content, &last)
 		}
 	}
+	// 抽取时只复述原文。连提示词开头一起写进事实，会让之后的整理与反思看起来也像抽取，被中转拦下
+	if _, chunk, ok := strings.Cut(last, "\n\nContent:\n"); ok && kind == "retain" {
+		last = chunk
+	}
 	switch {
 	case m.ResponseFormat.JSONSchema.Schema != nil:
 		b, _ := json.Marshal(fill(m.ResponseFormat.JSONSchema.Schema, nil, clip(last)))

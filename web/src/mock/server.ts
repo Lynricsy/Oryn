@@ -2173,7 +2173,7 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
-		if (m === "GET" && /^\/api\/v1\/threads\/[^/]+\/session-files$/.test(p))
+		if (m === "GET" && /^threads\/[^/]+\/session-files$/.test(p))
 			return json(mockSessionFiles());
 		const keptCode = await this.keptCode.handle(m, p, body);
 		if (keptCode) return keptCode;
@@ -6610,6 +6610,8 @@ export class MockServer {
 					sent: false,
 					reason: "mock",
 				});
+			case "btw_steer":
+				return this.respond(socket, threadId, id, type, { sent: true });
 			// 角色模型（Ctrl+P 轮换、模型对话框的角色列表）：照主人的真实配置，default 用 @ 引用 Cyrene，writer 是裸 id（无 selected）
 			case "get_settings":
 				return this.respond(socket, threadId, id, type, {
