@@ -397,6 +397,19 @@ describe("已看", () => {
 });
 
 describe("交给 agent", () => {
+	it("引用的代码里的密钥引用不生效，评论里主人写的照常生效", () => {
+		addReviewComment(reviewKey({ threadId: T, scope: { scope: "all" } }), {
+			path: "a.sh",
+			side: "new",
+			line: 1,
+			quote: "curl -H @s:agent-key",
+			body: "改用 @s:mine",
+		});
+		handOffReview(T);
+		const text = getComposerDraft(T).insert?.text;
+		expect(text).toContain("curl -H @ s:agent-key");
+		expect(text).toContain("改用 @s:mine");
+	});
 	it("按仓库、文件分组汇总（@@ 头、侧别、行号、引用、评论），放进输入框并记下 sentAt；再交一次没有新内容", () => {
 		const main = reviewKey({ threadId: T, scope: { scope: "all" } });
 		const linked = reviewKey({

@@ -11,6 +11,7 @@
 import { useCallback } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { inert, ownWords } from "../lib/ask-secret";
 
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
 export interface AskField {
@@ -201,18 +202,26 @@ export function writtenText(
 		.join("\n\n");
 }
 
-/** 提交的回答：选中的与写下的，多题时各带题干（与标题相同的不重复）。`masked` 同 `writtenText`。 */
+/**
+ * 提交的回答：选中的与写下的，多题时各带题干（与标题相同的不重复）。`masked` 同 `writtenText`。
+ * 会作为主人的消息再发：题干、选项、预填内容是 agent 写的，其中的密钥引用改成普通文字（见 `lib/ask-secret.ts`）。
+ */
 export function answeredText(
 	draft: AskDraft,
 	{ masked = false }: { masked?: boolean } = {},
 ): string {
 	return draft.answers
 		.flatMap((a) => {
-			const text = masked && a.secret && a.text ? "••••••••" : a.text;
-			const answer = [...a.selected, text].filter((x) => x.trim()).join("\n");
+			const text =
+				masked && a.secret && a.text ? "••••••••" : ownWords(a, a.from);
+			const answer = [...a.selected.map(inert), text]
+				.filter((x) => x.trim())
+				.join("\n");
 			if (!answer) return [];
 			return [
-				a.label && a.label !== draft.title ? `${a.label}\n${answer}` : answer,
+				a.label && a.label !== draft.title
+					? `${inert(a.label)}\n${answer}`
+					: answer,
 			];
 		})
 		.join("\n\n");

@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { inert } from "../../lib/ask-secret";
 import { sendGeneratedPrompt } from "../../state/actions";
 import {
 	type AskDraft,
@@ -42,12 +43,13 @@ function UndeliveredAnswer({
 	const { response, req } = send;
 	const title = draft?.title || (req ? requestHeading(req, t).head : "");
 	// 带密钥引用的回答本来就是一条消息：原样再发，里面没有明文（见 `lib/ask-secret.ts`）
+	// 没有草稿就是没写过字，值只会是 agent 给的选项或预填内容：其中的引用不算主人授权
 	const text = send.message
 		? send.message
 		: draft
 			? answeredText(draft)
 			: "value" in response
-				? response.value
+				? inert(response.value)
 				: "confirmed" in response
 					? t(response.confirmed ? "common.yes" : "common.no")
 					: "";
@@ -75,7 +77,8 @@ function UndeliveredAnswer({
 							try {
 								await sendGeneratedPrompt(
 									threadId,
-									send.message ?? t("ui.lostAsMessage", { title, text }),
+									send.message ??
+										t("ui.lostAsMessage", { title: inert(title), text }),
 								);
 								done();
 							} catch (e) {
