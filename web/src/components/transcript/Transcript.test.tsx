@@ -719,17 +719,21 @@ describe("MessageView 回合脚注与消息菜单", () => {
 		expect(labelEntry).toHaveBeenCalledWith("E-mid");
 	});
 
-	it("回合脚注的「复制」在点击时给出整回合的助手正文", () => {
+	it("回合脚注的「复制」在点击时给出这一轮说完的答复", () => {
 		const writeText = vi.fn(() => Promise.resolve());
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
 			value: { writeText },
 		});
 		const u = { input: 1, output: 1, cacheRead: 0, cost: 0 };
-		const turn = summarizeTurn([assistant("a", u), assistant("b", u)]);
+		const done = (text: string) => ({
+			...assistant(text, u),
+			stopReason: "stop",
+		});
+		const turn = summarizeTurn([done("a"), done("b")]);
 		render(
 			<TranscriptContext.Provider value={ctx}>
-				<MessageView message={assistant("b", u)} live={false} turn={turn} />
+				<MessageView message={done("b")} live={false} turn={turn} />
 			</TranscriptContext.Provider>,
 		);
 		fireEvent.click(screen.getByRole("button", { name: "消息操作" }));

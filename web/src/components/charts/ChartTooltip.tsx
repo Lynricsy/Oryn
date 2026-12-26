@@ -21,6 +21,7 @@ export function ChartTooltip({
 	total,
 	x,
 	width,
+	above = false,
 	below = false,
 }: {
 	title: ReactNode;
@@ -29,6 +30,8 @@ export function ChartTooltip({
 	x: number;
 	/** 容器宽度 */
 	width: number;
+	/** 放在容器上方：图太矮，放在里面会盖住它 */
+	above?: boolean;
 	/** 放到图的下沿，不挡图里的东西；缺省贴着上沿 */
 	below?: boolean;
 }): ReactNode {
@@ -37,7 +40,7 @@ export function ChartTooltip({
 		<div
 			data-testid="chart-tooltip"
 			role="status"
-			className={`glass pointer-events-none absolute z-10 min-w-36 max-w-[min(16rem,calc(100%-0.5rem))] rounded-md px-2.5 py-2 text-xs ${below ? "top-full" : "top-1"}`}
+			className={`glass pointer-events-none absolute z-10 ${above ? "bottom-full mb-1.5" : below ? "top-full" : "top-1"} min-w-36 max-w-[min(16rem,calc(100%-0.5rem))] rounded-md px-2.5 py-2 text-xs`}
 			style={
 				right
 					? { right: Math.max(4, width - x + 8) }

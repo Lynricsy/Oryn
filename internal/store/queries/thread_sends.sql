@@ -1,6 +1,9 @@
 -- name: ListThreadSends :many
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND (key = @key OR rev = @rev);
 
+-- name: ListThreadSendsByTag :many
+SELECT * FROM thread_sends WHERE thread_id = @thread_id AND tag = @tag;
+
 -- name: InsertThreadSend :exec
 INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, peer, created_at)
 VALUES (@thread_id, @key, @rev, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = @thread_id),
