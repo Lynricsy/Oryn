@@ -226,3 +226,38 @@ func TestUnsupported(t *testing.T) {
 		assert.ErrorIs(t, err, ErrUnsupported)
 	}
 }
+
+// agent 用 HTML 表单提的单个单选题可一触作答并标为 Ask；内容说不全、扩展自己的表单、多题与审批都不算。
+func TestSingleChoiceForm(t *testing.T) {
+	form := func(html, extra string) json.RawMessage {
+		b, _ := json.Marshal(html)
+		return raw(`{"type":"extension_ui_request","id":"f","method":"form"` + extra + `,"html":` + string(b) + `}`)
+	}
+	const radios = `<fieldset><legend>放哪里？</legend><label><input type="radio" name="s" value="a" checked> SQLite</label><label><input type="radio" name="s" value="b"> Redis</label></fieldset>`
+	c, ok := SingleChoice(form(`<form><p>会话在内存里。</p>`+radios+`</form>`, ""), Labels{})
+	require.True(t, ok)
+	assert.Equal(t, Choice{Text: "放哪里？\n会话在内存里。", Options: []string{"SQLite" + RecommendedMark, "Redis"}, Ask: true}, c)
+
+	for name, f := range map[string]json.RawMessage{
+		"扩展自己的表单": form(`<form>`+radios+`</form>`, `,"declinable":true`),
+		"带表格":     form(`<form><table><tr><td>对比</td></tr></table>`+radios+`</form>`, ""),
+		"带图":      form(`<form><img src="a.png" alt="图">`+radios+`</form>`, ""),
+		"散落的文字":   form(`<form><div>会删掉旧数据</div>`+radios+`</form>`, ""),
+		"还有别的题":   form(`<form>`+radios+`<label>备注 <input name="n"></label></form>`, ""),
+	} {
+		_, ok := SingleChoice(f, Labels{})
+		assert.False(t, ok, name)
+	}
+
+	ask, ok := SingleChoice(raw(`{"type":"extension_ui_request","id":"q","method":"ask","questions":[{"id":"q","question":"A?","options":[{"label":"x"},{"label":"y"}]}]}`), Labels{})
+	require.True(t, ok)
+	assert.True(t, ask.Ask)
+	for _, f := range []string{
+		`{"type":"extension_ui_request","id":"s","method":"select","title":"Allow tool: bash","options":["Approve","Deny"]}`,
+		`{"type":"extension_ui_request","id":"c","method":"confirm","title":"Overwrite?"}`,
+	} {
+		c, ok := SingleChoice(raw(f), Labels{})
+		require.True(t, ok)
+		assert.False(t, c.Ask, "审批与确认不能当成普通提问")
+	}
+}

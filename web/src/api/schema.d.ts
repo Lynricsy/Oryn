@@ -20865,6 +20865,8 @@ export interface components {
             question: string;
             /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
             markdown?: boolean;
+            /** @description agent 的普通提问，答案只交给 agent；缺省 = 工具审批、确认等，作答可能直接放行动作 */
+            ask?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {

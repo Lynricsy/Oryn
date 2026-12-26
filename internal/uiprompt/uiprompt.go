@@ -61,6 +61,8 @@ type request struct {
 	Questions      []question `json:"questions"`
 	Sections       []section  `json:"sections"`
 	HTML           string     `json:"html"`
+	// Declinable 只出现在扩展自己弹的表单上；agent 用 ask 提的问没有。
+	Declinable bool `json:"declinable"`
 }
 
 type question struct {
@@ -103,6 +105,8 @@ type formField struct {
 		Value string `json:"value"`
 		Label []span `json:"label"`
 	} `json:"options"`
+	// Checked 是 HTML 里预选（推荐）的单选项序号；nil = 没有。
+	Checked *int `json:"-"`
 }
 
 func spansText(ss []span) string {
@@ -425,6 +429,9 @@ func parseHTMLForm(raw string) ([]formBlock, bool) {
 					unsupported = true
 					return
 				}
+				if hasAttr(n, "checked") {
+					f.Checked = new(len(f.Options))
+				}
 				f.Options = append(f.Options, struct {
 					Value string `json:"value"`
 					Label []span `json:"label"`
@@ -639,6 +646,8 @@ type Choice struct {
 	Confirm bool
 	// Markdown 同 Prompt.Markdown。
 	Markdown bool
+	// Ask 为真时是 agent 的普通提问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
+	Ask bool
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -657,7 +666,8 @@ func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
-// ask / askDialog；文字输入、密钥、多选、多题、表单与 plan_proposal 一律为 false。
+// ask / askDialog，以及 agent 用 HTML 表单提的单个单选题（见 formChoice）；文字输入、密钥、多选、多题、其余表单与
+// plan_proposal 一律为 false。
 func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	pl := parse(frame, l)
 	if !pl.prompt.Supported || pl.answer == nil || len(pl.prompt.Options) == 0 {
@@ -671,10 +681,71 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 		text = strings.TrimSpace(trimLines(pl.req.Title) + "\n" + trimLines(pl.req.Message))
 	case "ask", "askDialog":
 		text = trimLines(pl.req.Questions[0].Question)
+	case "form":
+		return formChoice(pl)
 	default:
 		return Choice{}, false
 	}
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
+	ask := pl.req.Method == "ask" || pl.req.Method == "askDialog"
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown, Ask: ask}, true
+}
+
+// formChoice 把 agent 用 ask 提的 HTML 表单（恰好一组单选）当作一触作答的提问。扩展自己的表单不算；表单里有
+// 解析时会丢掉的内容（图、表格、折叠块、散落的文字）时也不算：按钮旁的问题必须完整。
+func formChoice(pl plan) (Choice, bool) {
+	if pl.req.Declinable || pl.req.HTML == "" || len(pl.req.Sections) > 0 || !wholeForm(pl.req.HTML) {
+		return Choice{}, false
+	}
+	blocks, ok := parseHTMLForm(pl.req.HTML)
+	if !ok {
+		return Choice{}, false
+	}
+	options := slices.Clone(pl.prompt.Options)
+	for _, b := range blocks {
+		if b.Kind == "field" && b.Field.Checked != nil {
+			options[*b.Field.Checked] += RecommendedMark
+		}
+	}
+	text := strings.TrimSpace(pl.prompt.Title + "\n" + pl.prompt.Body)
+	return Choice{Text: text, Options: options, Ask: true}, true
+}
+
+// wholeForm 判断表单的内容是否都会出现在 parseHTMLForm 的结果里：只有标题、段落、列表、代码块与单选项。
+func wholeForm(raw string) bool {
+	doc, err := html.Parse(strings.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	var walk func(n *html.Node, kept bool) bool
+	walk = func(n *html.Node, kept bool) bool {
+		switch n.Type {
+		case html.TextNode:
+			return kept || strings.TrimSpace(n.Data) == ""
+		case html.ElementNode:
+			switch n.Data {
+			case "html", "head", "body", "form", "fieldset", "div", "section":
+			case "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "legend", "label", "li":
+				kept = true
+			case "ul", "ol":
+				// 嵌套列表会被压成一行，读不出层次
+				if kept {
+					return false
+				}
+			case "span", "b", "strong", "i", "em", "code", "br":
+			case "input":
+				return strings.EqualFold(getAttr(n, "type"), "radio") && !hasAttr(n, "disabled")
+			default:
+				return false
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if !walk(c, kept) {
+				return false
+			}
+		}
+		return true
+	}
+	return walk(doc, false)
 }
 
 // trimLines 去掉每行行尾空白与首尾空行，保留行内与行首缩进（命令、路径等参数原样）。
