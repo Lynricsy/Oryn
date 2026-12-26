@@ -1,0 +1,187 @@
+/**
+ * 线程页悬浮输入坞的高度与收放：量出托盘高度给转录底部留白；手机上输入框平时只有一行，点进去展开，离开后收回。
+ *
+ * - `line`：输入框是一行还是展开的。同一个输入框换排版，点一下就能打字；收回时草稿留在里面。
+ * - `folded`：往上翻历史时，输入框之上的各节（提问、提示、排队等）收成一行，翻回来再铺开。
+ * - 往上翻着的时候高度变矮不改底部留白：留白一短，阅读位置会被推回底部。
+ */
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { reducedMotion } from "../../lib/motion";
+
+/** 收回一行、折起各节时托盘变矮用多久 */
+const SHRINK_MS = 180;
+/** 点了坞里的按钮之后这么久内失焦，不算离开（iOS 点按钮时焦点直接没了） */
+const TOOL_TAP_MS = 500;
+
+export interface LineDock {
+	dockRef: RefObject<HTMLDivElement | null>;
+	trayRef: RefObject<HTMLDivElement | null>;
+	/** 转录底部留白用的高度（含软键盘内边距） */
+	dockH: number;
+	/** 往上翻时坞的实际高度，只给「回到底部」定位用；没折过为 0 */
+	foldedH: number;
+	line: boolean;
+	folded: boolean;
+	/** 铺开各节；`write` 时连输入框一起展开（带回草稿、收到引用） */
+	unfold: (write?: boolean) => void;
+	onReadDirection: (dir: "back" | "forward") => void;
+}
+
+/** 坞外面开着菜单、对话框：在里面点选不算离开输入框 */
+const overlayOutside = (dock: HTMLElement): boolean =>
+	[
+		...document.querySelectorAll(
+			":popover-open, [role=dialog], [role=menu], [role=listbox]",
+		),
+	].some((el) => el.matches(":popover-open") || !dock.contains(el));
+
+export function useLineDock({
+	resetKey,
+	collapsible,
+	hold = false,
+}: {
+	/** 换了就回到收起（线程 id） */
+	resetKey: string;
+	/** 手机宽度 */
+	collapsible: boolean;
+	/** 为真时不折起（回退中） */
+	hold?: boolean;
+}): LineDock {
+	const dockRef = useRef<HTMLDivElement>(null);
+	const trayRef = useRef<HTMLDivElement>(null);
+	const [dockH, setDockH] = useState(0);
+	const [foldedH, setFoldedH] = useState(0);
+	const [writing, setWriting] = useState(false);
+	const [wantFold, setFold] = useState(false);
+	const line = collapsible && !writing;
+	const folded = collapsible && wantFold && !hold;
+
+	const foldedRef = useRef(folded);
+	foldedRef.current = folded;
+	const trayH = useRef(0);
+	const measure = useCallback(() => {
+		const el = dockRef.current;
+		const tray = trayRef.current;
+		if (!el || tray?.hasAttribute("data-shrinking")) return;
+		trayH.current = tray?.offsetHeight ?? 0;
+		if (foldedRef.current) setFoldedH(el.offsetHeight);
+		else setDockH(el.offsetHeight);
+	}, []);
+	useLayoutEffect(() => {
+		const el = dockRef.current;
+		if (!el) return;
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el, { box: "border-box" });
+		return () => ro.disconnect();
+	}, [measure]);
+	// 变高（点进输入框）一步到位，和软键盘合成一次；变矮时玻璃收拢过去。留白都在这一刻就按最终高度算好
+	const first = useRef(true);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在收放变化时量一次
+	useLayoutEffect(() => {
+		if (first.current) {
+			first.current = false;
+			return;
+		}
+		const tray = trayRef.current;
+		const from = trayH.current;
+		measure();
+		if (!tray || from <= tray.offsetHeight || reducedMotion()) return;
+		if (typeof tray.animate !== "function") return;
+		const to = tray.offsetHeight;
+		tray.setAttribute("data-shrinking", "");
+		const anim = tray.animate(
+			[{ height: `${from}px` }, { height: `${to}px` }],
+			{ duration: SHRINK_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+		);
+		const settle = () => {
+			tray.removeAttribute("data-shrinking");
+			measure();
+		};
+		anim.onfinish = settle;
+		return () => {
+			anim.onfinish = null;
+			anim.cancel();
+			tray.removeAttribute("data-shrinking");
+		};
+	}, [line, folded, measure]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换线程或离开手机宽度时回到收起
+	useEffect(() => {
+		setFold(false);
+		setWriting(false);
+	}, [resetKey, collapsible]);
+
+	useEffect(() => {
+		const dock = dockRef.current;
+		if (!collapsible || !dock) return;
+		let tappedAt = Number.NEGATIVE_INFINITY;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const leave = () => {
+			if (!dock.contains(document.activeElement) && !overlayOutside(dock))
+				setWriting(false);
+		};
+		const onFocusIn = (e: FocusEvent) => {
+			const composer = (e.target as Element).closest("[data-composer]");
+			if (composer && e.target instanceof HTMLTextAreaElement) setWriting(true);
+		};
+		const onFocusOut = () => {
+			if (performance.now() - tappedAt < TOOL_TAP_MS) return;
+			clearTimeout(timer);
+			timer = setTimeout(leave);
+		};
+		const onDown = (e: PointerEvent) => {
+			if (dock.contains(e.target as Node)) {
+				tappedAt = performance.now();
+				return;
+			}
+			tappedAt = Number.NEGATIVE_INFINITY;
+			leave();
+		};
+		dock.addEventListener("focusin", onFocusIn);
+		dock.addEventListener("focusout", onFocusOut);
+		document.addEventListener("pointerdown", onDown, true);
+		return () => {
+			clearTimeout(timer);
+			dock.removeEventListener("focusin", onFocusIn);
+			dock.removeEventListener("focusout", onFocusOut);
+			document.removeEventListener("pointerdown", onDown, true);
+		};
+	}, [collapsible]);
+
+	const unfold = useCallback((write = false) => {
+		setFold(false);
+		if (write) setWriting(true);
+	}, []);
+	const onReadDirection = useCallback((dir: "back" | "forward") => {
+		if (dir === "forward") {
+			setFold(false);
+			return;
+		}
+		// 交出焦点：软键盘随之收起
+		const dock = dockRef.current;
+		const focused = document.activeElement;
+		if (focused instanceof HTMLElement && dock?.contains(focused))
+			focused.blur();
+		setWriting(false);
+		setFold(true);
+	}, []);
+	return {
+		dockRef,
+		trayRef,
+		dockH,
+		foldedH,
+		line,
+		folded,
+		unfold,
+		onReadDirection,
+	};
+}

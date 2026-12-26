@@ -33,15 +33,15 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
-import { DockPill } from "../components/composer/DockPill";
 import {
 	dockArrived,
 	takeArrival,
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
-import { useCollapsingDock } from "../components/composer/useCollapsingDock";
+import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
@@ -381,10 +381,10 @@ function UnarchivedToast({ threadId }: { threadId: string }): null {
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
 	threadId,
-	setMini,
+	unfold,
 }: {
 	threadId: string;
-	setMini: (mini: boolean) => void;
+	unfold: (write?: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
@@ -404,7 +404,7 @@ const ThreadCommands = memo(function ThreadCommands({
 			? {
 					switchModel: thread.orbId
 						? () => {
-								setMini(false);
+								unfold();
 								uiStore.getState().open({ kind: "model" });
 							}
 						: undefined,
@@ -816,19 +816,17 @@ export function ThreadScreen({
 
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
+	const bodyRef = useRef<HTMLDivElement>(null);
 	const {
 		dockRef,
 		trayRef,
-		bodyRef,
-		pillRef,
 		dockH,
-		miniH,
-		mini,
-		setMini,
-		draft,
+		foldedH,
+		line,
+		folded,
+		unfold,
 		onReadDirection,
-		onExpand,
-	} = useCollapsingDock({
+	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
 		hold: rewind.active,
@@ -836,13 +834,13 @@ export function ThreadScreen({
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
-		if (editorText) setMini(false);
-	}, [editorText, setMini]);
+		if (editorText) unfold(true);
+	}, [editorText, unfold]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
-		if (quote) setMini(false);
-	}, [quote, setMini]);
+		if (quote) unfold(true);
+	}, [quote, unfold]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -946,7 +944,7 @@ export function ThreadScreen({
 	const fileDrop = useFileDrop({
 		enabled: canAttach && !rewind.active,
 		onFiles: (files) => {
-			setMini(false);
+			unfold();
 			enqueueComposerFiles(threadId, files);
 		},
 	});
@@ -1025,7 +1023,7 @@ export function ThreadScreen({
 													onReadDirection={
 														collapsible ? onReadDirection : undefined
 													}
-													trayTop={mini && miniH > 0 ? miniH : undefined}
+													trayTop={folded && foldedH > 0 ? foldedH : undefined}
 													mainline={mainline && !process && !rewind.active}
 													onHiddenReveal={mainline ? showProcess : undefined}
 													rewind={rewind.transcript}
@@ -1136,12 +1134,14 @@ export function ThreadScreen({
 							{/*
 							 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
 							 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
-							 * 往上翻历史时收成胶囊（data-dock="mini"，见 DockPill），托盘两侧空出来的地方不拦触摸
+							 * 输入框平时一行、点进去展开；往上翻历史时各节收成一行（data-dock="folded"），见 useLineDock
 							 */}
 							<div
 								ref={trayRef}
 								data-testid="dock-tray"
-								data-dock={collapsible ? (mini ? "mini" : "open") : undefined}
+								data-dock={
+									collapsible ? (folded ? "folded" : "open") : undefined
+								}
 								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 							>
 								{rewind.active && <RewindDockBar ctrl={rewind} />}
@@ -1160,9 +1160,16 @@ export function ThreadScreen({
 										/>
 									</div>
 								)}
+								{folded && !rewind.active && (
+									<FoldedLead
+										threadId={threadId}
+										bodyRef={bodyRef}
+										onUnfold={() => unfold()}
+									/>
+								)}
 								<div
 									ref={bodyRef}
-									inert={mini || rewind.active}
+									inert={rewind.active}
 									className={
 										rewind.active
 											? "hidden"
@@ -1189,7 +1196,7 @@ export function ThreadScreen({
 										<DesktopLiveCard
 											key={`live:${threadId}`}
 											threadId={threadId}
-											paused={mini || away}
+											paused={folded || away}
 										/>
 									)}
 									{!coordinator && (
@@ -1236,20 +1243,12 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										line={line}
+										folded={folded}
+										onOpen={() => unfold(true)}
 									/>
 									<BelowEditorWidgets threadId={threadId} />
 								</div>
-								{collapsible && (
-									<DockPill
-										threadId={threadId}
-										bodyRef={bodyRef}
-										measureRef={pillRef}
-										draft={draft}
-										plain={mainline}
-										shown={mini}
-										onExpand={onExpand}
-									/>
-								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
 								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 							</div>
@@ -1293,11 +1292,7 @@ export function ThreadScreen({
 				snapshotReceived &&
 				!composerDisabled &&
 				!dialog && (
-					<ThreadCommands
-						key={threadId}
-						threadId={threadId}
-						setMini={setMini}
-					/>
+					<ThreadCommands key={threadId} threadId={threadId} unfold={unfold} />
 				)}
 			{!hidden && (
 				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
