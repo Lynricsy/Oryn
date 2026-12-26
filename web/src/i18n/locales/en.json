@@ -9503,6 +9503,7 @@
 			"fromSchedule": "Triggered by reminder “{{name}}”",
 			"fromResearch": "Triggered by background research",
 			"watchGroup": "Watching",
+			"sourcesGroup": "Sources",
 			"basisGroup": "Based on",
 			"until": "until {{when}}"
 		},
