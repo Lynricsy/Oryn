@@ -45,6 +45,8 @@ export type ToolCallStatus =
 
 /** `toolFacts` 的输入：与 `ToolView` 拿到的同一组数据。 */
 export interface ToolCallInput {
+	/** 改动的路径照结果里写的给，不换成参数里的写法（那是给人看的，几个仓库有同名文件时会认错）。 */
+	rawPaths?: boolean;
 	/** 线路上的工具名（可带 `computer_` 前缀）。 */
 	name: string;
 	/** 调用参数（可带意图字段 `i`）。 */
@@ -316,7 +318,11 @@ function factsOf(input: ToolCallInput): ToolFacts {
 	switch (tool) {
 		case "edit":
 		case "apply_patch":
-			return { tool, status, ...editFacts(args, landed) };
+			return {
+				tool,
+				status,
+				...editFacts(input.rawPaths ? {} : args, landed),
+			};
 		case "write":
 			return { tool, status, ...writeFacts(args, landed) };
 		case "read": {

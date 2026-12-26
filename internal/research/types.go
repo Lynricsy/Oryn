@@ -108,8 +108,8 @@ type Host interface {
 	PrepareMCP(ctx context.Context, role string, servers []string) error
 	// StopResearcher 中止研究员的回合并在静止后停掉它的 agent。
 	StopResearcher(ctx context.Context, role string)
-	// LastReply 返回线程最后一条助手文本。
-	LastReply(ctx context.Context, threadID string) (string, error)
+	// LastReplies 返回线程最近一轮说完的每段答复。
+	LastReplies(ctx context.Context, threadID string) ([]string, error)
 	// ResearcherThreads 返回已存在的研究员对话 id。
 	ResearcherThreads(ctx context.Context) ([]string, error)
 	// Excerpt 返回助手对话 afterSeq 之后的摘录（主人消息与每个回合最后的助手文本）。

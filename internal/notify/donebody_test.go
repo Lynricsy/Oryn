@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // say 依次写入一轮的条目：user、advisor、job 是一条没有正文可取的消息，其余是说完的答复。
@@ -66,4 +67,39 @@ func TestDoneBodyKeepsConclusion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 结论还没来得及通知，顾问就又唤醒了 agent，它只回一句 [SILENT]：结论照样通知，标记不进正文。已经通知过的不再发；整轮都没什么要说
+// 的不发。
+func TestQuietAfterConclusion(t *testing.T) {
+	idle := func(f *fixture, id string, quiet bool) {
+		f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: threads.StateWorking, State: threads.StateIdle, Auto: true, Quiet: quiet})
+	}
+	work := func(f *fixture, id string) {
+		f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: threads.StateIdle, State: threads.StateWorking})
+	}
+	f := newFixture(t)
+	id := f.thread("巡检")
+	f.say(id, "user", "代理挂了", "advisor", "[SILENT]")
+	idle(f, id, false)
+	work(f, id)
+	idle(f, id, true)
+	f.flush()
+	ns := f.notifications()
+	require.Len(t, ns, 1)
+	assert.Equal(t, "代理挂了", ns[0].Body)
+
+	work(f, id)
+	idle(f, id, true)
+	f.flush()
+	assert.Len(t, f.notifications(), 1, "通知过的不再发")
+
+	g := newFixture(t)
+	id = g.thread("巡检")
+	g.say(id, "user", "[SILENT]")
+	idle(g, id, false)
+	work(g, id)
+	idle(g, id, true)
+	g.flush()
+	assert.Empty(t, g.notifications())
 }

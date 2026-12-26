@@ -167,8 +167,8 @@ export interface SinkScroll {
  * 此时自行吸附会在按住期间把卡片拖走（PR #3 drag1）。触点按着时不提交（等抬起再计时）。
  * 本页请求的目的地（`target`）在提交或手指接管前一直有效：根不在目的地（还没起步、停在中途或仍在另一端）都继续等，
  * 主线程忙时原生动画可能晚起步、scroll 事件可能隔一百多毫秒才来一条，这时按静止提交会把开合反过来。
- * 等满 SINK_REQUEST_MS 仍未到位就再发一次一步落位（经原生，也是异步的），目的地保留、再给一个 SINK_REQUEST_MS 的宽限；
- * 宽限到了仍未到位就放弃目的地，按实际静止位提交（不再重发）。
+ * 等满 SINK_REQUEST_MS 仍未到位就再发一次一步落位（经原生，也是异步的），只发一次，之后继续等：App 卡住时原生可能好几秒
+ * 后才动（CI 见过 7.2 秒），那时放弃目的地、按没动过的位置提交，会把主人刚点开的侧栏关回去。
  */
 export function createSinkScroll(
 	env: SinkScrollEnv,
@@ -179,8 +179,6 @@ export function createSinkScroll(
 	let free = false;
 	let touching = false;
 	let target: SinkRest | null = null;
-	/** 截止兜底的一步落位已经发过（本次请求不再重发，宽限到了就放弃）。 */
-	let fallen = false;
 	let timer: number | null = null;
 	/** 本页请求的截止定时器：独立于静止定时器（后者每条 scroll 事件都重排，不能当期限用）。 */
 	let deadline: number | null = null;
@@ -188,10 +186,9 @@ export function createSinkScroll(
 		if (timer !== null) env.clearTimeout(timer);
 		timer = env.setTimeout(settle, ms);
 	};
-	/** 目的地作废：到位提交、手指接管、被新请求替换、卸载、宽限到期。 */
+	/** 目的地作废：到位提交、手指接管、被新请求替换、卸载。 */
 	const drop = () => {
 		target = null;
-		fallen = false;
 		if (deadline !== null) env.clearTimeout(deadline);
 		deadline = null;
 	};
@@ -204,16 +201,8 @@ export function createSinkScroll(
 			return;
 		}
 		if (env.rest() === target) return;
-		if (fallen) {
-			// 兜底落位也没到：放弃目的地，若仍在中途则等原生落到一端。
-			drop();
-			arm(SINK_REST_MS);
-			return;
-		}
-		// 原生命令是异步的，落位可能晚到：目的地保留，宽限期内照旧不按静止提交
-		fallen = true;
+		// 原生命令是异步的，落位可能晚到：目的地保留，到位、手指接管或新的请求之前都不按静止提交
 		env.scrollTo(target, false);
-		deadline = env.setTimeout(expire, SINK_REQUEST_MS);
 	};
 	const settle = () => {
 		timer = null;

@@ -31,7 +31,14 @@ type AnswerTracker struct {
 	last Answer
 	// rested：最近一条助手消息是说完的答复，其后还没有别的动作；advised：其后来过顾问意见；failed：它因出错而断开。
 	rested, advised, failed bool
+	turn                    int
 }
+
+// Turn 是读到第几轮，用来分辨 Answers 是不是还在说同一轮。
+func (t *AnswerTracker) Turn() int { return t.turn }
+
+// NextTurn 开始新的一轮。
+func (t *AnswerTracker) NextTurn() { *t = AnswerTracker{turn: t.turn + 1} }
 
 // answerFrame 是一条消息或 custom_message 条目里判定所需的字段。
 type answerFrame struct {
@@ -74,7 +81,7 @@ func (t *AnswerTracker) add(e Entry, msg json.RawMessage) {
 			t.wake()
 			return
 		}
-		*t = AnswerTracker{}
+		t.NextTurn()
 	case "custom":
 		t.custom(f)
 	case "developer":
@@ -87,7 +94,7 @@ func (t *AnswerTracker) add(e Entry, msg json.RawMessage) {
 func (t *AnswerTracker) custom(f answerFrame) {
 	switch {
 	case f.Attribution == "user": // 主人运行的技能开始新的一轮
-		*t = AnswerTracker{}
+		t.NextTurn()
 	case f.CustomType == AdvisorCustomType:
 		t.advised = t.advised || t.rested
 	default:
@@ -113,14 +120,20 @@ func (t *AnswerTracker) assistant(e Entry, stop, text string) {
 		return
 	}
 	if t.rested && t.failed && !t.advised {
-		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留
-		if prev := t.answers[len(t.answers)-1]; strings.HasPrefix(text, prev.Text) {
-			a.Supplement = prev.Supplement
+		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留，同属一段
+		prev := t.answers[len(t.answers)-1]
+		a.Supplement = prev.Supplement
+		if strings.HasPrefix(text, prev.Text) {
 			t.answers = t.answers[:len(t.answers)-1]
 		}
 	}
 	t.answers = append(t.answers, a)
 	t.rested, t.advised, t.failed = true, false, stop == "error"
+}
+
+// IsAnswer 报告一条消息是不是说完的答复：assistant、有正文、不是为了调用工具而停下。
+func IsAnswer(m Message) bool {
+	return m.Role == "assistant" && answerStop(m.StopReason) && strings.TrimSpace(m.Text) != ""
 }
 
 // answerStop：不是为了调用工具而停下的都算说完，被断开、截断或中止的正文也是读者看到的答复。
@@ -158,15 +171,20 @@ func contentText(msg json.RawMessage) string {
 }
 
 // LastTurn 从活动分支末尾往回收集最后一轮（工具结果不留）。Back 返回假时已收集完。最后一轮没有正文时接着看上一轮；ThisTurn 为真
-// 时只有 agent 还没回应才往上看，它回应了却没有正文（只有图片、视图、工具）就是没有。
+// 时只有 agent 还没回应才往上看，它回应了却没有正文（只有图片、视图、工具）就是没有。Until 不为零时晚于它（毫秒）的条目不算，且
+// 只看那一轮。
 type LastTurn struct {
 	ThisTurn bool
+	Until    int64
 
 	entries       []Entry
 	text, replied bool
 }
 
 func (l *LastTurn) Back(e Entry) (more bool) {
+	if l.Until != 0 && e.TS != nil && *e.TS > l.Until {
+		return true
+	}
 	if e.Type == "custom_message" {
 		var f answerFrame
 		if json.Unmarshal(e.Payload, &f) != nil {
@@ -194,7 +212,7 @@ func (l *LastTurn) Back(e Entry) (more bool) {
 }
 
 func (l *LastTurn) boundary() (more bool) {
-	if l.text || l.ThisTurn && l.replied {
+	if l.text || l.Until != 0 || l.ThisTurn && l.replied {
 		return false
 	}
 	l.entries = l.entries[:0]
@@ -217,6 +235,34 @@ func AnswerTexts(answers []Answer) []string {
 		out[i] = a.Text
 	}
 	return out
+}
+
+// silentMarker 是 agent 表示「没有值得告诉主人的」的回复标记（与 Hermes 定时的约定相同）。
+const silentMarker = "[SILENT]"
+
+// Silent 报告一段答复是否表示没什么要说：去掉首尾空白后整条是 [SILENT]，或第一个 / 最后一个非空行是 [SILENT]（不区分大小写）。
+// 夹在句子中间的标记不算。
+func Silent(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	first, _, _ := strings.Cut(text, "\n")
+	last := text[strings.LastIndexByte(text, '\n')+1:]
+	return strings.EqualFold(strings.TrimSpace(first), silentMarker) || strings.EqualFold(strings.TrimSpace(last), silentMarker)
+}
+
+// Spoken 去掉没什么要说的几段。整轮都没什么要说时原样返回，silent 为真。
+func Spoken(answers []Answer) (out []Answer, silent bool) {
+	for _, a := range answers {
+		if !Silent(a.Text) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return answers, len(answers) > 0
+	}
+	return out, false
 }
 
 // answerSep 隔开拼在一起的几段答复。

@@ -105,7 +105,8 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 		}
 		title = s.threadTitle(ctx, th)
 	}
-	source := answersSource(s.lastAnswers(ctx, threadID))
+	answers, _ := s.lastAnswers(ctx, threadID)
+	source := answersSource(answers)
 	if strings.TrimSpace(source) == "" {
 		return
 	}

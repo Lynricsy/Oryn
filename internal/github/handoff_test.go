@@ -51,6 +51,12 @@ func TestTriggerHandOffOnTurn(t *testing.T) {
 	assert.Equal(t, "failed", got[1].Outcome)
 	assert.Equal(t, "rate limited", got[1].Error)
 
+	obs.(threads.SupplementObserver).TurnSupplemented(threads.TurnEvent{ThreadID: thr, Tag: newTurnTag(), Status: threads.TurnCompleted, Text: "missed one", HasText: true})
+	e.drain()
+	require.Len(t, got, 3)
+	assert.Equal(t, schedule.OutcomeSupplement, got[2].Outcome)
+	assert.Equal(t, "missed one", got[2].Text)
+
 	off := newTaskEnv(t, apigen.GitHubTriggerInput{})
 	var none []schedule.HandOff
 	off.s.cfg.HandOff = func(_ context.Context, h schedule.HandOff) { none = append(none, h) }

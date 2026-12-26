@@ -7,16 +7,33 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// lastAnswers 返回最近一轮说完的全部答复，没有则空。
-func (s *Service) lastAnswers(ctx context.Context, threadID string) []transcript.Answer {
+// noteHeldLocked 记下回到 working 时有没有一条还没发出的完成通知（会被取消），在这次活动结束时返回。顾问或后台任务又唤醒了 agent，
+// 它只回一句 [SILENT]，前面说完的结论仍要通知；已经通知过的不再发。调用方持有 s.mu，且须在取消定时器之前调用。
+func (s *Service) noteHeldLocked(ev threads.StateEvent) bool {
+	switch ev.State {
+	case threads.StateWorking:
+		if s.timers[ev.ThreadID][timerKey{kind: KindDone}] != nil {
+			s.held[ev.ThreadID] = true
+		}
+	case threads.StateIdle, threads.StateError:
+		held := s.held[ev.ThreadID]
+		delete(s.held, ev.ThreadID)
+		return held
+	}
+	return false
+}
+
+// lastAnswers 返回最近一轮说完的全部答复，没有则空；没什么要说的（[SILENT]）几段去掉，整轮都是时 nothing 为真。
+func (s *Service) lastAnswers(ctx context.Context, threadID string) (answers []transcript.Answer, nothing bool) {
 	answers, err := s.st.LastAnswers(ctx, threadID)
 	if err != nil {
 		slog.Warn("notify: 读取最近一轮的答复失败", "thread", threadID, "err", err)
 	}
-	return answers
+	return transcript.Spoken(answers)
 }
 
 // answersSource 是交给摘要模型的原文：一轮里说完的答复按顺序全给，补充的标明。

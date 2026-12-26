@@ -56,11 +56,17 @@ type Config struct {
 	Box *secrets.Box
 }
 
+// HandOffTextRunes 是 HandOff.Text 的上限。
+const HandOffTextRunes = 4000
+
+// OutcomeSupplement 是对已经交出的结果的补充：Text 只有补充的部分，不是又运行了一次。
+const OutcomeSupplement = "supplement"
+
 // HandOff 是一次交给助手的运行结果（定时与 GitHub 触发规则共用，由 coord.PostToMain 收进主线）。
 type HandOff struct {
 	// Kind 是 schedule 或 trigger；SourceID / SourceName 是定时或触发规则的 id 与名字。
 	Kind, SourceID, SourceName string
-	// ThreadID 是运行线程；Outcome 是 completed / failed / aborted；Text 是该回合的最终回复（可空，收件时补取）。
+	// ThreadID 是运行线程；Outcome 是 completed / failed / aborted，或 OutcomeSupplement；Text 是该回合的最终回复（可空，收件时补取）。
 	ThreadID, Outcome, Text, Error string
 	// Restricted 为真表示运行由不可信的外部输入驱动（入站 Webhook，M31）：结果只交给受限的主线一轮。
 	Restricted bool
@@ -308,6 +314,8 @@ const (
 	evSettleTimeout
 	// evGate 是一次运行前闸门执行完毕。
 	evGate
+	// evSupplement 是运行结算之后 agent 又补充了一段。
+	evSupplement
 )
 
 type event struct {

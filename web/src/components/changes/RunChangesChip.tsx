@@ -20,6 +20,7 @@ import type {
 import { Icon } from "../ui/icons";
 import { useRunReviewHost } from "./RunReviewDialog";
 import { hasToolCall, withTurn } from "./turn-snapshot";
+import { useUndoneIn } from "./turn-undo";
 
 function RunChangesChip({
 	fold,
@@ -52,8 +53,9 @@ function RunChangesChip({
 	useEffect(() => {
 		if (open) uiStore.getState().refreshRunReview(threadId, sel);
 	}, [open, threadId, sel]);
+	const undone = useUndoneIn(threadId, fold.calls[0]?.id);
 	const files = run.files.length;
-	if (files === 0) return null;
+	if (files === 0 && undone === 0) return null;
 	return (
 		<button
 			type="button"
@@ -69,13 +71,19 @@ function RunChangesChip({
 				)
 			}
 		>
-			<Icon name="diff" size={12} aria-hidden />
-			{files > 1 && t("toolRender.meta.files", { count: files })}
-			{/* 折叠行窄时多个文件只写文件数，把地方让给摘要 */}
-			<span className={files > 1 ? "@max-md/fold:hidden" : undefined}>
-				{files > 1 && " · "}
-				{t("runReview.chipEdits", { count: run.edits })}
-			</span>
+			<Icon name={undone > 0 ? "undo" : "diff"} size={12} aria-hidden />
+			{undone > 0 ? (
+				t("turnUndo.chip", { count: undone })
+			) : (
+				<>
+					{files > 1 && t("toolRender.meta.files", { count: files })}
+					{/* 折叠行窄时多个文件只写文件数，把地方让给摘要 */}
+					<span className={files > 1 ? "@max-md/fold:hidden" : undefined}>
+						{files > 1 && " · "}
+						{t("runReview.chipEdits", { count: run.edits })}
+					</span>
+				</>
+			)}
 		</button>
 	);
 }

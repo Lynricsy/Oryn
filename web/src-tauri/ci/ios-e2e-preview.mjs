@@ -297,6 +297,8 @@ await preview({
 			});
 			middlewares.use("/__oryn_e2e_download", async (req, res) => {
 				const total = downloadFile.length;
+				// 请求到达的时刻：下载迟迟没弹出面板时，分清是 WebKit 没发请求还是传得慢（运行 51930987375：点了 270 秒后才开始传）
+				output.write(`${JSON.stringify({ ts: Date.now(), event: "download.request", range: req.headers.range ?? null })}\n`);
 				if (req.headers.range === "bytes=0-0") {
 					res.writeHead(206, { "Content-Range": `bytes 0-0/${total}`, "Content-Length": 1 });
 					res.end(downloadFile.subarray(0, 1));
