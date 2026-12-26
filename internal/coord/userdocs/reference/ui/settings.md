@@ -1,6 +1,6 @@
 # 设置页索引
 
-「设置」的 29 个分区与项目设置的 7 个分组：名称、地址、管什么、对应的指南。
+「设置」的 29 个分区与项目设置的 8 个分组：名称、地址、管什么、对应的指南。
 
 在线版（带截图）：https://docs.oryn.best/reference/ui/settings/
 
@@ -86,6 +86,7 @@
 | `/settings/assistant` | Bot 的「通用设置」 |
 | `/settings/browser-profiles`、`/settings/passwords` | 网站登录 |
 | `/settings/antigravity` | 供应商登录 |
+| `/settings/spotlight` | 工具与行为 |
 | `/settings/projects` | 项目总览 `/projects` |
 
 ## 项目设置
@@ -98,6 +99,7 @@
 | 环境 | `environment` | 默认模型供应商、环境类型、浏览器 Profile、浅克隆、setup 与 resume 脚本；最近一次环境 setup 的结果；「快照与预热」；「外部触发线程可用的凭据」（不可信线程可用的密钥、Git 主机、MCP 与记忆，默认全不勾） | [环境配置](skill://oryn-docs/guide/projects/environment.md)、[协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
 | Agent | `agent` | 项目级 Agent 配置、项目记忆开关与「agent 崩溃后自动续跑」的项目覆盖（继承全局 / 开 / 关） | [项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md)、[记忆](skill://oryn-docs/guide/agent/memory.md) |
 | GitHub | `github` | 仓库绑定、事件回流、触发规则与推送门禁；仓库不在 GitHub 上时只给出改仓库地址的入口 | [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)、[GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
+| 关联项目 | `linked` | 线程可以一起挂载哪些别的项目、挂载名与默认挂载 | [创建与管理项目](skill://oryn-docs/guide/projects/manage.md) |
 | 定时任务 | `schedules` | 本项目的定时任务 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | SSH 主机 | `ssh` | 限定到本项目的 SSH 主机 | [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md) |
 | 密钥与环境变量 | `secrets` | 只注入本项目环境的环境变量与 Git 令牌 | [密钥与环境变量](skill://oryn-docs/guide/projects/secrets.md) |
