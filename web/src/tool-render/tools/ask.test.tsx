@@ -54,7 +54,7 @@ describe("ask 卡片", () => {
 		const on = [...(sheet?.querySelectorAll(".tv-ask-opt--on") ?? [])].map(
 			(el) => el.textContent,
 		);
-		expect(on).toEqual(["删除", "macOS", "Linux"]);
+		expect(on).toEqual(["已选：删除", "已选：macOS", "已选：Linux"]);
 		expect(sheet?.querySelectorAll(".tv-ask-opt--off")).toHaveLength(2);
 		expect(sheet?.querySelector(".tv-ask-free")).toHaveTextContent(
 			"先做 Linux",

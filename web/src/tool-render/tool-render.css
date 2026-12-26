@@ -4142,12 +4142,6 @@ button.tv-term-row:hover {
 	overflow-wrap: anywhere;
 }
 
-.tv-ask-qtext--sheet {
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--tv-muted);
-}
-
 .tv-ask-kind {
 	margin-left: 6px;
 	font-size: 11px;
@@ -4242,7 +4236,7 @@ button.tv-term-row:hover {
 	margin-top: 3px;
 }
 
-/* 回执：选中的选项描边加深、字重加粗，未选的淡出 */
+/* 答完后：选中的选项描边加深、字重加粗，未选的文字减淡；里面的图不减淡，回看时还要看清 */
 .tv-ask-opt--on {
 	box-shadow: inset 0 0 0 1.5px
 		color-mix(in oklab, var(--tv-fg) 55%, transparent);
@@ -4265,7 +4259,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-opt--off {
-	opacity: 0.5;
+	color: var(--tv-muted);
 }
 
 .tv-ask-free {

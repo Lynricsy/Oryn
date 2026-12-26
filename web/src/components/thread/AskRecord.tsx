@@ -1,4 +1,4 @@
-/** 答完后对话里的完整提问：说明、表格、图片与引用都在原来的位置，题目与选项沿用提问工具卡的样子。 */
+/** 对话里的完整提问：说明、表格、图片与引用都在原来的位置，题目与选项沿用提问工具卡的样子；答完后直接在原选项上标出选了哪个。 */
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,6 +10,8 @@ import {
 	splitOptionLabel,
 } from "../../lib/ask-form";
 import { optionParts } from "../../lib/ask-refs";
+import { AskMark, askOptionClass } from "../../tool-render/tools/ask";
+import type { AskReceipt, ToolRenderHost } from "../../tool-render/types";
 import {
 	AskDetails,
 	AskScope,
@@ -23,10 +25,12 @@ function RecordField({
 	field,
 	index,
 	title,
+	receipt,
 }: {
 	field: AskFormField;
 	index: number;
 	title: readonly RichNode[];
+	receipt: AskReceipt | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const choice = field.kind === "choice" ? field : null;
@@ -52,10 +56,10 @@ function RecordField({
 								: null;
 							return (
 								// biome-ignore lint/suspicious/noArrayIndexKey: 选项次序固定，值可能重复
-								<li key={i} className="tv-ask-opt">
-									<span
-										className={`tv-ask-mark tv-ask-mark--${choice.multi ? "box" : "dot"}`}
-										aria-hidden="true"
+								<li key={i} className={askOptionClass(receipt?.picked.has(i))}>
+									<AskMark
+										kind={choice.multi ? "multi" : "single"}
+										on={receipt?.picked.has(i) === true}
 									/>
 									<span className="tv-ask-opt-text">
 										{split ? (
@@ -80,8 +84,9 @@ function RecordField({
 						})}
 					</ul>
 				) : (
-					<div className="tv-ask-blank" aria-hidden="true" />
+					!receipt && <div className="tv-ask-blank" aria-hidden="true" />
 				)}
+				{receipt?.said}
 			</div>
 		</div>
 	);
@@ -91,15 +96,20 @@ export function AskRecord({
 	threadId,
 	toolCallId,
 	html,
+	answered,
 	openArtifact,
 }: {
 	threadId: string;
 	toolCallId: string;
 	html: string;
+	answered?: Parameters<NonNullable<ToolRenderHost["askRecord"]>>[1];
 	openArtifact?(id: string): void;
 }): ReactNode {
 	const doc = useMemo(() => parseAskHtml(html), [html]);
-	if (!doc) return null;
+	if (!doc) return answered?.fallback ?? null;
+	const names = new Set(doc.fields.map((f) => f.name));
+	if (answered && [...answered.receipts.keys()].some((n) => !names.has(n)))
+		return answered.fallback;
 	const renderBlock = (
 		block: AskFormBlock,
 		key: number,
@@ -113,6 +123,7 @@ export function AskRecord({
 					field={field}
 					index={doc.fields.indexOf(field) + 1}
 					title={titled?.name === field.name ? titled.title : field.label}
+					receipt={answered?.receipts.get(field.name)}
 				/>
 			);
 		}

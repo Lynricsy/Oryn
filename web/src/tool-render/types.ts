@@ -103,6 +103,12 @@ export interface ToolJobMark {
  * objects (passed via property assignment or the payload store) — they cannot
  * ride the JSON `payload` attribute.
  */
+/** 一道题的回答：选中的选项（在这道题里的位置），与接在选项下面的话。 */
+export interface AskReceipt {
+	picked: ReadonlySet<number>;
+	said: ReactNode;
+}
+
 export interface ToolRenderHost {
 	/** True when the host can show a transcript for this agent id. */
 	hasAgent?(id: string): boolean;
@@ -131,7 +137,14 @@ export interface ToolRenderHost {
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
 	/** 提问工具（`ask`）的完整内容：说明、表格、图片与引用（`components/thread/AskRecord`）。没有时只列题目与选项。 */
-	askRecord?(html: string): ReactNode;
+	askRecord?(
+		html: string,
+		/** 答完后给：每道题（按字段名）的回答；`fallback` 是表单与回答对不上时改列的内容 */
+		answered?: {
+			receipts: ReadonlyMap<string, AskReceipt>;
+			fallback: ReactNode;
+		},
+	): ReactNode;
 	/** 把一段文字接到当前线程输入框的末尾（回答被打断的提问）；只读的分享页不提供。 */
 	draftReply?(text: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */

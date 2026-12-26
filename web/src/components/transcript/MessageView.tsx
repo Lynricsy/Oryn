@@ -105,7 +105,11 @@ import {
 	ResultImages,
 } from "../../tool-render/parts";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
-import type { ToolResultLike, ViewHost } from "../../tool-render/types";
+import type {
+	ToolRenderHost,
+	ToolResultLike,
+	ViewHost,
+} from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
@@ -1727,12 +1731,13 @@ export const ToolCard = memo(function ToolCard({
 		},
 		[embeds, assets],
 	);
-	const askRecord = useCallback(
-		(html: string) => (
+	const askRecord = useCallback<NonNullable<ToolRenderHost["askRecord"]>>(
+		(html, answered) => (
 			<AskRecord
 				threadId={ctx.threadId}
 				toolCallId={toolCallId}
 				html={html}
+				answered={answered}
 				openArtifact={ctx.openArtifact}
 			/>
 		),

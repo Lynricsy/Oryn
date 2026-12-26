@@ -62,6 +62,60 @@ it("完整显示说明、表格、图片存档、题干与全部选项", () => {
 	expect(record.queryByRole("radio")).toBeNull();
 });
 
+const answered = (threadId: string, answer: string, name = "p") => {
+	const result = {
+		role: "toolResult",
+		toolCallId: "c1",
+		toolName: "ask",
+		content: [{ type: "text", text: "{}" }],
+		details: { answers: [{ name, question: "选哪个？", answer }] },
+	};
+	const view = render(
+		<QueryClientProvider client={new QueryClient()}>
+			<MemoryRouter>
+				<TranscriptContext.Provider
+					value={{
+						threadId,
+						readOnly: false,
+						toolResults: new Map([["c1", result]]),
+						openSubagent: () => {},
+						forkFrom: () => {},
+						rewindTo: () => {},
+						labelEntry: () => {},
+					}}
+				>
+					<ToolCard toolCallId="c1" name="ask" args={{ html: HTML }} />
+				</TranscriptContext.Provider>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	for (const b of screen.queryAllByRole("button", { expanded: false }))
+		fireEvent.click(b);
+	return view.container;
+};
+
+it("答完后只列一遍，在原选项上标出选中的，补充的话接在选项下面", () => {
+	const box = answered("T-ask-done", "甲：先做, 周三前要");
+	expect(screen.getAllByText(/先做$/)).toHaveLength(1);
+	expect(box.querySelectorAll(".tv-ask-opts")).toHaveLength(1);
+	expect(screen.getAllByRole("cell", { name: "3 天" })).toHaveLength(1);
+	const on = box.querySelectorAll(".tv-ask-opt--on");
+	expect(on).toHaveLength(1);
+	expect(on[0]?.textContent).toContain("已选");
+	expect(on[0]?.textContent).toContain("先做");
+	const opts = box.querySelector(".tv-ask-opts") as Element;
+	const said = screen.getByText("周三前要");
+	expect(
+		opts.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING,
+	).toBeTruthy();
+});
+
+it("回答对不上表单里的题：问卷照列，回答另列，不丢", () => {
+	const box = answered("T-ask-odd", "别的答案", "gone");
+	expect(within(box).getByTestId("ask-record")).toBeTruthy();
+	expect(screen.getAllByText("别的答案").length).toBeGreaterThan(0);
+});
+
 it("分享页展开提问只列题目与选项，不加载里面的图片", () => {
 	const html = `<form><p><img src="https://e.com/a.png" alt="外链图"></p><fieldset><legend>选哪个？</legend><label><input type="radio" name="p" value="a"> 看 [甲](https://e.com/a)</label></fieldset></form>`;
 	const { container } = render(
@@ -98,6 +152,6 @@ it("分享页展开提问只列题目与选项，不加载里面的图片", () =
 	);
 	for (const b of screen.queryAllByRole("button", { expanded: false }))
 		fireEvent.click(b);
-	expect(screen.getAllByText("看 甲").length).toBeGreaterThan(0);
+	expect(screen.getAllByText("看 甲")).toHaveLength(1);
 	expect(container.querySelector('img[src^="https://e.com"]')).toBeNull();
 });
