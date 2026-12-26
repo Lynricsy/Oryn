@@ -10,7 +10,7 @@
 - `colors`：`{ fur: "#8a6b52", scarf: ["#1d8a97","#1d8a97"] }`，数组是 [浅色, 深色]。
 - `parts[]`：`{ id, on, svg, pivot?, idle?, over?, only? }`。`on` 是 back / behind / body / head / prop / bust；`idle` 是 sway / twitch / bob / spin；`only` 限定只在某些动作里出现。
 - `face`：眼睛、嘴的位置和样式；眼睛、眉毛、嘴、手臂和道具由播放器画，所以每个角色都会看鼠标、眨眼、敲键盘。
-- `avatar`：`{ box:[左,上,边长], hide:[部件] }`。小头像只画 head、behind、bust，不放动作，只跟着等你、出错、做完换表情。
+- `avatar`：`{ box:[左,上,边长], hide:[部件] }`。小头像只画 head、behind、bust，不放动作，只跟着等你、出错、做完换表情。不大于 40 像素时，播放器给所有角色垫一圈约 0.7 像素的细边（浅色主题深边，深色主题浅边），角色包里不用写。
 - `moves`：可选，某个动作里自己的部件怎么动（狐狸庆祝甩尾巴、茶壶庆祝掀盖子）。
 
 图片：`{ v:1, name, frames: { idle:{src,n,ms,blink?}, … }, avatar?:{src 或 box} }`。`src` 可写一张或 [浅色, 深色]；`avatar` 省略时从 idle 第一帧裁头部，框默认左 76、上 -6、边长 188。每帧和上面同一画布（340×246，头顶多留 30）。

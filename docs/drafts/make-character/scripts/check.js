@@ -174,9 +174,9 @@ export function inspect(pack, draft) {
 	if (out / (inC + out) > 0.07) must.push(`小头像切掉了 ${Math.round(out / (inC + out) * 100)}% 的头，把 avatar.box 放大或挪一下（现在 ${c.avatar.box}；头占 x ${hb.x0}..${hb.x1}，y ${hb.y0}..${hb.y1}）`);
 	if (inC / (Math.PI * aw * aw / 4) < 0.42) maybe.push("小头像里头太小，avatar.box 的边长可以缩一点");
 	for (const th of ["light", "dark"]) {
-		const px = raster(avatar(pack, { theme: th, size: 24, round: false }), 24, 24), bg = th === "dark" ? lum(26, 36, 44) : lum(250, 253, 254); let low = 0, edge = 0;
-		for (let y = 1; y < 23; y++) for (let x = 1; x < 23; x++) { const i = (y * 24 + x) * 4; if (px[i + 3] > 200 && [4, -4, 96, -96].some((d) => px[i + d + 3] < 90)) { edge++; if (ratio(lum(px[i], px[i + 1], px[i + 2]), bg) < 1.12) low++; } }
-		if (edge && low / edge > 0.6) maybe.push(`24 像素时，${th === "dark" ? "深色" : "浅色"}背景上轮廓看不清（${Math.round(low / edge * 100)}% 的边和背景太接近）`);
+		const px = raster(avatar(pack, { theme: th, size: 24, round: false }), 24, 24), bg = th === "dark" ? lum(39, 65, 74) : lum(224, 237, 237); let low = 0, edge = 0;
+		for (let y = 1; y < 23; y++) for (let x = 1; x < 23; x++) { const i = (y * 24 + x) * 4; if (px[i + 3] > 200 && [4, -4, 96, -96].some((d) => px[i + d + 3] < 90)) { edge++; if (ratio(lum(px[i], px[i + 1], px[i + 2]), bg) < 1.25) low++; } }
+		if (edge && low / edge > 0.6) maybe.push(`24 像素时，${th === "dark" ? "深色" : "浅色"}底盘上轮廓看不清（${Math.round(low / edge * 100)}% 的边和底盘太接近）`);
 	}
 	if (!pack.moves?.done) maybe.push("做完时没有它自己的动作：在 moves.done 里让它特有的部件动一下");
 	let like = null;

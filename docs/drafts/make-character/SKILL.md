@@ -10,11 +10,20 @@ description: "Creates and edits animated character avatars for Oryn Bots as laye
 ## 做法
 
 1. **问清楚**：主人说了是什么（动物、人、东西）就不用再问。只有完全没说时问一句「想要什么样的」。画风固定，不用问。
-2. **三个草稿**：有图片模型就用 `generate_image` 出 3 张差别明显的草稿（提示词见 `references/draft-prompt.md`），没有就直接写 3 个简单的角色文件。用提问卡给主人选，每项配图。
+2. **三个草稿**：有图片模型就用 `generate_image` 出 3 张差别明显的草稿（提示词见 `references/draft-prompt.md`），没有就直接写 3 个简单的角色文件。`python3 scripts/drafts.py 草稿.webp 1.png 2.png 3.png` 把它们拼成一张透明底、带序号的图发给主人（深浅主题下页面自己垫底色），再用提问卡让主人选。
 3. **写角色文件**：先读 `references/format.md`。有草稿时照着草稿的外形、配色和特征写：先跑 `python3 scripts/place.py 草稿.png 摆好.png`，它把草稿摆进台面坐标，另出一张叠了坐标格的 `摆好-grid.png`，打开它，直接照格子取坐标。
 4. **检查**：每写一次就跑 `bun scripts/check.js 角色.json --out 总览.png`（有草稿时加 `--draft 摆好.png`），并且打开总览图看一眼。「要改」的全部改掉；总览图里自己觉得别扭的地方也改。通过了才给主人看。
 5. **改**：主人要改哪里，就只动那个部件或那个颜色，其余一个字都不要变。改大小就改那个部件的路径，换颜色就改 `colors` 里那一项。
 6. **点头才换**：主人说好才换上。原来的形象留着，随时能换回。
+
+## 进度
+
+每个角色一个文件夹，从第一步就建 `progress.json`，每做完一步马上更新，再去做下一步：
+
+`{ "want": "主人的原话", "drafts": ["1.png","2.png","3.png"], "picked": 2, "versions": [{ "file": "v1.json", "change": "第一版", "ok": true }], "next": "接下来要做的一步" }`
+
+- 每一版另存一个文件，不覆盖上一版；检查通过才写 `"ok": true`。
+- 开工先看有没有没做完的。有就从 `next` 接着做：草稿不重出，选过的不再问，写到一半的文件先跑检查，在它上面补，不从头画。
 
 ## 画好看的要点
 

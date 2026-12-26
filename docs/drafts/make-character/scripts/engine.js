@@ -414,6 +414,19 @@ export function still(pack, action = "idle", { theme = "light", t, bg = "", seed
 	if (t === undefined && action === "idle") { p.eo = 1; p.ear = 0; }
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -30 340 246" width="680" height="492">${bg}${fill(markup(c, { theme }), frame(c, p))}</svg>`;
 }
+const EDGE = { light: ["#1c3a44", 0.5], dark: ["#e6f1f3", 0.34] };
+/** 外轮廓的细边：把同一批图形描粗、涂成一个颜色垫在下面。不用滤镜，Safari 里滤镜在小尺寸会糊。w 是边宽（画布单位）。 */
+function edge(html, w, [ink, o]) {
+	const line = (t) => t.replace(/ (?:fill|stroke|stroke-width|stroke-linejoin|opacity|fill-opacity|stroke-opacity)="[^"]*"/g, "");
+	const body = html.replace(/<(g|path|ellipse|circle|rect|line|polyline|polygon)\b([^>]*?)(\/?)>/g, (_, tag, at, end) => {
+		const val = (k) => at.match(new RegExp(` ${k}="([^"]*)"`))?.[1];
+		if (tag === "g") return `<g${line(at)}${val("fill") === "none" ? ' fill="none"' : ""}>`;
+		if (Number(val("opacity") ?? 1) === 0) return `<${tag}${line(at)} fill="none"${end}>`;
+		const own = val("stroke") && val("stroke") !== "none" ? Number(val("stroke-width") ?? 1) : 0;
+		return `<${tag}${line(at)}${val("fill") === "none" ? ' fill="none"' : ""} stroke-width="${n(own + w * 2)}"${end}>`;
+	});
+	return `<g opacity="${o}" fill="${ink}" stroke="${ink}" stroke-linejoin="round" aria-hidden="true">${body}</g>`;
+}
 /** 小头像：只有头，不带动作；表情只跟着三种要紧的状态变。 */
 export function avatar(pack, { theme = "light", mood = "idle", size = 64, round = true } = {}) {
 	const c = load(pack), p = poseOf(c, "idle", 0);
@@ -421,8 +434,10 @@ export function avatar(pack, { theme = "light", mood = "idle", size = 64, round 
 	if (mood === "err") Object.assign(p, { mc: -1, br: 1, ba: 1 });
 	if (mood === "done") Object.assign(p, { hap: 1, mo: 0.8 });
 	if (mood === "wait") Object.assign(p, { mo: 0.5, br: 0.9, bh: 2 });
-	const [x, y, w] = c.avatar.box;
-	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${w}" width="${size}" height="${size}" aria-hidden="true"${round ? ' style="display:block;border-radius:50%;overflow:hidden"' : ""}>${fill(markup(c, { theme, head: true }), frame(c, p, { head: true }))}</svg>`;
+	const [x, y, w] = c.avatar.box, art = fill(markup(c, { theme, head: true }), frame(c, p, { head: true }));
+	// 所有角色同一条规则：头像不大于 40 像素时带一圈细边，浅色角色不会融进底色；大了轮廓本来就清楚，不描
+	const line = size <= 40 ? edge(art, 0.7 * w / size, EDGE[theme]) : "";
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${w}" width="${size}" height="${size}" aria-hidden="true"${round ? ' style="display:block;border-radius:50%;overflow:hidden"' : ""}>${line}${art}</svg>`;
 }
 
 /* ───────────── 浏览器里播放 ───────────── */
@@ -524,8 +539,9 @@ const srcOf = (v, theme) => (Array.isArray(v) ? v[theme === "dark" ? 1 : 0] : v)
 /** 图片角色的小头像：没给就从 idle 第一帧裁头部。 */
 export function frameAvatar(pack, { theme = "light", size = 64 } = {}) {
 	if (pack.avatar?.src) return `<img src="${srcOf(pack.avatar.src, theme)}" width="${size}" height="${size}" alt="" style="border-radius:50%;object-fit:cover;display:block">`;
-	const f = pack.frames.idle, [x, y, w] = pack.avatar?.box ?? [76, -6, 188], k = size / w;
-	return `<span style="display:block;width:${size}px;height:${size}px;border-radius:50%;background:url(${srcOf(f.src, theme)}) ${n(-x * k)}px ${n(-(y + 30) * k)}px/${n(340 * f.n * k)}px ${n(246 * k)}px no-repeat"></span>`;
+	const f = pack.frames.idle, [x, y, w] = pack.avatar?.box ?? [76, -6, 188], k = size / w, c = theme === "dark" ? "rgb(230 241 243/.34)" : "rgb(28 58 68/.5)";
+	const line = size <= 40 ? `filter:${["1px 0", "-1px 0", "0 1px", "0 -1px"].map((d) => `drop-shadow(${d.replace("1px", ".5px")} 0 ${c.replace(theme === "dark" ? ".34" : ".5", theme === "dark" ? ".2" : ".3")})`).join(" ")};` : "";
+	return `<span style="display:block;${line}width:${size}px;height:${size}px;border-radius:50%;background:url(${srcOf(f.src, theme)}) ${n(-x * k)}px ${n(-(y + 30) * k)}px/${n(340 * f.n * k)}px ${n(246 * k)}px no-repeat"></span>`;
 }
 
 /** 图片角色：每个动作一条帧。没有部件可动，轻微动作只能是整个人微微起伏、倾斜，加上闪一下闭眼那帧。 */
