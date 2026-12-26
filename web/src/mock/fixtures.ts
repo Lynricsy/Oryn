@@ -1258,6 +1258,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.run3,
+			modelRole: "smol",
 			originBotId: M44_IDS.primary,
 			title: "nightly · 11-14 09:00",
 			projectId: oryn,
@@ -1393,6 +1394,7 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a004",
 		originBotId: M44_IDS.primary,
+		modelRole: "slow",
 		title: "🐳 DOCKER: Docker provider 冻结后 orbd 重连",
 		projectId: projects[0]?.id,
 		pinned: true,
@@ -1403,6 +1405,8 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a005",
 		originBotId: M44_IDS.primary,
+		agentRole: "task",
+		modelRole: "task",
 		title: "同步上游 can1357/oh-my-pi",
 		projectId: projects[1]?.id,
 		state: "error",
