@@ -9298,6 +9298,7 @@
 		"untitled": "Untitled",
 		"late_one": "late, {{count}} missed run merged",
 		"late_other": "late, {{count}} missed runs merged",
+		"viaWebhook": "triggered by a webhook",
 		"from": {
 			"space": "From space “{{name}}”",
 			"assistant": "From assistant “{{name}}”",

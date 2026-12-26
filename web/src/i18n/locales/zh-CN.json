@@ -9298,6 +9298,7 @@
 		"untitled": "未命名",
 		"late_one": "迟到，合并了 {{count}} 次错过的运行",
 		"late_other": "迟到，合并了 {{count}} 次错过的运行",
+		"viaWebhook": "由 Webhook 触发",
 		"from": {
 			"space": "来自空间「{{name}}」",
 			"assistant": "来自助手「{{name}}」",

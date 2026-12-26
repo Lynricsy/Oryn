@@ -30,7 +30,7 @@ const ctx: TranscriptContextValue = {
 	labelEntry: () => {},
 };
 
-function show(message: JsonRecord, entryId?: string) {
+function show(message: JsonRecord, entryId?: string, value = ctx) {
 	return render(
 		<QueryClientProvider
 			client={
@@ -38,7 +38,7 @@ function show(message: JsonRecord, entryId?: string) {
 			}
 		>
 			<MemoryRouter>
-				<TranscriptContext.Provider value={ctx}>
+				<TranscriptContext.Provider value={value}>
 					<MessageView
 						message={message}
 						live={false}
@@ -298,6 +298,52 @@ describe("不是主人说的消息：同一种卡片", () => {
 		expect(toggle()).toHaveAttribute("aria-expanded", "false");
 	});
 
+	it("分叉出的线程带着相同的条目，开合各记各的", () => {
+		const m = user(ROWS[0]?.[4] ?? "", { timestamp: 2001 });
+		show(m, "F1");
+		fireEvent.click(
+			within(screen.getByTestId("oryn-message")).getByRole("button", {
+				expanded: false,
+			}),
+		);
+		cleanup();
+		show(m, "F1", { ...ctx, threadId: "T-fork" });
+		expect(
+			within(screen.getByTestId("oryn-message")).getByRole("button", {
+				name: /资源提醒/,
+			}),
+		).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("别的 agent 写来的正文里，PR 与 issue 的引用能点", () => {
+		show(
+			user("看 pr://acme/web/24", {
+				parentIrc: { from: "Main", body: "看 pr://acme/web/24" },
+			}),
+		);
+		expect(
+			within(screen.getByTestId("oryn-message")).getByRole("link"),
+		).toHaveAttribute("href", "https://github.com/acme/web/pull/24");
+	});
+
+	it("Webhook 触发的定时写明名称、第几次与触发方式", () => {
+		show(
+			user(
+				'[Oryn scheduled run "早报" #12 · scheduled for 2026-11-14T09:00:00+08:00 (Asia/Shanghai) · triggered by an inbound webhook]\n汇总进展',
+			),
+		);
+		expect(screen.getByTestId("oryn-message")).toHaveAccessibleName(
+			/「早报」第 12 次.*由 Webhook 触发$/,
+		);
+	});
+
+	it("认不出的系统消息保留首行原文", () => {
+		show(user("[Oryn brand new thing 早报 #3 · automatic]\n跑一遍"));
+		expect(screen.getByTestId("oryn-message")).toHaveTextContent(
+			/早报 #3.*跑一遍/,
+		);
+	});
+
 	it("收起时一行里有来源和一句话摘要，展开后摘要让给正文", () => {
 		show(user(ROWS.find((r) => r[1] === "message")?.[4] ?? ""));
 		const card = screen.getByTestId("oryn-message");
@@ -310,6 +356,18 @@ describe("不是主人说的消息：同一种卡片", () => {
 });
 
 describe("主人自己说的话仍是主人气泡", () => {
+	it("在建议上点「开始」发起的：气泡里是正文，不带给 agent 看的首行", () => {
+		show(
+			user(
+				"[Oryn suggestion · started by owner] #142 的 CI 没过\n修好 #142 的 CI",
+			),
+		);
+		expect(screen.queryByTestId("oryn-message")).toBeNull();
+		expect(screen.getByText("你")).toBeInTheDocument();
+		expect(screen.getByText("修好 #142 的 CI")).toBeInTheDocument();
+		expect(document.body.textContent).not.toContain("started by owner");
+	});
+
 	it.each([
 		["自己打了 [Oryn] 开头", "[Oryn] 这个项目的图标换一下", {}],
 		["引用了提醒的开头", "[Oryn] 这台 orb 的资源持续紧张，怎么办？", {}],

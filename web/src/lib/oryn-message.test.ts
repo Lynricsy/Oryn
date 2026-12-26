@@ -160,14 +160,17 @@ describe("parseOrynMessage：报告的包裹", () => {
 		expect(m?.body).toBe(rest);
 	});
 
-	it("不是 `[Oryn ` 开头 → null；只有首行时正文为空", () => {
+	it("不是 `[Oryn ` 开头 → null；认不出种类时首行也留在正文里", () => {
 		expect(parseOrynMessage("普通消息")).toBeNull();
 		expect(parseOrynMessage("[oryn x]")).toBeNull();
 		// 主人自己也可能这样打字；带系统固定标记的才算，认不出种类时按通用的系统消息显示
 		expect(parseOrynMessage("[Oryn something new]")).toBeNull();
 		expect(
 			parseOrynMessage("[Oryn something new · automatic] hello"),
-		).toMatchObject({ header: { kind: "unknown" }, body: "hello" });
+		).toMatchObject({
+			header: { kind: "unknown" },
+			body: "something new\nhello",
+		});
 	});
 });
 

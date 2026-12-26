@@ -60,6 +60,7 @@ import {
 	orynSummary,
 	orynTone,
 	parseAutoMessage,
+	startedByOwner,
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
@@ -919,10 +920,16 @@ function UserMessage({
 	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
 	const receipt = auto ? null : parseViewReceipt(text);
+	const started = auto || receipt ? null : startedByOwner(text);
 	const shown =
-		receipt?.display ?? (auto?.header.kind === "agent" ? auto.body : text);
+		receipt?.display ??
+		(auto?.header.kind === "agent"
+			? auto.body
+			: started
+				? started.body || started.title
+				: text);
 	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
-	const rewindable = !auto && !receipt;
+	const rewindable = !auto && !receipt && !started;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -1003,8 +1010,15 @@ function UserMessage({
 			className="group/msg flex flex-col items-end gap-1"
 			data-ask-scope="user"
 		>
-			{(steer || receipt) && (
+			{(steer || receipt || started) && (
 				<div className="flex max-w-full flex-wrap justify-end gap-1">
+					{started && (
+						<Badge icon="lightbulb">
+							{started.body && started.title
+								? t("oryn.suggestion", { title: started.title })
+								: t("oryn.suggestionUntitled")}
+						</Badge>
+					)}
 					{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
 					{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
 				</div>
@@ -1162,7 +1176,8 @@ function AutoMessage({
 							{t(`oryn.messageStatusHint.${h.status}`)}
 						</p>
 					)}
-					{body && (
+					{body && FROM_AGENT[h.kind] && <UserText text={body} />}
+					{body && !FROM_AGENT[h.kind] && (
 						<Foldable
 							lines={body.split("\n").length}
 							testId="oryn-body"
@@ -1186,6 +1201,13 @@ function AutoMessage({
 		</AutoCard>
 	);
 }
+
+/** 别的 agent 写给这个 agent 的几种：写法同主人的消息（`pr://`、`issue://` 等引用能点，附件块成卡片）。 */
+const FROM_AGENT: Partial<Record<OrynHeader["kind"], true>> = {
+	agent: true,
+	task: true,
+	injected: true,
+};
 
 /** Space 协调者之间的消息要不要答复：只放最要紧的一枚。 */
 function ExchangeBadge({

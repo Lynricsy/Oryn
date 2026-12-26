@@ -2,11 +2,12 @@
  * 不是主人说的消息（控制面代发、别的 agent 写的、环境与崩溃提示）共用的卡片：铺满正文列，页眉是来源图标 + 来源标签，
  * 需要留意的给图标方块与描边上色。有正文时页眉可点开合，收起后只剩一行：来源 + 一句话摘要。
  */
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useContext, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { OrynTone } from "../../lib/oryn-message";
 import { Icon, type IconName } from "../ui/icons";
+import { TranscriptContext } from "./context";
 
 /** 语气 → 图标方块、外框与页眉分隔线的颜色；好消息只给图标方块上色，不让描边喧宾夺主。 */
 const TONE: Record<OrynTone, { chip: string; card: string; rule: string }> = {
@@ -79,8 +80,11 @@ export function AutoCard({
 	children?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
+	// 分叉出的线程带着相同的条目：开合按线程分开记
+	const scope = useContext(TranscriptContext)?.threadId ?? "";
+	const key = id === undefined ? undefined : `${scope}/${id}`;
 	const [open, setOpen] = useState(
-		() => (id !== undefined ? toggled.get(id) : undefined) ?? defaultOpen,
+		() => (key !== undefined ? toggled.get(key) : undefined) ?? defaultOpen,
 	);
 	const bodyId = useId();
 	const style = TONE[tone];
@@ -88,7 +92,7 @@ export function AutoCard({
 	const shown = foldable && open;
 	const brief = shown ? "" : summary;
 	const toggle = () => {
-		if (id !== undefined) toggled.set(id, !open);
+		if (key !== undefined) toggled.set(key, !open);
 		setOpen(!open);
 	};
 	const lead = (

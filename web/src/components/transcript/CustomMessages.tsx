@@ -16,6 +16,7 @@ import { useAgentFace } from "../../api/identity-queries";
 import {
 	type AdvisorRank,
 	ENVIRONMENT_RENEWED_MESSAGE_TYPE,
+	ircMessageKey,
 	type ParsedAdvisorMessage,
 	type ParsedAgentCrash,
 	type ParsedCoordinatorStop,
@@ -573,21 +574,21 @@ export function IrcMessageCard({
 						) : (
 							<span className="font-medium text-[13px] text-fg">{title}</span>
 						)}
-						<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
-						{parsed.broadcast && (
-							<Badge tone="accent" icon="broadcast">
-								{t("transcript.irc.broadcast")}
-							</Badge>
-						)}
-						{parsed.progress && (
+						{/* 只放一枚：正在进行的最要紧，其次是发给所有人、来自哪个工作池，都没有才写种类 */}
+						{parsed.progress ? (
 							<Badge tone="frost" icon="hourglass">
 								{t("transcript.irc.progress")}
 							</Badge>
-						)}
-						{parsed.pool && (
+						) : parsed.broadcast ? (
+							<Badge tone="accent" icon="broadcast">
+								{t("transcript.irc.broadcast")}
+							</Badge>
+						) : parsed.pool ? (
 							<Badge icon="stack" title={parsed.mode}>
 								{parsed.pool}
 							</Badge>
+						) : (
+							<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
 						)}
 					</span>
 				}
@@ -918,7 +919,10 @@ export function renderKnownCustomMessage(
 	if (skill) return <SkillPromptCard parsed={skill} images={images} />;
 
 	const irc = parseIrcCustomMessage(message);
-	if (irc) return <IrcMessageCard parsed={irc} id={entryId} />;
+	if (irc)
+		return (
+			<IrcMessageCard parsed={irc} id={ircMessageKey(message) ?? entryId} />
+		);
 
 	const tan = parseTanDispatch(message);
 	if (tan) return <TanDispatchRow parsed={tan} />;

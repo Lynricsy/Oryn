@@ -70,6 +70,8 @@ export type OrynHeader =
 			timezone: string;
 			/** 补跑时被合并掉的触发数 */
 			missed?: number;
+			/** 由入站 Webhook 触发，不是到点运行 */
+			webhook?: true;
 			/** 定时由 agent 定义（头行带 ` · defined by an agent`） */
 			byAgent?: true;
 	  }
@@ -282,7 +284,7 @@ export interface OrynMessage {
 }
 
 const SCHEDULE_RE =
-	/^\[Oryn scheduled run ("(?:[^"\\]|\\.)*") #(\d+) · scheduled for (\S+) \(([^()]*)\)(?: · late, (\d+) missed runs coalesced)?( · defined by an agent)?\]$/;
+	/^\[Oryn scheduled run ("(?:[^"\\]|\\.)*") #(\d+) · scheduled for (\S+) \(([^()]*)\)(?: · late, (\d+) missed runs coalesced)?( · triggered by an inbound webhook)?( · defined by an agent)?\]$/;
 const MESSAGE_RE =
 	/^\[Oryn message from (Space|assistant|thread) "([^"]*)" \(([^()\s]+)\) — sent by an agent, not typed by the owner\]$/;
 const MESSAGE_STATUS_RE =
@@ -346,7 +348,7 @@ const NOTICE_HEAD = "[Oryn] ";
 const NOTICES: readonly (readonly [NoticeTopic, RegExp])[] = [
 	[
 		"pressure",
-		/^这台 orb 的资源持续紧张：[\s\S]*这是自动提醒，继续手头的工作，不需要回复。$/,
+		/^这台 orb 的资源持续紧张：[\s\S]*(?:这是自动提醒，继续手头的工作，不需要回复|这条提醒不用回复)。$/,
 	],
 	[
 		"deskTaken",
@@ -417,7 +419,8 @@ export function parseOrynHeader(line: string): OrynHeader {
 				scheduledFor: at,
 				timezone: s[4] ?? "",
 				...(s[5] !== undefined ? { missed: Number(s[5]) } : {}),
-				...(s[6] !== undefined ? { byAgent: true as const } : {}),
+				...(s[6] !== undefined ? { webhook: true as const } : {}),
+				...(s[7] !== undefined ? { byAgent: true as const } : {}),
 			};
 	}
 	const m = MESSAGE_RE.exec(line);
@@ -767,7 +770,6 @@ const INLINE_BODY: Partial<Record<OrynHeader["kind"], true>> = {
 	watchdog: true,
 	notes: true,
 	recapPaused: true,
-	unknown: true,
 };
 
 /**
@@ -788,6 +790,15 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 	const rest = nl < 0 ? "" : text.slice(nl + 1);
 	const header = parseOrynHeader(line);
 	if (header.kind === "unknown" && !KNOWN_HEAD_RE.test(line)) return null;
+	// 认不出是什么事时首行也留着（里面可能有名称、时间），只去掉外框与固定标记
+	if (header.kind === "unknown") {
+		const end = line.lastIndexOf("]");
+		const inner = line
+			.slice("[Oryn ".length, end < 0 ? undefined : end)
+			.replace(/ [·—] (?:automatic|(?:sent|started|delivered) .*)$/, "");
+		const inline = end < 0 ? "" : line.slice(end + 1).trim();
+		return { line, header, body: [inner, inline, rest].join("\n").trim() };
+	}
 	if (INLINE_BODY[header.kind]) {
 		const inline = line.slice(line.indexOf("]") + 1).trim();
 		return { line, header, body: `${inline}\n${rest}`.trim() };
@@ -830,6 +841,16 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 	return { line, header, body: rest.replace(/^\n+/, "") };
 }
 
+/** 主人在建议上点「开始」发起的消息：给气泡显示去掉首行后的标题与正文；不是时返回 null。 */
+export function startedByOwner(
+	text: string,
+): { title: string; body: string } | null {
+	const m = parseOrynMessage(text);
+	return m?.header.kind === "suggestion"
+		? { title: m.header.title, body: m.body.trim() }
+		: null;
+}
+
 /**
  * 一条 user 消息不是主人说的：拆成来源与正文；主人说的返回 null。`text` 是还原后的正文。
  * 先看消息自带的标记（子 agent 收到的 `parentIrc`、omp 写的 `synthetic` / `attribution: "agent"`），控制面代发的没有标记，
@@ -849,7 +870,8 @@ export function parseAutoMessage(
 		};
 	}
 	const oryn = parseOrynMessage(text);
-	if (oryn) return oryn;
+	// 主人点了「开始」发起的，算主人说的（见 `startedByOwner`）
+	if (oryn) return oryn.header.kind === "suggestion" ? null : oryn;
 	if (message.synthetic === true)
 		return { line: "", header: { kind: "injected" }, body: text };
 	if (message.attribution === "agent")
@@ -1062,7 +1084,8 @@ export function describeOrynHeader(
 			const late = h.missed
 				? `${base} · ${t("oryn.late", { count: h.missed })}`
 				: base;
-			return h.byAgent ? `${late} · ${t("schedule.definedByAgent")}` : late;
+			const via = h.webhook ? `${late} · ${t("oryn.viaWebhook")}` : late;
+			return h.byAgent ? `${via} · ${t("schedule.definedByAgent")}` : via;
 		}
 		case "message": {
 			// 头行里 assistant / thread 的名称恒为空串，名字只取索引里的当前标题
