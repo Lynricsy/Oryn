@@ -727,6 +727,11 @@
 		"keyMove": "Move",
 		"keyClose": "Close"
 	},
+	"composerLine": {
+		"open": "Expand the input",
+		"carried_one": "{{count}} attachment or quote",
+		"carried_other": "{{count}} attachments or quotes"
+	},
 	"dockPill": {
 		"expand": "Expand composer",
 		"working": "Working",
@@ -9897,7 +9902,8 @@
 			"viewAll": "View all",
 			"none": "No commits yet",
 			"loadMore": "Load older commits",
-			"selectHint": "Select a commit to see its changes"
+			"selectHint": "Select a commit to see its changes",
+			"clearPath": "Show all commits"
 		},
 		"commit": {
 			"copySha": "Copy SHA",
@@ -9933,7 +9939,19 @@
 			"andOthers_one": "and {{count}} other",
 			"andOthers_other": "and {{count}} others",
 			"commitCount_one": "{{n}} Commit",
-			"commitCount_other": "{{n}} Commits"
+			"commitCount_other": "{{n}} Commits",
+			"none": "No files yet",
+			"changeCount_one": "{{n}} change",
+			"changeCount_other": "{{n}} changes",
+			"find": "Find a file",
+			"noMatch": "No matches",
+			"moreHits": "Showing the first {{count}}",
+			"missing": "Not in this version",
+			"toRoot": "Back to root",
+			"showTree": "Show file tree",
+			"hideTree": "Hide file tree",
+			"history": "History",
+			"copyPath": "Copy path"
 		},
 		"nav": {
 			"label": "Repository",

@@ -530,22 +530,3 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 		</div>
 	);
 }
-
-/** 手机往上翻、整块输入坞收成一条时：只留轮到谁、第几次。 */
-export function ReviewPill({ threadId }: { threadId: string }): ReactNode {
-	const { t } = useTranslation();
-	const faceOf = useFaceOf();
-	const doer = useDoer(threadId);
-	const { detail } = useReview(threadId);
-	const live = stopsOf(t, detail, doer).find((n) => n.tone === "live");
-	if (!detail.review || !live?.who) return null;
-	return (
-		<span
-			data-testid="review-pill"
-			className="inline-flex shrink-0 items-center gap-1 font-medium text-fg"
-		>
-			<MoodFace face={faceOf(live.who)} size={18} ring="running" />
-			{nowText(t, detail.review)}
-		</span>
-	);
-}

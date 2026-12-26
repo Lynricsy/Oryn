@@ -727,6 +727,11 @@
 		"keyMove": "移动",
 		"keyClose": "关闭"
 	},
+	"composerLine": {
+		"open": "展开输入框",
+		"carried_one": "{{count}} 个附件或引用",
+		"carried_other": "{{count}} 个附件或引用"
+	},
 	"dockPill": {
 		"expand": "展开输入框",
 		"working": "运行中",
@@ -9897,7 +9902,8 @@
 			"viewAll": "查看全部",
 			"none": "还没有提交",
 			"loadMore": "加载更早的提交",
-			"selectHint": "选择一个提交查看改动"
+			"selectHint": "选择一个提交查看改动",
+			"clearPath": "看全部提交"
 		},
 		"commit": {
 			"copySha": "复制 SHA",
@@ -9933,7 +9939,19 @@
 			"andOthers_one": "和其他 {{count}} 人",
 			"andOthers_other": "和其他 {{count}} 人",
 			"commitCount_one": "{{n}} 次提交",
-			"commitCount_other": "{{n}} 次提交"
+			"commitCount_other": "{{n}} 次提交",
+			"none": "还没有文件",
+			"changeCount_one": "改过 {{n}} 次",
+			"changeCount_other": "改过 {{n}} 次",
+			"find": "找文件",
+			"noMatch": "没有找到",
+			"moreHits": "只列出前 {{count}} 个",
+			"missing": "这个版本里没有它",
+			"toRoot": "回到根目录",
+			"showTree": "展开文件树",
+			"hideTree": "收起文件树",
+			"history": "历史",
+			"copyPath": "复制路径"
 		},
 		"nav": {
 			"label": "仓库",

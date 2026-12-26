@@ -20973,6 +20973,19 @@ type ProjectRepoLfs struct {
 // ProjectRepoLfsError 只出现在 self 上：取对象失败的原因（对象 ≤ 100 MiB 时 tree 先取对象）
 type ProjectRepoLfsError string
 
+// ProjectRepoPaths defines model for ProjectRepoPaths.
+type ProjectRepoPaths struct {
+	// Commit ref 解析出的提交 sha
+	Commit string   `json:"commit"`
+	Paths  []string `json:"paths"`
+
+	// Ref 实际使用的 ref
+	Ref string `json:"ref"`
+
+	// Truncated 文件超过 50000 个，只列出前面的
+	Truncated bool `json:"truncated"`
+}
+
 // ProjectRepoPerson 提交里的一个人（`名字 <邮箱>`；trailer 里没写邮箱时 email 为空串）
 type ProjectRepoPerson struct {
 	Email string `json:"email"`
@@ -28202,6 +28215,12 @@ type GetProjectRepoCommitDiffParams struct {
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
 }
 
+// ListProjectRepoPathsParams defines parameters for ListProjectRepoPaths.
+type ListProjectRepoPathsParams struct {
+	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
+	Ref *RepoRefQuery `form:"ref,omitempty" json:"ref,omitempty"`
+}
+
 // ListProjectRepoRefsParams defines parameters for ListProjectRepoRefs.
 type ListProjectRepoRefsParams struct {
 	Kind ProjectRepoRefKind `form:"kind" json:"kind"`
@@ -34177,6 +34196,9 @@ type ServerInterface interface {
 	// CreateProjectHostedRepo 为没有仓库的项目创建 Oryn 托管仓库（M24 阶段 ③；带一个空树的初始提交，基线分支缺省 main）
 	// (POST /api/v1/projects/{id}/repo/hosted)
 	CreateProjectHostedRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectRepoPaths 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+	// (GET /api/v1/projects/{id}/repo/paths)
+	ListProjectRepoPaths(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoPathsParams)
 	// ListProjectRepoRefs 项目仓库镜像的分支或标签（M24；按最近提交倒序，默认分支排第一）
 	// (GET /api/v1/projects/{id}/repo/refs)
 	ListProjectRepoRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoRefsParams)
@@ -37498,6 +37520,12 @@ func (_ Unimplemented) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.R
 // CreateProjectHostedRepo 为没有仓库的项目创建 Oryn 托管仓库（M24 阶段 ③；带一个空树的初始提交，基线分支缺省 main）
 // (POST /api/v1/projects/{id}/repo/hosted)
 func (_ Unimplemented) CreateProjectHostedRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRepoPaths 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+// (GET /api/v1/projects/{id}/repo/paths)
+func (_ Unimplemented) ListProjectRepoPaths(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoPathsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51764,6 +51792,48 @@ func (siw *ServerInterfaceWrapper) CreateProjectHostedRepo(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectRepoPaths operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRepoPaths(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectRepoPathsParams
+
+	// ------------- Optional query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRepoPaths(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectRepoRefs operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectRepoRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -59676,6 +59746,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/commits/{sha}/avatars", wrapper.GetProjectRepoCommitAvatars)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/paths", wrapper.ListProjectRepoPaths)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/tree", wrapper.GetProjectRepoTree)
