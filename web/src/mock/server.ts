@@ -140,6 +140,7 @@ import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockSubagents } from "./subagents";
+import { MockUsage } from "./usage";
 import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
 
@@ -1005,6 +1006,7 @@ export class MockServer {
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
 	private readonly keptCode = new MockKeptCode();
+	private readonly usage = new MockUsage();
 	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
@@ -1422,6 +1424,7 @@ export class MockServer {
 	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
 	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
+	private readonly asides = new Map<string, Schemas["ThreadAside"][]>();
 	private readonly btwTimers = new Map<
 		string,
 		{ recordId: string; timer: ReturnType<typeof setInterval> }
@@ -2458,7 +2461,7 @@ export class MockServer {
 		);
 		if (shareRes) return shareRes;
 		const readyRead =
-			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff)$/.exec(
+			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff|git\/turns)$/.exec(
 				path,
 			);
 		if (readyRead && req.method === "GET") {
@@ -4629,8 +4632,15 @@ export class MockServer {
 	}
 
 	private upsertThread(input: Thread) {
-		// 同 orynd：离开 working 即清空活动
-		const t = settleActivity(input);
+		const was = this.threads.get(input.id);
+		// 同 orynd：离开 working 即清空活动，状态一变就记下时刻
+		const t = settleActivity(
+			was &&
+				was.state !== input.state &&
+				was.stateChangedAt === input.stateChangedAt
+				? { ...input, stateChangedAt: Date.now() }
+				: input,
+		);
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",
@@ -5927,6 +5937,7 @@ export class MockServer {
 					},
 					leafEntryId,
 					lastSeq: last?.seq ?? 0,
+					asides: this.asides.get(threadId),
 					transcriptRev: 0,
 					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
@@ -6424,6 +6435,63 @@ export class MockServer {
 		this.commit(TOOL_ZOO_THREAD, messageId, entryId);
 	}
 
+	private setAside(
+		threadId: string,
+		id: string,
+		change: Partial<Schemas["ThreadAside"]>,
+	): void {
+		const next = (this.asides.get(threadId) ?? []).map((a) =>
+			a.id === id ? { ...a, ...change } : a,
+		);
+		this.asides.set(threadId, next);
+		const aside = next.find((a) => a.id === id);
+		if (aside) this.frame(threadId, { type: "oryn_aside", aside });
+	}
+
+	/** 旁问（同 orynd `internal/threads/asides.go`）：逐段回答；以「改」开头的当成要求，答完转给主任务。 */
+	private askAside(threadId: string, question: string): void {
+		const id = `asd_${Math.random().toString(36).slice(2)}`;
+		const aside: Schemas["ThreadAside"] = {
+			id,
+			afterSeq: this.entries.get(threadId)?.at(-1)?.seq ?? 0,
+			question,
+			answer: "",
+			request: "",
+			status: "running",
+			handling: "none",
+			createdAt: Date.now(),
+		};
+		this.asides.set(threadId, [...(this.asides.get(threadId) ?? []), aside]);
+		this.frame(threadId, { type: "oryn_aside", aside });
+		const request = question.startsWith("改");
+		const parts = request
+			? ["好，", "我让主任务", "照这个改。"]
+			: [
+					"主任务正在改 `threads` 的列表查询。",
+					"\n\n用游标分页是因为",
+					"新线程随时插入，按页码翻会重复或漏掉几条。",
+				];
+		let i = 0;
+		const timer = setInterval(() => {
+			const delta = parts[i++];
+			if (delta === undefined) {
+				clearInterval(timer);
+				this.setAside(threadId, id, {
+					status: "done",
+					...(request ? { handling: "sent", request: question } : {}),
+				});
+				return;
+			}
+			this.asides.set(
+				threadId,
+				(this.asides.get(threadId) ?? []).map((a) =>
+					a.id === id ? { ...a, answer: a.answer + delta } : a,
+				),
+			);
+			this.frame(threadId, { type: "oryn_aside_delta", id, delta });
+		}, 500);
+	}
+
 	private btwCancel(socket: MockSocket, threadId: string, id: string) {
 		const running = this.btwTimers.get(threadId);
 		if (running) {
@@ -6526,6 +6594,10 @@ export class MockServer {
 			}
 			case "steer":
 			case "follow_up": {
+				if (frame.orynAside === true) {
+					this.askAside(threadId, String(frame.message ?? ""));
+					return this.respond(socket, threadId, id, type);
+				}
 				if (
 					type === "steer" &&
 					this.interruptAsk(threadId, String(frame.message ?? ""))
@@ -6933,6 +7005,12 @@ export class MockServer {
 						messagesTokens: 27_700,
 					},
 				});
+			case "get_usage":
+				return this.respond(socket, threadId, id, type, this.usage.report());
+			case "list_reset_credits":
+				return this.respond(socket, threadId, id, type, this.usage.credits());
+			case "redeem_reset_credit":
+				return this.respond(socket, threadId, id, type, this.usage.redeem());
 			case "get_session_stats":
 				return this.respond(socket, threadId, id, type, {
 					sessionId: "s1",
@@ -7063,6 +7141,10 @@ export class MockServer {
 				});
 			case "prompt":
 			case "abort_and_prompt": {
+				if (frame.orynAsideSteer !== undefined)
+					this.setAside(threadId, String(frame.orynAsideSteer), {
+						handling: "steered",
+					});
 				const files = this.library.deliver(threadId, frame.orynFiles);
 				const message =
 					files &&

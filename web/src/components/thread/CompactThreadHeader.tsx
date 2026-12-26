@@ -24,7 +24,7 @@ import {
 	useNativeHeaderAvailable,
 } from "../../lib/native-header";
 import { glyphTile, useNerdMask } from "../../lib/nerd-mask";
-import { orbStatus, useShownOrb } from "../../lib/orb-status";
+import { useShownOrb } from "../../lib/orb-status";
 import { parseTitleCard } from "../../lib/title";
 import { useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -37,6 +37,7 @@ import { Icon } from "../ui/icons";
 import { OrbBead, orbVisual } from "../ui/OrbBead";
 import type { MenuItem } from "../ui/primitives";
 import { badgeSeg, CompactHeader, type Row } from "./CompactHeader";
+import { headerStatus, useRunStatus } from "./run-status";
 import {
 	githubTaskIcon,
 	githubTaskText,
@@ -98,7 +99,8 @@ export function CompactThreadHeader({
 	const title = card.text || t("thread.untitled");
 	const working = thread?.state === "working";
 	const runner = orb?.kind === "runner";
-	const env = orb ? orbStatus(orb, t) : null;
+	const run = useRunStatus(threadId);
+	const env = orb ? headerStatus(orb, run, t) : null;
 	const runnerName = orb?.providerName ?? t("runner.label");
 	const shares = thread?.publicShares ?? 0;
 	const schedule = thread?.schedule;

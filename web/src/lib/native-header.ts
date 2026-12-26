@@ -12,8 +12,8 @@
  *   标题胶囊没量到之前不会发出缺了胶囊的 spec。
  * - 菜单的开合与子页切换是原生的本地状态，打开 / 关闭 / 选中再上报；网页只在 Esc、软键盘弹出时强制收起。
  * - 前提：根滚动跟随已接管（`SinkGate.engaged()`）；没接管时一律不要原生页头，接管后补发。
- * - 回退：宿主没有原生页头（浏览器、Android、桌面、iOS bridge < 8）、`set` 被拒（iOS < 26、没挂上）、或 `NATIVE_HEADER`
- *   为 false 时，本页一直用网页页头，行为与以前完全相同。改 `NATIVE_HEADER` 并升级服务器即可全量回退，不需要发版。
+ * - 回退：宿主没有原生页头（浏览器、Android、桌面、iOS bridge < 8；iOS < 26 不会接管根滚动跟随）、或 `NATIVE_HEADER`
+ *   为 false 时，本页一直用网页页头，行为与以前完全相同；`set` 被拒时用网页页头到根滚动跟随下一次接管，那时再试一次。改 `NATIVE_HEADER` 并升级服务器即可全量回退，不需要发版。
  */
 import {
 	createContext,
@@ -587,7 +587,7 @@ export function createNativeHeader(
 	sink: SinkGate,
 	env: HeaderEnv = browserEnv,
 ): NativeHeader {
-	let disabled = api === null; // set 被拒后本页不再尝试
+	let disabled = api === null; // set 被拒后不再尝试，到根滚动跟随下一次接管为止
 	const parts: Partial<HeaderParts> = {};
 	let wanted = ""; // 想要的 spec 的 JSON；"" = 不要原生页头
 	let key: string | null = null;
@@ -649,7 +649,7 @@ export function createNativeHeader(
 			await (api as NativeHeaderHost).set(spec);
 		} catch (e) {
 			if (spec === null) return;
-			// 原生不可用（iOS < 26、插件缺失、没挂上）：本页回到网页页头，不再尝试
+			// 原生不可用（没挂上，或根滚动跟随刚撤掉）：回到网页页头，这次接管期间不再尝试
 			disabled = true;
 			wanted = "";
 			drop();
@@ -701,6 +701,8 @@ export function createNativeHeader(
 	};
 	// 根滚动跟随接管 / 撤掉也会改变 available()
 	sink.subscribe(() => {
+		// 折叠屏展开时，撤掉跟随可能比最后一份 spec 先到壳，那份会被拒；重新接管后再试一次
+		if (api !== null && sink.engaged()) disabled = false;
 		schedule();
 		notify();
 	});

@@ -11,9 +11,11 @@ import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
 	memo,
 	type ReactNode,
+	type RefObject,
 	useCallback,
 	useContext,
 	useEffect,
+	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -65,6 +67,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { AsideCard } from "./AsideCard";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -404,6 +407,8 @@ function ItemView({
 					detail={item.detail}
 				/>
 			);
+		case "aside":
+			return <AsideCard id={item.asideId} />;
 		case "notice": {
 			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
 			const irc =
@@ -915,6 +920,8 @@ export const Transcript = memo(function Transcript({
 	insetBottom = 0,
 	startAtTop = false,
 	onReadDirection,
+	onAtBottom,
+	latestRef,
 	trayTop: trayTopOverride,
 	windowStart = 0,
 	onLoadEarlier,
@@ -942,6 +949,10 @@ export const Transcript = memo(function Transcript({
 	 * 只认用户的滚动（滚轮 / 触摸 / 按键 / 拖滚动条），测高补偿与跟随新内容的程序滚动不报告；回到底部除外。
 	 */
 	onReadDirection?: (dir: "back" | "forward") => void;
+	/** 停在底部与否；变化时报告 */
+	onAtBottom?: (at: boolean) => void;
+	/** 给外面用的「回到最新」 */
+	latestRef?: RefObject<(() => void) | null>;
 	/** 输入坞托盘顶边离底部的距离（px），「回到底部」悬在它上方；默认按 `insetBottom` 推算。输入坞收成胶囊时托盘比留白矮，由调用方给出。 */
 	trayTop?: number;
 	/**
@@ -1786,6 +1797,8 @@ export const Transcript = memo(function Transcript({
 		},
 		[scrollToEnd, cancelJump],
 	);
+	useImperativeHandle(latestRef, () => () => jumpToEnd("jump"), [jumpToEnd]);
+	useEffect(() => onAtBottom?.(atBottom), [onAtBottom, atBottom]);
 	rowTarget.current = (key, top, edge) => {
 		const row = rows.findIndex((r) => rowKeyOf(r) === key);
 		const start = virtualizer.measurementsCache[row]?.start;

@@ -74,6 +74,14 @@ func TestHandOffOnSettle(t *testing.T) {
 	require.Len(t, h, 1, "只有开着开关的定时交接")
 	assert.Equal(t, HandOff{Kind: "schedule", SourceID: s.ID, SourceName: "digest", ThreadID: runs[s.ID], Outcome: "completed", Text: "3 new mails"}, h[0])
 
+	// 结算之后又有补充：再交一条，运行不重新结算
+	f.s.TurnSupplemented(threads.TurnEvent{ThreadID: runs[s.ID], Tag: tags[s.ID], Status: threads.TurnCompleted, Text: "one is spam", HasText: true})
+	f.process()
+	h = got()
+	require.Len(t, h, 2)
+	assert.Equal(t, HandOff{Kind: "schedule", SourceID: s.ID, SourceName: "digest", ThreadID: runs[s.ID], Outcome: OutcomeSupplement, Text: "one is spam"}, h[1])
+	assert.Equal(t, runCompleted, f.runs(s.ID)[0].Status)
+
 	// 出错与中断同样交接
 	f.advanceTick(time.Hour)
 	var tid, tag string
@@ -86,8 +94,8 @@ func TestHandOffOnSettle(t *testing.T) {
 	f.state(tid, apigen.ThreadStateWorking)
 	f.turn(tid, tag, threads.TurnError, "model not found")
 	h = got()
-	require.Len(t, h, 2)
-	assert.Equal(t, "failed", h[1].Outcome)
-	assert.Equal(t, "model not found", h[1].Error)
-	assert.Empty(t, h[1].Text)
+	require.Len(t, h, 3)
+	assert.Equal(t, "failed", h[2].Outcome)
+	assert.Equal(t, "model not found", h[2].Error)
+	assert.Empty(t, h[2].Text)
 }

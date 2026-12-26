@@ -132,9 +132,9 @@ func TestCopyDeletedBeforeAnythingNewAfterReconnect(t *testing.T) {
 			}
 			q = q.reconnect(func() {
 				disk.set(false)
-				require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
+				require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_branch_summary"}`), nil))
 			})
-			assert.False(t, q.answerAll("abort_retry", disk), "放行新内容时，没遮的副本还在磁盘上")
+			assert.False(t, q.answerAll("abort_branch_summary", disk), "放行新内容时，没遮的副本还在磁盘上")
 			assert.True(t, disk.has(attCat))
 			assert.Empty(t, q.leftCopies())
 		})
@@ -147,7 +147,7 @@ func TestCopyDeleteRetriedWhileReady(t *testing.T) {
 	q.redactRead()
 	require.Eventually(t, func() bool { return len(q.leftCopies()) == 1 }, 10*time.Second, 5*time.Millisecond)
 	q = q.reconnect(func() {
-		require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
+		require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_branch_summary"}`), nil))
 	})
 	disk.mu.Lock()
 	seen := disk.asked
@@ -164,7 +164,7 @@ func TestCopyDeleteRetriedWhileReady(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()
-	assert.False(t, q.answerAll("abort_retry", disk))
+	assert.False(t, q.answerAll("abort_branch_summary", disk))
 	assert.Empty(t, q.leftCopies())
 }
 
@@ -280,9 +280,9 @@ func TestCopyDeletedWhateverBecameOfTheMessage(t *testing.T) {
 							disk.set(false)
 							q.th.mu.Lock()
 							defer q.th.mu.Unlock()
-							require.NoError(t, q.s.enqueueLocked(q.th, []byte(`{"type":"abort_retry"}`), &pendingCmd{cmdType: "abort_retry"}))
+							require.NoError(t, q.s.enqueueLocked(q.th, []byte(`{"type":"abort_branch_summary"}`), &pendingCmd{cmdType: "abort_branch_summary"}))
 						})
-						for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+						for m := q.recv(); m.Type != "abort_branch_summary"; m = q.recv() {
 							if m.Type == "get_queue" {
 								q.answer(m, map[string]any{"steering": []any{}, "followUp": []any{}})
 							}

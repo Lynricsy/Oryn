@@ -345,6 +345,18 @@ export interface UiState {
 	refreshRunReview(threadId: string, sel: RunReviewSel): void;
 	/** 在工具改动记录与完整对比之间切换打开着的回看。 */
 	setRunReviewCompare(threadId: string, compare: boolean): void;
+	/** 打开撤回这几轮的清单（`turns` 旧到新）；从别处打开、没有回看着的一轮时，取消后关掉。 */
+	openTurnUndo(threadId: string, turns: string[], sel?: RunReviewSel): void;
+	/** 打开「按轮查看」。 */
+	openTurnList(threadId: string): void;
+	/** 离开撤回清单：回到回看或轮次列表，都没有时关掉。 */
+	closeTurnUndo(threadId: string): void;
+	/** 刚回退对话时离开的几轮（按线程，不持久化）；`seq` 是回退那一刻的末条，之后主人再发消息就不再提。 */
+	rewound: Record<string, { turns: string[]; seq: number }>;
+	setRewound(
+		threadId: string,
+		left: { turns: string[]; seq: number } | null,
+	): void;
 	closeRunReview(threadId: string): void;
 	/** Files 标签待打开的文件（按线程，不持久化）：`n` 每次请求自增，同一路径再请求也会重新打开。 */
 	fileSel: Record<string, { path: string; n: number; line?: number }>;
@@ -422,9 +434,20 @@ export interface RunReviewSel {
 	turn?: string;
 	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
 	compare?: boolean;
+	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
+	undo?: string[];
+	/** 按轮查看：各轮的列表，不是某一轮。 */
+	list?: boolean;
 	/** 显示在弹层（`RunReviewDialog`）里：这个对话没有可用的右栏 Changes 标签（协调对话、无 Git 的 runner）。 */
 	dialog?: boolean;
 }
+
+/** 「按轮查看」：不是某一轮，没有自己的改动记录。 */
+export const TURN_LIST: RunReviewSel = {
+	key: "turns",
+	list: true,
+	run: { files: [], edits: 0, sig: "" },
+};
 
 /** `openFile` 的请求序号（见 `UiState.fileSel`）。 */
 let fileSelSeq = 0;
@@ -643,10 +666,40 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			const cur = s.runReview[threadId];
 			if (cur?.key !== sel.key || cur.run.sig === sel.run.sig) return s;
 			// 回合 id 与正在看的视图是打开时定下的，不随改动记录更新
-			const { turn, compare } = cur;
+			const { turn, compare, undo } = cur;
 			return {
-				runReview: { ...s.runReview, [threadId]: { ...sel, turn, compare } },
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...sel, turn, compare, undo },
+				},
 			};
+		}),
+	openTurnUndo: (threadId, turns, sel) =>
+		set((s) => {
+			const from = sel ?? s.runReview[threadId] ?? TURN_LIST;
+			return {
+				...(from.dialog ? {} : panelTarget(s, "changes")),
+				runReview: { ...s.runReview, [threadId]: { ...from, undo: turns } },
+			};
+		}),
+	openTurnList: (threadId) =>
+		uiStore.getState().openRunReview(threadId, TURN_LIST),
+	closeTurnUndo: (threadId) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (!cur?.undo) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			const { undo: __, ...back } = cur;
+			return {
+				runReview:
+					back.turn || back.list ? { ...rest, [threadId]: back } : rest,
+			};
+		}),
+	rewound: {},
+	setRewound: (threadId, left) =>
+		set((s) => {
+			const { [threadId]: _, ...rest } = s.rewound;
+			return { rewound: left ? { ...rest, [threadId]: left } : rest };
 		}),
 	setRunReviewCompare: (threadId, compare) =>
 		set((s) => {

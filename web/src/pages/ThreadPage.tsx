@@ -24,6 +24,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
+import { useOwnerQuestions } from "../api/owner-question-queries";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -33,16 +34,16 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
-import { DockPill } from "../components/composer/DockPill";
+import { DockAside } from "../components/composer/DockAside";
 import {
 	dockArrived,
 	takeArrival,
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
-import { useCollapsingDock } from "../components/composer/useCollapsingDock";
-import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
+import { useLineDock } from "../components/composer/useLineDock";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
@@ -63,13 +64,18 @@ import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
 } from "../components/thread/ModeBar";
-import { OrbResizeCard } from "../components/thread/OrbResize";
+import {
+	OrbResizeCard,
+	usePendingResizeCount,
+} from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
+import { useQueueCount } from "../components/thread/queue-lanes";
 import {
 	RewindDockBar,
 	RewindTopPill,
 	useRewindMode,
 } from "../components/thread/RewindMode";
+import { RewindNotice } from "../components/thread/RewindNotice";
 import {
 	RightPanel,
 	ThreadTabStrip,
@@ -79,6 +85,7 @@ import {
 import { RunnerOfflineNotice } from "../components/thread/RunnerOfflineNotice";
 import { rewindWithToast } from "../components/thread/rewind";
 import { SideAskHost } from "../components/thread/SideAskCard";
+import { StatusLine, useStatusView } from "../components/thread/StatusLine";
 import {
 	COMPACT_HEADER_VEIL,
 	HEADER_VEIL,
@@ -381,10 +388,8 @@ function UnarchivedToast({ threadId }: { threadId: string }): null {
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
 	threadId,
-	setMini,
 }: {
 	threadId: string;
-	setMini: (mini: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
@@ -404,7 +409,6 @@ const ThreadCommands = memo(function ThreadCommands({
 			? {
 					switchModel: thread.orbId
 						? () => {
-								setMini(false);
 								uiStore.getState().open({ kind: "model" });
 							}
 						: undefined,
@@ -547,6 +551,7 @@ export function ThreadScreen({
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const liveToolOrder = useThread(threadId, (s) => s.liveToolOrder);
 	const notices = useThread(threadId, (s) => s.notices);
+	const asideRows = useThread(threadId, (s) => s.asideRows);
 	// 正文里提到的后台任务 / 子 agent 渲染成带状态的芯片（transcript/fleet.tsx）
 	const fleet = useThreadFleet(threadId);
 	// 视图的阻塞请求（M33）不进输入坞，由转录里对应的视图作答
@@ -670,8 +675,18 @@ export function ThreadScreen({
 				rowKeys,
 				notices,
 				startTrail,
+				asideRows,
+				windowStart,
 			}),
-		[entries, leafEntryId, rowKeys, notices, startTrail],
+		[
+			entries,
+			leafEntryId,
+			rowKeys,
+			notices,
+			startTrail,
+			asideRows,
+			windowStart,
+		],
 	);
 	const model = useMemo(
 		() =>
@@ -707,8 +722,8 @@ export function ThreadScreen({
 	}, [model.items, rewind.visibleRowKeys]);
 	// 转录是 memo 的：footer 每次新建元素会让它跟着页面的每次重渲染重算
 	const transcriptFooter = useMemo(
-		() => <WorkingFooter threadId={threadId} />,
-		[threadId],
+		() => <WorkingFooter threadId={threadId} brief={!mainline} />,
+		[threadId, mainline],
 	);
 	// HTML 视图帧（M33）：按 toolCallId 缓存，离开线程时统一关帧
 	const viewFrames = useMemo(
@@ -828,33 +843,53 @@ export function ThreadScreen({
 
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
+	const queued = useQueueCount(threadId);
+	const resizing = usePendingResizeCount(threadId);
+	const asked =
+		useOwnerQuestions().some((q) => q.threadId === threadId) && coordinator;
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const latestRef = useRef<(() => void) | null>(null);
+	const [atBottom, setAtBottom] = useState(true);
+	/** 有要主人决定的卡片 */
+	const deciding =
+		pendingUi.length > 0 || Boolean(plan) || resizing > 0 || asked;
 	const {
 		dockRef,
 		trayRef,
-		bodyRef,
-		pillRef,
 		dockH,
-		miniH,
-		mini,
-		setMini,
-		draft,
+		foldedH,
+		line,
+		folded,
+		unfold,
 		onReadDirection,
-		onExpand,
-	} = useCollapsingDock({
+	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
+		// 主线没有状态行：收起后没有地方放回来
+		deciding: deciding && !mainline,
 		hold: rewind.active,
 	});
+	const status = useStatusView(threadId, {
+		watching: atBottom && !away && !rewind.active,
+		cardsFolded: folded && deciding,
+		desktopShown: desktopShown || away,
+	});
+	const statusShown = !mainline && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
-		if (editorText) setMini(false);
-	}, [editorText, setMini]);
+		if (editorText) unfold(true);
+	}, [editorText, unfold]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
-		if (quote) setMini(false);
-	}, [quote, setMini]);
+		if (quote) unfold(true);
+	}, [quote, unfold]);
+	// 模型选择器开在展开的输入框里（主线的在页头）
+	const pickingModel = useUi((s) => s.dialog?.kind === "model") && !mainline;
+	useEffect(() => {
+		if (pickingModel && collapsible) unfold(true);
+	}, [pickingModel, collapsible, unfold]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -958,7 +993,7 @@ export function ThreadScreen({
 	const fileDrop = useFileDrop({
 		enabled: canAttach && !rewind.active,
 		onFiles: (files) => {
-			setMini(false);
+			unfold();
 			enqueueComposerFiles(threadId, files);
 		},
 	});
@@ -1038,10 +1073,10 @@ export function ThreadScreen({
 														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 													}
 													insetBottom={dockH + 16}
-													onReadDirection={
-														collapsible ? onReadDirection : undefined
-													}
-													trayTop={mini && miniH > 0 ? miniH : undefined}
+													onReadDirection={onReadDirection}
+													onAtBottom={setAtBottom}
+													latestRef={latestRef}
+													trayTop={folded && foldedH > 0 ? foldedH : undefined}
 													mainline={mainline && !process && !rewind.active}
 													onHiddenReveal={mainline ? showProcess : undefined}
 													rewind={rewind.transcript}
@@ -1153,12 +1188,15 @@ export function ThreadScreen({
 							{/*
 							 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
 							 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
-							 * 往上翻历史时收成胶囊（data-dock="mini"，见 DockPill），托盘两侧空出来的地方不拦触摸
+							 * 输入框平时一行、点进去展开；往上翻历史时各节收成一行（data-dock="folded"），见 useLineDock
 							 */}
 							<div
 								ref={trayRef}
 								data-testid="dock-tray"
-								data-dock={collapsible ? (mini ? "mini" : "open") : undefined}
+								data-dock={
+									collapsible ? (folded ? "folded" : "open") : undefined
+								}
+								data-cards={folded && !collapsible ? "folded" : undefined}
 								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 							>
 								{rewind.active && <RewindDockBar ctrl={rewind} />}
@@ -1177,9 +1215,16 @@ export function ThreadScreen({
 										/>
 									</div>
 								)}
+								{folded && collapsible && !rewind.active && !statusShown && (
+									<FoldedLead
+										threadId={threadId}
+										bodyRef={bodyRef}
+										onUnfold={() => unfold()}
+									/>
+								)}
 								<div
 									ref={bodyRef}
-									inert={mini || rewind.active}
+									inert={rewind.active}
 									className={
 										rewind.active
 											? "hidden"
@@ -1187,49 +1232,37 @@ export function ThreadScreen({
 									}
 								>
 									{plan && (
-										<PlanProposalDialog
-											key={`plan:${threadId}`}
-											threadId={threadId}
-											proposal={plan}
-										/>
+										<div data-dock-decision="">
+											<PlanProposalDialog
+												key={`plan:${threadId}`}
+												threadId={threadId}
+												proposal={plan}
+											/>
+										</div>
 									)}
 									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
-											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
-										/>
+										<div data-dock-decision="">
+											<UiRequestCard
+												key={firstUi.id}
+												threadId={threadId}
+												req={firstUi}
+												queued={pendingUi.length - 1}
+											/>
+										</div>
 									)}
-									<LostAnswers threadId={threadId} />
-									{!coordinator && !desktopShown && (
-										<DesktopLiveCard
-											key={`live:${threadId}`}
-											threadId={threadId}
-											paused={mini || away}
-										/>
-									)}
-									{!coordinator && (
-										<OrbResizeCard
-											threadId={threadId}
-											held={firstUi !== undefined || Boolean(plan)}
-										/>
-									)}
-									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
-									{(!coordinator || failedToStart) && (
-										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									{coordinator && space && (
+										// 作废的提问还有写过的字可取回，没有待答的也要画
+										<div data-dock-decision="" className="empty:hidden">
+											<OwnerQuestions threadId={threadId} />
+										</div>
 									)}
 									{!coordinator && (
-										<KeptCodeBanner
-											key={`kept-code:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<ConfigCopiesBanner
-											key={`cfg:${threadId}`}
-											threadId={threadId}
-										/>
+										<div data-dock-decision="" className="empty:hidden">
+											<OrbResizeCard
+												threadId={threadId}
+												held={firstUi !== undefined || Boolean(plan)}
+											/>
+										</div>
 									)}
 									{!coordinator && (
 										<BrowserRelayApprovalBanner
@@ -1237,14 +1270,58 @@ export function ThreadScreen({
 											threadId={threadId}
 										/>
 									)}
-									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
-									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
-									)}
-									{dockNotice}
-									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
-									<QueueBar key={`queue:${threadId}`} threadId={threadId} />
-									<AboveEditorWidgets threadId={threadId} />
+									<DockAside
+										key={`aside:${threadId}`}
+										crowded={deciding || (collapsible && !line)}
+										queued={queued}
+										notices={
+											<>
+												<LostAnswers threadId={threadId} />
+												{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+												{(!coordinator || failedToStart) && (
+													<EnvBanner
+														key={`env:${threadId}`}
+														threadId={threadId}
+													/>
+												)}
+												{dockNotice}
+												{!coordinator && (
+													<>
+														<RunnerOfflineNotice threadId={threadId} />
+														<KeptCodeBanner
+															key={`kept-code:${threadId}`}
+															threadId={threadId}
+														/>
+														<ConfigCopiesBanner
+															key={`cfg:${threadId}`}
+															threadId={threadId}
+														/>
+														<RewindNotice
+															key={`rewound:${threadId}`}
+															threadId={threadId}
+														/>
+													</>
+												)}
+											</>
+										}
+										// 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程
+										queue={
+											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
+										}
+									>
+										{statusShown && (
+											<StatusLine
+												key={`status:${threadId}`}
+												threadId={threadId}
+												view={status}
+												bodyRef={bodyRef}
+												folded={folded && collapsible}
+												onLatest={() => latestRef.current?.()}
+												onUnfold={() => unfold()}
+											/>
+										)}
+										<AboveEditorWidgets threadId={threadId} />
+									</DockAside>
 									<Composer
 										key={`composer:${threadId}`}
 										threadId={threadId}
@@ -1253,20 +1330,13 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										line={line}
+										folded={folded}
+										status={mainline ? undefined : statusShown}
+										onOpen={() => unfold(true)}
 									/>
 									<BelowEditorWidgets threadId={threadId} />
 								</div>
-								{collapsible && (
-									<DockPill
-										threadId={threadId}
-										bodyRef={bodyRef}
-										measureRef={pillRef}
-										draft={draft}
-										plain={mainline}
-										shown={mini}
-										onExpand={onExpand}
-									/>
-								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
 								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 							</div>
@@ -1309,13 +1379,7 @@ export function ThreadScreen({
 				!away &&
 				snapshotReceived &&
 				!composerDisabled &&
-				!dialog && (
-					<ThreadCommands
-						key={threadId}
-						threadId={threadId}
-						setMini={setMini}
-					/>
-				)}
+				!dialog && <ThreadCommands key={threadId} threadId={threadId} />}
 			{!hidden && (
 				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
 			)}

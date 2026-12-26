@@ -55,6 +55,7 @@ import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
+import { useDockRoom } from "./useDockRoom";
 
 /** `message`：回答里带了密钥引用，改作为这条消息发出（`lib/ask-secret.ts`） */
 export type Answer = (response: ExtensionUiResponse, message?: string) => void;
@@ -448,7 +449,10 @@ function EditorBody({ threadId, req, lead, answer }: TextBodyProps<"editor">) {
 	);
 }
 
-function titleOf(req: ExtensionUiRequest, t: (k: ParseKeys) => string): string {
+export function titleOf(
+	req: ExtensionUiRequest,
+	t: (k: ParseKeys) => string,
+): string {
 	if ("title" in req && typeof req.title === "string") {
 		const key = coreLabelKey(req.title);
 		return key ? t(key) : req.title;
@@ -576,9 +580,13 @@ export function RequestFrame({
 	children: ReactNode;
 	"data-testid"?: string;
 }): ReactNode {
+	const root = useRef<HTMLDivElement>(null);
+	useDockRoom(root);
 	return (
 		<div
 			{...rest}
+			ref={root}
+			data-dock-card=""
 			role="dialog"
 			aria-label={head}
 			data-gate-prominent={prominent ? "" : undefined}
