@@ -10955,7 +10955,6 @@
 			"costTitle": "花费怎么算",
 			"created": "新建 {{n}}",
 			"rate": "交付率 {{v}}",
-			"commitsPer": "每个交付 {{v}} 次",
 			"costSum": "共 {{v}}",
 			"each": "每个",
 			"shipped": "交付",

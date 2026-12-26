@@ -131,6 +131,12 @@ export function MainChart({
 	const [only, setOnly] = useState<string | null>(null);
 	const [table, setTable] = useState(false);
 	useOutsideDismiss(card, sel, () => setSel(null));
+	// 换了范围或筛选，原来那一格已经是另一天了
+	const [shownKey, setShownKey] = useState(animationKey);
+	if (shownKey !== animationKey) {
+		setShownKey(animationKey);
+		setSel(null);
+	}
 	const buckets = bucketsOf(
 		points,
 		to,

@@ -4,6 +4,7 @@ import { useUsageStats } from "../../../api/stats-queries";
 import { useSharedClock } from "../../../lib/clock";
 import { browserTimeZone } from "../statsParams";
 import {
+	covers,
 	type Outlook,
 	outlookOf,
 	type QuotaAccount,
@@ -33,11 +34,12 @@ export function useQuota(): {
 	accounts: QuotaView[] | undefined;
 	now: number;
 	logins: ReturnType<typeof useProviderLogins>;
+	agy: ReturnType<typeof useAntigravity>;
 } {
 	const now = useSharedClock(60_000);
 	const logins = useProviderLogins(POLL_MS);
 	const agy = useAntigravity();
-	// 各家最近两天里最后一次用量落在哪个小时，用来认出「最近没用」
+	// 各模型最近两天里最后一次用量落在哪个小时，用来认出「最近没用」
 	const to = Math.ceil((now + 1) / HOUR) * HOUR;
 	const from = to - 48 * HOUR;
 	const recent = useUsageStats(
@@ -45,27 +47,39 @@ export function useQuota(): {
 			from,
 			to,
 			tz: browserTimeZone(),
-			groupBy: "provider",
+			groupBy: "model",
 			series: "hour",
+			limit: 200,
 			tools: false,
 		},
 		true,
 		{ keep: true, pollMs: POLL_MS },
 	).data;
-	const lastUsed = (provider: string): number | undefined => {
+	/** 只算某个模型的额度只看名字对得上的模型；对不上时当作没用，不给日期 */
+	const lastUsed = (provider: string, scope: string): number | undefined => {
 		if (!recent) return undefined;
 		const last = recent.series?.findLast((p) =>
-			p.groups.some((g) => g.key === provider && g.requests > 0),
+			p.groups.some(
+				(g) =>
+					g.requests > 0 &&
+					g.key.startsWith(`${provider}/`) &&
+					covers(scope, g.key),
+			),
 		);
 		return last ? last.start + HOUR : recent.from;
 	};
-	if (!logins.data && !logins.error)
-		return { accounts: undefined, now, logins };
+	// 没读到不等于没有账号
+	if (!logins.data || agy.isPending)
+		return { accounts: undefined, now, logins, agy };
 	const accounts = quotaAccounts(logins.data, agy.data).map((a) => {
-		const seen = a.sole ? lastUsed(a.provider) : undefined;
 		const windows = a.windows.map((w) => ({
 			...w,
-			outlook: outlookOf(w, a.at ?? now, now, seen),
+			outlook: outlookOf(
+				w,
+				a.at,
+				now,
+				a.sole ? lastUsed(a.provider, w.scope) : undefined,
+			),
 		}));
 		return {
 			...a,
@@ -78,5 +92,5 @@ export function useQuota(): {
 			),
 		};
 	});
-	return { accounts, now, logins };
+	return { accounts, now, logins, agy };
 }

@@ -244,17 +244,17 @@ export function useOutputStats(
 	{
 		enabled = true,
 		keep,
-		slidingTo,
+		sliding,
 	}: {
 		enabled?: boolean;
 		/** 换范围、换筛选时先留着上一次的结果 */
 		keep?: boolean;
-		/** 终点随时钟走（今天只比到昨天同一时刻）：不进查询键，到点重取时用当时的 */
-		slidingTo?: boolean;
+		/** 终点随时钟走（今天只比到昨天同一时刻）时给出它所属的范围：键里用它代替终点，到点重取时用当时的终点 */
+		sliding?: string;
 	} = {},
 ) {
 	return useQuery({
-		queryKey: statsKeys.output(slidingTo ? { ...q, to: "sliding" } : q),
+		queryKey: statsKeys.output(sliding ? { ...q, to: sliding } : q),
 		enabled,
 		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,

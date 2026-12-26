@@ -46,6 +46,19 @@ const KEEP = { keep: true };
 const DIMS = ["project", "space"] as const;
 type Dim = (typeof DIMS)[number];
 
+const GRAINS = ["day", "week", "month"] as const;
+
+/** 记录从哪天开始。最早的用量记录可能已经过了保留期，图里更早就有交付的以它为准 */
+function began(
+	groups: readonly OutputStat[],
+	earliestTs: number | undefined,
+): number {
+	const first = groups.find(
+		(g) => g.threadsShipped + g.threadsArchived + g.threadsCreated > 0,
+	)?.start;
+	return Math.min(earliestTs ?? Infinity, first ?? Infinity);
+}
+
 const perShipped = (cost: number, shipped: number): string =>
 	shipped > 0 ? statCost(cost / shipped) : "–";
 
@@ -79,12 +92,19 @@ export function OutputTab({
 			to: compare?.to ?? w.to,
 			groupBy: grain,
 		},
-		{ enabled: compare !== undefined, slidingTo: true },
+		{
+			enabled: compare !== undefined,
+			sliding: now < w.to ? `${w.from}-${w.to}` : undefined,
+		},
 	);
+	const prev =
+		compare && !mainQ.isPlaceholderData ? prevQ.data?.total : undefined;
 	const vs = compare
-		? t("stats.vs", {
-				name: t(`stats.prev.${compare.kind}`, { n: w.days }),
-			})
+		? prev
+			? t("stats.vs", {
+					name: t(`stats.prev.${compare.kind}`, { n: w.days }),
+				})
+			: ""
 		: cmp === "short"
 			? t("stats.short")
 			: "";
@@ -128,6 +148,9 @@ export function OutputTab({
 		total.threadsCreated + total.threadsShipped + total.threadsArchived === 0 &&
 		total.commits === 0;
 	const chart = chartQ.data?.groups ?? [];
+	// 换范围时留着的是上一份：桶的长短和终点按它自己的算
+	const chartGrain = GRAINS.find((g) => g === chartQ.data?.groupBy) ?? grain;
+	const chartTo = chartQ.data?.to ?? chartWin.to;
 	const points = chart.map((g) => ({ key: g.key, start: g.start ?? 0 }));
 	const elapsed = Math.max(1, points.filter((p) => p.start <= now).length);
 	const counted = Math.max(
@@ -135,25 +158,29 @@ export function OutputTab({
 		points
 			.slice(0, elapsed)
 			.filter(
-				(_, i) => (points[i + 1]?.start ?? chartWin.to) > (earliestTs ?? 0),
+				(_, i) => (points[i + 1]?.start ?? chartTo) > began(chart, earliestTs),
 			).length,
 	);
 
 	return (
 		<div className="flex flex-col gap-3">
 			<LoadError query={mainQ} />
+			{short && <LoadError query={chartQ} />}
+			{compare && <LoadError query={prevQ} />}
 			{mainQ.data ? (
 				<div
 					className={`transition-opacity duration-150 ${mainQ.isPlaceholderData ? "opacity-60" : ""}`}
 				>
 					<OutputFigures
 						total={mainQ.data.total}
-						prev={
-							compare && !mainQ.isPlaceholderData
-								? prevQ.data?.total
-								: undefined
+						prev={prev}
+						vs={vs}
+						grain={grain}
+						counted={
+							mainQ.data.groups.filter(
+								(g) => (g.start ?? 0) <= now && w.to > (g.start ?? 0),
+							).length
 						}
-						vs={compact && !compare ? "" : vs}
 						buckets={mainQ.data.groups.filter((g) => (g.start ?? 0) <= now)}
 						live={now < w.to}
 					/>
@@ -173,7 +200,7 @@ export function OutputTab({
 						{chartQ.data ? (
 							<MainChart
 								points={points}
-								title={t(`stats.perBucket.${grain}`, {
+								title={t(`stats.perBucket.${chartGrain}`, {
 									metric: t("stats.out.both"),
 								})}
 								sub={short ? t("stats.out.last14") : undefined}
@@ -194,8 +221,8 @@ export function OutputTab({
 									Number.isInteger(v) ? statCount(v) : v.toFixed(1)
 								}
 								formatAxis={(v) => (Number.isInteger(v) ? statCount(v) : "")}
-								grain={grain}
-								to={chartWin.to}
+								grain={chartGrain}
+								to={chartTo}
 								now={now}
 								elapsed={elapsed}
 								counted={counted}
@@ -203,14 +230,12 @@ export function OutputTab({
 									const from = points[i]?.start;
 									if (from === undefined) return;
 									onDrill(
-										grain === "day"
+										chartGrain === "day"
 											? dayRange(from)
 											: {
 													range: "custom",
 													from: localDate(from),
-													to: localDate(
-														(points[i + 1]?.start ?? chartWin.to) - 1,
-													),
+													to: localDate((points[i + 1]?.start ?? chartTo) - 1),
 												},
 									);
 								}}
@@ -256,12 +281,8 @@ export function OutputTab({
 						}))}
 						format={(v) => String(Number(v.toFixed(1)))}
 						firstDay={
-							daysWindow(
-								1,
-								earliestTs ??
-									yearQ.data.groups.find((g) => g.threadsCreated > 0)?.start ??
-									now,
-							).from
+							daysWindow(1, Math.min(now, began(yearQ.data.groups, earliestTs)))
+								.from
 						}
 						from={w.from}
 						to={w.to}
@@ -275,7 +296,12 @@ export function OutputTab({
 						</div>
 					)
 				)}
-				{mainQ.data && !none && <Recent rows={mainQ.data.recent ?? []} />}
+				{mainQ.data && !none && (
+					<Recent
+						rows={mainQ.data.recent ?? []}
+						dimmed={mainQ.isPlaceholderData}
+					/>
+				)}
 			</div>
 		</div>
 	);
@@ -287,6 +313,8 @@ function OutputFigures({
 	vs,
 	buckets,
 	live,
+	grain,
+	counted,
 }: {
 	total: OutputStat;
 	/** 前一段同样长的合计；没有可比的时为空 */
@@ -296,12 +324,15 @@ function OutputFigures({
 	buckets: OutputStat[];
 	/** 最后一个桶还没过完 */
 	live: boolean;
+	grain: (typeof GRAINS)[number];
+	counted: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useStatsSize() === "s";
-	const corner = (of: (o: OutputStat) => number) => {
-		if (!prev) return vs;
-		const change = formatChange(of(total), of(prev));
+	const corner = (of: (o: OutputStat) => number | null) => {
+		if (!prev) return compact ? "" : vs;
+		const [now, was] = [of(total), of(prev)];
+		const change = now !== null && was !== null && formatChange(now, was);
 		return (
 			change && (
 				<>
@@ -311,15 +342,15 @@ function OutputFigures({
 			)
 		);
 	};
-	const spark = (of: (o: OutputStat) => number) => (
+	const spark = (of: (o: OutputStat) => number | null) => (
 		<SparkBars
-			values={buckets.map(of)}
+			values={buckets.map((o) => of(o) ?? 0)}
 			height={36}
 			highlight={live ? buckets.length - 1 : undefined}
 		/>
 	);
 	const each = (o: OutputStat) =>
-		o.threadsShipped > 0 ? o.shippedCostUsd / o.threadsShipped : 0;
+		o.threadsShipped > 0 ? o.shippedCostUsd / o.threadsShipped : null;
 	return (
 		<div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
 			<Figure
@@ -354,9 +385,11 @@ function OutputFigures({
 				corner={corner((o) => o.commits)}
 				value={statCount(total.commits)}
 				foot={
-					total.threadsShipped > 0
-						? t("stats.out.commitsPer", {
-								v: (total.commits / total.threadsShipped).toFixed(1),
+					counted > 1
+						? t(`stats.perUnit.${grain}`, {
+								v: t("stats.fig.times", {
+									v: (total.commits / counted).toFixed(1),
+								}),
 							})
 						: undefined
 				}
@@ -406,7 +439,10 @@ function OutputShares({
 }): ReactNode {
 	const { t } = useTranslation();
 	const list = groups
-		.filter((g) => g.threadsShipped + g.threadsArchived + g.threadsCreated > 0)
+		.filter(
+			(g) =>
+				g.threadsShipped + g.threadsArchived + g.threadsCreated + g.commits > 0,
+		)
 		.toSorted(
 			(a, b) =>
 				Number(a.key === OTHER_KEY) - Number(b.key === OTHER_KEY) ||
@@ -462,10 +498,21 @@ function OutputShares({
 	);
 }
 
-function Recent({ rows }: { rows: Schemas["ShippedThread"][] }): ReactNode {
+function Recent({
+	rows,
+	dimmed,
+}: {
+	rows: Schemas["ShippedThread"][];
+	/** 留着的是上一个条件的数：先不能点 */
+	dimmed: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<StatsCard testId="output-recent" title={t("stats.out.recent")}>
+		<StatsCard
+			testId="output-recent"
+			title={t("stats.out.recent")}
+			className={dimmed ? "pointer-events-none opacity-60" : ""}
+		>
 			{rows.length === 0 && <EmptyLine>{t("stats.out.recentNone")}</EmptyLine>}
 			<ul className="flex flex-col text-xs">
 				{rows.map((r) => (

@@ -10955,7 +10955,6 @@
 			"costTitle": "How cost is counted",
 			"created": "{{n}} created",
 			"rate": "{{v}} shipped",
-			"commitsPer": "{{v}} per shipped",
 			"costSum": "{{v}} total",
 			"each": "Each",
 			"shipped": "Shipped",
