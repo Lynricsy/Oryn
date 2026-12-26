@@ -476,19 +476,23 @@ func TestQuestionCopy(t *testing.T) {
 // 副本已经留给主人的回答不再投，免得主人重发之后又来一份。
 func TestQuestionKeptCopyEndsDelivery(t *testing.T) {
 	e := newEnv(t, true)
+	var mu sync.Mutex
 	var sent []threads.AutoMessage
 	e.c.autoDeliver = func(_ context.Context, _ string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		sent = append(sent, m)
 		return nil, &threads.Error{Code: threads.CodeSendReturned, Message: "kept"}
 	}
 	chat := e.spaceChat(e.space("Alpha", ""))
 	id := e.ask(chat, yesNo)
 	require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, id, []int{0}, ""))
-	e.c.questionTick(e.ctx)
+	require.Eventually(t, func() bool { return e.question(id).DeliveredAt != nil }, 5*time.Second, time.Millisecond)
 	e.clk.Add(time.Hour)
 	e.c.questionTick(e.ctx)
+	mu.Lock()
+	defer mu.Unlock()
 	require.Len(t, sent, 1)
 	assert.Equal(t, id, sent[0].Key)
 	assert.Contains(t, sent[0].Kept, "的回答：")
-	assert.NotNil(t, e.question(id).DeliveredAt)
 }
