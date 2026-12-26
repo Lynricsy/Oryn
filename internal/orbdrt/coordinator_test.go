@@ -651,10 +651,15 @@ func drain(ch chan int32) {
 	}
 }
 
+// waitSock 等到能拨通：文件在 bind 时就有了，listen 之前去连会被拒绝。
 func waitSock(t *testing.T, path string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(path)
-		return err == nil
-	}, 10*time.Second, 10*time.Millisecond, "orbd.sock not created")
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "orbd.sock not accepting connections")
 }
