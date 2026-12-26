@@ -40,7 +40,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	if err := decodeSock(params, &p); err != nil {
 		return nil, err
 	}
-	if !validSnapshotTurn(p.Turn) || (p.Phase != "start" && p.Phase != "end") || !validSnapshotTurn(p.Token) ||
+	if !validSnapshotTurn(p.Turn) || (p.Phase != "start" && p.Phase != "resume" && p.Phase != "end") || !validSnapshotTurn(p.Token) ||
 		(p.Reason != "" && p.Reason != "timeout" && p.Reason != "misaligned" && p.Reason != "git_error") {
 		return nil, orbsock.Errorf(orbsock.CodeInvalidParams, "invalid snapshot boundary")
 	}
@@ -59,7 +59,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		// 正在撤回文件改动时等它写完：工具要等起拍回执才执行，不会和它抢同一批文件
-		if p.Phase == "start" {
+		if p.Phase != "end" {
 			r.lockTurnStart()
 			r.turns.begin(p.ThreadID) // 从拍摄之前算起：拍完到确认之间主人也可能存文件
 		} else {
@@ -67,7 +67,19 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		}
 		defer r.undoMu.RUnlock()
 		pending.request = p
-		pending.trees = r.snapshotRepos(ctx, cwd, true)
+		pending.trees = r.snapshotRepos(ctx, cwd)
+		if p.Phase == "resume" {
+			r.snapshotSaveMu.Lock()
+			for i := range pending.trees {
+				repo := &pending.trees[i]
+				if err := r.reopenSnapshot(ctx, repo.top, p.Turn); err != nil {
+					r.log.Warn("could not reopen the turn snapshot", "repo", repo.top, "err", err)
+					repo.reason = snapshotError(ctx)
+				}
+			}
+			r.snapshotSaveMu.Unlock()
+		}
+		r.captureRepos(ctx, pending.trees)
 		return struct{}{}, nil
 	}
 	reason := p.Reason
@@ -84,7 +96,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if len(trees) == 0 && reason != "" {
-		trees = r.snapshotRepos(ctx, cwd, false)
+		trees = r.snapshotRepos(ctx, cwd)
 	}
 	r.snapshotSaveMu.Lock()
 	defer r.snapshotSaveMu.Unlock()
@@ -113,7 +125,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	return struct{}{}, errors.Join(errs...)
 }
 
-func (r *Runtime) snapshotRepos(ctx context.Context, cwd string, capture bool) []capturedTurnTree {
+func (r *Runtime) snapshotRepos(ctx context.Context, cwd string) []capturedTurnTree {
 	var root string
 	dirs := []string{cwd}
 	if r.runner != nil {
@@ -141,23 +153,28 @@ func (r *Runtime) snapshotRepos(ctx context.Context, cwd string, capture bool) [
 			repos = append(repos, capturedTurnTree{top: loc.top})
 		}
 	}
-	if capture {
-		var g errgroup.Group
-		g.SetLimit(maxStatusRuns)
-		for i := range repos {
-			g.Go(func() error {
-				repo := &repos[i]
-				if repo.tree, repo.reason = r.captureTree(ctx, repo.top); repo.reason == "" {
-					var err error
-					if repo.head, err = r.headMark(ctx, repo.top); err != nil {
-						repo.head = nil // 仍能回看，只是说不清能不能撤
-						r.log.Warn("could not note where HEAD is", "repo", repo.top, "err", err)
-					}
-				}
-				return nil
-			})
-		}
-		_ = g.Wait() // 各仓的失败独立记录，不取消其他仓库。
-	}
 	return repos
+}
+
+// captureRepos 拍下还没有失败原因的各仓库。
+func (r *Runtime) captureRepos(ctx context.Context, repos []capturedTurnTree) {
+	var g errgroup.Group
+	g.SetLimit(maxStatusRuns)
+	for i := range repos {
+		repo := &repos[i]
+		if repo.reason != "" {
+			continue
+		}
+		g.Go(func() error {
+			if repo.tree, repo.reason = r.captureTree(ctx, repo.top); repo.reason == "" {
+				var err error
+				if repo.head, err = r.headMark(ctx, repo.top); err != nil {
+					repo.head = nil // 仍能回看，只是说不清能不能撤
+					r.log.Warn("could not note where HEAD is", "repo", repo.top, "err", err)
+				}
+			}
+			return nil
+		})
+	}
+	_ = g.Wait() // 各仓的失败独立记录，不取消其他仓库。
 }
