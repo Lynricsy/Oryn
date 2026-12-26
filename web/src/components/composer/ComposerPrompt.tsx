@@ -43,6 +43,7 @@ export function ComposerPrompt({
 			ref={rootRef}
 			aria-label={typeof title === "string" ? title : undefined}
 			data-testid={testId}
+			data-dock-panel=""
 			className="flex max-h-dock-card flex-col overflow-hidden border-[var(--glass-line)] border-b"
 			onKeyDown={(e) => {
 				if (e.key !== "Escape" || !onDismiss) return;

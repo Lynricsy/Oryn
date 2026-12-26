@@ -70,8 +70,14 @@ export function pickAskOption(
 ): (() => void) | null {
 	const live = readyCard(threadId);
 	const undo = live?.digits ? live.card.current.pick(n) : null;
-	if (undo && live)
+	if (undo && live) {
 		patchLive(threadId, { engaged: live.card.current.question, typed: false });
+		// 选项多时它可能滚在外面
+		live.root.current
+			?.querySelector(`[data-ask-digit="${n}"]`)
+			?.closest("label")
+			?.scrollIntoView?.({ block: "nearest" });
+	}
 	return undo;
 }
 
