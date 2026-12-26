@@ -158,6 +158,7 @@ func TestE2ETurnResumeRealOmp(t *testing.T) {
 
 	turn := r.say("DO(echo 2 >> a.txt)")
 	r.sealed(turn, 1)
+	r.write("mine.txt", "结论之后主人自己写的\n")
 	r.poke("漏了测试 DO(mkdir -p test; echo t > test/new.txt; rm gone.txt)")
 	require.Eventually(t, r.has("test/new.txt"), 30*time.Second, 20*time.Millisecond, "顾问插话后 agent 接着改")
 	r.sealed(turn, 3)
@@ -170,6 +171,7 @@ func TestE2ETurnResumeRealOmp(t *testing.T) {
 	r.write("../go", "")
 	r.sealed(turn, 5)
 	after := r.files()
+	before["mine.txt"] = after["mine.txt"]
 
 	next := r.say("DO(echo n > next.txt)")
 	require.NotEqual(t, turn, next)
@@ -186,10 +188,27 @@ func TestE2ETurnResumeRealOmp(t *testing.T) {
 	require.Equal(t, after, r.files())
 	r.sealed(turn, 5)
 	rec := r.undo(turn)
-	assert.Equal(t, before, r.files(), "撤回后与这一轮开始前逐字节一致")
+	assert.Equal(t, before, r.files(), "撤回后与这一轮开始前逐字节一致，主人在两段之间写的留着")
 	var res apigen.TurnUndoRestoreResult
 	r.rest("POST", "/api/v1/orbs/"+r.orb+"/git/turn-undo/restore?thread="+r.id, apigen.TurnUndoRestoreRequest{ID: rec.ID}, &res, 200)
 	assert.Equal(t, after, r.files(), "恢复后回到撤回前")
+}
+
+// 收尾之后才被后台的常驻服务叫醒，又改了文件：也算这一轮。
+func TestE2ETurnResumeServiceRealOmp(t *testing.T) {
+	r := newResumeRig(t)
+	r.write("a.txt", "1\n")
+	r.write("../svc.sh", "sleep 5; echo 'WAKE DO(echo 2 > a.txt; echo w > woke.txt)'; sleep 300\n")
+	r.git("add", "a.txt")
+	r.git("commit", "-qm", "base")
+	before := r.files()
+	turn := r.say("DO(svc sh ../svc.sh)")
+	r.sealed(turn, 0)
+	require.False(t, r.has("woke.txt")(), "先收尾，后唤醒")
+	require.Eventually(t, r.has("woke.txt"), 30*time.Second, 20*time.Millisecond)
+	r.sealed(turn, 2)
+	r.undo(turn)
+	assert.Equal(t, before, r.files())
 }
 
 // 又动起来的那一段还没收尾，环境就被强杀：这一轮说「没拍完」，不能拿前一段当整轮。

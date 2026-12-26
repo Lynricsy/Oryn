@@ -38,7 +38,12 @@ import {
 } from "../lib/view/answer";
 import { isRecord } from "../tool-render/util";
 import type { JsonRecord, ThinkingSpan } from "./message-builder";
-import type { LiveTool, Notice, ThreadViewState } from "./thread-reducer";
+import type {
+	AsideRow,
+	LiveTool,
+	Notice,
+	ThreadViewState,
+} from "./thread-reducer";
 import { toolResultIdOf } from "./thread-reducer";
 
 export type TranscriptItem =
@@ -90,7 +95,8 @@ export type TranscriptItem =
 			/** ttsr_injection 专用：同处注入给模型的规则正文（来自不进转录的注入消息），行可展开看 */
 			detail?: string;
 	  }
-	| { kind: "notice"; key: string; seq: number; notice: Notice };
+	| { kind: "notice"; key: string; seq: number; notice: Notice }
+	| { kind: "aside"; key: string; seq: number; asideId: string };
 
 type MessageItem = Extract<TranscriptItem, { kind: "message" }>;
 
@@ -627,9 +633,37 @@ export interface TranscriptHistory {
 	reactAt?: number;
 }
 
+/** 该画出来的旁问：发出时的位置已加载，而且还在眼下这条分支上（回退掉的那段连同它的旁问一起不显示）。 */
+function asidesOnBranch(
+	s: Pick<ThreadViewState, "entries"> &
+		Partial<Pick<ThreadViewState, "asideRows" | "windowStart">>,
+	branches: readonly (readonly Entry[])[],
+): readonly AsideRow[] {
+	const rows = s.asideRows ?? [];
+	if (rows.length === 0) return rows;
+	const shown = new Set(branches.flatMap((b) => b.map((e) => e.seq)));
+	// 写在活动分支之外的记账条目（带 `activeLeafId`）与文件头不说明旁问在哪条分支上
+	const main = s.entries.filter(
+		(e) =>
+			isMainFile(e.file) &&
+			!(e.entryId in SYNTHETIC_IDS) &&
+			!(isRecord(e.payload) && "activeLeafId" in e.payload),
+	);
+	return rows.filter((a) => {
+		if (a.afterSeq < (s.windowStart ?? 0)) return false;
+		const anchor = main.findLast((e) => e.seq <= a.afterSeq);
+		return !anchor || shown.has(anchor.seq);
+	});
+}
+
 export function buildTranscriptHistory(
 	s: Pick<ThreadViewState, "entries" | "leafEntryId" | "notices"> &
-		Partial<Pick<ThreadViewState, "rowKeys" | "startTrail">>,
+		Partial<
+			Pick<
+				ThreadViewState,
+				"rowKeys" | "startTrail" | "asideRows" | "windowStart"
+			>
+		>,
 ): TranscriptHistory {
 	const items: TranscriptItem[] = [];
 	const branches = activeBranch(s.entries, s.leafEntryId);
@@ -786,23 +820,35 @@ export function buildTranscriptHistory(
 		s.entries.length > 0 ? (s.entries[s.entries.length - 1]?.seq ?? 0) : 0;
 	// 内联提示按到达时的 lastSeq 插在历史行之间；排不进去的（到达时已在分支末尾之后）排在在途项之后
 	const notices = withoutLandedIrc(s.notices, items);
-	const out: TranscriptItem[] = notices.length === 0 ? items : [];
+	const inserts = [
+		...notices.map(
+			(n): TranscriptItem => ({
+				kind: "notice",
+				key: n.key,
+				seq: n.afterSeq + 0.1,
+				notice: n,
+			}),
+		),
+		...asidesOnBranch(s, branches).map(
+			(a): TranscriptItem => ({
+				kind: "aside",
+				key: a.id,
+				seq: a.afterSeq + 0.2,
+				asideId: a.id,
+			}),
+		),
+	].sort((a, b) => Math.floor(a.seq) - Math.floor(b.seq));
+	const out: TranscriptItem[] = inserts.length === 0 ? items : [];
 	let ni = 0;
-	const noticeItem = (n: Notice): TranscriptItem => ({
-		kind: "notice",
-		key: n.key,
-		seq: n.afterSeq + 0.1,
-		notice: n,
-	});
-	if (notices.length > 0) {
+	if (inserts.length > 0) {
 		const pending = reactAt === undefined ? undefined : items[reactAt];
 		for (const it of items) {
 			while (
-				ni < notices.length &&
-				(notices[ni]?.afterSeq ?? 0) < it.seq &&
+				ni < inserts.length &&
+				Math.floor(inserts[ni]?.seq ?? 0) < it.seq &&
 				it.seq <= lastSeq
 			) {
-				out.push(noticeItem(notices[ni] as Notice));
+				out.push(inserts[ni] as TranscriptItem);
 				ni++;
 			}
 			if (it === pending) reactAt = out.length;
@@ -810,7 +856,7 @@ export function buildTranscriptHistory(
 		}
 	}
 	const overlayAt = out.length;
-	for (; ni < notices.length; ni++) out.push(noticeItem(notices[ni] as Notice));
+	for (; ni < inserts.length; ni++) out.push(inserts[ni] as TranscriptItem);
 	return {
 		items: out,
 		overlayAt,

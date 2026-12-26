@@ -122,7 +122,11 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 			}
 		}
 	}
-	return struct{}{}, errors.Join(errs...)
+	err := errors.Join(errs...)
+	if p.Phase != "start" { // 又动过手却没写进记录：原来的收拍还在，先当这一轮不能撤，收拍时补上
+		r.turns.setUnsure(p.Turn, err != nil)
+	}
+	return struct{}{}, err
 }
 
 func (r *Runtime) snapshotRepos(ctx context.Context, cwd string) []capturedTurnTree {

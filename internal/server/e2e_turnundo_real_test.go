@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,7 +25,10 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-var doRe = regexp.MustCompile(`DO\((.*?)\)`)
+var (
+	doRe   = regexp.MustCompile(`DO\((.*?)\)`)
+	doneRe = regexp.MustCompile(`done \d`)
+)
 
 // doLLM 照主人或顾问的话里的 DO(<命令>) 跑一次 bash 再结束回合，记下收到的最后一份上下文。
 type doLLM struct {
@@ -77,7 +81,11 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	l.mu.Unlock()
 	if cmd != "" && len(body.Tools) > 0 {
-		sayOrCall(w, n, "bash", map[string]any{"command": cmd, "i": "x"})
+		args := map[string]any{"command": cmd, "i": "x"}
+		if svc, ok := strings.CutPrefix(cmd, "svc "); ok { // 常驻服务：不算没做完的活，输出里有 WAKE 时叫醒 agent
+			args = map[string]any{"command": svc, "name": "svc", "notify": "WAKE", "i": "x"}
+		}
+		sayOrCall(w, n, "bash", args)
 		return
 	}
 	sayOrCall(w, n, "", nil)
@@ -274,4 +282,99 @@ func TestE2ETurnUndoWhileWorkingRealOmp(t *testing.T) {
 	close(r.llm.gate("x"))
 	r.reply(ch)
 	r.idle(r.id)
+}
+
+// adviseLLM 另扮演顾问：主 agent 说完结论之后，把备好的意见作为 blocker 提出来，主 agent 因此接着干。
+type adviseLLM struct {
+	doLLM
+	noteMu sync.Mutex
+	note   string
+}
+
+func (l *adviseLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var body struct{ Model string }
+	_ = json.Unmarshal(raw, &body)
+	if body.Model != "fake-advisor" {
+		l.doLLM.ServeHTTP(w, r)
+		return
+	}
+	note := ""
+	if doneRe.Match(raw) { // 主 agent 的结论
+		l.noteMu.Lock()
+		note, l.note = l.note, ""
+		l.noteMu.Unlock()
+	}
+	delta, finish := map[string]any{"role": "assistant", "content": "ok"}, "stop"
+	if note != "" {
+		time.Sleep(700 * time.Millisecond) // 等主 agent 的回合真正收尾
+		args, _ := json.Marshal(map[string]any{"note": note, "severity": "blocker"})
+		delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "adv", "type": "function",
+			"function": map[string]any{"name": "advise", "arguments": string(args)}}}}, "tool_calls"
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+		"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
+	_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
+}
+
+// 真实 omp 与真实顾问：结论之后顾问插话，agent 又改了文件，那一轮的清单里都有；一轮紧接一轮，每一轮都能撤。
+func TestE2ETurnUndoAdvisorRealOmp(t *testing.T) {
+	llm := &adviseLLM{}
+	r := newRealRig(t, llm)
+	(&m16Env{stack: r.stack}).raw(t, "PUT", "/api/v1/agent-config/files/config.yml",
+		"modelRoles:\n  default: fake/fake-model\n  advisor: fake/fake-advisor\nadvisor: { enabled: true }\n", 200)
+	r.create()
+	orb := r.idle(r.id).OrbID
+	dir := filepath.Join(r.drv.HomeDir(orb), "workspace")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("1\n"), 0o644))
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "base"}} {
+		out, err := exec.Command("git", append([]string{"-c", "user.name=T", "-c", "user.email=t@example.com", "-C", dir}, args...)...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	heard := func() bool {
+		llm.mu.Lock()
+		defer llm.mu.Unlock()
+		return strings.Contains(llm.last, "说清楚一点")
+	}
+	late := func() bool { _, err := os.Stat(filepath.Join(dir, "late.txt")); return err == nil }
+	again := func() bool { b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); return string(b) == "5\n" }
+	// 顾问自己的回复也在条目里，不能用 r.prompt 按最后一条回复来等
+	say := func(text string, acted func() bool) {
+		t.Helper()
+		frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": text})
+		require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, frame, func(json.RawMessage) {}))
+		require.Eventually(t, acted, time.Minute, 20*time.Millisecond, text)
+		r.idle(r.id)
+	}
+	for _, tc := range []struct {
+		text, note string // 意见进上下文时会转义 < 与 >
+		acted      func() bool
+		files      int
+	}{
+		{"只补一句 DO(echo 2 > a.txt)", "说清楚一点", heard, 1},
+		{"又改了新文件 DO(echo 3 > a.txt)", "漏了 DO(touch late.txt)", late, 2},
+		{"又改了同一个文件 DO(echo 4 > a.txt)", "不对 DO(sed -i s/4/5/ a.txt)", again, 1},
+	} {
+		llm.noteMu.Lock()
+		llm.note = tc.note
+		llm.noteMu.Unlock()
+		say(tc.text, tc.acted)
+		var turn string
+		rows, err := r.srv.Store.Q.ListEntriesAfter(context.Background(), db.ListEntriesAfterParams{ThreadID: r.id, Limit: 1000})
+		require.NoError(t, err)
+		for _, e := range rows {
+			if !strings.Contains(e.File, "__advisor") && strings.Contains(string(e.Payload), `"role":"user"`) && strings.Contains(string(e.Payload), tc.text[:12]) {
+				turn = e.EntryID
+			}
+		}
+		require.NotEmpty(t, turn)
+		var p apigen.TurnUndoPreview
+		require.Eventually(t, func() bool { // 收拍比回合结束晚一点
+			r.rest("POST", "/api/v1/orbs/"+orb+"/git/turn-undo/preview?thread="+r.id, apigen.TurnUndoPreviewRequest{Turns: []string{turn}}, &p, 200)
+			return len(p.Repos[0].Unavailable) == 0 && len(p.Repos[0].Items) == tc.files
+		}, time.Minute, 50*time.Millisecond, "%s %+v", tc.text, &p)
+	}
 }

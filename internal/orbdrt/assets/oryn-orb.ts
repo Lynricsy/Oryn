@@ -3747,7 +3747,7 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 			observe(ctx);
 		}
 	});
-	pi.on("tool_call", async (_event, ctx) => {
+	pi.on("tool_call", async (event, ctx) => {
 		if (ctx?.agent.kind !== "main") return;
 		if (pendingUser) await pendingUser;
 		observe(ctx);

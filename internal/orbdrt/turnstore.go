@@ -133,6 +133,8 @@ type snapshotTurn struct {
 	// From 是这一段开始时的工作区。期间 End 为空，这一轮算没拍完
 	Prev string `json:"prev,omitempty"`
 	From string `json:"from,omitempty"`
+	// Resumed 只见于旧记录：收尾之后又动过手而没有重开，End 之后的改动没有记下来，首尾两棵树说不全这一轮
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 type snapshotIndex struct {

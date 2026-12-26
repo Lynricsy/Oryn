@@ -42,6 +42,11 @@ import {
 	useTurnReviewMenu,
 } from "./turn-snapshot";
 
+/** 只替换快照接口的应答，轮次列表照常。 */
+const snapshotReply = (reason: string) => (u: URL) =>
+	u.pathname.endsWith("/git/snapshot-diff")
+		? reply({ available: false, reason })
+		: null;
 const t = (k: string, o: Record<string, unknown> = {}) =>
 	i18n.t(k as "common.save", o);
 const ORB = "orb-turn00000000000000000001";
@@ -378,7 +383,7 @@ describe("快照不可用", () => {
 		"%s：开关禁用并写明原因，退回工具改动记录",
 		async (reason) => {
 			mount(editTurn());
-			override = () => reply({ available: false, reason });
+			override = snapshotReply(reason);
 			await open();
 			expect(await toggle()).not.toBeChecked();
 			expect(notice(reason)).toBeInTheDocument();
@@ -408,7 +413,7 @@ describe("快照不可用", () => {
 
 	it("超时是这一轮的定局，不给刷新", async () => {
 		mount(editTurn());
-		override = () => reply({ available: false, reason: "timeout" });
+		override = snapshotReply("timeout");
 		await open();
 		expect(
 			screen.queryByRole("button", { name: t("runReview.compare.refresh") }),
@@ -435,7 +440,7 @@ describe("改动芯片打开的回看", () => {
 
 	it("刚跑完、结束快照还没拍好：先看工具改动记录，好了自己换上，不用点刷新", async () => {
 		mount(editTurn());
-		override = () => reply({ available: false, reason: "incomplete" });
+		override = snapshotReply("incomplete");
 		fireEvent.click(
 			document.querySelector("[data-run-changes]") as HTMLElement,
 		);
@@ -456,7 +461,7 @@ describe("改动芯片打开的回看", () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			mount(editTurn());
-			override = () => reply({ available: false, reason: "incomplete" });
+			override = snapshotReply("incomplete");
 			fireEvent.click(
 				document.querySelector("[data-run-changes]") as HTMLElement,
 			);

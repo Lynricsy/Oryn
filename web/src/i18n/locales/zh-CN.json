@@ -894,6 +894,12 @@
 		"failed": "没有确认取回（{{error}}）；还列在输入框上方的会继续发送"
 	},
 	"composer": {
+		"aside": "旁问",
+		"queue": "排队",
+		"sendAside": "旁问",
+		"sendAsideHint": "先在旁边回答，不打断主任务；会多一次模型请求",
+		"placeholderAside": "旁边问一句，不打断主任务…",
+		"placeholderQueue": "排到这一轮之后…",
 		"prevSending": "上一条还在确认，有结果后就能发这一条。",
 		"prevSendingStop": "上一条还在确认，这一条先不发。要中断请直接点停止。",
 		"prevOffline": "连接断了，恢复后会接着确认上一条；这一条等有结果后再发。",
@@ -2520,6 +2526,21 @@
 		"readonly": "只能查看，不能发送",
 		"steerRestored": "已放到主对话的输入框上方"
 	},
+	"aside": {
+		"title": "旁问",
+		"running": "正在旁边回答，主任务照常进行",
+		"handling": {
+			"none": "没有转给主任务",
+			"sending": "正在转给主任务…",
+			"sent": "已转给主任务",
+			"original": "已把原话转给主任务",
+			"returned": "没有转给主任务，内容已放回输入框",
+			"steered": "已改成引导，发给主任务了"
+		},
+		"steer": "改成引导",
+		"steerHint": "把这句原话发给主任务照做",
+		"injected": "旁问里转来的要求"
+	},
 	"btw": {
 		"title": "旁路提问",
 		"ask": "提问",
@@ -2883,6 +2904,7 @@
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
+		"aside_handled": "这条旁问已经处理过了，看看卡片上写的结果",
 		"draft_send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。内容已放回输入框",
 		"send_not_received": "这条消息没有送达，内容都在，可以再发一次",
 		"send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。没有自动重发，内容都在",
@@ -9523,7 +9545,8 @@
 			"error": "出错",
 			"aborted": "已中止",
 			"needs_input": "等你处理",
-			"unknown": "结果未确认"
+			"unknown": "结果未确认",
+			"supplement": "补充"
 		}
 	},
 	"mainline": {
@@ -12089,7 +12112,7 @@
 			"rolePrev": "上一个角色模型",
 			"send": "发送",
 			"newline": "换行",
-			"steer": "引导正在进行的回合",
+			"steer": "按选定的方式发：旁问、引导或排队",
 			"followUp": "排队，回合结束后发送",
 			"abortAndSend": "中断并发送",
 			"abort": "中断回合",
@@ -12677,7 +12700,7 @@
 		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
 		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
 		"back": "返回改动列表",
-		"note": "只含已记录的编辑；bash 等命令改动的文件不在其中",
+		"note": "不含命令改的文件",
 		"files": "本轮改动的文件",
 		"times_one": "{{count}} 次",
 		"times_other": "{{count}} 次",
@@ -12705,7 +12728,7 @@
 		},
 		"compare": {
 			"toggle": "完整对比（含 bash 改动）",
-			"note": "这一轮开始到结束之间工作区的净变化：包含 bash 改动，也包含同一时间其他来源的写入，不区分是谁改的；改了又还原的不会出现",
+			"note": "可能包含别处的改动",
 			"summary_one": "{{count}} 个文件",
 			"summary_other": "{{count}} 个文件",
 			"pick": "选择一个文件查看这一轮的净变化",
@@ -12723,7 +12746,122 @@
 				"no_turn": "找不到这一轮开头的用户消息，没有对应的快照",
 				"not_ready": "orb 没有在运行，这里不会唤醒它；启动后可以刷新",
 				"outdated": "这台 orb 创建于旧版本，不支持回合快照"
-			}
+			},
+			"noteHint": "这一轮开始到结束，工作区里所有的变化，不分是谁改的"
+		}
+	},
+	"turnUndo": {
+		"open": "撤回…",
+		"openMany_one": "撤回这一轮…",
+		"openMany_other": "撤回这 {{count}} 轮…",
+		"menu": "撤回文件改动…",
+		"review": "撤回文件…",
+		"title": "撤回这一轮的改动",
+		"titleMany_one": "撤回这一轮的改动",
+		"titleMany_other": "撤回 {{count}} 轮的改动",
+		"checking": "检查中…",
+		"submit_zero": "撤回",
+		"submit_one": "撤回 {{count}} 个文件",
+		"submit_other": "撤回 {{count}} 个文件",
+		"group": {
+			"kept": "撤不了",
+			"edited": "agent 改的",
+			"other": "没有编辑记录",
+			"mixed": "不确定是谁改的"
+		},
+		"missingTitle": "部分改动撤不了",
+		"colon": "：",
+		"semicolon": "；",
+		"conflict": "同一处后来又改过",
+		"seeBoth": "看改动",
+		"merged": "保留后来的改动",
+		"saved": "你也改过",
+		"linked": "关联仓库 {{name}}",
+		"blocked": {
+			"ignored": "快照里没有",
+			"submodule": "在子模块里",
+			"path": "路径重名或是链接",
+			"content": "和快照不一致"
+		},
+		"action": {
+			"modify": "改回去",
+			"create": "放回来",
+			"delete": "删除",
+			"rename": "改回原名"
+		},
+		"openDiff": "看改动",
+		"diffAfter": "撤回后的变化",
+		"diffLater": "后来的改动",
+		"modeNote": "权限会变成默认的，例如 0600 变 0644",
+		"alreadyBack": "已经是原样",
+		"nothing": "没有可撤回的文件",
+		"stale": "文件刚才又变了，没有撤回。清单已更新",
+		"done_one": "已撤回 {{count}} 个文件",
+		"done_other": "已撤回 {{count}} 个文件",
+		"restore": "恢复",
+		"restored_one": "已恢复 {{count}} 个文件",
+		"restored_other": "已恢复 {{count}} 个文件",
+		"restoredSome_one": "已恢复 {{count}} 个文件，{{left}} 个后来又改过，没动",
+		"restoredSome_other": "已恢复 {{count}} 个文件，{{left}} 个后来又改过，没动",
+		"undoneAt_one": "已撤回 {{count}} 个文件 · {{time}}",
+		"undoneAt_other": "已撤回 {{count}} 个文件 · {{time}}",
+		"together_one": "{{count}} 轮一起撤的",
+		"together_other": "{{count}} 轮一起撤的",
+		"leftFiles_one": "{{count}} 个没撤：{{files}}",
+		"leftFiles_other": "{{count}} 个没撤：{{files}}",
+		"undone": "已撤回",
+		"keptOne": "没撤",
+		"chip_one": "已撤回 {{count}} 个文件",
+		"chip_other": "已撤回 {{count}} 个文件",
+		"interruptedTitle": "{{time}} 的撤回中断了",
+		"interruptedRestore": "{{time}} 的恢复中断了",
+		"interruptedDone": "文件已还原",
+		"interruptedLeft": "这些后来又变过，没动：{{files}}。其余已还原",
+		"block": {
+			"runner": "你电脑上的线程不能撤回",
+			"old_env": "环境太旧，不能撤回",
+			"busy": "有 agent 在跑，暂时不能撤"
+		},
+		"reason": {
+			"missing": "没有快照",
+			"incomplete": "结束时的快照没拍完",
+			"timeout": "拍快照超时",
+			"too_many_files": "改动超过 5000 个文件",
+			"misaligned": "快照和这一轮对不上",
+			"git_error": "git 出错",
+			"head_moved": "这一轮切换或合并过代码",
+			"legacy": "这一轮早于撤回功能",
+			"resumed": "结论后可能又改过文件"
+		},
+		"noTurn": "找不到这一轮的消息",
+		"ask": "让 agent 撤",
+		"askText": "把「{{turn}}」那一轮改的文件退回原样，后来的改动和我自己改的都留着。先列出要改哪些文件，再动手。",
+		"askTextMany": "把{{turns}}这几轮改的文件退回原样，后来的改动和我自己改的都留着。先列出要改哪些文件，再动手。",
+		"byTurn": "按轮查看",
+		"leftGroup": "不在当前对话里",
+		"currentGroup": "当前对话",
+		"turns_one": "{{count}} 轮",
+		"turns_other": "{{count}} 轮",
+		"someTurn": "无文字消息",
+		"noTurns": "还没有快照",
+		"notRunning": "环境没在运行",
+		"earlier": "加载更早的对话",
+		"rewound": "对话已回退，文件没有动",
+		"rewoundTurns_one": "{{count}} 轮改过文件",
+		"rewoundTurns_other": "{{count}} 轮改过文件",
+		"staleOnly": "文件刚才又变了，没有撤回",
+		"bound": "只能一起撤：{{files}}",
+		"showFiles": "查看文件",
+		"unsure": "可能不是 agent 改的",
+		"unsureHint": "不是用编辑工具改的。可能是 agent 跑的命令，也可能是你或别的程序",
+		"mixedHint": "这一轮里你存过文件，或者有别的线程在跑，所以默认不勾",
+		"partial": "只撤一部分，代码可能跑不起来",
+		"scope": "只改工作区的文件，不动对话、提交、暂存区和数据库",
+		"blockedHint": {
+			"ignored": "可能早就有这个文件，但被 git 忽略，快照没记",
+			"submodule": "在子模块或嵌套的仓库里",
+			"path": "路径上有链接、同名文件，或目录正在用",
+			"content": "文件内容和快照记的不一样，例如换行符转换过"
 		}
 	},
 	"review": {

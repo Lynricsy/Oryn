@@ -1,0 +1,151 @@
+[
+  {
+    "name": "只说了一次",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "toolUse", "content": [{ "type": "text", "text": "先看代码" }, { "type": "toolCall", "id": "c1", "name": "read" }] },
+      { "role": "toolResult", "toolCallId": "c1", "content": [{ "type": "text", "text": "…" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "修好了" }] }
+    ],
+    "answers": [{ "index": 3, "supplement": false }]
+  },
+  {
+    "name": "结论之后顾问提醒，只补了一句",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正一处" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }]
+  },
+  {
+    "name": "顾问提醒后先干活再补充，中途说明不算",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "toolUse", "content": [{ "type": "text", "text": "我再核对" }, { "type": "toolCall", "id": "c1", "name": "bash" }] },
+      { "role": "toolResult", "toolCallId": "c1", "content": [] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正一处" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 5, "supplement": true }]
+  },
+  {
+    "name": "干活途中的顾问意见不让后面的结论变成补充",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "toolUse", "content": [{ "type": "toolCall", "id": "c1", "name": "bash" }] },
+      { "role": "toolResult", "toolCallId": "c1", "content": [] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "结论" }] }
+    ],
+    "answers": [{ "index": 4, "supplement": false }]
+  },
+  {
+    "name": "后台任务结束后又回一句：另起一段",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "async-result", "content": "done" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "后台也跑完了" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "补一句" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": false }, { "index": 5, "supplement": true }]
+  },
+  {
+    "name": "Core 催它继续（developer 消息）：另起一段",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "developer", "synthetic": true, "content": "还有待办" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "待办也清了" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": false }]
+  },
+  {
+    "name": "连续两次插话",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正一" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正二" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }, { "index": 6, "supplement": true }]
+  },
+  {
+    "name": "出错断开后自动重说：只算重说的那遍",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "error", "content": [{ "type": "text", "text": "完整结" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] }
+    ],
+    "answers": [{ "index": 2, "supplement": false }]
+  },
+  {
+    "name": "出错断开后从断点接着写：两截都留",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "error", "content": [{ "type": "text", "text": "已修复登录问题，剩余" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "两项测试待跑" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "更正一处" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 2, "supplement": false }, { "index": 4, "supplement": true }]
+  },
+  {
+    "name": "补充说到一半断开又接着写：两截都是补充",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "error", "content": [{ "type": "text", "text": "更正：实际影响" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "两个项目" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }, { "index": 4, "supplement": true }]
+  },
+  {
+    "name": "被中止、截断的正文也是答复",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "length", "content": [{ "type": "text", "text": "很长" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "aborted", "content": [{ "type": "text", "text": "更正到一半" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }]
+  },
+  {
+    "name": "主人的消息另起一轮，之前的答复不算",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "旧结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "user", "content": "再看看" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "新结论" }] }
+    ],
+    "answers": [{ "index": 4, "supplement": false }]
+  },
+  {
+    "name": "没有说完的答复：取最近有正文的一条",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "toolUse", "content": [{ "type": "text", "text": "先看代码" }, { "type": "toolCall", "id": "c1", "name": "read" }] },
+      { "role": "assistant", "stopReason": "toolUse", "content": [{ "type": "toolCall", "id": "c2", "name": "read" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }]
+  },
+  {
+    "name": "空白正文不算说完",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "  " }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }]
+  }
+]
