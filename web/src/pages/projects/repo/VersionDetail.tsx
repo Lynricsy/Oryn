@@ -9,14 +9,21 @@ import type { Project } from "../../../api/client";
 import {
 	type RepoCommit,
 	type RepoComparison,
+	type RepoReleaseNotes,
 	type RepoTag,
 	useRepoCompare,
 	useRepoReleaseNotes,
+	useRetryRepoReleaseNotes,
 } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Markdown } from "../../../components/markdown/Markdown";
 import { Icon, type IconName } from "../../../components/ui/icons";
-import { Button, IconButton, Menu } from "../../../components/ui/primitives";
+import {
+	Button,
+	EmptyState,
+	IconButton,
+	Menu,
+} from "../../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { Segmented } from "../../../components/ui/Segmented";
 import {
@@ -75,7 +82,8 @@ export function VersionDetail({
 	);
 	const notes = useRepoReleaseNotes(project.id, v.tag?.name).data;
 	const ref = v.tag ? `?ref=${encodeURIComponent(v.tag.name)}` : "";
-	const showNotes = tab === "notes" && !!notes?.body;
+	// 没写说明的版本不给这一面；没问到时留着，里面写原因
+	const hasNotes = !!notes?.body || !!notes?.issue;
 	return (
 		<article
 			data-testid="repo-version"
@@ -166,7 +174,7 @@ export function VersionDetail({
 					data={q.data}
 					merges={merges}
 					tabs={
-						notes?.body ? (
+						hasNotes ? (
 							<Segmented
 								label={v.name}
 								value={tab}
@@ -178,26 +186,83 @@ export function VersionDetail({
 						) : undefined
 					}
 					notes={
-						showNotes && (
-							<div className="flex flex-col gap-3" data-testid="repo-notes">
-								<Markdown text={notes.body ?? ""} document />
-								{notes.url && (
-									<a
-										href={notes.url}
-										target="_blank"
-										rel="noreferrer"
-										className="inline-flex items-center gap-1 self-start text-accent-ink text-xs hover:underline"
-									>
-										{t("projectRepo.branches.openPull")}
-										<Icon name="external" size={12} aria-hidden />
-									</a>
-								)}
-							</div>
+						hasNotes &&
+						tab === "notes" &&
+						v.tag && (
+							<Notes projectId={project.id} tag={v.tag.name} notes={notes} />
 						)
 					}
 				/>
 			)}
 		</article>
+	);
+}
+
+function Notes({
+	projectId,
+	tag,
+	notes,
+}: {
+	projectId: string;
+	tag: string;
+	notes: RepoReleaseNotes;
+}): ReactNode {
+	const { t } = useTranslation();
+	const retry = useRetryRepoReleaseNotes(projectId, tag);
+	const { body, url, issue } = notes;
+	const why = issue && t(`projectRepo.pull.issue.${issue.reason}`);
+	const again =
+		issue?.reason === "not_connected" ? (
+			<Link
+				to="/settings/git"
+				className="font-medium text-accent-ink text-sm hover:underline"
+			>
+				{t("projectRepo.tags.connect")}
+			</Link>
+		) : (
+			<Button
+				size="sm"
+				icon="refresh"
+				busy={retry.isPending}
+				onClick={() => retry.mutate()}
+			>
+				{t("loadState.retry")}
+			</Button>
+		);
+	if (!body)
+		return (
+			<div data-testid="repo-notes">
+				<EmptyState icon="alert" title={t("projectRepo.tags.notesFailed")}>
+					<div className="flex flex-col items-center gap-3">
+						<p>{why}</p>
+						{again}
+					</div>
+				</EmptyState>
+			</div>
+		);
+	return (
+		<div className="flex min-w-0 flex-col gap-3" data-testid="repo-notes">
+			{issue && (
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-raised px-3 py-2 text-muted text-xs">
+					<span className="min-w-0 flex-1">
+						{t("projectRepo.tags.notesOwn", { why })}
+					</span>
+					{again}
+				</div>
+			)}
+			<Markdown text={body} document />
+			{url && (
+				<a
+					href={url}
+					target="_blank"
+					rel="noreferrer"
+					className="inline-flex items-center gap-1 self-start text-accent-ink text-xs hover:underline"
+				>
+					{t("projectRepo.branches.openPull")}
+					<Icon name="external" size={12} aria-hidden />
+				</a>
+			)}
+		</div>
 	);
 }
 
@@ -325,8 +390,7 @@ function Changes({
 	);
 }
 
-const CARD =
-	"flex min-h-[7.625rem] min-w-0 flex-col rounded-lg bg-raised p-3.5";
+const CARD = "flex min-w-0 flex-col rounded-lg bg-raised p-3.5";
 
 /** 每天合入几次；前后不到六天时按时段分成 24 根，否则按天，最多最近 31 天。 */
 function barsOf(
@@ -416,7 +480,7 @@ function MergeCard({
 				)}
 			</div>
 			{bars.length > 1 && (
-				<div className="mt-auto flex h-14 items-end gap-[3px] pt-2">
+				<div className="mt-auto flex h-[4.25rem] items-end gap-[3px] pt-3">
 					{bars.map((b) => (
 						<span
 							key={b.key}

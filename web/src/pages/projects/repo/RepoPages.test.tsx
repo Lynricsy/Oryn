@@ -21,7 +21,7 @@ import { BranchesPage } from "./BranchesPage";
 import { commitHeading } from "./CommitLead";
 import { CommitsPage } from "./CommitsPage";
 import { FilesPage } from "./FilesPage";
-import { TagsPage } from "./TagsPage";
+import { barMax, TagsPage } from "./TagsPage";
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/artifacts/download", () => ({ downloadUrl: download }));
@@ -233,6 +233,17 @@ describe("提交子页", () => {
 			),
 		);
 		expect(await screen.findAllByTestId("repo-commit-row")).toHaveLength(6);
+	});
+});
+
+describe("版本横条的满格", () => {
+	it.each([
+		["相差不到两倍时等比到最大", [200, 126, 2], 200],
+		["特别大的一版封顶，第二名占八成", [1148, 129, 3], 161.25],
+		["只有一版", [5], 5],
+		["都没有提交", [0, 0], 1],
+	])("%s", (_, counts, want) => {
+		expect(barMax(counts)).toBe(want);
 	});
 });
 

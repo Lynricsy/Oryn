@@ -82,6 +82,12 @@ function versionsOf(
 	return out;
 }
 
+/** 横条按次数等比；最大的一版超过第二名两倍时封顶，免得把别的都压扁（实际次数写在旁边）。 */
+export function barMax(counts: readonly number[]): number {
+	const [first = 1, second = 0] = counts.toSorted((a, b) => b - a);
+	return Math.max(1, second && first > 2 * second ? second * 1.25 : first);
+}
+
 function VersionList({
 	versions,
 	merges,
@@ -98,10 +104,12 @@ function VersionList({
 }): ReactNode {
 	const { t } = useTranslation();
 	const day = useDayTitle();
-	const max = Math.max(
-		1,
-		...versions.map((v) => Math.log10((v.count?.mainline ?? 0) + 1)),
-	);
+	const amount = (n: number) =>
+		t(merges ? "projectRepo.tags.merges" : "projectRepo.tags.commits", {
+			count: n,
+			n: formatCount(n),
+		});
+	const max = barMax(versions.map((v) => v.count?.mainline ?? 0));
 	return (
 		<nav aria-label={t("projectRepo.nav.tags")} data-testid="repo-versions">
 			<ul>
@@ -142,21 +150,19 @@ function VersionList({
 								</time>
 								{n !== undefined && (
 									<>
-										<span aria-hidden className="col-start-2 self-center pr-4">
+										<span
+											title={amount(n)}
+											className="col-start-2 self-center pr-4"
+										>
 											<span
-												className="block h-1.5 rounded-full bg-[color-mix(in_oklab,var(--brand)_45%,var(--panel))]"
+												className="block h-1.5 min-w-1.5 rounded-full bg-[color-mix(in_oklab,var(--brand)_45%,var(--panel))]"
 												style={{
-													width: `${Math.max(3, (Math.log10(n + 1) / max) * 100)}%`,
+													width: `${Math.min(100, (n / max) * 100)}%`,
 												}}
 											/>
 										</span>
 										<small className="text-right text-faint text-xs tabular-nums">
-											{t(
-												merges
-													? "projectRepo.tags.merges"
-													: "projectRepo.tags.commits",
-												{ count: n, n: formatCount(n) },
-											)}
+											{amount(n)}
 										</small>
 									</>
 								)}

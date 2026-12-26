@@ -35,6 +35,7 @@ export type RepoPull = Schemas["ProjectRepoPull"];
 export type RepoTag = Schemas["ProjectRepoTag"];
 export type RepoTagList = Schemas["ProjectRepoTagList"];
 export type RepoComparison = Schemas["ProjectRepoComparison"];
+export type RepoReleaseNotes = Schemas["ProjectRepoReleaseNotes"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
@@ -381,6 +382,21 @@ export function useRepoReleaseNotes(projectId: string, tag?: string) {
 			),
 		staleTime: 5 * 60_000,
 		retry: repoRetry,
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进这一版的发布说明。 */
+export function useRetryRepoReleaseNotes(projectId: string, tag: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag, retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "notes", tag], data),
 	});
 }
 

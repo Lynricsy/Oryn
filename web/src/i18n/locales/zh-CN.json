@@ -9958,7 +9958,10 @@
 			"more_one": "还有 {{count}} 项",
 			"more_other": "还有 {{count}} 项",
 			"truncated_one": "只列出最近的 {{count}} 次",
-			"truncated_other": "只列出最近的 {{count}} 次"
+			"truncated_other": "只列出最近的 {{count}} 次",
+			"notesFailed": "没取到发布说明",
+			"notesOwn": "{{why}}，这是标签自己带的说明",
+			"connect": "去连接"
 		},
 		"kind": {
 			"feat": "新功能",

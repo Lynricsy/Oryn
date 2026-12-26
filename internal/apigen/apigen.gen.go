@@ -20780,7 +20780,7 @@ type ProjectRepoBranchList struct {
 	// Pulls `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
 	Pulls ProjectRepoPullSource `json:"pulls"`
 
-	// PullsIssue `pulls: stored` 时为什么没取到最新的
+	// PullsIssue 为什么没从 GitHub 取到最新的
 	PullsIssue *ProjectRepoPullsIssue `json:"pullsIssue,omitempty"`
 
 	// Truncated 分支超过 500 个，只列出最近的
@@ -21037,7 +21037,7 @@ type ProjectRepoPullSource string
 // ProjectRepoPullState defines model for ProjectRepoPullState.
 type ProjectRepoPullState string
 
-// ProjectRepoPullsIssue `pulls: stored` 时为什么没取到最新的
+// ProjectRepoPullsIssue 为什么没从 GitHub 取到最新的
 type ProjectRepoPullsIssue struct {
 	// At 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
 	At     *TimestampMs                `json:"at,omitempty"`
@@ -21085,6 +21085,9 @@ type ProjectRepoRefList struct {
 type ProjectRepoReleaseNotes struct {
 	// Body Markdown
 	Body *string `json:"body,omitempty"`
+
+	// Issue GitHub 没问到的原因；这时 `body` 只可能来自附注标签
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
 
 	// URL GitHub Release 的页面；取自附注标签时省略
 	URL *string `json:"url,omitempty"`
@@ -28200,6 +28203,9 @@ type ListProjectRepoRefsParams struct {
 // GetProjectRepoReleaseNotesParams defines parameters for GetProjectRepoReleaseNotes.
 type GetProjectRepoReleaseNotesParams struct {
 	Tag string `form:"tag" json:"tag"`
+
+	// Retry 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
 }
 
 // GetProjectRepoTreeParams defines parameters for GetProjectRepoTree.
@@ -52169,6 +52175,19 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoReleaseNotes(w http.ResponseWri
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
 		}
 		return
 	}

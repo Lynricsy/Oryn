@@ -2,7 +2,6 @@ package repos
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,26 +84,70 @@ func TestTagsAndCompare(t *testing.T) {
 	assert.Equal(t, "ref_not_found", errCode(err))
 }
 
-// 说明先取 GitHub Release，没有或问不到时取附注标签自己的；轻量标签没有说明（不把提交说明当成它的）。
+// 说明先取 GitHub Release，没有或问不到时取附注标签自己的；轻量标签没有说明（不把提交说明当成它的），只重复版本号的不算。
 func TestReleaseNotes(t *testing.T) {
-	e := newTestEnv(t, nil, nil, fakeGitHub{releases: map[string]string{"v0.2.0": "## 新功能"}, avatarErr: errors.New("没有连接 GitHub 身份")})
+	e := newTestEnv(t, nil, nil, fakeGitHub{releases: map[string]string{"v0.2.0": "## 新功能", "v0.3.0": ""}, avatarErr: limitedErr{}})
 	bare := e.fake.BarePath("acme/widgets")
 	sha := historyRepo(t, bare)
 	gitCmd(t, bare, "tag", "v0.1.0", sha["f1"])
 	gitCmd(t, bare, "tag", "-a", "-m", "第一版\n\n- a", "v0.1.1", sha["f1"])
-	gitCmd(t, bare, "tag", "-a", "-m", "v0.1.2", "v0.1.2", sha["f1"])
+	gitCmd(t, bare, "tag", "-a", "-m", "Widgets 0.1.2", "v0.1.2", sha["f1"])
 	gitCmd(t, bare, "tag", "-a", "-m", "标签自己的", "v0.2.0", sha["f1"])
+	gitCmd(t, bare, "tag", "v0.3.0", sha["f1"])
 	pid := e.project(t, "https://github.com/acme/widgets")
 	e.settle(t, pid)
 	ctx := context.Background()
-	for tag, want := range map[string]*string{"v0.1.0": nil, "v0.1.1": new("第一版\n\n- a"), "v0.1.2": nil, "v0.2.0": new("## 新功能")} {
-		got, err := e.svc.ReleaseNotes(ctx, pid, tag)
+	limited := &apigen.ProjectRepoPullsIssue{Reason: apigen.RepoPullsRateLimited}
+	url := "https://github.com/acme/widgets/releases/tag/v0.2.0"
+	for tag, want := range map[string]apigen.ProjectRepoReleaseNotes{
+		"v0.1.0": {Issue: limited},
+		"v0.1.1": {Body: new("第一版\n\n- a"), Issue: limited},
+		"v0.1.2": {Issue: limited},
+		"v0.2.0": {Body: new("## 新功能"), URL: &url},
+		"v0.3.0": {},
+	} {
+		got, err := e.svc.ReleaseNotes(ctx, pid, tag, false)
 		require.NoError(t, err, tag)
-		assert.Equal(t, want, got.Body, tag)
-		assert.Equal(t, tag == "v0.2.0", got.URL != nil, tag)
+		assert.Equal(t, want, got, tag)
 	}
 	for tag, code := range map[string]string{"nope": "ref_not_found", "v*": "invalid_request", "v0.1": "ref_not_found"} {
-		_, err := e.svc.ReleaseNotes(ctx, pid, tag)
+		_, err := e.svc.ReleaseNotes(ctx, pid, tag, false)
 		assert.Equal(t, code, errCode(err), tag)
 	}
+}
+
+// 没问到的只记一会儿：手动重试马上再问；问到之后不重复问。
+func TestReleaseNotesRetry(t *testing.T) {
+	gh := &flakyNotes{fail: true}
+	e := newTestEnv(t, nil, nil, gh)
+	bare := e.fake.BarePath("acme/widgets")
+	gitCmd(t, bare, "tag", "v1.0.0", historyRepo(t, bare)["f1"])
+	pid := e.project(t, "https://github.com/acme/widgets")
+	e.settle(t, pid)
+	get := func(retry bool) apigen.ProjectRepoReleaseNotes {
+		t.Helper()
+		got, err := e.svc.ReleaseNotes(context.Background(), pid, "v1.0.0", retry)
+		require.NoError(t, err)
+		return got
+	}
+	assert.Equal(t, apigen.RepoPullsRateLimited, get(false).Issue.Reason)
+	gh.fail = false
+	assert.NotNil(t, get(false).Issue, "刚失败过，不马上再问")
+	assert.Equal(t, "说明", *get(true).Body)
+	assert.Equal(t, "说明", *get(true).Body)
+	assert.Equal(t, 2, gh.calls)
+}
+
+type flakyNotes struct {
+	fakeGitHub
+	fail  bool
+	calls int
+}
+
+func (f *flakyNotes) ReleaseNotes(context.Context, string, string) (string, string, error) {
+	f.calls++
+	if f.fail {
+		return "", "", limitedErr{}
+	}
+	return "说明", "https://github.com/acme/widgets/releases/tag/v1.0.0", nil
 }

@@ -9958,7 +9958,10 @@
 			"more_one": "{{count}} more",
 			"more_other": "{{count}} more",
 			"truncated_one": "Only the latest {{count}} is listed",
-			"truncated_other": "Only the latest {{count}} are listed"
+			"truncated_other": "Only the latest {{count}} are listed",
+			"notesFailed": "Couldn't get the release notes",
+			"notesOwn": "{{why}}. This is the message from the tag itself",
+			"connect": "Connect"
 		},
 		"kind": {
 			"feat": "Features",

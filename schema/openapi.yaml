@@ -1294,6 +1294,10 @@ paths:
           in: query
           required: true
           schema: { type: string, minLength: 1, maxLength: 250 }
+        - name: retry
+          in: query
+          description: 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+          schema: { type: boolean }
       responses:
         '200':
           description: 发布说明；都没有时 `body` 省略
@@ -15604,7 +15608,7 @@ components:
         truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
     ProjectRepoPullsIssue:
       type: object
-      description: '`pulls: stored` 时为什么没取到最新的'
+      description: 为什么没从 GitHub 取到最新的
       required: [reason]
       properties:
         reason:
@@ -15704,6 +15708,10 @@ components:
       properties:
         body: { type: string, description: Markdown }
         url: { type: string, x-go-name: URL, description: GitHub Release 的页面；取自附注标签时省略 }
+        issue:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoPullsIssue'
+          description: GitHub 没问到的原因；这时 `body` 只可能来自附注标签
     ProjectRepoComparison:
       type: object
       required: [to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated]

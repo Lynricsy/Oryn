@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -237,13 +238,16 @@ func (s *Service) compareFiles(ctx context.Context, dir, from, to string) (compa
 	return e, nil
 }
 
+// notesEntry 是问一次 GitHub Release 的结果；reason 不为空时没问到。
 type notesEntry struct {
-	notes apigen.ProjectRepoReleaseNotes
-	at    time.Time
+	notes  apigen.ProjectRepoReleaseNotes
+	at     time.Time
+	reason apigen.ProjectRepoPullsIssueReason
 }
 
-// ReleaseNotes 返回标签的发布说明：先取 GitHub Release 的正文，没有时取附注标签自己的说明，都没有时 body 省略。
-func (s *Service) ReleaseNotes(ctx context.Context, projectID, tag string) (apigen.ProjectRepoReleaseNotes, error) {
+// ReleaseNotes 返回标签的发布说明：先取 GitHub Release 的正文，没有时取附注标签自己的说明，都没有时 body 省略。GitHub 没问到时
+// issue 写原因，retry 为真时马上再问一次。
+func (s *Service) ReleaseNotes(ctx context.Context, projectID, tag string, retry bool) (apigen.ProjectRepoReleaseNotes, error) {
 	ctx = browsing(ctx)
 	var out apigen.ProjectRepoReleaseNotes
 	if tag == "" || strings.ContainsAny(tag, "*?[\\ ~^:\x00\n") {
@@ -263,7 +267,7 @@ func (s *Service) ReleaseNotes(ctx context.Context, projectID, tag string) (apig
 		if len(f) == 3 && f[0] == "refs/tags/"+tag {
 			found = true
 			if f[1] == "tag" {
-				own = strings.TrimSpace(f[2])
+				own = tagMessage(tag, f[2])
 			}
 		}
 	}
@@ -271,34 +275,64 @@ func (s *Service) ReleaseNotes(ctx context.Context, projectID, tag string) (apig
 		return out, errRefNotFound
 	}
 	if s.gh != nil {
-		key := projectID + "\x00" + tag
-		s.compareMu.Lock()
-		e, ok := s.notesCache[key]
-		s.compareMu.Unlock()
-		if !ok || s.cfg.Now().Sub(e.at) >= notesTTL {
-			ctx, cancel := context.WithTimeout(ctx, pullsTimeout)
-			body, url, err := s.gh.ReleaseNotes(ctx, projectID, tag)
-			cancel()
-			if err != nil {
-				slog.Warn("查 GitHub Release 的说明", "project", projectID, "tag", tag, "err", err)
-			}
-			e = notesEntry{at: s.cfg.Now()}
-			if strings.TrimSpace(body) != "" {
-				e.notes = apigen.ProjectRepoReleaseNotes{Body: &body, URL: &url}
-			}
-			s.compareMu.Lock()
-			if len(s.notesCache) >= notesCacheMax {
-				clear(s.notesCache)
-			}
-			s.notesCache[key] = e
-			s.compareMu.Unlock()
-		}
+		e := s.githubNotes(ctx, projectID, tag, retry)
 		if e.notes.Body != nil {
 			return e.notes, nil
 		}
+		if e.reason != "" {
+			out.Issue = &apigen.ProjectRepoPullsIssue{Reason: e.reason}
+		}
 	}
-	if own != "" && own != tag {
+	if own != "" {
 		out.Body = &own
 	}
 	return out, nil
+}
+
+// tagMessage 是附注标签自己的说明；只有一行、又只是重复版本号的（`v0.4.0`、`Oryn 0.4.0`）不算说明。
+func tagMessage(tag, msg string) string {
+	msg = strings.TrimSpace(msg)
+	version := tag
+	if m := versionRe.FindStringSubmatch(tag); m != nil {
+		version = m[2] + m[3]
+	}
+	if !strings.Contains(msg, "\n") && strings.Contains(msg, version) {
+		return ""
+	}
+	return msg
+}
+
+// githubNotes 问 GitHub Release，结果缓存在内存里；没问到的过一会儿再问。
+func (s *Service) githubNotes(ctx context.Context, projectID, tag string, retry bool) notesEntry {
+	key := projectID + "\x00" + tag
+	s.compareMu.Lock()
+	e, ok := s.notesCache[key]
+	s.compareMu.Unlock()
+	ttl := notesTTL
+	if e.reason != "" {
+		ttl = pullsFailTTL
+	}
+	if ok && s.cfg.Now().Sub(e.at) < ttl && !(retry && e.reason != "") {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(ctx, pullsTimeout)
+	defer cancel()
+	body, url, err := s.gh.ReleaseNotes(ctx, projectID, tag)
+	if errors.Is(err, context.Canceled) {
+		return notesEntry{reason: apigen.RepoPullsUnreachable} // 页面关了：不记失败
+	}
+	e = notesEntry{at: s.cfg.Now()}
+	if err != nil {
+		slog.Warn("查 GitHub Release 的说明", "project", projectID, "tag", tag, "err", err)
+		e.reason = pullsReason(err)
+	} else if strings.TrimSpace(body) != "" {
+		e.notes = apigen.ProjectRepoReleaseNotes{Body: &body, URL: &url}
+	}
+	s.compareMu.Lock()
+	defer s.compareMu.Unlock()
+	if len(s.notesCache) >= notesCacheMax {
+		clear(s.notesCache)
+	}
+	s.notesCache[key] = e
+	return e
 }

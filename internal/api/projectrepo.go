@@ -204,7 +204,7 @@ func (s *Server) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	out, err := svc.ReleaseNotes(r.Context(), id, params.Tag)
+	out, err := svc.ReleaseNotes(r.Context(), id, params.Tag, deref(params.Retry))
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return

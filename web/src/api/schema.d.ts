@@ -12744,7 +12744,7 @@ export interface components {
             /** @description 分支超过 500 个，只列出最近的 */
             truncated: boolean;
         };
-        /** @description `pulls: stored` 时为什么没取到最新的 */
+        /** @description 为什么没从 GitHub 取到最新的 */
         ProjectRepoPullsIssue: {
             /** @enum {string} */
             reason: "not_connected" | "rate_limited" | "timeout" | "unreachable";
@@ -12829,6 +12829,8 @@ export interface components {
             body?: string;
             /** @description GitHub Release 的页面；取自附注标签时省略 */
             url?: string;
+            /** @description GitHub 没问到的原因；这时 `body` 只可能来自附注标签 */
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
         };
         ProjectRepoComparison: {
             /** @description 起点的提交 sha */
@@ -26666,6 +26668,8 @@ export interface operations {
         parameters: {
             query: {
                 tag: string;
+                /** @description 上次没问到 GitHub 时马上再问一次，不等 2 分钟 */
+                retry?: boolean;
             };
             header?: never;
             path: {
