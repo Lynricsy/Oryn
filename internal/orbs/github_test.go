@@ -72,6 +72,9 @@ func TestGithubCtlCaller(t *testing.T) {
 	mk("T-foreign", "work", other.ID, false)
 	mk("T-space", "space", orb.ID, false)
 	mk("T-archived", "work", orb.ID, true)
+	mk("T-archived-running", "work", orb.ID, true)
+	_, err := h.st.DB.Exec(`UPDATE threads SET state = 'working' WHERE id = 'T-archived-running'`)
+	require.NoError(t, err)
 
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -87,6 +90,11 @@ func TestGithubCtlCaller(t *testing.T) {
 	}
 	assert.Empty(t, gh.calls, "未通过校验不得触达集成")
 	assert.Empty(t, gh.reports)
+	require.NoError(t, c.Call(cctx, string(apigen.MethodGithubCall), apigen.LinkCtlGithubCallParams{ThreadID: "T-archived-running", Tool: "github_task_state", Params: map[string]any{}}, nil),
+		"归档时还在跑的一轮照常可用")
+	gh.mu.Lock()
+	gh.calls = nil
+	gh.mu.Unlock()
 
 	var res apigen.LinkCtlGithubCallResult
 	require.NoError(t, c.Call(cctx, string(apigen.MethodGithubCall), apigen.LinkCtlGithubCallParams{ThreadID: "T-ok", Tool: "github_task_state", Params: map[string]any{"state": "fixing"}}, &res))
@@ -97,7 +105,7 @@ func TestGithubCtlCaller(t *testing.T) {
 	gh.mu.Lock()
 	gh.callErr = &codedErr{code: "not_implemented", msg: "github_autoclose 尚未实现"}
 	gh.mu.Unlock()
-	err := c.Call(cctx, string(apigen.MethodGithubCall), apigen.LinkCtlGithubCallParams{ThreadID: "T-ok", Tool: "github_autoclose", Params: map[string]any{}}, nil)
+	err = c.Call(cctx, string(apigen.MethodGithubCall), apigen.LinkCtlGithubCallParams{ThreadID: "T-ok", Tool: "github_autoclose", Params: map[string]any{}}, nil)
 	var ce *link.CtlError
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "not_implemented", ce.Code, "带码错误原样透传")

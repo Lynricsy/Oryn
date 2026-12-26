@@ -381,7 +381,7 @@ func (s *Service) isBusy(id string) bool {
 	return s.busy[id] > 0
 }
 
-// caller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb，且该 orb 不是 runner 或沙箱。
+// caller 校验调用方线程：存在、见 store.OrbCallerDenied，且该 orb 不是 runner 或沙箱。
 // 自动化线程可以用（与 box 不同：沙箱零凭据，不扩大权限）。
 func (s *Service) caller(ctx context.Context, linkOrbID, threadID string) (db.Orb, error) {
 	t, err := s.st.Q.GetThread(ctx, threadID)
@@ -391,8 +391,8 @@ func (s *Service) caller(ctx context.Context, linkOrbID, threadID string) (db.Or
 	if err != nil {
 		return db.Orb{}, err
 	}
-	if t.Kind != "work" || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != linkOrbID {
-		return db.Orb{}, errf(CodeForbidden, "calling thread does not belong to this orb")
+	if why := store.OrbCallerDenied(t, linkOrbID); why != "" {
+		return db.Orb{}, errf(CodeForbidden, "%s", why)
 	}
 	o, err := s.st.Q.GetOrb(ctx, linkOrbID)
 	if err != nil {

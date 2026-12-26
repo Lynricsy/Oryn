@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -104,7 +105,7 @@ func (s *Service) orbSlot(ctx context.Context, orbID string) string {
 	return slotUser
 }
 
-// orbThread 返回 orb 上唯一未归档的工作线程；没有或不止一个时为 nil（审计的线程字段留空）。
+// orbThread 返回 orb 上唯一未归档（或归档时那一轮还没结束）的工作线程；没有或不止一个时为 nil（审计的线程字段留空）。
 func (s *Service) orbThread(ctx context.Context, orbID string) *string {
 	ths, err := s.st.Q.ListThreadsByOrb(ctx, &orbID)
 	if err != nil {
@@ -113,7 +114,7 @@ func (s *Service) orbThread(ctx context.Context, orbID string) *string {
 	}
 	var id *string
 	for _, th := range ths {
-		if th.Kind != "work" || th.ArchivedAt != nil {
+		if th.Kind != "work" || store.ArchivedAndDone(th) {
 			continue
 		}
 		if id != nil {

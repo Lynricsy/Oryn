@@ -9,14 +9,15 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // orb 内 agent 的 browser_login 经 orbd.sock 发 login.list / login.get，由 orbd 转成 ctl 请求到这里（runner 的 link 不放行）。
 // 拒绝以 *link.CtlError 带错误码回到 orbd。
 
-var errForbidden = &link.CtlError{Code: CodeForbidden, Message: "calling thread does not belong to this orb or may not use saved logins"}
+var errForbidden = &link.CtlError{Code: CodeForbidden, Message: "calling thread may not use saved logins"}
 
-// caller 校验调用方：线程存在、是工作线程、未归档、属于发起 link 的 orb，且线程与 orb 都不是不可信的；否则 forbidden。
+// caller 校验调用方：线程存在、见 store.OrbCallerDenied，且线程与 orb 都不是不可信的；否则 forbidden。
 func (s *Service) caller(ctx context.Context, orbID, threadID string) error {
 	t, err := s.st.Q.GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -25,7 +26,10 @@ func (s *Service) caller(ctx context.Context, orbID, threadID string) error {
 	if err != nil {
 		return err
 	}
-	if t.Kind != "work" || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID || t.Untrusted {
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return &link.CtlError{Code: CodeForbidden, Message: why}
+	}
+	if t.Untrusted {
 		return errForbidden
 	}
 	o, err := s.st.Q.GetOrb(ctx, orbID)
