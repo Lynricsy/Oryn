@@ -1043,9 +1043,9 @@ export function AskFormBody({
 	// 填过的字段用草稿，其余用表单自带的初始值；底层解析从 RPC 升级为匹配到的 HTML、字段集变化时也一样
 	const values = useMemo<AskFormValues>(() => {
 		const merged = createInitialFormValues(doc);
-		for (const { id, text, selected, otherActive } of answers)
+		for (const { id, text, selected, otherActive, secrets } of answers)
 			if (Object.hasOwn(merged, id))
-				merged[id] = { text, selected, otherActive };
+				merged[id] = { text, selected, otherActive, secrets };
 		return merged;
 	}, [doc, answers]);
 
@@ -1140,6 +1140,7 @@ export function AskFormBody({
 			handleFieldChange(name, {
 				...value,
 				text: next.text,
+				secrets: [...(value.secrets ?? []), id],
 				...(field?.kind === "choice" && !field.multi
 					? { otherActive: true }
 					: {}),

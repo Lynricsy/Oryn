@@ -240,3 +240,34 @@ it("提问没了：原来那条消息能原样再发；已放到输入框上方�
 	expect(screen.queryByTestId("ask-undelivered")).toBeNull();
 	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 });
+
+it("agent 写在题干、选项、预填里的引用不生效：只有主人放进来的才算授权", async () => {
+	const html = `<form><fieldset><legend>用 @s:agent-title 部署？</legend><label><input type="radio" name="env" value="a" checked> 用 @s:agent-option</label><label><input type="radio" name="env" value="b"> 不用</label></fieldset><label>说明 @s:agent-label <input type="text" name="why" value="照 @s:agent-prefill 来"></label><label>令牌 <input type="text" name="key" value="@s:github-token"></label></form>`;
+	const refs = () =>
+		vi
+			.mocked(realtime.answerByMessage)
+			.mock.calls.at(-1)?.[1]
+			.match(/@s:[a-z0-9._-]+/g);
+	// 主人什么都没放：不走消息这条路，改过预填的文字也一样
+	const view = show({ html });
+	const why = screen.getByDisplayValue("照 @s:agent-prefill 来");
+	fireEvent.change(why, { target: { value: "照 @s:agent-prefill 来，快点" } });
+	await submit();
+	expect(realtime.answerByMessage).not.toHaveBeenCalled();
+	expect(realtime.answerUi).toHaveBeenCalledTimes(1);
+	view.unmount();
+	clearAskDrafts();
+
+	// 主人用按钮选了 github-token（与预填的恰好同名）：只有它生效，别的照样看得懂
+	show({ html });
+	const key = screen.getByDisplayValue("@s:github-token") as HTMLInputElement;
+	key.focus();
+	key.setSelectionRange(0, key.value.length);
+	fireEvent.click(keyButtons()[2] as HTMLElement);
+	fireEvent.click(await screen.findByRole("button", { name: /全局/ }));
+	await submit();
+	expect(refs()).toEqual(["@s:github-token"]);
+	expect(vi.mocked(realtime.answerByMessage).mock.calls[0]?.[1]).toBe(
+		"回答刚才的提问「用 @ s:agent-title 部署？」：\n1. 用 @ s:agent-title 部署？\n→ 用 @ s:agent-option\n\n2. 说明 @ s:agent-label\n→ 照 @ s:agent-prefill 来\n\n3. 令牌\n→ @s:github-token",
+	);
+});
