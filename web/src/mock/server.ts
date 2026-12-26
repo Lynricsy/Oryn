@@ -148,6 +148,8 @@ type Json = Record<string, unknown>;
 
 /** 多步工具调用示例里的一步（`runToolSteps`）。 */
 interface MockToolStep {
+	/** 动手之前说的一句话 */
+	say?: string;
 	thinking: string;
 	/** 预先定好的调用 id（返回后还要按它推帧时）；缺省自动生成。 */
 	toolCallId?: string;
@@ -8025,7 +8027,27 @@ export class MockServer {
 				},
 			},
 		];
-		await this.runToolSteps(threadId, steps, /确认|confirm/i.test(text));
+		// 「长回合 18 步」：照这几步反复做到那么多，带几句说明，手测按段看（丙）；步数多时放快
+		const total = Number(/(\d+)\s*(?:步|steps)/i.exec(text)?.[1] ?? 0);
+		if (total > steps.length) {
+			const says = [
+				"先把重连这一块读清楚。",
+				"退避写反了，**先改这里**再补测试。",
+				"换一条路：把补拉挪到握手之后。",
+				"检查一遍协议文档和手机端。",
+			];
+			const base = steps.length;
+			for (let i = base; i < total; i++)
+				steps.push({ ...(steps[i % base] as MockToolStep) });
+			for (let k = 0; k * 7 < total; k++)
+				(steps[k * 7] as MockToolStep).say = says[k % says.length];
+		}
+		await this.runToolSteps(
+			threadId,
+			steps,
+			/确认|confirm/i.test(text),
+			total > 30 ? this.delay / 10 : undefined,
+		);
 		await this.runTextReply(
 			threadId,
 			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
@@ -8152,8 +8174,8 @@ export class MockServer {
 		threadId: string,
 		steps: MockToolStep[],
 		confirmLast: boolean,
+		d = this.delay,
 	) {
-		const d = this.delay;
 		for (const [k, step] of steps.entries()) {
 			if (k === steps.length - 1 && confirmLast) {
 				const reqId = `ui-${this.idSeq++}`;
@@ -8209,7 +8231,11 @@ export class MockServer {
 			upd({ type: "toolcall_start", contentIndex: 1, block: { ...call } });
 			upd({ type: "toolcall_end", contentIndex: 1, toolCall: call });
 			const msg = assistant(
-				[{ type: "thinking", thinking: step.thinking }, call],
+				[
+					{ type: "thinking", thinking: step.thinking },
+					...(step.say ? [{ type: "text", text: step.say }] : []),
+					call,
+				],
 				ts,
 				{ stopReason: "toolUse", ...this.turnModel(threadId) },
 			);

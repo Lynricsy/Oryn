@@ -113,8 +113,8 @@ function advisorCopyText(parsed: ParsedAdvisorMessage, t: TFunction): string {
 		.join("\n\n");
 }
 
-/** 顾问头像（22px 圆形）：复用「子 agent → advisor」自定义头像，未设时回退默认字形；分享页不发请求。 */
-function AdvisorAvatar(): ReactNode {
+/** 顾问头像（圆形）：复用「子 agent → advisor」自定义头像，未设时回退默认字形；分享页不发请求。 */
+export function AdvisorAvatar({ size = 22 }: { size?: number }): ReactNode {
 	const ctx = useContext(TranscriptContext);
 	const share = ctx?.readOnly === true;
 	const site = useAgentFace("advisor", !share);
@@ -125,10 +125,12 @@ function AdvisorAvatar(): ReactNode {
 		<AvatarTile
 			of="agent"
 			identity={face}
-			size={22}
+			size={size}
 			tone="neutral"
 			shape="circle"
-			fallback={<span style={{ fontSize: 14 }}>{glyph}</span>}
+			fallback={
+				<span style={{ fontSize: Math.round(size * 0.64) }}>{glyph}</span>
+			}
 		/>
 	);
 }

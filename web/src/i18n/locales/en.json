@@ -1317,7 +1317,14 @@
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
 			"expand": "Show all steps",
-			"collapse": "Hide steps"
+			"collapse": "Hide steps",
+			"bySegment": "By section",
+			"showAll": "Expand all",
+			"andSteps_one": "{{names}}",
+			"andSteps_other": "{{names}} and {{count}} steps in all",
+			"moreSegments_one": "{{count}} more section, {{steps}} steps",
+			"moreSegments_other": "{{count}} more sections, {{steps}} steps",
+			"shut": "Collapse steps"
 		},
 		"progressUpdate": "Progress update",
 		"you": "You",

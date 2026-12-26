@@ -1434,6 +1434,73 @@ describe("贴底跟随", () => {
 		expect(jump()).toBeNull();
 	});
 
+	const step = (seq: number, stopReason = "toolUse") =>
+		msg(seq, {
+			role: "assistant",
+			stopReason,
+			content: [
+				{ type: "toolCall", id: `c${seq}`, name: "bash", arguments: {} },
+			],
+		});
+	const working = (on: boolean) =>
+		act(() =>
+			indexStore.setState({
+				threads: {
+					[ctx.threadId]: {
+						id: ctx.threadId,
+						state: on ? "working" : "idle",
+					} as Thread,
+				},
+			}),
+		);
+	const heads = (el: HTMLElement) =>
+		[...el.querySelectorAll(".tv-head")].map((h) =>
+			h.getAttribute("aria-expanded"),
+		);
+
+	it("往上翻着看时，新的一批开始也不收正在读的卡；回到底部立刻收", () => {
+		working(true);
+		const { el, m, rerender } = mount([user(1), step(2)]);
+		m.top = 500;
+		fireEvent.scroll(el);
+		expect(heads(el)).toEqual(["true"]);
+		m.height = 3000;
+		fireEvent.wheel(el, { deltaY: -120 });
+		m.top = 400;
+		fireEvent.scroll(el);
+		rerender([user(1), step(2), step(3)]);
+		expect(heads(el)).toEqual(["true", "true"]);
+		expect(el.querySelector("[data-fold-segment]")).toBeNull();
+		// 没有新消息，只是回到底部
+		fireEvent.click(jump() as HTMLElement);
+		expect(heads(el)).toEqual(["true"]);
+		expect(el.querySelectorAll("[data-fold-segment]")).toHaveLength(1);
+		working(false);
+	});
+
+	it("结论之后顾问让 agent 又动起来：之前点开过的过程不重新铺在结论上面", () => {
+		const answered = [
+			user(1),
+			step(2),
+			step(3),
+			msg(4, { ...assistant("结论", u), stopReason: "stop" }),
+		];
+		working(true);
+		const { el, rerender } = mount([user(1), step(2), step(3)]);
+		const segment = el.querySelector<HTMLElement>("[data-fold-segment]");
+		if (!segment) throw new Error("缺少段落行");
+		fireEvent.click(segment);
+		expect(heads(el)).toHaveLength(2);
+		rerender(answered);
+		working(false);
+		expect(heads(el)).toHaveLength(0);
+		working(true);
+		rerender([...answered, step(5)]);
+		expect(heads(el)).toHaveLength(1);
+		expect(el.querySelector("[data-fold-segment]")).toBeNull();
+		working(false);
+	});
+
 	it("触摸往下拖（内容上翻）同样算用户意图", () => {
 		const { el, m } = mount(base);
 		m.top = 500;

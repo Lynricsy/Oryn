@@ -41,7 +41,7 @@ import { Icon } from "../ui/icons";
 import { useTranscriptContext } from "./context";
 import { toolResultLike } from "./MessageView";
 import { mediaWorkOf } from "./media-work";
-import type { TurnFold } from "./turn-fold";
+import type { FoldCall, TurnFold } from "./turn-fold";
 import { summarizeTurn, type TurnLead } from "./turn-summary";
 
 /** 插槽拿到的这一轮数据。 */
@@ -66,7 +66,7 @@ export const TurnFoldSlotContext = createContext<TurnFoldSlot | null>(null);
 const NO_LIVE_TOOLS: Record<string, LiveTool> = {};
 
 /** 「6 分钟」「45 秒」「1 小时 5 分」：只取到分钟，折叠行不需要秒级精度（一分钟内例外）。 */
-function useWorkedLabel(ms: number | undefined): string | null {
+export function useWorkedLabel(ms: number | undefined): string | null {
 	const { t } = useTranslation();
 	if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
 	const s = Math.max(1, Math.round(ms / 1000));
@@ -80,7 +80,7 @@ function useWorkedLabel(ms: number | undefined): string | null {
 }
 
 /** 摘要里的一项写成文字。 */
-function leadText(
+export function leadText(
 	t: TFunction,
 	lead: TurnLead,
 	live: boolean,
@@ -127,26 +127,24 @@ function leadText(
 	}
 }
 
-/**
- * 折叠行。`open` 为真时整轮过程已展开（行仍在，可再收起）。
- */
-export const TurnFoldLine = memo(function TurnFoldLine({
-	fold,
-	open,
-	onToggle,
+/** 一组调用的结果与状态；进行中的回合连同在途工具，转入后台的连同任务此刻的状态。 */
+export function CallInputs({
+	calls,
+	live,
+	children,
 }: {
-	fold: TurnFold;
-	open: boolean;
-	onToggle: (key: string) => void;
+	calls: readonly FoldCall[];
+	live: boolean;
+	children: (inputs: readonly ToolCallInput[]) => ReactNode;
 }): ReactNode {
 	const ctx = useTranscriptContext();
 	// 结束的回合结果都已入库；进行中的回合才订阅在途工具（结果还没入库、运行状态）
 	const storeLive = useThread(ctx.threadId, (s) =>
-		fold.live && !ctx.readOnly && !ctx.subSession ? s.liveTools : NO_LIVE_TOOLS,
+		live && !ctx.readOnly && !ctx.subSession ? s.liveTools : NO_LIVE_TOOLS,
 	);
 	const inputs = useMemo<ToolCallInput[]>(
 		() =>
-			fold.calls.map((c) => {
+			calls.map((c) => {
 				const live = storeLive[c.id] ?? ctx.liveTools?.[c.id];
 				const result = toolResultLike(
 					ctx.toolResults.get(c.id) ?? (live?.ended ? live.result : undefined),
@@ -164,49 +162,44 @@ export const TurnFoldLine = memo(function TurnFoldLine({
 						!result && !running && ctx.interruptedTools?.has(c.id) === true,
 				};
 			}),
-		[
-			fold.calls,
-			storeLive,
-			ctx.liveTools,
-			ctx.toolResults,
-			ctx.interruptedTools,
-		],
+		[calls, storeLive, ctx.liveTools, ctx.toolResults, ctx.interruptedTools],
 	);
 	const background = useMemo(
 		() =>
 			ctx.readOnly || ctx.subSession
 				? []
-				: fold.calls.flatMap((c, i) =>
+				: calls.flatMap((c, i) =>
 						asyncFrameOf(inputs[i]?.result?.details) ? [c.id] : [],
 					),
-		[ctx.readOnly, ctx.subSession, fold.calls, inputs],
+		[ctx.readOnly, ctx.subSession, calls, inputs],
 	);
-	const props = { fold, open, onToggle, inputs };
 	// 转入后台的调用要看任务此刻的状态：只有出现这种调用时才订阅任务列表
 	return background.length > 0 ? (
-		<FoldWithJobs {...props} background={background} />
+		<InputsWithJobs calls={calls} inputs={inputs} background={background}>
+			{children}
+		</InputsWithJobs>
 	) : (
-		<FoldRow {...props} />
+		children(inputs)
 	);
-});
-
-interface FoldRowProps {
-	fold: TurnFold;
-	open: boolean;
-	onToggle: (key: string) => void;
-	inputs: readonly ToolCallInput[];
 }
 
-function FoldWithJobs({
+function InputsWithJobs({
+	calls,
+	inputs,
 	background,
-	...props
-}: FoldRowProps & { background: readonly string[] }): ReactNode {
+	children,
+}: {
+	calls: readonly FoldCall[];
+	inputs: readonly ToolCallInput[];
+	background: readonly string[];
+	children: (inputs: readonly ToolCallInput[]) => ReactNode;
+}): ReactNode {
 	const { threadId } = useTranscriptContext();
 	const jobs = useThreadJobs(threadId);
-	const inputs = useMemo(() => {
+	const settled = useMemo(() => {
 		const ids = new Set(background);
-		return props.inputs.map((input, i) => {
-			const id = props.fold.calls[i]?.id;
+		return inputs.map((input, i) => {
+			const id = calls[i]?.id;
 			if (!id || !ids.has(id)) return input;
 			const { status, running, failed } = callJobs(
 				jobs,
@@ -222,11 +215,39 @@ function FoldWithJobs({
 					}
 				: input;
 		});
-	}, [background, props.inputs, props.fold.calls, jobs]);
-	return <FoldRow {...props} inputs={inputs} />;
+	}, [background, inputs, calls, jobs]);
+	return children(settled);
 }
 
-function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
+interface FoldLineProps {
+	fold: TurnFold;
+	/** 整轮过程已展开（行仍在，可再收起）。 */
+	open: boolean;
+	onToggle: (key: string) => void;
+	/** 长回合点开后：正在按段看，还是铺开了全部卡片；短回合没有。 */
+	view?: "segments" | "all";
+	onView?: (key: string) => void;
+}
+
+/** 折叠行。 */
+export const TurnFoldLine = memo(function TurnFoldLine(
+	props: FoldLineProps,
+): ReactNode {
+	return (
+		<CallInputs calls={props.fold.calls} live={props.fold.live}>
+			{(inputs) => <FoldRow {...props} inputs={inputs} />}
+		</CallInputs>
+	);
+});
+
+function FoldRow({
+	fold,
+	open,
+	onToggle,
+	view,
+	onView,
+	inputs,
+}: FoldLineProps & { inputs: readonly ToolCallInput[] }): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const slot = useContext(TurnFoldSlotContext);
@@ -423,6 +444,28 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 					className={`shrink-0 text-ghost transition-transform duration-150 motion-reduce:transition-none group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
 				/>
 			</button>
+			{view && (
+				<button
+					type="button"
+					data-fold-view={view}
+					className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+					aria-label={t(
+						view === "all"
+							? "transcript.turnFold.bySegment"
+							: "transcript.turnFold.showAll",
+					)}
+					onClick={() => onView?.(fold.key)}
+				>
+					<Icon name={view === "all" ? "list" : "stack"} size={13} />
+					<span className="hidden @md/fold:inline">
+						{t(
+							view === "all"
+								? "transcript.turnFold.bySegment"
+								: "transcript.turnFold.showAll",
+						)}
+					</span>
+				</button>
+			)}
 			{extra}
 		</div>
 	);

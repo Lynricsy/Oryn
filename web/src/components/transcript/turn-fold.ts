@@ -1,6 +1,7 @@
 /**
  * 整轮折叠（T01）：已结束的回合把过程（思考、工具卡、中途说明，以及插在其间的后台通知、压缩记录、顾问消息、标题变更）
- * 收成回合头下的一行，只留说完的答复；进行中的回合只展开最近几行，更早的过程收进同一行。纯函数：只看显示行，不读 store。
+ * 收成回合头下的一行，只留说完的答复；进行中的回合只展开当前这一批工具卡，更早的过程收进同一行。
+ * 点开以后怎么按段看见 `fold-segments.ts`。纯函数：只看显示行，不读 store。
  *
  * 后台任务结束会在同一回合里再唤醒 agent，所以一个回合可以有几段说完的答复，每段都留着。
  *
@@ -23,11 +24,14 @@ import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
 import type { BubbleRow } from "./bubble-rows";
+import {
+	type FoldSegment,
+	keepSegments,
+	noteOf,
+	segmentsOf,
+} from "./fold-segments";
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
-
-/** 进行中的回合保持展开的最近 agent 行数（一行是一条助手消息，可以带多张工具卡）。 */
-export const LIVE_TAIL_ROWS = 10;
 
 /** 折叠时仍然显示的工具：视图、健康卡片、生成的图片。 */
 const KEEP_TOOLS: Readonly<Record<string, true>> = {
@@ -133,6 +137,12 @@ export interface TurnFold {
 	hidden: number[];
 	/** 收起时只画保留块的行 → 只含保留块的消息（回合首行没有保留块时是空消息：行里只剩回合头与折叠行）。 */
 	trimmed: Map<number, JsonRecord>;
+	/** 收起的过程分成的段；说完的答复不在里面。点开或进行中才用得到，第一次要时才算。 */
+	segments: () => FoldSegment<FoldCall>[];
+	/** 最近一段说完的答复所在的行（进行中的回合），没有时是 -1：它之前的过程不再列出来，不把正在读的答复推走。 */
+	settledAt: number;
+	/** 最后一条说完的答复是回合的末行（已结束的回合）：过程都在它上面。 */
+	answered: boolean;
 	/** 收起的顾问消息里「阻断」的条数。 */
 	blockers: number;
 	/** 顾问提醒之后的补充：答复所在的行 → 它与上一段答复之间收起的顾问消息所在的行。 */
@@ -155,6 +165,8 @@ function isAnswer(message: JsonRecord): boolean {
 
 /** 要另外看结果才知道的事（由 Transcript 给出）。 */
 export interface FoldHints {
+	/** 进行中的回合从哪一行起保持展开（行键）；主人往上翻着看时不往后推，正在看的卡不会收起来 */
+	tail?: string;
 	/** 调用是否已有结果：用来认出已作答的提问 */
 	hasResult: HasResult;
 	/** 这次调用的结果是成果（见 `media-work.ts`）：卡片不收 */
@@ -258,9 +270,62 @@ function followUpsIn(
 	return out;
 }
 
+/** 回合首行的消息 → 上次分出的段。 */
+const segmentCache = new WeakMap<JsonRecord, FoldSegment<FoldCall>[]>();
+
+function callsIn(message: JsonRecord): FoldCall[] {
+	return Array.isArray(message.content)
+		? message.content.flatMap((b) =>
+				isRecord(b) && b.type === "toolCall" && typeof b.id === "string"
+					? [callOf(b)]
+					: [],
+			)
+		: [];
+}
+
 /**
- * 按回合首行（`starts`）切出各回合，给出折叠方案。只折有工具调用的回合；进行中的回合只在最近
- * `LIVE_TAIL_ROWS` 行之前还有内容、或已经说完过一段答复时才折：答复之后顾问插话、后台任务结束会让 agent 又动起来，
+ * 进行中的回合从 `agent` 的第几行起保持展开：最近一批调用所在的消息，连同后面还没有调用的话。
+ * `held` 是主人往上翻时按住的那一行，比最近一批早就用它。
+ */
+function liveTail(
+	rows: readonly BubbleRow[],
+	agent: readonly number[],
+	rowKey: (row: BubbleRow) => string,
+	held: string | undefined,
+): number {
+	const rowAt = (k: number) => rows[agent[k] as number];
+	const busy = (k: number) => {
+		const row = rowAt(k);
+		return (
+			row?.kind === "tool" ||
+			(row?.kind === "message" && callsIn(row.message).length > 0)
+		);
+	};
+	let k = agent.length - 1;
+	while (k > 0 && !busy(k)) k--;
+	// 还没并入消息的运行中工具各占一行：连着的都是当前这一批
+	while (k > 0 && rowAt(k)?.kind === "tool" && busy(k - 1)) k--;
+	if (held === undefined) return k;
+	const at = agent.findIndex((i) => rowKey(rows[i] as BubbleRow) === held);
+	return at === -1 ? k : Math.min(k, at);
+}
+
+/** 进行中回合当前展开的第一行（行键）：主人往上翻的那一刻按住它。 */
+export function liveTailKey(
+	rows: readonly BubbleRow[],
+	start: number,
+	rowKey: (row: BubbleRow) => string,
+): string | undefined {
+	const agent: number[] = [];
+	for (let i = start; i < rows.length; i++)
+		if (isAgentRow(rows[i])) agent.push(i);
+	const row = rows[agent[liveTail(rows, agent, rowKey, undefined)] as number];
+	return row && rowKey(row);
+}
+
+/**
+ * 按回合首行（`starts`）切出各回合，给出折叠方案。只折有工具调用的回合；进行中的回合只在当前这一批
+ * 之前还有内容、或已经说完过一段答复时才折：答复之后顾问插话、后台任务结束会让 agent 又动起来，
  * 答复之前的过程这时保持收起，不重新铺开把主人正在读的答复推走。
  */
 export function foldTurns(
@@ -268,7 +333,7 @@ export function foldTurns(
 	starts: ReadonlySet<number>,
 	liveStart: number | undefined,
 	rowKey: (row: BubbleRow) => string,
-	{ hasResult, isWork, recovered }: FoldHints,
+	{ hasResult, isWork, recovered, tail: tailKey }: FoldHints,
 ): TurnFold[] {
 	const keepCall = (call: FoldCall) =>
 		keepTool(call.name, call.id, hasResult) || isWork?.(call) === true;
@@ -284,10 +349,7 @@ export function foldTurns(
 			agent.push(i);
 			if (row.kind === "tool")
 				calls.push({ id: row.toolCallId, name: row.toolName });
-			else if (row.kind === "message" && Array.isArray(row.message.content))
-				for (const b of row.message.content)
-					if (isRecord(b) && b.type === "toolCall" && typeof b.id === "string")
-						calls.push(callOf(b));
+			else if (row.kind === "message") calls.push(...callsIn(row.message));
 		}
 		if (calls.length === 0) return;
 		const live = start === liveStart;
@@ -307,7 +369,10 @@ export function foldTurns(
 			);
 		});
 		const folded = live
-			? agent.slice(0, Math.max(agent.length - LIVE_TAIL_ROWS, settled + 1))
+			? agent.slice(
+					0,
+					Math.max(liveTail(rows, agent, rowKey, tailKey), settled + 1),
+				)
 			: answered
 				? agent.slice(0, -1)
 				: agent;
@@ -377,6 +442,37 @@ export function foldTurns(
 				if (isTitleRow(row)) hidden.push(i);
 			}
 		};
+		const within = new Set(folded);
+		const segmentRow = (i: number) => {
+			const row = rows[i];
+			if (!row) return "break";
+			if (!isAgentRow(row)) return isProcessRow(row) ? null : "break";
+			if (!within.has(i)) return "break";
+			if (row.kind === "tool")
+				return {
+					key: rowKey(row),
+					calls: [{ id: row.toolCallId, name: row.toolName }],
+				};
+			if (row.kind !== "message" || isAnswer(row.message)) return "break";
+			// 一直显示的调用（视图、没答的提问）不算进段里
+			const made = callsIn(row.message).filter((c) => !keepCall(c));
+			const note = noteOf(row.message);
+			return made.length > 0 || note
+				? { key: rowKey(row), calls: made, note }
+				: null;
+		};
+		const first = rows[start];
+		const cacheKey = first?.kind === "message" ? first.message : undefined;
+		let parts: FoldSegment<FoldCall>[] | undefined;
+		const segments = () => {
+			if (parts) return parts;
+			parts = keepSegments(
+				cacheKey && segmentCache.get(cacheKey),
+				segmentsOf(start, live ? shownFrom : last + 1, segmentRow),
+			);
+			if (cacheKey) segmentCache.set(cacheKey, parts);
+			return parts;
+		};
 		hideTitles(start - 1, -1);
 		if (!live) hideTitles(last + 1, 1);
 		hidden.sort((a, b) => a - b);
@@ -410,6 +506,9 @@ export function foldTurns(
 			trimmed,
 			blockers,
 			followUps,
+			segments,
+			settledAt: live ? (agent[settled] ?? -1) : -1,
+			answered,
 			startedAt,
 			endedAt,
 		});

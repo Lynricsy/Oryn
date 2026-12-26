@@ -1317,7 +1317,14 @@
 			"background_one": "后台 {{count}} 个在跑",
 			"background_other": "后台 {{count}} 个在跑",
 			"expand": "展开整轮过程",
-			"collapse": "收起整轮过程"
+			"collapse": "收起整轮过程",
+			"bySegment": "按段看",
+			"showAll": "全部展开",
+			"andSteps_one": "{{names}} 等 {{count}} 步",
+			"andSteps_other": "{{names}} 等 {{count}} 步",
+			"moreSegments_one": "中间还有 {{count}} 段，{{steps}} 步",
+			"moreSegments_other": "中间还有 {{count}} 段，{{steps}} 步",
+			"shut": "收起过程"
 		},
 		"progressUpdate": "进度更新",
 		"you": "你",
