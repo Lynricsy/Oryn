@@ -184,3 +184,23 @@ export function describeCard(
 				});
 	return line;
 }
+
+/** 出卡原因里要格外当心的（`internal/coord/confirm_card.go` 的 `reason*`）：删除、付款、对外公开与凭据、全局 Agent 配置。 */
+const HIGH_REASONS: ReadonlySet<string> = new Set([
+	"deletion",
+	"payment",
+	"api_sensitive",
+	"agent_config",
+]);
+
+export function confirmLevel(card: ConfirmCard): "high" | "mid" {
+	return card.reason !== undefined && HIGH_REASONS.has(card.reason)
+		? "high"
+		: "mid";
+}
+
+/** 按钮上的动词；说不准做什么的写「允许」。 */
+export function confirmVerb(card: ConfirmCard): "delete" | "pay" | "allow" {
+	if (card.reason === "deletion") return "delete";
+	return card.reason === "payment" ? "pay" : "allow";
+}

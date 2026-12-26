@@ -554,7 +554,7 @@ function removeTools(s: ThreadViewState, ids: Set<string>): ThreadViewState {
 	};
 }
 
-function messageOf(entry: Entry): JsonRecord | null {
+export function messageOf(entry: Entry): JsonRecord | null {
 	const p = entry.payload;
 	if (entry.type !== "message" || !isRecord(p) || !isRecord(p.message))
 		return null;

@@ -216,3 +216,23 @@ export function formatGateArgs(args: string): { text: string; json: boolean } {
 		return { text: args, json: false };
 	}
 }
+
+const HIGH_WARNINGS: ReadonlySet<GateWarning> = new Set([
+	"irreversible",
+	"account_security",
+	"shares_outside",
+]);
+const HIGH_FLOORS: ReadonlySet<GateFloor> = new Set([
+	"financial",
+	"account_security",
+	"deletion",
+]);
+
+/** 轻重只看控制面标的底线、警示与醒目标记；超限额、主人设为每次都问的工具算一般。 */
+export function gateLevel(card: GateCard): "high" | "mid" {
+	return card.prominent ||
+		(card.floor !== undefined && HIGH_FLOORS.has(card.floor)) ||
+		card.warnings.some((w) => HIGH_WARNINGS.has(w))
+		? "high"
+		: "mid";
+}

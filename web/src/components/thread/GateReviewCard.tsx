@@ -8,9 +8,10 @@ import { useTranslation } from "react-i18next";
 import { formatUptime } from "../../lib/format";
 import {
 	formatGateArgs,
+	GATE_OPT_DENY,
 	type GateCard,
-	type GateOptionKind,
 	type GateTarget,
+	gateLevel,
 	gateOptionKind,
 	gateOptions,
 } from "../../lib/gate-card";
@@ -20,16 +21,7 @@ import { CodeBlock } from "../markdown/Markdown";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-
-const OPTION =
-	"flex w-full items-start gap-2.5 rounded-lg border border-border bg-panel/60 px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-hover";
-
-const OPTION_ICON: Record<GateOptionKind, IconName> = {
-	approve: "check",
-	remember: "note",
-	deny: "xCircle",
-	other: "circle",
-};
+import { ApprovalFooter } from "./ApprovalFooter";
 
 /** 每 30 秒刷新一次的当前时间（等待时长只精确到分钟）。 */
 function useNow(): number {
@@ -265,7 +257,7 @@ function GateDetails({ card }: { card: GateCard }): ReactNode {
 	);
 }
 
-/** 守门人卡：正文滚动、选项固定在卡底。按钮显示本地化文案，作答值仍是原选项文字。 */
+/** 守门人卡：正文滚动、底栏固定。按钮显示本地化文案，作答值仍是原选项文字。 */
 export function GateReviewBody({
 	req,
 	card,
@@ -277,54 +269,50 @@ export function GateReviewBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const options = gateOptions(card, req.options);
+	const approve = options.find((o) => gateOptionKind(card, o) === "approve");
+	const deny =
+		options.find((o) => gateOptionKind(card, o) === "deny") ?? GATE_OPT_DENY;
 	return (
 		<>
 			<CardScroll>
 				<GateDetails card={card} />
 			</CardScroll>
-			<div
-				data-gate-options=""
-				className="flex shrink-0 flex-col gap-1.5 border-[var(--glass-line)] border-t px-4 py-2.5"
-			>
-				{options.map((opt) => {
-					const kind = gateOptionKind(card, opt);
-					return (
-						<button
-							key={opt}
-							type="button"
-							data-gate-option={kind}
-							className={OPTION}
-							onClick={() => answer(opt)}
-						>
-							<Icon
-								name={OPTION_ICON[kind]}
-								size={14}
-								aria-hidden
-								className="mt-0.5 shrink-0 text-muted"
-							/>
-							<span className="min-w-0 flex-1">
-								<span className="block font-medium text-fg">
-									{kind === "other" ? opt : t(`ui.gate.option.${kind}`)}
-								</span>
-								{kind === "remember" && (
-									<>
-										<span className="mt-0.5 block whitespace-pre-wrap break-words text-muted text-xs">
-											{t("ui.gate.rememberQuote", { text: opt })}
-										</span>
-										<span className="mt-0.5 block text-2xs text-faint">
-											{t(
-												card.rememberSchedule
-													? "ui.gate.rememberSchedule"
-													: "ui.gate.rememberGlobal",
-											)}
-										</span>
-									</>
-								)}
-							</span>
-						</button>
-					);
-				})}
-			</div>
+			<ApprovalFooter
+				armKey={req.id}
+				level={gateLevel(card)}
+				approve={t("ui.gate.option.approve")}
+				sure={t("ui.gate.option.sure")}
+				blocked={!approve}
+				onApprove={() => approve && answer(approve)}
+				onDeny={() => answer(deny)}
+				more={options
+					.filter((o) => o !== approve && o !== deny)
+					.map((opt) => {
+						const remember = gateOptionKind(card, opt) === "remember";
+						return {
+							key: opt,
+							label: remember ? t("ui.gate.option.remember") : opt,
+							scope: remember ? (
+								<>
+									<span className="block whitespace-pre-wrap break-words">
+										{t("ui.gate.rememberQuote", { text: opt })}
+									</span>
+									<span className="block text-faint">
+										{t(
+											card.rememberSchedule
+												? "ui.gate.rememberSchedule"
+												: "ui.gate.rememberGlobal",
+										)}
+									</span>
+								</>
+							) : (
+								opt
+							),
+							onConfirm: () => answer(opt),
+						};
+					})}
+				className="border-[var(--glass-line)] border-t px-4 py-2.5"
+			/>
 		</>
 	);
 }

@@ -1,0 +1,138 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockApprovals } from "../../mock/approvals";
+import type { ExtensionUiRequest } from "../../omp/types";
+import { sendAskAnswer } from "../../state/ask-send";
+import { ARM_MS } from "./ApprovalFooter";
+import { UiRequestCard } from "./UiRequestCard";
+
+vi.mock("../../state/ask-send", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	sendAskAnswer: vi.fn(),
+}));
+
+let now = 0;
+const settle = () => {
+	now += ARM_MS + 1;
+};
+const click = (name: string) =>
+	fireEvent.click(screen.getByRole("button", { name }));
+const names = () => screen.getAllByRole("button").map((b) => b.textContent);
+const frame = (text: string, id = "a1") => {
+	const [a] = mockApprovals(text);
+	return {
+		type: "extension_ui_request",
+		id,
+		method: "select",
+		title: a?.title,
+		options: a?.options,
+		approval: true,
+	} as ExtensionUiRequest;
+};
+const mount = (req: ExtensionUiRequest) =>
+	render(<UiRequestCard threadId="T-tool" req={req} queued={0} />);
+const sent = () => vi.mocked(sendAskAnswer).mock.calls;
+const reply = (value: string, id = "a1") => ({
+	type: "extension_ui_response",
+	id,
+	value,
+});
+
+describe("工具审批卡", () => {
+	beforeEach(() => {
+		vi.mocked(sendAskAnswer).mockClear();
+		now = 1000;
+		vi.spyOn(performance, "now").mockImplementation(() => now);
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	it("普通命令标「无法判断」，点一次运行；刚弹出和刚换成下一件时的点击不算", () => {
+		const { rerender } = mount(frame("审批"));
+		expect(screen.getByRole("heading")).toHaveTextContent(
+			"agent 想运行一条命令",
+		);
+		expect(screen.getByText("无法判断")).toBeVisible();
+		expect(screen.getByText("bun run test realtime")).toBeVisible();
+		click("运行");
+		expect(sent()).toEqual([]);
+		settle();
+		rerender(
+			<UiRequestCard threadId="T-tool" req={frame("审批", "a2")} queued={0} />,
+		);
+		click("运行");
+		click("拒绝");
+		expect(sent()).toEqual([]);
+		settle();
+		click("运行");
+		expect(sent()).toEqual([["T-tool", reply("Approve", "a2")]]);
+	});
+
+	it("高风险：第一下只到第二步，焦点在「返回」，连点与按住回车都不批准", () => {
+		mount(frame("审批 高风险"));
+		expect(screen.getByText("高风险")).toBeVisible();
+		expect(
+			screen.getByText("命中危险命令规则，运行后可能无法恢复。"),
+		).toBeVisible();
+		settle();
+		click("运行…");
+		expect(names()).toEqual(["返回", "确认运行"]);
+		expect(screen.getByRole("button", { name: "返回" })).toHaveFocus();
+		click("确认运行");
+		expect(sent()).toEqual([]);
+		settle();
+		const sure = screen.getByRole("button", { name: "确认运行" });
+		// 按住不放的回车：浏览器只有在按下没被拦时才变成点击
+		expect(fireEvent.keyDown(sure, { key: "Enter", repeat: true })).toBe(false);
+		fireEvent.keyDown(sure, { key: "Escape" });
+		expect(names()).toContain("运行…");
+		settle();
+		click("运行…");
+		settle();
+		click("确认运行");
+		expect(sent()).toEqual([["T-tool", reply("Approve")]]);
+	});
+
+	it("本会话都允许：先写明范围，再确认一次", () => {
+		mount(frame("审批"));
+		settle();
+		click("本会话都允许");
+		expect(sent()).toEqual([]);
+		expect(screen.getByText("本会话里 bash 都不再问。")).toBeVisible();
+		settle();
+		click("本会话都允许");
+		expect(sent()).toEqual([
+			["T-tool", reply("Approve bash for this session")],
+		]);
+	});
+
+	it("说明原因：回车只会拒绝，说明随拒绝一起交；空着或正在用输入法时不交", () => {
+		mount(frame("审批"));
+		settle();
+		click("说明原因");
+		const field = screen.getByRole("textbox", { name: "说明原因" });
+		expect(field).toHaveFocus();
+		fireEvent.keyDown(field, { key: "Enter" });
+		fireEvent.change(field, { target: { value: "只跑这一个文件" } });
+		fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+		expect(sent()).toEqual([]);
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(sent()).toEqual([
+			["T-tool", reply("Deny"), { note: { text: "只跑这一个文件" } }],
+		]);
+	});
+
+	it("长脚本先看全文才出现「运行」", () => {
+		mount(frame("审批 脚本"));
+		expect(screen.getByText(/还有 \d+ 行没显示/)).toBeVisible();
+		expect(names()).toEqual(["拒绝", "说明原因", "看全文"]);
+		act(() => click("看全文"));
+		expect(screen.getByText(/git status --short/)).toBeVisible();
+		expect(names()).toContain("运行");
+	});
+
+	it("看不全的只能拒绝", () => {
+		mount(frame("审批 看不全"));
+		expect(names()).toEqual(["拒绝", "说明原因"]);
+		expect(screen.getByText("内容太长，这里看不全，只能拒绝。")).toBeVisible();
+	});
+});

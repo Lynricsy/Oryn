@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionUiRequest } from "../omp/types";
+import { OmpCommandError, realtime } from "../realtime/socket";
+import { clearAskSends, sendAskAnswer } from "./ask-send";
+import { getThreadStore } from "./stores";
+
+const T = "T-note";
+const deny = {
+	type: "extension_ui_response",
+	id: "a1",
+	value: "Deny",
+} as const;
+const pending = () =>
+	getThreadStore(T)
+		.getState()
+		.pendingUi.map((r) => r.id);
+
+describe("拒绝并附说明", () => {
+	const order: string[] = [];
+	let say: ReturnType<typeof vi.spyOn>;
+	beforeEach(() => {
+		order.length = 0;
+		vi.spyOn(realtime, "answerUi").mockImplementation(async () => {
+			order.push("deny");
+		});
+		say = vi.spyOn(realtime, "answerByMessage").mockImplementation(async () => {
+			order.push("note");
+		});
+		const req = {
+			type: "extension_ui_request",
+			id: "a1",
+			method: "select",
+			title: "Allow tool: bash\nCommand: ls",
+			options: ["Approve", "Deny"],
+		} as ExtensionUiRequest;
+		getThreadStore(T)
+			.getState()
+			.apply([{ type: "frame", frame: req }]);
+	});
+	afterEach(() => {
+		clearAskSends();
+		vi.restoreAllMocks();
+	});
+
+	it("说明送到之后才交拒绝", async () => {
+		let arrive = () => {};
+		say.mockImplementation(
+			() =>
+				new Promise<void>((resolve) => {
+					arrive = () => {
+						order.push("note");
+						resolve();
+					};
+				}),
+		);
+		const sent = sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		await Promise.resolve();
+		expect(order).toEqual([]);
+		arrive();
+		await sent;
+		expect(order).toEqual(["note", "deny"]);
+	});
+
+	it("说明没送到就不拒绝，卡片留着；没等到回执时用同一个键重试，不会说两遍", async () => {
+		say.mockRejectedValueOnce(new OmpCommandError("steer", "timeout", "x"));
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		expect(order).toEqual([]);
+		expect(pending()).toEqual(["a1"]);
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		expect(order).toEqual(["note", "deny"]);
+		const [first, second] = say.mock.calls;
+		expect(second?.[2]).toBe(first?.[2]);
+	});
+
+	it("说明被退回时同样不当作已经答过，重试换新的键", async () => {
+		say.mockRejectedValueOnce(
+			new OmpCommandError("steer", "send_returned", "x"),
+		);
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		expect(order).toEqual([]);
+		expect(pending()).toEqual(["a1"]);
+		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });
+		const [first, second] = say.mock.calls;
+		expect(second?.[2]).not.toBe(first?.[2]);
+	});
+});

@@ -49,6 +49,11 @@ export interface AskSend {
 	error?: unknown;
 	/** 带密钥引用的回答：不走作答帧，改发这条消息（它会结束提问） */
 	message?: string;
+	/**
+	 * 拒绝时附的说明：先作为主人的消息送到，再交拒绝。反过来 agent 一收到拒绝就接着做，说明会落在它的下一步后面。
+	 * `key` 是这条消息的幂等键，重试不会再说一遍。
+	 */
+	note?: { text: string; key: string };
 	/** 主人点的「不回答」（见 {@link declineAsk}） */
 	declined?: boolean;
 	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
@@ -121,7 +126,13 @@ export function declineAsk(threadId: string, reqId: string): Promise<void> {
 export async function sendAskAnswer(
 	threadId: string,
 	response: ExtensionUiResponse,
-	{ declined, message }: Pick<AskSend, "declined" | "message"> = {},
+	{
+		declined,
+		message,
+		note: said,
+	}: Pick<AskSend, "declined" | "message"> & {
+		note?: { text: string; key?: string };
+	} = {},
 ): Promise<void> {
 	const id = idOf(threadId, response.id);
 	const prev = store.getState()[id];
@@ -135,6 +146,12 @@ export async function sendAskAnswer(
 		getThreadStore(threadId)
 			.getState()
 			.pendingUi.find((r) => r.id === response.id) ?? prev?.req;
+	const note = said && {
+		text: said.text,
+		key:
+			said.key ??
+			(prev?.note?.text === said.text ? prev.note.key : commandKey()),
+	};
 	/** 刷新之前提交过的没有 `prev`，只在草稿里有记录 */
 	const again = prev !== undefined || askSentOf(threadId, response.id);
 	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
@@ -144,18 +161,36 @@ export async function sendAskAnswer(
 		store.setState(
 			error === undefined
 				? rest
-				: { ...rest, [id]: { key, response, req, declined, message, error } },
+				: {
+						...rest,
+						[id]: { key, response, req, declined, message, note, error },
+					},
 			true,
 		);
 	};
-	store.setState({ [id]: { key, response, req, declined, message } });
+	store.setState({ [id]: { key, response, req, declined, message, note } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
+	if (note) {
+		try {
+			await realtime.answerByMessage(threadId, note.text, note.key);
+		} catch (e) {
+			if (ended()) return;
+			// 说明没送到就不交拒绝。明确失败的键服务端只会重放那次的错误，重试换新键
+			if (answerFailure(e) !== "unsure") note.key = commandKey();
+			if (!again) markAskSent(threadId, response.id, undefined);
+			settle(e);
+			return;
+		}
+		if (ended()) return;
+	}
 	try {
 		if (message === undefined)
 			await realtime.answerUi(threadId, response, key, (cancel) =>
-				store.setState({ [id]: { key, response, req, declined, cancel } }),
+				store.setState({
+					[id]: { key, response, req, declined, note, cancel },
+				}),
 			);
 		else await realtime.answerByMessage(threadId, message, key);
 		if (ended()) return;

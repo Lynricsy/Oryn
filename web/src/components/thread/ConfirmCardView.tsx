@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import {
 	type ConfirmCard,
+	cardTitle,
 	describeCard,
 	describeFact,
 } from "../../lib/confirm-card";
@@ -40,12 +41,15 @@ export function ConfirmCardView({
 }): ReactNode {
 	const { t } = useTranslation();
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
+	// 卡头已经写了要做什么；说明里多出时刻或重复规则时才再写一句
+	const extra = card.at !== undefined || card.repeat !== undefined;
+	const titled = cardTitle(card, t, (k) => i18n.exists(k)) !== null;
 	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
 	const details = card.params;
 	const diff = card.diff;
 	return (
 		<div data-testid="confirm-card" className="flex flex-col gap-2.5">
-			{line ? (
+			{line && titled && !extra ? null : line ? (
 				<p
 					data-testid="confirm-card-line"
 					className="m-0 font-medium text-fg text-sm leading-5"

@@ -19,13 +19,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	useBotIdentity,
-	useIdentity,
-	useRoleIdentities,
-} from "../../api/identity-queries";
 import { useMainSpeech } from "../../api/main-messages-queries";
-import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import {
 	resolveAskThread,
 	useContextTarget,
@@ -37,7 +31,6 @@ import {
 	isGuidedGoalKickoff,
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
-import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
 import { RowRevealedContext } from "../../lib/reveal-open";
 import {
@@ -45,7 +38,6 @@ import {
 	type RoleFace,
 	resolveTurnRole,
 	type SourceTrail,
-	siteRoleFaces,
 	trailOf,
 } from "../../lib/turn-role";
 import { parseViewReceipt } from "../../lib/view/answer";
@@ -94,6 +86,7 @@ import {
 	useTranscriptContext,
 } from "./context";
 import { ArrivalLog, EnterArmedContext, INTRO_MS } from "./entrance";
+import { NO_FACES, speakerName, useThreadIdentities } from "./identities";
 import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
 	assistantEdges,
@@ -763,7 +756,6 @@ function PendingPrompt({ text }: { text: string }) {
 	);
 }
 
-const NO_FACES: readonly RoleFace[] = [];
 /** 只读且没给身份（旧分享页、其它只读视图）：一律默认品牌标，不读任何设置。 */
 const DEFAULT_IDENTITIES: TurnIdentities = {
 	faces: NO_FACES,
@@ -776,42 +768,8 @@ const DEFAULT_IDENTITIES: TurnIdentities = {
  * - 普通对话（R5）：设了头像的 role、没设头像的内置 role（默认字形），回落为默认 Agent 身份。
  */
 function useTurnIdentities(): TurnIdentities {
-	const { t } = useTranslation();
 	const { threadId, readOnly, identities } = useTranscriptContext();
-	const own = !identities && !readOnly;
-	const assistantKind =
-		useIndex((s) => s.threads[threadId]?.kind) === "assistant";
-	// 助手对话按所属 Bot 取身份（M44；没有 botId 的旧对话归主 Bot）
-	const botId = useIndex((s) => {
-		const t = s.threads[threadId];
-		return t ? threadBotId(t) : PRIMARY_BOT_ID;
-	});
-	const roles = useRoleIdentities(own && !assistantKind).data?.roles;
-	const assistant = useBotIdentity(botId, own && assistantKind);
-	const agent = useIdentity("agent", own && !assistantKind).data;
-	const assistantName = t("tabBar.assistant");
-	const mine = useMemo<TurnIdentities>(() => {
-		if (assistantKind)
-			return {
-				faces: NO_FACES,
-				fallback: {
-					name: assistant.name || assistantName,
-					avatar: assistant.avatar,
-				},
-				fallbackKind: "assistant",
-			};
-		return {
-			faces: siteRoleFaces(roles),
-			fallback: {
-				name: agent?.name?.trim() || undefined,
-				avatar: {
-					avatarIcon: agent?.avatarIcon,
-					avatarImage: agent?.avatarImage,
-				},
-			},
-			fallbackKind: "agent",
-		};
-	}, [roles, assistantKind, assistant, assistantName, agent]);
+	const mine = useThreadIdentities(threadId, !identities && !readOnly);
 	return identities ?? (readOnly ? DEFAULT_IDENTITIES : mine);
 }
 
@@ -844,12 +802,7 @@ function TurnHead({
 		? modelLabel({ id: model.model, provider: model.provider }, known)
 		: null;
 	const kind = face ? "role" : identities.fallbackKind;
-	const name = face
-		? face.name ||
-			(Object.hasOwn(BUILTIN_ROLE_NAMES, face.role)
-				? t(`roles.names.${face.role as BuiltinRole}`)
-				: face.role)
-		: identities.fallback?.name;
+	const name = speakerName(face, identities, t);
 	return (
 		<div
 			className="flex h-7 min-w-0 items-center gap-2"

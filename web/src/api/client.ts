@@ -88,7 +88,8 @@ export const DEFAULT_MUTATION_TIMEOUT_MS = 60_000;
 export const WS_TICKET_TIMEOUT_MS = 8_000;
 /** 与 `components/changes/git.ts` 的 `GIT_REQUEST_TIMEOUT_MS` 对齐，避免提前截断 git 请求自己的 30s 信号。 */
 const GIT_TIMEOUT_MS = 30_000;
-/** 服务端要跑很久才应答的写请求（主人记忆主题整理：Hindsight reflect 整体上限 300s；同步下载安装 1Password `op` CLI）。 */
+/** 服务端要跑很久才应答的写请求（主人记忆主题整理：Hindsight reflect 整体上限 300s；同步下载安装 1Password `op` CLI；
+ * 核对、撤回、恢复一轮的文件改动，大仓库要逐个比对文件）。 */
 const SLOW_MUTATION_TIMEOUT_MS = 360_000;
 /** 导出（Chromium 样机 / PDF / Bot / 记忆导出）与大文件读取的宽松超时。 */
 const LONG_READ_TIMEOUT_MS = 120_000;
@@ -99,11 +100,14 @@ const WS_TICKET_RE = /\/api\/v1\/ws-ticket(?:$|\?)/;
 const ORB_GIT_RE = /\/api\/v1\/orbs\/[^/]+\/git\//;
 const LONG_READ_RE = /\/(?:export(?:$|\?)|exports\/|file(?:$|\?)|blobs\/)/;
 const SLOW_MUTATION_RE =
-	/\/api\/v1\/(?:owner-memory\/curate|passwords\/onepassword\/install)(?:$|\?)/;
+	/\/api\/v1\/(?:owner-memory\/curate|passwords\/onepassword\/install|orbs\/[^/]+\/git\/turn-undo(?:\/preview|\/restore)?)(?:$|\?)/;
 
 function defaultTimeoutMs(method: string, url: string): number {
 	if (WS_TICKET_RE.test(url)) return WS_TICKET_TIMEOUT_MS;
-	if (ORB_GIT_RE.test(url)) return GIT_TIMEOUT_MS;
+	if (ORB_GIT_RE.test(url))
+		return SLOW_MUTATION_RE.test(url)
+			? SLOW_MUTATION_TIMEOUT_MS
+			: GIT_TIMEOUT_MS;
 	if (!isMutation(method)) {
 		return LONG_READ_RE.test(url)
 			? LONG_READ_TIMEOUT_MS

@@ -78,9 +78,11 @@ export function turnAnswers(messages: readonly JsonRecord[]): Answer[] {
 			return;
 		}
 		let supplement = advised;
-		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留
-		if (rested && !advised && failed !== undefined && text.startsWith(failed))
-			supplement = answers.pop()?.supplement ?? false;
+		// 出错断开后自动重试：从头重说的，断掉的半截不再要；从断点接着写的，两截都留，同属一段
+		if (rested && !advised && failed !== undefined) {
+			supplement = answers.at(-1)?.supplement ?? false;
+			if (text.startsWith(failed)) answers.pop();
+		}
 		answers.push({ index, supplement });
 		rested = true;
 		advised = false;

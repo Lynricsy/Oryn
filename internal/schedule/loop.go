@@ -241,6 +241,13 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 	s.enqueue(event{kind: evTurn, runID: ev.Tag, threadID: ev.ThreadID, turn: ev})
 }
 
+// TurnSupplemented 实现 threads.SupplementObserver：运行结算之后又有补充，再交给助手一条；运行记录不改。
+func (s *Service) TurnSupplemented(ev threads.TurnEvent) {
+	if strings.HasPrefix(ev.Tag, RunTagPrefix) {
+		s.enqueue(event{kind: evSupplement, runID: ev.Tag, threadID: ev.ThreadID, turn: ev})
+	}
+}
+
 // EntriesAppended 实现 threads.Observer：线程上有等可验证终态的恢复运行时入队重查（补充契约 C1.7）。
 // O(1)，不读库。
 func (s *Service) EntriesAppended(threadID string) {
@@ -285,6 +292,12 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.onRecheck(ctx, ev.threadID)
 		case evSettleTimeout:
 			s.onSettleTimeout(ctx, ev.runID)
+		case evSupplement:
+			if run, err := s.st.Q.GetScheduleRun(ctx, ev.runID); err != nil {
+				slog.Warn("schedule: 读取运行失败，补充没有交给助手", "run", ev.runID, "err", err)
+			} else {
+				s.handOff(ctx, run, ev.threadID, OutcomeSupplement, ev.turn, "")
+			}
 		case evGate:
 			s.onGate(ctx, ev.runID, ev.gate)
 		}
@@ -939,7 +952,7 @@ func (s *Service) handOff(ctx context.Context, run db.ScheduleRun, threadID, out
 		Restricted: run.Trigger == triggerWebhook, BotID: deref(sc.BotID),
 	}
 	if ev.HasText {
-		h.Text = ev.Text
+		h.Text = ev.TextWithin(HandOffTextRunes)
 	}
 	s.cfg.HandOff(ctx, h)
 }

@@ -133,24 +133,6 @@ describe("UiRequestCard", () => {
 			screen.getByText("a.md already exists. Overwrite it?"),
 		).toBeVisible();
 	});
-
-	it("工具审批 select：标题栏只放首行，Reason 成键值，参数等宽原样可见", () => {
-		const { container } = card({
-			type: "extension_ui_request",
-			id: "s1",
-			method: "select",
-			title:
-				"Allow tool: bash\nReason: writes outside cwd\nCommand: rm -rf /tmp/x",
-			options: ["Approve", "Deny"],
-		});
-		expect(container.querySelector("h3")?.textContent).toBe("Allow tool: bash");
-		expect(container.querySelector("dd")?.textContent).toBe(
-			"writes outside cwd",
-		);
-		expect(container.querySelector("pre")?.textContent).toBe(
-			"Command: rm -rf /tmp/x",
-		);
-	});
 });
 
 describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
@@ -282,7 +264,9 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(container.querySelector("h3")?.textContent).toBe(
 			"删除定时「Daily report」？",
 		);
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
 		fireEvent.click(screen.getByRole("button", { name: "是" }));
+		vi.restoreAllMocks();
 		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "cfm_1",
@@ -335,7 +319,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		const details = screen.getByTestId("confirm-card-details");
 		expect(details.tagName).toBe("DETAILS");
 		expect(details).toHaveTextContent("look at the backup");
-		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
 	});
 
 	it("api_call 卡：标题与说明都是中文（操作名来自控制面的中文名），带代码的说明显示译文，没有英文正文", () => {
@@ -375,7 +359,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
 	});
 
-	it("过了批准截止：写明作废，「是」不可点", () => {
+	it("过了批准截止：写明作废，不能再批", () => {
 		const past = Date.now() - 60_000;
 		const req = {
 			...base,
@@ -395,7 +379,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
 			"这张卡作废了",
 		);
-		expect(screen.getByRole("button", { name: "是" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "允许" })).toBeDisabled();
 	});
 
 	it("改配置文件：显示打码后的前后对比，改过的密钥标「已更改」", () => {
@@ -420,9 +404,9 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			},
 		};
 		card(req);
-		expect(screen.getByTestId("confirm-card-line")).toHaveTextContent(
-			"修改 Agent 配置文件 mcp.json",
-		);
+		// 要做什么卡头已经写了，不再说第二遍
+		expect(screen.getByRole("heading")).toHaveTextContent("mcp.json");
+		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
 		const diff = screen.getByTestId("confirm-card-diff");
 		expect(diff).toHaveTextContent("密钥类的值已打码");
 		expect(diff).toHaveTextContent('"token": "*** （已更改）"');
