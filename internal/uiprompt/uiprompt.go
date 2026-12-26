@@ -154,6 +154,11 @@ func parse(frame json.RawMessage, l Labels) plan {
 		pl.prompt = Prompt{Title: oneLine(r.Title), Body: r.Message, Options: []string{l.Yes, l.No}, Supported: true}
 		pl.confirm = true
 		pl.answer = func(opt int, _ string) any { return confirmAnswer{opt == 0} }
+		if r.Oryn.incomplete() {
+			// 看不全的不能批准，只留拒绝
+			pl.prompt.Options, pl.confirm = []string{l.No}, false
+			pl.answer = func(int, string) any { return confirmAnswer{false} }
+		}
 	case "input", "editor":
 		ok := r.Method == "editor" || (!r.Secret && r.AuthCodeFor == "" && r.LoginPromptFor == "")
 		pl.prompt = Prompt{Title: oneLine(r.Title), FreeText: true, Supported: ok}
@@ -735,10 +740,16 @@ type orynCard struct {
 		Params string `json:"params"`
 		// ParamsTruncated 为真时 Params 不是全文
 		ParamsTruncated bool `json:"paramsTruncated"`
+		Diff            struct {
+			Omitted bool `json:"omitted"`
+		} `json:"diff"`
 	} `json:"card"`
 }
 
 func (o orynCard) gate() bool { return o.Action == "gate_review" }
+
+// incomplete 报告确认卡上看不到完整内容（参数被截断，或改动太大只给了字节数）：只能拒绝。
+func (o orynCard) incomplete() bool { return o.Card.ParamsTruncated || o.Card.Diff.Omitted }
 
 func (o orynCard) review() bool {
 	if o.gate() {
@@ -748,7 +759,7 @@ func (o orynCard) review() bool {
 				return slices.Contains([]string{"irreversible", "account_security", "shares_outside"}, w)
 			})
 	}
-	return o.Card.ParamsTruncated || long(o.Card.Params) ||
+	return o.incomplete() || long(o.Card.Params) ||
 		slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
 		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
 }
@@ -956,6 +967,9 @@ func AnswerText(frame json.RawMessage, text string) (json.RawMessage, error) {
 		case containsFold(confirmNo, text):
 			return respond(pl.req.ID, pl.answer(1, ""))
 		}
+	}
+	if pl.req.Method == "confirm" && containsFold(confirmNo, text) {
+		return respond(pl.req.ID, confirmAnswer{false}) // 只留拒绝的确认卡
 	}
 	if !pl.prompt.FreeText {
 		return nil, ErrNeedOption

@@ -224,6 +224,6 @@ describe("工具审批卡", () => {
 	it("看不全的只能拒绝", () => {
 		mount(frame("审批 看不全"));
 		expect(names()).toEqual(["拒绝", "说明原因"]);
-		expect(screen.getByText("这里看不到完整内容，只能拒绝。")).toBeVisible();
+		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
 	});
 });

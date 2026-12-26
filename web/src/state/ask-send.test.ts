@@ -73,6 +73,20 @@ describe("拒绝并附说明", () => {
 		expect(second?.[2]).toBe(first?.[2]);
 	});
 
+	it("没确认送达之后断着网再点：不换键，连上后仍是同一条说明", async () => {
+		const fail = (code: string, message = "") =>
+			say.mockRejectedValueOnce(new OmpCommandError("steer", code, message));
+		fail("send_unconfirmed");
+		await sendAskAnswer(T, deny, { note: { text: "别跑" } });
+		fail("disconnected", "not connected");
+		await sendAskAnswer(T, deny, { note: { text: "别跑" } });
+		await sendAskAnswer(T, deny, { note: { text: "别跑" } });
+		const keys = say.mock.calls.map((c: unknown[]) => c[2]);
+		expect(keys).toHaveLength(3);
+		expect(new Set(keys).size).toBe(1);
+		expect(order).toEqual(["note", "deny"]);
+	});
+
 	it("别处已经处理：说明没发，也不再交拒绝", async () => {
 		say.mockRejectedValueOnce(new OmpCommandError("steer", "ui_resolved", "x"));
 		await sendAskAnswer(T, deny, { note: { text: "只跑一个" } });

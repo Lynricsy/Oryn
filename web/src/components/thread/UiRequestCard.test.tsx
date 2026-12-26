@@ -274,6 +274,25 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		});
 	});
 
+	it.each([
+		["参数被截断", { kind: "write_skill", params: "x", paramsTruncated: true }],
+		[
+			"改动太大只有字节数",
+			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
+		],
+	])("%s：写明内容不完整，只能拒绝", (_, c) => {
+		const req = {
+			...base,
+			id: "cfm_cut",
+			oryn: { action: "write_skill", card: c },
+		};
+		card(req);
+		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
+		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
+		for (const name of [/允许/, /^是$/, /看全文/])
+			expect(screen.queryByRole("button", { name })).toBeNull();
+	});
+
 	it("没有对应文案的动作回落到帧的 title", () => {
 		const req = {
 			...base,

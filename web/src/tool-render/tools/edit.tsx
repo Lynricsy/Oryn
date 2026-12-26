@@ -2,6 +2,7 @@
  * `edit` / `apply_patch` — 改文件。输入段是补丁本身，按文件拆成文件头条 + 操作行（`PUT 3.=3:`、`@@`）
  * 与新增 / 删除的正文；输出段逐文件给出真实改动：文件头条（首个改动行、新建 / 删除 / 移动、该文件的
  * +N −M）下接带行号栏的 diff，诊断按文件分组。头部读数是全部改动的 +N −M（多文件时附文件数）。
+ * 写成了的改动排在前面，补丁指令收在卡片底部（见 `foldedInput`）。
  * 结果形状见 oryn-core `tui/src/tools/edit.ts`（`EditToolDetails` / `perFileResults`）。
  */
 import type { TFunction } from "i18next";
@@ -67,6 +68,8 @@ export function describeOpLine(
 	t: TFunction,
 ): string | null {
 	const text = line.trim();
+	// 后面带正文的 Core 不收，照原样显示
+	if (/^(?:REM$|MV\s)/.test(text) && body !== false) return null;
 	if (text === "REM") return t("toolRender.edit.op.removeFile");
 	const dest = /^MV\s+(.+)$/.exec(text)?.[1];
 	if (dest) return t("toolRender.edit.op.move", { path: dest });
@@ -123,7 +126,9 @@ function hasBody(rows: readonly CodeRow[], at: number): boolean | null {
 	let body = false;
 	for (const row of rows.slice(at + 1)) {
 		if (row.kind === "hunk") {
-			if (/^(?:PUT|CUT|REM|MV)\b/.test(row.text)) break;
+			// 正文也可能以这些词开头（`PUT("/items")`）：认得出的操作行才算正文结束
+			if (OP_AT_RE.test(row.text) || /^(?:REM|MV\s+\S.*)$/.test(row.text))
+				break;
 			return null;
 		}
 		if (row.kind === "add") body = true;
@@ -463,9 +468,11 @@ function replaceRows(oldText: string, newText: string): CodeRow[] {
 function ReplaceBody({
 	edit,
 	path,
+	full,
 }: {
 	edit: Record<string, unknown>;
 	path: string | null;
+	full?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const oldText = str(edit.old_string);
@@ -483,7 +490,7 @@ function ReplaceBody({
 			<CodeLines
 				rows={replaceRows(oldText ?? "", newText ?? "")}
 				lang={path ? languageFromPath(path) : null}
-				maxLines={20}
+				maxLines={full ? Number.POSITIVE_INFINITY : 20}
 				signs
 			/>
 		</div>
@@ -494,9 +501,11 @@ function ReplaceBody({
 function EditEntry({
 	entry,
 	path,
+	full,
 }: {
 	entry: unknown;
 	path: string | null;
+	full?: boolean;
 }): ReactNode {
 	if (!isRecord(entry)) return <InvalidArg what="edit" />;
 	const op = str(entry.op);
@@ -507,7 +516,7 @@ function EditEntry({
 		(rename ? languageFromPath(rename) : null);
 	const diff = str(entry.diff);
 	if (str(entry.old_string) !== null || str(entry.new_string) !== null)
-		return <ReplaceBody edit={entry} path={filePath} />;
+		return <ReplaceBody edit={entry} path={filePath} full={full} />;
 	return (
 		<div className="tv-fgroup">
 			{filePath && (
@@ -523,17 +532,21 @@ function EditEntry({
 							.split("\n")
 							.map((text, i) => ({ kind: "add", no: i + 1, text }))}
 						lang={lang}
-						maxLines={16}
+						maxLines={full ? Number.POSITIVE_INFINITY : 16}
 					/>
 				) : (
-					<DiffBlock diff={diff} lang={lang} maxLines={20} />
+					<DiffBlock
+						diff={diff}
+						lang={lang}
+						maxLines={full ? Number.POSITIVE_INFINITY : 20}
+					/>
 				))}
 		</div>
 	);
 }
 
 /** 输入段：补丁按文件拆开（文件头条右侧是操作数），替换模式给旧 / 新文本，批量模式逐项列出。 */
-function Input({ args, plainOps }: ToolRenderProps): ReactNode {
+function Input({ args, plainOps, full }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const input = str(args.input) ?? str(args._input);
 	const argPath = str(args.file_path) ?? str(args.path);
@@ -568,7 +581,7 @@ function Input({ args, plainOps }: ToolRenderProps): ReactNode {
 								: f.rows
 						}
 						lang={languageFromPath(f.path)}
-						maxLines={12}
+						maxLines={full ? Number.POSITIVE_INFINITY : 12}
 						signs
 					/>
 				</div>
@@ -579,9 +592,11 @@ function Input({ args, plainOps }: ToolRenderProps): ReactNode {
 				)}
 			{Array.isArray(args.edits) &&
 				args.edits.map((e, i) => (
-					<EditEntry key={i} entry={e} path={argPath} />
+					<EditEntry key={i} entry={e} path={argPath} full={full} />
 				))}
-			{!Array.isArray(args.edits) && <ReplaceBody edit={args} path={argPath} />}
+			{!Array.isArray(args.edits) && (
+				<ReplaceBody edit={args} path={argPath} full={full} />
+			)}
 		</>
 	);
 }
@@ -595,6 +610,7 @@ function FileSection({
 	/** 多文件时每个文件头条带自己的 +N −M（单文件时它就是头部读数）。 */
 	many: boolean;
 }): ReactNode {
+	const { t } = useTranslation();
 	const target = entry.path ?? entry.move;
 	// Core 的移动结果里 `path` 就是目标：头条写原路径，后面接「移动到」
 	const path = entry.sourcePath ?? target;
@@ -610,6 +626,15 @@ function FileSection({
 					from={entry.isError ? null : entry.firstChangedLine}
 				>
 					<OpLabel op={entry.op} move={move !== path ? move : null} />
+					{(entry.isError || entry.rejected) && (
+						<Badge tone={landed(entry) && !entry.isError ? "warn" : "err"}>
+							{t(
+								landed(entry) && !entry.isError
+									? "toolRender.edit.partly"
+									: "toolRender.edit.notWritten",
+							)}
+						</Badge>
+					)}
 					{stats && <MetaDiff added={stats.added} removed={stats.removed} />}
 				</FileHead>
 			)}
@@ -674,4 +699,23 @@ function Result({ args, result }: ToolRenderProps): ReactNode {
 	);
 }
 
-export const editRenderer: ToolRenderer = { Summary, Meta, Input, Result };
+/**
+ * 有文件写成了：diff 比补丁指令更能说明改了什么，指令收到卡片底部。一处都没写成时照常先看指令与原因。
+ * 原文是补丁文本；没有补丁文本的（替换、批量模式）给参数的 JSON。
+ */
+function foldedInput({ args, result }: ToolRenderProps): string | null {
+	if (
+		!result ||
+		!editOutcome(args, result).some((e) => !e.isError && landed(e))
+	)
+		return null;
+	return str(args.input) ?? str(args._input) ?? JSON.stringify(args, null, 2);
+}
+
+export const editRenderer: ToolRenderer = {
+	Summary,
+	Meta,
+	Input,
+	Result,
+	foldedInput,
+};

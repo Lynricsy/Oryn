@@ -204,6 +204,8 @@ export interface ToolRenderProps {
 	host?: ToolRenderHost;
 	/** 编辑的操作行写成人话（审批卡）；不给时照原样显示。 */
 	plainOps?: boolean;
+	/** 输入段显示全文，不先截成几行（收在底部的原文点开时）。 */
+	full?: boolean;
 }
 
 /**
@@ -238,6 +240,11 @@ export interface ToolRenderer {
 	 * 只展示模型给出的参数；结果派生的信息放进 `Result`。渲染 null 时整段不出现。
 	 */
 	Input?: ComponentType<ToolRenderProps>;
+	/**
+	 * 结果已经写清这次做了什么时（写成了的编辑），返回参数原文：输出段提到前面，输入段收成卡片底部一行，点开看全文、可复制。
+	 * 返回 null（没写成、还没有结果）或不提供时，照常先输入、后输出。
+	 */
+	foldedInput?(props: ToolRenderProps): string | null;
 	/**
 	 * 展开体「输出」段：执行结果（输出文本、diff、图片、错误、运行中的结构化进度）。
 	 * 渲染 null 时整段不出现。
