@@ -1262,6 +1262,63 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoBranchList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/tags:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoTags
+      summary: 项目仓库的版本（标签）与每版比上一版多了多少提交
+      description: 按创建时间从新到旧，至多 500 个；上一版取同一系列里更早的一个，正式版跳过预发布。
+      responses:
+        '200':
+          description: 版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoTagList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/release-notes:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoReleaseNotes
+      summary: 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+      parameters:
+        - name: tag
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 250 }
+      responses:
+        '200':
+          description: 发布说明；都没有时 `body` 省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoReleaseNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/compare:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: compareProjectRepo
+      summary: 两个版本之间合入了什么、改了哪里
+      parameters:
+        - name: from
+          in: query
+          description: 从哪个分支、标签或提交之后算起；省略时从头算起
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+        - name: to
+          in: query
+          description: 到哪个分支、标签或提交为止；省略时取基线分支
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+      responses:
+        '200':
+          description: 合入与文件差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoComparison' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/paths:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15583,6 +15640,79 @@ components:
       type: string
       enum: [pending, success, failure]
       x-enum-varnames: [RepoChecksPending, RepoChecksSuccess, RepoChecksFailure]
+    ProjectRepoRangeCount:
+      type: object
+      required: [commits, mainline]
+      properties:
+        commits: { type: integer, description: 全部提交 }
+        mainline: { type: integer, description: 沿第一个父提交走的个数（一次合入算一个） }
+    ProjectRepoTagList:
+      type: object
+      required: [base, baseCommit, tags, truncated]
+      properties:
+        base: { type: string, description: 基线分支名 }
+        baseCommit: { type: string }
+        latest: { type: string, description: 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签 }
+        unreleased:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoRangeCount'
+          description: '`latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略'
+        tags:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoTag' }
+        truncated: { type: boolean, description: 标签超过 500 个，只列出最近的 }
+    ProjectRepoTag:
+      type: object
+      required: [name, commit, ts, version, prefix, prerelease]
+      properties:
+        name: { type: string }
+        commit: { type: string, description: 标签指向的提交 }
+        ts:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 附注标签的创建时间，轻量标签取提交时间
+          x-go-name: TS
+        version: { type: boolean, description: 名字里有版本号 }
+        prefix: { type: string, description: '版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空' }
+        prerelease: { type: boolean, description: '版本号后面还有内容（`-rc.1`）' }
+        previous: { type: string, description: 同一系列的上一版；第一版没有 }
+        count:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoRangeCount'
+          description: 比上一版多的提交；历史太长没算时省略
+    ProjectRepoReleaseNotes:
+      type: object
+      properties:
+        body: { type: string, description: Markdown }
+        url: { type: string, x-go-name: URL, description: GitHub Release 的页面；取自附注标签时省略 }
+    ProjectRepoComparison:
+      type: object
+      required: [to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated]
+      properties:
+        from: { type: string, description: 起点的提交 sha }
+        to: { type: string, description: 终点的提交 sha }
+        total: { type: integer, description: 全部提交数 }
+        mainline: { type: integer, description: 合入次数（沿第一个父提交） }
+        commits:
+          type: array
+          description: 每次合入，新到旧，至多 2000 个
+          items: { $ref: '#/components/schemas/ProjectRepoCommit' }
+        files: { type: integer }
+        additions: { type: integer }
+        deletions: { type: integer }
+        areas:
+          type: array
+          description: 按顶层目录分，改得多的在前，至多 12 块
+          items: { $ref: '#/components/schemas/ProjectRepoArea' }
+        statsPending: { type: boolean, description: 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知 }
+        truncated: { type: boolean, description: 合入超过 2000 次，只列出最近的 }
+    ProjectRepoArea:
+      type: object
+      required: [name, files, lines]
+      properties:
+        name: { type: string, description: 顶层目录；根目录下的文件为空 }
+        files: { type: integer }
+        lines: { type: integer, description: 增加加删除的行数 }
     ProjectRepoCounts:
       type: object
       required: [commits, mainline, branches, tags]

@@ -20701,6 +20701,17 @@ type ProjectRepoActivityDay struct {
 	Deletions *int   `json:"deletions,omitempty"`
 }
 
+// ProjectRepoArea defines model for ProjectRepoArea.
+type ProjectRepoArea struct {
+	Files int `json:"files"`
+
+	// Lines 增加加删除的行数
+	Lines int `json:"lines"`
+
+	// Name 顶层目录；根目录下的文件为空
+	Name string `json:"name"`
+}
+
 // ProjectRepoAvatar 一个提交里的人对上的 GitHub 账号
 type ProjectRepoAvatar struct {
 	// AvatarURL GitHub 头像地址（https）
@@ -20874,6 +20885,37 @@ type ProjectRepoCommitSummary struct {
 	TS TimestampMs `json:"ts"`
 }
 
+// ProjectRepoComparison defines model for ProjectRepoComparison.
+type ProjectRepoComparison struct {
+	Additions int `json:"additions"`
+
+	// Areas 按顶层目录分，改得多的在前，至多 12 块
+	Areas []ProjectRepoArea `json:"areas"`
+
+	// Commits 每次合入，新到旧，至多 2000 个
+	Commits   []ProjectRepoCommit `json:"commits"`
+	Deletions int                 `json:"deletions"`
+	Files     int                 `json:"files"`
+
+	// From 起点的提交 sha
+	From *string `json:"from,omitempty"`
+
+	// Mainline 合入次数（沿第一个父提交）
+	Mainline int `json:"mainline"`
+
+	// StatsPending 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知
+	StatsPending bool `json:"statsPending"`
+
+	// To 终点的提交 sha
+	To string `json:"to"`
+
+	// Total 全部提交数
+	Total int `json:"total"`
+
+	// Truncated 合入超过 2000 次，只列出最近的
+	Truncated bool `json:"truncated"`
+}
+
 // ProjectRepoCounts defines model for ProjectRepoCounts.
 type ProjectRepoCounts struct {
 	Branches int64 `json:"branches"`
@@ -20965,6 +21007,15 @@ type ProjectRepoPullSource string
 // ProjectRepoPullState defines model for ProjectRepoPullState.
 type ProjectRepoPullState string
 
+// ProjectRepoRangeCount defines model for ProjectRepoRangeCount.
+type ProjectRepoRangeCount struct {
+	// Commits 全部提交
+	Commits int `json:"commits"`
+
+	// Mainline 沿第一个父提交走的个数（一次合入算一个）
+	Mainline int `json:"mainline"`
+}
+
 // ProjectRepoRef defines model for ProjectRepoRef.
 type ProjectRepoRef struct {
 	// Annotated 附注标签
@@ -20988,6 +21039,15 @@ type ProjectRepoRefKind string
 type ProjectRepoRefList struct {
 	NextCursor *string          `json:"nextCursor,omitempty"`
 	Refs       []ProjectRepoRef `json:"refs"`
+}
+
+// ProjectRepoReleaseNotes defines model for ProjectRepoReleaseNotes.
+type ProjectRepoReleaseNotes struct {
+	// Body Markdown
+	Body *string `json:"body,omitempty"`
+
+	// URL GitHub Release 的页面；取自附注标签时省略
+	URL *string `json:"url,omitempty"`
 }
 
 // ProjectRepoRole 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
@@ -21036,6 +21096,48 @@ type ProjectRepoStatusState string
 
 // ProjectRepoStatusUnavailableReason defines model for ProjectRepoStatus.UnavailableReason.
 type ProjectRepoStatusUnavailableReason string
+
+// ProjectRepoTag defines model for ProjectRepoTag.
+type ProjectRepoTag struct {
+	// Commit 标签指向的提交
+	Commit string `json:"commit"`
+
+	// Count 比上一版多的提交；历史太长没算时省略
+	Count *ProjectRepoRangeCount `json:"count,omitempty"`
+	Name  string                 `json:"name"`
+
+	// Prefix 版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空
+	Prefix string `json:"prefix"`
+
+	// Prerelease 版本号后面还有内容（`-rc.1`）
+	Prerelease bool `json:"prerelease"`
+
+	// Previous 同一系列的上一版；第一版没有
+	Previous *string `json:"previous,omitempty"`
+
+	// TS 附注标签的创建时间，轻量标签取提交时间
+	TS TimestampMs `json:"ts"`
+
+	// Version 名字里有版本号
+	Version bool `json:"version"`
+}
+
+// ProjectRepoTagList defines model for ProjectRepoTagList.
+type ProjectRepoTagList struct {
+	// Base 基线分支名
+	Base       string `json:"base"`
+	BaseCommit string `json:"baseCommit"`
+
+	// Latest 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签
+	Latest *string          `json:"latest,omitempty"`
+	Tags   []ProjectRepoTag `json:"tags"`
+
+	// Truncated 标签超过 500 个，只列出最近的
+	Truncated bool `json:"truncated"`
+
+	// Unreleased `latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略
+	Unreleased *ProjectRepoRangeCount `json:"unreleased,omitempty"`
+}
 
 // ProjectRepoThreadLink 提交关联的线程
 type ProjectRepoThreadLink struct {
@@ -28025,6 +28127,15 @@ type GetProjectRepoCommitDiffParams struct {
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
 }
 
+// CompareProjectRepoParams defines parameters for CompareProjectRepo.
+type CompareProjectRepoParams struct {
+	// From 从哪个分支、标签或提交之后算起；省略时从头算起
+	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 到哪个分支、标签或提交为止；省略时取基线分支
+	To *string `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // ListProjectRepoPathsParams defines parameters for ListProjectRepoPaths.
 type ListProjectRepoPathsParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
@@ -28038,6 +28149,11 @@ type ListProjectRepoRefsParams struct {
 	// Cursor 上一页返回的 `nextCursor`
 	Cursor *RepoCursorQuery `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int             `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetProjectRepoReleaseNotesParams defines parameters for GetProjectRepoReleaseNotes.
+type GetProjectRepoReleaseNotesParams struct {
+	Tag string `form:"tag" json:"tag"`
 }
 
 // GetProjectRepoTreeParams defines parameters for GetProjectRepoTree.
@@ -34003,6 +34119,9 @@ type ServerInterface interface {
 	// GetProjectRepoCommitDiff 提交里一个文件的 unified diff（M24；合并提交相对第一个父提交，根提交相对空树）
 	// (GET /api/v1/projects/{id}/repo/commits/{sha}/diff)
 	GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request, id ProjectIDPath, sha RepoShaPath, params GetProjectRepoCommitDiffParams)
+	// CompareProjectRepo 两个版本之间合入了什么、改了哪里
+	// (GET /api/v1/projects/{id}/repo/compare)
+	CompareProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params CompareProjectRepoParams)
 	// GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 	// (GET /api/v1/projects/{id}/repo/counts)
 	GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -34015,9 +34134,15 @@ type ServerInterface interface {
 	// ListProjectRepoRefs 项目仓库镜像的分支或标签（M24；按最近提交倒序，默认分支排第一）
 	// (GET /api/v1/projects/{id}/repo/refs)
 	ListProjectRepoRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoRefsParams)
+	// GetProjectRepoReleaseNotes 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+	// (GET /api/v1/projects/{id}/repo/release-notes)
+	GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoReleaseNotesParams)
 	// SyncProjectRepo 立即克隆或拉取项目仓库镜像（M24；已归档项目也可以；在后台进行）
 	// (POST /api/v1/projects/{id}/repo/sync)
 	SyncProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectRepoTags 项目仓库的版本（标签）与每版比上一版多了多少提交
+	// (GET /api/v1/projects/{id}/repo/tags)
+	ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 	// (GET /api/v1/projects/{id}/repo/tree)
 	GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams)
@@ -37330,6 +37455,12 @@ func (_ Unimplemented) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CompareProjectRepo 两个版本之间合入了什么、改了哪里
+// (GET /api/v1/projects/{id}/repo/compare)
+func (_ Unimplemented) CompareProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params CompareProjectRepoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 // (GET /api/v1/projects/{id}/repo/counts)
 func (_ Unimplemented) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
@@ -37354,9 +37485,21 @@ func (_ Unimplemented) ListProjectRepoRefs(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetProjectRepoReleaseNotes 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+// (GET /api/v1/projects/{id}/repo/release-notes)
+func (_ Unimplemented) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoReleaseNotesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // SyncProjectRepo 立即克隆或拉取项目仓库镜像（M24；已归档项目也可以；在后台进行）
 // (POST /api/v1/projects/{id}/repo/sync)
 func (_ Unimplemented) SyncProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRepoTags 项目仓库的版本（标签）与每版比上一版多了多少提交
+// (GET /api/v1/projects/{id}/repo/tags)
+func (_ Unimplemented) ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51720,6 +51863,61 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoCommitDiff(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// CompareProjectRepo operation middleware
+func (siw *ServerInterfaceWrapper) CompareProjectRepo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompareProjectRepoParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompareProjectRepo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetProjectRepoCounts operation middleware
 func (siw *ServerInterfaceWrapper) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request) {
 
@@ -51882,6 +52080,48 @@ func (siw *ServerInterfaceWrapper) ListProjectRepoRefs(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoReleaseNotes operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetProjectRepoReleaseNotesParams
+
+	// ------------- Required query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoReleaseNotes(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SyncProjectRepo operation middleware
 func (siw *ServerInterfaceWrapper) SyncProjectRepo(w http.ResponseWriter, r *http.Request) {
 
@@ -51899,6 +52139,32 @@ func (siw *ServerInterfaceWrapper) SyncProjectRepo(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SyncProjectRepo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectRepoTags operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRepoTags(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRepoTags(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -59631,6 +59897,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/branches", wrapper.ListProjectRepoBranches)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/tags", wrapper.ListProjectRepoTags)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/release-notes", wrapper.GetProjectRepoReleaseNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/compare", wrapper.CompareProjectRepo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/paths", wrapper.ListProjectRepoPaths)

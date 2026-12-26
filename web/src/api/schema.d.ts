@@ -1080,6 +1080,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库的版本（标签）与每版比上一版多了多少提交
+         * @description 按创建时间从新到旧，至多 500 个；上一版取同一系列里更早的一个，正式版跳过预发布。
+         */
+        get: operations["listProjectRepoTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/release-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明） */
+        get: operations["getProjectRepoReleaseNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 两个版本之间合入了什么、改了哪里 */
+        get: operations["compareProjectRepo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/paths": {
         parameters: {
             query?: never;
@@ -12721,6 +12781,75 @@ export interface components {
         };
         /** @enum {string} */
         ProjectRepoChecksState: "pending" | "success" | "failure";
+        ProjectRepoRangeCount: {
+            /** @description 全部提交 */
+            commits: number;
+            /** @description 沿第一个父提交走的个数（一次合入算一个） */
+            mainline: number;
+        };
+        ProjectRepoTagList: {
+            /** @description 基线分支名 */
+            base: string;
+            baseCommit: string;
+            /** @description 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签 */
+            latest?: string;
+            /** @description `latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略 */
+            unreleased?: components["schemas"]["ProjectRepoRangeCount"];
+            tags: components["schemas"]["ProjectRepoTag"][];
+            /** @description 标签超过 500 个，只列出最近的 */
+            truncated: boolean;
+        };
+        ProjectRepoTag: {
+            name: string;
+            /** @description 标签指向的提交 */
+            commit: string;
+            /** @description 附注标签的创建时间，轻量标签取提交时间 */
+            ts: components["schemas"]["TimestampMs"];
+            /** @description 名字里有版本号 */
+            version: boolean;
+            /** @description 版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空 */
+            prefix: string;
+            /** @description 版本号后面还有内容（`-rc.1`） */
+            prerelease: boolean;
+            /** @description 同一系列的上一版；第一版没有 */
+            previous?: string;
+            /** @description 比上一版多的提交；历史太长没算时省略 */
+            count?: components["schemas"]["ProjectRepoRangeCount"];
+        };
+        ProjectRepoReleaseNotes: {
+            /** @description Markdown */
+            body?: string;
+            /** @description GitHub Release 的页面；取自附注标签时省略 */
+            url?: string;
+        };
+        ProjectRepoComparison: {
+            /** @description 起点的提交 sha */
+            from?: string;
+            /** @description 终点的提交 sha */
+            to: string;
+            /** @description 全部提交数 */
+            total: number;
+            /** @description 合入次数（沿第一个父提交） */
+            mainline: number;
+            /** @description 每次合入，新到旧，至多 2000 个 */
+            commits: components["schemas"]["ProjectRepoCommit"][];
+            files: number;
+            additions: number;
+            deletions: number;
+            /** @description 按顶层目录分，改得多的在前，至多 12 块 */
+            areas: components["schemas"]["ProjectRepoArea"][];
+            /** @description 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知 */
+            statsPending: boolean;
+            /** @description 合入超过 2000 次，只列出最近的 */
+            truncated: boolean;
+        };
+        ProjectRepoArea: {
+            /** @description 顶层目录；根目录下的文件为空 */
+            name: string;
+            files: number;
+            /** @description 增加加删除的行数 */
+            lines: number;
+        };
         ProjectRepoCounts: {
             /**
              * Format: int64
@@ -26494,6 +26623,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoBranchList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoTagList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoReleaseNotes: {
+        parameters: {
+            query: {
+                tag: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 发布说明；都没有时 `body` 省略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoReleaseNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    compareProjectRepo: {
+        parameters: {
+            query?: {
+                /** @description 从哪个分支、标签或提交之后算起；省略时从头算起 */
+                from?: string;
+                /** @description 到哪个分支、标签或提交为止；省略时取基线分支 */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 合入与文件差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoComparison"];
                 };
             };
             default: components["responses"]["Error"];

@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	branchesMax   = 500    // 分支概览至多列出多少个（最近有提交的在前）
-	graphMax      = 200000 // 算领先落后时至多读的提交数，超过就不算
+	branchesMax   = 500 // 分支概览至多列出多少个（最近有提交的在前）
 	pullsTTL      = time.Minute
 	pullsFailTTL  = 2 * time.Minute // 查询失败后这段时间内用库里存的，不再问 GitHub
 	pullsTimeout  = 8 * time.Second // 第一次打开时最多等 GitHub 这么久
@@ -82,69 +81,20 @@ func (s *Service) Branches(ctx context.Context, projectID string) (apigen.Projec
 	return out, nil
 }
 
-// aheadBehind 算各头提交比 base 多几个、少几个提交。一次读出整张提交图在内存里数：每个分支起一个 git 进程，上百个分支要十几秒；
-// `%(ahead-behind)` 要 git 2.41，低于它的部署还很多。历史超过 graphMax 时返回 nil。
+// aheadBehind 算各头提交比 base 多几个、少几个提交；历史超过 graphMax 时返回 nil。
 func (s *Service) aheadBehind(ctx context.Context, dir, base string, tips []string) map[string][2]int {
-	res, err := s.gitRead(ctx, dir, scanOutMax, nil, "log", "--format=%H %P", "--max-count="+strconv.Itoa(graphMax+1), "--branches", "--end-of-options", base, "--")
-	if err != nil {
-		slog.Warn("读取提交图", "dir", dir, "err", err)
+	g := s.loadGraph(ctx, dir, "--branches", "--end-of-options", base, "--")
+	if g == nil {
 		return nil
 	}
-	at := map[string]int{}
-	id := func(sha string) int {
-		i, ok := at[sha]
-		if !ok {
-			i = len(at)
-			at[sha] = i
-		}
-		return i
-	}
-	var parents [][]int
-	n := 0
-	for line := range strings.Lines(string(res.out)) {
-		f := strings.Fields(line)
-		var ps []int
-		i := id(f[0])
-		for _, p := range f[1:] {
-			ps = append(ps, id(p))
-		}
-		parents = append(parents, make([][]int, len(at)-len(parents))...)
-		parents[i] = ps
-		n++
-	}
-	if n > graphMax {
-		return nil
-	}
-	// seen[i] 是最近一次走到 i 的那一趟的编号，免得每趟清零
-	seen := make([]int, len(parents))
-	walk := func(tip string, pass int, visit func(int)) {
-		i, ok := at[tip]
-		if !ok {
-			return
-		}
-		stack := []int{i}
-		seen[i] = pass
-		for len(stack) > 0 {
-			i = stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			visit(i)
-			for _, p := range parents[i] {
-				if seen[p] != pass {
-					seen[p] = pass
-					stack = append(stack, p)
-				}
-			}
-		}
-	}
-	inBase, baseN := make([]bool, len(parents)), 0
-	walk(base, 1, func(i int) { inBase[i] = true; baseN++ })
+	inBase, baseN := g.reach(base)
 	out := make(map[string][2]int, len(tips))
-	for k, tip := range tips {
+	for _, tip := range tips {
 		if _, ok := out[tip]; ok {
 			continue
 		}
 		ahead, both := 0, 0
-		walk(tip, k+2, func(i int) {
+		g.walk(tip, func(i int) {
 			if inBase[i] {
 				both++
 			} else {

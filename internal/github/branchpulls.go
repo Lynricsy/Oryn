@@ -125,3 +125,38 @@ func (p branchPull) view() apigen.ProjectRepoPull {
 	v.Checks = &apigen.ProjectRepoChecks{State: apigen.ProjectRepoChecksState(state), Passed: &passed, Failed: &failed, Pending: &pending}
 	return v
 }
+
+// releaseNotesQuery 取一个标签对应的 Release。
+const releaseNotesQuery = `query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description url isDraft}}}`
+
+// ReleaseNotes 以用户身份查项目仓库（须在 github.com）里标签 tag 的 Release 正文与页面地址；没有已发布的 Release 时都为空。
+func (s *Service) ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error) {
+	prj, err := s.st.Q.GetProject(ctx, projectID)
+	if err != nil {
+		if isNoRows(err) {
+			return "", "", nil
+		}
+		return "", "", err
+	}
+	full, ok := githubRepoPath(prj.RepoUrl)
+	if !ok {
+		return "", "", nil
+	}
+	owner, name, _ := strings.Cut(full, "/")
+	var out struct {
+		Repository *struct {
+			Release *struct {
+				Description string `json:"description"`
+				URL         string `json:"url"`
+				IsDraft     bool   `json:"isDraft"`
+			} `json:"release"`
+		} `json:"repository"`
+	}
+	if err := s.graphql(ctx, slotUser, releaseNotesQuery, map[string]any{"owner": owner, "name": name, "tag": tag}, &out); err != nil {
+		return "", "", err
+	}
+	if out.Repository == nil || out.Repository.Release == nil || out.Repository.Release.IsDraft {
+		return "", "", nil
+	}
+	return out.Repository.Release.Description, out.Repository.Release.URL, nil
+}
