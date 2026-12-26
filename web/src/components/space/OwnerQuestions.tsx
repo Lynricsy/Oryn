@@ -285,7 +285,12 @@ function QuestionCard({
 				</AskScope>
 			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
-				<span className="min-w-0 flex-1 text-2xs text-faint">
+				<span
+					className="min-w-0 flex-1 truncate text-2xs text-faint"
+					title={t("space.questions.expires", {
+						time: formatDateTime(q.expiresAt),
+					})}
+				>
 					{t("space.questions.expires", { time: formatDateTime(q.expiresAt) })}
 				</span>
 				<Button variant="ghost" onClick={() => send("dismiss")}>

@@ -23,8 +23,8 @@ interface MockProbe {
 	ownerQuestions: { open: object[] };
 }
 
-/** 页内 mock 一建好就只留下这一条待答；`null` 不改 mock 自带的。 */
-const seed = (page: Page, threadId: string, req: object | null) =>
+/** 页内 mock 一建好就只留下这几条待答；不给就不改 mock 自带的。 */
+const seed = (page: Page, threadId: string, ...reqs: object[]) =>
 	page.addInitScript(
 		([to, pending, space]) => {
 			localStorage.setItem("oryn.debug", "1");
@@ -35,15 +35,31 @@ const seed = (page: Page, threadId: string, req: object | null) =>
 				get: () => mock,
 				set: (m: MockProbe) => {
 					mock = m;
-					if (!pending) return;
+					if (pending.length === 0) return;
 					if (to === space)
-						m.ownerQuestions.open.splice(0, Number.POSITIVE_INFINITY, pending);
-					else m.pendingUi.set(to, [pending]);
+						m.ownerQuestions.open.splice(
+							0,
+							Number.POSITIVE_INFINITY,
+							...pending,
+						);
+					else m.pendingUi.set(to, pending);
 				},
 			});
 		},
-		[threadId, req, SPACE] as const,
+		[threadId, reqs, SPACE] as const,
 	);
+
+/** 弹出或收起软键盘：视觉视口变矮，页面自己算出让位高度（lib/viewport.ts） */
+const keyboard = (page: Page, height: number) =>
+	page.evaluate((px) => {
+		const view = window.visualViewport;
+		if (!view) return;
+		Object.defineProperty(view, "height", {
+			configurable: true,
+			get: () => innerHeight - px,
+		});
+		view.dispatchEvent(new Event("resize"));
+	}, height);
 
 const ui = (method: string, rest: object) => ({
 	type: "extension_ui_request",
@@ -134,25 +150,20 @@ const reachable = (button: Locator) =>
 		return shown(title) ? "" : "标题被盖住";
 	});
 
-for (const [
-	name,
-	{ thread = WORK, req = null, button, pick },
-] of Object.entries(CARDS))
+for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
+	CARDS,
+))
 	test(`${name}：按钮一直看得见，内容自己滚`, async ({ page, isMobile }) => {
-		await seed(page, thread, req);
+		await seed(page, thread, ...(req ? [req] : []));
 		await page.goto(`/t/${thread}`);
 		const card = page.getByTestId("dock-tray").getByRole("dialog");
 		const go = card.getByRole("button", { name: button, exact: true });
 		await expect(go).toBeAttached();
 		for (const height of isMobile ? [844] : [800, 500]) {
 			await page.setViewportSize({ width: isMobile ? 390 : 1280, height });
-			// 手机上再看键盘弹出时：同 lib/viewport.ts 写的让位高度
+			// 手机上再看键盘弹出时
 			for (const kb of isMobile ? [0, 336] : [0]) {
-				await page.evaluate(
-					(px) =>
-						document.documentElement.style.setProperty("--kb-inset", `${px}px`),
-					kb,
-				);
+				await keyboard(page, kb);
 				await expect
 					.poll(() => reachable(go), { message: `高 ${height}，键盘 ${kb}` })
 					.toBe("");
@@ -168,7 +179,7 @@ test("守门人：窗口矮到放不下三个选项时，滚动能够到最后�
 	isMobile,
 }) => {
 	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
-	await page.setViewportSize({ width: 1280, height: 430 });
+	await page.setViewportSize({ width: 1280, height: 340 });
 	await page.goto(`/t/${id("b011")}`);
 	const card = page.getByTestId("dock-tray").getByRole("dialog");
 	const deny = card.getByRole("button", { name: "拒绝", exact: true });
@@ -177,4 +188,259 @@ test("守门人：窗口矮到放不下三个选项时，滚动能够到最后�
 	await card.locator("[data-gate-options]").hover();
 	await page.mouse.wheel(0, 600);
 	await expect.poll(() => reachable(deny)).toBe("");
+});
+
+/** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */
+const rollTo = async (page: Page, target: Locator) => {
+	for (let i = 0; i < 60; i++) {
+		const seen = await target.evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			const kb = Number.parseFloat(
+				getComputedStyle(document.documentElement).getPropertyValue(
+					"--kb-inset",
+				),
+			);
+			const at = document.elementFromPoint(
+				r.x + r.width / 2,
+				r.y + r.height / 2,
+			);
+			// 折成两行时正中可能落在行距上，算在选项里
+			const hit = (el.closest("label") ?? el).contains(at);
+			return r.bottom <= innerHeight - (kb || 0) + 1 && hit;
+		});
+		if (seen) return true;
+		await page.mouse.wheel(0, 40);
+		await page.waitForTimeout(30);
+	}
+	return false;
+};
+
+const EIGHT = {
+	question:
+		"下面这些改动里，哪几项要放进这一版？每一项都可以单独合、单独退，选中的会按顺序做完，没选的先记进待办。",
+	options: Array.from({ length: 8 }, (_, i) => ({
+		label: `第 ${i + 1} 项：把对话页的状态行和提问卡一起改`,
+		description: "这一项前后端都要动，估计半天；不选就先记进待办。",
+	})),
+	multi: true,
+};
+
+/** 视口（浏览器放大 150% 时按比例变小）、文字大小、软键盘高度 */
+const ROOMS: Record<string, [number, number, number?, number?]> = {
+	"窗口高 500": [1280, 500],
+	"窗口高 600": [1280, 600],
+	"窗口高 900": [1280, 900],
+	"窗口高 600，文字 150%": [1280, 600, 1.5],
+	"窗口高 500，放大 150%": [853, 333],
+	手机竖屏: [390, 844],
+	"手机竖屏，键盘弹出": [390, 844, 1, 336],
+	手机横屏: [844, 390],
+	"手机横屏，键盘弹出": [844, 390, 1, 190],
+};
+
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
+	test(`八个长选项（${room}）：每一项、自己写的输入框与提交都够得着`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+		await page.setViewportSize({ width, height });
+		await seed(
+			page,
+			SPACE,
+			...[1, 2, 3].map((n) => ({
+				id: `oqs_${n}`,
+				threadId: SPACE,
+				spaceId: "spc_1",
+				...EIGHT,
+				createdAt: Date.now(),
+				expiresAt: Date.now() + 86_400_000,
+			})),
+		);
+		await page.goto(`/t/${SPACE}`);
+		const card = page.getByTestId("dock-tray").getByRole("dialog");
+		await expect(card.getByText("第 8 项：")).toBeAttached();
+		await page.evaluate(
+			(k) =>
+				document.documentElement.style.setProperty("--text-scale", String(k)),
+			scale,
+		);
+		await keyboard(page, kb);
+		const submit = card.getByRole("button", { name: "提交", exact: true });
+		const flat = kb > 0 && height < 500;
+		// 横屏又弹出键盘时放不下整张卡，提交跟着内容滚
+		if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+		const box = await card.locator("[data-card-scroll]").boundingBox();
+		if (!box) throw new Error("没有卡片");
+		await page.mouse.move(box.x + box.width / 2, box.y + 12);
+		for (let n = 1; n <= 8; n++)
+			expect(
+				await rollTo(page, card.getByText(`第 ${n} 项：`)),
+				`第 ${n} 项`,
+			).toBe(true);
+		await card.getByText("第 8 项：").click();
+		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
+		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
+		else expect(await reachable(submit)).toBe("");
+		// 滚到头不带着后面的对话走
+		const talk = page.locator("[data-ask-keys]").first();
+		const before = await talk.evaluate((el) => el.scrollTop);
+		await page.mouse.wheel(0, 400);
+		await page.waitForTimeout(100);
+		expect(await talk.evaluate((el) => el.scrollTop)).toBe(before);
+		await submit.click();
+		await expect(card.getByText("第 8 项：")).toBeAttached();
+		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(0);
+	});
+
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
+	test(`图片晚到把内容撑高（${room}）：提交不被顶出去，每一项仍够得着`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+		let release = () => {};
+		const held = new Promise<void>((done) => {
+			release = done;
+		});
+		await page.route("https://img.test/**", async (route) => {
+			await held;
+			await route.fulfill({
+				contentType: "image/svg+xml",
+				body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="teal"/></svg>',
+			});
+		});
+		const shot = (name: string) => `![${name}](https://img.test/${name}.svg)`;
+		await page.setViewportSize({ width, height });
+		await seed(
+			page,
+			WORK,
+			ask([
+				{
+					id: "q1",
+					...EIGHT,
+					question: `${EIGHT.question}\n\n${shot("题图")}`,
+					options: EIGHT.options.map((o, i) =>
+						i === 0 || i === 7
+							? { ...o, label: `${o.label} ${shot(`图${i + 1}`)}` }
+							: o,
+					),
+				},
+			]),
+		);
+		await page.goto(`/t/${WORK}`);
+		const card = page.getByTestId("dock-tray").getByRole("dialog");
+		await expect(card.getByText("第 8 项：")).toBeAttached();
+		await page.evaluate(
+			(k) =>
+				document.documentElement.style.setProperty("--text-scale", String(k)),
+			scale,
+		);
+		await keyboard(page, kb);
+		const submit = card.getByRole("button", { name: "提交", exact: true });
+		const flat = kb > 0 && height < 500;
+		if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+		const scroll = card.locator("[data-card-scroll]");
+		const tall = () => scroll.evaluate((el) => el.scrollHeight);
+		const before = await tall();
+		release();
+		await expect
+			.poll(() =>
+				card
+					.locator("img[src^='https://img.test/']")
+					.evaluateAll((all) =>
+						all.map((el) => (el as HTMLImageElement).naturalWidth),
+					),
+			)
+			.toEqual([640, 640, 640]);
+		expect(await tall()).toBeGreaterThan(before);
+		if (!flat) expect(await reachable(submit)).toBe("");
+		const box = await scroll.boundingBox();
+		if (!box) throw new Error("没有卡片");
+		await page.mouse.move(box.x + box.width / 2, box.y + 12);
+		for (const n of [1, 4, 8])
+			expect(
+				await rollTo(page, card.getByText(`第 ${n} 项：`)),
+				`第 ${n} 项`,
+			).toBe(true);
+		await card.getByText("第 8 项：").click();
+		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(1);
+		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
+		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
+		else expect(await reachable(submit)).toBe("");
+	});
+
+test("数字键选中露在外面的选项时，它自己滚进来", async ({ page, isMobile }) => {
+	test.skip(isMobile, "触屏没有数字键");
+	await page.setViewportSize({ width: 1280, height: 500 });
+	await seed(page, WORK, ask([{ id: "q1", ...EIGHT }]));
+	await page.goto(`/t/${WORK}`);
+	const card = page.getByTestId("dock-tray").getByRole("dialog");
+	const last = card.getByText("第 8 项：");
+	await expect(last).toBeAttached();
+	await page.getByTestId("dock-tray").locator("textarea").last().click();
+	// 卡片刚出现的一小会儿不接数字
+	await page.waitForTimeout(600);
+	await page.keyboard.press("8");
+	await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(1);
+	await expect(last).toBeInViewport({ ratio: 1 });
+});
+
+test("收件箱：指针停在长选项上，整页照常往下滚", async ({ page, isMobile }) => {
+	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 1280, height: 600 });
+	await seed(
+		page,
+		id("b010"),
+		ui("select", {
+			title: EIGHT.question,
+			options: Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 项`),
+		}),
+	);
+	await page.goto("/inbox");
+	const card = page.locator("[data-attention-card]", {
+		has: page.getByText("第 14 项", { exact: true }),
+	});
+	const first = card.getByText("第 1 项", { exact: true });
+	await first.hover();
+	expect(await rollTo(page, card.getByText("第 14 项", { exact: true }))).toBe(
+		true,
+	);
+});
+
+test("地方很小时：命令菜单不被裁；写长的草稿清掉后卡片放回来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定");
+	await page.setViewportSize({ width: 1280, height: 440 });
+	await seed(page, WORK, ask([{ id: "q1", ...EIGHT }]));
+	await page.goto(`/t/${WORK}`);
+	const tray = page.getByTestId("dock-tray");
+	const submit = tray
+		.getByRole("dialog")
+		.getByRole("button", { name: "提交", exact: true });
+	await expect.poll(() => reachable(submit)).toBe("");
+	const input = tray.locator("textarea").last();
+	await input.fill(Array.from({ length: 12 }, () => "一行").join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await input.fill("");
+	await expect(tray).not.toHaveAttribute("data-cramped", "");
+	await expect.poll(() => reachable(submit)).toBe("");
+
+	await page.setViewportSize({ width: 1280, height: 330 });
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await input.fill("/");
+	const option = tray
+		.locator("[data-dock-menu]")
+		.getByRole("option", { name: "/queue" });
+	await expect
+		.poll(() =>
+			option.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				const at = document.elementFromPoint(r.x + r.width / 2, r.y + 4);
+				return r.bottom <= innerHeight && el.contains(at);
+			}),
+		)
+		.toBe(true);
 });

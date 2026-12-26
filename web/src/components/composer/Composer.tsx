@@ -1927,15 +1927,9 @@ export const Composer = memo(function Composer({
 				placeholder={
 					ghost && text === ""
 						? ""
-						: askDigits.ready
-							? t("composer.placeholderAskDigits")
-							: busy
-								? t(
-										asking
-											? "composer.placeholderAsk"
-											: BUSY_PLACEHOLDER[busyMode],
-									)
-								: t("composer.placeholder")
+						: askDigits.ready || (busy && asking)
+							? t("composer.placeholderAsk")
+							: t(busy ? BUSY_PLACEHOLDER[busyMode] : "composer.placeholder")
 				}
 				className={`${composerInputClass(expanded, inputPad, mainline ? "min-h-8" : undefined)} ${MIRRORED_INPUT}`}
 				onChange={(e) => {

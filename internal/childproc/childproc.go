@@ -3,6 +3,7 @@
 package childproc
 
 import (
+	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -14,7 +15,9 @@ import (
 // Pdeathsig 跟随的是创建子进程的 OS 线程而不是进程：Start 与 Wait 在同一个锁定且不解锁的 goroutine 里，
 // 子进程退出前这个线程不会结束（goroutine 返回时被锁定的线程随之退出）。返回的通道在 cmd.Wait 返回后
 // 收到它的结果（缓冲 1，没人读也不阻塞）；调用方不得再自己调用 cmd.Wait。
-func Start(cmd *exec.Cmd) (<-chan error, error) {
+//
+// onStart 在启动成功之后、开始 Wait 之前调用：要在进程可能被回收之前取得的东西（procgroup.Open）在这里取。
+func Start(cmd *exec.Cmd, onStart ...func(*os.Process)) (<-chan error, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -26,6 +29,9 @@ func Start(cmd *exec.Cmd) (<-chan error, error) {
 		if err := cmd.Start(); err != nil {
 			started <- err
 			return
+		}
+		for _, f := range onStart {
+			f(cmd.Process)
 		}
 		started <- nil
 		waited <- cmd.Wait()
