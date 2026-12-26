@@ -1196,6 +1196,38 @@ main.pt-safe[data-safe-bleed] {
 		margin-top: -1px;
 		background: var(--warn);
 	}
+	/* 触屏的回翻把手（TouchRail）：手指够得着的 44×52，看得见的是里面那块 */
+	.touch-rail-grip {
+		position: absolute;
+		top: 0;
+		right: 26px;
+		z-index: 20;
+		display: grid;
+		width: 44px;
+		height: 52px;
+		place-items: center;
+		opacity: 0;
+		pointer-events: none;
+		touch-action: none;
+		user-select: none;
+		-webkit-user-select: none;
+		transition: opacity 160ms var(--ease);
+	}
+	.touch-rail-grip[data-on] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.touch-rail-grip > span {
+		display: grid;
+		width: 34px;
+		height: 46px;
+		place-content: center;
+		border-radius: 14px;
+		color: var(--muted);
+	}
+	.touch-rail-grip[data-held] > span {
+		color: var(--brand);
+	}
 	/* 浮层进入：只做进入，退出不做动画 */
 	.pop-in {
 		transition:

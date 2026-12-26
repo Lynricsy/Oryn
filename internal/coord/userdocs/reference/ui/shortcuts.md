@@ -16,6 +16,7 @@ Web 界面的应用级快捷键，以及输入框在两种发送键设置下的�
 | <kbd>Ctrl/⌘</kbd>+<kbd>/</kbd> | 全局助手 | 任何页面 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>1</kbd> – <kbd>Ctrl/⌘</kbd>+<kbd>4</kbd> | 切换分区（线程 / 助手 / 项目 / 更多） | 任何页面 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>F</kbd> | 在对话中查找 | 线程页，焦点不在终端或代码编辑器时；查找条已打开时是浏览器自己的查找 |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> | 上一问 / 下一问 | 电脑上的长对话，输入框里没有字时 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>P</kbd> | 下一个角色模型 | 线程页 |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> | 上一个角色模型 | 线程页 |
 

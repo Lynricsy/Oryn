@@ -3,6 +3,7 @@ package transcript
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,6 +17,8 @@ type Talk struct {
 	Question string
 	// Chars 是正文字数，过程与工具调用不算；一条最多算 talkCharsMax。
 	Chars int
+	// Edited 为真表示这条回复调用了改文件的工具。
+	Edited bool
 }
 
 // talkCharsMax 与 web/src/components/transcript/turn-rail.ts 的 TEXT_CAP 一致。
@@ -51,8 +54,12 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	if m.Role != "user" && m.Role != "assistant" {
 		return t, false
 	}
-	text := blockText(blocks(m.Content))
+	content := blocks(m.Content)
+	text := blockText(content)
 	t = Talk{Role: m.Role, StopReason: m.StopReason, Chars: min(utf8.RuneCountInString(text), talkCharsMax)}
+	if m.Role == "assistant" {
+		t.Edited = slices.ContainsFunc(content, editsFile)
+	}
 	if m.Role != "user" || m.Synthetic || m.Attribution == "agent" || len(m.ParentIrc) > 0 && m.ParentIrc[0] == '{' {
 		return t, true
 	}
@@ -82,4 +89,21 @@ func ownerQuestion(text string) string {
 		text = viewAnswerJSON.ReplaceAllString(m[1], "")
 	}
 	return strings.TrimSpace(attRE.ReplaceAllString(text, " "))
+}
+
+// editsFile 报告这个块是不是改文件的工具调用；write 也用来写 `agent://` 这类地址，那不算。
+func editsFile(b block) bool {
+	if b.Type != "toolCall" {
+		return false
+	}
+	switch b.Name {
+	case "edit", "ast_edit":
+		return true
+	case "write":
+		var a struct {
+			Path string `json:"path"`
+		}
+		return json.Unmarshal(b.Arguments, &a) == nil && a.Path != "" && !strings.Contains(a.Path, "://")
+	}
+	return false
 }

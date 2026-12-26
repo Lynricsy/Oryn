@@ -515,6 +515,12 @@ export function useThreadActions(threadId: string): {
 			onSelect: () => uiStore.getState().setFind(threadId),
 		},
 		{
+			key: "questions",
+			icon: "listBullets",
+			label: t("transcript.questions.title"),
+			onSelect: () => uiStore.getState().setQuestions(threadId),
+		},
+		{
 			key: "share",
 			icon: "share",
 			label: t("share.header.action"),
@@ -621,7 +627,7 @@ export function groupThreadMenu(
 		keys.flatMap((k) => items.find((i) => i.key === k) ?? []);
 	return [
 		pick("rename", "pin", "snooze", "schedule"),
-		pick("find", "fork", "swapOrb", "attachments", "export"),
+		pick("find", "questions", "fork", "swapOrb", "attachments", "export"),
 		[
 			{
 				key: "sharing",

@@ -1067,7 +1067,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "My questions",
+			"open": "Reading: {{text}}. Open my questions",
+			"filter": "Filter",
+			"all": "All",
+			"stopped": "Not finished",
+			"edited": "Changed files",
+			"empty": {
+				"all": "No questions yet",
+				"stopped": "Nothing unfinished",
+				"edited": "No file changes"
+			}
+		},
 		"rail": {
+			"count": "{{i}} of {{n}}",
+			"release": "Release to load",
 			"stopped": "Not finished",
 			"seeking": "Loading that question…",
 			"seekFailed": "Couldn't load it. Tap to retry",

@@ -2657,12 +2657,12 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 
 ## 对话目录
 
-按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, stopped?}[]}`，实现在 `internal/search/outline.go`。
 
 - 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
 - 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
 - `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
-- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`edited` 只认 `edit` / `ast_edit` / `write`（写 `agent://` 这类地址不算），命令行里改的看不出来；`stopped` 看这一轮最后一条回复的 `stopReason`。
 - 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
 - 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
 

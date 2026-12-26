@@ -24069,7 +24069,10 @@ type ThreadOutlineTurn struct {
 	At *TimestampMs `json:"at,omitempty"`
 
 	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
-	Chars   int64  `json:"chars"`
+	Chars int64 `json:"chars"`
+
+	// Edited 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+	Edited  bool   `json:"edited"`
 	EntryID string `json:"entryId"`
 
 	// Seq 提问条目在线程内的序号（定位用）

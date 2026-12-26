@@ -800,6 +800,12 @@ export function ThreadScreen({
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
 	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
 	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const questionsOpen = useUi((s) => s.questionsFor === threadId);
+	const setQuestions = useCallback(
+		(open: boolean) => uiStore.getState().setQuestions(open ? threadId : null),
+		[threadId],
+	);
+	useEffect(() => () => setQuestions(false), [setQuestions]);
 	const [findHits, setFindHits] = useState<readonly number[] | null>(null);
 	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
 	useRegisterActions({
@@ -1016,6 +1022,8 @@ export function ThreadScreen({
 													key={`${threadId}:${process ? "process" : "chat"}`}
 													intentKey={intentKey}
 													findHits={findHits}
+													questionsOpen={questionsOpen}
+													onQuestions={setQuestions}
 													items={transcriptItems}
 													footer={rewind.active ? undefined : transcriptFooter}
 													insetTop={

@@ -273,6 +273,9 @@ export interface UiState {
 	/** 正开着查找条的线程；null 时没开（不持久化）。 */
 	findFor: string | null;
 	setFind(threadId: string | null): void;
+	/** 开着「我的提问」的线程 */
+	questionsFor: string | null;
+	setQuestions(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -474,6 +477,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	setProcess: (processFor) => set({ processFor }),
 	findFor: null,
 	setFind: (findFor) => set({ findFor }),
+	questionsFor: null,
+	setQuestions: (questionsFor) => set({ questionsFor }),
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,

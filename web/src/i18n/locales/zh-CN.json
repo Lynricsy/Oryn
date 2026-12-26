@@ -1067,7 +1067,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "我的提问",
+			"open": "正在看：{{text}}。打开我的提问",
+			"filter": "筛选",
+			"all": "全部",
+			"stopped": "没做完",
+			"edited": "有改动",
+			"empty": {
+				"all": "还没有提问",
+				"stopped": "没有没做完的",
+				"edited": "没有改过文件的"
+			}
+		},
 		"rail": {
+			"count": "第 {{i}} / {{n}} 问",
+			"release": "松手后加载",
 			"stopped": "没做完",
 			"seeking": "正在加载那次提问…",
 			"seekFailed": "没加载出来，点这里重试",

@@ -22828,7 +22828,7 @@ components:
     ThreadOutlineTurn:
       type: object
       description: 主人的一次提问，到下一次提问之前算一轮
-      required: [entryId, seq, text, chars]
+      required: [entryId, seq, text, chars, edited]
       properties:
         entryId: { type: string }
         seq:
@@ -22845,6 +22845,9 @@ components:
           type: integer
           format: int64
           description: 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+        edited:
+          type: boolean
+          description: 这一轮用改文件的工具改过文件（命令行里改的看不出来）
         stopped:
           type: string
           enum: [error, aborted]

@@ -15,6 +15,7 @@ import { botIdentityKey, identityKeys } from "../../api/identity-queries";
 import { mainMessagesKey } from "../../api/main-messages-queries";
 import { qk } from "../../api/queries";
 import { ROLE_DEFAULT_GLYPHS } from "../../lib/avatar-defaults";
+import * as viewport from "../../lib/viewport";
 import {
 	buildM96Transcripts,
 	M96_IDS,
@@ -1778,6 +1779,7 @@ describe("行测高不逐行强制布局", () => {
 					windowStart?: number;
 					onLoadEarlier?: () => Promise<void>;
 					rewind?: ComponentProps<typeof Transcript>["rewind"];
+					onQuestions?: (open: boolean) => void;
 				} = {},
 			) => (
 				<QueryClientProvider client={client}>
@@ -1934,6 +1936,67 @@ describe("行测高不逐行强制布局", () => {
 		await settle();
 		expect(load.mock.calls.length).toBeLessThan(2);
 		expect(rowsInDom(el)).not.toContain("E1");
+	});
+
+	it("Alt 加上下方向键逐问走；输入框里有字时归输入框", async () => {
+		const { tree } = setup();
+		const onQuestions = vi.fn();
+		render(
+			<>
+				{tree(range(1, 200), { onQuestions })}
+				<textarea aria-label="输入框" />
+			</>,
+		);
+		await settle();
+		const rail = screen.getByTestId("turn-rail");
+		const at = () => rail.getAttribute("aria-valuenow");
+		const field = screen.getByLabelText<HTMLTextAreaElement>("输入框");
+		const press = async (init: KeyboardEventInit) => {
+			fireEvent.keyDown(field, init);
+			// 不补发滚动事件，同上
+			await act(() => new Promise<void>((r) => setTimeout(r, 40)));
+		};
+		fireEvent.keyDown(rail, { key: "End" });
+		await act(() => new Promise<void>((r) => setTimeout(r, 40)));
+		await press({ key: "ArrowUp", altKey: true });
+		await press({ key: "ArrowUp", altKey: true });
+		expect(at()).toBe("98");
+		await press({ key: "ArrowDown", altKey: true });
+		expect(at()).toBe("99");
+		await press({ key: "ArrowUp" });
+		field.value = "写到一半";
+		await press({ key: "ArrowUp", altKey: true });
+		expect(at()).toBe("99");
+		fireEvent.keyDown(rail, { key: "Enter" });
+		expect(onQuestions).toHaveBeenCalledWith(true);
+	});
+
+	it("触屏：没有细条；手指往上翻时写着正在看哪一问，点它打开列表；程序滚动不出来", async () => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { tree } = setup();
+		const onQuestions = vi.fn();
+		render(tree(range(1, 200), { onQuestions }));
+		await settle();
+		expect(screen.queryByTestId("turn-rail")).toBeNull();
+		const el = screen.getByTestId("transcript");
+		const move = (top: number) =>
+			act(async () => {
+				el.scrollTop = top;
+				fireEvent.scroll(el);
+				await new Promise<void>((r) => setTimeout(r, 40));
+			});
+		// 第 51 问在 100 * 150 处：停在它的回复上
+		await move(15_000 + 200);
+		expect(screen.queryByTestId("rail-here")).toBeNull();
+		fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+		fireEvent.touchMove(el, { touches: [{ clientY: 160 }] });
+		await move(14_900);
+		await move(14_000);
+		expect(screen.getByTestId("rail-grip")).toHaveAttribute("data-on");
+		const here = screen.getByTestId("rail-here");
+		expect(here).toHaveTextContent(/第 \d+ \/ 100 问/);
+		fireEvent.click(here);
+		expect(onQuestions).toHaveBeenCalledWith(true);
 	});
 
 	it("短对话用普通滚动条", async () => {

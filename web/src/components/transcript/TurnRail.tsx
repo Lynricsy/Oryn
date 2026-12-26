@@ -71,6 +71,10 @@ export function scrollbarWidth(): number {
 export interface RailHandle {
 	/** 滚动位置或内容高度变了：下一帧重画滑块 */
 	paint(): void;
+	/** 正看到哪一问（序号） */
+	seq(): number | null;
+	/** 往上 / 往下走几问（`TurnRail`） */
+	step?(delta: number): void;
 	/** 主人正按着滑块 */
 	dragging: boolean;
 }
@@ -100,6 +104,7 @@ export function TurnRail({
 	onDrag,
 	onDragEnd,
 	onEnd,
+	onList,
 	handle,
 }: {
 	scrollRef: RefObject<HTMLDivElement | null>;
@@ -118,6 +123,8 @@ export function TurnRail({
 	onDragEnd: (movedUp: boolean) => void;
 	/** 回到最新并跟随 */
 	onEnd: () => void;
+	/** 打开「我的提问」 */
+	onList?: () => void;
 	handle: RefObject<RailHandle | null>;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -226,15 +233,21 @@ export function TurnRail({
 		});
 	}, [paintNow]);
 	const dragging = useRef(false);
+	const stepRef = useRef((_delta: number) => {});
 	useImperativeHandle(
 		handle,
 		() => ({
 			paint,
+			seq: () => {
+				const g = geometry();
+				return g ? (live.current.turns[current(g)]?.seq ?? null) : null;
+			},
+			step: (delta) => stepRef.current(delta),
 			get dragging() {
 				return dragging.current;
 			},
 		}),
-		[paint],
+		[paint, geometry, current],
 	);
 	useEffect(
 		() => () => {
@@ -405,6 +418,8 @@ export function TurnRail({
 		};
 		/** 主人自己滚了：键盘接着从看到的地方走 */
 		const release = (e: Event) => {
+			// Alt+↑ / ↓ 也是逐问走（`step`）
+			if (e instanceof KeyboardEvent && (e.altKey || e.key === "Alt")) return;
 			if (e.target !== railRef.current) picked.current = null;
 		};
 		const capture = { capture: true };
@@ -431,10 +446,27 @@ export function TurnRail({
 		};
 	}, [scrollRef, geometry, paint, paintNow]);
 
+	const goTo = (i: number) => {
+		const turn = turns[Math.min(Math.max(0, i), turns.length - 1)];
+		if (!turn) return;
+		picked.current = turn.key;
+		// 目标与现在同在最后一屏时不会滚动，读屏值由这里更新
+		paint();
+		onJump(turn, true);
+	};
+	stepRef.current = (delta) => {
+		const g = geometry();
+		if (g) goTo(current(g) + delta);
+	};
 	const onKeyDown = (e: KeyboardEvent) => {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		const g = geometry();
 		if (!g) return;
+		if (e.key === "Enter" && onList) {
+			e.preventDefault();
+			onList();
+			return;
+		}
 		const now = current(g);
 		const to = {
 			ArrowUp: now - 1,
@@ -453,12 +485,7 @@ export function TurnRail({
 			onEnd();
 			return;
 		}
-		const turn = turns[Math.min(Math.max(0, to), turns.length - 1)];
-		if (!turn) return;
-		picked.current = turn.key;
-		// 目标与现在同在最后一屏时不会滚动，读屏值由这里更新
-		paint();
-		onJump(turn, true);
+		goTo(to);
 	};
 
 	const seg =

@@ -117,6 +117,17 @@ export function railTurns(
 	return out;
 }
 
+/** 还没加载的一次提问 */
+export const aheadTurn = (o: OutlineTurn): RailTurn => ({
+	key: `e${o.seq}`,
+	seq: o.seq,
+	row: -1,
+	message: null,
+	outline: o,
+	stopped: o.stopped !== undefined,
+	weight: BASE + o.chars,
+});
+
 /**
  * 接上还没加载的那些提问。窗口开头那半截并进它所属的那一问；加载进来之后段长仍按目录的字数，滚动条不因翻页变样
  * （目录里最后一问取的时候可能还没写完，不用它的）。
@@ -130,15 +141,7 @@ export function withOutline(
 	const ahead: RailTurn[] = [];
 	for (const o of outline) {
 		if (o.seq > windowStart) break;
-		ahead.push({
-			key: `e${o.seq}`,
-			seq: o.seq,
-			row: -1,
-			message: null,
-			outline: o,
-			stopped: o.stopped !== undefined,
-			weight: BASE + o.chars,
-		});
+		ahead.push(aheadTurn(o));
 	}
 	const rest = turns.map((turn) => {
 		const o = turn.message ? known.get(turn.seq) : undefined;

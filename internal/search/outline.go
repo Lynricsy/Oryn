@@ -64,6 +64,7 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 			}
 			last := &res.Turns[len(res.Turns)-1]
 			last.Chars += int64(m.Chars)
+			last.Edited = last.Edited || m.Edited
 			if m.Role == "assistant" {
 				// 只看这一轮最后一条回复：中途出错、之后接着做完的不算
 				last.Stopped = nil
