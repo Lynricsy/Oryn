@@ -22782,7 +22782,10 @@ export interface components {
             exitCode?: number;
             /** @description `exited` 时 stderr 尾部 20 行 */
             stderrTail?: string;
-            /** @description `exited` 时剩余自动重启次数；0 表示不再重启 */
+            /**
+             * @description `exited` 时剩余自动重启次数；0 表示不再重启。启动被慢磁盘拖住（超时没有就绪，或 agent.db 被锁着而退出）不占次数，
+             *     orbd 会一直重试，此时至少为 1；连续 30 分钟都没能就绪才报 0。
+             */
             restartsLeft?: number;
             /**
              * @description `exited` 且是崩溃（带 restartsLeft）时：进程退出时正处在回合中（收到过 agent_start、还没有终结的 agent_end）。

@@ -856,6 +856,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		case p.RestartsLeft != nil && *p.RestartsLeft > 0:
 			// orbd 会重启它：重启后的 get_state 给出权威的运行 / 静止状态；监督器仍在，SSH 公钥照旧有效
 			t.unsynced = true
+			s.stopStartRetryLocked(t)
 		default:
 			// 不会再有进程：没有在跑的回合；排队等它就绪的只读查询随之结束
 			t.live.RestartExhausted()
@@ -2590,6 +2591,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	needWake := !t.agentReady() || s.orbState(orbID) != orbStateReady // 冻结的 orb 上 agent 流仍在，但进程已暂停
 	if origin == originUser {
 		s.clearUnreadLocked(ctx, t)
+		t.startStopped = false // 停止之后主人又有动作（例如开目标模式）：要 agent 起来处理
 		if messageCommands[cmdType] {
 			t.crashResumed = false // 主人开始新的一轮：它再被崩溃打断时可以重新自动续跑
 		}
@@ -2818,7 +2820,7 @@ func (s *Service) reserveMsgLocked(t *thread, p *pendingCmd, front bool) (*msgSl
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	sl := &msgSlot{front: front, order: t.sendOrder(p)}
+	sl := &msgSlot{p: p, front: front, order: t.sendOrder(p)}
 	if front {
 		i := 0
 		for i < len(t.msgOrder) && t.msgOrder[i].front && t.msgOrder[i].order <= sl.order {
@@ -2903,7 +2905,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.failCmd(t, p, "thread deleted")
 		return
 	}
-	if p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall { // 投递附件期间取回了，或不再续投
+	if t.takenBackLocked(p) { // 投递附件期间取回了，或不再续投
 		s.readyMsgLocked(t, sl, nil, nil)
 		s.recompute(ctx, t)
 		return
@@ -2924,6 +2926,11 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 	if needWake && t.orbID != "" && (len(t.queue) > 0 || len(t.pending) > 0) {
 		s.wake(t.id, t.orbID)
 	}
+}
+
+// takenBackLocked 报告一条还在投递附件的消息是不是已经取回，或不再续投。调用方持有 t.mu。
+func (t *thread) takenBackLocked(p *pendingCmd) bool {
+	return p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall
 }
 
 // failCmd 以合成的失败应答结束尚未入队的命令（带标签时按 error 结算）；随命令附上的改稿撤销送达标记，
@@ -3022,6 +3029,9 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		case t.agentReady() && st == orbStateReady:
 			t.mu.Unlock()
 			return nil
+		case t.startIdleLocked():
+			t.mu.Unlock()
+			return errors.New("the owner stopped the agent before it started")
 		}
 		if ch == nil {
 			ch = make(chan apigen.AgentStatus, 1)
@@ -3245,6 +3255,10 @@ func (s *Service) boxStoppedLocked(ctx context.Context, orbID string) error {
 func (s *Service) scheduleStart(threadID string) {
 	if t, err := s.get(s.ctx, threadID); err == nil {
 		t.mu.Lock()
+		if t.startIdleLocked() {
+			t.mu.Unlock()
+			return // 主人停止之后没有再发消息
+		}
 		if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
 			s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		}
@@ -3266,6 +3280,7 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	}
 	t.mu.Lock()
 	orbID := t.orbID
+	t.startStopped = false
 	t.mu.Unlock()
 	if orbID == "" {
 		// 没有 orb：挂在已保存的工作区上时启动（或加入）恢复（M39）
@@ -3418,7 +3433,7 @@ func (s *Service) KeepWarm(ctx context.Context, threadID string) error {
 	t.mu.Lock()
 	orbID := t.orbID
 	wakeOrb, start := false, false
-	if orbID != "" && !t.failed && !t.starting && !t.stopping {
+	if orbID != "" && !t.failed && !t.starting && !t.stopping && !t.startIdleLocked() {
 		switch st := s.orbState(orbID); {
 		case st == orbStateFailed:
 		case st != orbStateReady:
@@ -3495,7 +3510,7 @@ func (s *Service) Focus(ctx context.Context, connID, threadID string) {
 	needWake := false
 	if orbID != "" && !t.failed {
 		st := s.orbState(orbID)
-		needWake = st != orbStateFailed && !orbStopped(st) && (!t.agentReady() || st != orbStateReady)
+		needWake = st != orbStateFailed && !orbStopped(st) && (!t.agentReady() || st != orbStateReady) && !t.startIdleLocked()
 	}
 	s.observer().Seen(t.id)
 	t.mu.Unlock()

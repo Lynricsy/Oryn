@@ -17,8 +17,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
-// busyOmp 让 agent 的前 fails 次启动报 SQLITE_BUSY 退出（几个 omp 在同一个全新 HOME 里同时首次启动时的样子），返回启动次数。
-func busyOmp(t *testing.T, fails int) (starts func() int) {
+const (
+	// dbBusy 是磁盘停顿时 omp 的退出原因（真实 Core 抓到的），brokenOmp 是一直起不来的崩溃。
+	dbBusy    = `SQLiteError: database is locked (errno: 5, code: "SQLITE_BUSY")`
+	brokenOmp = "Error: broken install"
+)
+
+// busyOmp 让 agent 的前 fails 次启动报 msg 退出，返回启动次数。
+func busyOmp(t *testing.T, fails int, msg string) (starts func() int) {
 	t.Helper()
 	dir := t.TempDir()
 	count, wrap := filepath.Join(dir, "starts"), filepath.Join(dir, "omp")
@@ -27,12 +33,12 @@ func busyOmp(t *testing.T, fails int) (starts func() int) {
 case "$*" in *--mode*)
 	echo x >> '%[1]s'
 	if [ "$(wc -l < '%[1]s')" -le %[2]d ]; then
-		echo 'SQLiteError: database is locked (errno: 5, code: "SQLITE_BUSY")' >&2
+		echo '%[4]s' >&2
 		exit 1
 	fi
 esac
 exec '%[3]s' "$@"
-`, count, fails, filepath.Join(binDir, "fakeomp")), 0o755))
+`, count, fails, filepath.Join(binDir, "fakeomp"), msg), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	return func() int {
 		b, _ := os.ReadFile(count)
@@ -41,19 +47,21 @@ exec '%[3]s' "$@"
 }
 
 // agent 启动就退出：orbd 自动重启最多 3 次，期间受理的消息留着，起来后各送达一次。一直起不来的线程报错（不停在准备中），点重试或再发
-// 一条消息都重新计数，先前的消息仍按顺序各送达一次。
+// 一条消息都重新计数，先前的消息仍按顺序各送达一次。磁盘停顿引起的（agent.db 被锁）不占这 3 次，停顿过去就自己起来。
 func TestFullStackAgentBusyAtStart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		fails int
+		msg   string
 		retry string
 	}{
-		"自动重启后起来": {fails: 3},
-		"耗尽后点重试":  {fails: 7, retry: "wake"},
-		"耗尽后再发一条": {fails: 7, retry: "send"},
+		"自动重启后起来":   {fails: 3, msg: brokenOmp},
+		"耗尽后点重试":    {fails: 7, msg: brokenOmp, retry: "wake"},
+		"耗尽后再发一条":   {fails: 7, msg: brokenOmp, retry: "send"},
+		"数据库锁着不占次数": {fails: 4, msg: dbBusy},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-			starts := busyOmp(t, tc.fails)
+			starts := busyOmp(t, tc.fails, tc.msg)
 			var created struct {
 				Thread threadView `json:"thread"`
 			}
@@ -83,7 +91,12 @@ func TestFullStackAgentBusyAtStart(t *testing.T) {
 					s.rest("POST", "/api/v1/threads/"+id+"/wake", nil, nil, 202)
 				}
 			}
-			require.Eventually(t, func() bool { return len(s.userTexts(id)) >= len(want) }, 60*time.Second, 20*time.Millisecond, "消息没有送达")
+			require.Eventually(t, func() bool {
+				if tc.retry == "" {
+					assert.NotEqual(t, "error", s.threadRow(id).State, "还会自动重启，不能先报错")
+				}
+				return len(s.userTexts(id)) >= len(want)
+			}, 60*time.Second, 20*time.Millisecond, "消息没有送达")
 			s.waitThread(id, 60*time.Second, func(v threadView) bool { return v.State == "idle" })
 			assert.Equal(t, want, s.userTexts(id), "按顺序各一次")
 			assert.Equal(t, tc.fails+1, starts())
@@ -99,12 +112,48 @@ func TestFullStackAgentBusyAtStart(t *testing.T) {
 	}
 }
 
+// 启动一直被拖住时主人停止（取回消息）：不再自动启动（打开页面、常驻检查也不行），环境照常能冻结；再发一条才重新启动，取回的
+// 那条不执行。
+func TestFullStackStopWhileStartStalls(t *testing.T) {
+	for _, attach := range []bool{true, false} {
+		t.Run(map[bool]string{true: "带附件", false: "带标题"}[attach], func(t *testing.T) {
+			idle := config.Duration(6 * time.Second)
+			s := newStack(t, config.Idle{AgentIdle: idle, UserIdle: idle, StopAfterFrozen: config.Duration(24 * time.Hour)})
+			starts := busyOmp(t, 3, dbBusy)
+			req := map[string]any{"prompt": "第一条", "title": "标题", "executor": map[string]any{"kind": "new_orb", "provider": "local"}}
+			if attach {
+				req["attachments"] = []string{s.upload("a.txt", "", []byte("x")).ID}
+			}
+			var created struct {
+				Thread threadView `json:"thread"`
+			}
+			s.rest("POST", "/api/v1/threads", req, &created, 201)
+			id := created.Thread.ID
+			require.Eventually(t, func() bool { return starts() == 3 }, 60*time.Second, 5*time.Millisecond)
+			_, err := s.srv.Threads.ReturnWaiting(context.Background(), id, []string{"first-message"})
+			require.NoError(t, err)
+			th := s.waitThread(id, 10*time.Second, func(v threadView) bool { return v.State == "idle" })
+			s.srv.Threads.Focus(context.Background(), "conn-1", id)
+			require.NoError(t, s.srv.Threads.KeepWarm(context.Background(), id))
+			time.Sleep(5 * time.Second) // 不停的话 4 秒后就是第 4 次
+			assert.Equal(t, 3, starts(), "停止之后不能再自动启动")
+			s.waitOrbState(th.OrbID, "frozen", 30*time.Second)
+			assert.Equal(t, 3, starts())
+			frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": "第二条"})
+			require.NoError(t, s.srv.Threads.CommandKeyed(context.Background(), id, "stall-key-2", frame, func(json.RawMessage) {}))
+			require.Eventually(t, func() bool { return len(s.userTexts(id)) > 0 }, 60*time.Second, 20*time.Millisecond)
+			s.waitThread(id, 60*time.Second, func(v threadView) bool { return v.State == "idle" })
+			assert.Equal(t, []string{"第二条"}, s.userTexts(id))
+		})
+	}
+}
+
 // 定时新开的线程一直起不来：运行按失败结算，不会一直等。
 func TestE2EScheduleAgentNeverStarts(t *testing.T) {
 	useM19Notify(t)
 	useSchedClock(t)
 	s, _ := newM9Stack(t)
-	busyOmp(t, 1000)
+	busyOmp(t, 1000, brokenOmp)
 	var sc apigen.Schedule
 	s.rest("POST", "/api/v1/schedules", map[string]any{"mode": "new_thread", "name": "digest", "kind": "every", "every": "1h", "prompt": "跑一次"}, &sc, 201)
 	var run apigen.ScheduleRun

@@ -311,6 +311,8 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 		s.forgetWaitingLocked(t, it)
 	}
 	if len(picked) > 0 {
+		t.startStopped = !t.agentReady()
+		s.stopStartRetryLocked(t)
 		s.recompute(ctx, t)
 	}
 	t.mu.Unlock()

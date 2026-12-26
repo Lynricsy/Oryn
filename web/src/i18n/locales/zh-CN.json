@@ -1361,6 +1361,7 @@
 		"rename": "改名",
 		"snooze": "稍后提醒",
 		"snoozeClear": "取消提醒",
+		"startSlow": "启动较慢，仍在重试…",
 		"startingAgent": "正在启动 agent…",
 		"modelSilent": "已等模型 {{elapsed}}，还没有回应。可以继续等，也可以停止后换个模型",
 		"snoozeFor": {

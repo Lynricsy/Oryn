@@ -197,7 +197,7 @@ func (t *thread) sourceLocked() inputSource {
 		}
 	}
 	for _, sl := range t.msgOrder {
-		if sl.p == nil || sl.p.origin == originUser {
+		if !sl.ready || sl.p == nil || sl.p.origin == originUser {
 			s = sourceOwner
 		}
 	}
