@@ -283,9 +283,11 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 	w := withheldWriter{scope: threadID, now: s.now()}
 	rev := int64(-1)
 	out := make([]apigen.WaitingResult, 0, len(keys))
+	var asides []string
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		w.q = q
-		if err := s.returnWaitingTx(ctx, &w, t, picked, &rev); err != nil {
+		var err error
+		if asides, err = s.returnWaitingTx(ctx, &w, t, picked, &rev); err != nil {
 			return err
 		}
 		out = out[:0]
@@ -310,6 +312,9 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 	for _, it := range picked {
 		s.forgetWaitingLocked(t, it)
 	}
+	for _, id := range asides {
+		s.pushAside(ctx, threadID, id)
+	}
 	if len(picked) > 0 {
 		t.startStopped = !t.agentReady()
 		s.stopStartRetryLocked(t)
@@ -324,8 +329,8 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 }
 
 // returnWaitingTx 把 items 一并结清为已还给主人，正文与附件放到输入框上方；别的 agent 派来的只结清，由派发方得知没有送达。
-// 有正文放回时 rev 写成草稿的版本。
-func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thread, items []waitItem, rev *int64) error {
+// 有正文放回时 rev 写成草稿的版本；asides 是跟着改成「已退回」的旁问卡片。
+func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thread, items []waitItem, rev *int64) (asides []string, err error) {
 	var startup, held []json.RawMessage
 	for _, it := range items {
 		switch {
@@ -334,45 +339,51 @@ func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thr
 			tag, frame := takeTag(it.first.frame)
 			ids, frame, err := takeAttachments(it.first.typ, frame)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if it.first.typ != "prompt" {
 				frame, _ = json.Marshal(map[string]string{"type": "prompt", "message": taskText(it.first.typ, frame)})
 			}
 			if err := s.recordSendTx(ctx, w.q, t.id, newSend{key: firstSendKey, frame: frame, attachments: ids, tag: tag}, 0); err != nil {
-				return err
+				return nil, err
 			}
 		case it.held != nil:
 			held = append(held, it.held.frame)
 			if _, err := s.moveToSends(ctx, w.q, t.id, it.held.frame, it.held.originLocked()); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		row, err := w.q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: t.id, Key: it.Key})
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if _, id := asideFlags(row.Frame); id != "" {
+			if err := w.q.SetThreadAsideHandling(ctx, db.SetThreadAsideHandlingParams{Handling: asideReturned, ID: id}); err != nil {
+				return nil, err
+			}
+			asides = append(asides, id)
 		}
 		if !it.Dispatched {
 			if *rev, err = s.putBackTx(ctx, w, t.id, unsentMessage(row, returnStopped)); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if _, err := w.q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: t.id, Key: it.Key}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(startup) == 0 && len(held) == 0 {
-		return nil
+		return asides, nil
 	}
 	row, err := w.q.GetThread(ctx, t.id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rest := slices.DeleteFunc(decodeStartup(t.id, row.StartupFrames), func(f json.RawMessage) bool {
 		// 首条消息不发了，首批命令里的开场模式也不再开启；模型与标题记在线程上
 		return holdOf(f) == holdNone && len(startup) > 0 || heldIndex(held, metaOf(f).id) >= 0
 	})
-	return writeStartup(ctx, w.q, t.id, rest, row.StartupAfter)
+	return asides, writeStartup(ctx, w.q, t.id, rest, row.StartupAfter)
 }
 
 // forgetWaitingLocked 在取回落库之后把消息撤出内存里的队列，答复发送它的一方。调用方持有 t.mu。

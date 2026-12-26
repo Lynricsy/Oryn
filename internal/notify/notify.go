@@ -31,7 +31,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
-	"github.com/Lynricsy/Oryn/internal/transcript"
 	"github.com/Lynricsy/Oryn/internal/uiprompt"
 	"github.com/Lynricsy/Oryn/internal/webpush"
 )
@@ -727,7 +726,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
-		p.Body = doneBody(s.lastAssistantText(ctx, threadID), pt.sum)
+		p.Body = s.doneBody(ctx, s.lastAnswers(ctx, threadID), pt.sum)
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:
@@ -1028,21 +1027,6 @@ func pendingRow(d db.InsertNotificationDeliveryParams) db.NotificationDelivery {
 	next := d.NextAttemptAt
 	return db.NotificationDelivery{ID: d.ID, NotificationID: d.NotificationID, ChannelID: d.ChannelID, SubscriptionID: d.SubscriptionID,
 		Target: d.Target, Status: statusPending, NextAttemptAt: &next, CreatedAt: d.CreatedAt}
-}
-
-// lastAssistantText 返回最近一条有文本的 assistant 消息的 Markdown 原文，没有则空。
-func (s *Service) lastAssistantText(ctx context.Context, threadID string) string {
-	rows, err := s.st.Reader().ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: threadID, Limit: 20})
-	if err != nil {
-		return ""
-	}
-	for _, r := range rows {
-		m, ok := transcript.ParseMessage(transcript.Entry{Seq: r.Seq, Type: "message", Payload: r.Payload})
-		if ok && m.Role == "assistant" && m.Text != "" {
-			return m.Text
-		}
-	}
-	return ""
 }
 
 // resolve 把该请求的未决通知标为已解决，撤回它们在 Telegram 里的按钮与推送通知上的操作按钮。
