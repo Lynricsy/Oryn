@@ -849,10 +849,16 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	}
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	if err = s.sendToThread(ctx, c, a.ThreadID, a.Message, a.Steer == nil || *a.Steer, ""); err != nil {
+	var status string
+	if status, err = s.sendToThread(ctx, c, a.ThreadID, a.Message, a.Steer == nil || *a.Steer, ""); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}
+	if status == sendStatusUnconfirmed {
+		res["status"] = status
+		res["note"] = "unconfirmed: accepted, but whether the thread's agent got it is not known. Do not just send it again, it could arrive twice: read the thread first, and send it again only if it is missing there."
+		return res, nil
+	}
 	if n, werr := s.th.WaitingCount(ctx, a.ThreadID); werr == nil && n > 0 {
 		res["waiting"] = n
 		res["note"] = fmt.Sprintf("accepted but not handed to the agent yet: %d message(s) are waiting in this thread, usually while its environment wakes up or the agent starts. They are kept and delivered in order; do not send this message again.", n)
@@ -860,20 +866,21 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	return res, nil
 }
 
-// sendToThread 登记回报并把 body 投给 threadID；目标与限流由调用方先核对。key 非空时按它去重（AutoMessage.Key）。
+// sendToThread 登记回报并把 body 投给 threadID，返回 sendStatusSent、Waiting 或 Unconfirmed；目标与限流由调用方先核对。
+// key 非空时按它去重（AutoMessage.Key）。
 //
 // 调用方持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
 // 别的协调对话的登记都不受影响。
-func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body string, steer bool, key string) error {
+func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body string, steer bool, key string) (string, error) {
 	seq0 := s.curSeq()
 	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: threadID, ReportTo: c.ThreadID})
 	hasPrev := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return "", err
 	}
 	gen, err := s.arm(ctx, threadID, c.ThreadID, s.nowMs())
 	if err != nil {
-		return err
+		return "", err
 	}
 	text := s.sourceLine(c) + "\n" + body
 	if _, err = s.th.Deliver(ctx, threadID, threads.AutoMessage{Text: text, Steer: steer, Tag: gen, Peer: c.ThreadID, Key: key}, nil); err != nil {
@@ -884,7 +891,7 @@ func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body st
 		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: threadID, Gen: gen}); derr != nil {
 			slog.Warn("coord: 撤回回报登记失败", "thread", threadID, "err", derr)
 		}
-		return err
+		return "", err
 	}
 	s.setArmed(gen, seq0, prev.Gen)
 	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
@@ -894,7 +901,18 @@ func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body st
 	if s.afterSend != nil {
 		s.afterSend()
 	}
-	return nil
+	switch sent, err := s.th.TaggedSend(ctx, threadID, gen); {
+	case err != nil:
+		slog.Warn("coord: 查询刚发出的消息走到了哪一步失败", "thread", threadID, "err", err)
+		return sendStatusUnconfirmed, nil
+	case sent.Unsure:
+		return sendStatusUnconfirmed, nil
+	case sent.Queued:
+		return sendStatusWaiting, nil
+	case sent.At == 0:
+		return "", errf(codeNotDelivered, "the thread's agent did not take it")
+	}
+	return sendStatusSent, nil
 }
 
 // ---- archive_thread ----

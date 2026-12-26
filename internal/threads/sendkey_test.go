@@ -105,6 +105,31 @@ func TestKeyedDeliveryUnsure(t *testing.T) {
 	f2.arrived(th.id, SendYes)
 }
 
+// 收下它的进程刚没、会话记录还没核对：这时也不能当作已经送达。
+func TestSendProgressProcessGone(t *testing.T) {
+	f, th := startingThread(t)
+	f.s.sendCheck = time.Hour // 核对一直轮不到
+	a := onProc(th, "bootA.1", f.s)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: keyedText, Tag: "rep_00000002", Key: "rep_00000001", Peer: "T-1"}, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(sentOf(a, "rep_1")) == 1 }, 5*time.Second, 5*time.Millisecond)
+	unsure := func(want bool) {
+		t.Helper()
+		byKey, err := f.s.KeyedSend(f.ctx, th.id, "rep_00000001")
+		require.NoError(t, err)
+		byTag, err := f.s.TaggedSend(f.ctx, th.id, "rep_00000002")
+		require.NoError(t, err)
+		assert.Equal(t, byKey, byTag)
+		assert.True(t, byKey.At > 0 && !byKey.Queued)
+		assert.Equal(t, want, byKey.Unsure)
+	}
+	unsure(false)
+	th.mu.Lock()
+	f.s.endProcLocked(th, "agent_exited")
+	th.mu.Unlock()
+	unsure(true)
+}
+
 // Core 先受理、开始之前才因为没有模型失败：确定没有执行。用同一个 Key 再投时 Core 还记得上一次的键，得换一个才会执行；
 // 失败的结局也不带上一个回合的正文。
 func TestKeyedDeliveryNotStartedThenResent(t *testing.T) {

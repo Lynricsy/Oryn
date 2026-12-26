@@ -64,21 +64,46 @@ func (s *Service) SendArrived(ctx context.Context, threadID, key string) (SendAr
 	return SendPending, nil
 }
 
-// KeyedSend 是一次按 AutoMessage.Key 去重的投递现在的样子；零值是没收过，或确定没有执行、可以再投。
-type KeyedSend struct {
+// SendProgress 是一次自动投递现在走到了哪一步；零值是没收过，或确定没有执行、可以再投。
+type SendProgress struct {
 	At     int64 // 收下的时间（毫秒）
 	Queued bool  // 还没写给 agent
-	Unsure bool  // 收下它的进程没了，不知道执行没有（同 SendUnsure），不能重投
+	Unsure bool  // 收下它的进程没了，不知道执行没有，不能重投
 }
 
-// KeyedSend 查 threadID 上 Key 为 key 的投递。
-func (s *Service) KeyedSend(ctx context.Context, threadID, key string) (KeyedSend, error) {
-	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+// KeyedSend 查 threadID 上 AutoMessage.Key 为 key 的投递。
+func (s *Service) KeyedSend(ctx context.Context, threadID, key string) (SendProgress, error) {
+	return s.sendProgress(ctx, threadID, func(r *outSend) bool { return r.key == key }, func() ([]db.ThreadSend, error) {
+		return s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+	})
+}
+
+// TaggedSend 查 threadID 上 AutoMessage.Tag 为 tag 的投递。
+func (s *Service) TaggedSend(ctx context.Context, threadID, tag string) (SendProgress, error) {
+	return s.sendProgress(ctx, threadID, func(r *outSend) bool { return r.tag == tag }, func() ([]db.ThreadSend, error) {
+		return s.st.Q.ListThreadSendsByTag(ctx, db.ListThreadSendsByTagParams{ThreadID: threadID, Tag: tag})
+	})
+}
+
+func (s *Service) sendProgress(ctx context.Context, threadID string, is func(*outSend) bool, list func() ([]db.ThreadSend, error)) (SendProgress, error) {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return SendProgress{}, err
+	}
+	// 进程没了到核对完会话记录（judgeSendsLocked）之间，库里还写着交给了它。先看内存再读库：中间核对完了，库里就是结论
+	t.mu.Lock()
+	orphan := slices.ContainsFunc(t.sends, func(r *outSend) bool { return is(r) && t.orphanSend(r) })
+	t.mu.Unlock()
+	rows, err := list()
 	if err != nil || len(rows) == 0 || rows[0].State == sendReturned && rows[0].Unsure == 0 {
-		return KeyedSend{}, err
+		return SendProgress{}, err
 	}
 	m := rows[0]
-	return KeyedSend{At: m.CreatedAt, Queued: m.State == sendQueued || m.State == sendHeld, Unsure: m.State == sendReturned}, nil
+	return SendProgress{
+		At:     m.CreatedAt,
+		Queued: m.State == sendQueued || m.State == sendHeld,
+		Unsure: m.State == sendReturned || orphan && (m.State == sendWritten || m.State == sendAccepted),
+	}, nil
 }
 
 // inputTaken 报告主会话里有没有归属于投递 own 的那条 user 消息；same 是正文相同、可能执行过的投递（含它自己）。

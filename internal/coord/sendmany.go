@@ -36,7 +36,7 @@ const (
 	sendStatusSent        = "sent"
 	sendStatusWaiting     = "waiting"      // 收下了，还没交给 agent（多半在等环境唤醒）
 	sendStatusAlreadySent = "already_sent" // 重试：刚才已经发过
-	sendStatusUnconfirmed = "unconfirmed"  // 重试：刚才发过，但收下它的进程没了，不知道执行没有
+	sendStatusUnconfirmed = "unconfirmed"  // 收下了，但查不到走到了哪一步，或收下它的进程没了：不知道执行没有
 )
 
 // codeNotDelivered 是投出后马上被退回：那条线程的 agent 没有接。
@@ -168,21 +168,12 @@ func (s *Service) sendToMany(ctx context.Context, c toolCtx, a sendMessageArgs) 
 	for _, i := range due {
 		id := results[i].ThreadID
 		key := batchKey(c.ThreadID, bodies[i], slot)
-		err := s.sendToThread(ctx, c, id, bodies[i], a.Steer == nil || *a.Steer, key)
-		results[i].Status = sendStatusSent
-		if err == nil {
-			switch sent, qerr := s.th.KeyedSend(ctx, id, key); {
-			case qerr != nil: // 已经收下，只是查不到走到了哪一步
-			case sent.Queued:
-				results[i].Status = sendStatusWaiting
-			case sent.At == 0:
-				err = errf(codeNotDelivered, "the thread's agent did not take it")
-			}
-		}
+		status, err := s.sendToThread(ctx, c, id, bodies[i], a.Steer == nil || *a.Steer, key)
 		if err != nil {
 			fail(i, err)
 			continue
 		}
+		results[i].Status = status
 		audit(id, bodies[i], nil)
 	}
 
@@ -210,7 +201,7 @@ func resultsBody(results []sendResult) map[string]any {
 		notes = append(notes, "already_sent: this conversation sent that thread the same text within the last 10 minutes, so it was not sent again. To repeat it on purpose, use threadId.")
 	}
 	if seen[sendStatusUnconfirmed] {
-		notes = append(notes, "unconfirmed: sent within the last 10 minutes, but the agent that took it is gone and may or may not have acted on it, so it was not sent again. Read the thread first; if it is missing there, send it with threadId.")
+		notes = append(notes, "unconfirmed: accepted, but whether the thread's agent got it is not known. Repeating this call within 10 minutes never sends it twice. To find out, read the thread; only if the message is missing there, send it with threadId.")
 	}
 	res := map[string]any{"results": results}
 	if len(notes) > 0 {

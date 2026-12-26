@@ -434,6 +434,57 @@ func TestSendManyNotTaken(t *testing.T) {
 	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, manyArgs("go", a, b), true))
 	assert.Equal(t, map[string]string{a: codeNotDelivered, b: sendStatusWaiting}, status)
 	assert.Equal(t, map[string]string{a: codeNotDelivered, b: "ok"}, sendAudits(e.actions()))
+
+	r := e.call(chat, ToolSendMessage, `{"threadId":"`+a+`","message":"again"}`, true)
+	assert.True(t, r.IsError && strings.HasPrefix(r.Text, codeNotDelivered), r.Text)
+}
+
+// 收下之后查不到走到了哪一步、或收下它的进程恰好没了：不能写成已送达。重试整批不再发，每条线程只收到一次。
+func TestSendUnconfirmed(t *testing.T) {
+	for name, lose := range map[string]func(e *env, threadID string, cancel func()){
+		"查询失败": func(_ *env, _ string, cancel func()) { cancel() },
+		"进程没了": func(e *env, threadID string, _ func()) {
+			_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned', unsure = 1 WHERE thread_id = ?`, threadID)
+			require.NoError(e.t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			sp := e.space("Alpha", "")
+			chat := e.spaceChat(sp)
+			a, b, one := e.workIn(sp, "a").ID, e.workIn(sp, "b").ID, e.workIn(sp, "one").ID
+			// call 发一次，第 n 条收下之后出事
+			call := func(args, victim string, n int) threads.HostToolResult {
+				ctx, cancel := context.WithCancel(e.ctx)
+				defer cancel()
+				e.c.afterSend = func() {
+					if n--; n == 0 {
+						lose(e, victim, cancel)
+					}
+				}
+				defer func() { e.c.afterSend = nil }()
+				return e.c.HostToolCall(ctx, threads.HostToolCall{ThreadID: chat.ID, Kind: threads.KindSpace, SpaceID: sp.ID, ToolCallID: "t" + victim, Name: ToolSendMessage, Args: json.RawMessage(args)})
+			}
+
+			many := manyArgs("go", a, b)
+			r := call(many, b, 2)
+			_, status, _ := manyResults(t, r)
+			assert.Equal(t, map[string]string{a: sendStatusWaiting, b: sendStatusUnconfirmed}, status)
+			assert.Contains(t, r.Text, "within 10 minutes never sends it twice")
+			assert.Equal(t, map[string]string{a: "ok", b: "ok"}, sendAudits(e.actions()))
+			_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, many, true))
+			assert.Equal(t, sendStatusAlreadySent, status[a])
+			assert.Contains(t, []string{sendStatusAlreadySent, sendStatusUnconfirmed}, status[b])
+			for _, id := range []string{a, b} {
+				assert.Equal(t, []string{"go"}, e.got(id, chat.ID))
+			}
+
+			res := details(t, call(`{"threadId":"`+one+`","message":"go"}`, one, 1))
+			assert.Equal(t, sendStatusUnconfirmed, res["status"], "单发也一样")
+			assert.Contains(t, res["note"], "read the thread first")
+			assert.Equal(t, []string{"go"}, e.got(one, chat.ID))
+		})
+	}
 }
 
 // takeN 放不下时说得出最早何时放得下。
