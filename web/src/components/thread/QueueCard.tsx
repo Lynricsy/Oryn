@@ -13,6 +13,7 @@ export function QueueSection({
 	accent,
 	open,
 	onToggle,
+	preview,
 	before,
 	action,
 	children,
@@ -25,6 +26,8 @@ export function QueueSection({
 	onToggle: () => void;
 	/** 数量徽标用强调色（有会在下一次请求就读到的引导） */
 	accent: boolean;
+	/** 收起时跟在标题后面的一句 */
+	preview?: ReactNode;
 	before?: ReactNode;
 	/** 标题行右端的操作 */
 	action?: ReactNode;
@@ -36,13 +39,16 @@ export function QueueSection({
 			<div className="flex items-center gap-2 text-muted text-xs">
 				<button
 					type="button"
-					className="-ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 font-medium transition-colors duration-150 hover:bg-hover hover:text-fg"
+					className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left font-medium transition-colors duration-150 hover:bg-hover hover:text-fg"
 					onClick={onToggle}
 					aria-expanded={open}
 				>
 					<Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-					{heading}
+					<span className="shrink-0">{heading}</span>
 					<Badge tone={accent ? "accent" : "neutral"}>{count}</Badge>
+					{!open && preview && (
+						<span className="min-w-0 truncate font-normal">{preview}</span>
+					)}
 				</button>
 				<div className="flex-1" />
 				{action}

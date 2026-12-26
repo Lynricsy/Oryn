@@ -20,11 +20,7 @@ import { formatBytes } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
 import { isImeKeyEvent } from "../../lib/ime";
 import { describeOrynHeader } from "../../lib/oryn-message";
-import {
-	filterUnmatchedOptimistic,
-	type OptimisticAttachmentMeta,
-	parseQueueMessage,
-} from "../../lib/queue-message";
+import { parseQueueMessage } from "../../lib/queue-message";
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
 import type {
 	OmpCommand,
@@ -49,11 +45,7 @@ import {
 	useIndex,
 	useThread,
 } from "../../state/stores";
-import type {
-	HeldReason,
-	OptimisticQueuedMessage,
-	QueueLane,
-} from "../../state/thread-reducer";
+import type { QueueLane } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { isReturning } from "../../state/waiting";
 import { useOrynSender } from "../transcript/oryn-sender";
@@ -72,16 +64,8 @@ import {
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 import { QueueCard, QueueSection } from "./QueueCard";
+import { type DisplayItem, useLanes } from "./queue-lanes";
 import { addRestoredAttachments, splitRestoredDrafts } from "./rewind";
-
-type DisplayItem = RpcQueuedMessage & {
-	pending?: boolean;
-	/** 暂存及其原因：orb 搬迁（M37）搬完才下发，工作区恢复（M39）恢复后才下发，断网时恢复连接后才发出 */
-	held?: HeldReason;
-	/** 断网时暂存的：发出之前放回输入框 */
-	cancel?: () => void;
-	optimisticAttachments?: OptimisticAttachmentMeta[];
-};
 
 const AFL_ID_RE = /\/(afl_[^/]+)\/[^/]+$/;
 
@@ -282,42 +266,6 @@ function LostEdit({
 			onDone={() => dropQueueEdit(threadId, edit)}
 		/>
 	);
-}
-
-function mergeLane(
-	lane: QueueLane,
-	authoritative: RpcQueuedMessage[] | undefined,
-	texts: readonly string[] | undefined,
-	optimistic: readonly OptimisticQueuedMessage[],
-): DisplayItem[] {
-	const base: DisplayItem[] =
-		authoritative ??
-		(texts ?? []).map((text, i) => ({
-			id: `${lane === "steering" ? "s" : "f"}${i}`,
-			text,
-			editable: false,
-			timestamp: 0,
-		}));
-	const mine = optimistic.filter((o) => o.lane === lane);
-	if (mine.length === 0) return base;
-	const unmatched = filterUnmatchedOptimistic(
-		mine,
-		authoritative ?? null,
-		texts ?? null,
-	);
-	if (unmatched.length === 0) return base;
-	const extra: DisplayItem[] = unmatched.map((o) => ({
-		id: o.id,
-		text: o.text,
-		images: o.images,
-		optimisticAttachments: o.attachments,
-		editable: false,
-		timestamp: o.timestamp,
-		pending: true,
-		...(o.held ? { held: o.held } : {}),
-		...(o.cancel ? { cancel: o.cancel } : {}),
-	}));
-	return [...base, ...extra];
 }
 
 /**
@@ -883,6 +831,18 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 	);
 }
 
+/** 收起时显示的第一条：正文的开头；自动消息写来源，只有附件时写附件名 */
+function QueuePreview({ item }: { item: DisplayItem }): ReactNode {
+	const { t } = useTranslation();
+	const parsed = parseQueueMessage(item.text);
+	const sender = useOrynSender(parsed.oryn?.header);
+	const body = parsed.body.trim();
+	if (parsed.oryn)
+		return describeOrynHeader(parsed.oryn, t, i18n.language, () => sender.name);
+	if (body) return <QueueInlineText text={body} />;
+	return parsed.attachments.map((a) => a.name).join(" ");
+}
+
 function QueueList({
 	threadId,
 	onView,
@@ -891,27 +851,13 @@ function QueueList({
 	onView: OnView;
 }): ReactNode {
 	const { t } = useTranslation();
-	const queue = useThread(threadId, (s) => s.queue);
-	const items = useThread(threadId, (s) => s.queueItems);
-	const optimistic = useThread(threadId, (s) => s.optimisticQueue);
+	const { queue, items, steering, followUp } = useLanes(threadId);
 	// 消息药丸的渲染环境（当前仓库、模型显示名），同转录
 	const tokenEnv = useTokenEnv(
 		useIndex((s) => s.threads[threadId]?.projectId),
 		true,
 	);
-	const [open, setOpen] = useState(true);
-	const steering = mergeLane(
-		"steering",
-		items?.steering,
-		queue?.steering,
-		optimistic,
-	);
-	const followUp = mergeLane(
-		"followUp",
-		items?.followUp,
-		queue?.followUp,
-		optimistic,
-	);
+	const [open, setOpen] = useState<boolean>();
 	const total = steering.length + followUp.length;
 	const edits = useQueueEdits(threadId);
 	// 队列内容还不知道（刚切回来还没收到快照、只有文字还没取到 id）时不下结论；收到快照而没有队列即是空的
@@ -938,6 +884,9 @@ function QueueList({
 				{lostEdits}
 			</div>
 		) : null;
+	const first = steering[0] ?? followUp[0];
+	const spread =
+		open ?? (editOf.size > 0 || all.some((x) => x.held !== undefined));
 	const hasAuthoritative =
 		(queue?.steering.length ?? 0) + (queue?.followUp.length ?? 0) > 0 ||
 		(items?.steering.length ?? 0) + (items?.followUp.length ?? 0) > 0;
@@ -952,8 +901,10 @@ function QueueList({
 				heading={t("queue.heading")}
 				count={total}
 				accent={steering.length > 0}
-				open={open}
-				onToggle={() => setOpen((v) => !v)}
+				// 平时一行；正改着哪一条、有还没发出去的时铺开
+				open={spread}
+				onToggle={() => setOpen(!spread)}
+				preview={first && <QueuePreview item={first} />}
 				before={lostEdits}
 				action={
 					hasAuthoritative && (

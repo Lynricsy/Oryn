@@ -563,6 +563,7 @@ describe("ThreadPage 窄屏同级标签", () => {
 				]);
 		renderPage(1280);
 		const bar = () => within(screen.getByTestId("queue-bar"));
+		fireEvent.click(bar().getByRole("button", { expanded: false }));
 		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
 		fireEvent.change(bar().getByRole("textbox"), {
 			target: { value: "改到一半" },
@@ -572,6 +573,7 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(bar().getByText("另一个线程的排队消息")).toBeInTheDocument();
 
 		vi.mocked(realtime.cmd).mockClear();
+		fireEvent.click(bar().getByRole("button", { expanded: false }));
 		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
 		const field = bar().getByRole("textbox");
 		expect(field).toHaveValue("另一个线程的排队消息");

@@ -732,6 +732,12 @@
 		"carried_one": "{{count}} 个附件或引用",
 		"carried_other": "{{count}} 个附件或引用"
 	},
+	"dockAside": {
+		"more": "另有 {{count}} 条",
+		"less": "收起",
+		"queued": "排队 {{count}} 条",
+		"separator": " · "
+	},
 	"dockPill": {
 		"expand": "展开输入框",
 		"working": "运行中",

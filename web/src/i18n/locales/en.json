@@ -732,6 +732,12 @@
 		"carried_one": "{{count}} attachment or quote",
 		"carried_other": "{{count}} attachments or quotes"
 	},
+	"dockAside": {
+		"more": "{{count}} more",
+		"less": "Show less",
+		"queued": "{{count}} queued",
+		"separator": " · "
+	},
 	"dockPill": {
 		"expand": "Expand composer",
 		"working": "Working",

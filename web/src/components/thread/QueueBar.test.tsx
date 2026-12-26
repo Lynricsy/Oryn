@@ -22,9 +22,34 @@ import { QueueBar } from "./QueueBar";
 
 const TID = "T-queue";
 
+/** 画出排队条并铺开（平时收成一行） */
+function mount(tid = TID) {
+	const view = render(<QueueBar key={tid} threadId={tid} />, {
+		wrapper: queryWrapper(),
+	});
+	const head = screen.queryByRole("button", {
+		name: new RegExp(`^${i18n.t("queue.heading")}`),
+		expanded: false,
+	});
+	if (head) fireEvent.click(head);
+	return view;
+}
+
 describe("QueueBar：引导与排队消息展示", () => {
 	beforeEach(() => {
 		resetThreadStores();
+	});
+
+	it("平时一行：标题、条数与第一条的开头；点开才列出每一条", () => {
+		addOptimisticQueue(TID, "followUp", "第一条说的事");
+		addOptimisticQueue(TID, "followUp", "第二条说的事");
+		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		const head = screen.getByRole("button", { expanded: false });
+		expect(head).toHaveTextContent("2第一条说的事");
+		expect(screen.queryByText("第二条说的事")).toBeNull();
+		fireEvent.click(head);
+		expect(screen.getAllByRole("listitem")).toHaveLength(2);
+		expect(screen.getByText("第二条说的事")).toBeInTheDocument();
 	});
 
 	it("断线时删除：说明没有改动，那条还在", async () => {
@@ -48,7 +73,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 					},
 				},
 			]);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		await act(async () =>
 			fireEvent.click(screen.getByRole("button", { name: "删除" })),
 		);
@@ -121,7 +146,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 			getThreadStore(TID)
 				.getState()
 				.patchLocal({ queueItems: { steering: [], followUp } });
-			render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+			mount();
 			return {
 				sent,
 				texts: () => list.map((i) => i.text),
@@ -262,7 +287,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 				},
 			]);
 
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		expect(screen.getByTestId("queue-bar")).toBeVisible();
 		expect(screen.getByText("先检查日志再改配置")).toBeVisible();
 		expect(screen.getByText("顺便跑下测试")).toBeVisible();
@@ -272,7 +297,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 
 	it("发送引导消息时乐观项立即可见，权威 queue_update 到达后无缝接管不重复", () => {
 		const optId = addOptimisticQueue(TID, "steering", "立刻停下来看报错");
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		expect(screen.getByText("立刻停下来看报错")).toBeVisible();
 		expect(screen.getByText("发送中")).toBeVisible();
 
@@ -305,9 +330,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 
 	it("发送失败撤回乐观项后排队条自动消失", () => {
 		const optId = addOptimisticQueue(TID, "steering", "失败测试");
-		const { container } = render(<QueueBar threadId={TID} />, {
-			wrapper: queryWrapper(),
-		});
+		const { container } = mount();
 		expect(screen.getByText("失败测试")).toBeVisible();
 		act(() => {
 			removeOptimisticQueue(TID, optId);
@@ -345,7 +368,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 				},
 			]);
 
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		expect(screen.getByText("每个报告要用这个模板写")).toBeVisible();
 		expect(screen.getByText("template.md")).toBeVisible();
 		expect(screen.queryByText(/<oryn-attachments>/)).toBeNull();
@@ -395,7 +418,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 					},
 				},
 			]);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
 		const box = document.activeElement as HTMLTextAreaElement;
 		// 编辑框里是完整的多行正文（单行 input 会把换行净化掉）
@@ -424,7 +447,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 		addOptimisticQueue(TID, "steering", "参考这份规范", undefined, [
 			{ name: "spec.pdf", mime: "application/pdf", size: 1024 },
 		]);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		expect(screen.getByText("参考这份规范")).toBeVisible();
 		expect(screen.getByText("spec.pdf")).toBeVisible();
 
@@ -478,7 +501,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 					},
 				},
 			]);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		const thumb = screen.getByRole("img", { name: "ui.png" });
 		expect(thumb).toHaveAttribute(
 			"src",
@@ -514,7 +537,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 				},
 			],
 		);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 
 		const thumbA = screen.getByRole("img", { name: "shared-a.jpg" });
 		const thumbB = screen.getByRole("img", { name: "inline-b.png" });
@@ -548,7 +571,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 				{ name: "inline-b.png", mime: "image/png", size: 2048 },
 			],
 		);
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 
 		// 附件芯片不错误绑定内联图 B，而是内联图 B 作为独立缩略图展示
 		expect(screen.queryByRole("img", { name: "shared-a.jpg" })).toBeNull();
@@ -596,7 +619,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 			},
 		]);
 
-		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		mount();
 		expect(screen.getByText("first.pdf")).toBeVisible();
 		expect(screen.getByText("second.pdf")).toBeVisible();
 		expect(screen.getByText("发送中")).toBeVisible();
@@ -671,9 +694,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 					},
 				},
 			]);
-		const { container } = render(<QueueBar threadId={TID} />, {
-			wrapper: queryWrapper(),
-		});
+		const { container } = mount();
 		const pr = screen.getByRole("link", { name: "web#24" });
 		expect(pr).toHaveAttribute("href", "https://github.com/acme/web/pull/24");
 		const secret = container.querySelector(
@@ -714,10 +735,7 @@ describe("QueueBar：引导与排队消息展示", () => {
 						},
 					]),
 			);
-		const show = (tid: string) =>
-			render(<QueueBar key={tid} threadId={tid} />, {
-				wrapper: queryWrapper(),
-			});
+		const show = (tid: string) => mount(tid);
 		const box = () => screen.getByRole("textbox");
 		const startEdit = (tid: string, text: string) => {
 			queue(tid, [["f1", "跑测试"]]);

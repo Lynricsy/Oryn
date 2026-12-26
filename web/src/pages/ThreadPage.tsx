@@ -24,6 +24,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
+import { useOwnerQuestions } from "../api/owner-question-queries";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -33,6 +34,7 @@ import {
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
 import { Composer } from "../components/composer/Composer";
+import { DockAside } from "../components/composer/DockAside";
 import {
 	dockArrived,
 	takeArrival,
@@ -63,8 +65,12 @@ import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
 } from "../components/thread/ModeBar";
-import { OrbResizeCard } from "../components/thread/OrbResize";
+import {
+	OrbResizeCard,
+	usePendingResizeCount,
+} from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
+import { useQueueCount } from "../components/thread/queue-lanes";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -825,6 +831,10 @@ export function ThreadScreen({
 
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
+	const queued = useQueueCount(threadId);
+	const resizing = usePendingResizeCount(threadId);
+	const asked =
+		useOwnerQuestions().some((q) => q.threadId === threadId) && coordinator;
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const {
 		dockRef,
@@ -1205,40 +1215,13 @@ export function ThreadScreen({
 											queued={pendingUi.length - 1}
 										/>
 									)}
-									<LostAnswers threadId={threadId} />
-									{!coordinator && !desktopShown && (
-										<DesktopLiveCard
-											key={`live:${threadId}`}
-											threadId={threadId}
-											paused={folded || away}
-										/>
+									{coordinator && space && (
+										<OwnerQuestions threadId={threadId} />
 									)}
 									{!coordinator && (
 										<OrbResizeCard
 											threadId={threadId}
 											held={firstUi !== undefined || Boolean(plan)}
-										/>
-									)}
-									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
-									{(!coordinator || failedToStart) && (
-										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
-									)}
-									{!coordinator && (
-										<KeptCodeBanner
-											key={`kept-code:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<RewindNotice
-											key={`rewound:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<ConfigCopiesBanner
-											key={`cfg:${threadId}`}
-											threadId={threadId}
 										/>
 									)}
 									{!coordinator && (
@@ -1247,14 +1230,60 @@ export function ThreadScreen({
 											threadId={threadId}
 										/>
 									)}
-									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
-									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
-									)}
-									{dockNotice}
-									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
-									<QueueBar key={`queue:${threadId}`} threadId={threadId} />
-									<AboveEditorWidgets threadId={threadId} />
+									<DockAside
+										key={`aside:${threadId}`}
+										crowded={
+											firstUi !== undefined ||
+											Boolean(plan) ||
+											resizing > 0 ||
+											asked ||
+											(collapsible && !line)
+										}
+										queued={queued}
+										notices={
+											<>
+												<LostAnswers threadId={threadId} />
+												{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+												{(!coordinator || failedToStart) && (
+													<EnvBanner
+														key={`env:${threadId}`}
+														threadId={threadId}
+													/>
+												)}
+												{dockNotice}
+												{!coordinator && (
+													<>
+														<RunnerOfflineNotice threadId={threadId} />
+														<KeptCodeBanner
+															key={`kept-code:${threadId}`}
+															threadId={threadId}
+														/>
+														<ConfigCopiesBanner
+															key={`cfg:${threadId}`}
+															threadId={threadId}
+														/>
+														<RewindNotice
+															key={`rewound:${threadId}`}
+															threadId={threadId}
+														/>
+													</>
+												)}
+											</>
+										}
+										// 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程
+										queue={
+											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
+										}
+									>
+										{!coordinator && !desktopShown && (
+											<DesktopLiveCard
+												key={`live:${threadId}`}
+												threadId={threadId}
+												paused={folded || away}
+											/>
+										)}
+										<AboveEditorWidgets threadId={threadId} />
+									</DockAside>
 									<Composer
 										key={`composer:${threadId}`}
 										threadId={threadId}
