@@ -281,7 +281,12 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
 		],
 	])("%s：写明内容不完整，只能拒绝", (_, c) => {
-		card({ ...base, id: "cfm_cut", oryn: { action: "write_skill", card: c } });
+		const req = {
+			...base,
+			id: "cfm_cut",
+			oryn: { action: "write_skill", card: c },
+		};
+		card(req);
 		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
 		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
 		for (const name of [/允许/, /^是$/, /看全文/])

@@ -67,6 +67,8 @@ export function describeOpLine(
 	t: TFunction,
 ): string | null {
 	const text = line.trim();
+	// 后面带正文的 Core 不收，照原样显示
+	if (/^(?:REM$|MV\s)/.test(text) && body !== false) return null;
 	if (text === "REM") return t("toolRender.edit.op.removeFile");
 	const dest = /^MV\s+(.+)$/.exec(text)?.[1];
 	if (dest) return t("toolRender.edit.op.move", { path: dest });
@@ -123,7 +125,9 @@ function hasBody(rows: readonly CodeRow[], at: number): boolean | null {
 	let body = false;
 	for (const row of rows.slice(at + 1)) {
 		if (row.kind === "hunk") {
-			if (/^(?:PUT|CUT|REM|MV)\b/.test(row.text)) break;
+			// 正文也可能以这些词开头（`PUT("/items")`）：认得出的操作行才算正文结束
+			if (OP_AT_RE.test(row.text) || /^(?:REM|MV\s+\S.*)$/.test(row.text))
+				break;
 			return null;
 		}
 		if (row.kind === "add") body = true;

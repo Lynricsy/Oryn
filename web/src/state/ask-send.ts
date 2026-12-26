@@ -185,6 +185,16 @@ export async function sendAskAnswer(
 			note.sent = true;
 		} catch (e) {
 			if (ended()) return;
+			// 这次没有发出去、上次有没有送达还不知道：留着原来的键，不会说两遍
+			if (
+				prev?.note?.key === note.key &&
+				!prev.note.sent &&
+				answerFailure(prev.error) === "unsure" &&
+				neverSent(e)
+			) {
+				settle(prev.error);
+				return;
+			}
 			// 说明没送到就不交拒绝。明确失败的键服务端只会重放那次的错误，重试换新键
 			if (answerFailure(e) !== "unsure") note.key = commandKey();
 			if (!again) markAskSent(threadId, response.id, undefined);

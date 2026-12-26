@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -241,7 +242,25 @@ func TestConfirmRestoredParamsCut(t *testing.T) {
 		}
 		require.NotEmpty(t, got)
 		assert.Equal(t, want, strings.Contains(got, `"paramsTruncated":true`), n)
+		// 命令行、旧页面用的同一套作答：看不全的没有「同意」这一项
+		_, err := uiprompt.AnswerText(json.RawMessage(got), "yes")
+		assert.Equal(t, want, errors.Is(err, uiprompt.ErrNeedOption), n)
 	}
+}
+
+// 看不全的卡只能拒绝：绕过卡片答了同意的也不执行。
+func TestConfirmCutNotApproved(t *testing.T) {
+	ce := newConfirmEnv(t)
+	asst := ce.assistant()
+	id, err := ce.request(ce.c, asst)
+	require.NoError(t, err)
+	params, _ := json.Marshal(confirmParams{Title: "t", Card: &confirmCard{Kind: cardWriteSkill, Params: "x", ParamsTruncated: true}})
+	_, err = ce.st.DB.ExecContext(ce.ctx, `UPDATE assistant_confirmations SET params = ? WHERE id = ?`, string(params), id)
+	require.NoError(t, err)
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(id, true)))
+	ce.result()
+	assert.Equal(t, confirmRejected, ce.state(id))
+	assert.Zero(t, ce.execs.Load())
 }
 
 // 重启后动作已没有执行函数的待答卡（升级前已删除工具的确认）不再挂出：置 expired 并告知对话。

@@ -268,6 +268,8 @@ it.each([
 	["CUT >8", false, null],
 	["PUT >8:", false, null],
 	["PUT 8.=9", false, null],
+	["REM", true, null],
+	["MV src/b.ts", true, null],
 	["PUT 8.=9 @fn:", false, null],
 	["PUT 8.=9 @fn", true, null],
 	["CUT 8.=9", true, null],
@@ -278,19 +280,22 @@ it.each([
 	expect(describeOpLine(line, body, i18n.t)).toBe(want);
 });
 
-it("审批里没写加号的正文不说成删除，整行照原样显示", () => {
-	const Input = editRenderer.Input;
-	if (!Input) throw new Error("没有输入段");
-	const { container } = render(
-		<Input
-			name="edit"
-			args={{ input: "[a.js]\nPUT 8.=8:\ndelete cache[key];" }}
-			plainOps
-		/>,
-	);
-	expect(container.textContent).toContain("PUT 8.=8:");
-	expect(container.textContent).not.toContain("删除第 8 行");
-});
+it.each(["delete cache[key];", 'PUT("/items", handler);', "MV"])(
+	"审批里没写加号的正文不说成删除，整行照原样显示：%s",
+	(body) => {
+		const Input = editRenderer.Input;
+		if (!Input) throw new Error("没有输入段");
+		const { container } = render(
+			<Input
+				name="edit"
+				args={{ input: `[a.js]\nPUT 8.=8:\n${body}` }}
+				plainOps
+			/>,
+		);
+		expect(container.textContent).toContain("PUT 8.=8:");
+		expect(container.textContent).not.toContain("删除第 8 行");
+	},
+);
 
 describe("审批里 Core 默认的编辑写法", () => {
 	const open = "@@:open a.ts\n";

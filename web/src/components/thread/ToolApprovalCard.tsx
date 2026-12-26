@@ -23,7 +23,7 @@ import { editRenderer } from "../../tool-render/tools/edit";
 import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
-import { Icon, type IconName } from "../ui/icons";
+import type { IconName } from "../ui/icons";
 import { ApprovalFooter } from "./ApprovalFooter";
 import { Incomplete } from "./ApprovalParams";
 
