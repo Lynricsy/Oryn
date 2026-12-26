@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -97,16 +98,25 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 	s.itemMail.sending[action] = true
 	attempts := rows[0].Attempts
 	s.markMainAutoTurn(main.ID)
+	tag := itemMailTagPrefix + strconv.FormatInt(action, 10)
 	ack := func(err error) {
 		// ack 在线程锁下调用：库操作放到别的 goroutine
-		go s.itemMailAcked(context.Background(), main.ID, action, attempts, text, err)
+		go s.itemMailAcked(context.Background(), main.ID, action, attempts, text, handedOver(err))
 	}
-	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: itemMailTagPrefix + strconv.FormatInt(action, 10)}, ack); err != nil {
+	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, Key: "item_" + tag, Kept: s.itemMailCopy(it, s.st.OwnerEnglish(ctx))}, ack); err != nil {
 		s.clearMainAutoTurn(main.ID)
 		delete(s.itemMail.sending, action)
 		slog.Info("coord: 事项通知投递失败，稍后重试", "bot", botID, "action", action, "err", err)
 		s.deferItemMail(ctx, action, attempts)
 	}
+}
+
+// itemMailCopy 是事项通知没法确认送达时留给主人的副本。
+func (s *Service) itemMailCopy(it db.WorkItem, en bool) string {
+	if en {
+		return fmt.Sprintf("A change to item #%d \"%s\" was not confirmed as delivered to the assistant: %s", it.Number, it.Title, strings.TrimSuffix(s.cfg.PublicURL, "/")+itemURL(it.Number))
+	}
+	return fmt.Sprintf("事项 #%d「%s」的改动没有确认送到助手：%s", it.Number, it.Title, strings.TrimSuffix(s.cfg.PublicURL, "/")+itemURL(it.Number))
 }
 
 // itemMailAcked 处理通知的应答：接受则记 sent，拒收则退避重投。

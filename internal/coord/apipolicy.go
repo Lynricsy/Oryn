@@ -123,7 +123,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
+	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "findInThread", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
 		"listNewThreadMentionableThreads")
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")
@@ -138,7 +138,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyClient), "exportThread")
 	// orb 里改过的配置原文可能含用户手写、Oryn 认不出的密钥：只给主人看，助手与协调者读不到，也不能替主人关提示或删除
 	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
-		"deleteThreadConfigCopy")
+		"deleteThreadConfigCopy", "previewThreadConfigCopyApply", "applyThreadConfigCopy", "undoThreadConfigCopyApply",
+		"previewUndoThreadConfigCopyApply", "undoThreadConfigCopyApplyPartly")
 	// 会话附属文件的原文与旁问记录同样可能含密钥
 	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
 	// 没推送代码的留存含差异原文；放回与删除只由主人决定
@@ -293,6 +294,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 按 Bot 开关顾问：顾问是主人给 Bot 配的第二双眼睛，Bot 不能自己关掉或打开
 	set("assistant", opDeny, deny("only the owner turns a bot's advisor on or off, in Settings → Bots"),
 		"getBotAdvisor", "putBotAdvisor")
+	set("assistant", opDeny, deny("only the owner picks a bot's model, in Settings → Bots"),
+		"getBotModel", "putBotModel")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")
@@ -495,7 +498,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyAgentConfigBatch")
 	set("settings", opDeny, deny(denyBinary("write a whole entry with applyAgentConfigBatch")), "importAgentConfig")
 	set("settings", opDeny, deny(denyClient), "getMe")
-	set("settings", opDeny, deny(denyHuman), "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
+	set("settings", opDeny, deny(denyHuman), "getAuthState", "authSetupBegin", "authSetupFinish", "authLoginBegin", "authLoginFinish", "authRecovery",
 		"authLogout", "createAppSession", "devicePairStart", "getDevicePairing", "devicePairApprove", "devicePairPoll", "patchOpsSettings",
 		"listPasskeys", "addPasskeyBegin", "addPasskeyFinish", "renamePasskey", "deletePasskey", "reauthBegin", "reauthFinish",
 		"getRecoveryCodeStatus", "regenerateRecoveryCodes", "authPasswordSetupBegin", "authPasswordSetupFinish", "authPasswordLogin",
@@ -578,4 +581,16 @@ func AllowedAPIOps() []string {
 func APIEndpoint(op string) (method, path string, ok bool) {
 	rt, ok := apiRoutes()[op]
 	return rt.Method, rt.Path, ok
+}
+
+// policyNoteZH 是 opPolicy.Note 的中文，与语言包 assistant.card.value.note 同一句（TestConfirmCardZhStrings 核对）：
+// 通知、推送与 Telegram 只看确认卡的正文，删了什么、丢了什么必须写在里面。
+var policyNoteZH = map[string]string{
+	"deleteProject":              "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
+	"swapOrb":                    "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换节点时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
+	"renewOrb":                   "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
+	"rollbackOrbSwap":            "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
+	"createThreadShare":          "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
+	"deleteArtifact":             "这是永久删除；移到「最近删除」用 delete_artifact。",
+	"deleteOwnerMemoryExclusion": "forgotten=true 是取消「从记忆里忘掉」：整段旧对话会重新写进记忆，并发给记忆用的模型供应商。forgotten=false 只恢复助手记忆。",
 }

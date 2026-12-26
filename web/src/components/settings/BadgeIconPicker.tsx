@@ -24,7 +24,7 @@ export function BadgeIconPicker({
 	const { t } = useTranslation();
 	return (
 		<div className="flex flex-col gap-1.5">
-			<span className="font-medium text-muted text-xs">{label}</span>
+			<span className="font-[550] text-[13px] text-fg">{label}</span>
 			<GlyphPicker
 				value={icon}
 				featured={FEATURED}

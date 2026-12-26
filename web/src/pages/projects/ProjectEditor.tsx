@@ -26,6 +26,7 @@ import {
 	Toggle,
 	tabClass,
 } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import type { SetupRun } from "../../lib/env-banner";
 import { type Edits, useFieldEdits } from "../../lib/field-edits";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
@@ -183,7 +184,7 @@ function RepoSourcePicker({
 	const { t } = useTranslation();
 	return (
 		<div className="flex flex-col gap-1.5 sm:col-span-2">
-			<span className="font-medium text-muted text-xs">
+			<span className="font-[550] text-[13px] text-fg">
 				{t("hostedRepo.source.label")}
 			</span>
 			{/* biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集 */}
@@ -414,6 +415,12 @@ function EnvironmentFields({
 					]}
 				/>
 			</Field>
+			{(providers.error || profiles.error) && (
+				<div className="flex flex-col gap-2 sm:col-span-2">
+					<LoadError query={providers} />
+					<LoadError query={profiles} />
+				</div>
+			)}
 			<div className="flex items-end">
 				<Toggle
 					checked={f.shallowClone}

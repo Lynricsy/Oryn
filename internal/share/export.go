@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -60,7 +61,7 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 	if format == apigen.ThreadExportJSON {
 		out.WriteByte('[')
 	} else {
-		doc = transcript.NewExportDocument(&out, th.Title, format == apigen.ThreadExportHTML)
+		doc = transcript.NewExportDocument(&out, store.DisplayTitle(th.Title), format == apigen.ThreadExportHTML)
 	}
 	needles, err := s.vaultNeedles(ctx)
 	if err != nil {

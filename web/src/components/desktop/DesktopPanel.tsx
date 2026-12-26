@@ -44,6 +44,7 @@
  * 里那一项的桌面镜像，控制状态、浏览器、Profile、应用与窗口都只作用于这块屏，请求带 `screen`。非 main 屏不等 `displayReady`
  * 就连接（连接会唤醒 park 的屏），没就绪时舞台显示「正在启动这块屏」，绝不显示别的屏；换屏即重建会话。
  */
+
 import type { TFunction } from "i18next";
 import {
 	type ReactNode,
@@ -78,6 +79,7 @@ import {
 import { useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout, StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -376,6 +378,8 @@ function DesktopView({
 	onAnswerAsk,
 	onBack,
 	viewMenu,
+	pageHeader,
+	onImmersive,
 }: {
 	orb: Orb;
 	/** 屏幕 id（`main` 或共享电脑上专职 Bot 的 shortId） */
@@ -393,9 +397,18 @@ function DesktopView({
 	onBack?: () => void;
 	/** 触屏全屏页顶栏最右边的视图菜单 */
 	viewMenu?: ReactNode;
+	/** 触屏全屏页最上面的 iOS 悬浮页头：接走返回、标题与视图菜单，状态与动作留在下面的工具条 */
+	pageHeader?: ReactNode;
+	/** 按全屏页布局时为真（卸载或换回时为假）：调用方撤掉被盖住的那份页头 */
+	onImmersive?: (on: boolean) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = onBack !== undefined;
+	useLayoutEffect(() => {
+		if (!immersive || !onImmersive) return;
+		onImmersive(true);
+		return () => onImmersive(false);
+	}, [immersive, onImmersive]);
 	const profile = desktop.profile;
 	const controlPref = useUi((s) => s.desktopControl);
 	const ctl = deriveDesktopControl(
@@ -971,7 +984,9 @@ function DesktopView({
 						onClick={async () => {
 							if (
 								await confirmAction({
-									title: t("deskPanel.banner.writeBackConfirm"),
+									title: t("deskPanel.banner.writeBackConfirm", {
+										name: profile.name,
+									}),
 									body: t("deskPanel.banner.writeBackConfirmBody"),
 									action: t("deskPanel.banner.writeBackAction"),
 								})
@@ -1070,7 +1085,6 @@ function DesktopView({
 			data-testid="desktop-keyboard"
 			icon="keyboard"
 			box={immersive ? "md" : "sm"}
-			size={immersive ? 17 : 15}
 			label={kbOpen ? t("deskPanel.kb.hide") : t("deskPanel.kb.show")}
 			active={kbOpen}
 			disabled={!control}
@@ -1219,23 +1233,27 @@ function DesktopView({
 				ref={rootRef}
 				data-testid="desktop-panel"
 				data-immersive=""
-				className="fixed inset-0 z-40 flex flex-col bg-panel pt-safe pr-safe pl-safe"
+				className={`fixed inset-0 z-40 flex flex-col bg-panel pr-safe pl-safe ${pageHeader ? "" : "pt-safe"}`}
 				style={{
 					paddingBottom: "max(var(--safe-bottom), var(--kb-inset))",
 				}}
 			>
+				{pageHeader}
 				<div
 					role="toolbar"
 					aria-label={t("deskPanel.toolbar")}
+					data-window-drag=""
 					className="flex h-12 shrink-0 items-center gap-1 border-border border-b px-1.5"
 				>
-					<IconButton
-						data-testid="desktop-back"
-						icon="back"
-						size={17}
-						label={t("deskPanel.back")}
-						onClick={onBack}
-					/>
+					{!pageHeader && <ChromeLead />}
+					{!pageHeader && (
+						<IconButton
+							data-testid="desktop-back"
+							icon="back"
+							label={t("deskPanel.back")}
+							onClick={onBack}
+						/>
+					)}
 					<span
 						data-testid="desktop-status"
 						data-state={shownStatus}
@@ -1251,13 +1269,15 @@ function DesktopView({
 						data-testid="desktop-title"
 						className="min-w-0 flex-1 truncate px-1 font-semibold text-sm"
 					>
-						{title}
+						{/* 页头已写「桌面」：这里只在有人操作时说明，平时写连接状态 */}
+						{pageHeader && (ctl.state === "idle" || ctl.state === "ask")
+							? t(`deskPanel.status.${shownStatus}`)
+							: title}
 					</h2>
 					{hasDock && (
 						<IconButton
 							data-testid="desktop-apps"
 							icon="appWindow"
-							size={17}
 							label={t("deskPanel.apps")}
 							active={appsOpen}
 							onClick={() => setAppsOpen((v) => !v)}
@@ -1290,12 +1310,12 @@ function DesktopView({
 					<IconButton
 						data-testid="desktop-more"
 						icon="more"
-						size={17}
 						label={t("deskPanel.more")}
 						aria-haspopup="dialog"
 						onClick={() => setSheet("more")}
 					/>
-					{viewMenu}
+					{!pageHeader && viewMenu}
+					{!pageHeader && <ChromeTail />}
 				</div>
 				{notes}
 				<div className="relative min-h-0 flex-1">
@@ -1414,7 +1434,6 @@ function DesktopView({
 					data-testid="desktop-control"
 					icon={control ? "cursor" : "eye"}
 					box="sm"
-					size={15}
 					label={control ? t("deskPanel.toWatch") : t("deskPanel.toControl")}
 					active={!control}
 					disabled={ctl.locked}
@@ -1432,7 +1451,6 @@ function DesktopView({
 						<IconButton
 							icon="more"
 							box="sm"
-							size={15}
 							label={t("deskPanel.more")}
 							{...p}
 						/>
@@ -1442,7 +1460,6 @@ function DesktopView({
 					data-testid="desktop-fullscreen"
 					icon={fs ? "minimize" : "maximize"}
 					box="sm"
-					size={15}
 					label={fs ? t("deskPanel.exitFullscreen") : t("deskPanel.fullscreen")}
 					active={fs}
 					onClick={() => void toggleFullscreen()}
@@ -1463,6 +1480,7 @@ function DesktopView({
  * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
  * `onBack`：给出且主指针是触屏时按触屏全屏页布局（见文件头），顶栏「返回」调它；省略时总是嵌在页面里。
  * `viewMenu`：全屏页盖住了面板自己的页头，手机线程页把切换视图的菜单放进顶栏最右边。
+ * `pageHeader`、`onImmersive`：iOS 悬浮页头改由全屏页放在最上面，见 {@link DesktopView}。
  */
 export function OrbDesktop({
 	orb,
@@ -1471,6 +1489,8 @@ export function OrbDesktop({
 	onAnswerAsk,
 	onBack,
 	viewMenu,
+	pageHeader,
+	onImmersive,
 }: {
 	orb: Orb | undefined;
 	screen?: string;
@@ -1481,6 +1501,8 @@ export function OrbDesktop({
 	) => Promise<boolean>;
 	onBack?: () => void;
 	viewMenu?: ReactNode;
+	pageHeader?: ReactNode;
+	onImmersive?: (on: boolean) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = useCoarsePointer() && onBack !== undefined;
@@ -1512,6 +1534,8 @@ export function OrbDesktop({
 			onAnswerAsk={onAnswerAsk}
 			onBack={immersive ? onBack : undefined}
 			viewMenu={viewMenu}
+			pageHeader={pageHeader}
+			onImmersive={onImmersive}
 		/>
 	);
 }
@@ -1532,10 +1556,14 @@ function leaveDesktop() {
 export default function DesktopPanel({
 	threadId,
 	viewMenu,
+	pageHeader,
+	onImmersive,
 }: {
 	threadId: string;
 	orbId?: string;
 	viewMenu?: ReactNode;
+	pageHeader?: ReactNode;
+	onImmersive?: (on: boolean) => void;
 }): ReactNode {
 	const orb = useOrbOf(threadId);
 	return (
@@ -1551,6 +1579,8 @@ export default function DesktopPanel({
 			}
 			onBack={leaveDesktop}
 			viewMenu={viewMenu}
+			pageHeader={pageHeader}
+			onImmersive={onImmersive}
 		/>
 	);
 }

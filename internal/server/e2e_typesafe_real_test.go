@@ -28,6 +28,8 @@ func TestE2ETypesafeGatewayRealOmp(t *testing.T) {
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
 	var mu sync.Mutex
 	mode, judged, efforts := "", 0, []string{}
+	// 每轮的任务文字不同：线程静止之后，omp 的后续请求（标题、建议）可能晚几毫秒才到，不能算进下一轮
+	task := func(how string) string { return prompt + "（" + how + "）" }
 	hang := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -36,9 +38,11 @@ func TestE2ETypesafeGatewayRealOmp(t *testing.T) {
 		mu.Unlock()
 		switch r.URL.Path {
 		case "/v1/systemone":
-			mu.Lock()
-			judged++
-			mu.Unlock()
+			if strings.Contains(string(body), task(how)) {
+				mu.Lock()
+				judged++
+				mu.Unlock()
+			}
 			assert.Equal(t, "Bearer "+key, r.Header.Get("Authorization"))
 			switch how {
 			case "报错":
@@ -58,7 +62,7 @@ func TestE2ETypesafeGatewayRealOmp(t *testing.T) {
 				Effort string `json:"reasoning_effort"`
 			}
 			_ = json.Unmarshal(body, &req)
-			if strings.Contains(string(body), prompt) { // 其余是 omp 探测模型能力的请求
+			if strings.Contains(string(body), task(how)) { // 其余是 omp 探测模型能力的请求
 				mu.Lock()
 				efforts = append(efforts, req.Effort)
 				mu.Unlock()
@@ -88,7 +92,7 @@ func TestE2ETypesafeGatewayRealOmp(t *testing.T) {
 		var out struct {
 			Thread threadView `json:"thread"`
 		}
-		s.rest("POST", "/api/v1/threads", map[string]any{"prompt": prompt,
+		s.rest("POST", "/api/v1/threads", map[string]any{"prompt": task(how),
 			"executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &out, 201)
 		var v threadView
 		start := time.Now()

@@ -53,6 +53,7 @@ func TestCrashMidTurnAutoResume(t *testing.T) {
 	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "scheduled run", Tag: "srn_crash"})
 	f.respond(th, cmd, true, `{"agentInvoked":true}`)
 	f.frame(th, `{"type":"agent_start"}`)
+	runTool(f, th)
 	steer := deliverTagged(t, f, th, a, AutoMessage{Text: "also this", Tag: "rep_steer", Steer: true})
 	require.Contains(t, steer, `"type":"steer"`)
 	f.respond(th, steer, true, "")

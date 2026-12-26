@@ -329,7 +329,7 @@ func TestReleaseRoundLimit(t *testing.T) {
 	assert.Len(t, e.delivered(), maxReleaseRounds-1, "失败后不再投递")
 	posts := e.posts()
 	require.Len(t, posts, 1)
-	assert.True(t, strings.HasPrefix(posts[0], thr+"\nerror\nRelease acme/widgets v1.2.3 is failed: CI is still blocked after 5 repair rounds"), posts[0])
+	assert.True(t, strings.HasPrefix(posts[0], thr+"\nerror\nacme/widgets v1.2.3 发布失败：修了 5 轮，CI 还是没通过"), posts[0])
 	assert.Empty(t, e.fake.CallsTo("POST", "/repos/acme/widgets/*"), "终态不在 GitHub 上发言")
 }
 
@@ -361,7 +361,7 @@ func TestReleaseSuperseded(t *testing.T) {
 	assert.Equal(t, []string{old}, aborted)
 	posts := e.posts()
 	require.Len(t, posts, 1)
-	assert.Contains(t, posts[0], "superseded by v1.3.0")
+	assert.Contains(t, posts[0], "被 v1.3.0 取代")
 	assert.False(t, e.s.ReleaseThread(e.ctx, threadOrb(t, e, old)), "被取代的线程不再享有默认分支例外")
 
 	e.publish("1.2.2", relSHA(3))
@@ -480,7 +480,7 @@ func TestReleaseAbortTask(t *testing.T) {
 	assert.Contains(t, rows[0].Op, "runner secrets are missing")
 	posts := e.posts()
 	require.Len(t, posts, 1)
-	assert.Contains(t, posts[0], "aborted by the release thread")
+	assert.Contains(t, posts[0], "发布线程放弃了")
 	assert.Equal(t, "task_finished", codeOf(abort()))
 	assert.Empty(t, e.fake.CallsTo("POST", "/repos/acme/widgets/*"))
 }
@@ -550,7 +550,7 @@ func TestReleaseScanAwaitExpires(t *testing.T) {
 	posts := e.posts()
 	require.Len(t, posts, 1)
 	assert.True(t, strings.HasPrefix(posts[0], thr+"\nerror\n"), posts[0])
-	assert.Contains(t, posts[0], "no published (non-draft) GitHub Release")
+	assert.Contains(t, posts[0], "还没有正式发布的 GitHub Release")
 	e.s.scan(e.ctx)
 	assert.Len(t, e.posts(), 1, "终态之后不再处理")
 
@@ -562,7 +562,7 @@ func TestReleaseScanAwaitExpires(t *testing.T) {
 	assert.Equal(t, releaseFailed, e.release("1.3.0").State)
 	sys := e.systemPosts()
 	require.Len(t, sys, 1)
-	assert.Contains(t, sys[0], "Release acme/widgets v1.3.0 is failed")
+	assert.Contains(t, sys[0], "acme/widgets v1.3.0 发布失败")
 }
 
 // 阻塞 job 在 job 列表第二页（前 100 个成功）：报告里有它的失败步骤与日志末尾，没有截断标记。
@@ -736,7 +736,7 @@ func TestReleaseScanFixingTimeout(t *testing.T) {
 	assert.False(t, e.s.ReleaseThread(e.ctx, orb))
 	posts := e.posts()
 	require.Len(t, posts, 1)
-	assert.Equal(t, thr+"\nerror\nRelease acme/widgets v1.2.3 is failed: no fix was pushed within 24h.", posts[0])
+	assert.Equal(t, thr+"\nerror\nacme/widgets v1.2.3 发布失败：24 小时内没有推送修复。", posts[0])
 }
 
 // 正常的修复推送：新提交的 run 结论把 fixing 写成 awaiting_ci 并刷新 updated_at，fixing 的超时不会触发。

@@ -29,6 +29,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import {
 	MAX_ACCENT_CHARS,
 	type PageSelection,
@@ -52,12 +53,13 @@ import type { ArtifactSelectionRef } from "../../lib/artifacts/prompt";
 import { typedAnchorKind, typedEntry } from "../../lib/artifacts/typed-anchor";
 import { formatRelative } from "../../lib/format";
 import { leaveThen } from "../../lib/leave-page";
+import { SF_ICON } from "../../lib/native-header";
 import { focusKeys } from "../../lib/roving";
 import { useBreakpoint } from "../../lib/viewport";
 import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
-import { usePageChromeLeft } from "../../state/ui";
-import { ChromeLead } from "../layout/WindowControls";
+import { NativePageHeader, useNativePage } from "../layout/PageHeader";
+import { ChromeBar, ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon } from "../ui/icons";
 import { Button, describeError, IconButton, tabClass } from "../ui/primitives";
 import { ArtifactMenu } from "./ArtifactMenu";
@@ -274,10 +276,12 @@ export function ArtifactViewer({
 	} | null>(null);
 	// 正在 Office 编辑器里编辑的 artifact（M32）；面板切到别的 artifact 时自然失效
 	const [officeOpen, setOfficeOpen] = useState<string | null>(null);
-	const chromeLeft = usePageChromeLeft() && variant === "page";
 	const rootRef = useRef<HTMLDivElement>(null);
 	const width = useWidth(rootRef);
 	const compact = bp === "compact";
+	// iOS 悬浮页头接走返回与标题，工具条留在下面
+	const nativePage = useNativePage() && variant === "page";
+	const navigate = useNavigate();
 	const inline = !compact && width >= SIDE_INLINE_MIN;
 	// 顶栏收起：手机，或量得出的查看器宽度不够（还没量到时按宽的算）
 	const tight = compact || (width > 0 && width < TIGHT_HEADER_MAX);
@@ -722,42 +726,75 @@ export function ArtifactViewer({
 			data-variant={variant}
 			className="flex h-full min-h-0 flex-col"
 		>
+			{nativePage && (
+				<NativePageHeader
+					flow
+					nav={{
+						id: `artifact:${artifactId}`,
+						title: title || t("artifacts.title"),
+						glyph: (
+							<Icon
+								name={artifact ? kindIcon(artifact.kind) : "shapes"}
+								size={14}
+								aria-hidden
+								className="shrink-0 text-muted"
+							/>
+						),
+						nativeIcon: {
+							symbol:
+								SF_ICON[artifact ? kindIcon(artifact.kind) : "shapes"] ?? "doc",
+						},
+						back: onBack ?? "/artifacts",
+						menu: [
+							[
+								{
+									key: "artifacts",
+									icon: "shapes",
+									label: t("artifacts.page.back"),
+									onSelect: () => navigate("/artifacts"),
+								},
+							],
+						],
+					}}
+				/>
+			)}
 			<div
 				role="toolbar"
 				aria-label={t("artifacts.viewer.toolbar")}
 				data-window-drag={panel ? undefined : ""}
 				className={`flex shrink-0 items-center gap-1 border-border border-b px-2 ${panel ? "h-11" : "h-12 sm:px-3"}`}
 			>
-				<ChromeLead show={chromeLeft} />
-				{variant === "page" && onBack && (
+				{variant === "page" && <ChromeLead />}
+				{variant === "page" && !nativePage && onBack && (
 					<IconButton
 						icon="back"
 						label={t("artifacts.viewer.back")}
 						onClick={onBack}
 					/>
 				)}
-				{lead ?? (
-					<h1 className="flex min-w-0 items-center gap-2 px-1 font-semibold text-sm">
-						{artifact && !tight && (
-							<Icon
-								name={kindIcon(artifact.kind)}
-								size={15}
-								className="shrink-0 text-faint"
-							/>
-						)}
-						<span data-testid="artifact-title" className="truncate">
-							{title}
-						</span>
-						{artifact && typeBadge(artifact.type) && (
-							<span
-								data-testid="artifact-type-badge"
-								className="shrink-0 rounded border border-border px-1 font-normal text-2xs text-muted leading-4"
-							>
-								{typeBadge(artifact.type)}
+				{lead ??
+					(!nativePage && (
+						<h1 className="flex min-w-0 items-center gap-2 px-1 font-semibold text-sm">
+							{artifact && !tight && (
+								<Icon
+									name={kindIcon(artifact.kind)}
+									size={15}
+									className="shrink-0 text-faint"
+								/>
+							)}
+							<span data-testid="artifact-title" className="truncate">
+								{title}
 							</span>
-						)}
-					</h1>
-				)}
+							{artifact && typeBadge(artifact.type) && (
+								<span
+									data-testid="artifact-type-badge"
+									className="shrink-0 rounded border border-border px-1 font-normal text-2xs text-muted leading-4"
+								>
+									{typeBadge(artifact.type)}
+								</span>
+							)}
+						</h1>
+					))}
 				{artifact && (
 					<button
 						type="button"
@@ -803,7 +840,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="cursor"
 								box="sm"
-								size={15}
 								active={activeMode === "select"}
 								data-testid="artifact-mode-select"
 								label={t("artifacts.comments.selectMode")}
@@ -815,7 +851,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="message"
 									box="sm"
-									size={15}
 									active={activeMode === "comment"}
 									data-testid="artifact-mode-comment"
 									label={t("artifacts.comments.commentMode")}
@@ -837,7 +872,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="edit"
 									box="sm"
-									size={15}
 									data-testid="artifact-office-edit"
 									label={t("artifacts.office.editTitle")}
 									onClick={openEditor}
@@ -857,7 +891,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="play"
 								box="sm"
-								size={15}
 								data-testid="artifact-present"
 								label={t("artifacts.present.button")}
 								onClick={() => setShow({ start: null })}
@@ -869,7 +902,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="history"
 									box="sm"
-									size={15}
 									active={showSide && side === "history"}
 									data-testid="artifact-history-toggle"
 									label={t("artifacts.history.title")}
@@ -878,7 +910,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="refresh"
 									box="sm"
-									size={15}
 									label={t("artifacts.viewer.reload")}
 									onClick={() => {
 										leaveThen(t, () => {
@@ -890,7 +921,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="external"
 									box="sm"
-									size={15}
 									label={t("artifacts.viewer.openInBrowser")}
 									onClick={() => openInBrowser()}
 								/>
@@ -900,6 +930,7 @@ export function ArtifactViewer({
 					</>
 				)}
 				{actions}
+				{variant === "page" && <ChromeTail />}
 			</div>
 			{(blocked !== null || openError !== null) && (
 				<div
@@ -1035,7 +1066,7 @@ export function ArtifactViewer({
 							</Button>
 							<Button
 								size="sm"
-								icon="restart"
+								icon="rotateCcw"
 								data-testid="artifact-restore-version"
 								pending={restore.isPending}
 								onClick={() => void restorePinned()}
@@ -1054,6 +1085,7 @@ export function ArtifactViewer({
 						}
 					>
 						{body}
+						{presenting && typed && live && <ChromeBar />}
 						{draft && (
 							<CommentBox
 								key={draft.id}
@@ -1148,7 +1180,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="close"
 								box="sm"
-								size={14}
 								label={t("artifacts.comments.closeSide")}
 								onClick={() => setSide(null)}
 							/>

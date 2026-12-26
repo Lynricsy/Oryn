@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -75,7 +76,7 @@ func threadSummary(t *db.ListThreadSummariesRow, labels []string) apigen.Thread 
 		ID:                t.ID,
 		ProjectID:         t.ProjectID,
 		OrbID:             t.OrbID,
-		Title:             t.Title,
+		Title:             store.DisplayTitle(t.Title),
 		TitleSource:       apigen.ThreadTitleSource(t.TitleSource),
 		State:             apigen.ThreadState(t.State),
 		StateChangedAt:    t.StateChangedAt,

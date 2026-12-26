@@ -143,11 +143,9 @@ describe("ExtensionsPage", () => {
 		expect(toggle).not.toBeChecked();
 	});
 
-	it("提示需重启；启停写扩展模块、hook、工具的键", async () => {
+	it("没改动时没有常驻的重启提示；启停写扩展模块、hook、工具的键", async () => {
 		renderPage(<ExtensionsPage />);
-		expect(
-			screen.getByText("扩展、hook 与自定义工具在会话重启后才生效。"),
-		).toBeInTheDocument();
+		expect(screen.queryByText(/会话重启后才生效/)).toBeNull();
 		expect(
 			screen.getByText(/保存后下发到 orb，不作用于全局助手。/),
 		).toBeInTheDocument();

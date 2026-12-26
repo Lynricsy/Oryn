@@ -17,7 +17,8 @@ import {
 	useAgentText,
 } from "../../api/agent-config-queries";
 import { useDialogDraft } from "../../lib/dialog-draft";
-import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
+import { Button, Dialog, ErrorText } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { ApplyStatusBanner } from "./ApplyStatusBanner";
 
 const CodeEditor = lazy(() => import("../editor/CodeEditor"));
@@ -223,6 +224,7 @@ export function ConfirmDeleteDialog({
 	return (
 		<Dialog
 			open
+			wrapTitle
 			onClose={onClose}
 			title={t("agentPages.deleteTitle", { name })}
 			footer={
@@ -324,13 +326,9 @@ export function TextFileDialog({
 		>
 			<div className="flex flex-col gap-3">
 				{before}
-				{base !== undefined && <ErrorText error={q.error} />}
-				{base === undefined && q.error ? (
-					<ErrorText error={q.error} />
-				) : base === undefined ? (
-					<div className="flex h-64 items-center justify-center">
-						<Spinner />
-					</div>
+				<LoadError query={q} />
+				{base === undefined ? (
+					!q.error && <Skeleton variant="block" height={320} />
 				) : (
 					<CodeField
 						tall

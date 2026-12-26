@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,7 +122,8 @@ type fakeTurn struct {
 }
 
 type fakeThreads struct {
-	st *store.Store
+	behind atomic.Bool
+	st     *store.Store
 	// now 给投递写入假转录的时间戳（nil = 0）。
 	now func() time.Time
 
@@ -143,8 +145,13 @@ type fakeThreads struct {
 	recovers []recoverCall
 }
 
+// EntriesCurrent 报告假转录追平了没有。
+func (f *fakeThreads) EntriesCurrent(context.Context, string) (bool, error) {
+	return !f.behind.Load(), nil
+}
+
 // RecoveredOutcomeMatch 按 threads 的规则在假转录上找锚点：ts >= since、match(正文) 为真的第一条用户消息。
-func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
+func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID, _ string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	turns := f.transcript[threadID]
@@ -686,9 +693,9 @@ func TestFailuresAutoPauseAndNotify(t *testing.T) {
 	assert.Equal(t, "failures", *sc.PausedReason)
 	assert.EqualValues(t, 3, sc.Failures)
 	assert.Equal(t, []post{
-		{th, "", `Scheduled run "nightly" could not be delivered: queue_full: queue is full`},
-		{th, "", `Scheduled run "nightly" could not be delivered: rejected`},
-		{th, "", `Schedule "nightly" was paused after 3 consecutive failures`},
+		{th, "", `定时「nightly」这次没送达：queue_full: queue is full`},
+		{th, "", `定时「nightly」这次没送达：rejected`},
+		{th, "", `定时「nightly」连续失败 3 次，已暂停`},
 	}, f.n.Posts())
 
 	f.advanceTick(time.Hour)
@@ -1115,9 +1122,9 @@ func TestNewThreadCreateFailures(t *testing.T) {
 	ps := f.n.Posts()
 	require.Len(t, ps, 4)
 	for _, p := range ps[:3] {
-		assert.Equal(t, post{"", `Schedule "bad"`, `Scheduled run could not start a thread: invalid: provider "nope" not found`}, p)
+		assert.Equal(t, post{"", `定时「bad」`, `定时运行没能开出线程：invalid: provider "nope" not found`}, p)
 	}
-	assert.Equal(t, post{"", `Schedule "bad"`, `Schedule "bad" was paused after 3 consecutive failures`}, ps[3])
+	assert.Equal(t, post{"", `定时「bad」`, `定时「bad」连续失败 3 次，已暂停`}, ps[3])
 }
 
 func TestNewThreadOverlap(t *testing.T) {

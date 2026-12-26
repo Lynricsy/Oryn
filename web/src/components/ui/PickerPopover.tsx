@@ -5,6 +5,7 @@
  */
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { isImeKeyEvent } from "../../lib/ime";
+import { onToastClose } from "../../lib/modal";
 import { moveFocus } from "../../lib/roving";
 import { Floating } from "./Floating";
 import { Icon } from "./icons";
@@ -48,6 +49,7 @@ export function Popover({
 		const onDown = (e: MouseEvent) => {
 			const at = e.target as Node;
 			if (ref.current?.contains(at) || anchor?.current?.contains(at)) return;
+			if (onToastClose(e.target)) return;
 			onClose();
 		};
 		// 捕获阶段拦下 Escape：只关这个弹层，不再传给外层（对话框在 window 上监听 Escape，否则会被一起关掉）

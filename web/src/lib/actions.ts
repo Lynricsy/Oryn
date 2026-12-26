@@ -193,6 +193,14 @@ const definitions = [
 		combos: [mod("f", true)],
 	},
 	{
+		id: "findInThread",
+		scope: "thread",
+		title: "actions.findInThread",
+		icon: "search",
+		keywords: "find in conversation thread 查找 对话 当前 线程",
+		combos: [mod("f")],
+	},
+	{
 		id: "roleNext",
 		scope: "thread",
 		title: "inputSettings.shortcuts.roleNext",
@@ -370,6 +378,16 @@ export interface DisplacedDefault {
 	owner: AppAction;
 }
 
+/**
+ * 终端里和终端外的两个动作默认键相同（终端搜索与在对话中查找都是 Ctrl/⌘+F）时，按焦点位置区分，不算相撞。
+ */
+function sharesDefault(a: AppAction, b: AppAction): boolean {
+	return (
+		(a.scope === "terminal") !== (b.scope === "terminal") &&
+		a.combos.some((x) => b.combos.some((y) => combosClash(x, y)))
+	);
+}
+
 interface Defaults {
 	active: readonly KeyCombo[];
 	displaced: readonly DisplacedDefault[];
@@ -380,7 +398,7 @@ const defaultsCache = new WeakMap<Keymap, Map<ActionId, Defaults>>();
 
 /**
  * 没有自定义值的动作的默认键：与其他动作的自定义键相撞的让位，自定义键释放后自动恢复。
- * 动作的作用域不同也算相撞，与 `setBinding` 一致。
+ * 动作的作用域不同也算相撞（`sharesDefault` 除外），与 `setBinding` 一致。
  */
 function defaultsOf(action: AppAction, map: Keymap): Defaults {
 	let cached = defaultsCache.get(map);
@@ -394,8 +412,10 @@ function defaultsOf(action: AppAction, map: Keymap): Defaults {
 		const displaced: DisplacedDefault[] = [];
 		for (const combo of action.combos) {
 			const owner = ACTIONS.find(
-				({ id }) =>
-					id !== action.id && map[id]?.some((c) => combosClash(c, combo)),
+				(other) =>
+					other.id !== action.id &&
+					!sharesDefault(other, action) &&
+					map[other.id]?.some((c) => combosClash(c, combo)),
 			);
 			if (owner) displaced.push({ combo, owner });
 			else active.push(combo);
@@ -468,6 +488,7 @@ export function setBinding(
 	const conflict = ACTIONS.find(
 		(other) =>
 			other.id !== action.id &&
+			!sharesDefault(other, action) &&
 			effectiveCombos(other, current).some((b) =>
 				combos.some((a) => combosClash(a, b)),
 			),
@@ -578,14 +599,18 @@ function dispatch(e: KeyboardEvent) {
 	);
 	const combo = eventCombo(e);
 	if (!combo) return;
-	for (const action of available.getState()) {
-		if (action.scope === "terminal" ? !inTerminal : editor) continue;
-		if (!matchesAction(action, combo)) continue;
-		if (action.notInInput && target?.closest("input, textarea, select")) return;
-		e.preventDefault();
-		if (!e.repeat) runAction(action.id);
-		return;
-	}
+	const hits = available.getState().filter(
+		(a) =>
+			(a.scope === "terminal" ? inTerminal : !editor) &&
+			// 焦点在终端的搜索框里时，查找归终端；终端搜索改了键也不转给对话
+			!(inTerminal && a.id === "findInThread") &&
+			matchesAction(a, combo),
+	);
+	const action = hits[0];
+	if (!action) return;
+	if (action.notInInput && target?.closest("input, textarea, select")) return;
+	e.preventDefault();
+	if (!e.repeat) runAction(action.id);
 }
 
 /** 每次提交后使用最新的闭包；只在可用动作集合变化时通知面板，避免把输入或流式更新广播出去。 */

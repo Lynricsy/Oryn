@@ -6,7 +6,6 @@
  */
 import {
 	type CSSProperties,
-	type FormEvent,
 	type ReactNode,
 	useLayoutEffect,
 	useRef,
@@ -31,13 +30,13 @@ import {
 } from "../../state/side-ask";
 import { useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
+import { MiniComposer } from "../composer/MiniComposer";
 import {
 	Button,
 	Dialog,
 	ErrorText,
 	IconButton,
 	Spinner,
-	TextInput,
 } from "../ui/primitives";
 import {
 	BtwTurns,
@@ -101,32 +100,27 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 		},
 	});
 
-	const submitAsk = (e: FormEvent) => {
-		e.preventDefault();
+	const submitAsk = () => {
 		const question = ask.trim();
 		if (question && card.compose)
 			void runSideAsk({ kind: "ask", question }, card.compose);
 	};
-	const submitFollow = (e: FormEvent) => {
-		e.preventDefault();
-		if (!follow.trim() || running) return;
+	const submitFollow = () => {
 		void followUpSideAsk(follow);
 		setFollow("");
 	};
 
 	const body = card.compose ? (
-		<form onSubmit={submitAsk} className="flex gap-2 px-4 py-3">
-			<TextInput
+		<div className="flex px-4 py-3">
+			<MiniComposer
 				autoFocus
-				aria-label={t("sideAsk.askPlaceholder")}
 				placeholder={t("sideAsk.askPlaceholder")}
+				sendLabel={t("common.send")}
 				value={ask}
-				onChange={(e) => setAsk(e.target.value)}
+				onChange={setAsk}
+				onSend={submitAsk}
 			/>
-			<Button type="submit" variant="primary" disabled={!ask.trim()}>
-				{t("common.send")}
-			</Button>
-		</form>
+		</div>
 	) : (
 		<div
 			ref={scrollRef}
@@ -144,15 +138,14 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 
 	const footer = !card.compose && record && (
 		<div className="flex flex-col gap-2 border-[var(--glass-line)] border-t px-4 py-3">
-			<form onSubmit={submitFollow}>
-				<TextInput
-					aria-label={t("btw.followUpPlaceholder")}
-					placeholder={t("btw.followUpPlaceholder")}
-					value={follow}
-					disabled={running}
-					onChange={(e) => setFollow(e.target.value)}
-				/>
-			</form>
+			<MiniComposer
+				placeholder={t("btw.followUpPlaceholder")}
+				sendLabel={t("btw.followUp")}
+				value={follow}
+				disabled={running}
+				onChange={setFollow}
+				onSend={submitFollow}
+			/>
 			<div className="flex flex-wrap items-center gap-2">
 				{running && (
 					<Button
@@ -231,7 +224,6 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 				</div>
 				<IconButton
 					icon="close"
-					size={13}
 					box="sm"
 					label={t("common.close")}
 					onClick={() => closeSideAsk()}

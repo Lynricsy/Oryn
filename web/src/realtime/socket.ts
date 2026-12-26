@@ -1570,9 +1570,10 @@ export class RealtimeClient {
 		msg: KeyedMsg,
 		timeoutMs: number,
 		onHeld?: OnHeld,
+		once = false,
 	): Promise<unknown> {
 		try {
-			return await this.request(command, msg, timeoutMs, false, onHeld);
+			return await this.request(command, msg, timeoutMs, once, onHeld);
 		} catch (e) {
 			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
 			return this.request(
@@ -1658,6 +1659,24 @@ export class RealtimeClient {
 		} finally {
 			clearTimeout(probe);
 		}
+	}
+
+	/**
+	 * 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）。消息不认提问编号，断线期间提问可能已经结束，
+	 * 所以断线即失败、不自动补发，由主人看着卡片用同一个 `key` 重试。
+	 */
+	async answerByMessage(
+		threadId: string,
+		message: string,
+		key: string,
+	): Promise<void> {
+		await this.requestChecked(
+			"steer",
+			{ type: "cmd", threadId, frame: { type: "steer", message }, key },
+			DEFAULT_TIMEOUT_MS,
+			undefined,
+			true,
+		);
 	}
 
 	/** 取回 `keys` 里还没送出的消息；控制面按键处理，断线重连后补发结果相同。 */
@@ -1979,6 +1998,15 @@ export class RealtimeClient {
 				if (msg.code === "sub_failed" && msg.threadId) {
 					this.endReplay(msg.threadId);
 					this.retrySub(msg.threadId);
+					return;
+				}
+				// 打开了不存在的线程：页面自己说明，不另弹错误
+				if (
+					msg.code === "not_found" &&
+					msg.threadId &&
+					!indexStore.getState().threads[msg.threadId]
+				) {
+					indexStore.getState().markGone(msg.threadId);
 					return;
 				}
 				this.pushError(msg.code, msg.message, msg.threadId);

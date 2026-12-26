@@ -32,14 +32,17 @@ import {
 	Checkbox,
 	Dialog,
 	EmptyState,
-	ErrorText,
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	Skeleton,
+} from "../../../components/ui/QueryState";
 import { confirmAction } from "../../../lib/confirm";
 import { clearSent, useDialogDraft } from "../../../lib/dialog-draft";
 import { useUnsaved } from "../../../lib/leave-page";
@@ -154,7 +157,6 @@ function LinkRow({
 				<IconButton
 					icon="trash"
 					box="sm"
-					size={14}
 					label={t("projectLinks.deleteLabel", { name: l.linkedProjectName })}
 					pending={del.isPending}
 					onClick={() => void remove()}
@@ -209,7 +211,8 @@ function AddDialog({
 	const { t } = useTranslation();
 	const formId = useId();
 	const put = usePutProjectLink();
-	const all = useProjects().data?.projects;
+	const projects = useProjects();
+	const all = projects.data?.projects;
 	const linked = new Set(links.map((l) => l.linkedProjectId));
 	const candidates = (all ?? []).filter(
 		(p) =>
@@ -282,8 +285,9 @@ function AddDialog({
 			}
 		>
 			<form id={formId} className="flex flex-col gap-4" onSubmit={submit}>
+				<LoadError query={projects} />
 				{all && candidates.length === 0 ? (
-					<p className="text-muted text-sm">{t("projectLinks.noCandidates")}</p>
+					<EmptyLine>{t("projectLinks.noCandidates")}</EmptyLine>
 				) : (
 					<Field label={t("projectLinks.project")}>
 						<Select
@@ -408,8 +412,8 @@ export function LinkedTab({ project }: { project: Project }): ReactNode {
 				}
 			>
 				<div className="flex flex-col gap-2">
-					{list.isPending && <Spinner />}
-					<ErrorText error={list.error} />
+					{list.isPending && <Skeleton variant="rows" count={2} />}
+					<LoadError query={list} />
 					{links && links.length > 0 && (
 						<ul className="flex flex-col divide-y divide-border">
 							{links.map((l) => (

@@ -12,6 +12,7 @@
  * Bot 写的标题、说明、评论与链接标题都是不可信文本：只按纯文本显示。
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ApiError } from "../../api/client";
@@ -39,17 +40,17 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { useNow } from "../layout/pane-parts";
-import { Callout, StatusDot } from "../ui/data";
+import { Badge, Callout, StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import {
 	Button,
 	Dialog,
 	ErrorText,
 	Field,
-	Spinner,
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { EmptyLine, QueryState, Skeleton } from "../ui/QueryState";
 import { TITLE_LIMIT } from "./WorkItemCreateDialog";
 import { prNumber, prSummary, STATUS_TONE, staleDays } from "./work-item-view";
 
@@ -440,10 +441,13 @@ function FieldConflict({
 function ItemBody({
 	item,
 	onDirty,
+	actions,
 }: {
 	item: WorkItem;
 	/** 有没有没提交的编辑、说明或评论 */
 	onDirty: (dirty: boolean) => void;
+	/** 对话框标题行右侧的插槽：「编辑」放在关闭旁边 */
+	actions: HTMLElement | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
@@ -597,9 +601,7 @@ function ItemBody({
 						{t(`workItems.status.${item.status}`)}
 					</span>
 					{item.needsYou && (
-						<span className="inline-flex h-5 items-center rounded-full bg-accent-soft px-2 font-medium text-2xs text-accent-ink">
-							{t("workItems.needsYou")}
-						</span>
+						<Badge tone="accent">{t("workItems.needsYou")}</Badge>
 					)}
 					<span className="text-faint">
 						{t(
@@ -622,23 +624,25 @@ function ItemBody({
 							{t("workItems.stale", { count: days })}
 						</span>
 					)}
-					<span className="min-w-0 flex-1" />
-					{!edit && (
-						<Button
-							size="sm"
-							icon="edit"
-							variant="ghost"
-							onClick={() =>
-								setEdit({
-									form: fieldsOf(item),
-									base: fieldsOf(item),
-									sent: {},
-								})
-							}
-						>
-							{t("common.edit")}
-						</Button>
-					)}
+					{!edit &&
+						actions &&
+						createPortal(
+							<Button
+								size="sm"
+								icon="edit"
+								variant="ghost"
+								onClick={() =>
+									setEdit({
+										form: fieldsOf(item),
+										base: fieldsOf(item),
+										sent: {},
+									})
+								}
+							>
+								{t("common.edit")}
+							</Button>,
+							actions,
+						)}
 				</div>
 				{item.status === "waiting" && item.waitNote && (
 					<p className="m-0 break-words text-muted text-sm">
@@ -717,9 +721,7 @@ function ItemBody({
 								{item.doneMeans}
 							</p>
 						) : (
-							<p className="m-0 text-faint text-sm">
-								{t("workItems.noDoneMeans")}
-							</p>
+							<EmptyLine>{t("workItems.noDoneMeans")}</EmptyLine>
 						)}
 					</Section>
 					{item.description.trim() && (
@@ -855,7 +857,7 @@ function ItemBody({
 			</Section>
 			<Section title={t("workItems.links")}>
 				{ownLinks.length === 0 ? (
-					<p className="m-0 text-faint text-sm">{t("workItems.noLinks")}</p>
+					<EmptyLine>{t("workItems.noLinks")}</EmptyLine>
 				) : (
 					<ul
 						data-testid="work-item-links"
@@ -871,20 +873,21 @@ function ItemBody({
 				)}
 			</Section>
 			<Section title={t("workItems.history")}>
-				{events.isPending ? (
-					<Spinner size={12} />
-				) : events.isError ? (
-					<ErrorText error={events.error} />
-				) : (
-					<ul
-						data-testid="work-item-events"
-						className="m-0 flex list-none flex-col p-0"
-					>
-						{events.data.events.map((e) => (
-							<EventRow key={e.id} e={e} botId={item.botId} now={now} />
-						))}
-					</ul>
-				)}
+				<QueryState
+					query={events}
+					skeleton={<Skeleton variant="text" count={3} />}
+				>
+					{(data) => (
+						<ul
+							data-testid="work-item-events"
+							className="m-0 flex list-none flex-col p-0"
+						>
+							{data.events.map((e) => (
+								<EventRow key={e.id} e={e} botId={item.botId} now={now} />
+							))}
+						</ul>
+					)}
+				</QueryState>
 				<div className="flex flex-col gap-2 pt-2">
 					<TextArea
 						mono={false}
@@ -938,17 +941,31 @@ export function WorkItemDialog({
 		: t("workItems.dialogTitle");
 	const [dirty, setDirty] = useState(false);
 	const { leave } = useDialogDraft(dirty, false, onClose, true);
+	const [actions, setActions] = useState<HTMLElement | null>(null);
 	return (
-		<Dialog open wide wrapTitle unsaved={dirty} onClose={leave} title={title}>
-			{item.data ? (
-				<ItemBody item={item.data} onDirty={setDirty} />
-			) : item.isError ? (
-				<ErrorText error={item.error} />
-			) : (
-				<div className="flex justify-center py-6 text-muted">
-					<Spinner size={16} />
-				</div>
-			)}
+		<Dialog
+			open
+			wide
+			wrapTitle
+			unsaved={dirty}
+			onClose={leave}
+			title={title}
+			actions={<span ref={setActions} className="-mt-0.5 flex shrink-0" />}
+		>
+			<QueryState
+				query={item}
+				skeleton={
+					<div className="flex flex-col gap-5">
+						<Skeleton variant="text" count={2} />
+						<Skeleton variant="block" height={96} />
+						<Skeleton variant="text" count={4} />
+					</div>
+				}
+			>
+				{(data) => (
+					<ItemBody item={data} onDirty={setDirty} actions={actions} />
+				)}
+			</QueryState>
 		</Dialog>
 	);
 }

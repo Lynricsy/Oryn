@@ -20,12 +20,8 @@ import {
 import { GroupNote } from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import type { IconName } from "../../../components/ui/icons";
-import {
-	ErrorText,
-	Select,
-	Spinner,
-	Toggle,
-} from "../../../components/ui/primitives";
+import { Select, Toggle } from "../../../components/ui/primitives";
+import { QueryState } from "../../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../../components/ui/workbench";
 import { FieldMessage, type GateEditor } from "./gate-ui";
 
@@ -117,61 +113,65 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 
 	return (
 		<>
-			<Group title={t("gateSettings.tools.title")}>
-				{tools.isError ? (
-					<ErrorText error={tools.error} />
-				) : !tools.data ? (
-					<Spinner />
-				) : tools.data.servers.length === 0 ? (
-					<GroupList>
-						<GroupRow
-							icon="plugs"
-							title={t("gateSettings.tools.empty")}
-							meta={t("gateSettings.tools.emptyHint")}
-						/>
-					</GroupList>
-				) : (
-					tools.data.servers.map((s) => (
-						<ServerBlock
-							key={s.name}
-							server={s}
-							untrusted={current.untrustedServers.includes(s.name)}
-							busy={busy}
-							untrustedError={
-								fieldError?.field === "untrustedServers" &&
-								(fieldError.index === undefined ||
-									submitted?.untrustedServers[fieldError.index] === s.name)
-									? t("gateSettings.fieldError", { detail: fieldError.detail })
-									: null
-							}
-							onUntrusted={(on) =>
-								save("tools", (latest) => {
-									const rest = latest.untrustedServers.filter(
-										(n) => n !== s.name,
+			<Group id="gate-tools" title={t("gateSettings.tools.title")}>
+				<QueryState
+					query={tools}
+					isEmpty={(d) => d.servers.length === 0}
+					empty={
+						<GroupList>
+							<GroupRow
+								icon="plugs"
+								title={t("gateSettings.tools.empty")}
+								meta={t("gateSettings.tools.emptyHint")}
+							/>
+						</GroupList>
+					}
+				>
+					{(d) =>
+						d.servers.map((s) => (
+							<ServerBlock
+								key={s.name}
+								server={s}
+								untrusted={current.untrustedServers.includes(s.name)}
+								busy={busy}
+								untrustedError={
+									fieldError?.field === "untrustedServers" &&
+									(fieldError.index === undefined ||
+										submitted?.untrustedServers[fieldError.index] === s.name)
+										? t("gateSettings.fieldError", {
+												detail: fieldError.detail,
+											})
+										: null
+								}
+								onUntrusted={(on) =>
+									save("tools", (latest) => {
+										const rest = latest.untrustedServers.filter(
+											(n) => n !== s.name,
+										);
+										return { untrustedServers: on ? [...rest, s.name] : rest };
+									})
+								}
+								renderTool={(tool) => {
+									const target = `${s.name}/${tool.name}`;
+									return (
+										<ToolRow
+											key={tool.name}
+											tool={tool}
+											select={choiceSelect("mcp", target, target)}
+										>
+											{rowNotes("mcp", target)}
+										</ToolRow>
 									);
-									return { untrustedServers: on ? [...rest, s.name] : rest };
-								})
-							}
-							renderTool={(tool) => {
-								const target = `${s.name}/${tool.name}`;
-								return (
-									<ToolRow
-										key={tool.name}
-										tool={tool}
-										select={choiceSelect("mcp", target, target)}
-									>
-										{rowNotes("mcp", target)}
-									</ToolRow>
-								);
-							}}
-						/>
-					))
-				)}
+								}}
+							/>
+						))
+					}
+				</QueryState>
 				{listError && <FieldMessage>{listError}</FieldMessage>}
 				<GroupNote>{t("gateSettings.tools.hint")}</GroupNote>
 				{editor.areaError("tools")}
 			</Group>
-			<Group title={t("gateSettings.oryn.title")}>
+			<Group id="gate-oryn" title={t("gateSettings.oryn.title")}>
 				<GroupList>
 					{GATE_ORYN_OPS.map((op) => (
 						<GroupRow

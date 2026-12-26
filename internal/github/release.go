@@ -351,7 +351,7 @@ func (s *Service) releaseEvent(ctx context.Context, trig db.GithubTrigger, body 
 			return "", err
 		}
 		for _, o := range olds {
-			s.releaseEnded(ctx, o, full, "done", fmt.Sprintf("superseded by v%s", ver))
+			s.releaseEnded(ctx, o, full, "done", releaseWhy{"被 v" + ver + " 取代", "superseded by v" + ver})
 		}
 	}
 	state, rounds := releaseAwaitingCI, int64(0)
@@ -401,7 +401,7 @@ func (s *Service) releaseEvent(ctx context.Context, trig db.GithubTrigger, body 
 		if !published {
 			return "handled", nil // 等非草稿 Release：发布它的 run 结论或 scanReleases 会再看
 		}
-		return "handled", s.finishRelease(ctx, rel, full, releaseGreen, "done", "CI passed and the GitHub Release is published")
+		return "handled", s.finishRelease(ctx, rel, full, releaseGreen, "done", whyPublished)
 	}
 	if fixing {
 		// 这一提交已在修复：同一提交其余 run 的阻塞结论不另开一轮（agent 用 github_release_status 看全部 run）
@@ -409,7 +409,10 @@ func (s *Service) releaseEvent(ctx context.Context, trig db.GithubTrigger, body 
 	}
 	if rounds >= maxReleaseRounds {
 		return "handled", s.finishRelease(ctx, rel, full, releaseFailed, "error",
-			fmt.Sprintf("CI is still blocked after %d repair rounds", maxReleaseRounds))
+			releaseWhy{
+				fmt.Sprintf("修了 %d 轮，CI 还是没通过", maxReleaseRounds),
+				fmt.Sprintf("CI is still blocked after %d repair rounds", maxReleaseRounds),
+			})
 	}
 	branch, head, err := s.defaultHead(ctx, full)
 	if err != nil {
@@ -417,7 +420,10 @@ func (s *Service) releaseEvent(ctx context.Context, trig db.GithubTrigger, body 
 	}
 	if head != sha {
 		return "handled", s.finishRelease(ctx, rel, full, releaseFailed, "error",
-			fmt.Sprintf("the default branch %s was advanced past the release commit by someone else", branch))
+			releaseWhy{
+				"默认分支 " + branch + " 已被别人推进到发布提交之后",
+				"the default branch " + branch + " was advanced past the release commit by someone else",
+			})
 	}
 	info := releaseInfo{
 		Version: ver, Tag: "v" + ver, SHA: sha, TagOid: oid, DefaultBranch: branch, Round: rounds + 1, MaxRounds: maxReleaseRounds,
@@ -481,7 +487,7 @@ func (s *Service) continueRelease(ctx context.Context, rel db.GithubRelease, ful
 	var te *threads.Error
 	switch {
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
-		return "ignored:thread_gone", s.finishRelease(ctx, rel, full, releaseFailed, "error", "the release thread was archived or deleted")
+		return "ignored:thread_gone", s.finishRelease(ctx, rel, full, releaseFailed, "error", releaseWhy{"发布线程已归档或删除", "the release thread was archived or deleted"})
 	case err != nil:
 		// 回滚时 updated_at 也还原：awaiting_ci 的等待期（releaseAwaitMax）不因一次失败的投递续长
 		if rerr := s.st.Q.SetGithubReleaseState(ctx, db.SetGithubReleaseStateParams{
@@ -497,8 +503,15 @@ func (s *Service) continueRelease(ctx context.Context, rel db.GithubRelease, ful
 	return "handled", nil
 }
 
+// releaseWhy 是发布结束或还在等的原因，中英文各一份（通知按主人的界面语言取）。
+type releaseWhy struct{ zh, en string }
+
+var whyPublished = releaseWhy{"CI 已通过，GitHub Release 已发布", "CI passed and the GitHub Release is published"}
+
+var releaseStateZH = map[string]string{releaseGreen: "发布成功", releaseFailed: "发布失败", releaseSuperseded: "不再处理"}
+
 // finishRelease 把版本置为终态（green / failed），并通知所有者；不在 GitHub 上发言。
-func (s *Service) finishRelease(ctx context.Context, rel db.GithubRelease, full, state, kind, why string) error {
+func (s *Service) finishRelease(ctx context.Context, rel db.GithubRelease, full, state, kind string, why releaseWhy) error {
 	if err := s.st.Q.SetGithubReleaseState(ctx, db.SetGithubReleaseStateParams{
 		State: state, Rounds: rel.Rounds, UpdatedAt: s.nowMs(), RepoID: rel.RepoID, Version: rel.Version,
 	}); err != nil {
@@ -512,12 +525,14 @@ func (s *Service) finishRelease(ctx context.Context, rel db.GithubRelease, full,
 
 // releaseEnded 在版本进入终态之后通知：有线程时发线程通知（superseded 另中止线程正在进行的回合）；没有线程时只有 failed
 // 发一条无线程通知（green / superseded 不打扰）。失败只记日志。
-func (s *Service) releaseEnded(ctx context.Context, rel db.GithubRelease, full, kind, why string) {
-	slog.Info("github: 发布结束", "repo", full, "version", rel.Version, "state", rel.State, "why", why)
-	body := fmt.Sprintf("Release %s v%s is %s: %s.", full, rel.Version, rel.State, why)
+func (s *Service) releaseEnded(ctx context.Context, rel db.GithubRelease, full, kind string, why releaseWhy) {
+	slog.Info("github: 发布结束", "repo", full, "version", rel.Version, "state", rel.State, "why", why.en)
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("%s v%s %s：%s。", full, rel.Version, releaseStateZH[rel.State], why.zh),
+		fmt.Sprintf("Release %s v%s is %s: %s.", full, rel.Version, rel.State, why.en))
 	if rel.ThreadID == nil {
 		if s.n != nil && rel.State == releaseFailed {
-			if err := s.n.PostSystem(ctx, kind, "GitHub release failed", body, githubSettingsPath); err != nil {
+			if err := s.n.PostSystem(ctx, kind, s.st.OwnerText(ctx, "GitHub 发布失败", "GitHub release failed"), body, githubSettingsPath); err != nil {
 				slog.Warn("github: 发送发布结果通知失败", "repo", full, "version", rel.Version, "err", err)
 			}
 		}
@@ -630,7 +645,7 @@ func (s *Service) recheckRelease(ctx context.Context, repoID int64, ver string) 
 		if full == "" {
 			full = fmt.Sprintf("repository %d", repoID)
 		}
-		if err := s.finishRelease(ctx, rel, full, releaseFailed, "error", "no fix was pushed within 24h"); err != nil {
+		if err := s.finishRelease(ctx, rel, full, releaseFailed, "error", releaseWhy{"24 小时内没有推送修复", "no fix was pushed within 24h"}); err != nil {
 			slog.Warn("github: 记录发布结果失败", "repo", full, "version", ver, "err", err)
 		}
 		return
@@ -646,60 +661,72 @@ func (s *Service) recheckRelease(ctx context.Context, repoID int64, ver string) 
 		}
 		return
 	case err != nil:
-		waiting = "re-checking it failed: " + err.Error()
+		waiting = releaseWhy{"重新检查失败：" + err.Error(), "re-checking it failed: " + err.Error()}
 	case green:
-		if err := s.finishRelease(ctx, rel, full, releaseGreen, "done", "CI passed and the GitHub Release is published"); err != nil {
+		if err := s.finishRelease(ctx, rel, full, releaseGreen, "done", whyPublished); err != nil {
 			slog.Warn("github: 记录发布结果失败", "repo", full, "version", ver, "err", err)
 		}
 		return
 	case !overdue:
 		return
 	}
-	why := fmt.Sprintf("still not green %s after its last change (%s)", releaseAwaitMax, waiting)
+	why := releaseWhy{
+		fmt.Sprintf("最后一次改动过了 %d 小时还没通过（%s）", int(releaseAwaitMax.Hours()), waiting.zh),
+		fmt.Sprintf("still not green %s after its last change (%s)", releaseAwaitMax, waiting.en),
+	}
 	if err := s.finishRelease(ctx, rel, full, releaseFailed, "error", why); err != nil {
 		slog.Warn("github: 记录发布结果失败", "repo", full, "version", ver, "err", err)
 	}
 }
 
 // releaseVerdict 只读地评估版本：green 为真表示可以置 green；否则 waiting 说明还在等什么。
-func (s *Service) releaseVerdict(ctx context.Context, rel db.GithubRelease) (full string, green bool, waiting string, err error) {
+func (s *Service) releaseVerdict(ctx context.Context, rel db.GithubRelease) (full string, green bool, waiting releaseWhy, err error) {
 	full, err = s.releaseRepo(ctx, rel.RepoID, "")
 	if err != nil {
 		full, _ = s.repoFullName(ctx, rel.RepoID) // 只为通知里的仓库名
-		return full, false, "", err
+		return full, false, releaseWhy{}, err
 	}
 	if _, commit, err := s.releaseTag(ctx, full, rel.Version); err != nil {
-		return full, false, "", err
+		return full, false, releaseWhy{}, err
 	} else if commit != rel.Sha {
-		return full, false, fmt.Sprintf("the tag v%s no longer points at the release commit", rel.Version), nil
+		return full, false, releaseWhy{
+			"标签 v" + rel.Version + " 不再指向发布提交",
+			"the tag v" + rel.Version + " no longer points at the release commit",
+		}, nil
 	}
 	runs, complete, err := s.releaseRuns(ctx, full, rel.Sha, runPayload{})
 	if err != nil {
-		return full, false, "", err
+		return full, false, releaseWhy{}, err
 	}
 	if len(runs) == 0 {
-		return full, false, "no CI runs found on the release commit", nil
+		return full, false, releaseWhy{"发布提交上没有 CI", "no CI runs found on the release commit"}, nil
 	}
 	if !complete {
 		slog.Warn("github: 发布提交上的 run 超过页数上限，暂不判定", "repo", full, "version", rel.Version, "pages", releaseRunPages)
-		return full, false, fmt.Sprintf("more than %d pages of CI runs on the release commit; the list could not be read completely", releaseRunPages), nil
+		return full, false, releaseWhy{
+			fmt.Sprintf("发布提交上的 CI 超过 %d 页，没能读全", releaseRunPages),
+			fmt.Sprintf("more than %d pages of CI runs on the release commit; the list could not be read completely", releaseRunPages),
+		}, nil
 	}
 	for _, r := range runs {
 		switch {
 		case r.blocking():
-			return full, false, "a CI run on the release commit is blocked", nil
+			return full, false, releaseWhy{"发布提交上有 CI 被卡住", "a CI run on the release commit is blocked"}, nil
 		case !r.completed():
-			return full, false, "CI runs on the release commit are still in progress", nil
+			return full, false, releaseWhy{"发布提交上的 CI 还在跑", "CI runs on the release commit are still in progress"}, nil
 		}
 	}
 	published, err := s.releasePublished(ctx, full, rel.Version)
 	if err != nil {
-		return full, false, "", err
+		return full, false, releaseWhy{}, err
 	}
 	if !published {
-		return full, false, fmt.Sprintf("no published (non-draft) GitHub Release for v%s", rel.Version), nil
+		return full, false, releaseWhy{
+			"v" + rel.Version + " 还没有正式发布的 GitHub Release",
+			"no published (non-draft) GitHub Release for v" + rel.Version,
+		}, nil
 	}
-	return full, true, "", nil
+	return full, true, releaseWhy{}, nil
 }
 
 // ---------- GitHub 读取（一律以我的账号，经 callAs / releaseList / jobLogTail 带槽位发出） ----------
@@ -1085,7 +1112,7 @@ func (s *Service) toolAbortRelease(ctx context.Context, orbID, threadID string, 
 	}); err != nil {
 		slog.Warn("github: 记录放弃发布的审计失败", "thread", threadID, "err", err)
 	}
-	if err := s.finishRelease(ctx, rel, full, releaseFailed, "error", "aborted by the release thread: "+clip(p.Reason, 200)); err != nil {
+	if err := s.finishRelease(ctx, rel, full, releaseFailed, "error", releaseWhy{"发布线程放弃了：" + clip(p.Reason, 200), "aborted by the release thread: " + clip(p.Reason, 200)}); err != nil {
 		return apigen.LinkCtlGithubCallResult{}, err
 	}
 	return apigen.LinkCtlGithubCallResult{

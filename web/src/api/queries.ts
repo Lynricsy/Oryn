@@ -7,14 +7,16 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { fetchHealth } from "../health";
 import { MAIN_SCREEN, screenQuery } from "../lib/desktop-screens";
+import { type RealtimeClient, realtime } from "../realtime/socket";
 import { bindAskSession } from "../state/ask-session";
 import {
 	acceptOrbReply,
 	indexStore,
 	orbPushMark,
+	orbPushMarks,
 	useIndex,
 } from "../state/stores";
 import { api, type Orb, rawFetch, type Schemas, unwrap } from "./client";
@@ -710,6 +712,31 @@ async function mutateOrbPart<T>(
 }
 
 type OrbResize = Schemas["OrbResize"];
+
+/**
+ * 在应用壳里调用一次：建连只推线程索引，不推 orb，所以连上与重连后读一次列表，把申请换配置的状态补进索引。
+ * 页面没开时提交的申请因此也进收件箱，断线期间别处处理掉的也会收走。
+ */
+export function useRealtimeOrbResizeSync(
+	client: Pick<RealtimeClient, "onReconnected"> = realtime,
+): void {
+	const loaded = useIndex((s) => s.loaded);
+	useEffect(() => {
+		if (!loaded) return;
+		const sync = async () => {
+			const marks = orbPushMarks();
+			const { orbs } = await unwrap(api.GET("/api/v1/orbs"));
+			const known = indexStore.getState().orbs;
+			for (const o of orbs)
+				if (o.resize || known[o.id]?.resize)
+					acceptOrbReply(o, marks.get(o.id) ?? 0);
+		};
+		// 取不到时等下一次重连
+		const run = () => void sync().catch(() => undefined);
+		run();
+		return client.onReconnected(run);
+	}, [client, loaded]);
+}
 
 /** `Orb.resize` 只放未了结的申请，其余状态随应答去掉。 */
 function withResize({ resize: _, ...orb }: Orb, resize: OrbResize): Orb {

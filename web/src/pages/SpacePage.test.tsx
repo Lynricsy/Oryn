@@ -28,6 +28,7 @@ import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { indexStore } from "../state/stores";
+import { loadSideColumns, uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
 import { pickOption } from "../test/select";
 import { SpacePage } from "./SpacePage";
@@ -40,18 +41,23 @@ vi.mock("./ThreadPage", async (orig) => ({
 		variant,
 		header,
 		subheader,
+		edgeRight,
 	}: {
+		edgeRight?: boolean;
 		threadId: string;
 		variant: string;
 		header?: (l: ThreadPageModule.ScreenHeaderLayout) => ReactNode;
 		subheader?: ReactNode;
 	}) => (
-		<div data-testid="screen" data-thread={threadId} data-variant={variant}>
+		<div
+			data-testid="screen"
+			data-thread={threadId}
+			data-variant={variant}
+			data-edge-right={edgeRight}
+		>
 			{header?.({
 				sidebarToggle: false,
 				veil: 64,
-				chromeLeft: false,
-				chromeRight: false,
 			})}
 			{subheader}
 		</div>
@@ -82,6 +88,8 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 	window.innerWidth = initialWidth;
+	localStorage.clear();
+	uiStore.setState(loadSideColumns());
 	indexStore.getState().setAll([], 0);
 });
 
@@ -173,6 +181,75 @@ describe("SpacePage", () => {
 			"space-threads",
 		]);
 	});
+
+	it("expanded：页头开关收起右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
+		const threadPanel = uiStore.getState().panelOpen;
+		const { unmount } = mount(1280);
+		const chat = await screen.findByTestId("screen");
+		const toggle = within(chat).getByRole("button", { name: "信息面板" });
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "搜索线程" }), {
+			target: { value: "写到一半" },
+		});
+
+		fireEvent.click(toggle);
+		const side = screen.getByTestId("space-side");
+		await waitFor(() => expect(side).not.toBeVisible());
+		expect(chat).toHaveAttribute("data-edge-right", "true");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(uiStore.getState().panelOpen).toBe(threadPanel);
+
+		fireEvent.click(toggle);
+		expect(side).toBeVisible();
+		expect(chat).toHaveAttribute("data-edge-right", "false");
+		expect(screen.getByRole("textbox", { name: "搜索线程" })).toHaveValue(
+			"写到一半",
+		);
+
+		// 右列自己的关闭钮；重新载入后仍收着
+		fireEvent.click(
+			within(side).getAllByRole("button", { name: "关闭" })[0] as HTMLElement,
+		);
+		await waitFor(() => expect(side).not.toBeVisible());
+		unmount();
+		uiStore.setState(loadSideColumns());
+		mount(1280);
+		await screen.findByTestId("screen");
+		expect(screen.queryByTestId("space-side")).toBeNull();
+	});
+
+	it.each([1280, 390])(
+		"更多菜单里选通知档位，立即保存（%i 宽）",
+		async (width) => {
+			mount(width);
+			const open = async () => {
+				fireEvent.click(
+					width === 390
+						? await screen.findByTestId("space-title")
+						: await screen.findByRole("button", { name: "空间操作" }),
+				);
+				fireEvent.click(await screen.findByRole("menuitem", { name: /^通知/ }));
+			};
+			await open();
+			expect(
+				await screen.findByRole("menuitemradio", { name: "只通知要紧的" }),
+			).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByRole("menuitemradio", { name: "不通知" }));
+			await waitFor(() =>
+				expect(
+					server.automation.spaces.find((s) => s.id === M9_IDS.space)
+						?.notifyLevel,
+				).toBe("off"),
+			);
+			await waitFor(async () => {
+				if (!screen.queryByRole("menuitemradio")) await open();
+				expect(
+					screen.getByRole("menuitemradio", { name: "不通知" }),
+				).toHaveAttribute("aria-checked", "true");
+			});
+		},
+	);
 
 	it("线程三段随索引实时变化", async () => {
 		mount(1280);
@@ -340,6 +417,7 @@ describe("SpacePage", () => {
 				id: B,
 				name: "另一个空间",
 				goal: "另一个目标",
+				notifyLevel: "important",
 				threadId: M9_IDS.spaceIdle,
 				createdAt: 1,
 				updatedAt: 1,
@@ -539,8 +617,12 @@ describe("SpacePage", () => {
 		});
 	});
 
-	it("找不到 Space：空状态", async () => {
+	it("找不到 Space：带顶栏的「找不到」页，能回首页", async () => {
 		mount(1280, "spc_01JD0000000000000000NOPE00");
-		expect(await screen.findByText("找不到这个空间")).toBeVisible();
+		expect(
+			await screen.findByText("找不到这个空间，可能已经删除"),
+		).toBeVisible();
+		expect(screen.getByRole("heading", { name: "空间" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "回首页" })).toBeVisible();
 	});
 });

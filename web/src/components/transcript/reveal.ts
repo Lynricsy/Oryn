@@ -88,12 +88,13 @@ export function cancelPendingReveal(): void {
  * 跳到线程后再定位（命令面板的对话内容命中、分享前密钥扫描命中的「定位」）：转录挂载、条目经 WS 到齐之前，
  * 翻页后立刻排队重试；未挂载、找不到或翻页失败时每 120ms 重试一次，直到找到或超过时限。
  * 目标早于尾部窗口时，定位函数每次重试驱动向前翻页，每并入一页（窗口起点前移）时限重新计起，
- * 长线程逐页补齐不会半途超时。结果：是否定位到（被新请求取代为 false）。
+ * 长线程逐页补齐不会半途超时。结果：是否定位到（被新请求取代、被 `signal` 取消为 false）。
  */
 export function revealWhenReady(
 	threadId: string,
 	target: RevealTarget,
 	limitMs = RETRY_LIMIT_MS,
+	signal?: AbortSignal,
 ): Promise<boolean> {
 	cancelPendingReveal();
 	let deadline = Date.now() + limitMs;
@@ -105,6 +106,7 @@ export function revealWhenReady(
 		const finish = (found: boolean) => {
 			clearTimeout(timer);
 			unsubscribe?.();
+			signal?.removeEventListener("abort", cancel);
 			if (cancelPending === cancel) cancelPending = undefined;
 			resolve(found);
 		};
@@ -132,6 +134,7 @@ export function revealWhenReady(
 			else if (Date.now() >= deadline) finish(false);
 		};
 		cancelPending = cancel;
+		signal?.addEventListener("abort", cancel);
 		timer = setTimeout(attempt, 0);
 	});
 }

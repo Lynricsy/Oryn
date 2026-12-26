@@ -35,6 +35,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import type { FrameLink } from "../frame-link";
 
 /** 停手多久后保存。 */
@@ -242,15 +243,15 @@ export function TweaksPanel({
 
 	if (!frame)
 		return (
-			<p className="px-3 py-4 text-faint text-sm">
-				{t("artifacts.canvas.props.tweaksWaiting")}
-			</p>
+			<div className="px-3">
+				<EmptyLine>{t("artifacts.canvas.props.tweaksWaiting")}</EmptyLine>
+			</div>
 		);
 	if (frame.params.length === 0)
 		return (
-			<p className="px-3 py-4 text-faint text-sm">
-				{t("artifacts.canvas.props.tweaksEmpty")}
-			</p>
+			<div className="px-3">
+				<EmptyLine>{t("artifacts.canvas.props.tweaksEmpty")}</EmptyLine>
+			</div>
 		);
 
 	return (

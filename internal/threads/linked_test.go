@@ -133,6 +133,19 @@ func TestCreateLinkedSelection(t *testing.T) {
 	assert.Empty(t, lf.mounted(lf.orbOf(th.ID)), "不可信线程不带缺省挂载")
 }
 
+// 数据库暂时忙时建不成环境：错误原样上抛（接口回可重试的 503），不说成请求有误。
+func TestCreateKeepsDatabaseBusy(t *testing.T) {
+	lf := newLinkedFixture(t)
+	lf.orbs.mu.Lock()
+	lf.orbs.mountErr = context.DeadlineExceeded
+	lf.orbs.mu.Unlock()
+
+	_, err := lf.s.Create(lf.ctx, CreateParams{Prompt: "x", ProjectID: lf.main})
+	var te *Error
+	assert.NotErrorAs(t, err, &te)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 // M53 S3：挂载失败按建 orb 失败处理：回收本次新建的 orb，不留线程。
 func TestCreateLinkedMountFailure(t *testing.T) {
 	lf := newLinkedFixture(t)

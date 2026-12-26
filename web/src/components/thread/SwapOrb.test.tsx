@@ -137,7 +137,7 @@ describe("线程菜单「更换 Orb…」", () => {
 
 	it.each([
 		["runner", { kind: "runner" }, "runner 不能更换规格"],
-		["box", { box: true }, "box 的规格在 Boxes 页管理"],
+		["box", { box: true }, "Box 的规格在 Boxes 页管理"],
 		["搬迁中", { swap: swap({ stage: "probe" }) }, "这台 orb 正在更换规格"],
 		[
 			"未知阶段也算搬迁中",
@@ -326,8 +326,8 @@ describe("信息面板 SwapNotice", () => {
 	});
 
 	it.each([
-		["transfer", "export", "正在跨 provider 换成 large · 导出工作区"],
-		["transfer", "import", "正在跨 provider 换成 large · 导入工作区"],
+		["transfer", "export", "正在跨节点换成 large · 导出工作区"],
+		["transfer", "import", "正在跨节点换成 large · 导入工作区"],
 		["restore", "import", "正在恢复工作区 · 导入工作区"],
 	] as const)("%s / %s：进度文案", (kind, stage, text) => {
 		mount(orbOf({ swap: swap({ kind, stage, cancellable: false }) }));

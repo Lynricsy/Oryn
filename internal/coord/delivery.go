@@ -79,15 +79,14 @@ func (s *Service) classifySpeech(ctx context.Context, c toolCtx) (string, *speec
 	case strings.HasPrefix(tag, proactiveTagPrefix):
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		bm := s.mainOfLocked(c.ThreadID)
-		if bm == nil {
-			return classAgreed, nil
+		trig := &speechTrigger{Kind: "research"}
+		// 登记只在内存里：重启后续投的查不到是哪几次运行，但标签本身已经说明是主动投递
+		if bm := s.mainOfLocked(c.ThreadID); bm != nil {
+			if p := bm.proactive[strings.TrimPrefix(tag, proactiveTagPrefix)]; p != nil {
+				trig.RunIDs = p.sources
+			}
 		}
-		p := bm.proactive[strings.TrimPrefix(tag, proactiveTagPrefix)]
-		if p == nil {
-			return classAgreed, nil
-		}
-		return classProactive, &speechTrigger{Kind: "research", RunIDs: p.sources}
+		return classProactive, trig
 	case c.OwnerTurn && tag == "":
 		return classAgreed, &speechTrigger{Kind: "owner"}
 	}

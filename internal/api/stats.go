@@ -56,7 +56,7 @@ func writeStatsErr(w http.ResponseWriter, err error) {
 		WriteError(w, status, se.Code, se.Message)
 		return
 	}
-	WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+	writeInternalErr(w, "统计请求失败", err)
 }
 
 // statsExport 描述一次统计响应的导出形态。

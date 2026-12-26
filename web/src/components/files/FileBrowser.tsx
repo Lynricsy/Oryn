@@ -22,6 +22,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Artifact } from "../../api/artifact-queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { confirmAction } from "../../lib/confirm";
 import {
 	baseName,
 	type FileEntry,
@@ -34,8 +35,9 @@ import {
 import { focusKeys } from "../../lib/roving";
 import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
+import { useBreakpoint } from "../../lib/viewport";
 import { showToast } from "../../state/toasts";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
 import {
 	Button,
@@ -43,10 +45,12 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
+	Menu,
 	Spinner,
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
 import { type DirState, type FileAction, FileTree } from "./FileTree";
 import { FileViewer } from "./FileViewer";
@@ -171,7 +175,6 @@ export function FileBrowser({
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const [dialog, setDialog] = useState<NameDialog | null>(null);
 	const [name, setName] = useState("");
-	const [confirmDelete, setConfirmDelete] = useState<FileEntry | null>(null);
 	const [opError, setOpError] = useState<unknown>(null);
 	/** 操作成功后的一行提示（发布后「已复制公开链接」） */
 	// 最近一次发布：公开链接，以及自动复制是否真的成功（失败时留下链接手动复制）
@@ -472,7 +475,7 @@ export function FileBrowser({
 				setDialog({ kind: "rename", entry, dir: parentPath(entry.path) });
 				return;
 			case "delete":
-				if (entry) setConfirmDelete(entry);
+				if (entry) void doDelete(entry);
 				return;
 			case "download":
 				if (entry) download(entry.path);
@@ -490,7 +493,14 @@ export function FileBrowser({
 				return;
 			}
 			case "copyPath":
-				if (entry) void navigator.clipboard?.writeText(entry.path);
+				if (entry)
+					void copyToClipboard(entry.path).then((ok) =>
+						showToast(
+							ok
+								? { text: t("common.copied") }
+								: { text: t("contextMenu.copyFailed"), tone: "err" },
+						),
+					);
 				return;
 			case "publish":
 				if (!entry || !publisher) return;
@@ -557,14 +567,33 @@ export function FileBrowser({
 	};
 
 	const doDelete = async (entry: FileEntry) => {
-		const ok = await run(async () => {
+		const dir = isDirEntry(entry);
+		if (
+			!(await confirmAction({
+				title: t(
+					dir ? "files.dialog.deleteDirTitle" : "files.dialog.deleteTitle",
+					{
+						name: entry.name,
+					},
+				),
+				body: t(
+					dir ? "files.dialog.deleteDirBody" : "files.dialog.deleteBody",
+					{
+						path: entry.path,
+					},
+				),
+				action: t("common.delete"),
+				danger: true,
+			}))
+		)
+			return;
+		await run(async () => {
 			if (!source) return;
 			await source.remove(entry.path);
 			dropDrafts(source.id, entry.path);
 			if (selected && isWithin(selected, entry.path)) select(null);
 			await loadDir(parentPath(entry.path) || (rootPath ?? ""));
 		});
-		if (ok) setConfirmDelete((e) => (e === entry ? null : e));
 	};
 
 	// 根标签放不下时（窄面板 / 手机）横向滚动：哪一侧还有标签，就在那一侧渐隐，提示可以滑；选中的标签滚进可视范围
@@ -596,6 +625,45 @@ export function FileBrowser({
 
 	const dialogErr = dialog ? nameError(name, dialog.kind === "newFile") : null;
 
+	// 对当前根目录的操作：宽屏一排图标，手机收进「更多」，仓库名才放得下
+	const compact = useBreakpoint() === "compact";
+	const rootActions: {
+		key: string;
+		icon: IconName;
+		label: string;
+		onSelect: () => void;
+	}[] = [];
+	if (source && rootPath !== undefined) {
+		if (source.caps.write) {
+			rootActions.push({
+				key: "newFile",
+				icon: "filePlus",
+				label: t("files.actions.newFile"),
+				onSelect: () => onAction("newFile", null),
+			});
+			if (source.caps.mkdir)
+				rootActions.push({
+					key: "newFolder",
+					icon: "folderPlus",
+					label: t("files.actions.newFolder"),
+					onSelect: () => onAction("newFolder", null),
+				});
+			if (source.caps.upload)
+				rootActions.push({
+					key: "upload",
+					icon: "upload",
+					label: t("files.actions.upload"),
+					onSelect: () => onAction("upload", null),
+				});
+		}
+		rootActions.push({
+			key: "refresh",
+			icon: "refresh",
+			label: t("files.actions.refresh"),
+			onSelect: refreshAll,
+		});
+	}
+
 	const header = (
 		<div className="flex h-10 shrink-0 items-center gap-1 border-border border-b px-2">
 			<div
@@ -626,38 +694,29 @@ export function FileBrowser({
 				})}
 			</div>
 			{tools}
-			{source && rootPath !== undefined && (
+			{rootActions.length > 0 && (
 				<div className="flex shrink-0 items-center">
-					{source.caps.write && (
-						<IconButton
-							icon="filePlus"
-							size={15}
-							label={t("files.actions.newFile")}
-							onClick={() => onAction("newFile", null)}
+					{compact && rootActions.length > 1 ? (
+						<Menu
+							items={rootActions}
+							trigger={(p) => (
+								<IconButton
+									{...p}
+									icon="more"
+									label={t("files.actions.menu")}
+								/>
+							)}
 						/>
+					) : (
+						rootActions.map((a) => (
+							<IconButton
+								key={a.key}
+								icon={a.icon}
+								label={a.label}
+								onClick={a.onSelect}
+							/>
+						))
 					)}
-					{source.caps.write && source.caps.mkdir && (
-						<IconButton
-							icon="folderPlus"
-							size={15}
-							label={t("files.actions.newFolder")}
-							onClick={() => onAction("newFolder", null)}
-						/>
-					)}
-					{source.caps.write && source.caps.upload && (
-						<IconButton
-							icon="upload"
-							size={15}
-							label={t("files.actions.upload")}
-							onClick={() => onAction("upload", null)}
-						/>
-					)}
-					<IconButton
-						icon="refresh"
-						size={15}
-						label={t("files.actions.refresh")}
-						onClick={refreshAll}
-					/>
 				</div>
 			)}
 		</div>
@@ -682,6 +741,7 @@ export function FileBrowser({
 					setExpanded((x) => ({ ...x, [e.path]: open }));
 					if (open) void loadDir(e.path);
 				}}
+				onRetry={(dir) => void loadDir(dir)}
 				onOpen={(e) => select(e.path)}
 				onAction={onAction}
 				onDropFiles={(dir, dt) => {
@@ -729,10 +789,14 @@ export function FileBrowser({
 
 	let body: ReactNode;
 	if (!sourceRoots) {
-		body = (
+		body = wait ? (
 			<div className="flex items-center gap-2 p-3 text-muted text-sm">
 				<Spinner />
-				{wait && waitText}
+				{waitText}
+			</div>
+		) : (
+			<div className="p-3">
+				<Skeleton variant="text" count={6} />
 			</div>
 		);
 	} else if (!root) {
@@ -742,10 +806,9 @@ export function FileBrowser({
 		) : (
 			(renderError?.(e, retryRoots) ?? (
 				<div className="p-3">
-					<ErrorText error={e} />
-					<Button size="sm" className="mt-2" onClick={retryRoots}>
-						{t("files.retry")}
-					</Button>
+					<LoadError
+						query={{ error: e, isFetching: false, refetch: retryRoots }}
+					/>
 				</div>
 			))
 		);
@@ -789,7 +852,13 @@ export function FileBrowser({
 						) : (
 							<Fragment key={f.source.id}>
 								{renderError?.(f.error, retryRoots) ?? (
-									<ErrorText error={f.error} />
+									<LoadError
+										query={{
+											error: f.error,
+											isFetching: false,
+											refetch: retryRoots,
+										}}
+									/>
 								)}
 							</Fragment>
 						),
@@ -901,32 +970,6 @@ export function FileBrowser({
 					)}
 					<ErrorText error={opError} />
 				</form>
-			</Dialog>
-			<Dialog
-				open={confirmDelete !== null}
-				onClose={() => setConfirmDelete(null)}
-				title={t("files.dialog.deleteTitle")}
-				footer={
-					<>
-						<Button onClick={() => setConfirmDelete(null)}>
-							{t("common.cancel")}
-						</Button>
-						<Button
-							variant="danger"
-							pending={busy}
-							onClick={() => confirmDelete && void doDelete(confirmDelete)}
-						>
-							{t("common.delete")}
-						</Button>
-					</>
-				}
-			>
-				<p className="text-sm">
-					{confirmDelete && isDirEntry(confirmDelete)
-						? t("files.dialog.deleteDirBody", { path: confirmDelete.path })
-						: t("files.dialog.deleteBody", { path: confirmDelete?.path ?? "" })}
-				</p>
-				<ErrorText error={opError} />
 			</Dialog>
 		</div>
 	);

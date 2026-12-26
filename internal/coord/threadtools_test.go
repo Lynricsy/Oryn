@@ -88,7 +88,7 @@ func TestAssistantMessagesSpace(t *testing.T) {
 	assert.Equal(t, CodeSpaceNotFound, errCodeOf(t, e.call(asst, ToolSendMessage, `{"space":"Nope","message":"x"}`, true)))
 }
 
-// D10：Space 协调者的目标规则不变（不能操作协调对话、space 参数被忽略）；助手对话之间仍不能互相操作；
+// D10：Space 协调者的目标规则不变（不能按线程 id 操作协调对话，只能用 space / replyTo 发消息）；助手对话之间仍不能互相操作；
 // 助手的新工具不能以 Space 对话为目标（只有 send_message 与定时可以）。
 func TestActTargetRules(t *testing.T) {
 	e := newEnv(t, true)
@@ -104,7 +104,6 @@ func TestActTargetRules(t *testing.T) {
 	} {
 		assert.Equal(t, CodeForbidden, errCodeOf(t, e.call(chat, ToolSendMessage, args, true)), args)
 	}
-	assert.Equal(t, CodeInvalid, errCodeOf(t, e.call(chat, ToolSendMessage, `{"space":"Beta","message":"hi"}`, true)), "Space 协调者没有 space 参数")
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(chat, ToolOryn, `{"op":"updateThread","args":{"id":"x","body":{"title":"y"}}}`, true)))
 	assert.Equal(t, CodeForbidden, errCodeOf(t, e.call(chat, ToolReadThread, `{"threadId":"`+other.ID+`"}`, true)))
 
@@ -264,7 +263,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListSpaces, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
-		ToolListFiles, ToolReadFile, ToolShareThreadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
+		ToolListFiles, ToolReadFile, ToolShareThreadFile, ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
 	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments,
 		ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多 artifact 的三个只读工具与待办工具")
@@ -286,8 +285,11 @@ func TestAssistantToolDefs(t *testing.T) {
 	assert.ElementsMatch(t, slices.Collect(maps.Keys(space)), slices.Collect(maps.Keys(names(ToolDefs(ToolSet{InSpace: true, Views: true})))))
 	assert.NotContains(t, names(ToolDefs(ToolSet{NoComputer: true})), ToolWalletCard, "没有电脑就没有钱包")
 	props := func(d apigen.OmpFrame) obj { return d["parameters"].(obj)["properties"].(obj) }
-	assert.NotContains(t, props(space[ToolSendMessage]), "space")
-	assert.Equal(t, []string{"threadId", "message"}, space[ToolSendMessage]["parameters"].(obj)["required"])
+	for _, k := range []string{"needsReply", "replyTo"} {
+		assert.Contains(t, props(space[ToolSendMessage]), k)
+		assert.NotContains(t, props(asst[ToolSendMessage]), k, "只用于 Space 协调者之间")
+	}
+	assert.Equal(t, []string{"message"}, space[ToolSendMessage]["parameters"].(obj)["required"])
 	assert.Contains(t, props(asst[ToolSendMessage]), "space")
 	assert.Equal(t, []string{"message"}, asst[ToolSendMessage]["parameters"].(obj)["required"])
 	assert.Contains(t, props(space[ToolCreateThread]), "role")
@@ -312,7 +314,7 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	}
 	spaceOnly := []string{
 		ToolReadThreadActivity, ToolGetThreadStatus, // #243
-		ToolListModels, ToolListSpaces, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+		ToolListModels, ToolListSpaces, ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
 		ToolAbortThread, // #280
 	}
 	unbound := append([]string{

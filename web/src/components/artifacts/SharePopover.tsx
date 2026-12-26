@@ -53,10 +53,10 @@ import {
 	ErrorText,
 	IconButton,
 	Radio,
-	Spinner,
 	Toggle,
 } from "../ui/primitives";
 import { QrCode } from "../ui/QrCode";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { useExportLeaves } from "./artifact-exports";
 
 export type ShareArtifact = Pick<
@@ -175,7 +175,6 @@ function UrlRow({
 				<IconButton
 					icon="systemShare"
 					box="sm"
-					size={14}
 					label={t("shareSheet.shareLink")}
 					data-testid="share-system"
 					onClick={(e) =>
@@ -389,13 +388,12 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 		}
 	};
 
-	if (state.isPending)
-		return (
-			<div className="flex justify-center py-6">
-				<Spinner />
-			</div>
+	if (!state.data)
+		return state.error ? (
+			<LoadError query={state} />
+		) : (
+			<Skeleton variant="block" height={180} />
 		);
-	if (state.isError) return <ErrorText error={state.error} />;
 	const pub = state.data.publication;
 
 	const findings = held && (
@@ -428,6 +426,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 	if (!pub)
 		return (
 			<div className="flex flex-col gap-3" data-testid="share-panel">
+				<LoadError query={state} />
 				<p className="text-muted text-sm">{t("artifacts.share.intro")}</p>
 				<AccessChoice
 					value={choice}
@@ -486,6 +485,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 
 	return (
 		<div className="flex flex-col gap-3" data-testid="share-panel">
+			<LoadError query={state} />
 			<UrlRow pub={pub} title={artifact.title} />
 			<AccessChoice
 				value={pub.access}
@@ -768,7 +768,6 @@ export function ShareControl({
 					<IconButton
 						icon={published ? "globe" : "share"}
 						box="sm"
-						size={15}
 						label={label}
 						data-testid="artifact-share"
 						aria-expanded={open}

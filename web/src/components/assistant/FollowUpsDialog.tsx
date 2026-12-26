@@ -33,13 +33,14 @@ import {
 	describeError,
 	ErrorText,
 	Field,
+	IconButton,
 	Menu,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 /** 标题与问题的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_MAX = 80;
@@ -274,14 +275,11 @@ function TopicRow({
 					},
 				]}
 				trigger={(p) => (
-					<button
-						type="button"
-						aria-label={t("mainline.followUps.menu", { title: topic.title })}
-						className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
+					<IconButton
+						icon="more"
+						label={t("mainline.followUps.menu", { title: topic.title })}
 						{...p}
-					>
-						<Icon name="more" size={16} />
-					</button>
+					/>
 				)}
 			/>
 		</li>
@@ -412,10 +410,10 @@ export function FollowUpsDialog({
 						}}
 					/>
 				</section>
-				{topics.isPending && <Spinner size={14} />}
-				<ErrorText error={topics.error} />
-				{!topics.isPending && list.length === 0 && (
-					<p className="text-faint text-sm">{t("mainline.followUps.empty")}</p>
+				{topics.isPending && <Skeleton variant="rows" />}
+				<LoadError query={topics} />
+				{topics.data && list.length === 0 && (
+					<EmptyLine>{t("mainline.followUps.empty")}</EmptyLine>
 				)}
 				{list.length > 0 && (
 					<ul className="-mx-2 flex flex-col">

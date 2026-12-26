@@ -6,6 +6,7 @@ import {
 import { type ToolCallInput, toolFacts } from "../tool-render/facts";
 import {
 	collectRunChanges,
+	newFileDiff,
 	runQuoteTarget,
 	toolPatchModel,
 } from "./run-changes";
@@ -250,6 +251,30 @@ describe("collectRunChanges", () => {
 			["b.ts", "p2", undefined],
 		]);
 		expect(r.edits).toBe(2);
+	});
+});
+
+describe("新建文件的 write", () => {
+	it("带上写入的全文，写成全是新增行的 diff：行号从 1 起，末尾换行不多算一行", () => {
+		const { files } = run([
+			[
+				"w1",
+				{
+					name: "write",
+					args: { path: "a.md", content: "# x\n\n第三行\n" },
+					result: ok({}),
+				},
+			],
+		]);
+		const change = files[0]?.changes[0];
+		expect(change).toMatchObject({ op: "create", diff: null });
+		const { raw, lines } = toolPatchModel(newFileDiff(change?.content ?? ""));
+		expect(raw).toEqual(["+# x", "+", "+第三行"]);
+		expect(lines.map((l) => [l.kind, l.new])).toEqual([
+			["add", 1],
+			["add", 2],
+			["add", 3],
+		]);
 	});
 });
 

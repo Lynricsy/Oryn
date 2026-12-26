@@ -18,7 +18,6 @@ import {
 	useBreakpoint,
 	useViewportSegments,
 } from "../lib/viewport";
-import { useWindowChrome } from "../lib/window-chrome";
 
 export type DialogState =
 	| { kind: "tree" }
@@ -47,28 +46,71 @@ export type DialogState =
 	| { kind: "export" }
 	| { kind: "setupLog"; orbId: string; run: Schemas["OrbSetupRun"] };
 
-export type PanelTab =
-	| "info"
-	| "changes"
-	| "files"
-	| "terminal"
-	| "artifacts"
-	| "portal"
-	| "desktop";
+const PANEL_TABS = [
+	"info",
+	"changes",
+	"files",
+	"terminal",
+	"artifacts",
+	"portal",
+	"desktop",
+] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** 窄屏线程页（compact / medium、非双段）的同级标签：对话（转录）与面板各标签并列。 */
 export type ThreadTab = "agent" | PanelTab;
 
 export const PANEL_WIDTH_KEY = "oryn.panel.width";
+/** 三栏布局里用户开合右栏的选择（"1" / "0"）与停留的标签；没动过时没有值，按窗口宽度决定。 */
+export const PANEL_OPEN_KEY = "oryn.panel.open";
+export const PANEL_TAB_KEY = "oryn.panel.tab";
 /** 下限保证四个标签与关闭 / 最大化按钮在一行里放得下（第五个 Portal 标签出现且放不下时，未选中的标签只显示图标）。 */
 export const PANEL_MIN_WIDTH = 360;
 const PANEL_DEFAULT_WIDTH = 420;
 
-/** 面板宽度夹到 [PANEL_MIN_WIDTH, 视口 70%]（视口过窄时下限优先）。 */
-export function clampPanelWidth(width: number, viewport: number): number {
-	const max = Math.max(PANEL_MIN_WIDTH, Math.floor(viewport * 0.7));
-	if (!Number.isFinite(width)) return Math.min(PANEL_DEFAULT_WIDTH, max);
-	return Math.round(Math.min(max, Math.max(PANEL_MIN_WIDTH, width)));
+/** Space 右列：开合（"1" / "0"）与列宽，和线程页的右栏分开记；没动过时没有值。 */
+export const SPACE_SIDE_OPEN_KEY = "oryn.spaceSide.open";
+export const SPACE_SIDE_WIDTH_KEY = "oryn.spaceSide.width";
+/** 右列里没有标签条，只要放得下线程卡片就行，下限比线程页的面板小。 */
+export const SIDE_MIN_WIDTH = 280;
+const SIDE_DEFAULT_WIDTH = 320;
+/** Bot 主线「现场」列的开合（"1" / "0"；没动过时没有值，按窗口宽度决定）与列宽，和 Space 的分开记。 */
+export const BOT_SIDE_OPEN_KEY = "oryn.botSide.open";
+export const BOT_SIDE_WIDTH_KEY = "oryn.botSide.width";
+
+/** 面板宽度夹到 [min, 视口 70%]（视口过窄时下限优先）。 */
+export function clampPanelWidth(
+	width: number,
+	viewport: number,
+	min = PANEL_MIN_WIDTH,
+	fallback = PANEL_DEFAULT_WIDTH,
+): number {
+	const max = Math.max(min, Math.floor(viewport * 0.7));
+	if (!Number.isFinite(width)) return Math.min(fallback, max);
+	return Math.round(Math.min(max, Math.max(min, width)));
+}
+
+const clampSide = (width: number) =>
+	clampPanelWidth(width, viewportWidth(), SIDE_MIN_WIDTH, SIDE_DEFAULT_WIDTH);
+
+const defaultBotSideOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
+
+/** 同步读取，首帧就按上次的开合与列宽渲染。 */
+export function loadSideColumns(): {
+	spaceSideOpen: boolean;
+	spaceSideWidth: number;
+	botSideOpen: boolean;
+	botSideWidth: number;
+} {
+	const bot = readKey(BOT_SIDE_OPEN_KEY);
+	const width = readKey(SPACE_SIDE_WIDTH_KEY);
+	const botWidth = readKey(BOT_SIDE_WIDTH_KEY);
+	return {
+		spaceSideOpen: readKey(SPACE_SIDE_OPEN_KEY) !== "0",
+		spaceSideWidth: clampSide(width ? Number(width) : Number.NaN),
+		botSideWidth: clampSide(botWidth ? Number(botWidth) : Number.NaN),
+		botSideOpen: bot === null ? defaultBotSideOpen() : bot === "1",
+	};
 }
 
 function viewportWidth(): number {
@@ -175,6 +217,18 @@ function writeKey(key: string, value: string | null) {
 	}
 }
 
+const defaultPanelOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
+
+/** 右栏的开合与标签：用户动过的按上次的来，否则按窗口宽度、停在「信息」。 */
+export function loadPanel(): { panelOpen: boolean; panelTab: PanelTab } {
+	const open = readKey(PANEL_OPEN_KEY);
+	const tab = readKey(PANEL_TAB_KEY);
+	return {
+		panelOpen: open === null ? defaultPanelOpen() : open === "1",
+		panelTab: PANEL_TABS.find((x) => x === tab) ?? "info",
+	};
+}
+
 /** 同步读取 Desktop 偏好；非法值回落默认（可控制、缩放取默认 `fit`）。 */
 export function loadDesktopPrefs(): {
 	desktopControl: boolean;
@@ -203,12 +257,22 @@ export interface UiState {
 	/** expanded 布局下侧边栏收起（存 localStorage）。 */
 	sidebarCollapsed: boolean;
 	panelOpen: boolean;
-	/** Bot 主线 expanded 布局右侧的「现场」列展开（不持久化，初值同 `panelOpen`）；窄屏标签与双段视口不看它。 */
+	/** Bot 主线 expanded 布局右侧的「现场」列展开（存 localStorage）；窄屏标签与双段视口不看它。 */
 	botSideOpen: boolean;
 	setBotSide(open: boolean): void;
+	botSideWidth: number;
+	setBotSideWidth(width: number, persist?: boolean): void;
+	/** Space 页 expanded 布局的右列（进度、笔记、定时、线程）展开与列宽（存 localStorage）；窄屏标签不看它。 */
+	spaceSideOpen: boolean;
+	setSpaceSide(open: boolean): void;
+	spaceSideWidth: number;
+	setSpaceSideWidth(width: number, persist?: boolean): void;
 	/** 正在「查看过程」的主线（原始转录代替消息气泡）；null 时看聊天（不持久化）。 */
 	processFor: string | null;
 	setProcess(threadId: string | null): void;
+	/** 正开着查找条的线程；null 时没开（不持久化）。 */
+	findFor: string | null;
+	setFind(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -246,6 +310,8 @@ export interface UiState {
 	openPanel(tab: PanelTab): void;
 	/** 切面板标签；正在看面板标签（threadTab 非 agent）时同级标签跟着切。 */
 	setPanelTab(tab: PanelTab): void;
+	/** 当前线程没有选中的标签：退回「信息」，不改记住的选择 */
+	dropPanelTab(): void;
 	/** 切窄屏同级标签；非 agent 时同时切面板标签。 */
 	setThreadTab(tab: ThreadTab): void;
 	setPanelWidth(width: number, persist?: boolean): void;
@@ -320,7 +386,7 @@ export interface UiState {
 	desktopScale: DesktopScale | null;
 	setDesktopScale(scale: DesktopScale | null): void;
 	/**
-	 * 「重置界面布局」：本机布局偏好恢复默认并立刻生效——侧栏展开、面板宽度回默认、信息卡片全部展开、
+	 * 「重置界面布局」：本机布局偏好恢复默认并立刻生效——侧栏展开、右栏的开合与宽度回默认、信息卡片全部展开、
 	 * Desktop 缩放回默认 `fit`。删掉对应的 localStorage 键（与首次打开时一样按默认渲染）；不动主题、壁纸、语言。
 	 */
 	resetLayout(): void;
@@ -384,12 +450,30 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	dialog: null,
 	sidebarOpen: false,
 	sidebarCollapsed: loadSidebarCollapsed(),
-	panelOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
-	botSideOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
-	setBotSide: (botSideOpen) => set({ botSideOpen }),
+	...loadPanel(),
+	...loadSideColumns(),
+	setBotSide: (botSideOpen) => {
+		writeKey(BOT_SIDE_OPEN_KEY, botSideOpen ? "1" : "0");
+		set({ botSideOpen });
+	},
+	setBotSideWidth: (width, persist = true) => {
+		const botSideWidth = clampSide(width);
+		if (persist) writeKey(BOT_SIDE_WIDTH_KEY, String(botSideWidth));
+		set({ botSideWidth });
+	},
+	setSpaceSide: (spaceSideOpen) => {
+		writeKey(SPACE_SIDE_OPEN_KEY, spaceSideOpen ? "1" : "0");
+		set({ spaceSideOpen });
+	},
+	setSpaceSideWidth: (width, persist = true) => {
+		const spaceSideWidth = clampSide(width);
+		if (persist) writeKey(SPACE_SIDE_WIDTH_KEY, String(spaceSideWidth));
+		set({ spaceSideWidth });
+	},
 	processFor: null,
 	setProcess: (processFor) => set({ processFor }),
-	panelTab: "info",
+	findFor: null,
+	setFind: (findFor) => set({ findFor }),
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,
@@ -459,6 +543,11 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				: { panelOpen },
 		),
 	openPanel: (tab) => set((s) => panelTarget(s, tab)),
+	dropPanelTab: () => {
+		dropping = true;
+		get().setPanelTab("info");
+		dropping = false;
+	},
 	setPanelTab: (panelTab) =>
 		set((s) => ({
 			panelTab,
@@ -643,16 +732,37 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			PANEL_WIDTH_KEY,
 			COLLAPSED_CARDS_KEY,
 			DESKTOP_SCALE_KEY,
+			SPACE_SIDE_OPEN_KEY,
+			SPACE_SIDE_WIDTH_KEY,
+			BOT_SIDE_OPEN_KEY,
 		])
 			writeKey(key, null);
 		set({
+			...loadSideColumns(),
+			panelOpen: defaultPanelOpen(),
+			panelTab: "info",
 			sidebarCollapsed: false,
 			panelWidth: clampPanelWidth(PANEL_DEFAULT_WIDTH, viewportWidth()),
 			collapsedCards: {},
 			desktopScale: null,
 		});
+		// 恢复默认本身不算用户的选择（下面的订阅刚把它记了下来）
+		writeKey(PANEL_OPEN_KEY, null);
+		writeKey(PANEL_TAB_KEY, null);
 	},
 }));
+
+/** 当前线程没有这个标签而退回「信息」时为真：不是用户换的，不改记住的标签。 */
+let dropping = false;
+
+// 只记三栏布局里的开合与标签：手机、平板的同级标签每次进线程都从对话开始
+uiStore.subscribe((s, prev) => {
+	const opened = s.panelOpen !== prev.panelOpen;
+	const switched = s.panelTab !== prev.panelTab;
+	if ((!opened && !switched) || threadLayout() !== "expanded") return;
+	if (opened) writeKey(PANEL_OPEN_KEY, s.panelOpen ? "1" : "0");
+	if (switched && !dropping) writeKey(PANEL_TAB_KEY, s.panelTab);
+});
 
 /**
  * 实际生效的缩放：有偏好用偏好，否则一律 `fit`。
@@ -690,13 +800,4 @@ export function useSidebarShown(enabled = true): boolean {
 			segments === null &&
 			(bp === "expanded" ? !s.sidebarCollapsed : s.sidebarOpen),
 	);
-}
-
-/** 仅桌面壳左侧自绘控件需要页面跟随侧栏；原生红绿灯的让位由 ChromeLead 自己计算。 */
-export function usePageChromeLeft(): boolean {
-	const chrome = useWindowChrome();
-	const custom =
-		chrome?.chrome.controls === "custom-left" && !chrome.flags.fullscreen;
-	const shown = useSidebarShown(custom);
-	return custom && !shown;
 }

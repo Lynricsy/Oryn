@@ -39,7 +39,7 @@ import { glyphTile } from "../../lib/nerd-mask";
 import { usePresence } from "../../lib/presence";
 import { moveFocus } from "../../lib/roving";
 import { uiStore, useUi } from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { firstGrapheme, nameHue } from "../ui/data";
 import {
 	GLASS_PILL,
@@ -98,8 +98,6 @@ export function CompactHeader({
 	metaTestId,
 	safeTop = 0,
 	veil,
-	chromeLeft = false,
-	chromeRight = false,
 	visible = true,
 	title,
 	glyph,
@@ -111,6 +109,7 @@ export function CompactHeader({
 	native: nativeContent,
 	tools = [],
 	trailing,
+	back,
 	children,
 }: {
 	/** 页头说的是哪个对象（线程、Space…的 id）：换了就收起标题菜单 */
@@ -125,9 +124,6 @@ export function CompactHeader({
 	safeTop?: number;
 	/** 渐进模糊纱的高度（px） */
 	veil: number;
-	/** 页头是窗口最左 / 最右侧的标题行（桌面 App 窗口拉窄时）：两端放窗口控件 */
-	chromeLeft?: boolean;
-	chromeRight?: boolean;
 	/** 页头所在的一层是否看得见；为假时原生页头当帧让位 */
 	visible?: boolean;
 	/** 不给时（内容还没到）只有两侧的圆钮 */
@@ -151,6 +147,8 @@ export function CompactHeader({
 	tools?: HeaderTool[];
 	/** 右边要自己画的钮（线程的视图菜单、Bot 头像），自己登记原生页头 */
 	trailing?: ReactNode;
+	/** 左钮是返回而不是侧栏开关（从列表进来的详情页、线程的各个面板） */
+	back?: { label: string; onSelect: () => void };
 	/** 随页头挂载的对话框 */
 	children?: ReactNode;
 }): ReactNode {
@@ -183,7 +181,7 @@ export function CompactHeader({
 	// 不登记的那份不探测遮挡：它看不见，探测会把原生页头误判成被盖住
 	useHeaderCover(
 		headerRef,
-		visible,
+		visible || !registers,
 		useUi((s) => !registers || (nativeOn && s.sidebarOpen)),
 	);
 
@@ -206,12 +204,17 @@ export function CompactHeader({
 		},
 		registers,
 	);
+	const leadLabel = back?.label ?? t("nav.sidebar");
+	const onLead = back?.onSelect ?? (() => uiStore.getState().toggleSidebar());
 	useNativeHeaderPart(
 		"lead",
 		leadFrame && {
 			frame: leadFrame,
-			label: t("nav.sidebar"),
-			onTap: () => uiStore.getState().toggleSidebar(),
+			label: leadLabel,
+			back: back !== undefined,
+			// 有标题时等标题胶囊量好再一起显示；没有标题的页不等
+			key: title === undefined ? id : undefined,
+			onTap: onLead,
 		},
 		registers,
 	);
@@ -296,20 +299,20 @@ export function CompactHeader({
 				<i data-k="good" style={{ color: "var(--good)" }} />
 				<i data-k="frost" style={{ color: "var(--frost)" }} />
 			</span>
-			<ChromeLead show={chromeLeft} />
+			<ChromeLead />
 			<button
 				ref={leadRef}
 				type="button"
 				data-native-slot={registers ? "lead" : undefined}
-				aria-label={t("nav.sidebar")}
-				title={t("nav.sidebar")}
+				aria-label={leadLabel}
+				title={leadLabel}
 				aria-hidden={native || undefined}
 				tabIndex={native ? -1 : undefined}
 				className={native ? ROUND_GLASS_HIDDEN : ROUND_GLASS}
-				data-sidebar-toggle=""
-				onClick={() => uiStore.getState().toggleSidebar()}
+				data-sidebar-toggle={back ? undefined : ""}
+				onClick={onLead}
 			>
-				<Icon name="sidebar" size={19} />
+				<Icon name={back ? "back" : "sidebar"} size={19} />
 			</button>
 			{menu.mounted && (
 				// 遮罩在页头这一层：两侧圆钮一起压暗，标题胶囊（下面的 z-20 一组）留在遮罩之上
@@ -428,7 +431,7 @@ export function CompactHeader({
 				</div>
 			)}
 			{trailing}
-			{chromeRight && <WindowControls side="right" className="ml-1" />}
+			<ChromeTail />
 			{children}
 		</header>
 	);

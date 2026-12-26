@@ -69,23 +69,23 @@ function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 	return notes;
 }
 
-/** 收起后的胶囊内容：整条是一个按钮，点它展开输入坞。`draft` = 收起时输入框里有没写完的字。 */
-export function DockPill({
-	threadId,
-	bodyRef,
-	measureRef,
-	draft,
-	shown,
-	onExpand,
-	plain = false,
-}: {
-	threadId: string;
+interface PillProps {
 	bodyRef: RefObject<HTMLElement | null>;
 	/** 内容行（量宽度用：胶囊收起后的宽度就是这一行的自然宽度） */
 	measureRef: RefObject<HTMLSpanElement | null>;
+	/** 收起时输入框里有没写完的字 */
 	draft: boolean;
 	shown: boolean;
 	onExpand: (e: MouseEvent<HTMLButtonElement>) => void;
+}
+
+/** 线程输入坞收起后的胶囊。 */
+export function DockPill({
+	threadId,
+	plain = false,
+	...pill
+}: PillProps & {
+	threadId: string;
 	/** Bot 主线：不放模型、上下文、成本、速度这些读数（只留草稿标记） */
 	plain?: boolean;
 }): ReactNode {
@@ -96,18 +96,46 @@ export function DockPill({
 		usePendingResizeCount(threadId);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
 	const busy = useThread(threadId, isThreadBusy);
+	return (
+		<DockPillShell
+			{...pill}
+			busy={busy}
+			yours={
+				pending > 0
+					? t("dockPill.pending", { count: pending })
+					: plan
+						? t("dockPill.plan")
+						: undefined
+			}
+		>
+			{!plain && <PillReadouts threadId={threadId} busy={busy} />}
+		</DockPillShell>
+	);
+}
+
+/** 胶囊本身：整条是一个按钮，点它展开输入坞。`children` 是会话读数。 */
+export function DockPillShell({
+	bodyRef,
+	measureRef,
+	draft,
+	shown,
+	onExpand,
+	busy,
+	yours,
+	children,
+}: PillProps & {
+	busy: boolean;
+	/** 等用户处理的事，一句话 */
+	yours?: string;
+	children?: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
 	const notes = useDockNotes(bodyRef);
 
-	// 「要你做的事」只放最要紧的一件：待你处理 > 计划待确认 > 其它提示；主题色只给前两种
+	// 「要你做的事」只放最要紧的一件：等用户处理的 > 其它提示；主题色只给前一种
 	let attention: ReactNode = null;
-	if (pending > 0 || plan || notes.count > 0) {
-		const yours = pending > 0 || plan;
-		const text =
-			pending > 0
-				? t("dockPill.pending", { count: pending })
-				: plan
-					? t("dockPill.plan")
-					: t("dockPill.notes", { count: notes.count });
+	if (yours || notes.count > 0) {
+		const text = yours ?? t("dockPill.notes", { count: notes.count });
 		attention = (
 			<span
 				data-testid="dock-pill-lead"
@@ -173,7 +201,7 @@ export function DockPill({
 							{t("dockPill.draft")}
 						</span>
 					)}
-					{!plain && <PillReadouts threadId={threadId} busy={busy} />}
+					{children}
 				</span>
 				<span
 					aria-hidden

@@ -188,7 +188,6 @@ export function ModelPatternList({
 							<IconButton
 								icon="close"
 								box="xs"
-								size={11}
 								label={t("agentPages.models.remove", { model: m })}
 								disabled={disabled}
 								onClick={() =>

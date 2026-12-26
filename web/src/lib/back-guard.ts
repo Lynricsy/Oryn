@@ -6,6 +6,7 @@
  * - 关闭本身就是改地址的弹窗，关闭走 {@link passBackMark}：先弹掉标记，再执行它自己的跳转。
  */
 import { useCallback, useEffect, useRef } from "react";
+import { SIDEBAR_MARK } from "./intent";
 
 const BACK_MARK = "orynBackGuard";
 
@@ -23,6 +24,11 @@ function push(id: number) {
 	);
 }
 
+/** 栈顶是手机侧栏打开时压的那条。 */
+function sidebarOnTop(): boolean {
+	return Boolean(window.history.state?.[SIDEBAR_MARK]);
+}
+
 /** 各标记此刻有几个守卫在用：同一页上先后拦下的共用一条。 */
 const holders = new Map<number, number>();
 
@@ -30,6 +36,21 @@ function hold(id: number, by: 1 | -1) {
 	const n = (holders.get(id) ?? 0) + by;
 	if (n > 0) holders.set(id, n);
 	else holders.delete(id);
+}
+
+/** 守卫正在弹掉自己的标记，历史还没退完：这时栈顶的标记不是残留，{@link useSkipStaleMark} 不能再退一步。 */
+let popping = false;
+
+function popMark() {
+	popping = true;
+	window.addEventListener(
+		"popstate",
+		() => {
+			popping = false;
+		},
+		{ once: true, capture: true },
+	);
+	window.history.back();
 }
 
 /** 同意离开之后等历史记录退完的上限；前面没有页面可退时，过后恢复拦截。 */
@@ -58,11 +79,22 @@ export function useBackGuard(
 	useEffect(() => {
 		if (!active) return;
 		setLeaving(false);
-		const top = topMark();
-		const id = top ?? Math.random();
-		if (top === null) push(id);
-		hold(id, 1);
+		let id: number | null = null;
+		const arm = () => {
+			const top = topMark();
+			id = top ?? Math.random();
+			if (top === null) push(id);
+			hold(id, 1);
+		};
+		// 手机侧栏的标记还在栈顶（从侧栏里打开的，侧栏正在收起）：它马上要自己退一步，等退完再压，
+		// 否则那一步会被当成用户按了返回
+		if (!sidebarOnTop()) arm();
 		const onPop = () => {
+			if (sidebarOnTop()) return;
+			if (id === null) {
+				arm();
+				return;
+			}
 			if (topMark() !== null || leaving) return;
 			push(id);
 			onBackRef.current();
@@ -70,8 +102,13 @@ export function useBackGuard(
 		window.addEventListener("popstate", onPop);
 		return () => {
 			window.removeEventListener("popstate", onPop);
-			hold(id, -1);
-			if (topMark() === id && !holders.has(id)) window.history.back();
+			const held = id;
+			if (held === null) return;
+			hold(held, -1);
+			// 同一次提交里换了一个实例接着拦（跨断点重新挂载）时标记留给它，不弹
+			queueMicrotask(() => {
+				if (topMark() === held && !holders.has(held)) popMark();
+			});
 		};
 	}, [active, place]);
 	return useCallback(() => {
@@ -90,4 +127,23 @@ export function passBackMark(run: () => void): void {
 	setLeaving(true);
 	window.addEventListener("popstate", run, { once: true });
 	window.history.back();
+}
+
+/**
+ * 从拦着后退的页面直接去了别处（侧栏换线程、点通知）时，标记留在历史里、已经没有守卫在用：后退落到它上面就再退一步，
+ * 不让人原地多按一次。侧栏自己的标记也带着这个编号，由 `SinkLayout` 跳过。等到下一拍再看：退回的页面可能接着拦。
+ */
+export function useSkipStaleMark(): void {
+	useEffect(() => {
+		const onPop = () => {
+			setTimeout(() => {
+				const id = topMark();
+				if (id === null || holders.has(id) || leaving || popping) return;
+				if (sidebarOnTop()) return;
+				window.history.back();
+			});
+		};
+		window.addEventListener("popstate", onPop);
+		return () => window.removeEventListener("popstate", onPop);
+	}, []);
 }

@@ -395,7 +395,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 
 	// F3 / F5：子线程的回合以 provider 错误结束（fakeomp:error）→ 回报首行是 error，正文带 provider 的错误文本。
 	// 子线程失败得很快：回报的回合可能在 prompt 返回前就已跑完，最后一条回复未必是宿主工具的结果，按条目断言
-	s.prompt(sp.ThreadID, `hosttool create_thread {"prompt":"fakeomp:error"}`)
+	s.prompt(sp.ThreadID, `hosttool create_thread {"prompt":"fakeomp:error","title":"会失败的线程"}`)
 	assert.True(t, entriesContain(t, s, sp.ThreadID, "host:create_thread:ok:"))
 	var failed string
 	s.rest("GET", "/api/v1/threads?space="+sp.ID, nil, &list, 200)
@@ -408,8 +408,8 @@ func TestE2EM9Coordinator(t *testing.T) {
 	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+failed+" is now error (rep_", 60*time.Second)
 	assert.True(t, entriesContain(t, s, sp.ThreadID, `fakeomp: provider request failed`), "回报正文带 provider 的错误文本")
 	assert.Eventually(t, func() bool {
-		_, err := s.srv.Store.Q.GetThreadReport(context.Background(), failed)
-		return err != nil
+		rs, err := s.srv.Store.Q.ListThreadReports(context.Background(), failed)
+		return err == nil && len(rs) == 0
 	}, 10*time.Second, 20*time.Millisecond, "回报被接受后消费登记")
 	s.idle(sp.ThreadID)
 

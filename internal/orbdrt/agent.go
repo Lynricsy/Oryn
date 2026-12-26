@@ -1358,6 +1358,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		stderr:     &lineRing{max: stderrTailLines},
 		cmds:       newCmdQueue(),
 		model:      &s.model,
+		tools:      roleToolsOf(cmd.Env),
 	}
 	go t.drainCommands(p, p.cmds)
 	t.proc = p
@@ -1503,6 +1504,17 @@ func (s *supervisor) call(p *proc, frame []byte, id string) error {
 
 // ---- 进程 ----
 
+// roleToolsOf 取启动环境里的角色工具白名单；没有时为 nil。
+func roleToolsOf(env []string) []string {
+	var tools []string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, envRoleTools+"="); ok {
+			_ = json.Unmarshal([]byte(v), &tools) // 值由 startAgent 写
+		}
+	}
+	return tools
+}
+
 type proc struct {
 	epoch int
 	pid   int
@@ -1523,6 +1535,8 @@ type proc struct {
 	cmds *cmdQueue
 	// model 指向监督器的 model，readStdout 写入。
 	model *atomic.Pointer[omprpc.ModelState]
+	// tools 是按角色启动时的工具白名单；nil = 不限。
+	tools []string
 
 	mu      sync.Mutex
 	waiters map[string]chan omprpc.Envelope

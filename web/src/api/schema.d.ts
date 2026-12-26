@@ -21,6 +21,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 登录页与初始化页要知道的状态
+         * @description 免鉴权。只说有没有完成初始化，以及这个浏览器带着哪种会话；不透露账号信息。
+         */
+        get: operations["getAuthState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup/begin": {
         parameters: {
             query?: never;
@@ -2175,6 +2195,69 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/{copyId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 把一份留底应用到全局或项目之前的差异
+         * @description 逐处列出 orb 里的改动与目标里现在的内容（都已打码）。以当时下发的版本为共同祖先：目标里没人动过的地方直接可用，
+         *     两边都改过的标 `conflict`，由主人选一份。`config.yml` 按键比较；项目的 `AGENTS.md` 与全局并存，只追加 orb 里新增的内容。
+         */
+        get: operations["previewThreadConfigCopyApply"];
+        put?: never;
+        /**
+         * 把一份留底里选中的改动写进全局或项目配置
+         * @description 只写 `accept` 列出的几处，其余保持目标现在的内容。预览之后目标又变过 → 409 `config_changed`，什么都不写，客户端重新预览。
+         *     含密钥或疑似密钥的改动不能带过去 → 409 `config_has_secret`。写入后与在设置里保存一样下发。
+         */
+        post: operations["applyThreadConfigCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 撤回会改哪些地方
+         * @description 以应用后的内容为共同祖先，逐处列出现在的内容与应用前的内容；应用之后又改过的地方标 `conflict`。
+         *     `extras` 是会一起删掉的、应用时带进去的文件；其中又改过的留着，列在 `skipped`（`changed`）。
+         */
+        get: operations["previewUndoThreadConfigCopyApply"];
+        put?: never;
+        /**
+         * 只撤回选中的几处
+         * @description 只恢复 `accept` 列出的几处，其余保持现在的内容，之后撤回记录即删除。预览之后又变过 → 409 `config_changed`，什么都不改。
+         */
+        post: operations["undoThreadConfigCopyApplyPartly"];
+        /**
+         * 整个撤回一次应用
+         * @description 把写过的文件恢复成应用前的内容，应用时新建的文件删掉，撤回记录随之删除。之后又有人改过其中任何一个 → 409
+         *     `config_changed_since`，什么都不改；客户端取差异让主人选。
+         */
+        delete: operations["undoThreadConfigCopyApply"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4929,6 +5012,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 在一个线程的对话里逐字查找
+         * @description 对话页查找条的数据源：返回当前活动分支上正文含有 `q` 的全部 user / assistant 消息，按 `seq` 升序，不分页。
+         *     与 `searchMessages` 不同，`q` 整段按字面匹配（空白折叠为单个空格，忽略大小写与变音符，忽略正文里的 `*` 与反引号），
+         *     不切词，也不做 fork 去重。口径见 docs/protocol.md「在对话中查找」。
+         */
+        get: operations["findInThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/meta": {
         parameters: {
             query?: never;
@@ -7199,6 +7306,33 @@ export interface paths {
          *     已归档的 Bot → 409 `bot_archived`。对 Bot 的 `oryn` 工具 deny。
          */
         put: operations["putBotRecap"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 单独选的模型（主人专用）
+         * @description `model` 省略 = 跟随通用设置（`AssistantSettings.model`）。`unavailable` 为真表示选的模型现在不在模型目录里：Bot 的主线
+         *     改用通用设置的模型，恢复后自动换回来。对 Bot 的 `oryn` 工具 deny。
+         */
+        get: operations["getBotModel"];
+        /**
+         * 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+         * @description 只影响这个 Bot：主线随即换用新模型（正在跑的回合从下一次调用模型起换），之后新开的对话也用它；已有的其他对话不变。Bot 已归档 → 409 `bot_archived`。
+         */
+        put: operations["putBotModel"];
         post?: never;
         delete?: never;
         options?: never;
@@ -11565,11 +11699,24 @@ export interface components {
          * @enum {string}
          */
         ProviderDriver: "docker" | "dispatch" | "process" | "firecracker" | "runner";
+        AuthState: {
+            /** @description 已经有所有者 */
+            initialized: boolean;
+            /**
+             * @description 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+             * @enum {string}
+             */
+            session: "none" | "web" | "recovery";
+            /** @description 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出 */
+            setupCommand?: string;
+        };
         AuthSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
             /** @description Passkey 显示名 */
             name?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         WebAuthnCeremony: {
             /** @description 本次仪式的服务端会话句柄，finish 时回传 */
@@ -11678,6 +11825,8 @@ export interface components {
         PasswordSetupBeginRequest: {
             /** @description `ost_…` 初始化令牌；恢复流程中省略 */
             token?: string;
+            /** @description 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略 */
+            language?: components["schemas"]["LanguageCode"];
         };
         TotpEnrollment: {
             /** @description 本次登记的句柄（5 分钟有效），finish 时回传 */
@@ -14299,7 +14448,7 @@ export interface components {
              * @description 最近一次生成 .env 的时间（Unix 秒）
              */
             keysGeneratedAt?: number;
-            /** @description 记忆的输出语言（固定为简体中文，只读） */
+            /** @description 记忆的输出语言（只读）：取生成 `.env` 时的全局语言 */
             outputLanguage: string;
         };
         MemorySettingsUpdate: {
@@ -16719,6 +16868,18 @@ export interface components {
             /** @description 顾问用的模型选择器：`advisor` 角色，没配时 `slow` 角色；两者都没配时省略（Core 从内置候选里自动选择） */
             model?: string;
         };
+        BotModel: {
+            /** @description 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置 */
+            model?: components["schemas"]["ModelRef"];
+            /** @description 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false */
+            unavailable: boolean;
+            /** @description 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略 */
+            general?: components["schemas"]["ModelRef"];
+        };
+        BotModelInput: {
+            /** @description 单独选的模型；null = 跟随通用设置 */
+            model: components["schemas"]["ModelRef"] | null;
+        };
         BotAdvisorInput: {
             /** @description true / false = 打开 / 关闭；null = 回到跟随全局 */
             on: boolean | null;
@@ -17455,7 +17616,7 @@ export interface components {
              *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
              *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
              *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
              *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
              *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}
@@ -17902,6 +18063,19 @@ export interface components {
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
         };
+        ThreadFindResults: {
+            hits: components["schemas"]["ThreadFindHit"][];
+            /** @description 历史消息仍在后台建索引，结果可能不全 */
+            indexing: boolean;
+        };
+        ThreadFindHit: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 条目在线程内的序号（定位用）
+             */
+            seq: number;
+        };
         SearchHit: {
             threadId: components["schemas"]["ThreadId"];
             threadTitle: string;
@@ -17976,11 +18150,11 @@ export interface components {
             /** @description 行内 `timestamp` 换算的毫秒；无则省略 */
             ts?: components["schemas"]["TimestampMs"];
             payload: components["schemas"]["OmpFrame"];
-            /** @description 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略 */
+            /** @description 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略 */
             embeds?: components["schemas"]["EntryEmbed"][];
         };
         /**
-         * @description 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+         * @description 助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
          *     Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
          */
         EntryEmbed: {
@@ -18906,12 +19080,19 @@ export interface components {
             icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
+            notifyLevel: components["schemas"]["SpaceNotifyLevel"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+         *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+         * @enum {string}
+         */
+        SpaceNotifyLevel: "all" | "important" | "off";
         SpaceCreate: {
             name: string;
             goal?: string;
@@ -18927,6 +19108,7 @@ export interface components {
             icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
+            notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
             archived?: boolean;
         };
         SpaceList: {
@@ -20593,6 +20775,8 @@ export interface components {
             body: string;
             /** @description 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`） */
             url: string;
+            /** @description 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条） */
+            questionIds?: string[];
             createdAt: components["schemas"]["TimestampMs"];
             readAt?: components["schemas"]["TimestampMs"];
             /** @description 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失 */
@@ -20666,6 +20850,8 @@ export interface components {
         NotificationQuickAnswer: {
             /** @description 完整问题（保留多行；confirm 附上说明） */
             question: string;
+            /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
+            markdown?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -22357,7 +22543,7 @@ export interface components {
          * @description `ctl` 方法（括号内为方向与形态）：
          *     `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
          *     `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
          *     `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
          *     `terminal.gap`（orbd→orynd 通知，M3）；
          *     `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -22407,7 +22593,7 @@ export interface components {
          *     文件交给控制面留底。控制面写入并读回核对之后才应答）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "entries.flush" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -22483,13 +22669,13 @@ export interface components {
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
              *     M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
              *     `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
              *     M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
              *     `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
              *     M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
              *     M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -22512,6 +22698,13 @@ export interface components {
         };
         LinkCtlEntriesCursorsParams: {
             threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushResult: {
+            /** @description 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程 */
+            current: boolean;
         };
         LinkCtlEntryCursor: {
             /** @description 相对会话目录的路径 */
@@ -22537,7 +22730,7 @@ export interface components {
             endOffset: number;
             lines: string[];
             /**
-             * @description M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+             * @description M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
              *     `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
              */
             embeds?: components["schemas"]["LinkCtlEntryEmbed"][];
@@ -22733,6 +22926,78 @@ export interface components {
             /** Format: int64 */
             createdAt: number;
             seen: boolean;
+            /** @description 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出 */
+            applied?: components["schemas"]["ConfigApplied"][];
+        };
+        /**
+         * @description `global` = 全局配置；`project` = 这个线程所属项目的配置
+         * @enum {string}
+         */
+        ConfigApplyTarget: "global" | "project";
+        ConfigApplied: {
+            id: string;
+            target: components["schemas"]["ConfigApplyTarget"];
+            projectName?: string;
+            /** Format: int64 */
+            createdAt: number;
+        };
+        ConfigApplyPreview: {
+            /**
+             * @description `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+             *     `delete` = 撤回时删掉应用时新建的文件
+             * @enum {string}
+             */
+            mode: "lines" | "keys" | "append" | "create" | "delete";
+            /** @description 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样 */
+            changes: components["schemas"]["ConfigApplyChange"][];
+            /** @description 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整 */
+            extras: string[];
+            /** @description 同一目录里带不过去的文件 */
+            skipped: components["schemas"]["ConfigApplySkipped"][];
+            /** @description orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容） */
+            deletions: number;
+            /** @description 应用时原样带回；目标变过就对不上 */
+            revision: string;
+            reach: components["schemas"]["ConfigApplyReach"];
+            /** @description 整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值 */
+            unavailable?: string;
+        };
+        ConfigApplyChange: {
+            /** @description 在目标文件里从第几行起（`lines`） */
+            line?: number;
+            /** @description 目标里现在的内容（已打码）；没有时缺省 */
+            current?: string;
+            /** @description 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省 */
+            next?: string;
+            /** @description 目标里的这一处也改过，或无法判断谁改的 */
+            conflict: boolean;
+            /** @description 含密钥、疑似密钥或遮挡用的占位符，不能选 */
+            secret: boolean;
+        };
+        ConfigApplySkipped: {
+            path: string;
+            /** @description `secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着 */
+            reason: string;
+        };
+        /** @description 写入后影响到的范围 */
+        ConfigApplyReach: {
+            /** @description 受影响的项目名；全局时是全部项目 */
+            projects: string[];
+            /** @description 正在运行、几秒内就会更新的环境数 */
+            running: number;
+            /** @description 休眠等其它环境数，下次启动时更新 */
+            later: number;
+        };
+        ConfigUndoRequest: {
+            revision: string;
+            /** @description 要恢复的改动，`changes` 里的下标 */
+            accept: number[];
+        };
+        ConfigApplyRequest: {
+            target: components["schemas"]["ConfigApplyTarget"];
+            revision: string;
+            /** @description 要采用的改动，`changes` 里的下标 */
+            accept: number[];
         };
         /** @description 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上 */
         ConfigUnsaved: {
@@ -22929,11 +23194,19 @@ export interface components {
             threadId: components["schemas"]["ThreadId"];
             type?: string;
             reason?: string;
+            /** @description 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
         };
         LinkCtlOrbResizeResult: {
             /** @description 现在的类型 */
             current: string;
             types: components["schemas"]["OrbType"][];
+            /** @description 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false） */
+            canRequest?: boolean;
+            /** @description 只列配置时给出：比现在更大的一档；已是最大时省略 */
+            larger?: components["schemas"]["OrbType"];
+            /** @description 换成 `larger` 能否就地生效；false = 要换一台机器 */
+            largerLive?: boolean;
             resize?: components["schemas"]["OrbResize"];
         };
         /** @description orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。 */
@@ -24149,6 +24422,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuthState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
                 };
             };
             default: components["responses"]["Error"];
@@ -27197,6 +27491,135 @@ export interface operations {
                 content: {
                     "application/octet-stream": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewThreadConfigCopyApply: {
+        parameters: {
+            query: {
+                target: components["schemas"]["ConfigApplyTarget"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    applyThreadConfigCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description 已写入；`id` 用来撤回 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplied"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewUndoThreadConfigCopyApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoThreadConfigCopyApplyPartly: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description 已撤回选中的几处 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoThreadConfigCopyApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+                applyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤回 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -31212,6 +31635,41 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    findInThread: {
+        parameters: {
+            query: {
+                /** @description 要找的文字，1–200 个字符 */
+                q: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命中的消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadFindResults"];
+                };
+            };
+            /** @description `search_timeout`：查找超过服务端期限被中断（带 `Retry-After`），稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getStatsMeta: {
         parameters: {
             query?: never;
@@ -34521,6 +34979,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotRecap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 单独选的模型 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotModel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotModelInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的模型 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotModel"];
                 };
             };
             default: components["responses"]["Error"];

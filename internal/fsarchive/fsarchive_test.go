@@ -259,6 +259,30 @@ func TestChangeDuringExportAborts(t *testing.T) {
 	assert.Equal(t, Issue{Path: home + "/z", Reason: ReasonChanged}, ie.Issue)
 }
 
+// orbd 在保存期间照常运行：它写到一半的临时文件扫到后就改名了，不算内容有变化；名字相近的、别处的都照收。
+func TestOrbdTempSkipped(t *testing.T) {
+	home := t.TempDir()
+	tmps := []string{home + "/.oryn/.orbd-1455343172", home + "/.oryn/desktop/.orbd-7"}
+	for _, p := range tmps {
+		write(t, p, "half", 0o600)
+	}
+	kept := []string{".oryn/.orbd-notes", ".oryn/.orbd-1.txt", ".oryn/x.orbd-1", ".orbd-1", "repo/.orbd-1", "repo/.oryn/.orbd-1", ".oryn/.orbd-2/f"}
+	for _, p := range kept {
+		write(t, home+"/"+p, "mine", 0o644)
+	}
+	s := newScan(Request{Home: home})
+	require.NoError(t, s.run(t.Context()))
+	for _, p := range tmps {
+		require.NoError(t, os.Remove(p))
+	}
+	var out bytes.Buffer
+	require.NoError(t, s.write(t.Context(), &out))
+	got := names(t, out.Bytes())
+	for _, p := range kept {
+		assert.Contains(t, got, "home/"+p)
+	}
+}
+
 func npmPackage(t *testing.T, home string, files map[string]string) (integrity string) {
 	t.Helper()
 	var buf bytes.Buffer

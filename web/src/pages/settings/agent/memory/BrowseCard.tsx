@@ -23,9 +23,9 @@ import { Badge, Callout } from "../../../../components/ui/data";
 import {
 	Button,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
 import { parseTitleCard } from "../../../../lib/title";
@@ -49,15 +49,11 @@ export function BrowseCard(): ReactNode {
 	}, [projectId, items]);
 
 	return (
-		<Group title={t("memoryPage.browse.title")}>
-			{projects.data && (
-				<MemoryError step="loadProjects" error={projects.error} />
-			)}
+		<Group id="memory-browse" title={t("memoryPage.browse.title")}>
+			<MemoryError step="loadProjects" query={projects} />
 			{projects.isPending ? (
-				<Spinner />
-			) : projects.isLoadingError ? (
-				<MemoryError step="loadProjects" error={projects.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={4} />
+			) : projects.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.projects.empty")}</EmptyPanel>
 			) : (
 				<>
@@ -140,11 +136,10 @@ function SearchResults({
 					{t("memoryPage.browse.clearSearch")}
 				</Button>
 			</div>
+			<MemoryError step="search" query={s} />
 			{s.isPending ? (
-				<Spinner />
-			) : s.error ? (
-				<MemoryError step="search" error={s.error} />
-			) : hits.length === 0 ? (
+				<Skeleton count={4} />
+			) : s.isLoadingError ? null : hits.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.browse.noHits")}</EmptyPanel>
 			) : (
 				<GroupList>
@@ -189,10 +184,11 @@ function DocumentPage({
 	const q = useMemoryDocuments({ projectId }, offset, PAGE);
 	const forget = useForgetMemoryThread();
 	const docs = q.data?.items ?? [];
-	if (q.isPending) return <Spinner />;
-	if (q.error) return <MemoryError step="loadDocuments" error={q.error} />;
+	if (q.isPending) return <Skeleton count={4} />;
+	if (q.isLoadingError) return <MemoryError step="loadDocuments" query={q} />;
 	return (
 		<>
+			<MemoryError step="loadDocuments" query={q} />
 			{forget.data && (
 				<Callout tone={forget.data.pending > 0 ? "warn" : "ok"} role="status">
 					{t("memoryPage.browse.forgotten", { n: forget.data.deleted })}

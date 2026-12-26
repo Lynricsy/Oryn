@@ -69,6 +69,8 @@ type ceremony struct {
 	TokenHash       string `json:"t,omitempty"`
 	RecoverySession string `json:"r,omitempty"`
 	PasskeyName     string `json:"n,omitempty"`
+	// Language 是首次初始化时页面显示的语言，随所有者一起写下（空 = 用缺省）。
+	Language string `json:"l,omitempty"`
 	// TOTPSecret 是待登记的 TOTP 密钥（无填充 Base32），只出现在密码 + TOTP 的登记仪式里。
 	TOTPSecret string `json:"p,omitempty"`
 	// WebSession 是发起仪式的网页会话 id 哈希（追加 Passkey、重新验证）；finish 时必须等于当前会话。
@@ -169,6 +171,16 @@ func (s *Service) putCeremony(c *ceremony) (string, error) {
 
 var errCeremony = newErr(http.StatusBadRequest, "invalid_request", "认证仪式不存在或已过期，请重新开始")
 
+// 登录与初始化被拒时各用各的错误码：客户端把 401 `unauthorized` 说成「登录已失效」，那只适用于已经登录过的会话。
+var (
+	errSetupToken      = newErr(http.StatusUnauthorized, "setup_token_invalid", "初始化链接无效或已被重新生成")
+	errRecoverySession = newErr(http.StatusUnauthorized, "recovery_session_expired", "恢复码验证已过期，请重新输入恢复码")
+	errPasskeyLogin    = newErr(http.StatusUnauthorized, "passkey_login_failed", "Passkey 验证没通过")
+	errPasskeyCloned   = newErr(http.StatusUnauthorized, "passkey_cloned", "Passkey 签名计数回退，疑似被克隆")
+	errNotInitialized  = newErr(http.StatusConflict, "not_initialized", "尚未初始化，请使用启动日志中的 setup 链接")
+	errOwnerExists     = newErr(http.StatusConflict, "already_initialized", ErrAlreadyInitialized.Error())
+)
+
 // errPasskeyReauthFailed 是已登录会话用 Passkey 复核没通过（会话仍有效）。
 var errPasskeyReauthFailed = newErr(http.StatusForbidden, "passkey_reauth_failed", "Passkey 验证没通过")
 
@@ -239,8 +251,9 @@ type Ceremony struct {
 }
 
 // BeginSetup 开始注册 Passkey。token 非空 = 首次初始化；为空 = 恢复流程（要求恢复会话 Cookie + CSRF 头）。
-func (s *Service) BeginSetup(ctx context.Context, r *http.Request, token, name string) (Ceremony, error) {
-	c := &ceremony{Kind: ceremonySetup, PasskeyName: strings.TrimSpace(name)}
+// language 是页面当前的语言，首次初始化时记为全局语言。
+func (s *Service) BeginSetup(ctx context.Context, r *http.Request, token, name, language string) (Ceremony, error) {
+	c := &ceremony{Kind: ceremonySetup, PasskeyName: strings.TrimSpace(name), Language: language}
 	user, err := s.beginSetupEntry(ctx, r, token, c)
 	if err != nil {
 		return Ceremony{}, err
@@ -267,7 +280,7 @@ func (s *Service) beginSetupEntry(ctx context.Context, r *http.Request, token st
 			return nil, err
 		}
 		if exists {
-			return nil, newErr(http.StatusConflict, "conflict", ErrAlreadyInitialized.Error())
+			return nil, errOwnerExists
 		}
 		if c.TokenHash, err = checkSetupToken(s.dataDir, token); err != nil {
 			return nil, err
@@ -298,7 +311,7 @@ func (s *Service) finishSetupEntry(ctx context.Context, r *http.Request, c *cere
 		if cur, err := currentSetupTokenHash(s.dataDir); err != nil {
 			return nil, err
 		} else if cur != c.TokenHash {
-			return nil, newErr(http.StatusUnauthorized, "unauthorized", "初始化令牌已被重新生成")
+			return nil, errSetupToken
 		}
 		return &waUser{handle: c.Handle, display: defaultOwner}, nil
 	}
@@ -307,7 +320,7 @@ func (s *Service) finishSetupEntry(ctx context.Context, r *http.Request, c *cere
 		return nil, err
 	}
 	if ws.IDHash != c.RecoverySession {
-		return nil, errUnauthorized
+		return nil, errRecoverySession
 	}
 	u, _, exists, err := loadOwner(ctx, s.st.Q)
 	if err != nil {
@@ -334,12 +347,17 @@ func (s *Service) completeSetup(ctx context.Context, r *http.Request, c *ceremon
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if initial {
 			if _, err := q.GetOwner(ctx); err == nil {
-				return newErr(http.StatusConflict, "conflict", ErrAlreadyInitialized.Error())
+				return errOwnerExists
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if err := q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: defaultOwner, UserHandle: c.Handle, CreatedAt: now}); err != nil {
 				return err
+			}
+			if c.Language != "" {
+				if _, err := q.SetOwnerLanguage(ctx, c.Language); err != nil {
+					return err
+				}
 			}
 			if err := replaceRecoveryCodes(ctx, q, res.RecoveryCodes, now); err != nil {
 				return err
@@ -347,7 +365,7 @@ func (s *Service) completeSetup(ctx context.Context, r *http.Request, c *ceremon
 		} else if n, err := q.ConsumeRecoverySession(ctx, db.ConsumeRecoverySessionParams{IDHash: c.RecoverySession, Now: now}); err != nil {
 			return err
 		} else if n != 1 {
-			return newErr(http.StatusUnauthorized, "unauthorized", "恢复会话已用过或已过期")
+			return errRecoverySession
 		}
 		var err error
 		if revoked, err = write(q); err != nil {
@@ -377,7 +395,7 @@ func (s *Service) recoverySession(ctx context.Context, r *http.Request) (db.WebS
 		return ws, err
 	}
 	if !ok || ws.Kind != sessionKindRecovery {
-		return ws, newErr(http.StatusUnauthorized, "unauthorized", "需要初始化令牌或恢复会话")
+		return ws, errRecoverySession
 	}
 	if r.Header.Get(CSRFHeader) != "1" {
 		return ws, errCSRF
@@ -430,7 +448,7 @@ func (s *Service) BeginLogin(ctx context.Context) (Ceremony, error) {
 		return Ceremony{}, err
 	}
 	if !exists {
-		return Ceremony{}, newErr(http.StatusConflict, "conflict", "尚未初始化，请使用启动日志中的 setup 链接")
+		return Ceremony{}, errNotInitialized
 	}
 	assertion, session, err := s.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationPreferred))
 	if err != nil {
@@ -459,7 +477,7 @@ func (s *Service) FinishLogin(ctx context.Context, r *http.Request, ceremonyID s
 		return "", time.Time{}, err
 	}
 	if !exists {
-		return "", time.Time{}, errUnauthorized
+		return "", time.Time{}, errPasskeyLogin
 	}
 	handler := func(_, userHandle []byte) (webauthn.User, error) {
 		if string(userHandle) != string(owner.handle) {
@@ -469,10 +487,10 @@ func (s *Service) FinishLogin(ctx context.Context, r *http.Request, ceremonyID s
 	}
 	_, cred, err := s.wa.ValidatePasskeyLogin(handler, c.Session, parsed)
 	if err != nil {
-		return "", time.Time{}, newErr(http.StatusUnauthorized, "unauthorized", webauthnMsg("Passkey 校验失败", err))
+		return "", time.Time{}, newErr(errPasskeyLogin.Status, errPasskeyLogin.Code, webauthnMsg("Passkey 校验失败", err))
 	}
 	if cred.Authenticator.CloneWarning {
-		return "", time.Time{}, newErr(http.StatusUnauthorized, "unauthorized", "Passkey 签名计数回退，疑似被克隆")
+		return "", time.Time{}, errPasskeyCloned
 	}
 	if err := s.markUsed(ceremonyID, c); err != nil {
 		return "", time.Time{}, err

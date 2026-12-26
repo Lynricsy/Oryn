@@ -4,6 +4,7 @@
  * expanded 三栏不变；折叠屏双段视口左段转录、右段面板常驻；compact 下输入坞托盘底角与屏幕圆角同心，往上翻历史时收成胶囊。
  * 转录、输入坞各节、页头与面板内容换成桩，只看页面自己的布局；标签条与视图菜单用真的。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -42,6 +43,8 @@ import type * as CompactThreadHeaderModule from "../components/thread/CompactThr
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
 import { runAction } from "../lib/actions";
+import { confirmStore } from "../lib/confirm";
+import { useUnsaved } from "../lib/leave-page";
 import { realtime } from "../realtime/socket";
 import {
 	getThreadStore,
@@ -50,8 +53,10 @@ import {
 	TAIL_ENTRIES,
 	type ThreadMessage,
 } from "../state/stores";
+import { toastsStore } from "../state/toasts";
 import { activeBranch } from "../state/transcript";
 import { uiStore } from "../state/ui";
+import { answerConfirm } from "../test/confirm";
 import { ThreadPage, ThreadScreen } from "./ThreadPage";
 
 vi.mock("../realtime/socket", () => ({
@@ -191,6 +196,12 @@ function rect(x: number, y: number, width: number, height: number) {
 
 /** 测试里驱动路由跳转：渲染后 `navigateTo` 指向当前路由的 navigate。 */
 let navigateTo: NavigateFunction;
+/** 面板里有没保存的内容 */
+function Dirty() {
+	useUnsaved(true);
+	return null;
+}
+
 function Nav() {
 	navigateTo = useNavigate();
 	return null;
@@ -225,7 +236,11 @@ const tabIds = () =>
 		screen.getByTestId("thread-tabs").querySelectorAll("[data-panel-tab]"),
 	).map((b) => b.getAttribute("data-panel-tab"));
 
-beforeEach(() => {
+beforeEach(async () => {
+	// 上一条用例停在面板里时，撤掉返回标记是异步的：等它落定，不带进这一条
+	await waitFor(() =>
+		expect(window.history.state?.orynBackGuard).toBeUndefined(),
+	);
 	getThreadStore(ID)
 		.getState()
 		.patchLocal({ thread: { id: ID } as Thread, snapshotReceived: true });
@@ -335,6 +350,20 @@ describe("线程动作", () => {
 		expect(screen.getByTestId("archive-dialog")).toHaveTextContent("/work/tp");
 	});
 
+	it("看着已归档的线程时它被移出归档：提示一句；本来没归档的不提示", () => {
+		toastsStore.setState({ toasts: [] });
+		const store = getThreadStore(ID);
+		store.setState({ thread: { ...thread, archivedAt: 2 } });
+		renderPage(700);
+		expect(toastsStore.getState().toasts).toEqual([]);
+		act(() => store.setState({ thread }));
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+			expect.stringContaining("已移出归档"),
+		]);
+		act(() => store.setState({ thread: { ...thread, title: "改名" } }));
+		expect(toastsStore.getState().toasts).toHaveLength(1);
+	});
+
 	it.each(["只读", "协调"] as const)("%s对话不接受工作线程动作", (kind) => {
 		getThreadStore(ID).setState({
 			thread: kind === "只读" ? { ...thread, orbId: undefined } : thread,
@@ -432,6 +461,31 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(pane()).toHaveAttribute("inert");
 	});
 
+	it("手机上在面板里按返回：先回到对话，不离开线程", async () => {
+		renderPage(390);
+		act(() => uiStore.getState().openPanel("files"));
+		expect(pane()).toHaveAttribute("inert");
+		act(() => window.history.back());
+		await waitFor(() => expect(uiStore.getState().threadTab).toBe("agent"));
+		expect(pane()).not.toHaveAttribute("inert");
+		// 拦截用的历史标记也撤掉了：再按就是真的离开
+		await waitFor(() =>
+			expect(window.history.state?.orynBackGuard).toBeUndefined(),
+		);
+	});
+
+	it("手机上面板里有没保存的内容时按返回：先问，同意了才回到对话", async () => {
+		renderPage(390);
+		act(() => uiStore.getState().openPanel("files"));
+		const dirty = render(<Dirty />);
+		act(() => window.history.back());
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		expect(uiStore.getState().threadTab).toBe("files");
+		await answerConfirm(true);
+		await waitFor(() => expect(uiStore.getState().threadTab).toBe("agent"));
+		dirty.unmount();
+	});
+
 	it("进入线程回到 agent 标签", () => {
 		uiStore.setState({ threadTab: "files", panelTab: "files" });
 		renderPage(390);
@@ -462,9 +516,8 @@ describe("ThreadPage 窄屏同级标签", () => {
 			uiStore.setState({ threadTab: "files", panelTab: "files" });
 		});
 		rerender(tree("section"));
-		await act(async () => {
-			await Promise.resolve();
-		});
+		// 等可能被误弹的返回标记真正触发 popstate
+		await act(() => new Promise((r) => setTimeout(r, 50)));
 		expect(uiStore.getState().dialog).toEqual({ kind: "tree" });
 		expect(uiStore.getState().threadTab).toBe("files");
 		act(() => navigateTo(`/t/${OTHER}`));

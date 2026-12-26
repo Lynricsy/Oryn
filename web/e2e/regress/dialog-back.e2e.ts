@@ -14,8 +14,8 @@ async function editItem(page: Page) {
 	await expect(row.or(toggle).first()).toBeVisible();
 	if (!(await row.isVisible())) await toggle.click();
 	await row.click();
-	const dialog = page.getByTestId("work-item-dialog");
-	await dialog.getByRole("button", { name: "编辑" }).click();
+	await page.getByTestId("work-item-dialog").waitFor();
+	await page.getByRole("dialog").getByRole("button", { name: "编辑" }).click();
 	await page.getByRole("textbox", { name: "说明" }).fill(LONG);
 	await expect(page).toHaveURL(/\?item=/);
 	return page.url();

@@ -85,7 +85,7 @@ export function useConversationActions({
 			ownerMemoryAvailable && exclusions.data
 				? {
 						key: "owner-memory",
-						icon: "memory",
+						icon: "brain",
 						label: t("assistant.ownerMemoryExclude"),
 						checked: excluded,
 						disabled: exclude.isPending || include.isPending,

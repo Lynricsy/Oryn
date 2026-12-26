@@ -7,14 +7,16 @@ import {
 	act,
 	fireEvent,
 	render,
+	renderHook,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../api/client";
-import { projects } from "../mock/fixtures";
+import type { Orb, Thread } from "../api/client";
+import { useInboxCounts } from "../components/layout/inbox-counts";
+import { ownerQuestions, projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
 import { realtime } from "../realtime/socket";
@@ -55,11 +57,13 @@ const EMPTY = { waiting: [], running: {}, upcoming: [] };
 describe("收件箱页", () => {
 	/** attention 端点的应答；null = 交给 mock 后端 */
 	let attention: object | null = EMPTY;
+	let questions: MockServer["ownerQuestions"];
 
 	beforeEach(() => {
 		const server = new MockServer();
 		// Space 协调者的提问另有测试（components/space/OwnerQuestions.test.tsx）
-		server.ownerQuestions.open.length = 0;
+		questions = server.ownerQuestions;
+		questions.open.length = 0;
 		attention = EMPTY;
 		vi.stubGlobal(
 			"fetch",
@@ -94,6 +98,77 @@ describe("收件箱页", () => {
 			</QueryClientProvider>,
 		);
 	}
+
+	it("Space 协调者的提问按排版显示：链接单独能点，图片不自动加载，整行打开 Space", async () => {
+		const q = ownerQuestions[1];
+		if (!q) throw new Error("夹具缺少提问");
+		questions.open.push({
+			...q,
+			question:
+				"用 `0.5.0` 吗？见 [说明](https://x.dev/n) ![图](https://x.dev/p.png)",
+		});
+		mount();
+		const link = await screen.findByRole("link", { name: "说明" });
+		expect(link).toHaveAttribute("href", "https://x.dev/n");
+		const row = link.closest("li") as HTMLElement;
+		expect(row.textContent).not.toMatch(/[`[\]]/);
+		expect(row.querySelector("img")).toBeNull();
+		expect(
+			within(row)
+				.getAllByRole("link")
+				.map((a) => a.getAttribute("href")),
+		).toContain(`/space/${q.spaceId}`);
+	});
+
+	it("agent 申请换配置：线程静音、没停下也列出理由并带到线程，计进等你的数；归档或已处理的不列", async () => {
+		const orb = (id: string, threadId: string, state: "pending" | "applying") =>
+			({
+				id,
+				type: "medium",
+				state: "ready",
+				stateChangedAt: 1,
+				resize: {
+					id: `rsz_${id}`,
+					orbId: id,
+					threadId,
+					fromType: "medium",
+					toType: "large",
+					reason: "链接阶段内存不够",
+					state,
+					mode: "live",
+					createdAt: 1,
+				},
+			}) as Orb;
+		indexStore
+			.getState()
+			.setAll(
+				[
+					th("build", { title: "跑构建", state: "working", muted: true }),
+					th("gone", { archivedAt: 1 }),
+					th("done"),
+				],
+				0,
+			);
+		for (const o of [
+			orb("o1", "build", "pending"),
+			orb("o2", "gone", "pending"),
+			orb("o3", "done", "applying"),
+		])
+			indexStore.getState().upsertOrb(o);
+		mount();
+		const reason = await screen.findByText("链接阶段内存不够");
+		const row = reason.closest("a") as HTMLElement;
+		expect(row).toHaveAttribute("href", "/t/build");
+		expect(row).toHaveTextContent("跑构建");
+		expect(row).toHaveTextContent(/medium.*large/);
+		const qc = new QueryClient();
+		const { result } = renderHook(() => useInboxCounts(), {
+			wrapper: ({ children }) => (
+				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+			),
+		});
+		expect(result.current.you).toBe(1);
+	});
 
 	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
 		const oryn = projects[0];
@@ -142,10 +217,32 @@ describe("收件箱页", () => {
 		expect(localStorage.getItem("oryn.inbox.groupBy")).toBe("project");
 	});
 
-	it("索引变化实时反映；没有条目时是空状态", () => {
+	it("等你处理的清单没读到：不说「没有」，说没读到并能重试", async () => {
+		const ok = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", (req: Request) =>
+			down && req.url.includes("/api/v1/assistant/attention")
+				? Promise.resolve(
+						Response.json({ code: "internal", message: "x" }, { status: 500 }),
+					)
+				: ok(req),
+		);
+		indexStore.getState().setAll([], 1);
+		mount();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"没能读取这部分内容",
+		);
+		expect(screen.queryByTestId("inbox-empty")).toBeNull();
+		down = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("索引变化实时反映；没有条目时是空状态", async () => {
 		indexStore.getState().setAll([th("quiet")], 1);
 		mount();
-		expect(screen.getByTestId("inbox-empty")).toHaveTextContent(
+		expect(await screen.findByTestId("inbox-empty")).toHaveTextContent(
 			"没有需要你处理的",
 		);
 		act(() =>

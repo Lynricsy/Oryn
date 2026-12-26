@@ -4,6 +4,7 @@ import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/mona-sans/index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { WindowControls } from "../components/layout/WindowControls";
 import { ensureInitialLocale } from "../i18n";
 import { installNoFocusZoom } from "../lib/viewport";
 import { installTheme } from "../state/theme";
@@ -19,6 +20,7 @@ async function boot() {
 	createRoot(root).render(
 		<StrictMode>
 			<Launcher />
+			<WindowControls />
 		</StrictMode>,
 	);
 }

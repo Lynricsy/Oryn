@@ -21,6 +21,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { FormField } from "../ui/workbench";
 import {
 	ProfileAvatar,
@@ -177,6 +178,7 @@ export function ProfileManageDialog({
 						/>
 					)}
 				</FormField>
+				<LoadError query={proxies} />
 				<div className="flex flex-col gap-1.5 rounded-[14px] bg-inset px-3.5 py-3">
 					<Toggle
 						checked={agent}

@@ -248,6 +248,13 @@ func (s *Service) restartKeyFunc(ctx context.Context) func(string) bool {
 // 才拿到新内容，所以按 orb 的分类得出的变化一律记为需重启（含项目主机变化合成的 ssh.json：runner 线程的项目主机也在
 // 项目层里交付）。
 func (s *Service) ConfigApplied(ctx context.Context, rep orbs.ApplyReport) {
+	if rep.BuiltinsChanged {
+		for _, t := range s.loadedThreads() {
+			t.mu.Lock()
+			s.refreshUnusedLocked(t)
+			t.mu.Unlock()
+		}
+	}
 	if len(rep.Changed) == 0 {
 		return
 	}
@@ -363,8 +370,18 @@ func (t *thread) agentAlive() bool {
 	return t.agent != nil || t.starting || t.agentStatus == apigen.AgentStatusReady || t.agentStatus == apigen.AgentStatusStarting
 }
 
+// refreshUnusedLocked 给还没有过对话、眼下也没在做事的线程（预先拉起的助手对话、没模型时没能开始的线程）直接换一个进程，
+// 不用主人来重启；用过或正忙的返回假。调用方持有 t.mu。
+func (s *Service) refreshUnusedLocked(t *thread) bool {
+	return t.leaf == nil && t.settled && !t.unsynced && len(t.queue) == 0 && len(t.pending) == 0 && t.live.Quiescent() &&
+		s.refreshLocked(t, "omp 配置已更新，会话还没有用过")
+}
+
 // applyConfigEffectLocked 把分类结果作用到线程。调用方持有 t.mu。
 func (s *Service) applyConfigEffectLocked(t *thread, e configEffect) {
+	if len(e.restart) > 0 && s.refreshUnusedLocked(t) {
+		return
+	}
 	for _, r := range e.restart {
 		if !slices.Contains(t.restartReasons, r) {
 			t.restartReasons = append(t.restartReasons, r)

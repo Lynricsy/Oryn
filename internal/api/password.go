@@ -24,7 +24,11 @@ func (s *Server) AuthPasswordSetupBegin(w http.ResponseWriter, r *http.Request) 
 	if req.Token != nil {
 		token = *req.Token
 	}
-	e, err := s.Auth.Service.BeginPasswordSetup(r.Context(), r, token)
+	lang, ok := setupLanguage(w, r, req.Language)
+	if !ok {
+		return
+	}
+	e, err := s.Auth.Service.BeginPasswordSetup(r.Context(), r, token, lang)
 	if err != nil {
 		writeErr(w, r, err)
 		return

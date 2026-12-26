@@ -39,10 +39,13 @@ export function HueTile({
 export function SettingsHead({
 	section,
 	tab,
+	titled,
 }: {
 	section: SettingsSection;
 	/** 当前标签（`SettingsTab.at`） */
 	tab: string;
+	/** 带图标与大标题；iOS 悬浮页头里已有时只留说明与标签 */
+	titled: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { icon, hue } = settingsEntry(section);
@@ -50,22 +53,28 @@ export function SettingsHead({
 	const scope =
 		section === "appearance" || section === "mcp"
 			? t(`settings.scope.${section}`)
-			: null;
+			: section === "bots" && tab === "/defaults"
+				? t("settings.scope.botDefaults")
+				: null;
 	return (
 		<header className="flex flex-col gap-4">
 			<div className="flex items-start gap-3.5">
-				<HueTile icon={icon} hue={hue} size="lg" />
+				{titled && <HueTile icon={icon} hue={hue} size="lg" />}
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-						<h1 className="font-semibold text-2xl text-fg">
-							{t(`settings.${section}`)}
-						</h1>
-						{scope && (
-							<span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-fg text-xs">
-								{scope}
-							</span>
-						)}
-					</div>
+					{(titled || scope) && (
+						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+							{titled && (
+								<h1 className="font-semibold text-2xl text-fg">
+									{t(`settings.${section}`)}
+								</h1>
+							)}
+							{scope && (
+								<span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-fg text-xs">
+									{scope}
+								</span>
+							)}
+						</div>
+					)}
 					<p className="text-pretty text-muted text-sm">
 						{t(`settings.desc.${section}`)}
 					</p>

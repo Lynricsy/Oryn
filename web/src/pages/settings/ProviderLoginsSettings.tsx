@@ -12,6 +12,7 @@ import {
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, Meter } from "../../components/ui/data";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -99,11 +100,7 @@ function Quota({
 }): ReactNode {
 	const { t } = useTranslation();
 	if (!quota)
-		return (
-			<p className="text-muted text-xs">
-				{t("providerLogins.quotaUnavailable")}
-			</p>
-		);
+		return <EmptyLine>{t("providerLogins.quotaUnavailable")}</EmptyLine>;
 	return (
 		<div className="flex flex-col gap-3 break-words text-[13px] text-muted tabular-nums">
 			<div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -346,9 +343,9 @@ function ManagedSettings({
 					</Button>
 				}
 			>
-				{(q.error || refresh.error || logout.error) && (
-					<ErrorText error={q.error || refresh.error || logout.error} />
-				)}
+				<LoadError query={q} />
+				<ErrorText error={refresh.error || logout.error} />
+				{q.isPending && <Skeleton count={1} />}
 				{status &&
 					(status.accounts.length ? (
 						<GroupList>

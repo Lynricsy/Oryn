@@ -23,7 +23,7 @@ export type GroupDim = "model" | "project" | "space" | "thread" | "purpose";
 
 /**
  * 分组的显示名与全名（`title`，悬停提示）：折叠项为「其他」，空键按维度给（无项目 / 无空间 / 已删除的线程 / 对话回合）；
- * 模型键 `<provider>/<model>` 显示为短名（与全站模型名同一写法），全名进 title。
+ * 模型键 `<provider>/<model>` 显示完整的模型名，连同供应商的键进 title；图例放不下时用 {@link shortModelLabels}。
  */
 export function groupName(
 	dim: GroupDim,
@@ -37,15 +37,26 @@ export function groupName(
 	}
 	if (dim === "model") {
 		const cut = g.key.indexOf("/");
-		const provider = cut > 0 ? g.key.slice(0, cut) : undefined;
-		const model = cut > 0 ? g.key.slice(cut + 1) : g.key;
-		return {
-			name: shortModelName(model, modelBrand(model, provider)),
-			title: g.key,
-		};
+		return { name: cut > 0 ? g.key.slice(cut + 1) : g.key, title: g.key };
 	}
 	const name = g.label || g.key;
 	return { name, title: g.label ? `${g.label} (${g.key})` : g.key };
+}
+
+/**
+ * 一组模型键的短名（去掉品牌系列名），给窄屏图例用；去完只剩数字（`gpt-5` → `5`）或与别的重名时用完整的模型名。
+ */
+export function shortModelLabels(keys: readonly string[]): string[] {
+	const names = keys.map((key) => {
+		const cut = key.indexOf("/");
+		const full = key.slice(cut + 1);
+		const provider = cut > 0 ? key.slice(0, cut) : undefined;
+		const short = shortModelName(full, modelBrand(full, provider));
+		return { full, short: /\p{L}/u.test(short) ? short : full };
+	});
+	return names.map((n) =>
+		names.filter((o) => o.short === n.short).length > 1 ? n.full : n.short,
+	);
 }
 
 /** 四类 token 之和。 */

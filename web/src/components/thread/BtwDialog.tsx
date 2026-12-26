@@ -11,7 +11,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
-	type FormEvent,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
@@ -21,31 +20,26 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
+import { copyToClipboard } from "../../lib/clipboard";
 import { formatDateTime } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
 import type { RpcBtwHistoryRecord } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { getThreadStore, useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { isRecord } from "../../tool-render/util";
+import { MiniComposer } from "../composer/MiniComposer";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import {
 	BtwTopicDetail,
 	copyableAnswer,
 	latestTurn,
 	SideQuestionHead,
 } from "./BtwTopic";
-
-const NEW_FORM = "btw-new-topic";
-const FOLLOW_FORM = "btw-follow-up";
 
 /** 列表里的时间：今天写时刻，今年写月日，更早连年份。 */
 function topicTime(ts: number, now: number, lang: string): string {
@@ -207,8 +201,7 @@ export function BtwDialog({
 			setAsking(false);
 		}
 	};
-	const submitNew = (e: FormEvent) => {
-		e.preventDefault();
+	const submitNew = () => {
 		const q = question.trim();
 		if (!q || busy) return;
 		setError(null);
@@ -219,8 +212,7 @@ export function BtwDialog({
 			setPage("detail");
 		}, setError);
 	};
-	const submitFollowUp = (e: FormEvent) => {
-		e.preventDefault();
+	const submitFollowUp = () => {
 		const q = followUp.trim();
 		if (!q || busy || !topic) return;
 		setError(null);
@@ -249,6 +241,7 @@ export function BtwDialog({
 			records={records}
 			selectedId={newMode ? undefined : selected?.id}
 			newActive={newMode}
+			loaded={history.isSuccess}
 			onNew={startNew}
 			onPick={(id) => {
 				select(id);
@@ -259,24 +252,22 @@ export function BtwDialog({
 	);
 
 	const newPane = (
-		<form
-			id={NEW_FORM}
-			onSubmit={submitNew}
-			className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-6 sm:px-7"
-		>
+		<div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-6 sm:px-7">
 			<h3 className="font-semibold text-fg text-lg leading-snug tracking-tight">
 				{t("btw.newTopic")}
 			</h3>
 			<p className="mt-1 text-muted text-xs">{t("btw.hint")}</p>
 			<div className="mt-4">
-				<TextInput
+				<MiniComposer
 					autoFocus
-					aria-label={t("btw.placeholder")}
+					kept
 					placeholder={t("btw.placeholder")}
-					data-draft-kept=""
+					sendLabel={t("btw.ask")}
 					value={question}
 					disabled={busy}
-					onChange={(e) => setQuestion(e.target.value)}
+					waiting={asking}
+					onChange={setQuestion}
+					onSend={submitNew}
 				/>
 				{busy && busyHint}
 			</div>
@@ -286,28 +277,26 @@ export function BtwDialog({
 			<div className="mt-3">
 				<ErrorText error={error} />
 			</div>
-		</form>
+		</div>
 	);
 
 	const detailPane = topic && (
 		<>
 			<BtwTopicDetail key={topic.id} threadId={threadId} record={topic} />
 			{followOpen && !topicRunning && (
-				<form
-					id={FOLLOW_FORM}
-					onSubmit={submitFollowUp}
-					className="border-border border-t px-5 pt-3 pb-3 sm:px-7"
-				>
-					<TextInput
+				<div className="border-border border-t px-5 pt-3 pb-3 sm:px-7">
+					<MiniComposer
 						autoFocus
-						aria-label={t("btw.followUpPlaceholder")}
+						kept
 						placeholder={t("btw.followUpPlaceholder")}
-						data-draft-kept=""
+						sendLabel={t("btw.followUp")}
 						value={followUp}
 						disabled={busy}
-						onChange={(e) => setFollowUp(e.target.value)}
+						waiting={asking}
+						onChange={setFollowUp}
+						onSend={submitFollowUp}
 					/>
-				</form>
+				</div>
 			)}
 			{busy && !topicRunning && (
 				<div className="px-5 pb-3 sm:px-7">{busyHint}</div>
@@ -317,8 +306,8 @@ export function BtwDialog({
 	);
 
 	const spinner = (
-		<div className="flex flex-1 items-center justify-center text-faint">
-			<Spinner size={16} />
+		<div className="min-w-0 flex-1 px-5 pt-5 sm:px-7">
+			<Skeleton variant="text" count={5} />
 		</div>
 	);
 
@@ -355,22 +344,7 @@ export function BtwDialog({
 
 	const close = <Button onClick={onClose}>{t("common.close")}</Button>;
 	let footer: ReactNode = close;
-	if (newMode) {
-		footer = (
-			<>
-				{close}
-				<Button
-					type="submit"
-					form={NEW_FORM}
-					variant="primary"
-					busy={asking}
-					disabled={running || !question.trim()}
-				>
-					{t("btw.ask")}
-				</Button>
-			</>
-		);
-	} else if (topic && (!compact || page === "detail")) {
+	if (!newMode && topic && (!compact || page === "detail")) {
 		footer = (
 			<>
 				<CopyAnswer key={topic.id} text={copyableAnswer(topic)} />
@@ -387,17 +361,7 @@ export function BtwDialog({
 					<Button variant="primary" onClick={cancel}>
 						{t("common.cancel")}
 					</Button>
-				) : followOpen ? (
-					<Button
-						type="submit"
-						form={FOLLOW_FORM}
-						variant="primary"
-						busy={asking}
-						disabled={running || !followUp.trim()}
-					>
-						{t("btw.followUp")}
-					</Button>
-				) : (
+				) : followOpen ? null : (
 					<Button
 						variant="primary"
 						disabled={busy}
@@ -421,7 +385,7 @@ export function BtwDialog({
 		>
 			{(history.error || historyNotices.length > 0) && (
 				<div className="mb-3 flex flex-col gap-2">
-					<ErrorText error={history.error} />
+					<LoadError query={history} />
 					{historyNotices.map((n) => (
 						<Callout
 							key={n.key}
@@ -448,6 +412,7 @@ function TopicList({
 	records,
 	selectedId,
 	newActive,
+	loaded,
 	onNew,
 	onPick,
 	onMove,
@@ -455,6 +420,8 @@ function TopicList({
 	records: readonly RpcBtwHistoryRecord[];
 	selectedId: string | undefined;
 	newActive: boolean;
+	/** 历史读到了：没读到时不说「还没有」 */
+	loaded: boolean;
 	onNew: () => void;
 	onPick: (id: string) => void;
 	onMove: (id: string) => void;
@@ -515,8 +482,11 @@ function TopicList({
 			</div>
 			{records.length === 0 ? (
 				// 没有话题时只剩新话题输入（历史还在读时 newActive 为假，不先写空态）
-				newActive && (
-					<p className="px-5 py-3 text-faint text-xs">{t("btw.empty")}</p>
+				newActive &&
+				loaded && (
+					<div className="px-5">
+						<EmptyLine>{t("btw.empty")}</EmptyLine>
+					</div>
 				)
 			) : (
 				<div
@@ -667,7 +637,11 @@ function CopyAnswer({ text }: { text: string | undefined }) {
 			disabled={text === undefined}
 			onClick={() => {
 				if (text === undefined) return;
-				void navigator.clipboard?.writeText(text).then(() => {
+				void copyToClipboard(text).then((ok) => {
+					if (!ok) {
+						showToast({ text: t("contextMenu.copyFailed"), tone: "err" });
+						return;
+					}
 					setDone(true);
 					setTimeout(() => setDone(false), 1200);
 				});

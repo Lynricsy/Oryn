@@ -24,6 +24,8 @@ var (
 	setScheduleRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// askOwnerRules 覆盖 Space 协调者的 ask_owner（键 `<对话>|ask`）：同时待答的上限之外，再防反复提问又撤回。
 	askOwnerRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	// notifyOwnerRules 覆盖 Space 协调者的 notify_owner（键 `<对话>|notify`）：每条都会让主人的手机响一次。数值写在工具说明里。
+	notifyOwnerRules = []rule{{3, 30 * time.Minute}, {12, 24 * time.Hour}}
 	// searchRules 覆盖 Space 协调者的 search_history（键 `<对话>|search`）：也压低靠大量查询试探被遮内容的速度。
 	searchRules = []rule{{30, 10 * time.Minute}, {300, 24 * time.Hour}}
 	// mutateRules 覆盖全局助手 M19 新增的写类工具与确认卡请求（键 `<对话>|mutate`，合计计数）。

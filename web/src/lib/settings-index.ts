@@ -626,6 +626,186 @@ export const SETTINGS_ROWS = [
 		labelKey: "coordinator.title",
 		keywords: "协调宿主 omp 隔离 coordinator isolation",
 	},
+	{
+		id: "shared-threads",
+		page: "sharing",
+		labelKey: "share.settings.threads",
+		keywords: "公开 链接 线程 public link threads",
+	},
+	{
+		id: "shared-files",
+		page: "sharing",
+		labelKey: "share.settings.files",
+		keywords: "公开 文件 链接 public files",
+	},
+	{
+		id: "github-audit",
+		page: "git",
+		labelKey: "github.audit.title",
+		keywords: "操作记录 审计 github audit log",
+	},
+	{
+		id: "mcp-servers",
+		page: "mcp",
+		labelKey: "mcpServers.globalTitle",
+		keywords: "服务器 全局 mcp servers",
+	},
+	{
+		id: "mcp-oauth",
+		page: "mcp",
+		labelKey: "mcpOAuth.title",
+		keywords: "授权 登录 oauth authorize",
+	},
+	{
+		id: "browser-profiles",
+		page: "web-logins",
+		labelKey: "browserProfiles.title",
+		keywords: "登录网站 登录态 浏览器 cookie browser profile",
+	},
+	{
+		id: "project-secrets",
+		page: "secrets",
+		labelKey: "secrets.projects",
+		keywords: "项目密钥 环境变量 project secrets",
+	},
+	{
+		id: "desktop-update",
+		page: "desktop",
+		labelKey: "desktop.groups.update",
+		keywords: "更新 版本 升级 update version",
+	},
+	{
+		id: "desktop-window",
+		page: "desktop",
+		labelKey: "desktop.groups.window",
+		keywords: "窗口 托盘 window tray",
+	},
+	{
+		id: "gate-tools",
+		page: "assistant-gate",
+		labelKey: "gateSettings.tools.title",
+		keywords: "工具 覆盖 免审 tools override",
+	},
+	{
+		id: "gate-oryn",
+		page: "assistant-gate",
+		labelKey: "gateSettings.oryn.title",
+		keywords: "oryn 操作 actions",
+	},
+	{
+		id: "gate-allow",
+		page: "assistant-gate",
+		labelKey: "gateSettings.allow.title",
+		keywords: "允许 放行 说明 allow instructions",
+	},
+	{
+		id: "gate-block",
+		page: "assistant-gate",
+		labelKey: "gateSettings.block.title",
+		keywords: "禁止 拦截 说明 block instructions",
+	},
+	{
+		id: "memory-status",
+		page: "agent-memory",
+		labelKey: "memoryPage.status.title",
+		keywords: "状态 hindsight status health",
+	},
+	{
+		id: "memory-projects",
+		page: "agent-memory",
+		labelKey: "memoryPage.projects.title",
+		keywords: "项目 开关 projects",
+	},
+	{
+		id: "memory-browse",
+		page: "agent-memory",
+		labelKey: "memoryPage.browse.title",
+		keywords: "浏览 删除 忘掉 browse delete forget",
+	},
+	{
+		id: "memory-candidates",
+		page: "agent-memory",
+		labelKey: "memoryPage.candidates.title",
+		keywords: "待批准 审批 candidates approve",
+	},
+	{
+		id: "memory-mental",
+		page: "agent-memory",
+		labelKey: "memoryPage.mental.title",
+		keywords: "心智模型 mental models",
+	},
+	{
+		id: "memory-usage",
+		page: "agent-memory",
+		labelKey: "memoryPage.usage.title",
+		keywords: "用量 花费 usage cost",
+	},
+	{
+		id: "owner-status",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.status.title",
+		keywords: "状态 整理 status",
+	},
+	{
+		id: "owner-topics",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.topics.title",
+		keywords: "主题 简介 topics",
+	},
+	{
+		id: "owner-changes",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.changes.title",
+		keywords: "整理记录 撤销 changes undo",
+	},
+	{
+		id: "owner-facts",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.facts.title",
+		keywords: "事实 facts",
+	},
+	{
+		id: "owner-sources",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.sources.title",
+		keywords: "来源 忘掉 删除 sources forget",
+	},
+	{
+		id: "owner-exclusions",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.exclusions.title",
+		keywords: "排除 恢复 exclusions restore",
+	},
+	{
+		id: "owner-explicit",
+		page: "assistant-memory",
+		labelKey: "memoryPage.owner.explicit.title",
+		keywords: "记住 明确 explicit remember",
+	},
+	{
+		id: "ssh-hosts",
+		page: "ssh",
+		labelKey: "sshPage.hosts.title",
+		keywords: "主机 服务器 机器 hosts servers",
+	},
+	{
+		id: "code-extensions",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.extensions.title",
+		keywords: "扩展 插件 extensions plugins",
+	},
+	{
+		id: "code-hooks",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.hooks.title",
+		keywords: "钩子 hooks",
+	},
+	{
+		id: "code-tools",
+		page: "agent-extensions",
+		labelKey: "agentPages.code.tools.title",
+		keywords: "自定义工具 custom tools",
+	},
 ] as const satisfies readonly RowSpec[];
 
 export type SettingsRow = (typeof SETTINGS_ROWS)[number];
@@ -633,6 +813,11 @@ export type SettingsRowId = SettingsRow["id"];
 
 export function isSettingsRow(id: string): id is SettingsRowId {
 	return SETTINGS_ROWS.some((r) => r.id === id);
+}
+
+/** 按空白拆开的搜索词：全部命中才算，不分先后。 */
+export function searchTerms(query: string): string[] {
+	return query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
 }
 
 /** 行所在的地址，带锚点。 */

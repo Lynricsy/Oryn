@@ -30,7 +30,13 @@ import { SHARE_MAX_BYTES } from "../../lib/share-sheet";
 import { STATUS_LETTER, STATUS_TONE } from "../changes/git";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
-import { describeError, Spinner, TextInput } from "../ui/primitives";
+import {
+	describeError,
+	IconButton,
+	Spinner,
+	TextInput,
+} from "../ui/primitives";
+import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { type GitMarks, MARK_STATUS } from "./git-marks";
 
 export type DirState =
@@ -218,6 +224,7 @@ export function FileTree({
 	gitMarks = null,
 	caps,
 	onToggle,
+	onRetry,
 	onOpen,
 	onAction,
 	onDropFiles,
@@ -232,6 +239,8 @@ export function FileTree({
 	gitMarks?: GitMarks | null;
 	caps: TreeCaps;
 	onToggle(entry: FileEntry): void;
+	/** 目录没读到：重新读取它 */
+	onRetry(dir: string): void;
 	onOpen(entry: FileEntry): void;
 	onAction(action: FileAction, entry: FileEntry | null): void;
 	onDropFiles(dir: string, dt: DataTransfer): void;
@@ -380,30 +389,44 @@ export function FileTree({
 	const renderDir = (path: string, depth: number, free = false): ReactNode => {
 		const st = dirs[path];
 		if (!st || st.status === "loading")
-			return (
+			return depth === 0 ? (
+				<div className="px-2 py-1">
+					<Skeleton variant="text" count={6} />
+				</div>
+			) : (
 				<div className="py-1" style={{ paddingLeft: 8 + depth * 14 }}>
 					<Spinner size={12} />
 				</div>
 			);
 		if (st.status === "error")
 			return (
-				<p
+				<div
 					role="alert"
-					className="py-1 text-err text-xs"
+					className="flex items-start gap-2 py-1 pr-2 text-err text-xs"
 					style={{ paddingLeft: 8 + depth * 14 }}
 				>
-					{describeError(st.error, t)}
-				</p>
+					<span className="min-w-0 flex-1 break-words">
+						{describeError(st.error, t)}
+					</span>
+					<button
+						type="button"
+						className="shrink-0 font-medium text-fg hover:underline"
+						onClick={() => onRetry(path)}
+					>
+						{t("loadState.retry")}
+					</button>
+				</div>
 			);
 		const entries = shownEntries(st.entries, filter, free);
 		if (entries.length === 0)
 			return (
-				<p
-					className="py-1 text-faint text-xs"
-					style={{ paddingLeft: 8 + depth * 14 }}
-				>
-					{t(filter && depth === 0 ? "review.filter.empty" : "files.emptyDir")}
-				</p>
+				<div style={{ paddingLeft: 8 + depth * 14 }}>
+					<EmptyLine>
+						{t(
+							filter && depth === 0 ? "review.filter.empty" : "files.emptyDir",
+						)}
+					</EmptyLine>
+				</div>
 			);
 		return (
 			<>
@@ -510,11 +533,13 @@ export function FileTree({
 							{formatBytes(e.size)}
 						</span>
 					)}
-					<button
-						type="button"
+					<IconButton
+						icon="more"
+						box="xs"
 						tabIndex={tabIndex}
-						aria-label={t("files.actions.more", { name: e.name })}
-						className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-faint opacity-60 transition-colors duration-150 hover:bg-active hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+						label={t("files.actions.more", { name: e.name })}
+						// 行悬停时已是 bg-hover，按钮再深一档才看得出
+						className="opacity-60 hover:bg-active! focus-visible:opacity-100 group-hover:opacity-100"
 						onClick={(ev) => {
 							ev.stopPropagation();
 							const r = ev.currentTarget.getBoundingClientRect();
@@ -530,9 +555,7 @@ export function FileTree({
 						}}
 						// Enter / Space 只作用于按钮本身，不冒泡成对行的打开 / 展开
 						onKeyDown={(ev) => ev.stopPropagation()}
-					>
-						<Icon name="more" size={14} />
-					</button>
+					/>
 				</div>
 				{open && (
 					// biome-ignore lint/a11y/useSemanticElements: WAI-ARIA tree 的子项分组，不是表单字段集

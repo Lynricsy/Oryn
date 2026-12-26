@@ -374,5 +374,5 @@ func TestProactiveInboxTag(t *testing.T) {
 	assert.Equal(t, []string{"rsr_p"}, dl["trigger"].(*speechTrigger).RunIDs)
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: tag, Status: "completed"})
 	assert.Empty(t, keys())
-	assert.Equal(t, classAgreed, tell("c2")["class"], "登记撤掉后认不出来源，按约定")
+	assert.Equal(t, classProactive, tell("c2")["class"], "登记没有了（重启后续投）仍占主动配额")
 }

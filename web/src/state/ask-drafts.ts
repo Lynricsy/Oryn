@@ -32,6 +32,8 @@ export interface AskAnswer {
 	selected: string[];
 	/** 表单单选组：当前选的是「其他」 */
 	otherActive?: boolean;
+	/** 主人用「插入密钥」放进来的密钥 id：和预填内容里 agent 写的引用区分开 */
+	secrets?: string[];
 }
 
 export type AskDraftAnswer = AskField & AskAnswer;

@@ -20,6 +20,7 @@ import {
 	useMe,
 	useProjects,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import {
 	type EnsureVerified,
 	useCeremony,
@@ -33,9 +34,9 @@ import {
 	Dialog,
 	ErrorText,
 	Select,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -315,11 +316,10 @@ function CreateDialog({
 							<legend className="sr-only">
 								{t("accessTokens.projects.pick")}
 							</legend>
-							{projects.isPending && <Spinner size={12} />}
+							{projects.isPending && <Skeleton variant="text" />}
+							<LoadError query={projects} />
 							{projects.isSuccess && list.length === 0 && (
-								<p className="text-faint text-sm">
-									{t("accessTokens.projects.none")}
-								</p>
+								<EmptyLine>{t("accessTokens.projects.none")}</EmptyLine>
 							)}
 							{list.map((p) => (
 								// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
@@ -374,7 +374,7 @@ function TokenRow({
 	const ids = token.projectIds ?? [];
 	return (
 		<GroupRow
-			icon="lock"
+			icon="idCard"
 			title={<span className="truncate">{token.name}</span>}
 			meta={
 				<>
@@ -492,7 +492,8 @@ function TokensGroup({
 				</Button>
 			}
 		>
-			{tokens.isPending && <Spinner />}
+			{tokens.isPending && <Skeleton count={2} />}
+			<LoadError query={tokens} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((tok) => (
@@ -506,17 +507,12 @@ function TokensGroup({
 					))}
 				</GroupList>
 			)}
-			<ErrorText error={tokens.error ?? revoke.error} />
+			<ErrorText error={revoke.error} />
+			{tokens.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("accessTokens.empty")}</EmptyPanel>
+			)}
 			{tokens.isSuccess && (
-				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("accessTokens.empty")}
-							{" · "}
-						</span>
-					)}
-					{t("accessTokens.hint")}
-				</p>
+				<p className="px-1.5 text-faint text-sm">{t("accessTokens.hint")}</p>
 			)}
 			{creating && (
 				<CreateDialog
@@ -568,10 +564,10 @@ function AuditGroup(): ReactNode {
 						})),
 					]}
 				/>
-				{audit.isPending && <Spinner size={12} />}
-				<ErrorText error={audit.error} />
+				{audit.isPending && <Skeleton variant="block" />}
+				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
-					<p className="text-faint text-xs">{t("accessTokens.audit.empty")}</p>
+					<EmptyLine>{t("accessTokens.audit.empty")}</EmptyLine>
 				)}
 				{entries.length > 0 && (
 					<div className="-mx-1 overflow-x-auto">
@@ -689,9 +685,11 @@ export default function AccessTokensSettings(): ReactNode {
 	const me = useMe();
 	const [webauthn] = useState(() => browserSupportsWebAuthn());
 	const { ensureVerified, dialog } = useEnsureVerified(webauthn);
-	if (me.isPending) return <Spinner />;
-	const auth = me.data?.auth;
-	if (auth?.kind !== "web" || auth.deviceId) return <BrowserOnly />;
+	// 没读到当前会话时不能断定「只能在浏览器里管理」
+	if (!me.data)
+		return me.error ? <LoadError query={me} /> : <Skeleton count={2} />;
+	const auth = me.data.auth;
+	if (auth.kind !== "web" || auth.deviceId) return <BrowserOnly />;
 	return (
 		<>
 			<TokensGroup ensureVerified={ensureVerified} />

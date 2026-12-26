@@ -317,7 +317,7 @@ describe("连接页（移动平台）", () => {
 		render(<Launcher />);
 		expect(
 			await screen.findByText(
-				"在手机浏览器登录 Oryn 后输入此码；或到已登录的电脑「设置 → 设备」输入。",
+				"在手机浏览器登录 Oryn 后输入此码；或到已登录的电脑「设置 → 账户与设备」输入。",
 			),
 		).toBeInTheDocument();
 		expect(screen.getByTestId("launcher-code")).toHaveTextContent("ABCD-EFGH");

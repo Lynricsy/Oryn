@@ -120,6 +120,22 @@ describe("宿主工具渲染器", () => {
 		expect(container).toHaveTextContent("steer");
 	});
 
+	it("答复另一个 Space：参数里没有收件方时按结果显示，并标出是答复", () => {
+		const { container } = wrap(
+			<ToolView
+				name="send_message"
+				args={{ replyTo: "spm_1", message: "好了", needsReply: true }}
+				result={{
+					content: [{ type: "text", text: "{}" }],
+					details: { ok: true, threadIds: ["T-b"] },
+				}}
+			/>,
+		);
+		expect(container).toHaveTextContent("补截图");
+		expect(container).toHaveTextContent("答复");
+		expect(container).toHaveTextContent("需要答复");
+	});
+
 	it("M19：发给 Space 的消息显示 Space 名；线程工具的摘要把线程 id 显示成标题", () => {
 		const send = wrap(
 			<ToolView

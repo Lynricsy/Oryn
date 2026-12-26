@@ -84,11 +84,14 @@ export interface IndexState {
 	orbs: Record<string, Orb>;
 	rev: number;
 	loaded: boolean;
+	/** 已删除、或订阅时服务端答复「不存在」的线程；之后又出现在索引里的以索引为准，见 `useThreadGone` */
+	gone: ReadonlySet<string>;
 	setAll(threads: Thread[], rev: number): void;
 	patch(upsert: Thread[], remove: string[], rev: number): void;
 	upsertThread(thread: Thread): void;
 	upsertOrb(orb: Orb): void;
 	removeThread(id: string): void;
+	markGone(id: string): void;
 }
 
 export const indexStore = createStore<IndexState>((set) => ({
@@ -97,6 +100,7 @@ export const indexStore = createStore<IndexState>((set) => ({
 	orbs: {},
 	rev: 0,
 	loaded: false,
+	gone: new Set(),
 	setAll: (threads, rev) =>
 		set({
 			threads: Object.fromEntries(threads.map((t) => [t.id, t])),
@@ -117,7 +121,13 @@ export const indexStore = createStore<IndexState>((set) => ({
 				delete threads[id];
 				threadPatch.push(id);
 			}
-			return { threads, threadPatch, rev };
+			return {
+				threads,
+				threadPatch,
+				rev,
+				// 线程只在删除时移出索引：正开着它的页面随即换成「找不到」
+				gone: remove.length > 0 ? new Set([...s.gone, ...remove]) : s.gone,
+			};
 		}),
 	upsertThread: (thread) =>
 		set((s) =>
@@ -134,8 +144,9 @@ export const indexStore = createStore<IndexState>((set) => ({
 			if (!s.threads[id]) return s;
 			const threads = { ...s.threads };
 			delete threads[id];
-			return { threads, threadPatch: [id] };
+			return { threads, threadPatch: [id], gone: new Set(s.gone).add(id) };
 		}),
+	markGone: (id) => set((s) => ({ gone: new Set(s.gone).add(id) })),
 }));
 
 /** 增量推送直接用补丁；重连全量替换时也要检查从快照消失的线程。 */
@@ -148,6 +159,11 @@ export function changedThreadIds(s: IndexState, prev: IndexState) {
 
 export function useIndex<T>(selector: (s: IndexState) => T): T {
 	return useStore(indexStore, selector);
+}
+
+/** 这个线程不存在（已删除或链接不对）。 */
+export function useThreadGone(threadId: string): boolean {
+	return useIndex((s) => !s.threads[threadId] && s.gone.has(threadId));
 }
 
 /**
@@ -166,6 +182,11 @@ export function acceptOrbPush(orb: Orb): void {
 /** 发 REST 变更前记下的推送计数。 */
 export function orbPushMark(orbId: string): number {
 	return orbPushes.get(orbId) ?? 0;
+}
+
+/** 全部 orb 的推送计数；没有的是 0。 */
+export function orbPushMarks(): ReadonlyMap<string, number> {
+	return new Map(orbPushes);
 }
 
 /** REST 变更的应答：发请求后没有新的推送才写入索引（否则推送更新）。 */

@@ -26,11 +26,11 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
 	GroupList,
-	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
 import { useMounted } from "../../lib/dialog-draft";
@@ -330,16 +330,26 @@ export default function DesktopSettings(): ReactNode {
 	}, []);
 
 	if (!desktop) return null;
-	if (!info)
-		return (
-			<GroupPanel>
-				{error ? <ErrorText error={error} /> : <Spinner />}
-			</GroupPanel>
-		);
 
 	const refresh = () => {
 		void desktop.info().then(setInfo, setError);
 	};
+
+	if (!info)
+		return error ? (
+			<LoadError
+				query={{
+					error,
+					isFetching: false,
+					refetch: () => {
+						setError(null);
+						refresh();
+					},
+				}}
+			/>
+		) : (
+			<Skeleton count={4} />
+		);
 
 	/** 提交一项设置；返回是否成功（快捷键对话框据此关闭）。 */
 	const save = async (patch: Partial<Settings>): Promise<boolean> => {
@@ -358,7 +368,7 @@ export default function DesktopSettings(): ReactNode {
 
 	return (
 		<>
-			<Group title={t("desktop.groups.update")}>
+			<Group id="desktop-update" title={t("desktop.groups.update")}>
 				<GroupList>
 					<UpdateRow info={info} onChanged={refresh} />
 					<GroupRow
@@ -378,7 +388,7 @@ export default function DesktopSettings(): ReactNode {
 					/>
 				</GroupList>
 			</Group>
-			<Group title={t("desktop.groups.window")}>
+			<Group id="desktop-window" title={t("desktop.groups.window")}>
 				<GroupList>
 					{info.settings.autostart !== undefined && (
 						<>

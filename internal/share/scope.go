@@ -71,7 +71,7 @@ func (s *Service) cachedIndex(ctx context.Context, key string, build func(contex
 
 // branchScope 计算 until 之前、以 leaf 为叶子的活动分支（实时分享，以及创建快照时的扫描范围）。
 func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thread, until int64, leaf *string) (*scope, error) {
-	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: th.Title, until: until, leaf: leaf, reads: s.reads}
+	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: threads.PublicTitle(th), until: until, leaf: leaf, reads: s.reads}
 	leafKey := "\x00nil"
 	if leaf != nil {
 		leafKey = *leaf

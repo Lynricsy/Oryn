@@ -71,7 +71,7 @@ const TREE = [
 			{ id: "web-logins", icon: "browser" },
 			{ id: "secrets", icon: "key" },
 			{ id: "ssh", icon: "terminal" },
-			{ id: "access-tokens", icon: "lock" },
+			{ id: "access-tokens", icon: "idCard" },
 			{ id: "payments", icon: "coin" },
 		],
 	},

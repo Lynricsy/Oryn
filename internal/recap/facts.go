@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -187,7 +188,7 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 		return nil, fmt.Errorf("recap: 读取派出的线程: %w", err)
 	}
 	for _, t := range ths {
-		f.Threads = append(f.Threads, thread(t.ID, t.Title, t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt))
+		f.Threads = append(f.Threads, thread(t.ID, store.DisplayTitle(t.Title), t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt))
 	}
 	if botID == bots.PrimaryID {
 		for _, unassigned := range []int64{0, 1} {
@@ -202,7 +203,7 @@ func Gather(ctx context.Context, q *db.Queries, botID string, since, until time.
 				return nil, fmt.Errorf("recap: 读取其余线程: %w", err)
 			}
 			for _, t := range rows {
-				x := thread(t.ID, t.Title, t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt)
+				x := thread(t.ID, store.DisplayTitle(t.Title), t.State, t.CreatedAt, t.StateChangedAt, t.LastMessageAt, t.ShippedAt, t.ArchivedAt)
 				x.Project = clip(t.ProjectName)
 				if unassigned == 1 {
 					f.OwnerThreads = append(f.OwnerThreads, x)

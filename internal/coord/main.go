@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/proactive"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -630,7 +633,7 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 	}
 	bm.markSending(g.rows, true)
 	// 主人要过的结果（线程、定时的回报）以 steer 插进主线正在跑的回合；主动投递要靠投递标签认出它开启的回合，仍排在回合之后
-	msg, ack := threads.AutoMessage{Text: text, Steer: !g.proactive}, s.inboxAck(bm, main.ID, g.rows, text)
+	msg, ack := threads.AutoMessage{Text: text, Steer: !g.proactive, Key: inboxKey(g.rows), Kept: s.inboxCopy(g.rows, s.st.OwnerEnglish(ctx))}, s.inboxAck(bm, main.ID, g.rows, text)
 	var key string
 	if g.proactive {
 		// M55：主人没要求的一组带标签投递，投递关口据此把这一回合说的话算作主动；agent 拒收时撤掉登记
@@ -661,6 +664,45 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 	if len(groups) > 1 || full {
 		s.armInbox(bm.botID)
 	}
+}
+
+// inboxKey 是一组收件的投递键：重启后还是这一组就不会再送一次。
+func inboxKey(rows []db.AssistantInbox) string {
+	h := sha256.New()
+	for _, r := range rows {
+		h.Write([]byte(r.ID))
+	}
+	return "inb_" + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// inboxCopyMax 是副本里每条结果的正文上限（字符）：够看出说的是什么，全文在线程里。
+const inboxCopyMax = 600
+
+// inboxCopy 是一组收件没法确认送达时留给主人的副本：每条写明是什么、来自哪里、开头说了什么。
+func (s *Service) inboxCopy(rows []db.AssistantInbox, en bool) string {
+	items := make([]string, 0, len(rows))
+	for _, r := range rows {
+		kind := lateKinds[r.Kind]
+		if r.Kind == inboxRecap {
+			kind = [2]string{"每日回顾", "daily recap"}
+		}
+		line := kind[0] + "「" + r.SourceName + "」"
+		if en {
+			line = kind[1] + " \"" + r.SourceName + "\""
+		}
+		if _, err := s.st.Q.GetThread(context.Background(), r.ThreadID); err == nil && r.Kind != inboxRecap && r.Kind != inboxSuggestion {
+			line += "  " + s.threadURL(r.ThreadID)
+		}
+		if body := strings.TrimSpace(r.Body); body != "" {
+			line += "\n" + truncRunes(body, inboxCopyMax)
+		}
+		items = append(items, line)
+	}
+	head := "这些结果没有确认送到助手：\n\n"
+	if en {
+		head = "These results were not confirmed as delivered to the assistant:\n\n"
+	}
+	return head + strings.Join(items, "\n\n")
 }
 
 // dropProactive 删掉一笔主动投递的登记。
@@ -717,7 +759,7 @@ func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) 
 			it.Error = *r.Error
 		}
 		if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
-			it.Title = t.Title
+			it.Title = store.DisplayTitle(t.Title)
 			if it.Reply == "" {
 				// 回合结束时没拿到回复文本（没看到 agent_end）：按转录补本回合的回复。只取收件时刻之前最后一条 user 消息
 				// 之后的文本，不借同一线程更早回合（或合并等待期间新回合）的回复；本回合没有文本就留空
@@ -748,6 +790,7 @@ func (bm *botMain) markSending(rows []db.AssistantInbox, on bool) {
 // 一次重复，但不丢）。应答在线程锁下回调，落库放到别的 goroutine。
 func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox, text string) func(error) {
 	return func(err error) {
+		err = handedOver(err)
 		go func() {
 			bm.sendMu.Lock()
 			if err == nil {

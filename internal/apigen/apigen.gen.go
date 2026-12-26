@@ -830,6 +830,27 @@ func (e AttentionWaitingKind) Valid() bool {
 	}
 }
 
+// Defines values for AuthStateSession.
+const (
+	AuthStateSessionNone     AuthStateSession = "none"
+	AuthStateSessionRecovery AuthStateSession = "recovery"
+	AuthStateSessionWeb      AuthStateSession = "web"
+)
+
+// Valid indicates whether the value is a known member of the AuthStateSession enum.
+func (e AuthStateSession) Valid() bool {
+	switch e {
+	case AuthStateSessionNone:
+		return true
+	case AuthStateSessionRecovery:
+		return true
+	case AuthStateSessionWeb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AutomationActionAction.
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
@@ -1931,6 +1952,51 @@ func (e ComposerPrefsDefaultTarget) Valid() bool {
 	case ComposerPrefsDefaultTargetAssistant:
 		return true
 	case ComposerPrefsDefaultTargetRole:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConfigApplyPreviewMode.
+const (
+	ConfigApplyAppend ConfigApplyPreviewMode = "append"
+	ConfigApplyCreate ConfigApplyPreviewMode = "create"
+	ConfigApplyDelete ConfigApplyPreviewMode = "delete"
+	ConfigApplyKeys   ConfigApplyPreviewMode = "keys"
+	ConfigApplyLines  ConfigApplyPreviewMode = "lines"
+)
+
+// Valid indicates whether the value is a known member of the ConfigApplyPreviewMode enum.
+func (e ConfigApplyPreviewMode) Valid() bool {
+	switch e {
+	case ConfigApplyAppend:
+		return true
+	case ConfigApplyCreate:
+		return true
+	case ConfigApplyDelete:
+		return true
+	case ConfigApplyKeys:
+		return true
+	case ConfigApplyLines:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConfigApplyTarget.
+const (
+	ConfigApplyGlobal  ConfigApplyTarget = "global"
+	ConfigApplyProject ConfigApplyTarget = "project"
+)
+
+// Valid indicates whether the value is a known member of the ConfigApplyTarget enum.
+func (e ConfigApplyTarget) Valid() bool {
+	switch e {
+	case ConfigApplyGlobal:
+		return true
+	case ConfigApplyProject:
 		return true
 	default:
 		return false
@@ -3175,6 +3241,7 @@ const (
 	MethodDesktopState        LinkCtlMethod = "desktop.state"
 	MethodEntriesAppend       LinkCtlMethod = "entries.append"
 	MethodEntriesCursors      LinkCtlMethod = "entries.cursors"
+	MethodEntriesFlush        LinkCtlMethod = "entries.flush"
 	MethodEntriesReset        LinkCtlMethod = "entries.reset"
 	MethodEntriesResetDone    LinkCtlMethod = "entries.reset_done"
 	MethodFollowAdd           LinkCtlMethod = "follow.add"
@@ -3266,6 +3333,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodEntriesAppend:
 		return true
 	case MethodEntriesCursors:
+		return true
+	case MethodEntriesFlush:
 		return true
 	case MethodEntriesReset:
 		return true
@@ -6578,6 +6647,27 @@ const (
 func (e ShareScanConflictCode) Valid() bool {
 	switch e {
 	case ShareScanConflictCodeSecretsFound:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpaceNotifyLevel.
+const (
+	SpaceNotifyAll       SpaceNotifyLevel = "all"
+	SpaceNotifyImportant SpaceNotifyLevel = "important"
+	SpaceNotifyOff       SpaceNotifyLevel = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceNotifyLevel enum.
+func (e SpaceNotifyLevel) Valid() bool {
+	switch e {
+	case SpaceNotifyAll:
+		return true
+	case SpaceNotifyImportant:
+		return true
+	case SpaceNotifyOff:
 		return true
 	default:
 		return false
@@ -10938,6 +11028,9 @@ type AuthRecoveryResponse struct {
 
 // AuthSetupBeginRequest defines model for AuthSetupBeginRequest.
 type AuthSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Name Passkey 显示名
 	Name *string `json:"name,omitempty"`
 
@@ -10960,6 +11053,21 @@ type AuthSetupFinishResponse struct {
 	// RecoveryCodes 首次初始化时返回 10 个恢复码（仅此一次）；恢复流程重新注册时为空
 	RecoveryCodes []string `json:"recoveryCodes,omitempty"`
 }
+
+// AuthState defines model for AuthState.
+type AuthState struct {
+	// Initialized 已经有所有者
+	Initialized bool `json:"initialized"`
+
+	// Session 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+	Session AuthStateSession `json:"session"`
+
+	// SetupCommand 在控制面那台机器上重新打印初始化链接的命令；只在还没初始化时给出
+	SetupCommand *string `json:"setupCommand,omitempty"`
+}
+
+// AuthStateSession 这个浏览器的会话：没有、已登录、或用恢复码换来的一次性会话
+type AuthStateSession string
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
@@ -11389,6 +11497,24 @@ type BotJournalList struct {
 type BotList struct {
 	// Bots 主 Bot 在前，专职 Bot 按创建先后
 	Bots []Bot `json:"bots"`
+}
+
+// BotModel defines model for BotModel.
+type BotModel struct {
+	// General 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略
+	General *ModelRef `json:"general,omitempty"`
+
+	// Model 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Unavailable 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false
+	Unavailable bool `json:"unavailable"`
+}
+
+// BotModelInput defines model for BotModelInput.
+type BotModelInput struct {
+	// Model 单独选的模型；null = 跟随通用设置
+	Model *ModelRef `json:"model"`
 }
 
 // BotNotesRestore defines model for BotNotesRestore.
@@ -12832,10 +12958,105 @@ type ComposerSuggestions struct {
 	Scope *string `json:"scope,omitempty"`
 }
 
+// ConfigApplied defines model for ConfigApplied.
+type ConfigApplied struct {
+	CreatedAt   int64   `json:"createdAt"`
+	ID          string  `json:"id"`
+	ProjectName *string `json:"projectName,omitempty"`
+
+	// Target `global` = 全局配置；`project` = 这个线程所属项目的配置
+	Target ConfigApplyTarget `json:"target"`
+}
+
+// ConfigApplyChange defines model for ConfigApplyChange.
+type ConfigApplyChange struct {
+	// Conflict 目标里的这一处也改过，或无法判断谁改的
+	Conflict bool `json:"conflict"`
+
+	// Current 目标里现在的内容（已打码）；没有时缺省
+	Current *string `json:"current,omitempty"`
+
+	// Line 在目标文件里从第几行起（`lines`）
+	Line *int `json:"line,omitempty"`
+
+	// Next 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省
+	Next *string `json:"next,omitempty"`
+
+	// Secret 含密钥、疑似密钥或遮挡用的占位符，不能选
+	Secret bool `json:"secret"`
+}
+
+// ConfigApplyPreview defines model for ConfigApplyPreview.
+type ConfigApplyPreview struct {
+	// Changes 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样
+	Changes []ConfigApplyChange `json:"changes"`
+
+	// Deletions orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容）
+	Deletions int `json:"deletions"`
+
+	// Extras 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整
+	Extras []string `json:"extras"`
+
+	// Mode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+	// `delete` = 撤回时删掉应用时新建的文件
+	Mode ConfigApplyPreviewMode `json:"mode"`
+
+	// Reach 写入后影响到的范围
+	Reach ConfigApplyReach `json:"reach"`
+
+	// Revision 应用时原样带回；目标变过就对不上
+	Revision string `json:"revision"`
+
+	// Skipped 同一目录里带不过去的文件
+	Skipped []ConfigApplySkipped `json:"skipped"`
+
+	// Unavailable 整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值
+	Unavailable *string `json:"unavailable,omitempty"`
+}
+
+// ConfigApplyPreviewMode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+// `delete` = 撤回时删掉应用时新建的文件
+type ConfigApplyPreviewMode string
+
+// ConfigApplyReach 写入后影响到的范围
+type ConfigApplyReach struct {
+	// Later 休眠等其它环境数，下次启动时更新
+	Later int `json:"later"`
+
+	// Projects 受影响的项目名；全局时是全部项目
+	Projects []string `json:"projects"`
+
+	// Running 正在运行、几秒内就会更新的环境数
+	Running int `json:"running"`
+}
+
+// ConfigApplyRequest defines model for ConfigApplyRequest.
+type ConfigApplyRequest struct {
+	// Accept 要采用的改动，`changes` 里的下标
+	Accept   []int  `json:"accept"`
+	Revision string `json:"revision"`
+
+	// Target `global` = 全局配置；`project` = 这个线程所属项目的配置
+	Target ConfigApplyTarget `json:"target"`
+}
+
+// ConfigApplySkipped defines model for ConfigApplySkipped.
+type ConfigApplySkipped struct {
+	Path string `json:"path"`
+
+	// Reason `secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着
+	Reason string `json:"reason"`
+}
+
+// ConfigApplyTarget `global` = 全局配置；`project` = 这个线程所属项目的配置
+type ConfigApplyTarget string
+
 // ConfigCopy defines model for ConfigCopy.
 type ConfigCopy struct {
-	CreatedAt int64  `json:"createdAt"`
-	ID        string `json:"id"`
+	// Applied 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出
+	Applied   []ConfigApplied `json:"applied,omitempty"`
+	CreatedAt int64           `json:"createdAt"`
+	ID        string          `json:"id"`
 
 	// Kind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
 	Kind ConfigCopyKind `json:"kind"`
@@ -12880,6 +13101,13 @@ type ConfigCopyList struct {
 // ConfigCopyOutcome 留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
 // `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
 type ConfigCopyOutcome string
+
+// ConfigUndoRequest defines model for ConfigUndoRequest.
+type ConfigUndoRequest struct {
+	// Accept 要恢复的改动，`changes` 里的下标
+	Accept   []int  `json:"accept"`
+	Revision string `json:"revision"`
+}
 
 // ConfigUnsaved 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上
 type ConfigUnsaved struct {
@@ -13013,7 +13241,7 @@ type CreateThreadRequest struct {
 	// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 	// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 	// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-	// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+	// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 	// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 	// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
@@ -13031,7 +13259,7 @@ type CreateThreadRequest struct {
 // `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 // 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 // `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 // `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 // 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 type CreateThreadRequestStartMode string
@@ -13165,7 +13393,7 @@ type DraftKind string
 
 // Entry 会话 JSONL 的一行（已复制入库）
 type Entry struct {
-	// Embeds 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+	// Embeds 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略
 	Embeds []EntryEmbed `json:"embeds,omitempty"`
 
 	// EntryID 行内 `id`；无 id 的行为合成 id `__title__` / `__session__`
@@ -13186,7 +13414,7 @@ type Entry struct {
 	Type string       `json:"type"`
 }
 
-// EntryEmbed 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+// EntryEmbed 助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
 // Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
 type EntryEmbed struct {
 	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
@@ -14994,7 +15222,7 @@ type LinkCtlDesktopStateParams struct {
 type LinkCtlEntriesAppendParams struct {
 	BaseOffset int64 `json:"baseOffset"`
 
-	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+	// Embeds M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
 	// `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
 	Embeds    []LinkCtlEntryEmbed `json:"embeds,omitempty"`
 	EndOffset int64               `json:"endOffset"`
@@ -15026,6 +15254,20 @@ type LinkCtlEntriesCursorsParams struct {
 // LinkCtlEntriesCursorsResult defines model for LinkCtlEntriesCursorsResult.
 type LinkCtlEntriesCursorsResult struct {
 	Cursors []LinkCtlEntryCursor `json:"cursors"`
+}
+
+// LinkCtlEntriesFlushParams defines model for LinkCtlEntriesFlushParams.
+type LinkCtlEntriesFlushParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlEntriesFlushResult defines model for LinkCtlEntriesFlushResult.
+type LinkCtlEntriesFlushResult struct {
+	// Current 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程
+	Current bool `json:"current"`
 }
 
 // LinkCtlEntriesResetDoneParams 全量重发完毕；服务端删除仍为 stale 的行
@@ -15175,13 +15417,13 @@ type LinkCtlHelloParams struct {
 	// M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
 	// M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
 	// M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
 	// M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
 	// `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
 	// M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
 	// `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
 	// M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
 	// M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
 	// M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
 	// M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -15373,7 +15615,7 @@ type LinkCtlLoginListResult struct {
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 // `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 // `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 // `terminal.gap`（orbd→orynd 通知，M3）；
 // `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -15431,7 +15673,7 @@ type LinkCtlNotification struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -15519,7 +15761,9 @@ type LinkCtlOmpHomeFile struct {
 // 每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
 // 每线程 3 条 / 小时，超出 → `rate_limited`。
 type LinkCtlOrbResizeParams struct {
-	Reason *string `json:"reason,omitempty"`
+	// Pressure 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+	Reason   *string           `json:"reason,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//
@@ -15530,8 +15774,17 @@ type LinkCtlOrbResizeParams struct {
 
 // LinkCtlOrbResizeResult defines model for LinkCtlOrbResizeResult.
 type LinkCtlOrbResizeResult struct {
+	// CanRequest 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false）
+	CanRequest *bool `json:"canRequest,omitempty"`
+
 	// Current 现在的类型
 	Current string `json:"current"`
+
+	// Larger 只列配置时给出：比现在更大的一档；已是最大时省略
+	Larger *OrbType `json:"larger,omitempty"`
+
+	// LargerLive 换成 `larger` 能否就地生效；false = 要换一台机器
+	LargerLive *bool `json:"largerLive,omitempty"`
 
 	// Resize agent 换配置的一次申请
 	Resize *OrbResize `json:"resize,omitempty"`
@@ -15774,7 +16027,7 @@ type LinkCtlRequest struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -17252,7 +17505,7 @@ type MemorySettings struct {
 	// KeysGeneratedAt 最近一次生成 .env 的时间（Unix 秒）
 	KeysGeneratedAt *int64 `json:"keysGeneratedAt,omitempty"`
 
-	// OutputLanguage 记忆的输出语言（固定为简体中文，只读）
+	// OutputLanguage 记忆的输出语言（只读）：取生成 `.env` 时的全局语言
 	OutputLanguage string `json:"outputLanguage"`
 }
 
@@ -17383,6 +17636,9 @@ type Notification struct {
 
 	// Kind `done` 回合完成、`input` 等待作答、`error` 出错、`budget` 预算告警（不属于任何线程）；也是渠道 `events` 的元素
 	Kind NotificationKind `json:"kind"`
+
+	// QuestionIds 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
+	QuestionIds []string `json:"questionIds,omitempty"`
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
@@ -17560,7 +17816,9 @@ type NotificationLocale string
 
 // NotificationQuickAnswer defines model for NotificationQuickAnswer.
 type NotificationQuickAnswer struct {
-	Options []NotificationQuickOption `json:"options"`
+	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+	Markdown *bool                     `json:"markdown,omitempty"`
+	Options  []NotificationQuickOption `json:"options"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`
@@ -19608,6 +19866,9 @@ type PasswordEnrollFinishRequest struct {
 
 // PasswordSetupBeginRequest defines model for PasswordSetupBeginRequest.
 type PasswordSetupBeginRequest struct {
+	// Language 页面当前的语言；首次初始化时记为全局语言，恢复流程忽略
+	Language *LanguageCode `json:"language,omitempty"`
+
 	// Token `ost_…` 初始化令牌；恢复流程中省略
 	Token *string `json:"token,omitempty"`
 }
@@ -22903,6 +23164,10 @@ type Space struct {
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
 
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel SpaceNotifyLevel `json:"notifyLevel"`
+
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
@@ -22948,6 +23213,10 @@ type SpaceNotes struct {
 	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
 }
 
+// SpaceNotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+type SpaceNotifyLevel string
+
 // SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
 type SpaceOwnerNotesInput struct {
 	// BaseRevision 这次改写所依据的 `ownerRevision`
@@ -22963,6 +23232,10 @@ type SpacePatch struct {
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
 	Icon *string `json:"icon,omitempty"`
 	Name *string `json:"name,omitempty"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel *SpaceNotifyLevel `json:"notifyLevel,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
@@ -23711,6 +23984,22 @@ type ThreadExportConflict struct {
 
 	// UntilSeq 本次实际使用的序号上界（含）
 	UntilSeq int64 `json:"untilSeq"`
+}
+
+// ThreadFindHit defines model for ThreadFindHit.
+type ThreadFindHit struct {
+	EntryID string `json:"entryId"`
+
+	// Seq 条目在线程内的序号（定位用）
+	Seq int64 `json:"seq"`
+}
+
+// ThreadFindResults defines model for ThreadFindResults.
+type ThreadFindResults struct {
+	Hits []ThreadFindHit `json:"hits"`
+
+	// Indexing 历史消息仍在后台建索引，结果可能不全
+	Indexing bool `json:"indexing"`
 }
 
 // ThreadID `T-<uuidv7>`
@@ -27362,6 +27651,11 @@ type GetComposerImageHistoryParams struct {
 	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
 }
 
+// PreviewThreadConfigCopyApplyParams defines parameters for PreviewThreadConfigCopyApply.
+type PreviewThreadConfigCopyApplyParams struct {
+	Target ConfigApplyTarget `form:"target" json:"target"`
+}
+
 // DownloadThreadConfigCopyParams defines parameters for DownloadThreadConfigCopy.
 type DownloadThreadConfigCopyParams struct {
 	Original *bool `form:"original,omitempty" json:"original,omitempty"`
@@ -27410,6 +27704,12 @@ type ExportThreadParams struct {
 
 // ExportThreadParamsFormat defines parameters for ExportThread.
 type ExportThreadParamsFormat string
+
+// FindInThreadParams defines parameters for FindInThread.
+type FindInThreadParams struct {
+	// Q 要找的文字，1–200 个字符
+	Q string `form:"q" json:"q"`
+}
 
 // DeleteThreadPullParams defines parameters for DeleteThreadPull.
 type DeleteThreadPullParams struct {
@@ -27669,6 +27969,9 @@ type PutBotComputerProfileJSONRequestBody = BotComputerProfileInput
 
 // PutBotIdentityJSONRequestBody defines body for PutBotIdentity for application/json ContentType.
 type PutBotIdentityJSONRequestBody = AssistantIdentity
+
+// PutBotModelJSONRequestBody defines body for PutBotModel for application/json ContentType.
+type PutBotModelJSONRequestBody = BotModelInput
 
 // PutBotNotesJSONRequestBody defines body for PutBotNotes for application/json ContentType.
 type PutBotNotesJSONRequestBody = AssistantNotes
@@ -28098,6 +28401,12 @@ type WithholdComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
 
 // ReleaseComposerAttachmentsJSONRequestBody defines body for ReleaseComposerAttachments for application/json ContentType.
 type ReleaseComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
+
+// ApplyThreadConfigCopyJSONRequestBody defines body for ApplyThreadConfigCopy for application/json ContentType.
+type ApplyThreadConfigCopyJSONRequestBody = ConfigApplyRequest
+
+// UndoThreadConfigCopyApplyPartlyJSONRequestBody defines body for UndoThreadConfigCopyApplyPartly for application/json ContentType.
+type UndoThreadConfigCopyApplyPartlyJSONRequestBody = ConfigUndoRequest
 
 // PutThreadDraftJSONRequestBody defines body for PutThreadDraft for application/json ContentType.
 type PutThreadDraftJSONRequestBody = ThreadDraftInput
@@ -31998,6 +32307,9 @@ type ServerInterface interface {
 	// AuthSetupFinish 完成注册 Passkey
 	// (POST /api/v1/auth/setup/finish)
 	AuthSetupFinish(w http.ResponseWriter, r *http.Request)
+	// GetAuthState 登录页与初始化页要知道的状态
+	// (GET /api/v1/auth/state)
+	GetAuthState(w http.ResponseWriter, r *http.Request)
 	// ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 	// (GET /api/v1/automation/actions)
 	ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams)
@@ -32079,6 +32391,12 @@ type ServerInterface interface {
 	// GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 	// (GET /api/v1/bots/{id}/main)
 	GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotModel Bot 单独选的模型（主人专用）
+	// (GET /api/v1/bots/{id}/model)
+	GetBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotModel 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+	// (PUT /api/v1/bots/{id}/model)
+	PutBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// GetBotNotes Bot 的主线备忘（M44：每个 Bot 一份）
 	// (GET /api/v1/bots/{id}/notes)
 	GetBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -33417,6 +33735,21 @@ type ServerInterface interface {
 	// GetThreadConfigCopy 一份留底与当时所用版本的内容（已打码）
 	// (GET /api/v1/threads/{id}/config-copies/{copyId})
 	GetThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// PreviewThreadConfigCopyApply 把一份留底应用到全局或项目之前的差异
+	// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply)
+	PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params PreviewThreadConfigCopyApplyParams)
+	// ApplyThreadConfigCopy 把一份留底里选中的改动写进全局或项目配置
+	// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply)
+	ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// UndoThreadConfigCopyApply 整个撤回一次应用
+	// (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
+	// PreviewUndoThreadConfigCopyApply 撤回会改哪些地方
+	// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
+	// UndoThreadConfigCopyApplyPartly 只撤回选中的几处
+	// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
 	// DownloadThreadConfigCopy 下载一份留底
 	// (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
 	DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams)
@@ -33438,6 +33771,9 @@ type ServerInterface interface {
 	// ExportThread 下载工作线程当前活动分支的对话
 	// (GET /api/v1/threads/{id}/export)
 	ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams)
+	// FindInThread 在一个线程的对话里逐字查找
+	// (GET /api/v1/threads/{id}/find)
+	FindInThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params FindInThreadParams)
 	// ForkThread fork 线程（共用 orb 或连环境分叉）
 	// (POST /api/v1/threads/{id}/fork)
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -34359,6 +34695,12 @@ func (_ Unimplemented) AuthSetupFinish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAuthState 登录页与初始化页要知道的状态
+// (GET /api/v1/auth/state)
+func (_ Unimplemented) GetAuthState(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListAutomationActions 协调者与 orb 内 agent 的操作记录（审计，新的在前，保留 90 天）
 // (GET /api/v1/automation/actions)
 func (_ Unimplemented) ListAutomationActions(w http.ResponseWriter, r *http.Request, params ListAutomationActionsParams) {
@@ -34518,6 +34860,18 @@ func (_ Unimplemented) DeleteBotJournal(w http.ResponseWriter, r *http.Request, 
 // GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 // (GET /api/v1/bots/{id}/main)
 func (_ Unimplemented) GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotModel Bot 单独选的模型（主人专用）
+// (GET /api/v1/bots/{id}/model)
+func (_ Unimplemented) GetBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotModel 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+// (PUT /api/v1/bots/{id}/model)
+func (_ Unimplemented) PutBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37197,6 +37551,36 @@ func (_ Unimplemented) GetThreadConfigCopy(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PreviewThreadConfigCopyApply 把一份留底应用到全局或项目之前的差异
+// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply)
+func (_ Unimplemented) PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params PreviewThreadConfigCopyApplyParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ApplyThreadConfigCopy 把一份留底里选中的改动写进全局或项目配置
+// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply)
+func (_ Unimplemented) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoThreadConfigCopyApply 整个撤回一次应用
+// (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewUndoThreadConfigCopyApply 撤回会改哪些地方
+// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoThreadConfigCopyApplyPartly 只撤回选中的几处
+// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // DownloadThreadConfigCopy 下载一份留底
 // (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
 func (_ Unimplemented) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams) {
@@ -37236,6 +37620,12 @@ func (_ Unimplemented) GetThreadSpotlight(w http.ResponseWriter, r *http.Request
 // ExportThread 下载工作线程当前活动分支的对话
 // (GET /api/v1/threads/{id}/export)
 func (_ Unimplemented) ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FindInThread 在一个线程的对话里逐字查找
+// (GET /api/v1/threads/{id}/find)
+func (_ Unimplemented) FindInThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params FindInThreadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40837,6 +41227,20 @@ func (siw *ServerInterfaceWrapper) AuthSetupFinish(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetAuthState operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthState(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthState(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListAutomationActions operation middleware
 func (siw *ServerInterfaceWrapper) ListAutomationActions(w http.ResponseWriter, r *http.Request) {
 
@@ -41558,6 +41962,58 @@ func (siw *ServerInterfaceWrapper) GetBotMain(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBotMain(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotModel operation middleware
+func (siw *ServerInterfaceWrapper) GetBotModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotModel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotModel operation middleware
+func (siw *ServerInterfaceWrapper) PutBotModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotModel(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -55254,6 +55710,224 @@ func (siw *ServerInterfaceWrapper) GetThreadConfigCopy(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewThreadConfigCopyApplyParams
+
+	// ------------- Required query parameter "target" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "target", r.URL.Query(), &params.Target, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "target"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "target", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewThreadConfigCopyApply(w, r, id, copyID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApplyThreadConfigCopy operation middleware
+func (siw *ServerInterfaceWrapper) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyThreadConfigCopy(w, r, id, copyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoThreadConfigCopyApply(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewUndoThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewUndoThreadConfigCopyApply(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoThreadConfigCopyApplyPartly operation middleware
+func (siw *ServerInterfaceWrapper) UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoThreadConfigCopyApplyPartly(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DownloadThreadConfigCopy operation middleware
 func (siw *ServerInterfaceWrapper) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
 
@@ -55649,6 +56323,48 @@ func (siw *ServerInterfaceWrapper) ExportThread(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ExportThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FindInThread operation middleware
+func (siw *ServerInterfaceWrapper) FindInThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindInThreadParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindInThread(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -57212,6 +57928,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/healthz", wrapper.GetHealthz)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/auth/state", wrapper.GetAuthState)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/auth/setup/begin", wrapper.AuthSetupBegin)
 	})
 	r.Group(func(r chi.Router) {
@@ -57576,6 +58295,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/download", wrapper.DownloadThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply", wrapper.PreviewThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply", wrapper.ApplyThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.UndoThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.PreviewUndoThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.UndoThreadConfigCopyApplyPartly)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
@@ -58022,6 +58756,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/search", wrapper.SearchMessages)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/find", wrapper.FindInThread)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/stats/meta", wrapper.GetStatsMeta)
 	})
 	r.Group(func(r chi.Router) {
@@ -58428,6 +59165,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/recap", wrapper.PutBotRecap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/model", wrapper.GetBotModel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/model", wrapper.PutBotModel)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/advisor", wrapper.GetBotAdvisor)

@@ -25,7 +25,25 @@ import { useSharedClock } from "../../lib/clock";
 import { indexStore } from "../../state/stores";
 import { sidebarCovers, uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
+import { describeError } from "../ui/primitives";
+import type { ReadQuery } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
+
+/**
+ * 把当前页那一行（`aria-current`）滚进 `box` 的可视范围，已经看得到就不动。
+ * 只滚这一个滚动区（scrollIntoView 会带动外壳）；底部让出 scroll-padding（悬浮底栏的高度）。
+ */
+export function revealCurrentRow(box: HTMLElement | null): void {
+	const row = box?.querySelector("[aria-current=page]");
+	if (!box || !row) return;
+	const b = box.getBoundingClientRect();
+	const r = row.getBoundingClientRect();
+	const s = getComputedStyle(box);
+	const top = b.top + (Number.parseFloat(s.scrollPaddingTop) || 0);
+	const bottom = b.bottom - (Number.parseFloat(s.scrollPaddingBottom) || 0);
+	if (r.top < top) box.scrollTop -= top - r.top;
+	else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
+}
 
 /** 侧栏里的导航行（Space、助手对话）：与线程行同高同底色。 */
 export const NAV_ROW = ({ isActive }: { isActive: boolean }) =>
@@ -42,9 +60,10 @@ export const LIST_LINK = ({ isActive }: { isActive: boolean }) =>
 /**
  * 分区滚动区：底部让出悬浮底栏的高度（`--tabbar-h`，侧栏外壳设置）再留 1rem，最后一行能滚到胶囊上方；
  * scroll-padding 同步让出这段，Tab 聚焦与 scrollIntoView 把行停在胶囊上方而不是压在胶囊底下。
+ * 桌面上列表在胶囊后面淡出，胶囊下缘不再露出半行（手机的原生底栏自己带模糊，不加）。
  */
 export const PANE_SCROLL =
-	"min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
+	"min-[840px]:[mask-image:linear-gradient(to_top,transparent_calc(var(--tabbar-h,0px)*0.4),#000_calc(var(--tabbar-h,0px)*1.15))] min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
 
 /** 标题卡图标：外观同 `TitleGlyph`，但字形放在伪元素里，不进链接的 textContent。 */
 export function CardGlyph({ icon }: { icon: string }): ReactNode {
@@ -66,6 +85,34 @@ export function UnreadDot(): ReactNode {
 			className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
 			aria-label={t("sidebar.unread")}
 		/>
+	);
+}
+
+/** 侧栏、弹层等窄处的读取失败：一行小字加「重试」（放不下 `LoadError` 的整块提示）；已有上次的内容时不出现。 */
+export function PaneLoadError({
+	query,
+}: {
+	query: ReadQuery<unknown>;
+}): ReactNode {
+	const { t } = useTranslation();
+	if (!query.error || query.data !== undefined) return null;
+	return (
+		<div
+			role="alert"
+			title={describeError(query.error, t)}
+			className="flex items-start gap-2 px-3 py-1 text-err text-xs"
+		>
+			<span className="min-w-0 flex-1 break-words">
+				{t("loadState.failed")}
+			</span>
+			<button
+				type="button"
+				className="shrink-0 font-medium text-fg hover:underline"
+				onClick={() => void query.refetch()}
+			>
+				{t("loadState.retry")}
+			</button>
+		</div>
 	);
 }
 

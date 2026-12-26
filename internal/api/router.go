@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/clientip"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/runnerdist"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/version"
@@ -33,6 +34,8 @@ type Deps struct {
 	Portal func(http.Handler) http.Handler
 	// FrameSrc 是 SPA CSP 的 frame-src 源（portal 泛域名；未启用为空）。
 	FrameSrc string
+	// SetupCommand 是在这台机器上重新打印初始化链接的命令（cmd/orynd 按自己的启动方式给出）；还没有所有者时登录页显示它。
+	SetupCommand string
 	// RunnerDist 是分发给桌面 App 本机 Agent 的 orbd（nil = 没有，列表为空、下载 404）。
 	RunnerDist runnerdist.Source
 }
@@ -51,6 +54,7 @@ type Server struct {
 // /api/v1/public/ 前缀是公开分享的匿名只读接口（以 slug 为能力令牌）。
 var publicPaths = map[string]bool{
 	"/healthz":                           true,
+	"/api/v1/auth/state":                 true,
 	"/api/v1/auth/setup/begin":           true,
 	"/api/v1/auth/setup/finish":          true,
 	"/api/v1/auth/login/begin":           true,
@@ -153,6 +157,16 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"code":"internal","message":"failed to encode response"}` + "\n"))
 	}
+}
+
+// writeInternalErr 写出没有归类的内部错误：数据库忙回可重试的 503，磁盘满回 507，其余 500；原文只进日志。
+func writeInternalErr(w http.ResponseWriter, what string, err error) {
+	slog.Error("api: "+what, "err", err)
+	status, code, msg := fault.Public(err)
+	if code == fault.CodeBusy {
+		w.Header().Set("Retry-After", "1")
+	}
+	WriteError(w, status, code, msg)
 }
 
 // WriteError 写出 {code, message} 错误体。

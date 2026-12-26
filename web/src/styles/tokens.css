@@ -123,8 +123,9 @@
 	color-scheme: light;
 }
 
-/* `.theme-dark`：不随主题切换、固定深色的局部界面（artifact 的演示模式）用同一套深色令牌 */
+/* `.theme-dark`：不随主题切换、固定深色的局部界面（artifact 的演示模式、图片查看）用同一套深色令牌；浮在它上面的窗口按钮也是 */
 :root[data-theme="dark"],
+body:has(> .theme-dark) > #window-controls,
 .theme-dark {
 	/* 工具卡站点标记里的网站图标底块：压暗一些的近白（远亮于卡片，透明底的黑色图标可辨），图标几乎铺满，不像一枚白章 */
 	--tv-site-icon-bg: color-mix(in oklab, var(--fg) 80%, transparent);

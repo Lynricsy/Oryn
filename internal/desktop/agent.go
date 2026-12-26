@@ -10,6 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -40,7 +41,7 @@ var (
 		Message: "threads started by automation can only switch to no profile"}
 )
 
-// agentCaller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb；否则 forbidden。
+// agentCaller 校验调用方线程：存在、是属于发起 link 的 orb 的工作线程、没有归档（正在跑的一轮除外）；否则 forbidden。
 func (s *Service) agentCaller(ctx context.Context, orbID, threadID string) error {
 	t, err := s.st.Q.GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -49,8 +50,8 @@ func (s *Service) agentCaller(ctx context.Context, orbID, threadID string) error
 	if err != nil {
 		return err
 	}
-	if t.Kind != "work" || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return &link.CtlError{Code: codeForbidden, Message: "calling thread does not belong to this orb"}
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return &link.CtlError{Code: codeForbidden, Message: why}
 	}
 	return nil
 }

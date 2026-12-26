@@ -5,6 +5,7 @@
 import type { TFunction } from "i18next";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { composerDeviceId } from "../../lib/composer-device";
 import { decodeSyncState } from "../../lib/composer-sync-state";
 import { findTokens, tokenLabel } from "../../lib/composer-tokens";
@@ -17,6 +18,7 @@ import {
 	useComposerConflicts,
 	withheldCount,
 } from "../../state/composer-sync";
+import { MODEL_SETTINGS } from "../SetupNeeds";
 import { Icon } from "../ui/icons";
 
 /** 预览文本：占位换成它的标签，附件只在别处显示。 */
@@ -35,7 +37,9 @@ function preview(c: ComposerConflict): string {
 function returnedNote(
 	device: string,
 	t: TFunction,
-): { title: string; hint: string; automatic?: boolean } | undefined {
+):
+	| { title: string; hint: string; automatic?: boolean; noModel?: boolean }
+	| undefined {
 	const [, kind, why = ""] =
 		/^(recalled|unsent)-tcc_[0-9A-Z]+-(.+)$/.exec(device) ?? [];
 	const automatic =
@@ -57,10 +61,13 @@ function returnedNote(
 	const known = reason in UNSENT ? (reason as keyof typeof UNSENT) : "failed";
 	return {
 		automatic,
+		noModel: known === "nomodel",
 		title: t(
 			known === "unknown" || known === "unsure"
 				? "composer.sync.unsentTitleUnknown"
-				: "composer.sync.unsentTitle",
+				: known === "nomodel"
+					? "composer.sync.notStartedTitle"
+					: "composer.sync.unsentTitle",
 		),
 		hint: automatic
 			? t("composer.sync.unsentAuto", { why: t(UNSENT[known]) })
@@ -78,6 +85,7 @@ const UNSENT = {
 	noorb: "composer.sync.unsentNoOrb",
 	unsure: "composer.sync.unsentUnsure",
 	aborting: "composer.sync.unsentAborting",
+	nomodel: "composer.sync.unsentNoModel",
 } as const;
 
 const ACTION =
@@ -150,6 +158,11 @@ export function ComposerConflicts({
 							</p>
 						)}
 						<div className="flex justify-end gap-0.5">
+							{returned?.noModel && (
+								<Link to={MODEL_SETTINGS} className={ACTION}>
+									{t("setup.modelAction")}
+								</Link>
+							)}
 							{returned !== undefined && c.text !== "" && (
 								<button
 									type="button"

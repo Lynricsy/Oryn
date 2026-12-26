@@ -28,14 +28,9 @@ import { useThread } from "../../state/stores";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
 import { QrCode } from "../ui/QrCode";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { ChoiceCard } from "./ChoiceCard";
 import { ConfirmButton } from "./ConfirmButton";
 import { locateFinding } from "./locate-finding";
@@ -81,7 +76,6 @@ function ShareRow({
 				<IconButton
 					icon="systemShare"
 					box="xs"
-					size={13}
 					label={t("shareSheet.shareLink")}
 					data-testid="share-row-system"
 					onClick={(e) =>
@@ -101,7 +95,7 @@ function ShareRow({
 					title={t("share.dialog.open")}
 					className="inline-grid h-6 w-6 shrink-0 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
 				>
-					<Icon name="external" size={13} aria-hidden />
+					<Icon name="external" size={14} aria-hidden />
 				</a>
 				<ConfirmButton
 					label={t("share.dialog.revoke")}
@@ -209,7 +203,7 @@ export function ShareDialog({
 					{publicShare && (
 						<Button
 							variant="primary"
-							icon="link"
+							icon="share"
 							busy={create.isPending}
 							onClick={() => void submit().catch(() => {})}
 						>
@@ -279,12 +273,10 @@ export function ShareDialog({
 							<h3 className="mb-1 font-medium text-muted text-xs">
 								{t("share.dialog.existing")}
 							</h3>
-							{shares.isPending && <Spinner />}
-							<ErrorText error={shares.error} />
+							{shares.isPending && <Skeleton variant="rows" count={2} />}
+							<LoadError query={shares} />
 							{shares.isSuccess && list.length === 0 && (
-								<p className="py-1 text-faint text-sm">
-									{t("share.dialog.none")}
-								</p>
+								<EmptyLine>{t("share.dialog.none")}</EmptyLine>
 							)}
 							{list.length > 0 && (
 								<ul className="divide-y divide-border">

@@ -7,7 +7,11 @@ import { Link } from "react-router";
 import { useRepoCommits } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Card } from "../../../components/ui/data";
-import { ErrorText, Spinner } from "../../../components/ui/primitives";
+import {
+	EmptyLine,
+	QueryState,
+	Skeleton,
+} from "../../../components/ui/QueryState";
 import { CommitRow } from "../repo/CommitRow";
 
 const RECENT = 5;
@@ -38,28 +42,25 @@ export function RecentCommitsCard({
 					</Link>
 				}
 			>
-				{q.isPending ? (
-					<div className="flex justify-center py-3 text-faint">
-						<Spinner />
-					</div>
-				) : q.isError ? (
-					<ErrorText error={q.error} />
-				) : commits.length === 0 ? (
-					<p className="py-1 text-faint text-sm">
-						{t("projectRepo.commits.none")}
-					</p>
-				) : (
-					<ul className="-mx-2">
-						{commits.map((c) => (
-							<CommitRow
-								key={c.sha}
-								commit={c}
-								to={`/projects/${projectId}/commits/${c.sha}`}
-								now={now}
-							/>
-						))}
-					</ul>
-				)}
+				<QueryState
+					query={q}
+					skeleton={<Skeleton variant="rows" count={RECENT} />}
+					isEmpty={() => commits.length === 0}
+					empty={<EmptyLine>{t("projectRepo.commits.none")}</EmptyLine>}
+				>
+					{() => (
+						<ul className="-mx-2">
+							{commits.map((c) => (
+								<CommitRow
+									key={c.sha}
+									commit={c}
+									to={`/projects/${projectId}/commits/${c.sha}`}
+									now={now}
+								/>
+							))}
+						</ul>
+					)}
+				</QueryState>
 			</Card>
 		</div>
 	);

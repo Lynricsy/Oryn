@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { confirmAction } from "../../../lib/confirm";
 import {
 	formatBytes,
 	formatCost,
@@ -25,8 +26,8 @@ import { realtime } from "../../../realtime/socket";
 import { Badge, Callout, Meter, thresholdTone } from "../../ui/data";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { Button, describeError, Spinner } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import {
-	ConfirmStrip,
 	ReportCard,
 	ReportError,
 	ReportSection,
@@ -200,7 +201,9 @@ function ProviderCard({
 					))}
 				</ul>
 			) : (
-				<p className="mt-2 text-muted text-sm">{t("report.usage.noLimits")}</p>
+				<div className="mt-2">
+					<EmptyLine>{t("report.usage.noLimits")}</EmptyLine>
+				</div>
 			)}
 			{report.notes?.map((n) => (
 				<p key={n} className="mt-2 text-faint text-xs">
@@ -250,11 +253,19 @@ function CreditRow({
 	onRedeemed: (r: RpcResetCreditRedeemResult) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [confirming, setConfirming] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const usable = !account.error && account.redeemableCount > 0;
 	const redeem = async () => {
+		if (
+			!(await confirmAction({
+				title: t("report.usage.confirmTitle", { label: account.label }),
+				body: t("report.usage.confirmBody"),
+				action: t("report.usage.confirmRedeem"),
+				danger: true,
+			}))
+		)
+			return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -263,7 +274,6 @@ function CreditRow({
 				target: account.target,
 				label: account.label,
 			})) as RpcResetCreditRedeemResult;
-			setConfirming(false);
 			onRedeemed(r);
 		} catch (e) {
 			setError(e);
@@ -306,27 +316,15 @@ function CreditRow({
 							</div>
 						)}
 				</div>
-				{!confirming && (
-					<Button
-						size="sm"
-						disabled={!usable}
-						onClick={() => setConfirming(true)}
-					>
-						{t("report.usage.redeemOne")}
-					</Button>
-				)}
-			</div>
-			{confirming && (
-				<ConfirmStrip
-					label={t("report.usage.confirmTitle")}
-					body={t("report.usage.confirmBody", { label: account.label })}
-					cancelLabel={t("common.cancel")}
-					confirmLabel={t("report.usage.confirmRedeem")}
+				<Button
+					size="sm"
+					disabled={!usable}
 					busy={busy}
-					onCancel={() => setConfirming(false)}
-					onConfirm={() => void redeem()}
-				/>
-			)}
+					onClick={() => void redeem()}
+				>
+					{t("report.usage.redeemOne")}
+				</Button>
+			</div>
 			{error ? (
 				<p role="alert" className="text-err text-xs">
 					{t("report.usage.redeemFailed", { reason: describeError(error, t) })}
@@ -391,7 +389,7 @@ function ResetCredits({ threadId }: { threadId: string }): ReactNode {
 						onRetry={() => void credits.refetch()}
 					/>
 				) : credits.data.accounts.length === 0 ? (
-					<p className="text-muted text-sm">{t("report.usage.creditsNone")}</p>
+					<EmptyLine>{t("report.usage.creditsNone")}</EmptyLine>
 				) : (
 					<ul className="flex flex-col">
 						{credits.data.accounts.map((a) => (

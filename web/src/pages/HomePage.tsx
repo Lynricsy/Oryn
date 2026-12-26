@@ -47,6 +47,7 @@ import {
 	useRunners,
 	useSlashCommands,
 } from "../api/queries";
+import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
@@ -62,6 +63,7 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
 // 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
@@ -128,8 +130,8 @@ import {
 } from "../components/desktop/profile-status";
 import {
 	ChromeLead,
+	ChromeTail,
 	useChromeSides,
-	WindowControls,
 } from "../components/layout/WindowControls";
 import {
 	type DirChoice,
@@ -183,7 +185,6 @@ import {
 import { runnerBaseName } from "../lib/runner-path";
 import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
-	loopHasCondition,
 	parseSlash,
 	resolveSlash,
 	type SlashContext,
@@ -191,7 +192,11 @@ import {
 	TEXT_ONLY_START_MODES,
 } from "../lib/slash";
 import { commandIcon } from "../lib/slash-icons";
-import { useBreakpoint, useViewportSegments } from "../lib/viewport";
+import {
+	useBreakpoint,
+	useSafeTop,
+	useViewportSegments,
+} from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
 import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
@@ -304,13 +309,16 @@ export function HomePage(): ReactNode {
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
-	const chromeLeft =
-		!useSidebarShown(chrome.left !== null) && chrome.left !== null;
-	const header = sidebarToggle || chromeLeft || chrome.right !== null;
+	const sidebarShown = useSidebarShown(chrome.left !== null);
+	const header =
+		sidebarToggle ||
+		(chrome.left !== null && !sidebarShown) ||
+		chrome.right !== null;
 	// iOS 原生页头（只在下沉侧栏布局里接管）：侧栏钮排成线程页那枚圆钮，交给原生画
 	const segments = useViewportSegments();
 	const nativeOk = useNativeHeaderAvailable();
 	const nativeLead = nativeOk && compact && segments === null && sidebarToggle;
+	const safeTop = useSafeTop();
 	const native = useNativeHeaderActive() && nativeLead;
 	const headRef = useRef<HTMLElement>(null);
 	const leadRef = useRef<HTMLButtonElement>(null);
@@ -342,6 +350,8 @@ export function HomePage(): ReactNode {
 		nativeLead,
 	);
 	const providers = useProviders();
+	const ownMachines = useRunners(false);
+	const modelGate = useModelGate();
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
 	const prompt = useComposerDraft(HOME_COMPOSER, (d) => d.text);
@@ -971,11 +981,6 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
-			// Core 的 RPC 循环不执行 --while / --until：带条件的循环会一直跑，拦下
-			if (started?.mode === "loop" && loopHasCondition(text)) {
-				setError(t("slash.unavailable.loopCondition", { name: "loop" }));
-				return false;
-			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
 				return false;
@@ -1003,9 +1008,33 @@ export function HomePage(): ReactNode {
 				key: homeDraftKey(),
 				left: att.items.filter((i) => i.withheld),
 			};
+			if (!modelGate.known() && (await modelGate.stillLacks())) {
+				setError(t("setup.needModel"));
+				return false;
+			}
 			if (target.kind === "assistant") {
 				await sendAssistant(text, target, draft);
 				return false;
+			}
+			if (
+				!boxPick &&
+				!runnerPick &&
+				providers.data &&
+				!hasOrbProvider(providers.data.providers)
+			) {
+				// 可能刚在别处接好：重新读一次再下结论，这次没读到就不拦
+				const [nodes, machines] = await Promise.all([
+					providers.refetch(),
+					ownMachines.refetch(),
+				]);
+				if (nodes.isSuccess && !hasOrbProvider(nodes.data.providers)) {
+					// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
+					const none =
+						machines.data !== undefined && !hasRunner(machines.data.runners);
+					if (!none) setPill("executor");
+					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
+					return false;
+				}
 			}
 			if (boxPick) {
 				// box 列表还在加载时等它；选中的 box / app 现在不能开线程就不发请求，打开执行位置弹层说明
@@ -1315,6 +1344,8 @@ export function HomePage(): ReactNode {
 				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : "max-h-[40vh]"} ${inputPad} outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 				onChange={(e) => {
 					const next = e.target.value;
+					// 红字说的是改之前的内容，改了就不再成立
+					setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(next, (e.nativeEvent as InputEvent).isComposing);
 					// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
@@ -1422,17 +1453,17 @@ export function HomePage(): ReactNode {
 				</span>
 			)}
 			{header && (
-				// 原生接管时与线程页头同一几何（px-3 py-2、行高 46）：圆钮落在 {12, 安全区 + 9, 44, 44}，两页之间原生钮不跳
+				// 原生接管时与线程页头同一几何（行高 46、下边距 8，没有安全区时上边距也是 8）：两页之间原生钮不跳
 				<header
 					ref={headRef}
 					data-window-drag=""
 					className={
 						nativeLead
-							? "flex h-[62px] shrink-0 items-center gap-1.5 px-3 py-2"
+							? `flex shrink-0 items-center gap-1.5 px-3 pb-2 ${safeTop > 0 ? "h-[54px]" : "h-[62px] pt-2"}`
 							: "flex h-12 shrink-0 items-center gap-1.5 px-2"
 					}
 				>
-					<ChromeLead show={chromeLeft} />
+					<ChromeLead />
 					{nativeLead ? (
 						<button
 							ref={leadRef}
@@ -1459,7 +1490,7 @@ export function HomePage(): ReactNode {
 						)
 					)}
 					<span className="min-w-0 flex-1" />
-					<WindowControls side="right" />
+					<ChromeTail />
 				</header>
 			)}
 			{/* relative：托盘地平线（点阵与两侧的线）横向以这里为包含块铺满；isolate：它们的 z-index -1 只压在这层内容之下 */}
@@ -1830,6 +1861,7 @@ export function HomePage(): ReactNode {
 												prompt={prompt}
 												onPick={(p) => {
 													patchHomeChoice({ runner: p, box: null });
+													setError(null);
 												}}
 											/>
 											<BoxOptions
@@ -1894,6 +1926,11 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
+					{boxPick && !assistantTarget && (
+						<p className="mt-2 text-center text-muted text-sm">
+							{t("newThread.boxLive")}
+						</p>
+					)}
 					{dropped.length > 0 && (
 						<p
 							role="status"
@@ -1914,6 +1951,7 @@ export function HomePage(): ReactNode {
 							{error}
 						</p>
 					)}
+					<SetupGuide />
 					{blocked && missing.names.length > 0 && (
 						<div className="mt-2">
 							<MissingAttachments

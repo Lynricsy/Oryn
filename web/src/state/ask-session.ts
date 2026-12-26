@@ -56,6 +56,15 @@ function onStorage(e: StorageEvent): void {
 	if (e.key === CURRENT) follow(e.newValue);
 }
 
+/** 同一浏览器的另一个标签页登录好了。返回取消函数。 */
+export function onSignedInElsewhere(cb: () => void): () => void {
+	const listen = (e: StorageEvent) => {
+		if (e.key === CURRENT && e.newValue) cb();
+	};
+	window.addEventListener("storage", listen);
+	return () => window.removeEventListener("storage", listen);
+}
+
 /** 冻结过、从前进后退缓存回来的标签页可能没收到通知：回到前台时核对一次。 */
 function onResume(): void {
 	if (document.visibilityState !== "visible" || !boundTag()) return;

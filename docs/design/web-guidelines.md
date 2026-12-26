@@ -110,13 +110,36 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - **失败的输出先给结尾**：`Output` 在 `error` 时收起态显示开头 3 行与最后几行；展开后限高、在内部滚动，收起按钮留在视口里。
 - 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），命令用 `CommandLine`（bash），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
 - bash 卡片的输入段默认显示 omp 的 **Pseudo 视图**（Python 风格、带执行状态与变量值），可切回原始命令。数据是 omp 原生 `ShellVisualization` 渲染的 `details.orynPseudo`：运行中由 Oryn Core 在转发 `tool_execution_update` 时补上（随执行轨迹每次变化更新，正在执行的行行首标 `›`、其余行弱化），最终结果由 orb 扩展（`oryn-orb.ts`）在 `tool_result` 里写入。Runner（用户自己的 omp）只有最终结果有；旧会话或 omp 关了 `display.shellVisualization` 时只有原始命令。
-- 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。
+- 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。例外是统计页：表格与图例写完整的模型名（几家都有「5」，只剩数字分不清），窄屏图例才缩短。
 - 成本只显示 `$0.24`，不再加美元图标。
 - 上下文分类与 omp 的实际行为对齐（`lib/context-segments.ts`）。钉定的内核版本见 `core/source.json`（当前 omp 18.19.0）。改分类前先看对应版本的源码。
+- **加载、失败、空白各只有一种写法**（`ui/QueryState.tsx`）：首次加载用 `Skeleton` 按内容的大致形状占位，不放一个孤零零的 `Spinner`；读取失败用 `LoadError query={q}`（原因 + 重试，已有内容时改说「没能刷新」并留着内容）；空白用 `EmptyState`（整页、整栏）、`EmptyPanel`（设置分组）或 `EmptyLine`（弹窗小节、菜单、侧栏），只在确实读到空结果时出现，读取失败时不能说「还没有」。一个查询对应一块内容时用 `QueryState` 一次处理完。操作失败用 `ErrorText`。
+- 错误文案由 `explainError` 给出：有专门文案的错误码写进 `FRIENDLY_CODES`，其余按断网、超时、服务器忙等归类，原始报错收在「详细信息」里。服务端没归类的内部错误走 `fault.Public`，原文只进日志。
 - 失败提示要说清楚「哪一步、为什么、下一步怎么做」。setup/resume 失败统一走 `lib/setup-diagnosis.ts`：原因加建议各一句，orbd 原文留在日志对话框里备查。不要直接把原始错误串扔给用户。
+- 新增一类东西的按钮只用两种说法：Oryn 里造出来的叫「新建」（Bot、令牌、技能、定时、节点），把已有的接进来叫「添加」（密钥、SSH 主机、代理、Passkey）。
+- 模型来源叫「供应商」，跑 orb 的机器叫「节点」，界面上不单写「Provider」；接口、CLI 与配置文件仍是 `provider`。
+- 提示语里指路写「设置 → 页名」，页名与设置目录一致（`lib/settings-index.test.ts` 会查）。
+- 常驻的黄色警告只给需要现在处理的事；没做改动时的说明用灰色小字。
+- 数字框里不用 0 代表「不限」「默认」：默认值直接显示出来，「不限」一类做成下拉里的一项。
 - 所有新增文案都要**同时**写进 `zh-CN.json` 和 `en.json`。
 - **模型选择器只选模型**。思考级别通过点输入坞里的级别圆圈弹出菜单来调，菜单每项左侧画该级别的圆圈（`ThinkingMenu`）；速度通过点页脚的速度读数弹出菜单来调（`SpeedControl`），也可以用 `/fast [on|ultra|off]`、`/slow`、`/thinking <级别>`。首页的模型胶囊同样如此：圆圈是独立按钮，宽屏叠在胶囊右端，窄屏是右下角角标。
 - **档位菜单按模型能力列出，不写死**：思考级别取 omp 的 `availableThinkingLevels`（另加 auto）；速度只列 `fastModeSupported` / `ultrafastSupported` / `slowModeSupported` 为真的档位（`lib/speed-tier.ts`）。只剩一档时不做成按钮。每个档位有自己的图标：标准 gauge、快速 fastForward、极速 rocket、慢速 hourglass。首页还没有会话，思考级别取 `state/model-caps.ts` 的缓存（每次收到会话状态时按 `provider/id` 记下）；没见过的模型（包括 role 默认模型）只给「默认」并写明能力未知，不假装全部级别都可用；模型不推理时不显示圆圈；换模型时，新模型不支持的已选级别退回「默认」。
+
+### 用词
+
+中文界面里同一个东西只有一种写法：
+
+|写|不写|说明|
+|---|---|---|
+|orb|Orb、orbs|普通名词，和 agent 一样小写|
+|Box|box、BOX|页面名用 Boxes|
+|Artifact|artifact、产物|页面名用 Artifacts；`delete_artifact` 等工具名照原样|
+|节点|Provider、供应节点|跑 orb 的机器；模型那边的叫「供应商」|
+|token|tokens、Token|用量单位|
+|初始化、唤醒|setup、resume|环境的两个阶段；文件名 `.oryn/setup` 与命令照原样|
+|自动化|定时任务页|全部定时与运行记录|
+
+发给 agent 的提示词不受此限。
 
 ### 图标与字体
 
@@ -147,6 +170,15 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 触屏没有悬停：悬停时才出现的操作（例如消息菜单）在触屏上必须能点出来（`tabIndex` + `group-focus-within`）。
 - 改了窄屏布局，至少用 390 和 360 两个宽度验证。
 
+- 整页内容只有两种宽度、一种边距（`components/layout/page-width.ts`）：列表与表单 `PAGE_LIST`，表格、图表、卡片墙与对象详情 `PAGE_WIDE`。同一种宽度的页面之间切换时左缘不跳。
+
+- 同一种东西用同一个部件，不在页面里另写：
+  - 「点一下筛选 / 换一种看法」用 `ui/Segmented`（灰槽加白色滑块）；收件箱顶上带图标和数量的那排标签是例外。
+  - 一排数字卡用 `ui/KpiCard`，进度条、分布条作为卡里可选的一行。
+  - 状态标签用 `Badge`（小圆角方形）；整圆角留给能点的胶囊。
+  - 输入框：完整的输入坞由 `composer/ComposerParts` 拼成；对话框和浮卡里的小输入框用 `composer/MiniComposer`。只有「发送」与「换行」两种动作的输入框用 `isSendKey` 判断回车，不自己比较 `e.key`。
+  - 右侧栏的拖宽用 `PanelResizer` 与 `PANEL_W`，每一栏的宽度各自记在 `state/ui.ts`。
+
 ### 已定的细节数值
 
 这些是逐项给主人看过对比图后定下的，改之前先问。
@@ -157,6 +189,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 | 侧栏 | 悬浮毛玻璃，背后可以换壁纸（三种预设 + 自定义上传，强模糊）；左栏分组、右栏的待办与子 agent 分组都能收起，右栏入口行点开就地展开 |
 | 页头玻璃 | 渐进模糊纱高 64px（`HEADER_VEIL`，等于页头 48 + 渐隐 16），底边不能硬切；底色接近不透明，反色的图片滚到下面时灰字仍看得清 |
 | 对话类页面的页头 | 线程、Bot 对话、子 agent、Space、Bot 房间同一套。宽屏 48px 一行：面包屑（`text-sm`，上级 `text-muted`，标题半粗）+ 右侧 32px 图标钮，骨架是 `CoordinatorHeader` / `ThreadHeader`；手机一律用 `CompactHeader`（44px 侧栏圆钮、46px 两行标题胶囊、右侧圆钮），操作收进标题菜单。Bot 主线的头像页头（`BotHeroHeader`）除外。新页面接进这两个骨架，不另写页头 |
+| 列表与详情页的页头 | 收件箱、项目、统计、算力、Boxes、Artifacts、助手的电脑用 `layout/PageHeader`：平时是 48px 一行；有原生页头的 iOS App（手机布局）换成与线程页同一套 `CompactHeader`，`nav` 给标题、左钮（顶层页是侧栏，详情页是返回）、右侧图标钮和标题菜单，内容最上面放 `PageTop` 让出高度。标签页、筛选、搜索留在页面里，不进页头。设置页与线程面板的网页页头各自保留，iOS 上同样用 `NativePageHeader` |
 | 输入坞 | 和最后一条转录之间留 16px（`DOCK_GAP`）；「回到底部」是托盘上方 8px 的小圆钮 |
 | 首条消息 | 首页居中的托盘用 View Transitions 变形落到输入坞（`DockTray.tsx`，`view-transition-name: composer-dock`）；浏览器不支持时直接切换 |
 | 转录间距 | 只有 6px 和 12px 两档；整条转录只有一条左缘对齐线 |

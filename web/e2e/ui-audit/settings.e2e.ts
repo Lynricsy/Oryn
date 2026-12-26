@@ -420,9 +420,13 @@ overlay("settings.agent-extensions.new", "agent-extensions", (page) =>
 overlay("settings.agent-config.file-menu", "agent-config", (page) =>
 	btn(page, "config.yml 的操作").click(),
 );
-overlay("settings.agent-config.new-file", "agent-config", (page) =>
-	btn(page, "新建文件").click(),
-);
+overlay("settings.agent-config.new-file", "agent-config", async (page) => {
+	// 手机上收在「更多」里
+	const more = page.getByRole("button", { name: "新建、上传与刷新" });
+	if (!(await more.isVisible())) return btn(page, "新建文件").click();
+	await more.click();
+	await page.getByRole("menuitem", { name: "新建文件", exact: true }).click();
+});
 surface({
 	id: "settings.agent-config.file-view",
 	path: "/settings/agent-config",
@@ -506,7 +510,7 @@ function computeCreated(id: string, group: string, name: string) {
 }
 computeCreated(
 	"settings.compute.provider-created",
-	"Provider",
+	"节点",
 	"gpu-box-shanghai-02",
 );
 computeCreated("settings.compute.runner-created", "Runner", "workstation-lab");

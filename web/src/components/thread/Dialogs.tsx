@@ -66,6 +66,7 @@ import {
 	subagentVisualState,
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
@@ -90,15 +91,18 @@ import {
 	Dialog,
 	describeError,
 	EmptyState,
+	ErrorDetail,
 	ErrorText,
+	explainError,
 	Field,
+	IconButton,
 	Radio,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
@@ -314,8 +318,9 @@ function SessionTreeDialog({
 					onChange={(e) => setInstructions(e.target.value)}
 				/>
 			)}
-			<ErrorText error={error ?? tree.error} />
-			{tree.isPending && <Spinner />}
+			<ErrorText error={error} />
+			<LoadError query={tree} />
+			{tree.isPending && <Skeleton variant="text" count={8} />}
 			<ul className="flex flex-col gap-px">
 				{visible.map(({ node, depth }) => (
 					<li key={node.entryId}>
@@ -364,17 +369,15 @@ function SessionTreeDialog({
 									</Button>
 								</form>
 							) : (
-								<button
-									type="button"
-									className="grid h-6 w-6 shrink-0 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-									aria-label={t("tree.editLabel")}
+								<IconButton
+									icon="edit"
+									box="xs"
+									label={t("tree.editLabel")}
 									onClick={() => {
 										setSelected(node.entryId);
 										setLabelDraft(node.label ?? "");
 									}}
-								>
-									<Icon name="edit" size={13} />
-								</button>
+								/>
 							)}
 						</div>
 					</li>
@@ -417,9 +420,21 @@ export function ForkDialog({
 						onClick={async () => {
 							setBusy(true);
 							try {
+								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
-								// 等的时候关掉了对话框：人已经在做别的，不带走
-								if (!open.current) return;
+								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
+								if (!open.current || location.pathname !== from) {
+									if (open.current) onClose();
+									showToast({
+										text: t("fork.done"),
+										action: {
+											label: t("fork.open"),
+											run: () => navigate(`/t/${thread.id}`),
+											leaves: true,
+										},
+									});
+									return;
+								}
 								onClose();
 								closeOnCompact();
 								navigate(`/t/${thread.id}`);
@@ -1086,7 +1101,7 @@ export function SubagentDialog({
 								icon="send"
 								aria-label={t("common.send")}
 								title={t("common.send")}
-								className="w-8 shrink-0 px-0"
+								className="w-8 shrink-0 px-0!"
 								disabled={!controllable || !steer.trim()}
 							/>
 						</form>
@@ -1127,7 +1142,7 @@ export function SubagentDialog({
 				</div>
 			}
 		>
-			{visible.length > 0 && <ErrorText error={msgs.error} />}
+			{visible.length > 0 && <LoadError query={msgs} />}
 			<TranscriptContext.Provider value={ctx}>
 				{visible.length > 0 ? (
 					// inline-size 容器：助手正文表格的伸出宽度（.md-wide 的 100cqw）以这里为界，不按视口算
@@ -1138,9 +1153,7 @@ export function SubagentDialog({
 						))}
 					</div>
 				) : msgs.isLoading ? (
-					<div className="flex justify-center py-12">
-						<Spinner />
-					</div>
+					<Skeleton variant="text" count={6} />
 				) : msgs.error ? (
 					<SubagentLoadFailed msgs={msgs} />
 				) : (
@@ -1193,7 +1206,7 @@ function GoalFailure({
 	error: unknown;
 }): ReactNode {
 	const { t } = useTranslation();
-	const raw = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	const reason =
 		error instanceof Error
 			? GOAL_CORE_REASONS[error.message.trim()]
@@ -1205,12 +1218,13 @@ function GoalFailure({
 					<span className="block break-words">
 						{t(`goal.coreReason.${reason}`)} {t("goal.refreshed")}
 					</span>
-					<span className="mt-0.5 block break-words font-mono opacity-80">
-						{raw}
-					</span>
+					<ErrorDetail>{(error as Error).message}</ErrorDetail>
 				</>
 			) : (
-				<span className="break-words">{raw}</span>
+				<>
+					<span className="block break-words">{text}</span>
+					{detail && <ErrorDetail>{detail}</ErrorDetail>}
+				</>
 			)}
 		</Callout>
 	);
@@ -1316,7 +1330,7 @@ function GoalDialog({
 				/>
 			) : (
 				<div className="flex flex-col gap-5">
-					<ErrorText error={goal.error} />
+					<LoadError query={goal} />
 					{/* 没有目标时不单列「当前目标 / 当前没有目标」：下面的设定表单本身就说明了空态 */}
 					{hasGoal && g ? (
 						<ReportSection title={t("goal.current")}>
@@ -1768,8 +1782,11 @@ function AttachmentsDialog({
 	return (
 		<>
 			<Dialog open wide onClose={onClose} title={t("attachments.title")}>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error ?? error} />
+				{q.isPending && <Skeleton variant="rows" />}
+				<LoadError query={q} />
+				{/* 撤回公开链接要用发布记录：只在有已公开的附件时说明没读到 */}
+				{list.some((a) => a.publicUrl) && <LoadError query={overview} />}
+				<ErrorText error={error} />
 				{q.isSuccess && list.length === 0 && (
 					<EmptyState icon="attach" title={t("attachments.empty")}>
 						{t("attachments.hint")}
@@ -1928,9 +1945,7 @@ function DebugDialog({
 	return (
 		<Dialog open wide onClose={onClose} title={t("debug.title")}>
 			<p className="mb-2 text-muted text-xs">{t("debug.hint")}</p>
-			{debug.length === 0 && (
-				<p className="text-faint text-sm">{t("debug.empty")}</p>
-			)}
+			{debug.length === 0 && <EmptyLine>{t("debug.empty")}</EmptyLine>}
 			<div className="flex flex-col gap-2">
 				{[...debug].reverse().map((d) => (
 					<section

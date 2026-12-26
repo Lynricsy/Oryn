@@ -18,7 +18,9 @@ import {
 } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 import i18n from "../../i18n";
+import { useBackGuard } from "../../lib/back-guard";
 import { confirmStore } from "../../lib/confirm";
+import { SIDEBAR_MARK } from "../../lib/intent";
 import {
 	installEditTracking,
 	leaveThen,
@@ -49,6 +51,16 @@ function Form() {
 		/>
 	);
 }
+/** 开着的面板拦一次后退（手机线程页的「文件」等） */
+function Panel() {
+	const [open, setOpen] = useState(false);
+	useBackGuard(open, () => setOpen(false));
+	return (
+		<button type="button" onClick={() => setOpen(true)}>
+			{open ? "面板开着" : "打开面板"}
+		</button>
+	);
+}
 const where = () => screen.getByTestId("where").textContent;
 const asked = () => confirmStore.getState().pending !== null;
 const type = (value: string) =>
@@ -64,6 +76,7 @@ beforeEach(() => {
 				<Shell />
 				<Routes>
 					<Route path="/form" element={<Form />} />
+					<Route path="/panel" element={<Panel />} />
 					<Route path="*" element={null} />
 				</Routes>
 			</LeaveGuard>
@@ -126,6 +139,37 @@ describe("LeaveGuard", () => {
 		await answerConfirm(true);
 		await waitFor(() => expect(where()).toBe("/other"));
 		expect(asked()).toBe(false);
+	});
+
+	it("开着面板直接去了别处：后退回来不用在原地多按一次", async () => {
+		act(() => void go("/panel"));
+		fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
+		await settle();
+		act(() => void go("/other"));
+		await settle();
+		act(() => window.history.back());
+		await waitFor(() => expect(where()).toBe("/panel"));
+		await settle();
+		act(() => window.history.back());
+		await settle();
+		expect(where()).toBe("/form");
+	});
+
+	it("手机侧栏收起的同时打开面板：侧栏自己退的那一步不算按了返回", async () => {
+		act(() => void go("/panel"));
+		window.history.pushState(
+			{ ...window.history.state, [SIDEBAR_MARK]: true },
+			"",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
+		act(() => window.history.back());
+		await settle();
+		expect(screen.getByText("面板开着")).toBeInTheDocument();
+		// 之后真的按返回：关掉面板，留在本页
+		act(() => window.history.back());
+		expect(await screen.findByText("打开面板")).toBeInTheDocument();
+		await settle();
+		expect(where()).toBe("/panel");
 	});
 
 	it("失焦才保存的输入框：没离开输入框就后退，改动照样交去保存", async () => {
