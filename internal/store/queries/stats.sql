@@ -244,6 +244,7 @@ SELECT
          WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
          WHEN 7 THEN u.provider
+         WHEN 8 THEN COALESCE(u.thread_id, '') || char(31) || u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
@@ -283,6 +284,7 @@ SELECT
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
          WHEN 7 THEN x.provider
+         WHEN 8 THEN x.thread_id || char(31) || x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,

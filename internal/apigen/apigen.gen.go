@@ -24893,8 +24893,11 @@ type UsageStat struct {
 	Key string `json:"key"`
 
 	// Label 显示名（线程标题、项目名、Space 名）
-	Label        *string `json:"label,omitempty"`
-	OutputTokens int64   `json:"outputTokens"`
+	Label *string `json:"label,omitempty"`
+
+	// Models 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`）
+	Models       []string `json:"models,omitempty"`
+	OutputTokens int64    `json:"outputTokens"`
 
 	// RequestErrors `stopReason = error` 的请求数（`aborted` 不算）
 	RequestErrors int64 `json:"requestErrors"`
@@ -28129,6 +28132,9 @@ type GetUsageStatsParams struct {
 
 	// CompareTo 比较段的终点（不含）
 	CompareTo *TimestampMs `form:"compareTo,omitempty" json:"compareTo,omitempty"`
+
+	// Models 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
+	Models *bool `form:"models,omitempty" json:"models,omitempty"`
 
 	// Limit 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项
 	Limit *StatsLimitQuery `form:"limit,omitempty" json:"limit,omitempty"`
@@ -55938,6 +55944,19 @@ func (siw *ServerInterfaceWrapper) GetUsageStats(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "compareTo"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compareTo", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "models" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "models", r.URL.Query(), &params.Models, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "models"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "models", Err: err})
 		}
 		return
 	}

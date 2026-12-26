@@ -1674,7 +1674,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |方法与路径|operationId|参数|响应|
 |---|---|---|---|
 |`GET /api/v1/stats/meta`|`getStatsMeta`|—|`StatsMeta`|
-|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`provider?`、`compareFrom?`、`compareTo?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
+|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`provider?`、`compareFrom?`、`compareTo?`、`models?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
 |`GET /api/v1/stats/usage/changes`|`getUsageChanges`|`by`（必填）、`metric?`（默认 `cost`）、`from`、`to`、`compareFrom`、`compareTo`（均必填）、`project?`、`space?`、`thread?`、`model?`、`provider?`、`limit?`（默认 6）|`UsageChanges`|
 |`GET /api/v1/stats/usage/records`|`exportUsageRecords`|`from?`、`to?`、`project?`、`space?`、`thread?`、`model?`、`provider?`|`text/csv`（明细，每请求一行）|
 |`GET /api/v1/stats/tools`|`getToolStats`|`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`limit?`、`format?`、`download?`|`ToolStats` 或 `text/csv`|
@@ -1690,6 +1690,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - 非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键；`total` 在折叠前对全部分组求和。
 - `groupBy=hourOfDay` 把窗口里各天叠在一起，按本地钟点分 24 组（稠密，键 `00`–`23`），不受桶数上限限制；夏令时回拨重复的那个小时归进同一个钟点。
 - `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
+- `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
 - `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
 - `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。

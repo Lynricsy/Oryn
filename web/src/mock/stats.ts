@@ -607,6 +607,15 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 			],
 		};
 	}
+	if (dim === "thread" && q.get("models") === "true")
+		for (const g of groups)
+			if (g.key !== OTHER)
+				g.models = [
+					...usageGroups(deps, "model", { ...s, thread: g.key }).values(),
+				]
+					.sort((a, b) => b.costUsd - a.costUsd)
+					.slice(0, 3)
+					.map((m) => m.key);
 	if (series && GRAINS.includes(series)) {
 		out.series = grid(s.from, s.to, series as Grain).map((b) => {
 			const sub = {

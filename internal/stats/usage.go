@@ -3,8 +3,10 @@ package stats
 import (
 	"cmp"
 	"context"
+	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -38,6 +40,8 @@ type UsageQuery struct {
 	CompareFrom, CompareTo *int64
 	Filter                 Filter
 	Limit                  int
+	// Models 为真且按线程分组时，各组带上花费最多的几个模型（UsageStat.Models）。
+	Models bool
 }
 
 // uacc 是一个分组的累加量（和 + 计数，折叠精确）。
@@ -141,7 +145,7 @@ func isUsageGroup(g string) bool {
 // usageCells 按切分 tp 聚合用量、工具调用与回合，返回「桶 × 分组键」的累加量。
 func usageCells(ctx context.Context, q *db.Queries, tp timePlan, dim string, filter Filter) (map[cell]*uacc, error) {
 	f := filter.norm()
-	withTools := f.Model == nil && f.Provider == nil && dim != GroupModel && dim != GroupProvider && dim != GroupPurpose
+	withTools := f.Model == nil && f.Provider == nil && dim != GroupModel && dim != GroupProvider && dim != GroupPurpose && dim != groupThreadModel
 	sd := sqlDim(dim)
 
 	cells := map[cell]*uacc{}
@@ -326,6 +330,15 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	for _, g := range ranked[:len(kept)] {
 		out.Groups = append(out.Groups, stat(&g.total, g.key))
 	}
+	if uq.Models && dim == GroupThread {
+		models, err := threadModels(ctx, q, uq.From, uq.To, uq.Filter)
+		if err != nil {
+			return apigen.UsageStats{}, err
+		}
+		for i := range out.Groups {
+			out.Groups[i].Models = models[out.Groups[i].Key]
+		}
+	}
 	if len(ranked) > len(kept) {
 		var other uacc
 		for _, g := range ranked[len(kept):] {
@@ -435,6 +448,31 @@ func usageSums(ctx context.Context, q *db.Queries, from, to int64, dim string, f
 	out := make(map[string]*uacc, len(cells))
 	for c, a := range cells {
 		out[c.key] = a
+	}
+	return out, nil
+}
+
+// groupThreadModel 只在包内用：一条线程与一个模型的组合，键为 `<线程 id>\x1f<provider>/<model>`。
+const groupThreadModel = "threadModel"
+
+const maxThreadModels = 3
+
+// threadModels 返回每条线程花费最多的几个模型（花费相同按 token 数），键为线程 id（已删的线程合在空键下）。
+func threadModels(ctx context.Context, q *db.Queries, from, to int64, f Filter) (map[string][]string, error) {
+	sums, err := usageSums(ctx, q, from, to, groupThreadModel, f)
+	if err != nil {
+		return nil, err
+	}
+	keys := slices.SortedFunc(maps.Keys(sums), func(a, b string) int {
+		x, y := sums[a], sums[b]
+		return cmp.Or(cmp.Compare(y.cost, x.cost), cmp.Compare(y.tokens(), x.tokens()), cmp.Compare(a, b))
+	})
+	out := map[string][]string{}
+	for _, k := range keys {
+		thread, model, _ := strings.Cut(k, "\x1f")
+		if len(out[thread]) < maxThreadModels {
+			out[thread] = append(out[thread], model)
+		}
 	}
 	return out, nil
 }

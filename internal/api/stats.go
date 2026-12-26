@@ -135,6 +135,7 @@ func (s *Server) GetUsageStats(w http.ResponseWriter, r *http.Request, params ap
 		CompareFrom: params.CompareFrom, CompareTo: params.CompareTo,
 		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model, Provider: params.Provider},
 		Limit:  deref(params.Limit),
+		Models: deref(params.Models),
 	})
 	if err != nil {
 		writeStatsErr(w, err)

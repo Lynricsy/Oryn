@@ -56,6 +56,8 @@ const (
 	dimPurpose  int64 = 5 // 用途（仅用量）
 	dimProvider int64 = 7 // 供应商（仅用量）
 	dimTool     int64 = 6 // 工具名（仅工具调用）
+	// 线程 id + 0x1f + <provider>/<model>（仅用量，见 threadModels）
+	dimThreadModel int64 = 8
 )
 
 // sqlDim 把用量 / 产出的分组维度换成 SQL 的 dim；时间粒度与 total 不分键。
@@ -73,6 +75,8 @@ func sqlDim(group string) int64 {
 		return dimPurpose
 	case GroupProvider:
 		return dimProvider
+	case groupThreadModel:
+		return dimThreadModel
 	}
 	return dimNone
 }

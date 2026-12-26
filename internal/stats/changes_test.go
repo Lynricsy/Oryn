@@ -44,6 +44,14 @@ func TestUsageCompareAndChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]float64{"T-1": 5, "T-3": 0, "T-4": 1, OtherKey: 9}, costs(u.Previous.Groups))
 
+	u, err = Usage(f.ctx, f.st.Q, UsageQuery{GroupBy: GroupThread, From: dayD, To: dayD + 2*d, Models: true})
+	require.NoError(t, err)
+	models := map[string][]string{}
+	for _, g := range u.Groups {
+		models[g.Key] = g.Models
+	}
+	assert.Equal(t, map[string][]string{"T-1": {"p/m1"}, "T-2": {"p/m1"}, "T-3": {"p/m2"}, "T-4": {"p/m2", "p/gift"}}, models, "按花费从多到少")
+
 	m, err := Usage(f.ctx, f.st.Q, UsageQuery{GroupBy: GroupModel, From: dayD + d, To: dayD + 2*d, Limit: 1})
 	require.NoError(t, err)
 	gift, err := Usage(f.ctx, f.st.Q, UsageQuery{GroupBy: GroupTotal, From: dayD + d + 4, To: dayD + d + 5})

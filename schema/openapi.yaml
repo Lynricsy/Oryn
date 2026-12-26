@@ -6124,6 +6124,10 @@ paths:
           in: query
           description: 比较段的终点（不含）
           schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: models
+          in: query
+          description: 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
+          schema: { type: boolean, default: false }
         - { $ref: '#/components/parameters/StatsLimitQuery' }
         - { $ref: '#/components/parameters/StatsFormatQuery' }
         - { $ref: '#/components/parameters/StatsDownloadQuery' }
@@ -25627,6 +25631,10 @@ components:
         label:
           type: string
           description: 显示名（线程标题、项目名、Space 名）
+        models:
+          type: array
+          items: { type: string }
+          description: 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`）
         start:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'

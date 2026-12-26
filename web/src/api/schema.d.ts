@@ -20088,6 +20088,8 @@ export interface components {
             key: string;
             /** @description 显示名（线程标题、项目名、Space 名） */
             label?: string;
+            /** @description 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`） */
+            models?: string[];
             /** @description 仅时间桶：桶起点（已裁到窗口） */
             start?: components["schemas"]["TimestampMs"];
             /**
@@ -32352,6 +32354,8 @@ export interface operations {
                 compareFrom?: components["schemas"]["TimestampMs"];
                 /** @description 比较段的终点（不含） */
                 compareTo?: components["schemas"]["TimestampMs"];
+                /** @description 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型） */
+                models?: boolean;
                 /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
                 limit?: components["parameters"]["StatsLimitQuery"];
                 /** @description `csv` 返回 `text/csv; charset=utf-8` 附件（列见 docs/protocol.md「M10：统计分析」） */
