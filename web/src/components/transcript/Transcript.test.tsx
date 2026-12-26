@@ -1791,6 +1791,48 @@ describe("行测高不逐行强制布局", () => {
 			(r) => r.dataset.entryId,
 		);
 
+	/** 等滑动走完；写滚动位置在这里不会自己发滚动事件 */
+	const settle = async () => {
+		const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 320)));
+		await wait();
+		fireEvent.scroll(screen.getByTestId("transcript"));
+		await wait();
+	};
+
+	it("分段滚动条：方向键逐问走，落点是那句提问；下面长出内容不拉走，End 回到最新", async () => {
+		const { tree } = setup();
+		const view = render(tree(range(1, 200)));
+		await settle();
+		const el = screen.getByTestId("transcript");
+		const rail = screen.getByTestId("turn-rail");
+		const topOf = (entry: string) =>
+			Number.parseFloat(
+				el.querySelector<HTMLElement>(`[data-entry-id="${entry}"]`)?.style
+					.top ?? "NaN",
+			) - el.scrollTop;
+		fireEvent.keyDown(rail, { key: "Home" });
+		await settle();
+		fireEvent.keyDown(rail, { key: "ArrowDown" });
+		await settle();
+		const landed = topOf("E3");
+		expect(landed).toBeGreaterThanOrEqual(0);
+		expect(landed).toBeLessThan(20);
+		expect(rail.getAttribute("aria-valuetext")).toContain("2");
+		view.rerender(tree(range(1, 203)));
+		await settle();
+		expect(topOf("E3")).toBe(landed);
+		fireEvent.keyDown(rail, { key: "End" });
+		await settle();
+		expect(el.scrollHeight - el.scrollTop).toBe(600);
+	});
+
+	it("短对话用普通滚动条", async () => {
+		const { tree } = setup();
+		render(tree(range(1, 6)));
+		await settle();
+		expect(screen.queryByTestId("turn-rail")).toBeNull();
+	});
+
 	it("切回已有缓存的长线程：首屏直接贴底，下一帧补挂上方行不改变阅读位置", async () => {
 		const { tree } = setup();
 		render(tree(range(1, 200)));

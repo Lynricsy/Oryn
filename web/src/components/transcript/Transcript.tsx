@@ -124,6 +124,7 @@ import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
+import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
 	foldTurns,
@@ -133,6 +134,13 @@ import {
 	latestTurnOf,
 	type TurnFold,
 } from "./turn-fold";
+import {
+	RAIL_LEAD,
+	RAIL_MIN_SCREENS,
+	RAIL_MIN_TURNS,
+	type RailTurn,
+	railTurns,
+} from "./turn-rail";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -165,6 +173,9 @@ const REVEAL_TRIES = 30;
 const FOLLOW_TAU = 90;
 /** 「回到底部」从很远处出发时先跳到离底 (1 + JUMP_LEAD) 屏处，再滑完最后一段。 */
 const JUMP_LEAD = 0.6;
+/** 跳到某一问：近处滑过去的时长；「回到刚才」留多久 */
+const JUMP_MS = 220;
+const BACK_MS = 10_000;
 /** 越过滚动上限后，多久没有滚动事件才算回弹已停、可以把位置拉回上限（ms）。 */
 const OVERSCROLL_IDLE_MS = 150;
 /** 定位描边：警示色细线，不改变布局（outline 不占位）。 */
@@ -1095,7 +1106,13 @@ export const Transcript = memo(function Transcript({
 	);
 	// 主人手动开合：暂停贴底跟随，以刚点的折叠行为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
 	// 展开的过程从它下面长出、不把它推出视口。主人自己滚动时放下锚点，滚回底部恢复跟随
-	const foldAnchor = useRef<{ key: string; top: number } | null>(null);
+	// 跳到某一问之后也用它：`row` 时按行号算，把那句提问按在页头下面，上下内容陆续测高时都不漂
+	const foldAnchor = useRef<{ key: string; top: number; row?: true } | null>(
+		null,
+	);
+	// 高级滚动条（`TurnRail`）
+	const rail = useRef<RailHandle | null>(null);
+	const rowStart = useRef((_key: string): number | null => null);
 	const foldLineTop = useCallback((key: string) => {
 		for (const node of scrollRef.current?.querySelectorAll<HTMLElement>(
 			"[data-fold-key]",
@@ -1107,6 +1124,12 @@ export const Transcript = memo(function Transcript({
 		const anchor = foldAnchor.current;
 		const el = scrollRef.current;
 		if (!anchor || !el) return;
+		if (anchor.row) {
+			const start = rowStart.current(anchor.key);
+			if (start !== null && Math.abs(el.scrollTop - start + anchor.top) > 0.5)
+				el.scrollTop = start - anchor.top;
+			return;
+		}
 		const top = foldLineTop(anchor.key);
 		if (top !== null && Math.abs(top - anchor.top) > 0.5)
 			el.scrollTop += top - anchor.top;
@@ -1292,6 +1315,7 @@ export const Transcript = memo(function Transcript({
 		},
 		onChange: (v) => {
 			const size = v.getTotalSize();
+			rail.current?.paint();
 			if (size === lastTotal.current) return;
 			lastTotal.current = size;
 			if (measuringRows.current) resizeQueued.current = true;
@@ -1493,6 +1517,7 @@ export const Transcript = memo(function Transcript({
 		const el = scrollRef.current;
 		if (!el) return;
 		syncVeilIdle(el);
+		rail.current?.paint();
 		const top = el.scrollTop;
 		const now = performance.now();
 		lastScrollAt.current = now;
@@ -1520,6 +1545,8 @@ export const Transcript = memo(function Transcript({
 			movedUp &&
 			top < el.clientHeight &&
 			!earlierFailedRef.current &&
+			// 拖着分段滚动条时不翻页：内容一长滑块就对不上指针，松手再补
+			!rail.current?.dragging &&
 			(now < intentUntil.current || dragging.current)
 		)
 			loadEarlierRef.current();
@@ -1700,6 +1727,120 @@ export const Transcript = memo(function Transcript({
 		},
 		[scrollToEnd],
 	);
+	rowStart.current = (key) => {
+		const row = rows.findIndex((r) => rowKeyOf(r) === key);
+		return row < 0 ? null : (virtualizer.measurementsCache[row]?.start ?? null);
+	};
+	const questions = useMemo(
+		() => railTurns(rows, rowKeyOf, isOwnerRow, working && !readOnly),
+		[rows, working, readOnly],
+	);
+	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
+	const railFits =
+		!coarse && bp !== "compact" && questions.length >= RAIL_MIN_TURNS;
+	const [railLong, setRailLong] = useState(false);
+	useLayoutEffect(() => {
+		const view = virtualizer.scrollRect?.height;
+		if (!railFits || railLong || !view) return;
+		if (virtualizer.getTotalSize() >= view * RAIL_MIN_SCREENS)
+			setRailLong(true);
+	});
+	const railOn = railFits && railLong && !rewind;
+	/** 跳转前停在哪里：起点行与它离视口顶边多远 */
+	const [back, setBack] = useState<{ key: string; top: number } | null>(null);
+	useEffect(() => {
+		if (!back) return;
+		const timer = setTimeout(() => setBack(null), BACK_MS);
+		return () => clearTimeout(timer);
+	}, [back]);
+	const jumpTween = useRef(0);
+	useEffect(() => () => cancelAnimationFrame(jumpTween.current), []);
+	/** 把某一行放到离视口顶边 `top` 处并按住；近处滑过去，远处直接到位 */
+	const holdRow = useCallback(
+		(key: string, top: number) => {
+			const el = scrollRef.current;
+			const start = rowStart.current(key);
+			if (!el || start === null) return;
+			stick.current = false;
+			intentUntil.current = 0;
+			forwardUntil.current = 0;
+			cancelAnimationFrame(glide.current);
+			glide.current = 0;
+			cancelAnimationFrame(jumpTween.current);
+			foldAnchor.current = null;
+			const land = () => {
+				const at = rowStart.current(key);
+				// 最后一两问短，够不到页头下面：就是到了最新，照常跟随
+				if (at !== null && at - top >= el.scrollHeight - el.clientHeight - 1) {
+					jumpToEnd("snap");
+					return;
+				}
+				foldAnchor.current = { key, top, row: true };
+				keepFoldAnchor();
+				setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+			};
+			const from = el.scrollTop;
+			const far = Math.abs(start - top - from) > el.clientHeight * 1.5;
+			if (far || !motionAllowed()) {
+				land();
+				return;
+			}
+			const began = performance.now();
+			const step = (now: number) => {
+				// 途中主人自己滚了：停在他滚到的地方
+				if (
+					now < intentUntil.current ||
+					now < forwardUntil.current ||
+					touching.current ||
+					dragging.current
+				)
+					return;
+				const p = Math.min(1, Math.max(0, (now - began) / JUMP_MS));
+				const to = rowStart.current(key);
+				if (p >= 1 || to === null) {
+					land();
+					return;
+				}
+				el.scrollTop = from + (to - top - from) * (1 - (1 - p) ** 3);
+				jumpTween.current = requestAnimationFrame(step);
+			};
+			jumpTween.current = requestAnimationFrame(step);
+		},
+		[keepFoldAnchor, jumpToEnd],
+	);
+	const jumpToQuestion = useCallback(
+		(turn: RailTurn, keyboard: boolean) => {
+			const el = scrollRef.current;
+			if (!el) return;
+			const at = el.scrollTop;
+			const top = virtualizer.getVirtualItemForOffset(at + insetTop);
+			const row = top && rowsRef.current[top.index];
+			setBack(
+				keyboard || !row || stick.current
+					? null
+					: { key: rowKeyOf(row), top: top.start - at },
+			);
+			holdRow(turn.key, insetTop + RAIL_LEAD);
+		},
+		[holdRow, insetTop, virtualizer],
+	);
+	const dragTo = useCallback((top: number) => {
+		const el = scrollRef.current;
+		if (!el) return;
+		cancelAnimationFrame(jumpTween.current);
+		cancelAnimationFrame(glide.current);
+		glide.current = 0;
+		foldAnchor.current = null;
+		dragging.current = true;
+		stick.current = top >= el.scrollHeight - el.clientHeight - 1;
+		el.scrollTop = top;
+	}, []);
+	const dragEnd = useCallback(() => {
+		dragging.current = false;
+		const el = scrollRef.current;
+		if (el && !stick.current && el.scrollTop < el.clientHeight)
+			loadEarlierRef.current();
+	}, []);
 	// 首次挂载已贴底。同一线程再次打开时，取消旧选区的暂停及定位工具卡的逐帧滚动。
 	const lastIntent = useRef(intentKey);
 	const resetSelection = selection.reset;
@@ -2122,8 +2263,10 @@ export const Transcript = memo(function Transcript({
 				<div
 					ref={setScrollEl}
 					onScroll={onScroll}
-					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"}`}
+					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
 					style={{
+						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
+						paddingRight: railOn ? scrollbarWidth() : undefined,
 						scrollPaddingTop: insetTop,
 						scrollPaddingBottom: insetBottom,
 					}}
@@ -2179,6 +2322,21 @@ export const Transcript = memo(function Transcript({
 						)}
 					</div>
 				</div>
+				{railOn && (
+					<TurnRail
+						scrollRef={scrollRef}
+						virtualizer={virtualizer}
+						turns={questions}
+						partial={hasEarlier}
+						insetTop={insetTop}
+						insetBottom={insetBottom}
+						onJump={jumpToQuestion}
+						onDrag={dragTo}
+						onDragEnd={dragEnd}
+						onEnd={() => jumpToEnd("snap")}
+						handle={rail}
+					/>
+				)}
 				{quoteBar && selection.quote && (
 					<QuoteBar
 						quote={selection.quote}
@@ -2187,6 +2345,21 @@ export const Transcript = memo(function Transcript({
 						onExplain={selection.explain}
 						onDismiss={selection.dismiss}
 					/>
+				)}
+				{back && railOn && !quoteBar && (
+					<button
+						type="button"
+						data-testid="rail-back"
+						className="glass pop-in absolute left-1/2 z-20 ml-6 inline-flex h-7 items-center gap-1 rounded-full px-3 text-muted text-xs hover:text-fg"
+						style={{ bottom: trayTop + 8 }}
+						onClick={() => {
+							holdRow(back.key, back.top);
+							setBack(null);
+						}}
+					>
+						<Icon name="undo" size={12} />
+						{t("transcript.rail.back")}
+					</button>
 				)}
 				{!atBottom && !quoteBar && !rewind && (
 					<button
