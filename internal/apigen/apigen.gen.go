@@ -13538,8 +13538,11 @@ type Entry struct {
 // Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
 type EntryEmbed struct {
 	// Mime 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
+	Mime string `json:"mime"`
+
+	// Name 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
 
 	// Size 字节数（≤ 100 MiB）
 	Size int64 `json:"size"`
@@ -15454,11 +15457,14 @@ type LinkCtlEntryCursor struct {
 
 // LinkCtlEntryEmbed defines model for LinkCtlEntryEmbed.
 type LinkCtlEntryEmbed struct {
-	Line   int    `json:"line"`
-	Mime   string `json:"mime"`
-	Sha256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Target string `json:"target"`
+	Line int    `json:"line"`
+	Mime string `json:"mime"`
+
+	// Name 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它
+	Name   *string `json:"name,omitempty"`
+	Sha256 string  `json:"sha256"`
+	Size   int64   `json:"size"`
+	Target string  `json:"target"`
 }
 
 // LinkCtlError defines model for LinkCtlError.
@@ -26893,6 +26899,18 @@ type DeleteChatSecretParams struct {
 	ProjectID *ProjectID       `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
+// GetHomeComposerImageHistoryParams defines parameters for GetHomeComposerImageHistory.
+type GetHomeComposerImageHistoryParams struct {
+	// Ref 这张图的附件条目 key、附件 id、文件库文件 id
+	Ref []string `form:"ref" json:"ref"`
+
+	// Image 图片字节的 sha256（十六进制）
+	Image *string `form:"image,omitempty" json:"image,omitempty"`
+
+	// Masked 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
+}
+
 // GetComposerSuggestionsParams defines parameters for GetComposerSuggestions.
 type GetComposerSuggestionsParams struct {
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
@@ -28323,6 +28341,9 @@ type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
 
 // PutHomeComposerDraftJSONRequestBody defines body for PutHomeComposerDraft for application/json ContentType.
 type PutHomeComposerDraftJSONRequestBody = ComposerDraftInput
+
+// RecordHomeComposerDerivationJSONRequestBody defines body for RecordHomeComposerDerivation for application/json ContentType.
+type RecordHomeComposerDerivationJSONRequestBody = ComposerDerivationInput
 
 // WithholdHomeComposerAttachmentsJSONRequestBody defines body for WithholdHomeComposerAttachments for application/json ContentType.
 type WithholdHomeComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
@@ -32862,6 +32883,12 @@ type ServerInterface interface {
 	// DeleteHomeComposerConflict 删除一份首页草稿冲突副本
 	// (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
 	DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string)
+	// RecordHomeComposerDerivation 登记首页输入框里一个标注副本由哪个附件条目而来
+	// (POST /api/v1/composer/home-draft/derivations)
+	RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request)
+	// GetHomeComposerImageHistory 首页输入框里的一张图以前是不是交给过 agent
+	// (GET /api/v1/composer/home-draft/image-history)
+	GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request, params GetHomeComposerImageHistoryParams)
 	// WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/composer/home-draft/withheld)
 	WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
@@ -35505,6 +35532,18 @@ func (_ Unimplemented) PutHomeComposerDraft(w http.ResponseWriter, r *http.Reque
 // DeleteHomeComposerConflict 删除一份首页草稿冲突副本
 // (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
 func (_ Unimplemented) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RecordHomeComposerDerivation 登记首页输入框里一个标注副本由哪个附件条目而来
+// (POST /api/v1/composer/home-draft/derivations)
+func (_ Unimplemented) RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetHomeComposerImageHistory 首页输入框里的一张图以前是不是交给过 agent
+// (GET /api/v1/composer/home-draft/image-history)
+func (_ Unimplemented) GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request, params GetHomeComposerImageHistoryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -43849,6 +43888,79 @@ func (siw *ServerInterfaceWrapper) DeleteHomeComposerConflict(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteHomeComposerConflict(w, r, conflictID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordHomeComposerDerivation operation middleware
+func (siw *ServerInterfaceWrapper) RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordHomeComposerDerivation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHomeComposerImageHistory operation middleware
+func (siw *ServerInterfaceWrapper) GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetHomeComposerImageHistoryParams
+
+	// ------------- Required query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "image" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image", r.URL.Query(), &params.Image, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "image"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "image", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "masked" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "masked", r.URL.Query(), &params.Masked, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "masked"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "masked", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHomeComposerImageHistory(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -58925,6 +59037,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/composer/home-draft/withheld/release", wrapper.ReleaseHomeComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/home-draft/derivations", wrapper.RecordHomeComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/home-draft/image-history", wrapper.GetHomeComposerImageHistory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/composer/home-draft/conflicts/{conflictId}", wrapper.DeleteHomeComposerConflict)

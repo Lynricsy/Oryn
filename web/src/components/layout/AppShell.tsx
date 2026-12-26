@@ -375,7 +375,7 @@ function useHandoff() {
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
  * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」；桌面 App 的窄窗口里排在标题行下面，
- * 不盖住窗口按钮。
+ * 不盖住窗口按钮。图片编辑器上下都有按钮：提示栏排在它的顶栏下面。
  */
 function BottomDock(): ReactNode {
 	const { left, right } = useChromeSides();
@@ -386,7 +386,7 @@ function BottomDock(): ReactNode {
 	return (
 		<ToastLayer
 			id="toast-layer-actions"
-			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0`}
+			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0 in-[:root:has([data-image-editor])]:top-16! in-[:root:has([data-image-editor])]:bottom-auto!`}
 		>
 			<ServerErrors />
 			<Toasts />

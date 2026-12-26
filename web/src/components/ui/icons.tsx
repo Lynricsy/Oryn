@@ -64,6 +64,7 @@ import { Columns } from "@phosphor-icons/react/dist/csr/Columns";
 import { Compass } from "@phosphor-icons/react/dist/csr/Compass";
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
+import { Crop } from "@phosphor-icons/react/dist/csr/Crop";
 import { Crosshair } from "@phosphor-icons/react/dist/csr/Crosshair";
 import { Cube } from "@phosphor-icons/react/dist/csr/Cube";
 import { CurrencyDollar } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
@@ -77,6 +78,7 @@ import { EnvelopeSimple } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { Eraser } from "@phosphor-icons/react/dist/csr/Eraser";
 import { Export } from "@phosphor-icons/react/dist/csr/Export";
 import { Eye } from "@phosphor-icons/react/dist/csr/Eye";
+import { EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { FastForward } from "@phosphor-icons/react/dist/csr/FastForward";
 import { File } from "@phosphor-icons/react/dist/csr/File";
 import { FileCode } from "@phosphor-icons/react/dist/csr/FileCode";
@@ -143,6 +145,7 @@ import { Moon } from "@phosphor-icons/react/dist/csr/Moon";
 import { MusicNotes } from "@phosphor-icons/react/dist/csr/MusicNotes";
 import { Newspaper } from "@phosphor-icons/react/dist/csr/Newspaper";
 import { Note } from "@phosphor-icons/react/dist/csr/Note";
+import { NumberCircleOne } from "@phosphor-icons/react/dist/csr/NumberCircleOne";
 import { Package } from "@phosphor-icons/react/dist/csr/Package";
 import { Palette } from "@phosphor-icons/react/dist/csr/Palette";
 import { Paperclip } from "@phosphor-icons/react/dist/csr/Paperclip";
@@ -371,6 +374,10 @@ const ICONS = {
 	/** Desktop 面板（M8）：可控制（发送键鼠）/ 仅观看、剪贴板弹层、软键盘 */
 	cursor: Cursor,
 	eye: Eye,
+	/** 图片编辑器的打码、编号与裁剪 */
+	eyeSlash: EyeSlash,
+	numberCircle: NumberCircleOne,
+	crop: Crop,
 	clipboard: ClipboardText,
 	keyboard: Keyboard,
 	/** 自绘标题栏（无系统标题栏的桌面 App）：最小化 / 最大化 / 还原；关闭用 `close` */

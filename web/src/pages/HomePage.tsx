@@ -59,6 +59,7 @@ import {
 	syncedAttachments,
 } from "../components/composer/attachments-core";
 import { ComposerConflicts } from "../components/composer/ComposerConflicts";
+import { RedactedHistoryNotes } from "../components/composer/redaction-history";
 import {
 	useDraftAttachments,
 	useDraftSync,
@@ -120,6 +121,7 @@ import {
 	useExpandedInput,
 	useGrowingInput,
 } from "../components/composer/useGrowingInput";
+import { useImageAnnotation } from "../components/composer/useImageAnnotation";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
@@ -480,6 +482,11 @@ export function HomePage(): ReactNode {
 			for (const k of keys) att.remove(k);
 		},
 	});
+	const removeAttachment = (key: string) => {
+		tok.dropAttachmentTokens([key]);
+		att.remove(key);
+	};
+	const annotation = useImageAnnotation(HOME_COMPOSER, att, removeAttachment);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
 	const cards = useMemo(
 		() => cardTokens(tokensInText(prompt, tokens)),
@@ -921,11 +928,13 @@ export function HomePage(): ReactNode {
 	// 断网时按了发送：等连上再发，那时按输入框里的内容发，之前可以取消。请求还没有发出去，不会新建两条
 	const online = useConnection((s) => s.status === "open");
 	const [waitingOnline, setWaitingOnline] = useState(false);
+	// 正在编辑图片时等编辑完：换上副本之前发出去的还是原图
+	const ready = online && !annotation.editor;
 	useEffect(() => {
-		if (!waitingOnline || !online) return;
+		if (!waitingOnline || !ready) return;
 		setWaitingOnline(false);
 		void submitRef.current();
-	}, [waitingOnline, online]);
+	}, [waitingOnline, ready]);
 	const waitingRef = useRef(waitingOnline);
 	waitingRef.current = waitingOnline;
 	useEffect(
@@ -1553,7 +1562,9 @@ export function HomePage(): ReactNode {
 								{/* 密钥询问停靠在输入框上方（不弹窗） */}
 								{!expanded && tok.dialogs}
 								<ComposerConflicts threadId={HOME_COMPOSER} inputRef={ref} />
-								{(att.items.length > 0 || cards.length > 0) && (
+								{(att.items.length > 0 ||
+									cards.length > 0 ||
+									annotation.editor) && (
 									<Suspense
 										fallback={
 											<ul className="flex flex-wrap gap-2 px-3 pt-3">
@@ -1571,11 +1582,11 @@ export function HomePage(): ReactNode {
 										<LazyAttachmentStrip
 											items={att.items}
 											kept
-											onRemove={(key) => {
-												tok.dropAttachmentTokens([key]);
-												att.remove(key);
-											}}
+											onRemove={removeAttachment}
 											onRetry={att.retry}
+											// 正在创建时这批附件已经随请求发出，换不了
+											onAnnotate={busy ? undefined : annotation.open}
+											editor={annotation.editor}
 											review={att.review}
 											extra={
 												cards.length > 0 ? (
@@ -1589,6 +1600,10 @@ export function HomePage(): ReactNode {
 										/>
 									</Suspense>
 								)}
+								<RedactedHistoryNotes
+									threadId={HOME_COMPOSER}
+									items={att.items}
+								/>
 								{started && (
 									<div
 										data-testid="home-start-mode-chip"

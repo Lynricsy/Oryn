@@ -153,7 +153,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall", "closeSubagentSteer",
 		"getHomeComposerDraft", "putHomeComposerDraft", "deleteHomeComposerConflict")
 	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation", "getComposerImageHistory",
-		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments")
+		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments", "recordHomeComposerDerivation", "getHomeComposerImageHistory")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame", "getThreadSpotlight")
 	// 主线回合标题：Bot 可以读（同 listMainMessages）；补生成只在主人打开主线时由客户端触发（花的是模型额度），Bot 不能调

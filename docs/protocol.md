@@ -5736,7 +5736,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。
 
-**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的标注器只有裁剪、箭头和编号（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
+**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的编辑器没有打码，其余工具都在（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。首页与线程的输入框共用同一套流程（`components/composer/useImageAnnotation.tsx`）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
 
 记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
 
@@ -5747,7 +5747,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
 |`GET /api/v1/threads/{id}/composer-draft/image-history`|`getComposerImageHistory`|输入框里的一张图以前是不是交给过 agent：`?ref=…&image=<sha256>&masked=` → `{history, fileKept}`。`sent`：同源或字节相同的图在本对话里已经发出或正在排队；`maybe`：写进过环境、结果不明、别的对话用过、来自文件库或来历查不清（不说明是哪条对话，别的对话的附件与不存在的一样）；`none`：没有依据，不等于从未发出。`masked` 查打好码的副本，只看同源里没遮全的版本。`fileKept`：文件库或环境里的原文件还在|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
-|`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
+|`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`、`…/derivations`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`、`recordHomeComposerDerivation`|首页输入框（还没有线程 id），`refs`、`parents` 只能是还没绑定线程的附件|
+|`GET /api/v1/composer/home-draft/image-history`|`getHomeComposerImageHistory`|首页输入框里的图：参数与应答同上。首页自己没发过，别的对话用过、来自文件库等只算 `maybe`|
 
 - **记录**：每条是（输入框, `ref`, `mark`），表示这个版本缺了这次打码。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，上传完成时按 `itemKey`（旧版页面按草稿里的条目）对应到附件 id。`ref` 还有任何一个没撤销的标记就不可发送。应答里的 `redactions` 说明各次打码：画完没有、什么时候、打码副本是哪个附件。
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
@@ -5770,7 +5771,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（消息已送达，会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的，Core 没有答复已撤回或已被取走）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。三件事互相独立、分开给出：消息（`status`）；原图是随消息直接发给模型的，还是只给了文件路径、无法确认 agent 是否打开过（`inline`）；环境磁盘上的副本（`copy`：`deleted` / `clearing` / `left`）。送达不说明图片被看过，副本删掉了也不说明没有被看过。没有哪条消息可以写上的副本单独列一条 `status: copy`，删掉后自动消失、不能收起。
 - **环境里的副本**：agent 随时能按路径打开投递过去的附件，所以附件变成不可发送之后，不论消息撤回了、送达了还是无法确认，文件都删掉。普通线程投递时登记在 `orb_attachment_copies`（迁移按已有附件补登；复制环境的 fork 连同登记一起带过去；换环境、换回、换到别的 provider、保存后恢复时，登记在改绑的同一事务里转到新环境，全部重新当作还在：搬过去的可能是删掉之前的磁盘；保存着的环境不清登记）。同一环境里各线程的附件彼此都读得到，任一线程就绪时把这台环境里要删的一起删掉，助手与 Space 对话共用协调宿主上的文件库目录，同步成功才在 `host_library_copies` 里记成已删除。删除请求没送到的，agent 就绪后先删掉、再放行排队的命令；连上之后 20 秒内仍删不掉时照常放行、继续重试，一直列着。环境已删除的直接结束。主人确认之后重新投递的不再删。agent 自己另存、截图得到的，以及断线期间它自己从磁盘读到的，管不到。
 - **撤回结果的变化**：结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 7 个操作一律被拒。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这些操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
 - **Web**：画出打码当即登记，本机立刻生效。画之前（标注器里）与完成之后（附件条下面，刷新、换设备后仍在）按 `image-history` 写明历史里、文件库或环境里还有没有原图；查不到、断网时按可能发过说。输入框里与它内容完全相同的别的图一起登记（作为副本的来源之一）、先不发送，写明原因，由主人逐张恢复；登记之后再加进来的同一张图仍是新附件。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
 - **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。
@@ -6753,7 +6754,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - Core 会话里的令牌由 Web 对号。
 - 控制面对象由控制面按线程解析。
 
-迁移 `0119_entry_embeds.sql`。
+迁移 `0119_entry_embeds.sql`、`0190_entry_embed_name.sql`。
 
 ### 写法（agent 侧，`schema/view-tools.json` 的 `embedGuide`）
 
@@ -6766,7 +6767,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。工作线程的媒体快照不带文件名（也不为此唤醒环境），与分享页、已删除的文件一样按解码后的写法显示。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。媒体快照带着 orbd 实际读到的文件名（`EntryEmbed.name`），线程页与分享页据此显示，不为此唤醒环境；较早的快照没有，与已删除的文件一样按解码后的写法显示。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6795,7 +6796,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - size 不超过 100 MiB。
   - target 不超过 1024 字节，且是合法 UTF-8。
   - 每行最多 16 项，同一个 target 只取第一项。
-- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
+- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, name, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
 - **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
   - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。

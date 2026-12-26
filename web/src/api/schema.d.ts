@@ -4408,6 +4408,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/composer/home-draft/derivations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登记首页输入框里一个标注副本由哪个附件条目而来
+         * @description 规则与错误同 `POST /api/v1/threads/{id}/composer-draft/derivations`；`parents` 里的附件只能是还没绑定线程的。
+         */
+        post: operations["recordHomeComposerDerivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/home-draft/image-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 首页输入框里的一张图以前是不是交给过 agent
+         * @description 首页还没有对话，自己不会发过：别的对话用过只算 `maybe`。参数同 `GET /api/v1/threads/{id}/composer-draft/image-history`。
+         */
+        get: operations["getHomeComposerImageHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/composer/home-draft/conflicts/{conflictId}": {
         parameters: {
             query?: never;
@@ -18181,6 +18221,8 @@ export interface components {
             size: number;
             /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
             mime: string;
+            /** @description 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略 */
+            name?: string;
             /** @description Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略 */
             sourceThreadId?: components["schemas"]["ThreadId"];
         };
@@ -22877,6 +22919,8 @@ export interface components {
             /** Format: int64 */
             size: number;
             mime: string;
+            /** @description 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它 */
+            name?: string;
         };
         /** @description `accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发 */
         LinkCtlEntriesAppendResult: {
@@ -30778,6 +30822,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordHomeComposerDerivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerDerivationInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHomeComposerImageHistory: {
+        parameters: {
+            query: {
+                /** @description 这张图的附件条目 key、附件 id、文件库文件 id */
+                ref: string[];
+                /** @description 图片字节的 sha256（十六进制） */
+                image?: string;
+                /** @description 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算 */
+                masked?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查得到的依据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerImageHistory"];
                 };
             };
             default: components["responses"]["Error"];

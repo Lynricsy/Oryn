@@ -358,6 +358,33 @@ describe("EmbedMedia", () => {
 		}
 	});
 
+	it("线程页与分享页：没写说明的媒体按快照记下的文件名显示，写了说明的用说明，旧快照照旧", () => {
+		for (const readOnly of [false, true])
+			for (const [name, alt, shown] of [
+				["c%20d.mp4", "", "c%20d.mp4"],
+				["c d.mp4", "", "c d.mp4"],
+				[undefined, "", "c d.mp4"],
+				["c%20d.mp4", "演示", "演示"],
+			] as const) {
+				const target = "out/c%20d.mp4";
+				const snap = { target, sha256: SHA, size: 3, mime: "video/mp4", name };
+				vi.mocked(fetch).mockClear();
+				const { container, unmount } = render(
+					wrap(
+						<Markdown
+							embeds={markdownEmbeds(env({ readOnly, snapshots: [snap] }))}
+							text={`![${alt}](${target})`}
+						/>,
+					),
+				);
+				expect(container.querySelector(".md-embed-caption")?.textContent).toBe(
+					shown,
+				);
+				expect(fetch).not.toHaveBeenCalled();
+				unmount();
+			}
+	});
+
 	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", async () => {
 		const id = `afl_${"A".repeat(26)}`;
 		const target = `~/library/shared/${id}/raw%20name.pdf`;
