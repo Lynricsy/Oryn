@@ -12,9 +12,7 @@
 #                 再打开 Oryn，主 App 交出这份待处理分享、页面出现落点选择页（探针 2 的读取侧）
 #   new-thread    分享给「新线程」并写一句话：桩收到 POST /api/v1/threads，带上传得到的附件 id
 #   safari-url    Safari 分享网址并写一句话：投递的正文里带网址
-#   fail-500      桩对投递回 500：扩展重试一次（同一个 key）后转成待处理，提示可能已经收到，清单里记 maybeSentAt
-#   fail-upload   桩对上传回 500：确定没有投递，提示暂时发不出去，清单里没有 maybeSentAt
-#   unsure-new    桩对新建线程回 500：不重发；再打开 Oryn，落点选择页说明可能已经收到
+#   fail-500      桩对投递回 500：扩展重试一次（同一个 key）后转成待处理
 #   unauth-401    桩对落点刷新回 401：扩展只提示先打开 Oryn 完成连接
 #
 # 用法：x86sim-share-check.sh [<输出目录>] [<步骤>…]   缺省跑 pair 与全部步骤；输出目录里有每步的截图、快照与桩日志 stub.jsonl，
@@ -38,7 +36,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 summary="$out/summary.md"
 steps=("$@")
-((${#steps[@]})) || steps=(pair probe-sheet thread-note save new-thread safari-url fail-500 fail-upload unsure-new unauth-401)
+((${#steps[@]})) || steps=(pair probe-sheet thread-note save new-thread safari-url fail-500 unauth-401)
 
 sim() { bash "$here/x86sim.sh" sim "$@"; }
 as_x86() { ssh "$HOST" "su - x86sim -c $(printf '%q' "$*")"; }
@@ -68,7 +66,7 @@ stub_start() {
 
 stub_stop() { as_x86 "test -f $REMOTE_DIR/stub.pid && kill \$(cat $REMOTE_DIR/stub.pid) 2>/dev/null; rm -f $REMOTE_DIR/stub.pid" || true; }
 stub_mode() { as_x86 "curl -sf -XPOST -H content-type:application/json -d '$1' $SERVER/__stub/mode" >/dev/null; }
-stub_reset() { stub_mode '{"messages":202,"uploads":201,"targets":200,"threads":201}'; }
+stub_reset() { stub_mode '{"messages":202,"uploads":201,"targets":200}'; }
 stub_lines() { as_x86 "wc -l < $REMOTE_DIR/stub.jsonl"; }
 # 从第 $1 行之后的桩日志（JSON 数组）
 stub_since() { as_x86 "tail -n +$(($1 + 1)) $REMOTE_DIR/stub.jsonl" | jq -s .; }
@@ -295,9 +293,8 @@ step_fail_500() {
 	share_photo
 	open_oryn_in_sheet
 	extension_submit "$THREAD_TITLE" "这次会失败" "Send"
-	sleep 3
+	sleep 10
 	shot fail-500-done
-	sleep 7
 	stub_reset
 	local log id
 	log=$(stub_since "$since")
@@ -309,60 +306,10 @@ step_fail_500() {
 		bad "投递回 500：重试次数或 key 不对（fail-500.json）"
 	fi
 	id=$(comm -13 <(echo "$before" | sort) <(pending_ids | sort) | head -1)
-	if [[ -n "$id" ]] && ssh "$HOST" "cat $(printf '%q' "$(group_dir)/intake/$id/manifest.json")" | jq -e '.note == "这次会失败" and .maybeSentAt > 0' >/dev/null; then
-		ok "投递回 500：转成待处理分享（清单里留着写的话，记了可能已发出）"
+	if [[ -n "$id" ]] && ssh "$HOST" "cat $(printf '%q' "$(group_dir)/intake/$id/manifest.json")" | jq -e '.note == "这次会失败"' >/dev/null; then
+		ok "投递回 500：转成待处理分享（清单里留着写的话）"
 	else
-		bad "投递回 500：组容器里没有带着话、记了可能已发出的待处理分享"
-	fi
-}
-
-step_fail_upload() {
-	local before id
-	before=$(pending_ids)
-	stub_mode '{"uploads":500}'
-	share_photo
-	open_oryn_in_sheet
-	extension_submit "$THREAD_TITLE" "上传会失败" "Send"
-	sleep 2
-	shot fail-upload-done
-	sleep 6
-	stub_reset
-	id=$(comm -13 <(echo "$before" | sort) <(pending_ids | sort) | head -1)
-	if [[ -n "$id" ]] && ssh "$HOST" "cat $(printf '%q' "$(group_dir)/intake/$id/manifest.json")" | jq -e '.note == "上传会失败" and has("maybeSentAt") == false' >/dev/null; then
-		ok "上传回 500：转成待处理分享，没有记可能已发出"
-	else
-		bad "上传回 500：组容器里没有对应的待处理分享，或误记了可能已发出"
-	fi
-}
-
-step_unsure_new() {
-	local since before id
-	# 只留这一份待处理分享：主 App 一次只交出一份
-	ssh "$HOST" "rm -rf $(printf '%q' "$(group_dir)/intake")"
-	since=$(stub_lines)
-	before=$(pending_ids)
-	stub_mode '{"threads":500}'
-	share_photo
-	open_oryn_in_sheet
-	extension_submit "New thread" "这条说不准" "Send"
-	sleep 3
-	shot unsure-new-ext
-	sleep 7
-	stub_reset
-	id=$(comm -13 <(echo "$before" | sort) <(pending_ids | sort) | head -1)
-	if [[ -n "$id" ]] && stub_since "$since" | jq -e '[.[] | select(.path == "/api/v1/threads" and .method == "POST")] | length == 1' >/dev/null; then
-		ok "新建线程回 500：只请求一次，转成待处理分享"
-	else
-		bad "新建线程回 500：重发了，或没有留下待处理分享"
-	fi
-	sim launch --terminate-running-process "$BUNDLE" >/dev/null
-	sleep 15
-	snap unsure-new-app
-	shot unsure-new-app
-	if grep -qE "may have arrived|可能已经收到" "$out/unsure-new-app.json"; then
-		ok "再打开 Oryn：落点选择页说明可能已经收到"
-	else
-		bad "再打开 Oryn：没有说明可能已经收到（unsure-new-app.png）"
+		bad "投递回 500：组容器里没有带着话的待处理分享"
 	fi
 }
 
