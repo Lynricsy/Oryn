@@ -21,6 +21,7 @@ import { reducedMotion } from "../../lib/motion";
 import { isThreadBusy } from "../../state/actions";
 import { useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
+import { ReviewPill } from "../review/ReviewRail";
 import { usePendingResizeCount } from "../thread/OrbResize";
 import { Ring, thresholdTone } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -108,6 +109,7 @@ export function DockPill({
 						: undefined
 			}
 		>
+			<ReviewPill threadId={threadId} />
 			{!plain && <PillReadouts threadId={threadId} busy={busy} />}
 		</DockPillShell>
 	);

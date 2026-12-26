@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,9 +72,6 @@ const (
 type Notifier interface {
 	// ReviewDone 在查过、没有要主人定的事时调用：做完那一刻压下的完成通知现在发。
 	ReviewDone(threadID string)
-	// ReviewAsked 登记一件等主人定的事；ReviewAnswered 在主人定了之后撤掉它。
-	ReviewAsked(threadID, title string)
-	ReviewAnswered(threadID string)
 }
 
 // stretch 是一段做或改。
@@ -234,9 +232,10 @@ func (s *Service) Act(ctx context.Context, threadID string, in apigen.ThreadRevi
 			if r.State == ReviewChecking {
 				return errf(CodeRunning, "this thread is already being checked")
 			}
-			if err := s.configure(r, in.Role, in.Model, in.ThinkingLevel, nil); err != nil {
+			if err := s.configure(r, in.Role, in.Model, in.ThinkingLevel, in.Text); err != nil {
 				return err
 			}
+			s.withdraw(ctx, *r) // 有提问卡时线程算在等主人，开不了检查
 			if _, _, err := source(ctx, s.st.Q, threadID); err != nil {
 				return err
 			}
@@ -317,8 +316,11 @@ func (s *Service) change(ctx context.Context, threadID string, fn func(t db.Thre
 		return apigen.ThreadReview{}, err
 	}
 	was := r
+	if t.State == threads.StateAwaitingInput && r.State == ReviewAsking { // 只因那张提问卡在等：agent 是停着的
+		t.State = threads.StateIdle
+	}
 	if err := fn(t, &r); err != nil {
-		return apigen.ThreadReview{}, err
+		return apigen.ThreadReview{}, errors.Join(err, s.ask(ctx, was)) // 动作没成：卡还要在
 	}
 	if err := s.save(ctx, was, r); err != nil {
 		return apigen.ThreadReview{}, err
@@ -337,32 +339,105 @@ func (s *Service) save(ctx context.Context, was, r db.ThreadReview) error {
 	}
 	s.hold(r)
 	s.th.Publish(ctx, r.ThreadID)
-	if s.note == nil || was.State == r.State {
-		return nil
+	if was.State != r.State || was.ChangedAt != r.ChangedAt {
+		s.withdraw(ctx, was)
+		if err := s.ask(ctx, r); err != nil {
+			return err
+		}
 	}
-	if was.State == ReviewAsking {
-		s.note.ReviewAnswered(r.ThreadID)
-	}
-	switch r.State {
-	case ReviewAsking:
-		s.tell(ctx, r)
-	case ReviewPassed:
+	if s.note != nil && was.State != r.State && r.State == ReviewPassed {
 		s.note.ReviewDone(r.ThreadID)
 	}
 	return nil
 }
 
-// tell 把等主人定的事登记给通知。线程本身出错时已有出错通知，不再说一遍。
-func (s *Service) tell(ctx context.Context, r db.ThreadReview) {
-	if s.note == nil {
+// 提问卡上的选项。应答只带选中的文字，两种语言都认。
+var choices = map[apigen.ThreadReviewActionRequestAction][2]string{
+	apigen.ReviewAgain:  {"再改一次", "Fix once more"},
+	apigen.ReviewAccept: {"就这样收下", "Accept as is"},
+	apigen.ReviewCheck:  {"再查一次", "Check again"},
+	apigen.ReviewSkip:   {"不查了", "Don’t check"},
+}
+
+func cardID(r db.ThreadReview) string {
+	return fmt.Sprintf("%s%d", threads.ReviewUIPrefix, r.ChangedAt)
+}
+
+// ask 在线程里挂出等主人定的提问卡（重复调用幂等）。做的那边断了的不挂：线程自己有出错提示和「继续」。
+func (s *Service) ask(ctx context.Context, r db.ThreadReview) error {
+	if r.State != ReviewAsking || r.Reason == reasonBroke {
+		return nil
+	}
+	lang := 0
+	if v, err := s.st.Reader().GetOwnerLanguage(ctx); err == nil && v == string(apigen.En) {
+		lang = 1
+	}
+	can := []apigen.ThreadReviewActionRequestAction{apigen.ReviewAgain, apigen.ReviewAccept}
+	switch r.Reason {
+	case reasonRounds:
+	case ReasonSame, reasonUnsupported: // 原样再查还是一样
+		can = []apigen.ThreadReviewActionRequestAction{apigen.ReviewSkip}
+	default:
+		can = []apigen.ThreadReviewActionRequestAction{apigen.ReviewCheck, apigen.ReviewSkip}
+	}
+	options := make([]map[string]string, len(can))
+	for i, c := range can {
+		options[i] = map[string]string{"label": choices[c][lang]}
+	}
+	frame, err := json.Marshal(map[string]any{
+		"type": "extension_ui_request", "id": cardID(r), "method": "ask",
+		"questions": []any{map[string]any{"id": "review", "question": s.askTitle(ctx, r, lang), "options": options}},
+		"oryn":      map[string]string{"action": "review", "reason": r.Reason},
+	})
+	if err != nil {
+		return err
+	}
+	return s.th.RequestUI(ctx, r.ThreadID, frame)
+}
+
+func (s *Service) withdraw(ctx context.Context, r db.ThreadReview) {
+	if r.State == ReviewAsking {
+		s.th.WithdrawUI(ctx, r.ThreadID, cardID(r))
+	}
+}
+
+// Answered 收主人在提问卡上的应答。自己写了话的按「照这句再改」，没查成时则是照这句再查；关掉卡等于收下、不查了。
+func (s *Service) Answered(ctx context.Context, threadID string, resp json.RawMessage) {
+	var a struct {
+		Answers []struct {
+			SelectedOptions []string `json:"selectedOptions"`
+			CustomInput     string   `json:"customInput"`
+		} `json:"answers"`
+	}
+	r, err := s.st.Q.GetThreadReview(ctx, threadID)
+	if err == nil {
+		err = json.Unmarshal(resp, &a)
+	}
+	if err != nil {
+		slog.Warn("读取审查提问的应答失败", "thread", threadID, "err", err)
 		return
 	}
-	if r.Reason == reasonBroke {
-		if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err != nil || t.State == threads.StateError {
-			return
+	rounds := r.Reason == reasonRounds
+	in := apigen.ThreadReviewActionRequest{Action: apigen.ReviewSkip}
+	if rounds {
+		in.Action = apigen.ReviewAccept
+	}
+	if len(a.Answers) > 0 {
+		for action, labels := range choices {
+			if slices.Contains(a.Answers[0].SelectedOptions, labels[0]) || slices.Contains(a.Answers[0].SelectedOptions, labels[1]) {
+				in.Action = action
+			}
+		}
+		if text := strings.TrimSpace(a.Answers[0].CustomInput); text != "" {
+			in.Action, in.Text = apigen.ReviewCheck, &text
+			if rounds {
+				in.Action = apigen.ReviewAgain
+			}
 		}
 	}
-	s.note.ReviewAsked(r.ThreadID, s.askTitle(ctx, r))
+	if _, err := s.Act(ctx, threadID, in); err != nil {
+		slog.Warn("审查提问的应答没能执行", "thread", threadID, "action", in.Action, "err", err)
+	}
 }
 
 func (s *Service) hold(r db.ThreadReview) {
@@ -447,8 +522,8 @@ func (s *Service) loadReviews(ctx context.Context) {
 		if active(r.State) {
 			s.touch(r.ThreadID)
 		}
-		if r.State == ReviewAsking {
-			s.tell(ctx, r)
+		if err := s.ask(ctx, r); err != nil {
+			slog.Warn("挂出审查提问失败", "thread", r.ThreadID, "err", err)
 		}
 	}
 }
@@ -968,27 +1043,28 @@ func indexRole(known []agentcfg.KnownRole, role string) int {
 	return -1
 }
 
-// askTitle 是等主人定时通知里的那一句。
-func (s *Service) askTitle(ctx context.Context, r db.ThreadReview) string {
-	lang, err := s.st.Reader().GetOwnerLanguage(ctx)
-	zh := err != nil || lang != string(apigen.En)
-	pick := func(z, e string) string {
-		if zh {
-			return z
-		}
-		return e
-	}
+// askTitle 是等主人定的那一句；没谈拢的写出是哪一处。
+func (s *Service) askTitle(ctx context.Context, r db.ThreadReview, lang int) string {
+	pick := func(both ...string) string { return both[lang] }
 	switch r.Reason {
 	case reasonRounds:
-		return fmt.Sprintf(pick("查了 %d 遍还没过，还有 %d 处没改", "Checked %d times, %d left to fix"), r.Backs+1, r.Items)
-	case reasonBroke:
-		return pick("改到一半断了", "The work stopped halfway")
-	case ReasonQuota:
-		return pick("没查成，额度用完了", "Not checked: out of quota")
-	case ReasonTimeout:
-		return pick("没查成，超时了", "Not checked: it took too long")
+		tries := fmt.Sprintf(pick("查了 %d 遍还没谈拢", "still not settled after %d checks"), r.Backs+1)
+		var v apigen.ThreadCheckVerdict
+		rows, err := s.st.Q.ListThreadChecks(ctx, r.ThreadID)
+		if err != nil || len(rows) == 0 || json.Unmarshal([]byte(rows[0].Verdict), &v) != nil || len(v.Items) == 0 {
+			return tries
+		}
+		first := v.Items[0].Title
+		if n := len(v.Items); n > 1 {
+			first = fmt.Sprintf(pick("%s等 %d 处", "%s and %d more"), first, n-lang)
+		}
+		return first + pick("，", ": ") + tries
 	case ReasonSame:
-		return pick("没查成，查的和做的是同一个模型", "Not checked: same model as the one that did the work")
+		return pick("没查成，要换个人查吗？", "Not checked. Have someone else check it?")
+	case ReasonQuota:
+		return pick("额度用完了，没查成", "Out of quota, not checked")
+	case ReasonTimeout:
+		return pick("查了 20 分钟没查完", "The check took too long")
 	}
-	return pick("没查成", "Not checked")
+	return pick("没查成，再查一次吗？", "Not checked. Try again?")
 }

@@ -1430,6 +1430,24 @@ export class MockServer {
 		thread: (id) => this.threads.get(id),
 		upsert: (t) => this.upsertThread(t),
 		send: (id, text) => void this.runPrompt(id, text),
+		ask: async (id, req) => {
+			this.pendingUi.set(id, [...(this.pendingUi.get(id) ?? []), req]);
+			this.frame(id, req);
+			this.refreshThreadState(id);
+			return this.waitFor(req.id);
+		},
+		withdraw: (id, reqId) => {
+			this.pendingUi.set(
+				id,
+				(this.pendingUi.get(id) ?? []).filter((r) => r.id !== reqId),
+			);
+			this.broadcast(
+				{ type: "ui.resolved", threadId: id, requestId: reqId },
+				id,
+			);
+			this.waiters.delete(reqId);
+			this.refreshThreadState(id);
+		},
 	});
 	private readonly btwTimers = new Map<
 		string,

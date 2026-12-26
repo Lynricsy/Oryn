@@ -21521,7 +21521,7 @@ export interface components {
         ThreadReviewActionRequest: {
             /** @enum {string} */
             action: "check" | "again" | "accept" | "skip" | "stop";
-            /** @description 只用于 `again` */
+            /** @description `again`：主人补的话；`check`：重点查什么 */
             text?: string;
             /** @description 只用于 `check`：换成谁查 */
             role?: string;
@@ -21559,6 +21559,8 @@ export interface components {
              * @description 进入这一步的时刻
              */
             changedAt: number;
+            /** @description `checking`：查的那边正在做什么 */
+            activity?: string;
         };
         /** @description 一步：做 / 改（`work`）或查（`check`） */
         ThreadReviewStep: {
@@ -21626,6 +21628,8 @@ export interface components {
             role?: string;
             /** @description 同 `ThreadReview.roleAlias` */
             roleAlias?: string;
+            /** @description 这条线程的第几件事；相同的是同一件事的几遍 */
+            cycle: number;
             /** @description provider/id */
             model?: string;
             focus?: string;

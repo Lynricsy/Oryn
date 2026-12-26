@@ -22,6 +22,7 @@ import { HEALTH_CARD_TOOL } from "../../lib/health-card";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
+import { CHECK_ROW } from "../review/check-rows";
 import type { BubbleRow } from "./bubble-rows";
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
@@ -81,10 +82,11 @@ function isProcessRow(row: BubbleRow): boolean {
 	return PROCESS_MESSAGES.has(customOf(row)?.customType);
 }
 
-/** 会话分隔与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
+/** 会话分隔、换人查与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
 export function isTurnBreak(row: BubbleRow | undefined): boolean {
 	if (row?.kind === "session_divider") return true;
 	const custom = customOf(row);
+	if (custom?.customType === CHECK_ROW) return true;
 	return custom !== undefined && isSkillPromptCustomMessage(custom);
 }
 

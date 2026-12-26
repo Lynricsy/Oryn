@@ -76,6 +76,7 @@ import {
 	useNow,
 	usePaneLink,
 } from "./pane-parts";
+import { ReviewBranch, ReviewMark } from "./ReviewBranch";
 
 type Project = Schemas["Project"];
 type ThreadSubagent = Schemas["ThreadSubagent"];
@@ -359,7 +360,10 @@ export const ThreadRow = memo(function ThreadRow({
 	now,
 	time,
 	project,
+	inbox,
 }: {
+	/** 在「需要你」里：只写问题，不挂审查行 */
+	inbox?: boolean;
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
 	childMap?: ReadonlyMap<string, Thread[]>;
@@ -425,6 +429,9 @@ export const ThreadRow = memo(function ThreadRow({
 						{title}
 					</span>
 					{project && <ProjectMark name={project.name} icon={project.icon} />}
+					{thread.review?.state === "passed" && (
+						<ReviewMark review={thread.review} />
+					)}
 					{thread.schedule?.enabled && (
 						// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
 						<span
@@ -511,6 +518,13 @@ export const ThreadRow = memo(function ThreadRow({
 					</span>
 				)}
 			</ThreadLink>
+			{!inbox && (
+				<ReviewBranch
+					thread={thread}
+					depth={depth}
+					more={Boolean(thread.subagents?.length || kids?.length)}
+				/>
+			)}
 			{thread.subagents?.map((sub, i, subs) => (
 				<TreeBranch
 					key={`sa:${sub.id}`}
@@ -1191,7 +1205,7 @@ const ThreadList = memo(function ThreadList({
 					>
 						{() =>
 							groups.needsYou.map((th) => (
-								<ThreadRow key={th.id} thread={th} now={now} />
+								<ThreadRow key={th.id} thread={th} now={now} inbox />
 							))
 						}
 					</Group>
