@@ -766,7 +766,7 @@ export class MockRepo {
 				],
 			});
 		const routes =
-			/^(refs|branches|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
+			/^(refs|branches|tags|compare|release-notes|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
 				rest,
 			);
 		if (!routes && !search) return null;
@@ -777,6 +777,13 @@ export class MockRepo {
 		const q = url.searchParams;
 		if (rest === "refs") return this.refs(prj, q);
 		if (rest === "branches") return this.branches(prj);
+		if (rest === "tags") return this.tags(prj);
+		if (rest === "compare")
+			return this.compare(prj, s, q.get("from") ?? "", q.get("to") ?? "");
+		if (rest === "release-notes")
+			return TAGS.some(([name]) => name === q.get("tag"))
+				? json({ body: "## 新功能\n\n- 能跟人打招呼了" })
+				: error(404, "ref_not_found", "ref 不存在");
 		if (routes?.[2] !== undefined) {
 			const sha = routes[2];
 			if (!SHA_RE.test(sha)) return error(400, "invalid_request", "sha 无效");
@@ -920,6 +927,79 @@ export class MockRepo {
 				: {}),
 			...(cursor ? {} : { total: all.length }),
 		});
+	}
+
+	private tags(p: Project): Response {
+		const tip = BRANCHES[0]?.[1];
+		if (!hasData(p) || !tip) return error(404, "ref_not_found", "ref 不存在");
+		const own = (sha: string) => history(sha).length;
+		const range = (n: number) => ({ commits: n, mainline: n });
+		const [latest] = TAGS;
+		const body: Schemas["ProjectRepoTagList"] = {
+			base: "main",
+			baseCommit: tip.sha,
+			truncated: false,
+			unreleased: range(own(tip.sha) - (latest ? own(latest[1].sha) : 0)),
+			...(latest ? { latest: latest[0] } : {}),
+			tags: TAGS.map(([name, c]) => ({
+				name,
+				commit: c.sha,
+				ts: c.ts,
+				version: true,
+				prefix: "",
+				prerelease: false,
+				count: range(own(c.sha)),
+			})),
+		};
+		return json(body);
+	}
+
+	private compare(p: Project, s: Status, from: string, to: string): Response {
+		const end = this.resolve(p, s, to);
+		const start = from ? this.resolve(p, s, from) : undefined;
+		if (!end || (from && !start))
+			return error(404, "ref_not_found", "ref 不存在");
+		const old = new Set(start ? history(start).map((c) => c.sha) : []);
+		const commits = history(end).filter((c) => !old.has(c.sha));
+		const areas = new Map<string, { files: number; lines: number }>();
+		let additions = 0;
+		let deletions = 0;
+		for (const c of commits) {
+			const stat = statOf(c);
+			additions += stat.additions;
+			deletions += stat.deletions;
+			for (const path of Object.keys(c.changes)) {
+				const name = path.includes("/") ? (path.split("/")[0] ?? "") : "";
+				const a = areas.get(name) ?? { files: 0, lines: 0 };
+				areas.set(name, {
+					files: a.files + 1,
+					lines: a.lines + (stat.additions + stat.deletions) / stat.files,
+				});
+			}
+		}
+		const body: Schemas["ProjectRepoComparison"] = {
+			...(start ? { from: start } : {}),
+			to: end,
+			total: commits.length,
+			mainline: commits.length,
+			commits: commits.map((c) => ({
+				...this.commitOf(p.id, c),
+				stat: statOf(c),
+			})),
+			files: new Set(commits.flatMap((c) => Object.keys(c.changes))).size,
+			additions,
+			deletions,
+			areas: [...areas]
+				.map(([name, a]) => ({
+					name,
+					files: a.files,
+					lines: Math.round(a.lines),
+				}))
+				.sort((a, b) => b.lines - a.lines),
+			statsPending: false,
+			truncated: false,
+		};
+		return json(body);
 	}
 
 	/** 演示：第二条分支有一个检查在跑的 PR。 */

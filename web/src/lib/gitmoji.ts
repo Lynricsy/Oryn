@@ -126,12 +126,62 @@ const TYPE_GLYPHS: Readonly<Record<string, string>> = {
 	merge: "🔀",
 	revert: "⏪️",
 };
+/** 按类型归类时用的几种；`ci` 与 `build` 合成一种，`merge`、`revert` 不单列。 */
+export const COMMIT_KINDS = [
+	"feat",
+	"fix",
+	"perf",
+	"refactor",
+	"style",
+	"docs",
+	"test",
+	"build",
+	"chore",
+] as const;
+export type CommitKind = (typeof COMMIT_KINDS)[number];
+
+/** 没写类型时，从 gitmoji 认出是哪一种（只收含义明确的） */
+const GLYPH_KIND: Readonly<Record<string, CommitKind>> = {
+	"✨": "feat",
+	"🎉": "feat",
+	"🐛": "fix",
+	"🚑": "fix",
+	"🚑️": "fix",
+	"🩹": "fix",
+	"🔒": "fix",
+	"🔒️": "fix",
+	"⚡": "perf",
+	"⚡️": "perf",
+	"♻️": "refactor",
+	"💄": "style",
+	"🎨": "style",
+	"📝": "docs",
+	"✅": "test",
+	"👷": "build",
+	"💚": "build",
+	"📦️": "build",
+	"🔧": "chore",
+	"🔖": "chore",
+};
+
+/** 一种提交的图，用在分组标题上。 */
+export const kindGlyph = (kind: CommitKind): string => TYPE_GLYPHS[kind] ?? "";
+
+function kindOf(type: string, glyph?: string): CommitKind | undefined {
+	if (type === "ci") return "build";
+	return (COMMIT_KINDS.find((k) => k === type) ??
+		(glyph && GLYPH_KIND[glyph]) ??
+		undefined) as CommitKind | undefined;
+}
+
 const TYPE_RE = /^([A-Za-z]+)(?:\(([^)]*)\))?!?:\s*/;
 const PULL_RE = /\s*\(#(\d+)\)$/;
 
 export interface CommitTitle {
 	/** 提交类型的图：标题里的 gitmoji，没有时按类型取；认不出类型时缺省 */
 	glyph?: string;
+	/** 哪一种提交；合并提交与认不出的没有 */
+	kind?: CommitKind;
 	/** `type(scope):` 里的 scope */
 	scope?: string;
 	/** 标题结尾 `(#123)` 里的编号 */
@@ -154,8 +204,10 @@ export function describeCommit(subject: string): CommitTitle {
 		(/^Merge (pull request|branch|remote-tracking|tag|commit)\b/.test(rest)
 			? TYPE_GLYPHS.merge
 			: undefined);
+	const kind = kindOf(type ? (head?.[1]?.toLowerCase() ?? "") : "", glyph);
 	return {
 		...(icon ? { glyph: icon } : {}),
+		...(kind ? { kind } : {}),
 		...(scope ? { scope } : {}),
 		...(pull ? { pull: Number(pull[1]) } : {}),
 		title: (pull ? rest.slice(0, pull.index) : rest) || text,
