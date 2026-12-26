@@ -107,7 +107,7 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 				});
 				if (generation === intentGeneration()) navigate("/");
 			} else if (threadId) {
-				if (text) insertIntoComposer(threadId, text);
+				if (text) insertIntoComposer(threadId, text, { own: true });
 				const items = [
 					...got.attachments.map((a) => ({
 						name: a.name,
