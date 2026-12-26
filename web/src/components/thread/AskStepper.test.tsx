@@ -101,7 +101,7 @@ describe("多问题 ask 分步填写", () => {
 	it("汇总页点一项回去改，改完回到汇总并聚焦那一项，最后只提交一次", () => {
 		mount();
 		fill();
-		expect(screen.getByText("检查你的回答，点某一项可以修改")).toHaveFocus();
+		expect(screen.getByText("检查你的回答")).toHaveFocus();
 		click(/用哪个数据库/);
 		fireEvent.click(radio("Postgres"));
 		click("回到汇总");

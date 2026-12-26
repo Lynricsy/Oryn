@@ -5195,6 +5195,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一个线程里主人的每一次提问
+         * @description 按提问分段的滚动条与提问列表的数据源：当前活动分支上主人的提问，按 `seq` 升序，不分页，用来显示和跳到还没加载的
+         *     那一段对话。自动消息不算提问，也不出现在结果里。口径见 docs/protocol.md「对话目录」。
+         */
+        get: operations["getThreadOutline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/find": {
         parameters: {
             query?: never;
@@ -18286,6 +18309,32 @@ export interface components {
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
+        };
+        ThreadOutline: {
+            turns: components["schemas"]["ThreadOutlineTurn"][];
+        };
+        /** @description 主人的一次提问，到下一次提问之前算一轮 */
+        ThreadOutlineTurn: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 提问条目在线程内的序号（定位用）
+             */
+            seq: number;
+            /** @description 提问的时间；条目没有时间时省略 */
+            at?: components["schemas"]["TimestampMs"];
+            /** @description 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空 */
+            text: string;
+            /**
+             * Format: int64
+             * @description 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+             */
+            chars: number;
+            /**
+             * @description 这一轮没做完：最后一条回复是出错或被停下的
+             * @enum {string}
+             */
+            stopped?: "error" | "aborted";
         };
         ThreadFindResults: {
             hits: components["schemas"]["ThreadFindHit"][];
@@ -32297,6 +32346,38 @@ export interface operations {
                 };
             };
             /** @description `search_timeout`：查询超过服务端期限被中断（带 `Retry-After`），换更具体的词或稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadOutline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 提问目录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOutline"];
+                };
+            };
+            /** @description `search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

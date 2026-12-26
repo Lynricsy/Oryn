@@ -14,24 +14,46 @@
 import { useSyncExternalStore } from "react";
 import { host, type NativeSinkHost } from "./host";
 
-/** 最新值覆盖、同时至多一个在途：桥慢的时候不排队。拒绝只记日志（`tag` 标明是哪个原生部件）。 */
+/** 在途请求的期限：过了还没有应答就不再等它，放行排着的最新一份。 */
+export interface LatestLimit {
+	ms: number;
+	setTimeout(cb: () => void, ms: number): number;
+	clearTimeout(id: number): void;
+}
+
+/**
+ * 最新值覆盖、同时至多一个在途：桥慢的时候不排队。拒绝只记日志（`tag` 标明是哪个原生部件）。
+ * 给了 `limit` 时，应答丢了也不会一直堵着：到期后有新值才发新值，没有新值不重发旧的。
+ */
 export function latest<T>(
 	send: (v: T) => Promise<unknown>,
 	tag: string,
+	limit?: LatestLimit,
 ): (v: T) => void {
 	let busy = false;
+	let seq = 0;
 	let next: { v: T } | null = null;
 	const pump = () => {
 		if (busy || !next) return;
 		const { v } = next;
 		next = null;
 		busy = true;
+		seq += 1;
+		const mine = seq;
+		const timer = limit?.setTimeout(() => {
+			if (mine !== seq) return;
+			busy = false;
+			pump();
+		}, limit.ms);
 		void send(v)
 			.then(
 				() => undefined,
 				(e) => console.warn(`[host] ${tag}`, e),
 			)
 			.finally(() => {
+				if (timer !== undefined) limit?.clearTimeout(timer);
+				// 过期后已放行了新的：迟到的应答不影响它
+				if (mine !== seq) return;
 				busy = false;
 				pump();
 			});
