@@ -1,0 +1,706 @@
+/* Bot 对话和群聊共用的右侧栏。颜色只用 tokens.css 的变量；不铺底色、不加毛玻璃，由外面的纸面负责。 */
+.rail {
+	--rail-ledge: color-mix(in oklab, var(--text) 16%, var(--panel));
+	--rail-ledge-edge: color-mix(in oklab, var(--text) 26%, var(--panel));
+	--rail-frame: oklch(1 0 0);
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-width: 0;
+	overflow: hidden;
+}
+:root[data-theme="dark"] .rail {
+	--rail-frame: oklch(0.89 0.01 var(--tint-h));
+}
+.rail-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.rail-top {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	height: 44px;
+	padding: 0 8px 0 14px;
+	gap: 2px;
+	pointer-events: none;
+}
+.rail-top > :is(button, a, div) {
+	pointer-events: auto;
+}
+.rail[data-compact] .rail-top {
+	padding-left: 6px;
+}
+/* 返回按钮的字让位给滚上来的名字 */
+.rail-lead-text {
+	opacity: calc(1 - var(--p, 0) * 3);
+}
+
+/* 页头 */
+.rail-head-pin {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	height: 0;
+}
+.rail-head {
+	position: absolute;
+	inset: 0 0 auto;
+}
+.rail-head-in {
+	position: absolute;
+	inset: 0 0 56px;
+	overflow: hidden;
+}
+.rail-head[data-at="big"] .rail-head-in {
+	overflow: visible;
+}
+.rail-head-face,
+.rail-head-title,
+.rail-head-line {
+	position: absolute;
+	left: 0;
+	top: var(--shift, 0);
+	transform-origin: 0 0;
+}
+.rail-head-face {
+	display: flex;
+	line-height: 0;
+	transform-origin: 50% 50%;
+	pointer-events: none;
+	opacity: 0;
+}
+.rail-head-title,
+.rail-head-line {
+	width: max-content;
+}
+.rail-head-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 20px;
+	line-height: 27px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+.rail-line {
+	display: inline-flex;
+	max-width: 100%;
+	min-width: 0;
+	align-items: center;
+	gap: 7px;
+	min-height: 26px;
+	padding: 0 10px;
+	border-radius: 13px;
+	corner-shape: round;
+	font-size: 13.5px;
+	color: var(--text-muted);
+}
+button.rail-line:hover {
+	background: var(--hover);
+}
+.rail-line[data-mood="wait"] {
+	color: var(--accent-ink);
+	font-weight: 500;
+}
+.rail-line[data-mood="err"] {
+	color: var(--bad-ink);
+	font-weight: 500;
+}
+.rail-head-bar {
+	position: absolute;
+	inset: 0 88px auto 8px;
+	height: 44px;
+	border-radius: 12px;
+}
+.rail-head-bar[hidden] {
+	display: none;
+}
+.rail-head-bar:hover {
+	background: color-mix(in oklab, var(--text) 5%, transparent);
+}
+.rail[data-compact] .rail-head-bar {
+	left: 46px;
+}
+.rail-head-tabs {
+	position: absolute;
+	inset: auto 0 0;
+	height: 56px;
+	padding: 6px 12px 10px;
+}
+.rail-tabs {
+	position: relative;
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	height: 40px;
+	padding: 4px;
+	border-radius: 20px;
+	corner-shape: round;
+	background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+.rail-tabs button {
+	position: relative;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border-radius: 16px;
+	corner-shape: round;
+	color: var(--text-muted);
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+.rail-tabs button:is(:hover, [aria-selected="true"]) {
+	color: var(--text);
+}
+.rail-tabs button + button:not([aria-selected="true"])::before {
+	content: "";
+	position: absolute;
+	inset: 9px auto 9px 0;
+	width: 1px;
+	background: var(--line);
+}
+.rail-tabs button[aria-selected="true"] + button::before {
+	opacity: 0;
+}
+.rail-tabs-thumb {
+	position: absolute;
+	inset: 3px auto 3px 3px;
+	border-radius: 16px;
+	corner-shape: round;
+	background: var(--raised);
+	box-shadow:
+		var(--sh-xs),
+		inset 0 0 0 1px var(--glass-line);
+	transition: transform 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+:root:not([data-theme="dark"]) .rail-tabs-thumb {
+	background: var(--panel);
+}
+.rail-tabs-news {
+	position: absolute;
+	top: 7px;
+	left: calc(50% + 8px);
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--brand);
+}
+
+/* 分页与点开的一层 */
+.rail-panes {
+	padding: 4px 4px 24px;
+}
+.rail-panes :is(button, input, textarea, a) {
+	scroll-margin-top: 108px;
+}
+.rail-pane > * {
+	animation: rail-pane-in 0.3s cubic-bezier(0.22, 0.9, 0.3, 1) backwards;
+}
+@keyframes rail-pane-in {
+	from {
+		transform: translateX(var(--from, 0));
+		opacity: 0;
+	}
+}
+.rail:has(> .rail-layer) > :not(.rail-layer) {
+	visibility: hidden;
+}
+.rail-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes rail-layer-in {
+	from {
+		transform: translateX(24px);
+		opacity: 0;
+	}
+}
+.rail-layer-top {
+	display: flex;
+	align-items: center;
+	height: 44px;
+	flex: none;
+	gap: 2px;
+	padding: 0 8px;
+}
+
+/* 台面 */
+.rail-stage {
+	position: absolute;
+	inset: var(--shift, 0) 0 auto;
+}
+.rail-stage-sky,
+.rail-stage-dots,
+.rail-stage-glow {
+	position: absolute;
+	pointer-events: none;
+}
+.rail-stage-sky {
+	inset: 0;
+	opacity: var(--sky, 1);
+	background:
+		radial-gradient(
+			60% 62% at 26% 26%,
+			oklch(0.9 0.07 200 / 0.75),
+			transparent 72%
+		),
+		radial-gradient(
+			52% 56% at 80% 34%,
+			oklch(0.93 0.06 70 / 0.7),
+			transparent 72%
+		),
+		radial-gradient(
+			60% 60% at 56% 76%,
+			oklch(0.92 0.05 265 / 0.7),
+			transparent 74%
+		);
+	mask-image: linear-gradient(#000 60%, transparent);
+}
+:root[data-theme="dark"] .rail-stage-sky {
+	background:
+		radial-gradient(
+			60% 62% at 26% 26%,
+			oklch(0.42 0.07 200 / 0.6),
+			transparent 72%
+		),
+		radial-gradient(
+			52% 56% at 80% 34%,
+			oklch(0.42 0.07 60 / 0.42),
+			transparent 72%
+		),
+		radial-gradient(
+			60% 60% at 56% 76%,
+			oklch(0.36 0.07 265 / 0.55),
+			transparent 74%
+		);
+}
+.rail-stage-dots {
+	inset: 10px 0 14px;
+	opacity: calc(var(--sky, 1) * 0.9);
+	background-image: radial-gradient(
+		circle,
+		color-mix(in oklab, var(--text) 26%, transparent) 1px,
+		transparent 1.3px
+	);
+	background-size: 14px 14px;
+	background-position: center;
+	mask-image: radial-gradient(
+		ellipse 66% 62% at 50% 46%,
+		#000 10%,
+		transparent 82%
+	);
+}
+.rail-stage-glow {
+	left: 50%;
+	bottom: 0;
+	width: 300px;
+	height: 190px;
+	translate: -50% 0;
+	object-fit: cover;
+	filter: blur(34px) saturate(1.6);
+	mix-blend-mode: color;
+	opacity: calc(var(--sky, 1) * 0.85);
+	mask-image: radial-gradient(
+		ellipse 60% 70% at 50% 60%,
+		#000 20%,
+		transparent 78%
+	);
+}
+.rail-stage-ledge {
+	position: absolute;
+	inset: auto 0 8px;
+	z-index: 1;
+	height: 7px;
+	opacity: var(--shelf, 1);
+	background: var(--rail-ledge);
+	box-shadow:
+		0 2px 0 var(--rail-ledge-edge),
+		0 12px 18px -8px oklch(var(--shadow-color) / 0.3);
+}
+.rail-cast {
+	position: absolute;
+	inset: 0 0 4px;
+	z-index: 2;
+	display: flex;
+	align-items: flex-end;
+	justify-content: center;
+	transform-origin: 50% 100%;
+	will-change: transform;
+}
+.rail-one {
+	position: relative;
+	display: block;
+	flex: none;
+	width: 320px;
+	height: 204px;
+}
+.rail-stage:not([data-n="1"]) .rail-one {
+	width: 97px;
+	height: 93px;
+}
+button.rail-one {
+	transition: translate 0.2s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+button.rail-one:hover {
+	translate: 0 -3px;
+}
+.rail-head:not([data-at="big"]) :is(.rail-cast, .rail-stage-side) {
+	pointer-events: none;
+}
+.rail-stage-side {
+	position: absolute;
+	bottom: 9px;
+	z-index: 3;
+	display: flex;
+	gap: 5px;
+	opacity: var(--shelf, 1);
+}
+.rail-stage-side[data-side="left"] {
+	left: 14px;
+}
+.rail-stage-side[data-side="right"] {
+	right: 14px;
+	flex-direction: row-reverse;
+}
+.rail-perch {
+	position: relative;
+	display: block;
+	border-radius: 10px;
+	animation: rail-perch-in 0.42s cubic-bezier(0.3, 1.4, 0.5, 1) backwards;
+	transition: translate 0.18s;
+}
+.rail-perch:hover {
+	translate: 0 -3px;
+}
+.rail-perch .rail-face {
+	background: var(--raised);
+	box-shadow:
+		0 0 0 2px var(--rail-frame),
+		0 4px 10px -3px oklch(var(--shadow-color) / 0.5);
+}
+:root[data-theme="dark"] .rail-perch .rail-face {
+	box-shadow:
+		0 0 0 1.5px var(--line-strong),
+		0 4px 10px -3px oklch(var(--shadow-color) / 0.5);
+}
+@keyframes rail-perch-in {
+	from {
+		transform: translateY(24px);
+		opacity: 0;
+	}
+}
+.rail-bubble {
+	position: absolute;
+	right: 72px;
+	top: 30px;
+	z-index: 4;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	min-width: 26px;
+	height: 26px;
+	border-radius: 13px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 15px;
+	font-weight: 700;
+	line-height: 1;
+	box-shadow:
+		0 0 0 3px var(--panel),
+		var(--sh-sm);
+	animation: rail-bubble-in 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+}
+@keyframes rail-bubble-in {
+	from {
+		transform: scale(0.4);
+		opacity: 0;
+	}
+}
+.rail-one:has([data-free]) .rail-bubble {
+	right: 96px;
+	top: 58px;
+}
+.rail-stage:not([data-n="1"]) .rail-one .rail-bubble {
+	right: 6px;
+	top: 2px;
+	scale: 0.7;
+}
+.rail-bubble[data-mood="err"] {
+	background: var(--bad);
+	color: var(--panel);
+}
+.rail-bubble[data-mood="run"] {
+	padding: 0 8px;
+	background: var(--raised);
+	color: var(--text-muted);
+}
+.rail-bubble i {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: currentColor;
+	animation: rail-dot 1.2s infinite;
+}
+.rail-bubble i:nth-child(2) {
+	animation-delay: 0.15s;
+}
+.rail-bubble i:nth-child(3) {
+	animation-delay: 0.3s;
+}
+@keyframes rail-dot {
+	0%,
+	60%,
+	100% {
+		opacity: 0.35;
+	}
+	30% {
+		opacity: 1;
+	}
+}
+.rail-bubble[data-small] {
+	right: -7px;
+	top: -9px;
+	min-width: 16px;
+	height: 16px;
+	gap: 2px;
+	border-radius: 8px;
+	font-size: 11px;
+	box-shadow: 0 0 0 2px var(--panel);
+}
+.rail-bubble[data-small][data-mood="run"] {
+	padding: 0 5px;
+	color: var(--text);
+}
+.rail-bubble[data-small] i {
+	width: 3px;
+	height: 3px;
+}
+
+/* 自己设的头像：图片和单色字装进相框，emoji 直接站着；状态画在外圈 */
+.rail-portrait {
+	--s: 150px;
+	position: absolute;
+	left: 50%;
+	bottom: 11px;
+	width: var(--s);
+	height: var(--s);
+	margin-left: calc(var(--s) / -2);
+	transform-origin: 50% 100%;
+}
+.rail-stage:not([data-n="1"]) .rail-portrait {
+	--s: 68px;
+	bottom: 4px;
+}
+.rail-portrait::after {
+	content: "";
+	position: absolute;
+	inset: auto 8% -5px;
+	z-index: -1;
+	height: 12px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: radial-gradient(
+		closest-side,
+		oklch(var(--shadow-color) / 0.42),
+		transparent
+	);
+}
+.rail-portrait-in {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	overflow: hidden;
+	border: calc(var(--s) * 0.034) solid var(--rail-frame);
+	border-radius: calc(var(--s) * 0.3);
+	corner-shape: round;
+	background: linear-gradient(
+		160deg,
+		color-mix(in oklab, var(--brand) 62%, white),
+		var(--brand)
+	);
+	box-shadow:
+		0 0 0 1px oklch(var(--shadow-color) / 0.14),
+		0 10px 24px -10px oklch(var(--shadow-color) / 0.5),
+		0 2px 5px oklch(var(--shadow-color) / 0.12);
+	color: var(--brand-fg);
+	font-size: calc(var(--s) * 0.5);
+	font-weight: 600;
+	line-height: 1;
+}
+.rail-portrait-in > img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.rail-portrait[data-default] .rail-portrait-in > * {
+	border-radius: 0;
+}
+.rail-portrait[data-free] .rail-portrait-in {
+	overflow: visible;
+	place-items: end center;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	font-size: calc(var(--s) * 0.8);
+	font-weight: 400;
+	line-height: 1.12;
+}
+.rail-portrait-ring {
+	position: absolute;
+	inset: calc(var(--s) * -0.045);
+	width: calc(100% + var(--s) * 0.09);
+	height: calc(100% + var(--s) * 0.09);
+	overflow: visible;
+	opacity: 0;
+	transition: opacity 0.2s;
+}
+.rail-portrait-ring rect {
+	fill: none;
+	stroke: var(--brand);
+	stroke-width: 2.8;
+	stroke-linecap: round;
+}
+.rail-portrait:not([data-mood="idle"]) .rail-portrait-ring {
+	opacity: 1;
+}
+.rail-portrait[data-mood="err"] .rail-portrait-ring rect {
+	stroke: var(--bad);
+}
+.rail-portrait[data-mood="run"] .rail-portrait-ring rect {
+	stroke-dasharray: 26 74;
+	animation: rail-ring 2.2s linear infinite;
+}
+@keyframes rail-ring {
+	to {
+		stroke-dashoffset: -100;
+	}
+}
+/* 滚动、收起和点开一层时停掉循环动作 */
+.rail-stage[data-still] :is(.rail-portrait-ring rect, .rail-bubble i) {
+	animation-play-state: paused;
+}
+
+/* 行首图上的状态角标 */
+.rail-pic {
+	position: relative;
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+}
+.rail-badge {
+	position: absolute;
+	right: -4px;
+	bottom: -4px;
+	display: grid;
+	place-items: center;
+	width: 15px;
+	height: 15px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--panel);
+	color: var(--panel);
+	box-shadow: 0 0 0 2px var(--panel);
+}
+.rail-badge[data-state="wait"] {
+	background: var(--brand);
+	color: var(--brand-fg);
+}
+.rail-badge[data-state="err"] {
+	background: var(--bad);
+}
+.rail-badge:is([data-state="done"], [data-state="stopped"]) {
+	background: var(--text-faint);
+}
+.rail-badge[data-state="run"]::after {
+	content: "";
+	width: 11px;
+	height: 11px;
+	border: 2px solid var(--line-strong);
+	border-top-color: var(--good);
+	border-radius: 50%;
+	corner-shape: round;
+	animation: rail-spin 1.1s linear infinite;
+}
+@keyframes rail-spin {
+	to {
+		rotate: 1turn;
+	}
+}
+
+/* 页头开关角上的「几件等你」 */
+.rail-count {
+	position: absolute;
+	top: -1px;
+	right: 2px;
+	min-width: 17px;
+	height: 17px;
+	padding: 0 4px;
+	border-radius: 9px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 17px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+
+/* 从事项行跳到等你的那张卡：让出收成一条的页头和分页 */
+.rail-scroll [data-attention-card] {
+	scroll-margin-top: 116px;
+}
+
+/* 名字旁边的小圆钮：换头像、改名。收成一条时让位 */
+.rail-edit {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	flex: none;
+	border-radius: 50%;
+	corner-shape: round;
+	color: var(--text-muted);
+	box-shadow: inset 0 0 0 1px var(--line-strong);
+	opacity: calc(1 - var(--p, 0) * 3);
+	transition:
+		background-color 0.15s,
+		scale 0.12s;
+}
+.rail-edit:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+.rail-edit:active {
+	scale: 0.92;
+}
+.rail[data-compact] .rail-edit {
+	width: 32px;
+	height: 32px;
+}
+/* 触屏上点按范围补到 44 以上，看着不变 */
+.rail[data-compact] .rail-edit::after {
+	content: "";
+	position: absolute;
+	inset: -7px;
+}
