@@ -24140,6 +24140,8 @@ export interface components {
             appendSystemPrompt?: string;
             /** @description 工作线程允许的工具白名单（省略 = 不限制；空数组 `[]` = 禁用全部内置工具；由 orbd 在启动时与实际注册工具取交集生效）；只有普通工作线程接受 */
             tools?: string[];
+            /** @description 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受 */
+            bare?: boolean;
             language?: components["schemas"]["LanguageCode"];
             /**
              * @description M33：是否给工作线程主 agent 视图工具（render_ui / render_html）。为真时 orbd 设 `ORYN_VIEW_TOOLS` 指向受管的

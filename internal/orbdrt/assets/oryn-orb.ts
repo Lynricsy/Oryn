@@ -3898,6 +3898,14 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		registerDesktopRecord(pi);
 		registerBrowserLogin(pi);
 	}
+	if (process.env.ORYN_BARE === "1") {
+		// 换人查的检查对话：操作说明里的事它都做不了，只留环境异常（依赖没装上会影响检查）
+		pi.on("before_agent_start", (event: BeforeAgentStartEvent): BeforeAgentStartEventResult => {
+			const lines = [linkedReposGuide(), ...statusLines()].filter((l) => l);
+			return lines.length ? { systemPrompt: [...event.systemPrompt, lines.join("\n")] } : {};
+		});
+		return;
+	}
 	pi.on("before_agent_start", async (event: BeforeAgentStartEvent, ctx): Promise<BeforeAgentStartEventResult> => {
 		const sandbox = sandboxSock ? await sandboxStatus(sandboxSock) : undefined;
 		const docker = dockerGuide(sandbox);

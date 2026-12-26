@@ -124,6 +124,7 @@ func TestWorkThreadRolePromptAndTools(t *testing.T) {
 		InitFrames:         []apigen.OmpFrame{{"type": "open_session", "sessionDir": "~/.oryn/threads/" + thread1}},
 		AppendSystemPrompt: &extra,
 		Tools:              &allow,
+		Bare:               new(true),
 	}, &res))
 	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 
@@ -132,6 +133,8 @@ func TestWorkThreadRolePromptAndTools(t *testing.T) {
 	assert.Contains(t, rec.Args, "--append-system-prompt")
 	assert.Contains(t, rec.Args, promptFile)
 	assert.NotContains(t, rec.Args, "--no-tools")
+	assert.Contains(t, rec.Args, "--no-skills")
+	assert.Equal(t, "1", rec.Env["ORYN_BARE"])
 	assert.Equal(t, `["read","grep"]`, rec.Env["ORYN_ROLE_TOOLS"])
 	assert.Equal(t, "0", rec.Env["PI_AUTO_QA"])
 	gotPrompt, err := os.ReadFile(promptFile)
@@ -159,7 +162,7 @@ func TestWorkThreadRolePromptAndTools(t *testing.T) {
 	require.NoError(t, cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID:   threadNil,
 		SessionDir: "~/.oryn/threads/" + threadNil,
-		Env:        map[string]string{"FAKEOMP_DUMP_DIR": dump, "ORYN_ROLE_TOOLS": `["read"]`},
+		Env:        map[string]string{"FAKEOMP_DUMP_DIR": dump, "ORYN_ROLE_TOOLS": `["read"]`, "ORYN_BARE": "1"},
 		InitFrames: []apigen.OmpFrame{{"type": "open_session", "sessionDir": "~/.oryn/threads/" + threadNil}},
 	}, &res))
 	cp.waitNotif(t, 0, "agent.status", statusIs(threadNil, "ready"))

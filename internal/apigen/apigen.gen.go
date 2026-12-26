@@ -15147,6 +15147,9 @@ type LinkCtlAgentStartParams struct {
 	// AppendSystemPrompt 追加到工作线程系统提示词末尾的文本（由 orbd 写入文件并以 `--append-system-prompt` 传入 omp）；只有普通工作线程接受
 	AppendSystemPrompt *string `json:"appendSystemPrompt,omitempty"`
 
+	// Bare 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受
+	Bare *bool `json:"bare,omitempty"`
+
 	// Cwd runner 形态（M11b）必填，且须在声明的目录或已登记的 worktree 之内（否则 `dir_not_served`）；`sessionDir` 须在 `$HOME/.oryn/threads/` 之下
 	Cwd string            `json:"cwd"`
 	Env map[string]string `json:"env"`
