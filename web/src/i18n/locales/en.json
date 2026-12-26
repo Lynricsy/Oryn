@@ -1673,8 +1673,79 @@
 		"imagesCount": "{{count}} image(s)"
 	},
 	"ui": {
-		"approvalOrigin": "Origin",
-		"approvalReason": "Reason",
+		"approval": {
+			"agent": "The agent",
+			"high": "High risk",
+			"unknown": "Can’t tell",
+			"unknownHint": "No danger rule matched, but what it changes is unclear",
+			"deny": "Deny",
+			"note": "Add reason",
+			"notePlaceholder": "Tell the agent what to do instead",
+			"denyWithNote": "Deny with reason",
+			"more": "More",
+			"ellipsis": "{{action}}…",
+			"run": "Run",
+			"allow": "Allow",
+			"sureRun": "Run it",
+			"sureAllow": "Allow it",
+			"readAll": "Show all",
+			"hidden_one": "{{count}} more line",
+			"hidden_other": "{{count}} more lines",
+			"truncated": "The content is incomplete, so you can only deny.",
+			"session": "Allow for this session",
+			"sessionScope": "{{name}} won’t ask again in this session.",
+			"title": {
+				"command": "{{who}} wants to run a command",
+				"code": "{{who}} wants to run code",
+				"edit": "{{who}} wants to edit {{name}}",
+				"editUnknown": "{{who}} wants to edit files",
+				"edits_one": "{{who}} wants to edit {{count}} file",
+				"edits_other": "{{who}} wants to edit {{count}} files",
+				"read": "{{who}} wants to read {{name}}",
+				"search": "{{who}} wants to search files",
+				"tool": "{{who}} wants to use {{name}}"
+			},
+			"why": {
+				"critical": "Matches a dangerous command rule. It may not be reversible.",
+				"folder": "Touches your restricted folder {{text}}.",
+				"rule": "You set “{{text}}” to always ask.",
+				"raw": "Reason: {{text}}"
+			},
+			"verb": {
+				"delete": {
+					"ask": "Delete",
+					"sure": "Delete it"
+				},
+				"pay": {
+					"ask": "Pay",
+					"sure": "Pay now"
+				},
+				"allow": {
+					"ask": "Allow",
+					"sure": "Allow it"
+				}
+			},
+			"grant": {
+				"session": "Allow for this session",
+				"always": "Always allow",
+				"sessionFolder": "Allow this folder for this session",
+				"alwaysFolder": "Always allow this folder",
+				"file": "these files",
+				"target": "the same target",
+				"sessionScope": "The same kind of action on {{name}} won’t ask again in this session.",
+				"alwaysScope": "The same kind of action on {{name}} won’t ask again in any thread."
+			},
+			"elsewhere": "It was already handled elsewhere",
+			"noteOnly": "Your reason was sent, but this was already handled elsewhere, so your denial had no effect.",
+			"unsent": {
+				"failed": "Not delivered: {{reason}}. Try again.",
+				"unsure": "Couldn’t confirm delivery: {{reason}}. Trying again checks the last result first."
+			},
+			"noteSent": {
+				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
+				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
+			}
+		},
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
@@ -1731,7 +1802,7 @@
 		"imageZoomHint": "Click to zoom",
 		"timeLeft": "{{s}}s",
 		"gate": {
-			"head": "Gate: this action needs your approval",
+			"head": "Needs your approval",
 			"waitedLabel": "Waiting",
 			"waitedJustNow": "Just now",
 			"internal": "internal",
@@ -1792,9 +1863,10 @@
 			"argsTruncated": "The arguments are too long to show in full, so this can only be denied.",
 			"args": "Full arguments",
 			"option": {
-				"approve": "Approve once",
+				"approve": "Approve",
 				"remember": "Approve and remember",
-				"deny": "Deny"
+				"deny": "Deny",
+				"sure": "Approve it"
 			},
 			"rememberQuote": "“{{text}}”",
 			"rememberSchedule": "Only for this schedule",
@@ -5516,13 +5588,34 @@
 			"delete": "Deleted",
 			"moveTo": "Moved to",
 			"replaceAll": "replace all",
-			"ops_one": "{{count}} op",
-			"ops_other": "{{count}} ops",
+			"ops_one": "{{count}} change",
+			"ops_other": "{{count}} changes",
 			"errorKind": "Failure kind",
 			"partly": "Partly written",
 			"notWritten": "Not written",
 			"instructions": "Edit instructions",
-			"copyInstructions": "Copy edit instructions"
+			"copyInstructions": "Copy edit instructions",
+			"op": {
+				"line": "line {{from}}",
+				"lines": "lines {{from}}–{{to}}",
+				"block": "the block at line {{from}}",
+				"replace": "Replace {{lines}}",
+				"remove": "Delete {{lines}}",
+				"insertBefore": "Insert before {{lines}}",
+				"insertAfter": "Insert after {{lines}}",
+				"insertEnd": "Add at the end",
+				"pasteOver": "Replace {{lines}} with {{cut}}",
+				"pasteBefore": "Paste {{cut}} before {{lines}}",
+				"pasteAfter": "Paste {{cut}} after {{lines}}",
+				"pasteEnd": "Paste {{cut}} at the end",
+				"removeFile": "Delete this file",
+				"move": "Move to {{path}}",
+				"nth": "Change {{n}}",
+				"everywhere": "every match",
+				"cut": "the cut text",
+				"cutNamed": "cut text “{{name}}”",
+				"removeAs": "Delete {{lines}}, keep as {{name}}"
+			}
 		},
 		"astEdit": {
 			"limit": "Limit reached",

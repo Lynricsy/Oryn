@@ -65,6 +65,8 @@ type confirmCard struct {
 	Facts []confirmFact `json:"facts,omitempty"`
 	// Params 是参数或提示词全文（可折叠的「详情」；空 = 客户端用帧的 message）。
 	Params string `json:"params,omitempty"`
+	// ParamsTruncated 为真时 Params 超过 confirmParamsMax、不是全文：看不全，卡片只能拒绝。
+	ParamsTruncated bool `json:"paramsTruncated,omitempty"`
 	// Deadline（UTC 毫秒）非零时，到这一刻仍未批准的卡提前过期、不执行（如一次性定时的触发时间）。由 requestConfirm 填写。
 	Deadline int64 `json:"deadline,omitempty"`
 	// Diff 是改文件的前后对比（密钥类值已打码）。
@@ -95,8 +97,23 @@ func (c *confirmCard) titleZH() string {
 	return strings.ReplaceAll(cardTitlesZH[c.Kind], "%s", c.Object)
 }
 
-// confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限。
-const confirmParamsMax = 8000
+// confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限；技能正文最长 64 KiB，放得下全文。
+const confirmParamsMax = 64 << 10
+
+// oldParamsMax 是旧版的上限。
+const oldParamsMax = 8000
+
+// cut 报告 Params 不是全文。旧版截断时不标明：升级前留下的卡刚好到旧上限的，当作看不全。
+func (c *confirmCard) cut() bool {
+	return c.ParamsTruncated || utf8.RuneCountInString(c.Params) == oldParamsMax
+}
+
+// withParams 填上参数全文；太长放不下时截断并标明。
+func (c *confirmCard) withParams(s string) *confirmCard {
+	c.Params = truncRunes(s, confirmParamsMax)
+	c.ParamsTruncated = c.Params != s
+	return c
+}
 
 // confirmFact 是卡面上的一项键值。Code 非空时客户端优先显示语言包 assistant.card.value.<key>.<code>（Value 是英文原文
 // 或占位，没有译文时显示它）。

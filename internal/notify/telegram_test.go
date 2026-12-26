@@ -163,13 +163,17 @@ func (f *fixture) deliverTelegramInput(n db.Notification) (string, int64) {
 	return d.ID, msg
 }
 
-func TestTelegramDesktopAsk(t *testing.T) {
+func TestTelegramNeedsThread(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		key  string
 		req  json.RawMessage
 	}{
-		{"桌面登录", frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})},
-		{"显式标记", frame(map[string]any{"method": "select", "source": "desktop_ask", "title": "请操作", "options": []string{"完成", "跳过"}})},
+		{"桌面登录", "needDesktop", frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})},
+		{"显式标记", "needDesktop", frame(map[string]any{"method": "select", "source": "desktop_ask", "title": "请操作", "options": []string{"完成", "跳过"}})},
+		{"只有文件名的编辑审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: edit\nFile: a.ts", "options": []string{"完成", "Deny"}})},
+		{"八行短命令的审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8", "options": []string{"完成", "Deny"}})},
+		{"高风险审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash", "options": []string{"完成", "Deny"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -181,7 +185,7 @@ func TestTelegramDesktopAsk(t *testing.T) {
 				t.Helper()
 				c := next(t, b, "sendMessage")
 				assert.Empty(t, c.Buttons())
-				assert.Contains(t, c.Str("text"), "电脑")
+				assert.Contains(t, c.Str("text"), text("zh-CN", tc.key))
 				assert.Contains(t, c.Str("text"), "https://oryn.test/t/"+id)
 				assert.NotContains(t, c.Str("text"), text("zh-CN", "answerHint"))
 				assert.NotContains(t, c.Str("text"), "1. 完成")
@@ -199,7 +203,7 @@ func TestTelegramDesktopAsk(t *testing.T) {
 			f.push(b, ch.ID, notifytest.Callback(linkedChat, msg, "o:"+del+":0"))
 			assert.Empty(t, f.th.UICalls(), "旧按钮不得作答")
 			assert.Empty(t, f.th.Commands())
-			assert.Contains(t, next(t, b, "answerCallbackQuery").Str("text"), "电脑")
+			assert.Contains(t, next(t, b, "answerCallbackQuery").Str("text"), text("zh-CN", tc.key))
 			checkLink()
 			assert.EqualValues(t, msg, next(t, b, "editMessageReplyMarkup").Int("message_id"))
 		})

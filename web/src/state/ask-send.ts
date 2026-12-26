@@ -49,6 +49,11 @@ export interface AskSend {
 	error?: unknown;
 	/** 带密钥引用的回答：不走作答帧，改发这条消息（它会结束提问） */
 	message?: string;
+	/**
+	 * 拒绝时附的说明：先作为主人的消息送到，再交拒绝。反过来 agent 一收到拒绝就接着做，说明会落在它的下一步后面。
+	 * `key` 是这条消息的幂等键，重试不会再说一遍；`sent` 表示已经送到。
+	 */
+	note?: { text: string; key: string; sent?: boolean };
 	/** 主人点的「不回答」（见 {@link declineAsk}） */
 	declined?: boolean;
 	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
@@ -121,7 +126,13 @@ export function declineAsk(threadId: string, reqId: string): Promise<void> {
 export async function sendAskAnswer(
 	threadId: string,
 	response: ExtensionUiResponse,
-	{ declined, message }: Pick<AskSend, "declined" | "message"> = {},
+	{
+		declined,
+		message,
+		note: said,
+	}: Pick<AskSend, "declined" | "message"> & {
+		note?: { text: string; key?: string };
+	} = {},
 ): Promise<void> {
 	const id = idOf(threadId, response.id);
 	const prev = store.getState()[id];
@@ -131,10 +142,18 @@ export async function sendAskAnswer(
 	// 说过没送达的键服务端不再受理；没能确认的沿用原来的键，服务端答复的是第一次的结果
 	const unsure = same && answerFailure(prev.error) === "unsure";
 	const key = unsure ? prev.key : commandKey();
+	/** 上一次的作答本身交出去过、没有回音：这次被拒可能正是因为它已经生效。只有说明没送到的不算 */
+	const answered = unsure && (!prev.note || prev.note.sent === true);
 	const req =
 		getThreadStore(threadId)
 			.getState()
 			.pendingUi.find((r) => r.id === response.id) ?? prev?.req;
+	const note: AskSend["note"] = said && {
+		text: said.text,
+		key:
+			said.key ??
+			(prev?.note?.text === said.text ? prev.note.key : commandKey()),
+	};
 	/** 刷新之前提交过的没有 `prev`，只在草稿里有记录 */
 	const again = prev !== undefined || askSentOf(threadId, response.id);
 	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
@@ -144,18 +163,61 @@ export async function sendAskAnswer(
 		store.setState(
 			error === undefined
 				? rest
-				: { ...rest, [id]: { key, response, req, declined, message, error } },
+				: {
+						...rest,
+						[id]: { key, response, req, declined, message, note, error },
+					},
 			true,
 		);
 	};
-	store.setState({ [id]: { key, response, req, declined, message } });
+	store.setState({ [id]: { key, response, req, declined, message, note } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
+	if (note) {
+		try {
+			await realtime.answerByMessage(
+				threadId,
+				note.text,
+				note.key,
+				response.id,
+			);
+			note.sent = true;
+		} catch (e) {
+			if (ended()) return;
+			// 这次没有发出去、上次有没有送达还不知道：留着原来的键，不会说两遍
+			if (
+				prev?.note?.key === note.key &&
+				!prev.note.sent &&
+				answerFailure(prev.error) === "unsure" &&
+				neverSent(e)
+			) {
+				settle(prev.error);
+				return;
+			}
+			// 说明没送到就不交拒绝。明确失败的键服务端只会重放那次的错误，重试换新键
+			if (answerFailure(e) !== "unsure") note.key = commandKey();
+			if (!again) markAskSent(threadId, response.id, undefined);
+			// 已在别处处理：说明没有发出去，由 `LostAnswers` 留着
+			settle(
+				answerFailure(e) === "resolved"
+					? new OmpCommandError(
+							"steer",
+							"answer_undelivered",
+							i18n.t("ui.approval.elsewhere"),
+						)
+					: e,
+			);
+			return;
+		}
+		if (ended()) return;
+	}
 	try {
 		if (message === undefined)
 			await realtime.answerUi(threadId, response, key, (cancel) =>
-				store.setState({ [id]: { key, response, req, declined, cancel } }),
+				store.setState({
+					[id]: { key, response, req, declined, note, cancel },
+				}),
 			);
 		else await realtime.answerByMessage(threadId, message, key);
 		if (ended()) return;
@@ -178,6 +240,9 @@ export async function sendAskAnswer(
 			settle(timedOut ? undefined : error);
 			return;
 		}
+		// 说明送到之后，别处抢先处理了这件：说清楚拒绝没有生效
+		else if (note && !answered)
+			showToast({ text: i18n.t("ui.approval.noteOnly"), tone: "err" });
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
 		else if (!again) markAskSent(threadId, response.id, undefined);
 	}

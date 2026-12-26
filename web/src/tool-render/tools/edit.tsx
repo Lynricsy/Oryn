@@ -5,6 +5,7 @@
  * 写成了的改动排在前面，补丁指令收在卡片底部（见 `foldedInput`）。
  * 结果形状见 oryn-core `tui/src/tools/edit.ts`（`EditToolDetails` / `perFileResults`）。
  */
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -53,6 +54,88 @@ function headerPath(line: string): string | null {
 const APPLY_PATCH_HEADER_RE = /^\*{3} (Update|Add|Delete) File:\s*(.+)$/;
 /** hashline 操作行：`PUT 3.=3:`、`CUT 5*`、`REM`、`MV dest`（旧版 `replace` / `insert` / `delete`）。 */
 const OP_LINE_RE = /^(?:PUT|CUT|REM|MV|replace|insert|delete)\b/;
+
+const OP_AT_RE =
+	/^(PUT|CUT)\s+([<>]?)(?:(\d+)(?:\.=(\d+)|(\*))?|(\$))(?:\s+@([\w-]{1,64}))?\s*(:?)$/;
+
+/**
+ * 操作行写成人话（`PUT 8.=8:` → 「替换第 8 行」），给审批卡用。认不出的写法返回 null，由调用方照原样显示。
+ * `body`：后面跟着要写入的正文；null 表示说不准（有没写 `+` 的行）。没有正文的 `PUT` 带冒号是删除，不带是把之前剪下的贴过来。
+ */
+export function describeOpLine(
+	line: string,
+	body: boolean | null,
+	t: TFunction,
+): string | null {
+	const text = line.trim();
+	// 后面带正文的 Core 不收，照原样显示
+	if (/^(?:REM$|MV\s)/.test(text) && body !== false) return null;
+	if (text === "REM") return t("toolRender.edit.op.removeFile");
+	const dest = /^MV\s+(.+)$/.exec(text)?.[1];
+	if (dest) return t("toolRender.edit.op.move", { path: dest });
+	const m = OP_AT_RE.exec(text);
+	if (!m || body === null) return null;
+	const [, verb, gap, from, to, block, end, name, colon] = m;
+	// Core 不收的组合照原样显示
+	if (name && (colon || body)) return null;
+	if (body && (verb === "CUT" || !colon)) return null;
+	const paste = verb === "PUT" && !colon && !body;
+	if (verb === "PUT" && !body && (gap ? colon : !colon && !name)) return null;
+	const cut = name
+		? t("toolRender.edit.op.cutNamed", { name })
+		: t("toolRender.edit.op.cut");
+	if (end) {
+		if (verb !== "PUT" || gap !== ">") return null;
+		return paste
+			? t("toolRender.edit.op.pasteEnd", { cut })
+			: t("toolRender.edit.op.insertEnd");
+	}
+	const lines = block
+		? t("toolRender.edit.op.block", { from })
+		: to && to !== from
+			? t("toolRender.edit.op.lines", { from, to })
+			: t("toolRender.edit.op.line", { from });
+	if (gap) {
+		if (verb !== "PUT" || to) return null;
+		if (gap === "<")
+			return t(
+				paste
+					? "toolRender.edit.op.pasteBefore"
+					: "toolRender.edit.op.insertBefore",
+				{ lines, cut },
+			);
+		return t(
+			paste
+				? "toolRender.edit.op.pasteAfter"
+				: "toolRender.edit.op.insertAfter",
+			{ lines, cut },
+		);
+	}
+	if (verb === "CUT" && name)
+		return t("toolRender.edit.op.removeAs", { lines, name });
+	if (verb === "CUT" || (!body && !paste))
+		return t("toolRender.edit.op.remove", { lines });
+	return t(
+		paste ? "toolRender.edit.op.pasteOver" : "toolRender.edit.op.replace",
+		{ lines, cut },
+	);
+}
+
+/** 第 `at` 行的操作后面有没有要写入的正文；跟着没写 `+` 的行时说不准，为 null。 */
+function hasBody(rows: readonly CodeRow[], at: number): boolean | null {
+	let body = false;
+	for (const row of rows.slice(at + 1)) {
+		if (row.kind === "hunk") {
+			// 正文也可能以这些词开头（`PUT("/items")`）：认得出的操作行才算正文结束
+			if (OP_AT_RE.test(row.text) || /^(?:REM|MV\s+\S.*)$/.test(row.text))
+				break;
+			return null;
+		}
+		if (row.kind === "add") body = true;
+		else if (row.text.trim() !== "") return null;
+	}
+	return body;
+}
 
 /** 补丁里的一个文件：路径、apply_patch 的段类型，以及它的操作与正文行。 */
 interface PatchFile {
@@ -104,6 +187,108 @@ function parsePatch(input: string): PatchFile[] {
 			});
 	}
 	return files;
+}
+
+/** 新文字末尾有几个空行只是分隔、不会写进文件；规则同 Core 的 `unspaced`（crates/edit/src/modes/sloppy/parse.rs）。 */
+function spacingAfter(find: readonly string[], added: readonly string[]) {
+	const blanks = (rows: readonly string[]) =>
+		rows.length - 1 - rows.findLastIndex((row) => row.trim() !== "");
+	const n = Math.min(blanks(added) - blanks(find), added.length - 1);
+	if (n <= 0) return 0;
+	const same =
+		added.length - n === find.length &&
+		find.every((row, i) => row === added[i]);
+	return same ? 0 : n;
+}
+
+/** `@@:open` 写法里一处改动的原文与新文字；开头的反斜杠是转义，不属于文件内容。 */
+const plainRow = (line: string) =>
+	/^\\+(?:@@:|\*{3}\s+End Patch)/i.test(line) ? line.slice(1) : line;
+
+/**
+ * Core 默认的编辑写法（`@@:open 路径`，再是 `@@:find` 原文与 `@@:rep` / `repn` / `before` / `after` 新文字）拆成与补丁相同的行：
+ * 换掉的原文是删除行，插入时的原文是上下文。审批卡用。不是这种写法、或有认不出的指令时为 null，由调用方照原样显示。
+ */
+export function parseFindReplace(
+	input: string,
+	t: TFunction,
+): PatchFile[] | null {
+	const files: (PatchFile & { hunks: { rows: CodeRow[]; all: boolean }[] })[] =
+		[];
+	let find: string[] | null = null;
+	let body: { verb: string; rows: string[] } | null = null;
+	const flush = (): boolean => {
+		if (!find) return true;
+		const file = files.at(-1);
+		if (!file || !body) return false;
+		const { verb, rows: added } = body;
+		if (find.length === 0) return false;
+		if (verb.startsWith("rep")) added.length -= spacingAfter(find, added);
+		else if (added.length === 0) return false;
+		const old = find.map(
+			(text): CodeRow => ({
+				kind: verb.startsWith("rep") ? "del" : "ctx",
+				text: plainRow(text),
+			}),
+		);
+		const fresh = added.map(
+			(text): CodeRow => ({ kind: "add", text: plainRow(text) }),
+		);
+		file.hunks.push({
+			rows: verb === "before" ? [...fresh, ...old] : [...old, ...fresh],
+			all: verb === "repn",
+		});
+		find = null;
+		body = null;
+		return true;
+	};
+	for (const raw of input
+		.replace(/^\uFEFF/, "")
+		.replace(/\n$/, "")
+		.split("\n")) {
+		const line = raw.replace(/\r$/, "");
+		if (!line.startsWith("@@:")) {
+			const into: string[] | null = body?.rows ?? find;
+			if (into) into.push(line);
+			else if (line.trim() !== "") return null;
+			continue;
+		}
+		const verb = line.slice(3);
+		if (
+			verb === "rep" ||
+			verb === "repn" ||
+			verb === "before" ||
+			verb === "after"
+		) {
+			if (!find || body) return null;
+			body = { verb, rows: [] };
+			continue;
+		}
+		if (!flush()) return null;
+		if (verb === "find" && files.length > 0) find = [];
+		else if (verb.startsWith("open ") && verb.slice(5).trim())
+			files.push({
+				path: verb.slice(5).trim(),
+				op: null,
+				rows: [],
+				ops: 0,
+				hunks: [],
+			});
+		else return null;
+	}
+	if (!flush() || files.length === 0) return null;
+	return files.map(({ hunks, ...file }) => ({
+		...file,
+		ops: hunks.length,
+		rows: hunks.flatMap(({ rows, all }, i): CodeRow[] => {
+			const at =
+				hunks.length > 1 ? t("toolRender.edit.op.nth", { n: i + 1 }) : "";
+			const text = [at, all ? t("toolRender.edit.op.everywhere") : ""]
+				.filter(Boolean)
+				.join(" · ");
+			return text ? [{ kind: "hunk", text }, ...rows] : rows;
+		}),
+	}));
 }
 
 /**
@@ -361,11 +546,13 @@ function EditEntry({
 }
 
 /** 输入段：补丁按文件拆开（文件头条右侧是操作数），替换模式给旧 / 新文本，批量模式逐项列出。 */
-function Input({ args, full }: ToolRenderProps): ReactNode {
+function Input({ args, plainOps, full }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const input = str(args.input) ?? str(args._input);
 	const argPath = str(args.file_path) ?? str(args.path);
-	const files = input ? parsePatch(input) : [];
+	const files = input
+		? ((plainOps ? parseFindReplace(input, t) : null) ?? parsePatch(input))
+		: [];
 	return (
 		<>
 			{files.map((f, i) => (
@@ -379,7 +566,20 @@ function Input({ args, full }: ToolRenderProps): ReactNode {
 						</FileHead>
 					)}
 					<CodeLines
-						rows={f.rows}
+						rows={
+							plainOps
+								? f.rows.map((row, n) =>
+										row.kind === "hunk"
+											? {
+													...row,
+													text:
+														describeOpLine(row.text, hasBody(f.rows, n), t) ??
+														row.text,
+												}
+											: row,
+									)
+								: f.rows
+						}
 						lang={languageFromPath(f.path)}
 						maxLines={full ? Number.POSITIVE_INFINITY : 12}
 						signs

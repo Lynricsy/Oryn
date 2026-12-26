@@ -6,6 +6,7 @@
 package uiprompt
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
@@ -63,6 +65,8 @@ type request struct {
 	HTML           string     `json:"html"`
 	// AskTool 由控制面在存下的帧上标记（MarkAskTool）：核对过是 agent 的 ask 工具发出的。
 	AskTool bool `json:"askTool"`
+	// Oryn 是控制面发的卡面；没有时为零值。
+	Oryn orynCard `json:"oryn"`
 }
 
 type question struct {
@@ -150,6 +154,11 @@ func parse(frame json.RawMessage, l Labels) plan {
 		pl.prompt = Prompt{Title: oneLine(r.Title), Body: r.Message, Options: []string{l.Yes, l.No}, Supported: true}
 		pl.confirm = true
 		pl.answer = func(opt int, _ string) any { return confirmAnswer{opt == 0} }
+		if r.Oryn.incomplete() {
+			// 看不全的不能批准，只留拒绝
+			pl.prompt.Options, pl.confirm = []string{l.No}, false
+			pl.answer = func(int, string) any { return confirmAnswer{false} }
+		}
 	case "input", "editor":
 		ok := r.Method == "editor" || (!r.Secret && r.AuthCodeFor == "" && r.LoginPromptFor == "")
 		pl.prompt = Prompt{Title: oneLine(r.Title), FreeText: true, Supported: ok}
@@ -648,6 +657,8 @@ type Choice struct {
 	Markdown bool
 	// Ask 为真时确定是 agent 的 ask 工具提的问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
 	Ask bool
+	// gate、review 见 orynCard。
+	gate, review bool
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -663,6 +674,112 @@ func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
 		return true
 	}
 	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
+}
+
+// Core 工具审批里不能一点就批的几种（格式同 oryn-core 的 buildApprovalPrompt，Web 的 lib/tool-approval.ts 按同样的规则标高风险）。
+var (
+	riskyReason   = regexp.MustCompile(`^Allow tool: [^\n]*\n(?:Origin: [^\n]*\n)?Reason: (?:Critical pattern detected\n|Restricted folder: )`)
+	riskyClause   = regexp.MustCompile(`(?m)^ {2}\? .*\(critical pattern\)$`)
+	promptElision = regexp.MustCompile(`\[…\d+ch elided…\]`)
+)
+
+// NeedsReview 报告请求是否要打开对话看过再决定：高风险的，或内容太长、看不全的。对话里的审批卡对前者点两次才批准，
+// 对后者要看过全文；通知按钮与收件箱的一触作答都做不到，所以不给。轻重与网页同一套（web/src/lib 的 tool-approval、gate-card、confirm-card）。
+func NeedsReview(c Choice) bool {
+	return c.review || strings.HasPrefix(c.Text, toolApproval) &&
+		(riskyReason.MatchString(c.Text) || riskyClause.MatchString(c.Text) || promptElision.MatchString(c.Text) || unseen(c.Text))
+}
+
+// unseen 报告工具审批的内容在提示里看不到或太长：编辑的提示只有文件名，改了什么要到对话里看。
+func unseen(text string) bool {
+	head, rest, _ := strings.Cut(text, "\n")
+	switch strings.TrimPrefix(head, toolApproval) {
+	case "edit", "apply_patch":
+		return true
+	}
+	for _, p := range []string{"Origin: ", "Reason: "} {
+		if strings.HasPrefix(rest, p) {
+			_, rest, _ = strings.Cut(rest, "\n")
+		}
+	}
+	return long(rest)
+}
+
+const toolApproval = "Allow tool: "
+
+// Grants 报告第 i 个选项是不是不止批这一次（本会话都允许、批准并记住）：对话里要写明范围再确认一次，一触作答不给。
+func (c Choice) Grants(i int) bool {
+	if i < 0 || i >= len(c.Options) || c.Options[i] == "Deny" {
+		return false
+	}
+	switch {
+	case c.gate:
+		return c.Options[i] != "Approve once"
+	case strings.HasPrefix(c.Text, toolApproval):
+		// 有「Approve Once」时，「Approve」是把对象记住
+		once := "Approve"
+		if slices.Contains(c.Options, "Approve Once") {
+			once = "Approve Once"
+		}
+		return c.Options[i] != once
+	}
+	return false
+}
+
+// orynCard 是控制面给守门人卡（`action = gate_review`）与确认卡（`card`）附的卡面里判断轻重要用的字段。
+type orynCard struct {
+	Action        string   `json:"action"`
+	Prominent     bool     `json:"prominent"`
+	Floor         string   `json:"floor"`
+	Warnings      []string `json:"warnings"`
+	Args          string   `json:"args"`
+	ArgsTruncated bool     `json:"argsTruncated"`
+	Card          struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+		Params string `json:"params"`
+		// ParamsTruncated 为真时 Params 不是全文
+		ParamsTruncated bool `json:"paramsTruncated"`
+		Diff            struct {
+			Omitted bool `json:"omitted"`
+		} `json:"diff"`
+	} `json:"card"`
+}
+
+func (o orynCard) gate() bool { return o.Action == "gate_review" }
+
+// incomplete 报告确认卡上看不到完整内容（参数被截断，或改动太大只给了字节数）：只能拒绝。
+func (o orynCard) incomplete() bool { return o.Card.ParamsTruncated || o.Card.Diff.Omitted }
+
+func (o orynCard) review() bool {
+	if o.gate() {
+		return o.Prominent || o.ArgsTruncated || long(indentJSON(o.Args)) ||
+			slices.Contains([]string{"financial", "account_security", "deletion"}, o.Floor) ||
+			slices.ContainsFunc(o.Warnings, func(w string) bool {
+				return slices.Contains([]string{"irreversible", "account_security", "shares_outside"}, w)
+			})
+	}
+	return o.incomplete() || long(o.Card.Params) ||
+		slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
+		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
+}
+
+// long 与网页 `foldSource` 同一条线：超过 7 行或 700 字要看过全文。
+func long(s string) bool {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r) // 同网页的字符串长度
+	}
+	return strings.Count(s, "\n") >= 7 || n > 700
+}
+
+// indentJSON 按网页展示守门人参数的样子缩进（`formatGateArgs`）；不是 JSON 时原样。
+func indentJSON(s string) string {
+	var b bytes.Buffer
+	if json.Indent(&b, []byte(s), "", "  ") != nil {
+		return s
+	}
+	return b.String()
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
@@ -686,7 +803,8 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	default:
 		return Choice{}, false
 	}
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown,
+		gate: pl.req.Oryn.gate(), review: pl.req.Oryn.review()}, true
 }
 
 // formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：
@@ -822,6 +940,15 @@ func AnswerOption(frame json.RawMessage, i int) (json.RawMessage, error) {
 	return respond(pl.req.ID, pl.answer(i, ""))
 }
 
+// AnswerGrants 报告应答帧选的是不是不止批这一次的选项（见 Choice.Grants）。
+func AnswerGrants(req, answer json.RawMessage) bool {
+	c, ok := SingleChoice(req, Labels{})
+	var a struct {
+		Value string `json:"value"`
+	}
+	return ok && json.Unmarshal(answer, &a) == nil && c.Grants(slices.Index(c.Options, a.Value))
+}
+
 // AnswerText 以一段文字作答：全为数字且在 1..len(Options) 内 = 该序号的选项；与某选项文字相等
 // （忽略首尾空白与大小写）= 该选项；confirm 另认 `y yes 是 好 确认` / `n no 否 不 取消`；
 // 否则 FreeText 为真时按自由文本作答，为假时返回 ErrNeedOption。
@@ -840,6 +967,9 @@ func AnswerText(frame json.RawMessage, text string) (json.RawMessage, error) {
 		case containsFold(confirmNo, text):
 			return respond(pl.req.ID, pl.answer(1, ""))
 		}
+	}
+	if pl.req.Method == "confirm" && containsFold(confirmNo, text) {
+		return respond(pl.req.ID, confirmAnswer{false}) // 只留拒绝的确认卡
 	}
 	if !pl.prompt.FreeText {
 		return nil, ErrNeedOption

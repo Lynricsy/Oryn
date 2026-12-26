@@ -324,6 +324,37 @@ func TestAttentionAggregate(t *testing.T) {
 	assert.Equal(t, CodeNotFound, errCode(err))
 }
 
+// 高风险、看不全的审批不给一触作答（收件箱与 Bot 侧栏据此改成「去处理」），普通的照给。
+func TestAttentionNeedsReview(t *testing.T) {
+	a := &attnEnv{env: newEnv(t, true)}
+	a.now = a.clk.Now().UnixMilli()
+	_, err := a.c.EnsureMain(a.ctx, "")
+	require.NoError(t, err)
+	want := map[string]bool{}
+	for i, c := range []struct {
+		title string
+		quick bool
+	}{
+		{"Allow tool: bash\nCommand: git status", true},
+		{"Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf /", false},
+		{"Allow tool: bash\nCommand: " + strings.Repeat("ls\n", 9), false},
+	} {
+		id := a.worker(bots.PrimaryID, threads.StateAwaitingInput, a.now-int64(i)-1, false)
+		req, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "r", "method": "select", "title": c.title, "options": []string{"Approve", "Deny"}})
+		a.exec(`INSERT INTO notifications (id, thread_id, kind, title, body, request_id, request, created_at) VALUES (?, ?, 'input', 't', 'b', 'r', ?, ?)`,
+			"ntf_"+id, id, string(req), a.now)
+		want[id] = c.quick
+	}
+	all, err := a.c.Attention(a.ctx, "")
+	require.NoError(t, err)
+	got := map[string]bool{}
+	for _, w := range waitingOf(all.Waiting, apigen.AttentionWorker) {
+		require.NotNil(t, w.NotificationID)
+		got[w.ThreadID] = w.QuickAnswer != nil
+	}
+	assert.Equal(t, want, got)
+}
+
 // M48：控制面重启后待答请求还没重放（不在内存里）时，awaiting_input 的对话给一项只有深链的 ask；只有确认卡的对话不给。
 func TestAttentionAskFallback(t *testing.T) {
 	a := &attnEnv{env: newEnv(t, true)}
