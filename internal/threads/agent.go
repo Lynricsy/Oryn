@@ -1922,7 +1922,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	frame = withoutImageRefs(frame)
 	if key := attemptKey(frame); key != "" {
-		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil, orynKeptKey: nil})
+		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
+	}
+	if keptOf(frame) != (keptCopy{}) {
+		frame = mustSetKeys(frame, map[string]any{orynKeptKey: nil})
 	}
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)

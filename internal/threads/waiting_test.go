@@ -186,6 +186,30 @@ func TestReturnWaitingFirstMessage(t *testing.T) {
 	}
 }
 
+// 别的线程派出的、发版哨兵的首条提示词（不带标签）退回时标成自动发来的：不能以主人身份再发。主人写的照旧能取回重发。标记不写给 agent。
+func TestReturnedFirstPromptNotOwners(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		t.Run(fmt.Sprintf("自动=%t", auto), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			out, err := f.s.Create(f.ctx, CreateParams{Prompt: "首条任务", Title: "T", AutoPrompt: auto})
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{firstSendKey: "returned"}, f.returnKeys(out.ID, firstSendKey))
+			d, err := f.s.GetComposerDraft(f.ctx, out.ID)
+			require.NoError(t, err)
+			require.Len(t, d.Conflicts, 1)
+			assert.Equal(t, "首条任务", d.Conflicts[0].Text)
+			assert.Equal(t, auto, d.Conflicts[0].Auto())
+
+			other, err := f.s.Create(f.ctx, CreateParams{Prompt: "送到的", Title: "T", AutoPrompt: auto})
+			require.NoError(t, err)
+			_, a := restartReady(t, f, other.ID)
+			frames := strings.Join(sent(a), "\n")
+			assert.Contains(t, frames, "送到的")
+			assert.NotContains(t, frames, orynKeptKey)
+		})
+	}
+}
+
 // 首条消息写给 agent 之后控制面重启：不能再当它没送出过。
 func TestFirstMessageHandedOverSurvivesRestart(t *testing.T) {
 	f := newFixture(t, Config{})
