@@ -5,6 +5,7 @@ import { useSharedClock } from "../../lib/clock";
 import { startFailed } from "../../lib/env-banner";
 import { formatDuration } from "../../lib/format";
 import { useShownOrb } from "../../lib/orb-status";
+import { elapsedSince } from "../../lib/server-clock";
 import { useThread } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
 import { useOrbOf } from "../thread/ThreadHeader";
@@ -54,10 +55,12 @@ function ModelSilence({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const since = useThread(threadId, modelWaitSince);
 	const now = useSharedClock(5000, since !== null);
-	if (since === null || now - since < SILENT_AFTER) return null;
+	if (since === null) return null;
+	const elapsed = elapsedSince(since, now);
+	if (elapsed < SILENT_AFTER) return null;
 	return (
 		<p role="status" className="pb-3 text-muted text-xs">
-			{t("thread.modelSilent", { elapsed: formatDuration(now - since) })}
+			{t("thread.modelSilent", { elapsed: formatDuration(elapsed) })}
 		</p>
 	);
 }

@@ -1505,6 +1505,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.mu.Unlock()
 		return
 	}
+	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
+		frame = stampFrame(frame, h, s.now())
+	}
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {

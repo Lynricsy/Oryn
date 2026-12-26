@@ -162,7 +162,13 @@ func TestObserverInputRequestedAndResolved(t *testing.T) {
 	assert.Equal(t, "u1", in[0].RequestID)
 	assert.Equal(t, "u2", in[1].RequestID)
 	assert.False(t, in[0].Plan)
-	assert.JSONEq(t, ask("u1"), string(in[0].Frame))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(in[0].Frame, &got))
+	assert.Contains(t, got, "orynAt", "带提问的时刻")
+	delete(got, "orynAt")
+	rest, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.JSONEq(t, ask("u1"), string(rest))
 
 	// 作答
 	require.NoError(t, f.s.UIResponse(f.ctx, th.id, json.RawMessage(`{"type":"extension_ui_response","id":"u1","value":"a"}`)))

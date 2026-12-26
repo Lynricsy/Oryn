@@ -2447,6 +2447,36 @@ main.pt-safe[data-safe-bleed] {
 	--porcelain-tray: inset 0 0 0 1px
 		color-mix(in oklab, var(--text) 5%, transparent);
 }
+/*
+ * 消息菜单「消息来源」里的站点标记（BubbleMessage.tsx）。`.tv-site` 的颜色变量只在 `.tv-card` 里有定义，菜单里从全站
+ * 令牌补上。`src-tile` 是来源行左侧的大图标；`src-stack` 是菜单行尾叠放的小图标，后一枚压住前一枚、留一圈底色缝。
+ */
+.src-site {
+	--tv-fg: var(--text);
+	--tv-panel: var(--panel);
+	--tv-raised: var(--raised);
+	--tv-border: var(--border);
+	--tv-sans: var(--sans);
+	display: inline-flex;
+	flex: none;
+}
+.src-tile > .tv-site {
+	width: 30px;
+	height: 30px;
+	border-radius: var(--r-md, 8px);
+	font-size: 14px;
+	--tv-site-icon-size: 60%;
+}
+.src-stack > .tv-site {
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
+	font-size: 9px;
+	outline: 1.5px solid var(--panel);
+}
+.src-stack > .tv-site + .tv-site {
+	margin-left: -4px;
+}
 /* 正文首尾段落不再叠外边距，气泡上下留白只由 padding 决定 */
 :is(.bubble-bot, .bubble-owner) > :first-child,
 :is(.bubble-bot, .bubble-owner) .md > :first-child {
