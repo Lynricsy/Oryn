@@ -226,7 +226,7 @@ export function ScheduleRow({
 					<Toggle
 						hideLabel
 						checked={s.enabled}
-						disabled={setEnabled.isPending}
+						busy={setEnabled.isPending}
 						onChange={(v) => setEnabled.mutate({ id: s.id, enabled: v })}
 						label={t("automation.toggle", { name: title })}
 					/>

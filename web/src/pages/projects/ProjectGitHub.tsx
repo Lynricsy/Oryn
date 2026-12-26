@@ -58,7 +58,7 @@ function ListenToggles({ project }: { project: Project }): ReactNode {
 				<Toggle
 					key={k}
 					checked={listen[k]}
-					disabled={save.isPending}
+					busy={save.isPending}
 					onChange={(v) => save.mutate({ ...listen, [k]: v })}
 					label={t(`github.project.listen.${k}`)}
 				/>
