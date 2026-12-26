@@ -1360,7 +1360,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 |`overlap = allow` 并存的未结束运行|≤3，超出记 `skipped`（`error = overlap_cap`）|
 |运行记录|每个定时保留最近 200 条（未结束的不裁剪）|
 |宿主工具单次调用|60 秒超时|
-|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
+|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟（`threads` 按条数算）；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
 |agent 定义的定时（`createdBy = agent`）|启用中的 ≤20（另受全库 200 约束；两种模式都算，agent 改写一个主人启用中的定时后它也计入）；`new_thread` 模式间隔 ≥15 分钟（cron 取接下来 7 次触发的最小间隔）、`overlap` 只能 `skip`、`keepLast` 更新时不得调小；违反 → `invalid_schedule` / `schedule_limit`|
 |orb 内 agent|每线程未归档的直接子线程 ≤10；父子深度 ≤3；全库 agent 创建的线程 ≤30 / 小时|
 |`read_thread`、`thread://`|默认最近 6 条消息、上限 30；单条一段 ≤8000 字符，按 `seq` + `offset` + `check` 续读；一次合计 ≤40000 字符|
@@ -1413,7 +1413,17 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
+**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没确认送达时带 `status: "unconfirmed"` 与说明（单发不去重，先读那条线程再决定要不要重发）；投出后马上被退回是出错 `not_delivered`。都没有就是已经交给 agent。
+
+**一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
+
+- 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
+- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent（重试时发现还排着也是它，不会再发）；`already_sent` = 重试时发现刚才已经交给 agent；`unconfirmed` = 已收下，但没查到投递状态，或收下它的进程没了，不知道 agent 读到没有（10 分钟内重试整批不会重复发）；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等），或 `not_delivered` = 投出后马上被退回。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
+- 一条都没发出去时结果是出错（`not_sent` 或 `rate_limited`），首行之后仍附 `results`（Core 对出错的结果只保留文本）。
+- 一次最多 20 条线程：每条线程都会送回一份回报，额度也只有每 10 分钟 60 条。
+- 限流按条数从单发的同一份额度里扣；放不下时一条都不发、不扣额度，错误里写明还剩几条、几分钟后放得下。越界的不占额度，已经发过的也不占。
+- 重试：同一个对话 10 分钟内用 `threads` 给同一条线程发同样的正文（含 `note`）不会再发，时限从那条线程收下时算起；确定没有执行、已经退回的照常补发，不知道执行没有的不补发；去重键存在 `thread_sends`，控制面重启后仍有效。单发不去重，确实要再说一遍用 `threadId`。
+- 同一条线程给了两段不同的 `note`、超过 20 条、与单发的参数混用：`invalid`，整批不发。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0186`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
@@ -3757,6 +3767,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/avatars`|`getProjectRepoCommitAvatars`|—|`ProjectRepoCommitAvatars{avatars: [{email, login, avatarUrl}]}`|
+|`GET /api/v1/projects/{id}/repo/paths`|`listProjectRepoPaths`|`ref?`|`ProjectRepoPaths`（全部文件路径，至多 50000 个）|
 |`GET /api/v1/projects/{id}/repo/tree`|`getProjectRepoTree`|`ref?`、`path?`、`lastCommits?`（缺省 true）|`ProjectRepoTree`|
 |`GET /api/v1/projects/{id}/repo/blob`|`getProjectRepoBlob`|`ref?`、`path`、`download?`、头 `If-None-Match`|200 / 206 字节流，或 304|
 
@@ -3767,7 +3778,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
-- **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交，至多读 2000 个提交或 3 秒，没找全的子项省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
+- **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交：先按时间走一遍历史（至多 200000 个提交或 3 秒），没找到的再逐个查（合计至多 3 秒），仍没有的省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
 - **blob**：目录回 409 `not_a_file`；超过 64 MiB 回 413 `too_large`。`ETag: "<blob oid>"`，`If-None-Match` 相同回 304；`ref` 是完整提交 sha 时 `Cache-Control: private, max-age=31536000, immutable`，否则 `private, no-cache`。`Content-Type` 按扩展名、退回内容嗅探，`text/html` 一律改为 `text/plain; charset=utf-8`；安全的栅格图片 `Content-Disposition: inline`，其余（以及 `download=1`）一律 `attachment`；带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`。普通 blob 忽略 `Range`。
 
 ### Git LFS 指针（读接口）
