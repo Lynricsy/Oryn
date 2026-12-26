@@ -181,7 +181,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(text).toContain("v1");
 		expect(text).toContain("+1");
 		expect(text).toContain("Operation 2 makes no change");
-		expect(text).toContain("只写成一部分");
+		expect(text).toContain("部分写入");
 	});
 
 	it("多文件里有的操作全被拒：头部只算落地的文件，各文件的原因都显示", () => {
@@ -210,7 +210,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1");
 		expect(container.textContent).toContain("op 1 is stale");
 		const heads = [...container.querySelectorAll(".tv-sec--out .tv-fgroup")];
-		expect(heads.map((h) => h.textContent?.includes("没写成"))).toEqual([
+		expect(heads.map((h) => h.textContent?.includes("未写入"))).toEqual([
 			false,
 			true,
 		]);
