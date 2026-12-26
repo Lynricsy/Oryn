@@ -114,7 +114,7 @@ export default function BudgetSettings(): ReactNode {
 								hideLabel
 								label={t("notifySettings.budget.enabled")}
 								checked={s.budget.enabled}
-								disabled={save.isPending}
+								busy={save.isPending}
 								onChange={(enabled) => save.mutate({ enabled })}
 							/>
 						}

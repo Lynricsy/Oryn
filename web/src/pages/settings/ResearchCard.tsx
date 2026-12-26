@@ -164,7 +164,7 @@ function ResearchBody({
 						<Toggle
 							hideLabel
 							checked={current.enabled}
-							disabled={busy}
+							busy={busy}
 							label={t("settings.research.enabled")}
 							onChange={(enabled) => save({ enabled })}
 						/>
@@ -182,7 +182,7 @@ function ResearchBody({
 							<Toggle
 								hideLabel
 								checked={current[key]}
-								disabled={busy}
+								busy={busy}
 								label={t(`settings.research.pipeline.${key}`)}
 								onChange={(on) => save({ [key]: on })}
 							/>

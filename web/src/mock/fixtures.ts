@@ -1258,6 +1258,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.run3,
+			modelRole: "smol",
 			originBotId: M44_IDS.primary,
 			title: "nightly · 11-14 09:00",
 			projectId: oryn,
@@ -1393,6 +1394,7 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a004",
 		originBotId: M44_IDS.primary,
+		modelRole: "slow",
 		title: "🐳 DOCKER: Docker provider 冻结后 orbd 重连",
 		projectId: projects[0]?.id,
 		pinned: true,
@@ -1403,6 +1405,8 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a005",
 		originBotId: M44_IDS.primary,
+		agentRole: "task",
+		modelRole: "task",
 		title: "同步上游 can1357/oh-my-pi",
 		projectId: projects[1]?.id,
 		state: "error",
@@ -7213,6 +7217,59 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		{
 			assistant:
 				"折叠线程在问：折叠行的计数要不要包含已归档的运行。它倾向于不包含（数量本来就受保留数限制），我也建议不包含——你点开它确认一下就行。",
+		},
+		{
+			user: "跟手上几条线程都说一声：文案简短自然一些。定时对话框那条把几个标签也改了，重连那条只动对话页。",
+		},
+		{
+			// 一次发给多条线程：有一条已归档，没发出
+			assistant: "这就转告。",
+			calls: [
+				{
+					name: "send_message",
+					args: {
+						message:
+							"主人补充：文案简短自然一些。按钮写动作，标题写名词，状态写结果；沿用产品现有的叫法，英文也不要逐字直译。",
+						threads: [
+							{ threadId: M9_IDS.spaceNeedsYou },
+							{
+								threadId: M9_IDS.spaceWorking,
+								note: "汇总状态那几个标签也一起改，改完重拍截图。",
+							},
+							{ threadId: M9_IDS.spaceIdle },
+							{ threadId: M9_IDS.scheduledThread },
+							{ threadId: M9_IDS.run1 },
+							{ threadId: M9_IDS.run2 },
+							{ threadId: M9_IDS.run3 },
+							{
+								threadId: MAIN_THREAD,
+								note: "只改对话页，设置页不动。",
+							},
+						],
+					},
+					text: "{}",
+					details: {
+						results: [
+							{ threadId: M9_IDS.spaceNeedsYou, status: "sent" },
+							{ threadId: M9_IDS.spaceWorking, status: "sent" },
+							{ threadId: M9_IDS.spaceIdle, status: "waiting" },
+							{ threadId: M9_IDS.scheduledThread, status: "sent" },
+							{
+								threadId: M9_IDS.run1,
+								status: "archived",
+								error: "thread is archived",
+							},
+							{ threadId: M9_IDS.run2, status: "sent" },
+							{ threadId: M9_IDS.run3, status: "sent" },
+							{ threadId: MAIN_THREAD, status: "sent" },
+						],
+					},
+				},
+			],
+		},
+		{
+			assistant:
+				"6 条已送达，截图矩阵那条在排队。「nightly」第 1 次运行已归档，没发。",
 		},
 		{ user: "把手上这几件事的入口给我。" },
 		{

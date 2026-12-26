@@ -280,7 +280,7 @@ function AutoNotesBar({
 		>
 			<Toggle
 				checked={patch.isPending ? (patch.variables?.autoNotes ?? on) : on}
-				disabled={patch.isPending}
+				busy={patch.isPending}
 				label={t("artifacts.comments.autoNotes")}
 				onChange={(v) =>
 					patch.mutate(
