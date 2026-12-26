@@ -1069,9 +1069,11 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 				: deps.spaces().filter((x) => !x.archivedAt);
 		const weights = [...own.map((_, i) => 1 / (i + 2)), 0.2];
 		const whole = weights.reduce((a, x) => a + x, 0);
+		// 各组每个交付的花费差得开，像真实的账
+		const price = (i: number) => [1.4, 0.55, 2.3, 0.2][i % 4] ?? 1;
 		let before = 0;
 		// 按累计比例取整，各组加起来正好是合计
-		groups = weights.map((x, i) => {
+		const parts = weights.map((x, i) => {
 			const [a, b] = [before / whole, (before + x) / whole];
 			before += x;
 			const part = (n: number) => Math.round(n * b) - Math.round(n * a);
@@ -1081,11 +1083,17 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 				threadsCreated: part(total.threadsCreated),
 				threadsShipped: part(total.threadsShipped),
 				threadsArchived: part(total.threadsArchived),
-				shippedCostUsd: total.shippedCostUsd * (b - a),
+				shippedCostUsd: part(total.threadsShipped) * price(i),
 				commits: part(total.commits),
 				turns: part(total.turns),
 			};
 		});
+		const priced = parts.reduce((a, g) => a + g.shippedCostUsd, 0);
+		groups = parts.map((g) => ({
+			...g,
+			shippedCostUsd:
+				priced > 0 ? (g.shippedCostUsd / priced) * total.shippedCostUsd : 0,
+		}));
 	}
 	const recentShipped = () => {
 		const work = deps
