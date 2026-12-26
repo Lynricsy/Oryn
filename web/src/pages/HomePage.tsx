@@ -192,7 +192,11 @@ import {
 	TEXT_ONLY_START_MODES,
 } from "../lib/slash";
 import { commandIcon } from "../lib/slash-icons";
-import { useBreakpoint, useViewportSegments } from "../lib/viewport";
+import {
+	useBreakpoint,
+	useSafeTop,
+	useViewportSegments,
+} from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
 import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
@@ -312,6 +316,7 @@ export function HomePage(): ReactNode {
 	const segments = useViewportSegments();
 	const nativeOk = useNativeHeaderAvailable();
 	const nativeLead = nativeOk && compact && segments === null && sidebarToggle;
+	const safeTop = useSafeTop();
 	const native = useNativeHeaderActive() && nativeLead;
 	const headRef = useRef<HTMLElement>(null);
 	const leadRef = useRef<HTMLButtonElement>(null);
@@ -1446,13 +1451,13 @@ export function HomePage(): ReactNode {
 				</span>
 			)}
 			{header && (
-				// 原生接管时与线程页头同一几何（px-3 py-2、行高 46）：圆钮落在 {12, 安全区 + 9, 44, 44}，两页之间原生钮不跳
+				// 原生接管时与线程页头同一几何（行高 46、下边距 8，没有安全区时上边距也是 8）：两页之间原生钮不跳
 				<header
 					ref={headRef}
 					data-window-drag=""
 					className={
 						nativeLead
-							? "flex h-[62px] shrink-0 items-center gap-1.5 px-3 py-2"
+							? `flex shrink-0 items-center gap-1.5 px-3 pb-2 ${safeTop > 0 ? "h-[54px]" : "h-[62px] pt-2"}`
 							: "flex h-12 shrink-0 items-center gap-1.5 px-2"
 					}
 				>
