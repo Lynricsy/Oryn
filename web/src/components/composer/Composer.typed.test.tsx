@@ -449,7 +449,7 @@ describe.each(["正忙", "没就绪"] as const)("发送失败：%s", (path) => {
 const sendBtn = () =>
 	screen.getByRole("button", {
 		name: new RegExp(
-			`^(${i18n.t("composer.send")}|${i18n.t("composer.steer")})$`,
+			`^(${i18n.t("composer.send")}|${i18n.t("composer.aside")})$`,
 		),
 	});
 const sentTexts = () => frames().map((f) => f.message);

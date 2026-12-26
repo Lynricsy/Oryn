@@ -176,7 +176,7 @@ func describeRecall(resp json.RawMessage) string {
 	_ = json.Unmarshal(resp, &r)
 	returned, handed := 0, 0
 	for _, x := range r.Data.Results {
-		if x.Status == apigen.Returned {
+		if x.Status == apigen.WaitingResultStatusReturned {
 			returned++
 		} else {
 			handed++

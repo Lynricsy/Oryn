@@ -91,6 +91,12 @@ function splitInject(answer: string): InjectParts | undefined {
 	};
 }
 
+/** 回答里给人看的部分：去掉写给主任务的 `<inject>` 段（在写的也去掉）。 */
+export function visibleAnswer(answer: string): string {
+	const parts = splitInject(answer);
+	return (parts ? parts.before + parts.after : answer).trim();
+}
+
 /** 信封问题（选区旁路提问）的动作名：解释 / 翻译 / 解释调用 / 自定义动作名 / 用户自己的问题。 */
 export function useSideActionLabel(): (parsed: ParsedSideQuestion) => string {
 	const { t } = useTranslation();
