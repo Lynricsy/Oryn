@@ -141,6 +141,9 @@ type Service struct {
 	avatarMu     sync.Mutex
 	avatarCache  map[string]avatarEntry // 项目 id + "\x00" + 提交 sha → GitHub 头像（见 avatars.go）
 
+	statMu     sync.Mutex
+	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -197,7 +200,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {

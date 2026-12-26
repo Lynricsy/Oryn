@@ -1115,8 +1115,10 @@ paths:
     get:
       tags: [projects]
       operationId: listProjectRepoCommits
-      summary: 项目仓库镜像的提交（M24；新到旧，可按路径过滤）
+      summary: 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
       description: |
+        每个提交带关联线程与提交那一刻线程正在用的 role（`role`）：合并提交自己没有记录时取它带进来的分支末端，再按标题里的 PR 编号找。
+        `q` 与 `who` 在最近 50000 个提交里筛，此时 `total` 是筛出来的条数。
         `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
         翻页的 `cursor` 记着第一页的头提交，分支移动后后续页仍然稳定。镜像不可用时的错误同 `listProjectRepoRefs`。
       parameters:
@@ -1126,6 +1128,23 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: firstParent
+          in: query
+          description: 只沿第一个父提交走（主线）：一次合入算一条
+          schema: { type: boolean, default: false }
+        - name: merge
+          in: query
+          description: 一个合并提交的 sha：只列它带进来的提交（不含它自己），忽略 `ref`、`path`、`q` 与 `who`；不是合并提交时为空
+          schema: { type: string }
+        - name: q
+          in: query
+          description: 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写
+          schema: { type: string, maxLength: 200 }
+        - $ref: '#/components/parameters/RepoWhoQuery'
+        - name: stats
+          in: query
+          description: 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: 一页提交
@@ -1186,6 +1205,45 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoCommitAvatars' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/activity:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoActivity
+      summary: 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
+      description: |
+        只沿第一个父提交走，日期取提交者时间、按 `tz` 切天；`tz` 不可加载 → 400 `invalid_timezone`。至多看最近 50000 次合入，
+        增删行数只算最近 5000 次。首次打开大仓库时增删在后台算：`statsPending` 为 true，相应的天省略增删，算完推送 `project_repo.changed`。
+      parameters:
+        - { $ref: '#/components/parameters/RepoRefQuery' }
+        - $ref: '#/components/parameters/RepoWhoQuery'
+        - name: tz
+          in: query
+          required: true
+          description: IANA 时区名
+          schema: { type: string }
+      responses:
+        '200':
+          description: 按天汇总
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoActivity' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/counts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoCounts
+      summary: 项目仓库基线分支的提交数，以及分支与标签数
+      responses:
+        '200':
+          description: 数目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCounts' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/paths:
     parameters:
@@ -14036,6 +14094,11 @@ components:
       in: query
       description: 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
       schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+    RepoWhoQuery:
+      name: who
+      in: query
+      description: '`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
+      schema: { type: string, maxLength: 300 }
     RepoPathQuery:
       name: path
       in: query
@@ -15397,11 +15460,78 @@ components:
           description: '`push` = 由该线程经出站代理推送；`sampled` = 线程里采样到过该提交；`pull` = 经 GitHub PR 合并'
           enum: [push, sampled, pull]
           x-enum-varnames: [RepoThreadPush, RepoThreadSampled, RepoThreadPull]
+    ProjectRepoRole:
+      type: object
+      description: 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+      required: [role]
+      properties:
+        role: { type: string }
+        alias: { type: string, description: role 的配置是指向另一个 role 的别名时，那个 role }
+    ProjectRepoCommitStat:
+      type: object
+      description: 相对第一个父提交的改动大小（二进制文件只计文件数）
+      required: [files, additions, deletions, merged]
+      properties:
+        files: { type: integer }
+        additions: { type: integer }
+        deletions: { type: integer }
+        merged: { type: integer, description: 合并提交带进来的提交数，不含它自己；不是合并时为 0 }
+        firstSubject: { type: string, description: 带进来的提交里最早那个的标题；不是合并时省略 }
+    ProjectRepoActivityDay:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, description: YYYY-MM-DD }
+        count: { type: integer, description: 合入次数 }
+        additions: { type: integer }
+        deletions: { type: integer }
+    ProjectRepoPersonActivity:
+      type: object
+      description: 最近 500 次合入里的一个人：有 role 按 role，否则按作者
+      required: [key, name, email, count]
+      properties:
+        key: { type: string, description: '`who` 参数的取值' }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        name: { type: string, description: 作者名（其中一次的） }
+        email: { type: string }
+        count: { type: integer }
+    ProjectRepoActivity:
+      type: object
+      required: [ref, commit, days, people, statsPending]
+      properties:
+        ref: { type: string, description: 实际使用的 ref }
+        commit: { type: string }
+        days:
+          type: array
+          description: 有合入的日子，新到旧
+          items: { $ref: '#/components/schemas/ProjectRepoActivityDay' }
+        people:
+          type: array
+          maxItems: 8
+          description: 多的在前；不受 `who` 影响
+          items: { $ref: '#/components/schemas/ProjectRepoPersonActivity' }
+        statsPending: { type: boolean, description: 改动大小还在后台算 }
+    ProjectRepoCounts:
+      type: object
+      required: [commits, mainline, branches, tags]
+      properties:
+        commits: { type: integer, format: int64, description: 基线分支可达的全部提交 }
+        mainline: { type: integer, format: int64, description: 基线分支沿第一个父提交的提交（合入次数） }
+        branches: { type: integer, format: int64 }
+        tags: { type: integer, format: int64 }
     ProjectRepoCommit:
       type: object
-      description: 提交摘要、父提交与关联线程
-      required: [sha, shortSha, subject, authorName, authorEmail, ts, parents]
+      description: 提交摘要、父提交、关联线程与 role
+      required: [sha, shortSha, subject, authorName, authorEmail, ts, committedAt, parents]
       properties:
+        committedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 提交者时间
+        title: { type: string, description: 'GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题' }
+        pull: { type: integer, description: 标题里的 PR 编号 }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        stat: { $ref: '#/components/schemas/ProjectRepoCommitStat' }
         sha: { type: string }
         shortSha: { type: string }
         subject: { type: string }
