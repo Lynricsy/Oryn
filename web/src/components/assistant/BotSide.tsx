@@ -36,7 +36,7 @@ import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
-import { useChromeSides, WindowControls } from "../layout/WindowControls";
+import { ChromeTail, useChromeSides } from "../layout/WindowControls";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { revealInProcess } from "../transcript/process-view";
 import type { RevealTarget } from "../transcript/reveal";
@@ -188,7 +188,7 @@ function SideHeader({
 					onClick={onClose}
 				/>
 			)}
-			{column && <WindowControls side="right" className="-mr-1" />}
+			{column && <ChromeTail />}
 		</div>
 	);
 }

@@ -58,8 +58,6 @@ vi.mock("./ThreadPage", async (orig) => ({
 			{header?.({
 				sidebarToggle: false,
 				veil: 64,
-				chromeLeft: false,
-				chromeRight: false,
 			})}
 			{subheader}
 		</div>

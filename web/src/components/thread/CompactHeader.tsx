@@ -39,7 +39,7 @@ import { glyphTile } from "../../lib/nerd-mask";
 import { usePresence } from "../../lib/presence";
 import { moveFocus } from "../../lib/roving";
 import { uiStore, useUi } from "../../state/ui";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { firstGrapheme, nameHue } from "../ui/data";
 import {
 	GLASS_PILL,
@@ -98,8 +98,6 @@ export function CompactHeader({
 	metaTestId,
 	safeTop = 0,
 	veil,
-	chromeLeft = false,
-	chromeRight = false,
 	visible = true,
 	title,
 	glyph,
@@ -126,9 +124,6 @@ export function CompactHeader({
 	safeTop?: number;
 	/** 渐进模糊纱的高度（px） */
 	veil: number;
-	/** 页头是窗口最左 / 最右侧的标题行（桌面 App 窗口拉窄时）：两端放窗口控件 */
-	chromeLeft?: boolean;
-	chromeRight?: boolean;
 	/** 页头所在的一层是否看得见；为假时原生页头当帧让位 */
 	visible?: boolean;
 	/** 不给时（内容还没到）只有两侧的圆钮 */
@@ -304,7 +299,7 @@ export function CompactHeader({
 				<i data-k="good" style={{ color: "var(--good)" }} />
 				<i data-k="frost" style={{ color: "var(--frost)" }} />
 			</span>
-			<ChromeLead show={chromeLeft} />
+			<ChromeLead />
 			<button
 				ref={leadRef}
 				type="button"
@@ -436,7 +431,7 @@ export function CompactHeader({
 				</div>
 			)}
 			{trailing}
-			{chromeRight && <WindowControls side="right" className="ml-1" />}
+			<ChromeTail />
 			{children}
 		</header>
 	);

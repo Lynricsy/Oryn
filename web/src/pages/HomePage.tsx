@@ -130,8 +130,8 @@ import {
 } from "../components/desktop/profile-status";
 import {
 	ChromeLead,
+	ChromeTail,
 	useChromeSides,
-	WindowControls,
 } from "../components/layout/WindowControls";
 import {
 	type DirChoice,
@@ -309,9 +309,11 @@ export function HomePage(): ReactNode {
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
-	const chromeLeft =
-		!useSidebarShown(chrome.left !== null) && chrome.left !== null;
-	const header = sidebarToggle || chromeLeft || chrome.right !== null;
+	const sidebarShown = useSidebarShown(chrome.left !== null);
+	const header =
+		sidebarToggle ||
+		(chrome.left !== null && !sidebarShown) ||
+		chrome.right !== null;
 	// iOS 原生页头（只在下沉侧栏布局里接管）：侧栏钮排成线程页那枚圆钮，交给原生画
 	const segments = useViewportSegments();
 	const nativeOk = useNativeHeaderAvailable();
@@ -1461,7 +1463,7 @@ export function HomePage(): ReactNode {
 							: "flex h-12 shrink-0 items-center gap-1.5 px-2"
 					}
 				>
-					<ChromeLead show={chromeLeft} />
+					<ChromeLead />
 					{nativeLead ? (
 						<button
 							ref={leadRef}
@@ -1488,7 +1490,7 @@ export function HomePage(): ReactNode {
 						)
 					)}
 					<span className="min-w-0 flex-1" />
-					<WindowControls side="right" />
+					<ChromeTail />
 				</header>
 			)}
 			{/* relative：托盘地平线（点阵与两侧的线）横向以这里为包含块铺满；isolate：它们的 z-index -1 只压在这层内容之下 */}

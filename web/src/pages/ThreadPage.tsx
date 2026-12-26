@@ -45,7 +45,6 @@ import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
-import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
@@ -145,7 +144,7 @@ import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
 import { showToast } from "../state/toasts";
 import { buildTranscript, buildTranscriptHistory } from "../state/transcript";
-import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
+import { PANEL_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
@@ -240,16 +239,13 @@ const PanelColumn = memo(function PanelColumn({
 	threadId,
 	open,
 	full,
-	left,
 }: {
 	threadId: string;
 	open: boolean;
 	full: boolean;
-	left: boolean;
 }) {
 	const { mounted, shown } = usePresence(open, PANEL_ANIM_MS);
 	const width = useUi((s) => (mounted ? s.panelWidth : 0));
-	const chrome = useMemo(() => ({ left, right: open }), [left, open]);
 	const close = useCallback(() => uiStore.getState().setPanel(false), []);
 	if (!mounted) return null;
 	return (
@@ -276,7 +272,7 @@ const PanelColumn = memo(function PanelColumn({
 				className={`h-full transition-opacity duration-[260ms] ease-out ${full ? "w-full" : "w-[var(--pw-eff)]"} ${shown ? "opacity-100" : "opacity-0"}`}
 			>
 				<Sheet inset className={`h-full ${DC_SHEET_RIGHT}`}>
-					<RightPanel threadId={threadId} onClose={close} chrome={chrome} />
+					<RightPanel threadId={threadId} onClose={close} />
 				</Sheet>
 			</div>
 		</div>
@@ -291,8 +287,6 @@ export interface ScreenHeaderLayout {
 	veil: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px）：页头往下推这么多、纱从屏幕顶部盖起；缺省 0（页头在流里，壳已让出安全区） */
 	safeTop?: number;
-	chromeLeft: boolean;
-	chromeRight: boolean;
 }
 
 export function ThreadPage(): ReactNode {
@@ -542,8 +536,6 @@ export function ThreadScreen({
 		() => uiStore.getState().setProcess(threadId),
 		[threadId],
 	);
-	const chrome = useChromeSides();
-	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
@@ -798,9 +790,6 @@ export function ThreadScreen({
 	const firstUi = pendingUi[0];
 	// 回退在途（switch_leaf 未应答）时到来的待答请求：多是重答已答 Ask 的表单，挂到回退条旁边作答
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
-	// 桌面 App 无系统标题栏：左侧窗口控件归最左侧表面（侧栏没占着左上角时），右侧自绘按钮归最右侧表面。
-	// 转录可见时它在最左；面板列展开时面板在最右，最大化时面板也在最左；窄屏切到面板标签时同级面板两端都占
-	const chromeLeft = !sidebarShown && !dual;
 	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
 	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
 	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
@@ -816,11 +805,6 @@ export function ThreadScreen({
 	}, [rewind.active, closeFind]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: threadId 变化即离开了上一个线程
 	useEffect(() => closeFind, [threadId, closeFind]);
-	const transcriptShown = !panelFull && onAgent;
-	const peerChrome = useMemo(
-		() => ({ left: chromeLeft, right: true }),
-		[chromeLeft],
-	);
 
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
@@ -1057,8 +1041,6 @@ export function ThreadScreen({
 								sidebarToggle: !expanded,
 								veil: topInset,
 								safeTop: bleedTop,
-								chromeLeft: chromeLeft && transcriptShown,
-								chromeRight: transcriptShown && edgeRight && !dual,
 							})
 						) : compactHeader ? (
 							// 标题栏按线程重建：改到一半的标题、打开的定时等不带到另一个线程
@@ -1069,8 +1051,6 @@ export function ThreadScreen({
 									threadId={threadId}
 									veil={topInset}
 									safeTop={bleedTop}
-									chromeLeft={chromeLeft && transcriptShown}
-									chromeRight={transcriptShown}
 									visible={!away}
 									viewMenu={
 										peer &&
@@ -1085,8 +1065,6 @@ export function ThreadScreen({
 								sidebarToggle={!expanded}
 								veil={topInset}
 								safeTop={bleedTop}
-								chromeLeft={chromeLeft && transcriptShown}
-								chromeRight={transcriptShown && !showPanelColumn && !dual}
 								infoBeside={(showPanelColumn || dual) && panelTab === "info"}
 							/>
 						)}
@@ -1277,7 +1255,7 @@ export function ThreadScreen({
 					// iOS 悬浮页头自己让出顶部安全区
 					className={`absolute inset-0 min-w-0 ${nativePage ? "" : "pt-safe"}`}
 				>
-					<RightPanel threadId={threadId} peer chrome={peerChrome} />
+					<RightPanel threadId={threadId} peer />
 				</Sheet>
 			)}
 			{dual && (
@@ -1297,7 +1275,6 @@ export function ThreadScreen({
 					threadId={threadId}
 					open={showPanelColumn}
 					full={panelFull}
-					left={chromeLeft && panelFull}
 				/>
 			)}
 			{!coordinator && !hidden && (

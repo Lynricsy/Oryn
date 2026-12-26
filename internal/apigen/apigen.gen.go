@@ -11499,6 +11499,24 @@ type BotList struct {
 	Bots []Bot `json:"bots"`
 }
 
+// BotModel defines model for BotModel.
+type BotModel struct {
+	// General 通用设置现在指的模型；没有显式选且 `default` 角色解析不出时省略
+	General *ModelRef `json:"general,omitempty"`
+
+	// Model 主人给这个 Bot 单独选的模型；省略 = 跟随通用设置
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Unavailable 单独选的模型现在用不了，主线改用通用设置的模型；没有单独选时为 false
+	Unavailable bool `json:"unavailable"`
+}
+
+// BotModelInput defines model for BotModelInput.
+type BotModelInput struct {
+	// Model 单独选的模型；null = 跟随通用设置
+	Model *ModelRef `json:"model"`
+}
+
 // BotNotesRestore defines model for BotNotesRestore.
 type BotNotesRestore struct {
 	VersionID int64 `json:"versionId"`
@@ -27941,6 +27959,9 @@ type PutBotComputerProfileJSONRequestBody = BotComputerProfileInput
 // PutBotIdentityJSONRequestBody defines body for PutBotIdentity for application/json ContentType.
 type PutBotIdentityJSONRequestBody = AssistantIdentity
 
+// PutBotModelJSONRequestBody defines body for PutBotModel for application/json ContentType.
+type PutBotModelJSONRequestBody = BotModelInput
+
 // PutBotNotesJSONRequestBody defines body for PutBotNotes for application/json ContentType.
 type PutBotNotesJSONRequestBody = AssistantNotes
 
@@ -32359,6 +32380,12 @@ type ServerInterface interface {
 	// GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 	// (GET /api/v1/bots/{id}/main)
 	GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotModel Bot 单独选的模型（主人专用）
+	// (GET /api/v1/bots/{id}/model)
+	GetBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotModel 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+	// (PUT /api/v1/bots/{id}/model)
+	PutBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// GetBotNotes Bot 的主线备忘（M44：每个 Bot 一份）
 	// (GET /api/v1/bots/{id}/notes)
 	GetBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -34822,6 +34849,18 @@ func (_ Unimplemented) DeleteBotJournal(w http.ResponseWriter, r *http.Request, 
 // GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 // (GET /api/v1/bots/{id}/main)
 func (_ Unimplemented) GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotModel Bot 单独选的模型（主人专用）
+// (GET /api/v1/bots/{id}/model)
+func (_ Unimplemented) GetBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotModel 给 Bot 单独选模型（`model` 为 null 回到跟随通用设置）
+// (PUT /api/v1/bots/{id}/model)
+func (_ Unimplemented) PutBotModel(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -41912,6 +41951,58 @@ func (siw *ServerInterfaceWrapper) GetBotMain(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBotMain(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotModel operation middleware
+func (siw *ServerInterfaceWrapper) GetBotModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotModel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotModel operation middleware
+func (siw *ServerInterfaceWrapper) PutBotModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotModel(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -59063,6 +59154,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/recap", wrapper.PutBotRecap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/model", wrapper.GetBotModel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/model", wrapper.PutBotModel)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/advisor", wrapper.GetBotAdvisor)

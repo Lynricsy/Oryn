@@ -317,7 +317,8 @@ func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorP
 	if botID == "" {
 		botID = bots.PrimaryID
 	}
-	if _, err := s.activeBot(ctx, botID); err != nil {
+	b, err := s.activeBot(ctx, botID)
+	if err != nil {
 		return apigen.Thread{}, err
 	}
 	if err := s.checkHost(ctx); err != nil {
@@ -327,7 +328,7 @@ func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorP
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	defModel, defThinking := s.assistantDefaults(ctx)
+	defModel, defThinking := s.botDefaults(ctx, b)
 	if p.Model == "" {
 		p.Model = defModel
 	}
@@ -390,7 +391,7 @@ func (s *Service) EnsureMain(ctx context.Context, botID string) (apigen.Thread, 
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	defModel, defThinking := s.assistantDefaults(ctx)
+	defModel, defThinking := s.botDefaults(ctx, b)
 	// M41 D5：Bot 自己设的思考档位覆盖设置里的档位（只管主线）
 	if b.Effort != nil && *b.Effort != "" {
 		defThinking = *b.Effort

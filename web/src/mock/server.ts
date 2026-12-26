@@ -1140,6 +1140,11 @@ export class MockServer {
 		setScreenProfile: (orbId, screen, profileId, mode) =>
 			this.desktop.setProfile(orbId, screen, profileId, mode),
 		botArchived: (botId, archived) => this.rooms.botArchived(botId, archived),
+		generalModel: () => this.assistant.settings.model,
+		hasModel: (ref) =>
+			this.providerLogins
+				.catalog(MOCK_CATALOG_MODELS)
+				.some((c) => c.provider === ref.provider && c.id === ref.id),
 		globalAdvisor: () => {
 			const cfg: unknown = readConfigDoc(this.files["config.yml"] ?? "").toJS();
 			const get = (o: unknown, k: string): unknown =>

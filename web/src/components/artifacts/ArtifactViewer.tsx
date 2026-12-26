@@ -58,9 +58,8 @@ import { focusKeys } from "../../lib/roving";
 import { useBreakpoint } from "../../lib/viewport";
 import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
-import { usePageChromeLeft } from "../../state/ui";
 import { NativePageHeader, useNativePage } from "../layout/PageHeader";
-import { ChromeLead } from "../layout/WindowControls";
+import { ChromeBar, ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon } from "../ui/icons";
 import { Button, describeError, IconButton, tabClass } from "../ui/primitives";
 import { ArtifactMenu } from "./ArtifactMenu";
@@ -277,7 +276,6 @@ export function ArtifactViewer({
 	} | null>(null);
 	// 正在 Office 编辑器里编辑的 artifact（M32）；面板切到别的 artifact 时自然失效
 	const [officeOpen, setOfficeOpen] = useState<string | null>(null);
-	const chromeLeft = usePageChromeLeft() && variant === "page";
 	const rootRef = useRef<HTMLDivElement>(null);
 	const width = useWidth(rootRef);
 	const compact = bp === "compact";
@@ -766,7 +764,7 @@ export function ArtifactViewer({
 				data-window-drag={panel ? undefined : ""}
 				className={`flex shrink-0 items-center gap-1 border-border border-b px-2 ${panel ? "h-11" : "h-12 sm:px-3"}`}
 			>
-				<ChromeLead show={chromeLeft} />
+				{variant === "page" && <ChromeLead />}
 				{variant === "page" && !nativePage && onBack && (
 					<IconButton
 						icon="back"
@@ -932,6 +930,7 @@ export function ArtifactViewer({
 					</>
 				)}
 				{actions}
+				{variant === "page" && <ChromeTail />}
 			</div>
 			{(blocked !== null || openError !== null) && (
 				<div
@@ -1086,6 +1085,7 @@ export function ArtifactViewer({
 						}
 					>
 						{body}
+						{presenting && typed && live && <ChromeBar />}
 						{draft && (
 							<CommentBox
 								key={draft.id}

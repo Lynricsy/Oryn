@@ -147,8 +147,6 @@ export function RoomHeader({
 					titleTestId="room-title"
 					veil={layout.veil}
 					safeTop={layout.safeTop}
-					chromeLeft={layout.chromeLeft}
-					chromeRight={layout.chromeRight}
 					title={room.name}
 					meta={[
 						...(archived

@@ -2,6 +2,7 @@ import { lazy, type ReactNode, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppShell, HostIntents } from "./components/layout/AppShell";
+import { WindowControls } from "./components/layout/WindowControls";
 import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback";
 import { PasteConfirmHost } from "./components/terminal/PasteConfirm";
 import { AnnotatorHost } from "./components/ui/AnnotatorHost";
@@ -185,7 +186,121 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 	);
 }
 
-/** 路由表（SPA）；外层由 main.tsx 提供 BrowserRouter、离开确认（LeaveGuard）与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
+/** 全部路由；窗口按钮的用例（App.chrome.test.tsx）从这里枚举页面，新增页面自动纳入。 */
+export const APP_ROUTES: ReactNode = (
+	<>
+		<Route path="/setup" element={<SetupPage />} />
+		<Route path="/login" element={<LoginPage />} />
+		<Route path="/pair" element={<PairPage />} />
+		{/* 匿名只读分享页：在 AppShell（鉴权守卫、私有 realtime）之外 */}
+		<Route path="/s/:slug" element={<SharePage />} />
+		<Route element={<AppShell />}>
+			<Route index element={<HomePage />} />
+			{/* PWA 分享目标的中转页（M52）：取回 Service Worker 存下的分享，交给落点选择页 */}
+			<Route path="intake" element={<IntakePage />} />
+			<Route path="t/:threadId" element={<ThreadPage />} />
+			<Route path="t/:threadId/agent/:subagentId" element={<SubagentPage />} />
+			<Route path="space/:spaceId" element={<SpacePage />} />
+			{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}
+			<Route
+				path="assistant"
+				element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
+			/>
+			<Route path="assistant/b/:botId" element={<AssistantPage />} />
+			{/* Bot 线程（botOnly）的线程页：属于助手分区，侧栏停在派出它的 Bot 的「它派出的」 */}
+			<Route path="assistant/b/:botId/t/:threadId" element={<ThreadPage />} />
+			<Route
+				path="assistant/b/:botId/t/:threadId/agent/:subagentId"
+				element={<SubagentPage />}
+			/>
+			<Route
+				path="assistant/b/:botId/computer"
+				element={<AssistantComputerPage />}
+			/>
+			<Route path="assistant/computer" element={<AssistantComputerPage />} />
+			{/* 群聊房间（M46）：属于助手分区，不属于任何一个 Bot */}
+			<Route
+				path="assistant/rooms"
+				element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
+			/>
+			<Route path="assistant/rooms/:roomId" element={<RoomPage />} />
+			<Route path="assistant/:threadId" element={<AssistantPage />} />
+			<Route path="projects" element={<ProjectsOverviewPage />} />
+			<Route path="projects/new" element={<ProjectCreatePage />} />
+			<Route path="projects/:projectId" element={<ProjectHomePage />} />
+			<Route
+				path="projects/:projectId/threads"
+				element={<ProjectThreadsPage />}
+			/>
+			<Route path="projects/:projectId/commits" element={<CommitsPage />} />
+			<Route
+				path="projects/:projectId/commits/:sha"
+				element={<CommitsPage />}
+			/>
+			<Route path="projects/:projectId/branches" element={<BranchesPage />} />
+			<Route path="projects/:projectId/tags" element={<TagsPage />} />
+			<Route path="projects/:projectId/files/*" element={<FilesPage />} />
+			<Route
+				path="projects/:projectId/settings"
+				element={<ProjectSettingsPage />}
+			/>
+			<Route
+				path="projects/:projectId/settings/:tab"
+				element={<ProjectSettingsPage />}
+			/>
+			<Route path="stats" element={<Navigate to="/stats/usage" replace />} />
+			<Route path="stats/:tab" element={<StatsPage />} />
+			<Route path="inbox" element={<InboxPage />} />
+			<Route path="items/:n" element={<WorkItemPage />} />
+			<Route path="artifacts" element={<ArtifactsPage />} />
+			<Route path="artifacts/trash" element={<ArtifactsPage trash />} />
+			<Route path="artifacts/:artifactId" element={<ArtifactPage />} />
+			<Route path="artifacts/open/:slug" element={<ArtifactOpenPage />} />
+			<Route path="boxes" element={<BoxesPage />} />
+			<Route path="boxes/:boxId" element={<BoxPage />} />
+			<Route path="providers" element={<ProvidersOverviewPage />} />
+			{/* 项目管理搬到了项目分区（M9.6） */}
+			<Route
+				path="settings/projects"
+				element={<Navigate to="/projects" replace />}
+			/>
+			<Route path="settings" element={<SettingsPage />} />
+			{SETTINGS_SECTIONS.map((s) => (
+				<Route
+					key={s}
+					path={`settings/${s}`}
+					element={<SettingsPage section={s} />}
+				/>
+			))}
+			{/* 设置 → Bot → 导入（M47）：静态段优先于 `:botId` */}
+			<Route
+				path="settings/bots/import"
+				element={<SettingsPage section="bots" />}
+			/>
+			{/* 设置 → Bot → 通用设置（对所有 Bot 生效） */}
+			<Route
+				path="settings/bots/defaults"
+				element={<SettingsPage section="bots" />}
+			/>
+			{/* 设置 → Bot 里某个 Bot 的详情（M44） */}
+			<Route
+				path="settings/bots/:botId"
+				element={<SettingsPage section="bots" />}
+			/>
+			{/* 重排前的分区地址（推送、文档、书签里的旧链接） */}
+			{Object.entries(LEGACY_SECTIONS).map(([from, to]) => (
+				<Route
+					key={from}
+					path={`settings/${from}`}
+					element={<LegacySettings to={to} />}
+				/>
+			))}
+		</Route>
+		<Route path="*" element={<Navigate to="/" replace />} />
+	</>
+);
+
+/** 外层由 main.tsx 提供 BrowserRouter、离开确认（LeaveGuard）与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
 export function App(): ReactNode {
 	if (quickHost)
 		return (
@@ -194,142 +309,19 @@ export function App(): ReactNode {
 			</Suspense>
 		);
 	return (
-		<ErrorBoundary>
-			<HostIntents>
-				<Routes>
-					<Route path="/setup" element={<SetupPage />} />
-					<Route path="/login" element={<LoginPage />} />
-					<Route path="/pair" element={<PairPage />} />
-					{/* 匿名只读分享页：在 AppShell（鉴权守卫、私有 realtime）之外 */}
-					<Route path="/s/:slug" element={<SharePage />} />
-					<Route element={<AppShell />}>
-						<Route index element={<HomePage />} />
-						{/* PWA 分享目标的中转页（M52）：取回 Service Worker 存下的分享，交给落点选择页 */}
-						<Route path="intake" element={<IntakePage />} />
-						<Route path="t/:threadId" element={<ThreadPage />} />
-						<Route
-							path="t/:threadId/agent/:subagentId"
-							element={<SubagentPage />}
-						/>
-						<Route path="space/:spaceId" element={<SpacePage />} />
-						{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}
-						<Route
-							path="assistant"
-							element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
-						/>
-						<Route path="assistant/b/:botId" element={<AssistantPage />} />
-						{/* Bot 线程（botOnly）的线程页：属于助手分区，侧栏停在派出它的 Bot 的「它派出的」 */}
-						<Route
-							path="assistant/b/:botId/t/:threadId"
-							element={<ThreadPage />}
-						/>
-						<Route
-							path="assistant/b/:botId/t/:threadId/agent/:subagentId"
-							element={<SubagentPage />}
-						/>
-						<Route
-							path="assistant/b/:botId/computer"
-							element={<AssistantComputerPage />}
-						/>
-						<Route
-							path="assistant/computer"
-							element={<AssistantComputerPage />}
-						/>
-						{/* 群聊房间（M46）：属于助手分区，不属于任何一个 Bot */}
-						<Route
-							path="assistant/rooms"
-							element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
-						/>
-						<Route path="assistant/rooms/:roomId" element={<RoomPage />} />
-						<Route path="assistant/:threadId" element={<AssistantPage />} />
-						<Route path="projects" element={<ProjectsOverviewPage />} />
-						<Route path="projects/new" element={<ProjectCreatePage />} />
-						<Route path="projects/:projectId" element={<ProjectHomePage />} />
-						<Route
-							path="projects/:projectId/threads"
-							element={<ProjectThreadsPage />}
-						/>
-						<Route
-							path="projects/:projectId/commits"
-							element={<CommitsPage />}
-						/>
-						<Route
-							path="projects/:projectId/commits/:sha"
-							element={<CommitsPage />}
-						/>
-						<Route
-							path="projects/:projectId/branches"
-							element={<BranchesPage />}
-						/>
-						<Route path="projects/:projectId/tags" element={<TagsPage />} />
-						<Route path="projects/:projectId/files/*" element={<FilesPage />} />
-						<Route
-							path="projects/:projectId/settings"
-							element={<ProjectSettingsPage />}
-						/>
-						<Route
-							path="projects/:projectId/settings/:tab"
-							element={<ProjectSettingsPage />}
-						/>
-						<Route
-							path="stats"
-							element={<Navigate to="/stats/usage" replace />}
-						/>
-						<Route path="stats/:tab" element={<StatsPage />} />
-						<Route path="inbox" element={<InboxPage />} />
-						<Route path="items/:n" element={<WorkItemPage />} />
-						<Route path="artifacts" element={<ArtifactsPage />} />
-						<Route path="artifacts/trash" element={<ArtifactsPage trash />} />
-						<Route path="artifacts/:artifactId" element={<ArtifactPage />} />
-						<Route path="artifacts/open/:slug" element={<ArtifactOpenPage />} />
-						<Route path="boxes" element={<BoxesPage />} />
-						<Route path="boxes/:boxId" element={<BoxPage />} />
-						<Route path="providers" element={<ProvidersOverviewPage />} />
-						{/* 项目管理搬到了项目分区（M9.6） */}
-						<Route
-							path="settings/projects"
-							element={<Navigate to="/projects" replace />}
-						/>
-						<Route path="settings" element={<SettingsPage />} />
-						{SETTINGS_SECTIONS.map((s) => (
-							<Route
-								key={s}
-								path={`settings/${s}`}
-								element={<SettingsPage section={s} />}
-							/>
-						))}
-						{/* 设置 → Bot → 导入（M47）：静态段优先于 `:botId` */}
-						<Route
-							path="settings/bots/import"
-							element={<SettingsPage section="bots" />}
-						/>
-						{/* 设置 → Bot → 通用设置（对所有 Bot 生效） */}
-						<Route
-							path="settings/bots/defaults"
-							element={<SettingsPage section="bots" />}
-						/>
-						{/* 设置 → Bot 里某个 Bot 的详情（M44） */}
-						<Route
-							path="settings/bots/:botId"
-							element={<SettingsPage section="bots" />}
-						/>
-						{/* 重排前的分区地址（推送、文档、书签里的旧链接） */}
-						{Object.entries(LEGACY_SECTIONS).map(([from, to]) => (
-							<Route
-								key={from}
-								path={`settings/${from}`}
-								element={<LegacySettings to={to} />}
-							/>
-						))}
-					</Route>
-					<Route path="*" element={<Navigate to="/" replace />} />
-				</Routes>
-			</HostIntents>
-			<ContextMenuHost />
-			<AnnotatorHost />
-			<ConfirmHost />
-			<PasteConfirmHost />
-			<ShareSheetFallback />
-		</ErrorBoundary>
+		<>
+			<ErrorBoundary>
+				<HostIntents>
+					<Routes>{APP_ROUTES}</Routes>
+				</HostIntents>
+				<ContextMenuHost />
+				<AnnotatorHost />
+				<ConfirmHost />
+				<PasteConfirmHost />
+				<ShareSheetFallback />
+			</ErrorBoundary>
+			{/* 窗口按钮在错误边界之外：页面整个出错时仍能移动、关闭窗口 */}
+			<WindowControls />
+		</>
 	);
 }

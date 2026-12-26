@@ -66,10 +66,13 @@ func (s *Server) ApplyAgentConfigBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // ompConfigChanged 在一层 omp 配置（projectID 空 = 全局 omp-home）写入成功后安排防抖下发（M13 6.2）；
-// 未注入 orb 服务时不做事。
+// 未注入 orb 服务时不做事。全局层另核对单独选了模型的 Bot。
 func (s *Server) ompConfigChanged(projectID string) {
 	if s.Orbs != nil && s.Orbs.Service != nil {
 		s.Orbs.Service.ScheduleOmpApply(projectID)
+	}
+	if projectID == "" && s.Coord != nil && s.Coord.Service != nil {
+		s.Coord.Service.OnModelsChanged()
 	}
 }
 

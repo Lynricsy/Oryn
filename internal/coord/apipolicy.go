@@ -294,6 +294,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 按 Bot 开关顾问：顾问是主人给 Bot 配的第二双眼睛，Bot 不能自己关掉或打开
 	set("assistant", opDeny, deny("only the owner turns a bot's advisor on or off, in Settings → Bots"),
 		"getBotAdvisor", "putBotAdvisor")
+	set("assistant", opDeny, deny("only the owner picks a bot's model, in Settings → Bots"),
+		"getBotModel", "putBotModel")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")

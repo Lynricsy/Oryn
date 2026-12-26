@@ -170,20 +170,9 @@ func settingsFromAPI(in apigen.AssistantSettings) (assistantSettings, error) {
 			return none, errf(CodeInvalid, "computer provider and type must be at most %d characters", maxComputerString)
 		}
 	}
-	var model *string
-	if in.Model != nil {
-		p, id := strings.TrimSpace(in.Model.Provider), strings.TrimSpace(in.Model.ID)
-		if p == "" || id == "" {
-			return none, errf(CodeInvalid, "model must have provider and id")
-		}
-		if strings.Contains(p, "/") {
-			return none, errf(CodeInvalid, "model provider must not contain '/'")
-		}
-		if utf8.RuneCountInString(p) > maxModelPart || utf8.RuneCountInString(id) > maxModelPart {
-			return none, errf(CodeInvalid, "model provider and id must be at most %d characters", maxModelPart)
-		}
-		m := p + "/" + id
-		model = &m
+	model, err := modelSelector(in.Model)
+	if err != nil {
+		return none, err
 	}
 	var thinking *string
 	if in.ThinkingLevel != nil {
@@ -287,7 +276,8 @@ func (s *Service) defaultThinkingLevel() string {
 	return agentcfg.ParseDefaultThinkingLevel(b)
 }
 
-// syncMainModel 将全局助手默认模型或思考档位的变化同步到已存在的主线对话（已有其他助手对话不切换）：botID 非空时只同步
+// syncMainModel 将全局助手默认模型或思考档位的变化同步到已存在的主线对话（已有其他助手对话不切换；
+// 单独选了模型的 Bot 不换模型，见 botmodel.go）：botID 非空时只同步
 // 这个 Bot 的主线（set_effort），空 = 全部主线（设置变更）。恢复默认时显式传入解析出的默认值（coordinator.model 或
 // default role，以及 config.yml 的 defaultThinkingLevel），避免有历史会话的主线在 open_session 时恢复磁盘里的旧模型与
 // 旧思考档位。
@@ -334,6 +324,15 @@ func (s *Service) syncMainModel(ctx context.Context, botID string, modelChanged 
 	for _, row := range mains {
 		if row.ArchivedAt != nil {
 			continue
+		}
+		u := u
+		if modelChanged {
+			// 单独选了模型的 Bot 不跟着通用设置换；选的模型用不了、正用着通用模型时照常跟着换
+			if b, err := s.bots.Get(ctx, mainBotID(row)); err == nil {
+				if _, ok := s.ownModel(ctx, b); ok {
+					u.SetModel = false
+				}
+			}
 		}
 		if err := s.th.SyncCoordinatorModel(ctx, row.ID, u); err != nil {
 			slog.Warn("coord: 同步主线模型或思考档位失败", "thread", row.ID, "err", err)
