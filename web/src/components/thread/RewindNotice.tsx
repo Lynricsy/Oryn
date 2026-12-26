@@ -69,7 +69,7 @@ function LeftTurns({
 				aria-hidden
 				className="shrink-0 text-accent"
 			/>
-			<div className="min-w-0 flex-1 basis-48">
+			<div className="min-w-0 flex-1 basis-36">
 				<span className="font-medium">{t("turnUndo.rewound")}</span>{" "}
 				<span className="text-muted text-xs">
 					{t("turnUndo.rewoundTurns", { count: touched.length })}
