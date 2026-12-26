@@ -21,9 +21,11 @@ mod.default({
 const ctx = {
 	agent: { kind: "main" },
 	sessionManager: {
-		getLeafEntry: () => byId.get(leaf),
-		getLeafId: () => leaf || undefined,
-		getEntry: (id: string) => byId.get(id),
+		getBranch: () => {
+			const branch: Entry[] = [];
+			for (let e = byId.get(leaf); e; e = byId.get(e.parentId ?? "")) branch.unshift(e);
+			return branch;
+		},
 	},
 };
 let message: unknown = null;

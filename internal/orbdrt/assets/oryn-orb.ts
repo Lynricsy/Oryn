@@ -3628,11 +3628,14 @@ function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
 const UNDO_NOTICE_TYPE = "oryn-turn-undo";
 
 async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAgentStartEventResult["message"]> {
-	const sm = ctx.sessionManager;
 	const turns: { id: string; text: string }[] = [];
 	const told: string[] = [];
-	for (let e = sm.getLeafEntry(); e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
-		if (e.type === "reset_boundary") break; // `/clear` 之前的 agent 已经不记得了
+	for (const e of ctx.sessionManager.getBranch()) {
+		if (e.type === "reset_boundary") {
+			// `/clear` 之前的 agent 已经不记得了
+			turns.length = 0;
+			told.length = 0;
+		}
 		if (e.type === "custom_message" && e.customType === UNDO_NOTICE_TYPE) {
 			const ids = (e.details as { told?: unknown } | undefined)?.told;
 			if (Array.isArray(ids)) told.push(...ids.filter((id) => typeof id === "string"));
@@ -3645,7 +3648,7 @@ async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAg
 	}
 	if (turns.length === 0) return undefined;
 	try {
-		const params = { turns: turns.reverse(), told };
+		const params = { turns, told };
 		const reply = await artifactSockCall(sock, { method: "undo.notice", params }, AbortSignal.timeout(10_000));
 		if (!reply.ok) throw new Error(`${reply.code}: ${reply.message}`);
 		const res = reply.result as unknown as { text: string; told: string[] };
