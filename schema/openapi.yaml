@@ -5859,6 +5859,36 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/find:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [search]
+      operationId: findInThread
+      summary: 在一个线程的对话里逐字查找
+      description: |
+        对话页查找条的数据源：返回当前活动分支上正文含有 `q` 的全部 user / assistant 消息，按 `seq` 升序，不分页。
+        与 `searchMessages` 不同，`q` 整段按字面匹配（空白折叠为单个空格，忽略大小写与变音符，忽略正文里的 `*` 与反引号），
+        不切词，也不做 fork 去重。口径见 docs/protocol.md「在对话中查找」。
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 要找的文字，1–200 个字符
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: 命中的消息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadFindResults' }
+        '503':
+          description: '`search_timeout`：查找超过服务端期限被中断（带 `Retry-After`），稍后重试'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   # ---------------------------------------------------------------- stats（M10）
   # 窗口参数 from / to 缺省 = 近 7 天；from ≥ to → 400 `invalid_request`；tz 不可加载 → 400 `invalid_timezone`；
   # 时间桶超过 1000 个 → 400 `range_too_large`。口径见 docs/protocol.md「M10：统计分析」。
@@ -22699,6 +22729,25 @@ components:
         indexing:
           type: boolean
           description: 历史消息仍在后台建索引，结果可能不全
+    ThreadFindResults:
+      type: object
+      required: [hits, indexing]
+      properties:
+        hits:
+          type: array
+          items: { $ref: '#/components/schemas/ThreadFindHit' }
+        indexing:
+          type: boolean
+          description: 历史消息仍在后台建索引，结果可能不全
+    ThreadFindHit:
+      type: object
+      required: [entryId, seq]
+      properties:
+        entryId: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: 条目在线程内的序号（定位用）
     SearchHit:
       type: object
       required: [threadId, threadTitle, threadKind, archived, entryId, seq, role, ts, snippet, highlights, copies]

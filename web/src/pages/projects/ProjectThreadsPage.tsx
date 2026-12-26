@@ -16,7 +16,7 @@ import {
 } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useDebounced } from "../../lib/use-debounced";
-import { NewThreadButton } from "./home/HeaderActions";
+import { NewThreadButton, useNewThreadTool } from "./home/HeaderActions";
 import { ProjectThreadRow } from "./home/ProjectThreadRow";
 import { ProjectGate, ProjectShell } from "./ProjectShell";
 import {
@@ -84,6 +84,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 	const shown = threads
 		.filter(STATUS_FILTERS[status])
 		.filter((th) => matchesQuery(th, urlQ));
+	const newThread = useNewThreadTool(project);
 	// 归档的还没读到（或没读成）时不说「没有」；「活跃」只看实时索引，有线程就能断定筛不筛得到
 	const unknown =
 		archivedQueries.some((q) => q.data === undefined) &&
@@ -97,6 +98,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 			wide
 			crumbs={[{ label: t("projectThreads.title") }]}
 			actions={<NewThreadButton project={project} />}
+			tools={newThread}
 		>
 			<div data-testid="project-threads" className="flex flex-col gap-3">
 				<div className="flex flex-wrap items-center gap-2">

@@ -108,6 +108,50 @@ func (q *Queries) ListSearchBackfillThreads(ctx context.Context, arg ListSearchB
 	return items, nil
 }
 
+const listThreadSearchBodies = `-- name: ListThreadSearchBodies :many
+SELECT d.seq, d.entry_id, CAST(f.body AS TEXT) AS body
+FROM search_docs d JOIN search_fts f ON f.rowid = d.id
+WHERE d.thread_id = ?1 AND d.seq > ?2
+ORDER BY d.seq
+LIMIT ?3
+`
+
+type ListThreadSearchBodiesParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListThreadSearchBodiesRow struct {
+	Seq     int64  `json:"seq"`
+	EntryID string `json:"entryId"`
+	Body    string `json:"body"`
+}
+
+// Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
+func (q *Queries) ListThreadSearchBodies(ctx context.Context, arg ListThreadSearchBodiesParams) ([]ListThreadSearchBodiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadSearchBodies, arg.ThreadID, arg.AfterSeq, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadSearchBodiesRow{}
+	for rows.Next() {
+		var i ListThreadSearchBodiesRow
+		if err := rows.Scan(&i.Seq, &i.EntryID, &i.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeSearchDocs = `-- name: PurgeSearchDocs :exec
 DELETE FROM search_docs
 `
