@@ -42,6 +42,8 @@ type UsageQuery struct {
 	Limit                  int
 	// Models 为真且按线程分组时，各组带上花费最多的几个模型（UsageStat.Models）。
 	Models bool
+	// NoTools 为真时不统计工具调用与回合（都为 0，只有它们、没有请求的分组也不出现），省去两张表的扫描。
+	NoTools bool
 }
 
 // uacc 是一个分组的累加量（和 + 计数，折叠精确）。
@@ -142,48 +144,58 @@ func isUsageGroup(g string) bool {
 	return IsGrain(g)
 }
 
-// usageCells 按切分 tp 聚合用量、工具调用与回合，返回「桶 × 分组键」的累加量。
+// usageCells 按切分 tp 聚合用量，返回「桶 × 分组键」的累加量；工具调用与回合由 addToolCells 另加。
 func usageCells(ctx context.Context, q *db.Queries, tp timePlan, dim string, filter Filter) (map[cell]*uacc, error) {
 	f := filter.norm()
-	withTools := f.Model == nil && f.Provider == nil && dim != GroupModel && dim != GroupProvider && dim != GroupPurpose && dim != groupThreadModel
-	sd := sqlDim(dim)
-
 	cells := map[cell]*uacc{}
-	get := func(c cell) *uacc {
-		a := cells[c]
-		if a == nil {
-			a = &uacc{}
-			cells[c] = a
-		}
-		return a
-	}
 	// 每个片段拆成头 / 中 / 尾（rollup.go）；各段的本地序号都按片段 seg 映射到同一网格
 	for _, seg := range tp.segs {
 		for _, pt := range tp.parts(seg) {
 			err := eachUsageAgg(ctx, q, db.StatsUsageAggParams{
-				ByBucket: tp.bucketed, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: sd,
+				ByBucket: tp.bucketed, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: sqlDim(dim),
 				Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model, Provider: f.Provider,
 			}, pt, func(r db.StatsUsageAggRow) {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
-					get(cell{i, usageKey(dim, r.Key)}).addRow(r)
+					cellOf(cells, i, usageKey(dim, r.Key)).addRow(r)
 				}
 			})
 			if err != nil {
 				return nil, err
 			}
-			if !withTools {
-				continue
-			}
+		}
+	}
+	return cells, nil
+}
+
+func cellOf(cells map[cell]*uacc, slot int, key string) *uacc {
+	c := cell{slot, key}
+	a := cells[c]
+	if a == nil {
+		a = &uacc{}
+		cells[c] = a
+	}
+	return a
+}
+
+// addToolCells 把工具调用与回合加进 cells。它们不归属到模型：按模型 / 供应商筛选或按 model / provider / purpose 分组时不加。
+func addToolCells(ctx context.Context, q *db.Queries, tp timePlan, dim string, filter Filter, cells map[cell]*uacc) error {
+	f := filter.norm()
+	if f.Model != nil || f.Provider != nil || dim == GroupModel || dim == GroupProvider || dim == GroupPurpose {
+		return nil
+	}
+	sd := sqlDim(dim)
+	for _, seg := range tp.segs {
+		for _, pt := range tp.parts(seg) {
 			tools, err := toolAgg(ctx, q, db.StatsToolAggParams{
 				ByBucket: tp.bucketed, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: sd,
 				Thread: f.Thread, Project: f.Project, Space: f.Space,
 			}, pt)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			for _, r := range tools {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
-					a := get(cell{i, usageKey(dim, r.Key)})
+					a := cellOf(cells, i, usageKey(dim, r.Key))
 					a.toolCalls = satAdd(a.toolCalls, r.Calls)
 					a.toolErrors = satAdd(a.toolErrors, r.Errors)
 				}
@@ -193,17 +205,17 @@ func usageCells(ctx context.Context, q *db.Queries, tp timePlan, dim string, fil
 				Thread: f.Thread, Project: f.Project, Space: f.Space,
 			}, pt)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			for _, r := range turns {
 				if i := tp.slot(seg, r.Bucket); i >= 0 {
-					a := get(cell{i, usageKey(dim, r.Key)})
+					a := cellOf(cells, i, usageKey(dim, r.Key))
 					a.turns = satAdd(a.turns, r.Turns)
 				}
 			}
 		}
 	}
-	return cells, nil
+	return nil
 }
 
 // Usage 聚合 [From, To) 的用量、工具调用与回合。时间粒度的 groups / series 稠密；非时间分组按成本降序
@@ -242,9 +254,23 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	} else if tp, err = newTimePlan(loc, uq.From, uq.To, grain); err != nil {
 		return apigen.UsageStats{}, err
 	}
-	cells, err := usageCells(ctx, q, tp, dim, uq.Filter)
+	withModels := uq.Models && dim == GroupThread
+	scan := dim
+	if withModels {
+		scan = groupThreadModel
+	}
+	cells, err := usageCells(ctx, q, tp, scan, uq.Filter)
 	if err != nil {
 		return apigen.UsageStats{}, err
+	}
+	var models map[string][]string
+	if withModels {
+		cells, models = foldThreadModels(cells)
+	}
+	if !uq.NoTools {
+		if err := addToolCells(ctx, q, tp, dim, uq.Filter, cells); err != nil {
+			return apigen.UsageStats{}, err
+		}
 	}
 
 	out := apigen.UsageStats{
@@ -330,11 +356,7 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	for _, g := range ranked[:len(kept)] {
 		out.Groups = append(out.Groups, stat(&g.total, g.key))
 	}
-	if uq.Models && dim == GroupThread {
-		models, err := threadModels(ctx, q, uq.From, uq.To, uq.Filter)
-		if err != nil {
-			return apigen.UsageStats{}, err
-		}
+	if withModels {
 		for i := range out.Groups {
 			out.Groups[i].Models = models[out.Groups[i].Key]
 		}
@@ -408,7 +430,7 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 // previousUsage 算比较段里与 kept 相同的分组（次序也相同，没有用量的为全零）。folded 或有不在 kept 里的分组时末尾补一项
 // OtherKey，所以各组之和总等于合计。
 func previousUsage(ctx context.Context, q *db.Queries, uq UsageQuery, dim string, kept []string, folded bool, stat func(*uacc, string) apigen.UsageStat) (*apigen.UsagePrevious, error) {
-	sums, err := usageSums(ctx, q, *uq.CompareFrom, *uq.CompareTo, dim, uq.Filter)
+	sums, err := usageSums(ctx, q, *uq.CompareFrom, *uq.CompareTo, dim, uq.Filter, !uq.NoTools)
 	if err != nil {
 		return nil, err
 	}
@@ -435,8 +457,8 @@ func previousUsage(ctx context.Context, q *db.Queries, uq UsageQuery, dim string
 	return out, nil
 }
 
-// usageSums 按 dim 聚合 [from, to)，不分时间桶。
-func usageSums(ctx context.Context, q *db.Queries, from, to int64, dim string, f Filter) (map[string]*uacc, error) {
+// usageSums 按 dim 聚合 [from, to)，不分时间桶；tools 为假时不含工具调用与回合。
+func usageSums(ctx context.Context, q *db.Queries, from, to int64, dim string, f Filter, tools bool) (map[string]*uacc, error) {
 	tp, err := newTimePlan(time.UTC, from, to, "")
 	if err != nil {
 		return nil, err
@@ -444,6 +466,11 @@ func usageSums(ctx context.Context, q *db.Queries, from, to int64, dim string, f
 	cells, err := usageCells(ctx, q, tp, dim, f)
 	if err != nil {
 		return nil, err
+	}
+	if tools {
+		if err := addToolCells(ctx, q, tp, dim, f, cells); err != nil {
+			return nil, err
+		}
 	}
 	out := make(map[string]*uacc, len(cells))
 	for c, a := range cells {
@@ -457,24 +484,38 @@ const groupThreadModel = "threadModel"
 
 const maxThreadModels = 3
 
-// threadModels 返回每条线程花费最多的几个模型（花费相同按 token 数），键为线程 id（已删的线程合在空键下）。
-func threadModels(ctx context.Context, q *db.Queries, from, to int64, f Filter) (map[string][]string, error) {
-	sums, err := usageSums(ctx, q, from, to, groupThreadModel, f)
-	if err != nil {
-		return nil, err
+// foldThreadModels 把按 groupThreadModel 扫出来的单元格合成按线程的单元格，并给出每条线程花费最多的几个模型
+// （花费相同按 token 数）；线程 id 为键，已删的线程合在空键下。
+func foldThreadModels(cells map[cell]*uacc) (map[cell]*uacc, map[string][]string) {
+	threads := make(map[cell]*uacc, len(cells))
+	sums := map[string]*uacc{}
+	// 浮点加法的次序固定，同样的查询才逐位相同
+	order := slices.SortedFunc(maps.Keys(cells), func(a, b cell) int {
+		return cmp.Or(cmp.Compare(a.slot, b.slot), cmp.Compare(a.key, b.key))
+	})
+	for _, c := range order {
+		a := cells[c]
+		thread, _, _ := strings.Cut(c.key, "\x1f")
+		cellOf(threads, c.slot, thread).add(a)
+		sum := sums[c.key]
+		if sum == nil {
+			sum = &uacc{}
+			sums[c.key] = sum
+		}
+		sum.add(a)
 	}
 	keys := slices.SortedFunc(maps.Keys(sums), func(a, b string) int {
 		x, y := sums[a], sums[b]
 		return cmp.Or(cmp.Compare(y.cost, x.cost), cmp.Compare(y.tokens(), x.tokens()), cmp.Compare(a, b))
 	})
-	out := map[string][]string{}
+	models := map[string][]string{}
 	for _, k := range keys {
 		thread, model, _ := strings.Cut(k, "\x1f")
-		if len(out[thread]) < maxThreadModels {
-			out[thread] = append(out[thread], model)
+		if len(models[thread]) < maxThreadModels {
+			models[thread] = append(models[thread], model)
 		}
 	}
-	return out, nil
+	return threads, models
 }
 
 // usageKey 把 SQL 按 sqlDim(dim) 返回的键还原成维度 dim 下的分组键：total 的唯一分组键是 "total"，其余原样

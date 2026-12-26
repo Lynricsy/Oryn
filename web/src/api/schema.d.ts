@@ -32356,6 +32356,8 @@ export interface operations {
                 compareTo?: components["schemas"]["TimestampMs"];
                 /** @description 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型） */
                 models?: boolean;
+                /** @description 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快 */
+                tools?: boolean;
                 /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
                 limit?: components["parameters"]["StatsLimitQuery"];
                 /** @description `csv` 返回 `text/csv; charset=utf-8` 附件（列见 docs/protocol.md「M10：统计分析」） */
