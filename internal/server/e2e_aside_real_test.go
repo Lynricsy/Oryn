@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -165,6 +168,50 @@ func TestE2EAsideRealOmp(t *testing.T) {
 		assert.Equal(t, 1, r.seen(name))
 		assert.NotContains(t, r.returned(), text)
 	})
+
+	// 旁问还在答时记下库里的两行，等它有了去处、控制面停下后放回去，再启动：与结束的帧丢在断线里一样
+	for name, ended := range map[string]bool{"答完，主任务还在跑": false, "没答完，原话交给了主任务": true} {
+		t.Run("结束的帧丢了："+name, func(t *testing.T) {
+			main := r.owner()
+			r.running(main)
+			text, name := r.aside("丢帧前答的")
+			r.running(name)
+			exec := func(qs ...string) {
+				conn, err := sql.Open("sqlite", "file:"+filepath.Join(r.cfg.DataDir, store.FileName)+"?_pragma=busy_timeout(5000)")
+				require.NoError(t, err)
+				defer func() { _ = conn.Close() }()
+				for _, q := range qs {
+					_, err := conn.Exec(q)
+					require.NoError(t, err, q)
+				}
+			}
+			exec(`CREATE TABLE tmp_sends AS SELECT * FROM thread_sends WHERE key IN (SELECT send_key FROM thread_asides WHERE status = 'running')`,
+				`CREATE TABLE tmp_asides AS SELECT * FROM thread_asides WHERE status = 'running'`)
+			if ended {
+				close(r.llm.gate(main))
+				r.asideOf(text, "original")
+				close(r.llm.gate(name))
+				r.idle()
+			} else {
+				close(r.llm.gate(name))
+				r.asideOf(text, "none")
+			}
+			seen := r.seen(name)
+			r.restartWith(func() {
+				exec(`INSERT OR REPLACE INTO thread_sends SELECT * FROM tmp_sends`, `INSERT OR REPLACE INTO thread_asides SELECT * FROM tmp_asides`,
+					`DROP TABLE tmp_sends`, `DROP TABLE tmp_asides`)
+			})
+			if ended {
+				r.asideOf(text, "original")
+			} else {
+				assert.Contains(t, r.asideOf(text, "none").Answer, "丢帧前答的")
+				close(r.llm.gate(main))
+				r.idle()
+			}
+			assert.Equal(t, seen, r.seen(name), "不再执行一遍")
+			assert.NotContains(t, r.returned(), text)
+		})
+	}
 
 	t.Run("agent 进程没了：放回输入框，不执行", func(t *testing.T) {
 		r.running(r.owner())

@@ -2198,6 +2198,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
 		}
 		if t.unsynced {
+			s.loseAsidesLocked(t)
 			// 重新同步（重启 / gap / agent 重启）后的第一份快照：以它恢复 working 与 settled（CP10）
 			// 查询之后已经写出了新的 prompt（崩溃续跑、排队的消息）：它马上开始回合，不在中途闪成空闲
 			flying := t.promptInFlightLocked()
