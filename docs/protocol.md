@@ -7579,6 +7579,8 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 只用于 `verifiable: false`。用户看着当前回合确认后，客户端发 `stop.confirm{threadId, id, turn}`；回合没变时回 `stop.ticket{ticket, expiresInMs}`，变了回 `turn_changed` / `turn_ended`，要重新询问。随后的中止命令带 `orynTurn` 与 `orynForce: ticket`。票只在换票的那条连接上有效、只能用一次、5 秒内要写进 agent 流。断线、超时、重连都不补发：orbd 没确认收到的，重连时换成一条 Core 不认识的 `oryn_stop_expired`，只为保持命令计数。恰好在两条交接的一瞬间，它仍可能停到下一条。助手、协调者与 CLI 的非交互用法都不能强制。
 
+`abort_retry`（状态行的「不等了」）没有回合标识可核对，同样只在当场有效：agent 连不上时回 `agent_unavailable`、不排队；断线后不补发，orbd 没确认收到的也换成 `oryn_stop_expired`。
+
 ### 客户端
 
 - 网页在换回合后的 1 秒内（attach 为 2 秒）仍把停止算作针对上一条，不论上一条跑了多短：用户还没看到已经换了一条。只有空闲之后的第一个回合一下就停。被拒绝、告诉用户现在在跑哪一条之后，再停一次就停这一条。

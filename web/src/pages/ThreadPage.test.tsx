@@ -563,6 +563,7 @@ describe("ThreadPage 窄屏同级标签", () => {
 				]);
 		renderPage(1280);
 		const bar = () => within(screen.getByTestId("queue-bar"));
+		fireEvent.click(bar().getByRole("button", { expanded: false }));
 		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
 		fireEvent.change(bar().getByRole("textbox"), {
 			target: { value: "改到一半" },
@@ -572,6 +573,7 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(bar().getByText("另一个线程的排队消息")).toBeInTheDocument();
 
 		vi.mocked(realtime.cmd).mockClear();
+		fireEvent.click(bar().getByRole("button", { expanded: false }));
 		fireEvent.click(bar().getByRole("button", { name: "编辑" }));
 		const field = bar().getByRole("textbox");
 		expect(field).toHaveValue("另一个线程的排队消息");
@@ -688,8 +690,84 @@ describe("ThreadPage 窄屏同级标签", () => {
 			page.unmount();
 			renderPage(700);
 			expect(line()).toBe("false");
-			expect(reportRead).toBeUndefined();
+			act(() => reportRead?.("back"));
 			expect(tray()).not.toHaveAttribute("data-dock");
+			expect(tray()).not.toHaveAttribute("data-cards");
+		});
+
+		it("电脑上往上翻：等着回答的卡片收起、由状态行写着，正在卡里写时不收；光标留在输入框", () => {
+			renderPage(1280);
+			act(() =>
+				getThreadStore(ID)
+					.getState()
+					.apply([
+						{
+							type: "frame",
+							frame: {
+								type: "extension_ui_request",
+								id: "ask-1",
+								method: "ask",
+								questions: [
+									{
+										id: "q1",
+										question: "用哪个？",
+										options: [{ label: "甲" }, { label: "乙" }],
+									},
+								],
+							},
+						},
+					]),
+			);
+			const card = document.querySelector<HTMLElement>("[data-dock-decision]");
+			if (!card) throw new Error("没有卡片");
+			card.tabIndex = -1;
+			act(() => card.focus());
+			act(() => reportRead?.("back"));
+			expect(tray()).not.toHaveAttribute("data-cards");
+			act(() => input().focus());
+			act(() => reportRead?.("back"));
+			expect(tray()).toHaveAttribute("data-cards", "folded");
+			expect(document.activeElement).toBe(input());
+			fireEvent.click(screen.getByRole("button", { name: "去回答" }));
+			expect(tray()).not.toHaveAttribute("data-cards");
+		});
+		it("电脑上的主线没有状态行：往上翻时卡片留着，不收到找不回来", () => {
+			window.innerWidth = 1280;
+			render(
+				<MemoryRouter initialEntries={[`/assistant/${ID}`]}>
+					<ThreadScreen
+						threadId={ID}
+						variant="coordinator"
+						header={() => null}
+						mainline
+					/>
+				</MemoryRouter>,
+				{ wrapper: queryWrapper() },
+			);
+			act(() =>
+				getThreadStore(ID)
+					.getState()
+					.apply([
+						{
+							type: "frame",
+							frame: {
+								type: "extension_ui_request",
+								id: "ask-1",
+								method: "ask",
+								questions: [
+									{
+										id: "q1",
+										question: "用哪个？",
+										options: [{ label: "甲" }],
+									},
+								],
+							},
+						},
+					]),
+			);
+			expect(document.querySelector("[data-dock-decision]")).not.toBeNull();
+			act(() => reportRead?.("back"));
+			expect(tray()).not.toHaveAttribute("data-cards");
 		});
 	});
 });

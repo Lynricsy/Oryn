@@ -3206,9 +3206,12 @@ main.pt-safe[data-safe-bleed] {
 
 /*
  * ---- 线程页的手机输入坞（components/composer/useLineDock.ts）----
- * 往上翻历史时各节压平、只留输入框那一节（内容仍在，数得出有几条）；收矮的那一小段里内容贴底、上沿被玻璃裁掉。
+ * 往上翻历史时各节压平、只留状态行与输入框（内容仍在，数得出有几条）；桌面上只压平等着回答的卡片；收矮的那一小段里内容贴底、上沿被玻璃裁掉。
  */
-.glass-dock[data-dock="folded"] > .dock-body > :not([data-composer]) {
+.glass-dock[data-dock="folded"]
+	> .dock-body
+	> :not([data-composer], [data-status-line]),
+.glass-dock[data-cards="folded"] > .dock-body > [data-dock-decision] {
 	max-height: 0;
 	overflow: hidden;
 	visibility: hidden;

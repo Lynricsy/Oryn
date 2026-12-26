@@ -449,7 +449,10 @@ function EditorBody({ threadId, req, lead, answer }: TextBodyProps<"editor">) {
 	);
 }
 
-function titleOf(req: ExtensionUiRequest, t: (k: ParseKeys) => string): string {
+export function titleOf(
+	req: ExtensionUiRequest,
+	t: (k: ParseKeys) => string,
+): string {
 	if ("title" in req && typeof req.title === "string") {
 		const key = coreLabelKey(req.title);
 		return key ? t(key) : req.title;

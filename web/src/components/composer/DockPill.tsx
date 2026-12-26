@@ -43,6 +43,18 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 			const marked = body.querySelector(":scope > [data-composer]") !== null;
 			for (const el of Array.from(body.children)) {
 				if (el.hasAttribute("data-composer")) continue;
+				// 提示与排队合在 DockAside 里，几条由它报
+				if (el instanceof HTMLElement && el.dataset.dockNotes) {
+					n += Number(el.dataset.dockNotes);
+					if (el.hasAttribute("data-dock-err")) err = true;
+					continue;
+				}
+				if (
+					el.matches(
+						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-decision]",
+					)
+				)
+					continue;
 				if (!marked && el.querySelector("textarea")) break;
 				// 折起时各节高度压成 0，看内容有没有高度
 				if (!(el instanceof HTMLElement) || el.scrollHeight === 0) continue;
@@ -58,6 +70,11 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 		if (typeof MutationObserver === "undefined") return;
 		const mo = new MutationObserver(count);
 		mo.observe(body, { childList: true });
+		const aside = body.querySelector("[data-dock-notes]");
+		if (aside)
+			mo.observe(aside, {
+				attributeFilter: ["data-dock-notes", "data-dock-err"],
+			});
 		return () => mo.disconnect();
 	}, [bodyRef]);
 	return notes;
