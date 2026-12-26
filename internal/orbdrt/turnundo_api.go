@@ -72,7 +72,7 @@ func mountPtr(m string) *string {
 }
 
 // undoReason 是一轮撤不了的原因；能撤时为空。
-func undoReason(s *snapshotTurn) apigen.TurnUndoReason {
+func (r *Runtime) undoReason(s *snapshotTurn) apigen.TurnUndoReason {
 	switch {
 	case s == nil:
 		return apigen.TurnUndoMissing
@@ -80,6 +80,8 @@ func undoReason(s *snapshotTurn) apigen.TurnUndoReason {
 		return apigen.TurnUndoReason(s.Reason)
 	case s.End == "":
 		return apigen.TurnUndoIncomplete
+	case s.Resumed || r.turns.isUnsure(s.Turn): // 收尾之后的改动不在快照里：撤了会漏，也分不清同一处是谁改的，所以整轮不给撤
+		return apigen.TurnUndoResumed
 	case !s.Noted:
 		return apigen.TurnUndoLegacy
 	case s.Moved:
@@ -129,7 +131,7 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 		for _, s := range idx.turns {
 			c := &cell{turn: s.Turn, repo: apigen.GitTurnRepo{Mount: mountPtr(repo.mount)}}
 			cells = append(cells, c)
-			if why := undoReason(&s); why != "" {
+			if why := r.undoReason(&s); why != "" {
 				c.repo.Reason = &why
 			}
 			if s.Reason != "" || s.End == "" || s.End == s.Start {
@@ -265,7 +267,7 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 		if !slices.Contains(turns, s.Turn) {
 			continue
 		}
-		if why := undoReason(&s); why != "" {
+		if why := r.undoReason(&s); why != "" {
 			without(s.Turn, why)
 			continue
 		}

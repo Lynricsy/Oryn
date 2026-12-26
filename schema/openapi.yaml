@@ -26248,9 +26248,10 @@ components:
       type: string
       description: |
         这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
-        合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
-      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy]
-      x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy]
+        合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+        `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy, resumed]
+      x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy, TurnUndoResumed]
     TurnUndoAction:
       type: string
       description: 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
