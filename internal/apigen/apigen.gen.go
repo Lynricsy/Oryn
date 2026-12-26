@@ -7196,6 +7196,114 @@ func (e ThreadWorkspaceState) Valid() bool {
 	}
 }
 
+// Defines values for TurnUndoAction.
+const (
+	TurnUndoCreate TurnUndoAction = "create"
+	TurnUndoDelete TurnUndoAction = "delete"
+	TurnUndoModify TurnUndoAction = "modify"
+	TurnUndoRename TurnUndoAction = "rename"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoAction enum.
+func (e TurnUndoAction) Valid() bool {
+	switch e {
+	case TurnUndoCreate:
+		return true
+	case TurnUndoDelete:
+		return true
+	case TurnUndoModify:
+		return true
+	case TurnUndoRename:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoItemReason.
+const (
+	TurnUndoContent     TurnUndoItemReason = "content"
+	TurnUndoIgnored     TurnUndoItemReason = "ignored"
+	TurnUndoPathBlocked TurnUndoItemReason = "path"
+	TurnUndoSubmodule   TurnUndoItemReason = "submodule"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoItemReason enum.
+func (e TurnUndoItemReason) Valid() bool {
+	switch e {
+	case TurnUndoContent:
+		return true
+	case TurnUndoIgnored:
+		return true
+	case TurnUndoPathBlocked:
+		return true
+	case TurnUndoSubmodule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoItemStatus.
+const (
+	TurnUndoBlocked  TurnUndoItemStatus = "blocked"
+	TurnUndoConflict TurnUndoItemStatus = "conflict"
+	TurnUndoDone     TurnUndoItemStatus = "done"
+	TurnUndoReady    TurnUndoItemStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoItemStatus enum.
+func (e TurnUndoItemStatus) Valid() bool {
+	switch e {
+	case TurnUndoBlocked:
+		return true
+	case TurnUndoConflict:
+		return true
+	case TurnUndoDone:
+		return true
+	case TurnUndoReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TurnUndoReason.
+const (
+	TurnUndoGitError     TurnUndoReason = "git_error"
+	TurnUndoHeadMoved    TurnUndoReason = "head_moved"
+	TurnUndoIncomplete   TurnUndoReason = "incomplete"
+	TurnUndoLegacy       TurnUndoReason = "legacy"
+	TurnUndoMisaligned   TurnUndoReason = "misaligned"
+	TurnUndoMissing      TurnUndoReason = "missing"
+	TurnUndoTimeout      TurnUndoReason = "timeout"
+	TurnUndoTooManyFiles TurnUndoReason = "too_many_files"
+)
+
+// Valid indicates whether the value is a known member of the TurnUndoReason enum.
+func (e TurnUndoReason) Valid() bool {
+	switch e {
+	case TurnUndoGitError:
+		return true
+	case TurnUndoHeadMoved:
+		return true
+	case TurnUndoIncomplete:
+		return true
+	case TurnUndoLegacy:
+		return true
+	case TurnUndoMisaligned:
+		return true
+	case TurnUndoMissing:
+		return true
+	case TurnUndoTimeout:
+		return true
+	case TurnUndoTooManyFiles:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UntrustedCredentialKind.
 const (
 	UntrustedCredentialKindEnv         UntrustedCredentialKind = "env"
@@ -14411,6 +14519,35 @@ type GitStatus struct {
 
 	// Truncated 超过 2000 个文件被截断
 	Truncated bool `json:"truncated"`
+}
+
+// GitTurn defines model for GitTurn.
+type GitTurn struct {
+	Repos []GitTurnRepo `json:"repos"`
+
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `json:"turn"`
+}
+
+// GitTurnList defines model for GitTurnList.
+type GitTurnList struct {
+	// Interrupted 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+	Interrupted *TurnUndoInterrupted `json:"interrupted,omitempty"`
+
+	// Turns 旧到新
+	Turns []GitTurn        `json:"turns"`
+	Undos []TurnUndoRecord `json:"undos"`
+}
+
+// GitTurnRepo defines model for GitTurnRepo.
+type GitTurnRepo struct {
+	// Files 净改动的文件数；快照不可用时为 0
+	Files int     `json:"files"`
+	Mount *string `json:"mount,omitempty"`
+
+	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	Reason *TurnUndoReason `json:"reason,omitempty"`
 }
 
 // HealthDayItem defines model for HealthDayItem.
@@ -24366,6 +24503,153 @@ type TotpEnrollment struct {
 
 	// Secret TOTP 密钥（无填充 Base32），供无法扫码时手动输入
 	Secret string `json:"secret"`
+}
+
+// TurnUndoAction 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+type TurnUndoAction string
+
+// TurnUndoFile defines model for TurnUndoFile.
+type TurnUndoFile struct {
+	// Action 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+	Action  TurnUndoAction `json:"action"`
+	OldPath *string        `json:"oldPath,omitempty"`
+
+	// Path 仓库内相对路径，工作区里现在的名字
+	Path string `json:"path"`
+
+	// Paths 一起撤的全部路径（改名的新旧名字），只能一起选
+	Paths []string `json:"paths"`
+
+	// Turns 改过它的轮次
+	Turns []string `json:"turns"`
+}
+
+// TurnUndoInterrupted 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+type TurnUndoInterrupted struct {
+	// At UTC 毫秒时间戳
+	At   TimestampMs         `json:"at"`
+	Left []TurnUndoSelection `json:"left"`
+
+	// Restore 中断的是恢复
+	Restore bool     `json:"restore"`
+	Turns   []string `json:"turns"`
+}
+
+// TurnUndoItem defines model for TurnUndoItem.
+type TurnUndoItem struct {
+	File TurnUndoFile `json:"file"`
+
+	// Merged 文件后来在别处也改过，那些会保留
+	Merged bool `json:"merged"`
+
+	// Reason `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+	// 符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+	Reason *TurnUndoItemReason `json:"reason,omitempty"`
+
+	// Saved 主人在这几轮进行时经 Oryn 存过它
+	Saved bool `json:"saved"`
+
+	// Status `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+	// 后两种不会改动
+	Status TurnUndoItemStatus `json:"status"`
+}
+
+// TurnUndoItemReason `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+// 符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+type TurnUndoItemReason string
+
+// TurnUndoItemStatus `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+// 后两种不会改动
+type TurnUndoItemStatus string
+
+// TurnUndoMissingTurn defines model for TurnUndoMissingTurn.
+type TurnUndoMissingTurn struct {
+	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	Reason TurnUndoReason `json:"reason"`
+	Turn   string         `json:"turn"`
+}
+
+// TurnUndoPreview defines model for TurnUndoPreview.
+type TurnUndoPreview struct {
+	Repos []TurnUndoRepo `json:"repos"`
+
+	// Token 工作区与清单的指纹，撤回时带回；对不上就什么也不写
+	Token string `json:"token"`
+}
+
+// TurnUndoPreviewRequest defines model for TurnUndoPreviewRequest.
+type TurnUndoPreviewRequest struct {
+	// Turns 各轮首条用户消息的 entryId
+	Turns []string `json:"turns"`
+}
+
+// TurnUndoReason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+type TurnUndoReason string
+
+// TurnUndoRecord 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
+type TurnUndoRecord struct {
+	// At UTC 毫秒时间戳
+	At    TimestampMs          `json:"at"`
+	ID    string               `json:"id"`
+	Repos []TurnUndoRecordRepo `json:"repos"`
+	Turns []string             `json:"turns"`
+}
+
+// TurnUndoRecordRepo defines model for TurnUndoRecordRepo.
+type TurnUndoRecordRepo struct {
+	Files []TurnUndoFile `json:"files"`
+	Mount *string        `json:"mount,omitempty"`
+}
+
+// TurnUndoRepo defines model for TurnUndoRepo.
+type TurnUndoRepo struct {
+	// End 最新那一轮结束时的树
+	End   *string        `json:"end,omitempty"`
+	Items []TurnUndoItem `json:"items"`
+
+	// Mixed 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑
+	Mixed bool `json:"mixed"`
+
+	// Mount 关联仓库的挂载名；省略 = 主仓库
+	Mount *string `json:"mount,omitempty"`
+
+	// Now 工作区现在的树
+	Now *string `json:"now,omitempty"`
+
+	// Target 全部撤回后的树
+	Target *string `json:"target,omitempty"`
+
+	// Unavailable 撤不了的轮次，其余轮次照常
+	Unavailable []TurnUndoMissingTurn `json:"unavailable"`
+}
+
+// TurnUndoRequest defines model for TurnUndoRequest.
+type TurnUndoRequest struct {
+	Select []TurnUndoSelection `json:"select"`
+	Token  string              `json:"token"`
+	Turns  []string            `json:"turns"`
+}
+
+// TurnUndoRestoreRequest defines model for TurnUndoRestoreRequest.
+type TurnUndoRestoreRequest struct {
+	ID string `json:"id"`
+}
+
+// TurnUndoRestoreResult defines model for TurnUndoRestoreResult.
+type TurnUndoRestoreResult struct {
+	// Kept 撤回之后又改过、没有恢复的文件
+	Kept     []TurnUndoSelection `json:"kept"`
+	Restored int                 `json:"restored"`
+}
+
+// TurnUndoSelection defines model for TurnUndoSelection.
+type TurnUndoSelection struct {
+	Mount *string `json:"mount,omitempty"`
+
+	// Paths 选中的 `TurnUndoItem.file.path`
+	Paths []string `json:"paths"`
 }
 
 // UIAnswerRecord defines model for UiAnswerRecord.

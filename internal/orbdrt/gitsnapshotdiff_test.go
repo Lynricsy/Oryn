@@ -98,7 +98,7 @@ func TestGitSnapshotDiff(t *testing.T) {
 	unavailable(url.Values{"turn": {turn}, "root": {rt.home}}, "missing")
 	unavailable(q, "missing")
 	start := git("write-tree")
-	require.NoError(t, rt.saveSnapshot(t.Context(), mount, turn, "start", start, ""))
+	require.NoError(t, rt.saveSnapshot(t.Context(), mount, turn, "start", start, "", turnNote{}))
 	unavailable(q, "incomplete")
 	writeFile(t, filepath.Join(mount, "a.txt"), "from shell\n")
 	git("mv", "old.txt", "renamed.txt")
@@ -106,7 +106,7 @@ func TestGitSnapshotDiff(t *testing.T) {
 	git("rm", "-q", "del.txt")
 	git("add", "-A")
 	end := git("write-tree")
-	require.NoError(t, rt.saveSnapshot(t.Context(), mount, turn, "end", end, ""))
+	require.NoError(t, rt.saveSnapshot(t.Context(), mount, turn, "end", end, "", turnNote{}))
 
 	// 之后再提交同名文件，旧回合的列表、版本与补丁都只能来自记录的两棵树。
 	writeFile(t, filepath.Join(mount, "renamed.txt"), "later\n")
@@ -140,11 +140,11 @@ func TestGitSnapshotDiff(t *testing.T) {
 	assert.Contains(t, d.Diff.Patch, "-three\n+changed\n")
 	assert.NotContains(t, d.Diff.Patch, "later")
 
-	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "bad", "start", "", "misaligned"))
+	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "bad", "start", "", "misaligned", turnNote{}))
 	q.Set("turn", "bad")
 	unavailable(q, "misaligned")
-	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "same", "start", end, ""))
-	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "same", "end", end, ""))
+	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "same", "start", end, "", turnNote{}))
+	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "same", "end", end, "", turnNote{}))
 	empty := snapshotDiffOf(t, o, url.Values{"turn": {"same"}, "root": {mount}})
 	assert.Equal(t, apigen.GitSnapshotDiff{Available: true, Files: &[]apigen.GitFileChange{}, Truncated: new(false)}, empty)
 }
@@ -169,8 +169,8 @@ func TestGitSnapshotDiffFileLimit(t *testing.T) {
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	end := strings.TrimSpace(string(out))
-	require.NoError(t, rt.saveSnapshot(t.Context(), repo, "many", "start", start, ""))
-	require.NoError(t, rt.saveSnapshot(t.Context(), repo, "many", "end", end, ""))
+	require.NoError(t, rt.saveSnapshot(t.Context(), repo, "many", "start", start, "", turnNote{}))
+	require.NoError(t, rt.saveSnapshot(t.Context(), repo, "many", "end", end, "", turnNote{}))
 	list := snapshotDiffOf(t, o, url.Values{"turn": {"many"}})
 	require.NotNil(t, list.Files)
 	assert.Len(t, *list.Files, 5000)

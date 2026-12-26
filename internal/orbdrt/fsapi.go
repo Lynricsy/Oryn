@@ -493,6 +493,7 @@ func (r *Runtime) handleFsWrite(w http.ResponseWriter, req *http.Request) {
 	if fsCommitHook != nil {
 		fsCommitHook(real)
 	}
+	defer r.turns.saving(real)()
 	// 只创建（overwrite=false）以 RENAME_NOREPLACE 提交：锁外的写入者（agent）在核对之后创建的文件也不会被覆盖。
 	if err := commitFile(tmp, real, !overwrite); err != nil {
 		if errors.Is(err, fs.ErrExist) && !exists {
@@ -856,6 +857,7 @@ func (r *Runtime) handleFsRename(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, badRequest("destination %s contains the source", dst))
 		return
 	}
+	defer r.turns.saving(srcEntry, dstEntry)()
 	if _, err := os.Lstat(dst); err == nil {
 		if body.Overwrite == nil || !*body.Overwrite {
 			writeErr(w, errf(http.StatusConflict, "exists", "%s already exists", dst))
@@ -905,6 +907,7 @@ func (r *Runtime) handleFsDelete(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	defer r.turns.saving(entry)()
 	if err := os.RemoveAll(abs); err != nil {
 		writeErr(w, err)
 		return

@@ -98,6 +98,12 @@ type snapshotTurn struct {
 	Start  string `json:"start,omitempty"`
 	End    string `json:"end,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Mark 是起拍时的 HEAD，收拍后换成下面几项。Noted 表示记全了；更早版本拍的没有，撤不了
+	Mark  *headMark `json:"mark,omitempty"`
+	Noted bool      `json:"noted,omitempty"`
+	Moved bool      `json:"moved,omitempty"`
+	Saved []string  `json:"saved,omitempty"`
+	Mixed bool      `json:"mixed,omitempty"`
 }
 
 type snapshotIndex struct {
@@ -128,7 +134,7 @@ func (r *Runtime) readSnapshotIndex(ctx context.Context, top string) (snapshotIn
 	if err != nil || oid == "" {
 		return idx, err
 	}
-	out, truncated, err := r.gitOK(ctx, top, nil, 128<<10, "--no-replace-objects", "cat-file", "blob", oid)
+	out, truncated, err := r.gitOK(ctx, top, nil, 8<<20, "--no-replace-objects", "cat-file", "blob", oid)
 	if err != nil {
 		return idx, err
 	}
@@ -175,7 +181,7 @@ func (r *Runtime) writeSnapshotIndex(ctx context.Context, top string, idx snapsh
 
 // saveSnapshot 由调用方按仓库串行调用。失败是终态；收到重复的首拍时，即使旧记录完整，
 // 也不能拿旧首拍去配新尾拍，更不能把旧结果展示成新一轮的结果。
-func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reason string) error {
+func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reason string, note turnNote) error {
 	if top == "" || !validSnapshotTurn(turn) || (phase != "start" && phase != "end") ||
 		(reason == "" && !commitHashRe.MatchString(tree)) || (reason != "" && (tree != "" || !validSnapshotReason(reason))) {
 		return errors.New("invalid turn snapshot")
@@ -204,7 +210,7 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 	case phase == "start" && s.Start != "":
 		s.Reason = "misaligned"
 	case phase == "start":
-		s.Start = tree
+		s.Start, s.Mark = tree, note.head
 		refs += "create " + prefix + "start " + tree + "\n"
 	case s.Start == "":
 		s.Reason = "incomplete"
@@ -225,6 +231,12 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		}
 		if s.Reason == "" {
 			s.End = tree
+			if s.Mark != nil && note.head != nil {
+				s.Noted, s.Moved = true, headMoved(s.Mark, note.head)
+				s.Saved = note.others.under(top)
+				s.Mixed = note.others.shared || len(s.Saved) > 0
+			}
+			s.Mark = nil
 			refs += "verify " + prefix + "start " + s.Start + "\ncreate " + prefix + "end " + tree + "\n"
 		}
 	}

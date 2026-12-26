@@ -26055,6 +26055,144 @@ components:
           type: boolean
           description: 文件列表是否截断
         diff: { $ref: '#/components/schemas/GitFileDiff' }
+    TurnUndoReason:
+      type: string
+      description: |
+        这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+        合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy]
+      x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy]
+    TurnUndoAction:
+      type: string
+      description: 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+      enum: [modify, create, delete, rename]
+      x-enum-varnames: [TurnUndoModify, TurnUndoCreate, TurnUndoDelete, TurnUndoRename]
+    TurnUndoFile:
+      type: object
+      required: [path, action, paths, turns]
+      properties:
+        path: { type: string, description: 仓库内相对路径，工作区里现在的名字 }
+        oldPath: { type: string }
+        action: { $ref: '#/components/schemas/TurnUndoAction' }
+        paths: { type: array, items: { type: string }, description: 一起撤的全部路径（改名的新旧名字），只能一起选 }
+        turns: { type: array, items: { type: string }, description: 改过它的轮次 }
+    TurnUndoItem:
+      type: object
+      required: [file, status, merged, saved]
+      properties:
+        file: { $ref: '#/components/schemas/TurnUndoFile' }
+        status:
+          type: string
+          description: |
+            `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+            后两种不会改动
+          enum: [ready, done, conflict, blocked]
+          x-enum-varnames: [TurnUndoReady, TurnUndoDone, TurnUndoConflict, TurnUndoBlocked]
+        reason:
+          type: string
+          description: |
+            `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+            符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+          enum: [ignored, submodule, path, content]
+          x-enum-varnames: [TurnUndoIgnored, TurnUndoSubmodule, TurnUndoPathBlocked, TurnUndoContent]
+        merged: { type: boolean, description: 文件后来在别处也改过，那些会保留 }
+        saved: { type: boolean, description: 主人在这几轮进行时经 Oryn 存过它 }
+    TurnUndoMissingTurn:
+      type: object
+      required: [turn, reason]
+      properties:
+        turn: { type: string }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    TurnUndoRepo:
+      type: object
+      required: [unavailable, mixed, items]
+      properties:
+        mount: { type: string, description: 关联仓库的挂载名；省略 = 主仓库 }
+        unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
+        mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
+        items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }
+        end: { type: string, description: 最新那一轮结束时的树 }
+        now: { type: string, description: 工作区现在的树 }
+        target: { type: string, description: 全部撤回后的树 }
+    TurnUndoPreviewRequest:
+      type: object
+      required: [turns]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string }, description: 各轮首条用户消息的 entryId }
+    TurnUndoPreview:
+      type: object
+      required: [token, repos]
+      properties:
+        token: { type: string, description: 工作区与清单的指纹，撤回时带回；对不上就什么也不写 }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRepo' } }
+    TurnUndoSelection:
+      type: object
+      required: [paths]
+      properties:
+        mount: { type: string }
+        paths: { type: array, items: { type: string }, description: 选中的 `TurnUndoItem.file.path` }
+    TurnUndoRequest:
+      type: object
+      required: [turns, token, select]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string } }
+        token: { type: string }
+        select: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    TurnUndoRecordRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/TurnUndoFile' } }
+    TurnUndoRecord:
+      type: object
+      required: [id, at, turns, repos]
+      description: 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
+      properties:
+        id: { type: string }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecordRepo' } }
+    TurnUndoRestoreRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+    TurnUndoRestoreResult:
+      type: object
+      required: [restored, kept]
+      properties:
+        restored: { type: integer }
+        kept: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' }, description: 撤回之后又改过、没有恢复的文件 }
+    GitTurnRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: integer, description: 净改动的文件数；快照不可用时为 0 }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    GitTurn:
+      type: object
+      required: [turn, repos]
+      properties:
+        turn: { type: string, description: 本轮首条用户消息的 entryId }
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnRepo' } }
+    TurnUndoInterrupted:
+      type: object
+      required: [at, turns, restore, left]
+      description: 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+      properties:
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        restore: { type: boolean, description: 中断的是恢复 }
+        left: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    GitTurnList:
+      type: object
+      required: [turns, undos]
+      properties:
+        turns: { type: array, items: { $ref: '#/components/schemas/GitTurn' }, description: 旧到新 }
+        undos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecord' } }
+        interrupted: { $ref: '#/components/schemas/TurnUndoInterrupted' }
     GitCommit:
       type: object
       required: [sha, shortSha, subject, authorName, authorEmail, ts]
