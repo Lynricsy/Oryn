@@ -4,7 +4,7 @@
 
 在线版（带截图）：https://docs.oryn.best/guide/agent/subagents/
 
-线程里的 Agent 可以把一部分工作派给子 Agent。「设置 → 助手与 Agent → 子 agent」管理有哪些子 Agent 可派、各用什么模型；这一页的改动下发到执行环境（orb），不作用于全局助手。
+线程里的 Agent 可以把一部分工作派给子 Agent。「设置 → 子 agent」管理有哪些子 Agent 可派、各用什么模型；这一页的改动下发到执行环境（orb），不作用于全局助手。
 
 ## 启停内置子 Agent
 

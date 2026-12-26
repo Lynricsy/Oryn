@@ -45,7 +45,7 @@ Runner 是你自己的机器（笔记本、工作站、NAS），支持 Linux 与
 
 Runner 完全信任控制面，而且 Runner 线程没有 Portal、受管服务、远程桌面、项目快照，不能冻结或「连环境一起分叉」。目录已有活动线程时会报错：可以在界面上选择新建 worktree，或用 `--worktree <名>` 在仓库旁新建独立的 `git worktree`。
 
-**你自己做**：在「设置 → Runner」里新建 Runner，在那台机器上以普通用户运行 `orbd run --runner`，见[在自己的机器上跑线程（Runner）](skill://oryn-docs/guide/environments/runner.md)。
+**你自己做**：在「设置 → 运行节点」里新建 Runner，在那台机器上以普通用户运行 `orbd run --runner`，见[在自己的机器上跑线程（Runner）](skill://oryn-docs/guide/environments/runner.md)。
 
 ## 相关
 

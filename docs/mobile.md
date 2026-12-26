@@ -101,6 +101,7 @@ MIUI / HyperOS、ColorOS、OriginOS、EMUI / HarmonyOS 等会在后台杀掉分�
 - **分享出去**：线程链接、图片、文件等的「分享…」调起系统分享面板（Android 是系统选择器，iOS 是 `UIActivityViewController`，iPad 上锚在点的按钮上），选择器里不会出现 Oryn 自己。Android 不回报选择器里的取消，弹出即算分享过。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。iOS 尚未真机验收。
 - **附件**：输入区的加号键展开附件菜单：「添加附件」选文件，「拍照」直接拉起系统相机。
 - **下载**：附件与文件面板的下载交给系统下载管理器，保存到「下载」目录。同名文件已存在时另存为「名字 (1).扩展名」，从不覆盖或删除已有文件。
+- **下载（iOS）**：点下载后先存进应用缓存目录的 `downloads/`，期间提示百分比与速度；下完弹出系统分享面板，由你选「存储到“文件”」、存进相册或发给别的 App，大小不受「分享…」的 64 MiB 限制。面板关掉后缓存里的文件就删掉，没选去处等于没有保存。需要 App 的宿主桥 23 起。
 - **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/` 与分享出去的暂存目录 `cache/share-out/`（只读授给选择器选中的应用）。
 - **配置变更**：旋转、改窗口大小、折叠、深色模式、显示大小都在 `configChanges` 里，不重建页面。改字体大小等其它变更会让系统重建 Activity：插件改绑到新的 WebView（下载、inset、系统栏照常），连接页发现会话还在就重新换取并回到原来的页面。
 - **Activity 被销毁、进程保留**（开发者选项「不保留活动」，或系统为省内存只回收 Activity）：Tauri 会删掉唯一的窗口并请求退出，壳把这次退出拦下（`ExitRequested{code: None}` → `prevent_exit`），进程留在后台、会话状态不丢。若放行，tao 走 `std::process::exit`，在部分设备 / 模拟器上会死在 EGL 的静态析构里（`FORTIFY: pthread_mutex_lock called on a destroyed mutex`）。切回来时 Android 在同一进程里新建 Activity，插件报 `activity` 事件，壳为它重建主窗口，之后与改字体大小一样：插件改绑、连接页按设备令牌换取会话并回到销毁前的页面，不重新配对。没有 Activity 的这段时间里壳不调用原生插件（推送令牌变化改由后台任务登记）。
@@ -217,7 +218,7 @@ Team ID（`XDPWT9ABRD`）写在 `tauri.conf.json` 的 `bundle.iOS.developmentTea
 
 提交 App Store 审核所需的审核备注模板、「App 隐私」问卷答案、出口合规作答依据、隐私政策与支持地址，以及提交前检查见 [app-store.md](app-store.md)。
 
-iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-build` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
+iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）、`NSPhotoLibraryAddUsageDescription`（分享面板里的「存储图像」；缺了它一点 App 就被系统终止）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-build` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
 
 iOS 26+ 的手机布局（下沉侧栏）用原生的底栏与页头（线程页三件；新建线程页只有左上角的侧栏钮，spec 的 `title`、`trail` 为 null、key 为 `home`），协议是壳 bridge 8（`web/src/lib/host.ts` 与 `web/src-tauri/src/host.rs` 的 `BRIDGE`；设计与探针结论见 `docs/plan-m20.md`）：
 
@@ -243,7 +244,7 @@ iPhone Duo 竖栏（iOS 27.1+）：合上时的外屏与展开后横放的内屏
 
 按住拖动期间不能出现 `sink.show`（网页发起的程序化开合）。程序化开合到位后的观测窗口内，从别处重新发起原生 `jump` / `start`，或从终点位置离开超过 1pt 的 `move`，均判为回弹；后者覆盖网页直接 `scrollTo` 拉回、未再次调用原生的情况。`sink.trace` 是 debug 包记下的根滚动轨迹：程序化开合的 `start` / `jump` / `noop` / `busy` / `done` / `cancel`，以及外来位移 `move`（带调用栈，不含手指拖动与惯性）。
 
-验收以 `ios-sim (e2e)` 成功和下载后产物 `ios-screenshot-e2e` 里的 `e2e/.complete` 为准：该标记只在底栏、页头与图标检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
+验收以 `ios-sim (e2e)` 成功和下载后产物 `ios-screenshot-e2e` 里的 `e2e/.complete` 为准：该标记只在底栏、页头、图标与下载检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
 
 CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取样比对页头与卡片的位置，开合只看到位后的截图，拖动、甩动、开合动画过程中页头 / 底栏与卡片是否每一帧都对齐，留给真机验收（`docs/plan-m20.md` 步骤 4.3）。
 

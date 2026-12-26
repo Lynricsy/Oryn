@@ -19,7 +19,7 @@ orynd --config /etc/oryn/orynd.yaml
 - **启动时校验。** 取值不合法时 orynd 拒绝启动，并一次列出全部错误，错误信息里带出对应的键（如 `sandbox.idle`）。
 - **时长**写成 Go 时长字符串，如 `10s`、`5m`、`720h`；`0s` 表示零。
 - **相对路径**（`data_dir`、`coordinator.dir`、`artifacts.render.dir` 等）按 orynd 启动时的工作目录转成绝对路径。`artifacts.render.chromium` 与 `repos.git` 写不带斜杠的名字时按 `PATH` 查找。
-- **运行时覆盖。** 说明里注明「可在 设置 → 控制面 覆盖」的 16 个键，覆盖值存在 `oryn.db` 里，优先于本文件，改完不用重启；在那里点「恢复」删除覆盖后回落到本文件的值。其余键改动后要重启 orynd。
+- **运行时覆盖。** 说明里注明「可在 设置 → 回收与存储 覆盖」的 16 个键，覆盖值存在 `oryn.db` 里，优先于本文件，改完不用重启；在那里点「恢复」删除覆盖后回落到本文件的值。其余键改动后要重启 orynd。
 
 ## 最小示例
 
@@ -49,10 +49,10 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `idle.agent_idle` | 时长 | `5m` | Agent 空闲多久后冻结环境。运行中的环境在 Agent 空闲达到本值、且用户空闲达到 `user_idle` 时自动冻结。 约束：须为正。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `idle.user_idle` | 时长 | `20m` | 用户空闲多久后冻结环境，与 `agent_idle` 同时满足才冻结。已授权的 Portal 请求（含公开访客）也计为用户交互。 约束：须为正。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `idle.stop_after_frozen` | 时长 | `24h` | 环境冻结超过本值后转为停机。停机保留磁盘状态，唤醒要冷启动。 约束：须为正。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `idle.wake_on_focus` | 布尔 | `true` | 打开线程页时是否唤醒冻结的环境。已停机的环境不会因此唤醒：文件面板只读浏览，发消息或点「唤醒」后才冷启动。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `idle.agent_idle` | 时长 | `5m` | Agent 空闲多久后冻结环境。运行中的环境在 Agent 空闲达到本值、且用户空闲达到 `user_idle` 时自动冻结。 约束：须为正。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `idle.user_idle` | 时长 | `20m` | 用户空闲多久后冻结环境，与 `agent_idle` 同时满足才冻结。已授权的 Portal 请求（含公开访客）也计为用户交互。 约束：须为正。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `idle.stop_after_frozen` | 时长 | `24h` | 环境冻结超过本值后转为停机。停机保留磁盘状态，唤醒要冷启动。 约束：须为正。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `idle.wake_on_focus` | 布尔 | `true` | 打开线程页时是否唤醒冻结的环境。已停机的环境不会因此唤醒：文件面板只读浏览，发消息或点「唤醒」后才冷启动。 可在 设置 → 回收与存储 覆盖，无需重启。 |
 
 ## orb_defaults
 
@@ -90,9 +90,9 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `stats.retention.samples` | 时长 | `720h` | `samples` 是 orb 资源采样（orb_samples）的保留期。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `stats.retention.events` | 时长 | `8760h` | `events` 是已删除 orb 的事件与 setup 记录、预算告警账本的保留期（活 orb 的事件永不删）。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `stats.retention.usage` | 时长 | `0s`（永久） | `usage` 是用量 / 工具调用 / 回合事实行的保留期。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `stats.retention.samples` | 时长 | `720h` | `samples` 是 orb 资源采样（orb_samples）的保留期。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `stats.retention.events` | 时长 | `8760h` | `events` 是已删除 orb 的事件与 setup 记录、预算告警账本的保留期（活 orb 的事件永不删）。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `stats.retention.usage` | 时长 | `0s`（永久） | `usage` 是用量 / 工具调用 / 回合事实行的保留期。 约束：为 `0`（永久）或至少 `24h`。 可在 设置 → 回收与存储 覆盖，无需重启。 |
 
 ## snapshots
 
@@ -102,8 +102,8 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | `snapshots.max_age` | 时长 | `72h` | `max_age` 是一条快照血统（从基础镜像全新 setup 起算，刷新不重置）的最长复用时间。 约束：须为正。 |
 | `snapshots.max_depth` | 整数 | `16` | `max_depth` 是同一血统内的刷新次数上限，超过即退役、下次从基础镜像重建。 约束：1–64。 |
 | `snapshots.min_setup` | 时长 | `10s` | `min_setup` 是值得建立新血统的最短 setup 耗时；更快的 setup 不建快照。 约束：须为正。 |
-| `snapshots.max_total_gb` | 整数 | `40` | `max_total_gb` 是每个 provider 上项目快照（相对基础镜像）合计占用的上限。 约束：至少为 1。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `snapshots.max_snapshot_gb` | 整数 | `0`（自动） | 单个快照（相对基础镜像）的大小上限，单位 GB；超出即作废删除，不挤占其它快照。`0` = 未设置，取 10 与 `max_total_gb` 中较小的一个。 约束：`0` 或 1 至 `max_total_gb`。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `snapshots.max_total_gb` | 整数 | `40` | `max_total_gb` 是每个 provider 上项目快照（相对基础镜像）合计占用的上限。 约束：至少为 1。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `snapshots.max_snapshot_gb` | 整数 | `0`（自动） | 单个快照（相对基础镜像）的大小上限，单位 GB；超出即作废删除，不挤占其它快照。`0` = 未设置，取 10 与 `max_total_gb` 中较小的一个。 约束：`0` 或 1 至 `max_total_gb`。 可在 设置 → 回收与存储 覆盖，无需重启。 |
 | `snapshots.prebuild.enabled` | 布尔 | `true` | `enabled` 是后台预构建的全局开关：开启时由不绑定线程的构建 orb 跟着基线制作项目快照，用户线程的 orb 不再发布快照；关闭后用户线程的 orb 照旧自己发布快照。 |
 | `snapshots.prebuild.debounce` | 时长 | `60s` | `debounce` 是基线新提交首次被观察到之后等多久才开建：合并连续推送，只建最新的提交。 约束：须为正。 |
 | `snapshots.prebuild.min_interval` | 时长 | `15m` | `min_interval` 是同一个键（项目、provider、类型）两次开建之间的最小间隔。 约束：不小于 `debounce`。 |
@@ -159,9 +159,9 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `repos.git` | 字符串 | 空 | `git` 是 git 可执行文件；空 = 在 PATH 里找 git（不带斜杠的名字也按 PATH 查找）。 |
-| `repos.max_mirror_gb` | 整数 | `5` | `max_mirror_gb` 是单个镜像的大小上限；0（缺省）= 5。拉取后超出即删除镜像并记 too_large。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `repos.min_free_gb` | 整数 | `2` | `min_free_gb` 是数据盘要保留的可用空间：低于它时不克隆、不拉取、不接受推送；0（缺省）= 2。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `repos.max_lfs_cache_gb` | 整数 | `2` | `max_lfs_cache_gb` 是镜像项目 `git` LFS 对象缓存的总上限（所有项目合计，按最近使用淘汰）；0（缺省）= 2。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `repos.max_mirror_gb` | 整数 | `5` | `max_mirror_gb` 是单个镜像的大小上限；0（缺省）= 5。拉取后超出即删除镜像并记 too_large。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `repos.min_free_gb` | 整数 | `2` | `min_free_gb` 是数据盘要保留的可用空间：低于它时不克隆、不拉取、不接受推送；0（缺省）= 2。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `repos.max_lfs_cache_gb` | 整数 | `2` | `max_lfs_cache_gb` 是镜像项目 `git` LFS 对象缓存的总上限（所有项目合计，按最近使用淘汰）；0（缺省）= 2。 约束：不能为负（`0` 按缺省值处理）。 可在 设置 → 回收与存储 覆盖，无需重启。 |
 
 ## sandbox
 
@@ -174,9 +174,22 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | `sandbox.max_lifetime` | 时长 | `12h` | 沙箱最长寿命的硬上限，绝对 TTL 与续期都不能越过它。 约束：不小于 `idle`，不超过 `72h`。 |
 | `sandbox.default_backend` | 字符串 | `kvm` | `default_backend` 是 backend 省略时优先选的后端：kvm 或 docker。 约束：`kvm` 或 `docker`。 |
 
+## antigravity
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `antigravity.dir` | 字符串 | 空（`<data_dir>/antigravity`） | `agy` 的凭据、会话库、网关账本与由 Oryn 安装的程序所在目录。相对路径按启动时的工作目录转成绝对路径。 |
+| `antigravity.agy_path` | 字符串 | 空 | 自备 `agy` 程序的路径；空表示用设置页安装的版本。 约束：空或绝对路径。 |
+| `antigravity.user` | 字符串 | 空 | `orynd` 以 root 运行时，`agy` 改用哪个系统账号运行；空表示用本实例的专用账号 `oryn-agy-<后缀>`，不存在时自动创建。 约束：不能是 `root`。 |
+| `antigravity.max_sessions` | 整数 | `6` | 同时运行的 `agy` 会话上限。 约束：1–64。 |
+| `antigravity.idle_timeout` | 时长 | `5m` | 会话空闲多久后结束它的进程；会话记录留在磁盘上。 约束：`1m`–`24h`。 |
+| `antigravity.hold_limit` | 时长 | `150s` | 一次工具调用最多等多久，超时取消这一轮。 约束：`30s`–`170s`。 |
+| `antigravity.session_ttl` | 时长 | `336h` | 会话记录空闲多久后清掉。 约束：`1h`–`8760h`。 |
+| `antigravity.allow_hosts` | 字符串列表 | `["*.googleapis.com", "*.google.com", "antigravity.google", "*.antigravity.google"]` | `agy` 能连接的主机。`*.<域名>` 只匹配子域名。 约束：不能为空；每项是小写主机名或 `*.<域名>`，不带端口。 |
+
 ## browser_proxy
 
-orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「出口代理」分组）。上游代理由控制面拨号，必须能从控制面主机访问到。
+orb 桌面浏览器的出口代理（「设置 → 网站登录」页的「出口代理」分组）。上游代理由控制面拨号，必须能从控制面主机访问到。
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -189,7 +202,7 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 
 ## swap
 
-更换 Orb（热换：同一 provider 内换一种规格，或换到另一个 provider；线程、会话与工作区一起搬到新 orb）的安全边界，两种热换都适用。不在「设置 → 控制面」里覆盖，改了要重启。
+更换 Orb（热换：同一 provider 内换一种规格，或换到另一个 provider；线程、会话与工作区一起搬到新 orb）的安全边界，两种热换都适用。不在「设置 → 回收与存储」里覆盖，改了要重启。
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -199,7 +212,7 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 
 ## access_tokens
 
-访问令牌（`oat_…`，「设置 → 访问令牌」）调用对外线程 API（`/api/v1/external/threads`）时的限流。只能在本文件里改，改完要重启 orynd，不能在 设置 → 控制面 覆盖。
+访问令牌（`oat_…`，「设置 → 访问令牌」）调用对外线程 API（`/api/v1/external/threads`）时的限流。只能在本文件里改，改完要重启 orynd，不能在 设置 → 回收与存储 覆盖。
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -213,7 +226,22 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `workspace.reclaim_after` | 时长 | `168h` | 环境无活动多久后保存工作区并释放；只回收已停机的环境。`0` = 永不回收。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `workspace.reclaim_notice` | 时长 | `72h` | 到期前多久在线程里显示提示条。`0` = 不提示。 约束：不能为负；`reclaim_after` 不为 `0` 时须小于它（`reclaim_after` 为 `0` 时不校验）。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `workspace.archive_retention` | 时长 | `0s`（跟随线程） | 环境释放后备份保留多久，到期删除，对应线程不能再恢复工作区。`0` = 跟随线程：引用它的线程全部删除后才删。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |
-| `workspace.archive_max_total_gb` | 整数 | `200` | 全部备份合计的大小上限，单位 GB。达到上限后不再回收，保留原环境。`0` = 不限。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `workspace.reclaim_after` | 时长 | `168h` | 环境无活动多久后保存工作区并释放；只回收已停机的环境。`0` = 永不回收。 约束：不能为负。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `workspace.reclaim_notice` | 时长 | `72h` | 到期前多久在线程里显示提示条。`0` = 不提示。 约束：不能为负；`reclaim_after` 不为 `0` 时须小于它（`reclaim_after` 为 `0` 时不校验）。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `workspace.archive_retention` | 时长 | `0s`（跟随线程） | 环境释放后备份保留多久，到期删除，对应线程不能再恢复工作区。`0` = 跟随线程：引用它的线程全部删除后才删。 约束：不能为负。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+| `workspace.archive_max_total_gb` | 整数 | `200` | 全部备份合计的大小上限，单位 GB。达到上限后不再回收，保留原环境。`0` = 不限。 约束：不能为负。 可在 设置 → 回收与存储 覆盖，无需重启。 |
+
+## alipay
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `alipay.bot_path` | 字符串 | 空 | 自备 `alipay-bot` 程序的路径；空表示由 Oryn 安装。 约束：空或绝对路径。 |
+| `alipay.home` | 字符串 | 空（`<data_dir>/alipay`） | 运行 `alipay-bot` 用的家目录，钱包凭据存在这里。 约束：空或绝对路径。 |
+
+## link
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `link.cli_path` | 字符串 | 空 | 自备 `link-cli` 程序的路径；空表示由 Oryn 安装。 约束：空或绝对路径。 |
+| `link.dir` | 字符串 | 空（`<data_dir>/link`） | Link 钱包的安装与凭据目录。 约束：空或绝对路径。 |
+| `link.port` | 整数 | `0`（用 `54321`） | `link-cli` 在本机回环地址上监听的端口。 约束：`0` 或 1–65535。 |
