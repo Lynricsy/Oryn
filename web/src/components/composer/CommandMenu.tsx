@@ -242,7 +242,10 @@ export function CommandMenu({
 	return (
 		// 玻璃放在外层、滚动放在内层：玻璃的模糊底是伪元素，放进滚动容器会随内容滚走。
 		// 用法放在滚动区外；滚动区高度是 9 个单行项（h-7）加上下内边距，高亮项展开后底部露出的半行正好提示还能往下滚
-		<div className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl">
+		<div
+			data-dock-menu=""
+			className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl"
+		>
 			{showList && (
 				<div
 					ref={listRef}

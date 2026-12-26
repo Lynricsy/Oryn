@@ -8,9 +8,11 @@ import {
 	offsetOf,
 	posAt,
 	posOf,
+	railMarks,
 	railTurns,
 	railY,
 	thumbTop,
+	withOutline,
 } from "./turn-rail";
 
 const row = (key: string, role: string, text: string) =>
@@ -21,7 +23,7 @@ const row = (key: string, role: string, text: string) =>
 	}) as unknown as BubbleRow;
 const isOwner = (r: BubbleRow) => r.key.startsWith("u");
 const turnsOf = (rows: BubbleRow[], live = false) =>
-	railTurns(rows, (r) => r.key, isOwner, live);
+	railTurns(rows, (r) => r.key, isOwner, live, rows as never);
 
 it("连着发的几条算一问，自动消息不算，窗口开头没有提问的那截单独一段", () => {
 	const turns = turnsOf([
@@ -109,4 +111,112 @@ it("各段疏密悬殊时，滚得越靠下滑块越靠下；拖到哪里就是�
 		expect(Math.abs(thumbTop(view(to), 60) - y)).toBeLessThan(2.1);
 		from = to;
 	}
+});
+
+const ask = (seq: number, chars: number, stopped?: "error") => ({
+	entryId: `E${seq}`,
+	seq,
+	text: `第 ${seq} 条`,
+	chars,
+	...(stopped ? { stopped } : {}),
+});
+const seqRow = (seq: number, role: string, extra = {}) =>
+	({
+		kind: "message",
+		key: `${role === "user" ? "u" : "a"}${seq}`,
+		seq,
+		message: { role, content: [{ type: "text", text: "字" }], ...extra },
+	}) as unknown as BubbleRow;
+
+it("没加载的提问接在前面，窗口开头那半截归它所属的那一问；加载进来之后段长不变", () => {
+	const outline = [ask(1, 900), ask(5, 300, "error"), ask(9, 700), ask(13, 40)];
+	const before = withOutline(
+		turnsOf(
+			[7, 9, 10, 13, 14].map((n) =>
+				seqRow(n, n % 4 === 1 ? "user" : "assistant"),
+			),
+		),
+		outline,
+		6,
+	);
+	expect(before.map((x) => [x.seq, x.row, x.stopped])).toEqual([
+		[1, -1, false],
+		[5, -1, true],
+		[9, 1, false],
+		[13, 3, false],
+	]);
+	const after = withOutline(
+		turnsOf(
+			[1, 2, 5, 7, 9, 10, 13, 14].map((n) =>
+				seqRow(n, n % 4 === 1 ? "user" : "assistant"),
+			),
+		),
+		outline,
+		0,
+	);
+	expect(after.map((x) => x.row)).toEqual([0, 2, 4, 6]);
+	expect(after.map((x) => x.weight).slice(0, 3)).toEqual(
+		before.map((x) => x.weight).slice(0, 3),
+	);
+});
+
+it("连着发的两条跨过窗口开头：后一条不另算一问", () => {
+	const turns = withOutline(
+		turnsOf([seqRow(6, "user"), seqRow(7, "assistant"), seqRow(9, "user")]),
+		[ask(5, 100), ask(9, 40)],
+		5,
+	);
+	expect(turns.map((x) => [x.seq, x.row])).toEqual([
+		[5, -1],
+		[9, 2],
+	]);
+});
+
+it("主线气泡：开头有时间行时续发的一条也并进去；被停下的一轮没有气泡也标得出", () => {
+	const time = { kind: "time", key: "time:9" } as unknown as BubbleRow;
+	const rows = [
+		time,
+		seqRow(9, "user"),
+		seqRow(10, "assistant"),
+		seqRow(12, "user"),
+	];
+	const turns = withOutline(
+		railTurns(rows, (r) => r.key, isOwner, false, [
+			...rows,
+			seqRow(13, "assistant", { stopReason: "aborted" }),
+		] as never),
+		[ask(5, 100), ask(12, 40)],
+		8,
+	);
+	expect(turns.map((x) => [x.seq, x.row, x.stopped])).toEqual([
+		[5, -1, false],
+		[12, 3, true],
+	]);
+});
+
+it("标记：最后一条回复没做完才标；查找时只标命中，挨着的并成一个", () => {
+	const turns = turnsOf([
+		seqRow(1, "user"),
+		seqRow(2, "assistant", { stopReason: "error" }),
+		seqRow(3, "assistant", { stopReason: "stop" }),
+		seqRow(4, "user"),
+		seqRow(5, "assistant", { stopReason: "aborted" }),
+		seqRow(6, "user"),
+	]);
+	const layout = layoutRail([1, 1, 1], 302);
+	const marks = (hits: number[] | null) =>
+		railMarks(turns, layout, { waiting: true, seen: 5, hits, lastSeq: 6 }).map(
+			(m) => m.kind,
+		);
+	expect(marks(null)).toEqual(["stopped", "seen", "waiting"]);
+	expect(
+		railMarks(turns, layout, {
+			waiting: false,
+			seen: null,
+			hits: null,
+			lastSeq: 6,
+		})[0]?.y,
+	).toBeCloseTo(151, 0);
+	expect(marks([1, 1, 5])).toEqual(["hit", "hit"]);
+	expect(marks([])).toEqual([]);
 });

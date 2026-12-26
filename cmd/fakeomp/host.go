@@ -413,17 +413,7 @@ func (s *server) probe(ctx context.Context, op, arg string) string {
 			}
 		}
 	case "waitfile":
-		// M46：等文件 arg 出现（回合停在这里，测试建出文件放行）；回合被中断时返回中断原因
-		for {
-			if _, err = os.Stat(arg); err == nil {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err().Error()
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
+		err = waitFile(ctx, arg)
 	default:
 		return "unknown probe op " + strconv.Quote(op)
 	}
@@ -431,4 +421,18 @@ func (s *server) probe(ctx context.Context, op, arg string) string {
 		return err.Error()
 	}
 	return "ok"
+}
+
+// waitFile 等文件 path 出现（M46：回合停在这里，测试建出文件放行）；回合被中断时返回中断原因。
+func waitFile(ctx context.Context, path string) error {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }

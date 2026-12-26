@@ -23,6 +23,7 @@ import {
 	findMenuItem,
 	HEADER_FADE_MS,
 	HEADER_HANDOFF_MS,
+	HEADER_REPLY_MS,
 	type HeaderEnv,
 	type HeaderParts,
 	type MenuSource,
@@ -888,6 +889,66 @@ describe("控制器", () => {
 		expect(s.api.set).toHaveBeenCalledTimes(1);
 		expect(s.api.show).not.toHaveBeenCalled();
 	});
+
+	it("展开时撤掉的应答一直没回来：合上重新接管后，到期放行最新一份，原生页头回来；没有新内容不重发", async () => {
+		const s = setup();
+		s.register();
+		await flush();
+		s.api.set.mockClear();
+		s.api.set.mockReturnValueOnce(new Promise<void>(() => {}));
+		s.sink.flip(false);
+		await flush();
+		s.sink.flip(true);
+		s.header.setPart("title", { ...s.p.title, text: "合上后的标题" });
+		await flush();
+		s.advance(HEADER_REPLY_MS - 1);
+		await flush();
+		expect(s.api.set).toHaveBeenCalledTimes(1);
+		expect(s.header.engaged()).toBe(false);
+		s.advance(1);
+		await flush();
+		// 只发排着的最新一份
+		expect(s.api.set).toHaveBeenCalledTimes(2);
+		expect(JSON.stringify(s.api.set.mock.lastCall)).toContain("合上后的标题");
+		expect(s.header.engaged()).toBe(true);
+
+		s.api.set.mockReturnValueOnce(new Promise<void>(() => {}));
+		s.header.setPart("title", { ...s.p.title, text: "再换一次" });
+		await flush();
+		s.advance(HEADER_REPLY_MS * 3);
+		await flush();
+		expect(s.api.set).toHaveBeenCalledTimes(3);
+	});
+
+	it.each(["成功", "拒绝"])(
+		"过期后已发出新的一份：旧的那份迟到的%s不算数，只看新的应答",
+		async (late) => {
+			const s = setup();
+			const replies: { ok(): void; no(e: unknown): void }[] = [];
+			s.api.set.mockImplementation(
+				() =>
+					new Promise<void>((ok, no) => {
+						replies.push({ ok, no });
+					}),
+			);
+			s.register();
+			await flush();
+			s.header.setPart("title", { ...s.p.title, text: "新的" });
+			await flush();
+			s.advance(HEADER_REPLY_MS);
+			await flush();
+			expect(replies).toHaveLength(2);
+			if (late === "成功") replies[0]?.ok();
+			else replies[0]?.no("unsupported");
+			await flush();
+			expect(s.header.engaged()).toBe(false);
+			expect(s.header.available()).toBe(true);
+			replies[1]?.ok();
+			await flush();
+			expect(s.header.engaged()).toBe(true);
+			expect(s.shows()).toEqual([FADE_IN]);
+		},
+	);
 
 	it("折叠屏展开时在途的 spec 被拒：合上、根滚动跟随重新接管后再试一次，原生页头回来", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
