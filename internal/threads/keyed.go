@@ -191,7 +191,7 @@ func (k *keyedCmds) forget(key string) {
 // ctx 随发起的连接结束；reply 为 nil 表示没有人等应答。
 // 返回 nil 即表示这个 key 的命令已被受理（postThreadMessage 据此回 202）。
 func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
-	if strings.HasPrefix(key, keylessPrefix) || strings.HasPrefix(key, TelegramKeyPrefix) {
+	if strings.HasPrefix(key, keylessPrefix) || strings.HasPrefix(key, keptKeyPrefix) || strings.HasPrefix(key, TelegramKeyPrefix) {
 		return errf("invalid", "this key prefix is reserved")
 	}
 	return s.commandKeyed(ctx, threadID, key, frame, reply, s.Command)
@@ -303,6 +303,29 @@ func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame 
 			return err
 		}
 	}
+}
+
+// keptKeyPrefix 是由发送队列负责到底的自动投递（AutoMessage.Kept）的键前缀。
+const keptKeyPrefix = "kept_"
+
+// orynKeptKey 只在库里的帧上：这条消息没法确认送达时留给主人的副本，写给 Core 前去掉。
+const orynKeptKey = "orynKept"
+
+// keptCopy 是留给主人的副本。Owner 为真表示内容是主人自己的话，可以取回重发；否则只能复制或丢弃。
+type keptCopy struct {
+	Text  string `json:"text"`
+	Owner bool   `json:"owner,omitempty"`
+}
+
+func keptOf(frame []byte) (c keptCopy) {
+	if bytes.Contains(frame, []byte(`"`+orynKeptKey+`"`)) {
+		var f struct {
+			Kept keptCopy `json:"orynKept"`
+		}
+		_ = json.Unmarshal(frame, &f)
+		c = f.Kept
+	}
+	return c
 }
 
 // attemptKey 取出帧写给 Core 时用的去重键，没有时为空。同一个 Key 确定没有执行后会再投一次（AutoMessage.Key），而 Core 可能已经应答过上一次

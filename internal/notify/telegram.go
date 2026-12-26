@@ -503,6 +503,11 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 		}
 		switch {
 		case o.Keyless():
+		case o.OwnerReply:
+			format = "你在提问卡上的 %d 个回答没有确认送达，也没有自动重发。回答的内容在这个对话的输入框上方，可以取回重发或丢弃。"
+			if en {
+				format = "%d of your answers to question cards were not confirmed as delivered and were not sent again. They are above this conversation's message box, to take back and send again or discard."
+			}
 		case o.Auto:
 			format = "自动发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方，只能复制或丢弃；没看到就刷新页面。"
 			if en {

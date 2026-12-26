@@ -94,6 +94,8 @@ type outSend struct {
 	leftAt        int
 	// behind 为真表示它写给 Core 时排在当前回合后面（followUp），之后以 Core 推送的排队区为准。
 	behind bool
+	// ownerReply 见 AutoMessage.OwnerReply；只有 kept 的记下来，重启后续投时用。
+	ownerReply bool
 	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
 	resumed bool
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
@@ -163,7 +165,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 	if m.key == "" {
 		return
 	}
-	p.send = &outSend{threadID: t.id, key: m.key, text: Excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, peer: m.peer, p: p, inFlight: true, subagent: frameSubagent(m.frame)}
+	p.send = &outSend{threadID: t.id, key: m.key, text: Excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, peer: m.peer, p: p, inFlight: true, subagent: frameSubagent(m.frame), ownerReply: keptOf(m.frame).Owner}
 	t.sends = append(t.sends, p.send)
 }
 
@@ -280,7 +282,12 @@ func (s *Service) closeSendLocked(t *thread, r *outSend, state string) {
 }
 
 // bySender 报告没有送达时由发起方自己处理：带标签的自动投递、按 Key 去重的（见 AutoMessage）。正文不放到输入框上方。
-func (r *outSend) bySender() bool { return r.origin == originAuto && (r.tag != "" || r.peer != "") }
+func (r *outSend) bySender() bool {
+	return r.origin == originAuto && (r.tag != "" || r.peer != "") && !r.kept()
+}
+
+// kept 见 AutoMessage.Kept。
+func (r *outSend) kept() bool { return strings.HasPrefix(r.key, keptKeyPrefix) }
 
 // forgetReturned 去掉上次没有送达的 key，让发起方用它重新投递。
 func (s *Service) forgetReturned(ctx context.Context, t *thread, key string) error {
@@ -775,7 +782,7 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: Excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, peer: m.Peer, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
-			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame)}
+			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame), ownerReply: keptOf(m.Frame).Owner}
 		if r.subagent != "" && m.State == sendAccepted {
 			t.steered = append(t.steered, r)
 			t.keys.restore(m.Key, sendOK(typ))
@@ -1118,7 +1125,7 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 		typ = "prompt"
 		frame = mustSetKeys(frame, map[string]any{"type": typ, "streamingBehavior": behavior})
 	}
-	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, unattended: true, send: r}
+	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, ownerReply: r.ownerReply, unattended: true, send: r}
 	p.reply = func(resp json.RawMessage) {
 		if t.keys.listening(r.key) {
 			r.restored = false
@@ -1404,7 +1411,9 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 	}
 	for _, r := range rows {
 		if !taken[r] {
-			s.giveBackLocked(t, r, returnUnknown)
+			if !r.kept() || r.stopped || r.proc == t.rxProc || !s.resendLostLocked(ctx, t, r) {
+				s.giveBackLocked(t, r, returnUnknown)
+			}
 			continue
 		}
 		s.deliveredLocked(t, r)
@@ -1414,6 +1423,22 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 		t.keys.finish(r.key, sendOK(r.cmdType), true)
 	}
 	s.judgeSentLocked(ctx, t, false)
+}
+
+// resendLostLocked 让一条 kept 的消息换进程后再送一次。收下它的进程没了，会话记录又已追平（watchSendsLocked）：Core 取出排着的消息时先写进
+// 会话文件再往下做，里面没有就是还没取出，不会做两遍。调用方持有 t.mu。
+func (s *Service) resendLostLocked(ctx context.Context, t *thread, r *outSend) bool {
+	if err := s.st.Q.SetThreadSendState(ctx, db.SetThreadSendStateParams{State: sendQueued, ThreadID: t.id, Key: r.key}); err != nil {
+		slog.Warn("threads: 记录消息要再送失败", "thread", t.id, "err", err)
+		return false
+	}
+	slog.Info("threads: 自动消息没有读到，换进程后再送", "thread", t.id, "key", r.key)
+	r.state, r.queueID, r.behind, r.adrift, r.admitted = sendQueued, "", false, false, false
+	s.resumeSendLocked(ctx, t, r, false)
+	if !t.agentReady() || s.orbState(t.orbID) != orbStateReady {
+		s.wake(t.id, t.orbID)
+	}
+	return true
 }
 
 // matchSends 把消息与主会话里的 user 消息一一对应：按受理顺序，每条取 anchor 之后第一条还没被占用、正文相同的。
@@ -1550,6 +1575,9 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		t.keys.finish(r.key, resp, true) // 不管有没有人在等：留着在途的键，之后用同一个键重投会一直等它
 		return
 	}
+	if r.tag != "" && (r.p == nil || r.p.tag != "") {
+		s.endTurn(t.id, TurnEvent{Tag: r.tag, Status: TurnUnknown})
+	}
 	untrackSendLocked(t, r)
 	s.go_(func(ctx context.Context) {
 		if err := s.returnSend(ctx, r, why); err != nil && !errors.Is(err, context.Canceled) {
@@ -1558,7 +1586,7 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		}
 		// 还在等应答的由下面的应答告诉它；确定因停止作废的不提，只有 Telegram 那边要一个答复
 		if !t.keys.listening(r.key) && (why != returnStopped || strings.HasPrefix(r.key, TelegramKeyPrefix)) {
-			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto})
+			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto, OwnerReply: r.ownerReply})
 		}
 		t.keys.finish(r.key, resp, true)
 	})
@@ -1577,6 +1605,9 @@ func (s *Service) returnSend(ctx context.Context, r *outSend, why returnReason) 
 	}
 	m := unsentMessage(row, why)
 	m.settle = func(q *db.Queries) error {
+		if r.kept() { // 副本已经留下：同一个键不再受理（DeleteReturnedThreadSend）
+			return q.SettleThreadSendUnsure(ctx, db.SettleThreadSendUnsureParams{ThreadID: r.threadID, Key: r.key})
+		}
 		_, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key})
 		return err
 	}
@@ -1587,15 +1618,19 @@ func (s *Service) returnSend(ctx context.Context, r *outSend, why returnReason) 
 func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	var ids []string
 	_ = json.Unmarshal([]byte(row.Attachments), &ids)
-	to := string(why)
-	if cmdOrigin(row.Origin) == originAuto {
+	text, kept := frameText(row.Frame), keptOf(row.Frame)
+	if kept.Text != "" {
+		text = kept.Text
+	}
+	to, auto := string(why), cmdOrigin(row.Origin) == originAuto && !kept.Owner
+	if auto {
 		to += autoCopy
 	}
-	m := returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
+	m := returned{message: text, refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
 	if row.Key == firstSendKey {
 		m.code = startReturnedNotice
 	}
-	if cmdOrigin(row.Origin) == originAuto { // 不能取回；还没刷新的旧网页看不到它
+	if auto { // 不能取回；还没刷新的旧网页看不到它
 		m.note[0] = strings.Replace(m.note[0], unsentTail, "它是自动发来的，文字在输入框上方，只能复制或丢弃；没看到就刷新页面。", 1)
 		m.note[1] = strings.Replace(m.note[1], unsentTailEn, " It was sent automatically; its text is above the message box, to copy or discard. Refresh the page if you don't see it.", 1)
 	}
@@ -1630,6 +1665,8 @@ type SendOutcome struct {
 	// Auto 报告它是自动发来的，不是主人写的；Subagent 非空时是给这个子 agent 的插话，在它的页面取回。
 	Auto     bool
 	Subagent string
+	// OwnerReply 为真表示它是自动送出的，内容却是主人在卡片上的答复，可以取回重发。
+	OwnerReply bool
 }
 
 // Keyless 报告这条消息来自没有带键的命令行。
