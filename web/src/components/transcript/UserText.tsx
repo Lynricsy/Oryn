@@ -13,6 +13,7 @@
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GLYPH } from "../../lib/composer-glyphs";
+import { useRevealOpen } from "../../lib/reveal-open";
 import type { UserMdStyle } from "../../lib/user-markdown";
 import {
 	splitAttBlocks,
@@ -117,6 +118,7 @@ function AttCard({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	useRevealOpen(() => setOpen(true));
 	const lines = body.split("\n").length;
 	return (
 		<div

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 
@@ -31,6 +32,24 @@ func (s *Server) SearchMessages(w http.ResponseWriter, r *http.Request, params a
 		p.Cursor = *params.Cursor
 	}
 	res, err := s.Search.Service.Search(r.Context(), p)
+	writeSearch(w, res, err)
+}
+
+// FindInThread 对应 `GET threads/{id}/find?q=`。
+func (s *Server) FindInThread(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.FindInThreadParams) {
+	if s.Search == nil || s.Search.Service == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "search service not configured")
+		return
+	}
+	res, err := s.Search.Service.FindInThread(r.Context(), id, params.Q)
+	if errors.Is(err, sql.ErrNoRows) {
+		WriteError(w, http.StatusNotFound, "not_found", "thread not found")
+		return
+	}
+	writeSearch(w, res, err)
+}
+
+func writeSearch(w http.ResponseWriter, res any, err error) {
 	if err != nil {
 		if errors.Is(err, search.ErrInvalid) {
 			WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())

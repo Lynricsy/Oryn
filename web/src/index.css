@@ -3412,3 +3412,11 @@ section[data-settings-row] {
 	/* biome-ignore lint/complexity/noImportantStyles: 压过 xterm 注入的 background 简写对 background-clip 的重置 */
 	background-clip: padding-box !important;
 }
+
+/* 在对话中查找（FindBar）：CSS 自定义高亮，不改 DOM；当前这条更深 */
+::highlight(find-hit) {
+	background-color: color-mix(in oklab, var(--warn) 28%, transparent);
+}
+::highlight(find-current) {
+	background-color: color-mix(in oklab, var(--warn) 62%, transparent);
+}
