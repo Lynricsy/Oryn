@@ -38,7 +38,6 @@ import {
 	type Thread,
 	type WsThreadSnapshot,
 } from "../api/client";
-import type * as DockPillModule from "../components/composer/DockPill";
 import type * as CompactThreadHeaderModule from "../components/thread/CompactThreadHeader";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
@@ -46,6 +45,7 @@ import { runAction } from "../lib/actions";
 import { confirmStore } from "../lib/confirm";
 import { useUnsaved } from "../lib/leave-page";
 import { realtime } from "../realtime/socket";
+import { patchComposerDraft } from "../state/composer-drafts";
 import {
 	getThreadStore,
 	indexStore,
@@ -103,7 +103,14 @@ vi.mock("../components/transcript/Transcript", () => ({
 vi.mock("../components/transcript/WorkingFooter", () => ({
 	WorkingFooter: () => null,
 }));
-vi.mock("../components/composer/Composer", () => ({ Composer: () => null }));
+vi.mock("../components/composer/Composer", () => ({
+	Composer: ({ line, onOpen }: { line?: boolean; onOpen?: () => void }) => (
+		<div data-composer="" data-testid="composer" data-line={String(!!line)}>
+			<textarea data-testid="composer-input" />
+			<button type="button" data-testid="composer-tool" onClick={onOpen} />
+		</div>
+	),
+}));
 vi.mock("../components/composer/DockTray", () => ({
 	dockArrived: () => {},
 	takeArrival: () => false,
@@ -162,18 +169,6 @@ vi.mock("../components/thread/CompactThreadHeader", async (orig) => ({
 			<input data-testid="header-edit" />
 			{viewMenu}
 		</header>
-	),
-}));
-// 胶囊内容换成一个按钮（真的要读模型与成本查询）；变形钩子用真的
-vi.mock("../components/composer/DockPill", async (orig) => ({
-	...(await orig<typeof DockPillModule>()),
-	DockPill: ({ shown, onExpand }: { shown: boolean; onExpand: () => void }) => (
-		<button
-			type="button"
-			data-testid="dock-pill"
-			inert={!shown}
-			onClick={onExpand}
-		/>
 	),
 }));
 vi.mock("../components/thread/RightPanel", async (orig) => ({
@@ -608,33 +603,94 @@ describe("ThreadPage 窄屏同级标签", () => {
 		expect(tray()).not.toHaveClass("dc-bl");
 	});
 
-	it("compact：往上翻历史时输入坞收成胶囊（托盘内容 inert、软键盘随焦点收起），往下翻回来或点胶囊展开；medium 不收", () => {
-		const { unmount } = renderPage(390);
+	describe("compact：输入框平时一行", () => {
+		const line = () => screen.getByTestId("composer").dataset.line;
 		const tray = () => screen.getByTestId("dock-tray");
-		const body = () => tray().querySelector(".dock-body") as HTMLElement;
-		expect(tray()).toHaveAttribute("data-dock", "open");
-		const input = document.createElement("textarea");
-		body().append(input);
-		input.focus();
+		const input = () => screen.getByTestId("composer-input");
+		/** 等失焦后的判断跑完 */
+		const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 5)));
 
-		act(() => reportRead?.("back"));
-		expect(tray()).toHaveAttribute("data-dock", "mini");
-		expect(body()).toHaveAttribute("inert");
-		expect(document.activeElement).not.toBe(input);
-		expect(screen.getByTestId("dock-pill")).not.toHaveAttribute("inert");
+		/** 点一下对话正文 */
+		const tapTranscript = () => {
+			const el = screen.getByTestId("transcript");
+			fireEvent.pointerDown(el);
+			fireEvent.pointerUp(el);
+			fireEvent.click(el);
+		};
 
-		act(() => reportRead?.("forward"));
-		expect(tray()).toHaveAttribute("data-dock", "open");
-		expect(body()).not.toHaveAttribute("inert");
+		it("点进输入框就展开，焦点还在同一个输入框；离开后收回", async () => {
+			renderPage(390);
+			expect(line()).toBe("true");
+			const el = input();
+			act(() => el.focus());
+			expect(line()).toBe("false");
+			expect(document.activeElement).toBe(el);
+			expect(input()).toBe(el);
+			// 按着的时候不收：正文挪位会让这一下点空
+			fireEvent.pointerDown(screen.getByTestId("transcript"));
+			act(() => el.blur());
+			await settle();
+			expect(line()).toBe("false");
+			tapTranscript();
+			await settle();
+			expect(line()).toBe("true");
+		});
 
-		act(() => reportRead?.("back"));
-		fireEvent.click(screen.getByTestId("dock-pill"));
-		expect(tray()).toHaveAttribute("data-dock", "open");
-		unmount();
+		it("点坞里的按钮、开着菜单时失焦不算离开；菜单关了再点外面才收", async () => {
+			renderPage(390);
+			act(() => input().focus());
+			fireEvent.pointerDown(screen.getByTestId("composer-tool"));
+			act(() => input().blur());
+			await settle();
+			expect(line()).toBe("false");
 
-		renderPage(700);
-		expect(reportRead).toBeUndefined();
-		expect(tray()).not.toHaveAttribute("data-dock");
+			const menu = document.createElement("div");
+			menu.setAttribute("role", "menu");
+			document.body.append(menu);
+			tapTranscript();
+			await settle();
+			expect(line()).toBe("false");
+			menu.remove();
+			tapTranscript();
+			await settle();
+			expect(line()).toBe("true");
+		});
+
+		it("往上翻：收回一行、交出焦点、各节折起；还能直接点进去写，翻回来才铺开", () => {
+			renderPage(390);
+			act(() => input().focus());
+			act(() => reportRead?.("back"));
+			expect(line()).toBe("true");
+			expect(tray()).toHaveAttribute("data-dock", "folded");
+			expect(document.activeElement).not.toBe(input());
+			act(() => input().focus());
+			expect(line()).toBe("false");
+			expect(tray()).toHaveAttribute("data-dock", "folded");
+			act(() => reportRead?.("forward"));
+			expect(tray()).toHaveAttribute("data-dock", "open");
+		});
+
+		it("切模型时展开：选择器只开在展开的输入框里", () => {
+			renderPage(390);
+			expect(line()).toBe("true");
+			act(() => {
+				uiStore.getState().open({ kind: "model" });
+			});
+			expect(line()).toBe("false");
+			act(() => uiStore.getState().close());
+		});
+
+		it("带回草稿或收到引用时展开；medium 一直是展开的", () => {
+			const page = renderPage(390);
+			act(() => patchComposerDraft(ID, { quote: { text: "引用的话" } }));
+			expect(line()).toBe("false");
+			act(() => patchComposerDraft(ID, { quote: null }));
+			page.unmount();
+			renderPage(700);
+			expect(line()).toBe("false");
+			expect(reportRead).toBeUndefined();
+			expect(tray()).not.toHaveAttribute("data-dock");
+		});
 	});
 });
 

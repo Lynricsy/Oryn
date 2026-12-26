@@ -727,6 +727,11 @@
 		"keyMove": "Move",
 		"keyClose": "Close"
 	},
+	"composerLine": {
+		"open": "Expand the input",
+		"carried_one": "{{count}} attachment or quote",
+		"carried_other": "{{count}} attachments or quotes"
+	},
 	"dockPill": {
 		"expand": "Expand composer",
 		"working": "Working",

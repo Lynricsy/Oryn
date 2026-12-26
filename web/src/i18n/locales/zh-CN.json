@@ -727,6 +727,11 @@
 		"keyMove": "移动",
 		"keyClose": "关闭"
 	},
+	"composerLine": {
+		"open": "展开输入框",
+		"carried_one": "{{count}} 个附件或引用",
+		"carried_other": "{{count}} 个附件或引用"
+	},
 	"dockPill": {
 		"expand": "展开输入框",
 		"working": "运行中",
