@@ -1340,6 +1340,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	if s.stopped() {
 		return nil, errors.New("stopped")
 	}
+	t.r.turns.drop(t.id)
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		return nil, err

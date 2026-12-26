@@ -202,6 +202,24 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
 
+**撤回一轮的文件改动（hello 特性 `turn-undo`；runner 与协调宿主没有）**
+
+|路由|实现要点|
+|---|---|
+|`GET /git/turns`|`GitTurnList`：主仓库与各就绪挂载里有快照的每一轮、净改动文件数、撤不了的原因，以及还没恢复的撤回。只读|
+|`POST /git/turn-undo/preview`|`TurnUndoPreviewRequest` → `TurnUndoPreview`。只读工作区，不写|
+|`GET /git/turn-undo/diff`|`mount?`、`from`、`to`（预览里的树 id）、`path`、`oldPath?`、`context?` → `GitFileDiff`|
+|`POST /git/turn-undo`|`TurnUndoRequest` → `TurnUndoRecord`|
+|`POST /git/turn-undo/restore`|`TurnUndoRestoreRequest` → `TurnUndoRestoreResult`|
+
+- **怎么判断**：每个文件比三份内容，这一轮开始时的树（目标）、结束时的树（基准）与工作区现在的样子。现在等于基准时直接换回目标；不等时用 `git merge-file` 只退掉这一轮的部分（`merged`）；合不了、二进制又被改过、改完又删掉的是 `conflict`。改名的新旧名字、文件与同名目录互换的两边绑成一项。几轮一起撤时从新到旧逐轮退，一个文件要么全部退完，要么不动。没有强制覆盖。
+- **不碰的**：被忽略的文件、子模块与嵌套仓库、上级路径是符号链接的、名字不是 UTF-8 的、`~/.oryn` 里的、检出来和磁盘上不逐字节相同的（换行转换、有损的过滤器、`assume-unchanged`），都是 `blocked`。快照里这一轮才出现、但可能早就在磁盘上的文件同样不删：按这一轮开始时的忽略规则本来就看不见的（改了 `.gitignore`、用 `add -f` 收进来的），`info/exclude` 与仓库外的忽略文件此后变过的，以及文件创建时间早于起拍的（文件系统不提供创建时间时不看这一条）；放回去就会被忽略的也不放。文件要换掉的同名目录是线程的工作目录、或设了特别权限时不撤。HEAD、分支、暂存区不变。
+- **指纹**：`token` 覆盖有这几轮改动的各仓库此刻的整个工作区、清单与清单里文件的权限。撤回时重新计算，对不上回 409 `turn_undo_stale`，一个文件也不写。清单外的文件变了也算。
+- **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/orbd/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
+- **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
+- **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
+- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+
 附件（`attachments` 特性；不经 REST 暴露）：
 
 |路由|行为|
