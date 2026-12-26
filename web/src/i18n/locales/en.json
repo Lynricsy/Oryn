@@ -5574,14 +5574,17 @@
 				"insertBefore": "Insert before {{lines}}",
 				"insertAfter": "Insert after {{lines}}",
 				"insertEnd": "Add at the end",
-				"pasteOver": "Replace {{lines}} with the cut text",
-				"pasteBefore": "Paste the cut text before {{lines}}",
-				"pasteAfter": "Paste the cut text after {{lines}}",
-				"pasteEnd": "Paste the cut text at the end",
+				"pasteOver": "Replace {{lines}} with {{cut}}",
+				"pasteBefore": "Paste {{cut}} before {{lines}}",
+				"pasteAfter": "Paste {{cut}} after {{lines}}",
+				"pasteEnd": "Paste {{cut}} at the end",
 				"removeFile": "Delete this file",
 				"move": "Move to {{path}}",
 				"nth": "Change {{n}}",
-				"everywhere": "every match"
+				"everywhere": "every match",
+				"cut": "the cut text",
+				"cutNamed": "cut text “{{name}}”",
+				"removeAs": "Delete {{lines}}, keep as {{name}}"
 			}
 		},
 		"astEdit": {

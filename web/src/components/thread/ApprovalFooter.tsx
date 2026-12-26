@@ -127,7 +127,7 @@ export function ApprovalFooter({
 			goBack();
 		}
 	};
-	const denyNow = () => onDeny(text.trim() || undefined);
+	const denyNow = press(() => onDeny(text.trim() || undefined));
 	const second = typeof step === "object" ? step : null;
 	const [only] = more;
 	const big = "pointer-coarse:h-11";

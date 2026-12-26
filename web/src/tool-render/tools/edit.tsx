@@ -55,15 +55,15 @@ const APPLY_PATCH_HEADER_RE = /^\*{3} (Update|Add|Delete) File:\s*(.+)$/;
 const OP_LINE_RE = /^(?:PUT|CUT|REM|MV|replace|insert|delete)\b/;
 
 const OP_AT_RE =
-	/^(PUT|CUT)\s+([<>]?)(?:(\d+)(?:\.=(\d+)|(\*))?|(\$))(?:\s+@\S+)?\s*(:?)$/;
+	/^(PUT|CUT)\s+([<>]?)(?:(\d+)(?:\.=(\d+)|(\*))?|(\$))(?:\s+@([\w-]{1,64}))?\s*(:?)$/;
 
 /**
  * 操作行写成人话（`PUT 8.=8:` → 「替换第 8 行」），给审批卡用。认不出的写法返回 null，由调用方照原样显示。
- * `body`：后面跟着要写入的正文；没有正文又没有冒号的 `PUT` 是把之前剪下的内容贴过来。
+ * `body`：后面跟着要写入的正文；null 表示说不准（有没写 `+` 的行）。没有正文的 `PUT` 带冒号是删除，不带是把之前剪下的贴过来。
  */
 export function describeOpLine(
 	line: string,
-	body: boolean,
+	body: boolean | null,
 	t: TFunction,
 ): string | null {
 	const text = line.trim();
@@ -71,14 +71,21 @@ export function describeOpLine(
 	const dest = /^MV\s+(.+)$/.exec(text)?.[1];
 	if (dest) return t("toolRender.edit.op.move", { path: dest });
 	const m = OP_AT_RE.exec(text);
-	if (!m) return null;
-	const [, verb, gap, from, to, block, end, colon] = m;
+	if (!m || body === null) return null;
+	const [, verb, gap, from, to, block, end, name, colon] = m;
+	// Core 不收的组合照原样显示
+	if (name && (colon || body)) return null;
+	if (body && (verb === "CUT" || !colon)) return null;
 	const paste = verb === "PUT" && !colon && !body;
+	if (verb === "PUT" && !body && (gap ? colon : !colon && !name)) return null;
+	const cut = name
+		? t("toolRender.edit.op.cutNamed", { name })
+		: t("toolRender.edit.op.cut");
 	if (end) {
 		if (verb !== "PUT" || gap !== ">") return null;
-		return t(
-			paste ? "toolRender.edit.op.pasteEnd" : "toolRender.edit.op.insertEnd",
-		);
+		return paste
+			? t("toolRender.edit.op.pasteEnd", { cut })
+			: t("toolRender.edit.op.insertEnd");
 	}
 	const lines = block
 		? t("toolRender.edit.op.block", { from })
@@ -92,20 +99,37 @@ export function describeOpLine(
 				paste
 					? "toolRender.edit.op.pasteBefore"
 					: "toolRender.edit.op.insertBefore",
-				{ lines },
+				{ lines, cut },
 			);
 		return t(
 			paste
 				? "toolRender.edit.op.pasteAfter"
 				: "toolRender.edit.op.insertAfter",
-			{ lines },
+			{ lines, cut },
 		);
 	}
-	if (verb === "CUT") return t("toolRender.edit.op.remove", { lines });
+	if (verb === "CUT" && name)
+		return t("toolRender.edit.op.removeAs", { lines, name });
+	if (verb === "CUT" || (!body && !paste))
+		return t("toolRender.edit.op.remove", { lines });
 	return t(
 		paste ? "toolRender.edit.op.pasteOver" : "toolRender.edit.op.replace",
-		{ lines },
+		{ lines, cut },
 	);
+}
+
+/** 第 `at` 行的操作后面有没有要写入的正文；跟着没写 `+` 的行时说不准，为 null。 */
+function hasBody(rows: readonly CodeRow[], at: number): boolean | null {
+	let body = false;
+	for (const row of rows.slice(at + 1)) {
+		if (row.kind === "hunk") {
+			if (/^(?:PUT|CUT|REM|MV)\b/.test(row.text)) break;
+			return null;
+		}
+		if (row.kind === "add") body = true;
+		else if (row.text.trim() !== "") return null;
+	}
+	return body;
 }
 
 /** 补丁里的一个文件：路径、apply_patch 的段类型，以及它的操作与正文行。 */
@@ -160,6 +184,18 @@ function parsePatch(input: string): PatchFile[] {
 	return files;
 }
 
+/** 新文字末尾有几个空行只是分隔、不会写进文件；规则同 Core 的 `unspaced`（crates/edit/src/modes/sloppy/parse.rs）。 */
+function spacingAfter(find: readonly string[], added: readonly string[]) {
+	const blanks = (rows: readonly string[]) =>
+		rows.length - 1 - rows.findLastIndex((row) => row.trim() !== "");
+	const n = Math.min(blanks(added) - blanks(find), added.length - 1);
+	if (n <= 0) return 0;
+	const same =
+		added.length - n === find.length &&
+		find.every((row, i) => row === added[i]);
+	return same ? 0 : n;
+}
+
 /** `@@:open` 写法里一处改动的原文与新文字；开头的反斜杠是转义，不属于文件内容。 */
 const plainRow = (line: string) =>
 	/^\\+(?:@@:|\*{3}\s+End Patch)/i.test(line) ? line.slice(1) : line;
@@ -180,12 +216,13 @@ export function parseFindReplace(
 		if (!find) return true;
 		const file = files.at(-1);
 		if (!file || !body) return false;
-		const added = [...body.rows];
-		// 新文字后面的空行只是分隔
-		while (added.length > 1 && added.at(-1) === "") added.pop();
+		const { verb, rows: added } = body;
+		if (find.length === 0) return false;
+		if (verb.startsWith("rep")) added.length -= spacingAfter(find, added);
+		else if (added.length === 0) return false;
 		const old = find.map(
 			(text): CodeRow => ({
-				kind: body?.verb.startsWith("rep") ? "del" : "ctx",
+				kind: verb.startsWith("rep") ? "del" : "ctx",
 				text: plainRow(text),
 			}),
 		);
@@ -193,8 +230,8 @@ export function parseFindReplace(
 			(text): CodeRow => ({ kind: "add", text: plainRow(text) }),
 		);
 		file.hunks.push({
-			rows: body.verb === "before" ? [...fresh, ...old] : [...old, ...fresh],
-			all: body.verb === "repn",
+			rows: verb === "before" ? [...fresh, ...old] : [...old, ...fresh],
+			all: verb === "repn",
 		});
 		find = null;
 		body = null;
@@ -202,7 +239,7 @@ export function parseFindReplace(
 	};
 	for (const raw of input
 		.replace(/^\uFEFF/, "")
-		.replace(/\n+$/, "")
+		.replace(/\n$/, "")
 		.split("\n")) {
 		const line = raw.replace(/\r$/, "");
 		if (!line.startsWith("@@:")) {
@@ -523,11 +560,8 @@ function Input({ args, plainOps }: ToolRenderProps): ReactNode {
 											? {
 													...row,
 													text:
-														describeOpLine(
-															row.text,
-															f.rows[n + 1]?.kind === "add",
-															t,
-														) ?? row.text,
+														describeOpLine(row.text, hasBody(f.rows, n), t) ??
+														row.text,
 												}
 											: row,
 									)

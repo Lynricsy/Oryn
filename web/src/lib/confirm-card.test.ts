@@ -59,7 +59,10 @@ it("动作是删除的一律高风险，不管出卡原因写的是什么", () =
 		} as ExtensionUiRequest);
 	const gone = card("delete_skill", "unattended");
 	const made = card("schedule_create", "unattended");
-	if (!gone || !made) throw new Error("没有解析出卡面");
+	// 把应用或作品设为公开走的是这个原因
+	const open = card("api_call", "api_condition");
+	if (!gone || !made || !open) throw new Error("没有解析出卡面");
 	expect([confirmLevel(gone), confirmVerb(gone)]).toEqual(["high", "delete"]);
+	expect(confirmLevel(open)).toBe("high");
 	expect([confirmLevel(made), confirmVerb(made)]).toEqual(["mid", "allow"]);
 });

@@ -41,6 +41,8 @@ export interface ConfirmCard {
 	reason?: string;
 	facts: ConfirmCardFact[];
 	params?: string;
+	/** 参数太长，`params` 不是全文 */
+	paramsTruncated: boolean;
 	/** 批准截止（UTC 毫秒）：到点仍未批准的卡过期、不执行 */
 	deadline?: number;
 	diff?: ConfirmCardDiff;
@@ -112,6 +114,7 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 		reason: str(c.reason),
 		facts,
 		params: str(c.params),
+		paramsTruncated: c.paramsTruncated === true,
 		deadline: ms(c.deadline),
 		diff: parseDiff(c.diff),
 	};
@@ -188,6 +191,7 @@ export function describeCard(
 /** 出卡原因里要格外当心的（`internal/coord/confirm_card.go` 的 `reason*`）：删除、付款、对外公开与凭据、全局 Agent 配置。 */
 const HIGH_REASONS: ReadonlySet<string> = new Set([
 	"deletion",
+	"api_condition",
 	"payment",
 	"api_sensitive",
 	"agent_config",

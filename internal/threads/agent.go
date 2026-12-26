@@ -275,6 +275,8 @@ type pendingCmd struct {
 	taggedSha string
 	// ownerReply 见 AutoMessage.OwnerReply。
 	ownerReply bool
+	// denies 是拒绝审批时附的说明对应的那条审批：没写出、重新排队的帧里已经没有它，再下发时仍要核对。
+	denies string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
 	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
@@ -1853,7 +1855,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
-	if id := deniesOf(frame); id != "" && !t.awaitsAnswerLocked(id) {
+	denies := deniesOf(frame)
+	if p := t.pending[h.ID]; denies == "" && p != nil {
+		denies = p.denies
+	}
+	if denies != "" && !t.awaitsAnswerLocked(denies) {
 		// 排着的时候审批已经在别处处理：说明不发
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
@@ -1888,7 +1894,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// 没写忙时怎么办的会被它拒收
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
 		h.StreamingBehavior = "followUp"
-	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && deniesOf(frame) == "" && t.queuedBehind() {
+	} else if p := t.pending[h.ID]; p != nil && p.origin == originUser && (h.Type == "steer" || h.StreamingBehavior == "steer") && denies == "" && t.queuedBehind() {
 		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反。
 		// 附在审批上的说明除外：它要和拒绝一起被读到
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
@@ -2011,7 +2017,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if key := attemptKey(frame); key != "" {
 		frame = mustSetKeys(frame, map[string]any{orynKeyField: key, orynAttemptKey: nil})
 	}
-	if deniesOf(frame) != "" {
+	if id := deniesOf(frame); id != "" {
+		if p := t.pending[h.ID]; p != nil {
+			p.denies = id
+		}
 		frame = mustSetKeys(frame, map[string]any{orynDeniesKey: nil})
 	}
 	if keptOf(frame) != (keptCopy{}) {

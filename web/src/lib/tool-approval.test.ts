@@ -69,6 +69,12 @@ describe("工具审批的轻重", () => {
 		expect(edit("/etc/hosts", "PUT 1.=1:\n+x")).toBe("unknown");
 		expect(edit("~/.ssh/config", "PUT 1.=1:\n+x")).toBe("unknown");
 		expect(edit(".git/hooks/pre-push", "PUT 1.=1:\n+x")).toBe("unknown");
+		// Core 会先换算的写法，不当成工作区里的相对路径
+		const write = (path: string) =>
+			parse(`Allow tool: write\nPath: ${path}\nContent:\nx`).level;
+		expect(edit("文档/a [1].md", "PUT 1.=1:\n+x")).toBe("low");
+		for (const path of ["@/etc/hosts", "@~/.zshrc", "[/etc/hosts#ab12]"])
+			expect(write(path)).not.toBe("low");
 		// 看不到参数就不知道会不会删文件
 		expect(parse("Allow tool: edit\nFile: web/a.ts").level).toBe("unknown");
 	});
