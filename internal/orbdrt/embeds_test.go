@@ -147,6 +147,23 @@ func TestSnapshotRejectsUnsuitableTargets(t *testing.T) {
 	assert.Equal(t, int64(embedref.MaxBytes), got["edge.webm"].Size)
 }
 
+// 链接里的路径按 URL 解码一次；文件名本来就含 `%20`、`#` 时按字面找到。
+func TestSnapshotDecodesTargetOnce(t *testing.T) {
+	wd := t.TempDir()
+	for _, name := range []string{"兰音 - MV.mp4", "raw%20name.png", "第1集#2.mp4", "both a.png", "both%20a.png", "100%.png", "图"} {
+		require.NoError(t, os.WriteFile(filepath.Join(wd, name), []byte(name), 0o600))
+	}
+	tl := snapTailer(t, wd)
+	got := snapTargets(tl, "兰音%20-%20MV.mp4", "raw%20name.png", "raw%2520name.png", "第1集#2.mp4", "both%20a.png", "100%.png", "图#1.png")
+	assert.NotContains(t, got, "图#1.png", "回退的路径不是图片时不存")
+	for target, name := range map[string]string{
+		"兰音%20-%20MV.mp4": "兰音 - MV.mp4", "raw%20name.png": "raw%20name.png", "raw%2520name.png": "raw%20name.png",
+		"第1集#2.mp4": "第1集#2.mp4", "both%20a.png": "both a.png", "100%.png": "100%.png",
+	} {
+		assert.Equal(t, shaHex([]byte(name)), got[target].Sha256, target)
+	}
+}
+
 func TestSnapshotLimitsPerLineAndCaches(t *testing.T) {
 	wd := t.TempDir()
 	tl := snapTailer(t, wd)

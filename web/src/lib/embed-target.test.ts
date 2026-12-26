@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	classifyTarget,
+	localPaths,
 	mediaKindOfMime,
 	parseOrynRef,
 	resolveLocalPath,
@@ -30,14 +31,42 @@ describe("classifyTarget", () => {
 			path: "/a.mp3",
 			media: { kind: "audio", mime: "audio/mpeg" },
 		});
-		// 非 file: 的目标不做百分号解码
 		expect(classifyTarget("docs/a%20b.md?raw=1#L42")).toMatchObject({
 			kind: "local",
-			path: "docs/a%20b.md",
-			name: "a%20b.md",
+			path: "docs/a b.md",
+			name: "a b.md",
 			media: null,
 		});
 		expect(classifyTarget("src/a.ts")).toMatchObject({ kind: "local" });
+	});
+
+	// 与 Go 的 embedref_test.go TestPaths 同一张表：两边的候选路径与顺序须一致
+	it.each<[string, string[]]>([
+		["src/a.ts#L42", ["src/a.ts"]],
+		[
+			"out/兰音Reine%20-%20MV.mp4",
+			["out/兰音Reine - MV.mp4", "out/兰音Reine%20-%20MV.mp4"],
+		],
+		["out/%E5%85%B0%20a.png", ["out/兰 a.png", "out/%E5%85%B0%20a.png"]],
+		["out/a%2520b.md", ["out/a%20b.md", "out/a%2520b.md"]],
+		["out/100%.md", ["out/100%.md"]],
+		["out/100% a%20b.md", ["out/100% a b.md", "out/100% a%20b.md"]],
+		["out/%ff%zz%00.md", ["out/%ff%zz%00.md"]],
+		["out/a%23b%3Fc.md?raw=1#L4", ["out/a#b?c.md", "out/a%23b%3Fc.md"]],
+		["out/第1集#2.mp4", ["out/第1集#2.mp4", "out/第1集"]],
+		["docs/a.md#v1.2", ["docs/a.md", "docs/a.md#v1.2"]],
+		["file:///tmp/a%20b.png?x#y", ["/tmp/a b.png"]],
+		["file:///tmp/100%.png", ["/tmp/100%.png"]],
+		["file://evil.example/a.png", []],
+		["~/library/shared/x/a #1", ["~/library/shared/x/a #1"]],
+		[
+			"~/library/shared/x/a%20b.mp4",
+			["~/library/shared/x/a b.mp4", "~/library/shared/x/a%20b.mp4"],
+		],
+		["https://e.com/a%20b.png", []],
+		["#a.b", []],
+	])("候选路径：%s", (target, want) => {
+		expect(localPaths(target)).toEqual(want);
 	});
 
 	it("其它 scheme、锚点、协议相对地址与外站 file: 都不是本地路径", () => {

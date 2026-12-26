@@ -34,8 +34,10 @@ const KIND_ICON: Record<MediaKind, IconName> = {
 };
 
 export type MediaSource =
-	| { kind: "local"; path: string }
-	| { kind: "http"; url: string };
+	/** `paths`：目标可能指的路径（`localPaths`） */
+	{ kind: "local"; paths: readonly string[] } | { kind: "http"; url: string };
+
+const NO_PATHS: readonly string[] = [];
 
 /** 不可用 / 还没挂载时的占位：图标 + 文件名，悬停看路径。 */
 export function MediaPlaceholder({
@@ -110,16 +112,18 @@ export function EmbedMedia({
 	const snap = source.kind === "local" ? snapshotOf(env, target) : undefined;
 	const file = useLocalFile(
 		env,
-		source.kind === "local" ? source.path : "",
+		source.kind === "local" ? source.paths : NO_PATHS,
 		source.kind === "local" &&
 			!env.snapshotOnly &&
 			!env.libraryOnly &&
 			!snap &&
 			!live,
 	);
-	const raw = source.kind === "local" ? source.path : source.url;
+	const raw = source.kind === "local" ? file.written : source.url;
 	const library = snap && raw.startsWith("~/library/");
-	const name = fileNameOf(library ? raw : raw.replace(/[?#].*$/, ""));
+	const name = fileNameOf(
+		source.kind === "local" ? raw : raw.replace(/[?#].*$/, ""),
+	);
 	const kind = (snap && mediaKindOfMime(snap.mime)) || media.kind;
 	const src = snap
 		? assets.blob(snap.sha256)
