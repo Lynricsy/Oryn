@@ -556,7 +556,7 @@ export class FrameActor {
 	aim() {}
 	tick(now) {
 		const f = this.f, a = this.action, L = life(this.c, now), t = now - this.t0, dur = f.n * (f.ms ?? 130);
-		if (ONCE[a] && t > dur) { this.go(this.base === a ? (this.base = "idle") : this.base); return; }
+		if (ONCE[a] && t > dur * (a === "done" ? 2 : 1)) { this.go(this.base === a ? (this.base = "idle") : this.base); return; }
 		if (this.idleOn && this.base === "idle" && a === "idle") {
 			if (now - this.restSince > (this.sleepAfter ?? 90000)) this.go(this.resolve("sleep"));
 			else if (now > this.nextIdle && myTurn(now)) { const l = ["stretch", "sip", "yawn"].filter((x) => this.resolve(x)); if (l.length) this.once(l[Math.floor(Math.random() * l.length)]); this.nextIdle = now + 22000 + Math.random() * 26000; }
