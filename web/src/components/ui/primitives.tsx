@@ -1474,6 +1474,8 @@ const FRIENDLY_CODES = [
 	"draft_already_sent",
 	// 这一版由本机发过、但确认不了有没有送达：内容留在输入框里
 	"draft_send_unconfirmed",
+	// 旁问已经转给主任务或退回过，不能再改成引导
+	"aside_handled",
 	// 没有送达或无法确认：内容在输入框上方
 	"send_returned",
 	"send_not_received",

@@ -115,6 +115,9 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	if c.Markdown {
 		q.Markdown = new(true)
 	}
+	if c.Ask {
+		q.Ask = new(true)
+	}
 	return q
 }
 

@@ -9,6 +9,7 @@
  * （崩溃提示、协调者停止、清空上下文……）。答复之后才到的通知也留着：后面没有答复交代它。
  * 失败、待确认、后台任务、顾问阻断的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
+import { ANSWER_STOPS } from "../../lib/answers";
 import { JOB_EVENT_TYPES } from "../../lib/async-jobs";
 import {
 	ADVISOR_MESSAGE_TYPE,
@@ -143,14 +144,6 @@ export interface TurnFold {
 function hasText(message: JsonRecord): boolean {
 	return Array.isArray(message.content) && message.content.some(isProse);
 }
-
-/** 说完的一段：不是为了调用工具而停下。被断开、截断或中止的正文也是主人正在读的答复。 */
-const ANSWER_STOPS: Readonly<Record<string, true>> = {
-	stop: true,
-	length: true,
-	error: true,
-	aborted: true,
-};
 
 function isAnswer(message: JsonRecord): boolean {
 	return (

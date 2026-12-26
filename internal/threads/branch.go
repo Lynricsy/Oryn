@@ -7,8 +7,8 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -169,21 +169,22 @@ func (s *Service) RecentBranchMessages(ctx context.Context, th db.Thread, n int)
 	return b.load(ctx, seqs)
 }
 
-// Latest 返回最后一条 user / assistant / toolResult 消息的角色。wantText 为真时还回溯到
-// 最后一条有正文的 assistant 消息（可能在之前的回合），返回未截断的正文。
-func (b MessageBranch) Latest(ctx context.Context, wantText bool) (role, text string, err error) {
+// LastAnswers 返回最后一轮说完的全部答复，按时间顺序；由 turn 决定没有正文时往不往上看。
+func (b MessageBranch) LastAnswers(ctx context.Context, turn transcript.LastTurn) ([]transcript.Answer, error) {
+	return store.LastAnswersOn(ctx, b.q, b.threadID, b.links, turn)
+}
+
+// LastRole 返回最后一条 user / assistant / toolResult 消息的角色。
+func (b MessageBranch) LastRole(ctx context.Context) (role string, err error) {
 	err = b.Backward(ctx, func(e transcript.Entry) bool {
 		m, ok := transcript.ParseMessage(e)
 		if !ok {
 			return true
 		}
-		if role == "" && (m.Role == "user" || m.Role == "assistant" || m.Role == "toolResult") {
+		if m.Role == "user" || m.Role == "assistant" || m.Role == "toolResult" {
 			role = m.Role
 		}
-		if wantText && m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
-			text = m.Text
-		}
-		return role == "" || wantText && text == ""
+		return role == ""
 	})
-	return role, text, err
+	return role, err
 }

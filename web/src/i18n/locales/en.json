@@ -402,6 +402,17 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs",
 		"waited": "Waited {{d}}",
+		"home": {
+			"menu_one": "Sidebar, {{count}} waiting for you",
+			"menu_other": "Sidebar, {{count}} waiting for you",
+			"failed": "Failed conversations",
+			"count_one": "{{count}}",
+			"count_other": "{{count}}",
+			"each": "One by one",
+			"all_one": "See all {{count}}",
+			"all_other": "See all {{count}}",
+			"review": "Review and decide"
+		},
 		"quick": {
 			"title": "Waiting for you",
 			"count": "{{i}} of {{n}}",
@@ -883,6 +894,12 @@
 		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
 	},
 	"composer": {
+		"aside": "Aside",
+		"queue": "Queue",
+		"sendAside": "Aside",
+		"sendAsideHint": "Answered on the side without interrupting the main task; uses one extra model request",
+		"placeholderAside": "Ask on the side, without interrupting...",
+		"placeholderQueue": "Queue after this turn...",
 		"prevSending": "Your previous message is still being confirmed. You can send this one once that finishes.",
 		"prevSendingStop": "Your previous message is still being confirmed, so this one was not sent. To interrupt, use the stop button.",
 		"prevOffline": "The connection dropped. Your previous message will be confirmed once it is back; send this one after that.",
@@ -1067,6 +1084,14 @@
 		}
 	},
 	"transcript": {
+		"rail": {
+			"label": "Position in the conversation, by question",
+			"value": "Question {{i}} of {{n}}: {{text}}",
+			"no": "Question {{i}}",
+			"before": "Earlier content",
+			"noText": "(no text)",
+			"back": "Back to where I was"
+		},
 		"contextCleared": "Context cleared",
 		"unknownEntry": "Unknown entry: {{type}}",
 		"aborted": "Aborted",
@@ -2501,6 +2526,21 @@
 		"readonly": "Read-only — you can't send messages here",
 		"steerRestored": "Put above the message box of the main conversation"
 	},
+	"aside": {
+		"title": "Aside",
+		"running": "Answering on the side; the main task keeps going",
+		"handling": {
+			"none": "Not passed to the main task",
+			"sending": "Passing to the main task...",
+			"sent": "Passed to the main task",
+			"original": "Your message was passed to the main task as written",
+			"returned": "Not passed to the main task; the text is back in the input box",
+			"steered": "Sent to the main task as a steer"
+		},
+		"steer": "Steer instead",
+		"steerHint": "Send this message to the main task to act on",
+		"injected": "Request passed on from an aside"
+	},
 	"btw": {
 		"title": "Side questions",
 		"ask": "Ask",
@@ -2864,6 +2904,7 @@
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
+		"aside_handled": "This aside has already been handled; see the result on its card",
 		"draft_send_unconfirmed": "This message may have been received but not shown yet. Check above the input box, the conversation and the results first; resending now may run it twice. Its text is back in the input box",
 		"send_not_received": "This message was not delivered. Its text is still here; you can send it again",
 		"send_unconfirmed": "This message may have been received but not shown yet. Check above the input box, the conversation and the results first; resending now may run it twice. It wasn't resent automatically; its text is still here",
@@ -9504,7 +9545,8 @@
 			"error": "Error",
 			"aborted": "Aborted",
 			"needs_input": "Needs you",
-			"unknown": "Unconfirmed"
+			"unknown": "Unconfirmed",
+			"supplement": "Update"
 		}
 	},
 	"mainline": {
@@ -12199,7 +12241,7 @@
 			"rolePrev": "Previous role model",
 			"send": "Send",
 			"newline": "New line",
-			"steer": "Steer the running turn",
+			"steer": "Send the way you picked: aside, steer or queue",
 			"followUp": "Queue for after the turn",
 			"abortAndSend": "Interrupt and send",
 			"abort": "Interrupt the turn",

@@ -1,7 +1,10 @@
 package coord
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	tt "github.com/Lynricsy/Oryn/internal/threads/threadstest"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // recoveredTurns 是控制面重启后的两个协调对话与它们共同的线程：登记和写出记录都在，内存里的标签没有了。
@@ -152,4 +156,31 @@ func TestReportTurnsOfTwoCoordinators(t *testing.T) {
 	s.happens(threads.StateIdle, tt.User(a), tt.Reply("A-PART", "toolUse", ""), tt.User(b), tt.Reply("B-TEXT", "stop", ""))
 	s.assertUnconfirmed(s.one(s.chatA), "rep_a")
 	assert.Contains(t, s.one(s.chatB), `"outcome":"completed","reply":"B-TEXT"`)
+}
+
+// 有几段答复的回报：结论再长，后面的更正也在；放不下时写明去哪里读全文。
+func TestReportKeepsConclusionAndCorrection(t *testing.T) {
+	body := func(replies ...string) reportBody {
+		s := newEnv(t, true)
+		target := s.workIn(s.space("s", ""), "w")
+		details(t, s.call(s.assistant(), ToolSendMessage, `{"threadId":"`+target.ID+`","message":"hi"}`, true))
+		gen := s.report(target.ID).Gen
+		s.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: gen, Status: threads.TurnCompleted, HasText: true,
+			Text: transcript.JoinTexts(replies, threads.MaxTurnTextRunes), Replies: replies})
+		s.waitReport(target.ID)
+		got := s.sent()
+		require.Len(t, got, 1)
+		var b reportBody
+		require.NoError(t, json.Unmarshal([]byte(strings.Split(got[0], "\n")[2]), &b))
+		return b
+	}
+	b := body("三个文件都改了", "是两个文件")
+	assert.Equal(t, "三个文件都改了\n\n是两个文件", b.Reply)
+	assert.Empty(t, b.Continue)
+
+	b = body("都改了"+strings.Repeat("长", maxReportRunes*2), "是两个文件")
+	assert.True(t, strings.HasPrefix(b.Reply, "都改了"))
+	assert.True(t, strings.HasSuffix(b.Reply, "是两个文件"))
+	assert.LessOrEqual(t, utf8.RuneCountInString(b.Reply), maxReportRunes)
+	assert.Contains(t, b.Continue, "read_thread")
 }

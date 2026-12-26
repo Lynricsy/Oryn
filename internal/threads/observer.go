@@ -98,6 +98,8 @@ type InputEvent struct {
 	// Frame 是 extension_ui_request 或 plan_proposal 帧。
 	Frame json.RawMessage
 	Plan  bool
+	// Ask 为真时请求来自正在执行的 ask 工具（表单与调用参数逐字一致），不是扩展或审批弹出的对话框。
+	Ask bool
 }
 
 // PlanRequestID 是计划提案在 Observer 回调里的请求 id。
@@ -210,6 +212,24 @@ func (l observerList) SessionSettled(threadID string) {
 func notifySessionSettled(o Observer, threadID string) {
 	if so, ok := o.(SettleObserver); ok {
 		so.SessionSettled(threadID)
+	}
+}
+
+// SupplementObserver 是 Observer 的可选扩展：带标签的投递已经结算（TurnEnded），之后顾问又让 agent 补充了一段。ev 的正文只有补充的
+// 部分。结算不因此重做，接收方只把补充转达出去。与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
+type SupplementObserver interface {
+	TurnSupplemented(ev TurnEvent)
+}
+
+func (l observerList) TurnSupplemented(ev TurnEvent) {
+	for _, o := range l {
+		notifySupplement(o, ev)
+	}
+}
+
+func notifySupplement(o Observer, ev TurnEvent) {
+	if so, ok := o.(SupplementObserver); ok {
+		so.TurnSupplemented(ev)
 	}
 }
 

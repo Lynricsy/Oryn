@@ -111,7 +111,8 @@ func claimInput(rows []db.TaggedInput, tag string, seqs []int64) (int64, bool) {
 // turnScan 从投递的那条消息往后逐条读，得出它所在回合的结局。
 type turnScan struct {
 	end     *yieldInfo // 回合最近一次结束；之后又接着跑时清掉
-	text    string
+	said    transcript.AnswerTracker
+	text    string // 最近一段有正文的，一段说完的也没有时用它
 	hasText bool
 	// crashed：回合中途崩溃过，还没看到续跑；restarted：之后换过进程，新来的插话不可能属于它。
 	crashed, restarted bool
@@ -143,6 +144,7 @@ func (c *turnScan) message(e transcript.Entry) (next bool) {
 		if strings.TrimSpace(m.Text) != "" {
 			c.text, c.hasText = m.Text, true
 		}
+		c.said.AddEntry(e)
 		var p struct {
 			Message assistantHead `json:"message"`
 		}
@@ -154,7 +156,9 @@ func (c *turnScan) message(e transcript.Entry) (next bool) {
 		if y.status == TurnAborted {
 			y.err = p.Message.ErrorMessage
 		}
-		if c.hasText {
+		if answers := c.said.Answers(); len(answers) > 0 {
+			y.setAnswers(answers)
+		} else if c.hasText {
 			y.text = truncText(c.text, MaxTurnTextRunes)
 		}
 		c.end = &y
@@ -313,7 +317,7 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID, tag strin
 	case err != nil:
 		return TurnEvent{}, false, err
 	case scan.end != nil && !(scan.crashed && scan.end.status == TurnAborted):
-		return TurnEvent{ThreadID: threadID, Status: scan.end.status, Error: scan.end.err, Text: scan.end.text, HasText: true}, true, nil
+		return TurnEvent{ThreadID: threadID, Status: scan.end.status, Error: scan.end.err, Text: scan.end.text, Replies: scan.end.replies, HasText: true}, true, nil
 	case scan.crashed: // 续跑可能还没投出来
 		return TurnEvent{ThreadID: threadID, Status: TurnError, Error: crashErrorReason, HasText: true}, next, nil
 	}

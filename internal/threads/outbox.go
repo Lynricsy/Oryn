@@ -76,6 +76,8 @@ type newSend struct {
 	origin      cmdOrigin
 	source      inputSource
 	tag, peer   string
+	// asideSteer 是要在同一事务里认领的那条旁问（「改成引导」）。
+	asideSteer string
 }
 
 // outSend 是一条正文还留在库里的消息；字段由 t.mu 保护。正文与附件只在库里。
@@ -116,6 +118,10 @@ type outSend struct {
 	// ask 是在途的查询，askWait 为真表示已经排了稍后再问（askSendLocked）：一条消息同时至多问一次。
 	ask     *pendingCmd
 	askWait bool
+	// asking 为真表示它是旁问；aside 是 Core 收下之后的卡片，asideRead 为真表示它转出的要求主任务已经读到；asideSteer 是「改成引导」的消息对应的那条旁问（asides.go）。
+	asking, asideRead bool
+	aside             *db.ThreadAside
+	asideSteer        string
 }
 
 // ---- 受理 ----
@@ -127,6 +133,9 @@ func (s *Service) recordSendTx(ctx context.Context, q *db.Queries, threadID stri
 	}
 	now := s.now()
 	if err := q.PruneThreadSends(ctx, db.PruneThreadSendsParams{ThreadID: threadID, Before: now - sendKeep.Milliseconds(), TelegramBefore: now - telegramKeep.Milliseconds()}); err != nil {
+		return err
+	}
+	if err := claimAsideTx(ctx, q, threadID, m.asideSteer); err != nil {
 		return err
 	}
 	return q.InsertThreadSend(ctx, db.InsertThreadSendParams{ThreadID: threadID, Key: m.key, Rev: rev, State: sendQueued, Frame: m.frame,
@@ -166,6 +175,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 		return
 	}
 	p.send = &outSend{threadID: t.id, key: m.key, text: Excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, peer: m.peer, p: p, inFlight: true, subagent: frameSubagent(m.frame), ownerReply: keptOf(m.frame).Owner}
+	p.send.asking, p.send.asideSteer = asideFlags(m.frame)
 	t.sends = append(t.sends, p.send)
 }
 
@@ -329,6 +339,9 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 		}
 		r.state = sendAccepted
 		r.admitted = !r.stopped
+		if r.aside != nil {
+			return // 之后的去处由 Core 的旁问帧说（asideMovedLocked）
+		}
 		if why := t.voidedSend(r); why != "" && (p.cmdType == "steer" || p.cmdType == "follow_up") {
 			s.giveBackLocked(t, r, why)
 		}
@@ -408,6 +421,7 @@ func (s *Service) refuseSendLocked(t *thread, r *outSend, restored bool) {
 	switch {
 	case !r.openIn(t):
 	case restored || t.keys.listening(r.key) || r.bySender():
+		s.asideEndedLocked(t, r, asideNone)
 		s.closeSendLocked(t, r, sendReturned)
 		s.failTaggedInput(t.id, r.inputKey(), r.sha, returnError[returnFailed])
 	default:
@@ -420,9 +434,15 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 	if len(t.sends) == 0 {
 		return
 	}
-	shas := userTextShas(line)
+	shas, inject := userTextShas(line), injectSha(line)
+	if inject != "" {
+		shas = []string{inject}
+	}
 	for _, r := range t.sends {
-		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
+		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) && r.inMain(inject != "") {
+			if s.asideReadLocked(t, r) {
+				return
+			}
 			s.deliveredLocked(t, r)
 			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
 				t.keys.finish(r.key, sendOK(r.cmdType), true)
@@ -446,7 +466,7 @@ func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
 	}
 	sha := textSha(strings.TrimSpace(f.Text))
 	for _, r := range t.sends {
-		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha {
+		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha && r.inMain(false) {
 			if !r.stopped && (r.cmdType == "prompt" || r.cmdType == "abort_and_prompt") {
 				r.dropped = true
 			} else {
@@ -464,7 +484,14 @@ func (s *Service) settleSendsLocked(t *thread) {
 		if r.state != sendAccepted || r.proc != t.rxProc {
 			continue
 		}
-		if t.voidedSend(r) != "" { // 停止之后一直没有它的结局：对照会话记录
+		if r.asideDropped() {
+			s.giveBackLocked(t, r, returnStopped)
+			continue
+		}
+		if r.waitsAside() {
+			continue
+		}
+		if r.aside == nil && t.voidedSend(r) != "" { // 停止之后一直没有它的结局：对照会话记录
 			r.adrift = true
 			continue
 		}
@@ -565,7 +592,7 @@ func bindSendsLocked(t *thread, frame []byte) {
 		}
 		sha := textSha(strings.TrimSpace(e.Text))
 		for _, r := range t.sends {
-			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha {
+			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha && (r.inMain(false) || r.inMain(true)) {
 				r.queueID, r.behind = e.ID, behind
 				break
 			}
@@ -633,6 +660,7 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange, data []byte) 
 			s.editSendLocked(t, r, c.Text)
 			continue
 		}
+		s.asideEndedLocked(t, r, asideNone)
 		s.closeSendLocked(t, r, sendDone)
 		s.failTaggedInput(t.id, r.inputKey(), r.sha, queueRemovedError)
 		s.removeTagLocked(t, r.tag)
@@ -788,7 +816,13 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 			t.keys.restore(m.Key, sendOK(typ))
 			continue
 		}
+		over := s.loadAside(ctx, t.id, r, m.Frame)
 		t.sends = append(t.sends, r)
+		if over {
+			s.closeSendLocked(t, r, sendDone)
+			t.keys.restore(m.Key, sendOK(typ))
+			continue
+		}
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))
 		} else {
@@ -1196,6 +1230,10 @@ func (s *Service) askSendLocked(t *thread, r *outSend) {
 			return // 等的时候在会话里出现了，或进程没了（judgeSendsLocked）
 		}
 		if env.Command != query {
+			// 重放的可能是旁问的应答：没收的改成引导
+			if s.asideRefusedLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.Command, responseHead{Success: env.OK(), Data: data}) {
+				return
+			}
 			var d struct{ AgentInvoked *bool }
 			_ = json.Unmarshal(data, &d)
 			s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.OK(), d.AgentInvoked != nil && !*d.AgentInvoked)
@@ -1459,19 +1497,32 @@ func (s *Service) matchSends(ctx context.Context, threadID string, rows []*outSe
 		}
 		for _, e := range entries {
 			after = e.Seq
-			if e.Type != "message" || e.Stale {
+			if e.Type != "message" && e.Type != "custom_message" || e.Stale {
 				continue
 			}
 			sub := strings.Contains(e.File, "/")
-			shas := userTextShas(e.Payload)
+			shas, inject := userTextShas(e.Payload), injectSha(e.Payload)
+			if inject != "" {
+				shas = []string{inject}
+			}
+			var found *outSend
 			for _, r := range rows {
 				if sub != (r.subagent != "") || sub && path.Base(e.File) != r.subagent+".jsonl" {
 					continue
 				}
-				if !out[r] && e.Seq > r.anchor && slices.Contains(shas, r.sha) {
-					out[r] = true
+				if out[r] || e.Seq <= r.anchor || !slices.Contains(shas, r.sha) {
+					continue
+				}
+				if r.inMain(inject != "") {
+					found = r
 					break
 				}
+				if found == nil && inject == "" { // 旁问交还原话的那一帧可能没收到
+					found = r
+				}
+			}
+			if found != nil {
+				out[found] = true
 			}
 		}
 		if len(entries) < page {
@@ -1498,6 +1549,7 @@ const (
 	returnAborting  returnReason = "aborting"  // 要先停下的那个回合可能已经换了
 	returnSubagent  returnReason = "subagent"  // 收件的子 agent 可能已经结束或换了一个
 	returnNoModel   returnReason = "nomodel"   // 没有可用的模型，没能开始
+	returnAside     returnReason = "aside"     // 旁问没答完，收下它的进程就没了，会话里也没有它
 )
 
 // lostTargets 是只对当时那个对象有意义的命令，与没送到时不再送的原因：abort_and_prompt 要停的回合、steer_subagent 要给的子 agent
@@ -1521,6 +1573,7 @@ var returnError = map[returnReason]string{
 	returnUnsure:    "this message was not delivered: Oryn restarted before confirming it",
 	returnAborting:  "this message was not delivered and nothing was stopped: Oryn or the agent restarted first",
 	returnSubagent:  "this message was not delivered to the subagent: Oryn or the agent restarted first",
+	returnAside:     "this side question was not answered and did not reach the task: the agent stopped first",
 }
 
 const unsentTail, unsentTailEn = "文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。", " Its text and the attachments that may be sent are above the message box."
@@ -1545,6 +1598,8 @@ var unsentNotes = map[returnReason][2]string{
 		"One message was not confirmed as delivered before Oryn restarted, so it was not sent." + unsentTailEn},
 	returnAborting: {"有一条消息原来要停止当时的回合并接着发，重启后没有执行：没有停止任何回合，也没有发送。" + unsentTail,
 		"One message was meant to stop the turn running at the time and then be sent. After the restart neither happened: nothing was stopped and it was not sent." + unsentTailEn},
+	returnAside: {"有一条旁问没有答完，也没有转给主任务：agent 退出了。" + unsentTail,
+		"One side question was not answered and did not reach the main task: the agent exited." + unsentTailEn},
 	returnSubagent: {"有一条给子 agent 的消息没有送达，没有自动发送。" + unsentTail,
 		"One message to a subagent was not delivered and was not sent again." + unsentTailEn},
 }
@@ -1555,6 +1610,10 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 	if !r.openIn(t) {
 		return
 	}
+	if r.aside != nil && why == returnUnknown {
+		why = returnAside
+	}
+	s.asideEndedLocked(t, r, asideReturned)
 	resp := returnedResponse(r.cmdType, why)
 	if why != returnUnknown {
 		s.failTaggedInput(t.id, r.inputKey(), r.sha, returnError[why])
@@ -1680,6 +1739,7 @@ func (s *Service) SetSendOutcomes(fn func(ctx context.Context, en bool, batch []
 
 // deliveredLocked 结清一条送达的消息；重启前受理、发送方还没得到过答复的，补告诉它。调用方持有 t.mu。
 func (s *Service) deliveredLocked(t *thread, r *outSend) {
+	s.asideEndedLocked(t, r, asideSent)
 	s.closeSendLocked(t, r, sendDone)
 	if r.restored && !t.keys.listening(r.key) {
 		s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Delivered: true})

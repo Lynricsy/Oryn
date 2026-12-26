@@ -1209,3 +1209,52 @@ describe("被消息结束的提问", () => {
 		).toEqual({ orynAskEnded: "message" });
 	});
 });
+
+it("旁问排在发出时的位置；所在的那段被回退掉就不显示", () => {
+	const kept = chain("main.jsonl", [
+		["message", user("第一条")],
+		["message", reply("好")],
+	]);
+	const gone = entry("main.jsonl", "message", user("第二条"), kept[1]?.entryId);
+	const next = entry("main.jsonl", "message", user("改写"), kept[1]?.entryId);
+	const view = (leaf: Entry, entries: Entry[]) =>
+		buildTranscriptHistory({
+			entries,
+			leafEntryId: leaf.entryId,
+			notices: [],
+			asideRows: [
+				{ id: "asd_1", afterSeq: kept[0]?.seq ?? 0 },
+				{ id: "asd_2", afterSeq: gone.seq },
+			],
+		}).items.map((it) => (it.kind === "aside" ? it.asideId : it.kind));
+	expect(view(gone, [...kept, gone])).toEqual([
+		"message",
+		"asd_1",
+		"message",
+		"message",
+		"asd_2",
+	]);
+	expect(view(next, [...kept, gone, next])).toEqual([
+		"message",
+		"asd_1",
+		"message",
+		"message",
+	]);
+	// 发出之前刚好写进一条分支外的记账条目：不影响
+	const usage = entry(
+		"main.jsonl",
+		"model_usage",
+		{ activeLeafId: gone.entryId },
+		kept[0]?.entryId,
+	);
+	const late = (asideRows: { id: string; afterSeq: number }[], leaf: string) =>
+		buildTranscriptHistory({
+			entries: [...kept, gone, usage],
+			leafEntryId: leaf,
+			notices: [],
+			asideRows,
+		}).items.filter((it) => it.kind === "aside").length;
+	expect(late([{ id: "asd_3", afterSeq: usage.seq }], gone.entryId)).toBe(1);
+	// 回退到第一条消息之前：锚在第一条上的一起收起
+	expect(late([{ id: "asd_1", afterSeq: kept[0]?.seq ?? 0 }], "")).toBe(0);
+});

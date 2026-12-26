@@ -233,3 +233,23 @@ func TestFallbackWatchCheck(t *testing.T) {
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 1, "同一开启消息只追问一次")
 }
+
+// 主人回合忘了调 tell_owner、又分两段说完：兜底把结论和更正一起送达。
+func TestFallbackSendsWholeTurn(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	e.exec(t, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
+	e.exec(t, `UPDATE bots SET speech_since = 0`)
+	e.c.autoDeliver = (&captureDeliver{}).deliver
+	for i, m := range [][2]string{{"user", "改好了吗"}, {"assistant", "三个文件都改了"}, {"assistant", "是两个文件"}} {
+		addMainMsg(t, e, main.ID, i+1, e.c.nowMs()+int64(i)+1000, m[0], m[1])
+	}
+	e.exec(t, `UPDATE entries SET payload = json_set(payload, '$.message.stopReason', 'stop') WHERE thread_id = ? AND json_extract(payload, '$.message.role') = 'assistant'`, main.ID)
+	require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new("m003"), ID: main.ID}))
+	e.c.checkMainTurn(e.ctx, main.ID)
+	msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "三个文件都改了\n\n是两个文件", msgs[0].Text)
+}

@@ -11,15 +11,15 @@ import (
 
 func TestSpotlightLogRef(t *testing.T) {
 	row := db.ListEntriesRangeRow{Type: "message", File: "main/child.jsonl", Payload: []byte(`{"message":{"role":"toolResult","details":{"spotlight":{"original":{"url":"local://1.log","shapedUrl":"local://12.log"}}}}}`)}
-	session, file := spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.Shaped})
+	session, file := spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.GetThreadSpotlightParamsVariantShaped})
 	assert.Equal(t, "main", session)
 	assert.Equal(t, "12.log", file)
 	row.File = "other.jsonl"
-	session, file = spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.Original})
+	session, file = spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.GetThreadSpotlightParamsVariantOriginal})
 	assert.Equal(t, "other", session)
 	assert.Equal(t, "1.log", file)
 	row.Payload = []byte(`{"message":{"role":"toolResult","details":{"spotlight":{"original":{"url":"local://../1.log"}}}}}`)
-	_, file = spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.Original})
+	_, file = spotlightLogRef(row, apigen.GetThreadSpotlightParams{Variant: apigen.GetThreadSpotlightParamsVariantOriginal})
 	assert.Empty(t, file)
 }
 
@@ -33,18 +33,18 @@ func TestSpotlightCommandIndex(t *testing.T) {
 		variant             apigen.GetThreadSpotlightParamsVariant
 		want                string
 	}{
-		{"内层独有", "bash", calls, new(1), apigen.Original, "9999.log"},
-		{"未选择子调用", "bash", calls, nil, apigen.Original, ""},
-		{"外层", "bash", outer + calls, nil, apigen.Original, "10000.log"},
-		{"内层", "bash", outer + calls, new(1), apigen.Original, "9999.log"},
-		{"内层对照稿", "bash", outer + calls, new(1), apigen.Shaped, "8.log"},
-		{"不读帮助项", "bash", outer + calls, new(0), apigen.Original, ""},
-		{"不读调用参数", "bash", outer + calls, new(2), apigen.Original, ""},
-		{"负数", "bash", outer + calls, new(-1), apigen.Original, ""},
-		{"越界", "bash", outer + calls, new(3), apigen.Original, ""},
-		{"不接受其他工具伪造的命令", "read", calls, new(1), apigen.Original, ""},
-		{"设备派发", "write", `"xdev":` + child, new(0), apigen.Original, "9999.log"},
-		{"设备越界", "write", `"xdev":` + child, new(1), apigen.Original, ""},
+		{"内层独有", "bash", calls, new(1), apigen.GetThreadSpotlightParamsVariantOriginal, "9999.log"},
+		{"未选择子调用", "bash", calls, nil, apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"外层", "bash", outer + calls, nil, apigen.GetThreadSpotlightParamsVariantOriginal, "10000.log"},
+		{"内层", "bash", outer + calls, new(1), apigen.GetThreadSpotlightParamsVariantOriginal, "9999.log"},
+		{"内层对照稿", "bash", outer + calls, new(1), apigen.GetThreadSpotlightParamsVariantShaped, "8.log"},
+		{"不读帮助项", "bash", outer + calls, new(0), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"不读调用参数", "bash", outer + calls, new(2), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"负数", "bash", outer + calls, new(-1), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"越界", "bash", outer + calls, new(3), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"不接受其他工具伪造的命令", "read", calls, new(1), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
+		{"设备派发", "write", `"xdev":` + child, new(0), apigen.GetThreadSpotlightParamsVariantOriginal, "9999.log"},
+		{"设备越界", "write", `"xdev":` + child, new(1), apigen.GetThreadSpotlightParamsVariantOriginal, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := db.ListEntriesRangeRow{Type: "message", File: "main/child.jsonl", Payload: []byte(`{"message":{"role":"toolResult","toolName":"` + tc.tool + `","details":{` + tc.details + `}}}`)}
