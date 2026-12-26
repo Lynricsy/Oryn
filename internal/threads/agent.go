@@ -1326,7 +1326,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	t.rxProc = h.Proc
 	resend, read := t.tx.rebind(h.Proc, h.CmdRx)
 	s.answersReadLocked(t, read)
-	expireForcedLocked(t, resend)
+	expireOnceLocked(t, resend)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
@@ -1432,8 +1432,8 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 			continue
 		}
 		if p := t.pending[id]; id != "" && p != nil {
-			if p.stop != nil && p.stop.force {
-				// 用户只确认了当场发一次：没写出去就作废
+			if p.onceOnly() {
+				// 没写出去就作废
 				delete(t.pending, id)
 				s.failCmdWith(t, p, errAgentUnreachable().Error(), errAgentUnreachable())
 				continue
@@ -2103,8 +2103,7 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 		return nil
 	}
 	if p != nil && p.cmdType == cmdAbortRetry {
-		// 只对眼前这次重试有效：排到恢复之后，那时在重试的可能已是下一轮
-		return errf(CodeAgentUnavailable, "the thread's agent cannot be reached right now; the retry was not cancelled")
+		return errAgentUnreachable() // 不排到恢复之后（见 onceOnly）
 	}
 	if p != nil && p.recall {
 		// 撤回的一步不排队：就绪后要先撤回完才放行队列，排在里面就互相等着。没做完的留有记录，就绪时重新来（recallFirstLocked）
