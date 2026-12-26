@@ -49,14 +49,20 @@ export function FileRef({
 	// 没有可供活读的文件系统：主线发言、Space 协调者的回复
 	const snapshotOnly = env.snapshotOnly || env.libraryOnly;
 	const local = !snapshotOnly && !snap;
-	const file = useLocalFile(env, paths, active && local);
+	const libraryUrl = target && env.libraryUrl?.(target);
+	const file = useLocalFile(
+		env,
+		paths,
+		active && local,
+		active && (!!snap || !!libraryUrl),
+	);
 	const path = file.path ?? file.written;
 	const name = fileNameOf(file.written);
 	const download = !active
 		? undefined
 		: snap
 			? assets.blob(snap.sha256)
-			: target && env.libraryUrl?.(target);
+			: libraryUrl;
 	const [previewing, setPreviewing] = useState(false);
 	// 预览要知道大小：没有快照的（房间里的文件库文件）只给下载
 	const open =

@@ -312,6 +312,80 @@ describe("EmbedMedia", () => {
 		indexStore.setState({ threads: {} });
 	});
 
+	it("文件库里的文件显示登记的名字：名字里就有 %20 的照样显示，链接编码过的显示空格", async () => {
+		const a = `afl_${"A".repeat(26)}`;
+		const b = `afl_${"B".repeat(26)}`;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({
+					files: [
+						{ id: a, name: "raw%20name.mp4" },
+						{ id: b, name: "raw name.mp4" },
+					],
+				}),
+			),
+		);
+		for (const [id, name] of [
+			[a, "raw%20name.mp4"],
+			[b, "raw name.mp4"],
+		] as const) {
+			const target = `~/library/shared/${id}/raw%20name.mp4`;
+			const snap = { target, sha256: SHA, size: 30, mime: "video/mp4" };
+			// 有快照（Bot 主线、Space 对话）与没有快照（房间、白板）
+			for (const e of [
+				env({ libraryOnly: true, snapshots: [snap] }),
+				env({ libraryOnly: true, libraryUrl: () => "/file" }),
+			]) {
+				const { container, unmount } = render(
+					wrap(
+						<Markdown
+							embeds={markdownEmbeds(e)}
+							text={`![](${target})\n\n见 [](${target})`}
+						/>,
+					),
+				);
+				await waitFor(() =>
+					expect(
+						container.querySelector(".md-embed-caption")?.textContent,
+					).toBe(name),
+				);
+				const pill = container.querySelector("a[download]");
+				expect(pill?.textContent).toContain(name);
+				expect(pill).toHaveAttribute("download", name);
+				unmount();
+			}
+		}
+	});
+
+	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", async () => {
+		const id = `afl_${"A".repeat(26)}`;
+		const target = `~/library/shared/${id}/raw%20name.pdf`;
+		const snap = { target, sha256: SHA, size: 30, mime: "application/pdf" };
+		const text = `见 [](${target})`;
+		vi.mocked(fetch).mockClear();
+		render(
+			wrap(
+				<>
+					<Markdown
+						embeds={markdownEmbeds(env({ libraryOnly: true }))}
+						text={text}
+					/>
+					<Markdown
+						embeds={markdownEmbeds(
+							env({ libraryOnly: true, snapshots: [snap] }),
+						)}
+						text={text}
+						streaming
+					/>
+				</>,
+			),
+		);
+		// 请求在挂载之后异步发出
+		await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
 		const { container } = render(
 			wrap(
