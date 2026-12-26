@@ -1512,7 +1512,10 @@ export function applyAgentStatus(
 		...s,
 		agentStatus: status,
 		startSlow:
-			s.startSlow || (status === "exited" && s.agentStatus === "starting"),
+			s.startSlow ||
+			(status === "exited" &&
+				s.agentStatus === "starting" &&
+				s.waiting.length > 0),
 		queue: null,
 		queueItems: null,
 		optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),

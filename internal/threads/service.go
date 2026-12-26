@@ -1315,7 +1315,8 @@ func (s *Service) noteMaintenanceHoldLocked(orbID string, t *thread) {
 
 // quiescentLocked 报告线程是否静止（冻结 / 停机的前提）。调用方持有 t.mu。
 func (t *thread) quiescentLocked() bool {
-	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() && len(t.queue) == 0 && len(t.pending) == 0 && t.cfgSyncs == 0
+	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() &&
+		(len(t.queue) == 0 && len(t.pending) == 0 || t.startIdleLocked()) && t.cfgSyncs == 0
 }
 
 // liveQuiescentLocked 同 Live.Quiescent，但不把控制面发起的待答请求（hostUI）算作阻塞：它们的应答不经 agent，

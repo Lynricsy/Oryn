@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -713,16 +714,19 @@ func (s *Service) stopForRefreshLocked(t *thread) {
 // stopStartRetryLocked 在主人停止之后不让 orbd 继续重试启动：启动被慢磁盘拖住时它会一直试下去（orbdrt 的 startStalled）。还有消息
 // 等着送的不停。线程回到空闲，再发一条消息才重新启动。调用方持有 t.mu。
 func (s *Service) stopStartRetryLocked(t *thread) {
-	if !t.startIdleLocked() || t.stopping || t.agentStatus != apigen.AgentStatusExited || !t.unsynced {
+	if !t.startIdleLocked() || t.stopping || !t.unsynced {
 		return
 	}
 	t.live.AgentReady() // 一直没就绪过的线程也算空闲，不停在准备中
 	s.stopForRefreshLocked(t)
 }
 
-// startIdleLocked 报告主人停止之后有没有再发消息：没有就不必启动 agent（首批的模型、开场模式等命令留到下一条消息）。调用方持有 t.mu。
+// startIdleLocked 报告 agent 没能起来、主人停止了，之后也没有再发消息：不再自动启动它（首批的模型、标题等命令留到下一条消息）。
+// 调用方持有 t.mu。
 func (t *thread) startIdleLocked() bool {
-	return t.startStopped && !queuedMessage(t.queue) && len(t.msgOrder) == 0
+	return t.startStopped && t.agentStatus == apigen.AgentStatusExited && !queuedMessage(t.queue) && !slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool {
+		return sl.p != nil && !t.takenBackLocked(sl.p)
+	})
 }
 
 // wakeAfterRefreshLocked 接续停止后仍排队的消息；调用方持有 t.mu。

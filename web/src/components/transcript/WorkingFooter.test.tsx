@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import "../../i18n";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
-import { applyAgentStatus } from "../../state/thread-reducer";
+import {
+	applyAgentStatus,
+	type ThreadViewState,
+} from "../../state/thread-reducer";
 import { WaitingBar } from "../composer/WaitingBar";
 import { WorkingFooter } from "./WorkingFooter";
 
@@ -182,9 +185,24 @@ describe("agent 退出之后", () => {
 
 		status("starting");
 		status("exited");
-		act(() => getThreadStore(TID).setState({ waiting: [] }));
+		const waiting = getThreadStore(TID).getState().waiting;
+		const wait = (waiting: ThreadViewState["waiting"]) =>
+			act(() =>
+				getThreadStore(TID)
+					.getState()
+					.apply([{ type: "agent.waiting", waiting }]),
+			);
+		wait([]);
 		expect(slow()).toBeNull();
 		expect(screen.getByText(/发送消息会重新启动它/)).toBeInTheDocument();
+
+		status("exited");
+		wait(waiting);
+		status("starting");
+		expect(slow()).toBeNull(); // 停止之后再发一条：这次还没有失败过
+		status("exited");
+		show({ kind: "agent_failed", reason: "x" });
+		expect(slow()).toBeNull(); // 没能启动、不会再试
 	});
 
 	it("新线程还没就绪过：准备中的那一行同样换成启动较慢", () => {

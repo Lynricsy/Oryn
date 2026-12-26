@@ -112,26 +112,40 @@ func TestFullStackAgentBusyAtStart(t *testing.T) {
 	}
 }
 
-// 启动一直被拖住时主人停止（取回消息）：不再自动启动，线程空闲；再发一条才重新启动，取回的那条不执行。
+// 启动一直被拖住时主人停止（取回消息）：不再自动启动（打开页面、常驻检查也不行），环境照常能冻结；再发一条才重新启动，取回的
+// 那条不执行。
 func TestFullStackStopWhileStartStalls(t *testing.T) {
-	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	starts := busyOmp(t, 3, dbBusy)
-	var created struct {
-		Thread threadView `json:"thread"`
+	for _, attach := range []bool{true, false} {
+		t.Run(map[bool]string{true: "带附件", false: "带标题"}[attach], func(t *testing.T) {
+			idle := config.Duration(6 * time.Second)
+			s := newStack(t, config.Idle{AgentIdle: idle, UserIdle: idle, StopAfterFrozen: config.Duration(24 * time.Hour)})
+			starts := busyOmp(t, 3, dbBusy)
+			req := map[string]any{"prompt": "第一条", "title": "标题", "executor": map[string]any{"kind": "new_orb", "provider": "local"}}
+			if attach {
+				req["attachments"] = []string{s.upload("a.txt", "", []byte("x")).ID}
+			}
+			var created struct {
+				Thread threadView `json:"thread"`
+			}
+			s.rest("POST", "/api/v1/threads", req, &created, 201)
+			id := created.Thread.ID
+			require.Eventually(t, func() bool { return starts() == 3 }, 60*time.Second, 5*time.Millisecond)
+			_, err := s.srv.Threads.ReturnWaiting(context.Background(), id, []string{"first-message"})
+			require.NoError(t, err)
+			th := s.waitThread(id, 10*time.Second, func(v threadView) bool { return v.State == "idle" })
+			s.srv.Threads.Focus(context.Background(), "conn-1", id)
+			require.NoError(t, s.srv.Threads.KeepWarm(context.Background(), id))
+			time.Sleep(5 * time.Second) // 不停的话 4 秒后就是第 4 次
+			assert.Equal(t, 3, starts(), "停止之后不能再自动启动")
+			s.waitOrbState(th.OrbID, "frozen", 30*time.Second)
+			assert.Equal(t, 3, starts())
+			frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": "第二条"})
+			require.NoError(t, s.srv.Threads.CommandKeyed(context.Background(), id, "stall-key-2", frame, func(json.RawMessage) {}))
+			require.Eventually(t, func() bool { return len(s.userTexts(id)) > 0 }, 60*time.Second, 20*time.Millisecond)
+			s.waitThread(id, 60*time.Second, func(v threadView) bool { return v.State == "idle" })
+			assert.Equal(t, []string{"第二条"}, s.userTexts(id))
+		})
 	}
-	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "第一条", "executor": map[string]any{"kind": "new_orb", "provider": "local"}}, &created, 201)
-	id := created.Thread.ID
-	require.Eventually(t, func() bool { return starts() == 3 }, 60*time.Second, 5*time.Millisecond)
-	_, err := s.srv.Threads.ReturnWaiting(context.Background(), id, []string{"first-message"})
-	require.NoError(t, err)
-	s.waitThread(id, 10*time.Second, func(v threadView) bool { return v.State == "idle" })
-	time.Sleep(5 * time.Second) // 不停的话 4 秒后就是第 4 次
-	assert.Equal(t, 3, starts(), "停止之后不能再自动启动")
-	frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": "第二条"})
-	require.NoError(t, s.srv.Threads.CommandKeyed(context.Background(), id, "stall-key-2", frame, func(json.RawMessage) {}))
-	require.Eventually(t, func() bool { return len(s.userTexts(id)) > 0 }, 60*time.Second, 20*time.Millisecond)
-	s.waitThread(id, 60*time.Second, func(v threadView) bool { return v.State == "idle" })
-	assert.Equal(t, []string{"第二条"}, s.userTexts(id))
 }
 
 // 定时新开的线程一直起不来：运行按失败结算，不会一直等。

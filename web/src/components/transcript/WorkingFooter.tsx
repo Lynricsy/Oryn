@@ -104,7 +104,7 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	if (agentStatus === "exited" && (failed || orb?.missing))
 		return <div className="h-4" />;
 	// 有消息等着它起来；主人停止（取回消息）之后不再重试，也就不提
-	if (startSlow && waiting) {
+	if (startSlow && waiting && !failed) {
 		return (
 			<div
 				role="status"
