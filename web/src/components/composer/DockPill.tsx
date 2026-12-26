@@ -1,7 +1,7 @@
 /**
- * 收起的输入坞（手机）：往上翻历史时，整块托盘收成一条 40px 高的扁胶囊，只留读数——当前状态、模型、上下文、成本、草稿。
+ * 收起的输入坞（手机，子 agent 页）：往上翻历史时，整块托盘收成一条 40px 高的扁胶囊，只留读数与草稿标记。
  * 托盘里输入区之上的附属内容（提问、权限确认、计划、环境提示、排队等）一起收进来，胶囊最前面以「N 项待你处理」等示意。
- * 点胶囊、往下翻回来或回到底部时展开回原托盘（ThreadPage 决定何时收起 / 展开）。
+ * 点胶囊、往下翻回来或回到底部时展开回原托盘（SubagentPage 决定何时收起 / 展开）。
  *
  * 变形（`useDockCollapse`）：同一块玻璃的宽、高、圆角用 Web Animations 从当前尺寸插值到目标尺寸（被打断时从动画中的实际尺寸接着走）；
  * 托盘内容在变形与收起期间按原宽度贴底绝对定位，只被收窄的玻璃裁掉、不重排；内容与胶囊交叉淡化。静态样式在 index.css 的 `.glass-dock[data-dock]`。
@@ -16,18 +16,9 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { formatCost } from "../../lib/format";
 import { reducedMotion } from "../../lib/motion";
-import { isThreadBusy } from "../../state/actions";
-import { useThread } from "../../state/stores";
-import { dockPendingUi } from "../../state/thread-reducer";
-import { usePendingResizeCount } from "../thread/OrbResize";
-import { Ring, thresholdTone } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { ModelLogo } from "../ui/ModelLogo";
 import { Spinner } from "../ui/primitives";
-import { useModelName, useSessionCost } from "./ComposerMeta";
-import { usePendingCompaction } from "./PendingCompaction";
 
 /** 收起后胶囊的高度（px），与 index.css 的 `.glass-dock[data-dock="mini"]` 一致。 */
 export const PILL_H = 40;
@@ -40,8 +31,8 @@ interface Notes {
 	err: boolean;
 }
 
-/** 数托盘内容里输入框所在那一节之前的各节（可见的才算）；节增减时重数。 */
-function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
+/** 数托盘内容里输入框以外的各节（可见的才算；输入框没标出来的页面只数它之前的）；节增减时重数。 */
+export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 	const [notes, setNotes] = useState<Notes>({ count: 0, err: false });
 	useLayoutEffect(() => {
 		const body = bodyRef.current;
@@ -49,9 +40,12 @@ function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 		const count = () => {
 			let n = 0;
 			let err = false;
+			const marked = body.querySelector(":scope > [data-composer]") !== null;
 			for (const el of Array.from(body.children)) {
-				if (el.querySelector("textarea")) break;
-				if (!(el instanceof HTMLElement) || el.offsetHeight === 0) continue;
+				if (el.hasAttribute("data-composer")) continue;
+				if (!marked && el.querySelector("textarea")) break;
+				// 折起时各节高度压成 0，看内容有没有高度
+				if (!(el instanceof HTMLElement) || el.scrollHeight === 0) continue;
 				n++;
 				if (el.matches("[role=alert]") || el.querySelector("[role=alert]"))
 					err = true;
@@ -77,40 +71,6 @@ interface PillProps {
 	draft: boolean;
 	shown: boolean;
 	onExpand: (e: MouseEvent<HTMLButtonElement>) => void;
-}
-
-/** 线程输入坞收起后的胶囊。 */
-export function DockPill({
-	threadId,
-	plain = false,
-	...pill
-}: PillProps & {
-	threadId: string;
-	/** Bot 主线：不放模型、上下文、成本、速度这些读数（只留草稿标记） */
-	plain?: boolean;
-}): ReactNode {
-	const { t } = useTranslation();
-	// 视图的阻塞请求（M33）在转录里作答，不算输入坞里「待你处理」的事
-	const pending =
-		useThread(threadId, (s) => dockPendingUi(s).length) +
-		usePendingResizeCount(threadId);
-	const plan = useThread(threadId, (s) => s.planProposal !== null);
-	const busy = useThread(threadId, isThreadBusy);
-	return (
-		<DockPillShell
-			{...pill}
-			busy={busy}
-			yours={
-				pending > 0
-					? t("dockPill.pending", { count: pending })
-					: plan
-						? t("dockPill.plan")
-						: undefined
-			}
-		>
-			{!plain && <PillReadouts threadId={threadId} busy={busy} />}
-		</DockPillShell>
-	);
 }
 
 /** 胶囊本身：整条是一个按钮，点它展开输入坞。`children` 是会话读数。 */
@@ -211,68 +171,6 @@ export function DockPillShell({
 				</span>
 			</span>
 		</button>
-	);
-}
-
-/** 胶囊里的会话读数：模型标 + 短名、上下文圆环 + 百分比、成本，工作中再加速度（最低优先级，窄屏先被裁掉）。 */
-function PillReadouts({
-	threadId,
-	busy,
-}: {
-	threadId: string;
-	busy: boolean;
-}): ReactNode {
-	const { t } = useTranslation();
-	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
-	const pending = usePendingCompaction(threadId);
-	const { model, name, short } = useModelName(threadId);
-	const { cost, tps } = useSessionCost(threadId);
-	const pct = ctx ? Math.round(ctx.percent) : null;
-	const rate =
-		typeof tps === "number" && tps > 0
-			? t("status.tps", { n: tps.toFixed(0) })
-			: null;
-	return (
-		<>
-			<span className="inline-flex min-w-[13px] items-center gap-1.5 font-medium text-fg">
-				<ModelLogo
-					provider={model?.provider}
-					model={model?.id}
-					size={13}
-					className="shrink-0"
-				/>
-				<span className="min-w-0 max-w-28 truncate">{short}</span>
-				{short !== name && <span className="sr-only">{name}</span>}
-			</span>
-			{pct !== null && (
-				<span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-					<Ring
-						value={pct}
-						size={12}
-						tone={thresholdTone(pct)}
-						label={t("status.context", { pct })}
-					/>
-					{pct}%
-				</span>
-			)}
-			{pending && (
-				<span className="inline-flex shrink-0 items-center text-accent-ink">
-					<Icon name="compress" size={12} aria-hidden />
-					<span className="sr-only">
-						{t("pendingCompaction.label", {
-							method: t(`pendingCompaction.method.${pending.method}`),
-						})}
-					</span>
-				</span>
-			)}
-			<span className="shrink-0 tabular-nums">
-				<span className="sr-only">{t("stat.cost")}</span>
-				{formatCost(cost)}
-			</span>
-			{busy && rate && (
-				<span className="shrink-0 text-muted tabular-nums">{rate}</span>
-			)}
-		</>
 	);
 }
 

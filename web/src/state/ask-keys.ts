@@ -58,10 +58,11 @@ function patchLive(threadId: string, patch: Partial<Live>): void {
 	if (live) store.setState({ [threadId]: { ...live, ...patch } });
 }
 
-/** 现在能接按键的卡；刚出现的不算。 */
+/** 现在能接按键的卡；刚出现的、往上翻时折起来看不见的（`useLineDock`）不算。 */
 function readyCard(threadId: string): Live | null {
 	const live = store.getState()[threadId];
-	return live && performance.now() - live.since >= GUARD_MS ? live : null;
+	if (!live || performance.now() - live.since < GUARD_MS) return null;
+	return live.root.current?.closest('[data-dock="folded"]') ? null : live;
 }
 
 /** 选第 `n` 项；`null` = 没有接住，按键照常处理。 */

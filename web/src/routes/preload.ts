@@ -43,6 +43,7 @@ export const loadWorkItemPage = () => import("../pages/WorkItemPage");
 export const loadArtifactPage = () => import("../pages/ArtifactPage");
 export const loadArtifactsPage = () => import("../pages/ArtifactsPage");
 export const loadArtifactOpenPage = () => import("../pages/ArtifactOpenPage");
+export const loadAutomationsPage = () => import("../pages/AutomationsPage");
 export const loadBoxesPage = () => import("../pages/BoxesPage");
 export const loadBoxPage = () => import("../pages/BoxPage");
 export const loadProvidersOverviewPage = () =>
@@ -114,6 +115,8 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("artifacts", loadArtifactsPage);
 	else if (pathname.startsWith("/artifacts/"))
 		fire("artifact", loadArtifactPage);
+	else if (pathname.startsWith("/automations"))
+		fire("automations", loadAutomationsPage);
 	else if (pathname === "/boxes" || pathname === "/boxes/")
 		fire("boxes", loadBoxesPage);
 	else if (pathname.startsWith("/boxes/")) fire("box", loadBoxPage);

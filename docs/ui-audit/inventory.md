@@ -25,7 +25,7 @@
 
 | id | 界面 | 打开路径 | 形态 | 状态 |
 |---|---|---|---|---|
-| fallback.schedule-role-picker | 定时对话框里的「对象」选择 | 设置 → 自动化 → 创建 → 对话框里的「对象」胶囊 | 对话框内下拉（手机为底部抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
+| fallback.schedule-role-picker | 定时对话框里的「对象」选择 | 设置 → 自动化 → 新建 → 对话框里的「对象」胶囊 | 对话框内下拉（手机为底部抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
 | fallback.home-model-picker | 首页指定模型（隔离的托盘层叠上下文里） | 首页「对象」胶囊 → 指定模型…（仅桌面：手机走 Dialog，不经 Floating） | 下拉 | ✓ ✓ ✓ ✓ — — |
 | fallback.thread-actions | 线程「更多操作」菜单（桌面）/ 标题胶囊菜单（手机） | 线程页页头「更多操作」；手机点标题胶囊 | 菜单 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | fallback.sink-runner-picker | 下沉卡片平移时的执行位置下拉 | 手机首页「local」胶囊；用例把 `.sink-card` 固定推开 30% 抽屉宽（仅手机） | 下拉 | — — — — ✓ ✓ |
@@ -293,13 +293,13 @@
 | `settings.notifications.channel-edit` | 编辑渠道 | 渠道行铅笔 | 弹窗 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `settings.shares` | 公开分享 | 更多 → 公开分享 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `settings.artifacts` | 已授权的 Artifacts | 更多 → Artifacts 授权 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations` | 自动化：定时任务 | 更多 → 自动化 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.actions` | 自动化：操作记录（下半页） | 自动化页向下滚到「操作记录」 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.row-menu` | 定时行「…」菜单 | 自动化 → nightly 行「…」 | 菜单 | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.new` | 新建定时任务 | 自动化 → 创建 | 弹窗（手机为底部抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.new.role-picker` | 定时对话框里的「对象」选择 | 新建定时任务 → 对象胶囊 | 对话框内下拉（手机为抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.new.model-picker` | 定时对话框里的「指定模型」 | 对象胶囊 → 指定模型… | 对话框内下拉（手机为抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `settings.automations.edit` | 编辑定时（含运行记录） | 自动化 → 点 nightly | 弹窗 | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations` | 自动化 | 更多 → 自动化 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.system` | 自动化：系统后台作业与操作记录 | 自动化 → 系统 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.row-menu` | 定时卡片「…」菜单 | 自动化 → nightly 卡片「…」 | 菜单 | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.new` | 新建定时任务 | 自动化 → 新建 | 弹窗（手机为底部抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.new.role-picker` | 定时对话框里的「对象」选择 | 新建定时任务 → 对象胶囊 | 对话框内下拉（手机为抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.new.model-picker` | 定时对话框里的「指定模型」 | 对象胶囊 → 指定模型… | 对话框内下拉（手机为抽屉） | ✓ ✓ ✓ ✓ ✓ ✓ |
+| `automations.edit` | 编辑定时（含运行记录） | 自动化 → 点 nightly | 弹窗 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `settings.about` | 关于、协调宿主、退出登录 | 更多 → 关于 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `settings.desktop` | 桌面应用（仅桌面壳；只跑桌面视口） | 桌面 App → 更多 → 桌面应用 | 页面 | ✓ ✓ ✓ ✓ — — |
 | `settings.desktop.notifications` | 桌面壳的通知页（桌面通知卡；只跑桌面视口） | 桌面 App → 通知 | 页面 | ✓ ✓ ✓ ✓ — — |
@@ -353,8 +353,8 @@
 | `thread.scheduled` | 定时线程（页头定时胶囊） | 打开带定时的线程 | 页面 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `thread.ask` | agent 提问卡（UiRequestCard，托盘内） | agent 发起 ask | 面板（托盘内） | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `thread.plan` | 计划提案（PlanProposalDialog） | agent 提交计划 | 弹窗 / 手机底部抽屉 | ✓ ✓ ✓ ✓ ✓ ✓ |
-| `thread.jump-end` | 「回到底部」小圆钮（仅桌面；手机往上翻时输入坞收成胶囊，见下一项） | 往上翻转录 | 浮钮 | ✓ ✓ ✓ ✓ — — |
-| `thread.dock-pill` | 输入坞收起成信息胶囊（仅手机） | 手机往上翻转录 | 浮动胶囊 | — — — — ✓ ✓ |
+| `thread.jump-end` | 「回到底部」小圆钮（仅桌面；手机往上翻时输入坞各节折起，见下一项） | 往上翻转录 | 浮钮 | ✓ ✓ ✓ ✓ — — |
+| `thread.dock-folded` | 输入坞折起：各节一行 + 一行输入框（仅手机） | 手机往上翻转录 | 浮层 | — — — — ✓ ✓ |
 | `thread.quote` | 选区引用胶囊（桌面贴选区）/ 引用条（触屏贴托盘） | 选中助手正文 | 浮动胶囊 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `thread.side-ask` | 解释浮卡（SideAskCard；手机是对话框） | 选区胶囊 →「解释」 | 浮卡 / 弹窗 | ✓ ✓ ✓ ✓ ✓ ✓ |
 | `thread.message-menu` | 消息操作菜单（复制 / 引用 / 分叉 / 加标签） | 悬停用户消息 →「⋯」 | 菜单 | ✓ ✓ ✓ ✓ ✓ ✓ |
