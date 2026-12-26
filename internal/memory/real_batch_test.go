@@ -155,6 +155,7 @@ func TestRealOldBatchDropped(t *testing.T) {
 	pending, err = e.svc.ListPendingDeletes(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pending.Items, "推迟着的删除接着做完")
+	e.sync(t)
 	st, err := e.svc.Status(ctx)
 	require.NoError(t, err)
 	assert.Nil(t, st.HeldBatches, "页面不再显示")

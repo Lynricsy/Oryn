@@ -247,7 +247,8 @@ func (s *Service) projectHeld(ctx context.Context, purpose string, body []byte) 
 		return errBatchHeld.Error(), batchHoldSeconds
 	// 对不上任何在跑的写入。Hindsight 把过长的一块拆成两半并发抽取，一半被推迟后任务就回去排队，另一半还在发：有内容不能
 	// 外发时，认不出的都可能是它
-	case !closed && s.countBatches(ctx, c) == nil && s.noBatches.Load(): // 刚启动，还没数过
+	// 刚启动还没数过时在这里数；数到过的只由后台循环确认没有了：刚清掉的任务，同一批里可能还有晚到的请求
+	case !closed && s.batches.Load() == 0 && s.countBatches(ctx, c) == nil && s.noBatches.Load():
 		return "", 0
 	}
 	return "认不出这次抽取属于哪个写入任务", wait
@@ -289,10 +290,11 @@ func (s *Service) SyncProjects(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.dropBatches(ctx, c); err != nil {
+	// 先数再清：清掉的那一轮还算有，晚到的请求照样拦着，下一轮确认没有了才放开（见 projectHeld）
+	if err := s.countBatches(ctx, c); err != nil {
 		return err
 	}
-	if err := s.countBatches(ctx, c); err != nil {
+	if err := s.dropBatches(ctx, c); err != nil {
 		return err
 	}
 	scope, err := s.projectScope(ctx)

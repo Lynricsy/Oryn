@@ -27,6 +27,7 @@ type opsFake struct {
 	broken  bool // 任务列表读不到
 	noPatch bool // 设置改不了
 	noDrop  bool // 任务删不掉
+	refused int  // 因此没删成的次数
 	log     []string
 	// onDelete 在删 document 时调用。
 	onDelete func()
@@ -66,6 +67,7 @@ func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if r.Method == http.MethodDelete {
 				if f.noDrop {
+					f.refused++
 					http.Error(w, "{}", http.StatusInternalServerError)
 					return
 				}
@@ -427,15 +429,21 @@ func TestSyncDropsOldBatches(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tombs, 1, "还在旧任务里，删除被推迟")
 
+	restart := func() { e.svc = memory.New(e.cfg); e.h = e.svc.RelayHandler() }
+	send := func(text string) int {
+		return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{
+			map[string]any{"role": "user", "content": extractHead + text}}}).Code
+	}
+	restart()
 	all := left()
-	f.noDrop = true
-	f.auto = false
+	f.noDrop, f.auto = true, false
 	require.NoError(t, e.svc.SyncProjects(ctx), "清不掉不算失败")
 	assert.True(t, f.auto, "后面的照常做")
+	assert.Positive(t, f.refused, "确实试过")
 	assert.Equal(t, all, left())
 	f.noDrop = false
 
-	e.svc = memory.New(e.cfg) // 重启之后接着清
+	restart() // 重启之后接着清
 	require.NoError(t, e.svc.SyncProjects(ctx))
 	assert.Equal(t, []string{"due", "run", "one", "one-failed"}, left())
 	n, err := e.svc.RetryTombstones(ctx)
@@ -445,8 +453,9 @@ func TestSyncDropsOldBatches(t *testing.T) {
 	f.ops[0]["next_retry_at"], f.ops[1]["status"] = "2100-01-01T00:00:00+00:00", "pending"
 	require.NoError(t, e.svc.SyncProjects(ctx))
 	assert.Equal(t, []string{"one", "one-failed"}, left(), "停下之后再清")
-	assert.Equal(t, http.StatusOK, e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{
-		map[string]any{"role": "user", "content": extractHead + "对不上任何任务的内容"}}}).Code, "没有旧任务之后不再比对原文")
+	assert.Equal(t, http.StatusTooManyRequests, send("写入 i，你好。"), "刚清掉，同一批里晚到的请求照样拦着")
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.Equal(t, http.StatusOK, send("对不上任何任务的内容"), "确认没有旧任务之后不再比对原文")
 }
 
 // 删掉没有 document 的项目、还没开始清理就重启：后台接着删它的心智模型，清完之前刷新不外发，清完恢复自动整理。
