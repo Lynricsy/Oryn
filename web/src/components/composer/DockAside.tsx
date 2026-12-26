@@ -9,6 +9,7 @@
 import {
 	type ReactNode,
 	type RefObject,
+	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -16,13 +17,26 @@ import {
 import { useTranslation } from "react-i18next";
 import { Icon } from "../ui/icons";
 
+/** 出错的提示：启动失败、没送到的回答 */
+const ERR = "[role=alert], [data-tone=err]";
+
 interface Shown {
 	notices: number;
 	/** 提示里有出错的 */
 	err: boolean;
+	/** 收着的几条里有出错的 */
+	moreErr: boolean;
 	queue: boolean;
+	/** 排队里有正在改的、没发出去的、改了没存上的：不能收起来 */
+	keep: boolean;
 }
-const NONE: Shown = { notices: 0, err: false, queue: false };
+const NONE: Shown = {
+	notices: 0,
+	err: false,
+	moreErr: false,
+	queue: false,
+	keep: false,
+};
 
 function useShown(
 	notices: RefObject<HTMLElement | null>,
@@ -34,15 +48,18 @@ function useShown(
 		const b = queue.current;
 		if (!a || !b) return;
 		const count = () => {
-			const next = {
-				notices: a.childElementCount,
-				err: a.querySelector("[role=alert], [data-tone=err]") !== null,
+			const bad = [...a.children].map(
+				(x) => x.matches(ERR) || x.querySelector(ERR) !== null,
+			);
+			const next: Shown = {
+				notices: bad.length,
+				err: bad.includes(true),
+				moreErr: bad.includes(true, 1),
 				queue: b.childElementCount > 0,
+				keep: b.querySelector("[data-keep]") !== null,
 			};
 			setShown((prev) =>
-				prev.notices === next.notices &&
-				prev.err === next.err &&
-				prev.queue === next.queue
+				(Object.keys(next) as (keyof Shown)[]).every((k) => prev[k] === next[k])
 					? prev
 					: next,
 			);
@@ -50,7 +67,11 @@ function useShown(
 		count();
 		const mo = new MutationObserver(count);
 		mo.observe(a, { childList: true, subtree: true });
-		mo.observe(b, { childList: true });
+		mo.observe(b, {
+			childList: true,
+			subtree: true,
+			attributeFilter: ["data-keep"],
+		});
 		return () => mo.disconnect();
 	}, [notices, queue]);
 	return shown;
@@ -81,10 +102,17 @@ export function DockAside({
 	const shown = useShown(noticesRef, queueRef);
 	const [allNotices, setAllNotices] = useState(false);
 	const [spread, setSpread] = useState(false);
-	const merged = crowded && shown.notices > 0 && shown.queue;
+	const merged = crowded && shown.notices > 0 && shown.queue && !shown.keep;
 	const folded = merged && !spread;
 	const more = shown.notices - 1;
 	const all = allNotices && more > 0;
+	// 不再需要展开时忘掉这次展开，下回照旧先收着
+	useEffect(() => {
+		if (!merged) setSpread(false);
+	}, [merged]);
+	useEffect(() => {
+		if (more <= 0) setAllNotices(false);
+	}, [more]);
 	return (
 		<>
 			{merged && (
@@ -102,6 +130,7 @@ export function DockAside({
 					<span className="min-w-0 truncate">
 						{[
 							t("dockPill.notes", { count: shown.notices }),
+							...(shown.err ? [t("dockAside.failed")] : []),
 							...(queued > 0 ? [t("dockAside.queued", { count: queued })] : []),
 						].join(t("dockAside.separator"))}
 					</span>
@@ -143,6 +172,9 @@ export function DockAside({
 							aria-hidden
 						/>
 						{all ? t("dockAside.less") : t("dockAside.more", { count: more })}
+						{!all && shown.moreErr && (
+							<span className="text-err">{t("dockAside.failed")}</span>
+						)}
 					</button>
 				)}
 			</div>

@@ -8,6 +8,7 @@ import { Icon } from "../ui/icons";
 
 export function QueueSection({
 	testId,
+	keep = false,
 	heading,
 	count,
 	accent,
@@ -19,6 +20,8 @@ export function QueueSection({
 	children,
 }: {
 	testId: string;
+	/** 里面有不能被外层收起来的（正在改、没发出去） */
+	keep?: boolean;
 	heading: string;
 	count: number;
 	/** 开合由调用方记：一节清空又有了新的，仍是上次的样子 */
@@ -34,7 +37,11 @@ export function QueueSection({
 	children: ReactNode;
 }): ReactNode {
 	return (
-		<div data-testid={testId} className="px-3.5 py-2.5">
+		<div
+			data-testid={testId}
+			data-keep={keep ? "" : undefined}
+			className="px-3.5 py-2.5"
+		>
 			{before}
 			<div className="flex items-center gap-2 text-muted text-xs">
 				<button

@@ -44,7 +44,6 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { useLineDock } from "../components/composer/useLineDock";
-import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
@@ -86,6 +85,7 @@ import {
 import { RunnerOfflineNotice } from "../components/thread/RunnerOfflineNotice";
 import { rewindWithToast } from "../components/thread/rewind";
 import { SideAskHost } from "../components/thread/SideAskCard";
+import { StatusLine, useStatusView } from "../components/thread/StatusLine";
 import {
 	COMPACT_HEADER_VEIL,
 	HEADER_VEIL,
@@ -722,8 +722,8 @@ export function ThreadScreen({
 	}, [model.items, rewind.visibleRowKeys]);
 	// 转录是 memo 的：footer 每次新建元素会让它跟着页面的每次重渲染重算
 	const transcriptFooter = useMemo(
-		() => <WorkingFooter threadId={threadId} />,
-		[threadId],
+		() => <WorkingFooter threadId={threadId} brief={!mainline} />,
+		[threadId, mainline],
 	);
 	// HTML 视图帧（M33）：按 toolCallId 缓存，离开线程时统一关帧
 	const viewFrames = useMemo(
@@ -836,6 +836,11 @@ export function ThreadScreen({
 	const asked =
 		useOwnerQuestions().some((q) => q.threadId === threadId) && coordinator;
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const latestRef = useRef<(() => void) | null>(null);
+	const [atBottom, setAtBottom] = useState(true);
+	/** 有要主人决定的卡片 */
+	const deciding =
+		pendingUi.length > 0 || Boolean(plan) || resizing > 0 || asked;
 	const {
 		dockRef,
 		trayRef,
@@ -848,8 +853,15 @@ export function ThreadScreen({
 	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
+		deciding,
 		hold: rewind.active,
 	});
+	const status = useStatusView(threadId, {
+		atBottom,
+		cardsFolded: folded,
+		desktopShown: desktopShown || away,
+	});
+	const statusShown = !mainline && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
@@ -1044,9 +1056,9 @@ export function ThreadScreen({
 														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 													}
 													insetBottom={dockH + 16}
-													onReadDirection={
-														collapsible ? onReadDirection : undefined
-													}
+													onReadDirection={onReadDirection}
+													onAtBottom={setAtBottom}
+													latestRef={latestRef}
 													trayTop={folded && foldedH > 0 ? foldedH : undefined}
 													mainline={mainline && !process && !rewind.active}
 													onHiddenReveal={mainline ? showProcess : undefined}
@@ -1166,6 +1178,7 @@ export function ThreadScreen({
 								data-dock={
 									collapsible ? (folded ? "folded" : "open") : undefined
 								}
+								data-cards={folded && !collapsible ? "folded" : undefined}
 								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 							>
 								{rewind.active && <RewindDockBar ctrl={rewind} />}
@@ -1184,7 +1197,7 @@ export function ThreadScreen({
 										/>
 									</div>
 								)}
-								{folded && !rewind.active && (
+								{folded && collapsible && !rewind.active && !statusShown && (
 									<FoldedLead
 										threadId={threadId}
 										bodyRef={bodyRef}
@@ -1201,28 +1214,37 @@ export function ThreadScreen({
 									}
 								>
 									{plan && (
-										<PlanProposalDialog
-											key={`plan:${threadId}`}
-											threadId={threadId}
-											proposal={plan}
-										/>
+										<div data-dock-decision="">
+											<PlanProposalDialog
+												key={`plan:${threadId}`}
+												threadId={threadId}
+												proposal={plan}
+											/>
+										</div>
 									)}
 									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
-											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
-										/>
+										<div data-dock-decision="">
+											<UiRequestCard
+												key={firstUi.id}
+												threadId={threadId}
+												req={firstUi}
+												queued={pendingUi.length - 1}
+											/>
+										</div>
 									)}
 									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
+										// 作废的提问还有写过的字可取回，没有待答的也要画
+										<div data-dock-decision="" className="empty:hidden">
+											<OwnerQuestions threadId={threadId} />
+										</div>
 									)}
-									{!coordinator && (
-										<OrbResizeCard
-											threadId={threadId}
-											held={firstUi !== undefined || Boolean(plan)}
-										/>
+									{!coordinator && resizing > 0 && (
+										<div data-dock-decision="" className="empty:hidden">
+											<OrbResizeCard
+												threadId={threadId}
+												held={firstUi !== undefined || Boolean(plan)}
+											/>
+										</div>
 									)}
 									{!coordinator && (
 										<BrowserRelayApprovalBanner
@@ -1232,13 +1254,7 @@ export function ThreadScreen({
 									)}
 									<DockAside
 										key={`aside:${threadId}`}
-										crowded={
-											firstUi !== undefined ||
-											Boolean(plan) ||
-											resizing > 0 ||
-											asked ||
-											(collapsible && !line)
-										}
+										crowded={deciding || (collapsible && !line)}
 										queued={queued}
 										notices={
 											<>
@@ -1275,11 +1291,15 @@ export function ThreadScreen({
 											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
 										}
 									>
-										{!coordinator && !desktopShown && (
-											<DesktopLiveCard
-												key={`live:${threadId}`}
+										{statusShown && (
+											<StatusLine
+												key={`status:${threadId}`}
 												threadId={threadId}
-												paused={folded || away}
+												view={status}
+												bodyRef={bodyRef}
+												folded={folded && collapsible}
+												onLatest={() => latestRef.current?.()}
+												onUnfold={() => unfold()}
 											/>
 										)}
 										<AboveEditorWidgets threadId={threadId} />
@@ -1294,6 +1314,7 @@ export function ThreadScreen({
 										mainline={mainline}
 										line={line}
 										folded={folded}
+										status={mainline ? undefined : statusShown}
 										onOpen={() => unfold(true)}
 									/>
 									<BelowEditorWidgets threadId={threadId} />

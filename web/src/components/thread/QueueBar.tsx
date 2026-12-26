@@ -839,7 +839,8 @@ function QueuePreview({ item }: { item: DisplayItem }): ReactNode {
 	const body = parsed.body.trim();
 	if (parsed.oryn)
 		return describeOrynHeader(parsed.oryn, t, i18n.language, () => sender.name);
-	if (body) return <QueueInlineText text={body} />;
+	// 在展开按钮里：只写字，不放能点的引用
+	if (body) return body.replace(/\s+/g, " ");
 	return parsed.attachments.map((a) => a.name).join(" ");
 }
 
@@ -880,13 +881,14 @@ function QueueList({
 	));
 	if (total === 0)
 		return lost.length > 0 ? (
-			<div data-testid="queue-bar" className="px-3.5 pt-2.5">
+			<div data-testid="queue-bar" data-keep="" className="px-3.5 pt-2.5">
 				{lostEdits}
 			</div>
 		) : null;
 	const first = steering[0] ?? followUp[0];
-	const spread =
-		open ?? (editOf.size > 0 || all.some((x) => x.held !== undefined));
+	const keep =
+		editOf.size > 0 || lost.length > 0 || all.some((x) => x.held !== undefined);
+	const spread = open ?? keep;
 	const hasAuthoritative =
 		(queue?.steering.length ?? 0) + (queue?.followUp.length ?? 0) > 0 ||
 		(items?.steering.length ?? 0) + (items?.followUp.length ?? 0) > 0;
@@ -898,6 +900,7 @@ function QueueList({
 		<TokenEnvContext.Provider value={tokenEnv}>
 			<QueueSection
 				testId="queue-bar"
+				keep={keep}
 				heading={t("queue.heading")}
 				count={total}
 				accent={steering.length > 0}

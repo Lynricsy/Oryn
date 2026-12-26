@@ -49,7 +49,12 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 					if (el.hasAttribute("data-dock-err")) err = true;
 					continue;
 				}
-				if (el.matches("[data-dock-queue], [data-testid=dock-aside]")) continue;
+				if (
+					el.matches(
+						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-decision]",
+					)
+				)
+					continue;
 				if (!marked && el.querySelector("textarea")) break;
 				// 折起时各节高度压成 0，看内容有没有高度
 				if (!(el instanceof HTMLElement) || el.scrollHeight === 0) continue;

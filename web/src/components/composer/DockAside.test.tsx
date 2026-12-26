@@ -50,7 +50,7 @@ describe("输入框上方的提示与排队", () => {
 			mount({ notices: TWO, queue, queued: 3, crowded: true }),
 		);
 		const line = screen.getByTestId("dock-aside");
-		expect(line).toHaveTextContent("2 条提示 · 排队 3 条");
+		expect(line).toHaveTextContent("2 条提示 · 有出错的 · 排队 3 条");
 		expect(notices()).toHaveClass("hidden");
 		expect(screen.getByText("排着的消息").parentElement).toHaveClass("hidden");
 		fireEvent.click(line);
@@ -60,5 +60,42 @@ describe("输入框上方的提示与排队", () => {
 		);
 		rerender(mount({ notices: TWO, queue, queued: 3 }));
 		expect(screen.queryByTestId("dock-aside")).toBeNull();
+	});
+
+	it("排队里有正在改的或没发出去的：不收进那一行", () => {
+		render(
+			mount({
+				notices: TWO,
+				queue: <div data-keep="">正在改的消息</div>,
+				queued: 1,
+				crowded: true,
+			}),
+		);
+		expect(screen.queryByTestId("dock-aside")).toBeNull();
+		expect(screen.getByText("正在改的消息").parentElement).not.toHaveClass(
+			"hidden",
+		);
+	});
+
+	it("收着的提示里有出错的：写出来；处理完再来新的，照旧先收着", async () => {
+		const bad = <div role="alert">启动失败</div>;
+		const plain = <div role="status">对话已回退</div>;
+		const { rerender } = render(
+			mount({
+				notices: (
+					<>
+						{plain}
+						{bad}
+					</>
+				),
+			}),
+		);
+		const more = () => screen.queryByRole("button");
+		expect(more()).toHaveTextContent("另有 1 条有出错的");
+		fireEvent.click(more() as HTMLElement);
+		rerender(mount({ notices: plain }));
+		await expect.poll(more).toBeNull();
+		rerender(mount({ notices: TWO }));
+		await expect.poll(more).toHaveAttribute("aria-expanded", "false");
 	});
 });

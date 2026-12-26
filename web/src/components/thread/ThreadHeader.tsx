@@ -22,7 +22,7 @@ import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { host } from "../../lib/host";
 import { isDark, markHex } from "../../lib/native-header";
 import { openInAppUrl } from "../../lib/open-in-app";
-import { orbStatus, useShownOrb } from "../../lib/orb-status";
+import { useShownOrb } from "../../lib/orb-status";
 import { swapBlock, threadOrbNow } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
 import { openShareSheet } from "../../lib/share-sheet";
@@ -51,6 +51,7 @@ import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import { IconButton, Menu, type MenuItem } from "../ui/primitives";
 import { useArchiveThread } from "./ArchiveDialog";
+import { headerStatus, useRunStatus } from "./run-status";
 
 /** 页头背后渐进模糊纱的高度（px）：48px 页头 + 16px 渐隐，模糊在页头下沿之后 16px 内减到 0；转录顶部留白取同一个值。 */
 export const HEADER_VEIL = 64;
@@ -71,11 +72,16 @@ export function useOrbOf(threadId: string): Orb | undefined {
 }
 
 /** orb 状态胶囊：状态珠 + 状态文字（页头窄时只留状态珠）；点击打开信息面板。环境失败时是错误色圆点 + 文案。 */
-function OrbChip(props: { orb: Orb; working: boolean }): ReactNode {
+function OrbChip(props: {
+	threadId: string;
+	orb: Orb;
+	working: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const orb = useShownOrb(props.orb) ?? props.orb;
 	const { working } = props;
-	const { failed: failedRun, label: state } = orbStatus(orb, t);
+	const run = useRunStatus(props.threadId);
+	const { failed: failedRun, label: state } = headerStatus(orb, run, t);
 	return (
 		<button
 			type="button"
@@ -102,10 +108,12 @@ function OrbChip(props: { orb: Orb; working: boolean }): ReactNode {
  * box 线程（M23）的页头胶囊：`<box> · <app 或 机器>`，整体是到 box 页的链接。box 列表还没到时保持 orb 胶囊。
  */
 function BoxChip({
+	threadId,
 	orb,
 	cwd,
 	working,
 }: {
+	threadId: string;
 	orb: Orb;
 	cwd?: string;
 	working: boolean;
@@ -113,7 +121,8 @@ function BoxChip({
 	const { t } = useTranslation();
 	const box = useBoxOfOrb(orb.id);
 	const label = boxThreadLabel(orb, { cwd }, box ? [box] : undefined, t);
-	if (!box || !label) return <OrbChip orb={orb} working={working} />;
+	if (!box || !label)
+		return <OrbChip threadId={threadId} orb={orb} working={working} />;
 	return (
 		<Link
 			to={`/boxes/${box.id}`}
@@ -904,12 +913,17 @@ export const ThreadHeader = memo(function ThreadHeader({
 						/>
 					) : orb.box ? (
 						<BoxChip
+							threadId={threadId}
 							orb={orb}
 							cwd={thread?.cwd}
 							working={thread?.state === "working"}
 						/>
 					) : (
-						<OrbChip orb={orb} working={thread?.state === "working"} />
+						<OrbChip
+							threadId={threadId}
+							orb={orb}
+							working={thread?.state === "working"}
+						/>
 					))}
 				{editing === null && thread?.kind === "work" && (
 					<BrowserRelayChip threadId={threadId} />

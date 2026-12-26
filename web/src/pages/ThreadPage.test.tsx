@@ -690,8 +690,46 @@ describe("ThreadPage 窄屏同级标签", () => {
 			page.unmount();
 			renderPage(700);
 			expect(line()).toBe("false");
-			expect(reportRead).toBeUndefined();
+			act(() => reportRead?.("back"));
 			expect(tray()).not.toHaveAttribute("data-dock");
+			expect(tray()).not.toHaveAttribute("data-cards");
+		});
+
+		it("电脑上往上翻：等着回答的卡片收起、由状态行写着，正在卡里写时不收；光标留在输入框", () => {
+			renderPage(1280);
+			act(() =>
+				getThreadStore(ID)
+					.getState()
+					.apply([
+						{
+							type: "frame",
+							frame: {
+								type: "extension_ui_request",
+								id: "ask-1",
+								method: "ask",
+								questions: [
+									{
+										id: "q1",
+										question: "用哪个？",
+										options: [{ label: "甲" }, { label: "乙" }],
+									},
+								],
+							},
+						},
+					]),
+			);
+			const card = document.querySelector<HTMLElement>("[data-dock-decision]");
+			if (!card) throw new Error("没有卡片");
+			card.tabIndex = -1;
+			act(() => card.focus());
+			act(() => reportRead?.("back"));
+			expect(tray()).not.toHaveAttribute("data-cards");
+			act(() => input().focus());
+			act(() => reportRead?.("back"));
+			expect(tray()).toHaveAttribute("data-cards", "folded");
+			expect(document.activeElement).toBe(input());
+			fireEvent.click(screen.getByRole("button", { name: "去回答" }));
+			expect(tray()).not.toHaveAttribute("data-cards");
 		});
 	});
 });
