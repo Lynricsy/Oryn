@@ -266,4 +266,56 @@ describe("ProjectTodoList", () => {
 			),
 		);
 	});
+
+	it.each([
+		["主人登记的", {}, true],
+		["agent 登记的", { origin: "agent" }, false],
+		["助手登记的", { origin: "assistant" }, false],
+		["协调者改过的", { spaceEditedAt: 3 }, false],
+		["助手最后动过的", { lastEdit: { by: "assistant", at: 3 } }, false],
+	] as const)(
+		"%s待办交给 agent：里面的密钥引用是否算主人授权",
+		async (_, patch, own) => {
+			kit.todos[ORYN.id] = [todo("ptd_S", "部署，用 @s:prod", patch)];
+			show();
+			await waitFor(() => expect(rows()).toHaveLength(1));
+			const text = own ? "部署，用 @s:prod" : "部署，用 @ s:prod";
+			fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+			fireEvent.click(screen.getByRole("menuitem", { name: "直接开线程" }));
+			await waitFor(() =>
+				expect(
+					kit.writes.find((w) => w.path === "/api/v1/threads")?.body,
+				).toMatchObject({ prompt: text }),
+			);
+			fireEvent.click(screen.getByRole("button", { name: "交给 Agent" }));
+			expect(uiStore.getState().homeSeed?.text).toBe(text);
+		},
+	);
+
+	it("编辑没存成：编辑框不关、字还在，再按回车存成才关", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(A.id)).getByRole("button", { name: "更多操作" }),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+		const box = () => within(row(A.id)).queryByRole("textbox");
+		fireEvent.change(box() as HTMLElement, { target: { value: "改了很久" } });
+		const online = globalThis.fetch;
+		vi.stubGlobal("fetch", async (input: RequestInfo | URL, i?: RequestInit) =>
+			new Request(input, i).method === "PATCH"
+				? new Response(null, { status: 502 })
+				: online(input, i),
+		);
+		const before = toastsStore.getState().toasts.length;
+		fireEvent.blur(box() as HTMLElement);
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.length).toBeGreaterThan(before),
+		);
+		expect(box()).toHaveValue("改了很久");
+		vi.stubGlobal("fetch", online);
+		fireEvent.keyDown(box() as HTMLElement, { key: "Enter" });
+		await waitFor(() => expect(box()).toBeNull());
+		expect(kit.todos[ORYN.id]?.[0]?.text).toBe("改了很久");
+	});
 });
