@@ -68,6 +68,8 @@ type Service struct {
 	afterProbe func()
 
 	builtins atomic.Pointer[[]agentcfg.BuiltinProvider]
+	// planTried 是上一次为判断计费方式去查额度的时刻（毫秒），见 Billing。
+	planTried atomic.Int64
 
 	closeOnce sync.Once
 }

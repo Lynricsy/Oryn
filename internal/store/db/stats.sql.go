@@ -441,6 +441,25 @@ func (q *Queries) DeleteUsageBeforeBatch(ctx context.Context, arg DeleteUsageBef
 	return result.RowsAffected()
 }
 
+const deleteUsageBillingBeforeBatch = `-- name: DeleteUsageBillingBeforeBatch :execrows
+DELETE FROM usage_billing WHERE ukey IN (
+    SELECT b.ukey FROM usage_billing AS b WHERE b.ts < ?1 ORDER BY b.ts LIMIT ?2
+)
+`
+
+type DeleteUsageBillingBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteUsageBillingBeforeBatch(ctx context.Context, arg DeleteUsageBillingBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUsageBillingBeforeBatch, arg.Before, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const factKeyTaken = `-- name: FactKeyTaken :one
 SELECT CAST(CASE CAST(?1 AS INTEGER)
     WHEN 1 THEN EXISTS (SELECT 1 FROM usage_records WHERE ukey = CAST(?2 AS TEXT))
@@ -637,6 +656,21 @@ func (q *Queries) InsertTurn(ctx context.Context, arg InsertTurnParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const insertUsageBilling = `-- name: InsertUsageBilling :exec
+INSERT OR IGNORE INTO usage_billing (ukey, ts, billing) VALUES (?1, ?2, ?3)
+`
+
+type InsertUsageBillingParams struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
+}
+
+func (q *Queries) InsertUsageBilling(ctx context.Context, arg InsertUsageBillingParams) error {
+	_, err := q.db.ExecContext(ctx, insertUsageBilling, arg.Ukey, arg.Ts, arg.Billing)
+	return err
 }
 
 const insertUsageRecord = `-- name: InsertUsageRecord :execrows

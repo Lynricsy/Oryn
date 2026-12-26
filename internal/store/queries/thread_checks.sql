@@ -1,4 +1,4 @@
--- One thread's work checked by another model in a throwaway environment (0193).
+-- One thread's work checked by another model in a throwaway environment.
 
 -- name: InsertThreadCheck :exec
 INSERT INTO thread_checks (id, thread_id, state, role, model, thinking_level, focus, created_at)

@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,12 +30,13 @@ var (
 	doneRe = regexp.MustCompile(`done \d`)
 )
 
-// doLLM 照主人消息里的 DO(<命令>) 跑一次 bash 再结束回合，记下收到的最后一份上下文。
+// doLLM 照主人或顾问的话里的 DO(<命令>) 跑一次 bash 再结束回合，记下收到的最后一份上下文。
 type doLLM struct {
-	mu   sync.Mutex
-	n    int
-	last string
-	runs int
+	advice chan string // 顾问的话：收到一条就插一次话；为 nil 时顾问没有意见
+	mu     sync.Mutex
+	n      int
+	last   string
+	runs   int
 }
 
 func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +49,10 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Tools []json.RawMessage
 	}
 	_ = json.Unmarshal(raw, &body)
+	if slices.ContainsFunc(body.Tools, func(t json.RawMessage) bool { return strings.Contains(string(t), `"name":"advise"`) }) {
+		l.advise(w, r, body.Messages[len(body.Messages)-1].Role == "tool")
+		return
+	}
 	cmd := ""
 	var said strings.Builder
 	for _, m := range body.Messages {
@@ -55,8 +62,8 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintln(&said, text)
 		}
 		switch m.Role {
-		case "user":
-			if h := doRe.FindStringSubmatch(fmt.Sprint(text)); h != nil {
+		case "user", "developer":
+			if h := doRe.FindStringSubmatch(html.UnescapeString(fmt.Sprint(text))); h != nil {
 				cmd = h[1]
 			}
 		case "tool":
@@ -73,6 +80,33 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	l.mu.Unlock()
+	if cmd != "" && len(body.Tools) > 0 {
+		args := map[string]any{"command": cmd, "i": "x"}
+		if svc, ok := strings.CutPrefix(cmd, "svc "); ok { // 常驻服务：不算没做完的活，输出里有 WAKE 时叫醒 agent
+			args = map[string]any{"command": svc, "name": "svc", "notify": "WAKE", "i": "x"}
+		}
+		sayOrCall(w, n, "bash", args)
+		return
+	}
+	sayOrCall(w, n, "", nil)
+}
+
+// advise 扮演顾问：等到有话要说才应答，说完这一条就结束。
+func (l *doLLM) advise(w http.ResponseWriter, r *http.Request, said bool) {
+	if l.advice != nil && !said {
+		select {
+		case note := <-l.advice:
+			sayOrCall(w, 0, "advise", map[string]any{"note": note, "severity": "blocker"})
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+	sayOrCall(w, 0, "", nil)
+}
+
+// sayOrCall 应答一次工具调用；tool 为空时说一句话结束。
+func sayOrCall(w http.ResponseWriter, n int, tool string, args map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	chunk := func(delta map[string]any, finish any) {
 		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
@@ -80,14 +114,14 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 	}
 	defer func() { _, _ = io.WriteString(w, "data: [DONE]\n\n") }()
-	if cmd != "" && len(body.Tools) > 0 {
-		args, _ := json.Marshal(map[string]any{"command": cmd, "i": "x"})
-		chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n), "type": "function",
-			"function": map[string]any{"name": "bash", "arguments": string(args)}}}}, nil)
-		chunk(map[string]any{}, "tool_calls")
+	if tool == "" {
+		chunk(map[string]any{"role": "assistant", "content": fmt.Sprintf("done %d", n)}, "stop")
 		return
 	}
-	chunk(map[string]any{"role": "assistant", "content": fmt.Sprintf("done %d", n)}, "stop")
+	b, _ := json.Marshal(args)
+	chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%s_%d", tool, time.Now().UnixNano()), "type": "function",
+		"function": map[string]any{"name": tool, "arguments": string(b)}}}}, nil)
+	chunk(map[string]any{}, "tool_calls")
 }
 
 // 真实 omp 走通：撤回、恢复都不另起一轮；主人发下一条消息时，按那时所在的分支告诉 agent，一条分支上只说一次。
@@ -291,7 +325,7 @@ func (l *adviseLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 }
 
-// 真实 omp 与真实顾问：结论之后顾问插话，agent 又改了文件，那一轮不给撤；只补一句的照常给撤。
+// 真实 omp 与真实顾问：结论之后顾问插话，agent 又改了文件，那一轮的清单里都有；一轮紧接一轮，每一轮都能撤。
 func TestE2ETurnUndoAdvisorRealOmp(t *testing.T) {
 	llm := &adviseLLM{}
 	r := newRealRig(t, llm)
@@ -321,18 +355,15 @@ func TestE2ETurnUndoAdvisorRealOmp(t *testing.T) {
 		require.Eventually(t, acted, time.Minute, 20*time.Millisecond, text)
 		r.idle(r.id)
 	}
-	for i, tc := range []struct {
+	for _, tc := range []struct {
 		text, note string // 意见进上下文时会转义 < 与 >
 		acted      func() bool
-		want       apigen.TurnUndoReason
+		files      int
 	}{
-		{"只补一句 DO(echo 2 > a.txt)", "说清楚一点", heard, ""},
-		{"又改了新文件 DO(echo 3 > a.txt)", "漏了 DO(touch late.txt)", late, apigen.TurnUndoResumed},
-		{"又改了同一个文件 DO(echo 4 > a.txt)", "不对 DO(sed -i s/4/5/ a.txt)", again, apigen.TurnUndoResumed},
+		{"只补一句 DO(echo 2 > a.txt)", "说清楚一点", heard, 1},
+		{"又改了新文件 DO(echo 3 > a.txt)", "漏了 DO(touch late.txt)", late, 2},
+		{"又改了同一个文件 DO(echo 4 > a.txt)", "不对 DO(sed -i s/4/5/ a.txt)", again, 1},
 	} {
-		// 插话改过文件之后，紧接着的一轮也没有可用的快照：隔开一轮
-		gap := fmt.Sprintf("gap-%d", i)
-		say("隔一轮 DO(touch "+gap+")", func() bool { _, err := os.Stat(filepath.Join(dir, gap)); return err == nil })
 		llm.noteMu.Lock()
 		llm.note = tc.note
 		llm.noteMu.Unlock()
@@ -349,15 +380,7 @@ func TestE2ETurnUndoAdvisorRealOmp(t *testing.T) {
 		var p apigen.TurnUndoPreview
 		require.Eventually(t, func() bool { // 收拍比回合结束晚一点
 			r.rest("POST", "/api/v1/orbs/"+orb+"/git/turn-undo/preview?thread="+r.id, apigen.TurnUndoPreviewRequest{Turns: []string{turn}}, &p, 200)
-			u := p.Repos[0].Unavailable
-			return len(u) == 0 || u[0].Reason != apigen.TurnUndoIncomplete && u[0].Reason != apigen.TurnUndoMissing
-		}, time.Minute, 50*time.Millisecond)
-		if tc.want == "" {
-			assert.Empty(t, p.Repos[0].Unavailable, tc.text)
-			assert.Len(t, p.Repos[0].Items, 1, tc.text)
-		} else {
-			assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: turn, Reason: tc.want}}, p.Repos[0].Unavailable, tc.text)
-			assert.Empty(t, p.Repos[0].Items, tc.text)
-		}
+			return len(p.Repos[0].Unavailable) == 0 && len(p.Repos[0].Items) == tc.files
+		}, time.Minute, 50*time.Millisecond, "%s %+v", tc.text, &p)
 	}
 }
