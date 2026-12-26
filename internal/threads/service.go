@@ -27,6 +27,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // Sink 接收线程服务产生的实时事件（由 internal/realtime 的 hub 实现）。
@@ -648,6 +649,12 @@ type thread struct {
 	turns     []turnRef
 	steers    []string
 	lastYield *yieldInfo
+	// said 逐次运行累计当前这一轮说完的答复；ended 是最近结算过的那一轮（supplementLocked）。
+	said    transcript.AnswerTracker
+	saidSum [32]byte // 最近算进 said 的那次运行（messagesSum）
+	ended   endedTurn
+	// spoke：离开 working 之前的这段活动里，说过不是 [SILENT] 的答复。
+	spoke bool
 	// cfgSyncs 是 omfg 应答已移交后台、仍在回写中央配置的条数（M12.2，omfgSaveLocked 登记、finishOmfg 撤销）：
 	// 应答已离开 pending，靠它挡住冻结闸门，免得回写读 orb 时 orb 被冻结。
 	cfgSyncs int
@@ -1082,6 +1089,9 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	// 未读由 MarkSpoke 置，离开 working 本身不算有话要说
 	silent := (t.quiet || t.main) && st != StateError
 	markUnread := prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent
+	if st != StateWorking {
+		t.spoke = false
+	}
 	now := s.now()
 	if markUnread {
 		t.unread = true

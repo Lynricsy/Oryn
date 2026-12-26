@@ -201,6 +201,15 @@ export interface QueueSnapshot {
 
 export type QueueLane = "steering" | "followUp";
 
+export interface AsideRow {
+	id: string;
+	afterSeq: number;
+}
+
+function asideRowOf(a: Schemas["ThreadAside"]): AsideRow {
+	return { id: a.id, afterSeq: a.afterSeq };
+}
+
 /** 本地乐观排队项：用户在忙时发出 steer / follow_up 后立刻在输入坞上方展示，待权威 `queue_update` 接管。 */
 export interface OptimisticQueuedMessage {
 	id: string;
@@ -327,6 +336,10 @@ export interface ThreadViewState {
 	waiting: readonly Schemas["WaitingMessage"][];
 	subagents: Record<string, SubagentLive>;
 	notices: Notice[];
+	/** 旁问的内容，按 id；回答按增量变化，卡片各自订阅。 */
+	asides: Record<string, Schemas["ThreadAside"]>;
+	/** 旁问在转录里的位置：只在多出一条时换引用，回答变化不重算历史行。 */
+	asideRows: readonly AsideRow[];
 	compaction: CompactionStatus | null;
 	retry: RetryStatus | null;
 	/** 最近一次 orb 从非 ready 恢复到 ready 的递增代数（供缓存的只读 RPC 在解冻后刷新）。 */
@@ -399,6 +412,8 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		waiting: [],
 		subagents: {},
 		notices: [],
+		asides: {},
+		asideRows: [],
 		compaction: null,
 		retry: null,
 		orbResumeRev: 0,
@@ -1275,6 +1290,26 @@ export function applyFrame(
 						: "";
 			return pushNotice(s, "irc_message", "info", text, f);
 		}
+		case "oryn_aside": {
+			const aside = f.aside as Schemas["ThreadAside"] | undefined;
+			if (!aside?.id) return s;
+			return {
+				...s,
+				asides: { ...s.asides, [aside.id]: aside },
+				asideRows: s.asides[aside.id]
+					? s.asideRows
+					: [...s.asideRows, asideRowOf(aside)],
+			};
+		}
+		case "oryn_aside_delta": {
+			const aside = s.asides[str(f.id) ?? ""];
+			if (!aside) return s;
+			const answer = aside.answer + (str(f.delta) ?? "");
+			return {
+				...s,
+				asides: { ...s.asides, [aside.id]: { ...aside, answer } },
+			};
+		}
 		case "notice": {
 			// omp 的工具挂载变动提示（旧版 `xdev` / 新版 `toolCommands`）只是罗列工具名，对人没有信息量；
 			// 模型照样会随下一条 prompt 得知变动，这里不进转录
@@ -1676,6 +1711,8 @@ export function applySnapshot(
 		debug: s.debug,
 		commands: s.commands,
 		btw: s.btw,
+		asides: Object.fromEntries((snap.asides ?? []).map((a) => [a.id, a])),
+		asideRows: (snap.asides ?? []).map(asideRowOf),
 		btwOrder: s.btwOrder,
 		loopMode: s.loopMode,
 		vibeEnabled: s.vibeEnabled,

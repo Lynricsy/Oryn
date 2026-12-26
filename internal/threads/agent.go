@@ -269,6 +269,8 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
+	// aside 为真表示这次写给 Core 的是旁问（asides.go）。
+	aside bool
 	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
 	taggedSha string
 	// ownerReply 见 AutoMessage.OwnerReply。
@@ -917,6 +919,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
+	t.forgetAnswersLocked()
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
 	s.loseTurnLocked(t, true)
@@ -956,6 +959,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	s.loseTurnLocked(t, false)
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
+	t.forgetAnswersLocked()
 	loseSourceLocked(t)
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
@@ -1438,6 +1442,9 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
 			}
+			if p.aside {
+				f = asUnwritten(f)
+			}
 		} else if !sideChannelTypes[typ] {
 			continue
 		}
@@ -1511,6 +1518,11 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.mu.Unlock()
 		return
 	}
+	if strings.HasPrefix(env.Type, btwAside) {
+		s.asideFrameLocked(t, env.Type, line)
+		t.mu.Unlock()
+		return
+	}
 	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
 		frame = stampFrame(frame, h, s.now())
 	}
@@ -1537,6 +1549,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.recheckQueueLocked(ctx, t, line)
 	case "message_start":
 		onMessageStartLocked(t, line)
+		noteInputTurnLocked(t, line)
 		noteTurnKeyLocked(t, line)
 		beginInputLocked(t, line)
 		s.noteSendTakenLocked(t, line)
@@ -1812,6 +1825,10 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		s.recompute(ctx, t)
 		return
 	}
+	if !undelivered(env) && s.asideRefusedLocked(t, p, env.Command, r) {
+		s.recompute(ctx, t)
+		return
+	}
 	s.answerSendLocked(t, p, r.Success, local)
 	s.recompute(ctx, t)
 	s.deliver(p, frame)
@@ -1836,7 +1853,26 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
-	if h.Type == "prompt" && h.StreamingBehavior == "" {
+	aside := false
+	if ask, _ := asideFlags(frame); ask {
+		if p := t.pending[h.ID]; p != nil && p.send != nil && t.asideOpenLocked() {
+			aside, p.aside = true, true
+		} else {
+			// 排着的时候主任务已经停下，或在等主人回答
+			frame = plainSteer(frame)
+			h.Type, h.StreamingBehavior = "prompt", "steer"
+			if p != nil {
+				p.cmdType, p.aside = h.Type, false
+				if p.send != nil {
+					p.send.cmdType = h.Type
+					s.asideClosedLocked(t, p.send)
+				}
+			}
+		}
+	}
+	if aside {
+		// 不进主会话，不参与下面的先后次序
+	} else if h.Type == "prompt" && h.StreamingBehavior == "" {
 		// 受理时线程空闲，写出时前面可能已有别的消息开始了回合（准备期间连发、两端同时发）：排在它后面。忙不忙由 Core 收到时判断，
 		// 没写忙时怎么办的会被它拒收
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
@@ -1968,6 +2004,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
+	if aside {
+		frame, h.Type = asWritten(frame), btwAside
+	} else if _, id := asideFlags(frame); id != "" {
+		frame = mustSetKeys(frame, map[string]any{orynAsideSteerKey: nil})
+	}
 	if fail == "" && !t.agent.send(frame) {
 		fail = agentStreamBusy
 	}
@@ -2414,6 +2455,8 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
 		return nil, err
 	}
+	var aside bool
+	cmdType, frame, aside = s.admitAside(ctx, t, cmdType, frame, origin, len(ids)+len(files) > 0)
 	key := ""
 	if attachmentCommands[cmdType] {
 		key = frameKey(frame)
@@ -2439,6 +2482,12 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 	}
+	steers := ""
+	if messageCommands[cmdType] && origin == originUser {
+		if steers, frame, err = s.asideSteer(ctx, threadID, key, frame); err != nil {
+			return nil, err
+		}
+	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
 		written := frame // 主人写的原文：改稿块、附件块还没追加
@@ -2448,7 +2497,12 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			}
 		}()
 		// 改稿块必须早于附件块追加（附件块保持在消息最后）；读库失败不阻断用户消息
-		block, marks, derr := s.takePendingDrafts(ctx, threadID)
+		var block string
+		var marks []draftMark
+		var derr error
+		if !aside { // 旁问到不了主任务：受理判定之后才改的留给下一条消息
+			block, marks, derr = s.takePendingDrafts(ctx, threadID)
+		}
 		if derr != nil {
 			slog.Warn("threads: 读取待送达改稿失败", "thread", threadID, "err", derr)
 		} else if block != "" {
@@ -2496,7 +2550,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		claim = nil
 	}
 	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, ownerReply: auto.ownerReply, drafts: drafts, stop: stop}
-	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer}
+	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer, asideSteer: steers}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
 		//（rev 期间没变才还原内容）
@@ -2506,9 +2560,15 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		defer func() {
 			if err != nil {
 				s.dropSend(t, p.send, key)
+				if steers != "" {
+					s.setAside(threadID, steers, asideNone)
+				}
 				s.restoreComposerDraft(context.WithoutCancel(ctx), threadID, p.composer)
 			}
 		}()
+		if steers != "" {
+			s.pushAside(ctx, threadID, steers)
+		}
 	}
 	if len(ids) > 0 {
 		return nil, s.commandWithAttachments(ctx, t, frame, ids, p, send)

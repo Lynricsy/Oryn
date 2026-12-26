@@ -15,7 +15,7 @@ func (s *Service) Watching(threadID string) bool {
 func (s *Service) presenceChanged(threadID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.timers[threadID]) == 0 && !s.owed[threadID] {
+	if len(s.timers[threadID]) == 0 && !s.owed[threadID] && !s.held[threadID] {
 		return
 	}
 	s.reconsiderLocked(threadID, false)
@@ -26,6 +26,7 @@ func (s *Service) reconsiderLocked(threadID string, seen bool) {
 	w := s.cfg.Presence.Watch(threadID, now, s.cfg.PresenceIdle)
 	if seen || w.Active {
 		delete(s.owed, threadID)
+		delete(s.held, threadID)
 		s.cancelLocked(threadID, timerKey{kind: KindDone})
 		s.cancelLocked(threadID, timerKey{kind: KindError})
 	}

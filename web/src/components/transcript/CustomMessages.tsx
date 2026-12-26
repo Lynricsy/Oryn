@@ -15,6 +15,8 @@ import { useTranslation } from "react-i18next";
 import { useAgentFace } from "../../api/identity-queries";
 import {
 	type AdvisorRank,
+	BTW_INJECT_MESSAGE_TYPE,
+	customMessageText,
 	ENVIRONMENT_RENEWED_MESSAGE_TYPE,
 	ircMessageKey,
 	type ParsedAdvisorMessage,
@@ -866,6 +868,33 @@ export function CoordinatorStopLine({
 
 // ─── EnvironmentRenewedLine ───────────────────────────────────────────────────
 
+/** 旁问里要主任务照做的那一段（自动转来，或在旁路提问里点「注入」）。 */
+function InjectedLine({
+	message,
+	entryId,
+}: {
+	message: JsonRecord;
+	entryId: string | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const text = customMessageText(message.content).trim();
+	return (
+		<AutoCard
+			id={entryId}
+			testId="aside-injected"
+			kind="notice"
+			icon="chatText"
+			label={t("aside.injected")}
+			summary={text}
+			defaultOpen
+		>
+			<div className="whitespace-pre-wrap break-words text-muted text-xs">
+				{text}
+			</div>
+		</AutoCard>
+	);
+}
+
 /** 换到了新环境：从这里往后，以前的文件不一定还在。 */
 export function EnvironmentRenewedLine({
 	entryId,
@@ -906,6 +935,8 @@ export function renderKnownCustomMessage(
 	const stop = parseCoordinatorStop(message);
 	if (stop) return <CoordinatorStopLine parsed={stop} entryId={entryId} />;
 
+	if (message.customType === BTW_INJECT_MESSAGE_TYPE)
+		return <InjectedLine message={message} entryId={entryId} />;
 	if (message.customType === ENVIRONMENT_RENEWED_MESSAGE_TYPE)
 		return <EnvironmentRenewedLine entryId={entryId} />;
 

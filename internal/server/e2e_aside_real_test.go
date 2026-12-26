@@ -1,0 +1,231 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+// 旁问（threads/asides.go）在真实的控制面、orbd 与钉住的 omp 上验证：不打断主任务；是要求才转给主任务；没答完时原话有明确去处；
+// 每条都只执行一次。模型端是假的（见 holdLLM）。
+
+// keyed 像网页那样带着键发一条，返回应答。
+func (r *stopRig) keyed(frame map[string]any) string {
+	r.t.Helper()
+	ch := make(chan json.RawMessage, 1)
+	b, _ := json.Marshal(frame)
+	require.NoError(r.t, r.srv.Threads.CommandKeyed(context.Background(), r.id, ids.New("k"), b, func(b json.RawMessage) { ch <- b }))
+	select {
+	case b := <-ch:
+		return string(b)
+	case <-time.After(20 * time.Second):
+		r.t.Fatal("没有应答")
+		return ""
+	}
+}
+
+// aside 发一条旁问，回答停在半途。
+func (r *stopRig) aside(answer string) (text, name string) {
+	r.t.Helper()
+	text, name = r.hold()
+	r.llm.mu.Lock()
+	if r.llm.say == nil {
+		r.llm.say = map[string]string{}
+	}
+	r.llm.say[name] = answer
+	r.llm.mu.Unlock()
+	assert.Contains(r.t, r.keyed(map[string]any{"type": "steer", "message": text, "orynAside": true}), `"success":true`)
+	return text, name
+}
+
+// asideOf 等 question 那条旁问到了 handling。
+func (r *stopRig) asideOf(question, handling string) (got apigen.ThreadAside) {
+	r.t.Helper()
+	ok := false
+	for end := time.Now().Add(20 * time.Second); !ok && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		for _, a := range r.asides() {
+			if a.Question == question {
+				got, ok = a, string(a.Handling) == handling && a.Status != "running"
+			}
+		}
+	}
+	require.True(r.t, ok, "旁问没有到 %s：%+v", handling, got)
+	return got
+}
+
+func (r *stopRig) asides() (out []apigen.ThreadAside) {
+	r.t.Helper()
+	require.NoError(r.t, r.srv.Threads.Subscribe(context.Background(), r.id, func(s threads.Snapshot) { out = s.Asides }))
+	return out
+}
+
+func (r *stopRig) seen(name string) int {
+	r.llm.mu.Lock()
+	defer r.llm.mu.Unlock()
+	return r.llm.seen[name]
+}
+
+func (r *stopRig) returned() (out []string) {
+	r.t.Helper()
+	d, err := r.srv.Threads.GetComposerDraft(context.Background(), r.id)
+	require.NoError(r.t, err)
+	for _, c := range d.Conflicts {
+		out = append(out, c.Text)
+	}
+	return out
+}
+
+func TestE2EAsideRealOmp(t *testing.T) {
+	r := newStopRig(t)
+
+	t.Run("只是问一句：主任务不知道，之后能改成引导，只发一次", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		text, name := r.aside("因为快")
+		r.running(name)
+		close(r.llm.gate(name))
+		a := r.asideOf(text, "none")
+		assert.Contains(t, a.Answer, "因为快")
+		assert.Equal(t, 1, r.seen(main), "主任务没有被打断")
+		assert.Contains(t, r.keyed(map[string]any{"type": "prompt", "message": "x", "streamingBehavior": "steer", "orynAsideSteer": a.ID}), `"success":true`)
+		r.asideOf(text, "steered")
+		time.Sleep(200 * time.Millisecond)
+		close(r.llm.gate(main))
+		require.Eventually(t, func() bool { return r.seen(name) == 2 }, 30*time.Second, 10*time.Millisecond, "主任务读到原话")
+		r.idle()
+		assert.Equal(t, 2, r.seen(name))
+		err := r.srv.Threads.CommandKeyed(context.Background(), r.id, ids.New("k"),
+			json.RawMessage(`{"type":"prompt","message":"x","streamingBehavior":"steer","orynAsideSteer":"`+a.ID+`"}`), func(json.RawMessage) {})
+		assert.ErrorContains(t, err, "already")
+	})
+
+	t.Run("是要求：Core 整理后转给主任务，只有一次", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		r.llm.gate("inj1x")
+		text, name := r.aside("<inject>HOLD-inj1x 改用 B</inject>好，已转告")
+		r.running(name)
+		close(r.llm.gate(name))
+		time.Sleep(500 * time.Millisecond)
+		close(r.llm.gate(main))
+		r.running("inj1x")
+		a := r.asideOf(text, "sent")
+		assert.Equal(t, "HOLD-inj1x 改用 B", a.Request)
+		assert.NotContains(t, a.Answer, "inject")
+		close(r.llm.gate("inj1x"))
+		r.idle()
+		assert.Equal(t, 1, r.seen("inj1x"))
+		assert.Equal(t, 1, r.seen(name))
+	})
+
+	t.Run("没答完主任务就结束：原话交给主任务", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		text, name := r.aside("晚了")
+		r.running(name)
+		close(r.llm.gate(main))
+		r.asideOf(text, "original")
+		require.Eventually(t, func() bool { return r.seen(name) == 2 }, 30*time.Second, 10*time.Millisecond)
+		close(r.llm.gate(name))
+		r.idle()
+		assert.Equal(t, 2, r.seen(name))
+		assert.NotContains(t, r.returned(), text)
+	})
+
+	t.Run("主人停止：放回输入框，不执行", func(t *testing.T) {
+		r.running(r.owner())
+		text, name := r.aside("停")
+		r.running(name)
+		require.NoError(t, r.srv.Threads.Abort(context.Background(), r.id))
+		r.asideOf(text, "returned")
+		r.idle()
+		assert.Contains(t, r.returned(), text)
+		assert.Equal(t, 1, r.seen(name))
+	})
+
+	t.Run("控制面重启：接着答完", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		text, name := r.aside("重启后答的")
+		r.running(name)
+		r.restart()
+		r.waitThread(r.id, 60*time.Second, func(v threadView) bool { return v.State == "working" })
+		close(r.llm.gate(name))
+		assert.Contains(t, r.asideOf(text, "none").Answer, "重启后答的")
+		close(r.llm.gate(main))
+		r.idle()
+		assert.Equal(t, 1, r.seen(name))
+		assert.NotContains(t, r.returned(), text)
+	})
+
+	t.Run("agent 进程没了：放回输入框，不执行", func(t *testing.T) {
+		r.running(r.owner())
+		text, name := r.aside("没了")
+		r.running(name)
+		r.killAgent()
+		r.asideOf(text, "returned")
+		assert.Contains(t, r.returned(), text)
+		r.running("resume1")
+		close(r.llm.gate("resume1"))
+		r.idle()
+		assert.Equal(t, 1, r.seen(name))
+	})
+
+	t.Run("改选排队：主任务结束后才执行，不留卡片", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		before := len(r.asides())
+		text, name := r.hold()
+		assert.Contains(t, r.keyed(map[string]any{"type": "follow_up", "message": text}), `"success":true`)
+		time.Sleep(200 * time.Millisecond)
+		assert.Zero(t, r.seen(name))
+		close(r.llm.gate(main))
+		r.running(name)
+		close(r.llm.gate(name))
+		r.idle()
+		assert.Equal(t, 1, r.seen(name))
+		assert.Len(t, r.asides(), before)
+	})
+
+	t.Run("Core 不收（正在答旁路提问）：改成引导，主任务读到，只有一次", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		question, busy := r.hold()
+		assert.Contains(t, r.keyed(map[string]any{"type": "btw", "question": question}), `"success":true`)
+		r.running(busy)
+		text, name := r.aside("行")
+		for _, a := range r.asides() {
+			assert.NotEqual(t, text, a.Question, "没有旁问过，不留卡片")
+		}
+		assert.Zero(t, r.seen(name))
+		time.Sleep(200 * time.Millisecond)
+		close(r.llm.gate(main))
+		r.running(name)
+		close(r.llm.gate(name))
+		close(r.llm.gate(busy))
+		r.idle()
+		assert.Equal(t, 1, r.seen(name))
+	})
+
+	// 主任务正好在这一刻结束：不论旁边答完还是转给主任务，都不退回、不丢
+	t.Run("与主任务结束同时发出", func(t *testing.T) {
+		for range 8 {
+			main := r.owner()
+			r.running(main)
+			close(r.llm.gate(main))
+			text, name := r.aside("行")
+			close(r.llm.gate(name))
+			r.running(name)
+			r.idle()
+			assert.NotContains(t, r.returned(), text)
+		}
+	})
+}
