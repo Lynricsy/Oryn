@@ -145,6 +145,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: windows-latest
+    # 平时约 1 分半。2026-12-22 卡住过 40 多分钟（run 51032916679，取消后取不到日志）：到时限就结束，-v 的日志里最后一个
+    # RUN 就是卡住的用例；go test 自己的 5 分钟时限先到时还会打印全部 goroutine 的栈。
+    timeout-minutes: 15
     permissions:
       contents: read
     defaults:
@@ -159,8 +162,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - run: go test ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
-      - run: go test ./internal/orbdrt -run "TestRunner|TestCoreFetch"
+      - run: go test -v -timeout 5m ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
+      - run: go test -v -timeout 5m ./internal/orbdrt -run "TestRunner|TestCoreFetch"
 
   # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
   # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
@@ -183,6 +186,8 @@ jobs:
           bun-version-file: web/package.json
       - name: 构建嵌入的 Web 产物（查看器与页面运行时）
         run: make web
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - name: 安装 Playwright 浏览器（WebKit、Chromium）
         working-directory: web
         run: bunx playwright install --with-deps webkit chromium
@@ -219,8 +224,13 @@ jobs:
           bun-version-file: web/package.json
       - run: bun install --frozen-lockfile
       - run: bun run check
+        env:
+          # `tsc` 实测用到 3.6–3.8 GB，接近 Node 默认约 4 GB 的堆上限（同 mobile.yml、desktop.yml）
+          NODE_OPTIONS: --max-old-space-size=6144
       - run: bun run test
       - run: bun run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
   desktop:
     needs: changes
@@ -249,6 +259,8 @@ jobs:
       - name: 构建连接页（generate_context! 编译期需要 dist-launcher）
         working-directory: web
         run: bun install --frozen-lockfile && bun run build:launcher
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - working-directory: web/src-tauri
         run: cargo fmt --check
       - working-directory: web/src-tauri

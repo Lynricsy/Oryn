@@ -123,11 +123,17 @@ func TestDockerdReadyShutdown(t *testing.T) {
 		done <- res
 	}()
 	awaitSignal(t, waiting, "setup to wait for dockerd")
-	go rt.Shutdown(time.Second)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		rt.Shutdown(time.Second)
+	}()
 	res := <-done
 	assert.False(t, res.Ok)
 	assert.Contains(t, deref(res.SetupError), "shutting down")
 	assert.NoFileExists(t, filepath.Join(rt.home, "ran"))
+	// Shutdown 停 dockerd 时经假 sudo 往假 dockerd 的临时目录写日志：等它结束再收尾，否则目录删到一半又有新文件。
+	awaitSignal(t, stopped, "Shutdown to finish")
 }
 
 // ---- OW-2：merge 之后核对 HEAD ----

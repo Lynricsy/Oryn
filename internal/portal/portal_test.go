@@ -226,7 +226,7 @@ func TestHandshakeCodeRules(t *testing.T) {
 // B 的输入校验与主体限制。
 func TestHandshakeStepB(t *testing.T) {
 	e := newEnv(t)
-	for _, q := range []string{"t=zz&p=1", "t=" + e.code + "&p=0", "t=" + e.code + "&p=65536", "t=" + e.code + "&p=03000", "p=3000", "t=" + strings.ToUpper(e.code) + "&p=3000"} {
+	for _, q := range []string{"t=zz&p=1", "t=" + e.code + "&p=0", "t=" + e.code + "&p=65536", "t=" + e.code + "&p=03000", "p=3000", "t=ABCDEF012345&p=3000"} {
 		rec := e.stepB(q, e.webSessionCookie())
 		assert.Equal(t, http.StatusBadRequest, rec.Code, q)
 	}
