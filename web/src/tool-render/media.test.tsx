@@ -247,6 +247,37 @@ describe("video_read 卡片", () => {
 		expect(play).toHaveBeenCalledTimes(1);
 	});
 
+	it("长截图标成顶部裁切的定宽图，普通截图与小图不变", () => {
+		const { container } = render(
+			<ToolView
+				name="read"
+				args={{ path: "a.png" }}
+				result={{
+					content: [
+						{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+					],
+				}}
+				defaultOpen
+			/>,
+		);
+		const img = container.querySelector("img.tv-img") as HTMLImageElement;
+		const loaded = (w: number, h: number) => {
+			Object.defineProperty(img, "naturalWidth", {
+				configurable: true,
+				value: w,
+			});
+			Object.defineProperty(img, "naturalHeight", {
+				configurable: true,
+				value: h,
+			});
+			fireEvent.load(img);
+			return img.hasAttribute("data-tall");
+		};
+		expect(loaded(400, 1600)).toBe(true);
+		expect(loaded(1280, 800)).toBe(false);
+		expect(loaded(20, 120)).toBe(false);
+	});
+
 	it("未知 video_id 的诊断按错误显示；元数据给出时长、分辨率、帧率与声音", () => {
 		const diag =
 			"Unknown video_id. Only videos attached to this conversation can be read.";

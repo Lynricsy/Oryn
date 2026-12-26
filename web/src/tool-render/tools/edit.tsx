@@ -167,13 +167,12 @@ export function editPaths(args: Record<string, unknown>): string[] {
  * 逐文件的结局：perFileResults，或顶层 details 的单文件（路径缺省时取参数里的路径）。
  * 结果里的路径是绝对路径；能对上补丁里的相对路径时按补丁里的写法显示。
  *
- * 出错的单文件结果默认不给条目（卡片显示错误文本）；`partial` 为真时，部分操作被拒、其余已落地的单文件结果
- * （Core 返回 `isError: true` 且顶层带 `rejected`）仍给出条目，供只关心「文件是否实际改动」的地方（`facts.ts`）用。
+ * 出错的单文件结果不给条目（卡片显示错误文本）；部分操作被拒、其余已落地的（Core 返回 `isError: true` 且顶层带
+ * `rejected`）仍给出条目。
  */
 export function editOutcome(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
-	{ partial = false }: { partial?: boolean } = {},
 ): FileEntry[] {
 	const details = detailsRecord(result);
 	if (!details) return [];
@@ -190,8 +189,7 @@ export function editOutcome(
 			}));
 	}
 	const top = fileEntry(details);
-	if (result?.isError === true && !(partial && top.rejected !== null))
-		return [];
+	if (result?.isError === true && top.rejected === null) return [];
 	if (!top.diff && !top.diagText && top.move === null && top.op !== "delete")
 		return [];
 	return [
@@ -225,7 +223,7 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 /** 头部读数：全部改动的 +N −M；多个文件时附文件数。 */
 function Meta({ args, result }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
-	if (!result || result.isError) return null;
+	if (!result) return null;
 	const entries = editOutcome(args, result);
 	let added = 0;
 	let removed = 0;
@@ -396,7 +394,10 @@ function FileSection({
 	/** 多文件时每个文件头条带自己的 +N −M（单文件时它就是头部读数）。 */
 	many: boolean;
 }): ReactNode {
-	const path = entry.path ?? entry.move;
+	const target = entry.path ?? entry.move;
+	// Core 的移动结果里 `path` 就是目标：头条写原路径，后面接「移动到」
+	const path = entry.sourcePath ?? target;
+	const move = entry.sourcePath ? target : entry.move;
 	const stats =
 		many && entry.diff && !entry.isError ? diffStats(entry.diff) : null;
 	const { diags, notes } = parseDiagnostics(entry.diagText);
@@ -407,10 +408,7 @@ function FileSection({
 					path={path}
 					from={entry.isError ? null : entry.firstChangedLine}
 				>
-					<OpLabel
-						op={entry.op}
-						move={entry.move !== path ? entry.move : null}
-					/>
+					<OpLabel op={entry.op} move={move !== path ? move : null} />
 					{stats && <MetaDiff added={stats.added} removed={stats.removed} />}
 				</FileHead>
 			)}
@@ -419,10 +417,11 @@ function FileSection({
 				: entry.diff && (
 						<DiffBlock
 							diff={entry.diff}
-							lang={path ? languageFromPath(path) : null}
+							lang={target ? languageFromPath(target) : null}
 							maxLines={40}
 						/>
 					)}
+			{entry.rejected && !entry.isError && <ErrorBlock text={entry.rejected} />}
 			<DiagnosticList diags={diags} heads={false} />
 			<FootNotes notes={notes} />
 		</div>

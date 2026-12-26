@@ -175,7 +175,7 @@ function editFacts(
 	const changes: ToolFileChange[] = [];
 	let added = 0;
 	let removed = 0;
-	for (const e of editOutcome(args, result, { partial: true })) {
+	for (const e of editOutcome(args, result)) {
 		if (e.isError || !e.path) continue;
 		// 操作全被拒的文件在 Core 里仍有一条 `op: "update"`、diff 为空的结局：没有落地，不算改动
 		const landed =
