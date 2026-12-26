@@ -54,7 +54,7 @@ export function Rings({ accounts }: { accounts: QuotaView[] }): ReactNode {
 								<Ring w={outer} r={19.5} width={3.5} />
 								{inner && <Ring w={inner} r={14.5} width={2.5} />}
 							</svg>
-							<ModelLogo model={a.logo} size={14} />
+							<ModelLogo provider={a.logo} size={14} />
 						</span>
 						<span className="text-[11px] text-faint">
 							{outer.outlook.kind === "reset"

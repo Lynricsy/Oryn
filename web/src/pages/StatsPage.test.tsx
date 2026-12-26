@@ -335,6 +335,65 @@ describe("StatsPage 用量", () => {
 		expect(now.className).toContain("opacity-60");
 	});
 
+	it("「为什么变多」换分组、新数据还没到时：旧的几条不能点，免得拿线程当模型去筛", async () => {
+		mount("/stats/usage");
+		const box = await screen.findByTestId("stats-changes");
+		await waitFor(() =>
+			expect(box.querySelector("[data-change]")).not.toBeNull(),
+		);
+		override = (url) =>
+			url.pathname.endsWith("/usage/changes")
+				? new Promise<Response>(() => {})
+				: undefined;
+		fireEvent.click(within(box).getByRole("button", { name: "模型" }));
+		const row = box.querySelector("[data-change]");
+		expect(row).toBeDisabled();
+	});
+
+	it("今天只用没有标价的模型、昨天花过钱：不写成花费降了 100%", async () => {
+		override = (url) => {
+			if (
+				!url.pathname.endsWith("/stats/usage") ||
+				url.searchParams.get("groupBy") !== "total"
+			)
+				return undefined;
+			const stat = (costUsd: number) => ({
+				key: "total",
+				requests: 3,
+				requestErrors: 0,
+				inputTokens: 900,
+				outputTokens: 100,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				costUsd,
+				unpricedTokens: 1000,
+				toolCalls: 0,
+				toolErrors: 0,
+				turns: 1,
+			});
+			const n = (k: string) => Number(url.searchParams.get(k));
+			return Response.json({
+				groupBy: "total",
+				from: n("from"),
+				to: n("to"),
+				tz: "UTC",
+				total: stat(0),
+				groups: [stat(0)],
+				series: [],
+				previous: {
+					from: n("compareFrom"),
+					to: n("compareTo"),
+					total: stat(50),
+					groups: [stat(50)],
+				},
+			});
+		};
+		mount("/stats/usage?range=today");
+		const kpi = await screen.findByTestId("kpi-cost");
+		expect(kpi).toHaveTextContent("没有标价");
+		expect(kpi).not.toHaveTextContent("%");
+	});
+
 	it("点明细里的一个项目：只看它并换成按模型分；胶囊能清掉", async () => {
 		mount("/stats/usage?by=project");
 		const box = await screen.findByTestId("stats-breakdown");
@@ -475,6 +534,79 @@ describe("StatsPage 用量", () => {
 		expect(posts.every((p) => p.path === "/api/v1/notifications/read")).toBe(
 			true,
 		);
+	});
+});
+
+describe("StatsPage 额度", () => {
+	const DAY = 86_400_000;
+	const logins = (accounts: unknown[]) => (url: URL) =>
+		url.pathname === "/api/v1/provider-logins"
+			? Response.json({
+					providers: [
+						{ provider: "anthropic", shadowed: false, models: [], accounts },
+					],
+				})
+			: undefined;
+
+	it("撑不到重置的写什么时候用完，撑得到的写什么时候重置；切到剩余时数字反过来", async () => {
+		const now = Date.now();
+		const limit = (label: string, usedFraction: number) => ({
+			label,
+			window: "7d",
+			windowMs: 7 * DAY,
+			usedFraction,
+			resetsAt: now + 4 * DAY,
+		});
+		override = logins([
+			{
+				id: 1,
+				type: "oauth",
+				quota: {
+					plan: "Max",
+					fetchedAt: now,
+					limits: [
+						limit("Claude 7 Day", 0.3),
+						limit("Claude 7 Day (Opus)", 0.9),
+					],
+				},
+			},
+		]);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		const row = (kind: string) =>
+			card.querySelector(`[data-outlook="${kind}"]`) as HTMLElement;
+		await waitFor(() => expect(row("early")).not.toBeNull());
+		expect(row("early")).toHaveTextContent(/90%.*后用完/);
+		expect(row("ok")).toHaveTextContent(/30%.*后重置/);
+		fireEvent.click(screen.getByRole("button", { name: "剩余" }));
+		expect(row("early")).toHaveTextContent("10%");
+		expect(row("ok")).toHaveTextContent("70%");
+	});
+
+	it("登录失效的写明要重新登录，给出入口", async () => {
+		override = logins([
+			{
+				id: 1,
+				type: "oauth",
+				disabled: true,
+			},
+		]);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(within(card).getByRole("link")).toHaveAttribute(
+			"href",
+			"/settings/provider-logins",
+		);
+	});
+
+	it("接口读不到：报错可重试，不当成没有登录", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/provider-logins"
+				? Response.json({ code: "internal", message: "x" }, { status: 500 })
+				: undefined;
+		mount("/stats/quota");
+		await screen.findByRole("alert");
+		expect(screen.queryByTestId("quota-empty")).toBeNull();
 	});
 });
 

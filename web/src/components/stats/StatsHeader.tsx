@@ -25,6 +25,7 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
+import { BUDGET_PATH, BudgetSettingsLink } from "./BudgetCard";
 import { groupName, OTHER_KEY, rangeText, statCost } from "./format";
 import { statsTabPath } from "./StatsNav";
 import { useStatsSize } from "./size";
@@ -296,14 +297,17 @@ function CompactFilters({
 	window: w,
 	onChange,
 	links,
+	budgetLink,
 }: {
 	keys: readonly MenuKey[];
 	params: StatsParams;
 	window: StatsWindow;
 	onChange: (patch: Partial<StatsParams>) => void;
 	links: ExportLinks;
+	budgetLink: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const items = {
 		provider: useFilterItems("provider", params, w, open, onChange),
@@ -336,6 +340,17 @@ function CompactFilters({
 					divider: i === 0,
 					onSelect: () => download(it.href),
 				})),
+				...(budgetLink
+					? [
+							{
+								key: "budget",
+								label: t("stats.budget.open"),
+								icon: "coin" as const,
+								divider: true,
+								onSelect: () => navigate(BUDGET_PATH),
+							},
+						]
+					: []),
 			]}
 		/>
 	);
@@ -515,7 +530,7 @@ export function StatsToolbar({
 	filterKeys,
 	onChange,
 	links,
-	extra,
+	budgetLink,
 }: {
 	params: StatsParams;
 	window: StatsWindow;
@@ -523,9 +538,10 @@ export function StatsToolbar({
 	filterKeys: readonly FilterKey[];
 	onChange: (patch: Partial<StatsParams>) => void;
 	links: ExportLinks;
-	/** 导出旁的额外按钮 */
-	extra?: ReactNode;
+	/** 没设过花费提醒时给出它的入口 */
+	budgetLink: boolean;
 }): ReactNode {
+	const { t } = useTranslation();
 	const compact = useStatsSize() === "s";
 	const top = usePageTopInset();
 	const menus = MENU_KEYS.filter((k) => filterKeys.includes(k));
@@ -543,6 +559,7 @@ export function StatsToolbar({
 					window={w}
 					onChange={onChange}
 					links={links}
+					budgetLink={budgetLink}
 				/>
 			) : (
 				<>
@@ -561,7 +578,9 @@ export function StatsToolbar({
 							{rangeText(w.from, w.to)}
 						</span>
 					)}
-					{extra}
+					{budgetLink && (
+						<BudgetSettingsLink>{t("stats.budget.open")}</BudgetSettingsLink>
+					)}
 					<ExportMenu links={links} />
 				</>
 			)}

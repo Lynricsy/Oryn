@@ -16,7 +16,7 @@ import { useStatsSize } from "../size";
 import type { MetricKey } from "../statsParams";
 
 /** 连续有用量的天数：到最后一天为止的（最后一天还没用时算到前一天）、最长的。 */
-export function streaks(values: readonly number[]): {
+export function streaks(used: readonly boolean[]): {
 	current: number;
 	longest: number;
 } {
@@ -24,9 +24,9 @@ export function streaks(values: readonly number[]): {
 	let longest = 0;
 	// 走到最后一天之前先记下来：今天还没用时，沿用到昨天为止的
 	let before = 0;
-	for (const v of values) {
+	for (const on of used) {
 		before = run;
-		run = v > 0 ? run + 1 : 0;
+		run = on ? run + 1 : 0;
 		longest = Math.max(longest, run);
 	}
 	const current = run > 0 ? run : before;
@@ -41,6 +41,7 @@ export function Activity({
 	to,
 	onOpen,
 	className = "",
+	dimmed,
 }: {
 	/** `groupBy=day`，从周一起逐日 */
 	data: UsageStats;
@@ -52,6 +53,8 @@ export function Activity({
 	to: number;
 	onOpen: (dayStart: number) => void;
 	className?: string;
+	/** 留着的是上一个条件的数 */
+	dimmed: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useStatsSize() === "s";
@@ -69,15 +72,19 @@ export function Activity({
 	const known = days.flatMap((d) =>
 		d.value === null ? [] : [{ ...d, value: d.value }],
 	);
-	const used = known.filter((d) => d.value > 0);
-	const { current, longest } = streaks(known.map((d) => d.value));
+	// 用没用过看有没有请求：只用了没有标价的模型时花费是 0，也算用过
+	const active = new Set(
+		data.groups.filter((g) => g.requests > 0).map((g) => g.start ?? 0),
+	);
+	const used = known.filter((d) => active.has(d.start));
+	const { current, longest } = streaks(known.map((d) => active.has(d.start)));
 	const top = used.reduce<(typeof used)[number] | undefined>(
 		(a, d) => (a && a.value >= d.value ? a : d),
 		undefined,
 	);
 	const sum = used.reduce((a, d) => a + d.value, 0);
 	const read = (d: HeatDay) =>
-		`${dayText(d.start, true)} ${d.value ? formatMetric(metric, d.value) : t("stats.activity.none")}`;
+		`${dayText(d.start, true)} ${active.has(d.start) ? formatMetric(metric, d.value ?? 0) : t("stats.activity.none")}`;
 	const cur = sel ? days[sel.i] : undefined;
 	const facts: ["days" | "average" | "streak" | "longest" | "top", string][] = [
 		[
@@ -96,7 +103,7 @@ export function Activity({
 		<StatsCard
 			ref={card}
 			testId="stats-activity"
-			className={className}
+			className={`transition-opacity duration-150 ${dimmed ? "opacity-60" : ""} ${className}`}
 			title={t("stats.activity.title")}
 			action={
 				cur &&
@@ -163,6 +170,7 @@ export function Hours({
 	metric,
 	sub,
 	className = "",
+	dimmed,
 }: {
 	/** `groupBy=hourOfDay`，24 组 */
 	data: UsageStats;
@@ -170,6 +178,8 @@ export function Hours({
 	/** 与所选范围不同时写明是哪一段 */
 	sub?: string;
 	className?: string;
+	/** 留着的是上一个条件的数 */
+	dimmed: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const card = useRef<HTMLElement>(null);
@@ -187,7 +197,7 @@ export function Hours({
 		<StatsCard
 			ref={card}
 			testId="stats-hours"
-			className={className}
+			className={`transition-opacity duration-150 ${dimmed ? "opacity-60" : ""} ${className}`}
 			title={t("stats.hours.title")}
 			sub={sub}
 			action={

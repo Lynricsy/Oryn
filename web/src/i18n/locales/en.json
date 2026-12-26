@@ -10909,13 +10909,13 @@
 			"used": "Used",
 			"left": "Left",
 			"sort": {
-				"label": "Sort",
 				"risk": "Running out first",
 				"reset": "Resetting first",
 				"name": "By name"
 			},
 			"refresh": "Refresh quota",
 			"fetched": "Read {{at}}",
+			"fetchedNow": "Read just now",
 			"allModels": "All models",
 			"only": "{{name}} only",
 			"early": "Runs out in ~{{v}}",
@@ -10945,7 +10945,6 @@
 			"spendSince": "Since {{at}} · {{n}} tokens",
 			"spendTip": "How shares are counted",
 			"spendHint": "By tokens, and only for usage in Oryn. Providers don't publish how they count quota, so treat it as a rough guide.",
-			"spendNone": "Not used in Oryn",
 			"empty": "No subscriptions",
 			"emptyHint": "Sign in with a Claude Code, Codex, Stencil or Antigravity subscription to see its quota here.",
 			"signIn": "Sign in"

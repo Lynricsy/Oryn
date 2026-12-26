@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
-import { useOrbs } from "../../api/queries";
+import { useLiveOrbs } from "../../api/queries";
 import {
 	useOrbStats,
 	useOutputStats,
@@ -53,13 +53,15 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	}).data;
 	const orbDays = useOrbStats({ ...win, groupBy: "day" }).data;
 	const output = useOutputStats({ ...win, groupBy: "day" }).data;
-	const orbs = useOrbs().data;
 	const { accounts, now } = useQuota();
 	const short = (accounts ?? [])
 		.flatMap((a) => a.windows)
 		.filter((w) => w.outlook.kind === "early" || w.outlook.kind === "out");
 	const nextReset = Math.min(...(accounts ?? []).map((a) => a.nextReset));
-	const running = orbs?.orbs.filter((o) => o.state === "ready").length ?? 0;
+	// 协调用的 orb 不算运行时长，也不算台数
+	const running = useLiveOrbs().filter(
+		(o) => o.state === "ready" && !o.coordinator,
+	).length;
 	return {
 		usage: usage && {
 			value: statCost(usage.groups.at(-1)?.costUsd ?? 0),
@@ -75,7 +77,7 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 					? t("stats.tile.noAccount")
 					: nextReset < Infinity
 						? t("stats.tile.soonest", {
-								v: spanText(nextReset - now, i18n.language),
+								v: spanText(nextReset - now, i18n.language, 1),
 							})
 						: "",
 			alert: short.length > 0,
@@ -84,15 +86,14 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 				.toSorted((a, b) => b.urgency - a.urgency)
 				.slice(0, 3),
 		},
-		orbs: orbDays &&
-			orbs && {
-				value: String(running),
-				unit: t("stats.tile.running"),
-				sub: t("stats.tile.runtime", {
-					v: formatHours(orbDays.groups.at(-1)?.runningMs ?? 0),
-				}),
-				bars: orbDays.groups.slice(-10).map((g) => g.runningMs),
-			},
+		orbs: orbDays && {
+			value: String(running),
+			unit: t("stats.tile.running"),
+			sub: t("stats.tile.runtime", {
+				v: formatHours(orbDays.groups.at(-1)?.runningMs ?? 0),
+			}),
+			bars: orbDays.groups.slice(-10).map((g) => g.runningMs),
+		},
 		output: output && {
 			value: String(output.groups.at(-1)?.threadsShipped ?? 0),
 			unit: t("stats.tile.shipped"),

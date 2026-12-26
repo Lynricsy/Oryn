@@ -100,6 +100,7 @@ export function Changes({
 	currentLabel,
 	onOpen,
 	ready,
+	pollMs,
 	className = "",
 }: {
 	scope: StatsScope;
@@ -111,15 +112,24 @@ export function Changes({
 	onOpen: (dim: GroupDim, key: string) => void;
 	/** 首屏的数到了才取，免得抢在它前面 */
 	ready: boolean;
+	pollMs?: number;
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [picked, setPicked] = useState<ChangesBy>("thread");
 	const by = dims.includes(picked) ? picked : (dims[0] ?? "model");
 	const { tz: _tz, ...range } = scope;
-	const query = useUsageChanges({ ...range, ...compare, by, metric }, ready);
+	const query = useUsageChanges(
+		{ ...range, ...compare, by, metric },
+		ready,
+		pollMs,
+	);
 	const d = query.data;
-	const names = nameGroups(by, d ? [...d.up, ...d.down] : [], t);
+	const stale = query.isPlaceholderData;
+	// 换分组、换指标时先留着上一份：名字与数字按它自己的分组和指标写
+	const dim = d?.by ?? by;
+	const unit = d?.metric ?? metric;
+	const names = nameGroups(dim, d ? [...d.up, ...d.down] : [], t);
 	const steps = d
 		? changeSteps(d, {
 				start: prevLabel,
@@ -153,7 +163,7 @@ export function Changes({
 						: delta < 0
 							? "stats.changes.less"
 							: "stats.changes.more",
-					{ name: prevLabel, v: formatMetric(metric, Math.abs(delta)) },
+					{ name: prevLabel, v: formatMetric(unit, Math.abs(delta)) },
 				)
 			}
 			action={
@@ -174,8 +184,8 @@ export function Changes({
 			<LoadError query={query} />
 			{!d && query.isPending && <Skeleton variant="block" height={280} />}
 			<ol
-				key={`${by}:${metric}:${scope.from}`}
-				className={`flex flex-1 flex-col justify-between transition-opacity duration-150 ${query.isPlaceholderData ? "opacity-60" : ""}`}
+				key={`${dim}:${unit}:${scope.from}`}
+				className={`flex flex-1 flex-col justify-between transition-opacity duration-150 ${stale ? "opacity-60" : ""}`}
 			>
 				{steps.map((s, i) => {
 					const lo = Math.min(s.from, s.to) / max;
@@ -225,8 +235,8 @@ export function Changes({
 								className={`text-right ${edge ? "font-semibold text-fg" : "font-medium text-fg"}`}
 							>
 								{edge
-									? formatMetric(metric, s.to)
-									: signedMetric(metric, s.to - s.from)}
+									? formatMetric(unit, s.to)
+									: signedMetric(unit, s.to - s.from)}
 							</span>
 						</>
 					);
@@ -238,7 +248,8 @@ export function Changes({
 								<button
 									type="button"
 									data-change={group}
-									onClick={() => onOpen(by, group)}
+									disabled={stale}
+									onClick={() => onOpen(dim, group)}
 									className={`${cls} w-[calc(100%+1rem)] hover:bg-hover`}
 								>
 									{body}

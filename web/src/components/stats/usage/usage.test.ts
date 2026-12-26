@@ -80,9 +80,18 @@ describe("assignColors", () => {
 
 describe("活动与按小时", () => {
 	it("今天还没用量时，连续天数沿用到昨天为止", () => {
-		expect(streaks([1, 1, 0, 1, 1, 1])).toEqual({ current: 3, longest: 3 });
-		expect(streaks([1, 1, 1, 0, 1, 1, 0])).toEqual({ current: 2, longest: 3 });
-		expect(streaks([1, 1, 0, 0])).toEqual({ current: 0, longest: 2 });
+		expect(streaks([true, true, false, true, true, true])).toEqual({
+			current: 3,
+			longest: 3,
+		});
+		expect(streaks([true, true, true, false, true, true, false])).toEqual({
+			current: 2,
+			longest: 3,
+		});
+		expect(streaks([true, true, false, false])).toEqual({
+			current: 0,
+			longest: 2,
+		});
 		expect(streaks([])).toEqual({ current: 0, longest: 0 });
 	});
 

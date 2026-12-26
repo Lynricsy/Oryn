@@ -2,6 +2,7 @@
  * 额度标签：每个订阅账号一张卡（每个额度用了多少、撑不撑得到重置），接下来 7 天的走向，花费提醒，以及各家这一期用在哪。
  * 推算规则见 quota.ts。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
@@ -74,7 +75,6 @@ export function QuotaTab({
 					/>
 					<Menu
 						align="left"
-						label={t("stats.quota.sort.label")}
 						trigger={(p) => (
 							<Button size="sm" variant="ghost" {...p}>
 								{t(`stats.quota.sort.${sort}`)}
@@ -193,7 +193,7 @@ function AccountCard({
 			className="flex min-w-0 flex-col rounded-2xl bg-[var(--stats-card)] px-4 pt-3.5 pb-4"
 		>
 			<div className="mb-2 flex min-w-0 items-center gap-2 text-sm">
-				<ModelLogo model={a.logo} size={16} />
+				<ModelLogo provider={a.logo} size={16} />
 				<h2 className="shrink-0 font-semibold">{a.name}</h2>
 				{a.plan && (
 					<span className="min-w-0 truncate rounded-md bg-hover px-1.5 py-px font-medium text-[11px] text-muted">
@@ -205,7 +205,9 @@ function AccountCard({
 				)}
 				<span className="ml-auto shrink-0 text-faint text-xs">
 					{a.at !== undefined &&
-						t("stats.quota.fetched", { at: formatRelative(a.at, now) })}
+						(now - a.at < 60_000
+							? t("stats.quota.fetchedNow")
+							: t("stats.quota.fetched", { at: formatRelative(a.at, now) }))}
 				</span>
 			</div>
 			{a.disabled ? (
@@ -255,7 +257,7 @@ function statusText(
 	w: QuotaRow,
 	now: number,
 	lang: string,
-	t: ReturnType<typeof useTranslation>["t"],
+	t: TFunction,
 ): string {
 	const o = w.outlook;
 	const left = w.resetsAt ? spanText(w.resetsAt - now, lang) : "";
@@ -314,7 +316,7 @@ function WindowRow({
 		<div
 			data-quota-window
 			data-outlook={w.outlook.kind}
-			className="grid min-h-7 grid-cols-[64px_minmax(0,1fr)_38px] items-center gap-x-3 gap-y-0.5 text-xs @max-xl:py-1.5 @xl:grid-cols-[68px_minmax(0,1fr)_38px_140px]"
+			className="grid min-h-7 grid-cols-[64px_minmax(0,1fr)_38px] items-center gap-x-3 gap-y-0.5 text-xs @max-xl:py-1.5 @xl:grid-cols-[68px_minmax(0,1fr)_38px_172px]"
 		>
 			<span className="truncate text-muted">
 				{windowName(w, i18n.language)}
@@ -525,6 +527,7 @@ function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 		{ keep: true, pollMs: 300_000 },
 	);
 	const total = data ? tokensOf(data.total) : 0;
+	if (data && total === 0) return null;
 	const top = (data?.groups ?? [])
 		.filter((g) => g.key !== OTHER_KEY && tokensOf(g) > 0)
 		.toSorted((x, y) => tokensOf(y) - tokensOf(x))
@@ -536,9 +539,10 @@ function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 	return (
 		<StatsCard
 			testId="quota-spend"
+			className="@3xl:only:col-span-2"
 			title={
 				<span className="flex items-center gap-1.5">
-					<ModelLogo model={a.logo} size={14} />
+					<ModelLogo provider={a.logo} size={14} />
 					{t("stats.quota.spend", {
 						name: a.name,
 						v: spanText(w?.ms ?? 0, i18n.language),
@@ -562,9 +566,6 @@ function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 			}
 		>
 			{isPending && <Skeleton variant="block" height={96} />}
-			{data && total === 0 && (
-				<EmptyLine>{t("stats.quota.spendNone")}</EmptyLine>
-			)}
 			{top.map((g) => {
 				const share = tokensOf(g) / total;
 				const body = (

@@ -297,6 +297,8 @@ export function comparisonOf(
 		from.getTime() < addDays(new Date(earliestTs), 0).getTime()
 	)
 		return "short";
+	// 零点刚过的那一分钟里前一段还是空的
+	if (to <= from) return null;
 	return {
 		from: from.getTime(),
 		to: to.getTime(),
@@ -309,6 +311,41 @@ export function comparisonOf(
 						? "yesterday"
 						: "dayBefore",
 	};
+}
+
+/**
+ * 把前一段（到 `from` 为止的整段）的各桶对到本段的桶上，对不上的给 `undefined`：上个月比本月长时多出的几天不要；
+ * 小时按第几天的几点对，夏令时少了或多了一小时也不错位。
+ */
+export function alignPrevious<T extends { start?: number }>(
+	points: readonly { start: number }[],
+	from: number,
+	prev: readonly T[],
+	prevFrom: number,
+	grain: Grain,
+	value: (g: T) => number,
+): (number | undefined)[] {
+	if (grain !== "hour")
+		return points.map((_, i) => {
+			const g = prev[i];
+			return g && value(g);
+		});
+	const slot = (ts: number, base: number) => {
+		const d = new Date(ts);
+		const day = Math.round((addDays(d, 0).getTime() - base) / 86_400_000);
+		return `${day}:${d.getHours()}`;
+	};
+	const sums = new Map<string, number>();
+	for (const g of prev) {
+		const k = slot(g.start ?? 0, prevFrom);
+		sums.set(k, (sums.get(k) ?? 0) + value(g));
+	}
+	return points.map((p) => {
+		const k = slot(p.start, from);
+		const v = sums.get(k);
+		sums.delete(k);
+		return v;
+	});
 }
 
 /** 活动图的窗口：到今天为止的 `weeks` 个整周（周一起），最后一周到今天。 */

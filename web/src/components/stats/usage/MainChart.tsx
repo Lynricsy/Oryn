@@ -107,7 +107,7 @@ export function MainChart({
 	markLabel?: string;
 	compared: boolean;
 	onCompare: (on: boolean) => void;
-	marks?: number[];
+	marks?: (number | undefined)[];
 	/** 某一桶里占大头的线程标题 */
 	peakThread: (i: number) => string | undefined;
 	/** 与圆环、明细表联动的那一项 */
@@ -139,9 +139,12 @@ export function MainChart({
 	);
 	const fmt = (v: number) => formatMetric(metric, v);
 	const alone = series.some((s) => s.key === only) ? only : null;
-	const shown = alone
-		? values.map((row) => row.map((v, k) => (series[k]?.key === alone ? v : 0)))
-		: values;
+	const shown =
+		alone !== null
+			? values.map((row) =>
+					row.map((v, k) => (series[k]?.key === alone ? v : 0)),
+				)
+			: values;
 	const sums = shown.map((r) => r.reduce((a, b) => a + b, 0));
 	const all = sums.reduce((a, b) => a + b, 0);
 	const average = counted > 1 ? all / counted : undefined;
@@ -153,19 +156,20 @@ export function MainChart({
 	const median = order[Math.floor(order.length / 2)]?.v ?? 0;
 	const second = order[1];
 	// 第二个高点只在确实突出、又离第一个够远时才标
-	const notes = alone
-		? []
-		: [
-				peak,
-				second &&
-				peak &&
-				second.v > median * 2.4 &&
-				Math.abs(second.i - peak.i) > buckets.length / (compact ? 3 : 6)
-					? second
-					: undefined,
-			]
-				.filter((x) => x !== undefined)
-				.map((x) => ({ i: x.i, text: peakThread(x.i) }));
+	const notes =
+		alone !== null
+			? []
+			: [
+					peak,
+					second &&
+					peak &&
+					second.v > median * 2.4 &&
+					Math.abs(second.i - peak.i) > buckets.length / (compact ? 3 : 6)
+						? second
+						: undefined,
+				]
+					.filter((x) => x !== undefined)
+					.map((x) => ({ i: x.i, text: peakThread(x.i) }));
 	const cur = sel && sel.i < elapsed ? sel.i : null;
 	const title = t(`stats.perBucket.${grain}`, {
 		metric: t(`stats.metricTitle.${metric}`),
@@ -256,7 +260,7 @@ export function MainChart({
 									e.pointerType === "mouse" && onHot(s.key)
 								}
 								onPointerLeave={() => onHot(null)}
-								className={`-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-opacity hover:bg-hover ${alone && alone !== s.key ? "opacity-45" : ""} ${cur !== null && v === 0 ? "opacity-45" : ""}`}
+								className={`-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-opacity hover:bg-hover ${alone !== null && alone !== s.key ? "opacity-45" : ""} ${cur !== null && v === 0 ? "opacity-45" : ""}`}
 							>
 								<Swatch color={s.color} />
 								{s.model && !compact && <ModelLogo model={s.model} size={12} />}
@@ -329,7 +333,7 @@ export function MainChart({
 						minHeight={compact ? 218 : 260}
 						elapsed={elapsed}
 						average={average}
-						marks={compared && !alone ? marks : undefined}
+						marks={compared && alone === null ? marks : undefined}
 						notes={notes}
 						now={nowAt}
 						nowLabel={t("stats.main.now")}
@@ -360,7 +364,7 @@ export function MainChart({
 						{t(`stats.average.${grain}`, { v: fmt(average) })}
 					</span>
 				)}
-				{compared && marks && !alone && (
+				{compared && marks && alone === null && (
 					<span className="flex items-center gap-1.5">
 						<i
 							aria-hidden

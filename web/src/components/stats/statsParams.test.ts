@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	alignPrevious,
 	coarseGrain,
 	comparisonOf,
 	DEFAULT_PARAMS,
@@ -186,5 +187,53 @@ describe("URL 往返", () => {
 				new URLSearchParams("range=custom&from=2026-02-30&to=2026-03-01"),
 			).range,
 		).toBe("30d");
+	});
+});
+
+describe("前一段的边界", () => {
+	it("零点刚过的那一分钟没有可比的前一段", () => {
+		const midnight = new Date(2026, 11, 1, 0, 0, 30).getTime();
+		const minute = new Date(2026, 11, 1).getTime();
+		for (const range of ["today", "month"] as const)
+			expect(
+				comparisonOf(range, statsWindow({ range }, midnight), minute, 1),
+			).toBeNull();
+	});
+
+	const value = (g: { v: number }) => g.v;
+
+	it("小时按钟点对：本段少一小时时后面不错位，前一段没有的不给数", () => {
+		const at = (d: number, h: number) => new Date(2026, 5, d, h).getTime();
+		const hours = Array.from({ length: 24 }, (_, h) => h);
+		const points = hours
+			.filter((h) => h !== 2)
+			.map((h) => ({ start: at(11, h) }));
+		const prev = hours
+			.filter((h) => h !== 5)
+			.map((h) => ({ start: at(10, h), v: h }));
+		const out = alignPrevious(
+			points,
+			at(11, 0),
+			prev,
+			at(10, 0),
+			"hour",
+			value,
+		);
+		expect(out).toEqual(
+			hours.filter((h) => h !== 2).map((h) => (h === 5 ? undefined : h)),
+		);
+	});
+
+	it("上个月更短：多出来的几天没有数", () => {
+		const points = Array.from({ length: 31 }, (_, i) => ({
+			start: new Date(2026, 2, i + 1).getTime(),
+		}));
+		const prev = Array.from({ length: 28 }, (_, i) => ({
+			start: new Date(2026, 1, i + 1).getTime(),
+			v: i,
+		}));
+		const out = alignPrevious(points, 0, prev, 0, "day", value);
+		expect(out).toHaveLength(31);
+		expect(out.slice(26)).toEqual([26, 27, undefined, undefined, undefined]);
 	});
 });

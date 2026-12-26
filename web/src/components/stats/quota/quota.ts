@@ -27,7 +27,7 @@ export interface QuotaAccount {
 	key: string;
 	provider: string;
 	name: string;
-	/** 品牌标志用的 `<provider>/` */
+	/** 品牌标志用的供应商名 */
 	logo: string;
 	email?: string;
 	plan?: string;
@@ -44,9 +44,9 @@ export interface QuotaAccount {
 }
 
 const NAMES: Record<string, [name: string, logo: string]> = {
-	anthropic: ["Claude Code", "anthropic/"],
-	"openai-codex": ["Codex", "openai/"],
-	stencil: ["Stencil", "stencil/"],
+	anthropic: ["Claude Code", "anthropic"],
+	"openai-codex": ["Codex", "openai"],
+	stencil: ["Stencil", "stencil"],
 };
 
 /** 「Claude 7 Day (Opus)」→「Opus」 */
@@ -67,7 +67,7 @@ export function quotaAccounts(
 ): QuotaAccount[] {
 	const out: QuotaAccount[] = [];
 	for (const p of logins?.providers ?? []) {
-		const [name, logo] = NAMES[p.provider] ?? [p.provider, `${p.provider}/`];
+		const [name, logo] = NAMES[p.provider] ?? [p.provider, p.provider];
 		const live = p.accounts.filter((a) => !a.disabled);
 		for (const a of p.accounts) {
 			// 用 API key 登录的没有套餐额度
@@ -107,7 +107,7 @@ export function quotaAccounts(
 			key: "antigravity",
 			provider: "antigravity",
 			name: "Antigravity",
-			logo: "google/",
+			logo: "google",
 			email: agy.account.email,
 			at: agy.quota.fetchedAt,
 			disabled: false,
@@ -186,8 +186,8 @@ export function urgency(o: Outlook, used: number | undefined): number {
 	);
 }
 
-/** 「1 天 13 小时」「2 小时 6 分钟」：最多两级单位。 */
-export function spanText(ms: number, lang: string): string {
+/** 「1 天 13 小时」「2 小时 6 分钟」：最多两级单位；`levels` 给 1 时只写大的那一级。 */
+export function spanText(ms: number, lang: string, levels = 2): string {
 	const min = Math.max(1, Math.round(ms / 60_000));
 	const unit = (n: number, u: string) =>
 		new Intl.NumberFormat(lang, {
@@ -204,6 +204,7 @@ export function spanText(ms: number, lang: string): string {
 			: [h && unit(h, "hour"), m && unit(m, "minute")]
 	)
 		.filter(Boolean)
+		.slice(0, levels)
 		.join(" ");
 }
 

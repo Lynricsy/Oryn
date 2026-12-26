@@ -10909,13 +10909,13 @@
 			"used": "已用",
 			"left": "剩余",
 			"sort": {
-				"label": "排序",
 				"risk": "快用完的在前",
 				"reset": "快重置的在前",
 				"name": "按名字"
 			},
 			"refresh": "刷新额度",
 			"fetched": "{{at}}读取",
+			"fetchedNow": "刚刚读取",
 			"allModels": "所有模型",
 			"only": "只算 {{name}}",
 			"early": "约 {{v}}后用完",
@@ -10945,7 +10945,6 @@
 			"spendSince": "{{at}} 起 · {{n}} token",
 			"spendTip": "占比怎么算",
 			"spendHint": "按 token 算，只含 Oryn 里的用量。各家怎么折算额度没有公布，只能看个大概。",
-			"spendNone": "Oryn 里没有用它",
 			"empty": "没有订阅账号",
 			"emptyHint": "用 Claude Code、Codex、Stencil 或 Antigravity 的订阅登录后，这里显示额度。",
 			"signIn": "去登录"
