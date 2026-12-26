@@ -97,7 +97,7 @@ func TestStatusProjectsAccountScopedUsage(t *testing.T) {
 				http.Error(w, "stale", 500)
 				return
 			}
-			w.Write([]byte(`{"reports":[{"provider":"stencil","metadata":{"credentialId":2,"subscriptionPlan":"Pass","token":"secret"},"fetchedAt":100,"limits":[{"label":"weekly","amount":{"usedFraction":0,"remaining":50},"window":{"resetsAt":123}}],"resetCredits":{"availableCount":0}},{"provider":"anthropic","metadata":{"credentialId":1},"fetchedAt":101}]}`))
+			w.Write([]byte(`{"reports":[{"provider":"stencil","metadata":{"credentialId":2,"subscriptionPlan":"Pass","token":"secret"},"fetchedAt":100,"limits":[{"label":"weekly","amount":{"usedFraction":0,"remaining":50},"window":{"resetsAt":123,"durationMs":604800000}}],"resetCredits":{"availableCount":0}},{"provider":"anthropic","metadata":{"credentialId":1},"fetchedAt":101}]}`))
 		case "/v1/pi/models":
 			if r.Header.Get("Authorization") != "Bearer scoped" {
 				http.Error(w, "scope", 401)
@@ -126,6 +126,7 @@ func TestStatusProjectsAccountScopedUsage(t *testing.T) {
 	require.Zero(t, *acc[1].Quota.AvailableResets)
 	require.Zero(t, *acc[1].Quota.Limits[0].UsedFraction)
 	require.Equal(t, int64(123), *acc[1].Quota.Limits[0].ResetsAt)
+	require.Equal(t, int64(604800000), *acc[1].Quota.Limits[0].WindowMs)
 	require.Equal(t, int64(4000000000000), *acc[1].BlockedUntil)
 	require.True(t, *st.Providers[2].Accounts[0].Disabled)
 	require.Len(t, st.Providers[0].Models, 2)
