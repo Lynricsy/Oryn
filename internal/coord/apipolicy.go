@@ -131,6 +131,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace",
 		"mountThreadLinkedRepo")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
+	set("threads", opRead, none, "listThreadChecks")
+	set("threads", opDeny, deny(denyHuman), "startThreadCheck", "cancelThreadCheck")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")

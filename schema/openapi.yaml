@@ -2755,6 +2755,57 @@ paths:
               schema: { $ref: '#/components/schemas/ThreadExportConflict' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/checks:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listThreadChecks
+      summary: 这个线程做过的检查（新的在前）
+      responses:
+        '200':
+          description: 检查列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadCheckList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: startThreadCheck
+      summary: 换一个模型检查这个线程做完的内容
+      description: |
+        在一次性的环境里放一份线程当前改动的副本，由 `role` 或 `model` 指定的 agent 检查，查完删掉环境。立即返回，进度看 `state`。
+        错误：`thread_busy`（线程还在做）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner 或 box 上、不可信的线程）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartThreadCheckRequest' }
+      responses:
+        '201':
+          description: 已开始
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadCheck' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/checks/{checkId}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: checkId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [threads]
+      operationId: cancelThreadCheck
+      summary: 不查了。已经结束的原样返回
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadCheck' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/shares:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -27391,6 +27442,72 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
+    StartThreadCheckRequest:
+      type: object
+      description: '`role` 与 `model` 恰好给一个'
+      properties:
+        role: { type: string, maxLength: 128, description: 模型角色 }
+        model: { $ref: '#/components/schemas/ModelRef' }
+        thinkingLevel: { type: string, maxLength: 32, description: 缺省 medium }
+        focus: { type: string, maxLength: 500, description: 重点查什么 }
+    ThreadCheckState:
+      type: string
+      enum: [preparing, running, passed, changes, failed, canceled]
+      description: |
+        `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+    ThreadCheckReason:
+      type: string
+      enum: [env, agent, quota, timeout, silent, same, void]
+      description: |
+        没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+        作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+    ThreadCheckItem:
+      type: object
+      required: [title, detail]
+      properties:
+        title: { type: string }
+        detail: { type: string }
+        path: { type: string, description: 相对仓库根目录 }
+        line: { type: integer }
+    ThreadCheckVerdict:
+      type: object
+      required: [pass, summary, checked, items]
+      properties:
+        pass: { type: boolean }
+        summary: { type: string }
+        checked: { type: array, items: { type: string }, description: 查了哪些 }
+        items: { type: array, items: { $ref: '#/components/schemas/ThreadCheckItem' } }
+    ThreadCheck:
+      type: object
+      required: [id, threadId, state, costUsd, createdAt]
+      properties:
+        id: { type: string }
+        threadId: { type: string }
+        state: { $ref: '#/components/schemas/ThreadCheckState' }
+        reason: { $ref: '#/components/schemas/ThreadCheckReason' }
+        detail: { type: string, description: 没查成的原因原文 }
+        role: { type: string }
+        model: { type: string, description: 'provider/id' }
+        focus: { type: string }
+        head: { type: string, description: 查的是哪个提交 }
+        snapshot: { type: string, description: 含未提交改动的快照；与 head 相同表示没有未提交的改动 }
+        checkThreadId: { type: string, description: 检查的对话 }
+        verdict: { $ref: '#/components/schemas/ThreadCheckVerdict' }
+        costUsd: { type: number, format: double }
+        createdAt: { type: integer, format: int64 }
+        readyAt: { type: integer, format: int64, description: 环境就绪、开始查的时刻 }
+        finishedAt: { type: integer, format: int64 }
+    ThreadCheckList:
+      type: object
+      required: [checks]
+      properties:
+        checks: { type: array, items: { $ref: '#/components/schemas/ThreadCheck' } }
+    OrbSyncApplied:
+      type: object
+      description: 'orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空'
+      required: [root]
+      properties:
+        root: { type: string, description: 仓库根目录 }
     KeptCommit:
       type: object
       required: [sha, subject]
@@ -30665,6 +30782,9 @@ components:
           description: 工作线程允许的工具白名单（省略 = 不限制；空数组 `[]` = 禁用全部内置工具；由 orbd 在启动时与实际注册工具取交集生效）；只有普通工作线程接受
           items: { type: string }
           x-go-type-skip-optional-pointer: false
+        bare:
+          type: boolean
+          description: 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受
         # 全局语言设置（由控制面下发；orbd 以 ORYN_LANGUAGE 传入 omp，约束标题生成与工具调用 intent 的语言；省略时不设置）
         language: { $ref: '#/components/schemas/LanguageCode' }
         viewTools:

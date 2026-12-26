@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -187,4 +188,26 @@ func (b MessageBranch) LastRole(ctx context.Context) (role string, err error) {
 		return role == ""
 	})
 	return role, err
+}
+
+// BranchModels 返回活动分支上助手消息实际用过的模型 id（去重，按首次出现）。不含子 agent 用的。
+func (s *Service) BranchModels(ctx context.Context, id string) ([]string, error) {
+	b, err := s.MessageBranch(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = b.Forward(ctx, func(e transcript.Entry) bool {
+		var p struct {
+			Message struct {
+				Role  string `json:"role"`
+				Model string `json:"model"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil && p.Message.Role == "assistant" && p.Message.Model != "" && !slices.Contains(out, p.Message.Model) {
+			out = append(out, p.Message.Model)
+		}
+		return true
+	})
+	return out, err
 }

@@ -6935,6 +6935,69 @@ func (e ThreadAsideStatus) Valid() bool {
 	}
 }
 
+// Defines values for ThreadCheckReason.
+const (
+	ThreadCheckReasonAgent   ThreadCheckReason = "agent"
+	ThreadCheckReasonEnv     ThreadCheckReason = "env"
+	ThreadCheckReasonQuota   ThreadCheckReason = "quota"
+	ThreadCheckReasonSame    ThreadCheckReason = "same"
+	ThreadCheckReasonSilent  ThreadCheckReason = "silent"
+	ThreadCheckReasonTimeout ThreadCheckReason = "timeout"
+	ThreadCheckReasonVoid    ThreadCheckReason = "void"
+)
+
+// Valid indicates whether the value is a known member of the ThreadCheckReason enum.
+func (e ThreadCheckReason) Valid() bool {
+	switch e {
+	case ThreadCheckReasonAgent:
+		return true
+	case ThreadCheckReasonEnv:
+		return true
+	case ThreadCheckReasonQuota:
+		return true
+	case ThreadCheckReasonSame:
+		return true
+	case ThreadCheckReasonSilent:
+		return true
+	case ThreadCheckReasonTimeout:
+		return true
+	case ThreadCheckReasonVoid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadCheckState.
+const (
+	ThreadCheckStateCanceled  ThreadCheckState = "canceled"
+	ThreadCheckStateChanges   ThreadCheckState = "changes"
+	ThreadCheckStateFailed    ThreadCheckState = "failed"
+	ThreadCheckStatePassed    ThreadCheckState = "passed"
+	ThreadCheckStatePreparing ThreadCheckState = "preparing"
+	ThreadCheckStateRunning   ThreadCheckState = "running"
+)
+
+// Valid indicates whether the value is a known member of the ThreadCheckState enum.
+func (e ThreadCheckState) Valid() bool {
+	switch e {
+	case ThreadCheckStateCanceled:
+		return true
+	case ThreadCheckStateChanges:
+		return true
+	case ThreadCheckStateFailed:
+		return true
+	case ThreadCheckStatePassed:
+		return true
+	case ThreadCheckStatePreparing:
+		return true
+	case ThreadCheckStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadErrorCause.
 const (
 	AgentStartFailed  ThreadErrorCause = "agent_start_failed"
@@ -15090,6 +15153,9 @@ type LinkCtlAgentStartParams struct {
 	// AppendSystemPrompt 追加到工作线程系统提示词末尾的文本（由 orbd 写入文件并以 `--append-system-prompt` 传入 omp）；只有普通工作线程接受
 	AppendSystemPrompt *string `json:"appendSystemPrompt,omitempty"`
 
+	// Bare 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受
+	Bare *bool `json:"bare,omitempty"`
+
 	// Cwd runner 形态（M11b）必填，且须在声明的目录或已登记的 worktree 之内（否则 `dir_not_served`）；`sessionDir` 须在 `$HOME/.oryn/threads/` 之下
 	Cwd string            `json:"cwd"`
 	Env map[string]string `json:"env"`
@@ -19506,6 +19572,12 @@ type OrbSwapRequest struct {
 // `transfer` 为 quiesce → export → create_orb → import → probe → rebind；`restore` 为 create_orb → import → probe → rebind。客户端应容忍未知值。
 type OrbSwapStage string
 
+// OrbSyncApplied orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空
+type OrbSyncApplied struct {
+	// Root 仓库根目录
+	Root string `json:"root"`
+}
+
 // OrbSyncBundle defines model for OrbSyncBundle.
 type OrbSyncBundle struct {
 	ID   string `json:"id"`
@@ -23773,6 +23845,19 @@ type SSHTestResult struct {
 	Snapshot *SSHSnapshot `json:"snapshot,omitempty"`
 }
 
+// StartThreadCheckRequest `role` 与 `model` 恰好给一个
+type StartThreadCheckRequest struct {
+	// Focus 重点查什么
+	Focus *string   `json:"focus,omitempty"`
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Role 模型角色
+	Role *string `json:"role,omitempty"`
+
+	// ThinkingLevel 缺省 medium
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
 // StatsBackfill 历史回填进度（线程数）；完成后不出现
 type StatsBackfill struct {
 	Done  int64 `json:"done"`
@@ -24108,6 +24193,73 @@ type ThreadBrowserRelay struct {
 type ThreadBrowserRelayBindRequest struct {
 	// DeviceID `dev_<ulid>`
 	DeviceID DeviceID `json:"deviceId"`
+}
+
+// ThreadCheck defines model for ThreadCheck.
+type ThreadCheck struct {
+	// CheckThreadID 检查的对话
+	CheckThreadID *string `json:"checkThreadId,omitempty"`
+	CostUsd       float64 `json:"costUsd"`
+	CreatedAt     int64   `json:"createdAt"`
+
+	// Detail 没查成的原因原文
+	Detail     *string `json:"detail,omitempty"`
+	FinishedAt *int64  `json:"finishedAt,omitempty"`
+	Focus      *string `json:"focus,omitempty"`
+
+	// Head 查的是哪个提交
+	Head *string `json:"head,omitempty"`
+	ID   string  `json:"id"`
+
+	// Model provider/id
+	Model *string `json:"model,omitempty"`
+
+	// ReadyAt 环境就绪、开始查的时刻
+	ReadyAt *int64 `json:"readyAt,omitempty"`
+
+	// Reason 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+	// 作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+	Reason *ThreadCheckReason `json:"reason,omitempty"`
+	Role   *string            `json:"role,omitempty"`
+
+	// Snapshot 含未提交改动的快照；与 head 相同表示没有未提交的改动
+	Snapshot *string `json:"snapshot,omitempty"`
+
+	// State `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+	State    ThreadCheckState    `json:"state"`
+	ThreadID string              `json:"threadId"`
+	Verdict  *ThreadCheckVerdict `json:"verdict,omitempty"`
+}
+
+// ThreadCheckItem defines model for ThreadCheckItem.
+type ThreadCheckItem struct {
+	Detail string `json:"detail"`
+	Line   *int   `json:"line,omitempty"`
+
+	// Path 相对仓库根目录
+	Path  *string `json:"path,omitempty"`
+	Title string  `json:"title"`
+}
+
+// ThreadCheckList defines model for ThreadCheckList.
+type ThreadCheckList struct {
+	Checks []ThreadCheck `json:"checks"`
+}
+
+// ThreadCheckReason 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+// 作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+type ThreadCheckReason string
+
+// ThreadCheckState `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+type ThreadCheckState string
+
+// ThreadCheckVerdict defines model for ThreadCheckVerdict.
+type ThreadCheckVerdict struct {
+	// Checked 查了哪些
+	Checked []string          `json:"checked"`
+	Items   []ThreadCheckItem `json:"items"`
+	Pass    bool              `json:"pass"`
+	Summary string            `json:"summary"`
 }
 
 // ThreadDraft defines model for ThreadDraft.
@@ -28941,6 +29093,9 @@ type UpdateThreadJSONRequestBody = ThreadPatch
 
 // BindThreadBrowserRelayJSONRequestBody defines body for BindThreadBrowserRelay for application/json ContentType.
 type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
+
+// StartThreadCheckJSONRequestBody defines body for StartThreadCheck for application/json ContentType.
+type StartThreadCheckJSONRequestBody = StartThreadCheckRequest
 
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
@@ -34275,6 +34430,15 @@ type ServerInterface interface {
 	// BindThreadBrowserRelay 绑定线程到指定本机浏览器扩展设备（M27）
 	// (PUT /api/v1/threads/{id}/browser-relay)
 	BindThreadBrowserRelay(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListThreadChecks 这个线程做过的检查（新的在前）
+	// (GET /api/v1/threads/{id}/checks)
+	ListThreadChecks(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// StartThreadCheck 换一个模型检查这个线程做完的内容
+	// (POST /api/v1/threads/{id}/checks)
+	StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// CancelThreadCheck 不查了。已经结束的原样返回
+	// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
+	CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string)
 	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 	// (GET /api/v1/threads/{id}/composer-draft)
 	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -38103,6 +38267,24 @@ func (_ Unimplemented) GetThreadBrowserRelay(w http.ResponseWriter, r *http.Requ
 // BindThreadBrowserRelay 绑定线程到指定本机浏览器扩展设备（M27）
 // (PUT /api/v1/threads/{id}/browser-relay)
 func (_ Unimplemented) BindThreadBrowserRelay(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListThreadChecks 这个线程做过的检查（新的在前）
+// (GET /api/v1/threads/{id}/checks)
+func (_ Unimplemented) ListThreadChecks(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartThreadCheck 换一个模型检查这个线程做完的内容
+// (POST /api/v1/threads/{id}/checks)
+func (_ Unimplemented) StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelThreadCheck 不查了。已经结束的原样返回
+// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
+func (_ Unimplemented) CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -56369,6 +56551,93 @@ func (siw *ServerInterfaceWrapper) BindThreadBrowserRelay(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// ListThreadChecks operation middleware
+func (siw *ServerInterfaceWrapper) ListThreadChecks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListThreadChecks(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartThreadCheck operation middleware
+func (siw *ServerInterfaceWrapper) StartThreadCheck(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartThreadCheck(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelThreadCheck operation middleware
+func (siw *ServerInterfaceWrapper) CancelThreadCheck(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkId" -------------
+	var checkID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkId", chi.URLParam(r, "checkId"), &checkID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelThreadCheck(w, r, id, checkID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetComposerDraft operation middleware
 func (siw *ServerInterfaceWrapper) GetComposerDraft(w http.ResponseWriter, r *http.Request) {
 
@@ -59391,6 +59660,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.ListThreadChecks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.StartThreadCheck)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks/{checkId}/cancel", wrapper.CancelThreadCheck)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)

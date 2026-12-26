@@ -40,6 +40,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/desktop"
 	"github.com/Lynricsy/Oryn/internal/diskwatch"
 	"github.com/Lynricsy/Oryn/internal/egress"
@@ -227,6 +228,8 @@ type Server struct {
 	Disk   *diskwatch.Watcher
 	Hub    *realtime.Hub
 	Notify *notify.Service
+	// Checks 是「做完换人查」。
+	Checks *crosscheck.Service
 	// Research 是 M26 全局助手的后台研究。
 	Research *research.Service
 	Share    *share.Service
@@ -708,6 +711,8 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
+	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs)
+	s.Threads.AddObserver(s.Checks)
 	// M14：GitHub 集成（webhook、轮询、回流在 Run 里；线程按自动化身份给新 orb 取 GitHub 身份）
 	s.GitHub = github.New(github.Config{
 		PublicURL: cfg.PublicURL, APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, Box: box, Changed: s.Hub.GitHubChanged,
@@ -929,6 +934,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Coord.Run(runCtx)
 	s.Threads.ResumeSends()
 	go s.Research.Run(runCtx)
+	go s.Checks.Run(runCtx)
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
@@ -1080,6 +1086,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.BrowserRelay = &api.BrowserRelayDeps{Service: s.BrowserRelay}
 	s.API.Coord = &api.CoordDeps{Service: s.Coord, Host: s.Host}
 	s.API.Research = &api.ResearchDeps{Service: s.Research}
+	s.API.Checks = s.Checks
 	s.API.Schedules = &api.ScheduleDeps{Service: s.Schedules}
 	s.API.Stats = &api.StatsDeps{Service: s.Stats}
 	s.API.Ops = &api.OpsDeps{Conf: s.Ops}

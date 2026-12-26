@@ -615,6 +615,13 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 		}
 		p.ProjectConfig = cfg
 	}
+	if orb.CheckOnly {
+		// 检查环境只看代码、跑测试：MCP 服务器与 SSH 主机能改到主人别处的东西，都不给
+		p.OmpHome = filterUntrustedMCP(p.OmpHome, nil)
+		if p.ProjectConfig != nil {
+			p.ProjectConfig.Files = filterUntrustedMCP(p.ProjectConfig.Files, nil)
+		}
+	}
 	// M43：全局与项目层 mcp.json 里的 OAuth 服务器改写成经出站代理 /mcp/<key>，令牌由控制面注入，不进 orb。
 	if err := rewriteOrbMCP(&plan, p.OmpHome, mcpEnv); err != nil {
 		return plan, err
@@ -624,7 +631,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 			return plan, err
 		}
 	}
-	if d.SSH != nil {
+	if d.SSH != nil && !orb.CheckOnly {
 		cfg, err := d.SSH.OrbConfig(ctx, orb)
 		if err != nil {
 			return plan, fmt.Errorf("读取 SSH 主机: %w", err)

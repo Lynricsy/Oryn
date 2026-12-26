@@ -51,6 +51,7 @@ import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
+import { MockChecks } from "./checks";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
@@ -1425,6 +1426,7 @@ export class MockServer {
 	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly asides = new Map<string, Schemas["ThreadAside"][]>();
+	private readonly checks = new MockChecks();
 	private readonly btwTimers = new Map<
 		string,
 		{ recordId: string; timer: ReturnType<typeof setInterval> }
@@ -3898,6 +3900,31 @@ export class MockServer {
 			const t = this.threads.get(linkedMatch[1] ?? "");
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.mountLinkedRepo(t, await body());
+		}
+		const checkMatch = /^threads\/([^/]+)\/checks(?:\/([^/]+)\/cancel)?$/.exec(
+			p,
+		);
+		if (checkMatch) {
+			const t = this.threads.get(checkMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			if (checkMatch[2]) {
+				const c = this.checks.cancel(t.id, checkMatch[2]);
+				return c ? json(c) : json({ code: "not_found", message: "check" }, 404);
+			}
+			if (m === "GET") return json({ checks: this.checks.list(t.id) });
+			if (t.state !== "idle")
+				return json({ code: "thread_busy", message: t.state }, 409);
+			if (this.checks.running(t.id))
+				return json({ code: "check_running", message: "checking" }, 409);
+			const id = `chk_${++this.idSeq}`;
+			return json(
+				this.checks.start(
+					t.id,
+					id,
+					(await body()) as Schemas["StartThreadCheckRequest"],
+				),
+				201,
+			);
 		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {

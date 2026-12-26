@@ -1357,6 +1357,7 @@ type Orb struct {
 	LostAt                      *int64  `json:"lostAt"`
 	LostReason                  *string `json:"lostReason"`
 	Rescue                      *string `json:"rescue"`
+	CheckOnly                   bool    `json:"checkOnly"`
 }
 
 type OrbAttachmentCopy struct {
@@ -2454,6 +2455,28 @@ type ThreadChatSecretRef struct {
 	ThreadID  string `json:"threadId"`
 	SecretID  string `json:"secretId"`
 	CreatedAt int64  `json:"createdAt"`
+}
+
+type ThreadCheck struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	State         string  `json:"state"`
+	Reason        string  `json:"reason"`
+	Detail        string  `json:"detail"`
+	Role          string  `json:"role"`
+	Model         string  `json:"model"`
+	ThinkingLevel string  `json:"thinkingLevel"`
+	Focus         string  `json:"focus"`
+	Head          string  `json:"head"`
+	Snapshot      string  `json:"snapshot"`
+	OrbID         *string `json:"orbId"`
+	CheckThreadID *string `json:"checkThreadId"`
+	Attempts      int64   `json:"attempts"`
+	Asked         int64   `json:"asked"`
+	Verdict       string  `json:"verdict"`
+	CreatedAt     int64   `json:"createdAt"`
+	ReadyAt       *int64  `json:"readyAt"`
+	FinishedAt    *int64  `json:"finishedAt"`
 }
 
 type ThreadCommit struct {
