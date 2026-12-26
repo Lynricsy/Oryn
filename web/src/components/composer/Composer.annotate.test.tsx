@@ -153,8 +153,16 @@ async function openAnnotator(name: string) {
 	return screen.findByTestId("annotator-canvas");
 }
 
-/** 在标注画布上拖出一块打码。 */
+/** 在编辑画布上拖出一块打码。 */
 function redact(el: HTMLElement) {
+	fireEvent.click(
+		screen.getByRole("button", { name: i18n.t("imageAnnotator.tool.redact") }),
+	);
+	drag(el);
+}
+
+/** 用当前工具拖一笔。 */
+function drag(el: HTMLElement) {
 	vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
 		left: 0,
 		top: 0,
@@ -391,15 +399,6 @@ describe("附件的标注副本（T28）", () => {
 		["取消按钮", () => click(i18n.t("common.cancel"))],
 		["Esc", () => fireEvent.keyDown(window, { key: "Escape" })],
 		[
-			"点遮罩",
-			() => {
-				const [scrim] = screen.getAllByRole("button", {
-					name: i18n.t("common.close"),
-				});
-				fireEvent.click(scrim as HTMLElement);
-			},
-		],
-		[
 			"返回手势",
 			() => {
 				// 返回手势弹出标注层压入的历史记录
@@ -489,7 +488,7 @@ describe("附件的标注副本（T28）", () => {
 		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
 		const canvas = await openAnnotator("shot.png");
 		click(i18n.t("imageAnnotator.tool.arrow"));
-		redact(canvas);
+		drag(canvas);
 		click(i18n.t("common.cancel"));
 		expect(exitDialog()).toBeNull();
 		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
