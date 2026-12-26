@@ -929,6 +929,7 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderAsk": "Type an answer, or pick an option above…",
+		"placeholderAskDigits": "Press a number to choose, or type your answer…",
 		"placeholderBusy": "Steer the running turn…",
 		"sendAs": "Choose how to send",
 		"sendSteer": "Steer (seen this turn)",
@@ -1632,6 +1633,11 @@
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
+		"askKeys": {
+			"submit": "Number keys to choose, Enter to submit",
+			"review": "Press Enter again to submit",
+			"typed": "Treated as typing"
+		},
 		"askSteps": {
 			"label": "Step-by-step answers",
 			"title": "{{title}} ({{n}} questions)",
