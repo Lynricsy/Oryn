@@ -12788,7 +12788,8 @@
 			"misaligned": "The snapshot doesn't match this turn",
 			"git_error": "Git error",
 			"head_moved": "Code was switched or merged in this turn",
-			"legacy": "This turn is older than the undo feature"
+			"legacy": "This turn is older than the undo feature",
+			"resumed": "Files may have changed after the reply"
 		},
 		"noTurn": "Can't find this turn's message",
 		"ask": "Ask the agent",

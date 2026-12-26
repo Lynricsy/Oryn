@@ -12788,7 +12788,8 @@
 			"misaligned": "快照和这一轮对不上",
 			"git_error": "git 出错",
 			"head_moved": "这一轮切换或合并过代码",
-			"legacy": "这一轮早于撤回功能"
+			"legacy": "这一轮早于撤回功能",
+			"resumed": "结论后可能又改过文件"
 		},
 		"noTurn": "找不到这一轮的消息",
 		"ask": "让 agent 撤",

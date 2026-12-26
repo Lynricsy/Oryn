@@ -145,6 +145,8 @@ const (
 	// 主 agent 的回合屏障：先采集工作树，扩展确认未错过工具边界后才发布为可读快照。
 	MethodSnapshotCapture = "snapshot.capture"
 	MethodSnapshotConfirm = "snapshot.confirm"
+	// 一轮收尾之后没有新的用户消息又接着动手（SnapshotResumedParams）：扩展在工具执行之前发，那一轮从此不能撤回。
+	MethodSnapshotResumed = "snapshot.resumed"
 
 	// 主人撤回、恢复过哪些文件改动是当前对话分支还不知道的（UndoNoticeParams → UndoNoticeResult）；扩展在一轮开始前问。
 	// 只在 orbd.sock 上，runner.sock 不提供。
@@ -269,6 +271,12 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 // Errorf 构造一个控制口错误。
 func Errorf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// SnapshotResumedParams 是 snapshot.resumed 的参数；Turn 是那一轮首条用户消息的 entryId。
+type SnapshotResumedParams struct {
+	ThreadID string `json:"threadId"`
+	Turn     string `json:"turn"`
 }
 
 // UndoNoticeParams 是 undo.notice 的参数。Turns 是当前分支上的用户消息（旧到新），Told 是这条分支上已经说过的事。

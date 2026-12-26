@@ -113,6 +113,32 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 	return struct{}{}, errors.Join(errs...)
 }
 
+// snapshotResumed 实现 snapshot.resumed。拿着起拍用的锁：正在写的撤回写完才放工具去执行，还没开始写的让路。
+func (r *Runtime) snapshotResumed(ctx context.Context, params json.RawMessage) (any, error) {
+	var p orbsock.SnapshotResumedParams
+	if err := decodeSock(params, &p); err != nil {
+		return nil, err
+	}
+	if !validSnapshotTurn(p.Turn) {
+		return nil, orbsock.Errorf(orbsock.CodeInvalidParams, "invalid turn")
+	}
+	t := r.lookupThread(p.ThreadID)
+	if t == nil || t.cwd() == "" {
+		return nil, orbsock.Errorf(orbsock.CodeNotReady, "unknown snapshot thread")
+	}
+	r.lockTurnStart()
+	defer r.undoMu.RUnlock()
+	r.snapshotSaveMu.Lock()
+	defer r.snapshotSaveMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var errs []error
+	for _, repo := range r.snapshotRepos(ctx, t.cwd(), false) {
+		errs = append(errs, r.markResumed(ctx, repo.top, p.Turn))
+	}
+	return struct{}{}, errors.Join(errs...)
+}
+
 func (r *Runtime) snapshotRepos(ctx context.Context, cwd string, capture bool) []capturedTurnTree {
 	var root string
 	dirs := []string{cwd}

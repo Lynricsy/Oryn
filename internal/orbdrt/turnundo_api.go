@@ -80,6 +80,8 @@ func undoReason(s *snapshotTurn) apigen.TurnUndoReason {
 		return apigen.TurnUndoReason(s.Reason)
 	case s.End == "":
 		return apigen.TurnUndoIncomplete
+	case s.Resumed: // 收尾之后的改动不在快照里：撤了会漏，也分不清同一处是谁改的，所以整轮不给撤
+		return apigen.TurnUndoResumed
 	case !s.Noted:
 		return apigen.TurnUndoLegacy
 	case s.Moved:
