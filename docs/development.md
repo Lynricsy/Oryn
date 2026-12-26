@@ -166,7 +166,7 @@ root 下 `e2e/ui-audit/global-setup.ts` 每次运行自动把 Chromium 放进本
 
 ## iOS 自测：x86Sim
 
-开发期手动自测 iOS 包（M52 起），不进 CI。ZenithServerUS（Oryn 登记的 SSH 主机）上的 `x86sim` 用户装有 x86Sim，在 Linux 上运行苹果的 iOS 模拟器运行时，设备 `iphone18pm`（缺省）与 `iphoneduo`。
+开发期手动自测 iOS 包（M52 起），不进 CI。ZenithServerUS（Oryn 登记的 SSH 主机）上的 `x86sim` 用户装有 x86Sim，在 Linux 上运行苹果的 iOS 模拟器运行时，设备 `device-a64-iphone18pm`（缺省）与 `device-a64-iphoneduo`。
 
 - 服务器上不构建（没有 Rust 的 `aarch64-apple-ios-sim` 目标与 XcodeGen），沿用 `mobile.yml` 的 `ios-build` 产物 `ios-sim-build`（保留 3 天；过期了就 `gh workflow run mobile.yml --ref main` 重新跑一次）。
 - 脚本 `web/src-tauri/ci/x86sim.sh`：

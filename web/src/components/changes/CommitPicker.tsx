@@ -7,6 +7,8 @@ import type { ChangeScope, GitCommit } from "./git";
 
 /** 「与分支比较…」项的值：只触发分支名输入，不是一个范围。 */
 const COMPARE = "base:pick";
+/** 「按轮查看」项的值：换到各轮的列表，也不是一个范围。 */
+const TURNS = "turns:list";
 
 function encode(s: ChangeScope): string {
 	return s.scope === "commit" ? `commit:${s.sha}` : s.scope;
@@ -21,6 +23,7 @@ export function CommitPicker({
 	value,
 	onChange,
 	onCompareBranch,
+	onByTurn,
 	baseName,
 	commits,
 	truncated,
@@ -29,6 +32,8 @@ export function CommitPicker({
 	onChange(s: ChangeScope): void;
 	/** 选中「与分支比较…」：由面板弹出分支名输入；选择器保持原范围 */
 	onCompareBranch(): void;
+	/** 选中「按轮查看」；环境不支持时不给 */
+	onByTurn?(): void;
 	/** 基线分支名；无基线时「全部改动」等同「仅未提交」 */
 	baseName?: string;
 	commits: GitCommit[];
@@ -49,6 +54,7 @@ export function CommitPicker({
 			onChange={(v) => {
 				// 受控：不调用 onChange 时，下拉框回到当前范围
 				if (v === COMPARE) onCompareBranch();
+				else if (v === TURNS) onByTurn?.();
 				else onChange(decode(v));
 			}}
 			options={[
@@ -60,6 +66,7 @@ export function CommitPicker({
 				},
 				{ value: "uncommitted", label: t("changes.scope.uncommitted") },
 				{ value: COMPARE, label: t("changes.scope.compareBranch") },
+				...(onByTurn ? [{ value: TURNS, label: t("turnUndo.byTurn") }] : []),
 				...(!known && selectedSha
 					? [
 							{

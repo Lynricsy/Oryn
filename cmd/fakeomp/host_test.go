@@ -139,6 +139,35 @@ func TestProbeTurn(t *testing.T) {
 	assert.NotEmpty(t, got.EnvKeys)
 }
 
+// 单回合脚本停在 waitFile 上时被中断：只收尾一次，不再报 completed；文件出现的照常跑完。
+func TestScriptWaitFile(t *testing.T) {
+	dir, side := t.TempDir(), t.TempDir() // 会话目录里的 .jsonl 会被当成会话文件
+	mark, script := filepath.Join(side, "release"), filepath.Join(side, "s.jsonl")
+	require.NoError(t, os.WriteFile(script, []byte(`{"emit":{"type":"agent_start"}}`+"\n"+`{"waitFile":"`+mark+`"}`), 0o600))
+	h := start(t, []string{"--session-dir", dir, "--delay", "0s"}, nil)
+	handshake(t, h, dir)
+	results := func(frames []map[string]any) (out []any) {
+		for _, f := range frames {
+			if f["type"] == "prompt_result" {
+				out = append(out, f["status"])
+			}
+		}
+		return out
+	}
+
+	h.send(map[string]any{"id": "p1", "type": "prompt", "message": scriptPrompt + script})
+	h.until("agent_start")
+	h.send(map[string]any{"id": "a1", "type": "abort"})
+	frames := h.until("session_settled")
+	_, rest := h.call(map[string]any{"id": "s1", "type": "get_state"})
+	assert.Equal(t, []any{"aborted"}, results(append(frames, rest...)))
+
+	h.send(map[string]any{"id": "p2", "type": "prompt", "message": scriptPrompt + script})
+	h.until("agent_start")
+	require.NoError(t, os.WriteFile(mark, nil, 0o600))
+	assert.Equal(t, []any{"completed"}, results(h.until("session_settled")))
+}
+
 // M46：`as <线程 id>` 开头的剧本行只在 ORYN_THREAD_ID 相等时执行；`probe waitfile` 等文件出现。
 func TestScopedScriptAndWaitFile(t *testing.T) {
 	dir := t.TempDir()
