@@ -1735,6 +1735,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			if !t.consumeIngestedLeafJumpLocked(leaf, p.revBefore) && !eqPtr(leaf, p.leafBefore) {
 				s.switchLeafLocked(ctx, t, leaf, true)
 			}
+			s.draftsFollowLeaf(ctx, t.id)
 		} else {
 			t.pruneIngestedLeafJumpsLocked()
 		}
