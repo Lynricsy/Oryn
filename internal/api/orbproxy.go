@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 type proxyBufPool struct{ pool sync.Pool }
@@ -79,6 +80,10 @@ type orbProxyOpt struct {
 	timeout time.Duration
 	// maxBody > 0 时限制请求体字节数（超限 413 too_large）。
 	maxBody int64
+	// feature 是需要的 hello 特性；空串时取上游路径的首段。
+	feature string
+	// idle：orb 上有线程在跑（含没跑完的后台任务）时回 409 agent_working。
+	idle bool
 	// injectBase：query 无 base 时以 orb 所属项目的 base_branch 补上（git/status|diff|commits）。
 	injectBase bool
 	// checkMount：快照只核对挂载存在，不按项目分支补基线。
@@ -174,8 +179,14 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 		}
 		opt.workdir = wd
 	}
+	if opt.feature != "" {
+		feature = opt.feature
+	}
 	if err := svc.EnsureUsable(clientCtx, orbID, feature, !opt.bg, orbWakeWait); err != nil {
 		writeOrbHTTPErr(w, err, opt.bg)
+		return
+	}
+	if opt.idle && !s.orbIdle(w, r, orbID) {
 		return
 	}
 	q.Del("bg")
@@ -509,6 +520,61 @@ func (s *Server) GetOrbGitSnapshotDiff(w http.ResponseWriter, r *http.Request, i
 // ListOrbGitCommits 实现 GET /api/v1/orbs/{id}/git/commits。
 func (s *Server) ListOrbGitCommits(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.ListOrbGitCommitsParams) {
 	s.proxyOrb(w, r, id, "/git/commits", orbProxyOpt{bg: bgFlag(params.Bg), injectBase: true})
+}
+
+// maxTurnUndoBody 是撤回请求体的上限：至多 5000 个文件，每个路径至多 4096 字节。
+const maxTurnUndoBody = 32 << 20
+
+// orbIdle 确认 orb 上没有 agent 在干活（它可能正读写同一批文件）；有就写好 409 应答。
+func (s *Server) orbIdle(w http.ResponseWriter, r *http.Request, orbID string) bool {
+	ths, err := s.Store.Reader().ListThreadsByOrb(r.Context(), &orbID)
+	if err != nil {
+		writeErr(w, r, err)
+		return false
+	}
+	for _, t := range ths {
+		if t.State != threads.StateIdle && t.State != threads.StateError { // 后台任务没跑完时也是 working
+			WriteError(w, http.StatusConflict, "agent_working", "an agent is working in this environment; try again when it is done")
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) codeChanged(orbID string) {
+	if s.SessionFiles != nil {
+		s.SessionFiles.CodeChanged(orbID)
+	}
+}
+
+// ListOrbGitTurns 实现 GET /api/v1/orbs/{id}/git/turns。
+func (s *Server) ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.ListOrbGitTurnsParams) {
+	s.proxyOrb(w, r, id, "/git/turns", orbProxyOpt{bg: true, feature: orbs.FeatureTurnUndo})
+}
+
+// PreviewOrbTurnUndo 实现 POST /api/v1/orbs/{id}/git/turn-undo/preview。
+func (s *Server) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.PreviewOrbTurnUndoParams) {
+	s.proxyOrb(w, r, id, "/git/turn-undo/preview", orbProxyOpt{feature: orbs.FeatureTurnUndo, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
+}
+
+// GetOrbTurnUndoDiff 实现 GET /api/v1/orbs/{id}/git/turn-undo/diff。
+func (s *Server) GetOrbTurnUndoDiff(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.GetOrbTurnUndoDiffParams) {
+	if !validGitDiffContext(w, params.Context) {
+		return
+	}
+	s.proxyOrb(w, r, id, "/git/turn-undo/diff", orbProxyOpt{feature: orbs.FeatureTurnUndo, checkMount: true})
+}
+
+// UndoOrbTurns 实现 POST /api/v1/orbs/{id}/git/turn-undo。
+func (s *Server) UndoOrbTurns(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.UndoOrbTurnsParams) {
+	s.proxyOrb(w, r, id, "/git/turn-undo", orbProxyOpt{write: true, idle: true, feature: orbs.FeatureTurnUndo, maxBody: maxTurnUndoBody, timeout: orbMutateTimeout})
+	s.codeChanged(id)
+}
+
+// RestoreOrbTurnUndo 实现 POST /api/v1/orbs/{id}/git/turn-undo/restore。
+func (s *Server) RestoreOrbTurnUndo(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.RestoreOrbTurnUndoParams) {
+	s.proxyOrb(w, r, id, "/git/turn-undo/restore", orbProxyOpt{write: true, idle: true, feature: orbs.FeatureTurnUndo, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
+	s.codeChanged(id)
 }
 
 // StageOrbGit 实现 POST /api/v1/orbs/{id}/git/stage。

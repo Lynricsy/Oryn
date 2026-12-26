@@ -419,12 +419,15 @@ func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.T
 		paths := picked[u.repo.mount]
 		delete(picked, u.repo.mount)
 		var files []apigen.TurnUndoFile
+		var left []undoLeft
 		for _, it := range u.plan.items {
 			if slices.Contains(paths, it.File.Path) {
 				if it.Status != apigen.TurnUndoReady {
 					return res, badRequest("%s cannot be put back", it.File.Path)
 				}
 				files = append(files, it.File)
+			} else if it.Status != apigen.TurnUndoDone {
+				left = append(left, undoLeft{Path: it.File.Path, Turns: it.File.Turns})
 			}
 		}
 		if len(files) != len(paths) {
@@ -435,7 +438,7 @@ func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.T
 		}
 		changes, rec := u.plan.pick(files)
 		works = append(works, undoWork{
-			repo:    undoRecordRepo{Mount: u.repo.mount, Top: u.repo.top, Before: u.now, Files: rec},
+			repo:    undoRecordRepo{Mount: u.repo.mount, Top: u.repo.top, Before: u.now, Files: rec, Left: left},
 			changes: changes, prints: u.plan.prints,
 		})
 	}
@@ -499,6 +502,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 	rec := st.Undos[at]
 	var works []undoWork
 	var after []undoRecordRepo // 这次恢复之后还留着的
+	var back []undoRestoredFiles
 	for _, repo := range rec.Repos {
 		work, kept, n := undoWork{}, repo.Files, 0 // 仓库已经不在的整个留着
 		if slices.ContainsFunc(repos, func(t turnRepo) bool { return t.top == repo.Top }) {
@@ -507,6 +511,15 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 			}
 		}
 		res.Restored += n
+		if n > 0 {
+			b := undoRestoredFiles{Mount: repo.Mount, Top: repo.Top}
+			for _, f := range repo.Files {
+				if !slices.ContainsFunc(kept, func(k undoneFile) bool { return k.Path == f.Path }) {
+					b.Paths = append(b.Paths, f.Path)
+				}
+			}
+			back = append(back, b)
+		}
 		if len(work.changes) > 0 {
 			works = append(works, work)
 		}
@@ -521,6 +534,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 		}
 	}
 	record := func(st *undoState) {
+		st.addRestored(rec.ID, back)
 		if len(after) == 0 {
 			st.Undos = slices.Delete(st.Undos, at, at+1)
 		} else {
@@ -534,7 +548,7 @@ func (r *Runtime) restoreUndo(ctx context.Context, repos []turnRepo, id string) 
 		}
 		r.unpinUndo(context.WithoutCancel(ctx), job)
 	} else if res.Restored > 0 { // 主人自己已经改回来了，只剩记录要去掉
-		st.Undos = slices.Clone(st.Undos)
+		st.Undos, st.Restores = slices.Clone(st.Undos), slices.Clone(st.Restores)
 		record(&st)
 		if err := r.writeUndoState(st); err != nil {
 			return apigen.TurnUndoRestoreResult{}, fsError(err)

@@ -44,6 +44,7 @@ type undoRecordRepo struct {
 	Before string       `json:"before"`
 	After  string       `json:"after"`
 	Files  []undoneFile `json:"files"`
+	Left   []undoLeft   `json:"left,omitempty"`
 }
 
 type undoRecord struct {
@@ -66,6 +67,7 @@ type undoRepoJobs struct {
 }
 
 type undoState struct {
+	Restores    []undoRestored              `json:"restores,omitempty"` // 旧到新，供告诉 agent（turnnotice.go）
 	Undos       []undoRecord                `json:"undos,omitempty"`
 	Job         *undoJob                    `json:"job,omitempty"`
 	Interrupted *apigen.TurnUndoInterrupted `json:"interrupted,omitempty"`
@@ -391,7 +393,7 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 			}
 		}
 		undoHook("record")
-		next := undoState{Undos: slices.Clone(st.Undos)}
+		next := undoState{Undos: slices.Clone(st.Undos), Restores: slices.Clone(st.Restores)}
 		done(&next, job.undoRecord)
 		if err := r.writeUndoState(next); err != nil {
 			return err
