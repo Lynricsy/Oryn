@@ -1069,7 +1069,7 @@
 	"transcript": {
 		"questions": {
 			"title": "My questions",
-			"open": "Reading: {{text}}. Open my questions",
+			"open": "My questions. Reading: {{text}}",
 			"filter": "Filter",
 			"all": "All",
 			"stopped": "Not finished",
@@ -1082,16 +1082,16 @@
 		},
 		"rail": {
 			"count": "{{i}} of {{n}}",
-			"release": "Release to load",
+			"release": "Not loaded",
 			"stopped": "Not finished",
-			"seeking": "Loading that question…",
-			"seekFailed": "Couldn't load it. Tap to retry",
-			"label": "Position in the conversation, by question",
+			"seeking": "Loading…",
+			"seekFailed": "Couldn't load. Retry",
+			"label": "Position in conversation",
 			"value": "Question {{i}} of {{n}}: {{text}}",
 			"no": "Question {{i}}",
 			"before": "Earlier content",
 			"noText": "(no text)",
-			"back": "Back to where I was"
+			"back": "Go back"
 		},
 		"contextCleared": "Context cleared",
 		"unknownEntry": "Unknown entry: {{type}}",

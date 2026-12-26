@@ -1069,24 +1069,24 @@
 	"transcript": {
 		"questions": {
 			"title": "我的提问",
-			"open": "正在看：{{text}}。打开我的提问",
+			"open": "我的提问，正在看：{{text}}",
 			"filter": "筛选",
 			"all": "全部",
 			"stopped": "没做完",
 			"edited": "有改动",
 			"empty": {
 				"all": "还没有提问",
-				"stopped": "没有没做完的",
-				"edited": "没有改过文件的"
+				"stopped": "都做完了",
+				"edited": "没有改动"
 			}
 		},
 		"rail": {
 			"count": "第 {{i}} / {{n}} 问",
-			"release": "松手后加载",
+			"release": "未加载",
 			"stopped": "没做完",
-			"seeking": "正在加载那次提问…",
-			"seekFailed": "没加载出来，点这里重试",
-			"label": "对话位置，按提问分段",
+			"seeking": "加载中…",
+			"seekFailed": "加载失败，重试",
+			"label": "对话位置",
 			"value": "第 {{i}} 问，共 {{n}} 问：{{text}}",
 			"no": "第 {{i}} 问",
 			"before": "更早的内容",
