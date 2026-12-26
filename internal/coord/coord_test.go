@@ -793,10 +793,11 @@ func TestOrbMethodsKinship(t *testing.T) {
 	_, err := e.c.onThreadGet(e.ctx, x, raw(apigen.LinkCtlThreadGetParams{ThreadID: parent.ID, Target: child.ID}))
 	require.NoError(t, err)
 
-	res, err := e.c.onThreadCreate(e.ctx, x, raw(apigen.LinkCtlThreadCreateParams{ThreadID: parent.ID, Prompt: "sub task", Title: new("Sub")}))
+	res, err := e.c.onThreadCreate(e.ctx, x, raw(apigen.LinkCtlThreadCreateParams{ThreadID: parent.ID, Prompt: "sub task @s:prod", Title: new("Sub")}))
 	require.NoError(t, err)
 	info := res.(apigen.LinkCtlThreadInfo)
 	row := e.row(info.ID)
+	assert.Contains(t, string(row.StartupFrames), "sub task @ s:prod", "agent 写的密钥引用不算主人授权")
 	assert.Equal(t, parent.ID, deref(row.ParentThreadID))
 	assert.Equal(t, alpha, deref(row.ProjectID), "继承项目")
 	assert.Equal(t, sp.ID, deref(row.SpaceID), "继承 Space")
@@ -945,4 +946,13 @@ func TestKeepWarmStartsMain(t *testing.T) {
 	settled := starts()
 	time.Sleep(300 * time.Millisecond) // 约 15 轮检查
 	assert.Equal(t, settled, starts(), "agent 已就绪：后续检查不重启")
+}
+
+// agent 建线程时写的密钥引用不算主人授权：主人没有在那条线程里选过这把密钥。
+func TestCreateThreadSecretMentionsInert(t *testing.T) {
+	e := newEnv(t, true)
+	prj := e.project("alpha")
+	chat := e.spaceChat(e.space("Alpha", prj))
+	child := details(t, e.call(chat, ToolCreateThread, `{"prompt":"use @s:prod","title":"X"}`, true))["threadId"].(string)
+	assert.Contains(t, string(e.row(child).StartupFrames), "use @ s:prod")
 }

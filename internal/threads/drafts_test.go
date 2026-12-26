@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -227,4 +228,42 @@ func TestDraftEditsRestoredOnDeliveryFailure(t *testing.T) {
 	require.NoError(t, err)
 	f.s.restoreDrafts(f.ctx, th.id, marks)
 	assert.Equal(t, delivered+1, *f.draftRow(th.id, "e1", "1.0").DeliveredAt, "已被改写的送达标记不回滚")
+}
+
+// 改稿多半是 agent 写的：其中的密钥引用不登记、不进消息；主人在同一条消息正文里写的照常生效。
+func TestDraftEditsSecretMentionsInert(t *testing.T) {
+	f, th, a := draftThread(t)
+	fake := &fakeChatSecrets{}
+	f.s.SetChatSecrets(fake)
+	_, err := f.s.PutDraft(f.ctx, th.id, "e1", "1.0", DraftInput{Kind: "doc", Title: "@s:from-title", Text: "部署时用 @s:from-agent"})
+	require.NoError(t, err)
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"用 @s:mine"}`), noReply))
+	msg := nextMessage(t, a)
+	assert.Equal(t, [][]string{{"mine"}}, fake.calls)
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(msg))
+	assert.Contains(t, msg, "部署时用 @ s:from-agent")
+}
+
+// 自动消息的正文缺省不带主人的授权；发起方声明有主人写的字（或本来就是主人的答复）时照常解析。
+func TestDeliverSecretMentions(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		m    AutoMessage
+		want [][]string
+		text string
+	}{
+		{"agent 写的", AutoMessage{Text: "用 @s:k"}, nil, "用 @ s:k"},
+		{"主人写的", AutoMessage{Text: "用 @s:k", OwnerRefs: true}, [][]string{{"k"}}, "用 @s:k"},
+		{"主人的答复", AutoMessage{Text: "用 @s:k", OwnerReply: true}, [][]string{{"k"}}, "用 @s:k"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, th, a := draftThread(t)
+			fake := &fakeChatSecrets{}
+			f.s.SetChatSecrets(fake)
+			_, err := f.s.Deliver(f.ctx, th.id, c.m, func(error) {})
+			require.NoError(t, err)
+			assert.Equal(t, c.text, nextMessage(t, a))
+			assert.Equal(t, c.want, fake.calls)
+		})
+	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -559,9 +560,14 @@ func (s *Service) launch(ctx context.Context, fp fireParams, preface string) {
 	loc := loadLoc(fp.sc.Timezone)
 	text := header(fp, loc) + "\n"
 	if preface != "" {
-		text += preface + "\n\n"
+		text += secrets.InertMentions(preface) + "\n\n"
 	}
-	text += expand(fp, s.cfg.Now(), loc)
+	prompt := expand(fp, s.cfg.Now(), loc)
+	if fp.sc.CreatedBy == createdByAgent {
+		// 密钥引用等于主人授权：agent 给自己或别的线程定的不算
+		prompt = secrets.InertMentions(prompt)
+	}
+	text += prompt
 	if fp.trigger == triggerWebhook {
 		text += "\n\n" + webhookBlock(fp.payload)
 	}
@@ -581,7 +587,7 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 	s.pending[fp.runID] = d
 	s.tagged[fp.runID] = fp.sc.ID
 	s.mu.Unlock()
-	cancel, err := s.th.Deliver(ctx, threadID, threads.AutoMessage{Text: text, Tag: fp.runID}, func(err error) {
+	cancel, err := s.th.Deliver(ctx, threadID, threads.AutoMessage{Text: text, Tag: fp.runID, OwnerRefs: true}, func(err error) {
 		s.enqueue(event{kind: evAck, runID: fp.runID, err: err})
 	})
 	if err != nil {

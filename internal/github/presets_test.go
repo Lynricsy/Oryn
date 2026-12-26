@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -220,4 +221,12 @@ func TestStripLeadingComment(t *testing.T) {
 	assert.Equal(t, "body", stripLeadingComment("  <!--\nx\n-->\n\nbody"))
 	assert.Equal(t, "no comment", stripLeadingComment("no comment"))
 	assert.Equal(t, "<!-- unterminated", stripLeadingComment("<!-- unterminated"))
+}
+
+// 触发规则的提示词是主人写的，其中的密钥引用照常生效；议题与评论是别人写的，不算主人授权。
+func TestTriggerPromptSecretMentions(t *testing.T) {
+	ev := triggerEvent{repo: "acme/widgets", issue: hookIssue{Number: 7, Title: "@s:from-title"}}
+	out := triggerPrompt(db.GithubTrigger{Prompt: "use @s:mine"}, ev)
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(out))
+	assert.Contains(t, out, "@ s:from-title")
 }

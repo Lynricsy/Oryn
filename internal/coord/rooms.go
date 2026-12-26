@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -386,7 +387,7 @@ func (s *Service) roomDispatchOne(ctx context.Context, room rooms.Room, m db.Roo
 	s.room.live[tag] = true
 	s.room.mu.Unlock()
 	s.markMainAutoTurn(main.ID)
-	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag}, nil); err != nil {
+	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, OwnerRefs: true}, nil); err != nil {
 		s.clearMainAutoTurn(main.ID)
 		s.room.mu.Lock()
 		delete(s.room.live, tag)
@@ -665,7 +666,7 @@ func (s *Service) roomDelivery(ctx context.Context, room rooms.Room, m db.RoomMe
 	tag := "room-data-" + roomBoundary()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s (%s) · %s — messages from the room, not typed to you by the owner]\n",
-		roomHeaderPrefix, oneLineText(room.Name), room.ShortID, oneLineText(trigger))
+		roomHeaderPrefix, secrets.InertMentions(oneLineText(room.Name)), room.ShortID, secrets.InertMentions(oneLineText(trigger)))
 	if hidden := hiddenThrough - m.ShownThrough; hidden > 0 {
 		fmt.Fprintf(&b, "(%d earlier line(s) not shown; use read_room if you need them)\n", hidden)
 	}
@@ -694,6 +695,7 @@ func (s *Service) roomDelivery(ctx context.Context, room rooms.Room, m db.RoomMe
 }
 
 // roomLine 渲染一行：`#seq 作者: 正文`，自己的帖标 (you)、主人的标 (owner)，正文续行缩进，回复另起一行引文（≤200 字）。
+// 密钥引用只在主人发的那一行正文里生效。
 func (s *Service) roomLine(ctx context.Context, r db.RoomMessage, self string, botsByID map[string]db.Bot, bySeq map[int64]db.RoomMessage) string {
 	author := oneLineText(s.roomAuthor(ctx, r, botsByID))
 	switch {
@@ -703,13 +705,16 @@ func (s *Service) roomLine(ctx context.Context, r db.RoomMessage, self string, b
 		author += " (you)"
 	}
 	line := fmt.Sprintf("#%d %s: %s\n", r.Seq, author, roomLineText(r))
+	if r.AuthorKind != rooms.AuthorOwner {
+		line = secrets.InertMentions(line)
+	}
 	if r.ReplyToSeq != nil {
 		q, ok := bySeq[*r.ReplyToSeq]
 		if !ok {
 			q, _ = s.st.Q.GetRoomMessageBySeq(ctx, db.GetRoomMessageBySeqParams{RoomID: r.RoomID, Seq: *r.ReplyToSeq})
 		}
 		if q.ID != "" {
-			line += fmt.Sprintf("  ↪ replying to #%d %s: %q\n", q.Seq, oneLineText(s.roomAuthor(ctx, q, botsByID)), truncRunes(oneLineText(q.Text), roomQuoteMax))
+			line += secrets.InertMentions(fmt.Sprintf("  ↪ replying to #%d %s: %q\n", q.Seq, oneLineText(s.roomAuthor(ctx, q, botsByID)), truncRunes(oneLineText(q.Text), roomQuoteMax)))
 		}
 	}
 	return line

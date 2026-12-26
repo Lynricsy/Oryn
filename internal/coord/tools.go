@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -648,7 +649,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
-	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
+	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + secrets.InertMentions(a.Prompt), Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
 		LinkedNames: a.Linked, Muted: !a.Notify}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)

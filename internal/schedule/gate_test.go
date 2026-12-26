@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -300,4 +301,27 @@ func TestWakeAgent(t *testing.T) {
 func TestFencedOutlastsBackticks(t *testing.T) {
 	assert.Equal(t, "```\nplain\n```", fenced("plain\n"))
 	assert.Equal(t, "````\na ``` b\n````", fenced("a ``` b"))
+}
+
+// 密钥引用等于主人授权：主人定的定时照常生效，agent 给线程定的、闸门命令输出的不算。
+func TestScheduleSecretMentions(t *testing.T) {
+	f := newFixture(t)
+	g := f.withGate()
+	g.result = gateOut{stdout: "out @s:gate\n"}
+	th := f.thread()
+	f.putThread(th, Input{Kind: KindEvery, Every: "1h", Prompt: "use @s:mine", Gate: gateInput("ultra", "gate")})
+	f.advanceTick(time.Hour)
+	ds := f.th.Delivers()
+	require.Len(t, ds, 1)
+	assert.True(t, ds[0].ownerRefs)
+	assert.Contains(t, ds[0].text, "out @ s:gate")
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(ds[0].text))
+
+	other := f.thread()
+	_, err := f.s.PutForThread(f.ctx, other, Input{Kind: KindEvery, Every: "10m", Prompt: "use @s:forged"}, "agent")
+	require.NoError(t, err)
+	f.advanceTick(10 * time.Minute)
+	ds = f.th.Delivers()
+	require.Len(t, ds, 2)
+	assert.Contains(t, ds[1].text, "use @ s:forged")
 }
