@@ -178,6 +178,7 @@
 		"downloadPreparing": "Preparing to download {{name}}…",
 		"downloadPreparingUnnamed": "Preparing download…",
 		"downloading": "Downloading {{name}}…",
+		"downloadReady": "{{name}} is ready. Choose where to save it.",
 		"downloaded": "Downloaded {{name}}",
 		"downloadFailed": "Couldn't download {{name}}"
 	},

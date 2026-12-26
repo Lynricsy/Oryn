@@ -178,6 +178,7 @@
 		"downloadPreparing": "正在准备下载 {{name}}…",
 		"downloadPreparingUnnamed": "正在准备下载…",
 		"downloading": "正在下载 {{name}}…",
+		"downloadReady": "{{name}} 已下完，请选择存到哪里",
 		"downloaded": "已下载 {{name}}",
 		"downloadFailed": "{{name}} 下载失败"
 	},

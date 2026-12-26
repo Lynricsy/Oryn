@@ -393,13 +393,28 @@ class OrynMobilePlugin: Plugin {
       if let popover = sheet.popoverPresentationController {
         ShareSheet.anchor(popover, in: webview, args.anchor)
       }
+      // iPhone 上直接从网页视图的控制器弹，面板会缩成右下角 164pt 宽的一小条、大半按钮在屏幕外（iOS 27.2 模拟器实测），
+      // 垫一个透明的控制器来弹就铺满底部。iPad 的浮层照旧
+      let host = webview.traitCollection.userInterfaceIdiom == .phone ? UIViewController() : nil
       var answered = false
       sheet.completionWithItemsHandler = { _, completed, _, _ in
         guard !answered else { return }
         answered = true
-        invoke.resolve(ShareSheetOut(result: completed ? "shared" : "dismissed"))
+        let out = ShareSheetOut(result: completed ? "shared" : "dismissed")
+        guard let below = host?.presentingViewController else {
+          invoke.resolve(out)
+          return
+        }
+        // 连同透明的那层一起收掉再应答：留着它会挡住整个页面的触摸
+        below.dismiss(animated: false) { invoke.resolve(out) }
       }
-      presenter.present(sheet, animated: true)
+      guard let host else {
+        presenter.present(sheet, animated: true)
+        return
+      }
+      host.view.backgroundColor = .clear
+      host.modalPresentationStyle = .overFullScreen
+      presenter.present(host, animated: false) { host.present(sheet, animated: true) }
     }
   }
 
