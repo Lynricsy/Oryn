@@ -5563,9 +5563,27 @@
 			"delete": "Deleted",
 			"moveTo": "Moved to",
 			"replaceAll": "replace all",
-			"ops_one": "{{count}} op",
-			"ops_other": "{{count}} ops",
-			"errorKind": "Failure kind"
+			"ops_one": "{{count}} change",
+			"ops_other": "{{count}} changes",
+			"errorKind": "Failure kind",
+			"op": {
+				"line": "line {{from}}",
+				"lines": "lines {{from}}–{{to}}",
+				"block": "the block at line {{from}}",
+				"replace": "Replace {{lines}}",
+				"remove": "Delete {{lines}}",
+				"insertBefore": "Insert before {{lines}}",
+				"insertAfter": "Insert after {{lines}}",
+				"insertEnd": "Add at the end",
+				"pasteOver": "Replace {{lines}} with the cut text",
+				"pasteBefore": "Paste the cut text before {{lines}}",
+				"pasteAfter": "Paste the cut text after {{lines}}",
+				"pasteEnd": "Paste the cut text at the end",
+				"removeFile": "Delete this file",
+				"move": "Move to {{path}}",
+				"nth": "Change {{n}}",
+				"everywhere": "every match"
+			}
 		},
 		"astEdit": {
 			"limit": "Limit reached",

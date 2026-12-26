@@ -5563,9 +5563,27 @@
 			"delete": "删除",
 			"moveTo": "移动到",
 			"replaceAll": "全部替换",
-			"ops_one": "{{count}} 处操作",
-			"ops_other": "{{count}} 处操作",
-			"errorKind": "失败类型"
+			"ops_one": "{{count}} 处改动",
+			"ops_other": "{{count}} 处改动",
+			"errorKind": "失败类型",
+			"op": {
+				"line": "第 {{from}} 行",
+				"lines": "第 {{from}}–{{to}} 行",
+				"block": "第 {{from}} 行起的整块",
+				"replace": "替换{{lines}}",
+				"remove": "删除{{lines}}",
+				"insertBefore": "{{lines}}前插入",
+				"insertAfter": "{{lines}}后插入",
+				"insertEnd": "末尾插入",
+				"pasteOver": "{{lines}}换成剪下的内容",
+				"pasteBefore": "剪下的内容贴到{{lines}}前",
+				"pasteAfter": "剪下的内容贴到{{lines}}后",
+				"pasteEnd": "剪下的内容贴到末尾",
+				"removeFile": "删除这个文件",
+				"move": "移到 {{path}}",
+				"nth": "第 {{n}} 处",
+				"everywhere": "所有相同的地方都改"
+			}
 		},
 		"astEdit": {
 			"limit": "已达上限",
