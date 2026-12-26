@@ -379,7 +379,7 @@ func TestOrbTurnUndoProxy(t *testing.T) {
 	orb := e.readyOrbWith(func(w http.ResponseWriter, r *http.Request) {
 		e.seen <- r.Method + " " + r.URL.RequestURI() + "|" + r.Header.Get(orbs.HeaderWorkdir)
 		WriteJSON(w, http.StatusOK, map[string]any{})
-	}, "fs", "git", "turn-undo")
+	}, "fs", "git", "turn-undo", "turn-ship")
 	thread, other := ids.Thread(), ids.Thread()
 	for _, id := range []string{thread, other} {
 		require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: id, Kind: "work", OrbID: &orb, TitleSource: "auto",
@@ -390,9 +390,10 @@ func TestOrbTurnUndoProxy(t *testing.T) {
 		require.NoError(t, err)
 	}
 	base := "/api/v1/orbs/" + orb + "/git/"
-	reads := map[string]string{"turns": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo/diff": http.MethodGet}
+	reads := map[string]string{"turns": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo/diff": http.MethodGet,
+		"turn-ship": http.MethodGet, "turn-shipped": http.MethodGet}
 	writes := []string{"turn-undo", "turn-undo/restore"}
-	query := map[string]string{"turn-undo/diff": "from=a&to=b&path=c&"}
+	query := map[string]string{"turn-undo/diff": "from=a&to=b&path=c&", "turn-ship": "turn=a&", "turn-shipped": "turn=a&"}
 	for path, method := range reads {
 		res, body := e.do(method, base+path+"?"+query[path]+"thread="+thread)
 		require.Equal(t, http.StatusOK, res.StatusCode, "%s: %s", path, body)
@@ -418,7 +419,7 @@ func TestOrbTurnUndoProxy(t *testing.T) {
 	<-e.seen
 
 	old := e.readyOrb("fs", "git")
-	for path, method := range map[string]string{"turns": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo": http.MethodPost, "turn-undo/restore": http.MethodPost} {
+	for path, method := range map[string]string{"turns": http.MethodGet, "turn-ship?turn=a": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo": http.MethodPost, "turn-undo/restore": http.MethodPost} {
 		res, body := e.do(method, "/api/v1/orbs/"+old+"/git/"+path)
 		assert.Equal(t, http.StatusConflict, res.StatusCode, path)
 		assert.Equal(t, "orbd_outdated", errCode(t, body))

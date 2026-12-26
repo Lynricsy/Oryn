@@ -2744,6 +2744,27 @@ func (e GitSnapshotReason) Valid() bool {
 	}
 }
 
+// Defines values for GitTurnShipFileState.
+const (
+	Landed   GitTurnShipFileState = "landed"
+	ToCommit GitTurnShipFileState = "to_commit"
+	ToPush   GitTurnShipFileState = "to_push"
+)
+
+// Valid indicates whether the value is a known member of the GitTurnShipFileState enum.
+func (e GitTurnShipFileState) Valid() bool {
+	switch e {
+	case Landed:
+		return true
+	case ToCommit:
+		return true
+	case ToPush:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthMetric.
 const (
 	ActiveEnergy     HealthMetric = "activeEnergy"
@@ -14624,6 +14645,68 @@ type GitTurnRepo struct {
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
 	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
 	Reason *TurnUndoReason `json:"reason,omitempty"`
+}
+
+// GitTurnShip defines model for GitTurnShip.
+type GitTurnShip struct {
+	Repos []GitTurnShipRepo `json:"repos"`
+}
+
+// GitTurnShipFile defines model for GitTurnShipFile.
+type GitTurnShipFile struct {
+	// Earlier 里面还有这一轮开始之前就在、没有提交的改动
+	Earlier bool `json:"earlier"`
+
+	// Path 仓库内相对路径；改名算一删一增两项
+	Path string `json:"path"`
+
+	// State `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+	State GitTurnShipFileState `json:"state"`
+}
+
+// GitTurnShipFileState `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+type GitTurnShipFileState string
+
+// GitTurnShipRepo defines model for GitTurnShipRepo.
+type GitTurnShipRepo struct {
+	// Ahead 当前分支上还没推到 origin 的提交数
+	Ahead int      `json:"ahead"`
+	Base  *GitBase `json:"base,omitempty"`
+
+	// Branch 当前分支；分离 HEAD 时省略
+	Branch *string           `json:"branch,omitempty"`
+	Files  []GitTurnShipFile `json:"files"`
+
+	// Mixed 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的
+	Mixed bool    `json:"mixed"`
+	Mount *string `json:"mount,omitempty"`
+
+	// Unsure 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假
+	Unsure bool `json:"unsure"`
+}
+
+// GitTurnShipped defines model for GitTurnShipped.
+type GitTurnShipped struct {
+	Repos []GitTurnShippedRepo `json:"repos"`
+}
+
+// GitTurnShippedRepo defines model for GitTurnShippedRepo.
+type GitTurnShippedRepo struct {
+	// Committed 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清
+	Committed []string `json:"committed,omitempty"`
+
+	// Known 快照完整；为假时其余各项没有意义
+	Known bool `json:"known"`
+
+	// Left 收尾时还有改动没提交的路径
+	Left  []string `json:"left"`
+	Mount *string  `json:"mount,omitempty"`
+
+	// Moved 收尾时的提交与开始时不同
+	Moved bool `json:"moved"`
+
+	// Pushed 收尾时的提交已经在 origin 的某个分支上
+	Pushed bool `json:"pushed"`
 }
 
 // HealthDayItem defines model for HealthDayItem.
@@ -27549,6 +27632,31 @@ type GetOrbGitStatusParams struct {
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
 }
 
+// GetOrbTurnShipParams defines parameters for GetOrbTurnShip.
+type GetOrbTurnShipParams struct {
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Base 基线分支名（如 `main`）
+	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbTurnShippedParams defines parameters for GetOrbTurnShipped.
+type GetOrbTurnShippedParams struct {
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
 // UndoOrbTurnsParams defines parameters for UndoOrbTurns.
 type UndoOrbTurnsParams struct {
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
@@ -33449,6 +33557,12 @@ type ServerInterface interface {
 	// GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 	// (GET /api/v1/orbs/{id}/git/status)
 	GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams)
+	// GetOrbTurnShip 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+	// (GET /api/v1/orbs/{id}/git/turn-ship)
+	GetOrbTurnShip(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShipParams)
+	// GetOrbTurnShipped 一轮里实际提交了哪些文件、推上去没有
+	// (GET /api/v1/orbs/{id}/git/turn-shipped)
+	GetOrbTurnShipped(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShippedParams)
 	// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
 	// (POST /api/v1/orbs/{id}/git/turn-undo)
 	UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams)
@@ -36476,6 +36590,18 @@ func (_ Unimplemented) StageOrbGit(w http.ResponseWriter, r *http.Request, id Or
 // GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 // (GET /api/v1/orbs/{id}/git/status)
 func (_ Unimplemented) GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbTurnShip 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+// (GET /api/v1/orbs/{id}/git/turn-ship)
+func (_ Unimplemented) GetOrbTurnShip(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShipParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbTurnShipped 一轮里实际提交了哪些文件、推上去没有
+// (GET /api/v1/orbs/{id}/git/turn-shipped)
+func (_ Unimplemented) GetOrbTurnShipped(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShippedParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -48291,6 +48417,129 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrbTurnShip operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnShip(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnShipParams
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "base" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "base", r.URL.Query(), &params.Base, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "base"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "base", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnShip(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbTurnShipped operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnShipped(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnShippedParams
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnShipped(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UndoOrbTurns operation middleware
 func (siw *ServerInterfaceWrapper) UndoOrbTurns(w http.ResponseWriter, r *http.Request) {
 
@@ -59414,6 +59663,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turns", wrapper.ListOrbGitTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-ship", wrapper.GetOrbTurnShip)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-shipped", wrapper.GetOrbTurnShipped)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/preview", wrapper.PreviewOrbTurnUndo)

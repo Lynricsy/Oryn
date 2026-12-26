@@ -35,6 +35,8 @@ const (
 	FeatureAttachments = "attachments"
 	// FeatureTurnUndo = orbd 能撤回一轮的文件改动（/git/turns、/git/turn-undo*）；runner 没有。
 	FeatureTurnUndo = "turn-undo"
+	// FeatureTurnShip = orbd 能说出交付一轮会带什么、实际提交了什么（/git/turn-ship、/git/turn-shipped）。
+	FeatureTurnShip = "turn-ship"
 	// FeatureSync：/sync/prepare 与 /sync/bundle（M5 `oryn sync`）。
 	FeatureSync = "sync"
 	// FeatureBox：/box/*（M23 box 的 app 运行时：release 上传、激活、回滚、重启、下线、exec）。

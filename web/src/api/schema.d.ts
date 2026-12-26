@@ -3119,6 +3119,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/git/turn-ship": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+         * @description 会唤醒 orb。没有净改动的仓库不列。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+         */
+        get: operations["getOrbTurnShip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-shipped": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一轮里实际提交了哪些文件、推上去没有
+         * @description 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+         */
+        get: operations["getOrbTurnShipped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/git/turn-undo/preview": {
         parameters: {
             query?: {
@@ -20784,6 +20842,49 @@ export interface components {
             /** @description 撤回之后又改过、没有恢复的文件 */
             kept: components["schemas"]["TurnUndoSelection"][];
         };
+        GitTurnShipFile: {
+            /** @description 仓库内相对路径；改名算一删一增两项 */
+            path: string;
+            /**
+             * @description `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`landed` 都已推送
+             * @enum {string}
+             */
+            state: "to_commit" | "to_push" | "landed";
+            /** @description 里面还有这一轮开始之前就在、没有提交的改动 */
+            earlier: boolean;
+        };
+        GitTurnShipRepo: {
+            mount?: string;
+            /** @description 当前分支；分离 HEAD 时省略 */
+            branch?: string;
+            base?: components["schemas"]["GitBase"];
+            /** @description 当前分支上还没推到 origin 的提交数 */
+            ahead: number;
+            /** @description 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假 */
+            unsure: boolean;
+            /** @description 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的 */
+            mixed: boolean;
+            files: components["schemas"]["GitTurnShipFile"][];
+        };
+        GitTurnShip: {
+            repos: components["schemas"]["GitTurnShipRepo"][];
+        };
+        GitTurnShippedRepo: {
+            mount?: string;
+            /** @description 快照完整；为假时其余各项没有意义 */
+            known: boolean;
+            /** @description 收尾时的提交与开始时不同 */
+            moved: boolean;
+            /** @description 收尾时的提交已经在 origin 的某个分支上 */
+            pushed: boolean;
+            /** @description 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清 */
+            committed?: string[];
+            /** @description 收尾时还有改动没提交的路径 */
+            left: string[];
+        };
+        GitTurnShipped: {
+            repos: components["schemas"]["GitTurnShippedRepo"][];
+        };
         GitTurnRepo: {
             mount?: string;
             /** @description 净改动的文件数；快照不可用时为 0 */
@@ -29227,6 +29328,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitTurnList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbTurnShip: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+                /** @description 基线分支名（如 `main`） */
+                base?: components["parameters"]["GitBaseQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitTurnShip"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbTurnShipped: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitTurnShipped"];
                 };
             };
             default: components["responses"]["Error"];
