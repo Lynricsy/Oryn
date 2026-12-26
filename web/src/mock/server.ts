@@ -1077,7 +1077,7 @@ export class MockServer {
 	});
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
-	readonly providerLogins = new MockProviderLogins();
+	readonly providerLogins = new MockProviderLogins().seedSubscriptions();
 	readonly payments = new MockPayments();
 	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
 	readonly onePassword = new MockOnePassword();

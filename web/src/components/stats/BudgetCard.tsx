@@ -98,10 +98,20 @@ export function BudgetSettingsLink({
 	);
 }
 
-export function BudgetCard({ status }: { status: BudgetStatus }): ReactNode {
+export function BudgetCard({
+	status,
+	stacked = false,
+	className = "",
+}: {
+	status: BudgetStatus;
+	/** 上下排（放在窄列里） */
+	stacked?: boolean;
+	className?: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<StatsCard
+			className={className}
 			title={t("stats.budget.title")}
 			sub={!status.budget.enabled && t("stats.budget.disabled")}
 			action={
@@ -112,7 +122,7 @@ export function BudgetCard({ status }: { status: BudgetStatus }): ReactNode {
 		>
 			<div
 				data-testid="budget-card"
-				className="grid gap-x-8 gap-y-3 pb-1 @xl:grid-cols-2"
+				className={`grid gap-x-8 pb-1 ${stacked ? "gap-y-6 pt-2" : "gap-y-3 @xl:grid-cols-2"}`}
 			>
 				<PeriodRow period={status.day} kind="day" />
 				<PeriodRow period={status.month} kind="month" />

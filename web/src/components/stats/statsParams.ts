@@ -5,8 +5,13 @@
  */
 import type { Schemas } from "../../api/client";
 
-export type StatsTab = "usage" | "orbs" | "output";
-export const STATS_TABS: readonly StatsTab[] = ["usage", "orbs", "output"];
+export type StatsTab = "usage" | "quota" | "orbs" | "output";
+export const STATS_TABS: readonly StatsTab[] = [
+	"usage",
+	"quota",
+	"orbs",
+	"output",
+];
 
 export type RangeKey =
 	| "today"

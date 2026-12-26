@@ -15,6 +15,7 @@
 	--stats-card: oklch(0.976 0.0045 var(--tint-h));
 	/* 选中的入口卡、数字卡 */
 	--stats-picked: var(--inset);
+	--stats-track: oklch(0.915 0.008 var(--tint-h));
 	--stats-total: var(--brand);
 	--stats-bar: oklch(0.86 0.009 var(--tint-h));
 	--stats-bar-on: oklch(0.79 0.012 var(--tint-h));
@@ -42,6 +43,7 @@
 	--viz-other: oklch(0.5 0.015 var(--tint-h));
 	--stats-card: oklch(0.222 0.012 var(--tint-h));
 	--stats-picked: var(--hover);
+	--stats-track: oklch(0.32 0.014 var(--tint-h));
 	--stats-total: oklch(0.6 calc(var(--accent-c) * 0.86) var(--accent-h));
 	--stats-bar: oklch(0.41 0.014 var(--tint-h));
 	--stats-bar-on: oklch(0.5 0.016 var(--tint-h));
@@ -78,4 +80,14 @@
 	from {
 		transform: scaleX(0);
 	}
+}
+
+/* 额度用完到重置之间：斜纹，不只靠颜色 */
+.stats-viz .stats-hatch {
+	border: 1px solid color-mix(in oklab, var(--caution) 55%, transparent);
+	background: repeating-linear-gradient(
+		135deg,
+		color-mix(in oklab, var(--caution) 55%, transparent) 0 1.5px,
+		transparent 1.5px 5px
+	);
 }

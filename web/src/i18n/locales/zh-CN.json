@@ -10613,6 +10613,7 @@
 		"title": "统计",
 		"tabs": {
 			"usage": "用量",
+			"quota": "额度",
 			"orbs": "orb",
 			"output": "产出"
 		},
@@ -10756,7 +10757,10 @@
 			"running": "台在运行",
 			"runtime": "今天运行 {{v}}",
 			"shipped": "个今天交付",
-			"shipped30": "近 30 天 {{n}} 个"
+			"shipped30": "近 30 天 {{n}} 个",
+			"short": "个额度不够用",
+			"soonest": "最早 {{v}}后重置",
+			"noAccount": "没有订阅账号"
 		},
 		"metricTitle": {
 			"cost": "花费",
@@ -10899,6 +10903,52 @@
 			"space": "空间",
 			"any": "全部",
 			"filter": "筛选"
+		},
+		"quota": {
+			"show": "显示",
+			"used": "已用",
+			"left": "剩余",
+			"sort": {
+				"label": "排序",
+				"risk": "快用完的在前",
+				"reset": "快重置的在前",
+				"name": "按名字"
+			},
+			"refresh": "刷新额度",
+			"fetched": "{{at}}读取",
+			"allModels": "所有模型",
+			"only": "只算 {{name}}",
+			"early": "约 {{v}}后用完",
+			"resets": "{{v}}后重置",
+			"out": "用完了，{{v}}后重置",
+			"outNoReset": "用完了",
+			"unsure": "{{v}}后重置，说不准",
+			"reset": "已重置，等新读数",
+			"noReset": "没有重置时间",
+			"noReading": "没有读数",
+			"failed": "没读到额度",
+			"relogin": "登录失效",
+			"login": "重新登录",
+			"barLabel": "用量和时间",
+			"barUsed": "用了 {{v}}",
+			"barLeft": "剩 {{v}}",
+			"barTime": "时间过了 {{v}}",
+			"barHint": "用量走在时间前面，就会提前用完。",
+			"week": "接下来 7 天",
+			"weekTip": "怎么算的",
+			"weekHint": "按这个额度到现在的平均速度推算。刚重置或最近没用的，不推算。",
+			"now": "现在",
+			"runsOut": "约{{at}}用完",
+			"resetAt": "{{at}}重置",
+			"weekUnsure": "说不准",
+			"spend": "{{name}} 这 {{v}}用在哪",
+			"spendSince": "{{at}} 起 · {{n}} token",
+			"spendTip": "占比怎么算",
+			"spendHint": "按 token 算，只含 Oryn 里的用量。各家怎么折算额度没有公布，只能看个大概。",
+			"spendNone": "Oryn 里没有用它",
+			"empty": "没有订阅账号",
+			"emptyHint": "用 Claude Code、Codex、Stencil 或 Antigravity 的订阅登录后，这里显示额度。",
+			"signIn": "去登录"
 		}
 	},
 	"accel": {

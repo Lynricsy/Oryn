@@ -1,4 +1,4 @@
-/** 统计页顶上的入口卡：既是用量 / orb / 产出的切换，又各带一句最要紧的数。数字不随下面的筛选变。 */
+/** 统计页顶上的入口卡：既是用量 / 额度 / orb / 产出的切换，又各带一句最要紧的数。数字不随下面的筛选变。 */
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,9 @@ import { useSharedClock } from "../../lib/clock";
 import { SparkBars } from "../charts/Spark";
 import { Icon, type IconName } from "../ui/icons";
 import { formatHours, statCost } from "./format";
+import { spanText } from "./quota/quota";
+import { Rings } from "./quota/Rings";
+import { type QuotaView, useQuota } from "./quota/useQuota";
 import { useStatsSize } from "./size";
 import {
 	daysWindow,
@@ -24,6 +27,7 @@ import {
 
 const ICON: Record<StatsTab, IconName> = {
 	usage: "chart",
+	quota: "gauge",
 	orbs: "box",
 	output: "paperPlane",
 };
@@ -32,11 +36,14 @@ interface Tile {
 	value: string;
 	unit: string;
 	sub: string;
-	bars: number[];
+	bars?: number[];
+	/** 数字要醒目：有额度不够用 */
+	alert?: boolean;
+	rings?: QuotaView[];
 }
 
 function useTiles(): Record<StatsTab, Tile | undefined> {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const { from, to, tz } = daysWindow(30, useSharedClock(60_000));
 	const win = { from, to, tz };
 	const usage = useUsageStats({
@@ -47,6 +54,11 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	const orbDays = useOrbStats({ ...win, groupBy: "day" }).data;
 	const output = useOutputStats({ ...win, groupBy: "day" }).data;
 	const orbs = useOrbs().data;
+	const { accounts, now } = useQuota();
+	const short = (accounts ?? [])
+		.flatMap((a) => a.windows)
+		.filter((w) => w.outlook.kind === "early" || w.outlook.kind === "out");
+	const nextReset = Math.min(...(accounts ?? []).map((a) => a.nextReset));
 	const running = orbs?.orbs.filter((o) => o.state === "ready").length ?? 0;
 	return {
 		usage: usage && {
@@ -54,6 +66,23 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 			unit: t("stats.tile.today"),
 			sub: t("stats.tile.last30", { v: statCost(usage.total.costUsd) }),
 			bars: usage.groups.map((g) => g.costUsd),
+		},
+		quota: accounts && {
+			value: accounts.length > 0 ? String(short.length) : "–",
+			unit: accounts.length > 0 ? t("stats.tile.short") : "",
+			sub:
+				accounts.length === 0
+					? t("stats.tile.noAccount")
+					: nextReset < Infinity
+						? t("stats.tile.soonest", {
+								v: spanText(nextReset - now, i18n.language),
+							})
+						: "",
+			alert: short.length > 0,
+			rings: accounts
+				.filter((a) => a.windows.some((w) => w.used !== undefined))
+				.toSorted((a, b) => b.urgency - a.urgency)
+				.slice(0, 3),
 		},
 		orbs: orbDays &&
 			orbs && {
@@ -91,18 +120,18 @@ export function StatsNav({
 	return (
 		<nav
 			aria-label={t("stats.title")}
-			className="grid grid-cols-2 gap-2.5 @xl:grid-cols-[1.9fr_1fr_1fr]"
+			className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-[1.55fr_1.45fr_0.85fr_0.85fr]"
 		>
 			{STATS_TABS.map((k) => {
 				const on = k === tab;
 				const tile = tiles[k];
-				const wide = k === "usage";
+				const wide = k === "usage" || k === "quota";
 				return (
 					<NavLink
 						key={k}
 						to={statsTabPath(k, params)}
 						data-tile={k}
-						className={`relative flex h-[112px] min-w-0 gap-3 overflow-hidden rounded-2xl px-4 py-3.5 transition-[background-color,box-shadow] duration-150 ${wide ? "@max-xl:col-span-2" : ""} ${on ? "bg-[var(--stats-picked)]" : "shadow-[inset_0_0_0_1px_var(--line)] hover:bg-raised"}`}
+						className={`relative flex h-[112px] min-w-0 gap-3 overflow-hidden rounded-2xl px-4 py-3.5 transition-[background-color,box-shadow] duration-150 ${on ? "bg-[var(--stats-picked)]" : "shadow-[inset_0_0_0_1px_var(--line)] hover:bg-raised"}`}
 					>
 						<span className="min-w-0 flex-1">
 							<span
@@ -119,7 +148,9 @@ export function StatsNav({
 								)}
 							</span>
 							<span className="mt-3 flex items-baseline gap-1.5 whitespace-nowrap font-semibold text-[26px] leading-[30px] tracking-[-0.02em]">
-								{tile?.value ?? "–"}
+								<span className={tile?.alert ? "text-warn-ink" : ""}>
+									{tile?.value ?? "–"}
+								</span>
 								<small className="truncate font-normal text-muted text-xs tracking-normal">
 									{tile?.unit}
 								</small>
@@ -128,7 +159,8 @@ export function StatsNav({
 								{tile?.sub ?? "\u00a0"}
 							</span>
 						</span>
-						{tile && (wide || !compact) && (
+						{tile?.rings && !compact && <Rings accounts={tile.rings} />}
+						{tile?.bars && !compact && (
 							<SparkBars
 								values={tile.bars}
 								height={wide ? 40 : 18}

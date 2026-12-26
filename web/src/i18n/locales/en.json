@@ -10613,6 +10613,7 @@
 		"title": "Statistics",
 		"tabs": {
 			"usage": "Usage",
+			"quota": "Quota",
 			"orbs": "Orbs",
 			"output": "Output"
 		},
@@ -10756,7 +10757,10 @@
 			"running": "running",
 			"runtime": "{{v}} today",
 			"shipped": "shipped today",
-			"shipped30": "{{n}} in 30 days"
+			"shipped30": "{{n}} in 30 days",
+			"short": "running short",
+			"soonest": "Next reset in {{v}}",
+			"noAccount": "No subscriptions"
 		},
 		"metricTitle": {
 			"cost": "Cost",
@@ -10899,6 +10903,52 @@
 			"space": "Space",
 			"any": "All",
 			"filter": "Filter"
+		},
+		"quota": {
+			"show": "Show",
+			"used": "Used",
+			"left": "Left",
+			"sort": {
+				"label": "Sort",
+				"risk": "Running out first",
+				"reset": "Resetting first",
+				"name": "By name"
+			},
+			"refresh": "Refresh quota",
+			"fetched": "Read {{at}}",
+			"allModels": "All models",
+			"only": "{{name}} only",
+			"early": "Runs out in ~{{v}}",
+			"resets": "Resets in {{v}}",
+			"out": "Used up, resets in {{v}}",
+			"outNoReset": "Used up",
+			"unsure": "Resets in {{v}}, too early to say",
+			"reset": "Reset, waiting for a new reading",
+			"noReset": "No reset time",
+			"noReading": "No reading",
+			"failed": "Couldn't read the quota",
+			"relogin": "Signed out",
+			"login": "Sign in again",
+			"barLabel": "Usage and time",
+			"barUsed": "{{v}} used",
+			"barLeft": "{{v}} left",
+			"barTime": "{{v}} of the time has passed",
+			"barHint": "When usage is ahead of time, it runs out early.",
+			"week": "Next 7 days",
+			"weekTip": "How this is estimated",
+			"weekHint": "Based on the average pace so far. Nothing is estimated right after a reset or when it hasn't been used lately.",
+			"now": "Now",
+			"runsOut": "Out ~{{at}}",
+			"resetAt": "Resets {{at}}",
+			"weekUnsure": "Hard to say",
+			"spend": "Where {{name}} went in {{v}}",
+			"spendSince": "Since {{at}} · {{n}} tokens",
+			"spendTip": "How shares are counted",
+			"spendHint": "By tokens, and only for usage in Oryn. Providers don't publish how they count quota, so treat it as a rough guide.",
+			"spendNone": "Not used in Oryn",
+			"empty": "No subscriptions",
+			"emptyHint": "Sign in with a Claude Code, Codex, Stencil or Antigravity subscription to see its quota here.",
+			"signIn": "Sign in"
 		}
 	},
 	"accel": {

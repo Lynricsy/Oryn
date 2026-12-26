@@ -62,6 +62,31 @@ const fail = (status: number, code: string) =>
 	Response.json({ code, message: code }, { status });
 const done = () => new Response(null, { status: 204 });
 
+/** 订阅账号的几种情形：会提前用完、够用、刚重置说不准；标签与 Core 各家报告里的写法相同。 */
+function subscription(
+	id: number,
+	plan: string,
+	limits: [label: string, hours: number, used: number, leftHours: number][],
+): Account {
+	const now = Date.now();
+	return {
+		id,
+		type: "oauth",
+		email: "owner@example.com",
+		expiresAt: now + 3600_000,
+		quota: {
+			plan,
+			fetchedAt: now - 2 * 60_000,
+			limits: limits.map(([label, hours, usedFraction, left]) => ({
+				label,
+				windowMs: hours * 3600_000,
+				usedFraction,
+				resetsAt: now + left * 3600_000,
+			})),
+		},
+	};
+}
+
 /** 模拟模式只记凭据类型。普通授权提交任意非空回调即可，设备码在轮询时自动完成。 */
 export class MockProviderLogins {
 	readonly providers: Status[] = [
@@ -75,6 +100,29 @@ export class MockProviderLogins {
 		{ provider: "anthropic", shadowed: true, accounts: [], models: [] },
 	];
 	private seq = 1;
+
+	/** 整站模拟时带上 Claude Code 与 Codex 的订阅账号；单测从没登录的状态开始 */
+	seedSubscriptions(): this {
+		const [, codex, claude] = this.providers;
+		if (codex)
+			codex.accounts.push(
+				subscription(90, "Pro", [
+					["7 days", 168, 0.38, 33],
+					["5 hours", 5, 0.12, 4.85],
+				]),
+			);
+		if (claude) {
+			claude.shadowed = false;
+			claude.accounts.push(
+				subscription(91, "Max", [
+					["Claude 7 Day", 168, 0.71, 77],
+					["Claude 5 Hour", 5, 0.34, 2.1],
+					["Claude 7 Day (Opus)", 168, 0.58, 77],
+				]),
+			);
+		}
+		return this;
+	}
 	private flow?: Flow;
 
 	catalog(models: Schemas["CatalogModel"][]): Schemas["CatalogModel"][] {
