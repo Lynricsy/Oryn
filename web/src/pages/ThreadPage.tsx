@@ -65,6 +65,7 @@ import {
 } from "../components/thread/ModeBar";
 import { OrbResizeCard } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -1192,11 +1193,10 @@ export function ThreadScreen({
 										/>
 									)}
 									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
+										<RequestQueue
+											key={`ui:${threadId}`}
 											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
+											reqs={pendingUi}
 										/>
 									)}
 									<LostAnswers threadId={threadId} />

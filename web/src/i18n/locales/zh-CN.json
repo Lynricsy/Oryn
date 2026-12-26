@@ -1848,6 +1848,24 @@
 			"pattern": "格式不符合要求",
 			"email": "请输入有效的邮箱地址",
 			"url": "请输入有效的链接（含 https://）"
+		},
+		"queue": {
+			"title": "等你处理",
+			"count_one": "{{count}} 件",
+			"count_other": "{{count}} 件",
+			"at": "第 {{index}} 件，共 {{count}} 件",
+			"otherHigh": "还有高风险",
+			"kind": {
+				"command": "命令",
+				"code": "代码",
+				"edit": "改文件",
+				"read": "读取",
+				"mcp": "外部工具",
+				"other": "工具",
+				"gate": "守门人",
+				"confirm": "确认",
+				"ask": "提问"
+			}
 		}
 	},
 	"ttsrRule": {

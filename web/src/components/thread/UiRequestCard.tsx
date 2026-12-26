@@ -11,7 +11,15 @@
  * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
  */
 import type { ParseKeys } from "i18next";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	type RefObject,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
 	openAuthorizeUrl,
@@ -527,6 +535,10 @@ export function TitleDetail({ text }: { text: string }) {
 	);
 }
 
+/** 卡片在 `RequestQueue` 里：限高与 `data-dock-card` 由外面那层管。 */
+export const InQueueContext = createContext(false);
+const NO_CARD: RefObject<HTMLElement | null> = { current: null };
+
 /** 输入坞里待答卡片的外框：图标 + 标题 + 右侧操作的标题栏，下面是正文。Space 协调者的提问卡也用它。 */
 export function RequestFrame({
 	head,
@@ -551,16 +563,17 @@ export function RequestFrame({
 	"data-testid"?: string;
 }): ReactNode {
 	const root = useRef<HTMLDivElement>(null);
-	useDockRoom(root);
+	const nested = useContext(InQueueContext);
+	useDockRoom(nested ? NO_CARD : root);
 	return (
 		<div
 			{...rest}
 			ref={root}
-			data-dock-card=""
+			data-dock-card={nested ? undefined : ""}
 			role="dialog"
 			aria-label={head}
 			data-gate-prominent={prominent ? "" : undefined}
-			className="flex max-h-dock-card flex-col overflow-hidden"
+			className={`flex flex-col overflow-hidden ${nested ? "min-h-0 min-w-0 flex-1" : "max-h-dock-card"}`}
 		>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
 				{mark ?? (

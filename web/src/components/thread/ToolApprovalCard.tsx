@@ -85,12 +85,12 @@ export function useToolApproval(
 }
 
 /** MCP 工具写成「server / tool」，与工具卡头部一致。 */
-function toolLabel(name: string): string {
+export function toolLabel(name: string): string {
 	const mcp = mcpOrigin(name, undefined);
 	return mcp ? `${mcp.server} / ${mcp.tool}` : name;
 }
 
-function baseName(path: string): string {
+export function baseName(path: string): string {
 	return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
@@ -183,7 +183,10 @@ export function ToolApprovalBody({
 	const run = a.kind === "command" || a.kind === "code";
 	const EditInput = editRenderer.Input;
 	return (
-		<div data-testid="tool-approval" className="flex min-h-0 flex-col gap-3">
+		<div // 列表比这一件高时底栏贴在卡底
+			data-testid="tool-approval"
+			className="flex min-h-0 flex-1 flex-col justify-between gap-3"
+		>
 			<CardScroll inset>
 				<div className="flex flex-col gap-2.5">
 					{a.why && <Why why={a.why} />}

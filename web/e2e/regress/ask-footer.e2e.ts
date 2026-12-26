@@ -313,6 +313,52 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(0);
 	});
 
+const approvals = Array.from({ length: 8 }, (_, i) =>
+	ui("select", {
+		id: `appr-${i + 1}`,
+		title: `Allow tool: bash\nCommand: ${LINES.slice(0, 7).join("；")}；echo ${i + 1}`,
+		options: ["Approve", "Approve bash for this session", "Deny"],
+		approval: true,
+	}),
+);
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
+	test(`八件审批一起等（${room}）：每一件都选得到，拒绝和批准都够得着`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定");
+		await page.setViewportSize({ width, height });
+		await seed(page, WORK, ...approvals);
+		await page.goto(`/t/${WORK}`);
+		if (scale !== 1)
+			await page.evaluate((s) => {
+				document.documentElement.style.fontSize = `${16 * s}px`;
+			}, scale);
+		await keyboard(page, kb);
+		const queue = page.locator("[data-request-queue]");
+		await expect(queue).toHaveAttribute("data-request-queue", "8");
+		const bar = queue.getByRole("button", { name: /第 \d 件，共 8 件/ });
+		// 横屏又弹出键盘时放不下整张卡，跟着整块滚
+		const flat = kb > 0 && height < 500;
+		for (const n of [8, 1]) {
+			if (await bar.isVisible()) await bar.click();
+			await queue.locator(`[data-queue-item="appr-${n}"]`).click();
+			const card = queue.getByRole("dialog");
+			await expect(card.getByText(`echo ${n}`)).toBeAttached();
+			for (const name of ["拒绝", "运行"]) {
+				const button = card.getByRole("button", { name, exact: true });
+				if (flat) {
+					// `trial`：滚到之后中心点得到就行，不真的点
+					await button.click({ trial: true });
+					continue;
+				}
+				await expect
+					.poll(() => reachable(button), { message: `第 ${n} 件：${name}` })
+					.toBe("");
+			}
+		}
+	});
+
 test("数字键选中露在外面的选项时，它自己滚进来", async ({ page, isMobile }) => {
 	test.skip(isMobile, "触屏没有数字键");
 	await page.setViewportSize({ width: 1280, height: 500 });
