@@ -9890,8 +9890,31 @@
 			"viewAll": "View all",
 			"none": "No commits yet",
 			"loadMore": "Load older commits",
-			"selectHint": "Select a commit to see its changes",
-			"clearPath": "Show all commits"
+			"clearPath": "Show all commits",
+			"today": "Today",
+			"yesterday": "Yesterday",
+			"times_one": "{{count}} time",
+			"times_other": "{{count}} times",
+			"day": {
+				"merges": "merged · {{day}}",
+				"commits": "commits · {{day}}"
+			},
+			"viewLabel": "Which commits",
+			"view": {
+				"main": "Mainline",
+				"all": "All"
+			},
+			"viewHint": {
+				"main": "One entry per merge",
+				"all": "Includes commits brought in by merges"
+			},
+			"merged_one": "{{count}} commit",
+			"merged_other": "{{count}} commits",
+			"who": "By",
+			"onlyWho": "Only {{name}}",
+			"find": "Title, who, thread, number",
+			"noMatch": "No matches",
+			"toLatest": "Back to latest"
 		},
 		"commit": {
 			"copySha": "Copy SHA",
@@ -9906,7 +9929,8 @@
 				"push": "Pushed from this thread",
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
-			}
+			},
+			"noFiles": "No files changed"
 		},
 		"refs": {
 			"default": "Default",

@@ -10,6 +10,7 @@
  * 托管项目（阶段 ③，`hosted`）：`kind:"hosted"`、就绪，读接口复用 Oryn 的假仓库数据；`POST repo/sync` 回 409 `repo_hosted`。
  */
 import type { Project, Schemas, Thread } from "../api/client";
+import { dayKey } from "../lib/format";
 import { searchContents } from "./content-search";
 import { projects as fixtureProjects, NOW } from "./fixtures";
 
@@ -242,6 +243,31 @@ interface MockCommit {
 
 const OWNER: [string, string] = ["Lynricsy", "lynricsy@oryn.example"];
 const AGENT: [string, string] = ["Oryn Agent", "agent@oryn.example"];
+
+function statOf(c: MockCommit): Schemas["ProjectRepoCommitStat"] {
+	const files = changesOf(c);
+	return {
+		files: files.length,
+		additions: files.reduce((n, f) => n + (f.additions ?? 0), 0),
+		deletions: files.reduce((n, f) => n + (f.deletions ?? 0), 0),
+		merged: 0,
+	};
+}
+
+/** 同服务端：有 role 按 role，否则按作者邮箱。 */
+function personOf(
+	c: Schemas["ProjectRepoCommit"],
+): Schemas["ProjectRepoPersonActivity"] {
+	return {
+		key: c.role
+			? `role:${c.role.role}`
+			: `author:${c.authorEmail.toLowerCase()}`,
+		...(c.role ? { role: c.role } : {}),
+		name: c.authorName,
+		email: c.authorEmail,
+		count: 0,
+	};
+}
 
 /** 线性历史，旧到新；第 8 个只在 `feature/repo-browser` 上。 */
 const COMMITS: MockCommit[] = (() => {
@@ -663,8 +689,9 @@ export class MockRepo {
 		].map(([, name = "", email = ""]) => ({ name, email }));
 		return {
 			...summaryOf(c),
+			committedAt: c.ts,
 			parents: c.parents,
-			...(thread ? { thread } : {}),
+			...(thread ? { thread, role: { role: "slow" } } : {}),
 			...(coAuthors.length ? { coAuthors } : {}),
 		};
 	}
@@ -739,7 +766,9 @@ export class MockRepo {
 				],
 			});
 		const routes =
-			/^(refs|commits|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(rest);
+			/^(refs|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
+				rest,
+			);
 		if (!routes && !search) return null;
 		const s = this.status(prj);
 		if (s.kind === "none") return error(409, "no_repo", "项目没有仓库地址");
@@ -773,6 +802,18 @@ export class MockRepo {
 		}
 		const refName = ref || s.baseBranch || "";
 		if (rest === "commits") return this.commits(prj.id, refName, tip, path, q);
+		if (rest === "counts") {
+			const n = history(tip).length;
+			const body: Schemas["ProjectRepoCounts"] = {
+				commits: n,
+				mainline: n,
+				branches: BRANCHES.length,
+				tags: TAGS.length,
+			};
+			return json(body);
+		}
+		if (rest === "activity")
+			return this.activity(prj.id, refName, tip, q.get("who"));
 		if (rest === "paths") {
 			const body: Schemas["ProjectRepoPaths"] = {
 				ref: refName,
@@ -851,17 +892,70 @@ export class MockRepo {
 			Object.keys(c.changes).some(
 				(f) => f === path || f.startsWith(`${path}/`),
 			);
-		const all = history(head).filter(touches);
+		const terms = (q.get("q") ?? "").toLowerCase().split(/\s+/);
+		const who = q.get("who");
+		// 历史是线性的：没有合并提交带进来的提交，主线就是全部
+		const all = (q.get("merge") ? [] : history(head).filter(touches)).filter(
+			(c) => {
+				const x = this.commitOf(projectId, c);
+				const text =
+					`${x.subject}\n${x.authorName}\n${x.thread?.title}\n${x.role?.role}`.toLowerCase();
+				return (
+					(!who || who === personOf(x).key) &&
+					terms.every((t) => text.includes(t) || x.sha.startsWith(t))
+				);
+			},
+		);
 		const page = all.slice(off, off + limit);
 		return json({
 			ref,
 			commit: head,
-			commits: page.map((c) => this.commitOf(projectId, c)),
+			commits: page.map((c) => ({
+				...this.commitOf(projectId, c),
+				...(q.get("stats") === "true" ? { stat: statOf(c) } : {}),
+			})),
 			...(off + limit < all.length
 				? { nextCursor: `${head}:${off + limit}` }
 				: {}),
 			...(cursor ? {} : { total: all.length }),
 		});
+	}
+
+	private activity(
+		projectId: string,
+		ref: string,
+		tip: string,
+		who: string | null,
+	): Response {
+		const days = new Map<string, Schemas["ProjectRepoActivityDay"]>();
+		const people = new Map<string, Schemas["ProjectRepoPersonActivity"]>();
+		for (const c of history(tip)) {
+			const p = personOf(this.commitOf(projectId, c));
+			people.set(p.key, { ...p, count: (people.get(p.key)?.count ?? 0) + 1 });
+			if (who && who !== p.key) continue;
+			const date = dayKey(c.ts);
+			const d = days.get(date) ?? {
+				date,
+				count: 0,
+				additions: 0,
+				deletions: 0,
+			};
+			const s = statOf(c);
+			days.set(date, {
+				date,
+				count: d.count + 1,
+				additions: (d.additions ?? 0) + s.additions,
+				deletions: (d.deletions ?? 0) + s.deletions,
+			});
+		}
+		const body: Schemas["ProjectRepoActivity"] = {
+			ref,
+			commit: tip,
+			days: [...days.values()].toSorted((a, b) => (a.date < b.date ? 1 : -1)),
+			people: [...people.values()].toSorted((a, b) => b.count - a.count),
+			statsPending: false,
+		};
+		return json(body);
 	}
 
 	private commit(projectId: string, c: MockCommit): Response {

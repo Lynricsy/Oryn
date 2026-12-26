@@ -932,8 +932,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 项目仓库镜像的提交（M24；新到旧，可按路径过滤）
-         * @description `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
+         * 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
+         * @description 每个提交带关联线程与提交那一刻线程正在用的 role（`role`）：合并提交自己没有记录时取它带进来的分支末端，再按标题里的 PR 编号找。
+         *     `q` 与 `who` 在最近 50000 个提交里筛，此时 `total` 是筛出来的条数。
+         *     `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
          *     翻页的 `cursor` 记着第一页的头提交，分支移动后后续页仍然稳定。镜像不可用时的错误同 `listProjectRepoRefs`。
          */
         get: operations["listProjectRepoCommits"];
@@ -1005,6 +1007,48 @@ export interface paths {
          *     `sha` 须为完整的 40 位；结果在服务端缓存（成功 24 小时，失败 10 分钟）。
          */
         get: operations["getProjectRepoCommitAvatars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
+         * @description 只沿第一个父提交走，日期取提交者时间、按 `tz` 切天；`tz` 不可加载 → 400 `invalid_timezone`。至多看最近 50000 次合入，
+         *     增删行数只算最近 5000 次。首次打开大仓库时增删在后台算：`statsPending` 为 true，相应的天省略增删，算完推送 `project_repo.changed`。
+         */
+        get: operations["getProjectRepoActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 项目仓库基线分支的提交数，以及分支与标签数 */
+        get: operations["getProjectRepoCounts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12561,8 +12605,77 @@ export interface components {
              */
             source: "push" | "sampled" | "pull";
         };
-        /** @description 提交摘要、父提交与关联线程 */
+        /** @description 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算 */
+        ProjectRepoRole: {
+            role: string;
+            /** @description role 的配置是指向另一个 role 的别名时，那个 role */
+            alias?: string;
+        };
+        /** @description 相对第一个父提交的改动大小（二进制文件只计文件数） */
+        ProjectRepoCommitStat: {
+            files: number;
+            additions: number;
+            deletions: number;
+            /** @description 合并提交带进来的提交数，不含它自己；不是合并时为 0 */
+            merged: number;
+            /** @description 带进来的提交里最早那个的标题；不是合并时省略 */
+            firstSubject?: string;
+        };
+        ProjectRepoActivityDay: {
+            /** @description YYYY-MM-DD */
+            date: string;
+            /** @description 合入次数 */
+            count: number;
+            additions?: number;
+            deletions?: number;
+        };
+        /** @description 最近 500 次合入里的一个人：有 role 按 role，否则按作者 */
+        ProjectRepoPersonActivity: {
+            /** @description `who` 参数的取值 */
+            key: string;
+            role?: components["schemas"]["ProjectRepoRole"];
+            /** @description 作者名（其中一次的） */
+            name: string;
+            email: string;
+            count: number;
+        };
+        ProjectRepoActivity: {
+            /** @description 实际使用的 ref */
+            ref: string;
+            commit: string;
+            /** @description 有合入的日子，新到旧 */
+            days: components["schemas"]["ProjectRepoActivityDay"][];
+            /** @description 多的在前；不受 `who` 影响 */
+            people: components["schemas"]["ProjectRepoPersonActivity"][];
+            /** @description 改动大小还在后台算 */
+            statsPending: boolean;
+        };
+        ProjectRepoCounts: {
+            /**
+             * Format: int64
+             * @description 基线分支可达的全部提交
+             */
+            commits: number;
+            /**
+             * Format: int64
+             * @description 基线分支沿第一个父提交的提交（合入次数）
+             */
+            mainline: number;
+            /** Format: int64 */
+            branches: number;
+            /** Format: int64 */
+            tags: number;
+        };
+        /** @description 提交摘要、父提交、关联线程与 role */
         ProjectRepoCommit: {
+            /** @description 提交者时间 */
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             sha: string;
             shortSha: string;
             subject: string;
@@ -24788,6 +24901,8 @@ export interface components {
         GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
+        /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+        RepoWhoQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
         RepoPathQuery: string;
         RepoShaPath: string;
@@ -26135,6 +26250,16 @@ export interface operations {
                 /** @description 上一页返回的 `nextCursor` */
                 cursor?: components["parameters"]["RepoCursorQuery"];
                 limit?: number;
+                /** @description 只沿第一个父提交走（主线）：一次合入算一条 */
+                firstParent?: boolean;
+                /** @description 一个合并提交的 sha：只列它带进来的提交（不含它自己），忽略 `ref`、`path`、`q` 与 `who`；不是合并提交时为空 */
+                merge?: string;
+                /** @description 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写 */
+                q?: string;
+                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算 */
+                stats?: boolean;
             };
             header?: never;
             path: {
@@ -26228,6 +26353,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoCommitAvatars"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoActivity: {
+        parameters: {
+            query: {
+                /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
+                ref?: components["parameters"]["RepoRefQuery"];
+                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description IANA 时区名 */
+                tz: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按天汇总 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoActivity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCounts"];
                 };
             };
             default: components["responses"]["Error"];

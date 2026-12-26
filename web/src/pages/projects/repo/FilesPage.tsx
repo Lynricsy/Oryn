@@ -40,7 +40,6 @@ import {
 	projectRepoSource,
 } from "../../../lib/file-source";
 import { formatBytes, formatCount } from "../../../lib/format";
-import { isImeKeyEvent } from "../../../lib/ime";
 import { useBreakpoint } from "../../../lib/viewport";
 import { HeadCommit, HistoryLink } from "../home/HeadCommit";
 import { CopyIconButton } from "../home/HeaderActions";
@@ -48,12 +47,13 @@ import { ReadmeCard } from "../home/ReadmeCard";
 import { RepoBox } from "../home/RepoBox";
 import { RepoEntryList } from "../home/RepoEntryList";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
-import { CommitList } from "./CommitsPage";
+import { CommitList } from "./CommitList";
 import { FileHits, useFileHits } from "./FileHits";
 import { LfsFileState } from "./LfsFileState";
 import { repoFileHref, repoRelativeUrls } from "./paths";
 import { RefPicker } from "./RefPicker";
 import { RepoFileTree } from "./RepoFileTree";
+import { RepoFind } from "./RepoFind";
 import { RepoGate } from "./RepoGate";
 import { RepoNav } from "./RepoNav";
 
@@ -255,13 +255,14 @@ function FilesBody({
 		/>
 	);
 	const historyList = history && (
-		<CommitList
-			projectId={project.id}
-			refName={refName}
-			path={path}
-			href={(sha) => `/projects/${project.id}/commits/${sha}${search}`}
-			bare
-		/>
+		<div className="px-2 pb-2">
+			<CommitList
+				projectId={project.id}
+				query={commits}
+				href={(sha) => `/projects/${project.id}/commits/${sha}${search}`}
+				empty={t("projectRepo.commits.none")}
+			/>
+		</div>
 	);
 
 	let body: ReactNode;
@@ -388,33 +389,15 @@ function FilesBody({
 					value={refName}
 					onChange={(ref) => navigate(filesHref(project.id, path, ref))}
 				/>
-				<label className="flex h-8 w-full items-center gap-2 rounded-md bg-inset px-2.5 text-sm focus-within:outline-2 focus-within:outline-[var(--ring)] sm:ml-auto sm:w-60">
-					<Icon
-						name="search"
-						size={14}
-						aria-hidden
-						className="shrink-0 text-faint"
-					/>
-					<input
-						type="search"
-						data-testid="repo-find"
-						aria-label={t("projectRepo.files.find")}
-						placeholder={t("projectRepo.files.find")}
-						spellCheck={false}
-						autoCapitalize="off"
-						autoCorrect="off"
-						value={find}
-						onChange={(e) => setFind(e.target.value)}
-						onKeyDown={(e) => {
-							if (isImeKeyEvent(e.nativeEvent)) return;
-							if (e.key === "Escape") setFind("");
-							const first = found.hits[0];
-							if (e.key === "Enter" && first)
-								navigate(repoFileHref(project.id, first.path, refName));
-						}}
-						className="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-faint"
-					/>
-				</label>
+				<RepoFind
+					label={t("projectRepo.files.find")}
+					value={find}
+					onChange={setFind}
+					onEnter={() => {
+						const first = found.hits[0];
+						if (first) navigate(repoFileHref(project.id, first.path, refName));
+					}}
+				/>
 			</div>
 			{path && !finding && (
 				<div className="flex min-w-0 items-center gap-1.5">

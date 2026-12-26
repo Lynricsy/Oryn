@@ -9890,8 +9890,31 @@
 			"viewAll": "查看全部",
 			"none": "还没有提交",
 			"loadMore": "加载更早的提交",
-			"selectHint": "选择一个提交查看改动",
-			"clearPath": "看全部提交"
+			"clearPath": "看全部提交",
+			"today": "今天",
+			"yesterday": "昨天",
+			"times_one": "{{count}} 次",
+			"times_other": "{{count}} 次",
+			"day": {
+				"merges": "{{day}}合入",
+				"commits": "{{day}}提交"
+			},
+			"viewLabel": "看哪些提交",
+			"view": {
+				"main": "主线",
+				"all": "全部"
+			},
+			"viewHint": {
+				"main": "一次合入算一次",
+				"all": "合入里带来的提交也算"
+			},
+			"merged_one": "{{count}} 个提交",
+			"merged_other": "{{count}} 个提交",
+			"who": "谁做的",
+			"onlyWho": "只看 {{name}}",
+			"find": "标题、谁、线程、编号",
+			"noMatch": "没有找到",
+			"toLatest": "回到最新"
 		},
 		"commit": {
 			"copySha": "复制 SHA",
@@ -9906,7 +9929,8 @@
 				"push": "由该线程推送",
 				"sampled": "线程里出现过该提交",
 				"pull": "经 PR 合并"
-			}
+			},
+			"noFiles": "没有改动文件"
 		},
 		"refs": {
 			"default": "默认",

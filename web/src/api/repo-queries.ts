@@ -11,6 +11,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { browserZone } from "../lib/schedule";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import {
 	ApiError,
@@ -31,14 +32,32 @@ export type RepoCommitDetail = Schemas["ProjectRepoCommitDetail"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
+/** 提交列表的条件；空串等同不给。 */
+export interface RepoCommitsOptions {
+	ref?: string;
+	/** 只列改过这个文件或目录的 */
+	path?: string;
+	/** 只沿第一个父提交走：一次合入算一条 */
+	firstParent?: boolean;
+	/** 只列这个合并提交带进来的 */
+	merge?: string;
+	q?: string;
+	/** `ProjectRepoPersonActivity.key` */
+	who?: string;
+	/** 带上改动大小 */
+	stats?: boolean;
+	/** 从这个 cursor 开始列（跳到某一天） */
+	from?: string;
+}
+
 export const repoKeys = {
 	all: (projectId: string) => ["projectRepo", projectId] as const,
 	status: (projectId: string) =>
 		[...repoKeys.all(projectId), "status"] as const,
 	refs: (projectId: string, kind: RepoRefKind) =>
 		[...repoKeys.all(projectId), "refs", kind] as const,
-	commits: (projectId: string, ref?: string, path?: string) =>
-		[...repoKeys.all(projectId), "commits", ref ?? "", path ?? ""] as const,
+	commits: (projectId: string, opts: RepoCommitsOptions) =>
+		[...repoKeys.all(projectId), "commits", opts] as const,
 	commit: (projectId: string, sha: string) =>
 		[...repoKeys.all(projectId), "commit", sha] as const,
 	diff: (projectId: string, sha: string, path: string, oldPath?: string) =>
@@ -160,11 +179,15 @@ export const REPO_COMMITS_PAGE = 30;
 /** 提交（新到旧；ref 缺省 = 基线分支，path 过滤到某个文件或目录）；下一页用 `nextCursor`。 */
 export function useRepoCommits(
 	projectId: string,
-	{ ref, path }: { ref?: string; path?: string } = {},
+	{ from, ...rest }: RepoCommitsOptions = {},
 ) {
+	// 去掉空条件：同一份列表在各处用同一个 key
+	const query: Omit<RepoCommitsOptions, "from"> = Object.fromEntries(
+		Object.entries(rest).filter(([, v]) => v),
+	);
 	return useInfiniteQuery({
-		queryKey: repoKeys.commits(projectId, ref, path),
-		initialPageParam: undefined as string | undefined,
+		queryKey: repoKeys.commits(projectId, from ? { ...query, from } : query),
+		initialPageParam: from,
 		queryFn: ({ pageParam }) =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits", {
@@ -172,8 +195,7 @@ export function useRepoCommits(
 						path: { id: projectId },
 						query: {
 							limit: REPO_COMMITS_PAGE,
-							...(ref ? { ref } : {}),
-							...(path ? { path } : {}),
+							...query,
 							...(pageParam !== undefined ? { cursor: pageParam } : {}),
 						},
 					},
@@ -213,9 +235,13 @@ export function useRepoCommitAvatars(
 	sha: string,
 	enabled = true,
 ) {
-	return useQuery({
-		queryKey: [...repoKeys.commit(projectId, sha), "avatars"],
-		enabled,
+	return useQuery({ ...repoAvatarsQuery(projectId, sha), enabled });
+}
+
+/** {@link useRepoCommitAvatars} 的查询参数；一次问好几个提交时直接用。 */
+export function repoAvatarsQuery(projectId: string, sha: string) {
+	return queryOptions({
+		queryKey: [...repoKeys.commit(projectId, sha), "avatars"] as const,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits/{sha}/avatars", {
@@ -251,6 +277,50 @@ export function useRepoCommitDiff(
 				}),
 			),
 		staleTime: Number.POSITIVE_INFINITY,
+		retry: repoRetry,
+	});
+}
+
+/** 主线按天汇总：每天几次合入、改了多少行、最近是谁在做；日期按浏览器时区切。 */
+export function useRepoActivity(
+	projectId: string,
+	{ ref, who, enabled }: { ref: string; who?: string; enabled: boolean },
+) {
+	const tz = browserZone();
+	return useQuery({
+		queryKey: [
+			...repoKeys.all(projectId),
+			"activity",
+			ref,
+			who ?? "",
+			tz,
+		] as const,
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/activity", {
+					params: {
+						path: { id: projectId },
+						query: { tz, ...(ref ? { ref } : {}), ...(who ? { who } : {}) },
+					},
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 基线分支的提交数、主线合入数，以及分支与标签数。 */
+export function useRepoCounts(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "counts"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/counts", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
 		retry: repoRetry,
 	});
 }
