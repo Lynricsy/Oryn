@@ -402,6 +402,17 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs",
 		"waited": "Waited {{d}}",
+		"home": {
+			"menu_one": "Sidebar, {{count}} waiting for you",
+			"menu_other": "Sidebar, {{count}} waiting for you",
+			"failed": "Failed conversations",
+			"count_one": "{{count}}",
+			"count_other": "{{count}}",
+			"each": "One by one",
+			"all_one": "See all {{count}}",
+			"all_other": "See all {{count}}",
+			"review": "Review and decide"
+		},
 		"quick": {
 			"title": "Waiting for you",
 			"count": "{{i}} of {{n}}",
