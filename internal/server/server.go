@@ -489,7 +489,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
 	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
 	known := secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key))
-	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Changed: s.Orbs.ConfigKept}, s.Store)
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Global: s.Home, Projects: s.ProjectHomes, Reach: s.Orbs.ConfigReach, Changed: s.Orbs.ConfigKept}, s.Store)
 	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
 	// 会话附属文件（local://、大输出全文、旁问记录）每轮结束后存一份
 	s.SessionFiles = keep.New(keep.Config{

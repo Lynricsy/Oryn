@@ -7516,6 +7516,17 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。
 
+### 应用到全局或项目，与撤回
+
+只在主人点了之后做，没有自动应用。实现在 `internal/cfgkeep/apply.go`，写入走 `agentcfg` 的批量写入，下发与在设置里保存相同。
+
+- `GET …/{copyId}/apply?target=global|project` 预览：逐处的 `changes`（已遮挡；`conflict` = 目标也改过，`secret` = 不能选）、一起带去的 `extras`、带不过去的 `skipped`、影响范围 `reach` 与 `revision`。
+- 合并方式 `mode`：文本以留底时 orb 用的那份为共同祖先按行三方合并（`lines`），`config.yml` 逐键（`keys`），项目的 `AGENTS.md` 只追加（`append`，它与全局的同时生效），目标里没有时新建（`create`）。技能等目录按整个目录带齐。`models.yml`、`mcp.json` 与项目层不收的文件给 `unavailable`。
+- `POST …/{copyId}/apply` 带回 `revision` 与要采用的 `accept`（下标）。目标在预览之后变过回 409 `config_changed`，选中的含密钥、疑似密钥或 `[REDACTED…]` 占位符回 409 `config_has_secret`，都不写入。写入时再以目标文件的 SHA-256 为前置条件核对。
+- 应用前的内容加密存在 `config_applies`（迁移 0188），先存好再写配置。随留底、项目级联删除，没有期限。
+- `DELETE …/apply/{applyId}` 整个撤回；写过的文件之后又变过回 409 `config_changed_since`，什么都不改。这时 `GET` 同一路径取逐处差异（应用后的内容为共同祖先），`POST` 带 `accept` 只恢复选中的几处。成功后删除这条记录。
+- 与留底的其它接口一样，不对访问令牌、助手与 Space 协调者开放。
+
 ## 会话附属文件的留存
 
 对话里只写着引用、内容只在 orb 磁盘上的文件：会话产物目录里除转录之外的普通文件，即 `local/`（`local://`）、大输出全文、`btw-history/`（旁问记录）、`changes.jsonl` 与 `blobs/`（改动日志及其内容）等。`url-search/`（抓来的仓库与网页）能再取一次，不存。实现在 `internal/keep`。
