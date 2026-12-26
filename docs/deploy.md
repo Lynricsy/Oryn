@@ -363,10 +363,10 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
    sudo systemctl stop orynd
    sudo cp -a --parents <data_dir> /var/backups/oryn/<旧版本>/
    ```
-   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/` 缺一不可。备份含有密钥和对话，妥善保管。
+   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/`、`kept/`（0.5.0 起）缺一不可。备份含有密钥和对话，妥善保管。
 4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
 
-**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
+**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.5.0 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
 
 1. 停下 `orynd`，把现在的 `data_dir` 改个名字留着，不要删。
 2. 把备份里的 `data_dir`、`/etc/oryn`、`orynd`、`oryn`、`omp` 放回原处，再启动。
@@ -376,7 +376,7 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 
 ### 升级 orb 镜像（orbd）
 
-**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**，那里还有只跟这一版有关的步骤。
+**跨版本升级先看对应的升级说明**，那里有只跟那一版有关的步骤：[0.3.x 到 0.4.0](upgrade-0.4.0.md)、[0.4.0 到 0.5.0](upgrade-0.5.0.md)。
 
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
 
@@ -1443,7 +1443,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
 - **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务。这些任务不再执行，里面的内容放弃，不会写进记忆，也不会发出；orynd 启动后自动清掉它们，没清掉时每分钟再试，日志只写条数。清完之前，记忆页显示「旧版本留下的批量写入」还有多少个；和它们在同一个任务里的删除，会等清掉之后接着做完。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
-- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。**忘掉或删除过记忆的不要重试**：失败的任务里还留着原文，重试会把那些内容重新写回去。确定没有的，在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
   ```bash
   curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |
