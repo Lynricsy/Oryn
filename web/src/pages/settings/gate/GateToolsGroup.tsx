@@ -234,7 +234,7 @@ function ServerBlock({
 						<Toggle
 							hideLabel
 							checked={untrusted}
-							disabled={busy}
+							busy={busy}
 							label={t("gateSettings.tools.untrustedLabel", {
 								name: server.name,
 							})}

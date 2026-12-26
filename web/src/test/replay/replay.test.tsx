@@ -47,7 +47,7 @@ describe("输入法组字时来了审批", () => {
 		await r.until("可以打字");
 		composeDraft("先别删，等我看看");
 		await r.until("审批已到");
-		const card = screen.getByRole("dialog", { name: "Allow tool: bash" });
+		const card = screen.getByRole("dialog", { name: /想运行一条命令/ });
 		expect(composer()).toHaveFocus();
 
 		pressKey("Enter", COMPOSING_ENTER);
