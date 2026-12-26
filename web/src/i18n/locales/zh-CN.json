@@ -402,6 +402,17 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次",
 		"waited": "已等 {{d}}",
+		"home": {
+			"menu_one": "侧栏，{{count}} 件等你",
+			"menu_other": "侧栏，{{count}} 件等你",
+			"failed": "出错的对话",
+			"count_one": "{{count}} 件",
+			"count_other": "{{count}} 件",
+			"each": "逐个处理",
+			"all_one": "全部 {{count}} 件",
+			"all_other": "全部 {{count}} 件",
+			"review": "查看并决定"
+		},
 		"quick": {
 			"title": "等你作答",
 			"count": "第 {{i}} / {{n}} 项",
