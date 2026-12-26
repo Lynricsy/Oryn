@@ -5,6 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -377,6 +378,22 @@ describe("快答浮层", () => {
 			unmount();
 		},
 	);
+
+	it("触屏没有数字键与 Esc：不写按键提示", () => {
+		mount();
+		act(() => openQuickAnswer());
+		expect(dialog()).toHaveTextContent("Esc 关闭");
+		cleanup();
+		vi.stubGlobal("matchMedia", (q: string) => ({
+			matches: q.includes("coarse"),
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
+		mount();
+		act(() => openQuickAnswer());
+		expect(dialog()).not.toHaveTextContent("Esc 关闭");
+		expect(card()).not.toBeNull();
+	});
 
 	it("数字键作答，答完显示下一条；上一张卡按着的键不落到新卡，松开后才接受", async () => {
 		mount();
