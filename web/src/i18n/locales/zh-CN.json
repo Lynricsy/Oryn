@@ -1068,6 +1068,9 @@
 	},
 	"transcript": {
 		"rail": {
+			"stopped": "没做完",
+			"seeking": "正在加载那次提问…",
+			"seekFailed": "没加载出来，点这里重试",
 			"label": "对话位置，按提问分段",
 			"value": "第 {{i}} 问，共 {{n}} 问：{{text}}",
 			"no": "第 {{i}} 问",

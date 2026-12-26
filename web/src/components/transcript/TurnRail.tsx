@@ -30,12 +30,16 @@ import type { JsonRecord } from "../../state/message-builder";
 import { textOfContent } from "./MessageView";
 import {
 	dragOffset,
+	isQuestion,
 	layoutRail,
 	posAt,
 	posOf,
 	RAIL_LEAD,
 	type RailLayout,
+	type RailMarkSource,
 	type RailTurn,
+	railFocus,
+	railMarks,
 	railY,
 	thumbTop,
 } from "./turn-rail";
@@ -89,6 +93,7 @@ export function TurnRail({
 	virtualizer,
 	turns,
 	partial,
+	marks: markSource,
 	insetTop,
 	insetBottom,
 	onJump,
@@ -102,6 +107,7 @@ export function TurnRail({
 	turns: readonly RailTurn[];
 	/** 前面还有没加载的对话：不写「第几问」 */
 	partial: boolean;
+	marks: RailMarkSource;
 	insetTop: number;
 	insetBottom: number;
 	/** 跳到第几段；`keyboard` 时不留「回到刚才」 */
@@ -126,6 +132,13 @@ export function TurnRail({
 				? layoutRail(sizeKey.split(",").map(Number), height)
 				: null,
 		[sizeKey, height],
+	);
+	const marks = useMemo(
+		() =>
+			layout && layout.tops.length === turns.length
+				? railMarks(turns, layout, markSource)
+				: [],
+		[turns, layout, markSource],
 	);
 	const [near, setNear] = useState(false);
 	const [grabbed, setGrabbed] = useState(false);
@@ -164,7 +177,8 @@ export function TurnRail({
 		return {
 			el,
 			layout,
-			starts: turns.map((x) => rows[x.row]?.start ?? total),
+			// 没加载的都压在开头：滚到最顶上时停在窗口开头那一问
+			starts: turns.map((x) => (x.row < 0 ? 0 : (rows[x.row]?.start ?? total))),
 			end: total - insetBottom,
 			max: Math.max(1, el.scrollHeight - el.clientHeight),
 			from: el.scrollTop + insetTop,
@@ -251,11 +265,14 @@ export function TurnRail({
 	useLayoutEffect(paint, [paint, layout, turns, insetBottom]);
 
 	const questionOf = (i: number): string => {
-		const message = turns[i]?.message;
-		if (!message) return t("transcript.rail.before");
-		return questionText(message) || t("transcript.rail.noText");
+		const turn = turns[i];
+		if (!turn || !isQuestion(turn)) return t("transcript.rail.before");
+		return (
+			(turn.message ? questionText(turn.message) : turn.outline?.text) ||
+			t("transcript.rail.noText")
+		);
 	};
-	const first = turns[0]?.message ? 0 : 1;
+	const first = isQuestion(turns[0]) ? 0 : 1;
 	const describe = useRef<(i: number) => string>(() => "");
 	describe.current = (i) =>
 		partial || i < first
@@ -282,6 +299,15 @@ export function TurnRail({
 				y <= layout.height
 				? y
 				: null;
+		};
+		/** 滑块拖到了还没加载的哪一问；在已加载的部分为 null */
+		const aheadAt = (
+			layout: RailLayout,
+			held: { y: number; size: number },
+		): number | null => {
+			const { turn } = posAt(layout, railFocus(layout, held));
+			// 已加载的开头半截并在最后一个没加载的提问里：拖到那里就是滚到最顶上
+			return (live.current.turns[turn + 1]?.row ?? 0) < 0 ? turn : null;
 		};
 		const leave = () => {
 			if (drag.current) return;
@@ -310,12 +336,13 @@ export function TurnRail({
 					held.y <= 0 ? 0 : held.y >= reach ? g.max : dragOffset(g, held),
 				);
 				paintNow();
+				const ahead = aheadAt(g.layout, held);
 				const now = posOf(
 					g.starts,
 					g.end,
 					el.scrollTop + live.current.insetTop,
 				);
-				setHover({ turn: now.turn, y: held.y + held.size / 2 });
+				setHover({ turn: ahead ?? now.turn, y: held.y + held.size / 2 });
 				return;
 			}
 			const y = e.buttons === 0 ? within(e) : null;
@@ -363,7 +390,12 @@ export function TurnRail({
 			drag.current = null;
 			dragging.current = false;
 			setGrabbed(false);
-			live.current.onDragEnd(e.type === "pointerup" && held.y < held.from);
+			const { layout, turns, onJump, onDragEnd } = live.current;
+			const done = e.type === "pointerup" && held.y < held.from;
+			const ahead = done && layout ? aheadAt(layout, held) : null;
+			onDragEnd(done && ahead === null);
+			const goal = ahead === null ? undefined : turns[ahead];
+			if (goal) onJump(goal, false);
 			paint();
 			if (within(e) === null) leave();
 		};
@@ -451,10 +483,19 @@ export function TurnRail({
 						key={turns[s.from]?.key}
 						className="turn-rail-seg"
 						data-on={s === seg ? "" : undefined}
+						data-ahead={(turns[s.to]?.row ?? 0) < 0 ? "" : undefined}
 						style={{ top: s.top, height: s.height }}
 					/>
 				))}
 				<div ref={thumbRef} className="turn-rail-thumb" />
+				{marks.map((m) => (
+					<div
+						key={`${m.kind}${m.y}`}
+						className="turn-rail-mark"
+						data-kind={m.kind}
+						style={{ top: m.y }}
+					/>
+				))}
 			</div>
 			{hover && seg && (
 				<RailCard
@@ -466,7 +507,8 @@ export function TurnRail({
 						on: i === hover.turn,
 						no: partial || i < first ? undefined : i + 1 - first,
 						text: questionOf(i),
-						at: turns[i]?.message?.timestamp,
+						at: turns[i]?.message?.timestamp ?? turns[i]?.outline?.at,
+						stopped: turns[i]?.stopped === true,
 					}))}
 				/>
 			)}
@@ -500,6 +542,7 @@ function RailCard({
 		no: number | undefined;
 		text: string;
 		at: unknown;
+		stopped: boolean;
 	}[];
 }): ReactNode {
 	const { t } = useTranslation();
@@ -534,6 +577,11 @@ function RailCard({
 							]
 								.filter(Boolean)
 								.join(" · ")}
+							{r.stopped && (
+								<span className="ml-1.5 text-err">
+									{t("transcript.rail.stopped")}
+								</span>
+							)}
 						</span>
 					)}
 					<span

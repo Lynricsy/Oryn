@@ -8,9 +8,11 @@ import {
 	offsetOf,
 	posAt,
 	posOf,
+	railMarks,
 	railTurns,
 	railY,
 	thumbTop,
+	withOutline,
 } from "./turn-rail";
 
 const row = (key: string, role: string, text: string) =>
@@ -109,4 +111,78 @@ it("各段疏密悬殊时，滚得越靠下滑块越靠下；拖到哪里就是�
 		expect(Math.abs(thumbTop(view(to), 60) - y)).toBeLessThan(2.1);
 		from = to;
 	}
+});
+
+const ask = (seq: number, chars: number, stopped?: "error") => ({
+	entryId: `E${seq}`,
+	seq,
+	text: `第 ${seq} 条`,
+	chars,
+	...(stopped ? { stopped } : {}),
+});
+const seqRow = (seq: number, role: string, extra = {}) =>
+	({
+		kind: "message",
+		key: `${role === "user" ? "u" : "a"}${seq}`,
+		seq,
+		message: { role, content: [{ type: "text", text: "字" }], ...extra },
+	}) as unknown as BubbleRow;
+
+it("没加载的提问接在前面，窗口开头那半截归它所属的那一问；加载进来之后段长不变", () => {
+	const outline = [ask(1, 900), ask(5, 300, "error"), ask(9, 700), ask(13, 40)];
+	const before = withOutline(
+		turnsOf(
+			[7, 9, 10, 13, 14].map((n) =>
+				seqRow(n, n % 4 === 1 ? "user" : "assistant"),
+			),
+		),
+		outline,
+		6,
+	);
+	expect(before.map((x) => [x.seq, x.row, x.stopped])).toEqual([
+		[1, -1, false],
+		[5, -1, true],
+		[9, 1, false],
+		[13, 3, false],
+	]);
+	const after = withOutline(
+		turnsOf(
+			[1, 2, 5, 7, 9, 10, 13, 14].map((n) =>
+				seqRow(n, n % 4 === 1 ? "user" : "assistant"),
+			),
+		),
+		outline,
+		0,
+	);
+	expect(after.map((x) => x.row)).toEqual([0, 2, 4, 6]);
+	expect(after.map((x) => x.weight).slice(0, 3)).toEqual(
+		before.map((x) => x.weight).slice(0, 3),
+	);
+});
+
+it("标记：最后一条回复没做完才标；查找时只标命中，挨着的并成一个", () => {
+	const turns = turnsOf([
+		seqRow(1, "user"),
+		seqRow(2, "assistant", { stopReason: "error" }),
+		seqRow(3, "assistant", { stopReason: "stop" }),
+		seqRow(4, "user"),
+		seqRow(5, "assistant", { stopReason: "aborted" }),
+		seqRow(6, "user"),
+	]);
+	const layout = layoutRail([1, 1, 1], 302);
+	const marks = (hits: number[] | null) =>
+		railMarks(turns, layout, { waiting: true, seen: 5, hits, lastSeq: 6 }).map(
+			(m) => m.kind,
+		);
+	expect(marks(null)).toEqual(["stopped", "seen", "waiting"]);
+	expect(
+		railMarks(turns, layout, {
+			waiting: false,
+			seen: null,
+			hits: null,
+			lastSeq: 6,
+		})[0]?.y,
+	).toBeCloseTo(151, 0);
+	expect(marks([1, 1, 5])).toEqual(["hit", "hit"]);
+	expect(marks([])).toEqual([]);
 });

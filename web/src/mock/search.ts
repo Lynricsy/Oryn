@@ -4,6 +4,7 @@
  * 不做 trigram 与 fork 去重（mock 里没有 fork 拷贝），`copies` 恒为 1，游标是偏移量。
  */
 import type { Entry, Schemas, Thread } from "../api/client";
+import { parseAutoMessage } from "../lib/oryn-message";
 import { fold, mergeRanges, queryTerms } from "../lib/palette-match";
 
 type Json = Record<string, unknown>;
@@ -81,6 +82,9 @@ export function handleSearchFetch(
 	url: URL,
 	data: { threads: () => Thread[]; entries: (threadId: string) => Entry[] },
 ): Response | null {
+	const outline = /^threads\/([^/]+)\/outline$/.exec(p);
+	if (outline && m === "GET")
+		return json(outlineOf(data.entries(decodeURIComponent(outline[1] ?? ""))));
 	const find = /^threads\/([^/]+)\/find$/.exec(p);
 	if (find && m === "GET") {
 		const plain = (s: string) =>
@@ -133,4 +137,37 @@ export function handleSearchFetch(
 		indexing: false,
 		...(more ? { nextCursor: String(offset + limit) } : {}),
 	} satisfies Schemas["SearchResults"]);
+}
+
+/** 对话目录：与服务端同口径的简化实现（正文不去附件块等，模拟数据里没有）。 */
+function outlineOf(entries: readonly Entry[]): Schemas["ThreadOutline"] {
+	const turns: Schemas["ThreadOutlineTurn"][] = [];
+	let asking = false;
+	for (const e of entries) {
+		const message = (e.payload as { message?: Record<string, unknown> })
+			.message;
+		const said = messageText(e);
+		if (!message || (message.role !== "user" && message.role !== "assistant"))
+			continue;
+		const text = said?.text ?? "";
+		const owner =
+			message.role === "user" && parseAutoMessage(message, text) === null;
+		if (owner && !asking)
+			turns.push({
+				entryId: e.entryId,
+				seq: e.seq,
+				...(e.ts === undefined ? {} : { at: e.ts }),
+				text: text.replace(/\s+/g, " ").trim().slice(0, 240),
+				chars: 0,
+			});
+		asking = owner;
+		const last = turns.at(-1);
+		if (!last) continue;
+		last.chars += Math.min(text.length, 6000);
+		if (message.role !== "assistant") continue;
+		const stop = message.stopReason;
+		if (stop === "error" || stop === "aborted") last.stopped = stop;
+		else delete last.stopped;
+	}
+	return { turns };
 }
