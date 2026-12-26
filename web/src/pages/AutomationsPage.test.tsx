@@ -142,16 +142,49 @@ describe("自动化：定时", () => {
 	it("「再跑一次」立即触发；「记录」打开它的对话框，不触发", async () => {
 		mount(<AutomationsPage />);
 		await screen.findByTestId("automation-urgent");
-		const run = `POST /api/v1/schedules/${M9_IDS.webhookSchedule}/run`;
-		const hook = () => within(card(M9_IDS.webhookSchedule));
-		fireEvent.click(hook().getByRole("button", { name: "记录" }));
+		const run = `POST /api/v1/schedules/${M9_IDS.failingSchedule}/run`;
+		const stopped = () => within(card(M9_IDS.failingSchedule));
+		fireEvent.click(stopped().getByRole("button", { name: "记录" }));
 		const dialog = await screen.findByRole("dialog", { name: "编辑定时" });
 		expect(await within(dialog).findByTestId("schedule-runs")).toBeVisible();
 		expect(requests).not.toContain(run);
 		fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		fireEvent.click(hook().getByRole("button", { name: "再跑一次" }));
+		fireEvent.click(stopped().getByRole("button", { name: "再跑一次" }));
 		await waitFor(() => expect(requests).toContain(run));
+		// Webhook 那次不能原样重来，按钮不叫「再跑一次」
+		const hook = within(card(M9_IDS.webhookSchedule));
+		expect(hook.queryByRole("button", { name: "再跑一次" })).toBeNull();
+		expect(hook.getByRole("button", { name: "立即运行" })).toBeVisible();
+	});
+
+	it("在等回答的那次被后一次「跳过」盖住：仍列在「需要你」，能打开那条线程", async () => {
+		const s = server.automation.schedules.find(
+			(x) => x.id === M9_IDS.spaceSchedule,
+		);
+		const runs = server.automation.runs.get(M9_IDS.spaceSchedule);
+		const [first] = runs ?? [];
+		if (!s || !runs || !first) throw new Error("夹具缺 Space 定时的记录");
+		first.status = "needs_input";
+		const skipped = {
+			...first,
+			id: `${first.id}S`,
+			status: "skipped" as const,
+			error: "overlap",
+			threadId: undefined,
+			startedAt: first.startedAt + 1000,
+		};
+		runs.unshift(skipped);
+		s.lastRun = skipped;
+		s.openRuns = 1;
+		mount(<AutomationsPage />);
+		await waitFor(() =>
+			expect(rowNames(screen.getByTestId("automation-urgent"))).toContain(s.id),
+		);
+		expect(card(s.id)).toHaveTextContent("等你处理");
+		expect(
+			within(card(s.id)).getByRole("button", { name: "打开线程" }),
+		).toBeVisible();
 	});
 
 	it("启停失败时弹出原因，开关还在原位", async () => {

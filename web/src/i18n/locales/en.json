@@ -9121,7 +9121,6 @@
 		"clearProject": "Show all projects",
 		"again": "Run again",
 		"records": "History",
-		"open": "Open “{{name}}”",
 		"onRequest": "On request",
 		"orOnRequest": "{{rhythm}}, or on request",
 		"byHand": "Run by hand",
@@ -9152,8 +9151,6 @@
 			"today": "Today",
 			"tomorrow": "Tomorrow"
 		},
-		"bars": "Last {{total}} runs, {{failed}} failed",
-		"took": "Took",
 		"unknownReason": "No reason recorded",
 		"logSpan": "last 90 days",
 		"reason": {
@@ -9174,7 +9171,9 @@
 			"thread_deleted": "Thread deleted",
 			"thread_error": "The turn failed"
 		},
-		"comma": ", "
+		"comma": ", ",
+		"bars_one": "Last run, {{failed}} failed",
+		"bars_other": "Last {{count}} runs, {{failed}} failed"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",

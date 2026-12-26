@@ -4,6 +4,7 @@
  * - `?schedule=<id>` 直接打开那一条（侧栏的「全部运行」、失败通知、确认卡上的链接）。
  * - 「系统」是后台作业与操作记录（`SystemTab`）。旧地址 `/settings/automations` 会跳过来，参数照带。
  */
+import { useQueries } from "@tanstack/react-query";
 import {
 	type ReactNode,
 	useCallback,
@@ -18,6 +19,7 @@ import { useSystemJobs } from "../api/automation-queries";
 import { useProjects } from "../api/queries";
 import {
 	type Schedule,
+	scheduleRunsQuery,
 	useSchedule,
 	useSchedules,
 } from "../api/schedule-queries";
@@ -27,7 +29,11 @@ import {
 } from "../components/automations/DayTimeline";
 import { ScheduleCard } from "../components/automations/ScheduleCard";
 import { SystemTab } from "../components/automations/SystemTab";
-import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import {
+	PageHeader,
+	PageTop,
+	usePageTopInset,
+} from "../components/layout/PageHeader";
 import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { ScheduleDialog } from "../components/schedule/ScheduleDialog";
 import { editTarget, scheduleTitle } from "../components/schedule/ScheduleRow";
@@ -40,7 +46,13 @@ import {
 } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { Segmented } from "../components/ui/Segmented";
-import { needsOwner, scheduleState } from "../lib/schedule-state";
+import {
+	currentRun,
+	hidesOpenRun,
+	needsOwner,
+	type ScheduleState,
+	scheduleState,
+} from "../lib/schedule-state";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { useRowAnchor } from "./settings/useRowAnchor";
@@ -74,8 +86,7 @@ function DialogById({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 /** 正在跑的在前，然后按下次时间；没有下次的靠后，停着的最后。 */
-function order(s: Schedule): number {
-	const state = scheduleState(s);
+function order(s: Schedule, state: ScheduleState): number {
 	if (state === "running" || state === "queued") return 0;
 	if (!s.enabled) return Number.MAX_SAFE_INTEGER;
 	return s.nextRunAt ?? Number.MAX_SAFE_INTEGER - 1;
@@ -123,6 +134,7 @@ export function AutomationsPage(): ReactNode {
 	const [query, setQuery] = useState("");
 	const bodyRef = useRef<HTMLDivElement>(null);
 	useRowAnchor(bodyRef);
+	const topInset = usePageTopInset();
 
 	const patch = useCallback(
 		(changes: Record<string, string | null>, replace = false) =>
@@ -165,6 +177,21 @@ export function AutomationsPage(): ReactNode {
 			),
 		[schedules, project],
 	);
+	// 没结束的那次被后一次「跳过」盖住时，列表里看不出它在跑还是在等人，要读运行记录
+	const hidden = useMemo(
+		() => (schedules ?? []).filter(hidesOpenRun),
+		[schedules],
+	);
+	const openRuns = useQueries({
+		queries: hidden.map((s) => scheduleRunsQuery(s.id)),
+	});
+	const stateOf = (s: Schedule) => {
+		const i = hidden.indexOf(s);
+		return scheduleState(
+			s,
+			i < 0 ? s.lastRun : currentRun(s, openRuns[i]?.data?.runs),
+		);
+	};
 	const nameOf = useCallback(
 		(id: string | undefined) =>
 			projects.data?.projects?.find((p) => p.id === id)?.name,
@@ -209,11 +236,11 @@ export function AutomationsPage(): ReactNode {
 		hue: nameHue(x.project ?? x.title),
 	}));
 	const urgent = list
-		.filter(needsOwner)
+		.filter((s) => needsOwner(stateOf(s)))
 		.sort((a, b) => (b.lastRunAt ?? 0) - (a.lastRunAt ?? 0));
 	const fine = list
-		.filter((s) => !needsOwner(s))
-		.sort((a, b) => order(a) - order(b));
+		.filter((s) => !needsOwner(stateOf(s)))
+		.sort((a, b) => order(a, stateOf(a)) - order(b, stateOf(b)));
 
 	const open = useCallback(
 		(schedule: Schedule, runs = false) =>
@@ -250,6 +277,7 @@ export function AutomationsPage(): ReactNode {
 			/>
 			<div
 				data-testid="automations-scroll"
+				style={{ scrollPaddingTop: topInset || undefined }}
 				// 开关开着时用主题色，同设置页
 				className={`min-h-0 flex-1 overflow-y-auto [--switch-on-fg:var(--brand-fg)] [--switch-on:var(--brand)] ${PAGE_PAD}`}
 			>
@@ -343,9 +371,12 @@ export function AutomationsPage(): ReactNode {
 												{t("common.clear")}
 											</Button>
 										) : (
-											<Button size="sm" icon="plus" onClick={create}>
-												{t("agentPages.new")}
-											</Button>
+											// 「同一线程」的要到那个线程里建，这里新建的不会出现在这一类
+											view !== "same" && (
+												<Button size="sm" icon="plus" onClick={create}>
+													{t("agentPages.new")}
+												</Button>
+											)
 										)}
 									</EmptyState>
 								)

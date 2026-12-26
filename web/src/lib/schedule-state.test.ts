@@ -5,9 +5,9 @@ import i18n from "../i18n";
 import { schedules } from "../mock/fixtures";
 import { cronClock, describeRhythm } from "./schedule";
 import {
+	currentRun,
 	formatRunTime,
 	formatUntil,
-	needsOwner,
 	runReason,
 	scheduleState,
 } from "./schedule-state";
@@ -24,17 +24,34 @@ const with_ = (
 	...p,
 });
 
-it("主人自己停掉的失败不再催他，系统停掉的仍要处理", () => {
-	expect(needsOwner(with_("failed"))).toBe(true);
-	const auto = with_("failed", { enabled: false, pausedReason: "failures" });
-	expect(scheduleState(auto)).toBe("failed");
-	const own = with_("failed", { enabled: false, pausedReason: "user" });
-	expect(scheduleState(own)).toBe("off");
-	expect(needsOwner(own)).toBe(false);
-	// 停着时手动触发的那次照样显示在跑、在等人
-	expect(scheduleState(with_("running", { enabled: false }))).toBe("running");
-	expect(needsOwner(with_("needs_input", { enabled: false }))).toBe(true);
+it("主人自己停掉的失败不再催他；系统停掉的、一次性的失败仍要处理", () => {
+	const off = (pausedReason: NonNullable<typeof base.pausedReason>) => ({
+		enabled: false,
+		pausedReason,
+	});
+	expect(scheduleState(with_("failed"))).toBe("failed");
+	expect(scheduleState(with_("failed", off("failures")))).toBe("failed");
+	// 一次性的触发那一刻就停用了，失败不能藏在「已结束」后面
+	expect(scheduleState(with_("failed", off("done")))).toBe("failed");
+	expect(scheduleState(with_("completed", off("done")))).toBe("off");
+	expect(scheduleState(with_("failed", off("user")))).toBe("off");
+	// 被停掉后手动跑成了：不再算失败
+	expect(scheduleState(with_("completed", off("failures")))).toBe("off");
+	expect(scheduleState(with_("running", off("user")))).toBe("running");
 	expect(scheduleState(with_(undefined))).toBe("never");
+});
+
+it("在等回答的那次被后一次「跳过」盖住时，仍按在等回答算", () => {
+	const s = with_("skipped", { openRuns: 1 });
+	const runs = [
+		{ ...run, id: "c", status: "skipped" as const },
+		{ ...run, id: "b", status: "needs_input" as const },
+		{ ...run, id: "a", status: "completed" as const },
+	];
+	expect(scheduleState(s, currentRun(s, runs))).toBe("need");
+	// 都结束了的跳过就是跳过
+	const done = with_("skipped", { openRuns: 0 });
+	expect(scheduleState(done, currentRun(done, runs))).toBe("skipped");
 });
 
 it("时长与还有多久：整点不带 0 分，不到一分钟不写 0", () => {
@@ -96,4 +113,16 @@ it("时间轴：同一时刻的圆点错开，同一行的名字不重叠、不�
 		for (let i = 1; i < row.length; i++)
 			expect(row[i]?.x).toBeGreaterThanOrEqual((row[i - 1]?.x as number) + w);
 	}
+});
+
+it("时间轴：挤在最右边的也各占一处，名字比整条轴还长时只留圆点", () => {
+	const at = 23.9 * 3_600_000;
+	const spots = layoutDay(
+		["甲", "乙", "很长的名字".repeat(8)].map((title) => ({ at, title })),
+		0,
+		300,
+	);
+	expect(new Set(spots.map((s) => s.x)).size).toBe(3);
+	for (const s of spots) expect(s.x).toBeLessThanOrEqual(300);
+	expect(spots[2]?.label).toBeUndefined();
 });

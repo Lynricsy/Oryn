@@ -161,7 +161,7 @@ export function SettingsPage({
 								icon: visible.find((e) => e.group === g)?.icon,
 								label: t(`settings.groups.${g}`),
 								children: visible
-									.filter((e) => e.group === g)
+									.filter((e) => e.group === g && !e.to)
 									.map((e) => ({
 										key: e.id,
 										icon: e.icon,

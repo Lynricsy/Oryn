@@ -53,18 +53,20 @@ export function layoutDay(
 	/** 字号放大的倍数 */
 	scale = 1,
 ): { x: number; label?: { x: number; lane: 0 | 1 } }[] {
+	const gap = 14 * scale;
+	const xs: number[] = [];
+	for (const { at } of items)
+		xs.push(Math.max(((at - now) / DAY) * width, (xs.at(-1) ?? -gap) + gap));
+	// 挤出右端的往回让，仍旧一个挨一个
+	for (let i = xs.length - 1, max = width; i >= 0; i--, max -= gap)
+		xs[i] = Math.min(xs[i] ?? 0, max);
 	const free = [-Infinity, -Infinity];
-	let prev = -Infinity;
-	return items.map(({ at, title }) => {
-		const x = Math.min(
-			width,
-			Math.max(((at - now) / DAY) * width, prev + 14 * scale),
-		);
-		prev = x;
+	return items.map(({ title }, i) => {
+		const x = xs[i] ?? 0;
 		const w = labelWidth(title) * scale;
 		const left = Math.max(0, Math.min(x, width - w));
 		const lane = free.findIndex((end) => end + 8 <= left);
-		if (lane < 0) return { x };
+		if (lane < 0 || w > width) return { x };
 		free[lane] = left + w;
 		return { x, label: { x: left, lane: lane as 0 | 1 } };
 	});

@@ -730,6 +730,7 @@ function ScheduleForm({
 		const box = el?.closest(".overflow-y-auto");
 		if (landed.current || !runs.data || !el || !box) return;
 		landed.current = true;
+		el.focus({ preventScroll: true });
 		box.scrollTop +=
 			el.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
 	}, [runs.data]);
@@ -1382,7 +1383,12 @@ function ScheduleForm({
 				{!nameTaken && !conflictError && <ErrorText error={saveError} />}
 				<ErrorText error={runNow.error ?? del.error} />
 				{existing && (
-					<section ref={runsRef} className="flex flex-col gap-1">
+					<section
+						ref={runsRef}
+						tabIndex={-1}
+						aria-label={t("schedule.runs")}
+						className="flex flex-col gap-1 outline-none"
+					>
 						<h3 className="font-medium text-muted text-xs">
 							{t("schedule.runs")}
 						</h3>

@@ -9120,7 +9120,6 @@
 		"clearProject": "看全部项目",
 		"again": "再跑一次",
 		"records": "记录",
-		"open": "打开「{{name}}」",
 		"onRequest": "收到请求时",
 		"orOnRequest": "{{rhythm}}，或收到请求时",
 		"byHand": "手动运行",
@@ -9151,8 +9150,6 @@
 			"today": "今天",
 			"tomorrow": "明天"
 		},
-		"bars": "最近 {{total}} 次运行，失败 {{failed}} 次",
-		"took": "用时",
 		"unknownReason": "没留下原因",
 		"logSpan": "近 90 天",
 		"reason": {
@@ -9174,7 +9171,9 @@
 			"thread_error": "回合出错"
 		},
 		"items_one": "{{count}} 件",
-		"comma": "，"
+		"comma": "，",
+		"bars_one": "最近 {{count}} 次运行，失败 {{failed}} 次",
+		"bars_other": "最近 {{count}} 次运行，失败 {{failed}} 次"
 	},
 	"schedule": {
 		"discardTitle": "放弃对这条定时的修改？",

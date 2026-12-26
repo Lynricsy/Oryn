@@ -26,7 +26,7 @@ export function RunBars({
 }): ReactNode {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLDivElement>(null);
-	const [at, setAt] = useState<{ i: number; x: number; w: number } | null>(
+	const [at, setAt] = useState<{ id: string; x: number; w: number } | null>(
 		null,
 	);
 	const list = runs.slice(0, RUN_SLOTS).reverse();
@@ -51,10 +51,14 @@ export function RunBars({
 		if (!box?.width) return null;
 		const slot = Math.floor(((clientX - box.left) / box.width) * RUN_SLOTS);
 		const i = Math.min(RUN_SLOTS - 1, Math.max(0, slot)) - blank;
-		return i < 0 ? null : { i, x: clientX - box.left, w: box.width };
+		const id = list[i]?.id;
+		return id === undefined
+			? null
+			: { id, x: clientX - box.left, w: box.width };
 	};
 	const touch = useRef(false);
-	const run = at ? list[at.i] : undefined;
+	// 记的是哪一次：新的一次进来，柱子整体左移，提示不跟着换人
+	const run = at ? list.find((r) => r.id === at.id) : undefined;
 	const reason = runReason(run, t);
 	return (
 		// biome-ignore lint/a11y/useKeyWithClickEvents: 鼠标的近路，键盘走卡片标题上的按钮
@@ -62,7 +66,7 @@ export function RunBars({
 			ref={ref}
 			role="img"
 			aria-label={t("automation.bars", {
-				total: list.length,
+				count: list.length,
 				failed: list.filter((r) => r.status === "failed").length,
 			})}
 			data-off={off ? "" : undefined}
@@ -79,19 +83,19 @@ export function RunBars({
 			onClick={(e) => {
 				if (!touch.current) return onOpen();
 				const next = point(e.clientX);
-				setAt((prev) => (prev && next?.i === prev.i ? null : next));
+				setAt((prev) => (prev && next?.id === prev.id ? null : next));
 			}}
 		>
 			{Array.from({ length: blank }, (_, i) => (
 				// biome-ignore lint/suspicious/noArrayIndexKey: 占位的短桩没有身份
 				<span key={i} aria-hidden className="run-bar w-[8px] shrink-0" />
 			))}
-			{list.map((r, i) => (
+			{list.map((r) => (
 				<span
 					key={r.id}
 					aria-hidden
 					data-status={r.status}
-					data-at={at?.i === i ? "" : undefined}
+					data-at={at?.id === r.id ? "" : undefined}
 					className="run-bar w-[8px] shrink-0"
 					style={{ "--v": `${height(r)}%` } as React.CSSProperties}
 				/>

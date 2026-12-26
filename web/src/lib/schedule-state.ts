@@ -18,21 +18,51 @@ export type ScheduleState =
 	| "skipped"
 	| "ok";
 
-/** 正在跑、在等人的排最前；连续失败被系统停掉的仍算失败，主人自己停的不算（他已经知道了）。 */
-export function scheduleState(s: Schedule): ScheduleState {
-	const last = s.lastRun?.status;
+const isOpen = (r: ScheduleRun) =>
+	r.status === "pending" ||
+	r.status === "running" ||
+	r.status === "needs_input";
+
+/** 最近一次盖住了还没结束的那次（到点时上一次没跑完，会多记一条跳过）：这时要去运行记录里找。 */
+export function hidesOpenRun(s: Schedule): boolean {
+	return s.openRuns > 0 && s.lastRun !== undefined && !isOpen(s.lastRun);
+}
+
+/** 卡片该说的那一次：没结束的优先，其中在等回答的又优先；没有就是最近一次。 */
+export function currentRun(
+	s: Schedule,
+	runs: readonly ScheduleRun[] | undefined,
+): ScheduleRun | undefined {
+	if (!hidesOpenRun(s)) return s.lastRun;
+	return (
+		runs?.find((r) => r.status === "needs_input") ??
+		runs?.find(isOpen) ??
+		s.lastRun
+	);
+}
+
+/**
+ * `run` 是 `currentRun`。失败的只有两种不再催：主人自己停的（他已经知道了），以及停用后又手动跑成的。
+ * 一次性的、到了截止时间的，触发那一刻就停用了（`done`），那一次失败照样算失败。
+ */
+export function scheduleState(
+	s: Schedule,
+	run: ScheduleRun | undefined = s.lastRun,
+): ScheduleState {
+	const last = run?.status;
 	if (last === "running") return "running";
 	if (last === "pending") return "queued";
 	if (last === "needs_input") return "need";
-	if (!s.enabled) return s.pausedReason === "failures" ? "failed" : "off";
-	if (last === "failed") return "failed";
+	const stillFails =
+		s.enabled || s.pausedReason === "failures" || s.pausedReason === "done";
+	if (last === "failed" && stillFails) return "failed";
+	if (!s.enabled) return "off";
 	if (last === undefined) return "never";
 	return last === "skipped" ? "skipped" : "ok";
 }
 
 /** 要主人动手的：失败了，或停下来等他回答。 */
-export function needsOwner(s: Schedule): boolean {
-	const state = scheduleState(s);
+export function needsOwner(state: ScheduleState): boolean {
 	return state === "failed" || state === "need";
 }
 

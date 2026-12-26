@@ -67,12 +67,10 @@ export function ScheduleSource({ s }: { s: Schedule }): ReactNode {
 			className="flex min-w-0 items-center gap-1.5"
 		>
 			{icon}
-			<span className="truncate" title={name}>
-				{name}
-			</span>
+			<span className="truncate">{name}</span>
 			{hired && !bot && (
 				<span
-					className="shrink-0"
+					className="relative z-10 shrink-0"
 					title={t("bots.handedTo", { name: botName })}
 				>
 					<AssistantAvatar botId={botId} size={18} shape="circle" />

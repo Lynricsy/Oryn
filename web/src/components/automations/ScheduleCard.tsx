@@ -5,7 +5,11 @@
 import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { type Schedule, useScheduleRuns } from "../../api/schedule-queries";
+import {
+	type Schedule,
+	type ScheduleRun,
+	useScheduleRuns,
+} from "../../api/schedule-queries";
 import { useSharedClock } from "../../lib/clock";
 import { formatDateTime } from "../../lib/format";
 import {
@@ -15,6 +19,7 @@ import {
 } from "../../lib/schedule";
 import {
 	clockOf,
+	currentRun,
 	dayOf,
 	formatRunTime,
 	formatUntil,
@@ -44,9 +49,13 @@ const TAG_ICON: Partial<Record<ScheduleState, IconName>> = {
 	off: "pause",
 };
 
-function useTagText(s: Schedule, state: ScheduleState, now: number): string {
+function useTagText(
+	s: Schedule,
+	state: ScheduleState,
+	last: ScheduleRun | undefined,
+	now: number,
+): string {
 	const { t } = useTranslation();
-	const last = s.lastRun;
 	if (state === "running" && last)
 		return t("automation.state.runningFor", {
 			d: formatRunTime(runMs(last, now), t),
@@ -56,14 +65,15 @@ function useTagText(s: Schedule, state: ScheduleState, now: number): string {
 			d: formatRunTime(runMs(last, now), t),
 		});
 	if (state === "failed") {
-		if (!s.enabled)
+		if (s.pausedReason === "failures")
 			return t("automation.state.failedStopped", { n: s.failures });
 		return s.failures > 1
 			? t("automation.state.failedTimes", { n: s.failures })
 			: t("schedule.runStatus.failed");
 	}
 	if (state === "off")
-		return s.pausedReason
+		// 被停掉后又手动跑成了：不再提失败，只说停着
+		return s.pausedReason && s.pausedReason !== "failures"
 			? t(`schedule.pausedReason.${s.pausedReason}`)
 			: t("schedule.paused");
 	if (state === "never") return t("automation.state.never");
@@ -97,7 +107,16 @@ function useWhen(
 				? clockOf(s.at)
 				: null;
 	return clock
-		? { big: clock, clock: true, rhythm: full }
+		? {
+				big: clock,
+				clock: true,
+				rhythm: full,
+				// 一次性的不写日子就分不清是哪天
+				next:
+					s.kind === "once" && s.at !== undefined
+						? dayOf(s.at, now, i18n.language, t)
+						: undefined,
+			}
 		: { big: full, clock: false };
 }
 
@@ -125,16 +144,28 @@ export const ScheduleCard = memo(function ScheduleCard({
 			onError: (e) => showToast({ text: describeError(e, t), tone: "err" }),
 		},
 	);
-	const state = scheduleState(s);
-	const tag = useTagText(s, state, now);
+	const last = currentRun(s, runs.data?.runs);
+	const state = scheduleState(s, last);
+	const tag = useTagText(s, state, last, now);
 	const when = useWhen(s, now);
-	const reason = runReason(s.lastRun, t);
-	const threadId = s.threadId ?? s.lastRun?.threadId;
+	const reason = runReason(last, t);
+	const threadId = s.threadId ?? last?.threadId;
 	const alert = state === "failed" || state === "need";
 	const why =
 		state === "need"
 			? t("automation.waiting")
 			: (reason ?? t("automation.unknownReason"));
+	// 点按区盖住了整张卡，悬停提示都写在它身上：名字全文，加上失败原文或完整时间
+	const hint = [
+		title,
+		state === "failed" || state === "skipped"
+			? (last?.error ?? "")
+			: s.nextRunAt === undefined
+				? ""
+				: formatDateTime(s.nextRunAt),
+	]
+		.filter(Boolean)
+		.join("\n");
 	const menu = [
 		...items.slice(0, -1),
 		...(threadId
@@ -201,7 +232,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 					<button
 						type="button"
 						onClick={open}
-						title={title}
+						title={hint}
 						className="max-w-full truncate text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-[var(--ring)]"
 					>
 						{title}
@@ -210,7 +241,6 @@ export const ScheduleCard = memo(function ScheduleCard({
 				<span
 					data-testid="run-tag"
 					data-state={state}
-					title={state === "skipped" ? reason : undefined}
 					className="run-tag flex max-w-[58%] shrink-0 items-center gap-1 rounded-sm px-[7px] py-[3px] font-semibold text-xs/tight"
 				>
 					{state === "running" ? (
@@ -237,10 +267,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 							aria-hidden
 							className={`-mr-1 shrink-0 ${state === "need" ? "text-accent" : "text-err"}`}
 						/>
-						<span
-							className="min-w-0 flex-1 truncate font-semibold text-sm"
-							title={s.lastRun?.error ?? why}
-						>
+						<span className="min-w-0 flex-1 truncate font-semibold text-sm">
 							{why}
 						</span>
 						<span className="relative z-10 flex shrink-0 gap-2">
@@ -265,7 +292,10 @@ export const ScheduleCard = memo(function ScheduleCard({
 										busy={starting}
 										onClick={runNow}
 									>
-										{t("automation.again")}
+										{/* 手动触发不带原来那个请求，不能说成「再跑一次」 */}
+										{last?.trigger === "webhook"
+											? t("schedule.runNow")
+											: t("automation.again")}
 									</Button>
 								</>
 							)}
@@ -280,20 +310,9 @@ export const ScheduleCard = memo(function ScheduleCard({
 						</b>
 						{when.rhythm && (
 							<span className="flex min-w-0 flex-col text-muted text-xs/[1.3]">
-								<span className="truncate text-fg" title={when.rhythm}>
-									{when.rhythm}
-								</span>
+								<span className="truncate text-fg">{when.rhythm}</span>
 								{when.next && (
-									<span
-										className="truncate tabular-nums"
-										title={
-											s.nextRunAt === undefined
-												? undefined
-												: formatDateTime(s.nextRunAt)
-										}
-									>
-										{when.next}
-									</span>
+									<span className="truncate tabular-nums">{when.next}</span>
 								)}
 							</span>
 						)}
