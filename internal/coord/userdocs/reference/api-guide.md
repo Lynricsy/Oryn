@@ -105,7 +105,7 @@ curl -H "Authorization: Bearer <设备令牌>" https://oryn.example.com/api/v1/t
 
 ### 线程状态
 
-`ExternalThread` 的字段：`id`、`url`（线程的网页地址）、`title`、`labels`、`projectId`、`archived`、`createdAt`、`updatedAt`、`state`、`status`、`settled`，令牌带 `threads.contents:read` 时另有 `lastAssistantText`（最后一条有文本的 Agent 回复，至多 8000 字符）。
+`ExternalThread` 的字段：`id`、`url`（线程的网页地址）、`title`、`labels`、`projectId`、`archived`、`createdAt`、`updatedAt`、`state`、`status`、`settled`，令牌带 `threads.contents:read` 时另有 `lastAssistantText`（最近一轮 Agent 说完的全部回复，至多 8000 字符）。
 
 | `status` | 含义 | `settled` |
 |---|---|---|

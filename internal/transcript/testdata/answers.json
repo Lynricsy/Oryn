@@ -98,6 +98,17 @@
     "answers": [{ "index": 1, "supplement": false }, { "index": 2, "supplement": false }, { "index": 4, "supplement": true }]
   },
   {
+    "name": "补充说到一半断开又接着写：两截都是补充",
+    "messages": [
+      { "role": "user", "content": "修一下" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "完整结论" }] },
+      { "role": "custom", "customType": "advisor", "content": "<advisory/>" },
+      { "role": "assistant", "stopReason": "error", "content": [{ "type": "text", "text": "更正：实际影响" }] },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "两个项目" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }, { "index": 4, "supplement": true }]
+  },
+  {
     "name": "被中止、截断的正文也是答复",
     "messages": [
       { "role": "user", "content": "修一下" },

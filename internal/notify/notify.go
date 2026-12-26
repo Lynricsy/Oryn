@@ -146,6 +146,8 @@ type Service struct {
 	unread map[string]bool
 	// owed 是欠着一条完成通知的线程（见 noteOwedLocked）。
 	owed map[string]bool
+	// held 是完成通知还没发出、agent 又开始工作的线程（见 noteHeldLocked）。
+	held map[string]bool
 	// roomBatches 是去抖中的房间通知（M46，见 rooms.go）。
 	roomBatches map[roomKey]*roomBatch
 	// emitGen 在每次 emit 预登记未读时递增；emitting 是已预登记、尚未结束的 emit 数。REST 的 MarkRead 据此判断
@@ -189,6 +191,8 @@ type pendingTimer struct {
 	auto bool
 	// owed（done）：前一个回合是主人发起的，它的通知被这段自动活动取消了（只影响 Space 协调对话，见 space.go）
 	owed bool
+	// quiet：这次活动只说了 [SILENT]，通知的是它之前说完、还没发出的结论（见 noteHeldLocked）。
+	quiet bool
 	// questions（questionKey）：这一批提问卡；inTurn：挂卡的回合还没结束
 	questions []string
 	inTurn    bool
@@ -291,6 +295,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		titleGen:    map[string]uint64{},
 		unread:      map[string]bool{},
 		owed:        map[string]bool{},
+		held:        map[string]bool{},
 		roomBatches: map[roomKey]*roomBatch{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
@@ -429,11 +434,12 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	tgen := s.titleGen[ev.ThreadID]
 	done, errk := timerKey{kind: KindDone}, timerKey{kind: KindError}
 	owed := s.noteOwedLocked(ev)
+	held := s.noteHeldLocked(ev)
 	asked := ev.State != threads.StateWorking && s.questionTurnOverLocked(ev.ThreadID)
 	switch {
 	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !s.Watching(ev.ThreadID):
 		s.cancelLocked(ev.ThreadID, errk)
-		if ev.Quiet {
+		if ev.Quiet && !held {
 			// 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或主线（M41：它的每条消息在写入时单独推送）
 			s.cancelLocked(ev.ThreadID, done)
 			return
@@ -443,7 +449,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
-		pt := &pendingTimer{auto: ev.Auto, owed: owed, gen: gen, titleGen: tgen}
+		pt := &pendingTimer{auto: ev.Auto, owed: owed, quiet: ev.Quiet, gen: gen, titleGen: tgen}
 		if ev.AdvisorWait {
 			// advisor 可能还会提出意见并唤醒 agent：等它们全部表态（AdvisorsSettled）再去抖，最多等 AdvisorWait
 			pt.waitingAdvisor = true
@@ -492,6 +498,7 @@ func (s *Service) Seen(threadID string) {
 	s.mu.Lock()
 	s.threadGen[threadID]++
 	delete(s.owed, threadID)
+	delete(s.held, threadID)
 	tm := s.timers[threadID]
 	unread := s.unread[threadID]
 	if len(tm) == 0 && !unread {
@@ -715,7 +722,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 			}
 		} else {
 			s.armLocked(threadID, key, s.cfg.TitleWait, &pendingTimer{
-				auto: pt.auto, owed: pt.owed, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
+				auto: pt.auto, owed: pt.owed, quiet: pt.quiet, waitedTitle: true, waitingTitle: true, gen: pt.gen, titleGen: pt.titleGen, sum: pt.sum,
 			})
 			s.mu.Unlock()
 			s.dropUnreadIfNone(ctx, threadID)
@@ -726,7 +733,12 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
-		p.Body = s.doneBody(ctx, s.lastAnswers(ctx, threadID), pt.sum)
+		answers, nothing := s.lastAnswers(ctx, threadID)
+		if nothing && pt.quiet {
+			s.dropUnreadIfNone(ctx, threadID) // 欠着的是上一轮的，这一轮没什么要说
+			return
+		}
+		p.Body = s.doneBody(ctx, answers, pt.sum)
 	case KindError:
 		p.Body = pt.reason
 	case KindInput:

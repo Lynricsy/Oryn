@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // lastState 返回最后一次 StateChanged。
@@ -171,8 +173,19 @@ func TestSilentReplyIgnored(t *testing.T) {
 	f.frame(th, agentEnd(true, assistantMsg("[SILENT]", "stop", "")))
 	assert.False(t, lastState(t, o).Quiet, "主人发起的回合")
 
+	// 结论有内容，只有顾问之后的补话是「没什么要说」：照常结束，正文里不带标记
 	f.frame(th, `{"type":"session_settled"}`)
-	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "check", Tag: "srn_e"})
+	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "check", Tag: "srn_adv"})
+	f.respond(th, cmd, true, `{"agentInvoked":true}`)
+	f.frame(th, agentEnd(true, assistantMsg("proxy jp is down", "stop", ""), advisorMsg, assistantMsg("[SILENT]", "stop", "")))
+	assert.False(t, lastState(t, o).Quiet, "结论有内容")
+	f.frame(th, fmt.Sprintf(`{"type":"prompt_result","id":%q,"status":"completed","agentInvoked":true}`, frameID(t, cmd)))
+	ends := o.turnEvents()
+	assert.Equal(t, "proxy jp is down", ends[len(ends)-1].Text)
+	assert.False(t, ends[len(ends)-1].Quiet)
+
+	f.frame(th, `{"type":"session_settled"}`)
+	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "check", Tag: "srn_e"})
 	f.respond(th, cmd, true, `{"agentInvoked":true}`)
 	f.frame(th, agentEnd(true, assistantMsg("[SILENT]", "error", "rate limited")))
 	assert.False(t, lastState(t, o).Quiet, "出错的回合")
@@ -198,6 +211,6 @@ func TestSilentReply(t *testing.T) {
 		{"all good [SILENT]", false},
 		{"a\n[SILENT]\nb", false},
 	} {
-		assert.Equal(t, tc.want, silentReply(tc.text), "silentReply(%q)", tc.text)
+		assert.Equal(t, tc.want, transcript.Silent(tc.text), "Silent(%q)", tc.text)
 	}
 }
