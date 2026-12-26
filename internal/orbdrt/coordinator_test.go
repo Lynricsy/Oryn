@@ -651,15 +651,15 @@ func drain(ch chan int32) {
 	}
 }
 
-// waitSock 等到能拨通：文件在 bind 时就有了，listen 之前去连会被拒绝。
+// waitSock 等到控制口有应答：socket 文件在 bind 时就有了，listen 之前去连会被拒绝。Windows 上它是命名管道，所以经 orbsock 去连；
+// 问的是不存在的方法，得到服务端的错误就算就绪。
 func waitSock(t *testing.T, path string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		c, err := net.Dial("unix", path)
-		if err != nil {
-			return false
-		}
-		_ = c.Close()
-		return true
-	}, 10*time.Second, 10*time.Millisecond, "orbd.sock not accepting connections")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := orbsock.Call(ctx, path, "test.ready", nil, nil)
+		var se *orbsock.Error
+		return errors.As(err, &se)
+	}, 10*time.Second, 10*time.Millisecond, "orbd.sock not answering")
 }
