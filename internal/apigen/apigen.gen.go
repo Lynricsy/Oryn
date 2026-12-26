@@ -7082,6 +7082,24 @@ func (e ThreadKind) Valid() bool {
 	}
 }
 
+// Defines values for ThreadOutlineTurnStopped.
+const (
+	ThreadOutlineTurnStoppedAborted ThreadOutlineTurnStopped = "aborted"
+	ThreadOutlineTurnStoppedError   ThreadOutlineTurnStopped = "error"
+)
+
+// Valid indicates whether the value is a known member of the ThreadOutlineTurnStopped enum.
+func (e ThreadOutlineTurnStopped) Valid() bool {
+	switch e {
+	case ThreadOutlineTurnStoppedAborted:
+		return true
+	case ThreadOutlineTurnStoppedError:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadPullChecks.
 const (
 	ThreadPullChecksFailure ThreadPullChecks = "failure"
@@ -7327,6 +7345,7 @@ const (
 	TurnUndoLegacy       TurnUndoReason = "legacy"
 	TurnUndoMisaligned   TurnUndoReason = "misaligned"
 	TurnUndoMissing      TurnUndoReason = "missing"
+	TurnUndoResumed      TurnUndoReason = "resumed"
 	TurnUndoTimeout      TurnUndoReason = "timeout"
 	TurnUndoTooManyFiles TurnUndoReason = "too_many_files"
 )
@@ -7345,6 +7364,8 @@ func (e TurnUndoReason) Valid() bool {
 	case TurnUndoMisaligned:
 		return true
 	case TurnUndoMissing:
+		return true
+	case TurnUndoResumed:
 		return true
 	case TurnUndoTimeout:
 		return true
@@ -14600,7 +14621,8 @@ type GitTurnRepo struct {
 	Mount *string `json:"mount,omitempty"`
 
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
-	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
 	Reason *TurnUndoReason `json:"reason,omitempty"`
 }
 
@@ -24265,6 +24287,33 @@ type ThreadMessageAccepted struct {
 	ThreadID ThreadID `json:"threadId"`
 }
 
+// ThreadOutline defines model for ThreadOutline.
+type ThreadOutline struct {
+	Turns []ThreadOutlineTurn `json:"turns"`
+}
+
+// ThreadOutlineTurn 主人的一次提问，到下一次提问之前算一轮
+type ThreadOutlineTurn struct {
+	// At 提问的时间；条目没有时间时省略
+	At *TimestampMs `json:"at,omitempty"`
+
+	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+	Chars   int64  `json:"chars"`
+	EntryID string `json:"entryId"`
+
+	// Seq 提问条目在线程内的序号（定位用）
+	Seq int64 `json:"seq"`
+
+	// Stopped 这一轮没做完：最后一条回复是出错或被停下的
+	Stopped *ThreadOutlineTurnStopped `json:"stopped,omitempty"`
+
+	// Text 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空
+	Text string `json:"text"`
+}
+
+// ThreadOutlineTurnStopped 这一轮没做完：最后一条回复是出错或被停下的
+type ThreadOutlineTurnStopped string
+
 // ThreadPatch 只修改出现的字段；`color` 传空串清除，`snoozedUntil` 传 0 清除
 type ThreadPatch struct {
 	Archived *bool    `json:"archived,omitempty"`
@@ -24655,7 +24704,8 @@ type TurnUndoItemStatus string
 // TurnUndoMissingTurn defines model for TurnUndoMissingTurn.
 type TurnUndoMissingTurn struct {
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
-	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
 	Reason TurnUndoReason `json:"reason"`
 	Turn   string         `json:"turn"`
 }
@@ -24675,7 +24725,8 @@ type TurnUndoPreviewRequest struct {
 }
 
 // TurnUndoReason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
-// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
 type TurnUndoReason string
 
 // TurnUndoRecord 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
@@ -34304,6 +34355,9 @@ type ServerInterface interface {
 	// PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
 	// (POST /api/v1/threads/{id}/messages)
 	PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadOutline 一个线程里主人的每一次提问
+	// (GET /api/v1/threads/{id}/outline)
+	GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -38234,6 +38288,12 @@ func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Req
 // PostThreadMessage 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
 // (POST /api/v1/threads/{id}/messages)
 func (_ Unimplemented) PostThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadOutline 一个线程里主人的每一次提问
+// (GET /api/v1/threads/{id}/outline)
+func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -57768,6 +57828,32 @@ func (siw *ServerInterfaceWrapper) PostThreadMessage(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadOutline operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadOutline(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadOutline(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveThreadRefs operation middleware
 func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -59685,6 +59771,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/search", wrapper.SearchMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/outline", wrapper.GetThreadOutline)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/find", wrapper.FindInThread)

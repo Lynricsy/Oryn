@@ -14,24 +14,46 @@
 import { useSyncExternalStore } from "react";
 import { host, type NativeSinkHost } from "./host";
 
-/** 最新值覆盖、同时至多一个在途：桥慢的时候不排队。拒绝只记日志（`tag` 标明是哪个原生部件）。 */
+/** 在途请求的期限：过了还没有应答就不再等它，放行排着的最新一份。 */
+export interface LatestLimit {
+	ms: number;
+	setTimeout(cb: () => void, ms: number): number;
+	clearTimeout(id: number): void;
+}
+
+/**
+ * 最新值覆盖、同时至多一个在途：桥慢的时候不排队。拒绝只记日志（`tag` 标明是哪个原生部件）。
+ * 给了 `limit` 时，应答丢了也不会一直堵着：到期后有新值才发新值，没有新值不重发旧的。
+ */
 export function latest<T>(
 	send: (v: T) => Promise<unknown>,
 	tag: string,
+	limit?: LatestLimit,
 ): (v: T) => void {
 	let busy = false;
+	let seq = 0;
 	let next: { v: T } | null = null;
 	const pump = () => {
 		if (busy || !next) return;
 		const { v } = next;
 		next = null;
 		busy = true;
+		seq += 1;
+		const mine = seq;
+		const timer = limit?.setTimeout(() => {
+			if (mine !== seq) return;
+			busy = false;
+			pump();
+		}, limit.ms);
 		void send(v)
 			.then(
 				() => undefined,
 				(e) => console.warn(`[host] ${tag}`, e),
 			)
 			.finally(() => {
+				if (timer !== undefined) limit?.clearTimeout(timer);
+				// 过期后已放行了新的：迟到的应答不影响它
+				if (mine !== seq) return;
 				busy = false;
 				pump();
 			});
@@ -167,8 +189,8 @@ export interface SinkScroll {
  * 此时自行吸附会在按住期间把卡片拖走（PR #3 drag1）。触点按着时不提交（等抬起再计时）。
  * 本页请求的目的地（`target`）在提交或手指接管前一直有效：根不在目的地（还没起步、停在中途或仍在另一端）都继续等，
  * 主线程忙时原生动画可能晚起步、scroll 事件可能隔一百多毫秒才来一条，这时按静止提交会把开合反过来。
- * 等满 SINK_REQUEST_MS 仍未到位就再发一次一步落位（经原生，也是异步的），目的地保留、再给一个 SINK_REQUEST_MS 的宽限；
- * 宽限到了仍未到位就放弃目的地，按实际静止位提交（不再重发）。
+ * 等满 SINK_REQUEST_MS 仍未到位就再发一次一步落位（经原生，也是异步的），只发一次，之后继续等：App 卡住时原生可能好几秒
+ * 后才动（CI 见过 7.2 秒），那时放弃目的地、按没动过的位置提交，会把主人刚点开的侧栏关回去。
  */
 export function createSinkScroll(
 	env: SinkScrollEnv,
@@ -179,8 +201,6 @@ export function createSinkScroll(
 	let free = false;
 	let touching = false;
 	let target: SinkRest | null = null;
-	/** 截止兜底的一步落位已经发过（本次请求不再重发，宽限到了就放弃）。 */
-	let fallen = false;
 	let timer: number | null = null;
 	/** 本页请求的截止定时器：独立于静止定时器（后者每条 scroll 事件都重排，不能当期限用）。 */
 	let deadline: number | null = null;
@@ -188,10 +208,9 @@ export function createSinkScroll(
 		if (timer !== null) env.clearTimeout(timer);
 		timer = env.setTimeout(settle, ms);
 	};
-	/** 目的地作废：到位提交、手指接管、被新请求替换、卸载、宽限到期。 */
+	/** 目的地作废：到位提交、手指接管、被新请求替换、卸载。 */
 	const drop = () => {
 		target = null;
-		fallen = false;
 		if (deadline !== null) env.clearTimeout(deadline);
 		deadline = null;
 	};
@@ -204,16 +223,8 @@ export function createSinkScroll(
 			return;
 		}
 		if (env.rest() === target) return;
-		if (fallen) {
-			// 兜底落位也没到：放弃目的地，若仍在中途则等原生落到一端。
-			drop();
-			arm(SINK_REST_MS);
-			return;
-		}
-		// 原生命令是异步的，落位可能晚到：目的地保留，宽限期内照旧不按静止提交
-		fallen = true;
+		// 原生命令是异步的，落位可能晚到：目的地保留，到位、手指接管或新的请求之前都不按静止提交
 		env.scrollTo(target, false);
-		deadline = env.setTimeout(expire, SINK_REQUEST_MS);
 	};
 	const settle = () => {
 		timer = null;
