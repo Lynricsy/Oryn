@@ -9190,9 +9190,7 @@
 			"now": "now",
 			"min": "in {{n}} min",
 			"hour": "in {{h}} h",
-			"hourMin": "in {{h}} h {{m}} min",
-			"day_one": "in {{count}} day",
-			"day_other": "in {{count}} days"
+			"hourMin": "in {{h}} h {{m}} min"
 		},
 		"day": {
 			"today": "Today",
@@ -9221,7 +9219,28 @@
 		"comma": ", ",
 		"bars_one": "Last run, {{failed}} failed",
 		"bars_other": "Last {{count}} runs, {{failed}} failed",
-		"stillOpen": "A run is still open"
+		"stillOpen": "A run is still open",
+		"actionError": {
+			"bot_archived": "Bot archived",
+			"conflict": "Clashed with another change",
+			"forbidden": "Not allowed",
+			"gate_blocked": "Blocked by the gatekeeper",
+			"internal_error": "Server error",
+			"invalid_request": "Bad request",
+			"invalid_schedule": "Bad schedule",
+			"not_available": "Not available",
+			"not_found": "Not found",
+			"project_archived": "Project archived",
+			"rate_limited": "Too many requests",
+			"runner_offline": "Computer offline",
+			"thread_archived": "Thread archived"
+		},
+		"delivered": "Delivered",
+		"actionVerb": {
+			"pause": "Paused a schedule",
+			"resume": "Resumed a schedule"
+		},
+		"threadGone": "Thread no longer exists"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",

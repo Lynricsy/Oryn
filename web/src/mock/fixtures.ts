@@ -1966,7 +1966,7 @@ export const automationActions: Schemas["AutomationAction"][] = [
 		origin: "auto",
 		action: "archive_thread",
 		targetThreadId: M9_IDS.run1,
-		summary: "shipped",
+		summary: "outcome: shipped",
 		ok: true,
 	},
 	{

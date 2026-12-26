@@ -92,21 +92,12 @@ function calendarDays(at: number, now: number): number {
 	return Math.round((start(at) - start(now)) / 86_400_000);
 }
 
-/**
- * 离下次还有多久。隔两天以上按日历日数，与 `dayOf` 写的星期对得上：周日上午看周二上午是「2 天后」，
- * 哪怕还差几分钟才满 48 小时。明天之内写小时。
- */
+/** 离下次还有多久（一天之内用；再远写日子就够了，见 `formatNext`）。 */
 export function formatUntil(at: number, now: number, t: TFunction): string {
 	const min = Math.round((at - now) / 60_000);
 	if (min < 1) return t("automation.until.now");
 	if (min < 60) return t("automation.until.min", { n: min });
 	const h = Math.floor(min / 60);
-	if (h >= 24) {
-		const days = calendarDays(at, now);
-		return days > 1
-			? t("automation.until.day", { count: days })
-			: t("automation.until.hour", { h });
-	}
 	return min % 60 === 0
 		? t("automation.until.hour", { h })
 		: t("automation.until.hourMin", { h, m: min % 60 });
@@ -134,6 +125,19 @@ export function dayOf(
 			? { weekday: "short" }
 			: { month: "short", day: "numeric" },
 	).format(at);
+}
+
+/** 卡片上的下一次：一天之内是「明天，9 小时后」，再远只写「明天」「周三」。 */
+export function formatNext(
+	at: number,
+	now: number,
+	lang: string,
+	t: TFunction,
+): string {
+	const day = dayOf(at, now, lang, t);
+	return at - now > 86_400_000
+		? day
+		: `${day}${t("automation.comma")}${formatUntil(at, now, t)}`;
 }
 
 /** 有短句的运行原因。键是服务端给的任意串，用 Map 免得撞上对象原型上的名字。 */
