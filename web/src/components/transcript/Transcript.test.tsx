@@ -2785,9 +2785,9 @@ describe("回合头身份（M9.6：只认来源记录）", () => {
 			return out;
 		};
 		// 只有 Mare 的记录；用户消息之后是在途 / 已入库的 Mare 回合
-		const base = roleEntries.slice(0, 6);
-		const userMsg = roleEntries[6] as Entry;
-		const done = roleEntries[7] as Entry;
+		const base = roleEntries.slice(0, 7);
+		const userMsg = roleEntries[7] as Entry;
+		const done = roleEntries[8] as Entry;
 		const reply = (done.payload as { message: JsonRecord }).message;
 		const streaming = buildTranscript({
 			entries: [...base, userMsg],

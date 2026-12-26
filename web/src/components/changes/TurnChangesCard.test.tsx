@@ -259,6 +259,9 @@ const readTurn = () => [
 describe("清单", () => {
 	it("文件与行数取快照：命令改的也列出，与 agent 改的分开；行数是净改动", async () => {
 		seedReviewSnapshot(ORB, "U2", 1);
+		getThreadStore(T).setState({
+			thread: { id: T, cwd: "/home/user/workspace/repo" } as unknown as Thread,
+		});
 		mount([
 			user("U2"),
 			calls("A2", "edit", { path: "web/src/review/a.ts" }),
@@ -276,6 +279,23 @@ describe("清单", () => {
 		expect(
 			c.querySelector('[data-card-file="web/src/review/build.txt"]'),
 		).toHaveTextContent(`${t("turnCard.added")}+1`);
+	});
+
+	it("agent 改的是另一个工作树里的同名文件：不算它改了这里的", async () => {
+		seedBashSnapshot(ORB, U1);
+		getThreadStore(T).setState({
+			thread: { id: T, cwd: "/home/user/workspace/repo" } as unknown as Thread,
+		});
+		const path = "/home/user/workspace/other/web/src/review/options.ts";
+		mount([
+			user(U1),
+			calls("A1", "edit", { path }),
+			result("A1", { path, op: "update", diff: "-1|x\n+1|y" }),
+			answer("A1z"),
+		]);
+		const c = await card("snapshot");
+		expect(files(c)).toEqual(["web/src/review/options.ts"]);
+		expect(c).toHaveTextContent(t("turnUndo.unsure"));
 	});
 
 	it("关联仓库里的也算，写明是哪个仓库；卡片与回看数字一致，线程上没挂着它也一样", async () => {

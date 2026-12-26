@@ -29,7 +29,9 @@ export interface CardFile {
 /** 关联仓库挂在 `~/workspace/linked/<挂载名>/` 下 */
 const LINKED = /\/workspace\/linked\/([^/]+)\/(.+)$/;
 
-/** 记录里的这个路径，是不是仓库里的 `path`。 */
+/**
+ * 记录里的这个路径，是不是仓库里的 `path`。与撤回清单认的一样：改的是别的工作树里的同名文件不算。
+ */
 function samePath(
 	run: string,
 	mount: string | undefined,
@@ -39,15 +41,9 @@ function samePath(
 	const abs = runFileAbsPath(run, cwd);
 	const linked = LINKED.exec(abs);
 	if (mount || linked) return linked?.[1] === mount && linked?.[2] === path;
-	if (!cwd || !abs.startsWith(`${cwd}/`))
-		return abs === path || abs.endsWith(`/${path}`);
+	if (!abs.startsWith("/") || !abs.endsWith(`/${path}`)) return false;
 	// 工作目录是仓库根，或者仓库里的子目录
-	const rel = abs.slice(cwd.length + 1);
-	return (
-		rel === path ||
-		(path.endsWith(`/${rel}`) &&
-			cwd.endsWith(`/${path.slice(0, -rel.length - 1)}`))
-	);
+	return !cwd || `${cwd}/`.startsWith(abs.slice(0, -path.length));
 }
 
 /** 记录里改了多少行，只用来排先后。 */
