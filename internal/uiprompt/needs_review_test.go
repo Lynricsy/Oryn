@@ -35,11 +35,15 @@ func TestNeedsReviewCards(t *testing.T) {
 		`"method":"confirm","title":"删技能？","oryn":{"action":"write_skill","card":{"kind":"delete_skill","reason":"unattended"}}`:     true,
 		`"method":"confirm","title":"建定时？","oryn":{"action":"set_schedule","card":{"kind":"schedule_create","reason":"unattended"}}`: false,
 		`"method":"confirm","title":"写技能？","oryn":{"card":{"kind":"write_skill","params":"1\n2\n3\n4\n5\n6\n7\n8"}}`:                 true,
+		`"method":"confirm","title":"公开应用？","oryn":{"card":{"kind":"api_call","reason":"api_condition"}}`:                            true,
+		`"method":"confirm","title":"写技能？","oryn":{"card":{"kind":"write_skill","params":"x","paramsTruncated":true}}`:               true,
 		`"method":"confirm","title":"继续吗？"`: false,
-		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["shares_outside"]}`:   true,
-		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","floor":"deletion"}`:              true,
-		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["over_quota"]}`:       false,
-		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"x","argsTruncated":true}`: true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5}"}`:         false,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6}"}`: true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["shares_outside"]}`:                              true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","floor":"deletion"}`:                                         true,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["over_quota"]}`:                                  false,
+		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"x","argsTruncated":true}`:                            true,
 	} {
 		c, ok := SingleChoice(json.RawMessage(`{"type":"extension_ui_request","id":"1",`+frame+`}`), Labels{})
 		assert.True(t, ok, frame)

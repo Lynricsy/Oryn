@@ -8,7 +8,7 @@ import i18n from "../../i18n";
 import { parseDiagnostics, parseDiff } from "../parts";
 import { ToolView } from "../ToolView";
 import type { ToolResultLike } from "../types";
-import { describeOpLine, parseFindReplace } from "./edit";
+import { describeOpLine, editRenderer, parseFindReplace } from "./edit";
 
 function ok(text: string, details?: unknown): ToolResultLike {
 	return { content: [{ type: "text", text }], details };
@@ -250,22 +250,46 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 it.each([
 	["PUT 8.=8:", true, "替换第 8 行"],
 	["PUT 8.=10:", true, "替换第 8–10 行"],
-	["PUT 8.=10:", false, "替换第 8–10 行"],
+	["PUT 8.=10:", false, "删除第 8–10 行"],
+	["PUT 8*:", false, "删除第 8 行起的整块"],
 	["PUT 8*:", true, "替换第 8 行起的整块"],
 	["PUT <8:", true, "第 8 行前插入"],
 	["PUT >8*:", true, "第 8 行起的整块后插入"],
 	["PUT >$:", true, "末尾插入"],
-	["PUT >8 @fn", false, "剪下的内容贴到第 8 行后"],
-	["PUT 8.=9 @fn", false, "第 8–9 行换成剪下的内容"],
-	["CUT 8.=10 @fn", false, "删除第 8–10 行"],
+	["PUT >8 @fn", false, "剪下的内容（fn）贴到第 8 行后"],
+	["PUT 8.=9 @fn", false, "第 8–9 行换成剪下的内容（fn）"],
+	["CUT 8.=10 @fn", false, "删除第 8–10 行，存为 fn"],
+	["CUT 8.=10", false, "删除第 8–10 行"],
+	["PUT >8", false, "剪下的内容贴到第 8 行后"],
 	["REM", false, "删除这个文件"],
 	["MV src/b.ts", false, "移到 src/b.ts"],
 	// 认不出的不猜，照原样显示
 	["PUT 8..10:", true, null],
 	["CUT >8", false, null],
+	["PUT >8:", false, null],
+	["PUT 8.=9", false, null],
+	["PUT 8.=9 @fn:", false, null],
+	["PUT 8.=9 @fn", true, null],
+	["CUT 8.=9", true, null],
+	// 正文没写 `+`，说不准归谁
+	["PUT 8.=9:", null, null],
 	["@@ -1,2 +1,2 @@", true, null],
 ])("审批里的操作行 %s 写成人话", (line, body, want) => {
 	expect(describeOpLine(line, body, i18n.t)).toBe(want);
+});
+
+it("审批里没写加号的正文不说成删除，整行照原样显示", () => {
+	const Input = editRenderer.Input;
+	if (!Input) throw new Error("没有输入段");
+	const { container } = render(
+		<Input
+			name="edit"
+			args={{ input: "[a.js]\nPUT 8.=8:\ndelete cache[key];" }}
+			plainOps
+		/>,
+	);
+	expect(container.textContent).toContain("PUT 8.=8:");
+	expect(container.textContent).not.toContain("删除第 8 行");
 });
 
 describe("审批里 Core 默认的编辑写法", () => {
@@ -301,6 +325,18 @@ describe("审批里 Core 默认的编辑写法", () => {
 				],
 			],
 		]);
+	});
+
+	it.each([
+		["old\n%rep\n\n", ["del old", "add "]],
+		["old\n%rep\nnew\n\n", ["del old", "add new"]],
+		["old\n\n%rep\nnew\n\n", ["del old", "del ", "add new", "add "]],
+		["old\n%rep\nold\n\n", ["del old", "add old", "add "]],
+		["old\n%after\nnew\n\n", ["ctx old", "add new", "add "]],
+	])("空行按 Core 的规则：真会写进去的才显示 %j", (input, want) => {
+		expect(
+			rows(`${open}@@:find\n${input.replace("%", "@@:")}`)?.[0]?.[2],
+		).toEqual(want);
 	});
 
 	it("转义的行还原成文件里的样子", () => {

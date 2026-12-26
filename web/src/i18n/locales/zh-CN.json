@@ -5592,14 +5592,17 @@
 				"insertBefore": "{{lines}}前插入",
 				"insertAfter": "{{lines}}后插入",
 				"insertEnd": "末尾插入",
-				"pasteOver": "{{lines}}换成剪下的内容",
-				"pasteBefore": "剪下的内容贴到{{lines}}前",
-				"pasteAfter": "剪下的内容贴到{{lines}}后",
-				"pasteEnd": "剪下的内容贴到末尾",
+				"pasteOver": "{{lines}}换成{{cut}}",
+				"pasteBefore": "{{cut}}贴到{{lines}}前",
+				"pasteAfter": "{{cut}}贴到{{lines}}后",
+				"pasteEnd": "{{cut}}贴到末尾",
 				"removeFile": "删除这个文件",
 				"move": "移到 {{path}}",
 				"nth": "第 {{n}} 处",
-				"everywhere": "所有相同的地方都改"
+				"everywhere": "所有相同的地方都改",
+				"cut": "剪下的内容",
+				"cutNamed": "剪下的内容（{{name}}）",
+				"removeAs": "删除{{lines}}，存为 {{name}}"
 			}
 		},
 		"astEdit": {

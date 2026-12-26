@@ -65,11 +65,10 @@ function truncated(text: string): string {
 		: `${text.slice(0, PROMPT_CHARS)}[…${text.length - PROMPT_CHARS}ch elided…]`;
 }
 
-/** 工作区内的相对路径；绝对路径、`~`、`..`、协议地址与 `.git` 里的都不算。 */
+/** 确定是工作区内的普通相对路径。绝对路径、`..`、协议地址、`.git` 里的，和 Core 会先换算的写法（`~`、`@`、`[路径#标签]`）都不算。 */
 function inWorkspace(path: string): boolean {
 	return (
-		path !== "" &&
-		!/^[/\\~]|^[A-Za-z]:|:\/\//.test(path) &&
+		/^[\p{L}\p{N}._-][^:]*$/u.test(path) &&
 		!path.split(/[/\\]/).some((p) => p === ".." || p === ".git")
 	);
 }

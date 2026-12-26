@@ -266,6 +266,7 @@ export function ConfirmBody({
 				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
 				sure={t(`ui.approval.verb.${verb ?? "allow"}.sure`)}
 				disabled={expired}
+				blocked={card?.paramsTruncated === true || card?.diff?.omitted === true}
 				onDeny={() => reply(false)}
 				onApprove={() => reply(true)}
 			/>

@@ -525,15 +525,15 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		if en {
 			body = fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
 		}
-		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description),
-			Params: truncRunes(a.Content, confirmParamsMax)}
+		card := (&confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description)}).
+			withParams(a.Content)
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
 			body = fmt.Sprintf("助手想删除自己的技能「%s」。", a.Name)
 			if en {
 				body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
 			}
-			card.Kind, card.Facts, card.Params = cardDeleteSkill, nil, ""
+			card = &confirmCard{Kind: cardDeleteSkill, Object: a.Name, Reason: reasonUnattended}
 		}
 		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
 	}

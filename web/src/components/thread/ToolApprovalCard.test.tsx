@@ -116,7 +116,11 @@ describe("工具审批卡", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		fireEvent.change(field, { target: { value: "只跑这一个文件" } });
 		fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+		// 刚换到这一步（或从别的件切回来）按的不算
+		fireEvent.keyDown(field, { key: "Enter" });
+		click("拒绝并说明");
 		expect(sent()).toEqual([]);
+		settle();
 		fireEvent.keyDown(field, { key: "Enter" });
 		expect(sent()).toEqual([
 			["T-tool", reply("Deny"), { note: { text: "只跑这一个文件" } }],

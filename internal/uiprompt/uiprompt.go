@@ -6,6 +6,7 @@
 package uiprompt
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -13,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
@@ -732,6 +733,8 @@ type orynCard struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 		Params string `json:"params"`
+		// ParamsTruncated 为真时 Params 不是全文
+		ParamsTruncated bool `json:"paramsTruncated"`
 	} `json:"card"`
 }
 
@@ -739,19 +742,34 @@ func (o orynCard) gate() bool { return o.Action == "gate_review" }
 
 func (o orynCard) review() bool {
 	if o.gate() {
-		return o.Prominent || o.ArgsTruncated || long(o.Args) ||
+		return o.Prominent || o.ArgsTruncated || long(indentJSON(o.Args)) ||
 			slices.Contains([]string{"financial", "account_security", "deletion"}, o.Floor) ||
 			slices.ContainsFunc(o.Warnings, func(w string) bool {
 				return slices.Contains([]string{"irreversible", "account_security", "shares_outside"}, w)
 			})
 	}
-	return long(o.Card.Params) ||
-		slices.Contains([]string{"deletion", "payment", "api_sensitive", "agent_config"}, o.Card.Reason) ||
+	return o.Card.ParamsTruncated || long(o.Card.Params) ||
+		slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
 		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
 }
 
 // long 与网页 `foldSource` 同一条线：超过 7 行或 700 字要看过全文。
-func long(s string) bool { return strings.Count(s, "\n") >= 7 || utf8.RuneCountInString(s) > 700 }
+func long(s string) bool {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r) // 同网页的字符串长度
+	}
+	return strings.Count(s, "\n") >= 7 || n > 700
+}
+
+// indentJSON 按网页展示守门人参数的样子缩进（`formatGateArgs`）；不是 JSON 时原样。
+func indentJSON(s string) string {
+	var b bytes.Buffer
+	if json.Indent(&b, []byte(s), "", "  ") != nil {
+		return s
+	}
+	return b.String()
+}
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
 // ask / askDialog，以及 agent 用 HTML 表单提的单个单选题（见 formChoice）；文字输入、密钥、多选、多题、其余表单与

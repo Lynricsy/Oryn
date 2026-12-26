@@ -791,7 +791,7 @@ func (s *Service) apiCard(op string, rt apiRoute, pol opPolicy, req apiRequest, 
 	if req.redacted != "" && req.redacted != "{}" {
 		var buf bytes.Buffer
 		if json.Indent(&buf, []byte(req.redacted), "", "  ") == nil {
-			card.Params = truncRunes(buf.String(), confirmParamsMax)
+			card.withParams(buf.String())
 		}
 	}
 	if op != opPutAgentConfigFile && op != opDeleteAgentConfigFile {
