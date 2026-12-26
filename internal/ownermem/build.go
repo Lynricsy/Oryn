@@ -230,8 +230,9 @@ func (c *rowCleaner) add(e transcript.Entry) {
 			if !done {
 				return // 说完之后又开始干活的中途说明
 			}
-			if c.said = append(c.said, r.text); len(c.said) > maxSaid {
-				c.said = slices.Delete(c.said, 1, 2) // 留第一段结论与最近几段
+			c.said = append(c.said, r.text)
+			if whole := strings.Join(c.said, "\n\n"); len(c.said) > maxSaid && utf8.RuneCountInString(whole) > replyRunes {
+				c.said = slices.Delete(c.said, 1, 2) // 放不下才舍：留第一段结论与最近几段
 			}
 			r.seq, r.text = last.seq, transcript.JoinTexts(c.said, replyRunes)
 		} else {

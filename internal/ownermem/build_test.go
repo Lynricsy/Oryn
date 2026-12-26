@@ -222,6 +222,8 @@ func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
 			[]string{"都改了", "…", "是两个文件"}, []string{strings.Repeat("答", 600)}, 2},
 		{"自动消息引出的另一轮", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "三个文件都改了"), ent(3, "user", "[Oryn scheduled run]"), done(4, "定时跑完"), done(5, "补一句")},
 			[]string{"定时跑完", "补一句"}, []string{"三个文件"}, 4},
+		{"很多段短的都放得下", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "甲"), done(3, "乙"), done(4, "丙"), done(5, "丁"), done(6, "戊"), done(7, "己"), done(8, "庚")},
+			[]string{"甲", "乙", "丙", "丁", "戊", "己", "庚"}, []string{"…"}, 2},
 		{"补了很多段", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"+long), done(3, "二"+long), done(4, "三"+long), done(5, "四"+long), done(6, "五"+long), done(7, "六"+long), done(8, "七"+long), done(9, "最后一句")},
 			[]string{"结论", "四", "五", "六", "七", "最后一句"}, []string{"二", "三"}, 2},
 	} {
