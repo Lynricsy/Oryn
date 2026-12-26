@@ -8,7 +8,7 @@ import { parseAdvisorMessage } from "../../lib/custom-messages";
 import { useExpand } from "../../lib/use-expand";
 import type { JsonRecord } from "../../state/message-builder";
 import { Icon } from "../ui/icons";
-import { AdvisorCard } from "./CustomMessages";
+import { AdvisorAvatar, AdvisorCard } from "./CustomMessages";
 
 export function AdvisorFollowUp({
 	messages,
@@ -44,7 +44,7 @@ export function AdvisorFollowUp({
 				}}
 				className="tap flex h-6 items-center gap-1.5 rounded-md text-2xs text-faint transition-colors duration-150 hover:text-fg focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
 			>
-				<Icon name="lightbulb" size={12} aria-hidden />
+				<AdvisorAvatar size={16} />
 				{t("transcript.advisor.followUp")}
 				<Icon
 					name="chevronRight"
