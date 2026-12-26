@@ -361,6 +361,11 @@
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",
+		"disk": {
+			"section": "Server storage",
+			"title": "Only {{free}} left on the server disk (of {{total}})",
+			"body": "Once it is full, Oryn cannot save anything new. Free up space on this disk or make it larger; this reminder goes away once there is enough room."
+		},
 		"upcoming": "Coming up",
 		"events": "Waiting for events",
 		"schedules": "Schedules",
