@@ -358,7 +358,7 @@ describe("EmbedMedia", () => {
 		}
 	});
 
-	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", () => {
+	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", async () => {
 		const id = `afl_${"A".repeat(26)}`;
 		const target = `~/library/shared/${id}/raw%20name.pdf`;
 		const snap = { target, sha256: SHA, size: 30, mime: "application/pdf" };
@@ -381,6 +381,8 @@ describe("EmbedMedia", () => {
 				</>,
 			),
 		);
+		// 请求在挂载之后异步发出
+		await act(() => new Promise<void>((done) => setTimeout(done, 20)));
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
