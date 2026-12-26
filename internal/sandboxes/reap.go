@@ -35,7 +35,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// ThreadRetired 在线程归档（deleted=false）或删除（deleted=true）之后调用：异步销毁它名下在用的沙箱。归档时一轮还在跑的先留着，
+// ThreadRetired 在线程归档（deleted=false）或删除（deleted=true）之后调用：异步销毁它名下在用的沙箱。归档时一轮还在跑的先留着（见 destroy），
 // 由对账在这一轮结束后销毁；一直不结束的照常受空闲超时与最长寿命约束。
 func (s *Service) ThreadRetired(threadID string, deleted bool) {
 	reason := ReasonThreadArchived
@@ -44,12 +44,6 @@ func (s *Service) ThreadRetired(threadID string, deleted bool) {
 	}
 	go func() {
 		ctx := context.Background()
-		if !deleted {
-			t, err := s.st.Q.GetThread(ctx, threadID)
-			if err != nil || !store.ArchivedAndDone(t) { // 读不到的也交给对账
-				return
-			}
-		}
 		since := s.now().UnixMilli()
 		rows, err := s.st.Q.ListSandboxesByThread(ctx, db.ListSandboxesByThreadParams{OwnerThreadID: threadID, Since: &since})
 		if err != nil {
