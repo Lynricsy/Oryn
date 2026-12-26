@@ -383,7 +383,7 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	})
 	go loop(restPollInterval, false, s.pollWatches)
-	go loop(pullRecheckInterval, true, s.recheckPulls)
+	go loop(pullRecheckInterval, false, s.recheckPulls) // 不在启动时跑：停机期间的事件先由 pollHooks 补上
 	go loop(s.cfg.FlushInterval, false, s.flush)
 	go loop(time.Hour, true, s.cleanup)
 	go loop(scanInterval, false, s.scan)

@@ -2585,7 +2585,8 @@ func (q *Queries) ListRecheckPulls(ctx context.Context, arg ListRecheckPullsPara
 
 const listRollupPullsByHead = `-- name: ListRollupPullsByHead :many
 SELECT repo_id, number, repo_full_name, title, state, draft, same_repo, head_ref, head_sha, base_ref, author_login, html_url, checks, checks_sha, merged_at, updated_at FROM github_pulls
-WHERE repo_id = ?1 AND head_sha = ?2 AND (state = 'open' OR checks = 'pending') ORDER BY number
+WHERE repo_id = ?1 AND head_sha = ?2 AND (state = 'open' OR checks IS NULL OR checks = 'pending')
+ORDER BY number
 `
 
 type ListRollupPullsByHeadParams struct {
@@ -2593,7 +2594,8 @@ type ListRollupPullsByHeadParams struct {
 	HeadSha string `json:"headSha"`
 }
 
-// Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished.
+// Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished
+// (or before any rollup was stored).
 func (q *Queries) ListRollupPullsByHead(ctx context.Context, arg ListRollupPullsByHeadParams) ([]GithubPull, error) {
 	rows, err := q.db.QueryContext(ctx, listRollupPullsByHead, arg.RepoID, arg.HeadSha)
 	if err != nil {

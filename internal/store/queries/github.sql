@@ -453,10 +453,12 @@ ORDER BY updated_at DESC LIMIT 1;
 UPDATE github_pulls SET checks = sqlc.narg(checks), checks_sha = sqlc.narg(checks_sha)
 WHERE repo_id = @repo_id AND number = @number;
 
--- Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished.
+-- Pulls whose shown CI state follows this commit: open ones, plus those merged or closed before their checks finished
+-- (or before any rollup was stored).
 -- name: ListRollupPullsByHead :many
 SELECT * FROM github_pulls
-WHERE repo_id = @repo_id AND head_sha = @head_sha AND (state = 'open' OR checks = 'pending') ORDER BY number;
+WHERE repo_id = @repo_id AND head_sha = @head_sha AND (state = 'open' OR checks IS NULL OR checks = 'pending')
+ORDER BY number;
 
 -- Linked pulls whose stored state may still change on GitHub: open ones on a live thread; recently changed ones that are
 -- not merged, or whose checks were still running.

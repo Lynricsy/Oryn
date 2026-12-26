@@ -2,6 +2,7 @@ package github
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -95,6 +96,21 @@ func TestChecksFinishAfterMerge(t *testing.T) {
 	}
 }
 
+// 推送后还没汇总过就合并：检查跑完的事件照样更新。
+func TestChecksFinishAfterMergeWithoutRollup(t *testing.T) {
+	e, ft, _ := rollupEnv(t)
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.mergeOnGitHub()
+	e.deliver("pull_request", mergedEvent())
+	require.Nil(t, e.pull(12).Checks)
+	e.fake.SetRollup(shaA, "SUCCESS")
+	e.deliver("check_suite", checkSuiteEvent(shaA))
+	require.Equal(t, 1, ft.count())
+	ft.fire(0)
+	e.drain()
+	assert.Equal(t, "success", deref(e.pull(12).Checks))
+}
+
 // 迟到的旧事件：已合并的不会被改回打开；打开的 PR 被改回旧头提交后由定时核对更正。
 func TestLateEvents(t *testing.T) {
 	e, _, _ := rollupEnv(t)
@@ -114,4 +130,21 @@ func TestLateEvents(t *testing.T) {
 	e.deliver("pull_request", mergedEvent())
 	e.deliver("pull_request", prEvent("edited", 12, shaA, 0, nil))
 	assert.Equal(t, "merged", e.pull(12).State)
+}
+
+// GraphQL 额度用尽（HTTP 200 带 RATE_LIMITED）时结束本轮，不再逐个请求。
+func TestRecheckStopsWhenRateLimited(t *testing.T) {
+	e, _, _ := rollupEnv(t)
+	calls := 0
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`))
+	}))
+	defer up.Close()
+	e.fake.AddPull(githubtest.Pull{Issue: githubtest.Issue{RepoID: 42, Number: 13, Title: "Second"}, HeadRef: "second", HeadSHA: shaA})
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.deliver("pull_request", prEvent("opened", 13, shaA, 0, nil))
+	e.s.cfg.APIURL = up.URL
+	e.recheck()
+	assert.Equal(t, 1, calls)
 }
