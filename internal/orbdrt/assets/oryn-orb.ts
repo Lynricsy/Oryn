@@ -3813,7 +3813,7 @@ const REVISE_DESCRIPTION = `Edit what you already told the owner in this turn. T
 Use it when something that came in after your answer (a reviewer's note, a background result) changes what it says: finish any remaining work first, then revise. A second message with only the correction leaves the owner with two texts that disagree.
 - Everything you said to the owner in this turn counts as the answer: the conclusion and every message you added after it. Before calling, go through all of it and collect every place that states the changed fact: summary, lists, tables, code blocks, closing line, later additions, also where it is worded differently or merely follows from the fact. Put them all in one call.
 - edits: one edit per sentence, list item or table row that is wrong or incomplete now. Do not reword, reorder or drop anything else: the owner has read it, and it still holds. Each find is copied exactly from the answer and occurs once in it; add surrounding words until it does, or set all to change every occurrence. To insert, repeat the anchor text in replace. An empty replace deletes.
-- full: one complete new answer in place of everything you said in this turn, only when the conclusion itself is overturned or the whole answer is a few lines. It must stand on its own. Carry over every statement and piece of advice that was not proven wrong, also side points.
+- full: one complete new answer in place of everything you said in this turn, only when the conclusion itself is overturned or the whole answer is a few lines. It must stand on its own, with no mention of the earlier version. Carry over every statement and piece of advice that was not proven wrong, also side points.
 - removed: whatever your version leaves out on purpose, each with the reason it no longer holds. "Not mentioned in the review" is not a reason to leave something out.
 - reason: a few plain words shown beside the answer, in its language: only the main change, e.g. "补上漏掉的 config.go" or "test count was off". At most 20 Chinese characters or 8 English words.
 - State only what you checked. If nothing in the answer changes, do not call it; say so in one short sentence.
@@ -4046,15 +4046,15 @@ function leftovers(edits: readonly RevisionEdit[], text: string): string[] {
 				out.add(snippet(text.slice(from, to < 0 ? undefined : to)));
 			}
 	}
-	return [...out].slice(0, 8);
+	return [...out];
 }
 
 /** 正文拆成一句句，去掉 Markdown 记号。 */
 function sentences(text: string): string[] {
 	return text
 		.split(/\n+|(?<=[。！？；])|(?<=[.!?;])\s+/)
-		// 小标题不算一句话
-		.filter((s) => !/^\s*(?:#{1,6}\s.*|\*\*[^*]+\*\*[:：]?\s*)$/.test(s))
+		// 小标题和引出列表的半句不算一句话
+		.filter((s) => !/^\s*(?:#{1,6}\s.*|\*\*[^*]+\*\*\s*|.*[:：][\s*]*)$/.test(s))
 		.map((s) => s.replace(/^[\s>#*+|-]+|[\s|]+$/g, ""))
 		.filter((s) => /[\p{L}\d]/u.test(s));
 }
@@ -4078,7 +4078,6 @@ function dropped(before: string, next: { text: string; edits?: RevisionEdit[] },
 			const half = (set: Set<string>) => all.filter((w) => set.has(w)).length >= all.length / 2;
 			return all.length >= 3 && !half(kept) && !explained.some(half);
 		})
-		.slice(0, 8)
 		.map(snippet);
 }
 

@@ -151,6 +151,12 @@ func TestReviseAnswer(t *testing.T) {
 			[]obj{reviseUser("改一下"), reviseSay("可以上线。"), reviseAdvice, reviseSay("补一句：建索引停写约两分钟。"), reviseAdvice, reviseCall("revise_answer")},
 			[]obj{{"reason": "推翻", "full": "不可以上线。"}}, nil, "停写约两分钟",
 		},
+		{
+			"整篇换掉时丢的句子一次列全，引出列表的半句不算",
+			[]obj{reviseUser("改一下"), reviseSay("上线前要做的事：\n- 备份用户表\n- 停掉导入任务\n- 通知客服同事\n- 关闭营销短信\n- 扩容缓存节点\n- 导出旧版配置\n- 核对支付回调\n- 预热首页图片\n- 检查证书日期\n- 演练回滚脚本"), reviseAdvice, reviseCall("revise_answer")},
+			[]obj{{"reason": "推翻", "full": "先别动。"}}, nil,
+			"no longer says:\n- 备份用户表\n- 停掉导入任务\n- 通知客服同事\n- 关闭营销短信\n- 扩容缓存节点\n- 导出旧版配置\n- 核对支付回调\n- 预热首页图片\n- 检查证书日期\n- 演练回滚脚本\n",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := runRevise(t, "main", c.branch, c.calls)
