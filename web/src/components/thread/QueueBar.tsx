@@ -200,10 +200,11 @@ async function requeue(
 			showToast({ tone: "err", text: describeError(e, i18n.t) });
 		// 控制面已把这条放在输入框上方，不再放一份
 		if (returned) return;
-		const { texts, items } = await splitRestoredDrafts(threadId, [
+		const { items } = await splitRestoredDrafts(threadId, [
 			{ editorText: item.text, editorImages: item.images },
 		]);
-		if (texts[0]) insertIntoComposer(threadId, texts[0], { own: true });
+		// 同上：正文连改稿块一起放回，再发时 agent 才收得到
+		if (text) insertIntoComposer(threadId, text, { own: true });
 		addRestoredAttachments(threadId, items);
 		return;
 	}
