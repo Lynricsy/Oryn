@@ -94,6 +94,9 @@ type CreateParams struct {
 	// OriginBotID 是派出这条线程的 Bot（M48，写 threads.origin_bot_id；主 Bot 为 bots.PrimaryID）；空 = 没有 Bot 来源
 	// （主人手动建的、Space 协调者派出的、不交给助手的自动来料）。注意与 bot_id 的 NULL = 主 Bot 相反。
 	OriginBotID string
+	// AutoPrompt 为真表示首条提示词不是主人写的，又不带 Tag（别的线程派出的、发版哨兵的）：没送达退回时只能复制或丢弃，不能以主人
+	// 身份再发。不改消息的来源（它还决定完成时通不通知主人）。
+	AutoPrompt bool
 	// BotOnly 为真时新线程是 Bot 线程（threads.bot_only）：只在 OriginBotID 那个 Bot 的界面出现、不进线程侧栏，其余与普通
 	// 工作线程相同。只能用于有 Bot 来源、无项目、无 Space 的线程（项目与 Space 里的线程一律显示）。
 	BotOnly bool
@@ -550,6 +553,9 @@ func (p *CreateParams) startupPrompt(key string) []byte {
 	if p.Tag != "" {
 		// 投递标签随首批命令持久化，下发前由 queueStartupFrameLocked 取出（契约 C1 规则 1）
 		prompt[orynTagKey] = p.Tag
+	}
+	if p.AutoPrompt {
+		prompt[orynKeptKey] = keptCopy{Auto: true}
 	}
 	frame, _ := json.Marshal(prompt)
 	return frame
