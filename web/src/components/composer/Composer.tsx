@@ -360,7 +360,10 @@ export const Composer = memo(function Composer({
 		threadId,
 		library,
 		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
-		onAdd: (added) => tok.insertAttachments(added),
+		onAdd: (added) => {
+			tok.insertAttachments(added);
+			if (lineMode) onOpen?.();
+		},
 	});
 	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
 	const sendTimeout = (base?: number) =>

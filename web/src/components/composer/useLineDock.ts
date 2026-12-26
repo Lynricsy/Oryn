@@ -19,6 +19,8 @@ import { reducedMotion } from "../../lib/motion";
 const SHRINK_MS = 180;
 /** 点了坞里的按钮之后这么久内失焦，不算离开（iOS 点按钮时焦点直接没了） */
 const TOOL_TAP_MS = 500;
+/** 抬手之后最多等这么久的点击 */
+const CLICK_MS = 150;
 
 export interface LineDock {
 	dockRef: RefObject<HTMLDivElement | null>;
@@ -130,36 +132,52 @@ export function useLineDock({
 		const dock = dockRef.current;
 		if (!collapsible || !dock) return;
 		let tappedAt = Number.NEGATIVE_INFINITY;
+		/** 手指或鼠标正按在坞外面 */
+		let pressed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const leave = () => {
-			if (!dock.contains(document.activeElement) && !overlayOutside(dock))
-				setWriting(false);
+		const leaveIn = (ms: number, from?: Element) => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				// 焦点所在的附件被换掉了（编辑完图片），不是主人离开
+				if (from && !from.isConnected) return;
+				if (!dock.contains(document.activeElement) && !overlayOutside(dock))
+					setWriting(false);
+			}, ms);
 		};
 		const onFocusIn = (e: FocusEvent) => {
 			const composer = (e.target as Element).closest("[data-composer]");
 			if (composer && e.target instanceof HTMLTextAreaElement) setWriting(true);
 		};
-		const onFocusOut = () => {
-			if (performance.now() - tappedAt < TOOL_TAP_MS) return;
-			clearTimeout(timer);
-			timer = setTimeout(leave);
+		const onFocusOut = (e: FocusEvent) => {
+			if (pressed || performance.now() - tappedAt < TOOL_TAP_MS) return;
+			leaveIn(0, e.target as Element);
 		};
+		// 收回会让贴底的正文挪位：等这一下点完再收，不然点的图片、链接会从手指下滑开
 		const onDown = (e: PointerEvent) => {
-			if (dock.contains(e.target as Node)) {
-				tappedAt = performance.now();
-				return;
-			}
-			tappedAt = Number.NEGATIVE_INFINITY;
-			leave();
+			pressed = !dock.contains(e.target as Node);
+			tappedAt = pressed ? Number.NEGATIVE_INFINITY : performance.now();
+		};
+		const onUp = () => {
+			if (pressed) leaveIn(CLICK_MS);
+			pressed = false;
+		};
+		const onClick = (e: MouseEvent) => {
+			if (!dock.contains(e.target as Node)) leaveIn(0);
 		};
 		dock.addEventListener("focusin", onFocusIn);
 		dock.addEventListener("focusout", onFocusOut);
 		document.addEventListener("pointerdown", onDown, true);
+		document.addEventListener("pointerup", onUp, true);
+		document.addEventListener("pointercancel", onUp, true);
+		document.addEventListener("click", onClick, true);
 		return () => {
 			clearTimeout(timer);
 			dock.removeEventListener("focusin", onFocusIn);
 			dock.removeEventListener("focusout", onFocusOut);
 			document.removeEventListener("pointerdown", onDown, true);
+			document.removeEventListener("pointerup", onUp, true);
+			document.removeEventListener("pointercancel", onUp, true);
+			document.removeEventListener("click", onClick, true);
 		};
 	}, [collapsible]);
 

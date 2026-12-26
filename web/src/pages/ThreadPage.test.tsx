@@ -610,6 +610,14 @@ describe("ThreadPage 窄屏同级标签", () => {
 		/** 等失焦后的判断跑完 */
 		const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 5)));
 
+		/** 点一下对话正文 */
+		const tapTranscript = () => {
+			const el = screen.getByTestId("transcript");
+			fireEvent.pointerDown(el);
+			fireEvent.pointerUp(el);
+			fireEvent.click(el);
+		};
+
 		it("点进输入框就展开，焦点还在同一个输入框；离开后收回", async () => {
 			renderPage(390);
 			expect(line()).toBe("true");
@@ -618,8 +626,12 @@ describe("ThreadPage 窄屏同级标签", () => {
 			expect(line()).toBe("false");
 			expect(document.activeElement).toBe(el);
 			expect(input()).toBe(el);
+			// 按着的时候不收：正文挪位会让这一下点空
 			fireEvent.pointerDown(screen.getByTestId("transcript"));
 			act(() => el.blur());
+			await settle();
+			expect(line()).toBe("false");
+			tapTranscript();
 			await settle();
 			expect(line()).toBe("true");
 		});
@@ -635,11 +647,11 @@ describe("ThreadPage 窄屏同级标签", () => {
 			const menu = document.createElement("div");
 			menu.setAttribute("role", "menu");
 			document.body.append(menu);
-			fireEvent.pointerDown(screen.getByTestId("transcript"));
+			tapTranscript();
 			await settle();
 			expect(line()).toBe("false");
 			menu.remove();
-			fireEvent.pointerDown(screen.getByTestId("transcript"));
+			tapTranscript();
 			await settle();
 			expect(line()).toBe("true");
 		});
