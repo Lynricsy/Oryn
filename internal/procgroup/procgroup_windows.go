@@ -50,7 +50,11 @@ func (g *Group) Kill() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.h == 0 {
-		return g.p.Kill()
+		err := g.p.Kill()
+		if errors.Is(err, syscall.EINVAL) { // 已经被 Wait；os/exec 只认 ErrProcessDone，别的错误会让成功的命令变成失败
+			return os.ErrProcessDone
+		}
+		return err
 	}
 	return killTree(g.h)
 }
