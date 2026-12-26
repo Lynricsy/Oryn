@@ -122,11 +122,17 @@ function cronStep(field: string, whole: number): number | null {
 	return n > 0 && whole % n === 0 ? n : null;
 }
 
+type DayRule = "daily" | "weekdays" | "weekends" | "weekly" | "monthly";
+
 /**
  * 常见的 cron 表达式 → 短语：每天、工作日、周末、每周几、每月几号的一个或几个钟点，每小时第几分，每隔几分钟、几小时。
- * 其余返回 null，由调用方显示原文。
+ * 其余返回 null，由调用方显示原文。`time: false`：钟点另有地方显示，只说哪些天。
  */
-export function describeCron(cron: string, t: TFunction): string | null {
+export function describeCron(
+	cron: string,
+	t: TFunction,
+	{ time: withTime = true }: { time?: boolean } = {},
+): string | null {
 	const [min, hour, dom, mon, dow, more] = cron.trim().split(/\s+/);
 	if (!min || !hour || !dom || mon !== "*" || !dow || more) return null;
 	const anyDay = dom === "*" && dow === "*";
@@ -157,13 +163,18 @@ export function describeCron(cron: string, t: TFunction): string | null {
 			: Array.from({ length: 24 / step }, (_, i) => i * step);
 	if (!hours || hours.length > 4) return null;
 	const sep = t("schedule.describe.sep");
-	const time = hours.map((h) => `${h}:${mm}`).join(sep);
-	if (anyDay) return t("schedule.describe.dailyAt", { time });
+	const time = withTime ? hours.map((h) => `${h}:${mm}`).join(sep) : "";
+	const say = (key: DayRule, days = "") =>
+		withTime
+			? t(`schedule.describe.${key}At` as "schedule.describe.weeklyAt", {
+					time,
+					days,
+				})
+			: t(`schedule.describe.${key}` as "schedule.describe.weekly", { days });
+	if (anyDay) return say("daily");
 	if (dow === "*") {
 		const days = cronList(dom, 1, 31);
-		return days && days.length <= 4
-			? t("schedule.describe.monthlyAt", { time, days: days.join(sep) })
-			: null;
+		return days && days.length <= 4 ? say("monthly", days.join(sep)) : null;
 	}
 	if (dom !== "*") return null;
 	const week = cronList(dow, 0, 6);
@@ -171,15 +182,15 @@ export function describeCron(cron: string, t: TFunction): string | null {
 	// 周日排在最后
 	const days = [...new Set(week.map((d) => d || 7))].sort((a, b) => a - b);
 	const set = days.join("");
-	if (set === "1234567") return t("schedule.describe.dailyAt", { time });
-	if (set === "12345") return t("schedule.describe.weekdaysAt", { time });
-	if (set === "67") return t("schedule.describe.weekendsAt", { time });
-	return t("schedule.describe.weeklyAt", {
-		time,
-		days: days
+	if (set === "1234567") return say("daily");
+	if (set === "12345") return say("weekdays");
+	if (set === "67") return say("weekends");
+	return say(
+		"weekly",
+		days
 			.map((d) => t(`schedule.describe.day.${d as 1 | 2 | 3 | 4 | 5 | 6 | 7}`))
 			.join(sep),
-	});
+	);
 }
 
 /**
@@ -200,6 +211,27 @@ export function describeSchedule(s: ScheduleLike, t: TFunction): string {
 	const phrase = describeCron(s.cron ?? "", t);
 	if (phrase) return zone === browserZone() ? phrase : `${phrase} · ${zone}`;
 	return `${(s.cron ?? "").trim()} · ${zone}`;
+}
+
+/** 每次都在同一个钟点跑的 cron → `09:00`；一天几次、按步长或翻不了的为 null。 */
+export function cronClock(cron: string | undefined): string | null {
+	const [min = "", hour = "", ...rest] = (cron ?? "").trim().split(/\s+/);
+	const m = cronList(min, 0, 59);
+	const h = cronList(hour, 0, 23);
+	return rest.length === 3 && m?.length === 1 && h?.length === 1
+		? `${String(h[0]).padStart(2, "0")}:${String(m[0]).padStart(2, "0")}`
+		: null;
+}
+
+/** 多久跑一次，不带钟点（钟点在旁边用大字显示）：「每天」「每周五」「每 6 小时」；带不同时区的仍写全。 */
+export function describeRhythm(s: ScheduleLike, t: TFunction): string {
+	if (s.kind === "once") return t("schedule.describe.onceOnly");
+	const days =
+		s.kind === "cron" &&
+		cronClock(s.cron) &&
+		(s.timezone || "UTC") === browserZone() &&
+		describeCron(s.cron ?? "", t, { time: false });
+	return days || describeSchedule(s, t);
 }
 
 /** 确认卡上的重复规则（cron 或时长串）→ 短语；翻不了的原样。 */

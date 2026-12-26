@@ -359,6 +359,136 @@ describe("foldTurns：说完的答复与成果", () => {
 		expect(shownRows(fold)).toContain(2);
 	});
 
+	describe("结论之后顾问插话", () => {
+		const advisor = (seq: number) =>
+			custom(seq, "advisor", {
+				details: { notes: [{ note: "数字写反了", severity: "concern" }] },
+			});
+		const stop = { stopReason: "stop" };
+		const use = { stopReason: "toolUse" };
+		const conclusion = (seq: number) =>
+			agent(seq, text(`完整结论 ${seq}`), stop);
+		const kept = (rows: BubbleRow[], live?: number) => {
+			const [fold] = foldTurns(rows, startsOf(rows), live);
+			return {
+				fold,
+				shown: rows.flatMap((_, i) =>
+					fold?.hidden.includes(i) || fold?.trimmed.has(i) ? [] : [i],
+				),
+			};
+		};
+
+		it("只补一句更正：结论与更正都留着，更正记下它前面的顾问", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				conclusion(3),
+				advisor(4),
+				conclusion(5),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 2, 4]);
+			expect([...(fold?.followUps ?? [])]).toEqual([[4, [3]]]);
+		});
+
+		it("又跑工具再给新结论：中间的过程收起，两段结论都在", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				conclusion(3),
+				advisor(4),
+				agent(5, [...text("我再核对一下"), call("b")], use),
+				conclusion(6),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 2, 5]);
+			expect([...(fold?.followUps ?? [])]).toEqual([[5, [3]]]);
+		});
+
+		it("连续几次插话：每段补充只认自己前面的那几条", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				conclusion(3),
+				advisor(4),
+				advisor(5),
+				conclusion(6),
+				advisor(7),
+				conclusion(8),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 2, 5, 7]);
+			expect([...(fold?.followUps ?? [])]).toEqual([
+				[5, [3, 4]],
+				[7, [6]],
+			]);
+		});
+
+		it("结论之前的顾问提醒、后台任务结束后的回话不算补充", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				advisor(3),
+				conclusion(4),
+				custom(5, "async-notify"),
+				conclusion(6),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 3, 5]);
+			expect(fold?.followUps.size).toBe(0);
+		});
+
+		it("后台任务叫醒之后、干活途中才来的顾问意见：不是对结论的补充", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				conclusion(3),
+				custom(4, "async-notify"),
+				agent(5, [call("b")], use),
+				advisor(6),
+				agent(7, [call("c")], use),
+				conclusion(8),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 2, 7]);
+			expect(fold?.followUps.size).toBe(0);
+		});
+
+		it("顾问让 agent 又动起来的那一刻：结论之前的过程不重新铺开，顾问与新的步骤留在结论后面", () => {
+			const done = [
+				user(1),
+				agent(2, [call("a")], use),
+				agent(3, [call("b")], use),
+				conclusion(4),
+			];
+			expect(kept(done).shown).toEqual([0, 3]);
+			const again = [...done, advisor(5)];
+			expect(kept(again, 1).shown).toEqual([0, 3, 4]);
+			const working = [...again, agent(6, [call("c")], use)];
+			expect(kept(working, 1).shown).toEqual([0, 3, 4, 5]);
+			const finished = [...working, conclusion(7)];
+			expect(kept(finished).shown).toEqual([0, 3, 6]);
+		});
+	});
+
+	it("正在流式的消息先带着 stop：后面还可能接工具，不当成说完的答复去收它前面的过程", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			row(
+				3,
+				{
+					role: "assistant",
+					timestamp: 3000,
+					stopReason: "stop",
+					content: [...text("我再检查一下"), call("b")],
+				},
+				true,
+			),
+		];
+		expect(foldTurns(rows, startsOf(rows), 1)).toEqual([]);
+	});
+
 	it("中途说明仍随过程收起", () => {
 		const rows = [
 			user(1),

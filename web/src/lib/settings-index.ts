@@ -3,11 +3,16 @@
  * `id` 同时是那一行的 DOM id（workbench 的 `GroupRow` / `Group` 的 `id`，类型取自这里，写错编译不过）；
  * 名称取界面文案 `labelKey`，`keywords` 是不翻译的中英文叫法，空格分隔。只收固定存在的行，逐条数据不进表。
  */
-import type { SettingsSection } from "../pages/settings/registry";
+import {
+	SETTINGS_ENTRIES,
+	type SettingsEntry,
+	type SettingsEntryId,
+	settingsPath,
+} from "../pages/settings/registry";
 
 interface RowSpec {
 	id: string;
-	page: SettingsSection;
+	page: SettingsEntryId;
 	/** 行在分区的某个标签或子页里：接在 `/settings/<page>` 后面的地址 */
 	at?: string;
 	labelKey: string;
@@ -473,12 +478,14 @@ export const SETTINGS_ROWS = [
 	{
 		id: "system-jobs",
 		page: "automations",
+		at: "?view=system",
 		labelKey: "automation.jobs.title",
 		keywords: "后台 作业 jobs background",
 	},
 	{
 		id: "action-log",
 		page: "automations",
+		at: "?view=system",
 		labelKey: "automation.log",
 		keywords: "操作 记录 日志 log history",
 	},
@@ -823,7 +830,8 @@ export function searchTerms(query: string): string[] {
 /** 行所在的地址，带锚点。 */
 export function settingsRowPath(row: SettingsRow): string {
 	const at = "at" in row ? row.at : "";
-	return `/settings/${row.page}${at}#${row.id}`;
+	const entry = SETTINGS_ENTRIES.find((e) => e.id === row.page);
+	return `${settingsPath(entry as SettingsEntry)}${at}#${row.id}`;
 }
 
 /**

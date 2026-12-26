@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"strings"
@@ -526,6 +527,12 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		"message":  str("The message."),
 		"steer":    boolean("Default true: if the thread is working, the message is steered into its current turn. Pass false only to queue it after the current turn."),
 	}
+	sendProps["threads"] = obj{"type": "array", "maxItems": maxSendThreads,
+		"description": fmt.Sprintf("Send message to all of these threads (at most %d) in one call, instead of threadId.", maxSendThreads),
+		"items": obj{"type": "object", "additionalProperties": false, "required": []string{"threadId"}, "properties": obj{
+			"threadId": str("Thread id (T-…)."),
+			"note":     str("Optional: a few words for this thread only, added after message."),
+		}}}
 	sendRequired := []string{"message"}
 	listProjectsProps := obj{}
 	if inSpace {
@@ -551,6 +558,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		scheduleProps["selfInitiated"] = boolean("Reminders on this conversation only: true when the owner did not ask for this and you decided to watch on your own. What you report from it then counts as unrequested.")
 		scheduleProps["item"] = integer("Number of the work item this schedule belongs to; the schedule is linked to it.")
 	}
+	sendDesc += " When several threads need the same message, make one call with threads; the result says for each thread whether it got it."
 	listProps := obj{
 		"scope":    scope,
 		"state":    enum("Only threads in this state.", "provisioning", "working", "awaiting_input", "idle", "error"),

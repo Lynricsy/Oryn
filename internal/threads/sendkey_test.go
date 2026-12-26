@@ -96,10 +96,38 @@ func TestKeyedDeliveryUnsure(t *testing.T) {
 	a2 := onProc(th2, "bootA.2", f2.s)
 	f2.arrived(th.id, SendUnsure)
 	assert.Empty(t, f2.copies(th.id), "主人没有写过它，不放到输入框上方")
+	got, err := f2.s.KeyedSend(f2.ctx, th.id, "rep_00000001")
+	require.NoError(t, err)
+	assert.True(t, got.Unsure && got.At > 0, "收下过，但没法确认")
 	require.Error(t, acked(t, f2.deliverKeyed(th.id)), "不会用同一个键再送一次")
 	assert.Empty(t, sentOf(a2, "rep_1"))
 	f2.appendLines(th2, th2.orbID, "s.jsonl", 0, userLine("u0", "", keyedText, 1))
 	f2.arrived(th.id, SendYes)
+}
+
+// 收下它的进程刚没、会话记录还没核对：这时也不能当作已经送达。
+func TestSendProgressProcessGone(t *testing.T) {
+	f, th := startingThread(t)
+	f.s.sendCheck = time.Hour // 核对一直轮不到
+	a := onProc(th, "bootA.1", f.s)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: keyedText, Tag: "rep_00000002", Key: "rep_00000001", Peer: "T-1"}, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(sentOf(a, "rep_1")) == 1 }, 5*time.Second, 5*time.Millisecond)
+	unsure := func(want bool) {
+		t.Helper()
+		byKey, err := f.s.KeyedSend(f.ctx, th.id, "rep_00000001")
+		require.NoError(t, err)
+		byTag, err := f.s.TaggedSend(f.ctx, th.id, "rep_00000002")
+		require.NoError(t, err)
+		assert.Equal(t, byKey, byTag)
+		assert.True(t, byKey.At > 0 && !byKey.Queued)
+		assert.Equal(t, want, byKey.Unsure)
+	}
+	unsure(false)
+	th.mu.Lock()
+	f.s.endProcLocked(th, "agent_exited")
+	th.mu.Unlock()
+	unsure(true)
 }
 
 // Core 先受理、开始之前才因为没有模型失败：确定没有执行。用同一个 Key 再投时 Core 还记得上一次的键，得换一个才会执行；
@@ -130,6 +158,9 @@ func TestKeyedDeliveryNotStartedThenResent(t *testing.T) {
 	f.respond(th, first, true, "")
 	f.frame(th, `{"type":"prompt_result","id":"`+idOf(t, first)+`","status":"error","agentInvoked":false,"error":{"message":"No model selected."}}`)
 	f.arrived(th.id, SendNo)
+	got, err := f.s.KeyedSend(f.ctx, th.id, "rep_00000001")
+	require.NoError(t, err)
+	assert.Zero(t, got, "确定没有执行，可以再投")
 	require.Len(t, o.turnEvents(), 1)
 	assert.Equal(t, TurnError, o.turnEvents()[0].Status)
 	assert.Empty(t, o.turnEvents()[0].Text)

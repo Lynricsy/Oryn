@@ -49,6 +49,7 @@
 #   等 appicon.set（accent），再点「黑白」同样等 appicon.set（default）；测试自己完成，脚本只核对事件顺序。
 # 下载（DownloadE2ETests.swift）：点页面上的 <a download>（途中再点一次），等分享面板弹出，选「存储到“文件”」存下；再下一次，关掉面板。
 #   脚本核对存下的文件逐字节一致、提示里出现过百分比与速度、两次的结果依次是 shared,dismissed、缓存目录清空。
+#   全程冻结模拟器里系统的 Safe Browsing 服务：下载不能等它（它在刚建好的模拟器上会几分钟不答复）。
 # 像素断言（逐区域比较，同 ios-region-diff.swift）全部打印并写进 Step Summary，任一不符则退出码 1；
 # 全部断言跑完且通过才写 <输出目录>/.complete。
 # 事件日志里的 sink.show / tabbar.cover / header.show 只有 debug 包会写（mobile.rs）。就绪靠事件日志与测试的无障碍断言
@@ -78,8 +79,10 @@ sync="$work/sync"
 mkdir -p "$sync"
 server=""
 runner=""
+frozen=""
 cleanup() {
   if [[ -n $runner ]]; then kill "$runner" 2>/dev/null || true; fi
+  if [[ -n $frozen ]]; then kill -CONT "$frozen" 2>/dev/null || true; fi
   if [[ -n $server ]]; then kill "$server" 2>/dev/null || true; fi
   rm -rf "$work"
 }
@@ -826,11 +829,29 @@ events=download-events.jsonl
 xlog="$out/xcodebuild-download.log"
 app_stop || exit 1
 rm -f "$log"
+# 冻结 Safe Browsing 服务（没在跑就先拉起来）：App 若又去等它，下载永远不开始，下面等不到分享面板。
+# 模拟器里的 pid 就是宿主机的 pid；经模拟器的 launchctl 找，不会碰到宿主机自己的同名服务
+sb=com.apple.Safari.SafeBrowsing.Service
+for _ in $(seq 1 10); do
+  frozen=$(pg_timeout 60 xcrun simctl spawn "$udid" launchctl list | awk -v l="$sb" '$3 == l && $1 ~ /^[0-9]+$/ {print $1}') || true
+  [[ -n $frozen ]] && break
+  pg_timeout 60 xcrun simctl spawn "$udid" launchctl start "$sb" || true
+  sleep 1
+done
+if [[ -z $frozen ]] || ! kill -STOP "$frozen"; then
+  echo "::error::没能冻结模拟器里的 ${sb}（pid ${frozen:-无}），下载检查证明不了什么"
+  exit 1
+fi
+echo "已冻结 ${sb}（pid ${frozen}）"
 start_runner download DownloadE2ETests "$origin/settings/appearance?e2e-download"
 wait_req download-sheet 420
 sim_shot "$out/e2e-download-sheet.png" 60 || true
 ok download-sheet
 finish_runner
+# 服务中途被系统换掉的话，上面等于没冻结过
+frozen_state=$(ps -o stat= -p "$frozen" 2>/dev/null || true)
+kill -CONT "$frozen" 2>/dev/null || true
+frozen=""
 # check_download <说明> <命令…>：成立记 OK，否则记错误并让整个检查失败
 check_download() {
   local what=$1
@@ -843,6 +864,7 @@ check_download() {
     failed=1
   fi
 }
+check_download "Safe Browsing 服务全程冻结着（进程状态 ${frozen_state:-已不在}）" [ "${frozen_state:0:1}" = T ]
 results=$(jq -r 'select(.event == "download.share") | .result' "$out/$events" | paste -sd, -)
 check_download "分享面板的结果依次是 shared,dismissed（实际 ${results:-无}）" [ "$results" = "shared,dismissed" ]
 ended=$(jq -r 'select(.event == "download") | .ok' "$out/$events" | paste -sd, -)

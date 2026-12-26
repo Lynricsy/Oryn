@@ -52,7 +52,7 @@ export function prepareDestination(
 		if (path === "/settings/git" || path === "/settings/github")
 			refresh(githubKeys.all);
 		else if (path === "/settings/assistant") refresh(researchKeys.all);
-		else if (path === "/settings/automations") {
+		else if (path === "/automations") {
 			refresh(scheduleKeys.all);
 			refresh(automationKeys.all);
 		} else if (path === "/stats" || path.startsWith("/stats/"))

@@ -21,6 +21,7 @@ import {
 	loadAssistantComputerPage,
 	loadAssistantPage,
 	loadAuthPages,
+	loadAutomationsPage,
 	loadBoxesPage,
 	loadBoxPage,
 	loadBranchesPage,
@@ -132,6 +133,9 @@ const ArtifactsPage = lazy(() =>
 const ArtifactOpenPage = lazy(() =>
 	loadArtifactOpenPage().then((m) => ({ default: m.ArtifactOpenPage })),
 );
+const AutomationsPage = lazy(() =>
+	loadAutomationsPage().then((m) => ({ default: m.AutomationsPage })),
+);
 // Boxes（M23）：总览页与单台 box
 const BoxesPage = lazy(() =>
 	loadBoxesPage().then((m) => ({ default: m.BoxesPage })),
@@ -184,6 +188,11 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 			replace
 		/>
 	);
+}
+
+function MovedAutomations(): ReactNode {
+	const { search, hash } = useLocation();
+	return <Navigate to={{ pathname: "/automations", search, hash }} replace />;
 }
 
 /** 全部路由；窗口按钮的用例（App.chrome.test.tsx）从这里枚举页面，新增页面自动纳入。 */
@@ -256,6 +265,7 @@ export const APP_ROUTES: ReactNode = (
 			<Route path="artifacts/trash" element={<ArtifactsPage trash />} />
 			<Route path="artifacts/:artifactId" element={<ArtifactPage />} />
 			<Route path="artifacts/open/:slug" element={<ArtifactOpenPage />} />
+			<Route path="automations" element={<AutomationsPage />} />
 			<Route path="boxes" element={<BoxesPage />} />
 			<Route path="boxes/:boxId" element={<BoxPage />} />
 			<Route path="providers" element={<ProvidersOverviewPage />} />
@@ -287,6 +297,8 @@ export const APP_ROUTES: ReactNode = (
 				path="settings/bots/:botId"
 				element={<SettingsPage section="bots" />}
 			/>
+			{/* 通知与书签里仍是这个地址；参数（`?schedule=`）和锚点照带 */}
+			<Route path="settings/automations" element={<MovedAutomations />} />
 			{/* 重排前的分区地址（推送、文档、书签里的旧链接） */}
 			{Object.entries(LEGACY_SECTIONS).map(([from, to]) => (
 				<Route

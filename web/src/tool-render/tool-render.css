@@ -284,6 +284,25 @@
 	}
 }
 
+/* 手机上群发又有没确认又有没发出：摘要整个让出来，再不够缩工具名，条数不截断 */
+@media (max-width: 480px) {
+	.tv-head:has(.tv-send-both) {
+		gap: 6px;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-sum {
+		display: none;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-name {
+		flex: 1 1 0;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .tv-chev {
 	display: inline-grid;
 	place-items: center;
@@ -330,6 +349,64 @@
 /* 输入段为空时，输出井直接接在头部的发丝线下，不再叠一条线 */
 .tv-body > .tv-sec--in:first-child:has(> .tv-sec-body:empty) + .tv-sec--out {
 	border-top: 0;
+}
+
+/* 输出提到前面时（写成了的编辑）接在头部的发丝线下；参数原文收成底部一行 */
+.tv-body > .tv-sec--out:first-child {
+	border-top: 0;
+}
+
+.tv-sec--folded {
+	min-width: 0;
+	margin-top: auto;
+	border-top: 1px solid var(--tv-border);
+}
+
+.tv-folded-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 3px 6px 3px 8px;
+}
+
+.tv-folded {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 6px 0 4px;
+	background: none;
+	border: 0;
+	border-radius: var(--r-sm, 6px);
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: var(--tv-muted);
+	cursor: pointer;
+}
+
+.tv-folded:hover {
+	background: var(--tv-hover);
+	color: var(--tv-fg);
+}
+
+.tv-folded:focus-visible {
+	outline: 2px solid var(--tv-ring);
+	outline-offset: -1px;
+}
+
+.tv-folded-chev {
+	display: grid;
+	place-items: center;
+	color: var(--tv-ghost);
+	transition: rotate 150ms var(--ease, ease);
+}
+
+.tv-folded[aria-expanded="true"] .tv-folded-chev {
+	rotate: 90deg;
+}
+
+.tv-folded-body {
+	padding: 4px 12px 10px;
 }
 
 .tv-sec-body {
@@ -6183,6 +6260,8 @@ button.tv-term-row:hover {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+	/* 线程卡片与侧栏的线程行同字体，不跟工具卡的等宽 */
+	font-family: var(--tv-sans);
 }
 
 /* ---- desktop_record / computer_record ---- */

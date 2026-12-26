@@ -120,7 +120,6 @@ const SECTIONS = [
 	"bots",
 	"assistant-gate",
 	"assistant-memory",
-	"automations",
 	"agent-instructions",
 	"agent-subagents",
 	"mcp",
@@ -155,7 +154,6 @@ pageSurface("settings.bots.defaults", "bots/defaults");
 pageSurface("settings.assistant-memory.facts", "assistant-memory", /^事实$/);
 pageSurface("settings.assistant-memory.sources", "assistant-memory", /^来源$/);
 pageSurface("settings.notifications.recent", "notifications", "最近通知");
-pageSurface("settings.automations.actions", "automations", "操作记录");
 
 /**
  * 壳里才有的卡片：注入一个假的 Tauri 宿主再进页面。桌面壳（linux）有「桌面应用」分区与桌面通知卡；
@@ -266,28 +264,47 @@ surface({
 
 const NEW_SCHEDULE = "新建定时任务";
 const newSchedule = (page: Page) =>
-	dialog(page, NEW_SCHEDULE, () => btn(page, "创建").click());
+	dialog(page, NEW_SCHEDULE, () => btn(page, "新建").first().click());
 
-overlay("settings.automations.new", "automations", newSchedule);
+/** 自动化页（`/automations`）上的弹层。 */
+const automations = (id: string, open: (page: Page) => Promise<unknown>) =>
+	surface({
+		id,
+		path: "/automations",
+		ready: "article[data-schedule]",
+		open: async (page): Promise<Locator> => {
+			await loaded(page);
+			await open(page);
+			return lastOverlay(page);
+		},
+	});
+
+surface({
+	id: "automations",
+	path: "/automations",
+	ready: "article[data-schedule]",
+});
+surface({
+	id: "automations.system",
+	path: "/automations?view=system",
+	ready: "[data-action]",
+});
+automations("automations.new", newSchedule);
 // 用户报告的下拉：定时对话框里的「对象」弹层（下方是复选框、输入框，页脚是启用开关）
-overlay("settings.automations.new.role-picker", "automations", async (page) => {
+automations("automations.new.role-picker", async (page) => {
 	const d = await newSchedule(page);
 	await d.getByRole("button", { name: /^对象：/ }).click();
 });
-overlay(
-	"settings.automations.new.model-picker",
-	"automations",
-	async (page) => {
-		const d = await newSchedule(page);
-		await d.getByRole("button", { name: /^对象：/ }).click();
-		// 同一个选择器输入筛选后的状态（列表收窄后弹层高度不变、检视栏跟随高亮）
-		await page.locator("[data-model-picker] input").fill("claude");
-	},
+automations("automations.new.model-picker", async (page) => {
+	const d = await newSchedule(page);
+	await d.getByRole("button", { name: /^对象：/ }).click();
+	// 同一个选择器输入筛选后的状态（列表收窄后弹层高度不变、检视栏跟随高亮）
+	await page.locator("[data-model-picker] input").fill("claude");
+});
+automations("automations.edit", (page) =>
+	dialog(page, "编辑定时", () => btn(page, "nightly").first().click()),
 );
-overlay("settings.automations.edit", "automations", (page) =>
-	dialog(page, "编辑定时", () => btn(page, "nightly").click()),
-);
-overlay("settings.automations.row-menu", "automations", (page) =>
+automations("automations.row-menu", (page) =>
 	btn(page, "「nightly」的操作").click(),
 );
 

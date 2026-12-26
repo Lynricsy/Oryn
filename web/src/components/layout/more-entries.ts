@@ -56,11 +56,11 @@ export const MORE_ENTRIES: readonly MoreEntry[] = [
 		to: "/providers",
 	},
 	{
-		// 自动化：全部定时与运行记录，页面在设置里
+		// 自动化：全部定时、运行记录与系统后台作业
 		key: "automations",
 		group: "overview",
 		icon: "clock",
 		labelKey: "nav.automations",
-		to: "/settings/automations",
+		to: "/automations",
 	},
 ];

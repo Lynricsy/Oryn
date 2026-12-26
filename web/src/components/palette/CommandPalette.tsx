@@ -50,7 +50,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
 import { useBreakpoint } from "../../lib/viewport";
 import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
-import { visibleEntries } from "../../pages/settings/registry";
+import { settingsPath, visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
 import { type ThemeMode, useTheme } from "../../state/theme";
 import { uiStore } from "../../state/ui";
@@ -333,7 +333,7 @@ export function CommandPalette(): ReactNode {
 						leading: <Icon name={e.icon} size={15} className="text-muted" />,
 						label,
 						labelRanges: ranges[0],
-						run: () => go(`/settings/${e.id}`),
+						run: () => go(settingsPath(e)),
 					}),
 				};
 				// 与分区同名的行就是分区本身，不重复列

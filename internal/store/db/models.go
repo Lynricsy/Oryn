@@ -2425,6 +2425,8 @@ type Thread struct {
 	BotOnly            int64   `json:"botOnly"`
 	Muted              int64   `json:"muted"`
 	ImageScope         *string `json:"imageScope"`
+	ModelRole          *string `json:"modelRole"`
+	ModelRoleAlias     *string `json:"modelRoleAlias"`
 }
 
 type ThreadAside struct {

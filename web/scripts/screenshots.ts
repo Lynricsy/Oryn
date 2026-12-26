@@ -576,7 +576,7 @@ function m9Screens(): Screen[] {
 			prepare: async ({ page }) => {
 				await open(
 					page,
-					`/settings/automations?schedule=${M9_IDS.projectSchedule}`,
+					`/automations?schedule=${M9_IDS.projectSchedule}`,
 					"main",
 				);
 				await scheduleDialog(page);
@@ -587,7 +587,7 @@ function m9Screens(): Screen[] {
 		{
 			name: "m9-schedule-new",
 			prepare: async ({ page }) => {
-				await open(page, "/settings/automations", "main");
+				await open(page, "/automations", "main");
 				await page
 					.getByRole("button", { name: "创建", exact: true })
 					.first()
@@ -1004,7 +1004,6 @@ const SETTINGS_SECTIONS = [
 	"notifications",
 	"sharing",
 	"appearance",
-	"automations",
 	"about",
 ];
 

@@ -10,7 +10,7 @@
 |---|---|
 | 个人 | 账户与设备 `account`、外观 `appearance`、输入与快捷键 `input`、通知 `notifications`、桌面应用 `desktop` |
 | 模型与花费 | 供应商登录 `provider-logins`、模型与角色 `agent-models`、花费提醒 `spending` |
-| 助手与 Bot | Bot `bots`、守门人 `assistant-gate`、助手记忆 `assistant-memory`、自动化 `automations` |
+| 助手与 Bot | Bot `bots`、守门人 `assistant-gate`、助手记忆 `assistant-memory` |
 | 工作 Agent | 技能与指令 `agent-instructions`、子 agent `agent-subagents`、MCP 服务器 `mcp`、工具与行为 `agent-extensions`、项目记忆 `agent-memory`、配置文件 `agent-config` |
 | 连接与凭据 | Git 与 GitHub `git`、网站登录 `web-logins`、密钥与环境变量 `secrets`、SSH 主机 `ssh`、访问令牌 `access-tokens`、支付 `payments` |
 | 系统 | 运行节点 `compute`、回收与存储 `server`、分享与公开 `sharing`、隐私与数据 `privacy`、关于 `about` |
@@ -55,7 +55,7 @@
 | 助手与 Agent | 扩展与工具 `agent-extensions` | 不变 | — |
 | 助手与 Agent | 记忆 `agent-memory` | Hindsight 记忆 | 移出助手记忆 |
 | 助手与 Agent | 配置文件 `agent-config` | 原「高级」 | 改名 |
-| 工作区 | 自动化 `automations` | 不变 | 从「概览」组移入 |
+| 工作区 | 自动化 `automations` | 更多 → 自动化 `/automations` | 不在设置里；旧地址跳过去，设置搜索仍找得到 |
 | 工作区 | 算力 `compute` | Provider + Runner | 合并，统一「新建 → 一次性令牌」流程 |
 | 工作区 | 控制面 `server` | **空闲回收、数据保留、磁盘上限**（原只在 `orynd.yaml`） | 新分区（主人已确认）；随后端接口一起上线，见 `settings-backend-apis.md` 第 2 节 |
 | 工作区 | 密钥 `secrets` | 不变 | — |

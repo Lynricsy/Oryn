@@ -102,15 +102,12 @@ describe("MorePane", () => {
 				).toBe(g.dataset.moreGroup);
 	});
 
-	it("在自动化页：换回列表后只有「自动化」高亮，点它回到设置目录", () => {
-		mount("/settings/automations");
-		fireEvent.click(screen.getByRole("button", { name: /更多/ }));
+	it("在自动化页：列表留着，只有「自动化」高亮", () => {
+		mount("/automations");
 		const entry = (key: string) =>
 			document.querySelector(`[data-more-entry=${key}]`) as HTMLElement;
 		expect(entry("automations")).toHaveAttribute("aria-current", "page");
 		expect(entry("settings")).not.toHaveAttribute("aria-current");
-		fireEvent.click(entry("automations"));
-		expect(entry("automations")).toBeNull();
 	});
 
 	it("停在设置页时换成设置目录；点「更多」换回列表，从那里能去概览的各页，点「设置」又回到目录", () => {

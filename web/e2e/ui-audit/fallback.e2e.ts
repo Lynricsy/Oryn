@@ -10,12 +10,12 @@ const MAIN_THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 
 surface({
 	id: "fallback.schedule-role-picker",
-	path: "/settings/automations",
+	path: "/automations",
 	ready: "main",
 	init: NO_POPOVER,
 	open: async (page) => {
 		await page
-			.getByRole("button", { name: "创建", exact: true })
+			.getByRole("button", { name: "新建", exact: true })
 			.first()
 			.click();
 		// 对话框面板进入时淡入 180ms：用户不可能在这段时间里点到胶囊，等它落定再点（问题记录 fallback #2）
