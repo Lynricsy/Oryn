@@ -10,8 +10,10 @@
 
 import {
 	type ReactNode,
+	type Ref,
 	type RefObject,
 	useEffect,
+	useImperativeHandle,
 	useRef,
 	useState,
 } from "react";
@@ -45,7 +47,17 @@ type MentionEntry =
 	| { kind: "everyone"; token: string; label: string }
 	| { kind: "member"; token: string; label: string; botId: string };
 
+export interface RoomComposerHandle {
+	/** 在光标处插入 `@名字 `，焦点交给输入框 */
+	mention(name: string): void;
+	focus(): void;
+}
+
+/** 房间输入框草稿的键（`useKeptDraft`）；侧栏据此看正在点名谁。 */
+export const roomDraftKey = (roomId: string) => `room:${roomId}`;
+
 export function RoomComposer({
+	handle,
 	room,
 	nameOf,
 	replyTo,
@@ -54,6 +66,7 @@ export function RoomComposer({
 	disabled,
 	anchor,
 }: {
+	handle?: Ref<RoomComposerHandle>;
 	room: Room;
 	nameOf: (botId: string) => string;
 	replyTo: RoomMessage | null;
@@ -68,7 +81,7 @@ export function RoomComposer({
 	const post = usePostRoomMessage(room.id);
 	const ime = useImeComposition();
 	const ref = useRef<HTMLTextAreaElement>(null);
-	const draftKey = `room:${room.id}`;
+	const draftKey = roomDraftKey(room.id);
 	const [text, setText] = useKeptDraft(draftKey, "");
 	const [sending, sendDraft] = useKeptSend(draftKey, ref, ime.isComposing);
 	const [caret, setCaret] = useState(0);
@@ -141,6 +154,16 @@ export function RoomComposer({
 		const ins = `@${e.token}${/^\s/.test(after) ? "" : " "}`;
 		setAt(text.slice(0, token.start) + ins + after, token.start + ins.length);
 	};
+	useImperativeHandle(handle, () => ({
+		mention: (name) => {
+			const at = ref.current?.selectionStart ?? text.length;
+			const before = text.slice(0, at);
+			const after = text.slice(at);
+			const ins = `${/\S$/.test(before) ? " " : ""}@${mentionName(name)} `;
+			setAt(before + ins + after.replace(/^ /, ""), at + ins.length);
+		},
+		focus: () => ref.current?.focus({ preventScroll: true }),
+	}));
 	const send = () => {
 		const body = text.trim();
 		if (!body || disabled || sending) return;

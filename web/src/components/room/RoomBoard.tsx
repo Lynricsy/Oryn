@@ -1,14 +1,15 @@
 /**
- * 房间的共享白板（M46）：页头的入口钮（写过时带 `v{n}` 小标记）与白板对话框。
- * - 查看：Markdown 渲染当前版本，标明最近一次是谁、何时改的（恢复的版本注明恢复自哪一版）；空白板给一句引导。
+ * 房间的共享白板（M46）：侧栏「白板」页的内容。
+ * - 查看：Markdown 渲染当前版本，标明最近一次是谁、何时改的（恢复的版本注明恢复自哪一版）；空白板一句话加「编辑」。
  * - 编辑：整体改写，按字符计数（去首尾空白后至多 4000，超出禁用保存）；保存带上开始编辑时的版本作 `baseVersion`。
- *   ⌘ / Ctrl + Enter 保存，Esc 取消编辑（不关对话框）。改过之后取消与关闭都先确认；保存途中又改过就留在编辑。
+ *   ⌘ / Ctrl + Enter 保存，Esc 取消编辑；改过之后取消先确认。改过没存的草稿留在组件外（`useKeptDraft`）：换分页、收起侧栏、
+ *   换页后回来接着写；保存途中又改过就留在编辑。
  * - 冲突（409 `board_conflict`，或编辑中白板已被别人更新）：草稿保留，提示后二选一：「载入最新版」丢掉草稿换成最新正文，
  *   「基于最新版继续」把 `baseVersion` 换成最新、草稿不动。
  * - 历史：保留的版本（至多 20 版）从新到旧，可展开看正文；非当前版本可「恢复这一版」（作为新的一版，`baseVersion` = 当前版本）。
  * - 房间已归档时只读：没有编辑与恢复。
  */
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	isBoardConflict,
@@ -20,19 +21,15 @@ import {
 	useRoomBoard,
 	useRoomBoardVersions,
 } from "../../api/room-queries";
-import { confirmDiscard, useDialogDraft } from "../../lib/dialog-draft";
+import { confirmDiscard } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { Markdown } from "../markdown/Markdown";
+import { RailEmpty } from "../rail/parts";
 import { MD_SIZE } from "../transcript/NoticeLine";
 import { Icon } from "../ui/icons";
-import {
-	Button,
-	Dialog,
-	describeError,
-	EmptyState,
-	TextArea,
-} from "../ui/primitives";
+import { Button, describeError, IconButton, TextArea } from "../ui/primitives";
 import {
 	EmptyLine,
 	LoadError,
@@ -41,77 +38,41 @@ import {
 } from "../ui/QueryState";
 import { useRoomEmbeds } from "./room-embeds";
 
-/** 页头的白板入口：写过时带 `v{n}`。 */
-export function RoomBoardButton({
-	room,
-	onOpen,
-}: {
-	room: Room;
-	onOpen: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	const n = room.boardVersion;
-	return (
-		<button
-			type="button"
-			data-testid="room-board-button"
-			aria-label={
-				n > 0 ? t("rooms.board.openVersion", { n }) : t("rooms.board.open")
-			}
-			className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
-			onClick={onOpen}
-		>
-			<Icon name="fileText" size={15} aria-hidden />
-			<span>{t("rooms.board.open")}</span>
-			{n > 0 && (
-				<span aria-hidden className="text-faint tabular-nums">
-					{t("rooms.board.version", { n })}
-				</span>
-			)}
-		</button>
-	);
+/** 编辑中的白板。 */
+interface Edit {
+	text: string;
+	/** 保存时带的 `baseVersion` */
+	base: number;
+	/** 开始编辑（或上次保存、换到最新版）时的正文，据此判断改没改过 */
+	baseText: string;
 }
 
-/** 白板对话框；随打开才挂载（每次打开都从查看开始，草稿不沿用）。 */
-export function RoomBoardDialog({
+const editOf = (b: RoomBoard, text = b.text): Edit => ({
+	text,
+	base: b.version,
+	baseText: b.text,
+});
+
+export function RoomBoardPane({
 	room,
-	open,
-	onClose,
 	nameOf,
 }: {
 	room: Room;
-	open: boolean;
-	onClose: () => void;
-	nameOf: (botId: string) => string;
-}): ReactNode {
-	if (!open) return null;
-	return <BoardDialog room={room} onClose={onClose} nameOf={nameOf} />;
-}
-
-type Mode = "view" | "edit" | "history";
-
-function BoardDialog({
-	room,
-	onClose,
-	nameOf,
-}: {
-	room: Room;
-	onClose: () => void;
 	nameOf: (botId: string) => string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const archived = room.archivedAt !== undefined;
 	const board = useRoomBoard(room.id);
-	const [mode, setMode] = useState<Mode>("view");
-	const versions = useRoomBoardVersions(room.id, mode === "history");
+	const [history, setHistory] = useState(false);
+	const versions = useRoomBoardVersions(room.id, history);
 	const put = usePutRoomBoard(room.id);
 	const restore = useRestoreRoomBoard(room.id);
-	const [draft, setDraft] = useState("");
-	const [base, setBase] = useState(0);
-	/** 开始编辑（或上次保存、换到最新版）时的正文，据此判断改没改过 */
-	const [baseText, setBaseText] = useState("");
-	const latestDraft = useRef(draft);
-	latestDraft.current = draft;
+	const [kept, setKept] = useKeptDraft<Edit | null>(
+		`room-board:${room.id}`,
+		null,
+	);
+	// 打开了编辑、还没改过：不算草稿，离开就算了
+	const [fresh, setFresh] = useState<Edit | null>(null);
 	const fieldId = useId();
 	const latest = board.data;
 	const { refetch } = board;
@@ -122,118 +83,61 @@ function BoardDialog({
 		if (behindRoom) void refetch();
 	}, [behindRoom, refetch]);
 
-	const editing = mode === "edit" && !archived;
-	const { dirty, leave } = useDialogDraft(
-		editing ? draft : null,
-		editing ? baseText : null,
-		onClose,
-	);
 	const authorOf = (b: RoomBoard) =>
 		b.authorKind === "bot" ? nameOf(b.botId ?? "") : t("rooms.owner");
-
-	const startEdit = () => {
-		if (!latest) return;
-		setDraft(latest.text);
-		setBaseText(latest.text);
-		setBase(latest.version);
-		put.reset();
-		setMode("edit");
+	const edit = archived ? null : (kept ?? fresh);
+	const dirty = edit !== null && edit.text !== edit.baseText;
+	const hold = (next: Edit | null) => {
+		const changed = next !== null && next.text !== next.baseText;
+		setKept(changed ? next : null);
+		setFresh(changed ? null : next);
 	};
-	const cancelEdit = async () => {
-		if (dirty && !(await confirmDiscard(t))) return;
+	const close = () => {
 		put.reset();
-		setMode("view");
+		hold(null);
 	};
-	const count = [...draft.trim()].length;
+	const cancel = async () => {
+		if (!dirty || (await confirmDiscard(t))) close();
+	};
+	const count = [...(edit?.text ?? "").trim()].length;
 	const over = count - ROOM_BOARD_MAX;
 	const save = () => {
-		if (over > 0 || put.isPending) return;
-		put.mutate(
-			{ text: draft, baseVersion: base },
-			{
-				onSuccess: (saved) => {
-					if (latestDraft.current === draft) {
-						setMode("view");
-						return;
-					}
-					// 保存途中又改过：留在编辑，从刚存下的这一版接着改
-					setBase(saved.version);
-					setBaseText(draft);
-				},
+		if (!edit || over > 0 || put.isPending) return;
+		if (!dirty) return close();
+		const { text, base } = edit;
+		// 草稿在组件外：等结果时离开了这一页，存好后也要去掉
+		put.mutateAsync({ text, baseVersion: base }).then(
+			(saved) => {
+				// 保存途中又改过：留在编辑，从刚存下的这一版接着改
+				const rest = (now: Edit | null) =>
+					now && now.text !== text
+						? { text: now.text, base: saved.version, baseText: text }
+						: null;
+				setKept(rest);
+				setFresh(rest);
 			},
+			// 原因由 `put.error` 显示
+			() => undefined,
 		);
 	};
-	// 编辑中白板已被别人更新（推送重拉，或保存撞了 409 之后重拉到的）
-	const behind = latest !== undefined && latest.version !== base;
-	const conflicted = editing && (behind || isBoardConflict(put.error));
-	const takeLatest = (keepDraft: boolean) => {
-		if (!latest) return;
-		if (!keepDraft) setDraft(latest.text);
-		setBaseText(latest.text);
-		setBase(latest.version);
-		put.reset();
-	};
 
-	const footer =
-		mode === "history" ? (
-			<Button icon="back" onClick={() => setMode("view")}>
-				{t("rooms.board.back")}
-			</Button>
-		) : editing ? (
-			<>
-				<Button onClick={() => void cancelEdit()}>{t("common.cancel")}</Button>
-				<Button
-					variant="primary"
-					busy={put.isPending}
-					disabled={over > 0}
-					onClick={save}
-				>
-					{t("rooms.save")}
-				</Button>
-			</>
-		) : latest ? (
-			<>
-				{latest.version > 0 && (
-					<Button icon="history" onClick={() => setMode("history")}>
-						{t("rooms.board.history")}
-					</Button>
+	if (!latest)
+		return (
+			<div className="px-4 pt-2">
+				{board.isPending ? (
+					<Skeleton variant="text" count={5} />
+				) : (
+					<LoadError query={board} />
 				)}
-				{!archived && (
-					<Button variant="primary" icon="edit" onClick={startEdit}>
-						{t("rooms.board.edit")}
-					</Button>
-				)}
-			</>
-		) : undefined;
+			</div>
+		);
 
-	let body: ReactNode;
-	if (!latest) {
-		body = board.isPending ? (
-			<Skeleton variant="text" count={5} />
-		) : (
-			<LoadError query={board} />
-		);
-	} else if (mode === "history") {
-		body = (
-			<BoardHistory
-				query={versions}
-				current={latest.version}
-				archived={archived}
-				authorOf={authorOf}
-				restoring={restore.isPending ? restore.variables?.version : undefined}
-				restoreError={restore.error}
-				onRestore={(version) =>
-					restore.mutate(
-						{ version, baseVersion: latest.version },
-						{ onSuccess: () => setMode("view") },
-					)
-				}
-			/>
-		);
-	} else if (editing) {
-		body = (
-			<div className="flex flex-col gap-2">
-				{conflicted && (
+	if (edit) {
+		// 编辑中白板已被别人更新（推送重拉，或保存撞了 409 之后重拉到的）
+		const behind = !put.isPending && latest.version !== edit.base;
+		return (
+			<div className="flex flex-col gap-2 px-4 pt-1">
+				{(behind || isBoardConflict(put.error)) && (
 					<div
 						role="alert"
 						data-testid="room-board-conflict"
@@ -254,10 +158,22 @@ function BoardDialog({
 									<BoardText text={latest.text} botId={latest.botId} />
 								</details>
 								<div className="flex flex-wrap gap-2">
-									<Button size="sm" onClick={() => takeLatest(false)}>
+									<Button
+										size="sm"
+										onClick={() => {
+											put.reset();
+											hold(editOf(latest));
+										}}
+									>
 										{t("rooms.board.loadLatest")}
 									</Button>
-									<Button size="sm" onClick={() => takeLatest(true)}>
+									<Button
+										size="sm"
+										onClick={() => {
+											put.reset();
+											hold(editOf(latest, edit.text));
+										}}
+									>
 										{t("rooms.board.keepDraft")}
 									</Button>
 								</div>
@@ -273,77 +189,122 @@ function BoardDialog({
 					mono={false}
 					autoFocus
 					rows={14}
-					value={draft}
+					data-draft-kept=""
+					value={edit.text}
 					placeholder={t("rooms.board.placeholder")}
 					className="min-h-48 resize-y text-sm leading-relaxed"
-					onChange={(e) => setDraft(e.target.value)}
+					onChange={(e) => hold({ ...edit, text: e.target.value })}
 					onKeyDown={(e) => {
 						if (isImeKeyEvent(e.nativeEvent)) return;
 						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
 							save();
 						} else if (e.key === "Escape") {
-							// 只退出编辑，不让对话框收到 Esc
+							// 只退出编辑
 							e.preventDefault();
 							e.stopPropagation();
-							void cancelEdit();
+							void cancel();
 						}
 					}}
 				/>
-				<div className="flex items-center gap-2 text-2xs text-faint">
-					<span className="min-w-0 flex-1 truncate">
-						{t("rooms.board.shortcut")}
-					</span>
-					<span
-						data-testid="room-board-count"
-						className={`shrink-0 tabular-nums ${over > 0 ? "text-err" : ""}`}
-					>
-						{over > 0
-							? t("rooms.board.tooLong", { n: over })
-							: t("rooms.board.count", { n: count, max: ROOM_BOARD_MAX })}
-					</span>
-				</div>
 				{put.error && !isBoardConflict(put.error) && (
 					<p role="alert" className="text-err text-xs">
 						{t("rooms.saveFailed")} · {describeError(put.error, t)}
 					</p>
 				)}
-			</div>
-		);
-	} else {
-		body = (
-			<div className="flex flex-col gap-3" data-testid="room-board-view">
-				{latest.version > 0 && (
-					<BoardMeta board={latest} author={authorOf(latest)} />
-				)}
-				{latest.text ? (
-					<BoardText text={latest.text} botId={latest.botId} />
-				) : (
-					<EmptyState icon="fileText" title={t("rooms.board.empty")}>
-						{!archived && t("rooms.board.emptyHint")}
-					</EmptyState>
-				)}
-				{archived && (
-					<p className="flex items-center gap-1.5 text-faint text-xs">
-						<Icon name="lock" size={12} aria-hidden />
-						{t("rooms.board.archived")}
-					</p>
-				)}
+				<div className="flex items-center gap-2">
+					<span
+						data-testid="room-board-count"
+						className={`mr-auto text-2xs tabular-nums ${over > 0 ? "text-err" : "text-faint"}`}
+					>
+						{over > 0
+							? t("rooms.board.tooLong", { n: over })
+							: t("rooms.board.count", { n: count, max: ROOM_BOARD_MAX })}
+					</span>
+					<Button onClick={() => void cancel()}>{t("common.cancel")}</Button>
+					<Button
+						variant="primary"
+						busy={put.isPending}
+						disabled={over > 0}
+						onClick={save}
+					>
+						{t("rooms.save")}
+					</Button>
+				</div>
 			</div>
 		);
 	}
 
+	if (history)
+		return (
+			<div className="flex flex-col gap-2 px-4">
+				<div>
+					<Button
+						size="sm"
+						variant="ghost"
+						icon="back"
+						className="-ml-2"
+						onClick={() => setHistory(false)}
+					>
+						{t("rooms.board.back")}
+					</Button>
+				</div>
+				<BoardHistory
+					query={versions}
+					current={latest.version}
+					archived={archived}
+					authorOf={authorOf}
+					restoring={restore.isPending ? restore.variables?.version : undefined}
+					restoreError={restore.error}
+					onRestore={(version) =>
+						restore.mutate(
+							{ version, baseVersion: latest.version },
+							{ onSuccess: () => setHistory(false) },
+						)
+					}
+				/>
+			</div>
+		);
+
+	const start = () => {
+		put.reset();
+		hold(editOf(latest));
+	};
 	return (
-		<Dialog
-			open
-			wide
-			unsaved={dirty || put.isPending}
-			onClose={leave}
-			title={t("rooms.board.title")}
-			footer={footer}
-		>
-			{body}
-		</Dialog>
+		<div data-testid="room-board-view">
+			{latest.version > 0 && (
+				<div className="flex min-h-8 items-center gap-1 pr-2 pl-4">
+					<div className="min-w-0 flex-1">
+						<BoardMeta board={latest} author={authorOf(latest)} />
+					</div>
+					<IconButton
+						icon="history"
+						label={t("rooms.board.history")}
+						onClick={() => setHistory(true)}
+					/>
+					{!archived && (
+						<IconButton
+							icon="edit"
+							label={t("rooms.board.edit")}
+							onClick={start}
+						/>
+					)}
+				</div>
+			)}
+			{latest.text ? (
+				<div className="px-4 pt-2">
+					<BoardText text={latest.text} botId={latest.botId} />
+				</div>
+			) : (
+				<RailEmpty
+					{...(latest.version === 0 && !archived
+						? { action: t("rooms.board.edit"), onAction: start }
+						: {})}
+				>
+					{t("rooms.board.empty")}
+				</RailEmpty>
+			)}
+		</div>
 	);
 }
 

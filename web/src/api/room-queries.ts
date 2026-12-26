@@ -180,6 +180,8 @@ export function useRoomMessages(id: string) {
 		hasOlder: q.hasNextPage,
 		loadingOlder: q.isFetchingNextPage,
 		fetchOlder: q.fetchNextPage,
+		isFetching: q.isFetching,
+		refetch: q.refetch,
 		olderFailed: q.isFetchNextPageError,
 	};
 }

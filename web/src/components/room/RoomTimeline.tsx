@@ -11,8 +11,10 @@
  */
 import {
 	type ReactNode,
+	type Ref,
 	useCallback,
 	useEffect,
+	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -110,7 +112,13 @@ function ReplyQuote({
 	);
 }
 
+export interface RoomTimelineHandle {
+	/** 滚到已加载的某一行 */
+	jumpTo(seq: number): void;
+}
+
 export function RoomTimeline({
+	handle,
 	intentKey,
 	room,
 	messages,
@@ -124,6 +132,7 @@ export function RoomTimeline({
 	onReply,
 	onRead,
 }: {
+	handle?: Ref<RoomTimelineHandle>;
 	intentKey?: string;
 	room: Room;
 	messages: readonly RoomMessage[];
@@ -307,6 +316,7 @@ export function RoomTimeline({
 			behavior: motionAllowed() ? "smooth" : "auto",
 		});
 	};
+	useImperativeHandle(handle, () => ({ jumpTo }));
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">

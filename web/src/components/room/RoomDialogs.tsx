@@ -3,6 +3,7 @@
  * - `BotPicker`：未归档的 Bot（主 Bot 在前），可搜索（名字、头衔）；勾满 6 个后其余项禁用并提示上限，不足 2 个时提示下限。
  * - `CreateRoomDialog`：选成员 + 房间名（按所选成员的名字自动生成，手动改过之后不再跟随）+ 可选话题；建好后进入房间页。
  * - `RoomMembersDialog`：整体替换已有房间的成员（预选当前的活跃成员）。
+ * - `useRoomActions`：改名与话题、调整成员、归档 / 取消归档（直接做，归档后可撤销），页头与侧栏的菜单共用一份。
  * 对话框在手机宽度下是底部抽屉（`Dialog` 自带）。
  */
 import { type ReactNode, useId, useMemo, useState } from "react";
@@ -17,11 +18,13 @@ import {
 	type Room,
 	useCreateRoom,
 	usePutRoomMembers,
+	useSetRoomArchived,
 	useUpdateRoom,
 } from "../../api/room-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
 import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -30,6 +33,7 @@ import {
 	Checkbox,
 	Dialog,
 	describeError,
+	type MenuItem,
 	TextInput,
 } from "../ui/primitives";
 import { EmptyLine, LoadError } from "../ui/QueryState";
@@ -426,4 +430,83 @@ export function RoomRenameDialog({
 			</form>
 		</Dialog>
 	);
+}
+
+export interface RoomActions {
+	/** 改名与话题、调整成员（归档的房间不能改成员） */
+	edit: MenuItem[];
+	archive: MenuItem;
+	/** 归档或取消归档失败的说明 */
+	error: string | undefined;
+	open: (which: "rename" | "members") => void;
+	/** 随页面挂一次 */
+	dialogs: ReactNode;
+}
+
+export function useRoomActions(room: Room): RoomActions {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState<"rename" | "members" | null>(null);
+	const put = useSetRoomArchived(room.id);
+	const archived = room.archivedAt !== undefined;
+	// 归档随时能恢复：直接做，给一个撤销；取消归档就是恢复本身
+	const toggleArchive = async () => {
+		try {
+			await put.mutateAsync(!archived);
+		} catch {
+			return; // 失败由 `error` 显示
+		}
+		if (archived) return;
+		showToast({
+			text: t("rooms.archivedToast", { name: room.name }),
+			action: {
+				label: t("rooms.undo"),
+				// 点撤销时可能已经离开这个房间，失败要自己说
+				run: () =>
+					void put
+						.mutateAsync(false)
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
+		});
+	};
+	return {
+		edit: [
+			{
+				key: "rename",
+				icon: "edit",
+				label: t("rooms.rename"),
+				onSelect: () => setOpen("rename"),
+			},
+			{
+				key: "members",
+				icon: "room",
+				label: t("rooms.editMembers"),
+				disabled: archived,
+				onSelect: () => setOpen("members"),
+			},
+		],
+		archive: {
+			key: "archive",
+			icon: "archive",
+			label: archived ? t("rooms.unarchive") : t("rooms.archive"),
+			onSelect: () => void toggleArchive(),
+		},
+		error: put.error ? describeError(put.error, t) : undefined,
+		open: setOpen,
+		dialogs: (
+			<>
+				<RoomRenameDialog
+					room={room}
+					open={open === "rename"}
+					onClose={() => setOpen(null)}
+				/>
+				<RoomMembersDialog
+					room={room}
+					open={open === "members"}
+					onClose={() => setOpen(null)}
+				/>
+			</>
+		),
+	};
 }

@@ -4,8 +4,11 @@ import type { RoomMessage } from "../../api/room-queries";
 import {
 	autoRoomName,
 	isCardState,
+	mentionedBots,
 	mentionName,
 	mentionToken,
+	openTodos,
+	roomLinks,
 	snippet,
 	timelineRows,
 } from "./room-model";
@@ -81,4 +84,53 @@ describe("其它", () => {
 		expect(isCardState("rejected")).toBe(true);
 		expect(isCardState("denied")).toBe(false);
 	});
+});
+
+describe("mentionedBots（规则同服务端 rooms.Parse）", () => {
+	const members = [
+		{ botId: "a", name: "Ada Lovelace" },
+		{ botId: "b", name: "Bob Bot" },
+		{ botId: "c", name: "写手" },
+		{ botId: "d", name: "写手二号" },
+	];
+	const at = (text: string) => [...mentionedBots(text, members)].sort();
+	it.each([
+		["@写手改一下", ["c"]],
+		["@写手二号 改一下", ["d"]],
+		["@AdaLovelace 和 @bob", ["a", "b"]],
+		["@Ada Lovelace", ["a"]],
+		["@bobby 不是他", []],
+		["写信给 x@bob.com", []],
+		["`@写手` 是写法\n```\n@bob\n```", []],
+		["`半个反引号 @写手", ["c"]],
+		["@bot 太泛", []],
+		["@All 收尾", ["a", "b", "c", "d"]],
+	])("%s", (text, want) => {
+		expect(at(text)).toEqual(want);
+	});
+});
+
+it("openTodos：只取没勾掉的，代码块里的不算", () => {
+	expect(
+		openTodos(
+			"## 待办\n- [x] 做完了\n- [ ] 补链接\n  * [ ] 子项\n1. [ ] 编号\n```\n- [ ] 例子\n```\n- 普通",
+		),
+	).toEqual(["补链接", "子项", "编号"]);
+});
+
+it("roomLinks：最近提到的在前、同一个只留一条；普通网址、代码里的与卡片帖不算", () => {
+	const pr = "https://github.com/o/r/pull/7";
+	const links = roomLinks([
+		msg(1, {
+			authorKind: "bot",
+			text: `见 [发布](${pr}/files) 和 oryn://thread/T-1`,
+		}),
+		msg(2, { authorKind: "bot", kind: "card", text: "oryn://thread/T-2" }),
+		msg(3, {
+			authorKind: "owner",
+			text: `${pr}，https://example.com，\`oryn://thread/T-3\``,
+		}),
+	]);
+	expect(links.map((l) => l.key)).toEqual([pr, "oryn://thread/T-1"]);
+	expect(links[0]).toMatchObject({ repo: "o/r", n: 7 });
 });
