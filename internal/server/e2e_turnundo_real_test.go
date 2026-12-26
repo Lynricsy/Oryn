@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,12 +26,13 @@ import (
 
 var doRe = regexp.MustCompile(`DO\((.*?)\)`)
 
-// doLLM 照主人消息里的 DO(<命令>) 跑一次 bash 再结束回合，记下收到的最后一份上下文。
+// doLLM 照主人或顾问的话里的 DO(<命令>) 跑一次 bash 再结束回合，记下收到的最后一份上下文。
 type doLLM struct {
-	mu   sync.Mutex
-	n    int
-	last string
-	runs int
+	advice chan string // 顾问的话：收到一条就插一次话；为 nil 时顾问没有意见
+	mu     sync.Mutex
+	n      int
+	last   string
+	runs   int
 }
 
 func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +45,10 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Tools []json.RawMessage
 	}
 	_ = json.Unmarshal(raw, &body)
+	if slices.ContainsFunc(body.Tools, func(t json.RawMessage) bool { return strings.Contains(string(t), `"name":"advise"`) }) {
+		l.advise(w, r, body.Messages[len(body.Messages)-1].Role == "tool")
+		return
+	}
 	cmd := ""
 	var said strings.Builder
 	for _, m := range body.Messages {
@@ -51,8 +58,8 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintln(&said, text)
 		}
 		switch m.Role {
-		case "user":
-			if h := doRe.FindStringSubmatch(fmt.Sprint(text)); h != nil {
+		case "user", "developer":
+			if h := doRe.FindStringSubmatch(html.UnescapeString(fmt.Sprint(text))); h != nil {
 				cmd = h[1]
 			}
 		case "tool":
@@ -69,6 +76,29 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	l.mu.Unlock()
+	if cmd != "" && len(body.Tools) > 0 {
+		sayOrCall(w, n, "bash", map[string]any{"command": cmd, "i": "x"})
+		return
+	}
+	sayOrCall(w, n, "", nil)
+}
+
+// advise 扮演顾问：等到有话要说才应答，说完这一条就结束。
+func (l *doLLM) advise(w http.ResponseWriter, r *http.Request, said bool) {
+	if l.advice != nil && !said {
+		select {
+		case note := <-l.advice:
+			sayOrCall(w, 0, "advise", map[string]any{"note": note, "severity": "blocker"})
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+	sayOrCall(w, 0, "", nil)
+}
+
+// sayOrCall 应答一次工具调用；tool 为空时说一句话结束。
+func sayOrCall(w http.ResponseWriter, n int, tool string, args map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	chunk := func(delta map[string]any, finish any) {
 		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
@@ -76,14 +106,14 @@ func (l *doLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 	}
 	defer func() { _, _ = io.WriteString(w, "data: [DONE]\n\n") }()
-	if cmd != "" && len(body.Tools) > 0 {
-		args, _ := json.Marshal(map[string]any{"command": cmd, "i": "x"})
-		chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n), "type": "function",
-			"function": map[string]any{"name": "bash", "arguments": string(args)}}}}, nil)
-		chunk(map[string]any{}, "tool_calls")
+	if tool == "" {
+		chunk(map[string]any{"role": "assistant", "content": fmt.Sprintf("done %d", n)}, "stop")
 		return
 	}
-	chunk(map[string]any{"role": "assistant", "content": fmt.Sprintf("done %d", n)}, "stop")
+	b, _ := json.Marshal(args)
+	chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%s_%d", tool, time.Now().UnixNano()), "type": "function",
+		"function": map[string]any{"name": tool, "arguments": string(b)}}}}, nil)
+	chunk(map[string]any{}, "tool_calls")
 }
 
 // 真实 omp 走通：撤回、恢复都不另起一轮；主人发下一条消息时，按那时所在的分支告诉 agent，一条分支上只说一次。
