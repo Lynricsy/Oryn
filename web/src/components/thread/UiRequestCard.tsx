@@ -744,7 +744,8 @@ export function UiRequestCard({
 			{/* 等服务端确认期间不能再改：改了的内容不会跟着这次提交走 */}
 			<div
 				inert={sending}
-				className={`flex min-h-0 flex-1 flex-col ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "" : "px-4 py-3"}`}
+				// 平时只有正文滚；连底栏都放不下时（键盘弹出、窗口极矮）整块滚，按钮仍够得到
+				className={`flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "" : "px-4 py-3"}`}
 			>
 				{body}
 			</div>
