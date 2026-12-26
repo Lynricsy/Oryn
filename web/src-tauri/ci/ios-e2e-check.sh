@@ -854,7 +854,7 @@ check_download "缓存里没有留下文件" [ -z "$left" ]
 toasts=$(jq -r 'select(.kind == "toast") | .text' "$out/sink-web.jsonl")
 echo "$toasts"
 check_download "提示里有百分比与速度" grep -qE '[1-9][0-9]?% · .* / 8\.0 MB · .*/s' <<<"$toasts"
-check_download "关掉面板后提示收起" [ -z "$(tail -1 <<<"$toasts")" ]
+check_download "关掉面板后提示收起" jq -se 'map(select(.kind == "toast")) | last | .text == ""' "$out/sink-web.jsonl"
 
 # 走到这里才写完成标记：工作流据此确认脚本跑完了全部断言，防止中途异常退出却返回 0
 if ((failed == 0)); then : >"$out/.complete"; fi

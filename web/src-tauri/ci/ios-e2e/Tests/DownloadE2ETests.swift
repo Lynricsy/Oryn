@@ -22,8 +22,23 @@ final class DownloadE2ETests: E2ECase {
     guard save.waitForExistence(timeout: 60 * waitScale) else {
       throw E2EFailure("下完没有弹出分享面板：\(app.debugDescription)")
     }
+    Thread.sleep(forTimeInterval: 2)
     _ = try checkpoint("download-sheet")
-    save.tap()
+    // 面板铺满屏幕宽度，不是缩在一角的一小条
+    let sheet = app.otherElements["ActivityListView"].firstMatch
+    guard sheet.exists, sheet.frame.width > app.frame.width * 0.8 else {
+      throw E2EFailure("分享面板没有铺满底部：\(sheet.exists ? "\(sheet.frame)" : "找不到面板")\n\(app.debugDescription)")
+    }
+    // 「存储到“文件”」可能排在这一排的屏幕外：沿着这一排往左滑
+    var swipes = 0
+    while !(save.isHittable && save.frame.maxX <= app.frame.maxX) && swipes < 5 {
+      let from = point(app, app.frame.maxX - 60, save.frame.midY)
+      from.press(
+        forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -200, dy: 0)),
+        withVelocity: .default, thenHoldForDuration: 0.2)
+      swipes += 1
+    }
+    point(app, save.frame.midX, save.frame.midY).tap()
     // 「文件」的存储界面，缺省位置是「我的 iPhone」
     let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储"])).firstMatch
     guard confirm.waitForExistence(timeout: 60 * waitScale) else {
@@ -38,19 +53,17 @@ final class DownloadE2ETests: E2ECase {
     guard save.waitForExistence(timeout: 60 * waitScale) else {
       throw E2EFailure("第二次下完没有弹出分享面板：\(app.debugDescription)")
     }
-    let close = element(app, ["Close", "关闭"], in: app.otherElements["ActivityListView"])
-    guard close.waitForExistence(timeout: 30 * waitScale) else {
-      throw E2EFailure("分享面板上没有关闭按钮：\(app.debugDescription)")
-    }
-    close.tap()
+    Thread.sleep(forTimeInterval: 2)
+    // 点面板外的空白处关掉
+    point(app, app.frame.midX, 100).tap()
     try until("download.share（dismissed）", timeout: 60) { logHas(log, result: "dismissed") }
     // 留时间让页面收起提示并上报
     Thread.sleep(forTimeInterval: 2)
   }
 
   @MainActor
-  private func element(_ app: XCUIApplication, _ labels: [String], in root: XCUIElement? = nil) -> XCUIElement {
-    (root ?? app).descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+  private func element(_ app: XCUIApplication, _ labels: [String]) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels)).firstMatch
   }
 
   private func logHas(_ path: String, result: String) -> Bool {

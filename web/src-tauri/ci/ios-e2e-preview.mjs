@@ -239,8 +239,13 @@ function watchDownload() {
 		void fetch("/__oryn_e2e_sink", { method: "POST", body: JSON.stringify({ kind: "toast", ts: Date.now(), text }) });
 	};
 	document.addEventListener("DOMContentLoaded", () => {
-		document.body.append(link);
 		new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+		// 应用挂载、首次滚到卡片（约 2.5 秒后）都停稳了才放出链接：太早点，这一下触摸会丢
+		const wait = setInterval(() => {
+			if (!document.querySelector('[data-testid="sink-card"]')) return;
+			clearInterval(wait);
+			setTimeout(() => document.body.append(link), 8000);
+		}, 500);
 	});
 }
 
