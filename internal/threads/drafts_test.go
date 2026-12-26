@@ -269,32 +269,48 @@ func TestDeliverSecretMentions(t *testing.T) {
 }
 
 // 停止并取回排队消息：正文回到输入框，改稿块由网页剥掉。取回的那条带过的改稿回到未送达，再发时重新附上；已经被 agent 读走的
-// 那条带过的不再附一次。
+// 那条带过的不再附一次，哪怕两份内容一样。
 func TestDraftEditsReturnedWithQueue(t *testing.T) {
-	g := newStopFixture(t)
-	g.entry(g.th.id, "e1")
-	put := func(block, text string) {
-		_, err := g.s.PutDraft(g.ctx, g.th.id, "e1", block, DraftInput{Kind: "email", Title: "t", Text: text})
-		require.NoError(t, err)
+	for name, c := range map[string]struct {
+		read, queued string
+		// returned 把写给 Core 的正文变成取回的正文。
+		returned func(string) string
+	}{
+		"原样取回":       {"读走的 <b>", "取回的 </draft> 改稿", func(s string) string { return s }},
+		"与读走的那份内容一样": {"同一段", "同一段", func(s string) string { return s }},
+		"模板命令展开过": {"读走的", "it's  a \"quoted\" 改稿", func(s string) string {
+			// 同 Core 的 parseCommandArgs 与 $ARGUMENTS：参数两侧的引号去掉，连续空格合并
+			return strings.NewReplacer(`kind="email"`, "kind=email", "  ", " ", `"quoted"`, "quoted").Replace("按模板写：" + s)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newStopFixture(t)
+			g.entry(g.th.id, "e1")
+			put := func(block, text string) {
+				_, err := g.s.PutDraft(g.ctx, g.th.id, "e1", block, DraftInput{Kind: "email", Title: "t", Text: text})
+				require.NoError(t, err)
+			}
+			put("1.0", c.read)
+			g.owner(`{"type":"prompt","message":"第一条"}`)
+			require.Contains(t, g.last, "<draft ")
+			g.coreTurn("A")
+			g.begin(1)
+			time.Sleep(2 * time.Millisecond) // 改稿按 updatedAt 排先后
+			put("2.0", c.queued)
+			g.owner(`{"type":"follow_up","message":"第二条"}`)
+			back := g.last
+			require.Contains(t, back, "<draft ")
+
+			require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort_and_restore_queue","orynTurn":"A"}`), noReply))
+			data, err := json.Marshal(map[string]any{"steering": []any{}, "followUp": []any{map[string]string{"text": c.returned(back)}}})
+			require.NoError(t, err)
+			g.respond(g.th, recvFrame(t, g.a), true, string(data))
+
+			assert.NotNil(t, g.draftRow(g.th.id, "e1", "2.0").DeliveredAt, "更早的版本可能送到过：恢复原稿时仍要告诉 agent")
+			g.owner(`{"type":"follow_up","message":"第二条"}`)
+			assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
+			g.owner(`{"type":"follow_up","message":"第三条"}`)
+			assert.Equal(t, "第三条", g.last, "送到之后不再附")
+		})
 	}
-	put("1.0", "读走的 <b>")
-	g.owner(`{"type":"prompt","message":"第一条"}`)
-	require.Contains(t, g.last, "读走的 <b>")
-	g.coreTurn("A")
-	g.begin(1)
-	put("2.0", "取回的 </draft> 改稿")
-	g.owner(`{"type":"follow_up","message":"第二条"}`)
-	back := g.last
-	require.Contains(t, back, "取回的")
-
-	require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort_and_restore_queue","orynTurn":"A"}`), noReply))
-	data, err := json.Marshal(map[string]any{"steering": []any{}, "followUp": []any{map[string]string{"text": back}}})
-	require.NoError(t, err)
-	g.respond(g.th, recvFrame(t, g.a), true, string(data))
-
-	assert.NotNil(t, g.draftRow(g.th.id, "e1", "2.0").DeliveredAt, "更早的版本可能送到过：恢复原稿时仍要告诉 agent")
-	g.owner(`{"type":"follow_up","message":"第二条"}`)
-	assert.Equal(t, back, g.last, "取回后再发，取回的改稿照样附上，读走的不再附")
-	g.owner(`{"type":"follow_up","message":"第三条"}`)
-	assert.Equal(t, "第三条", g.last, "送到之后不再附")
 }

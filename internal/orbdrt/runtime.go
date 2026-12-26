@@ -347,6 +347,10 @@ type Runtime struct {
 	gitBlobs gitBlobCache
 	// 不同线程（包括同一仓库的多个 worktree）可能共用一份回合 ref 目录。
 	snapshotSaveMu sync.Mutex
+	// turns 记着各线程正在进行的一轮与这期间主人存过的文件（见 turnnote.go）；零值可用。
+	turns turnSpans
+	// undoMu：撤回、恢复与中断后的收拾独占，拍快照与预览共享（见 turnundo.go）。
+	undoMu sync.RWMutex
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState
@@ -811,6 +815,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	ctx = r.ctx
 	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
 	r.sweepSyncBundles(true)
+	// 上次撤回文件改动时被杀：在 agent 起来之前退回原样
+	if err := r.finishTurnUndo(ctx); err != nil {
+		r.log.Warn("could not put back files of an interrupted undo; it is retried on the next undo", "err", err)
+	}
 	// 上次放回没推送的代码时被杀：在 agent 起来之前做完
 	if err := r.finishKeepRestore(ctx, true); err != nil {
 		r.log.Warn("could not finish putting back kept code; it is retried on the next restore", "err", err)
@@ -1192,7 +1200,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// 旧控制面据此不回收这台 orb，而不是把新格式当旧格式用。
 	// entries-flush：认识 entries.flush（会话文件读到末尾再答）。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, featureKeepRepos, "linked-repos", "entries-flush"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, featureKeepRepos, featureTurnUndo, "linked-repos", "entries-flush"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}

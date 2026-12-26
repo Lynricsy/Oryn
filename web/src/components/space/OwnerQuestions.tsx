@@ -28,7 +28,10 @@ import {
 	useAskDrafts,
 	writtenText,
 } from "../../state/ask-drafts";
+import { useAskKeyCard } from "../../state/ask-keys";
 import { useNotifications } from "../../state/notifications";
+import { useThread } from "../../state/stores";
+import { dockPendingUi } from "../../state/thread-reducer";
 import {
 	EMPTY,
 	fieldOf,
@@ -36,6 +39,7 @@ import {
 	pickByDigit,
 	type QuestionAnswer,
 	QuestionBlock,
+	toggleOption,
 } from "../thread/AskBody";
 import { LostText } from "../thread/LostText";
 import { RequestFrame } from "../thread/UiRequestCard";
@@ -226,26 +230,52 @@ function QuestionCard({
 		onSettle();
 		settle.mutate(reply);
 	};
+	const write = (v: QuestionAnswer) =>
+		draft.write(fieldOf(q, 0, ""), { selected: v.selected, text: v.custom });
+	const submit = () =>
+		send({
+			// 选项文字在一张卡里不重复（服务端校验）
+			selected: q.options.flatMap((o, i) =>
+				value.selected.includes(o.label) ? [i] : [],
+			),
+			text: value.custom.trim(),
+		});
+	// 上面还有 agent 的卡片时，按键归那一张
+	const covered = useThread(q.threadId, (s) => dockPendingUi(s).length > 0);
+	const root = useRef<HTMLFieldSetElement>(null);
+	useAskKeyCard(
+		q.threadId,
+		q.id,
+		root,
+		{
+			question: q.id,
+			digits: q.options.length > 0,
+			pick: (n) => {
+				const opt = q.options[n - 1];
+				if (!opt) return null;
+				const v = toggleOption(q, value, opt.label);
+				return draft.pick(fieldOf(q, 0, ""), {
+					selected: v.selected,
+					text: v.custom,
+				});
+			},
+			confirm: () => {
+				if (isAnswered(value)) submit();
+			},
+		},
+		!busy && !covered,
+	);
 	return (
 		// 只用来一起禁用；不参与排版，滚动区与底栏直接排在外框里（原因见 CardScroll）
 		<fieldset
+			ref={root}
 			disabled={busy}
 			data-question-id={q.id}
 			onKeyDown={pickByDigit}
 			className="contents"
 		>
 			<CardScroll>
-				<QuestionBlock
-					stepped
-					q={q}
-					value={value}
-					onChange={(v) =>
-						draft.write(fieldOf(q, 0, ""), {
-							selected: v.selected,
-							text: v.custom,
-						})
-					}
-				/>
+				<QuestionBlock titled q={q} value={value} onChange={write} />
 			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
 				<span className="min-w-0 flex-1 text-2xs text-faint">
@@ -254,19 +284,7 @@ function QuestionCard({
 				<Button variant="ghost" onClick={() => send("dismiss")}>
 					{t("space.questions.dismiss")}
 				</Button>
-				<Button
-					variant="accent"
-					disabled={!isAnswered(value)}
-					onClick={() =>
-						send({
-							// 选项文字在一张卡里不重复（服务端校验）
-							selected: q.options.flatMap((o, i) =>
-								value.selected.includes(o.label) ? [i] : [],
-							),
-							text: value.custom.trim(),
-						})
-					}
-				>
+				<Button variant="accent" disabled={!isAnswered(value)} onClick={submit}>
 					{t("common.submit")}
 				</Button>
 			</div>

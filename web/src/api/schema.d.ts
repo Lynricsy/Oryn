@@ -20452,6 +20452,128 @@ export interface components {
             truncated?: boolean;
             diff?: components["schemas"]["GitFileDiff"];
         };
+        /**
+         * @description 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+         *     合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码。
+         * @enum {string}
+         */
+        TurnUndoReason: "missing" | "incomplete" | "timeout" | "too_many_files" | "misaligned" | "git_error" | "head_moved" | "legacy";
+        /**
+         * @description 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+         * @enum {string}
+         */
+        TurnUndoAction: "modify" | "create" | "delete" | "rename";
+        TurnUndoFile: {
+            /** @description 仓库内相对路径，工作区里现在的名字 */
+            path: string;
+            oldPath?: string;
+            action: components["schemas"]["TurnUndoAction"];
+            /** @description 一起撤的全部路径（改名的新旧名字），只能一起选 */
+            paths: string[];
+            /** @description 改过它的轮次 */
+            turns: string[];
+        };
+        TurnUndoItem: {
+            file: components["schemas"]["TurnUndoFile"];
+            /**
+             * @description `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+             *     后两种不会改动
+             * @enum {string}
+             */
+            status: "ready" | "done" | "conflict" | "blocked";
+            /**
+             * @description `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+             *     符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+             * @enum {string}
+             */
+            reason?: "ignored" | "submodule" | "path" | "content";
+            /** @description 文件后来在别处也改过，那些会保留 */
+            merged: boolean;
+            /** @description 主人在这几轮进行时经 Oryn 存过它 */
+            saved: boolean;
+        };
+        TurnUndoMissingTurn: {
+            turn: string;
+            reason: components["schemas"]["TurnUndoReason"];
+        };
+        TurnUndoRepo: {
+            /** @description 关联仓库的挂载名；省略 = 主仓库 */
+            mount?: string;
+            /** @description 撤不了的轮次，其余轮次照常 */
+            unavailable: components["schemas"]["TurnUndoMissingTurn"][];
+            /** @description 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 */
+            mixed: boolean;
+            items: components["schemas"]["TurnUndoItem"][];
+            /** @description 最新那一轮结束时的树 */
+            end?: string;
+            /** @description 工作区现在的树 */
+            now?: string;
+            /** @description 全部撤回后的树 */
+            target?: string;
+        };
+        TurnUndoPreviewRequest: {
+            /** @description 各轮首条用户消息的 entryId */
+            turns: string[];
+        };
+        TurnUndoPreview: {
+            /** @description 工作区与清单的指纹，撤回时带回；对不上就什么也不写 */
+            token: string;
+            repos: components["schemas"]["TurnUndoRepo"][];
+        };
+        TurnUndoSelection: {
+            mount?: string;
+            /** @description 选中的 `TurnUndoItem.file.path` */
+            paths: string[];
+        };
+        TurnUndoRequest: {
+            turns: string[];
+            token: string;
+            select: components["schemas"]["TurnUndoSelection"][];
+        };
+        TurnUndoRecordRepo: {
+            mount?: string;
+            files: components["schemas"]["TurnUndoFile"][];
+        };
+        /** @description 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉 */
+        TurnUndoRecord: {
+            id: string;
+            at: components["schemas"]["TimestampMs"];
+            turns: string[];
+            repos: components["schemas"]["TurnUndoRecordRepo"][];
+        };
+        TurnUndoRestoreRequest: {
+            id: string;
+        };
+        TurnUndoRestoreResult: {
+            restored: number;
+            /** @description 撤回之后又改过、没有恢复的文件 */
+            kept: components["schemas"]["TurnUndoSelection"][];
+        };
+        GitTurnRepo: {
+            mount?: string;
+            /** @description 净改动的文件数；快照不可用时为 0 */
+            files: number;
+            reason?: components["schemas"]["TurnUndoReason"];
+        };
+        GitTurn: {
+            /** @description 本轮首条用户消息的 entryId */
+            turn: string;
+            repos: components["schemas"]["GitTurnRepo"][];
+        };
+        /** @description 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件 */
+        TurnUndoInterrupted: {
+            at: components["schemas"]["TimestampMs"];
+            turns: string[];
+            /** @description 中断的是恢复 */
+            restore: boolean;
+            left: components["schemas"]["TurnUndoSelection"][];
+        };
+        GitTurnList: {
+            /** @description 旧到新 */
+            turns: components["schemas"]["GitTurn"][];
+            undos: components["schemas"]["TurnUndoRecord"][];
+            interrupted?: components["schemas"]["TurnUndoInterrupted"];
+        };
         GitCommit: {
             sha: string;
             shortSha: string;

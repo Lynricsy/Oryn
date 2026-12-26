@@ -929,6 +929,7 @@
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
 		"placeholderAsk": "直接打字回答，或选上面的选项…",
+		"placeholderAskDigits": "按数字选答案，或直接打字回答…",
 		"placeholderBusy": "引导正在进行的回合…",
 		"sendAs": "选择怎么发送",
 		"sendSteer": "引导（这一轮就看到）",
@@ -1624,6 +1625,11 @@
 		"declineAsk": "不回答",
 		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",
 		"askTitle": "agent 在提问",
+		"askKeys": {
+			"submit": "数字键选择，回车提交",
+			"review": "再按回车提交",
+			"typed": "已当作文字输入"
+		},
 		"askSteps": {
 			"label": "分步回答",
 			"title": "{{title}}（共 {{n}} 题）",

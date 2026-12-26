@@ -2,9 +2,9 @@
  * `ask` / `askDialog` 的正文。只有一个问题时直接作答；两个及以上时分步填写（T21）：一步一题，最后一步汇总全部回答，
  * 点某一项回去改、改完回到汇总，在汇总页提交一次。两种界面的提交载荷由同一个 `askResponse` 生成。
  *
- * 分步界面的键盘（只处理焦点在本卡内的按键，不监听 document：快答浮层打开时焦点在浮层里，按键不会同时落到这里）：
+ * 键盘（焦点在本卡内时；空输入框、对话正文里的数字键见 `state/ask-keys.ts`）：
  * - 数字键 n 等同点第 n 个选项；焦点在文本输入框里或输入法组字中不响应，按住不放的自动重复也不算；
- * - 回车在选项或文本框上、且本题已作答时进入下一步。
+ * - 回车在选项或文本框上、且本题已作答时进入下一步；只有一个问题时提交。
  */
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -21,6 +21,7 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
+import { useAskKeyCard } from "../../state/ask-keys";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -100,18 +101,32 @@ export function pickByDigit(e: ReactKeyboardEvent<HTMLElement>): void {
 	option.click();
 }
 
+/** 点（或用数字键选）一个选项之后的回答。 */
+export function toggleOption(
+	q: Pick<AskQuestion, "multi">,
+	value: QuestionAnswer,
+	label: string,
+): QuestionAnswer {
+	const selected = !q.multi
+		? [label]
+		: value.selected.includes(label)
+			? value.selected.filter((l) => l !== label)
+			: [...value.selected, label];
+	return { ...value, selected };
+}
+
 /** 一道题：题干、选项与自己写的回答。文字都是文本节点，不解析 Markdown。 */
 export function QuestionBlock({
 	q,
 	value,
 	onChange,
-	stepped = false,
+	titled = false,
 }: {
 	q: AskQuestion;
 	value: QuestionAnswer;
 	onChange: (v: QuestionAnswer) => void;
-	/** 分步界面：题干可接收焦点，前 9 个选项标出数字键 */
-	stepped?: boolean;
+	/** 题干可接收焦点（换题后焦点落在这里） */
+	titled?: boolean;
 }) {
 	const { t } = useTranslation();
 	// 题目 id 只在一次提问内唯一：同页两张卡的单选若同名，浏览器会当成一组互相取消
@@ -122,9 +137,9 @@ export function QuestionBlock({
 				<div className="font-medium text-2xs text-faint">{q.header}</div>
 			)}
 			<legend
-				tabIndex={stepped ? -1 : undefined}
-				data-ask-title={stepped ? "" : undefined}
-				className={`mb-1.5 max-w-full whitespace-pre-wrap font-medium text-fg text-sm leading-snug [overflow-wrap:anywhere]${stepped ? " outline-none" : ""}`}
+				tabIndex={titled ? -1 : undefined}
+				data-ask-title={titled ? "" : undefined}
+				className={`mb-1.5 max-w-full whitespace-pre-wrap font-medium text-fg text-sm leading-snug [overflow-wrap:anywhere]${titled ? " outline-none" : ""}`}
 			>
 				{q.question}
 			</legend>
@@ -141,16 +156,7 @@ export function QuestionBlock({
 							name={group}
 							className="mt-0.5"
 							checked={checked}
-							onChange={() =>
-								onChange({
-									...value,
-									selected: q.multi
-										? checked
-											? value.selected.filter((l) => l !== opt.label)
-											: [...value.selected, opt.label]
-										: [opt.label],
-								})
-							}
+							onChange={() => onChange(toggleOption(q, value, opt.label))}
 						/>
 						<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
 							<span className="text-fg text-sm">{opt.label}</span>
@@ -170,7 +176,7 @@ export function QuestionBlock({
 								</pre>
 							)}
 						</span>
-						{stepped && i < 9 && (
+						{i < 9 && (
 							<span aria-hidden className="shrink-0 pointer-coarse:hidden">
 								<Kbd>{i + 1}</Kbd>
 							</span>
@@ -187,6 +193,24 @@ export function QuestionBlock({
 				onChange={(e) => onChange({ ...value, custom: e.target.value })}
 			/>
 		</fieldset>
+	);
+}
+
+/** 提问卡底栏左侧的按键说明；触屏不显示。刚把数字当文字补回输入框时换成那一句。 */
+export function AskKeyHint({
+	typed,
+	children,
+}: {
+	typed: boolean;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span className="min-w-0 flex-1 truncate text-2xs text-faint">
+			<span role="status" className="pointer-coarse:hidden">
+				{typed ? t("ui.askKeys.typed") : children}
+			</span>
+		</span>
 	);
 }
 
@@ -219,30 +243,61 @@ export function AskBody({
 	const value: QuestionAnswer = saved
 		? { selected: saved.selected, custom: saved.text }
 		: EMPTY;
+	const write = (v: QuestionAnswer) =>
+		q &&
+		draft.write(fieldOf(q, 0, ""), { selected: v.selected, text: v.custom });
+	const ready = q === undefined || isAnswered(value);
+	const submit = () =>
+		answer(askResponse(req, new Map(q ? [[q.id, value]] : [])));
+	const rootRef = useRef<HTMLDivElement>(null);
+	const typed = useAskKeyCard(threadId, req.id, rootRef, {
+		question: q?.id ?? null,
+		digits: (q?.options.length ?? 0) > 0,
+		pick: (n) => {
+			const opt = q?.options[n - 1];
+			if (!q || !opt) return null;
+			const v = toggleOption(q, value, opt.label);
+			return draft.pick(fieldOf(q, 0, ""), {
+				selected: v.selected,
+				text: v.custom,
+			});
+		},
+		confirm: () => {
+			if (ready) submit();
+		},
+	});
+	const ime = useImeComposition();
+	const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (ime.shouldIgnoreKeyDown(e)) return;
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+			e.preventDefault();
+			if (!e.repeat && ready) submit();
+			return;
+		}
+		pickByDigit(e);
+	};
 	return (
-		<div data-draft-kept="" className="flex min-h-0 flex-col gap-4">
+		// biome-ignore lint/a11y/noStaticElementInteractions: 只是选项与文本框的按键作用范围
+		<div
+			ref={rootRef}
+			data-draft-kept=""
+			onKeyDown={onKeyDown}
+			onCompositionStart={ime.onCompositionStart}
+			onCompositionEnd={ime.onCompositionEnd}
+			onBlur={ime.onBlur}
+			className="flex min-h-0 flex-col gap-4"
+		>
 			{q && (
 				<CardScroll inset>
-					<QuestionBlock
-						q={q}
-						value={value}
-						onChange={(v) =>
-							draft.write(fieldOf(q, 0, ""), {
-								selected: v.selected,
-								text: v.custom,
-							})
-						}
-					/>
+					<QuestionBlock q={q} value={value} onChange={write} />
 				</CardScroll>
 			)}
-			<div className="flex shrink-0 justify-end">
-				<Button
-					variant="accent"
-					disabled={q !== undefined && !isAnswered(value)}
-					onClick={() =>
-						answer(askResponse(req, new Map(q ? [[q.id, value]] : [])))
-					}
-				>
+			<div className="flex shrink-0 items-center gap-2">
+				<AskKeyHint typed={typed}>
+					{q && q.options.length > 0 && t("ui.askKeys.submit")}
+				</AskKeyHint>
+				<Button variant="accent" disabled={!ready} onClick={submit}>
 					{t("common.submit")}
 				</Button>
 			</div>
@@ -293,16 +348,49 @@ export function AskStepper({
 		focusNext.current = null;
 	}, [step]);
 
-	const go = (to: number, edit = false) => {
-		// 回到汇总时落在刚改完的那一项，其余落在新一步的标题（数字键随即可用，也不会弹出软键盘）
-		focusNext.current = editing
-			? `[data-ask-review="${step}"]`
-			: "[data-ask-title]";
+	const go = (to: number, edit = false, focus = true) => {
+		// 回到汇总时落在刚改完的那一项，其余落在新一步的标题（数字键随即可用，也不会弹出软键盘）。
+		// `focus` 为假：从输入框用数字键作答，焦点留在原处
+		focusNext.current = !focus
+			? null
+			: editing
+				? `[data-ask-review="${step}"]`
+				: "[data-ask-title]";
 		// 上一步的输入框随换步卸载，React 不会补发它的 blur
 		ime.onBlur();
 		draft.goTo(to, edit);
 	};
-	const next = () => go(editing ? total : step + 1);
+	const next = (focus = true) => go(editing ? total : step + 1, false, focus);
+	const complete = questions.every((q) => isAnswered(answers.get(q.id)));
+	const submit = () => answer(askResponse(req, answers));
+	const write = (q: AskQuestion, v: QuestionAnswer) =>
+		draft.write(fieldOf(q, step, q.question), {
+			selected: v.selected,
+			text: v.custom,
+		});
+	const typed = useAskKeyCard(threadId, req.id, rootRef, {
+		question: question?.id ?? null,
+		digits: (question?.options.length ?? 0) > 0,
+		pick: (n) => {
+			const opt = question?.options[n - 1];
+			if (!question || !opt) return null;
+			const v = toggleOption(
+				question,
+				answers.get(question.id) ?? EMPTY,
+				opt.label,
+			);
+			return draft.pick(fieldOf(question, step, question.question), {
+				selected: v.selected,
+				text: v.custom,
+			});
+		},
+		confirm: () => {
+			if (!question) {
+				if (complete) submit();
+			} else if (ready)
+				next(rootRef.current?.contains(document.activeElement) ?? false);
+		},
+	});
 
 	const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
@@ -314,6 +402,16 @@ export function AskStepper({
 			else if (control && ready) {
 				e.preventDefault();
 				next();
+			}
+			// 汇总页一打开焦点在标题上：再按一次回车提交
+			else if (
+				!question &&
+				complete &&
+				e.target instanceof HTMLElement &&
+				e.target.matches("[data-ask-title]")
+			) {
+				e.preventDefault();
+				submit();
 			}
 			return;
 		}
@@ -363,15 +461,10 @@ export function AskStepper({
 			<CardScroll key={step}>
 				{question ? (
 					<QuestionBlock
-						stepped
+						titled
 						q={question}
 						value={answers.get(question.id) ?? EMPTY}
-						onChange={(v) =>
-							draft.write(fieldOf(question, step, question.question), {
-								selected: v.selected,
-								text: v.custom,
-							})
-						}
+						onChange={(v) => write(question, v)}
 					/>
 				) : (
 					<div className="flex flex-col gap-1.5">
@@ -420,18 +513,14 @@ export function AskStepper({
 				)}
 			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
-				<span className="min-w-0 flex-1 truncate text-2xs text-faint">
-					{question && (
-						<span className="pointer-coarse:hidden">
-							{t("ui.askSteps.hint")}
-						</span>
-					)}
-				</span>
+				<AskKeyHint typed={typed}>
+					{t(question ? "ui.askSteps.hint" : "ui.askKeys.review")}
+				</AskKeyHint>
 				{step > 0 && !editing && (
 					<Button onClick={() => go(step - 1)}>{t("ui.askSteps.back")}</Button>
 				)}
 				{question ? (
-					<Button variant="accent" onClick={next}>
+					<Button variant="accent" onClick={() => next()}>
 						{t(
 							editing
 								? "ui.askSteps.toReview"
@@ -441,11 +530,7 @@ export function AskStepper({
 						)}
 					</Button>
 				) : (
-					<Button
-						variant="accent"
-						disabled={!questions.every((q) => isAnswered(answers.get(q.id)))}
-						onClick={() => answer(askResponse(req, answers))}
-					>
+					<Button variant="accent" disabled={!complete} onClick={submit}>
 						{t("common.submit")}
 					</Button>
 				)}
