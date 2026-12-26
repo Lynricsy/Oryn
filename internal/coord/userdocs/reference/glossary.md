@@ -51,6 +51,7 @@
 | 项目 | 一个代码库及其设置（仓库、环境、Agent 配置、定时任务、SSH 主机、密钥与环境变量），线程可以属于项目 | [创建与管理项目](skill://oryn-docs/guide/projects/manage.md) |
 | 闲置回收 | 停机的环境长期没有活动时，把工作区存成备份、验收无误后删除环境磁盘；线程再被使用时恢复到一台新环境 | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 协调宿主 | 控制面内置的 `@host`，在严格沙箱中按需拉起全局助手与 Space 协调者的进程 | [协调宿主](skill://oryn-docs/admin/components/coordinator.md) |
+| 旁问 | 回合进行中发出的消息先在旁边回答，不打断主任务；是要照做的事才转给主任务 | [输入框](skill://oryn-docs/guide/threads/composer.md) |
 | 引导 | 回合进行中发出的消息直接交给正在工作的 Agent（steer） | [输入框](skill://oryn-docs/guide/threads/composer.md) |
 | 应用 | 运行在 box 上的程序（app），各有自己的地址、密钥与数据目录；一台 box 至多 16 个 | [认识 Boxes](skill://oryn-docs/guide/boxes/overview.md) |
 | 预热池 | 为项目保持 1–3 台已完成 setup、尚未绑定线程的环境，新线程直接认领 | [环境配置](skill://oryn-docs/guide/projects/environment.md) |
