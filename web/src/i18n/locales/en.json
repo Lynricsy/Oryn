@@ -9326,8 +9326,9 @@
 			"threads": "Threads"
 		},
 		"needYou": "Needs you",
-		"active": "In progress",
-		"done": "Finished (last 7 days)",
+		"running": "Running",
+		"stopped": "Stopped",
+		"archivedRecent": "Archived (last 7 days)",
 		"noThreads": "No threads yet. Ask the coordinator to start, or add existing threads.",
 		"threadMenu": "Thread actions",
 		"removeThread": "Remove from Space",
@@ -9361,12 +9362,12 @@
 		},
 		"progress": {
 			"title": "Last 30 days",
-			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} open",
+			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
 			"shipped": "{{n}} shipped",
 			"archived": "{{n}} archived",
-			"open": "{{n}} open",
+			"open": "{{n}} not archived",
 			"pickDay": "Pick a day",
-			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
+			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived"
 		},
 		"addThreadNoMatch": "No matching threads",
 		"created": "Space “{{name}}” is ready",

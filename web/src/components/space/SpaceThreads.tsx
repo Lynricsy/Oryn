@@ -1,6 +1,6 @@
 /**
- * Space 的线程（右列 / 窄屏「线程」标签）：本 Space 的工作线程分三段——「需要你」（等待输入、出错）、「进行中」、
- * 「已结束（近 7 天归档）」，每项是实时的 `ThreadCard`（数据取线程索引，随推送变化）。卡片菜单有「移出空间」与
+ * Space 的线程（右列 / 窄屏「线程」标签）：本 Space 的工作线程分四段——「需要你」（等待输入、出错）、「运行中」（在跑或正在启动）、
+ * 「已停下」（这一轮跑完、还没归档）、「已归档（近 7 天）」，每项是实时的 `ThreadCard`（数据取线程索引，随推送变化）。卡片菜单有「移出空间」与
  * 「归档为已交付」；底部「加入线程」搜索自己的线程并 `PATCH {spaceId}`。
  */
 import { type ReactNode, useMemo, useState } from "react";
@@ -22,15 +22,16 @@ import {
 import { EmptyLine } from "../ui/QueryState";
 import { ThreadCard } from "./ThreadCard";
 
-const DONE_WINDOW_MS = 7 * 24 * 3600_000;
+const ARCHIVED_WINDOW_MS = 7 * 24 * 3600_000;
 
 export interface SpaceThreadGroups {
 	needYou: Thread[];
-	active: Thread[];
-	done: Thread[];
+	running: Thread[];
+	stopped: Thread[];
+	archived: Thread[];
 }
 
-/** 本 Space 的工作线程分三段（纯函数）：未归档的按最近活动排序，已结束的按归档时间排序。 */
+/** 本 Space 的工作线程按实际状态分段（纯函数）：未归档的按最近活动排序，已归档的按归档时间排序。 */
 export function groupSpaceThreads(
 	threads: readonly Thread[],
 	spaceId: string,
@@ -47,11 +48,12 @@ export function groupSpaceThreads(
 		needYou: open.filter(
 			(t) => t.state === "awaiting_input" || t.state === "error",
 		),
-		active: open.filter(
-			(t) => t.state !== "awaiting_input" && t.state !== "error",
+		running: open.filter(
+			(t) => t.state === "working" || t.state === "provisioning",
 		),
-		done: mine
-			.filter((t) => t.archivedAt && now - t.archivedAt <= DONE_WINDOW_MS)
+		stopped: open.filter((t) => t.state === "idle"),
+		archived: mine
+			.filter((t) => t.archivedAt && now - t.archivedAt <= ARCHIVED_WINDOW_MS)
 			.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)),
 	};
 }
@@ -227,14 +229,14 @@ export function SpaceThreads({ spaceId }: { spaceId: string }): ReactNode {
 		() => groupSpaceThreads(Object.values(threads), spaceId, Date.now()),
 		[threads, spaceId],
 	);
-	const empty =
-		groups.needYou.length + groups.active.length + groups.done.length === 0;
+	const empty = Object.values(groups).every((g) => g.length === 0);
 	return (
 		<div data-testid="space-threads" className="flex flex-col gap-4">
 			{empty && <EmptyLine>{t("space.noThreads")}</EmptyLine>}
 			<Section title={t("space.needYou")} threads={groups.needYou} />
-			<Section title={t("space.active")} threads={groups.active} />
-			<Section title={t("space.done")} threads={groups.done} />
+			<Section title={t("space.running")} threads={groups.running} />
+			<Section title={t("space.stopped")} threads={groups.stopped} />
+			<Section title={t("space.archivedRecent")} threads={groups.archived} />
 			<div>
 				<AddThread spaceId={spaceId} />
 			</div>
