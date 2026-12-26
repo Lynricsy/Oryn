@@ -43,3 +43,6 @@ WHERE orb_resizes.id = @id AND orb_resizes.state = 'applied'
 -- name: OrbResizeInFlight :one
 SELECT CAST(EXISTS (SELECT 1 FROM orb_resizes r WHERE r.orb_id = @orb_id AND r.state = 'applying')
     OR EXISTS (SELECT 1 FROM jobs j WHERE j.orb_id = @orb_id AND j.op = 'resize' AND j.state IN ('queued', 'claimed')) AS BOOLEAN) AS in_flight;
+
+-- name: OrbResizeOpen :one
+SELECT CAST(EXISTS (SELECT 1 FROM orb_resizes WHERE orb_id = @orb_id AND state IN ('pending', 'applying')) AS BOOLEAN) AS open;

@@ -7,13 +7,15 @@ import {
 	act,
 	fireEvent,
 	render,
+	renderHook,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../api/client";
+import type { Orb, Thread } from "../api/client";
+import { useInboxCounts } from "../components/layout/inbox-counts";
 import { ownerQuestions, projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
@@ -116,6 +118,56 @@ describe("收件箱页", () => {
 				.getAllByRole("link")
 				.map((a) => a.getAttribute("href")),
 		).toContain(`/space/${q.spaceId}`);
+	});
+
+	it("agent 申请换配置：线程静音、没停下也列出理由并带到线程，计进等你的数；归档或已处理的不列", async () => {
+		const orb = (id: string, threadId: string, state: "pending" | "applying") =>
+			({
+				id,
+				type: "medium",
+				state: "ready",
+				stateChangedAt: 1,
+				resize: {
+					id: `rsz_${id}`,
+					orbId: id,
+					threadId,
+					fromType: "medium",
+					toType: "large",
+					reason: "链接阶段内存不够",
+					state,
+					mode: "live",
+					createdAt: 1,
+				},
+			}) as Orb;
+		indexStore
+			.getState()
+			.setAll(
+				[
+					th("build", { title: "跑构建", state: "working", muted: true }),
+					th("gone", { archivedAt: 1 }),
+					th("done"),
+				],
+				0,
+			);
+		for (const o of [
+			orb("o1", "build", "pending"),
+			orb("o2", "gone", "pending"),
+			orb("o3", "done", "applying"),
+		])
+			indexStore.getState().upsertOrb(o);
+		mount();
+		const reason = await screen.findByText("链接阶段内存不够");
+		const row = reason.closest("a") as HTMLElement;
+		expect(row).toHaveAttribute("href", "/t/build");
+		expect(row).toHaveTextContent("跑构建");
+		expect(row).toHaveTextContent(/medium.*large/);
+		const qc = new QueryClient();
+		const { result } = renderHook(() => useInboxCounts(), {
+			wrapper: ({ children }) => (
+				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+			),
+		});
+		expect(result.current.you).toBe(1);
 	});
 
 	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {

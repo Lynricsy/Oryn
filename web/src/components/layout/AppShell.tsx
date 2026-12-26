@@ -46,7 +46,7 @@ import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import { useRealtimeProjectLinksSync } from "../../api/project-links-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
-import { qk, useMe } from "../../api/queries";
+import { qk, useMe, useRealtimeOrbResizeSync } from "../../api/queries";
 import { useRealtimeRecapSync } from "../../api/recap-queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
 import { useRealtimeRoomsSync } from "../../api/room-queries";
@@ -444,6 +444,8 @@ function Shell(): ReactNode {
 	useRealtimeProjectTodosSync();
 	// Space 协调者的提问卡同理
 	useRealtimeOwnerQuestionsSync();
+	// agent 换 orb 配置的申请：连上与重连后补一次
+	useRealtimeOrbResizeSync();
 	// 项目关联（M53）同理
 	useRealtimeProjectLinksSync();
 	// Boxes（M23）同理

@@ -2103,6 +2103,8 @@
 		}
 	},
 	"orbResize": {
+		"inboxSection": "Requests for a larger orb",
+		"inboxChange": "Change the orb from {{from}} to {{to}}",
 		"title": "Agent asks to switch orb to {{type}}",
 		"change": "Change",
 		"usage": "In use now",

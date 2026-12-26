@@ -23194,11 +23194,19 @@ export interface components {
             threadId: components["schemas"]["ThreadId"];
             type?: string;
             reason?: string;
+            /** @description 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
         };
         LinkCtlOrbResizeResult: {
             /** @description 现在的类型 */
             current: string;
             types: components["schemas"]["OrbType"][];
+            /** @description 只列配置时给出：这个线程现在能不能提交申请（全自动、不可信线程，或已有一条未处理的申请时为 false） */
+            canRequest?: boolean;
+            /** @description 只列配置时给出：比现在更大的一档；已是最大时省略 */
+            larger?: components["schemas"]["OrbType"];
+            /** @description 换成 `larger` 能否就地生效；false = 要换一台机器 */
+            largerLive?: boolean;
             resize?: components["schemas"]["OrbResize"];
         };
         /** @description orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。 */

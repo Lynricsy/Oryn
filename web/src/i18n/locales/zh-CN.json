@@ -2103,6 +2103,8 @@
 		}
 	},
 	"orbResize": {
+		"inboxSection": "申请更大的环境",
+		"inboxChange": "把 orb 从 {{from}} 换成 {{to}}",
 		"title": "agent 申请把 orb 换成 {{type}}",
 		"change": "配置",
 		"usage": "当前占用",

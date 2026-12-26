@@ -184,6 +184,11 @@ export function orbPushMark(orbId: string): number {
 	return orbPushes.get(orbId) ?? 0;
 }
 
+/** 全部 orb 的推送计数；没有的是 0。 */
+export function orbPushMarks(): ReadonlyMap<string, number> {
+	return new Map(orbPushes);
+}
+
 /** REST 变更的应答：发请求后没有新的推送才写入索引（否则推送更新）。 */
 export function acceptOrbReply(orb: Orb, mark: number): void {
 	if (orbPushMark(orb.id) === mark) indexStore.getState().upsertOrb(orb);
