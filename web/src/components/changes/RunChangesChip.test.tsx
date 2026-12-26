@@ -199,9 +199,7 @@ describe("本轮改动芯片", () => {
 		expect(uiStore.getState().panelTab).toBe("info");
 		const dialog = await screen.findByRole("dialog", { name: "回看本轮改动" });
 		expect(
-			await within(dialog).findByText(
-				"不含命令改的文件",
-			),
+			await within(dialog).findByText("不含命令改的文件"),
 		).toBeInTheDocument();
 		// 弹层里没有能打开文件的地方：不给「打开当前文件」
 		expect(

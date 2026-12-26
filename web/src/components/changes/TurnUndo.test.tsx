@@ -209,7 +209,11 @@ it("默认全勾；取消的不提交", async () => {
 	open();
 	expect(await box("edited.ts")).toBeChecked();
 	expect(await box("made.txt")).toBeChecked();
+	// 手机上没有悬停提示：不是 agent 改的这层意思、只撤一部分的后果都要直接看得到
+	expect(screen.getByText(t("turnUndo.unsure"))).toBeInTheDocument();
+	expect(screen.queryByText(t("turnUndo.partial"))).toBeNull();
 	fireEvent.click(await box("made.txt"));
+	expect(screen.getByText(t("turnUndo.partial"))).toBeInTheDocument();
 	fireEvent.click(await submit(1));
 	await waitFor(() => expect(sent()).toHaveLength(1));
 	expect(sent()[0]?.body).toEqual({
@@ -224,6 +228,7 @@ it("说不准是谁改的时候，没有编辑记录的默认不勾", async () =
 	open();
 	expect(await box("edited.ts")).toBeChecked();
 	expect(await box("made.txt")).not.toBeChecked();
+	expect(screen.getByText(t("turnUndo.group.mixed"))).toBeInTheDocument();
 	expect(await submit(1)).toBeEnabled();
 });
 
