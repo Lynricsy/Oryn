@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/omprpc"
 )
 
 // terminalProgramsMax 是上报的程序名个数上限：只用来告诉主人是什么让 orb 不休眠。
@@ -46,14 +47,20 @@ func (r *Runtime) idleSessions(ctx context.Context) map[int]bool {
 	idle := map[int]bool{}
 	for _, q := range r.queryTerminals() {
 		defer q.close()
+		var env omprpc.Envelope
 		select {
-		case env := <-q.ch:
-			for _, term := range runningTerminals(env) {
-				if term.State == "idle" {
-					idle[term.Pid] = true
-				}
-			}
+		case env = <-q.ch:
 		case <-ctx.Done():
+			select {
+			case env = <-q.ch: // 等别的线程时它已经答上来了
+			default:
+				continue
+			}
+		}
+		for _, term := range runningTerminals(env) {
+			if term.State == "idle" {
+				idle[term.Pid] = true
+			}
 		}
 	}
 	return idle
