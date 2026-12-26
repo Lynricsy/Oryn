@@ -63,6 +63,7 @@ import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { AsideCard } from "./AsideCard";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -393,6 +394,8 @@ function ItemView({
 					detail={item.detail}
 				/>
 			);
+		case "aside":
+			return <AsideCard id={item.asideId} />;
 		case "notice": {
 			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
 			const irc =
