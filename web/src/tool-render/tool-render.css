@@ -284,6 +284,25 @@
 	}
 }
 
+/* 手机上群发又有没确认又有没发出：摘要整个让出来，再不够缩工具名，条数不截断 */
+@media (max-width: 480px) {
+	.tv-head:has(.tv-send-both) {
+		gap: 6px;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-sum {
+		display: none;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-name {
+		flex: 1 1 0;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .tv-chev {
 	display: inline-grid;
 	place-items: center;
@@ -6183,6 +6202,8 @@ button.tv-term-row:hover {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+	/* 线程卡片与侧栏的线程行同字体，不跟工具卡的等宽 */
+	font-family: var(--tv-sans);
 }
 
 /* ---- desktop_record / computer_record ---- */
