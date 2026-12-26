@@ -145,19 +145,33 @@ export function useUndoneIn(
 	return undos && turn ? undoneCount(undos, turn) : 0;
 }
 
-/** 这一轮此刻撤回着的文件数。 */
+/** 这一轮此刻撤回着的文件数：先后撤过两次的只算一个，绑成一项的逐个算，改名算一个（与快照的文件数同一口径）。 */
 export function undoneCount(
 	undos: readonly TurnUndoRecord[],
 	turn: string,
 ): number {
-	return undos
-		.flatMap((u) => u.repos.flatMap((r) => r.files))
-		.filter((f) => f.turns.includes(turn)).length;
+	const seen = new Set<string>();
+	for (const u of undos)
+		for (const r of u.repos)
+			for (const f of r.files)
+				if (f.turns.includes(turn))
+					for (const p of f.action === "rename" ? [f.path] : f.paths)
+						seen.add(fileKey(r.mount, p));
+	return seen.size;
 }
 
 /** 这一轮改动的文件数（各仓库合计）。 */
 export function turnFiles(git: GitTurn | undefined): number {
 	return git?.repos.reduce((n, r) => n + r.files, 0) ?? 0;
+}
+
+/** 这一轮改的文件都已经撤回了。 */
+export function fullyUndone(
+	git: GitTurn | undefined,
+	undos: readonly TurnUndoRecord[],
+): boolean {
+	const files = turnFiles(git);
+	return !!git && files > 0 && undoneCount(undos, git.turn) >= files;
 }
 
 export function countFiles(rec: TurnUndoRecord): number {

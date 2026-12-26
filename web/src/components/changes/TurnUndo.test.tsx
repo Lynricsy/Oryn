@@ -477,7 +477,23 @@ it("按轮查看：离开的一轮撤了一部分还能接着撤，全撤了就�
 	).toBeInTheDocument();
 	expect(more()).toBeInTheDocument();
 	unmount();
+	// 手动改回去又撤了一次的，还是只算一个
+	undos = [undone("edited.ts"), { ...undone("edited.ts"), id: "r8" }];
+	const twice = list();
+	expect(
+		await screen.findByText(t("turnUndo.done", { count: 1 })),
+	).toBeInTheDocument();
+	expect(more()).toBeInTheDocument();
+	twice.unmount();
 	undos = [undone("edited.ts", "made.txt")];
+	const all = list();
+	expect(await screen.findByText(t("turnUndo.undone"))).toBeInTheDocument();
+	expect(more()).toBeNull();
+	all.unmount();
+	// 文件换成了目录：绑成一项，里面每个路径都算
+	turnRepos = [{ files: 3 }];
+	const file = { ...item("a").file, paths: ["a", "a/one", "a/two"] };
+	undos = [{ ...undone(), repos: [{ files: [file] }] }];
 	list();
 	expect(await screen.findByText(t("turnUndo.undone"))).toBeInTheDocument();
 	expect(more()).toBeNull();
@@ -521,5 +537,29 @@ it("撤销回退之后不再说文件没有动", async () => {
 	);
 	await screen.findByTestId("rewind-notice");
 	act(() => getThreadStore(T).setState({ leafEntryId: "r2" }));
+	expect(screen.queryByTestId("rewind-notice")).toBeNull();
+});
+
+it("离开的那一轮已经全撤回了：不再请主人去撤", async () => {
+	undos = [
+		{
+			id: "r9",
+			at: 1,
+			turns: ["u2"],
+			repos: [{ files: [item("edited.ts").file, item("made.txt").file] }],
+		},
+	];
+	act(() => {
+		getThreadStore(T).setState({ leafEntryId: "a1" });
+		uiStore.getState().setRewound(T, { turns: ["u2"], seq });
+	});
+	const client = new QueryClient();
+	render(
+		<QueryClientProvider client={client}>
+			<RewindNotice threadId={T} />
+		</QueryClientProvider>,
+	);
+	await waitFor(() => expect(calls.some((c) => c.path === "turns")).toBe(true));
+	await waitFor(() => expect(client.isFetching()).toBe(0));
 	expect(screen.queryByTestId("rewind-notice")).toBeNull();
 });

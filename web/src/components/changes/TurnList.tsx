@@ -19,6 +19,7 @@ import { LoadError, Skeleton } from "../ui/QueryState";
 import type { GitTurn } from "./git";
 import { InterruptedNotice, UndoneNotices, useTurns } from "./TurnUndo";
 import {
+	fullyUndone,
 	turnBlocked,
 	turnFiles,
 	turnReviewSel,
@@ -119,7 +120,8 @@ export function TurnList({
 									const git = byId.get(x.id);
 									return (
 										!turnBlocked(git) &&
-										turnFiles(git) > undoneCount(undos, x.id)
+										turnFiles(git) > 0 &&
+										!fullyUndone(git, undos)
 									);
 								})
 								.map((x) => x.id);

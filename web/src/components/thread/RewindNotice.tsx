@@ -9,6 +9,7 @@ import { TURN_LIST, uiStore, useUi } from "../../state/ui";
 import { useTurns } from "../changes/TurnUndo";
 import {
 	canUndo,
+	fullyUndone,
 	turnBlocked,
 	turnRun,
 	useTurnList,
@@ -50,7 +51,10 @@ function LeftTurns({
 		git.get(x.id)?.repos.some((r) => r.files > 0 || r.reason) ??
 		turnRun(x, undefined).files.length > 0;
 	if (orb?.state === "ready" && list.isPending) return null;
-	const touched = turns.filter(changed);
+	const undos = list.data?.undos ?? [];
+	const touched = turns.filter(
+		(x) => changed(x) && !fullyUndone(git.get(x.id), undos),
+	);
 	if (touched.length === 0) return null;
 	const can = touched.filter((x) => !turnBlocked(git.get(x.id)));
 	return (
