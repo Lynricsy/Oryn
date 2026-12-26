@@ -79,15 +79,18 @@ function useLibraryPath(
 /**
  * 本地文件的路径与活读地址。`paths` 是目标可能指的路径（`localPaths`）：不止一个时逐个 stat，取第一个存在的，都不存在时用第一个；
  * 问到之前 `path` 是第一个、`url` 为 null。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
- * `named`：这处能给出文件库的文件（有快照或读取地址），名字要按文件库登记的来。
+ * `snapName` 是快照记下的文件名，`paths` 里取叫这个名字的。`named`：这处能给出文件库的文件（有快照或读取地址），名字要按文件库登记的来。
  */
 export function useLocalFile(
 	env: EmbedEnv,
 	paths: readonly string[],
 	enabled: boolean,
 	named = false,
+	snapName?: string,
 ): LocalFile {
 	const library = useLibraryPath(paths, named && !env.readOnly);
+	const known =
+		(snapName && paths.find((p) => fileNameOf(p) === snapName)) || library;
 	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
 	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
 	const needRoot = orb !== null && direct === null;
@@ -135,11 +138,14 @@ export function useLocalFile(
 		staleTime: 30_000,
 	});
 	const settling = probing && found.isPending;
-	const path = library ?? found.data ?? candidates[0] ?? null;
+	const path =
+		(known && resolveLocalPath(known, base)) ??
+		found.data ??
+		candidates[0] ??
+		null;
 	return {
 		path,
-		written:
-			library ?? paths[path === null ? 0 : candidates.indexOf(path)] ?? "",
+		written: known ?? paths[path === null ? 0 : candidates.indexOf(path)] ?? "",
 		url: orb && path && !settling ? threadOrbFileUrl(env.threadId, path) : null,
 		pending: (needRoot && root.isPending) || settling,
 	};
