@@ -60,7 +60,7 @@ func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage, AvatarCharacter: req.AvatarCharacter}
 	if req.Duties != nil {
 		p.Duties = *req.Duties
 	}
@@ -76,7 +76,8 @@ func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func assistantIdentityJSON(p identity.Profile) apigen.AssistantIdentity {
-	out := apigen.AssistantIdentity{Name: nonEmpty(p.Name), Title: nonEmpty(p.Title), AvatarIcon: nonEmpty(p.AvatarIcon), AvatarImage: nonEmpty(p.AvatarImage)}
+	out := apigen.AssistantIdentity{Name: nonEmpty(p.Name), Title: nonEmpty(p.Title), AvatarIcon: nonEmpty(p.AvatarIcon), AvatarImage: nonEmpty(p.AvatarImage),
+		AvatarCharacter: nonEmpty(p.AvatarCharacter)}
 	if p.Duties != "" {
 		out.Duties = &p.Duties
 	}

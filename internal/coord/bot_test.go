@@ -61,6 +61,16 @@ func TestUpdateProfileOwnerTurn(t *testing.T) {
 	assert.Nil(t, b.AvatarIcon, "换成图片后图标清除")
 	assert.Equal(t, png, deref(b.AvatarImage))
 
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"avatarCharacter":"owl"}`, true))
+	b = e.primary()
+	assert.Equal(t, "owl", deref(b.AvatarCharacter))
+	assert.NotEqual(t, png, deref(b.AvatarImage), "图片换成角色的静态小头像")
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":"搭档"}`, true))
+	assert.Equal(t, "owl", deref(e.primary().AvatarCharacter), "没给的字段不变")
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":"工程搭档","avatarImage":"`+png+`"}`, true))
+	b = e.primary()
+	assert.Nil(t, b.AvatarCharacter, "换成图片后角色清除")
+
 	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":""}`, true))
 	assert.Nil(t, e.primary().Title, "空串清除")
 
@@ -162,7 +172,7 @@ func TestBotSelfToolsConfirmInAutoTurn(t *testing.T) {
 	withBots(ce.env)
 	asst := ce.assistant()
 
-	r := ce.call(asst, ToolUpdateProfile, `{"name":"小狐","persona":"更俏皮一点。"}`, false)
+	r := ce.call(asst, ToolUpdateProfile, `{"name":"小狐","persona":"更俏皮一点。","avatarCharacter":"owl"}`, false)
 	m := resultMap(t, r)
 	assert.Equal(t, "awaiting_owner", m["status"])
 	assert.Nil(t, ce.primary().Name, "批准之前不改")
@@ -179,16 +189,18 @@ func TestBotSelfToolsConfirmInAutoTurn(t *testing.T) {
 	require.NoError(t, json.Unmarshal(pending(t, ce.th, asst.ID)[0], &f))
 	oryn := f["oryn"].(map[string]any)
 	assert.Equal(t, ToolUpdateProfile, oryn["action"])
-	assert.Equal(t, "name, persona", oryn["targetLabel"])
+	assert.Equal(t, "name, persona, avatar", oryn["targetLabel"])
 	// 卡面：对象是 Bot 的名字（主 Bot 还没有名字时取新名字），逐项列出改动；字段名不进显示文字
 	assert.Equal(t, map[string]any{"kind": cardUpdateProfile, "object": "小狐", "reason": reasonUnattended,
-		"facts": []any{map[string]any{"key": "name", "value": "— → 小狐"}, map[string]any{"key": "persona", "value": "更俏皮一点。"}}}, oryn["card"])
+		"facts": []any{map[string]any{"key": "name", "value": "— → 小狐"}, map[string]any{"key": "persona", "value": "更俏皮一点。"},
+			map[string]any{"key": "avatar", "value": "owl", "code": "owl"}}}, oryn["card"])
 	assert.Contains(t, f["message"], "更俏皮一点。")
 
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(profileCard, true)))
 	assert.Equal(t, "[Oryn confirmation · automatic] update_profile bot_primary: approved and done.\nSubject: \"小狐\"\n\n"+nextEpisodeNote, ce.result())
 	assert.Equal(t, "小狐", deref(ce.primary().Name))
 	assert.Equal(t, "更俏皮一点。", ce.primary().Persona)
+	assert.Equal(t, "owl", deref(ce.primary().AvatarCharacter))
 
 	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(skillCard, true)))
 	ce.result()

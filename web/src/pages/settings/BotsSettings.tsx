@@ -53,6 +53,7 @@ import {
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { useAsync } from "../../components/settings/useAsync";
+import type { Avatar } from "../../components/ui/AvatarTile";
 import { Badge, Callout } from "../../components/ui/data";
 import { AssistantAvatar } from "../../components/ui/IdentityAvatar";
 import { Icon } from "../../components/ui/icons";
@@ -216,7 +217,7 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const [title, setTitle] = useState("");
 	const [duties, setDuties] = useState("");
 	const [persona, setPersona] = useState("");
-	const [avatar, setAvatar] = useState<Schemas["AvatarIdentity"]>({});
+	const [avatar, setAvatar] = useState<Avatar>({});
 	const draft = { name, title, duties, persona, avatar };
 	const [saved, setSaved] = useState(draft);
 	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
@@ -236,7 +237,8 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 			const value = text[key].trim();
 			if (value) body[key] = value;
 		}
-		if (avatar.avatarImage) body.avatarImage = avatar.avatarImage;
+		if (avatar.avatarCharacter) body.avatarCharacter = avatar.avatarCharacter;
+		else if (avatar.avatarImage) body.avatarImage = avatar.avatarImage;
 		else if (avatar.avatarIcon) body.avatarIcon = avatar.avatarIcon;
 		const finish = (botId: string) => {
 			const closed = settle(draft, () => {
@@ -377,6 +379,7 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 					)}
 				</FormField>
 				<AvatarEditor
+					characters
 					value={avatar}
 					busy={busy}
 					resetLabel={t("appearance.avatarReset")}
