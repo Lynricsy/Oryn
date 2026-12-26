@@ -22,6 +22,10 @@ type Answer struct {
 	// Supplement 为真表示这是顾问提醒之后的补充：前面已有说完的结论，其后来过顾问意见。为假的另起一段（第一次说完，或后台任务等
 	// 又唤醒了 agent）。
 	Supplement bool
+	// Version 是当前正文的版本：原文是 1，agent 每修订一次加一（revise.go）。
+	Version int
+	// Absorbed 为真表示它已经并进前面那段的整篇重写，不再单独算一段（Answers 不返回）。
+	Absorbed bool
 }
 
 // AnswerTracker 按顺序读条目，得出当前这一轮说完的答复。零值可用。
@@ -47,6 +51,8 @@ type answerFrame struct {
 	CustomType  string `json:"customType"`
 	Attribution string `json:"attribution"`
 	Synthetic   bool   `json:"synthetic"`
+	ToolName    string `json:"toolName"`
+	IsError     bool   `json:"isError"`
 }
 
 // AddEntry 读一条活动分支上的条目。
@@ -88,6 +94,10 @@ func (t *AnswerTracker) add(e Entry, msg json.RawMessage) {
 		t.wake()
 	case "assistant":
 		t.assistant(e, f.StopReason, contentText(msg))
+	case "toolResult":
+		if f.ToolName == ToolReviseAnswer && !f.IsError {
+			t.revise(msg)
+		}
 	}
 }
 
@@ -110,7 +120,7 @@ func (t *AnswerTracker) wake() {
 }
 
 func (t *AnswerTracker) assistant(e Entry, stop, text string) {
-	a := Answer{Seq: e.Seq, EntryID: e.EntryID, Text: text, Supplement: t.advised}
+	a := Answer{Seq: e.Seq, EntryID: e.EntryID, Text: text, Supplement: t.advised, Version: 1}
 	blank := strings.TrimSpace(text) == ""
 	if !blank {
 		t.last = a
@@ -147,7 +157,7 @@ func (t *AnswerTracker) Answers() []Answer {
 		a.Supplement = false
 		return []Answer{a}
 	}
-	return t.answers
+	return slices.DeleteFunc(slices.Clone(t.answers), func(a Answer) bool { return a.Absorbed })
 }
 
 // contentText 取消息的正文：text 块以 "\n" 连接，与 ParseMessage 相同。
@@ -165,7 +175,7 @@ func contentText(msg json.RawMessage) string {
 	return strings.Join(text, "\n")
 }
 
-// LastTurn 从活动分支末尾往回收集最后一轮（工具结果不留）。Back 返回假时已收集完。最后一轮没有正文时接着看上一轮；ThisTurn 为真
+// LastTurn 从活动分支末尾往回收集最后一轮（工具结果只留修订答复的）。Back 返回假时已收集完。最后一轮没有正文时接着看上一轮；ThisTurn 为真
 // 时只有 agent 还没回应才往上看，它回应了却没有正文（只有图片、视图、工具）就是没有。Until 不为零时晚于它（毫秒）的条目不算，且
 // 只看那一轮。
 type LastTurn struct {
@@ -193,7 +203,7 @@ func (l *LastTurn) Back(e Entry) (more bool) {
 	}
 	m, ok := ParseMessage(e)
 	switch {
-	case !ok || m.Role == "toolResult":
+	case !ok || m.Role == "toolResult" && m.ToolName != ToolReviseAnswer:
 	case m.Role == "user" && !m.Synthetic:
 		return l.boundary()
 	default:

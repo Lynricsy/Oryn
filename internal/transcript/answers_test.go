@@ -18,6 +18,8 @@ type answerCase struct {
 	Answers  []struct {
 		Index      int  `json:"index"`
 		Supplement bool `json:"supplement"`
+		// Text 是修订后的正文；没写时不核对
+		Text string `json:"text"`
 	} `json:"answers"`
 }
 
@@ -57,6 +59,9 @@ func TestAnswers(t *testing.T) {
 				for i, want := range c.Answers {
 					assert.EqualValues(t, want.Index, got[i].Seq)
 					assert.Equal(t, want.Supplement, got[i].Supplement)
+					if want.Text != "" {
+						assert.Equal(t, want.Text, got[i].Text)
+					}
 				}
 			}
 			// agent_end 里的消息没有条目 id，正文相同
