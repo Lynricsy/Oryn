@@ -751,6 +751,8 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 
 type sendMessageArgs struct {
 	ThreadID string `json:"threadId"`
+	// Threads 与 ThreadID 二选一：同一段正文发给多条线程（sendmany.go）。
+	Threads []sendTarget `json:"threads"`
 	// Space 是 Space 名字（与 threadId 二选一）：消息发给该 Space 的协调对话。全局助手的照发给线程的办法投递、收回报（M19）；
 	// Space 协调者的走 spacemsg.go，也接受 id。
 	Space   string `json:"space"`
@@ -803,6 +805,9 @@ func label(s string) string {
 func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	var a sendMessageArgs
 	err := decodeArgs(c.Args, &a)
+	if err == nil && len(a.Threads) > 0 && strings.TrimSpace(a.Message) != "" {
+		return s.sendToMany(ctx, c, a)
+	}
 	defer func() {
 		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionSendMessage), a.ThreadID, "", a.Message, err)
 	}()
@@ -842,45 +847,59 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation)")
 		return nil, err
 	}
-	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
-	// 别的协调对话的登记都不受影响
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	seq0 := s.curSeq()
-	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
-	hasPrev := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var n int
+	if n, err = s.sendToThread(ctx, c, a.ThreadID, a.Message, a.Steer == nil || *a.Steer, ""); err != nil {
 		return nil, err
-	}
-	gen, err := s.arm(ctx, a.ThreadID, c.ThreadID, s.nowMs())
-	if err != nil {
-		return nil, err
-	}
-	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen, Peer: c.ThreadID}, nil); err != nil {
-		if hasPrev {
-			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
-				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
-			}
-		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
-			slog.Warn("coord: 撤回回报登记失败", "thread", a.ThreadID, "err", derr)
-		}
-		return nil, err
-	}
-	s.setArmed(gen, seq0, prev.Gen)
-	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
-	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID}); derr != nil {
-		slog.Warn("coord: 结清已通知的回报失败", "thread", a.ThreadID, "err", derr)
-	}
-	if s.afterSend != nil {
-		s.afterSend()
 	}
 	res := map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}
-	if n, werr := s.th.WaitingCount(ctx, a.ThreadID); werr == nil && n > 0 {
+	if n > 0 {
 		res["waiting"] = n
 		res["note"] = fmt.Sprintf("accepted but not handed to the agent yet: %d message(s) are waiting in this thread, usually while its environment wakes up or the agent starts. They are kept and delivered in order; do not send this message again.", n)
 	}
 	return res, nil
+}
+
+// sendToThread 登记回报并把 body 投给 threadID，返回那条线程里还没交给 agent 的消息数；目标与限流由调用方先核对。key 非空时按它去重
+// （AutoMessage.Key）。
+//
+// 调用方持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
+// 别的协调对话的登记都不受影响。
+func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body string, steer bool, key string) (waiting int, err error) {
+	seq0 := s.curSeq()
+	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: threadID, ReportTo: c.ThreadID})
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	gen, err := s.arm(ctx, threadID, c.ThreadID, s.nowMs())
+	if err != nil {
+		return 0, err
+	}
+	text := s.sourceLine(c) + "\n" + body
+	if _, err = s.th.Deliver(ctx, threadID, threads.AutoMessage{Text: text, Steer: steer, Tag: gen, Peer: c.ThreadID, Key: key}, nil); err != nil {
+		if hasPrev {
+			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
+				slog.Warn("coord: 恢复回报登记失败", "thread", threadID, "err", rerr)
+			}
+		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: threadID, Gen: gen}); derr != nil {
+			slog.Warn("coord: 撤回回报登记失败", "thread", threadID, "err", derr)
+		}
+		return 0, err
+	}
+	s.setArmed(gen, seq0, prev.Gen)
+	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
+	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: threadID, ReportTo: c.ThreadID}); derr != nil {
+		slog.Warn("coord: 结清已通知的回报失败", "thread", threadID, "err", derr)
+	}
+	if s.afterSend != nil {
+		s.afterSend()
+	}
+	if n, werr := s.th.WaitingCount(ctx, threadID); werr == nil {
+		waiting = n
+	}
+	return waiting, nil
 }
 
 // ---- archive_thread ----

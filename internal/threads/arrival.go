@@ -64,6 +64,20 @@ func (s *Service) SendArrived(ctx context.Context, threadID, key string) (SendAr
 	return SendPending, nil
 }
 
+// SendAcceptedAt 返回 threadID 收下 AutoMessage.Key 为 key 的投递的时间（毫秒）：排着、写出了、送达了都算；没收过或确定没有执行的是 0，可以再投。
+// unsure 为真表示收下它的进程没了，不知道执行没有（同 SendUnsure），不能重投。
+func (s *Service) SendAcceptedAt(ctx context.Context, threadID, key string) (at int64, unsure bool, err error) {
+	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+	if err != nil || len(rows) == 0 {
+		return 0, false, err
+	}
+	m := rows[0]
+	if m.State == sendReturned && m.Unsure == 0 {
+		return 0, false, nil
+	}
+	return m.CreatedAt, m.State == sendReturned, nil
+}
+
 // inputTaken 报告主会话里有没有归属于投递 own 的那条 user 消息；same 是正文相同、可能执行过的投递（含它自己）。
 func (s *Service) inputTaken(ctx context.Context, own db.TaggedInput, same []db.TaggedInput) (bool, error) {
 	id := own.ThreadID + "/" + own.Tag

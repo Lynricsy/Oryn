@@ -1360,7 +1360,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 |`overlap = allow` 并存的未结束运行|≤3，超出记 `skipped`（`error = overlap_cap`）|
 |运行记录|每个定时保留最近 200 条（未结束的不裁剪）|
 |宿主工具单次调用|60 秒超时|
-|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
+|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟（`threads` 按条数算）；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
 |agent 定义的定时（`createdBy = agent`）|启用中的 ≤20（另受全库 200 约束；两种模式都算，agent 改写一个主人启用中的定时后它也计入）；`new_thread` 模式间隔 ≥15 分钟（cron 取接下来 7 次触发的最小间隔）、`overlap` 只能 `skip`、`keepLast` 更新时不得调小；违反 → `invalid_schedule` / `schedule_limit`|
 |orb 内 agent|每线程未归档的直接子线程 ≤10；父子深度 ≤3；全库 agent 创建的线程 ≤30 / 小时|
 |`read_thread`、`thread://`|默认最近 6 条消息、上限 30；单条一段 ≤8000 字符，按 `seq` + `offset` + `check` 续读；一次合计 ≤40000 字符|
@@ -1414,6 +1414,16 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
 **受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
+
+**一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
+
+- 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
+- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent；`already_sent` = 重试时发现已经发过；`unconfirmed` = 重试时发现发过、但收下它的进程没了，不知道执行没有；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等）。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
+- 一条都没发出去时结果是出错（`not_sent` 或 `rate_limited`），首行之后仍附 `results`（Core 对出错的结果只保留文本）。
+- 一次最多 20 条线程：每条线程都会送回一份回报，额度也只有每 10 分钟 60 条。
+- 限流按条数从单发的同一份额度里扣；放不下时一条都不发、不扣额度，错误里写明还剩几条、几分钟后放得下。越界的不占额度，已经发过的也不占。
+- 重试：同一个对话 10 分钟内用 `threads` 给同一条线程发同样的正文（含 `note`）不会再发，时限从那条线程收下时算起；确定没有执行、已经退回的照常补发，不知道执行没有的不补发；去重键存在 `thread_sends`，控制面重启后仍有效。单发不去重，确实要再说一遍用 `threadId`。
+- 同一条线程给了两段不同的 `note`、超过 20 条、与单发的参数混用：`invalid`，整批不发。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0186`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
