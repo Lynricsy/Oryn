@@ -271,6 +271,41 @@ func TestDeskAppsLaunch(t *testing.T) {
 	assert.Len(t, e.fakeAppRuns("terminal"), 1, "no launch while the agent works")
 }
 
+// 编辑器把扩展登录信息的密文存在数据目录里，用本屏的密钥环加密：非 main 屏各用自己的目录，否则各屏会互相冲掉；
+// main 沿用默认目录，别的应用不带这个参数。
+func TestDeskAppsLaunchEditorDataDir(t *testing.T) {
+	writeTestManifest(t)
+	e := newScreensEnv(t, nil)
+	e.wait("display ready", displayIs(true))
+	a := e.ensureScreen("a")
+	for _, d := range []*desktop{e.rt.desk, a} {
+		for _, id := range []string{"vscode", "terminal"} {
+			require.NoError(t, d.launchApp(t.Context(), id))
+		}
+	}
+	dataDir := func(logDir, id string) []string {
+		t.Helper()
+		var run fakeAppRun
+		require.Eventually(t, func() bool {
+			b, _ := os.ReadFile(filepath.Join(logDir, "app-"+id+".log"))
+			for line := range strings.Lines(string(b)) {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "fakeapp-gui "); ok {
+					return json.Unmarshal([]byte(v), &run) == nil
+				}
+			}
+			return false
+		}, 10*time.Second, 10*time.Millisecond, "%s started", id)
+		t.Cleanup(func() { _ = procgroup.Kill(run.Pid) })
+		return slices.DeleteFunc(run.Args, func(s string) bool { return !strings.HasPrefix(s, "--user-data-dir") })
+	}
+	logs := e.home(".cache", "oryn", "logs", "desktop")
+	assert.Empty(t, dataDir(logs, "vscode"))
+	assert.Empty(t, dataDir(logs, "terminal"))
+	aLogs := filepath.Join(logs, "screens", "a")
+	assert.Equal(t, []string{"--user-data-dir=" + e.home(".oryn", "desktop", "screens", "a", "vscode")}, dataDir(aLogs, "vscode"))
+	assert.Empty(t, dataDir(aLogs, "terminal"))
+}
+
 // chromium 的启动走浏览器启动（Profile 未定时的 not_ready 与 /desktop/browser/start 同一条路径，等满 30s，不在这里测）：
 // 定为不用 Profile 之后浏览器跑起来，chromium 为 running。
 func TestDeskAppsLaunchChromium(t *testing.T) {

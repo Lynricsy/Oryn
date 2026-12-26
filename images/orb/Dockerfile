@@ -66,6 +66,7 @@ RUN case "$TARGETARCH" in amd64) a=x86_64 ;; arm64) a=aarch64 ;; *) exit 1 ;; es
 # 桌面应用（M25）：终端用 xfce4-terminal 而不是 Amp 用的 foot——foot 只支持 Wayland，orb 桌面是 X11（Xvnc）；
 # xfce4-terminal 是 GTK3（VTE），不需要 OpenGL，无障碍树可读。文件管理器 pcmanfm（Arch 的 pcmanfm 就是 GTK3 版）、编辑器 mousepad。
 # dbus、at-spi2-core 本是 chromium 的依赖，显式列出，免得上游依赖变化后被带走：orbd 靠它们起 session dbus 与 AT-SPI。
+# gnome-keyring 提供 Secret Service（密钥环），libsecret 带 secret-tool；启动方式见下面的 keyring-daemon.sh。
 # mesa 同理（chromium、tigervnc 的依赖）：桌面 Chromium 的 WebGL 跑在它的 llvmpipe 上（orbd browserArgs 的 --use-angle=gl）。
 # adwaita-icon-theme-legacy 同理（gtk3 的依赖）：pcmanfm 的图标 system-file-manager 只有这个主题里有。
 # Docker（M11a 嵌套 Docker）：docker（含 dockerd、docker-init、docker-proxy，依赖 containerd、runc）与 buildx / compose 插件
@@ -91,7 +92,7 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
       python-numpy python-pandas python-scipy python-matplotlib python-pillow python-requests python-beautifulsoup4 \
       python-lxml python-yaml python-openpyxl python-xlsxwriter python-docx python-pypdf python-reportlab python-typing_extensions \
       tigervnc xorg-setxkbmap xkeyboard-config openbox chromium xorg-xsetroot \
-      xfce4-terminal mousepad pcmanfm dbus at-spi2-core mesa adwaita-icon-theme-legacy \
+      xfce4-terminal mousepad pcmanfm dbus at-spi2-core gnome-keyring libsecret mesa adwaita-icon-theme-legacy \
       ttf-liberation noto-fonts-cjk noto-fonts-emoji xorg-xdpyinfo xorg-xwininfo xorg-xprop xorg-xauth xclip \
  && printf '%s\n' 'en_US.UTF-8 UTF-8' > /etc/locale.gen && locale-gen \
  && php -r 'foreach (["curl", "iconv", "mbstring", "openssl", "pdo_sqlite", "sqlite3", "zip"] as $extension) { if (!extension_loaded($extension)) { echo "extension=$extension\n"; } }' > /etc/php/conf.d/oryn.ini \
@@ -125,6 +126,15 @@ RUN meta="$(curl -fsSL https://pypi.org/pypi/python-pptx/json)" \
 COPY --chmod=0644 chromium-policy.json /etc/chromium/policies/managed/oryn.json
 RUN jq -e . /etc/chromium/policies/managed/oryn.json \
  && test "$(stat -c '%U:%G %a' /etc/chromium/policies/managed/oryn.json)" = 'root:root 644'
+# 密钥环：按需激活时改走包装脚本（先补一个已解锁的默认密钥环）。/usr/local/share 在 session dbus 的查找顺序里先于 /usr/share，
+# 同名激活文件以这里的为准；从软件包自带的文件改写，参数跟随上游。
+COPY --chmod=0755 keyring-daemon.sh /usr/local/lib/oryn/keyring-daemon.sh
+RUN install -d /usr/local/share/dbus-1/services \
+ && for name in org.freedesktop.secrets org.gnome.keyring org.freedesktop.impl.portal.Secret; do \
+      sed 's|^Exec=/usr/bin/gnome-keyring-daemon |Exec=/usr/local/lib/oryn/keyring-daemon.sh |' \
+        "/usr/share/dbus-1/services/$name.service" > "/usr/local/share/dbus-1/services/$name.service" \
+      && grep -q '^Exec=/usr/local/lib/oryn/keyring-daemon.sh ' "/usr/local/share/dbus-1/services/$name.service" || exit 1; \
+    done
 ENV ORYN_DESKTOP=1
 # gdk-pixbuf（≥2.44）经 glycin 解码图片与图标，glycin 默认把解码器放进 bwrap 沙箱。orb 的 seccomp 允许 userns 但不允许
 # mount，bwrap 报「Failed to make / slave」；glycin 的可用性检测只认几种 namespace 报错，误判 bwrap 可用，pcmanfm、mousepad
