@@ -1598,6 +1598,8 @@
 		"edit": "Edit",
 		"promote": "Send now",
 		"remove": "Remove",
+		"removed": "Queued message deleted",
+		"undo": "Undo",
 		"heading": "Queued",
 		"steering": "Steering",
 		"followUp": "Follow-up",

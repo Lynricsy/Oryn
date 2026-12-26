@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import i18n from "../../i18n";
 import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
+import { parseAttachmentBlock } from "../../lib/attachments";
 import { chatImageOrigin } from "../../lib/chat-image-origin";
 import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
@@ -25,8 +26,14 @@ import {
 	parseQueueMessage,
 } from "../../lib/queue-message";
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
-import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
+import type {
+	OmpCommand,
+	RpcGetQueueResult,
+	RpcQueuedMessage,
+} from "../../omp/types";
 import { neverSent, realtime } from "../../realtime/socket";
+import { isThreadBusy, promptFrame } from "../../state/actions";
+import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	currentQueueEdit,
 	dropQueueEdit,
@@ -64,6 +71,11 @@ import {
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 import { QueueCard, QueueSection } from "./QueueCard";
+import {
+	addRestoredAttachments,
+	draftFromLeafSwitch,
+	splitRestoredDrafts,
+} from "./rewind";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -87,9 +99,11 @@ function attachmentThumbById(
 }
 
 /** 改动排队的消息；没做成的说明没有改动，重连后也不补做：那时排着的可能已经不是这些。 */
-async function run(threadId: string, frame: OmpCommand) {
+async function run(threadId: string, frame: OmpCommand): Promise<boolean> {
+	let done = false;
 	try {
 		await realtime.cmd(threadId, frame);
+		done = true;
 	} catch (e) {
 		showToast({
 			tone: "err",
@@ -99,11 +113,89 @@ async function run(threadId: string, frame: OmpCommand) {
 		});
 	}
 	await refreshQueue(threadId).catch(() => undefined);
+	return done;
 }
 
-async function refreshQueue(threadId: string) {
+async function refreshQueue(threadId: string): Promise<RpcGetQueueResult> {
 	const data = await realtime.cmd(threadId, { type: "get_queue" });
 	getThreadStore(threadId).getState().patchLocal({ queueItems: data });
+	return data;
+}
+
+/** 删除一条排队消息，提示里可以撤销。别的 agent 发来的不给撤销：重新排队就成了主人发的。 */
+async function removeQueued(
+	threadId: string,
+	item: RpcQueuedMessage,
+	lane: QueueLane,
+	fromAgent: boolean,
+) {
+	const list = getThreadStore(threadId).getState().queueItems?.[lane] ?? [];
+	const ahead = list
+		.slice(
+			0,
+			list.findIndex((i) => i.id === item.id),
+		)
+		.map((i) => i.id);
+	const removed = await run(threadId, {
+		type: "queue_remove",
+		queueId: item.id,
+	});
+	if (!removed || fromAgent) return;
+	showToast({
+		text: i18n.t("queue.removed"),
+		action: {
+			label: i18n.t("queue.undo"),
+			run: () => void requeue(threadId, item, lane, ahead),
+		},
+	});
+}
+
+/**
+ * 撤销删除：按原样重新排队（正文、内联图片、附件 id），再挪回原来排在它前面的那几条（`ahead`）之后。那一轮已经结束时照
+ * 平常发送；没发成时放回输入框，不丢内容。
+ */
+async function requeue(
+	threadId: string,
+	item: RpcQueuedMessage,
+	lane: QueueLane,
+	ahead: readonly string[],
+) {
+	const { attachments } = parseAttachmentBlock(item.text);
+	const { text } = draftFromLeafSwitch({ editorText: item.text }, []);
+	const state = getThreadStore(threadId).getState();
+	const known = new Set(state.queueItems?.[lane].map((i) => i.id));
+	const busy = isThreadBusy(state);
+	try {
+		await realtime.cmd(
+			threadId,
+			promptFrame(
+				!busy ? "prompt" : lane === "steering" ? "steer" : "follow_up",
+				text,
+				item.images ?? [],
+				attachments.flatMap((a) => a.id ?? []),
+				attachments.flatMap((a) => a.fileId ?? []),
+			),
+		);
+	} catch (e) {
+		showToast({ tone: "err", text: describeError(e, i18n.t) });
+		const { texts, items } = await splitRestoredDrafts(threadId, [
+			{ editorText: item.text, editorImages: item.images },
+		]);
+		if (texts[0]) insertIntoComposer(threadId, texts[0], { own: true });
+		addRestoredAttachments(threadId, items);
+		return;
+	}
+	if (!busy) return;
+	const list = (await refreshQueue(threadId).catch(() => null))?.[lane] ?? [];
+	const at = list.findIndex((i) => !known.has(i.id));
+	const to = list.filter((i) => ahead.includes(i.id)).length;
+	if (at > to)
+		await run(threadId, {
+			type: "queue_move",
+			queueId: list[at]?.id ?? "",
+			toIndex: to,
+			toLane: lane,
+		});
 }
 
 async function saveEdit(
@@ -720,7 +812,7 @@ function Item({
 						box="xs"
 						label={t("queue.remove")}
 						onClick={() =>
-							void run(threadId, { type: "queue_remove", queueId: item.id })
+							void removeQueued(threadId, item, lane, parsed.oryn !== null)
 						}
 					/>
 				</div>

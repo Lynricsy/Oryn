@@ -1598,6 +1598,8 @@
 		"edit": "编辑",
 		"promote": "提前发送",
 		"remove": "删除",
+		"removed": "已删除这条排队消息",
+		"undo": "撤销",
 		"heading": "排队中",
 		"steering": "引导",
 		"followUp": "排队",

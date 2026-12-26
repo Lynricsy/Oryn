@@ -129,7 +129,7 @@ export function EmbedMedia({
 		? assets.blob(snap.sha256)
 		: source.kind === "http"
 			? source.url
-			: file.url;
+			: (env.libraryUrl?.(target) ?? file.url);
 	const [failed, setFailed] = useState<string | null>(null);
 	if (live || (!src && file.pending))
 		return (
