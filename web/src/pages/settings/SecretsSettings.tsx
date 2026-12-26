@@ -335,12 +335,15 @@ export default function SecretsSettings(): ReactNode {
 /** 只给一个项目用的密钥在各自的项目设置里，这里列出入口。 */
 function ProjectSecretsGroup(): ReactNode {
 	const { t } = useTranslation();
-	const projects = useProjects().data?.projects;
-	if (!projects?.length) return null;
+	const query = useProjects();
+	const projects = query.data?.projects;
+	if (projects?.length === 0) return null;
 	return (
 		<Group id="project-secrets" title={t("secrets.projects")}>
+			<LoadError query={query} />
+			{query.isPending && <Skeleton count={2} />}
 			<GroupList>
-				{projects.map((p) => (
+				{projects?.map((p) => (
 					<GroupRow
 						key={p.id}
 						leading={<ProjectBadge name={p.name} icon={p.icon} size={28} />}

@@ -49,6 +49,7 @@ import {
 import { SettingsHead } from "./settings/SettingsHead";
 import { SettingsNav } from "./settings/SettingsNav";
 import { useRowAnchor } from "./settings/useRowAnchor";
+import { useScrollMemory } from "./settings/useScrollMemory";
 
 // 首页、账户和常用外观项直接可用，其余分区不让设置首页连带下载编辑器、文件树和转录。
 const VIEWS: Record<SettingsSection, ComponentType<{ tab: string }>> = {
@@ -103,6 +104,10 @@ export function SettingsPage({
 	const sidebarToggle = useSidebarToggleShown();
 	const contentRef = useRef<HTMLDivElement>(null);
 	useRowAnchor(contentRef);
+	const tab = section ? settingsTabAt(section, location) : "";
+	const place = location.pathname + tab;
+	const scrollRef = useRef<HTMLDivElement>(null);
+	useScrollMemory(scrollRef, contentRef, place);
 	const railRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (location.pathname) revealCurrentRow(railRef.current);
@@ -128,7 +133,6 @@ export function SettingsPage({
 	const moved = movedRowPath(location);
 	if (moved) return <Navigate to={moved} replace />;
 	const View = section ? VIEWS[section] : null;
-	const tab = section ? settingsTabAt(section, location) : "";
 	// 单个 Bot 的详情与导入页有自己的标题和返回
 	const ownHead =
 		section === "bots" && location.pathname !== `/settings/bots${tab}`;
@@ -212,9 +216,10 @@ export function SettingsPage({
 						<SettingsNav variant="rail" />
 					</div>
 				)}
-				{/* 换页、换标签从头看起：key 换了滚动位置跟着归零 */}
+				{/* 换页、换标签从头看起：key 换了滚动位置跟着归零；返回时由 useScrollMemory 放回原处 */}
 				<div
-					key={location.pathname + tab}
+					key={place}
+					ref={scrollRef}
 					className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-safe sm:px-6"
 					style={{ scrollPaddingTop: topInset || undefined }}
 				>
