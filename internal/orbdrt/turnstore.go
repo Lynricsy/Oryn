@@ -128,6 +128,8 @@ type snapshotTurn struct {
 	Started int64    `json:"started,omitempty"`
 	Saved   []string `json:"saved,omitempty"`
 	Mixed   bool     `json:"mixed,omitempty"`
+	// Resumed 表示收尾之后又动过手：End 之后的改动没有记下来，首尾两棵树说不全这一轮
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 type snapshotIndex struct {
@@ -268,6 +270,24 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		}
 	}
 	return r.writeSnapshotIndex(ctx, top, idx, refs)
+}
+
+// markResumed 记下 turn 收尾之后又动过手；没有它的记录就不用记。
+func (r *Runtime) markResumed(ctx context.Context, top, turn string) error {
+	idx, err := r.readSnapshotIndex(ctx, top)
+	if err != nil {
+		return err
+	}
+	s := idx.find(turn)
+	switch {
+	case s == nil || s.Reason != "" || s.Resumed:
+		return nil
+	case s.End == "": // 上一个进程没来得及收尾，不会再有收拍
+		s.Reason = "misaligned"
+	default:
+		s.Resumed = true
+	}
+	return r.writeSnapshotIndex(ctx, top, idx, "")
 }
 
 func (r *Runtime) snapshotRange(ctx context.Context, top, turn string) (gitRange, string) {
