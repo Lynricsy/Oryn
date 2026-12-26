@@ -144,7 +144,7 @@ export function Breakdown({
 									<ModelLogo model={g.key} size={14} />
 								)}
 								{by === "provider" && g.key !== OTHER_KEY && (
-									<ModelLogo model={`${g.key}/`} size={14} />
+									<ModelLogo provider={g.key} size={14} />
 								)}
 								<span className="min-w-0 py-1">
 									<span className="block truncate text-fg text-sm">
