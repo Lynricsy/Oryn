@@ -5674,6 +5674,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **只对当时那个对象有意义的**：`abort_and_prompt`（要停的回合）、`steer_subagent`（收件的子 agent）没写给 agent 就重启，或确定没有送到进程就退出的，不续投，还给主人（`aborting`；子 agent 的 `device` 为 `recalled-<id>-<子 agent>`）：不停任何回合，也不交给同名的另一个子 agent。
 - **子 agent 收下、没读到**：应答过的插话留到子 agent 结束或收下它的进程没了。进程没了时对照它自己的会话文件，没有读到的提示主人是哪个子 agent、几条，到它的页面取回；不重发。
 - **自动消息的副本**：不是主人写的（来源记在 `thread_sends.origin`）在草稿里单列为 `autoCopies`，不进 `conflicts`：只能复制或丢弃，不能放进输入框，否则会作为主人的话发出，绕过对自动消息的限制。不认识这个字段的旧网页看不到它，内容仍留着，刷新后可以复制。
+- **由发送队列负责到底的自动消息**（`AutoMessage.Kept`，键以 `kept_` 开头）：提问卡的结果、不受限的助手收件、事项通知。agent 应答之后，收下它的进程没了、会话记录追平后仍没有它，说明还排着没读到（Core 取出排着的消息时先写会话文件），换进程后再送。写出后又按过停止等分不清的不再送，留副本并通知主人；副本是 `Kept` 里给人看的文字，不是发给 agent 的正文。主人在提问卡上的回答进 `conflicts`，写明问的是什么、答了什么，可以取回重发；其余进 `autoCopies`。agent 应答之前失败的仍由发起方退避重投，同一个键不会送两次。
 - **停止时作废的**：Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功。控制面据此认出来：写出它之后又写过中止，而它既没进排队区也没进会话，就把正文与附件还给主人（`stopped`）。斜杠命令与模板展开后对不上，写出后没有开始过回合、也没有认不出的输入的，按无法确认还给主人（`unknown`），不自动重发。
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
 - **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。

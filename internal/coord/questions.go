@@ -579,11 +579,52 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 	}
 	bg := context.WithoutCancel(ctx)
 	owner := row.State == questionAnswered || row.State == questionDismissed
-	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message, OwnerReply: owner}, func(err error) {
-		go s.questionAcked(bg, row, err)
+	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message, Key: id, Kept: questionCopy(row, s.st.OwnerEnglish(ctx)), OwnerReply: owner}, func(err error) {
+		go s.questionAcked(bg, row, handedOver(err))
 	}); err != nil {
-		s.questionAcked(bg, row, err)
+		s.questionAcked(bg, row, handedOver(err))
 	}
+}
+
+// handedOver 是 AutoMessage.Kept 的一次投递对发起方的结果：已经把副本留给主人的（threads.CodeSendReturned）也算交出去了，不再投。
+func handedOver(err error) error {
+	if err != nil && errCode(err) == threads.CodeSendReturned {
+		return nil
+	}
+	return err
+}
+
+// questionCopy 是提问结果没法确认送达时留给主人的副本：写明问的是什么、当时答了什么，可以直接重发。问题与选项是协调者写的，其中的 @s: 不能在
+// 重发时变成密钥引用（见 quoteInert）。
+func questionCopy(row db.OwnerQuestion, en bool) string {
+	inert := func(text string) string { return strings.ReplaceAll(text, "@s:", "@s：") }
+	var opts []questionOption
+	var picked []int
+	_ = json.Unmarshal([]byte(row.Options), &opts)
+	_ = json.Unmarshal([]byte(row.Selected), &picked)
+	var parts []string
+	for _, i := range picked {
+		if i >= 0 && i < len(opts) {
+			parts = append(parts, inert(opts[i].Label))
+		}
+	}
+	if row.Answer != "" {
+		parts = append(parts, row.Answer)
+	}
+	q := inert(row.Question)
+	switch {
+	case row.State == questionAnswered && en:
+		return "My answer to \"" + q + "\": " + strings.Join(parts, "; ")
+	case row.State == questionAnswered:
+		return "对「" + q + "」的回答：" + strings.Join(parts, "；")
+	case row.State == questionDismissed && en:
+		return "I chose not to answer \"" + q + "\"."
+	case row.State == questionDismissed:
+		return "「" + q + "」我不回答了。"
+	case en:
+		return "The question \"" + q + "\" closed without an answer."
+	}
+	return "「" + q + "」没有等到回答就结束了。"
 }
 
 // questionAcked 记下一次投递的结果：送达，或按次数退避到下次。

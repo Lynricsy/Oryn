@@ -463,3 +463,36 @@ func TestQuestionTextCannotReferenceSecrets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"staging"}, secrets.ChatMentions(msg))
 }
+
+// 没法确认送达时留给主人的回答：看得出问的是什么、当时答了什么；协调者写的字不能在重发时变成密钥引用。
+func TestQuestionCopy(t *testing.T) {
+	row := db.OwnerQuestion{Question: "合并 @s:sec_1 吗？", Options: `[{"label":"合并"},{"label":"先等等"}]`, Selected: `[1]`, Answer: "周一再说", State: questionAnswered}
+	assert.Equal(t, "对「合并 @s：sec_1 吗？」的回答：先等等；周一再说", questionCopy(row, false))
+	assert.Equal(t, `My answer to "合并 @s：sec_1 吗？": 先等等; 周一再说`, questionCopy(row, true))
+	row.State = questionDismissed
+	assert.Equal(t, "「合并 @s：sec_1 吗？」我不回答了。", questionCopy(row, false))
+}
+
+// 副本已经留给主人的回答不再投，免得主人重发之后又来一份。
+func TestQuestionKeptCopyEndsDelivery(t *testing.T) {
+	e := newEnv(t, true)
+	var mu sync.Mutex
+	var sent []threads.AutoMessage
+	e.c.autoDeliver = func(_ context.Context, _ string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		sent = append(sent, m)
+		return nil, &threads.Error{Code: threads.CodeSendReturned, Message: "kept"}
+	}
+	chat := e.spaceChat(e.space("Alpha", ""))
+	id := e.ask(chat, yesNo)
+	require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, id, []int{0}, ""))
+	require.Eventually(t, func() bool { return e.question(id).DeliveredAt != nil }, 5*time.Second, time.Millisecond)
+	e.clk.Add(time.Hour)
+	e.c.questionTick(e.ctx)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, sent, 1)
+	assert.Equal(t, id, sent[0].Key)
+	assert.Contains(t, sent[0].Kept, "的回答：")
+}
