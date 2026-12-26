@@ -58,7 +58,12 @@ func TestBillingRecorder(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
 	})
-	srv := httptest.NewServer(h)
+	// 客户端读完响应时处理函数可能还没返回：等它收尾再核对。
+	done := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { done <- struct{}{} }()
+		h.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	for _, c := range [][4]string{
 		{"POST", "openai", "oryn-ph-openai", "openai|metered"},
@@ -72,6 +77,7 @@ func TestBillingRecorder(t *testing.T) {
 		seen = nil
 		r := do(t, c[0], srv.URL+"/llm/"+c[1]+"/v1/x", map[string]string{"X-Api-Key": c[2]})
 		r.Body.Close()
+		<-done
 		assert.Equal(t, 200, r.StatusCode, c)
 		var want []string
 		if c[3] != "" {
