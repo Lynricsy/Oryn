@@ -4,7 +4,7 @@
  * 每一块各取各的数：一处读不到只影响那一块。
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -49,11 +49,10 @@ import { nameGroups, rankGroups, seriesValues, TOP } from "./usage/series";
 import { ThreadHead, Threads } from "./usage/Threads";
 
 const MINUTE = 60_000;
-/** 整年的活动图十分钟重取一次 */
-const YEAR_POLL_MS = 10 * MINUTE;
+/** 活动、按小时与长时间范围十分钟重取一次：它们扫的行多，一分钟内也变不了多少 */
+const SLOW_POLL_MS = 10 * MINUTE;
 /** 组内最多取这么多项，其余由服务端合成「其他」 */
 const LIMIT = 50;
-const KEEP = { keep: true };
 
 const NONE: readonly string[] = [];
 
@@ -62,6 +61,10 @@ function shortNames(names: readonly string[]): [string, string][] {
 	const unique = [...new Set(names)];
 	return shortModelLabels(unique).map((s, i) => [unique[i] ?? s, s]);
 }
+
+/** 这份查询已有结论：拿到了当前条件的数据，或者读失败了 */
+const settled = (q: UseQueryResult): boolean =>
+	q.isError || (q.isSuccess && !q.isPlaceholderData);
 
 export function UsageTab({
 	params,
@@ -104,22 +107,31 @@ export function UsageTab({
 			? t("stats.short")
 			: "";
 
+	const opts = { keep: true, pollMs: w.days > 31 ? SLOW_POLL_MS : undefined };
 	const totalQ = useUsageStats(
 		{ ...scope, ...compare, groupBy: "total", series: w.grain },
 		true,
-		KEEP,
+		opts,
 	);
 	const modelQ = useUsageStats(
-		{ ...scope, groupBy: "model", series: w.grain, limit: LIMIT },
+		{ ...scope, groupBy: "model", series: w.grain, limit: LIMIT, tools: false },
 		true,
-		KEEP,
+		opts,
 	);
 	const otherQ = useUsageStats(
-		{ ...scope, groupBy: params.by, series: w.grain, limit: LIMIT },
+		{
+			...scope,
+			groupBy: params.by,
+			series: w.grain,
+			limit: LIMIT,
+			tools: false,
+		},
 		params.by !== "model",
-		KEEP,
+		opts,
 	);
 	const mainQ = params.by === "model" ? modelQ : otherQ;
+	// 先取首屏的合计与主图，再取下面几块，活动与按小时最后：大账本上同时发会互相拖慢
+	const headReady = settled(totalQ) && settled(mainQ);
 	const threadQ = useUsageStats(
 		{
 			...scope,
@@ -128,22 +140,30 @@ export function UsageTab({
 			series: w.grain,
 			limit: LIMIT,
 			models: true,
+			tools: false,
 		},
-		true,
-		KEEP,
+		headReady,
+		opts,
 	);
+	const restReady = headReady && settled(threadQ);
 	// 一天的分布看不出规律：只看一天时换成截至那天的 30 天
 	const hourWin = single ? daysWindow(30, w.from) : w;
 	const hourQ = useUsageStats(
-		{ ...scope, from: hourWin.from, to: hourWin.to, groupBy: "hourOfDay" },
-		true,
-		{ keep: true, pollMs: YEAR_POLL_MS },
+		{
+			...scope,
+			from: hourWin.from,
+			to: hourWin.to,
+			groupBy: "hourOfDay",
+			tools: false,
+		},
+		restReady,
+		{ keep: true, pollMs: SLOW_POLL_MS },
 	);
 	const year = weeksWindow(size === "s" ? 18 : 53, now);
 	const yearQ = useUsageStats(
-		{ ...scope, from: year.from, to: year.to, groupBy: "day" },
-		true,
-		{ keep: true, pollMs: YEAR_POLL_MS },
+		{ ...scope, from: year.from, to: year.to, groupBy: "day", tools: false },
+		restReady,
+		{ keep: true, pollMs: SLOW_POLL_MS },
 	);
 
 	// 单看一天时缺省就带上前一天的同一小时
@@ -157,9 +177,10 @@ export function UsageTab({
 			// 当天的前一段只到同一时刻；短横线要画满一整天，所以按整段取
 			to: compare ? compare.compareFrom + span : w.to,
 			groupBy: w.grain,
+			tools: false,
 		},
 		compared,
-		KEEP,
+		opts,
 	);
 
 	const [hot, setHot] = useState<string | null>(null);
@@ -387,6 +408,7 @@ export function UsageTab({
 											: t("stats.changes.last", { n: w.days })
 								}
 								onOpen={openDim}
+								ready={headReady}
 							/>
 						)}
 						{total && (

@@ -265,7 +265,7 @@ export function MainChart({
 									{n?.extra && <span className="text-faint"> {n.extra}</span>}
 								</span>
 								<span
-									className={`shrink-0 text-left font-medium text-fg tabular-nums ${compact ? "ml-auto" : ""}`}
+									className={`shrink-0 text-left font-medium text-fg ${compact ? "ml-auto" : "tabular-nums"}`}
 									style={compact ? undefined : { minWidth: `${digits}ch` }}
 								>
 									{fmt(v)}

@@ -56,7 +56,7 @@ function Figure({
 	tip?: ReactNode;
 	corner?: ReactNode;
 	value: string;
-	foot: string;
+	foot?: string;
 	pressed?: boolean;
 	onClick?: () => void;
 	children: ReactNode;
@@ -98,7 +98,11 @@ function Figure({
 			<div className="pointer-events-none flex min-h-0 flex-1 flex-col justify-end pb-1.5">
 				{children}
 			</div>
-			<p className="pointer-events-none truncate text-faint text-xs">{foot}</p>
+			{foot && (
+				<p className="pointer-events-none truncate text-faint text-xs">
+					{foot}
+				</p>
+			)}
 		</div>
 	);
 }
@@ -261,19 +265,18 @@ export function Figures({
 					)
 				}
 				value={formatRatio(cur.cacheReadTokens, prompt)}
-				foot={mix
-					.slice(0, compact ? 2 : 4)
-					.map(([k, v]) => `${t(`stats.fig.${k}`)} ${statCount(v)}`)
-					.join(" · ")}
 			>
-				<div className="flex justify-between gap-1 whitespace-nowrap pb-1.5 text-[11px] text-faint">
-					{mix.map(([k, , color]) => (
-						<span key={k} className="flex items-center gap-1">
+				<dl className="mb-2.5 grid grid-cols-2 gap-x-3 gap-y-1 whitespace-nowrap text-[11px]">
+					{mix.map(([k, v, color]) => (
+						<div key={k} className="flex items-center gap-1">
 							<Swatch color={color} />
-							{t(`stats.fig.${k}`)}
-						</span>
+							<dt className="text-faint">{t(`stats.fig.${k}`)}</dt>
+							<dd className="m-0 ml-auto font-medium text-muted">
+								{statCount(v)}
+							</dd>
+						</div>
 					))}
-				</div>
+				</dl>
 				<span aria-hidden className="flex h-1.5 gap-px">
 					{tokens === 0 && <i className="flex-1 rounded-full bg-inset" />}
 					{(tokens > 0 ? mix : []).map(([k, v, color]) => (

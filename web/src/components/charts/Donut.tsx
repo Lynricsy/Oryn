@@ -75,7 +75,7 @@ export function Donut({
 			</svg>
 			<span
 				aria-hidden
-				className="pointer-events-none absolute inset-0 grid place-items-center font-semibold text-sm tabular-nums"
+				className="pointer-events-none absolute inset-0 grid place-items-center font-semibold text-sm"
 			>
 				{center}
 			</span>

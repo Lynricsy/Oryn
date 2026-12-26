@@ -99,6 +99,7 @@ export function Changes({
 	prevLabel,
 	currentLabel,
 	onOpen,
+	ready,
 	className = "",
 }: {
 	scope: StatsScope;
@@ -108,13 +109,15 @@ export function Changes({
 	prevLabel: string;
 	currentLabel: string;
 	onOpen: (dim: GroupDim, key: string) => void;
+	/** 首屏的数到了才取，免得抢在它前面 */
+	ready: boolean;
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [picked, setPicked] = useState<ChangesBy>("thread");
 	const by = dims.includes(picked) ? picked : (dims[0] ?? "model");
 	const { tz: _tz, ...range } = scope;
-	const query = useUsageChanges({ ...range, ...compare, by, metric });
+	const query = useUsageChanges({ ...range, ...compare, by, metric }, ready);
 	const d = query.data;
 	const names = nameGroups(by, d ? [...d.up, ...d.down] : [], t);
 	const steps = d

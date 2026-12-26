@@ -39,7 +39,11 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	const { t } = useTranslation();
 	const { from, to, tz } = daysWindow(30, useSharedClock(60_000));
 	const win = { from, to, tz };
-	const usage = useUsageStats({ ...win, groupBy: "day" }).data;
+	const usage = useUsageStats({
+		...win,
+		groupBy: "day",
+		tools: false,
+	}).data;
 	const orbDays = useOrbStats({ ...win, groupBy: "day" }).data;
 	const output = useOutputStats({ ...win, groupBy: "day" }).data;
 	const orbs = useOrbs().data;

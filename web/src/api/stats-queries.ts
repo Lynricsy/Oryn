@@ -77,6 +77,8 @@ export type UsageQuery = StatsScope & {
 	compareTo?: number;
 	/** 按线程分组时带上各自花费最多的模型 */
 	models?: boolean;
+	/** false：不统计工具与回合，查得更快 */
+	tools?: boolean;
 };
 
 export interface UsageOptions {
@@ -112,8 +114,9 @@ export type ChangesQuery = Omit<StatsScope, "tz"> & {
 };
 
 /** 两段时间之间变化最大的分组。 */
-export function useUsageChanges(q: ChangesQuery) {
+export function useUsageChanges(q: ChangesQuery, enabled = true) {
 	return useQuery({
+		enabled,
 		queryKey: statsKeys.changes(q),
 		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
