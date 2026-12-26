@@ -34,6 +34,18 @@ func TestHomeComposerDraftAPI(t *testing.T) {
 	assert.Equal(t, "草稿", draft.Text)
 	code, _ = e.do("GET", "/api/v1/threads/home/composer-draft", nil)
 	assert.Equal(t, 404, code)
+	derive := map[string]any{"child": "att-x-2", "name": "a-annotated.png", "parents": []string{"att-x-1"}, "redacted": true, "seenRev": 0, "device": "a"}
+	code, _ = e.do("POST", "/api/v1/threads/home/composer-draft/derivations", derive)
+	assert.Equal(t, 404, code)
+	code, body = e.do("POST", base+"/derivations", derive)
+	require.Equal(t, 200, code, string(body))
+	var withheld apigen.WithheldAttachments
+	require.NoError(t, json.Unmarshal(body, &withheld))
+	require.Len(t, withheld.Items, 1)
+	assert.Equal(t, "att-x-1", withheld.Items[0].Ref, "打码副本登记后，首页的原图不可发送")
+	code, body = e.do("GET", base+"/image-history?ref=att-x-1", nil)
+	require.Equal(t, 200, code, string(body))
+	assert.JSONEq(t, `{"history":"none","fileKept":false}`, string(body))
 
 	create := map[string]any{
 		"prompt": "草稿", "executor": map[string]any{"kind": "new_orb"},
