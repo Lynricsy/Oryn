@@ -90,7 +90,11 @@ func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int, al
 		return "", snapshotError(ctx)
 	}
 	var there bytes.Buffer
-	for _, p := range also {
+	in := &restorer{r: r, top: top}
+	for _, p := range also { // 上级换成了链接、或成了别的仓库的，git 不收，也不是原来那个文件了
+		if above, err := in.notDirAbove(p); err != nil || above != "" || nested(top, p) {
+			continue
+		}
 		if st, err := os.Lstat(filepath.Join(top, filepath.FromSlash(p))); err == nil && !st.IsDir() {
 			there.WriteString(p + "\x00")
 		}

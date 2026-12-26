@@ -475,6 +475,24 @@ func TestTurnUndoRestoresIgnoredAgain(t *testing.T) {
 	assert.Empty(t, f.read(".gitignore"))
 }
 
+// 撤回之后有个目录换成了链接：那里面的留着，别的照常恢复。
+func TestTurnUndoRestoresAroundLink(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"b.txt": "1\n", "d/x.txt": "1\n"})
+	f.turn("t", func() { f.write("b.txt", "2\n"); f.write("d/x.txt", "2\n") })
+	rec := f.undo("t")
+	other := filepath.Join(f.r.home, "other")
+	writeFile(t, filepath.Join(other, "x.txt"), "1\n")
+	require.NoError(t, os.RemoveAll(f.path("d")))
+	require.NoError(t, os.Symlink(other, f.path("d")))
+	res := f.restore(rec.ID)
+	assert.Equal(t, 1, res.Restored)
+	assert.Equal(t, "2\n", f.read("b.txt"))
+	assert.Equal(t, []apigen.TurnUndoSelection{{Paths: []string{"d/x.txt"}}}, res.Kept)
+	b, err := os.ReadFile(filepath.Join(other, "x.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "1\n", string(b), "不写到仓库外面")
+}
+
 // 只恢复了一部分之后再恢复，不把看着像改名的两件事牵在一起。
 func TestTurnUndoRestoreInTwoSteps(t *testing.T) {
 	f := newUndoFixture(t, map[string]string{"old.txt": lines(nil)})
