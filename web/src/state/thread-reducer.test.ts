@@ -640,6 +640,19 @@ describe("帧覆盖面", () => {
 		expect(s.debug[0]?.frame).toEqual({ type: "brand_new_frame", x: 1 });
 	});
 
+	it("开始之前就被停下的一轮：只有 prompt_result，也收起「运行中」", () => {
+		const running = { ...initialThreadState(TID), running: true };
+		const aborted = (sessionSettled: boolean) =>
+			applyFrame(running, {
+				type: "prompt_result",
+				agentInvoked: true,
+				status: "aborted",
+				sessionSettled,
+			});
+		expect(aborted(true).running).toBe(false);
+		expect(aborted(false).running).toBe(true); // 还有别的在跑
+	});
+
 	it("非会话帧：UI 请求、计划提案、队列、prompt_result", () => {
 		const s = frames(initialThreadState(TID), [
 			{

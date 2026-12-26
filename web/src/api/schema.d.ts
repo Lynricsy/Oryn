@@ -6450,6 +6450,7 @@ export interface paths {
          *     GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）→
          *     巡视建议（M49，`kind: suggestion`：open 且未满 3 天，按 `createdAt`；`kindDetail` 是建议种类，带 `title` / `why` / `ask` /
          *     `link` / `expiresAt`，开始与不要了走 `startBotSuggestion` / `dismissBotSuggestion`）。
+         *     `diskLow`：控制面的数据盘快满时出现，恢复后消失（只在省略 `botId` 时给）。
          *     `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
          *     变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
          */
@@ -16722,6 +16723,17 @@ export interface components {
                 [key: string]: number;
             };
             upcoming: components["schemas"]["AttentionUpcoming"][];
+            diskLow?: components["schemas"]["DiskLow"];
+        };
+        /** @description 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用 */
+        DiskLow: {
+            /**
+             * Format: int64
+             * @description 最近一次检查（每分钟）时还能写入的字节数
+             */
+            freeBytes: number;
+            /** Format: int64 */
+            totalBytes: number;
         };
         /**
          * @description `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里

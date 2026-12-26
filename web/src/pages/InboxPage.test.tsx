@@ -379,6 +379,22 @@ describe("收件箱页", () => {
 		);
 	});
 
+	it("服务器磁盘快满：单独一节，空间恢复后消失", async () => {
+		attention = {
+			...EMPTY,
+			diskLow: { freeBytes: 21_474_836_480, totalBytes: 536_870_912_000 },
+		};
+		const { unmount } = mount();
+		expect(
+			await screen.findByRole("link", { name: /服务器磁盘只剩 20.0 GB/ }),
+		).toHaveAttribute("href", "/settings/server");
+		expect(screen.queryByTestId("inbox-empty")).toBeNull();
+		unmount();
+		attention = EMPTY;
+		mount();
+		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
+	});
+
 	it.each(["desktop_ask", "ask"])(
 		"Bot 桌面请求（%s）即使附有快答也只给跳转入口",
 		async (kind) => {

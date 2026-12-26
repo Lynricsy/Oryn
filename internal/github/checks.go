@@ -22,8 +22,8 @@ type pullKey struct{ repo, number int64 }
 // pendingRollup 是一个已排队（计时中或在任务队列里）的 CI 汇总；fresh 见 scheduleRollup。
 type pendingRollup struct{ fresh bool }
 
-// rollupQuery 取 PR 头提交与其 statusCheckRollup。
-const rollupQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}`
+// rollupQuery 取 PR 的状态、头提交与其 statusCheckRollup。
+const rollupQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft updatedAt headRefOid commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}`
 
 // scheduleRollup 在 delay 之后汇总一次 PR 的 CI；同一 PR 已排队则不重复排。fresh 表示「关联刚建立」：
 // 即使库里的 CI 状态没变，也把当前结果当作一次变化交给 onRollup（关联前就已失败的 CI 也要回流）。
@@ -63,7 +63,7 @@ func (s *Service) scheduleRollup(repoID, number int64, delay time.Duration, fres
 	s.cfg.AfterFunc(delay, run)
 }
 
-// onCheckSuite / onStatus：头提交的 CI 有变化，防抖后汇总该提交上打开的 PR。
+// onCheckSuite / onStatus：头提交的 CI 有变化，防抖后汇总该提交上打开的、以及检查没跑完就合并或关闭的 PR。
 func (s *Service) onCheckSuite(ctx context.Context, _ string, body []byte) (string, error) {
 	var ev struct {
 		CheckSuite struct {
@@ -90,7 +90,7 @@ func (s *Service) onStatus(ctx context.Context, _ string, body []byte) (string, 
 
 func (s *Service) rollupHead(ctx context.Context, repoID int64, sha string) (string, error) {
 	s.notifyCICommit(repoID, sha)
-	pulls, err := s.st.Q.ListOpenGithubPullsByHead(ctx, db.ListOpenGithubPullsByHeadParams{RepoID: repoID, HeadSha: sha})
+	pulls, err := s.st.Q.ListRollupPullsByHead(ctx, db.ListRollupPullsByHeadParams{RepoID: repoID, HeadSha: sha})
 	if err != nil {
 		return "", err
 	}
@@ -130,39 +130,47 @@ func deref(v *string) string {
 	return *v
 }
 
-// rollup 用 GraphQL 取 PR 头提交的 CI 汇总并落库；头提交与库里不同时放弃（等后续事件）。
+// rollup 用 GraphQL 取 PR 头提交的 CI 汇总并落库；头提交与库里不同时放弃（等后续事件或定时核对）。
 func (s *Service) rollup(ctx context.Context, repoID, number int64, fresh bool) {
-	if err := s.doRollup(ctx, repoID, number, fresh); err != nil && ctx.Err() == nil {
+	if _, err := s.doRollup(ctx, repoID, number, fresh); err != nil && ctx.Err() == nil {
 		slog.Warn("github: CI 汇总失败", "repo", repoID, "number", number, "err", err)
 	}
 }
 
-func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool) error {
+// pullSlot 选读写 PR 用的槽位：有关联线程时跟随线程，否则按仓库取。
+func (s *Service) pullSlot(ctx context.Context, repoID, number int64) (string, error) {
+	tgt, _, err := s.pullTarget(ctx, repoID, number)
+	if err != nil {
+		return "", err
+	}
+	return s.repoSlot(ctx, repoID, tgt.threadID)
+}
+
+// doRollup 见 rollup。stale 表示 GitHub 上 PR 的状态、头提交或草稿标记与库里不同，且已过了 pullEventGrace：对应的事件漏收了，
+// 或被旧事件盖掉了（recheckPulls 据此重读 PR）。
+func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool) (stale bool, err error) {
 	pull, err := s.st.Q.GetGithubPull(ctx, db.GetGithubPullParams{RepoID: repoID, Number: number})
 	if err != nil {
 		if isNoRows(err) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	ok, err := s.admitted(ctx, repoID, number)
 	if err != nil || !ok {
-		return err
+		return false, err
 	}
-	tid := ""
-	if tgt, found, err := s.pullTarget(ctx, repoID, number); err != nil {
-		return err
-	} else if found {
-		tid = tgt.threadID
-	}
-	slot, err := s.repoSlot(ctx, repoID, tid)
+	slot, err := s.pullSlot(ctx, repoID, number)
 	if err != nil {
-		return err
+		return false, err
 	}
 	owner, name, _ := strings.Cut(pull.RepoFullName, "/")
 	var out struct {
 		Repository *struct {
 			PullRequest *struct {
+				State      string `json:"state"`
+				IsDraft    bool   `json:"isDraft"`
+				UpdatedAt  string `json:"updatedAt"`
 				HeadRefOid string `json:"headRefOid"`
 				Commits    struct {
 					Nodes []struct {
@@ -177,14 +185,17 @@ func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool
 		} `json:"repository"`
 	}
 	if err := s.graphql(ctx, slot, rollupQuery, map[string]any{"owner": owner, "name": name, "number": number}, &out); err != nil {
-		return err
+		return false, err
 	}
 	if out.Repository == nil || out.Repository.PullRequest == nil {
-		return nil
+		return false, nil
 	}
 	pr := out.Repository.PullRequest
+	open := pr.State == "OPEN"
+	stale = (strings.ToLower(pr.State) != pull.State || open && (pr.HeadRefOid != pull.HeadSha || pr.IsDraft != pull.Draft)) &&
+		s.nowMs()-githubTimeMs(pr.UpdatedAt) >= pullEventGrace.Milliseconds()
 	if pr.HeadRefOid != pull.HeadSha {
-		return nil
+		return stale, nil
 	}
 	next := ""
 	if n := pr.Commits.Nodes; len(n) > 0 && n[len(n)-1].Commit.StatusCheckRollup != nil {
@@ -194,7 +205,7 @@ func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool
 	stored := prev != next || deref(pull.ChecksSha) != pull.HeadSha
 	// 失败转换要等回流写入 outbox 才算处理完：在此之前 checks_sha 留空，取失败明细出错或进程中断时，
 	// 下一次同 sha 汇总仍把它当作转换交给 onRollup；回流与补上 checks_sha 在同一事务里提交。
-	pending := next == "failure" && (stored || fresh)
+	pending := open && next == "failure" && (stored || fresh)
 	if stored || pending {
 		sha := &pull.HeadSha
 		if pending {
@@ -203,24 +214,27 @@ func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool
 		if err := s.st.Q.SetGithubPullChecks(ctx, db.SetGithubPullChecksParams{
 			Checks: strPtr(next), ChecksSha: sha, RepoID: repoID, Number: number,
 		}); err != nil {
-			return err
+			return false, err
 		}
 		pull.Checks, pull.ChecksSha = strPtr(next), sha
 	}
 	if stored {
 		live, err := s.st.Q.ListLivePullThreads(ctx, db.ListLivePullThreadsParams{RepoID: repoID, Number: number})
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, l := range live {
 			s.th.Publish(ctx, l.ThreadID)
 		}
 	}
+	if !open {
+		return stale, nil // 已合并或关闭：只更新显示，不再把失败回流给线程
+	}
 	apply, err := s.onRollup(ctx, pull, prev, next, stored || fresh)
 	if err != nil || (apply == nil && !pending) {
-		return err
+		return stale, err
 	}
-	return s.st.Tx(ctx, func(q *db.Queries) error {
+	return stale, s.st.Tx(ctx, func(q *db.Queries) error {
 		if apply != nil {
 			if err := apply(q); err != nil {
 				return err

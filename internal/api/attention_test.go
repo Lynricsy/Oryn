@@ -58,6 +58,10 @@ func TestAssistantAttentionREST(t *testing.T) {
 		assert.EqualValues(t, 99, *got.Upcoming[0].NextRunAt)
 	}
 
+	e.apiSrv.DiskLow = func() *apigen.DiskLow { return &apigen.DiskLow{FreeBytes: 5, TotalBytes: 1000} }
+	assert.Equal(t, &apigen.DiskLow{FreeBytes: 5, TotalBytes: 1000}, get("").DiskLow)
+	assert.Nil(t, get("?botId="+bots.PrimaryID).DiskLow, "单个 Bot 的查询不带")
+
 	other := get("?botId=" + b.Bot.ID)
 	assert.Empty(t, other.Waiting)
 	assert.Empty(t, other.Running)

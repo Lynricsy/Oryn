@@ -6077,7 +6077,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 等你的与接下来（`internal/coord/attention.go`）
 
-`AssistantAttention{waiting[], running, upcoming[]}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+`AssistantAttention{waiting[], running, upcoming[], diskLow?}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+
+**`diskLow`**：`{freeBytes, totalBytes}`，只在省略 `botId` 时给。控制面每分钟对数据目录所在的盘做一次 `statfs`（`internal/diskwatch`）：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后消失，出现与消失时各广播一次 `attention.changed`。只提醒，不限制使用。
 
 **`waiting[]`**：`AttentionWaiting{kind, botId, threadId, requestId?, confirmationId?, reviewId?, notificationId?, quickAnswer?, request?, state?, askKind?, title, summary, createdAt}`，按 `createdAt` 从旧到新，同刻按线程 id。`summary` 没有时为空串。
 
@@ -6736,7 +6738,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`（百分号解码），或相对会话 cwd 的路径；`?query` 与 `#fragment` 不算路径。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6773,7 +6775,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 类型按扩展名定，与主线发言一致：图片、视频、音频内嵌，其余（含 HTML）为 `application/octet-stream`，给一张能预览、能下载的卡片；预览与文件面板同一个查看器，只读，HTML 不执行脚本、不发请求。SVG 照旧取文本清洗后显示。
   - 只认本对话已随消息发出的文件与共享文件。
   - 取自工作线程的文件（`share_thread_file`）带 `sourceThreadId`，每次下发时取自文件库，Web 在图片下方或卡片里标「来自 <线程>」。
-  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
+  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；可以是 URL 编码过一次的；绝对路径、`file://`、`..` 都不认。
   - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
   - 不能显示的媒体与文件在正文里都是同一句「文件已删除或不再共享，或者不是本对话的文件」，不写路径，也不区分是哪一种；新旧消息一样。Web 对 Space 不活读。
 - **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：

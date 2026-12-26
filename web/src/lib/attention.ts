@@ -6,17 +6,26 @@
  *   再不然只给「去处理」深链（多问题 ask、表单、编辑器、没有原文的 ask、排队的守门人卡、电脑屏上的请求、worker）。
  * - 「接下来」的时间：一小时内写相对时间（「42 分钟后」），再远写「明天 9:00」「周三 9:00」「12/9 9:00」。
  */
+import type { TFunction } from "i18next";
 import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { assistantThreadPath, botComputerPath } from "./bots";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
-import { formatRelative } from "./format";
+import { formatBytes, formatRelative } from "./format";
 import { type GateCard, parseGateCard } from "./gate-card";
 
 export type AttentionWaiting = Schemas["AttentionWaiting"];
 export type AttentionUpcoming = Schemas["AttentionUpcoming"];
 export type AttentionQuickAnswer = Schemas["NotificationQuickAnswer"];
+
+/** 「服务器磁盘只剩 20 GB（共 500 GB）」：收件箱与「设置 → 回收与存储」共用。 */
+export function diskLowTitle(d: Schemas["DiskLow"], t: TFunction): string {
+	return t("attention.disk.title", {
+		free: formatBytes(d.freeBytes),
+		total: formatBytes(d.totalBytes),
+	});
+}
 
 /** 卡片在列表里的键（同一张卡跨刷新不变）。 */
 export function waitingKey(w: AttentionWaiting): string {

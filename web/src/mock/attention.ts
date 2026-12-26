@@ -1,6 +1,7 @@
 /**
  * mock 的跨 Bot「等你的」与「接下来」（M48，与控制面同形）：`GET assistant/attention?botId=`（省略 = 全部 Bot；不存在 → 404），
  * 变化时推无载荷的 `attention.changed`（同服务端节流 1 秒）。
+ * `localStorage["oryn.mock.diskLow"]` 非空时带数据盘快满的提醒（`diskLow`）。
  * - waiting：助手对话（未归档、Bot 未归档）pendingUi 里的确认卡（`cfm_`）/ 守门人卡（`oryn.action = gate_review`）/ 其余待答请求
  *   （ask；desktop_ask_user 的 select 不算）；排队的守门人卡与电脑屏上的 desktop_ask_user 是本模块的夹具；Bot 派出（`originBotId`）、
  *   等你 / 出错的工作线程。按 createdAt 从旧到新。卡片的 `notificationId` / `quickAnswer` 取自通知 mock 里该请求开着的 input 通知
@@ -321,7 +322,16 @@ export class MockAttention {
 			(a, b) =>
 				a.createdAt - b.createdAt || a.threadId.localeCompare(b.threadId),
 		);
-		return { waiting, running, upcoming: this.upcoming(mine, botId) };
+		return {
+			waiting,
+			running,
+			upcoming: this.upcoming(mine, botId),
+			...(!botId && globalThis.localStorage?.getItem("oryn.mock.diskLow")
+				? {
+						diskLow: { freeBytes: 21_474_836_480, totalBytes: 536_870_912_000 },
+					}
+				: {}),
+		};
 	}
 
 	/** pendingUi 里的一项 → 卡（desktop_ask_user 的 select 与夹具里列过的不算）。 */

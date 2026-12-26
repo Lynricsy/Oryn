@@ -271,10 +271,11 @@ func silentReply(text string) bool {
 
 // promptResultFrame 是 prompt_result 帧里结算所需的字段。
 type promptResultFrame struct {
-	ID           string `json:"id"`
-	Status       string `json:"status"`
-	AgentInvoked *bool  `json:"agentInvoked"`
-	Error        *struct {
+	ID             string `json:"id"`
+	Status         string `json:"status"`
+	AgentInvoked   *bool  `json:"agentInvoked"`
+	SessionSettled bool   `json:"sessionSettled"`
+	Error          *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }

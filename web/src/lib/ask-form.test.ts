@@ -145,7 +145,11 @@ describe("ask-form：安全清洗（SVG 与图片源）", () => {
 		});
 		expect(resolveFormImageSource("shots/ui.png", "/home/user/repo")).toEqual({
 			kind: "orb",
-			path: "/home/user/repo/shots/ui.png",
+			paths: ["/home/user/repo/shots/ui.png"],
+		});
+		expect(resolveFormImageSource("shots/a%20b.png", "/w")).toEqual({
+			kind: "orb",
+			paths: ["/w/shots/a b.png", "/w/shots/a%20b.png"],
 		});
 		expect(resolveFormImageSource("javascript:alert(1)")).toEqual({
 			kind: "invalid",

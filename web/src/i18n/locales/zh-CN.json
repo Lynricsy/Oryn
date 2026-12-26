@@ -361,6 +361,11 @@
 	},
 	"attention": {
 		"botSection": "Bot 等你的",
+		"disk": {
+			"section": "服务器空间",
+			"title": "服务器磁盘只剩 {{free}}（共 {{total}}）",
+			"body": "写满后 Oryn 就存不下新内容了。请清理这块盘或扩容；空间够了，这条提醒会自动消失。"
+		},
 		"upcoming": "接下来",
 		"events": "在等的事件",
 		"schedules": "定时",

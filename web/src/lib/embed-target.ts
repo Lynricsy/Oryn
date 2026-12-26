@@ -5,8 +5,9 @@
  *
  * - 目标字符串是 CommonMark 链接目的地的值（mdast 节点的 `url`：已去掉 `<…>`、已处理反斜杠转义与字符引用），
  *   不是渲染出的 href（后者被 `normalizeUri` 百分号编码过）。`Entry.embeds[].target` 也是它，快照按它精确对号。
- * - 本地路径：绝对路径、`~` / `~/…`、`file://`（主机为空或 localhost、路径绝对，百分号解码），或相对路径（相对会话
- *   的工作目录）。非 file: 的目标不做百分号解码；`?query` 与 `#fragment` 不算路径。
+ * - 本地路径：绝对路径、`~` / `~/…`、`file://`（主机为空或 localhost、路径绝对），或相对路径（相对会话的工作目录）。
+ *   按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件名里本来就有 `%20`、`#`、`?` 时按这条规则找不到，
+ *   再按字面找（`localPaths` 给出候选路径与顺序）。
  * - 媒体扩展名（不区分大小写）：图片 png jpg jpeg gif webp avif svg；视频 mp4 m4v webm mov ogv；
  *   音频 mp3 wav ogg oga opus flac m4a aac。
  * - `oryn://<kind>/<id>`：kind 只认白名单；`thread/self`、`project/current` 是别名；`artifact` 可带 `?v=<版本>`；
@@ -132,8 +133,10 @@ export const EMBED_HREF_SCHEMES = ["oryn", ...CORE_SCHEMES, "file"] as const;
 export type EmbedTarget =
 	| {
 			kind: "local";
-			/** 去掉 query / fragment（file: 已解码）的路径；相对路径原样（由 `resolveLocalPath` 按工作目录解析） */
+			/** 最可能的路径（`paths[0]`）；相对路径原样（由 `resolveLocalPath` 按工作目录解析） */
 			path: string;
+			/** 目标可能指的路径，按尝试顺序；打开时取第一个存在的 */
+			paths: readonly string[];
 			name: string;
 			media: MediaType | null;
 	  }
@@ -144,20 +147,43 @@ export type EmbedTarget =
 
 const SCHEME_RE = /^([A-Za-z][A-Za-z0-9+.-]*):/;
 
-/** file: URL 的路径（百分号解码）；主机不是空或 localhost、路径不是绝对路径、解码失败时 null。 */
-function filePath(target: string): string | null {
-	const m = /^file:\/\/([^/?#]*)(\/[^?#]*)?/i.exec(target);
-	if (!m) return null;
-	const host = (m[1] ?? "").toLowerCase();
-	if (host !== "" && host !== "localhost") return null;
-	const raw = m[2];
-	if (!raw) return null;
-	try {
-		const p = decodeURIComponent(raw);
-		return p.includes("\0") ? null : p;
-	} catch {
-		return null;
+/** 百分号解码一次。不成对的 `%`、解出来不是合法 UTF-8 或含 NUL 的片段原样保留，从不抛错。 */
+function decodePath(path: string): string {
+	return path.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+		try {
+			const d = decodeURIComponent(run);
+			return d.includes("\0") ? run : d;
+		} catch {
+			return run;
+		}
+	});
+}
+
+/** 路径最后一段有没有扩展名（同 Go `path.Ext`）。 */
+function hasExt(path: string): boolean {
+	return path.lastIndexOf(".") > path.lastIndexOf("/");
+}
+
+/**
+ * 目标可能指的本地路径，按尝试顺序去重：打开时取第一个存在的；不是本地路径时为空。同 Go `embedref.Paths`。
+ * 链接按 URL 规则写，所以先去掉 `?` / `#` 之后的部分、解码一次；agent 也常把文件名原样写进链接，名字里本来就有
+ * `%20`、`#`、`?` 时再按字面找。`?` / `#` 之后还有 `.`（像文件名的后半截）时才把它算进文件名；之前没有扩展名
+ * （`第1集#2.mp4`）时先试完整的名字。
+ */
+export function localPaths(target: string): string[] {
+	if (target.includes("\0")) return [];
+	if (SCHEME_RE.test(target)) {
+		const m = /^file:\/\/(?:localhost)?(\/[^?#]*)/i.exec(target);
+		return m?.[1] ? [decodePath(m[1])] : [];
 	}
+	const cut = target.replace(/[?#].*$/s, "");
+	if (!cut) return [];
+	let names = [cut];
+	// 文件库的引用是控制面给的完整文件名，不去掉任何部分
+	if (target.startsWith("~/library/")) names = [target];
+	else if (target.slice(cut.length).includes("."))
+		names = hasExt(cut) ? [cut, target] : [target, cut];
+	return [...new Set([...names.map(decodePath), ...names])];
 }
 
 /** 目标分类（契约 1）。空目标、锚点（`#…`）、只有查询（`?…`）与协议相对地址（`//…`）都是其它。 */
@@ -170,12 +196,7 @@ export function classifyTarget(target: string): EmbedTarget {
 			const path = t.replace(/[?#].*$/, "").replace(/^[a-z]+:\/\/[^/]*/i, "");
 			return { kind: "http", url: t, media: mediaOf(path) };
 		}
-		if (scheme === "file") {
-			const p = filePath(t);
-			return p
-				? { kind: "local", path: p, name: fileNameOf(p), media: mediaOf(p) }
-				: { kind: "other" };
-		}
+		if (scheme === "file") return localTarget(t);
 		if (scheme === "oryn") return { kind: "oryn", ref: parseOrynRef(t) };
 		if ((CORE_SCHEMES as readonly string[]).includes(scheme))
 			return { kind: "core", url: t };
@@ -183,10 +204,20 @@ export function classifyTarget(target: string): EmbedTarget {
 	}
 	if (t.startsWith("#") || t.startsWith("?") || t.startsWith("//"))
 		return { kind: "other" };
-	// 主线文件库引用按完整文件名匹配，文件名可以带 # 或 ?。
-	const path = t.startsWith("~/library/") ? t : t.replace(/[?#].*$/, "");
-	if (!path) return { kind: "other" };
-	return { kind: "local", path, name: fileNameOf(path), media: mediaOf(path) };
+	return localTarget(t);
+}
+
+function localTarget(target: string): EmbedTarget {
+	const paths = localPaths(target);
+	const path = paths[0];
+	if (path === undefined) return { kind: "other" };
+	return {
+		kind: "local",
+		path,
+		paths,
+		name: fileNameOf(path),
+		media: mediaOf(path),
+	};
 }
 
 /** POSIX 路径规整：去掉 `.`、空段，`..` 回退（绝对路径不越过根）。 */

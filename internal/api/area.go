@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
@@ -83,6 +84,8 @@ type area struct {
 	Patrol *PatrolDeps
 	// Recap 是 M54 的每日回顾（recap.go）；nil 时回 501。
 	Recap *RecapDeps
+	// DiskLow 返回数据盘快满的提醒（attention.go），空间够时返回 nil。
+	DiskLow func() *apigen.DiskLow
 	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
 	Antigravity    *AntigravityDeps
 	ProviderLogins *providerlogin.Service
