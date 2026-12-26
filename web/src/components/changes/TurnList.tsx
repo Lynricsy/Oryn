@@ -20,7 +20,9 @@ import type { GitTurn } from "./git";
 import { InterruptedNotice, UndoneNotices, useTurns } from "./TurnUndo";
 import {
 	turnBlocked,
+	turnFiles,
 	turnReviewSel,
+	undoneCount,
 	undosOf,
 	useTurnList,
 	useUndoBlock,
@@ -55,7 +57,7 @@ export function TurnList({
 					key={turn.id}
 					turn={turn}
 					git={byId.get(turn.id)}
-					undone={undosOf(undos, turn.id).length > 0}
+					undone={undoneCount(undos, turn.id)}
 					onOpen={() => {
 						const { entries, thread } = getThreadStore(threadId).getState();
 						uiStore.getState().openRunReview(threadId, {
@@ -116,7 +118,8 @@ export function TurnList({
 								.filter((x) => {
 									const git = byId.get(x.id);
 									return (
-										!turnBlocked(git) && git?.repos.some((r) => r.files > 0)
+										!turnBlocked(git) &&
+										turnFiles(git) > undoneCount(undos, x.id)
 									);
 								})
 								.map((x) => x.id);
@@ -195,12 +198,12 @@ function TurnRow({
 }: {
 	turn: Turn;
 	git: GitTurn | undefined;
-	undone: boolean;
+	undone: number;
 	onOpen(): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const reason = turnBlocked(git);
-	const files = git?.repos.reduce((n, r) => n + r.files, 0) ?? 0;
+	const files = turnFiles(git);
 	return (
 		<li data-turn={turn.id}>
 			<button
@@ -220,7 +223,13 @@ function TurnRow({
 							: t("runReview.compare.summary", { count: files })}
 					</span>
 				</span>
-				{undone && <Badge>{t("turnUndo.undone")}</Badge>}
+				{undone > 0 && (
+					<Badge>
+						{undone < files
+							? t("turnUndo.done", { count: undone })
+							: t("turnUndo.undone")}
+					</Badge>
+				)}
 				<Icon
 					name="chevronRight"
 					size={12}

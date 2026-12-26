@@ -17,6 +17,7 @@ import { getComposerDraft } from "../../state/composer-drafts";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { RewindNotice } from "../thread/RewindNotice";
+import { TurnList } from "./TurnList";
 import TurnReview from "./TurnReview";
 
 const t = (k: string, o: Record<string, unknown> = {}) =>
@@ -449,6 +450,37 @@ it("这一轮切换过代码：按钮留着但不能点，写明原因，可以�
 	fireEvent.click(screen.getByRole("button", { name: t("turnUndo.ask") }));
 	expect(JSON.stringify(getComposerDraft(T))).toContain("改一下");
 	expect(sent()).toEqual([]);
+});
+
+it("按轮查看：离开的一轮撤了一部分还能接着撤，全撤了就不再请主人撤", async () => {
+	act(() => getThreadStore(T).setState({ leafEntryId: "a1" }));
+	const undone = (...paths: string[]): S["TurnUndoRecord"] => ({
+		id: "r9",
+		at: 1,
+		turns: ["u2"],
+		repos: [{ files: paths.map((p) => item(p).file) }],
+	});
+	const list = () =>
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<TurnList threadId={T} />
+			</QueryClientProvider>,
+		);
+	const more = () =>
+		screen.queryByRole("button", {
+			name: t("turnUndo.openMany", { count: 1 }),
+		});
+	undos = [undone("edited.ts")];
+	const { unmount } = list();
+	expect(
+		await screen.findByText(t("turnUndo.done", { count: 1 })),
+	).toBeInTheDocument();
+	expect(more()).toBeInTheDocument();
+	unmount();
+	undos = [undone("edited.ts", "made.txt")];
+	list();
+	expect(await screen.findByText(t("turnUndo.undone"))).toBeInTheDocument();
+	expect(more()).toBeNull();
 });
 
 it("回退之后的说明条：指向离开的几轮；主人再发消息就收起", async () => {

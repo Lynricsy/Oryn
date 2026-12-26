@@ -142,10 +142,22 @@ export function useUndoneIn(
 			? turnReviewOf(s.entries, s.leafEntryId, hasToolCall(callId))?.turn
 			: undefined,
 	);
-	if (!undos || !turn) return 0;
+	return undos && turn ? undoneCount(undos, turn) : 0;
+}
+
+/** 这一轮此刻撤回着的文件数。 */
+export function undoneCount(
+	undos: readonly TurnUndoRecord[],
+	turn: string,
+): number {
 	return undos
 		.flatMap((u) => u.repos.flatMap((r) => r.files))
 		.filter((f) => f.turns.includes(turn)).length;
+}
+
+/** 这一轮改动的文件数（各仓库合计）。 */
+export function turnFiles(git: GitTurn | undefined): number {
+	return git?.repos.reduce((n, r) => n + r.files, 0) ?? 0;
 }
 
 export function countFiles(rec: TurnUndoRecord): number {
