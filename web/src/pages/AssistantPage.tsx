@@ -62,6 +62,7 @@ import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
 import { botSettingsPath, PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
+import { ConversationThreadContext } from "../lib/conversation-thread";
 import { useChatKey } from "../lib/intent";
 import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
@@ -544,29 +545,31 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 		[main, branch, threadId, botId, unavailable],
 	);
 	const screen = (opts: { edgeRight?: boolean; hidden?: boolean }) => (
-		<ThreadScreen
-			threadId={threadId}
-			variant="coordinator"
-			disabled={unavailable}
-			mainline={main}
-			deferSubscribe={!identified}
-			dockNotice={
-				unavailable ? (
-					<div className="px-3 pt-3">
-						<Unavailable reason={reason} />
-					</div>
-				) : undefined
-			}
-			header={header}
-			headerVeil={
-				main
-					? HERO[bp === "expanded" ? "wide" : "compact"].veil
-					: branch
-						? COMPACT_HEADER_VEIL
-						: undefined
-			}
-			{...opts}
-		/>
+		<ConversationThreadContext.Provider value={threadId}>
+			<ThreadScreen
+				threadId={threadId}
+				variant="coordinator"
+				disabled={unavailable}
+				mainline={main}
+				deferSubscribe={!identified}
+				dockNotice={
+					unavailable ? (
+						<div className="px-3 pt-3">
+							<Unavailable reason={reason} />
+						</div>
+					) : undefined
+				}
+				header={header}
+				headerVeil={
+					main
+						? HERO[bp === "expanded" ? "wide" : "compact"].veil
+						: branch
+							? COMPACT_HEADER_VEIL
+							: undefined
+				}
+				{...opts}
+			/>
+		</ConversationThreadContext.Provider>
 	);
 	if (main)
 		return (

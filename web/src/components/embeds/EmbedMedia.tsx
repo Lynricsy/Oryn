@@ -120,7 +120,9 @@ export function EmbedMedia({
 			!live,
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
-	const library = snap && raw.startsWith("~/library/");
+	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
+	const library =
+		libraryUrl !== undefined || (snap && raw.startsWith("~/library/"));
 	const name = fileNameOf(
 		source.kind === "local" ? raw : raw.replace(/[?#].*$/, ""),
 	);
@@ -129,7 +131,7 @@ export function EmbedMedia({
 		? assets.blob(snap.sha256)
 		: source.kind === "http"
 			? source.url
-			: file.url;
+			: (libraryUrl ?? file.url);
 	const [failed, setFailed] = useState<string | null>(null);
 	if (live || (!src && file.pending))
 		return (

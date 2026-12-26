@@ -93,6 +93,37 @@ describe("draftFromLeafSwitch", () => {
 		]);
 	});
 
+	it("助手与 Space 对话的附件：按文件库的文件放回", () => {
+		const file = {
+			id: "afl_01JZZZZZZZZZZZZZZZZZZZZZZZ",
+			name: "spec.pdf",
+			mime: "application/pdf",
+			size: 10,
+			sha256: "a".repeat(64),
+			scope: "shared" as const,
+			source: "upload" as const,
+			createdAt: 1,
+		};
+		const r = draftFromLeafSwitch(
+			{
+				editorText: `看看\n\n<oryn-attachments>\n- ~/library/shared/${file.id}/spec.pdf (application/pdf, 10 bytes)\n</oryn-attachments>`,
+			},
+			[],
+			[file],
+		);
+		expect(r).toEqual({
+			text: "看看",
+			items: [
+				{
+					name: "spec.pdf",
+					size: 10,
+					libraryFile: file,
+					ref: "[Attachment #1: spec.pdf]",
+				},
+			],
+		});
+	});
+
 	it("没有线程附件的图片（只随 images 发送）作为内联图片放回", () => {
 		const { text, items } = draftFromLeafSwitch(
 			{ editorText: "改一下", editorImages: [inline] },

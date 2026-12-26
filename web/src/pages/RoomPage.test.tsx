@@ -14,12 +14,14 @@ import {
 } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../api/client";
 import { AssistantPane } from "../components/layout/AssistantPane";
 import { ShellDialogs } from "../components/layout/ShellDialogs";
 import { setSendKey } from "../lib/composer";
 import { confirmStore } from "../lib/confirm";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
+import { indexStore } from "../state/stores";
 import { toastsStore } from "../state/toasts";
 import { RoomPage } from "./RoomPage";
 
@@ -215,6 +217,65 @@ describe("RoomPage", () => {
 				requests.find((r) => r.path.endsWith(`${M46_IDS.launch}/read`))?.body,
 			).toEqual({ seq: 8 }),
 		);
+	});
+
+	it("Bot 写的线程、事项和文件库文件能打开：引用按它主线对话的可见性解析", async () => {
+		const fetchPage = server.handleFetch.bind(server);
+		const file = "~/library/shared/afl_01JZZZZZZZZZZZZZZZZZZZZZZZ/周报 1.pdf";
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			const { pathname } = new URL(req.url);
+			if (pathname.endsWith("/refs/resolve"))
+				return Response.json({
+					refs: [
+						{
+							ref: "oryn://thread/T-9",
+							kind: "thread",
+							status: "ok",
+							id: "T-9",
+							title: "修登录",
+							href: "/t/T-9",
+						},
+					],
+				});
+			if (req.method !== "GET" || !pathname.endsWith("/messages"))
+				return fetchPage(req);
+			return Response.json({
+				items: [
+					{
+						seq: 1,
+						authorKind: "bot",
+						botId: M44_IDS.researcher,
+						kind: "text",
+						text: `见 [登录线程](oryn://thread/T-9)，材料是 [周报](<${file}>)。`,
+						depth: 1,
+						createdAt: 1,
+					},
+				],
+			});
+		});
+		const main = {
+			id: "T-main",
+			kind: "assistant",
+			main: true,
+			botId: M44_IDS.researcher,
+			title: "",
+			state: "idle",
+			updatedAt: 1,
+		} as unknown as Thread;
+		act(() => indexStore.getState().setAll([main], 1));
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const thread = await within(
+			await screen.findByTestId("room-timeline"),
+		).findByRole("link", { name: /登录线程/ });
+		expect(thread.getAttribute("href")).toBe("/t/T-9");
+		expect(requests.map((r) => r.path)).toContain(
+			"/api/v1/threads/T-main/refs/resolve",
+		);
+		expect(
+			within(timeline())
+				.getByRole("link", { name: /周报/ })
+				.getAttribute("href"),
+		).toBe("/api/v1/assistant/files/afl_01JZZZZZZZZZZZZZZZZZZZZZZZ/content");
 	});
 
 	it("@ 补全：所有人 + 活跃成员，↓ / Enter 选中后换成 @名字；回复某帖时带 replyToSeq", async () => {

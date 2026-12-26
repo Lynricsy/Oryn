@@ -56,6 +56,7 @@ import {
 } from "../components/ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
+import { ConversationThreadContext } from "../lib/conversation-thread";
 import { intentGeneration, useChatKey } from "../lib/intent";
 import {
 	NativeHeaderContext,
@@ -480,16 +481,18 @@ function SpaceView({
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 			>
 				<NativeHeaderContext.Provider value={!away}>
-					<ThreadScreen
-						threadId={s.threadId}
-						variant="coordinator"
-						space={s}
-						header={header}
-						headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
-						subheader={bp === "medium" ? tabs : undefined}
-						edgeRight={expanded ? !sideOpen : undefined}
-						hidden={away}
-					/>
+					<ConversationThreadContext.Provider value={s.threadId}>
+						<ThreadScreen
+							threadId={s.threadId}
+							variant="coordinator"
+							space={s}
+							header={header}
+							headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
+							subheader={bp === "medium" ? tabs : undefined}
+							edgeRight={expanded ? !sideOpen : undefined}
+							hidden={away}
+						/>
+					</ConversationThreadContext.Provider>
 				</NativeHeaderContext.Provider>
 			</div>
 			{(sideShown || sideMounted) && (

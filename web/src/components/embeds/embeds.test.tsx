@@ -107,6 +107,25 @@ function wrap(node: ReactNode): ReactNode {
 }
 
 describe("EmbedMedia", () => {
+	it("房间里的视频放不了：给文件库下载，不给作者线程的文件面板", () => {
+		const url = "/api/v1/assistant/files/afl_1/content";
+		const { container } = render(
+			wrap(
+				<Markdown
+					text="![片段](~/library/shared/afl_1/a.mov)"
+					embeds={markdownEmbeds(
+						env({ libraryOnly: true, libraryUrl: () => url }),
+					)}
+				/>,
+			),
+		);
+		fireEvent.error(container.querySelector("video") as HTMLVideoElement);
+		expect(container.querySelector("a[download]")).toHaveAttribute("href", url);
+		expect(
+			screen.queryByRole("button", { name: t("embed.openInFiles") }),
+		).toBeNull();
+	});
+
 	it("快照优先：target 与原文精确相等时用 blob 地址，不活读", () => {
 		const e = env({
 			snapshots: [
