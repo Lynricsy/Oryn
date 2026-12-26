@@ -18,7 +18,7 @@
  * 由落点选择页（`IntakePicker`）处理，启动后与回到前台时把落点同步给壳；旧壳（bridge < 15）已上传好的分享仍交给首屏输入框、
  * 随即 `shareAck`；Viewport Segments 双段（折叠屏半开）时侧栏走悬浮抽屉。
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
- * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
+ * 桌面 App 无系统标题栏：没有页头的状态（整页与主区的加载中、加载失败、找不到）贴顶放一条可拖动的标题行（`ChromeBar`、`ShellChromeBar`）。
  */
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
@@ -125,7 +125,7 @@ import {
 	useSection,
 	useSectionTracker,
 } from "./useSection";
-import { ChromeBar, FullscreenLights } from "./WindowControls";
+import { ChromeBar, ShellChromeBar, useChromeSides } from "./WindowControls";
 
 /** 手机抽屉进出场时长，与列侧栏的收起动画一致 */
 const DRAWER_MS = 260;
@@ -267,7 +267,11 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	return (
 		<Suspense
 			fallback={
-				<div className="flex h-dvh items-center justify-center text-muted">
+				<div
+					data-page-loading=""
+					className="relative flex h-dvh items-center justify-center text-muted"
+				>
+					<ChromeBar />
 					<Spinner size={20} />
 				</div>
 			}
@@ -370,13 +374,19 @@ function useHandoff() {
 /**
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
- * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」。
+ * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」；桌面 App 的窄窗口里排在标题行下面，
+ * 不盖住窗口按钮。
  */
 function BottomDock(): ReactNode {
+	const { left, right } = useChromeSides();
+	const top =
+		left || right
+			? "max-sm:in-data-modal-open:top-14"
+			: "max-sm:in-data-modal-open:top-3";
 	return (
 		<ToastLayer
 			id="toast-layer-actions"
-			className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe max-sm:in-data-modal-open:top-3 max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0"
+			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0`}
 		>
 			<ServerErrors />
 			<Toasts />
@@ -636,9 +646,13 @@ function Shell(): ReactNode {
 		<main
 			className={`flex h-full min-w-0 flex-1 flex-col ${mainSafe} ${expandedFrame ? "" : "bg-panel"}`}
 		>
+			<ShellChromeBar />
 			<Suspense
 				fallback={
-					<div className="grid flex-1 place-items-center text-muted">
+					<div
+						data-page-loading=""
+						className="grid flex-1 place-items-center text-muted"
+					>
 						<Spinner size={20} />
 					</div>
 				}
@@ -732,8 +746,6 @@ function Shell(): ReactNode {
 			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />
-			{/* macOS 全屏：左上角自绘红绿灯，指针移上去才出现（不在全屏 / 不在桌面壳里时为空） */}
-			<FullscreenLights />
 			{/* iPhone Duo 竖栏：页头按钮与分区底栏竖排在系统给的一侧（各档同一个位置，不进 SinkLayout 的卡片与侧栏层） */}
 			{rail && <Rail />}
 		</>

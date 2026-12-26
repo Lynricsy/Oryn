@@ -30,8 +30,8 @@ import {
 } from "../api/space-queries";
 import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import {
+	ChromeTail,
 	useChromeSides,
-	WindowControls,
 } from "../components/layout/WindowControls";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
@@ -66,12 +66,7 @@ import { usePresence } from "../lib/presence";
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import {
-	SPACE_SIDE_MIN_WIDTH,
-	uiStore,
-	usePageChromeLeft,
-	useUi,
-} from "../state/ui";
+import { SPACE_SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	PANEL_ANIM_MS,
@@ -228,8 +223,6 @@ function SpaceHeader({
 				titleTestId="space-title"
 				veil={layout.veil}
 				safeTop={layout.safeTop}
-				chromeLeft={layout.chromeLeft}
-				chromeRight={layout.chromeRight}
 				title={space.name}
 				glyph={<ProjectBadge name={space.name} icon={space.icon} size={16} />}
 				meta={[
@@ -413,7 +406,6 @@ function SpaceView({
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
 	const safeTop = useSafeTop();
-	const chromeLeft = usePageChromeLeft();
 	const chromeRight = useChromeSides().right !== null;
 	const sideOpen = useUi((x) => x.spaceSideOpen);
 	const sideWidth = useUi((x) => x.spaceSideWidth);
@@ -545,7 +537,7 @@ function SpaceView({
 									{t("nav.infoPanel")}
 								</h2>
 								{chromeRight ? (
-									<WindowControls side="right" className="ml-1" />
+									<ChromeTail />
 								) : (
 									<IconButton
 										icon="close"
@@ -566,8 +558,6 @@ function SpaceView({
 									{header({
 										sidebarToggle: true,
 										veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL + TAB_ROW,
-										chromeLeft,
-										chromeRight: true,
 									})}
 								</NativeHeaderContext.Provider>
 								{!compact && (

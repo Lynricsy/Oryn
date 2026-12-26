@@ -38,8 +38,6 @@ function mount(over: Partial<Thread>) {
 				layout={{
 					sidebarToggle: false,
 					veil: 104,
-					chromeLeft: false,
-					chromeRight: false,
 				}}
 				threadId={TID}
 				botId={PRIMARY_BOT_ID}

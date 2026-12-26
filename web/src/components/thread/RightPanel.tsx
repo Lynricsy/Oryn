@@ -8,9 +8,8 @@
  * 窄屏（M7 4.2）：`peer` 面板与转录是同级标签 `Agent | Changes | Files | Terminal | (Portal) | (Desktop) | Info`。
  * medium 宽度下标签条（`ThreadTabStrip`）同时用在转录页头下方；手机（compact）不常驻标签条，改由页头右上角的
  * 视图菜单（`ThreadViewMenu`）切换，面板页头是「返回对话 + 面板名 + 视图菜单」。Agent 标签在线程等你回答时亮注意点。
- * 桌面 App 无系统标题栏（`chrome`）：面板是窗口最右侧（或最大化时最左侧）的纸面时承载窗口控件，都放在标签条这一行：
- * 左侧控件在标签条左端，右侧自绘按钮在标签条右侧并替掉关闭面板的 ×（× 与页头的面板开关重复；关面板仍走页头开关与快捷键）。
- * 这一行此时是拖动区（标签、按钮本身除外）。没有右侧自绘按钮的环境（macOS、浏览器、移动壳、Linux 左侧布局）仍有 ×。
+ * 桌面 App 无系统标题栏：标签条这一行是拖动区（标签、按钮本身除外），两端给窗口控件让位；有右侧自绘按钮时替掉关闭面板的 ×
+ * （× 与页头的面板开关重复；关面板仍走页头开关与快捷键）。没有右侧自绘按钮的环境（macOS、浏览器、移动壳、Linux 左侧布局）仍有 ×。
  */
 import type { TFunction } from "i18next";
 import {
@@ -57,8 +56,8 @@ import { useWorkspaceActivity } from "../files/hooks";
 import { NativePageHeader, useNativePage } from "../layout/PageHeader";
 import {
 	ChromeLead,
+	ChromeTail,
 	useChromeSides,
-	WindowControls,
 } from "../layout/WindowControls";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
 import { Icon, type IconName } from "../ui/icons";
@@ -670,19 +669,16 @@ export function ThreadViewMenu({
  * `peer`：窄屏线程页里与转录并列的面板（同级标签带 Agent，选 Agent 回到转录）；不能关闭、不能最大化。
  * medium 下标签条左侧放侧栏开关（转录页头此时隐藏）；手机（compact）下这一行是「返回对话 + 面板名 + 视图菜单」。
  * 不传 `onClose` 就没有关闭按钮（双段视口的右段常驻）；最大化只在 expanded 三栏里有。
- * memo：线程页因转录流式更新、侧栏开合重渲染时面板不跟着重算（调用方让 `onClose`、`chrome` 保持稳定）。
+ * memo：线程页因转录流式更新、侧栏开合重渲染时面板不跟着重算（调用方让 `onClose` 保持稳定）。
  */
 export const RightPanel = memo(function RightPanel({
 	threadId,
 	onClose,
 	peer = false,
-	chrome,
 }: {
 	threadId: string;
 	onClose?: () => void;
 	peer?: boolean;
-	/** 由面板承载的窗口控件：`left` = 面板是最左侧表面（同级面板、或最大化且侧栏没占左上角），`right` = 最右侧表面 */
-	chrome?: { left: boolean; right: boolean };
 }): ReactNode {
 	const { t } = useTranslation();
 	const tab = useUi((s) => s.panelTab);
@@ -743,8 +739,6 @@ export const RightPanel = memo(function RightPanel({
 		/>
 	);
 	const sides = useChromeSides();
-	const chromeLeft = !!chrome?.left && sides.left !== null;
-	const chromeRight = !!chrome?.right && sides.right !== null;
 
 	return (
 		<aside
@@ -754,14 +748,11 @@ export const RightPanel = memo(function RightPanel({
 			{!immersive && nativeHeader}
 			{!nativePage && (
 				<div
-					// 承载窗口控件时（同级面板总是）标签条这一行就是窗口最上面的标题行：空白处可拖动窗口
-					data-window-drag={peer || chromeLeft || chromeRight ? "" : undefined}
-					data-chrome-row={
-						!peer && (chromeLeft || chromeRight) ? "panel" : undefined
-					}
+					// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
+					data-window-drag={peer || sides.left || sides.right ? "" : undefined}
 					className={`flex h-12 shrink-0 items-center gap-1 border-border border-b pr-2 ${peer ? "pl-2 sm:pl-3" : "pl-2.5"}`}
 				>
-					<ChromeLead show={chromeLeft} />
+					<ChromeLead />
 					{viewMenu ? (
 						<>
 							<IconButton
@@ -821,14 +812,14 @@ export const RightPanel = memo(function RightPanel({
 							onClick={() => uiStore.getState().togglePanelMax()}
 						/>
 					)}
-					{onClose && !peer && !chromeRight && (
+					{onClose && !peer && !sides.right && (
 						<IconButton
 							icon="close"
 							label={t("common.close")}
 							onClick={onClose}
 						/>
 					)}
-					{chromeRight && <WindowControls side="right" className="ml-1" />}
+					<ChromeTail />
 				</div>
 			)}
 			<div className="relative min-h-0 flex-1">

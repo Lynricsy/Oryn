@@ -38,7 +38,7 @@ import { useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { useModelName, useThinkingOptions } from "../composer/ComposerMeta";
 import { ThreadModelPicker } from "../composer/ThreadModelPicker";
-import { ChromeLead, WindowControls } from "../layout/WindowControls";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { runTrayCommand } from "../thread/ModeBar";
 import {
 	GLASS_PILL,
@@ -349,7 +349,7 @@ export function BotHeroHeader({
 				className="absolute left-3 flex items-center gap-1.5"
 				style={{ top: safeTop + 8 }}
 			>
-				<ChromeLead show={layout.chromeLeft} />
+				<ChromeLead />
 				{showLead && (
 					<button
 						ref={leadRef}
@@ -504,7 +504,7 @@ export function BotHeroHeader({
 						<Icon name="folder" size={20} />
 					</button>
 				</div>
-				{layout.chromeRight && <WindowControls side="right" className="ml-1" />}
+				<ChromeTail />
 				{error ? (
 					<span
 						role="alert"

@@ -1006,35 +1006,19 @@ describe("RightPanel 自绘标题栏", () => {
 		act(() => setWindowChrome(null));
 	});
 
-	it("三栏面板承载右侧按钮：按钮与标签条同一行、在标签条右侧，替掉 ×；这一行可拖动", () => {
+	it("三栏面板在窗口右上角时：标签条最右端给窗口按钮让位，替掉 ×；这一行可拖动", () => {
 		install("custom-right");
-		render(
-			withQuery(
-				<RightPanel
-					threadId="T-rpA"
-					onClose={vi.fn()}
-					chrome={{ left: false, right: true }}
-				/>,
-			),
-		);
+		render(withQuery(<RightPanel threadId="T-rpA" onClose={vi.fn()} />));
 		const strip = screen.getByTestId("thread-tabs");
 		const row = strip.parentElement as HTMLElement;
-		expect(row).toHaveAttribute("data-chrome-row", "panel");
 		expect(row).toHaveAttribute("data-window-drag", "");
-		expect(row.lastElementChild).toHaveAttribute(
-			"data-window-controls",
-			"right",
-		);
-		expect(document.querySelectorAll("[data-chrome-row]")).toHaveLength(1);
+		expect(row.lastElementChild).toHaveAttribute("data-chrome-tail");
 		expect(
 			screen.queryByRole("button", { name: i18n.t("common.close") }),
 		).toBeNull();
-		expect(
-			screen.getByRole("button", { name: "关闭窗口" }),
-		).toBeInTheDocument();
 	});
 
-	it("没有右侧窗口按钮（macOS / Linux 左侧 / 浏览器 / 面板不归它）时保留 ×", () => {
+	it("没有右侧窗口按钮（Linux 左侧 / 浏览器）时保留 ×", () => {
 		for (const setup of [
 			() => install("custom-left"),
 			() => act(() => setWindowChrome(null)),
@@ -1042,67 +1026,21 @@ describe("RightPanel 自绘标题栏", () => {
 			setup();
 			const onClose = vi.fn();
 			const r = render(
-				withQuery(
-					<RightPanel
-						threadId="T-rpA"
-						onClose={onClose}
-						chrome={{ left: false, right: true }}
-					/>,
-				),
+				withQuery(<RightPanel threadId="T-rpA" onClose={onClose} />),
 			);
 			fireEvent.click(
 				screen.getByRole("button", { name: i18n.t("common.close") }),
 			);
 			expect(onClose).toHaveBeenCalled();
+			expect(document.querySelector("[data-chrome-tail]")).toBeNull();
 			r.unmount();
 		}
-		install("custom-right");
-		render(withQuery(<RightPanel threadId="T-rpA" onClose={vi.fn()} />));
-		expect(
-			screen.getByRole("button", { name: i18n.t("common.close") }),
-		).toBeInTheDocument();
-		expect(document.querySelector("[data-window-controls]")).toBeNull();
 	});
 
-	it("面板不归它（chrome 缺省）、布局是左侧按钮、或在浏览器里：没有标题行", () => {
+	it("同级面板：标签条右端给窗口按钮让位，不另起一行", () => {
 		install("custom-right");
-		const a = render(withQuery(<RightPanel threadId="T-rpA" />));
-		expect(document.querySelector("[data-chrome-row]")).toBeNull();
-		a.unmount();
-		install("custom-left");
-		const b = render(
-			withQuery(
-				<RightPanel threadId="T-rpA" chrome={{ left: false, right: true }} />,
-			),
-		);
-		expect(document.querySelector("[data-chrome-row]")).toBeNull();
-		b.unmount();
-		act(() => setWindowChrome(null));
-		render(
-			withQuery(
-				<RightPanel threadId="T-rpA" chrome={{ left: true, right: true }} />,
-			),
-		);
-		expect(document.querySelector("[data-chrome-row]")).toBeNull();
-		expect(document.querySelector("[data-window-controls]")).toBeNull();
-	});
-
-	it("同级面板：按钮直接放进标签条右端，不另起一行", () => {
-		install("custom-right");
-		render(
-			withQuery(
-				<RightPanel
-					threadId="T-rpA"
-					peer
-					chrome={{ left: true, right: true }}
-				/>,
-			),
-		);
-		expect(document.querySelector("[data-chrome-row]")).toBeNull();
+		render(withQuery(<RightPanel threadId="T-rpA" peer />));
 		const bar = screen.getByTestId("thread-tabs").closest("[data-window-drag]");
-		expect(bar?.lastElementChild).toHaveAttribute(
-			"data-window-controls",
-			"right",
-		);
+		expect(bar?.lastElementChild).toHaveAttribute("data-chrome-tail");
 	});
 });

@@ -28,7 +28,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
@@ -45,6 +45,7 @@ import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
+import { PageHeader } from "../components/layout/PageHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
@@ -59,19 +60,14 @@ import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
-import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
+import { botSettingsPath, PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { useIntentKey } from "../lib/intent";
 import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
 import { useIndex, useThread, useThreadGone } from "../state/stores";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-	useUi,
-} from "../state/ui";
+import { uiStore, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	type ScreenHeaderLayout,
@@ -110,7 +106,7 @@ function BotLanding({ botId }: { botId: string }): ReactNode {
 function BotLandingShell({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const sidebarToggle = useSidebarToggleShown();
+	const navigate = useNavigate();
 	const loaded = useIndex((s) => s.loaded);
 	const name = useBotName(botId);
 	const status = useCoordinatorStatus();
@@ -140,18 +136,30 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 			inset={bp === "expanded"}
 			className="flex h-full min-w-0 flex-1 flex-col"
 		>
-			<header className="flex h-12 shrink-0 items-center gap-2 px-3">
-				{sidebarToggle && (
-					<IconButton
-						icon={bp === "expanded" ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<AssistantMark size={18} botId={botId} />
-				<h1 className="min-w-0 truncate font-semibold text-sm">{name}</h1>
-			</header>
+			<PageHeader
+				icon="robot"
+				title={name}
+				heading={
+					<>
+						<AssistantMark size={18} botId={botId} />
+						<h1 className="min-w-0 truncate font-semibold text-sm">{name}</h1>
+					</>
+				}
+				nav={{
+					id: `bot:${botId}`,
+					menu: [
+						[
+							{
+								key: "settings",
+								icon: "settings",
+								label: t("botHero.settings"),
+								onSelect: () => navigate(botSettingsPath(botId)),
+							},
+						],
+					],
+				}}
+				flow
+			/>
 			<div className="flex flex-1 items-start justify-center overflow-y-auto p-4 sm:items-center">
 				<div className="w-full max-w-md" data-testid="assistant-landing">
 					{available === false ? (
@@ -340,7 +348,6 @@ function MainlineLayout({
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
-	const chromeLeft = usePageChromeLeft();
 	const sideOpen = useUi((s) => s.botSideOpen);
 	// 窄屏的标签按 Bot 记：换 Bot 时回到聊天
 	const [picked, setPicked] = useState<{ botId: string; tab: MainTab }>({
@@ -417,8 +424,6 @@ function MainlineLayout({
 											{header({
 												sidebarToggle: true,
 												veil: HERO.compact.veil,
-												chromeLeft,
-												chromeRight: true,
 											})}
 										</NativeHeaderContext.Provider>
 									</HeroPickerContext.Provider>
