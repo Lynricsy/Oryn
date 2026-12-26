@@ -6097,8 +6097,11 @@
 			"send": {
 				"to_one": "发给 {{count}} 条线程",
 				"to_other": "发给 {{count}} 条线程",
-				"partTo_one": "发给 {{count}} 条，",
-				"partTo_other": "发给 {{count}} 条，",
+				"partTo_one": "发给 {{count}} 条",
+				"partTo_other": "发给 {{count}} 条",
+				"unsure_one": "{{count}} 条没确认",
+				"unsure_other": "{{count}} 条没确认",
+				"sep": "，",
 				"failed_one": "{{count}} 条没发出",
 				"failed_other": "{{count}} 条没发出",
 				"sent": "已送达",

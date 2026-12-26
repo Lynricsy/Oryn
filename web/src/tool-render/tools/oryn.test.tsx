@@ -264,6 +264,60 @@ describe("宿主工具渲染器", () => {
 			expect(container.querySelector(".tv-status--part")).not.toBeNull();
 		});
 
+		it("没确认送达的单独计数、用提醒色，不算发出也不算没发出", () => {
+			const view = (...status: string[]) => (
+				<ToolView
+					name="send_message"
+					args={args}
+					result={result({
+						results: ["T-a", "T-b", "T-gone"].map((threadId, i) => ({
+							threadId,
+							status: status[i],
+						})),
+					})}
+					defaultOpen
+				/>
+			);
+			const { container, rerender } = wrap(view("sent", "unconfirmed", "sent"));
+			const meta = () => container.querySelector(".tv-meta");
+			expect(meta()).toHaveTextContent(/^发给 2 条，1 条没确认$/);
+			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
+				"1 条没确认",
+			);
+			expect(container.querySelector(".tv-meta-err")).toBeNull();
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(rowOf(container, "T-b")).toHaveTextContent("没确认送达");
+			expect(rowOf(container, "T-b")?.previousElementSibling).toBeNull();
+
+			rerender(view("sent", "unconfirmed", "archived"));
+			expect(meta()).toHaveTextContent(/^发给 1 条，1 条没确认，1 条没发出$/);
+			expect(container.querySelector(".tv-meta-err")).toHaveTextContent(
+				"1 条没发出",
+			);
+
+			rerender(view("unconfirmed", "unconfirmed", "unconfirmed"));
+			expect(meta()).toHaveTextContent(/^3 条没确认$/);
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+		});
+
+		it("单发没确认送达也看得出来", () => {
+			const { container } = wrap(
+				<ToolView
+					name="send_message"
+					args={{ threadId: "T-a", message: "go" }}
+					result={result({
+						ok: true,
+						threadIds: ["T-a"],
+						status: "unconfirmed",
+					})}
+				/>,
+			);
+			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
+				"没确认送达",
+			);
+			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+		});
+
 		it("展开后有正文全文、各自的补充与送达情况，没发出的在前，能点进线程", () => {
 			const { container } = wrap(
 				<ToolView

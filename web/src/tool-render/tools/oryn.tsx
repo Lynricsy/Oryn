@@ -66,6 +66,14 @@ const SENT: Record<string, true> = {
 
 const unsent = (r: SendRow) => r.status !== null && !SENT[r.status];
 
+/** 收下了，但不知道那条线程的 agent 读到没有。 */
+const UNSURE = "unconfirmed";
+const unsure = (r: SendRow) => r.status === UNSURE;
+
+/** 单发的结果是没确认送达。 */
+const singleUnsure = ({ name, result }: ToolRenderProps) =>
+	name === "send_message" && detailsRecord(result)?.status === UNSURE;
+
 /** 批量发送的各条线程（重复的只算一条），单发时为 null。一条都没发出去的结果是出错，各条的情况在正文的首行之后。 */
 function sendRows({ name, args, result }: ToolRenderProps): SendRow[] | null {
 	if (name !== "send_message" || !Array.isArray(args?.threads)) return null;
@@ -101,7 +109,7 @@ function SendStatus({ row }: { row: SendRow }): ReactNode {
 	const text = t(`toolRender.oryn.send.${row.status}`, {
 		defaultValue: row.error ?? row.status,
 	});
-	if (row.status === "unconfirmed") return <Badge tone="warn">{text}</Badge>;
+	if (unsure(row)) return <Badge tone="warn">{text}</Badge>;
 	return unsent(row) ? (
 		<Badge tone="err">{text}</Badge>
 	) : (
@@ -112,7 +120,11 @@ function SendStatus({ row }: { row: SendRow }): ReactNode {
 function SendList({ rows }: { rows: SendRow[] }): ReactNode {
 	return (
 		<ul data-testid="oryn-tool-sends" className="tv-oryn-threads">
-			{[...rows.filter(unsent), ...rows.filter((r) => !unsent(r))].map((r) => (
+			{[
+				...rows.filter(unsent),
+				...rows.filter(unsure),
+				...rows.filter((r) => !unsent(r) && !unsure(r)),
+			].map((r) => (
 				<li key={r.id}>
 					<ThreadCard
 						threadId={r.id}
@@ -264,7 +276,7 @@ function Summary(props: ToolRenderProps): ReactNode {
 	}
 }
 
-/** 右侧读数：结果里列出的线程数（列表类工具，或一次涉及多个线程时）；批量发送是发给几条、几条没发出。 */
+/** 右侧读数：结果里列出的线程数（列表类工具，或一次涉及多个线程时）；批量发送是发给几条、几条没确认、几条没发出。 */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { name, result } = props;
 	const { t } = useTranslation();
@@ -273,16 +285,27 @@ function Meta(props: ToolRenderProps): ReactNode {
 		// 整批被拒（参数不对等）：没有逐条的结果，不能写成发给了几条
 		if (result?.isError && sends.every((r) => r.status === null)) return null;
 		const failed = sends.filter(unsent).length;
-		const sent = sends.length - failed;
+		const unknown = sends.filter(unsure).length;
+		const sent = sends.length - failed - unknown;
+		const sep = t("toolRender.oryn.send.sep");
 		return (
 			<span>
 				{sent > 0 &&
 					t(
-						failed > 0
+						failed + unknown > 0
 							? "toolRender.oryn.send.partTo"
 							: "toolRender.oryn.send.to",
 						{ count: sent },
 					)}
+				{unknown > 0 && (
+					<>
+						{sent > 0 && sep}
+						<span className="tv-meta-warn">
+							{t("toolRender.oryn.send.unsure", { count: unknown })}
+						</span>
+					</>
+				)}
+				{failed > 0 && sent + unknown > 0 && sep}
 				{failed > 0 && (
 					<span className="tv-meta-err">
 						{t("toolRender.oryn.send.failed", { count: failed })}
@@ -292,6 +315,12 @@ function Meta(props: ToolRenderProps): ReactNode {
 		);
 	}
 	if (!result || result.isError) return null;
+	if (singleUnsure(props))
+		return (
+			<span className="tv-meta-warn">
+				{t("toolRender.oryn.send.unconfirmed")}
+			</span>
+		);
 	const n = detailThreadIds(detailsRecord(result)).length;
 	return n > 1 || (n > 0 && name.startsWith("list_")) ? (
 		<span>{t("toolRender.oryn.threads", { count: n })}</span>
@@ -323,12 +352,12 @@ function Input(props: ToolRenderProps): ReactNode {
 	);
 }
 
-/** 有成有败按警告显示，一条都没发出按失败。 */
+/** 有没发出或没确认的按警告显示，一条都没发出按失败。 */
 function outcome(props: ToolRenderProps): "part" | "failed" | null {
 	const sends = sendRows(props);
-	const failed = sends?.filter(unsent).length ?? 0;
-	if (!sends || failed === 0) return null;
-	return failed < sends.length ? "part" : "failed";
+	if (!sends) return singleUnsure(props) ? "part" : null;
+	if (sends.every(unsent)) return "failed";
+	return sends.some((r) => unsent(r) || unsure(r)) ? "part" : null;
 }
 
 function Result(props: ToolRenderProps): ReactNode {

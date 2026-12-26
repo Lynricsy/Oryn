@@ -6097,8 +6097,11 @@
 			"send": {
 				"to_one": "To {{count}} thread",
 				"to_other": "To {{count}} threads",
-				"partTo_one": "To {{count}}, ",
-				"partTo_other": "To {{count}}, ",
+				"partTo_one": "To {{count}}",
+				"partTo_other": "To {{count}}",
+				"unsure_one": "{{count}} not confirmed",
+				"unsure_other": "{{count}} not confirmed",
+				"sep": ", ",
 				"failed_one": "{{count}} not sent",
 				"failed_other": "{{count}} not sent",
 				"sent": "Delivered",
