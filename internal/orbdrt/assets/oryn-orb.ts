@@ -3623,6 +3623,44 @@ function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
 	return { turn, toolsRan };
 }
 
+// 主人在界面上撤回、恢复过的文件改动，由主 agent 的下一轮开头附一条说明告诉它，不另起一轮。说过哪些记在这条说明的
+// details 里，随对话分支走：回退、撤销回退、切换分支、重新生成之后，都按这时所在的分支重新判断。
+const UNDO_NOTICE_TYPE = "oryn-turn-undo";
+
+async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAgentStartEventResult["message"]> {
+	const turns: { id: string; text: string }[] = [];
+	const told: string[] = [];
+	for (const e of ctx.sessionManager.getBranch()) {
+		if (e.type === "reset_boundary") {
+			// `/clear` 之前的 agent 已经不记得了
+			turns.length = 0;
+			told.length = 0;
+		}
+		if (e.type === "custom_message" && e.customType === UNDO_NOTICE_TYPE) {
+			const ids = (e.details as { told?: unknown } | undefined)?.told;
+			if (Array.isArray(ids)) told.push(...ids.filter((id) => typeof id === "string"));
+		}
+		if (e.type !== "message" || e.message.role !== "user") continue;
+		const { content } = e.message;
+		const text = typeof content === "string" ? content : (content.find((c) => c.type === "text")?.text ?? "");
+		const line = text.trim().split("\n", 1)[0] ?? "";
+		turns.push({ id: e.id, text: line.length > 40 ? `${line.slice(0, 40)}…` : line });
+	}
+	if (turns.length === 0) return undefined;
+	try {
+		const params = { turns, told };
+		const reply = await artifactSockCall(sock, { method: "undo.notice", params }, AbortSignal.timeout(10_000));
+		if (!reply.ok) throw new Error(`${reply.code}: ${reply.message}`);
+		const res = reply.result as unknown as { text: string; told: string[] };
+		if (!res.text) return undefined;
+		return { customType: UNDO_NOTICE_TYPE, content: res.text, display: false, attribution: "agent", details: { told: res.told } };
+	} catch (err) {
+		// 这一轮没说成，下一轮再问
+		console.error("oryn-orb: undo.notice failed:", err);
+		return undefined;
+	}
+}
+
 // message_end 与 agent_end 是异步通知，只有 tool_call 在工具执行前被 Core 等待。
 // 首拍与收拍共用队列；工具只放行已确认的边界。断线或迟到时宁可没有对比也不补拍。
 function registerTurnSnapshots(pi: ExtensionAPI) {
@@ -3810,6 +3848,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	registerGitHub(pi);
 	const designLines = registerDesign(pi);
 	registerSsh(pi);
+	const undoSock = process.env.ORYN_ARTIFACT_SOCK;
 	const sandboxSock = registerSandbox(pi);
 	registerOrbResize(pi);
 	if (desktopEnabled()) {
@@ -3837,6 +3876,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		guide.push(...onDemand(ctx));
 		const designNow = designLines ? await designLines() : [];
 		return {
+			message: undoSock && ctx?.agent.kind === "main" ? await undoNotice(undoSock, ctx) : undefined,
 			systemPrompt: [...withoutInheritedGuide(event.systemPrompt, GUIDE), [...guide, ...statusLines(), ...designNow].join("\n")],
 		};
 	});

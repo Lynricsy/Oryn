@@ -538,3 +538,13 @@ func TestTurnUndoKeepsJournalWhenRepoUnreadable(t *testing.T) {
 	assert.Equal(t, "2\n", f.read("a.txt"))
 	f.clean()
 }
+
+// 撤回记录跟着家目录走：换环境或保存后释放再恢复，仍能恢复、仍能告诉 agent。
+func TestTurnUndoStateIsArchived(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	rel, err := filepath.Rel(f.r.home, f.r.undoStatePath())
+	require.NoError(t, err)
+	for _, skip := range f.r.wsManaged() {
+		assert.False(t, within(filepath.Join("/", rel), filepath.Join("/", skip)), "归档不收 %s", skip)
+	}
+}

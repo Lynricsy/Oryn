@@ -25,6 +25,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // rawOrbd 是只会照脚本写原始字节的恶意 orbd：每条连接读一个请求，记下它，再交给 respond 处理连接。
@@ -369,6 +370,60 @@ func TestOrbGitSnapshotDiffDoesNotWake(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, orbs.StateFrozen, cur.State)
 	assert.Nil(t, cur.LastUserInteractionAt)
+}
+
+// 撤回与恢复会改写工作区：这台 orb 上任何一个线程在跑都不转给 orbd；只看不写的照常。旧 orbd 与 runner 没有这个特性。
+func TestOrbTurnUndoProxy(t *testing.T) {
+	e := newServicesEnv(t)
+	ctx := t.Context()
+	orb := e.readyOrbWith(func(w http.ResponseWriter, r *http.Request) {
+		e.seen <- r.Method + " " + r.URL.RequestURI() + "|" + r.Header.Get(orbs.HeaderWorkdir)
+		WriteJSON(w, http.StatusOK, map[string]any{})
+	}, "fs", "git", "turn-undo")
+	thread, other := ids.Thread(), ids.Thread()
+	for _, id := range []string{thread, other} {
+		require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: id, Kind: "work", OrbID: &orb, TitleSource: "auto",
+			State: "idle", SessionDir: "x", Cwd: new("/work/app"), CreatedAt: 1, UpdatedAt: 1}))
+	}
+	setState := func(id, state string) {
+		_, err := e.st.DB.ExecContext(ctx, "UPDATE threads SET state = ? WHERE id = ?", state, id)
+		require.NoError(t, err)
+	}
+	base := "/api/v1/orbs/" + orb + "/git/"
+	reads := map[string]string{"turns": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo/diff": http.MethodGet}
+	writes := []string{"turn-undo", "turn-undo/restore"}
+	query := map[string]string{"turn-undo/diff": "from=a&to=b&path=c&"}
+	for path, method := range reads {
+		res, body := e.do(method, base+path+"?"+query[path]+"thread="+thread)
+		require.Equal(t, http.StatusOK, res.StatusCode, "%s: %s", path, body)
+		assert.Contains(t, <-e.seen, method+" /git/"+path)
+	}
+	for _, path := range writes {
+		res, body := e.do(http.MethodPost, base+path+"?thread="+thread)
+		require.Equal(t, http.StatusOK, res.StatusCode, "%s: %s", path, body)
+		assert.Equal(t, "POST /git/"+path+"|/work/app", <-e.seen)
+	}
+	for _, state := range []string{threads.StateWorking, threads.StateAwaitingInput, threads.StateProvisioning} {
+		setState(other, state)
+		for _, path := range writes {
+			res, body := e.do(http.MethodPost, base+path+"?thread="+thread)
+			assert.Equal(t, http.StatusConflict, res.StatusCode, "%s %s", state, path)
+			assert.Equal(t, "agent_working", errCode(t, body))
+		}
+	}
+	assert.Empty(t, e.seen, "没有转给 orbd")
+	setState(other, threads.StateError)
+	res, _ := e.do(http.MethodPost, base+"turn-undo?thread="+thread)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	<-e.seen
+
+	old := e.readyOrb("fs", "git")
+	for path, method := range map[string]string{"turns": http.MethodGet, "turn-undo/preview": http.MethodPost, "turn-undo": http.MethodPost, "turn-undo/restore": http.MethodPost} {
+		res, body := e.do(method, "/api/v1/orbs/"+old+"/git/"+path)
+		assert.Equal(t, http.StatusConflict, res.StatusCode, path)
+		assert.Equal(t, "orbd_outdated", errCode(t, body))
+	}
+	assert.Empty(t, e.seen)
 }
 
 func TestOrbGitDiffProxy(t *testing.T) {
