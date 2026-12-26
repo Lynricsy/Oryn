@@ -16,8 +16,8 @@ import { useBreakpoint } from "../../lib/viewport";
 import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { Card } from "../ui/data";
-import { tabClass } from "../ui/primitives";
 import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
+import { Segmented } from "../ui/Segmented";
 import { BudgetCard, hasBudget } from "./BudgetCard";
 import {
 	bucketLabel,
@@ -53,44 +53,6 @@ import {
 const SERIES_LIMIT = 8;
 /** 明细表的行数。 */
 const TABLE_LIMIT = 20;
-
-function Segmented<T extends string>({
-	label,
-	value,
-	options,
-	attr,
-	text,
-	onChange,
-}: {
-	label: string;
-	value: T;
-	options: readonly T[];
-	attr: "data-by" | "data-metric";
-	text: (v: T) => string;
-	onChange: (v: T) => void;
-}): ReactNode {
-	return (
-		// biome-ignore lint/a11y/useSemanticElements: 分段按钮（aria-pressed），不是表单字段集
-		<div
-			role="group"
-			aria-label={label}
-			className="focus-inset flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-inset p-0.5"
-		>
-			{options.map((o) => (
-				<button
-					key={o}
-					type="button"
-					{...{ [attr]: o }}
-					aria-pressed={value === o}
-					onClick={() => onChange(o)}
-					className={`${tabClass(value === o)} h-6 ${value === o ? "bg-panel shadow-xs" : ""}`}
-				>
-					{text(o)}
-				</button>
-			))}
-		</div>
-	);
-}
 
 /** 明细行的其余列：请求、tokens、TTFT、tokens/s。 */
 function usageCells(g: UsageStat): string[] {

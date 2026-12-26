@@ -18,7 +18,13 @@ import {
 import { NewBoxDialog } from "../components/boxes/NewBoxDialog";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
-import { Callout, ListRow, Sheet, StatusDot } from "../components/ui/data";
+import {
+	Callout,
+	Card,
+	ListRow,
+	Sheet,
+	StatusDot,
+} from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button } from "../components/ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
@@ -54,49 +60,54 @@ export function BoxesPage(): ReactNode {
 					<h2 className="mb-2 px-2 font-medium text-faint text-xs">
 						{t("boxes.list.title")}
 					</h2>
-					<div data-testid="boxes-list" className="flex flex-col gap-0.5">
-						{list.map((b) => {
-							const last = lastDeployedApp(b);
-							return (
-								<ListRow
-									key={b.id}
-									onClick={() => navigate(`/boxes/${b.id}`)}
-									leading={
-										<StatusDot
-											tone={BOX_STATE_TONE[b.state]}
-											pulse={b.state === "starting" || b.state === "stopping"}
-											label={boxStateText(b, t)}
-										/>
-									}
-									title={<span className="truncate font-medium">{b.name}</span>}
-									meta={
-										<>
-											<span>{b.type}</span>
-											<span aria-hidden>·</span>
-											<span>
-												{t("boxes.list.apps", { count: b.apps.length })}
-											</span>
-											{last?.live && (
-												<>
-													<span aria-hidden>·</span>
-													<span className="truncate">
-														{last.name} {formatRelative(last.live.activatedAt)}
-													</span>
-												</>
-											)}
-										</>
-									}
-									trailing={
-										<Icon
-											name="chevronRight"
-											size={14}
-											className="text-faint"
-										/>
-									}
-								/>
-							);
-						})}
-					</div>
+					<Card>
+						<div data-testid="boxes-list" className="-mx-2 flex flex-col">
+							{list.map((b) => {
+								const last = lastDeployedApp(b);
+								return (
+									<ListRow
+										key={b.id}
+										onClick={() => navigate(`/boxes/${b.id}`)}
+										leading={
+											<StatusDot
+												tone={BOX_STATE_TONE[b.state]}
+												pulse={b.state === "starting" || b.state === "stopping"}
+												label={boxStateText(b, t)}
+											/>
+										}
+										title={
+											<span className="truncate font-medium">{b.name}</span>
+										}
+										meta={
+											<>
+												<span>{b.type}</span>
+												<span aria-hidden>·</span>
+												<span>
+													{t("boxes.list.apps", { count: b.apps.length })}
+												</span>
+												{last?.live && (
+													<>
+														<span aria-hidden>·</span>
+														<span className="truncate">
+															{last.name}{" "}
+															{formatRelative(last.live.activatedAt)}
+														</span>
+													</>
+												)}
+											</>
+										}
+										trailing={
+											<Icon
+												name="chevronRight"
+												size={14}
+												className="text-faint"
+											/>
+										}
+									/>
+								);
+							})}
+						</div>
+					</Card>
 				</section>
 				<section>
 					<h2 className="mb-2 px-2 font-medium text-faint text-xs">
@@ -106,7 +117,13 @@ export function BoxesPage(): ReactNode {
 						query={activity}
 						skeleton={<Skeleton variant="rows" count={3} />}
 					>
-						{(data) => <BoxActivityList items={data.items} showBox />}
+						{(data) => (
+							<Card>
+								<div className="-mx-2">
+									<BoxActivityList items={data.items} showBox />
+								</div>
+							</Card>
+						)}
 					</QueryState>
 				</section>
 			</div>
