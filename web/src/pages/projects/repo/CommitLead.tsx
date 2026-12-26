@@ -39,6 +39,27 @@ export function commitTitle(
 	return { ...own, ...pr, glyph: first ?? glyph };
 }
 
+const MERGE_PULL_RE = /^Merge pull request #(\d+) from /;
+
+/**
+ * 详情里的标题与说明，标题与列表同一写法：GitHub 合并提交用正文第一行的 PR 标题。说明里不再重复标题那一行。
+ */
+export function commitHeading(
+	subject: string,
+	rawBody: string,
+): { title: string; pull?: number; body: string } {
+	const [first = "", ...rest] = rawBody.trim().split("\n");
+	const merged = MERGE_PULL_RE.exec(subject);
+	const own = describeCommit(merged && first ? first : subject);
+	const pull = merged ? Number(merged[1]) : own.pull;
+	const repeated = describeCommit(first).title === own.title;
+	return {
+		title: own.title,
+		...(pull ? { pull } : {}),
+		body: (repeated ? rest.join("\n") : rawBody).trim(),
+	};
+}
+
 /** 一次列表里至多问几位作者的 GitHub 头像 */
 const AUTHORS_MAX = 6;
 

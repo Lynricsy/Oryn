@@ -18,6 +18,7 @@ import { projects } from "../../../mock/fixtures";
 import { MockServer } from "../../../mock/server";
 import { Where } from "../projects-test-kit";
 import { BranchesPage } from "./BranchesPage";
+import { commitHeading } from "./CommitLead";
 import { CommitsPage } from "./CommitsPage";
 import { FilesPage } from "./FilesPage";
 import { TagsPage } from "./TagsPage";
@@ -232,6 +233,29 @@ describe("提交子页", () => {
 			),
 		);
 		expect(await screen.findAllByTestId("repo-commit-row")).toHaveLength(6);
+	});
+});
+
+describe("提交详情的标题", () => {
+	it.each([
+		[
+			"Merge pull request #604 from acme/switch",
+			"feat(web): 💄 开关换成宽滑块",
+			{ title: "开关换成宽滑块", pull: 604, body: "" },
+		],
+		[
+			"merge(web): 🔀 提问卡点得到 (#601)",
+			"fix(web): 🐛 提问卡点得到\n\n补一句",
+			{ title: "提问卡点得到", pull: 601, body: "补一句" },
+		],
+		[
+			"Merge pull request #9 from acme/x",
+			"",
+			{ title: "Merge pull request #9 from acme/x", pull: 9, body: "" },
+		],
+		["lib: greet", "顺手 trim", { title: "lib: greet", body: "顺手 trim" }],
+	])("%s", (subject, body, want) => {
+		expect(commitHeading(subject, body)).toEqual(want);
 	});
 });
 
