@@ -21,9 +21,11 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { parseAttachmentBlock } from "../../lib/attachments";
+import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import { formatShortDateTime } from "../../lib/format";
 import { plainSnippet } from "../../lib/plain-snippet";
-import { splitAttBlocks } from "../../lib/user-tokens";
+import { splitAttBlocks, userSource } from "../../lib/user-tokens";
 import type { JsonRecord } from "../../state/message-builder";
 import { textOfContent } from "./MessageView";
 import {
@@ -71,7 +73,12 @@ export interface RailHandle {
 
 /** 提问在预览里的一行文字：去掉附件块与排版符号。 */
 export function questionText(message: JsonRecord): string {
-	const text = splitAttBlocks(textOfContent(message.content))
+	// 与气泡同一口径：去掉给 agent 读的附件块与改稿块，包成块的粘贴不当正文
+	const source = userSource(message.richText, textOfContent(message.content));
+	const { text: body } = parseDraftEditsBlock(
+		parseAttachmentBlock(source.text).text,
+	);
+	const text = splitAttBlocks(body)
 		.map((b) => (b.kind === "text" ? b.text : ""))
 		.join(" ");
 	return plainSnippet(text).text.replace(/\s+/g, " ").trim().slice(0, 240);
@@ -344,7 +351,11 @@ export function TurnRail({
 			if (turn) onJump(turn, false);
 		};
 		const onMouse = (e: globalThis.MouseEvent) => {
-			if (e.button === 0 && claimed) claim(e);
+			// 键盘激活按钮也派发 click（detail 为 0），不归滚动条
+			if (e.button !== 0 || !claimed || (e.type === "click" && !e.detail))
+				return;
+			claim(e);
+			if (e.type === "click") claimed = false;
 		};
 		const onUp = (e: PointerEvent) => {
 			const held = drag.current;
@@ -402,12 +413,15 @@ export function TurnRail({
 		e.preventDefault();
 		if (to === undefined) {
 			picked.current = turns.at(-1)?.key ?? null;
+			paint();
 			onEnd();
 			return;
 		}
 		const turn = turns[Math.min(Math.max(0, to), turns.length - 1)];
 		if (!turn) return;
 		picked.current = turn.key;
+		// 目标与现在同在最后一屏时不会滚动，读屏值由这里更新
+		paint();
 		onJump(turn, true);
 	};
 

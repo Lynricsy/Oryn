@@ -1846,7 +1846,8 @@ describe("行测高不逐行强制布局", () => {
 			["ArrowDown", "100"],
 		] as const) {
 			fireEvent.keyDown(rail, { key });
-			await settle();
+			// 不补发滚动事件：这几问同在最后一屏，浏览器里位置没变就没有
+			await act(() => new Promise<void>((r) => setTimeout(r, 40)));
 			expect(at()).toBe(want);
 		}
 		fireEvent.wheel(el, { deltaY: -900 });
