@@ -1271,7 +1271,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |---|---|---|---|
 |`GET /api/v1/spaces?archived=`|`listSpaces`|—|`SpaceList`（按名称；缺省不含已归档）|
 |`POST /api/v1/spaces`|`createSpace`|`SpaceCreate`|`201 Space`；协调宿主不可用 → 409 `coordinator_unavailable`|
-|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」）|`Space` / `204`|
+|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」，`reviewMode` 见「换人查」）|`Space` / `204`|
 |`GET /api/v1/spaces/{id}/progress?days=&tz=`|`getSpaceProgress`|`days` 1–90（默认 30）、`tz` IANA（默认 UTC）|`SpaceProgress`|
 |`POST /api/v1/assistant/conversations`|`createAssistantConversation`|可省略；`CreateAssistantConversationRequest{prompt?, files?(≤20 个 afl_), images?, model?, thinkingLevel?}`（M13）|`201 ThreadEnvelope`；不可用 → 409 `coordinator_unavailable`；`files` 不存在 → 404 `not_found`，属于别的对话且未共享 → 400 `invalid`|
 |`GET /api/v1/coordinator`|`getCoordinator`|—|`CoordinatorStatus`|
@@ -7701,3 +7701,5 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **只读**：检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。能改到别处的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_read_only`；流只放行出站代理、agent 与图片；出站代理拒绝 git 推送与 GitHub 写操作；不下发 MCP 服务器与 SSH 主机，不接记忆。项目与全局的环境变量照常下发（setup 与测试要用），用这些密钥能写的外部服务不在限制之内。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
+- **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。
+- **回报协调者**：开着换人查的线程做完先不报，查完一起报一次，`reply` 含退回去改之后的答复，`review` 写谁查的、退回几次、有没有收下没改的。停下来等主人定时先报一次 `needs_input`，登记保留；改到一半出错照常报 `error`。控制面重启后，正文只剩做完那一轮的答复。

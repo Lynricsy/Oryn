@@ -19404,12 +19404,18 @@ export interface components {
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             notifyLevel: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode: components["schemas"]["SpaceReviewMode"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+         * @enum {string}
+         */
+        SpaceReviewMode: "off" | "auto" | "all";
         /**
          * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
          *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
@@ -19432,6 +19438,7 @@ export interface components {
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode?: components["schemas"]["SpaceReviewMode"];
             archived?: boolean;
         };
         SpaceList: {

@@ -24574,7 +24574,7 @@ components:
           minimum: 1
     Space:
       type: object
-      required: [id, name, goal, notifyLevel, threadId, createdAt, updatedAt]
+      required: [id, name, goal, notifyLevel, reviewMode, threadId, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
@@ -24587,6 +24587,7 @@ components:
             - $ref: '#/components/schemas/ProjectId'
           description: 新线程的默认项目；省略 = 无项目
         notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
+        reviewMode: { $ref: '#/components/schemas/SpaceReviewMode' }
         threadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
@@ -24594,6 +24595,12 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+    SpaceReviewMode:
+      type: string
+      enum: [off, auto, all]
+      x-enum-varnames: [SpaceReviewOff, SpaceReviewAuto, SpaceReviewAll]
+      description: |
+        协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
     SpaceNotifyLevel:
       type: string
       enum: [all, important, off]
@@ -24626,6 +24633,7 @@ components:
           type: string
           description: '`prj_…`；空串 = 改为无项目'
         notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
+        reviewMode: { $ref: '#/components/schemas/SpaceReviewMode' }
         archived: { type: boolean }
     SpaceList:
       type: object

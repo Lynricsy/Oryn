@@ -184,7 +184,7 @@ func SystemPrompt(space *apigen.Space, projectName, threadID string, webAccess b
 		if space.ProjectID != nil {
 			files += "\n\n" + spaceArtifacts
 		}
-		untrusted, howTo, limits, targets, refer = "", spaceHowTo+spaceAbortHowTo, spaceLimits, spaceTargets, spaceRefer
+		untrusted, howTo, limits, targets, refer = "", spaceHowTo+spaceAbortHowTo+spaceReviewHowTo[apigen.SpaceReviewMode(space.ReviewMode)], spaceLimits, spaceTargets, spaceRefer
 	}
 	return strings.NewReplacer("<CAPS>", caps, "<SCOPE>", scope, "<FILES>", files, "<UNTRUSTED>", untrusted,
 		"<HOWTO>", howTo, "<LIMITS>", limits, "<TARGETS>", targets, "<REFER>", refer).Replace(systemPromptTemplate)
@@ -515,6 +515,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		createProps["modelRole"] = str(`Optional model role (e.g. "smol", "slow", or a name the owner configured; see the model roles in your instructions): picks the model only, and overrides the agent role's default model. Can be combined with role; excludes model.`)
 		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default. Excludes modelRole.")
 		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
+		createProps["review"] = boolean("Have another model check the work when it is done, send it back if something is wrong (at most twice) and ask the owner if that does not settle it. Oryn enforces the order, so do not start a second thread to check. Always true when the owner asks for a check, false when they say not to; otherwise omit it unless your instructions say more. The thread reports once, after the check.")
+		createProps["reviewBy"] = str("Optional model role that does the check; omit to let Oryn pick a different model.")
+		createProps["reviewFocus"] = str("Optional: what the check should look at most (one or two sentences).")
 		scheduleProps["role"] = str(`mode "new_thread": model role the new threads start with (same names as create_thread's modelRole, not an agent role); excludes model.`)
 	}
 	scheduleDesc := "Create, update, pause, resume or delete a schedule."

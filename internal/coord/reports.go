@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -48,6 +49,8 @@ type repEvent struct {
 	entries string
 	// supplement 是对已经回报过的回合的补充。
 	supplement *threads.TurnEvent
+	// review 是换人查停下来等主人，或已经结束（review.go）。
+	review *reviewMoved
 }
 
 func (e repEvent) threadID() string {
@@ -58,6 +61,8 @@ func (e repEvent) threadID() string {
 		return e.turn.ThreadID
 	case e.supplement != nil:
 		return e.supplement.ThreadID
+	case e.review != nil:
+		return e.review.threadID
 	}
 	return e.entries
 }
@@ -110,7 +115,7 @@ func (s *Service) SessionSettled(string) {
 // 受限的一段（M26）；房间回合（rm_…）入队结算（M46）。
 func (s *Service) TurnEnded(ev threads.TurnEvent) {
 	switch {
-	case strings.HasPrefix(ev.Tag, reportTagPrefix), strings.HasPrefix(ev.Tag, spaceMessageTagPrefix):
+	case strings.HasPrefix(ev.Tag, reportTagPrefix), strings.HasPrefix(ev.Tag, spaceMessageTagPrefix), strings.HasPrefix(ev.Tag, crosscheck.BackTagPrefix):
 		s.push(repEvent{turn: &ev})
 	case strings.HasPrefix(ev.Tag, inboxTagPrefix):
 		s.restrictedTurnEnded(ev)
@@ -210,6 +215,7 @@ func (s *Service) consume(ctx context.Context, threadID, gen string) {
 	}
 	s.mu.Lock()
 	delete(s.armed, gen)
+	delete(s.held, gen)
 	s.mu.Unlock()
 }
 
@@ -245,6 +251,8 @@ type reportBody struct {
 	Question string `json:"question,omitempty"`
 	// StoppedBy 只在 outcome = aborted 时有：谁中止了回合（stopthread.go）。
 	StoppedBy string `json:"stoppedBy,omitempty"`
+	// Review 是换人查的结果：谁查的、通过没有。没查过时没有。
+	Review string `json:"review,omitempty"`
 	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
 	// 一行：Web 的回报解析要求首行之后就是包裹。
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
@@ -265,6 +273,7 @@ const outcomeSupplement = "supplement"
 func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	id := ev.threadID()
 	if ev.supplement != nil {
+		s.addFix(ev.supplement.Tag, ev.supplement.Text)
 		s.reportSupplement(ctx, *ev.supplement)
 		return
 	}
@@ -313,9 +322,17 @@ func (s *Service) handleRegistration(ctx context.Context, ev repEvent, r db.Thre
 	case ev.turn != nil:
 		// 只有本次投递的终态能消费登记（重启前排队的首条提示词带着同一代号，重启后照样结算）
 		if ev.turn.Tag != r.Gen {
+			if strings.HasPrefix(ev.turn.Tag, crosscheck.BackTagPrefix) {
+				return s.fixEnded(ctx, r, *ev.turn)
+			}
 			return false
 		}
 		return s.settleTurn(ctx, r, *ev.turn)
+	case ev.review != nil:
+		if ev.review.question == "" {
+			return s.releaseHeld(ctx, r)
+		}
+		s.deliverReport(ctx, r, threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: ev.review.question}, false)
 	case ev.state != nil:
 		st := *ev.state
 		if tagged && ev.seq <= seq {
@@ -423,6 +440,9 @@ func (s *Service) settleTurn(ctx context.Context, r db.ThreadReport, ev threads.
 			ev.Text, ev.Replies = out.Text, out.Replies
 		}
 	}
+	if s.holdForReview(r, ev) {
+		return false
+	}
 	s.finalFromTurn(ctx, r, ev)
 	return false
 }
@@ -451,10 +471,18 @@ func (s *Service) settleRestedReports(ctx context.Context) {
 }
 
 func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
+	if s.reviewPending(ctx, r.ThreadID) {
+		return
+	}
 	s.mu.Lock()
 	_, tagged := s.armed[r.Gen]
+	held := s.held[r.Gen] != nil
 	s.mu.Unlock()
 	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
+	if held && err == nil && cur.Phase == phaseWaiting {
+		s.releaseHeld(ctx, cur) // 扣下之后没有等到查完的消息
+		return
+	}
 	if tagged || err != nil || cur.Phase != phaseWaiting {
 		return // 等 TurnEnded，或期间已经结算、被替换
 	}
@@ -469,6 +497,9 @@ func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
 // recheckUntagged 对非 tagged 登记查一次转录：有终态则回报并消费，否则保留登记、返回 true（等条目入库后再查，C1.7）。
 func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiting bool) {
 	out, ok, _ := s.recovered(ctx, r)
+	if ok && out.Status == threads.TurnCompleted && s.reviewPending(ctx, r.ThreadID) {
+		return true // 查完再报
+	}
 	if ok {
 		s.finalFromTurn(ctx, r, out)
 	}
@@ -478,6 +509,9 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiti
 // finalFromTurn 以回合终态投递终态回报并消费登记（C2：正文只取 TurnEvent.Text，不拿线程最后一条回复代替：那可能是别的回合的）。
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo), Reply: ev.Text, replies: ev.Replies}
+	if ev.Status == threads.TurnCompleted {
+		body.Review = s.reviewNote(ctx, r.ThreadID)
+	}
 	if r.Phase == phaseUpdate {
 		body.Corrects = correctsText(r.Gen)
 	}

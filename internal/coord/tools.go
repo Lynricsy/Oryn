@@ -625,6 +625,10 @@ type createThreadArgs struct {
 	Linked *[]string `json:"linked"`
 	// Notify 为真时新线程照常给主人发通知；缺省静音（派出方会收到回报，由它决定告诉主人什么）。
 	Notify bool `json:"notify"`
+	// 做完换人查，仅 Space 协调者：不给 review 时按 Space 的 reviewMode（review.go）。
+	Review      *bool  `json:"review"`
+	ReviewBy    string `json:"reviewBy"`
+	ReviewFocus string `json:"reviewFocus"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs
 }
@@ -702,6 +706,17 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 			return itemErr(err)
 		}
 	}
+	var review *apigen.ThreadReviewSettings
+	if c.inSpace() {
+		if review, err = s.createReview(c, a, p); err != nil {
+			return nil, err
+		}
+	}
+	if review != nil {
+		p.InitTx = func(ctx context.Context, q *db.Queries, threadID string) error {
+			return s.reviews.ReviewTx(ctx, q, threadID, *review)
+		}
+	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
 		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes per conversation)")
 		return nil, err
@@ -721,6 +736,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	newID = t.ID
+	if review != nil {
+		s.reviews.Created(ctx, t.ID)
+	}
 	if uerr := s.st.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: t.ID, ReportTo: c.ThreadID, RequestedAt: requestedAt, Gen: gen}); uerr != nil {
 		slog.Warn("coord: 登记回报失败", "thread", t.ID, "reportTo", c.ThreadID, "err", uerr)
 	} else {
@@ -736,6 +754,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	}
 	if mr := strings.TrimSpace(a.ModelRole); mr != "" && c.inSpace() {
 		res["modelRole"] = mr
+	}
+	if review != nil {
+		res["reviewBy"] = *review.Role
 	}
 	if linked.ID != "" {
 		s.items.Notify(linked.BotID)

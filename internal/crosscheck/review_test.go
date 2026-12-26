@@ -393,7 +393,10 @@ func TestReviewCardSurvivesRestart(t *testing.T) {
 	e := newEnv(t)
 	e.turnOn()
 	e.turn("加个导出", "stop")
-	e.until("检查开始", func() bool { rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread); return len(rows) > 0 && rows[0].State == StateRunning })
+	e.until("检查开始", func() bool {
+		rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread)
+		return len(rows) > 0 && rows[0].State == StateRunning
+	})
 	rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread)
 	e.s.TurnEnded(threads.TurnEvent{Tag: rows[0].ID, Status: threads.TurnError, Error: "boom"})
 	e.review(ReviewAsking, "agent")

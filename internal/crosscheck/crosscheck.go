@@ -128,6 +128,8 @@ type Service struct {
 	mu sync.Mutex
 	// active 是正在带的检查：收回合结束的通知。
 	active map[string]chan threads.TurnEvent
+	// moved 见 SetMoved。
+	moved func(threadID, question string)
 	// watched 是开着审查的线程；holding 是做完还要接着查的；dirty 是有变化、等着核对的。
 	watched, holding, dirty map[string]bool
 }

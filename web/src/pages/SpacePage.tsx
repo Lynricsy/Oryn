@@ -183,6 +183,19 @@ function SpaceHeader({
 			onSelect: () => update.mutate({ notifyLevel: level }),
 		})),
 	};
+	// 协调者派出去的线程要不要换人查：同上，只有主人能改
+	const reviewItem: MenuItem = {
+		key: "review",
+		icon: "checkSquare",
+		label: t("space.review.title"),
+		hint: t(`space.review.${space.reviewMode}`),
+		children: (["auto", "all", "off"] as const).map((mode) => ({
+			key: mode,
+			label: t(`space.review.${mode}`),
+			checked: space.reviewMode === mode,
+			onSelect: () => update.mutate({ reviewMode: mode }),
+		})),
+	};
 	const archiveItem: MenuItem = {
 		key: "archive",
 		icon: "archive",
@@ -280,7 +293,7 @@ function SpaceHeader({
 						onSelect: onEdit,
 					},
 				]}
-				groups={[[notifyItem], [deleteItem]]}
+				groups={[[notifyItem, reviewItem], [deleteItem]]}
 				native={({ dark }) => ({
 					icon: badgeSeg(space, spaceMask, dark).icon,
 					meta: [
@@ -340,7 +353,7 @@ function SpaceHeader({
 						/>
 					)}
 					<Menu
-						items={[editItem, notifyItem, archiveItem, deleteItem]}
+						items={[editItem, notifyItem, reviewItem, archiveItem, deleteItem]}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}

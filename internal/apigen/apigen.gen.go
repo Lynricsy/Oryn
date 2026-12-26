@@ -6674,6 +6674,27 @@ func (e SpaceNotifyLevel) Valid() bool {
 	}
 }
 
+// Defines values for SpaceReviewMode.
+const (
+	SpaceReviewAll  SpaceReviewMode = "all"
+	SpaceReviewAuto SpaceReviewMode = "auto"
+	SpaceReviewOff  SpaceReviewMode = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceReviewMode enum.
+func (e SpaceReviewMode) Valid() bool {
+	switch e {
+	case SpaceReviewAll:
+		return true
+	case SpaceReviewAuto:
+		return true
+	case SpaceReviewOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHAuditEntryKind.
 const (
 	SSHAuditConnect   SSHAuditEntryKind = "connect"
@@ -23622,6 +23643,9 @@ type Space struct {
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
+	// ReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+	ReviewMode SpaceReviewMode `json:"reviewMode"`
+
 	// ThreadID 它的协调聊天线程（`kind = space`）
 	ThreadID ThreadID `json:"threadId"`
 
@@ -23690,6 +23714,9 @@ type SpacePatch struct {
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
+
+	// ReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+	ReviewMode *SpaceReviewMode `json:"reviewMode,omitempty"`
 }
 
 // SpaceProgress defines model for SpaceProgress.
@@ -23709,6 +23736,9 @@ type SpaceProgressDay struct {
 	Open    int    `json:"open"`
 	Shipped int    `json:"shipped"`
 }
+
+// SpaceReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+type SpaceReviewMode string
 
 // SpotlightText defines model for SpotlightText.
 type SpotlightText struct {
