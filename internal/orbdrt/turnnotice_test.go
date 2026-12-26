@@ -264,6 +264,7 @@ func TestUndoNotice(t *testing.T) {
 		require.Equal(t, 1, c.restore(first.ID).Restored)
 		_, n := c.say("再继续", nil)
 		assert.Contains(t, n, "又恢复了")
+		assert.Contains(t, n, `那 1 轮（开头是 "改开头"）`)
 		assert.Contains(t, n, "b.txt")
 	})
 	t.Run("清空上下文之后不再提之前的", func(t *testing.T) {
