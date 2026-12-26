@@ -99,14 +99,28 @@ func (tl *tailer) snapshots(ctx context.Context, cands []lineTargets) []apigen.L
 	return out
 }
 
-// snapshot 解析目标、校验后把文件存成 blob，返回 sha256 与字节数。root 非空时（runner）目标须在它之下（不含 .git，
-// 同 confined），且经 openConfined 打开：检查之后、打开之前把路径上的目录项换成指向范围外的符号链接时打不开。
-func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (string, int64, error) {
-	r := tl.t.r
-	abs, ok := embedref.Resolve(target, r.home, cwd)
-	if !ok {
+// snapshot 把目标指的文件存成 blob，返回 sha256 与字节数；目标有几种可能的路径时取第一个能存的，都不行时返回第一个的错误。
+func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (sha string, size int64, err error) {
+	paths := embedref.Resolve(target, tl.t.r.home, cwd)
+	if len(paths) == 0 {
 		return "", 0, errEmbedNotLocal
 	}
+	for i, abs := range paths {
+		s, n, e := tl.snapshotFile(ctx, abs, root)
+		if e == nil {
+			return s, n, nil
+		}
+		if i == 0 {
+			err = e
+		}
+	}
+	return "", 0, err
+}
+
+// snapshotFile 校验后把 abs 存成 blob。root 非空时（runner）目标须在它之下（不含 .git，
+// 同 confined），且经 openConfined 打开：检查之后、打开之前把路径上的目录项换成指向范围外的符号链接时打不开。
+func (tl *tailer) snapshotFile(ctx context.Context, abs, root string) (string, int64, error) {
+	r := tl.t.r
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", 0, err

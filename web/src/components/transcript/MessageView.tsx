@@ -2642,7 +2642,7 @@ function FileMentions({ files }: { files: unknown }): ReactNode {
 						>
 							<FileRef
 								env={env}
-								path={path}
+								paths={[path]}
 								text={path}
 								solo={false}
 								live={false}

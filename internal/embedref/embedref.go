@@ -15,7 +15,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -68,14 +70,10 @@ func KindOfMIME(mime string) (Kind, bool) {
 	return k, ok
 }
 
-// MediaOf 按目标路径部分的扩展名（小写；`?query`、`#fragment` 不算路径）判定媒体类型。
+// MediaOf 按目标最可能指的路径（PathOf）的扩展名（小写）判定媒体类型。
 // 带 scheme 的目标只认 file:（取 URL 的路径）；http(s)、data:、blob:、oryn: 等一律不是本地媒体。
 func MediaOf(target string) (mime string, kind Kind, ok bool) {
-	p, ok := localPath(target)
-	if !ok {
-		return "", "", false
-	}
-	return MediaOfName(p)
+	return MediaOfName(PathOf(target))
 }
 
 // MediaOfName 按原始文件名判定媒体类型，保留文件名里的 # 和 ?。
@@ -86,56 +84,99 @@ func MediaOfName(name string) (mime string, kind Kind, ok bool) {
 
 var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
-// localPath 返回目标的本地路径部分（未解析）：file: URL 取百分号解码后的路径（主机须为空或 localhost、路径须为绝对路径），
-// 其它目标去掉 `?` / `#` 之后的部分；其它 scheme 与空路径 ok=false。
-func localPath(target string) (string, bool) {
+var (
+	fileURLRe = regexp.MustCompile(`(?i)^file://([^/?#]*)(/[^?#]*)`)
+	percentRe = regexp.MustCompile(`(?:%[0-9A-Fa-f]{2})+`)
+)
+
+// decodePath 把链接里的路径百分号解码一次。不成对的 `%`、解出来不是合法 UTF-8 或含 NUL 的片段原样保留，从不失败。
+func decodePath(p string) string {
+	if !strings.Contains(p, "%") {
+		return p
+	}
+	return percentRe.ReplaceAllStringFunc(p, func(run string) string {
+		d, err := url.PathUnescape(run)
+		if err != nil || !utf8.ValidString(d) || strings.ContainsRune(d, 0) {
+			return run
+		}
+		return d
+	})
+}
+
+// Paths 返回目标可能指的本地路径（未解析），按尝试顺序去重：打开时取第一个存在的。不是本地路径时为 nil。
+//
+// 链接按 URL 规则写，所以先去掉 `?` / `#` 之后的部分、解码一次；agent 也常把文件名原样写进链接，名字里本来就有
+// `%20`、`#`、`?` 时按 URL 规则找不到文件，再按字面找。`?` / `#` 之后还有 `.`（像文件名的后半截）时才把它算进文件名；
+// 之前没有扩展名（`第1集#2.mp4`）时先试完整的名字。文件库的引用是控制面给的完整文件名，不去掉任何部分。file: URL 只有解码后的一种（主机须为空或 localhost、路径须为绝对路径）。
+func Paths(target string) []string {
 	if strings.ContainsRune(target, 0) {
-		return "", false
+		return nil
 	}
 	if m := schemeRe.FindString(target); m != "" {
-		if !strings.EqualFold(m, "file:") {
-			return "", false
+		f := fileURLRe.FindStringSubmatch(target)
+		if f == nil || (f[1] != "" && !strings.EqualFold(f[1], "localhost")) {
+			return nil
 		}
-		u, err := url.Parse(target)
-		if err != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || !strings.HasPrefix(u.Path, "/") {
-			return "", false
+		return []string{decodePath(f[2])}
+	}
+	cut := target
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		cut = target[:i]
+	}
+	if cut == "" {
+		return nil
+	}
+	names := []string{cut}
+	if strings.HasPrefix(target, "~/library/") {
+		names = []string{target}
+	} else if strings.Contains(target[len(cut):], ".") {
+		if path.Ext(cut) == "" {
+			names = []string{target, cut}
+		} else {
+			names = []string{cut, target}
 		}
-		return u.Path, true
 	}
-	p := target
-	if i := strings.IndexAny(p, "?#"); i >= 0 {
-		p = p[:i]
+	var out []string
+	add := func(p string) {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
 	}
-	return p, p != ""
+	for _, n := range names {
+		add(decodePath(n))
+	}
+	for _, n := range names {
+		add(n)
+	}
+	return out
 }
 
-// PathOf 返回目标的本地路径部分（未解析）；不是本地路径时为空。
+// PathOf 返回目标最可能指的本地路径（Paths 的第一个，未解析）；不是本地路径时为空。
 func PathOf(target string) string {
-	p, _ := localPath(target)
-	return p
+	if ps := Paths(target); len(ps) > 0 {
+		return ps[0]
+	}
+	return ""
 }
 
-// Resolve 把目标解析成绝对路径（filepath.Clean 过）：绝对路径、`~` / `~/…`（相对 home）、file: URL，
-// 以及相对路径（相对 cwd，即会话的工作目录）。home / cwd 为空时对应形式解析失败；带其它 scheme 的目标失败。
+// Resolve 把目标的各个可能路径（Paths，顺序不变）解析成绝对路径（filepath.Clean 过）：绝对路径、`~` / `~/…`（相对 home）、
+// file: URL，以及相对路径（相对 cwd，即会话的工作目录）。home / cwd 为空时对应形式解析不出；带其它 scheme 的目标为 nil。
 // 不访问文件系统，不展开符号链接。
-func Resolve(target, home, cwd string) (string, bool) {
-	p, ok := localPath(target)
-	if !ok {
-		return "", false
-	}
-	switch {
-	case p == "~" || strings.HasPrefix(p, "~/"):
-		if home == "" {
-			return "", false
+func Resolve(target, home, cwd string) []string {
+	var out []string
+	for _, p := range Paths(target) {
+		switch {
+		case p == "~" || strings.HasPrefix(p, "~/"):
+			if home != "" {
+				out = append(out, filepath.Join(home, p[1:]))
+			}
+		case filepath.IsAbs(p):
+			out = append(out, filepath.Clean(p))
+		case filepath.IsAbs(cwd):
+			out = append(out, filepath.Join(cwd, p))
 		}
-		return filepath.Join(home, p[1:]), true
-	case filepath.IsAbs(p):
-		return filepath.Clean(p), true
-	case cwd == "" || !filepath.IsAbs(cwd):
-		return "", false
-	default:
-		return filepath.Join(cwd, p), true
 	}
+	return out
 }
 
 // MessageTargets 解析一行会话 JSONL（或条目 payload）：是 `type:"message"`、`message.role:"assistant"` 时，

@@ -11,6 +11,7 @@ import type { Entry } from "../api/client";
 import type { FormField, FormSection, FormSpan } from "../omp/types";
 import type { LiveTool } from "../state/thread-reducer";
 import { isRecord } from "../tool-render/util";
+import { localPaths, resolveLocalPath } from "./embed-target";
 import { rasterMime } from "./image-src";
 
 // ---------------------------------------------------------------- AST 类型
@@ -227,24 +228,9 @@ export type ResolvedFormImage =
 	| { kind: "external"; url: string }
 	| { kind: "data"; url: string }
 	| { kind: "svg"; markup: string }
-	| { kind: "orb"; path: string }
+	/** `paths`：图片可能的路径，按尝试顺序（见 `localPaths`） */
+	| { kind: "orb"; paths: string[] }
 	| { kind: "invalid" };
-
-function normalizePosixPath(path: string): string {
-	const isAbs = path.startsWith("/");
-	const parts = path.split("/");
-	const stack: string[] = [];
-	for (const seg of parts) {
-		if (!seg || seg === ".") continue;
-		if (seg === "..") {
-			if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop();
-			else if (!isAbs) stack.push("..");
-		} else {
-			stack.push(seg);
-		}
-	}
-	return `${isAbs ? "/" : ""}${stack.join("/")}` || (isAbs ? "/" : ".");
-}
 
 function decodeDataSvg(uri: string): string | null {
 	const comma = uri.indexOf(",");
@@ -287,28 +273,8 @@ export function resolveFormImageSource(
 	if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:\/\//i.test(src)) {
 		return { kind: "invalid" };
 	}
-	let localPath = src;
-	if (/^file:\/\//i.test(localPath)) {
-		try {
-			localPath = decodeURIComponent(localPath.replace(/^file:\/\//i, ""));
-		} catch {
-			localPath = localPath.replace(/^file:\/\//i, "");
-		}
-	}
-	if (!localPath) return { kind: "invalid" };
-	if (localPath.startsWith("~/") || localPath.startsWith("/")) {
-		return {
-			kind: "orb",
-			path: localPath.startsWith("~/")
-				? localPath
-				: normalizePosixPath(localPath),
-		};
-	}
-	const base = cwd?.replace(/\/+$/, "");
-	return {
-		kind: "orb",
-		path: base ? normalizePosixPath(`${base}/${localPath}`) : localPath,
-	};
+	const paths = localPaths(src).map((p) => resolveLocalPath(p, cwd) ?? p);
+	return paths.length > 0 ? { kind: "orb", paths } : { kind: "invalid" };
 }
 
 const ALLOWED_SVG_TAGS: Readonly<Record<string, true>> = {

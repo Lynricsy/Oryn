@@ -297,8 +297,8 @@ function AskFormImage({
 		});
 		// 线程没有自己的 cwd 时（普通 orb 线程），omp 的工作目录就是 orb 的缺省工作目录：
 		// 相对路径以 fs/roots 给出的 workdir 为基准，orbd 只接受绝对路径或 `~/…`
-		const relative =
-			!resolved.path.startsWith("/") && !resolved.path.startsWith("~/");
+		const first = resolved.paths[0] ?? "";
+		const relative = !first.startsWith("/") && !first.startsWith("~/");
 		void (
 			relative
 				? orbWorkdir(
@@ -308,14 +308,21 @@ function AskFormImage({
 						const base = workdir
 							? resolveFormImageSource(src, workdir)
 							: resolved;
-						return base.kind === "orb" ? base.path : resolved.path;
+						return base.kind === "orb" ? base.paths : resolved.paths;
 					})
-				: Promise.resolve(resolved.path)
+				: Promise.resolve(resolved.paths)
 		)
-			.then((path) => (alive ? source.readBlob(path) : null))
+			.then(async (paths) => {
+				for (const p of paths.slice(0, -1)) {
+					if (!alive) return null;
+					const blob = await source.readBlob(p).catch(() => null);
+					if (blob) return blob;
+				}
+				return alive ? source.readBlob(paths.at(-1) ?? "") : null;
+			})
 			.then(async (blob) => {
 				if (!alive || !blob) return;
-				const lowerPath = resolved.path.toLowerCase();
+				const lowerPath = first.toLowerCase();
 				if (
 					lowerPath.endsWith(".svg") ||
 					blob.type.toLowerCase().includes("image/svg")
