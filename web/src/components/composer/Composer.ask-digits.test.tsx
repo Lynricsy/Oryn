@@ -369,13 +369,33 @@ it("换到下一题后再打字：只撤回这一题，上一题的选择留着"
 	expect(option("SQLite")).toBeChecked();
 });
 
-it("按了数字又用鼠标改了别的题：撤回时不动那一题", () => {
+it("按了数字又去点了别的题，再回来打字：两题的选择都留着，数字不混进文字", () => {
 	mount({ method: "form", html: FORM });
 	press("2");
+	act(() => option("旁路连接").focus());
 	fireEvent.click(option("旁路连接"));
-	input().focus();
+	act(() => input().focus());
 	type("x");
+	expect(input()).toHaveValue("x");
+	expect(option("一起改成")).toBeChecked();
 	expect(option("旁路连接")).toBeChecked();
+});
+
+it("在卡里连按回车也不会替主人答下一题的推荐项", () => {
+	mount({ method: "form", html: TWO });
+	act(() => option("一起改成").focus());
+	fireEvent.click(option("一起改成"));
+	press("Enter");
+	press("Enter");
+	press("Enter");
+	expect(
+		screen.getByRole("button", { name: i18n.t("common.submit") }),
+	).not.toHaveFocus();
+	press("1");
+	press("Enter");
+	expect(
+		screen.getByRole("button", { name: i18n.t("common.submit") }),
+	).toHaveFocus();
 });
 
 it("按了数字后马上换行或粘贴：数字补回，选择撤回", () => {

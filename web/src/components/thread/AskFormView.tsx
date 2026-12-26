@@ -1373,13 +1373,18 @@ export function AskFormBody({
 						if (e.key === "Enter") {
 							// 单行输入框与选项上的回车，浏览器默认会直接提交整张表单：还有别的题时先换到下一题
 							const box = e.target instanceof HTMLFieldSetElement;
+							// 换题后焦点落在整题上：推荐项虽然勾着，主人还没选过就不算答了
+							const chosen = answers.some((a) => a.id === current?.name);
 							if (totalFields === 1 || e.target instanceof HTMLTextAreaElement)
 								return;
 							// 按住不放：换题后焦点可能已经在提交按钮上，不能接着把它按下去
 							if (e.repeat) e.preventDefault();
-							else if (input || box) {
+							else if (input) {
 								e.preventDefault();
 								next();
+							} else if (box) {
+								e.preventDefault();
+								if (chosen) next();
 							}
 							return;
 						}

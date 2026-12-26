@@ -312,11 +312,17 @@ export function useAskDigits({
 			});
 		};
 		el.addEventListener("beforeinput", onBeforeInput);
+		// 离开输入框（去点了提交、别的题）：刚才那几个数字就是在选，不再补回
+		const onLeave = () => {
+			run.current = null;
+		};
+		el.addEventListener("blur", onLeave);
 		el.addEventListener("paste", onPaste);
 		el.addEventListener("compositionstart", onStart);
 		el.addEventListener("compositionend", onEnd);
 		return () => {
 			el.removeEventListener("beforeinput", onBeforeInput);
+			el.removeEventListener("blur", onLeave);
 			el.removeEventListener("paste", onPaste);
 			el.removeEventListener("compositionstart", onStart);
 			el.removeEventListener("compositionend", onEnd);
