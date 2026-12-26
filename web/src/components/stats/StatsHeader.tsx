@@ -250,7 +250,7 @@ function useFilterItems(
 					key: id,
 					label: name,
 					...(key === "provider"
-						? { leading: <ModelLogo model={`${g.key}/`} size={14} /> }
+						? { leading: <ModelLogo provider={g.key} size={14} /> }
 						: {}),
 					hint: statCost(g.costUsd),
 					checked: cur === id,
