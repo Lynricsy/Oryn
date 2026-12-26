@@ -26,7 +26,7 @@ func TestWithheldReport(t *testing.T) {
 		src := &fakeReadSecrets{err: readErr}
 		e.c.SetReadSecrets(src, src)
 		sc := &reportScript{steps: []string{"ack"}}
-		e.c.autoDeliver = sc.deliver
+		e.c.autoDeliver = reads(e.c, sc.deliver)
 		return e, src, sc, target.ID, e.finish(chat, target.ID, reply)
 	}
 	// 登记已消费，之后的扫描不再投递
@@ -83,8 +83,8 @@ func TestWithheldReport(t *testing.T) {
 		chat := e.spaceChat(e.space("s2", ""))
 		_, err := e.th.Patch(e.ctx, id, apigen.ThreadPatch{SpaceID: chat.SpaceID}) // 只有范围内的线程才走到脱敏
 		require.NoError(t, err)
-		require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: id, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_err"}))
-		e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: "rep_err", Status: threads.TurnError, Error: "ERROR-TEXT"})
+		require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: id, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_err_0000"}))
+		e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: "rep_err_0000", Status: threads.TurnError, Error: "ERROR-TEXT"})
 		e.waitReport(id)
 		texts := sc.sentTexts()
 		require.Len(t, texts, 2)

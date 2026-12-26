@@ -82,7 +82,7 @@ func TestAutoSteerNeverInterruptsAsk(t *testing.T) {
 	})
 	t.Run("控制面重启后续投的形式", func(t *testing.T) {
 		f, th, a := setup(t)
-		_, err := f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"换个方向","streamingBehavior":"steer"}`), nil, originAuto, "")
+		_, err := f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"换个方向","streamingBehavior":"steer"}`), nil, originAuto, autoInfo{})
 		require.NoError(t, err)
 		assert.Len(t, sentLike(a, `"streamingBehavior":"followUp"`), 1)
 	})

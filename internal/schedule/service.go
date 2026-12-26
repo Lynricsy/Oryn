@@ -77,7 +77,9 @@ type Threads interface {
 	Archive(ctx context.Context, id string) error
 	// RecoveredOutcomeMatch 从已入库的转录推断一次重启前已下发的投递的终态（补充契约 C1.6）：
 	// 锚点是 ts >= since、match(正文) 为真的第一条 user 消息。
-	RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
+	RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
+	// EntriesCurrent 报告线程的会话记录有没有追平：再等也不会有新条目。
+	EntriesCurrent(ctx context.Context, threadID string) (bool, error)
 }
 
 // Orbs 是保留策略回收独占 orb 用的能力（*orbs.Service 实现）。
@@ -167,7 +169,9 @@ const (
 	agentCronSamples = 7
 	// recoverSettleTimeout 是恢复运行从第一次「线程已静止但转录里还推断不出终态」起等可验证终态的上限，
 	// 超时记 outcome_unknown（不计连续失败；补充契约 C1.6）。
-	recoverSettleTimeout  = 10 * time.Minute
+	recoverSettleTimeout = 10 * time.Minute
+	// recoverRetryDelay 是到了 recoverSettleTimeout 却没查成会话记录时，隔多久再查。
+	recoverRetryDelay     = time.Minute
 	keepRuns              = 200
 	defaultDeliverTimeout = 10 * time.Minute
 	defaultMaxFailures    = 3

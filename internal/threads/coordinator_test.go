@@ -162,7 +162,7 @@ type fakeCoord struct {
 	uriRes ThreadURIResult
 }
 
-func (*fakeCoord) MayResume(context.Context, string, string) bool { return true }
+func (*fakeCoord) MayResume(context.Context, string, string, string) bool { return true }
 
 type uiAnswer struct {
 	threadID, id string
