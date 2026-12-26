@@ -61,17 +61,17 @@ export interface LocalFile {
 
 /**
  * 文件库文件在 `paths` 里的真实写法：链接对得上两个名字时（`a%20b` 可能是 `a b`，也可能名字里就有 `%20`），按 id 查文件库里
- * 登记的名字。只有一种写法、不是文件库的、只读页、文件已删除时为 undefined。
+ * 登记的名字。只有一种写法、不是文件库的、查不到时为 undefined。`enabled` 为假时不查，也不用已经查到的。
  */
 function useLibraryPath(
-	env: EmbedEnv,
 	paths: readonly string[],
+	enabled: boolean,
 ): string | undefined {
-	const raw = paths.length > 1 ? paths.at(-1) : undefined;
+	const raw = enabled && paths.length > 1 ? paths.at(-1) : undefined;
 	const id = raw?.startsWith("~/library/")
 		? FILE_ID_RE.exec(raw)?.[1]
 		: undefined;
-	const files = useAssistantFiles(undefined, !!id && !env.readOnly);
+	const files = useAssistantFiles(undefined, !!id);
 	const name = id && files.data?.find((f) => f.id === id)?.name;
 	return name ? paths.find((p) => fileNameOf(p) === name) : undefined;
 }
@@ -79,13 +79,15 @@ function useLibraryPath(
 /**
  * 本地文件的路径与活读地址。`paths` 是目标可能指的路径（`localPaths`）：不止一个时逐个 stat，取第一个存在的，都不存在时用第一个；
  * 问到之前 `path` 是第一个、`url` 为 null。`enabled` 为假（只读页、流式中的段、已有快照）时不发任何请求，`url` 为 null。
+ * `named`：这处能给出文件库的文件（有快照或读取地址），名字要按文件库登记的来。
  */
 export function useLocalFile(
 	env: EmbedEnv,
 	paths: readonly string[],
 	enabled: boolean,
+	named = false,
 ): LocalFile {
-	const library = useLibraryPath(env, paths);
+	const library = useLibraryPath(paths, named && !env.readOnly);
 	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
 	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
 	const needRoot = orb !== null && direct === null;

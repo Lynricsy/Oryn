@@ -358,35 +358,30 @@ describe("EmbedMedia", () => {
 		}
 	});
 
-	it("工作线程里有快照的媒体：没写说明时按实际存在的文件显示名字", async () => {
-		orbFiles = ["/home/user/repo/c%20d.mp4"];
-		const { container } = render(
+	it("流式中的段、没有快照也没有读取地址的文件库引用：不查文件库", () => {
+		const id = `afl_${"A".repeat(26)}`;
+		const target = `~/library/shared/${id}/raw%20name.pdf`;
+		const snap = { target, sha256: SHA, size: 30, mime: "application/pdf" };
+		const text = `见 [](${target})`;
+		vi.mocked(fetch).mockClear();
+		render(
 			wrap(
-				<Markdown
-					embeds={markdownEmbeds(
-						env({
-							snapshots: [
-								{
-									target: "c%20d.mp4",
-									sha256: SHA,
-									size: 3,
-									mime: "video/mp4",
-								},
-							],
-						}),
-					)}
-					text={"![](c%20d.mp4)"}
-				/>,
+				<>
+					<Markdown
+						embeds={markdownEmbeds(env({ libraryOnly: true }))}
+						text={text}
+					/>
+					<Markdown
+						embeds={markdownEmbeds(
+							env({ libraryOnly: true, snapshots: [snap] }),
+						)}
+						text={text}
+						streaming
+					/>
+				</>,
 			),
 		);
-		await waitFor(() =>
-			expect(container.querySelector(".md-embed-caption")?.textContent).toBe(
-				"c%20d.mp4",
-			),
-		);
-		expect(container.querySelector("video")?.getAttribute("src")).toBe(
-			`/api/v1/blobs/${SHA}`,
-		);
+		expect(fetch).not.toHaveBeenCalled();
 	});
 
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {

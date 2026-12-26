@@ -110,19 +110,18 @@ export function EmbedMedia({
 }): ReactNode {
 	const assets = useAssetUrls();
 	const snap = source.kind === "local" ? snapshotOf(env, target) : undefined;
-	const paths = source.kind === "local" ? source.paths : NO_PATHS;
+	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
 	const file = useLocalFile(
 		env,
-		paths,
+		source.kind === "local" ? source.paths : NO_PATHS,
 		source.kind === "local" &&
 			!env.snapshotOnly &&
 			!env.libraryOnly &&
-			// 快照不带文件名：要显示名字而链接对得上两个名字时，仍问一下是哪个文件
-			(!snap || (!alt && paths.length > 1)) &&
+			!snap &&
 			!live,
+		!live && (!!snap || libraryUrl !== undefined),
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
-	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
 	const library =
 		libraryUrl !== undefined || (snap && raw.startsWith("~/library/"));
 	const name = fileNameOf(
