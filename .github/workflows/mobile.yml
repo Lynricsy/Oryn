@@ -233,7 +233,7 @@ jobs:
         if: steps.plan.outputs.build == 'true'
         working-directory: web
         env:
-          # beforeBuildCommand 的 `tsc -b` 已顶到 Node 默认约 4 GB 的堆上限（OOM，退出码 134）
+          # beforeBuildCommand 的 `tsc -b` 已到 Node 默认约 4 GB 的堆上限（同「不签名编译模拟器包」）
           NODE_OPTIONS: --max-old-space-size=6144
         run: bun run tauri android build --debug --apk --split-per-abi --target aarch64 x86_64 --config "$ORYN_VERSION_CONFIG" --ci
 
@@ -258,10 +258,9 @@ jobs:
         working-directory: web
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NODE_OPTIONS: --max-old-space-size=6144
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          # 同「构建分架构 debug APK」
-          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           umask 077
