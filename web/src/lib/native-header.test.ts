@@ -892,8 +892,12 @@ describe("控制器", () => {
 	it("折叠屏展开时在途的 spec 被拒：合上、根滚动跟随重新接管后再试一次，原生页头回来", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const s = setup();
-		const { promise, reject } = Promise.withResolvers<void>();
-		s.api.set.mockReturnValueOnce(promise);
+		let reject!: (e: unknown) => void;
+		s.api.set.mockReturnValueOnce(
+			new Promise<void>((_, no) => {
+				reject = no;
+			}),
+		);
 		s.register();
 		await flush();
 		s.sink.flip(false);
