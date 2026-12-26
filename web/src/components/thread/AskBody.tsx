@@ -21,6 +21,7 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
+import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
@@ -219,20 +220,22 @@ export function AskBody({
 		? { selected: saved.selected, custom: saved.text }
 		: EMPTY;
 	return (
-		<div data-draft-kept="" className="flex flex-col gap-4">
+		<div data-draft-kept="" className="flex min-h-0 flex-col gap-4">
 			{q && (
-				<QuestionBlock
-					q={q}
-					value={value}
-					onChange={(v) =>
-						draft.write(fieldOf(q, 0, ""), {
-							selected: v.selected,
-							text: v.custom,
-						})
-					}
-				/>
+				<CardScroll inset>
+					<QuestionBlock
+						q={q}
+						value={value}
+						onChange={(v) =>
+							draft.write(fieldOf(q, 0, ""), {
+								selected: v.selected,
+								text: v.custom,
+							})
+						}
+					/>
+				</CardScroll>
 			)}
-			<div className="flex justify-end">
+			<div className="flex shrink-0 justify-end">
 				<Button
 					variant="accent"
 					disabled={q !== undefined && !isAnswered(value)}
@@ -357,7 +360,7 @@ export function AskStepper({
 				</div>
 			</div>
 			{/* 换步时重建滚动区：新一步从头显示 */}
-			<div key={step} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+			<CardScroll key={step}>
 				{question ? (
 					<QuestionBlock
 						stepped
@@ -415,7 +418,7 @@ export function AskStepper({
 						})}
 					</div>
 				)}
-			</div>
+			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
 				<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 					{question && (

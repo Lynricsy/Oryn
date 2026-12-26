@@ -42,6 +42,7 @@ import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { noticeBodyFormat } from "../transcript/NoticeLine";
+import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
@@ -83,9 +84,11 @@ function useCountdown(
 
 export function SelectBody({
 	req,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"select">;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
@@ -95,25 +98,28 @@ export function SelectBody({
 		return key ? t(key) : opt;
 	};
 	return (
-		<div className="flex flex-col gap-1.5">
-			{req.options.map((opt, i) => (
-				<button
-					key={opt}
-					type="button"
-					className={`${OPTION} ${OPTION_IDLE}`}
-					onClick={() =>
-						answer({ type: "extension_ui_response", id: req.id, value: opt })
-					}
-				>
-					<div>{labelOf(opt)}</div>
-					{req.optionDetails?.[i]?.description && (
-						<div className="mt-0.5 text-muted text-xs">
-							{req.optionDetails[i]?.description}
-						</div>
-					)}
-				</button>
-			))}
-		</div>
+		<CardScroll inset>
+			{lead}
+			<div className="flex flex-col gap-1.5">
+				{req.options.map((opt, i) => (
+					<button
+						key={opt}
+						type="button"
+						className={`${OPTION} ${OPTION_IDLE}`}
+						onClick={() =>
+							answer({ type: "extension_ui_response", id: req.id, value: opt })
+						}
+					>
+						<div>{labelOf(opt)}</div>
+						{req.optionDetails?.[i]?.description && (
+							<div className="mt-0.5 text-muted text-xs">
+								{req.optionDetails[i]?.description}
+							</div>
+						)}
+					</button>
+				))}
+			</div>
+		</CardScroll>
 	);
 }
 
@@ -131,10 +137,12 @@ function DesktopAskBody({
 	const reply = (value: string) =>
 		answer({ type: "extension_ui_response", id: req.id, value });
 	return (
-		<div data-testid="desktop-ask-card" className="flex flex-col gap-2">
-			<p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
-			<p className="text-muted text-xs">{t("deskPanel.control.askHint")}</p>
-			<div className="flex flex-wrap gap-1.5">
+		<div data-testid="desktop-ask-card" className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset className="flex flex-col gap-2">
+				<p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
+				<p className="text-muted text-xs">{t("deskPanel.control.askHint")}</p>
+			</CardScroll>
+			<div className="flex shrink-0 flex-wrap gap-1.5">
 				<Button
 					size="sm"
 					variant="primary"
@@ -161,9 +169,11 @@ function DesktopAskBody({
 
 export function ConfirmBody({
 	req,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"confirm">;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
@@ -173,20 +183,29 @@ export function ConfirmBody({
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
 	const ruled = card ? null : splitConfirmRule(req.message);
 	return (
-		<div className="flex flex-col gap-3">
-			{card ? (
-				<ConfirmCardView card={card} message={req.message} expired={expired} />
-			) : (
-				<p className="whitespace-pre-wrap text-sm">
-					{ruled ? ruled.message : req.message}
-				</p>
-			)}
-			{ruled && (
-				<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
-					<RuleCard rule={ruled.rule} />
+		<div className="flex min-h-0 flex-col gap-3">
+			<CardScroll inset>
+				{lead}
+				<div className="flex flex-col gap-3">
+					{card ? (
+						<ConfirmCardView
+							card={card}
+							message={req.message}
+							expired={expired}
+						/>
+					) : (
+						<p className="whitespace-pre-wrap text-sm">
+							{ruled ? ruled.message : req.message}
+						</p>
+					)}
+					{ruled && (
+						<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
+							<RuleCard rule={ruled.rule} />
+						</div>
+					)}
 				</div>
-			)}
-			<div className="flex justify-end gap-2">
+			</CardScroll>
+			<div className="flex shrink-0 justify-end gap-2">
 				<Button
 					onClick={() =>
 						answer({
@@ -236,11 +255,13 @@ export function McpAuthorizationBody({
 	req,
 	mcpKey,
 	serverUrl,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"confirm">;
 	mcpKey: string;
 	serverUrl: string;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
@@ -259,13 +280,18 @@ export function McpAuthorizationBody({
 			},
 		});
 	return (
-		<div data-testid="mcp-auth-card" className="flex flex-col gap-2">
-			{serverUrl && (
-				<p className="break-all font-mono text-fg text-xs">{serverUrl}</p>
-			)}
-			<p className="text-muted text-xs">{t("mcpOAuth.card.hint")}</p>
-			<McpAuthorizeError error={authorize.error} />
-			<div className="flex flex-wrap gap-1.5">
+		<div data-testid="mcp-auth-card" className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset>
+				{lead}
+				<div className="flex flex-col gap-2">
+					{serverUrl && (
+						<p className="break-all font-mono text-fg text-xs">{serverUrl}</p>
+					)}
+					<p className="text-muted text-xs">{t("mcpOAuth.card.hint")}</p>
+					<McpAuthorizeError error={authorize.error} />
+				</div>
+			</CardScroll>
+			<div className="flex shrink-0 flex-wrap gap-1.5">
 				<Button
 					size="sm"
 					variant="primary"
@@ -310,6 +336,7 @@ export function McpAuthorizationBody({
 interface TextBodyProps<M extends "input" | "editor"> {
 	threadId: string;
 	req: ExtensionUiRequestOf<M>;
+	lead: ReactNode;
 	answer: Answer;
 }
 
@@ -332,7 +359,7 @@ function useTextDraft(
 	];
 }
 
-function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
+function InputBody({ threadId, req, lead, answer }: TextBodyProps<"input">) {
 	const { t } = useTranslation();
 	const [value, onChange] = useTextDraft(threadId, req, {
 		secret: req.secret,
@@ -343,48 +370,54 @@ function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
 		answer({ type: "extension_ui_response", id: req.id, value });
 	};
 	return (
-		<form
-			className="flex gap-2"
-			onSubmit={(e) => {
-				e.preventDefault();
-				submit();
-			}}
-		>
-			<TextInput
-				ref={field}
-				aria-label={req.title}
-				type={req.secret ? "password" : "text"}
-				placeholder={req.placeholder}
-				data-draft-kept=""
-				value={value}
-				onChange={(e) => onChange(e.target.value)}
-			/>
-			<Button
-				type="submit"
-				variant="accent"
-				disabled={!value && !req.allowEmpty}
+		<>
+			{lead && <CardScroll inset>{lead}</CardScroll>}
+			<form
+				className="flex shrink-0 gap-2"
+				onSubmit={(e) => {
+					e.preventDefault();
+					submit();
+				}}
 			>
-				{t("common.submit")}
-			</Button>
-		</form>
+				<TextInput
+					ref={field}
+					aria-label={req.title}
+					type={req.secret ? "password" : "text"}
+					placeholder={req.placeholder}
+					data-draft-kept=""
+					value={value}
+					onChange={(e) => onChange(e.target.value)}
+				/>
+				<Button
+					type="submit"
+					variant="accent"
+					disabled={!value && !req.allowEmpty}
+				>
+					{t("common.submit")}
+				</Button>
+			</form>
+		</>
 	);
 }
 
-function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
+function EditorBody({ threadId, req, lead, answer }: TextBodyProps<"editor">) {
 	const { t } = useTranslation();
 	const [value, setValue] = useTextDraft(threadId, req, { from: req.prefill });
 	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
-		<div className="flex flex-col gap-2">
-			<TextArea
-				rows={8}
-				aria-label={req.title}
-				ref={field}
-				data-draft-kept=""
-				value={value}
-				onChange={(e) => setValue(e.target.value)}
-			/>
-			<div className="flex justify-end">
+		<div className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset>
+				{lead}
+				<TextArea
+					rows={8}
+					aria-label={req.title}
+					ref={field}
+					data-draft-kept=""
+					value={value}
+					onChange={(e) => setValue(e.target.value)}
+				/>
+			</CardScroll>
+			<div className="flex shrink-0 justify-end">
 				<Button
 					variant="accent"
 					onClick={() =>
@@ -532,7 +565,7 @@ export function RequestFrame({
 			role="dialog"
 			aria-label={head}
 			data-gate-prominent={prominent ? "" : undefined}
-			className="flex max-h-[58dvh] flex-col overflow-hidden"
+			className="flex max-h-dock-card flex-col overflow-hidden"
 		>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
 				<span
@@ -595,6 +628,17 @@ export function UiRequestCard({
 	const stepped =
 		(req.method === "ask" || req.method === "askDialog") &&
 		req.questions.length > 1;
+	// 标题首行进标题栏、其余作正文（见 requestHeading）
+	const { head, detail } = gate
+		? splitHeading(t("ui.gate.head"))
+		: desk
+			? splitHeading(
+					t("deskPanel.control.askTitle", {
+						kind: t(`deskPanel.control.kind.${desk.kind}`),
+					}),
+				)
+			: requestHeading(req, t);
+	const lead = detail && <TitleDetail head={head} text={detail} />;
 	let body: ReactNode = null;
 	switch (req.method) {
 		case "select":
@@ -609,7 +653,7 @@ export function UiRequestCard({
 			) : desk ? (
 				<DesktopAskBody req={req} reason={desk.reason} answer={answer} />
 			) : (
-				<SelectBody req={req} answer={answer} />
+				<SelectBody req={req} lead={lead} answer={answer} />
 			);
 			break;
 		case "confirm": {
@@ -619,18 +663,23 @@ export function UiRequestCard({
 					req={req}
 					mcpKey={mcp.mcpKey}
 					serverUrl={mcp.serverUrl}
+					lead={lead}
 					answer={answer}
 				/>
 			) : (
-				<ConfirmBody req={req} answer={answer} />
+				<ConfirmBody req={req} lead={lead} answer={answer} />
 			);
 			break;
 		}
 		case "input":
-			body = <InputBody threadId={threadId} req={req} answer={answer} />;
+			body = (
+				<InputBody threadId={threadId} req={req} lead={lead} answer={answer} />
+			);
 			break;
 		case "editor":
-			body = <EditorBody threadId={threadId} req={req} answer={answer} />;
+			body = (
+				<EditorBody threadId={threadId} req={req} lead={lead} answer={answer} />
+			);
 			break;
 		case "ask":
 		case "askDialog":
@@ -646,16 +695,6 @@ export function UiRequestCard({
 		default:
 			return null;
 	}
-	// 标题首行进标题栏、其余作正文（见 requestHeading）
-	const { head, detail } = gate
-		? splitHeading(t("ui.gate.head"))
-		: desk
-			? splitHeading(
-					t("deskPanel.control.askTitle", {
-						kind: t(`deskPanel.control.kind.${desk.kind}`),
-					}),
-				)
-			: requestHeading(req, t);
 	return (
 		<RequestFrame
 			head={head}
@@ -705,11 +744,8 @@ export function UiRequestCard({
 			{/* 等服务端确认期间不能再改：改了的内容不会跟着这次提交走 */}
 			<div
 				inert={sending}
-				className={`min-h-0 flex-1 ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "flex flex-col" : "overflow-y-auto px-4 py-3"}`}
+				className={`flex min-h-0 flex-1 flex-col ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "" : "px-4 py-3"}`}
 			>
-				{!ownLayout && !stepped && detail && (
-					<TitleDetail head={head} text={detail} />
-				)}
 				{body}
 			</div>
 		</RequestFrame>

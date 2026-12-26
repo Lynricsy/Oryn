@@ -63,6 +63,7 @@ import type {
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
 import { declineAsk } from "../../state/ask-send";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
+import { CardScroll } from "../ui/CardScroll";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
 import {
@@ -1187,7 +1188,7 @@ export function AskFormBody({
 					submitForm();
 				}}
 			>
-				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4">
+				<CardScroll>
 					<div className="flex flex-col gap-4">
 						{doc.sections.map((sec, si) => {
 							// 若分节有标题且恰好包裹一个无自有标签的字段，把分节标题直接作为该题题干并配编号，避免双标题
@@ -1261,7 +1262,7 @@ export function AskFormBody({
 							{t(exposed ? "ui.secretPlainPassword" : "ui.secretAnswerNote")}
 						</p>
 					)}
-				</div>
+				</CardScroll>
 				<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
 					<div className="flex min-w-0 flex-1 items-center gap-2.5 text-faint text-xs">
 						{totalFields > 1 && (
