@@ -6055,7 +6055,24 @@
 		},
 		"oryn": {
 			"threads_one": "{{count}} 个线程",
-			"threads_other": "{{count}} 个线程"
+			"threads_other": "{{count}} 个线程",
+			"send": {
+				"to_one": "发给 {{count}} 条线程",
+				"to_other": "发给 {{count}} 条线程",
+				"failed_one": "{{count}} 条没发出",
+				"failed_other": "{{count}} 条没发出",
+				"sent": "已送达",
+				"waiting": "排队中",
+				"already_sent": "之前已送达",
+				"unconfirmed": "没确认送达",
+				"forbidden": "不存在或不在范围内",
+				"not_found": "线程不存在",
+				"invalid_target": "不是工作线程",
+				"runner_unsupported": "在 Runner 上，不能发",
+				"archived": "已归档",
+				"rate_limited": "被限流",
+				"queue_full": "排队已满"
+			}
 		},
 		"terminal": {
 			"viewInPanel": "在终端面板查看",

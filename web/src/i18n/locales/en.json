@@ -6055,7 +6055,24 @@
 		},
 		"oryn": {
 			"threads_one": "{{count}} thread",
-			"threads_other": "{{count}} threads"
+			"threads_other": "{{count}} threads",
+			"send": {
+				"to_one": "To {{count}} thread",
+				"to_other": "To {{count}} threads",
+				"failed_one": "{{count}} not sent",
+				"failed_other": "{{count}} not sent",
+				"sent": "Delivered",
+				"waiting": "Queued",
+				"already_sent": "Already delivered",
+				"unconfirmed": "Not confirmed",
+				"forbidden": "Not found or out of scope",
+				"not_found": "Thread not found",
+				"invalid_target": "Not a work thread",
+				"runner_unsupported": "On a runner, can't send",
+				"archived": "Archived",
+				"rate_limited": "Rate limited",
+				"queue_full": "Queue full"
+			}
 		},
 		"terminal": {
 			"viewInPanel": "View in terminal panel",

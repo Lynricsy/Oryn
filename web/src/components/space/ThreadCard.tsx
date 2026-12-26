@@ -34,11 +34,18 @@ export function ThreadCard({
 		return (
 			<div
 				data-thread-card={threadId}
-				className="flex items-center gap-2 rounded-lg border border-border border-dashed px-3 py-2 text-faint text-xs"
+				className="relative flex items-center gap-2 rounded-lg border border-border border-dashed px-3 py-2 text-faint text-xs"
 			>
 				<Icon name="question" size={13} aria-hidden className="shrink-0" />
-				<span className="min-w-0 truncate font-mono">{threadId}</span>
+				{/* 已归档的线程不在索引里，照样打得开 */}
+				<Link
+					to={`/t/${threadId}`}
+					className="min-w-0 truncate font-mono after:absolute after:inset-0 after:rounded-lg after:content-['']"
+				>
+					{threadId}
+				</Link>
 				<span className="shrink-0">{t("space.threadGone")}</span>
+				{actions && <span className="ml-auto flex shrink-0">{actions}</span>}
 			</div>
 		);
 	const card = parseTitleCard(thread.title);
