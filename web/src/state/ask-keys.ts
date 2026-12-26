@@ -60,7 +60,11 @@ function patchLive(threadId: string, patch: Partial<Live>): void {
 function readyCard(threadId: string): Live | null {
 	const live = store.getState()[threadId];
 	if (!live || performance.now() - live.since < GUARD_MS) return null;
-	return live.root.current?.closest('[data-dock="folded"]') ? null : live;
+	return live.root.current?.closest(
+		'[data-dock="folded"], [data-cards="folded"]',
+	)
+		? null
+		: live;
 }
 
 /** 选第 `n` 项；`null` = 没有接住，按键照常处理。 */

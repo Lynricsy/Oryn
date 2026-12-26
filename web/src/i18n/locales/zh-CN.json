@@ -732,6 +732,41 @@
 		"carried_one": "{{count}} 个附件或引用",
 		"carried_other": "{{count}} 个附件或引用"
 	},
+	"dockAside": {
+		"more": "另有 {{count}} 条",
+		"failed": "有出错的",
+		"less": "收起",
+		"queued": "排队 {{count}} 条",
+		"separator": " · "
+	},
+	"statusLine": {
+		"waiting": "等你回答",
+		"answer": "去回答",
+		"retryIn": "请求失败，{{s}} 秒后第 {{n}} 次重试",
+		"retrying": "正在第 {{n}} 次重试",
+		"giveUp": "不等了",
+		"silent": "等模型回复 {{d}}",
+		"silentAll": "等模型回复",
+		"done": "已完成",
+		"doneIn": "已完成，用时 {{d}}",
+		"changed_one": "，改了 {{count}} 个文件",
+		"changed_other": "，改了 {{count}} 个文件",
+		"answered": "已答完",
+		"agents_one": "{{count}} 个子 agent",
+		"agents_other": "{{count}} 个子 agent",
+		"background_one": "后台 {{count}} 个在跑",
+		"background_other": "后台 {{count}} 个在跑",
+		"failed_one": "{{count}} 个失败",
+		"failed_other": "{{count}} 个失败",
+		"someFailed": "{{failed}} 个失败，{{running}} 个在跑",
+		"agentFailed": "失败",
+		"desktop": "正在用电脑",
+		"envReady": "环境就绪",
+		"working": "工作中",
+		"stopping": "停止中",
+		"retryingShort": "重试中",
+		"backgroundShort": "后台在跑"
+	},
 	"dockPill": {
 		"expand": "展开输入框",
 		"working": "运行中",
@@ -8579,11 +8614,6 @@
 		"more": "更多",
 		"back": "返回对话",
 		"apps": "应用",
-		"live": {
-			"title": "Agent 正在用电脑",
-			"hint": "点开实时查看，随时可以接管",
-			"open": "打开桌面实时查看"
-		},
 		"fullscreen": "全屏",
 		"exitFullscreen": "退出全屏（Esc）",
 		"expand": "展开",
