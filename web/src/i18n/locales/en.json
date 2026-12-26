@@ -9809,6 +9809,7 @@
 			"andOthers_other": "and {{count}} others",
 			"commitCount_one": "{{n}} Commit",
 			"commitCount_other": "{{n}} Commits",
+			"none": "No files yet",
 			"changeCount_one": "{{n}} change",
 			"changeCount_other": "{{n}} changes",
 			"find": "Find a file",

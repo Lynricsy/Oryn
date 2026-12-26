@@ -11,6 +11,7 @@ import type { RepoTree, RepoTreeEntry } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Badge } from "../../../components/ui/data";
 import { FileTypeIcon } from "../../../components/ui/FileTypeIcon";
+import { EmptyState } from "../../../components/ui/primitives";
 import { isWithin } from "../../../lib/file-source";
 import { formatDateTime, formatRelative } from "../../../lib/format";
 import { describeCommit } from "../../../lib/gitmoji";
@@ -72,6 +73,9 @@ export function RepoEntryList({
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
+	// git 没有空目录，只有刚建好、还没提交文件的仓库会这样
+	if (tree.entries.length === 0)
+		return <EmptyState icon="folder" title={t("projectRepo.files.none")} />;
 	return (
 		<>
 			<ul data-testid="repo-entry-list">

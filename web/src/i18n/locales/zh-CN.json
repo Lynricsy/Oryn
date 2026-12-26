@@ -9809,6 +9809,7 @@
 			"andOthers_other": "和其他 {{count}} 人",
 			"commitCount_one": "{{n}} 次提交",
 			"commitCount_other": "{{n}} 次提交",
+			"none": "还没有文件",
 			"changeCount_one": "改过 {{n}} 次",
 			"changeCount_other": "改过 {{n}} 次",
 			"find": "找文件",
