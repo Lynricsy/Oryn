@@ -9503,6 +9503,7 @@
 			"fromSchedule": "由提醒「{{name}}」触发",
 			"fromResearch": "由后台研究触发",
 			"watchGroup": "盯守",
+			"sourcesGroup": "来源",
 			"basisGroup": "依据",
 			"until": "至 {{when}}"
 		},
