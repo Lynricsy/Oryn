@@ -20640,6 +20640,8 @@ export interface components {
         TurnUndoRepo: {
             /** @description 关联仓库的挂载名；省略 = 主仓库 */
             mount?: string;
+            /** @description 仓库顶层的绝对路径 */
+            root: string;
             /** @description 撤不了的轮次，其余轮次照常 */
             unavailable: components["schemas"]["TurnUndoMissingTurn"][];
             /** @description 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 */
@@ -29078,6 +29080,8 @@ export interface operations {
                  *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
                  */
                 thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照 */
+                undos?: boolean;
             };
             header?: never;
             path: {

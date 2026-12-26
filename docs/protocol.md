@@ -92,7 +92,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
-|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`|`GitTurnList`|
+|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
 |`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
 |`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
 |`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|

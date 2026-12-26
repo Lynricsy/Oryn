@@ -1173,6 +1173,11 @@ func TestTurnUndoHTTP(t *testing.T) {
 	require.Len(t, list.Undos, 1)
 	assert.Equal(t, "made.txt", list.Undos[0].Repos[0].Files[0].Path)
 
+	assert.Equal(t, f.repo, p.Repos[0].Root)
+	var undos apigen.GitTurnList
+	o.json(http.MethodGet, "/git/turns", url.Values{"undos": {"true"}}, nil, http.StatusOK, &undos)
+	assert.Equal(t, apigen.GitTurnList{Turns: []apigen.GitTurn{}, Undos: list.Undos}, undos)
+
 	var back apigen.TurnUndoRestoreResult
 	o.json(http.MethodPost, "/git/turn-undo/restore", nil, apigen.TurnUndoRestoreRequest{ID: rec.ID}, http.StatusOK, &back)
 	assert.Equal(t, 1, back.Restored)

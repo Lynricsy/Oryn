@@ -3552,6 +3552,11 @@ paths:
     get:
       tags: [orbs]
       operationId: listOrbGitTurns
+      parameters:
+        - name: undos
+          in: query
+          description: 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+          schema: { type: boolean }
       summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
       description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
       responses:
@@ -26232,9 +26237,10 @@ components:
         reason: { $ref: '#/components/schemas/TurnUndoReason' }
     TurnUndoRepo:
       type: object
-      required: [unavailable, mixed, items]
+      required: [root, unavailable, mixed, items]
       properties:
         mount: { type: string, description: 关联仓库的挂载名；省略 = 主仓库 }
+        root: { type: string, description: 仓库顶层的绝对路径 }
         unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
         mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
         items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }

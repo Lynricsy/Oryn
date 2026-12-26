@@ -24618,6 +24618,9 @@ type TurnUndoRepo struct {
 	// Now 工作区现在的树
 	Now *string `json:"now,omitempty"`
 
+	// Root 仓库顶层的绝对路径
+	Root string `json:"root"`
+
 	// Target 全部撤回后的树
 	Target *string `json:"target,omitempty"`
 
@@ -27441,6 +27444,9 @@ type RestoreOrbTurnUndoParams struct {
 
 // ListOrbGitTurnsParams defines parameters for ListOrbGitTurns.
 type ListOrbGitTurnsParams struct {
+	// Undos 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+	Undos *bool `form:"undos,omitempty" json:"undos,omitempty"`
+
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
 	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
@@ -48291,6 +48297,19 @@ func (siw *ServerInterfaceWrapper) ListOrbGitTurns(w http.ResponseWriter, r *htt
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListOrbGitTurnsParams
+
+	// ------------- Optional query parameter "undos" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "undos", r.URL.Query(), &params.Undos, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "undos"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "undos", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "thread" -------------
 

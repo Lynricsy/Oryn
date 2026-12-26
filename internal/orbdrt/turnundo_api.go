@@ -100,9 +100,15 @@ func (r *Runtime) handleGitTurns(w http.ResponseWriter, req *http.Request) {
 
 func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	res := apigen.GitTurnList{Turns: []apigen.GitTurn{}, Undos: []apigen.TurnUndoRecord{}}
-	repos, err := r.turnRepos(req)
+	undosOnly, err := boolQuery(req, "undos", false)
 	if err != nil {
 		return res, err
+	}
+	var repos []turnRepo
+	if !undosOnly {
+		if repos, err = r.turnRepos(req); err != nil {
+			return res, err
+		}
 	}
 	r.undoMu.RLock()
 	defer r.undoMu.RUnlock()
@@ -130,9 +136,18 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 				continue
 			}
 			g.Go(func() error {
+				key := s.Start + s.End
+				if n, ok := r.turnFiles.Load(key); ok { // 两棵树不会变，数过一次就够
+					c.repo.Files = n.(int)
+					return nil
+				}
 				out, _, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "diff", "--no-ext-diff", "-M", "--name-only", "-z", "--ignore-submodules=none", s.Start, s.End, "--")
+				if err != nil {
+					return err
+				}
 				c.repo.Files = len(gitdiff.NULFields(out))
-				return err
+				r.turnFiles.Store(key, c.repo.Files)
+				return nil
 			})
 		}
 	}
@@ -229,7 +244,7 @@ func (r *Runtime) previewUndo(ctx context.Context, repos []turnRepo, turns []str
 
 func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string) (repoUndo, error) {
 	u := repoUndo{repo: repo, view: apigen.TurnUndoRepo{
-		Mount: mountPtr(repo.mount), Unavailable: []apigen.TurnUndoMissingTurn{}, Items: []apigen.TurnUndoItem{},
+		Mount: mountPtr(repo.mount), Root: repo.top, Unavailable: []apigen.TurnUndoMissingTurn{}, Items: []apigen.TurnUndoItem{},
 	}}
 	idx, err := r.readSnapshotIndex(ctx, repo.top)
 	if err != nil {
