@@ -1278,7 +1278,7 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 				err = q.KeepRetainedFor(ctx, db.KeepRetainedForParams{Keep: &retain, Now: now, ToOrb: from})
 			}
 		} else {
-			err = q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from})
+			err = carryCopiesTx(ctx, q, from, to)
 		}
 		if err != nil {
 			return err
