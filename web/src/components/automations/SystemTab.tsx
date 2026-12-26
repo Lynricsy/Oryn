@@ -34,13 +34,20 @@ const PAGE = 50;
 /** `GET automation/actions` 的 limit 上限（服务端对 >200 回 400）。 */
 const MAX_ACTIONS = 200;
 
-/** 线程的标题：索引含归档线程，读到后仍没有就是删掉了，退回编号；没读到时先不显示，免得闪一下编号。 */
-function useThreadName(id: string | undefined): string | undefined {
+/** 线程的标题；`null` = 已经不在（索引含归档线程，读到后仍没有就是删掉了）；还没读到时先占位。 */
+function useThreadName(id: string | undefined): string | null | undefined {
 	const { t } = useTranslation();
 	const title = useIndex((s) => (id ? s.threads[id]?.title : undefined));
 	const loaded = useIndex((s) => s.loaded);
-	if (title === undefined) return loaded ? id : "…";
+	if (id === undefined) return undefined;
+	if (title === undefined) return loaded ? null : "…";
 	return parseTitleCard(title).text || t("thread.untitled");
+}
+
+/** 线程已经不在：打不开，所以不做成链接；编号留在悬停提示里备查。 */
+function GoneThread({ id }: { id: string }): ReactNode {
+	const { t } = useTranslation();
+	return <span title={id}>{t("automation.threadGone")}</span>;
 }
 
 /** 一条操作记录的发起方：Space 名 / 助手对话标题 / 线程标题，带链接。 */
@@ -65,6 +72,7 @@ function Actor({ a }: { a: AutomationAction }): ReactNode {
 	}
 	if (!a.actorThreadId)
 		return <span>{t(`automation.actorKind.${a.actorKind}`)}</span>;
+	if (title === null) return <GoneThread id={a.actorThreadId} />;
 	const to =
 		a.actorKind === "assistant"
 			? `/assistant/${a.actorThreadId}`
@@ -92,6 +100,7 @@ function Target({ id }: { id: string }): ReactNode {
 				{t("automation.actor.space", { name: space.name })}
 			</Link>
 		);
+	if (title === null) return <GoneThread id={id} />;
 	return (
 		<Link
 			to={`/t/${id}`}
@@ -133,54 +142,65 @@ const ERRORS = new Map(
 const SCHEDULE_SUMMARY =
 	/^(?:(pause|resume|delete) · )?(.*) · (cron|every|once|manual) (.*) · (?:new_thread|thread)$/s;
 
-function scheduleSummary(summary: string, t: TFunction): string {
+/** 定时做了什么，和它的名字、时间。 */
+function describeScheduleAction(
+	a: AutomationAction,
+	t: TFunction,
+): { label: string; summary: string } {
+	const m = SCHEDULE_SUMMARY.exec(a.summary);
 	// 定时没找到、没建成时只记了动作
-	if (summary === "set" || summary === "delete") return "";
-	if (summary === "pause" || summary === "resume")
-		return t(`automation.actionVerb.${summary}`);
-	const m = SCHEDULE_SUMMARY.exec(summary);
-	if (!m) return summary;
-	const [, verb, name, kind, rule = ""] = m;
-	const at = Date.parse(rule);
-	return [
+	const verb = m ? m[1] : a.summary;
+	const label =
 		verb === "pause" || verb === "resume"
 			? t(`automation.actionVerb.${verb}`)
-			: "",
-		name === "untitled" ? "" : name,
+			: t(`automation.action.${a.action}`);
+	if (!m) {
+		const bare = ["set", "pause", "resume", "delete"].includes(a.summary);
+		return { label, summary: bare ? "" : a.summary };
+	}
+	const [, , name, kind, rule = ""] = m;
+	const at = Date.parse(rule);
+	const when =
 		kind === "manual"
 			? t("schedule.describe.manual")
 			: kind === "once"
 				? Number.isNaN(at)
 					? t("schedule.describe.onceUnset")
 					: t("schedule.describe.once", { time: formatDateTime(at) })
-				: describeRepeat(rule, t),
-	]
-		.filter(Boolean)
-		.join(" · ");
+				: describeRepeat(rule, t);
+	return {
+		label,
+		summary: name && name !== "untitled" ? `${name} · ${when}` : when,
+	};
 }
 
-/** 服务端按固定格式写的摘要换成人话，其余（消息、提示词）原样。 */
-function actionSummary(a: AutomationAction, t: TFunction): string {
+/** 一行的标题与说明：服务端按固定格式写的摘要换成人话，其余（消息、提示词）原样。 */
+function describeAction(
+	a: AutomationAction,
+	t: TFunction,
+): { label: string; summary: string } {
+	if (a.action === "set_schedule" || a.action === "delete_schedule")
+		return describeScheduleAction(a, t);
+	const label = t(`automation.action.${a.action}`);
 	if (a.action === "archive_thread") {
-		if (a.summary === "outcome: shipped") return t("automation.delivered");
+		if (a.summary === "outcome: shipped")
+			return { label, summary: t("automation.delivered") };
 		// 普通归档，动作名已经说了
-		if (a.summary === "outcome: archived") return "";
+		if (a.summary === "outcome: archived") return { label, summary: "" };
 	}
-	return a.action === "set_schedule" || a.action === "delete_schedule"
-		? scheduleSummary(a.summary, t)
-		: a.summary;
+	return { label, summary: a.summary };
 }
 
 function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 	const { t } = useTranslation();
 	const errorKey = a.error ? ERRORS.get(a.error) : undefined;
-	const summary = actionSummary(a, t);
+	const { label, summary } = describeAction(a, t);
 	return (
 		<GroupRow
 			icon={ACTOR_ICON[a.actorKind]}
 			title={
 				<span data-action={a.id} className="flex min-w-0 items-center gap-1.5">
-					<span className="truncate">{t(`automation.action.${a.action}`)}</span>
+					<span className="truncate">{label}</span>
 					{a.origin === "auto" && (
 						<Badge icon="bolt" title={t("automation.autoHint")}>
 							{t("automation.auto")}

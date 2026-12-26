@@ -9189,9 +9189,10 @@
 		},
 		"delivered": "Delivered",
 		"actionVerb": {
-			"pause": "Paused",
-			"resume": "Resumed"
-		}
+			"pause": "Paused a schedule",
+			"resume": "Resumed a schedule"
+		},
+		"threadGone": "Thread no longer exists"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",

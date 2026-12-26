@@ -418,37 +418,54 @@ describe("自动化：操作记录", () => {
 		expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
 	});
 
-	it("固定格式的摘要换成人话，删掉的线程退回编号", async () => {
+	it("固定格式的摘要换成人话，线程已不在时不给链接", async () => {
 		const base = server.automation.actions[0];
 		if (!base) throw new Error("夹具缺操作记录");
-		// 右边是「→ 目标」之后那行；格式见 internal/coord/tools.go 的 scheduleSummary 与 toolArchiveThread
+		// [动作, 服务端写的摘要, 标题, 说明]；格式见 internal/coord/tools.go 的 scheduleSummary 与 toolArchiveThread
 		const cases = [
-			["archive_thread", "outcome: archived", null],
+			["archive_thread", "outcome: archived", "归档线程", null],
 			[
 				"set_schedule",
 				"pause · 巡检 · cron 0 9 * * 1-5 · thread",
-				"暂停 · 巡检 · 工作日 9:00",
+				"暂停定时",
+				"巡检 · 工作日 9:00",
 			],
-			["set_schedule", "untitled · every 6h0m0s · thread", "每 6 小时"],
+			[
+				"set_schedule",
+				"resume · 巡检 · cron 0 9 * * 1-5 · thread",
+				"恢复定时",
+				"巡检 · 工作日 9:00",
+			],
+			["set_schedule", "pause", "暂停定时", null],
+			[
+				"set_schedule",
+				"untitled · every 6h0m0s · thread",
+				"设置定时",
+				"每 6 小时",
+			],
 			[
 				"set_schedule",
 				"催一下 · once 2026-12-28T12:00:00Z · thread",
+				"设置定时",
 				/^催一下 · .*12月28日.* 运行一次$/,
 			],
 			[
 				"set_schedule",
 				"分诊 · manual  · new_thread",
+				"设置定时",
 				"分诊 · 手动 / Webhook 触发",
 			],
 			[
 				"delete_schedule",
 				"delete · a · b · every 1h0m0s · thread",
+				"删除定时",
 				"a · b · 每 1 小时",
 			],
-			["delete_schedule", "delete", null],
+			["delete_schedule", "delete", "删除定时", null],
 			[
 				"send_message",
 				"delete · a · every 1h0m0s · thread",
+				"发送消息",
 				"delete · a · every 1h0m0s · thread",
 			],
 		] as const;
@@ -468,12 +485,20 @@ describe("自动化：操作记录", () => {
 		await waitFor(() =>
 			expect(list.querySelectorAll("[data-action]")).toHaveLength(cases.length),
 		);
-		cases.forEach(([, , want], i) => {
+		cases.forEach(([, , label, want], i) => {
 			const row = rowOf(list, `[data-action="cac_case${i}"]`);
 			const text = row.querySelector("p")?.textContent ?? null;
 			if (want instanceof RegExp) expect(text).toMatch(want);
 			else expect(text).toBe(want);
-			expect(within(row).getByRole("link", { name: "T-gone" })).toBeVisible();
+			expect(within(row).getByText(label, { exact: true })).toBeVisible();
+			expect(within(row).getByText("线程已不在")).toHaveAttribute(
+				"title",
+				"T-gone",
+			);
+			expect(row).not.toHaveTextContent("T-gone");
+			expect(
+				within(row).queryByRole("link", { name: "线程已不在" }),
+			).toBeNull();
 		});
 	});
 

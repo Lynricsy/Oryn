@@ -9189,9 +9189,10 @@
 		},
 		"delivered": "已交付",
 		"actionVerb": {
-			"pause": "暂停",
-			"resume": "恢复"
-		}
+			"pause": "暂停定时",
+			"resume": "恢复定时"
+		},
+		"threadGone": "线程已不在"
 	},
 	"schedule": {
 		"discardTitle": "放弃对这条定时的修改？",
