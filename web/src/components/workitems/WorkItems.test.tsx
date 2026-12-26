@@ -25,7 +25,7 @@ import {
 import { MockServer } from "../../mock/server";
 import { M49_ITEM_IDS } from "../../mock/workitems";
 import { indexStore } from "../../state/stores";
-import { BotSide } from "../assistant/BotSide";
+import { BotRail } from "../assistant/BotRail";
 import { useItemParam, WorkItemHost } from "./item-link";
 import { DEFAULT_ITEM_ICON } from "./WorkItemCreateDialog";
 import { WorkItemDialog } from "./WorkItemDialog";
@@ -95,11 +95,19 @@ async function patch(n: number, body: Record<string, unknown>) {
 }
 
 describe("WorkItemsSection（右栏）", () => {
-	it("进行中：先 5 件、「再显示 N 个」；计划中 / 已关闭折成一行；每件一句最新状态、不写完成标准；站内打开的关闭即后退", async () => {
+	it("进行中：先 6 件、「再显示 N 个」；计划中 / 已完成收着；每件一句最新状态、不写完成标准；站内打开的关闭即后退", async () => {
 		mount(
-			<div data-testid="bot-side">
-				<BotSide botId="bot_primary" threadId={M9_IDS.main} column />
-			</div>,
+			<BotRail
+				botId="bot_primary"
+				threadId={M9_IDS.main}
+				main
+				available
+				compact={false}
+				beside
+				shown
+				onChat={() => {}}
+				onMessage={() => {}}
+			/>,
 		);
 		const section = await screen.findByTestId("bot-side-items");
 		expect(
@@ -107,27 +115,22 @@ describe("WorkItemsSection（右栏）", () => {
 		).toHaveTextContent("进行中");
 		const list = section.querySelector("ul") as HTMLElement;
 		const active = () => list.querySelectorAll(":scope > [data-work-item]");
-		await waitFor(() => expect(active()).toHaveLength(5));
+		await waitFor(() => expect(active()).toHaveLength(6));
 		// 在等你的在前
 		expect((active()[0] as HTMLElement).dataset.workItem).toBe(
 			String(M49_ITEM_IDS.release),
 		);
 		fireEvent.click(
-			within(section).getByRole("button", { name: "再显示 3 个" }),
+			within(section).getByRole("button", { name: "再显示 2 个" }),
 		);
 		expect(active()).toHaveLength(8);
-		// 计划中、已关闭各一个小组标题，默认收起；点开就地列出
-		for (const g of ["planned", "closed"]) {
-			const head = section.querySelector(
-				`[data-work-item-group="${g}"] h4 > button`,
-			);
-			expect(head).toHaveAttribute("aria-expanded", "false");
-		}
-		fireEvent.click(
-			section.querySelector(
-				'[data-work-item-group="planned"] h4 > button',
-			) as HTMLElement,
-		);
+		// 计划中、已完成默认收着；点开就地列出
+		expect(
+			within(screen.getByTestId("bot-side-done")).getByRole("button", {
+				name: /已完成/,
+			}),
+		).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(screen.getByRole("button", { name: /计划中/ }));
 		expect(rowOf(19)).toBeTruthy();
 		const release = rowOf(M49_ITEM_IDS.release);
 		expect(release).not.toHaveTextContent("完成标准");
@@ -151,41 +154,54 @@ describe("WorkItemsSection（右栏）", () => {
 		);
 	});
 
-	it("「在等你」：卡在右栏里就聚焦它；派出的线程退成线程页深链", async () => {
+	it("「在等你」：卡在右侧栏里就展开并聚焦它；派出的线程在侧栏里打开", async () => {
 		mount(
-			<div data-testid="bot-side">
-				<BotSide botId="bot_primary" threadId={M9_IDS.main} column />
-			</div>,
+			<BotRail
+				botId="bot_primary"
+				threadId={M9_IDS.main}
+				main
+				available
+				compact={false}
+				beside
+				shown
+				onChat={() => {}}
+				onMessage={() => {}}
+			/>,
 		);
 		await waitFor(() => expect(rowOf(M49_ITEM_IDS.release)).toBeTruthy());
-		const card = await waitFor(() => {
-			const el = document.querySelector(
-				'[data-attention-card$=":cfm_01JDM48CONFIRM0000000001"]',
-			);
-			expect(el).toBeTruthy();
-			return el as HTMLElement;
-		});
 		fireEvent.click(
 			within(rowOf(M49_ITEM_IDS.release)).getByRole("button", {
 				name: "在等你",
 			}),
 		);
-		expect(document.activeElement).toBe(card);
+		expect(
+			(document.activeElement as HTMLElement).dataset.attentionCard,
+		).toMatch(/:cfm_01JDM48CONFIRM0000000001$/);
 		fireEvent.click(
 			within(rowOf(M49_ITEM_IDS.docker)).getByRole("button", {
 				name: "在等你",
 			}),
 		);
-		expect(screen.getByTestId("where")).toHaveTextContent(
-			"/t/T-0193a1b2-0000-7000-8000-00000000a004",
-		);
+		expect(await screen.findByTestId("worker-layer")).toBeVisible();
 	});
 
 	it("一件都没有：整段不显示；「…」菜单里新建事项，建好后打开它", async () => {
-		mount(<BotSide botId={M46_IDS.writer} threadId="T-writer-main" column />);
+		mount(
+			<BotRail
+				botId={M46_IDS.writer}
+				threadId="T-writer-main"
+				main
+				available
+				compact={false}
+				beside
+				shown
+				onChat={() => {}}
+				onMessage={() => {}}
+			/>,
+		);
 		expect(await screen.findByTestId("bot-side-empty")).toBeVisible();
 		expect(screen.queryByTestId("bot-side-items")).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "现场操作" }));
+		fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
 		fireEvent.click(await screen.findByRole("menuitem", { name: "新建事项" }));
 		const title = await screen.findByPlaceholderText(/要交付的一件事/);
 		// 图标必填：先预选一个 Nerd 字形（可换不可清空），不选也能直接建

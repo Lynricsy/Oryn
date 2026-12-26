@@ -29,7 +29,6 @@ import {
 } from "../components/boxes/BoxDialogs";
 import { ProfileManageDialog } from "../components/desktop/ProfileManageDialog";
 import { ProjectTodoList } from "../components/project-todos/ProjectTodoList";
-import { RoomBoardDialog } from "../components/room/RoomBoard";
 import {
 	CreateRoomDialog,
 	RoomMembersDialog,
@@ -167,15 +166,6 @@ function BotNotes(): ReactNode {
 			onDraft={setDraft}
 			onClose={() => {}}
 		/>
-	);
-}
-
-function Board({ onClose }: { onClose: () => void }): ReactNode {
-	const room = useRoom(M46_IDS.launch).data;
-	return (
-		room && (
-			<RoomBoardDialog room={room} open onClose={onClose} nameOf={String} />
-		)
 	);
 }
 
@@ -334,15 +324,6 @@ const CASES: Case[] = [
 		save: "添加",
 		stays: true,
 		second: /^PATCH .*\/research\/topics\/[^/]+$/,
-	},
-	{
-		name: "房间白板",
-		node: () => <Host>{(close) => <Board onClose={close} />}</Host>,
-		open: async () => clickNew("编辑"),
-		field: label("白板正文"),
-		save: "保存",
-		stays: true,
-		second: /^PUT .*\/rooms\/[^/]+\/board$/,
 	},
 	{
 		name: "GitHub 触发规则",

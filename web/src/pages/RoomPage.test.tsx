@@ -1,7 +1,7 @@
 /**
  * 房间页（M46）：走 mock 后端。时间线（作者切换才出头行、主人气泡、系统行、只读卡与私聊链接、在想的成员）、
  * 打开即 `room.watch` 与已读、`@` 补全（键盘选中）、回复某帖带 `replyToSeq`、归档的房间禁用输入、成员不足的提示、
- * 归档走确认；侧栏「房间」组（头像叠、未读点、忙碌标记、新建房间）。
+ * 归档走确认；白板在右侧栏里；侧栏「房间」组（头像叠、未读点、忙碌标记、新建房间）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -18,11 +18,13 @@ import type { Thread } from "../api/client";
 import { AssistantPane } from "../components/layout/AssistantPane";
 import { ShellDialogs } from "../components/layout/ShellDialogs";
 import { setSendKey } from "../lib/composer";
-import { confirmStore } from "../lib/confirm";
+import { confirmStore, settleConfirm } from "../lib/confirm";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
+import { clearKeptDrafts } from "../state/kept-drafts";
 import { indexStore } from "../state/stores";
 import { toastsStore } from "../state/toasts";
+import { uiStore } from "../state/ui";
 import { RoomPage } from "./RoomPage";
 
 const watch = vi.hoisted(() => ({
@@ -54,6 +56,14 @@ beforeEach(() => {
 	watch.rooms = [];
 	watch.unwatched = [];
 	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	);
+	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			const req = input instanceof Request ? input : new Request(input, init);
@@ -73,6 +83,10 @@ beforeEach(() => {
 
 afterEach(() => {
 	setSendKey("enter");
+	act(() => {
+		clearKeptDrafts();
+		uiStore.getState().setBotSide(false);
+	});
 	vi.unstubAllGlobals();
 });
 
@@ -111,7 +125,7 @@ const posts = () =>
 	requests.filter((r) => r.method === "POST" && r.path.endsWith("/messages"));
 
 describe("RoomPage", () => {
-	it("同房间通知关闭成员抽屉；在途旧页完成不再恢复旧位置，也不丢草稿", async () => {
+	it("同房间通知回到底部；在途旧页完成不再恢复旧位置，也不丢草稿", async () => {
 		// 让第二页在点通知以后才到（tsconfig 的 lib 是 ES2023）。
 		let resume!: () => void;
 		const gate = new Promise<void>((resolve) => {
@@ -135,19 +149,16 @@ describe("RoomPage", () => {
 		fireEvent.wheel(el, { deltaY: -100 });
 		el.scrollTop = 70;
 		fireEvent.scroll(el);
-		fireEvent.click(screen.getByTestId("room-member-strip"));
-		expect(screen.getByTestId("room-sheet")).toBeVisible();
 		fireEvent.click(screen.getByText("打开通知"));
 		resume();
 		await waitFor(() =>
 			expect(el.querySelectorAll("[data-seq]")).toHaveLength(8),
 		);
 		expect(el.scrollTop).toBeGreaterThanOrEqual(1200);
-		expect(screen.queryByTestId("room-sheet")).toBeNull();
 		expect(composer()).toHaveValue("还没发");
 	});
 
-	it("手机页头：第二行是人数与话题；白板、成员各一枚钮，改名与归档在标题菜单里", async () => {
+	it("手机页头：第二行是人数与话题；标题菜单里点白板直接到侧栏的白板页，点通知回到对话", async () => {
 		const width = window.innerWidth;
 		window.innerWidth = 390;
 		try {
@@ -161,7 +172,13 @@ describe("RoomPage", () => {
 			const menu = screen.getByTestId("title-menu");
 			expect(within(menu).getByText("归档房间")).toBeInTheDocument();
 			fireEvent.click(within(menu).getByText("白板 v3"));
-			expect(screen.getByRole("dialog", { name: /白板/ })).toBeVisible();
+			expect(screen.getByRole("tab", { name: "白板" })).toHaveAttribute(
+				"aria-selected",
+				"true",
+			);
+			expect(screen.getByTestId("room-side")).toBeVisible();
+			fireEvent.click(screen.getByText("打开通知"));
+			expect(screen.getByTestId("room-side")).not.toBeVisible();
 		} finally {
 			window.innerWidth = width;
 		}
@@ -450,44 +467,43 @@ describe("白板", () => {
 				(r.method === "PUT" && r.path.endsWith("/board")) ||
 				r.path.endsWith("/board/restore"),
 		);
+	/** 从页头打开侧栏的白板页 */
 	async function openBoard(name: string) {
 		fireEvent.click(await screen.findByRole("button", { name }));
-		return screen.findByRole("dialog", { name: "白板" });
+		expect(screen.getByRole("tab", { name: "白板" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		return screen.getByTestId("room-rail");
 	}
 
 	it("查看：页头带 v3；Markdown 正文与最近一次的作者（Bot 名）", async () => {
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
-		const dialog = await openBoard("白板（v3）");
+		const rail = await openBoard("白板（v3）");
 		expect(
-			await within(dialog).findByRole("heading", { name: "待办" }),
+			await within(rail).findByRole("heading", { name: "待办" }),
 		).toBeTruthy();
 		await waitFor(() =>
-			expect(within(dialog).getByTestId("room-board-meta")).toHaveTextContent(
+			expect(within(rail).getByTestId("room-board-meta")).toHaveTextContent(
 				/v3.*写手/,
 			),
 		);
 	});
 
-	it("编辑：空白板有引导；Esc 只退出编辑；超长禁用保存；⌘/Ctrl+Enter 带 baseVersion 保存，页头随之 v1", async () => {
+	it("编辑：Esc 只退出编辑；超长禁用保存；⌘/Ctrl+Enter 带 baseVersion 保存，收起侧栏后页头是 v1", async () => {
 		mount(`/assistant/rooms/${M46_IDS.empty}`);
-		const dialog = await openBoard("白板");
-		expect(
-			await within(dialog).findByText(
-				"记下结论、分工与待办；成员 Bot 也能更新。",
-			),
-		).toBeTruthy();
-		fireEvent.click(within(dialog).getByRole("button", { name: "编辑" }));
-		let field = within(dialog).getByLabelText("白板正文");
+		const rail = await openBoard("白板");
+		fireEvent.click(await within(rail).findByRole("button", { name: "编辑" }));
+		let field = within(rail).getByLabelText("白板正文");
 		fireEvent.keyDown(field, { key: "Escape" });
-		expect(within(dialog).queryByLabelText("白板正文")).toBeNull();
-		expect(screen.getByRole("dialog", { name: "白板" })).toBe(dialog);
-		fireEvent.click(within(dialog).getByRole("button", { name: "编辑" }));
-		field = within(dialog).getByLabelText("白板正文");
+		expect(within(rail).queryByLabelText("白板正文")).toBeNull();
+		fireEvent.click(within(rail).getByRole("button", { name: "编辑" }));
+		field = within(rail).getByLabelText("白板正文");
 		fireEvent.change(field, { target: { value: "字".repeat(4001) } });
-		expect(within(dialog).getByTestId("room-board-count")).toHaveTextContent(
+		expect(within(rail).getByTestId("room-board-count")).toHaveTextContent(
 			"超出上限 1 个字符",
 		);
-		expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
+		expect(within(rail).getByRole("button", { name: "保存" })).toBeDisabled();
 		fireEvent.change(field, { target: { value: "## 结论\n- 先发 beta" } });
 		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		await waitFor(() => expect(boardWrites()).toHaveLength(1));
@@ -496,8 +512,9 @@ describe("白板", () => {
 			baseVersion: 0,
 		});
 		expect(
-			await within(dialog).findByRole("heading", { name: "结论" }),
+			await within(rail).findByRole("heading", { name: "结论" }),
 		).toBeTruthy();
+		fireEvent.click(screen.getByTestId("rail-collapse"));
 		expect(
 			await screen.findByRole("button", { name: "白板（v1）" }),
 		).toBeTruthy();
@@ -505,15 +522,13 @@ describe("白板", () => {
 
 	it("冲突：保存时白板已被成员更新，草稿保留；基于最新版继续后带新的 baseVersion 再存", async () => {
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
-		const dialog = await openBoard("白板（v3）");
-		fireEvent.click(
-			await within(dialog).findByRole("button", { name: "编辑" }),
-		);
-		const field = within(dialog).getByLabelText("白板正文");
+		const rail = await openBoard("白板（v3）");
+		fireEvent.click(await within(rail).findByRole("button", { name: "编辑" }));
+		const field = within(rail).getByLabelText("白板正文");
 		fireEvent.change(field, { target: { value: "我的草稿" } });
 		server.rooms.botWriteBoard(M46_IDS.launch, M46_IDS.writer, "写手的新版");
-		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-		const conflict = await within(dialog).findByTestId("room-board-conflict");
+		fireEvent.click(within(rail).getByRole("button", { name: "保存" }));
+		const conflict = await within(rail).findByTestId("room-board-conflict");
 		await waitFor(() =>
 			expect(conflict).toHaveTextContent(
 				"白板已被更新（现在是 v4），你的草稿还在。",
@@ -523,24 +538,92 @@ describe("白板", () => {
 		fireEvent.click(
 			within(conflict).getByRole("button", { name: "基于最新版继续" }),
 		);
-		expect(within(dialog).queryByTestId("room-board-conflict")).toBeNull();
+		expect(within(rail).queryByTestId("room-board-conflict")).toBeNull();
 		expect(field).toHaveValue("我的草稿");
-		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		fireEvent.click(within(rail).getByRole("button", { name: "保存" }));
 		await waitFor(() => expect(boardWrites()).toHaveLength(2));
 		expect(boardWrites()[1]?.body).toEqual({
 			text: "我的草稿",
 			baseVersion: 4,
 		});
-		expect(await within(dialog).findByText("我的草稿")).toBeTruthy();
+		expect(await within(rail).findByText("我的草稿")).toBeTruthy();
+	});
+
+	it("改过没存的草稿：换分页、收起侧栏再回来还在；取消先问；没改过的编辑不留", async () => {
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const rail = await openBoard("白板（v3）");
+		const tab = (name: string) =>
+			fireEvent.click(within(rail).getByRole("tab", { name }));
+		const edit = async () =>
+			fireEvent.click(
+				await within(rail).findByRole("button", { name: "编辑" }),
+			);
+		await edit();
+		tab("动态");
+		tab("白板");
+		expect(within(rail).queryByLabelText("白板正文")).toBeNull();
+		await edit();
+		fireEvent.change(within(rail).getByLabelText("白板正文"), {
+			target: { value: "写到一半" },
+		});
+		tab("现在");
+		fireEvent.click(screen.getByTestId("rail-collapse"));
+		await openBoard("白板（v3）");
+		expect(within(rail).getByLabelText("白板正文")).toHaveValue("写到一半");
+		fireEvent.click(within(rail).getByRole("button", { name: "取消" }));
+		expect(confirmStore.getState().pending).not.toBeNull();
+		await act(async () => settleConfirm(true));
+		expect(within(rail).queryByLabelText("白板正文")).toBeNull();
+		expect(boardWrites()).toHaveLength(0);
+	});
+
+	it("保存在途又接着写：存好后留在编辑，再存带新的版本", async () => {
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const rail = await openBoard("白板（v3）");
+		fireEvent.click(await within(rail).findByRole("button", { name: "编辑" }));
+		const write = (value: string) =>
+			fireEvent.change(within(rail).getByLabelText("白板正文"), {
+				target: { value },
+			});
+		write("第一段");
+		let release!: () => void;
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			if (req.method === "PUT") await gate;
+			return handle(req);
+		});
+		fireEvent.click(within(rail).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(boardWrites()).toHaveLength(1));
+		write("第一段，又一句");
+		await act(async () => release());
+		await waitFor(() =>
+			expect(within(rail).getByRole("button", { name: "保存" })).toBeEnabled(),
+		);
+		expect(within(rail).getByLabelText("白板正文")).toHaveValue(
+			"第一段，又一句",
+		);
+		expect(within(rail).queryByTestId("room-board-conflict")).toBeNull();
+		fireEvent.click(within(rail).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(boardWrites()).toHaveLength(2));
+		expect(boardWrites()[1]?.body).toEqual({
+			text: "第一段，又一句",
+			baseVersion: 4,
+		});
+		await waitFor(() =>
+			expect(within(rail).queryByLabelText("白板正文")).toBeNull(),
+		);
 	});
 
 	it("历史：展开看正文，恢复旧版带当前版本作 baseVersion，成为新的一版", async () => {
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
-		const dialog = await openBoard("白板（v3）");
+		const rail = await openBoard("白板（v3）");
 		fireEvent.click(
-			await within(dialog).findByRole("button", { name: "历史版本" }),
+			await within(rail).findByRole("button", { name: "历史版本" }),
 		);
-		const list = await within(dialog).findByTestId("room-board-versions");
+		const list = await within(rail).findByTestId("room-board-versions");
 		const rows = within(list).getAllByRole("listitem");
 		expect(rows.map((r) => r.getAttribute("data-version"))).toEqual([
 			"3",
@@ -557,29 +640,23 @@ describe("白板", () => {
 		await waitFor(() => expect(boardWrites()).toHaveLength(1));
 		expect(boardWrites()[0]?.body).toEqual({ version: 1, baseVersion: 3 });
 		await waitFor(() =>
-			expect(within(dialog).getByTestId("room-board-meta")).toHaveTextContent(
+			expect(within(rail).getByTestId("room-board-meta")).toHaveTextContent(
 				/v4.*恢复自 v1/,
 			),
 		);
-		expect(
-			await screen.findByRole("button", { name: "白板（v4）" }),
-		).toBeTruthy();
 	});
 
 	it("归档的房间只读：没有编辑，历史里没有恢复", async () => {
 		mount(`/assistant/rooms/${M46_IDS.archived}`);
-		const dialog = await openBoard("白板（v1）");
+		const rail = await openBoard("白板（v1）");
 		expect(
-			await within(dialog).findByText(
-				"复盘结论：回滚预案要提前在预发演练一遍。",
-			),
+			await within(rail).findByText("复盘结论：回滚预案要提前在预发演练一遍。"),
 		).toBeTruthy();
-		expect(within(dialog).getByText("房间已归档，白板只读。")).toBeTruthy();
-		expect(within(dialog).queryByRole("button", { name: "编辑" })).toBeNull();
-		fireEvent.click(within(dialog).getByRole("button", { name: "历史版本" }));
-		await within(dialog).findByTestId("room-board-versions");
+		expect(within(rail).queryByRole("button", { name: "编辑" })).toBeNull();
+		fireEvent.click(within(rail).getByRole("button", { name: "历史版本" }));
+		await within(rail).findByTestId("room-board-versions");
 		expect(
-			within(dialog).queryByRole("button", { name: "恢复这一版" }),
+			within(rail).queryByRole("button", { name: "恢复这一版" }),
 		).toBeNull();
 	});
 });
