@@ -74,6 +74,14 @@ afterEach(() => indexStore.getState().setAll([], 0));
 /** [来源标签, 种类, 语气, 默认展开, 原文, 消息自带的标记] */
 type Row = [string, string, string, boolean, string, JsonRecord?];
 const ROWS: Row[] = [
+	// 原文取自 internal/orbdrt/pressure.go 的 pressureNotice；下一行是它以前的写法
+	[
+		"资源提醒",
+		"notice",
+		"neutral",
+		false,
+		"[Oryn] 这台 orb 的资源持续紧张：CPU 已用满配额的 92%，任务在排队。现在是 large（4 核，8 GB 内存）。先看一眼是什么在占：\n- 没用的后台进程、开得超过需要的并行、/tmp 里不用的文件：停掉、调低、删掉，大文件改放 /var/tmp。\n- 是构建、测试这类必要的工作：并行调低一些，或分批跑。\n这条提醒不用回复。",
+	],
 	[
 		"资源提醒",
 		"notice",
