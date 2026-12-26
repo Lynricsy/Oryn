@@ -7,14 +7,16 @@ import (
 	"unicode/utf16"
 )
 
-// ToolReviseAnswer 是 orb 扩展的「修订答复」工具（internal/orbdrt/assets/oryn-orb.ts）：agent 就地修改这一轮里自己说完的一段答复。
-// 原消息不改写，新版本在工具结果的 details.revision 里。
+// ToolReviseAnswer 是 orb 扩展的「修订答复」工具（internal/orbdrt/assets/oryn-orb.ts）：agent 就地修改这一轮里自己说过的话。
+// 从改到的第一段起，之后的几段都并进新的一版。原消息不改写，新版本在工具结果的 details.revision 里。
 const ToolReviseAnswer = "revise_answer"
 
-// revision 是 details.revision。正文是那条消息全部 text 块以 "\n" 连接的结果；偏移按 UTF-16 单元算（与 JavaScript 字符串相同）。
+// revision 是 details.revision。一段的正文是那条消息全部 text 块以 "\n" 连接的结果，几段之间隔 answerSep；偏移按 UTF-16 单元算
+// （与 JavaScript 字符串相同）。
 type revision struct {
 	V int `json:"v"`
-	// Answer 是这一轮里第几段说完的答复（从 0 起，含已并掉的）。
+	// Target、Answer 是从哪一段改起：那条消息的条目 id，与它是这一轮里第几段说完的答复（从 0 起，含已并掉的）。
+	Target  string `json:"target"`
 	Answer  *int   `json:"answer"`
 	Version int    `json:"version"`
 	Kind    string `json:"kind"`
@@ -37,26 +39,37 @@ func (t *AnswerTracker) revise(msg json.RawMessage) {
 		return
 	}
 	r := m.Details.Revision
-	if r.V != 1 || r.Answer == nil || *r.Answer < 0 || *r.Answer >= len(t.answers) || strings.TrimSpace(r.Text) == "" {
+	if r.V != 1 || r.Answer == nil || strings.TrimSpace(r.Text) == "" {
 		return
 	}
-	a := &t.answers[*r.Answer]
-	if a.Absorbed || r.Version != a.Version+1 {
+	// 落盘的条目按 id 找：读取方可能不是从这一轮的开头读起的。agent_end 里的消息没有 id
+	at := *r.Answer
+	if len(t.answers) > 0 && t.answers[0].EntryID != "" {
+		at = slices.IndexFunc(t.answers, func(a Answer) bool { return a.EntryID == r.Target })
+	}
+	if at < 0 || at >= len(t.answers) || t.answers[at].Absorbed || r.Version != t.answers[at].Version+1 {
 		return
 	}
+	later := t.answers[at+1:]
 	switch r.Kind {
 	case "edits":
-		if text, ok := r.apply(a.Text); !ok || text != r.Text {
+		prev := t.answers[at].Text
+		for _, a := range later {
+			if !a.Absorbed {
+				prev += answerSep + a.Text
+			}
+		}
+		if text, ok := r.apply(prev); !ok || text != r.Text {
 			return
 		}
-	case "full": // 整篇重写把之后的补充一并写进来了
-		for i := *r.Answer + 1; i < len(t.answers) && t.answers[i].Supplement; i++ {
-			t.answers[i].Absorbed = true
-		}
+	case "full":
 	default:
 		return
 	}
-	a.Text, a.Version = r.Text, r.Version
+	for i := range later {
+		later[i].Absorbed = true
+	}
+	t.answers[at].Text, t.answers[at].Version = r.Text, r.Version
 	// 改完就是说完了：顾问再提意见，之后的答复仍是补充
 	t.rested, t.advised, t.failed = true, false, false
 }

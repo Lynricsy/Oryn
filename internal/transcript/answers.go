@@ -24,7 +24,7 @@ type Answer struct {
 	Supplement bool
 	// Version 是当前正文的版本：原文是 1，agent 每修订一次加一（revise.go）。
 	Version int
-	// Absorbed 为真表示它已经并进前面那段的整篇重写，不再单独算一段（Answers 不返回）。
+	// Absorbed 为真表示它已经并进前面那段的新版，不再单独算一段（Answers 不返回）。
 	Absorbed bool
 }
 

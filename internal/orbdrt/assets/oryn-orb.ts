@@ -3809,11 +3809,12 @@ const ANSWER_STOPS = new Set(["stop", "length", "error", "aborted"]);
 /** reason 的显示宽度上限（一个汉字算 2） */
 const REASON_WIDTH = 56;
 
-const REVISE_DESCRIPTION = `Edit the final answer you already gave in this turn. The owner sees one answer, now updated, with your reason as its note; earlier versions stay in its history.
-Use it when something that came in after that answer (a reviewer's note, a background result) changes what the answer says: finish any remaining work first, then revise. A second message with only the correction leaves the owner with two texts that disagree.
-- Before calling, go through the whole answer and collect every place that states the changed fact: summary, lists, tables, code blocks, closing line, also where it is worded differently or merely follows from the fact. Put them all in one call.
-- edits: change only what the new information makes wrong or incomplete. Do not reword, reorder or drop anything else: the owner has read it, and it still holds. Each find is copied exactly from the current answer and occurs once in it; add surrounding words until it does, or set all to change every occurrence. To insert, repeat the anchor text in replace. An empty replace deletes.
-- full: the complete new answer, only when the conclusion itself is overturned; a handful of wrong places is a job for edits. It must stand on its own and keep everything that still holds, including what you added in later messages of this turn.
+const REVISE_DESCRIPTION = `Edit what you already told the owner in this turn. The owner sees one answer, now updated, with your reason as its note; earlier versions stay in its history.
+Use it when something that came in after your answer (a reviewer's note, a background result) changes what it says: finish any remaining work first, then revise. A second message with only the correction leaves the owner with two texts that disagree.
+- Everything you said to the owner in this turn counts as the answer: the conclusion and every message you added after it. Before calling, go through all of it and collect every place that states the changed fact: summary, lists, tables, code blocks, closing line, later additions, also where it is worded differently or merely follows from the fact. Put them all in one call.
+- edits: one edit per sentence, list item or table row that is wrong or incomplete now. Do not reword, reorder or drop anything else: the owner has read it, and it still holds. Each find is copied exactly from the answer and occurs once in it; add surrounding words until it does, or set all to change every occurrence. To insert, repeat the anchor text in replace. An empty replace deletes.
+- full: one complete new answer in place of everything you said in this turn, only when the conclusion itself is overturned or the whole answer is a few lines. It must stand on its own. Carry over every statement and piece of advice that was not proven wrong, also side points.
+- removed: whatever your version leaves out on purpose, each with the reason it no longer holds. "Not mentioned in the review" is not a reason to leave something out.
 - reason: a few plain words shown beside the answer, in its language: only the main change, e.g. "补上漏掉的 config.go" or "test count was off". At most 20 Chinese characters or 8 English words.
 - State only what you checked. If nothing in the answer changes, do not call it; say so in one short sentence.
 Call it alone, as your last step. It ends the turn; do not announce or repeat the change in text.`;
@@ -3827,7 +3828,9 @@ interface AnswerAt {
 	text: string;
 	/** 正文分在几个文本块里、中间夹着图片：改完的正文放不回原来的位置，不能修订 */
 	split: boolean;
-	/** 已经写进前面那段的整篇重写里，不再单独算一段 */
+	/** 带图片：并进前面那段就看不到了 */
+	images: boolean;
+	/** 已经并进前面那段的新版里，不再单独算一段 */
 	absorbed: boolean;
 }
 
@@ -3838,14 +3841,23 @@ interface RevisionEdit {
 	new: string;
 }
 
-type RevisionParams = { reason?: string; edits?: { find: string; replace: string; all?: boolean }[]; full?: string };
+interface RevisionParams {
+	reason?: string;
+	edits?: { find: string; replace: string; all?: boolean }[] | null;
+	full?: string | null;
+	removed?: { text: string; why: string }[] | null;
+	keep?: boolean | null;
+}
 
-function answerText(content: unknown): { text: string; split: boolean } {
-	if (typeof content === "string") return { text: content, split: false };
+/** 一轮里几段答复合成一份时的分隔，与 internal/transcript 的 answerSep、web 的 lib/answers.ts 相同 */
+const ANSWER_SEP = "\n\n";
+
+function answerText(content: unknown): { text: string; split: boolean; images: boolean } {
+	if (typeof content === "string") return { text: content, split: false, images: false };
 	const blocks = Array.isArray(content) ? content.filter(isObject) : [];
 	const at = blocks.flatMap((b, i) => (b.type === "text" && typeof b.text === "string" ? [i] : []));
-	const between = blocks.slice(at[0] ?? 0, at.at(-1));
-	return { text: at.map((i) => blocks[i]?.text).join("\n"), split: between.some((b) => b.type === "image") };
+	const isImage = (b: Record<string, unknown>) => b.type === "image";
+	return { text: at.map((i) => blocks[i]?.text).join("\n"), split: blocks.slice(at[0] ?? 0, at.at(-1)).some(isImage), images: blocks.some(isImage) };
 }
 
 /** 当前这一轮说完的答复（规则同 AnswerTracker），已套上之前的修订。 */
@@ -3875,7 +3887,7 @@ function turnAnswersOf(ctx: ExtensionContext): AnswerAt[] {
 			const rev = m.toolName === REVISE_TOOL && m.isError !== true && isObject(m.details) ? m.details.revision : undefined;
 			const target = isObject(rev) ? answers.find((a) => a.index === rev.answer && a.version + 1 === rev.version && !a.absorbed) : undefined;
 			if (target && isObject(rev)) {
-				if (rev.kind === "full") absorb(answers, target.index);
+				for (const a of answers.slice(target.index + 1)) a.absorbed = true;
 				failed = undefined;
 				target.text = String(rev.text);
 				target.version = Number(rev.version);
@@ -3884,7 +3896,7 @@ function turnAnswersOf(ctx: ExtensionContext): AnswerAt[] {
 				advised = false;
 			}
 		} else if (m.role === "assistant") {
-			const { text, split } = answerText(m.content);
+			const { text, split, images } = answerText(m.content);
 			if (text.trim() === "" || !ANSWER_STOPS.has(String(m.stopReason))) {
 				rested = false;
 				continue;
@@ -3896,20 +3908,12 @@ function turnAnswersOf(ctx: ExtensionContext): AnswerAt[] {
 				if (text.startsWith(failed)) answers.pop();
 			}
 			failed = m.stopReason === "error" ? text : undefined;
-			answers.push({ entryId: String(e.id), index: answers.length, supplement, version: 1, text, split, absorbed: false });
+			answers.push({ entryId: String(e.id), index: answers.length, supplement, version: 1, text, split, images, absorbed: false });
 			rested = true;
 			advised = false;
 		}
 	}
 	return answers.filter((a) => !a.absorbed);
-}
-
-/** 整篇重写把紧跟着的几段补充一并写进来了。 */
-function absorb(answers: readonly AnswerAt[], index: number): void {
-	for (const a of answers.slice(index + 1)) {
-		if (!a.supplement) break;
-		a.absorbed = true;
-	}
 }
 
 function occurrences(text: string, find: string): number[] {
@@ -3944,13 +3948,44 @@ function applyRevision(text: string, edits: NonNullable<RevisionParams["edits"]>
 	}
 	if (problems.length === 0 && placed.length === 0) problems.push("nothing would change");
 	if (problems.length > 0) return { error: problems.join("\n") };
+	return { text: spliceEdits(text, placed), edits: placed };
+}
+
+function spliceEdits(text: string, placed: readonly RevisionEdit[]): string {
 	let out = "";
 	let from = 0;
 	for (const e of placed) {
 		out += text.slice(from, e.start) + e.new;
 		from = e.start + e.old.length;
 	}
-	return { text: out + text.slice(from), edits: placed };
+	return out + text.slice(from);
+}
+
+/** 先按 first 改 text，再按 then 改得到的草稿：合成一组直接改 text 的。 */
+function composeEdits(text: string, first: readonly RevisionEdit[], then: readonly RevisionEdit[]): RevisionEdit[] {
+	const draft = spliceEdits(text, first);
+	// 草稿里改过的区间；shift 是区间之后草稿比原文多出的长度
+	let shift = 0;
+	const touched = first.map((e) => {
+		const start = e.start + shift;
+		shift += e.new.length - e.old.length;
+		return { start, end: start + e.new.length, before: start - e.start, after: shift };
+	});
+	const spans = [...touched, ...then.map((e) => ({ start: e.start, end: e.start + e.old.length }))].sort((a, b) => a.start - b.start || a.end - b.end);
+	const merged: { start: number; end: number }[] = [];
+	for (const { start, end } of spans) {
+		const last = merged.at(-1);
+		if (last && start <= last.end) last.end = Math.max(last.end, end);
+		else merged.push({ start, end });
+	}
+	return merged.map(({ start, end }) => {
+		const inside = touched.filter((t) => t.start >= start && t.end <= end);
+		const earlier = touched.findLast((t) => t.end < start)?.after ?? 0;
+		const from = start - (inside[0]?.before ?? earlier);
+		const to = end - (inside.at(-1)?.after ?? earlier);
+		const later = then.filter((e) => e.start >= start && e.start + e.old.length <= end).map((e) => ({ ...e, start: e.start - start }));
+		return { start: from, old: text.slice(from, to), new: spliceEdits(draft.slice(start, end), later) };
+	});
 }
 
 /** 改坏了的 Markdown 结构：没闭合的代码块、列数对不上的表格、断开的链接。原来就这样的不算。 */
@@ -3984,16 +4019,23 @@ function brokenMarkdown(text: string): string[] {
 	return out;
 }
 
-/** 改掉的说法在别处还有没有：取每处 old 里不再出现在 new 里的数字、代码与词组，在新正文里找。 */
+const VALUE_RE = /\d+(?:[.:/]\d+)*\s*(?:[%\p{L}][\p{L}]{0,5})?/gu;
+const NAME_RE = /`[^`\n]+`|[\w./-]*[./_][\w./-]+/gu;
+
+/** 换掉的说法在别处还有没有：一处修改把数字换成了别的数字、把名字换成了别的名字，旧的那个还留在正文里。只是不再提到的不算。 */
 function leftovers(edits: readonly RevisionEdit[], text: string): string[] {
 	const out = new Set<string>();
+	const said = edits.map((e) => e.new).join("\n");
 	for (const e of edits) {
-		const gone = (e.old.match(/`[^`\n]+`|\d+(?:[.:/]\d+)*\s*(?:[%\p{L}][\p{L}]{0,5})?|[\w./-]*[./_][\w./-]+/gu) ?? [])
-			.map((s) => s.trim())
-			.filter((s) => s.length > 1 && !e.new.includes(s));
+		const swapped = (re: RegExp) => {
+			const tokens = (s: string) => (s.match(re) ?? []).map((t) => t.trim()).filter((t) => t.length > 1);
+			if (!tokens(e.new).some((t) => !e.old.includes(t))) return [];
+			return tokens(e.old).filter((t) => !said.includes(t));
+		};
+		const values = swapped(VALUE_RE);
 		// 数字换了单位或没带单位也算：两位以上的在哪里都算，一位数只看表格里独占一格的
-		const numbers = gone.flatMap((s) => /^\d+(?:[.:/]\d+)*/.exec(s)?.[0] ?? []).filter((n) => !e.new.split(/[^\d.:/]+/).includes(n));
-		for (const token of new Set([...gone, ...numbers]))
+		const numbers = values.flatMap((s) => /^\d+(?:[.:/]\d+)*/.exec(s)?.[0] ?? []).filter((n) => !e.new.split(/[^\d.:/]+/).includes(n));
+		for (const token of new Set([...values, ...swapped(NAME_RE), ...numbers]))
 			for (const at of occurrences(text, token)) {
 				const [before = "", after = ""] = [text[at - 1], text[at + token.length]];
 				if (/^\w/.test(token) && /[\w.]/.test(before)) continue;
@@ -4011,6 +4053,8 @@ function leftovers(edits: readonly RevisionEdit[], text: string): string[] {
 function sentences(text: string): string[] {
 	return text
 		.split(/\n+|(?<=[。！？；])|(?<=[.!?;])\s+/)
+		// 小标题不算一句话
+		.filter((s) => !/^\s*(?:#{1,6}\s.*|\*\*[^*]+\*\*[:：]?\s*)$/.test(s))
 		.map((s) => s.replace(/^[\s>#*+|-]+|[\s|]+$/g, ""))
 		.filter((s) => /[\p{L}\d]/u.test(s));
 }
@@ -4023,21 +4067,26 @@ function words(s: string): string[] {
 	return out;
 }
 
-/** 上一版说过、新的一版里大半找不到的句子。只用来问 agent 是不是有意去掉，不作判断。 */
-function dropped(before: string, after: string): string[] {
-	const kept = new Set(words(after));
-	const out = sentences(before).filter((s) => {
-		const all = words(s);
-		return all.length >= 3 && all.filter((w) => kept.has(w)).length < all.length / 2;
-	});
-	return out.slice(0, 8).map(snippet);
+/** 上一版说过、新的一版里大半找不到、也没说明为什么去掉的句子。只换一句的修改就是冲着那句去的，不算。 */
+function dropped(before: string, next: { text: string; edits?: RevisionEdit[] }, removed: readonly { text: string }[]): string[] {
+	const kept = new Set(words(next.text));
+	const explained = removed.map((r) => new Set(words(r.text)));
+	const suspects = next.edits ? next.edits.map((e) => sentences(e.old)).filter((s) => s.length > 1).flat() : sentences(before);
+	return suspects
+		.filter((s) => {
+			const all = words(s);
+			const half = (set: Set<string>) => all.filter((w) => set.has(w)).length >= all.length / 2;
+			return all.length >= 3 && !half(kept) && !explained.some(half);
+		})
+		.slice(0, 8)
+		.map(snippet);
 }
 
 // 顾问意见在答复说完之后才到时，附在意见后面给模型看的话（只进这次请求，不落盘）。
 const REVISE_CUE = `
 
 <system-reminder>
-Your answer above is already in front of the owner. If this review changes anything it says: finish the remaining work, then call ${REVISE_TOOL} as your whole reply, with edits for every place that states or follows from the changed fact. Do not write a separate correction. If nothing in the answer changes, reply with one short sentence.
+What you have told the owner in this turn is already in front of them. If this review changes any of it: finish the remaining work, then call ${REVISE_TOOL} as your whole reply, with one edit for every place that states or follows from the changed fact, also in messages you added after the conclusion. Do not write a separate correction. If nothing in the answer changes, reply with one short sentence.
 </system-reminder>`;
 
 /** 给紧跟在答复后面的最后一条顾问意见附上提示。只看消息本身，所以同一条历史每次请求都改成同样的字节，不破坏提示词缓存。 */
@@ -4079,7 +4128,7 @@ export function registerReviseAnswer(pi: ExtensionAPI) {
 		return messages && { messages: messages as typeof event.messages };
 	});
 	// 问过 agent、等它确认的那一版
-	let pending: { target: string; state: string; revision: { text: string; edits?: RevisionEdit[] } } | undefined;
+	let pending: { state: string; draft: { text: string; edits?: RevisionEdit[] }; removed: { text: string }[]; reason: string; asked: number } | undefined;
 	const hideInSubagents = async (_event: unknown, ctx: ExtensionContext) => {
 		if (ctx.agent.kind === "main") return;
 		const active = pi.getActiveTools();
@@ -4097,78 +4146,95 @@ export function registerReviseAnswer(pi: ExtensionAPI) {
 				.array(z.object({ find: z.string(), replace: z.string(), all: z.boolean().optional().describe("change every occurrence") }))
 				.optional(),
 			full: z.string().optional().describe("complete new answer; use instead of edits"),
-			keep: z.boolean().optional().describe("accept the version the tool just asked about, unchanged; pass no edits or full"),
+			removed: z
+				.array(z.object({ text: z.string().describe("the sentence left out, quoted"), why: z.string().describe("what shows it no longer holds") }))
+				.optional()
+				.describe("everything your version leaves out on purpose"),
+			keep: z.boolean().optional().describe("the draft the tool asked about is right as it is"),
 		}),
 		loadMode: "essential",
 		approval: "read",
 		async execute(toolCallId, raw, _signal, _onUpdate, ctx) {
-			const params = raw as RevisionParams & { keep?: boolean };
+			const params = raw as RevisionParams;
 			const fail = (why: string): AgentToolResult => ({ ...textResult(`Nothing was changed. ${why}`), isError: true });
 			if (ctx.agent.kind !== "main") return fail("Only the main agent has an answer to revise.");
 			if ((ctx.toolContext?.toolCall?.total ?? 1) > 1) return fail("Call revise_answer alone, after the other tools have finished: it ends the turn.");
-			const reason = params.reason?.trim();
+			let reason = params.reason?.trim();
 			if (!reason) return fail("reason is empty.");
-			// 有的模型会把没用上的参数填成 null 或空，确认时也会把上次的内容再带一遍
-			const full = params.full?.trim() ? params.full : undefined;
-			const edits = params.edits?.length ? params.edits : undefined;
-			const held = params.keep ? pending : undefined;
-			pending = undefined;
-			if (full !== undefined ? edits : !edits && !held) return fail("Pass either edits or full.");
 			const answers = turnAnswersOf(ctx);
 			if (answers.length === 0) return fail("You have not given a final answer in this turn yet; just answer.");
-			// 问过之后又说了别的，或改过别的，就不是当时问的那一版了
+			// 有的模型会把没用上的参数填成 null 或空
+			const full = params.full?.trim() ? params.full : undefined;
+			const edits = params.edits?.length ? params.edits : undefined;
+			if (full !== undefined && edits) return fail("Pass either edits or full.");
+			// 问过之后又说了别的，就不是当时问的那一份了
 			const state = answers.map((a) => `${a.entryId}:${a.version}`).join();
-			// 整篇重写：换掉最近一段结论（不是补充）。局部修改：从最近的一段往前找，全部对得上的那段；都对不上时说明结论那段的问题
-			const main = answers.findLast((a) => !a.supplement) ?? (answers.at(-1) as AnswerAt);
-			let target = main;
-			let next: { text: string; edits?: RevisionEdit[] } | { error: string };
+			const held = pending?.state === state ? pending : undefined;
+			pending = undefined;
+			// 这一轮说过的几段合成一份来改
+			const before = answers.map((a) => a.text).join(ANSWER_SEP);
+			let next: { text: string; edits?: RevisionEdit[] };
+			let goesOn = false;
 			if (full !== undefined) next = { text: full };
 			else if (edits) {
-				next = applyRevision(main.text, edits);
-				for (const a of answers.toReversed()) {
-					const tried = applyRevision(a.text, edits);
-					if ("error" in tried) continue;
-					target = a;
-					next = tried;
-					break;
+				// 问过之后只补差的几处：接着草稿改；对不上草稿的，是从头又给了一遍
+				const more = held && applyRevision(held.draft.text, edits);
+				if (more && !("error" in more)) {
+					goesOn = true;
+					next = { text: more.text, ...(held.draft.edits && { edits: composeEdits(before, held.draft.edits, more.edits) }) };
+				} else {
+					const placed = applyRevision(before, edits);
+					if ("error" in placed) {
+						pending = held;
+						return fail(`${placed.error}\nFix these and call again with all edits.`);
+					}
+					next = placed;
 				}
-			} else {
-				const asked = held?.state === state ? answers.find((a) => a.entryId === held.target) : undefined;
-				if (!held || !asked) return fail("The turn has moved on since you were asked; pass the edits or full text again.");
-				target = asked;
-				next = held.revision;
+			} else if (held) {
+				goesOn = true;
+				next = held.draft;
 			}
-			if ("error" in next) return fail(`${next.error}\nFix these and call again with all edits.`);
+			else return fail(params.keep ? "There is no draft to accept; pass edits or full." : "Pass either edits or full.");
 			if (!next.text.trim()) return fail("The answer would be empty.");
 			if (/\p{Surrogate}/u.test(next.text)) return fail("An edit cuts a character in half.");
-			const asked = held?.state === state && held.target === target.entryId && held.revision.text === next.text;
-			if (target.split) return fail("That answer has images between its paragraphs and cannot be revised; send a short correction instead.");
-			const before = brokenMarkdown(target.text);
-			const broken = brokenMarkdown(next.text).filter((p) => !before.includes(p));
+			const had = brokenMarkdown(before);
+			const broken = brokenMarkdown(next.text).filter((p) => !had.includes(p));
 			if (broken.length > 0) return fail(`The result would be broken Markdown: ${broken.join("; ")}.`);
-			if (!asked) {
-				const left = next.edits ? leftovers(next.edits, next.text) : [];
-				// 整篇重写要写进中间几段补充里仍然成立的内容
-				const replaced = next.edits ? [target] : answers.filter((a) => a.index >= target.index);
-				const gone = dropped(replaced.map((a) => a.text).join("\n"), next.text);
-				const wordy = Bun.stringWidth(reason) > REASON_WIDTH;
-				if (left.length > 0 || gone.length > 0 || wordy) {
-					pending = { target: target.entryId, state, revision: next };
-					const list = (items: string[]) => items.map((l) => `- ${l}`).join("\n");
-					return fail(
-						[
-							"Check before it goes out.",
-							left.length > 0 && `It would still say:\n${list(left)}\nIf any of these states the old fact, change it too.`,
-							gone.length > 0 &&
-								`It would no longer say:\n${list(gone)}\nThe owner has read these; whatever still holds must stay.${next.edits ? "" : " Unless the conclusion itself is overturned, send edits instead: text you do not touch stays."}`,
-							wordy && "reason is too long: at most 20 Chinese characters or 8 English words, only the main change.",
-							"Call again with all your edits (or the full text) if something is off. If it is right as it is, call again with just reason and keep: true.",
-						]
-							.filter(Boolean)
-							.join("\n"),
-					);
+
+			// 接着草稿改时，原因说的常常只是后补的那一点：仍用第一次写的
+			if (goesOn && held && Bun.stringWidth(held.reason) <= REASON_WIDTH) reason = held.reason;
+			const removed = [...(held?.removed ?? []), ...(params.removed ?? [])];
+			const left = !params.keep && next.edits ? leftovers(next.edits, next.text) : [];
+			const gone = dropped(before, next, removed);
+			const wordy = Bun.stringWidth(reason) > REASON_WIDTH;
+			// 同一份最多问两次，不为这个耗着
+			const asked = held?.asked ?? 0;
+			if ((left.length > 0 || gone.length > 0 || wordy) && asked < 2) {
+				pending = { state, draft: next, removed, reason, asked: asked + 1 };
+				const list = (items: string[]) => items.map((l) => `- ${l}`).join("\n");
+				const ask = [
+					"Not sent yet: your version is held as a draft. Call again with only what is missing; do not repeat what you already sent.",
+					left.length > 0 && `It still says:\n${list(left)}\nFor each that states the old fact, add an edit. If they are all right as they are, set keep.`,
+					gone.length > 0 && `It no longer says:\n${list(gone)}\nPut back each one that was not proven wrong, with an edit on the draft. List the others in removed, with why.`,
+					wordy && "reason is too long: at most 20 Chinese characters or 8 English words, only the main change.",
+				];
+				return { ...textResult(ask.filter(Boolean).join("\n")), isError: true };
+			}
+
+			// 从改到的第一段起合成一份；更早的几段没动，仍各是各的
+			let target = answers[0] as AnswerAt;
+			let from = 0;
+			if (next.edits) {
+				const first = next.edits[0]?.start ?? 0;
+				let at = 0;
+				for (const a of answers) {
+					if (at > first) break;
+					[target, from] = [a, at];
+					at += a.text.length + ANSWER_SEP.length;
 				}
 			}
+			if (target.split || answers.some((a) => a.index > target.index && a.images))
+				return fail("That answer has images in it and cannot be revised; send a short correction instead.");
 			const version = target.version + 1;
 			return {
 				content: [
@@ -4188,8 +4254,8 @@ export function registerReviseAnswer(pi: ExtensionAPI) {
 						version,
 						reason,
 						kind: next.edits ? "edits" : "full",
-						...(next.edits ? { edits: next.edits } : {}),
-						text: next.text,
+						...(next.edits ? { edits: next.edits.map((e) => ({ ...e, start: e.start - from })) } : {}),
+						text: next.text.slice(from),
 					},
 				},
 			};

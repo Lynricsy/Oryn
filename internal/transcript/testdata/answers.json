@@ -271,7 +271,7 @@
     "answers": [{"index": 1, "supplement": false, "text": "新结论 1"}, {"index": 8, "supplement": true, "text": "再补 2"}]
   },
   {
-    "name": "修订：后台任务之后另起的一段，不并进前面的重写",
+    "name": "修订：整篇换掉这一轮说过的，后台任务之后另起的一段也并进去",
     "messages": [
       {"role": "user", "content": "查一下"},
       {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "旧结论"}]},
@@ -280,7 +280,7 @@
       {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
       {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 2, "reason": "改数字", "kind": "full", "text": "重写"}}}
     ],
-    "answers": [{"index": 1, "supplement": false, "text": "重写"}, {"index": 3, "supplement": false, "text": "任务完了"}]
+    "answers": [{"index": 1, "supplement": false, "text": "重写"}]
   },
   {
     "name": "修订：缺序号，忽略",
@@ -341,5 +341,74 @@
       {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [], "details": {"revision": {"v": 1, "version": 2, "kind": "edits", "reason": "x", "answer": 0, "edits": [{"start": 0.5, "old": "3", "new": "4"}], "text": "4 处"}}}
     ],
     "answers": [{"index": 1, "supplement": false, "text": "3 处"}]
+  },
+  {
+    "name": "修订：一次改到前后两段",
+    "messages": [
+      {"role": "user", "content": "查一下"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "👍 有 1 处"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "补一句：1 处要停机"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 2, "reason": "改数字", "kind": "edits", "edits": [{"start": 3, "old": "有 1 处", "new": "有 2 处"}, {"start": 13, "old": "：1 处", "new": ": 2 处"}], "text": "👍 有 2 处\n\n补一句: 2 处要停机"}}}
+    ],
+    "answers": [{"index": 1, "supplement": false, "text": "👍 有 2 处\n\n补一句: 2 处要停机"}]
+  },
+  {
+    "name": "修订：只改到后一段，前一段仍单独留着",
+    "messages": [
+      {"role": "user", "content": "查一下"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "结论"}]},
+      {"role": "custom", "customType": "async-result", "content": "done"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "构建 1 分钟"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "补 1"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 1, "version": 2, "reason": "改数字", "kind": "edits", "edits": [{"start": 3, "old": "1 分钟", "new": "2 分钟"}], "text": "构建 2 分钟\n\n补 1"}}}
+    ],
+    "answers": [{"index": 1, "supplement": false, "text": "结论"}, {"index": 3, "supplement": false, "text": "构建 2 分钟\n\n补 1"}]
+  },
+  {
+    "name": "修订：并进来之后再改一次",
+    "messages": [
+      {"role": "user", "content": "查一下"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "有 1 处"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "补 1"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 2, "reason": "改数字", "kind": "edits", "edits": [{"start": 7, "old": "补 1", "new": "补 2"}], "text": "有 1 处\n\n补 2"}}},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 3, "reason": "改数字", "kind": "edits", "edits": [{"start": 0, "old": "有 1", "new": "有 2"}], "text": "有 2 处\n\n补 2"}}}
+    ],
+    "answers": [{"index": 1, "supplement": false, "text": "有 2 处\n\n补 2"}]
+  },
+  {
+    "name": "修订：漏掉后面一段来重算，对不上，忽略",
+    "messages": [
+      {"role": "user", "content": "查一下"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "有 1 处"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "补 1"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 2, "reason": "改数字", "kind": "edits", "edits": [{"start": 2, "old": "1", "new": "2"}], "text": "有 2 处"}}}
+    ],
+    "answers": [{"index": 1, "supplement": false, "text": "有 1 处"}, {"index": 3, "supplement": true, "text": "补 1"}]
+  },
+  {
+    "name": "修订：断开后接着写的两截一起改",
+    "messages": [
+      {"role": "user", "content": "查一下"},
+      {"role": "assistant", "stopReason": "error", "content": [{"type": "text", "text": "可以上线，"}]},
+      {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "低峰操作。"}]},
+      {"role": "custom", "customType": "advisor", "content": "<advisory/>"},
+      {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "id": "r", "name": "revise_answer"}]},
+      {"role": "toolResult", "toolName": "revise_answer", "toolCallId": "r", "isError": false, "content": [{"type": "text", "text": "ok"}], "details": {"revision": {"v": 1, "answer": 0, "version": 2, "reason": "改数字", "kind": "full", "text": "不能上线。"}}}
+    ],
+    "answers": [{"index": 1, "supplement": false, "text": "不能上线。"}]
   }
 ]

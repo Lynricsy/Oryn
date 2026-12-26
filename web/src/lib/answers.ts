@@ -21,7 +21,7 @@ export interface Answer {
 	supplement: boolean;
 	/** agent 修订过时的各次修订，按先后；没修订过时没有。原文是 index 那条消息的正文 */
 	revisions?: AnswerRevision[];
-	/** 已经写进整篇重写里的补充（在输入里的位置），不再单独显示 */
+	/** 已经并进新版的后面几段（在输入里的位置），不再单独显示 */
 	absorbed?: number[];
 }
 
@@ -33,7 +33,9 @@ export interface AnswerRevision {
 	reason: string;
 	/** 这一版的完整正文 */
 	text: string;
-	/** 对上一版正文的修改（start 是 UTF-16 偏移，按位置排列、互不重叠）；整篇重写时没有 */
+	/** 上一版的正文：这次并进来的几段接在后面，中间空一行 */
+	prev: string;
+	/** 对 prev 的修改（start 是 UTF-16 偏移，按位置排列、互不重叠）；整篇重写时没有 */
 	edits?: RevisionEdit[];
 }
 
@@ -88,6 +90,9 @@ function applyEdits(
 	return out + prev.slice(from);
 }
 
+/** 几段答复合成一份时的分隔，与控制面的 answerSep 相同 */
+const ANSWER_SEP = "\n\n";
+
 interface Draft {
 	answer: Answer;
 	text: string;
@@ -120,16 +125,16 @@ function revise(
 		kind === "edits" && Array.isArray(rev.edits)
 			? (rev.edits as unknown[])
 			: undefined;
-	if (kind === "full") {
-		const absorbed = answer.absorbed ?? [];
-		for (const d of drafts.slice(at + 1)) {
-			if (!d.answer.supplement) break;
-			if (!d.gone) absorbed.push(d.answer.index);
-			d.gone = true;
-		}
-		if (absorbed.length > 0) answer.absorbed = absorbed;
-	} else if (!edits?.length || applyEdits(draft.text, edits) !== text)
+	const later = drafts.slice(at + 1).filter((d) => !d.gone);
+	const prev = [draft, ...later].map((d) => d.text).join(ANSWER_SEP);
+	if (kind !== "full" && (!edits?.length || applyEdits(prev, edits) !== text))
 		return false;
+	if (later.length > 0)
+		answer.absorbed = [
+			...(answer.absorbed ?? []),
+			...later.map((d) => d.answer.index),
+		];
+	for (const d of later) d.gone = true;
 	draft.text = text;
 	answer.revisions = [
 		...done,
@@ -138,6 +143,7 @@ function revise(
 			version,
 			reason: String(rev.reason ?? ""),
 			text,
+			prev,
 			...(edits && { edits: edits.filter(isEdit) }),
 		},
 	];
