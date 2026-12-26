@@ -143,7 +143,7 @@ func (r *resumeRig) undo(turn string) apigen.TurnUndoRecord {
 }
 
 // 结论写完、收好尾之后，顾问连插两次话，agent 每次都又改文件：都算这一轮，一次撤回后工作区与这一轮开始前逐字节一致；
-// 下一轮照常能撤。改到一半冻结再唤醒、搬到新环境之后也一样。
+// 下一轮照常能撤。改到一半冻结再唤醒、搬到新环境、释放后再恢复之后也一样。
 // 用例名不能再长：它进临时目录名，本机控制口的套接字路径会超出系统上限。
 func TestE2ETurnResumeRealOmp(t *testing.T) {
 	r := newResumeRig(t)
@@ -184,6 +184,16 @@ func TestE2ETurnResumeRealOmp(t *testing.T) {
 	r.idle(r.id)
 	r.rest("POST", "/api/v1/orbs/"+old+"/swap", map[string]any{"type": "medium"}, nil, 202)
 	r.orb = r.waitThread(r.id, 120*time.Second, func(v threadView) bool { return v.OrbID != "" && v.OrbID != old }).OrbID
+	r.idle(r.id)
+	require.Equal(t, after, r.files())
+	r.sealed(turn, 5)
+
+	r.rest("POST", "/api/v1/orbs/"+r.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+	r.waitOrb(r.orb, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+	require.Eventually(t, func() bool { return len(pidsUnder(r.drv.HomeDir(r.orb))) == 0 }, 90*time.Second, 20*time.Millisecond, "omp 没有退出")
+	r.reclaim(r.id)
+	r.rest("POST", "/api/v1/threads/"+r.id+"/workspace/restore", nil, nil, 202)
+	r.orb = r.waitThread(r.id, 120*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	r.idle(r.id)
 	require.Equal(t, after, r.files())
 	r.sealed(turn, 5)
