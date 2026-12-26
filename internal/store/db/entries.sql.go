@@ -176,6 +176,41 @@ func (q *Queries) HasMessagesSince(ctx context.Context, arg HasMessagesSincePara
 	return exists, err
 }
 
+const listDraftEditMessages = `-- name: ListDraftEditMessages :many
+SELECT seq, payload FROM entries
+WHERE thread_id = ?1 AND type = 'message' AND stale = 0
+  AND instr(CAST(payload AS TEXT), 'oryn-draft-edits') > 0 ORDER BY seq
+`
+
+type ListDraftEditMessagesRow struct {
+	Seq     int64  `json:"seq"`
+	Payload []byte `json:"payload"`
+}
+
+// Messages that carried writing-block edits to the agent, on any branch.
+func (q *Queries) ListDraftEditMessages(ctx context.Context, threadID string) ([]ListDraftEditMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDraftEditMessages, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDraftEditMessagesRow{}
+	for rows.Next() {
+		var i ListDraftEditMessagesRow
+		if err := rows.Scan(&i.Seq, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntriesAfter = `-- name: ListEntriesAfter :many
 SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `

@@ -12204,7 +12204,7 @@ export interface components {
             status: "starting" | "working" | "waiting_for_owner" | "completed" | "error";
             /** @description 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`） */
             settled: boolean;
-            /** @description 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
+            /** @description 最近一轮说完的全部答复（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
             lastAssistantText?: string;
         };
         ExternalMessage: {
@@ -19463,7 +19463,7 @@ export interface components {
          *     `new_thread` 不得带 `threadId`，`name` 必填（1–80）；`PUT /schedules/{id}` 里 `mode` / `threadId` / `projectId` 若出现必须与现值相同；
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
-         *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
+         *     安静结束：本次运行这段全由自动化投递的活动里，agent 说完的每一段回复都是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
          *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
          */
         ScheduleInput: {
@@ -21252,6 +21252,8 @@ export interface components {
             question: string;
             /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
             markdown?: boolean;
+            /** @description 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作 */
+            ask?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -21739,6 +21741,37 @@ export interface components {
             id: string;
             keys: string[];
         };
+        /**
+         * @description 一条旁问：agent 工作时主人发的消息，先在旁边回答、不打断主任务，模型判断是要求时才转给主任务。
+         *     变化时另以 `frame`（`{type:"oryn_aside", aside}`）推送，回答的增量是 `{type:"oryn_aside_delta", id, delta}`
+         */
+        ThreadAside: {
+            id: string;
+            /**
+             * Format: int64
+             * @description 发出时线程的最大 seq：排在这一条之后
+             */
+            afterSeq: number;
+            question: string;
+            answer: string;
+            /** @description 模型整理后转给主任务的要求；没有转时为空 */
+            request: string;
+            status: components["schemas"]["ThreadAsideStatus"];
+            handling: components["schemas"]["ThreadAsideHandling"];
+            /** Format: int64 */
+            createdAt: number;
+        };
+        /**
+         * @description `running` 正在答；`done` 答完；`failed` 没答完
+         * @enum {string}
+         */
+        ThreadAsideStatus: "running" | "done" | "failed";
+        /**
+         * @description `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+         *     `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
+         * @enum {string}
+         */
+        ThreadAsideHandling: "none" | "sending" | "sent" | "original" | "returned" | "steered";
         /** @description 控制面受理了、还没写给 agent 的一条消息 */
         WaitingMessage: {
             key: string;
@@ -21925,6 +21958,8 @@ export interface components {
             orb?: components["schemas"]["Orb"];
             /** @description 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略 */
             keptOrbs?: components["schemas"]["Orb"][];
+            /** @description 这个线程的旁问，按在对话里的位置；没有时省略 */
+            asides?: components["schemas"]["ThreadAside"][];
             agent: components["schemas"]["AgentLiveState"];
             /** @description 同 `Thread.leafEntryId`（空串 = 空分支） */
             leafEntryId?: string;
@@ -24400,7 +24435,7 @@ export interface components {
             state: components["schemas"]["ThreadState"];
             /** @description `state` ∈ {`idle`, `awaiting_input`, `error`} */
             settled: boolean;
-            /** @description 最后一条 assistant 消息的文本（截断到 8000 字符） */
+            /** @description 最近一轮说完的全部答复（至多 8000 字符） */
             lastAssistantText?: string;
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;

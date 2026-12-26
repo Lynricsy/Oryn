@@ -966,3 +966,56 @@ func TestUnconfirmedMessage(t *testing.T) {
 	assert.Contains(t, err.Error(), "oryn thread attach "+attachThread)
 	assert.Contains(t, err.Error(), "没有自动重发")
 }
+
+// 人在终端里输入时默认旁问，可以改；斜杠命令照旧，管道输入（没给 --send）仍是引导，见 TestAttachInputShortcuts。
+func TestAttachAsides(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 0, send: "aside"}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("working", 0, map[string]any{"agent": map[string]any{"turn": runningTurn("A", true)}}))
+	for line, want := range map[string]map[string]any{
+		"为什么":      {"type": "steer", "message": "为什么", "orynAside": true},
+		"/steer 改": {"type": "prompt", "message": "改", "streamingBehavior": "steer"},
+		"/queue 改": {"type": "prompt", "message": "改", "streamingBehavior": "followUp"},
+		"/compact": {"type": "prompt", "message": "/compact", "streamingBehavior": "steer"},
+	} {
+		r.line(t, line)
+		assert.Equal(t, want, c.next()["frame"])
+	}
+	for _, handling := range []string{"none", "none", "steered"} {
+		c.send(map[string]any{"type": "frame", "threadId": attachThread, "frame": map[string]any{"type": "oryn_aside",
+			"aside": map[string]any{"id": "asd_1", "question": "为什么", "answer": "因为快", "status": "done", "handling": handling}}})
+	}
+	require.Eventually(t, func() bool { return strings.Contains(r.out.String(), "已改成引导") }, 5*time.Second, 5*time.Millisecond)
+	r.line(t, "/quit")
+	_, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(r.out.String(), "因为快"))
+	assert.Equal(t, 1, strings.Count(r.out.String(), "没有转给主任务"))
+	assert.Equal(t, 1, strings.Count(r.out.String(), "已改成引导"))
+}
+
+// 断线期间答完的旁问，重连后照样打印一次；挂上之前就有的不打印。发出去没等到应答的旁问，断线时提醒。
+func TestAttachAsideAcrossReconnect(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 0, send: "aside"}, true)
+	aside := func(id, answer, status string) map[string]any {
+		return map[string]any{"id": id, "question": "为什么", "answer": answer, "status": status, "handling": "none"}
+	}
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("working", 0, map[string]any{"asides": []any{aside("asd_0", "早就答过", "done"), aside("asd_1", "", "running")}}))
+	r.line(t, "再问一句")
+	c.next()
+	c.close()
+	r.errb.waitFor(t, "上一条没有确认（1 条）")
+	c = ws.accept()
+	c.expectSub()
+	c.send(snapshot("working", 0, map[string]any{"asides": []any{aside("asd_0", "早就答过", "done"), aside("asd_1", "因为快", "done")}}))
+	r.out.waitFor(t, "因为快")
+	r.line(t, "/quit")
+	_, err := r.wait(t)
+	require.NoError(t, err)
+	assert.NotContains(t, r.out.String(), "早就答过")
+}

@@ -123,13 +123,6 @@ WHERE thread_id = CAST(@thread_id AS TEXT) AND kind = 'input' AND instr(request_
 -- name: DeleteNotificationsBefore :execrows
 DELETE FROM notifications WHERE created_at < @before;
 
--- Newest main-session message entries first (notification body source).
--- name: ListRecentMainMessages :many
-SELECT seq, payload FROM entries
-WHERE thread_id = @thread_id AND type = 'message' AND instr(file, '/') = 0
-ORDER BY seq DESC
-LIMIT @limit;
-
 -- name: InsertNotificationDelivery :exec
 INSERT INTO notification_deliveries (id, notification_id, channel_id, subscription_id, target, status, attempts, next_attempt_at, created_at)
 VALUES (@id, @notification_id, @channel_id, @subscription_id, @target, 'pending', 0, CAST(@next_attempt_at AS INTEGER), @created_at);

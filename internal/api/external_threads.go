@@ -420,9 +420,15 @@ func (c *externalCall) view(ctx context.Context, t apigen.Thread) (apigen.Extern
 		if err != nil {
 			return apigen.ExternalThread{}, err
 		}
-		role, text, err = branch.Latest(ctx, wantText)
-		if err != nil {
+		if role, err = branch.LastRole(ctx); err != nil {
 			return apigen.ExternalThread{}, err
+		}
+		if wantText {
+			answers, err := branch.LastAnswers(ctx, transcript.LastTurn{})
+			if err != nil {
+				return apigen.ExternalThread{}, err
+			}
+			text = transcript.JoinTexts(transcript.AnswerTexts(answers), externalLastTextRunes)
 		}
 	}
 	// 回合静止时，它的回复可能还没入库（条目经 orbd 异步同步）：活动分支上最后一条消息不是 assistant 时，在
@@ -432,8 +438,7 @@ func (c *externalCall) view(ctx context.Context, t apigen.Thread) (apigen.Extern
 		out.Status, out.Settled = apigen.ExternalThreadWorking, false
 	}
 	if wantText && text != "" {
-		truncated, _ := truncateRunes(text, externalLastTextRunes)
-		out.LastAssistantText = &truncated
+		out.LastAssistantText = &text
 	}
 	return out, nil
 }

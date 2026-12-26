@@ -427,7 +427,7 @@ const (
 	// inboxBatch 是一条自动消息最多带的结果数；更多的再排一次。
 	inboxBatch = 20
 	// inboxReplyMax 是每项回复的字数上限。
-	inboxReplyMax = 4000
+	inboxReplyMax = schedule.HandOffTextRunes
 	// inboxRetryEvery 是 Run 循环重试未投递收件的间隔；超过 inboxMaxAge 仍未投递的算迟到（见 inbox_late.go），每日回顾的
 	// 过期作废，已投递的在那之后删除。
 	inboxRetryEvery = time.Minute
