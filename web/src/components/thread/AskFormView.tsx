@@ -691,7 +691,11 @@ function ChoiceFieldView({
 								)}
 							</span>
 							{digits && i < 9 && !opt.disabled && (
-								<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+								<span
+									aria-hidden
+									data-ask-digit={i + 1}
+									className="shrink-0 pointer-coarse:hidden"
+								>
 									<Kbd>{i + 1}</Kbd>
 								</span>
 							)}

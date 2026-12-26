@@ -177,7 +177,11 @@ export function QuestionBlock({
 							)}
 						</span>
 						{i < 9 && (
-							<span aria-hidden className="shrink-0 pointer-coarse:hidden">
+							<span
+								aria-hidden
+								data-ask-digit={i + 1}
+								className="shrink-0 pointer-coarse:hidden"
+							>
 								<Kbd>{i + 1}</Kbd>
 							</span>
 						)}
