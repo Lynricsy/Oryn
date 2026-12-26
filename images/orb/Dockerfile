@@ -98,7 +98,7 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
  && php -r 'foreach (["curl", "iconv", "mbstring", "openssl", "pdo_sqlite", "sqlite3", "zip"] as $extension) { if (!extension_loaded($extension)) { echo "extension=$extension\n"; } }' > /etc/php/conf.d/oryn.ini \
  && install -d /usr/local/share/oryn \
  && pacman -Q > /usr/local/share/oryn/packages.txt \
- && pacman -Scc --noconfirm \
+ && yes | pacman -Scc \
  && chromium --version && openbox --version | sed -n 1p
 # Arch Linux ARM 偶有库升级后依赖它的包还没重建（2026-12：cmark-gfm 升到 gfm.14，mupdf-tools 仍链接 gfm.13）。
 # 只在 mutool 真的缺 libcmark-gfm*.gfm.13 时，链到同版本线的 gfm.14（同为 0.29.0 的补丁版）；仓库重建后条件不成立，本步什么也不做。
