@@ -397,15 +397,20 @@ func (s *Service) graphql(ctx context.Context, slot, query string, vars map[stri
 	var resp struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := s.callAs(ctx, slot, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp); err != nil {
+	h, err := s.request(ctx, slot, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp)
+	if err != nil {
 		return err
 	}
 	if len(resp.Errors) > 0 {
 		msgs := make([]string, len(resp.Errors))
 		for i, e := range resp.Errors {
+			if e.Type == "RATE_LIMITED" { // GraphQL 额度用尽时 GitHub 仍回 200
+				return classify(s.now(), http.StatusTooManyRequests, h, e.Message)
+			}
 			msgs[i] = e.Message
 		}
 		return fmt.Errorf("github: graphql: %s", strings.Join(msgs, "; "))
