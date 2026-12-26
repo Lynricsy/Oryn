@@ -201,7 +201,7 @@ const owl = (name: string, colors: Colors): CharacterPack => ({
 	avatar: { bust: bust("$c2"), box: [78, 2, 184] },
 });
 
-const BUILTIN: Readonly<Record<string, CharacterPack>> = {
+const BUILTIN = {
 	fox: fox("白狐", {
 		c0: ["#fbfdff", "#eef4fa"],
 		c1: ["#dbe6f1", "#c2d0df"],
@@ -236,14 +236,17 @@ const BUILTIN: Readonly<Record<string, CharacterPack>> = {
 		c2: ["#dd935a", "#c57e48"],
 	}),
 	blackcat: cat("黑猫", { c0: "#f4f1ee", c1: "#575c68", c2: "#3b404b" }),
-};
+} satisfies Readonly<Record<string, CharacterPack>>;
 
-export const BUILTIN_IDS = Object.keys(BUILTIN);
+export type BuiltinId = keyof typeof BUILTIN;
+export const BUILTIN_IDS = Object.keys(BUILTIN) as BuiltinId[];
 
 /** 自带角色的 id，或直接给的角色包；没有这个角色时是 undefined。 */
 export function characterOf(
 	character: string | CharacterPack,
 ): CharacterPack | undefined {
 	if (typeof character !== "string") return character;
-	return Object.hasOwn(BUILTIN, character) ? BUILTIN[character] : undefined;
+	return Object.hasOwn(BUILTIN, character)
+		? BUILTIN[character as BuiltinId]
+		: undefined;
 }

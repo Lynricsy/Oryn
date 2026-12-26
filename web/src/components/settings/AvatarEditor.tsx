@@ -11,10 +11,12 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { Schemas } from "../../api/client";
 import { type AvatarSource, loadAvatarSource } from "../../lib/avatar-image";
 import { clearSent } from "../../lib/dialog-draft";
 import { AVATAR_EMOJI, AVATAR_NERD, isSingleGlyph } from "../../lib/glyphs";
+import { BUILTIN_IDS } from "../character/builtin";
+import { CharacterAvatar } from "../character/CharacterAvatar";
+import type { Avatar } from "../ui/AvatarTile";
 import { Icon } from "../ui/icons";
 import { Button, Field, TextInput } from "../ui/primitives";
 import { AvatarCropDialog } from "./AvatarCropDialog";
@@ -30,13 +32,16 @@ export function AvatarEditor({
 	onChange,
 	busy,
 	resetLabel,
+	characters = false,
 }: {
-	value: Schemas["AvatarIdentity"] | undefined;
+	value: Avatar | undefined;
 	/** `{}` = 清除；返回是否保存成功 */
-	onChange: (next: Schemas["AvatarIdentity"]) => Promise<boolean>;
+	onChange: (next: Avatar) => Promise<boolean>;
 	busy: boolean;
 	/** 「恢复」按钮的文案 */
 	resetLabel: string;
+	/** 能选会动的角色（只有 Bot） */
+	characters?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [custom, setCustom] = useState("");
@@ -59,7 +64,9 @@ export function AvatarEditor({
 			sourceRef.current?.release();
 		};
 	}, []);
-	const isSet = Boolean(value?.avatarIcon || value?.avatarImage);
+	const isSet = Boolean(
+		value?.avatarIcon || value?.avatarImage || value?.avatarCharacter,
+	);
 
 	const onFile = (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
@@ -84,6 +91,32 @@ export function AvatarEditor({
 
 	return (
 		<div className="flex flex-col gap-3">
+			{characters && (
+				<fieldset
+					aria-label={t("appearance.avatarCharacter")}
+					className="m-0 flex flex-wrap gap-1.5 border-0 p-0"
+				>
+					{BUILTIN_IDS.map((id) => {
+						const on = value?.avatarCharacter === id;
+						return (
+							<button
+								key={id}
+								type="button"
+								aria-pressed={on}
+								aria-label={t(`character.${id}`)}
+								title={t(`character.${id}`)}
+								disabled={busy}
+								onClick={() => {
+									if (!on) void onChange({ avatarCharacter: id });
+								}}
+								className="rounded-full p-0.5 ring-1 ring-transparent transition-shadow duration-150 hover:ring-border focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2 disabled:opacity-50 aria-pressed:ring-2 aria-pressed:ring-accent"
+							>
+								<CharacterAvatar character={id} size={44} />
+							</button>
+						);
+					})}
+				</fieldset>
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				<label className="inline-flex h-7 cursor-pointer select-none items-center gap-1 rounded-md border border-border bg-panel px-2.5 font-medium text-fg text-xs shadow-xs transition-colors duration-150 hover:bg-hover has-[:disabled]:pointer-events-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-2 has-[:disabled]:opacity-50">
 					<Icon name="upload" size={13} />

@@ -949,6 +949,7 @@ export class MockBots {
 					persona: _persona,
 					avatarIcon: _icon,
 					avatarImage: _image,
+					avatarCharacter: _character,
 					...keep
 				} = r.bot;
 				r.bot = { ...keep, ...v.identity };

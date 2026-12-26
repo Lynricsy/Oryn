@@ -3336,7 +3336,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `character` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -4672,7 +4672,7 @@ access_tokens:
 
 |工具|参数|主人回合（`OwnerTurn`）|自动回合|
 |---|---|---|---|
-|`update_profile`|`name? title? persona? avatarIcon? avatarImage?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
+|`update_profile`|`name? title? persona? avatarIcon? avatarImage? avatarCharacter?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
 |`set_effort`|`level`：思考档位或 `default`|直接生效|直接生效|
 |`write_skill`|`name`（`[a-z0-9-]{1,40}`）、`description`（单行 ≤500）、`content`（≤64 KiB）、`delete?`|直接生效|确认卡 `write_skill`|
 
@@ -4862,7 +4862,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
 |`GET /api/v1/bots?archived=`|`listBots`|read|`BotList{bots}`；`archived=true` 时含已归档的专职 Bot|
-|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
+|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
 |`GET /api/v1/bots/{id}`|`getBot`|read|`Bot`，含已归档|
 |`PUT /api/v1/bots/{id}/identity`|`putBotIdentity`|deny（`update_profile`）|请求 `AssistantIdentity`，整体替换，响应 `Bot`；广播带 `botId` 的 `assistant.identity.changed`|
 |`POST /api/v1/bots/{id}/archive`|`archiveBot`|deny（`archive_bot`）|→ `Bot`。主 Bot → 400 `invalid_request`|
@@ -4873,7 +4873,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, archivedAt?, createdAt}`：身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。

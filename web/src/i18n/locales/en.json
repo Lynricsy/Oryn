@@ -1,4 +1,12 @@
 {
+	"character": {
+		"fox": "White fox",
+		"redfox": "Red fox",
+		"owl": "Owl",
+		"snowowl": "Snowy owl",
+		"cat": "Orange cat",
+		"blackcat": "Black cat"
+	},
 	"glyphPicker": {
 		"icons": "Icons",
 		"emoji": "Emoji",
@@ -51,11 +59,15 @@
 		"theme": "Theme",
 		"avatar": "Agent avatar",
 		"avatarKind": {
+			"character": "Animated character",
 			"default": "Default mark",
 			"image": "Custom image",
 			"icon": "Glyph"
 		},
 		"avatarHint": "Shown at the start of assistant turns; synced across devices. Images are scaled to 128×128.",
+		"avatarCharacter": "Characters",
+		"avatarChanged": "Avatar changed",
+		"avatarUndo": "Change back",
 		"avatarUpload": "Upload image",
 		"avatarReset": "Reset",
 		"avatarGlyphs": "Built-in glyphs",
@@ -8904,6 +8916,7 @@
 					"bot": "The bot"
 				},
 				"avatar": {
+					"character": "A new character",
 					"image": "A new image",
 					"cleared": "Cleared"
 				},

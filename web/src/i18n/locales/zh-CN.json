@@ -1,4 +1,12 @@
 {
+	"character": {
+		"fox": "白狐",
+		"redfox": "赤狐",
+		"owl": "猫头鹰",
+		"snowowl": "雪鸮",
+		"cat": "橘猫",
+		"blackcat": "黑猫"
+	},
 	"glyphPicker": {
 		"icons": "图标",
 		"emoji": "表情符号",
@@ -51,11 +59,15 @@
 		"theme": "主题",
 		"avatar": "Agent 头像",
 		"avatarKind": {
+			"character": "会动的角色",
 			"default": "默认品牌标",
 			"image": "自定义图片",
 			"icon": "图标字形"
 		},
 		"avatarHint": "显示在助手回合起点；跨设备同步。图片会缩放到 128×128。",
+		"avatarCharacter": "角色",
+		"avatarChanged": "头像换好了",
+		"avatarUndo": "换回",
 		"avatarUpload": "上传图片",
 		"avatarReset": "恢复默认",
 		"avatarGlyphs": "内置图标",
@@ -8904,6 +8916,7 @@
 					"bot": "Bot"
 				},
 				"avatar": {
+					"character": "换成一个新角色",
 					"image": "换成一张新图片",
 					"cleared": "清除头像"
 				},

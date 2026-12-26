@@ -13846,6 +13846,11 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
+            /**
+             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
+             */
+            avatarCharacter?: string;
         };
         RoleIdentity: {
             /** @description omp 的 role id（原样，区分大小写） */
@@ -16277,6 +16282,8 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`；省略 = 未设置 */
             avatarImage?: string;
+            /** @description 角色头像的 id；有它时 `avatarImage` 是这个角色的静态小头像，给画不了角色的地方用 */
+            avatarCharacter?: string;
             /** @description 归档时刻；省略 = 未归档 */
             archivedAt?: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -16306,6 +16313,11 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
             avatarImage?: string;
+            /**
+             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
+             */
+            avatarCharacter?: string;
         };
         BotCreated: {
             bot: components["schemas"]["Bot"];

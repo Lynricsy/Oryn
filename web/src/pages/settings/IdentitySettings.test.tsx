@@ -337,6 +337,42 @@ describe("全局助手", () => {
 		]);
 	});
 
+	it("换成角色后能换回原来的头像；改名字时角色原样带回", async () => {
+		assistant = { name: "小助", avatarIcon: "🤖" };
+		mount();
+		const scope = card("assistant");
+		const owl = await within(scope).findByRole("button", { name: "猫头鹰" });
+		await waitFor(() => expect(owl).toBeEnabled());
+		fireEvent.click(owl);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		expect(puts()[0]?.body).toEqual({ name: "小助", avatarCharacter: "owl" });
+		await waitFor(() => expect(owl).toHaveAttribute("aria-pressed", "true"));
+		expect(
+			within(scope).getByRole("button", { name: "恢复默认" }),
+		).toBeEnabled();
+
+		const name = within(scope).getByLabelText("名字");
+		fireEvent.change(name, { target: { value: "夜班" } });
+		fireEvent.blur(name);
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		expect(puts()[1]?.body).toEqual({ name: "夜班", avatarCharacter: "owl" });
+
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.action?.label).toBe("换回"),
+		);
+		act(() => toastsStore.getState().toasts.at(-1)?.action?.run());
+		await waitFor(() => expect(puts()).toHaveLength(3));
+		expect(puts()[2]?.body).toEqual({ name: "夜班", avatarIcon: "🤖" });
+		toastsStore.setState({ toasts: [] });
+	});
+
+	it("Agent 身份不能选角色", () => {
+		mount();
+		expect(
+			within(card("agent")).queryByRole("button", { name: "猫头鹰" }),
+		).toBeNull();
+	});
+
 	it("「恢复默认」清除自己的头像但保留名字", async () => {
 		assistant = { name: "小助", avatarIcon: "🤖" };
 		mount();

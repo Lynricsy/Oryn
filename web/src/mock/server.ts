@@ -560,10 +560,21 @@ function botIdentity(
 		};
 	const bot = botProfile(b);
 	if ("error" in bot) return bot;
-	const av = avatarFields(b);
+	const av = avatarFields(b.avatarCharacter ? { avatarIcon: b.avatarIcon } : b);
 	if ("error" in av) return av;
+	if (b.avatarCharacter && av.avatar.avatarIcon)
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "avatarIcon 与 avatarCharacter 至多给一个",
+				},
+				400,
+			),
+		};
 	return {
 		identity: {
+			...(b.avatarCharacter ? { avatarCharacter: b.avatarCharacter } : {}),
 			...(name.name ? { name: name.name } : {}),
 			...bot.profile,
 			...av.avatar,

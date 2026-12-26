@@ -61,6 +61,16 @@ func TestUpdateProfileOwnerTurn(t *testing.T) {
 	assert.Nil(t, b.AvatarIcon, "换成图片后图标清除")
 	assert.Equal(t, png, deref(b.AvatarImage))
 
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"avatarCharacter":"owl"}`, true))
+	b = e.primary()
+	assert.Equal(t, "owl", deref(b.AvatarCharacter))
+	assert.NotEqual(t, png, deref(b.AvatarImage), "图片换成角色的静态小头像")
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":"搭档"}`, true))
+	assert.Equal(t, "owl", deref(e.primary().AvatarCharacter), "没给的字段不变")
+	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":"工程搭档","avatarImage":"`+png+`"}`, true))
+	b = e.primary()
+	assert.Nil(t, b.AvatarCharacter, "换成图片后角色清除")
+
 	resultMap(t, e.call(a, ToolUpdateProfile, `{"title":""}`, true))
 	assert.Nil(t, e.primary().Title, "空串清除")
 
