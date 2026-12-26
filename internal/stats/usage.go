@@ -381,6 +381,9 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		out.UnpricedTokens = &n
 	}
 	if compare {
+		if dim == GroupTotal { // 本段没有用量时也有合计这一组，比较段要与它对得上
+			kept = []string{GroupTotal}
+		}
 		if out.Previous, err = previousUsage(ctx, q, uq, dim, kept, len(ranked) > len(kept), stat); err != nil {
 			return apigen.UsageStats{}, err
 		}

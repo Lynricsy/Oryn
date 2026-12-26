@@ -163,3 +163,15 @@ func TestUsageThreadModelsAndNoTools(t *testing.T) {
 	assert.InDelta(t, plain.Total.CostUsd, bare.Total.CostUsd, 1e-9)
 	assert.Equal(t, plain.Total.Requests, bare.Total.Requests)
 }
+
+// 本段没有用量时，合计这一组两段都在，键也对得上。
+func TestUsageComparePreviousTotalOnly(t *testing.T) {
+	f := newFixture(t)
+	f.thread("T-1", "", "", "work")
+	f.usage("T-1", dayD+1, "m1", 5)
+	u, err := Usage(f.ctx, f.st.Q, UsageQuery{GroupBy: GroupTotal, Series: "day", From: dayD + dayMs, To: dayD + 2*dayMs, CompareFrom: new(dayD), CompareTo: new(dayD + dayMs)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{GroupTotal}, groupKeys(u.Groups))
+	assert.Equal(t, []string{GroupTotal}, groupKeys(u.Previous.Groups))
+	assert.InDelta(t, 5, u.Previous.Groups[0].CostUsd, 1e-9)
+}
