@@ -40,6 +40,7 @@ export function CardScroll({
 	return (
 		<div
 			ref={box}
+			data-card-scroll=""
 			className={`min-h-0 overflow-y-auto overscroll-contain data-[more]:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2rem),transparent)] ${inset ? "-mx-3.5 -my-1 px-3.5 py-1" : "flex-1 px-4 py-3"}`}
 		>
 			<div ref={content} className={className}>

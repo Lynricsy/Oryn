@@ -425,12 +425,13 @@ body {
 @utility pr-safe {
 	padding-right: var(--safe-right);
 }
-/* 输入坞里卡片的限高：平时 58% 屏高；窗口矮或键盘弹出时，给页头与下面的输入框留出 15rem，标题栏不会被页头盖住 */
+/* 输入坞里卡片的限高：平时 58% 屏高，不超过页头与输入框之间剩下的地方（`--dock-room`，见 useDockRoom.ts）；地方小时全给它 */
 @utility max-h-dock-card {
-	max-height: max(
-		10rem,
-		min(58dvh, 100dvh - var(--kb-inset) - var(--safe-top) - 15rem)
+	--dock-left: var(
+		--dock-room,
+		calc(100dvh - var(--kb-inset) - var(--safe-top) - 15rem)
 	);
+	max-height: max(6rem, min(var(--dock-cap, 58dvh), var(--dock-left)));
 }
 /* 输入区随软键盘上移 */
 @utility pb-keyboard {
@@ -3074,6 +3075,31 @@ main.pt-safe[data-safe-bleed] {
 	pointer-events: auto;
 	transition-duration: 200ms, 150ms;
 	transition-delay: 60ms, 0ms;
+}
+
+/* 有卡片等着回答、地方又小（useDockRoom.ts）：常用语与读数收起，让给卡片 */
+.glass-dock[data-tight] {
+	--dock-cap: 100dvh;
+}
+.glass-dock[data-tight] [data-composer-aside] {
+	display: none;
+}
+/* 连一张卡都放不下（横屏加键盘、字很大）：整块滚，卡片先占满，输入框在下面 */
+.glass-dock[data-cramped] > .dock-body {
+	max-height: var(--dock-view);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* 卡片滚到头接着滚整块 */
+.glass-dock[data-cramped] [data-card-scroll] {
+	overscroll-behavior: auto;
+}
+.glass-dock[data-flat] [data-dock-card] {
+	max-height: none;
+}
+.glass-dock[data-flat] [data-card-scroll] {
+	overflow: visible;
+	mask-image: none;
 }
 
 /* 手机标题菜单（components/thread/CompactThreadHeader.tsx）：比普通玻璃更实的一层（底下是变暗的转录），白色内高光 + 大投影 */
