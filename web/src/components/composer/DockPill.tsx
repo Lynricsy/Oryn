@@ -31,7 +31,7 @@ interface Notes {
 	err: boolean;
 }
 
-/** 数托盘内容里输入框所在那一节之前的各节（可见的才算）；节增减时重数。 */
+/** 数托盘内容里输入框以外的各节（可见的才算；输入框没标出来的页面只数它之前的）；节增减时重数。 */
 export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 	const [notes, setNotes] = useState<Notes>({ count: 0, err: false });
 	useLayoutEffect(() => {
@@ -42,11 +42,8 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 			let err = false;
 			const marked = body.querySelector(":scope > [data-composer]") !== null;
 			for (const el of Array.from(body.children)) {
-				if (
-					el.hasAttribute("data-composer") ||
-					(!marked && el.querySelector("textarea"))
-				)
-					break;
+				if (el.hasAttribute("data-composer")) continue;
+				if (!marked && el.querySelector("textarea")) break;
 				// 折起时各节高度压成 0，看内容有没有高度
 				if (!(el instanceof HTMLElement) || el.scrollHeight === 0) continue;
 				n++;

@@ -16,7 +16,7 @@ it("一行输入框：读得出模型与上下文，看得出发送前会先压�
 		} as never,
 	});
 	const onOpen = vi.fn();
-	render(<LineReadout threadId={TID} onOpen={onOpen} />, {
+	render(<LineReadout threadId={TID} drafting={false} onOpen={onOpen} />, {
 		wrapper: queryWrapper(),
 	});
 	const button = screen.getByRole("button", { name: "展开输入框" });
@@ -27,8 +27,8 @@ it("一行输入框：读得出模型与上下文，看得出发送前会先压�
 
 it("折起的一行：没有事时不占地方，只在跑时是一句状态，有提示时点它铺开", () => {
 	const body = document.createElement("div");
-	body.innerHTML = "<div role='alert'>出错</div><div data-composer></div>";
-	const note = body.firstElementChild as HTMLElement;
+	body.innerHTML = "<div data-composer></div><div role='alert'>出错</div>";
+	const note = body.lastElementChild as HTMLElement;
 	let height = 0;
 	Object.defineProperty(note, "scrollHeight", { get: () => height });
 	const onUnfold = vi.fn();

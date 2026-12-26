@@ -114,10 +114,16 @@ export function useLineDock({
 		};
 	}, [line, folded, measure]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换线程或离开手机宽度时回到收起
+	// 换线程、跨过手机宽度时重新判断：正写着（旋转、缩窄窗口）就接着展开
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在这两种变化时重来
 	useEffect(() => {
+		const focused = document.activeElement;
 		setFold(false);
-		setWriting(false);
+		setWriting(
+			focused instanceof HTMLTextAreaElement &&
+				dockRef.current?.contains(focused) === true &&
+				focused.closest("[data-composer]") !== null,
+		);
 	}, [resetKey, collapsible]);
 
 	useEffect(() => {

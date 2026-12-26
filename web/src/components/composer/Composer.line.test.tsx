@@ -116,4 +116,17 @@ describe("手机：没在写时的一行", () => {
 		expect(onOpen).toHaveBeenCalledOnce();
 		expect(document.activeElement).toBe(box());
 	});
+
+	it("有草稿但暂时发不出去：停止与发送各占各的位置；没被接受的发送不挡停止", async () => {
+		mount();
+		frame("agent_start");
+		act(() => patchComposerDraft(A, { quote: { text: "引用的话" } }));
+		expect(button("composer.abort")).toBeInTheDocument();
+		expect(button("composer.steer")).toBeInTheDocument();
+		await act(async () => {
+			fireEvent.click(button("composer.steer") as HTMLElement);
+			fireEvent.click(button("composer.abort") as HTMLElement);
+		});
+		expect(stopRun).toHaveBeenCalledOnce();
+	});
 });

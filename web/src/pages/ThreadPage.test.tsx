@@ -658,6 +658,16 @@ describe("ThreadPage 窄屏同级标签", () => {
 			expect(tray()).toHaveAttribute("data-dock", "open");
 		});
 
+		it("切模型时展开：选择器只开在展开的输入框里", () => {
+			renderPage(390);
+			expect(line()).toBe("true");
+			act(() => {
+				uiStore.getState().open({ kind: "model" });
+			});
+			expect(line()).toBe("false");
+			act(() => uiStore.getState().close());
+		});
+
 		it("带回草稿或收到引用时展开；medium 一直是展开的", () => {
 			const page = renderPage(390);
 			act(() => patchComposerDraft(ID, { quote: { text: "引用的话" } }));

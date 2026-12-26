@@ -14,7 +14,11 @@ import { ModelLogo } from "../ui/ModelLogo";
 import { Spinner } from "../ui/primitives";
 import { useModelName } from "./ComposerMeta";
 import { useDockNotes } from "./DockPill";
-import { usePendingCompaction } from "./PendingCompaction";
+import {
+	usePendingCompaction,
+	usePendingCompactionSync,
+} from "./PendingCompaction";
+import { usePromptCache } from "./PromptCacheReadout";
 
 /** 折起的那一行：最要紧的一件事 + 是否在跑；什么都没有时不占地方。点它铺开。 */
 export function FoldedLead({
@@ -97,14 +101,17 @@ export function FoldedLead({
 /** 一行输入框里的读数：模型标 + 上下文圆环。点它展开，看全部读数、换模型。 */
 export function LineReadout({
 	threadId,
+	drafting,
 	onOpen,
 }: {
 	threadId: string;
+	drafting: boolean;
 	onOpen: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const id = useId();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	usePendingCompactionSync(threadId, usePromptCache(threadId).status, drafting);
 	const compacting = usePendingCompaction(threadId);
 	const { model, name } = useModelName(threadId);
 	const pct = ctx ? Math.round(ctx.percent) : null;

@@ -262,7 +262,7 @@ export const Composer = memo(function Composer({
 	space,
 	dropHandledByParent = false,
 	mainline = false,
-	line = false,
+	line: lineMode = false,
 	folded = false,
 	onOpen,
 }: {
@@ -395,6 +395,7 @@ export const Composer = memo(function Composer({
 	const [caret, setCaret] = useState(0);
 	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
 	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
+	const line = lineMode && !expanded;
 	const tok = useComposerTokens({
 		get: () => {
 			const d = getComposerDraft(threadId);
@@ -499,7 +500,8 @@ export const Composer = memo(function Composer({
 					],
 				})
 			: [];
-	const shown = shownSet(ghost?.choice ?? null, strip);
+	const stripHidden = mainline ? folded : line;
+	const shown = shownSet(ghost?.choice ?? null, stripHidden ? [] : strip);
 	const shownRef = useRef(shown);
 	shownRef.current = shown;
 	const shownSig = shownSignature(shown);
@@ -1754,10 +1756,16 @@ export const Composer = memo(function Composer({
 		return combo && formatCombo(combo);
 	};
 	// 收成一行时，工作中又没有要发的：发送的位置让给停止
-	const stopOnly = line && !canSend && (stoppable || canReturn);
-	/** 一行时停止会换到发送刚才的位置：连点的第二下不算停止 */
+	const carried =
+		att.items.length + (quote ? 1 : 0) + (artifactSelection ? 1 : 0);
+	const attention = att.items.some(
+		(it) => it.status === "error" || it.withheld,
+	);
+	const drafted = text.trim() !== "" || carried > 0;
+	const stopOnly = line && !drafted && (stoppable || canReturn);
+	/** 停止刚换到发送的位置：连点的第二下不算停止 */
 	const justSent = () =>
-		line && performance.now() - sentAt.current < SENT_GUARD_MS;
+		stopOnly && performance.now() - sentAt.current < SENT_GUARD_MS;
 	const sendKeys = (
 		<>
 			{stoppable && !canReturn && (
@@ -1829,8 +1837,6 @@ export const Composer = memo(function Composer({
 		ref.current?.focus({ preventScroll: true });
 		onOpen?.();
 	};
-	const carried =
-		att.items.length + (quote ? 1 : 0) + (artifactSelection ? 1 : 0);
 	/** 一行里：附件、引用收成一个数，点开就是原来那几块 */
 	const carriedKey = (
 		<button
@@ -1841,7 +1847,11 @@ export const Composer = memo(function Composer({
 			className="tap inline-flex h-8 items-center gap-1 rounded-full bg-hover px-2.5 font-medium text-fg text-xs tabular-nums"
 			onClick={openAndFocus}
 		>
-			<Icon name={att.items.length > 0 ? "attach" : "quote"} size={13} />
+			{att.uploading ? (
+				<Spinner size={13} />
+			) : (
+				<Icon name={att.items.length > 0 ? "attach" : "quote"} size={13} />
+			)}
 			{carried}
 		</button>
 	);
@@ -2014,7 +2024,8 @@ export const Composer = memo(function Composer({
 			<WaitingBar threadId={threadId} />
 			<NoModelBar />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
-			<div className={line ? "hidden" : "contents"}>
+			{/* 有传不上去、发不出去的附件时，一行里也照样摆出来 */}
+			<div className={line && !attention ? "hidden" : "contents"}>
 				{quote && (
 					<QuoteStrip
 						text={quote.text}
@@ -2053,7 +2064,7 @@ export const Composer = memo(function Composer({
 				/>
 				<RedactedHistoryNotes threadId={threadId} items={att.items} />
 			</div>
-			<div className={(mainline ? folded : line) ? "hidden" : "contents"}>
+			<div className={stripHidden ? "hidden" : "contents"}>
 				<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
 			</div>
 			<div
@@ -2071,8 +2082,12 @@ export const Composer = memo(function Composer({
 						{bashStop}
 						{line
 							? !mainline &&
-								!(busy && canSend) && (
-									<LineReadout threadId={threadId} onOpen={openAndFocus} />
+								!(busy && drafted) && (
+									<LineReadout
+										threadId={threadId}
+										drafting={text !== ""}
+										onOpen={openAndFocus}
+									/>
 								)
 							: expandKey}
 						{sendKeys}

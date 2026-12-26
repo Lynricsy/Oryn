@@ -381,10 +381,8 @@ function UnarchivedToast({ threadId }: { threadId: string }): null {
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
 	threadId,
-	unfold,
 }: {
 	threadId: string;
-	unfold: (write?: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
@@ -404,7 +402,6 @@ const ThreadCommands = memo(function ThreadCommands({
 			? {
 					switchModel: thread.orbId
 						? () => {
-								unfold();
 								uiStore.getState().open({ kind: "model" });
 							}
 						: undefined,
@@ -841,6 +838,11 @@ export function ThreadScreen({
 	useEffect(() => {
 		if (quote) unfold(true);
 	}, [quote, unfold]);
+	// 模型选择器开在展开的输入框里（主线的在页头）
+	const pickingModel = useUi((s) => s.dialog?.kind === "model") && !mainline;
+	useEffect(() => {
+		if (pickingModel) unfold(true);
+	}, [pickingModel, unfold]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -1291,9 +1293,7 @@ export function ThreadScreen({
 				!away &&
 				snapshotReceived &&
 				!composerDisabled &&
-				!dialog && (
-					<ThreadCommands key={threadId} threadId={threadId} unfold={unfold} />
-				)}
+				!dialog && <ThreadCommands key={threadId} threadId={threadId} />}
 			{!hidden && (
 				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
 			)}
