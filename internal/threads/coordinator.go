@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -62,6 +63,9 @@ type AutoMessage struct {
 	Kept string
 	// OwnerReply 为真表示正文是主人在卡片上的答复：带起的回合在通知上按主人发起（StateEvent.Auto 为假），其余仍按自动消息处理。
 	OwnerReply bool
+	// OwnerRefs 为真表示正文里有主人写的字，其中的密钥引用（@s:<id>）照常生效，别人写的部分由发起方先经 secrets.InertMentions。
+	// 自动消息的正文多半是 agent 写的，缺省（OwnerReply 也为假时）引用一律失效。
+	OwnerRefs bool
 }
 
 // autoInfo 是自动投递随命令记下的事（AutoMessage 的 Tag、Peer 与 OwnerReply）；主人的命令为零值。
@@ -787,6 +791,9 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 		} else if o.LostAt != nil {
 			return nil, errf(CodeOrbLost, orbLostMessage)
 		}
+	}
+	if !m.OwnerRefs && !m.OwnerReply {
+		m.Text = secrets.InertMentions(m.Text)
 	}
 	t.mu.Lock()
 	working := t.state == StateWorking

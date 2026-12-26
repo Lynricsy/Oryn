@@ -2,7 +2,6 @@ package orbdrt
 
 import (
 	"io"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -51,6 +50,7 @@ func assertNoMemory(t *testing.T, rt *Runtime, rec agentDump) {
 
 // memory 缺省：不写覆盖层、不加 --config、环境里没有任何 HINDSIGHT_*。
 func TestMemoryAgentStartNil(t *testing.T) {
+	envtest.Isolate(t)
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, nil)
 	dump := filepath.Join(rt.home, "dump")
@@ -153,23 +153,13 @@ func TestMemoryHelloFeatures(t *testing.T) {
 	assert.NotContains(t, helloOf(t, ccp).Features, "memory")
 }
 
-// freeAddr 占一个空闲端口再放掉，返回其地址。
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	return addr
-}
-
 // runner：记忆走启动即常驻的出站通道（M21），带 memory 的 agent.start 指向它；请求原样经 egress 流转给控制面。
 func TestRunnerMemoryEgress(t *testing.T) {
+	envtest.Isolate(t)
 	f := newRunnerHome(t)
-	egress := freeAddr(t)
-	startRunnerRT(t, f, func(c *Config) { c.EgressAddr = egress })
+	startRunnerRT(t, f, nil)
 	helloOf(t, f.cp)
-	assert.Equal(t, egress, f.rt.EgressAddr(), "不等带记忆的 agent.start")
+	egress := f.rt.EgressAddr() // 不等带记忆的 agent.start，启动后就在监听
 	dump := filepath.Join(f.home, "dump")
 	env := map[string]string{"FAKEOMP_DUMP_DIR": dump}
 

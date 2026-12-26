@@ -37,7 +37,7 @@ Flags:
       --discard             与 --restore 一起：丢弃镜像期间的本地改动后还原
       --force               本地与 orb 没有共同提交时仍同步（传输完整历史）
   -h, --help                help for sync
-      --interval duration   镜像模式的轮询间隔 (default 3s)
+      --interval duration   镜像模式的轮询间隔（连续无变化时逐轮翻倍，至多 30s 与该值中的较大者；有变化即恢复） (default 3s)
       --restore             按状态文件还原上一次中断的镜像（有本地改动时拒绝）
       --root string         orb 内仓库路径（缺省 = orb 当前工作目录）
 ```

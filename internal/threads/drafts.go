@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -200,13 +201,14 @@ var draftAttrEscaper = strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&l
 var draftBodyEscaper = strings.NewReplacer("</draft", `<\/draft`, "</oryn-draft-edits", `<\/oryn-draft-edits`)
 
 // draftEditsBlock 构造追加到用户消息正文之后的改稿块（以 "\n\n" 开头；与 web 的 buildDraftEditsBlock 输出一致）。
+// 改稿多半仍是 agent 写的字，分不清哪几个字是主人改的，其中的密钥引用一律不算主人授权。
 func draftEditsBlock(drafts []Draft) string {
 	var b strings.Builder
 	b.WriteString("\n\n")
 	b.WriteString(draftEditsHead)
 	for _, d := range drafts {
-		fmt.Fprintf(&b, "<draft kind=\"%s\" title=\"%s\">\n", d.Kind, draftAttrEscaper.Replace(d.Title))
-		b.WriteString(draftBodyEscaper.Replace(d.Text))
+		fmt.Fprintf(&b, "<draft kind=\"%s\" title=\"%s\">\n", d.Kind, draftAttrEscaper.Replace(secrets.InertMentions(d.Title)))
+		b.WriteString(draftBodyEscaper.Replace(secrets.InertMentions(d.Text)))
 		b.WriteString("\n</draft>\n")
 	}
 	b.WriteString("</oryn-draft-edits>")

@@ -247,7 +247,8 @@ func (s *Service) projectHeld(ctx context.Context, purpose string, body []byte) 
 		return errBatchHeld.Error(), batchHoldSeconds
 	// 对不上任何在跑的写入。Hindsight 把过长的一块拆成两半并发抽取，一半被推迟后任务就回去排队，另一半还在发：有内容不能
 	// 外发时，认不出的都可能是它
-	case !closed && s.countBatches(ctx, c) == nil && s.noBatches.Load(): // 刚启动，还没数过
+	// 刚启动还没数过时在这里数；数到过的只由后台循环确认没有了：刚清掉的任务，同一批里可能还有晚到的请求
+	case !closed && s.batches.Load() == 0 && s.countBatches(ctx, c) == nil && s.noBatches.Load():
 		return "", 0
 	}
 	return "认不出这次抽取属于哪个写入任务", wait
@@ -289,7 +290,11 @@ func (s *Service) SyncProjects(ctx context.Context) error {
 			return err
 		}
 	}
+	// 先数再清：清掉的那一轮还算有，晚到的请求照样拦着，下一轮确认没有了才放开（见 projectHeld）
 	if err := s.countBatches(ctx, c); err != nil {
+		return err
+	}
+	if err := s.dropBatches(ctx, c); err != nil {
 		return err
 	}
 	scope, err := s.projectScope(ctx)
@@ -471,27 +476,10 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 			if !slices.ContainsFunc(f.docs, func(d string) bool { return gone[d] }) {
 				continue
 			}
-			path := c.root() + "/operations/" + url.PathEscape(o.ID)
-			err = errQueued
 			if allIn(f.docs, gone) {
-				switch {
-				case status == "pending" && waiting(o, s.cfg.Now()):
-					if err = c.call(ctx, http.MethodDelete, path, nil, nil); err == nil {
-						err = c.call(ctx, http.MethodDelete, path+"/delete", nil, nil)
-					}
-				case status == "failed" || status == "cancelled":
-					err = c.call(ctx, http.MethodDelete, path+"/delete", nil, nil)
-				}
-				if err == nil && f.batch {
-					// 之前先删的那几份在等这个任务：现在可以了结了
-					for _, d := range f.docs {
-						if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: s.cfg.Now().Unix(), DocumentID: d}); err != nil {
-							return nil, err
-						}
-					}
-				}
+				err = s.dropWrite(ctx, c, o, status, f)
 			} else {
-				err = errBatchHeld // 同一批里还有要留的 document，不能删；这个任务不会再执行
+				err = errBatchHeld // 同一批里还有别的 document：等 dropBatches 清掉整个任务
 			}
 			if err != nil {
 				for _, d := range f.docs {
@@ -501,6 +489,32 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 		}
 	}
 	return queued, nil
+}
+
+// dropWrite 清掉一个停着的写入任务；它还可能在跑时返回 errQueued。
+func (s *Service) dropWrite(ctx context.Context, c adminClient, o hsOp, status string, f opFacts) error {
+	path := c.root() + "/operations/" + url.PathEscape(o.ID)
+	switch {
+	case status == "pending" && waiting(o, s.cfg.Now()):
+		if err := c.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
+			return err
+		}
+	case status != "failed" && status != "cancelled":
+		return errQueued
+	}
+	if err := c.call(ctx, http.MethodDelete, path+"/delete", nil, nil); err != nil {
+		return err
+	}
+	if !f.batch {
+		return nil
+	}
+	// 之前先删的那几份在等这个任务：现在可以了结了
+	for _, d := range f.docs {
+		if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: s.cfg.Now().Unix(), DocumentID: d}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // waiting 报告排队的任务是否还没到重试时间；留 30 秒余量。

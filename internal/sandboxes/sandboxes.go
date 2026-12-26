@@ -333,9 +333,24 @@ func (s *Service) ProbeAvailable(ctx context.Context) (bool, error) {
 }
 
 // destroy 把在用的沙箱置为 destroying 并删除它的 orb；行在 orb 到达 deleted 时由事件或对账置为 destroyed。
-// 已在销毁或已结束时什么也不做。orb 删除失败只记日志，对账会重试。
+// 已在销毁或已结束时什么也不做。因归档销毁的，在同一个事务里核对线程仍已归档、且没有一轮在跑：主人可能刚取消归档。
+// orb 删除失败只记日志，对账会重试。
 func (s *Service) destroy(ctx context.Context, sb db.Sandbox, reason string) error {
-	n, err := s.st.Q.MarkSandboxDestroying(ctx, db.MarkSandboxDestroyingParams{Reason: &reason, ID: sb.ID})
+	var n int64
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if reason == ReasonThreadArchived {
+			t, err := q.GetThread(ctx, sb.OwnerThreadID)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && !store.ArchivedAndDone(t) { // 线程已删除的由对账按删除处理
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var err error
+		n, err = q.MarkSandboxDestroying(ctx, db.MarkSandboxDestroyingParams{Reason: &reason, ID: sb.ID})
+		return err
+	})
 	if err != nil || n == 0 {
 		return err
 	}

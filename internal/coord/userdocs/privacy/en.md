@@ -4,7 +4,7 @@ How the Oryn apps, the Oryn server software and the official push gateway handle
 
 在线版（带截图）：https://docs.oryn.best/privacy/en/
 
-Effective date: November 27, 2026
+Effective date: December 27, 2026
 
 中文版：[隐私政策](skill://oryn-docs/privacy/index.md)
 
@@ -48,6 +48,10 @@ The following are enabled by the server owner on the server, and data is sent di
 - **MCP servers**: when the agent calls an MCP tool, the call arguments and related content are sent to the MCP server you configured.
 
 The desktop app's automatic updates download update metadata and packages from GitHub Releases, so GitHub receives those requests.
+
+## Public sharing
+
+When you create a public link for a conversation, file or artifact, anyone who has the link can see its content without signing in. Sharing a conversation also makes public the attachments, images and desktop recordings within the shared range. This content is served directly by your server, without passing through us. You can revoke a link on your server at any time, but content that others have already viewed or downloaded cannot be recalled.
 
 ## Push notifications
 

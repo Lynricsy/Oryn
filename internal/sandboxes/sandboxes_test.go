@@ -39,6 +39,8 @@ type fakeOrbs struct {
 	subs      []func(orbs.Event)
 	// onCreate 在建出沙箱 orb 之后调用（默认：立即 ready、在线、带 sandbox 与 fs-tar 特性）。
 	onCreate func(orbID string)
+	// onDelete 在删除沙箱 orb 的途中调用。
+	onDelete func()
 	netErr   error
 	// created 是每次 Create 收到的参数（核对验收沙箱零凭据）。
 	created []orbs.CreateParams
@@ -92,6 +94,9 @@ func (f *fakeOrbs) Get(ctx context.Context, id string) (db.Orb, error) {
 
 func (f *fakeOrbs) Delete(ctx context.Context, id string) error {
 	f.rec("delete:" + id)
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	return f.st.Q.SetOrbState(ctx, db.SetOrbStateParams{State: orbs.StateDeleting, StateChangedAt: 2, ID: id})
 }
 
@@ -659,6 +664,40 @@ func TestArchivedMidTurnKeepsSandbox(t *testing.T) {
 				assert.Equal(t, stateDestroying, row.State)
 				assert.Equal(t, c.reason, *row.DestroyReason)
 			}
+		})
+	}
+}
+
+// 归档后逐台销毁，删第一台的途中主人取消归档、或又开始了一轮：后面的留着。
+func TestUnarchiveStopsDestroying(t *testing.T) {
+	for name, back := range map[string]string{
+		"取消归档":  `UPDATE threads SET archived_at = NULL`,
+		"又在跑一轮": `UPDATE threads SET state = 'working'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			ids := []string{e.create(map[string]any{"network": "none"}).ID, e.create(map[string]any{"network": "none"}).ID}
+			ready := func() (n int) {
+				for _, id := range ids {
+					if e.row(id).State == stateReady {
+						n++
+					}
+				}
+				return n
+			}
+			e.archive("idle")
+			deleting, resume := make(chan struct{}), make(chan struct{})
+			var first sync.Once
+			e.orbs.onDelete = func() { first.Do(func() { close(deleting); <-resume }) }
+			e.s.ThreadRetired(e.thread, false)
+			<-deleting
+			require.Equal(t, 1, ready())
+			_, err := e.st.DB.ExecContext(e.ctx, back)
+			require.NoError(t, err)
+			close(resume)
+			assert.Never(t, func() bool { return ready() == 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			e.s.Reconcile(e.ctx)
+			assert.Equal(t, 1, ready())
 		})
 	}
 }

@@ -43,6 +43,14 @@ ShellCheck、Pandoc、rust-analyzer、marksman、phpactor、VSCodium、JetBrains
 
 不含 `desktop-apps.json` 的自定义镜像，在任务栏里只有内置的 Chromium。
 
+## 系统密钥环
+
+环境里默认有一个已解锁的系统密钥环，用它保存登录信息的程序（Python `keyring`、`secret-tool`、桌面应用等）可以直接用，不会弹窗让你设密码。
+
+- 自己从命令行启动的 Electron 应用要加 `--password-store=gnome-libsecret`，否则登录信息可能不保存。
+- 内容存在 `~/.local/share/keyrings/`，是明文，同一环境里的程序都读得到。它只解决程序兼容，不是保密手段；给 Agent 用的密钥放在[密钥与环境变量](skill://oryn-docs/guide/projects/secrets.md)里。
+- 升级前建的环境没有它，新建的环境才有。
+
 ## 加装系统包
 
 在项目的 `setup` 脚本里用：

@@ -292,8 +292,11 @@ pub fn create_main(
             }
         })
         .enable_clipboard_access();
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "ios"))]
     let downloads = crate::download::Downloads::default();
+    // 没有下载回调时 wry 直接取消下载，点了没有任何反应
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_download(downloads.handler(app.clone()));
     #[cfg(desktop)]
     let builder = {
         let opener = app.clone();

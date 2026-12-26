@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
@@ -52,6 +53,7 @@ func TestOrbServiceStartDynamic(t *testing.T) {
 }
 
 func TestOrbServiceStartOutcomes(t *testing.T) {
+	envtest.Isolate(t) // 本机就是 orb 时带着 ORYN_THREAD_ID，会多传 threadId
 	var mu sync.Mutex
 	var reply apigen.OrbService
 	var callErr error

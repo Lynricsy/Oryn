@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -26,6 +27,7 @@ import (
 // roomDelivery 是截获的一次房间回合投递。
 type roomSend struct {
 	thread, bot, text, tag string
+	ownerRefs              bool
 }
 
 // fakeJudge 是可控的判官：pick 为选中的 Bot，err 非空时失败；block 非 nil 时等它关闭再回答。
@@ -93,7 +95,7 @@ func newRoomFixture(t *testing.T, names ...string) *roomFixture {
 				bot = id
 			}
 		}
-		f.sends = append(f.sends, roomSend{thread: threadID, bot: bot, text: m.Text, tag: m.Tag})
+		f.sends = append(f.sends, roomSend{thread: threadID, bot: bot, text: m.Text, tag: m.Tag, ownerRefs: m.OwnerRefs})
 		return func() bool { return false }, nil
 	}
 	for _, n := range names {
@@ -629,4 +631,24 @@ func TestRoomTurnsDoNotCountInEpisode(t *testing.T) {
 	assert.Equal(t, turns, bm.ep.turns)
 	assert.Zero(t, bm.ep.autoTurns)
 	f.e.c.mu.Unlock()
+}
+
+// 房间投递里只有主人那一行正文的密钥引用生效：别的 Bot 的帖、引文与白板里的都不算主人授权。
+func TestRoomSecretMentions(t *testing.T) {
+	f := newRoomFixture(t, "Alice", "Bob")
+	r := f.room("Alice", "Bob")
+	f.post(r, "@Alice use @s:mine")
+	s := f.only("Alice")
+	assert.True(t, s.ownerRefs)
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(s.text))
+
+	_, _, err := f.svc.SetBoard(f.e.ctx, rooms.SetBoardParams{RoomID: r.ID, Text: "plan @s:board", BaseVersion: 0})
+	require.NoError(t, err)
+	f.say("Alice", r, "@Bob use @s:forged", false)
+	f.wait()
+	f.end(s, threads.TurnCompleted)
+	bob := f.only("Bob")
+	assert.Contains(t, bob.text, "use @ s:forged")
+	assert.Contains(t, bob.text, "plan @ s:board")
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(bob.text), "同一次投递里主人的那一行照常")
 }
