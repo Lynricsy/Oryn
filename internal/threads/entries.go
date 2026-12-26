@@ -270,6 +270,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var embedBlobs []string
 	// 只记录实际需要推送的行和序号，提交后再组装 Entry，不在写事务中复制整批解析结果。
 	out := make([]ingested, 0, len(parsed))
+	var billed []db.InsertUsageBillingParams
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
@@ -337,6 +338,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			if err := writeFacts(ctx, q, t.id, seq, p.File, *pe, now); err != nil {
 				return err
+			}
+			if isNew {
+				if b, ok := s.billingOf(orbID, pe, now); ok {
+					billed = append(billed, b)
+				}
 			}
 			// 新内容不再产出的旧键回到仍持有它的副本上
 			if err := restoreFacts(ctx, q, released, now); err != nil {
@@ -428,6 +434,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
+	s.writeBilling(ctx, orbID, billed)
 
 	var blobs []string
 	var msgs []UserMessage

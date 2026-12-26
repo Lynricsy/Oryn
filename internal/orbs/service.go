@@ -22,6 +22,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -239,6 +240,10 @@ type Service struct {
 	antigravity Antigravity
 	// providerHandler 按托管登录 provider 选择网关，启动时设置。
 	providerHandler egress.ProviderHandlerFunc
+	// billing 记住每台 orb 的模型请求走的是哪种凭据，入库时由线程服务取回（ModelBilling）；builtinBilling 是内置网关的
+	// 计费方式（SetBuiltinBilling 在服务对外可用之前设置；nil = 判断不了）。
+	billing        billing.Tracker
+	builtinBilling func(key string) billing.Mode
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
