@@ -42,6 +42,7 @@ func resultText(t *testing.T, r map[string]any) string {
 // 执行器以 `--mode rpc --no-session …--cwd <home>` 启动，环境是 orb 的基础环境（不带线程变量）。
 func TestComputerStartReturnsDefs(t *testing.T) {
 	envtest.Isolate(t)
+	t.Setenv("ORYN_ORB_TOKEN", "oot_synthetic")
 	dump := t.TempDir()
 	t.Setenv("FAKEOMP_DUMP_DIR", dump)
 	cp := newFakeCP(t)
