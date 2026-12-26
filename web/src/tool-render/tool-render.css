@@ -6183,17 +6183,8 @@ button.tv-term-row:hover {
 	margin: 0;
 	padding: 0;
 	list-style: none;
-}
-
-/* 只给这条线程的补充，跟在它的卡片下面；左缘与卡片里的标题对齐 */
-.tv-oryn-note {
-	padding: 3px 12px 2px 36px;
+	/* 线程卡片与侧栏的线程行同字体，不跟工具卡的等宽 */
 	font-family: var(--tv-sans);
-	font-size: 12.5px;
-	line-height: 1.55;
-	color: var(--tv-muted);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
 }
 
 /* ---- desktop_record / computer_record ---- */

@@ -7,7 +7,7 @@
  * 输出段里 `details.threadIds` / `details.threads` / `details.thread` 指向的线程渲染成实时的 `ThreadCard`
  * （数据取线程索引），卡片只是补充：下面始终是原始结果（JSON 树，有卡片时深层先收起；`read_thread` 读到的消息
  * 在这里，M9 审查 W7）；出错时错误块。卡片超过 12 张时 `+N` 可展开其余。
- * `send_message` 一次发给多条线程（参数 `threads`）时只有这一张卡：读数写「发给 N 条线程」与没发出的条数，输出段是逐条的送达情况，
+ * `send_message` 一次发给多条线程（参数 `threads`）时只有这一张卡：读数写「发给 N 条线程」，有没发出的写「发给 N 条，M 条没发出」，输出段是逐条的送达情况，
  * 没发出的排在前面。
  * `details` 残缺或类型不对时一律当作没有。
  * 与 collab-web 移植来的渲染器不同，这一组只在 Oryn 里出现，可以直接用应用自己的组件。
@@ -71,9 +71,9 @@ function sendRows({ name, args, result }: ToolRenderProps): SendRow[] | null {
 	if (name !== "send_message" || !Array.isArray(args?.threads)) return null;
 	const rows = new Map<string, SendRow>();
 	for (const v of args.threads) {
-		const id = isRecord(v) ? str(v.threadId) : null;
+		const id = isRecord(v) ? str(v.threadId)?.trim() : null;
 		if (!id) continue;
-		const note = str((v as Record<string, unknown>).note) || null;
+		const note = str((v as Record<string, unknown>).note)?.trim() || null;
 		const row = rows.get(id);
 		if (!row) rows.set(id, { id, note, status: null, error: null });
 		else row.note ??= note;
@@ -114,8 +114,11 @@ function SendList({ rows }: { rows: SendRow[] }): ReactNode {
 		<ul data-testid="oryn-tool-sends" className="tv-oryn-threads">
 			{[...rows.filter(unsent), ...rows.filter((r) => !unsent(r))].map((r) => (
 				<li key={r.id}>
-					<ThreadCard threadId={r.id} actions={<SendStatus row={r} />} />
-					{r.note && <div className="tv-oryn-note">{r.note}</div>}
+					<ThreadCard
+						threadId={r.id}
+						actions={<SendStatus row={r} />}
+						note={r.note}
+					/>
 				</li>
 			))}
 		</ul>
@@ -267,16 +270,25 @@ function Meta(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const sends = sendRows(props);
 	if (sends) {
+		// 整批被拒（参数不对等）：没有逐条的结果，不能写成发给了几条
+		if (result?.isError && sends.every((r) => r.status === null)) return null;
 		const failed = sends.filter(unsent).length;
+		const sent = sends.length - failed;
 		return (
-			<>
-				<span>{t("toolRender.oryn.send.to", { count: sends.length })}</span>
+			<span>
+				{sent > 0 &&
+					t(
+						failed > 0
+							? "toolRender.oryn.send.partTo"
+							: "toolRender.oryn.send.to",
+						{ count: sent },
+					)}
 				{failed > 0 && (
 					<span className="tv-meta-err">
 						{t("toolRender.oryn.send.failed", { count: failed })}
 					</span>
 				)}
-			</>
+			</span>
 		);
 	}
 	if (!result || result.isError) return null;

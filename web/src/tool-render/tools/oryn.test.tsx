@@ -7,6 +7,11 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Thread } from "../../api/client";
+import { threadRefKey } from "../../api/refs-queries";
+import {
+	TranscriptContext,
+	type TranscriptContextValue,
+} from "../../components/transcript/context";
 import { indexStore } from "../../state/stores";
 import { resolveToolRenderer } from "../registry";
 import { ToolView } from "../ToolView";
@@ -218,7 +223,7 @@ describe("宿主工具渲染器", () => {
 				{ threadId: "T-a" },
 				{ threadId: "T-b", note: "截图也重拍" },
 				{ threadId: "T-gone" },
-				{ threadId: "T-a" },
+				{ threadId: " T-a " },
 			],
 		};
 		const rowOf = (container: HTMLElement, id: string) =>
@@ -255,7 +260,7 @@ describe("宿主工具渲染器", () => {
 					})}
 				/>,
 			);
-			expect(container).toHaveTextContent("发给 3 条线程2 条没发出");
+			expect(container).toHaveTextContent("发给 1 条，2 条没发出");
 			expect(container.querySelector(".tv-status--part")).not.toBeNull();
 		});
 
@@ -286,12 +291,60 @@ describe("宿主工具渲染器", () => {
 			);
 			expect(rowOf(container, "T-a")).toHaveTextContent("已送达");
 			expect(rowOf(container, "T-b")).toHaveTextContent("排队中");
-			expect(rowOf(container, "T-b")).toHaveTextContent("截图也重拍");
+			expect(
+				container.querySelector('[data-thread-card="T-b"]'),
+			).toHaveTextContent("截图也重拍");
 			expect(rowOf(container, "T-a")).not.toHaveTextContent("截图也重拍");
 			expect(screen.getByRole("link", { name: "补截图" })).toHaveAttribute(
 				"href",
 				"/t/T-b",
 			);
+		});
+
+		it("索引里没有的线程按本对话的可见范围显示标题，查不到的显示编号", () => {
+			const qc = new QueryClient({
+				defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+			});
+			for (const [id, title] of [
+				["T-gone", "第 1 次运行"],
+				["T-out", undefined],
+			] as const)
+				qc.setQueryData(threadRefKey("T-chat", `oryn://thread/${id}`), {
+					ref: "",
+					kind: "thread",
+					status: title ? "ok" : "unavailable",
+					title,
+				});
+			const ctx = { threadId: "T-chat" } as TranscriptContextValue;
+			const { container } = render(
+				<QueryClientProvider client={qc}>
+					<MemoryRouter>
+						<TranscriptContext.Provider value={ctx}>
+							<ToolView
+								name="send_message"
+								args={{
+									message: "hi",
+									threads: [{ threadId: "T-gone" }, { threadId: "T-out" }],
+								}}
+								result={result({
+									results: [
+										{ threadId: "T-gone", status: "archived" },
+										{ threadId: "T-out", status: "forbidden" },
+									],
+								})}
+								defaultOpen
+							/>
+						</TranscriptContext.Provider>
+					</MemoryRouter>
+				</QueryClientProvider>,
+			);
+			expect(screen.getByRole("link", { name: "第 1 次运行" })).toHaveAttribute(
+				"href",
+				"/t/T-gone",
+			);
+			expect(rowOf(container, "T-gone")).toHaveTextContent("已归档");
+			expect(rowOf(container, "T-gone")).not.toHaveTextContent("T-gone");
+			expect(rowOf(container, "T-out")).toHaveTextContent("T-out");
 		});
 
 		it("一条都没发出（结果是出错）：各条的原因照样列出", () => {
@@ -312,6 +365,7 @@ describe("宿主工具渲染器", () => {
 				/>,
 			);
 			expect(container).toHaveTextContent("3 条没发出");
+			expect(container).not.toHaveTextContent("发给");
 			expect(container.querySelector(".tv-status--err")).not.toBeNull();
 			expect(container).toHaveTextContent("nothing was sent: retry later");
 			expect(rowOf(container, "T-a")).toHaveTextContent("被限流");
@@ -336,6 +390,7 @@ describe("宿主工具渲染器", () => {
 				/>,
 			);
 			expect(container).toHaveTextContent("invalid: listed twice");
+			expect(container).not.toHaveTextContent("发给");
 		});
 	});
 
