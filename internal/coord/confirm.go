@@ -117,7 +117,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 	summary := truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax))
 	if r.Deadline != 0 {
 		// 通知只看正文：截止写在末尾，不会被截掉
-		by := time.UnixMilli(r.Deadline).UTC().Format(time.RFC3339)
+		by := s.ownerTime(ctx, r.Deadline, en)
 		if en {
 			summary += "\n\nApprove before " + by + "; after that the card expires and nothing runs."
 		} else {
