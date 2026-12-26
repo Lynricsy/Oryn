@@ -23821,6 +23821,22 @@ type ThreadExportConflict struct {
 	UntilSeq int64 `json:"untilSeq"`
 }
 
+// ThreadFindHit defines model for ThreadFindHit.
+type ThreadFindHit struct {
+	EntryID string `json:"entryId"`
+
+	// Seq 条目在线程内的序号（定位用）
+	Seq int64 `json:"seq"`
+}
+
+// ThreadFindResults defines model for ThreadFindResults.
+type ThreadFindResults struct {
+	Hits []ThreadFindHit `json:"hits"`
+
+	// Indexing 历史消息仍在后台建索引，结果可能不全
+	Indexing bool `json:"indexing"`
+}
+
 // ThreadID `T-<uuidv7>`
 //
 // Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
@@ -27518,6 +27534,12 @@ type ExportThreadParams struct {
 
 // ExportThreadParamsFormat defines parameters for ExportThread.
 type ExportThreadParamsFormat string
+
+// FindInThreadParams defines parameters for FindInThread.
+type FindInThreadParams struct {
+	// Q 要找的文字，1–200 个字符
+	Q string `form:"q" json:"q"`
+}
 
 // DeleteThreadPullParams defines parameters for DeleteThreadPull.
 type DeleteThreadPullParams struct {
@@ -33549,6 +33571,9 @@ type ServerInterface interface {
 	// ExportThread 下载工作线程当前活动分支的对话
 	// (GET /api/v1/threads/{id}/export)
 	ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams)
+	// FindInThread 在一个线程的对话里逐字查找
+	// (GET /api/v1/threads/{id}/find)
+	FindInThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params FindInThreadParams)
 	// ForkThread fork 线程（共用 orb 或连环境分叉）
 	// (POST /api/v1/threads/{id}/fork)
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -37353,6 +37378,12 @@ func (_ Unimplemented) GetThreadSpotlight(w http.ResponseWriter, r *http.Request
 // ExportThread 下载工作线程当前活动分支的对话
 // (GET /api/v1/threads/{id}/export)
 func (_ Unimplemented) ExportThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ExportThreadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FindInThread 在一个线程的对话里逐字查找
+// (GET /api/v1/threads/{id}/find)
+func (_ Unimplemented) FindInThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params FindInThreadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -55789,6 +55820,48 @@ func (siw *ServerInterfaceWrapper) ExportThread(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// FindInThread operation middleware
+func (siw *ServerInterfaceWrapper) FindInThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindInThreadParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindInThread(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ForkThread operation middleware
 func (siw *ServerInterfaceWrapper) ForkThread(w http.ResponseWriter, r *http.Request) {
 
@@ -58154,6 +58227,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/search", wrapper.SearchMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/find", wrapper.FindInThread)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/stats/meta", wrapper.GetStatsMeta)
