@@ -63,6 +63,7 @@ import {
 	detectPastedSecrets,
 } from "../../lib/secret-detect";
 import { SVG_THEME_VARS } from "../../lib/svg-theme";
+import { useCoarsePointer } from "../../lib/viewport";
 import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
@@ -451,6 +452,18 @@ function AskFormImage({
 			)}
 		</figure>
 	);
+}
+
+/** 元素所在的、现在合着的折叠块。 */
+function closedFolds(el: Element): HTMLDetailsElement[] {
+	const folds: HTMLDetailsElement[] = [];
+	for (
+		let d = el.closest("details");
+		d;
+		d = d.parentElement?.closest("details") ?? null
+	)
+		if (!d.open) folds.push(d);
+	return folds;
 }
 
 /** 单选圆环 / 多选方框指示器（与工具流问卷视觉一致，命中强调色）。 */
@@ -1063,7 +1076,7 @@ export function AskFormBody({
 		return resolveAskFormDoc(req.sections, liveTools, liveToolOrder, entries);
 	}, [req, liveTools, liveToolOrder, entries]);
 
-	const { answers, write, restore } = useAskDraft(threadId, {
+	const { answers, write, pick } = useAskDraft(threadId, {
 		reqId: req.id,
 		title: askFormTitle(doc) || t("ui.formTitle"),
 	});
@@ -1135,6 +1148,11 @@ export function AskFormBody({
 		current?.kind === "choice" && !current.select ? current : undefined;
 	/** 换题后要把焦点带过去：文字题与下拉框总是要，选项题只在焦点本来就在卡里时要（留在输入框里照样能按数字） */
 	const moved = useRef(false);
+	// 第一题收在折叠块里：展开，按数字之前先看得见选项
+	useLayoutEffect(() => {
+		const box = formRef.current?.querySelector("[data-field-name]");
+		for (const fold of box ? closedFolds(box) : []) fold.open = true;
+	}, []);
 	const next = () => {
 		if (
 			current?.kind === "choice" &&
@@ -1161,8 +1179,7 @@ export function AskFormBody({
 		const box = form.querySelector<HTMLElement>(
 			`[data-field-name="${CSS.escape(current.name)}"]`,
 		);
-		const fold = box?.closest("details");
-		if (fold) fold.open = true;
+		for (const fold of box ? closedFolds(box) : []) fold.open = true;
 		box?.scrollIntoView?.({ block: "nearest" });
 		const target = digitField
 			? inside
@@ -1171,27 +1188,6 @@ export function AskFormBody({
 			: box?.querySelector<HTMLElement>("input, textarea, button");
 		target?.focus({ preventScroll: true });
 	}, [current, digitField]);
-	const pickOption = (n: number) => {
-		const option = digitField?.options[n - 1];
-		if (!digitField || !option || option.disabled) return null;
-		const value = values[digitField.name];
-		if (!value) return null;
-		const before = answers;
-		handleFieldChange(
-			digitField.name,
-			toggleValue(digitField, value, option.value),
-		);
-		return () => restore(before);
-	};
-	const typed = useAskKeyCard(
-		threadId,
-		req.id,
-		formRef,
-		{ digits: digitField !== undefined, pick: pickOption, confirm: next },
-		// 扩展自己的表单打字答不了，也就不从输入框里接数字
-		!req.declinable,
-	);
-
 	const projectId = useThread(threadId, (s) => s.thread?.projectId);
 	const [inserting, setInserting] = useState<{
 		name: string;
@@ -1269,6 +1265,34 @@ export function AskFormBody({
 	};
 	/** 提问被密钥面板盖住：表单还挂着，只是不显示 */
 	const covered = inserting !== null || secretPrompt.pending;
+	const pickOption = (n: number) => {
+		const option = digitField?.options[n - 1];
+		if (!digitField || !option || option.disabled) return null;
+		const value = values[digitField.name];
+		const box = formRef.current?.querySelector(
+			`[data-field-name="${CSS.escape(digitField.name)}"]`,
+		);
+		// 主人又把这一题折起来了：看不见的选项不能选
+		if (!value || !box || closedFolds(box).length > 0) return null;
+		return pick(
+			draftFieldOf(doc, digitField, at),
+			toggleValue(digitField, value, option.value),
+		);
+	};
+	const typed = useAskKeyCard(
+		threadId,
+		req.id,
+		formRef,
+		{
+			question: current?.name ?? null,
+			digits: digitField !== undefined,
+			pick: pickOption,
+			confirm: next,
+		},
+		// 扩展自己的表单打字答不了，也就不从输入框里接数字；被密钥面板盖住时看不见选项
+		!req.declinable && !covered,
+	);
+	const coarse = useCoarsePointer();
 	useLayoutEffect(() => {
 		if (inserting) return;
 		refocus.current?.();
@@ -1349,12 +1373,20 @@ export function AskFormBody({
 						if (e.key === "Enter") {
 							// 单行输入框与选项上的回车，浏览器默认会直接提交整张表单：还有别的题时先换到下一题
 							const box = e.target instanceof HTMLFieldSetElement;
-							if ((!input && !box) || totalFields === 1) return;
-							e.preventDefault();
-							if (!e.repeat) next();
+							if (totalFields === 1 || e.target instanceof HTMLTextAreaElement)
+								return;
+							// 按住不放：换题后焦点可能已经在提交按钮上，不能接着把它按下去
+							if (e.repeat) e.preventDefault();
+							else if (input || box) {
+								e.preventDefault();
+								next();
+							}
 							return;
 						}
+						// 焦点在按钮上时回车是按下那个按钮（如「不回答」），不在这里选
 						const typing =
+							coarse ||
+							e.target instanceof HTMLButtonElement ||
 							e.target instanceof HTMLTextAreaElement ||
 							(input !== null && !["radio", "checkbox"].includes(input.type));
 						if (typing || e.repeat || !/^[1-9]$/.test(e.key)) return;

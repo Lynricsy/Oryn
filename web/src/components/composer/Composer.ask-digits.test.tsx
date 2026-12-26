@@ -336,3 +336,126 @@ it("提交途中不再接按键", () => {
 	press("Enter");
 	expect(sent()).toHaveLength(1);
 });
+
+const TWO = `<form>
+	<fieldset><legend>重试上限</legend>
+		<label><input type="radio" name="cap" value="keep" checked> 保留 5 分钟</label>
+		<label><input type="radio" name="cap" value="same"> 一起改成 15 秒</label></fieldset>
+	<fieldset><legend>用哪个</legend>
+		<label><input type="radio" name="db" value="sqlite" checked> SQLite</label>
+		<label><input type="radio" name="db" value="pg"> Postgres</label></fieldset></form>`;
+
+it("下一题的推荐项没选过，连按回车不会替主人答", () => {
+	mount({ method: "form", html: TWO });
+	press("2");
+	press("Enter");
+	press("Enter");
+	press("Enter");
+	expect(sent()).toEqual([]);
+	press("1");
+	press("Enter");
+	press("Enter");
+	expect(sent()).toHaveLength(1);
+});
+
+it("换到下一题后再打字：只撤回这一题，上一题的选择留着", () => {
+	mount({ method: "form", html: TWO });
+	press("2");
+	press("Enter");
+	later(100);
+	type("2x");
+	expect(input()).toHaveValue("2x");
+	expect(option("一起改成")).toBeChecked();
+	expect(option("SQLite")).toBeChecked();
+});
+
+it("按了数字又用鼠标改了别的题：撤回时不动那一题", () => {
+	mount({ method: "form", html: FORM });
+	press("2");
+	fireEvent.click(option("旁路连接"));
+	input().focus();
+	type("x");
+	expect(option("旁路连接")).toBeChecked();
+});
+
+it("按了数字后马上换行或粘贴：数字补回，选择撤回", () => {
+	const view = mount({ method: "form", html: SINGLE });
+	press("2");
+	fireEvent(
+		input(),
+		new InputEvent("beforeinput", {
+			inputType: "insertLineBreak",
+			bubbles: true,
+			cancelable: true,
+		}),
+	);
+	expect(input()).toHaveValue("2\n");
+	expect(option("SQLite")).toBeChecked();
+	view.unmount();
+	resetComposerDrafts();
+	mount({ method: "form", html: SINGLE });
+	press("2");
+	fireEvent.paste(input(), {
+		clipboardData: { files: [], items: [], types: [], getData: () => "" },
+	});
+	expect(input()).toHaveValue("2");
+	expect(option("SQLite")).toBeChecked();
+});
+
+it("在卡里按住回车：停在提交按钮上，不连着提交；焦点在「不回答」上按数字不选", () => {
+	mount({ method: "form", html: TWO });
+	act(() => option("SQLite").focus());
+	press("2");
+	expect(option("Postgres")).toBeChecked();
+	press("Enter");
+	const submit = screen.getByRole("button", { name: i18n.t("common.submit") });
+	expect(submit).toHaveFocus();
+	expect(fireEvent.keyDown(submit, { key: "Enter", repeat: true })).toBe(false);
+	expect(fireEvent.keyDown(submit, { key: "Enter" })).toBe(true);
+	screen.getByRole("button", { name: i18n.t("ui.declineAsk") }).focus();
+	press("1");
+	expect(option("Postgres")).toBeChecked();
+});
+
+it("收在折叠块里的选项先展开；主人又折起来就照常打字", () => {
+	mount({
+		method: "form",
+		html: `<form><details><summary>更多</summary>${SINGLE.replace(/<\/?form>/g, "")}</details></form>`,
+	});
+	const fold = option("Postgres").closest("details") as HTMLDetailsElement;
+	expect(fold.open).toBe(true);
+	fold.open = false;
+	press("2");
+	expect(input()).toHaveValue("2");
+	expect(sent()).toEqual([]);
+});
+
+it("密钥面板盖住表单时，数字照常打字", () => {
+	mount({ method: "form", html: SINGLE });
+	fireEvent.click(
+		screen.getByRole("button", { name: i18n.t("ui.insertSecret") }),
+	);
+	input().focus();
+	press("2");
+	expect(input()).toHaveValue("2");
+});
+
+it("旧版多题：汇总页一打开再按回车就提交", () => {
+	mount({
+		method: "askDialog",
+		questions: [
+			{ id: "a", question: "甲？", options: [{ label: "SQLite" }] },
+			{ id: "b", question: "乙？", options: [{ label: "Postgres" }] },
+		],
+	});
+	option("SQLite").focus();
+	press("1");
+	press("Enter");
+	press("1");
+	press("Enter");
+	expect(sent()).toEqual([]);
+	press("Enter", { repeat: true });
+	expect(sent()).toEqual([]);
+	press("Enter");
+	expect(sent()).toHaveLength(1);
+});

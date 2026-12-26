@@ -19,12 +19,15 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { isImeKeyEvent } from "../lib/ime";
 import { hasOpenLayer } from "../lib/modal";
+import { useCoarsePointer } from "../lib/viewport";
 import { useAskSend } from "./ask-send";
 
 const GUARD_MS = 450;
 const STREAK_MS = 1500;
 
 export interface AskKeyCard {
+	/** 当前这一题的标识；`null` = 各题都过了一遍，只等确认 */
+	question: string | null;
 	/** 当前这一题有能按数字选的选项 */
 	digits: boolean;
 	/** 选（多选时切换）第 `n` 个选项，返回撤回这次选择的函数；没有这一项时不动、返回 null */
@@ -39,8 +42,8 @@ interface Live {
 	/** 卡片出现的时刻 */
 	since: number;
 	card: RefObject<AskKeyCard>;
-	/** 用数字键选过，回车才算确认 */
-	engaged: boolean;
+	/** 用数字键选过的那一题，回车才算确认它；换到下一题要重新选 */
+	engaged: string | null;
 	/** 刚把数字当作文字补回了输入框 */
 	typed: boolean;
 }
@@ -65,14 +68,23 @@ export function pickAskOption(
 ): (() => void) | null {
 	const live = readyCard(threadId);
 	const undo = live?.digits ? live.card.current.pick(n) : null;
-	if (undo) patchLive(threadId, { engaged: true, typed: false });
+	if (undo && live)
+		patchLive(threadId, { engaged: live.card.current.question, typed: false });
 	return undo;
+}
+
+/** 当前这一题用数字键选过；都过了一遍之后，选过任一题就行。 */
+function engagedCard(threadId: string): Live | null {
+	const live = readyCard(threadId);
+	if (!live || live.engaged === null) return null;
+	const { question } = live.card.current;
+	return question === null || question === live.engaged ? live : null;
 }
 
 /** 回车确认；没有用数字键选过时不接。 */
 function confirmAsk(threadId: string): boolean {
-	const live = readyCard(threadId);
-	if (!live?.engaged) return false;
+	const live = engagedCard(threadId);
+	if (!live) return false;
 	live.card.current.confirm();
 	return true;
 }
@@ -127,7 +139,7 @@ export function useAskKeyCard(
 				digits: false,
 				since: since.current.at,
 				card: latest,
-				engaged: false,
+				engaged: null,
 				typed: false,
 			},
 		});
@@ -139,8 +151,9 @@ export function useAskKeyCard(
 	useLayoutEffect(() => {
 		if (on) patchLive(threadId, { digits });
 	}, [threadId, on, digits]);
+	const coarse = useCoarsePointer();
 	useEffect(() => {
-		if (!on) return;
+		if (!on || coarse) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.defaultPrevented || !plain(e) || isImeKeyEvent(e)) return;
 			const digit = /^[1-9]$/.test(e.key);
@@ -161,8 +174,29 @@ export function useAskKeyCard(
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [threadId, on, root]);
+	}, [threadId, on, root, coarse]);
 	return useStore(store, (s) => s[threadId]?.typed === true);
+}
+
+/** 连着按下的数字，与它们选的是哪张卡的哪一题。 */
+interface Streak {
+	text: string;
+	at: number;
+	undo: readonly (() => void)[];
+	card: Live["card"] | undefined;
+	since: number | undefined;
+	question: string | null | undefined;
+}
+
+/** 现在这一题还是连着按数字时的那一题。 */
+function sameQuestion(threadId: string, streak: Streak): boolean {
+	const live = store.getState()[threadId];
+	return (
+		live !== undefined &&
+		live.card === streak.card &&
+		live.since === streak.since &&
+		live.card.current.question === streak.question
+	);
 }
 
 /** 全角数字按半角认。 */
@@ -192,10 +226,8 @@ export function useAskDigits({
 } {
 	const props = useRef({ isEmpty, write });
 	props.current = { isEmpty, write };
-	/** 连着按下的数字：之后发现是在打字，就撤回 `undo`、把 `text` 补回去 */
-	const run = useRef<{ text: string; at: number; undo: () => void } | null>(
-		null,
-	);
+	/** 连着按下的数字：之后发现是在打字，就撤回 `undo`、把 `text` 补回去。只算同一张卡的同一题 */
+	const run = useRef<Streak | null>(null);
 	/** 组字结束后补在前面的数字 */
 	const head = useRef("");
 	const repeat = useRef(false);
@@ -209,16 +241,25 @@ export function useAskDigits({
 				? run.current
 				: null;
 		/** 不是在选，是在打字 */
-		const giveBack = (streak: { undo: () => void }) => {
-			streak.undo();
+		const giveBack = (streak: Streak) => {
 			run.current = null;
-			patchLive(threadId, { engaged: false, typed: true });
+			// 卡片已经换了：文字照样补回，别动现在这张
+			if (!sameQuestion(threadId, streak)) return;
+			for (const undo of streak.undo.toReversed()) undo();
+			patchLive(threadId, { engaged: null, typed: true });
 		};
 		const onBeforeInput = (e: InputEvent) => {
-			if (composing || e.isComposing || e.inputType !== "insertText" || !e.data)
-				return;
+			if (composing || e.isComposing) return;
 			if (el.value !== "" || !props.current.isEmpty()) return;
 			const streak = recent();
+			if (e.inputType === "insertLineBreak") {
+				if (!streak) return;
+				e.preventDefault();
+				giveBack(streak);
+				props.current.write(`${streak.text}\n`);
+				return;
+			}
+			if (e.inputType !== "insertText" || !e.data) return;
 			const key = halfWidth(e.data);
 			if (/^[1-9]$/.test(key)) {
 				if (repeat.current && readyCard(threadId)?.digits) {
@@ -228,10 +269,15 @@ export function useAskDigits({
 				const undo = pickAskOption(threadId, Number(key));
 				if (undo) {
 					e.preventDefault();
+					const live = store.getState()[threadId];
+					const same = streak && sameQuestion(threadId, streak);
 					run.current = {
-						text: (streak?.text ?? "") + e.data,
+						text: (same ? streak.text : "") + e.data,
 						at: performance.now(),
-						undo: streak?.undo ?? undo,
+						undo: [...(same ? streak.undo : []), undo],
+						card: live?.card,
+						since: live?.since,
+						question: live?.card.current.question,
 					};
 					return;
 				}
@@ -240,6 +286,13 @@ export function useAskDigits({
 			e.preventDefault();
 			giveBack(streak);
 			props.current.write(streak.text + e.data);
+		};
+		// 贴进来的内容接在数字后面：先把数字放回输入框，粘贴照常往下走
+		const onPaste = () => {
+			const streak = recent();
+			if (!streak || el.value !== "" || !props.current.isEmpty()) return;
+			giveBack(streak);
+			props.current.write(streak.text);
 		};
 		const onStart = () => {
 			composing = true;
@@ -259,10 +312,12 @@ export function useAskDigits({
 			});
 		};
 		el.addEventListener("beforeinput", onBeforeInput);
+		el.addEventListener("paste", onPaste);
 		el.addEventListener("compositionstart", onStart);
 		el.addEventListener("compositionend", onEnd);
 		return () => {
 			el.removeEventListener("beforeinput", onBeforeInput);
+			el.removeEventListener("paste", onPaste);
 			el.removeEventListener("compositionstart", onStart);
 			el.removeEventListener("compositionend", onEnd);
 		};
@@ -275,7 +330,7 @@ export function useAskDigits({
 			if (e.key !== "Enter" || !plain(e) || !enabled) return false;
 			if (e.currentTarget.value !== "" || !props.current.isEmpty())
 				return false;
-			if (!readyCard(threadId)?.engaged) return false;
+			if (!engagedCard(threadId)) return false;
 			e.preventDefault();
 			run.current = null;
 			if (!e.repeat) confirmAsk(threadId);

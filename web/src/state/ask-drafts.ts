@@ -242,8 +242,8 @@ export interface AskDraftControl {
 	step: number;
 	editing: boolean;
 	write: (field: AskField, answer: AskAnswer) => void;
-	/** 把「动过的题」整个放回之前的样子（撤回刚用数字键做的选择） */
-	restore: (answers: readonly AskDraftAnswer[]) => void;
+	/** 同 `write`，返回撤回：只放回这一题，而且之后没再改过它才放回 */
+	pick: (field: AskField, answer: AskAnswer) => () => void;
 	goTo: (step: number, editing: boolean) => void;
 }
 
@@ -280,9 +280,26 @@ export function useAskDraft(
 			})),
 		[update],
 	);
-	const restore = useCallback(
-		(answers: readonly AskDraftAnswer[]) => update(() => ({ answers })),
-		[update],
+	const pick = useCallback(
+		(field: AskField, answer: AskAnswer) => {
+			const find = () =>
+				store
+					.getState()
+					[threadId]?.find((d) => d.reqId === reqId)
+					?.answers.find((a) => a.id === field.id);
+			const before = find();
+			write(field, answer);
+			const written = find();
+			return () => {
+				if (!written || find() !== written) return;
+				update((d) => ({
+					answers: before
+						? put(d.answers, before)
+						: d.answers.filter((a) => a !== written),
+				}));
+			};
+		},
+		[threadId, reqId, write, update],
 	);
 	const goTo = useCallback(
 		(step: number, editing: boolean) => update(() => ({ step, editing })),
@@ -293,7 +310,7 @@ export function useAskDraft(
 		step: saved?.step ?? 0,
 		editing: saved?.editing ?? false,
 		write,
-		restore,
+		pick,
 		goTo,
 	};
 }

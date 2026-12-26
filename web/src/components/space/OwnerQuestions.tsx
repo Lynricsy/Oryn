@@ -248,13 +248,16 @@ function QuestionCard({
 		q.id,
 		root,
 		{
+			question: q.id,
 			digits: q.options.length > 0,
 			pick: (n) => {
 				const opt = q.options[n - 1];
 				if (!opt) return null;
-				const before = draft.answers;
-				write(toggleOption(q, value, opt.label));
-				return () => draft.restore(before);
+				const v = toggleOption(q, value, opt.label);
+				return draft.pick(fieldOf(q, 0, ""), {
+					selected: v.selected,
+					text: v.custom,
+				});
 			},
 			confirm: () => {
 				if (isAnswered(value)) submit();

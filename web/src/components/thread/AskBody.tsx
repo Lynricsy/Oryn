@@ -251,13 +251,16 @@ export function AskBody({
 		answer(askResponse(req, new Map(q ? [[q.id, value]] : [])));
 	const rootRef = useRef<HTMLDivElement>(null);
 	const typed = useAskKeyCard(threadId, req.id, rootRef, {
+		question: q?.id ?? null,
 		digits: (q?.options.length ?? 0) > 0,
 		pick: (n) => {
 			const opt = q?.options[n - 1];
 			if (!q || !opt) return null;
-			const before = draft.answers;
-			write(toggleOption(q, value, opt.label));
-			return () => draft.restore(before);
+			const v = toggleOption(q, value, opt.label);
+			return draft.pick(fieldOf(q, 0, ""), {
+				selected: v.selected,
+				text: v.custom,
+			});
 		},
 		confirm: () => {
 			if (ready) submit();
@@ -366,14 +369,20 @@ export function AskStepper({
 			text: v.custom,
 		});
 	const typed = useAskKeyCard(threadId, req.id, rootRef, {
+		question: question?.id ?? null,
 		digits: (question?.options.length ?? 0) > 0,
 		pick: (n) => {
 			const opt = question?.options[n - 1];
 			if (!question || !opt) return null;
-			const before = draft.answers;
-			const value = answers.get(question.id) ?? EMPTY;
-			write(question, toggleOption(question, value, opt.label));
-			return () => draft.restore(before);
+			const v = toggleOption(
+				question,
+				answers.get(question.id) ?? EMPTY,
+				opt.label,
+			);
+			return draft.pick(fieldOf(question, step, question.question), {
+				selected: v.selected,
+				text: v.custom,
+			});
 		},
 		confirm: () => {
 			if (!question) {
@@ -393,6 +402,16 @@ export function AskStepper({
 			else if (control && ready) {
 				e.preventDefault();
 				next();
+			}
+			// 汇总页一打开焦点在标题上：再按一次回车提交
+			else if (
+				!question &&
+				complete &&
+				e.target instanceof HTMLElement &&
+				e.target.matches("[data-ask-title]")
+			) {
+				e.preventDefault();
+				submit();
 			}
 			return;
 		}
