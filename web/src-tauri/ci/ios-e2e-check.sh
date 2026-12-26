@@ -47,7 +47,7 @@
 #             键盘占高 > 100pt，输入框底边在键盘上沿之上（lib/viewport.ts：--kb-inset 让位 + settleViewport 拉回），截图
 # 可替换图标（AppIconE2ETests.swift，直接打开 mock 的 /settings/appearance）：点「品牌色」、点掉系统提示、
 #   等 appicon.set（accent），再点「黑白」同样等 appicon.set（default）；测试自己完成，脚本只核对事件顺序。
-# 下载（DownloadE2ETests.swift）：点页面上的 <a download>，等分享面板弹出，选「存储到“文件”」存下；再下一次，关掉面板。
+# 下载（DownloadE2ETests.swift）：点页面上的 <a download>（途中再点一次），等分享面板弹出，选「存储到“文件”」存下；再下一次，关掉面板。
 #   脚本核对存下的文件逐字节一致、提示里出现过百分比与速度、两次的结果依次是 shared,dismissed、缓存目录清空。
 # 像素断言（逐区域比较，同 ios-region-diff.swift）全部打印并写进 Step Summary，任一不符则退出码 1；
 # 全部断言跑完且通过才写 <输出目录>/.complete。
@@ -845,6 +845,8 @@ check_download() {
 }
 results=$(jq -r 'select(.event == "download.share") | .result' "$out/$events" | paste -sd, -)
 check_download "分享面板的结果依次是 shared,dismissed（实际 ${results:-无}）" [ "$results" = "shared,dismissed" ]
+ended=$(jq -r 'select(.event == "download") | .ok' "$out/$events" | paste -sd, -)
+check_download "途中再点一次不开第二份、也不报失败（下载结束记录 ${ended:-无}，期望 true,true）" [ "$ended" = "true,true" ]
 bun -e 'const b = Buffer.alloc(8 << 20); for (let i = 0; i < b.length; i++) b[i] = i % 251; await Bun.write(process.argv[1], b)' "$work/want.bin"
 # 「文件」的「我的 iPhone」在共享容器里
 saved=$(find "${data%%/Containers/*}/Containers/Shared" -name 'e2e-download*.bin' -print -quit 2>/dev/null)

@@ -1,6 +1,6 @@
 // 下载的端到端 UI 测试（ios-e2e-check.sh 驱动，只在 CI 的模拟器里跑）。
 // 预览服务在页面上加了一个真的 <a download>（ios-e2e-preview.mjs），文件约 8 秒下完：
-// 点链接 → WebKit 转成下载 → 壳写进缓存目录 → 系统分享面板。第一次存到「文件」，第二次关掉面板。
+// 点链接 → WebKit 转成下载 → 壳写进缓存目录 → 系统分享面板。第一次存到「文件」（途中再点一次，不该开出第二份），第二次关掉面板。
 // 文件内容、提示文字与缓存清理由脚本在测试结束后核对。
 import XCTest
 
@@ -17,6 +17,8 @@ final class DownloadE2ETests: E2ECase {
     // 冷启动等 300 秒，同可替换图标的测试
     guard link.waitForExistence(timeout: 300) else { throw E2EFailure("页面上没有出现下载链接") }
 
+    link.tap()
+    Thread.sleep(forTimeInterval: 2)
     link.tap()
     let save = element(app, ["Save to Files", "存储到“文件”", "存储到文件"])
     guard save.waitForExistence(timeout: 60 * waitScale) else {
