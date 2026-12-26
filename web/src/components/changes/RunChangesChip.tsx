@@ -54,10 +54,6 @@ function RunChangesChip({
 	}, [open, threadId, sel]);
 	const files = run.files.length;
 	if (files === 0) return null;
-	const label =
-		files === 1
-			? t("runReview.chipEdits", { count: run.edits })
-			: t("runReview.chipFiles", { files, count: run.edits });
 	return (
 		<button
 			type="button"
@@ -74,7 +70,12 @@ function RunChangesChip({
 			}
 		>
 			<Icon name="diff" size={12} aria-hidden />
-			{label}
+			{files > 1 && t("toolRender.meta.files", { count: files })}
+			{/* 折叠行窄时多个文件只写文件数，把地方让给摘要 */}
+			<span className={files > 1 ? "@max-md/fold:hidden" : undefined}>
+				{files > 1 && " · "}
+				{t("runReview.chipEdits", { count: run.edits })}
+			</span>
 		</button>
 	);
 }

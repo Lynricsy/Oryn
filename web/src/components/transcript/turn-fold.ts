@@ -53,7 +53,7 @@ const PROCESS_MESSAGES: ReadonlySet<unknown> = new Set([
 ]);
 
 /** 自定义消息的负载：落盘的条目，或还在途的 role=custom 消息。 */
-function customOf(row: BubbleRow | undefined): JsonRecord | undefined {
+export function customOf(row: BubbleRow | undefined): JsonRecord | undefined {
 	if (row?.kind === "custom_message") return row.entry;
 	return row?.kind === "message" && row.message.role === "custom"
 		? row.message
@@ -134,6 +134,8 @@ export interface TurnFold {
 	trimmed: Map<number, JsonRecord>;
 	/** 收起的顾问消息里「阻断」的条数。 */
 	blockers: number;
+	/** 顾问提醒之后的补充：答复所在的行 → 它与上一段答复之间收起的顾问消息所在的行。 */
+	followUps: Map<number, number[]>;
 	/** 回合开始时刻：回合前那条用户消息的时间，没有时取第一条助手消息的时间。 */
 	startedAt?: number;
 	/** 已结束回合的结束时刻：最后一条助手消息流式结束的时间。 */
@@ -225,9 +227,37 @@ function messageEnd(message: JsonRecord): number | undefined {
 	return at !== undefined && dur !== undefined ? at + dur : at;
 }
 
+/** 两段答复之间收起的顾问消息，按后一段答复所在的行归。没有上一段答复的不算：那是过程中的提醒，不是对答复的补充。 */
+function followUpsIn(
+	rows: readonly BubbleRow[],
+	agent: readonly number[],
+	hidden: readonly number[],
+	/** 已结束回合末尾的答复（带正文就算，不看 stopReason）。 */
+	answer: number | undefined,
+): Map<number, number[]> {
+	const out = new Map<number, number[]>();
+	const advisors = hidden.filter(
+		(i) => customOf(rows[i])?.customType === ADVISOR_MESSAGE_TYPE,
+	);
+	if (advisors.length === 0) return out;
+	let previous: number | undefined;
+	for (const i of agent) {
+		const row = rows[i];
+		if (row?.kind !== "message") continue;
+		if (i !== answer && !isAnswer(row.message)) continue;
+		const from = previous;
+		previous = i;
+		if (from === undefined) continue;
+		const between = advisors.filter((a) => a > from && a < i);
+		if (between.length > 0) out.set(i, between);
+	}
+	return out;
+}
+
 /**
  * 按回合首行（`starts`）切出各回合，给出折叠方案。只折有工具调用的回合；进行中的回合只在最近
- * `LIVE_TAIL_ROWS` 行之前还有内容时才折。
+ * `LIVE_TAIL_ROWS` 行之前还有内容、或已经说完过一段答复时才折：答复之后顾问插话、后台任务结束会让 agent 又动起来，
+ * 答复之前的过程这时保持收起，不重新铺开把主人正在读的答复推走。
  */
 export function foldTurns(
 	rows: readonly BubbleRow[],
@@ -261,8 +291,18 @@ export function foldTurns(
 		const tail = rows[last];
 		const answered = !live && tail?.kind === "message" && hasText(tail.message);
 		// 进行中：最近几行保持展开；已结束：最后一条带正文的助手消息是答复。答复只收附带的工具卡
+		const settled = agent.findLastIndex((i) => {
+			const row = rows[i];
+			// 出错、中止的正文后面多半是自动重试，不算说完
+			return (
+				row?.kind === "message" &&
+				isAnswer(row.message) &&
+				(row.message.stopReason === "stop" ||
+					row.message.stopReason === "length")
+			);
+		});
 		const folded = live
-			? agent.slice(0, Math.max(0, agent.length - LIVE_TAIL_ROWS))
+			? agent.slice(0, Math.max(agent.length - LIVE_TAIL_ROWS, settled + 1))
 			: answered
 				? agent.slice(0, -1)
 				: agent;
@@ -305,7 +345,12 @@ export function foldTurns(
 		}
 		if (hidden.length === 0 && trimmed.size === 0) return;
 		// 夹在过程中间的通知等：收到第一条仍展开的 agent 行为止（已结束的回合收到答复为止）
-		const shownFrom = live ? (agent[folded.length] as number) : last;
+		// 进行中：最后一段答复之后才到的顾问、通知留在外面，直到它后面的步骤也收起
+		const shownFrom = !live
+			? last
+			: folded.length > settled + 1
+				? (agent[folded.length] as number)
+				: (agent[settled] ?? start);
 		let blockers = 0;
 		for (let i = start + 1; i < shownFrom; i++) {
 			const row = rows[i];
@@ -330,6 +375,12 @@ export function foldTurns(
 		hideTitles(start - 1, -1);
 		if (!live) hideTitles(last + 1, 1);
 		hidden.sort((a, b) => a - b);
+		const followUps = followUpsIn(
+			rows,
+			agent,
+			hidden,
+			answered ? last : undefined,
+		);
 		let startedAt: number | undefined;
 		for (let i = start - 1; i >= 0; i--) {
 			const row = rows[i];
@@ -358,6 +409,7 @@ export function foldTurns(
 			hidden,
 			trimmed,
 			blockers,
+			followUps,
 			startedAt,
 			endedAt,
 		});

@@ -62,6 +62,7 @@ import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { AdvisorFollowUp } from "./AdvisorFollowUp";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -126,6 +127,7 @@ import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
+	customOf,
 	foldTurns,
 	isAgentRow,
 	isTurnBreak,
@@ -1093,7 +1095,7 @@ export const Transcript = memo(function Transcript({
 	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
-	// 主人手动开合：暂停贴底跟随，以刚点的折叠行为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
+	// 主人手动开合：暂停贴底跟随，以刚点的折叠行（或更正前的顾问标记）为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
 	// 展开的过程从它下面长出、不把它推出视口。主人自己滚动时放下锚点，滚回底部恢复跟随
 	const foldAnchor = useRef<{ key: string; top: number } | null>(null);
 	const foldLineTop = useCallback((key: string) => {
@@ -1111,25 +1113,30 @@ export const Transcript = memo(function Transcript({
 		if (top !== null && Math.abs(top - anchor.top) > 0.5)
 			el.scrollTop += top - anchor.top;
 	}, [foldLineTop]);
-	const toggleFold = useCallback(
+	const holdFold = useCallback(
 		(key: string) => {
 			const top = foldLineTop(key);
-			if (top !== null) {
-				foldAnchor.current = { key, top };
-				stick.current = false;
-				// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
-				intentUntil.current = 0;
-				forwardUntil.current = 0;
-				cancelAnimationFrame(glide.current);
-				glide.current = 0;
-			}
+			if (top === null) return;
+			foldAnchor.current = { key, top };
+			stick.current = false;
+			// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
+			intentUntil.current = 0;
+			forwardUntil.current = 0;
+			cancelAnimationFrame(glide.current);
+			glide.current = 0;
+		},
+		[foldLineTop],
+	);
+	const toggleFold = useCallback(
+		(key: string) => {
+			holdFold(key);
 			setOpenFolds((prev) => {
 				const next = new Set(prev);
 				if (!next.delete(key)) next.add(key);
 				return next;
 			});
 		},
-		[foldLineTop],
+		[holdFold],
 	);
 	const liveKey =
 		openTurn !== undefined && rows[openTurn]
@@ -1148,6 +1155,7 @@ export const Transcript = memo(function Transcript({
 	const foldView = useMemo(() => {
 		const at = new Map<number, TurnFold>();
 		const hidden = new Set(turns.hidden);
+		const followUps = new Map<number, JsonRecord[]>();
 		let shown: BubbleRow[] | null = null;
 		const show = (i: number, message: JsonRecord) => {
 			const row = rows[i];
@@ -1160,19 +1168,25 @@ export const Transcript = memo(function Transcript({
 			if (openFolds.has(fold.key)) continue;
 			for (const i of fold.hidden) hidden.add(i);
 			for (const [i, message] of fold.trimmed) show(i, message);
+			for (const [i, advisors] of fold.followUps)
+				followUps.set(
+					i,
+					advisors.map((a) => customOf(rows[a])).filter((m) => m !== undefined),
+				);
 		}
 		// 并进别的行的失败不画；回合首行还要承载回合头，只清空内容
 		for (const i of retries.merged)
 			if (turns.starts.has(i)) show(i, MERGED_ERROR);
 			else hidden.add(i);
 		if (!shown && hidden.size === turns.hidden.size)
-			return { at, rows, hidden: turns.hidden, gaps };
+			return { at, rows, hidden: turns.hidden, gaps, followUps };
 		const view = shown ?? rows;
 		return {
 			at,
 			rows: view,
 			hidden,
 			gaps: rowGaps(view, turns.footers, hidden),
+			followUps,
 		};
 	}, [folds, openFolds, rows, turns, gaps, retries.merged]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
@@ -1872,6 +1886,7 @@ export const Transcript = memo(function Transcript({
 			const turn = turns.footers.get(v.index);
 			const fold = foldView.at.get(v.index);
 			const foldOpen = fold !== undefined && openFolds.has(fold.key);
+			const followUp = foldView.followUps.get(v.index);
 			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
 			const userRow = item !== undefined && isOwnerRow(item);
 			const botRow = item?.kind === "say" || item?.kind === "card";
@@ -2032,6 +2047,13 @@ export const Transcript = memo(function Transcript({
 										item.key === revealed.key
 									}
 								>
+									{followUp && (
+										<AdvisorFollowUp
+											messages={followUp}
+											anchorKey={`note:${rowKeyOf(item)}`}
+											onToggle={holdFold}
+										/>
+									)}
 									<ItemView
 										item={foldView.rows[v.index] ?? item}
 										turn={turn}
@@ -2096,6 +2118,7 @@ export const Transcript = memo(function Transcript({
 		foldView,
 		openFolds,
 		toggleFold,
+		holdFold,
 		latest,
 		retries.lines,
 		runs,

@@ -23,6 +23,7 @@ import {
 	isAbortedResult,
 	isRecord,
 	num,
+	splitPathSel,
 	str,
 } from "./util";
 
@@ -115,6 +116,12 @@ export interface ToolFacts {
 	counts: ToolCounts;
 	/** 逐文件的改动，按结果里的顺序；只有 edit / write 确认改动了文件时才有。 */
 	changes?: ToolFileChange[];
+	/** agent 给这次调用写的意图（参数 `i`）；旧记录没有。 */
+	intent?: string;
+	/** 命令原文（bash）。 */
+	command?: string;
+	/** 读的文件（read，去掉行号选择器；网址与内部地址不算）。 */
+	read?: string;
 }
 
 /** 一组调用（如一个回合）的汇总。 */
@@ -276,6 +283,13 @@ function taskCounts(
 
 /** 一次调用的结构化事实。 */
 export function toolFacts(input: ToolCallInput): ToolFacts {
+	const facts = factsOf(input);
+	const raw = isRecord(input.args) ? input.args[INTENT_FIELD] : undefined;
+	const intent = typeof raw === "string" ? raw.trim() : "";
+	return intent ? { ...facts, intent } : facts;
+}
+
+function factsOf(input: ToolCallInput): ToolFacts {
 	const outer = argsRecord(input.args);
 	const xdev = xdevCardOf({
 		name: input.name,
@@ -301,11 +315,24 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 			return { tool, status, ...editFacts(args, landed) };
 		case "write":
 			return { tool, status, ...writeFacts(args, landed) };
-		case "bash": {
-			const code = num(detailsRecord(result)?.exitCode);
+		case "read": {
+			const { path } = splitPathSel(str(args.path) ?? "");
 			return {
 				tool,
 				status,
+				files: [],
+				changed: [],
+				counts: {},
+				...(path && !path.includes("://") ? { read: path } : {}),
+			};
+		}
+		case "bash": {
+			const code = num(detailsRecord(result)?.exitCode);
+			const command = str(args.command);
+			return {
+				tool,
+				status,
+				...(command ? { command } : {}),
 				...background,
 				files: [],
 				changed: [],
