@@ -278,6 +278,25 @@ describe("清单", () => {
 		).toHaveTextContent(`${t("turnCard.added")}+1`);
 	});
 
+	it("关联仓库里的也算，写明是哪个仓库；卡片与回看数字一致，线程上没挂着它也一样", async () => {
+		seedLinkedRepo(ORB, "oryn-core");
+		seedReviewSnapshot(ORB, "U2", 1);
+		mount(editTurn());
+		const c = await card("snapshot");
+		await waitFor(() =>
+			expect(c).toHaveTextContent(t("turnCard.changed", { count: 5 })),
+		);
+		fireEvent.click(c.querySelector("[data-card-more]") as HTMLElement);
+		expect(
+			c.querySelector('[data-card-file="src/session.ts"]'),
+		).toHaveTextContent("oryn-core · src/session.ts");
+		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
+		await screen.findByRole("region", { name: "oryn-core" });
+		expect(
+			screen.getByText(t("runReview.compare.summary", { count: 5 })),
+		).toBeInTheDocument();
+	});
+
 	it("只有命令改过文件的一轮也有卡", async () => {
 		seedBashSnapshot(ORB, U1);
 		mount(bashTurn());
@@ -369,6 +388,10 @@ describe("撤回", () => {
 			expect(c).toHaveTextContent(t("turnUndo.chip", { count: 1 })),
 		);
 		expect(button(c, "turnUndo.open")).toBeNull();
+		// 都撤完了，回看底部也不再留「撤回…」
+		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
+		await screen.findByRole("switch", { name: t("runReview.compare.toggle") });
+		expect(button(document.body, "turnUndo.open")).toBeNull();
 		fireEvent.click(button(c, "turnUndo.restore") as HTMLElement);
 		await waitFor(() =>
 			expect(c).toHaveTextContent(t("turnCard.changed", { count: 1 })),

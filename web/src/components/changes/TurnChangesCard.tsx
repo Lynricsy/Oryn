@@ -12,6 +12,7 @@ import {
 	type ReactNode,
 	useContext,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -45,6 +46,7 @@ import {
 	hasSnapshots,
 	openTurnCompare,
 	recordedRun,
+	type SnapshotRepo,
 	snapshotKey,
 	type TurnSnapshot,
 	turnReviewOf,
@@ -251,7 +253,7 @@ function Card({
 }): ReactNode {
 	const { t } = useTranslation();
 	const { dialog } = useRunReviewHost(threadId, true);
-	const snapshot = useTurnSnapshot(threadId, turn);
+	const snapshot = useTurnSnapshot(threadId, turn, git?.repos);
 	const { files, source } = useCardFiles(id, snapshot, run, cwd);
 	const undone = undosOf(undos, turn);
 	const back = undonePaths(undone, turn ?? "");
@@ -404,11 +406,18 @@ function useCardFiles(
 	cwd: string | undefined,
 ): { files: readonly CardFile[]; source: Source } {
 	const { repos, status } = snapshot;
-	const sig = repos.map((r) => r.files);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 各仓库的文件列表引用不变就不重算
+	// 各仓库的文件列表引用不变就不重算；仓库可能晚到，个数会变
+	const lists = useRef<readonly SnapshotRepo["files"][]>([]);
+	if (
+		lists.current.length !== repos.length ||
+		repos.some((r, i) => r.files !== lists.current[i])
+	)
+		lists.current = repos.map((r) => r.files);
+	const sig = lists.current;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `repos` 每次都是新数组，用 `sig` 代表它
 	const live = useMemo(
 		() => (status === "ready" ? snapshotFiles(repos, run, cwd) : null),
-		[status, run, cwd, ...sig],
+		[status, run, cwd, sig],
 	);
 	const recorded = useMemo(() => recordedFiles(run), [run]);
 	if (live && (live.length > 0 || recorded.length === 0)) {

@@ -402,9 +402,11 @@ export function snapshotKey(
 	return ["git-snapshot", orbId, threadId, turn, mount ?? null];
 }
 
+/** `recorded`：环境里记着这一轮改动的仓库。撤回按它来，所以线程上没挂着的也要取，数字才对得上。 */
 export function useTurnSnapshot(
 	threadId: string,
 	turn: string | undefined,
+	recorded?: readonly { mount?: string; files: number }[],
 ): TurnSnapshot {
 	const { t } = useTranslation();
 	const orb = useOrbOf(threadId);
@@ -414,12 +416,18 @@ export function useTurnSnapshot(
 	const mounts = useMemo<(string | undefined)[]>(
 		() => [
 			undefined,
-			...(linked ?? [])
-				.filter((r) => r.state === "ready")
-				.map((r) => r.mountName)
-				.sort((a, b) => a.localeCompare(b)),
+			...[
+				...new Set([
+					...(linked ?? [])
+						.filter((r) => r.state === "ready")
+						.map((r) => r.mountName),
+					...(recorded ?? []).flatMap((r) =>
+						r.mount && r.files > 0 ? [r.mount] : [],
+					),
+				]),
+			].sort((a, b) => a.localeCompare(b)),
 		],
-		[linked],
+		[linked, recorded],
 	);
 	const enabled = supported && orbId !== undefined && turn !== undefined;
 	const queries = useQueries({

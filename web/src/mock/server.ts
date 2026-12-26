@@ -7931,12 +7931,7 @@ export class MockServer {
 					];
 		await this.runToolSteps(threadId, steps, false);
 		if (orbId && turn)
-			seedReviewSnapshot(
-				orbId,
-				turn,
-				timeout ? "timeout" : round,
-				(this.threads.get(threadId)?.linkedRepos?.length ?? 0) > 0,
-			);
+			seedReviewSnapshot(orbId, turn, timeout ? "timeout" : round);
 		await this.runTextReply(
 			threadId,
 			round === 1

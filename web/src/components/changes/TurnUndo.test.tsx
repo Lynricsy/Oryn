@@ -15,6 +15,7 @@ import type { Entry, Orb, Schemas as S, Thread } from "../../api/client";
 import i18n from "../../i18n";
 import { getComposerDraft } from "../../state/composer-drafts";
 import { getThreadStore, indexStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { RewindNotice } from "../thread/RewindNotice";
 import { TurnList } from "./TurnList";
@@ -45,7 +46,10 @@ let turnRepos: S["GitTurnRepo"][];
 let token: string;
 let calls: { path: string; body: Record<string, unknown> }[];
 let hold: Promise<void> | null;
+let held: string;
+let listFails: boolean;
 let snapshot: S["GitSnapshotDiff"];
+let kept: S["TurnUndoRestoreResult"]["kept"];
 let refuse: { status: number; code: string } | null;
 
 const reply = (body: unknown, status = 200) =>
@@ -57,6 +61,7 @@ const reply = (body: unknown, status = 200) =>
 function respond(path: string, body: Record<string, unknown>): Response {
 	switch (path) {
 		case "turns":
+			if (listFails) return reply({ code: "orb_busy", message: "x" }, 503);
 			return reply({ turns: [{ turn: "u2", repos: turnRepos }], undos });
 		case "turn-undo/preview":
 			if (!token) return reply({ code: "orb_busy", message: "x" }, 503);
@@ -94,7 +99,7 @@ function respond(path: string, body: Record<string, unknown>): Response {
 		}
 		case "turn-undo/restore":
 			undos = [];
-			return reply({ restored: 1, kept: [] });
+			return reply({ restored: 1, kept });
 		default:
 			return reply(snapshot);
 	}
@@ -126,7 +131,10 @@ beforeEach(() => {
 	calls = [];
 	refuse = null;
 	hold = null;
+	held = "turn-undo";
+	listFails = false;
 	snapshot = { available: false, reason: "missing" };
+	kept = [];
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -137,7 +145,7 @@ beforeEach(() => {
 			const path = new URL(req.url).pathname.split("/git/")[1] ?? "";
 			const body = req.method === "POST" ? await req.json() : {};
 			calls.push({ path, body });
-			if (path === "turn-undo") await hold;
+			if (path === held) await hold;
 			return respond(path, body);
 		}),
 	);
@@ -178,8 +186,12 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.unstubAllGlobals();
-	act(() => uiStore.setState({ runReview: {}, rewound: {} }));
+	act(() => {
+		uiStore.setState({ runReview: {}, rewound: {} });
+		toastsStore.setState({ toasts: [] });
+	});
 });
+const toasts = () => toastsStore.getState().toasts.map((x) => x.text);
 
 const thread = (state: string) =>
 	act(() =>
@@ -196,7 +208,7 @@ function Panel() {
 }
 function open() {
 	act(() => uiStore.getState().openTurnUndo(T, ["u2"]));
-	render(
+	return render(
 		<QueryClientProvider client={new QueryClient()}>
 			<Panel />
 		</QueryClientProvider>,
@@ -328,6 +340,77 @@ it("写入期间不能改勾选、不能取消", async () => {
 	).toBe(true);
 	resolve();
 	await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+});
+
+it("核对工作区期间，撤回按钮显示正在等", async () => {
+	let resolve = () => {};
+	hold = new Promise((r) => {
+		resolve = r;
+	});
+	held = "turn-undo/preview";
+	open();
+	expect(await submit(0)).toHaveAttribute("aria-busy", "true");
+	resolve();
+	const go = await submit(2);
+	expect(go).toBeEnabled();
+	expect(go).not.toHaveAttribute("aria-busy", "true");
+});
+
+it("面板开着时撤回：结果只在卡片里说；全部恢复也不弹提示", async () => {
+	open();
+	fireEvent.click(await submit(2));
+	fireEvent.click(
+		await screen.findByRole("button", { name: t("turnUndo.restore") }),
+	);
+	await waitFor(() =>
+		expect(
+			screen.queryByRole("button", { name: t("turnUndo.restore") }),
+		).toBeNull(),
+	);
+	expect(calls.some((c) => c.path === "turn-undo/restore")).toBe(true);
+	expect(toasts()).toEqual([]);
+});
+
+it("写入期间关了面板：完成时弹提示，从提示里也能恢复", async () => {
+	let resolve = () => {};
+	hold = new Promise((r) => {
+		resolve = r;
+	});
+	const { unmount } = open();
+	fireEvent.click(await submit(2));
+	await waitFor(() => expect(sent()).toHaveLength(1));
+	unmount();
+	resolve();
+	await waitFor(() =>
+		expect(toasts()).toEqual([t("turnUndo.done", { count: 2 })]),
+	);
+	toastsStore.getState().toasts[0]?.action?.run();
+	await waitFor(() =>
+		expect(toasts()).toContain(t("turnUndo.restored", { count: 1 })),
+	);
+});
+
+it("各轮列表读不到、出不来结果卡片：面板开着也弹提示", async () => {
+	listFails = true;
+	open();
+	fireEvent.click(await submit(2));
+	await waitFor(() =>
+		expect(toasts()).toEqual([t("turnUndo.done", { count: 2 })]),
+	);
+});
+
+it("恢复时有文件没动：弹提示说明", async () => {
+	kept = [{ paths: ["made.txt"] }];
+	open();
+	fireEvent.click(await submit(2));
+	fireEvent.click(
+		await screen.findByRole("button", { name: t("turnUndo.restore") }),
+	);
+	await waitFor(() =>
+		expect(toasts()).toEqual([
+			t("turnUndo.restoredSome", { count: 1, left: 1 }),
+		]),
+	);
 });
 
 it("一起选了几轮、只撤了其中一轮的文件：别的轮次不标、不给恢复", async () => {

@@ -357,9 +357,8 @@ export function seedReviewSnapshot(
 	orbId: string,
 	turn: string,
 	round: number | "timeout",
-	linked = true,
 ): void {
-	const snapshots = orbFs(orbId).snapshots;
+	const { snapshots, nodes } = orbFs(orbId);
 	if (round === "timeout") {
 		snapshots.set(turn, round);
 		return;
@@ -398,7 +397,8 @@ export function seedReviewSnapshot(
 			},
 			change(`${dir}/build.txt`, "added", [], ["ready"]),
 		);
-		if (linked)
+		// 没挂关联仓库的环境，轮次列表里也不会有它
+		if (nodes.get(`${LINKED}/oryn-core`)?.type === "dir")
 			core.push(
 				change(
 					"src/session.ts",

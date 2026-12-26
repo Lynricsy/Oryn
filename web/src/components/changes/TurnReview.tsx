@@ -23,6 +23,7 @@ import {
 import { useTurnSnapshot } from "./turn-snapshot";
 import {
 	fileKey,
+	fullyUndone,
 	turnBlocked,
 	undonePaths,
 	undosOf,
@@ -61,9 +62,10 @@ function OneTurn({
 	openFile?: ((path: string) => void) | null;
 }): ReactNode {
 	const { t } = useTranslation();
-	const snapshot = useTurnSnapshot(threadId, review.turn);
 	const base = { threadId, review, onClose, openFile };
 	const list = useTurnList(threadId, false, review.turn !== undefined);
+	const git = list.data?.turns.find((x) => x.turn === review.turn);
+	const snapshot = useTurnSnapshot(threadId, review.turn, git?.repos);
 	const turns = useTurns(threadId);
 	const coordinator = useOrbOf(threadId)?.coordinator;
 	if (!snapshot.supported) return <RunReview {...base} />;
@@ -82,9 +84,7 @@ function OneTurn({
 				)
 			: [];
 	// 快照本身不可用的原因以上面读到的为准；还没收拍、环境冻结的都不算撤不了，点了再说
-	const blocked = turnBlocked(
-		list.data?.turns.find((x) => x.turn === review.turn),
-	);
+	const blocked = turnBlocked(git);
 	const why =
 		review.turn === undefined
 			? t("turnUndo.noTurn")
@@ -176,8 +176,10 @@ function OneTurn({
 			}
 		/>
 	);
-	// 只有编辑记录、且一处也没改过的一轮没什么可撤
-	const empty = status === "ready" && files === 0 && blocked !== "resumed";
+	// 一处也没改过、或都已经撤回的一轮没什么可撤；恢复在上面的说明里
+	const empty =
+		(status === "ready" && files === 0 && blocked !== "resumed") ||
+		fullyUndone(git, list.data?.undos ?? []);
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">{main}</div>
