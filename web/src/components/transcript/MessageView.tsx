@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
+import { turnAnswers } from "../../lib/answers";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -150,7 +151,7 @@ import {
 	isProgressUpdate,
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
-import { isAnswer, type LatestTurn } from "./turn-fold";
+import type { LatestTurn } from "./turn-fold";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -1835,11 +1836,10 @@ export function summarizeTurn(messages: readonly JsonRecord[]): TurnUsage {
 	return sum;
 }
 
-/** 回合里每段说完的答复（段间空一行），供回合脚注的「复制」；途中的说明不带。一段都没说完的回合取末条正文。 */
-function turnText(turn: TurnUsage): string {
-	const answers = turn.messages.filter(isAnswer);
-	return (answers.length > 0 ? answers : turn.messages.slice(-1))
-		.map((m) => textOfContent(m.content))
+/** 回合里每段说完的答复（段间空一行），供回合脚注的「复制」；途中的说明不带。 */
+function turnText({ messages }: TurnUsage): string {
+	return turnAnswers(messages)
+		.map(({ index }) => textOfContent(messages[index]?.content))
 		.join("\n\n");
 }
 

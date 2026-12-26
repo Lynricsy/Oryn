@@ -67,6 +67,7 @@ function turn(files: string[]) {
 			timestamp: 300_000,
 			completedAt: 360_000,
 			duration: 56,
+			stopReason: "stop",
 			content: [{ type: "text", text: "改好了" }],
 		}),
 	];

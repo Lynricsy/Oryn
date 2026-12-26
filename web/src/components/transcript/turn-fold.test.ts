@@ -438,6 +438,22 @@ describe("foldTurns：说完的答复与成果", () => {
 			expect(fold?.followUps.size).toBe(0);
 		});
 
+		it("后台任务叫醒之后、干活途中才来的顾问意见：不是对结论的补充", () => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")], use),
+				conclusion(3),
+				custom(4, "async-notify"),
+				agent(5, [call("b")], use),
+				advisor(6),
+				agent(7, [call("c")], use),
+				conclusion(8),
+			];
+			const { fold, shown } = kept(rows);
+			expect(shown).toEqual([0, 2, 7]);
+			expect(fold?.followUps.size).toBe(0);
+		});
+
 		it("顾问让 agent 又动起来的那一刻：结论之前的过程不重新铺开，顾问与新的步骤留在结论后面", () => {
 			const done = [
 				user(1),

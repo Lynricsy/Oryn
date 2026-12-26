@@ -9,6 +9,7 @@
  * （崩溃提示、协调者停止、清空上下文……）。答复之后才到的通知也留着：后面没有答复交代它。
  * 失败、待确认、后台任务、顾问阻断的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
+import { ANSWER_STOPS, turnAnswers } from "../../lib/answers";
 import { JOB_EVENT_TYPES } from "../../lib/async-jobs";
 import {
 	ADVISOR_MESSAGE_TYPE,
@@ -146,15 +147,7 @@ function hasText(message: JsonRecord): boolean {
 	return Array.isArray(message.content) && message.content.some(isProse);
 }
 
-/** 说完的一段：不是为了调用工具而停下。被断开、截断或中止的正文也是主人正在读的答复。 */
-const ANSWER_STOPS: Readonly<Record<string, true>> = {
-	stop: true,
-	length: true,
-	error: true,
-	aborted: true,
-};
-
-export function isAnswer(message: JsonRecord): boolean {
+function isAnswer(message: JsonRecord): boolean {
 	return (
 		Object.hasOwn(ANSWER_STOPS, String(message.stopReason)) && hasText(message)
 	);
@@ -227,29 +220,40 @@ function messageEnd(message: JsonRecord): number | undefined {
 	return at !== undefined && dur !== undefined ? at + dur : at;
 }
 
-/** 两段答复之间收起的顾问消息，按后一段答复所在的行归。没有上一段答复的不算：那是过程中的提醒，不是对答复的补充。 */
+/**
+ * 顾问提醒后的补充（`turnAnswers` 判定）→ 它与上一段答复之间收起的顾问消息。流式中的消息先不算：后面可能还有工具调用。
+ */
 function followUpsIn(
 	rows: readonly BubbleRow[],
-	agent: readonly number[],
+	start: number,
+	end: number,
 	hidden: readonly number[],
-	/** 已结束回合末尾的答复（带正文就算，不看 stopReason）。 */
-	answer: number | undefined,
 ): Map<number, number[]> {
 	const out = new Map<number, number[]>();
 	const advisors = hidden.filter(
 		(i) => customOf(rows[i])?.customType === ADVISOR_MESSAGE_TYPE,
 	);
 	if (advisors.length === 0) return out;
-	let previous: number | undefined;
-	for (const i of agent) {
+	const at: number[] = [];
+	const messages: JsonRecord[] = [];
+	for (let i = start; i <= end; i++) {
 		const row = rows[i];
-		if (row?.kind !== "message" || row.live) continue;
-		if (i !== answer && !isAnswer(row.message)) continue;
-		const from = previous;
+		const custom = customOf(row);
+		const message = custom
+			? { ...custom, role: "custom" }
+			: row?.kind === "message" && !row.live
+				? row.message
+				: undefined;
+		if (!message) continue;
+		at.push(i);
+		messages.push(message);
+	}
+	let previous = -1;
+	for (const { index, supplement } of turnAnswers(messages)) {
+		const i = at[index] as number;
+		const between = advisors.filter((a) => a > previous && a < i);
+		if (supplement && between.length > 0) out.set(i, between);
 		previous = i;
-		if (from === undefined) continue;
-		const between = advisors.filter((a) => a > from && a < i);
-		if (between.length > 0) out.set(i, between);
 	}
 	return out;
 }
@@ -376,12 +380,7 @@ export function foldTurns(
 		hideTitles(start - 1, -1);
 		if (!live) hideTitles(last + 1, 1);
 		hidden.sort((a, b) => a - b);
-		const followUps = followUpsIn(
-			rows,
-			agent,
-			hidden,
-			answered ? last : undefined,
-		);
+		const followUps = followUpsIn(rows, start, last, hidden);
 		let startedAt: number | undefined;
 		for (let i = start - 1; i >= 0; i--) {
 			const row = rows[i];
