@@ -9816,7 +9816,6 @@
 		"refs": {
 			"default": "默认",
 			"files": "文件",
-			"loadMore": "加载更多",
 			"none": "没有标签",
 			"filesOf": "{{ref}} 的文件"
 		},
@@ -9916,6 +9915,54 @@
 			"fetching": "正在取 GitHub 状态",
 			"stale": "没取到最新状态",
 			"staleHint": "GitHub 暂时问不到，PR 和检查是之前收到的"
+		},
+		"tags": {
+			"group": {
+				"stable": "正式版",
+				"pre": "预发布",
+				"other": "其他"
+			},
+			"prefix": {
+				"desktop": "桌面",
+				"mobile": "手机"
+			},
+			"unreleased": "未发布",
+			"now": "现在",
+			"since": "{{tag}} 之后",
+			"sinceStart": "从头到现在",
+			"compareWith": "和 {{tag}} 比",
+			"seeCommits": "看提交",
+			"seeFiles": "看文件",
+			"changes": "改了什么",
+			"notes": "发布说明",
+			"same": "两版之间没有新的提交",
+			"rootFiles": "根目录",
+			"merges_one": "{{n}} 次合入",
+			"merges_other": "{{n}} 次合入",
+			"commits_one": "{{n}} 个提交",
+			"commits_other": "{{n}} 个提交",
+			"mergesUnit_one": "次合入",
+			"mergesUnit_other": "次合入",
+			"commitsUnit_one": "个提交",
+			"commitsUnit_other": "个提交",
+			"files_one": "{{n}} 个文件",
+			"files_other": "{{n}} 个文件",
+			"more_one": "还有 {{count}} 项",
+			"more_other": "还有 {{count}} 项",
+			"truncated_one": "只列出最近的 {{count}} 次",
+			"truncated_other": "只列出最近的 {{count}} 次"
+		},
+		"kind": {
+			"feat": "新功能",
+			"fix": "修复",
+			"perf": "提速",
+			"refactor": "重构",
+			"style": "界面",
+			"docs": "文档",
+			"test": "测试",
+			"build": "构建",
+			"chore": "杂项",
+			"other": "其他"
 		}
 	},
 	"projectsOverview": {

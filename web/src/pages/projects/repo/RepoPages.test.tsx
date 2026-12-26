@@ -306,10 +306,41 @@ describe("分支与标签子页", () => {
 		expect(screen.queryByTestId("repo-branch")).not.toBeInTheDocument();
 	});
 
-	it("标签：列出 v0.1.0", async () => {
+	it("标签：默认打开最近一版，左边另有还没发布的", async () => {
 		mount(`/projects/${ORYN}/tags`);
-		const rows = await screen.findAllByTestId("repo-ref-row");
-		expect(rows.map((r) => r.dataset.ref)).toEqual(["v0.1.0"]);
+		const list = await screen.findByTestId("repo-versions");
+		expect(
+			within(list)
+				.getAllByRole("button")
+				.map((b) => b.dataset.version),
+		).toEqual(["HEAD", "v0.1.0"]);
+		const detail = await screen.findByTestId("repo-version");
+		expect(
+			within(detail).getByRole("heading", { name: "v0.1.0" }),
+		).toBeInTheDocument();
+		expect(
+			within(detail).getByRole("link", { name: "看文件" }),
+		).toHaveAttribute("href", `/projects/${ORYN}/files?ref=v0.1.0`);
+		fireEvent.click(
+			await within(detail).findByRole("button", { name: "发布说明" }),
+		);
+		expect(
+			await within(detail).findByText("能跟人打招呼了"),
+		).toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /未发布/ }));
+		expect(await screen.findByText("v0.1.0 之后")).toBeInTheDocument();
+	});
+
+	it("标签：窄屏先是列表，点开是详情，返回回到列表", async () => {
+		window.innerWidth = 390;
+		mount(`/projects/${ORYN}/tags`);
+		const list = await screen.findByTestId("repo-versions");
+		expect(screen.queryByTestId("repo-version")).not.toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /v0.1.0/ }));
+		const detail = await screen.findByTestId("repo-version");
+		expect(screen.queryByTestId("repo-versions")).not.toBeInTheDocument();
+		fireEvent.click(within(detail).getByRole("button", { name: "返回" }));
+		expect(await screen.findByTestId("repo-versions")).toBeInTheDocument();
 	});
 
 	it("镜像不可读时只有一条说明", async () => {

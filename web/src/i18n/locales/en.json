@@ -9816,7 +9816,6 @@
 		"refs": {
 			"default": "Default",
 			"files": "Files",
-			"loadMore": "Load more",
 			"none": "No tags",
 			"filesOf": "Files of {{ref}}"
 		},
@@ -9916,6 +9915,54 @@
 			"fetching": "Fetching GitHub status",
 			"stale": "Status may be out of date",
 			"staleHint": "GitHub can't be reached right now. PRs and checks are from earlier"
+		},
+		"tags": {
+			"group": {
+				"stable": "Releases",
+				"pre": "Pre-releases",
+				"other": "Other"
+			},
+			"prefix": {
+				"desktop": "Desktop",
+				"mobile": "Mobile"
+			},
+			"unreleased": "Unreleased",
+			"now": "Now",
+			"since": "Since {{tag}}",
+			"sinceStart": "From the start",
+			"compareWith": "Compare with {{tag}}",
+			"seeCommits": "View commits",
+			"seeFiles": "View files",
+			"changes": "Changes",
+			"notes": "Release notes",
+			"same": "No new commits between these versions",
+			"rootFiles": "Root",
+			"merges_one": "{{n}} merge",
+			"merges_other": "{{n}} merges",
+			"commits_one": "{{n}} commit",
+			"commits_other": "{{n}} commits",
+			"mergesUnit_one": "merge",
+			"mergesUnit_other": "merges",
+			"commitsUnit_one": "commit",
+			"commitsUnit_other": "commits",
+			"files_one": "{{n}} file",
+			"files_other": "{{n}} files",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed"
+		},
+		"kind": {
+			"feat": "Features",
+			"fix": "Fixes",
+			"perf": "Performance",
+			"refactor": "Refactoring",
+			"style": "Interface",
+			"docs": "Docs",
+			"test": "Tests",
+			"build": "Build",
+			"chore": "Chores",
+			"other": "Other"
 		}
 	},
 	"projectsOverview": {

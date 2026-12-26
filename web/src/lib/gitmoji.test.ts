@@ -35,18 +35,27 @@ describe("describeCommit", () => {
 	it.each([
 		[
 			"fix(web): 🐛 顶栏到期放行 (#603)",
-			{ glyph: "🐛", scope: "web", pull: 603, title: "顶栏到期放行" },
+			{
+				glyph: "🐛",
+				kind: "fix",
+				scope: "web",
+				pull: 603,
+				title: "顶栏到期放行",
+			},
 		],
 		// 没写 gitmoji 时按类型取图
-		["feat!: drop v1", { glyph: "✨", title: "drop v1" }],
+		["feat!: drop v1", { glyph: "✨", kind: "feat", title: "drop v1" }],
 		// 不是提交类型的前缀留在标题里，也没有图
 		["lib: greet world", { title: "lib: greet world" }],
 		[
 			"Merge branch 'main' into dev",
 			{ glyph: "🔀", title: "Merge branch 'main' into dev" },
 		],
+		// ci 归到构建；没写类型时从 gitmoji 认
+		["ci: 👷 拆成两片", { glyph: "👷", kind: "build", title: "拆成两片" }],
+		["💄 换个颜色", { glyph: "💄", kind: "style", title: "换个颜色" }],
 		// 去完什么都不剩时用原文
-		["fix: (#12)", { glyph: "🐛", pull: 12, title: "fix: (#12)" }],
+		["fix: (#12)", { glyph: "🐛", kind: "fix", pull: 12, title: "fix: (#12)" }],
 	])("%s", (subject, want) => {
 		expect(describeCommit(subject)).toEqual(want);
 	});
