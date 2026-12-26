@@ -270,6 +270,7 @@ export function CompactThreadHeader({
 		[
 			...pick([
 				"find",
+				"questions",
 				"archiveShipped",
 				"fork",
 				"swapOrb",

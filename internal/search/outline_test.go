@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -76,7 +77,6 @@ func TestThreadOutline(t *testing.T) {
 	}, got)
 	require.Greater(t, res.Turns[0].Chars, int64(20), "自动消息与回复计入那一轮的字数")
 	require.NotNil(t, res.Turns[0].At)
-	require.True(t, res.Turns[0].Edited)
 	require.False(t, res.Turns[1].Edited, "write 发给别的 agent 的消息不算改文件")
 
 	_, err = f.svc.ThreadOutline(f.ctx, "T-none")
@@ -84,4 +84,53 @@ func TestThreadOutline(t *testing.T) {
 	f.svc.timeout = time.Nanosecond
 	_, err = f.svc.ThreadOutline(context.Background(), "T-a")
 	require.ErrorIs(t, err, ErrTimeout)
+}
+
+// TestThreadOutlineEdited：「改过文件」看结果，失败、只出预览、放弃的都不算。
+func TestThreadOutlineEdited(t *testing.T) {
+	f := newFixture(t)
+	f.thread("T-e", 1)
+	prev, n := "", 0
+	add := func(message map[string]any) {
+		n++
+		id := "e" + strconv.Itoa(n)
+		f.talk("T-e", id, prev, message)
+		prev = id
+	}
+	text := func(s string) []any { return []any{map[string]any{"type": "text", "text": s}} }
+	tool := func(name, path string, failed bool, details map[string]any) {
+		add(map[string]any{"role": "assistant", "stopReason": "toolUse", "content": []any{
+			map[string]any{"type": "toolCall", "id": "c" + strconv.Itoa(n), "name": name, "arguments": map[string]any{"path": path}},
+		}})
+		add(map[string]any{"role": "toolResult", "toolCallId": "c" + strconv.Itoa(n-1), "toolName": name, "isError": failed, "details": details, "content": text("ok")})
+	}
+	resolved := func(action string) map[string]any {
+		return map[string]any{"action": action, "sourceToolName": "ast_edit"}
+	}
+	cases := []struct {
+		name string
+		run  func()
+		want bool
+	}{
+		{"改成功", func() { tool("edit", "a.go", false, nil) }, true},
+		{"改失败", func() { tool("edit", "a.go", true, nil) }, false},
+		{"写到别的 agent", func() { tool("write", "agent://R", false, nil) }, false},
+		{"只出预览", func() { tool("ast_edit", "a.go", false, nil) }, false},
+		{"放弃预览", func() { tool("ast_edit", "a.go", false, nil); tool("resolve", "", false, resolved("discard")) }, false},
+		{"应用预览", func() { tool("ast_edit", "a.go", false, nil); tool("resolve", "", false, resolved("apply")) }, true},
+		{"经设备应用预览", func() {
+			tool("write", "xd://resolve", false, map[string]any{"xdev": map[string]any{"tool": "resolve", "inner": resolved("apply")}})
+		}, true},
+	}
+	for _, c := range cases {
+		add(map[string]any{"role": "user", "content": text(c.name)})
+		c.run()
+		add(map[string]any{"role": "assistant", "stopReason": "stop", "content": text("好")})
+	}
+	res, err := f.svc.ThreadOutline(f.ctx, "T-e")
+	require.NoError(t, err)
+	require.Len(t, res.Turns, len(cases))
+	for i, c := range cases {
+		require.Equal(t, c.want, res.Turns[i].Edited, c.name)
+	}
 }

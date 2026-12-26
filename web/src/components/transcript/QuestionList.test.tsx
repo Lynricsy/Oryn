@@ -21,12 +21,13 @@ function mount(current: number | null) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
 	});
-	client.setQueryData(["thread-questions", "T"], { turns: TURNS });
+	client.setQueryData(["thread-questions", "T", "1:0"], { turns: TURNS });
 	const onPick = vi.fn();
 	render(
 		<QueryClientProvider client={client}>
 			<QuestionList
 				threadId="T"
+				version="1:0"
 				current={current}
 				onPick={onPick}
 				onClose={() => undefined}

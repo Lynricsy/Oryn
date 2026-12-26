@@ -20,11 +20,14 @@ const FILTER_KEYS = ["all", "stopped", "edited"] as const;
 
 export function QuestionList({
 	threadId,
+	version,
 	current,
 	onPick,
 	onClose,
 }: {
 	threadId: string;
+	/** 哪一份转录的哪条分支：换了就重取 */
+	version: string;
 	/** 打开时正看到哪一问（序号） */
 	current: number | null;
 	onPick: (turn: OutlineTurn) => void;
@@ -33,7 +36,7 @@ export function QuestionList({
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState<Filter>("all");
 	const query = useQuery({
-		queryKey: ["thread-questions", threadId],
+		queryKey: ["thread-questions", threadId, version],
 		queryFn: ({ signal }) =>
 			unwrap<Schemas["ThreadOutline"]>(
 				api.GET("/api/v1/threads/{id}/outline", {

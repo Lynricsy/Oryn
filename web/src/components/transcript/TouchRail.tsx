@@ -36,6 +36,8 @@ const FAST_MS = 450;
 const FAST_SCREENS = 0.7;
 const GRIP_STAY_MS = 1400;
 const HERE_STAY_MS = 3200;
+/** 松手后这么久没再滚，惯性就算停了 */
+const SWIPE_END_MS = 150;
 const GRIP_H = 52;
 /** 把手的行程：上面给提问条、下面给「回到底部」留的地方 */
 const PAD_TOP = 48;
@@ -54,6 +56,7 @@ export function TouchRail({
 	onDragEnd,
 	onEnd,
 	onList,
+	covered,
 	handle,
 }: {
 	scrollRef: RefObject<HTMLDivElement | null>;
@@ -71,6 +74,8 @@ export function TouchRail({
 	onEnd: () => void;
 	/** 打开「我的提问」；没有时（分享页）不显示提问条 */
 	onList?: () => void;
+	/** 顶上有别的浮层，提问条让开 */
+	covered: boolean;
 	handle: RefObject<RailHandle | null>;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -80,9 +85,12 @@ export function TouchRail({
 	const [here, setHere] = useState<number | null>(null);
 	/** 拖着时指着哪一问 */
 	const [held, setHeld] = useState<number | null>(null);
-	const drag = useRef<{ grab: number; pos: RailPos; end: boolean } | null>(
-		null,
-	);
+	const drag = useRef<{
+		id: number;
+		grab: number;
+		pos: RailPos;
+		end: boolean;
+	} | null>(null);
 	const live = useRef({ turns, insetTop, insetBottom, trayTop, onList });
 	live.current = { turns, insetTop, insetBottom, trayTop, onList };
 	const sizeKey = turns.map((x) => Math.round(x.weight)).join();
@@ -120,23 +128,30 @@ export function TouchRail({
 
 	/** 手指滑起来的（含惯性）；跳转、贴底跟随这些不算 */
 	const swiping = useRef(false);
+	const touching = useRef(false);
 	const speed = useRef({ at: 0, top: 0 });
+	const rest = useRef(0);
+	const restSwipe = useCallback(() => {
+		window.clearTimeout(rest.current);
+		rest.current = window.setTimeout(() => {
+			swiping.current = false;
+		}, SWIPE_END_MS);
+	}, []);
 	const timers = useRef<{ grip?: number; here?: number }>({});
 	const later = useCallback((which: "grip" | "here", ms: number) => {
 		window.clearTimeout(timers.current[which]);
 		timers.current[which] = window.setTimeout(() => {
 			if (drag.current) return;
 			if (which === "grip") setGrip(false);
-			else {
-				setHere(null);
-				swiping.current = false;
-			}
+			else setHere(null);
 		}, ms);
 	}, []);
 	const frame = useRef(0);
 	const paintNow = useCallback(() => {
-		const g = geometry();
 		const node = gripRef.current;
+		// 没在滑、把手也没露着：流式跟随时每帧都会来，什么也不用算
+		if (!swiping.current && node?.dataset.on === undefined) return;
+		const g = geometry();
 		if (!g || !node || drag.current) return;
 		const { turns, insetTop, onList } = live.current;
 		const top = g.el.scrollTop;
@@ -144,6 +159,7 @@ export function TouchRail({
 		const y = railY(layout, pos) / layout.height;
 		node.style.transform = `translateY(${g.from + y * g.reach}px)`;
 		if (!swiping.current) return;
+		if (!touching.current) restSwipe();
 		const now = performance.now();
 		if (now - speed.current.at > FAST_MS) speed.current = { at: now, top };
 		if (Math.abs(top - speed.current.top) > g.el.clientHeight * FAST_SCREENS) {
@@ -161,7 +177,7 @@ export function TouchRail({
 		// 出来之后一路换字，不因为路过的提问正好露着就闪一下
 		setHere((prev) => (shows && (gone || prev !== null) ? pos.turn : null));
 		later("here", HERE_STAY_MS);
-	}, [geometry, layout, later]);
+	}, [geometry, layout, later, restSwipe]);
 	const paint = useCallback(() => {
 		if (frame.current) return;
 		frame.current = requestAnimationFrame(() => {
@@ -183,28 +199,49 @@ export function TouchRail({
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		// 再按下就不算在滑了：之后点「回到底部」这类跳转不会把把手带出来
+		const onStart = (e: TouchEvent) => {
+			touching.current = e.target instanceof Node && el.contains(e.target);
+			swiping.current = false;
+		};
 		const onMove = () => {
+			if (!swiping.current)
+				speed.current = { at: performance.now(), top: el.scrollTop };
+			window.clearTimeout(rest.current);
 			swiping.current = true;
 		};
+		const onEnd = (e: TouchEvent) => {
+			if (e.touches.length > 0) return;
+			touching.current = false;
+			if (swiping.current) restSwipe();
+		};
+		window.addEventListener("touchstart", onStart, { passive: true });
 		el.addEventListener("touchmove", onMove, { passive: true });
+		window.addEventListener("touchend", onEnd);
+		window.addEventListener("touchcancel", onEnd);
 		const pending = timers.current;
 		return () => {
+			window.removeEventListener("touchstart", onStart);
 			el.removeEventListener("touchmove", onMove);
+			window.removeEventListener("touchend", onEnd);
+			window.removeEventListener("touchcancel", onEnd);
+			window.clearTimeout(rest.current);
 			cancelAnimationFrame(frame.current);
 			frame.current = 0;
 			window.clearTimeout(pending.grip);
 			window.clearTimeout(pending.here);
 			el.style.overflowY = "";
 		};
-	}, [scrollRef]);
+	}, [scrollRef, restSwipe]);
 
 	const onDown = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
-		if (!g || !e.isPrimary) return;
+		if (!g || drag.current) return;
 		e.preventDefault();
 		e.currentTarget.setPointerCapture(e.pointerId);
 		const box = e.currentTarget.getBoundingClientRect();
 		drag.current = {
+			id: e.pointerId,
 			grab: e.clientY - box.top,
 			pos: posOf(g.starts, g.end, g.el.scrollTop + insetTop + 4),
 			end: false,
@@ -217,7 +254,7 @@ export function TouchRail({
 	const onMove = (e: PointerEvent<HTMLDivElement>) => {
 		const g = geometry();
 		const now = drag.current;
-		if (!g || !now) return;
+		if (!g || now?.id !== e.pointerId) return;
 		const y = e.clientY - g.el.getBoundingClientRect().top - now.grab - g.from;
 		const part = Math.min(1, Math.max(0, y / g.reach));
 		e.currentTarget.style.transform = `translateY(${g.from + part * g.reach}px)`;
@@ -229,7 +266,7 @@ export function TouchRail({
 	};
 	const onUp = (e: PointerEvent<HTMLDivElement>) => {
 		const now = drag.current;
-		if (!now) return;
+		if (now?.id !== e.pointerId) return;
 		drag.current = null;
 		const el = scrollRef.current;
 		if (el) el.style.overflowY = "";
@@ -262,7 +299,7 @@ export function TouchRail({
 	const at = turn?.message?.timestamp ?? turn?.outline?.at;
 	return (
 		<>
-			{here !== null && (
+			{here !== null && !covered && (
 				<button
 					type="button"
 					data-testid="rail-here"
@@ -297,6 +334,7 @@ export function TouchRail({
 				onPointerMove={onMove}
 				onPointerUp={onUp}
 				onPointerCancel={onUp}
+				onLostPointerCapture={onUp}
 			>
 				<span className="border border-border bg-panel shadow-md">
 					<Icon name="chevronUp" size={12} weight="bold" />

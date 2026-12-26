@@ -925,6 +925,7 @@ export const Transcript = memo(function Transcript({
 	findHits,
 	questionsOpen = false,
 	onQuestions,
+	topCovered = false,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
@@ -961,6 +962,8 @@ export const Transcript = memo(function Transcript({
 	/** 「我的提问」开没开着；没有 `onQuestions` 时（分享页）不提供 */
 	questionsOpen?: boolean;
 	onQuestions?: (open: boolean) => void;
+	/** 顶上已有别的浮层（连接提示、「返回聊天」）：提问条让开 */
+	topCovered?: boolean;
 	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
 	onHiddenReveal?: () => void;
 }): ReactNode {
@@ -2068,8 +2071,14 @@ export const Transcript = memo(function Transcript({
 	const pickQuestion = (o: OutlineTurn) => {
 		onQuestions?.(false);
 		const turn = questions.find((x) => x.seq === o.seq);
-		if (turn) jumpToQuestion(turn, false);
-		else if (o.seq <= windowStart) jumpToQuestion(aheadTurn(o), false);
+		if (turn || o.seq <= windowStart) {
+			jumpToQuestion(turn ?? aheadTurn(o), false);
+			return;
+		}
+		// 主线气泡把连着的两句并成一段：目录里是两问，直接找那一行
+		const row = rows.findIndex((r) => "seq" in r && r.seq === o.seq);
+		const at = rows[row];
+		if (at) jumpToQuestion({ ...aheadTurn(o), key: rowKeyOf(at), row }, false);
 	};
 	// Alt+↑ / ↓：上一问、下一问。正在写的输入框、编辑器与终端里归它们自己
 	useEffect(() => {
@@ -2079,6 +2088,8 @@ export const Transcript = memo(function Transcript({
 			if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
 			const el = e.target instanceof Element ? e.target : null;
 			if (e.defaultPrevented || e.isComposing) return;
+			// 对话被面板盖住时不动它
+			if (scrollRef.current?.closest("[inert]")) return;
 			if (el?.closest(".xterm, .cm-editor, [contenteditable], select")) return;
 			const field = el?.closest<HTMLInputElement>("input, textarea");
 			if (field && field.value !== "") return;
@@ -2591,12 +2602,14 @@ export const Transcript = memo(function Transcript({
 						onDragEnd={dragEnd}
 						onEnd={toNewest}
 						onList={openList}
+						covered={topCovered}
 						handle={rail}
 					/>
 				)}
 				{questionsOpen && onQuestions && (
 					<QuestionList
 						threadId={threadId}
+						version={`${transcriptRev}:${branch.current.id}`}
 						current={rail.current?.seq() ?? null}
 						onPick={pickQuestion}
 						onClose={() => onQuestions(false)}
