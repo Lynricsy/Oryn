@@ -21174,6 +21174,8 @@ export interface components {
             question: string;
             /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
             markdown?: boolean;
+            /** @description 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作 */
+            ask?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -21661,6 +21663,37 @@ export interface components {
             id: string;
             keys: string[];
         };
+        /**
+         * @description 一条旁问：agent 工作时主人发的消息，先在旁边回答、不打断主任务，模型判断是要求时才转给主任务。
+         *     变化时另以 `frame`（`{type:"oryn_aside", aside}`）推送，回答的增量是 `{type:"oryn_aside_delta", id, delta}`
+         */
+        ThreadAside: {
+            id: string;
+            /**
+             * Format: int64
+             * @description 发出时线程的最大 seq：排在这一条之后
+             */
+            afterSeq: number;
+            question: string;
+            answer: string;
+            /** @description 模型整理后转给主任务的要求；没有转时为空 */
+            request: string;
+            status: components["schemas"]["ThreadAsideStatus"];
+            handling: components["schemas"]["ThreadAsideHandling"];
+            /** Format: int64 */
+            createdAt: number;
+        };
+        /**
+         * @description `running` 正在答；`done` 答完；`failed` 没答完
+         * @enum {string}
+         */
+        ThreadAsideStatus: "running" | "done" | "failed";
+        /**
+         * @description `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+         *     `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
+         * @enum {string}
+         */
+        ThreadAsideHandling: "none" | "sending" | "sent" | "original" | "returned" | "steered";
         /** @description 控制面受理了、还没写给 agent 的一条消息 */
         WaitingMessage: {
             key: string;
@@ -21847,6 +21880,8 @@ export interface components {
             orb?: components["schemas"]["Orb"];
             /** @description 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略 */
             keptOrbs?: components["schemas"]["Orb"][];
+            /** @description 这个线程的旁问，按在对话里的位置；没有时省略 */
+            asides?: components["schemas"]["ThreadAside"][];
             agent: components["schemas"]["AgentLiveState"];
             /** @description 同 `Thread.leafEntryId`（空串 = 空分支） */
             leafEntryId?: string;

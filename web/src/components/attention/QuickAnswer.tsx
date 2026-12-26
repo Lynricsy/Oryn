@@ -127,7 +127,6 @@ export function QuickAnswerBody({
 	 */
 	scrollable?: boolean;
 }): ReactNode {
-	const { t } = useTranslation();
 	return (
 		<div
 			data-inbox-quick=""
@@ -157,6 +156,27 @@ export function QuickAnswerBody({
 					</span>
 				)}
 			</div>
+			<QuickOptions quick={quick} busy={busy} pick={pick} hotkeys={hotkeys} />
+			<ErrorText error={error} />
+		</div>
+	);
+}
+
+/** 一组作答按钮（收件箱、快答浮层与手机首页共用）。 */
+export function QuickOptions({
+	quick,
+	busy,
+	pick,
+	hotkeys = false,
+}: {
+	quick: AttentionQuickAnswer;
+	busy: QuickAnswerState["busy"];
+	pick: QuickAnswerState["pick"];
+	hotkeys?: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
 			{/* biome-ignore lint/a11y/useSemanticElements: 一组作答按钮，不是表单字段集 */}
 			<div
 				role="group"
@@ -185,7 +205,6 @@ export function QuickAnswerBody({
 					</Button>
 				))}
 			</div>
-			<ErrorText error={error} />
-		</div>
+		</>
 	);
 }
