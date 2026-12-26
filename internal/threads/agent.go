@@ -1585,7 +1585,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		notStarted := s.voidPromptLocked(t, line)
 		s.onPromptResultLocked(t, line, notStarted)
 		finishInputLocked(t, line)
-		if notStarted {
+		if notStarted || t.voidedBeforeStartLocked(line) {
 			s.notStartedLocked(t, env)
 		}
 	}
@@ -1644,7 +1644,23 @@ func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 	}
 }
 
-// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
+// voidedBeforeStartLocked 报告 prompt_result 说的是不是一条开始之前就被中止作废的 prompt（还在转码图片、压缩上下文）。Core 对它只报
+// aborted，没有 agent_start，也就没有 agent_end 与 session_settled。后面还有写出、没应答的 prompt 时，线程忙不忙由那一条的结局决定。
+// 调用方持有 t.mu。
+func (t *thread) voidedBeforeStartLocked(line []byte) bool {
+	var f promptResultFrame
+	if !t.live.working || t.began || json.Unmarshal(line, &f) != nil || f.Status != TurnAborted {
+		return false
+	}
+	for _, p := range t.pending {
+		if p.sent && (p.cmdType == "prompt" || p.cmdType == "abort_and_prompt" || p.cmdType == "resume") {
+			return false
+		}
+	}
+	return true
+}
+
+// notStartedLocked 处理先受理、开始之前又失败（没有模型、没有凭据、到了花费上限）或作废的 prompt：Core 不发 agent_start，也就没有 agent_end 与
 // session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的不动。调用方持有 t.mu。
 func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
 	if t.began && t.live.working {

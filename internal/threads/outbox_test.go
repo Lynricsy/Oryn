@@ -980,6 +980,41 @@ func TestNotStartedStopsThread(t *testing.T) {
 	}
 }
 
+// 还在准备（转码图片、压缩上下文）时被停下：真实 Core 只发 aborted 的 prompt_result，没有 agent_start、agent_end 与 session_settled。
+// 没有回合在跑就回到空闲；后面还有一条在准备、或已经有回合在跑时，仍是运行中。
+func TestStoppedWhilePreparingReturnsToIdle(t *testing.T) {
+	for name, tc := range map[string]struct {
+		next  bool   // 停止之后又发了一条
+		start string // 结局到达之前 agent 开始的回合
+		want  string
+	}{
+		"没有别的":   {want: StateIdle},
+		"又发了一条":  {next: true, want: StateWorking},
+		"已有回合在跑": {start: `{"type":"agent_start"}`, want: StateWorking},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			f.sendKeyed(th.id, "prep-key-1", promptText("带图的"), noReply)
+			written := sent(a)[0]
+			f.abort(th)
+			if tc.next {
+				f.sendKeyed(th.id, "prep-key-2", promptText("第二条"), noReply)
+			}
+			f.respond(th, written, true, `{}`)
+			if tc.start != "" {
+				f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.start))
+			}
+			f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted","sessionSettled":true}`, idOf(t, written)))
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			assert.Equal(t, tc.want, th.state)
+			assert.Equal(t, tc.want == StateIdle, th.resettle, "向 Core 核对静止，环境才能冻结")
+		})
+	}
+}
+
 // 模板展开后对不上，只看它自己的信号：应答之前写过停止、又没有别的证明的，按无法确认还给主人。期间别的消息排了队、开了回合，
 // 目标或循环自动续跑，都不算它执行过。它先受理、或自己的 prompt_result 说跑完了的，不还。
 func TestVoidedSlashCommand(t *testing.T) {
