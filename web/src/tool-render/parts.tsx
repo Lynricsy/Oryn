@@ -445,6 +445,12 @@ export function ResultImages({
 	return <PictureStrip images={resultImagesOf(result)} />;
 }
 
+/** 按最高 320px 缩小后宽度不到 160px 的长图（见 `.tv-img[data-tall]`）；本来就不到 320px 高的小图不算。 */
+function markTall(img: HTMLImageElement): void {
+	const { naturalWidth: w, naturalHeight: h } = img;
+	img.toggleAttribute("data-tall", h > 320 && w * 2 < h);
+}
+
 /** 一组图片，点开进看图器；`thumbs` 为真时是一行小图，横向滚动。 */
 export function PictureStrip({
 	images,
@@ -475,6 +481,7 @@ export function PictureStrip({
 						className="tv-img"
 						src={sources[i]}
 						alt={t("image.alt", { n: i + 1 })}
+						onLoad={(e) => markTall(e.currentTarget)}
 						onOpen={() => setViewing(galleryIndexByRaw.get(i) ?? 0)}
 						openLabel={t("image.open", { n: i + 1 })}
 					/>

@@ -71,7 +71,11 @@ type KnownReason =
 	| "auto_paused"
 	| "expired"
 	| "lost"
-	| "turn_error";
+	| "turn_error"
+	| "aborted"
+	| "interrupted"
+	| "retry"
+	| "retry_failed";
 
 const KNOWN_REASONS: Record<KnownReason, true> = {
 	no_activity: true,
@@ -80,6 +84,10 @@ const KNOWN_REASONS: Record<KnownReason, true> = {
 	expired: true,
 	lost: true,
 	turn_error: true,
+	aborted: true,
+	interrupted: true,
+	retry: true,
+	retry_failed: true,
 };
 
 /** 2024-01-01 是周一：位图第 i 位（周一 = 0）对应那一周的第 i 天。 */

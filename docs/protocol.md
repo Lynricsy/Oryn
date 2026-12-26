@@ -2590,6 +2590,7 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 - 协调档 omp 在 `--no-tools` 之后加 `--tools`：全局助手有 `read` 与 `write`（M19 起另有 `web_search`、`generate_image`）；Space 协调者只有 `todo`，没有任何读写宿主文件的工具（边界见 plan-m56.md）。它的 `overlay-space.yml` 另固定 `advisor.enabled: false`（顾问自带读文件的工具）与 `prompt.fileMentions: false`（不展开消息里的 `@路径`）。`todo` 的清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
 - 沙箱路径即 `library.SandboxPath`：共享文件 `~/library/shared/<fileId>/<name>`，对话文件 `~/library/threads/<threadId>/<fileId>/<name>`，同步进来的文件权限 0444。`~/library/out/`（0700）是系统提示规定的唯一可写目录（`write` 本身能写 HOME 里任何地方，受管文件靠启动前还原、库文件靠下次同步按摘要纠正）。
 - 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明附件用 `read_file`、线程用 `read_thread` 读。
+- 旁路提问只对 Space 协调对话放行：`btw`、`btw_cancel`、`btw_inject`、`btw_steer`；全局助手与研究员照旧 `coordinator_restricted`，`btw_aside` 两边都拒绝。Core 的旁路提问自带 `read` / `grep` / `glob`，从 Oryn Core #21 起只能用 `--tools` 名单里的，所以 Space 协调者的旁路提问没有任何工具，也不执行宿主工具，只按现有上下文回答。
 - Space 协调对话的 `prompt` 正文是 `/todo import`、`/todo export`（按路径读写宿主文件）或 `/advisor` 时拒绝：`coordinator_restricted`；`/todo` 的其余子命令照常。
 
 ### `library.sync`（orynd→协调宿主）与推送
@@ -4303,7 +4304,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 - **读**：先脱敏再放进不可信包裹，每页至多 50 条、约 3 万字，单条不截断，`next` 是下一页的 `offset`。按值脱敏覆盖登记、承接、完成待办的线程，以及改动过本项目待办的全部 Space 协调对话。任一密钥取不到时拒绝，错误同其它读工具（`coordinator_unavailable`），不说明有没有待办。
 - **写**：`baseRevision` 与当前不符 → `conflict`，什么都不写，返回最新内容，按最新的承接线程重新脱敏；写入事务里再核对一次。`origin` 与 `sourceThreadId` 不变。同一事务里写 `project_todo_space_edits`；文字与依据先脱敏。待办文字里有被遮住的凭据时，改文字 → `forbidden`（协调者看不到那部分，改写会丢掉它），完成与改回未完成照常。
-- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 30 次 / 10 分钟、100 次 / 24 小时，且一个回合至多 5 条。回合计数只在内存，控制面重启后清零。
+- **限额**：每个协调对话新增 10 条 / 10 分钟、40 条 / 24 小时（同 orb 内 `todo.add`）；修改 20 次 / 10 分钟、60 次 / 24 小时；完成 50 次 / 10 分钟，且一个回合至多 50 条。回合计数只在内存，控制面重启后清零。
 - **操作记录**：`add_todo`、`edit_todo`、`done_todo`，失败也记；摘要含修改前后的文字（各截 150 字）与依据，已脱敏；`todoId` 不合格式时只记“格式无效”。
 
 ### 与线程的关联
@@ -4328,7 +4329,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 - 由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
 - 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
 - `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（删除与改别人登记的待办由主人决定；勾选走 `todo.done`）；待办不在调用方项目里 → `not_found`。来源线程按调用方声明的 `threadId` 匹配：它取自 orb 内可改的 `ORYN_THREAD_ID`，控制面只能校验它属于发起 link 的 orb，所以这条规则防的是 agent 误改别人的条目，同一 orb 的多条线程之间不是安全边界（同 [Agent 沙箱](#m30agent-沙箱) 的说明）；真正隔离的是别的 orb 与主人、全局助手登记的条目（`origin` 不是 `agent`）。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
-- `todo.done` 不看来源与承接线程：项目里未完成的待办都能勾（清理别人登记、早已修掉的条目；主人可以随时重新打开）。已完成 → `invalid_request`（不覆盖已有的勾选记录）；`commit` 去空白、转小写后须是 7–64 位十六进制，否则 `invalid_request`；不在调用方项目里 → `not_found`；已归档项目 → `project_archived`。按线程单独限速 30 次 / 10 分钟、100 次 / 24 小时，记 `done_todo`（摘要为 `<待办 id>[ <commit>]`）。
+- `todo.done` 不看来源与承接线程：项目里未完成的待办都能勾（清理别人登记、早已修掉的条目；主人可以随时重新打开）。已完成 → `invalid_request`（不覆盖已有的勾选记录）；`commit` 去空白、转小写后须是 7–64 位十六进制，否则 `invalid_request`；不在调用方项目里 → `not_found`；已归档项目 → `project_archived`。按线程单独限速 30 次 / 10 分钟，记 `done_todo`（摘要为 `<待办 id>[ <commit>]`）。
 - CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr）、`oryn todo done <id> [--commit <rev>] [--json]`（成功时打印待办 id；`--commit` 先在当前目录用 `git rev-parse --verify <rev>^{commit}` 换成完整哈希，认不得时原样交给控制面校验），只在 orb 内可用（否则用法错误，退出码 2）。
 
 ## M38：访问令牌与对外线程 API
@@ -6076,7 +6077,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 等你的与接下来（`internal/coord/attention.go`）
 
-`AssistantAttention{waiting[], running, upcoming[]}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+`AssistantAttention{waiting[], running, upcoming[], diskLow?}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+
+**`diskLow`**：`{freeBytes, totalBytes}`，只在省略 `botId` 时给。控制面每分钟对数据目录所在的盘做一次 `statfs`（`internal/diskwatch`）：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后消失，出现与消失时各广播一次 `attention.changed`。只提醒，不限制使用。
 
 **`waiting[]`**：`AttentionWaiting{kind, botId, threadId, requestId?, confirmationId?, reviewId?, notificationId?, quickAnswer?, request?, state?, askKind?, title, summary, createdAt}`，按 `createdAt` 从旧到新，同刻按线程 id。`summary` 没有时为空串。
 
@@ -7032,7 +7035,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - `post_recap{headline, done[], open[], next[]}`：`headline` ≤120 字；`done` / `open` 各 ≤6 条、每条 `text` ≤160 字；`open[].state ∈ {running, waiting_owner, blocked, error}`；`next` ≤3 条，`title` ≤80、`why` ≤300、可选 `ask` ≤2000、`refs` 至少一个。所有 `refs` 必须在这次运行的 `refs` 里，否则整次拒绝（`invalid`，列出不认识的引用）。运行已不是 `queued` → `recap_already_posted`。
 - 成功时依次：带 `ask` 的下一步经 `patrol.ProposeRecap` 写成建议卡（先让这个 Bot 往期回顾仍 open 的 `recap` 建议过期；至多 3 张；链接取第一个引用：`/items/<n>`、`/t/<threadId>`（同时记 `ref_thread_id`）或 GitHub PR 地址；30 天内不要过、14 天内开始过的同键跳过）；写 `main_messages`（正文由结构拼成的纯文本：总览、`✓` 完成行、`◦` 进行中行、编号的建议）；运行记为 `delivered`（`content`、`main_message_id`、`delivered_at`）。结果 `details = {ok, messageId, runId, window: {start, end, tz}, content}`。
 - `recap` 建议不占巡视的 `MaxOpen`、不计入 `suggest_action` 的每日上限，巡视关闭或条件不在时都不过期它，只按 3 天寿命或被新回顾取代过期。`suggest_action` 的 `link` 同样放宽为 `/items/<n>`、`/t/<threadId>` 或 https。
-- 回合终态（`restrictedTurnEnded`）时运行仍是 `queued` → completed 记 `silent`，其余记 `failed/turn_error`。`retryInbox` 丢弃过期的回顾收件时记 `failed/expired`。
+- 回合终态（`restrictedTurnEnded`）时运行仍是 `queued` → completed 记 `silent`，被停止记 `failed/aborted`，模型出错（`TurnEvent.ModelFailed`）记 `failed/turn_error`，崩溃、重启打断或结局不明记 `failed/interrupted`（不由回顾重试）；agent 没接受而收件还待投时不结算，等收件重投。到点触发的 `turn_error` 满 1 小时、不超过 12 小时、期间没有更新的运行（手动按下但因上一次没完而跳过的不算）时，`recap` 服务自动重试一次：排队时 `reason = retry`，时间窗照常重算；再出错记 `failed/retry_failed`，并由控制面直接写一条 `main_messages`（`source = fallback`，`anchor_entry_id` 与 `turn_key` 都是运行 id），不经过模型。`retryInbox` 丢弃过期的回顾收件时记 `failed/expired`。
 - 主人聚焦 Bot 主线（`threads.Observer.Seen`）时，回填它已送达、还没有 `seen_at` 的运行。
 
 ### REST

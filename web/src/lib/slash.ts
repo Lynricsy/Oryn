@@ -633,7 +633,7 @@ export function hiddenFromMenu(c: RpcAvailableSlashCommand): boolean {
 
 /**
  * 协调对话（Space 聊天、助手对话，M9）允许的 RPC：与控制面协调线程的命令白名单同一批（`get_*` 另行放行），
- * 其余（计划 / goal / vibe / loop、bash、btw、fork、handoff…）服务端回 `coordinator_restricted`，客户端先行拦下。
+ * 其余（计划 / goal / vibe / loop、bash、fork、handoff…）服务端回 `coordinator_restricted`，客户端先行拦下。
  */
 const COORDINATOR_RPCS: Record<string, true> = {
 	prompt: true,
@@ -670,8 +670,11 @@ const COORDINATOR_DENIED_GETS: Record<string, true> = {
 	get_ssh_hosts: true,
 };
 
-/** 协调对话里这条斜杠命令能不能执行（打开对话框类按其背后的 RPC 判断）。 */
-export function coordinatorAllows(action: SlashAction): boolean {
+/** 协调对话里这条斜杠命令能不能执行（打开对话框类按其背后的 RPC 判断）。旁路提问只有 Space 的协调对话（`space`）能用。 */
+export function coordinatorAllows(
+	action: SlashAction,
+	space: boolean,
+): boolean {
 	switch (action.kind) {
 		case "rpc": {
 			const type = action.frame.type;
@@ -682,18 +685,19 @@ export function coordinatorAllows(action: SlashAction): boolean {
 		case "mode_prompt":
 		case "open_fork":
 		case "open_goal":
-		case "open_btw":
-		case "ask_btw":
 		case "open_changes":
 		case "open_subagents":
 		case "review_plan":
 			return false;
+		case "open_btw":
+		case "ask_btw":
+			return space;
 		default:
 			return true;
 	}
 }
 
-/** 协调对话命令菜单里出现的客户端命令。 */
+/** 协调对话命令菜单里出现的客户端命令（Space 的另有 `/btw`）。 */
 export const COORDINATOR_CLIENT_COMMANDS: Partial<Record<ClientCommand, true>> =
 	{
 		tree: true,

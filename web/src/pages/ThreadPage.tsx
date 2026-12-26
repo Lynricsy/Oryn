@@ -108,7 +108,7 @@ import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
 import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
-import { useIntentKey } from "../lib/intent";
+import { useChatKey, useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
@@ -489,6 +489,7 @@ export function ThreadScreen({
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
@@ -600,13 +601,17 @@ export function ThreadScreen({
 		// 先挂终端跟踪再订阅：快照到达时 terminalHub 已就位
 		const detach = terminalHub.attach(threadId);
 		const unsub = realtime.subscribe(threadId, { tail: TAIL_ENTRIES });
-		realtime.focus(threadId);
 		return () => {
 			detach();
 			unsub();
-			realtime.focus(null);
 		};
 	}, [threadId, deferSubscribe]);
+	// 被外层标签切走时（手机上停在 Space 的「线程」）不算正在看：放开焦点、留着订阅，期间的回复照常通知
+	useEffect(() => {
+		if (!threadId || deferSubscribe || hidden) return;
+		realtime.focus(threadId);
+		return () => realtime.focus(null);
+	}, [threadId, deferSubscribe, hidden]);
 
 	// 切换线程（或从别处进入线程）时关闭上一线程的对话框，窄屏回到对话标签。布局跨断点（如手机 ↔ 平板）时外壳换了
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变
@@ -644,16 +649,17 @@ export function ThreadScreen({
 	});
 	// 通知可以指向已挂载的同一线程。只消费一次，不因用户后来重开面板或跨断点重挂而再切回。
 	useLayoutEffect(() => {
-		if (!intentKey || shownIntent === intentKey) return;
-		shownIntent = intentKey;
-		cancelPendingReveal();
+		if (!chatKey || shownIntent === chatKey) return;
+		shownIntent = chatKey;
+		// 打开的就是其中一条消息时，定位还要继续
+		if (intentKey) cancelPendingReveal();
 		const ui = uiStore.getState();
 		if (!coordinator) {
 			ui.setThreadTab("agent");
 			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
 		}
 		if (ui.dialog?.kind === "rewind") rewind.cancel();
-	}, [intentKey, coordinator, rewind.cancel]);
+	}, [chatKey, intentKey, coordinator, rewind.cancel]);
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
 	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
@@ -924,10 +930,10 @@ export function ThreadScreen({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [threadId, away, composerDisabled, running, dialog, plan, firstUi]);
 
-	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话服务端拒绝 btw，所以没有。
+	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话里服务端只放行 Space 的，全局助手没有。
 	// 转录、文件等子区域各自认领选区；落在别处的选区只给最基本的上下文
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		askThreadId: coordinator ? null : threadId,
+		askThreadId: coordinator && !spaceReply ? null : threadId,
 		selection: (sel, req) => ({
 			threadId: req.askThreadId,
 			text: sel.text,

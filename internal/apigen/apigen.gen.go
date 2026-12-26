@@ -10290,6 +10290,9 @@ type ArtifactVersionRef struct {
 
 // AssistantAttention 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`）
 type AssistantAttention struct {
+	// DiskLow 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用
+	DiskLow *DiskLow `json:"diskLow,omitempty"`
+
 	// Running Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）
 	Running  map[string]int      `json:"running"`
 	Upcoming []AttentionUpcoming `json:"upcoming"`
@@ -11991,7 +11994,8 @@ type BotRecapRun struct {
 
 	// Status `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
 	// 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-	// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+	// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+	// `aborted` 那一段被停止 / `interrupted` 崩溃、重启打断或没有执行 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
 	Status  BotRecapRunStatus  `json:"status"`
 	Trigger BotRecapRunTrigger `json:"trigger"`
 
@@ -12007,7 +12011,8 @@ type BotRecapRunTrigger string
 
 // BotRecapRunStatus `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
 // 没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+// `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+// `aborted` 那一段被停止 / `interrupted` 崩溃、重启打断或没有执行 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
 type BotRecapRunStatus string
 
 // BotSkillDetail defines model for BotSkillDetail.
@@ -13387,6 +13392,13 @@ type DirInUseConflict struct {
 
 // DirInUseConflictCode defines model for DirInUseConflict.Code.
 type DirInUseConflictCode string
+
+// DiskLow 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用
+type DiskLow struct {
+	// FreeBytes 最近一次检查（每分钟）时还能写入的字节数
+	FreeBytes  int64 `json:"freeBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+}
 
 // DraftKind 写作块类型（围栏语言 `draft-email` / `draft-message` / `draft-doc`）
 type DraftKind string
@@ -16589,7 +16601,7 @@ type LinkCtlTodoAddResult struct {
 
 // LinkCtlTodoDoneParams orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
 // 可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
-// 每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+// 每线程 30 次 / 10 分钟，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
 type LinkCtlTodoDoneParams struct {
 	// Commit 证明它已完成的提交哈希（7–64 位十六进制，大小写不限，存为小写）
 	Commit *string `json:"commit,omitempty"`
@@ -16943,7 +16955,7 @@ type LinkedRepoState string
 
 // MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
-	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
+	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text`
 	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳

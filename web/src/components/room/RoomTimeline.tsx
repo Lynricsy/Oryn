@@ -31,6 +31,7 @@ import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { IconButton, Spinner } from "../ui/primitives";
 import { RoomCard } from "./RoomCard";
+import { useRoomEmbeds } from "./room-embeds";
 import { mentionName, snippet, timelineRows } from "./room-model";
 
 /** 离底多少像素以内算「在底部」。 */
@@ -194,6 +195,8 @@ export function RoomTimeline({
 			),
 		};
 	}, [mentionNamesKey]);
+
+	const embedsOf = useRoomEmbeds();
 
 	const scrollToEnd = useCallback((smooth: boolean) => {
 		const el = scrollRef.current;
@@ -420,7 +423,11 @@ export function RoomTimeline({
 									<RoomCard msg={msg} botName={nameOf(botId)} />
 								) : (
 									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-										<Markdown text={msg.text} mentions={mentions} />
+										<Markdown
+											text={msg.text}
+											mentions={mentions}
+											embeds={embedsOf(botId)}
+										/>
 									</div>
 								)}
 								{reply}

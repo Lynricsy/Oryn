@@ -43,7 +43,7 @@ type threadsEnv struct {
 	svc *threads.Service
 	srv *httptest.Server
 	dir string
-	// apiSrv / coordSvc 只由 newCoordEnv 填上（进程内 REST 入口与 oryn 工具的测试用）。
+	// apiSrv 只由 newCoordEnv 与 newComputerREST 填上，coordSvc 只由 newCoordEnv 填上（进程内 REST 入口与 oryn 工具的测试用）。
 	apiSrv   *api.Server
 	coordSvc *coord.Service
 }

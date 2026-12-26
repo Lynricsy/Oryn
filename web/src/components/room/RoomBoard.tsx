@@ -39,6 +39,7 @@ import {
 	type ReadQuery,
 	Skeleton,
 } from "../ui/QueryState";
+import { useRoomEmbeds } from "./room-embeds";
 
 /** 页头的白板入口：写过时带 `v{n}`。 */
 export function RoomBoardButton({
@@ -250,7 +251,7 @@ function BoardDialog({
 									<summary className="cursor-pointer text-xs">
 										{t("rooms.board.latestPreview")}
 									</summary>
-									<BoardText text={latest.text} />
+									<BoardText text={latest.text} botId={latest.botId} />
 								</details>
 								<div className="flex flex-wrap gap-2">
 									<Button size="sm" onClick={() => takeLatest(false)}>
@@ -316,7 +317,7 @@ function BoardDialog({
 					<BoardMeta board={latest} author={authorOf(latest)} />
 				)}
 				{latest.text ? (
-					<BoardText text={latest.text} />
+					<BoardText text={latest.text} botId={latest.botId} />
 				) : (
 					<EmptyState icon="fileText" title={t("rooms.board.empty")}>
 						{!archived && t("rooms.board.emptyHint")}
@@ -346,10 +347,18 @@ function BoardDialog({
 	);
 }
 
-function BoardText({ text }: { text: string }): ReactNode {
+function BoardText({
+	text,
+	botId,
+}: {
+	text: string;
+	/** 写这一版的 Bot；主人写的不给 */
+	botId?: string;
+}): ReactNode {
+	const embedsOf = useRoomEmbeds();
 	return (
 		<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-			<Markdown text={text} />
+			<Markdown text={text} embeds={embedsOf(botId)} />
 		</div>
 	);
 }
@@ -490,7 +499,7 @@ function BoardHistory({
 								{open &&
 									(v.text ? (
 										<div className="rounded-lg bg-inset px-3 py-2">
-											<BoardText text={v.text} />
+											<BoardText text={v.text} botId={v.botId} />
 										</div>
 									) : (
 										<p className="text-faint text-xs">

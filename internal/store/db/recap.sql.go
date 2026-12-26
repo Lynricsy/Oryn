@@ -117,6 +117,18 @@ func (q *Queries) FinishRecapRun(ctx context.Context, arg FinishRecapRunParams) 
 	return result.RowsAffected()
 }
 
+const firstFailedRecapStart = `-- name: FirstFailedRecapStart :one
+SELECT CAST(COALESCE(MIN(window_start), 0) AS INTEGER) AS at FROM bot_recap_runs WHERE bot_id = ?1 AND status = 'failed'
+`
+
+// Where the bot's earliest failed recap started (0 = none).
+func (q *Queries) FirstFailedRecapStart(ctx context.Context, botID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstFailedRecapStart, botID)
+	var at int64
+	err := row.Scan(&at)
+	return at, err
+}
+
 const getBotRecap = `-- name: GetBotRecap :one
 
 SELECT id, is_primary, archived_at, recap_enabled, recap_minute, recap_days, recap_tz, recap_next_at
@@ -698,6 +710,69 @@ func (q *Queries) ListRecapPulls(ctx context.Context, threadIds []string) ([]Lis
 	return items, nil
 }
 
+const listRecapRetryBots = `-- name: ListRecapRetryBots :many
+SELECT b.id, b.is_primary, b.archived_at, b.recap_enabled, b.recap_minute, b.recap_days, b.recap_tz, b.recap_next_at
+FROM bots b JOIN bot_recap_runs r ON r.bot_id = b.id
+WHERE b.recap_enabled = 1 AND b.archived_at IS NULL
+  AND r.trigger = 'schedule' AND r.status = 'failed' AND r.reason = 'turn_error'
+  AND r.finished_at > ?1 AND r.finished_at <= ?2
+  AND NOT EXISTS (
+    SELECT 1 FROM bot_recap_runs n
+    WHERE n.bot_id = r.bot_id AND n.created_at > r.created_at AND NOT (n.trigger = 'manual' AND n.status = 'skipped'))
+ORDER BY b.id
+`
+
+type ListRecapRetryBotsParams struct {
+	Since  *int64 `json:"since"`
+	Before *int64 `json:"before"`
+}
+
+type ListRecapRetryBotsRow struct {
+	ID           string `json:"id"`
+	IsPrimary    int64  `json:"isPrimary"`
+	ArchivedAt   *int64 `json:"archivedAt"`
+	RecapEnabled int64  `json:"recapEnabled"`
+	RecapMinute  int64  `json:"recapMinute"`
+	RecapDays    int64  `json:"recapDays"`
+	RecapTz      string `json:"recapTz"`
+	RecapNextAt  *int64 `json:"recapNextAt"`
+}
+
+// Bots whose latest scheduled recap failed on a model error between since and before and was not retried yet. Any newer
+// run (a retry, a manual recap) cancels the retry, except a manual press that was skipped because the failing one was
+// still being written.
+func (q *Queries) ListRecapRetryBots(ctx context.Context, arg ListRecapRetryBotsParams) ([]ListRecapRetryBotsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecapRetryBots, arg.Since, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecapRetryBotsRow{}
+	for rows.Next() {
+		var i ListRecapRetryBotsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsPrimary,
+			&i.ArchivedAt,
+			&i.RecapEnabled,
+			&i.RecapMinute,
+			&i.RecapDays,
+			&i.RecapTz,
+			&i.RecapNextAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecapRuns = `-- name: ListRecapRuns :many
 SELECT id, bot_id, "trigger", window_start, window_end, status, reason, facts_bytes, refs, content, main_message_id, delivered_at, seen_at, created_at, finished_at FROM bot_recap_runs WHERE bot_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2
 `
@@ -750,7 +825,7 @@ const listRecapSaid = `-- name: ListRecapSaid :many
 SELECT m.text, m.created_at
 FROM main_messages m
 WHERE m.bot_id = ?1 AND m.created_at >= ?2 AND m.created_at < ?3
-  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id OR r.id = m.anchor_entry_id)
 ORDER BY m.created_at, m.id
 LIMIT ?4
 `
@@ -767,7 +842,8 @@ type ListRecapSaidRow struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// What the bot told the owner in the window (used when no turn has a title), without earlier recaps.
+// What the bot told the owner in the window (used when no turn has a title), without earlier recaps and
+// the notes that one could not be written.
 func (q *Queries) ListRecapSaid(ctx context.Context, arg ListRecapSaidParams) ([]ListRecapSaidRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecapSaid,
 		arg.BotID,

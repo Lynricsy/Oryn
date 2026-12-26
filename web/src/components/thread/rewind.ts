@@ -3,6 +3,10 @@
  * 原来的路径保留为分支，会话树里仍可切回），再把那条消息的原文与附件放回输入区。提示条带「撤销」：叶子回到回退前的
  * 位置，输入区回到回退前的草稿。会话树跳转带回的草稿也经这里放回输入区。
  */
+import {
+	type AssistantFile,
+	listAssistantFiles,
+} from "../../api/library-queries";
 import i18n from "../../i18n";
 import {
 	type Attachment,
@@ -49,16 +53,32 @@ const IMAGE_EXT: Record<string, string> = {
 export function draftFromLeafSwitch(
 	draft: LeafSwitchDraft,
 	threadAttachments: readonly Attachment[],
+	libraryFiles: readonly AssistantFile[] = [],
 ): { text: string; items: RestoredAttachment[] } {
 	const parsed = parseAttachmentBlock(draft.editorText ?? "");
 	const { attachments } = parsed;
 	const { text } = parseDraftEditsBlock(parsed.text);
 	const images = draft.editorImages ?? [];
 	const byId = new Map(threadAttachments.map((a) => [a.id, a]));
+	const libraryById = new Map(libraryFiles.map((f) => [f.id, f]));
 	// 正文里的写法见 `attachmentRefs`：随图片发出的按图片编号，其余按附件块里的顺序编号
 	const files = attachments.flatMap((m, i) => {
 		const a = m.id ? byId.get(m.id) : undefined;
 		return a ? [{ a, ref: `[Attachment #${i + 1}: ${m.name}]` }] : [];
+	});
+	// 助手与 Space 对话的附件在文件库里；图片另随 `images` 发送，不与它们配对
+	const library = attachments.flatMap((m, i): RestoredAttachment[] => {
+		const f = m.fileId ? libraryById.get(m.fileId) : undefined;
+		return f
+			? [
+					{
+						name: f.name,
+						size: f.size,
+						libraryFile: f,
+						ref: `[Attachment #${i + 1}: ${m.name}]`,
+					},
+				]
+			: [];
 	});
 	const imageFiles = files.filter(({ a }) =>
 		a.mime.startsWith("image/"),
@@ -86,7 +106,7 @@ export function draftFromLeafSwitch(
 				near: from.id ? [from.id] : from.near,
 			});
 		});
-	return { text, items };
+	return { text, items: [...items, ...library] };
 }
 
 /** 把输入框换成 `text`（Composer 未挂载时挂载后再应用）。 */
@@ -103,19 +123,25 @@ export function setComposerText(threadId: string, text: string): void {
 
 /**
  * 把若干条带回的草稿（回退带回的消息、撤回的排队消息）各自按 {@link draftFromLeafSwitch} 拆成正文与附件。
- * 正文里带附件 id 时取一次线程附件列表；取不到时只拆出正文与内联图片，并提示附件没能放回。
+ * 正文里带附件 id 时取一次线程附件列表（文件库附件取文件库列表）；取不到时只拆出正文与内联图片，并提示附件没能放回。
  */
 export async function splitRestoredDrafts(
 	threadId: string,
 	drafts: readonly LeafSwitchDraft[],
 ): Promise<{ texts: string[]; items: RestoredAttachment[] }> {
-	const hasIds = drafts.some((d) =>
-		parseAttachmentBlock(d.editorText ?? "").attachments.some((a) => a.id),
+	const refs = drafts.flatMap(
+		(d) => parseAttachmentBlock(d.editorText ?? "").attachments,
 	);
+	const hasIds = refs.some((a) => a.id);
+	const hasFiles = refs.some((a) => a.fileId);
 	let threadAttachments: Attachment[] = [];
-	if (hasIds)
+	let libraryFiles: AssistantFile[] = [];
+	if (hasIds || hasFiles)
 		try {
-			threadAttachments = await listThreadAttachments(threadId);
+			[threadAttachments, libraryFiles] = await Promise.all([
+				hasIds ? listThreadAttachments(threadId) : [],
+				hasFiles ? listAssistantFiles(threadId) : [],
+			]);
 		} catch (e) {
 			showToast({
 				tone: "err",
@@ -127,7 +153,7 @@ export async function splitRestoredDrafts(
 	const texts: string[] = [];
 	const items: RestoredAttachment[] = [];
 	for (const d of drafts) {
-		const r = draftFromLeafSwitch(d, threadAttachments);
+		const r = draftFromLeafSwitch(d, threadAttachments, libraryFiles);
 		texts.push(r.text);
 		items.push(...r.items);
 	}

@@ -7,7 +7,14 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	Link,
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router";
 import {
 	afterEach,
 	beforeAll,
@@ -196,6 +203,49 @@ function setup(section: SettingsSection = "git") {
 function Where() {
 	const { pathname, search, hash } = useLocation();
 	return <span data-testid="where">{pathname + search + hash}</span>;
+}
+
+it("后退到上一个设置页时回到原来的滚动位置，点进新的一页从头看起", async () => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter initialEntries={["/settings/about"]}>
+				<Link to="/settings/account">换页</Link>
+				<BackLink />
+				<Routes>
+					<Route
+						path="/settings/about"
+						element={<SettingsPage section="about" />}
+					/>
+					<Route
+						path="/settings/account"
+						element={<SettingsPage section="account" />}
+					/>
+				</Routes>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const box = () =>
+		document.querySelector(
+			".settings-body .flex-1.overflow-y-auto",
+		) as HTMLElement;
+	box().scrollTop = 240;
+	fireEvent.scroll(box());
+	fireEvent.click(screen.getByText("换页"));
+	expect(box().scrollTop).toBe(0);
+	fireEvent.click(screen.getByText("后退"));
+	expect(box().scrollTop).toBe(240);
+});
+
+function BackLink() {
+	const navigate = useNavigate();
+	return (
+		<button type="button" onClick={() => navigate(-1)}>
+			后退
+		</button>
+	);
 }
 
 const writes = () => calls.filter((c) => c.method !== "GET");

@@ -40,6 +40,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
 	"github.com/Lynricsy/Oryn/internal/desktop"
+	"github.com/Lynricsy/Oryn/internal/diskwatch"
 	"github.com/Lynricsy/Oryn/internal/favicon"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/geoip"
@@ -220,6 +221,8 @@ type Server struct {
 	// Patrol 是 M49 的巡视与建议（按规则，不调模型）。
 	Patrol *patrol.Service
 	Recap  *recap.Service
+	// Disk 看数据目录所在的盘，快满时在收件箱与设置里提醒
+	Disk   *diskwatch.Watcher
 	Hub    *realtime.Hub
 	Notify *notify.Service
 	// Research 是 M26 全局助手的后台研究。
@@ -898,7 +901,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetPatrol(s.Patrol)
 	// M54 每日回顾：到点汇总、交给 coord 投进主线；设置与运行变化 → attention.changed
 	s.Recap = recap.New(recap.Config{Now: scheduleNow, Poster: s.Coord, Changed: s.Hub.AttentionChanged}, s.Store)
+	s.Disk = diskwatch.New(cfg.DataDir, s.Hub.AttentionChanged)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	go s.Disk.Run(runCtx)
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
 	go s.Auth.Run(runCtx)
@@ -1077,6 +1082,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Composer = &api.ComposerDeps{Service: s.Composer}
 	s.API.Patrol = &api.PatrolDeps{Service: s.Patrol}
 	s.API.Recap = &api.RecapDeps{Service: s.Recap}
+	s.API.DiskLow = s.Disk.Low
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}

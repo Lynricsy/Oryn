@@ -28,12 +28,14 @@ export function usePendingResizes(): readonly PendingResize[] {
 	}, [orbs, threads]);
 }
 
-/** 收件箱的两个数，线程分区与助手分区的入口共用。等你的 = 等待回答的线程 + Bot 的卡 + 协调者的提问 + 换配置申请。 */
+/** 收件箱的两个数，线程分区与助手分区的入口共用。等你的 = 等待回答的线程 + Bot 的卡 + 协调者的提问 + 换配置申请 + 服务器磁盘快满。 */
 export function useInboxCounts(): InboxCounts {
 	const threads = useIndex((s) => s.threads);
 	const now = useNow();
+	const attention = useAttention().data;
 	const cards =
-		botCards(useAttention().data?.waiting ?? []).length +
+		(attention?.diskLow ? 1 : 0) +
+		botCards(attention?.waiting ?? []).length +
 		useOwnerQuestions().length +
 		usePendingResizes().length;
 	return useMemo(

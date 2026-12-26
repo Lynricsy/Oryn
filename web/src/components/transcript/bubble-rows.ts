@@ -29,6 +29,7 @@ import {
 	isBoundary,
 	type MainlineSpeech,
 	type MainlineTools,
+	recapNote,
 	resultRecord,
 	type SayMeta,
 	SET_SCHEDULE_TOOL,
@@ -409,6 +410,27 @@ function bubbleSpeech(
 		}
 		if (j === lastAssistant && it.message.stopReason === "error") {
 			flushLive();
+			const note = recapNote(seg[0] as TranscriptItem, sp);
+			if (note !== undefined) {
+				pushTimed(
+					e,
+					{
+						kind: "say",
+						key: `${rk}:say`,
+						seq: it.seq,
+						src: it.key,
+						text: note,
+						...(at !== undefined ? { at } : {}),
+						live: false,
+						streaming: false,
+						entryId: it.entryId,
+						snapshotOnly: true,
+						media: null,
+					},
+					at,
+				);
+				continue;
+			}
 			e.out.push({
 				kind: "failed",
 				key: `${rk}:failed`,

@@ -106,7 +106,7 @@ func (s *Service) noticeLate(ctx context.Context, before int64) {
 		return
 	}
 	en := s.st.OwnerEnglish(ctx)
-	title, body := lateNotice(rows, en)
+	title, body := lateNotice(rows, en, func(ms int64) string { return s.ownerTime(ctx, ms, en) })
 	if err := s.cfg.PostSystem(ctx, notify.KindError, title, body, "/assistant"); err != nil {
 		slog.Warn("coord: 发送收件迟到的提醒失败", "err", err)
 		return
@@ -123,7 +123,7 @@ var lateKinds = map[string][2]string{
 	inboxSuggestion: {"你点了开始的建议", "suggestions you started"},
 }
 
-func lateNotice(rows []db.CountLateAssistantInboxRow, en bool) (title, body string) {
+func lateNotice(rows []db.CountLateAssistantInboxRow, en bool, when func(ms int64) string) (title, body string) {
 	parts := make([]string, 0, len(rows))
 	oldest := rows[0].Oldest
 	for _, r := range rows {
@@ -138,7 +138,7 @@ func lateNotice(rows []db.CountLateAssistantInboxRow, en bool) (title, body stri
 			parts = append(parts, fmt.Sprintf("%s %d 条", name[0], r.N))
 		}
 	}
-	at := time.UnixMilli(oldest).UTC().Format("2006-01-02 15:04 UTC")
+	at := when(oldest)
 	if en {
 		return "Results have not reached your assistant",
 			"Waiting for more than 24 hours: " + strings.Join(parts, "; ") + ". Oldest: " + at +

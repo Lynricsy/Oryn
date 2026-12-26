@@ -361,6 +361,11 @@
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",
+		"disk": {
+			"section": "Server storage",
+			"title": "Only {{free}} left on the server disk (of {{total}})",
+			"body": "Once it is full, Oryn cannot save anything new. Free up space on this disk or make it larger; this reminder goes away once there is enough room."
+		},
 		"upcoming": "Coming up",
 		"events": "Waiting for events",
 		"schedules": "Schedules",
@@ -1599,6 +1604,8 @@
 		"edit": "Edit",
 		"promote": "Send now",
 		"remove": "Remove",
+		"removed": "Queued message deleted",
+		"undo": "Undo",
 		"heading": "Queued",
 		"steering": "Steering",
 		"followUp": "Follow-up",
@@ -12431,6 +12438,10 @@
 				"expired": "The delivery expired",
 				"lost": "No result after 25 hours",
 				"turn_error": "The recap turn failed",
+				"aborted": "The recap turn was stopped",
+				"retry": "Automatic retry after an error",
+				"interrupted": "The recap turn was interrupted",
+				"retry_failed": "Failed again after one automatic retry",
 				"other": "Error: {{code}}"
 			},
 			"silentNote": "Read the material, didn't write a recap",

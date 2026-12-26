@@ -39,6 +39,7 @@ import {
 } from "../thread/AskBody";
 import { LostText } from "../thread/LostText";
 import { RequestFrame } from "../thread/UiRequestCard";
+import { CardScroll } from "../ui/CardScroll";
 import { Button, IconButton } from "../ui/primitives";
 
 /** 卡片在作答前过期、被撤回或在别处作答：写了一半的文字可以取回。 */
@@ -226,13 +227,14 @@ function QuestionCard({
 		settle.mutate(reply);
 	};
 	return (
+		// 只用来一起禁用；不参与排版，滚动区与底栏直接排在外框里（原因见 CardScroll）
 		<fieldset
 			disabled={busy}
 			data-question-id={q.id}
 			onKeyDown={pickByDigit}
-			className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0"
+			className="contents"
 		>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+			<CardScroll>
 				<QuestionBlock
 					stepped
 					q={q}
@@ -244,7 +246,7 @@ function QuestionCard({
 						})
 					}
 				/>
-			</div>
+			</CardScroll>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-t px-4 py-2.5">
 				<span className="min-w-0 flex-1 text-2xs text-faint">
 					{t("space.questions.expires", { time: formatDateTime(q.expiresAt) })}

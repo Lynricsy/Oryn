@@ -361,6 +361,11 @@
 	},
 	"attention": {
 		"botSection": "Bot 等你的",
+		"disk": {
+			"section": "服务器空间",
+			"title": "服务器磁盘只剩 {{free}}（共 {{total}}）",
+			"body": "写满后 Oryn 就存不下新内容了。请清理这块盘或扩容；空间够了，这条提醒会自动消失。"
+		},
 		"upcoming": "接下来",
 		"events": "在等的事件",
 		"schedules": "定时",
@@ -1599,6 +1604,8 @@
 		"edit": "编辑",
 		"promote": "提前发送",
 		"remove": "删除",
+		"removed": "已删除这条排队消息",
+		"undo": "撤销",
 		"heading": "排队中",
 		"steering": "引导",
 		"followUp": "排队",
@@ -12431,6 +12438,10 @@
 				"expired": "收件过期了",
 				"lost": "超过 25 小时没有结果",
 				"turn_error": "那一段出错了",
+				"aborted": "那一段被停止了",
+				"retry": "出错后自动重试的一次",
+				"interrupted": "那一段被打断了",
+				"retry_failed": "自动重试了一次，还是出错",
 				"other": "出错：{{code}}"
 			},
 			"silentNote": "看过素材，没写回顾",

@@ -21,17 +21,23 @@ export function assistantFileContentUrl(id: string, inline = false): string {
 	return inline ? `${base}?inline=true` : base;
 }
 
+/** `threadId` 缺省 = 全部文件；给出 = 该对话自己的 + 库内共享的 */
+export async function listAssistantFiles(
+	threadId?: string,
+): Promise<AssistantFile[]> {
+	return (
+		await unwrap(
+			api.GET("/api/v1/assistant/files", {
+				params: { query: threadId ? { threadId } : {} },
+			}),
+		)
+	).files;
+}
+
 export function useAssistantFiles(threadId?: string) {
 	return useQuery({
 		queryKey: libraryQk.list(threadId),
-		queryFn: async () =>
-			(
-				await unwrap(
-					api.GET("/api/v1/assistant/files", {
-						params: { query: threadId ? { threadId } : {} },
-					}),
-				)
-			).files,
+		queryFn: () => listAssistantFiles(threadId),
 	});
 }
 
