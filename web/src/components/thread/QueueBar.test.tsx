@@ -211,6 +211,16 @@ describe("QueueBar：引导与排队消息展示", () => {
 			q.cmd.mockRestore();
 		});
 
+		it("带着改稿的消息没能重新排队：改稿跟正文一起放回输入框", async () => {
+			const edited =
+				'改好了\n\n<oryn-draft-edits>\nThe user edited\n<draft kind="email" title="">\n新正文\n</draft>\n</oryn-draft-edits>';
+			const q = queue([item("f1", edited)], "failed");
+			await removeNth(0);
+			await undo();
+			expect(getComposerDraft(TID).insert?.text).toBe(edited);
+			q.cmd.mockRestore();
+		});
+
 		it("别的 agent 发来的消息删除后不给撤销：重新排队会变成主人发的", async () => {
 			const q = queue([
 				item(
