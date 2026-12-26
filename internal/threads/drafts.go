@@ -250,9 +250,12 @@ func cutTag(texts []string, tag string) bool {
 	return false
 }
 
-// draftsFollowLeaf 在叶子移动之后让送达标记跟着当前分支走：带过改稿的那条消息被退掉了，agent 看不到它，改回未送达；
+// draftsFollowLeafLocked 在叶子移动之后让送达标记跟着当前分支走：带过改稿的那条消息被退掉了，agent 看不到它，改回未送达；
 // 撤销回退、那条消息又回到分支上时恢复成已送达。标记只在转录里找得到那条消息时才动。失败只记日志。
-func (s *Service) draftsFollowLeaf(ctx context.Context, threadID string) {
+// 切换时 Core 新写的叶子（分支摘要、重答的提问）可能晚于应答入库：记下 draftsWait，入库后再核对。调用方持有 t.mu。
+func (s *Service) draftsFollowLeafLocked(ctx context.Context, t *thread) {
+	threadID := t.id
+	t.draftsWait = false
 	if err := func() error {
 		rows, err := s.st.Q.ListThreadDrafts(ctx, threadID)
 		if err != nil {
@@ -272,6 +275,10 @@ func (s *Service) draftsFollowLeaf(ctx context.Context, threadID string) {
 		branch, err := s.MessageBranch(ctx, threadID)
 		if err != nil {
 			return err
+		}
+		if n := len(branch.links); t.leaf != nil && *t.leaf != "" && (n == 0 || branch.links[n-1].EntryID != *t.leaf) {
+			t.draftsWait = true
+			return nil
 		}
 		seqs := branch.Seqs()
 		var on, off []string
