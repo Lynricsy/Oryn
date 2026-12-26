@@ -173,10 +173,15 @@ func (s *Service) redactToolError(ctx context.Context, c toolCtx, r threads.Host
 		return r
 	}
 	var a struct {
-		ThreadID string `json:"threadId"`
+		ThreadID string       `json:"threadId"`
+		Threads  []sendTarget `json:"threads"`
 	}
 	_ = json.Unmarshal(c.Args, &a) // 参数不合法时没有目标线程
-	red, err := s.readRedactor(ctx, c.reader(), a.ThreadID)
+	ids := []string{a.ThreadID}
+	for _, t := range a.Threads {
+		ids = append(ids, t.ThreadID)
+	}
+	red, err := s.readRedactor(ctx, c.reader(), ids...)
 	if err != nil {
 		withheld := failResult(err)
 		if r.Text == withheld.Text {
