@@ -92,6 +92,11 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
+|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
+|`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
+|`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
+|`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|
+|`POST /api/v1/orbs/{id}/git/turn-undo/restore`|`restoreOrbTurnUndo`|`thread?`；`TurnUndoRestoreRequest{id}`|`TurnUndoRestoreResult`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
 |`POST /api/v1/attachments`|`uploadAttachment`|`name`(必填), `threadId?`；体 `application/octet-stream`|`201 Attachment`|
@@ -201,6 +206,26 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
+
+**撤回一轮的文件改动（hello 特性 `turn-undo`；runner 与协调宿主没有）**
+
+|路由|实现要点|
+|---|---|
+|`GET /git/turns`|`GitTurnList`：主仓库与各就绪挂载里有快照的每一轮、净改动文件数、撤不了的原因，以及还没恢复的撤回。只读|
+|`POST /git/turn-undo/preview`|`TurnUndoPreviewRequest` → `TurnUndoPreview`。只读工作区，不写|
+|`GET /git/turn-undo/diff`|`mount?`、`from`、`to`（预览里的树 id）、`path`、`oldPath?`、`context?` → `GitFileDiff`|
+|`POST /git/turn-undo`|`TurnUndoRequest` → `TurnUndoRecord`|
+|`POST /git/turn-undo/restore`|`TurnUndoRestoreRequest` → `TurnUndoRestoreResult`|
+
+- **怎么判断**：每个文件比三份内容，这一轮开始时的树（目标）、结束时的树（基准）与工作区现在的样子。现在等于基准时直接换回目标；不等时用 `git merge-file` 只退掉这一轮的部分（`merged`）；合不了、二进制又被改过、改完又删掉的是 `conflict`。改名的新旧名字、文件与同名目录互换的两边绑成一项。几轮一起撤时从新到旧逐轮退，一个文件要么全部退完，要么不动。没有强制覆盖。
+- **不碰的**：被忽略的文件、子模块与嵌套仓库、上级路径是符号链接的、名字不是 UTF-8 的、`~/.oryn` 里的、检出来和磁盘上不逐字节相同的（换行转换、有损的过滤器、`assume-unchanged`），都是 `blocked`。快照里这一轮才出现、但可能早就在磁盘上的文件同样不删：按这一轮开始时的忽略规则本来就看不见的（改了 `.gitignore`、用 `add -f` 收进来的），`info/exclude` 与仓库外的忽略文件此后变过的，以及文件创建时间早于起拍的（文件系统不提供创建时间时不看这一条）；放回去就会被忽略的也不放。文件要换掉的同名目录是线程的工作目录、或设了特别权限时不撤。HEAD、分支、暂存区不变。
+- **指纹**：`token` 覆盖有这几轮改动的各仓库此刻的整个工作区、清单与清单里文件的权限。撤回时重新计算，对不上回 409 `turn_undo_stale`，一个文件也不写。清单外的文件变了也算。
+- **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
+- **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
+- **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
+- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+- **控制面**：五个接口都要 hello 特性 `turn-undo`，没有时 409 `orbd_outdated`。`git/turns` 不唤醒 orb，其余会唤醒。撤回与恢复要求这台 orb 上的线程全部空闲或出错，否则 409 `agent_working`（没跑完的后台任务也算在跑）；做完即触发一次「没推送的代码」留存。全局助手、Bot 与 Space 协调者不能调用（`apipolicy.go` 为 deny）。
+- **告诉 agent**：撤回与恢复都不另起一轮。扩展在主 agent 的 `before_agent_start` 里沿当前分支收集用户消息与已经说过的事，经 `orbd.sock` 的 `undo.notice`（`{turns: [{id, text}], told: []}` → `{text, told}`）问还有什么要说，有就附一条 `display:false` 的自定义消息 `oryn-turn-undo`，`details.told` 记下说过的。因此说没说过跟着对话分支走：只提分支上有的轮次；回退、撤销回退、切换分支、重新生成之后按那时的分支重新判断；没说过就恢复了的不提；说过之后恢复的再说一次放回来了。
 
 附件（`attachments` 特性；不经 REST 暴露）：
 
@@ -547,12 +572,12 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 
 - 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
-- 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`；不含文字输入、密钥、多选、多题、表单与计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
+- 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，以及 agent 用 `ask` 工具提的 HTML 表单里的单个单选题（控制面核对请求与正在执行的 `ask` 调用参数里的 `html` 逐字一致，并在存下的请求上记 `askTool`）；不含文字输入、密钥、多选、多题、扩展自己的表单、带图、链接或表格等按钮旁说不全的表单、计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
 - **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉或被撤下；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - **通知文字的语言**：服务端写的通知标题与正文（预算、定时、GitHub、换配置、后台研究、确认卡）在生成时按全局语言设置（`GET /api/v1/settings/language`）取中文或英文，站内、系统推送与第三方渠道同一份；改语言不改写已有通知。确认卡帧的 `title` / `message` 同样如此，中文标题与网页卡片是同一句，不含内部操作名。
 - **去掉排版符号**：`ask` / `askDialog` 与 Space 提问卡的通知正文、推送正文转成纯文本；工具审批（`select` / `confirm`）的文字原样保留。
-- 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}], markdown?}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内显示问题（`markdown: true` 是 agent 的提问（`ask` / `askDialog`），按排版显示；其余按原文纯文本，审批看到的就是会执行的命令）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
+- 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}], markdown?, ask?}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内显示问题（`markdown: true` 是 agent 的提问（`ask` / `askDialog`），按排版显示；其余按原文纯文本，审批看到的就是会执行的命令；`ask: true` 是核对过的 `ask` 工具提问，答案只交给 agent，手机首页只给这种提问就地作答，审批与确认要点进去看）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
 - 撤回：请求作答或取消（`InputResolved`）时，对**带按钮**且投递状态为 `sent` 的推送订阅尽力发一条 `{"v":1,"kind":"withdraw","id","tag"}`（不重试、不落投递行；Web Push 不设 `Topic`，免得在推送服务里顶掉同线程尚未送达的通知；`Urgency: normal`）。推送刚发出时请求恰好被作答（那时投递还没记成 `sent`）由发送方送达后复查补发。Apple 端点（Safari 不显示按钮、且每条推送都必须弹出通知）不发撤回。没有按钮的推送不撤回。设备只撤 `tag` 上仍显示着同一 `id` 的那一条：Android 直接取消；Service Worker 换成静默的「已在别处作答」（推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」），已作答的替换版不再改动。
 - 作答结果：Service Worker 以同 tag 的通知替换原通知（已作答 / 已在别处作答 / 失败时原文 + 一行错误并保留按钮），不打开窗口；按钮数超过浏览器的 `Notification.maxActions` 时一个都不显示。Android 见 [mobile.md](mobile.md)「在通知上作答」。
 - 实现：`internal/notify/actions.go`；测试 `internal/notify/actions_test.go`（按钮的判定矩阵、作答的 200 / 409 / 422 / 400 / 404、撤回与发送竞态）、`internal/api/notifications_test.go`（HTTP 映射）、`web/src/lib/sw.test.ts`。
@@ -5729,7 +5754,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。
 
-**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的标注器只有裁剪、箭头和编号（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
+**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的编辑器没有打码，其余工具都在（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。首页与线程的输入框共用同一套流程（`components/composer/useImageAnnotation.tsx`）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
 
 记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
 
@@ -5740,7 +5765,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
 |`GET /api/v1/threads/{id}/composer-draft/image-history`|`getComposerImageHistory`|输入框里的一张图以前是不是交给过 agent：`?ref=…&image=<sha256>&masked=` → `{history, fileKept}`。`sent`：同源或字节相同的图在本对话里已经发出或正在排队；`maybe`：写进过环境、结果不明、别的对话用过、来自文件库或来历查不清（不说明是哪条对话，别的对话的附件与不存在的一样）；`none`：没有依据，不等于从未发出。`masked` 查打好码的副本，只看同源里没遮全的版本。`fileKept`：文件库或环境里的原文件还在|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
-|`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
+|`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`、`…/derivations`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`、`recordHomeComposerDerivation`|首页输入框（还没有线程 id），`refs`、`parents` 只能是还没绑定线程的附件|
+|`GET /api/v1/composer/home-draft/image-history`|`getHomeComposerImageHistory`|首页输入框里的图：参数与应答同上。首页自己没发过，别的对话用过、来自文件库等只算 `maybe`|
 
 - **记录**：每条是（输入框, `ref`, `mark`），表示这个版本缺了这次打码。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，上传完成时按 `itemKey`（旧版页面按草稿里的条目）对应到附件 id。`ref` 还有任何一个没撤销的标记就不可发送。应答里的 `redactions` 说明各次打码：画完没有、什么时候、打码副本是哪个附件。
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
@@ -5763,7 +5789,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（消息已送达，会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的，Core 没有答复已撤回或已被取走）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。三件事互相独立、分开给出：消息（`status`）；原图是随消息直接发给模型的，还是只给了文件路径、无法确认 agent 是否打开过（`inline`）；环境磁盘上的副本（`copy`：`deleted` / `clearing` / `left`）。送达不说明图片被看过，副本删掉了也不说明没有被看过。没有哪条消息可以写上的副本单独列一条 `status: copy`，删掉后自动消失、不能收起。
 - **环境里的副本**：agent 随时能按路径打开投递过去的附件，所以附件变成不可发送之后，不论消息撤回了、送达了还是无法确认，文件都删掉。普通线程投递时登记在 `orb_attachment_copies`（迁移按已有附件补登；复制环境的 fork 连同登记一起带过去；换环境、换回、换到别的 provider、保存后恢复时，登记在改绑的同一事务里转到新环境，全部重新当作还在：搬过去的可能是删掉之前的磁盘；保存着的环境不清登记）。同一环境里各线程的附件彼此都读得到，任一线程就绪时把这台环境里要删的一起删掉，助手与 Space 对话共用协调宿主上的文件库目录，同步成功才在 `host_library_copies` 里记成已删除。删除请求没送到的，agent 就绪后先删掉、再放行排队的命令；连上之后 20 秒内仍删不掉时照常放行、继续重试，一直列着。环境已删除的直接结束。主人确认之后重新投递的不再删。agent 自己另存、截图得到的，以及断线期间它自己从磁盘读到的，管不到。
 - **撤回结果的变化**：结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 7 个操作一律被拒。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这些操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
 - **Web**：画出打码当即登记，本机立刻生效。画之前（标注器里）与完成之后（附件条下面，刷新、换设备后仍在）按 `image-history` 写明历史里、文件库或环境里还有没有原图；查不到、断网时按可能发过说。输入框里与它内容完全相同的别的图一起登记（作为副本的来源之一）、先不发送，写明原因，由主人逐张恢复；登记之后再加进来的同一张图仍是新附件。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
 - **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。
@@ -6746,7 +6772,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - Core 会话里的令牌由 Web 对号。
 - 控制面对象由控制面按线程解析。
 
-迁移 `0119_entry_embeds.sql`。
+迁移 `0119_entry_embeds.sql`、`0190_entry_embed_name.sql`。
 
 ### 写法（agent 侧，`schema/view-tools.json` 的 `embedGuide`）
 
@@ -6759,7 +6785,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 - 另外还认：
   - `agent:// issue:// pr:// session:// git:// mcp:// ssh://`（同输入框 `@` 提及）
   - `$$IMG|VID|ATT|MDL|SEC<n>$$`
-- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。工作线程的媒体快照不带文件名（也不为此唤醒环境），与分享页、已删除的文件一样按解码后的写法显示。
+- **本地路径**：绝对路径、`~/…`、`file://…`，或相对会话 cwd 的路径。先按 URL 规则去掉 `?query` 与 `#fragment`、百分号解码一次；文件不存在时再按字面找（文件名里本来就有 `%20`、`#`、`?`）。不成对的 `%` 原样保留。候选路径与顺序见 `embedref.Paths`，Web 的 `localPaths` 与它一致。显示与下载用的文件名取实际找到的那个文件：文件库的按 id 查登记的名字，活读的按 stat 命中的路径。媒体快照带着 orbd 实际读到的文件名（`EntryEmbed.name`），线程页与分享页据此显示，不为此唤醒环境；较早的快照没有，与已删除的文件一样按解码后的写法显示。
 - **独占一段**：段落去掉空白后只剩一个引用节点时，渲染成块级（卡片或内嵌）；否则是行内药丸。`![…]` 的媒体无论位置都内嵌。代码 span 与代码块里的一律不处理。
 - **注入**：与 `writingGuide` 同条件、同位置。
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
@@ -6788,7 +6814,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - size 不超过 100 MiB。
   - target 不超过 1024 字节，且是合法 UTF-8。
   - 每行最多 16 项，同一个 target 只取第一项。
-- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
+- **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, name, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
 - **Space 协调者与两种研究员的回复**：协调宿主是共用的沙箱，它们都不能读里面的文件，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)` 与 `[…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库，不限媒体：
   - 写法由 `list_files` 的 `link` 给出，协调者照抄。文件名带着要遮住的值时没有 `link`，这种文件不能发。

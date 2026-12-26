@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // 写作块改稿：用户在转录里就地修改 agent 起草的写作块（draft-email / draft-message / draft-doc 围栏），
@@ -199,6 +200,7 @@ func (s *Service) restoreDrafts(ctx context.Context, threadID string, marks []dr
 
 // unsendDrafts 把取回的排队消息（data 是 abort_and_restore_queue 的应答）带过的改稿改回未送达：正文放回输入框时改稿块会剥掉，
 // 再发时由 takePendingDrafts 重新附上。按改稿块的内容认，控制面重启过也认得；送达之后又改过的本来就会再附，不动。
+// 从最新的往回认，认出一份就从正文里去掉一份：内容相同、agent 早已读过的那份不会跟着再附。
 func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte) {
 	if !bytes.Contains(data, []byte("oryn-draft-edits")) {
 		return
@@ -218,20 +220,102 @@ func (s *Service) unsendDrafts(ctx context.Context, threadID string, data []byte
 		slog.Warn("threads: 读取取回的改稿失败", "thread", threadID, "err", err)
 		return
 	}
+	var texts []string
+	for _, e := range append(d.Steering, d.FollowUp...) {
+		texts = append(texts, argSpacing.Replace(e.Text))
+	}
 	var marks []draftMark
 	// 记 0 而不是清空：说不准更早的版本 agent 有没有读过。清空了，网页「恢复原稿」会当它从没送到过，不再告诉 agent
 	earlier := new(int64)
-	for _, r := range rows {
+	for _, r := range slices.Backward(rows) {
 		if r.DeliveredAt == nil || *r.DeliveredAt != r.UpdatedAt {
 			continue
 		}
-		tag := draftTag(draftFromRow(r))
-		if slices.ContainsFunc(append(d.Steering, d.FollowUp...), func(e entry) bool { return strings.Contains(e.Text, tag) }) {
+		tag := argSpacing.Replace(draftTag(draftFromRow(r)))
+		if cutTag(texts, tag) {
 			marks = append(marks, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt, prev: earlier})
 		}
 	}
 	s.restoreDrafts(ctx, threadID, marks)
 }
+
+// cutTag 从第一段含有 tag 的正文里去掉它，报告有没有找到。
+func cutTag(texts []string, tag string) bool {
+	for i, text := range texts {
+		if before, after, ok := strings.Cut(text, tag); ok {
+			texts[i] = before + after
+			return true
+		}
+	}
+	return false
+}
+
+// draftsFollowLeafLocked 在叶子移动之后让送达标记跟着当前分支走：带过改稿的那条消息被退掉了，agent 看不到它，改回未送达；
+// 撤销回退、那条消息又回到分支上时恢复成已送达。标记只在转录里找得到那条消息时才动。失败只记日志。
+// 切换时 Core 新写的叶子（分支摘要、重答的提问）可能晚于应答入库：记下 draftsWait，入库后再核对。调用方持有 t.mu。
+func (s *Service) draftsFollowLeafLocked(ctx context.Context, t *thread) {
+	threadID := t.id
+	t.draftsWait = false
+	if err := func() error {
+		rows, err := s.st.Q.ListThreadDrafts(ctx, threadID)
+		if err != nil {
+			return err
+		}
+		// 当前这一版送到过的（见 unsendDrafts：改回未送达时记 0）
+		rows = slices.DeleteFunc(rows, func(r db.ThreadDraft) bool {
+			return r.DeliveredAt == nil || *r.DeliveredAt != r.UpdatedAt && *r.DeliveredAt != 0
+		})
+		if len(rows) == 0 {
+			return nil
+		}
+		msgs, err := s.st.Q.ListDraftEditMessages(ctx, threadID)
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		branch, err := s.MessageBranch(ctx, threadID)
+		if err != nil {
+			return err
+		}
+		if n := len(branch.links); t.leaf != nil && *t.leaf != "" && (n == 0 || branch.links[n-1].EntryID != *t.leaf) {
+			t.draftsWait = true
+			return nil
+		}
+		seqs := branch.Seqs()
+		var on, off []string
+		for _, m := range msgs {
+			role, text := transcript.LineText(transcript.Entry{Type: "message", Payload: m.Payload})
+			if role != "user" {
+				continue
+			}
+			if _, ok := seqs[m.Seq]; ok {
+				on = append(on, argSpacing.Replace(text))
+			} else {
+				off = append(off, argSpacing.Replace(text))
+			}
+		}
+		var lost []draftMark
+		for _, r := range rows {
+			tag := argSpacing.Replace(draftTag(draftFromRow(r)))
+			switch {
+			case cutTag(on, tag):
+				if err := s.st.Q.MarkThreadDraftDelivered(ctx, db.MarkThreadDraftDeliveredParams{
+					UpdatedAt: &r.UpdatedAt, ThreadID: threadID, EntryID: r.EntryID, Block: r.Block,
+				}); err != nil {
+					return err
+				}
+			case *r.DeliveredAt != 0 && cutTag(off, tag):
+				lost = append(lost, draftMark{entryID: r.EntryID, block: r.Block, updatedAt: r.UpdatedAt, prev: new(int64)})
+			}
+		}
+		s.restoreDrafts(ctx, threadID, lost)
+		return nil
+	}(); err != nil {
+		slog.Warn("threads: 按当前分支核对改稿失败", "thread", threadID, "err", err)
+	}
+}
+
+// argSpacing 去掉 Core 展开模板命令（`/名字 参数`）时会改动的字符：参数两侧的引号、连续的空格与制表符。比对正文时两边都先去掉。
+var argSpacing = strings.NewReplacer(`"`, "", "'", "", " ", "", "\t", "")
 
 // draftAttrEscaper 转义改稿块属性值。
 var draftAttrEscaper = strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;")

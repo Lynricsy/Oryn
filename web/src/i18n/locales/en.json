@@ -402,6 +402,17 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs",
 		"waited": "Waited {{d}}",
+		"home": {
+			"menu_one": "Sidebar, {{count}} waiting for you",
+			"menu_other": "Sidebar, {{count}} waiting for you",
+			"failed": "Failed conversations",
+			"count_one": "{{count}}",
+			"count_other": "{{count}}",
+			"each": "One by one",
+			"all_one": "See all {{count}}",
+			"all_other": "See all {{count}}",
+			"review": "Review and decide"
+		},
 		"quick": {
 			"title": "Waiting for you",
 			"count": "{{i}} of {{n}}",
@@ -12822,26 +12833,51 @@
 		}
 	},
 	"imageAnnotator": {
-		"title": "Annotated copy",
-		"open": "Annotate {{name}}",
-		"copy": "Annotate a copy",
+		"title": "Edit image",
+		"open": "Edit {{name}}",
+		"copy": "Edit a copy",
 		"done": "Done",
-		"tools": "Annotation tools",
+		"tools": "Editing tools",
+		"options": "Tool options",
 		"tool": {
-			"crop": "Crop",
+			"select": "Select",
+			"pen": "Pen",
+			"highlighter": "Highlighter",
 			"arrow": "Arrow",
+			"rect": "Rectangle",
+			"ellipse": "Ellipse",
+			"text": "Text",
 			"number": "Number",
-			"redact": "Redact"
+			"redact": "Redact",
+			"crop": "Crop"
 		},
 		"hint": {
-			"crop": "Drag out the area to keep",
-			"arrow": "Drag from the start to where the arrow points",
-			"number": "Tap to drop a numbered marker; numbers count up",
+			"select": "Pick something you drew to move, resize or delete it",
+			"selected": "Drag a corner to resize",
+			"crop": "Drag out or adjust the area to keep",
 			"redact": "Drag over the area to hide; it is covered with an opaque solid block"
 		},
+		"color": {
+			"red": "Red",
+			"yellow": "Yellow",
+			"green": "Green",
+			"blue": "Blue",
+			"black": "Black",
+			"white": "White"
+		},
+		"size": {
+			"thin": "Thin",
+			"medium": "Medium",
+			"thick": "Thick"
+		},
+		"remove": "Delete selection",
+		"cropReset": "Reset",
+		"cropApply": "Apply crop",
+		"about": "What happens to the original",
+		"discard": "Discard edits",
 		"undo": "Undo",
 		"redo": "Redo",
-		"canvas": "Annotation canvas for {{name}}",
+		"canvas": "Editing canvas for {{name}}",
 		"loadFailed": "Couldn't load the image: {{error}}",
 		"notReplaced": "Copy not added: {{reason}}. The original was removed from the draft and won’t be sent. Your edits are kept. Crop and press Done again.",
 		"gone": "The original attachment is no longer in the draft",
@@ -12852,11 +12888,11 @@
 			"remove": "Remove this image",
 			"keep": "Discard redaction, keep original"
 		},
-		"added": "Annotated copy added to the draft",
+		"added": "Edited copy added to the draft",
 		"origin": {
-			"uploaded": "The original is already uploaded to Oryn, but it won't go with this message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
-			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
-			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
+			"uploaded": "The original is already uploaded to Oryn, but it won't go with this message: when you finish, the draft's original is replaced by this edited copy (the exported PNG drops EXIF and other metadata).",
+			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this edited copy (the exported PNG drops EXIF and other metadata).",
+			"chat": "The edited copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
 		},
 		"onCopy": "Continuing on the redacted copy, so everything already hidden stays hidden.",
 		"useOriginal": "Use the one I picked",
@@ -12864,17 +12900,17 @@
 		"resumes": "The last redaction of this image wasn't finished and what you drew wasn't kept. Cover everything you meant to hide; finishing now completes it.",
 		"download": "Download copy",
 		"copyPng": "Copy image",
-		"addedElsewhere": "The annotated copy is in the draft of “{{title}}”",
+		"addedElsewhere": "The edited copy is in the draft of “{{title}}”",
 		"threadGone": "This conversation has been deleted, so the copy has nowhere to go. Download or copy it instead",
 		"threadArchived": "This conversation is archived, so the copy can’t be added. Download or copy it, or unarchive the conversation and press Done again",
 		"fate": {
-			"delivered": "This message has been delivered; the image in it won't change. The annotated copy goes into the composer.",
+			"delivered": "This message has been delivered; the image in it won't change. The edited copy goes into the composer.",
 			"removed": "This message was removed from the queue and wasn't sent. Your edits are kept; the copy goes into the composer when you finish.",
-			"unknown": "This message is no longer queued, and we can't tell whether it was sent. The annotated copy goes into the composer."
+			"unknown": "This message is no longer queued, and we can't tell whether it was sent. The edited copy goes into the composer."
 		},
 		"scope": "Redacting only affects this attachment in what you're about to send. It doesn't remove originals already in the conversation history; those images may still be sent with later requests and when you switch models.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
-		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
+		"appended": "The draft just switched to the other device's version, so the edited copy was added at the end",
 		"appendedRedacted": "The draft just switched to another device's version, so the redacted copy was added at the end; the unredacted one doesn't go with this send",
 		"noRedact": "This image was already sent, or isn't in what you're about to send. Redacting can't take it back, so it isn't offered here. Redact images in the composer, before you send them.",
 		"history": {

@@ -120,6 +120,7 @@ export function EmbedMedia({
 			!snap &&
 			!live,
 		!live && (!!snap || libraryUrl !== undefined),
+		snap?.name,
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
 	const library =
@@ -164,6 +165,7 @@ export function EmbedMedia({
 						src={src}
 						alt={alt}
 						title={title}
+						data-filename={source.kind === "local" ? name : undefined}
 						loading="lazy"
 						referrerPolicy="no-referrer"
 						onError={onError}
@@ -312,7 +314,8 @@ function SvgImage({
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
-	if (q.data) return <img src={q.data} alt={alt} title={title} />;
+	if (q.data)
+		return <img src={q.data} alt={alt} title={title} data-filename={name} />;
 	return (
 		<MediaPlaceholder
 			kind="image"

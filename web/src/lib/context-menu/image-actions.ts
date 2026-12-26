@@ -103,6 +103,8 @@ export function imageGroup(
 	src: string,
 	askThreadId: string | null,
 	origin?: ChatImageOrigin,
+	/** 图片的真实文件名（知道时给）：下载与分享用它 */
+	filename?: string,
 ): MenuGroup {
 	const items: MenuGroup["items"] = [];
 	if (canCopyImage())
@@ -116,7 +118,7 @@ export function imageGroup(
 		key: "download",
 		icon: "download",
 		label: i18n.t("contextMenu.downloadImage"),
-		onSelect: () => downloadImage(src),
+		onSelect: () => downloadImage(src, filename),
 	});
 	items.push({
 		key: "shareImage",
@@ -128,7 +130,8 @@ export function imageGroup(
 					openShareSheet({
 						files: [
 							{
-								name: `image-${Date.now()}.${extOf(src, blob.type)}`,
+								name:
+									filename || `image-${Date.now()}.${extOf(src, blob.type)}`,
 								blob,
 							},
 						],

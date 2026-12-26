@@ -295,3 +295,29 @@ func TestEmbedsOfExactIDs(t *testing.T) {
 	snapshot := []apigen.EntryEmbed{{Target: "a.png", Sha256: shaOf('a'), Size: 1, Mime: "image/png"}}
 	assert.Equal(t, map[string][]apigen.EntryEmbed{key: snapshot, "01": snapshot}, got)
 }
+
+// 快照的文件名随条目带出；旧 orbd 不报、报的不是目标可能指的名字时没有这个字段，快照照常收下。
+func TestIngestEntryEmbedNames(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	embed := func(target string, c byte, name *string) apigen.LinkCtlEntryEmbed {
+		return apigen.LinkCtlEntryEmbed{Line: 0, Target: target, Sha256: shaOf(c), Size: 1, Mime: "image/png", Name: name}
+	}
+	f.appendEmbeds(th, orb, 0, []apigen.LinkCtlEntryEmbed{
+		embed("out/raw%20a.png", 'a', new("raw%20a.png")),
+		embed("out/b%20b.png", 'b', new("b b.png")),
+		embed("c%20c.png", 'c', nil),
+		embed("d%20d.png", 'd', new("../secret.png")),
+	}, embedMsg("a1", "", "assistant", "![](out/raw%20a.png) ![](out/b%20b.png) ![](c%20c.png) ![](d%20d.png)"))
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 1)
+	got := map[string]*string{}
+	for _, e := range page.Entries[0].Embeds {
+		got[e.Target] = e.Name
+	}
+	assert.Equal(t, map[string]*string{
+		"out/raw%20a.png": new("raw%20a.png"), "out/b%20b.png": new("b b.png"), "c%20c.png": nil, "d%20d.png": nil,
+	}, got)
+}

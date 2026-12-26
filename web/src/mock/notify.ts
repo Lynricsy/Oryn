@@ -173,6 +173,7 @@ function seed(): State {
 			deliveries: [],
 			quickAnswer: {
 				question: "同一定时任务的历次运行，侧栏里默认怎么显示？",
+				ask: true,
 				options: [
 					{ i: 0, label: "折叠成一行" },
 					{ i: 1, label: "全部展开" },
@@ -191,7 +192,6 @@ function seed(): State {
 			quickAnswer: {
 				question:
 					"允许执行 `docker exec orb-7f3c pkill -HUP -x orbd`？\n让冻结后恢复的容器里的 orbd 重新连上控制面。",
-				markdown: true,
 				options: [
 					{ i: 0, label: "允许" },
 					{ i: 1, label: "拒绝" },

@@ -226,3 +226,51 @@ func TestUnsupported(t *testing.T) {
 		assert.ErrorIs(t, err, ErrUnsupported)
 	}
 }
+
+// 核对过来自 ask 工具的单个单选题可一触作答并标为 Ask；来源不明、说不全、选项对不回唯一值的都不算。
+func TestSingleChoiceForm(t *testing.T) {
+	form := func(html string) json.RawMessage {
+		b, _ := json.Marshal(html)
+		return raw(`{"type":"extension_ui_request","id":"f","method":"form","html":` + string(b) + `}`)
+	}
+	const radios = `<fieldset><legend>放哪里？</legend><label><input type="radio" name="s" value="a" checked> <b>SQLite</b> 本机</label><label><input type="radio" name="s" value="b"> Redis</label></fieldset>`
+	whole := form(`<form><p>会话在内存里。</p>` + radios + `</form>`)
+	c, ok := SingleChoice(MarkAskTool(whole), Labels{})
+	require.True(t, ok)
+	assert.Equal(t, Choice{Text: "放哪里？\n会话在内存里。", Options: []string{"SQLite 本机" + RecommendedMark, "Redis"}, Ask: true}, c)
+	_, ok = SingleChoice(whole, Labels{})
+	assert.False(t, ok, "扩展与审批的表单和它长得一样，没有标记就不认")
+
+	radio := func(attrs, label string) string {
+		return `<label><input type="radio" name="s" ` + attrs + `> ` + label + `</label>`
+	}
+	legend := func(body string) string {
+		return `<form><fieldset><legend>继续吗？</legend>` + body + `</fieldset></form>`
+	}
+	for name, html := range map[string]string{
+		"带表格":       `<form><table><tr><td>对比</td></tr></table>` + radios + `</form>`,
+		"带图":        `<form><img src="a.png" alt="图">` + radios + `</form>`,
+		"带链接":       `<form><p>见<a href="https://x">说明</a></p>` + radios + `</form>`,
+		"散落的文字":     `<form><div>会删掉旧数据</div>` + radios + `</form>`,
+		"和选项同段的说明":  legend(`<p>继续会删除旧数据。` + radio(`value="y"`, "继续") + radio(`value="n"`, "取消") + `</p>`),
+		"选项文字不在标签里": legend(`<input type="radio" name="s" value="y" id="y"><label for="y">继续</label>` + radio(`value="n"`, "取消")),
+		"嵌套列表":      `<form><ul><li>可选：<ul><li>1</li><li>2</li></ul></li></ul>` + radios + `</form>`,
+		"还有别的题":     `<form>` + radios + `<label>备注 <input name="n"></label></form>`,
+		"没写值":       legend(radio("", "保留") + radio("", "删除")),
+		"值重复":       legend(radio(`value="x"`, "保留") + radio(`value="x"`, "删除")),
+		"名字重复":      legend(radio(`value="x"`, "保留") + radio(`value="y"`, "保留")),
+		"预选了两项":     legend(radio(`value="x" checked`, "保留") + radio(`value="y" checked`, "删除")),
+	} {
+		_, ok := SingleChoice(MarkAskTool(form(html)), Labels{})
+		assert.False(t, ok, name)
+	}
+	for _, f := range []string{
+		`{"type":"extension_ui_request","id":"q","method":"ask","questions":[{"id":"q","question":"ok?","options":[{"label":"Approve"},{"label":"Abort"}]}]}`,
+		`{"type":"extension_ui_request","id":"s","method":"select","title":"Allow tool: bash","options":["Approve","Deny"]}`,
+		`{"type":"extension_ui_request","id":"c","method":"confirm","title":"Overwrite?"}`,
+	} {
+		c, ok := SingleChoice(raw(f), Labels{})
+		require.True(t, ok)
+		assert.False(t, c.Ask, "审批、确认与扩展的提问不能当成 agent 的普通提问")
+	}
+}

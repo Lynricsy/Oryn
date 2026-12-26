@@ -727,3 +727,6 @@ func (*Service) InputResolved(string, string)      {}
 func (*Service) Seen(string)                       {}
 func (*Service) TurnEnded(threads.TurnEvent)       {}
 func (*Service) EntriesAppended(string)            {}
+
+// CodeChanged 在回合之外改了工作区（撤回、恢复一轮的文件改动）时触发留存：不等下一轮，否则换环境时放回来的还是改之前的。
+func (s *Service) CodeChanged(orbID string) { s.code.mark(orbID) }

@@ -49,6 +49,7 @@ import {
 } from "../api/queries";
 import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
+import { HomeWaiting } from "../components/attention/HomeWaiting";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
 import {
@@ -59,10 +60,12 @@ import {
 	syncedAttachments,
 } from "../components/composer/attachments-core";
 import { ComposerConflicts } from "../components/composer/ComposerConflicts";
+import { RedactedHistoryNotes } from "../components/composer/redaction-history";
 import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
+import { useInboxCounts } from "../components/layout/inbox-counts";
 import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
@@ -120,6 +123,7 @@ import {
 	useExpandedInput,
 	useGrowingInput,
 } from "../components/composer/useGrowingInput";
+import { useImageAnnotation } from "../components/composer/useImageAnnotation";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
@@ -306,6 +310,7 @@ export function HomePage(): ReactNode {
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
+	const { you } = useInboxCounts();
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
@@ -480,6 +485,11 @@ export function HomePage(): ReactNode {
 			for (const k of keys) att.remove(k);
 		},
 	});
+	const removeAttachment = (key: string) => {
+		tok.dropAttachmentTokens([key]);
+		att.remove(key);
+	};
+	const annotation = useImageAnnotation(HOME_COMPOSER, att, removeAttachment);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
 	const cards = useMemo(
 		() => cardTokens(tokensInText(prompt, tokens)),
@@ -921,11 +931,13 @@ export function HomePage(): ReactNode {
 	// 断网时按了发送：等连上再发，那时按输入框里的内容发，之前可以取消。请求还没有发出去，不会新建两条
 	const online = useConnection((s) => s.status === "open");
 	const [waitingOnline, setWaitingOnline] = useState(false);
+	// 正在编辑图片时等编辑完：换上副本之前发出去的还是原图
+	const ready = online && !annotation.editor;
 	useEffect(() => {
-		if (!waitingOnline || !online) return;
+		if (!waitingOnline || !ready) return;
 		setWaitingOnline(false);
 		void submitRef.current();
-	}, [waitingOnline, online]);
+	}, [waitingOnline, ready]);
 	const waitingRef = useRef(waitingOnline);
 	waitingRef.current = waitingOnline;
 	useEffect(
@@ -1481,12 +1493,25 @@ export function HomePage(): ReactNode {
 						</button>
 					) : (
 						sidebarToggle && (
-							<IconButton
-								icon={bp === "expanded" ? "sidebar" : "menu"}
-								label={t("nav.sidebar")}
-								data-sidebar-toggle=""
-								onClick={() => uiStore.getState().toggleSidebar()}
-							/>
+							<span className="relative inline-flex">
+								<IconButton
+									icon={bp === "expanded" ? "sidebar" : "menu"}
+									label={
+										compact && you > 0
+											? t("attention.home.menu", { count: you })
+											: t("nav.sidebar")
+									}
+									data-sidebar-toggle=""
+									onClick={() => uiStore.getState().toggleSidebar()}
+								/>
+								{compact && you > 0 && (
+									<span
+										aria-hidden
+										data-menu-dot=""
+										className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-[var(--panel)]"
+									/>
+								)}
+							</span>
 						)
 					)}
 					<span className="min-w-0 flex-1" />
@@ -1553,7 +1578,9 @@ export function HomePage(): ReactNode {
 								{/* 密钥询问停靠在输入框上方（不弹窗） */}
 								{!expanded && tok.dialogs}
 								<ComposerConflicts threadId={HOME_COMPOSER} inputRef={ref} />
-								{(att.items.length > 0 || cards.length > 0) && (
+								{(att.items.length > 0 ||
+									cards.length > 0 ||
+									annotation.editor) && (
 									<Suspense
 										fallback={
 											<ul className="flex flex-wrap gap-2 px-3 pt-3">
@@ -1571,11 +1598,11 @@ export function HomePage(): ReactNode {
 										<LazyAttachmentStrip
 											items={att.items}
 											kept
-											onRemove={(key) => {
-												tok.dropAttachmentTokens([key]);
-												att.remove(key);
-											}}
+											onRemove={removeAttachment}
 											onRetry={att.retry}
+											// 正在创建时这批附件已经随请求发出，换不了
+											onAnnotate={busy ? undefined : annotation.open}
+											editor={annotation.editor}
 											review={att.review}
 											extra={
 												cards.length > 0 ? (
@@ -1589,6 +1616,10 @@ export function HomePage(): ReactNode {
 										/>
 									</Suspense>
 								)}
+								<RedactedHistoryNotes
+									threadId={HOME_COMPOSER}
+									items={att.items}
+								/>
 								{started && (
 									<div
 										data-testid="home-start-mode-chip"
@@ -1952,6 +1983,7 @@ export function HomePage(): ReactNode {
 						</p>
 					)}
 					<SetupGuide />
+					{compact && <HomeWaiting />}
 					{blocked && missing.names.length > 0 && (
 						<div className="mt-2">
 							<MissingAttachments

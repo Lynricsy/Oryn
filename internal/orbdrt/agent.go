@@ -1245,6 +1245,7 @@ func (s *supervisor) run(p *proc) {
 				p.kill()
 			}
 			<-p.exited
+			t.r.turns.stop(t.id)
 			code, tail = p.exitCode, p.stderr.String()
 			midTurn = p.turnActive.Load()
 			stalled = err != nil && startStalled(err, tail)
@@ -1340,6 +1341,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	if s.stopped() {
 		return nil, errors.New("stopped")
 	}
+	t.r.turns.drop(t.id)
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		return nil, err
