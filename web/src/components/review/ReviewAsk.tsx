@@ -21,7 +21,7 @@ import { AskBody } from "../thread/AskBody";
 import { AskSendStatus } from "../thread/AskSendStatus";
 import { RequestFrame, UiRequestCard } from "../thread/UiRequestCard";
 import { Button } from "../ui/primitives";
-import { joinable, MoodFace, useFaceOf, WhoFace } from "./who";
+import { MoodFace, useFaceOf, WhoFace } from "./who";
 
 type ReviewRequest = ExtensionUiRequestOf<"ask">;
 
@@ -74,7 +74,8 @@ function useLastWords(threadId: string): string | undefined {
 					isRecord(c) && c.type === "text" ? String(c.text) : [],
 				)
 				.join(" ")
-				.replace(/[*_`#>]+/g, "")
+				.replace(/^```.*$/gm, "")
+				.replace(/[*`#>]+/g, "")
 				.replace(/\s+/g, " ")
 				.trim();
 			if (text) return text;
@@ -175,7 +176,7 @@ function Failed({ threadId, req, review, detail }: CardProps): ReactNode {
 				<MoodFace face={face} size={34} mood="alert" />
 				<div className="min-w-0">
 					<h3 className="truncate font-semibold text-[14px] leading-5">
-						{t("crosscheck.failedTitle", { name: joinable(face.name) })}
+						{t("crosscheck.failedTitle", { name: face.name })}
 					</h3>
 					<p
 						className="truncate text-muted text-xs"

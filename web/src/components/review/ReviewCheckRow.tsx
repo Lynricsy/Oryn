@@ -16,7 +16,7 @@ import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { ReviewItems } from "./ReviewItems";
 import { showCheck } from "./ReviewRail";
-import { joinable, MoodFace, useFaceOf } from "./who";
+import { MoodFace, useFaceOf } from "./who";
 
 const LINE =
 	"mt-2 flex min-h-8 w-full items-center gap-2 rounded-md px-1 text-left text-[12.5px] text-muted transition-colors hover:text-fg";
@@ -58,7 +58,7 @@ export function ReviewCheckRow({ checkId }: { checkId: string }): ReactNode {
 	const check = step?.check;
 	if (!check) return null;
 	const face = faceOf(checkerOf(check));
-	const name = joinable(face.name);
+	const name = face.name;
 	const go = () => showCheck(threadId, checkId);
 	const chevron = (
 		<Icon name="chevronRight" size={11} className="shrink-0 text-ghost" />

@@ -13,7 +13,7 @@ import {
 import { roleDefaultGlyph } from "../../lib/avatar-defaults";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import type { Who } from "../../lib/review";
-import { modelLabel } from "../transcript/model-label";
+import { modelLabel } from "../../lib/user-tokens";
 import {
 	AgentRing,
 	type AgentVisualState,
@@ -27,7 +27,6 @@ import { ModelLogo } from "../ui/ModelLogo";
 type Identity = { avatarIcon?: string; avatarImage?: string };
 
 export interface Face {
-	/** 接在汉字前的名字：西文结尾时带一个空格 */
 	name: string;
 	/** 悬停提示：名字，和背后的模型 */
 	tip: string;
@@ -45,10 +44,6 @@ function splitModel(selector: string) {
 	return { provider: selector.slice(0, at), id: selector.slice(at + 1) };
 }
 
-/** 汉字接在西文名字后面时留一个空格。 */
-export const joinable = (name: string): string =>
-	/[A-Za-z0-9]$/.test(name) ? `${name} ` : name;
-
 /** 解析「谁」的头像和名字；查询没到时先给名字和默认头像。 */
 export function useFaceOf(): (who: Who) => Face {
 	const { t } = useTranslation();
@@ -58,9 +53,8 @@ export function useFaceOf(): (who: Who) => Face {
 	return useCallback(
 		(who: Who): Face => {
 			const model = who.model ? splitModel(who.model) : undefined;
-			const label = model && modelLabel(model);
 			const withModel = (name: string) =>
-				label ? `${name} · ${label.full}` : name;
+				who.model ? `${name} · ${who.model}` : name;
 			if (who.agent) {
 				const f = agentFace(agents, who.agent);
 				return {
@@ -71,8 +65,13 @@ export function useFaceOf(): (who: Who) => Face {
 					glyph: f.glyph,
 				};
 			}
-			if (!who.role && model && label)
-				return { name: label.short, tip: label.full, kind: "model", model };
+			if (!who.role && who.model && model)
+				return {
+					name: modelLabel(who.model, undefined),
+					tip: who.model,
+					kind: "model",
+					model,
+				};
 			const nameOf = (role: string) =>
 				roles?.find((r) => r.role === role)?.name ||
 				(Object.hasOwn(BUILTIN_ROLE_NAMES, role)

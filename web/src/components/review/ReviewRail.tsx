@@ -4,6 +4,7 @@
  */
 import {
 	type ReactNode,
+	useEffect,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -468,6 +469,11 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 	const [open, setOpen] = useState(false);
 	const { box, remember } = useFlip(open);
 	const review = detail.review;
+	const cramped = phone && review?.state === "asking";
+	// 手机上要主人定时，提问卡先占地方
+	useEffect(() => {
+		if (cramped) setOpen(false);
+	}, [cramped]);
 	const stops = useMemo(() => stopsOf(t, detail, agent), [t, detail, agent]);
 	const active = reviewActive(review);
 	const now = useTicker(active);

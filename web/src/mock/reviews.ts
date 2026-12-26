@@ -91,11 +91,6 @@ export class MockReviews {
 	/** 做不了时返回 undefined（409）。 */
 	act(id: string, body: S["ThreadReviewActionRequest"]): Review | undefined {
 		const r = this.host.thread(id)?.review;
-		const card = this.cards.get(id);
-		if (card && r?.state === "asking") {
-			this.cards.delete(id);
-			this.host.withdraw(id, card);
-		}
 		switch (body.action) {
 			case "check":
 				if (this.host.thread(id)?.state !== "idle" || r?.state === "checking")
@@ -168,6 +163,11 @@ export class MockReviews {
 	}
 
 	private enter(id: string, state: Review["state"], p: Partial<Review> = {}) {
+		const card = this.cards.get(id);
+		if (card) {
+			this.cards.delete(id);
+			this.host.withdraw(id, card);
+		}
 		if (state === "working" || state === "fixing")
 			this.push(id, { kind: "work", at: Date.now(), costUsd: 0 });
 		this.patch(id, {
@@ -240,7 +240,7 @@ export class MockReviews {
 						end: Date.now(),
 						how,
 						costUsd: 0.62,
-						model: "anthropic/claude-opus-5-6",
+						model: "anthropic/claude-sonnet-5",
 					}
 				: s,
 		);

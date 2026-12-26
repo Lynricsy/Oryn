@@ -8,7 +8,7 @@ import type { Thread } from "../../api/client";
 import { workThreadPath } from "../../lib/bots";
 import { checkerOf, type Review, whyText } from "../../lib/review";
 import { uiStore } from "../../state/ui";
-import { joinable, type Mood, MoodFace, useFaceOf } from "../review/who";
+import { type Mood, MoodFace, useFaceOf } from "../review/who";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Icon } from "../ui/icons";
 import { usePaneLink } from "./pane-parts";
@@ -169,7 +169,9 @@ function Row({
 					uiStore.getState().enterReview(thread.id);
 					anchor.onClick(e);
 				}}
-				title={`${joinable(face.name)}${verb}${verb ? "，" : ""}${t("crosscheck.viewCheck")}`}
+				title={[face.name, verb, t("crosscheck.viewCheck")]
+					.filter(Boolean)
+					.join(" · ")}
 				className={`sb-row relative flex min-h-8 w-full flex-col justify-center rounded-lg py-1 pr-2 text-left text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)] ${phase === "check" ? "text-fg" : "text-muted hover:text-fg"}`}
 				style={{ paddingLeft: `calc(${pad} + ${AVATAR + 6 + GAP}px)` }}
 			>
@@ -248,7 +250,7 @@ export function ReviewBranch({
 /** 查过了以后线程行上只剩这个小标记。 */
 export function ReviewMark({ review: r }: { review: Review }): ReactNode {
 	const { t } = useTranslation();
-	const name = joinable(useFaceOf()(checkerOf(r)).name);
+	const name = useFaceOf()(checkerOf(r)).name;
 	const label = r.backs
 		? t("crosscheck.markBacks", { name, count: r.backs })
 		: t("crosscheck.mark", { name });
