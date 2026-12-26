@@ -39,6 +39,10 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 			return res, s.queryErr(ctx, qctx, err)
 		}
 		for _, r := range rows {
+			// 解析正文也算在期限里；调用方已经走了就停
+			if err := qctx.Err(); err != nil {
+				return res, s.queryErr(ctx, qctx, err)
+			}
 			after = r.Seq
 			if _, ok := branch[r.Seq]; !ok {
 				continue

@@ -99,7 +99,10 @@ export function railTurns(
 				turn.stopped =
 					row.message.stopReason === "error" ||
 					row.message.stopReason === "aborted";
-		} else if (turn && row.kind === "say") turn.weight += row.text.length;
+		} else if (turn && row.kind === "say") {
+			turn.weight += row.text.length;
+			turn.stopped = false;
+		} else if (turn && row.kind === "failed") turn.stopped = true;
 	}
 	const last = out.at(-1);
 	if (live && last) {
@@ -134,9 +137,21 @@ export function withOutline(
 	}
 	const rest = turns.map((turn) => {
 		const o = turn.message ? known.get(turn.seq) : undefined;
-		return o ? { ...turn, weight: BASE + o.chars } : turn;
+		return o
+			? {
+					...turn,
+					weight: BASE + o.chars,
+					stopped: turn.stopped || o.stopped !== undefined,
+				}
+			: turn;
 	});
-	if (ahead.length > 0 && rest[0]?.message === null) {
+	// 窗口开头不是一次提问的起点：回复的后半，或连着发的几条里靠后的一条
+	const head = rest[0];
+	if (
+		ahead.length > 0 &&
+		head &&
+		(head.message === null || !outline.some((o) => o.seq === head.seq))
+	) {
 		const [half] = rest.splice(0, 1);
 		const last = ahead.at(-1) as RailTurn;
 		if (half && rest.length === 0) last.stopped = half.stopped;

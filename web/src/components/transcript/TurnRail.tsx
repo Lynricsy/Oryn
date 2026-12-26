@@ -305,9 +305,13 @@ export function TurnRail({
 			layout: RailLayout,
 			held: { y: number; size: number },
 		): number | null => {
+			const { turns } = live.current;
 			const { turn } = posAt(layout, railFocus(layout, held));
-			// 已加载的开头半截并在最后一个没加载的提问里：拖到那里就是滚到最顶上
-			return (live.current.turns[turn + 1]?.row ?? 0) < 0 ? turn : null;
+			if ((turns[turn]?.row ?? 0) >= 0) return null;
+			// 窗口从某一轮的半截开始时，那一问的后半是已加载的：还滚得动就照常滚
+			return (turns[turn + 1]?.row ?? 1) <= 0 || el.scrollTop <= 1
+				? turn
+				: null;
 		};
 		const leave = () => {
 			if (drag.current) return;

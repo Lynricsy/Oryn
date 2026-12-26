@@ -21,6 +21,9 @@ type Talk struct {
 // talkCharsMax 与 web/src/components/transcript/turn-rail.ts 的 TEXT_CAP 一致。
 const talkCharsMax = 6000
 
+// noticePrefix 是环境通知（资源紧张、桌面交接、换配置结果等）的开头，见 web/src/lib/oryn-message.ts 的 NOTICES。
+const noticePrefix = "[Oryn] "
+
 var (
 	// attRE 匹配包成块的粘贴，viewReceiptRE 匹配视图作答的回执（同 web/src/lib/user-tokens.ts、web/src/lib/view/answer.ts）。
 	attRE           = regexp.MustCompile(`<ATT id="[1-9]\d*">\n[\s\S]*?\n</ATT>`)
@@ -59,7 +62,8 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 			body = text[s[2]:s[3]]
 		}
 		text = body
-	} else if IsAutomatedUserText(text) {
+	} else if head := strings.TrimSpace(text); strings.HasPrefix(head, automatedPrefix) || strings.HasPrefix(head, noticePrefix) {
+		// 宁可多认：主人自己以 `[Oryn` 开头打的字只是不进目录，自动消息的正文却不能漏进来
 		return t, true
 	}
 	t.Owner, t.Question = true, ownerQuestion(text)

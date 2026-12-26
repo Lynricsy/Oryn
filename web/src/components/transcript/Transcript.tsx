@@ -124,7 +124,7 @@ import {
 } from "./pending-prompt";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
-import { findRevealHit, registerRevealer } from "./reveal";
+import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
@@ -1789,9 +1789,23 @@ export const Transcript = memo(function Transcript({
 		if (foldAnchor.current?.row) keepFoldAnchor();
 	}, [insetTop]);
 	// 前面还没加载的提问：目录接口一次给全（只在开窗时取）
-	const firstKey = rows[0]?.key;
+	const transcriptRev = useThread(threadId, (s) => s.transcriptRev);
+	// 切到别的分支：已加载的开头换了一条，又不是翻进来一页（翻页时原来的开头还在）
+	const branch = useRef({ id: 0, start: windowStart, first: rows[0]?.key });
+	if (branch.current.first !== rows[0]?.key) {
+		const { id, start, first } = branch.current;
+		const prepended =
+			first === undefined ||
+			(windowStart < start && rows.some((r) => r.key === first));
+		branch.current = {
+			id: prepended ? id : id + 1,
+			start: windowStart,
+			first: rows[0]?.key,
+		};
+	}
 	const outline = useQuery({
-		queryKey: ["thread-outline", threadId, windowStart, firstKey],
+		// 往前翻页不重取：同一分支的目录一次就给全了；转录重放、切分支才换一份
+		queryKey: ["thread-outline", threadId, transcriptRev, branch.current.id],
 		queryFn: ({ signal }) =>
 			unwrap<Schemas["ThreadOutline"]>(
 				api.GET("/api/v1/threads/{id}/outline", {
@@ -1802,11 +1816,8 @@ export const Transcript = memo(function Transcript({
 		enabled:
 			!coarse && bp !== "compact" && !readOnly && !rewind && windowStart > 0,
 		staleTime: Number.POSITIVE_INFINITY,
-		// 翻进来一页：之前那份仍然对；窗口没动而开头换了是切了分支，旧的不能再用
-		placeholderData: (prev, query) =>
-			query?.queryKey[1] === threadId && query.queryKey[2] !== windowStart
-				? prev
-				: undefined,
+		// 离开线程就丢：下次打开时可能已经换了分支、多了提问
+		gcTime: 0,
 	}).data?.turns;
 	const railMay = !coarse && bp !== "compact" && !rewind;
 	// 实时分享没有线程状态：末行是流式消息也算正在写
@@ -1853,7 +1864,7 @@ export const Transcript = memo(function Transcript({
 				i--
 			) {
 				const row = list[i];
-				if (row?.kind !== "message") continue;
+				if (!row || !("seq" in row)) continue;
 				leftAt.set(threadId, Math.max(row.seq, leftAt.get(threadId) ?? 0));
 				return;
 			}
@@ -1863,12 +1874,14 @@ export const Transcript = memo(function Transcript({
 			const seq = leftAt.get(threadId);
 			const view = virtualizer.scrollRect?.height;
 			const start = seq === undefined || !view ? null : seenOffset(seq);
-			if (seq !== undefined && start !== null && view)
-				setSeen(
+			setSeen(
+				seq !== undefined &&
+					start !== null &&
+					view &&
 					virtualizer.getTotalSize() - insetRef.current - start > view
-						? seq
-						: null,
-				);
+					? seq
+					: null,
+			);
 		};
 		const onVisible = () => (document.hidden ? leave() : arrive());
 		// 打开线程时补发的条目稍后才到：到齐、测过高再看
@@ -1880,10 +1893,16 @@ export const Transcript = memo(function Transcript({
 			leave();
 		};
 	}, [threadId, readOnly, virtualizer, seenOffset]);
+	const seenRow = useMemo(
+		() =>
+			seen === null ? -1 : rows.findIndex((r) => "seq" in r && r.seq > seen),
+		[rows, seen],
+	);
 	passSeen.current = () => {
 		if (seen === null) return;
-		const start = seenOffset(seen);
-		if (start !== null && lastTop.current + insetTop <= start) setSeen(null);
+		const start = virtualizer.measurementsCache[seenRow]?.start;
+		if (start !== undefined && lastTop.current + insetTop <= start)
+			setSeen(null);
 	};
 	const lastAsk = questions.at(-1)?.key;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人又发了一条就撤掉标记
@@ -1973,6 +1992,9 @@ export const Transcript = memo(function Transcript({
 		holdRow,
 	]);
 	const seekTo = useCallback((turn: RailTurn) => {
+		// 点之前那一下滚动的余程不算「途中又滚了」
+		intentUntil.current = 0;
+		forwardUntil.current = 0;
 		setFailedAt(undefined);
 		setSeek({ turn });
 	}, []);
@@ -1980,6 +2002,7 @@ export const Transcript = memo(function Transcript({
 		(turn: RailTurn, keyboard: boolean) => {
 			const el = scrollRef.current;
 			if (!el) return;
+			cancelPendingReveal();
 			const at = el.scrollTop;
 			const top = virtualizer.getVirtualItemForOffset(at + insetTop);
 			const row = top && rowsRef.current[top.index];
@@ -2002,6 +2025,8 @@ export const Transcript = memo(function Transcript({
 			const el = scrollRef.current;
 			if (!el) return;
 			cancelJump();
+			cancelSeek.current();
+			cancelPendingReveal();
 			cancelAnimationFrame(glide.current);
 			glide.current = 0;
 			foldAnchor.current = null;
@@ -2044,6 +2069,7 @@ export const Transcript = memo(function Transcript({
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
+				cancelSeek.current();
 				const state = getThreadStore(threadId).getState();
 				const list = itemsRef.current;
 				const hit = findRevealHit(list, state.entries, target);
@@ -2522,7 +2548,10 @@ export const Transcript = memo(function Transcript({
 						onJump={jumpToQuestion}
 						onDrag={dragTo}
 						onDragEnd={dragEnd}
-						onEnd={() => jumpToEnd("snap")}
+						onEnd={() => {
+							cancelPendingReveal();
+							jumpToEnd("snap");
+						}}
 						handle={rail}
 					/>
 				)}

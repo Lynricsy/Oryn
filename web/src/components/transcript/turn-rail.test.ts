@@ -160,6 +160,18 @@ it("没加载的提问接在前面，窗口开头那半截归它所属的那一�
 	);
 });
 
+it("连着发的两条跨过窗口开头：后一条不另算一问", () => {
+	const turns = withOutline(
+		turnsOf([seqRow(6, "user"), seqRow(7, "assistant"), seqRow(9, "user")]),
+		[ask(5, 100), ask(9, 40)],
+		5,
+	);
+	expect(turns.map((x) => [x.seq, x.row])).toEqual([
+		[5, -1],
+		[9, 2],
+	]);
+});
+
 it("标记：最后一条回复没做完才标；查找时只标命中，挨着的并成一个", () => {
 	const turns = turnsOf([
 		seqRow(1, "user"),

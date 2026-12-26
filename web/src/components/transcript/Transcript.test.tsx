@@ -1893,14 +1893,10 @@ describe("行测高不逐行强制布局", () => {
 			text: `问题 ${i + 1}`,
 			chars: 20,
 		}));
-		for (const [start, first] of [
-			[100, "e101"],
-			[40, "e41"],
-			[0, "e1"],
-		])
-			client.setQueryData(["thread-outline", ctx.threadId, start, first], {
-				turns,
-			});
+		const { transcriptRev } = getThreadStore(ctx.threadId).getState();
+		client.setQueryData(["thread-outline", ctx.threadId, transcriptRev, 0], {
+			turns,
+		});
 		let start = 100;
 		const load = vi.fn(async () => {
 			start = start === 100 ? 40 : 0;
@@ -1917,7 +1913,7 @@ describe("行测高不逐行强制布局", () => {
 		await settle();
 		const el = screen.getByTestId("transcript");
 		const rail = screen.getByTestId("turn-rail");
-		expect(rail.getAttribute("aria-valuetext")).toContain("100");
+		expect(rail.getAttribute("aria-valuetext")).toContain("共 100 问");
 		fireEvent.keyDown(rail, { key: "Home" });
 		await settle();
 		await settle();
