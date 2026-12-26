@@ -1967,6 +1967,15 @@ describe("行测高不逐行强制布局", () => {
 		field.value = "写到一半";
 		await press({ key: "ArrowUp", altKey: true });
 		expect(at()).toBe("99");
+		// 对话被面板盖住时不动
+		field.value = "";
+		const away = screen.getByTestId("transcript").parentElement;
+		away?.setAttribute("inert", "");
+		await press({ key: "ArrowUp", altKey: true });
+		expect(at()).toBe("99");
+		away?.removeAttribute("inert");
+		await press({ key: "ArrowUp", altKey: true });
+		expect(at()).toBe("98");
 		fireEvent.keyDown(rail, { key: "Enter" });
 		expect(onQuestions).toHaveBeenCalledWith(true);
 	});
@@ -1997,6 +2006,31 @@ describe("行测高不逐行强制布局", () => {
 		expect(here).toHaveTextContent(/第 \d+ \/ 100 问/);
 		fireEvent.click(here);
 		expect(onQuestions).toHaveBeenCalledWith(true);
+	});
+
+	it("触屏：滑过之后再点跳转，程序滚的那一段不带出把手和提问条", async () => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { tree } = setup();
+		render(tree(range(1, 200), { onQuestions: vi.fn() }));
+		await settle();
+		const el = screen.getByTestId("transcript");
+		const move = (top: number) =>
+			act(async () => {
+				el.scrollTop = top;
+				fireEvent.scroll(el);
+				await new Promise<void>((r) => setTimeout(r, 40));
+			});
+		await move(15_200);
+		fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+		fireEvent.touchMove(el, { touches: [{ clientY: 110 }] });
+		fireEvent.touchEnd(el, { touches: [] });
+		// 点别处的按钮：手指再按下就不算在滑
+		fireEvent.touchStart(document.body, { touches: [{ clientY: 600 }] });
+		fireEvent.touchEnd(document.body, { touches: [] });
+		await move(9000);
+		await move(3000);
+		expect(screen.getByTestId("rail-grip")).not.toHaveAttribute("data-on");
+		expect(screen.queryByTestId("rail-here")).toBeNull();
 	});
 
 	it("短对话用普通滚动条", async () => {
