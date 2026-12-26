@@ -58,9 +58,16 @@ func (e *env) inflightRecap(key, runID string) string {
 
 // 回顾经受限的一段投进主线：头行带 run id，受限的 Profile 带 post_recap 与回顾说明；普通受限的一段（研究发现）没有。
 func TestRecapDeliveredAsRestrictedTurn(t *testing.T) {
-	// 收到回顾的那一回合停住不结束：下面看的是投递之后、回合结束之前的状态
-	script := filepath.Join(t.TempDir(), "hold.jsonl")
-	require.NoError(t, os.WriteFile(script, []byte(`{"emit":{"type":"agent_start"}}`+"\n"+`{"sleep":600000}`+"\n"), 0o600))
+	// 收到回顾的那一回合停住，断言完再放行：下面看的是投递之后、回合结束之前的状态
+	dir := t.TempDir()
+	script, release := filepath.Join(dir, "hold.jsonl"), filepath.Join(dir, "release")
+	require.NoError(t, os.WriteFile(script, []byte(strings.Join([]string{
+		`{"emit":{"type":"agent_start"}}`,
+		`{"waitFile":"` + release + `"}`,
+		`{"emit":{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}}`,
+		`{"emit":{"type":"prompt_result","agentInvoked":true,"status":"completed","sessionSettled":true}}`,
+		`{"emit":{"type":"session_settled"}}`,
+	}, "\n")), 0o600))
 	t.Setenv("FAKEOMP_SCRIPT", script)
 	e, fa, sent := inboxEnv(t)
 	main, err := e.c.EnsureMain(e.ctx, "")
@@ -86,6 +93,8 @@ func TestRecapDeliveredAsRestrictedTurn(t *testing.T) {
 	assert.Contains(t, frameNames(prof.Tools), ToolPostRecap)
 	assert.Contains(t, prof.SystemPrompt, "## Daily recap")
 	assert.Equal(t, recap.StatusQueued, e.recapRun(run).Status, "投递不算送达")
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	require.Eventually(t, func() bool { return e.recapRun(run).Status == recap.StatusSilent }, 10*time.Second, 10*time.Millisecond, "放行后回合正常结束，没有写回顾")
 
 	plain := restrictProfile(threads.AgentProfile{Tools: mainToolDefs()}, false)
 	assert.NotContains(t, frameNames(plain.Tools), ToolPostRecap)
