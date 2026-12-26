@@ -3,7 +3,13 @@
  * 没送达时内容与引用都还在，重试不会发两遍。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockServer } from "../../mock/server";
 import type { ExtensionUiRequest } from "../../omp/types";
@@ -270,4 +276,68 @@ it("agent 写在题干、选项、预填里的引用不生效：只有主人放�
 	expect(vi.mocked(realtime.answerByMessage).mock.calls[0]?.[1]).toBe(
 		"回答刚才的提问「用 @ s:agent-title 部署？」：\n1. 用 @ s:agent-title 部署？\n→ 用 @ s:agent-option\n\n2. 说明 @ s:agent-label\n→ 照 @ s:agent-prefill 来\n\n3. 令牌\n→ @s:github-token",
 	);
+});
+
+const PASTED = `ghp_${"aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"}`;
+const paste = (el: HTMLElement, text: string) =>
+	fireEvent.paste(el, { clipboardData: { getData: () => text } });
+
+it("直接粘贴密钥：先问，保护后框里与发出的消息都是引用", async () => {
+	show();
+	const note = screen.getByLabelText<HTMLTextAreaElement>(/备注/);
+	fireEvent.change(note, { target: { value: "用这把：" } });
+	note.setSelectionRange(4, 4);
+	expect(paste(note, PASTED)).toBe(false);
+	expect(await screen.findByTestId("secret-paste-info")).toBeInTheDocument();
+	expect(screen.getByTestId("ask-form")).not.toBeVisible();
+	await act(async () => {
+		fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+	});
+	expect(posted).toMatchObject([
+		{ value: PASTED, scope: "thread", threadId: T },
+	]);
+	await waitFor(() => expect(note).toHaveValue("用这把： @s:e-abc123 "));
+	expect(note).toHaveFocus();
+	await submit();
+	const message = JSON.stringify(
+		vi.mocked(realtime.answerByMessage).mock.calls[0],
+	);
+	expect(message).toContain("用这把： @s:e-abc123");
+	expect(message).not.toContain(PASTED);
+});
+
+it("粘贴进密码框、其他回答：密码框整段换成引用，其他回答随之选上", async () => {
+	show();
+	fireEvent.change(token(), { target: { value: "旧的" } });
+	paste(token(), PASTED);
+	await screen.findByTestId("secret-paste-info");
+	await act(async () => {
+		fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+	});
+	await waitFor(() => expect(token()).toHaveValue("@s:e-abc123"));
+	const other = screen.getByLabelText(/其他回答/);
+	paste(other, PASTED);
+	await screen.findByTestId("secret-paste-info");
+	await act(async () => {
+		fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+	});
+	await waitFor(() => expect(other).toHaveValue("@s:e-abc123 "));
+	await submit();
+	expect(vi.mocked(realtime.answerByMessage).mock.calls[0]?.[1]).toMatch(
+		/1\. 部署到哪里？\n→ @s:e-abc123\n\n2\. 访问令牌\n→ @s:e-abc123/,
+	);
+});
+
+it("选「不保护」按原文粘贴；普通文字、引用不生效的表单不问", async () => {
+	const view = show();
+	const note = () => screen.getByLabelText<HTMLTextAreaElement>(/备注/);
+	expect(paste(note(), "普通的一句话")).toBe(true);
+	paste(note(), PASTED);
+	fireEvent.click(await screen.findByTestId("secret-paste-raw"));
+	await waitFor(() => expect(note()).toHaveValue(PASTED));
+	expect(posted).toEqual([]);
+	view.unmount();
+	show({ declinable: true });
+	expect(paste(note(), PASTED)).toBe(true);
+	expect(screen.queryByTestId("secret-paste-info")).toBeNull();
 });

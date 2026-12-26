@@ -2,6 +2,7 @@
  * 单条提问写到一半的回答：换页卸载后再回来接着写，只回到自己那条提问；自己提交、忽略后用完；在别处作答或过期时能取回文字，
  * 不带到下一条提问上。回答只留在本页内存里，哪里都不写。
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needsLeaveConfirm } from "../../lib/leave-page";
@@ -54,7 +55,11 @@ function Dock({ threadId }: { threadId: string }) {
 	);
 }
 const show = (threadId: string) =>
-	render(<Dock key={threadId} threadId={threadId} />);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Dock key={threadId} threadId={threadId} />
+		</QueryClientProvider>,
+	);
 const box = () => screen.getByRole("textbox");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const stored = () =>

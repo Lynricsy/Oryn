@@ -1,5 +1,11 @@
 /** ask 表单的 html 帧：图片原样渲染；普通 orb 线程（无 cwd）的相对路径以 fs/roots 的 workdir 为基准读取。 */
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render as rawRender,
+	waitFor,
+} from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { orbFileSource } from "../../lib/file-source";
 import { realtime } from "../../realtime/socket";
@@ -19,6 +25,15 @@ function htmlForm(images: string): string {
 		<label><input type="radio" name="v" value="R1" checked> R1</label>
 		<label><input type="radio" name="v" value="R2"> R2</label></fieldset></form>`;
 }
+
+const render = (node: ReactElement) =>
+	rawRender(node, {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={new QueryClient()}>
+				{children}
+			</QueryClientProvider>
+		),
+	});
 
 function mount(html: string) {
 	return render(

@@ -4,7 +4,10 @@
  * - 作答正文（给模型读，也是转录里显示的内容）只由 Web 生成：`formatFormAnswer` 与按钮的 `prompt`、HTML 页传来的文本。
  * - 非阻塞：正文包在 `<oryn-view-answer>` 回执里作为主人的下一条消息发出（`buildViewReceipt` / `parseViewReceipt`）。
  * - 阻塞：`extension_ui_response.value` 是 `encodeAwaitValue` 的 JSON，扩展与 orynd 只转交。
+ * - 回执算主人说的话，视图却是 agent 写的：标签、选项、按钮与 HTML 页给的文字里的 `@s:` 不算主人授权用密钥
+ *   （见 `ask-secret.ts` 的 `inert`），只有主人在表单里自己打的照常生效。
  */
+import { inert, ownWords } from "../ask-secret";
 import type { FieldValue, FormBlock } from "./spec";
 
 export type ViewAnswer =
@@ -61,19 +64,29 @@ function displayValue(
 
 /**
  * 表单的作答正文：首行是表单标题（没有则省略），随后每个字段一行 `- <label>: <显示值>`，空一行，
- * 再接 `{ <name>: <原始值> }` 的 JSON 围栏。
+ * 再接 `{ <name>: <原始值> }` 的 JSON 围栏。围栏里选项值的 `@s:` 写成 `\u0040s:`，解析回来仍是原值。
  */
 export function formatFormAnswer(
 	form: FormBlock,
 	values: Record<string, FieldValue>,
 ): string {
 	const lines: string[] = [];
-	if (form.title) lines.push(form.title);
-	for (const f of form.fields)
-		lines.push(`- ${f.label}: ${displayValue(f, values[f.name])}`);
-	const raw: Record<string, FieldValue> = {};
-	for (const f of form.fields) raw[f.name] = values[f.name] ?? null;
-	return `${lines.join("\n")}\n\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\``;
+	const raw: string[] = [];
+	if (form.title) lines.push(inert(form.title));
+	for (const f of form.fields) {
+		let value = values[f.name] ?? null;
+		// 主人自己打的字；预填内容里原有的引用除外
+		const own = typeof value === "string" && !f.options;
+		if (own)
+			value = ownWords({ text: value as string }, `${f.defaultValue ?? ""}`);
+		const shown = displayValue(f, value);
+		const json = JSON.stringify(value);
+		lines.push(`- ${inert(f.label)}: ${own ? shown : inert(shown)}`);
+		raw.push(
+			`${JSON.stringify(f.name)}:${own ? json : json.replaceAll("@s:", "\\u0040s:")}`,
+		);
+	}
+	return `${lines.join("\n")}\n\n\`\`\`json\n{${raw.join(",")}}\n\`\`\``;
 }
 
 /** 非阻塞回执：作为主人的下一条消息发出（首行不以 `[Oryn ` 开头）。 */
@@ -83,7 +96,9 @@ export function buildViewReceipt(
 	text: string,
 ): string {
 	const choice = answer.kind === "action" ? ` choice="${answer.choice}"` : "";
-	return `<oryn-view-answer call="${toolCallId}" block="${answer.block}"${choice}>\n${text}\n</oryn-view-answer>`;
+	// 表单的正文由 formatFormAnswer 分清了谁写的；按钮与 HTML 页给的整段都算 agent 写的
+	const body = answer.kind === "form" ? text : inert(text);
+	return `<oryn-view-answer call="${toolCallId}" block="${answer.block}"${choice}>\n${body}\n</oryn-view-answer>`;
 }
 
 export interface ParsedViewReceipt {

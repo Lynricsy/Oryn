@@ -3,6 +3,7 @@
  * 纯函数，组件只负责渲染与发送。
  */
 import type { Orb, Project, Schemas, Thread } from "../api/client";
+import { inert } from "./ask-secret";
 import { swapActive, swapFailed } from "./orb-swap";
 import type { ThreadWorkspace } from "./workspace-archive";
 
@@ -327,7 +328,7 @@ function minutes(ms: number): string {
 }
 
 function logBlock(log: string): string {
-	const tail = tailLines(log);
+	const tail = inert(tailLines(log));
 	if (!tail) return "（日志为空）";
 	// 日志里可能本身含 ``` ，用更长的围栏
 	return `\`\`\`\`text\n${tail}\n\`\`\`\``;
@@ -350,7 +351,7 @@ export function buildEnvPrompt(
 			return [
 				`这个项目的 orb 环境配置在 **${phase}** 阶段失败了（另一台 orb 上的记录；触发方式：${run.trigger === "manual" ? "手动重跑" : "自动"}，耗时 ${minutes(run.durationMs)} 分钟）。你在同一项目新建的 orb 里，它的 setup 已自动跑过一次，可用 \`oryn orb setup status\` 查看本机结果。`,
 				"",
-				`错误：${run.error || "（未给出错误信息）"}`,
+				`错误：${inert(run.error ?? "") || "（未给出错误信息）"}`,
 				"",
 				`${phase} 日志最后 ${LOG_TAIL_LINES} 行：`,
 				logBlock(log),

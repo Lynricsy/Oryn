@@ -31,7 +31,11 @@ const RULE = [
 ].join("\n");
 
 function card(req: ExtensionUiRequest) {
-	return render(<UiRequestCard threadId="T-ui" req={req} queued={0} />);
+	return render(
+		<QueryClientProvider client={new QueryClient()}>
+			<UiRequestCard threadId="T-ui" req={req} queued={0} />
+		</QueryClientProvider>,
+	);
 }
 
 describe("UiRequestCard", () => {
