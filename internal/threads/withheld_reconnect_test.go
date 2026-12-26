@@ -88,8 +88,8 @@ func TestReconnectWithoutRedactionsDoesNotAsk(t *testing.T) {
 	q.answer(q.recv(), nil)
 	<-q.replies
 	q = q.reconnect(func() {})
-	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
-	for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_branch_summary"}`), nil))
+	for m := q.recv(); m.Type != "abort_branch_summary"; m = q.recv() {
 		assert.NotEqual(t, "get_queue", m.Type)
 	}
 }
@@ -166,9 +166,9 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 				q.th.rxProc = "p2"
 				q.th.mu.Unlock()
 			})
-			require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
+			require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_branch_summary"}`), nil))
 			resent := 0
-			for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+			for m := q.recv(); m.Type != "abort_branch_summary"; m = q.recv() {
 				switch m.Type {
 				case "get_queue": // 新进程里同号的是别的消息
 					q.answer(m, map[string]any{"steering": []any{map[string]any{"id": "s1", "text": "innocent"}}, "followUp": []any{}})
@@ -210,11 +210,22 @@ func TestQueueUpdateBeforeReadyDoesNotBlock(t *testing.T) {
 	update, _ := json.Marshal(map[string]any{"type": "queue_update", "steering": []any{map[string]any{"id": "s1", "text": "look", "images": []any{map[string]any{"type": "image", "data": "D", "mimeType": "image/png"}}}}, "followUp": []any{}})
 	q.s.onFrame(q.ctx, q.th, q.th.orbID, update)
 	time.Sleep(50 * time.Millisecond)
-	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
+	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_branch_summary"}`), nil))
 	q = q.reconnect(func() {})
-	for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+	for m := q.recv(); m.Type != "abort_branch_summary"; m = q.recv() {
 		if m.Type == "get_queue" {
 			q.answer(m, map[string]any{"steering": []any{}, "followUp": []any{}})
 		}
 	}
+}
+
+// 连不上 agent 时「不等了」直接报错：排到恢复之后，停掉的可能是下一轮的重试。
+func TestAbortRetryNotQueuedWhileUnreachable(t *testing.T) {
+	q, _ := steered(t)
+	q = q.restarted()
+	err := q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), noReply)
+	assert.Equal(t, CodeAgentUnavailable, stopCode(err))
+	q.th.mu.Lock()
+	defer q.th.mu.Unlock()
+	assert.Empty(t, q.th.queue)
 }

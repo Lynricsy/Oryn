@@ -33,6 +33,7 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 		branch[e.Seq] = struct{}{}
 	}
 	asking := false
+	editing := map[string]struct{}{} // 还没看到结果的改文件调用
 	for after := int64(0); ; {
 		rows, err := rq.ListThreadTalkPayloads(qctx, db.ListThreadTalkPayloadsParams{ThreadID: threadID, AfterSeq: after, Limit: findPage})
 		if err != nil {
@@ -50,6 +51,16 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 			m, ok := transcript.TalkOf(transcript.Entry{Seq: r.Seq, EntryID: r.EntryID, Type: "message", Payload: r.Payload})
 			if !ok {
 				continue
+			}
+			if m.Role == "toolResult" {
+				if _, edits := editing[m.ResultOf]; len(res.Turns) > 0 && (m.Applied || edits && !m.Failed) {
+					res.Turns[len(res.Turns)-1].Edited = true
+				}
+				delete(editing, m.ResultOf)
+				continue
+			}
+			for _, id := range m.EditCalls {
+				editing[id] = struct{}{}
 			}
 			if m.Owner && !asking {
 				t := apigen.ThreadOutlineTurn{EntryID: r.EntryID, Seq: r.Seq, Text: clip(collapseSpace(m.Question), outlineTextRunes)}

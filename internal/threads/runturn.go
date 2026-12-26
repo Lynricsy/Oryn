@@ -304,15 +304,20 @@ type abortData struct {
 	Cancelled string `json:"orynCancelled"`
 }
 
-// expireForcedLocked 处理重连时要重发的命令：强制停止不补发，换成一条 Core 不认识的命令——占住它在命令计数里的位置，
+// onceOnly 报告这条命令是不是只对发出的那一刻有效：强制停止与停掉重试隔着断线再送到，停的可能已是下一轮。
+func (p *pendingCmd) onceOnly() bool {
+	return p.stop != nil && p.stop.force || p.cmdType == cmdAbortRetry
+}
+
+// expireOnceLocked 处理重连时要重发的命令：只对当时有效的（onceOnly）不补发，换成一条 Core 不认识的命令——占住它在命令计数里的位置，
 // 应答是失败。调用方持有 t.mu。
-func expireForcedLocked(t *thread, resend [][]byte) {
+func expireOnceLocked(t *thread, resend [][]byte) {
 	for i, line := range resend {
 		_, id, ok := frameHeader(line)
 		if !ok || id == "" {
 			continue
 		}
-		if p := t.pending[id]; p != nil && p.stop != nil && p.stop.force {
+		if p := t.pending[id]; p != nil && p.onceOnly() {
 			resend[i], _ = json.Marshal(map[string]string{"id": id, "type": "oryn_stop_expired"})
 		}
 	}

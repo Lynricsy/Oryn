@@ -34,7 +34,9 @@ vi.mock("../state/terminals", () => ({
 	useTerminals: () => false,
 }));
 vi.mock("../components/transcript/Transcript", () => ({
-	Transcript: () => <div data-testid="transcript" />,
+	Transcript: ({ questionsOpen }: { questionsOpen?: boolean }) => (
+		<div data-testid="transcript" data-questions={questionsOpen} />
+	),
 }));
 vi.mock("../components/transcript/WorkingFooter", () => ({
 	WorkingFooter: () => null,
@@ -215,4 +217,38 @@ it("回退等待 switch_leaf 期间 Core 推来的重答表单可见、可交互
 	for (const key of ["Enter", "Escape", "ArrowDown", "k"])
 		expect(fireEvent.keyDown(card, { key })).toBe(true);
 	expect(screen.getByTestId("rewind-bar")).toBeInTheDocument();
+});
+
+it("回退时打不开「我的提问」，开着的也收起：回车归回退，不会和列表抢", async () => {
+	cmd.mockResolvedValue({});
+	getThreadStore(TID)
+		.getState()
+		.patchLocal({
+			thread: { id: TID } as Thread,
+			snapshotReceived: true,
+			agentStatus: "ready",
+			entries,
+			leafEntryId: "a2",
+		} as unknown as Partial<ThreadViewState>);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	render(
+		<MemoryRouter initialEntries={[`/t/${TID}`]}>
+			<ThreadScreen threadId={TID} variant="thread" />
+		</MemoryRouter>,
+		{
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>{children}</QueryClientProvider>
+			),
+		},
+	);
+	act(() => uiStore.getState().setQuestions(TID));
+	const listed = () => screen.getByTestId("transcript").dataset.questions;
+	expect(listed()).toBe("true");
+	act(() => uiStore.getState().open({ kind: "rewind", startAt: "tr1" }));
+	expect(listed()).toBe("false");
+	expect(uiStore.getState().questionsFor).toBeNull();
+	act(() => uiStore.getState().setQuestions(TID));
+	expect(listed()).toBe("false");
 });

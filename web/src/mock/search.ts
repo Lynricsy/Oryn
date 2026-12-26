@@ -159,12 +159,20 @@ function outlineOf(entries: readonly Entry[]): Schemas["ThreadOutline"] {
 				...(e.ts === undefined ? {} : { at: e.ts }),
 				text: text.replace(/\s+/g, " ").trim().slice(0, 240),
 				chars: 0,
+				edited: false,
 			});
 		asking = owner;
 		const last = turns.at(-1);
 		if (!last) continue;
 		last.chars += Math.min(text.length, 6000);
 		if (message.role !== "assistant") continue;
+		if (
+			Array.isArray(message.content) &&
+			message.content.some(
+				(b) => b?.type === "toolCall" && /^(?:ast_)?edit$|^write$/.test(b.name),
+			)
+		)
+			last.edited = true;
 		const stop = message.stopReason;
 		if (stop === "error" || stop === "aborted") last.stopped = stop;
 		else delete last.stopped;

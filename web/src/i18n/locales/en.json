@@ -732,6 +732,41 @@
 		"carried_one": "{{count}} attachment or quote",
 		"carried_other": "{{count}} attachments or quotes"
 	},
+	"dockAside": {
+		"more": "{{count}} more",
+		"failed": "needs attention",
+		"less": "Show less",
+		"queued": "{{count}} queued",
+		"separator": " · "
+	},
+	"statusLine": {
+		"waiting": "Waiting for you",
+		"answer": "Answer",
+		"retryIn": "Request failed. Retry {{n}} in {{s}}s",
+		"retrying": "Retry {{n}} in progress",
+		"giveUp": "Stop retrying",
+		"silent": "Waiting for the model, {{d}}",
+		"silentAll": "Waiting for the model",
+		"done": "Done",
+		"doneIn": "Done in {{d}}",
+		"changed_one": ", {{count}} file changed",
+		"changed_other": ", {{count}} files changed",
+		"answered": "Answered",
+		"agents_one": "{{count}} subagent",
+		"agents_other": "{{count}} subagents",
+		"background_one": "{{count}} still running",
+		"background_other": "{{count}} still running",
+		"failed_one": "{{count}} failed",
+		"failed_other": "{{count}} failed",
+		"someFailed": "{{failed}} failed, {{running}} running",
+		"agentFailed": "Failed",
+		"desktop": "Using the desktop",
+		"envReady": "Environment ready",
+		"working": "Working",
+		"stopping": "Stopping",
+		"retryingShort": "Retrying",
+		"backgroundShort": "Running in background"
+	},
 	"dockPill": {
 		"expand": "Expand composer",
 		"working": "Working",
@@ -1088,7 +1123,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "My questions",
+			"open": "My questions. Reading: {{text}}",
+			"filter": "Filter",
+			"all": "All",
+			"stopped": "Not finished",
+			"edited": "Changed files",
+			"empty": {
+				"all": "No questions yet",
+				"stopped": "Nothing unfinished",
+				"edited": "No file changes"
+			}
+		},
 		"rail": {
+			"count": "{{i}} of {{n}}",
+			"release": "Not loaded",
 			"stopped": "Not finished",
 			"seeking": "Loading…",
 			"seekFailed": "Couldn't load. Retry",
@@ -8579,11 +8629,6 @@
 		"more": "More",
 		"back": "Back to chat",
 		"apps": "Apps",
-		"live": {
-			"title": "Agent is using the computer",
-			"hint": "Open to watch live; take over anytime",
-			"open": "Open the desktop to watch live"
-		},
 		"fullscreen": "Full screen",
 		"exitFullscreen": "Exit full screen (Esc)",
 		"expand": "More",

@@ -282,12 +282,18 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
 		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
 		else expect(await reachable(submit)).toBe("");
-		// 滚到头不带着后面的对话走
-		const talk = page.locator("[data-ask-keys]").first();
-		const before = await talk.evaluate((el) => el.scrollTop);
-		await page.mouse.wheel(0, 400);
-		await page.waitForTimeout(100);
-		expect(await talk.evaluate((el) => el.scrollTop)).toBe(before);
+		// 滚到头不带着后面的对话走。对话停在最底下，只有往上才看得出来；贴底时会有 1px 的取整
+		if (!flat) {
+			const talk = page.locator("[data-ask-keys]").first();
+			const top = () => talk.evaluate((el) => el.scrollTop);
+			const before = await top();
+			expect(before).toBeGreaterThan(400);
+			for (let i = 0; i < 4; i++) {
+				await page.mouse.wheel(0, -2000);
+				await page.waitForTimeout(150);
+			}
+			expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+		}
 		await submit.click();
 		await expect(card.getByText("第 8 项：")).toBeAttached();
 		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(0);
