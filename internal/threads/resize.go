@@ -57,7 +57,7 @@ func (s *Service) SetResizeNotify(fn func(ctx context.Context, threadID, body st
 }
 
 // ResizeOptions 返回 orb 现在的类型、可选的全部类型与更大的一档；CanRequest 只看这台 orb 上有没有未处理的申请。
-func (s *Service) ResizeOptions(ctx context.Context, orbID string) (apigen.LinkCtlOrbResizeResult, error) {
+func (s *Service) ResizeOptions(ctx context.Context, orbID string, pressure []apigen.OrbPressureKind) (apigen.LinkCtlOrbResizeResult, error) {
 	var out apigen.LinkCtlOrbResizeResult
 	o, prov, err := s.resizeOrb(ctx, orbID)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Service) ResizeOptions(ctx context.Context, orbID string) (apigen.LinkC
 		return out, err
 	}
 	out.Current, out.Types, out.CanRequest = o.Type, orbs.ProviderTypes(prov), new(!open)
-	if larger, live := orbs.LargerType(prov, o.Type); larger != nil {
+	if larger, live := orbs.LargerType(prov, o.Type, pressure); larger != nil {
 		out.Larger, out.LargerLive = larger, &live
 	}
 	return out, nil

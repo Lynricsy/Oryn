@@ -171,7 +171,7 @@ func pressureNotice(kinds []apigen.OrbPressureKind, pt pressurePoint, o *apigen.
 	if quota {
 		b.WriteString("先看一眼是什么在占：\n- 没用的后台进程、开得超过需要的并行、/tmp 里不用的文件：停掉、调低、删掉，大文件改放 /var/tmp。\n")
 		if o != nil && o.Larger != nil && o.CanRequest != nil && *o.CanRequest {
-			b.WriteString("- 是构建、测试这类必要的工作，后面还要继续跑：现在就用 request_orb_resize 申请 " + orbTypeSpec(*o.Larger) +
+			b.WriteString("- 是构建、测试这类必要的工作，后面还要继续跑：现在就用 " + toolOrbResize + " 申请 " + orbTypeSpec(*o.Larger) +
 				"，写明在跑什么、慢在哪里或出了什么错，不必先把并行降到很低硬撑。")
 			if o.LargerLive != nil && *o.LargerLive {
 				b.WriteString("批准后就地生效，不用重启，闲置后自动换回。")
@@ -235,6 +235,14 @@ func (r *Runtime) observePressure(p *pressureTracker, now time.Time, s *apigen.O
 	}
 }
 
+// toolOrbResize 是 oryn-orb.ts 注册的申请工具名。
+const toolOrbResize = "request_orb_resize"
+
+// canAskResize 报告这个进程有没有申请工具（按角色启动的可能没有）。
+func (p *proc) canAskResize() bool {
+	return p.tools == nil || slices.Contains(p.tools, toolOrbResize)
+}
+
 // pressureAskTimeout 是提醒前向控制面问配置的上限，问不到就照发。
 const pressureAskTimeout = 10 * time.Second
 
@@ -242,16 +250,21 @@ const pressureAskTimeout = 10 * time.Second
 func (r *Runtime) notifyPressure(ids []string, kinds []apigen.OrbPressureKind, pt pressurePoint) {
 	for _, id := range ids {
 		var o *apigen.LinkCtlOrbResizeResult
-		raw, err := r.ctlForwardFor(r.ctx, apigen.MethodOrbResize, apigen.LinkCtlOrbResizeParams{ThreadID: id}, pressureAskTimeout)
+		raw, err := r.ctlForwardFor(r.ctx, apigen.MethodOrbResize, apigen.LinkCtlOrbResizeParams{ThreadID: id, Pressure: kinds}, pressureAskTimeout)
 		if err == nil {
 			var res apigen.LinkCtlOrbResizeResult
 			if json.Unmarshal(raw, &res) == nil {
 				o = &res
 			}
 		}
-		if slices.Contains(r.workingThreads(), id) {
-			r.steer([]string{id}, pressureNotice(kinds, pt, o))
+		p := r.readyAgent(id)
+		if p == nil || !p.turnActive.Load() {
+			continue
 		}
+		if o != nil && !p.canAskResize() {
+			o.CanRequest = nil // 角色没有这个工具
+		}
+		r.steer([]string{id}, pressureNotice(kinds, pt, o))
 	}
 }
 

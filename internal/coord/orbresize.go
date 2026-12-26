@@ -19,7 +19,7 @@ func (s *Service) onOrbResize(ctx context.Context, orbID string, params json.Raw
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.th.ResizeOptions(ctx, orbID)
+	out, err := s.th.ResizeOptions(ctx, orbID, p.Pressure)
 	if err != nil {
 		return nil, resizeCtlErr(err)
 	}

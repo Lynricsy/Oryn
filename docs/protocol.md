@@ -7385,7 +7385,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
   - `tmp`：内存盘 `/tmp` 已用 ≥ 85%（不等满 1 分钟）；`/tmp` 不是内存盘时不判定。
   - `disk`：全部任务都在等磁盘的时间 ≥ 30%。
 - 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。
-- 提醒前 orbd 逐个线程用 `orb.resize`（不带 `type`）问一次配置，10 秒内问不到就照发、不提申请。有更大的一档、这个线程又能申请时，写明那一档和代价（就地生效，或要换机器并清空 `/tmp`）；已是最大、不能申请、只有磁盘紧张时，只说怎么减少占用。网页靠提醒的首尾两句认出它。
+- 提醒前 orbd 逐个线程用 `orb.resize`（不带 `type`，`pressure` 写正在紧张的资源）问一次配置，10 秒内问不到就照发、不提申请。有更大的一档、这个线程又能申请时，写明那一档和代价（就地生效，或要换机器并清空 `/tmp`）；已是最大、不能申请、只有磁盘紧张时，只说怎么减少占用。网页靠提醒的首尾两句认出它。
 - `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
 
 ### 终端里的程序与休眠（`metrics.sample.terminals`、`Orb.terminals`）
@@ -7401,7 +7401,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 |`POST /api/v1/orbs/{id}/resize/{resizeId}/decision`|`decideOrbResize`|`OrbResizeDecisionRequest{decision: approve\|decline}`|200 `OrbResize`|
 |`POST /api/v1/orbs/{id}/resize/{resizeId}/restore`|`restoreOrbResize`|—|200 `OrbResize`（`state = restored`）|
 
-- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, canRequest?, larger?, largerLive?, resize?}`。省略 `type` 只列配置，并给出这个线程现在能不能申请、比现在更大的一档（能就地换的优先，取最小的）与它能否就地生效。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
+- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, canRequest?, larger?, largerLive?, resize?}`。省略 `type` 只列配置，并给出这个线程现在能不能申请、比现在更大的一档（带了 `pressure` 时这些资源都要更多；能就地换的优先，取最小的）与它能否就地生效。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
 - **批准只经上面的接口**，全局助手的策略表里是 deny。orb 里的一切都由 agent 控制，不能在 orb 里弹框确认。
 - **主人在哪里看到**：待批准的申请计入「等你」的数，在收件箱单独一节，点开到线程里批准。通知按待答提问的规则：静音线程只写进列表、不弹不推送，其余照常推送。
 - **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。

@@ -58,9 +58,9 @@ func CanResizeLive(prov db.Provider, from, to string) bool {
 	return okA && okB && slices.Equal(slices.Sorted(slices.Values(a.Features)), slices.Sorted(slices.Values(b.Features)))
 }
 
-// LargerType 返回比 from 更大的一档：CPU 与内存都不少于它、至少一项更多，能力不少于它。能就地换的优先，其次取最小的；
-// 已是最大时为 nil。
-func LargerType(prov db.Provider, from string) (larger *apigen.OrbType, live bool) {
+// LargerType 返回比 from 更大的一档：CPU 与内存都不少于它、至少一项更多，能力不少于它。能就地换的优先，其次取最小的。
+// pressure 是正在紧张的资源：CPU 紧张时核数要更多，内存或 /tmp（内存盘）紧张时内存要更多。没有这样的一档时为 nil。
+func LargerType(prov db.Provider, from string, pressure []apigen.OrbPressureKind) (larger *apigen.OrbType, live bool) {
 	types := ProviderTypes(prov)
 	i := slices.IndexFunc(types, func(t apigen.OrbType) bool { return t.Name == from })
 	if i < 0 {
@@ -75,7 +75,12 @@ func LargerType(prov db.Provider, from string) (larger *apigen.OrbType, live boo
 	}
 	cpu := func(t apigen.OrbType) float64 { return quota(float64(t.Cpus)) }
 	mem := func(t apigen.OrbType) float64 { return quota(float64(t.MemoryMB)) }
+	needCPU := slices.Contains(pressure, apigen.OrbPressureCPU)
+	needMem := slices.Contains(pressure, apigen.OrbPressureMemory) || slices.Contains(pressure, apigen.OrbPressureTmp)
 	for _, t := range types {
+		if needCPU && cpu(t) == cpu(cur) || needMem && mem(t) == mem(cur) {
+			continue
+		}
 		if cpu(t) < cpu(cur) || mem(t) < mem(cur) || cpu(t) == cpu(cur) && mem(t) == mem(cur) ||
 			slices.ContainsFunc(cur.Features, func(f string) bool { return !slices.Contains(t.Features, f) }) {
 			continue

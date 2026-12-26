@@ -15596,7 +15596,9 @@ type LinkCtlOmpHomeFile struct {
 // 每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
 // 每线程 3 条 / 小时，超出 → `rate_limited`。
 type LinkCtlOrbResizeParams struct {
-	Reason *string `json:"reason,omitempty"`
+	// Pressure 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+	Reason   *string           `json:"reason,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//

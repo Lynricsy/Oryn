@@ -22983,6 +22983,8 @@ export interface components {
             threadId: components["schemas"]["ThreadId"];
             type?: string;
             reason?: string;
+            /** @description 只列配置时可给：正在紧张的资源；`larger` 只取这些资源都更多的一档 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
         };
         LinkCtlOrbResizeResult: {
             /** @description 现在的类型 */

@@ -184,3 +184,16 @@ func TestPressureNoticeGoesToWorkingThreads(t *testing.T) {
 	require.Eventually(t, func() bool { return len(in.steers(t)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	assert.Empty(t, idleIn.steers(t))
 }
+
+// 按角色派出的线程可能没有申请工具：提醒里不能叫它调用一个不存在的工具。
+func TestPressureNoticeRespectsRoleTools(t *testing.T) {
+	assert.Nil(t, roleToolsOf([]string{"PATH=/bin"}))
+	for _, c := range []struct {
+		tools string
+		want  bool
+	}{{`["bash"]`, false}, {`["bash","request_orb_resize"]`, true}, {`[]`, false}} {
+		p := &proc{tools: roleToolsOf([]string{envRoleTools + "=" + c.tools})}
+		assert.Equal(t, c.want, p.canAskResize(), c.tools)
+	}
+	assert.True(t, (&proc{}).canAskResize(), "不限工具")
+}
