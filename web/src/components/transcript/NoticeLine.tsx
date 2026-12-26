@@ -257,7 +257,7 @@ function HandoffFile({ path }: { path: string }): ReactNode {
 	if (!env) return null;
 	return (
 		<div className="mt-1 ml-[26px]">
-			<FileRef env={env} path={path} text="" solo live={false} />
+			<FileRef env={env} paths={[path]} text="" solo live={false} />
 		</div>
 	);
 }

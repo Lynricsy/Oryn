@@ -1342,7 +1342,12 @@ export function applyFrame(
 		// ---- 非会话帧 ----
 		case "prompt_result": {
 			const r = f as unknown as RpcPromptResultFrame;
-			const next = { ...s, lastPromptResult: r };
+			// 开始之前就被停下的一轮没有 agent_end，也没有 session_settled：靠这里收起「运行中」
+			const next = {
+				...s,
+				lastPromptResult: r,
+				running: s.running && !r.sessionSettled,
+			};
 			if (r.status === "error")
 				return pushNotice(
 					next,

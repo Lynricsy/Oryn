@@ -29,6 +29,10 @@ const (
 	flushInterval       = 5 * time.Second
 	debounce            = 15 * time.Second
 	rollupDebounce      = 5 * time.Second
+	pullRecheckInterval = 10 * time.Minute    // 定时向 GitHub 核对 PR 状态与检查结果的周期
+	pullRecheckLimit    = 100                 // 一轮最多核对的 PR 数（每个 1 次 GraphQL 请求）
+	pullRecheckWindow   = 14 * 24 * time.Hour // 已关闭或已合并的 PR 在最近一次变化后这么久内仍核对
+	pullEventGrace      = 5 * time.Minute     // PR 在 GitHub 上刚变过：事件可能还在路上，先不当作漏收
 	permTTL             = 5 * time.Minute
 	repoListTTL         = 60 * time.Second
 	stateTTL            = 10 * time.Minute

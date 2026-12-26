@@ -24,14 +24,17 @@ const FilePreviewDialog = lazy(() => import("./FilePreviewDialog"));
 
 export function FileRef({
 	env,
-	path,
+	target,
+	paths,
 	text,
 	solo,
 	live,
 }: {
 	env: EmbedEnv;
-	/** 目标的路径部分（未解析） */
-	path: string;
+	/** agent 写的原始目标（快照按它对号）；不是正文里的链接时不给 */
+	target?: string;
+	/** 目标可能指的路径（未解析，`localPaths`） */
+	paths: readonly string[];
 	/** agent 写的文字；空串时用文件名 */
 	text: string;
 	solo: boolean;
@@ -40,19 +43,20 @@ export function FileRef({
 	const { t } = useTranslation();
 	const active = !env.readOnly && !live;
 	const assets = useAssetUrls();
-	const snap = path.startsWith("~/library/")
-		? snapshotOf(env, path)
+	const snap = target?.startsWith("~/library/")
+		? snapshotOf(env, target)
 		: undefined;
 	// 没有可供活读的文件系统：主线发言、Space 协调者的回复
 	const snapshotOnly = env.snapshotOnly || env.libraryOnly;
 	const local = !snapshotOnly && !snap;
-	const file = useLocalFile(env, path, active && local);
-	const name = fileNameOf(path);
+	const file = useLocalFile(env, paths, active && local);
+	const path = file.path ?? file.written;
+	const name = fileNameOf(file.written);
 	const download = active && snap ? assets.blob(snap.sha256) : undefined;
 	const [previewing, setPreviewing] = useState(false);
 	const open = download
 		? () => setPreviewing(true)
-		: active && local && file.path
+		: active && local && file.path && !file.pending
 			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
 			: undefined;
 	const missing = snapshotOnly && !snap && !live;
@@ -64,9 +68,7 @@ export function FileRef({
 				marker="file"
 				g={{ glyph: fileGlyph(name) }}
 				label={text || name}
-				title={
-					blocked ? t("embed.libraryOnly") : snap ? name : (file.path ?? path)
-				}
+				title={blocked ? t("embed.libraryOnly") : snap ? name : path}
 				tone="file"
 				href={download}
 				download={download ? name : undefined}
@@ -89,8 +91,8 @@ export function FileRef({
 			<FileCard
 				env={env}
 				name={name}
-				path={file.path ?? path}
-				resolved={local && file.path !== null}
+				path={path}
+				resolved={local && file.path !== null && !file.pending}
 				url={download ?? file.url}
 				snapshotSize={snap?.size}
 				sourceThreadId={snap?.sourceThreadId}
