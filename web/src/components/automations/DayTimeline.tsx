@@ -121,7 +121,7 @@ export function DayTimeline({
 					</span>
 				</span>
 				<b className="font-semibold text-[19px]/[1.35] tabular-nums">
-					{formatUntil(first.at - now, t)}
+					{formatUntil(first.at, now, t)}
 				</b>
 				<span className="min-w-0 max-w-full truncate text-sm">
 					{first.title}

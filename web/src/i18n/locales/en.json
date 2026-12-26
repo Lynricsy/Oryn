@@ -9100,7 +9100,8 @@
 				"ok": "OK",
 				"failed": "Failed",
 				"running": "Running"
-			}
+			},
+			"ran": "Has run"
 		},
 		"filter": {
 			"label": "Filter",
@@ -9131,7 +9132,8 @@
 			"doneIn": "Done in {{d}}",
 			"failedTimes": "Failed {{n}} times",
 			"failedStopped": "Failed {{n}} times, stopped",
-			"never": "Never run"
+			"never": "Never run",
+			"open": "Not finished"
 		},
 		"time": {
 			"under": "<1 min",
@@ -9173,7 +9175,8 @@
 		},
 		"comma": ", ",
 		"bars_one": "Last run, {{failed}} failed",
-		"bars_other": "Last {{count}} runs, {{failed}} failed"
+		"bars_other": "Last {{count}} runs, {{failed}} failed",
+		"stillOpen": "A run is still open"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",

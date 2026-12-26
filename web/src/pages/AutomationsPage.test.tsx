@@ -181,7 +181,42 @@ describe("自动化：定时", () => {
 		await waitFor(() =>
 			expect(rowNames(screen.getByTestId("automation-urgent"))).toContain(s.id),
 		);
-		expect(card(s.id)).toHaveTextContent("等你处理");
+		await waitFor(() => expect(card(s.id)).toHaveTextContent("等你处理"));
+		expect(
+			within(card(s.id)).getByRole("button", { name: "打开线程" }),
+		).toBeVisible();
+	});
+
+	it("取回的 24 条全是「跳过」、翻不到没结束的那次：仍列在「需要你」，能打开线程", async () => {
+		const s = server.automation.schedules.find(
+			(x) => x.id === M9_IDS.threadSchedule,
+		);
+		const runs = server.automation.runs.get(M9_IDS.threadSchedule);
+		const [first] = runs ?? [];
+		if (!s || !runs || !first) throw new Error("夹具缺线程内定时的记录");
+		first.status = "needs_input";
+		for (let i = 1; i <= 24; i++)
+			runs.unshift({
+				...first,
+				id: `${first.id}S${i}`,
+				status: "skipped",
+				error: "overlap",
+				threadId: undefined,
+				startedAt: first.startedAt + i * 60_000,
+			});
+		s.lastRun = runs[0];
+		s.openRuns = 1;
+		mount(<AutomationsPage />);
+		await waitFor(() =>
+			expect(rowNames(screen.getByTestId("automation-urgent"))).toContain(s.id),
+		);
+		await waitFor(() =>
+			expect(card(s.id).querySelectorAll("[data-status=skipped]")).toHaveLength(
+				24,
+			),
+		);
+		expect(card(s.id)).toHaveTextContent("没跑完");
+		expect(card(s.id)).not.toHaveTextContent("已跳过");
 		expect(
 			within(card(s.id)).getByRole("button", { name: "打开线程" }),
 		).toBeVisible();
@@ -460,7 +495,7 @@ describe("自动化：系统后台作业（M55）", () => {
 			"href",
 			"/settings/bots/bot_primary#research",
 		);
-		expect(off).toHaveTextContent("从未运行");
+		expect(off).toHaveTextContent("还没跑过");
 
 		// 间隔与定时行同一套短语（不是 2h 0m 这样的时长写法），整一天写「每天」
 		expect(row("research.internal")).toHaveTextContent("每 2 小时");
@@ -469,6 +504,10 @@ describe("自动化：系统后台作业（M55）", () => {
 
 		const patrol = systemJobs.find((j) => j.kind === "patrol");
 		if (!patrol) throw new Error("夹具缺巡视");
+		// 接口不给巡视的结果：不能写成「正常」
+		expect(within(row(patrol.id)).getByTestId("run-tag")).toHaveTextContent(
+			"跑过了",
+		);
 		const patrolLink = within(row(patrol.id)).getByRole("link", {
 			name: "巡视",
 		});

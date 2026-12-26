@@ -22,11 +22,12 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { BotTag } from "../assistant/bot-options";
 import { EmptyPanel } from "../settings/agent-config-ui";
-import { Badge, type Tone } from "../ui/data";
+import { Badge } from "../ui/data";
 import type { IconName } from "../ui/icons";
 import { Button, buttonClass } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
-import { Group, GroupList, GroupRow, StatusText } from "../ui/workbench";
+import { Group, GroupList, GroupRow } from "../ui/workbench";
+import { RunTag } from "./RunTag";
 
 const PAGE = 50;
 /** `GET automation/actions` 的 limit 上限（服务端对 >200 回 400）。 */
@@ -154,12 +155,6 @@ const JOB_ICON: Record<SystemJob["kind"], IconName> = {
 	memory_curate: "stack",
 };
 
-const JOB_TONE: Record<NonNullable<SystemJob["lastStatus"]>, Tone> = {
-	ok: "ok",
-	failed: "err",
-	running: "accent",
-};
-
 function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
 	const { t } = useTranslation();
 	const cadence =
@@ -219,13 +214,20 @@ function SystemJobRow({ j }: { j: SystemJob }): ReactNode {
 						{t("automation.enable")}
 					</Link>
 				) : (
-					j.lastStatus && (
-						<span title={j.lastDetail} data-job-status={j.lastStatus}>
-							<StatusText tone={JOB_TONE[j.lastStatus]}>
-								{t(`automation.jobs.status.${j.lastStatus}`)}
-							</StatusText>
-						</span>
-					)
+					<span title={j.lastDetail} data-job-status={j.lastStatus ?? ""}>
+						{/* 巡视不记每轮的结果：只说跑过，不冒充正常 */}
+						<RunTag
+							state={
+								j.lastStatus ?? (j.lastRunAt === undefined ? "never" : "plain")
+							}
+						>
+							{j.lastStatus
+								? t(`automation.jobs.status.${j.lastStatus}`)
+								: j.lastRunAt === undefined
+									? t("automation.state.never")
+									: t("automation.jobs.ran")}
+						</RunTag>
+					</span>
 				)
 			}
 		/>

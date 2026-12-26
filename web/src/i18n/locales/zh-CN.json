@@ -9080,7 +9080,7 @@
 		"selfInitiatedHint": "主人没有要求；它带来的消息算主动消息，受每日推送上限约束",
 		"jobs": {
 			"title": "系统后台作业",
-			"never": "从未运行",
+			"never": "还没跑过",
 			"last": "上次 {{when}}",
 			"cadence": {
 				"research_web": "按各话题的检查时间",
@@ -9100,7 +9100,8 @@
 				"ok": "正常",
 				"failed": "失败",
 				"running": "运行中"
-			}
+			},
+			"ran": "跑过了"
 		},
 		"filter": {
 			"label": "筛选",
@@ -9130,7 +9131,8 @@
 			"doneIn": "完成，{{d}}",
 			"failedTimes": "连续失败 {{n}} 次",
 			"failedStopped": "失败 {{n}} 次，已停",
-			"never": "还没跑过"
+			"never": "还没跑过",
+			"open": "没跑完"
 		},
 		"time": {
 			"under": "不到 1 分",
@@ -9173,7 +9175,8 @@
 		"items_one": "{{count}} 件",
 		"comma": "，",
 		"bars_one": "最近 {{count}} 次运行，失败 {{failed}} 次",
-		"bars_other": "最近 {{count}} 次运行，失败 {{failed}} 次"
+		"bars_other": "最近 {{count}} 次运行，失败 {{failed}} 次",
+		"stillOpen": "有一次还没结束"
 	},
 	"schedule": {
 		"discardTitle": "放弃对这条定时的修改？",

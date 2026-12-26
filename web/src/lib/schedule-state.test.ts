@@ -6,6 +6,7 @@ import { schedules } from "../mock/fixtures";
 import { cronClock, describeRhythm } from "./schedule";
 import {
 	currentRun,
+	dayOf,
 	formatRunTime,
 	formatUntil,
 	runReason,
@@ -49,6 +50,14 @@ it("在等回答的那次被后一次「跳过」盖住时，仍按在等回答�
 		{ ...run, id: "a", status: "completed" as const },
 	];
 	expect(scheduleState(s, currentRun(s, runs))).toBe("need");
+	// 取回的记录全是跳过，或记录还没读到：不能当成正常
+	const skips = Array.from({ length: 24 }, (_, i) => ({
+		...run,
+		id: `s${i}`,
+		status: "skipped" as const,
+	}));
+	expect(scheduleState(s, currentRun(s, skips))).toBe("open");
+	expect(scheduleState(s, currentRun(s, undefined))).toBe("open");
 	// 都结束了的跳过就是跳过
 	const done = with_("skipped", { openRuns: 0 });
 	expect(scheduleState(done, currentRun(done, runs))).toBe("skipped");
@@ -59,9 +68,39 @@ it("时长与还有多久：整点不带 0 分，不到一分钟不写 0", () =>
 	expect(formatRunTime(20_000, t)).toBe("不到 1 分");
 	expect(formatRunTime(60 * min, t)).toBe("1 小时");
 	expect(formatRunTime(80 * min, t)).toBe("1 小时 20 分");
-	expect(formatUntil(10_000, t)).toBe("马上");
-	expect(formatUntil(336 * min, t)).toBe("5 小时 36 分后");
-	expect(formatUntil(50 * 60 * min, t)).toBe("2 天后");
+	expect(formatUntil(10_000, 0, t)).toBe("马上");
+	expect(formatUntil(336 * min, 0, t)).toBe("5 小时 36 分后");
+});
+
+it("星期和几天后对得上：跨午夜、跨周、差一点不满 48 小时", () => {
+	// 2026-12-27 是周日
+	const sun = (h: number, m = 0) => new Date(2026, 11, 27, h, m).getTime();
+	const day = (d: number, h: number) => new Date(2026, 11, d, h).getTime();
+	const say = (at: number, now: number) =>
+		`${dayOf(at, now, "zh-CN", t)}，${formatUntil(at, now, t)}`;
+	// 周日凌晨看周一 9:30：是明天，不是两天后
+	expect(say(new Date(2026, 11, 28, 9, 30).getTime(), sun(1))).toBe(
+		"明天，32 小时后",
+	);
+	expect(say(sun(24), sun(23, 50))).toBe("明天，10 分钟后");
+	expect(say(day(29, 9), sun(1))).toBe("周二，2 天后");
+	// 还差一小时才满 48 小时，仍是隔两天
+	expect(say(day(29, 9), sun(10))).toBe("周二，2 天后");
+	// 同是周日但在下一周：写日期，不写成今天的星期
+	expect(say(day(27 + 7, 9), sun(10))).toBe("1月3日，7 天后");
+});
+
+it("定时的时区和浏览器不同：大字和哪一天都按浏览器，节拍写明原来的时区", () => {
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const other =
+		zone === "Pacific/Kiritimati" ? "Pacific/Pago_Pago" : "Pacific/Kiritimati";
+	const s = {
+		kind: "cron" as const,
+		cron: "30 9 * * 1",
+		timezone: other,
+	};
+	expect(describeRhythm(s, t)).toBe(`每周一 9:30 · ${other}`);
+	expect(describeRhythm({ ...s, timezone: zone }, t)).toBe("每周一");
 });
 
 it("失败原因：固定码换成短句，原文只取第一行，对象原型上的名字不会误中", () => {

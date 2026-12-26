@@ -12,6 +12,8 @@ export type ScheduleState =
 	| "running"
 	| "queued"
 	| "need"
+	/** 有一次没结束，但记录里翻不到它：不知道在跑还是在等人 */
+	| "open"
 	| "failed"
 	| "off"
 	| "never"
@@ -28,16 +30,17 @@ export function hidesOpenRun(s: Schedule): boolean {
 	return s.openRuns > 0 && s.lastRun !== undefined && !isOpen(s.lastRun);
 }
 
-/** 卡片该说的那一次：没结束的优先，其中在等回答的又优先；没有就是最近一次。 */
+/**
+ * 卡片该说的那一次：没结束的优先，其中在等回答的又优先；没有就是最近一次。
+ * 明知有没结束的却找不到（被太多次「跳过」挤出了取回的记录，或记录还没读到）时为 null，不拿最近一次冒充。
+ */
 export function currentRun(
 	s: Schedule,
 	runs: readonly ScheduleRun[] | undefined,
-): ScheduleRun | undefined {
+): ScheduleRun | null | undefined {
 	if (!hidesOpenRun(s)) return s.lastRun;
 	return (
-		runs?.find((r) => r.status === "needs_input") ??
-		runs?.find(isOpen) ??
-		s.lastRun
+		runs?.find((r) => r.status === "needs_input") ?? runs?.find(isOpen) ?? null
 	);
 }
 
@@ -47,8 +50,9 @@ export function currentRun(
  */
 export function scheduleState(
 	s: Schedule,
-	run: ScheduleRun | undefined = s.lastRun,
+	run: ScheduleRun | null | undefined = s.lastRun,
 ): ScheduleState {
+	if (run === null) return "open";
 	const last = run?.status;
 	if (last === "running") return "running";
 	if (last === "pending") return "queued";
@@ -61,9 +65,9 @@ export function scheduleState(
 	return last === "skipped" ? "skipped" : "ok";
 }
 
-/** 要主人动手的：失败了，或停下来等他回答。 */
+/** 要主人动手的：失败了，或停下来等他回答（说不准时也算，免得漏掉）。 */
 export function needsOwner(state: ScheduleState): boolean {
-	return state === "failed" || state === "need";
+	return state === "failed" || state === "need" || state === "open";
 }
 
 /** 一次运行用了多久；还没结束的算到 `now`。 */
@@ -82,13 +86,27 @@ export function formatRunTime(ms: number, t: TFunction): string {
 		: t("automation.time.hourMin", { h, m: min % 60 });
 }
 
-/** 离下次还有多久。 */
-export function formatUntil(ms: number, t: TFunction): string {
-	const min = Math.round(ms / 60_000);
+/** 两个时刻隔几个日历日（按本地零点算，换夏令时那天也不差）。 */
+function calendarDays(at: number, now: number): number {
+	const start = (ts: number) => new Date(ts).setHours(0, 0, 0, 0);
+	return Math.round((start(at) - start(now)) / 86_400_000);
+}
+
+/**
+ * 离下次还有多久。隔两天以上按日历日数，与 `dayOf` 写的星期对得上：周日上午看周二上午是「2 天后」，
+ * 哪怕还差几分钟才满 48 小时。明天之内写小时。
+ */
+export function formatUntil(at: number, now: number, t: TFunction): string {
+	const min = Math.round((at - now) / 60_000);
 	if (min < 1) return t("automation.until.now");
 	if (min < 60) return t("automation.until.min", { n: min });
 	const h = Math.floor(min / 60);
-	if (h >= 24) return t("automation.until.day", { count: Math.floor(h / 24) });
+	if (h >= 24) {
+		const days = calendarDays(at, now);
+		return days > 1
+			? t("automation.until.day", { count: days })
+			: t("automation.until.hour", { h });
+	}
 	return min % 60 === 0
 		? t("automation.until.hour", { h })
 		: t("automation.until.hourMin", { h, m: min % 60 });
@@ -107,8 +125,7 @@ export function dayOf(
 	lang: string,
 	t: TFunction,
 ): string {
-	const start = (ts: number) => new Date(ts).setHours(0, 0, 0, 0);
-	const days = Math.round((start(at) - start(now)) / 86_400_000);
+	const days = calendarDays(at, now);
 	if (days === 0) return t("automation.day.today");
 	if (days === 1) return t("automation.day.tomorrow");
 	return new Intl.DateTimeFormat(

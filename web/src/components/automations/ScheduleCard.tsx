@@ -23,6 +23,7 @@ import {
 	dayOf,
 	formatRunTime,
 	formatUntil,
+	needsOwner,
 	runMs,
 	runReason,
 	type ScheduleState,
@@ -30,29 +31,22 @@ import {
 } from "../../lib/schedule-state";
 import { showToast } from "../../state/toasts";
 import { useScheduleActions, useScheduleTitle } from "../schedule/ScheduleRow";
-import { Icon, type IconName } from "../ui/icons";
+import { Icon } from "../ui/icons";
 import {
 	Button,
 	describeError,
 	IconButton,
 	Menu,
-	Spinner,
 	Toggle,
 } from "../ui/primitives";
 import { RunBars } from "./RunBars";
+import { RunTag } from "./RunTag";
 import { ScheduleSource } from "./ScheduleSource";
-
-const TAG_ICON: Partial<Record<ScheduleState, IconName>> = {
-	ok: "check",
-	failed: "close",
-	queued: "clock",
-	off: "pause",
-};
 
 function useTagText(
 	s: Schedule,
 	state: ScheduleState,
-	last: ScheduleRun | undefined,
+	last: ScheduleRun | null | undefined,
 	now: number,
 ): string {
 	const { t } = useTranslation();
@@ -76,6 +70,7 @@ function useTagText(
 		return s.pausedReason && s.pausedReason !== "failures"
 			? t(`schedule.pausedReason.${s.pausedReason}`)
 			: t("schedule.paused");
+	if (state === "open") return t("automation.state.open");
 	if (state === "never") return t("automation.state.never");
 	return last ? t(`schedule.runStatus.${last.status}`) : "";
 }
@@ -98,7 +93,7 @@ function useWhen(
 			big: clockOf(s.nextRunAt),
 			clock: true,
 			rhythm: full,
-			next: `${dayOf(s.nextRunAt, now, i18n.language, t)}${t("automation.comma")}${formatUntil(s.nextRunAt - now, t)}`,
+			next: `${dayOf(s.nextRunAt, now, i18n.language, t)}${t("automation.comma")}${formatUntil(s.nextRunAt, now, t)}`,
 		};
 	const clock =
 		s.kind === "cron"
@@ -148,13 +143,16 @@ export const ScheduleCard = memo(function ScheduleCard({
 	const state = scheduleState(s, last);
 	const tag = useTagText(s, state, last, now);
 	const when = useWhen(s, now);
-	const reason = runReason(last, t);
+	const reason = runReason(last ?? undefined, t);
 	const threadId = s.threadId ?? last?.threadId;
-	const alert = state === "failed" || state === "need";
+	const alert = needsOwner(state);
+	const waits = state === "need" || state === "open";
 	const why =
 		state === "need"
 			? t("automation.waiting")
-			: (reason ?? t("automation.unknownReason"));
+			: state === "open"
+				? t("automation.stillOpen")
+				: (reason ?? t("automation.unknownReason"));
 	// 点按区盖住了整张卡，悬停提示都写在它身上：名字全文，加上失败原文或完整时间
 	const hint = [
 		title,
@@ -238,66 +236,48 @@ export const ScheduleCard = memo(function ScheduleCard({
 						{title}
 					</button>
 				</h3>
-				<span
-					data-testid="run-tag"
-					data-state={state}
-					className="run-tag flex max-w-[58%] shrink-0 items-center gap-1 rounded-sm px-[7px] py-[3px] font-semibold text-xs/tight"
-				>
-					{state === "running" ? (
-						<Spinner size={11} />
-					) : (
-						TAG_ICON[state] && (
-							<Icon
-								name={TAG_ICON[state]}
-								size={11}
-								aria-hidden
-								className="shrink-0"
-							/>
-						)
-					)}
-					<span className="truncate">{tag}</span>
-				</span>
+				<RunTag state={state}>{tag}</RunTag>
 			</div>
 			<div className="mt-2 flex min-h-[34px] min-w-0 items-center gap-2.5">
 				{alert ? (
 					<>
 						<Icon
-							name={state === "need" ? "chats" : "alert"}
+							name={waits ? "chats" : "alert"}
 							weight="fill"
 							size={16}
 							aria-hidden
-							className={`-mr-1 shrink-0 ${state === "need" ? "text-accent" : "text-err"}`}
+							className={`-mr-1 shrink-0 ${waits ? "text-accent" : "text-err"}`}
 						/>
 						<span className="min-w-0 flex-1 truncate font-semibold text-sm">
 							{why}
 						</span>
 						<span className="relative z-10 flex shrink-0 gap-2">
-							{state === "need" ? (
-								threadId && (
-									<Button
-										size="sm"
-										variant="primary"
-										onClick={() => navigate(`/t/${threadId}`)}
-									>
-										{t("automation.openThread")}
-									</Button>
-								)
+							{waits && threadId ? (
+								<Button
+									size="sm"
+									variant="primary"
+									onClick={() => navigate(`/t/${threadId}`)}
+								>
+									{t("automation.openThread")}
+								</Button>
 							) : (
 								<>
 									<Button size="sm" onClick={openRuns}>
 										{t("automation.records")}
 									</Button>
-									<Button
-										size="sm"
-										variant="primary"
-										busy={starting}
-										onClick={runNow}
-									>
-										{/* 手动触发不带原来那个请求，不能说成「再跑一次」 */}
-										{last?.trigger === "webhook"
-											? t("schedule.runNow")
-											: t("automation.again")}
-									</Button>
+									{!waits && (
+										<Button
+											size="sm"
+											variant="primary"
+											busy={starting}
+											onClick={runNow}
+										>
+											{/* 手动触发不带原来那个请求，不能说成「再跑一次」 */}
+											{last?.trigger === "webhook"
+												? t("schedule.runNow")
+												: t("automation.again")}
+										</Button>
+									)}
 								</>
 							)}
 						</span>

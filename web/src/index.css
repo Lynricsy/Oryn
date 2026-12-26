@@ -1551,11 +1551,15 @@ main.pt-safe[data-safe-bleed] {
 		--c: var(--caution);
 		--k: var(--caution-ink);
 	}
-	.run-tag:is([data-state="running"], [data-state="queued"]) {
+	.run-tag:is(
+		[data-state="running"],
+		[data-state="queued"],
+		[data-state="open"]
+	) {
 		--c: var(--info);
 		--k: color-mix(in oklab, var(--info) 82%, var(--text));
 	}
-	.run-tag[data-state="queued"] {
+	.run-tag:is([data-state="queued"], [data-state="open"]) {
 		background: none;
 		box-shadow: inset 0 0 0 1px
 			color-mix(in oklab, var(--info) 55%, var(--panel));
