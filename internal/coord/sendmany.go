@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,12 @@ const (
 	sendStatusAlreadySent = "already_sent" // 重试：刚才已经发过
 	sendStatusUnconfirmed = "unconfirmed"  // 重试：刚才发过，但收下它的进程没了，不知道执行没有
 )
+
+// codeNotDelivered 是投出后马上被退回：那条线程的 agent 没有接。
+const codeNotDelivered = "not_delivered"
+
+// sendAccepted 是那条线程收下过的状态，其余都是没发出去。
+var sendAccepted = map[string]bool{sendStatusSent: true, sendStatusWaiting: true, sendStatusAlreadySent: true, sendStatusUnconfirmed: true}
 
 // sendTarget 是 threads 的一项。
 type sendTarget struct {
@@ -84,12 +91,12 @@ func batchKey(conv, body string, slot int64) string {
 func (s *Service) sentRecently(ctx context.Context, conv, threadID, body string, now time.Time) (string, error) {
 	slot := now.UnixMilli() / repeatWindow.Milliseconds()
 	for n := slot; n >= slot-2; n-- {
-		at, unsure, err := s.th.SendAcceptedAt(ctx, threadID, batchKey(conv, body, n))
+		sent, err := s.th.KeyedSend(ctx, threadID, batchKey(conv, body, n))
 		switch {
 		case err != nil:
 			return "", err
-		case at <= now.Add(-repeatWindow).UnixMilli():
-		case unsure:
+		case sent.At <= now.Add(-repeatWindow).UnixMilli():
+		case sent.Unsure:
 			return sendStatusUnconfirmed, nil
 		default:
 			return sendStatusAlreadySent, nil
@@ -149,8 +156,8 @@ func (s *Service) sendToMany(ctx context.Context, c toolCtx, a sendMessageArgs) 
 		}
 	}
 	if ok, left, retry := s.lim.takeN(c.ThreadID+"|send_message", now, len(due), sendMessageRules); !ok {
-		err := errf(CodeRateLimited, "nothing was sent: this needs %d messages, and %d of the 60 per 10 minutes are left in this conversation. Try again in %d minute(s), listing only the threads marked rate_limited",
-			len(due), left, int(math.Ceil(retry.Sub(now).Minutes())))
+		err := errf(CodeRateLimited, "nothing was sent: this needs %d messages, and %d of the %d per 10 minutes are left in this conversation. Try again in %d minute(s), listing only the threads marked rate_limited",
+			len(due), left, sendMessageRules[0].n, int(math.Ceil(retry.Sub(now).Minutes())))
 		for _, i := range due {
 			audit(results[i].ThreadID, bodies[i], err)
 			results[i].Status = CodeRateLimited
@@ -160,33 +167,41 @@ func (s *Service) sendToMany(ctx context.Context, c toolCtx, a sendMessageArgs) 
 	slot := now.UnixMilli() / repeatWindow.Milliseconds()
 	for _, i := range due {
 		id := results[i].ThreadID
-		waiting, err := s.sendToThread(ctx, c, id, bodies[i], a.Steer == nil || *a.Steer, batchKey(c.ThreadID, bodies[i], slot))
+		key := batchKey(c.ThreadID, bodies[i], slot)
+		err := s.sendToThread(ctx, c, id, bodies[i], a.Steer == nil || *a.Steer, key)
+		results[i].Status = sendStatusSent
+		if err == nil {
+			switch sent, qerr := s.th.KeyedSend(ctx, id, key); {
+			case qerr != nil: // 已经收下，只是查不到走到了哪一步
+			case sent.Queued:
+				results[i].Status = sendStatusWaiting
+			case sent.At == 0:
+				err = errf(codeNotDelivered, "the thread's agent did not take it")
+			}
+		}
 		if err != nil {
 			fail(i, err)
 			continue
 		}
 		audit(id, bodies[i], nil)
-		results[i].Status = sendStatusSent
-		if waiting > 0 {
-			results[i].Status = sendStatusWaiting
-		}
 	}
 
-	failed, seen := 0, map[string]bool{}
-	for _, r := range results {
-		seen[r.Status] = true
-		switch r.Status {
-		case sendStatusSent, sendStatusWaiting, sendStatusAlreadySent, sendStatusUnconfirmed:
-		default:
-			failed++
-		}
-	}
-	if failed == len(results) {
+	if !slices.ContainsFunc(results, func(r sendResult) bool { return sendAccepted[r.Status] }) {
 		return nil, withResults(errf(codeNotSent, "no thread got the message"), results)
 	}
+	return resultsBody(results), nil
+}
+
+// resultsBody 是各条的结果，加上出现了的状态各自的说明。
+func resultsBody(results []sendResult) map[string]any {
+	seen, failed := map[string]bool{}, false
+	for _, r := range results {
+		seen[r.Status] = true
+		failed = failed || !sendAccepted[r.Status]
+	}
 	var notes []string
-	if failed > 0 {
-		notes = append(notes, "Threads with an error did not get the message; the others did. If you retry, list only the ones that failed.")
+	if failed {
+		notes = append(notes, "Threads with an error did not get the message. If you retry, list only those.")
 	}
 	if seen[sendStatusWaiting] {
 		notes = append(notes, "waiting: accepted and kept, delivered in order once the thread's agent is up; do not send it again.")
@@ -201,12 +216,12 @@ func (s *Service) sendToMany(ctx context.Context, c toolCtx, a sendMessageArgs) 
 	if len(notes) > 0 {
 		res["note"] = strings.Join(notes, " ")
 	}
-	return res, nil
+	return res
 }
 
 // withResults 在错误的首行之后附上各条的结果：Core 只留下出错结果的文本，网页从这里取。
 func withResults(err error, results []sendResult) error {
-	return errf(errCode(err), "%s\n%s", errMessage(err), jsonText(map[string]any{"results": results}))
+	return errf(errCode(err), "%s\n%s", errMessage(err), jsonText(resultsBody(results)))
 }
 
 // sendFailure 是一条没发出去的结果；给 Space 协调者的原因同单发一样先脱敏。

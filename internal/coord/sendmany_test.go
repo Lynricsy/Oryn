@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -141,6 +142,7 @@ func TestSendManySameScopeAsSingle(t *testing.T) {
 			}
 			if who == "assistant" {
 				assert.Equal(t, CodeNotFound, status["T-missing"])
+				assert.Equal(t, sendStatusWaiting, status[e.bound.ID], "Space 的协调对话还没起来")
 			}
 		})
 	}
@@ -242,7 +244,8 @@ func TestSendManyRetryReturned(t *testing.T) {
 	assert.Equal(t, sendStatusSent, status[a])
 	select {
 	case text := <-e.texts:
-		assert.Contains(t, text, a, "补发的那次真的跑了一个回合")
+		assert.Contains(t, text, a+" is now idle (", "补发的那次真的跑了一个回合")
+		assert.Contains(t, text, `"outcome":"completed"`)
 	case <-time.After(30 * time.Second):
 		t.Fatal("补发之后没有回报")
 	}
@@ -285,6 +288,44 @@ func TestSendManyRateLimit(t *testing.T) {
 	e.clk.Add(10 * time.Minute)
 	_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, manyArgs("last", ids...), true))
 	assert.Equal(t, sendStatusWaiting, status[ids[4]])
+}
+
+// 部分成功后重试、额度又不够：发过的照样认得，写明还剩几条、几分钟后再试；照提示只补没发出的，发过的不会再收到。
+func TestSendManyRetryRateLimited(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	chat := e.spaceChat(sp)
+	a, b, c := e.workIn(sp, "a").ID, e.workIn(sp, "b").ID, e.workIn(sp, "c").ID
+	require.NoError(t, e.th.Archive(e.ctx, b))
+	require.NoError(t, e.th.Archive(e.ctx, c))
+	args := manyArgs("go", a, b, c)
+	details(t, e.call(chat, ToolSendMessage, args, true))                                                                           // 3 条
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET created_at = ? WHERE peer = ?`, e.clk.Now().UnixMilli(), chat.ID) // 对到假时钟上
+	require.NoError(t, err)
+	e.clk.Add(4 * time.Minute)
+	for range 56 {
+		require.True(t, e.c.lim.allow(chat.ID+"|send_message", e.clk.Now(), sendMessageRules))
+	}
+	no := false
+	for _, id := range []string{b, c} {
+		_, err := e.th.Patch(e.ctx, id, apigen.ThreadPatch{Archived: &no})
+		require.NoError(t, err)
+	}
+	r := e.call(chat, ToolSendMessage, args, true)
+	_, status, _ := manyResults(t, r)
+	assert.Equal(t, map[string]string{a: sendStatusAlreadySent, b: CodeRateLimited, c: CodeRateLimited}, status)
+	assert.Contains(t, r.Text, "this needs 2 messages, and 1 of the 60 per 10 minutes are left in this conversation. Try again in 6 minute(s), listing only the threads marked rate_limited")
+	assert.Contains(t, r.Text, "To repeat it on purpose, use threadId", "混着限流时，发过的照样有说明")
+	assert.Empty(t, e.got(b, chat.ID))
+
+	e.clk.Add(6*time.Minute - time.Millisecond)
+	assert.Equal(t, CodeRateLimited, errCodeOf(t, e.call(chat, ToolSendMessage, manyArgs("go", b, c), true)))
+	e.clk.Add(time.Millisecond)
+	_, status, _ = manyResults(t, e.call(chat, ToolSendMessage, manyArgs("go", b, c), true))
+	assert.Equal(t, map[string]string{b: sendStatusWaiting, c: sendStatusWaiting}, status)
+	for _, id := range []string{a, b, c} {
+		assert.Equal(t, []string{"go"}, e.got(id, chat.ID))
+	}
 }
 
 // 参数不对时整批不发。
@@ -347,6 +388,52 @@ func TestSendManyDelivered(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{ids[0]: 1, ids[1]: 1, ids[2]: 1}, reported)
+	require.Eventually(t, func() bool { return !e.hasReport(ids[0]) && !e.hasReport(ids[1]) && !e.hasReport(ids[2]) }, 10*time.Second, 20*time.Millisecond)
+	assert.Empty(t, e.sent(), "没有多出来的回报")
+}
+
+// 发到一半被取消（超时）：后面的没发出去；重试整批只补没发出的，每条一份回报登记。
+func TestSendManyCancelled(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	chat := e.spaceChat(sp)
+	ids := []string{e.workIn(sp, "a").ID, e.workIn(sp, "b").ID, e.workIn(sp, "c").ID}
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	n := 0
+	e.c.afterSend = func() {
+		if n++; n == 2 {
+			cancel()
+		}
+	}
+	args := manyArgs("go", ids...)
+	e.c.HostToolCall(ctx, threads.HostToolCall{ThreadID: chat.ID, Kind: threads.KindSpace, SpaceID: sp.ID, ToolCallID: "t1", Name: ToolSendMessage, Args: json.RawMessage(args)})
+	e.c.afterSend = nil
+	require.Empty(t, e.got(ids[2], chat.ID))
+	_, armed := e.reportTo(ids[2], chat.ID)
+	require.False(t, armed)
+
+	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, args, true))
+	assert.Equal(t, map[string]string{ids[0]: sendStatusAlreadySent, ids[1]: sendStatusAlreadySent, ids[2]: sendStatusWaiting}, status)
+	for _, id := range ids {
+		assert.Equal(t, []string{"go"}, e.got(id, chat.ID))
+		e.report(id) // 恰好一份
+	}
+}
+
+// 投出后马上被退回的（agent 没有接）不能写成已送达；重试时补发。
+func TestSendManyNotTaken(t *testing.T) {
+	e := newEnv(t, true)
+	sp := e.space("Alpha", "")
+	chat := e.spaceChat(sp)
+	a, b := e.workIn(sp, "a").ID, e.workIn(sp, "b").ID
+	e.c.afterSend = func() {
+		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned' WHERE thread_id = ? AND peer = ?`, a, chat.ID)
+		require.NoError(t, err)
+	}
+	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, manyArgs("go", a, b), true))
+	assert.Equal(t, map[string]string{a: codeNotDelivered, b: sendStatusWaiting}, status)
+	assert.Equal(t, map[string]string{a: codeNotDelivered, b: "ok"}, sendAudits(e.actions()))
 }
 
 // takeN 放不下时说得出最早何时放得下。
