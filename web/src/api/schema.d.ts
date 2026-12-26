@@ -4949,6 +4949,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 在一个线程的对话里逐字查找
+         * @description 对话页查找条的数据源：返回当前活动分支上正文含有 `q` 的全部 user / assistant 消息，按 `seq` 升序，不分页。
+         *     与 `searchMessages` 不同，`q` 整段按字面匹配（空白折叠为单个空格，忽略大小写与变音符，忽略正文里的 `*` 与反引号），
+         *     不切词，也不做 fork 去重。口径见 docs/protocol.md「在对话中查找」。
+         */
+        get: operations["findInThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/meta": {
         parameters: {
             query?: never;
@@ -17975,6 +17999,19 @@ export interface components {
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
+        };
+        ThreadFindResults: {
+            hits: components["schemas"]["ThreadFindHit"][];
+            /** @description 历史消息仍在后台建索引，结果可能不全 */
+            indexing: boolean;
+        };
+        ThreadFindHit: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 条目在线程内的序号（定位用）
+             */
+            seq: number;
         };
         SearchHit: {
             threadId: components["schemas"]["ThreadId"];
@@ -31315,6 +31352,41 @@ export interface operations {
                 };
             };
             /** @description `search_timeout`：查询超过服务端期限被中断（带 `Retry-After`），换更具体的词或稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    findInThread: {
+        parameters: {
+            query: {
+                /** @description 要找的文字，1–200 个字符 */
+                q: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命中的消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadFindResults"];
+                };
+            };
+            /** @description `search_timeout`：查找超过服务端期限被中断（带 `Retry-After`），稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

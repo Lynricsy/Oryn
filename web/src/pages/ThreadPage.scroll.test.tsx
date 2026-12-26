@@ -9,7 +9,13 @@
  * 修复是切走时转录不 display:none，这里断言切走期间仍参与布局，并验证切回后锚点不变、贴底仍跟随。转录用真的 `Transcript`（含 react-virtual），其余子件换成桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
@@ -17,6 +23,7 @@ import { qk } from "../api/queries";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
 import { revealWhenReady } from "../components/transcript/reveal";
+import i18n from "../i18n";
 import { getThreadStore, resetThreadStores } from "../state/stores";
 import type * as TranscriptModule from "../state/transcript";
 import type { TranscriptItem } from "../state/transcript";
@@ -346,6 +353,52 @@ afterEach(() => {
 	observers.clear();
 	window.innerWidth = initialWidth;
 	resetThreadStores();
+});
+
+describe("在对话中查找", () => {
+	const ctrlF = () =>
+		!fireEvent.keyDown(window, { key: "f", code: "KeyF", ctrlKey: true });
+
+	it("Ctrl+F 打开查找条并跳到没画出来的旧消息；再按一次交还浏览器，Esc 关闭", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({ hits: [{ entryId: "E5", seq: 5 }], indexing: false }),
+			),
+		);
+		act(() => {
+			getThreadStore(ID)
+				.getState()
+				.patchLocal({
+					entries: items.map((_, seq) => ({
+						entryId: `E${seq}`,
+						seq,
+						file: "s.jsonl",
+						type: "message",
+						payload: {},
+					})),
+				});
+		});
+		expect(scroller().querySelector('[data-entry-id="E5"]')).toBeNull();
+		expect(ctrlF()).toBe(true);
+		const input = screen.getByRole("textbox", {
+			name: i18n.t("findBar.placeholder"),
+		});
+		expect(ctrlF()).toBe(false);
+		fireEvent.change(input, { target: { value: "m5" } });
+		await waitFor(() => {
+			settle();
+			expect(scroller().querySelector('[data-entry-id="E5"]')).not.toBeNull();
+		});
+		fireEvent.keyDown(input, { key: "Escape" });
+		expect(screen.queryByTestId("find-bar")).toBeNull();
+		expect(ctrlF()).toBe(true);
+	});
+
+	it("切到面板标签时不接管 Ctrl+F", () => {
+		switchTab("terminal");
+		expect(ctrlF()).toBe(false);
+	});
 });
 
 describe("窄屏切标签保留阅读位置", () => {

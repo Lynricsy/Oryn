@@ -44,6 +44,7 @@ import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { useCollapsingDock } from "../components/composer/useCollapsingDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
+import { useNativePage } from "../components/layout/PageHeader";
 import { useChromeSides } from "../components/layout/WindowControls";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -55,6 +56,7 @@ import {
 	ThreadDialogs,
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
+import { FindBar } from "../components/thread/FindBar";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
 import { KeptCodeBanner } from "../components/thread/KeptCode";
 import { LostAnswers } from "../components/thread/LostAnswers";
@@ -109,6 +111,7 @@ import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
+import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
 import { parseTitleCard } from "../lib/title";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
@@ -147,6 +150,8 @@ import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
 export const PANEL_ANIM_MS = 260;
+/** 查找条占的高度（px）：开着时转录顶部多留这么多 */
+const FIND_BAR_H = 44;
 /**
  * 面板列实际宽度：用户拖出的宽度（--pw），但给转录至少留 MAIN_MIN（窄窗口里面板开着时转录不被挤成一条）；
  * 实在放不下时面板最窄到 PANEL_FLOOR。100cqw 是线程页根（@container）的宽度，内外两层用同一个值，
@@ -774,11 +779,13 @@ export function ThreadScreen({
 	const desktopShown = panelTab === "desktop";
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
+	const nativePage = useNativePage();
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
+	const paneRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const main = rootElRef.current?.closest("main");
 		if (!main) return;
@@ -794,6 +801,21 @@ export function ThreadScreen({
 	// 桌面 App 无系统标题栏：左侧窗口控件归最左侧表面（侧栏没占着左上角时），右侧自绘按钮归最右侧表面。
 	// 转录可见时它在最左；面板列展开时面板在最右，最大化时面板也在最左；窄屏切到面板标签时同级面板两端都占
 	const chromeLeft = !sidebarShown && !dual;
+	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
+	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
+	useRegisterActions({
+		findInThread:
+			coordinator || finding || away || rewind.active || dialog
+				? undefined
+				: () => uiStore.getState().setFind(threadId),
+	});
+	// 进入回退（另有一套键盘与行选择）、离开线程时收起
+	useEffect(() => {
+		if (rewind.active) closeFind();
+	}, [rewind.active, closeFind]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: threadId 变化即离开了上一个线程
+	useEffect(() => closeFind, [threadId, closeFind]);
 	const transcriptShown = !panelFull && onAgent;
 	const peerChrome = useMemo(
 		() => ({ left: chromeLeft, right: true }),
@@ -960,6 +982,7 @@ export function ThreadScreen({
 			 * 面板覆盖其上；只有最大化和外层相邻标签需要让出位置。行高与滚动偏移原样保留，贴底照常跟随。
 			 */}
 			<div
+				ref={paneRef}
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
@@ -1002,7 +1025,9 @@ export function ThreadScreen({
 													items={transcriptItems}
 													footer={rewind.active ? undefined : transcriptFooter}
 													insetTop={
-														topInset + bleedTop + (rewind.active ? 32 : 0)
+														topInset +
+														bleedTop +
+														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 													}
 													insetBottom={dockH + 16}
 													onReadDirection={
@@ -1037,18 +1062,22 @@ export function ThreadScreen({
 							})
 						) : compactHeader ? (
 							// 标题栏按线程重建：改到一半的标题、打开的定时等不带到另一个线程
-							<CompactThreadHeader
-								key={threadId}
-								threadId={threadId}
-								veil={topInset}
-								safeTop={bleedTop}
-								chromeLeft={chromeLeft && transcriptShown}
-								chromeRight={transcriptShown}
-								visible={!away}
-								viewMenu={
-									peer && onAgent && <AgentViews threadId={threadId} compact />
-								}
-							/>
+							// 切到面板标签后 iOS 原生页头由面板那份登记，这份让出
+							<NativeHeaderContext.Provider value={!(nativePage && away)}>
+								<CompactThreadHeader
+									key={threadId}
+									threadId={threadId}
+									veil={topInset}
+									safeTop={bleedTop}
+									chromeLeft={chromeLeft && transcriptShown}
+									chromeRight={transcriptShown}
+									visible={!away}
+									viewMenu={
+										peer &&
+										onAgent && <AgentViews threadId={threadId} compact />
+									}
+								/>
+							</NativeHeaderContext.Provider>
 						) : (
 							<ThreadHeader
 								key={threadId}
@@ -1086,6 +1115,15 @@ export function ThreadScreen({
 						</div>
 					)}
 					<RewindTopPill ctrl={rewind} top={topInset + bleedTop - 4} />
+					{finding && !rewind.active && (
+						<FindBar
+							key={threadId}
+							threadId={threadId}
+							paneRef={paneRef}
+							top={topInset + bleedTop - 8}
+							onClose={closeFind}
+						/>
+					)}
 					{process && !rewind.active && (
 						<div
 							className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
@@ -1234,7 +1272,11 @@ export function ThreadScreen({
 				</Sheet>
 			</div>
 			{peer && !onAgent && (
-				<Sheet inset={false} className="absolute inset-0 min-w-0 pt-safe">
+				<Sheet
+					inset={false}
+					// iOS 悬浮页头自己让出顶部安全区
+					className={`absolute inset-0 min-w-0 ${nativePage ? "" : "pt-safe"}`}
+				>
 					<RightPanel threadId={threadId} peer chrome={peerChrome} />
 				</Sheet>
 			)}
