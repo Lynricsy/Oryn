@@ -203,6 +203,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 
 主 agent 通过本地 socket 通知 orbd 起拍和收拍，工具屏障让本轮工具在起拍后执行，收拍完成再放行下一轮。主仓库与各挂载仓库分别用临时 `GIT_INDEX_FILE` 执行 `git add -A`、`git write-tree`，不改真实索引或暂存状态。每次拍摄限时 10 秒，改动文件超过 5000 个时放弃该仓库的快照；每个仓库只保留最近 200 轮。对比的是这段时间内的工作区净变化，包含 bash 和并发写入造成的改动；先改再还原的内容不出现，之后的编辑不影响旧回合。
 
+收拍之后 agent 可能没等新消息又动起来（顾问插话、后台任务唤醒）。它再次执行工具之前，扩展以 `phase: "resume"` 重新起拍：先让这一轮原来的收拍作废，再记下此刻的工作区；停下时把各段接成一个收拍树，两段之间别人的改动不算这一轮的，接不上（同一处两边都改过）时原因是 `misaligned`。重开到再次收拍之间，以及期间进程或环境中断，都是 `incomplete`。中断后又接着做完的，说不清中间是谁改的，记为 `mixed`。
+
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
@@ -223,7 +225,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
 - **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
 - **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
-- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后没有新的用户消息又接着干（顾问插话、重试、换进程后被唤醒）时，扩展在第一个可能改文件的工具执行前发 `snapshot.resumed`（`{threadId, turn}`，这一段结束时再发一次、带 `end`），那一轮记为 `resumed`、整轮不能撤：收尾后的改动不在快照里。只说话、只用只读工具的不算；后台任务没跑完时还没有收尾，不属于这种。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后又接着干的一轮靠上面的 `resume` 接着记，照常能撤；重开或之后的结果没能写进记录时，orbd 先在内存里把那一轮当作 `resumed`（整轮不能撤），再次收拍写成功后以记录为准。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
 - **控制面**：五个接口都要 hello 特性 `turn-undo`，没有时 409 `orbd_outdated`。`git/turns` 不唤醒 orb，其余会唤醒。撤回与恢复要求这台 orb 上的线程全部空闲或出错，否则 409 `agent_working`（没跑完的后台任务也算在跑）；做完即触发一次「没推送的代码」留存。全局助手、Bot 与 Space 协调者不能调用（`apipolicy.go` 为 deny）。
 - **告诉 agent**：撤回与恢复都不另起一轮。扩展在主 agent 的 `before_agent_start` 里沿当前分支收集用户消息与已经说过的事，经 `orbd.sock` 的 `undo.notice`（`{turns: [{id, text}], told: []}` → `{text, told}`）问还有什么要说，有就附一条 `display:false` 的自定义消息 `oryn-turn-undo`，`details.told` 记下说过的。因此说没说过跟着对话分支走：只提分支上有的轮次；回退、撤销回退、切换分支、重新生成之后按那时的分支重新判断；没说过就恢复了的不提；说过之后恢复的再说一次放回来了。
 
@@ -1761,6 +1763,16 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - **产出**：`threadsCreated / threadsShipped / threadsArchived` 只统计 `kind = work` 的线程，分别按 `created_at` / `shipped_at` / `archived_at`（仅 `shipped_at` 为空的）落桶；`turns` 与 `commits` 不按线程种类过滤；`commits` 按 sha 去重（`total.commits` 单独不分组计一次）；`shippedCostUsd` 按线程的 `shipped_at` 落桶。
 - **提交采样**：线程由 `working / awaiting_input` 转入 `idle` 后按线程去抖 5 秒，经 orbd 的 git 接口（不唤醒 orb、不计用户交互）读相对项目基线分支的提交，整体替换 `thread_commits` 里该线程的行；线程须为 `work`、有 orb、所属项目有仓库；解析不出基线时只清空、绝不取整段 `HEAD` 历史。
 - **保留期**（`orynd.yaml` 的 `stats.retention.{samples, events, usage}`，启动时与每小时清理一次）：`samples` → `orb_samples`；`events` → 已删除 orb 的 `orb_events` 与 `orb_setup_runs`（活 orb 的事件被运行逻辑依赖，永不删）、`budget_alerts`；`usage` → 三张事实表。
+
+### 计费方式
+
+`usage_billing(ukey, ts, billing)`（`0193_usage_billing.sql`）记一次模型请求走的是订阅还是按量付费，`ukey` 与 `usage_records` 相同。没有行 = 判断不了，也包括这张表之前的全部用量（不补猜）。界面与统计接口目前都不读它。
+
+- 依据是控制面转发请求时实际用的凭据（`internal/billing`），不看模型名：转发时按（orb、供应商键）把结论记在内存里，条目入库时按请求时间取回。控制面重启过、前后换过凭据、请求没经过控制面，都不写。
+- `subscription`：经「供应商登录」的 Claude、ChatGPT 或 Antigravity 发出，全部账号都有额度读数，且没有一个套餐窗口用到 95%。用满后有的账号会转按量扣费，发给控制面的响应里看不出来，所以快用满时不再断言。
+- `metered`：用 `models.yml` 里的 API key 直连供应商自己的按量接口（`internal/billing` 的 `meteredKeys`；OpenRouter 的 `:free` 模型除外）。
+- 不写：中转站与自定义地址、有免费档的接口、Stencil、订阅账号签发的长期令牌、以环境变量下发的 key、Runner 上自带凭据的 agent。
+- 只存结论，不存凭据、账号或地址。写入失败只记日志，条目与用量照常入库；用量行随条目重发、回填重建时它不动，保留期与用量相同。
 
 ### 预算告警
 

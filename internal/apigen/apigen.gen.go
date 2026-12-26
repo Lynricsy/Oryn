@@ -14633,7 +14633,7 @@ type GitTurnRepo struct {
 
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 	Reason *TurnUndoReason `json:"reason,omitempty"`
 }
 
@@ -24738,7 +24738,7 @@ type TurnUndoItemStatus string
 type TurnUndoMissingTurn struct {
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 	Reason TurnUndoReason `json:"reason"`
 	Turn   string         `json:"turn"`
 }
@@ -24759,7 +24759,7 @@ type TurnUndoPreviewRequest struct {
 
 // TurnUndoReason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 // 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 type TurnUndoReason string
 
 // TurnUndoRecord 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
