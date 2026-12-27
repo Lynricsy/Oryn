@@ -380,7 +380,7 @@ function CommitsBody({
 				/>
 			</div>
 			{split ? (
-				<div className="grid min-h-0 flex-1 grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3">
+				<div className="grid min-h-0 flex-1 grid-cols-[minmax(20rem,min(26rem,40%))_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3">
 					<section
 						aria-label={t("projectRepo.nav.commits")}
 						className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel"

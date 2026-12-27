@@ -479,6 +479,14 @@ export function DiffStack({
 	// 字号变了：整页重排
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rowPx 变了才重排
 	useLayoutEffect(() => virtualizer.measure(), [rowPx, virtualizer]);
+	// 上面的内容变高变矮（重新折行、图片加载完）：正在读的代码留在原处
+	const introWas = useRef(introPx);
+	useLayoutEffect(() => {
+		const el = scrollRef.current;
+		const was = introWas.current;
+		introWas.current = introPx;
+		if (el && was > 0 && el.scrollTop >= was) el.scrollTop += introPx - was;
+	}, [introPx]);
 	const items = virtualizer.getVirtualItems();
 	const measured = virtualizer.measurementsCache;
 
@@ -826,11 +834,12 @@ export function DiffStack({
 					{r.note === "error"
 						? describeError(body?.state === "error" ? body.error : null, t)
 						: r.note === "empty"
-							? t(
+							? (modeChange(body) ??
+								t(
 									f?.file.status === "renamed"
 										? "turnCard.renameOnly"
 										: "turnCard.noText",
-								)
+								))
 							: r.note === "truncated"
 								? t("changes.diff.truncated")
 								: t(
@@ -1244,6 +1253,16 @@ function shownLines({ raw, lines }: PatchParts): string[] {
 		const kind = lines[i]?.kind;
 		return kind !== "meta" && kind !== "hunk";
 	});
+}
+
+/** 只改了权限的文件：`100644 → 100755`。 */
+function modeChange(body: StackBody | undefined): string | undefined {
+	if (body?.state !== "ready") return undefined;
+	const mode = (which: string) =>
+		body.parts?.raw.find((l) => l.startsWith(which))?.slice(which.length);
+	const from = mode("old mode ");
+	const to = mode("new mode ");
+	return from && to ? `${from} → ${to}` : undefined;
 }
 
 /** 元素的高度，没有内容时是 0。 */

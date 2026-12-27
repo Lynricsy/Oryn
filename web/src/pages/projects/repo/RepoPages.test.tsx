@@ -18,7 +18,7 @@ import { projects } from "../../../mock/fixtures";
 import { MockServer } from "../../../mock/server";
 import { Where } from "../projects-test-kit";
 import { BranchesPage } from "./BranchesPage";
-import { commitHeading } from "./CommitLead";
+import { commitHeading, splitTrailers } from "./CommitLead";
 import { CommitsPage } from "./CommitsPage";
 import { FilesPage } from "./FilesPage";
 import { barMax, TagsPage } from "./TagsPage";
@@ -99,6 +99,15 @@ async function mainCommits(): Promise<{ sha: string; subject: string }[]> {
 		await res?.json();
 	return body.commits;
 }
+
+it("只拿走说明末尾的署名行，正文里的同样写法不动", () => {
+	const text = "格式：\n```\nCo-authored-by: 示例\n```\n改完了";
+	expect(
+		splitTrailers(
+			`${text}\n\nCo-authored-by: A <a@x>\nSigned-off-by: B <b@x>\n`,
+		),
+	).toEqual({ text, people: ["A <a@x>", "B <b@x>"] });
+});
 
 describe("提交子页", () => {
 	it("宽屏：列表与详情同时在，选中的行高亮", async () => {

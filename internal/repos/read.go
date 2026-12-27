@@ -1360,6 +1360,8 @@ func (s *Service) commitThread(ctx context.Context, prj db.Project, sha string) 
 		ProjectID: prj.ID, Sha: sha, ThreadID: &tid, Source: "pull", LinkedAt: now,
 	}); err != nil {
 		slog.Warn("记录提交关联的线程", "project", prj.ID, "err", err)
+	} else {
+		s.changed(prj.ID) // 列表里这一条也要换成做它的 agent / role
 	}
 	t, err := s.st.Q.GetThread(ctx, tid)
 	if err != nil {

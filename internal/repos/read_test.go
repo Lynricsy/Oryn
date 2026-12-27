@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -523,6 +524,8 @@ func TestReadThreadLinks(t *testing.T) {
 	// GitHub 项目：反查一次并缓存
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	gh.pulls[one] = pulled
+	told := 0
+	e.svc.cfg.Changed = func(string) { told++ }
 	e.exec(t, `UPDATE threads SET agent_role = 'reviewer' WHERE id = ?`, pulled)
 	for range 2 {
 		d, err = e.svc.Commit(ctx, pid, one)
@@ -532,6 +535,11 @@ func TestReadThreadLinks(t *testing.T) {
 		assert.Equal(t, apigen.ProjectRepoRole{Role: "reviewer", Agent: new(true)}, *d.Role)
 	}
 	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, 1, told, "列表里那一条也要跟着换")
+	list, err = e.svc.Commits(ctx, pid, CommitsQuery{})
+	require.NoError(t, err)
+	at := slices.IndexFunc(list.Commits, func(c apigen.ProjectRepoCommit) bool { return c.Sha == one })
+	assert.Equal(t, d.Role, list.Commits[at].Role)
 
 	// 没有线程：24 小时内不再反查
 	root := strings.TrimSpace(gitCmd(t, bare, "--git-dir", bare, "rev-list", "--max-parents=0", "main"))

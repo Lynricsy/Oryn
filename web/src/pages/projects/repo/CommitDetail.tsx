@@ -31,6 +31,7 @@ import { CopyIconButton } from "../home/HeaderActions";
 import {
 	CommitLead,
 	commitHeading,
+	splitTrailers,
 	useAuthorAvatars,
 	useRoleFace,
 } from "./CommitLead";
@@ -41,6 +42,7 @@ const CLAMP_PX = { full: 340, clip: 230 };
 
 function Clamp({ children }: { children: ReactNode }): ReactNode {
 	const { t } = useTranslation();
+	const box = useRef<HTMLDivElement>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	const [tall, setTall] = useState(false);
 	const [open, setOpen] = useState(false);
@@ -55,7 +57,7 @@ function Clamp({ children }: { children: ReactNode }): ReactNode {
 	}, []);
 	const cut = tall && !open;
 	return (
-		<div>
+		<div ref={box}>
 			<div
 				className={
 					cut
@@ -71,7 +73,16 @@ function Clamp({ children }: { children: ReactNode }): ReactNode {
 					type="button"
 					aria-expanded={open}
 					onClick={() => {
-						if (open) ref.current?.scrollIntoView({ block: "nearest" });
+						const el = box.current;
+						const view = el?.closest("[data-diff-scroll]");
+						// 收起前先回到说明开头，免得停在下面的代码中间
+						if (
+							open &&
+							el &&
+							view &&
+							el.getBoundingClientRect().top < view.getBoundingClientRect().top
+						)
+							el.scrollIntoView({ block: "start" });
 						setOpen(!open);
 					}}
 					className="mt-1 inline-flex h-8 items-center gap-1 text-accent-ink text-xs hover:underline"
@@ -88,20 +99,20 @@ function Clamp({ children }: { children: ReactNode }): ReactNode {
 	);
 }
 
-const TRAILER_RE = /^(?:Co-authored-by|Signed-off-by|Reviewed-by): *(.+)$/gim;
-
 function Who({
 	projectId,
 	commit: c,
+	time,
 }: {
 	projectId: string;
 	commit: RepoCommitDetail;
+	time: ReactNode;
 }): ReactNode {
 	const face = useRoleFace();
 	const authorAvatar = useAuthorAvatars(projectId, [c]);
 	const people = [
 		`${c.authorName} <${c.authorEmail}>`,
-		...[...c.body.matchAll(TRAILER_RE)].map((m) => m[1]),
+		...splitTrailers(c.body).people,
 	];
 	return (
 		<span
@@ -115,10 +126,23 @@ function Who({
 			>
 				{c.role ? face(c.role).name : c.authorName}
 			</span>
-			<time className="shrink-0 text-faint text-xs tabular-nums">
-				{formatDateTime(c.committedAt)}
-			</time>
+			{time}
 		</span>
+	);
+}
+
+/** 提交时间。右栏窄时抬头里放不下，改放到标题下面那一行。 */
+function When({
+	at,
+	className = "",
+}: {
+	at: RepoCommitDetail;
+	className?: string;
+}): ReactNode {
+	return (
+		<time className={`shrink-0 text-faint text-xs tabular-nums ${className}`}>
+			{formatDateTime(at.committedAt)}
+		</time>
 	);
 }
 
@@ -137,7 +161,7 @@ function Intro({
 	const { t } = useTranslation();
 	const { title, pull, body } = commitHeading(
 		c.subject,
-		c.body.replace(TRAILER_RE, ""),
+		splitTrailers(c.body).text,
 	);
 	const thread = c.thread && parseTitleCard(c.thread.title).text;
 	return (
@@ -153,7 +177,7 @@ function Intro({
 					</span>
 				)}
 			</h2>
-			{who && <Who projectId={projectId} commit={c} />}
+			{who && <Who projectId={projectId} commit={c} time={<When at={c} />} />}
 			{body && (
 				<Clamp>
 					<div className="text-sm">
@@ -177,6 +201,7 @@ function Intro({
 				</Link>
 			)}
 			<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-faint text-xs">
+				{!who && <When at={c} className="@md:hidden" />}
 				<span className="inline-flex items-center gap-0.5 font-mono">
 					<span title={c.sha}>{c.shortSha}</span>
 					<CopyIconButton
@@ -201,7 +226,7 @@ function Intro({
 					</span>
 				)}
 				{c.additions + c.deletions > 0 && (
-					<span className="ml-auto inline-flex items-center gap-2">
+					<span className="inline-flex items-center gap-2 sm:ml-auto">
 						<Delta additions={c.additions} deletions={c.deletions} />
 						<SizeBar additions={c.additions} deletions={c.deletions} />
 					</span>
@@ -262,7 +287,7 @@ export function CommitDetail({
 			aria-label={t("projectRepo.commit.label")}
 			className={
 				side
-					? "flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel"
+					? "@container flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel"
 					: "-mx-3 -mt-4 sm:-mx-6 sm:-mt-6 flex min-h-0 flex-1 flex-col"
 			}
 		>
@@ -270,7 +295,15 @@ export function CommitDetail({
 				<DiffStack
 					groups={groups}
 					bar={bar}
-					lead={side && <Who projectId={projectId} commit={c} />}
+					lead={
+						side && (
+							<Who
+								projectId={projectId}
+								commit={c}
+								time={<When at={c} className="hidden @md:inline" />}
+							/>
+						)
+					}
 					notice={q.isError && <LoadError query={q} />}
 					intro={
 						<Intro
