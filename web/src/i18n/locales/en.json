@@ -4254,12 +4254,12 @@
 			"model": "Model",
 			"dimensions": "Dimensions",
 			"apiKey": "API key",
-			"keySet": "Set. Leave blank to keep it.",
 			"keyUnset": "Not set",
 			"keyEmpty": "Paste the API key",
 			"clearKey": "Delete the saved key",
 			"dimensionsInvalid": "Dimensions must be a positive integer.",
-			"keyTip": "Stored encrypted, never shown, and sent only to the address you set"
+			"keyTip": "Stored encrypted, never shown, and sent only to the address you set",
+			"keyKeep": "Set (leave empty to keep)"
 		},
 		"browse": {
 			"title": "Browse",
@@ -4369,20 +4369,20 @@
 			"decide": {
 				"title": "Decision model (recall reranking)",
 				"optional": "Optional",
-				"configuredHint": "The redacted query and recalled results are sent to this model for ranking. Deleting the endpoint stops ranking.",
+				"configuredHint": "Deleting the endpoint stops ranking",
 				"unsetHint": "Not configured: recall results come back in RRF order, marked as not reranked. Supports Google Gemini Decisions and TypeSafe Jev, told apart by model name (jev-* uses TypeSafe).",
 				"presets": "Presets:",
 				"baseUrl": "URL",
 				"model": "Model",
 				"apiKey": "Key",
-				"keySet": "Set. Leave blank to keep it.",
 				"keyUnset": "Not set",
 				"keyKeep": "Set (leave empty to keep)",
 				"keyEmpty": "Paste a key",
 				"clearKey": "Clear key",
 				"clearKeyConfirm": "Confirm clear key",
 				"delete": "Delete endpoint",
-				"deleteConfirm": "Confirm delete endpoint"
+				"deleteConfirm": "Confirm delete endpoint",
+				"sendHint": "The redacted query and recalled results are sent to this model"
 			},
 			"state": {
 				"unavailable": {
@@ -4461,7 +4461,7 @@
 				"more": "Load earlier",
 				"count_one": "{{count}} change",
 				"count_other": "{{count}} changes",
-				"hint": "Kept for 90 days. Originals deleted by forgetting or excluding can’t be recovered.",
+				"hint": "Kept for 90 days",
 				"by": {
 					"daily": "Daily curation",
 					"owner": "You",
@@ -4556,7 +4556,7 @@
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -4584,7 +4584,9 @@
 				"remove": "Remove exclusion",
 				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
 				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately.",
-				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one."
+				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one.",
+				"projectTitle": "Keep project “{{name}}” out of assistant memory?",
+				"projectBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. Project memory and conversations stay."
 			},
 			"explicit": {
 				"title": "Explicit memories",
@@ -4968,7 +4970,6 @@
 				"advisor": "Advises on every turn"
 			},
 			"customTitle": "Custom agents",
-			"customHint": "Needs a name and a description to load",
 			"empty": "No custom agents yet.",
 			"orphansTitle": "Leftover avatars",
 			"orphansHint": "These agents were deleted or renamed; only their avatars remain.",
@@ -8159,14 +8160,15 @@
 		"summary": {
 			"title": "Notification summary",
 			"label": "Summarize finished-turn notifications with a model",
-			"hint": "Makes an extra model call to summarize the last reply before pushing. On timeout or failure, sends a plain-text excerpt.",
+			"hint": "Makes extra model calls with the last reply",
 			"model": "Summary model",
 			"modelDefault": "Not set: uses the default role's model",
 			"modelChange": "Change",
 			"modelReset": "Use default",
 			"timeout": "Timeout (seconds)",
 			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
-			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."
+			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}.",
+			"tip": "On timeout or failure, sends a plain-text excerpt"
 		},
 		"device": {
 			"title": "This device",
@@ -9183,7 +9185,10 @@
 				"changed": "(changed)",
 				"redacted": "Secret values are masked"
 			}
-		}
+		},
+		"ownerMemoryExcludeTitle": "Keep this conversation out of assistant memory?",
+		"ownerMemoryExcludeBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. The conversation itself stays.",
+		"ownerMemoryExcludeAction": "Exclude"
 	},
 	"library": {
 		"title": "File library",
@@ -12108,8 +12113,7 @@
 			"clientId": "Client ID",
 			"clientSecret": "Client Secret",
 			"optional": "Optional",
-			"secretSet": "Set",
-			"secretKeep": "Leave empty to keep it",
+			"secretKeep": "Set (leave empty to keep)",
 			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
 			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
 			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again.",
@@ -12591,7 +12595,7 @@
 		"title": "Phrases and habits",
 		"phrases": "Show saved phrases",
 		"learning": "Learn from messages I send",
-		"learningHint": "Only short messages you typed. Never sent to a model; removed after 90 days unused. Turning it off stops learning but keeps what was learned.",
+		"learningHint": "Removed after 90 days unused",
 		"clear": "Clear learned habits",
 		"clearHint": "Clears habits learned across all bots and projects",
 		"cleared": "Learned habits cleared.",
@@ -12609,7 +12613,8 @@
 		"deleteConfirm": "Delete this phrase?",
 		"errors": {
 			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored)."
-		}
+		},
+		"learningTip": "Only short messages you typed, never sent to a model. Turning it off keeps what was learned."
 	},
 	"spotlightSettings": {
 		"title": "Trim tool output (experimental)",
@@ -12682,7 +12687,7 @@
 	},
 	"selectionActions": {
 		"title": "Selection actions",
-		"hint": "Used from the context menu; sends the prompt and your selection to the model",
+		"hint": "The prompt and your selection are sent to the model",
 		"add": "Add action",
 		"name": "Name",
 		"prompt": "Prompt",
@@ -12692,7 +12697,8 @@
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
-		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected."
+		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected.",
+		"tip": "Used from the context menu"
 	},
 	"view": {
 		"html": {

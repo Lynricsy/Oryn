@@ -4254,12 +4254,12 @@
 			"model": "模型",
 			"dimensions": "维度",
 			"apiKey": "API key",
-			"keySet": "已设置，留空不变",
 			"keyUnset": "未设置",
 			"keyEmpty": "粘贴 API key",
 			"clearKey": "删除已保存的 key",
 			"dimensionsInvalid": "维度必须是正整数。",
-			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址"
+			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址",
+			"keyKeep": "已设置（留空保留）"
 		},
 		"browse": {
 			"title": "浏览",
@@ -4369,20 +4369,20 @@
 			"decide": {
 				"title": "判断模型（召回重排）",
 				"optional": "可选",
-				"configuredHint": "脱敏后的问题和召回结果会发给这个模型打分重排，删掉接口后不再重排",
+				"configuredHint": "删掉接口后不再重排",
 				"unsetHint": "未配置：召回结果按 RRF 顺序给出并标注未经重排。支持 Google Gemini Decisions 与 TypeSafe Jev，按模型名区分（jev-* 走 TypeSafe）。",
 				"presets": "预设：",
 				"baseUrl": "地址",
 				"model": "模型",
 				"apiKey": "key",
-				"keySet": "已设置，留空不变",
 				"keyUnset": "未设置",
 				"keyKeep": "已设置（留空保留）",
 				"keyEmpty": "粘贴 key",
 				"clearKey": "清除 key",
 				"clearKeyConfirm": "确认清除 key",
 				"delete": "删除接口",
-				"deleteConfirm": "确认删除接口"
+				"deleteConfirm": "确认删除接口",
+				"sendHint": "脱敏后的问题和召回结果会发给这个模型"
 			},
 			"state": {
 				"unavailable": {
@@ -4461,7 +4461,7 @@
 				"more": "加载更早的",
 				"count_one": "{{count}} 项改动",
 				"count_other": "{{count}} 项改动",
-				"hint": "记录保留 90 天；忘掉和排除时删掉的原文找不回来",
+				"hint": "记录保留 90 天",
 				"by": {
 					"daily": "每日整理",
 					"owner": "你",
@@ -4556,7 +4556,7 @@
 				"empty": "还没有写入任何来源。",
 				"forgetTitle": "按来源遗忘",
 				"forgetConfirm": "遗忘",
-				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容。受影响的主题在刷新完成前不进入注入。工作线程连同副本以后不再进助手记忆，项目记忆不受影响。",
+				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容，原文找不回来。受影响的主题在刷新完成前不进入注入。工作线程连同副本以后不再进助手记忆，项目记忆不受影响。",
 				"missing": "线程已删除",
 				"kind": {
 					"conv": "助手对话",
@@ -4584,7 +4584,9 @@
 				"remove": "取消排除",
 				"restoreTitle": "恢复已忘掉的线程「{{name}}」？",
 				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。",
-				"tip": "从记忆里忘掉的线程也在这里，取消后项目记忆也恢复；副本要各自取消"
+				"tip": "从记忆里忘掉的线程也在这里，取消后项目记忆也恢复；副本要各自取消",
+				"projectTitle": "把项目「{{name}}」排除在助手记忆外？",
+				"projectBody": "它写进助手记忆的内容会全部删掉，原文找不回来，以后也不再写入。项目记忆和对话不受影响。"
 			},
 			"explicit": {
 				"title": "明确记忆",
@@ -4968,7 +4970,6 @@
 				"advisor": "旁听对话，随时给建议"
 			},
 			"customTitle": "自定义 agent",
-			"customHint": "要有名称和描述才会加载",
 			"empty": "还没有自定义 agent。",
 			"orphansTitle": "遗留头像",
 			"orphansHint": "这些 agent 的定义已删除或改名，只剩头像。",
@@ -8159,14 +8160,15 @@
 		"summary": {
 			"title": "通知摘要",
 			"label": "用模型总结完成通知",
-			"hint": "推送前会多调用模型总结最后一条回复；超时或失败就发纯文本摘要",
+			"hint": "会多调用模型，把最后一条回复发给它",
 			"model": "总结模型",
 			"modelDefault": "未单独指定：用默认（default）角色的模型",
 			"modelChange": "更改",
 			"modelReset": "恢复默认",
 			"timeout": "超时（秒）",
 			"timeoutHint": "总结超过这个时间就放弃，改发原文摘要。",
-			"timeoutInvalid": "请输入 {{min}}–{{max}} 的整数。"
+			"timeoutInvalid": "请输入 {{min}}–{{max}} 的整数。",
+			"tip": "超时或失败就发纯文本摘要"
 		},
 		"device": {
 			"title": "此设备",
@@ -9183,7 +9185,10 @@
 				"changed": "（已更改）",
 				"redacted": "密钥类的值已打码"
 			}
-		}
+		},
+		"ownerMemoryExcludeTitle": "这个对话不进助手记忆？",
+		"ownerMemoryExcludeBody": "它写进助手记忆的内容会全部删掉，原文找不回来，以后也不再写入。对话本身不受影响。",
+		"ownerMemoryExcludeAction": "排除"
 	},
 	"library": {
 		"title": "文件库",
@@ -12108,8 +12113,7 @@
 			"clientId": "Client ID",
 			"clientSecret": "Client Secret",
 			"optional": "可选",
-			"secretSet": "已设置",
-			"secretKeep": "留空保留原值",
+			"secretKeep": "已设置（留空保留）",
 			"clearHint": "清空 Client ID 并保存即清除登记，改用 mcp.json 的 clientId 或动态注册。",
 			"fallbackHint": "不登记时使用 mcp.json 的 clientId，或向授权服务器动态注册。",
 			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。",
@@ -12591,7 +12595,7 @@
 		"title": "常用语与习惯",
 		"phrases": "显示常用语",
 		"learning": "从我发的消息里学习",
-		"learningHint": "只记你亲手发的短句，不发给模型，90 天没再用就删。关掉后不再记，已学的留着。",
+		"learningHint": "90 天没再用就删",
 		"clear": "清空学习记录",
 		"clearHint": "会清空所有 Bot 和项目里学到的习惯",
 		"cleared": "学习记录已清空。",
@@ -12609,7 +12613,8 @@
 		"deleteConfirm": "删除这条常用语？",
 		"errors": {
 			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。"
-		}
+		},
+		"learningTip": "只记你亲手发的短句，不发给模型。关掉后不再记，已学的留着。"
 	},
 	"spotlightSettings": {
 		"title": "精简工具输出（实验）",
@@ -12682,7 +12687,7 @@
 	},
 	"selectionActions": {
 		"title": "选区快捷动作",
-		"hint": "在右键菜单里用，会把提示词和选中的内容发给模型",
+		"hint": "提示词和选中的内容会发给模型",
 		"add": "添加动作",
 		"name": "名称",
 		"prompt": "提示词",
@@ -12692,7 +12697,8 @@
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
-		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。"
+		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。",
+		"tip": "在右键菜单里用"
 	},
 	"view": {
 		"html": {
