@@ -5,7 +5,17 @@
 		"owl": "Owl",
 		"snowowl": "Snowy owl",
 		"cat": "Orange cat",
-		"blackcat": "Black cat"
+		"blackcat": "Black cat",
+		"versions": "Earlier looks",
+		"version": "Version {{n}}",
+		"delete": "Delete",
+		"deleted": "Deleted “{{name}}”",
+		"undo": "Undo",
+		"recentlyDeleted": "Recently deleted",
+		"restore": "Restore",
+		"changeFailed": "That didn’t go through. Try again.",
+		"daysLeft_one": "{{count}} day left",
+		"daysLeft_other": "{{count}} days left"
 	},
 	"glyphPicker": {
 		"icons": "Icons",
@@ -515,7 +525,7 @@
 				"plan": "The plan is ready for your approval",
 				"view": "A card is waiting for your input",
 				"resize": "Wants to change its machine size",
-				"approve": "A step needs your approval in the thread"
+				"approve": "A step needs your approval"
 			}
 		},
 		"memory": {
@@ -591,13 +601,13 @@
 				"thinking": "Thinking",
 				"waiting": "Needs your approval",
 				"idle": "Idle",
+				"mention": "Replies when mentioned",
 				"left": "Left"
 			},
 			"willReply": "Will reply to this",
 			"needs": "Needs your approval",
 			"approve": "{{name}} · approve in private chat",
 			"mention": "Mention",
-			"mentionName": "Mention {{name}}",
 			"chat": "Private chat",
 			"open": "Open",
 			"links": "Links",
@@ -608,7 +618,10 @@
 			"removeMin_one": "A room needs at least {{count}} member.",
 			"removeMin_other": "A room needs at least {{count}} members.",
 			"removeConfirm": "Remove",
-			"removeFailed": "Couldn't remove"
+			"removeFailed": "Couldn't remove",
+			"autoReply": "Auto-reply",
+			"autoReplyName": "Auto-reply for {{name}}",
+			"autoReplyFailed": "Couldn't save auto-reply"
 		},
 		"open": "Open side panel",
 		"collapse": "Close side panel",
@@ -929,8 +942,6 @@
 		"silentAll": "Waiting for the model",
 		"done": "Done",
 		"doneIn": "Done in {{d}}",
-		"changed_one": ", {{count}} file changed",
-		"changed_other": ", {{count}} files changed",
 		"answered": "Answered",
 		"agents_one": "{{count}} subagent",
 		"agents_other": "{{count}} subagents",
@@ -1303,7 +1314,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "My questions",
+			"open": "My questions. Reading: {{text}}",
+			"filter": "Filter",
+			"all": "All",
+			"stopped": "Not finished",
+			"edited": "Changed files",
+			"empty": {
+				"all": "No questions yet",
+				"stopped": "Nothing unfinished",
+				"edited": "No file changes"
+			}
+		},
 		"rail": {
+			"count": "{{i}} of {{n}}",
+			"release": "Not loaded",
 			"stopped": "Not finished",
 			"seeking": "Loading…",
 			"seekFailed": "Couldn't load. Retry",
@@ -1537,7 +1563,14 @@
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
 			"expand": "Show all steps",
-			"collapse": "Hide steps"
+			"collapse": "Hide steps",
+			"bySegment": "By section",
+			"showAll": "Expand all",
+			"andSteps_one": "{{names}}",
+			"andSteps_other": "{{names}} and {{count}} steps in all",
+			"moreSegments_one": "{{count}} more section, {{steps}} steps",
+			"moreSegments_other": "{{count}} more sections, {{steps}} steps",
+			"shut": "Collapse steps"
 		},
 		"progressUpdate": "Progress update",
 		"you": "You",
@@ -1888,8 +1921,87 @@
 		"imagesCount": "{{count}} image(s)"
 	},
 	"ui": {
-		"approvalOrigin": "Origin",
-		"approvalReason": "Reason",
+		"expired": "Expired. Nothing was run.",
+		"approval": {
+			"agent": "The agent",
+			"high": "High risk",
+			"unknown": "Can’t tell",
+			"unknownHint": {
+				"command": "Can't tell if this command is risky",
+				"other": "Can't tell if this action is risky"
+			},
+			"runs": "wants to run {{text}}",
+			"deny": "Deny",
+			"note": "Add reason",
+			"notePlaceholder": "Tell the agent what to do instead",
+			"denyWithNote": "Deny with reason",
+			"more": "More",
+			"ellipsis": "{{action}}…",
+			"run": "Run",
+			"allow": "Allow",
+			"sureRun": "Run it",
+			"sureAllow": "Allow it",
+			"readAll": "Show all",
+			"hidden_one": "{{count}} more line",
+			"hidden_other": "{{count}} more lines",
+			"truncated": "The content is incomplete, so you can only deny.",
+			"incomplete": "This isn’t the full content.",
+			"partial": "Not shown in full.",
+			"openThread": "Open the thread to read it all",
+			"session": "Allow for this session",
+			"sessionScope": "{{name}} won’t ask again in this session.",
+			"title": {
+				"command": "{{who}} wants to run a command",
+				"code": "{{who}} wants to run code",
+				"edit": "{{who}} wants to edit {{name}}",
+				"editUnknown": "{{who}} wants to edit files",
+				"edits_one": "{{who}} wants to edit {{count}} file",
+				"edits_other": "{{who}} wants to edit {{count}} files",
+				"read": "{{who}} wants to read {{name}}",
+				"search": "{{who}} wants to search files",
+				"tool": "{{who}} wants to use {{name}}"
+			},
+			"why": {
+				"critical": "Matches a dangerous command rule. It may not be reversible.",
+				"folder": "Touches your restricted folder {{text}}.",
+				"rule": "You set “{{text}}” to always ask.",
+				"raw": "Reason: {{text}}"
+			},
+			"verb": {
+				"delete": {
+					"ask": "Delete",
+					"sure": "Delete it"
+				},
+				"pay": {
+					"ask": "Pay",
+					"sure": "Pay now"
+				},
+				"allow": {
+					"ask": "Allow",
+					"sure": "Allow it"
+				}
+			},
+			"grant": {
+				"session": "Allow for this session",
+				"always": "Always allow",
+				"sessionFolder": "Allow this folder for this session",
+				"alwaysFolder": "Always allow this folder",
+				"file": "these files",
+				"target": "the same target",
+				"sessionScope": "The same kind of action on {{name}} won’t ask again in this session.",
+				"alwaysScope": "The same kind of action on {{name}} won’t ask again in any thread."
+			},
+			"elsewhere": "It was already handled elsewhere",
+			"noteOnly": "Your reason was sent, but this was already handled elsewhere, so your denial had no effect.",
+			"unsent": {
+				"failed": "Not delivered: {{reason}}. Try again.",
+				"unsure": "Couldn’t confirm delivery: {{reason}}. Trying again checks the last result first."
+			},
+			"noteSent": {
+				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
+				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
+			}
+		},
 		"declineAsk": "Skip question",
 		"declineAskHint": "Skips only this question; the agent decides for itself and keeps going",
 		"askTitle": "The agent has a question",
@@ -1947,7 +2059,7 @@
 		"imageZoomHint": "Click to zoom",
 		"timeLeft": "{{s}}s",
 		"gate": {
-			"head": "Gate: this action needs your approval",
+			"head": "Needs your approval",
 			"waitedLabel": "Waiting",
 			"waitedJustNow": "Just now",
 			"internal": "internal",
@@ -2008,9 +2120,10 @@
 			"argsTruncated": "The arguments are too long to show in full, so this can only be denied.",
 			"args": "Full arguments",
 			"option": {
-				"approve": "Approve once",
+				"approve": "Approve",
 				"remember": "Approve and remember",
-				"deny": "Deny"
+				"deny": "Deny",
+				"sure": "Approve it"
 			},
 			"rememberQuote": "“{{text}}”",
 			"rememberSchedule": "Only for this schedule",
@@ -2026,6 +2139,24 @@
 			"pattern": "Value does not match the required format",
 			"email": "Enter a valid email address",
 			"url": "Enter a valid URL (including https://)"
+		},
+		"queue": {
+			"title": "Waiting for you",
+			"count_one": "{{count}} item",
+			"count_other": "{{count}} items",
+			"at": "{{index}} of {{count}}",
+			"otherHigh": "More high risk",
+			"kind": {
+				"command": "Command",
+				"code": "Code",
+				"edit": "Edit",
+				"read": "Read",
+				"mcp": "External tool",
+				"other": "Tool",
+				"gate": "Gatekeeper",
+				"confirm": "Confirm",
+				"ask": "Question"
+			}
 		},
 		"tipOf": "About {{name}}",
 		"tip": "More info"
@@ -2928,7 +3059,7 @@
 		"quickAnswer": "Quick answer what's waiting for you",
 		"nextWaitingThread": "Next thread waiting for you",
 		"abortRun": "Stop current run",
-		"fork": "Fork current thread",
+		"fork": "Fork thread",
 		"share": "Share current thread",
 		"export": "Export current conversation",
 		"archive": "Archive current thread",
@@ -2943,8 +3074,8 @@
 		"disabled": "Disabled",
 		"unbound": "Not set",
 		"composer": "Composer shortcuts (read-only)",
-		"quickOpen": "Open file by name",
-		"searchContent": "Search in project"
+		"quickOpen": "Open file",
+		"searchContent": "Search project files"
 	},
 	"palette": {
 		"title": "Command palette",
@@ -3261,6 +3392,7 @@
 			"unknown": "That didn't go through. Try again"
 		},
 		"withDetail": "{{text}} (details: {{detail}})",
+		"character_gone": "The character you picked has been deleted. Pick another avatar to save. What you filled in is still here.",
 		"orb_not_ready": "The environment isn't ready yet. Try again in a moment",
 		"orbd_unreachable": "Can't reach the environment. Try again in a moment",
 		"no_orb": "This thread has no environment available right now",
@@ -3440,10 +3572,10 @@
 		"scope": {
 			"appearance": "This device only, except language",
 			"mcp": "Shared by threads and bots",
-			"botDefaults": "Applies to every bot",
 			"orb": "Applies to orbs only, not the global assistant",
 			"extensions": "Extensions, hooks and custom tools apply to orbs only. The rest also applies to the assistant.",
-			"config": "Applies to orbs only. config.yml and models.yml also go to the assistant and bots. Bots can use HTTP / SSE servers in the global mcp.json too; choose who in Settings → MCP servers."
+			"config": "Applies to orbs only. config.yml and models.yml also go to the assistant and bots. Bots can use HTTP / SSE servers in the global mcp.json too; choose who in Settings → MCP servers.",
+			"secrets": "Available to every project"
 		},
 		"tabs": {
 			"input": "Input",
@@ -3464,7 +3596,7 @@
 		"title": "Access tokens",
 		"new": "New",
 		"empty": "No access tokens yet",
-		"hint": "Access tokens are for external integrations (CI, scripts, third-party services): they can only create threads, read their status and messages, and post messages through the external thread API — nothing else. Threads created with a token always start on a new orb, without your browser sign-ins or project secrets, and use only the Agent GitHub account.",
+		"hint": "Anyone with a token can create threads, and read or post in those threads, within the permissions you picked",
 		"intro": "The token is shown only once after creation. It stops working as soon as it expires or is revoked; tokens can't be renewed or edited, so revoke and create a new one when needed.",
 		"createTitle": "New access token",
 		"done": "I've saved it",
@@ -3495,7 +3627,7 @@
 			"some": "Only selected projects",
 			"pick": "Choose projects",
 			"none": "No projects yet",
-			"allDeleted": "All of its projects were deleted; it can't be used for any project",
+			"allDeleted": "All of its projects were deleted, so this token no longer works",
 			"only": "Only {{names}}"
 		},
 		"listSep": ", ",
@@ -3520,7 +3652,7 @@
 		"openInBrowser": "Open in browser",
 		"audit": {
 			"title": "Audit",
-			"intro": "Issued and revoked tokens, created threads, posted messages and denied requests, kept for 90 days. Status and message reads aren't logged individually; summaries hold only lengths and hashes, never message text.",
+			"intro": "Kept for 90 days, without reads or message text",
 			"tokenFilter": "Filter by token",
 			"allTokens": "All tokens",
 			"empty": "No entries yet",
@@ -3541,7 +3673,8 @@
 				"send_message": "Post message",
 				"denied": "Denied"
 			}
-		}
+		},
+		"tip": "It can't see your other threads. Threads it creates don't get your browser sign-ins, or project secrets unless the project allows them."
 	},
 	"devices": {
 		"pairTitle": "Pair a new device",
@@ -3597,19 +3730,16 @@
 		"fields": {
 			"agentIdleMs": {
 				"title": "Agent idle after",
-				"hint": "An agent with no activity this long is idle; the orb freezes when both the agent and you are idle"
+				"hint": "An orb freezes only when both you and the agent are idle"
 			},
 			"userIdleMs": {
-				"title": "Away after",
-				"hint": "You count as away after not viewing or interacting this long"
+				"title": "You are away after"
 			},
 			"stopAfterFrozenMs": {
-				"title": "Stop after frozen for",
-				"hint": "An orb is stopped once it has been frozen this long"
+				"title": "Stop after frozen for"
 			},
 			"wakeOnFocus": {
-				"title": "Wake when a thread is opened",
-				"hint": "A frozen orb wakes up automatically when you open its thread"
+				"title": "Wake when a thread is opened"
 			},
 			"samplesMs": {
 				"title": "Resource samples",
@@ -3625,39 +3755,39 @@
 			},
 			"maxMirrorGb": {
 				"title": "Repository mirror limit",
-				"hint": "Size limit for a single repository mirror; a larger mirror is deleted"
+				"hint": "A mirror over the limit is deleted"
 			},
 			"minFreeGb": {
 				"title": "Keep disk free",
-				"hint": "Below this much free space, Oryn stops cloning, fetching and accepting pushes"
+				"hint": "Below this, cloning, fetching and pushing stop"
 			},
 			"maxLfsCacheGb": {
 				"title": "LFS cache limit",
-				"hint": "Git LFS cache for all projects together; the least recently used files go first"
+				"hint": "All projects together. The least recently used files go first."
 			},
 			"maxTotalGb": {
 				"title": "Total snapshot limit",
-				"hint": "Lowering it doesn't delete existing snapshots; it applies when the next snapshot is taken"
+				"hint": "Over the limit, the least recently used are deleted. Applies from the next snapshot."
 			},
 			"maxSnapshotGb": {
 				"title": "Single snapshot limit",
-				"hint": "Automatic = up to 10 GB and within the total limit"
+				"hint": "Automatic: up to 10 GB, within the total limit"
 			},
 			"reclaimAfterMs": {
 				"title": "Release environment after inactivity",
-				"hint": "A stopped orb idle this long is released after its workspace is saved; sending a message restores it"
+				"hint": "The workspace is saved first. Send a message to restore it."
 			},
 			"reclaimNoticeMs": {
 				"title": "Notice before release",
-				"hint": "Show a notice in the thread this long before release; must be shorter than the release time"
+				"hint": "Must be shorter than the release time"
 			},
 			"archiveRetentionMs": {
 				"title": "Workspace backups",
-				"hint": "How long backups are kept after release; with the thread = until all its threads are deleted"
+				"hint": "With the thread: deleted once all its threads are gone. Custom: deleted when time is up, for good."
 			},
 			"archiveMaxTotalGb": {
 				"title": "Total backup limit",
-				"hint": "At the limit, environments are no longer released and the original orbs are kept"
+				"hint": "When full, orbs are kept instead of released"
 			}
 		},
 		"units": {
@@ -3876,9 +4006,9 @@
 	},
 	"secrets": {
 		"sentToOrb": {
-			"no_address": "This service has no API address set, so its key goes straight into orbs, where agents can read it. Set baseUrl in models.yml to keep the key in Oryn.",
-			"search": "This key goes straight into orbs, where agents can read it. The agent uses a fixed search address for this service, so setting baseUrl does not help and breaks search.",
-			"signed": "This key goes straight into orbs, where agents can read it. The agent needs it to sign requests or get tokens, and there is no other way for now."
+			"no_address": "Agents can read this key. Set baseUrl in models.yml to prevent that.",
+			"search": "Agents can read this key. Don't set baseUrl; it breaks search.",
+			"signed": "Agents can read this key. There is no way around it for now."
 		},
 		"deleteConfirm": "Delete secret {{name}}?",
 		"empty": "No secrets yet.",
@@ -3902,13 +4032,13 @@
 		"projects": "Project secrets",
 		"projectOpen": "Open",
 		"projectOpenNamed": "Open secrets for {{name}}",
-		"projectsHint": "They only apply to that project's threads and override global ones with the same name.",
+		"projectsHint": "Only for that project, and used first when names match",
 		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected.",
 		"scopeTip": "Available to every project"
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
-		"intro": "When you paste a secret into the composer you can name and save it, then reference it from the Secrets tab of the @ menu. The agent only ever sees a placeholder; the value stays out of messages and transcripts.",
+		"intro": "Agents only see a placeholder. The value stays out of messages and transcripts.",
 		"introProject": "Chat secrets saved for this project only. When you paste a secret into the composer you can name and save it here, then reference it from the Secrets tab of the @ menu.",
 		"empty": "No saved chat secrets yet.",
 		"length_one": "{{count}} character",
@@ -3919,7 +4049,7 @@
 	},
 	"gitIdentity": {
 		"title": "Committer",
-		"hint": "Default user.name / user.email for git commits inside orbs; projects can override it. Changes are written on the next setup or orb wake; running orbs are not updated immediately.",
+		"hint": "Running orbs pick it up on their next wake. Projects can set their own.",
 		"name": "Name",
 		"email": "Email",
 		"notSet": "Not set: git will complain about a missing identity when the agent commits.",
@@ -4233,12 +4363,12 @@
 			"model": "Model",
 			"dimensions": "Dimensions",
 			"apiKey": "API key",
-			"keySet": "Set. Leave blank to keep it.",
 			"keyUnset": "Not set",
 			"keyEmpty": "Paste the API key",
 			"clearKey": "Delete the saved key",
 			"dimensionsInvalid": "Dimensions must be a positive integer.",
-			"keyTip": "Stored encrypted, never shown, and sent only to the address you set"
+			"keyTip": "Stored encrypted, never shown, and sent only to the address you set",
+			"keyKeep": "Set (leave empty to keep)"
 		},
 		"browse": {
 			"title": "Browse",
@@ -4348,20 +4478,20 @@
 			"decide": {
 				"title": "Decision model (recall reranking)",
 				"optional": "Optional",
-				"configuredHint": "The redacted query and recalled results are sent to this model for ranking. Deleting the endpoint stops ranking.",
+				"configuredHint": "Deleting the endpoint stops ranking",
 				"unsetHint": "Not configured: recall results come back in RRF order, marked as not reranked. Supports Google Gemini Decisions and TypeSafe Jev, told apart by model name (jev-* uses TypeSafe).",
 				"presets": "Presets:",
 				"baseUrl": "URL",
 				"model": "Model",
 				"apiKey": "Key",
-				"keySet": "Set. Leave blank to keep it.",
 				"keyUnset": "Not set",
 				"keyKeep": "Set (leave empty to keep)",
 				"keyEmpty": "Paste a key",
 				"clearKey": "Clear key",
 				"clearKeyConfirm": "Confirm clear key",
 				"delete": "Delete endpoint",
-				"deleteConfirm": "Confirm delete endpoint"
+				"deleteConfirm": "Confirm delete endpoint",
+				"sendHint": "The redacted query and recalled results are sent to this model"
 			},
 			"state": {
 				"unavailable": {
@@ -4440,7 +4570,7 @@
 				"more": "Load earlier",
 				"count_one": "{{count}} change",
 				"count_other": "{{count}} changes",
-				"hint": "Kept for 90 days. Originals deleted by forgetting or excluding can’t be recovered.",
+				"hint": "Kept for 90 days",
 				"by": {
 					"daily": "Daily curation",
 					"owner": "You",
@@ -4535,7 +4665,7 @@
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -4563,7 +4693,9 @@
 				"remove": "Remove exclusion",
 				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
 				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately.",
-				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one."
+				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one.",
+				"projectTitle": "Keep project “{{name}}” out of assistant memory?",
+				"projectBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. Project memory and conversations stay."
 			},
 			"explicit": {
 				"title": "Explicit memories",
@@ -4582,7 +4714,7 @@
 		}
 	},
 	"sshPage": {
-		"scope": "Hosts registered here connect through the control plane's gateway; private keys and passwords never enter an orb. Targets must be reachable from the control plane. Runner threads use that machine's own SSH configuration.",
+		"scope": "Private keys and passwords never enter an orb. Hosts must be reachable from the control plane; runners use their own SSH config.",
 		"status": {
 			"untested": "Not tested yet",
 			"ok": "Test passed at {{at}}",
@@ -4679,7 +4811,7 @@
 		},
 		"audit": {
 			"title": "Gateway audit",
-			"intro": "Connections and commands from orbs through the gateway, tests, terminals and file operations from this page, and agents' batch runs. Kept for 30 days.",
+			"intro": "Kept for 30 days",
 			"hostFilter": "Filter by host",
 			"allHosts": "All hosts",
 			"empty": "No records yet.",
@@ -4947,7 +5079,6 @@
 				"advisor": "Advises on every turn"
 			},
 			"customTitle": "Custom agents",
-			"customHint": "Needs a name and a description to load",
 			"empty": "No custom agents yet.",
 			"orphansTitle": "Leftover avatars",
 			"orphansHint": "These agents were deleted or renamed; only their avatars remain.",
@@ -5455,7 +5586,7 @@
 			"incomplete": "Open the thread and check the info panel for the files involved",
 			"image_outdated": "Update the environment image on the node that runs the check sandbox. It retries automatically",
 			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
-			"unknown": "The environment was not removed. It retries automatically"
+			"unknown": "Nothing was deleted. It'll retry later."
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
@@ -5689,13 +5820,34 @@
 			"delete": "Deleted",
 			"moveTo": "Moved to",
 			"replaceAll": "replace all",
-			"ops_one": "{{count}} op",
-			"ops_other": "{{count}} ops",
+			"ops_one": "{{count}} change",
+			"ops_other": "{{count}} changes",
 			"errorKind": "Failure kind",
 			"partly": "Partly written",
 			"notWritten": "Not written",
 			"instructions": "Edit instructions",
-			"copyInstructions": "Copy edit instructions"
+			"copyInstructions": "Copy edit instructions",
+			"op": {
+				"line": "line {{from}}",
+				"lines": "lines {{from}}–{{to}}",
+				"block": "the block at line {{from}}",
+				"replace": "Replace {{lines}}",
+				"remove": "Delete {{lines}}",
+				"insertBefore": "Insert before {{lines}}",
+				"insertAfter": "Insert after {{lines}}",
+				"insertEnd": "Add at the end",
+				"pasteOver": "Replace {{lines}} with {{cut}}",
+				"pasteBefore": "Paste {{cut}} before {{lines}}",
+				"pasteAfter": "Paste {{cut}} after {{lines}}",
+				"pasteEnd": "Paste {{cut}} at the end",
+				"removeFile": "Delete this file",
+				"move": "Move to {{path}}",
+				"nth": "Change {{n}}",
+				"everywhere": "every match",
+				"cut": "the cut text",
+				"cutNamed": "cut text “{{name}}”",
+				"removeAs": "Delete {{lines}}, keep as {{name}}"
+			}
 		},
 		"astEdit": {
 			"limit": "Limit reached",
@@ -6798,7 +6950,7 @@
 		},
 		"settings": {
 			"granted": "Authorized artifacts",
-			"hint": "These pages can read project files or ask your model questions. After you revoke, the page asks again the next time it needs it.",
+			"hint": "These pages can read project files or use your model. After you revoke, they ask again.",
 			"empty": "No artifact has been authorized yet",
 			"emptyHint": "The first time an artifact page wants to read project files or ask your model a question, it asks for your permission. Pages you allow are listed here.",
 			"noProject": "No project",
@@ -7151,7 +7303,7 @@
 			"visitorsHint": "Viewing the shared link, read-only",
 			"settings": {
 				"autoTitle": "Artifacts auto-publishing",
-				"autoPublish": "Publish new artifacts privately and keep them on the latest version",
+				"autoPublish": "Publish new artifacts automatically: private at first, always the latest version",
 				"title": "Published Artifacts",
 				"empty": "No published artifacts yet. Publish one from its Share button.",
 				"unpublishTitle": "Unpublish “{{title}}”?",
@@ -8138,14 +8290,15 @@
 		"summary": {
 			"title": "Notification summary",
 			"label": "Summarize finished-turn notifications with a model",
-			"hint": "Makes an extra model call to summarize the last reply before pushing. On timeout or failure, sends a plain-text excerpt.",
+			"hint": "Makes extra model calls with the last reply",
 			"model": "Summary model",
 			"modelDefault": "Not set: uses the default role's model",
 			"modelChange": "Change",
 			"modelReset": "Use default",
 			"timeout": "Timeout (seconds)",
 			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
-			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."
+			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}.",
+			"tip": "On timeout or failure, sends a plain-text excerpt"
 		},
 		"device": {
 			"title": "This device",
@@ -8334,7 +8487,7 @@
 			"clean": "No known secrets in the current content",
 			"exposed": "{{n}} could be read in plain text earlier. Masking them now doesn't undo that, so replace these secrets.",
 			"opens": "Opened {{n}} times (including by you), last {{when}}",
-			"noOpens": "No visits recorded, so it can't be confirmed whether anyone saw it",
+			"noOpens": "No visits recorded; someone may still have seen it",
 			"before": "Visits before {{when}} weren't recorded and can't be confirmed",
 			"oldContent": "This was only checked against your current secrets. Secrets replaced or deleted earlier may not be masked.",
 			"lostKeys": "{{n}} old secrets can't be recognized and may not be masked.",
@@ -8731,6 +8884,10 @@
 		"shareFailed": "{{count}} file(s) could not be imported"
 	},
 	"deskPanel": {
+		"live": {
+			"title": "Agent is using the computer",
+			"open": "Open the desktop to watch live"
+		},
 		"toolbar": "Desktop toolbar",
 		"orbGone": "The orb has been deleted",
 		"orbGoneHint": "The desktop was deleted with the orb. Start a new thread to get a new orb.",
@@ -8791,7 +8948,9 @@
 				"code": "enter a code",
 				"check": "complete a verification",
 				"other": "take a step"
-			}
+			},
+			"idle": "Nobody is using it",
+			"userPaused": "The agent's browser is paused"
 		},
 		"stage": "Remote desktop",
 		"stageHint": "Press Enter to control the desktop; press Ctrl+Alt on its own to release the keyboard",
@@ -8939,7 +9098,7 @@
 		"idle": "Idle",
 		"inUse": "In use · {{thread}}",
 		"readers": "Read-only copies: {{count}}",
-		"saveFailed": "Last save failed: {{reason}}",
+		"saveFailed": "Couldn't save last time: {{reason}}",
 		"saveError": {
 			"too_large": "over 256 MiB",
 			"export_failed": "export error",
@@ -8953,7 +9112,7 @@
 		"deleteConfirm": "Delete profile “{{name}}” and its saved sign-in state?",
 		"deleteConfirmBody": "Project defaults that use it are cleared.",
 		"emptyTitle": "No browser profiles yet",
-		"emptyHint": "A profile is a saved browser sign-in state you can reuse across threads; only one orb at a time writes it back.",
+		"emptyHint": "Holds browser sign-ins that threads can share. Only one orb can save to it at a time.",
 		"add": "New",
 		"more": "More actions for {{name}}",
 		"manage": "Manage",
@@ -8999,8 +9158,7 @@
 			"usedByProfile": "Bound to profile “{{name}}”",
 			"usedByThread": "Used as an override by the orb of “{{thread}}”",
 			"usedByOrb": "Used as an override by another orb",
-			"emptyTitle": "No egress proxies yet",
-			"hint": "The desktop browser connects directly by default. Add a proxy to route a profile or a single thread through it."
+			"emptyTitle": "No egress proxies yet"
 		}
 	},
 	"assistant": {
@@ -9157,7 +9315,10 @@
 				"changed": "(changed)",
 				"redacted": "Secret values are masked"
 			}
-		}
+		},
+		"ownerMemoryExcludeTitle": "Keep this conversation out of assistant memory?",
+		"ownerMemoryExcludeBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. The conversation itself stays.",
+		"ownerMemoryExcludeAction": "Exclude"
 	},
 	"library": {
 		"title": "File library",
@@ -9191,7 +9352,6 @@
 		"unavailableTitle": "The assistant is unavailable",
 		"seeAbout": "See Settings → About for the coordinator host status",
 		"title": "Coordinator host",
-		"hint": "The assistant and Space coordinators run in an isolated omp process on the control-plane host.",
 		"status": "Status",
 		"available": "Available",
 		"unavailable": "Unavailable",
@@ -9369,9 +9529,7 @@
 			"now": "now",
 			"min": "in {{n}} min",
 			"hour": "in {{h}} h",
-			"hourMin": "in {{h}} h {{m}} min",
-			"day_one": "in {{count}} day",
-			"day_other": "in {{count}} days"
+			"hourMin": "in {{h}} h {{m}} min"
 		},
 		"day": {
 			"today": "Today",
@@ -9400,7 +9558,28 @@
 		"comma": ", ",
 		"bars_one": "Last run, {{failed}} failed",
 		"bars_other": "Last {{count}} runs, {{failed}} failed",
-		"stillOpen": "A run is still open"
+		"stillOpen": "A run is still open",
+		"actionError": {
+			"bot_archived": "Bot archived",
+			"conflict": "Clashed with another change",
+			"forbidden": "Not allowed",
+			"gate_blocked": "Blocked by the gatekeeper",
+			"internal_error": "Server error",
+			"invalid_request": "Bad request",
+			"invalid_schedule": "Bad schedule",
+			"not_available": "Not available",
+			"not_found": "Not found",
+			"project_archived": "Project archived",
+			"rate_limited": "Too many requests",
+			"runner_offline": "Computer offline",
+			"thread_archived": "Thread archived"
+		},
+		"delivered": "Delivered",
+		"actionVerb": {
+			"pause": "Paused a schedule",
+			"resume": "Resumed a schedule"
+		},
+		"threadGone": "Thread no longer exists"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",
@@ -10070,8 +10249,31 @@
 			"viewAll": "View all",
 			"none": "No commits yet",
 			"loadMore": "Load older commits",
-			"selectHint": "Select a commit to see its changes",
-			"clearPath": "Show all commits"
+			"clearPath": "Show all commits",
+			"today": "Today",
+			"yesterday": "Yesterday",
+			"times_one": "{{count}} time",
+			"times_other": "{{count}} times",
+			"day": {
+				"merges": "merged · {{day}}",
+				"commits": "commits · {{day}}"
+			},
+			"viewLabel": "Which commits",
+			"view": {
+				"main": "Mainline",
+				"all": "All"
+			},
+			"viewHint": {
+				"main": "One entry per merge",
+				"all": "Includes commits brought in by merges"
+			},
+			"merged_one": "{{count}} commit",
+			"merged_other": "{{count}} commits",
+			"who": "By",
+			"onlyWho": "Only {{name}}",
+			"find": "Title, who, thread, number",
+			"noMatch": "No matches",
+			"toLatest": "Back to latest"
 		},
 		"commit": {
 			"copySha": "Copy SHA",
@@ -10086,13 +10288,14 @@
 				"push": "Pushed from this thread",
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
-			}
+			},
+			"noFiles": "No files changed"
 		},
 		"refs": {
 			"default": "Default",
 			"files": "Files",
-			"loadMore": "Load more",
-			"none": "No tags"
+			"none": "No tags",
+			"filesOf": "Files of {{ref}}"
 		},
 		"refPicker": {
 			"label": "Branch or tag: {{ref}}",
@@ -10126,7 +10329,8 @@
 			"commits": "Commits",
 			"branches": "Branches",
 			"tags": "Tags",
-			"files": "Files"
+			"files": "Files",
+			"analysis": "Analysis"
 		},
 		"readme": {
 			"truncated": "README is too long; showing the first 512 KB"
@@ -10150,6 +10354,274 @@
 				"lfs_unreachable": "Can't reach the host that stores the LFS object, or its address isn't a public https address and was blocked.",
 				"lfs_corrupt": "The content from the upstream doesn't match the LFS pointer.",
 				"lfs_no_space": "The control plane is low on disk space, so this LFS object can't be loaded right now."
+			}
+		},
+		"branches": {
+			"show": {
+				"all": "All",
+				"open": "With PR",
+				"loose": "No PR",
+				"done": "Finished"
+			},
+			"open": "Open PRs",
+			"draft": "Drafts",
+			"loose": "No PR",
+			"done": "Finished",
+			"others": "Other branches",
+			"find": "Search",
+			"noMatch": "No matches",
+			"merged": "Already in {{base}}",
+			"unmerged": "Not merged",
+			"diverged": "{{ahead}} ahead of {{base}}, {{behind}} behind",
+			"thread": "Open thread {{title}}",
+			"openPull": "Open on GitHub",
+			"allCommits_one": "All {{count}} commit",
+			"allCommits_other": "All {{count}} commits",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed"
+		},
+		"pull": {
+			"merged": "Merged",
+			"closed": "Closed",
+			"draft": "Draft",
+			"conflict": "Conflicts",
+			"noChecks": "No checks",
+			"failure": "Checks failed",
+			"pending": "Checks running",
+			"success": "Checks passed",
+			"fetching": "Fetching GitHub status",
+			"stale": "Status may be out of date",
+			"issue": {
+				"not_connected": "No GitHub account connected",
+				"rate_limited": "GitHub rate limit reached",
+				"timeout": "GitHub took too long",
+				"unreachable": "Can't reach GitHub"
+			},
+			"receivedAt": "Showing what was received {{time}}",
+			"retry": "Click to retry",
+			"connect": "Click to connect"
+		},
+		"tags": {
+			"group": {
+				"stable": "Releases",
+				"pre": "Pre-releases",
+				"other": "Other"
+			},
+			"prefix": {
+				"desktop": "Desktop",
+				"mobile": "Mobile"
+			},
+			"unreleased": "Unreleased",
+			"now": "Now",
+			"since": "Since {{tag}}",
+			"sinceStart": "From the start",
+			"compareWith": "Compare with {{tag}}",
+			"seeCommits": "View commits",
+			"seeFiles": "View files",
+			"changes": "Changes",
+			"notes": "Release notes",
+			"same": "No new commits between these versions",
+			"rootFiles": "Root",
+			"merges_one": "{{n}} merge",
+			"merges_other": "{{n}} merges",
+			"commits_one": "{{n}} commit",
+			"commits_other": "{{n}} commits",
+			"mergesUnit_one": "merge",
+			"mergesUnit_other": "merges",
+			"commitsUnit_one": "commit",
+			"commitsUnit_other": "commits",
+			"files_one": "{{n}} file",
+			"files_other": "{{n}} files",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed",
+			"notesFailed": "Couldn't get the release notes",
+			"notesOwn": "{{why}}. This is the message from the tag itself",
+			"connect": "Connect"
+		},
+		"kind": {
+			"feat": "Features",
+			"fix": "Fixes",
+			"perf": "Performance",
+			"refactor": "Refactoring",
+			"style": "Interface",
+			"docs": "Docs",
+			"test": "Tests",
+			"build": "Build",
+			"chore": "Chores",
+			"other": "Other"
+		},
+		"analysis": {
+			"scope": "Area",
+			"groups": "What to look at",
+			"group": {
+				"how": "What's changing",
+				"risk": "Trouble spots",
+				"who": "Who's on it",
+				"flow": "How it flows"
+			},
+			"rangeLabel": "Time range",
+			"range": {
+				"w3": "3 weeks",
+				"w6": "6 weeks",
+				"h1": "6 months"
+			},
+			"span": {
+				"w3": "in 3 weeks",
+				"w6": "in 6 weeks",
+				"h1": "in 6 months"
+			},
+			"computing": "Reading what each merge changed",
+			"loose": "Files in the root",
+			"other": "Other",
+			"everything": "Everything",
+			"heat": "What changed each day",
+			"week": "Week of {{date}}",
+			"scale": "Fewer to more changes",
+			"noChange": "No changes",
+			"noneInRange": "No changes in this period",
+			"cell": "{{where}}, {{n}} merges, {{add}} lines added, {{del}} removed",
+			"cellNone": "{{where}}, no changes",
+			"times_one": "{{n}} merge",
+			"times_other": "{{n}} merges",
+			"moreAreas_one": "{{count}} more area",
+			"moreAreas_other": "{{count}} more areas",
+			"moreTimes_one": "{{count}} more",
+			"moreTimes_other": "{{count}} more",
+			"moreItems_one": "{{count}} more",
+			"moreItems_other": "{{count}} more",
+			"biggest": "Biggest merges",
+			"clear": "Clear selection",
+			"openThread": "Open thread {{title}}",
+			"lines_one": "{{n}} line",
+			"lines_other": "{{n}} lines",
+			"files_one": "{{n}} file",
+			"files_other": "{{n}} files",
+			"days_one": "{{count}} day",
+			"days_other": "{{count}} days",
+			"gone": "Deleted",
+			"changed_one": "Changed once {{span}}",
+			"changed_other": "Changed {{n}} times {{span}}",
+			"fixes_one": "{{n}} fix",
+			"fixes_other": "{{n}} fixes",
+			"growth": {
+				"title": "Lines of code",
+				"how": "Counted back from today's line count, one point per day. Generated files and lock files are left out.",
+				"by": "Split by",
+				"dir": "Folder",
+				"lang": "Language"
+			},
+			"tree": {
+				"title": "What's in it now",
+				"how": "Size is lines of code; the darker, the more it changed {{span}}. For folders, changes are scaled by the number of files.",
+				"hits_one": "Changed in {{n}} place {{span}}",
+				"hits_other": "Changed in {{n}} places {{span}}",
+				"last": "Last changed {{ago}}"
+			},
+			"hot": {
+				"title": "Large and busy",
+				"how": "Across is lines, up is how often it changed {{span}}, and bigger dots had more fixes. The top right is most worth splitting. Code only: docs, translations and generated files are left out.",
+				"facts": "{{lines}} lines, changed {{n}} times, {{fixes}} fixes"
+			},
+			"fix": {
+				"title": "Fixed again and again",
+				"typed": "Fixes and features are told apart by fix and feat in commit titles. ",
+				"untyped": "Commit titles don't state a type, so fixes are found by words like fix and bug and may be incomplete. ",
+				"how": "Bars up are fixes, dark ones came within 3 days of a feature in the same file, and bars down are features. Anything with fewer than {{min}} fixes is left out.",
+				"quick_one": "{{count}} within 3 days of a feature in the same file",
+				"quick_other": "{{count}} within 3 days of a feature in the same file",
+				"by": "Show by",
+				"dir": "Folder",
+				"file": "File"
+			},
+			"pairs": {
+				"title": "Always changed together",
+				"how": "Changed together at least 8 times {{span}}, and changing one brings the other along over 60% of the time. Merges touching over 40 files are left out, and so is a file with its own test.",
+				"both": "{{a}} and {{b}}",
+				"together_one": "Changed together once {{span}}",
+				"together_other": "Changed together {{count}} times {{span}}",
+				"also_one": "{{count}} of them also changed {{file}}",
+				"also_other": "{{count}} of them also changed {{file}}"
+			},
+			"quiet": {
+				"title": "Untouched for a while",
+				"how": "Whole folders with no changes for 21 days or more, and at least 300 lines. That isn't always a problem: it may just be stable.",
+				"since_one": "Untouched for {{count}} day",
+				"since_other": "Untouched for {{count}} days"
+			},
+			"who": {
+				"title": "Who works on what",
+				"how": "The bigger the dot, the more merges in that area {{span}}. A merge touching several areas counts in each. Shows the role when it's known, otherwise the author.",
+				"merges_one": "{{n}} merge",
+				"merges_other": "{{n}} merges"
+			},
+			"hours": {
+				"title": "When merges land",
+				"how": "In your time zone: which days and hours are busiest. Heavy test runs and image builds can avoid them.",
+				"slot": "{{day}} {{from}}:00 to {{to}}:00",
+				"clock": "{{h}}:00"
+			},
+			"detail": {
+				"dispatch": "Start a thread on this",
+				"openFile": "Open file",
+				"openDir": "Open folder",
+				"recent_one": "Last merge:",
+				"recent_other": "Recent merges:"
+			},
+			"ask": {
+				"file": "Look at {{path}} ({{lines}} lines).\nIt changed {{n}} times {{span}}, {{fixes}} of them fixes.\n\nExplain why it keeps changing first, then suggest what to do (split it, add tests, or leave it). Wait for my go-ahead before changing code.",
+				"dir": "Look into why {{path}} keeps needing fixes.\nIt changed {{n}} times {{span}}; {{fixes}} were fixes, and {{quick}} of those came within 3 days of a feature.\n\nGroup the fixes by cause and say which kind could be solved for good with tests or a rewrite. Wait for my go-ahead before changing code.",
+				"pair": "{{a}}\n{{b}}\n\nThese two files changed together {{n}} times {{span}}. Find out why they always change at once and whether the shared part can live in one place. Wait for my go-ahead before changing code.",
+				"quiet": "{{path}} ({{lines}} lines) hasn't been touched for {{n}} days.\nCheck whether anything still uses it. If not, list what can go; if so, explain what it does. Wait for my go-ahead before changing anything.",
+				"check": "The check \"{{name}}\" failed {{failed}} of its last {{n}} runs; {{flaky}} passed on rerun. It typically takes {{span}}.\n\nRead the logs of the latest failures, tell code problems from an unstable check, and suggest what to do. Wait for my go-ahead before changing anything."
+			},
+			"empty": "Nothing to analyse yet",
+			"flow": {
+				"pending": "Getting merged pull requests and checks from GitHub",
+				"failed": "Couldn't get pull requests and checks",
+				"none": "Not enough merged pull requests or checks yet",
+				"stale": "{{why}}. Showing what was fetched earlier"
+			},
+			"took": {
+				"seconds": "{{n}} s",
+				"minutes": "{{n}} min",
+				"hours": "{{n}} h",
+				"days": "{{n}} d"
+			},
+			"lead": {
+				"title": "How long a pull request takes",
+				"how": "From the first commit to the merge, merged pull requests only. The bar adds up the time of all of them; each dot is one pull request, colored by its longest stage.",
+				"count_one": "{{n}} pull request",
+				"count_other": "{{n}} pull requests",
+				"half": "half are faster",
+				"write": "Changes",
+				"writeHow": "First commit to last commit; time spent before the first commit isn't visible",
+				"check": "Checks",
+				"checkHow": "Last commit until every check finished",
+				"wait": "Merge",
+				"waitHow": "Checks finished until merged",
+				"share": "{{percent}}% of the time, typically {{typical}}",
+				"total": "{{span}} in total"
+			},
+			"checks": {
+				"title": "Checks",
+				"how": "The bar runs from the fastest tenth to the slowest tenth, with a line at the middle. Passed on rerun: the same code failed, then passed, so the check itself is probably unstable. Checks with fewer than 20 runs are left out.",
+				"runs_one": "last run",
+				"runs_other": "last {{n}} runs",
+				"by": "Sort by",
+				"failedTab": "Fails most",
+				"slowTab": "Slowest",
+				"failed": "Failed {{failed}} of {{n}} runs",
+				"flaky_one": "{{count}} passed on rerun",
+				"flaky_other": "{{count}} passed on rerun",
+				"flakyShort_one": "{{count}} passed on rerun",
+				"flakyShort_other": "{{count}} passed on rerun",
+				"typical": "Typically {{span}}",
+				"usual": "Usually {{typical}}, {{slow}} when slow",
+				"allGood": "No recent failures"
 			}
 		}
 	},
@@ -10504,8 +10976,8 @@
 		"archivedState": "Archived",
 		"handedTo": "Handed to “{{name}}”",
 		"primaryOnly": "Primary bot only",
-		"primaryOnlyHint": "It looks for new information on its own. The switch, daily cap and preferences are on the primary bot's page.",
-		"primaryOnlyOpen": "Open primary bot",
+		"primaryOnlyHint": "Its spending limit is on the primary bot",
+		"primaryOnlyOpen": "Primary bot settings",
 		"archivedToast": "Archived “{{name}}”. Its schedules are paused",
 		"undo": "Undo"
 	},
@@ -10518,7 +10990,6 @@
 			"preview": "Review import",
 			"report": "Import finished"
 		},
-		"subtitle": "Import from a built-in template, a bot package (.oryn-bot.json) or another assistant. You'll see the full text before anything is created.",
 		"source": {
 			"label": "Source",
 			"templates": "Templates",
@@ -10567,7 +11038,7 @@
 			"placeholder": "Paste the contents of a .oryn-bot.json file here",
 			"pick": "Choose file",
 			"drop": "Bot package drop zone",
-			"dropHint": "or drop the file here",
+			"dropHint": "or drop it here",
 			"preview": "Review"
 		},
 		"errors": {
@@ -10907,18 +11378,20 @@
 		"title": "Statistics",
 		"tabs": {
 			"usage": "Usage",
+			"quota": "Quota",
 			"orbs": "Orbs",
 			"output": "Output"
 		},
 		"range": {
 			"label": "Range",
 			"today": "Today",
-			"7d": "7 days",
-			"30d": "30 days",
-			"90d": "90 days",
+			"7d": "7d",
+			"30d": "30d",
+			"90d": "90d",
 			"month": "This month",
-			"all": "All time",
-			"custom": "Custom…"
+			"all": "All",
+			"custom": "Custom…",
+			"365d": "1y"
 		},
 		"custom": {
 			"title": "Custom range",
@@ -10931,7 +11404,8 @@
 			"space": "Space",
 			"model": "Model",
 			"thread": "Thread",
-			"clear": "Clear filter “{{name}}”"
+			"clear": "Clear filter “{{name}}”",
+			"provider": "Provider"
 		},
 		"export": {
 			"button": "Export",
@@ -10945,7 +11419,8 @@
 			"model": "Model",
 			"project": "Project",
 			"space": "Space",
-			"purpose": "Purpose"
+			"purpose": "Purpose",
+			"provider": "Provider"
 		},
 		"metric": {
 			"label": "Metric",
@@ -10955,7 +11430,6 @@
 		},
 		"chart": {
 			"total": "Total",
-			"usage": "{{metric}} by {{by}}",
 			"orbs": "Running and frozen time",
 			"output": "Shipped and archived",
 			"start": "Start",
@@ -10971,20 +11445,10 @@
 			"project": "(no project)",
 			"space": "(no space)",
 			"thread": "Deleted thread",
-			"purpose": "Conversation turns"
+			"purpose": "Conversation turns",
+			"provider": "(unknown provider)"
 		},
 		"kpi": {
-			"cost": "Cost",
-			"costDelta": "{{pct}} vs previous period",
-			"tokens": "Tokens",
-			"tokensDetail": "In {{input}} · out {{output}} · cache read {{read}} · cache write {{write}}",
-			"cacheHit": "Cache hit rate",
-			"requests": "Requests",
-			"errorRate": "{{pct}} errors",
-			"turns": "Turns",
-			"tools": "Tool calls",
-			"ttft": "Avg. time to first token",
-			"tps": "Output speed",
 			"running": "Running time",
 			"frozenShare": "Frozen share",
 			"orbs": "Orbs",
@@ -11001,24 +11465,11 @@
 		},
 		"table": {
 			"name": "Name",
-			"requests": "Requests",
-			"tokens": "Tokens",
-			"cost": "Cost",
-			"ttft": "TTFT",
-			"tps": "Tokens/s",
-			"calls": "Calls",
-			"errors": "Errors",
-			"errorRate": "Error rate",
 			"showAll": "Show all {{n}}",
 			"details": "Details",
-			"byModel": "By model",
 			"byProject": "By project",
-			"bySpace": "By space",
-			"byThread": "By thread",
-			"byPurpose": "By purpose",
-			"byTool": "By tool"
+			"bySpace": "By space"
 		},
-		"costNote": "Cost is omp's estimate from list prices and includes subagents; history copied by a fork counts only toward the source thread.",
 		"orbs": {
 			"byType": "By type",
 			"list": "Orbs",
@@ -11051,9 +11502,9 @@
 			}
 		},
 		"budget": {
-			"title": "Budget",
-			"open": "Budget…",
-			"manage": "Change in Settings",
+			"title": "Spending reminder",
+			"open": "Spending reminder",
+			"manage": "Edit",
 			"day": "Today",
 			"month": "This month",
 			"spent": "{{spent}} / {{limit}}",
@@ -11064,6 +11515,277 @@
 				"warn": "Close to the reminder",
 				"over": "Over limit"
 			}
+		},
+		"tile": {
+			"today": "today",
+			"last30": "{{v}} in 30 days",
+			"running": "running",
+			"runtime": "{{v}} today",
+			"shipped": "shipped today",
+			"shipped30": "{{n}} in 30 days",
+			"short": "running short",
+			"soonest": "Next reset in {{v}}",
+			"noAccount": "No subscriptions"
+		},
+		"metricTitle": {
+			"cost": "Cost",
+			"tokens": "Tokens",
+			"requests": "Requests"
+		},
+		"perBucket": {
+			"hour": "{{metric}} by hour",
+			"day": "{{metric}} by day",
+			"week": "{{metric}} by week",
+			"month": "{{metric}} by month"
+		},
+		"perUnit": {
+			"hour": "{{v}} an hour",
+			"day": "{{v}} a day",
+			"week": "{{v}} a week",
+			"month": "{{v}} a month"
+		},
+		"average": {
+			"hour": "Average {{v}} an hour",
+			"day": "Average {{v}} a day",
+			"week": "Average {{v}} a week",
+			"month": "Average {{v}} a month"
+		},
+		"prev": {
+			"yesterday": "yesterday at this time",
+			"dayBefore": "the day before",
+			"days": "prior {{n}}d",
+			"month": "last month to date",
+			"yesterdayAll": "yesterday"
+		},
+		"vs": "vs {{name}}",
+		"short": "Not enough history",
+		"fig": {
+			"cost": "Est. cost",
+			"tokens": "Tokens",
+			"requests": "Requests",
+			"cache": "Cache hit rate",
+			"perRequest": "{{v}} per request",
+			"tokensPer": "{{v}} tokens each",
+			"unpriced": "{{v}} tokens unpriced",
+			"none": {
+				"noPrice": "No price",
+				"unknown": "Unknown"
+			},
+			"unpricedTimes": "{{n}} requests, cost unknown",
+			"saved": "Saved about {{v}}",
+			"read": "Read",
+			"write": "Write",
+			"input": "In",
+			"output": "Out",
+			"costHint": "Estimated from list prices, subagents included. Subscription usage is priced the same way, so this is not a bill.",
+			"unpricedHint": "Not counted: {{names}}",
+			"hintLabel": "How cost is estimated",
+			"times": "{{v}}"
+		},
+		"main": {
+			"compare": "Compare with {{name}}",
+			"table": "Table",
+			"peak": "Peak {{when}} · {{v}}",
+			"openDay": "Open day",
+			"openSpan": "Open",
+			"time": "Time",
+			"total": "Total",
+			"now": "Now",
+			"today": "Today"
+		},
+		"detail": {
+			"title": "Breakdown",
+			"rest": "{{n}} others",
+			"all": "Show all {{n}}",
+			"less": "Show less",
+			"share": "Share",
+			"noPrice": "No price",
+			"unknown": "Unknown",
+			"count": "{{n}} items"
+		},
+		"changes": {
+			"title": "Changes",
+			"up": "Why it went up",
+			"down": "Why it went down",
+			"more": "{{v}} more than {{name}}",
+			"less": "{{v}} less than {{name}}",
+			"restUp": "{{n}} others up",
+			"restDown": "{{n}} others down",
+			"allUp": "{{n}} up",
+			"allDown": "{{n}} down",
+			"current": "This period",
+			"same": "Same as {{name}}",
+			"last": "Last {{n}} days"
+		},
+		"ops": {
+			"title": "Performance",
+			"view": "View",
+			"sum": "Speed and errors",
+			"tool": "By tool",
+			"ttft": "Time to first token",
+			"tps": "Output speed",
+			"tpsUnit": "tokens/s",
+			"requestErrors": "Failed requests",
+			"toolErrors": "Failed tool calls",
+			"before": "was {{v}}",
+			"turns": "{{n}} turns",
+			"tools": "{{n}} tool calls",
+			"perTurn": "{{v}} per turn",
+			"toolName": "Tool",
+			"calls": "Calls",
+			"failed": "Failed"
+		},
+		"activity": {
+			"title": "Activity",
+			"days": "Active days",
+			"ofDays": "{{n}} of {{total}}",
+			"average": "Average active day",
+			"streak": "Current streak",
+			"longest": "Longest streak",
+			"top": "Highest day",
+			"n": "{{n}} days",
+			"none": "No usage"
+		},
+		"hours": {
+			"title": "By hour",
+			"last30": "30 days",
+			"busiest": "Busiest at {{h}}:00",
+			"band": "{{a}}:00–{{b}}:00 is {{p}}",
+			"slot": "{{a}}:00–{{b}}:00"
+		},
+		"threads": {
+			"title": "Threads",
+			"n": "{{n}}",
+			"trend": "Trend",
+			"models": "Models",
+			"new": "New",
+			"all": "Show all {{n}}",
+			"open": "Open thread",
+			"rest": "Other threads",
+			"top": "Show top {{n}}"
+		},
+		"noUsage": {
+			"title": "No usage yet",
+			"period": "No usage in this period"
+		},
+		"allOf": {
+			"provider": "Provider",
+			"project": "Project",
+			"space": "Space",
+			"any": "All",
+			"filter": "Filter"
+		},
+		"quota": {
+			"show": "Show",
+			"used": "Used",
+			"left": "Left",
+			"sort": {
+				"risk": "Running out first",
+				"reset": "Resetting first",
+				"name": "By name"
+			},
+			"refresh": "Refresh quota",
+			"fetched": "Read {{at}}",
+			"fetchedNow": "Read just now",
+			"allModels": "All models",
+			"only": "{{name}} only",
+			"early": "Runs out in ~{{v}}",
+			"resets": "Resets in {{v}}",
+			"out": "Used up, resets in {{v}}",
+			"outNoReset": "Used up",
+			"unsure": "Resets in {{v}}, too early to say",
+			"reset": "Reset, waiting for a new reading",
+			"noReset": "No reset time",
+			"noReading": "No reading",
+			"failed": "Couldn't read the quota",
+			"relogin": "Signed out",
+			"login": "Sign in again",
+			"barLabel": "Usage and time",
+			"barUsed": "{{v}} used",
+			"barLeft": "{{v}} left",
+			"barTime": "{{v}} of the time has passed",
+			"barHint": "When usage is ahead of time, it runs out early.",
+			"week": "Next 7 days",
+			"weekTip": "How this is estimated",
+			"weekHint": "Based on the average pace so far. Nothing is estimated right after a reset or when it hasn't been used lately.",
+			"now": "Now",
+			"runsOut": "Out ~{{at}}",
+			"resetAt": "Resets {{at}}",
+			"weekUnsure": "Hard to say",
+			"spend": "Where {{name}} went in {{v}}",
+			"spendSince": "Since {{at}} · {{n}} tokens",
+			"spendTip": "How shares are counted",
+			"spendHint": "By tokens, and only for usage in Oryn. Providers don't publish how they count quota, so treat it as a rough guide.",
+			"empty": "No subscriptions",
+			"emptyHint": "Sign in with a Claude Code, Codex, Stencil or Antigravity subscription to see its quota here.",
+			"signIn": "Sign in"
+		},
+		"out": {
+			"perShipped": "Cost per shipped",
+			"perShippedHint": "Estimated cost of each shipped thread from start to finish, subagents included.",
+			"costTitle": "How cost is counted",
+			"created": "{{n}} created",
+			"rate": "{{v}} shipped",
+			"costSum": "{{v}} total",
+			"each": "Each",
+			"shipped": "Shipped",
+			"none": "Nothing shipped or archived in this period",
+			"recent": "Recently shipped",
+			"recentNone": "Nothing shipped in this period",
+			"untitled": "Untitled",
+			"last14": "Last 14 days",
+			"both": "shipped and archived"
+		},
+		"shippedDays": {
+			"title": "Activity",
+			"days": "Days with shipping",
+			"average": "Avg. on those days",
+			"none": "Nothing shipped"
+		},
+		"purpose": {
+			"title": "Titles",
+			"title-drift": "Title updates",
+			"title-fork": "Fork titles",
+			"auto-thinking": "Thinking level choice",
+			"auto-prewalk": "Prewalk check",
+			"auto-parallel": "Subtask planning",
+			"auto-graph": "Auto charts",
+			"memory": "Memory",
+			"memory-extract": "Extract memories",
+			"memory-consolidate": "Tidy up memories",
+			"memory-relevance": "Pick memories",
+			"cache-warm": "Cache warming",
+			"compaction": "Compact context",
+			"compaction-handoff": "Handoff",
+			"branch-summary": "Branch summary",
+			"discarded-turn": "Discarded replies",
+			"btw": "Side questions",
+			"recap": "Session recap",
+			"step-summary": "Step summaries",
+			"composer-prediction": "Message predictions",
+			"commit-message": "Commit messages",
+			"job-widget": "Job widgets",
+			"job-caption": "Job captions",
+			"task-label": "Subtask names",
+			"task-completion-probe": "Subtask progress",
+			"unexpected-stop": "Unexpected stop check",
+			"judge": "Judgments",
+			"judge_batch": "Batch judgments",
+			"tool-interceptor": "Tool call checks",
+			"find": "Find",
+			"web-search": "Web search",
+			"ttsr": "TTSR rules",
+			"omfg": "TTSR rule writing",
+			"edit-repair": "Edit repair",
+			"magic-edit": "Apply edits",
+			"image-gen": "Image generation",
+			"image-describe": "Image descriptions",
+			"image-question": "Image questions",
+			"character": "Character creation",
+			"speech-rewrite": "Speech text",
+			"skill-description": "Skill descriptions",
+			"extension": "Extensions",
+			"unknown": "Unknown"
 		}
 	},
 	"accel": {
@@ -11237,7 +11959,7 @@
 		"automation": {
 			"title": "Account for automation",
 			"legend": "GitHub triggers and project schedules act on GitHub as this account",
-			"agentMissing": "Connect the agent account to choose it"
+			"agentMissing": "Connect the agent account first"
 		},
 		"notice": {
 			"connected": "{{slot}} connected"
@@ -11414,7 +12136,7 @@
 		},
 		"hooks": {
 			"title": "Repository webhooks",
-			"intro": "Oryn creates one webhook on each linked repository where my account is an admin. Repositories without a working webhook are polled.",
+			"intro": "Created automatically on linked repositories where you are an admin; the rest are polled.",
 			"empty": "No linked repositories yet.",
 			"status": {
 				"active": "Active",
@@ -11425,15 +12147,15 @@
 			},
 			"explain": {
 				"active": "The webhook works and events arrive live; missed ones are filled in from the delivery log.",
-				"no_admin": "My account isn't an admin of this repository, so no webhook. While the repository has an enabled trigger rule, Oryn polls its issues and pull requests about every 60 seconds instead. Issues and pull requests linked to threads are polled separately, with or without rules.",
-				"org_restricted": "The organization restricts OAuth App access. An admin must approve the app before a webhook can be created.",
-				"sso_required": "The organization enforces SAML SSO. Authorize this grant for SSO.",
+				"no_admin": "Can't create a webhook. With a trigger rule on, it's polled about every 60 seconds.",
+				"org_restricted": "The organization restricts OAuth Apps. Ask an admin to approve it.",
+				"sso_required": "Complete SSO for this grant on GitHub",
 				"error": "Creating or repairing the webhook failed. Oryn retries periodically."
 			},
 			"requestApproval": "Request organization approval",
-			"authorizeSso": "Authorize SSO",
+			"authorizeSso": "Authorize",
 			"lastDelivery": "Last delivery {{when}} · {{source}}",
-			"lastAny": "Latest delivery across repositories: {{when}} · {{source}}",
+			"lastAny": "Last delivery {{when}} · {{source}}",
 			"noDelivery": "No deliveries yet",
 			"source": {
 				"webhook": "Live",
@@ -11442,7 +12164,7 @@
 		},
 		"audit": {
 			"title": "Audit",
-			"intro": "GitHub writes the agent made through the egress proxy, kept for 30 days.",
+			"intro": "The agent's writes on GitHub, kept for 30 days",
 			"repoFilter": "Filter by repository",
 			"filter": "Filter",
 			"clearFilter": "Clear filter",
@@ -11464,13 +12186,13 @@
 		"path": {
 			"tool_deny": "You disabled this tool. It was not run.",
 			"cooldown": "You denied this action on a confirmation card. The assistant won't try it again until you send a new message.",
-			"tool_ask": "You set this tool to ask you every time.",
+			"tool_ask": "You set this to always ask",
 			"tool_allow": "You set this tool to run without the gate's judgment.",
 			"allow_mode": "Allow mode: you started this turn, so the action runs without review.",
 			"retry_allowed": "The same action was allowed in this conversation within the last 10 minutes.",
 			"ask_mode": "Ask mode: every reviewed action needs your confirmation.",
-			"insisted": "The assistant retried an action the review had already blocked, so you decide directly.",
-			"stage1": "The quick review rated this action low risk."
+			"insisted": "This was blocked before and the assistant asked again. You decide.",
+			"stage1": "Low risk"
 		},
 		"floor": {
 			"financial": "This action involves money or a binding commitment, so it always needs your approval.",
@@ -11479,7 +12201,7 @@
 			"tool_rule": "You marked this tool as a hard limit, so it always needs your approval."
 		},
 		"quota": {
-			"per_message": "This message has {{count}} recipients, over the limit of {{limit}} per message.",
+			"per_message": "{{count}} recipients; the limit is {{limit}} per message",
 			"hourly": "The assistant already sent {{count}} outward messages in the last hour; the limit is {{limit}}.",
 			"new_recipients_daily": "This message adds {{count}} new recipients to the {{today}} already added today; the daily limit is {{limit}}.",
 			"total_hourly": "All bots together already sent {{count}} outward messages in the last hour; the limit for all bots combined is {{limit}}.",
@@ -11488,9 +12210,9 @@
 		},
 		"argsTooLong": "The arguments are {{bytes}} bytes, too long to show in full on the card, so it can only be denied.",
 		"argsUnreadable": "The action's arguments couldn't be read, so it can't be reviewed or shown in full.",
-		"reviewFailed": "The gate couldn't finish its review. That doesn't mean the action is a problem; use your own judgment.",
+		"reviewFailed": "The review didn't finish. Use your own judgment.",
 		"skipped": {
-			"readOnly": "The tool declares itself read-only.",
+			"readOnly": "The tool says it is read-only",
 			"research": "You listed this tool as safe for background research.",
 			"readName": "The tool's name marks it as a read-only lookup.",
 			"draft": "The tool only writes a draft; nothing is sent.",
@@ -11523,7 +12245,7 @@
 		},
 		"stats": {
 			"title": "Last 7 days",
-			"hint": "Outside calls are all actions that go through the gate. Skipped includes retries allowed within 10 minutes. Reviewed means the review model was called. Blocked means the review blocked it and handed it back to the assistant. Cards include queued, answered and expired cards.",
+			"hint": "Skipped includes retries within 10 minutes. Cards include queued and expired ones.",
 			"calls": "Outside calls",
 			"skipped": "Skipped",
 			"reviewed": "Reviewed",
@@ -11674,7 +12396,7 @@
 			"empty": "No reviews yet.",
 			"emptyFiltered": "No reviews with this outcome.",
 			"more": "Load earlier",
-			"hint": "Only the first 4 KiB of the arguments is kept.",
+			"hint": "Shows only the first 4 KiB of arguments",
 			"openThread": "Open conversation",
 			"args": "Arguments",
 			"argsTruncated": "(truncated)",
@@ -11711,7 +12433,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "Model & thinking",
-		"modelHint": "Default model and thinking effort for every bot's new conversations and main conversation; leave empty to follow system defaults. Changes switch each bot's main conversation too; other existing conversations are unchanged, and bots with their own model keep it.",
+		"modelHint": "Main conversations switch too. Bots with their own model only take the new thinking level.",
 		"model": "Model",
 		"modelDefault": "Follow default",
 		"modelChange": "Change",
@@ -11720,7 +12442,7 @@
 		"thinkingDefault": "Follow default",
 		"thinkingUnsupported": "This model does not support adjusting thinking effort.",
 		"promptTitle": "Custom instructions",
-		"promptHint": "Custom instructions added to every bot's system prompt, the primary bot and dedicated bots alike (built-in tools, safety rules and Space coordinators are unaffected). New conversations use it right away; running ones pick it up when idle.",
+		"promptHint": "New conversations use it right away, running ones once idle.",
 		"promptPlaceholder": "e.g. Always reply concisely; lead with the conclusion before details.",
 		"promptClear": "Clear",
 		"promptTooLong": "Exceeds the {{limit}}-character limit. Shorten it before saving.",
@@ -11728,12 +12450,11 @@
 		"webAccess": "Let the assistant use the web",
 		"turnTitlesTitle": "Main timeline",
 		"turnTitles": "Turn titles",
-		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
-		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
+		"turnTitlesHint": "Makes extra model calls, for up to 200 turns per bot in 24 hours",
+		"webHint": "Private addresses are blocked by default. Takes effect once conversations are idle.",
 		"mcpTitle": "MCP servers",
 		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
 		"mcpEntry": "MCP servers",
-		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings → MCP servers.",
 		"mcpEntryLink": "Open",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
 		"mcpToggle": "Bots and background research use {{name}}",
@@ -11786,10 +12507,11 @@
 			"invalid_url": "Invalid URL"
 		},
 		"computerTitle": "Assistant's computer",
-		"computerHint": "The node and type used to create the assistant's computer; leave empty for the defaults. Only the next creation is affected: reset the existing computer on the “Assistant's computer” page to switch.",
+		"computerHint": "An existing computer changes only after a reset",
 		"computerProvider": "Node",
 		"computerOrbType": "Type",
-		"computerDefault": "Default"
+		"computerDefault": "Default",
+		"turnTitlesTip": "Uses the smol model first, and another one if it fails"
 	},
 	"mcpServers": {
 		"globalTitle": "Global mcp.json"
@@ -11842,8 +12564,7 @@
 			"clientId": "Client ID",
 			"clientSecret": "Client Secret",
 			"optional": "Optional",
-			"secretSet": "Set",
-			"secretKeep": "Leave empty to keep it",
+			"secretKeep": "Set (leave empty to keep)",
 			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
 			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
 			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again.",
@@ -11940,13 +12661,13 @@
 	},
 	"onePassword": {
 		"title": "1Password",
-		"intro": "With 1Password connected, agents can use browser_login to fill usernames, passwords and two-factor codes on sign-in pages in the desktop browser. The model never sees the password. Oryn only fills when the page URL matches a URL saved in the login item, without asking you.",
+		"intro": "When the address matches, agents fill in passwords and codes without asking you",
 		"note": "The sign-in address, email, Secret Key and account password are stored encrypted on the control plane, and Oryn signs in again when the session expires. Oryn can read every login item in this account. 1Password accounts with two-factor authentication can't sign in unattended.",
 		"cli": {
 			"title": "1Password CLI",
 			"managed": "Installed by Oryn",
 			"fromPath": "From PATH",
-			"missing": "op not found on the control plane",
+			"missing": "op not installed",
 			"install": "Install {{version}}",
 			"update": "Update to {{version}}",
 			"installing": "Downloading and verifying op. This can take a minute.",
@@ -11958,7 +12679,6 @@
 			"secretKey": "Secret Key",
 			"password": "Account password",
 			"connect": "Connect",
-			"needCli": "Install op before connecting.",
 			"checkAddress": "This sign-in address is wrong or can't be reached",
 			"checkEmail": "1Password doesn't recognize this email",
 			"checkSecretKey": "This Secret Key is wrong. It starts with A3- and has 34 characters, not counting hyphens",
@@ -11988,8 +12708,9 @@
 		},
 		"risk": {
 			"title": "Risk",
-			"body": "Agents in an orb run as the same system user as the desktop browser, so a hijacked agent could still read values already filled into a page. Only connect an account you're willing to let agents use."
-		}
+			"body": "Agents may be able to read passwords once they are on the page. Only connect an account you are willing to hand over."
+		},
+		"introTip": "The model doesn't see the password when it's filled in"
 	},
 	"providerLogins": {
 		"provider": "Model provider",
@@ -12220,20 +12941,15 @@
 			"sent": "Sent to {{name}}; it will ask you to confirm the skill draft",
 			"discarded": "Demo discarded"
 		},
-		"noneHintShared": "This bot uses the shared computer: one orb shared with the other bots set to Shared. It is created the first time it's needed, or you can start it now.",
 		"unusedTitle": "This bot doesn't use a computer",
-		"unusedHint": "Its conversations have no computer tools. To give it one, switch it to Shared or Its own computer in the bot's settings.",
 		"goneTitle": "Its computer is gone",
-		"goneHint": "The computer this bot was bound to has been deleted and won't be recreated automatically. Give it a new one in the bot's settings, or switch to Shared.",
 		"openSettings": "Bot settings",
 		"binding": "Binding",
-		"noneTitle": "The assistant has no computer yet",
-		"noneHint": "An orb that belongs to the global assistant, shared by the main conversation and every conversation. The assistant runs commands, works with files and uses a browser in it; it freezes when idle and wakes when needed. It is created the first time the assistant needs it, or you can start it now.",
+		"noneTitle": "No computer yet",
 		"start": "Start",
 		"starting": "Starting…",
 		"more": "More actions",
 		"copyId": "Copy orb ID",
-		"since": "Changed {{when}}",
 		"timeline": "Last 24 hours",
 		"details": "Details",
 		"created": "Created",
@@ -12246,7 +12962,6 @@
 		"tools": "Computer tools",
 		"toolsReady": "Ready",
 		"toolsWaiting": "Waiting for the first wake",
-		"toolsPending": "The computer's tools are not ready yet: after the first wake, the assistant can use them from its next turn.",
 		"wake": "Wake",
 		"pause": "Pause",
 		"reset": "Reset",
@@ -12270,7 +12985,12 @@
 			"desktop": "Desktop",
 			"files": "Files"
 		},
-		"resetTitleOwn": "Reset the computer of “{{name}}”?"
+		"resetTitleOwn": "Reset the computer of “{{name}}”?",
+		"changeBinding": "Change",
+		"frozenSince": "Frozen {{when}}",
+		"stoppedSince": "Stopped {{when}}",
+		"enlarge": "Expand",
+		"shrink": "Collapse"
 	},
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
@@ -12326,7 +13046,7 @@
 		"title": "Phrases and habits",
 		"phrases": "Show saved phrases",
 		"learning": "Learn from messages I send",
-		"learningHint": "Only short messages you typed. Never sent to a model; removed after 90 days unused. Turning it off stops learning but keeps what was learned.",
+		"learningHint": "Removed after 90 days unused",
 		"clear": "Clear learned habits",
 		"clearHint": "Clears habits learned across all bots and projects",
 		"cleared": "Learned habits cleared.",
@@ -12344,7 +13064,8 @@
 		"deleteConfirm": "Delete this phrase?",
 		"errors": {
 			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored)."
-		}
+		},
+		"learningTip": "Only short messages you typed, never sent to a model. Turning it off keeps what was learned."
 	},
 	"spotlightSettings": {
 		"title": "Trim tool output (experimental)",
@@ -12393,7 +13114,7 @@
 			"title": "Keyboard shortcuts",
 			"scope": {
 				"app": "Anywhere",
-				"appNotInInput": "Anywhere, outside text fields",
+				"appNotInInput": "Outside text fields",
 				"thread": "Thread page",
 				"composer": "Composer",
 				"composerBusy": "Composer, while a turn is running",
@@ -12409,15 +13130,15 @@
 			"send": "Send",
 			"newline": "New line",
 			"steer": "Send the way you picked: aside, steer or queue",
-			"followUp": "Queue for after the turn",
+			"followUp": "Queue message",
 			"abortAndSend": "Interrupt and send",
 			"abort": "Interrupt the turn",
-			"rewind": "Rewind to an earlier message"
+			"rewind": "Rewind"
 		}
 	},
 	"selectionActions": {
 		"title": "Selection actions",
-		"hint": "Used from the context menu; sends the prompt and your selection to the model",
+		"hint": "The prompt and your selection are sent to the model",
 		"add": "Add action",
 		"name": "Name",
 		"prompt": "Prompt",
@@ -12427,7 +13148,8 @@
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
-		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected."
+		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected.",
+		"tip": "Used from the context menu"
 	},
 	"view": {
 		"html": {
@@ -13035,6 +13757,39 @@
 			},
 			"noteHint": "Everything that changed in the workspace during this turn, whoever changed it"
 		}
+	},
+	"turnCard": {
+		"changed_one": "{{count}} file changed",
+		"changed_other": "{{count}} files changed",
+		"edited_one": "{{count}} file edited",
+		"edited_other": "{{count}} files edited",
+		"undoneSome": "{{undone}} of {{count}} files undone",
+		"review": "View changes",
+		"more_one": "{{count}} more",
+		"more_other": "{{count}} more",
+		"less": "Show less",
+		"seeAll_one": "View all {{count}}",
+		"seeAll_other": "View all {{count}}",
+		"listSep": ", ",
+		"etc": "…",
+		"times_one": "{{count}} edit",
+		"times_other": "{{count}} edits",
+		"added": "New",
+		"deleted": "Deleted",
+		"renamed": "was {{from}}",
+		"mode": "Mode only",
+		"binary": "Binary",
+		"binaryHint": "Binary file, no preview",
+		"large": "Too large to preview",
+		"renameOnly": "Renamed only",
+		"noText": "No content changes",
+		"noRecord": "Content not recorded",
+		"openInReview": "Open in Changes",
+		"running": "Agent is running again",
+		"noCompare": "No full diff. Command edits aren’t listed; can’t undo",
+		"cannot": "Can’t undo: {{reason}}",
+		"repoCannot": "Can’t undo {{repo}}: {{reason}}",
+		"mainRepo": "main repo"
 	},
 	"turnUndo": {
 		"open": "Undo…",

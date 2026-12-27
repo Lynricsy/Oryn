@@ -165,7 +165,7 @@ func botToolDefs() []apigen.OmpFrame {
 			"persona":         str("Your persona: voice, manner and standing preferences, in your own words (at most 30000 characters). It never relaxes your rules."),
 			"avatarIcon":      str("A single emoji or Nerd Font glyph as your avatar (replaces an avatar image)."),
 			"avatarImage":     str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
-			"avatarCharacter": enum("An animated character as your avatar (replaces an avatar icon or image): fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
+			"avatarCharacter": str("An animated character as your avatar (replaces an avatar icon or image): fox (white), redfox, owl, snowowl, cat (orange) or blackcat, or the id of a character the owner made (chr_…, see listCharacters)."),
 		}),
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
 			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", "default"),
@@ -184,7 +184,7 @@ func botToolDefs() []apigen.OmpFrame {
 			"duties":          str("Its job: role, responsibilities and how to do the work, in the second person (at most 30000 characters). It never relaxes its rules."),
 			"persona":         str("Its voice and manner, in the second person (at most 30000 characters). Optional."),
 			"avatarIcon":      str("A single emoji or Nerd Font glyph as its avatar."),
-			"avatarCharacter": enum("An animated character as its avatar, instead of avatarIcon: fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
+			"avatarCharacter": str("An animated character as its avatar, instead of avatarIcon: fox (white), redfox, owl, snowowl, cat (orange) or blackcat, or the id of a character the owner made (chr_…, see listCharacters)."),
 		}, "name", "duties"),
 		tool(ToolArchiveBot, "Archive a specialist bot you created (its main conversation is archived and its schedules pause; the owner can restore it). You cannot archive bots the owner or other bots created. In automatic turns the owner confirms first.", obj{
 			"botId": str("The bot's id (bot_…)."),
@@ -289,7 +289,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		next.AvatarIcon, next.AvatarImage, next.AvatarCharacter = a.AvatarIcon, a.AvatarImage, a.AvatarCharacter
 		changed = append(changed, "avatar")
 	}
-	next, err := next.Normalize()
+	next, err := s.bots.Normalize(ctx, next)
 	if err != nil {
 		return nil, botErr(err)
 	}
@@ -338,9 +338,9 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 		case "title":
 			fmt.Fprintf(&sb, "\n- %s%s → %s", w.title, val(cur.Title), val(next.Title))
 		case "duties":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, oldFactMax))
 		case "persona":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, oldFactMax))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -385,9 +385,9 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 		case "title":
 			card.Facts = append(card.Facts, confirmFact{Key: "title", Value: val(cur.Title) + " → " + val(next.Title)})
 		case "duties":
-			card.Facts = append(card.Facts, confirmFact{Key: "duties", Value: truncRunes(val(&next.Duties), 1500)})
+			card.longFact("duties", val(&next.Duties))
 		case "persona":
-			card.Facts = append(card.Facts, confirmFact{Key: "persona", Value: truncRunes(val(&next.Persona), 1500)})
+			card.longFact("persona", val(&next.Persona))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -396,6 +396,7 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarCharacter, Code: *next.AvatarCharacter})
 			case next.AvatarImage != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
+				card.SummaryTruncated = true // 通知里看不到换成哪张图
 			default:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "(cleared)", Code: "cleared"})
 			}
@@ -533,15 +534,15 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		if en {
 			body = fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
 		}
-		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description),
-			Params: truncRunes(a.Content, confirmParamsMax)}
+		card := (&confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description)}).
+			withParams(a.Content)
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
 			body = fmt.Sprintf("助手想删除自己的技能「%s」。", a.Name)
 			if en {
 				body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
 			}
-			card.Kind, card.Facts, card.Params = cardDeleteSkill, nil, ""
+			card = &confirmCard{Kind: cardDeleteSkill, Object: a.Name, Reason: reasonUnattended}
 		}
 		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
 	}
@@ -616,7 +617,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	case a.Duties == "":
 		return nil, errf(CodeInvalid, "duties is required: describe its role and responsibilities")
 	}
-	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}).Normalize(); err != nil {
+	if _, err := s.bots.Normalize(ctx, identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}); err != nil {
 		return nil, botErr(err)
 	}
 	if err := s.allowMutate(c); err != nil {
@@ -632,8 +633,8 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
 			Summary: createBotSummary(a, title, s.st.OwnerEnglish(ctx)),
 			Args:    a,
-			Card: &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended,
-				Facts: append(append(fact("title", derefStr(a.Title)), fact("duties", truncRunes(a.Duties, 1500))...), fact("persona", truncRunes(a.Persona, 1500))...)},
+			Card: (&confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended, Facts: fact("title", derefStr(a.Title))}).
+				longFact("duties", a.Duties).longFact("persona", a.Persona),
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)
@@ -653,10 +654,10 @@ func createBotSummary(a createBotArgs, title string, en bool) string {
 		job, persona = "\n\nIts job:\n\n", "\n\nIts persona:\n\n"
 	}
 	if a.Duties != "" {
-		s += job + truncRunes(a.Duties, 1500)
+		s += job + truncRunes(a.Duties, oldFactMax)
 	}
 	if a.Persona != "" {
-		s += persona + truncRunes(a.Persona, 1500)
+		s += persona + truncRunes(a.Persona, oldFactMax)
 	}
 	return s
 }

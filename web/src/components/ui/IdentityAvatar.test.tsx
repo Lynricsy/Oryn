@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { characterKeys } from "../../api/character-queries";
 import type { Schemas } from "../../api/client";
 import { identityKeys } from "../../api/identity-queries";
 import { AvatarTile } from "./AvatarTile";
@@ -30,6 +31,32 @@ function inHost(node: React.ReactNode, qc = new QueryClient()) {
 		</QueryClientProvider>,
 	);
 }
+
+describe("自己做的角色", () => {
+	it("小头像取不下来时用静态头像", async () => {
+		const qc = new QueryClient();
+		const id = `chr_${"0".repeat(26)}`;
+		qc.setQueryData(characterKeys.one(id), {
+			v: 2,
+			name: "水獭",
+			avatar: { head: "/api/v1/characters/x/files/y" },
+		} as never);
+		inHost(
+			<AvatarTile
+				of="assistant"
+				identity={{ avatarImage: PNG, avatarCharacter: id }}
+				size={48}
+				tone="accent"
+				fallback="F"
+			/>,
+			qc,
+		);
+		const img = () => host().querySelector("img") as HTMLImageElement;
+		await waitFor(() => expect(img().src).toContain("/files/y"));
+		fireEvent.error(img());
+		expect(img().src).toBe(PNG);
+	});
+});
 
 describe("AvatarTile 形状", () => {
 	it.each([

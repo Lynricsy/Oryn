@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -60,6 +61,34 @@ type fakeGitHub struct {
 	avatars     map[string][]apigen.ProjectRepoAvatar
 	avatarErr   error
 	avatarCalls *atomic.Int32
+	releases    map[string]string
+	branches    func() (map[string]apigen.ProjectRepoPull, error)
+}
+
+func (f fakeGitHub) ReleaseNotes(_ context.Context, _, tag string) (string, string, error) {
+	if body, ok := f.releases[tag]; ok {
+		return body, "https://github.com/acme/widgets/releases/tag/" + tag, nil
+	}
+	return "", "", f.avatarErr
+}
+
+func (f fakeGitHub) BranchPulls(context.Context, string) (map[string]apigen.ProjectRepoPull, error) {
+	if f.branches == nil {
+		return nil, nil
+	}
+	return f.branches()
+}
+
+func (f fakeGitHub) MergedPulls(context.Context, string, string) ([]ghhistory.Pull, string, bool, error) {
+	return nil, "", false, f.avatarErr
+}
+
+func (f fakeGitHub) FinishedRuns(context.Context, string, int) ([]ghhistory.Run, bool, error) {
+	return nil, false, f.avatarErr
+}
+
+func (f fakeGitHub) RunJobs(context.Context, string, int64) ([]ghhistory.Job, error) {
+	return nil, f.avatarErr
 }
 
 func (f fakeGitHub) UserToken(context.Context) (string, error) {

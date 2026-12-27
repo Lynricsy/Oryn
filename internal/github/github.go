@@ -142,6 +142,10 @@ func (e *Error) Error() string {
 	return "github: " + e.Code + ": " + e.Message
 }
 
+// RateLimited 与 NotConnected 同 ghError 的。
+func (e *Error) RateLimited() bool  { return e.Code == codeRateLimited }
+func (e *Error) NotConnected() bool { return e.Code == "github_identity_required" }
+
 func errf(code, msg string) *Error { return &Error{Code: code, Message: msg} }
 
 // Service 是 GitHub 集成的控制面服务。

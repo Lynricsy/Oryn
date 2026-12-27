@@ -35,6 +35,7 @@ import {
 import {
 	api,
 	type Entry,
+	type Orb,
 	type Thread,
 	type WsThreadSnapshot,
 } from "../api/client";
@@ -67,6 +68,14 @@ vi.mock("../realtime/socket", () => ({
 		onBrowserRelayState: () => () => {},
 		onBrowserRelayClients: () => () => {},
 	},
+}));
+vi.mock("../components/desktop/session", () => ({
+	openDesktopSession: () => ({
+		setViewOnly: () => {},
+		setScale: () => {},
+		setFocusOnClick: () => {},
+		close: () => {},
+	}),
 }));
 vi.mock("../state/terminals", () => ({
 	terminalHub: { attach: () => () => {} },
@@ -128,8 +137,8 @@ vi.mock("../components/thread/ModeBar", () => ({
 	AboveEditorWidgets: () => null,
 	BelowEditorWidgets: () => null,
 }));
-vi.mock("../components/thread/UiRequestCard", () => ({
-	UiRequestCard: () => null,
+vi.mock("../components/thread/RequestQueue", () => ({
+	RequestQueue: () => null,
 }));
 vi.mock("../components/thread/ThreadHeader", async (orig) => ({
 	...(await orig<typeof ThreadHeaderModule>()),
@@ -731,6 +740,53 @@ describe("ThreadPage 窄屏同级标签", () => {
 			fireEvent.click(screen.getByRole("button", { name: "去回答" }));
 			expect(tray()).not.toHaveAttribute("data-cards");
 		});
+		it.each([
+			["手机", 390, true],
+			["电脑", 1280, false],
+		])(
+			"%s上 agent 用电脑：小画面在时状态行不重复，收起了才由它写；桌面开在旁边时两处都没有",
+			(_, width, folds) => {
+				const orb = {
+					id: "orb-desk",
+					state: "ready",
+					stateChangedAt: 1,
+					threadIds: [ID],
+					desktop: {
+						displayReady: true,
+						browser: "running",
+						control: { state: "agent", userHeld: false, agentUsing: true },
+					},
+				} as unknown as Orb;
+				// jsdom 不排版：让各节都算露着，才数得出提示有几条
+				vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(20);
+				getThreadStore(ID)
+					.getState()
+					.patchLocal({ thread: { id: ID, orbId: orb.id } as Thread, orb });
+				indexStore.getState().upsertOrb(orb);
+				renderPage(width);
+				const card = () => screen.queryByTestId("desktop-live-card");
+				const words = () =>
+					screen.queryByRole("button", { name: "正在用电脑" });
+				expect(card()).toBeInTheDocument();
+				expect(words()).toBeNull();
+				act(() => reportRead?.("back"));
+				expect(tray().dataset.dock === "folded").toBe(folds);
+				expect(words() !== null).toBe(folds);
+				// 环境横幅与排队各一条；小画面不算
+				if (folds) expect(screen.getByText("2 条提示")).toBeInTheDocument();
+				act(() => reportRead?.("forward"));
+				expect(words()).toBeNull();
+				fireEvent.click(
+					screen.getByRole("button", { name: "打开桌面实时查看" }),
+				);
+				expect(uiStore.getState().panelTab).toBe("desktop");
+				// 手机上桌面全屏盖在上面，底下的对话不变
+				if (!folds) expect(card()).toBeNull();
+				expect(words()).toBeNull();
+				vi.restoreAllMocks();
+			},
+		);
+
 		it("电脑上的主线没有状态行：往上翻时卡片留着，不收到找不回来", () => {
 			window.innerWidth = 1280;
 			render(

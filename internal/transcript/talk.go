@@ -16,6 +16,12 @@ type Talk struct {
 	Question string
 	// Chars 是正文字数，过程与工具调用不算；一条最多算 talkCharsMax。
 	Chars int
+	// EditCalls 是这条回复里改文件的工具调用，成没成功要看它们的结果。
+	EditCalls []string
+	// ResultOf 是工具结果（Role 为 toolResult）对应的调用；Applied 为真表示预览过的改写已经应用。
+	ResultOf string
+	Failed   bool
+	Applied  bool
 }
 
 // talkCharsMax 与 web/src/components/transcript/turn-rail.ts 的 TEXT_CAP 一致。
@@ -42,17 +48,31 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 			Synthetic   bool            `json:"synthetic"`
 			Attribution string          `json:"attribution"`
 			ParentIrc   json.RawMessage `json:"parentIrc"`
+			ToolCallID  string          `json:"toolCallId"`
+			IsError     bool            `json:"isError"`
+			Details     json.RawMessage `json:"details"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(e.Payload, &p) != nil || p.Message == nil {
 		return t, false
 	}
 	m := p.Message
+	if m.Role == "toolResult" {
+		return Talk{Role: m.Role, ResultOf: m.ToolCallID, Failed: m.IsError, Applied: appliesPreview(m.Details, m.IsError)}, true
+	}
 	if m.Role != "user" && m.Role != "assistant" {
 		return t, false
 	}
-	text := blockText(blocks(m.Content))
+	content := blocks(m.Content)
+	text := blockText(content)
 	t = Talk{Role: m.Role, StopReason: m.StopReason, Chars: min(utf8.RuneCountInString(text), talkCharsMax)}
+	if m.Role == "assistant" {
+		for _, b := range content {
+			if editsFile(b) {
+				t.EditCalls = append(t.EditCalls, b.ID)
+			}
+		}
+	}
 	if m.Role != "user" || m.Synthetic || m.Attribution == "agent" || len(m.ParentIrc) > 0 && m.ParentIrc[0] == '{' {
 		return t, true
 	}
@@ -82,4 +102,56 @@ func ownerQuestion(text string) string {
 		text = viewAnswerJSON.ReplaceAllString(m[1], "")
 	}
 	return strings.TrimSpace(attRE.ReplaceAllString(text, " "))
+}
+
+// editsFile 报告这个块是不是改文件的工具调用；write 也用来写 `agent://` 这类地址，那不算。ast_edit 只出预览，应用时另有结果（appliesPreview）。
+func editsFile(b block) bool {
+	if b.Type != "toolCall" {
+		return false
+	}
+	switch b.Name {
+	case "edit":
+		return true
+	case "write":
+		var a struct {
+			Path string `json:"path"`
+		}
+		return json.Unmarshal(b.Arguments, &a) == nil && a.Path != "" && !strings.Contains(a.Path, "://")
+	}
+	return false
+}
+
+// appliesPreview 报告这个结果是不是把 ast_edit 的预览写进了文件；经 `write xd://resolve` 调用时包在 xdev 里，经 bash 工具命令
+// 调用时在 toolCommands 里（脚本里的命令各看自己的退出码，与脚本整体成败无关）。
+func appliesPreview(details json.RawMessage, failed bool) bool {
+	type outcome struct {
+		Action string `json:"action"`
+		Source string `json:"sourceToolName"`
+	}
+	var d struct {
+		outcome
+		Xdev struct {
+			Inner outcome `json:"inner"`
+		} `json:"xdev"`
+		ToolCommands []struct {
+			Tool     string `json:"tool"`
+			ExitCode int    `json:"exitCode"`
+			// 别的工具的 details 形状各异，只解析 resolve 的
+			Inner json.RawMessage `json:"inner"`
+		} `json:"toolCommands"`
+	}
+	if len(details) == 0 || json.Unmarshal(details, &d) != nil {
+		return false
+	}
+	applied := outcome{Action: "apply", Source: "ast_edit"}
+	if !failed && (d.outcome == applied || d.Xdev.Inner == applied) {
+		return true
+	}
+	for _, c := range d.ToolCommands {
+		var o outcome
+		if c.Tool == "resolve" && c.ExitCode == 0 && json.Unmarshal(c.Inner, &o) == nil && o == applied {
+			return true
+		}
+	}
+	return false
 }

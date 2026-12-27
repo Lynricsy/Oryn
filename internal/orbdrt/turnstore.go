@@ -3,6 +3,7 @@ package orbdrt
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
@@ -57,10 +59,11 @@ func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int, al
 	}
 	defer os.RemoveAll(tmp)
 	idx := filepath.Join(tmp, "index")
-	// 不触发 post-index-change 等仓库钩子，也不向真实仓库写入 sharedindex。
+	// 不触发 post-index-change 等仓库钩子，也不向真实仓库写入 sharedindex。ignoreStat 会让刷新过的条目从此不再比较。
+	flags := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false", "-c", "index.skipHash=false"}
+	env := map[string]string{"GIT_INDEX_FILE": idx}
 	feed := func(stdin []byte, limit int, args ...string) (gitResult, error) {
-		args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"}, args...)
-		return r.gitWithEnv(ctx, top, map[string]string{"GIT_INDEX_FILE": idx}, stdin, limit, args...)
+		return r.gitWithEnv(ctx, top, env, stdin, limit, slices.Concat(flags, args)...)
 	}
 	run := func(limit int, args ...string) (gitResult, error) { return feed(nil, limit, args...) }
 	st, err := os.Lstat(src)
@@ -79,13 +82,35 @@ func (r *Runtime) captureTreeUpTo(ctx context.Context, top string, limit int, al
 	case err != nil || !st.Mode().IsRegular() || gitindex.Copy(src, idx) != nil:
 		return "", "git_error"
 	}
+	var orig []byte
+	var before os.FileInfo // 起点的索引文件；没有真实索引时为 nil，不留副本
+	if st != nil {
+		if orig, err = os.ReadFile(idx); err != nil {
+			return "", "git_error"
+		}
+		if r.useTurnIndex(top, src, idx, sha256.Sum256(orig)) {
+			flags = append(flags, keptIndexArgs...)
+		}
+		if before, err = os.Lstat(idx); err != nil {
+			return "", "git_error"
+		}
+	}
+	began := time.Now()
 	// 禁用重命名合并，-z 每个路径正好一个 NUL。先限额，避免把巨量未跟踪文件写成对象。
-	status, err := run(maxGitOutput, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+	// 让 status 把刷新过的 stat 写回这份索引，后面的 add 不必再读一遍；锁落在私有目录里。只有这一条命令这样，且不进子模块看
+	// 里面改了什么（拍下的只有它的提交）：git 会在子模块里另起 status，刷新的就是子模块的真实索引了。
+	env["GIT_OPTIONAL_LOCKS"] = "1"
+	status, err := run(maxGitOutput, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty")
+	delete(env, "GIT_OPTIONAL_LOCKS")
 	if err != nil || (!status.truncated && status.code != 0) {
 		return "", snapshotError(ctx)
 	}
 	if status.truncated || bytes.Count(status.out, []byte{0}) > limit {
 		return "", "too_many_files"
+	}
+	// 索引换成了另一个文件，说明 status 写回了新的 stat
+	if after, err := os.Lstat(idx); before != nil && err == nil && !os.SameFile(before, after) {
+		r.keepTurnIndex(top, idx, orig, began)
 	}
 	if res, err := run(4096, "add", "-A"); err != nil || res.code != 0 || res.truncated {
 		return "", snapshotError(ctx)

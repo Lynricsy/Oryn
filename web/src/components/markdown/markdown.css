@@ -402,6 +402,13 @@
 	word-break: keep-all;
 	overflow-wrap: break-word;
 }
+.md-table[data-wide] table {
+	width: max-content;
+	min-width: 100%;
+}
+.md-table[data-wide] :is(th, td) {
+	max-width: 18em;
+}
 .md tr + tr td {
 	border-top: 1px solid var(--line);
 }

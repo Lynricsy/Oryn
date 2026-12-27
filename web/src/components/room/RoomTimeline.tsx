@@ -1,9 +1,10 @@
 /**
  * 房间时间线（M46）：多作者的轻量列表，不复用单线程的 `Transcript`（那是一个 agent 的转录，见 ui-redesign「功能落位」）。
- * - 作者切换才出现「28px 方块头像 + 名字」的头行，同作者连续的帖省略头像；间距同转录只有 6px / 12px 两档，整条只有一条左缘线。
- * - 主人的行是右对齐的用户气泡（与转录同一个 `UserBubble`）；系统行居中弱化；Bot 的正文走 Markdown，`@名字` 渲染成芯片；
- *   卡片帖是只读摘要（`RoomCard`）。回复某帖的行上方有一行引文，点它滚到被回复的那一行（只滚本滚动区）。
- * - 末尾给每个在忙的成员画「头像 + 名字 + 三点」。
+ * - 气泡用 Bot 主线那一套（`.bubble-bot` / `.bubble-owner`，index.css）：Bot 在左，换作者时画头像与名字；主人在右。
+ *   同一个人连着说的归成一串，头像只画一次。Bot 的正文走 Markdown，`@名字` 渲染成芯片；系统行居中弱化。
+ * - 不套气泡的：卡片帖（只读摘要 `RoomCard`）与只有一个媒体或文件的帖。
+ * - 回复某帖的，引文写在气泡里最上面，点它滚到被回复的那一行（只滚本滚动区）。
+ * - 末尾给每个在忙的成员画头像、名字与三点气泡；它刚说过话就接在那一串后面。
  * - 贴底跟随：在底部时新内容到达就跟上（逐帧指数逼近，减少动效时直接到位）；用户滚轮 / 触摸 / 键盘往上翻才退出跟随，
  *   离底时出现「回到底部」小圆钮（输入坞上方 8px）。拉到顶附近取更早一页，并保持阅读位置。
  * - 新到达的行（挂载之后才出现的）播放入场动效，历史与加载更早的不播。
@@ -26,7 +27,9 @@ import { formatShortDateTime } from "../../lib/format";
 import { motionAllowed } from "../../lib/motion";
 import type { MarkdownMentions } from "../markdown/Markdown";
 import { Markdown } from "../markdown/Markdown";
-import { TypingDots, UserBubble } from "../transcript/MessageView";
+import { TypingBubble } from "../transcript/BubbleMessage";
+import { BubbleModeContext } from "../transcript/context";
+import { UserBubble } from "../transcript/MessageView";
 import { MD_SIZE } from "../transcript/NoticeLine";
 import { UserText } from "../transcript/UserText";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
@@ -45,33 +48,45 @@ const INTENT_MS = 600;
 /** 跟随的时间常数（同转录）。 */
 const FOLLOW_TAU = 90;
 
-/** 一个作者的头行：Bot 是 28px 方块头像 + 名字。 */
-function BotHead({
+/** Bot 的一行：左边一列放头像（同一串里只画一次），右边是名字与正文。 */
+function BotRow({
 	botId,
 	name,
 	at,
+	head,
+	className,
+	children,
 }: {
 	botId: string;
 	name: string;
 	at?: number;
+	head: boolean;
+	className?: string | undefined;
+	children: ReactNode;
 }): ReactNode {
 	return (
-		<div
-			className="flex h-7 min-w-0 items-center gap-2"
-			style={{ marginBottom: 6 }}
-		>
-			<AssistantAvatar botId={botId} size={28} />
-			<span
-				data-testid="room-author"
-				className="min-w-0 truncate font-medium text-fg text-sm"
-			>
-				{name}
+		<div className={`flex w-full gap-2 ${className ?? ""}`}>
+			<span className="w-7 shrink-0">
+				{head && <AssistantAvatar botId={botId} size={28} />}
 			</span>
-			{at !== undefined && (
-				<span className="shrink-0 text-2xs text-faint tabular-nums">
-					{formatShortDateTime(at)}
-				</span>
-			)}
+			<div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+				{head && (
+					<div className="flex h-5 min-w-0 max-w-full items-center gap-2 pl-1">
+						<span
+							data-testid="room-author"
+							className="min-w-0 truncate font-medium text-muted text-xs"
+						>
+							{name}
+						</span>
+						{at !== undefined && (
+							<span className="shrink-0 text-2xs text-faint tabular-nums">
+								{formatShortDateTime(at)}
+							</span>
+						)}
+					</div>
+				)}
+				{children}
+			</div>
 		</div>
 	);
 }
@@ -81,12 +96,10 @@ function ReplyQuote({
 	author,
 	text,
 	onJump,
-	align,
 }: {
 	author: string;
 	text: string;
 	onJump?: () => void;
-	align: "start" | "end";
 }): ReactNode {
 	const body = (
 		<>
@@ -95,12 +108,13 @@ function ReplyQuote({
 			<span className="min-w-0 truncate">{text}</span>
 		</>
 	);
-	const cls = `flex max-w-[85%] items-center gap-1.5 border-border-strong border-l-2 pl-2 text-faint text-xs leading-5 ${align === "end" ? "self-end" : "self-start"}`;
+	const cls =
+		"mb-1 flex max-w-full items-center gap-1.5 border-border-strong border-l-2 pl-2 text-muted text-xs leading-5";
 	return onJump ? (
 		<button
 			type="button"
 			data-testid="room-reply-quote"
-			className={`${cls} text-left hover:text-muted`}
+			className={`${cls} text-left hover:text-fg`}
 			onClick={onJump}
 		>
 			{body}
@@ -172,7 +186,14 @@ export function RoomTimeline({
 	const enterAfter = useRef<number | null>(null);
 	if (enterAfter.current === null && messages.length > 0)
 		enterAfter.current = newest;
-	const working = room.members.filter((m) => m.working && m.active);
+	// 刚说过话又在想的排最前：接在它自己那一串后面
+	const last = messages.at(-1);
+	const speaking = last?.authorKind === "bot" ? last.botId : undefined;
+	const working = room.members
+		.filter((m) => m.working && m.active)
+		.sort(
+			(a, b) => Number(b.botId === speaking) - Number(a.botId === speaking),
+		);
 
 	const authorName = useCallback(
 		(m: RoomMessage) =>
@@ -335,134 +356,155 @@ export function RoomTimeline({
 				onKeyDown={markIntent}
 				onPointerDown={markIntent}
 			>
-				<div
-					ref={contentRef}
-					className="mx-auto w-full max-w-[var(--conv-max-w)] px-4 sm:px-6"
-					style={{ paddingTop: insetTop + 12, paddingBottom: insetBottom }}
-				>
-					{hasOlder && (
-						<div className="flex justify-center pb-3">
-							<button
-								type="button"
-								disabled={loadingOlder}
-								className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-muted text-xs hover:bg-hover disabled:opacity-60"
-								onClick={loadOlder}
-							>
-								{loadingOlder && <Spinner size={11} />}
-								{loadingOlder ? t("rooms.loadingOlder") : t("rooms.loadOlder")}
-							</button>
-						</div>
-					)}
-					{rows.map(({ msg, head, gap }) => {
-						const fresh =
-							enterAfter.current !== null && msg.seq > enterAfter.current;
-						const quoted =
-							msg.replyToSeq !== undefined
-								? bySeq.get(msg.replyToSeq)
-								: undefined;
-						const quote =
-							msg.replyToSeq !== undefined ? (
-								<ReplyQuote
-									align={msg.authorKind === "owner" ? "end" : "start"}
-									author={
-										quoted ? authorName(quoted) : t("rooms.quotedMissing")
-									}
-									text={quoted ? snippet(quoted.text, 60) : ""}
-									onJump={quoted ? () => jumpTo(quoted.seq) : undefined}
-								/>
-							) : null;
-						const reply =
-							onReply && msg.authorKind !== "system" ? (
-								<IconButton
-									icon="reply"
-									box="xs"
-									label={t("rooms.replyTo", { name: authorName(msg) })}
-									className={`absolute top-0 bg-[var(--panel)] opacity-0 focus-visible:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 ${msg.authorKind === "owner" ? "left-0" : "right-0"}`}
-									onClick={() => onReply(msg)}
-								/>
-							) : null;
-						if (msg.authorKind === "system")
-							return (
-								<div
-									key={msg.seq}
-									data-seq={msg.seq}
-									data-kind="system"
-									style={{ paddingTop: gap }}
-									className={fresh ? "tx-enter" : undefined}
+				<BubbleModeContext.Provider value>
+					<div
+						ref={contentRef}
+						className="mx-auto w-full max-w-[var(--conv-max-w)] px-4 sm:px-6"
+						style={{ paddingTop: insetTop + 12, paddingBottom: insetBottom }}
+					>
+						{hasOlder && (
+							<div className="flex justify-center pb-3">
+								<button
+									type="button"
+									disabled={loadingOlder}
+									className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-muted text-xs hover:bg-hover disabled:opacity-60"
+									onClick={loadOlder}
 								>
-									<p className="mx-auto max-w-[85%] text-center text-faint text-xs leading-5">
-										{msg.text}
-									</p>
-								</div>
-							);
-						if (msg.authorKind === "owner")
+									{loadingOlder && <Spinner size={11} />}
+									{loadingOlder
+										? t("rooms.loadingOlder")
+										: t("rooms.loadOlder")}
+								</button>
+							</div>
+						)}
+						{rows.map(({ msg, head, gap, run, media }) => {
+							const fresh =
+								enterAfter.current !== null && msg.seq > enterAfter.current;
+							const quoted =
+								msg.replyToSeq !== undefined
+									? bySeq.get(msg.replyToSeq)
+									: undefined;
+							const quote =
+								msg.replyToSeq !== undefined ? (
+									<ReplyQuote
+										author={
+											quoted ? authorName(quoted) : t("rooms.quotedMissing")
+										}
+										text={quoted ? snippet(quoted.text, 60) : ""}
+										onJump={quoted ? () => jumpTo(quoted.seq) : undefined}
+									/>
+								) : null;
+							const reply =
+								onReply && msg.authorKind !== "system" ? (
+									<IconButton
+										icon="reply"
+										box="xs"
+										label={t("rooms.replyTo", { name: authorName(msg) })}
+										className="shrink-0 opacity-0 focus-visible:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+										onClick={() => onReply(msg)}
+									/>
+								) : null;
+							if (msg.authorKind === "system")
+								return (
+									<div
+										key={msg.seq}
+										data-seq={msg.seq}
+										data-kind="system"
+										style={{ paddingTop: gap }}
+										className={fresh ? "tx-enter" : undefined}
+									>
+										<p className="mx-auto max-w-[85%] text-center text-faint text-xs leading-5">
+											{msg.text}
+										</p>
+									</div>
+								);
+							if (msg.authorKind === "owner")
+								return (
+									<div
+										key={msg.seq}
+										data-seq={msg.seq}
+										data-kind="owner"
+										data-run={run}
+										title={formatShortDateTime(msg.createdAt)}
+										tabIndex={-1}
+										style={{ paddingTop: gap }}
+										className="tx-row group/row outline-none"
+									>
+										<div className={fresh ? "tx-enter-user" : undefined}>
+											<span className="sr-only">{t("rooms.owner")}</span>
+											<UserBubble avatar={false} dim={false} aside={reply}>
+												{quote}
+												<UserText text={msg.text} />
+											</UserBubble>
+										</div>
+									</div>
+								);
+							const botId = msg.botId ?? "";
 							return (
 								<div
 									key={msg.seq}
 									data-seq={msg.seq}
-									data-kind="owner"
-									title={formatShortDateTime(msg.createdAt)}
+									data-kind={msg.kind}
+									data-run={run}
 									tabIndex={-1}
 									style={{ paddingTop: gap }}
-									className={`group/row relative flex flex-col items-end gap-1 pr-10 outline-none ${fresh ? "tx-enter-user" : ""}`}
+									className="tx-row group/row outline-none"
 								>
-									<span className="sr-only">{t("rooms.owner")}</span>
-									{quote}
-									<UserBubble avatar={head} dim={false}>
-										<UserText text={msg.text} />
-									</UserBubble>
-									{reply}
-								</div>
-							);
-						const botId = msg.botId ?? "";
-						return (
-							<div
-								key={msg.seq}
-								data-seq={msg.seq}
-								data-kind={msg.kind}
-								tabIndex={-1}
-								style={{ paddingTop: gap }}
-								className={`group/row relative flex flex-col gap-1 outline-none ${fresh ? "tx-enter" : ""}`}
-							>
-								{head && (
-									<BotHead
+									<BotRow
 										botId={botId}
 										name={nameOf(botId)}
 										at={msg.createdAt}
-									/>
-								)}
-								{quote}
-								{msg.kind === "card" ? (
-									<RoomCard msg={msg} botName={nameOf(botId)} />
-								) : (
-									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-										<Markdown
-											text={msg.text}
-											mentions={mentions}
-											embeds={embedsOf(botId)}
-										/>
-									</div>
-								)}
-								{reply}
-							</div>
-						);
-					})}
-					{working.map((m, i) => (
-						<div
-							key={`working:${m.botId}`}
-							data-testid="room-working"
-							data-bot={m.botId}
-							className="tx-enter"
-							style={{ paddingTop: i === 0 && rows.length > 0 ? 12 : 6 }}
-						>
-							<BotHead botId={m.botId} name={nameOf(m.botId)} />
-							<span className="sr-only">
-								{t("rooms.thinking", { name: nameOf(m.botId) })}
-							</span>
-							<TypingDots />
-						</div>
-					))}
-				</div>
+										head={head}
+										className={fresh ? "tx-enter-bot" : undefined}
+									>
+										{(msg.kind === "card" || media) && quote}
+										<div className="flex w-full items-center gap-1.5">
+											{msg.kind === "card" ? (
+												<RoomCard msg={msg} botName={nameOf(botId)} />
+											) : (
+												<div
+													data-testid="room-bubble"
+													className={
+														media ? "bubble-media" : `bubble-bot ${MD_SIZE}`
+													}
+												>
+													{!media && quote}
+													<Markdown
+														text={msg.text}
+														mentions={mentions}
+														embeds={embedsOf(botId)}
+													/>
+												</div>
+											)}
+											{reply}
+										</div>
+									</BotRow>
+								</div>
+							);
+						})}
+						{working.map((m, i) => {
+							const joins = m.botId === speaking;
+							return (
+								<div
+									key={`working:${m.botId}`}
+									data-testid="room-working"
+									data-bot={m.botId}
+									className="tx-row"
+									style={{
+										paddingTop: !last && i === 0 ? 0 : joins ? 10 : 18,
+									}}
+								>
+									<BotRow botId={m.botId} name={nameOf(m.botId)} head={!joins}>
+										<span className="sr-only">
+											{t("rooms.thinking", { name: nameOf(m.botId) })}
+										</span>
+										<TypingBubble />
+									</BotRow>
+								</div>
+							);
+						})}
+					</div>
+				</BubbleModeContext.Provider>
 			</div>
 			{!atBottom && (
 				<button

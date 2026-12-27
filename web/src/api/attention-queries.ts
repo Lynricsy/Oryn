@@ -7,9 +7,10 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { markUnclear } from "../lib/attention";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { changedThreadIds, type IndexState, indexStore } from "../state/stores";
-import { api, unwrap } from "./client";
+import { api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime, isRealtimeReconciling } from "./realtime-sync";
 
 export const attentionKeys = {
@@ -17,6 +18,11 @@ export const attentionKeys = {
 	/** botId 省略 = 全部 Bot */
 	of: (botId?: string) => ["attention", botId ?? ""] as const,
 };
+
+const withUnclear = (d: Schemas["AssistantAttention"]) => ({
+	...d,
+	waiting: markUnclear(d.waiting),
+});
 
 /** 某个 Bot（省略 = 全部 Bot）的「等你的」「在跑」「接下来」。 */
 export function useAttention(botId?: string, enabled = true) {
@@ -29,6 +35,7 @@ export function useAttention(botId?: string, enabled = true) {
 					params: { query: botId ? { botId } : {} },
 				}),
 			),
+		select: withUnclear,
 		// 新鲜度全靠推送失效；挂载多处（侧栏入口、收件箱、右栏）时不重复拉
 		staleTime: 60_000,
 	});

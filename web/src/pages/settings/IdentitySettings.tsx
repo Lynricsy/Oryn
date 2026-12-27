@@ -22,6 +22,7 @@ import {
 	useComposerPrefs,
 	useIdentity,
 } from "../../api/identity-queries";
+import { useCharacterName } from "../../components/character/LibraryCharacter";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { useAsync } from "../../components/settings/useAsync";
 import type { Avatar } from "../../components/ui/AvatarTile";
@@ -47,7 +48,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
-import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
@@ -153,11 +154,12 @@ function AvatarKind({
 	unset: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const character = useCharacterName(value?.avatarCharacter);
 	if (!value) return "—";
 	return (
 		<>
 			{value.avatarCharacter
-				? t("appearance.avatarKind.character")
+				? (character ?? t("appearance.avatarKind.character"))
 				: value.avatarImage
 					? t("appearance.avatarKind.image")
 					: value.avatarIcon
@@ -473,11 +475,15 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					/>
 					<AvatarEditor
 						characters
+						defaultCharacter={primary ? PRIMARY_CHARACTER : undefined}
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
 						onChange={async (avatar) => {
 							const before = cur ?? {};
+							// 主 Bot 恢复默认后，读出来的是缺省角色
+							const face =
+								faceOf(avatar) ?? (primary ? PRIMARY_CHARACTER : undefined);
 							const ok = await save.write({ avatar });
 							if (ok)
 								showToast({
@@ -489,7 +495,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 											let replaced = false;
 											void save
 												.write({ avatar: before }, (latest) => {
-													replaced = faceOf(latest) !== faceOf(avatar);
+													replaced = faceOf(latest) !== face;
 													return !replaced;
 												})
 												.then((done) => {

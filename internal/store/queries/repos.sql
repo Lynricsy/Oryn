@@ -84,6 +84,31 @@ SELECT rct.sha, rct.thread_id, rct.source, rct.linked_at, t.title
 FROM repo_commit_threads rct LEFT JOIN threads t ON t.id = rct.thread_id
 WHERE rct.project_id = @project_id AND rct.sha IN (sqlc.slice('shas'));
 
+-- Threads linked to pull requests of a repository, earliest link first.
+-- name: ListRepoPulls :many
+SELECT number, title, state, draft, html_url, checks, head_ref, updated_at FROM github_pulls
+WHERE repo_id = @repo_id AND same_repo = 1
+ORDER BY number;
+
+-- name: ListRepoPullThreads :many
+SELECT tp.number, tp.thread_id, t.title
+FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
+WHERE tp.repo_id = @repo_id AND tp.unlinked = 0
+ORDER BY tp.linked_at, tp.thread_id;
+
+-- Main-session model source trail of several threads, oldest first. Explicit type IN (...) matches partial index entries_main_model.
+-- name: ListThreadsModelSourceEntries :many
+SELECT thread_id, type, ts, payload FROM entries
+WHERE thread_id IN (sqlc.slice('thread_ids')) AND instr(file, '/') = 0
+  AND type IN ('model_change', 'custom')
+  AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
+ORDER BY thread_id, seq;
+
+-- The agent each of these threads was started with; threads without one, or with the plain "default", are left out.
+-- name: ListThreadAgents :many
+SELECT id, CAST(agent_role AS TEXT) AS agent FROM threads
+WHERE id IN (sqlc.slice('thread_ids')) AND agent_role NOT IN ('', 'default');
+
 -- Commits sampled from threads of the project (M10 thread_commits), most recently active thread first.
 -- name: ListSampledCommitThreads :many
 SELECT tc.sha, tc.thread_id, t.title

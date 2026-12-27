@@ -26,9 +26,12 @@ export function SnapshotReview({
 	turn,
 	snapshot,
 	undone,
+	file,
 }: {
 	turn: string;
 	snapshot: TurnSnapshot;
+	/** 打开时先看的文件；换一个文件打开时由调用方换 `key` 重挂。 */
+	file?: { mount?: string; path: string };
 	/** 撤回过这一轮时，已经撤掉的文件（键见 `fileKey`）。 */
 	undone?: ReadonlySet<string>;
 }): ReactNode {
@@ -39,7 +42,9 @@ export function SnapshotReview({
 		RUN_REVIEW_SPLIT_WIDTH,
 		RUN_REVIEW_SPLIT_WIDTH,
 	);
-	const [sel, setSel] = useState<{ mount?: string; path: string } | null>(null);
+	const [sel, setSel] = useState<{ mount?: string; path: string } | null>(
+		file ?? null,
+	);
 	const { repos } = snapshot;
 	const all = repos.flatMap((repo): Picked[] =>
 		(repo.files ?? []).map((file) => ({ repo, file })),

@@ -28,6 +28,8 @@ const (
 const (
 	CodeInvalid  = "invalid_request"
 	CodeTooLarge = "too_large"
+	// CodeCharacterGone：选的角色不存在，或已经删掉（在别处删的，页面上还留着）。
+	CodeCharacterGone = "character_gone"
 )
 
 // Error 是校验错误。
@@ -123,8 +125,30 @@ type Profile struct {
 	AvatarCharacter *string
 }
 
-// Normalize 校验并规范化全部字段。
-func (p Profile) Normalize() (Profile, error) {
+// WithDefaultAvatar 给没设过头像的主 Bot 身份补上缺省角色；图片、字形、角色设过任一个的原样返回。
+// 只用在给人看的地方（身份接口、通知），不写库；Bot 改自己的资料、导出仍看原始值。
+func (p Profile) WithDefaultAvatar() Profile {
+	for _, v := range []*string{p.AvatarIcon, p.AvatarImage, p.AvatarCharacter} {
+		if v != nil && *v != "" {
+			return p
+		}
+	}
+	p.AvatarCharacter = new(DefaultCharacter)
+	p.AvatarImage = new(characterImages()[DefaultCharacter])
+	return p
+}
+
+// WithoutDefaultAvatar 去掉缺省角色，写库前用：读出时补上的值会随整体替换带回来，选缺省的那个也等于没设。
+func (p Profile) WithoutDefaultAvatar() Profile {
+	if p.AvatarCharacter != nil && *p.AvatarCharacter == DefaultCharacter {
+		p.AvatarCharacter, p.AvatarImage = nil, nil
+	}
+	return p
+}
+
+// Normalize 校验并规范化全部字段。still 给出不是自带的角色（角色库里的）的静态小头像，没有这个角色时第二个返回值为假；
+// nil = 只认自带的。
+func (p Profile) Normalize(still func(id string) (string, bool)) (Profile, error) {
 	var out Profile
 	var err error
 	if out.Name, err = Name(p.Name); err != nil {
@@ -144,8 +168,11 @@ func (p Profile) Normalize() (Profile, error) {
 			return Profile{}, invalid("avatarIcon and avatarCharacter are mutually exclusive")
 		}
 		image, ok := characterImages()[*p.AvatarCharacter]
+		if !ok && still != nil {
+			image, ok = still(*p.AvatarCharacter)
+		}
 		if !ok {
-			return Profile{}, invalid("unknown avatarCharacter")
+			return Profile{}, &Error{Code: CodeCharacterGone, Message: "avatarCharacter does not exist or was deleted"}
 		}
 		out.AvatarCharacter, out.AvatarImage = p.AvatarCharacter, &image
 		return out, nil

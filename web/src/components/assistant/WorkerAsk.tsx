@@ -13,6 +13,7 @@ import { realtime } from "../../realtime/socket";
 import { useNotifications } from "../../state/notifications";
 import { TAIL_ENTRIES, useIndex, useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
+import { OutsideContext } from "../thread/ApprovalFooter";
 import { UiRequestCard } from "../thread/UiRequestCard";
 
 /**
@@ -47,7 +48,7 @@ export function WorkerAsk({
 	threadId: string;
 	/** 卡片顶上一行 */
 	head?: ReactNode;
-	/** 还在读，或没有能就地作答的请求（高风险、看不全的审批要打开对话） */
+	/** 还在读，或没有能就地作答的请求 */
 	fallback?: ReactNode;
 }): ReactNode {
 	useWorkerSubscription(threadId);
@@ -71,12 +72,14 @@ export function WorkerAsk({
 			className="min-w-0 overflow-hidden rounded-lg border border-accent/35 bg-panel [&_[data-dock-card]>div:first-child>h3]:max-h-32 [&_[data-dock-card]>div:first-child>h3]:overflow-y-auto [&_[data-dock-card]>div:first-child>h3]:whitespace-normal [&_[data-dock-card]>div:first-child>h3]:[overflow-wrap:anywhere] [&:not(:focus-within)_[data-ask-digit]]:invisible"
 		>
 			{head && <div className="min-w-0 border-border border-b">{head}</div>}
-			<UiRequestCard
-				key={req.id}
-				threadId={threadId}
-				req={req}
-				queued={pending.length - 1}
-			/>
+			<OutsideContext value={`/t/${threadId}`}>
+				<UiRequestCard
+					key={req.id}
+					threadId={threadId}
+					req={req}
+					queued={pending.length - 1}
+				/>
+			</OutsideContext>
 		</div>
 	);
 }

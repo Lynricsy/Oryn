@@ -13,6 +13,7 @@
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
 
+import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
 	Fragment,
@@ -42,6 +43,7 @@ import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
 import { Markdown } from "../components/markdown/Markdown";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
+import { approvalLine } from "../components/thread/approval-title";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
 import { AssistantAvatar } from "../components/ui/IdentityAvatar";
@@ -76,6 +78,7 @@ import {
 	inputAnswered,
 	loadInboxGroupBy,
 	saveInboxGroupBy,
+	unclear,
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
 import { isCoordinatorThread } from "../lib/thread-kind";
@@ -130,7 +133,8 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 	for (const n of items) {
 		if (!n.threadId) continue;
 		const slot = out.get(n.threadId) ?? {};
-		if (n.kind === "input" && !inputAnswered(n) && !slot.input) slot.input = n;
+		if (n.kind === "input" && !inputAnswered(n) && !slot.input)
+			slot.input = unclear(items, n) ? { ...n, quickAnswer: undefined } : n;
 		if (n.kind === "done" && n.body && slot.done === undefined)
 			slot.done = n.body;
 		if (n.kind === "error" && n.body && slot.error === undefined)
@@ -278,7 +282,7 @@ export function InboxPage(): ReactNode {
 				}
 			: { className: "" };
 	const row = (item: LiveItem, card = false) => {
-		const p = previewOf(item, previews);
+		const p = previewOf(item, previews, t);
 		const key = itemKey(item);
 		const motion = item.leaving
 			? { className: "inbox-leave" }
@@ -660,13 +664,16 @@ export function InboxPage(): ReactNode {
 function previewOf(
 	item: InboxItem,
 	previews: Previews,
+	t: TFunction,
 ): { text?: string; ask?: AppNotification } {
 	const { thread } = item;
 	const n = previews.get(thread.id);
 	switch (item.state) {
 		case "you":
 			return {
-				text: n?.input?.body || undefined,
+				text:
+					approvalLine(n?.input?.quickAnswer?.question, n?.input?.body, t) ??
+					(n?.input?.body || undefined),
 				ask:
 					n?.input?.quickAnswer && !isDesktopAsk(n.input) ? n.input : undefined,
 			};
@@ -976,7 +983,9 @@ function InboxRow({
 					<QuickAnswer
 						key={ask.id}
 						id={ask.id}
+						threadId={thread.id}
 						quick={ask.quickAnswer}
+						href={`/t/${thread.id}`}
 						className={`pr-3.5 pb-3 pl-10 ${card ? "" : "bg-accent-soft/45"}`}
 					/>
 				)}

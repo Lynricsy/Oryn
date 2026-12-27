@@ -32,7 +32,9 @@ import {
 	runChangesSlot,
 } from "../components/changes/RunChangesChip";
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
+import { TurnChangesCard } from "../components/changes/TurnChangesCard";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
+import { useRefreshSnapshots } from "../components/changes/turn-undo";
 import { Composer } from "../components/composer/Composer";
 import { DockAside } from "../components/composer/DockAside";
 import {
@@ -44,6 +46,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { useLineDock } from "../components/composer/useLineDock";
+import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
@@ -70,6 +73,7 @@ import {
 } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
 import { useQueueCount } from "../components/thread/queue-lanes";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -107,6 +111,7 @@ import {
 	TokenEnvContext,
 	useTokenEnv,
 } from "../components/transcript/token-env";
+import { TurnTailContext } from "../components/transcript/turn-tail";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -765,6 +770,7 @@ export function ThreadScreen({
 	);
 	const navigate = useNavigate();
 	const turnMenu = useTurnReviewMenu(threadId, !coordinator);
+	useRefreshSnapshots(threadId);
 	// 不把易变的 liveTools / subagents 放进 TranscriptContext：ToolCard 各自按 toolCallId 原子订阅，避免单条工具更新穿透全屏转录行
 	const ctx: TranscriptContextValue = useMemo(
 		() => ({
@@ -842,6 +848,17 @@ export function ThreadScreen({
 				? undefined
 				: () => uiStore.getState().setFind(threadId),
 	});
+	const listing = useUi((s) => s.questionsFor === threadId);
+	const setQuestions = useCallback(
+		(open: boolean) => uiStore.getState().setQuestions(open ? threadId : null),
+		[threadId],
+	);
+	useEffect(() => () => setQuestions(false), [setQuestions]);
+	// 回退有自己的一套键盘与选择，不看对话时也没有地方跳
+	const questionsOpen = listing && !rewind.active && !away;
+	useEffect(() => {
+		if (listing && !questionsOpen) setQuestions(false);
+	}, [listing, questionsOpen, setQuestions]);
 	// 进入回退（另有一套键盘与行选择）、离开线程时收起
 	useEffect(() => {
 		if (rewind.active) closeFind();
@@ -877,10 +894,12 @@ export function ThreadScreen({
 		deciding: deciding && !mainline,
 		hold: rewind.active,
 	});
+	/** 手机往上翻：输入框之上的各节都收着（电脑上只收等着回答的卡片） */
+	const asideFolded = folded && collapsible;
 	const status = useStatusView(threadId, {
 		watching: atBottom && !away && !rewind.active,
 		cardsFolded: folded && deciding,
-		desktopShown: desktopShown || away,
+		desktopFolded: asideFolded && !coordinator && !desktopShown && !away,
 	});
 	const statusShown = !mainline && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
@@ -1064,31 +1083,43 @@ export function ThreadScreen({
 										>
 											{/* 回合「⋯」菜单里的完整对比（T02）：没有工具改动、不出芯片的回合也能打开 */}
 											<TurnMenuContext.Provider value={turnMenu}>
-												<Transcript
-													// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-													// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
-													key={`${threadId}:${process ? "process" : "chat"}`}
-													intentKey={intentKey}
-													findHits={findHits}
-													items={transcriptItems}
-													footer={rewind.active ? undefined : transcriptFooter}
-													insetTop={
-														topInset +
-														bleedTop +
-														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
-													}
-													insetBottom={dockH + 16}
-													onReadDirection={onReadDirection}
-													onAtBottom={setAtBottom}
-													latestRef={latestRef}
-													trayTop={folded && foldedH > 0 ? foldedH : undefined}
-													mainline={mainline && !process && !rewind.active}
-													onHiddenReveal={mainline ? showProcess : undefined}
-													rewind={rewind.transcript}
-													windowStart={windowStart}
-													onLoadEarlier={loadEarlier}
-													fillingEarlier={filling}
-												/>
+												{/* 回答末尾的本轮改动卡；协调对话没有工作区，不放 */}
+												<TurnTailContext.Provider
+													value={coordinator ? null : TurnChangesCard}
+												>
+													<Transcript
+														// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+														// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+														key={`${threadId}:${process ? "process" : "chat"}`}
+														intentKey={intentKey}
+														findHits={findHits}
+														questionsOpen={questionsOpen}
+														onQuestions={setQuestions}
+														topCovered={conn !== "open" || process}
+														items={transcriptItems}
+														footer={
+															rewind.active ? undefined : transcriptFooter
+														}
+														insetTop={
+															topInset +
+															bleedTop +
+															(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
+														}
+														insetBottom={dockH + 16}
+														onReadDirection={onReadDirection}
+														onAtBottom={setAtBottom}
+														latestRef={latestRef}
+														trayTop={
+															folded && foldedH > 0 ? foldedH : undefined
+														}
+														mainline={mainline && !process && !rewind.active}
+														onHiddenReveal={mainline ? showProcess : undefined}
+														rewind={rewind.transcript}
+														windowStart={windowStart}
+														onLoadEarlier={loadEarlier}
+														fillingEarlier={filling}
+													/>
+												</TurnTailContext.Provider>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
 									</ToolsExpandContext.Provider>
@@ -1250,11 +1281,10 @@ export function ThreadScreen({
 									{firstUi && !reanswer && (
 										<div data-dock-decision="">
 											<DockTokenEnv threadId={threadId}>
-												<UiRequestCard
-													key={firstUi.id}
+												<RequestQueue
+													key={`ui:${threadId}`}
 													threadId={threadId}
-													req={firstUi}
-													queued={pendingUi.length - 1}
+													reqs={pendingUi}
 												/>
 											</DockTokenEnv>
 										</div>
@@ -1320,13 +1350,20 @@ export function ThreadScreen({
 											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
 										}
 									>
+										{!coordinator && !desktopShown && (
+											<DesktopLiveCard
+												key={`live:${threadId}`}
+												threadId={threadId}
+												paused={asideFolded || away}
+											/>
+										)}
 										{statusShown && (
 											<StatusLine
 												key={`status:${threadId}`}
 												threadId={threadId}
 												view={status}
 												bodyRef={bodyRef}
-												folded={folded && collapsible}
+												folded={asideFolded}
 												onLatest={() => latestRef.current?.()}
 												onUnfold={() => unfold()}
 											/>

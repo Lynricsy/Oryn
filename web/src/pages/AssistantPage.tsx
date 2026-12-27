@@ -44,6 +44,7 @@ import {
 import { BotRail } from "../components/assistant/BotRail";
 import { useBotName } from "../components/assistant/bot-name";
 import { useBotWaiting } from "../components/assistant/bot-waiting";
+import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { PageHeader } from "../components/layout/PageHeader";
@@ -415,6 +416,22 @@ function RailLayout({
 	useRailFocus(sideShown, chatRef, sideRef);
 	// 能拖宽的右列（expanded 单段）
 	const column = !segments && !tabbed;
+	const [computer, setComputer] = useComputerView({
+		botId,
+		beside: !tabbed,
+		onOpen: () => {
+			if (tabbed) setTab("side");
+			else if (column) uiStore.getState().setBotSide(true);
+		},
+	});
+	// 收起右侧栏时电脑一起关掉，不在看不见的地方连着
+	const wasShown = useRef(sideShown);
+	useLayoutEffect(() => {
+		if (wasShown.current && !sideShown) setComputer(null);
+		wasShown.current = sideShown;
+	}, [sideShown, setComputer]);
+	// 放大的电脑铺满整页，盖住对话；对话照旧挂着
+	const cover = !tabbed && sideShown && computer?.big === true;
 	// 右侧栏首次露出后保持挂载：收起只用 hidden 退出布局，写到一半的内容不丢；从没露出过就不挂（省掉它的查询）
 	const [sideFor, setSideFor] = useState<string | null>(null);
 	if (sideShown && sideFor !== botId) setSideFor(botId);
@@ -428,13 +445,15 @@ function RailLayout({
 				<div
 					ref={chatRef}
 					data-testid={tabbed ? "assistant-chat" : undefined}
-					inert={away}
-					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+					inert={away || cover}
+					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : cover ? "invisible relative" : "relative"}`}
 					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
 					<NativeHeaderContext.Provider value={!away}>
 						{screen(
-							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
+							tabbed
+								? { hidden: away }
+								: { edgeRight: !segments && !sideOpen, hidden: cover },
 						)}
 					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
@@ -450,19 +469,21 @@ function RailLayout({
 						hidden={!sideShown}
 						// 收着时提问卡的数字键也不接
 						inert={!sideShown}
-						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
+						className={`h-full min-w-0 ${tabbed ? "flex-1" : cover ? "absolute inset-0 z-20" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
 						style={
-							segments
-								? { marginLeft: segments.gap, flex: 1 }
-								: column
-									? ({
-											"--pw": `${sideWidth}px`,
-											"--pw-eff": PANEL_W,
-										} as CSSProperties)
-									: undefined
+							cover
+								? undefined
+								: segments
+									? { marginLeft: segments.gap, flex: 1 }
+									: column
+										? ({
+												"--pw": `${sideWidth}px`,
+												"--pw-eff": PANEL_W,
+											} as CSSProperties)
+										: undefined
 						}
 					>
-						{column && (
+						{column && !cover && (
 							<PanelResizer
 								width={sideWidth}
 								min={SIDE_MIN_WIDTH}
@@ -471,7 +492,7 @@ function RailLayout({
 						)}
 						<Sheet
 							inset={column}
-							className={`h-full overflow-hidden ${column ? DC_SHEET_RIGHT : ""}`}
+							className={`h-full overflow-hidden ${column && !cover ? DC_SHEET_RIGHT : ""}`}
 						>
 							<div
 								className="h-full"
@@ -497,6 +518,8 @@ function RailLayout({
 									beside={!tabbed}
 									shown={sideShown}
 									chrome={!tabbed}
+									computer={computer}
+									onComputer={setComputer}
 									onChat={showChat}
 									onMessage={() => {
 										showChat();

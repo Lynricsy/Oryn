@@ -15,7 +15,6 @@ import { useLiveOrbs } from "../../api/queries";
 import { useWorkItems } from "../../api/workitem-queries";
 import type { AttentionUpcoming, AttentionWaiting } from "../../lib/attention";
 import { isLiveWorker } from "../../lib/bot-workers";
-import { botComputerPath } from "../../lib/bots";
 import { formatRelative } from "../../lib/format";
 import {
 	suggestionSource,
@@ -90,8 +89,14 @@ const COMPUTER_TONE: Partial<Record<ComputerLine, RailTone>> = {
 	ask: "accent",
 };
 
-/** 它的电脑：只读状态，不唤醒；点开电脑页。 */
-function ComputerRow({ botId }: { botId: string }): ReactNode {
+/** 它的电脑：只读状态，不唤醒；点开是侧栏里的一层。 */
+function ComputerRow({
+	botId,
+	onOpen,
+}: {
+	botId: string;
+	onOpen: () => void;
+}): ReactNode {
 	const { t } = useTranslation();
 	const status = useBotComputer(botId);
 	const orbs = useLiveOrbs();
@@ -115,7 +120,7 @@ function ComputerRow({ botId }: { botId: string }): ReactNode {
 			sub={state}
 			tone={(line && COMPUTER_TONE[line]) || "neutral"}
 			more
-			to={botComputerPath(botId)}
+			onClick={onOpen}
 		/>
 	);
 }
@@ -133,6 +138,7 @@ export function RailNow({
 	onSuggestion,
 	onSuggestionHandled,
 	onOpenThread,
+	onComputer,
 	onLibrary,
 	onNotes,
 	onChat,
@@ -155,6 +161,7 @@ export function RailNow({
 	onSuggestion: (s: AttentionUpcoming) => void;
 	onSuggestionHandled: (id: string) => void;
 	onOpenThread: (threadId: string) => void;
+	onComputer: () => void;
 	onLibrary: () => void;
 	onNotes: () => void;
 	/** 露出左边的对话 */
@@ -338,7 +345,7 @@ export function RailNow({
 				</RailFold>
 			)}
 			<RailSection testId="bot-side-things" label={t("rail.now.things")}>
-				<ComputerRow botId={botId} />
+				<ComputerRow botId={botId} onOpen={onComputer} />
 				<RailRow
 					data-testid="bot-side-library"
 					pic={<RailTile icon="folder" />}

@@ -1,12 +1,14 @@
 /**
  * 台面：背景、站在台沿上的形象，单个 Bot 时两侧是正在干活的 agent。
  *
- * 形象用 Bot 自己的头像：图片装进相框，emoji 直接站着，没设过的用默认标记。状态画在外圈和旁边的气泡上。
+ * 形象用 Bot 自己的头像：图片装进相框，emoji 直接站着，选了角色的是会动的角色；没设过的专职 Bot 用默认标记。状态画在外圈和旁边的气泡上。
  * 台面上不叠毛玻璃：动着的形象会让整页的毛玻璃一起重画。
  */
 import type { ReactNode } from "react";
 import { useBotIdentity } from "../../api/identity-queries";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { CharacterStage } from "../character/CharacterStage";
+import { mayHaveCharacter } from "../character/LibraryCharacter";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 
 export type Mood = "idle" | "run" | "wait" | "err";
@@ -58,16 +60,22 @@ function Portrait({
 	botId,
 	mood,
 	size,
+	still,
+	poke,
 }: {
 	botId: string;
 	mood: Mood;
 	size: number;
+	/** 停在当前姿势 */
+	still: boolean;
+	/** 点它有反应 */
+	poke: boolean;
 }): ReactNode {
 	const { avatar } = useBotIdentity(botId);
 	const icon = avatar?.avatarIcon;
 	const image = avatar?.avatarImage;
 	const free = !image && icon !== undefined && EMOJI.test(icon);
-	return (
+	const portrait = (
 		<span
 			className="rail-portrait"
 			data-mood={mood}
@@ -101,10 +109,24 @@ function Portrait({
 			)}
 		</span>
 	);
+	if (!avatar.avatarCharacter || !mayHaveCharacter(avatar.avatarCharacter))
+		return portrait;
+	return (
+		<span className="rail-figure">
+			<CharacterStage
+				character={avatar.avatarCharacter}
+				state={mood}
+				paused={still}
+				poke={poke}
+				fallback={portrait}
+			/>
+		</span>
+	);
 }
 
 function Glow({ botId }: { botId: string }): ReactNode {
-	const image = useBotIdentity(botId).avatar?.avatarImage;
+	const { avatar } = useBotIdentity(botId);
+	const image = avatar.avatarCharacter ? undefined : avatar.avatarImage;
 	return image ? <img className="rail-stage-glow" src={image} alt="" /> : null;
 }
 
@@ -149,7 +171,13 @@ export function RailStage({
 					const art = (
 						<>
 							<Bubble mood={c.mood} />
-							<Portrait botId={c.botId} mood={c.mood} size={solo ? 150 : 68} />
+							<Portrait
+								botId={c.botId}
+								mood={c.mood}
+								size={solo ? 150 : 68}
+								still={still}
+								poke={solo && !c.onClick}
+							/>
 						</>
 					);
 					return c.onClick ? (

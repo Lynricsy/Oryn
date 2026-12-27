@@ -419,7 +419,9 @@ describe("收件箱页", () => {
 			expect(within(card).queryByRole("button")).toBeNull();
 			expect(within(card).getByRole("link")).toHaveAttribute(
 				"href",
-				kind === "desktop_ask" ? "/assistant/computer" : "/assistant/bt",
+				kind === "desktop_ask"
+					? "/assistant/b/bot_primary?computer=1"
+					: "/assistant/bt",
 			);
 		},
 	);
@@ -574,7 +576,7 @@ describe("收件箱页", () => {
 		const desk = cards.find((c) => c.dataset.attentionKind === "desktop_ask");
 		expect(
 			desk?.querySelector("[data-attention-link]")?.getAttribute("href"),
-		).toBe("/assistant/computer");
+		).toBe("/assistant/b/bot_primary?computer=1");
 		// 确认卡就地作答：送达后先行离场
 		const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
 		const confirms = () =>
@@ -583,7 +585,16 @@ describe("收件箱页", () => {
 		const confirm = cards.find(
 			(c) => c.dataset.attentionKind === "confirm",
 		) as HTMLElement;
-		fireEvent.click(within(confirm).getByRole("button", { name: "是" }));
+		const clock = vi
+			.spyOn(performance, "now")
+			.mockReturnValue(performance.now() + 10_000);
+		fireEvent.click(
+			confirm.querySelector('[data-approval="approve"]') as HTMLElement,
+		);
+		const sure = confirm.querySelector<HTMLElement>('[data-approval="sure"]');
+		clock.mockReturnValue(performance.now() + 10_000);
+		if (sure) fireEvent.click(sure);
+		clock.mockRestore();
 		expect(send).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({ confirmed: true }),

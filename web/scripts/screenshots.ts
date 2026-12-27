@@ -2398,7 +2398,7 @@ async function openDesktop(page: Page, threadId: string) {
 	await settle(page, 600);
 }
 
-/** 任务栏挂上后把它滚进视口中部（助手的电脑页整页滚动，桌面在状态卡下面）。 */
+/** 任务栏挂上后把它滚进视口中部。 */
 async function showDock(page: Page) {
 	await page.locator("[data-testid=desktop-dock]").waitFor({ timeout: 10_000 });
 	await scrollWithin(page, "[data-testid=desktop-dock]", "center");
@@ -2422,7 +2422,7 @@ async function launchApp(page: Page, app: string) {
 	await settle(page, 400);
 }
 
-/** 助手的电脑页：还没有电脑就点「启动」，再切到「桌面」页签等桌面连上。 */
+/** 助手的电脑：还没有电脑就点「启动」，再切到「桌面」页签等桌面连上。 */
 async function openComputerDesktop(page: Page) {
 	await open(
 		page,

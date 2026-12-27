@@ -31,6 +31,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { useInboxOnly } from "../layout/inbox-counts";
+import { approvalLine } from "../thread/approval-title";
 import { Icon } from "../ui/icons";
 import { ErrorText } from "../ui/primitives";
 import { QuickOptions, useQuickAnswer } from "./QuickAnswer";
@@ -183,6 +184,7 @@ function Entry({
 	const { card } = entry;
 	const botName = useBotName(card?.botId ?? "", card !== undefined);
 	const raw =
+		approvalLine(quick?.question, entry.input?.body, t) ||
 		quick?.question ||
 		entry.input?.body ||
 		(card ? [card.title, card.summary].filter(Boolean).join("\n") : "");

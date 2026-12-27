@@ -42,7 +42,8 @@ const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
 			yes: "是",
 			no: "否",
 			answered: "已作答",
-			elsewhere: "已在别处作答",
+			elsewhere: "已处理过或已过期",
+			expired: "已过期，没有执行",
 			openThread: "请点按打开线程处理",
 			failed: "作答失败，点按打开 Oryn",
 		}
@@ -50,7 +51,8 @@ const TEXT = /^zh\b/i.test(self.navigator.language ?? "")
 			yes: "Yes",
 			no: "No",
 			answered: "Answered",
-			elsewhere: "Already answered elsewhere",
+			elsewhere: "Already answered or expired",
+			expired: "Expired. Nothing was run.",
 			openThread: "Tap to open the thread and respond there.",
 			failed: "Couldn't answer. Tap to open Oryn.",
 		};
@@ -91,7 +93,7 @@ function actionsOf(d) {
 }
 
 /**
- * 系统通知的选项。`data` 记下通知 id 与按钮，作答失败时据此恢复；`state` 非空 = 已作答 / 已在别处作答 / 失败后的替换版；
+ * 系统通知的选项。`data` 记下通知 id 与按钮，作答失败时据此恢复；`state` 非空 = 已作答 / 已在别处作答 / 已过期 / 失败后的替换版；
  * `ts` 是载荷里的通知创建时间，同 tag 迟到的更旧通知据此不替换（见 [newerShown]）。
  */
 function notificationOptions({ body, tag, url, id, actions, state, ts }) {
@@ -126,7 +128,7 @@ const WITHDRAWN_MAX = 200;
 
 /**
  * 撤回：只换掉仍显示着同一 id、还带着按钮的那条（同一线程后来的通知 id 不同，不受影响）。
- * 已作答 / 已在别处作答的替换版不再改动；作答失败的替换版保留了按钮，仍要撤回。
+ * 已作答 / 已在别处作答 / 已过期的替换版不再改动；作答失败的替换版保留了按钮，仍要撤回。
  */
 async function withdraw(d) {
 	if (typeof d.tag !== "string" || typeof d.id !== "string") return;
@@ -135,7 +137,10 @@ async function withdraw(d) {
 	const shown = await self.registration.getNotifications({ tag: d.tag });
 	for (const n of shown) {
 		const state = n.data?.state;
-		if (n.data?.id !== d.id || state === "answered" || state === "elsewhere")
+		if (
+			n.data?.id !== d.id ||
+			["answered", "elsewhere", "expired"].includes(state)
+		)
 			continue;
 		await self.registration.showNotification(
 			n.title,
@@ -170,8 +175,10 @@ async function answer(n, action) {
 				body: JSON.stringify({ option }),
 			});
 			if (res.ok) result = "answered";
-			else if (res.status === 409) result = "elsewhere";
-			else if (res.status === 422) result = "openThread";
+			else if (res.status === 409) {
+				const body = await res.json().catch(() => null);
+				result = body?.code === "input_expired" ? "expired" : "elsewhere";
+			} else if (res.status === 422) result = "openThread";
 		} catch {
 			// 网络错误：按失败处理
 		}
@@ -182,7 +189,8 @@ async function answer(n, action) {
 	if (!same && shown.length > 0) return;
 	if (
 		(failed || result === "openThread") &&
-		(withdrawn.has(data.id) || same?.data?.state === "elsewhere")
+		(withdrawn.has(data.id) ||
+			["elsewhere", "expired"].includes(same?.data?.state))
 	)
 		return;
 	await self.registration.showNotification(

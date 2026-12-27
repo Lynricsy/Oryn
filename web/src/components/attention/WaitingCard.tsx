@@ -5,7 +5,7 @@
  * - 作答区（`lib/attention.ts` 的 `waitingAnswerOf`）：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body，
  *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程），送达之前卡留着、不能再点；
  *   只有一触作答时复用收件箱的一触作答；
- *   其余给「去处理」深链（对话 / 电脑页 / 线程页）。
+ *   其余给「去处理」深链（对话 / 它的电脑 / 线程页）。
  * - 作答送达后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
  * - `WaitingList` 的进出沿用收件箱的写法（`useListPresence`：新到淡入、离开收起）。
  */
@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import i18n from "../../i18n";
+import { levelOf } from "../../lib/approval-level";
 import {
 	type AttentionWaiting,
 	type WaitingAnswer,
@@ -24,11 +25,16 @@ import {
 import { parseConfirmCard } from "../../lib/confirm-card";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
+import { parseToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiResponse } from "../../omp/types";
 import { answerUi } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
+import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
+import { approvalTitle } from "../thread/approval-title";
+import { useAsker } from "../thread/asker";
 import { GateReviewBody } from "../thread/GateReviewCard";
+import { ToolApprovalBody } from "../thread/ToolApprovalCard";
 import {
 	ConfirmBody,
 	McpAuthorizationBody,
@@ -109,123 +115,162 @@ export function WaitingCard({
 	const thread = useIndex((s) => s.threads[item.threadId]);
 	const botName = useBotName(item.botId, showBot);
 	const mode = useMemo(() => waitingAnswerOf(item), [item]);
+	const href = waitingHref(item, thread);
 	const [sending, setSending] = useState(false);
 	const answer = async (response: ExtensionUiResponse) => {
 		setSending(true);
 		if (await answerUi(item.threadId, response)) onAnswered?.();
 		setSending(false);
 	};
-	const heading = waitingHeading(item, mode, t);
+	const approval = useMemo(
+		() => (mode.kind === "select" ? parseToolApproval(mode.req) : null),
+		[mode],
+	);
+	const asker = useAsker(item.threadId);
+	const heading = approval
+		? { head: approvalTitle(approval, t, asker?.name), detail: "" }
+		: waitingHeading(item, mode, t);
+	const level =
+		"req" in mode
+			? levelOf(mode.req, approval)
+			: item.unclear && item.quickAnswer?.high
+				? "high"
+				: null;
 	const mcp = mode.kind === "confirm" ? mcpAuthorizationOf(mode.req) : null;
 	// confirm 的说明由 ConfirmBody 显示、守门人卡的动作与理由由 GateReviewBody 显示、一触作答带完整问题：不再重复摘要
 	const summary =
-		mode.kind === "link" || mode.kind === "select" ? item.summary : "";
+		!approval && (mode.kind === "link" || mode.kind === "select")
+			? item.summary
+			: "";
 	return (
-		<article
-			data-attention-card={waitingKey(item)}
-			data-attention-kind={item.kind}
-			aria-label={heading.head || t(waitingActionKey(item))}
-			className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-accent/35 bg-accent-soft/55 shadow-xs"
-		>
-			<header className="flex min-w-0 items-center gap-1.5 px-3.5 pt-3 text-xs">
-				{showBot && (
-					<>
-						<AssistantAvatar botId={item.botId} size={18} shape="circle" />
-						<span className="min-w-0 max-w-[45%] shrink-0 truncate font-medium text-fg">
-							{botName}
-						</span>
-						<span aria-hidden className="text-faint">
-							·
-						</span>
-					</>
-				)}
-				<span className="min-w-0 flex-1 truncate text-muted">
-					{t(waitingActionKey(item))}
-				</span>
-				<Waited
-					since={item.createdAt}
-					now={now}
-					className="shrink-0 text-2xs"
-				/>
-			</header>
-			{mode.kind !== "gate" && (
-				<div className="flex min-w-0 flex-col gap-1 px-3.5 pt-1.5">
-					<h3
-						className={`m-0 break-words font-medium text-fg text-sm leading-snug ${mode.kind === "link" ? "line-clamp-2" : ""}`}
-					>
-						{heading.head}
-					</h3>
-					{summary && (
-						<p className="m-0 line-clamp-3 whitespace-pre-wrap break-words text-muted text-xs leading-relaxed">
-							{summary}
-						</p>
+		<OutsideContext value={href}>
+			<article
+				data-attention-card={waitingKey(item)}
+				data-attention-kind={item.kind}
+				aria-label={heading.head || t(waitingActionKey(item))}
+				className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-accent/35 bg-accent-soft/55 shadow-xs"
+			>
+				<header className="flex min-w-0 items-center gap-1.5 px-3.5 pt-3 text-xs">
+					{showBot && (
+						<>
+							<AssistantAvatar botId={item.botId} size={18} shape="circle" />
+							<span className="min-w-0 max-w-[45%] shrink-0 truncate font-medium text-fg">
+								{botName}
+							</span>
+							<span aria-hidden className="text-faint">
+								·
+							</span>
+						</>
 					)}
-				</div>
-			)}
-			{mode.kind === "gate" ? (
-				// 守门人卡自己排正文（可滚）与选项（固定在底）：限高，长参数不把卡撑满一屏
-				<div
-					inert={sending}
-					className={`mt-1.5 flex max-h-[28rem] min-h-0 flex-col ${sending ? "opacity-60" : ""}`}
-				>
-					<GateReviewBody
-						req={mode.req}
-						card={mode.card}
-						answer={(value) =>
-							answer({ type: "extension_ui_response", id: mode.req.id, value })
-						}
+					<span className="min-w-0 flex-1 truncate text-muted">
+						{t(waitingActionKey(item))}
+					</span>
+					{level && (
+						<LevelBadge level={level} command={approval?.kind === "command"} />
+					)}
+					<Waited
+						since={item.createdAt}
+						now={now}
+						className="shrink-0 text-2xs"
 					/>
-				</div>
-			) : mode.kind === "confirm" || mode.kind === "select" ? (
-				<div
-					inert={sending}
-					className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${sending ? "opacity-60" : ""}`}
-				>
-					{heading.detail && (
-						<TitleDetail head={heading.head} text={heading.detail} />
-					)}
-					{mode.kind === "select" ? (
-						<SelectBody req={mode.req} answer={answer} />
-					) : mcp ? (
-						<McpAuthorizationBody
-							req={mode.req}
-							mcpKey={mcp.mcpKey}
-							serverUrl={mcp.serverUrl}
-							answer={answer}
-						/>
-					) : (
-						<ConfirmBody req={mode.req} answer={answer} />
-					)}
-				</div>
-			) : mode.kind === "quick" ? (
-				<QuickAnswer
-					id={mode.notificationId}
-					quick={mode.quick}
-					className="px-3.5 pt-2 pb-3"
-					onDone={onAnswered}
-				/>
-			) : (
-				<div className="flex justify-end px-3.5 pt-1.5 pb-2.5">
-					<Link
-						to={waitingHref(item, thread)}
-						data-attention-link=""
-						className="group/go inline-flex items-center gap-0.5 rounded-md px-2 py-1 font-medium text-accent-ink text-xs transition-colors duration-150 hover:bg-accent-soft"
-					>
-						{t(
-							item.kind === "desktop_ask"
-								? "attention.openComputer"
-								: "attention.handle",
+				</header>
+				{mode.kind !== "gate" && (
+					<div className="flex min-w-0 flex-col gap-1 px-3.5 pt-1.5">
+						<h3
+							className={`m-0 break-words font-medium text-fg text-sm leading-snug ${mode.kind === "link" ? "line-clamp-2" : ""}`}
+						>
+							{heading.head}
+						</h3>
+						{summary && (
+							<p className="m-0 line-clamp-3 whitespace-pre-wrap break-words text-muted text-xs leading-relaxed">
+								{summary}
+							</p>
 						)}
-						<Icon
-							name="chevronRight"
-							size={12}
-							aria-hidden
-							className="transition-transform duration-150 group-hover/go:translate-x-0.5"
+					</div>
+				)}
+				{mode.kind === "gate" ? (
+					// 守门人卡自己排正文（可滚）与选项（固定在底）：限高，长参数不把卡撑满一屏
+					<div
+						inert={sending}
+						className={`mt-1.5 flex max-h-[28rem] min-h-0 flex-col ${sending ? "opacity-60" : ""}`}
+					>
+						<GateReviewBody
+							req={mode.req}
+							card={mode.card}
+							answer={(value) =>
+								answer({
+									type: "extension_ui_response",
+									id: mode.req.id,
+									value,
+								})
+							}
 						/>
-					</Link>
-				</div>
-			)}
-		</article>
+					</div>
+				) : mode.kind === "confirm" || mode.kind === "select" ? (
+					<div
+						inert={sending}
+						// 确认卡给全文，可能很长：限高，正文自己滚，按钮留在底部
+						className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${mode.kind === "confirm" ? "max-h-[28rem] min-h-0" : ""} ${sending ? "opacity-60" : ""}`}
+					>
+						{heading.detail && <TitleDetail text={heading.detail} />}
+						{mode.kind === "select" && approval ? (
+							<ToolApprovalBody
+								id={mode.req.id}
+								approval={approval}
+								note={false}
+								answer={(value) =>
+									answer({
+										type: "extension_ui_response",
+										id: mode.req.id,
+										value,
+									})
+								}
+							/>
+						) : mode.kind === "select" ? (
+							<SelectBody req={mode.req} answer={answer} />
+						) : mcp ? (
+							<McpAuthorizationBody
+								req={mode.req}
+								mcpKey={mcp.mcpKey}
+								serverUrl={mcp.serverUrl}
+								answer={answer}
+							/>
+						) : (
+							<ConfirmBody req={mode.req} answer={answer} />
+						)}
+					</div>
+				) : mode.kind === "quick" ? (
+					<QuickAnswer
+						id={mode.notificationId}
+						threadId={item.threadId}
+						quick={mode.quick}
+						href={href}
+						className="px-3.5 pt-2 pb-3"
+						onDone={onAnswered}
+					/>
+				) : (
+					<div className="flex justify-end px-3.5 pt-1.5 pb-2.5">
+						<Link
+							to={href}
+							data-attention-link=""
+							className="group/go inline-flex items-center gap-0.5 rounded-md px-2 py-1 font-medium text-accent-ink text-xs transition-colors duration-150 hover:bg-accent-soft"
+						>
+							{t(
+								item.kind === "desktop_ask"
+									? "attention.openComputer"
+									: "attention.handle",
+							)}
+							<Icon
+								name="chevronRight"
+								size={12}
+								aria-hidden
+								className="transition-transform duration-150 group-hover/go:translate-x-0.5"
+							/>
+						</Link>
+					</div>
+				)}
+			</article>
+		</OutsideContext>
 	);
 }
 

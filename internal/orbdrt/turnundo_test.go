@@ -197,7 +197,9 @@ func (f *undoFixture) clean() {
 		require.NotContains(f.t, p, undoTemp)
 	}
 	left, _ := os.ReadDir(f.r.tmpDir())
-	require.Empty(f.t, left)
+	for _, e := range left { // 留着给下一次拍摄用的索引不算
+		require.True(f.t, strings.HasPrefix(e.Name(), turnIndexPrefix), e.Name())
+	}
 	st, err := f.r.readUndoState()
 	require.NoError(f.t, err)
 	require.Nil(f.t, st.Job)

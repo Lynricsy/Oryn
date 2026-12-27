@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -72,12 +73,21 @@ type Config struct {
 	WebhookTimeout time.Duration
 }
 
-// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查与提交作者头像（*github.Service 实现）。
+// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查、提交作者头像、各分支的 PR 与发布说明（*github.Service 实现）。
 type GitHub interface {
 	UserToken(ctx context.Context) (string, error)
 	CommitThreads
 	// CommitAvatars 查提交作者与共同作者对上的 GitHub 账号与头像；仓库不在 github.com 时返回 (nil, nil)。
 	CommitAvatars(ctx context.Context, projectID, sha string) ([]apigen.ProjectRepoAvatar, error)
+	// BranchPulls 查仓库各分支最近的一个 PR，按分支名；仓库不在 github.com 时返回 (nil, nil)。
+	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
+	// ReleaseNotes 查标签对应的 GitHub Release 的正文与页面地址；没有 Release 或仓库不在 github.com 时都为空。
+	ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error)
+	// MergedPulls 取一页已经合入的 PR，最近有动静的在前；仓库不在 github.com 时 ok 为 false。
+	MergedPulls(ctx context.Context, projectID, after string) (pulls []ghhistory.Pull, next string, ok bool, err error)
+	// FinishedRuns 取一页跑完的工作流（不带各项检查），新的在前；RunJobs 取其中一次的各项检查。
+	FinishedRuns(ctx context.Context, projectID string, page int) (runs []ghhistory.Run, more bool, err error)
+	RunJobs(ctx context.Context, projectID string, runID int64) ([]ghhistory.Job, error)
 }
 
 // CommitThreads 按「提交所属 PR → 最早关联该 PR 的线程」反查提交的线程（GitHub 项目补 squash 合并）。
@@ -102,10 +112,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 var (
-	errNotFound    = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
-	errUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
-	errNoRepo      = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
-	errRepoHosted  = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
+	errNotFound       = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
+	errUnavailable    = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
+	errAnalysisFailed = &Error{Status: http.StatusServiceUnavailable, Code: "repo_analysis_failed", Message: "没算完，再试一次；还不行就看控制面日志"}
+	errNoRepo         = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
+	errRepoHosted     = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
 )
 
 // Service 维护全部项目的裸镜像。
@@ -140,6 +151,22 @@ type Service struct {
 	treeGroup    singleflight.Group
 	avatarMu     sync.Mutex
 	avatarCache  map[string]avatarEntry // 项目 id + "\x00" + 提交 sha → GitHub 头像（见 avatars.go）
+
+	pullsMu    sync.Mutex
+	pullsCache map[string]pullsEntry // 项目 id → 各分支的 PR（见 branches.go）
+	pullsGroup singleflight.Group
+
+	compareMu    sync.Mutex
+	compareCache map[string]compareEntry // 镜像目录 + 两个提交 → 文件差异汇总（见 tags.go）
+	notesCache   map[string]notesEntry   // 项目 id + "\x00" + 标签 → GitHub 上的发布说明
+
+	statMu     sync.Mutex
+	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
+
+	analysisMu    sync.Mutex
+	analysisCache map[string]analysisEntry  // 项目 id → 文件表与每次合入的改动（见 analysis.go）
+	changesFills  map[string]*changesFill   // 镜像目录 → 首次计算的进度
+	deliveries    map[string]*deliveryState // 镜像目录 → 合入的 PR 与跑完的检查（见 delivery.go）
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -197,7 +224,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, deliveries: map[string]*deliveryState{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {
@@ -261,6 +288,17 @@ func ValidRef(ref string) bool {
 
 // dir 是项目镜像的目录。
 func (s *Service) dir(projectID string) string { return filepath.Join(s.cfg.Dir, projectID+".git") }
+
+// background 在后台跑 fn，Close 会取消并等它结束；服务已关闭时不跑，返回 false。
+func (s *Service) background(fn func(ctx context.Context)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.wg.Go(func() { fn(s.ctx) })
+	return true
+}
 
 func (s *Service) changed(projectID string) {
 	if s.cfg.Changed != nil {

@@ -533,6 +533,8 @@ type thread struct {
 	// began 为真表示 live.working 对应的回合真的开始了（见到 agent_start），而不只是消息刚写给 agent：没开始的由发送那一边处理，
 	// 不当作被打断的回合续跑。
 	began bool
+	// check 见 statecheck.go。
+	check stateCheck
 	// wasBusy 为真表示控制面重启前线程正忙，还没见到它的 agent 进程是原来那个（ready）还是重新起的（见 turnCutLocked）。
 	wasBusy bool
 	// resettle 为真表示 settled 是被一条没有开始回合的 prompt 清掉的：下一次 get_state 说静止就恢复（见 resettleLocked）。
@@ -1069,7 +1071,13 @@ func (s *Service) status(t *thread) string {
 	}
 	orbReady := s.orbState(t.orbID) == orbStateReady && t.agentReady()
 	// 排定了崩溃续跑：重启的间隙里回合仍算在跑（不在中途闪成 idle、也不发完成通知）
-	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
+	st := t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
+	// 断线、控制面重启之后补来的可能是上一个回合的结束，缺掉的又可能是这个回合的开始：等 get_state 说清楚之前不离开 working，
+	// 否则在跑的回合会当作完成报出去
+	if t.unsynced && t.state == StateWorking && t.agentStatus != apigen.AgentStatusExited && !t.live.crashed && (st == StateIdle || st == StateError) {
+		return StateWorking
+	}
+	return st
 }
 
 // cardsOnlyLocked 报告线程处于 awaiting_input 只因控制面确认卡（agent 不在回合里）。调用方持有 t.mu。

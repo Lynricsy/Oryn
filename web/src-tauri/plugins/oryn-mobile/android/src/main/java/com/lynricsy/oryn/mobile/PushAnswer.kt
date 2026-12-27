@@ -25,11 +25,12 @@ object PushAnswer {
     if (NOTIFICATION_ID.matches(id)) "${server.trimEnd('/')}/api/v1/notifications/$id/answer" else null
 
   /**
-   * HTTP 状态 → 通知的新状态：2xx 已作答；409 已在别处作答；408 / 429 / 5xx 可重试（保留按钮）；其余 4xx
+   * HTTP 状态 → 通知的新状态：2xx 已作答；409 已在别处作答，正文说 `input_expired` 的是已过期；408 / 429 / 5xx 可重试（保留按钮）；其余 4xx
    * （令牌失效、请求已不可作答等）不可重试。纯函数。
    */
-  fun stateFor(status: Int): Notifier.State = when {
+  fun stateFor(status: Int, body: String = ""): Notifier.State = when {
     status in 200..299 -> Notifier.State.ANSWERED
+    status == 409 && "\"input_expired\"" in body -> Notifier.State.EXPIRED
     status == 409 -> Notifier.State.ELSEWHERE
     status == 408 || status == 429 || status >= 500 -> Notifier.State.RETRY
     else -> Notifier.State.FAILED
@@ -43,7 +44,7 @@ object PushAnswer {
     return try {
       val resp = OrynHttp.call(context, "POST", url, token, JSONObject().put("option", option), TIMEOUT_MS)
       EventLog.log(context, "push.answer", mapOf("id" to id, "status" to resp.status))
-      stateFor(resp.status)
+      stateFor(resp.status, resp.body)
     } catch (e: IOException) {
       EventLog.log(context, "push.answer_error", mapOf("id" to id, "error" to e.javaClass.simpleName))
       Notifier.State.RETRY

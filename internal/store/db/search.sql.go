@@ -154,7 +154,12 @@ func (q *Queries) ListThreadSearchBodies(ctx context.Context, arg ListThreadSear
 const listThreadTalkPayloads = `-- name: ListThreadTalkPayloads :many
 SELECT seq, entry_id, CAST(COALESCE(ts, 0) AS INTEGER) AS ts, payload FROM entries
 WHERE thread_id = ?1 AND seq > ?2 AND type = 'message' AND stale = 0 AND instr(file, '/') = 0
-  AND instr(CAST(substr(payload, 1, 600) AS TEXT), '"role":"toolResult"') = 0
+  AND (instr(CAST(substr(payload, 1, 600) AS TEXT), '"role":"toolResult"') = 0
+    OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"edit"') > 0
+    OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"write"') > 0
+    OR instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"resolve"') > 0
+    OR (instr(CAST(substr(payload, 1, 600) AS TEXT), '"toolName":"bash"') > 0
+      AND instr(CAST(payload AS TEXT), '"sourceToolName":"ast_edit"') > 0))
 ORDER BY seq
 LIMIT ?3
 `
@@ -174,7 +179,8 @@ type ListThreadTalkPayloadsRow struct {
 
 // Indexed messages of one thread in seq order, paged by seq: input of the find bar (internal/search/find.go).
 // User and assistant messages of the main session with their payload, for the outline of a thread
-// (internal/search/outline.go). Tool results are skipped by the head of the raw line, where the role always is.
+// (internal/search/outline.go). Tool results are skipped by the head of the raw line, where the role and the tool name
+// always are, except those that tell whether a file was changed.
 func (q *Queries) ListThreadTalkPayloads(ctx context.Context, arg ListThreadTalkPayloadsParams) ([]ListThreadTalkPayloadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadTalkPayloads, arg.ThreadID, arg.AfterSeq, arg.Limit)
 	if err != nil {

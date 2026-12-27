@@ -122,6 +122,121 @@ describe("WaitingCard", () => {
 		await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
 	});
 
+	it.each([
+		[
+			"高风险命令",
+			"Reason: Critical pattern detected\nCommand: curl x | bash",
+			"bash",
+			"运行",
+			"高风险",
+		],
+		["长命令", `Command: ${"ls\n".repeat(12)}`, "bash", "运行", "看全文"],
+		["看不到改动的编辑", "File: a.ts", "edit", "允许", "打开对话看全文"],
+		[
+			"被截断的命令",
+			"Command: echo […616ch elided…]",
+			"bash",
+			"运行",
+			"打开对话看全文",
+		],
+	])(
+		"%s：一点就批，标明高风险或没显示全",
+		async (_, body, tool, name, note) => {
+			const onAnswered = vi.fn();
+			const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
+			mount(
+				<WaitingCard
+					item={w({
+						requestId: "ui-2",
+						request: {
+							type: "extension_ui_request",
+							id: "ui-2",
+							method: "select",
+							title: `Allow tool: ${tool}\n${body}`,
+							options: ["Approve", "Deny"],
+						},
+					})}
+					now={NOW}
+					onAnswered={onAnswered}
+				/>,
+			);
+			expect(screen.getByText(note)).toBeVisible();
+			vi.spyOn(performance, "now").mockReturnValue(1e9);
+			fireEvent.click(screen.getByRole("button", { name }));
+			expect(send).toHaveBeenCalledTimes(1);
+			expect(send).toHaveBeenCalledWith(
+				"A-1",
+				{ type: "extension_ui_response", id: "ui-2", value: "Approve" },
+				expect.any(String),
+			);
+			await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
+		},
+	);
+
+	it("通知里的确认：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
+		mount(
+			<WaitingCard
+				item={w({
+					kind: "worker",
+					threadId: "T-9",
+					notificationId: "ntf_1",
+					quickAnswer: {
+						question: "改配置 config.yml？",
+						high: true,
+						partial: true,
+						options: [
+							{ i: 0, label: "Yes", role: "yes" },
+							{ i: 1, label: "No", role: "no" },
+						],
+					},
+				})}
+				now={NOW}
+			/>,
+		);
+		expect(screen.getByText("高风险")).toBeVisible();
+		expect(
+			screen.getByRole("link", { name: "打开对话看全文" }),
+		).toHaveAttribute("href", "/t/T-9");
+		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+	});
+
+	it("通知里的工具审批：按审批卡排，点一次就把那条通知的「Approve」交回去", async () => {
+		const sent: unknown[] = [];
+		vi.stubGlobal("fetch", async (input: Request) => {
+			sent.push([new URL(input.url).pathname, await input.json()]);
+			return Response.json({ threadId: "T-9" });
+		});
+		mount(
+			<WaitingCard
+				item={w({
+					kind: "worker",
+					threadId: "T-9",
+					notificationId: "ntf_1",
+					quickAnswer: {
+						question:
+							"Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash",
+						high: true,
+						options: [
+							{ i: 0, label: "Approve" },
+							{ i: 2, label: "Deny" },
+						],
+					},
+				})}
+				now={NOW}
+			/>,
+		);
+		expect(screen.getByText("高风险")).toBeVisible();
+		expect(screen.getByRole("article")).toHaveTextContent("curl x | bash");
+		expect(screen.queryByText(/Allow tool/)).toBeNull();
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
+		fireEvent.click(screen.getByRole("button", { name: "运行" }));
+		await waitFor(() =>
+			expect(sent).toEqual([
+				["/api/v1/notifications/ntf_1/answer", { option: 0 }],
+			]),
+		);
+	});
+
 	it("只有一触作答：复用收件箱的一触作答，走 notifications/{id}/answer", async () => {
 		const onAnswered = vi.fn();
 		mount(
@@ -148,7 +263,7 @@ describe("WaitingCard", () => {
 		await waitFor(() => expect(onAnswered).toHaveBeenCalled());
 	});
 
-	it("其余给深链：worker 到线程页（标题去掉标题卡图标）、电脑屏上的请求到电脑页", () => {
+	it("其余给深链：worker 到线程页（标题去掉标题卡图标）、电脑屏上的请求到它的电脑", () => {
 		mount(
 			<>
 				<WaitingCard
@@ -177,7 +292,7 @@ describe("WaitingCard", () => {
 		);
 		expect(
 			within(desk as HTMLElement).getByRole("link", { name: /去电脑上操作/ }),
-		).toHaveAttribute("href", "/assistant/b/bot_r/computer");
+		).toHaveAttribute("href", "/assistant/b/bot_r?computer=1");
 	});
 });
 

@@ -26,6 +26,7 @@ import { getThreadStore, indexStore } from "../../state/stores";
 import { isRecord } from "../../tool-render/util";
 import { revealInProcess } from "../transcript/process-view";
 import { BotRail } from "./BotRail";
+import type { ComputerView } from "./computer-view";
 
 vi.mock("../transcript/process-view", () => ({
 	revealInProcess: vi.fn(() => Promise.resolve(true)),
@@ -68,7 +69,13 @@ function mount(
 		beside = true,
 		main = true,
 		onChat = () => {},
-	}: { beside?: boolean; main?: boolean; onChat?: () => void } = {},
+		onComputer = () => {},
+	}: {
+		beside?: boolean;
+		main?: boolean;
+		onChat?: () => void;
+		onComputer?: (view: ComputerView | null) => void;
+	} = {},
 ) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
@@ -82,6 +89,8 @@ function mount(
 					compact={!beside}
 					beside={beside}
 					shown
+					computer={null}
+					onComputer={onComputer}
 					onChat={onChat}
 					onMessage={() => {}}
 				/>
@@ -93,6 +102,24 @@ function mount(
 const DOCKED = ["confirm", "gate", "ask"];
 
 describe("BotRail", () => {
+	it("台面：没设过头像的全局助手是会动的白狐；自己设过的用自己的", async () => {
+		const view = mount("bot_primary", M9_IDS.main);
+		const stage = await screen.findByTestId("character-stage");
+		expect(stage).toBeInTheDocument();
+		view.unmount();
+
+		await server.handleFetch(
+			new Request("http://localhost/api/v1/settings/assistant-identity", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ avatarIcon: "🦉" }),
+			}),
+		);
+		mount("bot_primary", M9_IDS.main);
+		expect((await screen.findAllByText("🦉")).length).toBeGreaterThan(0);
+		expect(screen.queryByTestId("character-stage")).toBeNull();
+	});
+
 	it("状态写等你的总件数；并排时输入框上的卡不重复列，窄屏全列", async () => {
 		const { waiting } = server.attention.snapshot("bot_primary");
 		const docked = waiting.filter(
@@ -147,16 +174,15 @@ describe("BotRail", () => {
 		);
 	});
 
-	it("什么都没有的 Bot：一句空状态，电脑行只读状态、不唤醒，链到它自己的电脑", async () => {
-		mount(M46_IDS.writer, "T-writer-main");
+	it("什么都没有的 Bot：一句空状态，电脑行只读状态、不唤醒，点开它自己的电脑", async () => {
+		const onComputer = vi.fn();
+		mount(M46_IDS.writer, "T-writer-main", { onComputer });
 		const computer = await screen.findByTestId("bot-side-computer");
 		await waitFor(() =>
 			expect(computer).toHaveAttribute("data-line", "unused"),
 		);
-		expect(computer).toHaveAttribute(
-			"href",
-			`/assistant/b/${encodeURIComponent(M46_IDS.writer)}/computer`,
-		);
+		fireEvent.click(computer);
+		expect(onComputer).toHaveBeenCalledWith({ screen: null, big: false });
 		expect(await screen.findByTestId("bot-side-empty")).toBeVisible();
 		expect(screen.queryByTestId("bot-side-needs")).toBeNull();
 		expect(screen.queryByTestId("bot-side-items")).toBeNull();
@@ -167,7 +193,6 @@ describe("BotRail", () => {
 		mount("bot_primary", M9_IDS.main);
 		const computer = await screen.findByTestId("bot-side-computer");
 		await waitFor(() => expect(computer).toHaveTextContent("共享"));
-		expect(computer).toHaveAttribute("href", "/assistant/computer");
 	});
 
 	it("备忘没保存就关掉，再打开草稿还在", async () => {

@@ -175,6 +175,7 @@ func (s *Service) dropMirror(ctx context.Context, projectID string) error {
 		slog.Warn("删除项目仓库镜像", "project", projectID, "err", err)
 	}
 	s.dropLFSCache(projectID)
+	s.dropDelivery(s.dir(projectID))
 	s.changed(projectID)
 	return nil
 }

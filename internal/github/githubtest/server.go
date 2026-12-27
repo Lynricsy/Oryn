@@ -91,6 +91,13 @@ type Server struct {
 	Statuses  map[string][]CommitStatus
 	// CommitAuthors 是提交 sha → GraphQL `Commit.authors` 的节点（作者与共同作者，见 issues.go 的 SetCommitAuthors）。
 	CommitAuthors map[string][]CommitAuthor
+	// BranchPullPages 是 GraphQL `refs` 逐页返回的节点（JSON 数组，字段同 GitHub）。
+	BranchPullPages []string
+	// MergedPullPages 是 GraphQL `pullRequests(states:MERGED)` 逐页返回的节点（JSON 数组，字段同 GitHub）。
+	MergedPullPages []string
+	// RunPages 是 `GET …/actions/runs` 逐页返回的 `workflow_runs`；RunJobs 是各次运行的 `jobs`（JSON 数组，字段同 GitHub）。
+	RunPages []string
+	RunJobs  map[string]string
 	// Unreachable 为真时仓库 hook 投递不真的发请求，只在投递日志里记 502。
 	Unreachable bool
 	// Fail 注入失败："METHOD /path" → 状态码；命中的请求直接回该状态码（仍记进 Calls）。

@@ -575,7 +575,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 - 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
 - 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，以及 agent 用 `ask` 工具提的 HTML 表单里的单个单选题（控制面核对请求与正在执行的 `ask` 调用参数里的 `html` 逐字一致，并在存下的请求上记 `askTool`）；不含文字输入、密钥、多选、多题、扩展自己的表单、带图、链接或表格等按钮旁说不全的表单、计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
-- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉或被撤下；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
+- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉（控制面重启前结束的也归这里）；`ui_expired` 没有人作答就结束了：过期、撤回、回合停下、进程退出，或确认卡过了批准截止，什么都没执行，通知的一触作答对应 409 `input_expired`；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - **通知文字的语言**：服务端写的通知标题与正文（预算、定时、GitHub、换配置、后台研究、确认卡）在生成时按全局语言设置（`GET /api/v1/settings/language`）取中文或英文，站内、系统推送与第三方渠道同一份；改语言不改写已有通知。确认卡帧的 `title` / `message` 同样如此，中文标题与网页卡片是同一句，不含内部操作名。
 - **去掉排版符号**：`ask` / `askDialog` 与 Space 提问卡的通知正文、推送正文转成纯文本；工具审批（`select` / `confirm`）的文字原样保留。
@@ -1485,7 +1485,7 @@ Core 会把超过 `tools.artifactSpillThreshold`（缺省 50 KiB）的工具结�
 
 ## M9.6：身份与角色头像
 
-三类 agent 侧身份：**全局 agent 身份**（界面上叫「默认 Agent 身份」；名字 + 头像，普通对话回合头的缺省身份）、**全局助手身份**（名字、头像各自可单独设置；留空时显示「全局助手」与 sparkle 标记，M13 起不再跟随 agent 身份）、**role 头像**（为 omp 的 role 在 Oryn 侧设头像，不写进 omp 配置文本；内置 role 没设头像时有前端常量的默认 Nerd 字形）。用户头像不变。回合头显示 role 的唯一依据是会话里的**模型选择来源记录**（Oryn Core `oryn-v18.19.0-4` 起写入）；不做任何「模型 → role」的反推。公开分享页展示 agent 身份与这段对话里用到的 role 的身份（快照固化、实时跟随）。不新增 WS 消息。
+三类 agent 侧身份：**全局 agent 身份**（界面上叫「默认 Agent 身份」；名字 + 头像，普通对话回合头的缺省身份）、**全局助手身份**（名字、头像各自可单独设置；名字留空时显示「全局助手」，没设过头像时是白狐；M13 起不再跟随 agent 身份）、**role 头像**（为 omp 的 role 在 Oryn 侧设头像，不写进 omp 配置文本；内置 role 没设头像时有前端常量的默认 Nerd 字形）。用户头像不变。回合头显示 role 的唯一依据是会话里的**模型选择来源记录**（Oryn Core `oryn-v18.19.0-4` 起写入）；不做任何「模型 → role」的反推。公开分享页展示 agent 身份与这段对话里用到的 role 的身份（快照固化、实时跟随）。不新增 WS 消息。
 
 ### 模型
 
@@ -1504,13 +1504,13 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |---|---|---|---|
 |`GET /api/v1/settings/agent-identity`|`getAgentIdentity`（改）|—|`AgentIdentity`（无所有者 → `{}`）|
 |`PUT /api/v1/settings/agent-identity`|`putAgentIdentity`（改）|`AgentIdentity`|`AgentIdentity`；整体替换，省略的字段即清除|
-|`GET /api/v1/settings/assistant-identity`|`getAssistantIdentity`|—|`AgentIdentity`，**原始值**：名字、头像各自省略 = 未设置，显示处给「全局助手」与 sparkle|
+|`GET /api/v1/settings/assistant-identity`|`getAssistantIdentity`|—|`AssistantIdentity`：名字省略 = 未设置，显示处给「全局助手」；没设过头像时补上缺省的角色 `fox` 与它的静态小头像（不写库，`GET bots/bot_primary` 同）|
 |`PUT /api/v1/settings/assistant-identity`|`putAssistantIdentity`|`AgentIdentity`|同 agent：整体替换|
 |`GET /api/v1/settings/role-identities`|`listRoleIdentities`|—|`RoleIdentityList`（不唤醒任何 orb）|
 |`PUT /api/v1/settings/role-identities`|`putRoleIdentity`|`RoleIdentityInput`|`RoleIdentity`；两个头像字段都省略 = 清除该 role 的头像|
 |`GET /api/v1/public/shares/{slug}/identity`|`getPublicShareIdentity`（`security: [{}]`）|—|`PublicShareIdentity`（默认 Agent、用户头像 `user`、用到的 role、用到的子 agent 与顾问 `advisor`）；头同 `getPublicShare`（`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`）。快照的身份行带 `rev`（当前 1），更早的行读出时按当前设置补上用户头像与顾问头像|
 
-客户端：助手的**生效身份**只取助手自己的名字与头像，不回落到 agent 身份（M13 R3）；名字留空显示「全局助手」，头像留空显示 sparkle 标记。
+客户端：助手的**生效身份**只取助手自己的名字与头像，不回落到 agent 身份（M13 R3）；名字留空显示「全局助手」，没设过头像时接口给的是白狐（`fox`）；专职 Bot 没设过时是 sparkle 标记。
 
 ### 错误码
 
@@ -1592,7 +1592,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 
 **显示**：
 
-- **助手对话**（`kind = assistant`，M13 R4）：不做 role 判定，每个回合头都是全局助手的生效身份（留空为「全局助手」+ sparkle），切到哪个 role 都不变。
+- **助手对话**（`kind = assistant`，M13 R4）：不做 role 判定，每个回合头都是全局助手的生效身份（留空为「全局助手」+ 白狐），切到哪个 role 都不变。
 - 得到 role → 回合头 = role 头像（没设头像的内置 role 用默认字形）+ role 名 + 模型 logo + 模型短名。role 名：`name`（`modelTags.<role>.name`）有就用；否则内置 role 用本地化名（`roles.names.<id>`），自定义 role 用 id。
 - 无 role → 回落为全局 agent 身份（工作线程、Space 聊天）；设了名字显示「头像 + 名字 + 模型 logo + 短名」，没设名字「头像 + 模型 logo + 短名」。
 - 分享页：同一套规则；role 的身份与回落身份来自匿名身份接口（只含设了头像的 role，键是不透明键，所以分享页上没有内置 role 的默认字形），接口里没有的一律默认品牌标。
@@ -1680,14 +1680,14 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?, unpricedRequests?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
 - `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
 - `OrbSetupStats{runs, failures, slowRuns, resumeRuns, resumeFailures, p50Ms?, p95Ms?, maxMs?}`：口径为 `phase = setup` 且 `setup_ran = 1` 的记录（`resume*` 为 `phase = resume`），`slowRuns` = `duration_ms ≥ 120000`，分位数取最近邻法。
 - `OrbStats{groupBy, from, to, tz, total, groups, setup}`（取代 M2 的 `OrbTypeStat` / `types`）。
 - `OrbTimelineSegment{from, to, state: OrbState, reason?}`；`OrbTimeline{orbId, from, to, segments, truncated}`：相邻同状态合并；`failed` 段的 `reason` 取事件 `detail.reason`（没有则 `detail.error`）；末段截到「现在」；超过 2000 段置 `truncated`。
-- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups}`。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
+- `OutputStat{key, label?, start?, threadsCreated, threadsShipped, threadsArchived, shippedCostUsd, commits, turns}`；`OutputStats{groupBy, from, to, tz, total, groups, recent?}`，`recent` 是这段时间里最近交付的至多 5 条线程（`ShippedThread{id, title, projectId?, shippedAt, costUsd}`，新的在前，只在按时间粒度时给出）。`threadsArchived` 不含已交付的；`shippedCostUsd` = 窗口内交付的线程的**全生命周期**成本之和。
 - `StatsMeta{now, factsVersion, earliestTs?, backfill?: StatsBackfill{done, total}（线程数）, retention: StatsRetention{samplesMs, eventsMs, usageMs}（0 = 永久）}`。
 - `Budget{dailyUsd?, monthlyUsd?（≥0.01）, warnPct（0–99，0 = 不预警）, timezone（IANA）, enabled}`；`BudgetLevel`：`none | warn | over`；`BudgetPeriod{key, from, to, spentUsd, limitUsd?, level}`；`BudgetStatus{budget, day, month}`。
 
@@ -1716,7 +1716,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
 - `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
 - `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
-- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数；`unpricedRequests` 是其中连 token 也没有的模型里没报错的请求数（按张收费、接口又不返回价格的出图）。
 - `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
@@ -1734,7 +1734,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |请求|一行用量事实：带 `usage` 的 assistant 消息（`purpose = ''`），或一条 `model_usage` 条目（`purpose` 取其值，空则 `unknown`）|
 |回合|主会话文件里的一条 `role = user` 消息（含 steer 与自动化消息）|
 |请求错误|`stop_reason = 'error'`（`aborted` 不算）；工具错误 = `toolResult.isError`|
-|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**|
+|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**。`generate_image` 走 OpenAI 图片接口时接口不回金额，2026-12-28 起由控制面按官方标价补（`internal/imageprice`），没有核对过标价的型号仍为 0|
 |归属|活线程取其当前项目 / Space；已删线程取删除时的快照；fork 拷贝的历史只记在先入库的线程|
 |时间|事实时间 = 消息的 `timestamp`（`model_usage` 取条目时间）；缺失时取入库时间|
 |周|周一为一周之始，键为 ISO 周 `YYYY-Www`|
@@ -1743,7 +1743,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |orb 时长|`running` = `connecting / setting_up / resuming / ready / freezing / stopping`；末段区间截到「现在」；次数只在 `from_state ≠ to_state` 时累加|
 |提交采样|线程转入 `idle` 后 5 秒；每线程 ≤200 个提交；请求超时 15 秒|
 |预算评估|每 60 秒一次；每个周期每个级别只告警一次|
-|预算告警送达|一条 `kind = budget`、没有线程的通知，`url = /stats/usage`；渠道须订阅 `budget`，推送订阅一律送达|
+|预算告警送达|一条 `kind = budget`、没有线程的通知，`url = /stats/quota`；渠道须订阅 `budget`，推送订阅一律送达|
 |保留期默认|采样 720h；已删除 orb 的事件与 setup 记录 8760h；用量 0（永久）；非零值不得小于 24h|
 
 |code|HTTP|含义|
@@ -1784,7 +1784,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 ### 预算告警
 
 - 周期：`budget.timezone` 下的自然日（键 `2006-01-02`）与自然月（键 `2006-01`）；`spent = SumUsageCost(周期起, 周期止)`；级别 `over`（`spent ≥ limit`）、`warn`（`warnPct > 0` 且 `spent ≥ limit × warnPct / 100`）、否则 `none`。没有 `budget` 行时 `getBudget` 返回 `{warnPct: 80, timezone: "UTC", enabled: false}` 与两个 `level = none` 的周期。
-- 评估（每 60 秒）：`enabled` 为假不做任何事。日、月各自独立：没设上限或级别为 `none` 跳过；否则在一个事务里对达到的每个级别写账本 `budget_alerts`（主键 `(period, period_key, level)`；`over` 且 `warnPct > 0` 时 `warn`、`over` 两行都写），记下真正插入的级别。一行都没插入即结束；否则事务提交**之后**只为其中最高的级别发一条系统通知（`PostSystem(kind = budget, title, body, link = /stats/usage)`）。日、月在同一次评估里各自首次越线 → 两条通知。
+- 评估（每 60 秒）：`enabled` 为假不做任何事。日、月各自独立：没设上限或级别为 `none` 跳过；否则在一个事务里对达到的每个级别写账本 `budget_alerts`（主键 `(period, period_key, level)`；`over` 且 `warnPct > 0` 时 `warn`、`over` 两行都写），记下真正插入的级别。一行都没插入即结束；否则事务提交**之后**只为其中最高的级别发一条系统通知（`PostSystem(kind = budget, title, body, link = /stats/quota)`）。日、月在同一次评估里各自首次越线 → 两条通知。
 - 标题与正文按主人的界面语言写（见「通知文字的语言」）。标题：「今日 / 本月预算已超出」「今日 / 本月预算快用完了」（英文 `Daily / Monthly budget exceeded | warning`）；正文带已花、预算、周期键与时区，提醒档另带提醒线百分比。
 - 先落账本后发通知；通知失败只记日志，不回滚账本、不重试。去重留在账本而不在 `notifications`（通知只保留 30 天，月周期最长 31 天）；改上限后同一周期不会再次告警。
 - 送达：Webhook `event = budget.alert`（体无 `thread`、带顶层 `url`）；Web Push / FCM `tag = oryn-budget`；Telegram 不带「回复即可继续」，回复它得到「不属于任何线程」的提示；通知中心按 `id` 标已读，打开统计页的用量标签即把未读的预算通知标为已读。
@@ -2469,6 +2469,15 @@ firecracker:
 
 两条都由事件触发，不轮询。
 
+### 运行状态以 agent 为准
+
+`working` 与静止由 agent 的帧推进（`agent_start`、终结的 `agent_end`、`session_settled`）。以下情形不改变正在跑的回合：
+
+- 回合进行中的 `prompt` / `resume` 被拒，或在 Core 里本地处理（`agentInvoked:false`，如 `/context`）：只结算这条命令，线程仍是 `working`，日志记一条「回合进行中，一条命令没有开启新回合」。
+- 丢帧或控制面重启之后、`get_state` 答复之前：补来的可能是上一个回合的结束，线程不离开 `working`，也不发完成事件。
+
+控制面每 15 秒找一遍可疑的线程，连着两次看到同一个疑点才发一次 `get_state`，不一致时按答复对齐，并记日志「线程状态与 agent 不一致」（`internal/threads/statecheck.go`）。可疑指：不在跑却没有静止、没有回合却收到工具开始或回复正文的帧、显示 `working` 而两分钟没有任何帧、重新同步的查询没有得到答复。已静止且没有疑点的线程不问；一直安静地跑着的，每两分多钟问一次。核对的应答不算 agent 有进展，不影响助手看门狗；问的期间换过回合的答复作废，下一轮再问。
+
 ### 扩展展示类 UI 进快照
 
 扩展的 `setStatus`（页脚状态行）与 `setWidget`（编辑器上下方的小部件）是只展示、不待答的 `extension_ui_request`，Core 只在变化时发一次。以前重新订阅（刷新页面、跨断点重挂载、重连）后它们就丢了。现在：
@@ -2722,12 +2731,12 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 
 ## 对话目录
 
-按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, stopped?}[]}`，实现在 `internal/search/outline.go`。
 
 - 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
 - 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
 - `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
-- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`edited` 只认成功的 `edit` / `write`（写 `agent://` 这类地址不算）与应用了的 `ast_edit` 预览，命令行里改的看不出来；`stopped` 看这一轮最后一条回复的 `stopReason`。
 - 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
 - 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
 
@@ -3318,7 +3327,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - 主线的提醒：`POST /schedules`（`mode = thread`、`threadId` = 主线）可以建多条，`name` 必填且在主线内唯一（重名 → 409 `schedule_name_taken`），至多 50 条（超出 → 409 `schedule_limit`）。线程 API 的单数 `schedule` 摘要对主线省略。
 - 电脑：`createThread` 以 `executor.kind = orb` 指向助手的电脑 → 409 `orb_is_computer`；预热池与项目快照跳过它。
 
-确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，见下文「确认卡」。
+确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，不论轻重、长短都有一触作答：高风险的 `quickAnswer.high` 为真，`question` 里看不到全部内容的 `quickAnswer.partial` 为真；同一线程有几件写得一样又都没显示全时分不清是哪一件，作答回 422 `not_answerable`（网页上同一对话里看上去一样的 Bot 卡也只给「去处理」）。见下文「确认卡」。
 
 ### 宿主工具（只给全局助手）
 
@@ -3782,7 +3791,15 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo`|`getProjectRepo`|—|`ProjectRepoStatus`|
 |`POST /api/v1/projects/{id}/repo/sync`|`syncProjectRepo`|—|202 `ProjectRepoStatus`|
 |`GET /api/v1/projects/{id}/repo/refs`|`listProjectRepoRefs`|`kind`（`branch\|tag`，必填）、`cursor?`、`limit?`（1–200，缺省 50）|`ProjectRepoRefList{refs, nextCursor?}`|
-|`GET /api/v1/projects/{id}/repo/commits`|`listProjectRepoCommits`|`ref?`、`path?`、`cursor?`、`limit?`（1–100，缺省 30）|`ProjectRepoCommitList{ref, commit, commits, nextCursor?, total?}`|
+|`GET /api/v1/projects/{id}/repo/commits`|`listProjectRepoCommits`|`ref?`、`path?`、`cursor?`、`limit?`（1–100，缺省 30）、`firstParent?`、`merge?`、`q?`、`who?`、`stats?`|`ProjectRepoCommitList{ref, commit, commits, nextCursor?, total?}`|
+|`GET /api/v1/projects/{id}/repo/activity`|`getProjectRepoActivity`|`tz`（必填）、`ref?`、`who?`|`ProjectRepoActivity{ref, commit, days, people, statsPending}`|
+|`GET /api/v1/projects/{id}/repo/branches`|`listProjectRepoBranches`|`retry?`|`ProjectRepoBranchList{base, baseCommit, pulls, pullsIssue?, branches, truncated}`|
+|`GET /api/v1/projects/{id}/repo/tags`|`listProjectRepoTags`|—|`ProjectRepoTagList{base, baseCommit, latest?, unreleased?, tags, truncated}`|
+|`GET /api/v1/projects/{id}/repo/compare`|`compareProjectRepo`|`from?`、`to?`|`ProjectRepoComparison{from?, to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated}`|
+|`GET /api/v1/projects/{id}/repo/release-notes`|`getProjectRepoReleaseNotes`|`tag`（必填）、`retry?`|`ProjectRepoReleaseNotes{body?, url?, issue?}`|
+|`GET /api/v1/projects/{id}/repo/analysis`|`getProjectRepoAnalysis`|—|`ProjectRepoAnalysis{ref, commit, total, done, pending, truncated, files, commits}`|
+|`GET /api/v1/projects/{id}/repo/delivery`|`getProjectRepoDelivery`|`retry?`|`ProjectRepoDelivery{pending, issue?, pulls, runs, checks}`|
+|`GET /api/v1/projects/{id}/repo/counts`|`getProjectRepoCounts`|—|`ProjectRepoCounts{commits, mainline, branches, tags}`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/avatars`|`getProjectRepoCommitAvatars`|—|`ProjectRepoCommitAvatars{avatars: [{email, login, avatarUrl}]}`|
@@ -3795,6 +3812,12 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **ref 解析**：缺省为状态里的 `baseBranch`；依次试 `refs/heads/<ref>`、`refs/tags/<ref>`，形如 sha 时再试提交本身，都不是回 404 `ref_not_found`。
 - **refs**：分支按最近提交时间、标签按创建时间倒序，默认分支排第一，至多列 10000 个；`cursor` 是十进制偏移。
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
+- **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是谁做的：线程派出时指定了 agent（`agentRole`）时是它，带 `agent: true`；没有指定时是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）；都没有就省略，页面显示提交作者。`who` 与 `people[].key` 相应是 `agent:<agent>`、`role:<role>`、`author:<小写邮箱>`。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
+- **branches**：基线分支第一，其余按头提交时间，至多 500 个。`ahead` / `behind` 由一次读出的提交图数出来，和基线没有共同历史、或历史超过 20 万个提交时省略。`pull` 是从该分支开出的最近一个 PR：`pulls: live` 时来自 GitHub GraphQL（缓存 1 分钟，过期先回旧的、后台重查，有变化推送 `project_repo.changed`）；第一次打开 2.5 秒内没等到时为 `pending`，取到或失败后同样推送；GitHub 问不到（未连接身份、限流、8 秒超时）时为 `stored`，用更早查到的，没有时取 `github_pulls` 里同仓库的行，`checks` 只有 `state`（`pending` 同此），`pullsIssue{reason, at?}` 写原因与这些状态的收到时间，2 分钟后再问，`retry=true` 时马上再问；仓库不在 github.com 时为 `none`。
+- **tags / compare / release-notes**：标签至多 500 个，附注标签取它指向的提交。`prefix` 是版本号前面的名字，`prerelease` 指版本号后面还有内容（`+build` 不算）；`previous` 取同一 `prefix` 里更早的一个，正式版跳过预发布。`count` 与 `unreleased` 由一次读出的提交图数出来，历史超过 20 万个提交时省略。`compare` 的 `commits` 沿第一个父提交、至多 2000 条，带归属与 `stat`；缺的大小超过 60 个时在后台补，其间 `statsPending: true`；文件差异按两个提交缓存在内存里。发布说明先查 GitHub Release（缓存 5 分钟，草稿不算），没有或问不到时取附注标签的说明，只有一行且只重复版本号的不算；没问到时 `issue.reason` 写原因，2 分钟后再问，`retry=true` 时马上再问。
+- **analysis**：基线分支沿第一个父提交、至多最近 5000 次合入，每次带 `changes`（文件序号、增、删，三个一组；改名按现在的路径算）；`files` 是文件现在的行数，已经删掉的省略 `lines`。首次在后台算，其间 `pending: true` 且只给进度，算完推送 `project_repo.changed`；算过的追加在镜像目录的 `oryn-commit-files`，随镜像删除。
+- **delivery**：近半年合入的 PR（至多 1000 个）经过的几个时刻，与最近 500 次跑完或取消的 Actions 工作流里各项检查的失败次数和耗时；跑过不到 20 次的检查不列，重跑过的只算一次，`flaky` 是失败后重跑就过的。用主人的 GitHub 身份在后台取，首次 `pending: true`；取到的追加在镜像目录的 `oryn-delivery`，之后最多每 10 分钟补一次新的，补完推送 `project_repo.changed`。没取到时 `issue` 同分支列表，2 分钟后再取，`retry=true` 时马上再取。仓库不在 github.com 时都为空。
+- **activity**：主线按 `tz` 切天，日期取提交者时间；缺的改动大小不超过 60 个时当场算，更多的在后台补最近 5000 次合入，其间 `statsPending: true`、相应的天省略增删，补完推送 `project_repo.changed`。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
 - **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交：先按时间走一遍历史（至多 200000 个提交或 3 秒），没找到的再逐个查（合计至多 3 秒），仍没有的省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
@@ -3825,6 +3848,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`repo_exists`|409|项目已有仓库地址或托管仓库时再 `createProjectHostedRepo`|
 |`project_archived`|409|已归档项目上 `createProjectHostedRepo`|
 |`repo_not_hosted`|409|非托管项目上 `putProjectWebhook`|
+|`repo_analysis_failed`|503|分析页第一次在后台算时出错（`getProjectRepoAnalysis`）；说一次，再请求就从断处接着算|
 |`no_repo`|409|项目没有仓库地址|
 |`repo_not_ready`|409|镜像不存在、克隆中或克隆失败|
 |`ref_not_found`、`commit_not_found`、`path_not_found`|404|分支 / 标签 / 提交、提交、路径不存在|
@@ -4902,8 +4926,25 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read（只能读自己）/ read（只能读自己）/ deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`。助手经 `oryn` 读时 `{id}` 必须是对话所属的 Bot，否则 `forbidden`、不发请求（D4 硬隔离）；主人的 REST 不受限|
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
+#### 自己做的角色
+
+自带的 6 个写在网页里；自己做的存在角色库，id 匹配 `^chr_[0-9A-Z]{26}$`，所有 Bot 共用，`avatarCharacter` 两种都收。角色包的格式见 [design/character.md](design/character.md)。
+
+|端点|operationId|助手（`oryn`）|说明|
+|---|---|---|---|
+|`GET /api/v1/characters?deleted=`|`listCharacters`|read|`CharacterInfo[]`，按创建顺序；`deleted=true` 只列「最近删除」里的|
+|`GET /api/v1/characters/{id}`|`getCharacter`|read|`CharacterDetail{character, pack}`：现在用的那一版，图片字段已换成下面的取图地址|
+|`GET /api/v1/characters/{id}/versions`|`listCharacterVersions`|read|每一版，从新到旧|
+|`POST /api/v1/characters/{id}/versions/{version}/use`|`useCharacterVersion`|deny（主人在选头像的面板里换）|换到某一版；用着它的 Bot 一起换静态小头像|
+|`DELETE /api/v1/characters/{id}`、`POST /api/v1/characters/{id}/restore`|`deleteCharacter` / `restoreCharacter`|deny|删除保留 30 天，用着它的 Bot 换成默认头像；恢复时，之后没有另选头像的 Bot 重新用上|
+|`GET /api/v1/characters/{id}/files/{sha256}`|`getCharacterFile`|deny|包里的一张 png / webp，可长期缓存|
+
+- 不存在、版本不对、要换版的角色已删除 → 404 `not_found`；角色库未启用 → 501 `not_implemented`。
+- 换版、删除、恢复对每个受影响的 Bot 各推一次 `assistant.identity.changed`，客户端收到后让角色查询一起失效。
+- 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
+
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
@@ -5267,6 +5308,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 |`PATCH /api/v1/rooms/{id}`|`updateRoom`|`RoomUpdate{name?, topic?}`：省略的不变，`topic` 空串即清除 → `Room`|
 |`POST /api/v1/rooms/{id}/archive`|`archiveRoom`|→ `Room`。取消进行中的触发，已在跑的成员回合照常结束|
 |`POST /api/v1/rooms/{id}/unarchive`|`unarchiveRoom`|→ `Room`|
+|`PATCH /api/v1/rooms/{id}/members/{botId}`|`updateRoomMember`|`{autoReply}`：没点名时要不要考虑叫它，新成员为 `true`；下一行发言起生效。不是在场成员 → 404 `not_found`；已归档 → 409 `room_archived`。返回 `Room`|
 |`PUT /api/v1/rooms/{id}/members`|`putRoomMembers`|`RoomMembersInput{botIds[]}`，替换后的全部成员 → `Room`|
 |`GET /api/v1/rooms/{id}/messages?limit=&cursor=`|`listRoomMessages`|`RoomMessagePage{items, nextCursor?}`，从新到旧。`limit` 1–500（缺省 100）；`cursor` 是上一页的 `nextCursor`（那一页最旧一行的 seq），只返回 seq 更小的行。本页满且最旧一行的 seq 大于 1 时给出 `nextCursor`|
 |`POST /api/v1/rooms/{id}/messages`|`postRoomMessage`|`RoomPost{text, replyToSeq?}` → 201 `RoomMessage`。正文 1–8000 字符、不能全是空白，`replyToSeq` 须是本房间的行。每次发言开一个新触发；活跃成员不足 2 个时照样写入，但不唤醒任何人|
@@ -5358,7 +5400,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 ### 判官（`rooms.Judge`，R1）
 
-- open 行由判官挑应答者。候选 = 活跃且不是作者的成员；候选为空时不调用。
+- open 行由判官挑应答者。候选 = 活跃、不是作者、开着「自动回复」（`room_members.auto_reply`，`0195_room_auto_reply.sql`）的成员；候选为空时不调用。
 - 模型：`gate.JudgeRole`（`judge`）走 `smol` → `default` 回落链（`gate.ResolveModels` 新增的分支，guard 链不变）。
 - 调用经 `gate.Caller`：与守门人共用上游解析（`relayroute` 注入凭据）与协议选择。用量不进 `usage_records`，模型与延迟记在该行的 `audience.judge` 上。
 - 输入：
@@ -5368,7 +5410,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 - 强制工具 `pick_responders(memberIds[])`：`memberIds` 的枚举就是候选 id，空列表合法；不在候选里的 id 丢弃，结果按候选顺序去重。
 - 单次调用 20 秒、整体 30 秒。第一个模型失败时换回落链的下一个，至多换一次；整体超时后不再换。
 - 失败（未配置、没有同意、超时、出错、判官没接上）：
-  - 主人的 open 行唤醒全部活跃的非作者成员，`fallback = everyone`；
+  - 主人的 open 行唤醒全部候选，`fallback = everyone`；
   - Bot 的 open 行谁也不唤醒，`fallback = none`；
   - 原因写进 `audience.judge.error`（≤500 字）。
 - 判官在房间锁外调用，算完写回该行：`audience = {kind, named?, judge?: {picked, model?, latencyMs, error?}, fallback?, woke}`，`woke` 是这一行实际唤醒的成员。
@@ -5962,7 +6004,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 不参与普通录制「保留 20 个」的轮转，靠控制面存库或丢弃后的 `demo/delete` 删除；没被取走的一次在下一次 `demo/start` 时删除；超过上限或存库失败的留在电脑上。
 - 存进文件库的视频由主人在文件库里删。
 
-**Web**（Bot 电脑页）：页头「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
+**Web**（Bot 右侧栏里它的电脑）：顶栏「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
 
 ### 导入导出（`internal/bots/importer`）
 
@@ -7697,5 +7739,6 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **不丢、不重复**：正文与别的消息一样落在 `thread_sends`，直到旁问有了去处：答完；Core 把整理后的要求（`custom_message` 的 `btw-inject`）或原话放进主会话；或者退回输入框。没答完时主任务正常结束的，Core 把原话发给主任务；主人停止、出错、agent 进程没了的退回输入框；控制面重启后接着等。
 - **丢帧之后**：断线太久或控制面重启时，说明结束的那一帧可能丢了。重新同步后控制面用 Core 的 `get_btw_history` 核对还没有去处的旁问：答完的补上回答，还在答的继续等；会话静止后仍没有去处的对照会话记录，原话或整理后的要求在里面就是送达，不在就退回输入框。不会再写给 agent。
 - **卡片**：表 `thread_asides` 存问题、回答与去向，与会话条目同样是原文、只给主人看。快照的 `asides` 给出全部；变化时发 `oryn_aside`（`aside` 是完整的一条），回答增量是 `oryn_aside_delta`（`id`、`delta`）。`afterSeq` 是它在转录里的位置。
+- **拒绝审批时附的说明**：`steer` 帧带 `orynDenies: <审批的请求 id>`，不带 `orynAside`。审批还在时先于其它排着的消息交给 agent，客户端等它的回执再交拒绝，于是两者出现在 agent 的同一次请求里；审批已经不在时回 `ui_resolved`，说明不发。
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。

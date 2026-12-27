@@ -57,7 +57,30 @@ const MODELS: {
 	{ key: "xai/grok-5", price: [3, 15, 0.75, 0], w: 4 },
 	{ key: "qwen/qwen3-max", price: [1.2, 6, 0.24, 0], w: 3 },
 	{ key: "mistral/mistral-large-3", price: [2, 6, 0.2, 0], w: 2 },
+	// 同一个模型的第二家供应商、名字很长的模型、没有标价的本地模型
+	{
+		key: "openrouter/anthropic/claude-opus-5",
+		price: [15, 75, 1.5, 18.75],
+		w: 2,
+	},
+	{
+		key: "google/gemini-3.1-pro-preview-customtools",
+		price: [2, 12, 0.5, 0],
+		w: 2,
+	},
+	{ key: "local/gpt-oss-120b", price: [0, 0, 0, 0], w: 3 },
 ];
+/** 一天 24 个钟点的忙闲：白天多、凌晨少 */
+const HOURS = [
+	2, 1, 1, 0.4, 0.2, 0.2, 0.4, 1, 3, 7, 9, 8, 4, 6, 8, 10, 9, 8, 5, 5, 7, 9, 8,
+	5,
+];
+/** 几天前突然用得很多：倍数，以及占大头的线程与模型在各自列表里的位置 */
+const SPIKES: Record<number, { times: number; thread: number; model: number }> =
+	{
+		9: { times: 5, thread: 0, model: 1 },
+		17: { times: 3.5, thread: 3, model: 10 },
+	};
 const PURPOSES = ["title", "cache-warm", "memory", "auto-thinking"];
 const TOOLS = [
 	"bash",
@@ -149,16 +172,29 @@ function facts(deps: StatsDeps): Facts {
 		const end = d === 0 ? NOW : start + DAY;
 		const weekday = new Date(start).getDay();
 		const busy = weekday === 0 || weekday === 6 ? 0.4 : 1;
-		const n = Math.round(
-			(12 + r() * 28) * busy * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		const spike = SPIKES[d];
+		// 偶尔有一天几乎没用
+		const idle = !spike && r() < 0.06 ? 0 : 1;
+		const usual = Math.round(
+			(12 + r() * 28) * busy * idle * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		);
+		const n = spike ? Math.round(24 * spike.times) : usual;
+		const hours = HOURS.map((w, h) => ({ w, h })).filter(
+			(x) => start + x.h * HOUR < end,
 		);
 		for (let i = 0; i < n; i++) {
+			const burst = spike !== undefined && r() < 0.85;
 			const th =
 				work.length === 0
 					? undefined
-					: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
-			const m = pick(r, MODELS, (x) => x.w);
-			const ts = Math.floor(start + r() * Math.max(1, end - start));
+					: burst
+						? work[spike.thread % work.length]
+						: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
+			const m = (burst && MODELS[spike.model]) || pick(r, MODELS, (x) => x.w);
+			const from = start + pick(r, hours, (x) => x.w).h * HOUR;
+			const ts = Math.floor(
+				from + r() * Math.max(1, Math.min(HOUR, end - from)),
+			);
 			const purpose =
 				r() < 0.86
 					? ""
@@ -208,6 +244,33 @@ function facts(deps: StatsDeps): Facts {
 			}
 		}
 	}
+	// 出图：有标价的、没标价的、按张收费又不返回价格的、没拿到结果的
+	const bot = deps.threads().find((t) => t.kind === "assistant");
+	for (const [d, model, purpose, input, output, cost, error] of [
+		[1, "openai/gpt-image-2", "character", 5_200, 34_800, 1.09, false],
+		[3, "openai/gpt-image-2", "image-gen", 420, 6_208, 0.19, false],
+		[3, "openai/gpt-image-2", "image-gen", 0, 0, 0, true],
+		[6, "google/gemini-3-pro-image", "image-gen", 310, 1_120, 0, false],
+		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
+		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
+	] as const)
+		usage.push({
+			ts: dayStart(d) + 15 * HOUR,
+			thread: bot?.id ?? "",
+			project: "",
+			space: "",
+			model,
+			purpose,
+			input,
+			output,
+			cacheRead: 0,
+			cacheWrite: 0,
+			cost,
+			ttft: 1_700,
+			duration: 21_000,
+			error,
+			subagent: false,
+		});
 	cache = { key, facts: { usage, tools, turns } };
 	return cache.facts;
 }
@@ -585,6 +648,10 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		out.unpricedTokens = all
 			.filter((g) => g.costUsd === 0)
 			.reduce((n, g) => n + tokensOf(g), 0);
+	if (dim === "model")
+		out.unpricedRequests = all
+			.filter((g) => g.costUsd === 0 && tokensOf(g) === 0)
+			.reduce((n, g) => n + g.requests - g.requestErrors, 0);
 	const cmpFrom = q.get("compareFrom");
 	const cmpTo = q.get("compareTo");
 	if (cmpFrom !== null && cmpTo !== null) {
@@ -1026,29 +1093,55 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 			key: b.key,
 			start: b.start,
 		}));
-	else if (groupBy === "project") {
-		const ps = deps.projects().filter((p) => !p.archivedAt);
-		const shares = ps.map((_, i) => 1 / (i + 2));
-		const sum = shares.reduce((a, x) => a + x, 0) + 0.2;
-		groups = [
-			...ps.map((p, i) => ({
-				...range(s.from, s.to, (shares[i] ?? 0) / sum),
-				key: p.id,
-				label: p.name,
-			})),
-			{ ...range(s.from, s.to, 0.2 / sum), key: "" },
-		];
-	} else {
-		const sp = deps.spaces().filter((x) => !x.archivedAt);
-		groups = [
-			...sp.map((x, i) => ({
-				...range(s.from, s.to, 0.3 / (i + 1)),
-				key: x.id,
-				label: x.name,
-			})),
-			{ ...range(s.from, s.to, 0.5), key: "" },
-		];
+	else {
+		const own: { id: string; name: string }[] =
+			groupBy === "project"
+				? deps.projects().filter((p) => !p.archivedAt)
+				: deps.spaces().filter((x) => !x.archivedAt);
+		const weights = [...own.map((_, i) => 1 / (i + 2)), 0.2];
+		const whole = weights.reduce((a, x) => a + x, 0);
+		// 各组每个交付的花费差得开，像真实的账
+		const price = (i: number) => [1.4, 0.55, 2.3, 0.2][i % 4] ?? 1;
+		let before = 0;
+		// 按累计比例取整，各组加起来正好是合计
+		const parts = weights.map((x, i) => {
+			const [a, b] = [before / whole, (before + x) / whole];
+			before += x;
+			const part = (n: number) => Math.round(n * b) - Math.round(n * a);
+			return {
+				key: own[i]?.id ?? "",
+				label: own[i]?.name,
+				threadsCreated: part(total.threadsCreated),
+				threadsShipped: part(total.threadsShipped),
+				threadsArchived: part(total.threadsArchived),
+				shippedCostUsd: part(total.threadsShipped) * price(i),
+				commits: part(total.commits),
+				turns: part(total.turns),
+			};
+		});
+		const priced = parts.reduce((a, g) => a + g.shippedCostUsd, 0);
+		groups = parts.map((g) => ({
+			...g,
+			shippedCostUsd:
+				priced > 0 ? (g.shippedCostUsd / priced) * total.shippedCostUsd : 0,
+		}));
 	}
+	const recentShipped = () => {
+		const work = deps
+			.threads()
+			.filter(
+				(t) =>
+					(!s.project || t.projectId === s.project) &&
+					(!s.space || t.spaceId === s.space),
+			);
+		return work.slice(0, Math.min(5, total.threadsShipped)).map((t, i) => ({
+			id: t.id,
+			title: t.title,
+			projectId: t.projectId,
+			shippedAt: Math.max(s.from, Math.min(s.to, NOW) - (i * 0.7 + 0.1) * DAY),
+			costUsd: [18.4, 3.2, 44.1, 0.9, 7.7, 1.3, 12.6, 5.5][i] ?? 1,
+		}));
+	};
 	return {
 		groupBy,
 		from: s.from,
@@ -1056,6 +1149,7 @@ function outputStats(deps: StatsDeps, url: URL): Json {
 		tz: q.get("tz") ?? "UTC",
 		total,
 		groups,
+		recent: GRAINS.includes(groupBy) ? recentShipped() : undefined,
 	};
 }
 
@@ -1068,8 +1162,6 @@ let budget: Schemas["Budget"] = {
 	timezone: "Asia/Shanghai",
 	enabled: true,
 };
-/** 预算卡展示用的当期花费（与用量事实无关，固定为一警一超）。 */
-const SPENT = { day: 8.16, month: 214.52 };
 
 export function resetStatsMock() {
 	budget = {
@@ -1093,27 +1185,31 @@ function level(
 	return "none";
 }
 
-function budgetStatus(): Schemas["BudgetStatus"] {
+function budgetStatus(deps: StatsDeps): Schemas["BudgetStatus"] {
 	const d = new Date(NOW);
 	const dayFrom = dayStart(0);
 	const monthFrom = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+	const since = (from: number) =>
+		facts(deps).usage.reduce((n, f) => (f.ts >= from ? n + f.cost : n), 0);
+	const day = since(dayFrom);
+	const month = since(monthFrom);
 	return {
 		budget,
 		day: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
 			from: dayFrom,
 			to: dayFrom + DAY,
-			spentUsd: SPENT.day,
+			spentUsd: day,
 			...(budget.dailyUsd ? { limitUsd: budget.dailyUsd } : {}),
-			level: level(SPENT.day, budget.dailyUsd),
+			level: level(day, budget.dailyUsd),
 		},
 		month: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`,
 			from: monthFrom,
 			to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(),
-			spentUsd: SPENT.month,
+			spentUsd: month,
 			...(budget.monthlyUsd ? { limitUsd: budget.monthlyUsd } : {}),
-			level: level(SPENT.month, budget.monthlyUsd),
+			level: level(month, budget.monthlyUsd),
 		},
 	};
 }
@@ -1293,7 +1389,7 @@ export async function handleStatsFetch(
 				return json({ code: "invalid_budget", message: "invalid budget" }, 400);
 			budget = { ...b };
 		}
-		return json(budgetStatus());
+		return json(budgetStatus(deps));
 	}
 	return json({ code: "not_found", message: p }, 404);
 }

@@ -36,7 +36,7 @@ func (s *Server) PutAgentIdentity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GetAssistantIdentity 返回全局助手（主 Bot，M41）身份的原始值（名字、头像省略 = 跟随 agent 身份，由客户端回落）。
+// GetAssistantIdentity 返回全局助手（主 Bot，M41）身份的原始值（名字省略 = 由客户端回落；没设过头像时补上缺省角色）。
 func (s *Server) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	if s.Bots == nil {
 		WriteError(w, http.StatusNotImplemented, "not_implemented", "Bot 服务未启用")
@@ -76,6 +76,7 @@ func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func assistantIdentityJSON(p identity.Profile) apigen.AssistantIdentity {
+	p = p.WithDefaultAvatar()
 	out := apigen.AssistantIdentity{Name: nonEmpty(p.Name), Title: nonEmpty(p.Title), AvatarIcon: nonEmpty(p.AvatarIcon), AvatarImage: nonEmpty(p.AvatarImage),
 		AvatarCharacter: nonEmpty(p.AvatarCharacter)}
 	if p.Duties != "" {
@@ -195,7 +196,7 @@ func identityErr(err error) error {
 	if ie.Code == identity.CodeTooLarge {
 		return &statusError{http.StatusRequestEntityTooLarge, ie.Code, ie.Message}
 	}
-	return errInvalid(ie.Message)
+	return &statusError{http.StatusBadRequest, ie.Code, ie.Message}
 }
 
 // validIdentityName 见 identity.Name。

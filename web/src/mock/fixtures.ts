@@ -1965,7 +1965,7 @@ export const automationActions: Schemas["AutomationAction"][] = [
 		origin: "auto",
 		action: "archive_thread",
 		targetThreadId: M9_IDS.run1,
-		summary: "shipped",
+		summary: "outcome: shipped",
 		ok: true,
 	},
 	{
@@ -8097,7 +8097,20 @@ export function buildM96Transcripts(): Record<string, Entry[]> {
 	): Entry[] => {
 		seq = 0;
 		lastId = null;
-		const out: Entry[] = [];
+		const out: Entry[] = [
+			{
+				seq: ++seq,
+				file: SESSION_FILE,
+				entryId: "__session__",
+				type: "session",
+				payload: {
+					type: "session",
+					version: 3,
+					id: tag,
+					cwd: "/home/user/workspace/repo",
+				},
+			},
+		];
 		let ts = t0;
 		let n = 0;
 		const push = (type: string, body: Record<string, unknown>) => {

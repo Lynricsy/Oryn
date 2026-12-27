@@ -3,6 +3,7 @@ package notify
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 	"github.com/Lynricsy/Oryn/internal/webpush/webpushtest"
 )
 
@@ -28,7 +30,10 @@ func frame(v map[string]any) json.RawMessage {
 // 推送载荷只给能一触作答、且正文完整说明了问题的 input 带按钮。
 func TestPushPayloadActions(t *testing.T) {
 	approval := "Allow tool: bash\nReason: writes outside cwd\nCommand: rm -rf /tmp/x"
+	risky := "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash"
 	long := "Allow tool: bash\nCommand: " + strings.Repeat("x", 300)
+	edit := "Allow tool: edit\nFile: a.ts"
+	lines := "Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8"
 	type act = map[string]any
 	cases := []struct {
 		name string
@@ -47,7 +52,12 @@ func TestPushPayloadActions(t *testing.T) {
 		{"四个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", "b", "c", "d"}})}, nil, "摘要"},
 		{"一个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a"}})}, nil, "摘要"},
 		{"选项过长", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", strings.Repeat("长", 25)}})}, nil, "摘要"},
-		{"问题会被截断：不给按钮", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, nil, truncate(long, maxPushBody)},
+		{"命中危险规则的审批：照样能批，标高风险", Message{Body: risky, Request: frame(map[string]any{"method": "select", "title": risky, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, text("zh-CN", "highRisk") + "\n" + risky},
+		{"编辑审批只有文件名：写明没显示全", Message{Body: edit, Request: frame(map[string]any{"method": "select", "title": edit, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, edit + "\n" + text("zh-CN", "partial")},
+		{"八行短命令", Message{Body: lines, Request: frame(map[string]any{"method": "select", "title": lines, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, lines},
+		{"审批放不下：截断并写明，照样能批", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}},
+			truncate(long, maxPushBody-utf8Len(text("zh-CN", "partial"))-1) + "\n" + text("zh-CN", "partial")},
+		{"提问放不下：不给按钮", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": strings.Repeat("长", 301), "options": []string{"a", "b"}})}, nil, "摘要"},
 		{"文字输入", Message{Body: "名字？", Request: frame(map[string]any{"method": "input", "title": "名字？"})}, nil, "名字？"},
 		{"密钥输入", Message{Body: "Token", Request: frame(map[string]any{"method": "input", "title": "Token", "secret": true})}, nil, "Token"},
 		{"多选 ask", Message{Body: "选", Request: frame(map[string]any{"method": "ask", "questions": []any{map[string]any{"id": "q", "question": "选", "multi": true, "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}}})}, nil, "选"},
@@ -173,6 +183,89 @@ func TestDesktopAskOnlyOpensThread(t *testing.T) {
 	assert.Empty(t, f.th.UICalls())
 }
 
+// 同一线程两处改同一个文件：提示写得一样、都看不到改了什么，分不清是哪一件，不能在对话以外批；处理掉一件后另一件照常。
+func TestAnswerUnclear(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	edit := func(req, title string) db.Notification {
+		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": req, "method": "select", "title": title, "options": []string{"Approve", "Deny"}})
+		return f.inputNotification(id, req, b)
+	}
+	a, b := edit("r1", "Allow tool: edit\nFile: a.ts"), edit("r2", "Allow tool: edit\nFile: a.ts")
+	other := edit("r3", "Allow tool: edit\nFile: b.ts")
+	same, again := edit("r4", "Allow tool: bash\nCommand: ls"), edit("r5", "Allow tool: bash\nCommand: ls")
+	for _, n := range []db.Notification{a, b} {
+		_, err := f.s.Answer(f.ctx, n.ID, 0)
+		assert.ErrorIs(t, err, errNotAnswerable)
+	}
+	assert.Empty(t, f.th.UICalls())
+	for _, n := range []db.Notification{other, same, again} {
+		_, err := f.s.Answer(f.ctx, n.ID, 0)
+		assert.NoError(t, err)
+	}
+	f.s.InputResolved(id, "r1")
+	f.flush()
+	_, err := f.s.Answer(f.ctx, b.ID, 0)
+	require.NoError(t, err)
+	calls := f.th.UICalls()
+	assert.Contains(t, string(calls[len(calls)-1].Frame), `"r2"`)
+}
+
+// 没有人作答就过期、撤回了的：不交给线程，说清楚是过期，不说成别处答过。
+func TestAnswerExpired(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	req := frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: ls", "options": []string{"Approve", "Deny"}})
+	n := f.inputNotification(id, "r1", req)
+	f.th.mu.Lock()
+	f.th.uiErr = threads.ErrUIExpired // 还没记成已解决就点了
+	f.th.mu.Unlock()
+	_, err := f.s.Answer(f.ctx, n.ID, 0)
+	assert.ErrorIs(t, err, errInputExpired)
+	f.th.mu.Lock()
+	f.th.uiErr, f.th.uiExpired = nil, []string{"r1"}
+	f.th.mu.Unlock()
+	f.s.InputResolved(id, "r1")
+	f.flush()
+	_, err = f.s.Answer(f.ctx, n.ID, 0)
+	assert.ErrorIs(t, err, errInputExpired)
+	assert.Empty(t, f.th.UICalls())
+}
+
+// 两条长命令，推送上截掉的那段才不同：分不清是哪一件，后到的那条不带按钮，但标记还在；差别看得见、或内容全在的照常能批。
+func TestPushUnclear(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en"} {
+		f := newFixture(t)
+		id := f.thread("t")
+		shown := func(_ json.RawMessage, c uiprompt.Choice) string { return approvalText(locale, c, maxPushBody) }
+		same := func(a db.Notification, seen func(json.RawMessage, uiprompt.Choice) string) bool {
+			c, ok := quickChoice(json.RawMessage(*a.Request))
+			require.True(t, ok)
+			got, err := f.s.unclear(f.ctx, a, c, seen)
+			require.NoError(t, err)
+			return got
+		}
+		n := 0
+		cmd := func(at int, tail string) db.Notification {
+			n++
+			title := "Allow tool: bash\nCommand: " + strings.Repeat("x", at) + tail + strings.Repeat("y", 200)
+			return f.inputNotification(id, fmt.Sprint("r", n), frame(map[string]any{"method": "select", "title": title, "options": []string{"Approve", "Deny"}}))
+		}
+		keep := maxPushBody - utf8Len("\n"+text(locale, "partial")) - 1 - utf8Len("Allow tool: bash\nCommand: ") // 推送上留得下的字数
+		a := cmd(keep, "A")
+		assert.False(t, same(a, shown), "只有一件")
+		cmd(keep-1, "B")
+		assert.False(t, same(a, shown), "差别看得见")
+		cmd(keep, "B")
+		assert.True(t, same(a, shown), "差别被截掉了")
+		assert.False(t, same(a, wholeText), "站内显示全文")
+		acts, body, ok := pushActions(Message{Kind: KindInput, ThreadID: id, Locale: locale, Request: json.RawMessage(*a.Request), Unclear: true})
+		assert.True(t, ok)
+		assert.Empty(t, acts)
+		assert.Contains(t, body, text(locale, "partial"))
+	}
+}
+
 func TestAnswer(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")
@@ -240,6 +333,7 @@ func TestQuickAnswerAPI(t *testing.T) {
 	f.inputNotification(id, "r2", frame(map[string]any{"method": "confirm", "title": "Overwrite?", "message": "a.md exists"}))
 	f.inputNotification(id, "r3", frame(map[string]any{"method": "input", "title": "名字？"}))
 	r4 := f.inputNotification(id, "r4", uiFrame("r4"))
+	f.inputNotification(id, "r5", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf /", "options": []string{"Approve", "Deny"}}))
 	require.Empty(t, f.out.Resolved())
 	f.s.InputResolved(id, "r4")
 	f.flush()
@@ -251,9 +345,13 @@ func TestQuickAnswerAPI(t *testing.T) {
 	for _, n := range list.Notifications {
 		got[n.Body] = n.QuickAnswer
 	}
-	require.Len(t, got, 4)
+	require.Len(t, got, 5)
 	for body, q := range got {
 		switch {
+		case strings.Contains(body, "Critical pattern"):
+			require.NotNil(t, q)
+			assert.True(t, *q.High)
+			assert.Nil(t, q.Partial)
 		case strings.HasPrefix(body, "Allow tool"):
 			require.NotNil(t, q)
 			assert.Equal(t, long, q.Question)
