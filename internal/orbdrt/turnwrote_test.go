@@ -55,6 +55,9 @@ func TestTurnAgentWrote(t *testing.T) {
 	idx, err := f.r.readSnapshotIndex(t.Context(), f.top)
 	require.NoError(t, err)
 	s := *idx.find("t")
+	later := s
+	later.Turn, later.Started, later.Ended = "later", during.Add(30*time.Minute).UnixNano(), during.Add(2*time.Hour).UnixNano()
+	assert.Equal(t, map[string]map[string]bool{"t": {"cmd": true, "old": true}, "later": {"sub/late": true}}, f.r.agentWrote(f.top, &s, &later))
 	s.Thread = "../threads/T1"
 	assert.Empty(t, f.r.agentWrote(f.top, &s))
 	s.Thread = "" // 旧版本拍的没有

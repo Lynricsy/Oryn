@@ -319,10 +319,7 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	if err != nil {
 		return u, err
 	}
-	wrote := map[string]map[string]bool{}
-	for turn, s := range at {
-		wrote[turn] = r.agentWrote(repo.top, s)
-	}
+	wrote := r.agentWrote(repo.top, slices.Collect(maps.Values(at))...)
 	for i := range u.plan.items {
 		it := &u.plan.items[i]
 		it.ByAgent = slices.ContainsFunc(it.File.Turns, func(turn string) bool {

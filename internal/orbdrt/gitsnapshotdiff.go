@@ -60,7 +60,7 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 		}
 		res := apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated}
 		if idx, err := r.readSnapshotIndex(ctx, loc.top); err == nil {
-			wrote := r.agentWrote(loc.top, idx.find(turn))
+			wrote := r.agentWrote(loc.top, idx.find(turn))[turn]
 			for _, f := range files {
 				if wrote[f.Path] || (f.OldPath != nil && wrote[*f.OldPath]) {
 					res.ByAgent = append(res.ByAgent, f.Path)
