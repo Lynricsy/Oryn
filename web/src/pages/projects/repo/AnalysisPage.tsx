@@ -111,9 +111,17 @@ function Loaded({
 
 	const start = useMemo(() => startAt(model), [model]);
 	const normal = useMemo(() => defaultRange(model), [model]);
-	const at = sp.get("at") ?? start;
+	// 分享出去的地址可能过时：目录改了名、那天滚出了范围。失效的那一项当作没写
+	const asked = sp.get("at");
+	const at = useMemo(
+		() =>
+			asked !== null &&
+			(asked === "" || model.files.some((f) => f.path.startsWith(`${asked}/`)))
+				? asked
+				: start,
+		[asked, model, start],
+	);
 	const range = RANGES.find((r) => r === sp.get("r")) ?? normal;
-	const picked: Picked = { row: sp.get("row"), day: sp.get("day") };
 	const fold = useMemo(() => foldsLoose(model, at), [model, at]);
 	const cols = useMemo(() => columns(model, range), [model, range]);
 	const since = cols[0]?.start ?? 0;
@@ -121,6 +129,12 @@ function Loaded({
 		() => heatOf(model, cols, at, fold),
 		[model, cols, at, fold],
 	);
+	const row = sp.get("row");
+	const day = sp.get("day");
+	const lost =
+		(row !== null && !heat.rows.some((r) => r.name === row)) ||
+		(day !== null && !cols.some((c) => c.key === day));
+	const picked: Picked = lost ? { row: null, day: null } : { row, day };
 	const recent = useMemo(
 		() =>
 			[...new Set([...heat.all.values()].flatMap((c) => c.merges))].sort(
@@ -383,7 +397,7 @@ function Body({ project }: { project: Project }): ReactNode {
 				</Card>
 			) : model ? (
 				<Loaded project={project} model={model} />
-			) : data ? (
+			) : data && !q.isError ? (
 				<Computing data={data} />
 			) : (
 				q.isPending && <Skeleton variant="block" height={360} />

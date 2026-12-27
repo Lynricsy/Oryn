@@ -427,7 +427,8 @@ export function useRepoAnalysis(projectId: string) {
 			),
 		staleTime: 60_000,
 		retry: repoRetry,
-		refetchInterval: (q) => (q.state.data?.pending ? 1000 : false),
+		refetchInterval: (q) =>
+			q.state.data?.pending && q.state.status !== "error" ? 1000 : false,
 	});
 }
 

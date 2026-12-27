@@ -168,3 +168,10 @@ it("只有几次合入的仓库不给分组切换；一行改动都没有时说�
 	mount();
 	expect(await screen.findByText("还没有能分析的改动")).toBeInTheDocument();
 });
+
+it("地址里的目录或那天已经不在时当作没选", async () => {
+	mount("?at=old/dir&row=nope&day=2001-01-01");
+	const heat = await screen.findByTestId("analysis-heat");
+	expect(heat.querySelectorAll("[data-area]").length).toBeGreaterThan(0);
+	expect(screen.getByTestId("analysis-merges")).toHaveTextContent("最大的几次");
+});

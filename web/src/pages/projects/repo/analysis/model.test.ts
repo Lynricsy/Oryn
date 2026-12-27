@@ -137,7 +137,10 @@ it("代码量从现在的行数往回减，已经删掉的文件在它还在的�
 		{ "web/a.ts": 50 },
 	);
 	const g = growth(m, "", "dir", false);
-	expect(g.layers).toEqual([{ key: "web", values: [20, 50, 50] }]);
+	expect(g.layers).toEqual([
+		{ key: "web", values: [20, 50, 50] },
+		{ key: OTHER, values: [40, 40, 0] },
+	]);
 	expect(growth(m, "", "lang", false).layers[0]).toEqual({
 		key: "TypeScript",
 		values: [60, 90, 50],
@@ -339,4 +342,19 @@ it("矩形图铺满整块，面积按值分", () => {
 		[1, 1],
 	]);
 	expect(squarify([], { x: 0, y: 0, w: 10, h: 10 })).toEqual([]);
+});
+
+it("这段时间开始前两天加的功能，开始后就修，也算刚加完又修", () => {
+	const m = model(
+		[
+			[1, "fix: 修", [["a.ts", 1]]],
+			[3, "feat: 加", [["a.ts", 9]]],
+			[20, "fix: 早先的修复", [["a.ts", 1]]],
+		],
+		{ "a.ts": 11 },
+	);
+	const since = NOW - 2 * DAY;
+	expect(fileChurn(m, since, "")[0]?.quick.size).toBe(1);
+	expect(fileChurn(m, 0, "")[0]?.quick.size).toBe(1);
+	expect(fileChurn(m, 0, "")[0]?.fixes).toBe(2);
 });

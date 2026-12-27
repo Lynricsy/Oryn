@@ -1,5 +1,6 @@
 /** 分析页各块共用的外框与合入行。 */
 import {
+	type KeyboardEvent,
 	type ReactNode,
 	type RefObject,
 	useLayoutEffect,
@@ -85,6 +86,32 @@ export function useWidth<E extends HTMLElement>(): [
 		return () => ro.disconnect();
 	}, []);
 	return [ref, width];
+}
+
+/** 一组点只占一个 Tab 位，方向键在其中移动。`n` 是个数，元素用 `data-stop={i}` 标出。 */
+export function useStops(n: number): {
+	stop: number;
+	setStop: (i: number) => void;
+	onKeyDown: (e: KeyboardEvent<Element>) => void;
+} {
+	const [at, setStop] = useState(n - 1);
+	const stop = Math.max(0, Math.min(at, n - 1));
+	return {
+		stop,
+		setStop,
+		onKeyDown: (e) => {
+			const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
+				e.key
+			];
+			if (!step) return;
+			e.preventDefault();
+			const next = Math.max(0, Math.min(n - 1, stop + step));
+			setStop(next);
+			e.currentTarget
+				.querySelector<HTMLElement>(`[data-stop="${next}"]`)
+				?.focus();
+		},
+	};
 }
 
 export function useWho(): (m: Merge) => string {

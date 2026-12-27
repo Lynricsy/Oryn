@@ -389,6 +389,8 @@ export function growth(
 	at: string,
 	by: "dir" | "lang",
 	fold: boolean,
+	/** 至多单列几层，其余并进「其他」 */
+	most = 5,
 ): Growth {
 	const first = midnight(m.merges.at(-1)?.ts ?? m.now);
 	const days = Math.round((midnight(m.now) - first) / DAY) + 1;
@@ -415,7 +417,10 @@ export function growth(
 	for (const x of m.merges) {
 		const i = Math.max(
 			0,
-			Math.min(points - 1, Math.floor((x.ts - first) / DAY / step)),
+			Math.min(
+				points - 1,
+				Math.floor(Math.round((midnight(x.ts) - first) / DAY) / step),
+			),
 		);
 		for (const h of x.hits) {
 			const path = m.files[h.file]?.path ?? "";
@@ -435,8 +440,11 @@ export function growth(
 	});
 	const end = (l: { values: number[] }) => l.values.at(-1) ?? 0;
 	const live = all.filter((l) => end(l) > 0).sort((a, b) => end(b) - end(a));
-	const top = live.filter((l) => l.key !== OTHER).slice(0, at ? 8 : 5);
-	const rest = live.filter((l) => !top.includes(l));
+	const top = live.filter((l) => l.key !== OTHER).slice(0, most);
+	// 已经删光的层现在是 0 行，过去的行数也算进「其他」
+	const rest = all.filter(
+		(l) => !top.includes(l) && l.values.some((v) => v > 0),
+	);
 	if (rest.length)
 		top.push({
 			key: OTHER,
@@ -445,7 +453,9 @@ export function growth(
 			),
 		});
 	return {
-		times: Array.from({ length: points }, (_, i) => midnight(first, i * step)),
+		times: Array.from({ length: points }, (_, i) =>
+			midnight(first, Math.min(days - 1, i * step + step - 1)),
+		),
 		layers: top,
 	};
 }
@@ -581,24 +591,31 @@ export interface Churn {
 	quick: Set<Merge>;
 }
 
-/** 刚加完功能又修：这次是修复，而且之前 3 天里同一个文件加过功能。 */
-function quickFixes(merges: readonly Merge[]): Set<Merge> {
-	return new Set(
-		merges.filter(
-			(m, i) =>
-				m.fix &&
-				merges
-					.slice(i + 1)
-					.some((x) => x.feat && m.ts - x.ts >= 0 && m.ts - x.ts < 3 * DAY),
-		),
-	);
+const QUICK = 3 * DAY;
+
+/** 刚加完功能又修：这次是修复，而且之前 3 天里同一个文件加过功能。`merges` 新的在前，`feat` 是更早那次加功能的时刻。 */
+function quickFixes(merges: readonly Merge[], feat = 0): Set<Merge> {
+	const out = new Set<Merge>();
+	for (let i = merges.length - 1; i >= 0; i--) {
+		const m = merges[i] as Merge;
+		if (m.fix && m.ts - feat < QUICK) out.add(m);
+		if (m.feat) feat = Math.max(feat, m.ts);
+	}
+	return out;
 }
 
 /** 这段时间里每个代码文件改了几次、几次是修复。文档、翻译、已经删掉的不算。 */
 export function fileChurn(m: Model, since: number, at: string): Churn[] {
 	const by = new Map<number, Churn>();
+	/** 文件 → 这段时间之前 3 天里最近一次加功能 */
+	const before = new Map<number, number>();
 	for (const x of m.merges) {
-		if (x.ts < since) continue;
+		if (x.ts < since) {
+			if (x.feat && x.ts > since - QUICK)
+				for (const h of x.hits)
+					before.set(h.file, Math.max(x.ts, before.get(h.file) ?? 0));
+			continue;
+		}
 		for (const h of x.hits) {
 			const f = m.files[h.file];
 			if (!f || f.lines < 0 || f.soft || !inside(f.path, at)) continue;
@@ -617,7 +634,8 @@ export function fileChurn(m: Model, since: number, at: string): Churn[] {
 			if (x.fix) c.fixes++;
 		}
 	}
-	for (const c of by.values()) c.quick = quickFixes(c.merges);
+	for (const c of by.values())
+		c.quick = quickFixes(c.merges, before.get(c.file));
 	return [...by.values()];
 }
 

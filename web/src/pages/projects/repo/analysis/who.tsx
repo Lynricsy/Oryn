@@ -5,7 +5,7 @@ import { formatCount } from "../../../../lib/format";
 import { CommitLead } from "../CommitLead";
 import { useAnalysis } from "./context";
 import { byHour, type Heat, LOOSE, type Merge, type Person } from "./model";
-import { Block, MergeLine, useWho, useWidth } from "./parts";
+import { Block, MergeLine, useStops, useWho, useWidth } from "./parts";
 import { showTip, Tip, tipProps } from "./tip";
 
 const PEOPLE = 8;
@@ -153,6 +153,10 @@ export function MergeHours({ merges }: { merges: Merge[] }): ReactNode {
 		);
 	}, [i18n.language]);
 	const most = Math.max(1, ...week.flat().map((c) => c.length));
+	const slots = week.flatMap((row, d) =>
+		row.flatMap((list, h) => (list.length ? [{ d, h, list }] : [])),
+	);
+	const { stop, setStop, onKeyDown } = useStops(slots.length);
 	const w = width - LEFT;
 	const height = ROW_H * 7 + 48;
 	const base = (d: number) => 56 + d * ROW_H;
@@ -186,7 +190,12 @@ export function MergeHours({ merges }: { merges: Merge[] }): ReactNode {
 		>
 			<div ref={ref} className="relative" style={{ height }}>
 				{width > 0 && (
-					<svg width={width} height={height} className="block">
+					<svg
+						width={width}
+						height={height}
+						className="block"
+						onKeyDown={onKeyDown}
+					>
 						<title>{t("projectRepo.analysis.hours.title")}</title>
 						{[0, 6, 12, 18].map((h) => (
 							<g key={h} aria-hidden>
@@ -210,39 +219,43 @@ export function MergeHours({ merges }: { merges: Merge[] }): ReactNode {
 								</text>
 							</g>
 						))}
-						{week.flatMap((row, d) =>
-							row.map(
-								(list, h) =>
-									list.length > 0 && (
-										// biome-ignore lint/a11y/useSemanticElements: 画在 SVG 里的热区
-										<rect
-											key={slot(d, h)}
-											role="button"
-											tabIndex={-1}
-											aria-label={`${slot(d, h)}，${times(list.length)}`}
-											x={x(h)}
-											y={base(d) - ROW_H}
-											width={w / 24}
-											height={ROW_H}
-											className="cursor-pointer fill-transparent hover:fill-[color-mix(in_oklab,var(--text)_9%,transparent)]"
-											onClick={() => {
-												showTip(null);
-												open({
-													title: slot(d, h),
-													facts: [times(list.length)],
-													merges: list,
-												});
-											}}
-											onKeyDown={() => {}}
-											{...tipProps(() => (
-												<Tip title={slot(d, h)}>
-													<p>{times(list.length)}</p>
-												</Tip>
-											))}
-										/>
-									),
-							),
-						)}
+						{slots.map(({ d, h, list }, i) => {
+							const show = () => {
+								setStop(i);
+								showTip(null);
+								open({
+									title: slot(d, h),
+									facts: [times(list.length)],
+									merges: list,
+								});
+							};
+							return (
+								// biome-ignore lint/a11y/useSemanticElements: 画在 SVG 里的热区
+								<rect
+									key={slot(d, h)}
+									role="button"
+									data-stop={i}
+									tabIndex={stop === i ? 0 : -1}
+									aria-label={`${slot(d, h)}，${times(list.length)}`}
+									x={x(h)}
+									y={base(d) - ROW_H}
+									width={w / 24}
+									height={ROW_H}
+									className="cursor-pointer fill-transparent hover:fill-[color-mix(in_oklab,var(--text)_9%,transparent)]"
+									onClick={show}
+									onKeyDown={(e) => {
+										if (e.key !== "Enter" && e.key !== " ") return;
+										e.preventDefault();
+										show();
+									}}
+									{...tipProps(() => (
+										<Tip title={slot(d, h)}>
+											<p>{times(list.length)}</p>
+										</Tip>
+									))}
+								/>
+							);
+						})}
 					</svg>
 				)}
 			</div>
