@@ -415,14 +415,15 @@ func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, 
 	})
 }
 
-// buildTail 读活动分支上 seq ≥ from 的消息条目载荷（逐页读、逐条清洗，原始载荷不累积）并从第 start 块起装块。
+// buildTail 读活动分支上 seq ≥ from 的消息与 custom_message（主人运行的技能靠它分轮）条目载荷（逐页读、逐条清洗，原始载荷
+// 不累积）并从第 start 块起装块。
 // 读完时 next 为 nil，chunks 是从第 start 块到最后一块。超出读取或重建预算且已能定稿时提前停下：chunks 只含已定稿的块，
 // next 是下一轮从它重建的那一块；读到 4 倍读取预算仍定稿不了一块时报错（按写入失败退避）。
 func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, branch []transcript.Entry, start int, from int64,
 	redact func(string) string) (chunks []Chunk, next *Chunk, err error) {
 	var seqs []int64
 	for _, e := range branch {
-		if e.Seq >= from && e.Type == "message" {
+		if e.Seq >= from && (e.Type == "message" || e.Type == "custom_message") {
 			seqs = append(seqs, e.Seq)
 		}
 	}

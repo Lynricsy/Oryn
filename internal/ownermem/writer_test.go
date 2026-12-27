@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // thread 建一个线程：n 个主人回合（每个回合一条主人消息 + 一条回复），最后一条消息在 lastAgo 之前。
@@ -509,6 +510,65 @@ func TestWriterSplitsRetainRequests(t *testing.T) {
 	assert.Equal(t, len(chunks), e.retainCount(), "每块超过请求预算：一块一个请求")
 	for i := range e.retainCount() {
 		assert.Len(t, e.hs.retainedDocs(i), 1)
+	}
+}
+
+// 主人运行技能开始的几轮边写边存：每轮的答复各自留全，写进去的与直接整条重建的相同。
+func TestWriterOwnerSkillTurns(t *testing.T) {
+	for _, kind := range []string{"work", "assistant"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", kind, "idle", 16, time.Hour)
+			require.Equal(t, 1, e.scan(t))
+			leaf, seq := "e31", 0
+			var branch []transcript.Entry
+			add := func(typ string, payload map[string]any) {
+				t.Helper()
+				seq++
+				id, parent, ts := fmt.Sprintf("s%d", seq), leaf, e.now.UnixMilli()
+				payload["type"] = typ
+				b, err := json.Marshal(payload)
+				require.NoError(t, err)
+				_, err = e.st.Q.UpsertEntry(ctx, db.UpsertEntryParams{
+					ThreadID: "x", File: "s.jsonl", EntryID: id, ParentID: &parent, Type: typ, Ts: &ts, Payload: b,
+				})
+				require.NoError(t, err)
+				leaf = id
+			}
+			var answers []string
+			for i := range 6 {
+				e.now = e.now.Add(2 * time.Hour)
+				add("custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": "技能正文"})
+				a := fmt.Sprintf("第 %d 次技能", i) + strings.Repeat("答", 590)
+				answers = append(answers, a)
+				add("message", map[string]any{"message": map[string]any{"role": "assistant", "stopReason": "stop", "content": a}})
+				e.touch(t, "x", time.Hour)
+				require.Equal(t, 1, e.scan(t))
+			}
+			rows, err := e.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: "x", Limit: 1000})
+			require.NoError(t, err)
+			for _, r := range rows {
+				branch = append(branch, transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, TS: r.Ts, Payload: r.Payload})
+			}
+			want := ownermem.Build(ownermem.ThreadMeta{ID: "x", Kind: kind, Title: "标题x", State: "idle"}, branch, nil)
+			chunks, err := e.st.Q.ListOwnerMemoryChunks(ctx, "x")
+			require.NoError(t, err)
+			require.Len(t, chunks, len(want))
+			body := ""
+			for i, c := range want {
+				assert.Equal(t, c.Hash, chunks[i].Hash, "第 %d 块与整条重建一致", i)
+				for _, it := range c.Items {
+					body += it.Content + "\n"
+				}
+			}
+			for _, a := range answers {
+				assert.Contains(t, body, a)
+			}
+			assert.NotContains(t, body, "技能正文")
+			e.requireSameAsFullRebuild(t, "x")
+		})
 	}
 }
 
