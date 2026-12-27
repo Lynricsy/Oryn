@@ -460,7 +460,14 @@ function useFlip(open: boolean) {
 	return { box, remember };
 }
 
-export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
+export function ReviewRail({
+	threadId,
+	stay,
+}: {
+	threadId: string;
+	/** 手机往上翻、别的各节都收起时也留着 */
+	stay: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const phone = useBreakpoint() === "compact";
 	const doer = useDoer(threadId);
@@ -493,7 +500,12 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 	const total = totalsOf(detail.steps, now);
 	const settled = !active && review.state !== "asking";
 	return (
-		<div ref={box} data-testid="review-rail" data-review={review.state}>
+		<div
+			ref={box}
+			data-testid="review-rail"
+			data-review={review.state}
+			data-dock-stay={stay && active && !open ? "" : undefined}
+		>
 			{open ? (
 				<Flow
 					threadId={threadId}
@@ -528,5 +540,24 @@ export function ReviewRail({ threadId }: { threadId: string }): ReactNode {
 				</button>
 			)}
 		</div>
+	);
+}
+
+/** 挤的时候的进度行：只留轮到谁、第几次。 */
+export function ReviewChip({ threadId }: { threadId: string }): ReactNode {
+	const { t } = useTranslation();
+	const faceOf = useFaceOf();
+	const doer = useDoer(threadId);
+	const { detail } = useReview(threadId);
+	const live = stopsOf(t, detail, doer).find((n) => n.tone === "live");
+	if (!detail.review || !live?.who) return null;
+	return (
+		<span
+			data-testid="review-chip"
+			className="-ml-1 inline-flex shrink-0 items-center gap-1 font-medium text-fg"
+		>
+			<MoodFace face={faceOf(live.who)} size={18} ring="running" />
+			{nowText(t, detail.review)}
+		</span>
 	);
 }
