@@ -8,6 +8,7 @@ import {
 	memo,
 	type ReactNode,
 	useContext,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -65,6 +66,12 @@ function ToolButton({
 	);
 }
 
+/** 折行也放不下、只能横滑时标 `data-wide`：各列改按内容铺开。否则看不见的列挤成好几行，看得见的部分下面空出一截。 */
+function markWide(frame: HTMLElement): void {
+	delete frame.dataset.wide;
+	if (frame.scrollWidth > frame.clientWidth + 1) frame.dataset.wide = "";
+}
+
 export const MdTable = memo(function MdTable({
 	children,
 	position,
@@ -76,6 +83,22 @@ export const MdTable = memo(function MdTable({
 	const source = useContext(MarkdownSourceContext);
 	const frame = useRef<HTMLDivElement | null>(null);
 	const table = useRef<HTMLTableElement | null>(null);
+	// 每次内容变了都量；框的宽度变了（旋转屏幕、拖侧栏）再量
+	useLayoutEffect(() => {
+		if (frame.current) markWide(frame.current);
+	});
+	useLayoutEffect(() => {
+		const el = frame.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		let width = el.clientWidth;
+		const ro = new ResizeObserver(() => {
+			if (el.clientWidth === width) return;
+			width = el.clientWidth;
+			markWide(el);
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, []);
 	const canCopyImage =
 		typeof ClipboardItem !== "undefined" &&
 		typeof navigator.clipboard?.write === "function";

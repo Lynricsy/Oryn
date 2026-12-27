@@ -724,6 +724,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetReviews(s.Checks)
 	s.Checks.SetMoved(s.Coord.ReviewMoved)
 	s.Threads.SetReviewAnswered(s.Checks.Answered)
+	s.Threads.SetKnownSecrets(known)
 	s.Checks.SetSecrets(func(ctx context.Context) (*redact.Redactor, error) {
 		set, err := known.Load(ctx)
 		if err != nil {

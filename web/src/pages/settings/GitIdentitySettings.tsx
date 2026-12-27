@@ -143,7 +143,11 @@ export default function GitIdentitySettings(): ReactNode {
 	const q = useGitIdentity();
 	const id = q.data?.identity;
 	return (
-		<Group id="git-identity" title={t("gitIdentity.title")}>
+		<Group
+			id="git-identity"
+			title={t("gitIdentity.title")}
+			tip={t("gitIdentity.hint")}
+		>
 			<GroupPanel>
 				{q.isPending && <Skeleton variant="block" height={140} />}
 				<LoadError query={q} />
@@ -163,9 +167,6 @@ export default function GitIdentitySettings(): ReactNode {
 						<GitIdentityForm initial={id} />
 					</>
 				)}
-				<p className="border-border border-t pt-2.5 text-xs/normal text-muted">
-					{t("gitIdentity.hint")}
-				</p>
 			</GroupPanel>
 		</Group>
 	);

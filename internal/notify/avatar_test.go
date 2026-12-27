@@ -91,13 +91,14 @@ func TestNotificationAvatarResolution(t *testing.T) {
 	assert.Equal(t, apigen.NotificationAvatarKindThread, av.Kind)
 	assert.Nil(t, av.Icon)
 
-	// 全局助手主线 & 对话：未自定义助手头像 → assistant + 空 icon/hash（不跟随 Agent 身份 🤖）
+	// 全局助手主线 & 对话：没设过助手头像 → 缺省白狐的静态小头像（不跟随 Agent 身份 🤖）
 	for _, tid := range []string{assistantMain, assistantChat} {
 		av := byThread[tid].Avatar
 		require.NotNil(t, av)
 		assert.Equal(t, apigen.NotificationAvatarKindAssistant, av.Kind)
 		assert.Nil(t, av.Icon)
-		assert.Nil(t, av.Hash)
+		require.NotNil(t, av.Hash)
+		assert.Len(t, *av.Hash, 8)
 	}
 
 	// 系统通知：预算告警 → system；后台研究预算告警 (/settings/assistant) → assistant

@@ -199,6 +199,7 @@ function PairGroup() {
 				<GroupRow
 					icon="browser"
 					title={t("devices.browserRelay.title")}
+					tip={t("devices.browserRelay.tip")}
 					meta={t("devices.browserRelay.hint")}
 					trailing={
 						relayClients.data && (
