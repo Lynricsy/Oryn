@@ -48,6 +48,13 @@ export type OutlineTurn = Schemas["ThreadOutlineTurn"];
 export const isQuestion = (turn: RailTurn | undefined): boolean =>
 	!!turn && (turn.message !== null || turn.outline !== undefined);
 
+/** 序号落在哪一问（下标）；`turns` 按序号升序。 */
+export const turnAt = (turns: readonly RailTurn[], seq: number): number =>
+	Math.max(
+		0,
+		turns.findLastIndex((x) => x.seq <= seq),
+	);
+
 const weights = new WeakMap<object, number>();
 
 /** 一条消息的文字量：只数正文，过程与工具输出不算（多半收着）。 */

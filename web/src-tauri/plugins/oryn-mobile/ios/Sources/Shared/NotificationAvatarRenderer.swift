@@ -42,17 +42,9 @@ enum NotificationAvatarRenderer {
     return CGFont(provider)
   }()
 
-  /// 前台收到全局助手头像信息时更新共享 Keychain 缓存（128×128 圆形 PNG），供 NSE 后台推送按 hash 零网络复用。
-  static func cacheAssistantAvatar(_ avatar: NotifyAvatarArgs?) {
-    guard let avatar = avatar, avatar.kind == "assistant" else { return }
-    let hasIcon = avatar.icon.map { !$0.isEmpty } ?? false
-    let hasImage = avatar.image.map { !$0.isEmpty } ?? false
-    let hash = avatar.hash.flatMap { $0.isEmpty ? nil : $0 }
-    if !hasIcon && !hasImage && hash == nil {
-      clearAssistantAvatarCache()
-      return
-    }
-    guard let hash = hash, let raw = avatar.image, !raw.isEmpty else { return }
+  /// 更新共享 Keychain 里主 Bot 的头像（128×128 圆形 PNG），供 NSE 后台推送按 hash 零网络复用。
+  /// 只由身份同步调用：通知带的可能是别的 Bot 的头像，不写进来。
+  private static func cacheAssistantAvatar(raw: String, hash: String) {
     if let existing = PushKeyStore.readShared(assistantHashAccount),
       String(data: existing, encoding: .utf8) == hash,
       PushKeyStore.readShared(assistantImageAccount) != nil
@@ -76,9 +68,7 @@ enum NotificationAvatarRenderer {
       clearAssistantAvatarCache()
       return
     }
-    let hash = avatarDigest(kind: "image", value: raw)
-    cacheAssistantAvatar(
-      NotifyAvatarArgs(kind: "assistant", icon: icon, color: nil, image: raw, hash: hash))
+    cacheAssistantAvatar(raw: raw, hash: avatarDigest(kind: "image", value: raw))
   }
 
   /// 与服务端 `internal/notify/avatar.go` 的 `avatarDigest` 保持字节级一致：`sha256(kind + "\0" + val)[:8]`。

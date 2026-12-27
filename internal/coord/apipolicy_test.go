@@ -8,7 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// 规格里的每个操作都必须先分类：新增接口而没加策略时本测试失败。
+// 规格里的每个操作都必须先分类：新增接口而没加策略、删了接口而没删策略时本测试失败，并列出是哪几个。
+// 不核对各级的总数：并行的 PR 都得改同一个数字，它又说不出错在哪里。
 func TestAPIPolicyComplete(t *testing.T) {
 	routes := apiRoutes()
 	var missing, extra []string
@@ -27,14 +28,12 @@ func TestAPIPolicyComplete(t *testing.T) {
 		t.Fatalf("策略表与规格不一致：缺少 %v；多余 %v", missing, extra)
 	}
 
-	counts := map[opClass]int{}
 	var reviewed []string
 	domains := map[string]bool{}
 	for _, d := range apiDomains {
 		domains[d.Name] = true
 	}
 	for op, p := range apiPolicy {
-		counts[p.Class]++
 		rt := routes[op]
 		if p.Review {
 			reviewed = append(reviewed, op)
@@ -94,12 +93,6 @@ func TestAPIPolicyComplete(t *testing.T) {
 		}
 		if p.ConfirmWhen != nil && (p.Class != opWrite || p.ConfirmNote == "") {
 			t.Errorf("%s: ConfirmWhen 只用于 write 且必须有 ConfirmNote", op)
-		}
-	}
-	want := map[opClass]int{opRead: 204, opWrite: 96, opConfirm: 84, opDeny: 315}
-	for c, n := range want {
-		if counts[c] != n {
-			t.Errorf("%s 数量 = %d, want %d", c, counts[c], n)
 		}
 	}
 	// M42：对外类 write 操作过守门人
