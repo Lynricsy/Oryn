@@ -117,9 +117,9 @@ type unit struct {
 // （db.ListEntriesAfter），以 threads.leaf_entry_id 为 leaf 求活动分支，做法同 coord.(*Service).activeBranch。
 // redact 对每段文本做密钥脱敏（通常包一层 share.(*Service).RedactText），为 nil 时不脱敏。
 //
-// 只从 message 条目取正文（主人运行的技能只用来分轮，正文不写入）：user 消息里 transcript.IsAutomatedUserText 为真的是
-// 自动消息，其余是主人消息；assistant 只取 text 块；其余角色（toolResult 等）、thinking 与工具调用一律丢弃。kind 不认识或
-// 线程里没有任何主人消息时返回 nil。
+// 只取 message 条目与主人运行的技能：user 消息里 transcript.IsAutomatedUserText 为真的是自动消息，其余是主人消息；技能取主人
+// 自己写的要求，同样这样分，没写要求时只记技能名，技能正文不写入；assistant 只取 text 块；其余角色（toolResult 等）、thinking
+// 与工具调用一律丢弃。kind 不认识或线程里没有任何主人消息时返回 nil。
 func Build(meta ThreadMeta, branch []transcript.Entry, redact func(string) string) []Chunk {
 	src := SourceKindOf(meta.Kind)
 	if src == "" {
@@ -180,8 +180,8 @@ func headContext(meta ThreadMeta, redact func(string) string) string {
 // rowCleaner 逐条把活动分支清洗成行：去标签块、脱敏、省略长代码块、截断；空文本丢弃；keepAuto 为假时丢弃自动消息。
 // 同一轮里说完的几段答复（顾问提醒后的更正、后台任务结束后的补充）合成一行，合起来仍不超过 replyRunes；保留第一段的 seq，从
 // 它起重新清洗得到同样的行。一轮里没有说完的答复时留最后一条中途说明。中间隔着被丢弃的自动消息或空消息时是另一轮，只留后一轮
-// 的；中间隔着主人运行的技能时是主人开始的另一轮，两轮各成一行。主线切换之后（speech）助手的草稿丢弃，相邻的已发送消息
-// 依次合并。逐条喂入，调用方读完一页条目即可丢掉原始载荷，内存只随清洗后的行增长。
+// 的。主线切换之后（speech）助手的草稿丢弃，相邻的已发送消息依次合并。逐条喂入，调用方读完一页条目即可丢掉
+// 原始载荷，内存只随清洗后的行增长。
 type rowCleaner struct {
 	redact   func(string) string
 	keepAuto bool
@@ -192,19 +192,19 @@ type rowCleaner struct {
 	said []string
 	// newTurn：最后一行之后来过一条没有留成行的 user 消息。
 	newTurn bool
-	// skill：最后一行之后主人运行过技能。
-	skill bool
 }
 
 func (c *rowCleaner) add(e transcript.Entry) {
 	if !transcript.IsMainFile(e.File) {
 		return
 	}
-	if transcript.IsOwnerSkill(e) {
-		c.skill = true
-		return
-	}
 	m, ok := transcript.ParseMessage(e)
+	if name, request, skill := transcript.OwnerSkill(e); skill {
+		if strings.TrimSpace(request) == "" {
+			request = "（运行技能 " + name + "）"
+		}
+		m, ok = transcript.Message{Role: "user", Text: request}, true
+	}
 	if !ok {
 		return
 	}
@@ -232,7 +232,7 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		return
 	}
 	r.seq, r.ts = e.Seq, e.TS
-	if n := len(c.rows); r.role == roleAssistant && !c.skill && n > 0 && c.rows[n-1].role == roleAssistant {
+	if n := len(c.rows); r.role == roleAssistant && n > 0 && c.rows[n-1].role == roleAssistant {
 		last := &c.rows[n-1]
 		// 主线的已发送消息不分轮
 		if same := !c.newTurn || c.speech.After(e); same && len(c.said) > 0 {
@@ -251,7 +251,7 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		*last, c.newTurn = r, false
 		return
 	}
-	c.said, c.newTurn, c.skill = nil, false, false
+	c.said, c.newTurn = nil, false
 	if r.role == roleAssistant {
 		c.said = said(done, r.text)
 	}
@@ -343,20 +343,14 @@ func truncRunes(s string, n int) string {
 	return string([]rune(s)[:n]) + truncMark
 }
 
-// convChunks 构造助手对话的块：每条主人消息一个 item（带上它回应的前一条助手回复）；后面没有紧跟主人消息的助手回复
-// （末尾的，或下一轮由主人运行的技能开始的）各成一个只含该回复的 item。
+// convChunks 构造助手对话的块：每条主人消息一个 item（带上它回应的前一条助手回复），
+// 最后一条主人消息之后若还有助手回复，再加一个只含该回复的 item。
 func convChunks(meta ThreadMeta, rows []row, redact func(string) string, start int) []Chunk {
 	var units []unit
 	var prev *row
-	alone := func() {
-		if prev != nil {
-			units = append(units, unit{rows: []row{*prev}, text: "助手：" + prev.text})
-		}
-	}
 	for i := range rows {
 		r := rows[i]
 		if r.role == roleAssistant {
-			alone()
 			prev = &rows[i]
 			continue
 		}
@@ -370,7 +364,9 @@ func convChunks(meta ThreadMeta, rows []row, redact func(string) string, start i
 		u.text += "主人：" + r.text
 		units = append(units, u)
 	}
-	alone()
+	if prev != nil {
+		units = append(units, unit{rows: []row{*prev}, text: "助手：" + prev.text})
+	}
 	ctx := convContext(meta, redact)
 	return finish(SourceConv, meta.ID, start, pack(units), func(us []unit, _ bool) []RetainItem {
 		items := make([]RetainItem, 0, len(us))
