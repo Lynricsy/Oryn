@@ -228,6 +228,13 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		// embeds：推送前要查出该条目登记的快照（带了 embeds 的消息，或重发的可带快照的消息——库里可能有首次的快照）
 		embeds bool
 	}
+	if t.veiled != nil {
+		lines, err := s.veilLines(ctx, p.Lines)
+		if err != nil {
+			return apigen.LinkCtlEntriesAppendResult{}, err
+		}
+		p.Lines, p.Embeds = lines, nil // 快照是文件原文，遮不了
+	}
 	main := isMainFile(p.File)
 	resending := t.resetting[p.File]
 	var resentSeq int64

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -329,12 +330,15 @@ func TestCheckPassesAndCleansUp(t *testing.T) {
 	assert.Zero(t, asked)
 }
 
-// 没查成的每一种都不能显示成通过或要改。
 // 检查环境里有项目的密钥：查的 agent 把值写进结论或没查成的原因里，存下来的也没有原文。
 func TestCheckHidesSecrets(t *testing.T) {
 	const key = "wh-live-5up3rS3cretValue"
 	e := newEnv(t)
+	var down atomic.Bool
 	e.secrets = func(context.Context) (*redact.Redactor, error) {
+		if down.Load() {
+			return nil, errors.New("db closed")
+		}
 		return redact.New([]redact.Value{{ID: "PAY_KEY", Secret: key}}), nil
 	}
 	e.boot()
@@ -353,14 +357,14 @@ func TestCheckHidesSecrets(t *testing.T) {
 	assert.NotContains(t, e.ended(id, StateFailed, ReasonAgent).Detail, key)
 
 	// 密钥读不出来：说不准有没有，不存结论，也不算通过
-	e.secrets = func(context.Context) (*redact.Redactor, error) { return nil, errors.New("db closed") }
-	e.boot()
 	id = e.start()
 	e.running(id)
+	down.Store(true)
 	e.reply(id, fence(passBody))
 	assert.Empty(t, e.ended(id, StateFailed, ReasonAgent).Verdict)
 }
 
+// 没查成的每一种都不能显示成通过或要改。
 func TestCheckFailures(t *testing.T) {
 	t.Run("没给结论：催一次，还不给就是没查成", func(t *testing.T) {
 		e := newEnv(t)

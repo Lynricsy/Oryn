@@ -713,6 +713,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
 	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs)
+	s.Threads.SetKnownSecrets(known)
 	s.Checks.SetSecrets(func(ctx context.Context) (*redact.Redactor, error) {
 		set, err := known.Load(ctx)
 		if err != nil {
