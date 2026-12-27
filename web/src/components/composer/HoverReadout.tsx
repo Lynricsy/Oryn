@@ -19,6 +19,7 @@ export function HoverReadout({
 	label,
 	className = "",
 	align = "start",
+	cardClass = "",
 	card: content,
 	children,
 }: {
@@ -28,6 +29,7 @@ export function HoverReadout({
 	className?: string;
 	/** 详情卡和按钮的左缘还是右缘对齐 */
 	align?: "start" | "end";
+	cardClass?: string;
 	card: ReactNode;
 	children: ReactNode;
 }): ReactNode {
@@ -102,7 +104,7 @@ export function HoverReadout({
 					gap={8}
 					bare
 					motion={false}
-					className="w-72 max-w-[calc(100vw-1rem)] p-3"
+					className={`w-72 max-w-[calc(100vw-1rem)] p-3 ${cardClass}`}
 					onPointerEnter={hold}
 					onPointerLeave={(e) => mouse(e) && schedule(false, CLOSE_DELAY)}
 					onBlur={onBlur}

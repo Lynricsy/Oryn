@@ -20,6 +20,7 @@ import {
 } from "../../api/relay-quota-queries";
 import {
 	AccountCard,
+	QUOTA_COLUMNS,
 	QuotaLogo,
 	quotaPercent,
 } from "../../components/stats/quota/AccountCard";
@@ -573,12 +574,17 @@ function Reading({
 				</Result>
 			)}
 			{views.length > 0 ? (
-				<div className="stats-viz flex flex-col divide-y divide-border rounded-md bg-[var(--stats-card)] px-3.5">
+				<div
+					className={`stats-viz ${QUOTA_COLUMNS} divide-y divide-border rounded-md bg-[var(--stats-card)] px-3.5`}
+				>
 					{views.map((a, i) => {
 						const raw = reading.accounts[i];
 						return (
 							raw && (
-								<div key={a.key} className="py-3">
+								<div
+									key={a.key}
+									className="col-span-full grid grid-cols-subgrid py-3 *:col-span-full"
+								>
 									<AccountCard
 										a={viewQuota(a, now)}
 										now={now}
@@ -589,7 +595,7 @@ function Reading({
 												? t("relayQuota.duplicate")
 												: undefined
 										}
-										className=""
+										aligned
 									/>
 									{binder(raw)}
 								</div>

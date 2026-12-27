@@ -243,9 +243,7 @@ function WeekAhead({
 						const said =
 							o.kind === "early"
 								? t("stats.quota.runsOut", { at: hour.format(o.at) })
-								: o.kind === "unsure"
-									? t("stats.quota.weekUnsure")
-									: t("stats.quota.resetAt", { at: hour.format(reset) });
+								: t("stats.quota.resetAt", { at: hour.format(reset) });
 						const level = levelOf(w);
 						const tone = LEVEL_TEXT[level];
 						return (

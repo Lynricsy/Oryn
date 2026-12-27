@@ -7,10 +7,11 @@ import { memo, type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useModelCatalog } from "../../api/model-catalog-queries";
+import { useRelayQuotaAfterReply } from "../../api/relay-quota-queries";
 import { formatRelative } from "../../lib/format";
 import { reducedMotion } from "../../lib/motion";
 import { useThread } from "../../state/stores";
-import { lastCredential } from "../../state/transcript";
+import { lastCredential, lastReply } from "../../state/transcript";
 import {
 	amountText,
 	QuotaLogo,
@@ -23,6 +24,7 @@ import {
 	LEVEL_BAR,
 	type Level,
 	levelOf,
+	spanText,
 } from "../stats/quota/quota";
 import { leadWindow, type Readout, readoutOf } from "../stats/quota/readout";
 import { bindingCovers, bindingOf, providerModels } from "../stats/quota/relay";
@@ -71,6 +73,10 @@ function useModelQuota(threadId: string) {
 	const { every, now, logins, relays } = useQuota();
 	const catalog = useModelCatalog();
 	const last = useThread(threadId, (s) => lastCredential(s.entries, provider));
+	useRelayQuotaAfterReply(
+		provider,
+		useThread(threadId, (s) => lastReply(s.entries)?.entryId),
+	);
 	const relay = relays.data?.providers.find((p) => p.provider === provider);
 	const bound = useMemo(() => {
 		if (!relay) return undefined;
@@ -147,6 +153,8 @@ export const QuotaReadout = memo(function QuotaReadout({
 		<HoverReadout
 			testId="quota-readout"
 			align="end"
+			// 数字密，底下的字透上来会看串：底做实
+			cardClass="[--glass:var(--panel)] [[data-theme=dark]_&]:[--glass:var(--raised)] before:backdrop-filter-none"
 			label={`${said.join("，")}，${t("quotaBar.more")}`}
 			card={
 				<Panel
@@ -326,11 +334,15 @@ function Panel({
 	const { t } = useTranslation();
 	const many = accounts.length > 1;
 	return (
-		<div className="stats-viz text-xs">
+		<div className="stats-viz flex min-h-0 flex-col text-xs">
 			{r.kind === "accounts" && (
 				<p className="mb-2.5 font-medium text-fg">{t("quotaBar.unknown")}</p>
 			)}
-			<div className="flex flex-col divide-y divide-border">
+			{/* 账号多时只滚这一段 */}
+			<div
+				data-testid="quota-accounts"
+				className="-mr-3 min-h-0 divide-y divide-border overflow-y-auto overscroll-contain pr-3"
+			>
 				{accounts.map((a) => (
 					<section key={a.key} className="py-3 first:pt-0">
 						<div className="flex min-w-0 items-center gap-1.5">
@@ -388,7 +400,7 @@ function Panel({
 			</div>
 			<Link
 				to="/stats/quota"
-				className="tap block pt-1 text-center font-medium text-muted hover:text-fg"
+				className="tap block shrink-0 pt-2 text-center font-medium text-muted hover:text-fg"
 			>
 				{t("quotaBar.page")}
 			</Link>
@@ -433,9 +445,9 @@ function Windows({
 		<div className={a.stale ? "opacity-60" : ""}>
 			{lead && (
 				<div className="mt-1.5">
-					<p className="flex items-baseline gap-2">
+					<p className="flex flex-wrap items-baseline gap-x-2">
 						<span
-							className={`font-semibold text-fg ${big ? "text-xl" : "text-sm"}`}
+							className={`shrink-0 font-semibold text-fg ${big ? "text-xl" : "text-sm"}`}
 						>
 							{lead.used === undefined
 								? amountText(lead, "used") || "–"
@@ -445,7 +457,12 @@ function Windows({
 						<span
 							className={`ml-auto shrink-0 text-2xs ${INK[levelOf(lead)] || "text-faint"}`}
 						>
-							{statusText(lead, now, lang, t)}
+							{/* 100% 和红色已经说了用完，这里只写几点恢复 */}
+							{lead.outlook.kind === "out" && lead.resetsAt
+								? t("stats.quota.resets", {
+										v: spanText(lead.resetsAt - now, lang),
+									})
+								: statusText(lead, now, lang, t)}
 						</span>
 					</p>
 					{lead.used !== undefined && (

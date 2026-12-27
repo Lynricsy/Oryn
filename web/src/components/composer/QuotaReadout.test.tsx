@@ -1,10 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockServer } from "../../mock/server";
 import type { SessionState } from "../../omp/types";
-import { getThreadStore, resetThreadStores } from "../../state/stores";
+import {
+	getThreadStore,
+	resetThreadStores,
+	type ThreadMessage,
+} from "../../state/stores";
 import { clip, QuotaReadout } from "./QuotaReadout";
 
 const TID = "T-quota-test";
@@ -29,8 +39,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function model(provider: string, id: string) {
-	getThreadStore(TID)
+function model(provider: string, id: string, thread = TID) {
+	getThreadStore(thread)
 		.getState()
 		.patchLocal({
 			state: { model: { provider, id, name: id } } as unknown as SessionState,
@@ -52,6 +62,39 @@ function accounts(...used: number[]) {
 			{ windowMs: 5 * HOUR, usedFraction, resetsAt: Date.now() + HOUR },
 		],
 	}));
+}
+
+let seq = 0;
+/** 来了一条新回复；`credentialId` 是它用的登录账号 */
+function reply(provider: string, credentialId?: number, thread = TID) {
+	const entryId = `e${++seq}`;
+	const message = {
+		role: "assistant",
+		content: [{ type: "text", text: "好" }],
+		provider,
+		credentialId,
+	};
+	act(() =>
+		getThreadStore(thread)
+			.getState()
+			.apply([
+				{
+					type: "entries",
+					msg: {
+						entries: [
+							{
+								seq,
+								file: "s.jsonl",
+								entryId,
+								type: "message",
+								payload: { message },
+							},
+						],
+						leafEntryId: entryId,
+					},
+				} as unknown as ThreadMessage,
+			]),
+	);
 }
 
 function mount(onOpen?: () => void) {
@@ -171,4 +214,79 @@ it("直接登录读不到时，反代的额度照常显示", async () => {
 	expect(await screen.findByTestId("quota-readout")).toHaveTextContent(
 		"5小时40%",
 	);
+});
+
+it("直接登录两个账号：换号后写新用的那个，回复没带编号就只写个数；两条对话各看各的", async () => {
+	const other = "T-quota-other";
+	const codex = server.providerLogins.providers.find(
+		(p) => p.provider === "openai-codex",
+	);
+	const login = (id: number, usedFraction: number) => ({
+		id,
+		type: "oauth" as const,
+		email: `${id}@example.com`,
+		quota: {
+			fetchedAt: Date.now(),
+			limits: [
+				{
+					label: "5 hours",
+					windowMs: 5 * HOUR,
+					usedFraction,
+					resetsAt: Date.now() + HOUR,
+				},
+			],
+		},
+	});
+	codex?.accounts.push(login(1, 0.6), login(2, 0.4));
+	for (const id of [TID, other]) model("openai-codex", "gpt-6.3-astra", id);
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter>
+				<div data-testid="one">
+					<QuotaReadout threadId={TID} />
+				</div>
+				<div data-testid="two">
+					<QuotaReadout threadId={other} />
+				</div>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const says = async (one: string, two: string) => {
+		await waitFor(() => {
+			expect(screen.getByTestId("one")).toHaveTextContent(one);
+			expect(screen.getByTestId("two")).toHaveTextContent(two);
+		});
+	};
+	const many = "额度 2 个账号";
+	await says(many, many);
+	reply("openai-codex", 1);
+	await says("5小时60%", many);
+
+	// 1 号用完：下一条会换，不能再写它
+	codex?.accounts.splice(0, 1, login(1, 1));
+	await act(() => client.invalidateQueries());
+	await says(many, many);
+	// 网关换到 2 号
+	reply("openai-codex", 2);
+	await says("5小时40%", many);
+	// 别的对话的回复不影响这一条
+	reply("openai-codex", 1, other);
+	await says("5小时40%", many);
+	reply("openai-codex");
+	await says(many, many);
+	reply("openai-codex", 2, other);
+	await says(many, "5小时40%");
+});
+
+it("额度写在模型的回复里：来了新回复马上跟着变，不等下一次轮询", async () => {
+	accounts(0.4);
+	const q = server.relayQuotas.providers.find(
+		(p) => p.provider === "anthropic",
+	);
+	if (q) q.reading.source = "headers";
+	mount();
+	await screen.findByText("40%");
+	accounts(0.9);
+	reply("anthropic");
+	await screen.findByText("90%");
 });

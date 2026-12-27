@@ -996,6 +996,16 @@ function mergeAnswers(history: ViewAnswers, extra: AnswerSeen): ViewAnswers {
 	return out;
 }
 
+/** 上一条 assistant 回复；还没有时 undefined。 */
+export const lastReply = (entries: readonly Entry[]): Entry | undefined =>
+	entries.findLast(
+		(e) =>
+			e.type === "message" &&
+			isRecord(e.payload) &&
+			isRecord(e.payload.message) &&
+			e.payload.message.role === "assistant",
+	);
+
 /**
  * 上一条 assistant 回复用的登录账号编号；它不是 `provider` 的、或没带编号时 undefined。
  * 只说明上一条：账号用完或登录失效时网关会换别的。
@@ -1004,13 +1014,7 @@ export function lastCredential(
 	entries: readonly Entry[],
 	provider: string,
 ): number | undefined {
-	const last = entries.findLast(
-		(e) =>
-			e.type === "message" &&
-			isRecord(e.payload) &&
-			isRecord(e.payload.message) &&
-			e.payload.message.role === "assistant",
-	);
+	const last = lastReply(entries);
 	const m = last && isRecord(last.payload) ? last.payload.message : undefined;
 	return isRecord(m) &&
 		m.provider === provider &&

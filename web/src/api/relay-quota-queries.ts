@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { api, type Schemas, unwrap } from "./client";
 
 export type RelayQuota = Schemas["RelayQuota"];
@@ -18,6 +19,27 @@ export function useRelayQuotas(pollMs?: number) {
 		refetchInterval: ({ state }) =>
 			state.data?.providers.some((p) => p.checking) ? 2_000 : (pollMs ?? false),
 	});
+}
+
+/**
+ * 限额写在模型的回复里的反代，每来一条回复（`reply` 变了）就重取一次。只读控制面记下的，不会去问反代；
+ * 别的来源由控制面隔几分钟才问一次，跟着回复取也没有新的。
+ */
+export function useRelayQuotaAfterReply(
+	provider: string,
+	reply: string | undefined,
+) {
+	const qc = useQueryClient();
+	const seen = useRef(reply);
+	useEffect(() => {
+		if (seen.current === reply) return;
+		seen.current = reply;
+		const source = qc
+			.getQueryData<Schemas["RelayQuotaList"]>(key)
+			?.providers.find((p) => p.provider === provider)?.reading.source;
+		if (source === "headers" || source === "none")
+			void qc.invalidateQueries({ queryKey: key });
+	}, [qc, provider, reply]);
 }
 
 export function useRefreshRelayQuotas() {

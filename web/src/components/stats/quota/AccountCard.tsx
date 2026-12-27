@@ -38,6 +38,10 @@ export function QuotaLogo({
 	);
 }
 
+/** 窗口名、条、百分比三列；条至少留 5rem，名字再长也看得出多少 */
+export const QUOTA_COLUMNS =
+	"grid grid-cols-[fit-content(9.5rem)_minmax(5rem,1fr)_38px] gap-x-3";
+
 /** 一个账号的额度：每个窗口用了多少、撑不撑得到重置。额度页与设置里的额度弹窗共用。 */
 export function AccountCard({
 	a,
@@ -45,7 +49,7 @@ export function AccountCard({
 	show,
 	twin,
 	note,
-	className = "rounded-2xl bg-[var(--stats-card)] px-4 pt-3.5 pb-4",
+	aligned = false,
 }: {
 	a: QuotaView;
 	now: number;
@@ -54,7 +58,8 @@ export function AccountCard({
 	twin: boolean;
 	/** 标题下面的一句话 */
 	note?: string;
-	className?: string;
+	/** 几个账号的条左边对齐成一条线：放在 `QUOTA_COLUMNS` 的栅格里，不自带底色 */
+	aligned?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	// 算所有模型的在前，只算某个模型的在后
@@ -65,7 +70,11 @@ export function AccountCard({
 		<section
 			data-testid="quota-account"
 			data-account={a.key}
-			className={`flex min-w-0 flex-col ${className}`}
+			className={
+				aligned
+					? "col-span-full grid min-w-0 grid-cols-subgrid *:col-span-full"
+					: "@container flex min-w-0 flex-col rounded-2xl bg-[var(--stats-card)] px-4 pt-3.5 pb-4"
+			}
 		>
 			<div className="mb-2 flex min-w-0 items-center gap-x-2 gap-y-0.5 text-sm @max-sm:flex-wrap">
 				<QuotaLogo logo={a.logo} size={16} />
@@ -111,9 +120,22 @@ export function AccountCard({
 			) : a.windows.length === 0 ? (
 				<EmptyLine>{t("stats.quota.failed")}</EmptyLine>
 			) : (
-				<div className="grid grid-cols-[fit-content(9.5rem)_minmax(0,1fr)_38px] gap-x-3 @xl:grid-cols-[fit-content(9.5rem)_minmax(0,1fr)_38px_172px]">
+				<div
+					className={
+						aligned
+							? "grid grid-cols-subgrid"
+							: `${QUOTA_COLUMNS} @min-[25rem]:grid-cols-[fit-content(9.5rem)_minmax(5rem,1fr)_38px_auto]`
+					}
+				>
 					{windows.map((w) => (
-						<WindowRow key={w.key} w={w} at={a.at} now={now} show={show} />
+						<WindowRow
+							key={w.key}
+							w={w}
+							at={a.at}
+							now={now}
+							show={show}
+							stacked={aligned}
+						/>
 					))}
 				</div>
 			)}
@@ -139,8 +161,6 @@ export function statusText(
 			return left
 				? t("stats.quota.out", { v: left })
 				: t("stats.quota.outNoReset");
-		case "unsure":
-			return t("stats.quota.unsure", { v: left });
 		case "reset":
 			return t("stats.quota.reset");
 		default:
@@ -171,11 +191,14 @@ function WindowRow({
 	at,
 	now,
 	show,
+	stacked,
 }: {
 	w: QuotaRow;
 	at: number | undefined;
 	now: number;
 	show: Show;
+	/** 重置时间总写在条下面；否则卡片够宽时写在同一行 */
+	stacked: boolean;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const past = w.outlook.kind === "reset";
@@ -196,7 +219,7 @@ function WindowRow({
 		<div
 			data-quota-window
 			data-outlook={w.outlook.kind}
-			className="col-span-full grid min-h-7 grid-cols-subgrid items-center gap-y-0.5 text-xs @max-xl:py-1.5"
+			className={`col-span-full grid min-h-7 grid-cols-subgrid items-center gap-y-0.5 text-xs ${stacked ? "py-1.5" : "@max-[25rem]:py-1.5"}`}
 		>
 			<span className="truncate text-muted" title={title}>
 				{title}
@@ -234,6 +257,7 @@ function WindowRow({
 					{said}
 					{amount && ` · ${amount}`}
 				</p>
+				{w.outlook.kind === "unsure" && <p>{t("stats.quota.unsure")}</p>}
 				{elapsed !== undefined && (
 					<>
 						<p>{t("stats.quota.barTime", { v: quotaPercent(elapsed) })}</p>
@@ -245,7 +269,7 @@ function WindowRow({
 				{value === undefined ? "–" : quotaPercent(value)}
 			</span>
 			<span
-				className={`truncate @max-xl:col-span-2 @max-xl:col-start-2 ${LEVEL_TEXT[level]}`}
+				className={`truncate ${stacked ? "col-span-2 col-start-2" : "@max-[25rem]:col-span-2 @max-[25rem]:col-start-2"} ${LEVEL_TEXT[level]}`}
 			>
 				{value === undefined && amount
 					? amount
