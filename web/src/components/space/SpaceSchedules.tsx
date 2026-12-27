@@ -87,7 +87,7 @@ function SpaceScheduleRow({
 				) : (
 					last && (
 						<InfoTag tone={LAST_TONE[last]}>
-							{t(`schedule.runStatus.${last}`)}
+							{t(`schedule.lastStatus.${last}`)}
 						</InfoTag>
 					)
 				)}

@@ -218,7 +218,7 @@ export function ScheduleRow({
 					<StatusCell>
 						{s.lastRun && (
 							<StatusText tone={LAST_TONE[s.lastRun.status]}>
-								{t(`schedule.runStatus.${s.lastRun.status}`)}
+								{t(`schedule.lastStatus.${s.lastRun.status}`)}
 							</StatusText>
 						)}
 					</StatusCell>
