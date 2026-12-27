@@ -5271,6 +5271,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 |`PATCH /api/v1/rooms/{id}`|`updateRoom`|`RoomUpdate{name?, topic?}`：省略的不变，`topic` 空串即清除 → `Room`|
 |`POST /api/v1/rooms/{id}/archive`|`archiveRoom`|→ `Room`。取消进行中的触发，已在跑的成员回合照常结束|
 |`POST /api/v1/rooms/{id}/unarchive`|`unarchiveRoom`|→ `Room`|
+|`PATCH /api/v1/rooms/{id}/members/{botId}`|`updateRoomMember`|`{autoReply}`：没点名时要不要考虑叫它，新成员为 `true`；下一行发言起生效。不是在场成员 → 404 `not_found`；已归档 → 409 `room_archived`。返回 `Room`|
 |`PUT /api/v1/rooms/{id}/members`|`putRoomMembers`|`RoomMembersInput{botIds[]}`，替换后的全部成员 → `Room`|
 |`GET /api/v1/rooms/{id}/messages?limit=&cursor=`|`listRoomMessages`|`RoomMessagePage{items, nextCursor?}`，从新到旧。`limit` 1–500（缺省 100）；`cursor` 是上一页的 `nextCursor`（那一页最旧一行的 seq），只返回 seq 更小的行。本页满且最旧一行的 seq 大于 1 时给出 `nextCursor`|
 |`POST /api/v1/rooms/{id}/messages`|`postRoomMessage`|`RoomPost{text, replyToSeq?}` → 201 `RoomMessage`。正文 1–8000 字符、不能全是空白，`replyToSeq` 须是本房间的行。每次发言开一个新触发；活跃成员不足 2 个时照样写入，但不唤醒任何人|
@@ -5362,7 +5363,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 ### 判官（`rooms.Judge`，R1）
 
-- open 行由判官挑应答者。候选 = 活跃且不是作者的成员；候选为空时不调用。
+- open 行由判官挑应答者。候选 = 活跃、不是作者、开着「自动回复」（`room_members.auto_reply`，`0195_room_auto_reply.sql`）的成员；候选为空时不调用。
 - 模型：`gate.JudgeRole`（`judge`）走 `smol` → `default` 回落链（`gate.ResolveModels` 新增的分支，guard 链不变）。
 - 调用经 `gate.Caller`：与守门人共用上游解析（`relayroute` 注入凭据）与协议选择。用量不进 `usage_records`，模型与延迟记在该行的 `audience.judge` 上。
 - 输入：
@@ -5372,7 +5373,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 - 强制工具 `pick_responders(memberIds[])`：`memberIds` 的枚举就是候选 id，空列表合法；不在候选里的 id 丢弃，结果按候选顺序去重。
 - 单次调用 20 秒、整体 30 秒。第一个模型失败时换回落链的下一个，至多换一次；整体超时后不再换。
 - 失败（未配置、没有同意、超时、出错、判官没接上）：
-  - 主人的 open 行唤醒全部活跃的非作者成员，`fallback = everyone`；
+  - 主人的 open 行唤醒全部候选，`fallback = everyone`；
   - Bot 的 open 行谁也不唤醒，`fallback = none`；
   - 原因写进 `audience.judge.error`（≤500 字）。
 - 判官在房间锁外调用，算完写回该行：`audience = {kind, named?, judge?: {picked, model?, latencyMs, error?}, fallback?, woke}`，`woke` 是这一行实际唤醒的成员。
