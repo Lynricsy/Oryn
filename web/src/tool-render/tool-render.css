@@ -7,7 +7,9 @@
  * 颜色一律经 `--tv-*` 桥接到全站令牌（index.css 的桥接块），
  * 圆角、字体、缓动只用原始变量 --r-* / --mono / --sans / --ease。 */
 
-.tv-card {
+/* 只取配色与字体，不要卡片外框的地方用 tv-vars（对话消息里的提问回看）。 */
+.tv-card,
+.tv-vars {
 	--tv-fg: var(--fg, var(--text, oklch(0.92 0.01 307)));
 	--tv-muted: var(--fg-muted, var(--muted, oklch(0.71 0.016 307)));
 	--tv-faint: var(--fg-faint, var(--dim, oklch(0.53 0.018 307)));
@@ -32,7 +34,9 @@
 		Consolas,
 		monospace
 	);
+}
 
+.tv-card {
 	margin: 0;
 	border: 1px solid var(--tv-border);
 	border-radius: var(--r-lg, 10px);

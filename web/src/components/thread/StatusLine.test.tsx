@@ -218,6 +218,31 @@ it("等着回答：卡片在时不占地方，收起后写在等什么，点它�
 	expect(onUnfold).toHaveBeenCalled();
 });
 
+it("几件一起等：写一共几件，标题取高风险的那件", () => {
+	mount({ cardsFolded: true });
+	const confirm = (id: string, reason = "") => ({
+		type: "extension_ui_request",
+		id,
+		method: "select",
+		title: `Allow tool: bash\n${reason}Command: ls`,
+		options: ["Approve", "Deny"],
+	});
+	const ask = {
+		type: "extension_ui_request",
+		id: "q",
+		method: "ask",
+		questions: [{ id: "q1", question: "重试间隔用哪个？", options: [] }],
+	};
+	set({ thread: thread("awaiting_input"), pendingUi: [ask] });
+	expect(line()).not.toHaveTextContent("件等你");
+	set({ pendingUi: [ask, confirm("low")] });
+	expect(line()).toHaveTextContent("2 件等你重试间隔用哪个？");
+	set({
+		pendingUi: [ask, confirm("high", "Reason: Critical pattern detected\n")],
+	});
+	expect(line()).toHaveTextContent("2 件等你agent 想");
+});
+
 it("重试中：倒数到下一次，「不等了」停掉重试", () => {
 	const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue({} as never);
 	mount();
