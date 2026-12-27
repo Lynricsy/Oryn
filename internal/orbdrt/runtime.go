@@ -349,6 +349,8 @@ type Runtime struct {
 	snapshotSaveMu sync.Mutex
 	// turns 记着各线程正在进行的一轮与这期间主人存过的文件（见 turnnote.go）；零值可用。
 	turns turnSpans
+	// turnIndexes 是拍快照用的、刷新过的索引副本（见 turnindex.go）；零值可用。
+	turnIndexes turnIndexes
 	// undoMu：撤回、恢复与中断后的收拾独占，拍快照与预览共享（见 turnundo.go）。
 	undoMu sync.RWMutex
 	// turnFiles 是各轮首尾两棵树之间的文件数，键为两个树 id。
