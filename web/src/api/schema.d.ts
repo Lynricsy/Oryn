@@ -13999,7 +13999,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
         };
-        /** @description M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
+        /** @description M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像 */
         AssistantIdentity: {
             /** @description 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略 */
             name?: string;
