@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
@@ -26,6 +27,8 @@ type stateCheck struct {
 	stray bool
 	// seen 是上次看到疑点时的 marks，asked 是问过、Core 也说没有不一致时的 marks；都加了一，0 = 没有。
 	seen, asked int64
+	// at 是上次问的时间（毫秒）。
+	at int64
 }
 
 func (s *Service) stateCheckLoop(ctx context.Context) {
@@ -61,7 +64,15 @@ func (s *Service) checkStateLocked(t *thread) {
 		c.seen = at
 		return
 	}
+	c.seen, c.at = 0, s.now()
 	s.queryStateLocked(t, true)
+}
+
+// dropStateQueries 作废已写出、还没应答的内部状态查询。
+func (s *Service) dropStateQueries(t *thread) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	maps.DeleteFunc(t.pending, func(_ string, p *pendingCmd) bool { return p.refreshesState && p.sent })
 }
 
 // doubtfulLocked 报告线程的运行 / 静止标志是否可疑。调用方持有 t.mu。
@@ -70,7 +81,7 @@ func (s *Service) doubtfulLocked(t *thread) bool {
 	case t.unsynced:
 		return true // 重新同步的查询没有得到答复
 	case t.live.working:
-		return s.now()-t.lastFrameAt.Load() >= stateCheckQuiet.Milliseconds()
+		return s.now()-max(t.lastFrameAt.Load(), t.check.at) >= stateCheckQuiet.Milliseconds()
 	case t.live.pendingAsync:
 		return false
 	}
@@ -90,18 +101,18 @@ func (c *stateCheck) noteFrame(typ string, working bool) {
 	}
 }
 
-// compareStateLocked 比对核对得到的快照：与控制面不一致时置 unsynced，由调用方接着按重新同步处理。marks 是问的时候的值，
-// 其间换过回合的不作数。调用方持有 t.mu。
-func (s *Service) compareStateLocked(t *thread, rs RunState, marks int64) {
+// compareStateLocked 比对核对得到的快照：与控制面不一致时置 unsynced，由调用方接着按重新同步处理。调用方持有 t.mu，并已核对
+// 问的期间没有换过回合。
+func (s *Service) compareStateLocked(t *thread, rs RunState) {
 	c := &t.check
-	if t.unsynced || c.marks != marks || rs.IsStreaming == nil || rs.IsSettled == nil {
+	if t.unsynced || rs.IsStreaming == nil || rs.IsSettled == nil {
 		return
 	}
 	running, settled := *rs.IsStreaming, *rs.IsSettled
 	falseIdle, falseBusy := running && !t.live.working, !running && settled && (t.live.working || !t.settled)
 	switch {
 	case !falseIdle && !falseBusy:
-		c.stray, c.asked = false, marks+1
+		c.stray, c.asked = false, c.marks+1
 		return
 	case falseBusy && t.promptInFlightLocked():
 		return // 刚写出的消息马上开始回合

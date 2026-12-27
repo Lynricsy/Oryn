@@ -1,12 +1,17 @@
 package threads
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/link"
 )
 
 const (
@@ -179,6 +184,31 @@ func TestStateCheckAligns(t *testing.T) {
 		require.True(t, f.checkTwice(th, a, coreBusy))
 		assert.Equal(t, StateWorking, f.state(th))
 	})
+	t.Run("自动核对不算有进展", func(t *testing.T) {
+		f, th, a, _ := midTool(t)
+		quiet(th)
+		before := th.lastFrameAt.Load()
+		require.True(t, f.checkTwice(th, a, coreBusy))
+		assert.Equal(t, before, th.lastFrameAt.Load(), "看门狗据此判断卡死，核对不能替它续命")
+		assert.False(t, f.checkTwice(th, a, coreBusy), "刚问过，不接着问")
+		f.frame(th, `{"type":"tool_execution_update","toolCallId":"c1"}`)
+		assert.Greater(t, th.lastFrameAt.Load(), before)
+	})
+	t.Run("重试期间开始了新回合", func(t *testing.T) {
+		f, th, a, _ := midTool(t)
+		f.s.onFramesLost(f.ctx, th)
+		f.respondErr(th, frameOf(sent(a), `"get_state"`), "boom")
+		f.s.checkStates()
+		f.s.checkStates()
+		stale := frameOf(sent(a), `"get_state"`)
+		require.NotEmpty(t, stale)
+		f.frame(th, `{"type":"agent_start"}`)
+		f.respond(th, stale, true, coreRest)
+		assert.Equal(t, StateWorking, f.state(th), "答的是上一个回合的状态")
+		require.True(t, f.checkTwice(th, a, coreBusy), "再问一次")
+		f.finishTurn(th)
+		assert.Equal(t, StateIdle, f.state(th))
+	})
 	t.Run("重新同步的查询没得到答复", func(t *testing.T) {
 		f, th, a, _ := midTool(t)
 		f.s.onFramesLost(f.ctx, th)
@@ -223,4 +253,63 @@ func TestStateCheckLeavesAgreementAlone(t *testing.T) {
 			assert.Equal(t, want, f.state(th))
 		})
 	}
+}
+
+// 流没断、中途声明丢了帧：在途的状态查询可能永远等不到应答，不能一直占着，挡住核对与冻结。
+func TestStateQueryLostMidStream(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	c1, c2 := net.Pipe()
+	cp, err := link.NewConnSession(c1, false)
+	require.NoError(t, err)
+	orbd, err := link.NewConnSession(c2, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cp.Close(); _ = orbd.Close() })
+	th.mu.Lock()
+	th.agent, th.settled = nil, false
+	th.mu.Unlock()
+	go func() {
+		if st, err := cp.AcceptStream(context.Background()); err == nil {
+			f.s.onAgentStream(f.ctx, th.orbID, st.Header, st)
+		}
+	}()
+	st, err := orbd.Open(f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id, Proc: "b.1"})
+	require.NoError(t, err)
+	asks, others := make(chan string, 16), make(chan string, 16)
+	go func() {
+		for {
+			line, err := st.ReadLine(1 << 20)
+			if err != nil {
+				return
+			}
+			if typ, id, _ := frameHeader(json.RawMessage(line)); typ == "get_state" {
+				asks <- id
+			} else if id != "" {
+				others <- fmt.Sprintf(`{"type":"response","id":%q,"command":%q,"success":true}`, id, typ)
+			}
+		}
+	}()
+	write := func(line string) {
+		_, err := st.Write([]byte(line + "\n"))
+		require.NoError(t, err)
+	}
+	ask := func() string {
+		select {
+		case id := <-asks:
+			return id
+		case <-time.After(10 * time.Second):
+			t.Fatal("没有等到查询")
+			return ""
+		}
+	}
+	write(`{"type":"oryn_link_start","seq":1,"lost":false}`)
+	lost := ask()
+	write(`{"type":"oryn_link_start","seq":9,"lost":true}`)
+	again := ask()
+	require.NotEqual(t, lost, again)
+	write(fmt.Sprintf(`{"type":"response","id":%q,"command":"get_state","success":true,"data":%s}`, again, coreRest))
+	for len(others) > 0 {
+		write(<-others)
+	}
+	require.Eventually(t, func() bool { return f.s.TryQuiesceIdle(th.orbID, func() bool { return true }) }, 10*time.Second, 5*time.Millisecond)
 }

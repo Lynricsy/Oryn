@@ -291,6 +291,8 @@ type pendingCmd struct {
 	// refreshesState 标记控制面内部刷新缓存 state 的 get_state（refreshStateLocked）：它在途时缓存的 state 已知过时，
 	// 快照省略 state，让订阅方自己补拉（见 stateRefreshPendingLocked）。
 	refreshesState bool
+	// check 为真表示它是自动核对发的（statecheck.go）：应答不算 agent 有进展，否则看门狗永远等不到卡死的回合。
+	check bool
 	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本：
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
@@ -1358,6 +1360,9 @@ read:
 				break read
 			}
 			if m.Lost {
+				if started { // 应答可能就在丢掉的帧里：留着会一直挡住核对与冻结，下面另问一次
+					s.dropStateQueries(t)
+				}
 				s.onFramesLost(ctx, t)
 				if started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
 					s.reaskSends(t)
@@ -1484,7 +1489,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		return
 	}
 	frame := json.RawMessage(line)
-	t.lastFrameAt.Store(s.now())
+	if !env.IsResponse() { // 应答在 onResponse 里记：自动核对的不算
+		t.lastFrameAt.Store(s.now())
+	}
 	// 终端输出走热路径：不进实时缓冲、不算 agent 活动（开着 dev server 的 orb 仍能冻结）、不重算状态，
 	// 也不取线程锁——它是可丢弃、可经 terminal_snapshot 重同步的流。
 	if env.Type == "terminal_output" {
@@ -1711,6 +1718,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p := t.pending[env.ID]
+	if p == nil || !p.check {
+		t.lastFrameAt.Store(s.now())
+	}
 	if p == nil {
 		return
 	}
@@ -2190,9 +2200,12 @@ func (s *Service) queryStateLocked(t *thread, check bool) {
 		return
 	}
 	frame, turns, marks := []byte(`{"type":"get_state"}`), t.turnFrames, t.check.marks
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, check: check, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
+		}
+		if check && t.check.marks != marks {
+			return // 问的期间换过回合：答的可能是上一个的状态，下一轮核对再问
 		}
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
@@ -2205,7 +2218,7 @@ func (s *Service) queryStateLocked(t *thread, check bool) {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
 		}
 		if check {
-			s.compareStateLocked(t, rs, marks)
+			s.compareStateLocked(t, rs)
 		}
 		if t.unsynced {
 			s.loseAsidesLocked(t)
