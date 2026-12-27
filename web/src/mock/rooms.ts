@@ -199,9 +199,19 @@ function fixtureRooms(now: number): RoomRecord[] {
 			topic: "发布说明、评测数据与 Release 的分工",
 			createdBy: "owner",
 			members: [
-				{ botId: M44_IDS.primary, active: true, working: false },
-				{ botId: M44_IDS.researcher, active: true, working: true },
-				{ botId: M46_IDS.writer, active: true, working: true },
+				{
+					botId: M44_IDS.primary,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
+				{
+					botId: M44_IDS.researcher,
+					active: true,
+					autoReply: true,
+					working: true,
+				},
+				{ botId: M46_IDS.writer, active: true, autoReply: true, working: true },
 			],
 			messages: launch,
 			ownerReadSeq: 7,
@@ -236,8 +246,18 @@ function fixtureRooms(now: number): RoomRecord[] {
 			name: "研究员、写手",
 			createdBy: "owner",
 			members: [
-				{ botId: M44_IDS.researcher, active: true, working: false },
-				{ botId: M46_IDS.writer, active: true, working: false },
+				{
+					botId: M44_IDS.researcher,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
+				{
+					botId: M46_IDS.writer,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
 			],
 			messages: [
 				line(1, now - 2 * 60 * MIN, {
@@ -256,11 +276,17 @@ function fixtureRooms(now: number): RoomRecord[] {
 			name: "夜间迁移值班",
 			createdBy: "owner",
 			members: [
-				{ botId: M44_IDS.primary, active: true, working: false },
+				{
+					botId: M44_IDS.primary,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
 				{
 					botId: M46_IDS.ops,
 					active: false,
 					inactiveReason: "bot_archived",
+					autoReply: true,
 					working: false,
 				},
 			],
@@ -276,8 +302,18 @@ function fixtureRooms(now: number): RoomRecord[] {
 			name: "上线复盘",
 			createdBy: "owner",
 			members: [
-				{ botId: M44_IDS.primary, active: true, working: false },
-				{ botId: M44_IDS.researcher, active: true, working: false },
+				{
+					botId: M44_IDS.primary,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
+				{
+					botId: M44_IDS.researcher,
+					active: true,
+					autoReply: true,
+					working: false,
+				},
 			],
 			messages: [
 				line(1, oldStart, {
@@ -589,7 +625,12 @@ export class MockRooms {
 				name,
 				...(topic ? { topic } : {}),
 				createdBy: "owner",
-				members: ids.map((botId) => ({ botId, active: true, working: false })),
+				members: ids.map((botId) => ({
+					botId,
+					active: true,
+					autoReply: true,
+					working: false,
+				})),
 				messages: [],
 				board: [],
 				ownerReadSeq: 0,
@@ -645,6 +686,17 @@ export class MockRooms {
 			}
 			return json(this.view(r));
 		}
+		const one = /^members\/([^/]+)$/.exec(rest);
+		if (one && m === "PATCH") {
+			if (r.archivedAt) return fail(409, "room_archived", "房间已归档");
+			const botId = decodeURIComponent(one[1] ?? "");
+			const member = r.members.find((x) => x.botId === botId && x.active);
+			if (!member) return fail(404, "not_found", "它不在这个房间里");
+			const b = (await req.json()) as Schemas["RoomMemberUpdate"];
+			member.autoReply = b.autoReply;
+			this.changed(r.id);
+			return json(this.view(r));
+		}
 		if (rest === "members" && m === "PUT") {
 			if (r.archivedAt) return fail(409, "room_archived", "房间已归档");
 			const b = (await req.json()) as Partial<Schemas["RoomMembersInput"]>;
@@ -657,7 +709,13 @@ export class MockRooms {
 				if (cur) {
 					cur.active = true;
 					delete cur.inactiveReason;
-				} else r.members.push({ botId: id, active: true, working: false });
+				} else
+					r.members.push({
+						botId: id,
+						active: true,
+						autoReply: true,
+						working: false,
+					});
 				this.append(r, {
 					authorKind: "system",
 					botId: id,

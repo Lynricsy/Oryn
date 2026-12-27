@@ -9419,6 +9419,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Room' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/members/{botId}:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+      - name: botId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/BotId' }
+    patch:
+      tags: [rooms]
+      operationId: updateRoomMember
+      summary: 改一个成员的「自动回复」
+      description: |
+        从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+        404 `not_found`。有变化时广播 `rooms.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomMemberUpdate' }
+      responses:
+        '200':
+          description: 改后的房间
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/rooms/{id}/messages:
     parameters:
       - $ref: '#/components/parameters/RoomIdPath'
@@ -21403,7 +21433,7 @@ components:
           description: 最近活跃时刻（新行、改名、归档）
     RoomMember:
       type: object
-      required: [botId, active, working]
+      required: [botId, active, working, autoReply]
       properties:
         botId: { $ref: '#/components/schemas/BotId' }
         active: { type: boolean }
@@ -21415,6 +21445,14 @@ components:
         working:
           type: boolean
           description: 正在跑本房间的回合
+        autoReply:
+          type: boolean
+          description: 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+    RoomMemberUpdate:
+      type: object
+      required: [autoReply]
+      properties:
+        autoReply: { type: boolean }
     RoomList:
       type: object
       required: [rooms]
@@ -23628,7 +23666,7 @@ components:
     ThreadOutlineTurn:
       type: object
       description: 主人的一次提问，到下一次提问之前算一轮
-      required: [entryId, seq, text, chars]
+      required: [entryId, seq, text, chars, edited]
       properties:
         entryId: { type: string }
         seq:
@@ -23645,6 +23683,9 @@ components:
           type: integer
           format: int64
           description: 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+        edited:
+          type: boolean
+          description: 这一轮用改文件的工具改过文件（命令行里改的看不出来）
         stopped:
           type: string
           enum: [error, aborted]
@@ -26505,6 +26546,19 @@ components:
         groups:
           type: array
           items: { $ref: '#/components/schemas/OutputStat' }
+        recent:
+          type: array
+          description: 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出
+          items: { $ref: '#/components/schemas/ShippedThread' }
+    ShippedThread:
+      type: object
+      required: [id, title, shippedAt, costUsd]
+      properties:
+        id: { $ref: '#/components/schemas/ThreadId' }
+        title: { type: string }
+        projectId: { type: string }
+        shippedAt: { $ref: '#/components/schemas/TimestampMs' }
+        costUsd: { type: number, format: double, description: 这条线程全生命周期的估算花费 }
     StatsBackfill:
       type: object
       description: 历史回填进度（线程数）；完成后不出现
