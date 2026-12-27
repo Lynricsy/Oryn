@@ -12,9 +12,12 @@ const CARD = "[data-dock-card]";
 const GAP = 8;
 /** 页头以下不到这么高（rem）算地方小 */
 const TIGHT_REM = 36;
-/** 每张卡至少要这么高（rem）；给不出时托盘整块滚（`data-cramped`），卡片先占满；连这一张都放不下就不限高（`data-flat`） */
+/** 只有一张卡时至少要这么高（rem）；给不出时托盘整块滚（`data-cramped`），卡片先占满；连这一张都放不下就不限高（`data-flat`） */
 const CARD_REM = 10;
-/** 上面留给对话的高度（rem）；先保住卡片：一张 `ROOMY_REM`，几张时每张 `SHARED_REM`，剩下的才留 */
+/**
+ * 上面留给对话的高度（rem）。只有一张卡时先保住它 `ROOMY_REM`，剩下的才留；几张时每张至少 `SHARED_REM`，
+ * 连同留给对话的凑不出来就整块滚
+ */
 const PEEK_REM = 5;
 const ROOMY_REM = 16;
 const SHARED_REM = 12;
@@ -74,15 +77,19 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			const peekOf = (spare: number) =>
 				Math.min(PEEK_REM * rem, Math.max(0, spare));
 			const left = room - rest;
-			const keep = Math.max(ROOMY_REM, count * SHARED_REM) * rem;
-			const each = (left - peekOf(left - keep)) / count;
+			const each = (left - peekOf(left - ROOMY_REM * rem)) / count;
 			// 回退时重答的卡不在 `.dock-body` 里，没有能整块滚的外层
-			const cramped = body !== null && each < CARD_REM * rem;
+			const least = count > 1 ? count * SHARED_REM + PEEK_REM : CARD_REM;
+			const cramped = body !== null && left < least * rem;
 			tray.toggleAttribute("data-cramped", cramped);
 			tray.toggleAttribute("data-flat", cramped && room < CARD_REM * rem);
 			const view = room - peekOf(room - ROOMY_REM * rem);
 			tray.style.setProperty("--dock-view", `${Math.floor(view)}px`);
-			const next = count > 1 ? NEXT_REM * rem : 0;
+			// 只用富余的高度：字大又弹出键盘时，先保住这张的标题与按钮
+			const next =
+				count > 1
+					? Math.min(NEXT_REM * rem, Math.max(0, view - SHARED_REM * rem))
+					: 0;
 			el.style.setProperty(
 				"--dock-room",
 				`${Math.floor(cramped ? view - next : each)}px`,

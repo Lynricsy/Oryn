@@ -651,15 +651,29 @@ const talkShown = (page: Page) =>
 		);
 	});
 
-/** 四种对话；最后一个还有一件审批一起等着 */
-const TALKS: Record<string, { thread: string; multi: boolean }> = {
+/** 四种对话；最后一个还有一件审批一起等着（mock 自带） */
+const TALKS: Record<
+	string,
+	{ thread: string; multi: boolean; gate?: boolean }
+> = {
 	协调者: { thread: SPACE, multi: true },
 	"Bot 主对话": { thread: id("b041"), multi: false },
 	"Bot 旁支对话": { thread: id("b042"), multi: true },
 	工作线程: { thread: WORK, multi: false },
-	"Bot 主对话，还有一件审批": { thread: id("b011"), multi: true },
+	"Bot 主对话，还有一件审批": { thread: id("b011"), multi: true, gate: true },
 };
-for (const [who, { thread, multi }] of Object.entries(TALKS))
+/** 审批卡和提问卡同时在，它的按钮也点得到 */
+const gateReachable = async (tray: Locator) => {
+	await expect(tray.getByRole("dialog")).toHaveCount(2);
+	const gate = tray.getByRole("dialog", { name: "要你批准" });
+	for (const name of ["拒绝", "看全文"])
+		await expect
+			.poll(() => reachable(gate.getByRole("button", { name, exact: true })), {
+				message: `审批：${name}`,
+			})
+			.toBe("");
+};
+for (const [who, { thread, multi, gate }] of Object.entries(TALKS))
 	for (const height of [500, 600, 800])
 		test(`${who}（窗口高 ${height}）：卡片上面露着对话，往上翻时让开，点「去回答」放回来`, async ({
 			page,
@@ -678,6 +692,7 @@ for (const [who, { thread, multi }] of Object.entries(TALKS))
 			const card = tray.getByRole("dialog").filter({ hasText: "第 6 项：" });
 			await expect(card).toBeAttached();
 			await expect.poll(() => talkShown(page)).toBeGreaterThan(30);
+			if (gate) await gateReachable(tray);
 			// 上面还有一张时，这张至少露着标题；窗口矮就滚过去
 			const title = card.getByRole("heading").first();
 			expect(await reachable(title)).toBe("");
@@ -721,7 +736,7 @@ for (const [who, { thread, multi }] of Object.entries(TALKS))
 			).toHaveCount(1);
 		});
 
-for (const [who, { thread, multi }] of Object.entries(TALKS))
+for (const [who, { thread, multi, gate }] of Object.entries(TALKS))
 	test(`触屏，${who}：手指在卡里滑到最后一项，对话不跟着走；在对话上滑，卡片让开`, async ({
 		page,
 		isMobile,
@@ -739,6 +754,7 @@ for (const [who, { thread, multi }] of Object.entries(TALKS))
 		const card = tray.getByRole("dialog").filter({ hasText: "第 6 项：" });
 		await expect(card).toBeAttached();
 		await expect.poll(() => talkShown(page)).toBeGreaterThan(60);
+		if (gate) await gateReachable(tray);
 		const cdp = await page.context().newCDPSession(page);
 		const swipe = async (x: number, y: number, dy: number) => {
 			const at = (to: number) => [{ x, y: to }];
@@ -793,4 +809,48 @@ for (const [who, { thread, multi }] of Object.entries(TALKS))
 			.toBe(true);
 		await tray.getByRole("button", { name: "去回答" }).click();
 		await expect(card).toBeVisible();
+	});
+
+for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries({
+	...ROOMS,
+	// 刚好凑得出两张卡和凑不出的两边
+	"窗口高 640": [1280, 640],
+	"窗口高 680": [1280, 680],
+	"手机竖屏，文字 150%，键盘弹出": [390, 844, 1.5, 336],
+}))
+	test(`审批和提问一起等（${room}）：两张卡的按钮都够得着，对话没被挤没`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+		const thread = id("b011");
+		await page.setViewportSize({ width, height });
+		await seed(page, thread, owned(thread, { ...SIX, multi: true }));
+		await page.goto(`/t/${thread}`);
+		const tray = page.getByTestId("dock-tray");
+		const card = tray.getByRole("dialog").filter({ hasText: "第 6 项：" });
+		await expect(card).toBeAttached();
+		await page.evaluate(
+			(k) =>
+				document.documentElement.style.setProperty("--text-scale", String(k)),
+			scale,
+		);
+		await keyboard(page, kb);
+		await expect(tray.getByRole("dialog")).toHaveCount(2);
+		// 手机横屏、键盘弹出、字大时本来就不剩多少，先给卡片
+		if ((height - kb) / scale >= 400)
+			await expect.poll(() => talkShown(page)).toBeGreaterThan(40 * scale);
+		const dock = await tray.boundingBox();
+		if (!dock) throw new Error("没有输入坞");
+		await page.mouse.move(dock.x + dock.width / 2, dock.y + 12);
+		const gate = tray.getByRole("dialog", { name: "要你批准" });
+		for (const name of ["拒绝", "看全文"])
+			expect(
+				await rollTo(page, gate.getByRole("button", { name, exact: true })),
+				`审批：${name}`,
+			).toBe(true);
+		expect(
+			await rollTo(page, card.getByRole("button", { name: "提交" })),
+			"提交",
+		).toBe(true);
 	});
