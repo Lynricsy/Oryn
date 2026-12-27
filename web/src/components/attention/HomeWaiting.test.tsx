@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { attentionKeys } from "../../api/attention-queries";
 import type { Schemas, Thread } from "../../api/client";
 import i18n from "../../i18n";
 import { notificationsStore } from "../../state/notifications";
@@ -82,17 +83,24 @@ afterEach(() => {
 	notificationsStore.setState({ items: [] });
 });
 
-function show(threads: Thread[], items: Schemas["Notification"][]) {
+function show(
+	threads: Thread[],
+	items: Schemas["Notification"][],
+	waiting: Schemas["AttentionWaiting"][] = [],
+) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	if (waiting.length)
+		client.setQueryData(attentionKeys.of(undefined), {
+			waiting,
+		});
 	indexStore.setState({
 		threads: Object.fromEntries(threads.map((t) => [t.id, t])),
 	});
 	notificationsStore.setState({ items });
 	return render(
-		<QueryClientProvider
-			client={
-				new QueryClient({ defaultOptions: { queries: { retry: false } } })
-			}
-		>
+		<QueryClientProvider client={client}>
 			<MemoryRouter>
 				<HomeWaiting />
 			</MemoryRouter>
@@ -186,4 +194,49 @@ it("上一件刚在别处答掉、按钮换了位置：这一下不算数", asyn
 it("没有待处理时什么都不显示", () => {
 	const { container } = show([th("a", 1, { state: "idle" })], []);
 	expect(container).toBeEmptyDOMElement();
+});
+
+it("助手的确认卡按卡面写，不露出控制面的英文标题和说明；认不出的卡写原标题", () => {
+	const confirm = (id: string, card?: object) =>
+		({
+			kind: "confirm",
+			botId: "bot_primary",
+			threadId: "T-main",
+			confirmationId: id,
+			title: "Create schedule “检查”?",
+			summary: "The assistant wants to create the schedule.",
+			createdAt: NOW,
+			// 有一触作答时，问题也是那段英文
+			notificationId: `n-${id}`,
+			quickAnswer: {
+				question: "Create schedule “检查”?\nThe assistant wants to…",
+				options: [
+					{ i: 0, label: "Yes", role: "yes" },
+					{ i: 1, label: "No", role: "no" },
+				],
+			},
+			request: {
+				type: "extension_ui_request",
+				id,
+				method: "confirm",
+				title: "Create schedule “检查”?",
+				message: "The assistant wants to create the schedule.",
+				...(card ? { oryn: { action: "schedule", card } } : {}),
+			},
+		}) as unknown as Schemas["AttentionWaiting"];
+	show(
+		[],
+		[],
+		[
+			confirm("cfm_a", { kind: "schedule_create", object: "检查", facts: [] }),
+			confirm("cfm_b"),
+		],
+	);
+	const [known, unknown] = rows();
+	expect(known).toHaveTextContent(
+		i18n.t("assistant.card.kind.schedule_create", { object: "检查" }),
+	);
+	expect(known).not.toHaveTextContent(/Create schedule|The assistant wants/);
+	expect(within(known as HTMLElement).getByText(REVIEW)).toBeInTheDocument();
+	expect(unknown).toHaveTextContent("Create schedule “检查”?");
 });

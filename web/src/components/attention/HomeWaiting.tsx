@@ -16,7 +16,10 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Thread } from "../../api/client";
-import type { AttentionQuickAnswer } from "../../lib/attention";
+import {
+	type AttentionQuickAnswer,
+	waitingAnswerOf,
+} from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
 import { isDesktopAsk } from "../../lib/desktop-ask";
 import { formatRelative } from "../../lib/format";
@@ -43,7 +46,7 @@ import {
 	useWaitingQueue,
 } from "./QuickAnswerOverlay";
 import { Waited } from "./Waited";
-import { waitingActionKey } from "./WaitingCard";
+import { waitingActionKey, waitingObject } from "./WaitingCard";
 
 const MAX = 3;
 const SETTLE_MS = 450;
@@ -182,7 +185,10 @@ function Entry({
 	const quick = quickOf(entry)?.quick;
 	const { card } = entry;
 	const botName = useBotName(card?.botId ?? "", card !== undefined);
+	const mode = card && waitingAnswerOf(card);
 	const raw =
+		// 确认卡按卡面写，和右侧栏同一句，不用帧里的英文标题与说明
+		(card && mode?.kind === "confirm" && waitingObject(card, mode, t)) ||
 		approvalLine(quick?.question, entry.input?.body, t) ||
 		quick?.question ||
 		entry.input?.body ||
