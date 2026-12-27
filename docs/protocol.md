@@ -2469,6 +2469,15 @@ firecracker:
 
 两条都由事件触发，不轮询。
 
+### 运行状态以 agent 为准
+
+`working` 与静止由 agent 的帧推进（`agent_start`、终结的 `agent_end`、`session_settled`）。以下情形不改变正在跑的回合：
+
+- 回合进行中的 `prompt` / `resume` 被拒，或在 Core 里本地处理（`agentInvoked:false`，如 `/context`）：只结算这条命令，线程仍是 `working`，日志记一条「回合进行中，一条命令没有开启新回合」。
+- 丢帧或控制面重启之后、`get_state` 答复之前：补来的可能是上一个回合的结束，线程不离开 `working`，也不发完成事件。
+
+控制面每 15 秒找一遍可疑的线程，连着两次看到同一个疑点才发一次 `get_state`，不一致时按答复对齐，并记日志「线程状态与 agent 不一致」（`internal/threads/statecheck.go`）。可疑指：不在跑却没有静止、没有回合却收到工具开始或回复正文的帧、显示 `working` 而两分钟没有任何帧、重新同步的查询没有得到答复。已静止且没有疑点的线程不问。
+
 ### 扩展展示类 UI 进快照
 
 扩展的 `setStatus`（页脚状态行）与 `setWidget`（编辑器上下方的小部件）是只展示、不待答的 `extension_ui_request`，Core 只在变化时发一次。以前重新订阅（刷新页面、跨断点重挂载、重连）后它们就丢了。现在：

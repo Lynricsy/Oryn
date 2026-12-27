@@ -1526,6 +1526,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
 		frame = stampFrame(frame, h, s.now())
 	}
+	t.check.noteFrame(env.Type, t.live.working)
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1692,8 +1693,9 @@ func (t *thread) openingLocked() bool {
 	return false
 }
 
-// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
-// session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的不动。调用方持有 t.mu。
+// notStartedLocked 处理没有开启回合的 prompt / resume：被拒、本地处理的斜杠命令，或先受理、开始之前又失败的（没有模型、没有凭据、
+// 到了花费上限）。Core 不发 agent_start，也就没有 agent_end 与 session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的
+// 不动：它不会再发 agent_start，撤下就一直显示空闲，直到它结束。调用方持有 t.mu。
 func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
 	if t.began && t.live.working {
 		return
@@ -1784,17 +1786,15 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if refused {
 			// 换了回合、没有中断也没有发送：现在跑的那个回合不受影响
 		} else if !r.Success || local {
-			t.live.working = false
-			s.abandonTurnLocked(t)
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 			answerInputLocked(t, env.ID, false)
-			s.resettleLocked(t, env)
+			noteRefusedLocked(t, p, env, local)
+			s.notStartedLocked(t, env)
 		}
 	case "resume":
 		if !r.Success {
-			t.live.working = false
-			s.abandonTurnLocked(t)
-			s.resettleLocked(t, env)
+			noteRefusedLocked(t, p, env, false)
+			s.notStartedLocked(t, env)
 		}
 	case "oryn_cancel_job":
 		// 取消在 Core 里同步生效（任务立即不再计入 hasPendingAsyncWork）。随后的 session_settled 通常会复位 pendingAsync；
@@ -2062,6 +2062,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
 		s.beginTurnLocked(t, frame, first)
+		t.check.marks++
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
 		if !t.live.working {
 			t.live.working, t.began = true, false
@@ -2181,11 +2182,14 @@ func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
 }
 
 // refreshStateLocked 向 agent 发 get_state 并把结果写入实时缓冲。调用方持有 t.mu。
-func (s *Service) refreshStateLocked(t *thread) {
+func (s *Service) refreshStateLocked(t *thread) { s.queryStateLocked(t, false) }
+
+// queryStateLocked 同 refreshStateLocked；check 为真时另核对运行 / 静止（statecheck.go）。调用方持有 t.mu。
+func (s *Service) queryStateLocked(t *thread, check bool) {
 	if !t.agentReady() {
 		return
 	}
-	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
+	frame, turns, marks := []byte(`{"type":"get_state"}`), t.turnFrames, t.check.marks
 	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
@@ -2199,6 +2203,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
+		}
+		if check {
+			s.compareStateLocked(t, rs, marks)
 		}
 		if t.unsynced {
 			s.loseAsidesLocked(t)
