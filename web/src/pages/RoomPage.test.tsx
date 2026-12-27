@@ -219,6 +219,15 @@ describe("RoomPage", () => {
 			"href",
 			`/assistant/b/${M44_IDS.primary}`,
 		);
+		// 卡片自己就是一块，不套气泡
+		expect(card.closest("[data-testid=room-bubble]")).toBeNull();
+		// 引文和它的回复在同一个气泡里
+		const reply = timeline().querySelector('[data-seq="8"]') as HTMLElement;
+		expect(
+			within(within(reply).getByTestId("room-bubble")).getByRole("button", {
+				name: /先别发/,
+			}),
+		).toBeInTheDocument();
 		// 房间里没有作答路径
 		expect(within(card).queryByRole("button")).toBeNull();
 		expect(screen.getAllByTestId("room-working")).toHaveLength(2);
@@ -234,6 +243,33 @@ describe("RoomPage", () => {
 				requests.find((r) => r.path.endsWith(`${M46_IDS.launch}/read`))?.body,
 			).toEqual({ seq: 8 }),
 		);
+	});
+
+	it("刚说完话又在想的 Bot：点接在它自己的话后面，不被别的在想的隔开", async () => {
+		const fetchPage = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+			req.method === "GET" && new URL(req.url).pathname.endsWith("/messages")
+				? Response.json({
+						items: [
+							{
+								seq: 1,
+								authorKind: "bot",
+								botId: M46_IDS.writer,
+								kind: "text",
+								text: "第二节改好了",
+								depth: 1,
+								createdAt: 1,
+							},
+						],
+					})
+				: fetchPage(req),
+		);
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const dots = await screen.findAllByTestId("room-working");
+		expect(dots.map((el) => el.dataset.bot)).toEqual([
+			M46_IDS.writer,
+			M44_IDS.researcher,
+		]);
 	});
 
 	it("Bot 写的线程、事项和文件库文件能打开：引用按它主线对话的可见性解析", async () => {

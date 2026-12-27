@@ -84,7 +84,10 @@ func (s *Server) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	out, err := svc.Commits(r.Context(), id, deref(params.Ref), deref(params.Path), deref(params.Cursor), params.Limit)
+	out, err := svc.Commits(r.Context(), id, repos.CommitsQuery{
+		Ref: deref(params.Ref), Path: deref(params.Path), Cursor: deref(params.Cursor), Limit: params.Limit,
+		FirstParent: deref(params.FirstParent), Merge: deref(params.Merge), Q: deref(params.Q), Who: deref(params.Who), Stats: deref(params.Stats),
+	})
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return
@@ -127,6 +130,39 @@ func (s *Server) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out, err := svc.CommitDiff(r.Context(), id, sha, params.Path, deref(params.OldPath))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoActivity 按天汇总项目仓库主线上的合入。
+func (s *Server) GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoActivityParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	loc, err := time.LoadLocation(params.Tz)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_timezone", "时区无效")
+		return
+	}
+	out, err := svc.Activity(r.Context(), id, deref(params.Ref), deref(params.Who), loc)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoCounts 返回项目仓库的提交、分支与标签数。
+func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Counts(r.Context(), id)
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return

@@ -51,10 +51,12 @@ import { openShellDialog } from "../../state/shell-dialog";
 import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
+import { useThreadFace } from "../rail/thread-face";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
+import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
@@ -351,6 +353,26 @@ function ThreadLink({
 	);
 }
 
+/** 标题没带图标时，图标的位置放在做这件事的 role 的头像；没有记录就是默认 Agent 的。和图标同样大。 */
+function RowFace({ thread }: { thread: Thread }): ReactNode {
+	const face = useThreadFace(thread);
+	return (
+		<span
+			aria-hidden
+			data-row-face={face.of}
+			title={face.name}
+			className="inline-flex h-4 w-4 shrink-0 overflow-hidden rounded-xs"
+		>
+			<IdentityAvatar
+				identity={face.identity}
+				of={face.of}
+				size={16}
+				{...(face.glyph ? { glyph: face.glyph } : {})}
+			/>
+		</span>
+	);
+}
+
 export const ThreadRow = memo(function ThreadRow({
 	thread,
 	childMap,
@@ -418,7 +440,11 @@ export const ThreadRow = memo(function ThreadRow({
 						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
 						error={thread.state === "error" ? thread.error : undefined}
 					/>
-					{card.icon && <CardGlyph icon={card.icon} />}
+					{card.icon ? (
+						<CardGlyph icon={card.icon} />
+					) : (
+						<RowFace thread={thread} />
+					)}
 					<span
 						className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
 					>

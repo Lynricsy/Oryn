@@ -15,7 +15,8 @@ import {
 const key = ["provider-logins"] as const;
 const delayedRefresh = new WeakMap<QueryClient, number>();
 
-export function useProviderLogins() {
+/** `pollMs`：额度读数要跟着变的地方（统计页）定时重读；别处只在需要时读。 */
+export function useProviderLogins(pollMs?: number) {
 	const pollingUntil = useRef(0);
 	return useQuery({
 		queryKey: key,
@@ -32,11 +33,11 @@ export function useProviderLogins() {
 				)
 			) {
 				pollingUntil.current = 0;
-				return false;
+				return pollMs ?? false;
 			}
 			const now = Date.now();
 			if (!pollingUntil.current) pollingUntil.current = now + 30_000;
-			return now < pollingUntil.current ? 3_000 : false;
+			return now < pollingUntil.current ? 3_000 : (pollMs ?? false);
 		},
 	});
 }

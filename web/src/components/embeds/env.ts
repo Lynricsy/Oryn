@@ -32,6 +32,8 @@ export interface EmbedEnv {
 	libraryOnly?: boolean;
 	/** 文件库文件的读取地址：没有快照的地方（房间、白板）直接读文件库；认不出文件时为 undefined */
 	libraryUrl?(target: string): string | undefined;
+	/** 地方小（提问卡）：artifact 卡片收成一行，不放缩略图 */
+	compact?: boolean;
 	/** 该条目的快照（`Entry.embeds`） */
 	snapshots: readonly EntryEmbed[];
 	/** 该条目之前用户消息里的原子 */

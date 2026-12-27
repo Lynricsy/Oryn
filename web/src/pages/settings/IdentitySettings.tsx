@@ -47,7 +47,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
-import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
@@ -260,7 +260,7 @@ function LineField({
 function MultilineField({
 	label,
 	placeholder,
-	hint,
+	tip,
 	countTestId,
 	value,
 	disabled,
@@ -269,7 +269,7 @@ function MultilineField({
 }: {
 	label: string;
 	placeholder: string;
-	hint: string;
+	tip?: string;
 	countTestId: string;
 	value: string | undefined;
 	disabled: boolean;
@@ -285,7 +285,7 @@ function MultilineField({
 	const dirty = draft !== null && draft.trim() !== saved;
 	useUnsaved(dirty);
 	return (
-		<FormField label={label}>
+		<FormField label={label} tip={tip}>
 			{(p) => (
 				<div className="flex flex-col gap-2">
 					<TextArea
@@ -293,16 +293,12 @@ function MultilineField({
 						mono={false}
 						rows={6}
 						aria-invalid={over || undefined}
-						aria-describedby={`${p.id}-hint`}
 						placeholder={placeholder}
 						disabled={disabled}
 						value={text}
 						data-draft-kept={dirty ? undefined : ""}
 						onChange={(e) => setDraft(e.target.value)}
 					/>
-					<p id={`${p.id}-hint`} className="text-xs text-muted leading-normal">
-						{hint}
-					</p>
 					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
 						<span role={over ? "alert" : undefined} className="text-err">
 							{over
@@ -349,25 +345,22 @@ function MultilineField({
 	);
 }
 
-/** 面板顶部：大头像 + 头像种类 + 一句说明（+ 右侧附加，如底栏预览）。 */
+/** 面板顶部：大头像 + 头像种类（+ 右侧附加，如底栏预览）。 */
 function AvatarHead({
 	avatar,
 	kind,
-	hint,
 	aside,
 }: {
 	avatar: ReactNode;
 	kind: ReactNode;
-	hint: string;
 	aside?: ReactNode;
 }): ReactNode {
 	return (
 		<div className="flex flex-wrap items-center gap-3">
 			{avatar}
-			<div className="flex min-w-40 flex-1 flex-col gap-0.5">
-				<p className="truncate font-[550] text-fg text-sm">{kind}</p>
-				<p className="text-xs text-muted leading-normal">{hint}</p>
-			</div>
+			<p className="min-w-40 flex-1 truncate font-[550] text-fg text-sm">
+				{kind}
+			</p>
 			{aside}
 		</div>
 	);
@@ -394,7 +387,6 @@ export function AgentIdentityCard(): ReactNode {
 								unset={t("appearance.avatarKind.default")}
 							/>
 						}
-						hint={t("identity.agentHint")}
 					/>
 					<LineField
 						label={t("identity.name")}
@@ -439,9 +431,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						kind={
 							<AvatarKind value={cur} unset={t("identity.assistantDefault")} />
 						}
-						hint={
-							primary ? t("identity.assistantHint") : t("bots.identityHint")
-						}
 						aside={
 							primary && (
 								<figure className="m-0 flex flex-col items-center gap-1">
@@ -484,11 +473,15 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					/>
 					<AvatarEditor
 						characters
+						defaultCharacter={primary ? PRIMARY_CHARACTER : undefined}
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
 						onChange={async (avatar) => {
 							const before = cur ?? {};
+							// 主 Bot 恢复默认后，读出来的是缺省角色
+							const face =
+								faceOf(avatar) ?? (primary ? PRIMARY_CHARACTER : undefined);
 							const ok = await save.write({ avatar });
 							if (ok)
 								showToast({
@@ -500,7 +493,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 											let replaced = false;
 											void save
 												.write({ avatar: before }, (latest) => {
-													replaced = faceOf(latest) !== faceOf(avatar);
+													replaced = faceOf(latest) !== face;
 													return !replaced;
 												})
 												.then((done) => {
@@ -524,7 +517,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					<MultilineField
 						label={t("identity.duties")}
 						placeholder={t("identity.dutiesPlaceholder")}
-						hint={t("identity.dutiesHint")}
+						tip={t("identity.dutiesHint")}
 						countTestId="assistant-duties-count"
 						value={cur?.duties}
 						disabled={!cur}
@@ -534,7 +527,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					<MultilineField
 						label={t("identity.persona")}
 						placeholder={t("identity.personaPlaceholder")}
-						hint={t("identity.personaHint")}
 						countTestId="assistant-persona-count"
 						value={cur?.persona}
 						disabled={!cur}
@@ -577,7 +569,6 @@ export function NewThreadTargetCard(): ReactNode {
 									{t(`identity.newThreadTargets.${v}`)}
 								</label>
 							}
-							meta={t(`identity.newThreadTargets.${v}Hint`)}
 							trailing={
 								<Radio
 									id={`${base}-${v}`}
@@ -594,9 +585,6 @@ export function NewThreadTargetCard(): ReactNode {
 						/>
 					))}
 				</GroupList>
-				<p className="px-1.5 text-xs text-muted leading-normal">
-					{t("identity.newThreadHint")}
-				</p>
 				<LoadError query={q} />
 				<ErrorText error={save.error} />
 			</div>
@@ -625,7 +613,6 @@ export function UserAvatarCard(): ReactNode {
 								unset={t("appearance.userAvatarDefault")}
 							/>
 						}
-						hint={t("appearance.userAvatarHint")}
 					/>
 					<AvatarEditor
 						value={q.data}

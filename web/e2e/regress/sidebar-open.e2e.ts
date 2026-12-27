@@ -75,7 +75,7 @@ test("侧栏进内容搜索、点结果：抽屉收起，目标行看得见", as
 	isMobile,
 }) => {
 	await openThread(page, isMobile);
-	await runFromSidebar(page, "在项目里搜索内容");
+	await runFromSidebar(page, "搜索项目内容");
 	const box = page.getByRole("combobox", { name: "搜索文件内容" });
 	await box.fill(NEEDLE);
 	await page.getByRole("option", { name: new RegExp(NEEDLE) }).click();
@@ -113,7 +113,7 @@ test("侧栏进命令面板、去下一个等我的线程：抽屉收起", async
 test("侧栏进命令面板、分叉当前线程：抽屉收起", async ({ page, isMobile }) => {
 	await openThread(page, isMobile);
 	const from = page.url();
-	await runFromSidebar(page, "从当前线程分叉（Fork）");
+	await runFromSidebar(page, "分叉线程");
 	await page
 		.getByRole("dialog")
 		.getByRole("button", { name: "分叉", exact: true })

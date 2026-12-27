@@ -71,6 +71,8 @@ interface NumberSpec {
 	name: NumberName;
 	/** YAML 点路径，对应 `overridden` 里的元素 */
 	key: string;
+	/** 说明收进标题旁的小图标；缺省一直显示在标题下（会删数据的必须留在外面） */
+	hintAsTip?: true;
 	unit: Unit;
 	icon: IconName;
 	get: (s: OpsSettings) => number;
@@ -96,6 +98,7 @@ interface NumberSpec {
 const IDLE: readonly NumberSpec[] = [
 	{
 		name: "agentIdleMs",
+		hintAsTip: true,
 		key: "idle.agent_idle",
 		unit: "minutes",
 		icon: "robot",
@@ -174,6 +177,7 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "maxLfsCacheGb",
+		hintAsTip: true,
 		zero: 2,
 		key: "repos.max_lfs_cache_gb",
 		unit: "gb",
@@ -204,6 +208,7 @@ const DISK: readonly NumberSpec[] = [
 const WORKSPACE: readonly NumberSpec[] = [
 	{
 		name: "reclaimAfterMs",
+		hintAsTip: true,
 		zero: "never",
 		key: "workspace.reclaim_after",
 		unit: "days",
@@ -232,6 +237,7 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "archiveMaxTotalGb",
+		hintAsTip: true,
 		zero: "unlimited",
 		key: "workspace.archive_max_total_gb",
 		unit: "gb",
@@ -274,7 +280,14 @@ function NumberRow({
 	onSubmit: (spec: NumberSpec, v: number | null) => Promise<boolean>;
 }): ReactNode {
 	const { t } = useTranslation();
-	const title = t(`serverSettings.fields.${spec.name}.title`);
+	const { name } = spec;
+	const title = t(`serverSettings.fields.${name}.title`);
+	// 这两行看标题就懂，没有说明
+	const hint =
+		name === "userIdleMs" || name === "stopAfterFrozenMs"
+			? undefined
+			: t(`serverSettings.fields.${name}.hint`);
+	const note = spec.hintAsTip ? undefined : hint;
 	const unitLabel = t(`serverSettings.units.${spec.unit}`);
 	const current = spec.get(state.effective);
 	const display = fieldText(current, spec);
@@ -341,15 +354,19 @@ function NumberRow({
 		<GroupRow
 			icon={spec.icon}
 			title={title}
+			tip={spec.hintAsTip && hint}
 			meta={
 				<>
-					<span>{t(`serverSettings.fields.${spec.name}.hint`)}</span>
+					{note && <span>{note}</span>}
 					{current === 0 && typeof spec.zero === "number" && (
-						<span>· {t("serverSettings.isDefault")}</span>
+						<span>
+							{note && "· "}
+							{t("serverSettings.isDefault")}
+						</span>
 					)}
 					{overridden && (
 						<span>
-							·{" "}
+							{note && "· "}
 							{t("serverSettings.fromYaml", {
 								value: say(spec.get(state.yaml)),
 							})}
@@ -620,19 +637,15 @@ export default function ServerSettings(): ReactNode {
 						icon="bolt"
 						title={wakeTitle}
 						meta={
-							<>
-								<span>{t("serverSettings.fields.wakeOnFocus.hint")}</span>
-								{wakeOverridden && (
-									<span>
-										·{" "}
-										{t("serverSettings.fromYaml", {
-											value: state.yaml.idle.wakeOnFocus
-												? t("serverSettings.on")
-												: t("serverSettings.off"),
-										})}
-									</span>
-								)}
-							</>
+							wakeOverridden && (
+								<span>
+									{t("serverSettings.fromYaml", {
+										value: state.yaml.idle.wakeOnFocus
+											? t("serverSettings.on")
+											: t("serverSettings.off"),
+									})}
+								</span>
+							)
 						}
 						trailing={
 							<>

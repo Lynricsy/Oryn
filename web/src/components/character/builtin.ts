@@ -1,5 +1,5 @@
 /** 自带的角色：白狐、赤狐、猫头鹰、雪鸮、橘猫、黑猫。同一种动物共用画稿，只换颜色。 */
-import type { CharacterPack, Paint } from "./format";
+import type { Character, CharacterPack, Paint } from "./format";
 
 type Colors = Readonly<Record<string, Paint>>;
 
@@ -243,8 +243,8 @@ export const BUILTIN_IDS = Object.keys(BUILTIN) as BuiltinId[];
 
 /** 自带角色的 id，或直接给的角色包；没有这个角色时是 undefined。 */
 export function characterOf(
-	character: string | CharacterPack,
-): CharacterPack | undefined {
+	character: string | Character,
+): Character | undefined {
 	if (typeof character !== "string") return character;
 	return Object.hasOwn(BUILTIN, character)
 		? BUILTIN[character as BuiltinId]

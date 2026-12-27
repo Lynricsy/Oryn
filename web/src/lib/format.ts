@@ -178,3 +178,17 @@ export function formatCount(n: number): string {
 		count = { lang, formatter: new Intl.NumberFormat(lang) };
 	return count.formatter.format(n);
 }
+
+/** 改动行数这类只看大小的数：`950`、`2.7k`、`69k`。 */
+export function formatShort(n: number): string {
+	if (n < 1000) return String(n);
+	const k = n / 1000;
+	return `${k < 9.95 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
+}
+
+/** 本地日期 `YYYY-MM-DD`，用来按天分组。 */
+export function dayKey(ts: number): string {
+	const d = new Date(ts);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
