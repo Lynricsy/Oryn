@@ -2010,7 +2010,7 @@ export const Transcript = memo(function Transcript({
 		if (jumpTween.current !== 0) stick.current = false;
 		else if (bottom && !foldAnchor.current) {
 			// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
-			if (max - top <= 1 || (delta > 0 && !leaving)) stick.current = true;
+			if (max - top <= 1 || (delta > 1 && !leaving)) stick.current = true;
 			else if (leaving) stick.current = false;
 		} else if (leaving || now < intentUntil.current) stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
@@ -2027,7 +2027,9 @@ export const Transcript = memo(function Transcript({
 			loadEarlierRef.current();
 
 		const report = onReadRef.current;
-		if (!report || Math.abs(delta) <= 1) return;
+		// 一像素一像素滚回来的，到底时也要报，否则恢复了跟随、卡片还收着
+		const landed = delta > 0 && max - top <= 1;
+		if (!report || (Math.abs(delta) <= 1 && !landed)) return;
 		const dir = Math.sign(delta);
 		const user =
 			leaving ||

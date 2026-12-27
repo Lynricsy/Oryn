@@ -408,6 +408,27 @@ for (const where of ["卡片里", "自己能滚的代码块里", "已经在最�
 		await unfolded(page);
 	});
 
+test("只翻开一点点，再一像素一像素滚回来：到底时卡片放回来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await page.mouse.wheel(0, -24);
+	await expect.poll(() => folded(page)).toBe(true);
+	await page.waitForTimeout(700);
+	await scroller(page).evaluate(async (el) => {
+		for (let i = 0; i < 80; i++) {
+			if (el.scrollHeight - el.clientHeight - el.scrollTop <= 0) return;
+			el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1 }));
+			el.scrollTop += 1;
+			await new Promise((done) => requestAnimationFrame(done));
+		}
+	});
+	expect(await fromEnd(page)).toBeLessThanOrEqual(1);
+	await unfolded(page);
+});
+
 test("PageUp、拖滚动条：都收起卡片", async ({ page, isMobile }) => {
 	test.skip(isMobile, "电脑上的操作");
 	await open(page, SPACE, true);
