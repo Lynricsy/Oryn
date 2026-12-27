@@ -113,6 +113,8 @@ func TestCommitHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, c.Thread, d.Thread, c.Subject)
 		assert.Equal(t, c.Role, d.Role, c.Subject)
+		assert.Equal(t, c.Title, d.Title, c.Subject)
+		assert.Equal(t, c.Stat, d.Stat, c.Subject)
 	}
 
 	inner, err := e.svc.Commits(ctx, pid, CommitsQuery{Merge: sha["M1"]})

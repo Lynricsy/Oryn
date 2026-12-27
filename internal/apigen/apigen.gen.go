@@ -21239,10 +21239,16 @@ type ProjectRepoCommitDetail struct {
 	Role     *ProjectRepoRole `json:"role,omitempty"`
 	Sha      string           `json:"sha"`
 	ShortSha string           `json:"shortSha"`
-	Subject  string           `json:"subject"`
+
+	// Stat 相对第一个父提交的改动大小（二进制文件只计文件数）
+	Stat    *ProjectRepoCommitStat `json:"stat,omitempty"`
+	Subject string                 `json:"subject"`
 
 	// Thread 提交关联的线程
 	Thread *ProjectRepoThreadLink `json:"thread,omitempty"`
+
+	// Title GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题
+	Title *string `json:"title,omitempty"`
 
 	// Truncated 改动文件超过 2000 个，只列出前 2000 个
 	Truncated bool `json:"truncated"`

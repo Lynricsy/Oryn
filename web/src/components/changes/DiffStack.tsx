@@ -289,6 +289,7 @@ export function DiffStack({
 	action,
 	menu,
 	notice,
+	intro,
 	footer,
 	empty,
 }: {
@@ -309,6 +310,8 @@ export function DiffStack({
 	menu?: MenuItem[];
 	/** 抬头与代码之间的提示 */
 	notice?: ReactNode;
+	/** 第一个文件上面的内容（提交标题与说明），跟代码一起滚；没有文件时也显示 */
+	intro?: ReactNode;
 	/** 手机底部的操作，和上一处、下一处排成一条 */
 	footer?: ReactNode;
 	/** 一个文件也没有时显示 */
@@ -318,6 +321,8 @@ export function DiffStack({
 	const phone = useBreakpoint() === "compact";
 	const hostRef = useRef<HTMLDivElement>(null);
 	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const introRef = useRef<HTMLDivElement>(null);
+	const introPx = useHeight(introRef);
 	const probe = useRef<HTMLDivElement>(null);
 	const rowPx = useRowPx(probe);
 	const listed = useWidthAtLeast(hostRef, LIST_MIN_WIDTH, LIST_MIN_WIDTH);
@@ -460,6 +465,7 @@ export function DiffStack({
 		measureElement: (el) => el.offsetHeight || sizeOf(Number(el.dataset.index)),
 		overscan: OVERSCAN,
 		scrollPaddingStart: HEAD_PX,
+		scrollMargin: introPx,
 		initialRect: { width: 0, height: 600 },
 		// 正在看的文件的头一直挂着，吸在顶上
 		rangeExtractor: (range) => {
@@ -953,7 +959,7 @@ export function DiffStack({
 		const next = heads[r.f + 1];
 		const end =
 			next === undefined
-				? virtualizer.getTotalSize()
+				? introPx + virtualizer.getTotalSize()
 				: (measured[next]?.start ?? v.end);
 		stacked.push({ f: r.f, top, height: end - top, items: [v] });
 	}
@@ -967,7 +973,7 @@ export function DiffStack({
 					position: "absolute" as const,
 					top: 0,
 					left: 0,
-					transform: `translateY(${v.start}px)`,
+					transform: `translateY(${v.start - introPx}px)`,
 				};
 
 		return (
@@ -1070,6 +1076,23 @@ export function DiffStack({
 			: t("runReview.compare.summary", { count: 1 });
 	const shortCount =
 		!roomy && files.length > 1 ? `${current + 1} / ${files.length}` : count;
+	const more: MenuItem[] = [
+		...(files.length > 0
+			? [
+					{
+						key: "fold",
+						icon: anyOpen ? ("fold" as const) : ("unfold" as const),
+						label: t(anyOpen ? "diffStack.foldAll" : "diffStack.unfoldAll"),
+						onSelect: () => {
+							const f = files[current];
+							holdKey.current = f ? `${f.key}\0head` : null;
+							setFolds(Object.fromEntries(files.map((x) => [x.key, anyOpen])));
+						},
+					},
+				]
+			: []),
+		...(menu ?? []),
+	];
 	const toolbar = (
 		<div
 			role="toolbar"
@@ -1102,7 +1125,7 @@ export function DiffStack({
 				))}
 			{!bar && <span className="flex-1" />}
 			{!phone && files.length > 0 && jumps}
-			{splitFits && <DiffSplitToggle />}
+			{splitFits && files.length > 0 && <DiffSplitToggle />}
 			{!listed && files.length > 1 && (
 				<IconButton
 					icon="sidebar"
@@ -1113,32 +1136,14 @@ export function DiffStack({
 				/>
 			)}
 			{!phone && action?.(!labelled)}
-			<Menu
-				trigger={(p) => (
-					<IconButton {...p} icon="more" label={t("diffStack.more")} />
-				)}
-				items={[
-					...(files.length > 0
-						? [
-								{
-									key: "fold",
-									icon: anyOpen ? ("fold" as const) : ("unfold" as const),
-									label: t(
-										anyOpen ? "diffStack.foldAll" : "diffStack.unfoldAll",
-									),
-									onSelect: () => {
-										const f = files[current];
-										holdKey.current = f ? `${f.key}\0head` : null;
-										setFolds(
-											Object.fromEntries(files.map((x) => [x.key, anyOpen])),
-										);
-									},
-								},
-							]
-						: []),
-					...(menu ?? []),
-				]}
-			/>
+			{more.length > 0 && (
+				<Menu
+					trigger={(p) => (
+						<IconButton {...p} icon="more" label={t("diffStack.more")} />
+					)}
+					items={more}
+				/>
+			)}
 		</div>
 	);
 	return (
@@ -1161,11 +1166,11 @@ export function DiffStack({
 					</div>
 				)}
 				<div ref={paneRef} className="min-w-0 flex-1">
-					{files.length === 0 && empty}
+					{files.length === 0 && !intro && empty}
 					<div
 						ref={scrollHost}
 						data-diff-scroll=""
-						hidden={files.length === 0}
+						hidden={files.length === 0 && !intro}
 						className="relative h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
 						style={{ ["--stack-w" as string]: `${width}px` }}
 					>
@@ -1175,6 +1180,8 @@ export function DiffStack({
 							className="tv-diff pointer-events-none invisible absolute"
 							style={{ height: "1.5em", padding: 0 }}
 						/>
+						{intro && <div ref={introRef}>{intro}</div>}
+						{files.length === 0 && intro && empty}
 						<div
 							data-testid="diff-rows"
 							className={`tv-card tv-diff tv-stack${split ? " tv-diff--split" : ""}`}
@@ -1203,7 +1210,7 @@ export function DiffStack({
 									<FileLane
 										key={files[g.f]?.key}
 										name={files[g.f]?.key ?? ""}
-										top={g.top}
+										top={g.top - introPx}
 										height={g.height}
 										content={wideOf(g.f)}
 										offsets={offsets.current}
@@ -1237,6 +1244,21 @@ function shownLines({ raw, lines }: PatchParts): string[] {
 		const kind = lines[i]?.kind;
 		return kind !== "meta" && kind !== "hunk";
 	});
+}
+
+/** 元素的高度，没有内容时是 0。 */
+function useHeight(ref: { current: HTMLElement | null }): number {
+	const [h, setH] = useState(0);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const read = () => setH(el.offsetHeight);
+		read();
+		const ro = new ResizeObserver(read);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+	return h;
 }
 
 /** 可见宽度：代码横向滚动时，文件头与说明留在原处。 */

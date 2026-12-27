@@ -573,7 +573,13 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 			s.credit(ctx, one)
 		}
 	}
-	out.Thread, out.Role = one[0].Thread, one[0].Role
+	s.mergeTitles(ctx, r.dir, one)
+	if stats, err := s.commitStats(ctx, r.dir, one, true); err != nil {
+		slog.Debug("算提交的改动大小", "sha", out.Sha, "err", err)
+	} else {
+		applyStats(one, stats)
+	}
+	out.Thread, out.Role, out.Title, out.Stat = one[0].Thread, one[0].Role, one[0].Title, one[0].Stat
 	return out, nil
 }
 

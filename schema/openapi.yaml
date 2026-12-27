@@ -16294,6 +16294,8 @@ components:
           items: { type: string }
         thread: { $ref: '#/components/schemas/ProjectRepoThreadLink' }
         role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        title: { type: string, description: 'GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题' }
+        stat: { $ref: '#/components/schemas/ProjectRepoCommitStat' }
         body: { type: string, description: 去掉 subject 行后的正文（≤64KiB） }
         committerName: { type: string }
         committerEmail: { type: string }

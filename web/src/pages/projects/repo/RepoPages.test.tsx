@@ -35,6 +35,8 @@ let urls: URL[];
 
 beforeEach(() => {
 	window.innerWidth = 1280;
+	// 连成一页的改动按可见高度挂行，jsdom 里没有高度
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
 	server = new MockServer();
 	urls = [];
 	download.mockReset();
@@ -55,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	window.innerWidth = 1024;
 });
 
@@ -178,13 +181,14 @@ describe("提交子页", () => {
 		expect(await screen.findByText("没有找到")).toBeInTheDocument();
 	});
 
-	it("窄屏只有详情，返回钮回到列表", async () => {
+	it("窄屏只有详情，页头的「提交」回到列表", async () => {
 		window.innerWidth = 390;
 		const [head] = await mainCommits();
 		mount(`/projects/${ORYN}/commits/${head?.sha}`);
 		const detail = await screen.findByTestId("repo-commit-detail");
 		expect(screen.queryByTestId("repo-commit-list")).not.toBeInTheDocument();
-		fireEvent.click(within(detail).getByRole("button", { name: "返回" }));
+		expect(detail).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("link", { name: "提交" }));
 		await waitFor(() =>
 			expect(screen.getByTestId("where").textContent).toBe(
 				`/projects/${ORYN}/commits`,
@@ -205,19 +209,54 @@ describe("提交子页", () => {
 		expect(
 			await within(detail).findByText(/顺手 trim 掉首尾空白/),
 		).toBeInTheDocument();
-		expect(within(detail).getByTestId("repo-commit-thread")).toHaveTextContent(
+		expect(within(detail).getByTestId("repo-commit-thread")).toHaveAttribute(
+			"title",
 			"由该线程推送",
 		);
 		const parent = commits[at + 1];
 		expect(
 			within(detail).getByRole("link", { name: parent?.sha.slice(0, 7) }),
 		).toHaveAttribute("href", `/projects/${ORYN}/commits/${parent?.sha}`);
-		expect(within(detail).getByText("1 个文件变更")).toBeInTheDocument();
-		expect(await within(detail).findByTestId("diff-rows")).toBeInTheDocument();
+		await waitFor(() =>
+			expect(detail.querySelector("[data-row]")).not.toBeNull(),
+		);
 		fireEvent.click(
 			within(detail).getByRole("button", { expanded: true }) as HTMLElement,
 		);
-		expect(within(detail).queryByTestId("diff-rows")).not.toBeInTheDocument();
+		expect(detail.querySelector("[data-row]")).toBeNull();
+	});
+
+	it("右边写的是谁做的，和左边列表选中的那行一致", async () => {
+		mount(`/projects/${ORYN}/commits`);
+		const rows = await screen.findAllByTestId("repo-commit-row");
+		const row = rows.find((x) =>
+			within(x).queryByRole("link", { name: "思考" }),
+		) as HTMLElement;
+		fireEvent.click(within(row).getAllByRole("link")[0] as HTMLElement);
+		await waitFor(() =>
+			expect(screen.getByTestId("repo-commit-who")).toHaveTextContent("思考"),
+		);
+	});
+
+	it("没有改动文件的提交：标题照常在，写明没有改动", async () => {
+		const [head] = await mainCommits();
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			const res = await handle(req);
+			if (!res || !new URL(req.url).pathname.endsWith(`/commits/${head?.sha}`))
+				return res;
+			return Response.json({
+				...(await res.json()),
+				files: [],
+				additions: 0,
+				deletions: 0,
+			});
+		});
+		mount(`/projects/${ORYN}/commits/${head?.sha}`);
+		expect(await screen.findByText("没有改动文件")).toBeInTheDocument();
+		expect(
+			screen.getByRole("heading", { name: head?.subject }),
+		).toBeInTheDocument();
 	});
 
 	it("ref 选择写进 ?ref=", async () => {

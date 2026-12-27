@@ -13333,6 +13333,9 @@ export interface components {
             parents: string[];
             thread?: components["schemas"]["ProjectRepoThreadLink"];
             role?: components["schemas"]["ProjectRepoRole"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             /** @description 去掉 subject 行后的正文（≤64KiB） */
             body: string;
             committerName: string;

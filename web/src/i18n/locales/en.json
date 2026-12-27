@@ -10277,11 +10277,7 @@
 		},
 		"commit": {
 			"copySha": "Copy SHA",
-			"author": "Author",
-			"date": "Date",
 			"parents": "Parents",
-			"filesChanged_one": "{{count}} file changed",
-			"filesChanged_other": "{{count}} files changed",
 			"truncated": "More than 2,000 files changed; showing the first 2,000",
 			"thread": "Linked thread",
 			"source": {
@@ -10289,7 +10285,10 @@
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
 			},
-			"noFiles": "No files changed"
+			"noFiles": "No files changed",
+			"label": "Commit",
+			"more": "Show all",
+			"less": "Show less"
 		},
 		"refs": {
 			"default": "Default",
