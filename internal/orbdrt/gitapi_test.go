@@ -28,7 +28,8 @@ func gitIn(t *testing.T, home, dir string, args ...string) string {
 }
 
 func gitTry(home, dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	// 关掉自动维护：commit 之后 git 会在后台跑 maintenance，可能把正在建的工作树登记当成失效的清掉
+	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",

@@ -98,7 +98,6 @@ export function HomeWaiting(): ReactNode {
 	const total = you + failed.length;
 	if (total === 0) return null;
 	const settle = (e: MouseEvent) => {
-		console.log("S", performance.now(), changedAt.current, shown);
 		if (performance.now() - changedAt.current >= SETTLE_MS) return;
 		e.preventDefault();
 		e.stopPropagation();

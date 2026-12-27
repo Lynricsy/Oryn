@@ -1349,7 +1349,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 |类|路径|
 |---|---|
 |可执行（`Exec`）|`<dir>/bin/omp` 的真实路径 + 其 ELF 解释器（`sandbox.ExecPaths`）|
-|只读目录|`/usr/lib`、`/usr/lib64`、`/lib`、`/lib64`、`/usr/share/zoneinfo`、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup`|
+|只读目录|`/usr/lib`、`/usr/lib64`、`/lib`、`/lib64`、`/usr/share/zoneinfo`、`/usr/share/fonts`（snapcompact 压缩把历史画成图片，要用系统字体画汉字）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup`|
 |只读文件|`/etc/ld.so.cache`、`/etc/localtime`、`/etc/passwd`、`/etc/group`、`/etc/nsswitch.conf`、`/etc/hosts`、`/dev/urandom`、`/dev/random`、`/dev/zero`（另 `/dev/null` 可读写）|
 |读写目录（**不可执行**）|当前协调 orb 的 HOME（`<dir>/homes/<orbID>`，内含 `TMPDIR`、`cwd`、会话目录、`.omp/`，`.omp/run/session-owners/` 下是会话租约的旁路锁文件）。go-landlock 的 `RWDirs` 会连带授予执行权，所以这里只给读写、不给 `Execute`；但「不可执行」可经 ELF 解释器（`ld.so <文件>`）或 `memfd_create` + `execveat` 绕过（2026-11-14 实测），隔离不依赖它。Landlock ABI < 3 时 `truncate` 权限不受 Landlock 管，由 seccomp 拒绝按路径的 `truncate(2)`|
 
