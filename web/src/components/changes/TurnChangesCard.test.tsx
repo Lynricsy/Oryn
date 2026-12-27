@@ -434,6 +434,32 @@ describe("前面几轮", () => {
 		fireEvent.click(line);
 		expect(files(await card("snapshot"))).toHaveLength(1);
 	});
+
+	it("改过又改了名的文件只写新名", async () => {
+		mount([
+			user("U5"),
+			calls("A5", "edit", { path: "b.ts" }),
+			result("A5", { path: "b.ts", op: "update", diff: "-2|v0\n+2|v1" }),
+			calls("A6", "edit", { path: "b.ts" }),
+			result("A6", {
+				path: "c.ts",
+				sourcePath: "b.ts",
+				move: "c.ts",
+				op: "update",
+				diff: "-3|v0\n+3|v1",
+			}),
+			answer("A6z"),
+			user("U6"),
+			answer("A7z"),
+		]);
+		const line = await waitFor(() => {
+			const el = document.querySelector('[data-turn-changes="line"]');
+			expect(el).not.toBeNull();
+			return el as HTMLElement;
+		});
+		expect(line).toHaveTextContent("c.ts");
+		expect(line).not.toHaveTextContent("b.ts");
+	});
 });
 
 describe("撤回", () => {
