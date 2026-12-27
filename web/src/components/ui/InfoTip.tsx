@@ -76,7 +76,7 @@ export function InfoTip({
 					motion={false}
 					bodyClassName="px-3 py-2"
 				>
-					<div className="w-60 whitespace-normal text-left font-normal text-muted text-xs leading-relaxed">
+					<div className="w-max max-w-60 whitespace-normal text-left font-normal text-muted text-xs leading-relaxed">
 						{children}
 					</div>
 				</Floating>
