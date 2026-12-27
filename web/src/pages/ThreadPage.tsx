@@ -46,6 +46,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { useLineDock } from "../components/composer/useLineDock";
+import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
@@ -846,6 +847,17 @@ export function ThreadScreen({
 				? undefined
 				: () => uiStore.getState().setFind(threadId),
 	});
+	const listing = useUi((s) => s.questionsFor === threadId);
+	const setQuestions = useCallback(
+		(open: boolean) => uiStore.getState().setQuestions(open ? threadId : null),
+		[threadId],
+	);
+	useEffect(() => () => setQuestions(false), [setQuestions]);
+	// 回退有自己的一套键盘与选择，不看对话时也没有地方跳
+	const questionsOpen = listing && !rewind.active && !away;
+	useEffect(() => {
+		if (listing && !questionsOpen) setQuestions(false);
+	}, [listing, questionsOpen, setQuestions]);
 	// 进入回退（另有一套键盘与行选择）、离开线程时收起
 	useEffect(() => {
 		if (rewind.active) closeFind();
@@ -881,10 +893,12 @@ export function ThreadScreen({
 		deciding: deciding && !mainline,
 		hold: rewind.active,
 	});
+	/** 手机往上翻：输入框之上的各节都收着（电脑上只收等着回答的卡片） */
+	const asideFolded = folded && collapsible;
 	const status = useStatusView(threadId, {
 		watching: atBottom && !away && !rewind.active,
 		cardsFolded: folded && deciding,
-		desktopShown: desktopShown || away,
+		desktopFolded: asideFolded && !coordinator && !desktopShown && !away,
 	});
 	const statusShown = !mainline && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
@@ -1078,6 +1092,9 @@ export function ThreadScreen({
 														key={`${threadId}:${process ? "process" : "chat"}`}
 														intentKey={intentKey}
 														findHits={findHits}
+														questionsOpen={questionsOpen}
+														onQuestions={setQuestions}
+														topCovered={conn !== "open" || process}
 														items={transcriptItems}
 														footer={
 															rewind.active ? undefined : transcriptFooter
@@ -1333,13 +1350,20 @@ export function ThreadScreen({
 											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
 										}
 									>
+										{!coordinator && !desktopShown && (
+											<DesktopLiveCard
+												key={`live:${threadId}`}
+												threadId={threadId}
+												paused={asideFolded || away}
+											/>
+										)}
 										{statusShown && (
 											<StatusLine
 												key={`status:${threadId}`}
 												threadId={threadId}
 												view={status}
 												bodyRef={bodyRef}
-												folded={folded && collapsible}
+												folded={asideFolded}
 												onLatest={() => latestRef.current?.()}
 												onUnfold={() => unfold()}
 											/>

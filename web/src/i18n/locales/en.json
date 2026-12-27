@@ -515,7 +515,7 @@
 				"plan": "The plan is ready for your approval",
 				"view": "A card is waiting for your input",
 				"resize": "Wants to change its machine size",
-				"approve": "A step needs your approval in the thread"
+				"approve": "A step needs your approval"
 			}
 		},
 		"memory": {
@@ -591,13 +591,13 @@
 				"thinking": "Thinking",
 				"waiting": "Needs your approval",
 				"idle": "Idle",
+				"mention": "Replies when mentioned",
 				"left": "Left"
 			},
 			"willReply": "Will reply to this",
 			"needs": "Needs your approval",
 			"approve": "{{name}} · approve in private chat",
 			"mention": "Mention",
-			"mentionName": "Mention {{name}}",
 			"chat": "Private chat",
 			"open": "Open",
 			"links": "Links",
@@ -608,7 +608,10 @@
 			"removeMin_one": "A room needs at least {{count}} member.",
 			"removeMin_other": "A room needs at least {{count}} members.",
 			"removeConfirm": "Remove",
-			"removeFailed": "Couldn't remove"
+			"removeFailed": "Couldn't remove",
+			"autoReply": "Auto-reply",
+			"autoReplyName": "Auto-reply for {{name}}",
+			"autoReplyFailed": "Couldn't save auto-reply"
 		},
 		"open": "Open side panel",
 		"collapse": "Close side panel",
@@ -1301,7 +1304,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "My questions",
+			"open": "My questions. Reading: {{text}}",
+			"filter": "Filter",
+			"all": "All",
+			"stopped": "Not finished",
+			"edited": "Changed files",
+			"empty": {
+				"all": "No questions yet",
+				"stopped": "Nothing unfinished",
+				"edited": "No file changes"
+			}
+		},
 		"rail": {
+			"count": "{{i}} of {{n}}",
+			"release": "Not loaded",
 			"stopped": "Not finished",
 			"seeking": "Loading…",
 			"seekFailed": "Couldn't load. Retry",
@@ -1535,7 +1553,14 @@
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
 			"expand": "Show all steps",
-			"collapse": "Hide steps"
+			"collapse": "Hide steps",
+			"bySegment": "By section",
+			"showAll": "Expand all",
+			"andSteps_one": "{{names}}",
+			"andSteps_other": "{{names}} and {{count}} steps in all",
+			"moreSegments_one": "{{count}} more section, {{steps}} steps",
+			"moreSegments_other": "{{count}} more sections, {{steps}} steps",
+			"shut": "Collapse steps"
 		},
 		"progressUpdate": "Progress update",
 		"you": "You",
@@ -8823,6 +8848,10 @@
 		"shareFailed": "{{count}} file(s) could not be imported"
 	},
 	"deskPanel": {
+		"live": {
+			"title": "Agent is using the computer",
+			"open": "Open the desktop to watch live"
+		},
 		"toolbar": "Desktop toolbar",
 		"orbGone": "The orb has been deleted",
 		"orbGoneHint": "The desktop was deleted with the orb. Start a new thread to get a new orb.",
@@ -8883,7 +8912,9 @@
 				"code": "enter a code",
 				"check": "complete a verification",
 				"other": "take a step"
-			}
+			},
+			"idle": "Nobody is using it",
+			"userPaused": "The agent's browser is paused"
 		},
 		"stage": "Remote desktop",
 		"stageHint": "Press Enter to control the desktop; press Ctrl+Alt on its own to release the keyboard",
@@ -12551,20 +12582,15 @@
 			"sent": "Sent to {{name}}; it will ask you to confirm the skill draft",
 			"discarded": "Demo discarded"
 		},
-		"noneHintShared": "This bot uses the shared computer: one orb shared with the other bots set to Shared. It is created the first time it's needed, or you can start it now.",
 		"unusedTitle": "This bot doesn't use a computer",
-		"unusedHint": "Its conversations have no computer tools. To give it one, switch it to Shared or Its own computer in the bot's settings.",
 		"goneTitle": "Its computer is gone",
-		"goneHint": "The computer this bot was bound to has been deleted and won't be recreated automatically. Give it a new one in the bot's settings, or switch to Shared.",
 		"openSettings": "Bot settings",
 		"binding": "Binding",
-		"noneTitle": "The assistant has no computer yet",
-		"noneHint": "An orb that belongs to the global assistant, shared by the main conversation and every conversation. The assistant runs commands, works with files and uses a browser in it; it freezes when idle and wakes when needed. It is created the first time the assistant needs it, or you can start it now.",
+		"noneTitle": "No computer yet",
 		"start": "Start",
 		"starting": "Starting…",
 		"more": "More actions",
 		"copyId": "Copy orb ID",
-		"since": "Changed {{when}}",
 		"timeline": "Last 24 hours",
 		"details": "Details",
 		"created": "Created",
@@ -12577,7 +12603,6 @@
 		"tools": "Computer tools",
 		"toolsReady": "Ready",
 		"toolsWaiting": "Waiting for the first wake",
-		"toolsPending": "The computer's tools are not ready yet: after the first wake, the assistant can use them from its next turn.",
 		"wake": "Wake",
 		"pause": "Pause",
 		"reset": "Reset",
@@ -12601,7 +12626,12 @@
 			"desktop": "Desktop",
 			"files": "Files"
 		},
-		"resetTitleOwn": "Reset the computer of “{{name}}”?"
+		"resetTitleOwn": "Reset the computer of “{{name}}”?",
+		"changeBinding": "Change",
+		"frozenSince": "Frozen {{when}}",
+		"stoppedSince": "Stopped {{when}}",
+		"enlarge": "Expand",
+		"shrink": "Collapse"
 	},
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
