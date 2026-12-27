@@ -2853,7 +2853,7 @@ export const Transcript = memo(function Transcript({
 				<div
 					ref={setScrollEl}
 					onScroll={onScroll}
-					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
+					className={`h-full overflow-y-auto [overflow-anchor:none] ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
 					style={{
 						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
 						paddingRight: railOn ? scrollbarWidth() : undefined,
