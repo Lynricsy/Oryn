@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 // staleIndex 让真实索引像刚克隆、刚恢复的仓库那样：内容与 HEAD 相同，stat 全对不上。
@@ -63,6 +65,92 @@ func TestTurnIndexReadsOnce(t *testing.T) {
 	b, err := os.ReadFile(reads)
 	require.NoError(t, err)
 	assert.Empty(t, string(b), "没变的文件不再读")
+
+	// 真实索引正被锁着：退回从真实索引开始，全部重读
+	writeFile(t, filepath.Join(top, ".git", "index.lock"), "")
+	_, reason := r.captureTree(t.Context(), top)
+	require.Empty(t, reason)
+	b, err = os.ReadFile(reads)
+	require.NoError(t, err)
+	for i := range 3 {
+		assert.Contains(t, string(b), fmt.Sprintf("%d.txt", i))
+	}
+}
+
+// 有条目的 ctime 落在拍摄的那一秒里就不留：同一秒的下一次改动 git 看不出来。
+func TestTurnIndexKeepsOnlySettled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不留索引")
+	}
+	r, top := newTurnRepo(t)
+	writeFile(t, filepath.Join(top, "a.txt"), "a\n")
+	gitIn(t, r.home, top, "add", "-A")
+	real, err := os.ReadFile(filepath.Join(top, ".git", "index"))
+	require.NoError(t, err)
+	info, err := gitindex.Inspect(real)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(r.tmpDir(), 0o700))
+	idx := filepath.Join(t.TempDir(), "index")
+	require.NoError(t, os.WriteFile(idx, real, 0o600))
+	second := time.Unix(info.Newest, 0)
+	r.keepTurnIndex(top, idx, real, second.Add(999*time.Millisecond))
+	require.Empty(t, r.turnIndexes.kept)
+	r.keepTurnIndex(top, idx, real, second.Add(1500*time.Millisecond))
+	require.Contains(t, r.turnIndexes.kept, top)
+}
+
+// 稀疏检出、拆分索引一直走完整做法；拍的树与从头拍的一样。
+func TestTurnIndexNotKept(t *testing.T) {
+	for name, prepare := range map[string]func(f *undoFixture){
+		"稀疏检出": func(f *undoFixture) {
+			f.git("config", "core.sparseCheckout", "true")
+			f.git("update-index", "--skip-worktree", "a")
+		},
+		"拆分索引": func(f *undoFixture) { f.git("update-index", "--split-index") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUndoFixture(t, map[string]string{"a": "a\n", "b": "b\n"})
+			prepare(f)
+			time.Sleep(1200 * time.Millisecond) // 过了「同一秒不留」的那一秒
+			f.write("b", "b\n")                 // 内容没变，status 会写回新的 stat
+			require.NoError(t, os.Chtimes(f.path("b"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)))
+			time.Sleep(1200 * time.Millisecond)
+			_, reason := f.r.captureTree(t.Context(), f.top)
+			require.Empty(t, reason)
+			require.Empty(t, f.r.turnIndexes.kept)
+			f.remove("a")
+			tree, reason := f.r.captureTree(t.Context(), f.top)
+			require.Empty(t, reason)
+			fresh := &Runtime{home: t.TempDir(), bins: f.r.bins}
+			whole, reason := fresh.captureTree(t.Context(), f.top)
+			require.Empty(t, reason)
+			require.Equal(t, whole, tree)
+		})
+	}
+}
+
+// 子模块有自己的真实索引：拍上级仓库时不能顺手刷新它。
+func TestTurnIndexLeavesSubmodule(t *testing.T) {
+	f := newUndoFixture(t, map[string]string{"a": "a\n", "same": "same\n"})
+	sub := filepath.Join(f.top, "sub")
+	gitIn(t, f.r.home, f.r.home, "clone", "-q", f.top, sub)
+	f.git("add", "sub")
+	f.git("commit", "-qm", "sub")
+	staleIndex(t, f.r, sub)
+	index := func() string {
+		b, err := os.ReadFile(filepath.Join(sub, ".git", "index"))
+		require.NoError(t, err)
+		return string(b)
+	}
+	before := index()
+	writeFile(t, filepath.Join(sub, "a"), "changed inside\n")
+	first, reason := f.r.captureTree(t.Context(), f.top)
+	require.Empty(t, reason)
+	require.True(t, before == index(), "子模块的真实索引没动")
+	gitIn(t, f.r.home, sub, "commit", "-qam", "inside")
+	next, reason := f.r.captureTree(t.Context(), f.top)
+	require.Empty(t, reason)
+	require.Equal(t, "sub", f.git("diff", "--name-only", first, next), "子模块换了提交仍拍得到")
 }
 
 // 留着索引时，每种改动拍出来的都与从真实索引从头拍的一样，真实索引、暂存区与工作区不动。
@@ -161,7 +249,7 @@ func TestTurnIndexSameTree(t *testing.T) {
 				assert.Equal(t, whole, tree)
 				assert.Equal(t, c.want, strings.ReplaceAll(f.git("diff", "--no-renames", "--name-status", "main", tree), "\t", " "))
 			}
-			assert.Equal(t, index, real())
+			assert.True(t, index == real(), "真实索引没动")
 			assert.Equal(t, disk, f.disk())
 		})
 	}
