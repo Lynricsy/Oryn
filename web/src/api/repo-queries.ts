@@ -415,6 +415,23 @@ export function useRetryRepoBranches(projectId: string) {
 	});
 }
 
+/** 主线上每次合入改了哪些文件；第一次在后台算，其间每秒问一次进度。 */
+export function useRepoAnalysis(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "analysis"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/analysis", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) =>
+			q.state.data?.pending && q.state.status !== "error" ? 1000 : false,
+	});
+}
+
 /** 基线分支的提交数、主线合入数，以及分支与标签数。 */
 export function useRepoCounts(projectId: string) {
 	return useQuery({

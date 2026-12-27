@@ -45,6 +45,11 @@ surface({
 	ready: "[data-testid=repo-version]",
 });
 surface({
+	id: "projects.repo.analysis",
+	path: `${PAGE}/analysis`,
+	ready: "[data-testid=analysis-heat]",
+});
+surface({
 	id: "projects.repo.files",
 	path: `${PAGE}/files/docs`,
 	ready: "[data-testid=repo-entry-list] [data-testid=repo-entry]",

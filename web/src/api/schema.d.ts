@@ -1038,6 +1038,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+         * @description 基线分支沿第一个父提交走，至多最近 5000 次合入。第一次打开要把每次合入都算一遍，在后台做：`pending` 为 true，`files` 与
+         *     `commits` 为空，`done` / `total` 是进度，算完推送 `project_repo.changed`；算过的存在镜像目录里，之后只补新的。
+         */
+        get: operations["getProjectRepoAnalysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/counts": {
         parameters: {
             query?: never;
@@ -12197,7 +12220,7 @@ export interface components {
              *     `worktree_failed`（400）、`worktree_dirty`（409）。
              *     M14 / M15（GitHub）：`github_not_configured`（409，尚未配置 OAuth App）、`github_identity_required`（409，所需身份未连接或需要重新授权）、
              *     `github_agent_required`（409，Agent 账号未连接）、`github_not_bound`（409，项目未绑定 GitHub 仓库）、`github_upstream`（502，GitHub 请求失败）。
-             *     M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
+             *     M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`repo_analysis_failed`（503，分析页的后台计算没做完）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
              *     `ref_not_found`、`commit_not_found`、`path_not_found`（404）、`not_a_file`、`not_a_directory`（409）、`too_large`（413）；
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
@@ -13067,6 +13090,45 @@ export interface components {
             files: number;
             /** @description 增加加删除的行数 */
             lines: number;
+        };
+        ProjectRepoAnalysis: {
+            ref: string;
+            /** @description ref 解析出的提交 */
+            commit: string;
+            /** @description 要看的合入次数 */
+            total: number;
+            /** @description 已经算好的合入次数 */
+            done: number;
+            /** @description 还在后台算 */
+            pending: boolean;
+            /** @description 主线上还有更早的合入没有列出 */
+            truncated: boolean;
+            files: components["schemas"]["ProjectRepoAnalysisFile"][];
+            /** @description 新的在前 */
+            commits: components["schemas"]["ProjectRepoAnalysisCommit"][];
+        };
+        ProjectRepoAnalysisFile: {
+            /** @description 改过名的文件写现在的路径 */
+            path: string;
+            /** @description 现在的行数；二进制文件为 0，已经删掉的省略 */
+            lines?: number;
+        };
+        ProjectRepoAnalysisCommit: {
+            sha: string;
+            subject: string;
+            /** @description GitHub 合并提交正文里的 PR 标题 */
+            title?: string;
+            /** @description 合并带进来的最早那个提交的标题 */
+            firstSubject?: string;
+            authorName: string;
+            authorEmail: string;
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            thread?: components["schemas"]["ProjectRepoThreadLink"];
+            /** @description 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数 */
+            changes: number[];
         };
         ProjectRepoCounts: {
             /**
@@ -26896,6 +26958,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoActivity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 合入与文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoAnalysis"];
                 };
             };
             default: components["responses"]["Error"];

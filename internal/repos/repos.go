@@ -106,10 +106,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 var (
-	errNotFound    = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
-	errUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
-	errNoRepo      = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
-	errRepoHosted  = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
+	errNotFound       = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
+	errUnavailable    = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
+	errAnalysisFailed = &Error{Status: http.StatusServiceUnavailable, Code: "repo_analysis_failed", Message: "没算完，再试一次；还不行就看控制面日志"}
+	errNoRepo         = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
+	errRepoHosted     = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
 )
 
 // Service 维护全部项目的裸镜像。
@@ -155,6 +156,10 @@ type Service struct {
 
 	statMu     sync.Mutex
 	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
+
+	analysisMu    sync.Mutex
+	analysisCache map[string]analysisEntry // 项目 id → 文件表与每次合入的改动（见 analysis.go）
+	changesFills  map[string]*changesFill  // 镜像目录 → 首次计算的进度
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -212,7 +217,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {
