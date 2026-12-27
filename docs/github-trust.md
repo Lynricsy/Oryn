@@ -127,7 +127,7 @@
 | 协调者读过之后另开线程 | — | 没测 |
 | 换人查 | 不支持，直接拒绝 | `TestStartRejectsWhatCannotBeChecked` |
 
-可信线程里，作者后来失去写权限：不再收他的新内容，通知主人一次，别人的照常（`TestAuthorPermissionChanges`）。已经排在队列里的，标成外部后仍会送（`TestRecheckIgnoresFreshCacheInBatch`）。
+可信线程里，作者后来失去写权限：不再收他的新内容，通知主人一次，别人的照常（`TestAuthorPermissionChanges`）。已经排在队列里的同样不送，见上面「写的人权限变了」。
 
 升级前开的可信线程：触发的人或作者现在没有写权限的，不再收没有写权限的人的新内容，结果只交给受限的主线（`TestOldTrustedThreadOpenedByOutsider`、`TestOldTrustedThreadWithOutsiderContent`）。它已经拿到的密钥收不回来。
 
