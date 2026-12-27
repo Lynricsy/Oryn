@@ -27,13 +27,16 @@ const README_MAX = 512 * 1024;
 export function ReadmeCard({
 	projectId,
 	refName,
+	dir = "",
 }: {
 	projectId: string;
 	refName: string;
+	/** 找 README 的目录，缺省是根 */
+	dir?: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	// 与「文件」区块同一个查询（同 key），不多发请求
-	const tree = useRepoTree(projectId, refName, "");
+	// 与同页的文件表同一个查询（同 key），不多发请求
+	const tree = useRepoTree(projectId, refName, dir);
 	const files = tree.data?.entries.filter((e) => e.type === "file") ?? [];
 	const readme = README_NAMES.map((n) =>
 		files.find((e) => e.name.toLowerCase() === n),
@@ -47,10 +50,9 @@ export function ReadmeCard({
 		staleTime: 30_000,
 		retry: repoRetry,
 	});
-	// README 在仓库根目录
 	const relativeTo = useMemo(
-		() => repoRelativeUrls(projectId, refName, ""),
-		[projectId, refName],
+		() => repoRelativeUrls(projectId, refName, dir),
+		[projectId, refName, dir],
 	);
 	if (!readme) return null;
 	return (

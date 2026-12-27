@@ -771,7 +771,7 @@ function ScheduleStack({
 						projectOf={projectOf}
 					/>
 					<NavLink
-						to={`/settings/automations?schedule=${stack.scheduleId}`}
+						to={`/automations?schedule=${stack.scheduleId}`}
 						onClick={closeOnCompact}
 						className="flex h-7 items-center gap-1.5 rounded-lg pr-2 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 						style={{ paddingLeft: `calc(${1.5 + depth}rem + 22px)` }}

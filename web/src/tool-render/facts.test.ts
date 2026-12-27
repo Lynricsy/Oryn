@@ -264,11 +264,19 @@ describe("toolFacts", () => {
 		).toEqual({ agents: 2, agentsDone: 0 });
 	});
 
+	it("读文件：给出去掉行号的路径；网址与内部地址不算文件", () => {
+		const read = (path: string) =>
+			toolFacts({ name: "read", args: { path }, result: ok({}) }).read;
+		expect(read("src/a.ts:50-60:raw")).toBe("src/a.ts");
+		expect(read("https://example.com/a")).toBeUndefined();
+		expect(read("skill://react")).toBeUndefined();
+	});
+
 	it("其他工具：只有状态，读数为空", () => {
 		expect(
-			toolFacts({ name: "read", args: { path: "a.ts" }, result: ok({}) }),
+			toolFacts({ name: "glob", args: { path: "a" }, result: ok({}) }),
 		).toEqual({
-			tool: "read",
+			tool: "glob",
 			status: "ok",
 			files: [],
 			changed: [],

@@ -653,7 +653,7 @@ export default function ServerSettings(): ReactNode {
 								)}
 								<Toggle
 									checked={wake}
-									disabled={op.busy}
+									busy={op.busy}
 									label={wakeTitle}
 									hideLabel
 									onChange={(v) =>

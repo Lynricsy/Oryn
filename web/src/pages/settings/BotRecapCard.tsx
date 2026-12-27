@@ -171,7 +171,7 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 											checked={shown.enabled}
 											hideLabel
 											label={t("proactive.recap.switch")}
-											disabled={put.isPending}
+											busy={put.isPending}
 											onChange={(enabled) =>
 												// 第一次打开（还没跑过）时用这台设备的时区
 												save(

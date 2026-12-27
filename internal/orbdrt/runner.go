@@ -462,8 +462,6 @@ func (r *Runtime) serveRunnerSocket(ctx context.Context) {
 	}
 	orbsock.Serve(ctx, ln, func(ctx context.Context, method string, params json.RawMessage, _ *orbsock.Responder) (any, error) {
 		switch method {
-		case orbsock.MethodSnapshotResumed:
-			return r.snapshotResumed(ctx, params)
 		case orbsock.MethodSnapshotCapture, orbsock.MethodSnapshotConfirm:
 			return r.snapshotCall(ctx, method, params)
 		case orbsock.MethodArtifactCall:

@@ -135,7 +135,7 @@ export function QuickAnswerBody({
 			<div
 				data-quick-scroll={scrollable ? "" : undefined}
 				tabIndex={scrollable ? 0 : undefined}
-				className={`flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm ${scrollable ? "min-h-0 overflow-y-auto overscroll-contain outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]" : ""}`}
+				className={`flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm ${scrollable ? "min-h-0 overflow-y-auto overscroll-contain" : ""}`}
 			>
 				<Icon
 					name="question"

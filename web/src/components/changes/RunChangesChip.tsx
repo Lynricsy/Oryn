@@ -56,12 +56,6 @@ function RunChangesChip({
 	const undone = useUndoneIn(threadId, fold.calls[0]?.id);
 	const files = run.files.length;
 	if (files === 0 && undone === 0) return null;
-	const label =
-		undone > 0
-			? t("turnUndo.chip", { count: undone })
-			: files === 1
-				? t("runReview.chipEdits", { count: run.edits })
-				: t("runReview.chipFiles", { files, count: run.edits });
 	return (
 		<button
 			type="button"
@@ -78,7 +72,18 @@ function RunChangesChip({
 			}
 		>
 			<Icon name={undone > 0 ? "undo" : "diff"} size={12} aria-hidden />
-			{label}
+			{undone > 0 ? (
+				t("turnUndo.chip", { count: undone })
+			) : (
+				<>
+					{files > 1 && t("toolRender.meta.files", { count: files })}
+					{/* 折叠行窄时多个文件只写文件数，把地方让给摘要 */}
+					<span className={files > 1 ? "@max-md/fold:hidden" : undefined}>
+						{files > 1 && " · "}
+						{t("runReview.chipEdits", { count: run.edits })}
+					</span>
+				</>
+			)}
 		</button>
 	);
 }

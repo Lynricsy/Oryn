@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../../api/queries";
+import * as clipboard from "../../lib/clipboard";
 import { realtime } from "../../realtime/socket";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -66,6 +67,7 @@ function turn(files: string[]) {
 			timestamp: 300_000,
 			completedAt: 360_000,
 			duration: 56,
+			stopReason: "stop",
 			content: [{ type: "text", text: "改好了" }],
 		}),
 	];
@@ -123,16 +125,15 @@ function mount(
 }
 
 const foldButton = () =>
-	screen.getByRole("button", { name: /已工作/ }) as HTMLButtonElement;
+	screen.getByRole("button", { name: /改了/ }) as HTMLButtonElement;
 
 describe("整轮折叠行", () => {
-	it("已结束回合收成一行：时长按真实起止、步数、文件数与失败标记；过程卡收起，答复与用户消息照常", () => {
+	it("已结束回合收成一行：写明改了哪些文件、时长按真实起止、步数与失败标记；过程卡收起，答复与用户消息照常", () => {
 		const { container } = mount(["a.ts", "b.ts"]);
 		const line = foldButton();
 		expect(line).toHaveAttribute("aria-expanded", "false");
-		expect(line.textContent).toContain(
-			"已工作 6 分钟 · 2 步 · 编辑了 2 个文件",
-		);
+		expect(line.textContent).toContain("改了 a.ts、b.ts");
+		expect(line.textContent).toContain("6 分钟 · 2 步");
 		expect(line.textContent).toContain("1 步失败");
 		expect(container.querySelector('[data-tool-call-id="c-bash"]')).toBeNull();
 		expect(screen.getByText("改好了")).toBeInTheDocument();
@@ -164,9 +165,52 @@ describe("整轮折叠行", () => {
 		expect(screen.getByText("先暂停计费")).toBeInTheDocument();
 	});
 
-	it("只改了一个文件时不写文件数", () => {
-		mount(["a.ts"]);
-		expect(foldButton().textContent).not.toContain("编辑了");
+	it("结论之后顾问插话又补了一句：收起时两段都在，补充前的标记点开就地看顾问原话；展开整轮后不重复", () => {
+		mount(["a.ts"], undefined, [
+			{
+				kind: "message",
+				key: "e2.4",
+				seq: 2.4,
+				live: false,
+				message: {
+					role: "assistant",
+					stopReason: "stop",
+					content: [{ type: "text", text: "完整的结论" }],
+				},
+			},
+			{
+				kind: "custom_message",
+				key: "e2.5",
+				seq: 2.5,
+				entry: {
+					type: "custom_message",
+					customType: "advisor",
+					details: { notes: [{ note: "数字写反了", severity: "concern" }] },
+				},
+			},
+		]);
+		expect(screen.getByText("完整的结论")).toBeInTheDocument();
+		expect(screen.getByText("改好了")).toBeInTheDocument();
+		expect(screen.queryByText("数字写反了")).toBeNull();
+		const mark = screen.getByRole("button", { name: "顾问提醒后的补充" });
+		fireEvent.click(mark);
+		expect(screen.getByText("数字写反了")).toBeInTheDocument();
+		fireEvent.click(foldButton());
+		expect(screen.queryByTestId("advisor-follow-up")).toBeNull();
+		expect(screen.getAllByText("数字写反了")).toHaveLength(1);
+	});
+
+	it("文件多时写头两个的名字和总数；文件数归插槽显示时只写名字", () => {
+		const files = ["a.ts", "b.ts", "c.ts"];
+		const { unmount } = mount(files);
+		expect(foldButton().textContent).toContain("改了 a.ts、b.ts 等 3 个文件");
+		unmount();
+		mount(
+			files,
+			Object.assign(() => null, { ownsFileCount: true }),
+		);
+		expect(foldButton().textContent).toContain("改了 a.ts、b.ts 等");
+		expect(foldButton().textContent).not.toContain("个文件");
 	});
 
 	it("插槽拿到这一轮的汇总，内容挂在折叠行上（不在展开按钮里）", () => {
@@ -177,9 +221,9 @@ describe("整轮折叠行", () => {
 		expect(foldButton().contains(chip)).toBe(false);
 	});
 
-	it("回合下方的时间写明是模型用时，不与上方的「已工作」混同", () => {
+	it("回合下方的时间写明是模型用时，不与上方整轮的时长混同", () => {
 		mount(["a.ts"]);
-		expect(foldButton().textContent).toContain("已工作");
+		expect(foldButton().textContent).toContain("6 分钟");
 		expect(screen.getByText("模型用时 56ms")).toBeInTheDocument();
 	});
 
@@ -191,6 +235,29 @@ describe("整轮折叠行", () => {
 });
 
 describe("中断与旧回答", () => {
+	it("「复制」带上每段说完的答复，不带途中的说明", () => {
+		const copy = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(true);
+		const say = (seq: number, text: string, stopReason: string) =>
+			row(seq, {
+				role: "assistant",
+				timestamp: 370_000 + seq,
+				stopReason,
+				content: [{ type: "text", text }],
+			});
+		mount(
+			["a.ts"],
+			undefined,
+			[
+				say(3.1, "接着看测试", "toolUse"),
+				say(3.2, "结论", "stop"),
+				say(3.3, "更正一处", "stop"),
+			],
+			true,
+		);
+		fireEvent.click(screen.getByTestId("latest-copy"));
+		expect(copy).toHaveBeenCalledWith("结论\n\n更正一处");
+	});
+
 	it("中断的回合有「继续」，点了从停下的地方接着做", () => {
 		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined as never);
 		mount(

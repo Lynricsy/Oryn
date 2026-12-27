@@ -114,6 +114,18 @@ describe("提交子页", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("?path= 只列改过它的提交，去掉后回到全部", async () => {
+		mount(`/projects/${ORYN}/commits?ref=main&path=README.md`);
+		const some = await screen.findAllByTestId("repo-commit-row");
+		expect(some.length).toBeLessThan((await mainCommits()).length);
+		fireEvent.click(screen.getByRole("button", { name: "看全部提交" }));
+		await waitFor(() =>
+			expect(screen.getAllByTestId("repo-commit-row").length).toBeGreaterThan(
+				some.length,
+			),
+		);
+	});
+
 	it("宽屏没选提交时右侧是提示；点行进详情，链接保留 ?ref=", async () => {
 		mount(`/projects/${ORYN}/commits?ref=feature%2Frepo-browser`);
 		expect(await screen.findByText("选择一个提交查看改动")).toBeInTheDocument();
@@ -243,6 +255,69 @@ describe("文件子页", () => {
 		expect(
 			within(nav).getByRole("link", { name: "docs", current: "page" }),
 		).toBeInTheDocument();
+	});
+
+	it("根目录没有路径导航，表头是最近一次提交，下面接着 README", async () => {
+		mount(`/projects/${ORYN}/files`);
+		expect(await screen.findByTestId("repo-head-commit")).toBeInTheDocument();
+		expect(await screen.findByTestId("project-readme")).toBeInTheDocument();
+		expect(screen.queryByTestId("repo-path")).not.toBeInTheDocument();
+		expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+	});
+
+	it("打开文件才出现文件树，各级目录已展开；在树里点别的文件就换过去", async () => {
+		mount(`/projects/${ORYN}/files/docs/guide.md?ref=main`);
+		const tree = await screen.findByRole("tree");
+		expect(
+			await within(tree).findByRole("treeitem", { name: /guide\.md/ }),
+		).toHaveAttribute("aria-selected", "true");
+		fireEvent.click(within(tree).getByRole("treeitem", { name: /README\.md/ }));
+		await waitFor(() =>
+			expect(screen.getByTestId("where").textContent).toBe(
+				`/projects/${ORYN}/files/README.md?ref=main`,
+			),
+		);
+	});
+
+	it("历史：列出改过这个文件的提交，行链接带着路径", async () => {
+		mount(`/projects/${ORYN}/files/README.md?ref=main`);
+		fireEvent.click(await screen.findByRole("button", { name: "历史" }));
+		const rows = await screen.findAllByTestId("repo-commit-row");
+		expect(screen.getByTestId("where").textContent).toContain("view=history");
+		expect(rows.length).toBeLessThan((await mainCommits()).length);
+		expect(
+			within(rows[0] as HTMLElement).getAllByRole("link")[0],
+		).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/commits/${rows[0]?.dataset.sha}?ref=main&path=README.md`,
+		);
+	});
+
+	it("找文件：按名字在整个仓库里找，回车打开第一个", async () => {
+		mount(`/projects/${ORYN}/files`);
+		const input = await screen.findByTestId("repo-find");
+		fireEvent.change(input, { target: { value: "guide" } });
+		const hits = await screen.findByTestId("repo-file-hits");
+		expect(within(hits).getAllByRole("link")[0]).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/files/docs/guide.md?ref=main`,
+		);
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() =>
+			expect(screen.getByTestId("where").textContent).toBe(
+				`/projects/${ORYN}/files/docs/guide.md?ref=main`,
+			),
+		);
+		expect(input).toHaveValue("");
+	});
+
+	it("这个版本里没有的路径：说明并能回到根目录", async () => {
+		mount(`/projects/${ORYN}/files/nope/gone.go?ref=main`);
+		expect(await screen.findByText("这个版本里没有它")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "回到根目录" })).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/files?ref=main`,
+		);
 	});
 
 	it("文件：只读的 FileViewer，没有保存按钮；Markdown 的相对链接与图片按文件所在目录解析", async () => {

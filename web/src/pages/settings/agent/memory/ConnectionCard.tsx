@@ -78,7 +78,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 						<Toggle
 							hideLabel
 							checked={settings.enabled}
-							disabled={put.isPending}
+							busy={put.isPending}
 							onChange={(enabled) =>
 								put.mutate({
 									enabled,

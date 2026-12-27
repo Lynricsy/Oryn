@@ -33,13 +33,14 @@ import { useTheme } from "../../state/theme";
 import {
 	SETTINGS_GROUPS,
 	type SettingsEntry,
-	type SettingsSection,
+	type SettingsEntryId,
+	settingsPath,
 	visibleEntries,
 } from "./registry";
 import { HueTile } from "./SettingsHead";
 
 /** 手机目录行尾的当前值：不用点进去就能看到的几项，没取到就空着。 */
-const VALUES: Partial<Record<SettingsSection, ComponentType>> = {
+const VALUES: Partial<Record<SettingsEntryId, ComponentType>> = {
 	appearance: function Accent() {
 		const { t } = useTranslation();
 		return t(`appearance.accents.${useTheme((s) => s.accent)}`);
@@ -60,7 +61,7 @@ const VALUES: Partial<Record<SettingsSection, ComponentType>> = {
 	},
 };
 
-function RowValue({ id }: { id: SettingsSection }): ReactNode {
+function RowValue({ id }: { id: SettingsEntryId }): ReactNode {
 	const Value = VALUES[id];
 	return Value && <Value />;
 }
@@ -80,11 +81,9 @@ function useFiltered(query: string): readonly Match[] {
 		const all = visibleEntries(host.desktop !== null);
 		const terms = searchTerms(query);
 		if (terms.length === 0)
-			return all.map((entry) => ({
-				entry,
-				rows: [],
-				to: `/settings/${entry.id}`,
-			}));
+			return all
+				.filter((entry) => !entry.to)
+				.map((entry) => ({ entry, rows: [], to: settingsPath(entry) }));
 		return all.flatMap((entry) => {
 			const { id } = entry;
 			const name = t(`settings.${id}`);
@@ -112,7 +111,7 @@ function useFiltered(query: string): readonly Match[] {
 					to:
 						first && !terms.every(has(name))
 							? settingsRowPath(first)
-							: `/settings/${id}`,
+							: settingsPath(entry),
 				},
 			];
 		});
@@ -194,7 +193,7 @@ export function SettingsNav({
 						{items.map(({ entry: e, rows }) => (
 							<Fragment key={e.id}>
 								<NavLink
-									to={`/settings/${e.id}`}
+									to={settingsPath(e)}
 									data-settings-entry={e.id}
 									className={({ isActive }) =>
 										`settings-nav-row flex h-[34px] items-center gap-2.5 rounded-md px-2 text-fg text-sm/normal transition-colors duration-150 ${isActive ? "font-semibold" : "hover:bg-[var(--sb-hover)]"}`
@@ -228,7 +227,7 @@ export function SettingsNav({
 							{items.map(({ entry: e, rows }) => (
 								<li key={e.id}>
 									<NavLink
-										to={`/settings/${e.id}`}
+										to={settingsPath(e)}
 										data-settings-entry={e.id}
 										className="flex min-h-12 items-center gap-3 py-2 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
 									>

@@ -571,7 +571,8 @@ export function UndoneNotices({
 					size="sm"
 					icon="redo"
 					pending={pending === rec.id}
-					disabled={block !== null}
+					// 一次只恢复一份：别的卡片等这次有了结果再点
+					disabled={block !== null || pending !== null}
 					title={block ? t(`turnUndo.block.${block}`) : undefined}
 					onClick={() => restore(rec.id)}
 				>

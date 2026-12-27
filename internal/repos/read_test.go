@@ -232,13 +232,23 @@ func TestReadTree(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, *bin.Self.Text)
 
-	// 读提交数上限：找不全的子项省略 lastCommit
+	// 走到读提交数上限仍没找到的子项逐个再查，结果与走完整段历史一致
 	e.svc.treeWalkMax = 1
 	clear(e.svc.treeCache)
 	part, err := e.svc.Tree(ctx, pid, "", "", true)
 	require.NoError(t, err)
-	assert.False(t, part.LastCommitsComplete)
-	assert.Nil(t, part.Entries[len(part.Entries)-1].LastCommit)
+	assert.True(t, part.LastCommitsComplete)
+	assert.Equal(t, root.Entries, part.Entries)
+
+	list, err := e.svc.Paths(ctx, pid, "")
+	require.NoError(t, err)
+	assert.Equal(t, root.Commit, list.Commit)
+	assert.False(t, list.Truncated)
+	assert.Contains(t, list.Paths, "docs/guide.md")
+	assert.Contains(t, list.Paths, "link", "符号链接也能找到")
+	assert.NotContains(t, list.Paths, "docs", "只列文件")
+	_, err = e.svc.Paths(ctx, pid, "no-such-branch")
+	assert.Equal(t, "ref_not_found", errCode(err))
 
 	_, err = e.svc.Tree(ctx, pid, "", "nope", true)
 	assert.Equal(t, "path_not_found", errCode(err))

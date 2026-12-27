@@ -51,9 +51,7 @@ export function ToggleCard(): ReactNode {
 									<Toggle
 										hideLabel
 										checked={p.enabled}
-										disabled={
-											put.isPending && put.variables?.id === p.projectId
-										}
+										busy={put.isPending && put.variables?.id === p.projectId}
 										onChange={(enabled) =>
 											put.mutate({ id: p.projectId, enabled })
 										}
@@ -93,7 +91,7 @@ export function MemoryProjectRow({
 			</span>
 			<Toggle
 				checked={p.enabled}
-				disabled={busy}
+				busy={busy}
 				onChange={onChange}
 				label={
 					<span className="sr-only">

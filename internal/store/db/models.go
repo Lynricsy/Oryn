@@ -2425,6 +2425,8 @@ type Thread struct {
 	BotOnly            int64   `json:"botOnly"`
 	Muted              int64   `json:"muted"`
 	ImageScope         *string `json:"imageScope"`
+	ModelRole          *string `json:"modelRole"`
+	ModelRoleAlias     *string `json:"modelRoleAlias"`
 }
 
 type ThreadAside struct {
@@ -2657,6 +2659,12 @@ type TurnQ struct {
 	ProjectID string `json:"projectId"`
 	SpaceID   string `json:"spaceId"`
 	Turns     int64  `json:"turns"`
+}
+
+type UsageBilling struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
 }
 
 type UsageQ struct {

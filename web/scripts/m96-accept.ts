@@ -3481,10 +3481,10 @@ async function R11() {
 		await tabBar(page).waitFor({ timeout: 20_000 });
 		await waitTab(page, "threads");
 		await Bun.sleep(300);
-		await page.goto(`${BASE}/settings/automations`);
+		await page.goto(`${BASE}/automations`);
 		await tabBar(page).waitFor({ timeout: 20_000 });
 		await waitTab(page, "more");
-		check(true, "/settings/automations：「更多」选中");
+		check(true, "/automations：「更多」选中");
 		await page.goto(`${BASE}/t/${conv}`);
 		await waitPath(page, `/assistant/${conv}`, 20_000);
 		await waitTab(page, "assistant");
@@ -3499,7 +3499,7 @@ async function R11() {
 		const back = await waitPath(page, /^\/(t\/T-[^/]+)?$/);
 		check(back === `/t/${tid}`, `点「线程」回到之前的线程路径（${back}）`);
 		// 通知 toast：页面停在「更多」，$R 的回合在无人 focus 时结束
-		await page.goto(`${BASE}/settings/automations`);
+		await page.goto(`${BASE}/automations`);
 		await tabBar(page).waitFor({ timeout: 20_000 });
 		await waitOpen(page);
 		awake.delete(tid);

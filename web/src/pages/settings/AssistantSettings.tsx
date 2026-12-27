@@ -371,7 +371,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 							<Toggle
 								hideLabel
 								checked={current.turnTitles !== false}
-								disabled={busy}
+								busy={busy}
 								label={t("assistantSettings.turnTitles")}
 								onChange={(turnTitles) => save("titles", { turnTitles })}
 							/>
@@ -391,7 +391,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 							<Toggle
 								hideLabel
 								checked={current.webAccess}
-								disabled={busy}
+								busy={busy}
 								label={t("assistantSettings.webAccess")}
 								onChange={(webAccess) => save("web", { webAccess })}
 							/>

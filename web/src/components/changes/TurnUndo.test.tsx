@@ -98,7 +98,7 @@ function respond(path: string, body: Record<string, unknown>): Response {
 			return reply(rec);
 		}
 		case "turn-undo/restore":
-			undos = [];
+			undos = undos.filter((u) => u.id !== body.id);
 			return reply({ restored: 1, kept });
 		default:
 			return reply(snapshot);
@@ -517,6 +517,46 @@ it("撤回之后在这一轮的回看里恢复", async () => {
 	expect(calls.find((c) => c.path === "turn-undo/restore")?.body).toEqual({
 		id: "r9",
 	});
+});
+
+it("两份撤回：恢复其中一份时另一份不能点，有了结果再放开", async () => {
+	const record = (id: string) => ({
+		id,
+		at: 1,
+		turns: ["u2"],
+		repos: [{ files: [item(`${id}.ts`).file] }],
+	});
+	undos = [record("a"), record("b")];
+	let release = () => {};
+	hold = new Promise((done) => {
+		release = done;
+	});
+	held = "turn-undo/restore";
+	act(() =>
+		uiStore.getState().openRunReview(T, {
+			key: "u2",
+			turn: "u2",
+			run: { files: [], edits: 0, sig: "" },
+		}),
+	);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Panel />
+		</QueryClientProvider>,
+	);
+	const buttons = () =>
+		screen.getAllByRole("button", { name: t("turnUndo.restore") });
+	await waitFor(() => expect(buttons()).toHaveLength(2));
+	fireEvent.click(buttons()[0] as HTMLElement);
+	await waitFor(() => expect(buttons()[1]).toBeDisabled());
+	fireEvent.click(buttons()[1] as HTMLElement);
+	fireEvent.click(buttons()[0] as HTMLElement);
+	await act(async () => release());
+	await waitFor(() => expect(buttons()).toHaveLength(1));
+	await waitFor(() => expect(buttons()[0]).toBeEnabled());
+	expect(calls.filter((c) => c.path === "turn-undo/restore")).toEqual([
+		expect.objectContaining({ body: { id: "a" } }),
+	]);
 });
 
 it("这一轮切换过代码：按钮留着但不能点，写明原因，可以把话放进输入框让 agent 来做", async () => {

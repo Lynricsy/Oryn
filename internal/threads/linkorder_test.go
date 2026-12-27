@@ -100,6 +100,20 @@ func (o *linkOrder) queued() int {
 	return len(o.th.queue)
 }
 
+// queuedMessages 是排着没写给 agent 的用户消息；控制面自己的查询（第一次就绪后在后台发的 get_state）也会排进来，不算。
+func (o *linkOrder) queuedMessages() (out []string) {
+	o.th.mu.Lock()
+	defer o.th.mu.Unlock()
+	for _, b := range o.th.queue {
+		var f struct{ Type, Message string }
+		_ = json.Unmarshal(b, &f)
+		if f.Type == "prompt" {
+			out = append(out, f.Message)
+		}
+	}
+	return out
+}
+
 // first 接上第 1 条连接并就绪。
 func (o *linkOrder) first() {
 	o.up(1)
@@ -292,7 +306,7 @@ func TestStreamOfNewProcWaitsForReady(t *testing.T) {
 	o.streamProc(2, "b.2", false)
 	assert.Equal(t, apigen.AgentStatusStarting, o.agentStatus())
 	o.send(2)
-	assert.Equal(t, 2, o.queued(), "新进程就绪之前先排着")
+	assert.Equal(t, []string{"m1", "m2"}, o.queuedMessages(), "新进程就绪之前先排着")
 	o.status(2, "ready")
 	o.read(2, 2)
 	assert.Equal(t, []string{"m1", "m2"}, o.wrote)

@@ -596,7 +596,7 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(links.map((a) => a.getAttribute("href"))).toEqual([
 			`/t/${M9_IDS.run3}`,
 			`/t/${M9_IDS.run2}`,
-			`/settings/automations?schedule=${M9_IDS.projectSchedule}`,
+			`/automations?schedule=${M9_IDS.projectSchedule}`,
 		]);
 		expect(links[2]).toHaveTextContent("全部运行");
 		fireEvent.click(head);

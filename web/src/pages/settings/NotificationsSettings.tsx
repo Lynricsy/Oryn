@@ -342,7 +342,8 @@ function DeviceCard() {
 									<Toggle
 										hideLabel
 										checked={pushActive}
-										disabled={busy || permission === "denied"}
+										disabled={permission === "denied"}
+										busy={busy}
 										onChange={(v) => void setPush(v)}
 										label={t("notifySettings.device.push")}
 									/>
@@ -1015,7 +1016,7 @@ function ChannelRow({
 					<Toggle
 						hideLabel
 						checked={ch.enabled}
-						disabled={update.isPending}
+						busy={update.isPending}
 						onChange={(v) =>
 							update.mutate({ id: ch.id, patch: { enabled: v } })
 						}

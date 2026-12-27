@@ -334,6 +334,58 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 	return items, nil
 }
 
+const listThreadSendsByTag = `-- name: ListThreadSendsByTag :many
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, unsure, peer FROM thread_sends WHERE thread_id = ?1 AND tag = ?2
+`
+
+type ListThreadSendsByTagParams struct {
+	ThreadID string `json:"threadId"`
+	Tag      string `json:"tag"`
+}
+
+func (q *Queries) ListThreadSendsByTag(ctx context.Context, arg ListThreadSendsByTagParams) ([]ThreadSend, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadSendsByTag, arg.ThreadID, arg.Tag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadSend{}
+	for rows.Next() {
+		var i ThreadSend
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Key,
+			&i.Rev,
+			&i.Proc,
+			&i.WrittenAt,
+			&i.CreatedAt,
+			&i.Seq,
+			&i.State,
+			&i.Frame,
+			&i.Attachments,
+			&i.Origin,
+			&i.Source,
+			&i.Tag,
+			&i.Resumes,
+			&i.Stopped,
+			&i.Anchor,
+			&i.Sha,
+			&i.Unsure,
+			&i.Peer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadsWithOpenSends = `-- name: ListThreadsWithOpenSends :many
 SELECT thread_id FROM thread_sends WHERE frame IS NOT NULL GROUP BY thread_id ORDER BY MIN(created_at), thread_id
 `
