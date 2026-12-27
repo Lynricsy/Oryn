@@ -11734,6 +11734,7 @@
 			"refresh": "Refresh quota",
 			"fetched": "Read {{at}}",
 			"fetchedNow": "Read just now",
+			"lastRead": "from {{at}}",
 			"early": "Runs out in ~{{v}}",
 			"resets": "Resets in {{v}}",
 			"out": "Used up, resets in {{v}}",
@@ -14458,6 +14459,8 @@
 			"amount": "{{name}} quota, used {{v}}",
 			"reset": "{{name}} quota was reset, waiting for a new reading",
 			"unread": "Can't get a new quota reading",
+			"lastRead": "last read {{at}}",
+			"expired": "Signed out, sign in again",
 			"accounts": "Quota has {{n}} accounts, not sure which one is in use"
 		},
 		"low": "running low",

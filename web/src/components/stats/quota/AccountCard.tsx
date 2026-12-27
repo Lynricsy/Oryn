@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { formatRelative } from "../../../lib/format";
+import { Badge } from "../../ui/data";
 import { InfoTip } from "../../ui/InfoTip";
 import { Icon } from "../../ui/icons";
 import { ModelLogo } from "../../ui/ModelLogo";
@@ -41,6 +42,36 @@ export function QuotaLogo({
 /** 窗口名、条、百分比三列；条至少留 5rem，名字再长也看得出多少 */
 export const QUOTA_COLUMNS =
 	"grid grid-cols-[fit-content(9.5rem)_minmax(5rem,1fr)_38px] gap-x-3";
+
+/** 读不到新数、登录失效时的标签。 */
+export function StateBadge({ a }: { a: QuotaView }): ReactNode {
+	const { t } = useTranslation();
+	if (a.disabled) return <Badge tone="err">{t("stats.quota.relogin")}</Badge>;
+	return a.stale ? <Badge tone="warn">{t("stats.quota.stale")}</Badge> : null;
+}
+
+/** 什么时候读到的；登录失效的给下一步。 */
+export function ReadAt({ a, now }: { a: QuotaView; now: number }): ReactNode {
+	const { t } = useTranslation();
+	if (a.disabled)
+		return (
+			<Link
+				to={a.settings}
+				className="tap font-medium text-accent text-xs hover:underline"
+			>
+				{t(a.relay ? "stats.quota.openSettings" : "stats.quota.login")}
+			</Link>
+		);
+	if (a.at === undefined) return null;
+	const fresh = now - a.at < 60_000;
+	if (a.stale)
+		return fresh
+			? null
+			: t("stats.quota.lastRead", { at: formatRelative(a.at, now) });
+	return fresh
+		? t("stats.quota.fetchedNow")
+		: t("stats.quota.fetched", { at: formatRelative(a.at, now) });
+}
 
 /** 一个账号的额度：每个窗口用了多少、撑不撑得到重置。额度页与设置里的额度弹窗共用。 */
 export function AccountCard({
@@ -89,43 +120,26 @@ export function AccountCard({
 						{a.plan}
 					</span>
 				)}
-				{a.stale && !a.disabled && (
-					<span className="shrink-0 rounded-md bg-warn-soft px-1.5 py-px font-medium text-[11px] text-warn-ink">
-						{t("stats.quota.stale")}
-					</span>
-				)}
+				<StateBadge a={a} />
 				{twin && a.who && (
 					<span className="min-w-0 truncate text-faint text-xs @max-sm:order-last @max-sm:basis-full @max-sm:pl-6">
 						{a.who}
 					</span>
 				)}
 				<span className="ml-auto shrink-0 text-faint text-xs">
-					{a.at !== undefined &&
-						(now - a.at < 60_000
-							? t("stats.quota.fetchedNow")
-							: t("stats.quota.fetched", { at: formatRelative(a.at, now) }))}
+					<ReadAt a={a} now={now} />
 				</span>
 			</div>
 			{note && <p className="-mt-1.5 mb-1.5 text-faint text-xs">{note}</p>}
-			{a.disabled ? (
-				<p className="flex items-center gap-2 py-1 text-err text-xs">
-					{t("stats.quota.relogin")}
-					<Link
-						to={a.settings}
-						className="font-medium text-accent hover:underline"
-					>
-						{t(a.relay ? "stats.quota.openSettings" : "stats.quota.login")}
-					</Link>
-				</p>
-			) : a.windows.length === 0 ? (
+			{a.disabled ? null : a.windows.length === 0 ? (
 				<EmptyLine>{t("stats.quota.failed")}</EmptyLine>
 			) : (
 				<div
-					className={
+					className={`${a.stale ? "opacity-60" : ""} ${
 						aligned
 							? "grid grid-cols-subgrid"
 							: `${QUOTA_COLUMNS} @min-[25rem]:grid-cols-[fit-content(9.5rem)_minmax(5rem,1fr)_38px_auto]`
-					}
+					}`}
 				>
 					{windows.map((w) => (
 						<WindowRow

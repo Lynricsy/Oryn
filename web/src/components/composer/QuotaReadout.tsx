@@ -3,10 +3,9 @@
  * 写「额度 2 个账号」。写哪个窗口、什么时候变色见 stats/quota 的 readout.ts 与 quota.ts。
  */
 import type { TFunction } from "i18next";
-import { memo, type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { useModelCatalog } from "../../api/model-catalog-queries";
 import { useRelayQuotaAfterReply } from "../../api/relay-quota-queries";
 import { formatRelative } from "../../lib/format";
 import { reducedMotion } from "../../lib/motion";
@@ -16,6 +15,8 @@ import {
 	amountText,
 	QuotaLogo,
 	quotaPercent,
+	ReadAt,
+	StateBadge,
 	statusText,
 } from "../stats/quota/AccountCard";
 import {
@@ -27,7 +28,6 @@ import {
 	spanText,
 } from "../stats/quota/quota";
 import { leadWindow, type Readout, readoutOf } from "../stats/quota/readout";
-import { bindingCovers, bindingOf, providerModels } from "../stats/quota/relay";
 import {
 	type QuotaRow,
 	type QuotaView,
@@ -71,36 +71,27 @@ function useModelQuota(threadId: string) {
 	const provider = model?.provider ?? "";
 	const id = model?.id ?? "";
 	const { every, now, logins, relays } = useQuota();
-	const catalog = useModelCatalog();
 	const last = useThread(threadId, (s) => lastCredential(s.entries, provider));
 	useRelayQuotaAfterReply(
 		provider,
 		useThread(threadId, (s) => lastReply(s.entries)?.entryId),
 	);
-	const relay = relays.data?.providers.find((p) => p.provider === provider);
-	const bound = useMemo(() => {
-		if (!relay) return undefined;
-		const models = providerModels(catalog.data?.models ?? [], provider);
-		return new Set(
-			relay.reading.accounts
-				.filter((a) => bindingCovers(bindingOf(relay, a, models).list, id))
-				.map((a) => a.key),
-		);
-	}, [relay, catalog.data, provider, id]);
 	// models.yml 里写了同名的供应商时，请求走的是主人写的地址，不是登录的账号
 	const shadowed =
-		relay !== undefined ||
+		relays.data?.providers.some((p) => p.provider === provider) ||
 		logins.data?.providers.find((p) => p.provider === provider)?.shadowed;
 	const accounts = (every ?? []).filter((a) =>
 		a.relay
-			? a.relay.provider === provider && bound?.has(a.relay.key)
+			? a.relay.provider === provider && a.relay.models.includes(id)
 			: !shadowed && a.provider === provider,
 	);
 	return {
 		now,
 		model: id,
-		// 有一个读得到，其余没读到的也要算上：下一条可能就是它。都没有额度的不写
-		accounts: accounts.some((a) => a.windows.length > 0) ? accounts : [],
+		// 有一个读得到，其余没读到的也要算上：下一条可能就是它。从来没读到过的不写
+		accounts: accounts.some((a) => a.windows.length > 0 || a.disabled)
+			? accounts
+			: [],
 		lastKey: last === undefined ? undefined : `${provider}:${last}`,
 	};
 }
@@ -132,7 +123,7 @@ export const QuotaReadout = memo(function QuotaReadout({
 		shown.current = next;
 	});
 	if (!r) return null;
-	const level = r.kind === "unread" ? "ok" : r.level;
+	const level = "level" in r ? r.level : "ok";
 	if (onOpen && level === "ok") return null;
 
 	const lang = i18n.language;
@@ -178,7 +169,14 @@ function readoutLabel(
 	lang: string,
 	t: TFunction,
 ): string[] {
-	if (r.kind === "unread") return [t("quotaBar.said.unread")];
+	if (r.kind === "expired") return [t("quotaBar.said.expired")];
+	if (r.kind === "unread")
+		return [
+			t("quotaBar.said.unread"),
+			...(r.at === undefined || now - r.at < 60_000
+				? []
+				: [t("quotaBar.said.lastRead", { at: formatRelative(r.at, now) })]),
+		];
 	if (r.kind === "accounts")
 		return [
 			t("quotaBar.said.accounts", { n: r.count }),
@@ -212,6 +210,14 @@ function Face({ r, short }: { r: Readout; short: boolean }): ReactNode {
 		return (
 			<Swap id="unread">
 				<span>{t("quotaBar.name")}</span> <span>{t("quotaBar.unread")}</span>
+			</Swap>
+		);
+	if (r.kind === "expired")
+		return (
+			<Swap id="expired">
+				<span className={INK.out}>
+					{t("quotaBar.name")} {t("stats.quota.relogin")}
+				</span>
 			</Swap>
 		);
 	if (r.kind === "accounts")
@@ -347,42 +353,25 @@ function Panel({
 					<section key={a.key} className="py-3 first:pt-0">
 						<div className="flex min-w-0 items-center gap-1.5">
 							<QuotaLogo logo={a.logo} size={14} />
-							<span className="min-w-0 truncate font-medium text-fg">
+							{/* 对方自己起的名字可能很长 */}
+							<span
+								className={`font-medium text-fg ${a.logo ? "shrink-0" : "min-w-0 truncate"}`}
+							>
 								{a.name}
 							</span>
-							{a.plan && <Badge>{a.plan}</Badge>}
+							{a.plan && !a.stale && !a.disabled && <Badge>{a.plan}</Badge>}
 							{many && a.key === last && <Badge>{t("quotaBar.last")}</Badge>}
-							{a.stale && !a.disabled && (
-								<Badge tone="warn">{t("stats.quota.stale")}</Badge>
-							)}
-							{a.at !== undefined && (
-								<span className="ml-auto shrink-0 pl-1 text-2xs text-faint">
-									{now - a.at < 60_000
-										? t("stats.quota.fetchedNow")
-										: t("stats.quota.fetched", {
-												at: formatRelative(a.at, now),
-											})}
-								</span>
-							)}
+							<StateBadge a={a} />
+							<span className="ml-auto shrink-0 pl-1 text-2xs text-faint">
+								<ReadAt a={a} now={now} />
+							</span>
 						</div>
 						{many && a.who && (
 							<p className="mt-0.5 truncate pl-5 text-2xs text-faint">
 								{a.who}
 							</p>
 						)}
-						{a.disabled ? (
-							<p className="mt-1.5 flex gap-2 text-err">
-								{t("stats.quota.relogin")}
-								<Link
-									to={a.settings}
-									className="font-medium text-accent hover:underline"
-								>
-									{t(
-										a.relay ? "stats.quota.openSettings" : "stats.quota.login",
-									)}
-								</Link>
-							</p>
-						) : (
+						{!a.disabled && (
 							<Windows
 								a={a}
 								model={model}
@@ -437,6 +426,11 @@ function Windows({
 			/>
 		</span>
 	);
+	/** 100% 和红色已经说了用完，这里只写几点恢复 */
+	const status = (w: QuotaRow) =>
+		w.outlook.kind === "out" && w.resetsAt
+			? t("stats.quota.resets", { v: spanText(w.resetsAt - now, lang) })
+			: statusText(w, now, lang, t);
 	const value = (w: QuotaRow) =>
 		w.outlook.kind === "reset" || w.used === undefined
 			? "–"
@@ -457,12 +451,7 @@ function Windows({
 						<span
 							className={`ml-auto shrink-0 text-2xs ${INK[levelOf(lead)] || "text-faint"}`}
 						>
-							{/* 100% 和红色已经说了用完，这里只写几点恢复 */}
-							{lead.outlook.kind === "out" && lead.resetsAt
-								? t("stats.quota.resets", {
-										v: spanText(lead.resetsAt - now, lang),
-									})
-								: statusText(lead, now, lang, t)}
+							{status(lead)}
 						</span>
 					</p>
 					{lead.used !== undefined && (
@@ -476,16 +465,14 @@ function Windows({
 					.map((w) => (
 						<div
 							key={w.key}
-							className={`contents ${covers(w.scope, model) ? "text-muted" : "text-ghost"}`}
+							className={`contents ${covers(w, model) ? "text-muted" : "text-ghost"}`}
 						>
 							<span className="truncate" title={title(w)}>
 								{title(w)}
 							</span>
 							{bar(w, "h-1")}
 							<span className="text-right">{value(w)}</span>
-							<span className="text-2xs text-faint">
-								{statusText(w, now, lang, t)}
-							</span>
+							<span className="text-2xs text-faint">{status(w)}</span>
 						</div>
 					))}
 			</div>

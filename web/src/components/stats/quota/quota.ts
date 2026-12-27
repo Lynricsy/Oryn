@@ -18,6 +18,8 @@ export interface QuotaWindow {
 	named?: boolean;
 	/** 只算某个模型的额度（「Opus」）；空为所有模型 */
 	scope: string;
+	/** 只算某些模型的窗口管哪些模型 id */
+	models?: string[];
 	/** 0–1；没有读数时省略 */
 	used?: number;
 	resetsAt?: number;
@@ -48,8 +50,8 @@ export interface QuotaAccount {
 	settings: string;
 	/** 没读到新数，windows 是上次的：照样显示，但不再推算 */
 	stale?: boolean;
-	/** 从反代读到的：models.yml 里的供应商与账号键（绑定用） */
-	relay?: { provider: string; key: string };
+	/** 从反代读到的：models.yml 里的供应商，和这份额度给它的哪些模型用 */
+	relay?: { provider: string; models: string[] };
 }
 
 const NAMES: Record<string, [name: string, logo: string]> = {
@@ -57,10 +59,6 @@ const NAMES: Record<string, [name: string, logo: string]> = {
 	"openai-codex": ["Codex", "openai"],
 	stencil: ["Stencil", "stencil"],
 };
-
-/** 「Claude 7 Day (Opus)」→「Opus」 */
-const scopeOf = (label: string): string =>
-	/\(([^()]+)\)\s*$/.exec(label)?.[1] ?? "";
 
 /** 「5h」「7d」→ 毫秒；认不出时 undefined */
 export function spanOf(window: string | undefined): number | undefined {
@@ -70,20 +68,11 @@ export function spanOf(window: string | undefined): number | undefined {
 		: undefined;
 }
 
-/** 「Opus」「Claude and GPT」「Gemini models」这样的范围管不管某个模型；空的范围管所有模型 */
-export function covers(scope: string, model: string): boolean {
-	const id = model.toLowerCase();
-	return scope
-		.toLowerCase()
-		.replace(/\bmodels?\b/g, "")
-		.split(/\band\b|[,+/]/)
-		.some((part) =>
-			part
-				.split(/[\s-]+/)
-				.filter(Boolean)
-				.every((word) => id.includes(word)),
-		);
-}
+/** 窗口管不管某个模型。只算某些模型的，管哪些由控制面判断（internal/quota），这里只查。 */
+export const covers = (
+	w: Pick<QuotaWindow, "scope" | "models">,
+	model: string,
+): boolean => w.scope === "" || Boolean(w.models?.includes(model));
 
 export function quotaAccounts(
 	logins: Schemas["ProviderLoginList"] | undefined,
@@ -105,13 +94,15 @@ export function quotaAccounts(
 				plan: a.quota?.plan,
 				at: a.quota?.fetchedAt,
 				disabled: Boolean(a.disabled),
+				stale: Boolean(a.quota?.stale),
 				sole: live.length === 1 && !a.disabled && !p.shadowed,
 				settings: "/settings/provider-logins",
 				windows: (a.quota?.limits ?? []).map((l, i) => ({
 					key: `${i}`,
 					ms: l.windowMs ?? spanOf(l.window),
 					label: l.window ?? l.label,
-					scope: scopeOf(l.label),
+					scope: l.scope ?? "",
+					models: l.models,
 					used:
 						l.usedFraction ??
 						(l.used !== undefined && l.limit ? l.used / l.limit : undefined),
@@ -137,6 +128,7 @@ export function quotaAccounts(
 			at: agy.quota?.error ? undefined : agy.quota?.fetchedAt,
 			disabled: agy.account.state !== "ok",
 			error: agy.quota?.error,
+			stale: Boolean(agy.quota?.error),
 			sole: true,
 			settings: "/settings/antigravity",
 			windows: (agy.quota?.groups ?? []).flatMap((g) =>
@@ -147,6 +139,7 @@ export function quotaAccounts(
 						ms: spanOf(b.window) ?? spanOf(b.name),
 						label: b.name,
 						scope: agy.quota && agy.quota.groups.length > 1 ? g.name : "",
+						models: g.models,
 						used: 1 - b.remainingFraction,
 						resetsAt: b.resetTime,
 					})),

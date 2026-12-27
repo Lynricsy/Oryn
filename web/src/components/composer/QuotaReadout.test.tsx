@@ -290,3 +290,42 @@ it("额度写在模型的回复里：来了新回复马上跟着变，不等下�
 	reply("anthropic");
 	await screen.findByText("90%");
 });
+
+it("读不到新数时写明并给出上次的数；登录失效时给重新登录", async () => {
+	const claude = server.providerLogins.providers.find(
+		(p) => p.provider === "anthropic",
+	);
+	server.relayQuotas.providers.splice(0, 1);
+	const now = Date.now();
+	const account = {
+		id: 1,
+		type: "oauth",
+		quota: {
+			fetchedAt: now - 3 * HOUR,
+			stale: true,
+			limits: [
+				{
+					label: "Claude 5 Hour",
+					windowMs: 5 * HOUR,
+					usedFraction: 0.4,
+					resetsAt: now + HOUR,
+				},
+			],
+		},
+	};
+	if (claude) Object.assign(claude, { shadowed: false, accounts: [account] });
+	mount();
+	const el = await screen.findByTestId("quota-readout");
+	expect(el).toHaveTextContent("额度 读不到");
+	expect(el).toHaveAccessibleName(/3\s*小时前/);
+	fireEvent.click(el);
+	expect(await screen.findByText("已用 40%")).toBeVisible();
+
+	claude?.accounts.splice(0, 1, { id: 1, type: "oauth", disabled: true });
+	await act(() => client.invalidateQueries());
+	await waitFor(() => expect(el).toHaveTextContent("额度 登录失效"));
+	expect(screen.getByRole("link", { name: "重新登录" })).toHaveAttribute(
+		"href",
+		"/settings/provider-logins",
+	);
+});
