@@ -6,11 +6,13 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas, Thread } from "../../api/client";
 import {
-	useAgentFace,
+	agentFace,
+	useAgentAvatars,
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
+import { roleLabel } from "../../lib/role-label";
 import { siteRoleFaces } from "../../lib/turn-role";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { type RailState, StateBadge } from "./parts";
@@ -26,55 +28,78 @@ export interface ThreadFaceInfo {
 	custom?: string;
 }
 
-export function useThreadFace(thread: Who | undefined): ThreadFaceInfo {
+/**
+ * 谁做的 → 名字与头像。线程列表、右侧栏与仓库各页都用它，同一条线程在哪里都是同一个人。
+ * agent 叫 `default` 就是没有指定。role 自己没设头像时用它指向的别名的，再没有用内置字形；都没有时是默认 Agent 的头像、role 自己的名字。
+ * `agents=false` 时不去取 agent 的头像列表。
+ */
+export function useFaceOf(agents = true): (who: Who) => ThreadFaceInfo {
 	const { t } = useTranslation();
-	const agent = thread?.agentRole ?? "";
-	const agentFace = useAgentFace(agent, agent !== "");
+	const agentList = useAgentAvatars(agents).data;
 	const roles = useRoleIdentities().data?.roles;
 	const fallback = useIdentity("agent").data;
-	const role = thread?.modelRole;
-	const alias = thread?.modelRoleAlias;
-	const face = useMemo(() => {
-		const keys = [role, alias].filter((k): k is string => !!k);
-		if (keys.length === 0) return;
+	return useMemo(() => {
 		const faces = siteRoleFaces(roles);
-		const pick = (custom: boolean) =>
-			keys
-				.map((k) =>
-					faces.find(
-						(f) =>
-							f.key === k &&
-							(custom ? !!(f.avatarIcon || f.avatarImage) : !!f.glyph),
-					),
-				)
-				.find((f) => f !== undefined);
-		return pick(true) ?? pick(false);
-	}, [roles, role, alias]);
-	if (agent)
-		return {
-			name: agent,
-			identity: agentFace.face,
-			glyph: agentFace.glyph,
-			of: "agent",
+		const named = (role: string) => roles?.find((r) => r.role === role)?.name;
+		const label = (role: string) =>
+			roleLabel({
+				id: role,
+				name:
+					named(role) ??
+					(Object.hasOwn(BUILTIN_ROLE_NAMES, role)
+						? BUILTIN_ROLE_NAMES[role as BuiltinRole]
+						: role),
+			});
+		return (who) => {
+			const agent = agentOf(who);
+			if (agent) {
+				const own = agentFace(agentList, agent);
+				return {
+					name: agent,
+					identity: own.face,
+					glyph: own.glyph,
+					of: "agent",
+				};
+			}
+			const keys = [who.modelRole, who.modelRoleAlias].filter(
+				(k): k is string => !!k,
+			);
+			const pick = (custom: boolean) =>
+				keys
+					.map((k) =>
+						faces.find(
+							(f) =>
+								f.key === k &&
+								(custom ? !!(f.avatarIcon || f.avatarImage) : !!f.glyph),
+						),
+					)
+					.find((f) => f !== undefined);
+			const face = pick(true) ?? pick(false);
+			if (face)
+				return {
+					name: label(face.role),
+					identity: face,
+					glyph: face.glyph,
+					of: "role",
+					custom: named(face.role),
+				};
+			return {
+				name: keys[0] ? label(keys[0]) : fallback?.name || t("rail.agent"),
+				identity: fallback,
+				glyph: undefined,
+				of: "agent",
+				...(keys[0] ? { custom: named(keys[0]) } : {}),
+			};
 		};
-	if (face)
-		return {
-			name:
-				face.name ||
-				(Object.hasOwn(BUILTIN_ROLE_NAMES, face.role)
-					? t(`roles.names.${face.role as BuiltinRole}`)
-					: face.role),
-			identity: face,
-			glyph: face.glyph,
-			of: "role",
-			custom: face.name,
-		};
-	return {
-		name: fallback?.name || t("rail.agent"),
-		identity: fallback,
-		glyph: undefined,
-		of: "agent",
-	};
+	}, [agentList, roles, fallback, t]);
+}
+
+/** 派线程时指定的 agent；`default` 就是没有指定。 */
+export const agentOf = (who: Who | undefined): string =>
+	who?.agentRole && who.agentRole !== "default" ? who.agentRole : "";
+
+export function useThreadFace(thread: Who | undefined): ThreadFaceInfo {
+	return useFaceOf(agentOf(thread) !== "")(thread ?? {});
 }
 
 export function ThreadFace({
