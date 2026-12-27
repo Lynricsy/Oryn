@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,10 +29,12 @@ import (
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
 // 流上第一行是 hello；命令行经 tx 编号、留到 orbd 确认为止（见 internal/agentlink）。
 type agentConn struct {
-	st   *link.Stream
-	out  chan []byte
-	done chan struct{}
-	once sync.Once
+	// started 为真表示这条流已经收到过 oryn_link_start。只由读循环用。
+	started bool
+	st      *link.Stream
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
 	// stopped 在写循环退出后关闭；unsent 是写循环退出时没写完帧体的那一帧（换行一定没发出），只在 stopped 之后读。
 	stopped chan struct{}
 	unsent  []byte
@@ -291,6 +294,8 @@ type pendingCmd struct {
 	// refreshesState 标记控制面内部刷新缓存 state 的 get_state（refreshStateLocked）：它在途时缓存的 state 已知过时，
 	// 快照省略 state，让订阅方自己补拉（见 stateRefreshPendingLocked）。
 	refreshesState bool
+	// check 为真表示它是自动核对发的（statecheck.go）：应答不算 agent 有进展，否则看门狗永远等不到卡死的回合。
+	check bool
 	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本：
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
@@ -949,13 +954,17 @@ func (s *Service) onTerminalGap(ctx context.Context, orbID string, params json.R
 const framesLostReason = "agent frames lost while disconnected"
 
 // onFramesLost 处理 orbd 在 oryn_link_start 里声明的丢帧（缓冲溢出，或控制面没有这个 orbd 进程的处理位置）：
-// 同一进程的帧不连续，等 get_state 重新同步。
+// 同一进程的帧不连续，等 get_state 重新同步。midStream 为真表示不是换流时声明的，是这条流中途丢的。
 func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	t.mu.Lock()
 	// 同一进程会在新流上重放仍待答的交互：只挂起、不解决，重新同步后再核对
 	s.suspendLiveLocked(t)
 	// 断连期间的帧（含应答、agent_end / session_settled）可能已丢失：等 get_state 重新同步
 	t.unsynced = true
+	if t.agent != nil && t.agent.started {
+		// 不是换流时声明的，是这条流中途丢的：在途的状态查询可能等不到应答了，留着会一直挡住核对与冻结，下面另问一次
+		maps.DeleteFunc(t.pending, func(_ string, p *pendingCmd) bool { return p.refreshesState && p.sent })
+	}
 	s.loseTurnLocked(t, false)
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
@@ -1339,7 +1348,6 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	defer ac.close()
 
 	r := omprpc.NewReader(st, omprpc.MaxReassembledBytes+4096)
-	started := false
 read:
 	for {
 		line, err := r.ReadLine()
@@ -1359,12 +1367,12 @@ read:
 			}
 			if m.Lost {
 				s.onFramesLost(ctx, t)
-				if started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
+				if ac.started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
 					s.reaskSends(t)
 				}
 			}
 			t.rxSeq.Store(m.Seq - 1)
-			started = true
+			ac.started = true
 			continue
 		case agentlink.TypeAck:
 			if m, err := agentlink.Decode[agentlink.Ack](line); err == nil {
@@ -1378,7 +1386,7 @@ read:
 		default:
 			continue
 		}
-		if !started {
+		if !ac.started {
 			slog.Warn("threads: agent 流在 oryn_link_start 之前收到帧", "thread", t.id)
 			break
 		}
@@ -1484,7 +1492,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		return
 	}
 	frame := json.RawMessage(line)
-	t.lastFrameAt.Store(s.now())
+	if !env.IsResponse() { // 应答在 onResponse 里记：自动核对的不算
+		t.lastFrameAt.Store(s.now())
+	}
 	// 终端输出走热路径：不进实时缓冲、不算 agent 活动（开着 dev server 的 orb 仍能冻结）、不重算状态，
 	// 也不取线程锁——它是可丢弃、可经 terminal_snapshot 重同步的流。
 	if env.Type == "terminal_output" {
@@ -1526,6 +1536,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
 		frame = stampFrame(frame, h, s.now())
 	}
+	t.check.noteFrame(env.Type, t.live.working)
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1692,8 +1703,9 @@ func (t *thread) openingLocked() bool {
 	return false
 }
 
-// notStartedLocked 处理先受理、开始之前又失败的 prompt（没有模型、没有凭据、到了花费上限）：Core 不发 agent_start，也就没有 agent_end 与
-// session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的不动。调用方持有 t.mu。
+// notStartedLocked 处理没有开启回合的 prompt / resume：被拒、本地处理的斜杠命令，或先受理、开始之前又失败的（没有模型、没有凭据、
+// 到了花费上限）。Core 不发 agent_start，也就没有 agent_end 与 session_settled，下发时乐观置上的 working 在这里撤下。已经有回合在跑的
+// 不动：它不会再发 agent_start，撤下就一直显示空闲，直到它结束。调用方持有 t.mu。
 func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
 	if t.began && t.live.working {
 		return
@@ -1709,6 +1721,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p := t.pending[env.ID]
+	if p == nil || !p.check {
+		t.lastFrameAt.Store(s.now())
+	}
 	if p == nil {
 		return
 	}
@@ -1784,17 +1799,15 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		if refused {
 			// 换了回合、没有中断也没有发送：现在跑的那个回合不受影响
 		} else if !r.Success || local {
-			t.live.working = false
-			s.abandonTurnLocked(t)
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 			answerInputLocked(t, env.ID, false)
-			s.resettleLocked(t, env)
+			noteRefusedLocked(t, p, env, local)
+			s.notStartedLocked(t, env)
 		}
 	case "resume":
 		if !r.Success {
-			t.live.working = false
-			s.abandonTurnLocked(t)
-			s.resettleLocked(t, env)
+			noteRefusedLocked(t, p, env, false)
+			s.notStartedLocked(t, env)
 		}
 	case "oryn_cancel_job":
 		// 取消在 Core 里同步生效（任务立即不再计入 hasPendingAsyncWork）。随后的 session_settled 通常会复位 pendingAsync；
@@ -2062,6 +2075,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
 		s.beginTurnLocked(t, frame, first)
+		t.check.marks++
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
 		if !t.live.working {
 			t.live.working, t.began = true, false
@@ -2181,14 +2195,20 @@ func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
 }
 
 // refreshStateLocked 向 agent 发 get_state 并把结果写入实时缓冲。调用方持有 t.mu。
-func (s *Service) refreshStateLocked(t *thread) {
+func (s *Service) refreshStateLocked(t *thread) { s.queryStateLocked(t, false) }
+
+// queryStateLocked 同 refreshStateLocked；check 为真时另核对运行 / 静止（statecheck.go）。调用方持有 t.mu。
+func (s *Service) queryStateLocked(t *thread, check bool) {
 	if !t.agentReady() {
 		return
 	}
-	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	frame, turns, marks := []byte(`{"type":"get_state"}`), t.turnFrames, t.check.marks
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, check: check, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
+		}
+		if check && t.check.marks != marks {
+			return // 问的期间换过回合：答的可能是上一个的状态，下一轮核对再问
 		}
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
@@ -2199,6 +2219,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
+		}
+		if check {
+			s.compareStateLocked(t, rs)
 		}
 		if t.unsynced {
 			s.loseAsidesLocked(t)
