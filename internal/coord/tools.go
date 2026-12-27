@@ -756,7 +756,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		res["modelRole"] = mr
 	}
 	if review != nil {
-		res["reviewBy"] = *review.Role
+		res["reviewBy"] = s.checkerName(*review.Role, "", "")
 	}
 	if linked.ID != "" {
 		s.items.Notify(linked.BotID)

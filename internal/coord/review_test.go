@@ -42,6 +42,8 @@ const reviewRoles = `modelRoles:
   owl: openai/gpt-6.3-astra:high
   tiny: google/gemini-4-flash
 cycleOrder: [maker, twin, near, owl]
+modelTags:
+  owl: { name: 枭叔 }
 `
 
 func newReviewEnv(t *testing.T, config string) (*env, *fakeReviews, apigen.Space) {
@@ -131,7 +133,17 @@ func TestReportAfterReview(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "first answer")
 	assert.Contains(t, got[0], "fixed it")
-	assert.Contains(t, got[0], `"review":{"by":"owl","result":"accepted","sentBack":2,"open":1}`)
+	assert.Contains(t, got[0], `"review":{"by":"枭叔","role":"owl","result":"accepted","sentBack":2,"open":1}`)
+}
+
+// 协调者听到的是主人给检查者起的名字：角色自己的，其次别名的；没起名用角色 id，直接选模型的用模型名。
+func TestCheckerName(t *testing.T) {
+	e, _, sp := newReviewEnv(t, reviewRoles)
+	assert.Equal(t, "枭叔", e.c.checkerName("owl", "", ""))
+	assert.Equal(t, "枭叔", e.c.checkerName("slow", "owl", ""))
+	assert.Equal(t, "near", e.c.checkerName("near", "", "anthropic/claude-sonnet-5"))
+	assert.Equal(t, "claude-sonnet-5", e.c.checkerName("", "", "anthropic/claude-sonnet-5"))
+	assert.Equal(t, "枭叔", details(t, e.call(e.spaceChat(sp), ToolCreateThread, `{"prompt":"go","review":true}`, true))["reviewBy"])
 }
 
 // 改到一半出错：不等查完，照常报出错，写明查到哪一步。
@@ -148,7 +160,7 @@ func TestReportFixBroke(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"outcome":"error"`)
 	assert.Contains(t, got[0], "quota")
-	assert.Contains(t, got[0], `"review":{"by":"owl","result":"unfinished","sentBack":2,"open":3}`)
+	assert.Contains(t, got[0], `"review":{"by":"枭叔","role":"owl","result":"unfinished","sentBack":2,"open":3}`)
 }
 
 // 控制面重启后没有扣下的那份：查完之前不报，查完从会话记录里找回做完那一轮。
@@ -175,5 +187,5 @@ func TestReportAfterReviewRestarted(t *testing.T) {
 	got := e.sent()
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"reply":"the answer"`)
-	assert.Contains(t, got[0], `"review":{"by":"owl","result":"passed"}`)
+	assert.Contains(t, got[0], `"review":{"by":"枭叔","role":"owl","result":"passed"}`)
 }

@@ -233,8 +233,11 @@ export interface OrynReport {
 }
 
 export interface OrynReportReview {
-	/** 查的那边：模型角色名，或 `provider/id` */
+	/** 查的那边的名字（给协调者说的）；网页按 role / model 取头像和名字 */
 	by: string;
+	role?: string;
+	/** provider/id */
+	model?: string;
 	/** unfinished：退回去改到一半断了 */
 	result: "passed" | "accepted" | "unfinished";
 	backs: number;
@@ -647,6 +650,8 @@ function reviewOf(v: unknown): OrynReportReview | undefined {
 	const count = (n: unknown) => (typeof n === "number" ? n : 0);
 	return {
 		by: o.by,
+		...(typeof o.role === "string" ? { role: o.role } : {}),
+		...(typeof o.model === "string" ? { model: o.model } : {}),
 		result: o.result,
 		backs: count(o.sentBack),
 		open: count(o.open),

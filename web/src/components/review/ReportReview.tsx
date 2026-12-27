@@ -11,9 +11,7 @@ export function ReportReview({
 	review: OrynReportReview;
 }): ReactNode {
 	const { t } = useTranslation();
-	const faceOf = useFaceOf();
-	const by = review.by;
-	const face = faceOf(by.includes("/") ? { model: by } : { role: by });
+	const face = useFaceOf()({ role: review.role, model: review.model });
 	return (
 		<p
 			data-testid="report-review"

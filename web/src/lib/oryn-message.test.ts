@@ -146,8 +146,11 @@ describe("parseOrynMessage：报告的包裹", () => {
 			parseOrynMessage(
 				`${head}\n${wrapJson(ID, { title: "x", outcome: "completed", reply: "好了", review: r })}`,
 			)?.report?.review;
-		expect(review({ by: "slow", result: "passed", sentBack: 2 })).toEqual({
-			by: "slow",
+		expect(
+			review({ by: "枭叔", role: "chi", result: "passed", sentBack: 2 }),
+		).toEqual({
+			by: "枭叔",
+			role: "chi",
 			result: "passed",
 			backs: 2,
 			open: 0,

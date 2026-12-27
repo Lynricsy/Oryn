@@ -1,7 +1,6 @@
 package coord
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -235,7 +234,10 @@ func (s *Service) reviewPending(ctx context.Context, threadID string) bool {
 
 // reviewResult 是回报里 review 一项：谁查的、结果、退回去改过几次、还有几处没改。
 type reviewResult struct {
+	// By 是主人看到的名字，协调者照它说；Role / Model 是网页取头像用的。
 	By     string `json:"by"`
+	Role   string `json:"role,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Result string `json:"result"` // passed / accepted（主人收下了没改的）/ skipped、stopped（主人不查了）/ unfinished（退回去改到一半断了）
 	Backs  int64  `json:"sentBack,omitempty"`
 	Open   int64  `json:"open,omitempty"`
@@ -252,7 +254,7 @@ func (s *Service) reviewResultOf(ctx context.Context, threadID string) *reviewRe
 	}
 	switch r.State {
 	case crosscheck.ReviewPassed, crosscheck.ReviewAccepted, crosscheck.ReviewSkipped, crosscheck.ReviewStopped:
-		return &reviewResult{By: cmp.Or(r.Role, r.Model), Result: r.State, Backs: r.Backs, Open: r.Items}
+		return &reviewResult{By: s.checkerName(r.Role, r.RoleAlias, r.Model), Role: r.Role, Model: r.Model, Result: r.State, Backs: r.Backs, Open: r.Items}
 	}
 	return nil
 }
@@ -268,7 +270,22 @@ func (s *Service) reviewUnfinished(ctx context.Context, threadID string) *review
 	}
 	switch r.State {
 	case crosscheck.ReviewFixing, crosscheck.ReviewAsking: // 审查可能还没得知这一轮断了
-		return &reviewResult{By: cmp.Or(r.Role, r.Model), Result: "unfinished", Backs: r.Backs, Open: r.Items}
+		return &reviewResult{By: s.checkerName(r.Role, r.RoleAlias, r.Model), Role: r.Role, Model: r.Model, Result: "unfinished", Backs: r.Backs, Open: r.Items}
 	}
 	return nil
+}
+
+// checkerName 是主人看到的检查者名字：角色在 modelTags 里的名字，其次它别名的；都没起名时用角色 id，直接选模型的用模型名。
+func (s *Service) checkerName(role, alias, model string) string {
+	if role == "" {
+		return model[strings.LastIndex(model, "/")+1:]
+	}
+	for _, key := range []string{role, alias} {
+		for _, r := range parseModelRoles(s.globalConfigBytes()) {
+			if r.Role == key && r.Name != "" {
+				return r.Name
+			}
+		}
+	}
+	return role
 }
