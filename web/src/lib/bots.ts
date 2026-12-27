@@ -1,7 +1,8 @@
 /**
  * 多 Bot（M44）的路由与归属：主 Bot 的 id、助手对话属于哪个 Bot、当前路由下的「当前 Bot」。
  * - `/assistant/b/<botId>` 是该 Bot 的落地页，即它的主线；`/assistant` 重定向到主 Bot。
- * - `/assistant/b/<botId>/computer` 是该 Bot 的电脑页；旧的 `/assistant/computer` 是主 Bot 的电脑页。
+ * - Bot 的电脑开在它主线的右侧栏里（`?computer=1`，见 `assistant/computer-view`）；旧的整页地址
+ *   `/assistant/computer` 与 `/assistant/b/<botId>/computer` 转过去。
  * - `/assistant/b/<botId>/t/<threadId>`（含其 `/agent/<id>`）是该 Bot 派出的 Bot 线程（`botOnly`）的线程页：
  *   Bot 线程不进线程侧栏，打开它时留在助手分区、侧栏停在这个 Bot 的「它派出的」。
  * - `/assistant/<threadId>`（旧链接、普通对话）按线程的 `botId` 确定当前 Bot；没有 `botId` 的旧助手对话归主 Bot。
@@ -70,11 +71,9 @@ export function threadHomePath(
 		: "/";
 }
 
-/** 该 Bot 的电脑页：主 Bot 保持旧地址 `/assistant/computer`。 */
+/** 该 Bot 的电脑：主线右侧栏里的一层。 */
 export function botComputerPath(botId: string): string {
-	return botId === PRIMARY_BOT_ID
-		? "/assistant/computer"
-		: `${botPath(botId)}/computer`;
+	return `${botPath(botId)}?computer=1`;
 }
 
 /** 某个 Bot 的设置详情地址。 */

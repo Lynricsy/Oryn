@@ -651,6 +651,34 @@ describe("AssistantPage：主线（M19）", () => {
 	});
 });
 
+describe("AssistantPage：它的电脑", () => {
+	it("按链接打开时右侧栏露出来；放大盖住对话、收回还在旁边；收起右侧栏就关掉，地址也不留", async () => {
+		uiStore.setState({ botSideOpen: false });
+		const width = window.innerWidth;
+		window.innerWidth = 1440;
+		try {
+			mount("/assistant/b/bot_primary?computer=1");
+			const chat = await screen.findByTestId("screen");
+			const layer = await screen.findByTestId("computer-layer");
+			expect(layer).toBeVisible();
+			act(() => go("/assistant/b/bot_primary?computer=full"));
+			expect(chat.closest("[inert]")).not.toBeNull();
+			expect(screen.getByTestId("computer-layer")).toBe(layer);
+			// 点左侧栏的 Bot：露出对话，电脑还在旁边
+			act(() => go("/assistant/b/bot_primary"));
+			expect(chat.closest("[inert]")).toBeNull();
+			expect(screen.getByTestId("computer-layer")).toBe(layer);
+			act(() => uiStore.getState().setBotSide(false));
+			expect(screen.queryByTestId("computer-layer")).toBeNull();
+			act(() => uiStore.getState().setBotSide(true));
+			expect(screen.queryByTestId("computer-layer")).toBeNull();
+			expect(screen.getByTestId("screen")).toBe(chat);
+		} finally {
+			window.innerWidth = width;
+		}
+	});
+});
+
 describe("AssistantPage：主线的窄屏（M48）", () => {
 	let width = 0;
 	beforeEach(() => {
@@ -679,6 +707,15 @@ describe("AssistantPage：主线的窄屏（M48）", () => {
 		fireEvent.click(sideTab);
 		const reopened = await openNotes(screen.getByTestId("bot-side"));
 		expect(within(reopened).getByRole("textbox")).toHaveValue("还未保存");
+	});
+
+	it("按链接打开它的电脑：切到右侧栏那一页，返回一层还在右侧栏", async () => {
+		mount("/assistant/b/bot_primary?computer=1");
+		const layer = await screen.findByTestId("computer-layer");
+		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
+		fireEvent.click(within(layer).getByTestId("rail-back"));
+		expect(screen.queryByTestId("computer-layer")).toBeNull();
+		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
 	});
 
 	it("页头开关：切到右侧栏时聊天保持挂载但 inert；角上写等你的件数；侧栏左上角回到聊天；换 Bot 回到聊天", async () => {

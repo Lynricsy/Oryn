@@ -237,6 +237,12 @@ button.rail-line:hover {
 	gap: 2px;
 	padding: 0 8px;
 }
+.rail-layer-top[data-big] {
+	height: 48px;
+	gap: 6px;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--border);
+}
 
 /* 台面 */
 .rail-stage {

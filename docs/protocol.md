@@ -5955,7 +5955,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 不参与普通录制「保留 20 个」的轮转，靠控制面存库或丢弃后的 `demo/delete` 删除；没被取走的一次在下一次 `demo/start` 时删除；超过上限或存库失败的留在电脑上。
 - 存进文件库的视频由主人在文件库里删。
 
-**Web**（Bot 电脑页）：页头「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
+**Web**（Bot 右侧栏里它的电脑）：顶栏「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
 
 ### 导入导出（`internal/bots/importer`）
 

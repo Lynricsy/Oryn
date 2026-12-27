@@ -1,10 +1,8 @@
 /**
- * Bot 的电脑页（M19 步骤 4.4；M44 起按 Bot）：三种状态（还没有电脑 / 运行中 / 已冻结）与三个动作（唤醒、暂停、重置），
- * 页头的电源钮随状态在「暂停」与「唤醒」之间切换，重置在更多菜单里；概览列出 provider 与类型，
- * 文件页签走 orb 的文件接口（不带 thread），桌面页签的遮罩唤醒走 `bots/{id}/computer/wake`。所选页签记在 localStorage。
- * 专职 Bot（`/assistant/b/<id>/computer`）：绑定 `none` 时只有「这个 Bot 不用电脑」，独立电脑不在了时不能启动，
- * 独立电脑重置后改绑到新的那台。M45：共享电脑的桌面页签默认这个 Bot 的屏，顶部的屏幕切换器列出每块屏的 Bot 与状态，
- * 切屏写进 `?screen=`（链接直接打开那块屏，不在列表里的值忽略）；独立电脑没有切换器。走 mock 后端，桌面会话换成记录屏幕的假会话。
+ * Bot 的电脑（右侧栏里的一层）：旧的整页地址转过来后停在桌面；没有电脑、不用电脑、绑定的那台不在、运行中、已冻结各有样子；
+ * 唤醒、暂停、重置走 `bots/{id}/computer/*`；放大和收回不重连、不丢所选的屏；刷新失败时已读到的照常显示、能重试。
+ * M45：共享电脑默认看这个 Bot 的屏，换屏写进 `?screen=`，不在列表里的值忽略；独立电脑没有换屏。
+ * 走 mock 后端，桌面会话换成记录屏幕的假会话。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -17,17 +15,26 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	Link,
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+	useParams,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Orb } from "../api/client";
-import { M44_IDS } from "../mock/fixtures";
-import { MockServer } from "../mock/server";
-import { acceptOrbPush, indexStore } from "../state/stores";
-import { answerConfirm } from "../test/confirm";
-import { AssistantComputerPage } from "./AssistantComputerPage";
+import type { Orb } from "../../api/client";
+import { M44_IDS } from "../../mock/fixtures";
+import { MockServer } from "../../mock/server";
+import { AssistantComputerPage } from "../../pages/AssistantComputerPage";
+import { acceptOrbPush, indexStore } from "../../state/stores";
+import { answerConfirm } from "../../test/confirm";
+import ComputerLayer from "./ComputerLayer";
+import { useComputerView } from "./computer-view";
 
 // 预览不加载真正的 CodeMirror：换成带路径标签的文本域，便于判断查看器是否被卸载重挂
-vi.mock("../components/editor/CodeEditor", () => ({
+vi.mock("../editor/CodeEditor", () => ({
 	default: ({ value, path }: { value: string; path: string }) => (
 		<textarea aria-label={`editor:${path}`} value={value} readOnly />
 	),
@@ -35,7 +42,7 @@ vi.mock("../components/editor/CodeEditor", () => ({
 
 // 桌面会话：只记下连的是哪块屏（真会话要 noVNC 与 WebSocket）
 const dialed = vi.hoisted(() => [] as string[]);
-vi.mock("../components/desktop/session", () => ({
+vi.mock("../desktop/session", () => ({
 	openDesktopSession: (
 		_target: HTMLElement,
 		_orbId: string,
@@ -62,12 +69,35 @@ function Search(): ReactNode {
 	return <output data-testid="search">{useLocation().search}</output>;
 }
 
+/** 代替 Bot 页：按地址开着那一层。 */
+function Host({ beside }: { beside: boolean }): ReactNode {
+	const { botId = "" } = useParams();
+	const [view, setView] = useComputerView({ botId, beside, onOpen: () => {} });
+	return (
+		<>
+			<Link to={`/assistant/b/${botId}`}>对话</Link>
+			{view && (
+				<ComputerLayer
+					botId={botId}
+					back="返回侧栏"
+					view={view}
+					onView={setView}
+					compact={!beside}
+				/>
+			)}
+		</>
+	);
+}
+
 let server: MockServer;
+let failing: string | null = null;
 let requests: { method: string; url: URL }[];
 
 beforeEach(() => {
 	server = new MockServer();
 	requests = [];
+	failing = null;
+	dialed.length = 0;
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -81,6 +111,8 @@ beforeEach(() => {
 								: input,
 							init,
 						);
+			if (failing && req.url.endsWith(failing))
+				return new Response(null, { status: 500 });
 			requests.push({ method: req.method, url: new URL(req.url) });
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
@@ -91,6 +123,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	indexStore.setState({ orbs: {} });
 	indexStore.getState().setAll([], 0);
 	localStorage.clear();
 });
@@ -115,10 +148,11 @@ async function prepare(action: "wake" | "pause") {
 	await call("POST", `assistant/computer/${action}`);
 }
 
-function mount(path = "/assistant/computer") {
-	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+let client: QueryClient;
+function mount(path = "/assistant/computer", beside = true) {
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
-		<QueryClientProvider client={qc}>
+		<QueryClientProvider client={client}>
 			<MemoryRouter initialEntries={[path]}>
 				<Routes>
 					<Route
@@ -128,6 +162,10 @@ function mount(path = "/assistant/computer") {
 					<Route
 						path="/assistant/b/:botId/computer"
 						element={<AssistantComputerPage />}
+					/>
+					<Route
+						path="/assistant/b/:botId"
+						element={<Host beside={beside} />}
 					/>
 				</Routes>
 				<Search />
@@ -150,14 +188,19 @@ async function openReset() {
 	fireEvent.click(await screen.findByRole("menuitem", { name: "重置" }));
 }
 
-describe("助手的电脑页", () => {
-	it("还没有电脑：显示说明与「启动」，启动后出现概览", async () => {
+const openTab = (name: string) =>
+	fireEvent.click(screen.getByRole("tab", { name }));
+
+describe("助手的电脑", () => {
+	it("还没有电脑：一句话加「启动」，启动后停在桌面", async () => {
 		mount();
 		const empty = await screen.findByTestId("computer-empty");
-		expect(empty).toHaveTextContent("助手还没有电脑");
+		expect(empty).toHaveTextContent("还没有电脑");
 		fireEvent.click(within(empty).getByRole("button", { name: "启动" }));
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
 		expect(posts("wake")).toHaveLength(1);
+		await waitFor(() => expect(dialed).toEqual(["main"]));
+		openTab("概览");
 		const overview = screen.getByTestId("computer-overview");
 		expect(overview).toHaveTextContent("local");
 		expect(overview).toHaveTextContent("medium");
@@ -192,22 +235,81 @@ describe("助手的电脑页", () => {
 		expect(posts("wake")).toHaveLength(1);
 	});
 
-	it("所选页签记在 localStorage，重新打开时还原", async () => {
+	it("每次打开都停在桌面，不记上次的标签", async () => {
 		await prepare("wake");
 		const first = mount();
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
-		expect(screen.getByRole("tab", { name: "概览" })).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
-		fireEvent.click(screen.getByRole("tab", { name: "文件" }));
+		openTab("文件");
 		first.unmount();
 		mount();
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
-		expect(screen.getByRole("tab", { name: "文件" })).toHaveAttribute(
+		expect(screen.getByRole("tab", { name: "桌面" })).toHaveAttribute(
 			"aria-selected",
 			"true",
 		);
+	});
+
+	it("放大再收回：桌面不重连，标签还在；从别处点回对话就收回", async () => {
+		await prepare("wake");
+		mount();
+		await waitFor(() => expect(dialed).toEqual(["main"]));
+		const panel = screen.getByTestId("desktop-panel");
+		expect(panel).toHaveAttribute("data-layout", "rail");
+		fireEvent.click(screen.getByRole("button", { name: "放大" }));
+		expect(screen.getByTestId("search")).toHaveTextContent("?computer=full");
+		expect(screen.getByTestId("desktop-panel")).toBe(panel);
+		expect(panel).toHaveAttribute("data-layout", "page");
+		fireEvent.click(screen.getByRole("button", { name: "收回" }));
+		expect(panel).toHaveAttribute("data-layout", "rail");
+		expect(dialed).toEqual(["main"]);
+
+		fireEvent.click(screen.getByRole("button", { name: "放大" }));
+		fireEvent.click(screen.getByRole("link", { name: "对话" }));
+		await waitFor(() => expect(panel).toHaveAttribute("data-layout", "rail"));
+	});
+
+	it("窄屏：打开后参数从地址里去掉，返回手势不会再退回来", async () => {
+		await prepare("wake");
+		mount("/assistant/computer", false);
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		expect(screen.getByTestId("search")).toBeEmptyDOMElement();
+		fireEvent.click(screen.getByRole("button", { name: "返回侧栏" }));
+		expect(screen.queryByTestId("computer-layer")).toBeNull();
+	});
+
+	it("刷新失败：写明没能刷新，已读到的照常能用；重试后提示消失", async () => {
+		await prepare("wake");
+		mount();
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		failing = `/api/v1/bots/${M44_IDS.primary}/computer`;
+		await act(() => client.refetchQueries());
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("没能刷新");
+		expect(stateText()).toHaveTextContent("就绪");
+		expect(screen.getByTestId("desktop-panel")).toBeInTheDocument();
+		failing = null;
+		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+	});
+
+	it("启动失败：桌面写出原因，就地能唤醒", async () => {
+		await prepare("wake");
+		mount();
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		const orb = [...server.orbs.values()].find((o) => o.computer) as Orb;
+		act(() =>
+			acceptOrbPush({
+				...orb,
+				state: "failed",
+				failureReason: "磁盘满了",
+				stateChangedAt: Date.now() + 1000,
+			}),
+		);
+		const cover = await screen.findByTestId("desktop-failed");
+		expect(cover).toHaveTextContent("磁盘满了");
+		const before = posts("wake").length;
+		fireEvent.click(within(cover).getByRole("button", { name: "唤醒" }));
+		await waitFor(() => expect(posts("wake")).toHaveLength(before + 1));
 	});
 
 	it("已冻结：桌面页签显示休眠遮罩，遮罩上的唤醒调 bots/{id}/computer/wake", async () => {
@@ -215,7 +317,6 @@ describe("助手的电脑页", () => {
 		await prepare("pause");
 		mount();
 		await waitFor(() => expect(stateText()).toHaveTextContent("已冻结"));
-		fireEvent.click(screen.getByRole("tab", { name: "桌面" }));
 		const cover = await screen.findByTestId("desktop-asleep");
 		fireEvent.click(within(cover).getByRole("button", { name: "唤醒" }));
 		await waitFor(() => expect(posts("wake")).toHaveLength(1));
@@ -280,7 +381,7 @@ describe("助手的电脑页", () => {
 	});
 });
 
-describe("专职 Bot 的电脑页（M44）", () => {
+describe("专职 Bot 的电脑（M44）", () => {
 	const bot = M44_IDS.researcher;
 	const path = `/assistant/b/${bot}/computer`;
 
@@ -290,10 +391,10 @@ describe("专职 Bot 的电脑页（M44）", () => {
 			await screen.findByRole("heading", { name: "研究员的电脑" }),
 		).toBeInTheDocument();
 		const empty = await screen.findByTestId("computer-empty");
-		expect(empty).toHaveTextContent("这个 Bot 用共享电脑");
 		fireEvent.click(within(empty).getByRole("button", { name: "启动" }));
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
 		expect(posts("wake", bot)).toHaveLength(1);
+		openTab("概览");
 		expect(screen.getByTestId("computer-overview")).toHaveTextContent(
 			"共享电脑",
 		);
@@ -323,6 +424,7 @@ describe("专职 Bot 的电脑页（M44）", () => {
 		};
 		mount(path);
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		openTab("概览");
 		expect(screen.getByTestId("computer-overview")).toHaveTextContent(
 			"它自己的电脑",
 		);
@@ -357,20 +459,13 @@ describe("共享电脑的屏幕（M45）", () => {
 	const option = (id: string) =>
 		switcher().querySelector(`[data-screen="${id}"]`) as HTMLElement;
 
-	beforeEach(() => {
-		dialed.length = 0;
-		localStorage.setItem("oryn.assistantComputer.tab", "desktop");
-	});
-
 	it("专职 Bot 默认看自己的屏；切换器列出两块屏的 Bot 与状态，切到 main 写进 ?screen=", async () => {
 		await prepare("wake");
 		mount(`/assistant/b/${bot}/computer`);
 		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
 		await screen.findByTestId("screen-switcher");
-		const group = within(switcher()).getByRole("tablist", {
-			name: "屏幕",
-		});
-		expect(within(group).getAllByRole("tab")).toHaveLength(2);
+		expect(switcher()).toHaveAccessibleName("屏幕");
+		expect(within(switcher()).getAllByRole("tab")).toHaveLength(2);
 		expect(option(short)).toHaveAttribute("aria-selected", "true");
 		await waitFor(() => expect(option(short)).toHaveTextContent("研究员"));
 		expect(option(short)).toHaveTextContent("已休眠");
@@ -382,16 +477,26 @@ describe("共享电脑的屏幕（M45）", () => {
 		fireEvent.click(option("main"));
 		await waitFor(() => expect(dialed.at(-1)).toBe("main"));
 		expect(option("main")).toHaveAttribute("aria-selected", "true");
-		expect(screen.getByTestId("search")).toHaveTextContent("?screen=main");
+		expect(screen.getByTestId("search")).toHaveTextContent(
+			"?computer=1&screen=main",
+		);
+		// 放大时还是这块屏，不重连
+		const dials = dialed.length;
+		fireEvent.click(screen.getByRole("button", { name: "放大" }));
+		expect(screen.getByTestId("search")).toHaveTextContent(
+			"?computer=full&screen=main",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "收回" }));
+		expect(dialed).toHaveLength(dials);
 		expect(screen.queryByTestId("desktop-screen-starting")).toBeNull();
 
 		// 切回自己的屏：查询参数去掉
 		fireEvent.keyDown(option("main"), { key: "ArrowRight" });
 		await waitFor(() => expect(dialed.at(-1)).toBe(short));
-		expect(screen.getByTestId("search")).toBeEmptyDOMElement();
+		expect(screen.getByTestId("search").textContent).toBe("?computer=1");
 	});
 
-	it("?screen= 打开指定的屏；不在列表里的值忽略，退回这个 Bot 的屏", async () => {
+	it("旧地址带 ?screen= 打开指定的屏；不在列表里的值忽略，退回这个 Bot 的屏", async () => {
 		await prepare("wake");
 		const first = mount(`/assistant/computer?screen=${short}`);
 		await waitFor(() => expect(dialed.at(-1)).toBe(short));

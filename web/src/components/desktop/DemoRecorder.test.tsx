@@ -1,6 +1,6 @@
 /**
- * Bot 电脑页的「录一段演示」（M47 演示模式）：开始前先确认（写明会录下输入、最长 10 分钟），取消不发请求；确认后
- * 代主人接管并开始录制、切到桌面页签，页头红点 + 计时 +「停止」；停下后视频存进主线文件库，结果条给「让 X 学成技能」
+ * Bot 的电脑里「录一段演示」（M47 演示模式）：开始前先确认（写明会录下输入、最长 10 分钟），取消不发请求；确认后
+ * 代主人接管并开始录制、切到桌面，顶栏红点 + 计时 +「停止」；停下后视频存进主线文件库，结果条给「让 X 学成技能」
  * （以主人身份在主线发固定消息、视频作附件）与「丢弃」（删掉文件库里的视频）；交还控制让录制自己结束时页面自动取走一次。
  * 走 mock 后端，桌面会话换成空的假会话，发消息的 realtime.cmd 换成记录。
  */
@@ -15,15 +15,16 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfirmHost } from "../components/ui/ConfirmHost";
-import { learnFromDemoMessage } from "../lib/learn-from-demo";
-import { M9_IDS, M44_IDS } from "../mock/fixtures";
-import { MockServer } from "../mock/server";
-import { realtime } from "../realtime/socket";
-import { indexStore } from "../state/stores";
-import { AssistantComputerPage } from "./AssistantComputerPage";
+import { ConfirmHost } from "../../components/ui/ConfirmHost";
+import { learnFromDemoMessage } from "../../lib/learn-from-demo";
+import { M9_IDS, M44_IDS } from "../../mock/fixtures";
+import { MockServer } from "../../mock/server";
+import { realtime } from "../../realtime/socket";
+import { indexStore } from "../../state/stores";
+import ComputerLayer from "../assistant/ComputerLayer";
+import { useComputerView } from "../assistant/computer-view";
 
-vi.mock("../components/desktop/session", () => ({
+vi.mock("./session", () => ({
 	openDesktopSession: (
 		_target: HTMLElement,
 		_orbId: string,
@@ -95,24 +96,36 @@ async function call(method: string, path: string, body?: unknown) {
 	);
 }
 
-function mount(path = "/assistant/computer") {
+/** 代替 Bot 页：主线，和按地址开着的那一层。 */
+function Host() {
+	const [view, setView] = useComputerView({
+		botId: M44_IDS.primary,
+		beside: true,
+		onOpen: () => {},
+	});
+	return (
+		<>
+			<p>{view?.big ? "covered" : "main conversation"}</p>
+			{view && (
+				<ComputerLayer
+					botId={M44_IDS.primary}
+					back="返回"
+					view={view}
+					onView={setView}
+					compact={false}
+				/>
+			)}
+		</>
+	);
+}
+
+function mount() {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter initialEntries={[path]}>
+			<MemoryRouter initialEntries={["/assistant/b/bot_primary?computer=1"]}>
 				<Routes>
-					<Route
-						path="/assistant/computer"
-						element={<AssistantComputerPage />}
-					/>
-					<Route
-						path="/assistant/b/:botId/computer"
-						element={<AssistantComputerPage />}
-					/>
-					<Route
-						path="/assistant/b/:botId"
-						element={<p>main conversation</p>}
-					/>
+					<Route path="/assistant/b/:botId" element={<Host />} />
 				</Routes>
 				<ConfirmHost />
 			</MemoryRouter>
@@ -148,7 +161,7 @@ async function startDemo() {
 }
 
 describe("录一段演示（M47）", () => {
-	it("先确认（写明会录下输入、最长 10 分钟），取消不发请求；确认后接管并开始，页头红点计时、切到桌面页签", async () => {
+	it("先确认（写明会录下输入、最长 10 分钟），取消不发请求；确认后接管并开始，顶栏红点计时、切到桌面", async () => {
 		await ready();
 		fireEvent.click(within(controls()).getByTestId("demo-start"));
 		const dialog = await screen.findByRole("dialog");
@@ -194,6 +207,9 @@ describe("录一段演示（M47）", () => {
 		const video = files.files.find((f) => f.name.startsWith("demo-"));
 		expect(video).toBeTruthy();
 
+		// 放大着点「学成技能」：露出主线
+		fireEvent.click(screen.getByRole("button", { name: "放大" }));
+		expect(screen.getByText("covered")).toBeInTheDocument();
 		fireEvent.click(within(bar).getByTestId("demo-learn"));
 		await screen.findByText("main conversation");
 		expect(cmd).toHaveBeenCalledWith(

@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { useBackGuard } from "../../lib/back-guard";
+import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { Icon, type IconName } from "../ui/icons";
 import { RailHead } from "./RailHead";
 import "./rail.css";
@@ -219,14 +220,24 @@ export function Rail<T extends string>({
 export function RailLayer({
 	back,
 	onBack,
+	heading,
+	big = false,
 	actions,
+	bar,
 	foot,
 	children,
 	testId,
 }: {
+	/** 返回到哪里；给了 `heading` 时只读给读屏 */
 	back: string;
 	onBack: () => void;
+	/** 这一层自己的标题，放在返回箭头后面 */
+	heading?: ReactNode;
+	/** 铺满整页：左上角不放返回，由 `actions` 里的收回退出 */
+	big?: boolean;
 	actions?: ReactNode;
+	/** 顶栏下面不跟着滚的一段 */
+	bar?: ReactNode;
 	foot?: ReactNode;
 	children: ReactNode;
 	testId: string;
@@ -243,20 +254,28 @@ export function RailLayer({
 	}, [slot, onBack]);
 	return (
 		<div className="rail-layer" data-testid={testId}>
-			<div className="rail-layer-top">
-				<button
-					ref={btn}
-					type="button"
-					data-testid="rail-back"
-					onClick={onBack}
-					className="tap flex h-8 min-w-0 items-center gap-1 rounded-sm pr-2.5 pl-1.5 text-muted text-sm transition-colors duration-150 hover:bg-hover hover:text-fg"
-				>
-					<Icon name="chevronLeft" size={16} aria-hidden />
-					<span className="truncate">{back}</span>
-				</button>
-				<span className="flex-1" />
+			<div className="rail-layer-top" data-big={big ? "" : undefined}>
+				{big ? (
+					<ChromeLead />
+				) : (
+					<button
+						ref={btn}
+						type="button"
+						data-testid="rail-back"
+						aria-label={heading ? back : undefined}
+						title={heading ? back : undefined}
+						onClick={onBack}
+						className={`tap flex h-8 min-w-0 items-center gap-1 rounded-sm text-muted text-sm transition-colors duration-150 hover:bg-hover hover:text-fg ${heading ? "shrink-0 px-1.5" : "pr-2.5 pl-1.5"}`}
+					>
+						<Icon name="chevronLeft" size={16} aria-hidden />
+						{!heading && <span className="truncate">{back}</span>}
+					</button>
+				)}
+				{heading ?? <span className="flex-1" />}
 				{actions}
+				<ChromeTail />
 			</div>
+			{bar}
 			<div className="rail-scroll">{children}</div>
 			{foot}
 		</div>
