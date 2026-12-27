@@ -1,9 +1,11 @@
 package crosscheck
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -219,6 +222,22 @@ func TestReviewSendsBackUntilItPasses(t *testing.T) {
 	e.turn("再加个导入", "stop") // 下一件事从头算
 	d = e.review(ReviewChecking, "")
 	assert.Equal(t, 0, d.Review.Backs)
+}
+
+// 查的 agent 把密钥写进意见：退回去的话里没有原文。
+func TestReviewSendsBackWithoutSecrets(t *testing.T) {
+	const key = "wh-live-5up3rS3cretValue"
+	e := newEnv(t)
+	e.secrets = func(context.Context) (*redact.Redactor, error) {
+		return redact.New([]redact.Value{{ID: "PAY_KEY", Secret: key}}), nil
+	}
+	e.boot()
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	e.verdict(1, strings.ReplaceAll(changesBody, "会丢数据", "日志里有 "+key))
+	msg := e.sentBack(1)
+	assert.NotContains(t, msg, key)
+	assert.Contains(t, msg, "日志里有 [REDACTED:secret]")
 }
 
 // 退回两次还不过就停下来问；主人说再改一次，只多一次。

@@ -1,9 +1,8 @@
 /** agent 侧身份（默认 Agent 身份、全局助手、role）的头像，以及全局助手的头像。 */
 import type { ReactNode } from "react";
-import type { Schemas } from "../../api/client";
 import { useBotIdentity } from "../../api/identity-queries";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
-import { type AvatarShape, AvatarTile } from "./AvatarTile";
+import { type Avatar, type AvatarShape, AvatarTile } from "./AvatarTile";
 import { BrandMark } from "./data";
 import { Icon } from "./icons";
 
@@ -19,7 +18,7 @@ export function IdentityAvatar({
 	working = false,
 	glyph,
 }: {
-	identity: Schemas["AvatarIdentity"] | undefined;
+	identity: Avatar | undefined;
 	of: "agent" | "assistant" | "role";
 	size?: number;
 	shape?: AvatarShape;
