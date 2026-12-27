@@ -35,7 +35,10 @@ const STIFF: Partial<Record<keyof Numbers, number>> = {
 	browR: 260,
 	earL: 320,
 	earR: 320,
-	laptop: 120,
+	laptop: 150,
+	book: 150,
+	terminal: 150,
+	globe: 150,
 	sweat: 80,
 	lookX: 700,
 	lookY: 700,
@@ -52,7 +55,10 @@ const DAMP: Partial<Record<keyof Numbers, number>> = {
 	earR: 0.38,
 	LR: 0.55,
 	RR: 0.55,
-	laptop: 0.8,
+	laptop: 0.75,
+	book: 0.75,
+	terminal: 0.75,
+	globe: 0.75,
 	yaw: 0.75,
 	pitch: 0.75,
 	lookX: 1,
@@ -88,6 +94,8 @@ export class Puppet {
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
+	/** 平时的手画在桌上东西的前面。 */
+	grip = false;
 	/** 换嘴形走了多少，0 到 1。 */
 	mouthK = 1;
 	/** 出现了多少秒。 */
@@ -107,9 +115,11 @@ export class Puppet {
 		this.seed = seed;
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
-		const { eye: _, mouth: __, L: ___, R: ____, ...numbers } = this.want();
+		const numbers = Object.entries(this.want()).filter(
+			(e): e is [string, number] => typeof e[1] === "number",
+		);
 		this.springs = Object.fromEntries(
-			Object.entries(numbers).map(([k, v]) => [k, new Spring(v)]),
+			numbers.map(([k, v]) => [k, new Spring(v)]),
 		) as Record<keyof Numbers, Spring>;
 		this.sway = new Map(
 			Object.entries(pack.parts)
@@ -142,6 +152,11 @@ export class Puppet {
 			this.step(look);
 	}
 
+	/** 现在这个动作做了多少毫秒。 */
+	get elapsed(): number {
+		return (this.time - this.since) * 1000;
+	}
+
 	value(name: keyof Numbers): number {
 		return this.springs[name].x;
 	}
@@ -160,12 +175,7 @@ export class Puppet {
 	}
 
 	private want(): Wish {
-		return wish(
-			this.action,
-			(this.time - this.since) * 1000,
-			this.time * 1000,
-			this.seed,
-		);
+		return wish(this.action, this.elapsed, this.time * 1000, this.seed);
 	}
 
 	private step(look?: Look): void {
@@ -203,6 +213,9 @@ export class Puppet {
 			arm.k = Math.min(1, arm.k + STEP / 0.2);
 		}
 		this.eye = to.eye;
+		// 书、地球仪还立着就不松手，不然手会一下跑到后面去
+		const { book, globe } = this.springs;
+		this.grip = to.grip || (this.grip && Math.max(book.x, globe.x) > 0.3);
 		if (this.mouth !== to.mouth) {
 			this.mouth = to.mouth;
 			this.mouthK = 0;

@@ -62,7 +62,15 @@ export interface Numbers {
 	RX: number;
 	RY: number;
 	RR: number;
+	/** 桌上的东西：0 收在台面下，1 立在桌上。 */
 	laptop: number;
+	book: number;
+	terminal: number;
+	globe: number;
+	/** 翻页走到哪，0 到 1。 */
+	page: number;
+	/** 纸飞机：拿在手里是 0，飞远是 1；没有是 -1。 */
+	plane: number;
 	sleepy: number;
 	sweat: number;
 	dots: number;
@@ -74,6 +82,8 @@ export interface Wish extends Numbers {
 	mouth: MouthArt;
 	L: ArmArt;
 	R: ArmArt;
+	/** 平时放在桌上的手，挪到东西前面扶着。 */
+	grip: boolean;
 }
 
 const REST: Wish = {
@@ -103,6 +113,11 @@ const REST: Wish = {
 	RY: 0,
 	RR: 0,
 	laptop: 0,
+	book: 0,
+	terminal: 0,
+	globe: 0,
+	page: 0,
+	plane: -1,
 	sleepy: 0,
 	sweat: 0,
 	dots: 0,
@@ -111,6 +126,7 @@ const REST: Wish = {
 	mouth: "rest",
 	L: "rest",
 	R: "rest",
+	grip: false,
 };
 
 export const ONCE: Partial<Record<CharacterAction, number>> = {
@@ -119,9 +135,14 @@ export const ONCE: Partial<Record<CharacterAction, number>> = {
 	sip: 5600,
 	poke: 1100,
 };
+/** 终端上一轮命令跑多久。 */
+export const SHELL_MS = 4200;
 /** 不动的时候停在哪一刻（毫秒）。 */
 export const HOLD: Partial<Record<CharacterAction, number>> = {
 	run: 1500,
+	read: 1500,
+	shell: 3300,
+	call: 300,
 	wait: 1330,
 	err: 1600,
 	done: 700,
@@ -387,24 +408,123 @@ export function wish(
 			} satisfies Partial<Wish>);
 			break;
 		}
+		case "read": {
+			// 一行行往下看，看完翻一页
+			const at = (t % 3600) / 3600;
+			const line = ease(at / 0.72);
+			const turn = clamp((at - 0.72) / 0.24);
+			Object.assign(p, {
+				book: 1,
+				page: turn,
+				grip: true,
+				LX: 4,
+				RX: -4 - sin(turn * PI) * 30,
+				LY: -2,
+				RY: -2 - sin(turn * PI) * 9,
+				headY: 4,
+				headR: mix(-3.5, 3.5, line) * (1 - ease(turn)) - 3.5 * ease(turn),
+				pitch: 0.75,
+				lookX: turn > 0 ? 0.6 : mix(-1, 1, (line * 3) % 1),
+				lookY: 0.7 + line * 0.35,
+				browY: turn > 0 ? 1.6 : 0,
+				tail: sin(s * 1.4) * 5,
+			} satisfies Partial<Wish>);
+			break;
+		}
+		case "shell": {
+			// 托着腮盯屏幕，跑出结果时抬一下眉
+			const beat = t % SHELL_MS;
+			const out = beat > 2900 && beat < 3900;
+			Object.assign(p, {
+				terminal: 1,
+				R: "think",
+				RY: sin(s * 1.65) * 0.6,
+				headX: 2,
+				headY: 1 + sin(s * 0.9) * 0.5,
+				headR: 4 + sin(s * 0.8) * 0.8,
+				pitch: 0.55,
+				yaw: -0.2,
+				lookX: out ? 0 : mix(-0.7, 0.7, (s * 0.9) % 1),
+				lookY: 1.05,
+				browY: out ? 3 : -0.6,
+				browR: out ? 0 : -0.4,
+				mouth: out ? "o" : "rest",
+				tail: sin(s * 1.1) * 4,
+				earL: p.earL - 4,
+				earR: p.earR - 4,
+			} satisfies Partial<Wish>);
+			break;
+		}
+		case "web": {
+			// 看着地球仪转，不时伸手拨一下
+			const flick = clamp(1 - Math.abs((t % 2600) - 500) / 320);
+			const sweep = sin(s * 1.15);
+			Object.assign(p, {
+				globe: 1,
+				grip: true,
+				RX: -5 - flick * 13,
+				RY: -flick * 13,
+				LX: 2,
+				headX: sweep * 1.5,
+				headY: 2,
+				headR: -6 + sweep * 2.5,
+				pitch: 0.35,
+				yaw: sweep * 0.6,
+				lookX: 0.25 + sweep * 0.7,
+				lookY: 0.9,
+				browY: 2.6,
+				mouth: flick > 0.1 ? "open" : "rest",
+				tail: sin(s * 3) * 7,
+				earL: p.earL - 6,
+				earR: p.earR - 6,
+			} satisfies Partial<Wish>);
+			break;
+		}
+		case "call": {
+			// 抬手把纸飞机扔出去，目送一会儿，再拿一架
+			const at = (t % 3400) / 3400;
+			const aim = ease(at / 0.2) * (1 - ease((at - 0.2) / 0.06));
+			const out = ease((at - 0.24) / 0.1) * (1 - ease((at - 0.74) / 0.2));
+			Object.assign(p, {
+				R: "wave",
+				RR: -16 * aim + 15 * out,
+				RX: 3 * out,
+				plane: clamp((at - 0.25) / 0.5),
+				headR: -4 * aim + 6 * out,
+				yaw: 0.35 + out * 0.45,
+				pitch: -0.25 - out * 0.45,
+				lookX: 0.5 + out * 0.5,
+				lookY: -0.3 - out * 0.6,
+				lean: -1.4 * aim + 1.6 * out,
+				browY: 1 + out * 1.8,
+				mouth: out > 0.3 ? "open" : "rest",
+				tail: sin(s * 4) * (4 + out * 7),
+				earL: p.earL - 5 * out,
+				earR: p.earR - 5 * out,
+			} satisfies Partial<Wish>);
+			break;
+		}
 		default: {
-			// 读、改、跑命令、上网、招呼同伴：都是低头敲电脑，隔一阵抬头看一眼
-			const key = s * 11;
-			const up = t % 5200 > 4300 ? 1 : 0;
+			// 改东西敲得又快又重；泛泛地在做时慢一些，隔一阵抬头看一眼
+			const busy = action === "edit";
+			const key = s * (busy ? 15 : 9);
+			const up = !busy && t % 5200 > 4300 ? 1 : 0;
 			const down = 1 - up;
+			const press = busy ? 6 : 4;
 			Object.assign(p, {
 				laptop: 1,
 				LX: 15,
 				RX: -15,
-				LY: -9 - Math.max(0, sin(key)) * 4.5 * down,
-				RY: -9 - Math.max(0, sin(key + PI)) * 4.5 * down,
-				headY: 4 + sin(key / 2) * 0.35 * down,
+				LY: -9 - Math.max(0, sin(key)) * press * down,
+				RY: -9 - Math.max(0, sin(key + PI)) * press * down,
+				headY: 4 + sin(key / 2) * (busy ? 0.7 : 0.35) * down,
 				headR: up ? 4 : sin(s * 0.8) * 1.2,
 				pitch: up ? -0.5 : 0.85,
-				yaw: sin(s * 1.1) * 0.35 * down + up * 0.5,
-				lookX: sin(s * 1.9) * 0.7 * down + up * 0.7,
+				yaw: sin(s * (busy ? 1.9 : 1.1)) * 0.35 * down + up * 0.5,
+				lookX: sin(s * (busy ? 3.1 : 1.9)) * 0.7 * down + up * 0.7,
 				lookY: up ? -0.9 : 1.05,
-				browY: up * 2.5,
+				browY: busy ? -0.8 : up * 2.5,
+				browR: busy ? -0.5 : 0,
 				mouth: up ? "o" : "rest",
 				tail: sin(s * 2.1) * 8,
 				earL: p.earL - 3,

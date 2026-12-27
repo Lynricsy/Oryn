@@ -51,7 +51,7 @@ const pack = (
 		"@brows",
 		"tail",
 		"hair",
-		"@laptop",
+		"@desk",
 		"@armsFront",
 	],
 	parts: {
@@ -219,6 +219,62 @@ describe("捧着杯子喝茶", () => {
 		expect(low - high).toBeGreaterThan(25);
 		expect(bottom - high).toBeCloseTo(50, 0);
 		expect(Math.abs(column(1300, 95)[0] - column(2700, 95)[0])).toBeLessThan(3);
+	});
+});
+
+describe("正在做的事分得开", () => {
+	const DESK: Partial<Record<CharacterAction, string>> = {
+		read: "book",
+		edit: "laptop",
+		shell: "terminal",
+		web: "globe",
+	};
+	const PROPS = Object.values(DESK);
+	const onDesk = (puppet: Puppet) => {
+		const drawn = sceneOf(puppet);
+		return PROPS.filter((id) => drawn.has(id));
+	};
+	const arms = { "armR:wave": arm(200, true) };
+
+	it("读、改、跑命令、上网各有各的东西，换一件事就收走上一件", () => {
+		const puppet = new Puppet(pack(arms), 1.3);
+		for (const action of ["read", "shell", "web", "edit", "read"] as const) {
+			puppet.go(action);
+			puppet.run(2000);
+			expect(onDesk(puppet), action).toEqual([DESK[action]]);
+		}
+		puppet.go("idle");
+		puppet.run(2000);
+		expect(onDesk(puppet)).toEqual([]);
+	});
+
+	it("减少动态效果时停着的姿势也分得开", () => {
+		for (const [action, prop] of Object.entries(DESK)) {
+			const puppet = Puppet.still(pack(arms), action as CharacterAction);
+			expect(onDesk(puppet), action).toEqual([prop]);
+		}
+		const call = Puppet.still(pack(arms), "call");
+		expect(sceneOf(call).has("plane")).toBe(true);
+	});
+
+	it("手扶在书和地球仪前面，东西收下去才松开；敲键盘时在电脑后面", () => {
+		const above = (puppet: Puppet, prop: string) => {
+			const ids = [...sceneOf(puppet).keys()];
+			return ids.indexOf("armL:rest") > ids.indexOf(prop);
+		};
+		const doing = (action: CharacterAction) => {
+			const puppet = new Puppet(pack(arms), 1.3);
+			puppet.go(action);
+			puppet.run(1200);
+			return puppet;
+		};
+		expect(above(doing("web"), "globe")).toBe(true);
+		expect(above(doing("edit"), "laptop")).toBe(false);
+		const reader = doing("read");
+		expect(above(reader, "book")).toBe(true);
+		reader.go("idle");
+		reader.run(30);
+		expect(above(reader, "book")).toBe(true);
 	});
 });
 

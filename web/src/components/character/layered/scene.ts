@@ -1,7 +1,7 @@
 /** 把姿势变成一张张要画的部件：从后到前，每张给出「原来的点现在在哪」。怎么画由后端定（`gl.ts`、`flat.ts`）。 */
 import { STAGE } from "../format";
 import type { LayeredPack, LayerPart, Point } from "./format";
-import { type ArmArt, ease, noise, overshoot } from "./motion";
+import { type ArmArt, ease, noise, overshoot, SHELL_MS } from "./motion";
 import { PROPS } from "./props";
 import type { Puppet } from "./puppet";
 
@@ -127,20 +127,25 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			? `arm${side}:${pose}`
 			: `arm${side}:rest`;
 		const part = parts[id];
-		if (!part?.pivot || !!part.front !== front) return;
+		if (!part?.pivot) return;
+		const resting = id.endsWith(":rest");
+		// 扶着东西时，平时的手挪到前面画；另画了一张手的，袖子留在后面
+		const hand =
+			resting && parts[`hand${side}:rest`] ? `hand${side}:rest` : null;
+		const ahead = resting ? puppet.grip : !!part.front;
+		if (hand ? front && !ahead : front !== ahead) return;
 		const shoulder = part.pivot;
 		const wrist = part.tip ?? shoulder;
 		const dx = wrist[0] - shoulder[0];
 		const dy = wrist[1] - shoulder[1];
 		const length2 = dx * dx + dy * dy || 1;
 		const bent = flex(id);
-		const resting = id.endsWith(":rest");
 		const [slideX, slideY, angle] = [
 			v(`${side}X`),
 			v(`${side}Y`),
 			v(`${side}R`),
 		];
-		paint(id, (x0, y0) => {
+		const move: Warp = (x0, y0) => {
 			let [x, y] = bent(x0, y0);
 			const along = ease(
 				clamp(((x - shoulder[0]) * dx + (y - shoulder[1]) * dy) / length2) *
@@ -157,7 +162,9 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			x += slideX * along * (resting ? 0.4 + 0.6 * loose : 1);
 			y += slideY * along * loose;
 			return body(x, y, resting ? 1 - along * 0.92 : 1);
-		});
+		};
+		if (!hand || !front) paint(id, move);
+		if (hand && front === ahead) paint(hand, move, { free: true });
 	};
 	const arms = (front: boolean) => {
 		for (const side of ["L", "R"] as const) {
@@ -250,6 +257,85 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		);
 	};
 
+	/** 桌上的东西：从台面下升起来，不跟着身子晃。 */
+	const desk = () => {
+		const rising = (name: "laptop" | "book" | "terminal" | "globe") => {
+			const k = v(name);
+			const depth = DESK + 2 - (PROPS[name]?.box[1] ?? DESK);
+			const up: Warp = (x, y) => [x, y + (1 - k) * depth];
+			return k > 0.01 ? up : null;
+		};
+		const laptop = rising("laptop");
+		if (laptop) paint("laptop", laptop);
+
+		const book = rising("book");
+		if (book) {
+			const turn = v("page");
+			if (turn > 0 && turn < 1)
+				paint("page", (x, y) => {
+					const out = (x - CX) * cos(turn * Math.PI);
+					return book(CX + out, y - (sin(turn * Math.PI) * (x - CX)) / 9);
+				});
+			paint("book", book);
+		}
+
+		const terminal = rising("terminal");
+		if (terminal) {
+			paint("terminal", terminal);
+			// 一行行出字，跑完清掉再来
+			const t = puppet.elapsed % SHELL_MS;
+			const line = Math.min(4, Math.floor(t / 700));
+			for (let i = 0; i <= line; i++) {
+				const typed = ease((t - i * 700) / 520);
+				const down = i * 8.6;
+				const long = 1 - ((i * 7) % 5) * 0.13;
+				paint("prompt", (x, y) => terminal(x, y + down));
+				paint("code", (x, y) =>
+					terminal(130 + (x - 130) * typed * long, y + down),
+				);
+				if (i === line && (typed < 1 || time % 1 < 0.55))
+					paint("cursor", (x, y) =>
+						terminal(132 + 63 * typed * long + x, 161.5 + down + y),
+					);
+			}
+		}
+
+		const globe = rising("globe");
+		const ball = PROPS.globe?.box;
+		if (globe && ball) {
+			const [left, top, width, height] = ball;
+			// 陆地两份首尾相接，转过一份就回到开头
+			const shift = (time * 15) % 56;
+			paint("globeStand", globe);
+			paint("globe", globe);
+			paint("land", (x, y) => globe(x - shift, y), {
+				within: {
+					part: "globe",
+					warp: globe,
+					uv: (x, y) => [(x - shift - left) / width, (y - top) / height],
+				},
+			});
+			paint("globeShine", globe);
+		}
+	};
+	/** 纸飞机：先捏在举起的手里，扔出去越飞越远。 */
+	const plane = () => {
+		const fly = v("plane");
+		const hand = parts["armR:wave"];
+		if (fly < 0 || fly >= 1 || !hand?.tip || puppet.arms.R.now !== "wave")
+			return;
+		const out = 1 - (1 - fly) ** 2;
+		const [hx, hy] = body(hand.tip[0] + v("RX"), hand.tip[1] + 10 + v("RY"));
+		const at: Point = [hx + out * 86, hy - out * 88 + sin(fly * 5) * 6];
+		const size = 1.15 - out * 0.6;
+		paint(
+			"plane",
+			(x, y) =>
+				spin(at[0] + x * size, at[1] + y * size, at, (-14 - out * 16) * RAD),
+			{ alpha: 1 - ease((fly - 0.72) / 0.28), free: true },
+		);
+	};
+
 	/** 彩纸：一半在角色后面，一半在前面。 */
 	const confetti = (half: 0 | 1) => {
 		const t = v("confetti");
@@ -292,8 +378,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			brow(0);
 			brow(1);
 		} else if (id === "@mouth") mouth();
-		else if (id === "@laptop")
-			paint("laptop", (x, y) => body(x, y), { alpha: clamp(v("laptop")) });
+		else if (id === "@desk") desk();
 		else {
 			const part = parts[id];
 			if (!part) continue;
@@ -342,5 +427,6 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const hop = u < 0.4 ? sin((u / 0.4) * Math.PI) * 3 : 0;
 		floating("dot", [232 + i * 8, 34 - hop], 1, v("dots") * 0.85);
 	}
+	plane();
 	confetti(1);
 }
