@@ -233,10 +233,10 @@ func (s *Service) reviewPending(ctx context.Context, threadID string) bool {
 	return false
 }
 
-// reviewResult 是回报里 review 一项：谁查的、结果、退回去改过几次、收下时还有几处没改。
+// reviewResult 是回报里 review 一项：谁查的、结果、退回去改过几次、还有几处没改。
 type reviewResult struct {
 	By     string `json:"by"`
-	Result string `json:"result"` // passed / accepted（主人收下了没改的）/ skipped、stopped（主人不查了）
+	Result string `json:"result"` // passed / accepted（主人收下了没改的）/ skipped、stopped（主人不查了）/ unfinished（退回去改到一半断了）
 	Backs  int64  `json:"sentBack,omitempty"`
 	Open   int64  `json:"open,omitempty"`
 }
@@ -253,6 +253,22 @@ func (s *Service) reviewResultOf(ctx context.Context, threadID string) *reviewRe
 	switch r.State {
 	case crosscheck.ReviewPassed, crosscheck.ReviewAccepted, crosscheck.ReviewSkipped, crosscheck.ReviewStopped:
 		return &reviewResult{By: cmp.Or(r.Role, r.Model), Result: r.State, Backs: r.Backs, Open: r.Items}
+	}
+	return nil
+}
+
+// reviewUnfinished 是退回去改到一半出错时查到哪一步：每退回一次就是查过一遍。还没查过就断了的返回 nil。
+func (s *Service) reviewUnfinished(ctx context.Context, threadID string) *reviewResult {
+	if s.reviews == nil {
+		return nil
+	}
+	r := s.reviewOf(ctx, threadID)
+	if r == nil || r.Backs == 0 {
+		return nil
+	}
+	switch r.State {
+	case crosscheck.ReviewFixing, crosscheck.ReviewAsking: // 审查可能还没得知这一轮断了
+		return &reviewResult{By: cmp.Or(r.Role, r.Model), Result: "unfinished", Backs: r.Backs, Open: r.Items}
 	}
 	return nil
 }

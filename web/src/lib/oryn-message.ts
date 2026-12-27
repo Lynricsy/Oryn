@@ -235,9 +235,10 @@ export interface OrynReport {
 export interface OrynReportReview {
 	/** 查的那边：模型角色名，或 `provider/id` */
 	by: string;
-	result: "passed" | "accepted";
+	/** unfinished：退回去改到一半断了 */
+	result: "passed" | "accepted" | "unfinished";
 	backs: number;
-	/** 收下时还没改的处数 */
+	/** 还没改的处数 */
 	open: number;
 }
 
@@ -637,7 +638,12 @@ function reviewOf(v: unknown): OrynReportReview | undefined {
 	if (!v || typeof v !== "object") return undefined;
 	const o = v as Record<string, unknown>;
 	if (typeof o.by !== "string") return undefined;
-	if (o.result !== "passed" && o.result !== "accepted") return undefined;
+	if (
+		o.result !== "passed" &&
+		o.result !== "accepted" &&
+		o.result !== "unfinished"
+	)
+		return undefined;
 	const count = (n: unknown) => (typeof n === "number" ? n : 0);
 	return {
 		by: o.by,

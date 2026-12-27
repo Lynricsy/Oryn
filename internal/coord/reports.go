@@ -509,8 +509,11 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiti
 // finalFromTurn 以回合终态投递终态回报并消费登记（C2：正文只取 TurnEvent.Text，不拿线程最后一条回复代替：那可能是别的回合的）。
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo), Reply: ev.Text, replies: ev.Replies}
-	if ev.Status == threads.TurnCompleted {
+	switch ev.Status {
+	case threads.TurnCompleted:
 		body.Review = s.reviewResultOf(ctx, r.ThreadID)
+	case threads.TurnError:
+		body.Review = s.reviewUnfinished(ctx, r.ThreadID)
 	}
 	if r.Phase == phaseUpdate {
 		body.Corrects = correctsText(r.Gen)

@@ -134,19 +134,21 @@ func TestReportAfterReview(t *testing.T) {
 	assert.Contains(t, got[0], `"review":{"by":"owl","result":"accepted","sentBack":2,"open":1}`)
 }
 
-// 改到一半出错：不等查完，照常报出错。
+// 改到一半出错：不等查完，照常报出错，写明查到哪一步。
 func TestReportFixBroke(t *testing.T) {
 	e, _, sp := newReviewEnv(t, reviewRoles)
 	id := details(t, e.call(e.spaceChat(sp), ToolCreateThread, `{"prompt":"go","review":true}`, true))["threadId"].(string)
 	gen := e.report(id).Gen
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: gen, Status: threads.TurnCompleted, Text: "first answer", HasText: true})
 	e.waitReport(id)
+	e.exec(t, `UPDATE thread_reviews SET state = 'fixing', backs = 2, items = 3 WHERE thread_id = ?`, id)
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: crosscheck.BackTagPrefix + "chk_1", Status: threads.TurnError, Error: "quota"})
 	e.waitReport(id)
 	got := e.sent()
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"outcome":"error"`)
 	assert.Contains(t, got[0], "quota")
+	assert.Contains(t, got[0], `"review":{"by":"owl","result":"unfinished","sentBack":2,"open":3}`)
 }
 
 // 控制面重启后没有扣下的那份：查完之前不报，查完从会话记录里找回做完那一轮。

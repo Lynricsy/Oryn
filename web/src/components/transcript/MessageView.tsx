@@ -49,6 +49,7 @@ import {
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
+import { modelErrorKind } from "../../lib/model-error";
 import {
 	describeOrynHeader,
 	type NoticeTopic,
@@ -136,6 +137,7 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
+import { PlainError } from "../ui/PlainError";
 import {
 	Button,
 	describeError,
@@ -163,7 +165,7 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { type ModelRetry, modelErrorKind } from "./retry-errors";
+import type { ModelRetry } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
@@ -896,13 +898,15 @@ function ThreadReport({
 				</blockquote>
 			)}
 			{error && (
-				<p
+				<div
 					data-testid="thread-report-error"
-					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
+					className="flex min-w-0 items-start gap-1.5 text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0 whitespace-pre-line">{error}</span>
-				</p>
+					<div className="min-w-0 flex-1">
+						<PlainError message={error} />
+					</div>
+				</div>
 			)}
 			{review && <ReportReview review={review} />}
 		</div>
@@ -2552,7 +2556,7 @@ function AnswerVersions({
 	);
 }
 
-/** 没恢复的模型错误：认得出原因时先用一句话说明，原文跟在下面。 */
+/** 没恢复的模型错误。 */
 function ModelError({
 	message,
 	attempts,
@@ -2562,18 +2566,15 @@ function ModelError({
 	attempts: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const kind = modelErrorKind(message);
 	return (
 		<Callout tone="err" icon="alert">
-			{kind
-				? t("transcript.error", {
-						message: t(`transcript.modelError.${kind}`),
-					})
-				: t("transcript.error", { message })}
-			{attempts > 1 && t("transcript.modelError.attempts", { count: attempts })}
-			{kind && (
-				<div className="mt-0.5 break-words text-muted text-xs">{message}</div>
-			)}
+			<PlainError
+				message={message}
+				note={
+					attempts > 1 &&
+					t("transcript.modelError.attempts", { count: attempts })
+				}
+			/>
 		</Callout>
 	);
 }
