@@ -147,6 +147,15 @@ func TestTurnShipped(t *testing.T) {
 		assert.False(t, got.Pushed)
 		assert.Equal(t, []string{"n"}, got.Left)
 	})
+	t.Run("用 omp 的提交工具提交", func(t *testing.T) {
+		f := setup(t)
+		f.turn("T2", func() {
+			f.git("add", "a", "n")
+			made := f.git("commit-tree", "-p", "HEAD", "-m", "x", f.git("write-tree"))
+			f.git("update-ref", "-m", "commit", "HEAD", made)
+		})
+		assert.Equal(t, []string{"a", "n"}, f.shipped("T2").Committed)
+	})
 	t.Run("什么都没提交", func(t *testing.T) {
 		f := setup(t)
 		f.turn("T2", func() {})
