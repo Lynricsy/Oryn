@@ -258,6 +258,41 @@ func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
 	}
 }
 
+func custom(seq int64, typ, attribution string) transcript.Entry {
+	e := ent(seq, "", nil)
+	e.Type = "custom_message"
+	e.Payload, _ = json.Marshal(map[string]any{"type": "custom_message", "customType": typ, "attribution": attribution, "content": "技能正文"})
+	return e
+}
+
+// 主人运行技能开始新的一轮：前后两轮的答复各成一行、各有 600 字，技能正文不写入；别的 custom_message 不分轮。
+func TestBuildOwnerSkillStartsTurn(t *testing.T) {
+	a, b := strings.Repeat("甲", 600), strings.Repeat("乙", 600)
+	skill := custom(3, "skill-prompt", "user")
+	for _, c := range []struct {
+		name, kind string
+		branch     []transcript.Entry
+		want       []string
+	}{
+		{"工作线程", "work", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill, work(4, "先看看"), done(5, b), done(6, "")},
+			[]string{"主人：问\nagent：" + a + "\nagent：" + b}},
+		{"对话", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill, done(4, b), ent(5, "user", "再问")},
+			[]string{"主人：问", "助手：" + a, "助手（上一条）：" + b + "\n主人：再问"}},
+		{"对话末尾", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill, done(4, b)},
+			[]string{"主人：问", "助手：" + a, "助手：" + b}},
+		{"技能之后又来自动消息", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill, ent(4, "user", "[Oryn scheduled run]"), done(5, b)},
+			[]string{"主人：问", "助手：" + a, "助手：" + b}},
+		{"agent 自己载入的技能", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), custom(3, "skill-prompt", "agent"), done(4, "补充")},
+			[]string{"主人：问\nagent：结论\n\n补充"}},
+		{"顾问意见", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), custom(3, transcript.AdvisorCustomType, "agent"), done(4, "更正")},
+			[]string{"主人：问\nagent：结论\n\n更正"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, contents(Build(ThreadMeta{ID: "c", Kind: c.kind}, c.branch, nil)))
+		})
+	}
+}
+
 // TestBuildNoOwner：没有主人消息（纯自动线程、只剩标签块的消息）或 kind 不认识时返回 nil。
 func TestBuildNoOwner(t *testing.T) {
 	branch := []transcript.Entry{

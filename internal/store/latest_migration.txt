@@ -1,1 +1,1 @@
-0195_room_auto_reply.sql
+0196_characters.sql

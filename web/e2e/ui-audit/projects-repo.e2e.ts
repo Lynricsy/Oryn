@@ -37,12 +37,17 @@ surface({
 surface({
 	id: "projects.repo.branches",
 	path: `${PAGE}/branches`,
-	ready: "[data-testid=repo-ref-row]",
+	ready: "[data-testid=repo-branch]",
 });
 surface({
 	id: "projects.repo.tags",
 	path: `${PAGE}/tags`,
-	ready: "[data-testid=repo-ref-row]",
+	ready: "[data-testid=repo-version]",
+});
+surface({
+	id: "projects.repo.analysis",
+	path: `${PAGE}/analysis`,
+	ready: "[data-testid=analysis-heat]",
 });
 surface({
 	id: "projects.repo.files",

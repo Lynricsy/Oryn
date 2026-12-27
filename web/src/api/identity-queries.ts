@@ -35,6 +35,8 @@ export const identityKeys = {
 	composer: ["settings", "composer"],
 	/** 一个 Bot（`GET bots/{id}`）：专职 Bot 的身份从这里读 */
 	bot: (id: string) => ["bots", "bot", id] as const,
+	/** 角色库（`character-queries.ts`）：换版、删除、恢复都会让用着它的 Bot 的身份变 */
+	characters: ["characters"] as const,
 } as const;
 
 const SETTINGS_STALE_MS = 5 * 60_000;
@@ -221,6 +223,7 @@ export function useRealtimeAssistantIdentitySync(
 							? ["bots", "bot"]
 							: identityKeys.bot(botId ?? PRIMARY_BOT_ID),
 				});
+				invalidateRealtime(qc, client, { queryKey: identityKeys.characters });
 			}),
 		[client, qc],
 	);

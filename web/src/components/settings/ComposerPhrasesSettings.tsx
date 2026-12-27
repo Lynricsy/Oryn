@@ -99,7 +99,8 @@ function LearningGroup(): ReactNode {
 				<GroupRow
 					icon="brain"
 					title={t("composerSettings.learning")}
-					tip={t("composerSettings.learningHint")}
+					tip={t("composerSettings.learningTip")}
+					meta={t("composerSettings.learningHint")}
 					trailing={
 						<Toggle
 							hideLabel
