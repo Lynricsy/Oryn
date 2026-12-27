@@ -24,6 +24,25 @@ export function useElementWidth(
 	return width;
 }
 
+/** 元素当前高度（ResizeObserver）；不支持时返回 `fallback`。元素的高度不能反过来由它决定。 */
+export function useElementHeight(
+	ref: RefObject<HTMLElement | null>,
+	fallback: number,
+): number {
+	const [height, setHeight] = useState(fallback);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver((entries) => {
+			const h = entries[0]?.contentRect.height;
+			if (h) setHeight(h);
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [ref]);
+	return height;
+}
+
 /** 元素宽度是否达到阈值（ResizeObserver）：仅在跨越阈值时触发重渲染，避免拖宽面板时逐像素重排整棵子树。 */
 export function useWidthAtLeast(
 	ref: RefObject<HTMLElement | null>,

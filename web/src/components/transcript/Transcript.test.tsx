@@ -1485,7 +1485,8 @@ describe("贴底跟随", () => {
 		expect(jump()).not.toBeNull();
 		// 流式增长不抢回底部
 		m.height = 3400;
-		rerender([...turn, user(4)]);
+		const more = [...turn, msg(4, assistant("补一句", u))];
+		rerender(more);
 		expect(m.top).toBe(500);
 		// 主人往下翻回底部：恢复跟随，之后的增长照常贴底
 		fireEvent.wheel(el, { deltaY: 120 });
@@ -1493,8 +1494,14 @@ describe("贴底跟随", () => {
 		fireEvent.scroll(el);
 		expect(jump()).toBeNull();
 		m.height = 3800;
-		rerender([...turn, user(4), user(5)]);
+		rerender([...more, msg(5, assistant("再补一句", u))]);
 		expect(m.top).toBe(3300);
+		// 再展开收起一次，没滚动就发了消息：不再按住折叠行，跟到刚发的这条
+		fireEvent.click(fold);
+		m.height = 4200;
+		rerender([...more, msg(5, assistant("再补一句", u)), user(6)]);
+		expect(jump()).toBeNull();
+		expect(m.top).toBe(3700);
 	});
 
 	it("越过滚动上限（回弹中卡片收起）时不写 scrollTop，回弹静止后拉回上限", () => {
@@ -2835,9 +2842,9 @@ describe("回合头身份（M9.6：只认来源记录）", () => {
 			return out;
 		};
 		// 只有 Mare 的记录；用户消息之后是在途 / 已入库的 Mare 回合
-		const base = roleEntries.slice(0, 6);
-		const userMsg = roleEntries[6] as Entry;
-		const done = roleEntries[7] as Entry;
+		const base = roleEntries.slice(0, 7);
+		const userMsg = roleEntries[7] as Entry;
+		const done = roleEntries[8] as Entry;
 		const reply = (done.payload as { message: JsonRecord }).message;
 		const streaming = buildTranscript({
 			entries: [...base, userMsg],

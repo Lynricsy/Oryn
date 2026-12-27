@@ -230,7 +230,7 @@ describe("收件箱页", () => {
 		indexStore.getState().setAll([], 1);
 		mount();
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"没能读取这部分内容",
+			"没能读取，请重试",
 		);
 		expect(screen.queryByTestId("inbox-empty")).toBeNull();
 		down = false;

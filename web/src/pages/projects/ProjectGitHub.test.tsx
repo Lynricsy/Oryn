@@ -3,7 +3,13 @@
  * 未绑定原因（读不到 / 组织限制带申请批准链接 / SSO）、未配置 OAuth App 或我的账号未连接时的提示、已绑定时的 hook 状态徽标。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../api/client";
@@ -212,7 +218,7 @@ describe("ProjectGitHubCard", () => {
 			).toHaveAttribute("href", "/settings/git");
 		});
 
-		it("已绑定：显示 hook 状态徽标；不是 active 时附说明", () => {
+		it("已绑定：显示 hook 状态徽标；不是 active 时附说明", async () => {
 			renderCard({
 				...BOUND,
 				github: {
@@ -223,9 +229,10 @@ describe("ProjectGitHubCard", () => {
 			const hook = screen.getByTestId("project-github-hook");
 			expect(hook).toHaveAttribute("data-status", "no_admin");
 			expect(hook).toHaveTextContent(T("github.hooks.status.no_admin"));
-			expect(
-				screen.getByText(T("github.hooks.explain.no_admin")),
-			).toBeInTheDocument();
+			fireEvent.click(within(hook).getByRole("button"));
+			expect(await screen.findByRole("tooltip")).toHaveTextContent(
+				T("github.hooks.explain.no_admin"),
+			);
 		});
 
 		it("已绑定、hook 正常：只有徽标，没有额外说明", () => {

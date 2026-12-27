@@ -92,7 +92,7 @@ func TestReadCommitsPagingAndPath(t *testing.T) {
 			"add src\n\nbody\n\nCo-authored-by: Wine Fox <fox@ling.plus>\nco-authored-by: T <T@example.com>\nCo-authored-by: Wine Fox <fox@ling.plus>\nCo-authored-by: Solo")
 	})
 	ctx := context.Background()
-	page, err := e.svc.Commits(ctx, pid, "", "", "", new(2))
+	page, err := e.svc.Commits(ctx, pid, CommitsQuery{Limit: new(2)})
 	require.NoError(t, err)
 	assert.Equal(t, "main", page.Ref)
 	require.Len(t, page.Commits, 2)
@@ -110,19 +110,19 @@ func TestReadCommitsPagingAndPath(t *testing.T) {
 	// 上游 main 前进后，第二页仍落在原来的头提交上
 	commitTo(t, bare, "main", map[string]string{"c.txt": "c\n"}, "add c")
 	e.sync(t, pid)
-	next, err := e.svc.Commits(ctx, pid, "", "", *page.NextCursor, new(2))
+	next, err := e.svc.Commits(ctx, pid, CommitsQuery{Cursor: *page.NextCursor, Limit: new(2)})
 	require.NoError(t, err)
 	require.Len(t, next.Commits, 1)
 	assert.Equal(t, "initial commit", next.Commits[0].Subject)
 	assert.Empty(t, next.Commits[0].Parents)
 	assert.Nil(t, next.NextCursor)
 	assert.Nil(t, next.Total, "翻页不再统计")
-	fresh, err := e.svc.Commits(ctx, pid, "main", "", "", nil)
+	fresh, err := e.svc.Commits(ctx, pid, CommitsQuery{Ref: "main"})
 	require.NoError(t, err)
 	assert.Equal(t, "add c", fresh.Commits[0].Subject)
 
 	// 按路径过滤
-	docs, err := e.svc.Commits(ctx, pid, "", "docs", "", nil)
+	docs, err := e.svc.Commits(ctx, pid, CommitsQuery{Path: "docs"})
 	require.NoError(t, err)
 	require.Len(t, docs.Commits, 1)
 	assert.Equal(t, "add docs", docs.Commits[0].Subject)
@@ -461,7 +461,7 @@ func TestReadBadInput(t *testing.T) {
 	}
 	_, err = e.svc.Commit(ctx, pid, "zz")
 	assert.Equal(t, "invalid_request", errCode(err))
-	_, err = e.svc.Commits(ctx, pid, "", "", "bogus", nil)
+	_, err = e.svc.Commits(ctx, pid, CommitsQuery{Cursor: "bogus"})
 	assert.Equal(t, "invalid_request", errCode(err))
 	_, err = e.svc.Tree(ctx, pid, "nope", "", false)
 	assert.Equal(t, "ref_not_found", errCode(err))
@@ -473,7 +473,7 @@ func TestReadBadInput(t *testing.T) {
 	assert.Equal(t, "no_repo", errCode(err))
 	arch := e.project(t, widgetsURL)
 	e.exec(t, `UPDATE projects SET archived_at = 1 WHERE id = ?`, arch)
-	_, err = e.svc.Commits(ctx, arch, "", "", "", nil)
+	_, err = e.svc.Commits(ctx, arch, CommitsQuery{})
 	assert.Equal(t, "repo_not_ready", errCode(err))
 }
 
@@ -496,7 +496,7 @@ func TestReadThreadLinks(t *testing.T) {
 	}
 	require.NoError(t, e.st.Q.LinkRepoCommitThread(ctx, db.LinkRepoCommitThreadParams{ProjectID: pid, Sha: three, ThreadID: &pushed, Source: "push", LinkedAt: 1}))
 
-	list, err := e.svc.Commits(ctx, pid, "", "", "", nil)
+	list, err := e.svc.Commits(ctx, pid, CommitsQuery{})
 	require.NoError(t, err)
 	got := map[string]*apigen.ProjectRepoThreadLink{}
 	for _, c := range list.Commits {

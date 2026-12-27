@@ -21,8 +21,8 @@ import {
 	clockOf,
 	currentRun,
 	dayOf,
+	formatNext,
 	formatRunTime,
-	formatUntil,
 	needsOwner,
 	runMs,
 	runReason,
@@ -93,7 +93,7 @@ function useWhen(
 			big: clockOf(s.nextRunAt),
 			clock: true,
 			rhythm: full,
-			next: `${dayOf(s.nextRunAt, now, i18n.language, t)}${t("automation.comma")}${formatUntil(s.nextRunAt, now, t)}`,
+			next: formatNext(s.nextRunAt, now, i18n.language, t),
 		};
 	const clock =
 		s.kind === "cron"

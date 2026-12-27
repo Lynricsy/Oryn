@@ -266,7 +266,7 @@ const steered = [
 	...edit(5, "/w/b.ts", NOW - 30_000),
 ];
 
-it("中途插话仍是同一轮：用时从头算，插话前后改的文件都算", () => {
+it("中途插话仍是同一轮：用时从头算", () => {
 	mount();
 	set({
 		running: true,
@@ -283,7 +283,8 @@ it("中途插话仍是同一轮：用时从头算，插话前后改的文件都�
 		entries: [...steered, message(7, "assistant", { stopReason: "stop" }, NOW)],
 		leafEntryId: "e7",
 	});
-	expect(line()).toHaveTextContent("已完成，用时 1:40，改了 2 个文件");
+	expect(line()).toHaveTextContent("已完成，用时 1:40");
+	expect(line()).not.toHaveTextContent("个文件");
 });
 
 it("上一轮做完了、这一轮没留下结果：不拿上一轮的来写已完成", () => {
@@ -386,7 +387,7 @@ it("「空闲」先到、最后一条消息后到：照样写已完成，用时�
 	expect(line()).toBeNull();
 });
 
-it("答过提问、最后一条消息先到：起点不往后挪，提问前改的文件也算", () => {
+it("答过提问、最后一条消息先到：起点不往后挪", () => {
 	mount();
 	set({
 		running: true,
@@ -402,5 +403,6 @@ it("答过提问、最后一条消息先到：起点不往后挪，提问前改�
 	set(end);
 	expect(line()).toHaveTextContent("1:40");
 	set({ running: false, thread: thread("idle") });
-	expect(line()).toHaveTextContent("已完成，用时 1:40，改了 2 个文件");
+	expect(line()).toHaveTextContent("已完成，用时 1:40");
+	expect(line()).not.toHaveTextContent("个文件");
 });
