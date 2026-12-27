@@ -24,7 +24,6 @@ import {
 } from "../../lib/ask-form";
 import { useSharedClock } from "../../lib/clock";
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
-import { deriveDesktopControl } from "../../lib/desktop-ask";
 import { elapsedSince } from "../../lib/server-clock";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
@@ -37,6 +36,7 @@ import { activeBranch } from "../../state/transcript";
 import { uiStore } from "../../state/ui";
 import { formatElapsed, isRecord } from "../../tool-render/util";
 import { useDockNotes } from "../composer/DockPill";
+import { useAgentDesktop } from "../desktop/DesktopLiveCard";
 import { AgentAvatar } from "../transcript/AgentAvatar";
 import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
 import { StatusDot } from "../ui/data";
@@ -226,13 +226,14 @@ export function useStatusView(
 	{
 		watching,
 		cardsFolded,
-		desktopShown,
+		desktopFolded,
 	}: {
 		/** 人看着对话的最新处：做完的那句只在这时倒计时 */
 		watching: boolean;
 		/** 等着回答的卡片正收着：由这一行写在等什么 */
 		cardsFolded: boolean;
-		desktopShown: boolean;
+		/** 桌面的小画面正收着：由这一行写着「正在用电脑」 */
+		desktopFolded: boolean;
 	},
 ): StatusView {
 	const running = useRunStatus(threadId);
@@ -277,11 +278,7 @@ export function useStatusView(
 			),
 		[all, began, seen],
 	);
-	const orb = useOrbOf(threadId);
-	const desktop =
-		!desktopShown &&
-		orb?.desktop?.displayReady === true &&
-		deriveDesktopControl(orb.desktop.control).agentUsing === true;
+	const desktop = useAgentDesktop(threadId) !== undefined && desktopFolded;
 	const done = agents.length === 0 ? finished : null;
 	return {
 		status,

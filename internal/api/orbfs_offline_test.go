@@ -245,7 +245,7 @@ func TestCheckOrbFilesNotServed(t *testing.T) {
 	for _, p := range []string{"/fs/file?path=/home/user/a", "/fs/stat?path=/home/user/a", "/fs/file?offline=1&path=/home/user/a", "/fs/list?path=/home/user"} {
 		res, body := e.get("/api/v1/orbs/"+id+p, nil)
 		assert.Equal(t, http.StatusForbidden, res.StatusCode, p)
-		assert.Equal(t, orbs.CodeCheckReadOnly, errCodeOf(t, body), p)
+		assert.Equal(t, orbs.CodeCheckRestricted, errCodeOf(t, body), p)
 	}
 }
 

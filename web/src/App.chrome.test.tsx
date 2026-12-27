@@ -134,7 +134,11 @@ const width = window.innerWidth;
 beforeEach(() => {
 	vi.spyOn(console, "error").mockImplementation(() => undefined);
 	window.innerWidth = 1280;
-	uiStore.setState({ sidebarCollapsed: false, sidebarOpen: false });
+	uiStore.setState({
+		sidebarCollapsed: false,
+		sidebarOpen: false,
+		botSideOpen: false,
+	});
 	indexStore.getState().setAll(
 		threads.filter((t) => !t.archivedAt),
 		1,
@@ -231,6 +235,15 @@ describe("每个页面都有窗口按钮和可拖动的标题行", () => {
 		"$pattern 不存在",
 		({ pattern }) => visit(fill(pattern, MISSING), "ok"),
 	);
+});
+
+it.each([
+	`/assistant/b/${M44_IDS.researcher}`,
+	`/assistant/rooms/${M46_IDS.launch}`,
+	`/assistant/b/${M44_IDS.researcher}?computer=full`,
+])("右侧栏开着时标题行也能拖动：%s", async (path) => {
+	uiStore.setState({ botSideOpen: true });
+	await visit(path, "ok");
 });
 
 function Boom(): never {

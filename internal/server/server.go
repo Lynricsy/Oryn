@@ -36,6 +36,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
+	"github.com/Lynricsy/Oryn/internal/characters"
 	"github.com/Lynricsy/Oryn/internal/composer"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
@@ -164,6 +165,8 @@ type Server struct {
 	Attachments *attachments.Service
 	// Library 是全局助手文件库（M13）。
 	Library *library.Service
+	// Characters 是自己做的角色（角色库）。
+	Characters *characters.Service
 	// LibrarySync 把文件库同步进协调宿主，并从 orb 取回文件（M13）。
 	LibrarySync *library.Syncer
 	// Artifacts 是 M14 的 artifact 存储与版本（实时通知经 Hub）。
@@ -409,14 +412,22 @@ func (s *Server) init(ctx context.Context) error {
 	}}, s.Store)
 	s.Threads.SetLinks(s.Links)
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
+	identityChanged := func(botID string) {
+		if s.Hub != nil {
+			s.Hub.AssistantIdentityChanged(botID)
+		}
+		if s.Coord != nil {
+			s.Coord.OnBotChanged(context.Background(), botID)
+		}
+	}
+	if s.Characters, err = characters.New(s.Store, cfg.DataDir, identityChanged); err != nil {
+		return fmt.Errorf("characters: %w", err)
+	}
 	s.Bots = bots.New(bots.Config{
-		IdentityChanged: func(botID string) {
-			if s.Hub != nil {
-				s.Hub.AssistantIdentityChanged(botID)
-			}
-			if s.Coord != nil {
-				s.Coord.OnBotChanged(context.Background(), botID)
-			}
+		IdentityChanged: identityChanged,
+		CharacterStill: func(ctx context.Context, id string) (string, bool) {
+			still, err := s.Characters.Still(ctx, id)
+			return still, err == nil
 		},
 		Changed: func() {
 			if s.Hub != nil {
@@ -937,6 +948,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Auth.Run(runCtx)
 	go s.Attachments.Run(runCtx)
 	go s.Library.Run(runCtx)
+	go s.Characters.Run(runCtx)
 	go s.Artifacts.Run(runCtx)
 	// M32 Office 编辑：配置了引擎时接上；会话与占用的清扫总在跑（去掉引擎配置后也要释放遗留的占用）
 	if oc := cfg.Artifacts.Office; oc.Enabled() {
@@ -1099,6 +1111,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Rooms = &api.RoomsDeps{Service: s.Rooms}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
+	s.API.Characters = &api.CharactersDeps{Service: s.Characters}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
 	s.API.Notify = &api.NotifyDeps{Service: s.Notify}
 	s.API.Desktop = &api.DesktopDeps{Service: s.Desktop}

@@ -244,6 +244,33 @@ function facts(deps: StatsDeps): Facts {
 			}
 		}
 	}
+	// 出图：有标价的、没标价的、按张收费又不返回价格的、没拿到结果的
+	const bot = deps.threads().find((t) => t.kind === "assistant");
+	for (const [d, model, purpose, input, output, cost, error] of [
+		[1, "openai/gpt-image-2", "character", 5_200, 34_800, 1.09, false],
+		[3, "openai/gpt-image-2", "image-gen", 420, 6_208, 0.19, false],
+		[3, "openai/gpt-image-2", "image-gen", 0, 0, 0, true],
+		[6, "google/gemini-3-pro-image", "image-gen", 310, 1_120, 0, false],
+		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
+		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
+	] as const)
+		usage.push({
+			ts: dayStart(d) + 15 * HOUR,
+			thread: bot?.id ?? "",
+			project: "",
+			space: "",
+			model,
+			purpose,
+			input,
+			output,
+			cacheRead: 0,
+			cacheWrite: 0,
+			cost,
+			ttft: 1_700,
+			duration: 21_000,
+			error,
+			subagent: false,
+		});
 	cache = { key, facts: { usage, tools, turns } };
 	return cache.facts;
 }
@@ -621,6 +648,10 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 		out.unpricedTokens = all
 			.filter((g) => g.costUsd === 0)
 			.reduce((n, g) => n + tokensOf(g), 0);
+	if (dim === "model")
+		out.unpricedRequests = all
+			.filter((g) => g.costUsd === 0 && tokensOf(g) === 0)
+			.reduce((n, g) => n + g.requests - g.requestErrors, 0);
 	const cmpFrom = q.get("compareFrom");
 	const cmpTo = q.get("compareTo");
 	if (cmpFrom !== null && cmpTo !== null) {

@@ -347,6 +347,8 @@ describe("全局助手", () => {
 		await waitFor(() => expect(puts()).toHaveLength(1));
 		expect(puts()[0]?.body).toEqual({ name: "小助", avatarCharacter: "owl" });
 		await waitFor(() => expect(owl).toHaveAttribute("aria-pressed", "true"));
+		// 标题写是哪个角色
+		expect(within(scope).getAllByText("猫头鹰").length).toBeGreaterThan(0);
 		expect(
 			within(scope).getByRole("button", { name: "恢复默认" }),
 		).toBeEnabled();

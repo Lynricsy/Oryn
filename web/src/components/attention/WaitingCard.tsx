@@ -5,7 +5,7 @@
  * - 作答区（`lib/attention.ts` 的 `waitingAnswerOf`）：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body，
  *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程），送达之前卡留着、不能再点；
  *   只有一触作答时复用收件箱的一触作答；
- *   其余给「去处理」深链（对话 / 电脑页 / 线程页）。
+ *   其余给「去处理」深链（对话 / 它的电脑 / 线程页）。
  * - 作答送达后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
  * - `WaitingList` 的进出沿用收件箱的写法（`useListPresence`：新到淡入、离开收起）。
  */

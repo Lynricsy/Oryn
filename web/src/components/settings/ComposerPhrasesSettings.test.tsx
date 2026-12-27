@@ -98,9 +98,8 @@ describe("设置：常用语与习惯", () => {
 			name: t("ui.tipOf", { name: t("composerSettings.learning") }),
 		});
 		fireEvent.click(tip);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent(
-			/不发给模型.*90 天/,
-		);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("不发给模型");
+		expect(screen.getByText("90 天没再用就删")).toBeVisible();
 		fireEvent.click(tip);
 		fireEvent.click(learning);
 		await waitFor(() =>

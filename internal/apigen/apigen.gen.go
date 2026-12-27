@@ -11230,7 +11230,7 @@ type AssistantGateTrigger struct {
 
 // AssistantIdentity M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像
 type AssistantIdentity struct {
-	// AvatarCharacter 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 
@@ -11790,7 +11790,7 @@ type BotComputerProfileInput struct {
 
 // BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
 type BotCreate struct {
-	// AvatarCharacter 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 
@@ -13200,6 +13200,71 @@ type CatalogModel struct {
 
 	// ThinkingDefault 模型自带的默认思考档位（Core 的 thinking.defaultLevel；新会话与切模型都优先于 defaultThinkingLevel）。 空串 = 模型没有默认档位；省略 = 目录来自不报告这一项的旧版 Core，默认档位未知
 	ThinkingDefault *string `json:"thinkingDefault,omitempty"`
+}
+
+// CharacterAvatar defines model for CharacterAvatar.
+type CharacterAvatar struct {
+	// Head 头部特写的地址
+	Head string `json:"head"`
+
+	// Small 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写
+	Small *string `json:"small,omitempty"`
+}
+
+// CharacterDetail defines model for CharacterDetail.
+type CharacterDetail struct {
+	Character CharacterInfo `json:"character"`
+
+	// Pack 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址
+	Pack map[string]interface{} `json:"pack"`
+}
+
+// CharacterID defines model for CharacterId.
+type CharacterID = string
+
+// CharacterInfo defines model for CharacterInfo.
+type CharacterInfo struct {
+	About  *string         `json:"about,omitempty"`
+	Avatar CharacterAvatar `json:"avatar"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// DeletedAt 移到「最近删除」的时刻；省略 = 没删
+	DeletedAt *TimestampMs `json:"deletedAt,omitempty"`
+	ID        CharacterID  `json:"id"`
+	Name      string       `json:"name"`
+
+	// PurgeAt 永久删除的时刻；只在 `deletedAt` 有值时给
+	PurgeAt *TimestampMs `json:"purgeAt,omitempty"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// Version 现在用的那一版
+	Version int64 `json:"version"`
+
+	// WornBy 正在用它当头像的 Bot
+	WornBy []BotID `json:"wornBy"`
+}
+
+// CharacterList defines model for CharacterList.
+type CharacterList struct {
+	Characters []CharacterInfo `json:"characters"`
+}
+
+// CharacterVersion defines model for CharacterVersion.
+type CharacterVersion struct {
+	Avatar CharacterAvatar `json:"avatar"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+	Version   int64       `json:"version"`
+}
+
+// CharacterVersionList defines model for CharacterVersionList.
+type CharacterVersionList struct {
+	Versions []CharacterVersion `json:"versions"`
 }
 
 // ChatSecret 对话密钥元数据（从不含值）
@@ -22895,6 +22960,9 @@ type RoomList struct {
 type RoomMember struct {
 	Active bool `json:"active"`
 
+	// AutoReply 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+	AutoReply bool `json:"autoReply"`
+
 	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 	BotID BotID `json:"botId"`
 
@@ -22907,6 +22975,11 @@ type RoomMember struct {
 
 // RoomMemberInactiveReason 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
 type RoomMemberInactiveReason string
+
+// RoomMemberUpdate defines model for RoomMemberUpdate.
+type RoomMemberUpdate struct {
+	AutoReply bool `json:"autoReply"`
+}
 
 // RoomMembersInput defines model for RoomMembersInput.
 type RoomMembersInput struct {
@@ -24879,7 +24952,10 @@ type ThreadOutlineTurn struct {
 	At *TimestampMs `json:"at,omitempty"`
 
 	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
-	Chars   int64  `json:"chars"`
+	Chars int64 `json:"chars"`
+
+	// Edited 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+	Edited  bool   `json:"edited"`
 	EntryID string `json:"entryId"`
 
 	// Seq 提问条目在线程内的序号（定位用）
@@ -25650,6 +25726,9 @@ type UsageStats struct {
 
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
+
+	// UnpricedRequests 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+	UnpricedRequests *int64 `json:"unpricedRequests,omitempty"`
 
 	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
 	UnpricedTokens *int64 `json:"unpricedTokens,omitempty"`
@@ -27268,6 +27347,9 @@ type BrowserProfileIDPath = BrowserProfileID
 // BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
 type BrowserProxyIDPath = BrowserProxyID
 
+// CharacterIDPath defines model for CharacterIdPath.
+type CharacterIDPath = CharacterID
+
 // ConfigCopyIDPath defines model for ConfigCopyIdPath.
 type ConfigCopyIDPath = string
 
@@ -27776,6 +27858,11 @@ type ListBoxActivityParams struct {
 // UndeployBoxAppParams defines parameters for UndeployBoxApp.
 type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
+}
+
+// ListCharactersParams defines parameters for ListCharacters.
+type ListCharactersParams struct {
+	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
 }
 
 // ListChatSecretsParams defines parameters for ListChatSecrets.
@@ -29626,6 +29713,9 @@ type RestoreRoomBoardJSONRequestBody = RoomBoardRestore
 
 // PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
 type PutRoomMembersJSONRequestBody = RoomMembersInput
+
+// UpdateRoomMemberJSONRequestBody defines body for UpdateRoomMember for application/json ContentType.
+type UpdateRoomMemberJSONRequestBody = RoomMemberUpdate
 
 // PostRoomMessageJSONRequestBody defines body for PostRoomMessage for application/json ContentType.
 type PostRoomMessageJSONRequestBody = RoomPost
@@ -33907,6 +33997,27 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+	// (GET /api/v1/characters)
+	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
+	// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+	// (DELETE /api/v1/characters/{id})
+	DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+	// (GET /api/v1/characters/{id})
+	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+	// (GET /api/v1/characters/{id}/files/{sha256})
+	GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256)
+	// RestoreCharacter 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+	// (POST /api/v1/characters/{id}/restore)
+	RestoreCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// ListCharacterVersions 角色的每一版，从新到旧
+	// (GET /api/v1/characters/{id}/versions)
+	ListCharacterVersions(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// UseCharacterVersion 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+	// (POST /api/v1/characters/{id}/versions/{version}/use)
+	UseCharacterVersion(w http.ResponseWriter, r *http.Request, id CharacterIDPath, version int64)
 	// ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
 	// (GET /api/v1/chat-secrets)
 	ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams)
@@ -34747,6 +34858,9 @@ type ServerInterface interface {
 	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 	// (PUT /api/v1/rooms/{id}/members)
 	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// UpdateRoomMember 改一个成员的「自动回复」
+	// (PATCH /api/v1/rooms/{id}/members/{botId})
+	UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID)
 	// ListRoomMessages 房间的行（从新到旧，按 seq 分页）
 	// (GET /api/v1/rooms/{id}/messages)
 	ListRoomMessages(w http.ResponseWriter, r *http.Request, id RoomIDPath, params ListRoomMessagesParams)
@@ -36577,6 +36691,48 @@ func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+// (GET /api/v1/characters)
+func (_ Unimplemented) ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+// (DELETE /api/v1/characters/{id})
+func (_ Unimplemented) DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+// (GET /api/v1/characters/{id})
+func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+// (GET /api/v1/characters/{id}/files/{sha256})
+func (_ Unimplemented) GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreCharacter 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+// (POST /api/v1/characters/{id}/restore)
+func (_ Unimplemented) RestoreCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCharacterVersions 角色的每一版，从新到旧
+// (GET /api/v1/characters/{id}/versions)
+func (_ Unimplemented) ListCharacterVersions(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UseCharacterVersion 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+// (POST /api/v1/characters/{id}/versions/{version}/use)
+func (_ Unimplemented) UseCharacterVersion(w http.ResponseWriter, r *http.Request, id CharacterIDPath, version int64) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
 // (GET /api/v1/chat-secrets)
 func (_ Unimplemented) ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams) {
@@ -38254,6 +38410,12 @@ func (_ Unimplemented) ListRoomBoardVersions(w http.ResponseWriter, r *http.Requ
 // PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 // (PUT /api/v1/rooms/{id}/members)
 func (_ Unimplemented) PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateRoomMember 改一个成员的「自动回复」
+// (PATCH /api/v1/rooms/{id}/members/{botId})
+func (_ Unimplemented) UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -44878,6 +45040,213 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBrowserRelayClients(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCharacters operation middleware
+func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCharactersParams
+
+	// ------------- Optional query parameter "deleted" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deleted", r.URL.Query(), &params.Deleted, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deleted"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deleted", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCharacters(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCharacter operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacter operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacterFile operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterFile(w, r, id, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreCharacter operation middleware
+func (siw *ServerInterfaceWrapper) RestoreCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCharacterVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListCharacterVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCharacterVersions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UseCharacterVersion operation middleware
+func (siw *ServerInterfaceWrapper) UseCharacterVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", chi.URLParam(r, "version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UseCharacterVersion(w, r, id, version)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -54030,6 +54399,41 @@ func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateRoomMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRoomMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "botId" -------------
+	var botID BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "botId", chi.URLParam(r, "botId"), &botID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "botId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRoomMember(w, r, id, botID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRoomMessages operation middleware
 func (siw *ServerInterfaceWrapper) ListRoomMessages(w http.ResponseWriter, r *http.Request) {
 
@@ -61015,6 +61419,27 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters", wrapper.ListCharacters)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/characters/{id}", wrapper.DeleteCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}", wrapper.GetCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/{id}/restore", wrapper.RestoreCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}/versions", wrapper.ListCharacterVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/{id}/versions/{version}/use", wrapper.UseCharacterVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}/files/{sha256}", wrapper.GetCharacterFile)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
 	})
 	r.Group(func(r chi.Router) {
@@ -61748,6 +62173,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/rooms/{id}/members", wrapper.PutRoomMembers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/rooms/{id}/members/{botId}", wrapper.UpdateRoomMember)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/rooms/{id}/messages", wrapper.ListRoomMessages)

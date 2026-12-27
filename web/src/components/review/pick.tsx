@@ -35,6 +35,7 @@ import {
 	type PickTarget,
 	targetKey,
 } from "../model-picker/ModelPicker";
+import { InfoTip } from "../ui/InfoTip";
 import { Toggle } from "../ui/primitives";
 import { useFaceOf, WhoFace } from "./who";
 
@@ -317,12 +318,24 @@ export function useReviewPicker(
 			onCommit={(v) => onChange({ ...choice, focus: v })}
 		/>
 	);
+	// 密钥全给检查的 agent，且不断网：打开时就要看得见
+	const keys = choice.on && (
+		<span className="flex min-w-0 items-center gap-0.5 px-1 text-muted text-xs transition-opacity duration-200 starting:opacity-0">
+			<span className="min-w-0 truncate" title={t("crosscheck.pick.keys")}>
+				{t("crosscheck.pick.keys")}
+			</span>
+			<InfoTip label={t("crosscheck.pick.keysLabel")}>
+				{t("crosscheck.reach")}
+			</InfoTip>
+		</span>
+	);
 	const foot = phone ? (
 		<div className="shrink-0 border-border border-t px-2 py-2">
 			<div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
 				{toggle}
 				{tabs}
 			</div>
+			{keys && <div className="mt-1.5">{keys}</div>}
 			{focus && (
 				<div className="transition-opacity duration-200 starting:opacity-0 mt-2">
 					{focus}
@@ -345,7 +358,14 @@ export function useReviewPicker(
 				roles={roles}
 				onPick={(next) => onChange({ ...choice, ...next, on: true })}
 				foot={foot}
-				aside={phone ? undefined : focus}
+				aside={
+					phone ? undefined : (
+						<div data-tall="" className="flex flex-col gap-1">
+							{focus}
+							{keys}
+						</div>
+					)
+				}
 			/>
 		) : undefined,
 	};

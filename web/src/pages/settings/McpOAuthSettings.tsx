@@ -428,7 +428,6 @@ function ClientDialog({
 					<FormField
 						label={t("mcpOAuth.dialog.clientSecret")}
 						optional={secretKept ? undefined : t("mcpOAuth.dialog.optional")}
-						aside={secretKept ? t("mcpOAuth.dialog.secretSet") : undefined}
 					>
 						{(p) => (
 							<TextInput

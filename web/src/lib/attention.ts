@@ -45,7 +45,7 @@ export function botCards(
 	return waiting.filter((w) => w.kind !== "worker");
 }
 
-/** 卡片的「去处理」地址：电脑屏上的请求到该 Bot 的电脑页，worker 到线程页，其余到卡片所在的对话。 */
+/** 卡片的「去处理」地址：电脑屏上的请求到该 Bot 的电脑，worker 到线程页，其余到卡片所在的对话。 */
 export function waitingHref(
 	w: AttentionWaiting,
 	thread: Thread | undefined,
@@ -83,7 +83,7 @@ export function waitingAnswerOf(w: AttentionWaiting): WaitingAnswer {
 	if (req?.method === "select" && Array.isArray(req.options)) {
 		const card = parseGateCard(req);
 		if (card) return { kind: "gate", req, card };
-		// 电脑屏上的请求只能在电脑页答（要先在桌面上操作）
+		// 电脑屏上的请求只能在它的电脑里答（要先在桌面上操作）
 		if (parseDesktopAsk(req.title, req.options)) return { kind: "link" };
 		return { kind: "select", req };
 	}

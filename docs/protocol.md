@@ -1681,7 +1681,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?, unpricedRequests?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
 - `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
@@ -1717,7 +1717,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
 - `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
 - `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
-- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数；`unpricedRequests` 是其中连 token 也没有的模型里没报错的请求数（按张收费、接口又不返回价格的出图）。
 - `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
@@ -1735,7 +1735,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |请求|一行用量事实：带 `usage` 的 assistant 消息（`purpose = ''`），或一条 `model_usage` 条目（`purpose` 取其值，空则 `unknown`）|
 |回合|主会话文件里的一条 `role = user` 消息（含 steer 与自动化消息）|
 |请求错误|`stop_reason = 'error'`（`aborted` 不算）；工具错误 = `toolResult.isError`|
-|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**|
+|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**。`generate_image` 走 OpenAI 图片接口时接口不回金额，2026-12-28 起由控制面按官方标价补（`internal/imageprice`），没有核对过标价的型号仍为 0|
 |归属|活线程取其当前项目 / Space；已删线程取删除时的快照；fork 拷贝的历史只记在先入库的线程|
 |时间|事实时间 = 消息的 `timestamp`（`model_usage` 取条目时间）；缺失时取入库时间|
 |周|周一为一周之始，键为 ISO 周 `YYYY-Www`|
@@ -2723,12 +2723,12 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 
 ## 对话目录
 
-按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, stopped?}[]}`，实现在 `internal/search/outline.go`。
 
 - 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
 - 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
 - `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
-- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`edited` 只认成功的 `edit` / `write`（写 `agent://` 这类地址不算）与应用了的 `ast_edit` 预览，命令行里改的看不出来；`stopped` 看这一轮最后一条回复的 `stopReason`。
 - 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
 - 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
 
@@ -4907,8 +4907,25 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read（只能读自己）/ read（只能读自己）/ deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`。助手经 `oryn` 读时 `{id}` 必须是对话所属的 Bot，否则 `forbidden`、不发请求（D4 硬隔离）；主人的 REST 不受限|
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
+#### 自己做的角色
+
+自带的 6 个写在网页里；自己做的存在角色库，id 匹配 `^chr_[0-9A-Z]{26}$`，所有 Bot 共用，`avatarCharacter` 两种都收。角色包的格式见 [design/character.md](design/character.md)。
+
+|端点|operationId|助手（`oryn`）|说明|
+|---|---|---|---|
+|`GET /api/v1/characters?deleted=`|`listCharacters`|read|`CharacterInfo[]`，按创建顺序；`deleted=true` 只列「最近删除」里的|
+|`GET /api/v1/characters/{id}`|`getCharacter`|read|`CharacterDetail{character, pack}`：现在用的那一版，图片字段已换成下面的取图地址|
+|`GET /api/v1/characters/{id}/versions`|`listCharacterVersions`|read|每一版，从新到旧|
+|`POST /api/v1/characters/{id}/versions/{version}/use`|`useCharacterVersion`|deny（主人在选头像的面板里换）|换到某一版；用着它的 Bot 一起换静态小头像|
+|`DELETE /api/v1/characters/{id}`、`POST /api/v1/characters/{id}/restore`|`deleteCharacter` / `restoreCharacter`|deny|删除保留 30 天，用着它的 Bot 换成默认头像；恢复时，之后没有另选头像的 Bot 重新用上|
+|`GET /api/v1/characters/{id}/files/{sha256}`|`getCharacterFile`|deny|包里的一张 png / webp，可长期缓存|
+
+- 不存在、版本不对、要换版的角色已删除 → 404 `not_found`；角色库未启用 → 501 `not_implemented`。
+- 换版、删除、恢复对每个受影响的 Bot 各推一次 `assistant.identity.changed`，客户端收到后让角色查询一起失效。
+- 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
+
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
@@ -5272,6 +5289,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 |`PATCH /api/v1/rooms/{id}`|`updateRoom`|`RoomUpdate{name?, topic?}`：省略的不变，`topic` 空串即清除 → `Room`|
 |`POST /api/v1/rooms/{id}/archive`|`archiveRoom`|→ `Room`。取消进行中的触发，已在跑的成员回合照常结束|
 |`POST /api/v1/rooms/{id}/unarchive`|`unarchiveRoom`|→ `Room`|
+|`PATCH /api/v1/rooms/{id}/members/{botId}`|`updateRoomMember`|`{autoReply}`：没点名时要不要考虑叫它，新成员为 `true`；下一行发言起生效。不是在场成员 → 404 `not_found`；已归档 → 409 `room_archived`。返回 `Room`|
 |`PUT /api/v1/rooms/{id}/members`|`putRoomMembers`|`RoomMembersInput{botIds[]}`，替换后的全部成员 → `Room`|
 |`GET /api/v1/rooms/{id}/messages?limit=&cursor=`|`listRoomMessages`|`RoomMessagePage{items, nextCursor?}`，从新到旧。`limit` 1–500（缺省 100）；`cursor` 是上一页的 `nextCursor`（那一页最旧一行的 seq），只返回 seq 更小的行。本页满且最旧一行的 seq 大于 1 时给出 `nextCursor`|
 |`POST /api/v1/rooms/{id}/messages`|`postRoomMessage`|`RoomPost{text, replyToSeq?}` → 201 `RoomMessage`。正文 1–8000 字符、不能全是空白，`replyToSeq` 须是本房间的行。每次发言开一个新触发；活跃成员不足 2 个时照样写入，但不唤醒任何人|
@@ -5363,7 +5381,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 ### 判官（`rooms.Judge`，R1）
 
-- open 行由判官挑应答者。候选 = 活跃且不是作者的成员；候选为空时不调用。
+- open 行由判官挑应答者。候选 = 活跃、不是作者、开着「自动回复」（`room_members.auto_reply`，`0195_room_auto_reply.sql`）的成员；候选为空时不调用。
 - 模型：`gate.JudgeRole`（`judge`）走 `smol` → `default` 回落链（`gate.ResolveModels` 新增的分支，guard 链不变）。
 - 调用经 `gate.Caller`：与守门人共用上游解析（`relayroute` 注入凭据）与协议选择。用量不进 `usage_records`，模型与延迟记在该行的 `audience.judge` 上。
 - 输入：
@@ -5373,7 +5391,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 - 强制工具 `pick_responders(memberIds[])`：`memberIds` 的枚举就是候选 id，空列表合法；不在候选里的 id 丢弃，结果按候选顺序去重。
 - 单次调用 20 秒、整体 30 秒。第一个模型失败时换回落链的下一个，至多换一次；整体超时后不再换。
 - 失败（未配置、没有同意、超时、出错、判官没接上）：
-  - 主人的 open 行唤醒全部活跃的非作者成员，`fallback = everyone`；
+  - 主人的 open 行唤醒全部候选，`fallback = everyone`；
   - Bot 的 open 行谁也不唤醒，`fallback = none`；
   - 原因写进 `audience.judge.error`（≤500 字）。
 - 判官在房间锁外调用，算完写回该行：`audience = {kind, named?, judge?: {picked, model?, latencyMs, error?}, fallback?, woke}`，`woke` 是这一行实际唤醒的成员。
@@ -5967,7 +5985,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 不参与普通录制「保留 20 个」的轮转，靠控制面存库或丢弃后的 `demo/delete` 删除；没被取走的一次在下一次 `demo/start` 时删除；超过上限或存库失败的留在电脑上。
 - 存进文件库的视频由主人在文件库里删。
 
-**Web**（Bot 电脑页）：页头「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
+**Web**（Bot 右侧栏里它的电脑）：顶栏「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
 
 ### 导入导出（`internal/bots/importer`）
 
@@ -7726,8 +7744,8 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 - **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。
 - **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论、`same` 查的和做的其实是同一个模型（按两边对话里实际用的模型核对，角色是别名、或模型不可用退回了别的都认得出）。
-- **只读**：检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。能改到别处的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_read_only`；流只放行出站代理、agent 与图片；出站代理拒绝 git 推送与 GitHub 写操作；不下发 MCP 服务器与 SSH 主机，不接记忆。环境变量和密钥与做事的环境一样，标了「保密」的也给（setup 与测试要用）；用它们能改到的外部服务控制面拦不住，只由提示词要求不发布、不部署、不付款、不改线上数据。结论、没查成的原因与日志落地前按已知密钥（`secrets.Known`）遮成 `[REDACTED:secret]`；密钥读不出来时记为没查成，不存原文。检查过程的对话与普通线程一样，不另外遮。
-- **检查过程里的密钥**：检查对话在进实时缓冲、入库之前按已知密钥与凭据格式遮掉（`internal/threads/veil.go`，与公开分享同一套遮盖），实时推送、重连补发、历史、搜索读到的都是遮过的；增量文本跨帧拼着看，没见到 `message_start` 的增量不发。不登记文件快照、不留存附属文件，`/orbs/{id}/…` 直读检查环境回 403 `check_read_only`。读不到已知密钥时过程不显示、会话行不入库，等 orbd 重发。遮不到的：编码（base64 除外）、拆开或只打印一部分的值，图片里的字，短于 8 个字符的值，没标「保密」又不像凭据的环境变量。
+- **能碰到什么**：改不到主人的工作区，也不能用 Oryn 连的 GitHub 写；项目里的密钥能做什么，它就能做什么。检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。经 Oryn 的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_restricted`；流只放行出站代理、agent 与图片；出站代理拒绝用 Oryn 的 GitHub 身份推送与写入；不下发 MCP 服务器与 SSH 主机，不接记忆。环境不断网，环境变量和密钥与做事的环境一样，标了「保密」的也给（setup 与测试要用）：拿它们直连外部服务拦不住，例如用项目变量里的部署密钥经 SSH 推送（已实测能推上去），只由提示词要求不推送、不发布、不付款、不改线上数据。结论、没查成的原因与日志落地前按已知密钥（`secrets.Known`）遮成 `[REDACTED:secret]`；密钥读不出来时记为没查成，不存原文。
+- **检查过程里的密钥**：检查对话在进实时缓冲、入库之前按已知密钥与凭据格式遮掉（`internal/threads/veil.go`，与公开分享同一套遮盖），实时推送、重连补发、历史、搜索读到的都是遮过的；增量文本跨帧拼着看，没见到 `message_start` 的增量不发。不登记文件快照、不留存附属文件，`/orbs/{id}/…` 直读检查环境回 403 `check_restricted`。读不到已知密钥时过程不显示、会话行不入库，等 orbd 重发。遮不到的：编码（base64 除外）、拆开或只打印一部分的值，图片里的字，短于 8 个字符的值，没标「保密」又不像凭据的环境变量。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
 - **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。

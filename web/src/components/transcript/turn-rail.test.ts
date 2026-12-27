@@ -118,6 +118,7 @@ const ask = (seq: number, chars: number, stopped?: "error") => ({
 	seq,
 	text: `第 ${seq} 条`,
 	chars,
+	edited: false,
 	...(stopped ? { stopped } : {}),
 });
 const seqRow = (seq: number, role: string, extra = {}) =>

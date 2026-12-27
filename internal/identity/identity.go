@@ -28,6 +28,8 @@ const (
 const (
 	CodeInvalid  = "invalid_request"
 	CodeTooLarge = "too_large"
+	// CodeCharacterGone：选的角色不存在，或已经删掉（在别处删的，页面上还留着）。
+	CodeCharacterGone = "character_gone"
 )
 
 // Error 是校验错误。
@@ -144,8 +146,9 @@ func (p Profile) WithoutDefaultAvatar() Profile {
 	return p
 }
 
-// Normalize 校验并规范化全部字段。
-func (p Profile) Normalize() (Profile, error) {
+// Normalize 校验并规范化全部字段。still 给出不是自带的角色（角色库里的）的静态小头像，没有这个角色时第二个返回值为假；
+// nil = 只认自带的。
+func (p Profile) Normalize(still func(id string) (string, bool)) (Profile, error) {
 	var out Profile
 	var err error
 	if out.Name, err = Name(p.Name); err != nil {
@@ -165,8 +168,11 @@ func (p Profile) Normalize() (Profile, error) {
 			return Profile{}, invalid("avatarIcon and avatarCharacter are mutually exclusive")
 		}
 		image, ok := characterImages()[*p.AvatarCharacter]
+		if !ok && still != nil {
+			image, ok = still(*p.AvatarCharacter)
+		}
 		if !ok {
-			return Profile{}, invalid("unknown avatarCharacter")
+			return Profile{}, &Error{Code: CodeCharacterGone, Message: "avatarCharacter does not exist or was deleted"}
 		}
 		out.AvatarCharacter, out.AvatarImage = p.AvatarCharacter, &image
 		return out, nil
