@@ -289,7 +289,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		next.AvatarIcon, next.AvatarImage, next.AvatarCharacter = a.AvatarIcon, a.AvatarImage, a.AvatarCharacter
 		changed = append(changed, "avatar")
 	}
-	next, err := next.Normalize()
+	next, err := s.bots.Normalize(ctx, next)
 	if err != nil {
 		return nil, botErr(err)
 	}
@@ -616,7 +616,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	case a.Duties == "":
 		return nil, errf(CodeInvalid, "duties is required: describe its role and responsibilities")
 	}
-	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}).Normalize(); err != nil {
+	if _, err := s.bots.Normalize(ctx, identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}); err != nil {
 		return nil, botErr(err)
 	}
 	if err := s.allowMutate(c); err != nil {

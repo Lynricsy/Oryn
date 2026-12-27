@@ -61,6 +61,8 @@ type Config struct {
 	Now func() time.Time
 	// IdentityChanged 在 Bot 的身份写入后调用（广播带 botId 的 assistant.identity.changed）；nil = 不通知。
 	IdentityChanged func(botID string)
+	// CharacterStill 返回角色库里一个角色的静态小头像（data URL）；没有时第二个返回值为假。nil = 只认自带的角色。
+	CharacterStill func(ctx context.Context, id string) (string, bool)
 	// SkillsChanged 在 Bot botID 的技能写入或删除后调用（让它的对话下次启动时带上新技能）；nil = 不通知。
 	SkillsChanged func(botID string)
 	// Changed 在 Bot 列表或归档状态变化后调用（新建、归档、取消归档；广播 bots.changed）；nil = 不通知。
@@ -169,7 +171,7 @@ func (c Created) Crowded() bool { return c.Active > MaxSpecialBots }
 
 // Create 校验并新建一个专职 Bot（id 为 bot_<ULID>，短 id 撞车时重试），成功后通知 Changed。
 func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
-	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage, AvatarCharacter: p.AvatarCharacter}.Normalize()
+	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage, AvatarCharacter: p.AvatarCharacter}.Normalize(s.still(ctx))
 	if err != nil {
 		return Created{}, err
 	}
@@ -265,9 +267,21 @@ func (s *Service) setArchived(ctx context.Context, id string, archived bool) (db
 	return b, nil
 }
 
+// Normalize 校验并规范化身份；角色可以是自带的，也可以是角色库里的。
+func (s *Service) Normalize(ctx context.Context, p identity.Profile) (identity.Profile, error) {
+	return p.Normalize(s.still(ctx))
+}
+
+func (s *Service) still(ctx context.Context) func(string) (string, bool) {
+	if s.cfg.CharacterStill == nil {
+		return nil
+	}
+	return func(id string) (string, bool) { return s.cfg.CharacterStill(ctx, id) }
+}
+
 // SetIdentity 校验并整体替换 Bot 的身份，返回规范化后的值；不存在 → ErrNotFound。写入后通知 IdentityChanged(id)。
 func (s *Service) SetIdentity(ctx context.Context, id string, p identity.Profile) (identity.Profile, error) {
-	p, err := p.Normalize()
+	p, err := s.Normalize(ctx, p)
 	if err != nil {
 		return identity.Profile{}, err
 	}
