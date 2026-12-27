@@ -49,14 +49,27 @@ export function DesktopLiveCard({
 
 function LiveCard({ orbId, live }: { orbId: string; live: boolean }) {
 	const { t } = useTranslation();
+	const rootRef = useRef<HTMLDivElement>(null);
 	const screenRef = useRef<HTMLDivElement>(null);
+	/** 露在屏幕上：给提问卡让位、回退时整块收起都算没露 */
+	const [seen, setSeen] = useState(true);
 	const [shown, setShown] = useState(false);
 	const [nonce, setNonce] = useState(0);
+
+	useEffect(() => {
+		const el = rootRef.current;
+		if (!el || typeof IntersectionObserver === "undefined") return;
+		const io = new IntersectionObserver((list) =>
+			setSeen(list.at(-1)?.isIntersecting ?? true),
+		);
+		io.observe(el);
+		return () => io.disconnect();
+	}, []);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: nonce 变化（意外断开后重连）时重建连接
 	useEffect(() => {
 		const el = screenRef.current;
-		if (!live || !el) return;
+		if (!live || !seen || !el) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const s = openDesktopSession(
 			el,
@@ -80,10 +93,11 @@ function LiveCard({ orbId, live }: { orbId: string; live: boolean }) {
 			s.close();
 			setShown(false);
 		};
-	}, [orbId, live, nonce]);
+	}, [orbId, live, seen, nonce]);
 
 	return (
 		<div
+			ref={rootRef}
 			data-testid="desktop-live-card"
 			data-dock-desktop=""
 			data-state={shown ? "connected" : "connecting"}

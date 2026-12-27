@@ -3233,7 +3233,8 @@ main.pt-safe[data-safe-bleed] {
 [data-dock-card] {
 	--dock-min: 6rem;
 }
-.glass-dock[data-tight] :is([data-composer-aside], [data-dock-desktop]) {
+.glass-dock[data-tight] [data-composer-aside],
+.glass-dock[data-tight]:not([data-cards="folded"]) [data-dock-desktop] {
 	display: none;
 }
 /* 连一张卡都放不下（横屏加键盘、字很大）：整块滚，卡片先占满，输入框在下面 */

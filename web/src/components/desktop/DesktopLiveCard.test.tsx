@@ -173,6 +173,31 @@ describe("DesktopLiveCard", () => {
 		expect(dialed[1]?.close).toHaveBeenCalled();
 	});
 
+	it("没露在屏幕上时断开、不再重连，露出来再连", () => {
+		vi.useFakeTimers();
+		let report: ((shown: boolean) => void) | undefined;
+		vi.stubGlobal(
+			"IntersectionObserver",
+			class {
+				constructor(cb: (list: { isIntersecting: boolean }[]) => void) {
+					report = (isIntersecting) => cb([{ isIntersecting }]);
+				}
+				observe() {}
+				disconnect() {}
+			},
+		);
+		const { threadId } = setup(AGENT);
+		render(<DesktopLiveCard threadId={threadId} paused={false} />);
+		expect(dialed).toHaveLength(1);
+		act(() => dialed[0]?.h.onStatus("closed"));
+		act(() => report?.(false));
+		expect(dialed[0]?.close).toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(10_000));
+		expect(dialed).toHaveLength(1);
+		act(() => report?.(true));
+		expect(dialed).toHaveLength(2);
+	});
+
 	it("意外断开 3 秒后重连", () => {
 		vi.useFakeTimers();
 		const { threadId } = setup(AGENT);
