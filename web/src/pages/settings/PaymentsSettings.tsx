@@ -15,7 +15,6 @@ import {
 import { Markdown } from "../../components/markdown/Markdown";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
-import { InfoTip } from "../../components/ui/InfoTip";
 import {
 	Button,
 	Dialog,
@@ -60,6 +59,7 @@ function PaymentGroup({
 		<Group
 			id={`payment-${provider}`}
 			title={t(`payments.${provider}.title`)}
+			tip={t(`payments.${provider}.tip`)}
 			meta={
 				<Badge tone={active ? "ok" : "neutral"}>
 					{active
@@ -142,16 +142,12 @@ function PaymentGroup({
 				</GroupRow>
 				{children}
 			</GroupList>
-			{provider === "link" && (
-				<>
-					{conflict && (
-						<Callout tone="warn" role="alert">
-							{t("payments.link.conflict", { serverName })}
-						</Callout>
-					)}
-					<GroupNote>{t("payments.link.note")}</GroupNote>
-				</>
+			{provider === "link" && conflict && (
+				<Callout tone="warn" role="alert">
+					{t("payments.link.conflict", { serverName })}
+				</Callout>
 			)}
+			<GroupNote>{t(`payments.${provider}.note`)}</GroupNote>
 		</Group>
 	);
 }
@@ -441,14 +437,6 @@ export default function PaymentsSettings(): ReactNode {
 	const { server } = data.link;
 	return (
 		<div className="flex flex-col gap-6">
-			<div className="flex items-start gap-1.5 px-1.5 text-[13px] text-muted leading-normal">
-				<p className="min-w-0">{t("payments.intro")}</p>
-				<span className="mt-px inline-flex">
-					<InfoTip label={t("ui.tipOf", { name: t("settings.payments") })}>
-						{t("payments.introTip")}
-					</InfoTip>
-				</span>
-			</div>
 			<LoadError query={q} />
 			{!data.nodeAvailable && (
 				<Callout tone="warn">{t("payments.noNode")}</Callout>

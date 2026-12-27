@@ -11898,7 +11898,6 @@
 		}
 	},
 	"payments": {
-		"intro": "Every Link payment needs your approval. Alipay: payments you start are submitted right away, automatic turns ask you first. Oryn sets no amount limit.",
 		"noNode": "The control plane host is missing Node.js tools (npm or npx). You can't install or update CLIs here.",
 		"active": "Available to Bots",
 		"inactive": "Disabled",
@@ -11921,7 +11920,9 @@
 			"bindTitle": "Link your Alipay AI wallet",
 			"bindHint": "After setup in Alipay, enter the authorization code from the app.",
 			"qr": "Alipay QR code",
-			"failed": "Wallet request failed"
+			"failed": "Wallet request failed",
+			"note": "Payments you start are submitted right away; automatic turns ask you first. Oryn sets no amount limit.",
+			"tip": "Whether you scan a code and how much can be paid depend on Alipay’s rules and your settings there. Sign-in credentials stay on the control plane."
 		},
 		"link": {
 			"title": "Link wallet",
@@ -11948,9 +11949,9 @@
 				"failed": "Failed"
 			},
 			"conflict": "The global mcp.json already defines a server named “{{serverName}}”. Bots will use that server instead of the Link service managed by Oryn.",
-			"note": "US and Canadian accounts only"
-		},
-		"introTip": "Whether you scan a code and how much can be paid depend on Alipay’s rules and your settings there. Sign-in credentials stay on the control plane."
+			"note": "Every payment needs your approval. US and Canadian accounts only.",
+			"tip": "Sign-in credentials stay on the control plane."
+		}
 	},
 	"onePassword": {
 		"title": "1Password",

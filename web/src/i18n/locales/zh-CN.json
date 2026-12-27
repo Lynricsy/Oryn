@@ -3963,8 +3963,8 @@
 			"reject": "拒绝记忆",
 			"createGlobal": "新建全局记忆",
 			"updateGlobal": "保存全局记忆",
-			"loadMentalModels": "读取 mental models",
-			"refreshMentalModel": "刷新 mental model",
+			"loadMentalModels": "读取心智模型",
+			"refreshMentalModel": "刷新心智模型",
 			"createExport": "开始导出",
 			"loadExport": "查询导出进度",
 			"ownerLoadSettings": "读取助手记忆设置",
@@ -4003,7 +4003,7 @@
 				"next": "换一个可选（没有置灰）的模型后再保存。"
 			},
 			"embed_locked": {
-				"why": "bank 里已经有记忆，嵌入模型和维度不能直接修改。",
+				"why": "记忆库里已经有内容，嵌入模型和维度不能直接修改。",
 				"next": "地址和 key 仍可修改；要换嵌入模型，勾选「换嵌入模型（reembed）」后再保存。"
 			},
 			"hindsight_running": {
@@ -4104,7 +4104,7 @@
 			"failedTasksHint": "多次出错已停下，需按部署文档手动重试",
 			"candidates": "待批准",
 			"pendingDeletes": "删除待重试",
-			"pendingHint": "这些 document 没删掉，会自动重试",
+			"pendingHint": "这些记录没删掉，会自动重试",
 			"pendingMeta": "已试 {{n}} 次，{{when}}再试"
 		},
 		"state": {
@@ -4251,7 +4251,7 @@
 			"clearSearch": "清除搜索",
 			"noHits": "没有召回到相关记忆。",
 			"global": "全局",
-			"forgotten": "已删除 {{n}} 个 document。",
+			"forgotten": "已删除 {{n}} 条记录。",
 			"forgetPending": "还有 {{n}} 个没删完，会接着删；这条线程已不再记。",
 			"empty": "这个项目还没有记忆。",
 			"pageEmpty": "这一页没有内容了。",
@@ -4287,10 +4287,10 @@
 			"rejectConfirm": "确认拒绝"
 		},
 		"mental": {
-			"title": "Mental models",
+			"title": "心智模型",
 			"scope": "范围",
 			"global": "全局（user-preferences）",
-			"empty": "这个范围还没有 mental model。",
+			"empty": "这个范围还没有心智模型",
 			"refresh": "刷新",
 			"source": "提炼依据：{{query}}",
 			"noContent": "还没有内容。",
@@ -4321,7 +4321,7 @@
 			"title": "导出",
 			"rowTitle": "记忆归档",
 			"backupDoc": "定时整库备份",
-			"start": "导出 bank",
+			"start": "导出记忆库",
 			"running": "正在导出……",
 			"download": "下载归档（{{when}}开始）",
 			"failed": "导出失败",
@@ -11898,7 +11898,6 @@
 		}
 	},
 	"payments": {
-		"intro": "Link 每笔都要你批准。支付宝：你发起的直接提交，定时等自动回合先问你；Oryn 不限金额。",
 		"noNode": "控制面本机缺少 Node.js 工具（npm、npx），无法在这里安装或更新 CLI。",
 		"active": "已交给 Bots",
 		"inactive": "未启用",
@@ -11921,7 +11920,9 @@
 			"bindTitle": "绑定支付宝 AI 钱包",
 			"bindHint": "在支付宝内完成开通后，输入支付宝给你的授权码。",
 			"qr": "支付宝二维码",
-			"failed": "钱包操作失败"
+			"failed": "钱包操作失败",
+			"note": "你发起的直接提交，定时等自动回合先问你；Oryn 不限金额",
+			"tip": "要不要扫码、能付多少，看支付宝的规则和你在支付宝里的设置。登录凭据只存在控制面。"
 		},
 		"link": {
 			"title": "Link 钱包",
@@ -11948,9 +11949,9 @@
 				"failed": "失败"
 			},
 			"conflict": "全局 mcp.json 里已有名为「{{serverName}}」的服务器。Bots 会使用现有服务器，而非 Oryn 托管的 Link 服务。",
-			"note": "只支持美国和加拿大的账号"
-		},
-		"introTip": "要不要扫码、能付多少，看支付宝的规则和你在支付宝里的设置。登录凭据只存在控制面。"
+			"note": "每笔都要你批准。只支持美国和加拿大的账号。",
+			"tip": "登录凭据只存在控制面。"
+		}
 	},
 	"onePassword": {
 		"title": "1Password",
