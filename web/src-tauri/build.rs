@@ -46,6 +46,7 @@ fn main() {
             "host_activity_set",
             "host_set_chrome",
             "host_open_notification_settings",
+            "host_orientation_set",
             "host_sync_assistant_avatar",
             "host_clear_notifications",
             "host_health_state",

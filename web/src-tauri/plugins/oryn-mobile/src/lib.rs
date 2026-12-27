@@ -160,6 +160,10 @@ mod native {
             self.call("openNotificationSettings", ())
         }
 
+        pub fn set_orientation(&self, to: Option<Orientation>) -> Result<()> {
+            self.call("setOrientation", serde_json::json!({ "to": to }))
+        }
+
         /// 推送状态（K5 `PushState`）。iOS 要等通知权限查询（`getNotificationSettings`）回调才应答：异步等待，不占线程。
         pub async fn push_state(&self) -> Result<PushState> {
             ensure_activity()?;

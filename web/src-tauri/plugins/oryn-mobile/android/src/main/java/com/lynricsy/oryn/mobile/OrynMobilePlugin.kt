@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -62,6 +63,12 @@ class NotifyArgs {
 class AssistantAvatarSyncArgs {
   var icon: String? = null
   var image: String? = null
+}
+
+@InvokeArg
+class OrientationArgs {
+  /** `landscape` / `portrait`；null 还给系统。 */
+  var to: String? = null
 }
 
 @InvokeArg
@@ -502,6 +509,19 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
       .putExtra(Settings.EXTRA_APP_PACKAGE, act.packageName)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     act.runOnUiThread { act.startActivity(intent) }
+    invoke.resolve()
+  }
+
+  /** 请系统转到指定方向并停在那里（左右两边都算横屏），用户锁着竖屏也转；null 还给系统。 */
+  @Command
+  fun setOrientation(invoke: Invoke) {
+    val want = when (invoke.parseArgs(OrientationArgs::class.java).to) {
+      "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val act = activity
+    act.runOnUiThread { act.requestedOrientation = want }
     invoke.resolve()
   }
 

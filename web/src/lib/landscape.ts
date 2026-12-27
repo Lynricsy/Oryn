@@ -1,6 +1,7 @@
 /**
  * 请系统把屏幕横过来（手机上放大桌面时用），不自己转画面：系统键盘只跟着系统方向走。
- * 网页只有安卓的 Chrome 做得到，而且要先进全屏；做不到的地方留在原来的方向，画面照样能用。
+ * 两个 App 由壳转，锁着竖屏也行；网页只有安卓的 Chrome 做得到，而且要先进全屏。
+ * 做不到的地方留在原来的方向，画面照样能用。
  */
 import { useSyncExternalStore } from "react";
 import { host } from "./host";
@@ -18,8 +19,8 @@ const orientation = (): Lockable | undefined =>
 
 /** 能不能请系统转：不能时没有「横屏」「竖屏」按钮。 */
 export function canTurn(): boolean {
+	if (host.kind === "tauri") return !!host.mobile?.setOrientation;
 	return (
-		host.kind !== "tauri" &&
 		document.fullscreenEnabled === true &&
 		typeof orientation()?.lock === "function" &&
 		/android/i.test(navigator.userAgent)
@@ -29,6 +30,10 @@ export function canTurn(): boolean {
 /** 转到指定方向；要在点击里调用（进全屏需要用户手势）。被拒绝时返回 false。 */
 export async function turnTo(to: Orientation): Promise<boolean> {
 	if (!canTurn()) return false;
+	if (host.mobile?.setOrientation) {
+		host.mobile.setOrientation(to);
+		return true;
+	}
 	try {
 		if (!document.fullscreenElement)
 			await document.documentElement.requestFullscreen({
@@ -52,6 +57,7 @@ export function isPhone(): boolean {
 /** 还给系统：解开方向，退出由 {@link turnTo} 进的全屏。 */
 export function turnBack() {
 	if (!canTurn()) return;
+	if (host.mobile?.setOrientation) return host.mobile.setOrientation(null);
 	orientation()?.unlock();
 	if (document.fullscreenElement === document.documentElement)
 		void document.exitFullscreen().catch(() => {});

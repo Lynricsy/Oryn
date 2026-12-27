@@ -63,6 +63,11 @@ struct AssistantAvatarSyncArgs: Decodable {
   let image: String?
 }
 
+struct OrientationArgs: Decodable {
+  /// landscape / portrait；null 还给系统
+  let to: String?
+}
+
 struct ClearNotificationsArgs: Decodable {
   let path: String?
 }
@@ -507,6 +512,15 @@ class OrynMobilePlugin: Plugin {
     let args = try invoke.parseArgs(AssistantAvatarSyncArgs.self)
     NotificationAvatarRenderer.syncAssistantAvatar(icon: args.icon, image: args.image)
     invoke.resolve()
+  }
+
+  /// 请系统转到指定方向并停在那里，用户锁着竖屏也转；null 还给系统。
+  @objc public func setOrientation(_ invoke: Invoke) throws {
+    let to = try invoke.parseArgs(OrientationArgs.self).to
+    DispatchQueue.main.async {
+      ScreenTurn.shared.turn(to, controller: self.manager.viewController)
+      invoke.resolve()
+    }
   }
 
   /// 清掉通知中心里已投递的通知：给线程路径只清该线程，不给清本应用全部（页面在线程已读时调用）。

@@ -67,6 +67,7 @@ const MOBILE_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-share-ack",
     "allow-host-set-chrome",
     "allow-host-open-notification-settings",
+    "allow-host-orientation-set",
     "allow-host-sync-assistant-avatar",
     "allow-host-clear-notifications",
     "allow-host-health-state",

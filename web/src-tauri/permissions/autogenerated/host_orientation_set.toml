@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-orientation-set"
+description = "Enables the host_orientation_set command without any pre-configured scope."
+commands.allow = ["host_orientation_set"]
+
+[[permission]]
+identifier = "deny-host-orientation-set"
+description = "Denies the host_orientation_set command without any pre-configured scope."
+commands.deny = ["host_orientation_set"]

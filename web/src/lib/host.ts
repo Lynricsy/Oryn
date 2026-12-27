@@ -619,6 +619,10 @@ export interface MobileHost {
 	shareAck(id: string): void;
 	setChrome(c: { dark: boolean; color: string }): void;
 	openNotificationSettings(): void;
+	/**
+	 * 请系统把屏幕横过来、竖回去，锁着竖屏也转；`null` 还给系统（bridge ≥ 24）。更旧的壳为 null。
+	 */
+	setOrientation: ((to: "landscape" | "portrait" | null) => void) | null;
 	/** 把全局助手自定义头像同步到原生共享缓存（供后台推送按 hash 零网络显示）。 */
 	syncAssistantAvatar(a: { icon?: string; image?: string }): void;
 	/** 清掉通知中心里已投递的系统通知：给 threadId 只清该线程的，不给清本应用全部（bridge ≥ 17；旧壳空操作）。 */
@@ -1104,6 +1108,7 @@ function mobileHost(
 	hero: boolean,
 	avatar: boolean,
 	health: boolean,
+	orientation: boolean,
 ): MobileHost {
 	return {
 		info: () => invoke<MobileInfo>("host_mobile_info"),
@@ -1130,6 +1135,11 @@ function mobileHost(
 		openNotificationSettings: () => {
 			void call("host_open_notification_settings");
 		},
+		setOrientation: orientation
+			? (to) => {
+					void call("host_orientation_set", { to });
+				}
+			: null,
 		syncAssistantAvatar: ({ icon, image }) => {
 			if (!syncAvatar) return;
 			void call("host_sync_assistant_avatar", {
@@ -1407,6 +1417,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 					platform === "ios" && bridge >= 20,
 					platform === "ios" && bridge >= 21,
 					platform === "ios" && bridge >= 22,
+					bridge >= 24,
 				)
 			: null,
 		desktop: isMobile

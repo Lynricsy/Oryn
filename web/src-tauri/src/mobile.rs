@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_oryn_mobile::{HeaderMenuCmd, HeaderShow, HeaderSpec, RailSpec, TabBarSpec};
+use tauri_plugin_oryn_mobile::{
+    HeaderMenuCmd, HeaderShow, HeaderSpec, Orientation, RailSpec, TabBarSpec,
+};
 
 use crate::api::{HttpApi, Pool};
 use crate::eventlog;
@@ -317,6 +319,31 @@ pub async fn host_open_notification_settings(
         plugin
             .open_notification_settings()
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 请系统把屏幕转到指定方向并停在那里，用户锁着竖屏也转；`None` 还给系统。
+#[tauri::command]
+pub async fn host_orientation_set(
+    app: AppHandle,
+    m: State<'_, Arc<MobileRt>>,
+    to: Option<Orientation>,
+) -> Res<()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        m.core
+            .native()
+            .0
+            .set_orientation(to)
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = &m;
+        let plugin = ios::plugin(&app).ok_or("unsupported")?;
+        plugin.set_orientation(to).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

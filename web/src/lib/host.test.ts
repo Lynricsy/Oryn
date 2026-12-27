@@ -699,6 +699,21 @@ describe("移动壳（M7）", () => {
 		]);
 	});
 
+	it("setOrientation：bridge ≥ 24 的两端都有，旧壳为 null（页面不显示横屏按钮）", () => {
+		for (const platform of ["ios", "android"]) {
+			const f = mobileWindow({ platform, bridge: 24 });
+			const turn = createHost(f.win).mobile?.setOrientation;
+			turn?.("landscape");
+			turn?.(null);
+			expect(f.invoke.mock.calls).toEqual([
+				["host_orientation_set", { to: "landscape" }],
+				["host_orientation_set", { to: null }],
+			]);
+			const old = mobileWindow({ platform, bridge: 23 });
+			expect(createHost(old.win).mobile?.setOrientation).toBeNull();
+		}
+	});
+
 	it("enablePush(transport)：只在壳 bridge ≥ 9 时带 transport；旧壳一律不带", async () => {
 		const f = mobileWindow({ bridge: 9 });
 		const m = createHost(f.win).mobile;
