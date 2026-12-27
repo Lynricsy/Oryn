@@ -18,8 +18,6 @@ export const loadThreadPage = () => import("../pages/ThreadPage");
 export const loadSubagentPage = () => import("../pages/SubagentPage");
 export const loadSpacePage = () => import("../pages/SpacePage");
 export const loadAssistantPage = () => import("../pages/AssistantPage");
-export const loadAssistantComputerPage = () =>
-	import("../pages/AssistantComputerPage");
 export const loadRoomPage = () => import("../pages/RoomPage");
 export const loadProjectsOverviewPage = () =>
 	import("../pages/projects/ProjectsOverviewPage");
@@ -83,11 +81,6 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("thread", loadThreadPage);
 	else if (pathname.startsWith("/space/")) fire("space", loadSpacePage);
 	else if (pathname.startsWith("/assistant/rooms/")) fire("room", loadRoomPage);
-	else if (
-		pathname === "/assistant/computer" ||
-		/^\/assistant\/b\/[^/]+\/computer(?:\/|$)/.test(pathname)
-	)
-		fire("assistant-computer", loadAssistantComputerPage);
 	else if (pathname.startsWith("/assistant"))
 		fire("assistant", loadAssistantPage);
 	else if (pathname === "/projects" || pathname === "/projects/")

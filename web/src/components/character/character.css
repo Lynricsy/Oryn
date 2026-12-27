@@ -28,6 +28,12 @@
 		var(--ch-edge) calc(var(--ch-edge-o) * 100%),
 		transparent
 	);
-	filter: drop-shadow(0.5px 0 0 var(--e)) drop-shadow(-0.5px 0 0 var(--e))
-		drop-shadow(0 0.5px 0 var(--e)) drop-shadow(0 -0.5px 0 var(--e));
+	filter: drop-shadow(1px 0 0 var(--e)) drop-shadow(-1px 0 0 var(--e))
+		drop-shadow(0 1px 0 var(--e)) drop-shadow(0 -1px 0 var(--e));
+	/* Chromium 把不到 1px 的投影往一边取整，描边会歪：按两倍大小画，再缩一半 */
+	width: 200%;
+	height: 200%;
+	max-width: none;
+	transform: scale(0.5);
+	transform-origin: 0 0;
 }

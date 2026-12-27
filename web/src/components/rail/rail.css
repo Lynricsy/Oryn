@@ -237,6 +237,12 @@ button.rail-line:hover {
 	gap: 2px;
 	padding: 0 8px;
 }
+.rail-layer-top[data-big] {
+	height: 48px;
+	gap: 6px;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--border);
+}
 
 /* 台面 */
 .rail-stage {
@@ -435,6 +441,10 @@ button.rail-one:hover {
 .rail-one:has([data-free]) .rail-bubble {
 	right: 96px;
 	top: 58px;
+}
+/* 角色的耳朵比相框宽，气泡往外让一让 */
+.rail-one:has(.rail-figure) .rail-bubble {
+	right: 50px;
 }
 .rail-stage:not([data-n="1"]) .rail-one .rail-bubble {
 	right: 6px;
