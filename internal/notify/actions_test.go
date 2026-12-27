@@ -209,6 +209,30 @@ func TestAnswerUnclear(t *testing.T) {
 	assert.Contains(t, string(calls[len(calls)-1].Frame), `"r2"`)
 }
 
+// 两条长命令只有末尾不同：推送上放不下，后到的那条不带按钮；内容全在的地方照常能批。
+func TestPushUnclear(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	long := func(req, tail string) db.Notification {
+		return f.inputNotification(id, req, frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: " + strings.Repeat("x", 400) + tail, "options": []string{"Approve", "Deny"}}))
+	}
+	a := long("r1", "A")
+	c, ok := quickChoice(json.RawMessage(*a.Request))
+	require.True(t, ok)
+	alone, err := f.s.unclear(f.ctx, a, c, maxPushBody-40)
+	require.NoError(t, err)
+	assert.False(t, alone)
+	long("r2", "B")
+	push, err := f.s.unclear(f.ctx, a, c, maxPushBody-40)
+	require.NoError(t, err)
+	assert.True(t, push)
+	full, err := f.s.unclear(f.ctx, a, c, 0)
+	require.NoError(t, err)
+	assert.False(t, full)
+	_, _, ok = pushActions(Message{Kind: KindInput, ThreadID: id, Request: json.RawMessage(*a.Request), Unclear: true})
+	assert.False(t, ok)
+}
+
 func TestAnswer(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")

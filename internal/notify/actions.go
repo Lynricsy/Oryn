@@ -77,11 +77,10 @@ func approvalText(locale string, c uiprompt.Choice, limit int) string {
 	return head + truncate(c.Text, max(limit-utf8Len(head+tail), 1)) + tail
 }
 
-// pushActions 返回推送应带的按钮与随按钮一起显示的完整问题。只有未解决、属于线程、可一触作答，且完整问题
-// 不超过推送正文上限（maxPushBody）时才给按钮：通知正文必须完整说明要批准的内容（如工具审批的命令），
-// 会被截断时只发普通通知、点按打开线程。
+// pushActions 返回推送应带的按钮与随按钮一起显示的问题。只有未解决、属于线程、可一触作答时才给按钮。提问超过推送
+// 正文上限（maxPushBody）时只发普通通知、点按打开线程；审批截断并写明（见 approvalText），照样给。
 func pushActions(m Message) ([]pushAction, string, bool) {
-	if m.Kind != KindInput || m.Resolved || m.ThreadID == "" || len(m.Request) == 0 {
+	if m.Kind != KindInput || m.Resolved || m.ThreadID == "" || m.Unclear || len(m.Request) == 0 {
 		return nil, "", false
 	}
 	c, ok := quickChoice(m.Request)
@@ -171,10 +170,17 @@ func applePush(endpoint string) bool {
 	return h == "push.apple.com" || strings.HasSuffix(h, ".push.apple.com")
 }
 
-// unclear 报告 n 是不是和同一线程里另一件待批的写得一模一样、又都没显示全（例如改同一个文件的两处）：分不清批的是哪一件，
-// 要打开对话处理。内容全在、只是相同的不算：批哪一件都一样。网页的 lib/inbox.ts 按同样的规则不列按钮。
-func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice) (bool, error) {
-	if !c.Partial {
+// unclear 报告 n 是不是和同一线程里另一件待批的看上去一模一样、又都没显示全（例如改同一个文件的两处，或两条长命令只有末尾
+// 不同）：分不清批的是哪一件，要打开对话处理。limit 是那里放得下的字数，0 = 全放得下。内容全在、只是相同的不算：批哪一件
+// 都一样。网页的 lib/inbox.ts 按同样的规则不列按钮。
+func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, limit int) (bool, error) {
+	seen := func(text string) string {
+		if limit == 0 {
+			return text
+		}
+		return truncate(text, limit)
+	}
+	if !c.Partial && seen(c.Text) == c.Text {
 		return false, nil
 	}
 	open, err := s.st.Q.ListOpenNotificationRequests(ctx, *n.ThreadID)
@@ -183,7 +189,7 @@ func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Cho
 	}
 	for _, o := range open {
 		other, ok := uiprompt.SingleChoice(json.RawMessage(o.Request), uiprompt.Labels{})
-		if ok && o.ID != n.ID && other.Text == c.Text {
+		if ok && o.ID != n.ID && seen(other.Text) == seen(c.Text) {
 			return true, nil
 		}
 	}
@@ -215,7 +221,7 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
 	}
-	if same, err := s.unclear(ctx, n, c); err != nil {
+	if same, err := s.unclear(ctx, n, c, 0); err != nil {
 		return "", err
 	} else if same {
 		return "", errNotAnswerable
