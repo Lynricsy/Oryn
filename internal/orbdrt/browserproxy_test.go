@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -314,23 +315,36 @@ func TestBrowserProxyPolicyFeature(t *testing.T) {
 		p["ProxySettings"].(map[string]any)["ProxyServer"] = "127.0.0.1:7824"
 	}), 7824), "不带 scheme 按 http")
 
-	features := func(policy func(port int) string) []string {
-		cp := newFakeCP(t)
-		port := freePort(t)
-		startRuntime(t, cp, func(c *Config) {
-			c.BrowserProxyAddr = "127.0.0.1:" + strconv.Itoa(port)
-			c.BrowserPolicyPath = policy(port)
-		})
-		_, raw := cp.waitNotif(t, 0, "hello", nil)
+	// 端口由系统分配、监听之后才写策略：先挑一个空闲端口再去监听，中间可能被别的进程拿走。hello 每次都重读策略，断开重连即可换一份
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, func(c *Config) { c.BrowserPolicyPath = policy })
+	require.NotNil(t, rt.browserProxy)
+	port := rt.browserProxy.port()
+	seen := 0
+	features := func() []string {
+		at, raw := cp.waitNotif(t, seen, "hello", nil)
+		seen = at + 1
 		var h apigen.LinkCtlHelloParams
 		require.NoError(t, json.Unmarshal(raw, &h))
 		return h.Features
 	}
-	assert.Contains(t, features(func(port int) string { return writePolicy(t, setPort(port)) }), "browser-proxy")
-	assert.NotContains(t, features(func(port int) string { return writePolicy(t, setPort(port+1)) }), "browser-proxy")
-	assert.NotContains(t, features(func(port int) string {
-		return writePolicy(t, func(p map[string]any) { setPort(port)(p); p["QuicAllowed"] = true })
-	}), "browser-proxy")
+	assert.NotContains(t, features(), "browser-proxy", "没有策略")
+	for _, c := range []struct {
+		name   string
+		mutate func(map[string]any)
+		want   bool
+	}{
+		{"指向实际端口", setPort(port), true},
+		{"指向别的端口", setPort(port + 1), false},
+		{"没关 QUIC", func(p map[string]any) { setPort(port)(p); p["QuicAllowed"] = true }, false},
+	} {
+		b, err := os.ReadFile(writePolicy(t, c.mutate))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(policy, b, 0o644))
+		cp.killLink()
+		assert.Equal(t, c.want, slices.Contains(features(), "browser-proxy"), c.name)
+	}
 }
 
 // lastErr 只在出现、消失、错误码变化时触发上报；过时 gen 的结果不算。
