@@ -59,7 +59,9 @@ function Head({
 						alt=""
 						draggable={false}
 						onError={() => setBroken(src)}
-						className={`block size-full ${size <= EDGE_MAX ? "ch-edge-img" : ""}`}
+						className={
+							size <= EDGE_MAX ? "ch-edge-img block" : "block size-full"
+						}
 					/>
 				)}
 			</span>
