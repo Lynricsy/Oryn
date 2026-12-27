@@ -10175,8 +10175,8 @@
 		"refs": {
 			"default": "默认",
 			"files": "文件",
-			"loadMore": "加载更多",
-			"none": "没有标签"
+			"none": "没有标签",
+			"filesOf": "{{ref}} 的文件"
 		},
 		"refPicker": {
 			"label": "分支或标签：{{ref}}",
@@ -10210,7 +10210,8 @@
 			"commits": "提交",
 			"branches": "分支",
 			"tags": "标签",
-			"files": "文件"
+			"files": "文件",
+			"analysis": "分析"
 		},
 		"readme": {
 			"truncated": "README 过长，只显示前 512 KB"
@@ -10234,6 +10235,274 @@
 				"lfs_unreachable": "连不上存放 LFS 对象的主机，或该地址不是公网 https 地址、已被拦截。",
 				"lfs_corrupt": "上游返回的内容与 LFS 指针不符。",
 				"lfs_no_space": "控制面磁盘空间不足，暂时不能读取这个 LFS 对象。"
+			}
+		},
+		"branches": {
+			"show": {
+				"all": "全部",
+				"open": "有 PR",
+				"loose": "没开 PR",
+				"done": "已结束"
+			},
+			"open": "开着的 PR",
+			"draft": "草稿",
+			"loose": "没开 PR",
+			"done": "已结束",
+			"others": "其他分支",
+			"find": "搜索",
+			"noMatch": "没有找到",
+			"merged": "已在 {{base}} 里",
+			"unmerged": "还没并入",
+			"diverged": "比 {{base}} 多 {{ahead}} 个、少 {{behind}} 个提交",
+			"thread": "打开线程 {{title}}",
+			"openPull": "在 GitHub 打开",
+			"allCommits_one": "全部 {{count}} 个提交",
+			"allCommits_other": "全部 {{count}} 个提交",
+			"more_one": "还有 {{count}} 条",
+			"more_other": "还有 {{count}} 条",
+			"truncated_one": "只列出最近的 {{count}} 个",
+			"truncated_other": "只列出最近的 {{count}} 个"
+		},
+		"pull": {
+			"merged": "已合并",
+			"closed": "已关闭",
+			"draft": "草稿",
+			"conflict": "有冲突",
+			"noChecks": "没有检查",
+			"failure": "检查没过",
+			"pending": "检查中",
+			"success": "检查通过",
+			"fetching": "正在取 GitHub 状态",
+			"stale": "没取到最新状态",
+			"issue": {
+				"not_connected": "没连 GitHub 账号",
+				"rate_limited": "GitHub 限流了",
+				"timeout": "GitHub 答得太慢",
+				"unreachable": "连不上 GitHub"
+			},
+			"receivedAt": "现在显示的是 {{time}} 收到的",
+			"retry": "点一下重试",
+			"connect": "点一下去连接"
+		},
+		"tags": {
+			"group": {
+				"stable": "正式版",
+				"pre": "预发布",
+				"other": "其他"
+			},
+			"prefix": {
+				"desktop": "桌面",
+				"mobile": "手机"
+			},
+			"unreleased": "未发布",
+			"now": "现在",
+			"since": "{{tag}} 之后",
+			"sinceStart": "从头到现在",
+			"compareWith": "和 {{tag}} 比",
+			"seeCommits": "看提交",
+			"seeFiles": "看文件",
+			"changes": "改了什么",
+			"notes": "发布说明",
+			"same": "两版之间没有新的提交",
+			"rootFiles": "根目录",
+			"merges_one": "{{n}} 次合入",
+			"merges_other": "{{n}} 次合入",
+			"commits_one": "{{n}} 个提交",
+			"commits_other": "{{n}} 个提交",
+			"mergesUnit_one": "次合入",
+			"mergesUnit_other": "次合入",
+			"commitsUnit_one": "个提交",
+			"commitsUnit_other": "个提交",
+			"files_one": "{{n}} 个文件",
+			"files_other": "{{n}} 个文件",
+			"more_one": "还有 {{count}} 项",
+			"more_other": "还有 {{count}} 项",
+			"truncated_one": "只列出最近的 {{count}} 次",
+			"truncated_other": "只列出最近的 {{count}} 次",
+			"notesFailed": "没取到发布说明",
+			"notesOwn": "{{why}}，这是标签自己带的说明",
+			"connect": "去连接"
+		},
+		"kind": {
+			"feat": "新功能",
+			"fix": "修复",
+			"perf": "提速",
+			"refactor": "重构",
+			"style": "界面",
+			"docs": "文档",
+			"test": "测试",
+			"build": "构建",
+			"chore": "杂项",
+			"other": "其他"
+		},
+		"analysis": {
+			"scope": "看哪一块",
+			"groups": "看什么",
+			"group": {
+				"how": "在怎么变",
+				"risk": "容易出问题",
+				"who": "谁在做",
+				"flow": "顺不顺"
+			},
+			"rangeLabel": "时间",
+			"range": {
+				"w3": "3 周",
+				"w6": "6 周",
+				"h1": "半年"
+			},
+			"span": {
+				"w3": "近 3 周",
+				"w6": "近 6 周",
+				"h1": "近半年"
+			},
+			"computing": "正在算每次合入改了什么",
+			"loose": "根目录的文件",
+			"other": "其他",
+			"everything": "全部",
+			"heat": "每天改了哪些地方",
+			"week": "{{date}}这周",
+			"scale": "改动从少到多",
+			"noChange": "没有改动",
+			"noneInRange": "这段时间没有改动",
+			"cell": "{{where}}，{{n}} 次，增 {{add}} 行，减 {{del}} 行",
+			"cellNone": "{{where}}，没有改动",
+			"times_one": "{{n}} 次",
+			"times_other": "{{n}} 次",
+			"moreAreas_one": "还有 {{count}} 块",
+			"moreAreas_other": "还有 {{count}} 块",
+			"moreTimes_one": "还有 {{count}} 次",
+			"moreTimes_other": "还有 {{count}} 次",
+			"moreItems_one": "还有 {{count}} 个",
+			"moreItems_other": "还有 {{count}} 个",
+			"biggest": "最大的几次",
+			"clear": "取消选中",
+			"openThread": "打开线程 {{title}}",
+			"lines_one": "{{n}} 行",
+			"lines_other": "{{n}} 行",
+			"files_one": "{{n}} 个文件",
+			"files_other": "{{n}} 个文件",
+			"days_one": "{{count}} 天",
+			"days_other": "{{count}} 天",
+			"gone": "已经删掉",
+			"changed_one": "{{span}}改了 {{n}} 次",
+			"changed_other": "{{span}}改了 {{n}} 次",
+			"fixes_one": "{{n}} 次修复",
+			"fixes_other": "{{n}} 次修复",
+			"growth": {
+				"title": "代码量",
+				"how": "从现在的行数往回减，算出每天结束时有多少行。生成的文件和锁文件不算。",
+				"by": "怎么分",
+				"dir": "目录",
+				"lang": "语言"
+			},
+			"tree": {
+				"title": "现在的构成",
+				"how": "面积是行数，颜色越深{{span}}改得越多。一个目录里文件多，次数按文件数折算。",
+				"hits_one": "{{span}}改了 {{n}} 处",
+				"hits_other": "{{span}}改了 {{n}} 处",
+				"last": "上次改动 {{ago}}"
+			},
+			"hot": {
+				"title": "又大又常改",
+				"how": "横着是行数，竖着是{{span}}改的次数，圆越大修复越多。右上角的最值得拆。只看代码，文档、翻译和生成的不算。",
+				"facts": "{{lines}} 行，改了 {{n}} 次，{{fixes}} 次修复"
+			},
+			"fix": {
+				"title": "反复修",
+				"typed": "修复和新功能按提交标题里的 fix、feat 认。",
+				"untyped": "提交标题没有写类型，修复按标题里的 fix、bug、修复 这些字认，可能不全。",
+				"how": "往上是修复，深色是同一个文件加完功能 3 天内又修的，往下是新功能。少于 {{min}} 次修复的不列。",
+				"quick_one": "{{count}} 次在同一个文件加完功能 3 天内",
+				"quick_other": "{{count}} 次在同一个文件加完功能 3 天内",
+				"by": "按什么看",
+				"dir": "目录",
+				"file": "文件"
+			},
+			"pairs": {
+				"title": "总是一起改",
+				"how": "{{span}}至少一起改过 8 次，而且改其中一个时，60% 以上会带上另一个。一次改 40 个以上文件的不算，文件和它自己的测试不算。",
+				"both": "{{a}} 和 {{b}}",
+				"together_one": "{{span}}一起改了 {{count}} 次",
+				"together_other": "{{span}}一起改了 {{count}} 次",
+				"also_one": "其中 {{count}} 次也改了 {{file}}",
+				"also_other": "其中 {{count}} 次也改了 {{file}}"
+			},
+			"quiet": {
+				"title": "很久没人动",
+				"how": "整个目录 21 天以上没有改动，而且有 300 行以上。没动不一定有问题，可能只是稳定。",
+				"since_one": "{{count}} 天没动",
+				"since_other": "{{count}} 天没动"
+			},
+			"who": {
+				"title": "谁在做哪块",
+				"how": "圆越大，{{span}}在那一块合入的次数越多。一次合入动了几块，每块都算。知道是哪个 role 做的写 role，不知道的写作者。",
+				"merges_one": "{{n}} 次合入",
+				"merges_other": "{{n}} 次合入"
+			},
+			"hours": {
+				"title": "什么时候合入",
+				"how": "按你所在的时区，看一周里哪天几点合入最多。重的整包测试、镜像构建可以避开。",
+				"slot": "{{day}} {{from}} 点到 {{to}} 点",
+				"clock": "{{h}} 点"
+			},
+			"detail": {
+				"dispatch": "派线程看看",
+				"openFile": "打开文件",
+				"openDir": "打开目录",
+				"recent_one": "上一次：",
+				"recent_other": "最近几次："
+			},
+			"ask": {
+				"file": "看一下 {{path}}（{{lines}} 行）。\n{{span}}改了 {{n}} 次，其中 {{fixes}} 次是修复。\n\n先说清为什么总在改，再给出办法（拆开、补测试，或者不用动），等我点头再改代码。",
+				"dir": "看一下 {{path}} 为什么总在修。\n{{span}}改了 {{n}} 次，{{fixes}} 次是修复，其中 {{quick}} 次是加完功能 3 天内又修的。\n\n把这些修复按原因归类，说清哪一类能用测试或改写法根治，等我点头再改代码。",
+				"pair": "{{a}}\n{{b}}\n\n这两个文件{{span}}一起改了 {{n}} 次。看看它们为什么总要同时改，能不能把重复的部分收到一处，等我点头再改代码。",
+				"quiet": "{{path}}（{{lines}} 行）已经 {{n}} 天没人动。\n看看还有没有地方在用，没用就列出能删的，有用就说清它负责什么，等我点头再动。",
+				"check": "检查「{{name}}」最近 {{n}} 次里失败了 {{failed}} 次，其中 {{flaky}} 次重跑就过，中位耗时 {{span}}。\n\n翻最近几次失败的日志，分清是代码的问题还是检查自己不稳，给出办法，等我点头再改。"
+			},
+			"empty": "还没有能分析的改动",
+			"flow": {
+				"pending": "正在从 GitHub 取合入的 PR 和检查",
+				"failed": "没取到 PR 和检查",
+				"none": "合入的 PR 和跑过的检查还不够多",
+				"stale": "{{why}}，现在显示的是之前取到的"
+			},
+			"took": {
+				"seconds": "{{n}} 秒",
+				"minutes": "{{n}} 分钟",
+				"hours": "{{n}} 小时",
+				"days": "{{n}} 天"
+			},
+			"lead": {
+				"title": "一个 PR 要多久",
+				"how": "从第一个提交算到合入，只算已经合入的。条是所有 PR 加起来的时间，每个点是一个 PR，颜色是最花时间的那一段。",
+				"count_one": "{{n}} 个",
+				"count_other": "{{n}} 个",
+				"half": "一半比这快",
+				"write": "改",
+				"writeHow": "从第一个提交到最后一个提交；第一次提交之前写代码的时间看不到",
+				"check": "等检查",
+				"checkHow": "最后一个提交之后，到检查全部跑完",
+				"wait": "等合入",
+				"waitHow": "检查跑完之后，到合入",
+				"share": "占 {{percent}}%，中位 {{typical}}",
+				"total": "一共 {{span}}"
+			},
+			"checks": {
+				"title": "检查",
+				"how": "条是耗时，从最快的一成到最慢的一成，竖线是中位。重跑就过：同一份代码先失败、重跑后通过，多半是检查自己不稳。跑过不到 20 次的不列。",
+				"runs_one": "最近 {{n}} 次运行",
+				"runs_other": "最近 {{n}} 次运行",
+				"by": "排法",
+				"failedTab": "常失败",
+				"slowTab": "最慢",
+				"failed": "{{n}} 次里失败 {{failed}} 次",
+				"flaky_one": "{{count}} 次重跑就过",
+				"flaky_other": "{{count}} 次重跑就过",
+				"flakyShort_one": "重跑就过 {{count}}",
+				"flakyShort_other": "重跑就过 {{count}}",
+				"typical": "中位 {{span}}",
+				"usual": "一般 {{typical}}，慢的时候 {{slow}}",
+				"allGood": "最近没有失败"
 			}
 		}
 	},
