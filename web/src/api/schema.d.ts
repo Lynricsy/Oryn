@@ -5993,7 +5993,7 @@ export interface paths {
         };
         /**
          * 待答的提问卡
-         * @description Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+         * @description Space 协调者与 Bot 用 `ask_owner` 挂出、还在等主人回答的问题，全部都列，先问的在前。
          */
         get: operations["listOwnerQuestions"];
         put?: never;
@@ -20110,7 +20110,8 @@ export interface components {
         OwnerQuestion: {
             id: components["schemas"]["OwnerQuestionId"];
             threadId: components["schemas"]["ThreadId"];
-            spaceId: components["schemas"]["SpaceId"];
+            /** @description 提问的 Space；Bot 提的没有 */
+            spaceId?: components["schemas"]["SpaceId"];
             question: string;
             /** @description 空 = 填空 */
             options: components["schemas"]["OwnerQuestionOption"][];

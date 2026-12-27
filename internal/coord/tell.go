@@ -33,10 +33,11 @@ const (
 	mainMsgFallback = "fallback"
 )
 
-// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程与定时到时会叫醒主线，事项、备忘与建议是记账。
+// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程、定时与提问卡的回答到时会叫醒主线，事项、备忘与建议是记账。
 var quietAfterTell = map[string]bool{
 	ToolCreateThread: true, ToolSendMessage: true, ToolSetSchedule: true, ToolItemAdd: true, ToolItemUpdate: true,
 	ToolUpdateNotes: true, ToolSuggestAction: true, ToolLoadTools: true,
+	ToolAskOwner: true, ToolWithdrawQuestion: true,
 }
 
 // closeOutText 是收尾提醒（D2）：主人回合里说过话，之后又干了活却没再汇报。
@@ -277,7 +278,7 @@ func (s *Service) claimPush(ctx context.Context, id string, sp speech, now int64
 type mainChain struct {
 	// key 是开启它的 user 条目 id；由系统通知（追问、恢复、看门狗）开启时为空（不核查）。
 	key string
-	// since 是开启消息的时间；owner 为真表示开启消息是主人亲自发的（不是 "[Oryn " 开头的自动消息）。
+	// since 是开启消息的时间；owner 为真表示开启消息是主人亲自发的（不是 "[Oryn " 开头的自动消息），或是主人在提问卡上的回答。
 	since int64
 	owner bool
 	// reply 是链里说完的全部答复（agent 可能分几段说完）；last / replyEntry 是最后一条有文本的 assistant 消息与其条目 id。
@@ -306,7 +307,8 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 		if branch[i].TS != nil {
 			c.since = *branch[i].TS
 		}
-		c.owner = !transcript.IsAutomatedUserText(strings.TrimSpace(m.Text))
+		text := strings.TrimSpace(m.Text)
+		c.owner = !transcript.IsAutomatedUserText(text) || isQuestionAnswer(text)
 		break
 	}
 	if start < 0 {

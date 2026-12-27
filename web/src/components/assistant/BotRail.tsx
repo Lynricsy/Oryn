@@ -57,6 +57,7 @@ import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { BotNotesDialog } from "./BotNotesDialog";
 import { useBotName } from "./bot-name";
 import { type BotStatus, botStatus } from "./bot-status";
+import { useBotWaiting } from "./bot-waiting";
 import type { ComputerView } from "./computer-view";
 import { FollowUpsDialog } from "./FollowUpsDialog";
 import { useHeroMenu } from "./hero-menu";
@@ -171,7 +172,7 @@ export function BotRail({
 		[threads, botId],
 	);
 	const live = useMemo(() => workers.filter(isLiveWorker), [workers]);
-	const waiting = attention.data?.waiting;
+	const waiting = useBotWaiting(botId);
 	const needs = useMemo(
 		() =>
 			(waiting ?? []).filter(
