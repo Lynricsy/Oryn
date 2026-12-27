@@ -4920,7 +4920,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 - 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。

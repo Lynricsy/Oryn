@@ -14061,7 +14061,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;
@@ -16533,7 +16533,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;

@@ -17483,7 +17483,7 @@ components:
           type: string
           maxLength: 64
           description: |
-            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
             给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     RoleIdentity:
       type: object
@@ -20726,7 +20726,7 @@ components:
           type: string
           maxLength: 64
           description: |
-            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
             给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     BotCreated:
       type: object

@@ -3271,6 +3271,7 @@
 			"unknown": "操作没有完成，请重试"
 		},
 		"withDetail": "{{text}}（原始信息：{{detail}}）",
+		"character_gone": "选着的角色已经被删除，换一个头像就能保存。填好的内容还在。",
 		"orb_not_ready": "运行环境还没准备好，请稍后再试",
 		"orbd_unreachable": "连不上运行环境，请稍后重试",
 		"no_orb": "这条线程现在没有可用的运行环境",

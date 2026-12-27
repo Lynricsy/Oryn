@@ -3271,6 +3271,7 @@
 			"unknown": "That didn't go through. Try again"
 		},
 		"withDetail": "{{text}} (details: {{detail}})",
+		"character_gone": "The character you picked has been deleted. Pick another avatar to save. What you filled in is still here.",
 		"orb_not_ready": "The environment isn't ready yet. Try again in a moment",
 		"orbd_unreachable": "Can't reach the environment. Try again in a moment",
 		"no_orb": "This thread has no environment available right now",

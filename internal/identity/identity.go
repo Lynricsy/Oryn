@@ -28,6 +28,8 @@ const (
 const (
 	CodeInvalid  = "invalid_request"
 	CodeTooLarge = "too_large"
+	// CodeCharacterGone：选的角色不存在，或已经删掉（在别处删的，页面上还留着）。
+	CodeCharacterGone = "character_gone"
 )
 
 // Error 是校验错误。
@@ -149,7 +151,7 @@ func (p Profile) Normalize(still func(id string) (string, bool)) (Profile, error
 			image, ok = still(*p.AvatarCharacter)
 		}
 		if !ok {
-			return Profile{}, invalid("unknown avatarCharacter")
+			return Profile{}, &Error{Code: CodeCharacterGone, Message: "avatarCharacter does not exist or was deleted"}
 		}
 		out.AvatarCharacter, out.AvatarImage = p.AvatarCharacter, &image
 		return out, nil

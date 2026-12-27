@@ -11002,7 +11002,7 @@ type AssistantGateTrigger struct {
 
 // AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
 type AssistantIdentity struct {
-	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 
@@ -11562,7 +11562,7 @@ type BotComputerProfileInput struct {
 
 // BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
 type BotCreate struct {
-	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 

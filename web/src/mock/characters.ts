@@ -230,6 +230,12 @@ export class MockCharacters {
 		return null;
 	}
 
+	/** 换上这个角色后身份里的头像；没有或已删除时是 null。 */
+	wearable(id: string) {
+		const e = this.entries.find((x) => x.id === id);
+		return e && e.deletedAt === undefined ? this.look(e) : null;
+	}
+
 	private current(e: Entry): Version {
 		const v = e.versions.find((x) => x.version === e.current);
 		if (!v) throw new Error("没有这一版");

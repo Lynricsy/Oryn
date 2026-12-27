@@ -1150,7 +1150,20 @@ export class MockServer {
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
-		validIdentity: botIdentity,
+		validIdentity: (b) => {
+			const v = botIdentity(b);
+			const id = "error" in v ? undefined : v.identity.avatarCharacter;
+			if ("error" in v || !id?.startsWith("chr_")) return v;
+			const look = this.characters.wearable(id);
+			return look
+				? { identity: { ...v.identity, ...look } }
+				: {
+						error: json(
+							{ code: "character_gone", message: "没有这个角色，或已删除" },
+							400,
+						),
+					};
+		},
 		primaryNotes: () => this.assistant.notes,
 		setPrimaryNotes: (v) => {
 			this.assistant.notes = v;
