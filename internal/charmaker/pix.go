@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg" // 主人给的参考图
 	"image/png"
 	"math"
+	"slices"
 
 	"github.com/gen2brain/webp"
 	xdraw "golang.org/x/image/draw"
@@ -181,6 +182,19 @@ func (m *bits) largest() *bits {
 	out := newBits(m.w, m.h)
 	for _, p := range best.pts {
 		out.v[p] = true
+	}
+	return out
+}
+
+// touching 只留碰得到 other 的块。
+func (m *bits) touching(other *mask) *bits {
+	out := newBits(m.w, m.h)
+	for _, b := range m.blobs() {
+		if slices.ContainsFunc(b.pts, func(p int32) bool { return other.v[p] > 0 }) {
+			for _, p := range b.pts {
+				out.v[p] = true
+			}
+		}
 	}
 	return out
 }

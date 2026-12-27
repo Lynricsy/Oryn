@@ -452,3 +452,39 @@ func TestResume(t *testing.T) {
 	_, rows := f.spent(t, "unknown")
 	assert.Equal(t, before+1, rows)
 }
+
+// 真做小熊猫时切坏过的三处：眉梢和睫毛一样高时整条归眉毛；「眼白」那层带出的一截眉毛不算睫毛；眉毛本来就长在脸上时换表情不再画一道。
+func TestBrowsAndLashes(t *testing.T) {
+	bearWith := func(n string, extra func(im *image.NRGBA)) map[string]*image.NRGBA {
+		layers, spec := map[string]*image.NRGBA{}, bearSpec()
+		for _, l := range spec.Layers() {
+			layers[l] = bearLayer(l, mint)
+		}
+		extra(layers[n])
+		return layers
+	}
+	build := func(layers map[string]*image.NRGBA) *built {
+		b, err := assemble(bearSpec(), bearBase(), layers)
+		require.NoError(t, err)
+		return b
+	}
+	height := func(b *built, id string) float64 { return b.parts[id]["box"].([]float64)[3] }
+	plain := build(bearWith("face", func(*image.NRGBA) {}))
+	assert.True(t, plain.has("brow0:sad"))
+
+	low := build(bearWith("expr-sad", func(im *image.NRGBA) {
+		for i := range 10 { // 左边那条眉的外侧垂到眼睛上沿以下
+			oval(im, 560-float64(i)*2, 336+float64(i)*9, 14, 12, ink)
+		}
+	}))
+	assert.Equal(t, height(plain, "eye0:sad"), height(low, "eye0:sad"), "眼睛里没有眉毛的边角")
+	assert.Greater(t, height(low, "brow0:sad"), 3*height(plain, "brow0:sad"))
+
+	stray := build(bearWith("eyewhite", func(im *image.NRGBA) { oval(im, 640, 350, 14, 6, ink) }))
+	assert.Equal(t, height(plain, "eye0:lash"), height(stray, "eye0:lash"))
+
+	marked := build(bearWith("face", func(im *image.NRGBA) { oval(im, 640, 330, 50, 8, ink) }))
+	assert.True(t, marked.has("brow0"))
+	assert.False(t, marked.has("brow0:sad"))
+	assert.True(t, marked.has("brow1:sad"))
+}

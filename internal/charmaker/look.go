@@ -20,6 +20,7 @@ type stillPose struct {
 	eye, mouth string // 空 = 平常
 	arms       string // 空 = 平时；hold、cover 是双手；wave、think 是右手
 	headOnly   bool
+	bare       bool // 不画台面上的东西
 }
 
 // draw 按姿势叠好整只角色；脖子和手臂的摆动不画。
@@ -32,7 +33,7 @@ func (b *built) draw(p stillPose) (*image.NRGBA, error) {
 			return nil
 		}
 		name, ok := q["img"].(string)
-		if !ok || p.headOnly && q["on"] != "head" && !faceParts(id) {
+		if !ok || p.bare && q["on"] == "stage" || p.headOnly && q["on"] != "head" && !faceParts(id) {
 			return nil
 		}
 		im, err := decode(b.files[name])
@@ -111,7 +112,7 @@ func (b *built) portrait() (*image.NRGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	full, err := b.draw(stillPose{})
+	full, err := b.draw(stillPose{bare: true})
 	if err != nil {
 		return nil, err
 	}

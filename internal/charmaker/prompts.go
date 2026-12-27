@@ -65,7 +65,7 @@ func layerPrompt(s *Spec, n string) string {
 		if s.Face != "" {
 			what = s.Face + "."
 		}
-		return layer(what + " NO eyes, NO eyebrows, NO mouth: the surface continues smoothly where they were, and where hair, ears and accessories covered it.")
+		return layer(what + " NO eyes, NO eyebrows (nor pale fur patches in their place), NO mouth: the surface continues smoothly where they were, and where hair, ears and accessories covered it.")
 	case "front":
 		return layer("the front hair: " + s.FrontHair + ". The top of the head, the bangs and the side locks in front of the face and shoulders. No accessories, no animal ears, no face, no skin, no back hair. The face opening is transparent.")
 	case "back":

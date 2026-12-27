@@ -89,7 +89,9 @@ type builder struct {
 	parts map[string]obj
 	order []string
 	files map[string][]byte
-	err   error
+	// marked 是眉毛本来就长在脸上的那一侧（小熊猫眼睛上面的白毛）：换表情时不再画一道。
+	marked [2]bool
+	err    error
 }
 
 func round(v float64, digits int) float64 {
@@ -301,7 +303,7 @@ func assemble(spec Spec, base *image.NRGBA, layers map[string]*image.NRGBA) (*bu
 	}
 	for _, e := range []struct{ layer, eye, mouth string }{{"expr-rest", "", "rest"}, {"expr-closed", "closed", ""}, {"expr-happy", "happy", "open"}, {"expr-sad", "sad", "sad"}} {
 		if im := get(e.layer); im != nil {
-			b.expression(im, eyes, e.eye, e.mouth)
+			b.expression(im, face, eyes, e.eye, e.mouth)
 		}
 	}
 	if t := get("front"); t != nil {
@@ -421,8 +423,10 @@ func (b *builder) eyes(white, iris *image.NRGBA) (sockets, error) {
 			return s, errors.New("layer eyewhite shows no eye white")
 		}
 		s.at[i] = a
+		// 只要和眼睛连着的：这一层里偶尔带出一截眉毛
+		near := solid(white, 70).touching(m).grow(4)
 		b.put(eye+"lash", fade(white, func(x, y int) float32 {
-			if b.left(x) != (i == 0) {
+			if b.left(x) != (i == 0) || !near.v[y*w+x] {
 				return 0
 			}
 			return lash(white.Pix[y*white.Stride+x*4:]) * 1.25
@@ -435,27 +439,37 @@ func (b *builder) eyes(white, iris *image.NRGBA) (sockets, error) {
 }
 
 // expression 把一张五官切成眉、眼、嘴。
-func (b *builder) expression(im *image.NRGBA, s sockets, eye, mouth string) {
+func (b *builder) expression(im, face *image.NRGBA, s sockets, eye, mouth string) {
 	low := s.bottom + s.height()*.06
 	inMouth := func(x, y int) bool {
 		return math.Abs(b.u(float64(x)+.5)-centerX) < 20 && float64(y) > low
 	}
 	for i := range 2 {
 		side := func(x, y int) bool { return b.left(x) == (i == 0) && !inMouth(x, y) }
-		cut := browLine(im, side, s)
+		brow, line := browOf(im, side, s), s.top-s.height()*.1
 		suffix := ""
 		if eye != "" {
 			suffix = ":" + eye
 		}
 		pick := func(above bool) *image.NRGBA {
 			return fade(im, func(x, y int) float32 {
-				if side(x, y) && (float64(y) < cut) == above {
+				up := float64(y) < line
+				if brow != nil {
+					up = brow.v[y*brow.w+x]
+				}
+				if side(x, y) && up == above {
 					return 1
 				}
 				return 0
 			})
 		}
-		b.put(fmt.Sprintf("brow%d%s", i, suffix), pick(true), nil)
+		up := pick(true)
+		if eye == "" {
+			b.marked[i] = sameAs(up, face)
+		}
+		if eye == "" || !b.marked[i] {
+			b.put(fmt.Sprintf("brow%d%s", i, suffix), up, nil)
+		}
 		if eye != "" {
 			b.put(fmt.Sprintf("eye%d:%s", i, eye), pick(false), nil)
 		}
@@ -470,30 +484,40 @@ func (b *builder) expression(im *image.NRGBA, s sockets, eye, mouth string) {
 	}
 }
 
-// browLine 找眉和眼之间的空行。
-func browLine(im *image.NRGBA, side func(x, y int) bool, s sockets) float64 {
-	type seg struct{ a, b int }
-	var segs []seg
-	w, h := im.Rect.Dx(), im.Rect.Dy()
-	for y := range h {
-		hit := false
-		for x := 0; x < w && !hit; x++ {
-			hit = im.Pix[y*im.Stride+x*4+3] > 70 && side(x, y)
-		}
-		switch n := len(segs); {
-		case !hit:
-		case n > 0 && y-segs[n-1].b <= 3:
-			segs[n-1].b = y
-		default:
-			segs = append(segs, seg{y, y})
+// sameAs 报告 im 画着的地方和 under 本来就是一个颜色。
+func sameAs(im, under *image.NRGBA) bool {
+	n, diff := 0, 0
+	for i := 0; i < len(im.Pix); i += 4 {
+		if im.Pix[i+3] > 200 && under.Pix[i+3] > 200 {
+			n++
+			for c := range 3 {
+				diff += abs(int(im.Pix[i+c]) - int(under.Pix[i+c]))
+			}
 		}
 	}
-	if len(segs) > 1 {
-		if a, b := segs[0], segs[1]; float64(a.b) < (s.top+s.bottom)/2 && float64(a.b-a.a) < s.height()*.75 {
-			return float64(a.b+b.a) / 2
+	return n > 0 && diff < n*3*24
+}
+
+// browOf 圈出一侧的眉：和眼睛不相连、整块在眼睛中线以上的都是。眉毛低的一头常常和睫毛一样高，按高度横切会切坏。
+// 眉和眼画得连在一起时返回 nil。
+func browOf(im *image.NRGBA, side func(x, y int) bool, s sockets) *bits {
+	ink := solid(im, 70)
+	for i := range ink.v {
+		ink.v[i] = ink.v[i] && side(i%ink.w, i/ink.w)
+	}
+	brow := newBits(ink.w, ink.h)
+	for _, b := range ink.blobs() {
+		if float64(b.bounds.y1) >= (s.top+s.bottom)/2 {
+			if float64(b.bounds.y0) < s.top-s.height()*.35 {
+				return nil
+			}
+			continue
+		}
+		for _, i := range b.pts {
+			brow.v[i] = true
 		}
 	}
-	return s.top - s.height()*.1
+	return brow.grow(4)
 }
 
 // skinLike 认出露在袖口外的手。
