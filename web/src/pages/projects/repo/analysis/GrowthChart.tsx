@@ -63,12 +63,11 @@ export function GrowthChart(): ReactNode {
 			: key === LOOSE
 				? t("projectRepo.analysis.loose")
 				: key;
-	const colorAt = (key: string, i: number) => {
+	const colorAt = (key: string) => {
 		if (key === OTHER || key === LOOSE) return GREY;
 		if (by === "lang")
 			return `oklch(0.68 0.115 ${LANGUAGE_HUES[key] ?? hash(key)})`;
-		if (!at) return colorOf(key);
-		return `color-mix(in oklab, ${colorOf(at)} ${Math.max(28, 100 - i * 10)}%, var(--panel))`;
+		return colorOf(at ? `${at}/${key}` : key);
 	};
 	const isDir = (key: string) =>
 		by === "dir" &&
@@ -82,7 +81,7 @@ export function GrowthChart(): ReactNode {
 		);
 
 	let floor = g.times.map(() => 0);
-	const layers = g.layers.map((l, i) => {
+	const layers = g.layers.map((l) => {
 		const top = floor.map((b, k) => b + (l.values[k] ?? 0));
 		const line = (vs: number[]) =>
 			vs.map((v, k) => `${x(k).toFixed(1)} ${y(v).toFixed(1)}`);
@@ -92,7 +91,7 @@ export function GrowthChart(): ReactNode {
 		return {
 			key: l.key,
 			name: nameOf(l.key),
-			color: colorAt(l.key, i),
+			color: colorAt(l.key),
 			now: l.values.at(-1) ?? 0,
 			values: l.values,
 			dir: isDir(l.key),

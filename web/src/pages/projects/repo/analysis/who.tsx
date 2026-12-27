@@ -97,7 +97,7 @@ export function PeopleByArea({
 												style={{
 													width: d,
 													height: d,
-													background: colorOf(at || (a.dir ? a.name : "")),
+													background: colorOf(at ? `${at}/${a.name}` : a.name),
 												}}
 											/>
 											{d > 24 && (

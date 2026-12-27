@@ -26,6 +26,7 @@ import { GrowthChart } from "./analysis/GrowthChart";
 import { HeatMap, type Picked } from "./analysis/HeatMap";
 import {
 	buildModel,
+	childOf,
 	columns,
 	defaultRange,
 	dirChurn,
@@ -34,6 +35,7 @@ import {
 	growth,
 	heat as heatOf,
 	inside,
+	LOOSE,
 	type Merge,
 	type Model,
 	pairs,
@@ -53,7 +55,7 @@ import {
 } from "./analysis/risk";
 import { showTip, TipLayer } from "./analysis/tip";
 import { MergeHours, PeopleByArea } from "./analysis/who";
-import { areaColors } from "./area-colors";
+import { AREA_COLORS, areaColors, NO_AREA } from "./area-colors";
 import { useAuthorAvatars } from "./CommitLead";
 import { RepoGate } from "./RepoGate";
 import { RepoNav } from "./RepoNav";
@@ -148,20 +150,28 @@ function Loaded({
 		project.id,
 		useMemo(() => recent.map((m) => m.commit), [recent]),
 	);
+	// 这一层每块一种颜色：代码多的在前；颜色不够分时，先给增长图和格子图里看得到的
 	const colors = useMemo(() => {
-		const tops = new Map<string, number>();
+		const lines = new Map<string, number>();
 		for (const f of model.files) {
-			const cut = f.path.indexOf("/");
-			if (cut > 0 && f.lines >= 0)
-				tops.set(
-					f.path.slice(0, cut),
-					(tops.get(f.path.slice(0, cut)) ?? 0) + f.lines,
-				);
+			if (f.generated || !inside(f.path, at)) continue;
+			const name = childOf(f.path, at, fold);
+			if (name !== LOOSE)
+				lines.set(name, (lines.get(name) ?? 0) + Math.max(0, f.lines));
 		}
+		const names = [...lines].sort((a, b) => b[1] - a[1]).map(([n]) => n);
 		return areaColors(
-			[...tops].sort((a, b) => b[1] - a[1]).map(([name]) => name),
+			names.length <= AREA_COLORS
+				? names
+				: [
+						...new Set([
+							...names.slice(0, 8),
+							...heat.rows.map((r) => r.name).filter((n) => n !== LOOSE),
+							...names,
+						]),
+					],
 		);
-	}, [model]);
+	}, [model, at, fold, heat]);
 
 	// 每一块自己判断有没有值得看的内容，没有就不出现
 	const churn = useMemo(() => fileChurn(model, since, at), [model, since, at]);
@@ -258,7 +268,9 @@ function Loaded({
 		rows: all[id]
 			.map((row) => row.filter((s) => s !== false))
 			.filter((row) => row.length > 0),
-	})).filter((g) => g.rows.length > 0 || (g.id === "flow" && delivers));
+	})).filter(
+		(g) => g.id === "how" || g.rows.length > 0 || (g.id === "flow" && delivers),
+	);
 	const group = groups.find((g) => g.id === sp.get("g")) ?? groups[0];
 
 	const ctx: Analysis = {
@@ -271,7 +283,8 @@ function Loaded({
 		span: t(`projectRepo.analysis.span.${range}`),
 		phone,
 		colorOf: (path) =>
-			colors.get(path.split("/")[0] ?? "") ?? "oklch(0.66 0.014 230)",
+			colors.get((at ? path.slice(at.length + 1) : path).split("/")[0] ?? "") ??
+			NO_AREA,
 		avatar,
 		go: (to) => put({ at: to === start ? null : to, row: null, day: null }),
 		open: (d) => {
@@ -288,8 +301,6 @@ function Loaded({
 			onPick={(p) => {
 				const same = p.row === picked.row && p.day === picked.day;
 				put({
-					// 选中的合入列在第一组里
-					...(p.row !== null || p.day !== null ? { g: null } : {}),
 					row: same ? null : p.row,
 					day: same ? null : p.day,
 				});
@@ -352,18 +363,19 @@ function Loaded({
 					}
 				/>
 			</div>
-			{few ? (
-				<Rows
-					rows={[
-						[
-							[grid, 5],
-							[list, 7],
-						],
-					]}
-				/>
-			) : (
-				grid
-			)}
+			{group?.id === "how" &&
+				(few ? (
+					<Rows
+						rows={[
+							[
+								[grid, 5],
+								[list, 7],
+							],
+						]}
+					/>
+				) : (
+					grid
+				))}
 			{group?.id === "flow" ? (
 				<FlowGroup pullOf={pullOf} />
 			) : (
