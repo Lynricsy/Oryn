@@ -688,6 +688,40 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 	return items, nil
 }
 
+const listOpenNotificationRequests = `-- name: ListOpenNotificationRequests :many
+SELECT id, CAST(request AS TEXT) AS request FROM notifications
+WHERE thread_id = CAST(?1 AS TEXT) AND kind = 'input' AND resolved_at IS NULL AND request IS NOT NULL
+`
+
+type ListOpenNotificationRequestsRow struct {
+	ID      string `json:"id"`
+	Request string `json:"request"`
+}
+
+// The unresolved requests of a thread.
+func (q *Queries) ListOpenNotificationRequests(ctx context.Context, threadID string) ([]ListOpenNotificationRequestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenNotificationRequests, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenNotificationRequestsRow{}
+	for rows.Next() {
+		var i ListOpenNotificationRequestsRow
+		if err := rows.Scan(&i.ID, &i.Request); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPushSubscriptions = `-- name: ListPushSubscriptions :many
 SELECT id, kind, endpoint, p256dh, auth, web_session_hash, device_id, user_agent, created_at, last_success_at, last_error FROM push_subscriptions ORDER BY created_at, id
 `

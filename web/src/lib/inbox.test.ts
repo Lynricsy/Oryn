@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Thread } from "../api/client";
+import type { Schemas, Thread } from "../api/client";
 import type { AttentionWaiting } from "./attention";
 import {
+	answerableOutside,
 	groupByProject,
 	groupByState,
 	INBOX_GROUP_KEY,
@@ -335,5 +336,49 @@ describe("等你作答的队列", () => {
 			visited.push(n.threadId);
 		}
 		expect(visited).toEqual(["a", "b", "c", "a"]);
+	});
+});
+
+describe("同一线程同时等着几件审批", () => {
+	const ask = (
+		id: string,
+		question: string,
+		partial?: true,
+	): Schemas["Notification"] => ({
+		id,
+		kind: "input",
+		threadId: "t1",
+		title: "",
+		body: "",
+		url: "/t/t1",
+		createdAt: NOW,
+		deliveries: [],
+		quickAnswer: { question, partial, options: [{ i: 0, label: "Approve" }] },
+	});
+	const thread = th("t1", { state: "awaiting_input", stateChangedAt: NOW });
+	const edit = "Allow tool: edit\nFile: a.ts";
+
+	it("写得一样又都没显示全：分不清是哪一件，不在对话以外列按钮", () => {
+		const two = [ask("n2", edit, true), ask("n1", edit, true)];
+		expect(answerableOutside(two, thread, 2)).toBe(false);
+		expect(
+			waitingQueue([thread], [], two, NOW)[0]?.input?.quickAnswer,
+		).toBeUndefined();
+	});
+
+	it("看得出是哪一件，或内容全在、批哪件都一样：照常能批", () => {
+		const other = [ask("n2", edit, true), ask("n1", `${edit}x`, true)];
+		const same = "Allow tool: bash\nCommand: ls";
+		expect(answerableOutside(other, thread, 2)).toBe(true);
+		expect(
+			answerableOutside([ask("n2", same), ask("n1", same)], thread, 2),
+		).toBe(true);
+	});
+
+	it("其中一件已经处理：剩下的照常能批", () => {
+		const done = { ...ask("n1", edit, true), resolvedAt: NOW };
+		expect(answerableOutside([ask("n2", edit, true), done], thread, 1)).toBe(
+			true,
+		);
 	});
 });

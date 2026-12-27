@@ -127,8 +127,14 @@ func newResendRig(t *testing.T) *resendRig {
 // newRealRig 起一套控制面与钉住的真实 omp，模型端由 llm 扮演。
 func newRealRig(t *testing.T, llm http.Handler) *resendRig {
 	t.Helper()
+	coretest.PinnedOmp(t, "../..") // 没有时先跳过，不必起控制面
+	return newRealRigOn(t, newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}), llm)
+}
+
+// newRealRigOn 同 newRealRig，用给定的控制面。
+func newRealRigOn(t *testing.T, s *stack, llm http.Handler) *resendRig {
+	t.Helper()
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
-	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	dir := t.TempDir()
 	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold")}
 	sc := &scene{}

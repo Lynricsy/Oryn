@@ -178,6 +178,24 @@ it("答完之后后台还在跑：说清楚两件事，不写已完成", () => {
 	expect(line()).toHaveTextContent("已答完后台 1 个在跑");
 });
 
+it("等着批准：写成和审批卡一样的话，不露出 Core 的英文提示", () => {
+	mount({ cardsFolded: true });
+	set({
+		thread: thread("awaiting_input"),
+		pendingUi: [
+			{
+				type: "extension_ui_request",
+				id: "a",
+				method: "select",
+				title: "Allow tool: bash\nCommand: git push",
+				options: ["Approve", "Deny"],
+			},
+		],
+	});
+	expect(line()).toHaveTextContent("agent 想运行一条命令");
+	expect(line()).not.toHaveTextContent("Allow tool");
+});
+
 it("等着回答：卡片在时不占地方，收起后写在等什么，点它放回卡片", () => {
 	const { rerender } = mount();
 	set({

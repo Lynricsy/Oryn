@@ -123,6 +123,7 @@ func TestE2EM19Confirm(t *testing.T) {
 	})
 	require.NotNil(t, n.QuickAnswer, "确认卡可在通知上一触作答")
 	require.Len(t, n.QuickAnswer.Options, 2)
+	require.NotNil(t, n.QuickAnswer.High, "删除标高风险")
 	var ans apigen.NotificationAnswerResult
 	s.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 0}, &ans, 200)
 	assert.Equal(t, conv, ans.ThreadID)

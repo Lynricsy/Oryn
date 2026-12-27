@@ -40,14 +40,18 @@ func errAnswerUnconfirmed() error {
 	return errf(CodeAnswerUnconfirmed, "whether the answer was received is unknown")
 }
 
-// goneAnswerLocked 答复提问已经不在时用 key 交来（或核对）的作答：就是答掉它的那次返回 nil，被别的作答答掉的是 ErrUIResolved；
-// 不知道它怎么结束的（进程没了、控制面重启过），也就不知道这次有没有交到。调用方持有 t.mu。
+// goneAnswerLocked 答复提问已经不在时用 key 交来（或核对）的作答：就是答掉它的那次返回 nil，被别的作答答掉的是 ErrUIResolved，
+// 没有人作答就结束的是 ErrUIExpired；不知道它怎么结束的（进程没了、控制面重启过），也就不知道这次有没有交到。调用方持有 t.mu。
 func (t *thread) goneAnswerLocked(id, key string) error {
 	by, ok := t.answered.by(id)
 	switch {
+	case t.answered.ended(id):
+		return ErrUIExpired
 	case ok && key != "" && by == key:
 		return nil
-	case ok || key == "":
+	case ok:
+		return ErrUIResolved
+	case key == "" && !t.answered.unsure(id):
 		return ErrUIResolved
 	}
 	return errAnswerUnconfirmed()
@@ -197,6 +201,7 @@ func (t *thread) answerOf(line []byte) *uiDelivery {
 func (s *Service) failAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if d.sent {
+			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		} else {
 			s.settleAnswerLocked(t, d, errAnswerUndelivered())
@@ -209,6 +214,7 @@ func (s *Service) failAnswersLocked(t *thread) {
 func (s *Service) reconcileAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if !t.live.HasUI(d.id) {
+			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		}
 	}
@@ -234,4 +240,24 @@ func (s *Service) settleAnswerLocked(t *thread, d *uiDelivery, err error) {
 // awaitingReplay 报告 orbd 还可能重放这条线程的待答请求：重新同步没有完成，而进程没有确定不在。调用方持有 t.mu。
 func (s *Service) awaitingReplay(t *thread) bool {
 	return t.unsynced && t.agentStatus != apigen.AgentStatusExited && !orbGoingDown(s.orbState(t.orbID))
+}
+
+// orynDeniesKey 是主人拒绝审批时附的说明上那条审批的 id：说明先送到、拒绝随后交。审批已经不在时不受理（ErrUIResolved），
+// 免得别处已经批了，这里还留下一句「不要做」。写给 Core 之前去掉。
+const orynDeniesKey = "orynDenies"
+
+func deniesOf(frame []byte) string {
+	if !bytes.Contains(frame, []byte(`"`+orynDeniesKey+`"`)) {
+		return ""
+	}
+	var f struct {
+		ID string `json:"orynDenies"`
+	}
+	_ = json.Unmarshal(frame, &f)
+	return f.ID
+}
+
+// awaitsAnswerLocked 报告请求还等着作答：还挂着，也没有一份作答正在送。调用方持有 t.mu。
+func (t *thread) awaitsAnswerLocked(id string) bool {
+	return t.live.HasUI(id) && t.answering[id] == nil
 }
