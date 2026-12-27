@@ -13743,11 +13743,10 @@
 			"other": "没有 diff 记录"
 		},
 		"compare": {
+			"off": "只看编辑记录",
 			"toggle": "完整对比（含 bash 改动）",
-			"note": "可能包含别处的改动",
 			"summary_one": "{{count}} 个文件",
 			"summary_other": "{{count}} 个文件",
-			"pick": "选择一个文件查看这一轮的净变化",
 			"repoEmpty": "没有净变化",
 			"truncated": "文件过多，仅显示前 5000 个。",
 			"unavailable": "完整对比不可用：{{reason}}",
@@ -13798,6 +13797,18 @@
 		"cannot": "{{reason}}，不能撤",
 		"repoCannot": "{{repo}} 不能撤：{{reason}}",
 		"mainRepo": "主仓库"
+	},
+	"diffStack": {
+		"toolbar": "查看改动",
+		"missing": "看不到 {{repo}} 的改动：{{reason}}",
+		"files": "文件列表",
+		"at_one": "{{n}} / {{count}} 个文件",
+		"at_other": "{{n}} / {{count}} 个文件",
+		"more": "更多",
+		"foldAll": "全部收起",
+		"unfoldAll": "全部展开",
+		"prev": "上一处改动",
+		"next": "下一处改动"
 	},
 	"turnShip": {
 		"open": "交付…",
@@ -13883,7 +13894,7 @@
 		"group": {
 			"kept": "撤不了",
 			"edited": "agent 改的",
-			"other": "没有编辑记录",
+			"other": "没有改动记录",
 			"mixed": "不确定是谁改的"
 		},
 		"missingTitle": "部分改动撤不了",
@@ -13970,7 +13981,7 @@
 		"bound": "只能一起撤：{{files}}",
 		"showFiles": "查看文件",
 		"unsure": "可能不是 agent 改的",
-		"unsureHint": "不是用编辑工具改的。可能是 agent 跑的命令，也可能是你或别的程序",
+		"unsureHint": "没有 agent 写它的记录。可能是没记下来，也可能是你或别的程序改的",
 		"mixedHint": "这一轮里你存过文件，或者有别的线程在跑，所以默认不勾",
 		"partial": "只撤一部分，代码可能跑不起来",
 		"scope": "只改工作区的文件，不动对话、提交、暂存区和数据库",

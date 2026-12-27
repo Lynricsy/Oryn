@@ -58,7 +58,16 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 			unavailable(apigen.GitSnapshotGitError)
 			return
 		}
-		writeJSON(w, http.StatusOK, apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated})
+		res := apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated}
+		if idx, err := r.readSnapshotIndex(ctx, loc.top); err == nil {
+			wrote := r.agentWrote(loc.top, idx.find(turn))[turn]
+			for _, f := range files {
+				if wrote[f.Path] || (f.OldPath != nil && wrote[*f.OldPath]) {
+					res.ByAgent = append(res.ByAgent, f.Path)
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, res)
 		return
 	}
 	diff, err := r.fileDiff(ctx, loc.top, repoState{rng: rng}, opts)
