@@ -25,6 +25,19 @@ import {
 import { withoutNerdIcon } from "../lib/title";
 import { indexStore } from "./stores";
 
+/** 正在对话旁边或侧栏里打开着的线程（同一条可能开着两处，计数） */
+const beside = new Map<string, number>();
+
+/** 在旁边打开一条线程期间登记它：提问、完成都看得到，不再弹提示（那条提示正好盖住它顶上的按钮）。返回撤销。 */
+export function watchThread(id: string): () => void {
+	beside.set(id, (beside.get(id) ?? 0) + 1);
+	return () => {
+		const n = (beside.get(id) ?? 1) - 1;
+		if (n > 0) beside.set(id, n);
+		else beside.delete(id);
+	};
+}
+
 /**
  * 正停在这条通知的落点上：线程页、助手对话页，或该线程在助手分区的地址（专职 Bot 的主线是它的落地页、Bot 线程在派出它的 Bot 下）；
  * 没有线程的房间通知（M46，`url = /assistant/rooms/<id>`）停在该房间页时同样算。
@@ -36,6 +49,7 @@ function viewingThreadOf(n: AppNotification): boolean {
 		return room !== null && roomRoute(p) === room;
 	}
 	if (
+		beside.has(n.threadId) ||
 		p === `/t/${n.threadId}` ||
 		p === `/assistant/${n.threadId}` ||
 		p === n.url

@@ -348,6 +348,27 @@ describe("WorkerLayer", () => {
 		expect(dialog.querySelector('[data-run-change="c1"]')).toBeNull();
 	});
 
+	it("提问是表单时不再另写「请填写」：上面已经是这条线程的标题", () => {
+		seed(
+			{ state: "awaiting_input" },
+			{
+				pendingUi: [
+					{
+						type: "extension_ui_request",
+						id: "ui-form",
+						method: "form",
+						html: '<form><p>退避上限用多少？</p><label><input type="radio" name="cap" value="10"> 10 秒</label></form>',
+					} as unknown as ExtensionUiRequest,
+				],
+			},
+		);
+		show(<WorkerLayer threadId={ID} back="返回" onBack={() => {}} />);
+		expect(screen.getByTestId("worker-ask")).toHaveTextContent(
+			"退避上限用多少？",
+		);
+		expect(screen.queryByText("请填写")).toBeNull();
+	});
+
 	it("还没读到时标题和在做什么先在，正文用占位；读到后换成内容", async () => {
 		seed({ state: "working", activity: "写预览防抖" });
 		getThreadStore(ID).setState({ snapshotReceived: false, entries: [] });
