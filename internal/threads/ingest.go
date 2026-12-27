@@ -108,7 +108,7 @@ const imageCostSince = 1798416000000
 // priceImage 给接口没回金额的出图补上按标价估算的花费。走 Responses 的（api 不是 openai-images）记的是整次请求的用量，
 // 不能按图片价算；没有标价的型号不动。
 func (u *usageJSON) priceImage(r *UsageRecord, api string) {
-	if r.Purpose != "image-gen" || api != "openai-images" || r.TS < imageCostSince || r.CostUSD > 0 {
+	if r.Purpose != "image-gen" || api != "openai-images" || r.TS < imageCostSince || u.Cost != nil && u.Cost.Total != 0 {
 		return
 	}
 	t := imageprice.Tokens{Input: float64(r.Input), Output: float64(r.Output)}

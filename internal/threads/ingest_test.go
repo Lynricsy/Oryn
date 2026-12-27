@@ -126,6 +126,7 @@ func TestImageCost(t *testing.T) {
 		"分开":        {line(after, "openai-images", "gpt-image-2", `{"input":1000,"output":2000,"imageTokens":{"input":600,"output":2000}}`), 0.0668},
 		"没收费的失败":    {line(after, "openai-images", "gpt-image-2", `{"input":0,"output":0}`), 0},
 		"接口回了金额":    {line(after, "openai-images", "gpt-image-2", `{"input":1000,"output":2000,"cost":{"total":0.5}}`), 0.5},
+		"金额越界":      {line(after, "openai-images", "gpt-image-2", `{"input":1000,"output":2000,"cost":{"total":-1}}`), 0},
 		"补价之前":      {line("2026-12-27T08:00:00Z", "openai-images", "gpt-image-2", plain), 0},
 		"Responses": {line(after, "openai-responses", "gpt-image-2", plain), 0},
 		"没有标价":      {line(after, "openai-images", "grok-imagine-image-2.0", plain), 0},
