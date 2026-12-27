@@ -279,6 +279,63 @@ describe("正在做的事分得开", () => {
 		expect(above(reader, "book")).toBe(true);
 	});
 
+	it("书还没收下去又换了别的，手也不会先跑到书后面", () => {
+		const puppet = new Puppet(pack(), 1.3);
+		puppet.go("read");
+		puppet.run(1200);
+		puppet.go("web");
+		puppet.run(30);
+		puppet.go("idle");
+		puppet.run(20);
+		const ids = [...sceneOf(puppet).keys()];
+		expect(ids).toContain("book");
+		expect(ids.indexOf("armL:rest")).toBeGreaterThan(ids.indexOf("book"));
+	});
+
+	it("平时画在身子前面的手臂，闲着时在前面，敲键盘时到电脑后面", () => {
+		const own = pack({ "armL:rest": arm(130, { front: true }) });
+		const over = (action: CharacterAction, id: string) => {
+			const puppet = new Puppet(own, 1.3);
+			puppet.go(action);
+			puppet.run(1200);
+			const ids = [...sceneOf(puppet).keys()];
+			return ids.indexOf("armL:rest") > ids.indexOf(id);
+		};
+		expect(over("idle", "body")).toBe(true);
+		expect(over("idle", "hair")).toBe(true);
+		expect(over("edit", "laptop")).toBe(false);
+	});
+
+	it("纸飞机从手里飞出去：手还没换好时没有，没画过举手的也有", () => {
+		const raised: Record<string, LayerPart> = {
+			"armR:wave": arm(200, { front: true, tip: [236, 104] }),
+		};
+		for (const over of [raised, {}]) {
+			const own = pack(over);
+			const puppet = new Puppet(own, 1.3);
+			puppet.go("call");
+			const id = "armR:wave" in over ? "armR:wave" : "armR:rest";
+			const tip = own.parts[id]?.tip;
+			let checked = 0;
+			for (let t = 0; t < 700; t += 20) {
+				puppet.run(20);
+				let hand: readonly number[] | undefined;
+				let plane: readonly number[] | undefined;
+				paintScene(puppet, (part, warp) => {
+					if (part === id && tip) hand = warp(tip[0], tip[1]);
+					if (part === "plane") plane = warp(0, 0);
+				});
+				if (!plane) continue;
+				checked++;
+				expect(hand).toBeDefined();
+				const [x = 0, y = 0] = hand ?? [];
+				const [px = 0, py = 0] = plane;
+				expect(Math.hypot(px - x, py - y)).toBeLessThan(6);
+			}
+			expect(checked).toBeGreaterThan(5);
+		}
+	});
+
 	it("跑命令时手够得到脸才托腮", () => {
 		const armOf = (tip: readonly [number, number]) => {
 			const puppet = new Puppet(

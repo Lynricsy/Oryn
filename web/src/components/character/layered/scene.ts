@@ -116,24 +116,36 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			return body(x, y + gone * 34 + lift * (1 - ease((out - 0.42) / 0.58)));
 		});
 	};
-	const oneArm = (
-		side: "L" | "R",
-		pose: ArmArt,
-		front: boolean,
-		swing: number,
-	) => {
+	/** 现在显示哪张手臂，换手时带着转多少度。 */
+	const posture = (side: "L" | "R") => {
+		const { was, now, k } = puppet.arms[side];
+		const done = ease(k);
+		// 换手不淡入淡出：带着动作，在一帧里换掉
+		const shown = was && k < 0.45 ? was : now;
+		const changing = was !== null && k < 1;
+		/** 换手走到哪：0 是到位。 */
+		const away = changing ? (shown === was ? done : 1 - done) : 0;
+		const angleOf = (pose: ArmArt) =>
+			parts[`arm${side}:${pose}`]?.angle ??
+			parts[`arm${side}:rest`]?.angle ??
+			0;
+		const swing =
+			!changing || parts[`arms:${was}`] || parts[`arms:${now}`]
+				? 0
+				: (angleOf(now) - angleOf(was)) *
+					0.5 *
+					(shown === was ? done : done - 1);
 		// 没画过的姿势退回平时那只
-		const id = parts[`arm${side}:${pose}`]
-			? `arm${side}:${pose}`
+		const id = parts[`arm${side}:${shown}`]
+			? `arm${side}:${shown}`
 			: `arm${side}:rest`;
+		return { shown, away, swing, id };
+	};
+	/** 单只手臂绕肩转、带着手走。 */
+	const armWarp = (side: "L" | "R", id: string, swing: number): Warp | null => {
 		const part = parts[id];
-		if (!part?.pivot) return;
+		if (!part?.pivot) return null;
 		const resting = id.endsWith(":rest");
-		// 扶着东西时，平时的手挪到前面画；另画了一张手的，袖子留在后面
-		const hand =
-			resting && parts[`hand${side}:rest`] ? `hand${side}:rest` : null;
-		const ahead = resting ? puppet.held !== null : !!part.front;
-		if (hand ? front && !ahead : front !== ahead) return;
 		const shoulder = part.pivot;
 		const wrist = part.tip ?? shoulder;
 		const dx = wrist[0] - shoulder[0];
@@ -145,7 +157,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			v(`${side}Y`),
 			v(`${side}R`),
 		];
-		const move: Warp = (x0, y0) => {
+		return (x0, y0) => {
 			let [x, y] = bent(x0, y0);
 			const along = ease(
 				clamp(((x - shoulder[0]) * dx + (y - shoulder[1]) * dy) / length2) *
@@ -163,36 +175,27 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			y += slideY * along * loose;
 			return body(x, y, resting ? 1 - along * 0.92 : 1);
 		};
-		if (!hand || !front) paint(id, move);
-		if (hand && front === ahead) paint(hand, move, { free: true });
 	};
 	const arms = (front: boolean) => {
 		for (const side of ["L", "R"] as const) {
-			const { was, now, k } = puppet.arms[side];
-			const done = ease(k);
-			// 换手不淡入淡出：带着动作，在一帧里换掉
-			const shown = was && k < 0.45 ? was : now;
-			const changing = was !== null && k < 1;
+			const { shown, away, swing, id } = posture(side);
 			if (parts[`arms:${shown}`]) {
-				if (side === "L")
-					bothArms(
-						shown,
-						front,
-						changing ? (shown === was ? done : 1 - done) : 0,
-					);
+				if (side === "L") bothArms(shown, front, away);
 				continue;
 			}
-			const angleOf = (pose: ArmArt) =>
-				parts[`arm${side}:${pose}`]?.angle ??
-				parts[`arm${side}:rest`]?.angle ??
-				0;
-			const swing =
-				!changing || parts[`arms:${was}`] || parts[`arms:${now}`]
-					? 0
-					: (angleOf(now) - angleOf(was)) *
-						0.5 *
-						(shown === was ? done : done - 1);
-			oneArm(side, shown, front, swing);
+			const move = armWarp(side, id, swing);
+			if (!move) continue;
+			const resting = id.endsWith(":rest");
+			const forward = !!parts[id]?.front;
+			// 扶着东西时，平时的手挪到前面画；另画了一张手的，袖子留在后面。敲键盘时手在电脑后面
+			const ahead = resting
+				? puppet.held.size > 0 || (forward && v("laptop") < 0.3)
+				: forward;
+			const hand = `hand${side}:rest`;
+			if (resting && parts[hand]) {
+				if (!front) paint(id, move);
+				if (front === ahead) paint(hand, move, { free: true });
+			} else if (front === ahead) paint(id, move);
 		}
 	};
 
@@ -321,11 +324,14 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	/** 纸飞机：先捏在举起的手里，扔出去越飞越远。 */
 	const plane = () => {
 		const fly = v("plane");
-		const hand = parts["armR:wave"];
-		if (fly < 0 || fly >= 1 || !hand?.tip || puppet.arms.R.now !== "wave")
-			return;
+		const { shown, swing, id } = posture("R");
+		// 手举起来了才有飞机；没画过举手的，从平时那只手里飞出去
+		if (fly < 0 || fly >= 1 || shown !== "wave") return;
+		const tip = parts[id]?.tip ?? parts[id]?.pivot;
+		const move = armWarp("R", id, swing);
+		if (!tip || !move) return;
 		const out = 1 - (1 - fly) ** 2;
-		const [hx, hy] = body(hand.tip[0] + v("RX"), hand.tip[1] + 10 + v("RY"));
+		const [hx, hy] = move(tip[0], tip[1]);
 		const at: Point = [hx + out * 86, hy - out * 88 + sin(fly * 5) * 6];
 		const size = 1.15 - out * 0.6;
 		paint(

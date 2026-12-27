@@ -97,8 +97,8 @@ export class Puppet {
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
-	/** 手扶着什么：这时平时的手画在它前面。 */
-	held: Held | null = null;
+	/** 手扶着哪些还立着的东西：这时平时的手画在前面。 */
+	readonly held = new Set<Held>();
 	/** 换嘴形走了多少，0 到 1。 */
 	mouthK = 1;
 	/** 出现了多少秒。 */
@@ -228,8 +228,9 @@ export class Puppet {
 		}
 		this.eye = to.eye;
 		// 手里的东西还立着就不松手，不然手会一下跑到后面去
-		if (to.grip) this.held = to.grip;
-		else if (this.held && this.springs[this.held].x < 0.3) this.held = null;
+		if (to.grip) this.held.add(to.grip);
+		for (const id of this.held)
+			if (id !== to.grip && this.springs[id].x < 0.3) this.held.delete(id);
 		if (this.mouth !== to.mouth) {
 			this.mouth = to.mouth;
 			this.mouthK = 0;
