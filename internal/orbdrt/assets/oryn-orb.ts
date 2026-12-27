@@ -3605,25 +3605,31 @@ function withoutInheritedGuide(base: string[], head: string): string[] {
 
 // 转录按用户消息切分；连续的 user 共用首条的 entryId。只沿当前分支回溯，
 // 不用 RPC 命令 id（排队、插话、本地处理与实际写入的消息并非一一对应）。
-// replied 表示那条 user 之后已经有回复：不是刚开始的一轮。
+// cut：遇到了技能或 `/clear` 的边界；这时 turn 为空就是不属于任何一轮。
+// replied：这一轮在当前这条助手消息之前已经有过回复，不是刚开头。
 function snapshotTurn(ctx: ExtensionContext, lastLeaf: string | undefined) {
 	const sm = ctx.sessionManager;
 	let turn = "";
 	let toolsRan = false;
 	let replied = false;
-	for (let e = sm.getLeafEntry(); e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
+	let cut = false;
+	const leaf = sm.getLeafEntry();
+	for (let e = leaf; e; e = e.parentId ? sm.getEntry(e.parentId) : undefined) {
 		// 没有新 user 就不必再沿旧分支回溯；连续 user 仍要追溯到第一条。
 		if (!turn && e.id === lastLeaf) break;
-		if (e.type === "custom_message" && e.customType === "skill-prompt") break;
+		if (e.type === "reset_boundary" || (e.type === "custom_message" && e.customType === "skill-prompt")) {
+			cut = true;
+			break;
+		}
 		if (e.type !== "message") continue;
 		if (e.message.role === "user") turn = e.id;
 		else if (e.message.role === "assistant" || e.message.role === "toolResult") {
 			if (turn) break;
-			replied = true;
-			if (e.message.role === "toolResult") toolsRan = true;
+			if (e !== leaf) replied = true;
+			if (e.message.role === "toolResult") toolsRan = replied = true;
 		}
 	}
-	return { turn, toolsRan, replied };
+	return { turn, toolsRan, replied, cut };
 }
 
 // 主人在界面上撤回、恢复过的文件改动，由主 agent 的下一轮开头附一条说明告诉它，不另起一轮。说过哪些记在这条说明的
@@ -3664,12 +3670,6 @@ async function undoNotice(sock: string, ctx: ExtensionContext): Promise<BeforeAg
 	}
 }
 
-// 只看不改的工具。别的（包括认不出的）一律当成会改文件。
-const READ_ONLY_TOOLS = new Set([
-	"read", "grep", "glob", "find", "web_search", "todo", "ask", "list_refs", "load_tools", "list_artifacts", "list_artifact_versions",
-	"read_artifact", "read_artifact_guide", "read_artifact_comments", "read_artifact_data",
-]);
-
 // message_end 与 agent_end 是异步通知，只有 tool_call 在工具执行前被 Core 等待。
 // 首拍与收拍共用队列；工具只放行已确认的边界。断线或迟到时宁可没有对比也不补拍。
 function registerTurnSnapshots(pi: ExtensionAPI) {
@@ -3683,22 +3683,8 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 	let lastLeaf: string | undefined;
 	let pendingUser: Promise<void> | undefined;
 	let missedStart = false;
-	let resumed = ""; // 收尾后又动了手的一轮；这一段结束时清掉
 	let tail = Promise.resolve();
-	// 收尾之后没有新的用户消息又接着干（顾问插话、重试、换进程后被唤醒），改动不在已经收尾的快照里。
-	// 动手之前先让 orbd 记下，那一轮就不能撤；结束时再报一次，没记上的那时补上。
-	const noteResumed = (turn: string, end: boolean) => {
-		tail = tail.then(async () => {
-			try {
-				const params = { threadId, turn, end };
-				const reply = await artifactSockCall(sock, { method: "snapshot.resumed", params }, AbortSignal.timeout(10_000));
-				if (!reply.ok) throw new Error(`${reply.code}: ${reply.message}`);
-			} catch (err) {
-				console.error("oryn-orb: snapshot.resumed failed:", err);
-			}
-		});
-	};
-	const enqueue = (turn: string, phase: "start" | "end", missed = false) => {
+	const enqueue = (turn: string, phase: "start" | "resume" | "end", missed = false) => {
 		const params = { threadId, turn, phase, token: crypto.randomUUID() };
 		const before = executions;
 		// 从入队开始计时，不能把卡在上一轮收拍后面的等待另算。
@@ -3726,23 +3712,28 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 		});
 	};
 	const observe = (ctx: ExtensionContext, late = false) => {
-		const fresh = lastLeaf === undefined;
-		const { turn, toolsRan, replied } = snapshotTurn(ctx, lastLeaf);
+		const { turn, toolsRan, replied, cut } = snapshotTurn(ctx, lastLeaf);
 		lastLeaf = ctx.sessionManager.getLeafId() ?? undefined;
-		if (!turn || turn === current) return;
-		if (fresh && replied) {
-			// 换过进程，接着的是以前的一轮：不重拍，免得毁掉它收过尾的快照
-			current = turn;
+		// 没停下就插进来一个技能：它没有自己的一轮，但也不算上一轮的，先收尾
+		if (!turn && cut && current && !sealed) {
 			sealed = true;
-			return;
+			enqueue(current, "end", late || toolsRan);
 		}
+		if (!turn || turn === current) return;
 		late ||= missedStart;
 		missedStart = false;
 		// 插话和 follow_up 可能在同一个 run 内送达，没有终态 agent_end。
 		if (current && !sealed) enqueue(current, "end", late || toolsRan);
 		current = turn;
+		// 进程重启、或对话退回到更早的一轮之后又被叫起来：开头早就拍过，当成已经收尾，真要动手时再重开。
+		sealed = replied;
+		if (!replied) enqueue(turn, "start", late);
+	};
+	// 收尾之后又要执行工具（顾问插话、后台任务把 agent 叫起来）：同一轮接着记。没有用户消息的技能回合不属于它。
+	const resume = (ctx: ExtensionContext, late = false) => {
+		if (!sealed || snapshotTurn(ctx, undefined).turn !== current) return;
 		sealed = false;
-		enqueue(turn, "start", late || toolsRan);
+		enqueue(current, "resume", late);
 	};
 
 	pi.on("message_end", async (event, ctx) => {
@@ -3760,20 +3751,14 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 		if (ctx?.agent.kind !== "main") return;
 		if (pendingUser) await pendingUser;
 		observe(ctx);
-		if (sealed && !READ_ONLY_TOOLS.has(event.toolName)) {
-			// 按当前分支找，不用 current：技能开启的回合没有用户消息，不能算到上一轮头上
-			const { turn } = snapshotTurn(ctx, undefined);
-			if (turn && turn !== resumed) {
-				resumed = turn;
-				noteResumed(turn, false);
-			}
-		}
+		resume(ctx);
 		await tail;
 	});
 	pi.on("tool_execution_start", (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		executions++;
 		observe(ctx, true);
+		resume(ctx, true);
 		if (!current || sealed) missedStart = true;
 	});
 	pi.on("agent_end", (event, ctx) => {
@@ -3783,10 +3768,7 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 			sealed = true;
 			enqueue(current, "end");
 		}
-		if (resumed) {
-			noteResumed(resumed, true);
-			resumed = "";
-		}
+		missedStart = false; // 工具都停了，不会再混进下一轮的开头
 		// 不阻塞同一通知上的设计副本封存等其他处理器；下轮 tool_call 会等待队列。
 	});
 	pi.on("session_shutdown", () => tail);

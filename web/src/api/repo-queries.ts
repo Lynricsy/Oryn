@@ -4,6 +4,7 @@
  * 仓库查询失效，WS 每次重新连上时让全部项目的仓库查询失效。
  */
 import {
+	queryOptions,
 	useInfiniteQuery,
 	useMutation,
 	useQuery,
@@ -254,6 +255,22 @@ export function useRepoCommitDiff(
 	});
 }
 
+/** 某个 ref 下全部文件的路径，供按文件名找；`enabled` 为假时不请求。 */
+export function useRepoPaths(projectId: string, ref: string, enabled: boolean) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "paths", ref] as const,
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/paths", {
+					params: { path: { id: projectId }, query: ref ? { ref } : {} },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
 /** 某个 ref 下的目录或文件（ref 缺省 = 基线分支；path "" = 根）；lastCommits 给目录子项找最后提交。 */
 export function useRepoTree(
 	projectId: string,
@@ -261,7 +278,17 @@ export function useRepoTree(
 	path: string,
 	lastCommits = true,
 ) {
-	return useQuery({
+	return useQuery(repoTreeQuery(projectId, ref, path, lastCommits));
+}
+
+/** {@link useRepoTree} 的查询参数；文件树一次查多个目录时直接用。 */
+export function repoTreeQuery(
+	projectId: string,
+	ref: string | undefined,
+	path: string,
+	lastCommits: boolean,
+) {
+	return queryOptions({
 		queryKey: repoKeys.tree(projectId, ref, path, lastCommits),
 		queryFn: () =>
 			unwrap(
