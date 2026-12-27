@@ -58,6 +58,7 @@ import {
 	swapFailKey,
 	swapStageKey,
 } from "../../lib/orb-swap";
+import { threadFailureText } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import {
 	archiveFailLabel,
@@ -343,7 +344,7 @@ function FaultNotice({
 			},
 		);
 	};
-	// 两个按钮带 key：重启中只剩日志钮，不让 React 把重启钮的节点（连同焦点与配色过渡）挪给它
+	// 重启中两个按钮都留在原处，重启钮变灰，不让日志钮跳位
 	const logButton = (
 		<button
 			key="log"
@@ -358,6 +359,7 @@ function FaultNotice({
 		<button
 			key="restart"
 			type="button"
+			disabled={Boolean(pending)}
 			onClick={restart}
 			className={`${FAULT_ACTION} text-accent-ink text-sm hover:bg-accent-soft`}
 		>
@@ -379,6 +381,7 @@ function FaultNotice({
 					}
 				>
 					{logButton}
+					{restartButton}
 				</FaultLine>
 			) : step === "recovered" ? (
 				<FaultLine
@@ -404,8 +407,8 @@ function FaultNotice({
 						</>
 					}
 				>
-					{restartButton}
 					{logButton}
+					{restartButton}
 				</FaultLine>
 			) : (
 				<FaultLine
@@ -418,8 +421,8 @@ function FaultNotice({
 						</>
 					}
 				>
-					{restartButton}
 					{logButton}
+					{restartButton}
 				</FaultLine>
 			)}
 			<div className="px-3 empty:hidden">
@@ -897,6 +900,9 @@ function OrbSection({ threadId }: { threadId: string }) {
 	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
 	const memValues = useMemo(() => samples.map((x) => x.memUsedMB), [samples]);
 	const layer = useInfoLayer("machine");
+	const threadError = useThread(threadId, (s) => s.thread?.error);
+	const failure =
+		threadError?.kind === "orb_failed" ? threadFailureText(t, threadError) : "";
 	if (!orb) {
 		if (workspace)
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
@@ -928,14 +934,17 @@ function OrbSection({ threadId }: { threadId: string }) {
 	const last = samples[samples.length - 1];
 	const lastCpu = last ? cpuShare(last) : undefined;
 	const broken = orb.state === "failed" && !runner;
-	const why = broken ? orb.failureReason : undefined;
-	const lost = why ? lostReasonKey(why) : null;
+	const raw = broken ? orb.failureReason : undefined;
+	const lost = raw ? lostReasonKey(raw) : null;
+	const why = broken
+		? failure || (lost ? t(lost, { detail: "" }) : raw)
+		: undefined;
 	const meters = last !== undefined && !stopped && !broken;
 	return (
 		<>
 			<section
 				data-testid="info-machine"
-				className="shrink-0 overflow-hidden rounded-lg bg-raised"
+				className={`shrink-0 overflow-hidden rounded-lg ${broken ? "bg-err/8" : "bg-raised"}`}
 			>
 				{/* 按 orb 而不是按服务挂载：重启的服务恢复后离开故障列表，提示行仍要把结果说完 */}
 				<FaultNotice
@@ -966,7 +975,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 						/>
 						<span className="min-w-0 flex-1">
 							<span className="block truncate font-semibold text-[1rem] leading-5">
-								{stateLabel}
+								{broken ? t("env.orbFailed") : stateLabel}
 							</span>
 							<span className="block truncate text-faint text-xs leading-[17px]">
 								{runner && t("runner.label")}
@@ -1030,10 +1039,11 @@ function OrbSection({ threadId }: { threadId: string }) {
 				</div>
 				{why && (
 					<p
-						className="m-0 px-3 pb-3 text-err text-sm leading-5 [overflow-wrap:anywhere]"
+						className="m-0 pr-3 pb-3 pl-[3.875rem] text-fg text-sm leading-5 [overflow-wrap:anywhere]"
+						title={raw}
 						data-testid="info-machine-why"
 					>
-						{lost ? t(lost, { detail: "" }) : why}
+						{why}
 					</p>
 				)}
 				<div className="px-3 pb-3 empty:hidden">
@@ -1150,7 +1160,7 @@ const STATUS_ICON: Record<
 	TodoItem["status"],
 	{ icon: IconName; fill?: boolean; className: string }
 > = {
-	pending: { icon: "circle", className: "text-ghost" },
+	pending: { icon: "circle", className: "text-faint" },
 	in_progress: { icon: "circleHalf", className: "text-accent" },
 	completed: { icon: "checkCircle", fill: true, className: "text-ok" },
 	abandoned: { icon: "minusCircle", className: "text-faint" },
@@ -1340,6 +1350,15 @@ function TodoSection({ threadId }: { threadId: string }) {
 			)}
 			{closed.length > 0 && (
 				<SettledFold
+					lead={
+						<Icon
+							name="checkCircle"
+							size={18}
+							weight="fill"
+							aria-hidden
+							className="text-ok"
+						/>
+					}
 					count={closed.length}
 					open={open}
 					onToggle={() => setOpen((v) => !v)}
@@ -1418,13 +1437,15 @@ function TodoBar({ tasks }: { tasks: readonly TodoItem[] }): ReactNode {
 		tasks.filter((x) => x.status === status).length;
 	const segs = [
 		...Array<string>(count("completed")).fill("bg-ok"),
-		...Array<string>(count("in_progress")).fill("bg-accent"),
+		...Array<string>(count("in_progress")).fill(
+			"border border-accent bg-accent/15",
+		),
 		...Array<string>(count("pending")).fill("bg-fg/10"),
 	];
 	return (
 		<div
 			aria-hidden
-			className={`mx-2 mt-0.5 mb-2 flex h-1 overflow-hidden rounded-full ${segs.length > 24 ? "" : "gap-0.5"}`}
+			className={`mx-2 mt-0.5 mb-2 flex h-1.5 ${segs.length > 24 ? "" : "gap-0.5"}`}
 		>
 			{segs.map((c, i) => (
 				<i
@@ -1579,6 +1600,12 @@ function SubagentSection({ threadId }: { threadId: string }) {
 			</ul>
 			{folded.length > 0 && (
 				<SettledFold
+					lead={
+						// 摆在头像那一列的正中
+						<span aria-hidden className="mx-[7px]">
+							<SubagentFace agent={folded[0]?.row.agent ?? ""} size={18} />
+						</span>
+					}
 					count={folded.length}
 					open={open}
 					onToggle={() => setOpen((v) => !v)}

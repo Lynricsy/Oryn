@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi } from "zustand";
 import { getThreadStore, type ThreadStore } from "../../state/stores";
+import { Icon } from "../ui/icons";
 
 /** 已结束的条目静置这么久后收起。 */
 export const SETTLE_MS = 60_000;
@@ -91,10 +92,13 @@ export function useSettled(
 
 /** 分组末尾的折叠行：收起时报已结束的条数，展开后可再收起。 */
 export function SettledFold({
+	lead,
 	count,
 	open,
 	onToggle,
 }: {
+	/** 行首的小图标或头像 */
+	lead?: ReactNode;
 	count: number;
 	open: boolean;
 	onToggle: () => void;
@@ -105,9 +109,16 @@ export function SettledFold({
 			type="button"
 			aria-expanded={open}
 			onClick={onToggle}
-			className="mt-px flex min-h-8 w-full items-center rounded-md px-2 pointer-coarse:min-h-11 text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-muted"
+			className="mt-px flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 pointer-coarse:min-h-11 text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-muted"
 		>
+			{lead}
 			{open ? t("panel.settledHide") : t("panel.settledShow", { n: count })}
+			<Icon
+				name="chevronRight"
+				size={12}
+				aria-hidden
+				className={`-ml-1 transition-[rotate] duration-150 motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+			/>
 		</button>
 	);
 }
