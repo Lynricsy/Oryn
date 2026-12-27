@@ -131,8 +131,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace",
 		"mountThreadLinkedRepo")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
-	set("threads", opRead, none, "listThreadChecks")
-	set("threads", opDeny, deny(denyHuman), "startThreadCheck", "cancelThreadCheck")
+	set("threads", opRead, none, "listThreadChecks", "getThreadReview")
+	set("threads", opDeny, deny(denyHuman), "putThreadReview", "actOnThreadReview")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
@@ -177,7 +177,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
 	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff", "getOrbGitSnapshotDiff")
-	set("thread-files", opDeny, deny(denyHuman), "listOrbGitTurns", "previewOrbTurnUndo", "getOrbTurnUndoDiff", "undoOrbTurns", "restoreOrbTurnUndo")
+	set("thread-files", opDeny, deny(denyHuman), "listOrbGitTurns", "getOrbTurnShip", "getOrbTurnShipped", "previewOrbTurnUndo", "getOrbTurnUndoDiff", "undoOrbTurns", "restoreOrbTurnUndo")
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",

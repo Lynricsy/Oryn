@@ -22,7 +22,14 @@ import (
 // gitIn 在 dir 里执行真实 git（HOME 指向测试 $HOME，不读用户自己的全局配置）。
 func gitIn(t *testing.T, home, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	out, err := gitTry(home, dir, args...)
+	require.NoError(t, err, "git %v: %s", args, out)
+	return strings.TrimSpace(out)
+}
+
+func gitTry(home, dir string, args ...string) (string, error) {
+	// 关掉自动维护：commit 之后 git 会在后台跑 maintenance，可能把正在建的工作树登记当成失效的清掉
+	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
@@ -31,8 +38,7 @@ func gitIn(t *testing.T, home, dir string, args ...string) string {
 		"GIT_AUTHOR_DATE=2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",
 	)
 	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %v: %s", args, out)
-	return strings.TrimSpace(string(out))
+	return string(out), err
 }
 
 func writeFile(t *testing.T, path string, data string) {

@@ -52,6 +52,7 @@ const SPACE: Schemas["Space"] = {
 	goal: "",
 	projectId: PROJECT,
 	notifyLevel: "important",
+	reviewMode: "off",
 	threadId: A,
 	createdAt: 1,
 	updatedAt: 1,

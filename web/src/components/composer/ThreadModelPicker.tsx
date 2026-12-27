@@ -22,6 +22,8 @@ import {
 	targetKey,
 } from "../model-picker/ModelPicker";
 import { ModelPickerPopover } from "../model-picker/ModelPickerPopover";
+import { type PickSide, useReviewPicker } from "../review/pick";
+import { useThreadReviewPicking } from "../review/thread-pick";
 import { Spinner } from "../ui/primitives";
 import {
 	refreshState,
@@ -34,6 +36,7 @@ import {
 export function ThreadModelPicker({
 	threadId,
 	initialQuery,
+	checker,
 	onClose,
 	side = "top",
 	align = "end",
@@ -41,6 +44,8 @@ export function ThreadModelPicker({
 	threadId: string;
 	/** 打开时预填的筛选词（`/model <选择器>` 解析不出时带过来） */
 	initialQuery?: string;
+	/** 先看「谁来查」 */
+	checker?: boolean;
 	onClose: () => void;
 	/** 弹层方向：缺省锚在输入坞模型按钮上方、右缘对齐；主线页头里向下展开 */
 	side?: "top" | "bottom";
@@ -93,6 +98,14 @@ export function ThreadModelPicker({
 			setError(e);
 		}
 	};
+	const [pickSide, setPickSide] = useState<PickSide>(
+		checker ? "checker" : "doer",
+	);
+	const reviewed = useReviewPicker(
+		useThreadReviewPicking(threadId),
+		pickSide,
+		setPickSide,
+	);
 	const setLevel = async (level: string) => {
 		setError(null);
 		try {
@@ -134,25 +147,28 @@ export function ThreadModelPicker({
 			onClose={onClose}
 			testId="thread-model-picker"
 		>
-			<ModelPicker
-				entries={entries}
-				entriesLabel={t("model.roles")}
-				selected={selected}
-				thinking={thinking}
-				initialQuery={initialQuery}
-				error={error ?? view.error}
-				onPick={(target) => {
-					if (target.kind === "entry") {
-						const slot = slotOf(target);
-						if (!slot) return;
-						if (slot.id !== view.currentId) requestRole(threadId, slot);
-						onClose();
-						return;
-					}
-					const m = modelOf(target);
-					if (m) void chooseModel(m);
-				}}
-			/>
+			{reviewed.picker ?? (
+				<ModelPicker
+					foot={reviewed.foot}
+					entries={entries}
+					entriesLabel={t("model.roles")}
+					selected={selected}
+					thinking={thinking}
+					initialQuery={initialQuery}
+					error={error ?? view.error}
+					onPick={(target) => {
+						if (target.kind === "entry") {
+							const slot = slotOf(target);
+							if (!slot) return;
+							if (slot.id !== view.currentId) requestRole(threadId, slot);
+							onClose();
+							return;
+						}
+						const m = modelOf(target);
+						if (m) void chooseModel(m);
+					}}
+				/>
+			)}
 		</ModelPickerPopover>
 	);
 }

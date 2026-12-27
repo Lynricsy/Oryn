@@ -49,6 +49,7 @@ import {
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
+import { modelErrorKind } from "../../lib/model-error";
 import {
 	describeOrynHeader,
 	type NoticeTopic,
@@ -56,6 +57,7 @@ import {
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
+	type OrynReportReview,
 	type OrynResearchFinding,
 	type OrynTone,
 	orynOpen,
@@ -75,6 +77,7 @@ import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
+import { shipText } from "../../lib/turn-ship";
 import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
@@ -117,6 +120,8 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { ReportReview } from "../review/ReportReview";
+import { ReviewNow } from "../review/ReviewNow";
 import { AskRecord } from "../thread/AskRecord";
 import {
 	AskProse,
@@ -134,12 +139,14 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
+import { PlainError } from "../ui/PlainError";
 import {
 	Button,
 	describeError,
 	Menu,
 	type MenuItem,
 	ThreadStateIcon,
+	threadStateLabel,
 } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
@@ -161,7 +168,7 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { type ModelRetry, modelErrorKind } from "./retry-errors";
+import type { ModelRetry } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
@@ -854,12 +861,14 @@ function ThreadReport({
 	state,
 	content,
 	error,
+	review,
 }: {
 	threadId: string;
 	title: string;
 	state: string;
 	content: string;
 	error?: string;
+	review?: OrynReportReview;
 }) {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
@@ -870,7 +879,11 @@ function ThreadReport({
 	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
 	const aboutReport = state === "unknown" || state === "report_unconfirmed";
 	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
-	const stateText = t(`threadState.${now}`, { defaultValue: now });
+	const check = aboutReport ? undefined : thread?.review;
+	const stateText =
+		now in STATE_KNOWN
+			? threadStateLabel(t, now, thread?.error, check)
+			: t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
 			<Link
@@ -879,26 +892,29 @@ function ThreadReport({
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
 				{!aboutReport && (thread || now in STATE_KNOWN) ? (
-					<ThreadStateIcon state={now} size={13} />
+					<ThreadStateIcon state={now} size={13} review={check} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
 				<span aria-hidden className="shrink-0 font-normal text-faint">
 					{stateText}
 				</span>
 			</Link>
+			{review && <ReportReview review={review} />}
 			{content.trim() && (
 				<blockquote className="min-w-0 border-border-strong border-l-2 pl-3 text-muted">
 					<Markdown text={content} />
 				</blockquote>
 			)}
 			{error && (
-				<p
+				<div
 					data-testid="thread-report-error"
-					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
+					className="flex min-w-0 items-start gap-1.5 text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0 whitespace-pre-line">{error}</span>
-				</p>
+					<div className="min-w-0 flex-1">
+						<PlainError message={error} />
+					</div>
+				</div>
 			)}
 		</div>
 	);
@@ -941,16 +957,19 @@ function UserMessage({
 	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
 	const receipt = auto ? null : parseViewReceipt(text);
-	const started = auto || receipt ? null : startedByOwner(text);
+	// 交付一轮改动的消息：气泡里只写动作与去向，发给 agent 的步骤不展开
+	const ship = auto || receipt ? null : shipText(text, t);
+	const started = auto || receipt || ship ? null : startedByOwner(text);
 	const shown =
 		receipt?.display ??
+		ship ??
 		(auto?.header.kind === "agent"
 			? auto.body
 			: started
 				? started.body || started.title
 				: text);
 	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
-	const rewindable = !auto && !receipt && !started;
+	const rewindable = !auto && !receipt && !ship && !started;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -1187,6 +1206,7 @@ function AutoMessage({
 							state={h.state}
 							content={report.content}
 							error={report.error}
+							review={report.review}
 						/>
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
@@ -2034,6 +2054,9 @@ function TurnMeta({
 						userEntryId={latest.userEntryId}
 					/>
 				)}
+				{latest && !ctx.readOnly && (
+					<ReviewNow threadId={ctx.threadId} className={LATEST_ACTION} />
+				)}
 				{canRegenerate && (
 					<button
 						type="button"
@@ -2545,7 +2568,7 @@ function AnswerVersions({
 	);
 }
 
-/** 没恢复的模型错误：认得出原因时先用一句话说明，原文跟在下面。 */
+/** 没恢复的模型错误。 */
 function ModelError({
 	message,
 	attempts,
@@ -2555,18 +2578,15 @@ function ModelError({
 	attempts: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const kind = modelErrorKind(message);
 	return (
 		<Callout tone="err" icon="alert">
-			{kind
-				? t("transcript.error", {
-						message: t(`transcript.modelError.${kind}`),
-					})
-				: t("transcript.error", { message })}
-			{attempts > 1 && t("transcript.modelError.attempts", { count: attempts })}
-			{kind && (
-				<div className="mt-0.5 break-words text-muted text-xs">{message}</div>
-			)}
+			<PlainError
+				message={message}
+				note={
+					attempts > 1 &&
+					t("transcript.modelError.attempts", { count: attempts })
+				}
+			/>
 		</Callout>
 	);
 }

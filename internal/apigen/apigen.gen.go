@@ -2744,6 +2744,30 @@ func (e GitSnapshotReason) Valid() bool {
 	}
 }
 
+// Defines values for GitTurnShipFileState.
+const (
+	GitTurnShipFileStateLanded   GitTurnShipFileState = "landed"
+	GitTurnShipFileStatePushed   GitTurnShipFileState = "pushed"
+	GitTurnShipFileStateToCommit GitTurnShipFileState = "to_commit"
+	GitTurnShipFileStateToPush   GitTurnShipFileState = "to_push"
+)
+
+// Valid indicates whether the value is a known member of the GitTurnShipFileState enum.
+func (e GitTurnShipFileState) Valid() bool {
+	switch e {
+	case GitTurnShipFileStateLanded:
+		return true
+	case GitTurnShipFileStatePushed:
+		return true
+	case GitTurnShipFileStateToCommit:
+		return true
+	case GitTurnShipFileStateToPush:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthMetric.
 const (
 	ActiveEnergy     HealthMetric = "activeEnergy"
@@ -6764,6 +6788,27 @@ func (e SpaceNotifyLevel) Valid() bool {
 	}
 }
 
+// Defines values for SpaceReviewMode.
+const (
+	SpaceReviewAll  SpaceReviewMode = "all"
+	SpaceReviewAuto SpaceReviewMode = "auto"
+	SpaceReviewOff  SpaceReviewMode = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceReviewMode enum.
+func (e SpaceReviewMode) Valid() bool {
+	switch e {
+	case SpaceReviewAll:
+		return true
+	case SpaceReviewAuto:
+		return true
+	case SpaceReviewOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHAuditEntryKind.
 const (
 	SSHAuditConnect   SSHAuditEntryKind = "connect"
@@ -7307,6 +7352,150 @@ func (e ThreadRefStatus) Valid() bool {
 	case ThreadRefOk:
 		return true
 	case ThreadRefUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewReason.
+const (
+	ThreadReviewReasonAgent       ThreadReviewReason = "agent"
+	ThreadReviewReasonBroke       ThreadReviewReason = "broke"
+	ThreadReviewReasonEnv         ThreadReviewReason = "env"
+	ThreadReviewReasonQuota       ThreadReviewReason = "quota"
+	ThreadReviewReasonRounds      ThreadReviewReason = "rounds"
+	ThreadReviewReasonSame        ThreadReviewReason = "same"
+	ThreadReviewReasonSilent      ThreadReviewReason = "silent"
+	ThreadReviewReasonTimeout     ThreadReviewReason = "timeout"
+	ThreadReviewReasonUnsupported ThreadReviewReason = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewReason enum.
+func (e ThreadReviewReason) Valid() bool {
+	switch e {
+	case ThreadReviewReasonAgent:
+		return true
+	case ThreadReviewReasonBroke:
+		return true
+	case ThreadReviewReasonEnv:
+		return true
+	case ThreadReviewReasonQuota:
+		return true
+	case ThreadReviewReasonRounds:
+		return true
+	case ThreadReviewReasonSame:
+		return true
+	case ThreadReviewReasonSilent:
+		return true
+	case ThreadReviewReasonTimeout:
+		return true
+	case ThreadReviewReasonUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewActionRequestAction.
+const (
+	ReviewAccept ThreadReviewActionRequestAction = "accept"
+	ReviewAgain  ThreadReviewActionRequestAction = "again"
+	ReviewCheck  ThreadReviewActionRequestAction = "check"
+	ReviewSkip   ThreadReviewActionRequestAction = "skip"
+	ReviewStop   ThreadReviewActionRequestAction = "stop"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewActionRequestAction enum.
+func (e ThreadReviewActionRequestAction) Valid() bool {
+	switch e {
+	case ReviewAccept:
+		return true
+	case ReviewAgain:
+		return true
+	case ReviewCheck:
+		return true
+	case ReviewSkip:
+		return true
+	case ReviewStop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewState.
+const (
+	ThreadReviewStateAccepted ThreadReviewState = "accepted"
+	ThreadReviewStateAsking   ThreadReviewState = "asking"
+	ThreadReviewStateChecking ThreadReviewState = "checking"
+	ThreadReviewStateFixing   ThreadReviewState = "fixing"
+	ThreadReviewStateIdle     ThreadReviewState = "idle"
+	ThreadReviewStatePassed   ThreadReviewState = "passed"
+	ThreadReviewStateSkipped  ThreadReviewState = "skipped"
+	ThreadReviewStateStopped  ThreadReviewState = "stopped"
+	ThreadReviewStateWorking  ThreadReviewState = "working"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewState enum.
+func (e ThreadReviewState) Valid() bool {
+	switch e {
+	case ThreadReviewStateAccepted:
+		return true
+	case ThreadReviewStateAsking:
+		return true
+	case ThreadReviewStateChecking:
+		return true
+	case ThreadReviewStateFixing:
+		return true
+	case ThreadReviewStateIdle:
+		return true
+	case ThreadReviewStatePassed:
+		return true
+	case ThreadReviewStateSkipped:
+		return true
+	case ThreadReviewStateStopped:
+		return true
+	case ThreadReviewStateWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewStepHow.
+const (
+	ReviewWorkBroke   ThreadReviewStepHow = "broke"
+	ReviewWorkDone    ThreadReviewStepHow = "done"
+	ReviewWorkStopped ThreadReviewStepHow = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewStepHow enum.
+func (e ThreadReviewStepHow) Valid() bool {
+	switch e {
+	case ReviewWorkBroke:
+		return true
+	case ReviewWorkDone:
+		return true
+	case ReviewWorkStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadReviewStepKind.
+const (
+	ReviewStepCheck ThreadReviewStepKind = "check"
+	ReviewStepWork  ThreadReviewStepKind = "work"
+)
+
+// Valid indicates whether the value is a known member of the ThreadReviewStepKind enum.
+func (e ThreadReviewStepKind) Valid() bool {
+	switch e {
+	case ReviewStepCheck:
+		return true
+	case ReviewStepWork:
 		return true
 	default:
 		return false
@@ -13749,6 +13938,9 @@ type CreateThreadRequest struct {
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 	Prompt    string     `json:"prompt"`
 
+	// Review 做完换人查；与线程同一事务写入，首轮做完就查
+	Review *ThreadReviewSettings `json:"review,omitempty"`
+
 	// Role 新线程以该 omp 模型 role 开场：首条提示词之前先发 `oryn_select_model{role, startup:true}`（写入模型来源记录），给了
 	// `thinkingLevel` 时放在同一帧里；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 把该 role 记作进入前基线、
 	// 退出计划模式时切到它。与 `model` 同时给出时以 role 为准（`model` 只决定 agent 启动时的初始模型）。
@@ -14961,6 +15153,77 @@ type GitTurnRepo struct {
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
 	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 	Reason *TurnUndoReason `json:"reason,omitempty"`
+}
+
+// GitTurnShip defines model for GitTurnShip.
+type GitTurnShip struct {
+	Repos []GitTurnShipRepo `json:"repos"`
+}
+
+// GitTurnShipFile defines model for GitTurnShipFile.
+type GitTurnShipFile struct {
+	// Earlier 里面还有这一轮开始之前就在、没有提交的改动
+	Earlier bool `json:"earlier"`
+
+	// Path 仓库内相对路径；改名算一删一增两项
+	Path string `json:"path"`
+
+	// State `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
+	State GitTurnShipFileState `json:"state"`
+}
+
+// GitTurnShipFileState `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
+type GitTurnShipFileState string
+
+// GitTurnShipRepo defines model for GitTurnShipRepo.
+type GitTurnShipRepo struct {
+	// Ahead 当前分支上还没推到 origin 的提交数
+	Ahead int      `json:"ahead"`
+	Base  *GitBase `json:"base,omitempty"`
+
+	// Beyond 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead`
+	Beyond int `json:"beyond"`
+
+	// Branch 当前分支；分离 HEAD 时省略
+	Branch *string           `json:"branch,omitempty"`
+	Files  []GitTurnShipFile `json:"files"`
+
+	// Mixed 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的
+	Mixed bool    `json:"mixed"`
+	Mount *string `json:"mount,omitempty"`
+
+	// Unsure 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假
+	Unsure bool `json:"unsure"`
+}
+
+// GitTurnShipped defines model for GitTurnShipped.
+type GitTurnShipped struct {
+	Repos []GitTurnShippedRepo `json:"repos"`
+}
+
+// GitTurnShippedRepo defines model for GitTurnShippedRepo.
+type GitTurnShippedRepo struct {
+	// Committed 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清
+	Committed []string `json:"committed,omitempty"`
+
+	// Conflicts 没进基线、而且和基线合不上时，冲突的文件
+	Conflicts []string `json:"conflicts,omitempty"`
+
+	// Known 快照完整；为假时其余各项没有意义
+	Known bool `json:"known"`
+
+	// Landed 收尾时的提交已经进了 origin 上的基线
+	Landed bool `json:"landed"`
+
+	// Left 收尾时还有改动没提交的路径
+	Left  []string `json:"left"`
+	Mount *string  `json:"mount,omitempty"`
+
+	// Moved 收尾时的提交与开始时不同
+	Moved bool `json:"moved"`
+
+	// Pushed 收尾时的提交已经在 origin 的某个分支上，不一定是基线
+	Pushed bool `json:"pushed"`
 }
 
 // HealthDayItem defines model for HealthDayItem.
@@ -24196,6 +24459,9 @@ type Space struct {
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
+	// ReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+	ReviewMode SpaceReviewMode `json:"reviewMode"`
+
 	// ThreadID 它的协调聊天线程（`kind = space`）
 	ThreadID ThreadID `json:"threadId"`
 
@@ -24264,6 +24530,9 @@ type SpacePatch struct {
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
+
+	// ReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+	ReviewMode *SpaceReviewMode `json:"reviewMode,omitempty"`
 }
 
 // SpaceProgress defines model for SpaceProgress.
@@ -24283,6 +24552,9 @@ type SpaceProgressDay struct {
 	Open    int    `json:"open"`
 	Shipped int    `json:"shipped"`
 }
+
+// SpaceReviewMode 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+type SpaceReviewMode string
 
 // SpotlightText defines model for SpotlightText.
 type SpotlightText struct {
@@ -24553,19 +24825,6 @@ type SSHTestResult struct {
 	Snapshot *SSHSnapshot `json:"snapshot,omitempty"`
 }
 
-// StartThreadCheckRequest `role` 与 `model` 恰好给一个
-type StartThreadCheckRequest struct {
-	// Focus 重点查什么
-	Focus *string   `json:"focus,omitempty"`
-	Model *ModelRef `json:"model,omitempty"`
-
-	// Role 模型角色
-	Role *string `json:"role,omitempty"`
-
-	// ThinkingLevel 缺省 medium
-	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
-}
-
 // StatsBackfill 历史回填进度（线程数）；完成后不出现
 type StatsBackfill struct {
 	Done  int64 `json:"done"`
@@ -24799,6 +25058,9 @@ type Thread struct {
 	// Pulls 关联的 GitHub PR（M14）；没有则省略
 	Pulls []ThreadPull `json:"pulls,omitempty"`
 
+	// Review 做完换人查；从没开过时省略
+	Review *ThreadReview `json:"review,omitempty"`
+
 	// Schedule 该线程的线程内定时（M9）；没有则省略
 	Schedule *ThreadScheduleSummary `json:"schedule,omitempty"`
 
@@ -24910,6 +25172,9 @@ type ThreadCheck struct {
 	CostUsd       float64 `json:"costUsd"`
 	CreatedAt     int64   `json:"createdAt"`
 
+	// Cycle 这条线程的第几件事；相同的是同一件事的几遍
+	Cycle int `json:"cycle"`
+
 	// Detail 没查成的原因原文
 	Detail     *string `json:"detail,omitempty"`
 	FinishedAt *int64  `json:"finishedAt,omitempty"`
@@ -24930,6 +25195,9 @@ type ThreadCheck struct {
 	Reason *ThreadCheckReason `json:"reason,omitempty"`
 	Role   *string            `json:"role,omitempty"`
 
+	// RoleAlias 同 `ThreadReview.roleAlias`
+	RoleAlias *string `json:"roleAlias,omitempty"`
+
 	// Snapshot 含未提交改动的快照；与 head 相同表示没有未提交的改动
 	Snapshot *string `json:"snapshot,omitempty"`
 
@@ -24941,6 +25209,8 @@ type ThreadCheck struct {
 
 // ThreadCheckItem defines model for ThreadCheckItem.
 type ThreadCheckItem struct {
+	// Again 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起）
+	Again  *int   `json:"again,omitempty"`
 	Detail string `json:"detail"`
 	Line   *int   `json:"line,omitempty"`
 
@@ -25290,6 +25560,110 @@ type ThreadRefsResolveRequest struct {
 type ThreadRefsResolveResult struct {
 	Refs []ThreadRef `json:"refs"`
 }
+
+// ThreadReview defines model for ThreadReview.
+type ThreadReview struct {
+	// Activity `checking`：查的那边正在做什么
+	Activity *string `json:"activity,omitempty"`
+
+	// Backs 这件事退回过几次
+	Backs int `json:"backs"`
+
+	// ChangedAt 进入这一步的时刻
+	ChangedAt int64   `json:"changedAt"`
+	Detail    *string `json:"detail,omitempty"`
+	Enabled   bool    `json:"enabled"`
+	Focus     *string `json:"focus,omitempty"`
+
+	// Items 最近一遍列出的问题数
+	Items int `json:"items"`
+
+	// Model provider/id
+	Model *string `json:"model,omitempty"`
+
+	// Reason `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+	Reason *ThreadReviewReason `json:"reason,omitempty"`
+	Role   *string             `json:"role,omitempty"`
+
+	// RoleAlias 选下时 `role` 是另一个 role 的别名：那个 role
+	RoleAlias *string `json:"roleAlias,omitempty"`
+
+	// State `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+	// 结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+	State         ThreadReviewState `json:"state"`
+	ThinkingLevel *string           `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewReason `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+type ThreadReviewReason string
+
+// ThreadReviewActionRequest defines model for ThreadReviewActionRequest.
+type ThreadReviewActionRequest struct {
+	Action ThreadReviewActionRequestAction `json:"action"`
+	Model  *ModelRef                       `json:"model,omitempty"`
+
+	// Role 只用于 `check`：换成谁查
+	Role *string `json:"role,omitempty"`
+
+	// Text `again`：主人补的话；`check`：重点查什么
+	Text          *string `json:"text,omitempty"`
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewActionRequestAction defines model for ThreadReviewActionRequest.Action.
+type ThreadReviewActionRequestAction string
+
+// ThreadReviewDetail defines model for ThreadReviewDetail.
+type ThreadReviewDetail struct {
+	Review *ThreadReview      `json:"review,omitempty"`
+	Steps  []ThreadReviewStep `json:"steps"`
+}
+
+// ThreadReviewSettings `role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400
+type ThreadReviewSettings struct {
+	Enabled bool `json:"enabled"`
+
+	// Focus 重点查什么；省略 = 不改
+	Focus *string   `json:"focus,omitempty"`
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Role 模型角色
+	Role *string `json:"role,omitempty"`
+
+	// ThinkingLevel 缺省 medium
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
+// ThreadReviewState `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+// 结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+type ThreadReviewState string
+
+// ThreadReviewStep 一步：做 / 改（`work`）或查（`check`）
+type ThreadReviewStep struct {
+	At      int64        `json:"at"`
+	Check   *ThreadCheck `json:"check,omitempty"`
+	CostUsd float64      `json:"costUsd"`
+
+	// End 还在进行时省略
+	End *int64 `json:"end,omitempty"`
+
+	// How `work` 怎么结束的
+	How  *ThreadReviewStepHow `json:"how,omitempty"`
+	Kind ThreadReviewStepKind `json:"kind"`
+
+	// Model `work`：这一段最后用的模型
+	Model *string `json:"model,omitempty"`
+
+	// Role `work`：那时生效的模型 role；手动选的模型没有
+	Role      *string `json:"role,omitempty"`
+	RoleAlias *string `json:"roleAlias,omitempty"`
+}
+
+// ThreadReviewStepHow `work` 怎么结束的
+type ThreadReviewStepHow string
+
+// ThreadReviewStepKind defines model for ThreadReviewStep.Kind.
+type ThreadReviewStepKind string
 
 // ThreadScheduleRun 该线程由「新建线程」定时的第 `run` 次运行创建
 type ThreadScheduleRun struct {
@@ -28511,6 +28885,40 @@ type GetOrbGitStatusParams struct {
 	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
 }
 
+// GetOrbTurnShipParams defines parameters for GetOrbTurnShip.
+type GetOrbTurnShipParams struct {
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Base 基线分支名（如 `main`）
+	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
+
+	// Bases 关联仓库的基线，每项是 `挂载名:分支`
+	Bases []string `form:"bases,omitempty" json:"bases,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
+// GetOrbTurnShippedParams defines parameters for GetOrbTurnShipped.
+type GetOrbTurnShippedParams struct {
+	// Turn 本轮首条用户消息的 entryId
+	Turn string `form:"turn" json:"turn"`
+
+	// Base 基线分支名（如 `main`）
+	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
+
+	// Bases 关联仓库的基线，每项是 `挂载名:分支`
+	Bases []string `form:"bases,omitempty" json:"bases,omitempty"`
+
+	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+	Thread *OrbThreadQuery `form:"thread,omitempty" json:"thread,omitempty"`
+}
+
 // UndoOrbTurnsParams defines parameters for UndoOrbTurns.
 type UndoOrbTurnsParams struct {
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
@@ -29993,9 +30401,6 @@ type UpdateThreadJSONRequestBody = ThreadPatch
 // BindThreadBrowserRelayJSONRequestBody defines body for BindThreadBrowserRelay for application/json ContentType.
 type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
-// StartThreadCheckJSONRequestBody defines body for StartThreadCheck for application/json ContentType.
-type StartThreadCheckJSONRequestBody = StartThreadCheckRequest
-
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
 
@@ -30034,6 +30439,12 @@ type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
 
 // ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
 type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
+
+// PutThreadReviewJSONRequestBody defines body for PutThreadReview for application/json ContentType.
+type PutThreadReviewJSONRequestBody = ThreadReviewSettings
+
+// ActOnThreadReviewJSONRequestBody defines body for ActOnThreadReview for application/json ContentType.
+type ActOnThreadReviewJSONRequestBody = ThreadReviewActionRequest
 
 // PutThreadScheduleJSONRequestBody defines body for PutThreadSchedule for application/json ContentType.
 type PutThreadScheduleJSONRequestBody = ScheduleInput
@@ -34552,6 +34963,12 @@ type ServerInterface interface {
 	// GetOrbGitStatus 相对基线 / HEAD / 单个 commit 的改动文件列表（≤2000 个）
 	// (GET /api/v1/orbs/{id}/git/status)
 	GetOrbGitStatus(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbGitStatusParams)
+	// GetOrbTurnShip 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+	// (GET /api/v1/orbs/{id}/git/turn-ship)
+	GetOrbTurnShip(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShipParams)
+	// GetOrbTurnShipped 一轮里实际提交了哪些文件、推上去没有
+	// (GET /api/v1/orbs/{id}/git/turn-shipped)
+	GetOrbTurnShipped(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShippedParams)
 	// UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
 	// (POST /api/v1/orbs/{id}/git/turn-undo)
 	UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams)
@@ -35383,12 +35800,6 @@ type ServerInterface interface {
 	// ListThreadChecks 这个线程做过的检查（新的在前）
 	// (GET /api/v1/threads/{id}/checks)
 	ListThreadChecks(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// StartThreadCheck 换一个模型检查这个线程做完的内容
-	// (POST /api/v1/threads/{id}/checks)
-	StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// CancelThreadCheck 不查了。已经结束的原样返回
-	// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
-	CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string)
 	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 	// (GET /api/v1/threads/{id}/composer-draft)
 	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -35506,6 +35917,15 @@ type ServerInterface interface {
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadReview 这件事做和查的每一步，带用时与花费
+	// (GET /api/v1/threads/{id}/review)
+	GetThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// PutThreadReview 开关「做完换人查」，或改由谁查、重点查什么
+	// (PUT /api/v1/threads/{id}/review)
+	PutThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ActOnThreadReview 主人插手：现在查、再改一次、收下、不查了、停
+	// (POST /api/v1/threads/{id}/review/action)
+	ActOnThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -37666,6 +38086,18 @@ func (_ Unimplemented) GetOrbGitStatus(w http.ResponseWriter, r *http.Request, i
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetOrbTurnShip 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+// (GET /api/v1/orbs/{id}/git/turn-ship)
+func (_ Unimplemented) GetOrbTurnShip(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShipParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrbTurnShipped 一轮里实际提交了哪些文件、推上去没有
+// (GET /api/v1/orbs/{id}/git/turn-shipped)
+func (_ Unimplemented) GetOrbTurnShipped(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbTurnShippedParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // UndoOrbTurns 撤回选中的文件改动；要么全部写成，要么都不写
 // (POST /api/v1/orbs/{id}/git/turn-undo)
 func (_ Unimplemented) UndoOrbTurns(w http.ResponseWriter, r *http.Request, id OrbIDPath, params UndoOrbTurnsParams) {
@@ -39328,18 +39760,6 @@ func (_ Unimplemented) ListThreadChecks(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// StartThreadCheck 换一个模型检查这个线程做完的内容
-// (POST /api/v1/threads/{id}/checks)
-func (_ Unimplemented) StartThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// CancelThreadCheck 不查了。已经结束的原样返回
-// (POST /api/v1/threads/{id}/checks/{checkId}/cancel)
-func (_ Unimplemented) CancelThreadCheck(w http.ResponseWriter, r *http.Request, id ThreadIDPath, checkID string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 // (GET /api/v1/threads/{id}/composer-draft)
 func (_ Unimplemented) GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
@@ -39571,6 +39991,24 @@ func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, 
 // ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 // (POST /api/v1/threads/{id}/refs/resolve)
 func (_ Unimplemented) ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadReview 这件事做和查的每一步，带用时与花费
+// (GET /api/v1/threads/{id}/review)
+func (_ Unimplemented) GetThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutThreadReview 开关「做完换人查」，或改由谁查、重点查什么
+// (PUT /api/v1/threads/{id}/review)
+func (_ Unimplemented) PutThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ActOnThreadReview 主人插手：现在查、再改一次、收下、不查了、停
+// (POST /api/v1/threads/{id}/review/action)
+func (_ Unimplemented) ActOnThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -49769,6 +50207,168 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetOrbTurnShip operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnShip(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnShipParams
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "base" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "base", r.URL.Query(), &params.Base, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "base"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "base", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bases" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bases", r.URL.Query(), &params.Bases, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bases"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bases", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnShip(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrbTurnShipped operation middleware
+func (siw *ServerInterfaceWrapper) GetOrbTurnShipped(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbTurnShippedParams
+
+	// ------------- Required query parameter "turn" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "turn", r.URL.Query(), &params.Turn, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "turn"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "turn", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "base" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "base", r.URL.Query(), &params.Base, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "base"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "base", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bases" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bases", r.URL.Query(), &params.Bases, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bases"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bases", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "thread" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thread", r.URL.Query(), &params.Thread, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thread"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thread", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrbTurnShipped(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UndoOrbTurns operation middleware
 func (siw *ServerInterfaceWrapper) UndoOrbTurns(w http.ResponseWriter, r *http.Request) {
 
@@ -58530,67 +59130,6 @@ func (siw *ServerInterfaceWrapper) ListThreadChecks(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// StartThreadCheck operation middleware
-func (siw *ServerInterfaceWrapper) StartThreadCheck(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ThreadIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartThreadCheck(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// CancelThreadCheck operation middleware
-func (siw *ServerInterfaceWrapper) CancelThreadCheck(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ThreadIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "checkId" -------------
-	var checkID string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "checkId", chi.URLParam(r, "checkId"), &checkID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CancelThreadCheck(w, r, id, checkID)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetComposerDraft operation middleware
 func (siw *ServerInterfaceWrapper) GetComposerDraft(w http.ResponseWriter, r *http.Request) {
 
@@ -60181,6 +60720,84 @@ func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) PutThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ActOnThreadReview operation middleware
+func (siw *ServerInterfaceWrapper) ActOnThreadReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ActOnThreadReview(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -61642,10 +62259,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.ListThreadChecks)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.StartThreadCheck)
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/review", wrapper.GetThreadReview)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/threads/{id}/checks/{checkId}/cancel", wrapper.CancelThreadCheck)
+		r.Put(options.BaseURL+"/api/v1/threads/{id}/review", wrapper.PutThreadReview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/review/action", wrapper.ActOnThreadReview)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/shares", wrapper.ListThreadShares)
@@ -61751,6 +62371,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turns", wrapper.ListOrbGitTurns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-ship", wrapper.GetOrbTurnShip)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orbs/{id}/git/turn-shipped", wrapper.GetOrbTurnShipped)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/git/turn-undo/preview", wrapper.PreviewOrbTurnUndo)

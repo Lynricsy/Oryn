@@ -1,6 +1,7 @@
 package share
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -54,10 +55,13 @@ var publicReservedRoles = map[string]bool{"default": true, "fallback": true, "pr
 // publicEntry 返回条目在某个分享公开面上的视图：主会话文件里的来源记录换成清洗形状
 // `{"type":"custom","customType":"oryn-model-source","data":{v, source, model, role?, alias?}}`（role / alias 为不透明键，
 // 其余字段丢弃）；model_change 的 role 不是保留值时换成不透明键（否则点过却没用的 role 名会出现在公开条目里）；
-// 其余条目交给 transcript.Public（其它 custom 条目仍被清空）。
-func publicEntry(keys roleKeys, e transcript.Entry) (transcript.Entry, bool) {
+// 换人查退回去的话换成那遍检查的意见（checks.go，who 查是谁做的）；其余条目交给 transcript.Public（其它 custom 条目仍被清空）。
+func publicEntry(keys roleKeys, who func(id string) checker, e transcript.Entry) (transcript.Entry, bool) {
 	if !transcript.IsMainFile(e.File) {
 		return transcript.Entry{}, false
+	}
+	if c, ok := publicCheck(keys, who, e); ok {
+		return c, true
 	}
 	if e.Type == "model_change" {
 		return publicModelChange(keys, e)
@@ -119,7 +123,7 @@ func nonEmpty(p *string) *string {
 }
 
 // buildIdentity 按范围现算身份：全局 agent 身份（名字与头像都没设则省略），以及范围内活动分支上「生效期间出现过
-// message 条目」的 role / startup 来源记录各自取候选 [role, alias] 里第一个设了头像的 role（按 role 去重、按首次用到排序）。
+// message 条目」的 role / startup 来源记录与退回过意见的检查者各自取候选 [role, alias] 里第一个设了头像的 role（按 role 去重、按首次用到排序）。
 func (s *Service) buildIdentity(ctx context.Context, sc *scope) (apigen.PublicShareIdentity, error) {
 	out := apigen.PublicShareIdentity{Roles: []apigen.PublicRoleIdentity{}}
 	ag, err := s.st.Q.GetOwnerAgentIdentity(ctx)
@@ -161,6 +165,20 @@ func (s *Service) buildIdentity(ctx context.Context, sc *scope) (apigen.PublicSh
 		return out, err
 	}
 	used := transcript.UsedRoles(branch)
+	backs, err := s.st.Q.ListCheckBackEntries(ctx, db.ListCheckBackEntriesParams{ThreadID: sc.thread.ID, UntilSeq: sc.until})
+	if err != nil {
+		return out, err
+	}
+	for _, r := range backs {
+		if !sc.on(r.Seq) {
+			continue
+		}
+		if id, _, ok := checkBack(r.Payload); ok {
+			if by := s.checkerOf(id); by.role != "" {
+				used = append(used, []string{by.role, cmp.Or(by.alias, by.role)})
+			}
+		}
+	}
 	if len(used) == 0 {
 		return out, nil
 	}

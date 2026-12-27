@@ -438,16 +438,20 @@ describe("SharePage 回合头身份（M9.6）", () => {
 		roles: [{ key: KEY_MARE, role: "Mare", avatarIcon: "🌊" }],
 	};
 
-	function serve(identity: () => Response) {
+	function serve(identity: () => Response, entries = ENTRIES) {
 		stubFetch((path) => {
 			if (path === `/api/v1/public/shares/${SLUG}`)
-				return Response.json({ ...SHARE, lastSeq: 8, leafEntryId: "e8" });
+				return Response.json({
+					...SHARE,
+					lastSeq: entries.length,
+					leafEntryId: `e${entries.length}`,
+				});
 			if (path === `/api/v1/public/shares/${SLUG}/entries`)
 				return Response.json({
-					entries: ENTRIES,
+					entries,
 					hasMore: false,
-					lastSeq: 8,
-					leafEntryId: "e8",
+					lastSeq: entries.length,
+					leafEntryId: `e${entries.length}`,
 				});
 			if (path === `/api/v1/public/shares/${SLUG}/identity`) return identity();
 			return Response.json({ code: "unauthorized" }, { status: 401 });
@@ -462,6 +466,54 @@ describe("SharePage 回合头身份（M9.6）", () => {
 				name: h.querySelector('[data-testid="turn-name"]')?.textContent,
 			}),
 		);
+
+	it("换人查退回的意见：写明谁查的、要改几处与每处说什么；没有角色身份时写模型名", async () => {
+		const back = (details: Record<string, unknown>) => ({
+			type: "custom_message",
+			payload: {
+				customType: "oryn-check",
+				display: true,
+				content: "Another model checked this and asked for 1 change:",
+				details,
+			},
+		});
+		const item = {
+			title: "少了响应头",
+			detail: "超限时没有带上",
+			path: "src/body-limit/index.ts",
+			line: 88,
+		};
+		serve(
+			() =>
+				Response.json({
+					...IDENTITY,
+					roles: [
+						...IDENTITY.roles,
+						{ key: KEY_NEW, role: "chi", name: "枭叔", avatarIcon: "🦉" },
+					],
+				}),
+			chainEntries([
+				msg("user", "加个选项", 1),
+				msg("assistant", "加好了", 2),
+				back({ role: KEY_NEW, model: SOL, items: [item] }),
+				msg("assistant", "改了", 3),
+				back({ model: SOL, items: [item, { title: "没测试", detail: "" }] }),
+			]),
+		);
+		renderAt(SLUG);
+		await waitFor(() =>
+			expect(
+				[...document.querySelectorAll('[data-check="shared"] h3')].map(
+					(h) => h.textContent,
+				),
+			).toEqual(["枭叔要改 1 处", expect.stringMatching(/Sol要改 2 处$/i)]),
+		);
+		const card = document.querySelector('[data-check="shared"]');
+		expect(card).toHaveTextContent("少了响应头");
+		expect(card).toHaveTextContent("超限时没有带上");
+		expect(card?.querySelector("button")).toBeDisabled();
+		expect(document.body.textContent).not.toContain("Another model");
+	});
 
 	it("身份取自匿名接口：按键命中 role，手动选的回合回落为快照里的 agent 身份；没有任何设置请求", async () => {
 		serve(() => Response.json(IDENTITY));
