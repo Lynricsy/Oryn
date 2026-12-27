@@ -368,7 +368,7 @@ func TestViewAwait(t *testing.T) {
 		assert.Equal(t, "No response within 10 minutes. The view stays usable: a later answer arrives as a user message. Continue without it or end the turn.", res.Text)
 		assert.Equal(t, "timeout", viewOf(t, res)["outcome"])
 		assert.Empty(t, pending(t, e.th, asst.ID), "到时撤回请求")
-		assert.ErrorIs(t, e.th.UIResponse(e.ctx, asst.ID, json.RawMessage(`{"type":"extension_ui_response","id":"`+f["id"].(string)+`","value":"late"}`)), threads.ErrUIResolved)
+		assert.ErrorIs(t, e.th.UIResponse(e.ctx, asst.ID, json.RawMessage(`{"type":"extension_ui_response","id":"`+f["id"].(string)+`","value":"late"}`)), threads.ErrUIExpired)
 	})
 
 	t.Run("aborted", func(t *testing.T) {

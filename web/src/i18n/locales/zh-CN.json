@@ -1921,8 +1921,87 @@
 		"imagesCount": "{{count}} 张图"
 	},
 	"ui": {
-		"approvalOrigin": "来源",
-		"approvalReason": "原因",
+		"expired": "已过期，没有执行。",
+		"approval": {
+			"agent": "agent",
+			"high": "高风险",
+			"unknown": "无法判断",
+			"unknownHint": {
+				"command": "看不出这条命令有没有风险",
+				"other": "看不出这次操作有没有风险"
+			},
+			"runs": "想运行 {{text}}",
+			"deny": "拒绝",
+			"note": "说明原因",
+			"notePlaceholder": "告诉 agent 改怎么做",
+			"denyWithNote": "拒绝并说明",
+			"more": "更多",
+			"ellipsis": "{{action}}…",
+			"run": "运行",
+			"allow": "允许",
+			"sureRun": "确认运行",
+			"sureAllow": "确认允许",
+			"readAll": "看全文",
+			"hidden_one": "还有 {{count}} 行没显示",
+			"hidden_other": "还有 {{count}} 行没显示",
+			"truncated": "内容不完整，只能拒绝。",
+			"incomplete": "内容不完整。",
+			"partial": "没显示全。",
+			"openThread": "打开对话看全文",
+			"session": "本会话都允许",
+			"sessionScope": "本会话里 {{name}} 都不再问。",
+			"title": {
+				"command": "{{who}} 想运行一条命令",
+				"code": "{{who}} 想运行一段代码",
+				"edit": "{{who}} 想改 {{name}}",
+				"editUnknown": "{{who}} 想改文件",
+				"edits_one": "{{who}} 想改 {{count}} 个文件",
+				"edits_other": "{{who}} 想改 {{count}} 个文件",
+				"read": "{{who}} 想读 {{name}}",
+				"search": "{{who}} 想查找文件",
+				"tool": "{{who}} 想用 {{name}}"
+			},
+			"why": {
+				"critical": "命中危险命令规则，运行后可能无法恢复。",
+				"folder": "会动到你设的受限目录 {{text}}。",
+				"rule": "你设了「{{text}}」要先问。",
+				"raw": "原因：{{text}}"
+			},
+			"verb": {
+				"delete": {
+					"ask": "删除",
+					"sure": "确认删除"
+				},
+				"pay": {
+					"ask": "付款",
+					"sure": "确认付款"
+				},
+				"allow": {
+					"ask": "允许",
+					"sure": "确认允许"
+				}
+			},
+			"grant": {
+				"session": "本会话都允许",
+				"always": "以后都允许",
+				"sessionFolder": "本会话都允许这个目录",
+				"alwaysFolder": "以后都允许这个目录",
+				"file": "这些文件",
+				"target": "同一个对象",
+				"sessionScope": "本会话里对{{name}}的同类操作都不再问。",
+				"alwaysScope": "以后所有对话里，对{{name}}的同类操作都不再问。"
+			},
+			"elsewhere": "这件已经在别处处理了",
+			"noteOnly": "说明发出去了，但这件已经在别处处理，你的拒绝没有生效。",
+			"unsent": {
+				"failed": "没有送达：{{reason}}。请再点一次。",
+				"unsure": "没能确认有没有送达：{{reason}}。再点一次会先核对上次的结果。"
+			},
+			"noteSent": {
+				"failed": "说明已经送到，但拒绝没有送达：{{reason}}。请再点一次。",
+				"unsure": "说明已经送到，没能确认拒绝有没有生效：{{reason}}。再点一次会先核对上次的结果。"
+			}
+		},
 		"declineAsk": "不回答",
 		"declineAskHint": "只跳过这个问题，agent 会自己决定并接着做",
 		"askTitle": "agent 在提问",
@@ -1980,7 +2059,7 @@
 		"imageZoomHint": "点击查看大图",
 		"timeLeft": "{{s}} 秒",
 		"gate": {
-			"head": "守门人：这个动作要你批准",
+			"head": "要你批准",
 			"waitedLabel": "已等待",
 			"waitedJustNow": "刚刚亮起",
 			"internal": "内部",
@@ -2041,9 +2120,10 @@
 			"argsTruncated": "参数太长，卡上看不全，只能拒绝。",
 			"args": "参数全文",
 			"option": {
-				"approve": "批准一次",
+				"approve": "批准",
 				"remember": "批准并记住",
-				"deny": "拒绝"
+				"deny": "拒绝",
+				"sure": "确认批准"
 			},
 			"rememberQuote": "「{{text}}」",
 			"rememberSchedule": "只对这个定时生效",
@@ -2059,6 +2139,24 @@
 			"pattern": "格式不符合要求",
 			"email": "请输入有效的邮箱地址",
 			"url": "请输入有效的链接（含 https://）"
+		},
+		"queue": {
+			"title": "等你处理",
+			"count_one": "{{count}} 件",
+			"count_other": "{{count}} 件",
+			"at": "第 {{index}} 件，共 {{count}} 件",
+			"otherHigh": "还有高风险",
+			"kind": {
+				"command": "命令",
+				"code": "代码",
+				"edit": "改文件",
+				"read": "读取",
+				"mcp": "外部工具",
+				"other": "工具",
+				"gate": "守门人",
+				"confirm": "确认",
+				"ask": "提问"
+			}
 		},
 		"tipOf": "「{{name}}」的说明",
 		"tip": "说明"
@@ -5722,13 +5820,34 @@
 			"delete": "删除",
 			"moveTo": "移动到",
 			"replaceAll": "全部替换",
-			"ops_one": "{{count}} 处操作",
-			"ops_other": "{{count}} 处操作",
+			"ops_one": "{{count}} 处改动",
+			"ops_other": "{{count}} 处改动",
 			"errorKind": "失败类型",
 			"partly": "部分写入",
 			"notWritten": "未写入",
 			"instructions": "编辑指令",
-			"copyInstructions": "复制编辑指令"
+			"copyInstructions": "复制编辑指令",
+			"op": {
+				"line": "第 {{from}} 行",
+				"lines": "第 {{from}}–{{to}} 行",
+				"block": "第 {{from}} 行起的整块",
+				"replace": "替换{{lines}}",
+				"remove": "删除{{lines}}",
+				"insertBefore": "{{lines}}前插入",
+				"insertAfter": "{{lines}}后插入",
+				"insertEnd": "末尾插入",
+				"pasteOver": "{{lines}}换成{{cut}}",
+				"pasteBefore": "{{cut}}贴到{{lines}}前",
+				"pasteAfter": "{{cut}}贴到{{lines}}后",
+				"pasteEnd": "{{cut}}贴到末尾",
+				"removeFile": "删除这个文件",
+				"move": "移到 {{path}}",
+				"nth": "第 {{n}} 处",
+				"everywhere": "所有相同的地方都改",
+				"cut": "剪下的内容",
+				"cutNamed": "剪下的内容（{{name}}）",
+				"removeAs": "删除{{lines}}，存为 {{name}}"
+			}
 		},
 		"astEdit": {
 			"limit": "已达上限",
@@ -9682,13 +9801,14 @@
 	"space": {
 		"questions": {
 			"title": "协调者的提问",
+			"titleBot": "{{name}}的提问",
 			"prev": "上一个提问",
 			"next": "下一个提问",
 			"collapse": "收起提问",
 			"expand": "展开提问",
 			"badge_one": "{{count}} 问",
 			"badge_other": "{{count}} 问",
-			"section": "Space 协调者的提问",
+			"section": "等你回答的提问",
 			"dismiss": "不用答了",
 			"expires": "{{time}} 过期"
 		},
@@ -9880,9 +10000,9 @@
 		"suggestionUntitled": "从建议开始",
 		"recap": "做了每日回顾（覆盖 {{since}} 起）",
 		"question": {
-			"answered": "你回答了协调者的提问",
-			"dismissed": "你忽略了协调者的提问",
-			"expired": "协调者的提问已过期，没有答案",
+			"answered": "你回答了提问",
+			"dismissed": "你没有回答这个提问",
+			"expired": "提问已过期，没有答案",
 			"closed": "对话归档时提问未回答，已关闭"
 		},
 		"recapPaused": "每日回顾已自动暂停：连续 5 次没看",

@@ -31,7 +31,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import { useAttention } from "../api/attention-queries";
 import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
 import { AssistantMark } from "../components/assistant/AssistantMark";
@@ -44,6 +43,7 @@ import {
 } from "../components/assistant/BotHeroHeader";
 import { BotRail } from "../components/assistant/BotRail";
 import { useBotName } from "../components/assistant/bot-name";
+import { useBotWaiting } from "../components/assistant/bot-waiting";
 import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
@@ -393,7 +393,7 @@ function RailLayout({
 	useLayoutEffect(() => {
 		if (chatKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
 	}, [chatKey]);
-	const waiting = useAttention(botId).data?.waiting.length ?? 0;
+	const waiting = useBotWaiting(botId)?.length ?? 0;
 	// 页头的开关：expanded 开合右列，窄屏在聊天与右侧栏之间切换；双段视口右段常驻，不给开关
 	const heroSide: HeroSide | null = segments
 		? null

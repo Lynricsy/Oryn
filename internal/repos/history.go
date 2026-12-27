@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,7 +49,7 @@ type CommitsQuery struct {
 	Merge string
 	// Q 按空白切成词，标题、作者、线程标题、role、编号、sha 里都要找得到
 	Q string
-	// Who 是 `role:<role>` 或 `author:<邮箱>`
+	// Who 是 `agent:<agent>`、`role:<role>` 或 `author:<邮箱>`
 	Who string
 	// Stats 带上每个提交的改动大小
 	Stats bool
@@ -96,7 +97,7 @@ func parseLog(out []byte) []apigen.ProjectRepoCommit {
 	return list
 }
 
-// attribute 给提交补上 PR 编号、关联线程，以及提交那一刻线程正在用的 role。线程依次取：提交自己的记录；PR 编号（标题里写的，
+// attribute 给提交补上 PR 编号、关联线程，以及是谁做的：派线程时指定的 agent，没有指定时是提交那一刻线程正在用的 role。线程依次取：提交自己的记录；PR 编号（标题里写的，
 // 或调用方已经填上的）关联的线程；合并提交带进来的那条分支末端的记录。查不到就留空，失败只记日志。
 func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apigen.ProjectRepoCommit) {
 	shas := make([]string, 0, len(commits))
@@ -132,10 +133,18 @@ func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apige
 			threads[l.ID] = true
 		}
 	}
+	agents := s.agentsOf(ctx, threads)
+	for id := range agents {
+		delete(threads, id) // 指定了 agent 的不用再看模型 role
+	}
 	roles := s.rolesOf(ctx, threads)
 	for i := range commits {
 		c := &commits[i]
 		if c.Thread == nil {
+			continue
+		}
+		if agent := agents[c.Thread.ID]; agent != "" {
+			c.Role = &apigen.ProjectRepoRole{Role: agent, Agent: new(true)}
 			continue
 		}
 		if role, alias := roles.at(c.Thread.ID, c.CommittedAt); role != "" {
@@ -166,6 +175,22 @@ func (s *Service) pullThreads(ctx context.Context, prj db.Project) map[int64]api
 	return out
 }
 
+// agentsOf 是这些线程各自派出时指定的 agent；没有指定的不在里面。
+func (s *Service) agentsOf(ctx context.Context, threads map[string]bool) map[string]string {
+	out := map[string]string{}
+	for part := range slices.Chunk(slices.Collect(maps.Keys(threads)), linkChunk) {
+		rows, err := s.st.Q.ListThreadAgents(ctx, part)
+		if err != nil {
+			slog.Warn("读取派线程时指定的 agent", "err", err)
+			return out
+		}
+		for _, r := range rows {
+			out[r.ID] = r.Agent
+		}
+	}
+	return out
+}
+
 // roleTrail 是各线程的模型来源记录，按时间先后。
 type roleTrail map[string][]transcript.Entry
 
@@ -174,11 +199,7 @@ func (s *Service) rolesOf(ctx context.Context, threads map[string]bool) roleTrai
 	if len(threads) == 0 {
 		return out
 	}
-	ids := make([]string, 0, len(threads))
-	for id := range threads {
-		ids = append(ids, id)
-	}
-	for part := range slices.Chunk(ids, linkChunk) {
+	for part := range slices.Chunk(slices.Collect(maps.Keys(threads)), linkChunk) {
 		rows, err := s.st.Q.ListThreadsModelSourceEntries(ctx, part)
 		if err != nil {
 			slog.Warn("读取线程的模型来源记录", "err", err)
@@ -201,8 +222,11 @@ func (t roleTrail) at(thread string, ts int64) (role, alias string) {
 	return transcript.CurrentRole(es[:n])
 }
 
-// personKey 是提交归到的那个人：有 role 按 role，否则按作者邮箱（没有邮箱按名字）。格式同 CommitsQuery.Who。
+// personKey 是提交归到的那个人：有 agent 或 role 按它，否则按作者邮箱（没有邮箱按名字）。格式同 CommitsQuery.Who。
 func personKey(c *apigen.ProjectRepoCommit) string {
+	if c.Role != nil && deref(c.Role.Agent) {
+		return "agent:" + c.Role.Role
+	}
 	if c.Role != nil {
 		return "role:" + c.Role.Role
 	}

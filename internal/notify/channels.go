@@ -84,7 +84,10 @@ func pushPayloadLimit(m Message, limit int) ([]byte, error) {
 		v["avatar"] = m.Avatar
 	}
 	if acts, body, ok := pushActions(m); ok {
-		v["body"], v["actions"] = body, acts
+		v["body"] = body
+		if len(acts) > 0 {
+			v["actions"] = acts
+		}
 	}
 	b, err := json.Marshal(v)
 	if err != nil || len(b) <= limit {

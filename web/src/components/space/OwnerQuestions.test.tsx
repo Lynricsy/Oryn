@@ -12,17 +12,19 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import i18n from "../../i18n";
-import { M9_IDS, ownerQuestions } from "../../mock/fixtures";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { M9_IDS, ownerQuestions, threads } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { InboxPage } from "../../pages/InboxPage";
 import { clearAskDrafts } from "../../state/ask-drafts";
 import { notificationsStore } from "../../state/notifications";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
+import { useBotWaiting } from "../assistant/bot-waiting";
 import { TranscriptContext } from "../transcript/context";
 import { MessageView } from "../transcript/MessageView";
 import { OwnerQuestions } from "./OwnerQuestions";
@@ -58,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	indexStore.setState({ threads: {} });
 	listeners.clear();
 	vi.unstubAllGlobals();
 });
@@ -87,6 +90,14 @@ function openPage(ui = <Page />, url = "/") {
 		fireEvent.click(await within(container).findByRole("button", { name }));
 	};
 	return { container, card, shown, next };
+}
+
+/** 全局助手的「等你」清单里有没有这张卡。 */
+function Waiting() {
+	const has = useBotWaiting(PRIMARY_BOT_ID)?.some(
+		(w) => w.requestId === choice,
+	);
+	return <output>{has && "算进等你"}</output>;
 }
 
 const submit = () => i18n.t("common.submit");
@@ -153,6 +164,47 @@ describe("OwnerQuestions", () => {
 			}),
 		);
 		await a.shown(free);
+		act(() => notificationsStore.setState({ items: [] }));
+	});
+
+	it("系统通知打开 Bot 的对话时没有参数：翻到最近一条通知里的卡，主人翻走后不再跳回", async () => {
+		const bot = { threadId: M9_IDS.main, spaceId: undefined };
+		server.ownerQuestions.open.splice(
+			0,
+			9,
+			...ownerQuestions.map((q) => ({ ...q, ...bot })),
+		);
+		notificationsStore.setState({
+			items: [
+				{
+					id: "ntf_1",
+					kind: "input",
+					title: "",
+					body: "",
+					url: `/t/${M9_IDS.main}`,
+					threadId: M9_IDS.main,
+					createdAt: 1,
+					deliveries: [],
+					questionIds: [free],
+				},
+			],
+		});
+		const page = openPage(
+			<>
+				<Link to="/assistant/x" state={{ orynIntent: true }}>
+					打开
+				</Link>
+				<OwnerQuestions threadId={M9_IDS.main} />
+			</>,
+		);
+		// 冷启动
+		await page.shown(free);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		await page.shown(choice);
+		fireEvent.click(screen.getByText("打开"));
+		await page.shown(free);
 		act(() => notificationsStore.setState({ items: [] }));
 	});
 
@@ -331,6 +383,41 @@ describe("OwnerQuestions", () => {
 		expect(radios.map((r) => r.checked)).toEqual([true, false]);
 	});
 
+	it("Bot 挂的提问：标题写它的名字，选项里文件库的图片直接显示，收件箱带到它的对话", async () => {
+		const file = (n: number) =>
+			`~/library/threads/${M9_IDS.main}/afl_${String(n).padStart(26, "0")}/draft.png`;
+		server.ownerQuestions.open.splice(0, 9, {
+			...(ownerQuestions[0] as (typeof ownerQuestions)[number]),
+			threadId: M9_IDS.main,
+			spaceId: undefined,
+			question: "挑一张草稿",
+			options: [1, 2].map((n) => ({
+				label: `草稿 ${n} ![草稿 ${n}](<${file(n)}>)`,
+				description: "",
+			})),
+			recommended: undefined,
+		});
+		const page = openPage(<OwnerQuestions threadId={M9_IDS.main} />);
+		const card = await page.shown(choice);
+		expect(await screen.findByText("全局助手的提问")).toBeTruthy();
+		const pics = card.getAllByRole<HTMLImageElement>("img");
+		expect(pics.map((p) => new URL(p.src).pathname)).toEqual(
+			[1, 2].map(
+				(n) =>
+					`/api/v1/assistant/files/afl_${String(n).padStart(26, "0")}/content`,
+			),
+		);
+		const main = threads.find((x) => x.id === M9_IDS.main);
+		if (main) indexStore.setState({ threads: { [main.id]: main } });
+		openPage(<Waiting />);
+		expect(await screen.findByText("算进等你")).toBeTruthy();
+		openPage(<InboxPage />);
+		const link = await screen.findByRole("link", { name: /挑一张草稿/ });
+		expect(link.getAttribute("href")).toMatch(
+			new RegExp(`^/assistant/.+\\?question=${choice}$`),
+		);
+	});
+
 	it("回答之后能在对话里看到当时的全部选项，标出选中的", () => {
 		const threadId = "T-questions-record";
 		const asked = [
@@ -432,6 +519,8 @@ describe("OwnerQuestions", () => {
 	it("收件箱列出待答的提问并带到 Space 页", async () => {
 		openPage(<InboxPage />);
 		const link = await screen.findByRole("link", { name: /要用什么标题/ });
-		expect(link.getAttribute("href")).toBe(`/space/${M9_IDS.space}`);
+		expect(link.getAttribute("href")).toMatch(
+			new RegExp(`^/space/${M9_IDS.space}\\?question=oqs_`),
+		);
 	});
 });

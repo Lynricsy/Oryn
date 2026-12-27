@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,11 +14,12 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 提问卡（只给 Space 协调者）：ask_owner 挂卡后立即返回，不占回合，线程回报照常送达；卡片存在库里，orynd 重启不丢。
+// 提问卡（Space 协调者与全局助手、专职 Bot 的对话）：ask_owner 挂卡后立即返回，不占回合，线程回报照常送达；卡片存在库里，orynd 重启不丢。
 //
 // 结卡只有四条路：主人带着卡片 id 提交答案或点「不用答了」（REST，只收主人本人的客户端）、协调者撤回、过期、对话归档。
 // 对话里的消息、线程回报、定时与别的 agent 的消息都不经过这里，所以结不了卡。终态、答案与要送回对话的消息由一条带
@@ -140,14 +142,14 @@ func (s *Service) QuestionThreadRetired(threadID string) {
 	s.noteQuestions(threadID)
 }
 
-// questionTools 是提问卡与主动通知的工具定义。
+// questionTools 是提问卡的工具定义。
 func questionTools() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
 		tool(ToolAskOwner, "Put a question card in front of the owner and return at once; it does not wait. The answer arrives later as an automatic message beginning with \"[Oryn question <questionId>\". At most 5 cards can wait at a time; an unanswered card expires after 7 days. Nothing is ever chosen on the owner's behalf.", obj{
 			"question": str("The question, as Markdown (max 1000 characters). Include what the owner needs to decide, and link every thread, artifact, file, PR or page you mention, written as in your replies, so the owner can open it from the card. Web images show as links."),
 			"options": obj{"type": "array", "maxItems": questionOptionsMax, "description": "2 to 8 choices. Omit for a free-text question. The owner can always write their own answer instead.",
 				"items": obj{"type": "object", "additionalProperties": false, "required": []string{"label"}, "properties": obj{
-					"label":       str("The choice, in one line (max 200 characters). References work; other Markdown does not."),
+					"label":       str("The choice, in one line (max 200 characters). References work; other Markdown does not. When the choice is a picture, end the label with it: ![](<its ~/library/ path>). The owner sees it under the choice; when every choice has one picture they sit side by side, so keep the words short."),
 					"description": str("What choosing it means (max 300 characters)."),
 				}}},
 			"multi":       boolean("Let the owner pick several options (default false)."),
@@ -157,15 +159,19 @@ func questionTools() []apigen.OmpFrame {
 			"questionId": str("The id returned by ask_owner (oqs_…)."),
 			"reason":     str("Why it is withdrawn (max 500 characters)."),
 		}, "questionId", "reason"),
-		tool(ToolNotifyOwner, "Send the owner one push notification. Only for a result they would want to know right away, such as a finished release or a failure that needs them; never for progress, routine thread reports or acknowledgements. Turns started by thread reports, schedules or other agents end without notifying the owner, so this is how an important result from such a turn reaches them. Do not use it in a turn the owner started (its end already notifies them), nor for a question (ask_owner notifies on its own). At most 3 per 30 minutes and 12 per day. Returns status sent, owner_is_watching (not sent: they have this conversation open) or notifications_off (the owner turned notifications off for this Space; it is only listed).", obj{
-			"text": str("One sentence of plain text that makes sense on its own, in the owner's language (max 200 characters)."),
-		}, "text"),
 	}
 }
 
-// questionTool 分派提问卡与主动通知的工具；只给 Space 协调者。每次写操作无论成败都记审计。
+// notifyOwnerDef 是主动通知的工具定义（只给 Space 协调者；Bot 用 tell_owner）。
+func notifyOwnerDef() apigen.OmpFrame {
+	return tool(ToolNotifyOwner, "Send the owner one push notification. Only for a result they would want to know right away, such as a finished release or a failure that needs them; never for progress, routine thread reports or acknowledgements. Turns started by thread reports, schedules or other agents end without notifying the owner, so this is how an important result from such a turn reaches them. Do not use it in a turn the owner started (its end already notifies them), nor for a question (ask_owner notifies on its own). At most 3 per 30 minutes and 12 per day. Returns status sent, owner_is_watching (not sent: they have this conversation open) or notifications_off (the owner turned notifications off for this Space; it is only listed).", obj{
+		"text": str("One sentence of plain text that makes sense on its own, in the owner's language (max 200 characters)."),
+	}, "text")
+}
+
+// questionTool 分派提问卡与主动通知的工具（主动通知只给 Space 协调者）。每次写操作无论成败都记审计。
 func (s *Service) questionTool(ctx context.Context, c toolCtx) (v any, err error) {
-	if c.Kind != threads.KindSpace {
+	if c.Name == ToolNotifyOwner && c.Kind != threads.KindSpace {
 		return nil, errf("unknown_tool", "no tool named %q", c.Name)
 	}
 	var summary string
@@ -278,10 +284,12 @@ func (s *Service) withPending(ctx context.Context, c toolCtx, err error) error {
 	if e != nil || len(rows) == 0 {
 		return err
 	}
-	// 看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程的密钥
-	red, e := s.spaceRedactor(ctx, c)
-	if e != nil {
-		return errf(errCode(err), "%s. The waiting questions are withheld: %s", errMessage(err), errMessage(e))
+	var red *redact.Redactor // 全局助手读线程本就不脱敏
+	if c.inSpace() {
+		// 看不出问题转述的是哪条线程，所以遮住协调者现在读得到的每条线程的密钥
+		if red, e = s.spaceRedactor(ctx, c); e != nil {
+			return errf(errCode(err), "%s. The waiting questions are withheld: %s", errMessage(err), errMessage(e))
+		}
 	}
 	waiting := make([]map[string]string, len(rows))
 	for i, r := range rows {
@@ -316,7 +324,7 @@ func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string,
 	return map[string]any{"status": questionWithdrawn, "questionId": row.ID}, summary, nil
 }
 
-// OwnerQuestions 列出全部 Space 待答的提问卡，先问的在前。
+// OwnerQuestions 列出全部待答的提问卡，先问的在前。
 func (s *Service) OwnerQuestions(ctx context.Context) ([]apigen.OwnerQuestion, error) {
 	rows, err := s.st.Reader().ListOpenOwnerQuestions(ctx, s.nowMs())
 	if err != nil {
@@ -379,7 +387,12 @@ func (s *Service) auditOwnerQuestion(ctx context.Context, threadID, id string, a
 	if errCode(err) == CodeNotFound {
 		return
 	}
-	s.audit(ctx, threads.KindSpace, threadID, true, string(action), "", "", id, err)
+	t, e := s.st.Q.GetThread(ctx, threadID)
+	if e != nil {
+		slog.Warn("coord: 记录主人的作答失败", "thread", threadID, "question", id, "err", e)
+		return
+	}
+	s.audit(ctx, t.Kind, threadID, true, string(action), "", "", id, err)
 }
 
 // openQuestion 取一张属于 threadID、仍可作答的卡。不存在与属于别的对话同样是 not_found；已过期或对话已归档而清扫还没
@@ -422,7 +435,7 @@ func settledQuestion(state string) error {
 	case questionDismissed:
 		return errf(CodeQuestionDismissed, "the owner already dismissed this question")
 	case questionWithdrawn:
-		return errf(CodeQuestionWithdrawn, "the coordinator already withdrew this question")
+		return errf(CodeQuestionWithdrawn, "this question was already withdrawn")
 	case questionExpired:
 		return errf(CodeQuestionExpired, "this question has expired")
 	}
@@ -475,6 +488,11 @@ func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, stat
 // questionHeader 是送回消息的首行开头；重启后据它判断消息是否已经进了转录，Web 也按它识别（lib/oryn-message.ts）。
 func questionHeader(id string) string { return "[Oryn question " + id }
 
+// questionAnswerRe 认出主人回答了的卡送回对话的首行（questionMessage）。
+var questionAnswerRe = regexp.MustCompile(`^\[Oryn question oqs_[0-9A-Z]+ · automatic\] answered by the owner(\n|$)`)
+
+func isQuestionAnswer(text string) bool { return questionAnswerRe.MatchString(text) }
+
 // questionMessage 组出送回协调对话的消息：首行是结果，第二行说明，第三行是一行 JSON（原问题与答案）。
 func questionMessage(row db.OwnerQuestion, state string, selected []int, text string) (string, error) {
 	var opts []questionOption
@@ -484,10 +502,19 @@ func questionMessage(row db.OwnerQuestion, state string, selected []int, text st
 	body := struct {
 		Question json.RawMessage   `json:"question"`
 		Selected []json.RawMessage `json:"selected,omitempty"`
-		Text     string            `json:"text,omitempty"`
+		// Descriptions 与 Selected 逐项对应：答案可能隔几天才到，那时提问的那次调用已经不在上下文里。
+		Descriptions []json.RawMessage `json:"descriptions,omitempty"`
+		Text         string            `json:"text,omitempty"`
 	}{Question: quoteInert(row.Question), Text: text}
+	described := false
 	for _, i := range selected {
 		body.Selected = append(body.Selected, quoteInert(opts[i].Label))
+		described = described || opts[i].Description != ""
+	}
+	if described {
+		for _, i := range selected {
+			body.Descriptions = append(body.Descriptions, quoteInert(opts[i].Description))
+		}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -560,6 +587,9 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 	row, err := s.st.Q.GetOwnerQuestion(ctx, id)
 	if err != nil || row.Message == nil {
 		return
+	}
+	if s.mainBusyRestricted(ctx, row.ThreadID) {
+		return // 受限的一段办不了主人选的事：等它结束，下一轮再投
 	}
 	now := s.nowMs()
 	n, err := s.st.Q.ClaimOwnerQuestionMessage(ctx, db.ClaimOwnerQuestionMessageParams{ID: id, Now: &now, BootedAt: &s.bootedAt})

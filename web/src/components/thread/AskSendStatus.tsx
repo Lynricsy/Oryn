@@ -18,9 +18,12 @@ const SLOW_MS = 1_000;
 export function AskSendStatus({
 	threadId,
 	reqId,
+	approval = false,
 }: {
 	threadId: string;
 	reqId: string;
+	/** 审批：不给一点就重交的「重试」，批准要重新走卡里的看全文与确认 */
+	approval?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const send = useAskSend(threadId, reqId);
@@ -56,16 +59,21 @@ export function AskSendStatus({
 						{sending
 							? t(cancel ? "ui.answerOffline" : "ui.answerSending")
 							: send
-								? t(
-										answerFailure(send.error) === "undelivered"
-											? rewritten
-												? "ui.answerRewritten"
-												: "ui.answerFailed"
-											: rewritten
-												? "ui.answerRewrittenUnsure"
-												: "ui.answerUnsure",
-										{ reason: describeError(send.error, t) },
-									)
+								? approval
+									? t(
+											`ui.approval.${send.note?.sent ? "noteSent" : "unsent"}.${answerFailure(send.error) === "undelivered" ? "failed" : "unsure"}`,
+											{ reason: describeError(send.error, t) },
+										)
+									: t(
+											answerFailure(send.error) === "undelivered"
+												? rewritten
+													? "ui.answerRewritten"
+													: "ui.answerFailed"
+												: rewritten
+													? "ui.answerRewrittenUnsure"
+													: "ui.answerUnsure",
+											{ reason: describeError(send.error, t) },
+										)
 								: t(
 										draft?.restored && draft.answers.length === 0
 											? "ui.answerUnsentAfterReload"
@@ -78,7 +86,7 @@ export function AskSendStatus({
 								{t("common.cancel")}
 							</Button>
 						)}
-						{send && !sending && !rewritten && (
+						{send && !sending && !rewritten && !approval && (
 							<Button
 								size="sm"
 								icon="refresh"

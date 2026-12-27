@@ -73,6 +73,7 @@ import {
 } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
 import { useQueueCount } from "../components/thread/queue-lanes";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -1280,16 +1281,15 @@ export function ThreadScreen({
 									{firstUi && !reanswer && (
 										<div data-dock-decision="">
 											<DockTokenEnv threadId={threadId}>
-												<UiRequestCard
-													key={firstUi.id}
+												<RequestQueue
+													key={`ui:${threadId}`}
 													threadId={threadId}
-													req={firstUi}
-													queued={pendingUi.length - 1}
+													reqs={pendingUi}
 												/>
 											</DockTokenEnv>
 										</div>
 									)}
-									{coordinator && space && (
+									{coordinator && (
 										// 作废的提问还有写过的字可取回，没有待答的也要画
 										<div data-dock-decision="" className="empty:hidden">
 											<DockTokenEnv threadId={threadId}>
