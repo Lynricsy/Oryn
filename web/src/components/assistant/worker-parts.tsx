@@ -13,8 +13,6 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
-import { useWorkThreadPath } from "../../lib/bots";
 import { isSendKey } from "../../lib/composer";
 import { useImeComposition } from "../../lib/ime";
 import { SWAP_HOLD_TIMEOUT_MS } from "../../lib/orb-swap";
@@ -44,7 +42,6 @@ import { RAIL_LINK, RAIL_ROW, RailFold, RailSection } from "../rail/parts";
 import { recentSteps, StepRow } from "../rail/steps";
 import { Foldable } from "../transcript/Foldable";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
-import { Icon } from "../ui/icons";
 import { Dialog, describeError } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
 import { workerTitle } from "./WorkerRow";
@@ -54,6 +51,44 @@ const RunReview = lazy(() => import("../changes/RunReview"));
 
 /** 改过的文件先列几个。 */
 const FILES = 6;
+
+/** 占位里的一条，高度取它代替的那行字。 */
+export function Bar({ w, h = 11 }: { w: string; h?: number }): ReactNode {
+	return (
+		<span
+			className="skeleton block rounded-xs"
+			style={{ width: w, height: h }}
+		/>
+	);
+}
+
+const REPLY_BARS = ["96%", "88%", "54%"];
+const STEP_BARS = ["62%", "48%", "70%"];
+
+/** 内容还没读到时的占位：最近回复和过程的形状。 */
+export function WorkerPlaceholder(): ReactNode {
+	return (
+		<div aria-hidden data-testid="worker-placeholder" className="mt-4 px-4">
+			<div className="flex h-7 items-center">
+				<Bar w="52px" />
+			</div>
+			{REPLY_BARS.map((w) => (
+				<div key={w} className="flex h-[23px] items-center">
+					<Bar w={w} />
+				</div>
+			))}
+			<div className="mt-4 flex h-7 items-center">
+				<Bar w="28px" />
+			</div>
+			{STEP_BARS.map((w) => (
+				<div key={w} className="flex h-7 items-center gap-2.5">
+					<span className="skeleton mx-[3px] h-3.5 w-3.5 rounded-full" />
+					<Bar w={w} />
+				</div>
+			))}
+		</div>
+	);
+}
 
 /** 它最近说的一段话；还没说过时不画。 */
 export function WorkerReply({ text }: { text: string }): ReactNode {
@@ -184,21 +219,13 @@ export function WorkerSteps({
 	failed: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const path = useWorkThreadPath(threadId);
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const order = useThread(threadId, (s) => s.liveToolOrder);
 	const steps = useMemo(
 		() => recentSteps(history, liveTools, order),
 		[history, liveTools, order],
 	);
-	const link = (
-		<Link to={path} className={RAIL_LINK} data-testid="worker-open">
-			{t("rail.thread.open")}
-			<Icon name="chevronRight" size={12} aria-hidden />
-		</Link>
-	);
-	if (steps.length === 0)
-		return <div className="mt-4 px-3 first:mt-0">{link}</div>;
+	if (steps.length === 0) return null;
 	return (
 		<RailFold
 			title={t("rail.thread.steps")}
@@ -211,7 +238,6 @@ export function WorkerSteps({
 					<StepRow key={s.id} step={s} failed={failed} />
 				))}
 			</ul>
-			<div className="mt-1 pl-[30px]">{link}</div>
 		</RailFold>
 	);
 }

@@ -102,6 +102,9 @@ function ResolvedRef({
 	const q = useThreadRef(env.threadId, oryn.ref, !live);
 	// Space 协调者可能引用已删掉的对象：触屏没有悬停提示，所以把「不可用」写在标签后面
 	const inSpace = useIndex((s) => s.threads[env.threadId]?.kind === "space");
+	const opened = useUi(
+		(s) => oryn.kind === "thread" && s.beside?.id === oryn.id,
+	);
 	const look = LOOK[oryn.kind];
 	const fallback = text || `${oryn.kind}/${oryn.id}`;
 	const r = q.data;
@@ -163,6 +166,7 @@ function ResolvedRef({
 			tone={look.tone}
 			category={look.category}
 			to={open ? undefined : r.href}
+			opened={opened}
 			onOpen={open}
 		/>
 	);

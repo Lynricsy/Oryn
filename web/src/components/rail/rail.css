@@ -251,6 +251,16 @@ button.rail-line:hover {
 		opacity: 0.4;
 	}
 }
+/* 线程内容晚到时接上占位 */
+.worker-in {
+	animation: worker-in 0.2s ease-out;
+}
+@keyframes worker-in {
+	/* 不从全透明起：占位撤掉的那一帧不会空着 */
+	from {
+		opacity: 0.45;
+	}
+}
 /* 返回时下面那页从另一侧回来：和点开的方向相反 */
 .rail-under[data-back] {
 	animation: rail-under-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);

@@ -8,7 +8,7 @@
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useLocation } from "react-router";
 import type { Thread } from "../../api/client";
 import { useWorkItems, type WorkItem } from "../../api/workitem-queries";
 import { threadBotId, threadPath, useWorkThreadPath } from "../../lib/bots";
@@ -37,10 +37,8 @@ import { RailLayer } from "../rail/RailLayer";
 import { lastReply } from "../rail/steps";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
 import { usePendingResizeCount } from "../thread/OrbResize";
-import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { Spinner } from "../ui/primitives";
-import { Skeleton } from "../ui/QueryState";
 import { useOpenWorkItem } from "../workitems/item-link";
 import { useBotName } from "./bot-name";
 import {
@@ -51,8 +49,10 @@ import {
 } from "./WorkerAsk";
 import { workerLive, workerTitle } from "./WorkerRow";
 import {
+	Bar,
 	WorkerAppend,
 	WorkerFiles,
+	WorkerPlaceholder,
 	WorkerReply,
 	WorkerSteps,
 } from "./worker-parts";
@@ -100,7 +100,12 @@ function WorkerScreen({
 			back={back}
 			onBack={onBack}
 			testId="worker-layer"
-			actions={thread && <StopButton thread={thread} />}
+			actions={
+				<>
+					{thread && <StopButton thread={thread} />}
+					<OpenButton threadId={threadId} />
+				</>
+			}
 			foot={
 				<WorkerAppend
 					threadId={threadId}
@@ -108,24 +113,50 @@ function WorkerScreen({
 				/>
 			}
 		>
-			{thread ? <WorkerBody thread={thread} sent={sent} /> : <Loading />}
+			{thread ? <WorkerBody thread={thread} sent={sent} /> : <Loading head />}
 		</RailLayer>
 	);
 }
 
-/** 还没读到；连不上时说明在等什么。 */
-function Loading(): ReactNode {
+/** 还没读到：和读到后同样形状的占位；连不上时说明在等什么。`head` 时连标题也还没有。 */
+function Loading({ head = false }: { head?: boolean }): ReactNode {
 	const { t } = useTranslation();
 	const status = useConnection((s) => s.status);
 	return (
-		<div className="px-4 pt-4">
+		<>
 			{status !== "open" && status !== "idle" && (
-				<p role="status" className="m-0 mb-3 text-muted text-sm">
+				<p role="status" className="m-0 px-4 pt-3 text-muted text-sm">
 					{t(`connection.${status}`)}
 				</p>
 			)}
-			<Skeleton variant="rows" count={4} />
-		</div>
+			{head && (
+				<div aria-hidden className="flex items-center gap-3 px-4 pt-3">
+					<span className="skeleton h-11 w-11 rounded-lg" />
+					<span className="flex flex-1 flex-col gap-2">
+						<Bar w="60%" h={14} />
+						<Bar w="35%" />
+					</span>
+				</div>
+			)}
+			<WorkerPlaceholder />
+		</>
+	);
+}
+
+/** 整页打开：盖着看不够时去线程自己的页面。 */
+function OpenButton({ threadId }: { threadId: string }): ReactNode {
+	const { t } = useTranslation();
+	const label = t("rail.thread.open");
+	return (
+		<Link
+			to={useWorkThreadPath(threadId)}
+			data-testid="worker-open"
+			aria-label={label}
+			title={label}
+			className="tap inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-muted transition-[background-color,color,scale] duration-150 ease-out [--tap-x:-2px] hover:bg-hover hover:text-fg active:scale-95"
+		>
+			<Icon name="maximize" size={16} aria-hidden />
+		</Link>
 	);
 }
 
@@ -169,7 +200,11 @@ function WorkerBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const threadId = thread.id;
-	const ready = useThread(threadId, (s) => s.snapshotReceived);
+	// 快照先到、条目随后补发：两样都齐才算读到，免得占位撤了正文还空着
+	const ready = useThread(
+		threadId,
+		(s) => s.snapshotReceived && !s.awaitingReplay,
+	);
 	const entries = useThread(threadId, (s) => s.entries);
 	const leafEntryId = useThread(threadId, (s) => s.leafEntryId);
 	const notices = useThread(threadId, (s) => s.notices);
@@ -179,10 +214,13 @@ function WorkerBody({
 	);
 	const last = useMemo(() => lastReply(history), [history]);
 	const stopped = thread.state === "idle" && last.aborted;
+	const shown = ready || entries.length > 0;
+	// 打开时还没读到的，读到后淡入接上占位；手头已有的直接在
+	const [cold] = useState(!shown);
 	return (
 		<div className="pt-3 pb-6">
 			<WorkerHead thread={thread} stopped={stopped} />
-			<Origin thread={thread} />
+			<Item thread={thread} />
 			{thread.state === "awaiting_input" && (
 				<div className="mt-3 px-3">
 					<WorkerAsk
@@ -205,8 +243,8 @@ function WorkerBody({
 					))}
 				</ul>
 			)}
-			{ready || entries.length > 0 ? (
-				<div className="mt-4">
+			{shown ? (
+				<div className={`mt-4 ${cold ? "worker-in" : ""}`}>
 					<WorkerReply text={last.text} />
 					<WorkerFiles threadId={threadId} title={workerTitle(thread, t)} />
 					<WorkerSteps
@@ -232,6 +270,7 @@ function WorkerHead({
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const { name } = useThreadFace(thread);
+	const from = useOrigin(thread);
 	const now = useSharedClock(30_000);
 	const { state } = thread;
 	const span = () =>
@@ -254,6 +293,7 @@ function WorkerHead({
 					<p className="m-0 mt-0.5 truncate text-[12.5px] text-muted">
 						{name} · {when}
 					</p>
+					{from && <FromLine parent={from} />}
 				</div>
 			</div>
 			{state !== "awaiting_input" && (
@@ -290,25 +330,30 @@ const STATE_ICON: Record<"wait" | "err" | "done" | "stopped", IconName> = {
 	stopped: "minusCircle",
 };
 
-/** 所属事项与派出它的对话；正开着的就是那次对话时不列。 */
-function Origin({ thread }: { thread: Thread }): ReactNode {
+/** 派出它的对话；正开着的就是那次对话时没有。 */
+function useOrigin(thread: Thread): Thread | undefined {
 	const { pathname } = useLocation();
+	const parent = useIndex((s) =>
+		thread.parentThreadId ? s.threads[thread.parentThreadId] : undefined,
+	);
+	return parent && threadPath(parent, pathname) !== pathname
+		? parent
+		: undefined;
+}
+
+/** 所属事项。 */
+function Item({ thread }: { thread: Thread }): ReactNode {
 	const botId = thread.originBotId ?? "";
 	const items = useWorkItems(botId, "open", botId !== "").data?.items;
 	const item = items?.find((x) =>
 		x.links.some((l) => l.kind === "thread" && l.ref === thread.id),
 	);
-	const parent = useIndex((s) =>
-		thread.parentThreadId ? s.threads[thread.parentThreadId] : undefined,
-	);
-	const from =
-		parent && threadPath(parent, pathname) !== pathname ? parent : undefined;
-	if (!item && !from) return null;
 	return (
-		<div className="mt-2 px-2">
-			{item && <ItemRow item={item} />}
-			{from && <FromRow parent={from} />}
-		</div>
+		item && (
+			<div className="mt-2 px-2">
+				<ItemRow item={item} />
+			</div>
+		)
 	);
 }
 
@@ -340,30 +385,31 @@ function ItemRow({ item }: { item: WorkItem }): ReactNode {
 	);
 }
 
-function FromRow({ parent }: { parent: Thread }): ReactNode {
+/** 「由 … 派出」：名字能点过去。 */
+function FromLine({ parent }: { parent: Thread }): ReactNode {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const main = parent.main === true;
-	const botId = threadBotId(parent);
-	const name = useBotName(botId, main);
+	const bot = useBotName(threadBotId(parent), main);
+	const name = main
+		? bot
+		: parseTitleCard(parent.title).text || t("thread.untitled");
+	const [before, after] = t("rail.thread.from", { name: "\n" }).split("\n");
 	return (
-		<RailRow
+		<p
 			data-testid="worker-from"
-			pic={
-				main ? (
-					<AssistantAvatar botId={botId} size={32} />
-				) : (
-					<RailTile icon="message" />
-				)
-			}
-			title={
-				main ? name : parseTitleCard(parent.title).text || t("thread.untitled")
-			}
-			sub={t("rail.thread.from")}
-			more
-			onClick={() => navigate(threadPath(parent, pathname))}
-		/>
+			className="m-0 mt-0.5 flex min-w-0 whitespace-pre text-faint text-xs leading-[18px]"
+		>
+			{before}
+			<Link
+				to={threadPath(parent, pathname)}
+				title={name}
+				className="tap relative min-w-0 truncate rounded-xs text-muted underline decoration-border-strong underline-offset-2 transition-colors duration-150 hover:text-fg"
+			>
+				{name}
+			</Link>
+			{after}
+		</p>
 	);
 }
 
