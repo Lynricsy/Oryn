@@ -98,7 +98,13 @@ export function Incomplete({
 		>
 			<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
 			<span>
-				{t(denyOnly ? "ui.approval.truncated" : "ui.approval.incomplete")}
+				{t(
+					denyOnly
+						? "ui.approval.truncated"
+						: inThread
+							? "ui.approval.partial"
+							: "ui.approval.incomplete",
+				)}
 				{inThread && href && (
 					<Link
 						to={href}

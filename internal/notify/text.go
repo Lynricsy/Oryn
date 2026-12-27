@@ -14,6 +14,7 @@ var texts = map[string]map[string]string{
 	"needWeb":           {"zh-CN": "这个请求需要在 Oryn 网页里作答。", "en": "Answer this request in the Oryn web app."},
 	"needDesktop":       {"zh-CN": "请在电脑上打开线程，完成桌面操作。", "en": "Open the thread on your computer to complete the desktop action."},
 	"highRisk":          {"zh-CN": "⚠️ 高风险", "en": "⚠️ High risk"},
+	"needPick":          {"zh-CN": "同时有几件写得一样，打开对话看清是哪一件再批。", "en": "Several requests look the same. Open the thread to see which one this is."},
 	"partial":           {"zh-CN": "内容没显示全，打开对话看全文。", "en": "Not shown in full. Open the thread to read it all."},
 	"linked":            {"zh-CN": "已绑定 Oryn 通知。", "en": "Linked to Oryn notifications."},
 	"notLinked":         {"zh-CN": "绑定码无效或已过期，请在 Oryn 设置页重新生成。", "en": "Invalid or expired link code. Generate a new one in Oryn settings."},

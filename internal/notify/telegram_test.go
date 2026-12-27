@@ -626,3 +626,21 @@ func TestTelegramApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestTelegramApprovalUnclear(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.linked(b)
+	id := f.thread("审批")
+	req := func(rid string) json.RawMessage {
+		return frame(map[string]any{"id": rid, "method": "select", "title": "Allow tool: edit\nFile: a.ts", "options": []string{"Approve", "Deny"}})
+	}
+	del, msg := f.deliverTelegramInput(f.inputNotification(id, "r1", req("r1")))
+	next(t, b, "sendMessage")
+	f.deliverTelegramInput(f.inputNotification(id, "r2", req("r2")))
+	next(t, b, "sendMessage")
+	f.push(b, ch.ID, notifytest.Callback(linkedChat, msg, "o:"+del+":0"))
+	assert.Empty(t, f.th.UICalls())
+	assert.Contains(t, next(t, b, "answerCallbackQuery").Str("text"), text("zh-CN", "needPick"))
+	assert.Contains(t, next(t, b, "sendMessage").Str("text"), "https://oryn.test/t/"+id)
+}

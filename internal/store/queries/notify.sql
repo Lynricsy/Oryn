@@ -115,6 +115,11 @@ RETURNING id;
 SELECT * FROM notifications
 WHERE thread_id = CAST(@thread_id AS TEXT) AND request_id = CAST(@request_id AS TEXT) AND resolved_at IS NULL;
 
+-- The unresolved requests of a thread.
+-- name: ListOpenNotificationRequests :many
+SELECT id, CAST(request AS TEXT) AS request FROM notifications
+WHERE thread_id = CAST(@thread_id AS TEXT) AND kind = 'input' AND resolved_at IS NULL AND request IS NOT NULL;
+
 -- Notifications of a Space question card. One notification may cover several cards: request_id is their ids joined by ",".
 -- name: ListQuestionNotifications :many
 SELECT CAST(request_id AS TEXT) AS request_id, resolved_at FROM notifications

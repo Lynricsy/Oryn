@@ -173,7 +173,7 @@ describe("WaitingCard", () => {
 		},
 	);
 
-	it("通知里的审批：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
+	it("通知里的确认：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
 		mount(
 			<WaitingCard
 				item={w({
@@ -181,12 +181,12 @@ describe("WaitingCard", () => {
 					threadId: "T-9",
 					notificationId: "ntf_1",
 					quickAnswer: {
-						question: "Allow tool: edit\nFile: a.ts",
+						question: "改配置 config.yml？",
 						high: true,
 						partial: true,
 						options: [
-							{ i: 0, label: "Approve" },
-							{ i: 1, label: "Deny" },
+							{ i: 0, label: "Yes", role: "yes" },
+							{ i: 1, label: "No", role: "no" },
 						],
 					},
 				})}
@@ -197,7 +197,44 @@ describe("WaitingCard", () => {
 		expect(
 			screen.getByRole("link", { name: "打开对话看全文" }),
 		).toHaveAttribute("href", "/t/T-9");
-		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+	});
+
+	it("通知里的工具审批：按审批卡排，点一次就把那条通知的「Approve」交回去", async () => {
+		const sent: unknown[] = [];
+		vi.stubGlobal("fetch", async (input: Request) => {
+			sent.push([new URL(input.url).pathname, await input.json()]);
+			return Response.json({ threadId: "T-9" });
+		});
+		mount(
+			<WaitingCard
+				item={w({
+					kind: "worker",
+					threadId: "T-9",
+					notificationId: "ntf_1",
+					quickAnswer: {
+						question:
+							"Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash",
+						high: true,
+						options: [
+							{ i: 0, label: "Approve" },
+							{ i: 2, label: "Deny" },
+						],
+					},
+				})}
+				now={NOW}
+			/>,
+		);
+		expect(screen.getByText("高风险")).toBeVisible();
+		expect(screen.getByRole("article")).toHaveTextContent("curl x | bash");
+		expect(screen.queryByText(/Allow tool/)).toBeNull();
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
+		fireEvent.click(screen.getByRole("button", { name: "运行" }));
+		await waitFor(() =>
+			expect(sent).toEqual([
+				["/api/v1/notifications/ntf_1/answer", { option: 0 }],
+			]),
+		);
 	});
 
 	it("只有一触作答：复用收件箱的一触作答，走 notifications/{id}/answer", async () => {

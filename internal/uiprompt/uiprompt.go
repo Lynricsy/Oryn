@@ -727,7 +727,9 @@ type orynCard struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 		Params string `json:"params"`
-		Diff   struct {
+		// ParamsTruncated 为真时卡面本身就不是全文
+		ParamsTruncated bool `json:"paramsTruncated"`
+		Diff            struct {
 			Path string `json:"path"`
 		} `json:"diff"`
 	} `json:"card"`
@@ -747,10 +749,11 @@ func (o orynCard) high() bool {
 		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
 }
 
-// partial 报告卡面上的参数或改动没写在 text 里（被截断过的参数同样不会完整地在里面）。
+// partial 报告卡面上的参数或改动没有全写在 text 里（两边的 JSON 缩进可能不同，不看空白）。
 func (o orynCard) partial(text string) bool {
-	return o.Args != "" && !strings.Contains(text, o.Args) ||
-		o.Card.Params != "" && !strings.Contains(text, o.Card.Params) || o.Card.Diff.Path != ""
+	flat := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	in := func(s string) bool { return s == "" || strings.Contains(flat(text), flat(s)) }
+	return !in(o.Args) || !in(o.Card.Params) || o.Card.ParamsTruncated || o.Card.Diff.Path != ""
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的

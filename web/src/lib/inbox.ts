@@ -30,7 +30,29 @@ export function answerableOutside(
 ): boolean {
 	const open = items.filter((n) => waitsOn(n, thread));
 	return (
-		open.length >= pending && open.every((n) => n.quickAnswer !== undefined)
+		open.length >= pending &&
+		open.every((n) => n.quickAnswer !== undefined && !unclear(items, n))
+	);
+}
+
+/**
+ * 同一线程里还有一件写得一模一样、又都没显示全（例如改同一个文件的两处）：分不清批的是哪一件，要打开对话处理。
+ * 内容全在、只是相同的不算：批哪一件都一样。服务端按同样的规则拒绝作答（`internal/notify` 的 `unclear`）。
+ */
+export function unclear(
+	items: readonly Notification[],
+	n: Notification,
+): boolean {
+	return (
+		n.quickAnswer?.partial === true &&
+		items.some(
+			(o) =>
+				o.id !== n.id &&
+				o.kind === "input" &&
+				o.threadId === n.threadId &&
+				!inputAnswered(o) &&
+				o.quickAnswer?.question === n.quickAnswer?.question,
+		)
 	);
 }
 
@@ -246,7 +268,10 @@ export function waitingQueue(
 			threadId: thread.id,
 			since: thread.stateChangedAt,
 			thread,
-			input: current,
+			input:
+				current && unclear(mine, current)
+					? { ...current, quickAnswer: undefined }
+					: current,
 		});
 	}
 	const resolved = new Set(

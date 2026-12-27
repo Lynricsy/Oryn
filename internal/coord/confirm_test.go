@@ -244,6 +244,15 @@ func TestConfirmRestoredParamsCut(t *testing.T) {
 	}
 }
 
+// 身份说明在卡上只放得下前 1500 字：写明不是全文，放得下的不标。
+func TestLongFactMarked(t *testing.T) {
+	short := (&confirmCard{}).longFact("duties", strings.Repeat("字", 1500))
+	assert.False(t, short.cut())
+	long := (&confirmCard{}).longFact("duties", strings.Repeat("字", 1501)).longFact("persona", "短")
+	assert.True(t, long.cut())
+	assert.Len(t, long.Facts, 2)
+}
+
 // 重启后动作已没有执行函数的待答卡（升级前已删除工具的确认）不再挂出：置 expired 并告知对话。
 func TestConfirmRestoreExpiresUnknownAction(t *testing.T) {
 	ce := newConfirmEnv(t)

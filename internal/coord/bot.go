@@ -379,9 +379,9 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 		case "title":
 			card.Facts = append(card.Facts, confirmFact{Key: "title", Value: val(cur.Title) + " → " + val(next.Title)})
 		case "duties":
-			card.Facts = append(card.Facts, confirmFact{Key: "duties", Value: truncRunes(val(&next.Duties), 1500)})
+			card.longFact("duties", val(&next.Duties))
 		case "persona":
-			card.Facts = append(card.Facts, confirmFact{Key: "persona", Value: truncRunes(val(&next.Persona), 1500)})
+			card.longFact("persona", val(&next.Persona))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -623,8 +623,8 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
 			Summary: createBotSummary(a, title, s.st.OwnerEnglish(ctx)),
 			Args:    a,
-			Card: &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended,
-				Facts: append(append(fact("title", derefStr(a.Title)), fact("duties", truncRunes(a.Duties, 1500))...), fact("persona", truncRunes(a.Persona, 1500))...)},
+			Card: (&confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended, Facts: fact("title", derefStr(a.Title))}).
+				longFact("duties", a.Duties).longFact("persona", a.Persona),
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)

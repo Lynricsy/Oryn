@@ -6,19 +6,24 @@
  * 「提交中」按通知 id 记在组件之外：卡片卸载又挂回（浮层跳过再切回、关掉再打开、收件箱行重排）后仍是提交中，
  * 同一条通知不会在请求未返回时再提交一次。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
-import { isApprovalText } from "../../lib/tool-approval";
+import {
+	isApprovalText,
+	parseToolApproval,
+	type ToolApproval,
+} from "../../lib/tool-approval";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Markdown } from "../markdown/Markdown";
-import { LevelBadge } from "../thread/ApprovalFooter";
+import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
+import { approvalTitle, ToolApprovalBody } from "../thread/ToolApprovalCard";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
 
@@ -122,6 +127,18 @@ export function QuickAnswer({
 	);
 }
 
+/** 工具审批按审批卡的样子排，不露出 Core 的英文提示；认不全时为 null，照原文显示。 */
+function approvalOf(quick: AttentionQuickAnswer): ToolApproval | null {
+	if (!isApprovalText(quick.question)) return null;
+	return parseToolApproval({
+		type: "extension_ui_request",
+		id: "",
+		method: "select",
+		title: quick.question,
+		options: quick.options.map((o) => o.label),
+	});
+}
+
 export function QuickAnswerBody({
 	quick,
 	state: { busy, error, pick },
@@ -143,6 +160,34 @@ export function QuickAnswerBody({
 	scrollable?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const approval = useMemo(() => approvalOf(quick), [quick]);
+	if (approval)
+		return (
+			<div
+				data-inbox-quick=""
+				inert={busy !== null}
+				className={`flex min-h-0 flex-col gap-2 ${busy !== null ? "opacity-60" : ""} ${className}`}
+			>
+				<div className="flex shrink-0 flex-wrap items-center gap-2">
+					<span className="min-w-0 font-medium text-fg text-sm">
+						{approvalTitle(approval, t)}
+					</span>
+					<LevelBadge level={approval.level} />
+				</div>
+				<OutsideContext value={href ?? ""}>
+					<ToolApprovalBody
+						id={quick.question}
+						approval={approval}
+						note={false}
+						answer={(value) => {
+							const at = quick.options.find((o) => o.label === value);
+							if (at) void pick(at.i);
+						}}
+					/>
+				</OutsideContext>
+				<ErrorText error={error} />
+			</div>
+		);
 	return (
 		<div
 			data-inbox-quick=""

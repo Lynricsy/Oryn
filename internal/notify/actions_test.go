@@ -181,6 +181,34 @@ func TestDesktopAskOnlyOpensThread(t *testing.T) {
 	assert.Empty(t, f.th.UICalls())
 }
 
+// 同一线程两处改同一个文件：提示写得一样、都看不到改了什么，分不清是哪一件，不能在对话以外批；处理掉一件后另一件照常。
+func TestAnswerUnclear(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	edit := func(req, title string) db.Notification {
+		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": req, "method": "select", "title": title, "options": []string{"Approve", "Deny"}})
+		return f.inputNotification(id, req, b)
+	}
+	a, b := edit("r1", "Allow tool: edit\nFile: a.ts"), edit("r2", "Allow tool: edit\nFile: a.ts")
+	other := edit("r3", "Allow tool: edit\nFile: b.ts")
+	same, again := edit("r4", "Allow tool: bash\nCommand: ls"), edit("r5", "Allow tool: bash\nCommand: ls")
+	for _, n := range []db.Notification{a, b} {
+		_, err := f.s.Answer(f.ctx, n.ID, 0)
+		assert.ErrorIs(t, err, errNotAnswerable)
+	}
+	assert.Empty(t, f.th.UICalls())
+	for _, n := range []db.Notification{other, same, again} {
+		_, err := f.s.Answer(f.ctx, n.ID, 0)
+		assert.NoError(t, err)
+	}
+	f.s.InputResolved(id, "r1")
+	f.flush()
+	_, err := f.s.Answer(f.ctx, b.ID, 0)
+	require.NoError(t, err)
+	calls := f.th.UICalls()
+	assert.Contains(t, string(calls[len(calls)-1].Frame), `"r2"`)
+}
+
 func TestAnswer(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")
