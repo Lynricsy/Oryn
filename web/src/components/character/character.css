@@ -71,6 +71,16 @@
 	height: 158px;
 	translate: -50% 0;
 }
+/* 制作中：选中的草稿站在同样大的台面上，做好时换成会动的，卡片不跳 */
+.ch-preview-draft {
+	position: absolute;
+	inset: 14px 12px 14px;
+	z-index: 1;
+	width: calc(100% - 24px);
+	height: calc(100% - 28px);
+	object-fit: contain;
+	object-position: bottom;
+}
 .ch-preview-faces {
 	position: absolute;
 	left: 12px;

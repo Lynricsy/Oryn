@@ -133,7 +133,7 @@ func (s *Service) characterTool(ctx context.Context, c toolCtx) threads.HostTool
 // characterHint 接在错误后面，告诉 Bot 该怎么办。
 var characterHint = map[string]string{
 	charmaker.CodeRefused:        ". Do not reword it to get around this. Tell the owner it cannot be drawn and offer an original character instead; draw nothing until they agree.",
-	charmaker.CodeNoImageService: ". Tell the owner an image model has to be set up first (Settings → Models, the image role).",
+	charmaker.CodeNoImageService: ". Draw nothing. Tell the owner that making a character needs an image model, and where to set it: Settings → Models & roles, the \"image\" role (设置 → 模型与角色 里的 image), a model served through the OpenAI images API such as gpt-image. Until then the built-in characters can be used: the picker in this bot's settings (设置 → Bot).",
 }
 
 func (s *Service) runCharacterTool(ctx context.Context, c toolCtx) (threads.HostToolResult, error) {

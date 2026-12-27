@@ -17,6 +17,7 @@
 		"daysLeft_one": "剩 {{count}} 天",
 		"daysLeft_other": "剩 {{count}} 天",
 		"card": {
+			"draft": "选中的草稿",
 			"waiting": "前面还有图在画",
 			"making": "在画 {{done}} / {{total}}",
 			"checking": "画好了，在检查",
@@ -9992,6 +9993,13 @@
 			"unshown": "确认卡没能显示，未执行：{{what}}"
 		},
 		"gateStop": "守门人中止了这一轮",
+		"character": {
+			"check": "「{{name}}」画好了，Bot 在检查",
+			"stuck": "「{{name}}」有几处没画好，等你决定",
+			"failed": "「{{name}}」没做成",
+			"done": "「{{name}}」做好了",
+			"news": "「{{name}}」有进展"
+		},
 		"selfCheck": "自动核查",
 		"recovery": "Oryn 重启后恢复",
 		"watchdog": "长时间没有进展，已中止上一轮",

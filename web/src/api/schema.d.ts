@@ -4280,6 +4280,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/character-jobs/{jobId}/picture": {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found` */
+        get: operations["getCharacterJobPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/character-jobs/{jobId}/cancel": {
         parameters: {
             query?: never;
@@ -12227,6 +12249,8 @@ export interface components {
             total: number;
             /** @description 出图的位置占满了，还没轮到 */
             waiting?: boolean;
+            /** @description 选中的草稿图的地址；还没选时没有 */
+            picture?: string;
             /** @description `stuck` 时没画好的图层名 */
             problems?: string[];
             /** @description `failed` 的原因 */
@@ -31612,6 +31636,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CharacterJob"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJobPicture: {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
                 };
             };
             default: components["responses"]["Error"];

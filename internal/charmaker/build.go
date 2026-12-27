@@ -505,12 +505,24 @@ func browOf(im *image.NRGBA, side func(x, y int) bool, s sockets) *bits {
 	for i := range ink.v {
 		ink.v[i] = ink.v[i] && side(i%ink.w, i/ink.w)
 	}
-	brow := newBits(ink.w, ink.h)
+	var found []blob
+	var main blob
 	for _, b := range ink.blobs() {
 		if float64(b.bounds.y1) >= (s.top+s.bottom)/2 {
 			if float64(b.bounds.y0) < s.top-s.height()*.35 {
 				return nil
 			}
+			continue
+		}
+		found = append(found, b)
+		if len(b.pts) > len(main.pts) {
+			main = b
+		}
+	}
+	brow := newBits(ink.w, ink.h)
+	for _, b := range found {
+		// 比眉毛还低的是上眼皮的褶：跟着眼睛走，不然闭上眼它还留在原处
+		if b.bounds.y0+b.bounds.y1 > 2*main.bounds.y1 {
 			continue
 		}
 		for _, i := range b.pts {

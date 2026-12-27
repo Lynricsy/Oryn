@@ -98,6 +98,15 @@ describe("制作角色的卡片", () => {
 		expect(worn.avatarIcon).toBe("🍵");
 	});
 
+	it("在画时看得到选中的草稿；图取不到时只留进度", async () => {
+		mount(1);
+		const draft = await screen.findByAltText("选中的草稿");
+		expect(screen.getByRole("progressbar")).toBeTruthy();
+		fireEvent.error(draft);
+		expect(screen.queryByAltText("选中的草稿")).toBeNull();
+		expect(screen.getByRole("progressbar")).toBeTruthy();
+	});
+
 	it("在画时写到第几张，停下之后留着花费", async () => {
 		mount(1);
 		await screen.findByText("在画 7 / 16");

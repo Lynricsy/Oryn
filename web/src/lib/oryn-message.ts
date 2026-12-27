@@ -160,6 +160,8 @@ export type OrynHeader =
 	| { kind: "agent"; name: string }
 	/** 派出子 agent 的任务，或 agent 写的别的消息 */
 	| { kind: "task" }
+	/** 制作角色有进展（`internal/coord/charactertools.go`）；`what` 为空是认不出的进展 */
+	| { kind: "character"; name: string; what: CharacterNews | "" }
 	/** omp 自动注入的消息（自动继续等） */
 	| { kind: "injected" }
 	/** 看得出是系统消息、格式认不出 */
@@ -325,6 +327,15 @@ const SYSTEM_KIND = {
 	recovery: "recovery",
 	watchdog: "watchdog",
 } as const;
+const CHARACTER_RE =
+	/^\[Oryn character chj_\w+ · automatic\] ("(?:[^"\\]|\\.)*") (.+)\.$/;
+const CHARACTER_NEWS = {
+	"is ready to check": "check",
+	"needs the owner's decision": "stuck",
+	"could not be made": "failed",
+	"is done": "done",
+} as const;
+type CharacterNews = (typeof CHARACTER_NEWS)[keyof typeof CHARACTER_NEWS];
 const ROOM_RE =
 	/^\[Oryn room (.+) \(([^()\s]+)\) · (.+) — messages from the room, not typed to you by the owner\]$/;
 const API_RE = /^\[Oryn API message via access token \S+\]$/;
@@ -489,6 +500,17 @@ export function parseOrynHeader(line: string): OrynHeader {
 	if (au) return { kind: "automation", count: Number(au[1]) };
 	const rs = RESEARCH_RE.exec(line);
 	if (rs) return { kind: "research", count: Number(rs[1]) };
+	const ch = CHARACTER_RE.exec(line);
+	if (ch) {
+		const what = ch[2] ?? "";
+		return {
+			kind: "character",
+			name: unquoteGo(ch[1] ?? ""),
+			what: Object.hasOwn(CHARACTER_NEWS, what)
+				? CHARACTER_NEWS[what as keyof typeof CHARACTER_NEWS]
+				: "",
+		};
+	}
 	const re = RESUME_RE.exec(line);
 	if (re) return { kind: "resume", exitCode: Number(re[1]) };
 	const sg = SUGGESTION_RE.exec(line);
@@ -815,6 +837,8 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 	}
 	// 首行的本地化说法已经说全；正文是给模型的说明
 	if (header.kind === "messageStatus") return { line, header, body: "" };
+	// 正文是叫 Bot 用哪个工具，主人看卡片就够了
+	if (header.kind === "character") return { line, header, body: "" };
 	if (header.kind === "automation") {
 		const automation = unwrapAutomation(rest);
 		if (automation) return { line, header, body: "", automation };
@@ -1015,6 +1039,7 @@ export function orynSummary(msg: OrynMessage): string {
 		case "recapPaused":
 		case "reminder":
 		case "resume":
+		case "character":
 			return "";
 		case "room":
 			return h.trigger;
@@ -1123,6 +1148,8 @@ export function describeOrynHeader(
 			return h.exitCode < 0
 				? t("oryn.resumeUnknown")
 				: t("oryn.resume", { code: h.exitCode });
+		case "character":
+			return t(`oryn.character.${h.what || "news"}`, { name: h.name });
 		case "suggestion":
 			return h.title
 				? t("oryn.suggestion", { title: h.title })

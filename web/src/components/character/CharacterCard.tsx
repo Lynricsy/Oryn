@@ -51,9 +51,30 @@ export function CharacterCard({
 			) : (
 				<>
 					<h3 className={VIEW_TITLE}>{title}</h3>
+					{job?.picture && <Draft key={job.picture} src={job.picture} />}
 					{job && <Progress job={job} />}
 				</>
 			)}
+		</div>
+	);
+}
+
+/** 正在照着画的那张：选中的草稿，或改之前的样子。停了、清掉后取不到就不显示。 */
+function Draft({ src }: { src: string }): ReactNode {
+	const { t } = useTranslation();
+	const [gone, setGone] = useState(false);
+	if (gone) return null;
+	return (
+		<div
+			className="ch-preview"
+			data-theme={document.documentElement.dataset.theme}
+		>
+			<img
+				src={src}
+				alt={t("character.card.draft")}
+				className="ch-preview-draft"
+				onError={() => setGone(true)}
+			/>
 		</div>
 	);
 }

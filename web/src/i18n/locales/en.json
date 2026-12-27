@@ -17,6 +17,7 @@
 		"daysLeft_one": "{{count}} day left",
 		"daysLeft_other": "{{count}} days left",
 		"card": {
+			"draft": "The draft being made",
 			"waiting": "Waiting for other pictures",
 			"making": "Painting {{done}} / {{total}}",
 			"checking": "Painted, checking",
@@ -9992,6 +9993,13 @@
 			"unshown": "The confirmation card could not be shown, not run: {{what}}"
 		},
 		"gateStop": "The gate stopped this turn",
+		"character": {
+			"check": "“{{name}}” is painted; the bot is checking it",
+			"stuck": "“{{name}}” has parts that need your decision",
+			"failed": "“{{name}}” could not be made",
+			"done": "“{{name}}” is ready",
+			"news": "News about “{{name}}”"
+		},
 		"selfCheck": "Automatic check",
 		"recovery": "Recovery after an Oryn restart",
 		"watchdog": "No progress for a while, the last turn was stopped",

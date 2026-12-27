@@ -169,6 +169,11 @@ func (s *Server) GetCharacterFile(w http.ResponseWriter, r *http.Request, id api
 		writeCharacterErr(w, r, err)
 		return
 	}
+	writePicture(w, data)
+}
+
+// writePicture 回一张内容不会变的图片。
+func writePicture(w http.ResponseWriter, data []byte) {
 	h := w.Header()
 	h.Set("Content-Type", http.DetectContentType(data))
 	h.Set("Content-Disposition", "inline")
@@ -195,16 +200,8 @@ func (s *Server) characterJob(w http.ResponseWriter, r *http.Request, fn func(*c
 		return
 	}
 	j, err := fn(s.Characters.Maker)
-	var e *charmaker.Error
-	switch {
-	case errors.As(err, &e) && e.Code == charmaker.CodeNotFound:
-		WriteError(w, http.StatusNotFound, e.Code, e.Message)
-		return
-	case errors.As(err, &e):
-		WriteError(w, http.StatusConflict, e.Code, e.Message)
-		return
-	case err != nil:
-		writeErr(w, r, err)
+	if err != nil {
+		writeMakerErr(w, r, err)
 		return
 	}
 	out := apigen.CharacterJob{
@@ -213,6 +210,10 @@ func (s *Server) characterJob(w http.ResponseWriter, r *http.Request, fn func(*c
 	}
 	if j.Waiting {
 		out.Waiting = &j.Waiting
+	}
+	if j.Picture != "" {
+		at := "/api/v1/character-jobs/" + j.ID + "/picture?v=" + j.Picture
+		out.Picture = &at
 	}
 	if len(j.Problems) > 0 {
 		var names []string
@@ -229,6 +230,33 @@ func (s *Server) characterJob(w http.ResponseWriter, r *http.Request, fn func(*c
 // GetCharacterJob 对应 `GET character-jobs/{jobId}`。
 func (s *Server) GetCharacterJob(w http.ResponseWriter, r *http.Request, id apigen.CharacterJobIDPath) {
 	s.characterJob(w, r, func(m *charmaker.Maker) (charmaker.Job, error) { return m.Get(r.Context(), id) })
+}
+
+func writeMakerErr(w http.ResponseWriter, r *http.Request, err error) {
+	var e *charmaker.Error
+	if !errors.As(err, &e) {
+		writeErr(w, r, err)
+		return
+	}
+	status := http.StatusConflict
+	if e.Code == charmaker.CodeNotFound {
+		status = http.StatusNotFound
+	}
+	WriteError(w, status, e.Code, e.Message)
+}
+
+// GetCharacterJobPicture 对应 `GET character-jobs/{jobId}/picture`。
+func (s *Server) GetCharacterJobPicture(w http.ResponseWriter, r *http.Request, id apigen.CharacterJobIDPath, _ apigen.GetCharacterJobPictureParams) {
+	if s.Characters == nil || s.Characters.Maker == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "制作角色未启用")
+		return
+	}
+	data, err := s.Characters.Maker.Picture(r.Context(), id)
+	if err != nil {
+		writeMakerErr(w, r, err)
+		return
+	}
+	writePicture(w, data)
 }
 
 // CancelCharacterJob 对应 `POST character-jobs/{jobId}/cancel`。

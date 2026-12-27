@@ -4949,6 +4949,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |端点|operationId|助手（`oryn`）|说明|
 |---|---|---|---|
 |`GET /api/v1/character-jobs/{jobId}`|`getCharacterJob`|read|一次制作走到哪了：状态、画好几张、花费；做完带 `characterId` 与 `version`|
+|`GET /api/v1/character-jobs/{jobId}/picture`|`getCharacterJobPicture`|deny|选中的草稿图（webp）；任务的 `picture` 就是它的地址|
 |`POST /api/v1/character-jobs/{jobId}/cancel`|`cancelCharacterJob`|deny（用 `character_job`）|停下，已经花的照记；已经做完或停了 → 409 `wrong_state`|
 
 - 宿主工具（只给全局助手与 Bot）：`draft_character` 出一到三张草稿；`make_character` 把选中的一张拆成图层、检查、装成角色；`change_character` 只重画点名的图层，存成新的一版；`character_job` 看成品、重画、收下或停下；`list_made_characters` 列出做过的。`make_character` 与 `change_character` 的调用本身是一张卡片，结果 `details.characterJob` 是任务 id，投递规则同视图。

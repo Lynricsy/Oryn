@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -117,8 +118,10 @@ type Job struct {
 	Version     *int64
 	Cost        Cost
 	// EstimateUSD 是整个做完大约多少钱；没有标价时为 nil。
-	EstimateUSD          *float64
-	StartedAt, EndedAt   int64
+	EstimateUSD        *float64
+	StartedAt, EndedAt int64
+	// Picture 是选中的草稿图，空 = 还没选；换了图就变。
+	Picture              string
 	CreatedAt, UpdatedAt int64
 }
 
@@ -131,9 +134,31 @@ type Cost struct {
 	Images, Unpriced, Unknown int64
 }
 
+// Picture 是选中的那张草稿（改一处时是现在的样子），裁到只剩角色，给进度卡片用。
+func (m *Maker) Picture(ctx context.Context, id string) ([]byte, error) {
+	m.mu.Lock()
+	_, b, err := m.load(ctx, id)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	im, err := m.picture(id, b.Base)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errf(CodeNotFound, "this job has no picture")
+	}
+	if err != nil {
+		return nil, err
+	}
+	im = crop(im, solid(im, 40).bounds(8))
+	if h := 480; im.Rect.Dy() > h {
+		im = resize(im, max(1, im.Rect.Dx()*h/im.Rect.Dy()), h)
+	}
+	return lossy(im)
+}
+
 func (m *Maker) view(row db.CharacterJob, b *body) Job {
 	j := Job{
-		ID: row.ID, BotID: row.BotID, ThreadID: row.ThreadID, State: row.State, Name: b.Spec.Name, Edit: b.Edit, Error: b.Error,
+		ID: row.ID, BotID: row.BotID, ThreadID: row.ThreadID, State: row.State, Name: b.Spec.Name, Edit: b.Edit, Picture: b.Base, Error: b.Error,
 		CharacterID: row.CharacterID, Version: row.Version, StartedAt: b.StartedAt, EndedAt: b.EndedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Cost: Cost{USD: row.CostUsd, Images: row.Images, Unpriced: row.Unpriced, Unknown: row.Unknown},
 	}

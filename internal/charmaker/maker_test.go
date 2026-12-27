@@ -454,7 +454,7 @@ func TestResume(t *testing.T) {
 	assert.Equal(t, before+1, rows)
 }
 
-// 真做小熊猫时切坏过的三处：眉梢和睫毛一样高时整条归眉毛；「眼白」那层带出的一截眉毛不算睫毛；眉毛本来就长在脸上时换表情不再画一道。
+// 真做小熊猫时切坏过的几处：上眼皮的褶不算眉毛，不然闭上眼它还留着；眉梢和睫毛一样高时整条归眉毛；「眼白」那层带出的一截眉毛不算睫毛；眉毛本来就长在脸上时换表情不再画一道。
 func TestBrowsAndLashes(t *testing.T) {
 	bearWith := func(n string, extra func(im *image.NRGBA)) map[string]*image.NRGBA {
 		layers, spec := map[string]*image.NRGBA{}, bearSpec()
@@ -483,6 +483,9 @@ func TestBrowsAndLashes(t *testing.T) {
 
 	stray := build(bearWith("eyewhite", func(im *image.NRGBA) { oval(im, 640, 350, 14, 6, ink) }))
 	assert.Equal(t, height(plain, "eye0:lash"), height(stray, "eye0:lash"))
+
+	crease := build(bearWith("expr-rest", func(im *image.NRGBA) { oval(im, 640, 356, 36, 2, ink) }))
+	assert.Equal(t, height(plain, "brow0"), height(crease, "brow0"))
 
 	marked := build(bearWith("face", func(im *image.NRGBA) { oval(im, 640, 330, 50, 8, ink) }))
 	assert.True(t, marked.has("brow0"))
@@ -562,4 +565,26 @@ func TestWorkErrorFails(t *testing.T) {
 	got, err := f.m.Get(ctx, j.ID)
 	require.NoError(t, err)
 	assert.Equal(t, Failed, got.State)
+}
+
+// 制作中的卡片取选中的那张草稿：裁掉四周空白的小图；没选之前、做完清掉之后没有。
+func TestPicture(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	j := f.draft(t)
+	assert.Empty(t, j.Picture)
+	_, err := f.m.Picture(ctx, j.ID)
+	var e *Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, CodeNotFound, e.Code)
+	j, err = f.m.Make(ctx, j.ID, 1, bearSpec())
+	require.NoError(t, err)
+	assert.NotEmpty(t, j.Picture)
+	data, err := f.m.Picture(ctx, j.ID)
+	require.NoError(t, err)
+	im, err := decode(data)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, im.Rect.Dy(), 480)
+	assert.Greater(t, solid(im, 40).bounds(0).h(), im.Rect.Dy()*9/10)
+	require.Equal(t, Checking, f.wait(t).State)
 }

@@ -4716,6 +4716,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CharacterJob' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}/picture:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+      - name: v
+        in: query
+        description: 哪一张；只用来让换了图之后不取旧缓存
+        schema: { type: string, maxLength: 64 }
+    get:
+      tags: [spaces]
+      operationId: getCharacterJobPicture
+      summary: 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/character-jobs/{jobId}/cancel:
     parameters:
       - { $ref: '#/components/parameters/CharacterJobIdPath' }
@@ -14788,6 +14806,7 @@ components:
         done: { type: integer, description: 这次要画的图层里画好了几张 }
         total: { type: integer }
         waiting: { type: boolean, description: 出图的位置占满了，还没轮到 }
+        picture: { type: string, description: 选中的草稿图的地址；还没选时没有 }
         problems:
           type: array
           items: { type: string }

@@ -13202,6 +13202,9 @@ type CharacterJob struct {
 	ID    string  `json:"id"`
 	Name  string  `json:"name"`
 
+	// Picture 选中的草稿图的地址；还没选时没有
+	Picture *string `json:"picture,omitempty"`
+
 	// Problems `stuck` 时没画好的图层名
 	Problems []string `json:"problems,omitempty"`
 
@@ -27959,6 +27962,12 @@ type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
 }
 
+// GetCharacterJobPictureParams defines parameters for GetCharacterJobPicture.
+type GetCharacterJobPictureParams struct {
+	// V 哪一张；只用来让换了图之后不取旧缓存
+	V *string `form:"v,omitempty" json:"v,omitempty"`
+}
+
 // ListCharactersParams defines parameters for ListCharacters.
 type ListCharactersParams struct {
 	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
@@ -34167,6 +34176,9 @@ type ServerInterface interface {
 	// CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
 	// (POST /api/v1/character-jobs/{jobId}/cancel)
 	CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath)
+	// GetCharacterJobPicture 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+	// (GET /api/v1/character-jobs/{jobId}/picture)
+	GetCharacterJobPicture(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath, params GetCharacterJobPictureParams)
 	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 	// (GET /api/v1/characters)
 	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
@@ -36876,6 +36888,12 @@ func (_ Unimplemented) GetCharacterJob(w http.ResponseWriter, r *http.Request, j
 // CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
 // (POST /api/v1/character-jobs/{jobId}/cancel)
 func (_ Unimplemented) CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacterJobPicture 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+// (GET /api/v1/character-jobs/{jobId}/picture)
+func (_ Unimplemented) GetCharacterJobPicture(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath, params GetCharacterJobPictureParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45292,6 +45310,48 @@ func (siw *ServerInterfaceWrapper) CancelCharacterJob(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelCharacterJob(w, r, jobID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacterJobPicture operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterJobPicture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCharacterJobPictureParams
+
+	// ------------- Optional query parameter "v" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "v", r.URL.Query(), &params.V, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "v"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "v", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterJobPicture(w, r, jobID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -61857,6 +61917,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/character-jobs/{jobId}", wrapper.GetCharacterJob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/character-jobs/{jobId}/picture", wrapper.GetCharacterJobPicture)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/character-jobs/{jobId}/cancel", wrapper.CancelCharacterJob)
