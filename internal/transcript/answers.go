@@ -102,13 +102,33 @@ func (t *AnswerTracker) custom(f answerFrame) {
 	}
 }
 
-// IsOwnerSkill 报告一条条目是不是主人运行的技能：它不带 user 条目，自己就开始新的一轮。
-func IsOwnerSkill(e Entry) bool {
+// ownerCustom 报告一条条目是不是归属为主人的 custom_message（主人运行的技能）：它不带 user 条目，自己就开始新的一轮。
+func ownerCustom(e Entry) bool {
 	if e.Type != "custom_message" {
 		return false
 	}
 	var f answerFrame
 	return json.Unmarshal(e.Payload, &f) == nil && f.Attribution == "user"
+}
+
+// OwnerSkill 读出主人运行技能的条目里的技能名与主人自己写的要求（没写为空）：技能正文在 content 里，控制面追加的附件块、改稿块
+// 在要求末尾，都不是主人的话。
+// agent 自己载入的技能、别的 custom_message 返回假。
+func OwnerSkill(e Entry) (name, request string, ok bool) {
+	if e.Type != "custom_message" {
+		return "", "", false
+	}
+	var f struct {
+		answerFrame
+		Details struct {
+			Name string `json:"name"`
+			Args string `json:"args"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(e.Payload, &f) != nil || f.CustomType != "skill-prompt" || f.Attribution != "user" {
+		return "", "", false
+	}
+	return f.Details.Name, withoutTails(f.Details.Args), true
 }
 
 // wake：说完之后被顾问以外的事唤醒，接下来的答复另起一段。干活途中插进来的不算。
@@ -195,7 +215,7 @@ func (l *LastTurn) Back(e Entry) (more bool) {
 		return true
 	}
 	if e.Type == "custom_message" {
-		if IsOwnerSkill(e) {
+		if ownerCustom(e) {
 			return l.boundary()
 		}
 		l.entries = append(l.entries, e)
