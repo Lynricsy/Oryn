@@ -433,6 +433,7 @@ export function StatusLine({
 	view,
 	bodyRef,
 	folded,
+	lead,
 	onLatest,
 	onUnfold,
 }: {
@@ -442,6 +443,8 @@ export function StatusLine({
 	bodyRef: RefObject<HTMLElement | null>;
 	/** 手机上往上翻：提示与排队收着，这里写有几条 */
 	folded: boolean;
+	/** 最前面再写一样东西（手机上换人查的进度）；有它就不画转圈 */
+	lead?: ReactNode;
 	onLatest: () => void;
 	onUnfold: () => void;
 }): ReactNode {
@@ -520,7 +523,9 @@ export function StatusLine({
 					className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-offset-[-2px]"
 					onClick={status === "waiting" ? onUnfold : onLatest}
 				>
-					{status === "waiting" ? (
+					{status !== null && status !== "waiting" && lead ? (
+						lead
+					) : status === "waiting" ? (
 						<StatusDot tone="accent" />
 					) : done ? (
 						<Icon name="check" size={13} className="shrink-0 text-ok" />

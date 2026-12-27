@@ -60,6 +60,7 @@ import {
 	ChromeTail,
 	useChromeSides,
 } from "../layout/WindowControls";
+import { ReviewPanel } from "../review/ReviewPanel";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -132,6 +133,7 @@ class PanelBoundary extends Component<
 const TAB_ICON: Record<ThreadTab, IconName> = {
 	agent: "message",
 	info: "info",
+	check: "checkSquare",
 	changes: "diff",
 	files: "folder",
 	terminal: "terminal",
@@ -293,6 +295,10 @@ export function useThreadTabs(
 	tabs: readonly ThreadTab[];
 	settled: boolean;
 } {
+	const reviewed = useThread(
+		threadId,
+		(s) => (s.thread?.review?.state ?? "idle") !== "idle",
+	);
 	const orbId = useThread(threadId, (s) => s.thread?.orbId);
 	const loaded = useThread(threadId, (s) => s.thread !== undefined);
 	const orb = useOrbOf(threadId);
@@ -306,6 +312,7 @@ export function useThreadTabs(
 	const hasArtifacts = (artifacts.data?.length ?? 0) > 0 || picked;
 	const tabs = useMemo(() => {
 		const middle: PanelTab[] = [
+			...(reviewed ? (["check"] as const) : []),
 			...(content ? (content.split(",") as PanelTab[]) : []),
 			...(hasArtifacts ? (["artifacts"] as const) : []),
 			...(hasPortal ? (["portal"] as const) : []),
@@ -314,7 +321,7 @@ export function useThreadTabs(
 		return peer
 			? (["agent", ...middle, "info"] as const)
 			: (["info", ...middle] as const);
-	}, [peer, content, hasArtifacts, hasPortal, hasDesktop]);
+	}, [peer, content, hasArtifacts, hasPortal, hasDesktop, reviewed]);
 	// artifact 列表还没回来时也不算「标签消失」
 	return {
 		tabs,
@@ -870,6 +877,7 @@ export const RightPanel = memo(function RightPanel({
 								</div>
 							}
 						>
+							{shown === "check" && <ReviewPanel threadId={threadId} />}
 							{shown === "changes" &&
 								(runReview ? (
 									<TurnReview

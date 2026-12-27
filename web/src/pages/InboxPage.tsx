@@ -81,6 +81,7 @@ import {
 	unclear,
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
+import { plainError } from "../lib/model-error";
 import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
@@ -1119,15 +1120,19 @@ function Preview({
 				</span>
 			</span>
 		);
-	if (state === "stopped")
+	if (state === "stopped") {
+		// 没有环境故障时是回合自己出错（多半是模型请求失败），同对话里的报错一个说法
+		const plain = failure ? undefined : plainError(t, text);
 		return (
 			<span
 				data-inbox-preview=""
-				className="mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 font-mono text-xs text-err leading-5"
+				title={plain?.detail}
+				className={`mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 text-err text-xs leading-5 ${plain?.detail ? "" : "font-mono"}`}
 			>
-				{text}
+				{plain?.text ?? text}
 			</span>
 		);
+	}
 	return (
 		<span
 			data-inbox-preview=""
