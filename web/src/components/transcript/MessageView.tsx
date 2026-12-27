@@ -140,6 +140,7 @@ import {
 	Menu,
 	type MenuItem,
 	ThreadStateIcon,
+	threadStateLabel,
 } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
@@ -870,7 +871,11 @@ function ThreadReport({
 	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
 	const aboutReport = state === "unknown" || state === "report_unconfirmed";
 	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
-	const stateText = t(`threadState.${now}`, { defaultValue: now });
+	const review = aboutReport ? undefined : thread?.review;
+	const stateText =
+		now in STATE_KNOWN
+			? threadStateLabel(t, now, thread?.error, review)
+			: t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
 			<Link
@@ -879,7 +884,7 @@ function ThreadReport({
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
 				{!aboutReport && (thread || now in STATE_KNOWN) ? (
-					<ThreadStateIcon state={now} size={13} />
+					<ThreadStateIcon state={now} size={13} review={review} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
 				<span aria-hidden className="shrink-0 font-normal text-faint">
