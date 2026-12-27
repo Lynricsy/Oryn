@@ -994,7 +994,7 @@ export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	],
 };
 
-/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，文字里带着不该被渲染的 Markdown 与链接。 */
+/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，问题里带着线程、PR、artifact、文件与网页的引用。 */
 export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 	{
 		id: "oqs_01JD0000000000000000QST001",
@@ -1015,8 +1015,7 @@ export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 		id: "oqs_01JD0000000000000000QST002",
 		threadId: M9_IDS.spaceChat,
 		spaceId: M9_IDS.space,
-		question:
-			"线程回报里提到 [发布说明](https://example.com/notes)，要用什么标题？",
+		question: `[折叠运行线程](oryn://thread/${M9_IDS.spaceNeedsYou}) 的改动在 [定时折叠](pr://oryn-demo/webapp/12)，[发布说明](https://example.com/notes) 已经写好，要用什么标题？\n\n[导航的几个方案](oryn://artifact/art_01JDNAVARIANTS000000000000)`,
 		options: [],
 		multi: false,
 		createdAt: NOW - 5 * MIN,
@@ -7288,6 +7287,28 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
 			].join("\n"),
 		},
+		{
+			assistant: "这件事要你定，我放在提问卡里了。",
+			calls: [
+				{
+					name: "ask_owner",
+					args: {
+						question: `[定时对话框两种模式](oryn://thread/${M9_IDS.spaceWorking}) 先做哪种？改动在 [定时折叠](pr://oryn-demo/webapp/12)。`,
+						options: [
+							{ label: "每天几点", description: "覆盖现有 9 个定时里的 7 个" },
+							{ label: "写 cron", description: "什么都能写，手机上不好填" },
+							{ label: "两种一起", description: "多花两天" },
+						],
+						recommended: 0,
+					},
+					text: '{"status":"awaiting_owner","questionId":"oqs_01JD0000000000000000QST000"}',
+				},
+			],
+		},
+		{
+			user: `[Oryn question oqs_01JD0000000000000000QST000 · automatic] answered by the owner\nThe owner answered the question card you put up.\n${JSON.stringify({ question: `[定时对话框两种模式](oryn://thread/${M9_IDS.spaceWorking}) 先做哪种？改动在 [定时折叠](pr://oryn-demo/webapp/12)。`, selected: ["每天几点"], text: "cron 留到下一版" })}`,
+		},
+		{ assistant: "好，先做「每天几点」。" },
 		{ user: "折叠线程的截图给我看看，再把我传的说明发一遍。" },
 		{
 			// 协调者发文件库里的文件（写法取自 list_files 的 link；截图取自工作线程，标出来源）：图片内嵌、普通文件给卡片，删掉的写明原因

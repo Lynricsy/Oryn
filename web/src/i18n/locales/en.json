@@ -1938,6 +1938,7 @@
 		"otherAnswer": "Other answer…",
 		"writeAnswer": "Write your answer…",
 		"recommended": "Recommended",
+		"chosen": "Chosen: ",
 		"required": "Required",
 		"multiChoice": "Multi-select",
 		"selectPlaceholder": "Select an option…",

@@ -19,6 +19,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { turnAnswers } from "../../lib/answers";
+import { optionParts } from "../../lib/ask-refs";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -63,6 +64,10 @@ import {
 	parseAutoMessage,
 	startedByOwner,
 } from "../../lib/oryn-message";
+import {
+	type AskedOption,
+	askedOptions,
+} from "../../lib/owner-question-source";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
@@ -101,12 +106,24 @@ import {
 	ResultImages,
 } from "../../tool-render/parts";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
-import type { ToolResultLike, ViewHost } from "../../tool-render/types";
+import type {
+	ToolRenderHost,
+	ToolResultLike,
+	ViewHost,
+} from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { AskRecord } from "../thread/AskRecord";
+import {
+	AskProse,
+	AskScope,
+	OptionMedia,
+	RichContent,
+	RichText,
+} from "../thread/AskRich";
 import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
 import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
@@ -1172,7 +1189,9 @@ function AutoMessage({
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
 					{msg.research && <ResearchFindings items={msg.research} />}
-					{msg.question && <QuestionResult q={msg.question} />}
+					{msg.question && h.kind === "question" && (
+						<QuestionResult id={h.id} q={msg.question} />
+					)}
 					{h.kind === "messageStatus" && (
 						<p className={`text-muted ${MD_SIZE}`}>
 							{t(`oryn.messageStatusHint.${h.status}`)}
@@ -1227,18 +1246,68 @@ function ExchangeBadge({
 	);
 }
 
-/** 提问卡的原问题与主人的回答；问题与选项由协调者写，与提问卡一样只按纯文本显示。 */
-function QuestionResult({ q }: { q: OrynQuestion }): ReactNode {
+/** 提问卡的原问题、当时的全部选项与主人的回答；选项取自对话里的 `ask_owner` 调用，记录没加载到时只列选中的。 */
+function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
+	const { t } = useTranslation();
+	const ctx = useTranscriptContext();
+	const entries = useThread(ctx.threadId, (s) => s.entries);
+	const options = useMemo(
+		() => askedOptions(entries, id) ?? q.selected.map((label) => ({ label })),
+		[entries, id, q.selected],
+	);
 	return (
-		<div className="flex min-w-0 flex-col gap-1 whitespace-pre-wrap break-words text-muted text-xs">
-			<span>{q.question}</span>
-			{q.selected.map((label) => (
-				<span key={label} className="font-medium text-fg">
-					{label}
-				</span>
-			))}
-			{q.text && <span className="font-medium text-fg">{q.text}</span>}
-		</div>
+		<AskScope
+			threadId={ctx.threadId}
+			text={JSON.stringify([q.question, options])}
+			libraryOnly
+			readOnly={ctx.readOnly}
+			openArtifact={ctx.openArtifact}
+		>
+			<div
+				data-testid="question-result"
+				className="flex min-w-0 flex-col gap-1.5 break-words text-sm"
+			>
+				<AskProse text={q.question} />
+				{options.length > 0 && (
+					<ul className="m-0 flex list-none flex-col gap-1 p-0">
+						{options.map((o: AskedOption) => {
+							const on = q.selected.includes(o.label);
+							const { text, media } = optionParts([
+								{ kind: "text", text: o.label },
+							]);
+							return (
+								<li
+									key={o.label}
+									data-selected={on || undefined}
+									className={`flex items-start gap-2 ${on ? "font-medium text-fg" : "text-muted"}`}
+								>
+									<Icon
+										name={on ? "checkCircle" : "circle"}
+										size={14}
+										className={`mt-[3px] shrink-0 ${on ? "text-accent-ink" : "text-faint"}`}
+									/>
+									<span className="min-w-0">
+										{on && <span className="sr-only">{t("ui.chosen")}</span>}
+										<RichContent nodes={text} option />
+										{o.description && (
+											<span className="block font-normal text-muted text-xs">
+												<RichText text={o.description} option />
+											</span>
+										)}
+										<OptionMedia media={media} className="py-1" />
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				)}
+				{q.text && (
+					<div className="whitespace-pre-wrap font-medium text-fg">
+						{q.text}
+					</div>
+				)}
+			</div>
+		</AskScope>
 	);
 }
 
@@ -1663,12 +1732,26 @@ export const ToolCard = memo(function ToolCard({
 		},
 		[embeds, assets],
 	);
+	const askRecord = useCallback<NonNullable<ToolRenderHost["askRecord"]>>(
+		(html, answered) => (
+			<AskRecord
+				threadId={ctx.threadId}
+				toolCallId={toolCallId}
+				html={html}
+				answered={answered}
+				openArtifact={ctx.openArtifact}
+			/>
+		),
+		[ctx.threadId, toolCallId, ctx.openArtifact],
+	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
 			ctx.readOnly
 				? { AgentAvatar, view, snapshotUrl }
 				: {
+						// 完整的提问会加载里面的图片；分享页仍只列题目与选项
+						askRecord,
 						snapshotUrl,
 						hasAgent: () => true,
 						openAgent: (id: string) => ctx.openSubagent(id),
@@ -1703,6 +1786,7 @@ export const ToolCard = memo(function ToolCard({
 			file,
 			readSpotlight,
 			snapshotUrl,
+			askRecord,
 			view,
 		],
 	);
