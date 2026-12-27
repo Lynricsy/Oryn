@@ -212,7 +212,7 @@ func (q *Queries) DeleteLiveTurns(ctx context.Context) error {
 }
 
 const deleteLiveUsage = `-- name: DeleteLiveUsage :exec
-DELETE FROM usage_records WHERE thread_id IS NOT NULL
+DELETE FROM usage_records WHERE thread_id IS NOT NULL AND entry_seq >= 0
 `
 
 // All live threads (manual full rebuild only); rows of deleted threads stay.
@@ -248,7 +248,7 @@ func (q *Queries) DeleteOrphanTurns(ctx context.Context, threadID string) (int64
 }
 
 const deleteOrphanUsage = `-- name: DeleteOrphanUsage :execrows
-DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT) AND entry_seq >= 0
   AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = usage_records.thread_id AND e.seq = usage_records.entry_seq)
 `
 
@@ -298,7 +298,7 @@ func (q *Queries) DeleteThreadTurns(ctx context.Context, threadID string) error 
 }
 
 const deleteThreadUsage = `-- name: DeleteThreadUsage :exec
-DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT) AND entry_seq >= 0
 `
 
 func (q *Queries) DeleteThreadUsage(ctx context.Context, threadID string) error {
@@ -584,6 +584,48 @@ func (q *Queries) InsertBudgetAlert(ctx context.Context, arg InsertBudgetAlertPa
 		arg.SpentUsd,
 		arg.LimitUsd,
 		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const insertDirectUsage = `-- name: InsertDirectUsage :execrows
+INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens, cost_usd, duration_ms)
+VALUES (?1, (SELECT MIN(COALESCE(MIN(u.entry_seq), 0), 0) - 1 FROM usage_records AS u WHERE u.thread_id = ?1),
+    ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+`
+
+type InsertDirectUsageParams struct {
+	ThreadID     *string `json:"threadId"`
+	Ts           int64   `json:"ts"`
+	Provider     string  `json:"provider"`
+	Model        string  `json:"model"`
+	Purpose      string  `json:"purpose"`
+	StopReason   string  `json:"stopReason"`
+	Ukey         *string `json:"ukey"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	CostUsd      float64 `json:"costUsd"`
+	DurationMs   *int64  `json:"durationMs"`
+}
+
+// A request the control plane made by itself, not through a conversation entry. Its entry_seq is negative (unique within the
+// thread), so the rebuilds below, which only replace rows that come from entries, leave it alone.
+func (q *Queries) InsertDirectUsage(ctx context.Context, arg InsertDirectUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertDirectUsage,
+		arg.ThreadID,
+		arg.Ts,
+		arg.Provider,
+		arg.Model,
+		arg.Purpose,
+		arg.StopReason,
+		arg.Ukey,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CostUsd,
+		arg.DurationMs,
 	)
 	if err != nil {
 		return 0, err

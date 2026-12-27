@@ -2,6 +2,7 @@
  * Tool renderer registry. Keys are current wire tool names.
  * `mcp__*` tools share the MCP renderer; unknown tools fall back to the generic JSON renderer.
  */
+import { CHARACTER_CARD_TOOLS } from "../lib/character-tools";
 import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { POST_RECAP_TOOL } from "../lib/recap";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
@@ -12,6 +13,7 @@ import { astEditRenderer } from "./tools/ast-edit";
 import { astGrepRenderer } from "./tools/ast-grep";
 import { bashRenderer } from "./tools/bash";
 import { browserRenderer } from "./tools/browser";
+import { characterCardRenderer } from "./tools/character-card";
 import { checkpointRenderer, rewindRenderer } from "./tools/checkpoint";
 import { computerRecordRenderer } from "./tools/computer-record";
 import { debugRenderer } from "./tools/debug";
@@ -123,6 +125,9 @@ const RENDERERS: Record<string, ToolRenderer> = {
 
 // Oryn 宿主工具（M9）：只出现在协调对话里，与 omp 自带工具不重名
 for (const name of ORYN_TOOLS) RENDERERS[name] = orynRenderer;
+// 制作角色：直出成卡片
+for (const name of CHARACTER_CARD_TOOLS)
+	RENDERERS[name] = characterCardRenderer;
 // Artifacts 工具（M14）：orb / Runner 的扩展工具与全局助手的宿主工具同名
 for (const name of ARTIFACT_TOOLS) RENDERERS[name] = artifactRenderer;
 // Agent 沙箱工具（M30）：orb 扩展注册的 8 个 `sandbox_*` 共用一张卡片

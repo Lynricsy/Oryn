@@ -582,6 +582,15 @@ func (h *Hub) BotsChanged() {
 	h.toAll(apigen.WsServerBotsChanged{Type: apigen.WsServerBotsChangedTypeBotsChanged})
 }
 
+// CharactersChanged 广播制作角色的进展（jobID）或角色库的变化（空）。
+func (h *Hub) CharactersChanged(jobID string) {
+	msg := apigen.WsServerCharactersChanged{Type: apigen.WsServerCharactersChangedTypeCharactersChanged}
+	if jobID != "" {
+		msg.JobID = &jobID
+	}
+	h.toAll(msg)
+}
+
 // AssistantGateChanged 实现 coord.Service.OnGateChanged：守门人设置变了，广播给全部私有连接（M42）。
 func (h *Hub) AssistantGateChanged() {
 	h.toAll(apigen.WsServerAssistantGateChanged{Type: apigen.WsServerAssistantGateChangedTypeAssistantGateChanged})

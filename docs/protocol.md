@@ -4952,7 +4952,23 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 - 不存在、版本不对、要换版的角色已删除 → 404 `not_found`；角色库未启用 → 501 `not_implemented`。
 - 换版、删除、恢复对每个受影响的 Bot 各推一次 `assistant.identity.changed`，客户端收到后让角色查询一起失效。
+- `GET /characters/{id}?version=` 取某一版的角色包；省略是现在用的那一版。`CharacterInfo.cost` 是做它和改它一共花了多少，和用量页「制作角色」的行是同一个数；手工放进来的没有。
 - 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
+
+##### 制作角色
+
+|端点|operationId|助手（`oryn`）|说明|
+|---|---|---|---|
+|`GET /api/v1/character-jobs/{jobId}`|`getCharacterJob`|read|一次制作走到哪了：状态、画好几张、花费；做完带 `characterId` 与 `version`|
+|`GET /api/v1/character-jobs/{jobId}/picture`|`getCharacterJobPicture`|deny|选中的草稿图（webp）；任务的 `picture` 就是它的地址|
+|`POST /api/v1/character-jobs/{jobId}/cancel`|`cancelCharacterJob`|deny（用 `character_job`）|停下，已经花的照记；已经做完或停了 → 409 `wrong_state`|
+
+- 宿主工具（只给全局助手与 Bot）：`draft_character` 出一到三张草稿；`make_character` 把选中的一张拆成图层、检查、装成角色；`change_character` 只重画点名的图层，存成新的一版；`character_job` 看成品、重画、收下或停下；`list_made_characters` 列出做过的。`make_character` 与 `change_character` 的调用本身是一张卡片，结果 `details.characterJob` 是任务 id，投递规则同视图。
+- `draft_character.named` 是主人点名的现成角色或真人。填了而没有 `agreed` → `ask_owner_first`，不出图：先说明做不了，由主人选了原创的再画。图片服务拒绝时 → `refused`。
+- 出图直接调 `modelRoles.image` 指的图片接口（`openai-images`），全站同时最多 8 张，先来先画。每层最多画 3 次，还不行就停在 `stuck`，由 Bot 问主人。
+- 装好后停在 `checking`，给 Bot 送一条自动消息让它自己看一眼；10 分钟没有回话就照现在的样子收进角色库。重启后从停下的地方接着做，画好的不重画。
+- 每次出图记一行用量（`purpose = "character"`，`entry_seq` 为负，重建用量时保留）；没有标价的金额记 0，没拿到结果的 `stop_reason` 是 `unknown`。
+- 进展与角色库的变化推 `characters.changed { jobId? }`，不带 `jobId` 表示角色库变了。
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
 - `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。

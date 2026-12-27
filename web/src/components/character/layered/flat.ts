@@ -4,8 +4,8 @@ import { type LayeredPack, type LayerPart, VIEW } from "./format";
 import type { Images } from "./load";
 import { meshOf, type Paint, partOf, type Warp } from "./scene";
 
-/** 相邻两格多贴一点，中间不露缝（画布单位）。 */
-const LAP = 0.35;
+/** 相邻两格重叠几个像素。格子的边会被抹半透明，重叠太窄就会透出底色，看着像网格线。 */
+const LAP = 2.5;
 
 export function drawFlat(
 	target: CanvasRenderingContext2D,
@@ -68,6 +68,7 @@ function stick(
 	const ch = h / rows;
 	const px = image.naturalWidth / w;
 	const py = image.naturalHeight / h;
+	const lap = LAP / scale;
 	for (let j = 0; j < rows; j++)
 		for (let i = 0; i < cols; i++) {
 			const x = x0 + i * cw;
@@ -81,8 +82,8 @@ function stick(
 			const uy = (b[1] - a[1] + d[1] - c[1]) / 2 / cw;
 			const vx = (c[0] - a[0] + d[0] - b[0]) / 2 / ch;
 			const vy = (c[1] - a[1] + d[1] - b[1]) / 2 / ch;
-			const lapX = i < cols - 1 ? LAP : 0;
-			const lapY = j < rows - 1 ? LAP : 0;
+			const lapX = i < cols - 1 ? lap : 0;
+			const lapY = j < rows - 1 ? lap : 0;
 			ctx.save();
 			ctx.transform(
 				ux * scale,

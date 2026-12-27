@@ -33,6 +33,7 @@ export function AvatarEditor({
 	resetLabel,
 	characters = false,
 	onCharacterGone,
+	onMakeCharacter,
 	defaultCharacter,
 }: {
 	value: Avatar | undefined;
@@ -45,6 +46,8 @@ export function AvatarEditor({
 	characters?: boolean;
 	/** 选着的角色在这里被删掉了 */
 	onCharacterGone?: (id: string) => void;
+	/** 去这个 Bot 的对话里做一个新角色 */
+	onMakeCharacter?: () => void;
 	/** 没设过时读出来的角色：显示的就是它时，不能再恢复默认 */
 	defaultCharacter?: string | undefined;
 }): ReactNode {
@@ -101,6 +104,7 @@ export function AvatarEditor({
 					value={value?.avatarCharacter}
 					onChange={onChange}
 					onGone={onCharacterGone}
+					onMake={onMakeCharacter}
 					busy={busy}
 				/>
 			)}

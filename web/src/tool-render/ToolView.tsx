@@ -15,6 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../components/ui/CopyButton";
 import { Icon, type IconName } from "../components/ui/icons";
+import { CHARACTER_CARD_TOOLS } from "../lib/character-tools";
 import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { useExpand } from "../lib/use-expand";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
@@ -162,6 +163,10 @@ const TOOL_CAT: Record<string, ToolCat> = {
 	[HEALTH_CARD_TOOL]: "agent",
 };
 
+for (const name of CHARACTER_CARD_TOOLS) {
+	TOOL_ICON[name] = "sparkle";
+	TOOL_CAT[name] = "agent";
+}
 // Artifacts 工具（M14）一律用 shapes 图标；会写入的归 edit，其余归 read
 for (const name of ARTIFACT_TOOLS) {
 	TOOL_ICON[name] = "shapes";
