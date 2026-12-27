@@ -218,6 +218,7 @@ function StatsGroup(): ReactNode {
 		<Group
 			id="gate-stats"
 			title={t("gateSettings.stats.title")}
+			tip={t("gateSettings.stats.hint")}
 			meta={stats.data?.timezone}
 		>
 			<QueryState
@@ -267,7 +268,6 @@ function StatsGroup(): ReactNode {
 					</GroupPanel>
 				)}
 			</QueryState>
-			<GroupNote>{t("gateSettings.stats.hint")}</GroupNote>
 		</Group>
 	);
 }

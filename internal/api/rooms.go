@@ -109,6 +109,30 @@ func (s *Server) setRoomArchived(w http.ResponseWriter, r *http.Request, id stri
 	WriteJSON(w, http.StatusOK, roomJSON(room))
 }
 
+// UpdateRoomMember 对应 `PATCH rooms/{id}/members/{botId}`：改一个成员的「自动回复」。
+func (s *Server) UpdateRoomMember(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath, botID apigen.BotID) {
+	svc, ok := s.roomsSvc(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		AutoReply *bool `json:"autoReply"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.AutoReply == nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "缺少 autoReply")
+		return
+	}
+	room, err := svc.SetAutoReply(r.Context(), id, botID, *req.AutoReply)
+	if err != nil {
+		writeRoomErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, roomJSON(room))
+}
+
 // PutRoomMembers 对应 `PUT rooms/{id}/members`：整体替换成员。
 func (s *Server) PutRoomMembers(w http.ResponseWriter, r *http.Request, id apigen.RoomIDPath) {
 	svc, ok := s.roomsSvc(w)
@@ -280,6 +304,8 @@ func writeRoomErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusConflict, "board_conflict", "白板已被更新，请载入最新版本后再改")
 	case errors.Is(err, rooms.ErrBoardVersionNotFound):
 		WriteError(w, http.StatusNotFound, "not_found", "白板版本不存在或已不保留")
+	case errors.Is(err, rooms.ErrMemberNotFound):
+		WriteError(w, http.StatusNotFound, "not_found", "它不在这个房间里")
 	case errors.Is(err, rooms.ErrTooFewMembers):
 		WriteError(w, http.StatusBadRequest, "invalid_request", "房间至少要有 2 个 Bot")
 	case errors.Is(err, rooms.ErrTooManyMembers):
@@ -300,7 +326,7 @@ func roomJSON(room rooms.Room) apigen.Room {
 		OwnerReadSeq: room.OwnerReadSeq, BoardVersion: room.BoardVersion, ArchivedAt: room.ArchivedAt, CreatedAt: room.CreatedAt, UpdatedAt: room.UpdatedAt,
 	}
 	for _, m := range room.Members {
-		mem := apigen.RoomMember{BotID: m.BotID, Active: m.InactiveReason == nil, Working: m.RunningTag != nil}
+		mem := apigen.RoomMember{BotID: m.BotID, Active: m.InactiveReason == nil, Working: m.RunningTag != nil, AutoReply: m.AutoReply != 0}
 		if m.InactiveReason != nil {
 			reason := apigen.RoomMemberInactiveReason(*m.InactiveReason)
 			mem.InactiveReason = &reason

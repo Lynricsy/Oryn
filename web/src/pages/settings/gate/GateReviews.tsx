@@ -13,10 +13,7 @@ import {
 	useGateReviews,
 } from "../../../api/gate-queries";
 import { CodeBlock } from "../../../components/markdown/Markdown";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import { Button, Select } from "../../../components/ui/primitives";
@@ -66,6 +63,7 @@ export function GateReviews(): ReactNode {
 		<Group
 			id="gate-reviews"
 			title={t("gateSettings.reviews.title")}
+			tip={t("gateSettings.reviews.hint")}
 			action={
 				<Select<GateOutcome | "all">
 					size="sm"
@@ -117,7 +115,6 @@ export function GateReviews(): ReactNode {
 					</Button>
 				</div>
 			)}
-			<GroupNote>{t("gateSettings.reviews.hint")}</GroupNote>
 		</Group>
 	);
 }

@@ -308,7 +308,14 @@ describe("BrowserProfilesSettings", () => {
 		await waitFor(() =>
 			expect(group).toHaveTextContent(i18n.t("browserProfiles.emptyTitle")),
 		);
-		expect(group).toHaveTextContent(i18n.t("browserProfiles.emptyHint"));
+		fireEvent.click(
+			within(group).getByRole("button", {
+				name: i18n.t("ui.tipOf", { name: i18n.t("browserProfiles.title") }),
+			}),
+		);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(
+			"同一时间只有一台 orb 能写回",
+		);
 	});
 
 	it("行：头像、Agent 可选、站点数、使用中 · 线程（链接）、只读副本数、大小与保存时间；保存失败给原因", async () => {

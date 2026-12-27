@@ -71,9 +71,7 @@ describe("发送键", () => {
 		).toBe("steer");
 		expect(row("快捷键", "发送")).toHaveTextContent("Ctrl+Enter");
 		expect(row("快捷键", "换行").textContent).not.toContain("Shift");
-		expect(row("快捷键", "排队，回合结束后发送")).toHaveTextContent(
-			"Ctrl+Shift+Enter",
-		);
+		expect(row("快捷键", "排队发送")).toHaveTextContent("Ctrl+Shift+Enter");
 	});
 });
 
@@ -120,9 +118,7 @@ describe("快捷键", () => {
 		renderPage(<InputSettings tab="?tab=shortcuts" />);
 		expect(row("快捷键", "命令面板")).toHaveTextContent("Ctrl+K");
 		expect(row("快捷键", "新对话")).toHaveTextContent("Ctrl+Shift+O");
-		expect(row("快捷键", "收起 / 展开侧边栏")).toHaveTextContent(
-			"焦点不在输入框时",
-		);
+		expect(row("快捷键", "收起 / 展开侧边栏")).toHaveTextContent("输入框外");
 		expect(row("快捷键", "上一个角色模型")).toHaveTextContent("Ctrl+Shift+P");
 		const abort = row("输入框快捷键（只读）", "中断回合");
 		expect(abort).toHaveTextContent("回合进行中");

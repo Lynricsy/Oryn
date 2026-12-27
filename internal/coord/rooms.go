@@ -176,7 +176,7 @@ type roomJudgeRecord struct {
 }
 
 // roomAudience 计算一行要唤醒的成员并把受众写回该行。只有进行中的触发里、活跃成员至少 2 个时，主人或 Bot 的文本行才唤醒
-// 人；open 行调判官（候选 = 活跃且非作者的成员），判官失败时主人的行唤醒全部活跃成员、Bot 的行谁也不唤醒（R1）。
+// 人；open 行调判官（候选 = 活跃、非作者、开着「自动回复」的成员），判官失败时主人的行唤醒全部候选、Bot 的行谁也不唤醒（R1）。
 func (s *Service) roomAudience(ctx context.Context, row db.RoomMessage) []string {
 	if row.Kind != rooms.KindText || row.AuthorKind == rooms.AuthorSystem {
 		return nil
@@ -224,13 +224,17 @@ func (s *Service) roomAudience(ctx context.Context, row db.RoomMessage) []string
 	case rooms.AudienceNamed:
 		targets = aud.Named
 	default:
-		picked, jr := s.roomJudge(ctx, row, botsByID, others())
+		// 关了「自动回复」的不当候选，判官不可用时也不叫
+		auto := slices.DeleteFunc(others(), func(id string) bool {
+			return !slices.ContainsFunc(room.Members, func(m db.RoomMember) bool { return m.BotID == id && m.AutoReply != 0 })
+		})
+		picked, jr := s.roomJudge(ctx, row, botsByID, auto)
 		rec.Judge = jr
 		switch {
 		case jr.Error == "":
 			targets = picked
 		case owner:
-			targets, rec.Fallback = others(), "everyone"
+			targets, rec.Fallback = auto, "everyone"
 		default:
 			rec.Fallback = "none"
 		}
