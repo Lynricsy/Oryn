@@ -24,6 +24,8 @@ export interface ThreadFaceInfo {
 	identity: Schemas["AvatarIdentity"] | undefined;
 	glyph: string | undefined;
 	of: "agent" | "role";
+	/** 主人给 role 起的名字；用内置叫法时没有 */
+	custom?: string;
 }
 
 /**
@@ -38,11 +40,12 @@ export function useFaceOf(agents = true): (who: Who) => ThreadFaceInfo {
 	const fallback = useIdentity("agent").data;
 	return useMemo(() => {
 		const faces = siteRoleFaces(roles);
+		const named = (role: string) => roles?.find((r) => r.role === role)?.name;
 		const label = (role: string) =>
 			roleLabel({
 				id: role,
 				name:
-					roles?.find((r) => r.role === role)?.name ??
+					named(role) ??
 					(Object.hasOwn(BUILTIN_ROLE_NAMES, role)
 						? BUILTIN_ROLE_NAMES[role as BuiltinRole]
 						: role),
@@ -78,18 +81,21 @@ export function useFaceOf(agents = true): (who: Who) => ThreadFaceInfo {
 					identity: face,
 					glyph: face.glyph,
 					of: "role",
+					custom: named(face.role),
 				};
 			return {
 				name: keys[0] ? label(keys[0]) : fallback?.name || t("rail.agent"),
 				identity: fallback,
 				glyph: undefined,
 				of: "agent",
+				...(keys[0] ? { custom: named(keys[0]) } : {}),
 			};
 		};
 	}, [agentList, roles, fallback, t]);
 }
 
-const agentOf = (who: Who | undefined): string =>
+/** 派线程时指定的 agent；`default` 就是没有指定。 */
+export const agentOf = (who: Who | undefined): string =>
 	who?.agentRole && who.agentRole !== "default" ? who.agentRole : "";
 
 export function useThreadFace(thread: Who | undefined): ThreadFaceInfo {

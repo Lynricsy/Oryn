@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // M42：全局助手在非主人回合里新建或修改定时要主人确认——批准前不写库，参数有错当场回给 Bot，批准后照常写入、
@@ -125,7 +126,7 @@ func TestSetScheduleOnceCardExpiresAtDeadline(t *testing.T) {
 	second := request()
 
 	ce.clk.Add(31 * time.Minute)
-	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(second, true)))
+	require.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(second, true)), threads.ErrUIExpired, "批准的人当场知道已过期")
 	assert.Equal(t, "[Oryn confirmation · automatic] set_schedule "+asst.ID+": expired without an answer.\nSubject: \"检查备份\"", ce.result())
 	assert.Equal(t, confirmExpired, ce.state(second))
 

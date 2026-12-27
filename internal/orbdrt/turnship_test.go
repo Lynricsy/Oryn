@@ -270,3 +270,28 @@ func TestTurnShippedLanding(t *testing.T) {
 		assert.Equal(t, []string{"a"}, got.Conflicts)
 	})
 }
+
+// 索引没刷新过、留着上次拍摄的索引时：同大小、同修改时间但内容变了的文件，交付与撤回都不漏。
+func TestTurnShipKeptIndex(t *testing.T) {
+	f := newShipFixture(t, map[string]string{"same": "aaaa\n", "edit": "1\n", "rest": "1\n"})
+	staleIndex(t, f.r, f.top)
+	keepIndex(t, f.r, f.top)
+	st, err := os.Stat(f.path("same"))
+	require.NoError(t, err)
+	f.turn("T1", func() {
+		f.write("same", "bbbb\n")
+		require.NoError(t, os.Chtimes(f.path("same"), st.ModTime(), st.ModTime()))
+		f.write("edit", "2\n")
+	})
+	_, files := f.ship("T1")
+	assert.Equal(t, map[string]string{"same": "to_commit", "edit": "to_commit"}, files)
+	assert.Equal(t, map[string]string{"same": "modify ready", "edit": "modify ready"}, status(f.preview("T1")))
+	f.undo("T1")
+	assert.Equal(t, []string{"aaaa\n", "1\n"}, []string{f.read("same"), f.read("edit")})
+
+	f.write("same", "bbbb\n")
+	f.write("edit", "2\n")
+	f.turn("T2", func() { f.git("commit", "-q", "-m", "x", "same") })
+	got := f.shipped("T2")
+	assert.Equal(t, []string{"same"}, got.Committed)
+}

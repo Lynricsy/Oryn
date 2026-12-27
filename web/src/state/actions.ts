@@ -34,7 +34,7 @@ import type {
 	RpcLoopModeState,
 	SessionState,
 } from "../omp/types";
-import { commandKey, realtime } from "../realtime/socket";
+import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
 import { answerFailure } from "./ask-send";
 import {
 	addCreatedThread,
@@ -394,7 +394,7 @@ function closeUi(threadId: string, requestId: string): void {
 		.apply([{ type: "ui.resolved", requestId }]);
 }
 
-/** 应答一个 extension UI 请求并等它送达（先到先得，已在别处答掉也算结束）；没送达时抛出，请求留着。 */
+/** 应答一个 extension UI 请求并等它送达（先到先得，已在别处答掉也算结束；过期的写明没有执行）；没送达时抛出，请求留着。 */
 async function deliverUi(
 	threadId: string,
 	response: ExtensionUiResponse,
@@ -403,6 +403,8 @@ async function deliverUi(
 		await realtime.answerUi(threadId, response, commandKey());
 	} catch (e) {
 		if (answerFailure(e) !== "resolved") throw e;
+		if (e instanceof OmpCommandError && e.code === "ui_expired")
+			showToast({ text: i18n.t("ui.expired"), tone: "err" });
 	}
 	closeUi(threadId, response.id);
 }

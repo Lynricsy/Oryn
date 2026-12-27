@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -166,7 +167,7 @@ func TestConfirmRejectExpireAndFail(t *testing.T) {
 	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer."+probeSubject, ce.result())
 	assert.Equal(t, confirmExpired, ce.state(exp))
 	assert.Empty(t, pending(t, ce.th, asst.ID), "过期撤回卡片")
-	assert.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(exp, true)), threads.ErrUIResolved)
+	assert.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(exp, true)), threads.ErrUIExpired)
 	assert.Zero(t, ce.execs.Load())
 	assert.Empty(t, ce.actions())
 
@@ -222,6 +223,39 @@ func TestConfirmRestoredAfterRestart(t *testing.T) {
 	require.NoError(t, th2.UIResponse(ce.ctx, asst.ID, answer(id, true)))
 	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: approved and done."+probeSubject, ce.result())
 	assert.EqualValues(t, 1, ce.execs.Load())
+}
+
+// 旧版把参数截到 8000 字却不标明：升级前留下的卡重新挂出时写明不是全文，短的不受影响。
+func TestConfirmRestoredParamsCut(t *testing.T) {
+	ce := newConfirmEnv(t)
+	asst := ce.assistant()
+	for n, want := range map[int]bool{oldParamsMax: true, oldParamsMax - 1: false} {
+		params, _ := json.Marshal(confirmParams{Title: "t", Card: &confirmCard{Kind: cardWriteSkill, Params: strings.Repeat("字", n)}})
+		id := fmt.Sprintf("cfm_cut%d", n)
+		require.NoError(t, ce.c.showConfirm(ce.ctx, db.AssistantConfirmation{ID: id, ThreadID: asst.ID, Action: "probe", Params: string(params)}))
+		var got string
+		for _, f := range pending(t, ce.th, asst.ID) {
+			if b, _ := json.Marshal(f); strings.Contains(string(b), id) {
+				got = string(b)
+			}
+		}
+		require.NotEmpty(t, got)
+		assert.Equal(t, want, strings.Contains(got, `"paramsTruncated":true`), n)
+	}
+}
+
+// 身份说明在卡上给全文：只有后半不同的两份也看得出差别；通知正文放不下全文，要标明。
+// 旧版卡上只有前 1500 字、没有标明的，当作看不全。
+func TestLongFactWhole(t *testing.T) {
+	same := strings.Repeat("字", 1500)
+	a := (&confirmCard{}).longFact("duties", same+"甲").longFact("persona", "短")
+	b := (&confirmCard{}).longFact("duties", same+"乙").longFact("persona", "短")
+	assert.Equal(t, same+"甲", a.Facts[0].Value)
+	assert.NotEqual(t, a.Facts, b.Facts)
+	assert.False(t, a.cut())
+	assert.True(t, a.SummaryTruncated)
+	assert.False(t, (&confirmCard{}).longFact("duties", "短").SummaryTruncated)
+	assert.True(t, (&confirmCard{Facts: fact("duties", same)}).cut())
 }
 
 // 重启后动作已没有执行函数的待答卡（升级前已删除工具的确认）不再挂出：置 expired 并告知对话。

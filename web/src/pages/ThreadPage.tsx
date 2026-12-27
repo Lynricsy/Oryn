@@ -73,6 +73,7 @@ import {
 } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
 import { useQueueCount } from "../components/thread/queue-lanes";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -1280,11 +1281,10 @@ export function ThreadScreen({
 									{firstUi && !reanswer && (
 										<div data-dock-decision="">
 											<DockTokenEnv threadId={threadId}>
-												<UiRequestCard
-													key={firstUi.id}
+												<RequestQueue
+													key={`ui:${threadId}`}
 													threadId={threadId}
-													req={firstUi}
-													queued={pendingUi.length - 1}
+													reqs={pendingUi}
 												/>
 											</DockTokenEnv>
 										</div>
