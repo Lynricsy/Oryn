@@ -3,7 +3,6 @@ package threads
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
@@ -66,13 +65,6 @@ func (s *Service) checkStateLocked(t *thread) {
 	}
 	c.seen, c.at = 0, s.now()
 	s.queryStateLocked(t, true)
-}
-
-// dropStateQueries 作废已写出、还没应答的内部状态查询。
-func (s *Service) dropStateQueries(t *thread) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	maps.DeleteFunc(t.pending, func(_ string, p *pendingCmd) bool { return p.refreshesState && p.sent })
 }
 
 // doubtfulLocked 报告线程的运行 / 静止标志是否可疑。调用方持有 t.mu。

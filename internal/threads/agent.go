@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,10 +29,12 @@ import (
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
 // 流上第一行是 hello；命令行经 tx 编号、留到 orbd 确认为止（见 internal/agentlink）。
 type agentConn struct {
-	st   *link.Stream
-	out  chan []byte
-	done chan struct{}
-	once sync.Once
+	// started 为真表示这条流已经收到过 oryn_link_start。只由读循环用。
+	started bool
+	st      *link.Stream
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
 	// stopped 在写循环退出后关闭；unsent 是写循环退出时没写完帧体的那一帧（换行一定没发出），只在 stopped 之后读。
 	stopped chan struct{}
 	unsent  []byte
@@ -951,13 +954,17 @@ func (s *Service) onTerminalGap(ctx context.Context, orbID string, params json.R
 const framesLostReason = "agent frames lost while disconnected"
 
 // onFramesLost 处理 orbd 在 oryn_link_start 里声明的丢帧（缓冲溢出，或控制面没有这个 orbd 进程的处理位置）：
-// 同一进程的帧不连续，等 get_state 重新同步。
+// 同一进程的帧不连续，等 get_state 重新同步。midStream 为真表示不是换流时声明的，是这条流中途丢的。
 func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	t.mu.Lock()
 	// 同一进程会在新流上重放仍待答的交互：只挂起、不解决，重新同步后再核对
 	s.suspendLiveLocked(t)
 	// 断连期间的帧（含应答、agent_end / session_settled）可能已丢失：等 get_state 重新同步
 	t.unsynced = true
+	if t.agent != nil && t.agent.started {
+		// 不是换流时声明的，是这条流中途丢的：在途的状态查询可能等不到应答了，留着会一直挡住核对与冻结，下面另问一次
+		maps.DeleteFunc(t.pending, func(_ string, p *pendingCmd) bool { return p.refreshesState && p.sent })
+	}
 	s.loseTurnLocked(t, false)
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
@@ -1341,7 +1348,6 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	defer ac.close()
 
 	r := omprpc.NewReader(st, omprpc.MaxReassembledBytes+4096)
-	started := false
 read:
 	for {
 		line, err := r.ReadLine()
@@ -1360,16 +1366,13 @@ read:
 				break read
 			}
 			if m.Lost {
-				if started { // 应答可能就在丢掉的帧里：留着会一直挡住核对与冻结，下面另问一次
-					s.dropStateQueries(t)
-				}
 				s.onFramesLost(ctx, t)
-				if started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
+				if ac.started { // 不是换流时声明的：这条流上写出的查询也可能没了应答
 					s.reaskSends(t)
 				}
 			}
 			t.rxSeq.Store(m.Seq - 1)
-			started = true
+			ac.started = true
 			continue
 		case agentlink.TypeAck:
 			if m, err := agentlink.Decode[agentlink.Ack](line); err == nil {
@@ -1383,7 +1386,7 @@ read:
 		default:
 			continue
 		}
-		if !started {
+		if !ac.started {
 			slog.Warn("threads: agent 流在 oryn_link_start 之前收到帧", "thread", t.id)
 			break
 		}
