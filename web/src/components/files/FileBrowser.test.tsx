@@ -191,6 +191,36 @@ describe("FileBrowser", () => {
 		}
 	});
 
+	it("openFirst：没选过文件时打开根目录里第一个，选过的不被顶掉", async () => {
+		mem.files.set("/r/b.txt", { text: "second", v: 1 });
+		const open = () =>
+			render(<FileBrowser sources={[mem.src]} storageKey="test" openFirst />);
+		const view = open();
+		await screen.findByLabelText("editor:/r/a.txt");
+		fireEvent.click(screen.getByText("b.txt"));
+		await screen.findByLabelText("editor:/r/b.txt");
+		view.unmount();
+		open();
+		await screen.findByLabelText("editor:/r/b.txt");
+		expect(screen.queryByLabelText("editor:/r/a.txt")).toBeNull();
+	});
+
+	it("openFirst：删掉正在看的第一个文件后改开下一个，不回到已删的", async () => {
+		mem.files.set("/r/b.txt", { text: "second", v: 1 });
+		const read = vi.spyOn(mem.src, "readText");
+		render(<FileBrowser sources={[mem.src]} storageKey="test" openFirst />);
+		await screen.findByLabelText("editor:/r/a.txt");
+		read.mockClear();
+		fireEvent.click(
+			within(await openMenu("a.txt")).getByRole("menuitem", {
+				name: t("files.actions.delete"),
+			}),
+		);
+		await answerConfirm(true);
+		await screen.findByLabelText("editor:/r/b.txt");
+		expect(read.mock.calls.some(([p]) => p === "/r/a.txt")).toBe(false);
+	});
+
 	it("新建文件：写入空文件（overwrite=false）并在编辑器中打开", async () => {
 		const write = vi.spyOn(mem.src, "write");
 		setup();

@@ -132,10 +132,6 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					})
 				}
 				label={t("memoryPage.owner.settings.names")}
-				aside={t("memoryPage.owner.settings.namesHint", {
-					max: OWNER_NAMES_MAX,
-					chars: OWNER_NAME_MAX_CHARS,
-				})}
 			>
 				{(p) => (
 					<div className="flex min-w-0 flex-wrap gap-2">
@@ -274,6 +270,7 @@ export function OwnerDecideCard({
 	return (
 		<Group
 			title={t("memoryPage.owner.decide.title")}
+			tip={decide?.hasKey && t("memoryPage.owner.decide.configuredHint")}
 			meta={t("memoryPage.owner.decide.optional")}
 		>
 			<GroupPanel>
@@ -286,11 +283,11 @@ export function OwnerDecideCard({
 						if (canSave && !busy) save();
 					}}
 				>
-					<p className="text-xs text-muted leading-normal">
-						{decide
-							? t("memoryPage.owner.decide.configuredHint")
-							: t("memoryPage.owner.decide.unsetHint")}
-					</p>
+					{!decide && (
+						<p className="text-xs text-muted leading-normal">
+							{t("memoryPage.owner.decide.unsetHint")}
+						</p>
+					)}
 					<div className="flex flex-wrap items-center gap-2">
 						<span className="text-xs text-muted">
 							{t("memoryPage.owner.decide.presets")}

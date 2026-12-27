@@ -33,7 +33,6 @@ export default function SkillsPage() {
 			fields={fields}
 			title={t("agentPages.skills.title")}
 			icon="sparkle"
-			hint={t("agentPages.skills.hint")}
 			emptyText={t("agentPages.skills.empty")}
 			namePattern={SKILL_NAME}
 			nameHint={t("agentPages.skills.nameHint")}
