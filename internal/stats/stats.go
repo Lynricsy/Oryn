@@ -44,7 +44,7 @@ var ErrRangeTooLarge = &Error{Code: CodeRangeTooLarge, Message: fmt.Sprintf("时
 // Filter 是用量 / 工具 / 产出的可选筛选；nil = 不限。Project / Space 的字面量 "none"（= 无项目 / 不在 Space）
 // 由各查询函数换成空串。
 type Filter struct {
-	Project, Space, Thread, Model *string
+	Project, Space, Thread, Model, Provider *string
 }
 
 // noneToEmpty 把筛选值 "none" 换成空串（SQL 侧空串 = 无项目 / 无 Space）。

@@ -1,7 +1,10 @@
 /**
- * 角色包：只描述长相，动作、表情、手臂和道具都由播放器画（见 docs/design/character.md）。
+ * 矢量角色包（格式第 1 版）：只描述长相，动作、表情、手臂和道具都由播放器画（见 docs/design/character.md）。
+ * 图层拼的角色是第 2 版，见 `layered/format.ts`。
  * 坐标一律是台面画布 340 × 216，台面在 y = 206，头顶可以往上溢出。
  */
+
+import type { LayeredPack } from "./layered/format";
 
 export const FORMAT_VERSION = 1;
 export const STAGE = { width: 340, height: 216, table: 206 } as const;
@@ -59,8 +62,7 @@ export interface Part {
 	/** 只在这些动作里出现。 */
 	only?: readonly CharacterAction[];
 	/**
-	 * 画的是什么。颜色写 `$名字`，渐变写 `url(#名字)`。只有 `markup.ts` 拼画面时读它：动作、层次、显隐都只看上面
-	 * 那些字段，以后加别种内容（比如图片图层）时不用动它们。
+	 * 画的是什么。颜色写 `$名字`，渐变写 `url(#名字)`。
 	 */
 	svg: string;
 }
@@ -128,6 +130,9 @@ export interface CharacterPack {
 		small?: { box: Box; parts: readonly Part[]; face?: Face };
 	};
 }
+
+/** 矢量画的角色（第 1 版），或图层拼的角色（第 2 版）。 */
+export type Character = CharacterPack | LayeredPack;
 
 export const SMALL_AVATAR = 32;
 

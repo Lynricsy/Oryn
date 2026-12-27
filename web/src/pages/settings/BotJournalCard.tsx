@@ -15,10 +15,7 @@ import {
 	useDeleteBotJournal,
 } from "../../api/bot-memory-queries";
 import { ApiError } from "../../api/client";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ErrorText, IconButton, Spinner } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList } from "../../components/ui/workbench";
@@ -84,6 +81,7 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("proactive.journal.title")}
+			tip={t("proactive.journal.hint")}
 			meta={
 				q.data && (
 					<span data-testid="bot-journal-total">
@@ -146,7 +144,6 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 				)}
 				<ErrorText error={del.error} />
 			</div>
-			<GroupNote>{t("proactive.journal.hint")}</GroupNote>
 		</Group>
 	);
 }

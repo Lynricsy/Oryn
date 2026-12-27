@@ -27,6 +27,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+// errNotMerge 只在内部用：提交没有第二个父提交。
+var errNotMerge = errors.New("不是合并提交")
+
 const (
 	emptyTree       = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 	refsMax         = 10000    // 分支 / 标签至多列出的个数
@@ -318,17 +321,17 @@ func (s *Service) Refs(ctx context.Context, projectID string, kind apigen.Projec
 
 // logFormat 每条提交一个 \x1e 结尾的记录：字段以 \x1f 分隔，最后一个字段是 `Co-authored-by:` trailer 的值（git 解析
 // trailer 块、折行展开，多个之间以 \x1d 分隔）。
-const logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1d)%x1e"
+const logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1d)%x1e"
 
 func parseCommit(rec string) (apigen.ProjectRepoCommit, bool) {
-	f := strings.SplitN(rec, "\x1f", 8)
-	if len(f) != 8 {
+	f := strings.SplitN(rec, "\x1f", 9)
+	if len(f) != 9 {
 		return apigen.ProjectRepoCommit{}, false
 	}
 	return apigen.ProjectRepoCommit{
 		Sha: f[0], ShortSha: f[1], Parents: append([]string{}, strings.Fields(f[2])...),
-		AuthorName: f[3], AuthorEmail: f[4], TS: unixMs(f[5]), Subject: f[6],
-		CoAuthors: parseCoAuthors(f[7], f[4]),
+		AuthorName: f[3], AuthorEmail: f[4], TS: unixMs(f[5]), CommittedAt: unixMs(f[6]), Subject: f[7],
+		CoAuthors: parseCoAuthors(f[8], f[4]),
 	}, true
 }
 
@@ -361,25 +364,30 @@ func parseCoAuthors(raw, authorEmail string) []apigen.ProjectRepoPerson {
 	return out
 }
 
-// Commits 列出 ref（空 = 基线分支）上的提交，新到旧，可按路径过滤。cursor = <头提交>:<offset>：翻页沿用第一页的头提交，
-// 分支移动后后续页仍然稳定。
-func (s *Service) Commits(ctx context.Context, projectID, ref, pathArg, cursor string, limit *int) (apigen.ProjectRepoCommitList, error) {
+// Commits 列出 q.Ref（空 = 基线分支）上的提交，新到旧。cursor = <头提交>:<offset>：翻页沿用第一页的头提交，分支移动后
+// 后续页仍然稳定。带 Q 或 Who 时在至多 scanMax 个提交里筛，此时 Total 是筛出来的条数。
+func (s *Service) Commits(ctx context.Context, projectID string, q CommitsQuery) (apigen.ProjectRepoCommitList, error) {
 	ctx = browsing(ctx)
 	var out apigen.ProjectRepoCommitList
-	n, err := pageLimit(limit, commitsLimitDef, commitsLimitMax)
+	n, err := pageLimit(q.Limit, commitsLimitDef, commitsLimitMax)
 	if err != nil {
 		return out, err
 	}
-	if err := validRepoPath(pathArg, true); err != nil {
+	if q.Merge != "" {
+		if err := validShaArg(q.Merge); err != nil {
+			return out, err
+		}
+		q.Ref, q.Path, q.Q, q.Who = q.Merge+"^{commit}", "", "", ""
+	} else if err := validRefArg(q.Ref); err != nil {
 		return out, err
 	}
-	if err := validRefArg(ref); err != nil {
+	if err := validRepoPath(q.Path, true); err != nil {
 		return out, err
 	}
 	var tip string
 	off := 0
-	if cursor != "" {
-		m := cursorRe.FindStringSubmatch(cursor)
+	if q.Cursor != "" {
+		m := cursorRe.FindStringSubmatch(q.Cursor)
 		if m == nil {
 			return out, invalid("cursor 不合法")
 		}
@@ -390,58 +398,103 @@ func (s *Service) Commits(ctx context.Context, projectID, ref, pathArg, cursor s
 	if err != nil {
 		return out, err
 	}
-	name := ref
-	if tip == "" {
-		if name, tip, err = s.resolveRef(ctx, r, ref); err != nil {
+	switch {
+	case q.Merge != "":
+		res, err := s.gitRead(ctx, r.dir, 256, errCommitNotFound, "rev-parse", "--verify", "--end-of-options", q.Ref)
+		if err != nil {
 			return out, err
 		}
-	} else if name == "" {
-		name = s.baseBranch(ctx, r.prj, r.row, r.dir)
-	}
-	args := []string{"log", "--format=" + logFormat, fmt.Sprintf("--skip=%d", off), fmt.Sprintf("--max-count=%d", n+1),
-		"--end-of-options", tip, "--"}
-	if pathArg != "" {
-		args = append(args, literal(pathArg))
-	}
-	res, err := s.gitRead(ctx, r.dir, logOutMax, errCommitNotFound, args...)
-	if err != nil {
-		return out, err
-	}
-	out.Ref, out.Commit, out.Commits = name, tip, []apigen.ProjectRepoCommit{}
-	for _, rec := range records(res.out) {
-		if c, ok := parseCommit(rec); ok {
-			out.Commits = append(out.Commits, c)
+		tip = strings.TrimSpace(string(res.out))
+		out.Ref = tip
+	case tip == "":
+		if out.Ref, tip, err = s.resolveRef(ctx, r, q.Ref); err != nil {
+			return out, err
+		}
+	default:
+		if out.Ref = q.Ref; out.Ref == "" {
+			out.Ref = s.baseBranch(ctx, r.prj, r.row, r.dir)
 		}
 	}
-	if len(out.Commits) > n {
-		out.Commits = out.Commits[:n]
+	out.Commit, out.Commits = tip, []apigen.ProjectRepoCommit{}
+	more := false
+	if q.Q != "" || q.Who != "" {
+		all, err := s.scanLog(ctx, r.dir, tip, q.FirstParent)
+		if err != nil {
+			return out, err
+		}
+		s.attribute(ctx, r.prj, all)
+		terms := strings.Fields(strings.ToLower(q.Q))
+		all = slices.DeleteFunc(all, func(c apigen.ProjectRepoCommit) bool {
+			return q.Who != "" && personKey(&c) != q.Who || !matchCommit(&c, terms)
+		})
+		out.Commits = append(out.Commits, all[min(off, len(all)):min(off+n, len(all))]...)
+		more = off+n < len(all)
+		if q.Cursor == "" {
+			out.Total = new(int64(len(all)))
+		}
+	} else {
+		revs := []string{tip}
+		skip := off
+		if q.Merge != "" {
+			// 合并提交自己总在第一个，跳过它；不是合并的提交没有带进来的提交
+			revs, skip = []string{tip, "^" + tip + "^1"}, off+1
+			if _, err := s.gitRead(ctx, r.dir, 256, errNotMerge, "rev-parse", "--verify", "--end-of-options", tip+"^2"); errors.Is(err, errNotMerge) {
+				out.Total = new(int64(0))
+				return out, nil
+			} else if err != nil {
+				return out, err
+			}
+		}
+		args := []string{"log", "--format=" + logFormat, fmt.Sprintf("--skip=%d", skip), fmt.Sprintf("--max-count=%d", n+1)}
+		if q.FirstParent {
+			args = append(args, "--first-parent")
+		}
+		args = append(append(args, "--end-of-options"), append(revs, "--")...)
+		if q.Path != "" {
+			args = append(args, literal(q.Path))
+		}
+		res, err := s.gitRead(ctx, r.dir, logOutMax, errCommitNotFound, args...)
+		if err != nil {
+			return out, err
+		}
+		out.Commits = append(out.Commits, parseLog(res.out)...)
+		if more = len(out.Commits) > n; more {
+			out.Commits = out.Commits[:n]
+		}
+		if q.Cursor == "" {
+			out.Total = s.commitCount(ctx, r.dir, revs, q, skip-off, len(out.Commits), !more)
+		}
+		s.attribute(ctx, r.prj, out.Commits)
+	}
+	if more {
 		out.NextCursor = new(fmt.Sprintf("%s:%d", tip, off+n))
 	}
-	if cursor == "" {
-		out.Total = s.commitCount(ctx, r.dir, tip, pathArg, len(out.Commits), out.NextCursor == nil)
-	}
-	shas := make([]string, len(out.Commits))
-	for i, c := range out.Commits {
-		shas[i] = c.Sha
-	}
-	links, _ := s.threadsFor(ctx, r.prj, shas)
-	for i := range out.Commits {
-		if l, ok := links[out.Commits[i].Sha]; ok {
-			out.Commits[i].Thread = &l
+	s.mergeTitles(ctx, r.dir, out.Commits)
+	if q.Stats {
+		// 算不出来时列表照常返回，只是不带改动大小
+		stats, err := s.commitStats(ctx, r.dir, out.Commits, true)
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("计算提交的改动大小", "project", projectID, "err", err)
 		}
+		applyStats(out.Commits, stats)
 	}
 	return out, nil
 }
 
 // commitCount 统计 tip 可达（带 path 时只计改动过它）的提交数；第一页已到底时就是本页条数，不再跑 git。
 // 统计失败（超时等）返回 nil，列表照常返回。
-func (s *Service) commitCount(ctx context.Context, dir, tip, pathArg string, got int, complete bool) *int64 {
+// skipped 是列表开头固定跳过、不该计入的条数。
+func (s *Service) commitCount(ctx context.Context, dir string, revs []string, q CommitsQuery, skipped, got int, complete bool) *int64 {
 	if complete {
 		return new(int64(got))
 	}
-	args := []string{"rev-list", "--count", "--end-of-options", tip, "--"}
-	if pathArg != "" {
-		args = append(args, literal(pathArg))
+	args := []string{"rev-list", "--count"}
+	if q.FirstParent {
+		args = append(args, "--first-parent")
+	}
+	args = append(append(args, "--end-of-options"), append(revs, "--")...)
+	if q.Path != "" {
+		args = append(args, literal(q.Path))
 	}
 	res, err := s.gitRead(ctx, dir, 64, nil, args...)
 	if err != nil {
@@ -451,6 +504,7 @@ func (s *Service) commitCount(ctx context.Context, dir, tip, pathArg string, got
 	if err != nil {
 		return nil
 	}
+	n -= int64(skipped)
 	return &n
 }
 

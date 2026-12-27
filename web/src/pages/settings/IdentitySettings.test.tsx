@@ -485,9 +485,9 @@ describe("全局助手", () => {
 		assistant = { name: "小助", title: "私人助理" };
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
-		const save = within(scope).getByRole("button", { name: "保存Persona" });
+		const save = within(scope).getByRole("button", { name: "保存说话风格" });
 		expect(save).toBeDisabled();
 		fireEvent.change(persona, { target: { value: "  先给结论\n再展开  " } });
 		expect(
@@ -513,14 +513,14 @@ describe("全局助手", () => {
 	it("persona 超过 30000 字：提示并禁止保存", async () => {
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
 		fireEvent.change(persona, { target: { value: "字".repeat(30001) } });
 		expect(within(scope).getByRole("alert")).toHaveTextContent("30000");
 		expect(
 			within(scope).getByTestId("assistant-persona-count"),
 		).toHaveTextContent("30001 / 30000");
-		const save = within(scope).getByRole("button", { name: "保存Persona" });
+		const save = within(scope).getByRole("button", { name: "保存说话风格" });
 		expect(save).toBeDisabled();
 		// 删回上限以内即可保存
 		fireEvent.change(persona, { target: { value: "字".repeat(30000) } });
@@ -532,10 +532,12 @@ describe("全局助手", () => {
 	it("persona 保存被拒（413）：显示错误，草稿保留", async () => {
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
 		fireEvent.change(persona, { target: { value: "触发 413" } });
-		fireEvent.click(within(scope).getByRole("button", { name: "保存Persona" }));
+		fireEvent.click(
+			within(scope).getByRole("button", { name: "保存说话风格" }),
+		);
 		expect(await within(scope).findByRole("alert")).toHaveTextContent(
 			"persona 太长",
 		);
@@ -544,10 +546,10 @@ describe("全局助手", () => {
 	});
 });
 
-describe("默认 Agent 身份", () => {
-	it("标题是「默认 Agent 身份」；不写角色头像", () => {
+describe("默认名字和头像", () => {
+	it("标题是「默认名字和头像」；不写角色头像", () => {
 		mount();
-		expect(screen.getByText("默认 Agent 身份")).toBeInTheDocument();
+		expect(screen.getByText("默认名字和头像")).toBeInTheDocument();
 		expect(writes.some((w) => w.path.includes("role-identities"))).toBe(false);
 	});
 });
@@ -557,7 +559,7 @@ describe("新对话默认对象", () => {
 		mount();
 		const scope = card("new-thread");
 		const role = within(scope).getByRole("radio", {
-			name: /Agent（default role）/,
+			name: "新线程",
 		});
 		const helper = within(scope).getByRole("radio", { name: /全局助手/ });
 		await waitFor(() => expect(role).toBeChecked());

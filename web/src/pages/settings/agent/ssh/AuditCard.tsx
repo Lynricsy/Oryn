@@ -29,9 +29,12 @@ export function AuditCard(): ReactNode {
 	const th = "px-1 py-1 font-medium";
 	const td = "px-1 py-1.5 align-top";
 	return (
-		<Group id="ssh-audit" title={t("sshPage.audit.title")}>
+		<Group
+			id="ssh-audit"
+			title={t("sshPage.audit.title")}
+			tip={t("sshPage.audit.intro")}
+		>
 			<GroupPanel>
-				<p className="text-xs/normal text-muted">{t("sshPage.audit.intro")}</p>
 				<Select
 					className="w-full max-w-64"
 					aria-label={t("sshPage.audit.hostFilter")}

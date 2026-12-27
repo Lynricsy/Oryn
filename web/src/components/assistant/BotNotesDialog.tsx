@@ -12,6 +12,7 @@ import {
 } from "../../api/bot-queries";
 import { clearSent } from "../../lib/dialog-draft";
 import { useDropSavedDraft } from "../../state/kept-drafts";
+import { InfoTip } from "../ui/InfoTip";
 import { Button, Dialog, ErrorText, Spinner, TextArea } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { NotesHistory } from "./NotesHistory";
@@ -53,6 +54,9 @@ export function BotNotesDialog({
 					<h2 className="m-0 min-w-0 truncate font-semibold text-base text-fg tracking-tight">
 						{t("mainline.notes.title")}
 					</h2>
+					<InfoTip label={t("ui.tipOf", { name: t("mainline.notes.title") })}>
+						{t("mainline.notes.hint")}
+					</InfoTip>
 					{(notes.isFetching || put.isPending) && <Spinner size={12} />}
 					<NotesHistory
 						botId={botId}
@@ -88,7 +92,6 @@ export function BotNotesDialog({
 			}
 		>
 			<div data-testid="bot-side-notes" className="flex flex-col gap-2">
-				<p className="m-0 text-muted text-xs">{t("mainline.notes.hint")}</p>
 				<LoadError query={notes} />
 				{notes.isPending ? (
 					<Skeleton variant="block" height={260} />

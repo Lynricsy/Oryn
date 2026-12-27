@@ -145,7 +145,7 @@ describe("Spotlight 实验", () => {
 
 	it("复用供应商登录，不提供第二套凭据入口", async () => {
 		const { writes } = setup({});
-		await screen.findByText("已登录，排名权限以实际请求为准");
+		await screen.findByText("已登录");
 		expect(screen.getByRole("link", { name: "供应商登录" })).toHaveAttribute(
 			"href",
 			"/settings/provider-logins?provider=stencil",

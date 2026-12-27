@@ -311,17 +311,21 @@ function ManagedSettings({
 	const working = refresh.isPending || logout.isPending;
 	return (
 		<>
-			<Group title={provider === "stencil" ? "Stencil (omp pass)" : name}>
+			<Group
+				title={provider === "stencil" ? "Stencil (omp pass)" : name}
+				tip={t("providerLogins.intro")}
+			>
 				<GroupPanel>
-					<p className="text-[13px] text-fg">
-						{t(`providerLogins.about.${provider}`)}
-					</p>
+					{provider !== "stencil" && (
+						<p className="text-[13px] text-fg">
+							{t(`providerLogins.about.${provider}`)}
+						</p>
+					)}
 					<ProviderLoginActions
 						provider={provider}
 						name={name}
 						disabled={working || !status}
 					/>
-					<p className="text-muted text-xs">{t("providerLogins.intro")}</p>
 				</GroupPanel>
 				{status?.shadowed && (
 					<Callout tone="warn" role="alert">

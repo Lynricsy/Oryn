@@ -932,8 +932,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 项目仓库镜像的提交（M24；新到旧，可按路径过滤）
-         * @description `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
+         * 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
+         * @description 每个提交带关联线程与提交那一刻线程正在用的 role（`role`）：合并提交自己没有记录时取它带进来的分支末端，再按标题里的 PR 编号找。
+         *     `q` 与 `who` 在最近 50000 个提交里筛，此时 `total` 是筛出来的条数。
+         *     `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
          *     翻页的 `cursor` 记着第一页的头提交，分支移动后后续页仍然稳定。镜像不可用时的错误同 `listProjectRepoRefs`。
          */
         get: operations["listProjectRepoCommits"];
@@ -1005,6 +1007,48 @@ export interface paths {
          *     `sha` 须为完整的 40 位；结果在服务端缓存（成功 24 小时，失败 10 分钟）。
          */
         get: operations["getProjectRepoCommitAvatars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
+         * @description 只沿第一个父提交走，日期取提交者时间、按 `tz` 切天；`tz` 不可加载 → 400 `invalid_timezone`。至多看最近 50000 次合入，
+         *     增删行数只算最近 5000 次。首次打开大仓库时增删在后台算：`statsPending` 为 true，相应的天省略增删，算完推送 `project_repo.changed`。
+         */
+        get: operations["getProjectRepoActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 项目仓库基线分支的提交数，以及分支与标签数 */
+        get: operations["getProjectRepoCounts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5356,12 +5400,35 @@ export interface paths {
         };
         /**
          * 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
-         * @description `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
+         * @description `groupBy=hourOfDay` 把窗口里各天叠在一起，按 `tz` 的钟点分成 24 组（`key` 为 `00`–`23`，没有 `start`），同样不得再给 `series`。
+         *     同时给出 `compareFrom` 与 `compareTo` 时，`previous` 是这一段里相同分组的用量；时间分组不能用。
+         *     `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
          *     非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键。
-         *     `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
+         *     `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
          *     `format=csv` 时列为 `bucket,key,label,requests,request_errors,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,subagent_cost_usd,avg_ttft_ms,tokens_per_second,tool_calls,tool_errors,turns`。
          */
         get: operations["getUsageStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/usage/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 从比较段到本段变化最大的分组
+         * @description 两段的分组取并集：本段才出现的、本段已经没有的都算在内。`up`、`down` 各按变化量从大到小取前 `limit` 组，其余合进 `otherUp` 与 `otherDown`，
+         *     所以 `current - previous` 等于四部分变化量之和。
+         */
+        get: operations["getUsageChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12627,8 +12694,77 @@ export interface components {
              */
             source: "push" | "sampled" | "pull";
         };
-        /** @description 提交摘要、父提交与关联线程 */
+        /** @description 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算 */
+        ProjectRepoRole: {
+            role: string;
+            /** @description role 的配置是指向另一个 role 的别名时，那个 role */
+            alias?: string;
+        };
+        /** @description 相对第一个父提交的改动大小（二进制文件只计文件数） */
+        ProjectRepoCommitStat: {
+            files: number;
+            additions: number;
+            deletions: number;
+            /** @description 合并提交带进来的提交数，不含它自己；不是合并时为 0 */
+            merged: number;
+            /** @description 带进来的提交里最早那个的标题；不是合并时省略 */
+            firstSubject?: string;
+        };
+        ProjectRepoActivityDay: {
+            /** @description YYYY-MM-DD */
+            date: string;
+            /** @description 合入次数 */
+            count: number;
+            additions?: number;
+            deletions?: number;
+        };
+        /** @description 最近 500 次合入里的一个人：有 role 按 role，否则按作者 */
+        ProjectRepoPersonActivity: {
+            /** @description `who` 参数的取值 */
+            key: string;
+            role?: components["schemas"]["ProjectRepoRole"];
+            /** @description 作者名（其中一次的） */
+            name: string;
+            email: string;
+            count: number;
+        };
+        ProjectRepoActivity: {
+            /** @description 实际使用的 ref */
+            ref: string;
+            commit: string;
+            /** @description 有合入的日子，新到旧 */
+            days: components["schemas"]["ProjectRepoActivityDay"][];
+            /** @description 多的在前；不受 `who` 影响 */
+            people: components["schemas"]["ProjectRepoPersonActivity"][];
+            /** @description 改动大小还在后台算 */
+            statsPending: boolean;
+        };
+        ProjectRepoCounts: {
+            /**
+             * Format: int64
+             * @description 基线分支可达的全部提交
+             */
+            commits: number;
+            /**
+             * Format: int64
+             * @description 基线分支沿第一个父提交的提交（合入次数）
+             */
+            mainline: number;
+            /** Format: int64 */
+            branches: number;
+            /** Format: int64 */
+            tags: number;
+        };
+        /** @description 提交摘要、父提交、关联线程与 role */
         ProjectRepoCommit: {
+            /** @description 提交者时间 */
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             sha: string;
             shortSha: string;
             subject: string;
@@ -13929,7 +14065,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
         };
-        /** @description M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
+        /** @description M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像 */
         AssistantIdentity: {
             /** @description 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略 */
             name?: string;
@@ -15671,6 +15807,11 @@ export interface components {
         ProviderLoginLimit: {
             label: string;
             window?: string;
+            /**
+             * Format: int64
+             * @description 窗口时长（毫秒）；供应商没有给时省略
+             */
+            windowMs?: number;
             status?: string;
             /** Format: double */
             usedFraction?: number;
@@ -19506,7 +19647,7 @@ export interface components {
             label: string;
             description?: string;
         };
-        /** @description 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片 */
+        /** @description 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载 */
         OwnerQuestion: {
             id: components["schemas"]["OwnerQuestionId"];
             threadId: components["schemas"]["ThreadId"];
@@ -20214,7 +20355,7 @@ export interface components {
          * @description `total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度
          * @enum {string}
          */
-        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "model" | "thread" | "project" | "space" | "purpose";
+        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "hourOfDay" | "model" | "provider" | "thread" | "project" | "space" | "purpose";
         /** @enum {string} */
         OrbGroupBy: "type" | "day" | "week" | "month" | "project" | "orb";
         /** @enum {string} */
@@ -20228,6 +20369,8 @@ export interface components {
             key: string;
             /** @description 显示名（线程标题、项目名、Space 名） */
             label?: string;
+            /** @description 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`） */
+            models?: string[];
             /** @description 仅时间桶：桶起点（已裁到窗口） */
             start?: components["schemas"]["TimestampMs"];
             /**
@@ -20297,6 +20440,54 @@ export interface components {
             groups: components["schemas"]["UsageStat"][];
             /** @description 请求了 `series` 时给出（稠密） */
             series?: components["schemas"]["UsageSeriesPoint"][];
+            previous?: components["schemas"]["UsagePrevious"];
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+             */
+            unpricedTokens?: number;
+        };
+        /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
+        UsagePrevious: {
+            from: components["schemas"]["TimestampMs"];
+            to: components["schemas"]["TimestampMs"];
+            total: components["schemas"]["UsageStat"];
+            groups: components["schemas"]["UsageStat"][];
+        };
+        UsageChange: {
+            /** @description 与 `UsageStat.key` 相同 */
+            key: string;
+            /** @description 显示名（线程标题、项目名、Space 名） */
+            label?: string;
+            /** Format: double */
+            current: number;
+            /** Format: double */
+            previous: number;
+        };
+        UsageChangeRest: {
+            count: number;
+            /** Format: double */
+            delta: number;
+        };
+        UsageChanges: {
+            /** @enum {string} */
+            by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+            /** @enum {string} */
+            metric: "cost" | "tokens" | "requests";
+            /**
+             * Format: double
+             * @description 本段合计
+             */
+            current: number;
+            /**
+             * Format: double
+             * @description 比较段合计
+             */
+            previous: number;
+            up: components["schemas"]["UsageChange"][];
+            down: components["schemas"]["UsageChange"][];
+            otherUp: components["schemas"]["UsageChangeRest"];
+            otherDown: components["schemas"]["UsageChangeRest"];
         };
         ToolStat: {
             /** @description 工具名；`total` 为空串；折叠项为 `__other__` */
@@ -20433,6 +20624,19 @@ export interface components {
             tz: string;
             total: components["schemas"]["OutputStat"];
             groups: components["schemas"]["OutputStat"][];
+            /** @description 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出 */
+            recent?: components["schemas"]["ShippedThread"][];
+        };
+        ShippedThread: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+            projectId?: string;
+            shippedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 这条线程全生命周期的估算花费
+             */
+            costUsd: number;
         };
         /** @description 历史回填进度（线程数）；完成后不出现 */
         StatsBackfill: {
@@ -25025,6 +25229,8 @@ export interface components {
         GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
+        /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+        RepoWhoQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
         RepoPathQuery: string;
         RepoShaPath: string;
@@ -25054,6 +25260,8 @@ export interface components {
         StatsThreadQuery: components["schemas"]["ThreadId"];
         /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
         StatsModelQuery: string;
+        /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+        StatsProviderQuery: string;
         /** @description 只统计该 orb */
         StatsOrbQuery: components["schemas"]["OrbId"];
         /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
@@ -26372,6 +26580,16 @@ export interface operations {
                 /** @description 上一页返回的 `nextCursor` */
                 cursor?: components["parameters"]["RepoCursorQuery"];
                 limit?: number;
+                /** @description 只沿第一个父提交走（主线）：一次合入算一条 */
+                firstParent?: boolean;
+                /** @description 一个合并提交的 sha：只列它带进来的提交（不含它自己），忽略 `ref`、`path`、`q` 与 `who`；不是合并提交时为空 */
+                merge?: string;
+                /** @description 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写 */
+                q?: string;
+                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算 */
+                stats?: boolean;
             };
             header?: never;
             path: {
@@ -26465,6 +26683,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoCommitAvatars"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoActivity: {
+        parameters: {
+            query: {
+                /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
+                ref?: components["parameters"]["RepoRefQuery"];
+                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description IANA 时区名 */
+                tz: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按天汇总 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoActivity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCounts"];
                 };
             };
             default: components["responses"]["Error"];
@@ -32785,6 +33056,16 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 比较段的起点（含） */
+                compareFrom?: components["schemas"]["TimestampMs"];
+                /** @description 比较段的终点（不含） */
+                compareTo?: components["schemas"]["TimestampMs"];
+                /** @description 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型） */
+                models?: boolean;
+                /** @description 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快 */
+                tools?: boolean;
                 /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
                 limit?: components["parameters"]["StatsLimitQuery"];
                 /** @description `csv` 返回 `text/csv; charset=utf-8` 附件（列见 docs/protocol.md「M10：统计分析」） */
@@ -32811,6 +33092,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getUsageChanges: {
+        parameters: {
+            query: {
+                by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+                metric?: "cost" | "tokens" | "requests";
+                from: components["schemas"]["TimestampMs"];
+                to: components["schemas"]["TimestampMs"];
+                compareFrom: components["schemas"]["TimestampMs"];
+                compareTo: components["schemas"]["TimestampMs"];
+                /** @description 只统计该项目（项目 id）；字面量 `none` = 无项目 */
+                project?: components["parameters"]["StatsProjectQuery"];
+                /** @description 只统计该 Space（Space id）；字面量 `none` = 不在任何 Space */
+                space?: components["parameters"]["StatsSpaceQuery"];
+                /** @description 只统计该线程 */
+                thread?: components["parameters"]["StatsThreadQuery"];
+                /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 增、减两侧各自列出的组数 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 变化 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageChanges"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportUsageRecords: {
         parameters: {
             query?: {
@@ -32826,6 +33147,8 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
             };
             header?: never;
             path?: never;

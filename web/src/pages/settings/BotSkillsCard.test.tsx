@@ -173,7 +173,7 @@ describe("Bot 技能", () => {
 		server.assistant.skills = [];
 		mount();
 		expect(
-			await screen.findByText(/还没有技能。Bot 会在对话中自己写技能/),
+			await screen.findByText(/还没有技能，Bot 会在对话中自己写/),
 		).toBeInTheDocument();
 	});
 });

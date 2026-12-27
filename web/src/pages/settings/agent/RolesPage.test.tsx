@@ -109,11 +109,8 @@ afterEach(() => {
 });
 
 describe("RolesPage", () => {
-	it("标注作用范围；下移「快速」：PUT config.yml 的 cycleOrder 随之改变", async () => {
+	it("下移「快速」：PUT config.yml 的 cycleOrder 随之改变", async () => {
 		renderPage(<RolesPage />);
-		expect(
-			screen.getByText("保存后写进 config.yml，下发到 orb，也下发给全局助手。"),
-		).toBeInTheDocument();
 		const down = await screen.findByRole("button", { name: "下移 快速" });
 		await waitFor(() => expect(down).toBeEnabled());
 		expect(screen.getByRole("button", { name: "上移 快速" })).toBeDisabled();
@@ -543,12 +540,12 @@ describe("RolesPage", () => {
 		);
 		renderPage(<RolesPage />);
 		const cycle = within(document.getElementById("role-cycle") as HTMLElement);
-		expect(await cycle.findByText("没能读取这部分内容")).toBeInTheDocument();
-		expect(screen.queryByText("遗留头像")).toBeNull();
+		expect(await cycle.findByText("没能读取，请重试")).toBeInTheDocument();
+		expect(screen.queryByText("已失效的角色")).toBeNull();
 		down = false;
 		fireEvent.click(cycle.getByRole("button", { name: "重试" }));
 		await waitFor(() => roleRow("gone"));
-		expect(screen.queryByText("遗留头像")).toBeNull();
+		expect(screen.queryByText("已失效的角色")).toBeNull();
 	});
 
 	it("默认思考档位：缺省显示「高」，选别的写 config.yml 的 defaultThinkingLevel 并保留注释", async () => {
