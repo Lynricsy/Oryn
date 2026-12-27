@@ -29,6 +29,12 @@ function sidebarOnTop(): boolean {
 	return Boolean(window.history.state?.[SIDEBAR_MARK]);
 }
 
+/** 此刻在第几条历史上（react-router 记的 `idx`）；没有时算 0。 */
+function depth(): number {
+	const idx = (window.history.state as { idx?: unknown } | null)?.idx;
+	return typeof idx === "number" ? idx : 0;
+}
+
 /** 各标记此刻有几个守卫在用：同一页上先后拦下的共用一条。 */
 const holders = new Map<number, number>();
 
@@ -80,11 +86,13 @@ export function useBackGuard(
 		if (!active) return;
 		setLeaving(false);
 		let id: number | null = null;
+		let at = 0;
 		const arm = () => {
 			const top = topMark();
 			id = top ?? Math.random();
 			if (top === null) push(id);
 			hold(id, 1);
+			at = depth();
 		};
 		// 手机侧栏的标记还在栈顶（从侧栏里打开的，侧栏正在收起）：它马上要自己退一步，等退完再压，
 		// 否则那一步会被当成用户按了返回
@@ -95,7 +103,12 @@ export function useBackGuard(
 				arm();
 				return;
 			}
-			if (topMark() !== null || leaving) return;
+			const top = topMark();
+			// 上面那层已经退完，落回自己的标记：下一次后退该由自己接，不等上限到点
+			if (leaving && top === id) setLeaving(false);
+			if (top !== null || leaving) return;
+			// 退掉的是后来打开、盖在上面那条历史（改地址的弹窗）的标记，由它自己的守卫接
+			if (depth() > at) return;
 			push(id);
 			onBackRef.current();
 		};

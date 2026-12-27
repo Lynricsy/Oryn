@@ -66,12 +66,19 @@ export const PANE_SCROLL =
 	"min-[840px]:[mask-image:linear-gradient(to_top,transparent_calc(var(--tabbar-h,0px)*0.4),#000_calc(var(--tabbar-h,0px)*1.15))] min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
 
 /** 标题卡图标：外观同 `TitleGlyph`，但字形放在伪元素里，不进链接的 textContent。 */
-export function CardGlyph({ icon }: { icon: string }): ReactNode {
+export function CardGlyph({
+	icon,
+	bare = false,
+}: {
+	icon: string;
+	/** 放在别的方块图里：不带自己的底框，大一号 */
+	bare?: boolean;
+}): ReactNode {
 	return (
 		<span
 			aria-hidden
 			data-glyph={icon}
-			className="title-glyph inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-xs text-[11px] leading-none before:content-[attr(data-glyph)]"
+			className={`${bare ? "text-lg" : "title-glyph h-4 w-4 rounded-xs text-[11px]"} inline-flex shrink-0 items-center justify-center leading-none before:content-[attr(data-glyph)]`}
 		/>
 	);
 }
