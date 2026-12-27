@@ -16,7 +16,7 @@ function Page({ id = T, watching = true, cardsFolded = false }) {
 	const view = useStatusView(id, {
 		watching,
 		cardsFolded,
-		desktopShown: false,
+		desktopFolded: false,
 	});
 	return (
 		<div ref={bodyRef}>

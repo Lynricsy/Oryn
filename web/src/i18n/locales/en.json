@@ -8764,6 +8764,10 @@
 		"shareFailed": "{{count}} file(s) could not be imported"
 	},
 	"deskPanel": {
+		"live": {
+			"title": "Agent is using the computer",
+			"open": "Open the desktop to watch live"
+		},
 		"toolbar": "Desktop toolbar",
 		"orbGone": "The orb has been deleted",
 		"orbGoneHint": "The desktop was deleted with the orb. Start a new thread to get a new orb.",

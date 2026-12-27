@@ -3226,14 +3226,14 @@ main.pt-safe[data-safe-bleed] {
 	overflow: clip;
 }
 
-/* 有卡片等着回答、地方又小（useDockRoom.ts）：常用语与读数收起，让给卡片 */
+/* 有卡片等着回答、地方又小（useDockRoom.ts）：常用语与读数、桌面小画面收起，让给卡片 */
 .glass-dock[data-tight] {
 	--dock-cap: 100dvh;
 }
 [data-dock-card] {
 	--dock-min: 6rem;
 }
-.glass-dock[data-tight] [data-composer-aside] {
+.glass-dock[data-tight] :is([data-composer-aside], [data-dock-desktop]) {
 	display: none;
 }
 /* 连一张卡都放不下（横屏加键盘、字很大）：整块滚，卡片先占满，输入框在下面 */

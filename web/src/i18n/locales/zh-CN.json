@@ -8764,6 +8764,10 @@
 		"shareFailed": "{{count}} 个文件未能导入"
 	},
 	"deskPanel": {
+		"live": {
+			"title": "Agent 正在用电脑",
+			"open": "打开桌面实时查看"
+		},
 		"toolbar": "桌面工具条",
 		"orbGone": "orb 已删除",
 		"orbGoneHint": "桌面随 orb 一起删除了。新建线程会得到一台新的 orb。",
