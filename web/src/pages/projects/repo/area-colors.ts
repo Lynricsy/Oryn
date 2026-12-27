@@ -1,19 +1,22 @@
 /** 一块代码（目录）的颜色，标签页与分析页共用：[亮度, 彩度, 色相]。 */
-type Tone = readonly [l: number, c: number, h: number];
+type Tone = readonly [l: number | string, c: number, h: number];
+
+/** 深色模式下要亮一点，不然在底色上看不清 */
+const DEEP = "var(--area-deep)";
 
 const TONES: readonly Tone[] = [285, 205, 150, 60, 20, 340, 105, 248].map(
 	(h) => [0.66, 0.13, h] as const,
 );
 /** 上面八种用完后依次取：深浅错开，和前面的、彼此之间都分得清 */
 const MORE_TONES: readonly Tone[] = [
-	[0.46, 0.16, 310],
-	[0.46, 0.08, 175],
-	[0.46, 0.16, 35],
+	[DEEP, 0.16, 310],
+	[DEEP, 0.08, 175],
+	[DEEP, 0.16, 35],
 	[0.82, 0.08, 175],
 	[0.82, 0.16, 80],
 	[0.82, 0.1, 315],
-	[0.5, 0.16, 255],
-	[0.54, 0.08, 80],
+	[DEEP, 0.16, 255],
+	[DEEP, 0.08, 80],
 ];
 
 const css = ([l, c, h]: Tone) => `oklch(${l} ${c} ${h})`;
