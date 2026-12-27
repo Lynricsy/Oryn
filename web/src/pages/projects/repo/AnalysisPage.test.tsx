@@ -265,3 +265,31 @@ it("后台还在取时先显示已有的，取完自己换上", async () => {
 	).toBeInTheDocument();
 	expect(screen.queryByTestId("analysis-flow-pending")).toBeNull();
 });
+
+it("地址里的目录或那天已经不在时当作没选", async () => {
+	mount("?at=old/dir&row=nope&day=2001-01-01");
+	const heat = await screen.findByTestId("analysis-heat");
+	expect(heat.querySelectorAll("[data-area]").length).toBeGreaterThan(0);
+	expect(screen.getByTestId("analysis-merges")).toHaveTextContent("最大的几次");
+});
+
+it("PR 的点用一个 Tab 位，方向键沿时间走", async () => {
+	const width = vi
+		.spyOn(HTMLElement.prototype, "clientWidth", "get")
+		.mockReturnValue(600);
+	delivery = [withPulls()];
+	mount("?g=flow");
+	const lead = await screen.findByTestId("analysis-lead");
+	const stops = () =>
+		[...lead.querySelectorAll<HTMLElement>("[data-stop]")].filter(
+			(e) => e.tabIndex === 0,
+		);
+	const last = stops()[0] as HTMLElement;
+	expect(stops()).toHaveLength(1);
+	expect(last).toHaveAccessibleName(/^#1，/);
+	last.focus();
+	fireEvent.keyDown(last, { key: "ArrowLeft" });
+	expect(document.activeElement).toHaveAccessibleName(/^#2，/);
+	expect(stops()).toEqual([document.activeElement]);
+	width.mockRestore();
+});

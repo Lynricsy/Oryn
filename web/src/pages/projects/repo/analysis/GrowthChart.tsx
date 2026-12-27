@@ -41,7 +41,11 @@ export function GrowthChart(): ReactNode {
 	const [by, setBy] = useState<"dir" | "lang">("dir");
 	const [ref, width] = useWidth<HTMLDivElement>();
 	const [hover, setHover] = useState<number | null>(null);
-	const g = useMemo(() => growth(model, at, by, fold), [model, at, by, fold]);
+	const most = at && !phone ? 8 : 5;
+	const g = useMemo(
+		() => growth(model, at, by, fold, most),
+		[model, at, by, fold, most],
+	);
 
 	const height = phone ? 200 : 296;
 	const side = phone ? 72 : 100;
@@ -97,7 +101,10 @@ export function GrowthChart(): ReactNode {
 		};
 	});
 	// 层名从上往下排开，挤出底边的再往上推
-	const labels = layers.map((l) => ({ ...l })).sort((a, b) => a.at - b.at);
+	const labels = layers
+		.filter((l) => l.now > 0)
+		.map((l) => ({ ...l }))
+		.sort((a, b) => a.at - b.at);
 	labels.forEach((l, i) => {
 		const prev = labels[i - 1];
 		l.at = Math.max(l.at, prev ? prev.at + LABEL : 14);

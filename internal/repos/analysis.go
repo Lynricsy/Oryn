@@ -40,6 +40,7 @@ type changesLine struct {
 
 // changesFill 是一个镜像正在进行的首次计算；done 是已经算好的合入数。
 type changesFill struct {
+	failed  bool // 上一轮没算完就出错了，还没告诉页面
 	mu      sync.Mutex
 	running bool
 	done    int
@@ -85,8 +86,13 @@ func (s *Service) Analysis(ctx context.Context, projectID string) (apigen.Projec
 			_, ok := have[c.Sha]
 			return ok
 		})
-		if len(miss) > statsInline {
-			out.Done, out.Pending = s.fillChanges(projectID, r.dir, commits, miss), true
+		// 在途的那一轮还要算每次合入的大小：等它做完，不在这里重算一遍
+		done, busy, err := s.fillChanges(projectID, r.dir, commits, miss)
+		if err != nil {
+			return out, err
+		}
+		if busy {
+			out.Done, out.Pending = done, true
 			return out, nil
 		}
 		if err := s.addChanges(ctx, r.dir, miss, have); err != nil {
@@ -123,8 +129,9 @@ func (s *Service) Analysis(ctx context.Context, projectID string) (apigen.Projec
 	return out, nil
 }
 
-// fillChanges 在后台补齐 miss（新的在前），返回已经算好的合入数；同一镜像同时只跑一个。
-func (s *Service) fillChanges(projectID, dir string, commits, miss []apigen.ProjectRepoCommit) int {
+// fillChanges 在 miss（新的在前）较多时由后台补齐，返回已经算好的合入数与是否正在算；同一镜像同时只跑一个。
+// 上一轮失败时返回一次错误，由主人决定要不要再试。
+func (s *Service) fillChanges(projectID, dir string, commits, miss []apigen.ProjectRepoCommit) (done int, busy bool, err error) {
 	s.analysisMu.Lock()
 	f := s.changesFills[dir]
 	if f == nil {
@@ -135,12 +142,19 @@ func (s *Service) fillChanges(projectID, dir string, commits, miss []apigen.Proj
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.running {
-		return f.done
+		return f.done, true, nil
+	}
+	if f.failed {
+		f.failed = false
+		return 0, false, errAnalysisFailed
+	}
+	if len(miss) <= statsInline {
+		return 0, false, nil
 	}
 	f.running, f.done = true, len(commits)-len(miss)
-	stop := func() {
+	stop := func(failed bool) {
 		f.mu.Lock()
-		f.running = false
+		f.running, f.failed = false, failed
 		f.mu.Unlock()
 	}
 	if !s.background(func(ctx context.Context) {
@@ -149,14 +163,14 @@ func (s *Service) fillChanges(projectID, dir string, commits, miss []apigen.Proj
 			if err = s.addChanges(ctx, dir, part, nil); err != nil {
 				break
 			}
+			if _, err = s.commitStats(ctx, dir, part, true); err != nil {
+				break
+			}
 			f.mu.Lock()
 			f.done += len(part)
 			f.mu.Unlock()
 		}
-		if err == nil {
-			_, err = s.commitStats(ctx, dir, commits, true)
-		}
-		stop()
+		stop(err != nil && ctx.Err() == nil)
 		switch {
 		case ctx.Err() != nil:
 		case err != nil:
@@ -167,7 +181,7 @@ func (s *Service) fillChanges(projectID, dir string, commits, miss []apigen.Proj
 	}) {
 		f.running = false
 	}
-	return f.done
+	return f.done, true, nil
 }
 
 // loadChanges 读缓存文件；读不懂的行（写到一半断电）跳过，之后会重算。

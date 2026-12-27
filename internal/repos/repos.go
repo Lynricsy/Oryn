@@ -112,10 +112,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 var (
-	errNotFound    = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
-	errUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
-	errNoRepo      = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
-	errRepoHosted  = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
+	errNotFound       = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "项目不存在"}
+	errUnavailable    = &Error{Status: http.StatusServiceUnavailable, Code: "repo_unavailable", Message: "控制面没有可用的 git"}
+	errAnalysisFailed = &Error{Status: http.StatusServiceUnavailable, Code: "repo_analysis_failed", Message: "没算完，再试一次；还不行就看控制面日志"}
+	errNoRepo         = &Error{Status: http.StatusConflict, Code: "no_repo", Message: "项目没有仓库地址"}
+	errRepoHosted     = &Error{Status: http.StatusConflict, Code: "repo_hosted", Message: "托管仓库不需要同步"}
 )
 
 // Service 维护全部项目的裸镜像。

@@ -150,3 +150,43 @@ func TestAnalysisFillsOnceAndPersists(t *testing.T) {
 	}
 	assert.Equal(t, before+1, logs(), "只补坏掉的那一次")
 }
+
+// 后台没算完就出错：说一次原因就停下，不会一直重算；再请求时接着算完。
+func TestAnalysisFillFails(t *testing.T) {
+	e := newTestEnv(t, nil, nil, nil)
+	var commits []string
+	for i := range statsInline + 1 {
+		commits = append(commits, fileText("a.txt", strings.Repeat("x\n", i+1)))
+	}
+	importRepo(t, e.fake.BarePath("acme/widgets"), commits)
+	pid := e.project(t, "https://github.com/acme/widgets")
+	e.settle(t, pid)
+	ctx := context.Background()
+	file := filepath.Join(e.svc.dir(pid), changesFileName)
+	fill := func() *changesFill {
+		e.svc.analysisMu.Lock()
+		defer e.svc.analysisMu.Unlock()
+		return e.svc.changesFills[e.svc.dir(pid)]
+	}
+	commitList, err := e.svc.scanLog(ctx, e.svc.dir(pid), "refs/heads/main", true)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(file, 0o700)) // 写不进去
+	done, busy, err := e.svc.fillChanges(pid, e.svc.dir(pid), commitList, commitList)
+	require.NoError(t, err)
+	assert.True(t, busy)
+	assert.Zero(t, done)
+	require.Eventually(t, func() bool {
+		f := fill()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return !f.running
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(t, os.Remove(file))
+	_, err = e.svc.Analysis(ctx, pid)
+	require.ErrorIs(t, err, errAnalysisFailed)
+
+	require.Eventually(t, func() bool {
+		got, err := e.svc.Analysis(ctx, pid)
+		return err == nil && !got.Pending && len(got.Commits) == statsInline+1
+	}, 20*time.Second, 20*time.Millisecond)
+}

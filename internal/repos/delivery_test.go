@@ -3,6 +3,8 @@ package repos
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -170,7 +172,7 @@ func TestDeliveryPullOrder(t *testing.T) {
 func TestCheckStats(t *testing.T) {
 	var runs []ghhistory.Run
 	for i := range checkMin {
-		r := ghhistory.Run{ID: int64(i), Branch: fmt.Sprint("b", i), Jobs: []ghhistory.Job{{Name: "web", Attempt: 1, Seconds: 100 + i}, {Name: "${{ matrix.x }}", Attempt: 1, Failed: true}}}
+		r := ghhistory.Run{ID: int64(i), Branch: fmt.Sprint("b", i), At: 50, Jobs: []ghhistory.Job{{Name: "web", Attempt: 1, Seconds: 100 + i}, {Name: "${{ matrix.x }}", Attempt: 1, Failed: true}}}
 		switch i {
 		case 0: // 重跑就过
 			r.Jobs = append(r.Jobs, ghhistory.Job{Name: "web", Attempt: 2, Seconds: 5})
@@ -182,8 +184,55 @@ func TestCheckStats(t *testing.T) {
 		}
 		runs = append(runs, r)
 	}
-	pulls := map[int]ghhistory.Pull{3: {Number: 3, Branch: "b0"}, 8: {Number: 8, Branch: "b0"}}
+	// 同名分支用过三次：算到运行之后最早合入的那个；b1 的 PR 在运行之前就合了，不是它
+	pulls := map[int]ghhistory.Pull{
+		3: {Number: 3, Branch: "b0", Merged: 40}, 8: {Number: 8, Branch: "b0", Merged: 60}, 9: {Number: 9, Branch: "b0", Merged: 90}, 4: {Number: 4, Branch: "b1", Merged: 45},
+	}
 	assert.Equal(t, []apigen.ProjectRepoCheckStat{{
-		Name: "web", Runs: checkMin, Failed: 2, Flaky: 1, FastSeconds: 102, TypicalSeconds: 110, SlowSeconds: 118, FailedPulls: []int{8},
+		Name: "web", Runs: checkMin, Failed: 2, Flaky: 1, FastSeconds: 102, TypicalSeconds: 109, SlowSeconds: 118, FailedPulls: []int{8},
 	}}, checkStats(runs, pulls))
+}
+
+// 完整取过之后，又有一轮只补上第一页就被限流：下一轮（包括重启后）要继续往后补，不能因为第一页都存过就停下。
+func TestDeliveryRefillsAfterPartialRound(t *testing.T) {
+	now := time.Now().UnixMilli()
+	pull := func(n int) ghhistory.Pull {
+		return ghhistory.Pull{Number: n, First: now - 10, Pushed: now - 5, Merged: now - 1}
+	}
+	for _, restart := range []bool{false, true} {
+		gh := &deliveryGitHub{pulls: []ghhistory.Pull{pull(1)}}
+		e, _, settled := deliveryEnv(t, gh)
+		require.Len(t, settled(false).Pulls, 1)
+
+		gh.mu.Lock()
+		gh.pulls, gh.calls, gh.fail = []ghhistory.Pull{pull(5), pull(4), pull(3), pull(2), pull(1)}, nil, 2
+		gh.mu.Unlock()
+		e.clock.Advance(deliveryTTL)
+		got := settled(false)
+		require.NotNil(t, got.Issue)
+		require.Len(t, got.Pulls, 3)
+
+		gh.mu.Lock()
+		gh.fail = 0
+		gh.mu.Unlock()
+		if restart {
+			e.svc.deliveries = map[string]*deliveryState{}
+		}
+		assert.Len(t, settled(true).Pulls, 5)
+	}
+}
+
+// 项目换成另一个仓库：原来那个的 PR 与检查不再显示，在途的那一轮也不会写进新镜像。
+func TestDeliveryForgetsOldRepo(t *testing.T) {
+	now := time.Now().UnixMilli()
+	gh := &deliveryGitHub{pulls: []ghhistory.Pull{{Number: 1, First: now - 10, Pushed: now - 5, Merged: now - 1}}}
+	e, pid, settled := deliveryEnv(t, gh)
+	require.Len(t, settled(false).Pulls, 1)
+	dir := e.svc.dir(pid)
+	old := e.svc.deliveryOf(dir)
+	require.NoError(t, e.svc.dropMirror(context.Background(), pid))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	assert.False(t, old.put(dir, []deliveryLine{{Pull: &ghhistory.Pull{Number: 2}}}))
+	assert.NoFileExists(t, filepath.Join(dir, deliveryFileName))
+	assert.Empty(t, e.svc.deliveryOf(dir).pulls)
 }

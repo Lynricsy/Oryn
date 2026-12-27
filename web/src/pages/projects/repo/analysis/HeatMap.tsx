@@ -71,6 +71,10 @@ export function HeatMap({
 			? heat.rows
 			: heat.rows.slice(0, limit);
 	const totals = !phone && !few;
+	const full = cols.map(names.full);
+	// 换了时间范围或目录后，原来的格子可能已经不在
+	const at0 = Math.max(0, Math.min(focus[0], rows.length - 1));
+	const at1 = Math.max(0, Math.min(focus[1], cols.length - 1));
 	const label = (name: string) =>
 		name === LOOSE ? t("projectRepo.analysis.loose") : name;
 
@@ -85,8 +89,8 @@ export function HeatMap({
 		e.preventDefault();
 		const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
 		const next: [number, number] = [
-			clamp(focus[0] + (step[0] ?? 0), rows.length - 1),
-			clamp(focus[1] + (step[1] ?? 0), cols.length - 1),
+			clamp(at0 + (step[0] ?? 0), rows.length - 1),
+			clamp(at1 + (step[1] ?? 0), cols.length - 1),
 		];
 		setFocus(next);
 		box.current
@@ -144,11 +148,11 @@ export function HeatMap({
 							<button
 								key={c.key}
 								type="button"
-								aria-label={names.full(c)}
+								aria-label={full[i]}
 								aria-pressed={picked.row === null && picked.day === c.key}
 								onClick={() => onPick({ row: null, day: c.key })}
 								className="flex h-9 min-w-0 flex-col items-center justify-end gap-px rounded-md pb-1 text-muted hover:bg-hover aria-pressed:bg-active aria-pressed:text-fg"
-								{...tipProps(tip("", names.full(c), heat.all.get(c.key)))}
+								{...tipProps(tip("", full[i] ?? "", heat.all.get(c.key)))}
 							>
 								{head && (
 									<>
@@ -223,14 +227,14 @@ export function HeatMap({
 									const cell = r.at.get(c.key);
 									const level = levelOf(cell ? cellSize(cell) : 0, heat.cuts);
 									const on = picked.row === r.name && picked.day === c.key;
-									const where = `${label(r.name)}，${names.full(c)}`;
+									const where = `${label(r.name)}，${full[ci]}`;
 									return (
 										<button
 											key={c.key}
 											type="button"
 											data-cell={`${ri}-${ci}`}
 											data-level={level}
-											tabIndex={focus[0] === ri && focus[1] === ci ? 0 : -1}
+											tabIndex={at0 === ri && at1 === ci ? 0 : -1}
 											aria-pressed={on}
 											aria-label={
 												cell
@@ -251,7 +255,7 @@ export function HeatMap({
 												);
 											}}
 											className="relative h-7 min-w-0 rounded-[5px] bg-[color-mix(in_oklab,var(--inset)_80%,var(--panel))] hover:shadow-[0_0_0_1.5px_var(--text-faint)] aria-pressed:shadow-[0_0_0_2px_var(--panel),0_0_0_4px_var(--text)] max-sm:h-8"
-											{...tipProps(tip(label(r.name), names.full(c), cell))}
+											{...tipProps(tip(label(r.name), full[ci] ?? "", cell))}
 										>
 											{level > 0 && (
 												<span

@@ -3832,6 +3832,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`repo_exists`|409|项目已有仓库地址或托管仓库时再 `createProjectHostedRepo`|
 |`project_archived`|409|已归档项目上 `createProjectHostedRepo`|
 |`repo_not_hosted`|409|非托管项目上 `putProjectWebhook`|
+|`repo_analysis_failed`|503|分析页第一次在后台算时出错（`getProjectRepoAnalysis`）；说一次，再请求就从断处接着算|
 |`no_repo`|409|项目没有仓库地址|
 |`repo_not_ready`|409|镜像不存在、克隆中或克隆失败|
 |`ref_not_found`、`commit_not_found`、`path_not_found`|404|分支 / 标签 / 提交、提交、路径不存在|

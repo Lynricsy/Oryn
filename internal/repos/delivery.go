@@ -46,9 +46,12 @@ type deliveryLine struct {
 type deliveryState struct {
 	mu      sync.Mutex
 	loaded  bool
+	gone    bool // 镜像已删（换了仓库地址）：在途的那一轮不再写
 	pulls   map[int]ghhistory.Pull
 	runs    map[int64]ghhistory.Run
 	running bool
+	// partial：上次完整取过之后，有一轮只补了一部分（或缓存里有读不懂的行），下一轮要从头走完
+	partial bool
 	// asked 是上一轮结束的时刻；got 是上一次补成功的时刻
 	asked, got time.Time
 	reason     apigen.ProjectRepoPullsIssueReason
@@ -65,6 +68,19 @@ func (s *Service) deliveryOf(dir string) *deliveryState {
 	return d
 }
 
+// dropDelivery 忘掉一个镜像的 PR 与检查：镜像删了，再建的可能是另一个仓库。
+func (s *Service) dropDelivery(dir string) {
+	s.analysisMu.Lock()
+	d := s.deliveries[dir]
+	delete(s.deliveries, dir)
+	s.analysisMu.Unlock()
+	if d != nil {
+		d.mu.Lock()
+		d.gone = true
+		d.mu.Unlock()
+	}
+}
+
 // load 首次使用时读缓存文件；读不懂的行跳过，之后会重取。调用方须持有 d.mu。
 func (d *deliveryState) load(dir string) {
 	if d.loaded {
@@ -79,6 +95,10 @@ func (d *deliveryState) load(dir string) {
 		return
 	}
 	for line := range bytes.Lines(b) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		d.partial = true
 		var l deliveryLine
 		if json.Unmarshal(line, &l) != nil {
 			continue
@@ -90,7 +110,7 @@ func (d *deliveryState) load(dir string) {
 			d.runs[l.Run.ID] = *l.Run
 		}
 		if l.Got > 0 {
-			d.got = time.UnixMilli(l.Got)
+			d.got, d.partial = time.UnixMilli(l.Got), false
 		}
 	}
 }
@@ -99,6 +119,9 @@ func (d *deliveryState) load(dir string) {
 func (d *deliveryState) put(dir string, lines []deliveryLine) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.gone {
+		return false
+	}
 	var buf bytes.Buffer
 	for _, l := range lines {
 		if l.Pull != nil {
@@ -186,9 +209,19 @@ func deliveryPull(p ghhistory.Pull) apigen.ProjectRepoDeliveryPull {
 
 // checkStats 按名字汇总各项检查：一次运行算一次，重跑过的看有没有失败过、最后过没过，耗时取最长的那次。
 func checkStats(runs []ghhistory.Run, pulls map[int]ghhistory.Pull) []apigen.ProjectRepoCheckStat {
-	pullOf := map[string]int{}
+	byBranch := map[string][]ghhistory.Pull{}
 	for _, p := range pulls {
-		pullOf[p.Branch] = max(pullOf[p.Branch], p.Number) // 同名分支取最近的一个 PR
+		byBranch[p.Branch] = append(byBranch[p.Branch], p)
+	}
+	// 分支名会重复用：算到运行之后最早合入的那个 PR 上；之后没有合入的，就是还没合的
+	pullOf := func(r ghhistory.Run) int {
+		var hit ghhistory.Pull
+		for _, p := range byBranch[r.Branch] {
+			if p.Merged >= r.At && (hit.Number == 0 || p.Merged < hit.Merged) {
+				hit = p
+			}
+		}
+		return hit.Number
 	}
 	type acc struct {
 		apigen.ProjectRepoCheckStat
@@ -231,7 +264,7 @@ func checkStats(runs []ghhistory.Run, pulls map[int]ghhistory.Pull) []apigen.Pro
 			if o.passed {
 				a.Flaky++
 			}
-			if n := pullOf[r.Branch]; n > 0 && len(a.FailedPulls) < deliveryRecent && !slices.Contains(a.FailedPulls, n) {
+			if n := pullOf(r); n > 0 && len(a.FailedPulls) < deliveryRecent && !slices.Contains(a.FailedPulls, n) {
 				a.FailedPulls = append(a.FailedPulls, n)
 			}
 		}
@@ -243,7 +276,7 @@ func checkStats(runs []ghhistory.Run, pulls map[int]ghhistory.Pull) []apigen.Pro
 		}
 		slices.Sort(a.secs)
 		at := func(tenths int) int { return a.secs[min(len(a.secs)-1, len(a.secs)*tenths/10)] }
-		a.FastSeconds, a.TypicalSeconds, a.SlowSeconds = at(1), at(5), at(9)
+		a.FastSeconds, a.TypicalSeconds, a.SlowSeconds = at(1), (a.secs[(len(a.secs)-1)/2]+a.secs[len(a.secs)/2])/2, at(9)
 		out = append(out, a.ProjectRepoCheckStat)
 	}
 	slices.SortFunc(out, func(a, b apigen.ProjectRepoCheckStat) int {
@@ -257,12 +290,12 @@ func (s *Service) fetchDelivery(ctx context.Context, projectID, dir string, d *d
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	defer cancel()
 	d.mu.Lock()
-	whole := !d.got.IsZero() // 完整取过：遇到整页都存过的就不用再往前
+	whole := !d.got.IsZero() && !d.partial // 完整取过：遇到整页都存过的就不用再往前
 	d.mu.Unlock()
 	changed, err := s.fetchPullHistory(ctx, projectID, dir, d, whole)
 	if err == nil {
 		var more bool
-		more, err = s.fetchRuns(ctx, projectID, dir, d, whole)
+		more, err = s.fetchRuns(ctx, projectID, dir, d)
 		changed = changed || more
 	}
 	if s.ctx.Err() != nil {
@@ -276,9 +309,9 @@ func (s *Service) fetchDelivery(ctx context.Context, projectID, dir string, d *d
 	d.running, d.asked, d.reason = false, now, ""
 	if err != nil {
 		slog.Warn("查合入的 PR 与检查", "project", projectID, "err", err)
-		d.reason = pullsReason(err)
+		d.reason, d.partial = pullsReason(err), true
 	} else {
-		d.got = now
+		d.got, d.partial = now, false
 	}
 	d.mu.Unlock()
 	if changed || !whole || err != nil {
@@ -311,7 +344,7 @@ func (s *Service) fetchPullHistory(ctx context.Context, projectID, dir string, d
 	return changed, nil
 }
 
-func (s *Service) fetchRuns(ctx context.Context, projectID, dir string, d *deliveryState, whole bool) (changed bool, err error) {
+func (s *Service) fetchRuns(ctx context.Context, projectID, dir string, d *deliveryState) (changed bool, err error) {
 	seen := 0
 	for page := 1; seen < deliveryRuns; page++ {
 		runs, more, err := s.gh.FinishedRuns(ctx, projectID, page)
@@ -345,8 +378,8 @@ func (s *Service) fetchRuns(ctx context.Context, projectID, dir string, d *deliv
 			d.put(dir, lines)
 			changed = true
 		}
-		// 旧的运行也可能刚重跑过，但只看得到最近几页里的
-		if !more || whole && len(runs) > 0 && len(miss) == 0 {
+		// 每一页都要看：旧的运行也可能刚重跑过。只有变了的才取各项检查
+		if !more {
 			break
 		}
 	}

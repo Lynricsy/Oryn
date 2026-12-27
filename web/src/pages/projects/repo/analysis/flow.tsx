@@ -14,8 +14,8 @@ import { dayKey, formatCount } from "../../../../lib/format";
 import { useDayTitle } from "../day-title";
 import { IssueAction } from "../IssueAction";
 import { useAnalysis } from "./context";
-import { inside, type Merge, quantile } from "./model";
-import { Block, MORE, useWidth } from "./parts";
+import { inside, type Merge } from "./model";
+import { Block, MORE, useStops, useWidth } from "./parts";
 import { Tip, TipRow, tipProps } from "./tip";
 
 type Pull = Schemas["ProjectRepoDeliveryPull"];
@@ -49,11 +49,10 @@ function useSpan(): (ms: number) => string {
 					: t("projectRepo.analysis.took.days", { n: one(ms / DAY) });
 }
 
-const median = (xs: readonly number[]): number =>
-	quantile(
-		[...xs].sort((a, b) => a - b),
-		0.5,
-	);
+const median = (xs: readonly number[]): number => {
+	const v = [...xs].sort((a, b) => a - b);
+	return ((v[(v.length - 1) >> 1] ?? 0) + (v[v.length >> 1] ?? 0)) / 2;
+};
 
 export function FlowGroup({
 	pullOf,
@@ -180,7 +179,8 @@ function LeadTimes({
 	const span = useSpan();
 	const [ref, width] = useWidth<HTMLDivElement>();
 	const height = phone ? 190 : 210;
-	const rows = pulls.map((p) => ({
+	// 从早到晚，方向键沿时间走
+	const rows = pulls.toReversed().map((p) => ({
 		p,
 		all: p.mergedAt - p.firstCommitAt,
 		parts: phasesOf(p),
@@ -189,6 +189,7 @@ function LeadTimes({
 		rows.reduce((s, r) => s + (r.parts[i] ?? 0), 0),
 	);
 	const total = sums.reduce((a, b) => a + b, 0) || 1;
+	const { stop, setStop, onKeyDown } = useStops(rows.length);
 	const typical = median(rows.map((r) => r.all));
 
 	// 几分钟到几天差得远，纵轴取对数
@@ -222,13 +223,23 @@ function LeadTimes({
 					{t("projectRepo.analysis.lead.half")}
 				</span>
 			</p>
-			<div className="mt-2.5 mb-3 flex gap-[3px]">
+			<div aria-hidden className="mt-2.5 flex h-3 gap-[3px]">
+				{PHASES.map((id, i) =>
+					sums[i] ? (
+						<span
+							key={id}
+							className="min-w-0.5 basis-0 rounded-xs"
+							style={{ flexGrow: sums[i], background: PHASE_COLOR[i] }}
+						/>
+					) : null,
+				)}
+			</div>
+			<div className="mt-1.5 mb-3 flex flex-wrap gap-x-4 gap-y-1">
 				{PHASES.map((id, i) => (
 					<button
 						key={id}
 						type="button"
-						className="min-w-16 basis-0 cursor-default whitespace-nowrap rounded-md text-left text-xs"
-						style={{ flexGrow: Math.max(0.1, (sums[i] ?? 0) / total) }}
+						className="flex cursor-default items-center gap-1.5 whitespace-nowrap rounded-md text-xs"
 						aria-description={t(`projectRepo.analysis.lead.${id}How`)}
 						{...tipProps(() => (
 							<Tip title={names[i]}>
@@ -244,15 +255,21 @@ function LeadTimes({
 					>
 						<span
 							aria-hidden
-							className="mb-1 block h-3 rounded-xs"
+							className="size-2 rounded-[2.5px]"
 							style={{ background: PHASE_COLOR[i] }}
 						/>
 						{names[i]}
-						<span className="ml-1 text-faint tabular-nums">{share(i)}%</span>
+						<span className="text-faint tabular-nums">{share(i)}%</span>
 					</button>
 				))}
 			</div>
-			<div ref={ref} className="relative" style={{ height }}>
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: 方向键在点之间移动，焦点在里面的按钮上 */}
+			<div
+				ref={ref}
+				className="relative"
+				style={{ height }}
+				onKeyDown={onKeyDown}
+			>
 				{width > 0 && (
 					<>
 						<svg width={width} height={height} aria-hidden className="block">
@@ -285,23 +302,25 @@ function LeadTimes({
 								{day(dayKey(model.now)).date}
 							</text>
 						</svg>
-						{rows.map(({ p, all, parts }) => (
+						{rows.map(({ p, all, parts }, i) => (
 							<button
 								key={p.number}
 								type="button"
-								tabIndex={-1}
+								data-stop={i}
+								tabIndex={stop === i ? 0 : -1}
 								aria-label={`#${p.number}，${span(all)}`}
-								onClick={() =>
+								onClick={() => {
+									setStop(i);
 									open({
 										title: p.merge.title.title,
 										facts: [
 											`#${p.number}`,
 											t("projectRepo.analysis.lead.total", { span: span(all) }),
-											...parts.map((v, i) => `${names[i]} ${span(v)}`),
+											...parts.map((v, k) => `${names[k]} ${span(v)}`),
 										],
 										merges: [p.merge],
-									})
-								}
+									});
+								}}
 								className="absolute size-2 rounded-full opacity-75 [corner-shape:round] after:absolute after:-inset-1 hover:z-10 hover:opacity-100 focus-visible:z-10"
 								style={{
 									left: x(p.mergedAt) - 4,
@@ -312,11 +331,11 @@ function LeadTimes({
 								{...tipProps(() => (
 									<Tip title={`#${p.number}`} note={span(all)}>
 										<p>{p.merge.title.title}</p>
-										{parts.map((v, i) => (
+										{parts.map((v, k) => (
 											<TipRow
-												key={PHASES[i]}
-												color={PHASE_COLOR[i]}
-												label={names[i]}
+												key={PHASES[k]}
+												color={PHASE_COLOR[k]}
+												label={names[k]}
 												value={span(v)}
 											/>
 										))}
@@ -469,7 +488,11 @@ function Checks({
 				))}
 			</ul>
 			{items.length > shown && (
-				<button type="button" className={MORE} onClick={() => setShown(99)}>
+				<button
+					type="button"
+					className={MORE}
+					onClick={() => setShown(items.length)}
+				>
 					{t("projectRepo.analysis.moreItems", { count: items.length - shown })}
 				</button>
 			)}
