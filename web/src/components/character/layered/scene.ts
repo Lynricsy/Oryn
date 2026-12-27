@@ -132,7 +132,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		// 扶着东西时，平时的手挪到前面画；另画了一张手的，袖子留在后面
 		const hand =
 			resting && parts[`hand${side}:rest`] ? `hand${side}:rest` : null;
-		const ahead = resting ? puppet.grip : !!part.front;
+		const ahead = resting ? puppet.held !== null : !!part.front;
 		if (hand ? front && !ahead : front !== ahead) return;
 		const shoulder = part.pivot;
 		const wrist = part.tip ?? shoulder;

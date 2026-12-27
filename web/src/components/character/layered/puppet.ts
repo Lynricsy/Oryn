@@ -5,6 +5,7 @@ import type { LayeredPack } from "./format";
 import {
 	type ArmArt,
 	type EyeArt,
+	type Held,
 	HOLD,
 	type MouthArt,
 	type Numbers,
@@ -13,6 +14,8 @@ import {
 } from "./motion";
 
 /** 每秒算 120 步：弹簧在低帧率下也不会散。 */
+/** 手尖离嘴多近才算托着腮（画布单位）。 */
+const CHIN = 20;
 const STEP = 1 / 120;
 /** 弹簧硬度；没写的直接到位。 */
 const STIFF: Partial<Record<keyof Numbers, number>> = {
@@ -94,8 +97,8 @@ export class Puppet {
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
-	/** 平时的手画在桌上东西的前面。 */
-	grip = false;
+	/** 手扶着什么：这时平时的手画在它前面。 */
+	held: Held | null = null;
 	/** 换嘴形走了多少，0 到 1。 */
 	mouthK = 1;
 	/** 出现了多少秒。 */
@@ -103,6 +106,8 @@ export class Puppet {
 	private readonly seed: number;
 	/** 身体画到台面以下多深：跳起来不能超过它，不然底下露空。 */
 	private readonly hem: number;
+	/** 托腮的手够得到脸；个子矮、脸圆的够不到。 */
+	private readonly chin: boolean;
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
@@ -115,6 +120,9 @@ export class Puppet {
 		this.seed = seed;
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
+		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
+		this.chin =
+			!!hand && Math.hypot(hand[0] - mouth[0], hand[1] - mouth[1]) < CHIN;
 		const numbers = Object.entries(this.want()).filter(
 			(e): e is [string, number] => typeof e[1] === "number",
 		);
@@ -175,7 +183,13 @@ export class Puppet {
 	}
 
 	private want(): Wish {
-		return wish(this.action, this.elapsed, this.time * 1000, this.seed);
+		return wish(
+			this.action,
+			this.elapsed,
+			this.time * 1000,
+			this.seed,
+			this.chin,
+		);
 	}
 
 	private step(look?: Look): void {
@@ -213,9 +227,9 @@ export class Puppet {
 			arm.k = Math.min(1, arm.k + STEP / 0.2);
 		}
 		this.eye = to.eye;
-		// 书、地球仪还立着就不松手，不然手会一下跑到后面去
-		const { book, globe } = this.springs;
-		this.grip = to.grip || (this.grip && Math.max(book.x, globe.x) > 0.3);
+		// 手里的东西还立着就不松手，不然手会一下跑到后面去
+		if (to.grip) this.held = to.grip;
+		else if (this.held && this.springs[this.held].x < 0.3) this.held = null;
 		if (this.mouth !== to.mouth) {
 			this.mouth = to.mouth;
 			this.mouthK = 0;

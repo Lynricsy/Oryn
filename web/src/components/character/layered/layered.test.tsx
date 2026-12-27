@@ -234,7 +234,7 @@ describe("正在做的事分得开", () => {
 		const drawn = sceneOf(puppet);
 		return PROPS.filter((id) => drawn.has(id));
 	};
-	const arms = { "armR:wave": arm(200, true) };
+	const arms = { "armR:wave": arm(200, { front: true }) };
 
 	it("读、改、跑命令、上网各有各的东西，换一件事就收走上一件", () => {
 		const puppet = new Puppet(pack(arms), 1.3);
@@ -270,11 +270,28 @@ describe("正在做的事分得开", () => {
 		};
 		expect(above(doing("web"), "globe")).toBe(true);
 		expect(above(doing("edit"), "laptop")).toBe(false);
+		// 没有托腮的手，或手够不到脸：两手扶着屏幕
+		expect(above(doing("shell"), "terminal")).toBe(true);
 		const reader = doing("read");
 		expect(above(reader, "book")).toBe(true);
 		reader.go("idle");
 		reader.run(30);
 		expect(above(reader, "book")).toBe(true);
+	});
+
+	it("跑命令时手够得到脸才托腮", () => {
+		const armOf = (tip: readonly [number, number]) => {
+			const puppet = new Puppet(
+				pack({ "armR:think": arm(200, { front: true, tip }) }),
+				1.3,
+			);
+			puppet.go("shell");
+			puppet.run(1200);
+			return puppet.arms.R.now;
+		};
+		const [x, y] = pack().rig.mouth;
+		expect(armOf([x + 10, y + 10])).toBe("think");
+		expect(armOf([x + 24, y + 23])).toBe("rest");
 	});
 });
 

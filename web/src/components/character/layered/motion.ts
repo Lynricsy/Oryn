@@ -31,6 +31,7 @@ function beatOf(seed: number, t: number, base: number, spread: number) {
 
 export type EyeArt = "open" | "closed" | "happy" | "sad";
 export type MouthArt = "rest" | "open" | "sad" | "o";
+export type Held = "book" | "globe" | "terminal";
 export type ArmArt = "rest" | "wave" | "think" | "hold" | "cover";
 
 /** 姿势里的数字；手臂的 X、Y、R 是平移和转角。 */
@@ -82,8 +83,8 @@ export interface Wish extends Numbers {
 	mouth: MouthArt;
 	L: ArmArt;
 	R: ArmArt;
-	/** 平时放在桌上的手，挪到东西前面扶着。 */
-	grip: boolean;
+	/** 平时放在桌上的手，挪到哪样东西前面扶着。 */
+	grip: Held | null;
 }
 
 const REST: Wish = {
@@ -126,7 +127,7 @@ const REST: Wish = {
 	mouth: "rest",
 	L: "rest",
 	R: "rest",
-	grip: false,
+	grip: null,
 };
 
 export const ONCE: Partial<Record<CharacterAction, number>> = {
@@ -198,12 +199,13 @@ function life(seed: number, t: number): Partial<Wish> & { shut: number } {
 	};
 }
 
-/** `t` 是这个动作开始了多久，`alive` 是角色出现了多久。 */
+/** `t` 是这个动作开始了多久，`alive` 是角色出现了多久；`chin` 是托腮的手够不够得到脸。 */
 export function wish(
 	action: CharacterAction,
 	t: number,
 	alive: number,
 	seed: number,
+	chin = true,
 ): Wish {
 	const { shut, ...small } = life(seed, alive);
 	const p: Wish = { ...REST, ...small };
@@ -416,7 +418,7 @@ export function wish(
 			Object.assign(p, {
 				book: 1,
 				page: turn,
-				grip: true,
+				grip: "book",
 				LX: 4,
 				RX: -4 - sin(turn * PI) * 30,
 				LY: -2,
@@ -432,16 +434,20 @@ export function wish(
 			break;
 		}
 		case "shell": {
-			// 托着腮盯屏幕，跑出结果时抬一下眉
+			// 托着腮盯屏幕，跑出结果时抬一下眉；手够不到脸的两手扶着屏幕
 			const beat = t % SHELL_MS;
 			const out = beat > 2900 && beat < 3900;
 			Object.assign(p, {
 				terminal: 1,
-				R: "think",
-				RY: sin(s * 1.65) * 0.6,
+				R: chin ? "think" : "rest",
+				RX: chin ? 0 : 7,
+				RY: chin ? sin(s * 1.65) * 0.6 : -2,
+				LX: chin ? 0 : -7,
+				LY: chin ? 0 : -2,
+				grip: chin ? null : "terminal",
 				headX: 2,
 				headY: 1 + sin(s * 0.9) * 0.5,
-				headR: 4 + sin(s * 0.8) * 0.8,
+				headR: (chin ? 4 : 0) + sin(s * 0.8) * 0.8,
 				pitch: 0.55,
 				yaw: -0.2,
 				lookX: out ? 0 : mix(-0.7, 0.7, (s * 0.9) % 1),
@@ -461,7 +467,7 @@ export function wish(
 			const sweep = sin(s * 1.15);
 			Object.assign(p, {
 				globe: 1,
-				grip: true,
+				grip: "globe",
 				RX: -5 - flick * 13,
 				RY: -flick * 13,
 				LX: 2,
