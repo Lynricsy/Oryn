@@ -25,7 +25,6 @@ import {
 	modelKey,
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
-import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Icon } from "../../components/ui/icons";
 import { ModelLogo } from "../../components/ui/ModelLogo";
 import { typeHasDocker } from "../../components/ui/OrbBadges";
@@ -108,7 +107,7 @@ function PrimaryOnlyGroup(): ReactNode {
 				<GroupRow
 					icon="globe"
 					title={t("settings.research.title")}
-					meta={t("bots.primaryOnlyHint")}
+					tip={t("bots.primaryOnlyHint")}
 					trailing={
 						<Link to={RESEARCH_PATH} className={LINK_BUTTON}>
 							{t("bots.primaryOnlyOpen")}
@@ -167,7 +166,11 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 	);
 	return (
 		<>
-			<Group id="assistant-model" title={t("assistantSettings.modelTitle")}>
+			<Group
+				id="assistant-model"
+				title={t("assistantSettings.modelTitle")}
+				tip={t("assistantSettings.modelHint")}
+			>
 				<div data-testid="assistant-model-card" className="contents">
 					<GroupList>
 						<GroupRow
@@ -286,10 +289,13 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 						/>
 					</GroupList>
 				</div>
-				<GroupNote>{t("assistantSettings.modelHint")}</GroupNote>
 				{saveError("model")}
 			</Group>
-			<Group id="assistant-prompt" title={t("assistantSettings.promptTitle")}>
+			<Group
+				id="assistant-prompt"
+				title={t("assistantSettings.promptTitle")}
+				tip={t("assistantSettings.promptHint")}
+			>
 				<GroupPanel>
 					<div
 						data-testid="assistant-prompt-card"
@@ -357,7 +363,6 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 						</div>
 					</div>
 				</GroupPanel>
-				<GroupNote>{t("assistantSettings.promptHint")}</GroupNote>
 				{saveError("prompt")}
 			</Group>
 			<Group title={t("assistantSettings.turnTitlesTitle")}>
@@ -366,7 +371,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 						id="turn-titles"
 						icon="sparkle"
 						title={t("assistantSettings.turnTitles")}
-						meta={t("assistantSettings.turnTitlesHint")}
+						tip={t("assistantSettings.turnTitlesHint")}
 						trailing={
 							<Toggle
 								hideLabel
@@ -386,7 +391,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 						id="web-access"
 						icon="globe"
 						title={t("assistantSettings.webAccess")}
-						meta={t("assistantSettings.webHint")}
+						tip={t("assistantSettings.webHint")}
 						trailing={
 							<Toggle
 								hideLabel
@@ -400,7 +405,6 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 					<GroupRow
 						icon="wrench"
 						title={t("assistantSettings.mcpEntry")}
-						meta={<span>{t("assistantSettings.mcpEntryMeta")}</span>}
 						trailing={
 							<Link
 								to="/settings/mcp"
@@ -429,7 +433,11 @@ function ComputerGroup({ editor }: { editor: Editor }): ReactNode {
 		(p) => p.name === computer.provider,
 	);
 	return (
-		<Group id="assistant-computer" title={t("assistantSettings.computerTitle")}>
+		<Group
+			id="assistant-computer"
+			title={t("assistantSettings.computerTitle")}
+			tip={t("assistantSettings.computerHint")}
+		>
 			<GroupList>
 				<GroupRow
 					icon="box"
@@ -484,7 +492,6 @@ function ComputerGroup({ editor }: { editor: Editor }): ReactNode {
 				/>
 			</GroupList>
 			<LoadError query={providers} />
-			<GroupNote>{t("assistantSettings.computerHint")}</GroupNote>
 			{saveError("computer")}
 		</Group>
 	);

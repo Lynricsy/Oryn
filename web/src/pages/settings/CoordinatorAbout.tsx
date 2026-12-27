@@ -48,7 +48,6 @@ export function CoordinatorAbout(): ReactNode {
 						<GroupList>
 							<GroupRow
 								title={t("coordinator.status")}
-								meta={t("coordinator.hint")}
 								trailing={
 									<StatusText tone={s.available ? "ok" : "err"}>
 										{t(

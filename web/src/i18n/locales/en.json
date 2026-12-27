@@ -2927,7 +2927,7 @@
 		"quickAnswer": "Quick answer what's waiting for you",
 		"nextWaitingThread": "Next thread waiting for you",
 		"abortRun": "Stop current run",
-		"fork": "Fork current thread",
+		"fork": "Fork thread",
 		"share": "Share current thread",
 		"export": "Export current conversation",
 		"archive": "Archive current thread",
@@ -2942,8 +2942,8 @@
 		"disabled": "Disabled",
 		"unbound": "Not set",
 		"composer": "Composer shortcuts (read-only)",
-		"quickOpen": "Open file by name",
-		"searchContent": "Search in project"
+		"quickOpen": "Open file",
+		"searchContent": "Search project files"
 	},
 	"palette": {
 		"title": "Command palette",
@@ -3439,10 +3439,10 @@
 		"scope": {
 			"appearance": "This device only, except language",
 			"mcp": "Shared by threads and bots",
-			"botDefaults": "Applies to every bot",
 			"orb": "Applies to orbs only, not the global assistant",
 			"extensions": "Extensions, hooks and custom tools apply to orbs only. The rest also applies to the assistant.",
-			"config": "Applies to orbs only. config.yml and models.yml also go to the assistant and bots. Bots can use HTTP / SSE servers in the global mcp.json too; choose who in Settings → MCP servers."
+			"config": "Applies to orbs only. config.yml and models.yml also go to the assistant and bots. Bots can use HTTP / SSE servers in the global mcp.json too; choose who in Settings → MCP servers.",
+			"secrets": "Available to every project"
 		},
 		"tabs": {
 			"input": "Input",
@@ -3463,7 +3463,7 @@
 		"title": "Access tokens",
 		"new": "New",
 		"empty": "No access tokens yet",
-		"hint": "Access tokens are for external integrations (CI, scripts, third-party services): they can only create threads, read their status and messages, and post messages through the external thread API — nothing else. Threads created with a token always start on a new orb, without your browser sign-ins or project secrets, and use only the Agent GitHub account.",
+		"hint": "Anyone with a token can create threads, and read or post in those threads, within the permissions you picked",
 		"intro": "The token is shown only once after creation. It stops working as soon as it expires or is revoked; tokens can't be renewed or edited, so revoke and create a new one when needed.",
 		"createTitle": "New access token",
 		"done": "I've saved it",
@@ -3494,7 +3494,7 @@
 			"some": "Only selected projects",
 			"pick": "Choose projects",
 			"none": "No projects yet",
-			"allDeleted": "All of its projects were deleted; it can't be used for any project",
+			"allDeleted": "All of its projects were deleted, so this token no longer works",
 			"only": "Only {{names}}"
 		},
 		"listSep": ", ",
@@ -3519,7 +3519,7 @@
 		"openInBrowser": "Open in browser",
 		"audit": {
 			"title": "Audit",
-			"intro": "Issued and revoked tokens, created threads, posted messages and denied requests, kept for 90 days. Status and message reads aren't logged individually; summaries hold only lengths and hashes, never message text.",
+			"intro": "Kept for 90 days, without reads or message text",
 			"tokenFilter": "Filter by token",
 			"allTokens": "All tokens",
 			"empty": "No entries yet",
@@ -3540,7 +3540,8 @@
 				"send_message": "Post message",
 				"denied": "Denied"
 			}
-		}
+		},
+		"tip": "It can't see your other threads. Threads it creates don't get your browser sign-ins, or project secrets unless the project allows them."
 	},
 	"devices": {
 		"pairTitle": "Pair a new device",
@@ -3596,19 +3597,16 @@
 		"fields": {
 			"agentIdleMs": {
 				"title": "Agent idle after",
-				"hint": "An agent with no activity this long is idle; the orb freezes when both the agent and you are idle"
+				"hint": "An orb freezes only when both you and the agent are idle"
 			},
 			"userIdleMs": {
-				"title": "Away after",
-				"hint": "You count as away after not viewing or interacting this long"
+				"title": "You are away after"
 			},
 			"stopAfterFrozenMs": {
-				"title": "Stop after frozen for",
-				"hint": "An orb is stopped once it has been frozen this long"
+				"title": "Stop after frozen for"
 			},
 			"wakeOnFocus": {
-				"title": "Wake when a thread is opened",
-				"hint": "A frozen orb wakes up automatically when you open its thread"
+				"title": "Wake when a thread is opened"
 			},
 			"samplesMs": {
 				"title": "Resource samples",
@@ -3624,39 +3622,39 @@
 			},
 			"maxMirrorGb": {
 				"title": "Repository mirror limit",
-				"hint": "Size limit for a single repository mirror; a larger mirror is deleted"
+				"hint": "A mirror over the limit is deleted"
 			},
 			"minFreeGb": {
 				"title": "Keep disk free",
-				"hint": "Below this much free space, Oryn stops cloning, fetching and accepting pushes"
+				"hint": "Below this, cloning, fetching and pushing stop"
 			},
 			"maxLfsCacheGb": {
 				"title": "LFS cache limit",
-				"hint": "Git LFS cache for all projects together; the least recently used files go first"
+				"hint": "All projects together. The least recently used files go first."
 			},
 			"maxTotalGb": {
 				"title": "Total snapshot limit",
-				"hint": "Lowering it doesn't delete existing snapshots; it applies when the next snapshot is taken"
+				"hint": "Lowering it deletes nothing right away. If the next snapshot goes over, the least recently used ones are removed."
 			},
 			"maxSnapshotGb": {
 				"title": "Single snapshot limit",
-				"hint": "Automatic = up to 10 GB and within the total limit"
+				"hint": "Automatic: up to 10 GB, within the total limit"
 			},
 			"reclaimAfterMs": {
 				"title": "Release environment after inactivity",
-				"hint": "A stopped orb idle this long is released after its workspace is saved; sending a message restores it"
+				"hint": "The workspace is saved first. Send a message to restore it."
 			},
 			"reclaimNoticeMs": {
 				"title": "Notice before release",
-				"hint": "Show a notice in the thread this long before release; must be shorter than the release time"
+				"hint": "Must be shorter than the release time"
 			},
 			"archiveRetentionMs": {
 				"title": "Workspace backups",
-				"hint": "How long backups are kept after release; with the thread = until all its threads are deleted"
+				"hint": "With the thread: deleted once all its threads are gone. Custom: counted from release, then deleted for good."
 			},
 			"archiveMaxTotalGb": {
 				"title": "Total backup limit",
-				"hint": "At the limit, environments are no longer released and the original orbs are kept"
+				"hint": "When full, orbs are kept instead of released"
 			}
 		},
 		"units": {
@@ -3875,9 +3873,9 @@
 	},
 	"secrets": {
 		"sentToOrb": {
-			"no_address": "This service has no API address set, so its key goes straight into orbs, where agents can read it. Set baseUrl in models.yml to keep the key in Oryn.",
-			"search": "This key goes straight into orbs, where agents can read it. The agent uses a fixed search address for this service, so setting baseUrl does not help and breaks search.",
-			"signed": "This key goes straight into orbs, where agents can read it. The agent needs it to sign requests or get tokens, and there is no other way for now."
+			"no_address": "Agents can read this key. Set baseUrl in models.yml to prevent that.",
+			"search": "Agents can read this key. Don't set baseUrl; it breaks search.",
+			"signed": "Agents can read this key. There is no way around it for now."
 		},
 		"deleteConfirm": "Delete secret {{name}}?",
 		"empty": "No secrets yet.",
@@ -3901,13 +3899,13 @@
 		"projects": "Project secrets",
 		"projectOpen": "Open",
 		"projectOpenNamed": "Open secrets for {{name}}",
-		"projectsHint": "They only apply to that project's threads and override global ones with the same name.",
+		"projectsHint": "Only for that project, and used first when names match",
 		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected.",
 		"scopeTip": "Available to every project"
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
-		"intro": "When you paste a secret into the composer you can name and save it, then reference it from the Secrets tab of the @ menu. The agent only ever sees a placeholder; the value stays out of messages and transcripts.",
+		"intro": "Agents only see a placeholder. The value stays out of messages and transcripts.",
 		"introProject": "Chat secrets saved for this project only. When you paste a secret into the composer you can name and save it here, then reference it from the Secrets tab of the @ menu.",
 		"empty": "No saved chat secrets yet.",
 		"length_one": "{{count}} character",
@@ -3918,7 +3916,7 @@
 	},
 	"gitIdentity": {
 		"title": "Committer",
-		"hint": "Default user.name / user.email for git commits inside orbs; projects can override it. Changes are written on the next setup or orb wake; running orbs are not updated immediately.",
+		"hint": "Running orbs pick it up on their next wake. Projects can set their own.",
 		"name": "Name",
 		"email": "Email",
 		"notSet": "Not set: git will complain about a missing identity when the agent commits.",
@@ -4581,7 +4579,7 @@
 		}
 	},
 	"sshPage": {
-		"scope": "Hosts registered here connect through the control plane's gateway; private keys and passwords never enter an orb. Targets must be reachable from the control plane. Runner threads use that machine's own SSH configuration.",
+		"scope": "Private keys and passwords never enter an orb. Hosts must be reachable from the control plane; runners use their own SSH config.",
 		"status": {
 			"untested": "Not tested yet",
 			"ok": "Test passed at {{at}}",
@@ -4678,7 +4676,7 @@
 		},
 		"audit": {
 			"title": "Gateway audit",
-			"intro": "Connections and commands from orbs through the gateway, tests, terminals and file operations from this page, and agents' batch runs. Kept for 30 days.",
+			"intro": "Kept for 30 days",
 			"hostFilter": "Filter by host",
 			"allHosts": "All hosts",
 			"empty": "No records yet.",
@@ -5454,7 +5452,7 @@
 			"incomplete": "Open the thread and check the info panel for the files involved",
 			"image_outdated": "Update the environment image on the node that runs the check sandbox. It retries automatically",
 			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
-			"unknown": "The environment was not removed. It retries automatically"
+			"unknown": "Nothing was deleted. It'll retry later."
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
@@ -6797,7 +6795,7 @@
 		},
 		"settings": {
 			"granted": "Authorized artifacts",
-			"hint": "These pages can read project files or ask your model questions. After you revoke, the page asks again the next time it needs it.",
+			"hint": "These pages can read project files or use your model. After you revoke, they ask again.",
 			"empty": "No artifact has been authorized yet",
 			"emptyHint": "The first time an artifact page wants to read project files or ask your model a question, it asks for your permission. Pages you allow are listed here.",
 			"noProject": "No project",
@@ -7150,7 +7148,7 @@
 			"visitorsHint": "Viewing the shared link, read-only",
 			"settings": {
 				"autoTitle": "Artifacts auto-publishing",
-				"autoPublish": "Publish new artifacts privately and keep them on the latest version",
+				"autoPublish": "Publish new artifacts privately and keep them up to date",
 				"title": "Published Artifacts",
 				"empty": "No published artifacts yet. Publish one from its Share button.",
 				"unpublishTitle": "Unpublish “{{title}}”?",
@@ -8333,7 +8331,7 @@
 			"clean": "No known secrets in the current content",
 			"exposed": "{{n}} could be read in plain text earlier. Masking them now doesn't undo that, so replace these secrets.",
 			"opens": "Opened {{n}} times (including by you), last {{when}}",
-			"noOpens": "No visits recorded, so it can't be confirmed whether anyone saw it",
+			"noOpens": "No visits recorded; someone may still have seen it",
 			"before": "Visits before {{when}} weren't recorded and can't be confirmed",
 			"oldContent": "This was only checked against your current secrets. Secrets replaced or deleted earlier may not be masked.",
 			"lostKeys": "{{n}} old secrets can't be recognized and may not be masked.",
@@ -8938,7 +8936,7 @@
 		"idle": "Idle",
 		"inUse": "In use · {{thread}}",
 		"readers": "Read-only copies: {{count}}",
-		"saveFailed": "Last save failed: {{reason}}",
+		"saveFailed": "Couldn't save last time: {{reason}}",
 		"saveError": {
 			"too_large": "over 256 MiB",
 			"export_failed": "export error",
@@ -8952,7 +8950,7 @@
 		"deleteConfirm": "Delete profile “{{name}}” and its saved sign-in state?",
 		"deleteConfirmBody": "Project defaults that use it are cleared.",
 		"emptyTitle": "No browser profiles yet",
-		"emptyHint": "A profile is a saved browser sign-in state you can reuse across threads; only one orb at a time writes it back.",
+		"emptyHint": "Holds browser sign-ins that threads can share. Only one orb can save to it at a time.",
 		"add": "New",
 		"more": "More actions for {{name}}",
 		"manage": "Manage",
@@ -8998,8 +8996,7 @@
 			"usedByProfile": "Bound to profile “{{name}}”",
 			"usedByThread": "Used as an override by the orb of “{{thread}}”",
 			"usedByOrb": "Used as an override by another orb",
-			"emptyTitle": "No egress proxies yet",
-			"hint": "The desktop browser connects directly by default. Add a proxy to route a profile or a single thread through it."
+			"emptyTitle": "No egress proxies yet"
 		}
 	},
 	"assistant": {
@@ -9190,7 +9187,6 @@
 		"unavailableTitle": "The assistant is unavailable",
 		"seeAbout": "See Settings → About for the coordinator host status",
 		"title": "Coordinator host",
-		"hint": "The assistant and Space coordinators run in an isolated omp process on the control-plane host.",
 		"status": "Status",
 		"available": "Available",
 		"unavailable": "Unavailable",
@@ -10502,8 +10498,8 @@
 		"archivedState": "Archived",
 		"handedTo": "Handed to “{{name}}”",
 		"primaryOnly": "Primary bot only",
-		"primaryOnlyHint": "It looks for new information on its own. The switch, daily cap and preferences are on the primary bot's page.",
-		"primaryOnlyOpen": "Open primary bot",
+		"primaryOnlyHint": "Its spending limit is on the primary bot",
+		"primaryOnlyOpen": "Primary bot settings",
 		"archivedToast": "Archived “{{name}}”. Its schedules are paused",
 		"undo": "Undo"
 	},
@@ -10516,7 +10512,6 @@
 			"preview": "Review import",
 			"report": "Import finished"
 		},
-		"subtitle": "Import from a built-in template, a bot package (.oryn-bot.json) or another assistant. You'll see the full text before anything is created.",
 		"source": {
 			"label": "Source",
 			"templates": "Templates",
@@ -10565,7 +10560,7 @@
 			"placeholder": "Paste the contents of a .oryn-bot.json file here",
 			"pick": "Choose file",
 			"drop": "Bot package drop zone",
-			"dropHint": "or drop the file here",
+			"dropHint": "or drop it here",
 			"preview": "Review"
 		},
 		"errors": {
@@ -11235,7 +11230,7 @@
 		"automation": {
 			"title": "Account for automation",
 			"legend": "GitHub triggers and project schedules act on GitHub as this account",
-			"agentMissing": "Connect the agent account to choose it"
+			"agentMissing": "Connect the agent account first"
 		},
 		"notice": {
 			"connected": "{{slot}} connected"
@@ -11412,7 +11407,7 @@
 		},
 		"hooks": {
 			"title": "Repository webhooks",
-			"intro": "Oryn creates one webhook on each linked repository where my account is an admin. Repositories without a working webhook are polled.",
+			"intro": "Created automatically on linked repositories where you are an admin; the rest are polled.",
 			"empty": "No linked repositories yet.",
 			"status": {
 				"active": "Active",
@@ -11423,15 +11418,15 @@
 			},
 			"explain": {
 				"active": "The webhook works and events arrive live; missed ones are filled in from the delivery log.",
-				"no_admin": "My account isn't an admin of this repository, so no webhook. While the repository has an enabled trigger rule, Oryn polls its issues and pull requests about every 60 seconds instead. Issues and pull requests linked to threads are polled separately, with or without rules.",
-				"org_restricted": "The organization restricts OAuth App access. An admin must approve the app before a webhook can be created.",
-				"sso_required": "The organization enforces SAML SSO. Authorize this grant for SSO.",
+				"no_admin": "Can't create a webhook. With a trigger rule on, it's polled about every 60 seconds.",
+				"org_restricted": "The organization restricts OAuth Apps. Ask an admin to approve it.",
+				"sso_required": "Complete SSO for this grant on GitHub",
 				"error": "Creating or repairing the webhook failed. Oryn retries periodically."
 			},
 			"requestApproval": "Request organization approval",
-			"authorizeSso": "Authorize SSO",
+			"authorizeSso": "Authorize",
 			"lastDelivery": "Last delivery {{when}} · {{source}}",
-			"lastAny": "Latest delivery across repositories: {{when}} · {{source}}",
+			"lastAny": "Last delivery {{when}} · {{source}}",
 			"noDelivery": "No deliveries yet",
 			"source": {
 				"webhook": "Live",
@@ -11440,7 +11435,7 @@
 		},
 		"audit": {
 			"title": "Audit",
-			"intro": "GitHub writes the agent made through the egress proxy, kept for 30 days.",
+			"intro": "The agent's writes on GitHub, kept for 30 days",
 			"repoFilter": "Filter by repository",
 			"filter": "Filter",
 			"clearFilter": "Clear filter",
@@ -11462,13 +11457,13 @@
 		"path": {
 			"tool_deny": "You disabled this tool. It was not run.",
 			"cooldown": "You denied this action on a confirmation card. The assistant won't try it again until you send a new message.",
-			"tool_ask": "You set this tool to ask you every time.",
+			"tool_ask": "You set this to always ask",
 			"tool_allow": "You set this tool to run without the gate's judgment.",
 			"allow_mode": "Allow mode: you started this turn, so the action runs without review.",
 			"retry_allowed": "The same action was allowed in this conversation within the last 10 minutes.",
 			"ask_mode": "Ask mode: every reviewed action needs your confirmation.",
-			"insisted": "The assistant retried an action the review had already blocked, so you decide directly.",
-			"stage1": "The quick review rated this action low risk."
+			"insisted": "This was blocked before and the assistant asked again. You decide.",
+			"stage1": "Low risk"
 		},
 		"floor": {
 			"financial": "This action involves money or a binding commitment, so it always needs your approval.",
@@ -11477,7 +11472,7 @@
 			"tool_rule": "You marked this tool as a hard limit, so it always needs your approval."
 		},
 		"quota": {
-			"per_message": "This message has {{count}} recipients, over the limit of {{limit}} per message.",
+			"per_message": "{{count}} recipients; the limit is {{limit}} per message",
 			"hourly": "The assistant already sent {{count}} outward messages in the last hour; the limit is {{limit}}.",
 			"new_recipients_daily": "This message adds {{count}} new recipients to the {{today}} already added today; the daily limit is {{limit}}.",
 			"total_hourly": "All bots together already sent {{count}} outward messages in the last hour; the limit for all bots combined is {{limit}}.",
@@ -11486,9 +11481,9 @@
 		},
 		"argsTooLong": "The arguments are {{bytes}} bytes, too long to show in full on the card, so it can only be denied.",
 		"argsUnreadable": "The action's arguments couldn't be read, so it can't be reviewed or shown in full.",
-		"reviewFailed": "The gate couldn't finish its review. That doesn't mean the action is a problem; use your own judgment.",
+		"reviewFailed": "The review didn't finish. Use your own judgment.",
 		"skipped": {
-			"readOnly": "The tool declares itself read-only.",
+			"readOnly": "The tool says it is read-only",
 			"research": "You listed this tool as safe for background research.",
 			"readName": "The tool's name marks it as a read-only lookup.",
 			"draft": "The tool only writes a draft; nothing is sent.",
@@ -11521,7 +11516,7 @@
 		},
 		"stats": {
 			"title": "Last 7 days",
-			"hint": "Outside calls are all actions that go through the gate. Skipped includes retries allowed within 10 minutes. Reviewed means the review model was called. Blocked means the review blocked it and handed it back to the assistant. Cards include queued, answered and expired cards.",
+			"hint": "Skipped includes retries within 10 minutes. Cards include queued and expired ones.",
 			"calls": "Outside calls",
 			"skipped": "Skipped",
 			"reviewed": "Reviewed",
@@ -11672,7 +11667,7 @@
 			"empty": "No reviews yet.",
 			"emptyFiltered": "No reviews with this outcome.",
 			"more": "Load earlier",
-			"hint": "Only the first 4 KiB of the arguments is kept.",
+			"hint": "Shows only the first 4 KiB of arguments",
 			"openThread": "Open conversation",
 			"args": "Arguments",
 			"argsTruncated": "(truncated)",
@@ -11709,7 +11704,7 @@
 	},
 	"assistantSettings": {
 		"modelTitle": "Model & thinking",
-		"modelHint": "Default model and thinking effort for every bot's new conversations and main conversation; leave empty to follow system defaults. Changes switch each bot's main conversation too; other existing conversations are unchanged, and bots with their own model keep it.",
+		"modelHint": "Main conversations switch too. Bots with their own model only take the new thinking level.",
 		"model": "Model",
 		"modelDefault": "Follow default",
 		"modelChange": "Change",
@@ -11718,7 +11713,7 @@
 		"thinkingDefault": "Follow default",
 		"thinkingUnsupported": "This model does not support adjusting thinking effort.",
 		"promptTitle": "Custom instructions",
-		"promptHint": "Custom instructions added to every bot's system prompt, the primary bot and dedicated bots alike (built-in tools, safety rules and Space coordinators are unaffected). New conversations use it right away; running ones pick it up when idle.",
+		"promptHint": "New conversations use it right away, running ones once idle.",
 		"promptPlaceholder": "e.g. Always reply concisely; lead with the conclusion before details.",
 		"promptClear": "Clear",
 		"promptTooLong": "Exceeds the {{limit}}-character limit. Shorten it before saving.",
@@ -11726,12 +11721,11 @@
 		"webAccess": "Let the assistant use the web",
 		"turnTitlesTitle": "Main timeline",
 		"turnTitles": "Turn titles",
-		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
-		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
+		"turnTitlesHint": "Up to 200 turns per bot in 24 hours. Uses the smol model first, and another one if it fails.",
+		"webHint": "Private addresses are blocked by default. Takes effect once conversations are idle.",
 		"mcpTitle": "MCP servers",
 		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
 		"mcpEntry": "MCP servers",
-		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings → MCP servers.",
 		"mcpEntryLink": "Open",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
 		"mcpToggle": "Bots and background research use {{name}}",
@@ -11784,7 +11778,7 @@
 			"invalid_url": "Invalid URL"
 		},
 		"computerTitle": "Assistant's computer",
-		"computerHint": "The node and type used to create the assistant's computer; leave empty for the defaults. Only the next creation is affected: reset the existing computer on the “Assistant's computer” page to switch.",
+		"computerHint": "An existing computer changes only after a reset",
 		"computerProvider": "Node",
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
@@ -11938,13 +11932,13 @@
 	},
 	"onePassword": {
 		"title": "1Password",
-		"intro": "With 1Password connected, agents can use browser_login to fill usernames, passwords and two-factor codes on sign-in pages in the desktop browser. The model never sees the password. Oryn only fills when the page URL matches a URL saved in the login item, without asking you.",
+		"intro": "When the address matches, agents fill in passwords and codes without asking you",
 		"note": "The sign-in address, email, Secret Key and account password are stored encrypted on the control plane, and Oryn signs in again when the session expires. Oryn can read every login item in this account. 1Password accounts with two-factor authentication can't sign in unattended.",
 		"cli": {
 			"title": "1Password CLI",
 			"managed": "Installed by Oryn",
 			"fromPath": "From PATH",
-			"missing": "op not found on the control plane",
+			"missing": "op not installed",
 			"install": "Install {{version}}",
 			"update": "Update to {{version}}",
 			"installing": "Downloading and verifying op. This can take a minute.",
@@ -11956,7 +11950,6 @@
 			"secretKey": "Secret Key",
 			"password": "Account password",
 			"connect": "Connect",
-			"needCli": "Install op before connecting.",
 			"checkAddress": "This sign-in address is wrong or can't be reached",
 			"checkEmail": "1Password doesn't recognize this email",
 			"checkSecretKey": "This Secret Key is wrong. It starts with A3- and has 34 characters, not counting hyphens",
@@ -11986,8 +11979,9 @@
 		},
 		"risk": {
 			"title": "Risk",
-			"body": "Agents in an orb run as the same system user as the desktop browser, so a hijacked agent could still read values already filled into a page. Only connect an account you're willing to let agents use."
-		}
+			"body": "Agents may be able to read passwords once they are on the page. Only connect an account you are willing to hand over."
+		},
+		"introTip": "The model doesn't see the password when it's filled in"
 	},
 	"providerLogins": {
 		"provider": "Model provider",
@@ -12391,7 +12385,7 @@
 			"title": "Keyboard shortcuts",
 			"scope": {
 				"app": "Anywhere",
-				"appNotInInput": "Anywhere, outside text fields",
+				"appNotInInput": "Outside text fields",
 				"thread": "Thread page",
 				"composer": "Composer",
 				"composerBusy": "Composer, while a turn is running",
@@ -12407,10 +12401,10 @@
 			"send": "Send",
 			"newline": "New line",
 			"steer": "Send the way you picked: aside, steer or queue",
-			"followUp": "Queue for after the turn",
+			"followUp": "Queue message",
 			"abortAndSend": "Interrupt and send",
 			"abort": "Interrupt the turn",
-			"rewind": "Rewind to an earlier message"
+			"rewind": "Rewind"
 		}
 	},
 	"selectionActions": {

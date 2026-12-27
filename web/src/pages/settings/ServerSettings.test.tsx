@@ -86,7 +86,7 @@ describe("设置 → 回收与存储", () => {
 		expect(await input("Agent 空闲时长")).toHaveValue(5);
 		for (const name of ["空闲回收", "数据保留", "磁盘上限", "工作区回收"])
 			expect(screen.getByRole("region", { name })).toBeVisible();
-		expect(await input("离开时长")).toHaveValue(20);
+		expect(await input("你多久没操作算离开")).toHaveValue(20);
 		expect(await input("冻结多久后停机")).toHaveValue(24);
 		expect(await input("资源采样")).toHaveValue(30);
 		expect(await input("快照总量上限")).toHaveValue(40);
