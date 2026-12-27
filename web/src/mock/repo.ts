@@ -766,7 +766,7 @@ export class MockRepo {
 				],
 			});
 		const routes =
-			/^(refs|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
+			/^(refs|branches|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
 				rest,
 			);
 		if (!routes && !search) return null;
@@ -776,6 +776,7 @@ export class MockRepo {
 			return error(409, "repo_not_ready", "仓库镜像还没有就绪");
 		const q = url.searchParams;
 		if (rest === "refs") return this.refs(prj, q);
+		if (rest === "branches") return this.branches(prj);
 		if (routes?.[2] !== undefined) {
 			const sha = routes[2];
 			if (!SHA_RE.test(sha)) return error(400, "invalid_request", "sha 无效");
@@ -919,6 +920,56 @@ export class MockRepo {
 				: {}),
 			...(cursor ? {} : { total: all.length }),
 		});
+	}
+
+	/** 演示：第二条分支有一个检查在跑的 PR。 */
+	private branches(p: Project): Response {
+		const [base, ...others] = BRANCHES;
+		const tip = base?.[1];
+		if (!hasData(p) || !base || !tip)
+			return error(404, "ref_not_found", "ref 不存在");
+		const inBase = new Set(history(tip.sha).map((c) => c.sha));
+		const body: Schemas["ProjectRepoBranchList"] = {
+			base: base[0],
+			baseCommit: tip.sha,
+			pulls: "live",
+			truncated: false,
+			branches: [
+				{
+					name: base[0],
+					default: true,
+					commit: this.commitOf(p.id, tip),
+					ahead: 0,
+					behind: 0,
+				},
+				...others.map(([name, c]) => {
+					const own = history(c.sha).map((x) => x.sha);
+					const both = own.filter((x) => inBase.has(x)).length;
+					return {
+						name,
+						default: false,
+						commit: this.commitOf(p.id, c),
+						ahead: own.length - both,
+						behind: inBase.size - both,
+						pull: {
+							number: 12,
+							title: c.subject,
+							state: "open" as const,
+							draft: false,
+							url: "https://github.com/can1357/oryn/pull/12",
+							conflict: false,
+							checks: {
+								state: "pending" as const,
+								passed: 4,
+								failed: 0,
+								pending: 3,
+							},
+						},
+					};
+				}),
+			],
+		};
+		return json(body);
 	}
 
 	private activity(

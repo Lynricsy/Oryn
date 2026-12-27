@@ -37,7 +37,7 @@ surface({
 surface({
 	id: "projects.repo.branches",
 	path: `${PAGE}/branches`,
-	ready: "[data-testid=repo-ref-row]",
+	ready: "[data-testid=repo-branch]",
 });
 surface({
 	id: "projects.repo.tags",

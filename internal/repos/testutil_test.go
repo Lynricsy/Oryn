@@ -60,6 +60,14 @@ type fakeGitHub struct {
 	avatars     map[string][]apigen.ProjectRepoAvatar
 	avatarErr   error
 	avatarCalls *atomic.Int32
+	branches    func() (map[string]apigen.ProjectRepoPull, error)
+}
+
+func (f fakeGitHub) BranchPulls(context.Context, string) (map[string]apigen.ProjectRepoPull, error) {
+	if f.branches == nil {
+		return nil, nil
+	}
+	return f.branches()
 }
 
 func (f fakeGitHub) UserToken(context.Context) (string, error) {
