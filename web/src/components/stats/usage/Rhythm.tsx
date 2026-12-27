@@ -33,9 +33,18 @@ export function streaks(used: readonly boolean[]): {
 	return { current, longest };
 }
 
+export interface ActivityDay {
+	/** 本地零点 */
+	start: number;
+	value: number;
+	/** 这天有没有记录：只用了没有标价的模型时花费是 0，也算有 */
+	active: boolean;
+}
+
 export function Activity({
+	kind = "usage",
 	data,
-	metric,
+	format,
 	firstDay,
 	from,
 	to,
@@ -43,9 +52,11 @@ export function Activity({
 	className = "",
 	dimmed,
 }: {
-	/** `groupBy=day`，从周一起逐日 */
-	data: UsageStats;
-	metric: MetricKey;
+	/** 说的是用量还是交付 */
+	kind?: "usage" | "output";
+	/** 从周一起逐日 */
+	data: ActivityDay[];
+	format: (v: number) => string;
 	/** 最早有记录那天的本地零点 */
 	firstDay: number;
 	/** 所选范围 */
@@ -57,25 +68,23 @@ export function Activity({
 	dimmed: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const words = kind === "output" ? "shippedDays" : "activity";
 	const compact = useStatsSize() === "s";
 	const card = useRef<HTMLElement>(null);
 	const [sel, setSel] = useState<Selection | null>(null);
 	useOutsideDismiss(card, sel, () => setSel(null));
 	const days = useMemo<HeatDay[]>(
 		() =>
-			data.groups.map((g) => ({
-				start: g.start ?? 0,
-				value: (g.start ?? 0) < firstDay ? null : metricOf(metric, g),
+			data.map((d) => ({
+				start: d.start,
+				value: d.start < firstDay ? null : d.value,
 			})),
-		[data, metric, firstDay],
+		[data, firstDay],
 	);
 	const known = days.flatMap((d) =>
 		d.value === null ? [] : [{ ...d, value: d.value }],
 	);
-	// 用没用过看有没有请求：只用了没有标价的模型时花费是 0，也算用过
-	const active = new Set(
-		data.groups.filter((g) => g.requests > 0).map((g) => g.start ?? 0),
-	);
+	const active = new Set(data.filter((d) => d.active).map((d) => d.start));
 	const used = known.filter((d) => active.has(d.start));
 	const { current, longest } = streaks(known.map((d) => active.has(d.start)));
 	const top = used.reduce<(typeof used)[number] | undefined>(
@@ -84,27 +93,24 @@ export function Activity({
 	);
 	const sum = used.reduce((a, d) => a + d.value, 0);
 	const read = (d: HeatDay) =>
-		`${dayText(d.start, true)} ${active.has(d.start) ? formatMetric(metric, d.value ?? 0) : t("stats.activity.none")}`;
+		`${dayText(d.start, true)} ${active.has(d.start) ? format(d.value ?? 0) : t(`stats.${words}.none`)}`;
 	const cur = sel ? days[sel.i] : undefined;
 	const facts: ["days" | "average" | "streak" | "longest" | "top", string][] = [
 		[
 			"days",
 			t("stats.activity.ofDays", { n: used.length, total: known.length }),
 		],
-		["average", used.length ? formatMetric(metric, sum / used.length) : "—"],
+		["average", used.length ? format(sum / used.length) : "—"],
 		["streak", t("stats.activity.n", { n: current })],
 		["longest", t("stats.activity.n", { n: longest })],
-		[
-			"top",
-			top ? `${dayText(top.start)} ${formatMetric(metric, top.value)}` : "—",
-		],
+		["top", top ? `${dayText(top.start)} ${format(top.value)}` : "—"],
 	];
 	return (
 		<StatsCard
 			ref={card}
 			testId="stats-activity"
 			className={`transition-opacity duration-150 ${dimmed ? "opacity-60" : ""} ${className}`}
-			title={t("stats.activity.title")}
+			title={t(`stats.${words}.title`)}
 			action={
 				cur &&
 				cur.value !== null && (
@@ -126,7 +132,7 @@ export function Activity({
 				selected={sel}
 				onSelect={setSel}
 				onOpen={(d) => onOpen(d.start)}
-				ariaLabel={`${t("stats.activity.title")}，${t("stats.activity.days")} ${facts[0]?.[1]}，${t("stats.activity.top")} ${facts[4]?.[1]}`}
+				ariaLabel={`${t(`stats.${words}.title`)}，${t(`stats.${words}.days`)} ${facts[0]?.[1]}，${t("stats.activity.top")} ${facts[4]?.[1]}`}
 				describe={read}
 			/>
 			<dl
@@ -141,7 +147,11 @@ export function Activity({
 								: "border-border pl-3 first:pl-0 [&:not(:first-child)]:border-l"
 						}
 					>
-						<dt className="truncate text-faint">{t(`stats.activity.${k}`)}</dt>
+						<dt className="truncate text-faint">
+							{k === "days" || k === "average"
+								? t(`stats.${words}.${k}`)
+								: t(`stats.activity.${k}`)}
+						</dt>
 						<dd className="m-0 whitespace-nowrap font-medium text-fg">{v}</dd>
 					</div>
 				))}
