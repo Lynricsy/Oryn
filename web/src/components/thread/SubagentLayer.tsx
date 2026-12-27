@@ -194,20 +194,20 @@ export function SubagentLayer({
 							)}
 						</ul>
 					)}
+					{told && (
+						<p
+							data-testid="subagent-told"
+							className="m-0 mt-3 ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-accent-soft px-3.5 py-2 text-[0.84375rem] text-fg leading-[1.3125rem] [overflow-wrap:anywhere]"
+						>
+							{told}
+						</p>
+					)}
 					{text && (
 						<div className="mt-4 text-[0.875rem]" data-testid="subagent-reply">
 							<Markdown text={text} />
 						</div>
 					)}
 				</>
-			)}
-			{told && (
-				<p
-					data-testid="subagent-told"
-					className="m-0 mt-3 ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-accent-soft px-3.5 py-2 text-[0.84375rem] text-fg leading-[1.3125rem] [overflow-wrap:anywhere]"
-				>
-					{told}
-				</p>
 			)}
 			<div className="mt-3 empty:hidden">
 				<SubagentSteers
