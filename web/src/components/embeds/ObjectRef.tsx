@@ -260,7 +260,7 @@ function ArtifactRefCard({
 					...artifact,
 					version: detail.data?.version ?? artifact.version,
 				}}
-				form="tile"
+				form={env.compact ? "row" : "tile"}
 				onOpen={(aid) =>
 					env.openArtifact
 						? env.openArtifact(aid)

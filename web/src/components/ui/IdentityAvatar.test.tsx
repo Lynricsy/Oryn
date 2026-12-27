@@ -34,6 +34,8 @@ function inHost(node: React.ReactNode, qc = new QueryClient()) {
 describe("AvatarTile 形状", () => {
 	it.each([
 		["图片", { avatarImage: PNG }, "image"],
+		["角色", { avatarImage: PNG, avatarCharacter: "fox" }, "character"],
+		["不认识的角色", { avatarImage: PNG, avatarCharacter: "new" }, "image"],
 		["字形", { avatarIcon: "🦊" }, "icon"],
 		["未设置", undefined, "default"],
 	] as const)("%s：缺省圆角方块，circle 为正圆", (_, identity, kind) => {
