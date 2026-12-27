@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -92,6 +93,11 @@ type Threads interface {
 	RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
 	MessageBranch(ctx context.Context, id string) (threads.MessageBranch, error)
 	BranchModels(ctx context.Context, id string) ([]string, error)
+	Publish(ctx context.Context, threadID string)
+	SetCheckedBy(threadID, by string)
+	RequestUI(ctx context.Context, threadID string, frame json.RawMessage) error
+	WithdrawUI(ctx context.Context, threadID, id string) bool
+	Busy(ctx context.Context, threadID string) (busy, advising bool, err error)
 }
 
 // Orbs 是检查用到的环境操作（*orbs.Service）。
@@ -110,7 +116,15 @@ type Service struct {
 	orbs  Orbs
 	now   func() time.Time
 	wake  chan struct{}
-	limit struct{ env, run, poll time.Duration }
+	limit struct{ env, run, poll, settle time.Duration }
+	note  Notifier
+	// roles 读现在的角色表；nil 时不提前核对模型。
+	roles func() []agentcfg.KnownRole
+
+	// reviewMu 串行化审查的每一步与主人的动作。
+	reviewMu sync.Mutex
+	// sent 是本进程里已经送出、还没到对话里的退回消息（线程 → Key），由 reviewMu 保护。
+	sent map[string]string
 
 	// secrets 见 SetSecrets。
 	secrets func(ctx context.Context) (*redact.Redactor, error)
@@ -118,12 +132,19 @@ type Service struct {
 	mu sync.Mutex
 	// active 是正在带的检查：收回合结束的通知。
 	active map[string]chan threads.TurnEvent
+	// moved 见 SetMoved。
+	moved func(threadID, question string)
+	// watched 是开着审查的线程；holding 是做完还要接着查的；dirty 是有变化、等着核对的。
+	watched, holding, dirty map[string]bool
 }
 
 // New 创建服务；Run 之后才开始干活。
-func New(st *store.Store, th Threads, o Orbs) *Service {
-	s := &Service{st: st, th: th, orbs: o, now: time.Now, wake: make(chan struct{}, 1), active: map[string]chan threads.TurnEvent{}}
-	s.limit.env, s.limit.run, s.limit.poll = envLimit, runLimit, pollEvery
+func New(st *store.Store, th Threads, o Orbs, note Notifier, roles func() []agentcfg.KnownRole) *Service {
+	s := &Service{
+		st: st, th: th, orbs: o, note: note, roles: roles, now: time.Now, wake: make(chan struct{}, 1), active: map[string]chan threads.TurnEvent{},
+		sent: map[string]string{}, watched: map[string]bool{}, holding: map[string]bool{}, dirty: map[string]bool{},
+	}
+	s.limit.env, s.limit.run, s.limit.poll, s.limit.settle = envLimit, runLimit, pollEvery, settleFor
 	return s
 }
 
@@ -140,6 +161,10 @@ func errf(code, format string, args ...any) error {
 type StartParams struct {
 	Role, ThinkingLevel, Focus string
 	Model                      *apigen.ModelRef
+	// RoleAlias 是 Role 指向的另一个 role，只用于显示。
+	RoleAlias string
+	// Cycle 是第几件事（thread_reviews.cycle）。
+	Cycle int64
 }
 
 // Start 登记一遍检查并立即返回。
@@ -151,7 +176,7 @@ func (s *Service) Start(ctx context.Context, threadID string, p StartParams) (ap
 	if p.ThinkingLevel == "" {
 		p.ThinkingLevel = defaultThinking
 	}
-	row := db.InsertThreadCheckParams{ID: ids.New("chk"), ThreadID: threadID, Role: p.Role, ThinkingLevel: p.ThinkingLevel, Focus: p.Focus, CreatedAt: s.now().UnixMilli()}
+	row := db.InsertThreadCheckParams{ID: ids.New("chk"), ThreadID: threadID, Role: p.Role, ThinkingLevel: p.ThinkingLevel, Focus: p.Focus, Cycle: p.Cycle, RoleAlias: p.RoleAlias, CreatedAt: s.now().UnixMilli()}
 	if p.Model != nil {
 		row.Model = p.Model.Provider + "/" + p.Model.ID
 	}
@@ -227,22 +252,6 @@ func (s *Service) List(ctx context.Context, threadID string) ([]apigen.ThreadChe
 	return out, nil
 }
 
-// Cancel 停下一遍检查；已经结束的原样返回。
-func (s *Service) Cancel(ctx context.Context, threadID, id string) (apigen.ThreadCheck, error) {
-	c, err := s.st.Q.GetThreadCheck(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && c.ThreadID != threadID) {
-		return apigen.ThreadCheck{}, threads.ErrNotFound
-	}
-	if err != nil {
-		return apigen.ThreadCheck{}, err
-	}
-	if err := s.finish(ctx, id, db.FinishThreadCheckParams{State: StateCanceled}); err != nil {
-		return apigen.ThreadCheck{}, err
-	}
-	s.notify(id, threads.TurnEvent{})
-	return s.get(ctx, id)
-}
-
 func (s *Service) get(ctx context.Context, id string) (apigen.ThreadCheck, error) {
 	c, err := s.st.Q.GetThreadCheck(ctx, id)
 	if err != nil {
@@ -253,7 +262,7 @@ func (s *Service) get(ctx context.Context, id string) (apigen.ThreadCheck, error
 
 func (s *Service) view(ctx context.Context, c db.ThreadCheck) (apigen.ThreadCheck, error) {
 	out := apigen.ThreadCheck{
-		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), Model: nonEmpty(c.Model),
+		ID: c.ID, ThreadID: c.ThreadID, State: apigen.ThreadCheckState(c.State), Detail: nonEmpty(c.Detail), Role: nonEmpty(c.Role), RoleAlias: nonEmpty(c.RoleAlias), Cycle: int(c.Cycle), Model: nonEmpty(c.Model),
 		Focus: nonEmpty(c.Focus), Head: nonEmpty(c.Head), Snapshot: nonEmpty(c.Snapshot), CheckThreadID: c.CheckThreadID,
 		CreatedAt: c.CreatedAt, ReadyAt: c.ReadyAt, FinishedAt: c.FinishedAt,
 	}
@@ -298,7 +307,13 @@ func (s *Service) Run(ctx context.Context) {
 	defer wg.Wait()
 	sweep := time.NewTicker(sweepEvery)
 	defer sweep.Stop()
+	review := time.NewTicker(reviewEvery)
+	defer review.Stop()
+	s.loadReviews(ctx)
+	all := true
 	for {
+		s.stepAll(ctx, all)
+		all = false
 		rows, err := s.st.Q.ListActiveThreadChecks(ctx)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("读取进行中的检查失败，稍后重试", "err", err)
@@ -317,6 +332,8 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.wake:
 		case <-sweep.C:
 			s.sweep(ctx)
+		case <-review.C:
+			all = true
 		}
 	}
 }
@@ -371,7 +388,10 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 		}
 	}
 	if end.State == "" && c.State == StateRunning {
-		if end = s.await(ctx, c, events); end.State == "" && ctx.Err() != nil {
+		s.th.SetCheckedBy(c.ThreadID, deref(c.CheckThreadID))
+		end = s.await(ctx, c, events)
+		s.th.SetCheckedBy(c.ThreadID, "")
+		if end.State == "" && ctx.Err() != nil {
 			return
 		}
 	}
@@ -381,6 +401,7 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 			return
 		}
 	}
+	s.touch(c.ThreadID)
 	s.cleanup(ctx, c.ID)
 }
 
@@ -893,8 +914,14 @@ func (s *Service) task(ctx context.Context, t db.Thread, c db.ThreadCheck, works
 	}
 	var asks []string
 	if err := branch.Forward(ctx, func(e transcript.Entry) bool {
-		if m, ok := transcript.ParseMessage(e); ok && m.Role == "user" && !m.Synthetic && strings.TrimSpace(m.Text) != "" {
-			asks = append(asks, strings.TrimSpace(m.Text))
+		if m, ok := transcript.ParseMessage(e); ok && m.Role == "user" && !m.Synthetic && !ownNotice(m.Text) {
+			text := m.Text
+			if strings.HasPrefix(text, CheckMessagePrefix) { // 退回去的话里只有主人补的那句是他要的
+				_, text, _ = strings.Cut(text, ownerAdds)
+			}
+			if text = strings.TrimSpace(text); text != "" {
+				asks = append(asks, text)
+			}
 		}
 		return true
 	}); err != nil {
@@ -919,6 +946,15 @@ func (s *Service) task(ctx context.Context, t db.Thread, c db.ThreadCheck, works
 	}
 	if texts := transcript.AnswerTexts(answers); len(texts) > 0 {
 		fmt.Fprintf(&b, "\n<their_answer>\n%s\n</their_answer>\n", transcript.JoinTexts(texts, maxAnswerRunes))
+	}
+	before, err := s.foundBefore(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if len(before) > 0 {
+		b.WriteString("\nThis work was checked before and sent back. See first whether each of these is really fixed:\n\n<found_before>")
+		writeItems(&b, before)
+		b.WriteString("</found_before>\n")
 	}
 	b.WriteByte('\n')
 	for _, w := range works {
@@ -950,6 +986,25 @@ func (s *Service) task(ctx context.Context, t db.Thread, c db.ThreadCheck, works
 	return r.Text(b.String()), nil
 }
 
+// foundBefore 是同一件事上一遍列出的问题；第一遍没有。
+func (s *Service) foundBefore(ctx context.Context, c db.ThreadCheck) ([]apigen.ThreadCheckItem, error) {
+	rows, err := s.st.Q.ListThreadChecks(ctx, c.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range rows { // 新的在前
+		if p.ID == c.ID || p.Cycle != c.Cycle || p.CreatedAt > c.CreatedAt || p.State != StateChanges {
+			continue
+		}
+		var v apigen.ThreadCheckVerdict
+		if err := json.Unmarshal([]byte(p.Verdict), &v); err != nil {
+			return nil, fmt.Errorf("读取检查 %s 的结论: %w", p.ID, err)
+		}
+		return v.Items, nil
+	}
+	return nil, nil
+}
+
 func short(sha string) string { return sha[:min(12, len(sha))] }
 
 // ---- threads.Observer ----
@@ -961,8 +1016,12 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 	}
 }
 
-func (s *Service) StateChanged(threads.StateEvent)   {}
-func (s *Service) InputRequested(threads.InputEvent) {}
-func (s *Service) InputResolved(string, string)      {}
-func (s *Service) Seen(string)                       {}
-func (s *Service) EntriesAppended(string)            {}
+// StateChanged、EntriesAppended 让开着审查的线程尽快核对一遍。
+func (s *Service) StateChanged(ev threads.StateEvent) { s.touchWatched(ev.ThreadID) }
+func (s *Service) InputRequested(threads.InputEvent)  {}
+func (s *Service) InputResolved(string, string)       {}
+func (s *Service) Seen(string)                        {}
+func (s *Service) EntriesAppended(threadID string)    { s.touchWatched(threadID) }
+
+// AdvisorsSettled 实现 threads.AdvisorObserver：顾问都表态了，可以查了。
+func (s *Service) AdvisorsSettled(threadID string) { s.touchWatched(threadID) }

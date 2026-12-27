@@ -176,6 +176,9 @@ export function ModelPicker({
 	pickLabel,
 	initialQuery,
 	error,
+	blocked,
+	foot,
+	aside,
 }: {
 	entries?: readonly PickerEntry[];
 	/** 对象区的标题；缺省「对象」 */
@@ -193,14 +196,26 @@ export function ModelPicker({
 	initialQuery?: string;
 	/** 调用方的错误（如选择命令失败），与目录读取失败一起显示 */
 	error?: unknown;
+	/** 某个模型不能选的原因：行置灰、悬停提示 */
+	blocked?(model: PickerModel): string | undefined;
+	/** 桌面放在底栏左边，窄屏放在思考级别下面 */
+	foot?: ReactNode;
+	/** 检视栏底部（窄屏由 `foot` 自己带） */
+	aside?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compact = useBreakpoint() === "compact";
 	const catalog = useModelCatalog(!given);
-	const models = useMemo(
+	const known = useMemo(
 		() => given ?? catalogPickerModels(catalog.data),
 		[given, catalog.data],
 	);
+	const models = blocked
+		? known.map((m) => {
+				const unavailable = blocked(m);
+				return unavailable ? { ...m, unavailable } : m;
+			})
+		: known;
 	const prefs = useModelPrefs();
 	const [q, setQ] = useState(initialQuery ?? "");
 	const [hi, setHi] = useState<string | null>(null);
@@ -761,6 +776,7 @@ export function ModelPicker({
 				{search}
 				{list}
 				{levels}
+				{foot}
 				{!given && (
 					<div className="shrink-0 border-border border-t px-2 py-1">
 						<ModelCatalogFooter catalog={catalog.data} />
@@ -839,8 +855,11 @@ export function ModelPicker({
 									{t("modelPicker.noThinking")}
 								</p>
 							)}
+						{aside && <div className="mt-auto">{aside}</div>}
 						{current && pickable(current) && (
-							<p className="mt-auto flex items-center gap-1.5 border-border border-t pt-3 text-muted text-xs">
+							<p
+								className={`${aside ? "" : "mt-auto"} flex items-center gap-1.5 border-border border-t pt-3 text-muted text-xs`}
+							>
 								<Kbd>↵</Kbd>
 								<span className="min-w-0 truncate">
 									{pickLabel?.(current.target) ?? t("modelPicker.pick")}
@@ -849,7 +868,10 @@ export function ModelPicker({
 						)}
 					</aside>
 				</div>
-				<footer className="flex h-8 shrink-0 items-center gap-3 border-border border-t px-2 text-faint text-xs">
+				<footer
+					className={`flex ${foot ? "h-11" : "h-8"} shrink-0 items-center gap-3 border-border border-t px-2 text-faint text-xs`}
+				>
+					{foot}
 					<span className="min-w-0 flex-1">
 						{!given && <ModelCatalogFooter catalog={catalog.data} />}
 					</span>

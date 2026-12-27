@@ -93,6 +93,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
+|`GET /api/v1/orbs/{id}/git/turn-ship`|`getOrbTurnShip`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShip`|
+|`GET /api/v1/orbs/{id}/git/turn-shipped`|`getOrbTurnShipped`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShipped`|
 |`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
 |`GET /api/v1/orbs/{id}/git/turn-undo/diff`|`getOrbTurnUndoDiff`|`thread?`, `mount?`, `from`, `to`, `path`, `oldPath?`, `context?`|`GitFileDiff`|
 |`POST /api/v1/orbs/{id}/git/turn-undo`|`undoOrbTurns`|`thread?`；`TurnUndoRequest{turns[], token, select[]}`|`TurnUndoRecord`|
@@ -208,6 +210,14 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
+
+**交付一轮的改动（hello 特性 `turn-ship`；runner 与协调宿主没有）**
+
+提交、推送、开 PR 都由 agent 做，这两个接口只读。快照多记起拍与收拍时的 HEAD（`base`、`tip`）。
+
+- `GET /git/turn-ship`（会唤醒）：这一轮净改动的每个路径现在是 `to_commit`、`to_push`、`pushed`（推到了 origin 的某个分支，还没进基线）还是 `landed`（进了 origin 上的基线）。`base` 是主仓库的基线，关联仓库的写在 `bases`（`挂载名:分支`）。`earlier`：起拍时的内容与当时的 HEAD 不同，而且现在的 HEAD 里也还不是起拍时的内容，提交它会带上更早的改动。快照没有 `base` 时 `unsure` 为真。`ahead` 是没推送的提交数，`beyond` 是比基线多的提交数。
+- `GET /git/turn-shipped`（不唤醒）：`turn` 是交付消息那一轮。`committed` 是 `base` 到 `tip` 之间变了的路径；这期间 HEAD 因提交以外的原因移动过（合并、变基、切换）就省略，不猜。`left` 是收拍时 `tip` 与工作区还不一样的路径。`pushed` 只说提交在 origin 的某个分支上，直推要看 `landed`。`conflicts` 是没进基线、和本地所见的 origin 基线试合有冲突的文件；停在合并或变基半路时是还没解决的文件。之后又变基过的，按作者、作者时间和标题在现在的 HEAD 上认出每个提交，才按重写后的提交判断；认不出就按原来的提交，宁可写没推上去。
+- **记录**：交付过哪一轮、选了哪些文件只写在发给 agent 的消息里，界面从消息里读回来（`web/src/lib/turn-ship.ts`），不另存。
 
 **撤回一轮的文件改动（hello 特性 `turn-undo`；runner 与协调宿主没有）**
 
@@ -1273,7 +1283,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |---|---|---|---|
 |`GET /api/v1/spaces?archived=`|`listSpaces`|—|`SpaceList`（按名称；缺省不含已归档）|
 |`POST /api/v1/spaces`|`createSpace`|`SpaceCreate`|`201 Space`；协调宿主不可用 → 409 `coordinator_unavailable`|
-|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」）|`Space` / `204`|
+|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」，`reviewMode` 见「换人查」）|`Space` / `204`|
 |`GET /api/v1/spaces/{id}/progress?days=&tz=`|`getSpaceProgress`|`days` 1–90（默认 30）、`tz` IANA（默认 UTC）|`SpaceProgress`|
 |`POST /api/v1/assistant/conversations`|`createAssistantConversation`|可省略；`CreateAssistantConversationRequest{prompt?, files?(≤20 个 afl_), images?, model?, thinkingLevel?}`（M13）|`201 ThreadEnvelope`；不可用 → 409 `coordinator_unavailable`；`files` 不存在 → 404 `not_found`，属于别的对话且未共享 → 400 `invalid`|
 |`GET /api/v1/coordinator`|`getCoordinator`|—|`CoordinatorStatus`|
@@ -7762,17 +7772,30 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 ## 换人查
 
-一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」。实现在 `internal/crosscheck`；目前只有接口，没有界面入口，也不会自动开始。
+一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」；要改的自动退回去改，再查，至多退回两次，还不过就停下来等主人定。实现在 `internal/crosscheck`。每条线程单独打开，缺省不开。
 
 |接口|operationId|说明|
 |---|---|---|
 |`GET /api/v1/threads/{id}/checks`|`listThreadChecks`|新的在前|
-|`POST /api/v1/threads/{id}/checks`|`startThreadCheck`|体 `{role?, model?, thinkingLevel?, focus?}`，`role` 与 `model` 恰好给一个，`thinkingLevel` 缺省 `medium`；立即返回。409 `thread_busy`（线程没停）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）|
-|`POST /api/v1/threads/{id}/checks/{checkId}/cancel`|`cancelThreadCheck`|不查了；已经结束的原样返回|
+|`GET /api/v1/threads/{id}/review`|`getThreadReview`|`{review?, steps}`：这件事现在走到哪，和做、查、改的每一步（用时、花费、结论）。没开过时 `review` 省略|
+|`PUT /api/v1/threads/{id}/review`|`putThreadReview`|体 `{enabled, role?, model?, thinkingLevel?, focus?}`：开关，或改由谁查。`role` 与 `model` 至多给一个，都省略沿用上次的，从没设过 400。正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始；正在做的时候关掉，做完就停|
+|`POST /api/v1/threads/{id}/review/action`|`actOnThreadReview`|体 `{action, text?, role?, model?, thinkingLevel?}`：`check` 现在查一遍、`again` 再改一次、`accept` 就这样收下、`skip` 不查了、`stop` 停下这一遍。409 `thread_busy`、`check_running`、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）、`review_step`（现在这一步做不了）|
+
+`POST /api/v1/threads` 的 `review` 字段与 `PUT` 同形，与线程在同一事务里写入。线程摘要（列表、单条、推送）的 `review` 带现在这一步，从没开过时省略。
+
+- **顺序由控制面推进**（`review.go`，一条线程一行 `thread_reviews`）：`working` → `checking` → `passed`；要改则 `fixing` → 再 `checking`，至多退回 2 次。退回够次数、没查成、做的那边断了都到 `asking`，缘由在 `reason`。推进只看线程状态、进入这一步之后对话里多了什么、检查的结论，所以控制面重启后接着走。
+- **做完的判定**：线程停稳 2 秒，没有排着的消息、后台子 agent，顾问都已表态（至多等 90 秒），最后一条是说完的答复。主人停下的不查；出错的到 `asking`（`broke`）。
+- **退回去的话**以 `[Oryn check <检查 id> · round <n> · automatic]` 开头，投递带 `Key`，重启后重送也只收一次。再查时，查的那边会拿到上一遍的意见，仍没改好的在新意见的 `again` 里写明是上一遍的第几条。
+- **中途来了新的话**（主人的，或别的线程、定时、GitHub 代发的）：正在查的作废，做完从头查，退回次数清零；撤回对话则作废并停下。
+- **通知**：开着的线程做完时不发完成通知，查过了才发。`asking` 由控制面在线程里挂一张提问卡（`ask` 类 `extension_ui_request`，id 以 `rvw_` 开头，带 `oryn: {action: "review", reason}`）：收件箱、推送、快捷作答和重启后重放都同 agent 的提问；作答、关掉或直接发话都算数，自己写的一句按「照这句再改 / 再查」处理。做的那边断了的（`broke`）不挂卡，用线程自己的出错提示。
 
 - **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。
 - **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论、`same` 查的和做的其实是同一个模型（按两边对话里实际用的模型核对，角色是别名、或模型不可用退回了别的都认得出）。
 - **能碰到什么**：改不到主人的工作区，也不能用 Oryn 连的 GitHub 写；项目里的密钥能做什么，它就能做什么。检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。经 Oryn 的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_restricted`；流只放行出站代理、agent 与图片；出站代理拒绝用 Oryn 的 GitHub 身份推送与写入；不下发 MCP 服务器与 SSH 主机，不接记忆。环境不断网，环境变量和密钥与做事的环境一样，标了「保密」的也给（setup 与测试要用）：拿它们直连外部服务拦不住，例如用项目变量里的部署密钥经 SSH 推送（已实测能推上去），只由提示词要求不推送、不发布、不付款、不改线上数据。结论、没查成的原因与日志落地前按已知密钥（`secrets.Known`）遮成 `[REDACTED:secret]`；密钥读不出来时记为没查成，不存原文。
 - **检查过程里的密钥**：检查对话在进实时缓冲、入库之前按已知密钥与凭据格式遮掉（`internal/threads/veil.go`，与公开分享同一套遮盖），实时推送、重连补发、历史、搜索读到的都是遮过的；增量文本跨帧拼着看，没见到 `message_start` 的增量不发。不登记文件快照、不留存附属文件，`/orbs/{id}/…` 直读检查环境回 403 `check_restricted`。读不到已知密钥时过程不显示、会话行不入库，等 orbd 重发。遮不到的：编码（base64 除外）、拆开或只打印一部分的值，图片里的字，短于 8 个字符的值，没标「保密」又不像凭据的环境变量。
+- **公开分享里**：退回去的那句话不发原文，由服务端换成 `custom_message`（`customType: "oryn-check"`，`details: {role?, alias?, model?, items}`，`role` / `alias` 是本分享的不透明键），条目分页、实时推送与 `.md` 都是这个样子：没有检查编号、第几轮和给模型的指令，意见照公开分享的规则遮密钥。退回过意见的检查角色也在 `identity` 里。检查的过程不分享。
+- **线程状态**：`Thread.state` 不受换人查影响；线程空闲而检查没走完时，网页按 `review` 显示：在查、退回还没开始改算在跑，断了算出错，等主人定算等你，不打勾。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
+- **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。
+- **回报协调者**：开着换人查的线程做完先不报，查完一起报一次，`reply` 含退回去改之后的答复，`review` 是 `{by, role?, model?, result, sentBack?, open?}`（`by` 是主人看到的检查者名字：角色起过的名字，没起名用角色 id，直接选模型的用模型名）（`result`：`passed` / `accepted` / `skipped` / `stopped`；`open` 是收下时没改的处数）。停下来等主人定时先报一次 `needs_input`，登记保留；改到一半出错照常报 `error`，退回过的另带 `review`（`result: unfinished`，`open` 是还没改完的处数）。控制面重启后，正文只剩做完那一轮的答复。

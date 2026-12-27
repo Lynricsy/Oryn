@@ -26,7 +26,13 @@ test("模型报错原文在卡片里折行", async ({ page }) => {
 		},
 		[THREAD, ERROR] as const,
 	);
+	// 卡片上写人话，原文在「详细信息」里照样能看到
 	const text = page.getByText("unsupported_parameter_").last();
+	await expect(text).toBeHidden();
+	await page
+		.locator("details:has-text('unsupported_parameter_') > summary")
+		.last()
+		.click();
 	await expect(text).toBeVisible();
 	expect(
 		await text.evaluate((el) => {

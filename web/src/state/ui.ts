@@ -29,7 +29,8 @@ export type DialogState =
 	| { kind: "keptOrbFiles"; orbId: string }
 	| { kind: "report"; report: ReportKind }
 	/** `query`：打开时预填搜索框（`/model <选择器>` 解析不出唯一模型时）。 */
-	| { kind: "model"; query?: string }
+	/** `checker`：直接打开「谁来查」那一边 */
+	| { kind: "model"; query?: string; checker?: true }
 	/** `file`：离线子 agent 的完整存档路径（按它打开存档，而不是按 id 查运行中的）。 */
 	| { kind: "subagent"; id: string; file?: string }
 	/** 后台任务详情。`key`：Core 重启后同一 id 复用时指定哪一次（`state/jobs.ts`）；只给 id 时取最近一次。 */
@@ -48,6 +49,7 @@ export type DialogState =
 
 const PANEL_TABS = [
 	"info",
+	"check",
 	"changes",
 	"files",
 	"terminal",
@@ -356,6 +358,9 @@ export interface UiState {
 	openTurnList(threadId: string): void;
 	/** 离开撤回清单：回到回看或轮次列表，都没有时关掉。 */
 	closeTurnUndo(threadId: string): void;
+	/** 打开这一轮的交付面板；只打开，确认之后才发给 agent */
+	openTurnShip(threadId: string, turn: string): void;
+	closeTurnShip(threadId: string): void;
 	/** 刚回退对话时离开的几轮（按线程，不持久化）；`seq` 是回退那一刻的末条，之后主人再发消息就不再提。 */
 	rewound: Record<string, { turns: string[]; seq: number }>;
 	setRewound(
@@ -382,6 +387,12 @@ export interface UiState {
 	 * 右栏里临时预览的文件（快速打开里上下移动时），盖在原来的内容上面：不改面板开关、标签与已选文件，收起即恢复原样。
 	 */
 	filePreview: FilePreview | null;
+	/** 右栏「检查」里看的是哪一遍；没选过就看最近一遍。`enter`：从左侧栏点进来，进了线程就打开它（只认一次）。 */
+	reviewCheck: { threadId: string; checkId?: string; enter?: true } | null;
+	enterReview(threadId: string): void;
+	/** 这条线程是不是点审查行进来的；读过就清掉。 */
+	takeEnterReview(threadId: string): boolean;
+	setReviewCheck(threadId: string, checkId: string): void;
 	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
 	previewFile(preview: FilePreview | null): void;
 	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
@@ -443,6 +454,8 @@ export interface RunReviewSel {
 	file?: { mount?: string; path: string };
 	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
 	undo?: string[];
+	/** 正在看交付面板的那一轮（回合 id）。 */
+	ship?: string;
 	/** 按轮查看：各轮的列表，不是某一轮。 */
 	list?: boolean;
 	/** 显示在弹层（`RunReviewDialog`）里：这个对话没有可用的右栏 Changes 标签（协调对话、无 Git 的 runner）。 */
@@ -686,7 +699,34 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			const from = sel ?? s.runReview[threadId] ?? TURN_LIST;
 			return {
 				...(from.dialog ? {} : panelTarget(s, "changes")),
-				runReview: { ...s.runReview, [threadId]: { ...from, undo: turns } },
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...from, undo: turns, ship: undefined },
+				},
+			};
+		}),
+	openTurnShip: (threadId, turn) =>
+		set((s) => {
+			const from = s.runReview[threadId] ?? TURN_LIST;
+			// 没在看回看时关掉面板就回到「改动」，不落到轮次列表
+			const back = s.runReview[threadId] ? from : { ...from, list: undefined };
+			return {
+				...(from.dialog ? {} : panelTarget(s, "changes")),
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...back, undo: undefined, ship: turn },
+				},
+			};
+		}),
+	closeTurnShip: (threadId) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (!cur?.ship) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			const { ship: __, ...back } = cur;
+			return {
+				runReview:
+					back.turn || back.list ? { ...rest, [threadId]: back } : rest,
 			};
 		}),
 	openTurnList: (threadId) =>
@@ -747,6 +787,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			return { fileOrigin: rest };
 		}),
 	filePreview: null,
+	reviewCheck: null,
+	setReviewCheck: (threadId, checkId) =>
+		set({ reviewCheck: { threadId, checkId } }),
+	enterReview: (threadId) => set({ reviewCheck: { threadId, enter: true } }),
+	takeEnterReview: (threadId) => {
+		const at = get().reviewCheck;
+		if (!at?.enter) return false;
+		set({ reviewCheck: null });
+		return at.threadId === threadId;
+	},
 	previewFile: (preview) =>
 		set((s) =>
 			preview && (!hasSidePanel() || s.fileDirty[preview.threadId])

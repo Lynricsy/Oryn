@@ -230,6 +230,21 @@ export interface OrynReport {
 	outcome?: string;
 	/** 新格式：出错原因 */
 	error?: string;
+	/** 换人查的结果；没查过、主人不查了时没有 */
+	review?: OrynReportReview;
+}
+
+export interface OrynReportReview {
+	/** 查的那边的名字（给协调者说的）；网页按 role / model 取头像和名字 */
+	by: string;
+	role?: string;
+	/** provider/id */
+	model?: string;
+	/** unfinished：退回去改到一半断了 */
+	result: "passed" | "accepted" | "unfinished";
+	backs: number;
+	/** 还没改的处数 */
+	open: number;
 }
 
 /** 交给助手的一次运行结果（`automation` 消息的包裹里的一项）。 */
@@ -634,11 +649,34 @@ function reportJson(inner: string): Omit<OrynReport, "threadId"> {
 	if (typeof o.outcome !== "string") return plain;
 	const title = str(o.title);
 	const error = str(o.error);
+	const review = reviewOf(o.review);
 	return {
 		content: str(o.reply) ?? str(o.question) ?? "",
 		outcome: o.outcome,
 		...(title !== undefined ? { title } : {}),
 		...(error !== undefined ? { error } : {}),
+		...(review ? { review } : {}),
+	};
+}
+
+function reviewOf(v: unknown): OrynReportReview | undefined {
+	if (!v || typeof v !== "object") return undefined;
+	const o = v as Record<string, unknown>;
+	if (typeof o.by !== "string") return undefined;
+	if (
+		o.result !== "passed" &&
+		o.result !== "accepted" &&
+		o.result !== "unfinished"
+	)
+		return undefined;
+	const count = (n: unknown) => (typeof n === "number" ? n : 0);
+	return {
+		by: o.by,
+		...(typeof o.role === "string" ? { role: o.role } : {}),
+		...(typeof o.model === "string" ? { model: o.model } : {}),
+		result: o.result,
+		backs: count(o.sentBack),
+		open: count(o.open),
 	};
 }
 

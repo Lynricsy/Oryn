@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
 import { useOwnerQuestions } from "../api/owner-question-queries";
+import { useThreadChecks } from "../api/review-queries";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -49,6 +50,9 @@ import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { withChecks } from "../components/review/check-rows";
+import { ReviewBroke } from "../components/review/ReviewBroke";
+import { ReviewLines } from "../components/review/ReviewLines";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
@@ -686,9 +690,10 @@ export function ThreadScreen({
 		if (!coordinator) {
 			ui.setThreadTab("agent");
 			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
+			if (ui.takeEnterReview(threadId)) ui.openPanel("check");
 		}
 		if (ui.dialog?.kind === "rewind") rewind.cancel();
-	}, [chatKey, intentKey, coordinator, rewind.cancel]);
+	}, [threadId, chatKey, intentKey, coordinator, rewind.cancel]);
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
 	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
@@ -739,11 +744,19 @@ export function ThreadScreen({
 			notices,
 		],
 	);
+	const reviewed = useThread(
+		threadId,
+		(s) => (s.thread?.review?.state ?? "idle") !== "idle",
+	);
+	const checks = useThreadChecks(threadId, reviewed && !coordinator);
 	const transcriptItems = useMemo(() => {
 		const keys = rewind.visibleRowKeys;
-		if (!keys) return model.items;
+		if (!keys)
+			return reviewed
+				? withChecks(model.items, checks, windowStart > 0)
+				: model.items;
 		return model.items.filter((it) => keys.has(it.key));
-	}, [model.items, rewind.visibleRowKeys]);
+	}, [model.items, rewind.visibleRowKeys, reviewed, checks, windowStart]);
 	// 转录是 memo 的：footer 每次新建元素会让它跟着页面的每次重渲染重算
 	const transcriptFooter = useMemo(
 		() => <WorkingFooter threadId={threadId} brief={!mainline} />,
@@ -1311,6 +1324,7 @@ export function ThreadScreen({
 											threadId={threadId}
 										/>
 									)}
+									{!firstUi && <ReviewBroke threadId={threadId} />}
 									<DockAside
 										key={`aside:${threadId}`}
 										crowded={deciding || (collapsible && !line)}
@@ -1357,17 +1371,29 @@ export function ThreadScreen({
 												paused={asideFolded || away}
 											/>
 										)}
-										{statusShown && (
-											<StatusLine
-												key={`status:${threadId}`}
-												threadId={threadId}
-												view={status}
-												bodyRef={bodyRef}
-												folded={asideFolded}
-												onLatest={() => latestRef.current?.()}
-												onUnfold={() => unfold()}
-											/>
-										)}
+										<ReviewLines
+											threadId={threadId}
+											bodyRef={bodyRef}
+											phone={collapsible}
+											folded={folded}
+											off={coordinator}
+											working={statusShown && status.status !== null}
+										>
+											{(lead) =>
+												statusShown && (
+													<StatusLine
+														key={`status:${threadId}`}
+														threadId={threadId}
+														view={status}
+														bodyRef={bodyRef}
+														folded={asideFolded}
+														lead={lead}
+														onLatest={() => latestRef.current?.()}
+														onUnfold={() => unfold()}
+													/>
+												)
+											}
+										</ReviewLines>
 										<AboveEditorWidgets threadId={threadId} />
 									</DockAside>
 									<Composer

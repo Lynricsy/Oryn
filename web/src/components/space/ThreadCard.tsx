@@ -54,7 +54,7 @@ export function ThreadCard({
 					: t("space.archivedAt", {
 							when: formatRelative(thread.archivedAt),
 						})
-				: threadStateLabel(t, thread.state, thread.error);
+				: threadStateLabel(t, thread.state, thread.error, thread.review);
 	return (
 		<div
 			data-thread-card={threadId}
@@ -62,7 +62,12 @@ export function ThreadCard({
 			className={`group relative flex items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 hover:bg-hover ${awaiting ? "border-accent/45 bg-accent-soft/40" : "border-border bg-panel"}`}
 		>
 			<span className="mt-0.5 inline-flex">
-				<ThreadStateIcon state={thread.state} size={14} error={thread.error} />
+				<ThreadStateIcon
+					state={thread.state}
+					size={14}
+					error={thread.error}
+					review={thread.review}
+				/>
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<Link

@@ -726,7 +726,18 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
-	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs)
+	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs, s.Notify, func() []agentcfg.KnownRole {
+		b, _, err := s.Home.Get(agentcfg.ConfigFile)
+		if err != nil {
+			return nil
+		}
+		known, _ := agentcfg.ParseKnownRoles(b)
+		return known
+	})
+	s.Notify.SetReviews(s.Checks.Holding)
+	s.Coord.SetReviews(s.Checks)
+	s.Checks.SetMoved(s.Coord.ReviewMoved)
+	s.Threads.SetReviewAnswered(s.Checks.Answered)
 	s.Threads.SetKnownSecrets(known)
 	s.Checks.SetSecrets(func(ctx context.Context) (*redact.Redactor, error) {
 		set, err := known.Load(ctx)
