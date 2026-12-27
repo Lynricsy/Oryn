@@ -329,6 +329,7 @@ type Bot struct {
 	RecapNextAt        *int64  `json:"recapNextAt"`
 	Advisor            *int64  `json:"advisor"`
 	Model              *string `json:"model"`
+	AvatarCharacter    *string `json:"avatarCharacter"`
 }
 
 type BotImport struct {
