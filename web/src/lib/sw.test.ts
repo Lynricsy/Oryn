@@ -649,6 +649,36 @@ describe("service worker：通知上的作答按钮", () => {
 			expect(now).not.toHaveProperty("actions");
 		});
 
+		it("连点两下，一次得知已过期、另一次网络失败后到：不复活旧按钮", async () => {
+			const d = deferred();
+			let first = true;
+			const w = loadWorker({
+				live: true,
+				fetchImpl: async () => {
+					if (!first)
+						return {
+							ok: false,
+							status: 409,
+							json: async () => ({ code: "input_expired" }),
+						};
+					first = false;
+					return d.fetchImpl();
+				},
+			});
+			await w.dispatch("push", input(two));
+			const n1 = w.center.get("oryn-1") as Record<string, unknown>;
+			const slow = w.dispatch("notificationclick", click(n1));
+			await w.dispatch("notificationclick", click(n1));
+			d.settle(new TypeError("offline"));
+			await slow;
+			const now = w.center.get("oryn-1");
+			expect(now).toMatchObject({
+				body: "Expired. Nothing was run.",
+				data: { state: "expired" },
+			});
+			expect(now).not.toHaveProperty("actions");
+		});
+
 		it("撤回先到、本次作答成功后到：显示「已作答」（撤回正是这次作答引起的）", async () => {
 			const d = deferred();
 			const w = loadWorker({ live: true, fetchImpl: d.fetchImpl });

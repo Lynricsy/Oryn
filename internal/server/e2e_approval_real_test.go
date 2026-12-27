@@ -332,7 +332,9 @@ func TestE2EToolApprovalExpiredRealOmp(t *testing.T) {
 			require.NotZero(t, orbd)
 			require.NoError(t, exec.Command("pkill", "-KILL", "-P", strconv.Itoa(orbd)).Run())
 		})
-		time.Sleep(3 * time.Second) // 会自动续跑；没有人批准，命令仍不该执行
+		r.running("resume1") // 会自动续跑；没有人批准，命令仍不该执行
+		close(r.llm.gate("resume1"))
+		r.idle()
 		assert.NoFileExists(t, out)
 	})
 }

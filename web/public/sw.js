@@ -189,7 +189,8 @@ async function answer(n, action) {
 	if (!same && shown.length > 0) return;
 	if (
 		(failed || result === "openThread") &&
-		(withdrawn.has(data.id) || same?.data?.state === "elsewhere")
+		(withdrawn.has(data.id) ||
+			["elsewhere", "expired"].includes(same?.data?.state))
 	)
 		return;
 	await self.registration.showNotification(

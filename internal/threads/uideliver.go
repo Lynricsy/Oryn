@@ -49,7 +49,9 @@ func (t *thread) goneAnswerLocked(id, key string) error {
 		return ErrUIExpired
 	case ok && key != "" && by == key:
 		return nil
-	case ok || key == "":
+	case ok:
+		return ErrUIResolved
+	case key == "" && !t.answered.unsure(id):
 		return ErrUIResolved
 	}
 	return errAnswerUnconfirmed()
@@ -199,6 +201,7 @@ func (t *thread) answerOf(line []byte) *uiDelivery {
 func (s *Service) failAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if d.sent {
+			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		} else {
 			s.settleAnswerLocked(t, d, errAnswerUndelivered())
@@ -211,6 +214,7 @@ func (s *Service) failAnswersLocked(t *thread) {
 func (s *Service) reconcileAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if !t.live.HasUI(d.id) {
+			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		}
 	}

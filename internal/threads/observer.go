@@ -285,7 +285,9 @@ func (s *Service) resetLiveLocked(t *thread) {
 	o := s.observer()
 	for _, id := range ids {
 		if _, ok := t.hostUI[id]; !ok {
-			t.answered.end(id)
+			if !t.answered.unsure(id) { // 写出过没确认的作答：agent 退出前可能已经照做
+				t.answered.end(id)
+			}
 			o.InputResolved(t.id, id)
 		}
 	}
