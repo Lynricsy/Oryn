@@ -1,27 +1,37 @@
 /**
- * Portal 标签（计划 M4 5.2）：顶部工具条（后退 / 前进 / 刷新、锁 + URL 胶囊、链接选择、复制、新窗口、齿轮 → 访问弹层），
- * 下方内嵌井里的 iframe 显示 orb 上受管服务的 portal。
+ * Portal 标签（计划 M4 5.2）：顶部一条（后退、服务与路径、谁能打开、在新窗口打开、更多），下方 iframe 显示 orb 上受管服务的 portal。
+ * 窄的时候后退收进「更多」，「谁能打开」只剩图标；字号放大后更窄时地址栏里的刷新也只留在「更多」。
  *
- * 导航模型：面板维护一个「工具条历史」栈（初始 = 所选 portal 首个链接的路径），从链接菜单选择或在胶囊里回车时入栈；
+ * 导航模型：面板维护一个「工具条历史」栈（初始 = 所选 portal 首个链接的路径），从服务菜单选择或在地址栏里回车时入栈；
  * 后退 / 前进在栈内移动，刷新 = 以同一地址重建 iframe。iframe 内部的跳转跨源读不到，不进这个栈。
  * iframe 先到 portal 主机的 `/__oryn/login?next=<路径>`（所有者直接回跳，否则走主域名授权握手）。
- * orb 冻结时不做遮罩：iframe 的请求自己会唤醒 orb 并显示过渡页。
+ * 服务没在跑时不加载 iframe，直接给启动或重启；orb 冻结时不管服务状态：iframe 的请求自己会唤醒 orb 并显示过渡页。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Schemas } from "../../api/client";
-import { formatDateTime } from "../../lib/format";
+import type { Orb, Schemas } from "../../api/client";
+import { useServiceAction } from "../../api/queries";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
+import { useWidthAtLeast } from "../files/hooks";
+import { SERVICE_TONE, ServiceLogDialog } from "../thread/ServicesSection";
 import { useOrbOf } from "../thread/ThreadHeader";
-import { CopyButton } from "../ui/CopyButton";
+import { StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { EmptyState, IconButton, Menu, type MenuItem } from "../ui/primitives";
-import { AccessPopover, activeShare, useNow } from "./AccessPopover";
+import {
+	Button,
+	EmptyState,
+	ErrorText,
+	IconButton,
+	Menu,
+	type MenuItem,
+	Spinner,
+} from "../ui/primitives";
+import { AccessPopover } from "./AccessPopover";
 import {
 	firstLinkPath,
-	formatRemaining,
 	normalizePath,
 	portalFrameSrc,
 	portalHost,
@@ -29,6 +39,19 @@ import {
 } from "./portal-url";
 
 type OrbPortal = Schemas["OrbPortal"];
+type OrbService = Schemas["OrbService"];
+
+/** 工具条放得下文字按钮和后退的宽度 */
+const WIDE = 420;
+
+/** 这些状态下网页一定打不开，不加载 iframe。`unhealthy` 只是探测没过，网页可能是好的，照常加载。 */
+type Down = "stopped" | "failed" | "wait";
+const DOWN: Partial<Record<OrbService["status"], Down>> = {
+	stopped: "stopped",
+	failed: "failed",
+	starting: "wait",
+	backoff: "wait",
+};
 
 /**
  * 被嵌页面的沙箱：不含 `allow-top-navigation`（不能把 Oryn 整页带走）；`allow-same-origin` 是安全的，
@@ -54,9 +77,10 @@ function startAt(portal: OrbPortal): History & { first: Stop } {
 	return { stops: [first], index: 0, first };
 }
 
-/** 链接菜单：全部 portal 的链接，按 `folder` 分组成子菜单；多个端口时提示端口号。 */
+/** 地址栏前面的菜单：全部 portal 的链接，按 `folder` 分组成子菜单；多个端口时提示端口号。 */
 function linkItems(
 	portals: readonly OrbPortal[],
+	at: Stop,
 	go: (stop: Stop) => void,
 ): MenuItem[] {
 	const many = portals.length > 1;
@@ -67,6 +91,7 @@ function linkItems(
 			const item: MenuItem = {
 				key: `${p.port}:${i}`,
 				label: link.title,
+				checked: p.port === at.port && normalizePath(link.path) === at.path,
 				hint: many ? `:${p.port}` : normalizePath(link.path),
 				onSelect: () => go({ port: p.port, path: normalizePath(link.path) }),
 			};
@@ -87,19 +112,21 @@ function linkItems(
 
 function PortalView({
 	threadId,
-	orbId,
+	orb,
 	template,
 	portals,
 	portal,
 }: {
 	threadId: string;
-	orbId: string;
+	orb: Orb;
 	template: string;
 	portals: readonly OrbPortal[];
 	portal: OrbPortal;
 }): ReactNode {
-	const { t, i18n } = useTranslation();
-	const now = useNow(30_000);
+	const { t } = useTranslation();
+	const rootRef = useRef<HTMLDivElement>(null);
+	const wide = useWidthAtLeast(rootRef, WIDE);
+	const [logOf, setLogOf] = useState<string | null>(null);
 	const [hist, setHist] = useState<History>(() => startAt(portal));
 	// 每次导航 / 刷新递增，用作 iframe 的 key（同一地址也重新加载）
 	const [nonce, setNonce] = useState(0);
@@ -129,85 +156,140 @@ function PortalView({
 			index: hist.index + 1,
 		});
 
-	const pub = activeShare(portal, now);
+	const host = portalHost(template, stop.port);
 	const linkTitle =
 		portal.links.find((l) => normalizePath(l.path) === stop.path)?.title ??
 		portal.service;
-	const host = portalHost(template, stop.port);
-	const totalLinks = portals.reduce((n, p) => n + p.links.length, 0);
+	const url = portalUrl(template, stop.port, stop.path);
+	const links = linkItems(portals, stop, go);
+	const service = orb.services?.find((s) => s.name === portal.service);
+	// orb 不在运行时服务状态不作数：照常加载，请求自己会唤醒它
+	const live = orb.state === "ready" ? service : undefined;
+	const down = live && DOWN[live.status];
+
+	const reload = () => setNonce((n) => n + 1);
+	const back: MenuItem = {
+		key: "back",
+		icon: "back",
+		label: t("portal.back"),
+		disabled: hist.index === 0,
+		onSelect: () => moveTo({ ...hist, index: hist.index - 1 }),
+	};
+	const more: MenuItem[] = [
+		{
+			key: "copy",
+			icon: "copy",
+			label: t("portal.copyUrl"),
+			onSelect: () => void copyWithToast(url),
+		},
+		...(wide
+			? []
+			: [
+					{
+						key: "reload",
+						icon: "refresh" as const,
+						label: t("portal.reload"),
+						onSelect: reload,
+					},
+					back,
+				]),
+		{
+			key: "forward",
+			icon: "forward",
+			label: t("portal.forward"),
+			disabled: hist.index >= hist.stops.length - 1,
+			onSelect: () => moveTo({ ...hist, index: hist.index + 1 }),
+		},
+	];
+	if (service)
+		more.push({
+			key: "log",
+			icon: "terminal",
+			label: t("portal.log"),
+			disabled: orb.state !== "ready",
+			onSelect: () => setLogOf(service.name),
+		});
+
+	const chip = (
+		<>
+			<StatusDot tone={live ? SERVICE_TONE[live.status] : "neutral"} />
+			<span className="max-w-24 truncate font-medium text-fg">
+				{portal.service}
+			</span>
+			<span className="@max-[18rem]:hidden shrink-0 text-faint tabular-nums">
+				:{stop.port}
+			</span>
+		</>
+	);
+	const chipTitle = `${host}${live ? ` · ${t(`services.status.${live.status}`)}` : ""}`;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-testid="portal-panel">
+		<div
+			ref={rootRef}
+			className="@container flex h-full min-h-0 flex-col"
+			data-testid="portal-panel"
+		>
 			<div
 				role="toolbar"
 				aria-label={t("portal.toolbar")}
-				className="flex h-11 shrink-0 items-center gap-0.5 border-border border-b px-2"
+				// 菜单和弹层压在别人的网页上，底色不能透：深色下网页多半是白的，透过来字就看不清
+				className="flex shrink-0 items-center gap-1 border-border border-b px-2.5 py-2 [--glass:var(--panel)]"
 			>
-				<IconButton
-					icon="back"
-					box="sm"
-					label={t("portal.back")}
-					disabled={hist.index === 0}
-					onClick={() => moveTo({ ...hist, index: hist.index - 1 })}
-				/>
-				<IconButton
-					icon="forward"
-					box="sm"
-					label={t("portal.forward")}
-					disabled={hist.index >= hist.stops.length - 1}
-					onClick={() => moveTo({ ...hist, index: hist.index + 1 })}
-				/>
-				<IconButton
-					icon="refresh"
-					box="sm"
-					label={t("portal.reload")}
-					onClick={() => setNonce((n) => n + 1)}
-				/>
+				{wide && (
+					<IconButton
+						icon="back"
+						box="sm"
+						label={t("portal.back")}
+						disabled={hist.index === 0}
+						onClick={back.onSelect}
+					/>
+				)}
 				<form
-					className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border bg-inset pr-2.5 pl-2.5 text-xs transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/20"
+					className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-raised px-1 text-xs transition-[border-color,box-shadow] duration-150 has-[input:focus]:border-accent has-[input:focus]:ring-3 has-[input:focus]:ring-accent/20 pointer-coarse:h-10"
 					onSubmit={(e) => {
 						e.preventDefault();
 						if (draft !== null)
 							go({ port: stop.port, path: normalizePath(draft) });
 					}}
 				>
-					{pub ? (
-						<span
-							data-testid="portal-public"
-							title={t("portal.publicUntil", {
-								at: formatDateTime(pub.expiresAt),
-							})}
-							className="inline-flex shrink-0 items-center gap-1 text-muted"
-						>
-							<Icon name="globe" size={13} aria-hidden />
-							<span className="text-2xs tabular-nums">
-								{formatRemaining(pub.expiresAt - now, i18n.language)}
-							</span>
-							<span className="sr-only">{t("portal.publicTitle")}</span>
-						</span>
+					{links.length > 1 ? (
+						<Menu
+							align="left"
+							items={links}
+							trigger={(p) => (
+								<button
+									type="button"
+									data-testid="portal-service"
+									aria-label={t("portal.links", { name: portal.service })}
+									title={chipTitle}
+									className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm bg-fg/6 px-2 transition-colors hover:bg-fg/10 pointer-coarse:h-8"
+									{...p}
+								>
+									{chip}
+									<Icon
+										name="chevronDown"
+										size={10}
+										className="shrink-0"
+										aria-hidden
+									/>
+								</button>
+							)}
+						/>
 					) : (
 						<span
-							data-testid="portal-private"
-							title={t("portal.private")}
-							className="inline-flex shrink-0 text-faint"
+							data-testid="portal-service"
+							title={chipTitle}
+							className="inline-flex h-6 shrink-0 items-center gap-1.5 px-1.5"
 						>
-							<Icon name="lock" size={13} aria-hidden />
-							<span className="sr-only">{t("portal.private")}</span>
+							{chip}
 						</span>
 					)}
-					<span
-						data-testid="portal-host"
-						title={host}
-						className="min-w-0 max-w-[60%] shrink truncate text-faint"
-					>
-						{host}
-					</span>
 					<input
 						aria-label={t("portal.path")}
 						spellCheck={false}
 						autoCapitalize="off"
 						autoCorrect="off"
-						className="h-full min-w-12 flex-1 bg-transparent text-fg outline-none focus-visible:outline-none"
+						className="h-full min-w-8 flex-1 bg-transparent text-[13px] text-fg outline-none focus-visible:outline-none pointer-coarse:text-base"
 						value={draft ?? stop.path}
 						onChange={(e) => setDraft(e.target.value)}
 						onBlur={() => setDraft(null)}
@@ -218,30 +300,21 @@ function PortalView({
 							}
 						}}
 					/>
+					<IconButton
+						type="button"
+						icon="refresh"
+						box="xs"
+						label={t("portal.reload")}
+						className="@max-[18rem]:hidden"
+						onClick={reload}
+					/>
 				</form>
-				{totalLinks > 1 && (
-					<Menu
-						items={linkItems(portals, go)}
-						trigger={(p) => (
-							<IconButton
-								icon="link"
-								box="sm"
-								label={t("portal.links")}
-								{...p}
-							/>
-						)}
-					/>
-				)}
-				<span className="inline-flex h-7 w-7 shrink-0 items-center justify-center">
-					<CopyButton
-						text={portalUrl(template, stop.port, stop.path)}
-						ariaLabel={t("portal.copyUrl")}
-					/>
-				</span>
-				<IconButton
-					icon="external"
-					box="sm"
-					label={t("portal.openNew")}
+				<AccessPopover orbId={orb.id} portal={portal} iconOnly={!wide} />
+				<Button
+					variant="soft"
+					size="sm"
+					title={t("portal.openNew")}
+					className="shrink-0 pointer-coarse:h-10"
 					onClick={() =>
 						window.open(
 							portalFrameSrc(template, stop.port, stop.path),
@@ -249,11 +322,25 @@ function PortalView({
 							"noopener",
 						)
 					}
+				>
+					{t("portal.open")}
+				</Button>
+				<Menu
+					items={more}
+					trigger={(p) => (
+						<IconButton icon="more" box="sm" label={t("portal.more")} {...p} />
+					)}
 				/>
-				<AccessPopover orbId={orbId} portal={portal} />
 			</div>
-			<div className="min-h-0 flex-1 p-2">
-				<div className="h-full overflow-hidden rounded-lg border border-border bg-inset">
+			<div className="min-h-0 flex-1 overflow-hidden">
+				{live && down ? (
+					<ServiceDown
+						orbId={orb.id}
+						service={live}
+						kind={down}
+						onLog={() => setLogOf(live.name)}
+					/>
+				) : (
 					<iframe
 						key={nonce}
 						data-testid="portal-frame"
@@ -262,10 +349,96 @@ function PortalView({
 						sandbox={PORTAL_SANDBOX}
 						allow="clipboard-write; fullscreen"
 						referrerPolicy="no-referrer"
-						className="block h-full w-full border-0"
+						className="block h-full w-full border-0 bg-inset"
 					/>
-				</div>
+				)}
 			</div>
+			{logOf !== null && (
+				<ServiceLogDialog
+					orbId={orb.id}
+					name={logOf}
+					onClose={() => setLogOf(null)}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** 服务没在跑：说明情况，给一个动作。正在起来的只等，起来后自动换成网页。 */
+function ServiceDown({
+	orbId,
+	service,
+	kind,
+	onLog,
+}: {
+	orbId: string;
+	service: OrbService;
+	kind: Down;
+	onLog: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const action = useServiceAction(orbId);
+	const { name, exitCode, error } = service;
+	const why =
+		kind !== "failed"
+			? null
+			: error
+				? t(`services.errors.${error as "port_conflict"}`, {
+						defaultValue: error,
+					})
+				: exitCode !== undefined
+					? t("terminal.exitCode", { code: exitCode })
+					: null;
+	return (
+		<div
+			data-testid="portal-down"
+			data-status={service.status}
+			className="flex h-full flex-col items-center justify-center"
+		>
+			{kind === "wait" ? (
+				<p className="m-0 flex items-center gap-2 text-muted text-sm">
+					<Spinner />
+					{t(
+						service.status === "backoff"
+							? "portal.restarting"
+							: "portal.starting",
+						{ name },
+					)}
+				</p>
+			) : (
+				<EmptyState
+					icon={kind === "failed" ? "alert" : "globe"}
+					tone={kind === "failed" ? "err" : "neutral"}
+					title={t(kind === "failed" ? "portal.failed" : "portal.stopped", {
+						name,
+					})}
+					action={
+						<div className="flex items-center gap-2">
+							<Button
+								variant="accent"
+								icon={kind === "failed" ? "restart" : "play"}
+								busy={action.isPending}
+								onClick={() =>
+									action.mutate({
+										name,
+										action: kind === "failed" ? "restart" : "start",
+									})
+								}
+							>
+								{t(kind === "failed" ? "panel.restart" : "portal.start")}
+							</Button>
+							{kind === "failed" && (
+								<Button variant="soft" onClick={onLog}>
+									{t("env.log")}
+								</Button>
+							)}
+						</div>
+					}
+				>
+					{why}
+				</EmptyState>
+			)}
+			<ErrorText error={action.error} />
 		</div>
 	);
 }
@@ -300,7 +473,7 @@ export default function PortalPanel({
 		<PortalView
 			key={threadId}
 			threadId={threadId}
-			orbId={orb.id}
+			orb={orb}
 			template={template}
 			portals={portals}
 			portal={portal}

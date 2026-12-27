@@ -1,8 +1,8 @@
 /**
- * Portal 访问弹层（计划 M4 5.2）：齿轮按钮打开。未公开时说明「仅你可访问」并提供限时公开（1h / 3h / 1d / 7d，
+ * Portal 访问弹层（计划 M4 5.2）：「仅自己 / 公开到几点」按钮打开。未公开时说明「仅你可访问」并提供限时公开（1h / 3h / 1d / 7d，
  * 点下后二次确认一行）；公开中显示到期时间与每 30s 刷新的剩余时间、续期四档（同一接口，从现在起算）与终止公开。
  * 开合照 `Menu`（外点 / Esc 关闭、`glass pop-in rounded-lg`）；compact 档改用 `Dialog`。
- * 桌面弹层是非模态的：打开时焦点移到第一个可操作项（不困住 Tab），Esc 关闭时焦点还给齿轮按钮。
+ * 桌面弹层是非模态的：打开时焦点移到第一个可操作项（不困住 Tab），Esc 关闭时焦点还给触发按钮。
  */
 import {
 	type ReactNode,
@@ -14,12 +14,16 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { useEndPortalShare, useSetPortalShare } from "../../api/queries";
-import { formatDateTime } from "../../lib/format";
+import {
+	formatClock,
+	formatDateTime,
+	formatShortDateTime,
+} from "../../lib/format";
 import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { Floating } from "../ui/Floating";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
+import { Button, Dialog, ErrorText } from "../ui/primitives";
 import { formatRemaining } from "./portal-url";
 
 type Duration = Schemas["PortalShareDuration"];
@@ -227,15 +231,17 @@ export function AccessBody({
 	);
 }
 
-/** 齿轮按钮 + 访问弹层。 */
+/** 写着谁能打开的按钮（位置窄时只剩图标）+ 访问弹层。 */
 export function AccessPopover({
 	orbId,
 	portal,
+	iconOnly = false,
 }: {
 	orbId: string;
 	portal: OrbPortal;
+	iconOnly?: boolean;
 }): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const bp = useBreakpoint();
 	const [open, setOpen] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
@@ -251,13 +257,13 @@ export function AccessPopover({
 		// compact 档是 Dialog（自带遮罩与 Esc），这里只管弹层
 		if (!open || compact) return;
 		const onDown = (e: MouseEvent) => {
-			// 点外面：焦点跟着用户点的位置走，不拉回齿轮
+			// 点外面：焦点跟着用户点的位置走，不拉回按钮
 			if (ref.current && !ref.current.contains(e.target as Node))
 				setOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape") return;
-			// 焦点在弹层里（或已随卸载的按钮掉到 body）时还给齿轮；用户已把焦点移到别处就不抢
+			// 焦点在弹层里（或已随卸载的按钮掉到 body）时还给按钮；用户已把焦点移到别处就不抢
 			const active = document.activeElement;
 			const restore =
 				!active ||
@@ -273,19 +279,35 @@ export function AccessPopover({
 			window.removeEventListener("keydown", onKey);
 		};
 	}, [open, compact]);
+	const now = useNow(30_000);
+	const pub = activeShare(portal, now);
+	const who = pub
+		? t("portal.publicUntil", {
+				at:
+					new Date(pub.expiresAt).toDateString() ===
+					new Date(now).toDateString()
+						? formatClock(pub.expiresAt, i18n.language)
+						: formatShortDateTime(pub.expiresAt),
+			})
+		: t("portal.private");
 	const title = t("portal.accessTitle", { port: portal.port });
 	return (
 		<div ref={ref} className="relative">
-			<IconButton
+			<Button
 				ref={triggerRef}
-				icon="settings"
-				box="sm"
-				label={t("portal.access")}
+				variant="ghost"
+				size="sm"
+				icon={pub ? "globe" : "lock"}
+				aria-label={t("portal.access", { who })}
+				title={pub ? formatDateTime(pub.expiresAt) : undefined}
+				data-testid={pub ? "portal-public" : "portal-private"}
 				aria-expanded={open}
 				aria-haspopup="dialog"
-				className={open ? "bg-active text-fg" : ""}
+				className={`tabular-nums pointer-coarse:h-10 ${pub ? "bg-warn/15! text-warn-ink!" : ""} ${open ? "bg-active" : ""}`}
 				onClick={() => setOpen((v) => !v)}
-			/>
+			>
+				{!iconOnly && <span className="max-w-32 truncate">{who}</span>}
+			</Button>
 			{open &&
 				(compact ? (
 					<Dialog open title={title} onClose={() => setOpen(false)}>

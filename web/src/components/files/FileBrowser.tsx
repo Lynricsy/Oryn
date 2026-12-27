@@ -33,11 +33,9 @@ import {
 	joinPath,
 	parentPath,
 } from "../../lib/file-source";
-import { focusKeys } from "../../lib/roving";
-import { revealSelectedTab } from "../../lib/tab-strip";
-import { useBreakpoint } from "../../lib/viewport";
+import { isImeKeyEvent } from "../../lib/ime";
 import { showToast } from "../../state/toasts";
-import { Icon, type IconName } from "../ui/icons";
+import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
 import {
 	Button,
@@ -46,12 +44,13 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
+	type MenuItem,
 	Spinner,
 	TextInput,
-	tabClass,
 } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
+import type { FinderKeys, FinderProps } from "./FileFinder";
 import { type DirState, type FileAction, FileTree } from "./FileTree";
 import { FileViewer } from "./FileViewer";
 import { copyFilePath, shareFile } from "./file-actions";
@@ -102,6 +101,18 @@ function readPersisted(storageKey: string): Persisted {
 	}
 }
 
+/** `path` 与 `top` 之间的各级目录，从外到内，不含两端。 */
+function dirsAbove(path: string, top: string): string[] {
+	const chain: string[] = [];
+	for (
+		let p = parentPath(path);
+		p !== "" && p !== top && isWithin(p, top);
+		p = parentPath(p)
+	)
+		chain.unshift(p);
+	return chain;
+}
+
 type NameDialog = {
 	kind: "newFile" | "newFolder" | "rename";
 	entry: FileEntry | null;
@@ -142,7 +153,9 @@ export function FileBrowser({
 	openPath,
 	onOpened,
 	onDirtyChange,
-	tools,
+	action,
+	notice,
+	finder,
 	git,
 }: {
 	sources: FileSource[];
@@ -163,8 +176,12 @@ export function FileBrowser({
 	onOpened?(n: number): void;
 	/** 正显示的文件有没有未保存的改动；卸载时报 false。保持稳定（变化会重新报一次） */
 	onDirtyChange?(dirty: boolean): void;
-	/** 页头右侧的附加按钮，排在新建、上传等之前 */
-	tools?: ReactNode;
+	/** 顶栏右侧的主要动作（如停机时的「唤醒」） */
+	action?: ReactNode;
+	/** 顶栏下面的一行说明（如停机时只能看） */
+	notice?: ReactNode;
+	/** 这个来源（orb）能搜整个仓库；没有时搜索框只筛已读到的目录 */
+	finder?: { sourceId: string; render(p: FinderProps): ReactNode } | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -197,6 +214,9 @@ export function FileBrowser({
 	const fileInput = useRef<HTMLInputElement>(null);
 	const nameId = useId();
 	const uploadDir = useRef<string>("");
+	const [query, setQuery] = useState("");
+	const finderKeys = useRef<FinderKeys | null>(null);
+	const finderJump = useRef(0);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rootsKey 触发重试
 	useEffect(() => {
@@ -349,14 +369,7 @@ export function FileBrowser({
 		openedN.current = n;
 		const top = owner.path;
 		void (async () => {
-			const chain: string[] = [];
-			for (
-				let p = parentPath(path);
-				p !== "" && p !== top && isWithin(p, top);
-				p = parentPath(p)
-			)
-				chain.unshift(p);
-			for (const p of chain) {
+			for (const p of dirsAbove(path, top)) {
 				if (latestN.current !== n) return;
 				expandTo(p);
 				await loadDir(p);
@@ -522,6 +535,14 @@ export function FileBrowser({
 		setExpanded((e) => ({ ...e, [dir]: true }));
 	};
 
+	/** 从外到内逐级展开并读取 */
+	const openDirs = async (chain: readonly string[]) => {
+		for (const p of chain) {
+			expandTo(p);
+			await loadDir(p);
+		}
+	};
+
 	const submitName = async () => {
 		if (!dialog || !source) return;
 		const n = name.trim();
@@ -548,17 +569,7 @@ export function FileBrowser({
 			await loadDir(dialog.dir);
 			expandTo(dialog.dir);
 			// 新建文件的路径带子目录时，逐级展开并加载到其所在目录
-			const chain: string[] = [];
-			for (
-				let p = parentPath(target);
-				p !== dialog.dir && isWithin(p, dialog.dir);
-				p = parentPath(p)
-			)
-				chain.unshift(p);
-			for (const p of chain) {
-				expandTo(p);
-				await loadDir(p);
-			}
+			await openDirs(dirsAbove(target, dialog.dir));
 		});
 		// 等的时候可能已经关掉它、开了另一个
 		if (ok) setDialog((d) => (d === dialog ? null : d));
@@ -608,169 +619,220 @@ export function FileBrowser({
 		});
 	};
 
-	// 根标签放不下时（窄面板 / 手机）横向滚动：哪一侧还有标签，就在那一侧渐隐，提示可以滑；选中的标签滚进可视范围
-	const rootTabsRef = useRef<HTMLDivElement>(null);
-	const rootKey = root?.key;
-	const rootCount = allRoots.length;
-	useEffect(() => {
-		const el = rootTabsRef.current;
-		if (!el || rootCount === 0) return;
-		const update = () => {
-			el.toggleAttribute("data-more-left", el.scrollLeft > 1);
-			el.toggleAttribute(
-				"data-more-right",
-				el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
-			);
-		};
-		// 换根后（rootKey 变了）把选中的标签滚进来；只滚标签条自己，不带动页面
-		if (rootKey) revealSelectedTab(el);
-		update();
-		const ro =
-			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-		ro?.observe(el);
-		el.addEventListener("scroll", update, { passive: true });
-		return () => {
-			ro?.disconnect();
-			el.removeEventListener("scroll", update);
-		};
-	}, [rootKey, rootCount]);
-
 	const dialogErr = dialog ? nameError(name, dialog.kind === "newFile") : null;
 
-	// 对当前根目录的操作：宽屏一排图标，手机收进「更多」，仓库名才放得下
-	const compact = useBreakpoint() === "compact";
-	const rootActions: {
-		key: string;
-		icon: IconName;
-		label: string;
-		onSelect: () => void;
-	}[] = [];
-	if (source && rootPath !== undefined) {
-		if (source.caps.write) {
-			rootActions.push({
-				key: "newFile",
-				icon: "filePlus",
-				label: t("files.actions.newFile"),
-				onSelect: () => onAction("newFile", null),
+	const caps = source && {
+		...source.caps,
+		publish: publisher?.sourceId === source.id,
+		toArtifact: artifactImporter?.sourceId === source.id,
+	};
+	const refresh: MenuItem = {
+		key: "refresh",
+		icon: "refresh",
+		label: t("files.actions.refresh"),
+		onSelect: refreshAll,
+	};
+	const add: MenuItem[] = [];
+	if (caps?.write) {
+		if (caps.upload)
+			add.push({
+				key: "upload",
+				icon: "upload",
+				label: t("files.actions.upload"),
+				onSelect: () => onAction("upload", null),
 			});
-			if (source.caps.mkdir)
-				rootActions.push({
-					key: "newFolder",
-					icon: "folderPlus",
-					label: t("files.actions.newFolder"),
-					onSelect: () => onAction("newFolder", null),
-				});
-			if (source.caps.upload)
-				rootActions.push({
-					key: "upload",
-					icon: "upload",
-					label: t("files.actions.upload"),
-					onSelect: () => onAction("upload", null),
-				});
-		}
-		rootActions.push({
-			key: "refresh",
-			icon: "refresh",
-			label: t("files.actions.refresh"),
-			onSelect: refreshAll,
+		add.push({
+			key: "newFile",
+			icon: "filePlus",
+			label: t("files.actions.newFile"),
+			onSelect: () => onAction("newFile", null),
 		});
+		if (caps.mkdir)
+			add.push({
+				key: "newFolder",
+				icon: "folderPlus",
+				label: t("files.actions.newFolder"),
+				onSelect: () => onAction("newFolder", null),
+			});
+		add.push({ ...refresh, divider: true });
 	}
 
+	const rootName = (r: Root) => r.name ?? t(r.label as "files.roots.home");
+	const q = query.trim();
 	const header = (
-		<div className="flex h-10 shrink-0 items-center gap-1 border-border border-b px-2">
-			<div
-				ref={rootTabsRef}
-				role="tablist"
-				onKeyDown={focusKeys}
-				className="focus-inset flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] data-[more-left]:[mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] data-[more-right]:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] data-[more-left]:data-[more-right]:[mask-image:linear-gradient(to_right,transparent,#000_1.5rem,#000_calc(100%-1.5rem),transparent)]"
-			>
-				{allRoots.map((r) => {
-					const on = r.key === root?.key;
-					return (
-						<button
-							key={r.key}
-							type="button"
-							role="tab"
-							aria-selected={on}
-							title={
-								r.name
-									? `${t(r.label as "files.roots.linked")} · ${r.path}`
-									: r.path || undefined
-							}
-							className={`${tabClass(on)} ${on ? "bg-hover" : ""}`}
-							onClick={() => persist({ root: r.key, selected: null })}
-						>
-							{r.name ?? t(r.label as "files.roots.home")}
-						</button>
-					);
-				})}
-			</div>
-			{tools}
-			{rootActions.length > 0 && (
-				<div className="flex shrink-0 items-center">
-					{compact && rootActions.length > 1 ? (
-						<Menu
-							items={rootActions}
-							trigger={(p) => (
-								<IconButton
-									{...p}
-									icon="more"
-									label={t("files.actions.menu")}
-								/>
-							)}
+		<div className="@container shrink-0">
+			<div className="flex items-center gap-1.5 px-2.5 py-2">
+				{root && allRoots.length > 1 && (
+					<Menu
+						align="left"
+						items={allRoots.map((r) => ({
+							key: r.key,
+							label: rootName(r),
+							checked: r.key === root.key,
+							title: r.path || undefined,
+							onSelect: () => {
+								setQuery("");
+								persist({ root: r.key, selected: null });
+							},
+						}))}
+						trigger={(p) => (
+							<Button
+								variant="soft"
+								size="sm"
+								icon="folder"
+								className="max-w-40 shrink-0 pointer-coarse:h-10"
+								aria-label={t("files.roots.switch", { name: rootName(root) })}
+								title={root.path || undefined}
+								{...p}
+							>
+								<span className="@max-[18rem]:hidden min-w-0 truncate">
+									{rootName(root)}
+								</span>
+								<Icon name="chevronDown" size={11} aria-hidden />
+							</Button>
+						)}
+					/>
+				)}
+				<label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-raised pr-1 pl-2.5 text-faint transition-[border-color,box-shadow] duration-150 has-[input:focus]:border-accent has-[input:focus]:ring-3 has-[input:focus]:ring-accent/20 pointer-coarse:h-10">
+					<Icon name="search" size={14} className="shrink-0" aria-hidden />
+					<input
+						type="search"
+						aria-label={t("files.find.label")}
+						placeholder={t("files.find.label")}
+						spellCheck={false}
+						autoCapitalize="off"
+						autoCorrect="off"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						onKeyDown={(e) => {
+							if (isImeKeyEvent(e.nativeEvent)) return;
+							if (e.key === "Escape" && query) {
+								e.stopPropagation();
+								setQuery("");
+							} else if (q) finderKeys.current?.(e);
+						}}
+						className="h-full min-w-0 flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-faint focus-visible:outline-none pointer-coarse:text-base [&::-webkit-search-cancel-button]:hidden"
+					/>
+					{query && (
+						<IconButton
+							icon="close"
+							box="xs"
+							size={12}
+							label={t("files.find.clear")}
+							onClick={() => setQuery("")}
 						/>
-					) : (
-						rootActions.map((a) => (
-							<IconButton
-								key={a.key}
-								icon={a.icon}
-								label={a.label}
-								onClick={a.onSelect}
-							/>
-						))
 					)}
-				</div>
-			)}
+				</label>
+				{action}
+				{add.length > 0 ? (
+					<Menu
+						items={add}
+						trigger={(p) => (
+							<Button
+								variant="soft"
+								size="sm"
+								icon="plus"
+								aria-label={t("files.actions.add")}
+								className="shrink-0 pointer-coarse:h-10"
+								{...p}
+							>
+								<span className="@max-[18rem]:hidden">
+									{t("files.actions.add")}
+								</span>
+							</Button>
+						)}
+					/>
+				) : (
+					source && (
+						<IconButton
+							icon="refresh"
+							label={t("files.actions.refresh")}
+							onClick={refreshAll}
+						/>
+					)
+				)}
+			</div>
 		</div>
 	);
 
+	const empty = rootDir?.status === "ok" && rootDir.entries.length === 0 && !q;
 	const tree =
-		source && rootPath !== undefined ? (
-			<FileTree
-				rootPath={rootPath}
-				dirs={dirs}
-				expanded={expanded}
-				selectedPath={selected}
-				dirtyPaths={draftPaths}
-				gitMarks={gitMarks}
-				caps={{
-					...source.caps,
-					publish: publisher?.sourceId === source.id,
-					toArtifact: artifactImporter?.sourceId === source.id,
-				}}
-				onToggle={(e) => {
-					const open = !expanded[e.path];
-					setExpanded((x) => ({ ...x, [e.path]: open }));
-					if (open) void loadDir(e.path);
-				}}
-				onRetry={(dir) => void loadDir(dir)}
-				onOpen={(e) => select(e.path)}
-				onAction={onAction}
-				onDropFiles={(dir, dt) => {
-					void batchFromDrop(dt, dir).then(
-						(batch) =>
-							run(async () => {
-								if (batch.dropped > 0)
-									throw new Error(
-										t("files.upload.tooMany", { n: batch.dropped }),
-									);
-								if (source) await uploads.enqueue(batch, source);
-							}),
-						setOpError,
-					);
-				}}
-			/>
+		source && rootPath !== undefined && caps ? (
+			<>
+				{empty && (
+					<EmptyState
+						icon="folder"
+						title={t("files.emptyRoot")}
+						action={
+							caps.write &&
+							caps.upload && (
+								<Button
+									variant="accent"
+									icon="upload"
+									onClick={() => onAction("upload", null)}
+								>
+									{t("files.actions.upload")}
+								</Button>
+							)
+						}
+					/>
+				)}
+				<div hidden={empty} className="min-h-full">
+					<FileTree
+						rootPath={rootPath}
+						dirs={dirs}
+						expanded={expanded}
+						selectedPath={selected}
+						dirtyPaths={draftPaths}
+						gitMarks={gitMarks}
+						caps={caps}
+						query={q}
+						onToggle={(e) => {
+							const open = !expanded[e.path];
+							setExpanded((x) => ({ ...x, [e.path]: open }));
+							if (open) void loadDir(e.path);
+						}}
+						onRetry={(dir) => void loadDir(dir)}
+						onOpen={(e) => select(e.path)}
+						onAction={onAction}
+						onDropFiles={(dir, dt) => {
+							void batchFromDrop(dt, dir).then(
+								(batch) =>
+									run(async () => {
+										if (batch.dropped > 0)
+											throw new Error(
+												t("files.upload.tooMany", { n: batch.dropped }),
+											);
+										if (source) await uploads.enqueue(batch, source);
+									}),
+								setOpError,
+							);
+						}}
+					/>
+				</div>
+			</>
 		) : null;
+	const list =
+		q && rootPath !== undefined && finder && finder.sourceId === source?.id
+			? finder.render({
+					query: q,
+					rootPath,
+					fallback: tree,
+					keys: finderKeys,
+					onOpen: (path, line) => {
+						setJump(
+							line === undefined
+								? null
+								: { path, line, n: ++finderJump.current },
+						);
+						select(path);
+					},
+					onReveal: (dir) => {
+						setQuery("");
+						void openDirs([...dirsAbove(dir, rootPath), dir]);
+					},
+				})
+			: tree;
 
 	const viewer =
 		source && selected ? (
@@ -828,7 +890,7 @@ export function FileBrowser({
 		body = (
 			<div className="flex min-h-0 flex-1">
 				<div className="w-72 shrink-0 overflow-y-auto border-border border-r">
-					{tree}
+					{list}
 				</div>
 				<div className="min-w-0 flex-1">{viewer}</div>
 			</div>
@@ -837,13 +899,15 @@ export function FileBrowser({
 		body = selected ? (
 			<div className="min-h-0 flex-1">{viewer}</div>
 		) : (
-			<div className="min-h-0 flex-1 overflow-y-auto">{tree}</div>
+			<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
 		);
 	}
 
 	return (
 		<div ref={hostRef} className="flex h-full min-h-0 flex-col">
-			{header}
+			{/* 列表与内容分两级时，看文件的那一级自带返回和标题，不再压着这一条 */}
+			{(split || !selected) && header}
+			{(split || !selected) && notice}
 			{wait && sourceRoots && (
 				<p className="flex shrink-0 items-center gap-1.5 bg-warn/8 px-3 py-1.5 text-warn text-xs">
 					<Spinner size={12} />

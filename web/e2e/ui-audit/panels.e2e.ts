@@ -231,7 +231,8 @@ surface({
 	noReopen: true,
 	open: async (page) => {
 		const root = await openPanel(page, "files");
-		await root.getByRole("tab", { name: "主目录" }).click();
+		await root.getByRole("button", { name: /^换位置/ }).click();
+		await root.getByRole("menuitemradio", { name: "主目录" }).click();
 		await page.waitForTimeout(800);
 		return root;
 	},
@@ -261,7 +262,7 @@ surface({
 	noReopen: true,
 	open: async (page) => {
 		const root = await openPanel(page, "terminal");
-		const add = root.getByRole("button", { name: "新建终端", exact: true });
+		const add = root.getByRole("button", { name: "新终端", exact: true });
 		for (let i = 0; i < 4; i++) {
 			await add.click();
 			await page.waitForTimeout(300);
@@ -293,7 +294,7 @@ surface({
 	ready: READY,
 	open: async (page) => {
 		const root = await openPanel(page, "portal");
-		await root.getByRole("button", { name: "访问权限", exact: true }).click();
+		await root.getByTestId(/^portal-(public|private)$/).click();
 		return lastOverlay(page);
 	},
 });

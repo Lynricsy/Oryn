@@ -18,7 +18,6 @@ import { useTranslation } from "react-i18next";
 import { useBoxOfOrb } from "../../api/box-queries";
 import { ApiError } from "../../api/client";
 import { usePublishOrbFile } from "../../api/share-queries";
-import { runAction, useAvailableActions } from "../../lib/actions";
 import {
 	agentConfigSource,
 	orbFileSource,
@@ -26,48 +25,46 @@ import {
 } from "../../lib/file-source";
 import { wakeThread } from "../../state/actions";
 import { useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
 import { Icon } from "../ui/icons";
-import { Button, ErrorText, IconButton } from "../ui/primitives";
+import { Button, describeError } from "../ui/primitives";
 import { followThreadOrb } from "./drafts";
 import {
 	type FileArtifactImporter,
 	FileBrowser,
 	type FilePublisher,
 } from "./FileBrowser";
+import { FileFinder } from "./FileFinder";
 import { FileOriginBar } from "./FileOriginBar";
 import { useWorkspaceActivity } from "./hooks";
 import { useFileToArtifact } from "./to-artifact";
 
-/** 「唤醒以编辑」：唤醒线程的 orb（与桌面面板、线程头部同一个 `wake`）。 */
+/** 「唤醒」：唤醒线程的 orb（与桌面面板、线程头部同一个 `wake`）。 */
 function WakeButton({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<unknown>(null);
 	return (
-		<>
-			<Button
-				size="sm"
-				variant="ghost"
-				icon="play"
-				busy={busy}
-				onClick={async () => {
-					setBusy(true);
-					setError(null);
-					try {
-						await wakeThread(threadId);
-					} catch (e) {
-						setError(e);
-					} finally {
-						setBusy(false);
-					}
-				}}
-			>
-				{t("files.offline.wake")}
-			</Button>
-			<ErrorText error={error} />
-		</>
+		<Button
+			size="sm"
+			variant="accent"
+			icon="play"
+			className="shrink-0 pointer-coarse:h-10"
+			busy={busy}
+			onClick={async () => {
+				setBusy(true);
+				try {
+					await wakeThread(threadId);
+				} catch (e) {
+					showToast({ text: describeError(e, t), tone: "err" });
+				} finally {
+					setBusy(false);
+				}
+			}}
+		>
+			{t("files.offline.wake")}
+		</Button>
 	);
 }
 
@@ -162,21 +159,6 @@ export default function FilesPanel({
 		(dirty: boolean) => uiStore.getState().noteFileDirty(threadId, dirty),
 		[threadId],
 	);
-	// 手机上没有快捷键：页头给出入口
-	const actions = useAvailableActions();
-	const tools = (["quickOpen", "searchContent"] as const).flatMap((id) => {
-		const action = actions.find((a) => a.id === id);
-		return action
-			? [
-					<IconButton
-						key={id}
-						icon={action.icon}
-						label={t(action.title)}
-						onClick={() => runAction(id)}
-					/>,
-				]
-			: [];
-	});
 	// 从转录 / 改动列表等处请求打开的文件（`uiStore.openFile`）
 	const openPath = useUi((s) => s.fileSel[threadId]);
 	return (
@@ -186,13 +168,6 @@ export default function FilesPanel({
 					<Icon name="info" size={13} className="shrink-0" />
 					{t("files.orbDeleted")}
 				</p>
-			)}
-			{offline && (
-				<div className="flex shrink-0 items-center gap-2 bg-raised py-1 pr-1 pl-3 text-muted text-xs">
-					<Icon name="info" size={13} className="shrink-0" />
-					<span className="min-w-0 flex-1">{t("files.offline.banner")}</span>
-					{wakeAction}
-				</div>
 			)}
 			{agentSaved && (
 				<div className="flex shrink-0 items-center gap-2 bg-ok/10 py-1 pr-1 pl-3 text-ok-ink text-xs">
@@ -221,7 +196,24 @@ export default function FilesPanel({
 					openPath={openPath}
 					onOpened={(n) => uiStore.getState().clearFileSel(threadId, n)}
 					onDirtyChange={onDirtyChange}
-					tools={tools}
+					action={offline ? wakeAction : undefined}
+					notice={
+						offline && (
+							<p className="mx-2.5 mb-1.5 rounded-md bg-raised px-3 py-1.5 text-muted text-xs">
+								{t("files.offline.banner")}
+							</p>
+						)
+					}
+					finder={
+						orbId
+							? {
+									sourceId: `orb:${orbId}`,
+									render: (p) => (
+										<FileFinder threadId={threadId} orbId={orbId} {...p} />
+									),
+								}
+							: undefined
+					}
 					// 停机预览没有 git：只在 orb 在线时请求（bg，不唤醒）
 					git={
 						orbId && !offline

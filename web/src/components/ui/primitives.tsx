@@ -1464,18 +1464,26 @@ export function EmptyState({
 	icon,
 	title,
 	children,
+	action,
+	tone = "neutral",
 }: {
 	icon: IconName;
 	title: ReactNode;
 	children?: ReactNode;
+	/** 说明下面的一个动作 */
+	action?: ReactNode;
+	tone?: "neutral" | "err";
 }) {
 	return (
 		<div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center text-muted">
-			<span className="grid h-11 w-11 place-items-center rounded-full bg-inset">
-				<Icon name={icon} size={20} className="text-faint" />
+			<span
+				className={`grid h-11 w-11 place-items-center rounded-full ${tone === "err" ? "bg-err/10 text-err" : "bg-inset text-faint"}`}
+			>
+				<Icon name={icon} size={20} />
 			</span>
 			<div className="font-medium text-fg text-sm">{title}</div>
 			{children && <div className="max-w-sm text-sm">{children}</div>}
+			{action && <div className="mt-1.5">{action}</div>}
 		</div>
 	);
 }

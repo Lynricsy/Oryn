@@ -44,31 +44,40 @@ function Harness({
 	onOpen: (path: string) => void;
 	onToggle: (path: string) => void;
 }) {
+	const [query, setQuery] = useState("");
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	return (
-		<FileTree
-			rootPath="/r"
-			dirs={DIRS}
-			expanded={expanded}
-			selectedPath={null}
-			dirtyPaths={dirtyPaths}
-			gitMarks={gitMarks}
-			caps={{
-				write: true,
-				mkdir: true,
-				rename: true,
-				upload: true,
-				download: true,
-			}}
-			onToggle={(e) => {
-				onToggle(e.path);
-				setExpanded((x) => ({ ...x, [e.path]: !x[e.path] }));
-			}}
-			onRetry={() => {}}
-			onOpen={(e) => onOpen(e.path)}
-			onAction={() => {}}
-			onDropFiles={() => {}}
-		/>
+		<>
+			<input
+				type="search"
+				value={query}
+				onChange={(e) => setQuery(e.target.value)}
+			/>
+			<FileTree
+				query={query}
+				rootPath="/r"
+				dirs={DIRS}
+				expanded={expanded}
+				selectedPath={null}
+				dirtyPaths={dirtyPaths}
+				gitMarks={gitMarks}
+				caps={{
+					write: true,
+					mkdir: true,
+					rename: true,
+					upload: true,
+					download: true,
+				}}
+				onToggle={(e) => {
+					onToggle(e.path);
+					setExpanded((x) => ({ ...x, [e.path]: !x[e.path] }));
+				}}
+				onRetry={() => {}}
+				onOpen={(e) => onOpen(e.path)}
+				onAction={() => {}}
+				onDropFiles={() => {}}
+			/>
+		</>
 	);
 }
 
@@ -89,6 +98,8 @@ function setup(dirtyPaths: string[] = [], gitMarks: GitMarks | null = null) {
 	return { onOpen, onToggle };
 }
 
+const type = (value: string) =>
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
 const item = (name: string) => screen.getByRole("treeitem", { name });
 const focused = () => document.activeElement?.getAttribute("data-path");
 
@@ -212,14 +223,14 @@ describe("FileTree Git 标记与过滤", () => {
 		],
 	});
 
-	it("按 GitStatus 标出已改 / 未跟踪 / 冲突，目录标「含有改动」；与未保存标记互不混用", () => {
+	it("按 GitStatus 标出已改 / 未跟踪 / 冲突，收起的目录写里面改了几个；与未保存标记互不混用", () => {
 		expect(marks?.files.has("/r/gone.txt")).toBe(false);
 		setup(["/r/a.txt"], marks);
 		const git = (name: string) =>
 			item(name).querySelector("[data-git]")?.getAttribute("aria-label");
 		expect(git("a.txt")).toBe(i18n.t("review.git.modified"));
 		expect(git("b.txt")).toBe(i18n.t("review.git.untracked"));
-		expect(git("src")).toBe(i18n.t("review.git.dir"));
+		expect(git("src")).toBe(i18n.t("files.git.dirLabel", { count: 1 }));
 		fireEvent.click(item("src"));
 		expect(git("main.ts")).toBe(i18n.t("review.git.conflicted"));
 		// 未保存草稿另有圆点，Git 标记只看 GitStatus
@@ -234,19 +245,16 @@ describe("FileTree Git 标记与过滤", () => {
 		setup();
 		const names = () =>
 			screen.getAllByRole("treeitem").map((i) => i.getAttribute("aria-label"));
-		const box = screen.getByRole("searchbox", {
-			name: i18n.t("review.filter.label"),
-		});
-		fireEvent.change(box, { target: { value: "MAIN" } });
+		type("MAIN");
 		expect(names()).toEqual(["src", "main.ts"]);
-		fireEvent.change(box, { target: { value: "src" } });
+		type("src");
 		expect(names()).toEqual(["src"]);
 		fireEvent.click(item("src"));
 		expect(names()).toEqual(["src", "main.ts"]);
-		fireEvent.change(box, { target: { value: "nothing" } });
+		type("nothing");
 		expect(screen.queryAllByRole("treeitem")).toEqual([]);
 		expect(screen.getByText(i18n.t("review.filter.empty"))).toBeInTheDocument();
-		fireEvent.keyDown(box, { key: "Escape" });
+		type("");
 		expect(names()).toEqual(["src", "main.ts", "a.txt", "b.txt"]);
 	});
 });

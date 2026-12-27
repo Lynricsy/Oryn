@@ -17,7 +17,7 @@ export interface GitMarks {
 	/** 绝对路径 → 标记 */
 	files: ReadonlyMap<string, GitMark>;
 	/** 含有改动的目录（绝对路径，不含仓库根） */
-	dirs: ReadonlySet<string>;
+	dirs: ReadonlyMap<string, number>;
 }
 
 /** 文件树只分四类：重命名 / 类型变化算已改，复制算新增；已删除的文件不在树上。 */
@@ -43,7 +43,7 @@ export function gitMarksOf(status: GitStatus): GitMarks | null {
 	const root = status.root;
 	if (!status.repo || !root) return null;
 	const files = new Map<string, GitMark>();
-	const dirs = new Set<string>();
+	const dirs = new Map<string, number>();
 	for (const f of status.files) {
 		const mark = MARK[f.status];
 		if (!mark) continue;
@@ -54,7 +54,7 @@ export function gitMarksOf(status: GitStatus): GitMarks | null {
 			p !== root && p !== "" && isWithin(p, root);
 			p = parentPath(p)
 		)
-			dirs.add(p);
+			dirs.set(p, (dirs.get(p) ?? 0) + 1);
 	}
 	return { files, dirs };
 }

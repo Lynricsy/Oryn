@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { handleOrbFetch, resetOrbFs } from "../../mock/orbfs";
+import { realtime } from "../../realtime/socket";
 import { getThreadStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { discardDraft, draftKey, editDraft } from "./drafts";
@@ -92,6 +93,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 /** 面板里的「发布为公开链接」用到 TanStack Query 的 mutation，需要 QueryClient。 */
@@ -104,19 +106,33 @@ function renderPanel(threadId: string, orbId?: string, projectId?: string) {
 	);
 }
 
-const tab = (key: string) => screen.findByRole("tab", { name: t(key) });
+/** 「换位置」按钮；`now` 给了就等到它显示那个位置 */
+const switcher = (now?: string) =>
+	screen.findByRole("button", {
+		name: now ? t("files.roots.switch", { name: t(now) }) : /^换位置/,
+	});
+/** 打开「换位置」，返回各项 */
+async function places() {
+	const at = await switcher();
+	if (at.getAttribute("aria-expanded") !== "true") fireEvent.click(at);
+	return screen.getAllByRole("menuitemradio");
+}
+const goTo = async (key: string) => {
+	const at = (await places()).find((el) => el.textContent?.startsWith(t(key)));
+	if (!at) throw new Error(key);
+	fireEvent.click(at);
+};
+const names = (items: HTMLElement[]) => items.map((el) => el.textContent);
 
 describe("FilesPanel", () => {
-	it("有 orb：根切换器为 Workspace | Home | Agent 配置，默认打开工作区", async () => {
+	it("有 orb：能换到工作区、主目录、Agent 配置，默认打开工作区", async () => {
 		renderPanel("T-f1", ORB);
-		expect(await tab("files.roots.workspace")).toHaveAttribute(
-			"aria-selected",
-			"true",
-		);
-		expect(await tab("files.roots.home")).toBeInTheDocument();
-		expect(await tab("files.roots.agentConfig")).toBeInTheDocument();
+		await switcher("files.roots.workspace");
 		expect(await screen.findByText("README.md")).toBeInTheDocument();
-		fireEvent.click(await tab("files.roots.agentConfig"));
+		await waitFor(async () => {
+			expect(names(await places())).toHaveLength(3);
+		});
+		await goTo("files.roots.agentConfig");
 		expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
 	});
 
@@ -129,7 +145,7 @@ describe("FilesPanel", () => {
 			}),
 		);
 		const view = renderPanel("T-dirty", ORB);
-		await tab("files.roots.workspace");
+		await switcher("files.roots.workspace");
 		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
 		const key = draftKey(`orb:${ORB}`, `${REPO}/README.md`);
 		const other = draftKey(`orb:${ORB}`, `${REPO}/src/main.ts`);
@@ -152,37 +168,133 @@ describe("FilesPanel", () => {
 	it("orb 已删除：只剩 Agent 配置并提示", async () => {
 		renderPanel("T-f2");
 		expect(await screen.findByText(t("files.orbDeleted"))).toBeInTheDocument();
-		expect(await tab("files.roots.agentConfig")).toBeInTheDocument();
-		expect(
-			screen.queryByRole("tab", { name: t("files.roots.workspace") }),
-		).toBeNull();
+		// 只剩一个位置时不给「换位置」
+		expect(screen.queryByRole("button", { name: /^换位置/ })).toBeNull();
 		expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
 	});
 
 	it("旧版 orbd：提示新建线程，Agent 配置仍可用", async () => {
 		renderPanel("T-f3", "orb-old00000000000000000000e4");
 		expect(await screen.findByText(t("files.outdated"))).toBeInTheDocument();
-		expect(await tab("files.roots.agentConfig")).toBeInTheDocument();
+		expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
 	});
 
 	it("线程属于项目：Agent 配置之前多一个项目 Agent 配置根，列的是该项目的配置", async () => {
 		renderPanel("T-f5", ORB, "prj_a");
-		await tab("files.roots.agentConfig");
-		expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
+		await screen.findByText("README.md");
+		expect(names(await places())).toEqual([
 			t("files.roots.workspace"),
 			t("files.roots.home"),
 			t("files.roots.projectAgentConfig"),
 			t("files.roots.agentConfig"),
 		]);
-		fireEvent.click(await tab("files.roots.projectAgentConfig"));
+		await goTo("files.roots.projectAgentConfig");
 		expect(await screen.findByText("rules")).toBeInTheDocument();
 		expect(screen.queryByText("AGENTS.md")).toBeNull();
 	});
 
 	it("线程属于项目但 orb 已删除：两份 Agent 配置都在", async () => {
 		renderPanel("T-f6", undefined, "prj_a");
-		expect(await tab("files.roots.projectAgentConfig")).toBeInTheDocument();
-		expect(await tab("files.roots.agentConfig")).toBeInTheDocument();
+		expect(names(await places())).toEqual([
+			t("files.roots.projectAgentConfig"),
+			t("files.roots.agentConfig"),
+		]);
+	});
+
+	describe("搜文件", () => {
+		const candidate = (path: string) => ({
+			value: `@${path}`,
+			label: path,
+			group: "files",
+		});
+		const hit = {
+			files: [
+				{
+					path: "src/main.ts",
+					matches: [
+						{ line: 3, text: "export function main()", start: 16, end: 20 },
+						{ line: 7, text: "main();", start: 0, end: 4 },
+					],
+				},
+			],
+			truncated: false,
+		};
+		const seed = async (threadId: string) => {
+			getThreadStore(threadId)
+				.getState()
+				.patchLocal({ orb: { id: ORB, state: "ready" } as Orb });
+			const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue({
+				items: [candidate("src/"), candidate("src/main.ts ")],
+			} as never);
+			renderPanel(threadId, ORB);
+			await screen.findByText("README.md");
+			return cmd;
+		};
+		const type = (value: string) =>
+			fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+
+		it("按文件名搜整个仓库，不限已展开的目录；目录在树里展开，文件打开", async () => {
+			const cmd = await seed("T-find1");
+			type("main");
+			const file = await screen.findByRole("option", { name: /main\.ts/ });
+			expect(cmd).toHaveBeenCalledWith(
+				"T-find1",
+				expect.objectContaining({ token: "@main", lock: "files" }),
+			);
+			// 键盘不用离开搜索框：往上绕到末尾的目录 src，回车在树里展开它
+			fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowUp" });
+			fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+			expect(
+				await screen.findByRole("treeitem", { name: "main.ts" }),
+			).toBeInTheDocument();
+			expect(file).not.toBeInTheDocument();
+			expect(screen.getByRole("searchbox")).toHaveValue("");
+
+			type("main");
+			fireEvent.click(await screen.findByRole("option", { name: /main\.ts/ }));
+			await waitFor(() =>
+				expect(
+					JSON.parse(localStorage.getItem("oryn.files.thread.T-find1") ?? "{}")
+						.selected,
+				).toBe(`${REPO}/src/main.ts`),
+			);
+		});
+
+		it("按内容搜：列出命中的行，回车打开选中的那条，搜索还留着", async () => {
+			const real = globalThis.fetch;
+			vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+				const url = input instanceof Request ? input.url : String(input);
+				if (new URL(url, "http://x").pathname.endsWith("/fs/search"))
+					return Response.json(hit);
+				return real(input);
+			});
+			await seed("T-find2");
+			type("main");
+			fireEvent.click(
+				screen.getByRole("button", { name: t("files.find.text") }),
+			);
+			expect(await screen.findAllByRole("option")).toHaveLength(2);
+			fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
+			fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+			await waitFor(() =>
+				expect(
+					JSON.parse(localStorage.getItem("oryn.files.thread.T-find2") ?? "{}")
+						.selected,
+				).toBe(`${REPO}/src/main.ts`),
+			);
+			expect(screen.getByRole("searchbox")).toHaveValue("main");
+		});
+
+		it("主目录不在仓库里：在已读到的目录里筛，不去问仓库", async () => {
+			const cmd = await seed("T-find3");
+			await goTo("files.roots.home");
+			await screen.findByRole("treeitem", { name: "workspace" });
+			type("nothing");
+			expect(
+				await screen.findByText(t("review.filter.empty")),
+			).toBeInTheDocument();
+			expect(cmd).not.toHaveBeenCalled();
+		});
 	});
 
 	it("agent 回合结束后 1s 防抖刷新已展开的目录", async () => {
@@ -219,26 +331,20 @@ describe("FilesPanel", () => {
 			expect(await screen.findByText("README.md")).toBeInTheDocument();
 			expect(offlineCalls).toContain(`/api/v1/orbs/${ORB}/fs/roots`);
 			expect(offlineCalls).toContain(`/api/v1/orbs/${ORB}/fs/list`);
-			for (const key of [
-				"files.actions.newFile",
-				"files.actions.newFolder",
-				"files.actions.upload",
-			])
-				expect(screen.queryByRole("button", { name: t(key) })).toBeNull();
+			const add = { name: t("files.actions.add") };
+			expect(screen.queryByRole("button", add)).toBeNull();
 
 			act(() => setOrbState("T-off1", ORB, "starting"));
 			await waitFor(() =>
 				expect(screen.queryByText(t("files.offline.banner"))).toBeNull(),
 			);
-			expect(
-				await screen.findByRole("button", { name: t("files.actions.newFile") }),
-			).toBeInTheDocument();
+			expect(await screen.findByRole("button", add)).toBeInTheDocument();
 			const before = offlineCalls.length;
 			expect(await screen.findByText("README.md")).toBeInTheDocument();
 			expect(offlineCalls).toHaveLength(before);
 		});
 
-		it("「唤醒以编辑」唤醒该线程的 orb", async () => {
+		it("「唤醒」唤醒该线程的 orb", async () => {
 			setOrbState("T-off2", ORB, "stopped");
 			renderPanel("T-off2", ORB);
 			fireEvent.click(
@@ -256,7 +362,7 @@ describe("FilesPanel", () => {
 			expect(
 				screen.getAllByRole("button", { name: t("files.offline.wake") }),
 			).toHaveLength(2);
-			expect(await tab("files.roots.agentConfig")).toBeInTheDocument();
+			expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
 		});
 	});
 });

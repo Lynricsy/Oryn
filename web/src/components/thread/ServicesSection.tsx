@@ -35,7 +35,7 @@ type ServiceStatus = Schemas["OrbServiceStatus"];
 /** 日志对话框的轮询间隔。 */
 export const SERVICE_LOG_POLL_MS = 3_000;
 
-const STATUS_TONE: Record<ServiceStatus, Tone> = {
+export const SERVICE_TONE: Record<ServiceStatus, Tone> = {
 	running: "ok",
 	starting: "warn",
 	backoff: "warn",
@@ -60,7 +60,7 @@ const TONE_RANK: Partial<Record<Tone, number>> = { err: 0, warn: 1, ok: 2 };
 /** 出故障（失败或未就绪）的服务；orb 不是 `ready` 时服务状态不作数，返回空。 */
 export function faultyServices(orb: Orb): OrbService[] {
 	if (orb.state !== "ready") return [];
-	return (orb.services ?? []).filter((s) => STATUS_TONE[s.status] === "err");
+	return (orb.services ?? []).filter((s) => SERVICE_TONE[s.status] === "err");
 }
 
 export function ServiceLogDialog({
@@ -163,7 +163,7 @@ function ServiceRow({
 			<div className="flex h-8 min-w-0 items-center gap-2">
 				<span title={status} className="inline-flex">
 					<StatusDot
-						tone={ready ? STATUS_TONE[s.status] : "neutral"}
+						tone={ready ? SERVICE_TONE[s.status] : "neutral"}
 						label={status}
 					/>
 				</span>
@@ -262,7 +262,7 @@ function ServiceTag({
 }): ReactNode {
 	const { t } = useTranslation();
 	const status = t(`services.status.${s.status}`);
-	const tone = ready ? STATUS_TONE[s.status] : "neutral";
+	const tone = ready ? SERVICE_TONE[s.status] : "neutral";
 	if (tone === "ok")
 		return (
 			<InfoTag title={status}>
@@ -321,7 +321,7 @@ export function ServicesRow({
 	const ready = orb.state === "ready";
 	const portalPorts = new Set((orb.portals ?? []).map((p) => p.port));
 	const rank = (s: OrbService) =>
-		ready ? (TONE_RANK[STATUS_TONE[s.status]] ?? 3) : 3;
+		ready ? (TONE_RANK[SERVICE_TONE[s.status]] ?? 3) : 3;
 	const tags = services
 		.toSorted((a, b) => rank(a) - rank(b))
 		.map((s) => ({

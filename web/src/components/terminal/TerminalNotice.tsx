@@ -1,65 +1,57 @@
 /**
- * 当前终端不在线时的提示条：进程退出 / 被终止，或随 agent（Core）重启结束（`lost`）。
- * `lost` 时给「在此目录新开终端」：只按会话信息里的工作目录开一个新 shell，绝不重跑上一条命令。
+ * 当前终端已经结束时画面下方的一条：怎么结束的，和「新终端」。
+ * 新终端开在同一个工作目录里，绝不重跑上一条命令。占自己的位置，不盖住最后几行输出。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type TerminalEntry, terminalHub } from "../../state/terminals";
-import { Callout } from "../ui/data";
 import { Button } from "../ui/primitives";
+import { terminalTitle } from "./terminal-title";
 
 export function TerminalNotice({
 	threadId,
-	terminalId,
 	entry,
 }: {
 	threadId: string;
-	terminalId: string;
 	entry: TerminalEntry;
 }): ReactNode {
 	const { t } = useTranslation();
 	if (entry.status === "live") return null;
-	const lost = entry.status === "lost";
-	const text = lost
-		? t("terminal.lost")
-		: entry.info.exitCode === undefined
-			? t("terminal.killed")
-			: t("terminal.exited", { code: entry.info.exitCode });
+	const { exitCode: code, cwd } = entry.info;
+	const name = terminalTitle(entry.info);
+	const how =
+		entry.status === "lost"
+			? "lost"
+			: code === undefined
+				? "killed"
+				: code === 0
+					? "ended"
+					: "exited";
 	return (
-		<div data-testid="terminal-notice" className="shrink-0 px-2 pt-2">
-			<Callout
-				tone={lost ? "err" : "neutral"}
-				icon={lost ? "alert" : "info"}
-				actions={
-					<>
-						{/* 只在原目录开一个新 shell，不重跑上一条命令 */}
-						{lost && (
-							<Button
-								size="sm"
-								variant="secondary"
-								icon="terminal"
-								className="-my-1"
-								title={entry.info.cwd}
-								onClick={() =>
-									void terminalHub.newShell(threadId, entry.info.cwd)
-								}
-							>
-								{t("terminal.reopenHere")}
-							</Button>
-						)}
-						<Button
-							size="sm"
-							variant="ghost"
-							className="-my-1"
-							onClick={() => void terminalHub.close(threadId, terminalId)}
-						>
-							{t("terminal.dismiss")}
-						</Button>
-					</>
-				}
+		<div
+			data-testid="terminal-notice"
+			role="status"
+			className="mx-2.5 mb-2.5 flex shrink-0 items-center gap-3 rounded-lg bg-panel py-2 pr-2 pl-3.5 shadow-sm ring-1 ring-border"
+		>
+			<div className="min-w-0 flex-1">
+				<p className="m-0 truncate font-medium text-fg text-sm" title={name}>
+					{t(`terminal.${how}`, { name })}
+				</p>
+				{how === "exited" && (
+					<p className="m-0 text-muted text-xs tabular-nums">
+						{t("terminal.exitCode", { code })}
+					</p>
+				)}
+			</div>
+			<Button
+				variant={how === "ended" ? "soft" : "accent"}
+				icon="plus"
+				title={cwd}
+				className="shrink-0 pointer-coarse:h-10"
+				onClick={() => void terminalHub.newShell(threadId, cwd)}
 			>
-				{text}
-			</Callout>
+				{t("terminal.newShell")}
+			</Button>
 		</div>
 	);
 }

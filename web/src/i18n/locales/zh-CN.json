@@ -7696,9 +7696,9 @@
 	},
 	"terminal": {
 		"title": "终端",
-		"newShell": "新建终端",
+		"newShell": "新终端",
 		"close": "关闭终端",
-		"empty": "没有终端。",
+		"empty": "还没有终端",
 		"opening": "正在打开终端…",
 		"offline": "orb 未运行",
 		"offlineHint": "orb 当前{{state}}，唤醒后即可使用终端。",
@@ -7707,10 +7707,9 @@
 		"agentStarting": "等待 agent 启动…",
 		"orbGone": "该线程的 orb 已删除，终端不可用。",
 		"wake": "唤醒",
-		"exited": "进程已退出，退出码 {{code}}。",
-		"killed": "进程已被终止。",
-		"lost": "终端进程已随 agent 重启结束。",
-		"reopenHere": "在此目录新开终端",
+		"exited": "{{name}} 出错退出",
+		"killed": "{{name}} 被强制结束",
+		"lost": "agent 重启，{{name}} 断开了",
 		"search": {
 			"action": "终端搜索",
 			"placeholder": "搜索终端输出",
@@ -7739,7 +7738,6 @@
 			"unsafeHint": "终端没有开启 bracketed paste，每个换行都会让前面那行立即执行。「插入」只接受单行内容：请把内容编辑成一行，或点「执行」直接运行。",
 			"emptyHint": "没有可插入的内容。"
 		},
-		"dismiss": "关闭",
 		"syncFailed": "终端同步失败：{{message}}",
 		"needsInput": "等待输入",
 		"keyBar": "终端按键",
@@ -7752,7 +7750,9 @@
 			"background": "后台",
 			"session": "会话"
 		},
-		"searchProject": "在项目里搜索"
+		"searchProject": "在项目里搜索",
+		"ended": "{{name}} 结束了",
+		"exitCode": "退出码 {{code}}"
 	},
 	"files": {
 		"roots": {
@@ -7762,14 +7762,15 @@
 			"projectAgentConfig": "项目 Agent 配置",
 			"fsRoot": "根目录",
 			"repo": "仓库",
-			"linked": "关联仓库"
+			"linked": "关联仓库",
+			"switch": "换位置，现在是 {{name}}"
 		},
 		"orbDeleted": "orb 已删除，只能查看 Agent 配置。",
 		"agentConfigSaved": "已保存。Agent 配置对新 orb 与下次唤醒生效。",
 		"waking": "正在唤醒 orb…",
 		"offline": {
-			"banner": "orb 已停机：只读浏览，不会唤醒。",
-			"wake": "唤醒以编辑",
+			"banner": "机器停着，只能看",
+			"wake": "唤醒",
 			"indexing": "正在读取停机 orb 的文件索引…",
 			"unsupported": "这台 orb 的节点不支持停机预览；唤醒后可浏览文件。",
 			"providerUnavailable": "节点不在线，暂时无法读取停机的 orb。"
@@ -7795,8 +7796,8 @@
 			"copyPath": "复制路径",
 			"toArtifact": "转为 Artifact",
 			"refresh": "刷新",
-			"menu": "新建、上传与刷新",
-			"more": "{{name}} 的操作"
+			"more": "{{name}} 的操作",
+			"add": "添加"
 		},
 		"dialog": {
 			"newFileTitle": "新建文件",
@@ -8015,7 +8016,30 @@
 				"rejected": "已拒绝",
 				"cancelled": "已取消"
 			}
-		}
+		},
+		"git": {
+			"modified": "改",
+			"added": "新",
+			"untracked": "新",
+			"conflicted": "冲突",
+			"dir": "改 {{count}}",
+			"dirLabel_one": "里面改了 {{count}} 个文件",
+			"dirLabel_other": "里面改了 {{count}} 个文件"
+		},
+		"find": {
+			"label": "搜文件",
+			"clear": "清空",
+			"by": "搜哪里",
+			"name": "文件名",
+			"text": "内容",
+			"results": "搜索结果",
+			"countMore": "前 {{count}} 个",
+			"more": "更多条件",
+			"empty": "没找到「{{q}}」",
+			"count_one": "{{count}} 个",
+			"count_other": "{{count}} 个"
+		},
+		"emptyRoot": "这里还没有文件"
 	},
 	"changes": {
 		"repo": {
@@ -8200,12 +8224,12 @@
 		"forward": "前进",
 		"reload": "刷新",
 		"path": "路径",
-		"links": "链接",
+		"links": "换一个服务，现在是 {{name}}",
 		"copyUrl": "复制链接",
 		"openNew": "在新窗口打开",
-		"access": "访问权限",
-		"private": "仅你可访问",
-		"publicUntil": "公开至 {{at}}",
+		"access": "谁能打开：{{who}}",
+		"private": "仅自己",
+		"publicUntil": "公开到 {{at}}",
 		"frameTitle": "Portal：{{title}}",
 		"disabledTitle": "Portal 未启用",
 		"disabledHint": "控制面没有配置 portal_domain，服务无法从浏览器访问。在 orynd.yaml 里设置 portal_domain 后重启 orynd。",
@@ -8230,7 +8254,15 @@
 			"3h": "3 小时",
 			"1d": "1 天",
 			"7d": "7 天"
-		}
+		},
+		"open": "打开",
+		"more": "更多",
+		"log": "看日志",
+		"stopped": "{{name}} 没在运行",
+		"start": "启动",
+		"failed": "{{name}} 没跑起来",
+		"starting": "{{name}} 正在启动",
+		"restarting": "{{name}} 正在重启"
 	},
 	"procTop": {
 		"title": {

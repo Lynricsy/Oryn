@@ -1,5 +1,5 @@
 /**
- * Terminal 标签（计划 M3 2.5）：子标签（标题、状态点、关闭、`+` 新建）+ 当前终端的 xterm 视图。
+ * Terminal 标签（计划 M3 2.5）：子标签（标题、状态点、关闭）、「新终端」+ 当前终端的 xterm 视图。
  * 挂载即「可见」：开启 `term.watch` 并经 list + snapshot 同步；卸载即关闭。
  * orb 未运行时显示遮罩 +「唤醒」；进程退出 / agent 重启导致会话终止时保留画面并提示。
  */
@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 import { focusKeys } from "../../lib/roving";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { useCoarsePointer } from "../../lib/viewport";
-import type { RpcTerminalInfo } from "../../omp/types";
 import {
 	type TerminalEntry,
 	terminalHub,
@@ -22,13 +21,13 @@ import {
 	Button,
 	EmptyState,
 	ErrorText,
-	IconButton,
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
 import { TerminalKeyBar } from "./TerminalKeyBar";
 import { TerminalNotice } from "./TerminalNotice";
 import { TerminalView } from "./TerminalView";
+import { terminalTitle } from "./terminal-title";
 import { createXterm } from "./xterm";
 
 terminalHub.setTermFactory(createXterm);
@@ -56,15 +55,12 @@ const BEAD_ANIMATED: Record<string, true> = {
 	freezing: true,
 };
 
-function titleOf(info: RpcTerminalInfo): string {
-	return info.title || info.kind;
-}
-
-/** 标签上的状态点：等待输入→琥珀脉冲，运行→绿，失联→红，其余→中性。 */
+/** 标签上的状态点：等待输入→琥珀脉冲，运行→绿，失联、被终止或非零退出→红，其余→中性。 */
 function tabTone(entry: TerminalEntry): { tone: Tone; pulse?: boolean } {
 	if (entry.attention) return { tone: "warn", pulse: true };
 	if (entry.status === "live") return { tone: "ok" };
-	if (entry.status === "lost") return { tone: "err" };
+	if (entry.status === "lost" || entry.info.exitCode !== 0)
+		return { tone: "err" };
 	return { tone: "neutral" };
 }
 
@@ -129,7 +125,7 @@ function Offline({ threadId }: { threadId: string }) {
 	return (
 		<div
 			data-testid="terminal-offline"
-			className="absolute inset-2 z-10 flex flex-col items-center justify-center gap-3 rounded-lg bg-panel/85 p-6 text-center backdrop-blur-sm"
+			className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-panel/85 p-6 text-center backdrop-blur-sm"
 		>
 			{orb && state !== "deleted" ? (
 				<OrbBead state={state} size={40} />
@@ -180,7 +176,10 @@ export default function TerminalPanel({
 			}}
 		>
 			{/* 标签多了只在标签区内横向滚动；「新建终端」钉在右侧，不随标签被挤出可视区 */}
-			<div className="flex shrink-0 items-center gap-0.5 border-border border-b px-1.5 py-1.5">
+			<div
+				hidden={order.length === 0}
+				className="flex shrink-0 items-center gap-1 border-border border-b px-2.5 py-1.5"
+			>
 				<div
 					ref={tabsRef}
 					role="tablist"
@@ -196,25 +195,27 @@ export default function TerminalPanel({
 						return (
 							<div
 								key={id}
-								className={`group flex shrink-0 items-center rounded-md transition-colors duration-150 ${selected ? "bg-hover" : "hover:bg-hover/60"}`}
+								className={`group flex shrink-0 items-center rounded-md pointer-coarse:min-h-10 transition-colors duration-150 ${selected ? "bg-hover" : "hover:bg-hover/60"}`}
 							>
 								<button
 									type="button"
 									role="tab"
 									aria-selected={selected}
 									data-terminal-tab={id}
-									title={`${titleOf(e.info)} · ${t(`terminal.kind.${e.info.kind}`)}${e.attention ? ` · ${t("terminal.needsInput")}` : ""}`}
-									className={tabClass(selected)}
+									title={`${terminalTitle(e.info)} · ${t(`terminal.kind.${e.info.kind}`)}${e.attention ? ` · ${t("terminal.needsInput")}` : ""}`}
+									className={`${tabClass(selected)} pointer-coarse:h-10`}
 									onClick={() => terminalHub.activate(threadId, id)}
 								>
 									<StatusDot tone={dot.tone} pulse={dot.pulse} />
-									<span className="max-w-36 truncate">{titleOf(e.info)}</span>
+									<span className="max-w-36 truncate">
+										{terminalTitle(e.info)}
+									</span>
 								</button>
 								<button
 									type="button"
 									aria-label={t("terminal.close")}
 									title={t("terminal.close")}
-									className={`-ml-1.5 mr-0.5 inline-flex h-5 w-5 items-center justify-center rounded text-faint transition-opacity hover:bg-active hover:text-fg ${selected ? "" : "opacity-60 group-hover:opacity-100"}`}
+									className={`tap relative -ml-1.5 mr-1 inline-flex h-5 w-5 items-center justify-center rounded text-faint transition-opacity hover:bg-active hover:text-fg ${selected ? "" : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:hidden"}`}
 									onClick={() => void terminalHub.close(threadId, id)}
 								>
 									<Icon name="close" size={11} />
@@ -223,17 +224,23 @@ export default function TerminalPanel({
 						);
 					})}
 				</div>
-				<IconButton
-					icon="plus"
-					box="sm"
-					label={t("terminal.newShell")}
-					disabled={offline}
-					onClick={() => void terminalHub.newShell(threadId)}
-				/>
 				{syncing && (
-					<span className="ml-auto pr-1 text-faint">
+					<span className="ml-auto shrink-0 px-1 text-faint">
 						<Spinner size={12} />
 					</span>
+				)}
+				{/* 当前终端结束后，下面那条里有「新终端」，这里就不再摆一个 */}
+				{active?.status === "live" && (
+					<Button
+						variant="ghost"
+						size="sm"
+						icon="plus"
+						className={`shrink-0 text-fg! pointer-coarse:h-10 ${syncing ? "" : "ml-auto"}`}
+						disabled={offline}
+						onClick={() => void terminalHub.newShell(threadId)}
+					>
+						{t("terminal.newShell")}
+					</Button>
 				)}
 			</div>
 			{error && !offline && (
@@ -243,36 +250,44 @@ export default function TerminalPanel({
 					</Callout>
 				</div>
 			)}
-			{active && activeId && (
-				<TerminalNotice
-					threadId={threadId}
-					terminalId={activeId}
-					entry={active}
-				/>
-			)}
-			<div className="relative min-h-0 flex-1 p-2">
-				<div className="h-full overflow-hidden rounded-lg border border-border bg-inset p-1.5">
-					{active && activeId ? (
-						<TerminalView
-							key={activeId}
-							threadId={threadId}
-							terminalId={activeId}
-							autoFocus={!coarse}
-						/>
+			<div className="relative flex min-h-0 flex-1 flex-col">
+				{active && activeId ? (
+					<div className="flex min-h-0 flex-1 flex-col bg-inset">
+						<div className="min-h-0 flex-1 overflow-hidden p-2.5 pr-1">
+							<TerminalView
+								key={activeId}
+								threadId={threadId}
+								terminalId={activeId}
+								autoFocus={!coarse}
+							/>
+						</div>
+						<TerminalNotice threadId={threadId} entry={active} />
+					</div>
+				) : (
+					!offline &&
+					(syncing ? (
+						<div className="flex h-full items-center justify-center gap-2 text-faint text-sm">
+							<Spinner />
+							{t("terminal.opening")}
+						</div>
 					) : (
-						!offline &&
-						(syncing ? (
-							<div className="flex h-full items-center justify-center gap-2 text-faint text-sm">
-								<Spinner />
-								{t("terminal.opening")}
-							</div>
-						) : (
-							<div className="flex h-full items-center justify-center">
-								<EmptyState icon="terminal" title={t("terminal.empty")} />
-							</div>
-						))
-					)}
-				</div>
+						<div className="flex h-full items-center justify-center">
+							<EmptyState
+								icon="terminal"
+								title={t("terminal.empty")}
+								action={
+									<Button
+										variant="accent"
+										icon="plus"
+										onClick={() => void terminalHub.newShell(threadId)}
+									>
+										{t("terminal.newShell")}
+									</Button>
+								}
+							/>
+						</div>
+					))
+				)}
 				{offline && <Offline threadId={threadId} />}
 			</div>
 			{coarse && active?.status === "live" && activeId && (
