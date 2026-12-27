@@ -11,6 +11,7 @@ import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { quickHost } from "./lib/quick-host";
 import { movedRowPath } from "./lib/settings-index";
+import { AssistantComputerPage } from "./pages/AssistantComputerPage";
 import { HomePage } from "./pages/HomePage";
 import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
@@ -18,7 +19,6 @@ import {
 	loadArtifactOpenPage,
 	loadArtifactPage,
 	loadArtifactsPage,
-	loadAssistantComputerPage,
 	loadAssistantPage,
 	loadAuthPages,
 	loadAutomationsPage,
@@ -65,11 +65,6 @@ const AssistantPage = lazy(() =>
 	loadAssistantPage().then((m) => ({ default: m.AssistantPage })),
 );
 // 助手的电脑（M19）：状态、文件与桌面
-const AssistantComputerPage = lazy(() =>
-	loadAssistantComputerPage().then((m) => ({
-		default: m.AssistantComputerPage,
-	})),
-);
 // 群聊房间（M46）：多个 Bot 与主人当面讨论
 const RoomPage = lazy(() =>
 	loadRoomPage().then((m) => ({ default: m.RoomPage })),

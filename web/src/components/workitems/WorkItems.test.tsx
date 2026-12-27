@@ -105,6 +105,8 @@ describe("WorkItemsSection（右栏）", () => {
 				compact={false}
 				beside
 				shown
+				computer={null}
+				onComputer={() => {}}
 				onChat={() => {}}
 				onMessage={() => {}}
 			/>,
@@ -164,6 +166,8 @@ describe("WorkItemsSection（右栏）", () => {
 				compact={false}
 				beside
 				shown
+				computer={null}
+				onComputer={() => {}}
 				onChat={() => {}}
 				onMessage={() => {}}
 			/>,
@@ -195,6 +199,8 @@ describe("WorkItemsSection（右栏）", () => {
 				compact={false}
 				beside
 				shown
+				computer={null}
+				onComputer={() => {}}
 				onChat={() => {}}
 				onMessage={() => {}}
 			/>,

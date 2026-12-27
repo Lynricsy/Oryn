@@ -13,6 +13,7 @@ import {
 } from "../../api/owner-memory-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import { useArchiveAssistantConversation } from "../../lib/assistant-conversations";
+import { confirmAction } from "../../lib/confirm";
 import { intentGeneration, useIntentKey } from "../../lib/intent";
 import { Dialog, type MenuItem } from "../ui/primitives";
 import { LibraryPanel } from "./LibraryPanel";
@@ -97,7 +98,15 @@ export function useConversationActions({
 									{ ...target, forgotten: false },
 									{ onError: setError },
 								);
-							else exclude.mutate(target, { onError: setError });
+							else
+								void confirmAction({
+									title: t("assistant.ownerMemoryExcludeTitle"),
+									body: t("assistant.ownerMemoryExcludeBody"),
+									action: t("assistant.ownerMemoryExcludeAction"),
+									danger: true,
+								}).then((ok) => {
+									if (ok) exclude.mutate(target, { onError: setError });
+								});
 						},
 					}
 				: null,

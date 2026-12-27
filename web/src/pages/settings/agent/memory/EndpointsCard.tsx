@@ -295,9 +295,7 @@ function EndpointForm({
 				label={t("memoryPage.endpoints.apiKey")}
 				tip={t("memoryPage.endpoints.keyTip")}
 				aside={
-					endpoint?.hasKey
-						? t("memoryPage.endpoints.keySet")
-						: t("memoryPage.endpoints.keyUnset")
+					endpoint?.hasKey ? undefined : t("memoryPage.endpoints.keyUnset")
 				}
 			>
 				{(p) => (
@@ -312,7 +310,11 @@ function EndpointForm({
 						disabled={clearKey}
 						autoComplete="new-password"
 						placeholder={
-							endpoint?.hasKey ? "••••••••" : t("memoryPage.endpoints.keyEmpty")
+							!endpoint?.hasKey
+								? t("memoryPage.endpoints.keyEmpty")
+								: clearKey
+									? undefined
+									: t("memoryPage.endpoints.keyKeep")
 						}
 					/>
 				)}
