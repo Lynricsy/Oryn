@@ -132,18 +132,24 @@ function mount(width: number, id: string = M9_IDS.space) {
 	);
 }
 
-const sectionIds = (title: string) => {
-	const h = screen
-		.getAllByRole("heading", { level: 3 })
-		.find((x) => x.textContent?.startsWith(title));
-	if (!h) return [];
-	return Array.from(
-		h.parentElement?.querySelectorAll("[data-thread-card]") ?? [],
-	).map((c) => c.getAttribute("data-thread-card"));
+/** 「现在」里某一节列着的线程；收着的归档先展开。 */
+const sectionIds = (section: "running" | "stopped" | "archived" | "failed") => {
+	const el = screen.queryByTestId(`space-${section}`);
+	if (!el) return [];
+	const fold = section === "archived" && within(el).getAllByRole("button")[0];
+	if (fold && fold.getAttribute("aria-expanded") === "false")
+		fireEvent.click(fold);
+	return Array.from(el.querySelectorAll("[data-thread-card]")).map((c) =>
+		c.getAttribute("data-thread-card"),
+	);
 };
+const tab = (name: RegExp) =>
+	fireEvent.click(
+		within(screen.getByTestId("space-rail")).getByRole("tab", { name }),
+	);
 
 describe("SpacePage", () => {
-	it("expanded：协调聊天 + 右列（进度图 → 定时 → 线程分段）；页头是名称与目标", async () => {
+	it("expanded：协调聊天 + 侧栏（等你的 → 在做 → 停下 → 走势，笔记和定时各一页）；页头是名称与目标", async () => {
 		mount(1280);
 		const chat = await screen.findByTestId("screen");
 		expect(chat).toHaveAttribute("data-thread", M9_IDS.spaceChat);
@@ -157,6 +163,20 @@ describe("SpacePage", () => {
 		const side = screen.getByTestId("space-side");
 		const progress = await within(side).findByTestId("space-progress");
 		expect(progress.querySelectorAll("[data-day]")).toHaveLength(30);
+		expect(sectionIds("running")).toEqual([M9_IDS.spaceWorking]);
+		expect(sectionIds("stopped")).toEqual([M9_IDS.spaceIdle]);
+		const order = Array.from(
+			side.querySelectorAll(
+				"[data-testid=space-progress],[data-testid=space-waiting],[data-testid=space-running],[data-testid=space-stopped]",
+			),
+		).map((e) => e.getAttribute("data-testid"));
+		expect(order).toEqual([
+			"space-waiting",
+			"space-running",
+			"space-stopped",
+			"space-progress",
+		]);
+		tab(/^定时/);
 		await waitFor(() =>
 			expect(
 				within(side)
@@ -164,20 +184,47 @@ describe("SpacePage", () => {
 					.querySelectorAll("[data-schedule]"),
 			).toHaveLength(1),
 		);
-		expect(sectionIds("需要你")).toEqual([M9_IDS.spaceNeedsYou]);
-		expect(sectionIds("运行中")).toEqual([M9_IDS.spaceWorking]);
-		expect(sectionIds("已停下")).toEqual([M9_IDS.spaceIdle]);
-		// 右列各节的顺序：进度图 → 定时 → 线程
-		const order = Array.from(
-			side.querySelectorAll(
-				"[data-testid=space-progress],[data-testid=space-schedules],[data-testid=space-threads]",
-			),
-		).map((e) => e.getAttribute("data-testid"));
-		expect(order).toEqual([
-			"space-progress",
-			"space-schedules",
-			"space-threads",
-		]);
+		tab(/^笔记/);
+		expect(await within(side).findByTestId("space-owner-notes")).toBeVisible();
+	});
+
+	it("「现在」上的数字：等回答的线程加协调者的提问；去回答翻到对话里的那张", async () => {
+		mount(1280);
+		const now = within(await screen.findByTestId("space-rail"));
+		const waiting = await now.findByTestId("space-waiting");
+		expect(await within(waiting).findByTestId("space-asked")).toHaveTextContent(
+			"2 个",
+		);
+		expect(now.getByRole("tab", { name: "现在 3" })).toBeVisible();
+		const cur = indexStore.getState().threads[M9_IDS.spaceNeedsYou] as Thread;
+		act(() => indexStore.getState().upsertThread({ ...cur, state: "working" }));
+		expect(now.getByRole("tab", { name: "现在 2" })).toBeVisible();
+	});
+
+	it("没启动起来的线程排在最前，能重试；点开在侧栏里看，返回还在原处", async () => {
+		mount(1280);
+		await screen.findByTestId("space-threads");
+		const cur = indexStore.getState().threads[M9_IDS.spaceWorking] as Thread;
+		act(() =>
+			indexStore.getState().upsertThread({
+				...cur,
+				state: "error",
+				error: {
+					kind: "orb_failed",
+					cause: "image_pull_denied",
+					reason: "denied",
+				},
+			}),
+		);
+		expect(sectionIds("failed")).toEqual([M9_IDS.spaceWorking]);
+		expect(sectionIds("running")).toEqual([]);
+		const failed = screen.getByTestId("space-failed");
+		expect(within(failed).getByRole("button", { name: "重试" })).toBeEnabled();
+		fireEvent.click(within(failed).getAllByRole("button")[0] as HTMLElement);
+		const rail = screen.getByTestId("space-rail");
+		expect(rail.querySelector(".rail-layer")).not.toBeNull();
+		fireEvent.click(screen.getByTestId("rail-back"));
+		expect(rail.querySelector(".rail-layer")).toBeNull();
 	});
 
 	it("expanded：右上角同一个按钮收起、打开右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
@@ -202,7 +249,9 @@ describe("SpacePage", () => {
 
 		fireEvent.click(open() as HTMLElement);
 		expect(side).toBeVisible();
-		await waitFor(() => expect(collapse).toHaveFocus());
+		await waitFor(() =>
+			expect(within(side).getByRole("tab", { name: /^现在/ })).toHaveFocus(),
+		);
 		expect(chat).toHaveAttribute("data-edge-right", "false");
 		expect(screen.getByRole("textbox", { name: "搜索线程" })).toHaveValue(
 			"写到一半",
@@ -257,11 +306,8 @@ describe("SpacePage", () => {
 		act(() =>
 			indexStore.getState().upsertThread({ ...cur, state: "awaiting_input" }),
 		);
-		// 按最近活动排序
-		expect(sectionIds("需要你")).toEqual([
-			M9_IDS.spaceWorking,
-			M9_IDS.spaceNeedsYou,
-		]);
+		expect(sectionIds("running")).toEqual([]);
+		expect(screen.getByRole("tab", { name: "现在 4" })).toBeVisible();
 		act(() =>
 			indexStore.getState().upsertThread({
 				...cur,
@@ -269,7 +315,7 @@ describe("SpacePage", () => {
 				shippedAt: Date.now(),
 			}),
 		);
-		expect(sectionIds("已归档")).toEqual([M9_IDS.spaceWorking]);
+		expect(sectionIds("archived")).toEqual([M9_IDS.spaceWorking]);
 	});
 
 	it("卡片菜单「移出空间」：PATCH spaceId 为空，卡片离开", async () => {
@@ -303,7 +349,7 @@ describe("SpacePage", () => {
 		fireEvent.click(await screen.findByRole("menuitem", { name: /已交付/ }));
 		await screen.findByRole("dialog");
 		act(() => indexStore.getState().upsertThread({ ...cur, state: "idle" }));
-		expect(sectionIds("已停下")).toContain(M9_IDS.spaceWorking);
+		expect(sectionIds("stopped")).toContain(M9_IDS.spaceWorking);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -328,7 +374,7 @@ describe("SpacePage", () => {
 		);
 	});
 
-	it("手机：页头是名称、项目与目标，右边圆钮打开线程、那一页左上角返回，标题菜单里有编辑、归档、删除", async () => {
+	it("手机：页头是名称、项目与目标，右边圆钮打开侧栏、那一页左上角返回，标题菜单里有编辑、归档、删除", async () => {
 		mount(390);
 		const chat = await screen.findByTestId("screen");
 		const pane = screen.getByTestId("space-chat");
@@ -347,14 +393,14 @@ describe("SpacePage", () => {
 			within(menu).getByRole("menuitem", { name: "删除空间" }),
 		).toHaveFocus();
 		fireEvent.keyDown(menu, { key: "Escape" });
-		fireEvent.click(within(chat).getByRole("button", { name: "线程" }));
+		fireEvent.click(within(chat).getByRole("button", { name: /^打开侧栏/ }));
 		expect(screen.getByTestId("space-side")).toBeVisible();
 		expect(pane).toHaveAttribute("inert");
 		fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
 		expect(pane).not.toHaveAttribute("inert");
 	});
 
-	it("medium：「聊天 | 线程」两项标签；切到线程时聊天保持挂载、仍在布局中（透明 + inert，不用 display:none）", async () => {
+	it("medium：「聊天 | 概览」两项标签；切到概览时聊天保持挂载、仍在布局中（透明 + inert，不用 display:none）", async () => {
 		mount(800);
 		const chat = await screen.findByTestId("screen");
 		const tabs = within(chat).getByTestId("space-tabs");
@@ -362,12 +408,12 @@ describe("SpacePage", () => {
 			within(tabs)
 				.getAllByRole("tab")
 				.map((x) => x.textContent),
-		).toEqual(["聊天", "线程"]);
+		).toEqual(["聊天", "概览"]);
 		expect(screen.queryByTestId("space-side")).toBeNull();
 		const pane = screen.getByTestId("space-chat");
 		expect(pane).toBe(chat.parentElement);
 		expect(pane).not.toHaveAttribute("inert");
-		fireEvent.click(within(tabs).getByRole("tab", { name: "线程" }));
+		fireEvent.click(within(tabs).getByRole("tab", { name: "概览" }));
 		expect(screen.getByTestId("space-side")).toBeVisible();
 		expect(screen.getByTestId("screen")).toBe(chat);
 		// display:none 会让虚拟转录把在屏行测成 0、切回来阅读位置漂移（同 ThreadPage 的转录面板）
@@ -387,7 +433,7 @@ describe("SpacePage", () => {
 	it("同一 Space 的通知从线程标签回到原聊天", async () => {
 		mount(390);
 		const chat = await screen.findByTestId("screen");
-		fireEvent.click(within(chat).getByRole("button", { name: "线程" }));
+		fireEvent.click(within(chat).getByRole("button", { name: /^打开侧栏/ }));
 		await screen.findByTestId("space-progress");
 		expect(chat.parentElement).toHaveAttribute("inert");
 		fireEvent.click(screen.getByText("打开通知"));
@@ -548,12 +594,8 @@ describe("SpacePage", () => {
 
 		it("新建定时填到一半：后退先确认，取消则还在原页且内容还在", async () => {
 			await openA(BrowserRouter);
-			fireEvent.click(
-				within(await screen.findByTestId("space-schedules")).getByRole(
-					"button",
-					{ name: "创建" },
-				),
-			);
+			tab(/^定时/);
+			fireEvent.click(await screen.findByRole("button", { name: "新建定时" }));
 			const name = within(screen.getByRole("dialog")).getByLabelText(/名称/);
 			fireEvent.change(name, { target: { value: "每周巡检" } });
 			act(() => window.history.back());
@@ -620,11 +662,8 @@ describe("SpacePage", () => {
 		it("填到一半的新定时、打开的线程选择器不带到另一个 Space", async () => {
 			await openA(MemoryRouter);
 			fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));
-			fireEvent.click(
-				within(screen.getByTestId("space-schedules")).getByRole("button", {
-					name: "创建",
-				}),
-			);
+			tab(/^定时/);
+			fireEvent.click(await screen.findByRole("button", { name: "新建定时" }));
 			expect(screen.getByRole("dialog")).toBeInTheDocument();
 			act(() => void go(-1));
 			await heading("另一个空间");

@@ -1576,11 +1576,13 @@ async function S6() {
 		await page.goto(`${BASE}/space/${s.id}`);
 		const readout = page.getByTestId("space-progress-readout");
 		await readout.waitFor();
+		// 平时是整段的合计；用键盘选到今天
+		await page.getByTestId("space-progress-day").press("End");
 		const txt = (await readout.textContent()) ?? "";
 		note(`进度图读数：${txt.replaceAll("\n", " ")}`);
 		check(
-			txt.includes(`交付 ${day.shipped}`) &&
-				txt.includes(`归档 ${day.archived}`),
+			txt.includes(`${day.shipped}已交付`) &&
+				txt.includes(`${day.archived}归档`),
 			`进度图当日读数与接口一致（交付 ${day.shipped} + 归档 ${day.archived}）`,
 		);
 		const open = prog.days.map((d) => d.open);
@@ -3013,9 +3015,10 @@ async function S20() {
 		await shot(page, `S20-project-${RUN}`);
 
 		await page.goto(`${BASE}/space/${s.id}`);
+		await page.locator("[data-rail-tab=schedule]").click();
 		const sec = page.getByTestId("space-schedules");
 		await sec.waitFor({ timeout: 15_000 });
-		await sec.getByRole("button", { name: "创建" }).click();
+		await sec.getByRole("button", { name: "新建定时" }).click();
 		const dlg = page.getByRole("dialog");
 		await dlg.getByLabel("名称").fill(spName);
 		await dlg

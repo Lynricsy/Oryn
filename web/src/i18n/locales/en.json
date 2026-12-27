@@ -9828,8 +9828,6 @@
 			"next": "Next question",
 			"collapse": "Collapse question",
 			"expand": "Expand question",
-			"badge_one": "{{count}} question",
-			"badge_other": "{{count}} questions",
 			"section": "Questions waiting for you",
 			"dismiss": "No answer needed",
 			"expires": "Expires {{time}}"
@@ -9873,13 +9871,12 @@
 		"tabs": "Space views",
 		"tab": {
 			"chat": "Chat",
-			"threads": "Threads"
+			"threads": "Overview"
 		},
-		"needYou": "Needs you",
-		"running": "Running",
+		"running": "Working",
 		"stopped": "Stopped",
-		"archivedRecent": "Archived (last 7 days)",
-		"noThreads": "No threads yet. Ask the coordinator to start, or add existing threads.",
+		"archivedRecent": "Archived, last 7 days",
+		"noThreads": "No threads yet",
 		"threadMenu": "Thread actions",
 		"removeThread": "Remove from Space",
 		"addThread": "Add a thread",
@@ -9894,34 +9891,42 @@
 		"notes": {
 			"title": "Notes",
 			"owner": "My notes",
-			"ownerHint": "Guidance for the coordinator, just like the goal. Only you can change it. After you save, the coordinator restarts with it once idle; it doesn't start working on its own. Don't put secrets here: the global assistant and all Bots can read this text as is (but not change it), with secrets unmasked.",
-			"ownerEmpty": "Nothing yet. Put agreements, preferences and standing requests here.",
+			"ownerEmpty": "Nothing yet",
 			"ownerChanged": "These notes were changed elsewhere while you were editing. They now say:",
 			"useLatest": "Discard my changes",
 			"overwrite": "Overwrite with mine",
 			"coordinator": "Coordinator's notes",
 			"coordinatorHint": "Plans and decisions the coordinator wrote down, loaded each time it starts. They may quote thread content, so they count as reference, not as your instructions. The global assistant and all Bots can also read them as is (but not change them), with secrets unmasked. The activity log keeps the first 200 characters of every rewrite for 90 days; clearing the notes doesn't remove them.",
-			"coordinatorEmpty": "The coordinator hasn't written any notes.",
+			"coordinatorEmpty": "Nothing yet",
 			"coordinatorChanged": "The coordinator just rewrote its notes, so nothing was cleared. Read the new text, then try again.",
-			"view": "View",
 			"openLabel": "{{action}}: {{title}}",
 			"clear": "Clear",
 			"clearConfirm": "Clear the coordinator's notes?",
 			"clearConfirmBody": "This can't be undone. The chat is not affected, and the activity log still keeps the first 200 characters of every rewrite for 90 days.",
-			"tooLong": "At most {{limit}} characters"
+			"tooLong": "At most {{limit}} characters",
+			"writeOne": "Write one",
+			"noSecrets": "Don’t put secrets here. The assistant and every Bot can read this."
 		},
 		"progress": {
-			"title": "Last 30 days",
 			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
-			"shipped": "{{n}} shipped",
-			"archived": "{{n}} archived",
-			"open": "{{n}} not archived",
 			"pickDay": "Pick a day",
-			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived"
+			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
+			"archivedLabel": "Archived",
+			"openLabel": "Open",
+			"days_one": "Last {{count}} day",
+			"days_other": "Last {{count}} days"
 		},
 		"addThreadNoMatch": "No matching threads",
 		"created": "Space “{{name}}” is ready",
-		"openCreated": "Open"
+		"openCreated": "Open",
+		"failed": "Failed",
+		"done": "Done",
+		"noneRunning": "Nothing running",
+		"goPush": "Push",
+		"goAnswer": "Answer",
+		"askedCount_one": "{{count}}",
+		"askedCount_other": "{{count}}",
+		"newSchedule": "New schedule"
 	},
 	"tabBar": {
 		"label": "Main navigation",

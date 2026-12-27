@@ -1150,6 +1150,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.spaceNeedsYou,
+			modelRole: "task",
 			title: "📌 FOLD: 侧栏按定时折叠运行线程",
 			projectId: oryn,
 			spaceId: M9_IDS.space,
@@ -1161,6 +1162,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.spaceWorking,
+			modelRole: "slow",
 			title: "⏰ SCHED: 定时对话框两种模式",
 			projectId: oryn,
 			spaceId: M9_IDS.space,
@@ -1172,6 +1174,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.spaceIdle,
+			modelRole: "smol",
 			title: "📸 SHOTS: 补 M9 截图矩阵",
 			projectId: oryn,
 			spaceId: M9_IDS.space,

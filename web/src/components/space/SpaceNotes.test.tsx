@@ -52,14 +52,18 @@ const stored = () => server.automation.spaceNotes.get(M9_IDS.space);
 const elsewhere = (patch: Partial<typeof fixture>) =>
 	server.automation.spaceNotes.set(M9_IDS.space, { ...fixture, ...patch });
 
-it("协调者的笔记按纯文本显示，只能查看与清空", async () => {
+const editor = async () => {
+	const card = await screen.findByTestId("space-owner-notes");
+	fireEvent.click(within(card).getByRole("button", { name: /编辑/ }));
+	return within(screen.getByTestId("space-owner-editor"));
+};
+
+it("协调者的笔记按纯文本显示，只能清空，不动主人的那份", async () => {
 	const card = await screen.findByTestId("space-agent-notes");
 	expect(card).toHaveTextContent("<b>截断</b>");
 	expect(card.querySelector("b")).toBeNull();
-	fireEvent.click(within(card).getByRole("button"));
-	const dialog = await screen.findByRole("dialog");
-	expect(within(dialog).queryByRole("textbox")).toBeNull();
-	fireEvent.click(within(dialog).getByRole("button", { name: "清空" }));
+	expect(within(card).queryByRole("textbox")).toBeNull();
+	fireEvent.click(within(card).getByRole("button", { name: /清空/ }));
 	await answerConfirm(true);
 	await waitFor(() => expect(stored()?.notes).toBe(""));
 	expect(stored()?.ownerNotes).toBe(fixture.ownerNotes);
@@ -67,55 +71,60 @@ it("协调者的笔记按纯文本显示，只能查看与清空", async () => {
 
 it("协调者刚改写过时清空被拒绝，并显示新内容", async () => {
 	const card = await screen.findByTestId("space-agent-notes");
-	fireEvent.click(within(card).getByRole("button"));
-	const dialog = await screen.findByRole("dialog");
 	elsewhere({ notes: "刚改写的计划", notesRevision: 6 });
-	fireEvent.click(within(dialog).getByRole("button", { name: "清空" }));
+	fireEvent.click(within(card).getByRole("button", { name: /清空/ }));
 	await answerConfirm(true);
-	expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-		"没有清空",
-	);
+	expect(await within(card).findByRole("alert")).toHaveTextContent("没有清空");
 	await waitFor(() =>
 		expect(
-			within(dialog).getByTestId("space-agent-notes-text"),
+			within(card).getByTestId("space-agent-notes-text"),
 		).toHaveTextContent("刚改写的计划"),
 	);
 	expect(stored()?.notes).toBe("刚改写的计划");
 });
 
 it("主人编辑期间在别处改过：草稿保留，不能直接保存，可以选择覆盖", async () => {
-	const card = await screen.findByTestId("space-owner-notes");
-	fireEvent.click(within(card).getByRole("button"));
-	const dialog = await screen.findByRole("dialog");
-	const box = within(dialog).getByRole("textbox");
+	const form = await editor();
+	const box = form.getByRole("textbox");
 	fireEvent.change(box, { target: { value: "我的新要求" } });
 	elsewhere({ ownerNotes: "另一台设备写的", ownerRevision: 3 });
 	await act(() =>
 		qc.invalidateQueries({ queryKey: spaceKeys.notes(M9_IDS.space) }),
 	);
-	expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-		"另一台设备写的",
-	);
+	expect(await form.findByRole("alert")).toHaveTextContent("另一台设备写的");
 	expect(box).toHaveValue("我的新要求");
-	expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
-	fireEvent.click(within(dialog).getByRole("button", { name: "用我的覆盖" }));
+	expect(form.getByRole("button", { name: "保存" })).toBeDisabled();
+	fireEvent.click(form.getByRole("button", { name: "用我的覆盖" }));
 	await waitFor(() => expect(stored()?.ownerNotes).toBe("我的新要求"));
-	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	await waitFor(() =>
+		expect(screen.queryByTestId("space-owner-editor")).toBeNull(),
+	);
 });
 
 it("保存时才发现冲突（没收到推送）：不丢草稿，不覆盖", async () => {
-	const card = await screen.findByTestId("space-owner-notes");
-	fireEvent.click(within(card).getByRole("button"));
-	const dialog = await screen.findByRole("dialog");
-	const box = within(dialog).getByRole("textbox");
+	const form = await editor();
+	const box = form.getByRole("textbox");
 	fireEvent.change(box, { target: { value: "我的新要求" } });
 	elsewhere({ ownerNotes: "另一台设备写的", ownerRevision: 3 });
-	fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-	expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-		"另一台设备写的",
-	);
+	fireEvent.click(form.getByRole("button", { name: "保存" }));
+	expect(await form.findByRole("alert")).toHaveTextContent("另一台设备写的");
 	expect(box).toHaveValue("我的新要求");
 	expect(stored()?.ownerNotes).toBe("另一台设备写的");
-	fireEvent.click(within(dialog).getByRole("button", { name: "放弃我的改动" }));
+	fireEvent.click(form.getByRole("button", { name: "放弃我的改动" }));
 	expect(box).toHaveValue("另一台设备写的");
+});
+
+it("取消时有没保存的字先问：不放弃就接着编辑", async () => {
+	const form = await editor();
+	const box = form.getByRole("textbox");
+	fireEvent.change(box, { target: { value: "写了一半" } });
+	fireEvent.click(form.getByRole("button", { name: "取消" }));
+	await answerConfirm(false);
+	expect(box).toHaveValue("写了一半");
+	fireEvent.click(form.getByRole("button", { name: "取消" }));
+	await answerConfirm(true);
+	await waitFor(() =>
+		expect(screen.queryByTestId("space-owner-editor")).toBeNull(),
+	);
+	expect(stored()?.ownerNotes).toBe(fixture.ownerNotes);
 });

@@ -1802,6 +1802,17 @@ export class MockServer {
 				options: ["允许一次", "本会话总是允许", "拒绝"],
 			},
 		]);
+		// Space 里一条线程在问：侧栏里就地答
+		this.pendingUi.set(M9_IDS.spaceNeedsYou, [
+			{
+				type: "extension_ui_request",
+				id: "ui-mock-space",
+				method: "form",
+				html: `<form><fieldset><legend>失败的那次运行，要不要留在分组外面？</legend>
+<label><input type="radio" name="fail" value="out" checked> 留在外面：一眼能看到失败</label>
+<label><input type="radio" name="fail" value="in"> 一起收进去：和其他运行放一处</label></fieldset></form>`,
+			},
+		]);
 		// 主线上待答的守门人卡（M42）
 		this.pendingUi.set(GATE_CARD_THREAD, [gateCardRequest]);
 		this.seedShares();

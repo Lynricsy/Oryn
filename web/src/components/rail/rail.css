@@ -199,6 +199,21 @@ button.rail-line:hover {
 	background: var(--brand);
 }
 
+.rail-tabs-count {
+	display: grid;
+	min-width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0 5px;
+	border-radius: 9px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
 /* 分页与点开的一层 */
 .rail-panes {
 	padding: 4px 4px 24px;
