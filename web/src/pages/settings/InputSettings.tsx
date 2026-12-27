@@ -125,6 +125,7 @@ function ComposerGroup(): ReactNode {
 					id="predictions"
 					icon="sparkle"
 					title={t("inputSettings.predictions.title")}
+					tip={t("inputSettings.predictions.tip")}
 					meta={t("inputSettings.predictions.hint")}
 					trailing={
 						<Toggle

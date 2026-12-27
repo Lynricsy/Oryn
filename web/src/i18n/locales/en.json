@@ -12389,6 +12389,7 @@
 		"predictions": {
 			"title": "Predict my next message",
 			"hint": "One extra billed request per turn",
+			"tip": "Press Tab to accept the gray text, or tap it on a phone",
 			"alternatives": "Offer alternatives",
 			"alternativesHint": "Press Tab for the next one",
 			"needsPredictions": "Turn on predictions first."

@@ -12389,6 +12389,7 @@
 		"predictions": {
 			"title": "预测我的下一条消息",
 			"hint": "每轮多一次计费请求",
+			"tip": "灰字出现时按 Tab 填入，手机点一下",
 			"alternatives": "提供多个候选",
 			"alternativesHint": "按 Tab 换下一条",
 			"needsPredictions": "先开启消息预测。"
