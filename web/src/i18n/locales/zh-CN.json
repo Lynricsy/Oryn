@@ -14293,6 +14293,15 @@
 		"retry": "重试"
 	},
 	"crosscheck": {
+		"ship": {
+			"running": "还在查，没出结果",
+			"runningGo": "不等了，{{action}}",
+			"left_one": "还有 {{count}} 处没改",
+			"left_other": "还有 {{count}} 处没改",
+			"leftGo": "收下，{{action}}",
+			"none": "这些改动没查过",
+			"noneGo": "{{action}}"
+		},
 		"work": "做",
 		"fix": "改第 {{n}} 次",
 		"check": "查",

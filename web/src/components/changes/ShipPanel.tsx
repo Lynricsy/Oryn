@@ -7,6 +7,9 @@
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { actOnReview } from "../../api/review-queries";
+import { confirmAction } from "../../lib/confirm";
+import { uncheckedBy } from "../../lib/review";
 import {
 	buildTurnShipPrompt,
 	type ShipMode,
@@ -14,7 +17,7 @@ import {
 	shipAction,
 } from "../../lib/turn-ship";
 import { sendGeneratedPrompt } from "../../state/actions";
-import { useThread } from "../../state/stores";
+import { indexStore, useThread } from "../../state/stores";
 import { type RunReviewSel, uiStore } from "../../state/ui";
 import { sessionCwdBefore } from "../embeds/atoms";
 import { useOrbOf } from "../thread/ThreadHeader";
@@ -38,6 +41,7 @@ import {
 	type ShipTarget,
 	shipModes,
 	shippedPaths,
+	useShipBusy,
 	useShipTargets,
 	useTurnShip,
 } from "./turn-ship";
@@ -48,7 +52,6 @@ import {
 	undonePaths,
 	undosOf,
 	useTurnList,
-	useUndoBlock,
 } from "./turn-undo";
 
 type Scope = "turn" | "all";
@@ -79,7 +82,7 @@ export function ShipPanel({
 	const { t } = useTranslation();
 	const turnId = review.ship as string;
 	const orb = useOrbOf(threadId);
-	const busy = useUndoBlock(threadId) === "busy";
+	const busy = useShipBusy(threadId);
 	const targets = useShipTargets(threadId);
 	const list = useTurnList(threadId, false).data;
 	const git = list?.turns.find((x) => x.turn === turnId);
@@ -155,9 +158,31 @@ export function ShipPanel({
 		setStale(false);
 	};
 	const submit = async () => {
+		const now = () => indexStore.getState().threads[threadId];
+		const review = now()?.review;
+		const missing = uncheckedBy(review);
+		if (missing) {
+			const only = going.length === 1 ? going[0] : undefined;
+			const action = only
+				? shipAction(only.mode, only.target.base, only.target.open?.number, t)
+				: t("turnShip.title");
+			const ok = await confirmAction({
+				title: t(`crosscheck.ship.${missing}`, {
+					count: review?.items ?? 0,
+				}),
+				action: t(`crosscheck.ship.${missing}Go`, { action }),
+			});
+			// 问着的时候查完退回去改了：面板已经锁上
+			if (!ok || now()?.state === "working") return;
+		}
 		setSending(true);
 		setError(null);
 		try {
+			const open = now()?.review;
+			if (open?.state === "checking" || open?.state === "asking")
+				await actOnReview(threadId, {
+					action: open.reason === "rounds" ? "accept" : "skip",
+				});
 			await sendGeneratedPrompt(
 				threadId,
 				buildTurnShipPrompt({

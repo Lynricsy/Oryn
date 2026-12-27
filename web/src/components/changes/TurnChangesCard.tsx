@@ -43,7 +43,12 @@ import {
 	snapshotFiles,
 	totals,
 } from "./turn-card";
-import { type ShipState, useShipOffer, useShipState } from "./turn-ship";
+import {
+	type ShipState,
+	useShipBusy,
+	useShipOffer,
+	useShipState,
+} from "./turn-ship";
 import {
 	hasSnapshots,
 	openTurnCompare,
@@ -522,6 +527,7 @@ function Actions({
 	const wide =
 		"@max-md:h-10.5 @max-md:flex-1 @max-md:border-border @max-md:bg-panel";
 	const busy = held || block === "busy";
+	const shipBusy = useShipBusy(threadId);
 	const canUndo =
 		turn !== undefined && undoable && block !== "runner" && block !== "old_env";
 	const reason = turnBlocked(git);
@@ -581,7 +587,7 @@ function Actions({
 						variant="primary"
 						icon="pullRequest"
 						className="@max-md:h-10.5 @max-md:flex-1"
-						disabled={busy}
+						disabled={held || shipBusy}
 						disabledReason={t("turnShip.busy")}
 						onClick={() =>
 							turn && uiStore.getState().openTurnShip(threadId, turn)

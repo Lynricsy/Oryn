@@ -17,7 +17,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, type Entry, type Orb } from "../../api/client";
+import { ApiError, type Entry, type Orb, type Thread } from "../../api/client";
 import { runFileAbsPath } from "../../lib/run-changes";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
@@ -62,17 +62,29 @@ export function useUndoBlock(
 	threadId: string,
 ): "runner" | "old_env" | "busy" | null {
 	const orb = useOrbOf(threadId);
-	// 与控制面同一口径：同一环境里任何线程在跑都不行
-	const busy = useIndex(
-		(s) =>
-			orb !== undefined &&
-			Object.values(s.threads).some(
-				(t) => t.orbId === orb.id && t.state !== "idle" && t.state !== "error",
-			),
-	);
+	const busy = useOrbBusy(threadId);
 	if (orb?.kind === "runner") return "runner";
 	if (!canUndo(orb)) return "old_env";
 	return busy ? "busy" : null;
+}
+
+/** 与控制面同一口径：同一环境里任何线程在跑都算忙；`free` 挑出不算的。 */
+export function useOrbBusy(
+	threadId: string,
+	free?: (t: Thread) => boolean,
+): boolean {
+	const orb = useOrbOf(threadId);
+	return useIndex(
+		(s) =>
+			orb !== undefined &&
+			Object.values(s.threads).some(
+				(t) =>
+					t.orbId === orb.id &&
+					t.state !== "idle" &&
+					t.state !== "error" &&
+					!free?.(t),
+			),
+	);
 }
 
 const turnsKey = (orbId: string | undefined) => ["git-turns", orbId];
