@@ -121,8 +121,8 @@ export class Puppet {
 	}
 
 	/** 某个动作停住不动的样子。 */
-	static still(pack: LayeredPack, action: CharacterAction): Puppet {
-		const made = new Puppet(pack, 1);
+	static still(pack: LayeredPack, action: CharacterAction, seed = 1): Puppet {
+		const made = new Puppet(pack, seed);
 		made.go(action);
 		made.run(HOLD[action] ?? HOLD.run ?? 0);
 		// 不停在眨眼的半道上；闲着时看前方

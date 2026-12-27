@@ -13,18 +13,22 @@ export class Strain {
 	private spent = 0;
 	private wanted = 0;
 	private took = 0;
+	private since = Number.NaN;
 	private hard = 0;
 	private easy = 0;
 
-	/** 画了一帧：花了多久、本来隔多久、实际隔了多久。`cast` 是台上有几个。 */
-	add(spent: number, wanted: number, took: number, cast: number): void {
+	/** `now` 画完了一帧：花了多久、本来隔多久、实际隔了多久。暂停的、看不见的不用报。 */
+	add(now: number, spent: number, wanted: number, took: number): void {
+		if (this.level > 1) return;
+		// 中间全都停过一阵，重新量
+		if (!(now - this.since < SPELL_MS * 2)) this.restart(now);
 		this.spent += spent;
 		this.wanted += wanted;
 		this.took += took;
-		if (this.level > 1 || this.took < SPELL_MS * cast) return;
-		const share = (this.spent * cast) / this.took;
+		if (now - this.since < SPELL_MS) return;
+		const share = this.spent / (now - this.since);
 		const late = this.took / this.wanted;
-		this.spent = this.wanted = this.took = 0;
+		this.restart(now);
 		this.hard = share > 0.35 || late > 2 ? this.hard + 1 : 0;
 		// 恢复照常后要多画一倍，所以要很宽裕才算
 		this.easy = share < 0.15 && late < 1.3 ? this.easy + 1 : 0;
@@ -35,5 +39,10 @@ export class Strain {
 			this.level = 0;
 			this.easy = 0;
 		}
+	}
+
+	private restart(now: number): void {
+		this.since = now;
+		this.spent = this.wanted = this.took = 0;
 	}
 }

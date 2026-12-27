@@ -2,7 +2,7 @@
 import { STAGE } from "../format";
 import { type LayeredPack, type LayerPart, VIEW } from "./format";
 import type { Images } from "./load";
-import { type Paint, partOf, type Warp } from "./scene";
+import { meshOf, type Paint, partOf, type Warp } from "./scene";
 
 /** 相邻两格多贴一点，中间不露缝（画布单位）。 */
 const LAP = 0.35;
@@ -17,10 +17,8 @@ export function drawFlat(
 	const scale = width / VIEW.width;
 	target.setTransform(1, 0, 0, 1, 0, 0);
 	target.clearRect(0, 0, width, height);
-	const spare = document.createElement("canvas");
-	spare.width = width;
-	spare.height = height;
-	const side = spare.getContext("2d");
+	const iris = sheet(width, height);
+	const white = sheet(width, height);
 
 	scene((id, warp, { alpha = 1, free = false, within } = {}) => {
 		const part = partOf(pack, id);
@@ -35,26 +33,37 @@ export function drawFlat(
 		}
 		const cover = within && partOf(pack, within.part);
 		const shape = within && images.get(within.part);
-		if (within && cover && shape && side) {
-			side.globalCompositeOperation = "source-over";
-			side.clearRect(0, 0, width, height);
-			stick(side, part, image, warp, scale);
-			side.globalCompositeOperation = "destination-in";
-			stick(side, cover, shape, within.warp, scale);
-			target.drawImage(spare, 0, 0);
+		if (within && cover && shape && iris && white) {
+			// 先各自拼好整张，再裁一次：分格的部件逐格裁会把别的格子也裁没
+			white.clearRect(0, 0, width, height);
+			stick(white, cover, shape, within.warp, scale);
+			iris.globalCompositeOperation = "source-over";
+			iris.clearRect(0, 0, width, height);
+			stick(iris, part, image, warp, scale);
+			iris.globalCompositeOperation = "destination-in";
+			iris.drawImage(white.canvas, 0, 0);
+			target.drawImage(iris.canvas, 0, 0);
 		} else stick(target, part, image, warp, scale);
 		target.restore();
 	});
 }
 
+function sheet(width: number, height: number) {
+	const canvas = document.createElement("canvas");
+	canvas.width = width;
+	canvas.height = height;
+	return canvas.getContext("2d");
+}
+
 function stick(
 	ctx: CanvasRenderingContext2D,
-	{ box: [x0, y0, w, h], mesh, bend, sheet }: LayerPart,
+	part: LayerPart,
 	image: HTMLImageElement,
 	warp: Warp,
 	scale: number,
 ): void {
-	const [cols, rows] = mesh ?? (bend || sheet ? [5, 9] : [1, 1]);
+	const [x0, y0, w, h] = part.box;
+	const [cols, rows] = meshOf(part);
 	const cw = w / cols;
 	const ch = h / rows;
 	const px = image.naturalWidth / w;

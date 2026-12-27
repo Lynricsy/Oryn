@@ -26,13 +26,15 @@ export class LayeredArt implements Art {
 	private readonly pack: LayeredPack;
 	private readonly wake: () => void;
 	private readonly canvas: HTMLCanvasElement;
-	private readonly target: CanvasRenderingContext2D | null;
+	private readonly target: CanvasRenderingContext2D;
 	private readonly surface: GlSurface | null;
 	private readonly watch: ResizeObserver | undefined;
 	private images: Images | undefined;
 	private puppet: Puppet;
+	private readonly seed = Math.random() * 7;
 	private action: CharacterAction = "idle";
-	private scale = 1;
+	/** 外层有多大（CSS 像素）。 */
+	private size: readonly [number, number] = [0, 0];
 	private last: number | undefined;
 	private wanted = 0;
 	private gone = false;
@@ -46,7 +48,7 @@ export class LayeredArt implements Art {
 	) {
 		this.pack = pack;
 		this.wake = wake;
-		this.puppet = new Puppet(pack, Math.random() * 7);
+		this.puppet = new Puppet(pack, this.seed);
 		this.surface = GlSurface.get();
 		this.worn = !this.surface || strain.level > 1;
 		this.rests = [
@@ -57,13 +59,17 @@ export class LayeredArt implements Art {
 		this.canvas.ariaHidden = "true";
 		// 画布比容器高出头顶那一截；宽高比由 object-fit 保住，脚贴底边
 		this.canvas.style.cssText = `position:absolute;left:0;bottom:0;width:100%;height:${(VIEW.height / STAGE.height) * 100}%;object-fit:contain;object-position:bottom;pointer-events:none`;
-		this.target = this.canvas.getContext("2d");
+		const target = this.canvas.getContext("2d");
+		if (!target) throw new Error("画布开不出来");
+		this.target = target;
 		host.replaceChildren(this.canvas);
-		this.fit(host.clientWidth, host.clientHeight);
+		this.size = [host.clientWidth, host.clientHeight];
 		if (typeof ResizeObserver !== "undefined") {
-			this.watch = new ResizeObserver(() =>
-				this.fit(host.clientWidth, host.clientHeight),
-			);
+			this.watch = new ResizeObserver(() => {
+				this.size = [host.clientWidth, host.clientHeight];
+				// 停着的时候也要跟着变清楚；姿势不动
+				if (this.images && this.fit()) this.draw(this.images);
+			});
 			this.watch.observe(host);
 		}
 		onStage.add(this);
@@ -103,18 +109,19 @@ export class LayeredArt implements Art {
 			still = true;
 		}
 		if (still) {
+			// 恢复动起来时，从停着的这个姿势接着
 			this.last = undefined;
-			this.draw(images, Puppet.still(this.pack, this.action));
-			// 恢复动起来时，从现在这个动作接着
-			this.puppet.go(this.action);
+			this.puppet = Puppet.still(this.pack, this.action, this.seed);
+			this.draw(images);
 			return BUSY_MS;
 		}
 		const gap = this.last === undefined ? 16 : now - this.last;
 		this.puppet.run(Math.min(MAX_GAP_MS, gap), look);
 		const began = performance.now();
-		this.draw(images, this.puppet);
+		this.draw(images);
 		if (this.last !== undefined && gap < 1000) {
-			strain.add(performance.now() - began, this.wanted, gap, onStage.size);
+			const done = performance.now();
+			strain.add(done, done - began, this.wanted, gap);
 			if (strain.level > 1) for (const art of onStage) art.giveUp();
 		}
 		this.last = now;
@@ -128,32 +135,34 @@ export class LayeredArt implements Art {
 		this.watch?.disconnect();
 		onStage.delete(this);
 		if (onStage.size === 0) strain = new Strain();
-		if (this.images && !this.surface?.lost) this.surface?.drop(this.images);
+		if (this.images) this.surface?.drop(this.images);
 	}
 
-	private draw(images: Images, puppet: Puppet): void {
-		if (!this.target) return;
+	private draw(images: Images): void {
+		this.fit();
 		const scene = (paint: Parameters<typeof paintScene>[1]) =>
-			paintScene(puppet, paint);
-		const width = Math.round(VIEW.width * this.scale);
-		if (this.canvas.width !== width) {
-			this.canvas.width = width;
-			this.canvas.height = Math.round(VIEW.height * this.scale);
-		}
+			paintScene(this.puppet, paint);
 		if (this.surface && !this.surface.lost)
 			this.surface.draw(this.target, this.pack, images, scene);
 		else drawFlat(this.target, this.pack, images, scene);
 	}
 
-	/** 外层会在滚动时连续缩放：差得不多时让浏览器缩，不重开画布。 */
-	private fit(width: number, height: number): void {
-		const want = Math.min(
+	/** 画布够不够清楚。外层会在滚动时连续缩放：差得不多时让浏览器缩，不重开画布。返回有没有重开。 */
+	private fit(): boolean {
+		const [width, height] = this.size;
+		const { canvas } = this;
+		const scale = Math.min(
 			MAX_SCALE,
 			Math.min(width / STAGE.width, height / STAGE.height) *
 				(window.devicePixelRatio || 1),
 		);
-		if (want <= 0 || Math.abs(want / this.scale - 1) < 0.2) return;
-		this.scale = want;
-		if (this.images) this.wake();
+		const w = Math.round(VIEW.width * scale);
+		const h = Math.round(VIEW.height * scale);
+		const near = canvas.width / canvas.height;
+		const same = Math.abs(near / (VIEW.width / VIEW.height) - 1) < 0.02;
+		if (w < 2 || (same && Math.abs(w / canvas.width - 1) < 0.2)) return false;
+		canvas.width = w;
+		canvas.height = h;
+		return true;
 	}
 }

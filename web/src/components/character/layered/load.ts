@@ -7,11 +7,12 @@ export type Images = ReadonlyMap<string, HTMLImageElement>;
 /** 矢量部件按画布的几倍画成图。图片部件由制作时定。 */
 const DETAIL = 3.2;
 /** 只收本包内的图片：写在包里的，或本站接口给的。 */
-const OWN = /^(?:data:image\/(?:webp|png);base64,|\/api\/)/;
+export const isOwnImage = (src: string) =>
+	/^(?:data:image\/(?:webp|png);base64,|\/api\/)/.test(src);
 
 function sourceOf({ img, svg = "", box }: LayerPart): string {
 	if (img !== undefined) {
-		if (!OWN.test(img)) throw new Error("角色图片不在本包内");
+		if (!isOwnImage(img)) throw new Error("角色图片不在本包内");
 		return img;
 	}
 	const [x, y, w, h] = box;
@@ -38,7 +39,11 @@ let props: ReturnType<typeof loadAll> | undefined;
 export function imagesOf(pack: LayeredPack): Promise<Images> {
 	let found = packs.get(pack);
 	if (!found) {
-		props ??= loadAll(PROPS);
+		props ??= loadAll(PROPS).catch((e: unknown) => {
+			// 下一个角色再试
+			props = undefined;
+			throw e;
+		});
 		found = Promise.all([props, loadAll(pack.parts)]).then(
 			([shared, own]) => new Map([...shared, ...own]),
 		);

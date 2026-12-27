@@ -19,6 +19,10 @@ export type Paint = (id: string, warp: Warp, quad?: Quad) => void;
 export const partOf = (pack: LayeredPack, id: string): LayerPart | undefined =>
 	pack.parts[id] ?? PROPS[id];
 
+/** 弯曲用的网格，列 × 行；不会变形的一格就够。双手合画的一张要在横向上分开抬。 */
+export const meshOf = (part: LayerPart): Point =>
+	part.mesh ?? (part.bend || part.sheet ? [5, 9] : part.tip ? [8, 8] : [1, 1]);
+
 const RAD = Math.PI / 180;
 const CX = STAGE.width / 2;
 const DESK = STAGE.table;

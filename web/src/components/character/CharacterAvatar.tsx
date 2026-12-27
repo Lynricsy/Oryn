@@ -3,6 +3,7 @@ import { type ReactNode, useId } from "react";
 import { avatarSvg, EDGE_MAX } from "./avatar";
 import { characterOf } from "./builtin";
 import { type Character, type CharacterState, SMALL_AVATAR } from "./format";
+import { isOwnImage } from "./layered/load";
 
 export function CharacterAvatar({
 	character,
@@ -28,8 +29,10 @@ export function CharacterAvatar({
 	} as const;
 	if (pack.v === 2) {
 		// 图层角色的小头像是现成的图片，表情不变
-		const { small, head } = pack.avatar ?? {};
-		const src = size <= SMALL_AVATAR ? (small ?? head) : (head ?? small);
+		const { small = "", head = "" } = pack.avatar ?? {};
+		const src = (size <= SMALL_AVATAR ? [small, head] : [head, small]).find(
+			isOwnImage,
+		);
 		return (
 			<span {...shell}>
 				{src && (

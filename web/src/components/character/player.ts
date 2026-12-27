@@ -129,7 +129,10 @@ export class CharacterPlayer {
 	setReduced(reduced: boolean): void {
 		if (this.reduced === reduced) return;
 		this.reduced = reduced;
-		this.go(this.base);
+		// 动作接着原来的时间走，不从头再来一遍
+		this.action = this.base;
+		this.art.go(this.base, this.startedAt, true);
+		this.refresh();
 	}
 
 	destroy(): void {
@@ -186,7 +189,9 @@ export class CharacterPlayer {
 			return;
 		}
 		if (now < this.nextRest || now - lastRest < TURN_MS) return;
-		const choices = this.art.rests.filter((r) => r !== this.lastRest);
+		const { rests } = this.art;
+		const choices =
+			rests.length > 1 ? rests.filter((r) => r !== this.lastRest) : rests;
 		const rest = choices[Math.floor(Math.random() * choices.length)];
 		if (!rest) return;
 		lastRest = now;

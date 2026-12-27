@@ -5,7 +5,7 @@
 import { STAGE } from "../format";
 import { type LayeredPack, VIEW } from "./format";
 import type { Images } from "./load";
-import { type Paint, partOf } from "./scene";
+import { meshOf, type Paint, partOf } from "./scene";
 
 const VERTEX = `#version 300 es
 in vec2 at;in vec2 uv;in vec2 clip;uniform vec4 view;out vec2 vUv;out vec2 vClip;out float vY;
@@ -55,7 +55,10 @@ export class GlSurface {
 		this.canvas = canvas;
 		this.gl = gl;
 		canvas.addEventListener("webglcontextlost", () => {
+			// 贴图跟着上下文一起没了，别再攥着图片
 			this.lost = true;
+			this.textures.clear();
+			this.meshes.clear();
 		});
 		const program = gl.createProgram();
 		for (const [type, source] of [
@@ -96,6 +99,7 @@ export class GlSurface {
 
 	/** 把图片送上显卡；同一张只送一次，都不用了才删。 */
 	keep(images: Images): void {
+		if (this.lost) return;
 		const { gl } = this;
 		for (const image of images.values()) {
 			const known = this.textures.get(image);
@@ -151,8 +155,7 @@ export class GlSurface {
 			const part = partOf(pack, id);
 			const texture = this.textureOf(images, id);
 			if (!part || !texture || alpha < 0.01) return;
-			const [cols, rows] =
-				part.mesh ?? (part.bend || part.sheet ? [5, 9] : [1, 1]);
+			const [cols, rows] = meshOf(part);
 			const { index, count, data } = this.mesh(cols, rows);
 			const [x0, y0, w, h] = part.box;
 			let n = 0;

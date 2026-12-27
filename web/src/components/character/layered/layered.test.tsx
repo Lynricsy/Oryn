@@ -5,7 +5,7 @@ import { CharacterStage } from "../CharacterStage";
 import type { CharacterAction } from "../format";
 import type { LayeredPack, LayerPart } from "./format";
 import { Puppet } from "./puppet";
-import { paintScene } from "./scene";
+import { meshOf, paintScene } from "./scene";
 import { Strain } from "./strain";
 
 const PNG = "data:image/png;base64,AAAA";
@@ -190,34 +190,33 @@ describe("图层角色的画面", () => {
 });
 
 describe("捧着杯子喝茶", () => {
-	it("手和杯子抬起来，不被拉长；肩膀留在原处", () => {
-		const cup = {
+	it("没写网格也抬得起来：手和杯子不被拉长，肩膀留在原处", () => {
+		const hold = {
 			...at(95, 155, 150, 50),
 			front: true,
 			pivot: [170, 200],
 			tip: [170, 160],
 			rise: 1.7,
 		} as const;
-		const spread = (t: number) => {
-			const puppet = new Puppet(pack({ "arms:hold": cup }), 2.4);
+		/** 真正会画到的网格点里，横向 `x` 那一列的顶和底。 */
+		const column = (t: number, x: number) => {
+			const puppet = new Puppet(pack({ "arms:hold": hold }), 2.4);
 			puppet.go("sip");
 			puppet.run(t);
-			const y: Record<string, number> = {};
+			let ends: [number, number] = [0, 0];
 			paintScene(puppet, (id, warp) => {
 				if (id !== "arms:hold") return;
-				y.top = warp(170, 160)[1];
-				y.bottom = warp(170, 195)[1];
-				y.shoulder = warp(95, 175)[1];
+				const [cols] = meshOf(hold);
+				const near = 95 + Math.round(((x - 95) / 150) * cols) * (150 / cols);
+				ends = [warp(near, 155)[1], warp(near, 205)[1]];
 			});
-			return y;
+			return ends;
 		};
-		const low = spread(1300);
-		const high = spread(2700);
-		expect((low.top ?? 0) - (high.top ?? 0)).toBeGreaterThan(25);
-		expect((high.bottom ?? 0) - (high.top ?? 0)).toBeCloseTo(35, 0);
-		expect(Math.abs((low.shoulder ?? 0) - (high.shoulder ?? 0))).toBeLessThan(
-			3,
-		);
+		const [low] = column(1300, 170);
+		const [high, bottom] = column(2700, 170);
+		expect(low - high).toBeGreaterThan(25);
+		expect(bottom - high).toBeCloseTo(50, 0);
+		expect(Math.abs(column(1300, 95)[0] - column(2700, 95)[0])).toBeLessThan(3);
 	});
 });
 
@@ -231,9 +230,13 @@ describe("静止的姿势", () => {
 });
 
 describe("带不带得动", () => {
-	const feed = (s: Strain, ms: number, took: number, spent = 1) => {
-		const wanted = s.level ? 64 : 32;
-		for (let t = 0; t < ms; t += took) s.add(spent, wanted, took, 1);
+	let now = 0;
+	/** `cast` 个角色轮着报，各自 `took` 毫秒一帧。 */
+	const feed = (s: Strain, ms: number, took: number, spent = 1, cast = 1) => {
+		for (const end = now + ms; now < end; ) {
+			now += took;
+			for (let i = 0; i < cast; i++) s.add(now, spent, s.level ? 64 : 32, took);
+		}
 	};
 	it("刚打开时卡三秒不降；一直慢先减半再停住", () => {
 		const s = new Strain();
@@ -255,6 +258,21 @@ describe("带不带得动", () => {
 		const s = new Strain();
 		feed(s, 5_000, 32, 20);
 		expect(s.level).toBe(1);
+	});
+	it("几个角色加起来才吃力，也算得出", () => {
+		const s = new Strain();
+		feed(s, 5_000, 32, 5, 1);
+		expect(s.level).toBe(0);
+		feed(s, 5_000, 32, 5, 4);
+		expect(s.level).toBe(1);
+	});
+	it("停了很久再动，不把停的时间算进去", () => {
+		const s = new Strain();
+		for (let i = 0; i < 6; i++) {
+			feed(s, 1_500, 200);
+			now += 60_000;
+		}
+		expect(s.level).toBe(0);
 	});
 });
 
@@ -300,6 +318,17 @@ describe("图层角色的组件", () => {
 		expect(document.body.textContent).toBe("");
 	});
 
+	it("一次没取到，换个角色还能再试", async () => {
+		load = () => Promise.reject(new Error("断网"));
+		render(<CharacterStage character={pack()} fallback="退" />);
+		await settle();
+		cleanup();
+		load = () => Promise.resolve();
+		render(<CharacterStage character={pack()} fallback="退" />);
+		await settle();
+		expect(document.body.textContent).toBe("");
+	});
+
 	it("图片取不到，或不是本包内的，换成外面给的头像", async () => {
 		load = () => Promise.reject(new Error("坏图"));
 		render(<CharacterStage character={pack()} fallback="退" />);
@@ -322,10 +351,12 @@ describe("图层角色的组件", () => {
 			);
 			return container.querySelector("img")?.getAttribute("src");
 		};
-		const both = { small: "s", head: "h" };
-		expect(src(24, both)).toBe("s");
-		expect(src(48, both)).toBe("h");
-		expect(src(24, { head: "h" })).toBe("h");
-		expect(src(48, { small: "s" })).toBe("s");
+		const small = `${PNG}s`;
+		const head = `${PNG}h`;
+		expect(src(24, { small, head })).toBe(small);
+		expect(src(48, { small, head })).toBe(head);
+		expect(src(24, { head })).toBe(head);
+		expect(src(48, { small })).toBe(small);
+		expect(src(24, { small: "https://example.com/a.png", head })).toBe(head);
 	});
 });
