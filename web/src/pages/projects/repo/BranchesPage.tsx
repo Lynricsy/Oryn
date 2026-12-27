@@ -12,23 +12,27 @@ import {
 	type RepoBranchList,
 	type RepoPull,
 	useRepoBranches,
+	useRepoCleanup,
 	useRepoCommits,
 	useRetryRepoBranches,
 } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Badge } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
+import { Button } from "../../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { Segmented } from "../../../components/ui/Segmented";
 import { formatDateTime, formatRelative } from "../../../lib/format";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
 import {
+	branchCommit,
 	CommitLead,
 	commitTitle,
 	useAuthorAvatars,
 	useRoleFace,
 } from "./CommitLead";
 import { Delta } from "./CommitStat";
+import { CleanPage } from "./clean/CleanPage";
 import { Fork } from "./Fork";
 import { PullBadges, pullRank } from "./PullBadges";
 import { RepoFind } from "./RepoFind";
@@ -54,13 +58,6 @@ type AuthorAvatar = ReturnType<typeof useAuthorAvatars>;
 function kindOf(b: RepoBranch): Exclude<Show, "all"> {
 	if (b.pull?.state === "open") return "open";
 	return b.pull || b.ahead === 0 ? "done" : "loose";
-}
-
-/** 分支在做什么：有 PR 用 PR 标题，否则用头提交的标题。 */
-function branchCommit(b: RepoBranch): RepoBranch["commit"] {
-	return b.pull
-		? { ...b.commit, subject: b.pull.title, title: undefined, stat: undefined }
-		: b.commit;
 }
 
 const enc = encodeURIComponent;
@@ -617,7 +614,25 @@ function Branches({ project }: { project: Project }): ReactNode {
 	const term = useDeferredValue(find);
 	const list = q.data?.branches ?? [];
 	const classed = list.some((b) => b.pull);
+	const cleaning = sp.get("clean") === "1";
 	const show = (classed && SHOW.find((x) => x === sp.get("show"))) || "all";
+	const clean = useRepoCleanup(
+		project.id,
+		cleaning || (list.length > 1 && q.data?.pulls !== undefined),
+	);
+	if (cleaning)
+		return (
+			<>
+				<div className="flex shrink-0 items-center">
+					<RepoNav projectId={project.id} />
+				</div>
+				<CleanPage
+					projectId={project.id}
+					focus={sp.get("branch") ?? undefined}
+					onClose={() => setSp({}, { replace: true })}
+				/>
+			</>
+		);
 	return (
 		<>
 			<div className="flex flex-wrap items-center gap-2">
@@ -640,13 +655,33 @@ function Branches({ project }: { project: Project }): ReactNode {
 				{q.data?.pullsIssue && (
 					<StaleBadge projectId={project.id} issue={q.data.pullsIssue} />
 				)}
-				{list.length > FIND_FROM && (
-					<RepoFind
-						label={t("projectRepo.branches.find")}
-						value={find}
-						onChange={setFind}
-					/>
-				)}
+				<div className="flex items-center gap-2 max-sm:contents sm:ml-auto">
+					{list.length > 1 && classed && clean.data?.supported !== false && (
+						<Button
+							size="sm"
+							variant="ghost"
+							icon="trash"
+							data-testid="clean-open"
+							onClick={() => setSp({ clean: "1" })}
+						>
+							{t(
+								`projectRepo.clean.${clean.data?.running ? "running" : "title"}`,
+							)}
+							{!!clean.data?.branches.length && !clean.data.running && (
+								<span className="text-faint tabular-nums">
+									{clean.data.branches.length}
+								</span>
+							)}
+						</Button>
+					)}
+					{list.length > FIND_FROM && (
+						<RepoFind
+							label={t("projectRepo.branches.find")}
+							value={find}
+							onChange={setFind}
+						/>
+					)}
+				</div>
 			</div>
 			<LoadError query={q} />
 			{q.data ? (
@@ -669,12 +704,14 @@ function Branches({ project }: { project: Project }): ReactNode {
 
 export function BranchesPage(): ReactNode {
 	const { t } = useTranslation();
+	const [sp] = useSearchParams();
 	return (
 		<ProjectGate>
 			{(p: Project) => (
 				<ProjectShell
 					project={p}
 					wide
+					fill={sp.get("clean") === "1"}
 					crumbs={[{ label: t("projectRepo.nav.branches") }]}
 				>
 					<RepoGate project={p}>{() => <Branches project={p} />}</RepoGate>

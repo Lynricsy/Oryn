@@ -1,0 +1,442 @@
+/**
+ * 清理分支（`/projects/<id>/branches?clean=1`）：在分支页原来的位置展开。名单里逐个去掉不想删的 → 再确认一次 → 逐个删 →
+ * 结果，删掉的每一个都能用原来的提交号恢复。正在删时关掉页面不影响，再打开接着看进度。
+ * `&branch=<名字>` 从别处跳来：直接定位到它、只勾它；还不能清理时写明为什么。
+ */
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+import {
+	type RepoBranch,
+	type RepoCleanupBranch,
+	type RepoCleanupItem,
+	useRepoCleanup,
+	useRepoCleanupLog,
+	useStartRepoCleanup,
+} from "../../../../api/repo-queries";
+import { useNow } from "../../../../components/layout/pane-parts";
+import { Icon } from "../../../../components/ui/icons";
+import {
+	Button,
+	Checkbox,
+	EmptyState,
+	IconButton,
+} from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
+import { formatDateTime, formatRelative } from "../../../../lib/format";
+import { branchCommit, commitTitle } from "../CommitLead";
+import { RepoFind } from "../RepoFind";
+import { CleanConfirm } from "./CleanConfirm";
+import { Bar, BranchLine, PullRef, useFaces } from "./CleanRow";
+import { Progress, Results } from "./CleanRun";
+import { Kept, type KeptGroup, useKeptText } from "./Kept";
+
+const titleOf = (b: RepoBranch): string => commitTitle(branchCommit(b)).title;
+
+function Frame({
+	title,
+	count,
+	tools,
+	bar,
+	onClose,
+	children,
+}: {
+	title: string;
+	count?: ReactNode;
+	tools?: ReactNode;
+	bar?: ReactNode;
+	onClose: () => void;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<section
+			data-testid="clean-branches"
+			aria-label={title}
+			className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel max-sm:-mx-3 max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0"
+		>
+			<header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-border border-b py-2 pr-3 pl-2">
+				<IconButton
+					icon="back"
+					label={t("projectRepo.clean.back")}
+					onClick={onClose}
+				/>
+				<h2 className="min-w-0 truncate font-semibold text-base">{title}</h2>
+				{count && (
+					<span className="shrink-0 text-faint text-xs tabular-nums">
+						{count}
+					</span>
+				)}
+				{tools && (
+					<div className="flex items-center gap-2 max-sm:contents sm:ml-auto">
+						{tools}
+					</div>
+				)}
+			</header>
+			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+				{children}
+			</div>
+			{bar}
+		</section>
+	);
+}
+
+/** 从别处跳来、但不在名单里的那个分支：为什么还不能清理。 */
+function FocusNote({
+	name,
+	kept,
+	base,
+}: {
+	name: string;
+	kept: readonly KeptGroup[];
+	base: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const text = useKeptText(base);
+	const why = kept.find((k) => k.branches.some((b) => b.name === name));
+	return (
+		<p
+			role="status"
+			className="mx-3 mt-3 flex items-start gap-2 rounded-md bg-inset px-3 py-2.5 text-sm [overflow-wrap:anywhere]"
+		>
+			<Icon
+				name="info"
+				size={15}
+				aria-hidden
+				className="mt-0.5 shrink-0 text-muted"
+			/>
+			{why
+				? t("projectRepo.clean.focus.kept", { name, reason: text(why.reason) })
+				: t("projectRepo.clean.focus.missing", { name })}
+		</p>
+	);
+}
+
+export function CleanPage({
+	projectId,
+	focus,
+	onClose,
+}: {
+	projectId: string;
+	focus?: string;
+	onClose: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const nav = useNavigate();
+	const now = useNow();
+	const q = useRepoCleanup(projectId, true);
+	const log = useRepoCleanupLog(projectId);
+	const start = useStartRepoCleanup(projectId);
+	/** 主人动过的勾；没动过的按缺省（恢复过的不勾，从别处跳来的只勾那一个） */
+	const [ticks, setTicks] = useState<ReadonlyMap<string, boolean>>(new Map());
+	const [find, setFind] = useState("");
+	const [asking, setAsking] = useState(false);
+	const [viewing, setViewing] = useState(false);
+	const target = useRef<HTMLLIElement>(null);
+
+	const data = q.data;
+	const can = data?.branches ?? [];
+	const picks = (b: RepoCleanupBranch): boolean =>
+		ticks.get(b.branch.name) ??
+		(focus === undefined ? !b.restored : b.branch.name === focus);
+	const picked = can.filter(picks);
+	const term = find.trim().toLowerCase();
+	const shown = can.filter(({ branch: b }) =>
+		`${b.name} ${titleOf(b)} #${b.pull?.number}`.toLowerCase().includes(term),
+	);
+	const hidden = picked.filter((b) => !shown.includes(b)).length;
+
+	const runs = useMemo(() => {
+		const by = new Map<string, RepoCleanupItem[]>();
+		for (const it of log.data?.items ?? [])
+			by.set(it.run, [...(by.get(it.run) ?? []), it]);
+		return [...by.values()].reverse();
+	}, [log.data]);
+	const running = log.data?.running === true && runs.length > 0;
+	const faces = useFaces(projectId, [
+		...can.map((b) => b.branch),
+		...(running || viewing ? runs.flat().map((x) => x.branch) : []),
+	]);
+
+	const located = can.some((b) => b.branch.name === focus);
+	useEffect(() => {
+		if (located) target.current?.scrollIntoView?.({ block: "center" });
+	}, [located]);
+	// 开着页面时删完的，接着给结果
+	useEffect(() => {
+		if (running) setViewing(true);
+	}, [running]);
+
+	const [latest] = runs;
+	if (running && latest)
+		return (
+			<Frame title={t("projectRepo.clean.deleting")} onClose={onClose}>
+				<Progress key="run" items={latest} faces={faces} />
+			</Frame>
+		);
+	if (viewing && latest)
+		return (
+			<Results
+				projectId={projectId}
+				runs={runs}
+				faces={faces}
+				retry={start}
+				onDone={onClose}
+				frame={(p) => <Frame {...p} onClose={() => setViewing(false)} />}
+			/>
+		);
+
+	const title = t("projectRepo.clean.title");
+	const history = latest && (
+		<Button
+			size="sm"
+			variant="ghost"
+			icon="history"
+			data-testid="clean-history"
+			onClick={() => setViewing(true)}
+		>
+			{t("projectRepo.clean.history")}
+		</Button>
+	);
+	if (!data)
+		return (
+			<Frame title={title} onClose={onClose}>
+				{q.error ? (
+					<div className="p-4">
+						<LoadError query={q} />
+					</div>
+				) : (
+					<div className="p-3">
+						<Skeleton variant="rows" count={8} />
+					</div>
+				)}
+			</Frame>
+		);
+	if (data.issue || !data.supported) {
+		const connect = data.issue?.reason === "not_connected";
+		return (
+			<Frame title={title} tools={history} onClose={onClose}>
+				<EmptyState
+					icon={data.issue ? "alert" : "branch"}
+					title={t(
+						!data.issue
+							? "projectRepo.clean.unsupported"
+							: connect
+								? "projectRepo.clean.connectTitle"
+								: "projectRepo.clean.issueTitle",
+					)}
+				>
+					{data.issue && (
+						<>
+							<p>
+								{connect
+									? t("projectRepo.clean.connectBody")
+									: t("projectRepo.clean.issueBody", {
+											reason: t(`projectRepo.pull.issue.${data.issue.reason}`),
+										})}
+							</p>
+							<Button
+								variant="primary"
+								size="sm"
+								icon={connect ? "link" : "refresh"}
+								className="mt-2"
+								pending={!connect && q.isFetching}
+								onClick={() =>
+									connect ? nav("/settings/git") : void q.refetch()
+								}
+							>
+								{t(
+									connect
+										? "projectRepo.clean.connect"
+										: "projectRepo.clean.retry",
+								)}
+							</Button>
+						</>
+					)}
+				</EmptyState>
+			</Frame>
+		);
+	}
+
+	const note = focus !== undefined && !located && (
+		<FocusNote name={focus} kept={data.kept} base={data.base} />
+	);
+	if (can.length === 0)
+		return (
+			<Frame title={title} tools={history} onClose={onClose}>
+				{note}
+				<EmptyState icon="check" title={t("projectRepo.clean.none")} />
+				<Kept groups={data.kept} base={data.base} open />
+			</Frame>
+		);
+
+	const locked = !data.canDelete;
+	const every = shown.every(picks);
+	const tick = (names: string[], on: boolean) =>
+		setTicks((m) => new Map([...m, ...names.map((n) => [n, on] as const)]));
+	return (
+		<Frame
+			title={title}
+			count={
+				<span
+					title={data.truncated ? t("projectRepo.clean.truncated") : undefined}
+				>
+					{t("projectRepo.clean.merged", { count: can.length })}
+					{data.truncated && "*"}
+				</span>
+			}
+			tools={
+				<>
+					{history}
+					<RepoFind
+						label={t("projectRepo.clean.find")}
+						value={find}
+						onChange={setFind}
+					/>
+				</>
+			}
+			bar={
+				locked ? (
+					<Bar>
+						<Icon
+							name="lock"
+							size={15}
+							aria-hidden
+							className="shrink-0 text-warn"
+						/>
+						<span className="min-w-0 flex-1 basis-48 text-sm">
+							{t("projectRepo.clean.readonly", { login: data.login })}
+						</span>
+						<Button
+							size="sm"
+							variant="primary"
+							className="ml-auto"
+							onClick={() => nav("/settings/git")}
+						>
+							{t("projectRepo.clean.switchAccount")}
+						</Button>
+					</Bar>
+				) : (
+					<Bar>
+						<span className="min-w-0 flex-1 text-muted text-sm">
+							{t("projectRepo.clean.effect")}
+							{hidden > 0 && t("projectRepo.clean.hidden", { count: hidden })}
+						</span>
+						<Button
+							variant="danger"
+							disabled={picked.length === 0}
+							data-testid="clean-delete"
+							onClick={() => {
+								start.reset();
+								setAsking(true);
+							}}
+						>
+							{picked.length > 0
+								? t("projectRepo.clean.deleteN", { count: picked.length })
+								: t("projectRepo.clean.delete")}
+						</Button>
+					</Bar>
+				)
+			}
+			onClose={onClose}
+		>
+			{note}
+			<ul className="p-1.5">
+				{!locked && shown.length > 1 && (
+					<li>
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
+						<label className="flex h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-muted text-xs transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-11">
+							<Checkbox
+								checked={every}
+								indeterminate={!every && shown.some(picks)}
+								onChange={() =>
+									tick(
+										shown.map((b) => b.branch.name),
+										!every,
+									)
+								}
+							/>
+							{term
+								? t("projectRepo.clean.found", { count: shown.length })
+								: t("projectRepo.clean.all")}
+						</label>
+					</li>
+				)}
+				{shown.map((c) => {
+					const { branch: b } = c;
+					const on = picks(c);
+					return (
+						<BranchLine
+							key={b.name}
+							ref={b.name === focus ? target : undefined}
+							branch={b}
+							faces={faces}
+							label={!locked}
+							dim={!locked && !on}
+							mark={b.name === focus}
+							lead={
+								!locked && (
+									<Checkbox
+										aria-label={b.name}
+										checked={on}
+										onChange={() => tick([b.name], !on)}
+									/>
+								)
+							}
+							end={
+								<>
+									<PullRef branch={b} />
+									<time
+										title={
+											c.mergedAt
+												? t("projectRepo.clean.mergedAt", {
+														time: formatDateTime(c.mergedAt),
+													})
+												: undefined
+										}
+										className="hidden w-18 shrink-0 text-right text-faint text-xs tabular-nums sm:block"
+									>
+										{formatRelative(c.mergedAt ?? b.commit.ts, now)}
+									</time>
+								</>
+							}
+						/>
+					);
+				})}
+			</ul>
+			{shown.length === 0 ? (
+				<p className="py-10 text-center text-muted text-sm">
+					{t("projectRepo.clean.noMatch")}
+				</p>
+			) : (
+				!term && <Kept groups={data.kept} base={data.base} />
+			)}
+			<CleanConfirm
+				open={asking}
+				branches={picked.map((b) => b.branch)}
+				base={data.base}
+				faces={faces}
+				pending={start.isPending}
+				error={start.error}
+				onClose={() => setAsking(false)}
+				onConfirm={() =>
+					start.mutate(
+						{
+							branches: picked.map(({ branch: b }) => ({
+								name: b.name,
+								sha: b.commit.sha,
+							})),
+						},
+						{
+							onSuccess: () => {
+								setAsking(false);
+								setTicks(new Map());
+								setViewing(true);
+							},
+						},
+					)
+				}
+			/>
+		</Frame>
+	);
+}

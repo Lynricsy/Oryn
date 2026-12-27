@@ -38,6 +38,9 @@ export type RepoComparison = Schemas["ProjectRepoComparison"];
 export type RepoReleaseNotes = Schemas["ProjectRepoReleaseNotes"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
+export type RepoCleanupLog = Schemas["ProjectRepoCleanupLog"];
+export type RepoCleanupItem = Schemas["ProjectRepoCleanupItem"];
+export type RepoCleanupBranch = Schemas["ProjectRepoCleanupBranch"];
 
 /** 提交列表的条件；空串等同不给。 */
 export interface RepoCommitsOptions {
@@ -332,6 +335,85 @@ export function useRepoBranches(projectId: string) {
 			),
 		staleTime: 30_000,
 		retry: repoRetry,
+	});
+}
+
+const cleanupKey = (projectId: string) =>
+	[...repoKeys.all(projectId), "cleanup"] as const;
+const cleanupLogKey = (projectId: string) =>
+	[...repoKeys.all(projectId), "cleanupLog"] as const;
+
+/** 能清理的分支；每次都现问 GitHub，所以只在分支页用。 */
+export function useRepoCleanup(projectId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: cleanupKey(projectId),
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/cleanup", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 清理过的分支；正在删时一直取进度。 */
+export function useRepoCleanupLog(projectId: string) {
+	return useQuery({
+		queryKey: cleanupLogKey(projectId),
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/cleanup/log", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 0,
+		retry: repoRetry,
+		refetchInterval: (q) => (q.state.data?.running ? 500 : false),
+	});
+}
+
+export function useStartRepoCleanup(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (body: Schemas["ProjectRepoCleanupInput"]) =>
+			unwrap(
+				api.POST("/api/v1/projects/{id}/repo/cleanup", {
+					params: { path: { id: projectId } },
+					body,
+				}),
+			),
+		onSuccess: (log) => qc.setQueryData(cleanupLogKey(projectId), log),
+		// 没开始的多半是名单旧了
+		onError: () =>
+			void qc.invalidateQueries({ queryKey: cleanupKey(projectId) }),
+	});
+}
+
+/** 用原来的提交号重建一个删掉的分支；没恢复成时原因在返回的记录里。 */
+export function useRestoreRepoBranch(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (itemId: number) =>
+			unwrap(
+				api.POST("/api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore", {
+					params: { path: { id: projectId, itemId } },
+				}),
+			),
+		onSuccess: (item) => {
+			qc.setQueryData<RepoCleanupLog>(
+				cleanupLogKey(projectId),
+				(log) =>
+					log && {
+						...log,
+						items: log.items.map((x) => (x.id === item.id ? item : x)),
+					},
+			);
+			if (item.restored)
+				void qc.invalidateQueries({ queryKey: repoKeys.all(projectId) });
+		},
 	});
 }
 

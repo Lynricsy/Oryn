@@ -1,0 +1,193 @@
+/** 清理分支：对 mock 后端走完勾选、确认、逐个删、部分没删成、重试、恢复；从别处跳来只勾那一个；没权限与没问到 GitHub。 */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Schemas } from "../../../../api/client";
+import { projects } from "../../../../mock/fixtures";
+import { MockServer } from "../../../../mock/server";
+import { Where } from "../../projects-test-kit";
+import { BranchesPage } from "../BranchesPage";
+
+type List = Schemas["ProjectRepoCleanup"];
+
+const ORYN = projects[0]?.id ?? "";
+let patch: (v: List) => List;
+let sent: unknown[];
+
+beforeEach(() => {
+	patch = (v) => v;
+	sent = [];
+	const mock = new MockServer();
+	vi.stubGlobal(
+		"fetch",
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = new Request(
+				input instanceof Request
+					? input
+					: new URL(String(input), location.origin),
+				init,
+			);
+			const own = new URL(req.url).pathname.endsWith("/repo/cleanup");
+			if (own && req.method === "POST") sent.push(await req.clone().json());
+			const res =
+				(await mock.handleFetch(req)) ?? new Response(null, { status: 404 });
+			return own && req.method === "GET"
+				? Response.json(patch((await res.json()) as List))
+				: res;
+		},
+	);
+});
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
+
+function mount(at: string) {
+	render(
+		<QueryClientProvider
+			client={
+				new QueryClient({ defaultOptions: { queries: { retry: false } } })
+			}
+		>
+			<MemoryRouter initialEntries={[`/projects/${ORYN}/${at}`]}>
+				<Routes>
+					<Route
+						path="/projects/:projectId/branches"
+						element={<BranchesPage />}
+					/>
+					<Route path="*" element={null} />
+				</Routes>
+				<Where />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+}
+
+const rows = () => screen.findAllByTestId("clean-row");
+const names = (list: HTMLElement[]) => list.map((r) => r.dataset.ref ?? "");
+const boxes = async () =>
+	(await rows()).map((r) => within(r).getByRole("checkbox"));
+
+describe("清理分支", () => {
+	it("去掉不想删的再删：只删勾着的，没删成的写原因，重试与恢复都真的生效", async () => {
+		mount("branches");
+		fireEvent.click(await screen.findByTestId("clean-open"));
+		const all = names(await rows());
+		const [first] = await boxes();
+		if (first) fireEvent.click(first);
+		fireEvent.click(screen.getByTestId("clean-delete"));
+
+		const list = await screen.findByTestId("clean-confirm-list");
+		expect(names(within(list).getAllByTestId("clean-row"))).toEqual(
+			all.slice(1),
+		);
+		expect(sent).toEqual([]);
+		fireEvent.click(screen.getByTestId("clean-confirm"));
+		await screen.findByRole("progressbar");
+		expect(
+			(sent[0] as { branches: { name: string }[] }).branches.map((b) => b.name),
+		).toEqual(all.slice(1));
+
+		const left = await screen.findByRole(
+			"region",
+			{ name: "没删" },
+			{ timeout: 5000 },
+		);
+		const why = (n: number) =>
+			within(left).getAllByTestId("clean-row")[n]?.textContent;
+		expect(why(0)).toContain("刚有了新提交，跳过了");
+		expect(why(1)).toContain("GitHub 的规则不让删");
+		expect(why(2)).toContain("GitHub 没有回应");
+
+		fireEvent.click(screen.getByTestId("clean-retry"));
+		await waitFor(() => expect(sent).toHaveLength(2));
+		await waitFor(
+			() =>
+				expect(
+					within(screen.getByRole("region", { name: "没删" })).getAllByTestId(
+						"clean-row",
+					),
+				).toHaveLength(2),
+			{ timeout: 5000 },
+		);
+
+		const deleted = screen.getByRole("region", { name: "已删除" });
+		const [one, two] = within(deleted).getAllByRole("button", { name: "恢复" });
+		if (one) fireEvent.click(one);
+		await within(deleted).findByText("已恢复");
+		if (two) fireEvent.click(two);
+		await within(deleted).findByText("已经有同名的分支");
+
+		// 恢复的回到名单里，但不预先勾上；没删成的还在、仍勾着
+		fireEvent.click(screen.getByRole("button", { name: "返回分支" }));
+		await waitFor(async () => expect(names(await rows())).toContain(all[1]));
+		for (const row of await rows())
+			if (row.dataset.ref === all[1])
+				expect(within(row).getByRole("checkbox")).not.toBeChecked();
+			else expect(within(row).getByRole("checkbox")).toBeChecked();
+	});
+
+	it("从别处跳来：只勾那一个；还不能清理的写明原因，一个也不勾", async () => {
+		mount("branches?clean=1");
+		const name = names(await rows())[2] ?? "";
+		cleanup();
+		mount(`branches?clean=1&branch=${encodeURIComponent(name)}`);
+		const on = (await rows()).filter(
+			(r) => (within(r).getByRole("checkbox") as HTMLInputElement).checked,
+		);
+		expect(names(on)).toEqual([name]);
+		cleanup();
+		mount("branches?clean=1&branch=feature%2Frepo-browser");
+		await screen.findByText("feature/repo-browser 还不能清理：有线程在用");
+		for (const box of await boxes()) expect(box).not.toBeChecked();
+		expect(screen.getByTestId("clean-delete")).toBeDisabled();
+	});
+
+	it("搜索时全选只管搜到的，按钮说明还有没显示的", async () => {
+		mount("branches?clean=1");
+		const [target = ""] = names(await rows());
+		const total = (await rows()).length;
+		fireEvent.change(screen.getByTestId("repo-find"), {
+			target: { value: target },
+		});
+		expect(names(await rows())).toEqual([target]);
+		expect(
+			screen.getByText(new RegExp(`没显示的 ${total - 1} 个`)),
+		).toBeVisible();
+	});
+
+	it("账号没有写权限：看得到名单，没有勾选和删除，能换账号", async () => {
+		patch = (v) => ({ ...v, canDelete: false });
+		mount("branches?clean=1");
+		await rows();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.queryByTestId("clean-delete")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "换个账号" }));
+		expect(screen.getByTestId("where")).toHaveTextContent("/settings/git");
+	});
+
+	it("没问到 GitHub：不列名单，能重试；没连账号的去连接", async () => {
+		const issue = (reason: "timeout" | "not_connected") => {
+			patch = (v) => ({ ...v, branches: [], kept: [], issue: { reason } });
+		};
+		issue("timeout");
+		mount("branches?clean=1");
+		const retry = await screen.findByRole("button", { name: "重试" });
+		expect(screen.queryAllByTestId("clean-row")).toEqual([]);
+		patch = (v) => v;
+		fireEvent.click(retry);
+		await rows();
+		cleanup();
+		issue("not_connected");
+		mount("branches?clean=1");
+		await screen.findByRole("button", { name: "去连接" });
+	});
+});
