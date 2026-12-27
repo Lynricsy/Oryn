@@ -424,6 +424,50 @@ func (q *Queries) ListSampledCommitThreads(ctx context.Context, arg ListSampledC
 	return items, nil
 }
 
+const listThreadAgents = `-- name: ListThreadAgents :many
+SELECT id, CAST(agent_role AS TEXT) AS agent FROM threads
+WHERE id IN (/*SLICE:thread_ids*/?) AND agent_role NOT IN ('', 'default')
+`
+
+type ListThreadAgentsRow struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
+// The agent each of these threads was started with; threads without one, or with the plain "default", are left out.
+func (q *Queries) ListThreadAgents(ctx context.Context, threadIds []string) ([]ListThreadAgentsRow, error) {
+	query := listThreadAgents
+	var queryParams []interface{}
+	if len(threadIds) > 0 {
+		for _, v := range threadIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", strings.Repeat(",?", len(threadIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadAgentsRow{}
+	for rows.Next() {
+		var i ListThreadAgentsRow
+		if err := rows.Scan(&i.ID, &i.Agent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadsModelSourceEntries = `-- name: ListThreadsModelSourceEntries :many
 SELECT thread_id, type, ts, payload FROM entries
 WHERE thread_id IN (/*SLICE:thread_ids*/?) AND instr(file, '/') = 0

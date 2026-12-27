@@ -1061,6 +1061,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+         * @description 从 GitHub 取（用主人的 GitHub 身份），取到的存在镜像目录里，之后只补新的，最多每 10 分钟一次。第一次在后台取：`pending` 为
+         *     true，取完推送 `project_repo.changed`。仓库不在 github.com 时 `pulls` 与 `checks` 为空。检查只算最近 500 次跑完或取消的工作流（取消之前跑完的检查照算），
+         *     跑过不到 20 次的不列。
+         */
+        get: operations["getProjectRepoDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/counts": {
         parameters: {
             query?: never;
@@ -12977,9 +13001,11 @@ export interface components {
              */
             source: "push" | "sampled" | "pull";
         };
-        /** @description 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算 */
+        /** @description 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。 */
         ProjectRepoRole: {
             role: string;
+            /** @description 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略 */
+            agent?: boolean;
             /** @description role 的配置是指向另一个 role 的别名时，那个 role */
             alias?: string;
         };
@@ -13148,6 +13174,44 @@ export interface components {
             files: number;
             /** @description 增加加删除的行数 */
             lines: number;
+        };
+        ProjectRepoDelivery: {
+            /** @description 第一次还在取，已经取到的先给出 */
+            pending: boolean;
+            /** @description 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因 */
+            updating: boolean;
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
+            /** @description 近半年合入的，新的在前 */
+            pulls: components["schemas"]["ProjectRepoDeliveryPull"][];
+            /** @description 检查是按最近多少次运行算的 */
+            runs: number;
+            checks: components["schemas"]["ProjectRepoCheckStat"][];
+        };
+        /** @description 一个合入的 PR 经过的几个时刻，依次不倒退 */
+        ProjectRepoDeliveryPull: {
+            number: number;
+            firstCommitAt: components["schemas"]["TimestampMs"];
+            lastCommitAt: components["schemas"]["TimestampMs"];
+            /** @description 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt` */
+            checkedAt: components["schemas"]["TimestampMs"];
+            mergedAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 一项检查；一次运行算一次，重跑过的也只算一次 */
+        ProjectRepoCheckStat: {
+            name: string;
+            runs: number;
+            /** @description 失败过的次数 */
+            failed: number;
+            /** @description 其中重跑就过的次数 */
+            flaky: number;
+            /** @description 最快的一成 */
+            fastSeconds: number;
+            /** @description 中位 */
+            typicalSeconds: number;
+            /** @description 最慢的一成 */
+            slowSeconds: number;
+            /** @description 最近失败在哪些已合入的 PR 上 */
+            failedPulls: number[];
         };
         ProjectRepoAnalysis: {
             ref: string;
@@ -25588,7 +25652,7 @@ export interface components {
         GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
-        /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+        /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
         RepoWhoQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
         RepoPathQuery: string;
@@ -26945,7 +27009,7 @@ export interface operations {
                 merge?: string;
                 /** @description 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写 */
                 q?: string;
-                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
                 who?: components["parameters"]["RepoWhoQuery"];
                 /** @description 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算 */
                 stats?: boolean;
@@ -27052,7 +27116,7 @@ export interface operations {
             query: {
                 /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
                 ref?: components["parameters"]["RepoRefQuery"];
-                /** @description `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
                 who?: components["parameters"]["RepoWhoQuery"];
                 /** @description IANA 时区名 */
                 tz: string;
@@ -27095,6 +27159,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoAnalysis"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoDelivery: {
+        parameters: {
+            query?: {
+                /** @description 上次没取到时马上再取一次，不等 2 分钟 */
+                retry?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PR 与检查 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoDelivery"];
                 };
             };
             default: components["responses"]["Error"];

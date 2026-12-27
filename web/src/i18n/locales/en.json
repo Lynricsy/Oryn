@@ -10340,7 +10340,8 @@
 			"group": {
 				"how": "What's changing",
 				"risk": "Trouble spots",
-				"who": "Who's on it"
+				"who": "Who's on it",
+				"flow": "How it flows"
 			},
 			"rangeLabel": "Time range",
 			"range": {
@@ -10454,9 +10455,54 @@
 				"file": "Look at {{path}} ({{lines}} lines).\nIt changed {{n}} times {{span}}, {{fixes}} of them fixes.\n\nExplain why it keeps changing first, then suggest what to do (split it, add tests, or leave it). Wait for my go-ahead before changing code.",
 				"dir": "Look into why {{path}} keeps needing fixes.\nIt changed {{n}} times {{span}}; {{fixes}} were fixes, and {{quick}} of those came within 3 days of a feature.\n\nGroup the fixes by cause and say which kind could be solved for good with tests or a rewrite. Wait for my go-ahead before changing code.",
 				"pair": "{{a}}\n{{b}}\n\nThese two files changed together {{n}} times {{span}}. Find out why they always change at once and whether the shared part can live in one place. Wait for my go-ahead before changing code.",
-				"quiet": "{{path}} ({{lines}} lines) hasn't been touched for {{n}} days.\nCheck whether anything still uses it. If not, list what can go; if so, explain what it does. Wait for my go-ahead before changing anything."
+				"quiet": "{{path}} ({{lines}} lines) hasn't been touched for {{n}} days.\nCheck whether anything still uses it. If not, list what can go; if so, explain what it does. Wait for my go-ahead before changing anything.",
+				"check": "The check \"{{name}}\" failed {{failed}} of its last {{n}} runs; {{flaky}} passed on rerun. It typically takes {{span}}.\n\nRead the logs of the latest failures, tell code problems from an unstable check, and suggest what to do. Wait for my go-ahead before changing anything."
 			},
-			"empty": "Nothing to analyse yet"
+			"empty": "Nothing to analyse yet",
+			"flow": {
+				"pending": "Getting merged pull requests and checks from GitHub",
+				"failed": "Couldn't get pull requests and checks",
+				"none": "Not enough merged pull requests or checks yet",
+				"stale": "{{why}}. Showing what was fetched earlier"
+			},
+			"took": {
+				"seconds": "{{n}} s",
+				"minutes": "{{n}} min",
+				"hours": "{{n}} h",
+				"days": "{{n}} d"
+			},
+			"lead": {
+				"title": "How long a pull request takes",
+				"how": "From the first commit to the merge, merged pull requests only. The bar adds up the time of all of them; each dot is one pull request, colored by its longest stage.",
+				"count_one": "{{n}} pull request",
+				"count_other": "{{n}} pull requests",
+				"half": "half are faster",
+				"write": "Changes",
+				"writeHow": "First commit to last commit; time spent before the first commit isn't visible",
+				"check": "Checks",
+				"checkHow": "Last commit until every check finished",
+				"wait": "Merge",
+				"waitHow": "Checks finished until merged",
+				"share": "{{percent}}% of the time, typically {{typical}}",
+				"total": "{{span}} in total"
+			},
+			"checks": {
+				"title": "Checks",
+				"how": "The bar runs from the fastest tenth to the slowest tenth, with a line at the middle. Passed on rerun: the same code failed, then passed, so the check itself is probably unstable. Checks with fewer than 20 runs are left out.",
+				"runs_one": "last run",
+				"runs_other": "last {{n}} runs",
+				"by": "Sort by",
+				"failedTab": "Fails most",
+				"slowTab": "Slowest",
+				"failed": "Failed {{failed}} of {{n}} runs",
+				"flaky_one": "{{count}} passed on rerun",
+				"flaky_other": "{{count}} passed on rerun",
+				"flakyShort_one": "{{count}} passed on rerun",
+				"flakyShort_other": "{{count}} passed on rerun",
+				"typical": "Typically {{span}}",
+				"usual": "Usually {{typical}}, {{slow}} when slow",
+				"allGood": "No recent failures"
+			}
 		}
 	},
 	"projectsOverview": {
