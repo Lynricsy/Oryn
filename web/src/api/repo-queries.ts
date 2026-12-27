@@ -32,6 +32,10 @@ export type RepoCommitDetail = Schemas["ProjectRepoCommitDetail"];
 export type RepoBranch = Schemas["ProjectRepoBranch"];
 export type RepoBranchList = Schemas["ProjectRepoBranchList"];
 export type RepoPull = Schemas["ProjectRepoPull"];
+export type RepoTag = Schemas["ProjectRepoTag"];
+export type RepoTagList = Schemas["ProjectRepoTagList"];
+export type RepoComparison = Schemas["ProjectRepoComparison"];
+export type RepoReleaseNotes = Schemas["ProjectRepoReleaseNotes"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
@@ -325,6 +329,74 @@ export function useRepoBranches(projectId: string) {
 			),
 		staleTime: 30_000,
 		retry: repoRetry,
+	});
+}
+
+/** 版本（标签）、各属哪个系列、比上一版多多少提交。 */
+export function useRepoTags(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "tags"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/tags", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 两个提交之间合入了什么、改了哪里；`from` 缺省时从头算起。 */
+export function useRepoCompare(
+	projectId: string,
+	from: string | undefined,
+	to: string,
+) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "compare", from ?? "", to] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/compare", {
+					params: {
+						path: { id: projectId },
+						query: { to, ...(from ? { from } : {}) },
+					},
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 标签的发布说明；`tag` 缺省时不请求。 */
+export function useRepoReleaseNotes(projectId: string, tag?: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "notes", tag ?? ""] as const,
+		enabled: !!tag,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag: tag ?? "" } },
+				}),
+			),
+		staleTime: 5 * 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进这一版的发布说明。 */
+export function useRetryRepoReleaseNotes(projectId: string, tag: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag, retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "notes", tag], data),
 	});
 }
 

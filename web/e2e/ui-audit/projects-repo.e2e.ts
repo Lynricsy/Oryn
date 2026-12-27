@@ -42,7 +42,7 @@ surface({
 surface({
 	id: "projects.repo.tags",
 	path: `${PAGE}/tags`,
-	ready: "[data-testid=repo-ref-row]",
+	ready: "[data-testid=repo-version]",
 });
 surface({
 	id: "projects.repo.files",

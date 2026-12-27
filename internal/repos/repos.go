@@ -72,7 +72,7 @@ type Config struct {
 	WebhookTimeout time.Duration
 }
 
-// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查、提交作者头像与各分支的 PR（*github.Service 实现）。
+// GitHub 是 github.com 拉取凭据、「提交 → PR → 线程」反查、提交作者头像、各分支的 PR 与发布说明（*github.Service 实现）。
 type GitHub interface {
 	UserToken(ctx context.Context) (string, error)
 	CommitThreads
@@ -80,6 +80,8 @@ type GitHub interface {
 	CommitAvatars(ctx context.Context, projectID, sha string) ([]apigen.ProjectRepoAvatar, error)
 	// BranchPulls 查仓库各分支最近的一个 PR，按分支名；仓库不在 github.com 时返回 (nil, nil)。
 	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
+	// ReleaseNotes 查标签对应的 GitHub Release 的正文与页面地址；没有 Release 或仓库不在 github.com 时都为空。
+	ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error)
 }
 
 // CommitThreads 按「提交所属 PR → 最早关联该 PR 的线程」反查提交的线程（GitHub 项目补 squash 合并）。
@@ -147,6 +149,10 @@ type Service struct {
 	pullsCache map[string]pullsEntry // 项目 id → 各分支的 PR（见 branches.go）
 	pullsGroup singleflight.Group
 
+	compareMu    sync.Mutex
+	compareCache map[string]compareEntry // 镜像目录 + 两个提交 → 文件差异汇总（见 tags.go）
+	notesCache   map[string]notesEntry   // 项目 id + "\x00" + 标签 → GitHub 上的发布说明
+
 	statMu     sync.Mutex
 	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
 
@@ -206,7 +212,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, pullsCache: map[string]pullsEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {
