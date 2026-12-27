@@ -43,6 +43,7 @@ import {
 	RailToggle,
 	TOGGLE_FLAT,
 } from "../components/rail/RailToggle";
+import "../components/rail/rail.css";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
@@ -535,7 +536,7 @@ function SpaceView({
 					className={`h-full min-w-0 ${
 						!expanded
 							? "flex-1"
-							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
+							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out motion-reduce:transition-none [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
 					}`}
 					style={
 						expanded
@@ -558,7 +559,9 @@ function SpaceView({
 						className={`flex h-full min-w-0 flex-col ${
 							expanded
 								? `w-[var(--pw-eff)] transition-opacity duration-[260ms] ease-out ${side.shown ? "opacity-100" : "opacity-0"} ${DC_SHEET_RIGHT}`
-								: ""
+								: compact && !native
+									? "rail-page-in"
+									: ""
 						}`}
 					>
 						{expanded && (

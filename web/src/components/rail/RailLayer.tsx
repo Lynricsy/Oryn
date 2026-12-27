@@ -51,11 +51,13 @@ export function RailHost({
 	useBackGuard(onExit !== undefined, () => (open ? closeLayer() : onExit?.()));
 	// 点开一层时记住从哪里点的，返回后焦点回到那里
 	const from = useRef<HTMLElement | null>(null);
+	const under = useRef<HTMLDivElement>(null);
 	const wasOpen = useRef(false);
 	const seen = useRef<Element | null>(null);
 	useLayoutEffect(() => {
 		if (open === wasOpen.current) return;
 		wasOpen.current = open;
+		under.current?.toggleAttribute("data-back", !open);
 		if (open) from.current = seen.current as HTMLElement | null;
 		else from.current?.focus({ preventScroll: true });
 	}, [open]);
@@ -76,7 +78,8 @@ export function RailHost({
 			}}
 		>
 			<div
-				className="flex min-h-0 flex-1 flex-col"
+				ref={under}
+				className="rail-under flex min-h-0 flex-1 flex-col"
 				inert={open}
 				onFocusCapture={(e) => {
 					seen.current = e.target;

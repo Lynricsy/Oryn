@@ -58,9 +58,12 @@ export function RailToggle({
 	);
 }
 
-/** 不带玻璃的页头（线程页、Space 页）里的打开按钮，和 `IconButton` 一样大。 */
-export const TOGGLE_FLAT =
-	"tap relative inline-flex h-8 w-8 shrink-0 [--tap-x:-2px] items-center justify-center rounded-sm text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95";
+const TOGGLE =
+	"tap relative inline-flex h-8 w-8 shrink-0 [--tap-x:-2px] items-center justify-center text-muted transition-[background-color,color,scale] duration-150 ease-out hover:text-fg active:scale-95 rail-toggle-sm";
+/** 电脑页头里的打开按钮，和栏里的 `RailCollapse` 一样大、在同一个位置。 */
+export const TOGGLE_FLAT = `${TOGGLE} rounded-sm hover:bg-hover`;
+/** 同上，给没有页头底、直接浮在对话上的地方（Bot 主线）。 */
+export const TOGGLE_FLOAT = `${TOGGLE} glass rounded-full`;
 
 export function RailCollapse({ onClose }: { onClose: () => void }): ReactNode {
 	const { t } = useTranslation();

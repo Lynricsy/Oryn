@@ -56,6 +56,7 @@ import {
 	ChromeTail,
 	useChromeSides,
 } from "../layout/WindowControls";
+import "../rail/rail.css";
 import { RailPageHead } from "../rail/RailPageHead";
 import { RailCollapse } from "../rail/RailToggle";
 import { ReviewPanel } from "../review/ReviewPanel";
@@ -706,7 +707,7 @@ export const RightPanel = memo(function RightPanel({
 
 	return (
 		<aside
-			className="flex h-full w-full min-w-0 flex-col bg-panel"
+			className={`flex h-full w-full min-w-0 flex-col bg-panel ${viewMenu && !nativePage ? "rail-page-in" : ""}`}
 			aria-label={t("rightPanel.label")}
 		>
 			{!immersive && nativeHeader}
@@ -770,7 +771,9 @@ export const RightPanel = memo(function RightPanel({
 					</div>
 				)}
 				{previewOnly.current ? null : shown === "info" ? (
-					<InfoPanel threadId={threadId} compact={viewMenu} />
+					<div key="info" className="rail-tab-in h-full">
+						<InfoPanel threadId={threadId} compact={viewMenu} />
+					</div>
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
@@ -782,55 +785,59 @@ export const RightPanel = memo(function RightPanel({
 								</div>
 							}
 						>
-							{shown === "check" && <ReviewPanel threadId={threadId} />}
-							{shown === "changes" &&
-								(runReview ? (
-									<TurnReview
-										key={`${threadId}:${runReview.key}`}
-										threadId={threadId}
-										review={runReview}
-										onClose={() => uiStore.getState().closeRunReview(threadId)}
-									/>
-								) : (
-									// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
-									<ChangesPanel
-										key={threadId}
+							<div className="rail-tab-in h-full">
+								{shown === "check" && <ReviewPanel threadId={threadId} />}
+								{shown === "changes" &&
+									(runReview ? (
+										<TurnReview
+											key={`${threadId}:${runReview.key}`}
+											threadId={threadId}
+											review={runReview}
+											onClose={() =>
+												uiStore.getState().closeRunReview(threadId)
+											}
+										/>
+									) : (
+										// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
+										<ChangesPanel
+											key={threadId}
+											threadId={threadId}
+											orbId={orbId}
+										/>
+									))}
+								{shown === "files" && (
+									<FilesPanel
 										threadId={threadId}
 										orbId={orbId}
+										projectId={projectId}
 									/>
-								))}
-							{shown === "files" && (
-								<FilesPanel
-									threadId={threadId}
-									orbId={orbId}
-									projectId={projectId}
-								/>
-							)}
-							{shown === "terminal" && <TerminalPanel threadId={threadId} />}
-							{shown === "artifacts" && (
-								<ArtifactPanel threadId={threadId} canMax={canMax} />
-							)}
-							{shown === "portal" && (
-								<PortalPanel threadId={threadId} orbId={orbId} />
-							)}
-							{shown === "desktop" && (
-								<DesktopPanel
-									threadId={threadId}
-									orbId={orbId}
-									pageHeader={nativeHeader || undefined}
-									onImmersive={setImmersive}
-									// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
-									viewMenu={
-										viewMenu && (
-											<ThreadViewMenu
-												threadId={threadId}
-												tabs={tabs}
-												shown={shown}
-											/>
-										)
-									}
-								/>
-							)}
+								)}
+								{shown === "terminal" && <TerminalPanel threadId={threadId} />}
+								{shown === "artifacts" && (
+									<ArtifactPanel threadId={threadId} canMax={canMax} />
+								)}
+								{shown === "portal" && (
+									<PortalPanel threadId={threadId} orbId={orbId} />
+								)}
+								{shown === "desktop" && (
+									<DesktopPanel
+										threadId={threadId}
+										orbId={orbId}
+										pageHeader={nativeHeader || undefined}
+										onImmersive={setImmersive}
+										// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
+										viewMenu={
+											viewMenu && (
+												<ThreadViewMenu
+													threadId={threadId}
+													tabs={tabs}
+													shown={shown}
+												/>
+											)
+										}
+									/>
+								)}
+							</div>
 						</Suspense>
 					</PanelBoundary>
 				)}

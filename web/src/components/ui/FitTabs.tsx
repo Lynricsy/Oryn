@@ -149,7 +149,7 @@ export function FitTabs<T extends string>({
 	const inside = new Set(kept.split(","));
 	const shown = tabs.filter((x) => inside.has(x.id));
 	const rest = tabs.filter((x) => !inside.has(x.id));
-	const cell = `relative z-10 shrink-0 grow whitespace-nowrap font-medium transition-colors duration-150 ${stacked ? CELL.stacked : `${CELL.inline} grow-0`}`;
+	const cell = `relative z-10 shrink-0 grow whitespace-nowrap font-medium transition-[background-color,color,scale] duration-150 active:scale-[.97] ${stacked ? CELL.stacked : `${CELL.inline} grow-0`}`;
 	const face = (icon: IconName, text: string, dot?: ReactNode, on = false) => (
 		<>
 			<Icon
@@ -192,7 +192,7 @@ export function FitTabs<T extends string>({
 				<span
 					ref={plate}
 					aria-hidden
-					className={`absolute inset-y-0 left-0 opacity-0 transition-[translate,width] duration-200 ease-out ${stacked ? "rounded-[11px] bg-active" : "rounded-full bg-hover shadow-xs ring-1 ring-border"}`}
+					className={`absolute inset-y-0 left-0 opacity-0 transition-[translate,width] duration-[220ms] ease-[cubic-bezier(0.22,0.9,0.3,1)] motion-reduce:transition-none ${stacked ? "rounded-[11px] bg-active" : "rounded-full bg-hover shadow-xs ring-1 ring-border"}`}
 				/>
 				{shown.map((x) => (
 					<button
@@ -201,7 +201,7 @@ export function FitTabs<T extends string>({
 						role="tab"
 						aria-selected={x.id === at}
 						data-panel-tab={x.id}
-						className={`${cell} ${x.id === at ? "text-fg" : "text-muted hover:text-fg"}`}
+						className={`${cell} ${x.id === at ? "text-fg" : "text-muted hover:bg-hover/60 hover:text-fg"}`}
 						onClick={() => onSelect(x.id)}
 					>
 						{face(x.icon, x.label, x.dot, x.id === at)}
@@ -215,7 +215,7 @@ export function FitTabs<T extends string>({
 						<button
 							type="button"
 							data-testid="more-tabs"
-							className={`${cell} grow-0 text-muted hover:text-fg`}
+							className={`${cell} grow-0 text-muted hover:bg-hover/60 hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg`}
 							{...p}
 						>
 							{face("more", t("rightPanel.more"), rest.find((x) => x.dot)?.dot)}
