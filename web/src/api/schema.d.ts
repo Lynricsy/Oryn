@@ -1038,6 +1038,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+         * @description 基线分支沿第一个父提交走，至多最近 5000 次合入。第一次打开要把每次合入都算一遍，在后台做：`pending` 为 true，`files` 与
+         *     `commits` 为空，`done` / `total` 是进度，算完推送 `project_repo.changed`；算过的存在镜像目录里，之后只补新的。
+         */
+        get: operations["getProjectRepoAnalysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/counts": {
         parameters: {
             query?: never;
@@ -12859,6 +12882,45 @@ export interface components {
             files: number;
             /** @description 增加加删除的行数 */
             lines: number;
+        };
+        ProjectRepoAnalysis: {
+            ref: string;
+            /** @description ref 解析出的提交 */
+            commit: string;
+            /** @description 要看的合入次数 */
+            total: number;
+            /** @description 已经算好的合入次数 */
+            done: number;
+            /** @description 还在后台算 */
+            pending: boolean;
+            /** @description 主线上还有更早的合入没有列出 */
+            truncated: boolean;
+            files: components["schemas"]["ProjectRepoAnalysisFile"][];
+            /** @description 新的在前 */
+            commits: components["schemas"]["ProjectRepoAnalysisCommit"][];
+        };
+        ProjectRepoAnalysisFile: {
+            /** @description 改过名的文件写现在的路径 */
+            path: string;
+            /** @description 现在的行数；二进制文件为 0，已经删掉的省略 */
+            lines?: number;
+        };
+        ProjectRepoAnalysisCommit: {
+            sha: string;
+            subject: string;
+            /** @description GitHub 合并提交正文里的 PR 标题 */
+            title?: string;
+            /** @description 合并带进来的最早那个提交的标题 */
+            firstSubject?: string;
+            authorName: string;
+            authorEmail: string;
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            thread?: components["schemas"]["ProjectRepoThreadLink"];
+            /** @description 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数 */
+            changes: number[];
         };
         ProjectRepoCounts: {
             /**
@@ -26593,6 +26655,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoActivity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 合入与文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoAnalysis"];
                 };
             };
             default: components["responses"]["Error"];

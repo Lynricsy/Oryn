@@ -1231,6 +1231,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoActivity' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/analysis:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoAnalysis
+      summary: 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+      description: |
+        基线分支沿第一个父提交走，至多最近 5000 次合入。第一次打开要把每次合入都算一遍，在后台做：`pending` 为 true，`files` 与
+        `commits` 为空，`done` / `total` 是进度，算完推送 `project_repo.changed`；算过的存在镜像目录里，之后只补新的。
+      responses:
+        '200':
+          description: 合入与文件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoAnalysis' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/counts:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15740,6 +15757,47 @@ components:
         name: { type: string, description: 顶层目录；根目录下的文件为空 }
         files: { type: integer }
         lines: { type: integer, description: 增加加删除的行数 }
+    ProjectRepoAnalysis:
+      type: object
+      required: [ref, commit, total, done, pending, truncated, files, commits]
+      properties:
+        ref: { type: string }
+        commit: { type: string, description: ref 解析出的提交 }
+        total: { type: integer, description: 要看的合入次数 }
+        done: { type: integer, description: 已经算好的合入次数 }
+        pending: { type: boolean, description: 还在后台算 }
+        truncated: { type: boolean, description: 主线上还有更早的合入没有列出 }
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoAnalysisFile' }
+        commits:
+          type: array
+          description: 新的在前
+          items: { $ref: '#/components/schemas/ProjectRepoAnalysisCommit' }
+    ProjectRepoAnalysisFile:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, description: 改过名的文件写现在的路径 }
+        lines: { type: integer, description: 现在的行数；二进制文件为 0，已经删掉的省略 }
+    ProjectRepoAnalysisCommit:
+      type: object
+      required: [sha, subject, authorName, authorEmail, committedAt, changes]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+        title: { type: string, description: 'GitHub 合并提交正文里的 PR 标题' }
+        firstSubject: { type: string, description: 合并带进来的最早那个提交的标题 }
+        authorName: { type: string }
+        authorEmail: { type: string }
+        committedAt: { $ref: '#/components/schemas/TimestampMs' }
+        pull: { type: integer, description: 标题里的 PR 编号 }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        thread: { $ref: '#/components/schemas/ProjectRepoThreadLink' }
+        changes:
+          type: array
+          description: 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数
+          items: { type: integer }
     ProjectRepoCounts:
       type: object
       required: [commits, mainline, branches, tags]

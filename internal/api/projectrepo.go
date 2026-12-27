@@ -156,6 +156,20 @@ func (s *Server) GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, 
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// GetProjectRepoAnalysis 返回项目仓库主线上每次合入改了哪些文件。
+func (s *Server) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Analysis(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // GetProjectRepoCounts 返回项目仓库的提交、分支与标签数。
 func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	svc, ok := s.reposSvc(w)

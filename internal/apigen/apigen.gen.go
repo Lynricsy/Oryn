@@ -20728,6 +20728,67 @@ type ProjectRepoActivityDay struct {
 	Deletions *int   `json:"deletions,omitempty"`
 }
 
+// ProjectRepoAnalysis defines model for ProjectRepoAnalysis.
+type ProjectRepoAnalysis struct {
+	// Commit ref 解析出的提交
+	Commit string `json:"commit"`
+
+	// Commits 新的在前
+	Commits []ProjectRepoAnalysisCommit `json:"commits"`
+
+	// Done 已经算好的合入次数
+	Done  int                       `json:"done"`
+	Files []ProjectRepoAnalysisFile `json:"files"`
+
+	// Pending 还在后台算
+	Pending bool   `json:"pending"`
+	Ref     string `json:"ref"`
+
+	// Total 要看的合入次数
+	Total int `json:"total"`
+
+	// Truncated 主线上还有更早的合入没有列出
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoAnalysisCommit defines model for ProjectRepoAnalysisCommit.
+type ProjectRepoAnalysisCommit struct {
+	AuthorEmail string `json:"authorEmail"`
+	AuthorName  string `json:"authorName"`
+
+	// Changes 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数
+	Changes []int `json:"changes"`
+
+	// CommittedAt UTC 毫秒时间戳
+	CommittedAt TimestampMs `json:"committedAt"`
+
+	// FirstSubject 合并带进来的最早那个提交的标题
+	FirstSubject *string `json:"firstSubject,omitempty"`
+
+	// Pull 标题里的 PR 编号
+	Pull *int `json:"pull,omitempty"`
+
+	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	Role    *ProjectRepoRole `json:"role,omitempty"`
+	Sha     string           `json:"sha"`
+	Subject string           `json:"subject"`
+
+	// Thread 提交关联的线程
+	Thread *ProjectRepoThreadLink `json:"thread,omitempty"`
+
+	// Title GitHub 合并提交正文里的 PR 标题
+	Title *string `json:"title,omitempty"`
+}
+
+// ProjectRepoAnalysisFile defines model for ProjectRepoAnalysisFile.
+type ProjectRepoAnalysisFile struct {
+	// Lines 现在的行数；二进制文件为 0，已经删掉的省略
+	Lines *int `json:"lines,omitempty"`
+
+	// Path 改过名的文件写现在的路径
+	Path string `json:"path"`
+}
+
 // ProjectRepoArea defines model for ProjectRepoArea.
 type ProjectRepoArea struct {
 	Files int `json:"files"`
@@ -34162,6 +34223,9 @@ type ServerInterface interface {
 	// GetProjectRepoActivity 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
 	// (GET /api/v1/projects/{id}/repo/activity)
 	GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoActivityParams)
+	// GetProjectRepoAnalysis 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+	// (GET /api/v1/projects/{id}/repo/analysis)
+	GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// GetProjectRepoBlob 项目仓库镜像里一个文件的内容（M24）
 	// (GET /api/v1/projects/{id}/repo/blob)
 	GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams)
@@ -37477,6 +37541,12 @@ func (_ Unimplemented) GetProjectRepo(w http.ResponseWriter, r *http.Request, id
 // GetProjectRepoActivity 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
 // (GET /api/v1/projects/{id}/repo/activity)
 func (_ Unimplemented) GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoActivityParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoAnalysis 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+// (GET /api/v1/projects/{id}/repo/analysis)
+func (_ Unimplemented) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51529,6 +51599,32 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoActivity(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoAnalysis operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoAnalysis(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetProjectRepoBlob operation middleware
 func (siw *ServerInterfaceWrapper) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request) {
 
@@ -59981,6 +60077,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/activity", wrapper.GetProjectRepoActivity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/analysis", wrapper.GetProjectRepoAnalysis)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/counts", wrapper.GetProjectRepoCounts)
