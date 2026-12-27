@@ -24,6 +24,7 @@ import {
 } from "../../api/identity-queries";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { useAsync } from "../../components/settings/useAsync";
+import type { Avatar } from "../../components/ui/AvatarTile";
 import {
 	AssistantAvatar,
 	IdentityAvatar,
@@ -54,7 +55,7 @@ import { showToast } from "../../state/toasts";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
-type AvatarIdentity = Schemas["AvatarIdentity"];
+type AvatarIdentity = Avatar;
 type NewThreadTarget = Schemas["ComposerPrefs"]["defaultTarget"];
 
 /** Bot 头衔、工作内容与 persona 的长度上限（Unicode 字符，同服务端）。 */
@@ -69,7 +70,7 @@ type IdentityPatch =
 	| { persona: string }
 	| { avatar: AvatarIdentity };
 
-/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像图片与字形至多其一。 */
+/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像的角色、图片、字形至多其一。 */
 function identityBody(
 	cur: Identity | undefined,
 	patch: IdentityPatch,
@@ -87,10 +88,15 @@ function identityBody(
 		if (v) out[k] = v;
 	}
 	const avatar = "avatar" in patch ? patch.avatar : cur;
-	if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
+	if (avatar?.avatarCharacter) out.avatarCharacter = avatar.avatarCharacter;
+	else if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
 	else if (avatar?.avatarIcon) out.avatarIcon = avatar.avatarIcon;
 	return out;
 }
+
+/** 两个头像是不是同一个：有角色时图片只是它的静态小头像，只比角色。 */
+const faceOf = (v: AvatarIdentity) =>
+	v.avatarCharacter ?? v.avatarImage ?? v.avatarIcon;
 
 /** 身份写到哪里：`load` 取服务端的当前值，`save` 整体替换并写回缓存。 */
 interface IdentityTarget {
@@ -120,11 +126,17 @@ function useIdentityWriter(target: IdentityTarget) {
 	const qc = useQueryClient();
 	const save = useAsync();
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
-	const write = (patch: IdentityPatch): Promise<boolean> => {
+	/** `when` 在轮到时看最新身份：返回假就不写（仍算成功）。 */
+	const write = (
+		patch: IdentityPatch,
+		when?: (latest: Identity) => boolean,
+	): Promise<boolean> => {
 		const next = queue.current.then(() =>
-			save.run(async () =>
-				target.save(qc, identityBody(await target.load(), patch)),
-			),
+			save.run(async () => {
+				const latest = await target.load();
+				if (when && !when(latest)) return;
+				await target.save(qc, identityBody(latest, patch));
+			}),
 		);
 		queue.current = next;
 		return next;
@@ -144,11 +156,13 @@ function AvatarKind({
 	if (!value) return "—";
 	return (
 		<>
-			{value.avatarImage
-				? t("appearance.avatarKind.image")
-				: value.avatarIcon
-					? t("appearance.avatarKind.icon")
-					: unset}
+			{value.avatarCharacter
+				? t("appearance.avatarKind.character")
+				: value.avatarImage
+					? t("appearance.avatarKind.image")
+					: value.avatarIcon
+						? t("appearance.avatarKind.icon")
+						: unset}
 		</>
 	);
 }
@@ -469,10 +483,43 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						onCommit={(title) => save.write({ title })}
 					/>
 					<AvatarEditor
+						characters
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
-						onChange={(avatar) => save.write({ avatar })}
+						onChange={async (avatar) => {
+							const before = cur ?? {};
+							const ok = await save.write({ avatar });
+							if (ok)
+								showToast({
+									id: `bot-avatar-${botId}`,
+									text: t("appearance.avatarChanged"),
+									action: {
+										label: t("appearance.avatarUndo"),
+										run: () => {
+											let replaced = false;
+											void save
+												.write({ avatar: before }, (latest) => {
+													replaced = faceOf(latest) !== faceOf(avatar);
+													return !replaced;
+												})
+												.then((done) => {
+													// 可能已经离开这一页，卡片上的错误看不到
+													if (!done)
+														showToast({
+															text: t("appearance.avatarUndoFailed"),
+															tone: "err",
+														});
+													else if (replaced)
+														showToast({
+															text: t("appearance.avatarUndoStale"),
+														});
+												});
+										},
+									},
+								});
+							return ok;
+						}}
 					/>
 					<MultilineField
 						label={t("identity.duties")}
