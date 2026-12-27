@@ -11,6 +11,8 @@ import {
 	elementScroll,
 	measureElement,
 	useVirtualizer,
+	type VirtualItem,
+	type Virtualizer,
 } from "@tanstack/react-virtual";
 import {
 	memo,
@@ -1579,8 +1581,6 @@ export const Transcript = memo(function Transcript({
 		index: number;
 		top: number;
 	} | null>(null);
-	/** 上面被页头盖着的行刚长了多少：虚拟列表只替完全翻出视口的行补位置 */
-	const grown = useRef(0);
 	// 同一方向连续翻过的距离（换方向清零），超过 READ_TRAVEL 报告一次
 	const travel = useRef({ dir: 0, px: 0 });
 	const onReadRef = useRef(onReadDirection);
@@ -1631,7 +1631,9 @@ export const Transcript = memo(function Transcript({
 			const el = v.scrollElement;
 			const from = el?.scrollTop ?? 0;
 			elementScroll(offset, options, v);
-			if (el && options.adjustments) lastTop.current += el.scrollTop - from;
+			// 补位置（含总高跟上后的补写）不带 behavior，跳到某一行的都带
+			if (el && options.behavior === undefined)
+				lastTop.current += el.scrollTop - from;
 		},
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
@@ -1640,15 +1642,6 @@ export const Transcript = memo(function Transcript({
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {
-			if (entry && reading.current) {
-				const index = v.indexFromElement(el);
-				const row = v.measurementsCache[index];
-				if (row && index < reading.current.index && row.end > lastTop.current) {
-					const size = measureElement(el, entry, v);
-					grown.current += size - row.size;
-					return size;
-				}
-			}
 			if (
 				entry ||
 				v.itemSizeCache.has(v.options.getItemKey(v.indexFromElement(el)))
@@ -1678,6 +1671,37 @@ export const Transcript = memo(function Transcript({
 	// 本次提交随后会重写 scrollTop（贴底直接到底、并入更早一页后恢复阅读位置）：测高不必逐行补偿滚动位置，
 	// 逐行补偿还要读滚动上限，又是每行一次强制布局
 	const repositioning = useRef(false);
+	// 行变高时要不要补位置：正在看的那块被往下推了才补。写入由虚拟列表做：总高没跟上时它会补写，
+	// iPhone 上手指按着、惯性还在走时先挪行、停下再写，不打断滑动
+	const pushesReading = useCallback(
+		(
+			row: VirtualItem,
+			_delta: number,
+			v: Virtualizer<HTMLDivElement, Element>,
+		): boolean => {
+			const at = reading.current;
+			const offset = v.scrollOffset ?? 0;
+			const first = !v.itemSizeCache.has(row.key);
+			if (
+				!at?.node.isConnected ||
+				stick.current ||
+				foldAnchor.current ||
+				jumpTween.current !== 0 ||
+				(first && row.index >= at.index)
+			)
+				// 同虚拟列表自己的规则
+				return first
+					? row.start < offset
+					: row.end <= offset && v.scrollDirection !== "backward";
+			if (row.index !== at.index) return row.index < at.index;
+			const top = topIn(at.node, at.row);
+			const pushed = Math.abs(top - at.top) > 1;
+			at.top = top;
+			return pushed;
+		},
+		[],
+	);
+	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pushesReading;
 	const measureRow = useCallback(
 		(el: HTMLDivElement | null) => {
 			measuringRows.current = true;
@@ -1687,10 +1711,10 @@ export const Transcript = memo(function Transcript({
 				virtualizer.measureElement(el);
 			} finally {
 				measuringRows.current = false;
-				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pushesReading;
 			}
 		},
-		[virtualizer],
+		[virtualizer, pushesReading],
 	);
 
 	// 贴底跟随：snap 直接到底；follow 平滑追到底（逐帧指数逼近，每帧重读目标，内容边长边追）；
@@ -1774,10 +1798,15 @@ export const Transcript = memo(function Transcript({
 					!stick.current ||
 					hold.current ||
 					touching.current ||
-					dragging.current ||
-					now < intentUntil.current
+					dragging.current
 				)
 					return;
+				// 往上翻的操作没让对话动（在别处滚、已经到顶）：等它过去再接着跟
+				if (now < intentUntil.current) {
+					last = now;
+					glide.current = requestAnimationFrame(tick);
+					return;
+				}
 				if (pulling.current && yielded.current < YIELD_FRAMES) {
 					scrollToEnd("follow");
 					return;
@@ -1895,7 +1924,10 @@ export const Transcript = memo(function Transcript({
 		}
 		const edge = el.scrollTop + insetTopRef.current;
 		const row = virtualizer.getVirtualItems().find((r) => r.end > edge);
-		if (!row) return;
+		if (!row) {
+			reading.current = null;
+			return;
+		}
 		const node = virtualizer.elementsCache.get(row.key);
 		if (!(node instanceof HTMLElement)) return;
 		// 已经变高、还没量到：这时记的是推下去之后的位置，留着上一次的
@@ -2024,6 +2056,8 @@ export const Transcript = memo(function Transcript({
 		};
 		const onPageKey = (e: KeyboardEvent) => {
 			const at = e.target;
+			// 被面板盖住的对话不动
+			if (e.defaultPrevented || el.closest("[inert]")) return;
 			if (at === document.body || (at instanceof Node && el.contains(at)))
 				onKey(e);
 		};
@@ -2093,21 +2127,10 @@ export const Transcript = memo(function Transcript({
 			setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
 		} else if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
 		else if (!stick.current && el) {
-			const at = reading.current;
-			if (at?.node.isConnected && jumpTween.current === 0) {
-				const shift = grown.current + topIn(at.node, at.row) - at.top;
-				if (Math.abs(shift) > 1) {
-					// 这段位移也不是主人在滚：不能当成往下翻到了底
-					const from = el.scrollTop;
-					el.scrollTop += shift;
-					lastTop.current += el.scrollTop - from;
-				}
-			}
 			lastMax.current = el.scrollHeight - el.clientHeight;
 			setAtBottom(lastMax.current - el.scrollTop < 48);
 			markReading();
 		}
-		grown.current = 0;
 	};
 	// 提交末尾（行位置与总高已写好）：丢掉本次读好的行高，行测高攒下的总高变化在这里贴底一次
 	useLayoutEffect(() => {

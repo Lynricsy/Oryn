@@ -244,9 +244,12 @@ for (const [who, thread] of [
 	}) => {
 		test.skip(isMobile, "滚轮只在电脑上");
 		await open(page, thread, true);
-		// 往上翻过、没有别的操作接着，最容易把程序滚动错认成人在翻
-		await page.mouse.wheel(0, 40);
-		await page.mouse.wheel(0, -4);
+		await page.mouse.wheel(0, -120);
+		await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+		await expect.poll(() => folded(page)).toBe(true);
+		await page.mouse.wheel(0, 2000);
+		await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+		await unfolded(page);
 		await page.evaluate(() => {
 			const w = globalThis as unknown as { folds: number };
 			w.folds = 0;
@@ -263,6 +266,7 @@ for (const [who, thread] of [
 				() => (globalThis as unknown as { folds: number }).folds,
 			),
 		).toBe(0);
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
 	});
 }
 
@@ -467,3 +471,91 @@ for (const how of ["点「回到底部」", "发新消息"] as const)
 		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
 		await unfolded(page);
 	});
+
+test("往上翻的操作没让对话动：过后不等新内容也回到底", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "电脑上的操作");
+	await open(page, WORK, false);
+	// 同一个任务里：先有往上翻的操作（在别处滚、已经到顶），再来最后一段输出
+	await scroller(page).evaluate((el) => {
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+		const box = document.createElement("div");
+		box.style.height = "200px";
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+	});
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
+test("快速往上翻过没量过的长行：每一步都接得上，不多走不少走", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	const jumps = await scroller(page).evaluate(async (el) => {
+		const frame = () => new Promise((done) => requestAnimationFrame(done));
+		const bad: string[] = [];
+		for (let i = 0; i < 40 && el.scrollTop > 400; i++) {
+			const low = el.getBoundingClientRect().top + 200;
+			const row = [...el.querySelectorAll<HTMLElement>("[data-index]")].find(
+				(r) => r.getBoundingClientRect().bottom > low,
+			);
+			if (!row) throw new Error("没有看得见的行");
+			const was = row.getBoundingClientRect().bottom;
+			el.dispatchEvent(new WheelEvent("wheel", { deltaY: -260 }));
+			el.scrollTop -= 260;
+			await frame();
+			await frame();
+			await frame();
+			if (!row.isConnected) continue;
+			const moved = row.getBoundingClientRect().bottom - was;
+			if (Math.abs(moved - 260) > 2) bad.push(`第 ${i} 步走了 ${moved}`);
+		}
+		return bad;
+	});
+	expect(jumps).toEqual([]);
+});
+
+test.describe("iPhone", () => {
+	test.use({
+		userAgent:
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+	});
+	test("手指还按着时图片撑高：不写滚动位置，内容照样不跳", async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(!isMobile, "只有触屏");
+		await open(page, SPACE, false);
+		await watch(page);
+		await scroller(page).evaluate((el) => {
+			const w = globalThis as unknown as { writes: number };
+			w.writes = 0;
+			let down = false;
+			el.addEventListener("touchstart", () => {
+				down = true;
+			});
+			el.addEventListener("touchend", () => {
+				down = false;
+			});
+			const to = el.scrollTo.bind(el) as (o?: ScrollToOptions) => void;
+			el.scrollTo = ((o?: ScrollToOptions) => {
+				if (down) w.writes++;
+				to(o);
+			}) as typeof el.scrollTo;
+		});
+		const went = await up(page, "手指", 120);
+		await page.waitForTimeout(1000);
+		const { tops, writes } = await page.evaluate(() => {
+			const w = globalThis as unknown as Probe & { writes: number };
+			return { tops: w.tops, writes: w.writes };
+		});
+		expect(writes).toBe(0);
+		const first = tops[0] ?? Number.NaN;
+		for (const top of tops) expect(top - first).toBeLessThan(went + 3);
+		expect(Math.abs((tops.at(-1) ?? 0) - first - went)).toBeLessThan(3);
+	});
+});

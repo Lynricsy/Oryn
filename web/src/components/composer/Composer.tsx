@@ -1497,11 +1497,18 @@ export const Composer = memo(function Composer({
 					: undefined;
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
-			onSent?.();
+			// 等保存、等应答的这会儿可能已经换了线程
+			const toEnd = () => {
+				if (composerMounted(threadId)) onSent?.();
+			};
 			if (bubble === undefined) {
-				if (await deliver(frame, timeout)) takeSent(sent, marker);
+				if (await deliver(frame, timeout)) {
+					takeSent(sent, marker);
+					toEnd();
+				}
 				return;
 			}
+			toEnd();
 			// 草稿离开输入区后，在途标记不再拦重复提交（再输入同样的文字是新的一条）
 			takeSent(sent, marker);
 			try {
