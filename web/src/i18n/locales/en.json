@@ -2140,6 +2140,24 @@
 			"email": "Enter a valid email address",
 			"url": "Enter a valid URL (including https://)"
 		},
+		"queue": {
+			"title": "Waiting for you",
+			"count_one": "{{count}} item",
+			"count_other": "{{count}} items",
+			"at": "{{index}} of {{count}}",
+			"otherHigh": "More high risk",
+			"kind": {
+				"command": "Command",
+				"code": "Code",
+				"edit": "Edit",
+				"read": "Read",
+				"mcp": "External tool",
+				"other": "Tool",
+				"gate": "Gatekeeper",
+				"confirm": "Confirm",
+				"ask": "Question"
+			}
+		},
 		"tipOf": "About {{name}}",
 		"tip": "More info"
 	},

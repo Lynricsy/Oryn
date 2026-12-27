@@ -80,6 +80,7 @@ export function ApprovalFooter({
 	deny,
 	note,
 	said,
+	onNote,
 	more: offered = [],
 	blocked,
 	onReadAll,
@@ -101,6 +102,8 @@ export function ApprovalFooter({
 	note?: boolean;
 	/** 上次没送到的说明：接着改 */
 	said?: string;
+	/** 说明每改一次报一次，供换件时留着 */
+	onNote?: (text: string) => void;
 	more?: ApprovalMore[];
 	/** 不能批准：只留拒绝 */
 	blocked?: boolean;
@@ -189,7 +192,10 @@ export function ApprovalFooter({
 						<TextInput
 							ref={field}
 							value={text}
-							onChange={(e) => setText(e.target.value)}
+							onChange={(e) => {
+								setText(e.target.value);
+								onNote?.(e.target.value);
+							}}
 							onKeyDown={(e) => {
 								if (
 									e.key === "Enter" &&

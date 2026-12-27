@@ -2,7 +2,7 @@
  * 工具审批（Core 的 `Allow tool: …` select）的卡面：先写要紧的后果，再给原文，底栏是拒绝与批准（`ApprovalFooter`）。
  * 内容与轻重见 `lib/tool-approval.ts`；完整参数按 `toolCallId` 从对话里取，取不到又被截断的只能拒绝。
  */
-import { type ReactNode, use, useMemo, useState } from "react";
+import { createContext, type ReactNode, use, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ApprovalCall,
@@ -107,6 +107,11 @@ function Why({ why }: { why: NonNullable<ToolApproval["why"]> }): ReactNode {
 	);
 }
 
+/** 几件一起等时各件写了一半的说明（请求 id → 文字）：换到别的件再回来还在。 */
+export const NoteDraftsContext = createContext<Map<string, string> | null>(
+	null,
+);
+
 export function ToolApprovalBody({
 	id,
 	approval: a,
@@ -124,6 +129,7 @@ export function ToolApprovalBody({
 	said?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const notes = use(NoteDraftsContext);
 	const outside = use(OutsideContext) !== null;
 	const blocked = a.truncated && !outside;
 	const [whole, setWhole] = useState(false);
@@ -143,7 +149,10 @@ export function ToolApprovalBody({
 	const run = a.kind === "command" || a.kind === "code";
 	const EditInput = editRenderer.Input;
 	return (
-		<div data-testid="tool-approval" className="flex min-h-0 flex-col gap-3">
+		<div // 列表比这一件高时底栏贴在卡底
+			data-testid="tool-approval"
+			className="flex min-h-0 flex-1 flex-col justify-between gap-3"
+		>
 			<CardScroll inset>
 				<div className="flex flex-col gap-2.5">
 					{a.why && <Why why={a.why} />}
@@ -193,7 +202,8 @@ export function ToolApprovalBody({
 			<ApprovalFooter
 				// 展开全文后按钮变成批准，重新计防误触的时间
 				armKey={unread ? `${id}:unread` : id}
-				said={said}
+				said={notes?.get(id) ?? said}
+				onNote={(text) => notes?.set(id, text)}
 				level={a.level}
 				approve={t(run ? "ui.approval.run" : "ui.approval.allow")}
 				sure={t(run ? "ui.approval.sureRun" : "ui.approval.sureAllow")}
