@@ -245,6 +245,33 @@ describe("RoomPage", () => {
 		);
 	});
 
+	it("刚说完话又在想的 Bot：点接在它自己的话后面，不被别的在想的隔开", async () => {
+		const fetchPage = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) =>
+			req.method === "GET" && new URL(req.url).pathname.endsWith("/messages")
+				? Response.json({
+						items: [
+							{
+								seq: 1,
+								authorKind: "bot",
+								botId: M46_IDS.writer,
+								kind: "text",
+								text: "第二节改好了",
+								depth: 1,
+								createdAt: 1,
+							},
+						],
+					})
+				: fetchPage(req),
+		);
+		mount(`/assistant/rooms/${M46_IDS.launch}`);
+		const dots = await screen.findAllByTestId("room-working");
+		expect(dots.map((el) => el.dataset["bot"])).toEqual([
+			M46_IDS.writer,
+			M44_IDS.researcher,
+		]);
+	});
+
 	it("Bot 写的线程、事项和文件库文件能打开：引用按它主线对话的可见性解析", async () => {
 		const fetchPage = server.handleFetch.bind(server);
 		const file = "~/library/shared/afl_01JZZZZZZZZZZZZZZZZZZZZZZZ/周报 1.pdf";

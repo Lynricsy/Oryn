@@ -186,7 +186,14 @@ export function RoomTimeline({
 	const enterAfter = useRef<number | null>(null);
 	if (enterAfter.current === null && messages.length > 0)
 		enterAfter.current = newest;
-	const working = room.members.filter((m) => m.working && m.active);
+	// 刚说过话又在想的排最前：接在它自己那一串后面
+	const last = messages.at(-1);
+	const speaking = last?.authorKind === "bot" ? last.botId : undefined;
+	const working = room.members
+		.filter((m) => m.working && m.active)
+		.sort(
+			(a, b) => Number(b.botId === speaking) - Number(a.botId === speaking),
+		);
 
 	const authorName = useCallback(
 		(m: RoomMessage) =>
@@ -476,8 +483,7 @@ export function RoomTimeline({
 							);
 						})}
 						{working.map((m, i) => {
-							const last = rows.at(-1);
-							const joins = i === 0 && last?.msg.botId === m.botId;
+							const joins = m.botId === speaking;
 							return (
 								<div
 									key={`working:${m.botId}`}
