@@ -5,6 +5,7 @@
  * 判断模型（召回重排：Google Gemini Decisions 或 TypeSafe Jev，服务端按模型名认协议）的 key 只写不读：只显示是否已设置，留空保存 = 保留原 key，可单独清除；
  * 删除接口后召回改按 RRF 顺序给出并标注未经重排。
  */
+
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -14,6 +15,7 @@ import {
 	usePutOwnerMemoryDecideEndpoint,
 	usePutOwnerMemorySettings,
 } from "../../../../api/owner-memory-queries";
+import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import {
@@ -335,9 +337,7 @@ export function OwnerDecideCard({
 					<FormField
 						label={t("memoryPage.owner.decide.apiKey")}
 						aside={
-							decide?.hasKey
-								? t("memoryPage.owner.decide.keySet")
-								: t("memoryPage.owner.decide.keyUnset")
+							decide?.hasKey ? undefined : t("memoryPage.owner.decide.keyUnset")
 						}
 					>
 						{(p) => (
@@ -397,6 +397,7 @@ export function OwnerDecideCard({
 					<MemoryError step="ownerDeleteDecide" error={del.error} />
 				</form>
 			</GroupPanel>
+			<GroupNote>{t("memoryPage.owner.decide.sendHint")}</GroupNote>
 		</Group>
 	);
 }

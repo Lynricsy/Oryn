@@ -27,7 +27,7 @@ import {
 } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
-import { EmptyPanel } from "./agent-config-ui";
+import { EmptyPanel, GroupNote } from "./agent-config-ui";
 
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -119,7 +119,7 @@ export default function SelectionActionsSettings(): ReactNode {
 		<Group
 			id="selection-actions"
 			title={t("selectionActions.title")}
-			tip={t("selectionActions.hint")}
+			tip={t("selectionActions.tip")}
 			action={
 				<>
 					{pending && <Spinner />}
@@ -210,6 +210,7 @@ export default function SelectionActionsSettings(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			<GroupNote>{t("selectionActions.hint")}</GroupNote>
 			<ErrorText error={error} />
 			{draft && (
 				<ActionDialog

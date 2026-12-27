@@ -236,6 +236,37 @@ export class MockBots {
 		return id === M44_IDS.primary ? "全局助手" : `Bot ${b?.shortId ?? id}`;
 	}
 
+	/** 正在用某个角色当头像的 Bot。 */
+	wearers(character: string): string[] {
+		return [this.primary(), ...this.records.map((r) => r.bot)]
+			.filter((b) => b.avatarCharacter === character)
+			.map((b) => b.id);
+	}
+
+	/** 换头像（角色库换版、删除、恢复时）；`ifBare` 时只给还没选头像的。 */
+	wear(
+		id: string,
+		look: Pick<Identity, "avatarCharacter" | "avatarImage">,
+		ifBare = false,
+	): void {
+		const bot = this.get(id);
+		if (!bot) return;
+		if (ifBare && (bot.avatarCharacter || bot.avatarIcon || bot.avatarImage))
+			return;
+		const strip = <T extends Partial<Identity>>(v: T) => {
+			const { avatarCharacter: _character, avatarImage: _image, ...keep } = v;
+			return keep;
+		};
+		const r = this.records.find((x) => x.bot.id === id);
+		if (r) r.bot = { ...strip(r.bot), ...look };
+		else
+			this.deps.setPrimaryIdentity({
+				...strip(this.deps.primaryIdentity()),
+				...look,
+			});
+		this.deps.broadcast({ type: "assistant.identity.changed", botId: id });
+	}
+
 	/** 主 Bot：身份取自 `settings/assistant-identity` 那一份。 */
 	private primary(): Bot {
 		return {
